@@ -10,6 +10,9 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - En Linux, el hub evita volver a leer las preferencias que siguen vigentes. ShaderHub abre la captura con los formatos de la GPU desde la primera solicitud. Si la captura usa memoria normal, el visor puede subir un cuadro mientras PipeWire sigue recibiendo los siguientes.
 - El hub recuerda qué pantalla física elegiste para los juegos cuando cambia el nombre del conector. Si el conector guardado para Full 3D cambia tras reiniciar y hay una sola pantalla 3D activa, el escritorio vuelve a usarla.
 - Al preparar un juego con Gamescope, SpatialHub conserva los ajustes explícitos de sincronización y aplica los valores automáticos cuando corresponden, incluso si otro parámetro contiene esos nombres como texto.
+- CRT Beam automático calcula directamente la ganancia de cada píxel al refresco de la pantalla. La conversión HDR por ojo se aplica antes del tramado.
+- Una consulta fallida al navegador en una pantalla secundaria ya no reconstruye de inmediato la cadena de efectos de un vídeo que ya estaba detectado. Los fondos reutilizan sus perfiles mientras el archivo siga vigente y los salvapantallas leen una vez los ajustes de todas las pantallas en cada revisión.
+- El Odyssey G90XF conserva su fondo al alternar entre sus dos identificadores EDID cuando el número de serie identifica una sola pantalla. Si el fondo estaba desactivado, sigue desactivado.
 
 - Los vídeos, juegos y el escritorio Full 3D arrancan con CRT Beam en Automático en pantallas digitales de refresco fijo. La pastilla de vídeo y juego muestra el refresco activo, por ejemplo, «CRT · 165 Hz». Si Adaptive Sync está habilitado en el escritorio, el shader queda en pausa y el perfil conserva su ajuste. En monitores CRT empieza apagado y se puede activar desde Efectos.
 - La generación de cuadros puede seguir activa con CRT Beam en Automático, que acepta un cuadro nuevo en cada refresco del monitor.

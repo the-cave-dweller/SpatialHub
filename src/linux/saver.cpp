@@ -392,7 +392,8 @@ int cmdSaver(int argc, char **argv) {
   }
   if (preview) ::prctl(PR_SET_PDEATHSIG, SIGTERM);
   std::signal(SIGTERM, onTerm), std::signal(SIGINT, onTerm);
-  const std::string key = pantallas::keyOf(output);
+  const auto wallpaperKeys = wallpaper::keysFor(output, pantallas::lista());
+  const std::string &key = wallpaperKeys.exact;
   std::string err;
   IdleWatch idle;
   if (trying && idle.open(&err, true)) idle.watch({700});
@@ -417,7 +418,7 @@ int cmdSaver(int argc, char **argv) {
   /* what is chosen; with --preview it may change, and the window is made again when it starts covering the rest, or stops */
   while (!g_end) {
     const screensavers::Choice c = screensavers::of(key);
-    const wallpaper::Choice w = wallpaper::of(key);
+    const wallpaper::Choice w = c.mode == screensavers::kWallpaper ? wallpaper::of(wallpaperKeys) : wallpaper::Choice{};
     const std::string video = c.mode == screensavers::kVideo ? c.file : c.mode == screensavers::kWallpaper ? (w.on && w.mode == wallpaper::kVideo ? w.file : std::string()) : std::string();
     int behind = screensavers::isVideo(c) ? (int)screensavers::kBlack : screensavers::behindOf(c);
     /* (1.98) with the solids, «Tus ventanas» are their pictures, which get out of the way and come back (dodge.h): the screen is covered, with the
@@ -461,7 +462,7 @@ int cmdSaver(int argc, char **argv) {
     desk.saver(screensavers::find(c.mode) ? id : std::string(), c.many, c.speed, covers);
     WallVideo vid;
     std::vector<uint8_t> px;
-    const std::string shown = !video.empty() ? video : behind == screensavers::kSystem ? wallpaper::systemPicture(output, key) : std::string();
+    const std::string shown = !video.empty() ? video : behind == screensavers::kSystem ? wallpaper::systemPicture(output, wallpaperKeys) : std::string();
     if (!shown.empty() && !vid.open(shown, c.loop || video.empty(), &err)) std::fprintf(stderr, "[screensaver] %s: %s\n", shown.c_str(), err.c_str());
     wallpaper::Choice asVideo;
     asVideo.mode = wallpaper::kVideo, asVideo.file = video;
@@ -611,21 +612,24 @@ void SaverKeeper::Impl::run() {
   std::map<std::string, double> tried;
   double lookedAt = -10.0, kdeAt = -100.0;
   int kdeFirst = -1;
-  std::vector<Screen> now;
   std::map<std::string, screensavers::Choice> chosen;
   while (!quit) {
     idle.step(150);
     const double t = clockNow();
     if (t - lookedAt > 1.0) {
       lookedAt = t;
-      now = screens();
+      const auto outputs = screens();
       chosen.clear();
       std::vector<int> ms;
-      for (const Screen &s : now) {
-        const screensavers::Choice c = screensavers::of(s.key);
-        if (!c.on || s.own) continue;
-        chosen[s.connector] = c;
-        ms.push_back(wait(c));
+      if (std::any_of(outputs.begin(), outputs.end(), [](const Screen &s) { return !s.own; })) {
+        const auto saved = screensavers::savedChoices();
+        for (const Screen &s : outputs) {
+          if (s.own) continue;
+          const auto choice = saved.find(s.key);
+          if (choice == saved.end() || !choice->second.on) continue;
+          chosen[s.connector] = choice->second;
+          ms.push_back(wait(choice->second));
+        }
       }
       std::sort(ms.begin(), ms.end());
       ms.erase(std::unique(ms.begin(), ms.end()), ms.end());

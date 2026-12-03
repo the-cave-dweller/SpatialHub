@@ -60,10 +60,8 @@ layout(set = 0, binding = 3) uniform WeaveParams {
                       w (v1.18): the side by side split video is "full" (each image at its size, with black
                       bars above and below): how much each view is enlarged vertically, from 1 to 2 (0 = half,
                       nothing); see aProporcion */
-    vec4 tun12;    /* (v1.18) ShaderBeam, the simulator of a CRT's beam (see haz() at the end): x mode (0 off, 1 CRT
-                      beam, 2 simple BFI) · y panel refreshes per CRT refresh (165/60 = 2.75; it may not be an
-                      integer) · z where the beam is on this refresh, from 0 to 1 · w gain against blur (0.5 =
-                      half the brightness and less trail) */
+    vec4 tun12;    /* ShaderBeam: x shader mode (-1 output-rate gain, 0 off, 1 CRT beam, 2 simple BFI)
+                      · y panel refreshes per CRT refresh (165/60 = 2.75) · z raster phase from 0 to 1 · w gain */
     vec4 tun13;    /* x panel gamma (2.2; (v1.70) negative = a plain power, see hazALineal) · y scan direction (0 none, 1 from top to bottom, 2 from bottom to top, 3
                       from left to right, 4 from right to left) · z = 1 in simple BFI: this refresh is lit · w the
                       debug view: 0 no, 1 + where the bars are at (from 0 to 1) */
@@ -1392,19 +1390,23 @@ vec3 haz(vec3 c)
 {
     const float g = P.tun13.x;
     const float N = P.tun12.y;                  /* panel refreshes per CRT refresh */
-    const float tubo = hazTubo();
     c = clamp(c, 0.0, 1.0);                     /* with a lot of ghost reduction it goes over: there is no more light than a white's */
     const vec3 L = vec3(hazALineal(c.r, g), hazALineal(c.g, g), hazALineal(c.b, g)) * (N * P.tun12.w);
-    const float tuboCuadro = tubo * N;
-    const float fIni = P.tun12.z * N, fFin = fIni + 1.0;
-    /* the three CRT refreshes from back to front (the one before the previous, the previous and the coming one), each with
-       its budget of photons L since the beam goes by; what falls inside this panel refresh */
-    vec3 r = vec3(0.0);
-    for (int k = -1; k <= 1; k++) {
-        const float ini = tuboCuadro + float(k) * N;
-        r += max(vec3(0.0), min(vec3(ini) + L, vec3(fFin)) - max(vec3(ini), vec3(fIni)));
+    // At N = 1 and phase = 0, the window covers a full period. The pieces of each channel's
+    // light interval that fall in [0, 1] sum to L for every scan position, including a wrap.
+    vec3 r = L;
+    if (P.tun12.x > 0.0) {
+        const float tuboCuadro = hazTubo() * N;
+        const float fIni = P.tun12.z * N, fFin = fIni + 1.0;
+        /* the three CRT refreshes from back to front (the one before the previous, the previous and the coming one), each with
+           its budget of photons L since the beam goes by; what falls inside this panel refresh */
+        r = vec3(0.0);
+        for (int k = -1; k <= 1; k++) {
+            const float ini = tuboCuadro + float(k) * N;
+            r += max(vec3(0.0), min(vec3(ini) + L, vec3(fFin)) - max(vec3(ini), vec3(fIni)));
+        }
+        r = mix(r, vec3(0.0), lessThanEqual(L, vec3(0.0)));
     }
-    r = mix(r, vec3(0.0), lessThanEqual(L, vec3(0.0)));
     return clamp(vec3(hazASrgb(r.r, g), hazASrgb(r.g, g), hazASrgb(r.b, g)), 0.0, 1.0);
 }
 
@@ -1412,7 +1414,7 @@ void main()
 {
     // Use a single call so the driver does not have to inline the entire weave twice at pipeline creation.
     const bool offscreen = P.tun4.w == 1.0 || P.tun4.w == 3.0 || P.tun4.w == 4.0;
-    if (!offscreen && P.tun12.x != 0.0 && P.tun13.w < 1.0 && hazOscuro()) {
+    if (!offscreen && P.tun12.x > 0.0 && P.tun13.w < 1.0 && hazOscuro()) {
         o = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
@@ -1434,9 +1436,12 @@ void main()
         }
         conHaz = fuv.x >= P.tun15.x;
     }
-    if (conHaz) {
-        if (P.tun12.x == 1.0) o.rgb = haz(o.rgb);
-        else if (P.tun12.x == 2.0 && P.tun13.z == 0.0) o.rgb = vec3(0.0);   /* simple BFI: one refresh lit and the rest black */
+    if (conHaz && P.tun12.x != 0.0) {
+        if (P.tun12.x == 2.0) {
+            if (P.tun13.z == 0.0) o.rgb = vec3(0.0);   /* simple BFI: one refresh lit and the rest black */
+        } else {
+            o.rgb = haz(o.rgb);
+        }
     }
     if (depura && abs(fuv.x - P.tun15.x) < 0.0009) o.rgb = vec3(1.0, 0.55, 0.0);   /* the line between the two parts */
 }

@@ -300,6 +300,12 @@ namespace detail {
 
 inline constexpr size_t kEdidKeyLength = 17;
 
+inline std::string_view g90xfAlternateProduct(std::string_view product) {
+  if (product == "SAM-7860-") return "SAM-7861-";
+  if (product == "SAM-7861-") return "SAM-7860-";
+  return {};
+}
+
 inline bool isGameDisplayKey(std::string_view key, std::string_view connector) {
   // keyOf uses MAKER-product-serial, optionally followed by the connector.
   constexpr std::string_view hex = "0123456789abcdef";
@@ -320,13 +326,31 @@ inline bool gameDisplayKeysMatch(std::string_view saved, std::string_view curren
   if (saved == current) return true;
   if (current.size() != kEdidKeyLength || saved.substr(9) != current.substr(9)) return false;
   // The G90XF reports either product code depending on its mode. Require the same serial.
-  const auto savedProduct = saved.substr(0, 9), currentProduct = current.substr(0, 9);
-  const bool g90xfModeChange = (savedProduct == "SAM-7860-" && currentProduct == "SAM-7861-") ||
-                               (savedProduct == "SAM-7861-" && currentProduct == "SAM-7860-");
-  return g90xfModeChange && minusculas(display.nombre).find("g90xf") != std::string::npos;
+  return saved.substr(0, 9) == g90xfAlternateProduct(current.substr(0, 9)) &&
+         minusculas(display.nombre).find("g90xf") != std::string::npos;
 }
 
 }  // namespace detail
+
+// The wallpaper can follow a G90XF across its two EDIDs when the inventory identifies a single display.
+inline std::string wallpaperAliasOf(const std::string &connector, std::string_view key,
+                                    const std::vector<Pantalla> &displays) {
+  const auto product = detail::g90xfAlternateProduct(key.substr(0, 9));
+  if (product.empty() || key.size() != detail::kEdidKeyLength || !detail::hasEdidSerial(key)) return {};
+  const auto target = std::find_if(displays.begin(), displays.end(), [&](const Pantalla &p) { return p.conector == connector; });
+  if (target == displays.end() || detail::edidKey(*target) != key) return {};
+  const std::string name = minusculas(target->nombre);
+  if (name != "odyssey g90xf" && name != "g90xf") return {};
+
+  std::string alias(product);
+  alias.append(key.substr(9));
+  for (const Pantalla &p : displays) {
+    if (&p == &*target) continue;
+    const std::string other = detail::edidKey(p);
+    if (p.conector == connector || other == key || other == alias) return {};
+  }
+  return alias;
+}
 
 inline std::string resolveGameDisplay(const std::string &connector, const std::string &identity,
                                       const std::vector<Pantalla> &displays) {

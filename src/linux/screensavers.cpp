@@ -200,13 +200,14 @@ bool setKdeIdle(const std::string &what, int minutes, int first, std::string *er
 }
 
 void giveKdeIdleBack() { syncKdeIdle(0, nullptr); }
+std::map<std::string, Choice> savedChoices() { return parse(readAll(keptFile())); }
 Choice of(const std::string &key) {
-  const auto kept = parse(readAll(keptFile()));
+  const auto kept = savedChoices();
   const auto it = kept.find(key);
   return it == kept.end() ? Choice{} : it->second;
 }
 bool choose(const std::string &key, const Choice &c, std::string *err) {
-  auto kept = parse(readAll(keptFile()));
+  auto kept = savedChoices();
   kept[key] = c;
   std::string text;
   for (const auto &[k, v] : kept) text += lineOf(k, v) + "\n";

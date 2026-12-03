@@ -9870,13 +9870,18 @@ static int cmdServe(int argc, char **argv) {
         keeping = keeper.start(
                       [] {
                         std::vector<SaverKeeper::Screen> out;
-                        std::lock_guard<std::mutex> g(ownLock);
                         const auto conf = ajuste::leerServeConf();   /* only with «Fondos y salvapantallas» on */
                         const auto on = conf.find("fondos");   /* (2.2) on unless it was turned off */
                         if (on != conf.end() && on->second == "no") return out;
                         const auto displays = pantallas::lista();
+                        std::string activeOutput;
+                        {
+                          std::lock_guard<std::mutex> g(ownLock);
+                          activeOutput = own;
+                        }
+                        out.reserve(displays.size());
                         for (const auto &display : displays)
-                          out.push_back({display.conector, pantallas::keyOf(display.conector, displays), display.conector == own});
+                          out.push_back({display.conector, pantallas::keyOf(display.conector, displays), display.conector == activeOutput});
                         return out;
                       },
                       [] { return busy.load(); }, &why)

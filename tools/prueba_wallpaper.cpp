@@ -1,6 +1,13 @@
 /* prueba_wallpaper.cpp — (v1.96) the desktop's wallpaper (src/wallpaper.h), without touching the system.
-   g++ -std=c++17 -O1 -Isrc tools/prueba_wallpaper.cpp -o /tmp/wallpaper && /tmp/wallpaper   */
+   g++ -std=c++17 -O1 -Isrc tools/prueba_wallpaper.cpp -o /tmp/wallpaper && /tmp/wallpaper
+   For file reloads without a compositor, add -DWALLPAPER_FILE_TEST -ffunction-sections -Wl,--gc-sections -pthread
+   and link src/linux/wallpaper.cpp and src/util.cpp. */
 #include "wallpaper.h"
+
+#ifdef WALLPAPER_FILE_TEST
+#include "pantallas.h"
+#include "wm.h"
+#endif
 
 #include <cstdio>
 #include <iterator>
@@ -15,6 +22,105 @@ static int failures = 0;
   } while (0)
 
 using namespace wallpaper;
+
+#ifdef WALLPAPER_FILE_TEST
+// Keep file tests independent of the compositor.
+struct WindowMonitor::Impl {};
+WindowMonitor::WindowMonitor() = default;
+WindowMonitor::~WindowMonitor() = default;
+bool WindowMonitor::open(std::string *) { return false; }
+void WindowMonitor::settle(int, int) {}
+std::vector<WindowMonitor::Salida> WindowMonitor::outputs() const { return {}; }
+
+static void aliasProfiles(const std::filesystem::path &path) {
+  std::string edid(128, '\0');
+  edid[8] = 0x4c;
+  edid[9] = 0x2d;
+  edid[10] = 0x60;
+  edid[11] = 0x78;
+  edid[12] = 5;
+  edid[57] = char(0xfc);
+  edid.replace(59, 13, "Odyssey G90XF");
+  const auto first = pantallas::deEdid("DP-4", edid);
+  edid[10] = 0x61;
+  const auto second = pantallas::deEdid("DP-9", edid);
+  const auto firstKeys = keysFor(first.conector, {first});
+  const auto secondKeys = keysFor(second.conector, {second});
+  const auto ambiguous = keysFor(first.conector, {first, second});
+  const auto withoutEdid = keysFor(first.conector, {pantallas::deEdid(first.conector, "")});
+  Choice reef;
+  reef.on = true, reef.file = "/v/reef.mp4", reef.stereo = 2, reef.loop = false, reef.before = "org.kde.slideshow";
+  Choice forest = reef;
+  forest.file = "/v/forest.mp4";
+  Choice off = reef;
+  off.on = false;
+  const std::string connectorRow = lineOf(withoutEdid.exact, off) + "\n";
+
+  std::ofstream(path) << lineOf(firstKeys.exact, reef) << '\n' << connectorRow;
+  const Choice fromFirst = of(secondKeys);
+  CHECK(fromFirst.on && fromFirst.file == reef.file && isStereo(fromFirst) && !fromFirst.loop && fromFirst.before == reef.before,
+        "the 7860 legacy video and its settings carry over to 7861");
+  std::ofstream(path) << lineOf(secondKeys.exact, forest) << '\n' << connectorRow;
+  CHECK(of(firstKeys).file == forest.file && !of(ambiguous).on && !of(withoutEdid).on && of(withoutEdid).file == off.file,
+        "the 7861 legacy video carries over only with an unambiguous EDID");
+
+  std::ofstream(path) << lineOf(firstKeys.exact, reef) << '\n' << lineOf(secondKeys.exact, forest) << '\n';
+  CHECK(of(firstKeys).file == reef.file && of(secondKeys).file == forest.file,
+        "when both legacy profiles are active, prefer the selection for the current EDID");
+  for (const DisplayKeys &keys : {firstKeys, secondKeys}) {
+    const std::string &connector = keys.exact == firstKeys.exact ? first.conector : second.conector;
+    std::ofstream(path) << lineOf(keys.exact, off) << '\n' << lineOf(keys.alias, forest) << '\n' << connectorRow;
+    CHECK(!of(firstKeys).on && !of(secondKeys).on, "a legacy explicit off on either ID wins over the active legacy row");
+    CHECK(!choose(connector, keys, forest, nullptr) && !of(firstKeys).on && !of(secondKeys).on,
+          "an edit that fails to reach the compositor leaves both legacy profiles intact");
+    CHECK(choose(connector, keys, off, nullptr) && !of(firstKeys).on && !of(secondKeys).on &&
+              of(keys.exact).file == off.file && of(keys.alias).file.empty() && of(withoutEdid).file == off.file,
+          "saving off collapses the alias pair and preserves the connector profile");
+  }
+  std::ofstream(path) << lineOf(firstKeys.exact, off) << '\n' << lineOf(secondKeys.exact, forest) << '\n' << connectorRow;
+  CHECK(choose(first.conector, ambiguous, off, nullptr) && of(secondKeys.exact).on && of(secondKeys.exact).file == forest.file,
+        "saving with both IDs present preserves the other display's exact profile");
+  CHECK(choose(first.conector, withoutEdid, off, nullptr) && of(withoutEdid).file == off.file && of(secondKeys.exact).on,
+        "without EDID the connector profile can still be written independently");
+}
+
+static void fileReloads() {
+  namespace fs = std::filesystem;
+  std::string temp = (fs::temp_directory_path() / "wallpaper-file-test-XXXXXX").string();
+  const char *home = ::mkdtemp(temp.data());
+  CHECK(home != nullptr, "an isolated home for the wallpaper file");
+  if (!home) return;
+  ::setenv("HOME", home, 1);
+  const fs::path path = keptFile();
+  fs::create_directories(path.parent_path());
+  const std::string key = "SAM-7860-00000005", other = "DP-4";
+  const std::string original = "SAM-7860-00000005\t1\tvideo\t/v/first.mp4\t0\t2\torg.kde.image\n"
+                               "DP-4\t0\tvideo\t/v/other.mp4\t1\t0\t\n";
+  const std::string replacement = "SAM-7860-00000005\t0\tvideo\t/v/first.mp4\t0\t2\torg.kde.image\n"
+                                  "DP-4\t1\tvideo\t/v/other.mp4\t1\t0\t\n";
+  CHECK(!of(key).on, "a missing file returns the default choice");
+  std::ofstream(path) << original;
+  CHECK(of(key).on && !of(other).on && of(key).stereo == 2 && of(other).file == "/v/other.mp4",
+        "the same file supplies each exact profile independently");
+
+  const fs::path next = path.parent_path() / "wallpaper.next";
+  const auto originalTime = fs::last_write_time(path);
+  std::ofstream(next) << replacement;
+  fs::last_write_time(next, originalTime);
+  fs::rename(next, path);
+  CHECK(!of(key).on && of(key).before == "org.kde.image" && of(other).on,
+        "an atomic save with equal size and modification time reloads both profiles");
+
+  std::ofstream(path, std::ios::app) << "DP-4\t1\tvideo\t/v/edited.mp4\t0\t1\t\n";
+  CHECK(of(other).file == "/v/edited.mp4" && !of(key).on, "an in-place edit reloads the saved choices");
+  fs::remove(path);
+  CHECK(!of(other).on && of(other).file.empty(), "deleting the file drops the cached profiles");
+  std::ofstream(path) << original;
+  CHECK(of(key).on && !of(other).on, "recreating the file loads the current profiles");
+  aliasProfiles(path);
+  fs::remove_all(home);
+}
+#endif
 
 int main() {
   CHECK(!Choice{}.on && Choice{}.loop, "off as it comes, and in a loop");
@@ -52,6 +158,9 @@ int main() {
   CHECK(lookScript(0, 0, "").find("'org.kde.image'") != std::string::npos, "the picture there was");
   CHECK(parse("k\t1\trelief\t\t1\t0\t").at("k").mode == kRelief, "Plasma's own, in relief");
   CHECK(restoreScript(0, 0, "").find("org.kde.image") != std::string::npos && restoreScript(0, 0, "org.kde.potd").find("'org.kde.potd'") != std::string::npos, "the one there was, back");
+#ifdef WALLPAPER_FILE_TEST
+  fileReloads();
+#endif
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all ok");
   return failures ? 1 : 0;
 }

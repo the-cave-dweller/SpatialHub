@@ -1,8 +1,12 @@
 #pragma once
 
+#include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 
 namespace videoprofile {
 
@@ -35,6 +39,54 @@ inline bool matchesBrowserPlayback(std::string_view windowTitle, std::string_vie
   const auto suffix = windowTitle.substr(mediaTitle.size());
   return suffix.empty() || suffix.rfind(" - ", 0) == 0 || suffix.rfind(" — ", 0) == 0;
 }
+
+enum class BrowserPlayback { Unavailable, Hidden, Visible };
+
+inline BrowserPlayback browserPlayback(std::string_view windowTitle, std::string_view status,
+                                       std::optional<std::string_view> mediaTitle) {
+  if (status == "Stopped") return BrowserPlayback::Hidden;
+  if ((status != "Playing" && status != "Paused") || !mediaTitle) return BrowserPlayback::Unavailable;
+  return matchesBrowserPlayback(windowTitle, *mediaTitle, status) ? BrowserPlayback::Visible : BrowserPlayback::Hidden;
+}
+
+struct BrowserPlaybackSource {
+  std::string window, app, title, sourceOutput, viewerOutput;
+  uint32_t pid = 0;
+
+  bool operator==(const BrowserPlaybackSource &other) const {
+    return std::tie(window, app, title, sourceOutput, viewerOutput, pid) ==
+           std::tie(other.window, other.app, other.title, other.sourceOutput, other.viewerOutput, other.pid);
+  }
+};
+
+class BrowserPlaybackWatch {
+public:
+  bool follow(BrowserPlaybackSource source) {
+    if (source_ == source) return false;
+    source_ = std::move(source);
+    lastVisibleAt_ = -1.0;
+    ++generation_;
+    return true;
+  }
+
+  uint64_t generation() const { return generation_; }
+
+  void observe(uint64_t generation, BrowserPlayback result, double requestedAt) {
+    if (generation != generation_) return;
+    if (result == BrowserPlayback::Visible) lastVisibleAt_ = requestedAt;
+    if (result == BrowserPlayback::Hidden) lastVisibleAt_ = -1.0;
+  }
+
+  bool visible(double now) const {
+    // With one probe per second, three seconds allow retries without extending the last confirmation indefinitely.
+    return lastVisibleAt_ >= 0.0 && now - lastVisibleAt_ < 3.0;
+  }
+
+private:
+  BrowserPlaybackSource source_;
+  uint64_t generation_ = 0;
+  double lastVisibleAt_ = -1.0;
+};
 
 inline bool matchesYoutubePlayback(std::string_view windowTitle, std::string_view mediaTitle, std::string_view status) {
   if (!youtubeTitle(windowTitle) || !matchesBrowserPlayback(windowTitle, mediaTitle, status)) return false;
