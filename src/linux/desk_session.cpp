@@ -99,7 +99,8 @@ struct Session::Impl {
     int id = 0;
     std::string window;
     videoregions::Box box;   /* where it is now, from 0 to 1 */
-    std::vector<uint8_t> map;
+    // A paint snapshot can keep using this map while the network publishes a newer one.
+    std::shared_ptr<const std::vector<uint8_t>> map;
     int side = 0;
     double askedAt = -10.0, amount = 0.0;
     bool here = true;
@@ -305,11 +306,15 @@ void Session::Impl::run() {
   double relief = 0.0, reliefDrawn = -1.0;
   std::vector<uint8_t> wallMapWas, wallMix;   /* (2.0) the wallpaper's previous map, while the new one comes in (kReliefFade) */
   double wallFade = 1.0;
+  int wallMixStep = -1;
+  double groundRelief = -1.0;
+  int groundWidth = 0, groundHeight = 0;
   std::shared_ptr<const WallpaperReference> referenceUsed;
   bool saverWas = false;
   videoregions::Finder finder;
   bool hubOpen = false;   /* our settings panel is on the screen (see below) */
   std::vector<uint8_t> grounds, rg, top, grey, seenSmall;
+  std::vector<Video> shown;
   constexpr double geometryInterval = 1.0 / 240.0;
   while (!quit.load()) {
     wm.waitAndDispatch((moving || geometryDirty) ? 4 : folkWas ? 12 : 25);
@@ -486,17 +491,26 @@ void Session::Impl::run() {
       if (wallNew) {
         wallNew = false;
         /* (2.0) little by little: swapped at once, the icons and the wallpaper jumped in depth each time the network made it again */
-        if (!wallMapNow.empty() && wallMap.size() == wallMapNow.size()) wallMapWas = wallMapNow, wallFade = 0.0;
+        if (!wallMapNow.empty() && wallMap.size() == wallMapNow.size()) wallMapWas.swap(wallMapNow), wallFade = 0.0;
         else wallMapWas.clear(), wallFade = 1.0;
-        wallMapNow = wallMap, wallSideNow = wallSide, reliefDrawn = -1.0;
+        wallMapNow.swap(wallMap);
+        wallSideNow = wallSide, reliefDrawn = -1.0;
+        wallMixStep = -1;
+        groundRelief = -1.0;
       }
     }
     if (wallFade < 1.0) {
       wallFade = std::min(1.0, wallFade + dt / kReliefFade);
       reliefDrawn = -1.0, again = true;
-      wallMix.resize(wallMapNow.size());
       const int f = (int)std::lround(256.0 * wallFade);
-      for (size_t k = 0; k < wallMapNow.size() && k < wallMapWas.size(); k++) wallMix[k] = (uint8_t)((wallMapWas[k] * (256 - f) + wallMapNow[k] * f) >> 8);
+      // A repeated step has the same bytes. Step 256 already equals the new map.
+      if (f != wallMixStep) {
+        wallMix.resize(wallMapNow.size());
+        for (size_t k = 0; k < wallMapNow.size() && k < wallMapWas.size(); ++k)
+          wallMix[k] = (uint8_t)((wallMapWas[k] * (256 - f) + wallMapNow[k] * f) >> 8);
+        wallMixStep = f;
+        groundRelief = -1.0;
+      }
     }
     folkWas = folkNow;
     if (folkNow >= 1 && folkNow <= 4) {
@@ -527,7 +541,6 @@ void Session::Impl::run() {
     const double reliefGoal = (chosen == kRelief3d || chosen == kMoving) && !wallMapNow.empty() ? 1.0 : 0.0;
     relief += std::max(-dt / 0.6, std::min(dt / 0.6, reliefGoal - relief));
     if (relief != reliefDrawn) again = true;
-    std::vector<Video> shown;
     bool changing = false;
     {
       std::lock_guard<std::mutex> g(lock);
@@ -547,7 +560,7 @@ void Session::Impl::run() {
         known->box = r.box, known->here = true;
       }
       for (Video &v : videos) {
-        const double goal = v.here && !v.map.empty() ? 1.0 : 0.0, was = v.amount;
+        const double goal = v.here && v.map ? 1.0 : 0.0, was = v.amount;
         v.amount += std::max(-dt / 0.5, std::min(dt / 0.5, goal - v.amount));
         changing = changing || v.amount != was;
       }
@@ -604,10 +617,14 @@ void Session::Impl::run() {
       }
       std::vector<Content> contents;
       for (const Video &v : shown)
-        if (!v.map.empty())
+        if (v.map)
           contents.push_back({v.window, screen.x + v.box.x0 * screen.w, screen.y + v.box.y0 * screen.h, screen.x + v.box.x1 * screen.w, screen.y + v.box.y1 * screen.h,
-                              v.map.data(), v.side, v.side, v.amount});
-      if (relief > 0.0 && relief != reliefDrawn) groundOf(wallFade < 1.0 && wallMix.size() == wallMapNow.size() ? wallMix : wallMapNow, wallSideNow, w, h, relief, ground);
+                              v.map->data(), v.side, v.side, v.amount});
+      if (relief > 0.0 && relief != reliefDrawn && (relief != groundRelief || w != groundWidth || h != groundHeight)) {
+        groundOf(wallFade < 1.0 && wallMix.size() == wallMapNow.size() ? wallMix : wallMapNow, wallSideNow, w, h, relief, ground);
+        groundRelief = relief;
+        groundWidth = w, groundHeight = h;
+      }
       reliefDrawn = relief;
       paint(stack, depths, screen.x, screen.y, screen.w, screen.h, w, h, grounds, &top, &moves.loose, relief > 0.0 ? &ground : nullptr);
       size_t open = 0;
@@ -637,6 +654,7 @@ void Session::Impl::run() {
       }
       painted++, paintMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
     }
+    shown.clear();
   }
 }
 
@@ -751,8 +769,13 @@ void Session::Impl::net() {
       continue;
     }
     netMaps++, netMs += depth.lastMs();
-    for (Video &v : videos)
-      if (v.id == part.id) v.map.swap(out), v.side = depth.size(), videosMoved = true;
+    for (Video &v : videos) {
+      if (v.id != part.id) continue;
+      v.map = out.empty() ? nullptr : std::make_shared<const std::vector<uint8_t>>(std::move(out));
+      v.side = depth.size();
+      videosMoved = true;
+      break;
+    }
   }
 #endif
 }
