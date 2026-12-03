@@ -2,11 +2,13 @@
 
 [English](README.md)
 
-SpatialHub es un runtime de Linux para juegos, vídeo y escritorio. Maneja el 3D sin gafas del **Samsung Odyssey 3D G90XF** y funciona como **ShaderHub** en pantallas normales.
+<p align="center"><img src="docs/img/readme/es/banner.svg" width="960" alt="SpatialHub lleva el 3D sin gafas al Odyssey. ShaderHub lleva los efectos, el reescalado y la generación de cuadros a las pantallas normales."></p>
+
+SpatialHub es un runtime de profundidad hecho en C++ y Vulkan. Usa la profundidad que ya dibujan los juegos para crear dos vistas en el **Samsung Odyssey 3D G90XF**. También convierte vídeos, da relieve al escritorio y usa mapas de profundidad para aplicar efectos en pantallas normales.
 
 ## Instalar
 
-**[Descarga la última versión](https://github.com/the-cave-dweller/SpatialHub/releases/latest)** para **Linux x86-64**. Elige el archivo que lleva el nombre de tu distribución y ábrelo con tu instalador de paquetes.
+**[Descarga la última versión](https://github.com/the-cave-dweller/SpatialHub/releases/latest)** para **Linux x86-64**. Elige el paquete que lleva el nombre de tu distribución y ábrelo con tu instalador de paquetes.
 
 | Distribución | Paquete |
 | --- | --- |
@@ -14,40 +16,87 @@ SpatialHub es un runtime de Linux para juegos, vídeo y escritorio. Maneja el 3D
 | Debian 13, Ubuntu 24.04 y 26.04 | `.deb` |
 | Fedora (elige tu versión) y openSUSE Tumbleweed | `.rpm` |
 
-Después de instalar el paquete por primera vez, arranca el servicio desde tu sesión de **KDE Plasma con Wayland**.
+La primera vez que instales un paquete nativo, inicia el servicio desde tu sesión **KDE Plasma con Wayland**. Después abre **SpatialHub** en el menú de aplicaciones.
 
 ```bash
 spatialhub service enable && spatialhub service start
 ```
 
-Abre **SpatialHub** desde el menú de aplicaciones o ejecuta `spatialhub-panel`.
-
-**¿Ya lo tienes?** Abre **Versión** en el hub para buscar e instalar la actualización. El comando actual es `spatialhub update`. Las instalaciones nativas usan el paquete de tu distribución y su gestor. Si instalaste desde el código, se usa el archivo precompilado que corresponda cuando esté disponible.
+**¿Ya lo tienes?** Abre **Versión** en el hub. El actualizador verifica el paquete de tu distribución y lo instala con su gestor. Si instalaste desde el código, busca un archivo precompilado compatible. En terminal, el comando actual es `spatialhub update`.
 
 <details>
-<summary>Instalar desde una copia del repositorio</summary>
+<summary>Instalar desde el código o desde un paquete descargado</summary>
 
-Ejecuta `./install.sh` para compilar e instalar, o `./install.sh --native RUTA_DEL_PAQUETE` si ya descargaste el paquete. Consulta los [requisitos de compilación](docs/GUIA.md#compilar-e-instalar).
+Desde una copia del repositorio, ejecuta `./install.sh` para compilar e instalar. Si ya bajaste un paquete, `./install.sh --native RUTA_DEL_PAQUETE` lo abre con el gestor de tu distribución. [Requisitos y compilación](docs/GUIA.md#compilar-e-instalar)
 
 </details>
 
-## Lo que puedes hacer
+## La profundidad que ya dibuja el juego
 
-<p align="center"><img src="docs/img/readme/es/banner.svg" width="960" alt="SpatialHub en azul y ShaderHub en rojo, dos modos del mismo runtime Vulkan"></p>
+En títulos Vulkan compatibles, SpatialHub lee el mapa de profundidad que genera el juego al dibujar la escena. Ese mapa ya distingue al personaje de la pared que tiene detrás. Si el juego no comparte su profundidad, puedes usar la conversión a partir de la imagen.
 
-- **Juega con la profundidad del propio juego.** SpatialHub puede leerla en títulos Vulkan compatibles o calcularla a partir de la imagen. Guarda tus efectos por juego. Los juegos que abras desde el hub usan el monitor elegido.
-- **Dale a YouTube sus propios ajustes.** Los demás vídeos usan el perfil general. Cambia entre conversión y 3D lado a lado, ajusta los efectos durante la reproducción y vuelve a Full 3D al salir del vídeo en el Odyssey.
-- **Usa todo el escritorio en 3D.** Full 3D separa las ventanas en capas que siguen el movimiento de tu cabeza. Plasma conserva sus paneles y el escritorio admite fondos de vídeo y salvapantallas 3D.
-- **Aplica shaders en una pantalla normal.** ShaderHub añade efectos, reescalado y generación de cuadros a juegos y vídeo.
-- **Manéjalo desde el sillón.** El botón central abre una rueda para escritorio, vídeo o juego. En la pestaña Gamepad puedes probar los botones y la vibración y cambiar los controles de SpatialHub por modo.
+<p align="center"><img src="docs/img/readme/game-and-depth.png" width="960" alt="Cyberpunk 2077 junto al mapa que lee SpatialHub. El interior del auto está en tonos claros y la calle, más lejos, en tonos oscuros."></p>
+<p align="center"><sub>Cyberpunk 2077 y su profundidad. Cuanto más claro el píxel, más cerca está del jugador.</sub></p>
 
-<p align="center"><img src="docs/img/readme/game-and-depth.png" width="900" alt="Cyberpunk 2077 junto a su mapa de profundidad, con el interior del coche más claro que la calle"></p>
+- **Nativa, DLSS y Neural.** Cada opción obtiene la profundidad de una fuente distinta. En Nativa y DLSS, el visor compara los contornos del mapa con la imagen antes de modificar el suavizado al mover la cámara.
+- **Modo OEM.** Usa la profundidad de juegos compatibles y coloca la mayor parte del relieve detrás de la pantalla. El modo Rendimiento también puede estimar un mapa a partir de la imagen para los efectos.
+- **HDR por ojo.** La conversión de color se hace antes del tramado para evitar que el brillo de un ojo se mezcle con el otro. El visor sigue usando la calibración del monitor.
 
-Ejecuta `spatialhub environment` para ver qué funciona en tu equipo. [Compatibilidad de escritorios](docs/ESCRITORIOS.md)
+<p align="center"><img src="docs/img/readme/es/hdr.svg" width="960" alt="Cómo se convierte el color de cada ojo antes de entrelazar los dos para la lente."></p>
+
+## Full 3D en el escritorio
+
+Las ventanas pueden quedar delante del cristal, en su plano o detrás. Al mover la cabeza, las capas se desplazan a distinta velocidad. Con **Mirada e inclinación**, la ventana activa puede inclinarse con tu postura mientras el fondo sigue el paralaje. **Centrar postura** vuelve a medir tu posición desde el hub.
+
+Si el paralaje descubre parte de una ventana tapada, el visor puede tomar el borde real de una captura auxiliar de KWin. El panel de Plasma conserva su plano y, cuando sales de 3D, SpatialHub guarda los ajustes del monitor hasta que KDE confirma que recuperó la resolución y el refresco anteriores.
+
+<p align="center"><img src="docs/img/readme/screensavers-windows.png" width="960" alt="Esqueletos bailando delante y detrás de las ventanas del escritorio. Uno baila sobre el borde de una ventana."></p>
+
+Cada monitor tiene su fondo y su salvapantallas. Los fondos de vídeo pueden ir en bucle o conservar el último cuadro. En Full 3D, un vídeo SBS aporta dos vistas; los gatitos y pingüinos también pueden caminar por tus ventanas. El fondo de vídeo se puede pausar cuando entras a un juego o vídeo a pantalla completa y reanudarse al volver.
+
+<p align="center">
+  <img src="docs/img/readme/toasters-windows.png" width="454" alt="Tostadores cromados con alas que esquivan las ventanas">
+  <img src="docs/img/readme/kittens-windows.png" width="454" alt="Gatitos que caminan sobre las ventanas">
+</p>
+
+[Escenas y créditos de los salvapantallas](docs/SCREENSAVERS-3D.md)
+
+En una prueba de CPU con ventanas y fondo en movimiento, preparar el mismo mapa de profundidad del escritorio pasó de **6,4 ms a 1,55 ms**. [Cambios de la 2.6](CAMBIOS.md)
+
+## Vídeo y efectos en 3D o en 2D
+
+YouTube tiene sus propios ajustes de profundidad, reescalado y generación de cuadros. Los demás vídeos usan el perfil general. Desde la pastilla puedes alternar entre conversión y vídeo 3D lado a lado (SBS), abrir Efectos con vista previa o cambiar la generación de cuadros mientras se reproduce.
+
+En una pantalla normal, **ShaderHub** usa mapas de profundidad para los sombreadores que los necesitan. **CRT Beam** en Automático sigue el refresco de una pantalla digital de frecuencia fija y respeta lo que guardaste en el perfil. Puedes guardar efectos para un juego concreto y conservar aparte tus preajustes generales.
+
+<p align="center">
+  <img src="docs/img/readme/es/panel-spatialhub.png" width="454" alt="Panel azul de SpatialHub en un monitor 3D">
+  <img src="docs/img/readme/es/panel-shaderhub.png" width="454" alt="Panel rojo de ShaderHub en una pantalla normal">
+</p>
+
+## El hub y el mando
+
+El hub reúne las carátulas de Steam, Heroic, Lutris y Faugus. Puedes seleccionar el monitor de destino antes de abrir un juego. En pantallas ultrawide, la biblioteca y los ajustes pueden quedar visibles a la vez.
+
+El botón central abre una **rueda** en escritorio, vídeo y juegos. Elige con el stick izquierdo y confirma con A. Desde ahí puedes abrir Efectos, Depuración o, en un juego de Steam, su superposición. En la pestaña **Gamepad** puedes probar botones, ejes y vibración y guardar controles por modo.
+
+- **Escritorio.** El stick izquierdo mueve el cursor, la cruceta selecciona y el derecho desplaza páginas. Start alterna entre maximizar una ventana y devolverla a su tamaño anterior.
+- **Vídeo.** En YouTube, los gatillos avanzan y retroceden. LB y RB ajustan el volumen. B vuelve al vídeo al salir de Efectos.
+- **Juego.** Una pulsación de Vista llega al juego. Dos seguidas muestran la guía lateral y ceden el mando al hub. Si el botón central está asignado a SpatialHub, B o el propio botón central pueden cerrar la superposición de Steam.
+
+## Compatibilidad
+
+| | |
+| --- | --- |
+| **Escritorio** | La integración completa está pensada para **KDE Plasma con Wayland**. `spatialhub environment` muestra qué funciones hay en tu sesión. [Compatibilidad de escritorios](docs/ESCRITORIOS.md) |
+| **GPU** | Vulkan 1.3. La profundidad de juegos se ha probado en NVIDIA y en una escena de prueba con AMD. |
+| **3D sin gafas** | Samsung Odyssey 3D G90XF. Conecta su cable USB-B para la cámara y la lente. `spatialhub doctor` comprueba qué detecta el runtime. |
+| **Otras plataformas** | Los paquetes de esta versión son para Linux. [Estado de Windows y macOS](docs/PLATFORMS.md) |
 
 ## Guías y créditos
 
-- [Guía](docs/GUIA.md) · [Referencia](docs/REFERENCIA.md) · [Cambios](CAMBIOS.md)
-- [Contribuir y compatibilidad](CONTRIBUTING.md) · [Licencias](LICENSES/README) · [Créditos](docs/REFERENCIA.md#créditos)
+- [Guía](docs/GUIA.md) · [Referencia](docs/REFERENCIA.md) · [Cambios de la 2.6](CAMBIOS.md)
+- [Cómo se lee la profundidad](docs/PROFUNDIDAD-FSR.md) · [Mediciones de rendimiento](docs/RUNTIME-PERFORMANCE.md)
+- [Contribuir](CONTRIBUTING.md) · [Licencias](LICENSES/README) · [Créditos](docs/REFERENCIA.md#créditos)
 
-SpatialHub usa **CC BY-NC-SA 4.0**. Si te sirve y te nace apoyar el proyecto, puedes [invitarle un café a su desarrollador](https://paypal.me/thecavedweller).
+SpatialHub usa **CC BY-NC-SA 4.0**. El proyecto toma como referencia el trabajo de macdissey-3d y Linux 3D SBS Player. Si te sirve y te nace apoyarlo, puedes [invitarle un café a su desarrollador](https://paypal.me/thecavedweller).
