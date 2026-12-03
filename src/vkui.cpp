@@ -1595,7 +1595,7 @@ void Hud::drawEdgeHint(int vw, int vh, const float accent[3]) {
   fuente_ = font;
 }
 
-static const float kOemPurple[3] = {0xA8 / 255.0f, 0x5C / 255.0f, 0xF6 / 255.0f};   /* (v1.48) the OEM mode's */
+static constexpr auto kOemPurple = marca::kOemAccent;
 
 /* (v1.48) the OEM mode's notice: a title, what it can do and the two buttons. Where the mouse is still the game's, the shortcut
    that takes it */
@@ -1992,22 +1992,14 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
 /* the accent of the viewer's pill and FPS box: the network's blue, the performance mode's amber, DLSS's green, the OEM mode's
    purple or ShaderHub's red */
 void Hud::pillAccent(float out[3]) const {
-  const bool amber = st_.rendimiento || (st_.panel && st_.sinRedPanel);
-  out[0] = amber ? 0xDE / 255.0f : 0.40f, out[1] = amber ? 0xAA / 255.0f : 0.72f, out[2] = amber ? 0x7C / 255.0f : 1.0f;
-  if (st_.dlssLive && !amber) out[0] = 0x76 / 255.0f, out[1] = 0xB9 / 255.0f, out[2] = 0.0f;   /* (v1.45) DLSS, in green */
-  if (st_.depthSource == depthmem::kOem)
-    for (int k = 0; k < 3; k++) out[k] = kOemPurple[k];   /* (v1.48) the OEM mode, in purple */
-  if (st_.pastilla2D || (st_.panel && st_.sin3D))
-    for (int k = 0; k < 3; k++) out[k] = marca::rojo()[k];   /* (v1.18) ShaderHub, in red */
+  const auto accent = st_.controllerAccent.value_or(marca::accent(st_.pastilla2D || st_.sin3D,
+      st_.rendimiento || ((st_.panel || st_.ask) && st_.sinRedPanel),
+      (st_.panel || st_.ask) ? st_.oemPanel : st_.depthSource == depthmem::kOem, st_.dlssLive));
+  std::copy(accent.begin(), accent.end(), out);
 }
 
 void Hud::cursorAccent(float out[3]) const {
-  if (!st_.panel && !st_.ask) return pillAccent(out);
-  if (st_.sin3D || st_.pastilla2D) {
-    for (int k = 0; k < 3; k++) out[k] = marca::rojo()[k];
-  } else {
-    for (int k = 0; k < 3; k++) out[k] = (float)((pal_.acento >> (16 - 8 * k)) & 0xFFu) / 255.0f;
-  }
+  pillAccent(out);
 }
 
 /* (v1.38) the FPS box as it is seen, next to its tile's menu. (v1.40) Really the same: drawn where the viewer draws it (the

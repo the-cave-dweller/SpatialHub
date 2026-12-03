@@ -97,6 +97,9 @@ struct WindowMonitor::Impl {
   }
 
   ~Impl() {
+#ifdef ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION
+    if (pendingStack) org_kde_plasma_stacking_order_destroy(pendingStack);
+#endif
     for (Entry *e : entries)
       if (e->obj) org_kde_plasma_window_destroy(e->obj);
     for (Entry *e : entries) delete e;
@@ -182,6 +185,16 @@ struct WindowMonitor::Impl {
     bool done = false;
   };
 #ifdef ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION   /* (2.0) version 17: older XMLs do not have it */
+  std::vector<std::string> pendingOrder;
+  Stack pendingReply;
+  org_kde_plasma_stacking_order *pendingStack = nullptr;
+  std::chrono::steady_clock::time_point requestedAt{};
+
+  org_kde_plasma_stacking_order *askStackingOrder(Stack &result) {
+    auto *request = org_kde_plasma_window_management_get_stacking_order(mgr);
+    if (request) org_kde_plasma_stacking_order_add_listener(request, &stackListener, &result);
+    return request;
+  }
   static void stackWindow(void *data, org_kde_plasma_stacking_order *, const char *uuid) {
     Stack *s = static_cast<Stack *>(data);
     if (s && s->uuids && uuid) s->uuids->push_back(uuid);
@@ -701,12 +714,11 @@ bool WindowMonitor::stackingOrder(std::vector<std::string> *uuids, std::string *
   }
   Impl::Stack acum;
   acum.uuids = uuids;
-  org_kde_plasma_stacking_order *pila = org_kde_plasma_window_management_get_stacking_order(d->mgr);
+  org_kde_plasma_stacking_order *pila = d->askStackingOrder(acum);
   if (!pila) {
     if (err) *err = "el compositor no devolvio el orden de apilamiento";
     return false;
   }
-  org_kde_plasma_stacking_order_add_listener(pila, &Impl::stackListener, &acum);
   flush();
   for (int ronda = 0; ronda < 40 && !acum.done; ++ronda)
     if (waitAndDispatch(100) <= 0) break;
@@ -716,6 +728,40 @@ bool WindowMonitor::stackingOrder(std::vector<std::string> *uuids, std::string *
     return false;
   }
   return true;
+#endif
+}
+
+bool WindowMonitor::requestStackingOrder() {
+#ifdef ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION
+  if (!d->mgr || wl_proxy_get_version((wl_proxy *)d->mgr) < ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION)
+    return false;
+  const auto now = std::chrono::steady_clock::now();
+  if (d->pendingStack) {
+    if (d->pendingReply.done || now - d->requestedAt < std::chrono::milliseconds(250)) return false;
+    org_kde_plasma_stacking_order_destroy(d->pendingStack);
+  }
+  d->pendingOrder.clear();
+  d->pendingReply = {&d->pendingOrder, false};
+  d->pendingStack = d->askStackingOrder(d->pendingReply);
+  if (!d->pendingStack) return false;
+  d->requestedAt = now;
+  flush();
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool WindowMonitor::takeStackingOrder(std::vector<std::string> &uuids) {
+#ifdef ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION
+  if (!d->pendingStack || !d->pendingReply.done) return false;
+  org_kde_plasma_stacking_order_destroy(d->pendingStack);
+  d->pendingStack = nullptr;
+  uuids.swap(d->pendingOrder);
+  return true;
+#else
+  (void)uuids;
+  return false;
 #endif
 }
 

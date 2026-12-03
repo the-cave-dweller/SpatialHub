@@ -10,6 +10,7 @@
 #include <map>
 #include <poll.h>
 #include <string.h>
+#include <utility>
 #include <wayland-client.h>
 
 struct IdleWatch::Impl {
@@ -22,12 +23,16 @@ struct IdleWatch::Impl {
   uint32_t version = 0;
   struct Wait {
     ext_idle_notification_v1 *obj = nullptr;
-    bool idle = false;
+    bool idle = false, resumed = false;
   };
   std::map<int, Wait> waits;
 
   static void idled(void *w, ext_idle_notification_v1 *) { static_cast<Wait *>(w)->idle = true; }
-  static void resumed(void *w, ext_idle_notification_v1 *) { static_cast<Wait *>(w)->idle = false; }
+  static void resumed(void *w, ext_idle_notification_v1 *) {
+    auto &wait = *static_cast<Wait *>(w);
+    wait.idle = false;
+    wait.resumed = true;
+  }
   static void global(void *data, wl_registry *r, uint32_t name, const char *iface, uint32_t version) {
     Impl *d = static_cast<Impl *>(data);
     if (!strcmp(iface, wl_seat_interface.name) && !d->seat) d->seat = static_cast<wl_seat *>(wl_registry_bind(r, name, &wl_seat_interface, 1));
@@ -104,7 +109,8 @@ void IdleWatch::watch(const std::vector<int> &ms) {
 void IdleWatch::step(int wait) {
 #ifdef HAVE_IDLE_NOTIFY
   if (!d->display) return;
-  while (wl_display_prepare_read(d->display) != 0) wl_display_dispatch_pending(d->display);
+  while (wl_display_prepare_read(d->display) != 0)
+    if (wl_display_dispatch_pending(d->display) < 0) return;
   wl_display_flush(d->display);
   pollfd p{wl_display_get_fd(d->display), POLLIN, 0};
   if (::poll(&p, 1, wait) > 0 && (p.revents & POLLIN)) wl_display_read_events(d->display);
@@ -113,6 +119,15 @@ void IdleWatch::step(int wait) {
 #else
   ::poll(nullptr, 0, wait);
 #endif
+}
+
+bool IdleWatch::takeResumed(int ms) {
+#ifdef HAVE_IDLE_NOTIFY
+  if (auto it = d->waits.find(ms); it != d->waits.end()) return std::exchange(it->second.resumed, false);
+#else
+  (void)ms;
+#endif
+  return false;
 }
 
 bool IdleWatch::idle(int ms) const {

@@ -6,6 +6,11 @@
 
 namespace deskmouse {
 
+inline bool otherInput(bool resumed, double now, double lastSynthetic) {
+  // KWin reports all seat activity, including the controller's virtual mouse.
+  return resumed && now - lastSynthetic >= 0.045;
+}
+
 constexpr float kDead = 0.12f;      /* a stick at rest wanders past 0.1 (Heronite measures 0.18 for worn ones) */
 constexpr double kSpeed = 1400.0;   /* the pointer's points per second at full tilt (libinput's acceleration goes on top) */
 constexpr double kSlow = 40.0;      /* and just past the dead zone: aiming at a small button */

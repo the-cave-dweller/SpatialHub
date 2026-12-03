@@ -20,6 +20,7 @@ public:
   void watch(const std::vector<int> &ms);
   /* what came in, waiting up to `wait` ms */
   void step(int wait);
+  bool takeResumed(int ms);
   /* has it gone that long without being used? */
   bool idle(int ms) const;
 

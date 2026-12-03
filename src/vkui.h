@@ -19,8 +19,10 @@
 #include "pad_window_frame.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -382,6 +384,7 @@ public:
     bool padCarousel = false;
     /* (2.0) the controller's buttons on the desktop, while it is the mouse (the service's own layer, above the panels): that alone */
     bool padDeskHints = false;
+    std::optional<std::array<float, 3>> controllerAccent;
     bool compactDepthCard = false, compactDepthMissing = false, desktopDepthView = false;
     struct HeadPosePreview {
       bool visible = false, valid = false;

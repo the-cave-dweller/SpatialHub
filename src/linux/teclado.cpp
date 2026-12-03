@@ -1,6 +1,7 @@
 /* teclado.cpp — the controller's on-screen keyboard as KWin's input method (see teclado.h): the process KWin starts, its panel, what it writes,
    and the service's end of the socket */
 #include "teclado.h"
+#include "marca.h"
 #include "util.h"
 
 #include <algorithm>
@@ -231,6 +232,7 @@ constexpr uint32_t kPurposeDigits = 2, kPurposeNumber = 3, kPurposePhone = 4;
 struct Output {
   wl_output *obj = nullptr;
   uint32_t name = 0;
+  std::string connector;
   zxdg_output_v1 *xdg = nullptr;
   int lw = 0, lh = 0;   /* logical size (xdg_output) */
   int pw = 0, ph = 0;   /* its mode, in pixels */
@@ -321,6 +323,8 @@ struct Kb {
   /* the service */
   int listenFd = -1, svcFd = -1;
   bool lead = false;
+  std::string accentOutput;
+  double accentReadAt = -10.0;
 #ifdef HAVE_SDBUS
   sd_bus *bus = nullptr;
 #endif
@@ -331,6 +335,22 @@ struct Kb {
     for (const auto &o : outs)
       if (o->lw > 0) return o.get();
     return outs.empty() ? nullptr : outs.front().get();
+  }
+  void updateAccent(double now) {
+    if (!surf) return;
+    const auto *where = screen();
+    const std::string output = where ? where->connector : std::string{};
+    if (output == accentOutput && now - accentReadAt < 1.0) return;
+    accentOutput = output;
+    accentReadAt = now;
+    const auto hub = ajuste::leerEstadoHub();
+    const auto pid = hub.find("runtime_viewer_pid"), output3d = hub.find("pantalla");
+    const auto conf = ajuste::leerServeConf();
+    const auto fast = conf.find("exp_sin_red");
+    const bool performance = fast != conf.end() && (fast->second == "si" || fast->second == "suelo" || fast->second == "imagen");
+    const auto accent = marca::accentForOutput(output, output3d == hub.end() ? "" : output3d->second,
+        performance, rutaEstadoOdyssey("acento-cursor"), pid == hub.end() ? -1 : std::strtol(pid->second.c_str(), nullptr, 10));
+    if (hud.state().controllerAccent != accent) hud.state().controllerAccent = accent, dirty = true;
   }
   void layout() {
     const Output *o = screen();
@@ -440,6 +460,7 @@ struct Kb {
     if (frac) wp_fractional_scale_v1_destroy(frac), frac = nullptr;
 #endif
     if (psurf) zwp_input_panel_surface_v1_destroy(psurf), psurf = nullptr;
+    accentReadAt = -10.0;
     if (surf) wl_surface_destroy(surf), surf = nullptr;
     on = nullptr;
   }
@@ -762,7 +783,9 @@ struct Kb {
   static void xdgPosition(void *, zxdg_output_v1 *, int32_t, int32_t) {}
   static void xdgSize(void *data, zxdg_output_v1 *, int32_t w, int32_t h) { static_cast<Output *>(data)->lw = w, static_cast<Output *>(data)->lh = h; }
   static void xdgDone(void *, zxdg_output_v1 *) {}
-  static void xdgName(void *, zxdg_output_v1 *, const char *) {}
+  static void xdgName(void *data, zxdg_output_v1 *, const char *name) {
+    static_cast<Output *>(data)->connector = name ? name : "";
+  }
   static void xdgDescription(void *, zxdg_output_v1 *, const char *) {}
   static constexpr zxdg_output_v1_listener kXdg = {xdgPosition, xdgSize, xdgDone, xdgName, xdgDescription};
 
@@ -1026,6 +1049,7 @@ struct Kb {
       if (listenFd >= 0 && (fds[1].revents & POLLIN)) acceptService();
       if (svcFd >= 0 && (fds[2].revents & (POLLIN | POLLHUP | POLLERR))) readService(t);
       timers(t);
+      updateAccent(nowSec());
       if (dirty) paint();
     }
     note("the connection closed");
