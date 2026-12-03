@@ -103,11 +103,17 @@ On a standard display, **ShaderHub** supplies depth maps to the shaders that nee
 
 On **21:9 and 32:9**, game covers and settings can stay visible at the same time. The hub adapts to the space available on each display. Choose the screen for your games from its tab. If the hub is open on a different screen, the destination display shows a notice.
 
+<p align="center"><img src="docs/img/readme/ultrawide-2.6.webp" width="960" alt="A 21:9 SpatialHub preview with game covers on the left and the selected display settings on the right."></p>
+<p align="center"><sub>The 2.6 hub on a 21:9 canvas with a sample library.</sub></p>
+
 ## Full controller navigation
 
 The hub brings together covers from Steam, Heroic, Lutris and Faugus. Use the D-pad to move through the library and Settings, A to confirm and B to go back. The left stick moves the cursor and the right stick scrolls pages. In Effects, the triggers move the live comparison.
 
 The Guide button opens a **wheel** on the desktop, in video and in games. Select with the left stick and confirm with A. From the wheel you can open Effects, Diagnostics or the Steam overlay in a Steam game. The **Gamepad** tab tests buttons, axes and rumble and saves controls per mode.
+
+<p align="center"><img src="docs/img/readme/gamepad-2.6.png" width="960" alt="The game wheel highlighting the Steam overlay beside the Gamepad tab with live inputs, rumble and remapping for desktop, video and games."></p>
+<p align="center"><sub>The game wheel and the Gamepad tab as rendered by the 2.6 hub.</sub></p>
 
 - **Desktop.** The wheel lets you move and resize windows that support it. Start toggles between a maximized window and its previous size.
 - **Video.** In YouTube, the triggers skip back and forward. LB and RB change the volume. B takes you back to video from Effects.
