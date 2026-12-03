@@ -670,58 +670,60 @@ void VkWeave::drawCursor(VkCommandBuffer cb, VkRenderingInfo &ri, VkRenderingAtt
   vkCmdEndRendering(cb);
 }
 
-void VkWeave::writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer ubo, VkImageView finoView, VkImageView revealView) {
-  const VkSampler samp = dev_->sampler();
-  /* without a refining pass binding 5 carries the spare black image: the shader does not read it, but a binding always has
-     to point to something valid */
-  VkDescriptorImageInfo si[9] = {{samp, srcView, VK_IMAGE_LAYOUT_GENERAL},
-                                 {samp, corrA_.view, VK_IMAGE_LAYOUT_GENERAL},
-                                 {samp, corrB_.view, VK_IMAGE_LAYOUT_GENERAL},
-                                 {samp, depth_.view, VK_IMAGE_LAYOUT_GENERAL},
-                                 {samp, finoView ? finoView : black_.view, VK_IMAGE_LAYOUT_GENERAL},
-                                 {samp, wall_.valid() ? wall_.view : sal_.valid() ? sal_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL},
-                                 {samp, saverC_.valid() ? saverC_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL},
-                                 {samp, saverD_.valid() ? saverD_.view : black_.view, VK_IMAGE_LAYOUT_GENERAL},
-                                 {samp, revealView ? revealView : black_.view, VK_IMAGE_LAYOUT_GENERAL}};
-  VkDescriptorBufferInfo bi{ubo, 0, kUboBytes};
-  VkWriteDescriptorSet wr[10]{};
-  for (int i = 0; i < 3; i++) {
-    wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    wr[i].dstSet = set;
-    wr[i].dstBinding = (uint32_t)i;
-    wr[i].descriptorCount = 1;
-    wr[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    wr[i].pImageInfo = &si[i];
+void VkWeave::writeWeaveSet(VkDescriptorSet set, VkBuffer ubo, const WeaveImages &images, WeaveBindings *bindings) {
+  const VkSampler sampler = dev_->sampler();
+  const bool sameSampler = bindings && bindings->sampler == sampler;
+  const std::array<VkImageView, kWeaveImageBindings> views = {
+      images.source, corrA_.view, corrB_.view, depth_.view,
+      images.refinement ? images.refinement : black_.view,
+      wall_.valid() ? wall_.view : sal_.valid() ? sal_.view : black_.view,
+      saverC_.valid() ? saverC_.view : black_.view,
+      saverD_.valid() ? saverD_.view : black_.view,
+      images.reveal ? images.reveal : black_.view};
+  const VkDescriptorBufferInfo bufferInfo{ubo, 0, kUboBytes};
+  std::array<VkDescriptorImageInfo, kWeaveImageBindings> imageInfos;
+  std::array<VkWriteDescriptorSet, kWeaveImageBindings + 1> writes;
+  uint32_t count = 0;
+  for (uint32_t i = 0; i < views.size(); ++i) {
+    // The frame generator and effect chain can recycle source views outside this class.
+    const bool external = i == 0 && images.externalSource;
+    if (sameSampler && !external && views[i] && bindings->views[i] == views[i]) continue;
+    imageInfos[i] = {sampler, views[i], VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet &write = writes[count++];
+    write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = set;
+    write.dstBinding = i < 3 ? i : i + 1;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    write.pImageInfo = &imageInfos[i];
+    if (bindings) bindings->views[i] = external ? VK_NULL_HANDLE : views[i];
   }
-  wr[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-  wr[3].dstSet = set;
-  wr[3].dstBinding = 3;
-  wr[3].descriptorCount = 1;
-  wr[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-  wr[3].pBufferInfo = &bi;
-  wr[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-  wr[4].dstSet = set;
-  wr[4].dstBinding = 4;
-  wr[4].descriptorCount = 1;
-  wr[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  wr[4].pImageInfo = &si[3];
-  wr[5].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-  wr[5].dstSet = set;
-  wr[5].dstBinding = 5;
-  wr[5].descriptorCount = 1;
-  wr[5].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  wr[5].pImageInfo = &si[4];
-  wr[6].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-  wr[6].dstSet = set;
-  wr[6].dstBinding = 6;
-  wr[6].descriptorCount = 1;
-  wr[6].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-  wr[6].pImageInfo = &si[5];
-  for (uint32_t i = 7; i < 10; i++) {   /* Desktop scenes and the reveal strip */
-    wr[i] = wr[6];
-    wr[i].dstBinding = i, wr[i].pImageInfo = &si[i - 1];
+  if (!bindings || bindings->ubo != ubo) {
+    VkWriteDescriptorSet &write = writes[count++];
+    write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = set;
+    write.dstBinding = 3;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    write.pBufferInfo = &bufferInfo;
   }
-  vkUpdateDescriptorSets(dev_->device(), 10, wr, 0, nullptr);
+  if (count) vkUpdateDescriptorSets(dev_->device(), count, writes.data(), 0, nullptr);
+  if (bindings) {
+    bindings->sampler = sampler;
+    bindings->ubo = ubo;
+  }
+}
+
+void VkWeave::destroyDescriptorImage(VkImg &image) {
+  // Clear references before Vulkan can recycle the handle for a different view.
+  if (image.view) {
+    for (FrameSlot &slot : slots_) {
+      for (WeaveBindings *bindings : {&slot.weaveBindings, &slot.refineBindings})
+        std::replace(bindings->views.begin(), bindings->views.end(), image.view, VkImageView{});
+      if (slot.hudAtlas == image.view) slot.hudAtlas = VK_NULL_HANDLE;
+    }
+  }
+  dev_->destroyImg(image);
 }
 
 void VkWeave::writeHudSet(VkDescriptorSet set, VkImageView atlasView) {
@@ -1101,7 +1103,7 @@ bool VkWeave::uploadR8(const uint8_t *px, int w, int h, VkImg &out, std::string 
     return false;
   }
   std::string e2;
-  dev_->destroyImg(out);
+  destroyDescriptorImage(out);
   const VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h * (VkDeviceSize)canales;
   if (!dev_->createImage(w, h, fmt, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, out,
                          &e2)) {
@@ -1148,7 +1150,7 @@ bool VkWeave::uploadRgba8(const uint8_t *px, int w, int h, VkImg &out, std::stri
     return false;
   }
   std::string e2;
-  dev_->destroyImg(out);
+  destroyDescriptorImage(out);
   VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h * 4u;
   if (!dev_->createImage(w, h, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                          out, &e2)) {
@@ -1231,7 +1233,7 @@ void VkWeave::replaceSource(VkImg img, VkFormat memoryFormat) {
   if (next_.img != img.img) {
     // A source replaced before presentation can already be queued for upload or frame generation.
     if (nextMemoryFormat_ != VK_FORMAT_UNDEFINED) waitIdle();
-    dev_->destroyImg(next_);
+    destroyDescriptorImage(next_);
   }
   next_ = img;
   nextMemoryFormat_ = memoryFormat;
@@ -1774,11 +1776,11 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady) {
       for (size_t i = 0; i < keep_.size(); i++)
         if (keep_[i].gen == prevGen) {
           if (keep_[i].memoryFormat != VK_FORMAT_UNDEFINED) {
-            dev_->destroyImg(spareMemorySource_);
+            destroyDescriptorImage(spareMemorySource_);
             spareMemorySource_ = keep_[i].img;
             spareMemoryFormat_ = keep_[i].memoryFormat;
           } else {
-            dev_->destroyImg(keep_[i].img);
+            destroyDescriptorImage(keep_[i].img);
           }
           keep_.erase(keep_.begin() + (long)i);
           break;
@@ -1789,6 +1791,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady) {
   const VkImg *fuenteImg = nullptr;
   for (const Keep &k : keep_)
     if (k.gen == useGen) srcView = k.img.view, fuenteImg = &k.img;
+  bool externalSource = fuenteGenerada_ != VK_NULL_HANDLE;
   if (fuenteGenerada_) srcView = fuenteGenerada_;   /* (v1.18) a generated frame of the video */
   /* (v1.18) the ReShade effects: the weave reads their output. They are run with each new frame of the source, or if a
      setting changed or an effect carries time. And over the video's generated frames too (not before: «son solo de juegos»,
@@ -1806,7 +1809,10 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady) {
          one and not a generated one) */
       correrEfectos = (genConImg ? fuenteGenerada_ != efectosDeGenerada_ : (useGen != efectosGen_ || efectosDeGenerada_ != VK_NULL_HANDLE)) ||
                       efectos_.sucia() || (efectos_.conProfundidad() && depthUsable_ && mapaGen_ != efectosMapaGen_);
-      if (efectosEnPantalla_) srcView = salidaEf;   /* (v1.18) otherwise, only for the effects view */
+      if (efectosEnPantalla_) {
+        srcView = salidaEf;
+        externalSource = true;
+      }
     } else {
       efectosGen_ = -1;
     }
@@ -1817,8 +1823,13 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady) {
   const bool showReveal = finoEnUso_ && revealFrame_ && (uploadReveal || revealFrame_ == revealUploaded_.lock());
   const bool clearReveal = !showReveal && revealContainsPixels_;
   if (showReveal) revealParams(uboData_);
-  writeWeaveSet(s.weave, srcView, s.ubo, finoEnUso_ ? fino_.view : VK_NULL_HANDLE, showReveal ? revealImage_.view : VK_NULL_HANDLE);
-  writeHudSet(s.hud, atlas_.view);
+  writeWeaveSet(s.weave, s.ubo,
+                {srcView, finoEnUso_ ? fino_.view : VK_NULL_HANDLE, showReveal ? revealImage_.view : VK_NULL_HANDLE, externalSource},
+                &s.weaveBindings);
+  if (!hud_.empty() && atlas_.valid() && s.hudAtlas != atlas_.view) {
+    writeHudSet(s.hud, atlas_.view);
+    s.hudAtlas = atlas_.view;
+  }
   /* The refining pass is only repeated if something it depends on changed (the image, the map or the relief's numbers):
      with a 30 fps video on a 120 Hz panel it is three out of four frames saved, and with the image still, all of them. */
   bool pintarFino = false;
@@ -1837,7 +1848,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady) {
     pintarFino = kSiempre || firma != finoFirma_;
     if (pintarFino) {
       finoFirma_ = std::move(firma);
-      writeWeaveSet(s.weavePre, srcView, s.uboPre);
+      writeWeaveSet(s.weavePre, s.uboPre, {srcView, VK_NULL_HANDLE, VK_NULL_HANDLE, externalSource}, &s.refineBindings);
       memcpy(s.uboPreMapped, pre, kUboBytes);
       finoHechos_++;
     } else {
@@ -2045,7 +2056,7 @@ bool VkWeave::asegurarFino(int w, int h) {
   if (fino_.valid() && finoW_ == w && finoH_ == h) return true;
   if (!dev_ || w <= 0 || h <= 0) return false;
   waitIdle();
-  dev_->destroyImg(fino_);
+  destroyDescriptorImage(fino_);
   fino_ = VkImg{};
   finoW_ = finoH_ = 0;
   finoFirma_.clear();
@@ -2061,7 +2072,7 @@ bool VkWeave::asegurarFino(int w, int h) {
     }
   }
   if (!ok) {
-    dev_->destroyImg(fino_);
+    destroyDescriptorImage(fino_);
     fino_ = VkImg{};
     if (!finoAvisado_) {
       std::fprintf(stderr, "[conversor] no hay imagen para afinar el mapa (%s): los cantos se afinan dentro de la "
@@ -2256,12 +2267,12 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
       if (err && err->empty()) *err = "el charco de descriptores no da para el pase de afinado";
       ok = false;
     } else {
-      writeWeaveSet(wsetPre, srcView, uboPre);
+      writeWeaveSet(wsetPre, uboPre, {srcView});
     }
     finoFirma_.clear();   /* what is left in the image belongs to this loose frame: the next real one repaints it */
   }
   if (ok) {
-    writeWeaveSet(wset, srcView, ubo, finoEnUso_ ? fino_.view : VK_NULL_HANDLE);
+    writeWeaveSet(wset, ubo, {srcView, finoEnUso_ ? fino_.view : VK_NULL_HANDLE});
     writeHudSet(hset, atlas_.view);
   }
 
@@ -2417,7 +2428,7 @@ bool VkWeave::prepareConverter(int sz, std::string *err) {
     if (err) *err = "no hay sitio en el charco de descriptores para el conversor";
     return false;
   }
-  writeWeaveSet(smallSet_, black_.view, smallUbo_);   /* leave them written from the beginning */
+  writeWeaveSet(smallSet_, smallUbo_, {black_.view});   /* leave them written from the beginning */
   smallW_ = sz, smallH_ = sz;
   return true;
 }
@@ -2539,7 +2550,7 @@ bool VkWeave::prepararChico(VkImageView srcView, bool entera, float anchoEntero,
   }
   /* we write the complete set of bindings, not only the image: the corrections and the depth map change over time and an
      unwritten binding lets garbage be read in the parameters */
-  writeWeaveSet(smallSet_, srcView, smallUbo_);
+  writeWeaveSet(smallSet_, smallUbo_, {srcView});
   return true;
 }
 void VkWeave::grabarPaseChico(VkCommandBuffer cb) {
@@ -2721,7 +2732,8 @@ bool VkWeave::setSaver(const std::vector<uint32_t> &spirv, std::string *err, con
 bool VkWeave::ensureSaver(int w, int h) {
   if (saverC_.valid() && saverC_.w == 2 * w && saverC_.h == h) return saverPass_.ensureDepth(2 * w, h, nullptr);
   waitIdle();
-  dev_->destroyImg(saverC_), dev_->destroyImg(saverD_);
+  destroyDescriptorImage(saverC_);
+  destroyDescriptorImage(saverD_);
   saverC_ = saverD_ = VkImg{};
   std::string e;
   const VkImageUsageFlags use = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
@@ -2735,7 +2747,8 @@ bool VkWeave::ensureSaver(int w, int h) {
     }
   }
   if (!ok) {
-    dev_->destroyImg(saverC_), dev_->destroyImg(saverD_);
+    destroyDescriptorImage(saverC_);
+    destroyDescriptorImage(saverD_);
     saverC_ = saverD_ = VkImg{};
     std::fprintf(stderr, "[screensaver] no image to draw it: %s\n", e.c_str());
   }

@@ -278,11 +278,28 @@ public:
   void waitIdle();
 
 private:
+  static constexpr uint32_t kWeaveImageBindings = 9;
+
+  struct WeaveImages {
+    VkImageView source;
+    VkImageView refinement = VK_NULL_HANDLE;
+    VkImageView reveal = VK_NULL_HANDLE;
+    bool externalSource = false;
+  };
+
+  struct WeaveBindings {
+    std::array<VkImageView, kWeaveImageBindings> views{};
+    VkSampler sampler = VK_NULL_HANDLE;
+    VkBuffer ubo = VK_NULL_HANDLE;
+  };
+
   struct FrameSlot {
     VkCommandBuffer cmd = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
     VkSemaphore sem = VK_NULL_HANDLE;
     VkDescriptorSet weave = VK_NULL_HANDLE, hud = VK_NULL_HANDLE;
+    WeaveBindings weaveBindings, refineBindings;
+    VkImageView hudAtlas = VK_NULL_HANDLE;
     VkBuffer vbo = VK_NULL_HANDLE;
     VkDeviceMemory vboMem = VK_NULL_HANDLE;
     void *vboMapped = nullptr;
@@ -337,8 +354,8 @@ private:
                VkAccessFlags dstA);
   void fillUbo(uint8_t *dst);
   VkDescriptorSet newSet(VkDescriptorSetLayout lay);
-  void writeWeaveSet(VkDescriptorSet set, VkImageView srcView, VkBuffer ubo, VkImageView finoView = VK_NULL_HANDLE,
-                     VkImageView revealView = VK_NULL_HANDLE);
+  void writeWeaveSet(VkDescriptorSet set, VkBuffer ubo, const WeaveImages &images, WeaveBindings *bindings = nullptr);
+  void destroyDescriptorImage(VkImg &image);
   bool prepareReveal(FrameSlot &slot);
   void recordReveal(VkCommandBuffer cb, const FrameSlot &slot, bool upload);
   void revealParams(uint8_t *ubo) const;

@@ -66,6 +66,7 @@
 #include <GLFW/glfw3.h>
 #include <linux/input-event-codes.h>
 #include <poll.h>
+#include <cerrno>
 #include <csignal>
 #include <deque>
 #include <functional>
@@ -98,6 +99,34 @@ static volatile sig_atomic_t g_cierraPanel = 0;
 static void alCerrarPanel(int) { g_cierraPanel = 1; }
 static volatile sig_atomic_t g_wakePanel = 0;   /* (v1.72) the desktop's shortcut, with the panel already open */
 static void onWakePanel(int) { g_wakePanel = 1; }
+
+namespace {
+// Use this only for options stored in serve.conf. Row building also needs live game and depth state.
+class PanelPreferenceCache {
+public:
+  const prefs::Valores &read() {
+    const std::string path = ajuste::rutaServeConf();
+    struct stat info {};
+    const bool found = ::stat(path.c_str(), &info) == 0;
+    const bool cacheable = found || errno == ENOENT || errno == ENOTDIR;
+    const Stamp observed{found, info.st_dev, info.st_ino, info.st_size,
+                         info.st_mtim.tv_sec, info.st_mtim.tv_nsec, info.st_ctim.tv_sec, info.st_ctim.tv_nsec};
+    if (!cacheable || !valid_ || observed != stamp_) {
+      values_ = prefs::leer();
+      // Keep the metadata from before the read so a concurrent write is checked again on the next access.
+      stamp_ = observed;
+      valid_ = cacheable;
+    }
+    return values_;
+  }
+
+private:
+  using Stamp = std::tuple<bool, dev_t, ino_t, off_t, time_t, long, time_t, long>;
+  Stamp stamp_{};
+  prefs::Valores values_;
+  bool valid_ = false;
+};
+}  // namespace
 
 static std::string activeDesktopApp(const WindowMonitor &windows) {
   for (const WindowInfo &w : windows.windows()) {
@@ -434,15 +463,7 @@ int cmdAjustes(int argc, char **argv) {
      not match the overlay, adjust»). MEASURED on the G90XF: on the desktop it drew at 1.50 (the monitor's scale) and over
      the game at 2.00, so it came out 25 % smaller. It is decided below, when it is known whether there is a frame */
   bool grande = haySesion || forzarGrande;
-  /* (v1.16) the covers are read on entering Juegos (or now, if it opens on Juegos): for the rest the list is enough */
-  std::vector<prefs::Juego> juegos = prefs::allGames(enJuegos);   /* (1.98) and the other stores' */
-  bool conCaratulas = enJuegos;
-  auto ponCaratulas = [&] {
-    if (conCaratulas) return;
-    juegos = prefs::allGames(true);
-    conCaratulas = true;
-  };
-  paso("juegos");
+  PanelPreferenceCache panelPreferences;
   std::vector<std::string> ids;
   std::vector<std::string> menuClaves;   /* (v1.17) what each option of the box tile's menu does */
   monitor::Muestreo previewReadings;     /* (v1.38) for the box's preview next to that menu */
@@ -473,6 +494,16 @@ int cmdAjustes(int argc, char **argv) {
   }
   /* (2.2) a pin left on Efectos or Fondos, from when they were tabs, is not followed: they are pages now */
   st.pestana = effectsPage ? 5 : pestanaPedida >= 0 ? pestanaPedida : enJuegos ? 1 : (haySesion || Hud::isPage(st.pestanaInicio) ? 0 : st.pestanaInicio);
+  paso("layout");
+  // Include covers on the first scan if the initial rows will need them.
+  bool conCaratulas = enJuegos || st.pestana == 1 || st.ultrawide;
+  std::vector<prefs::Juego> juegos = prefs::allGames(conCaratulas);
+  paso("juegos");
+  auto ponCaratulas = [&] {
+    if (conCaratulas) return;
+    juegos = prefs::allGames(true);
+    conCaratulas = true;
+  };
   st.effectsFromViewer = effectsPage;
   st.pageFrom = pestanaPedida >= 0 && Hud::isPage(pestanaPedida) ? pageFromAsked : -1;
   st.version = std::string("OdysseyVK ") + ODYSSEYVK_VERSION;
@@ -490,7 +521,7 @@ int cmdAjustes(int argc, char **argv) {
   if (st.marco) grande = true;
   /* (v1.18) the animations (vkui.h): this loop repaints while something is on its way (the layer marks it, at the screen's
      pace). ODYSSEYVK_SIN_ANIMACIONES=1 removes them without touching the setting (the tests that compare dumps) */
-  ov.hud().animaciones(prefs::leer().animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
+  ov.hud().animaciones(panelPreferences.read().animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
   /* (v1.18) and the blur of what is behind (the compositor does it: overlay.cpp); `desenfoque = no` in serve.conf removes
      it */
   ov.desenfoque(false);   /* decided below, when it is known whether there is a game or a 3D session underneath */
@@ -528,8 +559,9 @@ int cmdAjustes(int argc, char **argv) {
     st.modes = ov.modes();   /* (v1.92) */
     wideFilled = st.ultrawide;
     if (st.pestana == 1 || st.ultrawide) ponCaratulas();
-    prefs::llenar(st, prefs::leer(), juegos, ids);
-    ov.hud().animaciones(prefs::leer().animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));   /* (v1.18) the setting, at once */
+    const prefs::Valores settings = prefs::leer();
+    prefs::llenar(st, settings, juegos, ids);
+    ov.hud().animaciones(settings.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
     st.desplegado = -1;
     if (!cabezaDesp.empty())
       for (size_t k = 0; k < ids.size(); k++)
@@ -567,7 +599,7 @@ int cmdAjustes(int argc, char **argv) {
   };
   /* on opening, one look at GitHub (v0.99): that way the Programa tab and the button next to the cross are up to date
      without waiting for the service's look. It is a separate curl; if there is no network connection, nothing happens. */
-  if (prefs::leer().avisarActualizaciones) prefs::comprobarActualizacion(nullptr);
+  if (panelPreferences.read().avisarActualizaciones) prefs::comprobarActualizacion(nullptr);
   paso("github");
   rellenar();
   paso("filas");
@@ -668,7 +700,8 @@ int cmdAjustes(int argc, char **argv) {
      panel on it: the blur took the viewer's frame and the viewer took the blur, a loop that changed every frame. Without blur that loop is not
      there (not yet seen on the lens) */
   const bool overFull3d = ses != hub.end() && ses->second == "full3d";
-  ov.desenfoque(prefs::leer().desenfoque && !overFull3d && ((juegoUuid.empty() && !haySesion) || prefs::leer().desenfoqueSiempre));
+  const prefs::Valores &blurSettings = panelPreferences.read();
+  ov.desenfoque(blurSettings.desenfoque && !overFull3d && ((juegoUuid.empty() && !haySesion) || blurSettings.desenfoqueSiempre));
   /* (1.98) the first time the interface opens, the offer of MAKO FG (mako_offer.h): on the desktop, with nothing in front */
   const bool makoOffered = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && makooffer::due();
   if (makoOffered) makooffer::start(st.makoOffer);
@@ -780,7 +813,7 @@ int cmdAjustes(int argc, char **argv) {
   /* (v1.18) Over a game, no: that entry is a normal window and KWin, when it appears, makes it the active one. MEASURED on
      28 Nov with Cyberpunk (09:49:58): with the keyboard already in the game, the game stopped being the active one in the
      very second the panel opened, it minimised and the 3D closed after 6 s */
-  if (prefs::leer().enBarraTareas && !keepWindowFocus) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
+  if (!keepWindowFocus && panelPreferences.read().enBarraTareas) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
   std::printf("[ajustes] panel puesto en %s (%s) · %d juegos de Steam\n", ov.outputName().c_str(),
               haySesion ? "al doble: hay una sesion 3D" : grande ? "al doble: el marco, como sobre un juego" : "tamano de escritorio", (int)juegos.size());
   std::fflush(stdout);
@@ -825,10 +858,11 @@ int cmdAjustes(int argc, char **argv) {
      it came from there; B goes back (a list, the game's page, the pill) and closes. Launching a game gives it to the game at once.
      With the mouse or the keyboard the ring hides; the next press of the controller brings it back */
   std::unique_ptr<Gamepads> pads;
-  if (prefs::leer().mando && !(entornoOdyssey("ODYSSEYVK_MANDO") && entornoOdyssey("ODYSSEYVK_MANDO")[0] == '0')) {
+  const prefs::Valores &controllerSettings = panelPreferences.read();
+  if (controllerSettings.mando && !(entornoOdyssey("ODYSSEYVK_MANDO") && entornoOdyssey("ODYSSEYVK_MANDO")[0] == '0')) {
     pads = std::make_unique<Gamepads>();
     pads->leftStickArrows(false);
-    pads->confirmEast(prefs::leer().mandoDerecha);
+    pads->confirmEast(controllerSettings.mandoDerecha);
   }
   bool padHere = false, padPointer = false, padGiveIdle = false, padPointerDown = false;   /* padPointerDown: A held on the pointer (a drag) */   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the left stick moved the mouse pointer last (A clicks under it) */
   const auto padView = sobreVideoPanel ? padprofiles::Video :
@@ -943,7 +977,7 @@ int cmdAjustes(int argc, char **argv) {
       st.gamepadTab = true;
       rellenar();
     }
-    st.padConfirmEast = prefs::leer().mandoDerecha;
+    st.padConfirmEast = panelPreferences.read().mandoDerecha;
     if (on) ov.hud().padHome(), ov.touch(), padTouched = ov.lastTouch();
     ov.cursorHidden(on);   /* (Rodolfo: «en el segundo monitor seguia mostrando el cursor normal aparte del de gamepad») */
     pads->grab(on);
@@ -1109,7 +1143,7 @@ int cmdAjustes(int argc, char **argv) {
       const double now = reloj();
       if (now - restLooked >= 2.0) {
         restLooked = now;
-        const prefs::Valores v = prefs::leer();
+        const prefs::Valores &v = panelPreferences.read();
         restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, st.pestana == 1 || ov.hud().overGames()) : 0.0;   /* (v1.89) with the mouse on Juegos' half, its time */
         if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
       }
@@ -1123,7 +1157,10 @@ int cmdAjustes(int argc, char **argv) {
          open it, is not started (Rodolfo: «si estoy en modo 3d y entro al hub, la vista previa de juegos en espera pierde la cámara, ¿no
          puedes compartir la cámara entre todos tus servicios?», «recuerda que somos un runtime») */
       headshare::Pose shared;
-      const bool viewerHead = headshare::read(shared);
+      const bool restShown = ov.restShown();
+      const bool padMayTrack = padHere && st.pad && !st.sin3D && st.pestana == 1;
+      const bool headIsActive = headPid > 0 || headAt >= 0.0;
+      const bool viewerHead = (restShown || padMayTrack || headIsActive) && headshare::read(shared);
       /* (2.0) a session or Full 3D mode that starts while the covers are out wants the camera: headstream gives it back at once, the
          viewer takes it (it asks again every second when it finds it busy, trackfeed.cpp) and the covers then read what it shares.
          The session is looked at again every second: what was read when the panel opened says nothing of one started since. Rodolfo:
@@ -1134,10 +1171,11 @@ int cmdAjustes(int argc, char **argv) {
         const auto s = h.find("sesion");
         viewerComing = s != h.end() && !s->second.empty() && s->second != "ninguna";
       }
-      const bool headForPad = padHere && st.pad && !st.sin3D && (!haySesion || viewerHead) && st.pestana == 1;
-      const bool wantHead = (ov.restShown() || headForPad) && (st.sin3D ? prefs::leer().caratulasCamara : prefs::leer().rastreo);
+      const bool headForPad = padMayTrack && (!haySesion || viewerHead);
+      const bool headWanted = restShown || headForPad;
+      const bool wantHead = headWanted && (st.sin3D ? panelPreferences.read().caratulasCamara : panelPreferences.read().rastreo);
       if (wantHead && !viewerHead && headPid < 0 && headAt < 0.0 && !haySesion && !viewerComing) headAt = now, headStart();
-      if ((!(ov.restShown() || headForPad) || viewerHead || viewerComing) && (headPid > 0 || headAt >= 0.0)) {
+      if ((!headWanted || viewerHead || viewerComing) && (headPid > 0 || headAt >= 0.0)) {
         headStop();
         if (!viewerHead) st.padHead = false;
       }
@@ -1175,7 +1213,7 @@ int cmdAjustes(int argc, char **argv) {
       if (free && restWait > 0.0 && !ov.restShown() && !padHere) {   /* (1.98) with the controller, the carousel is Y's (Rodolfo: «que aqui entonces no haya espera de carrusel») */
         if (!restRead && !restJob.valid() && quiet >= std::max(0.0, restWait - 3.0)) {
           restIds.clear();
-          restHidden = prefs::leer().juegosOcultos;
+          restHidden = panelPreferences.read().juegosOcultos;
           /* (v1.81) inside a game, its own alone and its name */
           const bool playing = !juegoUuid.empty() || !juegoActual.empty();
           std::string name;
@@ -1213,7 +1251,7 @@ int cmdAjustes(int argc, char **argv) {
           });
         }
         if (restJob.valid() && restJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) std::tie(restCovers, restCaption) = restJob.get(), restRead = true;
-        if (restRead && prefs::leer().juegosOcultos != restHidden) restRead = false;   /* (v1.74) one has been hidden, or is back */
+        if (restRead && panelPreferences.read().juegosOcultos != restHidden) restRead = false;   /* (v1.74) one has been hidden, or is back */
         if (restRead && quiet >= restWait) {
           std::vector<Overlay::RestCover> put;
           for (size_t k = 0; k < restCovers.size(); k++) {
@@ -1322,10 +1360,11 @@ int cmdAjustes(int argc, char **argv) {
       const double tPad = reloj();
       if (tPad - padLooked >= 2.0) {   /* the setting, changed in this same panel */
         padLooked = tPad;
-        if (!prefs::leer().mando) padEngage(false, "the controller mode was turned off"), pads.reset();
+        const prefs::Valores &settings = panelPreferences.read();
+        if (!settings.mando) padEngage(false, "the controller mode was turned off"), pads.reset();
         else {
-          pads->confirmEast(prefs::leer().mandoDerecha);
-          st.padConfirmEast = prefs::leer().mandoDerecha;
+          pads->confirmEast(settings.mandoDerecha);
+          st.padConfirmEast = settings.mandoDerecha;
           gamepadProfiles = padprofiles::load();
         }
       }
@@ -1381,7 +1420,7 @@ int cmdAjustes(int argc, char **argv) {
       if (carOn && !ov.carouselShown()) {
         if (!carFirst.valid()) {
           /* the library in order of name, without the hidden ones; the first time, in front, the one played last */
-          const std::vector<std::string> hidden = prefs::leer().juegosOcultos;
+          const std::vector<std::string> &hidden = panelPreferences.read().juegosOcultos;
           carLib.clear();
           /* (1.98) only what can be played: the games of an account not installed yet stay in the grid's «No instalados» */
           for (const prefs::Juego &j : juegos)
@@ -2383,7 +2422,7 @@ int cmdAjustes(int argc, char **argv) {
       idiomaDelAtlas = idioma::actual();
       std::string e;
       if (!ov.hud().buildAtlas(&e)) std::fprintf(stderr, "[ajustes] atlas: %s\n", e.c_str());
-      if (prefs::leer().enBarraTareas && !keepWindowFocus) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
+      if (!keepWindowFocus && panelPreferences.read().enBarraTareas) ov.ponEntradaBarra(marca::pon(idioma::tr("OdysseyVK — Ajustes"), st.sin3D));
       std::printf("[ajustes] idioma: %s\n", idioma::codigo(idiomaDelAtlas));
       std::fflush(stdout);
       rellenar();
