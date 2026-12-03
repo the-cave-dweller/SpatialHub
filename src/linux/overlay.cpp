@@ -21,6 +21,7 @@
 #include <thread>
 
 #include "glutil.h"
+#include "hud_rows.h"
 #include "vkui.h"
 #include "util.h"
 #include "ajuste.h"
@@ -1385,17 +1386,7 @@ struct Overlay::Impl {
         }
       }
     };
-    const size_t filas = (size_t)th;
-    const unsigned hilos = npx >= 300000u ? std::max(1u, std::min({8u, std::thread::hardware_concurrency(), (unsigned)(npx / 150000u)})) : 1u;
-    if (hilos <= 1) {
-      convierte(0, filas);
-    } else {
-      std::vector<std::thread> trabajo;
-      const size_t trozo = (filas + hilos - 1) / hilos;
-      for (unsigned h = 1; h < hilos; h++) trabajo.emplace_back(convierte, std::min(filas, h * trozo), std::min(filas, (h + 1) * trozo));
-      convierte(0, std::min(filas, trozo));
-      for (std::thread &t : trabajo) t.join();
-    }
+    ::hud::paintRows(th, ::hud::rowThreadCount(npx, 150000), convierte);
 
     /* (v1.18) the extra rows (the appearance by the compositor): veil, like the last painted row. Only when painting the
        whole canvas; nobody touches them afterwards */
