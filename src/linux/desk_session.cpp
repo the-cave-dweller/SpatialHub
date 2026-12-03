@@ -287,7 +287,8 @@ void Session::Impl::run() {
   const double initialOrderDeadline = steppedAt + 0.25;
 #ifdef HAVE_CAPTURE
   double outputScale = 1.0;
-  bool revealNeedsUpdate = true, searchDeeperWas = false;
+  bool revealNeedsUpdate = true;
+  int revealBackdropWas = kPlain;
 #endif
   bool moving = true, again = true, gazeWas = false;
   std::vector<Window> panelsNow;
@@ -580,19 +581,19 @@ void Session::Impl::run() {
     flatNow += std::max(-dt / 0.25, std::min(dt / 0.12, flatGoal - flatNow));   /* flat at once, back more slowly */
     if (flatNow != flatWas) moving = true;
 #ifdef HAVE_CAPTURE
-    bool allowReveal, searchDeeper;
+    bool allowReveal;
+    int revealBackdrop;
     {
       std::lock_guard<std::mutex> g(lock);
       allowReveal = revealEnabled;
-      // Video wallpapers keep the same capture policy even before their neural depth becomes available.
-      searchDeeper = !videoBackdrop(backdrop);
+      revealBackdrop = backdrop;
     }
     if (allowReveal && !full.load() && !hubOpen && !saverNow && !gone.load() && !geometryDirty &&
         moves.loose.empty() && !depthsMoving && flatNow == 0.0) {
-      if (revealNeedsUpdate || searchDeeper != searchDeeperWas) {
-        setReveal(revealTarget(stack, screen, depths, outputScale, searchDeeper));
+      if (revealNeedsUpdate || revealBackdrop != revealBackdropWas) {
+        setReveal(revealTargetForBackdrop(stack, screen, depths, outputScale, revealBackdrop));
         revealNeedsUpdate = false;
-        searchDeeperWas = searchDeeper;
+        revealBackdropWas = revealBackdrop;
       }
     } else {
       setReveal(std::nullopt);

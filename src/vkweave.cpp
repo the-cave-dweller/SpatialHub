@@ -1606,6 +1606,7 @@ void VkWeave::fillUbo(uint8_t *dst) {
   {   /* (2.0) */
     float *t19 = (float *)(dst + kOffTun19);
     t19[0] = scene_[1] > 0.0f && (scene_[0] != 13.0f || saverOn()) ? scene_[0] : 0.0f, t19[3] = scene_[1];
+    t19[1] = ordinaryVideoWallpaper_ ? 1.0f : 0.0f;
   }
   memcpy(dst + kOffGazeFront, gazeFront_.data(), sizeof gazeFront_);
   memcpy(dst + kOffGazeTilt, gazeTilt_.data(), sizeof gazeTilt_);

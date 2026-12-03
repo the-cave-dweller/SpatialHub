@@ -8177,7 +8177,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           for (size_t k = 0; k < 24 * 4; k++) b.folk[k] = k < folk.size() ? folk[k] : (k % 4 == 2 ? -1.0f : 0.0f);
         }
         const bool needsWallpaperFrame = shown == 9 || (shown == 13 && deskSaver.mode == screensavers::kWallpaper);
-        wv.setScene(shown, !needsWallpaperFrame || wallFrameReady ? amount : 0.0f);
+        const bool ordinaryVideoWallpaper = shown == 0 && deskBackdrop == desk3d::kMoving && !deskWallpaper.file.empty();
+        wv.setScene(shown, !needsWallpaperFrame || wallFrameReady ? amount : 0.0f, ordinaryVideoWallpaper);
         if (shown && !(shown == 9 && desk.fullScreen()) && now - drawnAt >= 1.0 / 60.0) drawnAt = now, algoNuevo = true;
       }
       if (desk.screenGone() && !ui.quit) {
