@@ -11398,6 +11398,14 @@ int main(int argc, char **argv) {
         std::printf("[mando] desktop controls for %.0f s: left stick for the pointer, right stick for scrolling, View for the guide\n", secs);
         std::fflush(stdout);
         PadDeskHints hints;   /* and the line of its buttons, as in the service */
+        PadOutputWatch output;
+        const auto hub = ajuste::leerEstadoHub();
+        const auto target = hub.find("pantalla"), pid = hub.find("runtime_viewer_pid");
+        const std::string main3d = target == hub.end() ? "" : target->second;
+        const pid_t viewer = pid == hub.end() ? -1 : (pid_t)std::strtol(pid->second.c_str(), nullptr, 10);
+        const auto settings = ajuste::leerServeConf();
+        const auto fast = settings.find("exp_sin_red");
+        const bool performance = fast != settings.end() && (fast->second == "si" || fast->second == "suelo" || fast->second == "imagen");
         WindowMonitor wm;
         std::string err;
         const bool watching = wm.open(&err);
@@ -11413,14 +11421,15 @@ int main(int argc, char **argv) {
         std::signal(SIGINT, [](int) { quit = true; });
         for (const double end = mono() + secs; mono() < end && !quit;) {
           if (watching) {
-            wm.dispatchPending();
+            wm.waitAndDispatch(0);
             desk.mouse = !padDeskBusy(wm);
             WindowInfo active = padActiveWindow(wm);
             desk.video = desk.mouse && padVideoWindow(active);
             desk.setMediaWindow(desk.video ? active : WindowInfo{});
             desk.applyWindowSize(wm, active, desk.mouse && !desk.video);
           }
-          hints.step(desk, mono(), std::string());
+          const double now = mono();
+          hints.step(desk, now, output.step(now, desk.controlsActive), main3d, viewer, performance, false);
           std::this_thread::sleep_for(std::chrono::milliseconds(80));
         }
       }
