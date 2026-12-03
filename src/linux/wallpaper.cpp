@@ -28,6 +28,23 @@ namespace fs = std::filesystem;
 
 namespace wallpaper {
 
+GameActivity::~GameActivity() { set(false); }
+
+void GameActivity::set(bool playing) {
+#ifdef HAVE_SDBUS
+  if (bus_ && sd_bus_is_open(bus_) <= 0) bus_ = sd_bus_flush_close_unref(bus_);
+  if (playing == (bus_ != nullptr)) return;
+  if (playing) {
+    if (abrirBusUsuario(&bus_) >= 0 && sd_bus_request_name(bus_, kGameActivity, 0) < 0)
+      bus_ = sd_bus_flush_close_unref(bus_);
+  } else {
+    bus_ = sd_bus_flush_close_unref(bus_);
+  }
+#else
+  (void)playing;
+#endif
+}
+
 namespace {
 std::string env(const char *k) {
   const char *v = std::getenv(k);
@@ -112,8 +129,11 @@ bool putPackage(std::string *err) {
   bool same = fs::exists(to + "/metadata.json", ec);
   for (auto it = fs::recursive_directory_iterator(from, ec); same && !ec && it != fs::recursive_directory_iterator(); it.increment(ec))
     if (it->is_regular_file()) same = readAll(it->path().string()) == readAll(to + it->path().string().substr(from.size()));
+  if (ec) {
+    if (err) *err = ec.message();
+    return false;
+  }
   if (same) return true;
-  fs::remove_all(to, ec);
   fs::create_directories(to, ec);
   fs::copy(from, to, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
   if (ec && err) *err = ec.message();
@@ -154,6 +174,13 @@ bool placeOf(const std::string &connector, int &x, int &y) {
   return false;
 }
 }  // namespace
+
+void refreshInstalledPackage() {
+  std::error_code ec;
+  if (!fs::is_directory(packageHome(), ec)) return;
+  std::string error;
+  if (!putPackage(&error)) std::fprintf(stderr, "[wallpaper] package refresh: %s\n", error.c_str());
+}
 
 bool possible() {
   if (const std::string t = env("ODYSSEYVK_WALLPAPER_TEST"); !t.empty()) return t != "0";

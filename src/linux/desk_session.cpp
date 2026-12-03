@@ -118,6 +118,7 @@ struct Session::Impl {
   std::shared_ptr<const WallpaperReference> wallpaperReference;
   std::atomic<double> wallSeen{1.0};
   std::atomic<bool> full{false};
+  std::atomic<bool> gamePlaying{false};
   std::vector<float> folk;   /* under `lock` */
   std::vector<Session::Seen> seenWindows;   /* (2.2) under `lock` */
   long netMaps = 0;
@@ -666,11 +667,27 @@ void Session::Impl::bus() {
 #ifdef HAVE_SDBUS
   sd_bus *bus = nullptr;
   if (abrirBusUsuario(&bus) < 0) return;
+  auto gameOwnerChanged = [](sd_bus_message *message, void *state, sd_bus_error *) -> int {
+    const char *name = nullptr, *before = nullptr, *after = nullptr;
+    if (sd_bus_message_read(message, "sss", &name, &before, &after) > 0)
+      static_cast<Impl *>(state)->gamePlaying = after && *after;
+    return 0;
+  };
+  const std::string match = std::string("type='signal',sender='org.freedesktop.DBus',path='/org/freedesktop/DBus',") +
+      "interface='org.freedesktop.DBus',member='NameOwnerChanged',arg0='" + wallpaper::kGameActivity + "'";
+  sd_bus_add_match(bus, nullptr, match.c_str(), gameOwnerChanged, this);
+  sd_bus_message *owner = nullptr;
+  int playing = 0;
+  if (sd_bus_call_method(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                         "NameHasOwner", nullptr, &owner, "s", wallpaper::kGameActivity) >= 0 &&
+      sd_bus_message_read(owner, "b", &playing) > 0) gamePlaying = playing != 0;
+  sd_bus_message_unref(owner);
   double panelsAt = -60.0, effectsAt = -10.0, wobblyAt = -10.0;
   double wallpaperAt = -60.0;
   std::string referencePath;
   wallpaper::depth(connector, true);   /* the desktop's wallpaper leaves the videos of two images to us; on leaving, it plays them again, flat */
   while (!quit.load()) {
+    while (sd_bus_process(bus, nullptr) > 0) {}
     const double now = clockNow();
     Display screen;
     bool staticRelief = false;
@@ -825,6 +842,7 @@ std::vector<Session::Seen> Session::windows() const {
   return d->seenWindows;
 }
 bool Session::fullScreen() const { return d->full.load(); }
+bool Session::backgroundPaused() const { return fullScreen() || d->gamePlaying.load(); }
 double Session::wallpaperSeen() const { return d->wallSeen.load(); }
 
 void Session::give(const Part &part, std::vector<uint8_t> &rgba, int side) {

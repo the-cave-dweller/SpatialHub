@@ -5,6 +5,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Pendiente de publicar
 
+- Al abrir la vista de depuración desde el hub del escritorio, Ajustes se cierra y el mapa queda a la vista en el monitor donde hiciste clic, también en Full 3D.
+- Un vídeo a pantalla completa pausa el fondo animado y el salvapantallas en su monitor. En los demás siguen disponibles. Un juego visible en cualquier monitor los pausa en todos, también en Full 3D. Al minimizar o cerrar el último juego, cada pantalla recupera su comportamiento habitual.
+- La pestaña Gamepad reúne el modo de mando, el cursor, el teclado, las pruebas de botones y vibración y los perfiles por vista. Puedes abrirla con el ratón y editar los perfiles aunque el mando esté desconectado.
+
+- En un vídeo a pantalla completa gestionado por el visor, Back abre los controles del vídeo con FrameGen a la derecha de esa pantalla. Otra pulsación de Back o B devuelve el mando al vídeo. Si otra aplicación tiene el foco, Back vuelve a actuar sobre ella.
 - El cursor redondo del mando se mantiene durante el reposo en Full 3D. Al volver al ratón se recupera el puntero de KDE.
 - Al pie de Ajustes vuelve «Desinstalar» en instalaciones con paquete nativo. Puedes quitar SpatialHub, retirar MAKO o su modelo por separado, o elegir «Desinstalar todo». Se conserva la configuración y la calibración personal. Si falta MAKO Renderer, puedes instalarlo desde Ajustes. En Arch y CachyOS se verifica su paquete oficial y se abre con Pacman. Las demás distribuciones x86-64 usan el instalador oficial por usuario. MAKO FG conserva su instalación independiente.
 - En el escritorio y en Full 3D, la guía lateral que abres con Back sigue visible mientras lees sus controles o mueves el stick. Otra pulsación de Back o B la pliega. Al entrar al hub o ceder el mando a un juego, la guía del escritorio se retira.

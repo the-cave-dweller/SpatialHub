@@ -119,6 +119,7 @@ struct wl_region;
 #include <string>
 #include <vector>
 #include <thread>
+#include <utility>
 #include <mutex>
 #include <atomic>
 #include <chrono>
@@ -347,6 +348,9 @@ struct VkUi {
   double padVolumeNext = 0.0;
   int padVolumeDirection = 0;
   bool padPillAsked = false;
+  bool managedVideo = false, closingVideoPill = false, blockPillHover = false;
+  std::string videoBackSource;
+  std::optional<bool> videoGuidePreference;
   bool padFrameGenAsked = false, padFocusFrameGen = false;
   int fpsFromPill = -1;
   double readGamepadProfilesAt = -1.0;
@@ -1632,12 +1636,18 @@ static std::string controllerGuidePath(VkUi &ui) {
 }
 
 static void readControllerGuide(VkUi &ui) {
+  ui.videoGuidePreference.reset();
   const auto path = controllerGuidePath(ui);
   if (!path.empty()) ui.hud.state().padGuideCollapsed = padguide::folded(path);
 }
 
 static void foldControllerGuide(VkUi &ui) {
   auto &state = ui.hud.state();
+  if (ui.videoGuidePreference) {
+    state.padGuideCollapsed = *ui.videoGuidePreference;
+    ui.videoGuidePreference.reset();
+    return;
+  }
   if (state.padGuideCollapsed) return;
   state.padGuideCollapsed = true;
   padguide::remember(controllerGuidePath(ui), true);
@@ -2673,6 +2683,47 @@ static bool viewerOwnsGuide(const VkUi &ui) {
   return !ui.steamGuide && (!ui.serviceGuide || ui.hud.state().pad);
 }
 
+static bool videoBackTarget(VkUi &ui, const std::string &source) {
+  if (!ui.managedVideo || !ui.opts || ui.opts->desktop || ui.opts->noHud || ui.exitVideo ||
+      ui.entregar || ui.entregada || source.empty() || source != ui.opts->captureUuid) return false;
+#ifdef HAVE_WAYLAND_WM
+  WindowInfo window;
+  return monitorVentanas(ui) && ui.wm.find(source, window) && window.usable() && seguroNoJuego(ui);
+#else
+  return false;
+#endif
+}
+
+static void requestControllerPill(VkUi &ui, const std::string &action) {
+  if (action == "fps") {
+    applyHit(ui, Hud::HitFpsToggle);
+  } else if (action.rfind("video-back", 0) == 0) {
+    // The service requests an open. Only the owning viewer closes on a local press.
+    if (ui.managedVideo && ui.padOn && !ui.hud.state().pad && !ui.padGive && !ui.padToPanel &&
+        ui.opts && !ui.opts->desktop && !ui.opts->captureUuid.empty() && action == "video-back:" + ui.opts->captureUuid)
+      ui.videoBackSource = ui.opts->captureUuid;
+  } else {
+    ui.padPillAsked = true;
+    ui.padFrameGenAsked = action == "framegen";
+  }
+}
+
+// Called after reading the adjustment file, while the viewer still owns the release.
+static void releaseClosedVideoPill(VkUi &ui) {
+  if (!ui.closingVideoPill || !ui.pads || !ui.pads->idle()) return;
+  ui.closingVideoPill = ui.padGive = false;
+  if (!ui.depthPadGrab) ui.pads->grab(false);
+}
+
+static bool hoverOpensPill(VkUi &ui) {
+  if (!ui.region.hayHogar || ui.hud.overlayVisible()) return false;
+  const auto &corner = ui.region.hogar;
+  const bool inside = ui.mx >= 0.0 && ui.mx >= corner[0] && ui.mx <= corner[0] + corner[2] &&
+                      ui.my >= corner[1] && ui.my <= corner[1] + corner[3];
+  if (!inside) ui.blockPillHover = false;
+  return inside && !ui.blockPillHover;
+}
+
 static void padEvent(VkUi &ui, const pad::Event &e, double now) {
   Hud::State &st = ui.hud.state();
   /* the central button, on letting it go: the game and Steam saw the whole press that opens the hub, and none of the one that closes it.
@@ -2845,6 +2896,8 @@ static bool depthPadStep(VkUi &ui, const std::vector<pad::Event> &events, bool a
 static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostics, bool normalControls) {
   Hud::State &st = ui.hud.state();
   if (!ui.padOn) {
+    ui.videoBackSource.clear();
+    ui.closingVideoPill = false;
     ui.depthPadGrab = ui.depthPadReady = false;
     ui.depthPadAt = -1.0;
     ui.depthDivider.hideCursor();
@@ -2853,6 +2906,7 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
     if (ui.pads) {
       if (st.pad) padClose(ui, "the controller mode was turned off");
       ui.pads.reset();   /* closing them lets go of the grab */
+      if (ui.managedVideo) ui.padGive = false;
     }
     return;
   }
@@ -2865,14 +2919,19 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
     ui.gamepadProfiles = padprofiles::load();
     ui.readGamepadProfilesAt = now + 1.0;
   }
-  const auto view = st.fg.video ? padprofiles::Video : sobreJuego(ui) ? padprofiles::Game : padprofiles::Desktop;
-  ui.pads->setBindings(st.pad ? ui.gamepadProfiles[view] : pad::Bindings());
+  const auto view = st.fg.video || !ui.videoBackSource.empty() || (ui.managedVideo && ui.esJuego == 0) ? padprofiles::Video :
+                    sobreJuego(ui) ? padprofiles::Game : padprofiles::Desktop;
+  ui.pads->setBindings(st.pad || !ui.videoBackSource.empty() ? ui.gamepadProfiles[view] : pad::Bindings());
   if (st.padGuideBindings.input != ui.pads->bindings().input) {
     st.padGuideBindings = ui.pads->bindings();
     ui.inputChanged = true;
   }
+  // poll() can acquire a previously busy device. Only the next batch is
+  // known to have been read entirely under the viewer's exclusive grab.
+  const bool ownedVideoPill = st.pad && ui.managedVideo && ui.pads->ownsGrab();
   std::vector<pad::Event> evs;
   ui.pads->poll(now, evs);
+  if (ui.closingVideoPill) return;  // Poll through release; drain the command channel before ungrabbing.
   const bool connected = ui.pads->count() > 0;
   if (!connected) evs.clear();
   if (!connected || !viewerOwnsGuide(ui)) ui.guideTap = {};
@@ -2888,14 +2947,25 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
   if (now - looked >= 0.25) looked = now, panel = settingsPanelOpen();
   if (panel && ui.padToPanel) ui.padPanelSeen = true;
   const bool starting = ui.padToPanel && !ui.padPanelSeen && now - ui.padToPanelAt < 3.0;
-  if (ui.padPillAsked && !panel) {
+  const std::string backSource = std::exchange(ui.videoBackSource, {});
+  const bool openVideo = !backSource.empty() && connected && !panel && !ui.padToPanel && !diagnostics &&
+                         !st.pad && !ui.padGive && videoBackTarget(ui, backSource);
+  if ((ui.padPillAsked && !panel) || openVideo) {
     ui.padPillAsked = ui.padToPanel = ui.padPanelSeen = false;
     ui.resumePadPill = false;
     ui.guideTap = {};
     evs.clear();
     ui.pads->settle();
-    padOpen(ui, "circular launcher");
-    if (ui.padFrameGenAsked) {
+    if (openVideo) {
+      st.fg.video = true;
+      st.menuNormal = st.menuRendimiento = false;
+    }
+    padOpen(ui, openVideo ? "video Back" : "circular launcher");
+    if (openVideo) {
+      ui.videoGuidePreference = st.padGuideCollapsed;
+      st.padGuideCollapsed = st.menuFg || *ui.videoGuidePreference;
+    }
+    if (ui.padFrameGenAsked || openVideo) {
       ui.padFrameGenAsked = false;
       ui.padFocusFrameGen = st.menuFg;
     }
@@ -2929,6 +2999,22 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
   if (ui.padGive && ui.pads->idle()) {
     ui.padGive = false;
     if (!ui.depthPadGrab) ui.pads->grab(false);
+  }
+  if (st.pad && ui.managedVideo && ui.esJuego == 0) {
+    if (!ownedVideoPill || !ui.pads->ownsGrab()) {
+      if (ui.pads->ownsGrab()) ui.pads->settle();
+      return;
+    }
+    if (ui.pads->bindings().input != ui.gamepadProfiles[padprofiles::Video].input) return;
+    for (const auto &event : evs) {
+      if (event.kind != pad::Event::Press || (event.button != pad::View && event.button != pad::B)) continue;
+      ui.guideTap = {};
+      ui.padFocusFrameGen = false;
+      ui.closingVideoPill = ui.blockPillHover = true;
+      ui.edge.armed = false;
+      padClose(ui, event.button == pad::View ? "video Back" : "B");
+      return;
+    }
   }
   if (depthPadStep(ui, evs, diagnostics && !panel && !starting && !ui.padGive, panel || starting, now)) return;
   if (!normalControls) return;
@@ -4133,6 +4219,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   }
 
   VkUi ui;
+  ui.managedVideo = managedCapture && managedVideo;
   ui.fbW = fbW;
   ui.fbH = fbH;
   /* The viewer's interface is measured in the panel's PHYSICAL pixels, not in the desktop's logical points. On setting the
@@ -5560,6 +5647,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     returnAt = glfwGetTime();
     resetGameGuide(ui);
     opts.desktop = true;
+    ui.managedVideo = ui.closingVideoPill = false;
+    ui.videoBackSource.clear();
+    ui.videoGuidePreference.reset();
     ui.pads.reset();
     monitorVideo = videoCaptureChanging = false;
     gameCaptureRecovery = false;
@@ -5925,7 +6015,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     const bool depthControls = !apartado && !elHubDiceOculto && !wv.panelDepthComparison() &&
                                (ui.verProfundidad || ui.compactDepth);
     const bool normalControls = !opts.desktop &&
-        (!ui.serviceGuide || ui.padPillAsked || ui.hud.state().pad || ui.padGive || ui.padToPanel);
+        (!ui.serviceGuide || !ui.videoBackSource.empty() || ui.padPillAsked || ui.hud.state().pad || ui.padGive || ui.padToPanel);
     if (!opts.noHud && (depthControls || ui.depthPadGrab || ui.depthPadReady || normalControls)) {
 #ifdef HAVE_CAPTURE
       padStep(ui, glfwGetTime(), monitorVideo, depthControls, normalControls);
@@ -6326,7 +6416,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       static bool fotoPuesta = false;
       static double ultimoVistazo = 0.0, ultimoEstado = 0.0;
       const double momento = glfwGetTime();
-      if (momento - ultimoVistazo >= 0.1) {
+      const bool releaseVideoPad = ui.closingVideoPill && ui.pads && ui.pads->idle();
+      if (momento - ultimoVistazo >= 0.1 || releaseVideoPad) {
         ultimoVistazo = momento;
 #ifdef HAVE_ORT
         if (red.ready()) { g_modeloEnUso = red.modelPath(); g_tarjetaEnUso = descTarjeta(); }
@@ -6358,13 +6449,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
              kept the screen's keyboard (a full-screen page that piled up on top of the viewer, a game that grabs the
              keyboard): there the key does not reach us, but we read the file just the same every tenth of a second. */
           const auto ordenCapa = palabras.find("capa");
-          if (const auto action = palabras.find("mando_pastilla"); !vistazoInicial && !opts.desktop && action != palabras.end()) {
-            if (action->second == "fps") applyHit(ui, Hud::HitFpsToggle);
-            else {
-              ui.padPillAsked = true;
-              ui.padFrameGenAsked = action->second == "framegen";
-            }
-          }
+          if (const auto action = palabras.find("mando_pastilla"); !vistazoInicial && !opts.desktop && action != palabras.end())
+            requestControllerPill(ui, action->second);
           if (!vistazoInicial && !opts.desktop && !esShaderHub && ui.esJuego != 1 && palabras.count("mando_formato_3d")) {
             applyHit(ui, ui.hud.state().modo3d >= 2 ? Hud::HitModoNormal : Hud::HitModoDividido);
             ui.inputChanged = true;
@@ -6622,9 +6708,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             }
           }
           if (const auto action = palabras.find("depth_comparison"); !vistazoInicial && action != palabras.end()) {
-            const auto output = depthdiag::controllerOutput(action->second);
-            if (output.empty() || output == g_pantallaVisor)
-              atajoHub(ui, "verprof", depthdiag::fromController(action->second) ? "controller" : "desktop shortcut");
+            const auto output = depthdiag::requestedOutput(action->second);
+            if (output.empty() || output == g_pantallaVisor) {
+              const char *source = depthdiag::fromPanel(action->second) ? "settings panel" :
+                                   depthdiag::fromController(action->second) ? "controller" : "desktop shortcut";
+              atajoHub(ui, "verprof", source);
+            }
           }
           if (const auto action = palabras.find("profundidad_compacta"); !vistazoInicial && action != palabras.end()) {
             if (action->second == "ocultar") {
@@ -6691,6 +6780,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
           foto = ajusteActual(ui, wv);         /* what comes from outside was already counted when applied */
         }
+        if (releaseVideoPad) releaseClosedVideoPill(ui);
         if (momento - ultimoEstado >= 0.5) {
           ultimoEstado = momento;
           ajuste::escribirEstado(textoEstado(ui, wv));
@@ -8039,7 +8129,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     [[maybe_unused]] bool desktopPreviewOn3D = false;
     if (opts.desktop) {   /* (2.0) Full 3D mode: where its windows are now */
       if (returnAt >= 0.0 && newSource) desktopImageReady = wv.fuenteAncho() == W && wv.fuenteAlto() == H;
-      const bool desktopCovered = desk.fullScreen();
+      const bool desktopCovered = desk.backgroundPaused();
       /* our own window, where the screen starts: what is woven is only where it is clicked if it is there */
       static double placedAt = -10.0;
       static int placeTries = 0;
@@ -10062,9 +10152,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* The hidden pill comes back by itself as soon as the pointer enters the corner we leave clickable. It is needed
        because whoever hid it is usually handling the video: the browser has the focus and no key of ours reaches us, so the
        mouse is the only door. */
-    if (ui.region.hayHogar && !ui.hud.overlayVisible() && ui.mx >= 0.0 &&
-        ui.mx >= ui.region.hogar[0] && ui.mx <= ui.region.hogar[0] + ui.region.hogar[2] &&
-        ui.my >= ui.region.hogar[1] && ui.my <= ui.region.hogar[1] + ui.region.hogar[3]) {
+    if (hoverOpensPill(ui)) {
       ui.hud.showOverlay();
       std::printf("[pastilla] el puntero llego al rincon de arriba a la derecha: la pastilla vuelve"
                   "  (Ctrl+Shift+2 la oculta otra vez)\n");
@@ -10585,6 +10673,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     ui.hud.state().rastreoNota = "sin rastreo (compilado sin OpenCV)";
 #endif
     stretch.mark("the state and the settings");
+    if (ui.videoGuidePreference) ui.hud.state().padGuideCollapsed = ui.hud.state().menuFg || *ui.videoGuidePreference;
     ui.hud.begin(fbW, fbH);   /* scale by physical pixels: see the canvas's comment above */
     if (ui.padFocusFrameGen) {
       ui.padFocusFrameGen = false;

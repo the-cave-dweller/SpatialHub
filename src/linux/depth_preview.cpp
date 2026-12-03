@@ -149,6 +149,7 @@ DesktopDepthPreview::~DesktopDepthPreview() = default;
 
 bool DesktopDepthPreview::visible() const { return d->visible; }
 const std::string &DesktopDepthPreview::requestedOutput() const { return d->requested; }
+const std::string &DesktopDepthPreview::displayedOutput() const { return d->output; }
 
 void DesktopDepthPreview::hide() {
   if (!d->visible) return;
@@ -159,7 +160,7 @@ void DesktopDepthPreview::hide() {
 }
 
 void DesktopDepthPreview::toggle(const std::string &output) {
-  if (d->visible) hide();
+  if (d->visible && (output.empty() || output == (d->requested.empty() ? d->output : d->requested))) hide();
   else {
     d->requested = output;
     d->visible = true;

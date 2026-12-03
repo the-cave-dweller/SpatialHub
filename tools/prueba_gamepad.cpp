@@ -28,6 +28,19 @@ static int count(const std::vector<pad::Event> &ev, pad::Button b, pad::Event::K
 }
 
 int main() {
+  {
+    padguide::VideoBackRequest back;
+    check(!back.press(), "Back stays with the desktop before a fullscreen video takes it");
+    back.setTarget("video-a", 42);
+    check(back.press() && back.setTarget("video-a", 42) && !back.setTarget("video-a", 42),
+          "one press reaches its fullscreen video once");
+    back.press();
+    check(!back.setTarget("video-b", 42), "a capture handoff discards a press intended for the previous window");
+    back.press();
+    check(!back.setTarget("video-b", 43), "a replacement viewer does not receive an old press");
+    back.press();
+    check(!back.setTarget("", 43) && !back.press(), "returning to another desktop window cancels the video request");
+  }
   check(marca::accent(true, true, true, true) == marca::kShaderHubAccent, "flat ShaderHub keeps its red accent");
   check(marca::accent(false, true, true, true) == marca::kOemAccent &&
             marca::accent(false, true, false, true) == marca::Accent{0xDE / 255.0f, 0xAA / 255.0f, 0x7C / 255.0f},

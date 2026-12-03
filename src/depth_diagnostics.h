@@ -10,13 +10,16 @@ constexpr float kCenter = 0.5f;
 constexpr float kMin = 0.04f;
 constexpr float kMax = 0.96f;
 
-// The wheel passes its connector alongside the legacy untargeted command.
 inline bool fromController(std::string_view action) {
   return action == "mando" || action.substr(0, 6) == "mando:";
 }
 
-inline std::string_view controllerOutput(std::string_view action) {
-  return fromController(action) && action.size() > 6 ? action.substr(6) : std::string_view{};
+inline bool fromPanel(std::string_view action) {
+  return action.substr(0, 6) == "panel:";
+}
+
+inline std::string_view requestedOutput(std::string_view action) {
+  return (fromController(action) || fromPanel(action)) && action.size() > 6 ? action.substr(6) : std::string_view{};
 }
 
 inline float triggerDelta(float lt, float rt, float dt) {

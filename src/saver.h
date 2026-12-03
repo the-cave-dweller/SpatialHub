@@ -21,8 +21,7 @@ public:
   };
   SaverKeeper();
   ~SaverKeeper();
-  /* `screens`: those there are; `busy`: there is a 3D of a game or of a video. Both, from its thread */
-  bool start(std::function<std::vector<Screen>()> screens, std::function<bool()> busy, std::string *err);
+  bool start(std::function<std::vector<Screen>()> screens, std::function<bool(const std::string &)> busy, std::string *err);
   void stop();
 
 private:

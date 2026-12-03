@@ -611,7 +611,7 @@ struct SaverKeeper::Impl {
   std::thread thread;
   std::atomic<bool> quit{false};
   std::function<std::vector<Screen>()> screens;
-  std::function<bool()> busy;
+  std::function<bool(const std::string &)> busy;
   IdleWatch idle;
   std::map<std::string, pid_t> out;   /* by connector */
 
@@ -658,9 +658,8 @@ void SaverKeeper::Impl::run() {
         screensavers::syncKdeIdle(last, nullptr);
       }
     }
-    const bool taken = busy();
     for (const auto &[connector, c] : chosen) {
-      const bool wanted = idle.idle(wait(c)) && !taken;
+      const bool wanted = idle.idle(wait(c)) && !busy(connector);
       pid_t &p = out[connector];
       if (p > 0 && !alive(p)) p = 0;
       if (!wanted) tried[connector] = 0.0;
@@ -695,7 +694,8 @@ void SaverKeeper::Impl::run() {
 }
 SaverKeeper::SaverKeeper() : d(new Impl) {}
 SaverKeeper::~SaverKeeper() { stop(); }
-bool SaverKeeper::start(std::function<std::vector<Screen>()> screens, std::function<bool()> busy, std::string *err) {
+bool SaverKeeper::start(std::function<std::vector<Screen>()> screens, std::function<bool(const std::string &)> busy, std::string *err) {
+  wallpaper::refreshInstalledPackage();
   if (!d->idle.open(err)) return false;
   wallpaper::forgetXScreenSaver();   /* (2.2) what 2.0 and 2.1 left of XScreenSaver's recordings, once the service starts */
   d->screens = std::move(screens), d->busy = std::move(busy);

@@ -1,19 +1,19 @@
 /* Track fullscreen and maximized windows on this screen separately. */
 import QtQuick
-import org.kde.plasma.plasmoid
 import org.kde.taskmanager as TaskManager
 
 Item {
     id: covered
     enum Coverage { Exposed, Maximized, Fullscreen }
     property int coverage: Covered.Exposed
+    property bool ignoreDesktopViewer: false
 
     TaskManager.VirtualDesktopInfo { id: desktops }
     TaskManager.ActivityInfo { id: activities }
     TaskManager.TasksModel {
         id: tasks
         groupMode: TaskManager.TasksModel.GroupDisabled
-        screenGeometry: Plasmoid.containment ? Plasmoid.containment.screenGeometry : Qt.rect(0, 0, 0, 0)
+        screenGeometry: Qt.rect(covered.Screen.virtualX, covered.Screen.virtualY, covered.Screen.width, covered.Screen.height)
         virtualDesktop: desktops.currentDesktop
         activity: activities.currentActivity
         filterByScreen: true
@@ -28,6 +28,10 @@ Item {
         let next = Covered.Exposed
         for (let i = 0; i < tasks.count; i++) {
             const at = tasks.index(i, 0)
+            if (ignoreDesktopViewer) {
+                const appId = String(tasks.data(at, TaskManager.AbstractTasksModel.AppId) || "").replace(/\.desktop$/, "")
+                if (appId === "spatialhub" || appId === "odysseyvk") continue
+            }
             if (tasks.data(at, TaskManager.AbstractTasksModel.IsFullScreen) === true) {
                 next = Covered.Fullscreen
                 break
@@ -37,5 +41,6 @@ Item {
         }
         coverage = next
     }
+    onIgnoreDesktopViewerChanged: look()
     Component.onCompleted: look()
 }

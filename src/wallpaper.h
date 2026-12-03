@@ -21,8 +21,23 @@
 #include <vector>
 
 namespace pantallas { struct Pantalla; }
+struct sd_bus;
 
 namespace wallpaper {
+
+// Owning this session-bus name suspends animated backgrounds across all outputs.
+inline constexpr char kGameActivity[] = "org.spatialhub.GameActive";
+class GameActivity {
+public:
+  GameActivity() = default;
+  GameActivity(const GameActivity &) = delete;
+  GameActivity &operator=(const GameActivity &) = delete;
+  ~GameActivity();
+  void set(bool playing);
+
+private:
+  sd_bus *bus_ = nullptr;
+};
 
 constexpr const char *kPackage = "org.spatialhub.wallpaper";
 constexpr const char *kVideo = "video";
@@ -187,6 +202,7 @@ inline std::string restoreScript(int x, int y, const std::string &before) {
 
 /* ---- what touches the system (src/linux/wallpaper.cpp) ---- */
 bool possible();        /* Plasma is there to take it */
+void refreshInstalledPackage();
 bool canPlay();         /* and what its videos need (QtMultimedia) */
 bool canDownload();     /* yt-dlp is there */
 struct DisplayKeys {

@@ -9,6 +9,29 @@ namespace padguide {
 
 enum class Mode { Desktop, Video, Game };
 
+// The input and window threads can observe a session handoff on different polls.
+class VideoBackRequest {
+public:
+  bool setTarget(const std::string &source, int viewer) {
+    const bool deliver = pending_ && viewer == viewer_ && source == source_;
+    pending_ = false;
+    source_ = source;
+    viewer_ = viewer;
+    return deliver;
+  }
+
+  bool press() {
+    if (source_.empty() || viewer_ <= 0) return false;
+    pending_ = true;
+    return true;
+  }
+
+private:
+  std::string source_;
+  int viewer_ = -1;
+  bool pending_ = false;
+};
+
 // A shell and its settings panel share only the folded choice. The pointer or
 // controller can move between them without replaying the introduction.
 inline std::string marker(Mode mode, std::string_view window = {}) {

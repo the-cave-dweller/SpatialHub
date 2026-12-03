@@ -506,7 +506,6 @@ int cmdAjustes(int argc, char **argv) {
   monitor::Muestreo previewReadings;     /* (v1.38) for the box's preview next to that menu */
   long previewSeen = -1;
   Hud::State &st = ov.hud().state();
-  st.gamepadTab = fromPad;
   prefs::fuentesSolas(true);   /* (v1.18) the effects tab looks at the public sources by itself every 12 h */
   /* (v1.18) on the desktop, the pin's tab (by default, Juegos); with an open session, as always: the 3D one */
   st.pestanaInicio = pestanaInicio();
@@ -579,10 +578,14 @@ int cmdAjustes(int argc, char **argv) {
   std::string juegoActual;
   bool sobreVideoPanel = false;   /* (v1.18) a session without a game underneath: a video (tab 2 is its upscaling) */
   bool wideFilled = false;   /* (v1.89) the rows were put for a wide screen */
+  bool waitForTestRelease = false;
   auto gamepadProfiles = padprofiles::load();
   auto rellenar = [&] {
     if (st.pestana == panellayout::kGamepadTab) st.gamepadBindings = gamepadProfiles[st.gamepadProfile];
-    else st.gamepadTesting = false;
+    else if (st.gamepadTesting) {
+      st.gamepadTesting = false;
+      waitForTestRelease = true;
+    }
     /* (v1.16) the open drop-down is looked for again by the head of its id («lista:red»): when remaking, the rows may
        change place (and its options, order: a downloaded network) */
     std::string cabezaDesp;
@@ -594,6 +597,7 @@ int cmdAjustes(int argc, char **argv) {
        plain cards */
     st.onDesktop = !sinIntegraciones;   /* (v1.89) */
     st.modes = ov.modes();   /* (v1.92) */
+    st.panelOutput = ov.connector();
     wideFilled = st.ultrawide;
     if (st.pestana == 1 || st.ultrawide) ponCaratulas();
     const prefs::Valores settings = prefs::leer();
@@ -674,6 +678,8 @@ int cmdAjustes(int argc, char **argv) {
   }
   sobreVideoPanel = effectsProfile == efectos::kVideos;
   const bool gameProfile = !effectsProfile.empty() && !sobreVideoPanel && effectsProfile != efectos::kDesktop;
+  const auto padView = sobreVideoPanel ? padprofiles::Video : gameProfile ? padprofiles::Game : padprofiles::Desktop;
+  st.gamepadProfile = padView;
   if (gameProfile) {
     if (effectsProfile != "*") juegoActual = effectsProfile;
     if (source.mapped && !source.minimized() && (!sourceUuid.empty() || detected == effectsProfile))
@@ -880,15 +886,19 @@ int cmdAjustes(int argc, char **argv) {
      it came from there; B goes back (a list, the game's page, the pill) and closes. Launching a game gives it to the game at once.
      With the mouse or the keyboard the ring hides; the next press of the controller brings it back */
   std::unique_ptr<Gamepads> pads;
-  const prefs::Valores &controllerSettings = panelPreferences.read();
-  if (controllerSettings.mando && !(entornoOdyssey("ODYSSEYVK_MANDO") && entornoOdyssey("ODYSSEYVK_MANDO")[0] == '0')) {
-    pads = std::make_unique<Gamepads>();
-    pads->leftStickArrows(false);
-    pads->confirmEast(controllerSettings.mandoDerecha);
-  }
+  const char *padOverride = entornoOdyssey("ODYSSEYVK_MANDO");
+  const bool allowController = !(padOverride && padOverride[0] == '0');
+  auto configureReader = [&](const prefs::Valores &settings) {
+    if (!pads) {
+      pads = std::make_unique<Gamepads>();
+      pads->leftStickArrows(false);
+    }
+    st.padConfirmEast = settings.mandoDerecha;
+    pads->confirmEast(settings.mandoDerecha);
+  };
+  const prefs::Valores &initialController = panelPreferences.read();
+  if (allowController && initialController.mando) configureReader(initialController);
   bool padHere = false, padPointer = false, padGiveIdle = false, padPointerDown = false;   /* padPointerDown: A held on the pointer (a drag) */   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the left stick moved the mouse pointer last (A clicks under it) */
-  const auto padView = sobreVideoPanel ? padprofiles::Video : gameProfile ? padprofiles::Game : padprofiles::Desktop;
-  st.gamepadProfile = padView;
   const auto guideMode = !guideWindow.empty() ? (videoGuide ? padguide::Mode::Video : padguide::Mode::Game) :
       padView == padprofiles::Video ? padguide::Mode::Video : padView == padprofiles::Game ? padguide::Mode::Game : padguide::Mode::Desktop;
   if (guideWindow.empty()) {
@@ -903,7 +913,6 @@ int cmdAjustes(int argc, char **argv) {
     st.padGuideCollapsed = true;
     padguide::remember(guidePath, true);
   };
-  bool waitForTestRelease = false;
   double testBackAt = -1.0;
   double padTouched = 0.0, padLooked = 0.0, padFaceAt = -1.0, padStickAt = -1.0, padPullAt = -1.0;
   bool previewMoved = false;
@@ -994,10 +1003,6 @@ int cmdAjustes(int argc, char **argv) {
     }
     padHere = on;
     st.pad = on, st.padHead = false;
-    if (on && !st.gamepadTab) {
-      st.gamepadTab = true;
-      rellenar();
-    }
     st.padConfirmEast = panelPreferences.read().mandoDerecha;
     if (on) ov.hud().padHome(), ov.touch(), padTouched = ov.lastTouch();
     ov.cursorHidden(on);   /* (Rodolfo: «en el segundo monitor seguia mostrando el cursor normal aparte del de gamepad») */
@@ -1373,17 +1378,23 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
     /* (1.98) the controller: what it does goes in as the golpes a click would give */
-    if (pads) {
-      const double tPad = reloj();
-      if (tPad - padLooked >= 2.0) {   /* the setting, changed in this same panel */
-        padLooked = tPad;
-        const prefs::Valores &settings = panelPreferences.read();
-        if (!settings.mando) padEngage(false, "the controller mode was turned off"), pads.reset();
-        else {
-          pads->confirmEast(settings.mandoDerecha);
-          st.padConfirmEast = settings.mandoDerecha;
-          gamepadProfiles = padprofiles::load();
-        }
+    if (allowController && reloj() - padLooked >= 2.0) {
+      padLooked = reloj();
+      const prefs::Valores &settings = panelPreferences.read();
+      if (settings.mando) {
+        configureReader(settings);
+        gamepadProfiles = padprofiles::load();
+      } else if (pads) {
+        padEngage(false, "the controller mode was turned off");
+        if (padPointerDown) ov.ratonPrueba(-1, st.padPointerX, st.padPointerY);
+        padPointerDown = padPointer = padGiveIdle = st.padPointer = false;
+        pads.reset();
+        st.gamepadSnapshot = {};
+        st.gamepadTesting = waitForTestRelease = false;
+        testBackAt = -1.0;
+        guideTap = {};
+        rellenar();
+        repintar = true;
       }
     }
     if (pads) {
@@ -1420,7 +1431,10 @@ int cmdAjustes(int argc, char **argv) {
       }
       if (testing) {
         evs.clear();
-        if (waitForTestRelease && pads->idle()) waitForTestRelease = false;
+        if (waitForTestRelease && pads->idle()) {
+          if (!padHere) pads->grab(false);
+          waitForTestRelease = false;
+        }
       }
       /* the mouse or the keyboard were used: the ring (and the stick's pointer) step aside until the controller is touched again */
       if (padHere && (st.pad || st.padPointer) && ov.lastTouch() > padTouched + 0.001) {
@@ -1854,13 +1868,9 @@ int cmdAjustes(int argc, char **argv) {
          buttons did; the others are switches, applied like their row */
       /* (v1.17) the FPS box tile's menu: its arrow opens or closes it; an option is ticked or unticked and the menu stays
          open; any other click closes it */
-      /* (2.0) which tile's menu is open: the FPS box's or the controller's (Mando) */
-      auto menuDe = [&](int k) { return k >= 0 && (size_t)k < st.teselas.size() ? st.teselas[(size_t)k].id : std::string(); };
-      auto llenaMenu = [&](int k) {
+      auto llenaMenu = [&] {
         st.menuGrises.clear();
-        if (menuDe(k) == "mando") prefs::opcionesMando(st.menuOpciones, st.menuMarcadas, menuClaves, &st.menuGrises);
-        else prefs::opcionesMonitor(st.menuOpciones, st.menuMarcadas, menuClaves);
-        /* one of a group (the FPS monitor's style, A or B, where the keyboard goes): a round mark */
+        prefs::opcionesMonitor(st.menuOpciones, st.menuMarcadas, menuClaves);
         st.menuRedondas.clear();
         for (const std::string &c : menuClaves) st.menuRedondas.push_back(c.find(':') != std::string::npos);
       };
@@ -1868,25 +1878,21 @@ int cmdAjustes(int argc, char **argv) {
         const size_t k = (size_t)(g.sub - 2000);
         if (k < menuClaves.size()) {
           std::string aviso;
-          const bool mando = menuDe(st.teselaMenu) == "mando";
-          /* (v1.18) the marks are remade whole: the style is one of five, and on choosing one the earlier one is unticked */
-          if (mando ? prefs::alternarMando(menuClaves[k], &aviso) : prefs::alternarMonitor(menuClaves[k], &aviso)) llenaMenu(st.teselaMenu);
+          if (prefs::alternarMonitor(menuClaves[k], &aviso)) llenaMenu();
           st.pie = aviso;
-          std::printf("[ajustes] %s %s · %s\n", mando ? "mando" : "monitor", menuClaves[k].c_str(), aviso.c_str());
+          std::printf("[settings] monitor %s · %s\n", menuClaves[k].c_str(), aviso.c_str());
           std::fflush(stdout);
           rellenar();
         }
         repintar = true;
         continue;
       }
-      /* (2.0) the Mando tile is only its menu: a click anywhere on it opens it, as its arrow */
-      if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 0 && g.sub < 1000 && menuDe(g.sub) == "mando") g.sub += 1000;
       if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 1000) {
         const int k = g.sub - 1000;
         if (st.teselaMenu == k) {
           st.teselaMenu = -1;
         } else {
-          llenaMenu(k);
+          llenaMenu();
           st.teselaMenu = k;
         }
         std::printf("[ajustes] menu del cuadrito %s (%zu opciones)\n", st.teselaMenu >= 0 ? "abierto" : "cerrado", menuClaves.size());
@@ -2270,6 +2276,18 @@ int cmdAjustes(int argc, char **argv) {
           rellenar();
           repintar = true;
         }
+      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "desktop-depth-preview") {
+        if (!g.soltado) continue;
+        std::string error;
+        if (ajuste::escribir({}, {}, {{"depth_comparison", "panel:" + ov.connector()}}, &error)) {
+          // The comparison is drawn in the desktop viewer beneath this layer.
+          ov.tomarTeclado(false);
+          ov.hideAsk();
+          g_cierraPanel = 1;
+          break;
+        }
+        st.pie = idioma::trf("no se pudo guardar: {}", {error});
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "depuracion") {
         /* (v1.16) the debug view: the viewer shows its depth map (the order `ver_profundidad`, what Ctrl+Shift+9 does) and
            the panel leaves only the two network lists in a column on the left, without a veil and with the keyboard on
@@ -2344,8 +2362,21 @@ int cmdAjustes(int argc, char **argv) {
           } else if (id == "gamepad:action" && subA >= 0 && (size_t)subA < buttons.size()) {
             st.gamepadAction = buttons[subA];
           } else if (id == "gamepad:test" && pads) {
-            st.gamepadTesting = !st.gamepadTesting;
-            waitForTestRelease = !st.gamepadTesting;
+            if (st.gamepadTesting) {
+              st.gamepadTesting = false;
+              waitForTestRelease = true;
+            } else {
+              // A mouse-opened panel takes input only for the explicit test.
+              pads->grab(true);
+              if (pads->snapshot().grabbed) {
+                pads->settle();
+                st.gamepadTesting = true;
+                waitForTestRelease = false;
+              } else {
+                if (!padHere) pads->grab(false);
+                st.pie = idioma::tr("El hub está esperando el control del mando");
+              }
+            }
             testBackAt = -1.0;
             guideTap = {};
             if (padPointerDown) {
@@ -2386,6 +2417,7 @@ int cmdAjustes(int argc, char **argv) {
         }
         if (!aviso.empty()) st.pie = aviso;
         if (cambio) {
+          if (id == "mando" || id == "mando_confirmar") padLooked = -2.0;
           std::printf("[ajustes] %s%s%s\n", id.c_str(), aviso.empty() ? "" : " · ", aviso.c_str());
           std::fflush(stdout);
           rellenar();
@@ -2544,11 +2576,7 @@ int cmdAjustes(int argc, char **argv) {
       const auto row = std::find(ids.begin(), ids.end(), "desktop-depth-preview");
       if (row != ids.end()) {
         const auto hub = ajuste::leerEstadoHub();
-        const auto mode = hub.find("sesion");
-        const bool full3D = mode != hub.end() && mode->second == "full3d";
-        const auto state = full3D ? ajuste::leerEstado() : hub;
-        const auto depthView = state.find(full3D ? "ver_profundidad" : "desktop_depth_view");
-        const bool visible = depthView != state.end() && depthView->second == "si";
+        const bool visible = prefs::desktopDepthVisible(hub, ov.connector());
         auto &item = st.items[static_cast<size_t>(row - ids.begin())];
         if (item.valor != visible) {
           item.valor = visible;
