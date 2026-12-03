@@ -6987,12 +6987,12 @@ void Hud::drawDeskHints(int vw, int vh) {
                                 {"LS", idioma::tr("Cursor")},
                                 {padGuideDirections(), idioma::tr("Navegar")},
                                 {"RS", idioma::tr("Desplazar")}};
-  if (st_.padDeskVideo) {
-    hints.push_back({padGuideButton(pad::LT) + " " + padGuideButton(pad::RT), idioma::tr("Desplazar")});
-    hints.push_back({padGuideButton(pad::LB) + " " + padGuideButton(pad::RB), idioma::tr("Volumen")});
-  }
+  hints.push_back({padGuideButton(pad::LT) + " " + padGuideButton(pad::RT),
+                   st_.padDeskYoutube ? idioma::tr("Retroceder / avanzar") : st_.padDeskVideo ? idioma::tr("Desplazar")
+                                                                                           : idioma::tr("Pista anterior / siguiente")});
+  hints.push_back({padGuideButton(pad::LB) + " " + padGuideButton(pad::RB), idioma::tr("Volumen")});
   if (st_.padDeskKeyboard) hints.push_back({padGuideButton(pad::Y), idioma::tr("Teclado")});
-  hints.push_back({padGuideButton(pad::Menu), idioma::tr("Intro")});
+  hints.push_back({padGuideButton(pad::Menu), st_.padDeskVideo ? idioma::tr("Intro") : idioma::tr("Maximizar / minimizar")});
   hints.push_back({"guide", idioma::tr("Lanzador")});
   askPanel_ = drawPadGuide(vw, vh, accent, hints);
 }

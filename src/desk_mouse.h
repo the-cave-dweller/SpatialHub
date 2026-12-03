@@ -13,6 +13,43 @@ constexpr double kScroll = 14.0;    /* notches per second with a trigger pulled 
 constexpr float kPull = 0.06f;      /* a trigger at rest */
 constexpr double kStickScroll = 16.0;   /* notches per second with the right stick at full tilt */
 
+class MediaTriggers {
+public:
+  // Wait for release after a menu or playback source gives the controller back.
+  void reset() { ready_ = false; direction_ = 0; }
+
+  int step(float lt, float rt, double now, bool repeat) {
+    constexpr float release = 0.30f, press = 0.65f;
+    if (lt < release && rt < release) {
+      ready_ = true;
+      direction_ = 0;
+      return 0;
+    }
+    if (!ready_) return 0;
+    if (lt >= press && rt >= press) {
+      reset();
+      return 0;
+    }
+    if (direction_) {
+      if ((direction_ < 0 ? lt : rt) < release) reset();
+      else if (repeat && now >= next_) {
+        next_ = now + 0.25;
+        return direction_;
+      }
+      return 0;
+    }
+    if (lt < press && rt < press) return 0;
+    direction_ = rt >= press ? 1 : -1;
+    next_ = now + 0.40;
+    return direction_;
+  }
+
+private:
+  bool ready_ = false;
+  int direction_ = 0;
+  double next_ = 0.0;
+};
+
 /* how fast for a lean from 0 to 1: slow and precise near the middle, quick at the edge */
 inline double speedFor(float lean) {
   if (lean <= kDead) return 0.0;

@@ -1668,6 +1668,9 @@ T = {
 "Lanzador": ("Launcher", "Lanceur", "Schnellmenü", "快捷菜单", "ランチャー"),
 "Mostrar FPS": ("Show FPS", "Afficher les FPS", "FPS anzeigen", "显示帧率", "FPS を表示"),
 "Ocultar FPS": ("Hide FPS", "Masquer les FPS", "FPS ausblenden", "隐藏帧率", "FPS を隠す"),
+"Retroceder / avanzar": ("Seek back / forward", "Reculer / avancer", "Zurück- / vorspulen", "快退 / 快进", "巻き戻し / 早送り"),
+"Pista anterior / siguiente": ("Previous / next track", "Piste préc. / suivante", "Voriger / nächster Titel", "上一首 / 下一首", "前 / 次のトラック"),
+"Maximizar / minimizar": ("Maximize / minimize", "Agrandir / réduire", "Maximieren / minimieren", "最大化 / 最小化", "最大化 / 最小化"),
 }
 
 from traducciones_ru import RU

@@ -4739,6 +4739,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().padDeskKeyboard = me[0] == '2' || me[0] == '3';
     hud.state().padDeskKeyboardUp = me[0] == '3';
     hud.state().padDeskVideo = me[0] == '4';
+    hud.state().padDeskYoutube = me[0] == '4';
     hud.state().padGuideCollapsed = me[0] == '5';
     hud.state().padGuideBindings = padprofiles::load()[hud.state().padDeskVideo ? padprofiles::Video : padprofiles::Desktop];
   }
@@ -7272,10 +7273,12 @@ static int cmdEdgeSyncVigia(int argc, char **argv) {
 struct PadDesk {
   std::atomic<bool> listen{false}, mouse{false}, stop{false};
   std::atomic<bool> video{false}, gameInput{false};
+  std::atomic<bool> youtube{false};
   std::atomic<int> guide{0}, effects{0};
   std::atomic<pad::GameGuideView> gameGuide{pad::GameGuideView::Hidden};
   std::atomic<int> recall{0};
   std::atomic<int> toggleGuide{0};
+  std::atomic<bool> changeWindowSize{false};
   std::atomic<bool> controlsActive{false};
   /* the last time the controller was used as the mouse, and the last time something was sent for it (the monotonic clock's seconds): the
      line of its buttons comes and goes with them */
@@ -7283,7 +7286,20 @@ struct PadDesk {
   /* (2.0) the on-screen keyboard (teclado.h): `lead` from the main loop (the controller is the one in use on the desktop); the keyboard is
      there, and on the screen */
   std::atomic<bool> lead{false}, kbLinked{false}, kbShown{false};
+  std::mutex mediaMutex;
+  WindowInfo mediaWindow;
+  std::atomic<unsigned> mediaRevision{0};
   std::thread th;
+  void setMediaWindow(WindowInfo window) {
+    const bool isYoutube = videoprofile::youtubeTitle(window.title);
+    if (!isYoutube) window = {};
+    std::lock_guard<std::mutex> lock(mediaMutex);
+    if (window.uuid != mediaWindow.uuid || window.pid != mediaWindow.pid || window.title != mediaWindow.title) {
+      mediaWindow = std::move(window);
+      ++mediaRevision;
+    }
+    youtube = isYoutube;
+  }
   void start() {
     if (!th.joinable()) th = std::thread([this] { run(); });
   }
@@ -7312,6 +7328,10 @@ struct PadDesk {
     std::unique_ptr<Gamepads> pads;
     VirtualInput vin;
     deskmouse::Driver drive;
+    deskmouse::MediaTriggers mediaTriggers;
+    Mpris mediaPlayer;
+    unsigned lastMediaRevision = 0;
+    bool wasVideo = false;
     pad::GuideTap tap;
     pad::GameGuide gameHelp;
     KeyboardLink kb;
@@ -7337,6 +7357,7 @@ struct PadDesk {
         elsewhere = false;
         guideGrab = false;
         nextVolume = -1.0;
+        mediaTriggers.reset();
         controlsActive = false;
         gameHelp.reset();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -7386,7 +7407,8 @@ struct PadDesk {
       const bool mouseOn = m && vin.isOpen();
       controlsActive = mouseOn;
       const bool keyboardOwnsInput = kb.shown() || kbGame;
-      const bool videoOn = mouseOn && video && !keyboardOwnsInput;
+      const bool shortcutsOn = mouseOn && !keyboardOwnsInput && !gameInput;
+      const bool videoOn = video;
       const bool canOpenGameHub = gameInput && !keyboardOwnsInput && !elsewhere;
       if (!canOpenGameHub || pads->count() == 0) {
         gameHelp.reset();
@@ -7396,7 +7418,7 @@ struct PadDesk {
         guideGrab = false;
         if (!kbGame) pads->grab(false);
       }
-      if (!videoOn) nextVolume = -1.0;
+      if (!shortcutsOn) nextVolume = -1.0;
       if (kbGame && !kb.shown() && (!kb.linked() || now - kbAsked > 1.5) && pads->idle()) {
         pads->grab(false);
         kbGame = false;
@@ -7463,12 +7485,15 @@ struct PadDesk {
           case pad::Down: if (down) vin.tap(KEY_DOWN); break;
           case pad::Left: if (down) vin.tap(KEY_LEFT); break;
           case pad::Right: if (down) vin.tap(KEY_RIGHT); break;
-          case pad::Menu: if (press) vin.tap(KEY_ENTER); break;
+          case pad::Menu:
+            if (press && videoOn) vin.tap(KEY_ENTER);
+            else if (press) changeWindowSize = true;
+            break;
           case pad::View: if (press) toggleGuide++; break;
           case pad::Y: if (press && kb.linked()) kb.pad("y", 'p'); break;   /* the keyboard */
           case pad::LB:
           case pad::RB:
-            if (videoOn && press) {
+            if (press) {
               heldVolume = e.button;
               nextVolume = now + 0.40;
               volume(heldVolume);
@@ -7489,13 +7514,39 @@ struct PadDesk {
         float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f, lt = 0.0f, rt = 0.0f;
         pads->leftStick(&lx, &ly);
         pads->rightStick(&rx, &ry);
-        if (videoOn) pads->triggers(&lt, &rt);
+        const unsigned revision = mediaRevision;
+        const bool seek = youtube;
+        if (revision != lastMediaRevision || videoOn != wasVideo) mediaTriggers.reset();
+        lastMediaRevision = revision;
+        wasVideo = videoOn;
+        if (shortcutsOn) {
+          pads->triggers(&lt, &rt);
+          if (seek || !videoOn) {
+            const int direction = mediaTriggers.step(lt, rt, now, seek);
+            lt = rt = 0.0f;
+            if (direction && seek) {
+              WindowInfo window;
+              {
+                std::lock_guard<std::mutex> lock(mediaMutex);
+                if (mediaRevision == revision) window = mediaWindow;
+              }
+              if (mediaPlayer.seekVideo(window.pid, window.title, int64_t(direction) * 5000000)) lastPad = now, lastEmit = now;
+            } else if (direction) {
+              vin.tap(direction < 0 ? KEY_PREVIOUSSONG : KEY_NEXTSONG);
+              lastPad = now, lastEmit = now;
+            }
+          }
+        } else {
+          mediaTriggers.reset();
+        }
         int dx = 0, dy = 0, wheel = 0, horizontal = 0;
         drive.step(lx, ly, rx, ry, lt, rt, dt, &dx, &dy, &wheel, &horizontal);
         vin.move(dx, dy);
         vin.wheel(wheel);
         vin.hwheel(horizontal);
         if (dx || dy || wheel || horizontal) lastPad = now, lastEmit = now;
+      } else {
+        mediaTriggers.reset();
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }
@@ -7523,14 +7574,10 @@ static bool padDeskBusy(const WindowMonitor &wm) {
   return false;
 }
 
-static bool padVideoInFront(const WindowMonitor &wm) {
-  for (const WindowInfo &w : wm.windows()) {
-    if (!w.active() || !w.mapped || w.minimized()) continue;
-    const std::string app = strLower(w.appId);
-    return videoprofile::youtubeTitle(w.title) || app == "mpv" || app == "vlc" || app == "org.videolan.vlc" ||
-           app == "org.kde.haruna" || app == "org.gnome.totem" || app == "io.github.celluloid_player.celluloid";
-  }
-  return false;
+static bool padVideoWindow(const WindowInfo &window) {
+  const std::string app = strLower(window.appId);
+  return videoprofile::youtubeTitle(window.title) || app == "mpv" || app == "vlc" || app == "org.videolan.vlc" ||
+         app == "org.kde.haruna" || app == "org.gnome.totem" || app == "io.github.celluloid_player.celluloid";
 }
 
 class PadOutputWatch {
@@ -7694,7 +7741,7 @@ struct PadDeskHints {
   std::string guideOutput;
   IdleWatch idleW;
   bool idleTried = false, idleOk = false, withKeyboard = false, keyboardWasUp = false, wasIdle = true, column = true, leadWas = false;
-  bool withVideo = false, collapsed = false;
+  bool withVideo = false, withYoutube = false, collapsed = false;
   double toneAt = -100.0;
   float tone[3] = {0.40f, 0.72f, 1.0f};
   DeskCursor cursor;
@@ -7770,6 +7817,7 @@ struct PadDeskHints {
       showUntil = wasOpen ? now : std::numeric_limits<double>::infinity();
     const bool show = lead && column;
     const bool keyboard = pd.kbLinked, keyboardUp = pd.kbShown, video = pd.video;
+    const bool youtube = pd.youtube;
     const pad::Bindings &bindings = gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop];
     const bool hideRows = now >= showUntil;
     if (guideOutput != screen) {
@@ -7789,17 +7837,18 @@ struct PadDeskHints {
         return;
       }
       hints->hud().state().padGuideBindings = bindings;
-      hints->showPadHints(keyboard, keyboardUp, video, hideRows);
+      hints->showPadHints(keyboard, keyboardUp, video, youtube, hideRows);
     } else if (!show) {
       hints.reset();
-    } else if (hints && (keyboard != withKeyboard || keyboardUp != keyboardWasUp || video != withVideo || hideRows != collapsed ||
+    } else if (hints && (keyboard != withKeyboard || keyboardUp != keyboardWasUp || video != withVideo || youtube != withYoutube || hideRows != collapsed ||
                         hints->hud().state().padGuideBindings.input != bindings.input)) {
       hints->hud().state().padGuideBindings = bindings;
-      hints->showPadHints(keyboard, keyboardUp, video, hideRows);
+      hints->showPadHints(keyboard, keyboardUp, video, youtube, hideRows);
     }
     withKeyboard = keyboard;
     keyboardWasUp = keyboardUp;
     withVideo = video;
+    withYoutube = youtube;
     collapsed = hideRows;
     if (hints && (hints->waitAndDispatch(0) < 0 || !hints->askVisible())) hints.reset();
   }
@@ -8164,6 +8213,7 @@ static int cmdServe(int argc, char **argv) {
   double focoJuegoT = 0.0;
   bool focoJuegoDicho = false;
   bool videoFocusDone = false;   /* (v1.67) the keyboard was already handed to this session's video */
+  double nextVideoFocusAt = 0.0;
   bool waitingForVideoCover = false, videoFrameSubmitted = false, gameOverlayPlaced = false;
   bool gameHadFocus = false;
   double checkPanelFocusUntil = 0.0;
@@ -8825,22 +8875,39 @@ static int cmdServe(int argc, char **argv) {
       padDesk.start();
       padDesk.listen = listen;
       const bool managedVideo = hijo > 0 && !desk && !forzado && !viewerOverGame;
-      padDesk.video = managedVideo || (!busy && padVideoInFront(wm));
       const bool flatPlayback = managedVideo && viewerUsesMainHub;
       const bool mainHubGuide = hijo <= 0 || desk || flatPlayback;
+      WindowInfo activeWindow;
       bool gameInFront = false;
       std::string activeOutput;
-      if (listen && mainHubGuide && !panelOpen) {
+      if (listen && !panelOpen) {
         for (const WindowInfo &w : wm.windows()) {
           if (w.active() && w.mapped && !w.minimized()) {
-            gameInFront = esJuego(w.appId);
-            activeOutput = outputOf(w);
+            activeWindow = w;
+            if (mainHubGuide) {
+              gameInFront = esJuego(w.appId);
+              activeOutput = outputOf(w);
+            }
             break;
           }
         }
       }
+      WindowInfo mediaWindow;
+      if (listen && !busy && !panelOpen && !gameInFront) {
+        if (managedVideo) wm.find(hijoUuid, mediaWindow);
+        else if (padVideoWindow(activeWindow)) mediaWindow = activeWindow;
+      }
+      padDesk.video = managedVideo || !mediaWindow.uuid.empty();
+      padDesk.setMediaWindow(mediaWindow.mapped && !mediaWindow.minimized() ? std::move(mediaWindow) : WindowInfo{});
       padDesk.gameInput = gameInFront;
       padDesk.mouse = listen && mouseWanted && !busy && !panelOpen;
+      if (padDesk.changeWindowSize.exchange(false) && padDesk.mouse && !managedVideo && !gameInFront &&
+          !activeWindow.uuid.empty() && !activeWindow.fullscreen() &&
+          !(activeWindow.states & (WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher)) &&
+          activeWindow.appId != "odysseyvk" && activeWindow.appId != "org.kde.plasmashell") {
+        const auto state = activeWindow.states & WindowInfo::Maximized ? WindowInfo::Minimized : WindowInfo::Maximized;
+        wm.setState(activeWindow.uuid, state, true);
+      }
       const bool guideTapped = padDesk.guide.exchange(0) > 0;
       const bool effectsTapped = padDesk.effects.exchange(0) > 0;
       const bool pointerGuide = mainHubGuide && !flatPlayback && !gameInFront && !panelOpen;
@@ -9388,19 +9455,22 @@ static int cmdServe(int argc, char **argv) {
           }
         }
       }
-      /* (v1.67) and over a video: until now the viewer kept the keyboard until somebody clicked on the video. Rodolfo: «inicia en el hub
-         con el cursor y todo, pero debo dar un click para pausa». Once, in the session's first seconds and only when the video is already
-         below the viewer (with that, activating it does not put it on top of the lattice, see below). What is lost are the loose keys of the
-         viewer until the pill is clicked; the desktop's shortcuts go on, so without them it is not done */
-      if (hayVisor && cfg.videoFocus && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0" && !videoFocusDone && !g_sesionSin3D && !viewerOverGame && hijoDesde > 0.0 &&
-          now - hijoDesde < 8.0 && visor.active()) {
+      // Keep the keyboard with the source after the cover is in place. YouTube can also recover it
+      // after the viewer receives a click. A different active window may be a deliberate focus change.
+      const bool keepVideoFocus = cfg.videoFocus && cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
+      if (hayVisor && keepVideoFocus && !desk && !viewerOverGame && !g_sesionSin3D && !cerrandoSesion &&
+          !waitingForVideoCover && visor.active() && now >= nextVideoFocusAt) {
         WindowInfo vd{};
-        if (wm.find(hijoUuid, vd) && vd.mapped && !vd.active() && !vd.minimized() && (vd.states & WindowInfo::KeepBelow)) {
+        const bool initialFocus = !videoFocusDone && hijoDesde > 0.0 && now - hijoDesde < 8.0;
+        if (wm.find(hijoUuid, vd) && vd.mapped && !vd.active() && !vd.minimized() && (vd.states & WindowInfo::KeepBelow) &&
+            (initialFocus || (vd.fullscreen() && videoprofile::youtubeTitle(vd.title))) && !visorTieneElCursor()) {
+          nextVideoFocusAt = now + 0.5;
           std::string e9;
-          const bool could = wm.setState(hijoUuid, WindowInfo::Active, true, &e9);
-          wm.flush();
+          const bool restored = wm.setState(hijoUuid, WindowInfo::Active, true, &e9);
           videoFocusDone = true;
-          std::printf("[ventana] the keyboard goes to the video at %.2f s of the session%s%s\n", now - hijoDesde, could ? "" : ": could not, ", could ? "" : e9.c_str());
+          std::printf("[ventana] %s at %.2f s of the session%s%s\n",
+                      initialFocus ? "the keyboard goes to the video" : "returning video focus from the viewer",
+                      now - hijoDesde, restored ? "" : ": could not, ", restored ? "" : e9.c_str());
           std::fflush(stdout);
         }
       }
@@ -9493,9 +9563,8 @@ static int cmdServe(int argc, char **argv) {
                          idioma::tr("Con gamescope igual: también tiene que ir sin bordes.")};
                   }, now, 4.0);
                 }
-              } else if (now - intentoFoco >= 0.5 &&
-                         (!cfg.videoFocus || !videoprofile::youtubeTitle(vid.title) || now - tapadoDesde >= 0.5)) {
-                // Give the stacking repair below time to keep YouTube visible with the browser still focused.
+              } else if (now - intentoFoco >= 0.5 && (!keepVideoFocus || !videoprofile::youtubeTitle(vid.title))) {
+                // The stacking repair below keeps YouTube visible while the browser has the keyboard.
                 intentoFoco = now;
                 std::string e4;
                 const bool pudo = wm.setState(visor.uuid, WindowInfo::Active, true, &e4);

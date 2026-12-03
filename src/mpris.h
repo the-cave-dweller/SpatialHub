@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 class Mpris {
 public:
@@ -26,7 +27,7 @@ public:
   void pista(const std::string &appId) { pista_ = appId; }
 
   /* Looks again in case the browser was opened after the session began. */
-  bool refresh(std::string *err = nullptr);
+  bool refresh(std::string *err = nullptr, uint32_t pid = 0);
 
   /* "Playing" | "Paused" | "Stopped" | "" if it could not be read. */
   bool status(std::string *state, std::string *err = nullptr);
@@ -37,10 +38,14 @@ public:
   /* Toggles playback. */
   bool playPause(std::string *err = nullptr);
 
+  /* Seeks only when the player belongs to the browser window and reports the same video. */
+  bool seekVideo(uint32_t pid, std::string_view windowTitle, int64_t offsetUs);
+
   /* Resumes if it was stopped or paused. Returns true if it sent the order. */
   bool resumeIfNeeded(std::string *err = nullptr);
 
 private:
+  bool connect(std::string *err, uint64_t callTimeoutUs);
   struct sd_bus *bus_ = nullptr;
   std::string name_;
   std::string pista_;
