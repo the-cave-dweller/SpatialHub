@@ -4,6 +4,7 @@
 
      g++ -std=c++17 -O1 -Isrc tools/prueba_gamepad.cpp -o /tmp/prueba_gamepad && /tmp/prueba_gamepad */
 #include "gamepad.h"
+#include "marca.h"
 #include "pad_focus.h"
 #include "pad_profiles.h"
 #include "pad_launcher.h"
@@ -24,6 +25,10 @@ static int count(const std::vector<pad::Event> &ev, pad::Button b, pad::Event::K
 }
 
 int main() {
+  check(marca::accent(true, true, true, true) == marca::kShaderHubAccent, "flat ShaderHub keeps its red accent");
+  check(marca::accent(false, true, true, true) == marca::kOemAccent &&
+            marca::accent(false, true, false, true) == marca::Accent{0xDE / 255.0f, 0xAA / 255.0f, 0x7C / 255.0f},
+          "the controller palette matches the active SpatialHub mode");
   {
     using padlauncher::Action;
     padlauncher::State wheel{true, false, false, Action::None};

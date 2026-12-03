@@ -112,6 +112,9 @@ public:
   /* The compositor's stacking order: asks for the list and waits for the `done`. Used to really check whether the viewer
      ended up above the video (there is no way to "activate" a window). */
   bool stackingOrder(std::vector<std::string> *uuids, std::string *err = nullptr);
+  // Nonblocking variant for the Full 3D layout worker. Dispatch normally while waiting for the reply.
+  bool requestStackingOrder();
+  bool takeStackingOrder(std::vector<std::string> &uuids);
 
   /* Layout watchers also need stacking and window state changes. Geometry is consumed separately so a drag need not re-query the order. */
   void setOnChange(std::function<void()> fn, bool watchLayout = false);

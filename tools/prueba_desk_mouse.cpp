@@ -25,6 +25,9 @@ static void run(float rx, float ry, float lt, float rt, double secs, int *x, int
 }
 
 int main() {
+  check(!deskmouse::otherInput(false, 1.2, 1.0), "elapsed time alone does not hand off the controller pointer");
+  check(!deskmouse::otherInput(true, 1.02, 1.0), "KWin activity from a recent virtual mouse event keeps the controller pointer");
+  check(deskmouse::otherInput(true, 1.06, 1.0), "a distinct seat activity hands the pointer back without a long idle period");
   int x, y, w;
   run(0.10f, 0.0f, 0.0f, 0.0f, 1.0, &x, &y, &w);
   check(x == 0 && y == 0, "stick at 10 %: still (dead zone)");

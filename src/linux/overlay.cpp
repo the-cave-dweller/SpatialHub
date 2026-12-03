@@ -2627,7 +2627,8 @@ void Overlay::movePadWindowFrame(int x, int y) {
   wl_display_flush(s.dpy);
 }
 
-bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::string &title, bool flat) {
+bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::string &title, bool flat,
+                                 const std::array<float, 3> &accent) {
   if (!available() || frame.canvas.w <= 0 || frame.canvas.h <= 0 || d->cerrada) return false;
   Impl &s = *d;
   const uint32_t layerType = frame.shade.w > 0 ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
@@ -2664,6 +2665,7 @@ bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::strin
   const bool resized = frame.canvas.w != previous.canvas.w || frame.canvas.h != previous.canvas.h;
   const bool moved = frame.canvas.x != previous.canvas.x || frame.canvas.y != previous.canvas.y;
   const bool redraw = !frame.sameContent(previous) || title != state.padWindowTitle || flat != state.pastilla2D ||
+                      state.controllerAccent != accent ||
                       std::fabs(renderScale - state.padWindowScale) > 0.001;
   if (moved || !(frame.close == previous.close)) s.padWindowClosePressed = false;
   if (moved || !(frame.titleBar == previous.titleBar) || frame.adjustment != previous.adjustment) s.padWindowDragPressed = false;
@@ -2671,6 +2673,7 @@ bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::strin
   state.padWindowTitle = title;
   state.padWindowScale = (float)renderScale;
   state.pastilla2D = flat;
+  state.controllerAccent = accent;
   if (resized || !s.tarjetaPuesta) {
     s.supAncho = frame.canvas.w;
     s.supAlto = frame.canvas.h;
@@ -2721,6 +2724,7 @@ struct GameGuideOverlay::Impl {
   std::thread worker;
   pad::GameGuideView view = pad::GameGuideView::Hidden;
   std::string output;
+  std::array<float, 3> accent{};
   bool stop = false;
 
   ~Impl() {
@@ -2738,9 +2742,11 @@ struct GameGuideOverlay::Impl {
     std::unique_ptr<Overlay> overlay;
     std::string shownOutput;
     auto shownView = View::Hidden;
+    std::array<float, 3> shownAccent{};
     for (;;) {
       View requested;
       std::string screen;
+      std::array<float, 3> tone;
       {
         std::unique_lock<std::mutex> lock(mutex);
         if (view == View::Hidden) {
@@ -2753,6 +2759,7 @@ struct GameGuideOverlay::Impl {
         if (stop) return;
         requested = view;
         screen = output;
+        tone = accent;
       }
       if (screen != shownOutput) overlay.reset();
       if (!overlay) {
@@ -2762,15 +2769,16 @@ struct GameGuideOverlay::Impl {
         shownView = View::Hidden;
         if (!overlay->open()) overlay.reset();
       }
-      if (overlay && shownView != requested) {
+      if (overlay && (shownView != requested || shownAccent != tone)) {
+        overlay->hud().state().controllerAccent = tone;
         overlay->showGameGuide(requested);
-        if (overlay->askVisible()) shownView = requested;
+        if (overlay->askVisible()) shownView = requested, shownAccent = tone;
         else overlay.reset();
       }
       if (overlay && overlay->waitAndDispatch(16) >= 0 && overlay->askVisible()) continue;
       overlay.reset();
       std::unique_lock<std::mutex> lock(mutex);
-      changed.wait_for(lock, 400ms, [&] { return stop || requested != view || screen != output; });
+      changed.wait_for(lock, 400ms, [&] { return stop || requested != view || screen != output || tone != accent; });
     }
   }
 };
@@ -2778,16 +2786,17 @@ struct GameGuideOverlay::Impl {
 GameGuideOverlay::GameGuideOverlay() = default;
 GameGuideOverlay::~GameGuideOverlay() = default;
 
-void GameGuideOverlay::show(pad::GameGuideView view, const std::string &output) {
+void GameGuideOverlay::show(pad::GameGuideView view, const std::string &output, const std::array<float, 3> &accent) {
   if (!d) {
     if (view == pad::GameGuideView::Hidden) return;
     d = std::make_unique<Impl>();
   }
   {
     std::lock_guard<std::mutex> lock(d->mutex);
-    if (d->view == view && d->output == output) return;
+    if (d->view == view && d->output == output && d->accent == accent) return;
     d->view = view;
     d->output = output;
+    d->accent = accent;
   }
   if (!d->worker.joinable()) d->worker = std::thread([impl = d.get()] { impl->run(); });
   d->changed.notify_one();

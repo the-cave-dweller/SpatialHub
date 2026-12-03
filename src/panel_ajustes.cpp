@@ -150,10 +150,16 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   st.padLauncher.frameGenAvailable = frameGen;
   st.padLauncher.fpsOn = fpsOn;
   st.padLauncher.placementAvailable = placement && !game;
+  const auto hubState = ajuste::leerEstadoHub();
+  const auto pid = hubState.find("runtime_viewer_pid"), output3d = hubState.find("pantalla");
+  const bool performance = settings.expSinRed == "si" || settings.expSinRed == "suelo" || settings.expSinRed == "imagen";
+  st.controllerAccent = marca::accentForOutput(overlay.connector(), output3d == hubState.end() ? "" : output3d->second,
+      performance, rutaEstadoOdyssey("acento-cursor"), pid == hubState.end() ? -1 : std::strtol(pid->second.c_str(), nullptr, 10));
   overlay.showAsk({}, {});
   wheelVisible = overlay.askVisible();
   if (!wheelVisible) {
     st.padLauncher = {};
+    st.controllerAccent.reset();
     return Action::None;
   }
 
@@ -205,6 +211,7 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   overlay.hideAsk();
   overlay.dispatchPending();
   st.padLauncher = {};
+  st.controllerAccent.reset();
   if (!g_cierraPanel) {
     std::vector<pad::Event> tail;
     for (const double until = clock() + 0.45; !pads.idle() && clock() < until; ) {

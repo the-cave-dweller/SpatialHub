@@ -28,6 +28,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - La guía de Back en juegos ocupa una capa propia en el borde derecho. El primer toque llega al juego, el segundo abre la guía y otro toque la pliega y devuelve el mando al juego.
 - Al abrir Efectos con el mando, B vuelve directamente al juego, al vídeo o al escritorio. Al salir del lanzador hacia Depuración, el stick vuelve a mover el puntero sin pulsar A.
 - Plasma encuentra el tema redondo del mando aunque busque en la carpeta de temas clásica. Las capas de SpatialHub y la pastilla de vídeo o juego usan ese puntero cuando el mando las controla. Al volver al ratón físico se recupera el tema de KDE.
+- La guía de Back, la rueda del mando, el teclado, los marcos y el cursor del mando usan el tono de su pantalla y modo. SpatialHub usa azul, Rendimiento ámbar, OEM violeta y ShaderHub rojo. El ratón recupera antes el tema de KDE al recibir actividad física.
+- El mapa de profundidad de Full 3D sigue los cambios de geometría mientras KWin responde con el orden de las ventanas. El visor puede actualizar el paralaje durante el arrastre sin esperar esa respuesta.
 - La rueda del mando en el escritorio y las opciones de Full 3D permiten mantener la aplicación activa en 2D. Una segunda pulsación recupera la regla habitual de 3D para esa aplicación sin reiniciar el hub. En Full 3D, la ventana excluida permanece en el plano de la pantalla.
 - En vídeos 3D, la rueda del mando alterna entre conversión 3D y vídeo dividido SBS con el mismo control de la pastilla.
 - «Ventanas delante y detrás» se activa de fábrica. Con cuatro o más ventanas, dos capas quedan delante y la siguiente queda fija en el plano de la pantalla. Las demás se desplazan con su propia profundidad hacia el fondo.

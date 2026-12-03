@@ -261,7 +261,7 @@ void Session::Impl::run() {
   std::vector<std::string> order;
   std::map<std::string, double> to;
   std::string back;   /* the last window that had the focus, ours aside */
-  double orderAt = -10.0, stackAt = -10.0, screensAt = -10.0, steppedAt = clockNow();
+  double orderAt = -10.0, stackAt = -10.0, controlAt = -10.0, screensAt = -10.0, steppedAt = clockNow();
 #ifdef HAVE_CAPTURE
   double outputScale = 1.0;
   bool revealNeedsUpdate = true, searchDeeperWas = false;
@@ -333,19 +333,14 @@ void Session::Impl::run() {
 #ifdef HAVE_CAPTURE
     if (geometryArrived) setReveal(std::nullopt), revealNeedsUpdate = true;
 #endif
-    // Apply drag geometry from the cached order. Poll the compositor for a new order when no geometry is queued.
-    const bool refreshOrder = (dirty && now - orderAt > 0.010) || (!geometryDirty && now - orderAt > 0.2);
-    if (refreshOrder) {
+    // Apply geometry using the last complete order while the compositor answers a refresh.
+    const bool orderReady = wm.takeStackingOrder(order);
+    if (orderReady) haveOrder = true;
+    const bool refreshOrder = (dirty && now - orderAt > 0.010) || now - orderAt > 0.2;
+    if (refreshOrder && wm.requestStackingOrder()) {
       orderAt = now, dirty = false;
-      std::vector<std::string> latest;
-      if (wm.stackingOrder(&latest)) order.swap(latest), haveOrder = true;
     }
-    const bool geometryDuringOrder = wm.takeGeometryChanged();
-    geometryDirty = geometryDirty || geometryDuringOrder;
-#ifdef HAVE_CAPTURE
-    if (geometryDuringOrder && !geometryArrived) setReveal(std::nullopt), revealNeedsUpdate = true;
-#endif
-    if (refreshOrder || (geometryDirty && now - stackAt >= geometryInterval)) {
+    if (orderReady || (geometryDirty && now - stackAt >= geometryInterval)) {
       stackAt = now, geometryDirty = false;
       if (haveOrder) {
         std::vector<Window> seen;
@@ -390,16 +385,17 @@ void Session::Impl::run() {
         stack.swap(next);
         to.swap(targets);
       }
-      if (refreshOrder) {
-        const std::vector<WindowInfo> all = wm.windows();
-        for (const WindowInfo &w : all)
-          if (w.active() && w.pid != (uint32_t)::getpid()) back = w.uuid;
-        if (back.empty() && !stack.empty()) back = stack.back().uuid;
-        out = lookAfterOwn(all, back, now, screen);
-        hubOpen = hubvisibility::on(screen.connector);
-      }
       std::lock_guard<std::mutex> g(lock);
       windows = (int)stack.size();
+    }
+    if (orderReady || now - controlAt > 0.2) {
+      controlAt = now;
+      const std::vector<WindowInfo> all = wm.windows();
+      for (const WindowInfo &w : all)
+        if (w.active() && w.pid != (uint32_t)::getpid()) back = w.uuid;
+      if (back.empty() && !stack.empty()) back = stack.back().uuid;
+      out = lookAfterOwn(all, back, now, screen);
+      hubOpen = hubvisibility::on(screen.connector);
     }
     /* the videos: what a new small copy says, and how much of each one's depth there is now */
     int side = 0;

@@ -2524,7 +2524,9 @@ static void padFgMenu(VkUi &ui) {
 static void showGameGuide(VkUi &ui) {
   const auto view = ui.gameGuide.view();
 #ifdef HAVE_WAYLAND_WM
-  ui.gameGuideLayer.show(ui.gameGuideInViewer ? pad::GameGuideView::Hidden : view, g_pantallaVisor);
+  std::array<float, 3> tone{};
+  ui.hud.cursorAccent(tone.data());
+  ui.gameGuideLayer.show(ui.gameGuideInViewer ? pad::GameGuideView::Hidden : view, g_pantallaVisor, tone);
 #else
   ui.gameGuideInViewer = true;
 #endif
@@ -10137,16 +10139,21 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     wv.setHudState(rig.hud());
     /* (v1.58) the hub's cursor: woven, on top of the pill, with the 3D on; without it, the compositor's, with the same shape and the
        same colour (cursor3d.h) */
-    /* (2.0) its colour now, for the desktop's cursor while the controller is its mouse (the service's DeskCursor): every 2 s, RRGGBB in the
-       state's `acento-cursor` (the service takes it as long as it is fresh) */
+    // Publish the viewer's accent with its output and PID for the passive guide and desktop pointer.
     {
       static double toldAt = -10.0;
       if (glfwGetTime() - toldAt >= 2.0) {
         toldAt = glfwGetTime();
-        float tone[3];
-        ui.hud.cursorAccent(tone);
+        std::array<float, 3> tone{};
+        ui.hud.cursorAccent(tone.data());
+        const std::string &output = g_pantallaVisor.empty() ? opts.output : g_pantallaVisor;
+#ifdef HAVE_WAYLAND_WM
+        if (!ui.gameGuideInViewer && ui.gameGuide.view() != pad::GameGuideView::Hidden)
+          ui.gameGuideLayer.show(ui.gameGuide.view(), output, tone);
+#endif
         if (FILE *f = std::fopen(rutaEstadoOdyssey("acento-cursor").c_str(), "we")) {
-          std::fprintf(f, "%02x%02x%02x\n", (int)(tone[0] * 255.0f + 0.5f), (int)(tone[1] * 255.0f + 0.5f), (int)(tone[2] * 255.0f + 0.5f));
+          std::fprintf(f, "%02x%02x%02x\n%s %ld\n", (int)(tone[0] * 255.0f + 0.5f), (int)(tone[1] * 255.0f + 0.5f),
+                       (int)(tone[2] * 255.0f + 0.5f), output.empty() ? "-" : output.c_str(), (long)::getpid());
           std::fclose(f);
         }
       }
