@@ -19,6 +19,12 @@ this file says how the three are kept together.
 
 Linux keeps the historical Vulkan identifiers, service unit and persistent data paths. [Public commands and compatibility](../CONTRIBUTING.md#public-commands-and-compatibility)
 
+## Linux desktop integration
+
+Run `spatialhub environment` in the session you want to check. Keep compositor
+adapters in `src/linux` and share capture scheduling and effect profiles after
+source selection. [Desktop compatibility and test scope](ESCRITORIOS.md)
+
 ## Where the user's things are
 
 The common code asks for `HOME` and the XDG folders. On Windows `compat/posix_win.cpp` sets them inside `BASE` before anything
