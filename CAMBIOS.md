@@ -5,10 +5,10 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 2.6 · Mando, perfiles de juego y paralaje del escritorio
 
-- Los comandos nuevos y la ayuda de terminal usan `spatialhub` y nombres en inglés. Los accesos y las líneas de Steam guardados siguen funcionando.
-- Los ejecutables principales, el lanzador de escritorio y las líneas de juego nuevas usan SpatialHub. Los nombres anteriores siguen disponibles como alias para los accesos y los juegos ya configurados.
+- Los ejecutables, el lanzador de escritorio y la ayuda de terminal usan SpatialHub y comandos en inglés. Los alias anteriores conservan los accesos existentes. Las líneas que el hub guarda en Steam siguen funcionando al volver al paquete anterior, incluso con Gamescope a la resolución del monitor.
 - La interfaz del escritorio conserva el último cambio mientras espera a que KDE libere un búfer para dibujar. El visor reutiliza memoria para la interfaz y la captura, y Full 3D reduce el trabajo de preparar el mapa de profundidad.
 - En Linux, el hub evita volver a leer las preferencias que siguen vigentes. ShaderHub abre la captura con los formatos de la GPU desde la primera solicitud. Si la captura usa memoria normal, el visor puede subir un cuadro mientras PipeWire sigue recibiendo los siguientes.
+- Full 3D reutiliza filas al preparar el relieve del fondo. La prueba de CPU con ventanas y fondo en movimiento mantuvo los mismos mapas de profundidad y pasó de unos 6,4 a 1,55 ms por mapa.
 - El hub recuerda qué pantalla física elegiste para los juegos cuando cambia el nombre del conector. Si el conector guardado para Full 3D cambia tras reiniciar y hay una sola pantalla 3D activa, el escritorio vuelve a usarla.
 - Al preparar un juego con Gamescope, SpatialHub conserva los ajustes explícitos de sincronización y aplica los valores automáticos cuando corresponden, incluso si otro parámetro contiene esos nombres como texto.
 - CRT Beam automático calcula directamente la ganancia de cada píxel al refresco de la pantalla. La conversión HDR por ojo se aplica antes del tramado.

@@ -33,40 +33,12 @@ inline const About &about(Kind k) {
   return a[k];
 }
 
-/* the words of a text, as they are written (with their quotes). False = it cannot be read in pieces (see partir() in
-   integraciones.cpp): a pipe, a ; or a redirection outside quotes, an open quote, a comment or $( ) */
+/* Keep the spelling of each word for the user's lists. */
 inline bool split(const std::string &s, std::vector<std::string> &out) {
+  std::vector<game_command::Word> words;
   out.clear();
-  size_t i = 0;
-  while (i < s.size()) {
-    while (i < s.size() && std::isspace((unsigned char)s[i])) i++;
-    if (i >= s.size()) break;
-    if (s[i] == '#') return false;
-    const size_t from = i;
-    while (i < s.size() && !std::isspace((unsigned char)s[i])) {
-      const char c = s[i];
-      if (c == '\'') {
-        const size_t q = s.find('\'', i + 1);
-        if (q == std::string::npos) return false;
-        i = q + 1;
-      } else if (c == '"') {
-        for (i++; i < s.size() && s[i] != '"'; i++) {
-          if (s[i] == '\\' && i + 1 < s.size()) i++;
-          else if (s[i] == '`' || (s[i] == '$' && i + 1 < s.size() && s[i + 1] == '(')) return false;
-        }
-        if (i >= s.size()) return false;
-        i++;
-      } else if (c == '\\') {
-        if (i + 1 >= s.size()) return false;
-        i += 2;
-      } else if (std::strchr(";&|<>()`", c) || (c == '$' && i + 1 < s.size() && s[i + 1] == '(')) {
-        return false;
-      } else {
-        i++;
-      }
-    }
-    out.push_back(s.substr(from, i - from));
-  }
+  if (!game_command::split(s, words)) return false;
+  for (const auto &word : words) out.push_back(s.substr(word.begin, word.end - word.begin));
   return true;
 }
 /* the same of what goes in a list: without %command%, which is the line's */
@@ -83,16 +55,17 @@ inline std::string tidy(const std::string &piece) {
   return words(piece, w) ? joined(w, 0, w.size()) : std::string();
 }
 
-inline std::string baseName(const std::string &path) {
-  const size_t b = path.rfind('/');
-  return b == std::string::npos ? path : path.substr(b + 1);
+inline std::string commandName(const std::string &piece) {
+  std::vector<game_command::Word> words;
+  if (!game_command::split(piece, words) || words.empty()) return piece;
+  const auto name = game_command::programName(words.front());
+  return name.empty() ? piece : std::string(name);
 }
 /* the programs that run a game inside themselves: each one starts a piece of its own in a command that comes whole from a line */
 inline bool isWrapper(const std::string &word) {
-  static const char *const k[] = {"gamemoderun", "game-performance", "mangohud", "prime-run", "obs-gamecapture", "obs-vkcapture", "obs-glcapture",
-                                  "strangle", "taskset", "nice", "ionice", "chrt", "schedtool", "numactl", "env", "dlss-swapper", "zink-run", "nvidia-offload"};
-  const std::string b = baseName(word);
-  return std::any_of(std::begin(k), std::end(k), [&](const char *x) { return b == x; });
+  static const char *const others[] = {"strangle", "taskset", "nice", "ionice", "chrt", "schedtool", "numactl", "env", "dlss-swapper"};
+  const std::string name = commandName(word);
+  return game_command::forwardsCommand(name) || std::any_of(std::begin(others), std::end(others), [&](const char *x) { return name == x; });
 }
 inline bool isFlag(const std::string &w, bool plus) {
   if (w.size() < 2 || (w[0] != '-' && !(plus && w[0] == '+'))) return false;
@@ -155,7 +128,7 @@ inline std::string headOf(const std::string &piece) {
 }
 inline bool clash(Kind k, const std::string &a, const std::string &b) {
   if (k == kVariables) return paramspropios::variableDe(a) == paramspropios::variableDe(b);
-  if (k == kCommands) return baseName(headOf(a)) == baseName(headOf(b));
+  if (k == kCommands) return commandName(a) == commandName(b);
   if (k == kOptions && (a[0] != '-' || a == headOf(a) || b == headOf(b))) return false;
   return headOf(a) == headOf(b);
 }
@@ -175,50 +148,58 @@ inline std::string with(Kind k, const std::string &value, const std::vector<std:
   return r;
 }
 
-/* Remove the SpatialHub wrapper and variables from a launch line, including the legacy spelling. With `mako`, also remove MAKO's pieces.
-   If the line cannot be parsed, remove only the wrapper.
-   A gamescope that says no size goes at the monitor's because of the wrapper: without it, `size` («3840x2160») is written */
+// Uninstall edits only the command leading to Steam's literal placeholder. A compound suffix stays opaque.
 inline std::string withoutUs(const std::string &line, bool mako, const std::string &size = std::string()) {
-  std::vector<std::string> w;
-  if (!split(line, w)) {
-    std::string t = line;
-    for (const char *s : {"/usr/local/bin/spatialhub game ", "/usr/bin/spatialhub game ", "spatialhub game ",
-                          "/usr/local/bin/spatialhub juego ", "/usr/bin/spatialhub juego ", "spatialhub juego ",
-                          "/usr/local/bin/odysseyvk juego ", "/usr/bin/odysseyvk juego ", "odysseyvk juego "})
-      for (size_t i = t.find(s); i != std::string::npos; i = t.find(s)) t.erase(i, std::strlen(s));
-    return t;
+  std::vector<game_command::Word> words;
+  const bool simple = game_command::split(line, words);
+  size_t command = words.size();
+  for (size_t i = 0; i < words.size(); ++i) {
+    const auto &word = words[i];
+    if (word.value.find("%command%") == std::string::npos) continue;
+    if (command != words.size() || line.compare(word.begin, word.end - word.begin, "%command%") != 0) return line;
+    command = i;
   }
-  std::string r;
-  bool other = false, front = true;
-  if (const size_t x = size.find('x'); x != std::string::npos && !w.empty() && baseName(w[0]) == "gamescope") {
-    size_t end = 1;
-    bool says = false;
-    for (; end < w.size() && w[end] != "--" && w[end] != "%command%"; end++) {
-      const std::string o = w[end].substr(0, w[end].find('='));
-      for (const char *k : {"-w", "-h", "-W", "-H", "-S", "-U", "-Y", "--nested-width", "--nested-height", "--output-width", "--output-height", "--scaler"}) says = says || o == k;
-      if (o == "-F" || o == "--filter") {
-        const std::string f = o.size() < w[end].size() ? w[end].substr(o.size() + 1) : end + 1 < w.size() ? w[end + 1] : std::string();
-        says = says || (f != "linear" && f != "nearest");
+  if (command == words.size()) return line;
+
+  const bool gs = command > 0 && game_command::programName(words[0]) == "gamescope";
+  size_t child = 0;
+  if (gs) {
+    while (child < command && words[child].value != "--") ++child;
+    if (child == command) return line;
+    ++child;
+  }
+  const auto prefix = game_command::readPrefix(words, child, command, !gs);
+  std::vector<bool> remove(words.size(), false);
+  for (const auto &wrapper : prefix.wrappers) std::fill(remove.begin() + wrapper.first, remove.begin() + wrapper.end, true);
+  if (simple) {
+    for (size_t i : prefix.assignments) {
+      const auto &var = words[i].value;
+      const auto name = var.substr(0, var.find('='));
+      remove[i] = name.rfind("ODYSSEYVK", 0) == 0 || (name == "MAKO_FG_HOST" && var.find("/odysseyvk/mako-fg/") != std::string::npos) ||
+                  (mako && (name == "ENABLE_MAKO" || name == "MAKO_FG_HOST" || name == "DISABLE_LSFGVK"));
+    }
+    if (std::count(remove.begin(), remove.end(), false) == 1) return {};  // Only %command% remains.
+  }
+  std::string result = line;
+  for (size_t i = command; i > 0; --i)
+    if (remove[i - 1]) game_command::eraseWords(result, words, {i - 1, i});
+
+  // Once the native wrapper is removed, Gamescope needs the monitor size explicitly.
+  const size_t x = size.find('x');
+  if (simple && gs && !prefix.wrappers.empty() && x != std::string::npos) {
+    for (size_t i = 1; i < child - 1; ++i) {
+      const auto &arg = words[i].value;
+      const auto option = arg.substr(0, arg.find('='));
+      for (const char *k : {"-w", "-h", "-W", "-H", "-S", "-U", "-Y", "--nested-width", "--nested-height", "--output-width", "--output-height", "--scaler"})
+        if (option == k) return result;
+      if (option == "-F" || option == "--filter") {
+        const auto filter = option.size() < arg.size() ? arg.substr(option.size() + 1) : words[i + 1].value;
+        if (filter != "linear" && filter != "nearest") return result;
       }
     }
-    bool wrapped = false;
-    for (size_t i = end; i + 1 < w.size() && w[i] != "%command%"; i++) wrapped = wrapped || game_command::isWrapper(w[i], w[i + 1]);
-    if (!says && wrapped && end < w.size() && w[end] == "--") w.insert(w.begin() + 1, {"-W", size.substr(0, x), "-H", size.substr(x + 1)});
+    result.insert(words[0].end, " -W " + size.substr(0, x) + " -H " + size.substr(x + 1));
   }
-  for (size_t i = 0; i < w.size(); i++) {
-    const std::string name = w[i].substr(0, w[i].find('='));
-    const bool assigns = w[i].find('=') != std::string::npos && w[i][0] != '-';
-    if (w[i] == "%command%") front = false;
-    if (front && i + 1 < w.size() && game_command::isWrapper(w[i], w[i + 1])) {
-      i++;
-      continue;
-    }
-    if (front && assigns && (name.rfind("ODYSSEYVK", 0) == 0 || (name == "MAKO_FG_HOST" && w[i].find("/odysseyvk/mako-fg/") != std::string::npos))) continue;
-    if (front && assigns && mako && (name == "ENABLE_MAKO" || name == "MAKO_FG_HOST" || name == "DISABLE_LSFGVK")) continue;
-    other = other || w[i] != "%command%";
-    r += (r.empty() ? "" : " ") + w[i];
-  }
-  return other ? r : std::string();
+  return result;
 }
 
 /* ---- adding one by hand ---- */
@@ -237,7 +218,7 @@ inline Why check(Kind k, const std::string &piece) {
   } else if (k == kCommands) {
     if (variable) return kIsVariable;
     if (isFlag(w[0], true) || w[0] == "--") return kNotCommand;
-    if (among(baseName(w[0]), {"gamescope", "vkdaedalus-run", "spatialhub", "odysseyvk"})) return kHasRow;
+    if (among(commandName(w[0]), {"gamescope", "vkdaedalus-run", "spatialhub", "odysseyvk"})) return kHasRow;
   } else if (k == kGamescope) {
     if (!isFlag(w[0], false)) return kNotFlag;
     for (const std::string &x : w) {
