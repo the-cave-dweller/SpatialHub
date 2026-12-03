@@ -265,10 +265,9 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
   if (!out.empty()) {
     for (int row = 0; row < out.rows; row++) {
       float *v = out.ptr<float>(row);
-      for (int col = 0; col < 11; col += 2) {
+      // The box and all five landmarks share the detector's image scale.
+      for (int col = 0; col < 14; ++col)
         v[col] = (float)(v[col] * factor);
-        v[col + 1] = (float)(v[col + 1] * factor);
-      }
     }
   }
   faces = out.rows;
