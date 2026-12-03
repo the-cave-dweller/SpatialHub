@@ -1397,15 +1397,14 @@ vec3 haz(vec3 c)
 
 void main()
 {
-    if (P.tun4.w == 1.0 || P.tun4.w == 3.0 || P.tun4.w == 4.0) {   /* (v1.70) the copies for the network and the refining are not for the panel: without the beam */
-        tramar();
-        return;
-    }
-    if (P.tun12.x != 0.0 && P.tun13.w < 1.0 && hazOscuro()) {
+    // Use a single call so the driver does not have to inline the entire weave twice at pipeline creation.
+    const bool offscreen = P.tun4.w == 1.0 || P.tun4.w == 3.0 || P.tun4.w == 4.0;
+    if (!offscreen && P.tun12.x != 0.0 && P.tun13.w < 1.0 && hazOscuro()) {
         o = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
     tramar();
+    if (offscreen) return;
     /* (v1.18) ShaderBeam's debug view (haz.h): without the beam to the left of the line and with it to the right, and
        across both a band of white bars that advance one step per CRT refresh. Followed with the eyes, on the left they come
        out smeared (sample and hold) and on the right thin: if they look the same, it is not working */
