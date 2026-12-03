@@ -7323,6 +7323,7 @@ struct PadDesk {
     enum Decision { None, Apply, Cancel } decision = None;
   };
   std::atomic<bool> listen{false}, mouse{false}, stop{false};
+  std::atomic<bool> wheelGuide{false};
   std::atomic<bool> video{false}, gameInput{false};
   std::atomic<bool> youtube{false};
   std::atomic<int> guide{0}, effects{0};
@@ -7491,6 +7492,8 @@ struct PadDesk {
     double last = clock();
     while (!stop) {
       if (!listen) {
+        tap = {};
+        guideDown = false;
         if (watchingActivity) activity.watch({}), watchingActivity = false;
         if (pads) pads.reset(), vin.close(), mouseWas = false, kbGame = false;
         resetGameHelp();
@@ -7529,7 +7532,8 @@ struct PadDesk {
         elsewhere = false;
         evs.clear();
       }
-      if (input && elsewhere) {
+      const bool returning = input && elsewhere;
+      if (returning) {
         pads->settle();
         elsewhere = false;
         std::printf("[mando] the controller is back: the desktop's mouse again\n");
@@ -7538,6 +7542,8 @@ struct PadDesk {
         lookedElsewhere = now;
         if (pads->takenElsewhere()) {
           elsewhere = true;
+          tap = {};
+          guideDown = false;
           vin.releaseAll();
           std::printf("[mando] another program has the controller: the desktop's mouse rests\n");
           std::fflush(stdout);
@@ -7602,6 +7608,8 @@ struct PadDesk {
       }
       const bool videoOn = video;
       const bool canOpenGameHub = gameInput && !keyboardOwnsInput && !elsewhere;
+      const bool acceptGuide = wheelGuide && !returning && !elsewhere && pads->count() > 0;
+      if (!acceptGuide) tap = {};
       if (gameGuideRevision != lastGameGuideRevision) {
         resetGameHelp();
         std::lock_guard<std::mutex> lock(gameGuideMutex);
@@ -7622,10 +7630,11 @@ struct PadDesk {
       }
       for (const pad::Event &e : evs) {
         if (e.button == pad::Guide) guideDown = e.kind != pad::Event::Release;
-        if (tap.step(e)) {
+        if (acceptGuide && tap.step(e)) {
           clearWindowFocus();
           resetGameHelp();
           guide++;
+          wakeInput();
           if (kb.shown()) kb.hide();   /* the hub comes: the keyboard goes */
           continue;
         }
@@ -9509,7 +9518,7 @@ static int cmdServe(int argc, char **argv) {
     // The service owns the main hub on the desktop and in managed 2D playback.
     {
       static double looked = -100.0, panelSeen = -100.0;
-      static bool wanted = false, mouseWanted = true;
+      static bool wanted = false, mouseWanted = true, steamGuide = false;
       static int keyboardWas = -2;
       static const bool kwinDesktop = [] {   /* the keyboard is KWin's input method: in KDE only */
         const char *d = std::getenv("XDG_CURRENT_DESKTOP");
@@ -9522,6 +9531,8 @@ static int cmdServe(int argc, char **argv) {
         const char *env = std::getenv("ODYSSEYVK_MANDO");
         wanted = !(env && env[0] == '0') && (mo == conf.end() || mo->second != "no");
         mouseWanted = mr == conf.end() || mr->second != "no";
+        const auto guide = conf.find("guia_a_steam");
+        steamGuide = guide != conf.end() && guide->second == "si";
         /* (2.0) the on-screen keyboard is KWin's input method (teclado.h): by itself if KWin has none (`teclado_mando` missing), replacing
            the one it has if chosen in Ajustes (`si`), out with `no` or without the controller. Looked at when it changes and on starting
            (an update may have moved the binary: its .desktop follows it); in KDE only, and not in a dry run */
@@ -9558,6 +9569,7 @@ static int cmdServe(int argc, char **argv) {
       const bool managedVideo = hijo > 0 && !desk && !forzado && !viewerOverGame;
       const bool flatPlayback = managedVideo && viewerUsesMainHub;
       const bool mainHubGuide = hijo <= 0 || desk || flatPlayback;
+      padDesk.wheelGuide = mainHubGuide && !steamGuide && !panelOpen && now - panelSeen > 1.0;
       const WindowInfo activeWindow = listen && !panelOpen ? padActiveWindow(wm) : WindowInfo{};
       const bool focusedGame = padGameFocus.matches(activeWindow);
       const bool gameInFront = mainHubGuide && focusedGame;
@@ -9642,6 +9654,7 @@ static int cmdServe(int argc, char **argv) {
           placementTarget = activeWindow.uuid;
         }
         panelSeen = now;
+        padDesk.wheelGuide = false;
       }
     }
 

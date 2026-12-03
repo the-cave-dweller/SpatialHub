@@ -347,7 +347,8 @@ struct VkUi {
   bool padOn = true, padEast = false, padOpening = false, padGive = false, padToPanel = false;
   double padToPanelAt = -1.0;   /* when it was handed to the panel: until it is seen running (or 3 s), it is not taken for closed */
   double padPointerAt = -1.0;
-  bool padPanelSeen = false;
+  bool padPanelSeen = false, resumePadPill = false;
+  bool steamGuide = false, serviceGuide = false;
   pad::GuideTap guideTap;
   pad::GameGuide gameGuide;
 #ifdef HAVE_WAYLAND_WM
@@ -2648,6 +2649,7 @@ static void padClose(VkUi &ui, const char *source) {
 /* the settings panel, from the controller: it takes it (it reads it itself) */
 static void padSettings(VkUi &ui, bool openEffects = false, bool circular = false) {
   resetGameGuide(ui);
+  ui.resumePadPill = ui.hud.state().pad && !circular;
   if (ui.hud.state().pad) foldControllerGuide(ui);
   ui.padToPanel = true, ui.padPanelSeen = false;
   ui.padToPanelAt = glfwGetTime();
@@ -2660,6 +2662,10 @@ static void padSettings(VkUi &ui, bool openEffects = false, bool circular = fals
   std::fflush(stdout);
 }
 
+static bool viewerOwnsGuide(const VkUi &ui) {
+  return !ui.steamGuide && (!ui.serviceGuide || ui.hud.state().pad);
+}
+
 static void padEvent(VkUi &ui, const pad::Event &e, double now) {
   Hud::State &st = ui.hud.state();
   /* the central button, on letting it go: the game and Steam saw the whole press that opens the hub, and none of the one that closes it.
@@ -2668,7 +2674,7 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
     padSettings(ui, true);
     return;
   }
-  if (ui.guideTap.step(e)) {
+  if (viewerOwnsGuide(ui) && ui.guideTap.step(e)) {
     padSettings(ui, false, true);
     return;
   }
@@ -2770,6 +2776,7 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
 static void padStep(VkUi &ui, double now, bool capturingMonitor) {
   Hud::State &st = ui.hud.state();
   if (!ui.padOn) {
+    ui.guideTap = {};
     resetGameGuide(ui);
     if (ui.pads) {
       if (st.pad) padClose(ui, "the controller mode was turned off");
@@ -2794,20 +2801,25 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor) {
   }
   std::vector<pad::Event> evs;
   ui.pads->poll(now, evs);
-  if (!ui.pads->count() || !sobreJuego(ui) || st.compactDepthCard) resetGameGuide(ui);
+  const bool connected = ui.pads->count() > 0;
+  if (!connected) evs.clear();
+  if (!connected || !viewerOwnsGuide(ui)) ui.guideTap = {};
+  if (!connected || !sobreJuego(ui) || st.compactDepthCard) resetGameGuide(ui);
   if (ui.gameGuideInViewer != capturingMonitor) {
     ui.gameGuideInViewer = capturingMonitor;
     if (ui.gameGuide.view() != pad::GameGuideView::Hidden) showGameGuide(ui);
   }
-  /* the settings panel reads the controller while it is open; when the one opened from the controller closes, the hub has it again if
-     it is still in sight (the panel's «back»), and the game if not (its Guide hides it) */
+  // The panel can exit after poll() has already read the tap that closed it.
   static double looked = -1.0;
   static bool panel = false;
+  const bool wasPanel = panel;
   if (now - looked >= 0.25) looked = now, panel = settingsPanelOpen();
   if (panel && ui.padToPanel) ui.padPanelSeen = true;
-  /* the one opened from here, still starting: its pid is not there yet */
+  const bool starting = ui.padToPanel && !ui.padPanelSeen && now - ui.padToPanelAt < 3.0;
   if (ui.padPillAsked && !panel) {
     ui.padPillAsked = ui.padToPanel = ui.padPanelSeen = false;
+    ui.resumePadPill = false;
+    ui.guideTap = {};
     evs.clear();
     ui.pads->settle();
     padOpen(ui, "circular launcher");
@@ -2815,9 +2827,8 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor) {
       ui.padFrameGenAsked = false;
       ui.padFocusFrameGen = st.menuFg;
     }
-  }
-  const bool starting = ui.padToPanel && !ui.padPanelSeen && now - ui.padToPanelAt < 3.0;
-  if (panel || starting) {
+  } else if (panel || starting) {
+    ui.guideTap = {};
     resetGameGuide(ui);
     if (st.pad) {   /* a panel opened by the mouse: it answers the central button itself */
       foldControllerGuide(ui);
@@ -2825,10 +2836,12 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor) {
       ui.padGive = true;
     }
     evs.clear();
-  } else if (ui.padToPanel) {
+  } else if (ui.padToPanel || wasPanel) {
     ui.padToPanel = ui.padPanelSeen = false;
+    ui.guideTap = {};
+    evs.clear();
     ui.pads->settle();
-    if (st.overlayOn) {
+    if (ui.resumePadPill && st.overlayOn) {
       readControllerGuide(ui);
       st.pad = true;
       st.padConfirmEast = ui.padEast;
@@ -2838,6 +2851,7 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor) {
       std::printf("[mando] back from the settings panel: the hub has the controller again\n");
       std::fflush(stdout);
     }
+    ui.resumePadPill = false;
     ui.inputChanged = true;
   }
   if (ui.padGive && ui.pads->idle()) {
@@ -2878,7 +2892,10 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor) {
       ui.inputChanged = true;
     }
   }
-  for (const pad::Event &e : evs) padEvent(ui, e, now);
+  for (const pad::Event &e : evs) {
+    padEvent(ui, e, now);
+    if (ui.padToPanel) break;
+  }
 }
 
 /* reads serve.conf's shortcuts (v1.09): the local key's map and the pill's line */
@@ -4337,7 +4354,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   [[maybe_unused]] int profundidadVista = ui.hud.state().depth;   /* without the network it is not read */
   // A flat capture only needs depth while an active effect or a preview reads it.
   const bool esShaderHub = !opts.desktop && ui.hud.state().pastilla2D;
-  const bool guideOpensMainHub = std::getenv("ODYSSEYVK_MAIN_HUB_GUIDE") != nullptr;
+  ui.serviceGuide = std::getenv("ODYSSEYVK_MAIN_HUB_GUIDE") != nullptr;
   bool shRend = esShaderHub && shaderhub::rendimiento();
   ui.hud.state().p2dRendimiento = shRend;
   [[maybe_unused]] bool convPendiente = false;
@@ -5829,7 +5846,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
 #endif
     /* (1.98) the controller: its central button opens the hub, and while open the hub has it */
-    if (!opts.noHud && !opts.desktop && (!guideOpensMainHub || ui.padPillAsked || ui.hud.state().pad || ui.padGive || ui.padToPanel)) {
+    if (!opts.noHud && !opts.desktop && (!ui.serviceGuide || ui.padPillAsked || ui.hud.state().pad || ui.padGive || ui.padToPanel)) {
 #ifdef HAVE_CAPTURE
       padStep(ui, glfwGetTime(), monitorVideo);
 #else
@@ -8252,6 +8269,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         const auto pm = sc.find("mando"), pe = sc.find("mando_confirmar");
         ui.padOn = !(padEnv && padEnv[0] == '0') && (pm == sc.end() || pm->second != "no");
         ui.padEast = pe != sc.end() && pe->second == "derecha";
+        const auto guide = sc.find("guia_a_steam");
+        ui.steamGuide = guide != sc.end() && guide->second == "si";
         if (ui.pads) ui.pads->confirmEast(ui.padEast);
         const int m0 = it == sc.end() ? 0 : std::atoi(it->second.c_str());
         const int m = m0 >= 2 && m0 <= 4 ? m0 : 2;

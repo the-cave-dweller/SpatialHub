@@ -144,24 +144,27 @@ private:
 
 /* The central button alone: true on letting it go when no other button went down while it was held. With another one it is a chord
    (Steam's Guide+RB screenshot, Guide+X keyboard...; Heronite does the same): the hub does not open or close for it. A release
-   without its press (it was already held when the controller was opened) is not a tap either */
+   without its press (it was already held when the controller was opened) is not a tap either. The Steam overlay can
+   also use a complete tap of B to dismiss it. */
 class GuideTap {
 public:
-  bool step(const Event &e) {
-    if (e.button == Guide) {
-      if (e.kind == Event::Press) held_ = true, chord_ = false;
-      else if (e.kind == Event::Release && held_) {
-        held_ = false;
-        return !chord_;
+  bool step(const Event &e, bool acceptB = false) {
+    if (e.kind == Event::Press) {
+      if (held_ != kButtons) chord_ = true;
+      else if (e.button == Guide || (acceptB && e.button == B)) {
+        held_ = e.button;
+        chord_ = false;
       }
-      return false;
+    } else if (e.kind == Event::Release && e.button == held_) {
+      held_ = kButtons;
+      return !chord_;
     }
-    if (held_ && e.kind == Event::Press) chord_ = true;
     return false;
   }
 
 private:
-  bool held_ = false, chord_ = false;
+  Button held_ = kButtons;
+  bool chord_ = false;
 };
 
 // A View double tap takes the controller only after the second release.

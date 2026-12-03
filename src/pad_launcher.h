@@ -1,10 +1,18 @@
 #pragma once
 
+#include "gamepad.h"
 #include <cmath>
 
 namespace padlauncher {
 
 enum class Action { None, Hub, Pill, Effects, Desktop, Debug, Steam, Exclude3D, VideoFormat, FrameGen, Fps, WindowPlacement };
+
+enum class SteamExit { Wait, Leave, Toggle };
+
+inline SteamExit steamExit(pad::GuideTap &tap, const pad::Event &event, bool hubGuide) {
+  if (!tap.step(event, true)) return SteamExit::Wait;
+  return event.button == pad::B || hubGuide ? SteamExit::Toggle : SteamExit::Leave;
+}
 
 // The service reads this result only from the desktop launcher it started.
 inline constexpr int kWindowPlacementExit = 73;
