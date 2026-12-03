@@ -1373,7 +1373,7 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
     pon(d, id);
   };
 
-  // The desktop shows the compact map. Media sessions can show their live map beside the network controls.
+  // Full 3D shows the desktop map across the display. Media sessions keep their network controls.
   if (st.marco) {
     const auto hub = ajuste::leerEstadoHub();
     const auto ses = hub.find("sesion");
@@ -1389,10 +1389,10 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
                                  : "Hace falta un vídeo o un juego en 3D abierto: enseña su mapa de profundidad, en vivo.");
     if (desktop3D) {
       const auto state = ajuste::leerEstado();
-      const auto compact = state.find("profundidad_compacta");
-      d.valor = compact != state.end() && compact->second == "si";
+      const auto depthView = state.find("ver_profundidad");
+      d.valor = depthView != state.end() && depthView->second == "si";
       d.apagado = false;
-      d.ayuda = idioma::tr("Vista compacta de profundidad");
+      d.ayuda = idioma::tr("Vista de profundidad del escritorio");
       pon(d, "desktop-depth-preview");
     } else if (!dep) {
       pon(d, "depuracion");
@@ -6307,6 +6307,13 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
         angular.valor = o.angularMotion;
         angular.ayuda = idioma::tr("Inclina o gira ligeramente la cabeza para mover las capas. La mirada calibrada también aporta movimiento.");
         pon(angular, "full3d_inclinacion");
+        if (o.angularMotion && o.head > 0) {
+          Hud::ItemPanel center;
+          center.tipo = Hud::ItemPanel::Boton, center.lado = 2;
+          center.rotulo = idioma::tr("Centrar postura"), center.valorTexto = idioma::tr("Centrar"), center.valor = true;
+          center.ayuda = idioma::tr("Mira al centro del monitor durante un momento");
+          pon(center, "full3d_recenter");
+        }
         Hud::ItemPanel lead;
         lead.tipo = Hud::ItemPanel::Deslizador, lead.lado = 2, lead.rotulo = idioma::tr("Anticipar la cabeza");
         lead.ayuda = idioma::tr("La trama apunta a donde estarán los ojos dentro de estos milisegundos · 0 = apagado");
@@ -6998,6 +7005,13 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (!fija(id, o.angularMotion ? "si" : "no")) return false;
     avisarVisor({}, {{"full3d_vista", desk3d::order(o)}});
     return true;
+  }
+  if (id == "full3d_recenter") {
+    if (!soltado) return false;
+    const bool sent = ajuste::escribir({}, {}, {{id, "start"}}, &e);
+    if (aviso) *aviso = sent ? idioma::tr("Mira al centro del monitor durante un momento")
+                            : idioma::trf("no se pudo guardar: {}", {e});
+    return sent;
   }
   if (id == "full3d_anticipacion") {
     if (!soltado) return false;
