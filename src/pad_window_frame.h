@@ -33,29 +33,31 @@ inline Rect clipped(Rect r, Rect bounds) {
                 std::max(0, std::min(r.y + r.h, bounds.y + bounds.h) - y)};
 }
 
-inline Layout layout(Rect window, Rect output, bool closeable, Rect client = {}, bool typing = false) {
+inline Layout layout(Rect window, Rect output, bool closeable, Rect client = {}, bool typing = false, bool clipToOutput = true) {
   if (!window.overlaps(output)) return {};
   if (typing) {
     const Rect shade = clipped(window.contains(client) ? client : window, output);
     if (shade.w <= 0 || shade.h <= 0) return {};
     return {{shade.x - output.x, shade.y - output.y, shade.w, shade.h}, {}, {}, {}, {0, 0, shade.w, shade.h}};
   }
-  constexpr int resizeEdge = 5, titleTarget = 46, closeSize = 42, inset = 12;
-  const Rect canvas = clipped({window.x - kOutlinePadding, window.y - kOutlinePadding,
-                               window.w + 2 * kOutlinePadding, window.h + 2 * kOutlinePadding}, output);
+  constexpr int resizeEdge = 5, titleTarget = 56, closeSize = 44, closeMargin = 6, inset = 12;
+  const Rect outer{window.x - kOutlinePadding, window.y - kOutlinePadding,
+                   window.w + 2 * kOutlinePadding, window.h + 2 * kOutlinePadding};
+  const Rect bounds = clipToOutput ? output : outer;
+  const Rect canvas = clipped(outer, bounds);
   Rect titleBar, close;
   const int nativeTitle = client.y - window.y - resizeEdge;
   if (window.contains(client) && nativeTitle >= 15 && window.w > 2 * resizeEdge) {
     const int height = std::min(window.h - 2 * resizeEdge, std::max(nativeTitle, titleTarget));
-    titleBar = clipped({window.x + resizeEdge, window.y + resizeEdge, window.w - 2 * resizeEdge, height}, output);
+    titleBar = clipped({window.x + resizeEdge, window.y + resizeEdge, window.w - 2 * resizeEdge, height}, bounds);
   }
   if (closeable) {
-    const bool inTitleBar = titleBar.w > 0 && titleBar.h >= 16;
+    const bool inTitleBar = titleBar.w > 2 * closeMargin && titleBar.h >= 24;
     const Rect inside = inTitleBar ? titleBar : clipped({window.x + inset, window.y + inset,
-                                                        window.w - 2 * inset, window.h - 2 * inset}, output);
-    const int height = inTitleBar ? std::min(closeSize, inside.h - 4) : closeSize;
-    const int width = inTitleBar ? std::min(inside.w - 8, std::clamp(window.w / 5, 84, 148)) : closeSize;
-    const Rect button{inside.x + inside.w - width - (inTitleBar ? 4 : 0),
+                                                        window.w - 2 * inset, window.h - 2 * inset}, bounds);
+    const int height = inTitleBar ? std::min(closeSize, inside.h - 2 * closeMargin) : closeSize;
+    const int width = inTitleBar ? std::min(inside.w - 2 * closeMargin, std::clamp(window.w / 4, 110, 168)) : closeSize;
+    const Rect button{inside.x + inside.w - width - (inTitleBar ? closeMargin : 0),
                       inside.y + (inTitleBar ? (inside.h - height) / 2 : 0), width, height};
     if (inside.contains(button)) close = button;
   }

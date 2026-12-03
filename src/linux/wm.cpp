@@ -56,6 +56,7 @@ struct WindowMonitor::Impl {
   org_kde_plasma_window_management *mgr = nullptr;
   std::vector<Entry *> entries; /* in order of appearance */
   std::function<void()> onChange;
+  std::function<void(const WindowInfo &)> onGeometryChange;
   bool watchLayout = false, geometryChanged = false;
   std::string err;
 
@@ -277,6 +278,7 @@ struct WindowMonitor::Impl {
     if (e->info.x == x && e->info.y == y && e->info.w == w && e->info.h == h) return;
     e->info.x = x; e->info.y = y; e->info.w = w; e->info.h = h;
     s->geometryChanged = true;
+    if (s->onGeometryChange) s->onGeometryChange(e->info);
   }
   static void winClientGeometry(void *data, org_kde_plasma_window *obj, int32_t x, int32_t y, uint32_t w, uint32_t h) {
     if (Entry *e = static_cast<Impl *>(data)->byObject(obj)) e->info.client = {x, y, w, h};
@@ -405,6 +407,10 @@ WindowMonitor::~WindowMonitor() = default;
 void WindowMonitor::setOnChange(std::function<void()> fn, bool watchLayout) {
   d->onChange = std::move(fn);
   d->watchLayout = watchLayout;
+}
+
+void WindowMonitor::setOnGeometryChange(std::function<void(const WindowInfo &)> fn) {
+  d->onGeometryChange = std::move(fn);
 }
 
 bool WindowMonitor::takeGeometryChanged() { return std::exchange(d->geometryChanged, false); }

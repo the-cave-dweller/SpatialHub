@@ -111,6 +111,7 @@ public:
 
   /* Layout watchers also need stacking and window state changes. Geometry is consumed separately so a drag need not re-query the order. */
   void setOnChange(std::function<void()> fn, bool watchLayout = false);
+  void setOnGeometryChange(std::function<void(const WindowInfo &)> fn);
   bool takeGeometryChanged();
 
   const std::string &lastError() const { return err_; }

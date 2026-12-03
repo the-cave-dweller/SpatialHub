@@ -4736,8 +4736,9 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (const char *frameMode = std::getenv("ODYSSEYVK_HUD_PAD_WINDOW_FRAME")) {
     const padframe::Rect window = frameMode[0] == '2' ? padframe::Rect{20, 8, W - 40, H / 2}
                                                     : padframe::Rect{W / 4, H / 4, W / 2, H / 2};
-    auto frame = padframe::layout(window, {0, 0, W, H}, true,
-                                  {window.x + 2, window.y + 32, window.w - 4, window.h - 34}, frameMode[0] == '3');
+    const auto client = frameMode[0] == '4' ? window
+                                           : padframe::Rect{window.x + 2, window.y + 32, window.w - 4, window.h - 34};
+    auto frame = padframe::layout(window, {0, 0, W, H}, true, client, frameMode[0] == '3');
     frame.window.x += frame.canvas.x;
     frame.window.y += frame.canvas.y;
     frame.titleBar.x += frame.canvas.x;
@@ -4747,7 +4748,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     frame.shade.x += frame.canvas.x;
     frame.shade.y += frame.canvas.y;
     hud.state().padWindowFrame = frame;
-    hud.state().padWindowTitle = "Konsole";
+    hud.state().padWindowTitle = frameMode[0] == '2' ? "Navigator — SpatialHub · Controller window" : "Konsole";
   }
   // Render the isolated controller guide, including video controls (4) or the collapsed hint (5).
   if (const char *me = std::getenv("ODYSSEYVK_HUD_MANDO_ESCRITORIO")) {
@@ -7614,36 +7615,46 @@ static WindowInfo padActiveWindow(const WindowMonitor &wm) {
 class PadWindowOverlay {
 public:
   int fd() const { return overlay_ ? overlay_->fd() : -1; }
-  int pollTimeout(int fallback) const { return waitingRedraw_ ? std::min(fallback, 16) : fallback; }
+  int pollTimeout(int fallback) const {
+    if (waitingRedraw_) fallback = std::min(fallback, 16);
+    if (motionEnds_ == Clock::time_point{}) return fallback;
+    const int remaining = (int)std::chrono::ceil<std::chrono::milliseconds>(motionEnds_ - Clock::now()).count();
+    return std::clamp(remaining, 0, fallback);
+  }
 
-  void followMotion(WindowMonitor &wm) {
-    if (!overlay_ || painted_.window.w <= 0) return;
-    WindowInfo window;
-    if (!wm.find(target_, window) || !window.mapped || !window.active() || window.minimized() || window.fullscreen() ||
+  void followMotion(const WindowInfo &window) {
+    if (!overlay_ || !painted_.window.w || window.uuid != target_ ||
+        !window.mapped || !window.active() || window.minimized() || window.fullscreen() ||
         (window.states & WindowInfo::Maximized) || (int)window.w != lastWindow_.w || (int)window.h != lastWindow_.h) return;
     const int dx = window.x - lastWindow_.x, dy = window.y - lastWindow_.y;
-    if ((!dx && !dy) || painted_.canvas.w != lastWindow_.w + 2 * padframe::kOutlinePadding ||
+    if (!dx && !dy) return;
+    const bool anchored = overlay_->padWindowHasAnchor();
+    if (anchored) motionEnds_ = Clock::now() + std::chrono::milliseconds(120);
+    if (painted_.canvas.w != lastWindow_.w + 2 * padframe::kOutlinePadding ||
         painted_.canvas.h != lastWindow_.h + 2 * padframe::kOutlinePadding) return;
-    auto moved = painted_;
-    moved.canvas.x += dx;
-    moved.canvas.y += dy;
-    if (!outputBounds_.contains(moved.canvas)) return;
-    if (overlay_->showPadWindowFrame(moved, title_, flat_)) {
-      painted_ = moved;
-      lastWindow_.x = window.x;
-      lastWindow_.y = window.y;
-    }
+    auto canvas = painted_.canvas;
+    canvas.x += dx;
+    canvas.y += dy;
+    if (anchored ? !outputBounds_.overlaps(canvas) : !outputBounds_.contains(canvas)) return;
+    // Move the currently displayed buffer directly from KWin's geometry event.
+    overlay_->movePadWindowFrame(canvas.x, canvas.y);
+    painted_.canvas = canvas;
+    lastWindow_.x = window.x;
+    lastWindow_.y = window.y;
   }
 
   void step(WindowMonitor &wm, const WindowInfo &window, const WindowMonitor::Salida *output, bool flat, bool typing, double now) {
     waitingRedraw_ = false;
+    if (Clock::now() >= motionEnds_) motionEnds_ = {};
     if (!output || window.uuid.empty() || window.fullscreen() ||
         (window.states & (WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher)) ||
         (!typing && (window.states & WindowInfo::Maximized)) ||
         window.appId == "odysseyvk" || window.appId == "org.kde.plasmashell") {
       overlay_.reset();
+      motionEnds_ = {};
       return;
     }
+    if (window.uuid != target_) motionEnds_ = {};
     if (window.uuid != target_ || output->name != output_) {
       overlay_.reset();
       target_ = window.uuid;
@@ -7657,7 +7668,9 @@ public:
     const padframe::Rect client = typing || (window.states & WindowInfo::Movable) ? padframe::Rect{area.x, area.y, (int)area.w, (int)area.h}
                                                                                 : padframe::Rect{};
     const bool closeable = window.states & WindowInfo::Closeable;
-    const auto frame = padframe::layout(geometry, screen, closeable, client, typing);
+    // Keep the buffer steady during a drag and bring the controls back into view once it stops.
+    const bool translating = motionEnds_ != Clock::time_point{} && overlay_ && overlay_->padWindowHasAnchor();
+    const auto frame = padframe::layout(geometry, screen, closeable, client, typing, !translating);
     if (frame.canvas.w <= 0) {
       overlay_.reset();
       return;
@@ -7675,7 +7688,7 @@ public:
     }
     const std::string title = frame.titleBar.w > 0 ? window.title : std::string{};
     const bool redraw = !frame.sameContent(painted_) || title != title_;
-    // Translation only changes the layer's margins. Canvas changes share the frame budget.
+    // Only content changes share the redraw budget.
     waitingRedraw_ = redraw && now < nextRedrawAt_;
     if (!waitingRedraw_) {
       if (!overlay_->showPadWindowFrame(frame, title, flat)) {
@@ -7686,7 +7699,6 @@ public:
       if (redraw) nextRedrawAt_ = now + 1.0 / 60.0;
       painted_ = frame;
       title_ = title;
-      flat_ = flat;
       lastWindow_ = geometry;
       outputBounds_ = {0, 0, output->w, output->h};
     }
@@ -7706,12 +7718,14 @@ public:
   }
 
 private:
+  using Clock = std::chrono::steady_clock;
   std::unique_ptr<Overlay> overlay_;
   std::string target_, output_, title_;
   padframe::Layout painted_;
   padframe::Rect lastWindow_, outputBounds_;
   double retryAt_ = 0.0, nextRedrawAt_ = 0.0;
-  bool waitingRedraw_ = false, flat_ = false;
+  Clock::time_point motionEnds_{};
+  bool waitingRedraw_ = false;
 };
 
 class PadOutputWatch {
@@ -8810,6 +8824,7 @@ static int cmdServe(int argc, char **argv) {
   double deskTried = -100.0;
   PadOutputWatch padOutput;
   PadWindowOverlay padWindow;
+  wm.setOnGeometryChange([&padWindow](const WindowInfo &window) { padWindow.followMotion(window); });
   while (!g_stopServe) {
     if (hayTarjeta) {
       /* two open Wayland connections: neither can block the other; (v1.75) nor does the shortcut wait for them */
@@ -8818,7 +8833,6 @@ static int cmdServe(int argc, char **argv) {
                              {viewerPanelChannel.get(), POLLIN, 0}, {padOutput.fd(), POLLIN, 0}, {padWindow.fd(), POLLIN, 0}};
       ::poll(ojea, sizeof(ojea) / sizeof(ojea[0]), padWindow.pollTimeout(200));
       wm.waitAndDispatch(0);
-      padWindow.followMotion(wm);
       ov->waitAndDispatch(0);
       /* the compositor sometimes places the layer on another screen: it is checked and redone */
       if (ov->corrigeColocacion() && ov->hayAvisoColocacion()) {
@@ -8843,7 +8857,6 @@ static int cmdServe(int argc, char **argv) {
       struct pollfd watching[] = {{wm.fd(), POLLIN, 0}, {viewerPanelChannel.get(), POLLIN, 0}, {padWindow.fd(), POLLIN, 0}};
       ::poll(watching, std::size(watching), padWindow.pollTimeout(500));
       wm.waitAndDispatch(0);
-      padWindow.followMotion(wm);
     } else {
       wm.waitAndDispatch(500);
     }
@@ -9041,13 +9054,24 @@ static int cmdServe(int argc, char **argv) {
       static PadDeskHints padHints;
       static GameGuideOverlay gameGuide;
       padHints.step(padDesk, now, guideScreen);
-      const auto windowOutput = std::find_if(outputs.begin(), outputs.end(), [&](const auto &output) {
+      auto windowOutput = std::find_if(outputs.begin(), outputs.end(), [&](const auto &output) {
         return output.name == activeOutput;
       });
+      if (windowOutput == outputs.end() && !activeWindow.uuid.empty()) {
+        const padframe::Rect window{activeWindow.x, activeWindow.y, (int)activeWindow.w, (int)activeWindow.h};
+        int largest = 0;
+        for (auto output = outputs.begin(); output != outputs.end(); ++output) {
+          const auto visible = padframe::clipped(window, {output->x, output->y, output->w, output->h});
+          if (visible.w * visible.h <= largest) continue;
+          largest = visible.w * visible.h;
+          windowOutput = output;
+        }
+      }
       const bool frameVisible = pointerGuide && padDesk.lead && !padDesk.video && !padDesk.kbShown && windowOutput != outputs.end();
       const bool typingShade = pointerGuide && padDesk.kbText && !padDesk.video && windowOutput != outputs.end();
       padWindow.step(wm, activeWindow, frameVisible || typingShade ? &*windowOutput : nullptr,
-                     activeOutput != (deskScreen.empty() ? cfg.pantalla : deskScreen), typingShade, now);
+                     windowOutput != outputs.end() && windowOutput->name != (deskScreen.empty() ? cfg.pantalla : deskScreen),
+                     typingShade, now);
       gameGuide.show(gameInFront ? padDesk.gameGuide.load() : pad::GameGuideView::Hidden,
                      gameInFront && !activeOutput.empty() ? activeOutput : guideScreen);
       reapPanels();
@@ -11002,6 +11026,7 @@ static int cmdServe(int argc, char **argv) {
     }
   }
 
+  wm.setOnGeometryChange({});
   if (!avisoId.empty()) nt.remove(avisoId);
   if (hayTarjeta) ov->hideAsk();
   if (hijo > 0) {

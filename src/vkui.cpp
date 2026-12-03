@@ -2513,6 +2513,83 @@ bool Hud::zonaCambiada(float *x, float *y, float *w, float *h) {
   return true;
 }
 
+void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
+  const float scale = st_.padWindowScale / sc_;
+  const auto scaled = [scale](padframe::Rect r) -> Rect {
+    return {r.x * scale, r.y * scale, r.w * scale, r.h * scale};
+  };
+  if (frame.shade.w > 0) {
+    const Rect shade = scaled(frame.shade);
+    solid(shade.x, shade.y, shade.w, shade.h, 0.09f, 0.09f, 0.09f, 0.27f);
+    return;
+  }
+
+  pal_ = paleta();
+  float accent[3];
+  pillAccent(accent);
+  const auto tint = [&](int channel, float amount) {
+    return mezcla(canal(pal_.barra, channel), accent[channel], amount);
+  };
+  const Rect window = scaled(frame.window);
+  const float rim = 1.5f * scale;
+  mask9({window.x - rim, window.y - rim, window.w + 2.0f * rim, window.h + 2.0f * rim},
+        2, 8.0f * scale, accent[0], accent[1], accent[2], 0.74f);
+
+  fuente_ = hayBarlow_ ? 2 : 0;
+  const Rect bar = scaled(frame.titleBar);
+  const Rect close = scaled(frame.close);
+  if (bar.w > 0 && bar.h > 0) {
+    // The opaque backing covers the native title and controls even at the rounded corners.
+    solid(bar.x, bar.y, bar.w, bar.h, 0.027f, 0.034f, 0.048f, 1.0f);
+    const float radius = 16.0f * scale;
+    mask9(bar, 1, radius, tint(0, 0.10f), tint(1, 0.10f), tint(2, 0.10f), 1.0f);
+    mask9(bar, 2, radius, accent[0], accent[1], accent[2], 0.28f);
+    const float lightWidth = std::min(bar.w, 540.0f * scale);
+    icono({bar.x, bar.y, lightWidth, bar.h}, icoGlowLying_, accent[0], accent[1], accent[2], 0.14f,
+          0.0f, 0.5f, 1.0f, 1.0f);
+
+    const float pad = 16.0f * scale;
+    const float centerY = bar.y + bar.h * 0.5f;
+    const float textRight = frame.titleBar.contains(frame.close) ? close.x - pad : bar.x + bar.w - pad;
+    float textLeft = bar.x + pad;
+    if (bar.h >= 38.0f * scale && textRight - textLeft >= 120.0f * scale) {
+      const float badge = 28.0f * scale;
+      const Rect grip{textLeft, centerY - badge * 0.5f, badge, badge};
+      mask9(grip, 0, badge * 0.5f, tint(0, 0.20f), tint(1, 0.20f), tint(2, 0.20f), 1.0f);
+      for (int row = 0; row < 2; ++row)
+        for (int column = 0; column < 3; ++column)
+          mask9({grip.x + (7.0f + column * 5.5f) * scale, grip.y + (9.75f + row * 5.5f) * scale,
+                 3.0f * scale, 3.0f * scale}, 0, 1.5f * scale, 0.87f, 0.93f, 1.0f, 0.85f);
+      textLeft += badge + 12.0f * scale;
+    }
+    const float size = std::min(25.0f * scale, bar.h * 0.58f);
+    if (textRight - textLeft >= size)
+      textoCabe(st_.padWindowTitle, textLeft, centerY - size * 0.55f, size, textRight - textLeft, 0.96f, 0.97f, 1.0f, 1.0f);
+  }
+
+  if (close.w <= 0) return;
+  const bool hover = close.inside(mx_, my_);
+  const float radius = close.h * 0.5f;
+  const float edge = scale;
+  mask9({close.x, close.y + edge, close.w, close.h}, 0, radius, 0.025f, 0.030f, 0.045f, 0.93f);
+  mask9(close, 0, radius, tint(0, hover ? 0.38f : 0.17f), tint(1, hover ? 0.38f : 0.17f),
+        tint(2, hover ? 0.38f : 0.17f), 1.0f);
+  mask9(close, 2, radius, accent[0], accent[1], accent[2], hover ? 0.81f : 0.37f);
+  if (close.h >= 28.0f * scale)
+    icono({close.x + radius * 0.55f, close.y + 2.0f * edge, close.w - radius * 1.1f, close.h * 0.52f},
+          icoGlowLying_, 0.91f, 0.95f, 1.0f, hover ? 0.21f : 0.13f, 0.0f, 0.5f, 1.0f, 1.0f);
+  const float iconSize = std::min({23.0f * scale, close.h * 0.59f, close.w * 0.73f});
+  const float textSize = std::min(18.0f * scale, close.h * 0.54f), gap = 8.0f * scale;
+  const std::string label = idioma::tr("Cerrar");
+  const float labelWidth = textWidth(label, textSize);
+  const bool withLabel = close.h >= 30.0f * scale && iconSize + labelWidth + gap + 22.0f * scale <= close.w;
+  const float groupWidth = iconSize + (withLabel ? labelWidth + gap : 0.0f);
+  const float iconX = close.x + (close.w - groupWidth) * 0.5f;
+  const float centerY = close.y + close.h * 0.5f;
+  icono({iconX, centerY - iconSize * 0.5f, iconSize, iconSize}, icoCerrar_, 0.98f, 0.98f, 1.0f, 1.0f);
+  if (withLabel) text(label, iconX + iconSize + gap, centerY - textSize * 0.56f, textSize, 0.98f, 0.98f, 1.0f, 1.0f);
+}
+
 void Hud::begin(int w, int h, float altoLogico) {
   alfaGlobal_ = 1.0f;
   poseStrokeBegin_ = poseStrokeEnd_ = 0;
@@ -2544,56 +2621,8 @@ void Hud::begin(int w, int h, float altoLogico) {
   const int vw = (int)std::lround((float)w / sc_), vh = (int)std::lround((float)h / sc_);
   btnOem_ = oemBox_ = oemYes_ = oemNo_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.48) */
   menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.69) */
-  if (const auto &frame = st_.padWindowFrame; frame.canvas.w > 0) {
-    const float scale = st_.padWindowScale / sc_;
-    if (frame.shade.w > 0) {
-      solid(frame.shade.x * scale, frame.shade.y * scale, frame.shade.w * scale, frame.shade.h * scale,
-            0.09f, 0.09f, 0.09f, 0.27f);
-      return;
-    }
-    pal_ = paleta();
-    float accent[3];
-    pillAccent(accent);
-    const float x = frame.window.x * scale, y = frame.window.y * scale;
-    const float width = frame.window.w * scale, height = frame.window.h * scale;
-    const float border = 1.5f * scale;
-    solid(x - border, y - border, width + 2.0f * border, border, accent[0], accent[1], accent[2], 0.72f);
-    solid(x - border, y + height, width + 2.0f * border, border, accent[0], accent[1], accent[2], 0.72f);
-    solid(x - border, y, border, height, accent[0], accent[1], accent[2], 0.72f);
-    solid(x + width, y, border, height, accent[0], accent[1], accent[2], 0.72f);
-    if (frame.titleBar.w > 0 && frame.titleBar.h > 0) {
-      const auto &bar = frame.titleBar;
-      const Rect title{bar.x * scale, bar.y * scale, bar.w * scale, bar.h * scale};
-      solid(title.x, title.y, title.w, title.h, mezcla(canal(pal_.barra, 0), accent[0], 0.16f),
-            mezcla(canal(pal_.barra, 1), accent[1], 0.16f), mezcla(canal(pal_.barra, 2), accent[2], 0.16f), 1.0f);
-      solid(title.x, title.y + title.h - scale, title.w, scale, accent[0], accent[1], accent[2], 0.40f);
-      const float size = std::min(16.0f * scale, title.h * 0.68f), pad = 14.0f * scale;
-      const float textRight = frame.titleBar.contains(frame.close) ? frame.close.x * scale - pad : title.x + title.w - pad;
-      if (textRight > title.x + 2.0f * pad) {
-        fuente_ = hayBarlow_ ? 1 : 0;
-        textoCabe(st_.padWindowTitle, title.x + pad, title.y + (title.h - size) * 0.5f - scale, size,
-                  textRight - title.x - pad, 0.94f, 0.96f, 1.0f, 1.0f);
-      }
-    }
-    if (frame.close.w > 0) {
-      const Rect close{frame.close.x * scale, frame.close.y * scale, frame.close.w * scale, frame.close.h * scale};
-      const float radius = std::min(close.h * 0.5f, 10.0f * scale);
-      const bool hover = close.inside(mx_, my_);
-      mask9(close, 0, radius, mezcla(canal(pal_.barra, 0), accent[0], hover ? 0.32f : 0.20f),
-            mezcla(canal(pal_.barra, 1), accent[1], hover ? 0.32f : 0.20f),
-            mezcla(canal(pal_.barra, 2), accent[2], hover ? 0.32f : 0.20f), 1.0f);
-      mask9(close, 2, radius, accent[0], accent[1], accent[2], hover ? 0.94f : 0.62f);
-      const float size = std::min(22.0f * scale, close.h * 0.62f);
-      const bool label = close.w >= 80.0f * scale;
-      const float iconX = close.x + (label ? 12.0f * scale : (close.w - size) * 0.5f);
-      icono({iconX, close.y + (close.h - size) * 0.5f, size, size}, icoCerrar_, 0.95f, 0.96f, 1.0f, 1.0f);
-      if (label) {
-        fuente_ = hayBarlow_ ? 1 : 0;
-        const float start = iconX + size + 8.0f * scale, textSize = 14.0f * scale;
-        textoCabe(idioma::tr("Cerrar"), start, close.y + (close.h - textSize) * 0.5f,
-                  textSize, close.x + close.w - start - 9.0f * scale, 0.95f, 0.96f, 1.0f, 1.0f);
-      }
-    }
+  if (st_.padWindowFrame.canvas.w > 0) {
+    drawPadWindowFrame(st_.padWindowFrame);
     return;
   }
   if (st_.desktopDepthView) {

@@ -1113,6 +1113,7 @@ private:
   void drawCrtRefresh(const float ink[4]);
   void drawGamepadTest(Rect area);
   void drawPadLauncher(int vw, int vh);
+  void drawPadWindowFrame(const padframe::Layout &frame);
   Rect padLauncherDisc_;
   void drawFpsToggle(Rect box, const float accent[3]);
   void drawPillTool(Rect box, const Rect &icon, const char *label, const float color[3], bool active = false);
