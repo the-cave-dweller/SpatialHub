@@ -7300,6 +7300,13 @@ struct PadDesk {
     }
     youtube = isYoutube;
   }
+  void applyWindowSize(WindowMonitor &wm, const WindowInfo &window, bool desktopControls) {
+    if (!changeWindowSize.exchange(false) || !desktopControls || window.uuid.empty() || window.fullscreen() ||
+        (window.states & (WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher)) ||
+        window.appId == "odysseyvk" || window.appId == "org.kde.plasmashell") return;
+    const auto state = window.states & WindowInfo::Maximized ? WindowInfo::Minimized : WindowInfo::Maximized;
+    wm.setState(window.uuid, state, true);
+  }
   void start() {
     if (!th.joinable()) th = std::thread([this] { run(); });
   }
@@ -7578,6 +7585,12 @@ static bool padVideoWindow(const WindowInfo &window) {
   const std::string app = strLower(window.appId);
   return videoprofile::youtubeTitle(window.title) || app == "mpv" || app == "vlc" || app == "org.videolan.vlc" ||
          app == "org.kde.haruna" || app == "org.gnome.totem" || app == "io.github.celluloid_player.celluloid";
+}
+
+static WindowInfo padActiveWindow(const WindowMonitor &wm) {
+  for (const WindowInfo &window : wm.windows())
+    if (window.active() && window.mapped && !window.minimized()) return window;
+  return {};
 }
 
 class PadOutputWatch {
@@ -8877,21 +8890,9 @@ static int cmdServe(int argc, char **argv) {
       const bool managedVideo = hijo > 0 && !desk && !forzado && !viewerOverGame;
       const bool flatPlayback = managedVideo && viewerUsesMainHub;
       const bool mainHubGuide = hijo <= 0 || desk || flatPlayback;
-      WindowInfo activeWindow;
-      bool gameInFront = false;
-      std::string activeOutput;
-      if (listen && !panelOpen) {
-        for (const WindowInfo &w : wm.windows()) {
-          if (w.active() && w.mapped && !w.minimized()) {
-            activeWindow = w;
-            if (mainHubGuide) {
-              gameInFront = esJuego(w.appId);
-              activeOutput = outputOf(w);
-            }
-            break;
-          }
-        }
-      }
+      const WindowInfo activeWindow = listen && !panelOpen ? padActiveWindow(wm) : WindowInfo{};
+      const bool gameInFront = mainHubGuide && !activeWindow.uuid.empty() && esJuego(activeWindow.appId);
+      const std::string activeOutput = mainHubGuide && !activeWindow.uuid.empty() ? outputOf(activeWindow) : std::string{};
       WindowInfo mediaWindow;
       if (listen && !busy && !panelOpen && !gameInFront) {
         if (managedVideo) wm.find(hijoUuid, mediaWindow);
@@ -8901,13 +8902,7 @@ static int cmdServe(int argc, char **argv) {
       padDesk.setMediaWindow(mediaWindow.mapped && !mediaWindow.minimized() ? std::move(mediaWindow) : WindowInfo{});
       padDesk.gameInput = gameInFront;
       padDesk.mouse = listen && mouseWanted && !busy && !panelOpen;
-      if (padDesk.changeWindowSize.exchange(false) && padDesk.mouse && !managedVideo && !gameInFront &&
-          !activeWindow.uuid.empty() && !activeWindow.fullscreen() &&
-          !(activeWindow.states & (WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher)) &&
-          activeWindow.appId != "odysseyvk" && activeWindow.appId != "org.kde.plasmashell") {
-        const auto state = activeWindow.states & WindowInfo::Maximized ? WindowInfo::Minimized : WindowInfo::Maximized;
-        wm.setState(activeWindow.uuid, state, true);
-      }
+      padDesk.applyWindowSize(wm, activeWindow, padDesk.mouse && !managedVideo && !gameInFront);
       const bool guideTapped = padDesk.guide.exchange(0) > 0;
       const bool effectsTapped = padDesk.effects.exchange(0) > 0;
       const bool pointerGuide = mainHubGuide && !flatPlayback && !gameInFront && !panelOpen;
@@ -11037,7 +11032,10 @@ int main(int argc, char **argv) {
           if (watching) {
             wm.dispatchPending();
             desk.mouse = !padDeskBusy(wm);
-            desk.video = desk.mouse && padVideoInFront(wm);
+            WindowInfo active = padActiveWindow(wm);
+            desk.video = desk.mouse && padVideoWindow(active);
+            desk.setMediaWindow(desk.video ? active : WindowInfo{});
+            desk.applyWindowSize(wm, active, desk.mouse && !desk.video);
           }
           hints.step(desk, mono(), std::string());
           std::this_thread::sleep_for(std::chrono::milliseconds(80));
