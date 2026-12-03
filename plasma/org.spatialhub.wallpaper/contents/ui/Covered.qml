@@ -1,11 +1,12 @@
-/* whether a maximized or full screen window covers this screen: then nothing is played, that nobody sees */
+/* Track fullscreen and maximized windows on this screen separately. */
 import QtQuick
 import org.kde.plasma.plasmoid
 import org.kde.taskmanager as TaskManager
 
 Item {
     id: covered
-    property bool busy: false
+    enum Coverage { Exposed, Maximized, Fullscreen }
+    property int coverage: Covered.Exposed
 
     TaskManager.VirtualDesktopInfo { id: desktops }
     TaskManager.ActivityInfo { id: activities }
@@ -24,12 +25,17 @@ Item {
         onModelReset: covered.look()
     }
     function look() {
-        let any = false
-        for (let i = 0; i < tasks.count && !any; i++) {
+        let next = Covered.Exposed
+        for (let i = 0; i < tasks.count; i++) {
             const at = tasks.index(i, 0)
-            any = tasks.data(at, TaskManager.AbstractTasksModel.IsFullScreen) === true || tasks.data(at, TaskManager.AbstractTasksModel.IsMaximized) === true
+            if (tasks.data(at, TaskManager.AbstractTasksModel.IsFullScreen) === true) {
+                next = Covered.Fullscreen
+                break
+            }
+            if (next === Covered.Exposed && tasks.data(at, TaskManager.AbstractTasksModel.IsMaximized) === true)
+                next = Covered.Maximized
         }
-        busy = any
+        coverage = next
     }
     Component.onCompleted: look()
 }

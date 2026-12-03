@@ -174,16 +174,24 @@ int main() {
     Depths depth;
     depth.now = {{window.uuid, kFirstBehind}, {panel.uuid, kPlane}};
     const int plane = (int)std::lround(255 * kPlane), behind = (int)std::lround(255 * kFirstBehind);
-    paint({window}, depth, 0, 0, 1920, 1080, 192, 108, m);
-    stabilizeDodgePanels({panel}, screen, 192, 108, m);
+    std::vector<uint8_t> owners;
+    auto ownerAt = [&](int x, int y) { return owners[(size_t)(y / 10) * 192 + (size_t)(x / 10)]; };
+    paint({window}, depth, 0, 0, 1920, 1080, 192, 108, m, &owners);
+    stabilizeDodgePanels({panel}, screen, 192, 108, m, &owners);
+    CHECK(ownerAt(720, 1060) == 255 && ownerAt(1100, 1060) == 0,
+          "with the dodge panel omitted, its footprint preserves the window versus wallpaper mask for the next capture");
+    CHECK(ownerAt(720, 1020) == 255 && ownerAt(1100, 1020) == 0 && ownerAt(720, 1000) == 1,
+          "the panel transition suppresses window gaze, preserves wallpaper and leaves the owner intact beyond its reach");
     CHECK(px(720, 1060) == plane && px(1100, 1060) == plane, "a dodge panel has one depth across a window and the wallpaper");
     CHECK(px(720, 1020) > behind && px(720, 1020) < plane && px(720, 1000) == behind && px(1300, 1060) == 0,
           "a dodge panel eases into the nearby window within 24 logical pixels");
     CHECK(px(875, 1000) == behind && px(900, 1000) == 0 && px(875, 970) == behind && px(900, 970) == 0,
           "a vertical window edge crossing a bottom dodge panel keeps its full depth above the transition");
     const auto overlap = m;
-    paint({window, panel}, depth, 0, 0, 1920, 1080, 192, 108, m);
-    stabilizeDodgePanels({panel}, screen, 192, 108, m);
+    paint({window, panel}, depth, 0, 0, 1920, 1080, 192, 108, m, &owners);
+    stabilizeDodgePanels({panel}, screen, 192, 108, m, &owners);
+    CHECK(ownerAt(720, 1060) == 255 && ownerAt(1100, 1060) == 255 && ownerAt(1300, 1060) == 0,
+          "a visible dodge panel stays foreground across both underlying surfaces and keeps wallpaper outside its bounds");
     CHECK(m == overlap, "the dodge panel depth stays steady when the visibility estimate changes");
   }
   /* ---- only the 3D monitor ---- */

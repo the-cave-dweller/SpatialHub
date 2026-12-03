@@ -9,7 +9,7 @@ WallpaperItem {
 
     // A maximized window can cover Plasma's desktop and still expose the video in a reprojected view.
     readonly property bool full3d: root.configuration.Full3D || root.configuration.Depth
-    readonly property bool still: !full3d && covers.busy
+    readonly property bool still: covers.coverage === Covered.Fullscreen || (!full3d && covers.coverage === Covered.Maximized)
 
     Rectangle {
         anchors.fill: parent
@@ -23,10 +23,10 @@ WallpaperItem {
         active: root.configuration.File !== "" && !(root.configuration.Depth && root.configuration.Stereo)
         source: active ? "Video.qml" : ""
         onLoaded: {
-            item.file = Qt.binding(() => root.configuration.File)
+            item.still = Qt.binding(() => root.still)
             item.loop = Qt.binding(() => root.configuration.Loop)
             item.stereo = Qt.binding(() => root.configuration.Stereo)
-            item.still = Qt.binding(() => root.still)
+            item.file = Qt.binding(() => root.configuration.File)
         }
     }
 }
