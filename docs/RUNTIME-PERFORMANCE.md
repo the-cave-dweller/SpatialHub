@@ -65,10 +65,10 @@ available to the viewer, the first successful upload or import, and the first
 new captured image selected by a successful Vulkan presentation. Each successful
 presentation contributes to one count. Captures from before the transition stay
 in `old` when shown again. Unidentified non-generated images use `unknown`.
-Generated images are counted as fresh only when both inputs are from after the
-transition. Older or unidentified generated images use `other_generated`.
-External generators upstream of
-PipeWire are part of the captured stream and have no per-image identity here.
+Generated images are counted in `generated` only when both inputs are from
+after the transition. Older or unidentified generated images use
+`other_generated`. External generators upstream of PipeWire are part of the
+captured stream and have no per-image identity here.
 These clocks describe the viewer and Vulkan return, with compositor production
 time and panel scanout outside the measurement.
 
