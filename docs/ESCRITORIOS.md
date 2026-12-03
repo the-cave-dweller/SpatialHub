@@ -1,7 +1,8 @@
 # Other Linux desktops
 
-Status (v1.18): **done and tested only on KDE Plasma with Wayland.** On another desktop part of it works, and the program
-says so itself:
+The automatic workflow targets **KDE Plasma on Wayland**. The manual viewer and
+Qt Workshop have also been exercised under a virtual X11 server. Check the
+capabilities of the current session with:
 
 ```
 spatialhub environment
@@ -17,35 +18,48 @@ instead. It only looks: it changes nothing. If you run it on a desktop other tha
 |---|---|---|
 | 3D by itself when something goes fullscreen (the service) | `org_kde_plasma_window_management`: knowing which windows there are and commanding them | KWin only |
 | Capturing a window (a game to 3D, ShaderHub) | `zkde_screencast_unstable_v1` | KWin only |
-| The card, the pill and the panel on top of the game | `zwlr_layer_shell_v1` | almost all of them except GNOME |
+| The desktop card and Hub overlay | `zwlr_layer_shell_v1` | Wayland compositors that expose it to SpatialHub |
 | The global shortcuts | KGlobalAccel, over the bus | KDE only |
 | Putting the panel in its native mode on entering 3D | `kscreen-doctor` | KDE only |
 | The system tray | StatusNotifierItem | KDE and others; on GNOME, with the AppIndicator extension |
 | Copy and paste in the panel | Klipper or `wl-copy` | any with `wl-clipboard` |
-| The 3D viewer launched by hand (`spatialhub play`, `spatialhub test`) | a Wayland compositor | all of them |
+| The manual 3D viewer (`spatialhub play`, `spatialhub test`) | GLFW on Wayland or X11 and the graphics driver required by the command | Video on OpenGL and a Vulkan test pattern exercised on Xvfb |
 | The lens, the scaler and the camera | the Linux kernel | they do not depend on the desktop |
 
-## What is left on each desktop
+## Paths by desktop
 
-KDE's part is measured. The rest is not, on a real desktop: it comes from which protocols each compositor publishes
-(wayland.app, looked up on 28 Nov) and from a test inside gamescope, which is not KWin.
+| Session | Current evidence | Next integration point |
+|---|---|---|
+| KDE Plasma on Wayland | The compositor for the existing automatic service and Full 3D | Use its window state, capture and output protocols as the reference |
+| GNOME on Wayland | Manual playback and Workshop opened in an earlier headless GNOME test | Consent-based capture through ScreenCast, then window state and geometry from a compositor adapter. [Mutter DisplayConfig](https://github.com/GNOME/mutter/blob/d444f1eb79a3cb434f76b61cf1789c1daed901b1/data/dbus-interfaces/org.gnome.Mutter.DisplayConfig.xml) |
+| COSMIC on Wayland | Upstream interfaces inspected | `zcosmic_toplevel_info_v1` exposes focus and fullscreen state. Check layer-shell and capture availability in the running session. [COSMIC toplevel info](https://github.com/pop-os/cosmic-protocols/blob/7410f60f26c711ee4b69e42453cb913fbfeb1922/unstable/cosmic-toplevel-info-unstable-v1.xml) |
+| Sway, labwc, Hyprland, niri and Wayfire | Protocol and portal support depends on the compositor and backend | Confirm window tracking, capture source types and output management separately before enabling automatic sessions. [wlroots portal backend](https://github.com/emersion/xdg-desktop-portal-wlr) |
+| Cinnamon or Xfce on X11 | The manual rendering path was exercised on Xvfb | An X11 adapter would need EWMH window state, a source capture backend and XRandR output control |
+| LXQt on X11 or Wayland | The manual X11 viewer uses the shared X11 path. Virtual KWin with the LXQt session label exposed window management, capture and layers, and KScreen enumerated its output | KWin on Wayland provides the existing path. Check the selected compositor for other LXQt Wayland sessions. [LXQt Wayland session](https://github.com/lxqt/lxqt-wayland-session) |
 
-| Desktop | Today | For the service it offers | For the capture it offers | For the panel's mode it offers |
-|---|---|---|---|---|
-| KDE Plasma | everything | — | — | — |
-| GNOME (Mutter) | only the viewer by hand; neither card nor panel | nothing | the capture portal | nothing over Wayland |
-| Sway, labwc | the viewer by hand and the layer on top | `zwlr_foreign_toplevel_manager_v1` | `ext_image_copy_capture` (to be confirmed) | `zwlr_output_manager_v1` |
-| Hyprland | the same | `zwlr_foreign_toplevel_manager_v1` | `ext_image_copy_capture` (to be confirmed) | `zwlr_output_manager_v1` |
-| niri, Wayfire | the same | `zwlr_foreign_toplevel_manager_v1` | the capture portal | `zwlr_output_manager_v1` |
-| COSMIC | the same | only the list of windows (`ext_foreign_toplevel_list_v1`) | `ext_image_copy_capture` (to be confirmed) | `zwlr_output_manager_v1` |
-| An X11 session | not measured | — | — | — |
-
-“Offers” means that the compositor has the means; **it is not written**. On GNOME there is no protocol either for the windows or
-for putting something on top: a GNOME Shell extension would be needed.
+An advertised interface is a route for integration. The diagnostic reports
+the existing behavior and the capability it found in that session.
+KWin window management needs protocol version 13 for the service. Output moves
+use version 15 and Full 3D needs version 20 for capture exclusion.
 
 ## What was measured
 
 The commands in these test notes use the executable name from those releases.
+
+With the packaged viewer on Xvfb, a local clip played through OpenGL and libmpv.
+The Vulkan test pattern rendered through a software driver and the Qt Workshop
+opened. This exercises an X11 server with virtual outputs. The Wayland Hub,
+automatic service and Full 3D still require their compositor interfaces.
+
+A private D-Bus fixture exercised ScreenCast source selection, descriptor
+transfer, restoration and cancellation with simulated data. It included a
+backend that offered monitor capture alone. Actual captured frames are part
+of backend validation.
+
+Virtual KWin recognized a synthetic layer-shell dock with the LXQt session label.
+Its stacking API reported the dock and its exact output geometry. The Full 3D
+panel lookup can use this information for a future LXQt adapter. Test the real
+LXQt panel, including auto-hide behavior, before enabling the adapter.
 
 Inside gamescope 3.17 without a screen (it announces `zwlr_layer_shell_v1` and nothing of KDE's), on 28 Nov:
 
@@ -67,14 +81,16 @@ On GNOME Shell 51.1 (Mutter 51.1), headless and apart, with the AppIndicator ext
   compositor announced one.
 - Not seen: a GNOME with a screen, and the 3D on it.
 
-## What would have to be written, by benefit
+## Implementing additional capabilities
 
-1. **The windows with `zwlr_foreign_toplevel_manager_v1`** (another implementation of `wm.h`): with that the service starts on
-   Sway, Hyprland, niri, labwc and Wayfire.
-2. **The capture**, through `ext_image_copy_capture` or through the portal (which asks the user each time).
-3. **The panel's mode** with `zwlr_output_manager_v1`.
-4. **The shortcuts** through the portal, where there is one.
-5. **GNOME**: a Shell extension for the windows and the layer. It is the largest one.
-
-None of that can be tested without that desktop in front. To test it without changing sessions, a nested compositor will do (a
-window with another desktop inside): `labwc` or `sway` for wlroots' part, `gnome-shell` for GNOME.
+1. Add a manual ScreenCast source to the viewer. Read `AvailableSourceTypes`,
+   ask the portal to select a source and pass its PipeWire descriptor to the
+   existing reader. Restore a grant when the backend supports it and the user
+   selected persistence. Keep the frame queue and effect profiles shared.
+   [ScreenCast portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html)
+2. Add and verify window and display adapters per compositor. Automatic Full 3D
+   needs geometry, focus, stacking, output control, input pass-through and
+   capture that excludes the visor. Test each capability in a private virtual
+   session, then verify display-mode restoration and optics on a real panel.
+3. Test keyboard, pointer and global shortcuts separately. Use the session's
+   permission flow for input emulation or shortcut registration. [Remote Desktop portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.RemoteDesktop.html) · [Global Shortcuts portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.GlobalShortcuts.html)
