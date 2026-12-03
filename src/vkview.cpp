@@ -1139,7 +1139,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
 #endif
   {
     char vm[24];
-    std::snprintf(vm, sizeof vm, "%d", (int)std::lround(ui.verMezcla * 100.0f));
+    std::snprintf(vm, sizeof vm, "%d", (int)std::lround(wv.verMezcla() * 100.0f));
     s += std::string("ver_mezcla = ") + vm + "\n";   /* (v1.18) the image over the map, in % */
   }
   s += std::string("trama = ") + (ui.tune.weave && ui.hud.state().weaveOn ? "activa" : "apagada") + "\n";
@@ -2438,7 +2438,12 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     return;
   }
   else if (accion == "depthcompact") {
-    ui.compactDepth = !ui.compactDepth;
+    if (ui.opts && ui.opts->desktop) {
+      ui.compactDepth = false;
+      ui.verProfundidad = !ui.verProfundidad;
+    } else {
+      ui.compactDepth = !ui.compactDepth;
+    }
     ui.inputChanged = true;
   }
   else if (accion == "verprof") {   /* the loop passes it to the lattice and says so below the pill */
@@ -5020,7 +5025,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_CAPTURE
   gaze::HeadDirection headDirection;
   gaze::Point gazeNow, angularTarget, angularNow, desktopDirection;
-  double gazeAt = -1.0, gazeLoggedAt = -1.0, angleLoggedAt = -1.0;
+  double gazeAt = -1.0, gazeLoggedAt = -1.0, angleLoggedAt = -1.0, headRecenterAt = -1.0;
   long long angleSample = -1;
   bool angularMotionWas = false;
 #endif
@@ -5248,6 +5253,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     ui.modoPedido = 0;
     ui.redPedida = ui.modoRedPedido = 0;
     ui.verProfundidad = false;
+    ui.compactDepth = false;
     ui.hud.state() = Hud::State{};
     ui.hud.state().overlayOn = ui.hud.state().ask = false;
     ui.hud.state().weaveOn = true;
@@ -6073,6 +6079,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             ui.inputChanged = true;
           }
 #ifdef HAVE_OPENCV
+          if (opts.desktop && !vistazoInicial && palabras.count("full3d_recenter") && deskOptions.angularMotion)
+            headRecenterAt = now + 1.0;
           if (const auto gazeOrder = palabras.find("full3d_mirada"); opts.desktop && gazeOrder != palabras.end() && !vistazoInicial) {
             gaze::Calibration next;
             const bool measuring = gazeOrder->second == "calibrar";
@@ -9497,7 +9505,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     /* the depth's debug view (v1.12): the shortcut changes it in `ui` and here it goes to the lattice; below the pill, what
        each colour is (or that the converter is needed to see it) */
-    wv.setVerMezcla(ui.verMezcla);
+    wv.setVerMezcla(opts.desktop ? Hud::kDepthPreviewMix : ui.verMezcla);
     wv.setCompactDepth(ui.compactDepth && !ui.verProfundidad);
     ui.hud.state().compactDepthMissing = ui.compactDepth && !ui.verProfundidad && !wv.converterOn();   /* (v1.18) */
     /* (v1.18) in ShaderHub's performance mode there is no depth (the network is not even loaded): it is said, instead of
@@ -9509,13 +9517,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       profSinRed = profSinRedAhora;
       wv.setVerProfundidad(ui.verProfundidad);
       ui.extraInfo = !ui.verProfundidad ? idioma::tr("vista de profundidad quitada")
+                     : opts.desktop ? idioma::tr("Vista de profundidad del escritorio")
                      : shRend ? idioma::tr("el modo rendimiento de ShaderHub no calcula la profundidad: quítalo para ver el mapa")
                      : wv.converterOn() ? idioma::tr("profundidad: blanco = cerca · naranja = saliencia · cian = plano de la pantalla")
                                         : idioma::tr("la vista de profundidad necesita el conversor (vídeo normal o dividido suavizado)");
       ui.extraHasta = glfwGetTime() + (profSinRedAhora ? 3600.0 : ui.verProfundidad ? 12.0 : 3.0);
       ui.inputChanged = true;
       std::printf("[depuracion] la trama %s la profundidad%s\n", ui.verProfundidad ? "ensena" : "deja de ensenar",
-                  ui.verProfundidad && !wv.converterOn() ? " (sin conversor ahora: no se vera hasta que lo haya)" : "");
+                  ui.verProfundidad && !opts.desktop && !wv.converterOn() ? " (sin conversor ahora: no se vera hasta que lo haya)" : "");
       std::fflush(stdout);
     }
     ui.hud.state().hud = rig.hud();
@@ -10172,10 +10181,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     if (angularMotionWas != angularMotion) {
       angularMotionWas = angularMotion;
+      headRecenterAt = -1.0;
       headDirection = {};
       angularTarget = angularNow = desktopDirection = {};
       angleSample = -1;
       wv.setGazeTilt(0.0f, 0.0f);
+    }
+    if (angularMotion && headRecenterAt >= 0.0 && now >= headRecenterAt) {
+      headRecenterAt = -1.0;
+      headDirection = {};
+      angularTarget = {};
+      angleSample = -1;
     }
 #endif
     /* and if the camera was busy when the session started, it is retried. Whoever usually has it is the settings window's
@@ -10217,7 +10233,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         const bool turning = responding && angularMotion && fs.sample.headAnglesValid;
         if (turning && angleSample != fs.good) {
           angleSample = fs.good;
+          const bool wasCentered = headDirection.ready();
           angularTarget = headDirection.update({fs.sample.yawDegrees, fs.sample.pitchDegrees, fs.sample.rollDegrees});
+          if (!wasCentered && headDirection.ready()) {
+            const auto &center = headDirection.center;
+            std::printf("[head angle] centered · yaw %.1f · pitch %.1f · roll %.1f\n",
+                        center.yaw, center.pitch, center.roll);
+            std::fflush(stdout);
+          }
         }
         if (angularMotion && now - angleLoggedAt >= 1.0) {
           angleLoggedAt = now;

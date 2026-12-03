@@ -23,18 +23,29 @@ struct Angles {
   double yaw = 0.0, pitch = 0.0, roll = 0.0;
 };
 
-// Eight camera samples establish a neutral direction in the user's resting posture.
+// A brief series of camera samples establishes the user's resting orientation.
 // Angles are in degrees. Position is deliberately absent from this calculation.
 struct HeadDirection {
+  static constexpr size_t kNeutralSamples = 31;
   Angles center;
-  int samples = 0;
+  std::array<Angles, kNeutralSamples> resting{};
+  size_t samples = 0;
+
+  bool ready() const { return samples == resting.size(); }
 
   Point update(Angles measured) {
-    if (samples < 8) {
-      const double weight = 1.0 / ++samples;
-      center.yaw += (measured.yaw - center.yaw) * weight;
-      center.pitch += (measured.pitch - center.pitch) * weight;
-      center.roll += (measured.roll - center.roll) * weight;
+    if (!ready()) {
+      resting[samples++] = measured;
+      if (ready()) {
+        const auto median = [&](double Angles::*axis) {
+          std::array<double, kNeutralSamples> values;
+          for (size_t i = 0; i < values.size(); ++i) values[i] = resting[i].*axis;
+          auto middle = values.begin() + values.size() / 2;
+          std::nth_element(values.begin(), middle, values.end());
+          return *middle;
+        };
+        center = {median(&Angles::yaw), median(&Angles::pitch), median(&Angles::roll)};
+      }
       return {};
     }
     const auto soften = [](double angle, double limit) {

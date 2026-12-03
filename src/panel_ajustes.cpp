@@ -2402,8 +2402,8 @@ int cmdAjustes(int argc, char **argv) {
       const auto row = std::find(ids.begin(), ids.end(), "desktop-depth-preview");
       if (row != ids.end()) {
         const auto state = ajuste::leerEstado();
-        const auto compact = state.find("profundidad_compacta");
-        const bool visible = compact != state.end() && compact->second == "si";
+        const auto depthView = state.find("ver_profundidad");
+        const bool visible = depthView != state.end() && depthView->second == "si";
         auto &item = st.items[static_cast<size_t>(row - ids.begin())];
         if (item.valor != visible) {
           item.valor = visible;

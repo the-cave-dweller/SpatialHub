@@ -6815,11 +6815,13 @@ void Hud::drawDepthThumbnail(int vw, int vh) {
 }
 
 void Hud::drawHeadPosePreview(int vw, int vh) {
-  constexpr float size = 64.0f, margin = 20.0f;
+  constexpr float margin = 20.0f;
+  const float size = st_.compactDepthCard ? 64.0f : 128.0f;
+  const float faceScale = size / 64.0f;
   if (vw < size + 2.0f * margin || vh < size + 2.0f * margin) return;
   const Rect box = st_.compactDepthCard ? Rect{askPanel_.x + askPanel_.w - size - 8.0f, askPanel_.y + 8.0f, size, size}
                                        : Rect{vw - margin - size, margin, size, size};
-  mask9(box, 0, 9.0f, 0.06f, 0.08f, 0.11f, 0.76f);
+  mask9(box, 0, 9.0f * faceScale, 0.06f, 0.08f, 0.11f, 0.76f);
 
   // The head pose rotates a generic wireframe. No camera pixels enter the HUD.
   constexpr float radians = 0.01745329252f;
@@ -6843,8 +6845,8 @@ void Hud::drawHeadPosePreview(int vw, int vh) {
     const auto &[x, y, z] = point;
     const float side = cy * x + sy * z, forward = -sy * x + cy * z;
     const float vertical = cp * y + sp * forward;
-    return std::array<float, 2>{box.x + size * 0.5f + cr * side - sr * vertical,
-                                box.y + size * 0.5f + sr * side + cr * vertical};
+    return std::array<float, 2>{box.x + size * 0.5f + faceScale * (cr * side - sr * vertical),
+                               box.y + size * 0.5f + faceScale * (sr * side + cr * vertical)};
   };
   const float u = (white_.x + 2.0f) / aw_, v = (white_.y + 2.0f) / ah_;
   const float visible = pose.valid ? 1.0f : 0.38f;
@@ -6864,7 +6866,7 @@ void Hud::drawHeadPosePreview(int vw, int vh) {
       const auto c = vertex(ax, ay, hi, a1), d = vertex(bx, by, hi, a1);
       v_.insert(v_.end(), {a, b, c, d, c, b});
     };
-    constexpr float half = 0.42f;
+    const float half = 0.42f * faceScale;
     strip(-half - feather, -half, 0.0f, opacity);
     strip(-half, half, opacity, opacity);
     strip(half, half + feather, opacity, 0.0f);
