@@ -54,6 +54,7 @@ static bool enElPath(const std::string &programa) {
 Visto mira() {
   Visto v;
   if (const char *e = std::getenv("XDG_CURRENT_DESKTOP")) v.escritorio = e;
+  if (const char *display = std::getenv("DISPLAY")) v.x11DisplaySet = *display != '\0';
 #ifdef HAVE_WAYLAND_WM
   if (wl_display *dpy = wl_display_connect(nullptr)) {
     v.wayland = true;
