@@ -18,6 +18,8 @@
 #   tools/paquete.sh --build-dir DIR [--commit C] [--out DIR]    (GitHub: pack what was just built)
 #   tools/paquete.sh [COMMIT] [--out DIR]                       (here: git archive of the commit, built at the lowest priority)
 set -euo pipefail
+# The packaged files will be installed by root and used by regular users.
+umask 022
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 commit="" out="$PWD/paquetes" build_dir=""
 while (($#)); do
