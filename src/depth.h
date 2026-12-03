@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "image_motion.h"
+#include "game_depth_frame.h"
 #include "relief_presets.h"
 
 /* --- signs and subtitles rested on the screen plane -------------------- A sign the converter gives depth to slides from
@@ -176,7 +177,12 @@ public:
 
   /* rgba with the first row at the top, w x h. Writes one byte per point, of the model's size (255 = the nearest to the
      screen, 0 = the background). */
-  bool estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &out, std::string *err);
+  bool estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &out, std::string *err,
+                game_depth::GuideCapture capture = {});
+  // Worker, or its consumer after collecting a completed map.
+  void invalidateGameAlignment();
+  bool associatedGameFrame() const;
+  bool localizedGameFrame() const;
 
   /* smoothing over time: 0 leaves each frame as it is, 0.7 leaves the map almost still. It serves so that the relief does
      not flicker from frame to frame. */
@@ -185,7 +191,7 @@ public:
 
   /* Forget the previous map and the followed scale. Needed when something that goes inside the map changes (for instance on
      removing the signs' rest), so that the new frame does not come out mixed with the old map. */
-  void reset() { prev_.clear(); haveScale_ = false; ventanaN_ = 0; }
+  void reset() { prev_.clear(); haveScale_ = false; ventanaN_ = 0; invalidateGameAlignment(); }
 
   /* focus plane: where the screen plane should rest (0 = background, 1 = the nearest). It comes from the already clean
      map's histogram, weighting the frame's centre and the edges, so that the subject rests on the screen and the relief

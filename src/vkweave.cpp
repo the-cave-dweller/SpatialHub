@@ -1904,6 +1904,12 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     std::string e;
     if (prepararChico(fuenteImg && fuenteImg->valid() ? fuenteImg->view : black_.view, smallWhole_, 0.0f, &e, smallPart_[2] > 0.0f ? smallPart_ : nullptr)) {
       grabarPaseChico(cb);
+      if (smallGuide_.size.valid()) {
+        const bool full = fuenteImg && fuenteImg->valid() && !mediaFuente_ && smallPart_[2] <= 0.0f;
+        if (full)
+          smallGuide_.record({int(fuenteImg->w), int(fuenteImg->h)}, keep_.back().capture.received, true);
+        else smallGuide_ = {};
+      }
       chicoEstado_ = 2, chicoCuadro_ = cuadro_, chicoHueco_ = slotIdx;
     } else {
       chicoEstado_ = 0;
@@ -2625,19 +2631,20 @@ bool VkWeave::leerChico(std::vector<uint8_t> &rgba, std::string *err) {
   vkUnmapMemory(dev_->device(), smallStageMem_);
   return true;
 }
-bool VkWeave::pedirChico(std::string *err, const float *part, bool whole) {
+bool VkWeave::pedirChico(std::string *err, const float *part, bool whole, game_depth::GuideCapture guide) {
   if (!dev_ || !small_.valid() || !smallSet_) {
     if (err) *err = "el conversor no está preparado";
     return false;
   }
   if (chicoEstado_ == 0) {
     chicoEstado_ = 1;
+    smallGuide_ = guide;
     smallWhole_ = whole;
     for (int i = 0; i < 4; i++) smallPart_[i] = part ? part[i] : 0.0f;
   }
   return true;
 }
-bool VkWeave::tomarChico(std::vector<uint8_t> &rgba) {
+bool VkWeave::tomarChico(std::vector<uint8_t> &rgba, game_depth::GuideCapture *guide) {
   /* recorded in frame chicoCuadro_: its command list has finished when its slot has been used again (frame() waits for its
      fence) */
   if (chicoEstado_ != 2) return false;
@@ -2653,7 +2660,9 @@ bool VkWeave::tomarChico(std::vector<uint8_t> &rgba) {
   if (!lista) return false;
   chicoEstado_ = 0;
   std::string e;
-  return leerChico(rgba, &e);
+  if (!leerChico(rgba, &e)) return false;
+  if (guide) *guide = smallGuide_;
+  return true;
 }
 void VkWeave::grabarMapa(VkCommandBuffer cb) {
   barrier(cb, depth_.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
