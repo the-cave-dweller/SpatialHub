@@ -41,8 +41,9 @@ struct HeadDirection {
       const double u = std::clamp((std::abs(angle) - 1.0) / limit, 0.0, 1.0);
       return std::copysign(u * u * (3.0 - 2.0 * u), angle);
     };
+    // A small chin tilt should register before the viewer has to lift or lower their head.
     return {soften(measured.yaw - center.yaw + 0.7 * (measured.roll - center.roll), 11.0),
-            soften(measured.pitch - center.pitch, 9.0)};
+            soften(measured.pitch - center.pitch, 5.0)};
   }
 };
 

@@ -10329,8 +10329,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const bool gazeMovesDepth = opts.desktop && gazeOn && deskOptions.head > 0;
           const double gazeX = gazeMovesDepth ? gazeNow.x * 0.35 : 0.0;
           const double gazeY = gazeMovesDepth ? gazeNow.y * 0.28 : 0.0;
-          const double headX = angularMotion ? desktopDirection.x * 0.90 : hSuave + gazeX;
-          const double headY = angularMotion ? desktopDirection.y * 0.72 : vSuave + gazeY;
+          constexpr double angularParallax = 0.90;
+          const double headX = angularMotion ? desktopDirection.x * angularParallax : hSuave + gazeX;
+          const double headY = angularMotion ? desktopDirection.y * angularParallax : vSuave + gazeY;
 #else
           const double headX = hSuave, headY = vSuave;
 #endif
