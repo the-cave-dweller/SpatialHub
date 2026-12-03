@@ -103,11 +103,17 @@ En una pantalla normal, **ShaderHub** usa mapas de profundidad para los sombread
 
 En **21:9 y 32:9**, las carátulas y los ajustes pueden quedar visibles a la vez. El hub adapta el espacio a cada pantalla. Elige el monitor donde quieres jugar desde su ficha. Si el hub está abierto en otra pantalla, el destino se marca con un aviso.
 
+<p align="center"><img src="docs/img/readme/es/ultrawide-2.6.webp" width="960" alt="Vista 21:9 de SpatialHub con las carátulas a la izquierda y los ajustes de la pantalla elegida a la derecha."></p>
+<p align="center"><sub>El hub de la 2.6 en 21:9 con una biblioteca de muestra.</sub></p>
+
 ## Navegación completa con mando
 
 El hub reúne las carátulas de Steam, Heroic, Lutris y Faugus. Con la cruceta puedes recorrer la biblioteca y Ajustes, A confirma y B vuelve. El stick izquierdo mueve el cursor y el derecho desplaza las páginas. Dentro de Efectos, los gatillos desplazan la comparación en vivo.
 
 El botón central abre una **rueda** en escritorio, vídeo y juegos. Elige con el stick izquierdo y confirma con A. Desde ahí puedes abrir Efectos, Depuración o, en un juego de Steam, su superposición. En la pestaña **Gamepad** puedes probar botones, ejes y vibración y guardar controles por modo.
+
+<p align="center"><img src="docs/img/readme/es/gamepad-2.6.png" width="960" alt="La rueda selecciona la superposición de Steam junto a la pestaña Gamepad con prueba de botones, vibración y remapeo para escritorio, vídeo y juegos."></p>
+<p align="center"><sub>La rueda de juegos y la pestaña Gamepad, dibujadas por el hub de la 2.6.</sub></p>
 
 - **Escritorio.** Desde la rueda puedes mover y redimensionar las ventanas que lo admiten. Start alterna entre maximizar la ventana y devolverla a su tamaño anterior.
 - **Vídeo.** En YouTube, los gatillos avanzan y retroceden. LB y RB ajustan el volumen. B vuelve al vídeo al salir de Efectos.
