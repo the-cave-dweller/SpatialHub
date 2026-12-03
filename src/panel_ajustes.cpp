@@ -109,7 +109,8 @@ static std::string activeDesktopApp(const WindowMonitor &windows) {
   return {};
 }
 
-static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool video3D, bool frameGen, bool fpsOn, bool &wheelVisible) {
+static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool video3D, bool frameGen, bool fpsOn,
+                                         bool placement, bool &wheelVisible) {
   using padlauncher::Action;
   Hud::State &st = overlay.hud().state();
   const auto settings = prefs::leer();
@@ -148,6 +149,7 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   st.padLauncher.videoFormatAvailable = video3D && !game;
   st.padLauncher.frameGenAvailable = frameGen;
   st.padLauncher.fpsOn = fpsOn;
+  st.padLauncher.placementAvailable = placement && !game;
   overlay.showAsk({}, {});
   wheelVisible = overlay.askVisible();
   if (!wheelVisible) {
@@ -288,7 +290,7 @@ int cmdAjustes(int argc, char **argv) {
   bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
   bool videoEffectsPage = false, gameEffectsPage = false;
   bool padWheel = false, wheelMedia = false, wheelGame = false, wheelVideo3D = false, debugDirect = false, desktopEffectsAsked = false;
-  bool wheelFrameGen = false, wheelFpsOn = false;
+  bool wheelFrameGen = false, wheelFpsOn = false, wheelPlacement = false;
   std::string effectsGame;
   int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
   int pageFromAsked = -1;   /* (2.2) --desde N: with a page (Efectos, Fondos), where its way back leads */
@@ -305,6 +307,7 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--circular-video-3d") wheelVideo3D = true;
     else if (a == "--circular-framegen") wheelFrameGen = true;
     else if (a == "--circular-fps-on") wheelFpsOn = true;
+    else if (a == "--circular-window-placement") wheelPlacement = true;
     else if (a == "--video-effects") videoEffectsPage = true;
     else if (a == "--game-effects" && i + 1 < argc) {
       gameEffectsPage = true;
@@ -379,9 +382,11 @@ int cmdAjustes(int argc, char **argv) {
   if (padWheel) {
     using padlauncher::Action;
     bool wheelVisible = false;
-    const Action action = runPadLauncher(ov, wheelMedia, wheelGame, wheelVideo3D, wheelFrameGen, wheelFpsOn, wheelVisible);
+    const Action action = runPadLauncher(ov, wheelMedia, wheelGame, wheelVideo3D,
+                                         wheelFrameGen, wheelFpsOn, wheelPlacement, wheelVisible);
     if (action != Action::Hub && action != Action::Effects && action != Action::Debug) {
       ::unlink(rutaPid.c_str());
+      if (action == Action::WindowPlacement) return padlauncher::kWindowPlacementExit;
       return wheelVisible || g_cierraPanel ? 0 : 1;
     }
     if (g_cierraPanel || g_wakePanel) {

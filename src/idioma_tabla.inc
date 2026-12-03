@@ -1644,3 +1644,5 @@
 {"Stick izq. Mover · Stick der. Tamaño", {"Left stick: Move · Right stick: Resize", "Stick gauche : déplacer · Stick droit : redimensionner", "Linker Stick: Verschieben · Rechter Stick: Größe", "左摇杆移动 · 右摇杆调整大小", "左スティックで移動・右スティックでサイズ変更", "Левый стик: переместить · Правый стик: изменить размер"}},
 {"Stick izq. Mover", {"Left stick: Move", "Stick gauche : déplacer", "Linker Stick: Verschieben", "左摇杆移动", "左スティックで移動", "Левый стик: переместить"}},
 {"A Aplicar · B Cancelar", {"A Apply · B Cancel", "A Appliquer · B Annuler", "A Anwenden · B Abbrechen", "A 应用 · B 取消", "A 適用・B キャンセル", "A Применить · B Отмена"}},
+{"Ajustar ventana", {"Arrange window", "Ajuster la fenêtre", "Fenster anordnen", "调整窗口", "ウィンドウを調整", "Настроить окно"}},
+{"Botón central", {"Guide button", "Bouton Guide", "Guide-Taste", "中央键", "ガイドボタン", "Кнопка Guide"}},

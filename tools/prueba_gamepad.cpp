@@ -30,10 +30,13 @@ int main() {
     check(wheel.aim(0, -1) == Action::Hub && wheel.aim(1, 0) == Action::Effects && wheel.aim(-1, 1) == Action::Debug &&
           wheel.aim(0, 1) == Action::Desktop, "the wheel's desktop actions occupy their fixed directions");
     check(wheel.aim(-1, 0) == Action::None && wheel.aim(1, -1) == Action::None, "desktop does not select the hidden Steam or pill actions");
+    wheel.placementAvailable = true;
+    check(wheel.aim(-1, 0) == Action::WindowPlacement, "ordinary desktop windows can be arranged from the wheel");
     check(wheel.aim(-1, -1) == Action::None, "the 2D toggle needs a desktop application");
     wheel.exclusionAvailable = true;
     check(wheel.aim(-1, -1) == Action::Exclude3D, "the desktop offers the same control to exclude and restore the active application");
     wheel.media = true;
+    check(!wheel.shows(Action::WindowPlacement), "media never hands the controller to window placement");
     check(wheel.aim(1, -1) == Action::Pill && wheel.aim(-1, 0) == Action::None && wheel.aim(-1, -1) == Action::Fps,
           "video has the pill and FPS toggle, without Steam or the desktop toggle");
     wheel.videoFormatAvailable = true;
@@ -245,6 +248,9 @@ int main() {
           "after the drag, the visible title bar and close target return to the output");
     const auto clientDecorated = padframe::layout(window, output, true, window);
     check(clientDecorated.titleBar.w == 0 && clientDecorated.close.w > 0, "client-drawn chrome keeps its own controls");
+    const auto hint = padframe::placementHint(clientDecorated);
+    check(clientDecorated.window.contains(hint) && !clientDecorated.close.overlaps(hint),
+          "the frameless placement hint fits inside the client without covering its close target");
     check(padframe::layout(window, output, false, client).close.w == 0,
           "a window without a close action still gets a passive outline");
     const auto typing = padframe::layout(window, output, true, client, true);
