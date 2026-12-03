@@ -4,6 +4,7 @@
 #include "config_dir.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -28,7 +29,7 @@ const Fila kTabla[] = {
 const char *const kCodigos[kLenguas] = {"en", "es", "fr", "de", "zh", "ja", "ru"};
 const char *const kNombres[kLenguas] = {"English", "Español", "Français", "Deutsch", "中文", "日本語", "Русский"};
 
-int g_actual = EN;
+std::atomic<int> g_actual{EN};
 
 const std::unordered_map<std::string_view, const Fila *> &indice() {
   static const std::unordered_map<std::string_view, const Fila *> m = [] {
@@ -197,6 +198,9 @@ std::vector<unsigned> signosDe(int l) {
 
 bool esCjk(int l) { return l == ZH || l == JA; }
 
-char decimal() { return (g_actual == ES || g_actual == FR || g_actual == DE || g_actual == RU) ? ',' : '.'; }
+char decimal() {
+  const int language = actual();
+  return (language == ES || language == FR || language == DE || language == RU) ? ',' : '.';
+}
 
 }  // namespace idioma

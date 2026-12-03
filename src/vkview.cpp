@@ -345,7 +345,11 @@ struct VkUi {
   double padPointerAt = -1.0;
   bool padPanelSeen = false;
   pad::GuideTap guideTap;
-  pad::ViewDoubleTap gameViewTap;
+  pad::GameGuide gameGuide;
+#ifdef HAVE_WAYLAND_WM
+  GameGuideOverlay gameGuideLayer;
+#endif
+  bool gameGuideInViewer = false;
   bool suavizado = true;     /* the split button sets it smoothed (the program's settings remove it) */
   bool suavizadoAuto = false; /* ...or the separation's meter decides it by itself (v0.88) */
   std::string modoElegido;   /* "conv" / "sbs" / "tb": with which kind of 3D the «do not ask again» is stored */
@@ -2507,6 +2511,25 @@ static void padFgMenu(VkUi &ui) {
   ui.inputChanged = true;
 }
 
+static void showGameGuide(VkUi &ui) {
+  const auto view = ui.gameGuide.view();
+#ifdef HAVE_WAYLAND_WM
+  ui.gameGuideLayer.show(ui.gameGuideInViewer ? pad::GameGuideView::Hidden : view, g_pantallaVisor);
+#else
+  ui.gameGuideInViewer = true;
+#endif
+  ui.hud.state().padGameGuide = ui.gameGuideInViewer ? view : pad::GameGuideView::Hidden;
+  ui.inputChanged = true;
+}
+
+static void resetGameGuide(VkUi &ui) {
+  const auto previous = ui.gameGuide.view();
+  ui.gameGuide.reset();
+  if (previous == pad::GameGuideView::Hidden) return;
+  if (previous == pad::GameGuideView::Expanded) ui.padGive = true;
+  showGameGuide(ui);
+}
+
 static void padOpen(VkUi &ui, const char *source) {
   Hud::State &st = ui.hud.state();
   if (!st.overlayOn) {
@@ -2514,7 +2537,7 @@ static void padOpen(VkUi &ui, const char *source) {
     cambioCapa(ui, true, source);
     ui.padOpening = false;
   }
-  ui.gameViewTap.reset();
+  resetGameGuide(ui);
   st.pad = true;
   st.padPointer = false;
   st.padConfirmEast = ui.padEast;
@@ -2547,11 +2570,11 @@ static void padClose(VkUi &ui, const char *source) {
 
 /* the settings panel, from the controller: it takes it (it reads it itself) */
 static void padSettings(VkUi &ui, bool openEffects = false, bool circular = false) {
+  resetGameGuide(ui);
   ui.padToPanel = true, ui.padPanelSeen = false;
   ui.padToPanelAt = glfwGetTime();
   ui.padGive = true;
   ui.hud.state().pad = ui.hud.state().padPointer = false;
-  ui.hud.state().padGameHints = false;
   ui.dragging = Hud::HitNone;
   ui.hud.state().menuFg = false;
   abrirPanelDeAjustes(true, openEffects ? &ui : nullptr, circular ? &ui : nullptr);
@@ -2572,21 +2595,11 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
     return;
   }
   if (!st.pad) {
-    if (sobreJuego(ui) && !st.compactDepthCard) {
-      if (st.padGameHints && !st.padGuideCollapsed) {
-        if (e.button == pad::View && e.kind == pad::Event::Release) {
-          st.padGuideCollapsed = true;
-          ui.padGive = true;
-          ui.gameViewTap.reset();
-          ui.inputChanged = true;
-        }
-      } else if (ui.gameViewTap.step(e, now)) {
-        st.padGameHints = true;
-        st.padGuideCollapsed = false;
-        ui.padGive = false;
-        if (ui.pads) ui.pads->grab(true);
-        ui.inputChanged = true;
-      }
+    if (sobreJuego(ui) && !st.compactDepthCard && ui.gameGuide.step(e, now)) {
+      const bool expanded = ui.gameGuide.view() == pad::GameGuideView::Expanded;
+      ui.padGive = !expanded;
+      if (expanded && ui.pads) ui.pads->grab(true);
+      showGameGuide(ui);
     }
     return;
   }
@@ -2671,14 +2684,14 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
   }
 }
 
-static void padStep(VkUi &ui, double now) {
+static void padStep(VkUi &ui, double now, bool capturingMonitor) {
   Hud::State &st = ui.hud.state();
   if (!ui.padOn) {
+    resetGameGuide(ui);
     if (ui.pads) {
       if (st.pad) padClose(ui, "the controller mode was turned off");
       ui.pads.reset();   /* closing them lets go of the grab */
     }
-    st.padGameHints = false;
     return;
   }
   if (!ui.pads) {
@@ -2698,6 +2711,11 @@ static void padStep(VkUi &ui, double now) {
   }
   std::vector<pad::Event> evs;
   ui.pads->poll(now, evs);
+  if (!ui.pads->count() || !sobreJuego(ui) || st.compactDepthCard) resetGameGuide(ui);
+  if (ui.gameGuideInViewer != capturingMonitor) {
+    ui.gameGuideInViewer = capturingMonitor;
+    if (ui.gameGuide.view() != pad::GameGuideView::Hidden) showGameGuide(ui);
+  }
   /* the settings panel reads the controller while it is open; when the one opened from the controller closes, the hub has it again if
      it is still in sight (the panel's «back»), and the game if not (its Guide hides it) */
   static double looked = -1.0;
@@ -2713,6 +2731,7 @@ static void padStep(VkUi &ui, double now) {
   }
   const bool starting = ui.padToPanel && !ui.padPanelSeen && now - ui.padToPanelAt < 3.0;
   if (panel || starting) {
+    resetGameGuide(ui);
     if (st.pad) {   /* a panel opened by the mouse: it answers the central button itself */
       st.pad = st.padPointer = false;
       ui.padGive = true;
@@ -2753,9 +2772,6 @@ static void padStep(VkUi &ui, double now) {
     if (tilt > 0.18f) {
       const float scale = ui.hud.scale();
       if (!st.padPointer) {
-#ifdef HAVE_WAYLAND_WM
-        st.padPointerStyle = Overlay::cursorStyle();
-#endif
         Hud::PadTarget item;
         const bool focused = ui.hud.padCurrent(&item);
         st.padPointerX = focused ? item.x + item.w * 0.5f : ui.fbW * 0.5f / scale;
@@ -5242,6 +5258,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 
     /* Keep the displayed video buffer and the monitor's state until a desktop frame and map are ready. */
     returnAt = glfwGetTime();
+    resetGameGuide(ui);
     opts.desktop = true;
     ui.pads.reset();
     monitorVideo = videoCaptureChanging = false;
@@ -5550,8 +5567,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
 #endif
     /* (1.98) the controller: its central button opens the hub, and while open the hub has it */
-    if (!opts.noHud && !opts.desktop && (!guideOpensMainHub || ui.padPillAsked || ui.hud.state().pad || ui.padGive || ui.padToPanel))
-      padStep(ui, glfwGetTime());
+    if (!opts.noHud && !opts.desktop && (!guideOpensMainHub || ui.padPillAsked || ui.hud.state().pad || ui.padGive || ui.padToPanel)) {
+#ifdef HAVE_CAPTURE
+      padStep(ui, glfwGetTime(), monitorVideo);
+#else
+      padStep(ui, glfwGetTime(), false);
+#endif
+    }
     /* the global shortcuts the user has pressed since the previous frame */
     if (atajos.abierto()) {
       for (const std::string &cual : atajos.pulsados()) atajoHub(ui, cual, "atajo global");

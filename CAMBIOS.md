@@ -17,7 +17,9 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - La guía lateral del mando usa texto más grande y una columna más ancha con menos espacio entre filas.
 - Al abrir el hub con el mando, la pestaña Gamepad muestra el dispositivo y permite probar botones, ejes y vibración. El remapeo se guarda por separado para escritorio, vídeos y los controles de SpatialHub sobre un juego.
 - El botón central del mando abre un lanzador circular animado en la esquina inferior derecha en escritorio, vídeos y juegos. El stick izquierdo selecciona y A confirma. Desde la rueda se llega al hub, Efectos, Depuración y el escritorio. Al elegir la superposición de Steam, el lanzador cede el siguiente toque del botón central a Steam. En la pastilla, LT y RT controlan el volumen, LB y RB ajustan la generación de cuadros y un icono alterna el contador de FPS.
-- En juegos, dos toques seguidos de Back muestran la guía lateral. Un toque la vuelve a plegar y devuelve el mando al juego.
+- La guía de Back en juegos ocupa una capa propia en el borde derecho. El primer toque llega al juego, el segundo abre la guía y otro toque la pliega y devuelve el mando al juego.
+- Al abrir Efectos con el mando, B vuelve directamente al juego, al vídeo o al escritorio. Al salir del lanzador hacia Depuración, el stick vuelve a mover el puntero sin pulsar A.
+- El puntero del mando usa su círculo en el escritorio y dentro del hub. El ratón físico conserva su propio estilo.
 - La rueda del mando en el escritorio y las opciones de Full 3D permiten mantener la aplicación activa en 2D. Una segunda pulsación recupera la regla habitual de 3D para esa aplicación sin reiniciar el hub. En Full 3D, la ventana excluida permanece en el plano de la pantalla.
 - En vídeos 3D, la rueda del mando alterna entre conversión 3D y vídeo dividido SBS con el mismo control de la pastilla.
 - «Ventanas delante y detrás» se activa de fábrica. Con cuatro o más ventanas, dos capas quedan delante y la siguiente queda fija en el plano de la pantalla. Las demás se desplazan con su propia profundidad hacia el fondo.

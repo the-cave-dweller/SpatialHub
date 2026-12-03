@@ -2557,7 +2557,8 @@ void Hud::begin(int w, int h, float altoLogico) {
   }
   if (st_.headPosePreview.visible && !st_.compactDepthCard) drawHeadPosePreview(vw, vh);
   if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f &&
-      !st_.padDeskHints && !st_.padGameHints && !st_.padKeyboard && !st_.compactDepthCard && !st_.compactDepthMissing && st_.passiveNotice.empty()) return;
+      !st_.padDeskHints && st_.padGameGuide == pad::GameGuideView::Hidden && !st_.padKeyboard && !st_.compactDepthCard &&
+      !st_.compactDepthMissing && st_.passiveNotice.empty()) return;
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
   if (!st_.passiveNotice.empty()) {
     fuente_ = hayBarlow_ ? 2 : 0;
@@ -2586,9 +2587,9 @@ void Hud::begin(int w, int h, float altoLogico) {
     drawDeskHints(vw, vh);
     return;
   }
-  if (st_.padGameHints) {   // The game guide does not need the pill or frame generation menu.
+  if (st_.padGameGuide != pad::GameGuideView::Hidden) {
     drawGameHints(vw, vh);
-    if (!st_.overlayOn && !cuadroFps()) return;
+    return;
   }
 
   /* v0.79: the accent is the purple of the card's landscape (before, green) and the pill's background is the card's almost
@@ -3437,7 +3438,7 @@ void Hud::begin(int w, int h, float altoLogico) {
   }
   drawPadFocus(accent);
   if (st_.pad || (st_.panel && st_.padPointer)) drawPadHints(vw, vh, accent);
-  drawPadPointer(accent);
+  drawPadPointer();
   fuente_ = 0;
 }
 
@@ -6196,7 +6197,7 @@ void Hud::correr(float cuanto) {
 }
 
 bool Hud::askBounds(float *x, float *y, float *w, float *h) const {
-  if ((!st_.ask && !st_.padDeskHints && !st_.padGameHints && !st_.compactDepthCard && !st_.padLauncher.visible &&
+  if ((!st_.ask && !st_.padDeskHints && st_.padGameGuide == pad::GameGuideView::Hidden && !st_.compactDepthCard && !st_.padLauncher.visible &&
        st_.passiveNotice.empty()) || askPanel_.w <= 0.0f) return false;
   if (x) *x = askPanel_.x * sc_;
   if (y) *y = askPanel_.y * sc_;
@@ -6253,7 +6254,7 @@ bool Hud::huecoDeLaPastilla(float *x, float *y, float *w, float *h) const {
 }
 
 Hud::Hit Hud::hit(float mxa, float mya) const {
-  if (!st_.passiveNotice.empty() || st_.padLauncher.visible) return HitNone;
+  if (!st_.passiveNotice.empty() || st_.padLauncher.visible || st_.padGameGuide != pad::GameGuideView::Hidden) return HitNone;
   const float mx = mxa / sc_, my = mya / sc_;
   if (st_.panel) return hitDetalle(mxa, mya, nullptr, nullptr, nullptr);
   if (poseCaptureBox_.w > 0.0f && poseCaptureBox_.inside(mx, my)) return HitPoseCapture;
@@ -6798,32 +6799,16 @@ void Hud::drawPadFocus(const float accent[3]) {
 }
 
 // The left stick moves this pointer without moving the compositor's focus.
-void Hud::drawPadPointer(const float accent[3]) {
+void Hud::drawPadPointer() {
   if (!st_.padPointer || (!st_.panel && !st_.pad)) return;
   const float x = st_.padPointerX, y = st_.padPointerY;
   const bool hadClip = hayRecorte_;
   hayRecorte_ = false;
-  if (st_.padPointerStyle == 0) {   /* the desktop's arrow: its tip (16, 6 of the icon's 64) on the point */
-    const float s = 30.0f;
-    const Rect r{x - s * 16.0f / 64.0f, y - s * 6.0f / 64.0f, s, s};
-    icono(r, icoPunteroBorde_, 0.03f, 0.035f, 0.05f, 0.95f);
-    icono(r, icoPuntero_, 1.0f, 1.0f, 1.0f, 1.0f);
-  } else if (st_.padPointerStyle == 1) {   /* the hub's jewel, in the mode's colour: its tip (9, 9) on the point */
-    float c[3];
-    cursorAccent(c);
-    const float s = 40.0f;
-    const Rect r{x - s * 9.0f / 64.0f, y - s * 9.0f / 64.0f, s, s};
-    icono({r.x + 2.0f, r.y + 3.0f, s, s}, icoJoya_, 0.0f, 0.0f, 0.0f, 0.40f);   /* what it drops below */
-    icono(r, icoJoyaBorde_, 0.03f, 0.035f, 0.05f, 0.95f);
-    icono(r, icoJoya_, c[0] * 0.80f, c[1] * 0.80f, c[2] * 0.80f, 1.0f);
-    float luz[3];
-    for (int k = 0; k < 3; k++) luz[k] = std::min(1.0f, c[k] * 1.30f + 0.30f * 0.55f * (1.0f - c[k]));
-    icono(r, icoJoyaLuz_, luz[0], luz[1], luz[2], 1.0f);
-  } else {   /* the round one */
-    mask9({x - 11.0f, y - 11.0f, 22.0f, 22.0f}, 0, 11.0f, 0.0f, 0.0f, 0.0f, 0.45f);
-    mask9({x - 8.0f, y - 8.0f, 16.0f, 16.0f}, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.96f);
-    mask9({x - 3.5f, y - 3.5f, 7.0f, 7.0f}, 0, 3.5f, accent[0], accent[1], accent[2], 1.0f);
-  }
+  float accent[3];
+  cursorAccent(accent);
+  mask9({x - 11.0f, y - 11.0f, 22.0f, 22.0f}, 0, 11.0f, 0.0f, 0.0f, 0.0f, 0.45f);
+  mask9({x - 8.0f, y - 8.0f, 16.0f, 16.0f}, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.96f);
+  mask9({x - 3.5f, y - 3.5f, 7.0f, 7.0f}, 0, 3.5f, accent[0], accent[1], accent[2], 1.0f);
   hayRecorte_ = hadClip;
 }
 
@@ -6997,7 +6982,41 @@ void Hud::drawDeskHints(int vw, int vh) {
 void Hud::drawGameHints(int vw, int vh) {
   float accent[3];
   pillAccent(accent);
-  askPanel_ = drawPadGuide(vw, vh, accent, {{"guide", idioma::tr("Hub")}});
+  const float scale = std::clamp(std::min(vw / 340.0f, vh / 220.0f), 0.3f, 1.0f);
+  const float width = 288.0f * scale, height = 138.0f * scale, margin = 20.0f * scale;
+  // Both views keep the same surface extent and leave the same air at the output edge.
+  askPanel_ = {vw - margin - width, (vh - height) * 0.5f, width, height};
+  const Rect box = askPanel_;
+  fuente_ = hayBarlow_ ? 1 : 0;
+  const auto card = [&](Rect rect) {
+    mask9(rect, 1, 12.0f * scale, canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2), 0.97f);
+    mask9(rect, 2, 12.0f * scale, accent[0], accent[1], accent[2], 0.42f);
+  };
+  const std::string back = idioma::tr("Vista");
+  if (st_.padGameGuide == pad::GameGuideView::Folded) {
+    const float glyph = 20.0f * scale, glyphWidth = padGlyph(back, 0.0f, 0.0f, glyph, false);
+    const float w = glyphWidth + 62.0f * scale, h = 38.0f * scale;
+    const Rect chip{box.x + box.w - w, (vh - h) * 0.5f, w, h};
+    card(chip);
+    icono({chip.x + 9.0f * scale, chip.y + 11.0f * scale, 16.0f * scale, 16.0f * scale}, icoChevronIzq_,
+          0.93f, 0.95f, 1.0f, 0.95f);
+    padGlyph(back, chip.x + 31.0f * scale, vh * 0.5f, glyph);
+    text("×2", chip.x + glyphWidth + 36.0f * scale, chip.y + 10.0f * scale, 14.0f * scale, 0.93f, 0.95f, 1.0f, 0.95f);
+    return;
+  }
+  card(box);
+  const float left = box.x + 18.0f * scale, label = box.x + 124.0f * scale;
+  text(idioma::tr("Mando"), left, box.y + 16.0f * scale, 20.0f * scale, 0.95f, 0.96f, 0.98f, 1.0f);
+  solid(left, box.y + 48.0f * scale, box.w - 36.0f * scale, scale, accent[0], accent[1], accent[2], 0.32f);
+  for (const auto &row : std::array<PadHint, 2>{{{"guide", idioma::tr("Lanzador")}, {back, idioma::tr("Ocultar guía")}}}) {
+    const bool first = row.glyph == "guide";
+    const float cy = box.y + (first ? 71.0f : 110.0f) * scale;
+    const float size = 22.0f * scale;
+    const float glyphWidth = padGlyph(row.glyph, 0.0f, 0.0f, size, false);
+    padGlyph(row.glyph, left + std::max(0.0f, (90.0f * scale - glyphWidth) * 0.5f), cy, size);
+    textoCabe(row.text, label, cy - 10.0f * scale, 16.0f * scale, box.x + box.w - label - 16.0f * scale,
+              0.94f, 0.95f, 0.98f, 1.0f);
+  }
 }
 
 Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::vector<PadHint> &hints) {
@@ -7028,7 +7047,6 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
     padGlyph(view, box.x + 8.0f, box.y + h * 0.5f, g);
     icono({box.x + chipWidth - 27.0f, box.y + 6.0f, 20.0f, 20.0f}, icoAdelante_, ink[0], ink[1], ink[2], 0.95f);
     fuente_ = font;
-    if (st_.padGameHints) return frame;
     return {box.x - 2.0f, box.y - 2.0f, box.w + 4.0f, box.h + 4.0f};
   }
   mask9({x, y, w, hgt}, 1, 16.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.90f);

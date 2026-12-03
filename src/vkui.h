@@ -377,7 +377,6 @@ public:
     float padPointerX = 0.0f, padPointerY = 0.0f;
     /* (2.0) drawn as the cursor chosen for the hub (Rodolfo: «que el gamepad use el cursor que se elija en el hub»): 0 the desktop's arrow,
        1 the hub's jewel, 2 the round one */
-    int padPointerStyle = 2;
     /* (1.98) Juegos as the controller's carousel (the panel puts it up in padCarouselBox): no ring, and its buttons in the line */
     bool padCarousel = false;
     /* (2.0) the controller's buttons on the desktop, while it is the mouse (the service's own layer, above the panels): that alone */
@@ -394,7 +393,7 @@ public:
     bool padGuideCollapsed = false;
     bool padDeskVideo = false;
     bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */
-    bool padGameHints = false;
+    pad::GameGuideView padGameGuide = pad::GameGuideView::Hidden;
     bool padDeskKeyboardUp = false; /* the keyboard is up: A, B, Y and Menu are its own, and go dim here (the column stays) */
     /* (2.0) the controller's on-screen keyboard (src/linux/teclado.cpp, KWin's input method, in a surface of its own): that alone. Its keys
        as pad_keyboard.h placed them, in canvas points; `padKbBox` the panel, `padKbHide` the button that hides it (for the mouse) */
@@ -1130,7 +1129,7 @@ private:
   void drawPadHints(int vw, int vh, const float accent[3]);
   struct PadHint { std::string glyph, text; };
   Rect drawPadGuide(int vw, int vh, const float accent[3], const std::vector<PadHint> &hints);
-  void drawPadPointer(const float accent[3]);
+  void drawPadPointer();
   void drawDeskHints(int vw, int vh);
   void drawGameHints(int vw, int vh);
   void drawDepthThumbnail(int vw, int vh);
