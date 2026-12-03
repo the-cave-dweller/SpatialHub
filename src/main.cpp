@@ -8058,7 +8058,7 @@ static int cmdServe(int argc, char **argv) {
   double focoJuegoT = 0.0;
   bool focoJuegoDicho = false;
   bool videoFocusDone = false;   /* (v1.67) the keyboard was already handed to this session's video */
-  bool waitingForVideoCover = false, videoFrameSubmitted = false;
+  bool waitingForVideoCover = false, videoFrameSubmitted = false, gameOverlayPlaced = false;
   /* The video's window of a session that closed BECAUSE THE VIDEO LEFT. There it is fair to take the full screen away from
      the browser (not when one chooses flat 2D, hands the screen over with Tab or removes the viewer with ESC: in those
      cases the video is still playing and the full screen is its own). */
@@ -8736,9 +8736,14 @@ static int cmdServe(int argc, char **argv) {
       }
       if (!forzado && !desk) {
         auto control = panelhandoff::takeControl(viewerPanelChannel.get());
-        while (control == panelhandoff::Control::WaitForVideoFrame || control == panelhandoff::Control::VideoFrameSubmitted) {
-          waitingForVideoCover = true;
-          videoFrameSubmitted = control == panelhandoff::Control::VideoFrameSubmitted;
+        while (control == panelhandoff::Control::WaitForVideoFrame || control == panelhandoff::Control::VideoFrameSubmitted ||
+               control == panelhandoff::Control::GameOverlayPlaced) {
+          if (control == panelhandoff::Control::GameOverlayPlaced) {
+            gameOverlayPlaced = viewerOverGame;
+          } else {
+            waitingForVideoCover = true;
+            videoFrameSubmitted = control == panelhandoff::Control::VideoFrameSubmitted;
+          }
           control = panelhandoff::takeControl(viewerPanelChannel.get());
         }
         if (control == panelhandoff::Control::ExitVideo && !cerrandoSesion) {
@@ -8856,7 +8861,7 @@ static int cmdServe(int argc, char **argv) {
            its place, otherwise the user is left with the video hidden behind the windows. */
         restoreVideoStack();
         hijo = -1;
-        waitingForVideoCover = videoFrameSubmitted = false;
+        waitingForVideoCover = videoFrameSubmitted = gameOverlayPlaced = false;
         hijoUuid.clear();
         fueraVideoDesde = 0.0;
         cerrandoSesion = false;
@@ -9222,7 +9227,8 @@ static int cmdServe(int argc, char **argv) {
         {
           std::string e8;
           const bool fueraBarra = (w.states & WindowInfo::SkipTaskbar) != 0;
-          if (!desk && fueraBarra == cfg.barraTareas) wm.setState(w.uuid, WindowInfo::SkipTaskbar, !cfg.barraTareas, &e8);
+          if (!desk && !gameOverlayPlaced && fueraBarra == cfg.barraTareas)
+            wm.setState(w.uuid, WindowInfo::SkipTaskbar, !cfg.barraTareas, &e8);
         }
         hayVisor = true;
       }
@@ -9282,11 +9288,11 @@ static int cmdServe(int argc, char **argv) {
             std::string e3;
             const bool pudo = wm.setState(visor.uuid, WindowInfo::Minimized, false, &e3);
             /* without activating it (it is not in this protocol) KWin places it behind the video: fixed on top */
-            wm.setState(visor.uuid, WindowInfo::KeepAbove, true, &e3);
+            if (!gameOverlayPlaced) wm.setState(visor.uuid, WindowInfo::KeepAbove, true, &e3);
             /* and back to ITS output, full screen: if it is left on the other monitor the lattice does not match pixel by
                pixel and the panel comes out with broken graphics. (2.4.1) Not Full 3D mode's, which places itself (see below) */
-            if (!desk && !visor.fullscreen()) wm.setState(visor.uuid, WindowInfo::Fullscreen, true, &e3);
-            if (!panelSalida.empty() && !wm.sendToOutput(visor.uuid, panelSalida, &e3) && !avisoEncimaHecho) {
+            if (!desk && !gameOverlayPlaced && !visor.fullscreen()) wm.setState(visor.uuid, WindowInfo::Fullscreen, true, &e3);
+            if (!gameOverlayPlaced && !panelSalida.empty() && !wm.sendToOutput(visor.uuid, panelSalida, &e3) && !avisoEncimaHecho) {
               avisoEncimaHecho = true;
               std::printf("[ventana] %s\n", e3.c_str());
             }
@@ -9376,7 +9382,7 @@ static int cmdServe(int argc, char **argv) {
              asked for it every 5 s. MEASURED on 2 Dec with the session started from the CRT: KWin made it full screen while it still had it
              there, 1920x1440, and Plasma's place took it over DP-4 with that size: the whole desktop squeezed into three quarters of the
              width (Rodolfo: «se abrió así») */
-          if (!visor.minimized() && now - intentoEncima >= 5.0 &&
+          if (!gameOverlayPlaced && !visor.minimized() && now - intentoEncima >= 5.0 &&
               (!(visor.states & WindowInfo::KeepAbove) || (!desk && !visor.fullscreen()))) {
             intentoEncima = now;
             std::string e3;
@@ -9389,6 +9395,24 @@ static int cmdServe(int argc, char **argv) {
           }
         }
       }
+      if (gameOverlayPlaced && hayVisor && waitingForVideoCover && videoFrameSubmitted && !cerrandoSesion &&
+          !visor.minimized() && now - pilaDesde >= 0.05) {
+        pilaDesde = now;
+        WindowInfo game;
+        std::vector<std::string> order;
+        if (wm.find(hijoUuid, game) && game.usable() &&
+            visor.x == game.x && visor.y == game.y && visor.w == game.w && visor.h == game.h &&
+            wm.stackingOrder(&order)) {
+          const auto gameAt = std::find(order.begin(), order.end(), game.uuid);
+          const auto overlayAt = std::find(order.begin(), order.end(), visor.uuid);
+          if (gameAt < overlayAt && overlayAt != order.end() &&
+              panelhandoff::notify(viewerPanelChannel.get(), panelhandoff::Control::VideoCoverReady)) {
+            waitingForVideoCover = videoFrameSubmitted = false;
+            std::printf("[transition] Game overlay covers the source without lowering the fullscreen game\n");
+            std::fflush(stdout);
+          }
+        }
+      }
       /* Stacking is the other half of "on top", and it was the one that broke with a click: KWin brings to the front the
          full-screen window that gets the focus. If the user touches the video (YouTube's time bar) the browser recovers the
          focus and covers the lattice, the screen is seen in 2D again and "it starts looking bad". Measured with `ctl
@@ -9398,7 +9422,7 @@ static int cmdServe(int argc, char **argv) {
          the front. What does work, measured: putting the VIDEO with KeepBelow. There the video ends up in position 1 of the
          stack, the viewer in 11, and activating the video again no longer brings it above the viewer. When the session ends
          we take it off. */
-      if (hayVisor && !cerrandoSesion && !restoringStack && (!waitingForVideoCover || videoFrameSubmitted)) {
+      if (!gameOverlayPlaced && hayVisor && !cerrandoSesion && !restoringStack && (!waitingForVideoCover || videoFrameSubmitted)) {
         WindowInfo foco{};
         const bool videoVivo = wm.find(hijoUuid, foco) && foco.mapped;
         if (videoVivo && !(foco.states & WindowInfo::KeepBelow) && now - debajoDesde >= 1.0) {

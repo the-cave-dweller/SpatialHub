@@ -53,6 +53,13 @@ public:
   bool streamCreated() const;   /* the compositor has already created the PipeWire node */
   bool framesFlowing() const;   /* at least one frame arrived from the current source */
   uint64_t frameCount() const;  /* how many frames have arrived over the lifetime of the capture */
+  struct BufferCounts {
+    uint64_t received = 0;
+    uint64_t usable = 0;
+    uint64_t invalid = 0;
+    uint64_t unchanged = 0;
+  };
+  BufferCounts bufferCounts() const;
   /* (v1.70) when the ones since the last call arrived, as how many seconds ago (noted in PipeWire's thread: whoever asks is late) */
   void takeArrivals(std::vector<double> &ago);
   bool dmabufOnly() const;      /* the stream comes as dmabuf (we do not know how to use it yet) */

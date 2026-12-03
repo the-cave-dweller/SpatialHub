@@ -3474,6 +3474,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   panelhandoff::Fd panelChannel(panelhandoff::inheritedChannel());
   opts.desktopReturn = opts.desktopReturn && panelChannel.get() >= 0;
   const bool managedCapture = kind == SourceKind::Capture && std::getenv("ODYSSEYVK_SERVE_VIEWER");
+  const bool managedVideo = std::getenv("ODYSSEYVK_SERVE_VIDEO") != nullptr;
+  [[maybe_unused]] const bool managedGame = managedCapture && !managedVideo && !opts.desktop;
   const bool deferOptics = managedCapture && !opts.no3d && !opts.noLens && !opts.legado;
   std::signal(SIGTERM, onTermSignal);
   std::signal(SIGINT, onTermSignal);
@@ -3669,11 +3671,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   /* (2.0) Full 3D mode's, as large as its screen in the desktop's points, without asking for full screen (see placeOverDesktop) */
   int deskX = 0, deskY = 0;
   bool overDesktop = false;
+  bool gameOverlay = false;
 #if defined(HAVE_CAPTURE) && defined(HAVE_PLASMA_SHELL)
   desk3d::Display deskScreen;
-  if (opts.desktop && desk3d::Session::where(opts.output, deskScreen)) {
+  const bool tryGameOverlay = managedGame && coordinateVideoCover && !opts.windowed && !opts.borderless;
+  if ((opts.desktop || tryGameOverlay) &&
+      desk3d::Session::where(opts.desktop ? opts.output : g_pantallaVisor, deskScreen)) {
     const char *e = entornoOdyssey("ODYSSEYVK_FULL3D_PLACE");   /* workshop: 0 = at full screen and always on top */
-    overDesktop = !(e && e[0] == '0');
+    gameOverlay = tryGameOverlay;
+    overDesktop = gameOverlay || !(e && e[0] == '0');
     deskX = deskScreen.x, deskY = deskScreen.y;
   }
   if (overDesktop) glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
@@ -3829,12 +3835,20 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   glfwSetWindowFocusCallback(win, onFocusVK);
   abrirRegionEntrada(win, &ui.region);
   if (overDesktop && !placeOverDesktop(&ui.region, deskX, deskY)) {
-    std::printf("[full3d] the compositor gives no place over the desktop: at full screen and always on top\n");
+    std::printf("[ventana] the compositor does not offer an on-screen display: using a fullscreen viewer\n");
     overDesktop = false;
+    gameOverlay = false;
     glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
   }
 #if defined(HAVE_CAPTURE) && defined(HAVE_PLASMA_SHELL)
-  if (opts.desktop && !glfwGetWindowAttrib(win, GLFW_VISIBLE)) glfwShowWindow(win);   /* (2.4.1) now, with its place */
+  if (gameOverlay && !panelhandoff::notify(panelChannel.get(), panelhandoff::Control::GameOverlayPlaced)) {
+    std::fprintf(stderr, "[transition] Could not coordinate the game overlay; the display stays in 2D\n");
+    rig.rateOwed = !monitorHzBack(), rig.shutDown();
+    glfwDestroyWindow(win);
+    glfwTerminate();
+    return 1;
+  }
+  if ((opts.desktop || tryGameOverlay) && !glfwGetWindowAttrib(win, GLFW_VISIBLE)) glfwShowWindow(win);
 #endif
 #ifdef HAVE_CAPTURE
   if (opts.desktop && overDesktop) {
@@ -4919,6 +4933,20 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
 #ifdef HAVE_CAPTURE
   uint64_t captureCountAtLog = cap.frameCount();
+  auto captureBuffersAtLog = cap.bufferCounts();
+  double capturePathLoggedAt = t0;
+  auto logGameCapturePath = [&](bool output, double now) {
+    if (!managedGame || now <= capturePathLoggedAt) return;
+    const auto counts = cap.bufferCounts();
+    const double seconds = now - capturePathLoggedAt;
+    std::printf("[capture path] %s: %.1f PipeWire buffers/s, %.1f usable/s, %llu invalid, %llu unchanged in %.2f s\n",
+                output ? "monitor" : "window", (double)(counts.received - captureBuffersAtLog.received) / seconds,
+                (double)(counts.usable - captureBuffersAtLog.usable) / seconds,
+                (unsigned long long)(counts.invalid - captureBuffersAtLog.invalid),
+                (unsigned long long)(counts.unchanged - captureBuffersAtLog.unchanged), seconds);
+    captureBuffersAtLog = counts;
+    capturePathLoggedAt = now;
+  };
 #endif
   /* The hub's global shortcuts (v0.75, atajos.h): so that Ctrl+Shift+1..8 and F1 arrive even if the video or the game has
      the keyboard. Only in real sessions (not in the workshop without a panel), and they are released on leaving.
@@ -4975,7 +5003,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_WAYLAND_WM
   double nextFullscreenCheck = 0.0;
   bool videoWasFullscreen = false;
-  const bool managedVideo = std::getenv("ODYSSEYVK_SERVE_VIDEO") != nullptr;
   const std::string captureOutput = !opts.output.empty() ? opts.output : rig.output;
   const char *monitorVideoEnv = entornoOdyssey("ODYSSEYVK_MONITOR_VIDEO_CAPTURE");
   const char *compareEnv = entornoOdyssey("ODYSSEYVK_COMPARE_CAPTURE");
@@ -5006,6 +5033,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   auto switchVideoCapture = [&](bool useMonitor, double now) {
     // Keep the current Vulkan frame visible until the new stream supplies a replacement.
     cap.stop();
+    logGameCapturePath(monitorVideo, now);
     monitorVideo = useMonitor;
     videoCaptureChanging = true;
     lastFrameCount = 0;
@@ -5042,7 +5070,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     checkVideoStackAt = now + 0.25;
     bool viewerExcluded = false;
     for (const auto &own : ui.wm.windows()) {
-      if (own.pid != static_cast<uint32_t>(::getpid()) || !own.fullscreen()) continue;
+      if (own.pid != static_cast<uint32_t>(::getpid()) ||
+          (!own.fullscreen() && !(gameOverlay && own.mapped && !own.minimized() && own.appId == "odysseyvk" && own.title == NOMBRE_APP)))
+        continue;
       viewerExcluded = (own.states & WindowInfo::ExcludeFromCapture) != 0;
       if (!viewerExcluded && !askedViewerExclusion) {
         askedViewerExclusion = ui.wm.setState(own.uuid, WindowInfo::ExcludeFromCapture, true);
@@ -7286,6 +7316,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (!live) stoppedAt = -1.0;
         if (stoppedAt < 0.0) {
           if (gameDraws && live && now - std::max(ultimoNuevo, lastArrival) > 0.12) {
+            logGameCapturePath(false, now);
             stoppedAt = std::max(ultimoNuevo, lastArrival);
             nudgeAt = stoppedAt;
             nudges = nudgeAttempts = 0;
@@ -10566,6 +10597,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                     medSubeN ? medSubeMs / (double)medSubeN : 0.0, medSubeMax, tirRedN ? tirRedMs / (double)tirRedN : 0.0);
 #ifdef HAVE_CAPTURE
         if (haveCap && !opts.desktop && kind == SourceKind::Capture) {
+          logGameCapturePath(monitorVideo, now);
           const uint64_t captured = cap.frameCount();
           std::printf("[captura] %.1f arrived and %.1f used per second\n",
                       (double)(captured - captureCountAtLog) / seg, (double)tirFuenteN / seg);
