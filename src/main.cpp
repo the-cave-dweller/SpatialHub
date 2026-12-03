@@ -8,6 +8,7 @@
 #include "camera.h"
 #include "track.h"
 #include "atajos.h"
+#include "bususuario.h"
 #include "gamepad.h"   /* (1.98) the controller's central button opens the hub with no session */
 #include "desk_mouse.h"   /* (2.0) and on the desktop it is the mouse */
 #include "virtual_input.h"
@@ -7532,6 +7533,66 @@ static bool padVideoInFront(const WindowMonitor &wm) {
   return false;
 }
 
+class PadOutputWatch {
+public:
+  ~PadOutputWatch() {
+#ifdef HAVE_SDBUS
+    sd_bus_slot_unref(request_);
+    sd_bus_unref(bus_);
+#endif
+  }
+
+  int fd() const {
+#ifdef HAVE_SDBUS
+    return request_ ? sd_bus_get_fd(bus_) : -1;
+#else
+    return -1;
+#endif
+  }
+
+  const std::string &step(double now, bool pointing) {
+#ifdef HAVE_SDBUS
+    if (bus_ && request_) {
+      if (sd_bus_process(bus_, nullptr) < 0) {
+        request_ = sd_bus_slot_unref(request_);
+        bus_ = sd_bus_unref(bus_);
+        output_.clear();
+        next_ = now + 2.0;
+      }
+    }
+    if (pointing && !request_ && now >= next_) {
+      next_ = now + 0.20;
+      if (!bus_ && abrirBusUsuario(&bus_) < 0) {
+        next_ = now + 2.0;
+        return output_;
+      }
+      sd_bus_message *message = nullptr;
+      int result = sd_bus_message_new_method_call(bus_, &message, "org.kde.KWin", "/KWin", "org.kde.KWin", "activeOutputName");
+      if (result >= 0) result = sd_bus_call_async(bus_, &request_, message, outputReply, this, 200000);
+      sd_bus_message_unref(message);
+      if (result < 0) next_ = now + 2.0;
+    }
+#endif
+    return output_;
+  }
+
+private:
+  std::string output_;
+#ifdef HAVE_SDBUS
+  sd_bus *bus_ = nullptr;
+  sd_bus_slot *request_ = nullptr;
+  double next_ = 0.0;
+
+  static int outputReply(sd_bus_message *message, void *data, sd_bus_error *) {
+    auto &watch = *static_cast<PadOutputWatch *>(data);
+    const char *output = nullptr;
+    if (sd_bus_message_read(message, "s", &output) > 0 && output) watch.output_ = output;
+    watch.request_ = sd_bus_slot_unref(watch.request_);
+    return 1;
+  }
+#endif
+};
+
 /* The controller's round pointer on the desktop while its stick is the mouse: KDE's cursor
    theme, put by plasma-apply-cursortheme in a thread of its own (it takes a moment) and taken back when a real mouse is used. The one there
    was is kept in the state's `cursor-anterior`: if the service ended with ours on, it is put back on starting */
@@ -7670,7 +7731,7 @@ struct PadDeskHints {
     else
       for (int k = 0; k < 3; k++) tone[k] = marca::rojo()[k];
   }
-  double otherAt = -100.0, looked = -100.0, showUntil = -100.0;
+  double otherAt = -100.0, looked = -100.0, showUntil = -100.0, retryGuideAt = -1.0;
   // On first use the guide collapses after the introduction. View can then toggle it.
   static constexpr double kShownFor = 8.0;
   void step(PadDesk &pd, double now, const std::string &screen) {
@@ -7711,8 +7772,13 @@ struct PadDeskHints {
     const bool keyboard = pd.kbLinked, keyboardUp = pd.kbShown, video = pd.video;
     const pad::Bindings &bindings = gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop];
     const bool hideRows = now >= showUntil;
-    if (hints && guideOutput != screen) hints.reset();
-    if (show && !hints) {
+    if (guideOutput != screen) {
+      guideOutput = screen;
+      hints.reset();
+      retryGuideAt = now;
+    }
+    if (show && !hints && now >= retryGuideAt) {
+      retryGuideAt = now + 1.0;
       hints = std::make_unique<Overlay>();
       if (!screen.empty()) hints->setPantalla(screen);
       std::string e;
@@ -7724,11 +7790,10 @@ struct PadDeskHints {
       }
       hints->hud().state().padGuideBindings = bindings;
       hints->showPadHints(keyboard, keyboardUp, video, hideRows);
-      guideOutput = screen;
     } else if (!show) {
       hints.reset();
-    } else if (keyboard != withKeyboard || keyboardUp != keyboardWasUp || video != withVideo || hideRows != collapsed ||
-               hints->hud().state().padGuideBindings.input != bindings.input) {
+    } else if (hints && (keyboard != withKeyboard || keyboardUp != keyboardWasUp || video != withVideo || hideRows != collapsed ||
+                        hints->hud().state().padGuideBindings.input != bindings.input)) {
       hints->hud().state().padGuideBindings = bindings;
       hints->showPadHints(keyboard, keyboardUp, video, hideRows);
     }
@@ -7736,7 +7801,7 @@ struct PadDeskHints {
     keyboardWasUp = keyboardUp;
     withVideo = video;
     collapsed = hideRows;
-    if (hints && hints->waitAndDispatch(0) < 0) hints.reset();
+    if (hints && (hints->waitAndDispatch(0) < 0 || !hints->askVisible())) hints.reset();
   }
 };
 
@@ -8559,12 +8624,13 @@ static int cmdServe(int argc, char **argv) {
   std::array<double, depthActions.size()> depthRetryAt{};
   AtajosGlobales deskKey;   /* (v1.72) the settings' shortcut on the desktop (further down) */
   double deskTried = -100.0;
+  PadOutputWatch padOutput;
   while (!g_stopServe) {
     if (hayTarjeta) {
       /* two open Wayland connections: neither can block the other; (v1.75) nor does the shortcut wait for them */
       struct pollfd ojea[] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}, {deskKey.fd(), POLLIN, 0},
                              {depthKeys[0].fd(), POLLIN, 0}, {depthKeys[1].fd(), POLLIN, 0},
-                             {viewerPanelChannel.get(), POLLIN, 0}};
+                             {viewerPanelChannel.get(), POLLIN, 0}, {padOutput.fd(), POLLIN, 0}};
       ::poll(ojea, sizeof(ojea) / sizeof(ojea[0]), 200);
       wm.waitAndDispatch(0);
       ov->waitAndDispatch(0);
@@ -8775,19 +8841,26 @@ static int cmdServe(int argc, char **argv) {
       }
       padDesk.gameInput = gameInFront;
       padDesk.mouse = listen && mouseWanted && !busy && !panelOpen;
-      const std::string &guideScreen = flatPlayback && !sesionSalida.empty() ? sesionSalida : cfg.pantalla;
+      const bool guideTapped = padDesk.guide.exchange(0) > 0;
+      const bool effectsTapped = padDesk.effects.exchange(0) > 0;
+      const bool pointerGuide = mainHubGuide && !flatPlayback && !gameInFront && !panelOpen;
+      const std::string &pointerOutput = padOutput.step(now, listen && pointerGuide &&
+          ((padDesk.controlsActive && now - padDesk.lastPad.load() < 45.0) || guideTapped || effectsTapped));
+      const auto outputs = wm.outputs();
+      const auto pointed = std::find_if(outputs.begin(), outputs.end(), [&](const auto &output) {
+        return !pointerOutput.empty() && output.name == pointerOutput;
+      });
+      const std::string &deskGuideScreen = pointed != outputs.end() ? pointerOutput : !activeOutput.empty() ? activeOutput : cfg.pantalla;
+      const std::string &guideScreen = flatPlayback && !sesionSalida.empty() ? sesionSalida : deskGuideScreen;
       static PadDeskHints padHints;
       static GameGuideOverlay gameGuide;
       padHints.step(padDesk, now, guideScreen);
       gameGuide.show(gameInFront ? padDesk.gameGuide.load() : pad::GameGuideView::Hidden,
                      gameInFront && !activeOutput.empty() ? activeOutput : guideScreen);
       reapPanels();
-      const bool guideTapped = padDesk.guide.exchange(0) > 0;
-      const bool effectsTapped = padDesk.effects.exchange(0) > 0;
       if ((guideTapped || effectsTapped) && mainHubGuide && !panelOpen && now - panelSeen > 1.0) {
         const bool circular = guideTapped && !effectsTapped;
-        const std::string output = flatPlayback || (circular && desk && !gameInFront) ? guideScreen :
-            circular ? activeOutput : std::string();
+        const std::string output = gameInFront && !activeOutput.empty() ? activeOutput : guideScreen;
         abrirPanel(gameInFront && !effectsTapped, effectsTapped ? "Effects button" : "central button",
                    true, output, effectsTapped, flatPlayback, circular);
         panelSeen = now;
