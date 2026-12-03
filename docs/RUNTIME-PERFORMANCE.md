@@ -64,10 +64,35 @@ A synthetic desktop drag during a background depth fade took 7.49 ms per map bef
 and 6.79 ms after. A stable scene with two video maps saved 536,648 bytes of copying
 per map with comparable total time. The old and new depth maps were identical.
 
+The background-depth resampler now reuses two horizontally interpolated rows in a
+4 KiB workspace. A separate 1920×1080 benchmark included wallpaper depth resampling,
+window depth composition and output packing. Median CPU time over 40 paired trials
+went from about 6.4 to 1.55 ms per composed map with gaze selection idle and to
+1.56 ms with a window selected. The resampler alone went from 5.68 to 0.88 ms.
+The benchmark verified depth output byte for byte. These times apply when the
+wallpaper depth needs resampling, independently of how often the viewer presents.
+
 The candidate retains the baseline CPU rasterizer. Reusing its worker threads was
 faster in a synthetic loop but increased the 4K animated navigation test's full
 repaint from 8.16 to 11.51 ms. The retained optimizations reduce preference reads,
 library scans, capture requests at startup and unchanged Vulkan descriptor writes.
+
+### Display effects and wallpapers
+
+The fixed-refresh automatic CRT Beam path in `6093fc0` reduces the scan calculation
+when one scan fits a display refresh. In four paired 4K SDR runs using Vulkan
+on llvmpipe, the median render time went from 74.23 to 70.29 ms. Twelve captured
+images matched the previous revision pixel for pixel across the tested SDR and HDR
+settings, including manual scan and black frame insertion. The HDR comparison
+used the existing screen test pattern and rendered the HDR math into an SDR
+surface for readback. It verifies the tested pixels, while HDR presentation still
+needs a physical display.
+
+In the screensaver settings scan with five virtual outputs, sharing a single settings
+read reduced median CPU time from 15.48 to 3.33 µs per scan. For two outputs it
+went from 6.22 to 3.16 µs. Steady wallpaper tests with unchanged
+files made no further reads of settings contents after the initial load. The
+runtime still checks file metadata to detect edits.
 
 ## Rendering and capture
 
