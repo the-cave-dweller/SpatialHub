@@ -39,6 +39,8 @@ struct PanelState {
   std::string vrr;                /* "Always" | "Automatic" | "Never" | "incapable" | "" */
   bool hdr = false;
   bool hdrReported = false;
+  bool enabled = false;
+  bool connected = false;
   /* Logical positions on the desktop (the ones `kscreen-doctor -o` prints under `Geometry:`). They matter because when the
      panel goes to scale 1 its logical area grows 1.5 times and gets on top of the monitor next to it: that shared strip is
      the one that looks duplicated. */
@@ -51,6 +53,14 @@ struct Placement {
   std::string name;
   int x = 0, y = 0;
 };
+
+struct PanelBackup {
+  const PanelState &state;
+  const std::vector<Placement> *positions = nullptr;
+  bool reuse = false;
+};
+
+enum class RestoreGeometry { All, ModeOnly, Unchanged };
 
 class Panel {
 public:
@@ -75,15 +85,15 @@ public:
      With rotation == RotUnknown the rotation is not touched. `movidas` goes in the SAME atomic order: resizing the panel
      and moving the other monitor must happen together, otherwise KWin is left for an instant with both areas overlapping. */
   static bool apply(const std::string &out, int modeIndex, double scale, int rotation, bool disableHdr,
-                    std::string *err = nullptr, bool dryRun = false,
+                    const PanelBackup &backup, std::string *err = nullptr, bool dryRun = false,
                     const std::vector<Placement> *movidas = nullptr, bool sinGeometria = false);
   /* (v1.18) Only that output's mode (the Hz): neither scale, position, HDR nor sync. "Movie Mode" sets the monitor to
      119.88 Hz this way and restores it */
   static bool soloModo(const std::string &out, int modeIndex, std::string *err = nullptr);
   // Confirm the saved settings by reading them back before removing the snapshot. Resolve the saved mode by name when available.
-  // With sinGeometria, the viewer only owns HDR and adaptive sync.
+  // Restore HDR and adaptive sync alongside the display geometry the viewer changed.
   static bool restore(const PanelState &st, std::string *err = nullptr,
-                      const std::vector<Placement> *otras = nullptr, bool sinGeometria = false);
+                      const std::vector<Placement> *otras = nullptr, RestoreGeometry geometry = RestoreGeometry::All);
   /* The word kscreen-doctor accepts; nullptr if the value is not recognised. */
   static const char *rotationWord(int r);
   static bool isLandscape(int r) { return r == RotNone; }

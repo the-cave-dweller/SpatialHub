@@ -83,7 +83,11 @@ static std::vector<PanelState> parseAll(const std::string &text) {
       continue;
     }
     if (!cur) continue;
-    if (line.rfind("Modes:", 0) == 0) {
+    if (line == "enabled") {
+      cur->enabled = true;
+    } else if (line == "connected") {
+      cur->connected = true;
+    } else if (line.rfind("Modes:", 0) == 0) {
       std::istringstream ss(line.substr(6));
       std::string tok;
       while (ss >> tok) {
@@ -284,8 +288,66 @@ int Panel::pickMode(const PanelState &st, double preferHz) {
   return best;
 }
 
+static std::string snapshotPath();
+
+static auto lockSnapshot() {
+  const std::string path = snapshotPath();
+  std::error_code error;
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
+  std::unique_ptr<FILE, decltype(&std::fclose)> lock(std::fopen((path + ".lock").c_str(), "ae"), &std::fclose);
+  if (lock) {
+    int status;
+    do {
+      status = ::flock(::fileno(lock.get()), LOCK_EX);
+    } while (status != 0 && errno == EINTR);
+    if (status != 0) lock.reset();
+  }
+  return lock;
+}
+
+static bool writeSnapshot(const PanelState &st, std::string *path, std::string *err,
+                          const std::vector<Placement> *positions);
+
+static bool checkSnapshot(const PanelBackup &backup, std::string *err) {
+  PanelState pending;
+  std::vector<Placement> savedPositions;
+  if (!Panel::loadSnapshot(pending, nullptr, err, &savedPositions)) return false;
+  const std::vector<Placement> empty;
+  const auto &positions = backup.positions ? *backup.positions : empty;
+  const auto snapshotFields = [](const PanelState &saved) {
+    return std::tie(saved.name, saved.modeRes, saved.modeIndex, saved.rotation, saved.geom, saved.x, saved.y,
+                    saved.hdr, saved.hdrReported, saved.vrr);
+  };
+  if (snapshotFields(pending) == snapshotFields(backup.state) &&
+      std::abs(pending.scale - backup.state.scale) < 1e-6 &&
+      std::equal(positions.begin(), positions.end(), savedPositions.begin(), savedPositions.end(),
+                 [](const Placement &a, const Placement &b) { return std::tie(a.name, a.x, a.y) == std::tie(b.name, b.x, b.y); }))
+    return true;
+  if (err) *err = "The pending display snapshot changed";
+  return false;
+}
+
+static const PanelState *activeOutput(const std::vector<PanelState> &outputs, const std::string &name);
+static bool matchesScaleAndRotation(const PanelState &saved, const PanelState &actual);
+static bool matchesPosition(const Placement &saved, const PanelState *actual);
+
+static bool canSaveDisplay(const PanelBackup &backup) {
+  const auto &saved = backup.state;
+  int status = -1;
+  const auto outputs = parseAll(ksd("-o", &status));
+  const auto *actual = activeOutput(outputs, saved.name);
+  if (status != 0 || !actual || actual->modeIndex != saved.modeIndex || actual->modeRes != saved.modeRes ||
+      !matchesScaleAndRotation(saved, *actual) || actual->vrr != saved.vrr ||
+      (saved.hdrReported && (!actual->hdrReported || actual->hdr != saved.hdr)) ||
+      (saved.geom && !matchesPosition({saved.name, saved.x, saved.y}, actual)))
+    return false;
+  return !backup.positions || std::all_of(backup.positions->begin(), backup.positions->end(),
+      [&](const Placement &position) { return matchesPosition(position, activeOutput(outputs, position.name)); });
+}
+
 bool Panel::apply(const std::string &out, int modeIndex, double scale, int rotation, bool disableHdr,
-                  std::string *err, bool dryRun, const std::vector<Placement> *movidas, bool sinGeometria) {
+                  const PanelBackup &backup, std::string *err, bool dryRun,
+                  const std::vector<Placement> *movidas, bool sinGeometria) {
   std::ostringstream args;
   args << "output." << out << ".mode." << modeIndex << " output." << out << ".scale." << scale;
   if (const char *rot = rotationWord(rotation))
@@ -297,6 +359,17 @@ bool Panel::apply(const std::string &out, int modeIndex, double scale, int rotat
     if (err) *err = "kscreen-doctor " + args.str();
     return true;
   }
+  // A concurrent restore must see either the original display or the completed change with its backup.
+  const auto lock = lockSnapshot();
+  if (!lock) {
+    if (err) *err = "Could not lock the display snapshot";
+    return false;
+  }
+  if (!backup.reuse && !canSaveDisplay(backup)) {
+    if (err) *err = "The active display configuration changed before it could be saved";
+    return false;
+  }
+  if (!(backup.reuse ? checkSnapshot(backup, err) : writeSnapshot(backup.state, nullptr, err, backup.positions))) return false;
   int status = 0;
   const std::string r = sinGeometria ? std::string() : ksd(args.str(), &status);
   if (status != 0 || r.find("Unable to parse") != std::string::npos) {
@@ -331,7 +404,7 @@ bool Panel::soloModo(const std::string &out, int modeIndex, std::string *err) {
 
 static const PanelState *activeOutput(const std::vector<PanelState> &outputs, const std::string &name) {
   const auto match = std::find_if(outputs.begin(), outputs.end(), [&](const PanelState &output) {
-    return output.name == name && !output.modeRes.empty();
+    return output.name == name && output.connected && output.enabled && !output.modeRes.empty();
   });
   return match == outputs.end() ? nullptr : &*match;
 }
@@ -343,9 +416,21 @@ static const char *vrrPolicy(const std::string &vrr) {
   return nullptr;
 }
 
-static bool matchesGeometry(const PanelState &saved, const PanelState &actual) {
-  const bool mode = saved.modeRes.empty() ? actual.modeIndex == saved.modeIndex : actual.modeRes == saved.modeRes;
-  return mode && actual.scaleReported && std::abs(actual.scale - saved.scale) < 1e-6 &&
+static int resolveSavedMode(const PanelState &saved, const PanelState &actual) {
+  const auto oldIndex = Panel::modeName(actual, saved.modeIndex);
+  if (!oldIndex.empty() && (saved.modeRes.empty() || oldIndex == saved.modeRes)) return saved.modeIndex;
+  if (saved.modeRes.empty()) return -1;
+  int candidate = -1;
+  for (const auto &[index, name] : actual.modes) {
+    if (name != saved.modeRes) continue;
+    if (candidate >= 0) return -1;  // Rounded refresh strings can describe more than one mode.
+    candidate = index;
+  }
+  return candidate;
+}
+
+static bool matchesScaleAndRotation(const PanelState &saved, const PanelState &actual) {
+  return actual.scaleReported && std::abs(actual.scale - saved.scale) < 1e-6 &&
          (!Panel::rotationWord(saved.rotation) || actual.rotation == saved.rotation);
 }
 
@@ -353,40 +438,14 @@ static bool matchesPosition(const Placement &saved, const PanelState *actual) {
   return actual && actual->geom && actual->x == saved.x && actual->y == saved.y;
 }
 
-static std::string snapshotPath();
-
-static auto lockSnapshot() {
-  std::unique_ptr<FILE, decltype(&std::fclose)> lock(std::fopen((snapshotPath() + ".lock").c_str(), "ae"), &std::fclose);
-  if (lock) {
-    int status;
-    do {
-      status = ::flock(::fileno(lock.get()), LOCK_EX);
-    } while (status != 0 && errno == EINTR);
-    if (status != 0) lock.reset();
-  }
-  return lock;
-}
-
-bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Placement> *otras, bool sinGeometria) {
+bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Placement> *otras, RestoreGeometry geometry) {
   auto fail = [&](const std::string &reason) {
     if (err) *err = reason;
     return false;
   };
   const auto lock = lockSnapshot();
   if (!lock) return fail("Could not lock the display snapshot");
-  PanelState pending;
-  std::vector<Placement> savedPositions;
-  if (!loadSnapshot(pending, nullptr, err, &savedPositions)) return false;
-  const std::vector<Placement> empty;
-  const auto &positions = otras ? *otras : empty;
-  const auto snapshotFields = [](const PanelState &saved) {
-    return std::tie(saved.name, saved.modeRes, saved.modeIndex, saved.rotation, saved.geom, saved.x, saved.y,
-                    saved.hdr, saved.hdrReported, saved.vrr);
-  };
-  if (snapshotFields(pending) != snapshotFields(st) || std::abs(pending.scale - st.scale) >= 1e-6 ||
-      !std::equal(positions.begin(), positions.end(), savedPositions.begin(), savedPositions.end(),
-                  [](const Placement &a, const Placement &b) { return std::tie(a.name, a.x, a.y) == std::tie(b.name, b.x, b.y); }))
-    return fail("The pending display snapshot changed before restoration");
+  if (!checkSnapshot({st, otras}, err)) return false;
 
   auto finish = [&] {
     std::error_code error;
@@ -417,28 +476,30 @@ bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Pl
   const bool verifyHdr = st.hdr || st.hdrReported || current->hdrReported;
   const char *policy = vrrPolicy(st.vrr);
   bool submitted = false;
-  if (!sinGeometria) {
-    std::ostringstream geometry;
-    if (!matchesGeometry(st, *current)) {
-      const int mode = st.modeRes.empty() && !modeName(*current, st.modeIndex).empty()
-                           ? st.modeIndex : modeNumber(*current, st.modeRes);
-      if (mode < 0) return fail("The saved mode is unavailable on " + st.name);
-      geometry << output << ".mode." << mode << " " << output << ".scale." << st.scale << " ";
-      if (const char *rot = rotationWord(st.rotation)) geometry << output << ".rotation." << rot << " ";
+  std::ostringstream changes;
+  if (geometry != RestoreGeometry::Unchanged) {
+    const int mode = resolveSavedMode(st, *current);
+    if (mode < 0) return fail("KScreen could not identify the saved mode on " + st.name);
+    if (current->modeIndex != mode) changes << output << ".mode." << mode << " ";
+  }
+  if (geometry == RestoreGeometry::All) {
+    if (!matchesScaleAndRotation(st, *current)) {
+      changes << output << ".scale." << st.scale << " ";
+      if (const char *rot = rotationWord(st.rotation)) changes << output << ".rotation." << rot << " ";
     }
     const Placement origin{st.name, st.x, st.y};
-    if (st.geom && !matchesPosition(origin, current)) geometry << output << ".position." << st.x << "," << st.y << " ";
+    if (st.geom && !matchesPosition(origin, current)) changes << output << ".position." << st.x << "," << st.y << " ";
     if (otras)
       for (const Placement &q : *otras) {
         const auto *other = activeOutput(outputs, q.name);
         if (other && !matchesPosition(q, other))
-          geometry << "output." << q.name << ".position." << q.x << "," << q.y << " ";
+          changes << "output." << q.name << ".position." << q.x << "," << q.y << " ";
       }
-    const std::string args = geometry.str();
-    if (!args.empty()) {
-      if (!apply("display geometry", args)) return false;
-      submitted = true;
-    }
+  }
+  const std::string args = changes.str();
+  if (!args.empty()) {
+    if (!apply("display geometry", args)) return false;
+    submitted = true;
   }
   if (verifyHdr && current->hdr != st.hdr) {
     if (!apply("HDR", output + (st.hdr ? ".hdr.enable" : ".hdr.disable"))) return false;
@@ -452,11 +513,13 @@ bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Pl
   auto mismatch = [&](const std::vector<PanelState> &reported) -> std::string {
     const auto *actual = activeOutput(reported, st.name);
     if (!actual) return "KScreen did not report an active output named " + st.name;
-    if (!sinGeometria && !matchesGeometry(st, *actual))
-      return "KScreen did not confirm the saved mode, scale and rotation on " + st.name;
-    if (!sinGeometria && st.geom && !matchesPosition({st.name, st.x, st.y}, actual))
+    if (geometry != RestoreGeometry::Unchanged && actual->modeIndex != resolveSavedMode(st, *actual))
+      return "KScreen did not confirm the saved mode on " + st.name;
+    if (geometry == RestoreGeometry::All && !matchesScaleAndRotation(st, *actual))
+      return "KScreen did not confirm the saved scale and rotation on " + st.name;
+    if (geometry == RestoreGeometry::All && st.geom && !matchesPosition({st.name, st.x, st.y}, actual))
       return "KScreen did not confirm the saved position of " + st.name;
-    if (!sinGeometria && otras)
+    if (geometry == RestoreGeometry::All && otras)
       for (const Placement &q : *otras)
         if (!matchesPosition(q, activeOutput(reported, q.name)))
           return "KScreen did not confirm the saved position of " + q.name;
@@ -514,16 +577,9 @@ void Panel::clearRate() {
   std::filesystem::remove(ratePath(), ec);
 }
 
-bool Panel::saveSnapshot(const PanelState &st, std::string *path, std::string *err,
-                         const std::vector<Placement> *otras) {
-  std::string p = snapshotPath();
-  std::error_code ec;
-  std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
-  const auto lock = lockSnapshot();
-  if (!lock) {
-    if (err) *err = "Could not lock the display snapshot";
-    return false;
-  }
+static bool writeSnapshot(const PanelState &st, std::string *path, std::string *err,
+                          const std::vector<Placement> *otras) {
+  const std::string p = snapshotPath();
   std::string staged = p + ".XXXXXX";
   const int fd = ::mkstemp(staged.data());
   if (fd < 0) {
@@ -568,6 +624,13 @@ bool Panel::saveSnapshot(const PanelState &st, std::string *path, std::string *e
   }
   if (path) *path = p;
   return true;
+}
+
+bool Panel::saveSnapshot(const PanelState &st, std::string *path, std::string *err, const std::vector<Placement> *otras) {
+  const auto lock = lockSnapshot();
+  if (lock) return writeSnapshot(st, path, err, otras);
+  if (err) *err = "Could not lock the display snapshot";
+  return false;
 }
 
 bool Panel::loadSnapshot(PanelState &st, std::string *path, std::string *err, std::vector<Placement> *otras) {

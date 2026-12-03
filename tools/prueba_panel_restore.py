@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 
 def kscreen():
@@ -17,7 +18,9 @@ def kscreen():
     outputs = state["outputs"]
     if arguments == ["-o"]:
         for index, (name, display) in enumerate(outputs.items(), 1):
-            print(f"Output: {index} {name} connected enabled")
+            print(f"Output: {index} {name}")
+            print("disabled" if display.get("disabled") else "enabled")
+            print("disconnected" if display.get("disconnected") else "connected")
             modes = [f"{number}:{mode}{'*' if number == display['mode'] else ''}"
                      for number, mode in display["modes"].items()]
             print("Modes:", " ".join(modes))
@@ -30,6 +33,13 @@ def kscreen():
 
     with state_path.with_suffix(".commands").open("a") as commands:
         print(" ".join(arguments), file=commands)
+    if state.pop("pause-apply", False):
+        state_path.with_suffix(".ready").touch()
+        deadline = time.monotonic() + 5
+        while not state_path.with_suffix(".release").exists():
+            if time.monotonic() >= deadline:
+                return 9
+            time.sleep(0.01)
     for argument in arguments:
         _, name, setting, value = argument.split(".", 3)
         if state.get("reject") == setting:
@@ -81,6 +91,12 @@ def check(binary, root, case):
     expected = 1
     if case == "missing-mode":
         del primary["modes"]["3"]
+    elif case == "ambiguous-mode":
+        primary["modes"]["6"] = primary["modes"]["3"]
+    elif case == "disabled-output":
+        primary["disabled"] = True
+    elif case == "disconnected-output":
+        primary["disconnected"] = True
     elif case == "missing-output":
         del state["outputs"]["Virtual-2"]
     elif case == "rejected-mode":
@@ -97,6 +113,10 @@ def check(binary, root, case):
         expected = 0
     elif case in ("restored", "retry"):
         expected = 0
+    elif case == "saved-mode-index":
+        primary["mode"] = "3"
+        primary["modes"]["1"] = primary["modes"]["3"]
+        expected = 0
     fixture.write_text(json.dumps(state))
     env = {"HOME": str(root / "home"), "PATH": f"{root / 'bin'}:/usr/bin:/bin",
            "XDG_STATE_HOME": str(case_dir), "PANEL_FIXTURE": str(fixture), "LC_ALL": "C"}
@@ -106,6 +126,10 @@ def check(binary, root, case):
                               env=env, capture_output=True, text=True, timeout=10)
 
     command = "restore"
+    if case == "concurrent-apply":
+        check_concurrent_apply(binary, env, snapshot, fixture, primary)
+        print(f"PASS {case}")
+        return
     if case == "retry":
         state["reject"] = "hdr"
         fixture.write_text(json.dumps(state))
@@ -123,8 +147,9 @@ def check(binary, root, case):
         assert not snapshot.exists(), case
         after = json.loads(fixture.read_text())["outputs"]
         actual = after["Virtual-1"]
+        mode = "1" if case == "saved-mode-index" else "3"
         assert (actual["mode"], actual["scale"], actual["rotation"], actual["hdr"], actual["vrr"]) == (
-            "3", 1, 2, "enabled", "Automatic"), (case, actual)
+            mode, 1, 2, "enabled", "Automatic"), (case, actual)
         assert (actual["x"], actual["y"]) == (20, 10), (case, actual)
         assert after["Virtual-2"]["x"] == 1280, (case, after["Virtual-2"])
     else:
@@ -133,6 +158,40 @@ def check(binary, root, case):
     if case in ("unchanged", "pending-apply"):
         assert not fixture.with_suffix(".commands").exists(), case
     print(f"PASS {case}")
+
+
+def check_concurrent_apply(binary, env, snapshot, fixture, primary):
+    snapshot.unlink()
+    primary["mode"] = "3"
+    fixture.write_text(json.dumps({"outputs": {"Virtual-1": primary}, "pause-apply": True}))
+    commands = [str(binary), "ctl", "panel"]
+    with subprocess.Popen(commands + ["apply", "--output", "Virtual-1", "--hz", "120"], env=env,
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as apply:
+        try:
+            deadline = time.monotonic() + 4
+            while not fixture.with_suffix(".ready").exists():
+                assert apply.poll() is None and time.monotonic() < deadline
+                time.sleep(0.01)
+            with subprocess.Popen(commands + ["restore", "--output", "Virtual-1"], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as restore:
+                try:
+                    try:
+                        restore.wait(timeout=0.2)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    else:
+                        raise AssertionError("Restore completed before KScreen accepted the 3D mode")
+                    assert snapshot.exists()
+                finally:
+                    fixture.with_suffix(".release").touch()
+                logs, _ = restore.communicate(timeout=10)
+                assert restore.returncode == 0, logs
+        finally:
+            fixture.with_suffix(".release").touch()
+        logs, _ = apply.communicate(timeout=10)
+        assert apply.returncode == 0, logs
+    assert json.loads(fixture.read_text())["outputs"]["Virtual-1"]["mode"] == "3"
+    assert not snapshot.exists()
 
 
 def main():
@@ -149,8 +208,10 @@ def main():
         fake = scratch / "bin" / "kscreen-doctor"
         shutil.copyfile(__file__, fake)
         fake.chmod(0o700)
-        for case in ("restored", "unchanged", "missing-mode", "missing-output", "rejected-mode",
-                     "rejected-hdr", "rejected-vrr", "unconfirmed-mode", "retry", "pending-apply"):
+        for case in ("restored", "unchanged", "missing-mode", "ambiguous-mode", "saved-mode-index",
+                     "disabled-output", "disconnected-output", "missing-output", "rejected-mode",
+                     "rejected-hdr", "rejected-vrr", "unconfirmed-mode", "retry", "pending-apply",
+                     "concurrent-apply"):
             check(binary, scratch, case)
     return 0
 
