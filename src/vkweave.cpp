@@ -35,11 +35,13 @@ constexpr size_t kOffV2 = 0, kOffV3 = 64, kOffV4 = 128, kOffRes = 192, kOffTun1 
                  kOffTun3 = 240, kOffTun4 = 256, kOffTun5 = 272, kOffTun6 = 288, kOffTun7 = 304,
                  kOffTun8 = 320, kOffTun9 = 336, kOffTun10 = 352, kOffTun11 = 368, kOffTun12 = 384, kOffTun13 = 400,
                  kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480, kOffTun19 = 496,
-                 kOffRevealRect = 512, kOffRevealFront = 576, kOffRevealSample = 592;
+                 kOffRevealRect = 512, kOffRevealFront = 576, kOffRevealSample = 592,
+                 kOffGazeFront = 656, kOffGazeTilt = 672;
 /* kUboBytes is declared in vkweave.h so that the CPU storage uses the same number. If another vec4 is added to the shader,
    kUboBytes has to be raised 16 at a time AND its kOff... added here: this check fires at compile time if the offsets leave
    the block. */
-static_assert(kOffRevealSample + 16 * desk3d::kRevealStrips == kUboBytes, "the last member must fit in the weave UBO");
+static_assert(kOffRevealSample + 16 * desk3d::kRevealStrips == kOffGazeFront && kOffGazeTilt + 16 == kUboBytes,
+              "the last members must fit in the weave UBO");
 
 /* corners of the field in the same order as the OpenGL path: TL, TR, BL, BR */
 const double kNdc[4][2] = {{-1.0, -1.0}, {1.0, -1.0}, {-1.0, 1.0}, {1.0, 1.0}};
@@ -1577,6 +1579,8 @@ void VkWeave::fillUbo(uint8_t *dst) {
     float *t19 = (float *)(dst + kOffTun19);
     t19[0] = scene_[1] > 0.0f && (scene_[0] != 13.0f || saverOn()) ? scene_[0] : 0.0f, t19[3] = scene_[1];
   }
+  memcpy(dst + kOffGazeFront, gazeFront_.data(), sizeof gazeFront_);
+  memcpy(dst + kOffGazeTilt, gazeTilt_.data(), sizeof gazeTilt_);
   /* Safety net against NaN and infinity. A single number that is not a number inside the parameters drives the shader
      crazy: `clamp`, `mix` and even a texture's coordinate with NaN are undefined, and in practice the result is an even
      GREY screen (the sampler's neutral) instead of an image, which is exactly the "I see the viewer grey, no image". None

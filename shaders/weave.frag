@@ -83,6 +83,8 @@ layout(set = 0, binding = 3) uniform WeaveParams {
     vec4 rearRect[4];   /* desktop rectangles for the left, right, top and bottom strips */
     vec4 rearFront;  /* the window that occludes it: left, top, right, bottom */
     vec4 rearSample[4]; /* strip width, height and row offset in texture UV, plus the rear window's depth */
+    vec4 gazeFront;     /* focused desktop window's bounds, or zero */
+    vec4 gazeTilt;      /* calibrated direction, with Y down */
 } P;
 
 layout(location = 0) in vec2 fuv;
@@ -182,6 +184,7 @@ vec4 mapaCubico(vec2 uv) {
         for (int c = 0; c < 4; c++) {
             int x = clamp(i.x + c - 1, 0, tam.x - 1);
             vec2 d = texelFetch(uDepth, ivec2(x, y), 0).rg;
+            if (kScenes && P.gazeFront.z > 0.0) d.y = d.x;
             v.x += ay[r] * ax[c] * d.x;
             v.y += ay[r] * ex[c] * d.x;
             v.z += ay[r] * ax[c] * d.y;
@@ -506,8 +509,13 @@ vec2 afinar(vec2 uv, float gF, float gN) {
 float profFuente(vec2 uv, float gF, float gN) {
     if (P.tun10.z == 1.0) {
         ivec2 tam = textureSize(uFino, 0);
-        vec2 e = texelFetch(uFino, clamp(ivec2(floor(uv * vec2(tam))), ivec2(0), tam - 1), 0).rg;
-        return e.r + e.g / 255.0;
+        vec4 e = texelFetch(uFino, clamp(ivec2(floor(uv * vec2(tam))), ivec2(0), tam - 1), 0);
+        float depth = e.r + e.g / 255.0;
+        if (kScenes && P.gazeFront.z > 0.0 && e.a > 0.5) {
+            vec2 pos = clamp((uv - P.gazeFront.xy) / P.gazeFront.zw, vec2(0.0), vec2(1.0)) - 0.5;
+            depth = clamp(depth + 0.033 * dot(pos, P.gazeTilt.xy), 0.0, 1.0);
+        }
+        return depth;
     }
     /* Without the refining pass (it does not happen with the converter on and the map ready): the map as it is, bilinear.
        `afinar` used to be called here, and as each eye's search asks for the depth some thirty times, NVIDIA's compiler put
@@ -967,7 +975,12 @@ void tramar()
         vec2 af = afinar(vec2(u, v), P.tun7.x > 0.0 ? P.tun7.x : 1.0, P.tun7.y > 0.0 ? P.tun7.y : 1.0);
         float d = clamp(af.x, 0.0, 1.0);
         float alto = floor(d * 255.0);
-        o = vec4(alto / 255.0, d * 255.0 - alto, af.y, 1.0);    /* .b = how much object the pixel has */
+        float own = 1.0;
+        if (P.gazeFront.z > 0.0 && P.tun10.w == 5.0) {
+            ivec2 size = textureSize(uDepth, 0);
+            own = texelFetch(uDepth, clamp(ivec2(vec2(u, v) * vec2(size)), ivec2(0), size - 1), 0).g;
+        }
+        o = vec4(alto / 255.0, d * 255.0 - alto, af.y, own);
         return;
     }
 

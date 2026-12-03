@@ -32,7 +32,7 @@
    v0.67: tenth vec4 (tun9, the motion parallax): 336 -> 352.
    v0.83: tun10 (softened split video): 352 -> 368. v0.90: tun11 (the bar's strip): 368 -> 384.
    v1.18: tun12 and tun13 (ShaderBeam, haz.h): 384 -> 416. */
-constexpr size_t kUboBytes = 656;
+constexpr size_t kUboBytes = 688;
 
 namespace desk3d { struct RevealFrame; }
 
@@ -110,6 +110,8 @@ public:
   void setParalaje(float h, float most = 1.0f) { paralaje_ = h < -most ? -most : (h > most ? most : h); }
   /* (2.4.1) and how much it has moved DOWN, the same way (Full 3D mode only; 0 elsewhere) */
   void setParalajeV(float v, float most = 1.0f) { paralajeV_ = v < -most ? -most : (v > most ? most : v); }
+  void setGazeFront(const std::array<float, 4> &bounds) { gazeFront_ = bounds; }
+  void setGazeTilt(float x, float y) { gazeTilt_[0] = x; gazeTilt_[1] = y; }
   /* the subject's depth in the map (0..1), for the detail enhancement; < 0 = use the rest plane (v0.68) */
   void setSujeto(float d) { sujeto_ = d; }
   /* Split video: the rows above and below (fraction of the height) woven in 2D with the whole frame, because the player
@@ -553,6 +555,7 @@ private:
   int hudState_ = 0;
   float depthShift_ = 0.0f;
   float paralaje_ = 0.0f, paralajeV_ = 0.0f;
+  std::array<float, 4> gazeFront_{}, gazeTilt_{};
   float sujeto_ = -1.0f;
   float filasArriba_ = 0.0f, filasAbajo_ = 0.0f;
   bool franjaEntera_ = false;
