@@ -15,13 +15,23 @@ Item {
         source: root.file === "" ? "" : "file://" + root.file.split("/").map(encodeURIComponent).join("/")
         loops: root.loop ? MediaPlayer.Infinite : 1
         videoOutput: output
-        onSourceChanged: if (source != "" && !root.still) play()
+        onMediaStatusChanged: Qt.callLater(root.syncPlayback)
+        onPlaybackStateChanged: Qt.callLater(root.syncPlayback)
     }
-    // Pause while covered and retain the final frame of a non-looping video.
-    onStillChanged: {
-        if (player.mediaStatus === MediaPlayer.EndOfMedia) return
-        if (still) player.pause()
-        else player.play()
+    onStillChanged: Qt.callLater(root.syncPlayback)
+    onLoopChanged: Qt.callLater(root.syncPlayback)
+    function syncPlayback() {
+        if (!file || player.error !== MediaPlayer.NoError) return
+        if (still) {
+            if (player.playbackState === MediaPlayer.PlayingState) player.pause()
+            return
+        }
+        const status = player.mediaStatus
+        if (status === MediaPlayer.EndOfMedia && !loop) return
+        if (player.playbackState !== MediaPlayer.PlayingState &&
+            (status === MediaPlayer.LoadedMedia || status === MediaPlayer.BufferedMedia ||
+             status === MediaPlayer.EndOfMedia || player.playbackState === MediaPlayer.PausedState))
+            player.play()
     }
     VideoOutput {
         id: output
