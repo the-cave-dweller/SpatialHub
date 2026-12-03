@@ -19,7 +19,7 @@ void TrackFeed::note(const std::string &text) {
   st_.note = text;
 }
 
-bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err) {
+bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err, Attempt attempt) {
   opts_ = opts;
   stop_ = false;
   gazeRequested_ = opts.set.sampleGaze;
@@ -33,7 +33,7 @@ bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err) {
   std::string monitorError, webcamError;
   const Startup stereo = monitor.empty() ? Startup::Failed : openDevice(monitor, false, &monitorError);
   if (stereo != Startup::Ready) {
-    if (stereo == Startup::Busy || opts.monitorOnly) {
+    if (opts.monitorOnly || (stereo == Startup::Busy && attempt == Attempt::CanRetry)) {
       if (err) *err = monitor.empty() ? "no stereo monitor camera was found" : monitorError;
       return false;
     }

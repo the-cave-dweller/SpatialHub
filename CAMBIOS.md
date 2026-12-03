@@ -14,6 +14,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - CRT Beam automático calcula directamente la ganancia de cada píxel al refresco de la pantalla. La conversión HDR por ojo se aplica antes del tramado.
 - Una consulta fallida al navegador en una pantalla secundaria ya no reconstruye de inmediato la cadena de efectos de un vídeo que ya estaba detectado. Los fondos reutilizan sus perfiles mientras el archivo siga vigente y los salvapantallas leen una vez los ajustes de todas las pantallas en cada revisión.
 - El Odyssey G90XF conserva su fondo al alternar entre sus dos identificadores EDID cuando el número de serie identifica una sola pantalla. Si el fondo estaba desactivado, sigue desactivado.
+- El visor da prioridad a la cámara del monitor. Si sigue ocupada tras el último reintento, usa una webcam disponible en los modos que admiten seguimiento con una sola cámara.
 
 - Los vídeos, juegos y el escritorio Full 3D arrancan con CRT Beam en Automático en pantallas digitales de refresco fijo. La pastilla de vídeo y juego muestra el refresco activo, por ejemplo, «CRT · 165 Hz». Si Adaptive Sync está habilitado en el escritorio, el shader queda en pausa y el perfil conserva su ajuste. En monitores CRT empieza apagado y se puede activar desde Efectos.
 - La generación de cuadros puede seguir activa con CRT Beam en Automático, que acepta un cuadro nuevo en cada refresco del monitor.

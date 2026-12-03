@@ -51,9 +51,10 @@ class TrackFeed {
 public:
   ~TrackFeed() { stop(); }
 
-  /* Starts the thread. Returns false if there is no camera, calibration or model; the reason is left in `err` (and in
-     state().note). */
-  bool start(const TrackFeedOptions &opts, std::string *err = nullptr);
+  // On a busy monitor, callers with another attempt pending can wait for stereo.
+  // A one-shot caller such as headstream can use the webcam on its only attempt.
+  enum class Attempt { CanRetry, Final };
+  bool start(const TrackFeedOptions &opts, std::string *err = nullptr, Attempt attempt = Attempt::Final);
   void stop();
   bool running() const { return running_; }
   void sampleGaze(bool on) { gazeRequested_ = on; }

@@ -4947,7 +4947,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       fo.set.maxReprojectionPx = 40.0;
     }
     std::string trk;
-    const bool camaraLista = feed.start(fo, &trk);
+    const bool camaraLista = feed.start(fo, &trk, TrackFeed::Attempt::CanRetry);
     marcaArranque("camara");
     if (!camaraLista)
       std::fprintf(stderr, "[rastreo] no arranco: %s\n", trk.c_str());
@@ -10358,19 +10358,19 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        preview (`ctl vista`), which on seeing that this session wants the camera releases it within half a second: that way
        the tracking joins halfway through the session instead of staying out the whole session. Few attempts and spaced out,
        so as not to hammer the USB if something else really is using the camera. */
-    if (opts.track && !rastreoVivo && intentosCamara < 6 && now - ultimoIntentoCamara >= 2.0) {
+    constexpr int maxCameraRetries = 6;
+    if (opts.track && !rastreoVivo && intentosCamara < maxCameraRetries && now - ultimoIntentoCamara >= 2.0) {
       ultimoIntentoCamara = now;
       intentosCamara++;
+      const bool finalAttempt = intentosCamara == maxCameraRetries;
       std::string trk;
-      if (feed.start(fo, &trk)) {
+      if (feed.start(fo, &trk, finalAttempt ? TrackFeed::Attempt::Final : TrackFeed::Attempt::CanRetry)) {
         rastreoVivo = true;
         const TrackFeedState arr = feed.state();
-        std::printf("[rastreo] the camera was busy (the settings window's preview?) or its calibration was missing: "
-                    "open now, %s in %s\n", arr.camera.c_str(), arr.mode.c_str());
+        std::printf("[rastreo] tracking started on retry %d: %s in %s\n", intentosCamara, arr.camera.c_str(), arr.mode.c_str());
         std::fflush(stdout);
-      } else if (intentosCamara == 6 && !feed.state().uncalibrated) {
-        std::fprintf(stderr, "[rastreo] the camera is still busy after %d attempts: %s\n", intentosCamara,
-                     trk.c_str());
+      } else if (finalAttempt && !feed.state().uncalibrated) {
+        std::fprintf(stderr, "[rastreo] tracking could not start after %d retries: %s\n", intentosCamara, trk.c_str());
         std::fflush(stderr);
       }
     }
