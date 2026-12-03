@@ -493,7 +493,7 @@ configure_file(capa/VkLayer_odysseyvk_contador.json.in ${CMAKE_BINARY_DIR}/capa/
 configure_file(capa/VkLayer_odysseyvk_mako_contado.json ${CMAKE_BINARY_DIR}/capa/instalada/VkLayer_odysseyvk_mako_contado.json COPYONLY)
 install(TARGETS VkLayer_odysseyvk_capa LIBRARY DESTINATION lib/odysseyvk)
 # (v1.18) the earlier versions (tools/versiones.sh): `odysseyvk volver` calls it from here with pkexec
-install(PROGRAMS tools/versiones.sh DESTINATION lib/odysseyvk)
+install(PROGRAMS tools/versiones.sh tools/install-mako.sh tools/install-native.sh tools/distro-tag.sh DESTINATION lib/odysseyvk)
 # (v1.64) the one that passes the viewer the permission for the queue's priority (src/linux/priority.cpp; install.sh gives it to it)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(odysseyvk-priority src/linux/priority.cpp)

@@ -3620,6 +3620,41 @@ static bool aplicarReescalado(const std::string &que, int sub, float frac, std::
   return true;
 }
 
+static void appendMakoRemovalButtons(Hud::State &st, std::vector<std::string> &ids, bool hasLayer, bool hasModel) {
+  const long now = ::time(nullptr);
+  auto pon = [&](Hud::ItemPanel item, const char *id) {
+    st.items.push_back(std::move(item));
+    ids.emplace_back(id);
+  };
+  if (hasModel) {   /* the MAKO FG SpatialHub installed: it can be removed alone */
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Quitar MAKO FG");
+    b.nota = idioma::tr("El modelo que instaló SpatialHub; MAKO se queda.");
+    b.valorTexto = idioma::tr(g_confirmarMakoFg > now ? "¿Seguro? Pica otra vez" : "Quitar");
+    b.valor = true, b.peligro = true;
+    pon(b, "fg:quitar_fg");
+  }
+  if (hasLayer) {   /* (Rodolfo: «tambien añade desinstalador de mako»): two clicks, like SpatialHub's */
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Desinstalar MAKO");
+    b.nota = idioma::tr("La capa y su MAKO FG; pide tu clave para su paquete. Su configuración se queda.");
+    b.valorTexto = idioma::tr(g_confirmarMako > now ? "¿Seguro? Pica otra vez" : "Desinstalar");
+    b.valor = true, b.peligro = true;
+    pon(b, "fg:desinstalar");
+  }
+}
+
+static void appendMakoInstaller(Hud::State &st, std::vector<std::string> &ids) {
+  Hud::ItemPanel item;
+  item.tipo = Hud::ItemPanel::Boton;
+  item.rotulo = "MAKO Renderer";
+  item.nota = idioma::tr("Instala la capa de Vulkan para juegos desde la distribución oficial de MAKO.");
+  item.valorTexto = idioma::tr("Instalar");
+  item.valor = true;
+  st.items.push_back(std::move(item));
+  ids.emplace_back("fg:install_layer");
+}
+
 static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids);
 /* (v1.18) the FG tab: its own and, AT THE BOTTOM and folded, its uninstallers. Rodolfo: «que los desinstaladores en FG
    vayan al fondo y con un dropdown, como el desinstalador del programa», «que todos los desinstaladores sean asi». Before,
@@ -3632,7 +3667,7 @@ static void filasFg(Hud::State &st, std::vector<std::string> &ids) {
   };
   const mako::Instalacion in = mako::leerInstalacion();
   const bool hayMako = mako::instalado();
-  const bool hayPropio = !in.enMarcha && mako::hostSistema().empty() && !mako::hostPropio().empty();
+  const bool hayPropio = !in.enMarcha && !mako::hostPropio().empty();
   if (!hayMako && !hayPropio) return;
   const long ahora = (long)::time(nullptr);
   Hud::ItemPanel sp;
@@ -3640,22 +3675,7 @@ static void filasFg(Hud::State &st, std::vector<std::string> &ids) {
   sp.valor = seccionesAbiertas().count("fg-desinstalar") > 0 || g_confirmarMako > ahora || g_confirmarMakoFg > ahora;
   pon(sp, "plegar:fg-desinstalar");
   if (!sp.valor) return;
-  if (hayPropio) {   /* the MAKO FG SpatialHub installed: it can be removed alone */
-    Hud::ItemPanel b;
-    b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Quitar MAKO FG");
-    b.nota = idioma::tr("El modelo que instaló SpatialHub; MAKO se queda.");
-    b.valorTexto = idioma::tr(g_confirmarMakoFg > ahora ? "¿Seguro? Pica otra vez" : "Quitar");
-    b.valor = true, b.peligro = true;
-    pon(b, "fg:quitar_fg");
-  }
-  if (hayMako) {   /* (Rodolfo: «tambien añade desinstalador de mako»): two clicks, like SpatialHub's */
-    Hud::ItemPanel b;
-    b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Desinstalar MAKO");
-    b.nota = idioma::tr("La capa y su MAKO FG; pide tu clave para su paquete. Su configuración se queda.");
-    b.valorTexto = idioma::tr(g_confirmarMako > ahora ? "¿Seguro? Pica otra vez" : "Desinstalar");
-    b.valor = true, b.peligro = true;
-    pon(b, "fg:desinstalar");
-  }
+  appendMakoRemovalButtons(st, ids, hayMako, hayPropio);
 }
 
 static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
@@ -3667,10 +3687,7 @@ static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
   sec.tipo = Hud::ItemPanel::Seccion, sec.rotulo = "MAKO";
   pon(sec, "");
   if (!mako::instalado()) {
-    Hud::ItemPanel n;
-    n.tipo = Hud::ItemPanel::Nota;
-    n.rotulo = idioma::tr("MAKO no está instalado: la generación de cuadros es su capa de Vulkan (mako-render).");
-    pon(n, "");
+    appendMakoInstaller(st, ids);
   }   /* (its uninstaller, at the bottom: filasFg) */
   /* its own generator: MAKO's, SpatialHub's, downloading, or its button */
   {
@@ -3792,6 +3809,12 @@ static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
 /* what each row of the FG tab does: the same as the box's menu (aplicarFg in vkview.cpp) */
 static bool aplicarFg(const std::string &que, int sub, std::string *aviso) {
   /* (v1.18) uninstalling MAKO or removing only its MAKO FG: two clicks within 12 s */
+  if (que == "install_layer") {
+    std::string error;
+    const bool started = mako::lanzarOrden("install-layer", &error);
+    if (aviso) *aviso = started ? idioma::tr("Instalando MAKO Renderer…") : error;
+    return started;
+  }
   if (que == "desinstalar" || que == "quitar_fg") {
     long &hasta = que == "desinstalar" ? g_confirmarMako : g_confirmarMakoFg;
     const long ahora = (long)::time(nullptr);
@@ -6015,6 +6038,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       fj.valor = v.fpsJuego;
       fj.ayuda = idioma::tr("Los FPS del juego y, con la profundidad nativa, los de su capa, mientras haya 3D sobre el juego.");
       pon(fj, "fps_juego");
+      if (!mako::instalado()) appendMakoInstaller(st, ids);
       /* (1.98) MAKO FG while it is missing: where the offer of the first opening says it stays (mako_offer.h). The FG tab
          has the same button, but on the desktop it is grey. The same `fg:instalar`, and its progress like there */
       if (!mako::generadorInstalado()) {
@@ -6284,7 +6308,6 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       pon(fo, "fondos");
     }
     shortcutRows(st, v, ids);
-    if (nativePackage) return;
     /* uninstalling goes folded, with its arrow (experimental branch): it is not one loose click away */
     Hud::ItemPanel sp;
     sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("DESINSTALAR"), sp.plegable = true;
@@ -6297,6 +6320,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     d.valorTexto = idioma::tr(g_confirmarDesinstalar > ::time(nullptr) ? "¿Seguro? Pica otra vez" : "Desinstalar");
     d.valor = true;
     d.peligro = true;
+    appendMakoRemovalButtons(st, ids, mako::instalado(), !mako::leerInstalacion().enMarcha && !mako::hostPropio().empty());
     pon(d, "desinstalar");
     /* (v1.93) Rodolfo: «da un boton aparte que se llame desinstalar todo y quite cualquier complemento instalado por el hub, como mako» */
     Hud::ItemPanel all = d;

@@ -159,16 +159,18 @@ void respaldar(const std::string &ruta) {
 
 }  // namespace
 
-bool instalado() {
-  static const bool hay = [] {
-    std::vector<std::string> dirs = {"/usr/share/vulkan/implicit_layer.d", "/usr/local/share/vulkan/implicit_layer.d",
-                                     "/etc/vulkan/implicit_layer.d"};
-    if (const char *h = std::getenv("HOME")) dirs.push_back(std::string(h) + "/.local/share/vulkan/implicit_layer.d");
-    for (const std::string &d : dirs)
-      if (fileExists(d + "/VkLayer_MAKO_render.json")) return true;
-    return false;
-  }();
-  return hay;
+bool instalado(bool refresh) {
+  // The settings panel can stay open while an external package transaction runs.
+  static thread_local auto checked = std::chrono::steady_clock::time_point::min();
+  static thread_local bool present = false;
+  const auto now = std::chrono::steady_clock::now();
+  if (!refresh && checked != std::chrono::steady_clock::time_point::min() && now - checked < std::chrono::seconds(2)) return present;
+  checked = now;
+  std::vector<std::string> dirs = {"/usr/share/vulkan/implicit_layer.d", "/usr/local/share/vulkan/implicit_layer.d",
+                                   "/etc/vulkan/implicit_layer.d"};
+  if (const char *home = std::getenv("HOME")) dirs.push_back(std::string(home) + "/.local/share/vulkan/implicit_layer.d");
+  present = std::any_of(dirs.begin(), dirs.end(), [](const std::string &dir) { return fileExists(dir + "/VkLayer_MAKO_render.json"); });
+  return present;
 }
 
 /* ---- MAKO FG (see mako.h) ---- */

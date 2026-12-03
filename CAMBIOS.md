@@ -5,6 +5,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Pendiente de publicar
 
+- El cursor redondo del mando se mantiene durante el reposo en Full 3D. Al volver al ratón se recupera el puntero de KDE.
+- Al pie de Ajustes vuelve «Desinstalar» en instalaciones con paquete nativo. Puedes quitar SpatialHub, retirar MAKO o su modelo por separado, o elegir «Desinstalar todo». Se conserva la configuración y la calibración personal. Si falta MAKO Renderer, puedes instalarlo desde Ajustes. En Arch y CachyOS se verifica su paquete oficial y se abre con Pacman. Las demás distribuciones x86-64 usan el instalador oficial por usuario. MAKO FG conserva su instalación independiente.
 - En el escritorio y en Full 3D, la guía lateral que abres con Back sigue visible mientras lees sus controles o mueves el stick. Otra pulsación de Back o B la pliega. Al entrar al hub o ceder el mando a un juego, la guía del escritorio se retira.
 
 ## Versión 2.6.2 · Mando, perfiles de juego y paralaje del escritorio

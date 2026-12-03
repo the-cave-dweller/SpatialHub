@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install a local SpatialHub package with the manager of the running distribution.
+# Manage the installed SpatialHub package with the running distribution's tools.
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 distro=$(sh "$here/distro-tag.sh")
@@ -16,6 +16,51 @@ if [ "${1:-}" = --info ]; then
   exit 0
 fi
 
+authorize() {
+  if [ "$(id -u)" = 0 ]; then exec "$@"; fi
+  exec /usr/bin/pkexec "$@"
+}
+
+case "${1:-}" in
+--remove|--remove-all|--remove-mako)
+  action=$1
+  shift
+  dry=false
+  if [ "${1:-}" = --dry ]; then dry=true; shift; fi
+  [ "$#" -eq 0 ] || exit 2
+  # These transactions refuse broken dependencies and remove only named packages.
+  if [ "$action" != --remove-mako ]; then set -- spatialhub; fi
+  if [ "$action" != --remove ]; then
+    for file in /usr/share/vulkan/implicit_layer.d/VkLayer_MAKO_render.json \
+                /usr/lib/libmako-render.so /usr/lib32/libmako-render.so \
+                /usr/lib64/libmako-render.so /usr/lib/*-linux-gnu/libmako-render.so; do
+      [ -f "$file" ] || continue
+      case "$extension" in
+        pkg.tar.zst) owner=$(/usr/bin/pacman -Qqo -- "$file" 2>/dev/null) || continue ;;
+        deb) match=$(/usr/bin/dpkg-query -S "$file" 2>/dev/null) || continue; owner=${match%: *} ;;
+        rpm) owner=$(/usr/bin/rpm -qf --queryformat '%{NAME}.%{ARCH}' "$file" 2>/dev/null) || continue ;;
+      esac
+      case "$owner" in ''|-*|*[!a-zA-Z0-9.+_:-]*) continue ;; esac
+      case " $* " in *" $owner "*) continue ;; esac
+      set -- "$@" "$owner"
+    done
+  fi
+  [ "$#" -gt 0 ] || { echo "No installed package owns the MAKO layer" >&2; exit 1; }
+  case "$distro" in
+    arch) set -- /usr/bin/pacman -R --noconfirm "$@" ;;
+    debian-*|ubuntu-*)
+      if ! "$dry"; then /usr/bin/dpkg --no-act --remove "$@"; fi
+      set -- /usr/bin/apt-get -y -o APT::Get::AutomaticRemove=false remove "$@" ;;
+    fedora-*)
+      if ! "$dry"; then /usr/bin/rpm --test --erase "$@"; fi
+      set -- /usr/bin/dnf -y --setopt=clean_requirements_on_remove=False remove "$@" ;;
+    opensuse-tumbleweed) set -- /usr/bin/zypper --non-interactive remove --no-force-resolution --no-clean-deps "$@" ;;
+  esac
+  if "$dry"; then printf '%s\n' "$*"; exit 0; fi
+  authorize "$@"
+  ;;
+esac
+
 package=$(realpath -e -- "${1:?Usage: install-native.sh PACKAGE}")
 case "${package##*/}" in
   spatialhub-*"-$distro-$(uname -m).$extension") ;;
@@ -31,5 +76,4 @@ case "$distro" in
   opensuse-tumbleweed) set -- /usr/bin/zypper --non-interactive install --allow-unsigned-rpm "$package" ;;
 esac
 
-if [ "$(id -u)" = 0 ]; then exec "$@"; fi
-exec /usr/bin/pkexec "$@"
+authorize "$@"
