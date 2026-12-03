@@ -1486,8 +1486,8 @@ struct Overlay::Impl {
   bool ajustaGeometria() {
     float ax = 0, ay = 0, aw = 0, ah = 0;
     const bool fullPanel = hud.state().panel && hud.state().marco && !hud.state().marcoVentana;
-    // A full-screen panel can draw the preview split and the controller guide outside its settings column.
-    if (fullPanel) {
+    // The desktop depth layer also uses screen coordinates when its divider moves.
+    if (fullPanel || hud.state().desktopDepthView) {
       aw = (float)anchoE;
       ah = (float)altoE;
     } else if (!hud.flotanteBounds(&ax, &ay, &aw, &ah)) {

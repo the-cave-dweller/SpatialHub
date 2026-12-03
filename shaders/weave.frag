@@ -24,6 +24,7 @@ layout(set = 0, binding = 6) uniform sampler2D uSal;    /* the last estimation's
 layout(set = 0, binding = 7) uniform sampler2D uPack;     /* (2.0) a screen saver, drawn for each eye, one half each (see scene) */
 layout(set = 0, binding = 8) uniform sampler2D uPackNear; /* and how near what is seen of it is */
 layout(set = 0, binding = 9) uniform sampler2D uRearWindow;
+layout(set = 0, binding = 10) uniform sampler2D uComparisonSource;
 
 layout(set = 0, binding = 3) uniform WeaveParams {
     vec2 v2c[4];   /* v2 field at TL, TR, BL, BR */
@@ -56,7 +57,8 @@ layout(set = 0, binding = 3) uniform WeaveParams {
                       (v1.47) the game's, with each point's colour read from the image of NOW */
     vec4 tun11;    /* x = 1: the player bar's rows are shown whole and as they are, as from v0.81 to v0.89
                       (`barra_2d = entera`), instead of the new strip (v0.90) ·
-                      y = 1: the depth debug view (v1.12, see below) ·
+                      y = 1: side-by-side depth comparison, y = 2: compact preview ·
+                      z: divider position in comparison, image blend in compact preview ·
                       w (v1.18): the side by side split video is "full" (each image at its size, with black
                       bars above and below): how much each view is enlarged vertically, from 1 to 2 (0 = half,
                       nothing); see aProporcion */
@@ -131,15 +133,26 @@ bool aProporcion(inout vec2 q)
     return q.x >= 0.0 && q.x <= 1.0;
 }
 
-vec3 fuente(vec2 q)
+vec3 sourceImage(sampler2D image, vec2 q)
 {
     if (P.tun10.x == 1.0) {
         if (!aProporcion(q)) return vec3(0.0);
-        q.x = min(clamp(q.x, 0.0, 1.0) * 0.5, 0.5 - 0.5 / float(textureSize(uSrc, 0).x));
+        q.x = min(clamp(q.x, 0.0, 1.0) * 0.5, 0.5 - 0.5 / float(textureSize(image, 0).x));
         /* (v1.18) where the player's box fell on the left image, what the right one shows */
         if (enRecuadro(vec2(q.x, P.tun3.z == 1.0 ? 1.0 - q.y : q.y))) q.x += 0.5;
     }
-    return texture(uSrc, q).rgb;
+    return texture(image, q).rgb;
+}
+
+vec3 fuente(vec2 q)
+{
+    return sourceImage(uSrc, q);
+}
+
+vec3 depthComparisonSource(vec2 q)
+{
+    if (P.tun3.z == 1.0) q.y = 1.0 - q.y;
+    return sourceImage(uComparisonSource, q);
 }
 
 /* One half of the stereo. fuv.y=0 is the top of the screen. */
@@ -1058,19 +1071,10 @@ void tramar()
        were used only half the screen enlarged to double would be seen, which is exactly the "it looks huge and cut" with a
        video that does not have two views. */
     if (P.tun2.z == 0.0) {
-        /* (v1.18) the depth view without weave too: in ShaderHub (a display without 3D) the map is only read by the effects
-           and there was nowhere to see it (Rodolfo: «que en la solapa de efectos en el modo shaderhub haya tambien un
-           previewer de profundidad»). Only the map, in grey (white = near): there is no screen plane or saliency to show
-           there */
         if (P.tun11.y == 1.0 && P.tun4.x == 1.0) {
-            float d2 = texture(uDepth, fuv).r;
-            vec3 c2 = vec3(d2);
-            if (P.tun11.z > 0.0) {
-                vec2 qf = fuv;
-                if (P.tun3.z == 1.0) qf.y = 1.0 - qf.y;
-                c2 = mix(c2, texture(uSrc, qf).rgb, clamp(P.tun11.z, 0.0, 1.0));
-            }
-            o = vec4(toPanel(c2), 1.0);
+            vec3 c = gl_FragCoord.x < P.tun11.z * P.res.x
+                   ? depthComparisonSource(fuv) : vec3(texture(uDepth, fuv).r);
+            o = vec4(toPanel(c), 1.0);
             return;
         }
         vec2 q2 = fuv;
@@ -1112,14 +1116,15 @@ void tramar()
        where the saliency weighs, which is the one that chooses the plane in Auto (relative to that estimation's point that
        weighs most); cyan = what falls on the screen plane (tun4.z), what stays still and sharp. */
     if (P.tun11.y == 1.0 && P.tun4.x == 1.0) {
+        if (gl_FragCoord.x < P.tun11.z * P.res.x) {
+            o = vec4(toPanel(depthComparisonSource(fuv)), 1.0);
+            return;
+        }
         float d = P.tun10.y == 1.0 ? profFuente(fuv, 1.0, 1.0) : texture(uDepth, fuv).r;
         vec3 c = vec3(d);
         float sal = texture(uSal, fuv).r;
         c = mix(c, vec3(1.0, 0.45, 0.05) * (0.3 + 0.7 * d), 0.85 * smoothstep(0.15, 0.85, sal));   /* with its shadow */
         c = mix(c, vec3(0.0, 0.85, 1.0), 0.9 * (1.0 - smoothstep(0.008, 0.016, abs(d - P.tun4.z))));
-        /* (v1.18) and the source's image on top, as much as tun11.z says (0 = only the map, as always; 1 = only the image):
-           half way one sees whether the map's edges fall on the image's edges */
-        if (P.tun11.z > 0.0) c = mix(c, fuente(fuv), clamp(P.tun11.z, 0.0, 1.0));
         o = vec4(toPanel(c), 1.0);
         return;
     }

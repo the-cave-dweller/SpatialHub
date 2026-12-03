@@ -1428,17 +1428,16 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
         fila(idioma::tr("Mapas por segundo"), coma(de("mapas_s")));
         fila(idioma::tr("Cuadros por segundo"), coma(de("fps")));
       }
-      /* (v1.18) the image over the map, live (the order `ver_mezcla` to the viewer): half way one sees whether the map's
-         edges fall on the image's edges, which is what one comes to look at when comparing networks */
+      // The viewer accepts the standalone divider position through the existing ver_mezcla order.
       if (conv) {
         Hud::ItemPanel mz;
-        mz.tipo = Hud::ItemPanel::Deslizador, mz.rotulo = idioma::tr("Ver la imagen");   /* short: in the column a slider's label has ~110 points */
-        mz.ayuda = idioma::tr("Deja ver la imagen encima del mapa de profundidad: a medias se ve si los cantos del mapa caen en los de la imagen");
+        mz.tipo = Hud::ItemPanel::Deslizador, mz.rotulo = idioma::tr("Divisor");   /* short: in the column a slider's label has ~110 points */
+        mz.ayuda = idioma::tr("Mueve la línea entre la imagen y el mapa de profundidad");
         const std::string mixValue = de("ver_mezcla");
         const int pct = std::clamp(g_verMezcla >= 0 ? g_verMezcla : mixValue == "-" ?
-                                      (int)std::lround(Hud::kDepthPreviewMix * 100.0f) : std::atoi(mixValue.c_str()), 0, 100);
+                                      (int)std::lround(depthdiag::kCenter * 100.0f) : std::atoi(mixValue.c_str()), 0, 100);
         mz.frac = (float)pct / 100.0f, mz.valorTexto = std::to_string(pct) + " %", mz.textoFraccion = textoVerMezcla;
-        mz.fracDefecto = Hud::kDepthPreviewMix;
+        mz.fracDefecto = depthdiag::kCenter;
         pon(mz, "ver_mezcla");
       }
     }
@@ -7002,7 +7001,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       if (aviso) *aviso = e;
       return false;
     }
-    if (aviso && soltado) *aviso = idioma::trf("la imagen sobre el mapa, al {} %", {std::to_string(pct)});
+    if (aviso && soltado) *aviso = idioma::trf("divisor al {} %", {std::to_string(pct)});
     return true;
   }
   if (id == "relieve") {

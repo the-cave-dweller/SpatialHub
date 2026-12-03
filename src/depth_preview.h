@@ -1,5 +1,6 @@
 #pragma once
 
+#include "depth_diagnostics.h"
 #include "wm.h"
 
 #include <memory>
@@ -24,7 +25,7 @@ public:
   void toggle(const std::string &output = {});
   const std::string &requestedOutput() const;
   void hide();
-  void step(const WindowMonitor::Salida &output);
+  void step(const WindowMonitor::Salida &output, const depthdiag::Divider &divider);
 
 private:
   struct Impl;

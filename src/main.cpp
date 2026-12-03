@@ -7330,7 +7330,11 @@ struct PadDesk {
   std::atomic<pad::GameGuideView> gameGuide{pad::GameGuideView::Hidden};
   std::atomic<int> toggleGuide{0};
   std::atomic<bool> guideBack{false}, collapseGuide{false};
-  std::atomic<bool> depthBack{false}, closeDepth{false};
+  std::atomic<bool> depthBack{false}, closeDepth{false}, depthInputAllowed{false};
+  std::mutex depthMutex;
+  depthdiag::Divider depthSplit;
+  int depthWidth = 0, depthHeight = 0;
+  std::string depthOutput;
   std::atomic<bool> changeWindowSize{false};
   std::atomic<bool> controlsActive{false};
   /* the last time the controller was used as the mouse, and the last time something was sent for it (the monotonic clock's seconds): the
@@ -7400,6 +7404,15 @@ struct PadDesk {
     auto input = placement;
     placement.decision = PlacementInput::None;
     return input;
+  }
+  depthdiag::Divider desktopDepthControls(const WindowMonitor::Salida *screen) {
+    std::lock_guard<std::mutex> lock(depthMutex);
+    if (!screen || screen->name != depthOutput) depthSplit = {};
+    depthOutput = screen ? screen->name : std::string{};
+    depthWidth = screen ? screen->w : 0;
+    depthHeight = screen ? screen->h : 0;
+    depthBack = screen != nullptr && !closeDepth;
+    return depthSplit;
   }
   void setMediaWindow(WindowInfo window) {
     const bool isYoutube = videoprofile::youtubeTitle(window.title);
@@ -7484,7 +7497,7 @@ struct PadDesk {
     double nextVolume = -1.0;
     auto volume = [&](pad::Button button) { vin.tap(button == pad::RB ? KEY_VOLUMEUP : KEY_VOLUMEDOWN); };
     /* ⊙ + Y over a game: the controller is the keyboard's (taken from the game) until it hides and nothing is held */
-    bool kbGame = false, guideGrab = false;
+    bool kbGame = false, guideGrab = false, depthGrab = false, depthReady = false;
     double kbAsked = -1.0;
     padprofiles::Profiles gamepadProfiles;
     double readGamepadProfilesAt = -1.0;
@@ -7498,7 +7511,12 @@ struct PadDesk {
         if (pads) pads.reset(), vin.close(), mouseWas = false, kbGame = false;
         resetGameHelp();
         elsewhere = false;
-        guideGrab = false;
+        if (depthReady) {
+          std::lock_guard<std::mutex> lock(depthMutex);
+          depthSplit.hideCursor();
+          wakeInput();
+        }
+        guideGrab = depthGrab = depthReady = false;
         placementWas = releasePlacement = false;
         nextVolume = -1.0;
         mediaTriggers.reset();
@@ -7628,6 +7646,64 @@ struct PadDesk {
         std::printf("[teclado] the controller goes back to the game\n");
         std::fflush(stdout);
       }
+      const bool depthAllowed = depthInputAllowed && !keyboardOwnsInput && !gameInput &&
+                                !placing && !releasePlacement && !guideGrab && !elsewhere;
+      const bool depthActive = depthAllowed && depthBack && pads->count() > 0;
+      if (depthActive && !depthGrab) {
+        depthGrab = true;
+        pads->grab(true);
+        vin.releaseAll();
+        drive = {};
+        fieldClick = false;
+        tap = {};
+        guideDown = false;
+        nextVolume = -1.0;
+        mediaTriggers.reset();
+        evs.clear();
+      }
+      if (!depthActive && depthGrab && (!depthAllowed || pads->idle())) {
+        depthGrab = false;
+        if (!keyboardOwnsInput && !placing && !releasePlacement && !guideGrab) pads->grab(false);
+        pads->settle();
+        evs.clear();
+      }
+      if ((!depthActive || !pads->ownsGrab()) && depthReady) {
+        depthReady = false;
+        std::lock_guard<std::mutex> lock(depthMutex);
+        depthSplit.hideCursor();
+        wakeInput();
+      }
+      if (depthGrab) {
+        if (depthActive && pads->ownsGrab()) {
+          if (!depthReady) {
+            depthReady = true;
+            pads->settle();
+            evs.clear();
+          }
+          float lx = 0, ly = 0, lt = 0, rt = 0;
+          pads->leftStick(&lx, &ly);
+          pads->triggers(&lt, &rt);
+          std::lock_guard<std::mutex> lock(depthMutex);
+          const auto before = depthSplit;
+          for (const auto &event : evs) {
+            if (event.button == pad::B && event.kind == pad::Event::Press) {
+              closeDepth = true;
+              depthBack = false;
+              wakeInput();
+              break;
+            }
+            if (event.button == pad::A && event.kind != pad::Event::Repeat)
+              depthSplit.hold(event.kind == pad::Event::Press, depthWidth);
+          }
+          if (depthBack) depthSplit.step(lx, ly, lt, rt, (float)dt, depthWidth, depthHeight);
+          if (depthSplit != before) {
+            lastPad = now;
+            wakeInput();
+          }
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+        continue;
+      }
       for (const pad::Event &e : evs) {
         if (e.button == pad::Guide) guideDown = e.kind != pad::Event::Release;
         if (acceptGuide && tap.step(e)) {
@@ -7695,9 +7771,8 @@ struct PadDesk {
         }
         if (!mouseOn) continue;
         lastPad = now, lastEmit = now;
-        if (press && e.button == pad::B && (depthBack || guideBack)) {
-          if (depthBack.exchange(false)) closeDepth = true;
-          else if (guideBack.exchange(false)) collapseGuide = true;
+        if (press && e.button == pad::B && guideBack.exchange(false)) {
+          collapseGuide = true;
           handled[e.button] = true;
           wakeInput();
           continue;
@@ -9296,8 +9371,6 @@ static int cmdServe(int argc, char **argv) {
   std::fflush(stdout);
 
   DesktopDepthPreview depthPreview;
-  pid_t controllerDepthViewer = -1;
-  double nextDepthCheck = 0.0;
   constexpr std::array<const char *, 2> depthActions{"verprof", "depthcompact"};
   std::array<AtajosGlobales, depthActions.size()> depthKeys;
   std::array<std::string, depthActions.size()> depthBindings;
@@ -9445,8 +9518,8 @@ static int cmdServe(int argc, char **argv) {
       }
       for (size_t i = 0; i < depthKeys.size(); ++i) {
         if (depthKeys[i].pulsados().size() % 2 == 0) continue;
-        controllerDepthViewer = -1;
-        if (std::string_view(depthActions[i]) == "verprof") {
+        const bool comparison = std::string_view(depthActions[i]) == "verprof";
+        if (comparison) {
           if (depthPreview.visible()) {
             depthPreview.hide();
             continue;
@@ -9464,30 +9537,14 @@ static int cmdServe(int argc, char **argv) {
         }
         if (desk && hijo > 0) {
           std::string error;
-          if (!ajuste::escribir({}, {}, {{"profundidad_compacta", "toggle"}}, &error))
+          const char *order = comparison ? "depth_comparison" : "profundidad_compacta";
+          if (!ajuste::escribir({}, {}, {{order, "toggle"}}, &error))
             std::fprintf(stderr, "[depth preview] could not reach the desktop viewer: %s\n", error.c_str());
         } else {
           depthPreview.toggle();
         }
       }
-      if (controllerDepthViewer > 0 && (!desk || controllerDepthViewer != hijo)) controllerDepthViewer = -1;
-      if (controllerDepthViewer > 0 && now >= nextDepthCheck) {
-        const auto state = ajuste::leerEstado();
-        const auto visible = state.find("ver_profundidad");
-        if (visible == state.end() || visible->second != "si") controllerDepthViewer = -1;
-        nextDepthCheck = now + 0.5;
-      }
-      if (padDesk.closeDepth.exchange(false)) {
-        if (controllerDepthViewer > 0) {
-          std::string error;
-          if (!ajuste::escribir({}, {}, {{"profundidad_compacta", "ocultar"}}, &error))
-            std::fprintf(stderr, "[depth preview] could not close desktop diagnostics: %s\n", error.c_str());
-          else
-            controllerDepthViewer = -1;
-        } else {
-          depthPreview.hide();
-        }
-      }
+      if (padDesk.closeDepth.exchange(false)) depthPreview.hide();
       const std::string &requested = depthPreview.requestedOutput();
       if (!desktopPreviewAvailable || (hijo > 0 && (requested.empty() || requested == deskScreen))) depthPreview.hide();
       if (depthPreview.visible()) {
@@ -9509,11 +9566,11 @@ static int cmdServe(int argc, char **argv) {
           const auto found = std::find_if(outputs.begin(), outputs.end(), [&](const auto &screen) {
             return (output.empty() || screen.name == output) && screen.w > 0 && screen.h > 0;
           });
-          if (found != outputs.end()) depthPreview.step(*found);
+          if (found != outputs.end()) depthPreview.step(*found, padDesk.desktopDepthControls(&*found));
           else depthPreview.hide();
         }
       }
-      padDesk.depthBack = desktopPreviewAvailable && (depthPreview.visible() || controllerDepthViewer > 0);
+      if (!depthPreview.visible()) padDesk.desktopDepthControls(nullptr);
     }
     // The service owns the main hub on the desktop and in managed 2D playback.
     {
@@ -9591,6 +9648,7 @@ static int cmdServe(int argc, char **argv) {
       padDesk.setGameGuideWindow(gameInFront ? activeWindow.uuid : std::string{});
       padDesk.gameInput = gameInFront;
       padDesk.mouse = listen && mouseWanted && !busy && !panelOpen;
+      padDesk.depthInputAllowed = listen && !busy && !panelOpen;
       padDesk.applyWindowSize(wm, activeWindow, padDesk.mouse && !managedVideo && !gameInFront);
       const bool guideTapped = padDesk.guide.exchange(0) > 0;
       const bool effectsTapped = padDesk.effects.exchange(0) > 0;
@@ -9899,16 +9957,22 @@ static int cmdServe(int argc, char **argv) {
           deskTried = -100.0;
           depthRetryAt.fill(now);
         }
-        // Full 3D receives the same command in its viewer. The service draws it only on the ordinary desktop.
-        if (const auto action = palabras.find("profundidad_compacta"); !primerOrden && !dry && action != palabras.end()) {
-          if (hijo <= 0) {
-            if (action->second == "ocultar") depthPreview.hide();
-            else depthPreview.toggle();
-          } else if (desk) {
-            const bool fromController = action->second == "mando";
-            controllerDepthViewer = fromController && controllerDepthViewer != hijo ? hijo : -1;
-            nextDepthCheck = now + 1.0;   // Allow the viewer to publish its new state before checking it.
+        // A wheel on a secondary output must not toggle the Full 3D viewer.
+        if (const auto action = palabras.find("depth_comparison"); !primerOrden && !dry && action != palabras.end() &&
+            depthdiag::fromController(action->second)) {
+          const auto target = depthdiag::controllerOutput(action->second);
+          if (hijo <= 0 || (desk && !target.empty() && target != deskScreen)) {
+            const auto outputs = wm.outputs();
+            const auto focus = padActiveWindow(wm);
+            const auto output = depthPreviewOutput(outputs, std::string(target), focus.mapped ? outputOf(focus) : "",
+                                                   desk ? deskScreen : cfg.pantalla);
+            if (!output.empty() && (hijo <= 0 || output != deskScreen)) depthPreview.toggle(output);
           }
+        }
+        if (const auto action = palabras.find("profundidad_compacta");
+            !primerOrden && !dry && hijo <= 0 && action != palabras.end()) {
+          if (action->second == "ocultar") depthPreview.hide();
+          else depthPreview.toggle();
         }
         const auto it = ordenes.find("overlay");
         /* The FIRST time we look at the file when the service starts is not a change: it may bring an old order from when

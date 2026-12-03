@@ -77,9 +77,10 @@ static bool esOrdenTexto(const std::string &nombre) {
          nombre == "legado" || nombre == "vista" || nombre == "barra" || nombre == "dividido_suavizado" ||
          nombre == "cargar_red" ||   /* `cargar_red = si` (v0.94): the depth network just downloaded, to the viewer */
          nombre == "modelo_video" ||   /* (v1.16) `modelo_video = PATH|no`: the video network, set or removed in the panel */
-         nombre == "profundidad_compacta" || nombre == "mando_pastilla" || nombre == "mando_escritorio" || nombre == "mando_formato_3d" ||
+         nombre == "profundidad_compacta" || nombre == "depth_comparison" ||
+         nombre == "mando_pastilla" || nombre == "mando_escritorio" || nombre == "mando_formato_3d" ||
          nombre == "ver_profundidad" ||   /* (v1.16) `ver_profundidad = 1|0`: the debug view, from the panel */
-         nombre == "ver_mezcla" ||        /* (v1.18) `ver_mezcla = 0..100`: in that view, the image over the map */
+         nombre == "ver_mezcla" ||        /* `ver_mezcla = 0..100`: standalone depth divider */
          nombre == "monitor" ||   /* (v1.17) `monitor = a,b,...|no`: what the FPS box watches */
          nombre == "profundidad_dlss" || nombre == "fuente_profundidad" || nombre == "hud_plano" ||   /* (v1.18) those of «Juegos con DLSS», at once */
          nombre == "full3d_vista" || nombre == "full3d_mirada" || nombre == "full3d_recenter" ||

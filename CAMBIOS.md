@@ -5,7 +5,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 2.6 · Mando, perfiles de juego y paralaje del escritorio
 
-- En el escritorio KDE, `Ctrl+Mayús+9` muestra la profundidad en la pantalla activa. Una secundaria 2D muestra el mapa de sus ventanas aunque Full 3D esté abierto en otra pantalla. La cara de seguimiento solo aparece en la vista de profundidad del escritorio de un monitor 3D.
+- La vista de profundidad vuelve a mostrar la imagen en vivo a la izquierda y el mapa a la derecha. En el mando, mueve el cursor con el stick izquierdo y sujeta el divisor con A, o muévelo con LT y RT. B cierra la vista. En el escritorio KDE, `Ctrl+Mayús+9` elige la pantalla activa, incluso una secundaria 2D con Full 3D abierto en otra pantalla. La cara de seguimiento sigue en su esquina del escritorio 3D. `Ctrl+Alt+F9` conserva la vista compacta en el visor.
 - En juegos y vídeos capturados por ShaderHub, Rendimiento calcula la profundidad a partir de la imagen cuando la pide un efecto o la vista previa. Usa el mismo cálculo de Rendimiento 3D y funciona sin descargar un modelo.
 - Si el botón central está asignado a SpatialHub, abre la rueda del juego. Al elegir Steam en la rueda, puedes volver al juego con B o con otra pulsación del botón central. El visor descarta esa pulsación al recuperar el mando. Para el botón central, Steam debe haber cargado el ajuste «Guide Button Focuses Steam» desactivado.
 - En Full 3D puedes pulsar «Centrar postura» en toda la fila. El panel te pide mirar al centro y muestra «Postura centrada» cuando el visor termina de medir. Si pasan ocho segundos sin confirmación, te avisa para que vuelvas a intentarlo.

@@ -392,6 +392,10 @@ void Gamepads::grab(bool on) {
 
 bool Gamepads::grabbed() const { return d->grabbed; }
 
+bool Gamepads::ownsGrab() const {
+  return !d->devs.empty() && std::all_of(d->devs.begin(), d->devs.end(), [](const Device &v) { return v.taken; });
+}
+
 bool Gamepads::takenElsewhere() {
   if (d->grabbed) return false;
   for (Device &v : d->devs) {

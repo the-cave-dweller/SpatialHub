@@ -467,10 +467,10 @@ int cmdAjustes(int argc, char **argv) {
       ::unlink(rutaPid.c_str());
       return 0;
     }
-    if (action == Action::Debug && !wheelMedia && !wheelGame) {
+    if (action == Action::Debug && !wheelMedia) {
       std::string error;
-      const bool sent = ajuste::escribir({}, {}, {{"profundidad_compacta", "mando"}}, &error);
-      if (!sent) std::fprintf(stderr, "[depth preview] could not open desktop diagnostics: %s\n", error.c_str());
+      const bool sent = ajuste::escribir({}, {}, {{"depth_comparison", "mando:" + ov.connector()}}, &error);
+      if (!sent) std::fprintf(stderr, "[depth preview] could not open diagnostics: %s\n", error.c_str());
       ::unlink(rutaPid.c_str());
       return sent ? 0 : 1;
     }
@@ -481,8 +481,7 @@ int cmdAjustes(int argc, char **argv) {
     }
     if (action == Action::Effects || action == Action::Debug) {
       debugDirect = action == Action::Debug;
-      if (debugDirect && !wheelMedia) pestanaPedida = 0;
-      else if (wheelGame) gameEffectsPage = true;
+      if (wheelGame) gameEffectsPage = true;
       else if (wheelMedia) videoEffectsPage = true;
       else desktopEffectsAsked = true;
     }
@@ -571,7 +570,6 @@ int cmdAjustes(int argc, char **argv) {
     const auto vp = e.find("ver_profundidad");
     st.depuracion = vp != e.end() && vp->second == "si";
   }
-  if (debugDirect && !wheelMedia) st.depuracion = true;
   /* (v1.16) inside a game (or with a 3D session) the tabs are seen, but Integraciones goes grey and in Juegos only the
      current game comes out in colour (Rodolfo: «si muestra el boton de juegos e integraciones, pero integraciones en gris,
      que juegos deje entrar pero solo se vea de color el juego actual»). Before, with a 3D session, Juegos did not come out.

@@ -147,10 +147,9 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
   if (!createSwapchain(w, h, err)) return false;
   if (!prepareNativeOut(w, h, err)) return false;
 
-  /* the weave's set: 0 source · 1 corrA · 2 corrB · 3 parameters · 4 depth · 5 refined depth (v0.89) · 6 saliency grid
-     (v1.12, debug view) */
-  VkDescriptorSetLayoutBinding b[10]{};
-  for (int i : {0, 1, 2, 4, 5, 6, 7, 8, 9}) {
+  VkDescriptorSetLayoutBinding b[kWeaveImageBindings + 1]{};
+  for (uint32_t i = 0; i < std::size(b); ++i) {
+    if (i == 3) continue;
     b[i].binding = (uint32_t)i;
     b[i].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     b[i].descriptorCount = 1;
@@ -161,7 +160,7 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
   b[3].descriptorCount = 1;
   b[3].stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
   VkDescriptorSetLayoutCreateInfo dli{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-  dli.bindingCount = 10;
+  dli.bindingCount = std::size(b);
   dli.pBindings = b;
   if (vkCreateDescriptorSetLayout(dev.device(), &dli, nullptr, &srcSetLay_) != VK_SUCCESS) {
     if (err) *err = "vkCreateDescriptorSetLayout de la trama falló";
@@ -178,8 +177,9 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
 
   /* three sets per swapchain slot (weave, refining and interface), plus the small copy's and the three an off-screen frame
      asks for */
-  /* eight images per weave set since 2.0 (two per slot) and one for the interface */
-  VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 20 * (uint32_t)imgs_.size() + 40},
+  const uint32_t slotCount = (uint32_t)imgs_.size();
+  VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                 (2 * kWeaveImageBindings + 1) * slotCount + 4 * kWeaveImageBindings},
                                 {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 3 * (uint32_t)imgs_.size() + 6}};
   VkDescriptorPoolCreateInfo pci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
   pci.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
@@ -681,14 +681,16 @@ void VkWeave::writeWeaveSet(VkDescriptorSet set, VkBuffer ubo, const WeaveImages
       wall_.valid() ? wall_.view : sal_.valid() ? sal_.view : black_.view,
       saverC_.valid() ? saverC_.view : black_.view,
       saverD_.valid() ? saverD_.view : black_.view,
-      images.reveal ? images.reveal : black_.view};
+      images.reveal ? images.reveal : black_.view,
+      images.comparisonSource ? images.comparisonSource : black_.view};
   const VkDescriptorBufferInfo bufferInfo{ubo, 0, kUboBytes};
   std::array<VkDescriptorImageInfo, kWeaveImageBindings> imageInfos;
   std::array<VkWriteDescriptorSet, kWeaveImageBindings + 1> writes;
   uint32_t count = 0;
   for (uint32_t i = 0; i < views.size(); ++i) {
     // The frame generator and effect chain can recycle source views outside this class.
-    const bool external = i == 0 && images.externalSource;
+    const bool external = (i == 0 && images.externalSource) ||
+                          (i == views.size() - 1 && images.externalComparisonSource);
     if (sameSampler && !external && views[i] && bindings->views[i] == views[i]) continue;
     imageInfos[i] = {sampler, views[i], VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet &write = writes[count++];
@@ -1593,8 +1595,9 @@ void VkWeave::fillUbo(uint8_t *dst) {
   ((float *)(dst + kOffTun10))[3] = !cantosFinos_ ? 0.0f : exactDepth_ == 5.0f || depthCanales_ == 4 ? exactDepth_ : 0.0f;   /* the map brings its image's colour */
   float *t11 = (float *)(dst + kOffTun11);
   t11[0] = franjaEntera_ ? 1.0f : 0.0f;
-  t11[1] = verProfundidad_ ? 1.0f : compactDepth_ ? 2.0f : 0.0f;   /* the debug view (v1.12) */
-  t11[2] = verMezcla_;                      /* (v1.18) and how much of the image is seen over the map */
+  t11[1] = verProfundidad_ ? 1.0f : compactDepth_ ? 2.0f : 0.0f;
+  // The Effects column draws its own source and divider over the full map.
+  t11[2] = verProfundidad_ ? (vistaSoloIzq_ ? 0.0f : verMezcla_) : compactDepthMix_;
   t11[3] = proporcion_;                     /* (v1.18) the full split one, at its proportion */
   hazAlUbo(dst);   /* (v1.18) ShaderBeam: tun12 and tun13 */
   memcpy(dst + kOffTun14, recuadro_, sizeof recuadro_);   /* (v1.18) the player's box */
@@ -1833,12 +1836,17 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   }
 
   /* the slot's descriptors */
+  // The comparison samples the same live input as Effects without changing the refining pass.
+  const bool comparison = verProfundidad_ && !vistaSoloIzq_;
+  const VkImageView comparisonSource = comparison ? (fuenteGenerada_ ? fuenteGenerada_ : fuenteImg ? fuenteImg->view : black_.view)
+                                                 : VK_NULL_HANDLE;
   const bool uploadReveal = finoEnUso_ && prepareReveal(s);
   const bool showReveal = finoEnUso_ && revealFrame_ && (uploadReveal || revealFrame_ == revealUploaded_.lock());
   const bool clearReveal = !showReveal && revealContainsPixels_;
   if (showReveal) revealParams(uboData_);
   writeWeaveSet(s.weave, s.ubo,
-                {srcView, finoEnUso_ ? fino_.view : VK_NULL_HANDLE, showReveal ? revealImage_.view : VK_NULL_HANDLE, externalSource},
+                {srcView, finoEnUso_ ? fino_.view : VK_NULL_HANDLE, showReveal ? revealImage_.view : VK_NULL_HANDLE,
+                 externalSource, comparisonSource, comparison && fuenteGenerada_},
                 &s.weaveBindings);
   if (!hud_.empty() && atlas_.valid() && s.hudAtlas != atlas_.view) {
     writeHudSet(s.hud, atlas_.view);
@@ -2297,7 +2305,7 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
     finoFirma_.clear();   /* what is left in the image belongs to this loose frame: the next real one repaints it */
   }
   if (ok) {
-    writeWeaveSet(wset, ubo, {srcView, finoEnUso_ ? fino_.view : VK_NULL_HANDLE});
+    writeWeaveSet(wset, ubo, {srcView, finoEnUso_ ? fino_.view : VK_NULL_HANDLE, VK_NULL_HANDLE, false, srcView});
     writeHudSet(hset, atlas_.view);
   }
 

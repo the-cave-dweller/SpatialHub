@@ -261,6 +261,7 @@ public:
      for the others, so that the game is not left walking or accelerating */
   void grab(bool on);
   bool grabbed() const;
+  bool ownsGrab() const;
   /* read again what each one holds, without presses for it: after another process (the settings panel) had them taken */
   void settle();
   /* (2.0) another process took them (EVIOCGRAB): what the kernel says each one holds is not what was read here. Nothing reaches this
