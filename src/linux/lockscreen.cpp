@@ -202,7 +202,11 @@ std::string encode(const Stored &stored) {
   data.at("enabled") = json::Value::boolean(settings.enabled);
   data.at("source") = json::Value::str(settings.source == Source::Screensaver ? "screensaver" : "video");
   data.at("videoPath") = json::Value::str(settings.videoPath);
-  if (fs::path(settings.videoPath).is_absolute()) data.at("videoUrl") = json::Value::str(fileUrl(settings.videoPath));
+  const fs::path video(settings.videoPath);
+  if (video.is_absolute()) {
+    data.at("videoUrl") = json::Value::str(fileUrl(settings.videoPath));
+    data.at("stereo") = json::Value::boolean(wallpaper::namedStereo(video.filename().string()));
+  }
   data.at("sound") = json::Value::boolean(settings.sound);
   auto &volume = data.at("volume");
   volume.kind = json::Value::Number;

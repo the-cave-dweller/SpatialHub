@@ -38,7 +38,8 @@ WallpaperItem {
                 }
             } else if (root.enabledHere && root.options.source === "video" && root.localVideo !== "") {
                 setSource("video/Video.qml", {mediaUrl: Qt.binding(() => root.localVideo), running: Qt.binding(() => root.running),
-                                            sound: Qt.binding(() => root.options.sound === true), gain: Qt.binding(() => root.gain)});
+                                            sound: Qt.binding(() => root.options.sound === true), gain: Qt.binding(() => root.gain),
+                                            stereo: Qt.binding(() => root.options.stereo === true)});
                 return;
             }
             source = "";

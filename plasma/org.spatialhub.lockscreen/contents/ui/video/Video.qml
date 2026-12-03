@@ -8,6 +8,8 @@ Item {
     required property bool running
     required property bool sound
     required property real gain
+    property bool stereo: false
+    clip: stereo
     readonly property bool wantsAudio: running && sound && gain > 0 && player.audioTracks.length > 0
     property bool ready: false
 
@@ -47,7 +49,14 @@ Item {
 
     VideoOutput {
         id: picture
-        anchors.fill: parent
-        fillMode: VideoOutput.PreserveAspectCrop
+        // The flat greeter shows one eye. Half-width SBS needs horizontal expansion.
+        readonly property real packedRatio: sourceRect.height > 0 ? sourceRect.width / sourceRect.height : 0
+        readonly property real eyeRatio: packedRatio < 2.4 ? packedRatio : packedRatio / 2
+        readonly property real eyeWidth: Math.max(root.width, root.height * eyeRatio)
+        width: root.stereo ? 2 * eyeWidth : root.width
+        height: root.stereo && eyeRatio > 0 ? eyeWidth / eyeRatio : root.height
+        x: root.stereo ? (root.width - eyeWidth) / 2 : 0
+        y: (root.height - height) / 2
+        fillMode: root.stereo ? VideoOutput.Stretch : VideoOutput.PreserveAspectCrop
     }
 }
