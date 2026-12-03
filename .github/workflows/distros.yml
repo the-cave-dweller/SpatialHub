@@ -19,12 +19,12 @@ jobs:
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
-      - name: Package manager up to date, and git
+      - name: Prepare package manager, Git and Python
         shell: sh
         run: |
-          if command -v pacman >/dev/null; then pacman -Syu --noconfirm --needed git bash
-          elif command -v apt-get >/dev/null; then apt-get update && apt-get install -y git ca-certificates
-          elif command -v dnf >/dev/null; then dnf install -y git
+          if command -v pacman >/dev/null; then pacman -Syu --noconfirm --needed git bash python
+          elif command -v apt-get >/dev/null; then apt-get update && apt-get install -y git ca-certificates python3
+          elif command -v dnf >/dev/null; then dnf install -y git python3
           elif command -v zypper >/dev/null; then
             if ! zypper --non-interactive refresh; then
               # A mirror can advertise a snapshot before all of its metadata is present.
@@ -33,7 +33,7 @@ jobs:
             fi
             # The rolling image and its repositories may be on different snapshots.
             zypper --non-interactive dist-upgrade --allow-downgrade --no-recommends
-            zypper --non-interactive install git bash
+            zypper --non-interactive install git bash python3
           fi
 
       - uses: actions/checkout@v7
@@ -102,6 +102,8 @@ jobs:
           mkdir "$archive_root/home"
           env -i HOME="$archive_root/home" PATH=/usr/bin:/bin ./spatialhub --version
           env -i HOME="$archive_root/home" PATH=/usr/bin:/bin ./odysseyvk --version
+          env -i HOME="$archive_root/home" TMPDIR="$archive_root/home" PATH=/usr/bin:/bin \
+            python3 "$GITHUB_WORKSPACE/tools/prueba_native_update.py" "$bindir/spatialhub"
 
       - uses: actions/upload-artifact@v7
         with:
