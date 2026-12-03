@@ -1299,24 +1299,31 @@ static double headParallaxGain() {
   }();
   return v;
 }
-/* (v1.54) asks the gamescope of that game to compose every frame (`gamescopectl composite_force 1`), without waiting for it.
-   False if the game does not go inside a gamescope or there is no gamescopectl */
+/* Ask the game's Gamescope to compose every frame. The command runs outside the renderer's loop. */
 static bool composeInGamescope(pid_t game) {
   std::string env, display;
-  if (game <= 0 || !readSmallFile("/proc/" + std::to_string((long)game) + "/environ", env)) return false;
+  if (game <= 0) return false;
+  const std::string process = "/proc/" + std::to_string((long)game);
+  if (!readSmallFile(process + "/environ", env)) return false;
   for (size_t a = 0; a < env.size();) {
     const size_t b = std::min(env.find('\0', a), env.size());
     if (env.compare(a, 26, "GAMESCOPE_WAYLAND_DISPLAY=") == 0) display = env.substr(a + 26, b - a - 26);
     a = b + 1;
   }
   if (display.empty() || ::access("/usr/bin/gamescopectl", X_OK) != 0) return false;
+  if (display.front() == '/') {
+    // Steam can expose Gamescope under a socket path that exists only in the game's mount namespace.
+    display = process + "/root" + display;
+    std::error_code error;
+    if (!std::filesystem::is_socket(display, error)) return false;
+  }
   const pid_t p = ::fork();
   if (p < 0) return false;
   if (p == 0) {
     ::setsid();
     if (::fork() != 0) ::_exit(0);
     const int null = ::open("/dev/null", O_RDWR);
-    if (null >= 0) ::dup2(null, 0), ::dup2(null, 1), ::dup2(null, 2);
+    if (null >= 0) ::dup2(null, 0), ::dup2(null, 1);
     for (int fd = 3; fd < 1024; fd++) ::close(fd);
     ::setenv("GAMESCOPE_WAYLAND_DISPLAY", display.c_str(), 1);
     ::execl("/usr/bin/gamescopectl", "gamescopectl", "composite_force", "1", (char *)nullptr);
@@ -7310,7 +7317,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             const pid_t game = ajenas::juegoDeLaVentana((pid_t)wg.pid);
             if (game > 0 && game != composedFor && game != (pid_t)wg.pid) {
               composedFor = game;
-              std::printf("[captura] %s\n", composeInGamescope(game) ? "gamescope is asked to compose every frame (composite_force)" : "gamescope could not be asked to compose");
+              std::printf("[captura] %s\n", composeInGamescope(game) ? "requesting Gamescope composition (composite_force)" : "could not request Gamescope composition");
               std::fflush(stdout);
             }
           }

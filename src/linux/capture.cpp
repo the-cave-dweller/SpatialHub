@@ -74,6 +74,7 @@ struct WindowCapture::Impl {
   uint64_t lastModifier = 0;
   uint32_t lastFourcc = 0;
   uint64_t frameCount = 0, streamStartCount = 0;
+  bool reportedInvalidFrame = false;
   std::vector<std::chrono::steady_clock::time_point> arrivals;   /* (v1.70) since the last takeArrivals */
   bool soloMemoria = false;   /* (v1.18) see capture.h */
   std::vector<uint64_t> modificadores;   /* (v1.18) the ones the viewer's card can import */
@@ -170,6 +171,7 @@ struct WindowCapture::Impl {
     fmtModifier = fmtFourcc = 0;
     fmtName.clear();
     streamStartCount = frameCount;
+    reportedInvalidFrame = false;
     arrivals.clear();
     pwState.clear();
     note.clear();
@@ -491,6 +493,20 @@ struct WindowCapture::Impl {
     pw_buffer *b = pw_stream_dequeue_buffer(s->pwStream);
     if (!b) return;
     spa_buffer *buf = b->buffer;
+    if (buf && buf->n_datas > 0) {
+      const auto *header = static_cast<const spa_meta_header *>(spa_buffer_find_meta_data(buf, SPA_META_Header, sizeof(spa_meta_header)));
+      const spa_chunk *chunk = buf->datas[0].chunk;
+      // KWin can deliver metadata updates with no valid image. Keep the previous frame in that case.
+      if ((header && (header->flags & (SPA_META_HEADER_FLAG_CORRUPTED | SPA_META_HEADER_FLAG_GAP))) ||
+          (chunk && (chunk->flags & (SPA_CHUNK_FLAG_CORRUPTED | SPA_CHUNK_FLAG_EMPTY)))) {
+        if (!s->reportedInvalidFrame) {
+          s->reportedInvalidFrame = true;
+          std::fprintf(stderr, "[captura] PipeWire marked a frame invalid; keeping the last usable image\n");
+        }
+        pw_stream_queue_buffer(s->pwStream, b);
+        return;
+      }
+    }
     if (s->memoryConsumer) {
       if (s->boundedMemoryFormat && buf && buf->n_datas == 1) {
         const spa_data &d = buf->datas[0];
