@@ -2397,6 +2397,20 @@ int cmdAjustes(int argc, char **argv) {
       rellenar();
       repintar = true;
     }
+    if (st.full3dOn && st.pestana == 0 && reloj() - miradaRend >= 1.0) {
+      miradaRend = reloj();
+      const auto row = std::find(ids.begin(), ids.end(), "desktop-depth-preview");
+      if (row != ids.end()) {
+        const auto state = ajuste::leerEstado();
+        const auto compact = state.find("profundidad_compacta");
+        const bool visible = compact != state.end() && compact->second == "si";
+        auto &item = st.items[static_cast<size_t>(row - ids.begin())];
+        if (item.valor != visible) {
+          item.valor = visible;
+          repintar = true;
+        }
+      }
+    }
     /* (v1.25) ShaderBeam's debug view, from the panel (Rodolfo: «dentro del menu la que abre tampoco es muy funcional»: the
        whole panel covered it, and with the effects preview it was not seen either, as that one does not carry the beam). In
        «Otros efectos», with ShaderBeam and its debug view on and a session underneath, the panel goes to its column (only

@@ -1373,12 +1373,12 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
     pon(d, id);
   };
 
-  /* 1) the debug view's checkbox: in the middle, above the two halves. Only with a video or a game open in 3D (it is its
-     depth map, live); in the view it goes at the top of the column, with how the network performs */
+  // The desktop shows the compact map. Media sessions can show their live map beside the network controls.
   if (st.marco) {
     const auto hub = ajuste::leerEstadoHub();
     const auto ses = hub.find("sesion");
-    const bool abierta = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna" && ses->second != "full3d";
+    const bool desktop3D = ses != hub.end() && ses->second == "full3d";
+    const bool abierta = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna" && !desktop3D;
     Hud::ItemPanel d;
     d.tipo = Hud::ItemPanel::Interruptor;
     d.rotulo = idioma::tr("Vista de depuración");
@@ -1387,7 +1387,14 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
     d.apagado = !abierta && !dep;
     d.ayuda = idioma::tr(abierta ? "El mapa de profundidad en vivo (Ctrl+Mayús+9), con las dos listas a un lado: prueba las redes con el vídeo a la vista."
                                  : "Hace falta un vídeo o un juego en 3D abierto: enseña su mapa de profundidad, en vivo.");
-    if (!dep) {
+    if (desktop3D) {
+      const auto state = ajuste::leerEstado();
+      const auto compact = state.find("profundidad_compacta");
+      d.valor = compact != state.end() && compact->second == "si";
+      d.apagado = false;
+      d.ayuda = idioma::tr("Vista compacta de profundidad");
+      pon(d, "desktop-depth-preview");
+    } else if (!dep) {
       pon(d, "depuracion");
     } else {
       /* what the viewer tells in its `estado` (twice per second; the panel reads it again every second) */
@@ -6975,6 +6982,12 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (!fija(id, v.full3d ? "no" : "si")) return false;
     if (aviso) *aviso = idioma::tr(v.full3d ? "Full 3D mode apagado" : "Full 3D mode encendido: el escritorio pasa a 3D");
     return true;
+  }
+  if (id == "desktop-depth-preview") {
+    if (!soltado) return false;
+    if (ajuste::escribir({}, {}, {{"profundidad_compacta", "toggle"}}, &e)) return true;
+    if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
+    return false;
   }
   if (id.rfind("full3d_app:", 0) == 0) return toggleDesktop3D(id.substr(11), aviso);
   if (id == "full3d_inclinacion") {

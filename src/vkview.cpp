@@ -1123,6 +1123,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     s += std::string("red_ms = ") + num + "\n";
   }
   s += std::string("ver_profundidad = ") + (ui.verProfundidad ? "si" : "no") + "\n";
+  s += std::string("profundidad_compacta = ") + (ui.compactDepth && !ui.verProfundidad ? "si" : "no") + "\n";
   {
     char vm[24];
     std::snprintf(vm, sizeof vm, "%d", (int)std::lround(ui.verMezcla * 100.0f));
