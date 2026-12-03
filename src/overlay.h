@@ -36,7 +36,7 @@ public:
   /* Shows the notice card (bottom right, like the hub's). `botones` are «key, text» pairs: the recognised keys are sbs, tb,
      flat and no. */
   void showAsk(const std::string &titulo, const std::string &cuerpo);
-  /* (2.0) the controller's buttons on the desktop (Hud padDeskHints) in the card's place, but above the panels (exclusive zone 0, not -1) */
+  // A passive guide centered vertically on the right edge.
   void showPadHints(bool keyboard, bool keyboardUp, bool video, bool collapsed);
   void showGameGuide(pad::GameGuideView view);
   void hideAsk();

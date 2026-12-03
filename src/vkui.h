@@ -860,6 +860,7 @@ public:
   bool padMove(int dx, int dy);
   /* LB / RB: to the next or the previous part (the pill, its menu, the frame generation menu) */
   bool padGroup(int dir);
+  bool padFocusFrameGeneration();
   /* left / right on a slider of the pill or its menus: one step; true if the value changed. In the panel, `frac` gets where its
      click has to go (the panel applies it) */
   bool padSlide(int dir, float *frac = nullptr);
@@ -1128,7 +1129,7 @@ private:
   void drawPadFocus(const float accent[3]);
   void drawPadHints(int vw, int vh, const float accent[3]);
   struct PadHint { std::string glyph, text; };
-  Rect drawPadGuide(int vw, int vh, const float accent[3], const std::vector<PadHint> &hints);
+  Rect drawPadGuide(int vw, int vh, const float accent[3], const std::vector<PadHint> &hints, bool game = false);
   void drawPadPointer();
   void drawDeskHints(int vw, int vh);
   void drawGameHints(int vw, int vh);
