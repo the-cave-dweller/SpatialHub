@@ -1989,6 +1989,31 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   drawFpsHint(orilla);
 }
 
+Hud::Paleta Hud::paleta() const {
+  const auto mode = st_.controllerAccent ? marca::palette(*st_.controllerAccent)
+      : marca::palette(st_.sin3D || st_.pastilla2D, st_.sinRedPanel || st_.rendimiento,
+                       (st_.panel || st_.ask) ? st_.oemPanel : st_.depthSource == depthmem::kOem,
+                       !st_.panel && !st_.ask && st_.dlssLive);
+  switch (mode) {
+    case marca::Palette::ShaderHub:
+      return {0xF2666Eu, 0xC8323Cu, 0xD8424Cu, 0x3C1D20u, 0x0F0809u, 0x170F10u, 0x120B0Cu, 0x261617u, 0x1D1112u,
+              0x2B191Bu, 0x372023u, 0x4C2D31u, 0x533338u, 0x74474Du, 0x100A0Bu};
+    case marca::Palette::Oem:
+      return {0xB57CF8u, 0x7C3AD6u, 0x8C4AE6u, 0x2E1F47u, 0x0B080Fu, 0x120E18u, 0x0E0B13u, 0x211A2Cu, 0x18131Fu,
+              0x251C32u, 0x30243Fu, 0x3F304Fu, 0x4A3A5Cu, 0x675080u, 0x0C0911u};
+    case marca::Palette::Performance:
+      return {0xDEAA7Cu, 0xB87A3Au, 0xC88A4Au, 0x3A2E22u, 0x0E0B08u, 0x15110Du, 0x110E0Bu, 0x231C15u, 0x1B1611u,
+              0x282018u, 0x32281Eu, 0x463A2Eu, 0x4C4034u, 0x6A5A48u, 0x0F0C09u};
+    case marca::Palette::Dlss:
+      return {0x92C94Fu, 0x588629u, 0x689639u, 0x24371Au, 0x090F07u, 0x11180Du, 0x0D120Au, 0x1A2814u, 0x141E10u,
+              0x20301Bu, 0x283B22u, 0x384C31u, 0x425A39u, 0x587750u, 0x0A1008u};
+    case marca::Palette::SpatialHub:
+      return {0x66B8FFu, 0x2F6FDEu, 0x3F7FEEu, 0x1C2A42u, 0x090B0Fu, 0x0F1218u, 0x0C0F14u, 0x18202Bu, 0x141920u,
+              0x1B2430u, 0x22303Fu, 0x2E3A4Au, 0x38465Au, 0x506276u, 0x0A0D12u};
+  }
+  return {};
+}
+
 /* the accent of the viewer's pill and FPS box: the network's blue, the performance mode's amber, DLSS's green, the OEM mode's
    purple or ShaderHub's red */
 void Hud::pillAccent(float out[3]) const {
@@ -2531,9 +2556,24 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
   fuente_ = hayBarlow_ ? 2 : 0;
   const Rect bar = scaled(frame.titleBar);
   const Rect close = scaled(frame.close);
+  const auto drawGrip = [&](Rect target) {
+    const float badge = std::min(28.0f * scale, target.h);
+    const float unit = badge / 28.0f;
+    const Rect grip{target.x + (target.w - badge) * 0.5f, target.y + (target.h - badge) * 0.5f, badge, badge};
+    const bool focus = frame.focus == padframe::Control::Grip;
+    const bool active = focus || (frame.focus == padframe::Control::None && target.inside(mx_, my_));
+    const float gripTint = active ? 0.46f : 0.20f;
+    mask9(grip, 0, badge * 0.5f, tint(0, gripTint), tint(1, gripTint), tint(2, gripTint), 1.0f);
+    if (active) mask9(grip, 2, badge * 0.5f, accent[0], accent[1], accent[2], focus ? 1.0f : 0.86f);
+    for (int row = 0; row < 2; ++row)
+      for (int column = 0; column < 3; ++column)
+        mask9({grip.x + (7.0f + column * 5.5f) * unit, grip.y + (9.75f + row * 5.5f) * unit,
+               3.0f * unit, 3.0f * unit}, 0, 1.5f * unit, 0.87f, 0.93f, 1.0f, 0.85f);
+  };
+  const Rect grip = scaled(frame.grip());
   if (bar.w > 0 && bar.h > 0) {
     // The opaque backing covers the native title and controls even at the rounded corners.
-    solid(bar.x, bar.y, bar.w, bar.h, 0.027f, 0.034f, 0.048f, 1.0f);
+    solid(bar.x, bar.y, bar.w, bar.h, canal(pal_.pozo, 0), canal(pal_.pozo, 1), canal(pal_.pozo, 2), 1.0f);
     const float radius = 16.0f * scale;
     const float barTint = preview ? 0.25f : 0.10f;
     mask9(bar, 1, radius, tint(0, barTint), tint(1, barTint), tint(2, barTint), 1.0f);
@@ -2555,23 +2595,15 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
     }
     const float textRight = frame.titleBar.contains(frame.close) ? close.x - pad : bar.x + bar.w - pad;
     float textLeft = bar.x + pad;
-    const Rect gripTarget = scaled(frame.grip());
-    if (gripTarget.w > 0) {
-      const float badge = 28.0f * scale;
-      const Rect grip{gripTarget.x + (gripTarget.w - badge) * 0.5f, centerY - badge * 0.5f, badge, badge};
-      const bool focused = gripTarget.inside(mx_, my_);
-      const float gripTint = focused ? 0.46f : 0.20f;
-      mask9(grip, 0, badge * 0.5f, tint(0, gripTint), tint(1, gripTint), tint(2, gripTint), 1.0f);
-      if (focused) mask9(grip, 2, badge * 0.5f, accent[0], accent[1], accent[2], 0.86f);
-      for (int row = 0; row < 2; ++row)
-        for (int column = 0; column < 3; ++column)
-          mask9({grip.x + (7.0f + column * 5.5f) * scale, grip.y + (9.75f + row * 5.5f) * scale,
-                 3.0f * scale, 3.0f * scale}, 0, 1.5f * scale, 0.87f, 0.93f, 1.0f, 0.85f);
-      textLeft = gripTarget.x + gripTarget.w + 6.0f * scale;
+    if (grip.w > 0) {
+      drawGrip(grip);
+      textLeft = grip.x + grip.w + 6.0f * scale;
     }
     const float size = std::min(25.0f * scale, bar.h * 0.58f);
     if (textRight - textLeft >= size)
       textoCabe(st_.padWindowTitle, textLeft, centerY - size * 0.55f, size, textRight - textLeft, 0.96f, 0.97f, 1.0f, 1.0f);
+  } else if (grip.w > 0) {
+    drawGrip(grip);
   }
 
   if (frame.placementHint.w > 0) {
@@ -2594,13 +2626,14 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
     }
   }
   if (close.w <= 0) return;
-  const bool hover = close.inside(mx_, my_);
+  const bool focus = frame.focus == padframe::Control::Close;
+  const bool hover = focus || (frame.focus == padframe::Control::None && close.inside(mx_, my_));
   const float radius = close.h * 0.5f;
   const float edge = scale;
   mask9({close.x, close.y + edge, close.w, close.h}, 0, radius, 0.025f, 0.030f, 0.045f, 0.93f);
   mask9(close, 0, radius, tint(0, hover ? 0.38f : 0.17f), tint(1, hover ? 0.38f : 0.17f),
         tint(2, hover ? 0.38f : 0.17f), 1.0f);
-  mask9(close, 2, radius, accent[0], accent[1], accent[2], hover ? 0.81f : 0.37f);
+  mask9(close, 2, radius, accent[0], accent[1], accent[2], focus ? 1.0f : hover ? 0.81f : 0.37f);
   if (close.h >= 28.0f * scale)
     icono({close.x + radius * 0.55f, close.y + 2.0f * edge, close.w - radius * 1.1f, close.h * 0.52f},
           icoGlowLying_, 0.91f, 0.95f, 1.0f, hover ? 0.21f : 0.13f, 0.0f, 0.5f, 1.0f, 1.0f);
@@ -3651,7 +3684,7 @@ void Hud::drawPadLauncher(int vw, int vh) {
   pillAccent(accent);
   fuente_ = hayBarlow_ ? 2 : 0;
   const float inset = 1.5f * s;
-  icono(disc, padLauncherDisc_, canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2), 0.98f);
+  icono(disc, padLauncherDisc_, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.98f);
   const auto buttonDisc = [this](Rect r, uint32_t color, float alpha) {
     icono(r, padLauncherDisc_, canal(color, 0), canal(color, 1), canal(color, 2), alpha);
   };
@@ -7143,7 +7176,7 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
   // The expanded and folded views retain identical bounds inside the right-anchored surface.
   const Rect box{right - margin - 288.0f * scale, center - height * scale * 0.5f, 288.0f * scale, height * scale};
   const auto card = [&](Rect rect) {
-    mask9(rect, 1, 12.0f * scale, canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2), 0.97f);
+    mask9(rect, 1, 12.0f * scale, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.97f);
     mask9(rect, 2, 12.0f * scale, accent[0], accent[1], accent[2], 0.42f);
   };
   if (folded) {
@@ -7202,7 +7235,8 @@ float Hud::padGlyph(const std::string &glyph, float x, float cy, float g, bool d
   }
   if (glyph == "guide" || glyph == "menu") {
     if (draw) {
-      mask9({x, cy - g * 0.5f, g, g}, 0, g * 0.5f, 1.0f, 1.0f, 1.0f, 0.16f);
+      mask9({x, cy - g * 0.5f, g, g}, 0, g * 0.5f, canal(pal_.controlHov, 0), canal(pal_.controlHov, 1),
+            canal(pal_.controlHov, 2), 1.0f);
       if (glyph == "guide") icono({x + 3.0f, cy - g * 0.5f + 3.0f, g - 6.0f, g - 6.0f}, icoAnillo_, ink[0], ink[1], ink[2], 0.95f);
       else
         for (int k = -1; k <= 1; k++) solid(x + 5.5f, cy - 0.75f + 4.0f * (float)k, g - 11.0f, 1.5f, ink[0], ink[1], ink[2], 0.95f);
@@ -7211,7 +7245,8 @@ float Hud::padGlyph(const std::string &glyph, float x, float cy, float g, bool d
   }
   const float w = textWidth(glyph, 9.5f) + 12.0f;
   if (draw) {
-    mask9({x, cy - 9.0f, w, 18.0f}, 0, 5.0f, 1.0f, 1.0f, 1.0f, 0.16f);
+    mask9({x, cy - 9.0f, w, 18.0f}, 0, 5.0f, canal(pal_.controlHov, 0), canal(pal_.controlHov, 1),
+          canal(pal_.controlHov, 2), 1.0f);
     text(glyph, x + 6.0f, cy - 5.5f, 9.5f, ink[0], ink[1], ink[2], 0.95f);
   }
   return w;

@@ -424,10 +424,8 @@ struct Overlay::Impl {
   long firmaVista = -1;
   std::vector<Overlay::Golpe> golpes;
   double ratonX = -1.0, ratonY = -1.0;
-  bool padWindowClosePressed = false;
-  bool padWindowDragPressed = false;
+  padframe::Control padWindowPressed = padframe::Control::None;
   bool padWindowHover = false, padWindowGripHover = false, padCursor = false;
-  double padWindowPressX = 0.0, padWindowPressY = 0.0;
   bool ratonDentro = false;
   std::string accion;
   std::string titulo, cuerpo;
@@ -1109,9 +1107,10 @@ struct Overlay::Impl {
     if (!surf || !comp) return;
     if (const auto &frame = hud.state().padWindowFrame; frame.canvas.w > 0) {
       if (wl_region *region = wl_compositor_create_region(comp)) {
-        const auto &close = frame.close;
-        const auto &bar = frame.titleBar;
-        if (!frame.preview() && bar.w > 0 && bar.h > 0) wl_region_add(region, bar.x, bar.y, bar.w, bar.h);
+        const auto close = frame.closeInput();
+        const auto grip = frame.grip();
+        // Keep the shaded title area in KWin's pointer input path for native drags.
+        if (grip.w > 0) wl_region_add(region, grip.x, grip.y, grip.w, grip.h);
         if (close.w > 0) wl_region_add(region, close.x, close.y, close.w, close.h);
         wl_surface_set_input_region(surf, region);
         wl_region_destroy(region);
@@ -2159,11 +2158,6 @@ struct Overlay::Impl {
     s->hud.setMouse((float)s->ratonX, (float)s->ratonY);
     if (s->hud.state().padWindowFrame.canvas.w > 0) {
       s->updatePadWindowHover();
-      if (s->padWindowDragPressed && std::hypot(wl_fixed_to_double(sx) - s->padWindowPressX,
-                                               wl_fixed_to_double(sy) - s->padWindowPressY) >= 5.0) {
-        s->padWindowDragPressed = false;
-        s->accion = "move";
-      }
       return;
     }
     s->supX = wl_fixed_to_double(sx), s->supY = wl_fixed_to_double(sy);
@@ -2195,19 +2189,14 @@ struct Overlay::Impl {
     s->touched = clockNow();
     if (const auto &frame = s->hud.state().padWindowFrame; frame.canvas.w > 0) {
       if (boton != BTN_LEFT) return;
-      const double x = s->ratonX / s->escala, y = s->ratonY / s->escala;
-      const bool overClose = frame.close.contains(x, y);
+      const auto target = frame.controlAt(s->ratonX / s->escala, s->ratonY / s->escala);
       if (estado == WL_POINTER_BUTTON_STATE_PRESSED) {
-        s->padWindowClosePressed = overClose;
-        s->padWindowDragPressed = !overClose && frame.titleBar.contains(x, y);
-        s->padWindowPressX = x;
-        s->padWindowPressY = y;
+        s->padWindowPressed = target;
       } else {
-        const bool titleClick = std::exchange(s->padWindowDragPressed, false);
-        if (s->accion == "move") s->accion.clear();   // The button was released before the service handled the drag.
-        if (std::exchange(s->padWindowClosePressed, false) && overClose) s->accion = "close";
-        else if (titleClick && frame.grip().contains(x, y) && frame.grip().contains(s->padWindowPressX, s->padWindowPressY))
-          s->accion = "place";
+        if (std::exchange(s->padWindowPressed, padframe::Control::None) == target) {
+          if (target == padframe::Control::Close) s->accion = "close";
+          if (target == padframe::Control::Grip) s->accion = "place";
+        }
       }
       return;
     }
@@ -2615,13 +2604,18 @@ Hud &Overlay::hud() { return d->hud; }
 
 bool Overlay::padWindowHasAnchor() const { return d->padWindowSubsurface != nullptr; }
 
+bool Overlay::padWindowPointerOnControl() const {
+  // The shell only sends pointer enter over the two interactive rectangles.
+  return d->ratonDentro;
+}
+
 void Overlay::movePadWindowFrame(int x, int y) {
   auto &s = *d;
   auto &canvas = s.hud.state().padWindowFrame.canvas;
   if (canvas.x == x && canvas.y == y) return;
   canvas.x = x;
   canvas.y = y;
-  s.padWindowClosePressed = s.padWindowDragPressed = false;
+  s.padWindowPressed = padframe::Control::None;
   s.placePadWindow(x, y);
   wl_surface_commit(s.padWindowAnchor ? s.padWindowAnchor : s.surf);
   wl_display_flush(s.dpy);
@@ -2667,8 +2661,8 @@ bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::strin
   const bool redraw = !frame.sameContent(previous) || title != state.padWindowTitle || flat != state.pastilla2D ||
                       state.controllerAccent != accent ||
                       std::fabs(renderScale - state.padWindowScale) > 0.001;
-  if (moved || !(frame.close == previous.close)) s.padWindowClosePressed = false;
-  if (moved || !(frame.titleBar == previous.titleBar) || frame.adjustment != previous.adjustment) s.padWindowDragPressed = false;
+  if (moved || !(frame.close == previous.close) || !(frame.grip() == previous.grip()))
+    s.padWindowPressed = padframe::Control::None;
   state.padWindowFrame = frame;
   state.padWindowTitle = title;
   state.padWindowScale = (float)renderScale;

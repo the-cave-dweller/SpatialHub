@@ -554,14 +554,6 @@ bool WindowMonitor::close(const std::string &uuid, std::string *err) {
   return true;
 }
 
-bool WindowMonitor::requestMove(const std::string &uuid) {
-  Impl::Entry *e = d->byUuid(uuid);
-  if (!e || !e->obj || !(e->info.states & WindowInfo::Movable)) return false;
-  org_kde_plasma_window_request_move(e->obj);
-  flush();
-  return true;
-}
-
 bool WindowMonitor::placeWindow(const WindowInfo &original, const padframe::Rect &destination) {
 #ifdef HAVE_SDBUS
   WindowInfo current;

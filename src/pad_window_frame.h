@@ -21,22 +21,44 @@ struct Rect {
 };
 
 enum class Adjustment { Hidden, Available, Move, MoveAndResize };
+enum class Control { None, Grip, Close };
+
+inline Control selectControl(Control current, bool towardClose, bool closeable) {
+  if (current == Control::None || !towardClose) return Control::Grip;
+  return closeable ? Control::Close : Control::Grip;
+}
 
 struct Layout {
   Rect canvas, window, titleBar, close, shade;
   Adjustment adjustment = Adjustment::Hidden;
   Rect placementHint;
+  Control focus = Control::None;
   bool preview() const { return adjustment == Adjustment::Move || adjustment == Adjustment::MoveAndResize; }
-  Rect grip() const {
-    if (adjustment != Adjustment::Available || titleBar.h < 38) return {};
+  Rect gripTarget() const {
+    if (adjustment != Adjustment::Available) return {};
+    if (!titleBar.w) {
+      const Rect grip{close.x - 52, close.y, 44, close.h};
+      return close.w && window.contains(grip) && Rect{0, 0, canvas.w, canvas.h}.contains(grip) ? grip : Rect{};
+    }
     const int right = close.w > 0 ? close.x : titleBar.x + titleBar.w;
     const int x = titleBar.x + 8;
-    return right - x >= 58 ? Rect{x, titleBar.y + (titleBar.h - 40) / 2, 44, 40} : Rect{};
+    const int height = std::min(40, titleBar.h);
+    return height >= 18 && right - x >= 58 ? Rect{x, titleBar.y + (titleBar.h - height) / 2, 44, height} : Rect{};
+  }
+  Rect grip() const { return titleBar.w || focus != Control::None ? gripTarget() : Rect{}; }
+  Rect closeInput() const {
+    if (!close.w || !titleBar.w) return close;
+    return {close.x, titleBar.y, titleBar.x + titleBar.w - close.x, titleBar.h};
+  }
+  Control controlAt(double x, double y) const {
+    if (close.contains(x, y)) return Control::Close;
+    if (grip().contains(x, y)) return Control::Grip;
+    return Control::None;
   }
   bool sameContent(const Layout &other) const {
     return canvas.w == other.canvas.w && canvas.h == other.canvas.h && window == other.window &&
            titleBar == other.titleBar && close == other.close && shade == other.shade &&
-           adjustment == other.adjustment && placementHint == other.placementHint;
+           adjustment == other.adjustment && placementHint == other.placementHint && focus == other.focus;
   }
 };
 
@@ -69,7 +91,7 @@ inline Layout layout(Rect window, Rect output, bool closeable, Rect client = {},
     if (shade.w <= 0 || shade.h <= 0) return {};
     return {{shade.x - output.x, shade.y - output.y, shade.w, shade.h}, {}, {}, {}, {0, 0, shade.w, shade.h}};
   }
-  constexpr int resizeEdge = 5, titleTarget = 56, closeSize = 44, closeMargin = 6, inset = 12;
+  constexpr int resizeEdge = 5, closeSize = 44, closeMargin = 6, inset = 12;
   const Rect outer{window.x - kOutlinePadding, window.y - kOutlinePadding,
                    window.w + 2 * kOutlinePadding, window.h + 2 * kOutlinePadding};
   const Rect bounds = clipToOutput ? output : outer;
@@ -77,14 +99,14 @@ inline Layout layout(Rect window, Rect output, bool closeable, Rect client = {},
   Rect titleBar, close;
   const int nativeTitle = client.y - window.y - resizeEdge;
   if (window.contains(client) && nativeTitle >= 15 && window.w > 2 * resizeEdge) {
-    const int height = std::min(window.h - 2 * resizeEdge, std::max(nativeTitle, titleTarget));
+    const int height = std::min(window.h - 2 * resizeEdge, nativeTitle);
     titleBar = clipped({window.x + resizeEdge, window.y + resizeEdge, window.w - 2 * resizeEdge, height}, bounds);
   }
   if (closeable) {
     const bool inTitleBar = titleBar.w > 2 * closeMargin && titleBar.h >= 24;
     const Rect inside = inTitleBar ? titleBar : clipped({window.x + inset, window.y + inset,
                                                         window.w - 2 * inset, window.h - 2 * inset}, bounds);
-    const int height = inTitleBar ? std::min(closeSize, inside.h - 2 * closeMargin) : closeSize;
+    const int height = inTitleBar ? std::min(closeSize, inside.h - 4) : closeSize;
     const int width = inTitleBar ? std::min(inside.w - 2 * closeMargin, std::clamp(window.w / 4, 110, 168)) : closeSize;
     const Rect button{inside.x + inside.w - width - (inTitleBar ? closeMargin : 0),
                       inside.y + (inTitleBar ? (inside.h - height) / 2 : 0), width, height};

@@ -29,6 +29,11 @@ int main() {
   check(marca::accent(false, true, true, true) == marca::kOemAccent &&
             marca::accent(false, true, false, true) == marca::Accent{0xDE / 255.0f, 0xAA / 255.0f, 0x7C / 255.0f},
           "the controller palette matches the active SpatialHub mode");
+  for (std::size_t i = 0; i < marca::kAccents.size(); ++i) {
+    const auto rgb = marca::accentRgb(marca::kAccents[i]);
+    const marca::Accent fromViewer{((rgb >> 16) & 255u) / 255.0f, ((rgb >> 8) & 255u) / 255.0f, (rgb & 255u) / 255.0f};
+    check(marca::palette(fromViewer) == static_cast<marca::Palette>(i), "the viewer's RGB8 record selects the matching surface palette");
+  }
   {
     using padlauncher::Action;
     padlauncher::State wheel{true, false, false, Action::None};
@@ -181,6 +186,9 @@ int main() {
     check(!guide.step({pad::View, pad::Event::Repeat}, 1.8) && guide.view() == View::Expanded, "a held button changes nothing until release");
     check(guide.step({pad::View, pad::Event::Release}, 2.3) && guide.view() == View::Folded, "one tap folds an expanded guide");
     check(!tap(2.5) && tap(2.7) && guide.view() == View::Expanded, "a fresh double tap reopens the folded guide");
+    check(guide.step({pad::B, pad::Event::Press}, 2.9) && guide.view() == View::Folded,
+          "B folds the expanded guide to return control to the game");
+    check(!guide.step({pad::B, pad::Event::Release}, 2.95), "releasing B does not reopen the guide");
     guide.reset();
     check(guide.view() == View::Hidden && !tap(3.0), "leaving the game clears the guide and any pending tap");
   }
@@ -228,10 +236,11 @@ int main() {
     const auto frame = padframe::layout(window, output, true, client);
     check(frame.canvas == padframe::Rect{118, 98, 804, 604} && frame.window == padframe::Rect{2, 2, 800, 600},
           "window frame follows a window on a secondary output with negative coordinates");
-    check(frame.titleBar.contains(frame.close) && frame.close.w >= 110 && frame.close.h == 44,
+    check(frame.titleBar.contains(frame.close) && frame.close.w >= 110 && frame.close.h == 23,
           "the wide close target stays inside the title bar");
-    check(frame.titleBar == padframe::Rect{7, 7, 790, 56} && !frame.titleBar.contains(3, 7) && !frame.titleBar.contains(20, 4),
-          "the larger title bar covers the native controls while leaving the top and side resize strips free");
+    check(frame.titleBar == padframe::Rect{7, 7, 790, 27} && !frame.titleBar.contains(20, 34) &&
+              !frame.closeInput().contains(3, 7) && !frame.closeInput().contains(775, 4),
+          "the decorated bar leaves the top and side resize strips and the app's first content row available");
     const auto moved = padframe::layout({-1770, 234, 800, 600}, output, true, {-1768, 266, 796, 566});
     check(moved.sameContent(frame) && moved.canvas.x != frame.canvas.x, "moving inside an output reuses the frame pixels");
     const auto resized = padframe::layout({-1770, 234, 950, 600}, output, true, {-1768, 266, 946, 566});
@@ -248,9 +257,9 @@ int main() {
     check(dragging.sameContent(frame) && dragging.canvas.y == -35 && dragging.canvas.x + dragging.canvas.w > output.w,
           "dragging beyond the top and right edges translates the same frame buffer");
     const auto settled = padframe::layout(crossing, output, true, crossingClient);
-    check(!dragging.sameContent(settled) && settled.titleBar.contains(settled.close) &&
+    check(!dragging.sameContent(settled) && settled.titleBar.w == 0 &&
               settled.close.x + settled.close.w <= settled.canvas.w && settled.close.y >= 0,
-          "after the drag, the visible title bar and close target return to the output");
+          "after the drag, the close target returns without covering content with a fabricated title bar");
     const auto clientDecorated = padframe::layout(window, output, true, window);
     check(clientDecorated.titleBar.w == 0 && clientDecorated.close.w > 0, "client-drawn chrome keeps its own controls");
     const auto hint = padframe::placementHint(clientDecorated);
@@ -266,6 +275,21 @@ int main() {
     available.adjustment = padframe::Adjustment::Available;
     check(available.titleBar.contains(available.grip()) && !available.grip().overlaps(available.close),
           "placement grip is inside the title bar next to the native drag region");
+    check(!available.grip().contains(350, 18) && !available.closeInput().contains(350, 18) &&
+              available.closeInput().contains(796, 18),
+          "native title drags pass through while the replaced button strip stays covered");
+    using Control = padframe::Control;
+    check(padframe::selectControl(Control::None, true, true) == Control::Grip &&
+              padframe::selectControl(Control::Grip, true, true) == Control::Close &&
+              padframe::selectControl(Control::Close, false, true) == Control::Grip &&
+              padframe::selectControl(Control::Grip, true, false) == Control::Grip,
+          "the first direction selects the grip, the next can select Close, and absent controls are skipped");
+    auto framelessFocus = clientDecorated;
+    framelessFocus.adjustment = padframe::Adjustment::Available;
+    check(!framelessFocus.grip().w && framelessFocus.gripTarget().w > 0, "the frameless grip appears only on entering with the d-pad");
+    framelessFocus.focus = Control::Grip;
+    check(framelessFocus.grip().w && !framelessFocus.grip().overlaps(framelessFocus.close),
+          "a frameless window shows the focused grip next to the SpatialHub close button");
     auto preview = available;
     preview.adjustment = padframe::Adjustment::MoveAndResize;
     check(preview.preview() && !preview.grip().w && !preview.sameContent(available),

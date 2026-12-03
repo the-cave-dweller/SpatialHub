@@ -10,6 +10,7 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <ctime>
 #include <string>
@@ -23,17 +24,43 @@ namespace marca {
 inline const char *nombre(bool sin3D) { return sin3D ? "ShaderHub" : "SpatialHub"; }
 
 using Accent = std::array<float, 3>;
+enum class Palette { SpatialHub, ShaderHub, Performance, Oem, Dlss };
+
+inline constexpr Accent kSpatialHubAccent{0.40f, 0.72f, 1.0f};
 inline constexpr Accent kShaderHubAccent{0.90f, 0.27f, 0.30f};
+inline constexpr Accent kPerformanceAccent{0xDE / 255.0f, 0xAA / 255.0f, 0x7C / 255.0f};
 inline constexpr Accent kOemAccent{0xA8 / 255.0f, 0x5C / 255.0f, 0xF6 / 255.0f};
+inline constexpr Accent kDlssAccent{0x76 / 255.0f, 0xB9 / 255.0f, 0.0f};
+
+inline constexpr std::array<Accent, 5> kAccents{
+    kSpatialHubAccent, kShaderHubAccent, kPerformanceAccent, kOemAccent, kDlssAccent};
 
 // A flat ShaderHub surface is red. SpatialHub uses purple for OEM, amber for Performance,
 // green for the DLSS feed, and blue for its other views.
+inline constexpr Palette palette(bool shaderHub, bool performance, bool oem, bool dlss) {
+  if (shaderHub) return Palette::ShaderHub;
+  if (oem) return Palette::Oem;
+  if (performance) return Palette::Performance;
+  if (dlss) return Palette::Dlss;
+  return Palette::SpatialHub;
+}
+
 inline constexpr Accent accent(bool shaderHub, bool performance = false, bool oem = false, bool dlss = false) {
-  if (shaderHub) return kShaderHubAccent;
-  if (oem) return kOemAccent;
-  if (performance) return {0xDE / 255.0f, 0xAA / 255.0f, 0x7C / 255.0f};
-  if (dlss) return {0x76 / 255.0f, 0xB9 / 255.0f, 0.0f};
-  return {0.40f, 0.72f, 1.0f};
+  return kAccents[static_cast<std::size_t>(palette(shaderHub, performance, oem, dlss))];
+}
+
+inline constexpr uint32_t accentRgb(const Accent &color) {
+  return (static_cast<uint32_t>(color[0] * 255.0f + 0.5f) << 16) |
+         (static_cast<uint32_t>(color[1] * 255.0f + 0.5f) << 8) |
+         static_cast<uint32_t>(color[2] * 255.0f + 0.5f);
+}
+
+// Separate overlays receive the same accent through an RGB8 runtime record.
+inline constexpr Palette palette(const Accent &color) {
+  const uint32_t rgb = accentRgb(color);
+  for (std::size_t i = 0; i < kAccents.size(); ++i)
+    if (rgb == accentRgb(kAccents[i])) return static_cast<Palette>(i);
+  return Palette::SpatialHub;
 }
 
 inline const float *rojo() { return kShaderHubAccent.data(); }
