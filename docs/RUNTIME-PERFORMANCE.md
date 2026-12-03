@@ -163,6 +163,57 @@ contention first. Any asynchronous replacement must publish a ready frame and pr
 texture until the Vulkan consumer has finished reading. Align the window and monitor
 capture entry points and diagnostics before comparing the two platforms.
 
+## Linux game depth and the captured frame
+
+Native and DLSS in the default game converter compare the current depth and its two
+predecessors with the luminance of the RGB copy submitted to the worker. The copy
+carries the dimensions and local PipeWire receipt time of the texture sampled by
+the readback. Its maximum age is 120 ms. Protocol v6 gives each depth slot sequence
+guards, but only the latest header carries the source. The layer can change that
+field before its GPU publishes the new pixels. After attachment, a source, profile
+or geometry change, a cut or a stale producer, the worker uses the newest complete
+map and waits for three subsequent depth publications under the observed layout.
+Transitions that occur entirely between observations have no per-slot provenance.
+
+For each candidate the worker checks both slot guards around sparse edge sampling.
+A distinct match must beat both alternatives. A low-contrast alternative with
+widespread edge support can veto a bright overlay. The selected slot is checked
+again during full decoding. Ambiguous evidence uses the newest complete depth and
+the original motion protection. Reused RGB copies cannot confirm a match. These
+are content comparisons across independent capture and game counters. The
+converter applies no estimated spatial offset, crop or jitter correction.
+
+Only the selected map is tested for finer alignment, on 64 lines per axis with a
+budget of 1,536 edge candidates. At least two separated bands on each axis must
+support it. A contradictory contour or an exhausted budget keeps the original
+smoothing. For a localized match and motion softness `s`, map softness is
+`min(s, 0.25)` and shader attenuation is its square. Otherwise both use `s`.
+The shader receives the reduced value only with a successfully uploaded map.
+An expired guide restores that map's original shader attenuation until replacement.
+Residual offsets smaller than the guide spacing and small features between the
+validation lines can escape detection.
+
+`ODYSSEYVK_DEPTH_PAIR=0|1|2` retains its forced lag. `ODYSSEYVK_GAME_DEPTH=before`
+retains newest selection and `new` retains the three-vote matcher. The existing
+motion thresholds and disable switch still apply. The focused CPU regression
+creates an exclusive shared-memory object owned by its own PID. Run from the
+repository root with a temporary home and a private IPC namespace, for example
+on Linux with Bubblewrap and a C++17 compiler.
+
+```bash
+bwrap --unshare-all --die-with-parent --new-session --ro-bind /usr /usr \
+  --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib /lib64 \
+  --ro-bind "$PWD" /src --proc /proc --dev /dev --tmpfs /dev/shm --tmpfs /tmp \
+  --dir /tmp/home --chdir /src -- /usr/bin/env -i PATH=/usr/bin:/bin \
+  HOME=/tmp/home LANG=C OMP_NUM_THREADS=1 sh -ec '
+    c++ -std=c++17 -O2 -fopenmp -pthread -ffunction-sections -fdata-sections \
+      tools/test_game_depth_alignment.cpp src/profjuego.cpp src/depth.cpp \
+      -Wl,--gc-sections -lrt -o /tmp/alignment
+    /tmp/alignment
+    for lag in 0 1 2; do ODYSSEYVK_DEPTH_PAIR=$lag /tmp/alignment manual; done
+    for mode in before new; do ODYSSEYVK_GAME_DEPTH=$mode /tmp/alignment $mode; done'
+```
+
 ## Naming and compatibility
 
 Use SpatialHub for the runtime, ShaderHub for the regular-display UI, and English for

@@ -883,6 +883,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
 }
 
 void DepthNet::cierra() {
+  invalidateGameAlignment();
 #ifdef HAVE_ORT
   if (impl_) { delete static_cast<OrtImpl *>(impl_); impl_ = nullptr; }
 #endif
@@ -1243,7 +1244,27 @@ static void softenMap(std::vector<float> &v, int n, float sigma) {
     }
 }
 
-bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &out, std::string *err) {
+void game_depth::softenMotion(std::vector<float> &map, int side, float motion) {
+  if (motion > 0.02f) softenMap(map, side, 1.6f * motion);
+}
+
+void DepthNet::invalidateGameAlignment() {
+  if (juego_ && juego_->trackingAlignment()) {
+    juego_->resetAlignment();
+    heldSource_ = -1;
+  }
+}
+
+bool DepthNet::localizedGameFrame() const {
+  return juego_ && juego_->localized();
+}
+
+bool DepthNet::associatedGameFrame() const {
+  return juego_ && juego_->trackingAlignment() && (juego_->aligned() || juego_->framesBack() > 0);
+}
+
+bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &out, std::string *err,
+                        game_depth::GuideCapture capture) {
 #ifdef HAVE_ORT
   if (!ready_ || !rgba || w < 2 || h < 2) return false;
   OrtImpl *im = (OrtImpl *)impl_;
@@ -1324,6 +1345,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   std::vector<Ort::Value> outs;
   std::vector<float> dRe, dSinRed, dJuego;
   FineDepth fineDepth;
+  bool guideCut = corteImagen, sampledChange = false;
   /* (v1.43) is the image still? Points of the small copy whose brightness changed since the previous map. MEASURED with a
      scene of slanted posts (probe 15, share of wrong points next to the edges): with a still image the fine map 3.5 % and
      the 518 one 5.0 %, and the line of an edge wanders 0.6 px instead of 0.9; with the image 6 px ahead of the map, 11.0 and
@@ -1333,6 +1355,8 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     if (guiaAntes_.size() == guia_.size())
       for (size_t i = 0; i < guia_.size(); i += 5) changed += std::fabs(guia_[i] - guiaAntes_[i]) > 0.06f, seen++;
     const float share = seen ? (float)changed / (float)seen : 1.0f;
+    sampledChange = changed > 0;
+    guideCut = guideCut || share > 0.55f;
     oemCut_ = oemCut_ || share > 0.55f;   /* (v1.48) the whole image is another: for the OEM mode's plane */
     /* and it has to hold for 0.4 s: going from one map to the other remakes its image on the card */
     const double tNow = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -1375,6 +1399,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   /* (v1.13, phase 2) the game's depth, the one DLSS gets, if the viewer is over a game and the layer is writing it (see
      profjuego.h): exact, without flicker and without spending the network */
   bool delJuego = false;
+  bool sameImage = false;
   const bool oemAsked = oem_.load();
   if (quiereJuego() && permitirJuego_.load()) {
     if (!juego_) juego_ = new ProfundidadJuego;
@@ -1386,22 +1411,29 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       const char *e = entornoOdyssey("ODYSSEYVK_FINE_MAP");
       return !(e && e[0] == '0');
     }();
-    /* (v1.45) the native one (the game's most used buffer) as Rodolfo had it in their last Cyberpunk (1.24): the last depth,
-       the 518 map and the two planes, without pairing nor the finer map («esa en especifico reviertela por esa»). (v1.47)
-       and DLSS's too */
-    const bool nativeAsBefore = gameDepthMode() != GameDepth::kNew;
-    delJuego = juego_->leer(dJuego, sz_, kFine && still && !nativeAsBefore ? &fineDepth : nullptr, nativeAsBefore ? nullptr : &guia_);
+    const GameDepth mode = gameDepthMode();
+    const bool associate = mode == GameDepth::kNow && !sinRed_ && !oemAsked && capture.size.valid();
+    sameImage = !sampledChange && guiaAntes_.size() == guia_.size() &&
+                std::memcmp(guiaAntes_.data(), guia_.data(), guia_.size() * sizeof(float)) == 0;
+    if (!associate || guideCut || prev_.empty()) invalidateGameAlignment();
+    const bool tracking = juego_->trackingAlignment();
+    delJuego = juego_->leer(dJuego, sz_, kFine && still && mode == GameDepth::kNew ? &fineDepth : nullptr,
+                            associate || mode == GameDepth::kNew ? &guia_ : nullptr, capture, !sameImage);
+    if (tracking && !juego_->trackingAlignment()) heldSource_ = -1;
     if (!delJuego) fineDepth = FineDepth{};
-  }
+  } else invalidateGameAlignment();
   /* (v1.48) THE SAME IMAGE, THE SAME DEPTH. With the capture stopped (or a picture sent again), the map went on with the game's
      depth over a still image, and the edges of what moved crossed it like transparent strips (Rodolfo). Where the image has
      been exactly the same for 0.12 s, its depth stays too; with the game paused it also takes the antialiasing's shimmer off */
   if (delJuego) {
     const double tH = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (guiaAntes_.size() != guia_.size() || std::memcmp(guiaAntes_.data(), guia_.data(), guia_.size() * sizeof(float)) != 0) imageChangedAt_ = tH;
+    if (!sameImage) imageChangedAt_ = tH;
     const int source = fuenteJuego() + (oemAsked ? 10 + (int)std::lround(1000.0f * oemBehind_.load()) : 0);
-    if (tH - imageChangedAt_ > 0.12 && heldSource_ == source && heldGame_.size() == dJuego.size() && usandoJuego_.load() && !juego_->flat() && fineDepth.w == 0) {
+    if (juego_->trackingAlignment() && !juego_->historyReady()) {
+      heldSource_ = -1;  // A frozen image must not resurrect a map from the previous layout.
+    } else if (tH - imageChangedAt_ > 0.12 && heldSource_ == source && heldGame_.size() == dJuego.size() && usandoJuego_.load() && !juego_->flat() && fineDepth.w == 0) {
       dJuego = heldGame_;
+      juego_->forgetMatch();
     } else {
       heldGame_ = dJuego, heldSource_ = source;
     }
@@ -1438,7 +1470,8 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     std::fflush(stdout);
   }
   if (delJuego) {
-    if (const float soft = motionSoft_.load(); soft > 0.02f && gameDepthMode() == GameDepth::kNow) softenMap(dJuego, sz_, 1.6f * soft);
+    if (gameDepthMode() == GameDepth::kNow)
+      game_depth::softenMotion(dJuego, sz_, game_depth::motionSoftness(motionSoft_.load(), juego_->localized()).map);
     d = dJuego.data();
     n = plane;
     tRed1 = std::chrono::steady_clock::now();
@@ -1980,7 +2013,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
                 sz_, sz_, dev_.c_str(), msRed_, msIir_, msFilt_, msPlano_, msSubida_, ms_);
   return true;
 #else
-  (void)rgba, (void)w, (void)h, (void)out;
+  (void)rgba, (void)w, (void)h, (void)out, (void)capture;
   if (err) *err = "sin ONNX Runtime";
   return false;
 #endif

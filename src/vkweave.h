@@ -6,6 +6,7 @@
 
 #include "frame.h"
 #include "frame_trace.h"
+#include "game_depth_frame.h"
 #include "haz.h"
 #include "haz_clock.h"
 #include <chrono>
@@ -168,8 +169,8 @@ public:
   /* (v1.26) the small copy for the network, the same: it is requested, the next frame's command list paints and copies it
      and it is picked up a few frames later. See readSmall in vkweave.cpp */
   /* (2.0) `part`, x, y, width and height from 0 to 1: the copy is of that part of the image alone */
-  bool pedirChico(std::string *err, const float *part = nullptr, bool whole = false);
-  bool tomarChico(std::vector<uint8_t> &rgba);
+  bool pedirChico(std::string *err, const float *part = nullptr, bool whole = false, game_depth::GuideCapture guide = {});
+  bool tomarChico(std::vector<uint8_t> &rgba, game_depth::GuideCapture *guide = nullptr);
   bool chicoPendiente() const { return chicoEstado_ != 0; }
   int fuenteAncho() const;
   int fuenteAlto() const;
@@ -456,6 +457,7 @@ private:
   /* (v1.26) the small copy without waiting (0 nothing, 1 requested, 2 recorded in frame chicoCuadro_) and the map to be
      copied */
   float smallPart_[4] = {0, 0, 0, 0};   /* (2.0) the part of the image the requested copy is of; width 0 = all of it */
+  game_depth::GuideCapture smallGuide_;
   float scene_[2] = {0.0f, 0.0f};
   bool scenes_ = false;
   VkImg revealImage_{};

@@ -7,11 +7,13 @@
    layer is not there, another game without DLSS), it goes back to the network by itself. */
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
 
+#include "game_depth_frame.h"
 #include "oem.h"
 
 /* (v1.14, protocol v6) the layer's FPS cap requested by the viewer (Settings → Smoothness, `capa_fps_tope`): it is written
@@ -24,7 +26,8 @@ void ponerHudPlano(bool si);
    2 = the most used buffer (v1.48: by default) */
 void ponerFuenteJuego(int source);
 int fuenteJuego();
-/* (v1.47) how the game's depth (DLSS's and the native one) is treated. By default, kNow: the last depth, the 518 map, the two
+/* (v1.47) how the game's depth (DLSS's and the native one) is treated. By default, kNow: depth associated with the worker's
+   RGB guide when supported by the ring, otherwise the last depth; the 518 map, the two
    planes and, in the refining, the colours of the image of now. Rodolfo, with Raji: «mi nativa es mejor que el DLSS, pero peor
    que la neural» and «DLSS in movement looks terrible». ODYSSEYVK_GAME_DEPTH=before (as before 1.43: with the map's colours) or
    new (1.45's: pairing by frame, finer map and the exact cut), to compare */
@@ -42,6 +45,8 @@ struct FineDepth {
   std::vector<float> v;
 };
 
+namespace game_depth { class EdgeGuide; }
+
 class ProfundidadJuego {
 public:
   ProfundidadJuego() = default;
@@ -53,11 +58,15 @@ public:
      frame squashed into a square, like the small copy). False if no game is writing, if the latest is over half a second
      old or if the frame came out half written. Each call tells the layer that someone is reading (its heartbeat): without
      it, the layer does not copy. */
-  bool leer(std::vector<float> &cercania, int lado, struct FineDepth *fine = nullptr, const std::vector<float> *guide = nullptr);
-  /* (v1.45) with `guide` (the luminance of the image the map is for, lado x lado), it is paired by frame: of the last three
-     depths, the one whose edges fall best on the image's edges is taken (pairFrame); without it, the last one. How many
-     frames back it is taken now, for the log */
-  int framesBack() const { return pairBack_; }
+  bool leer(std::vector<float> &cercania, int lado, FineDepth *fine = nullptr, const std::vector<float> *guide = nullptr,
+            game_depth::GuideCapture capture = {}, bool imageChanged = true);
+  int framesBack() const { return readBack_; }
+  bool aligned() const { return history_.confirmed >= 0; }
+  bool localized() const { return history_.localized; }
+  void forgetMatch() { history_.localized = false; history_.confirmed = history_.previousLag = -1; }
+  bool trackingAlignment() const { return history_.first != 0; }
+  bool historyReady() const { return history_.first && history_.latest - history_.first >= 3; }
+  void resetAlignment() { history_ = {}; }
   /* what was read last time, for the log: «1920x1080 D32_SFLOAT, Z invertida» */
   const std::string &descripcion() const { return desc_; }
   /* (v1.43) the last thing read has no scene (a menu, a loading screen): it goes flat */
@@ -104,6 +113,15 @@ private:
                 const std::vector<float> &guide);
   int pairBack_ = 0, pairVotes_ = 0, pairNext_ = 0;
   float pairScore_[3] = {0.0f, 0.0f, 0.0f};
+  struct AlignmentHistory {
+    std::array<uint64_t, 11> layout{};
+    game_depth::GuideCapture::Clock::time_point lastGuide{};
+    uint64_t first = 0, latest = 0;
+    int previousLag = -1, confirmed = -1;
+    bool localized = false;
+  } history_;
+  int readBack_ = 0;
+  int matchSlots(uint64_t seq, uint32_t bpp, uint64_t stride, uint32_t format, const game_depth::EdgeGuide &edges) const;
   double tasaDesde_ = 0.0;
   uint64_t tasaSeq0_ = 0, tasaPres0_ = 0;
   float fpsJuego_ = 0.0f, fpsCapa_ = 0.0f;

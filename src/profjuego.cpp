@@ -1,5 +1,6 @@
 /* profjuego.cpp — see profjuego.h and capa/protocolo.h */
 #include "profjuego.h"
+#include "game_depth_alignment.h"
 #include "motas.h"
 #include "depth_reduce.h"
 
@@ -19,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 
 namespace {
 std::string nombreShm() {
@@ -96,6 +98,7 @@ void ProfundidadJuego::cerrar() {
   tam_ = 0;
   inodo_ = 0;
   ultimoSeq_ = 0;
+  resetAlignment();
 }
 
 bool ProfundidadJuego::abrir() {
@@ -212,10 +215,41 @@ int ProfundidadJuego::pairFrame(uint64_t seq, uint32_t w, uint32_t h, uint32_t b
   return pairBack_;
 }
 
-bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *fine, const std::vector<float> *guide) {
-  if (lado < 2 || !abrir()) return false;
+int ProfundidadJuego::matchSlots(uint64_t seq, uint32_t bpp, uint64_t stride, uint32_t format,
+                                 const game_depth::EdgeGuide &edges) const {
+  std::array<game_depth::EdgeScore, ODVK_PROF_HUECOS> scores{};
+  for (unsigned back = 0; back < scores.size(); ++back) {
+    const uint64_t id = seq - back;
+    const uint8_t *slot = base_ + ODVK_PROF_CABECERA + (id % scores.size()) * stride;
+    if (*reinterpret_cast<const volatile uint64_t *>(slot + stride - 8) != id) return -1;
+    std::atomic_thread_fence(std::memory_order_acquire);
+    const uint8_t *data = slot + ODVK_PROF_DATOS;
+    if (bpp == 2) {
+      const auto *z = reinterpret_cast<const uint16_t *>(data);
+      scores[back] = edges.score([z](size_t i) { return z[i] / 65535.0f; });
+    } else if (format == 125 || format == 129) {
+      const auto *z = reinterpret_cast<const uint32_t *>(data);
+      scores[back] = edges.score([z](size_t i) { return (z[i] & 0xffffffu) / 16777215.0f; });
+    } else {
+      const auto *z = reinterpret_cast<const float *>(data);
+      scores[back] = edges.score([z](size_t i) { return z[i]; });
+    }
+    std::atomic_thread_fence(std::memory_order_acquire);
+    if (*reinterpret_cast<const volatile uint64_t *>(slot) != id || !scores[back].comparable) return -1;
+  }
+  return game_depth::choose(scores, history_.previousLag);
+}
+
+bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *fine, const std::vector<float> *guide,
+                            game_depth::GuideCapture capture, bool imageChanged) {
+  const int lastLag = history_.confirmed;
+  history_.confirmed = -1;
+  history_.localized = false;
+  readBack_ = 0;
+  auto unavailable = [this] { resetAlignment(); return false; };
+  if (lado < 2 || !abrir()) return unavailable();
   volatile OdvkProfCabecera *c = (volatile OdvkProfCabecera *)base_;
-  if (c->magia != ODVK_PROF_MAGIA || c->version != ODVK_PROF_VERSION) return false;
+  if (c->magia != ODVK_PROF_MAGIA || c->version != ODVK_PROF_VERSION) return unavailable();
   /* the game is alive. If it died without deleting it (Cyberpunk exits without destroying its Vulkan device: MEASURED, 24 MB
      were left in /dev/shm), the viewer deletes it */
   if (c->pid <= 0 || (::kill((pid_t)c->pid, 0) != 0 && errno == ESRCH)) {
@@ -232,12 +266,16 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
      one: it is not taken */
   const int source = g_depthSource.load();
   c->lectorFuente = (uint32_t)source;
-  if (c->ultimoSeq != 0 && ((source == 1 && c->origen == 1) || (source == 2 && c->origen == 0))) return false;
+  const uint32_t origin = c->origen;
+  if (c->ultimoSeq != 0 && ((source == 1 && origin != 0) || (source == 2 && origin != 1))) return unavailable();
   const uint32_t w = c->ancho, h = c->alto, bpp = c->bytesPunto, huecos = c->huecos;
   const uint64_t tamHueco = c->tamHueco;
+  const uint32_t formato = c->formato;
+  const int32_t pid = c->pid;
   if (w < 2 || h < 2 || (bpp != 2 && bpp != 4) || huecos == 0 ||
-      ODVK_PROF_CABECERA + (uint64_t)huecos * tamHueco > tam_ || ODVK_PROF_DATOS + (uint64_t)w * h * bpp + 8 > tamHueco)
-    return false;
+      tamHueco < ODVK_PROF_DATOS + 8 || tamHueco % 8 || tamHueco > (tam_ - ODVK_PROF_CABECERA) / huecos ||
+      (uint64_t)w * h > (tamHueco - ODVK_PROF_DATOS - 8) / bpp)
+    return unavailable();
   const uint64_t seq = c->ultimoSeq;
   const double t = segundos();
   /* (protocol v4) the FPS of the game and of the layer, per second: what their two counters advanced */
@@ -251,23 +289,23 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
       tasaDesde_ = t, tasaSeq0_ = seq, tasaPres0_ = pres;
     }
   }
-  if (seq == 0) return false;
+  if (seq == 0) return unavailable();
+  const bool stale = t - cuandoCambio_ > 0.5;
   if (seq != ultimoSeq_) {
     ultimoSeq_ = seq;
     cuandoCambio_ = t;
-  } else if (t - cuandoCambio_ > 0.5) {
-    return false;   /* nothing new in half a second: the game is paused or the layer stopped copying */
+  } else if (stale) {
+    return unavailable();   /* nothing new in half a second: the game is paused or the layer stopped copying */
   }
   /* that number's slot, with its check (see protocolo.h) */
   const size_t n = (size_t)w * h;
-  const uint32_t formato = c->formato;
   dep_.resize(n);
   /* (v1.47) straight from the shared memory to floats, in four threads: 12 ms in one went for copying the 15 MB, then making
      them floats, then walking over them again. In a float depth, only what is in 0..1 is valid: see below */
   auto take = [&](uint64_t s, size_t &bad) {
     const uint8_t *hueco = base_ + ODVK_PROF_CABECERA + (s % huecos) * tamHueco;
-    std::atomic_thread_fence(std::memory_order_acquire);
     if (*(volatile const uint64_t *)(hueco + tamHueco - 8) != s) return false;
+    std::atomic_thread_fence(std::memory_order_acquire);
     const uint8_t *data = hueco + ODVK_PROF_DATOS;
     size_t malos = 0;
     if (bpp == 2) {
@@ -304,12 +342,51 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     const char *e = std::getenv("ODYSSEYVK_DEPTH_PAIR");
     return e && e[0] >= '0' && e[0] <= '2' && e[1] == '\0' ? e[0] - '0' : -1;
   }();
-  int back = 0;
-  if (kPair >= 0) back = kPair;
-  else if (guide && seq > 2) back = pairFrame(seq, w, h, bpp, huecos, tamHueco, formato, lado, *guide);
+  const bool knownDepth = bpp == 2 ? formato == 124 || formato == 128 :
+                          formato == 125 || formato == 126 || formato == 129 || formato == 130;
+  const bool associate = kPair < 0 && gameDepthMode() == GameDepth::kNow && !engine_ && source != 0 && knownDepth &&
+                         capture.size.valid() && capture.source == source && guide && guide->size() == size_t(lado) * lado && lado >= 64 &&
+                         w >= 64 && h >= 64 && huecos == ODVK_PROF_HUECOS;
+  int match = -1, back = 0;
+  std::optional<game_depth::EdgeGuide> edges;
+  if (associate) {
+    const std::array<uint64_t, 11> layout = {uint32_t(pid), origin, w, h, bpp, formato, tamHueco, uint32_t(lado),
+                                             uint32_t(capture.size.width), uint32_t(capture.size.height), capture.profile};
+    // v6 publishes origin on the CPU before the GPU can publish its depth. It
+    // labels no individual slot. Quarantine the entire ring at this boundary.
+    if (history_.layout != layout || seq < history_.latest || stale) {
+      resetAlignment();
+      history_.layout = layout;
+      history_.first = seq;
+    } else if (seq > history_.latest) {
+      history_.previousLag = seq - history_.latest <= ODVK_PROF_HUECOS ? lastLag : -1;
+    }
+    history_.latest = seq;
+    if (capture.received > history_.lastGuide && capture.fresh()) {
+      if (historyReady() && imageChanged) {
+        edges.emplace(guide->data(), lado, w, h, capture.size);
+        match = matchSlots(seq, bpp, tamHueco, formato, *edges);
+      }
+      history_.lastGuide = capture.received;
+    }
+    if (match >= 0) back = match;
+    else history_.previousLag = -1;
+  } else {
+    resetAlignment();
+    if (kPair >= 0) back = kPair;
+    else if (guide && gameDepthMode() == GameDepth::kNew && seq > 2)
+      back = pairFrame(seq, w, h, bpp, huecos, tamHueco, formato, lado, *guide);
+  }
   size_t malos = 0;
-  if (seq <= (uint64_t)back || !take(seq - (uint64_t)back, malos)) {
-    if (back == 0 || !take(seq, malos)) return false;
+  if (seq <= (uint64_t)back || !take(seq - (uint64_t)back, malos) || (match > 0 && malos > n / 1000)) {
+    if (back == 0 || !take(seq, malos)) return unavailable();
+    back = 0;
+    match = history_.previousLag = -1;
+  }
+  if (associate && (c->origen != origin || c->pid != pid || c->ancho != w || c->alto != h || c->formato != formato ||
+                    c->bytesPunto != bpp || c->tamHueco != tamHueco || c->huecos != huecos ||
+                    c->ultimoSeq < seq || g_depthSource.load() != source)) {
+    return unavailable();
   }
   if (malos > n / 1000) {
     descartados_++;
@@ -321,8 +398,9 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
                   malos, n, (unsigned long long)descartados_);
       std::fflush(stdout);
     }
-    return false;
+    return unavailable();
   }
+  readBack_ = back;
   const std::vector<float> &dep = dep_;
   /* reversed or normal Z: the sky is cleared to the far end (0 with reversed Z, 1 with normal); without sky, the ground
      (below) is usually nearer than what is above. Both are linear in 1/distance, like the disparity the network gives: the
@@ -409,12 +487,16 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
   const float scene = (float)muestra.size() / (float)(m / 3 + 1);
   flat_ = scene < (flat_ ? 0.14f : 0.08f);
   if (flat_) {
+    if (associate) {
+      resetAlignment();
+      porUso_ = origin == 1;
+    }
     std::fill(cercania.begin(), cercania.end(), 0.0f);
     desc_ = std::to_string(w) + "x" + std::to_string(h) + " " + nombreFormato(formato) + ", sin escena";
     engineCut_ = engine_;   /* (v1.48) when the menu closes, the screen's plane is the scene's at once */
     return true;
   }
-  if (muestra.size() < 64) return false;
+  if (muestra.size() < 64) return unavailable();
   const auto nearnessAt = [&muestra](size_t k) {
     std::nth_element(muestra.begin(), muestra.begin() + (long)k, muestra.end());
     return muestra[k];
@@ -464,7 +546,9 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
   }
   desc_ = std::to_string(w) + "x" + std::to_string(h) + " " + nombreFormato(formato) + ", Z " +
           (invertida ? "invertida" : "normal");
-  porUso_ = ((const volatile OdvkProfCabecera *)base_)->origen == 1;   /* (v1.18) without DLSS: protocolo.h */
+  history_.confirmed = match >= 0 && capture.fresh() ? match : -1;
+  history_.localized = aligned() && edges->localized(dep_.data());
+  porUso_ = (associate ? origin : c->origen) == 1;
   return true;
 }
 

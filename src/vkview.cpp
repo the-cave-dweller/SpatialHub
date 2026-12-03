@@ -4235,9 +4235,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   VkWeave wv;
 #ifdef HAVE_CAPTURE
   const auto acceptedCapture = [&](const CapturedFrame &frame) {
-    if (!traceFrames) return frame_trace::Capture{};
+    if (!traceFrames && (opts.desktop || ui.esJuego != 1)) return frame_trace::Capture{};
     const frame_trace::Capture identity{frame.sequence, frame.processingStartedAt};
     wv.identifyPendingCapture(identity);
+    if (!traceFrames) return frame_trace::Capture{};
     frameTrace.accept(identity);
     return identity;
   };
@@ -4431,6 +4432,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        bool apoyar = false;
        float ganancia = 0.0f, apoyoFijo = -1.0f;
        bool juego = false;   /* the window is a game: the signs, with the games' rule (v1.13) */
+       game_depth::GuideCapture guideCapture;
      } trabajo;
      bool hayTrabajo = false, enCurso = false, salir = false;
      std::vector<uint8_t> mapa;   /* map finished and waiting to be uploaded */
@@ -4479,7 +4481,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          }
          std::vector<uint8_t> m;
          std::string e;
-         const bool ok = t.red->estimate(t.copia.data(), t.sz, t.sz, m, &e);
+         const bool ok = t.red->estimate(t.copia.data(), t.sz, t.sz, m, &e, t.guideCapture);
          float frac = 0.0f;
          std::vector<uint8_t> mk, sal;
          int gw = 0, gh = 0, sLado = 0;
@@ -4620,7 +4622,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         hand (< 0 = the one the network gets from this very frame): with that the per-eye hole filling is done here, off the
         drawing thread (v0.69). */
      void arrancar(DepthNet *red, const uint8_t *chico, int sz, bool apoyar, float ganancia, float apoyoFijo,
-                   bool juego = false) {
+                   bool juego, game_depth::GuideCapture guideCapture) {
        {
          std::lock_guard<std::mutex> g(candado);
          trabajo.red = red;
@@ -4630,6 +4632,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          trabajo.ganancia = ganancia;
          trabajo.apoyoFijo = apoyoFijo;
          trabajo.juego = juego;
+         trabajo.guideCapture = guideCapture;
          hayTrabajo = true;
          terminado = false;
          error.clear();
@@ -4665,6 +4668,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        return fuera.empty() ? -1 : 1;
      }
    } hiloRed;
+   uint64_t gameGuideProfile = 1;
+   game_depth::GuideCapture readyGuide, submittedGuide, displayedGuide;
+   float displayedMotion = 0.0f;
+   const auto restoreGameMotion = [&] {
+     if (displayedGuide.size.valid()) wv.setExactDepth(4.0f + 0.99f * displayedMotion);
+     displayedGuide = {};
+   };
+   const auto currentGameView = [&]() -> game_depth::GuideCapture {
+     if (opts.desktop || wv.mediaFuente() || ui.esJuego != 1 || ui.oemOn || red.sinRed() || !red.gameDepthWanted() ||
+         gameDepthMode() != GameDepth::kNow) return {};
+     return {{wv.fuenteAncho(), wv.fuenteAlto()}, fuenteJuego(), gameGuideProfile};
+   };
   /* The two networks of button 1 / 2: the one the service sends (--modelo) and the other (--alterno). What does not come by
      flag is filled in by convention if the file is in its folder. */
   auto anotarRed = [&](const std::string &r) {
@@ -6565,6 +6580,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         textoAncla = !textoAncla;
         hiloRed.esperar();
         red.reset();   /* the old map already brought the support inside: do not mix it with the new one */
+        ++gameGuideProfile;
         std::printf("[rotulos] %s\n", textoAncla ? "apoyados en el plano de la pantalla (R los suelta)"
                                                  : "soltados: llevan la profundidad que le da la red (R los apoya)");
         std::fflush(stdout);
@@ -6587,6 +6603,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           hiloRed.recoger(tiro, msTiro, eTiro);
         }
         red.reset();
+        ++gameGuideProfile;
         hiloRed.memoriaTexto.olvidar();
         wv.setMediaFuente(media);
         wv.dropDepthMap();
@@ -6681,6 +6698,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     red.setOem(ui.oemOn, oem::behind(ui.hud.state().popout));
     if (ui.depthSourceAsked) {
+      ++gameGuideProfile;
       const int src = ui.depthSourceAsked;
       ui.depthSourceAsked = 0;
       ui.oemOn = false;   /* (v1.48) choosing a mode takes the OEM one off, and its notice */
@@ -8901,9 +8919,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          asked for, the next frame's order paints it and it is collected some frames later, without waiting */
       static bool chicoPedido = false;
       bool chicoListo = false;
+      if (displayedGuide.size.valid() && !displayedGuide.currentFor(currentGameView())) {
+        restoreGameMotion();
+      }
       if (chicoPedido) {
         const double tLee0 = glfwGetTime();
-        if (wv.tomarChico(chico)) {
+        if (wv.tomarChico(chico, &readyGuide)) {
           chicoPedido = false, chicoListo = true;
           smallCopyReady = true, smallCopyAt = now;
           medLeeMs += (glfwGetTime() - tLee0) * 1000.0;
@@ -8916,14 +8937,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* the small copy goes on being asked for all the time: it is only for the signs and the stillness of the image */
         if (newSource && wv.hasSource() && now - smallCopyAt >= 1.0 / 70.0) {
           std::string cerr;
-          if (wv.pedirChico(&cerr)) chicoPedido = true;
+          if (wv.pedirChico(&cerr, nullptr, false, currentGameView())) chicoPedido = true;
         }
       } else if (!hiloRed.ocupado && tocaMapa && ((newSource && convSalto >= cadaConv) || now - ultimaEstim > 0.5) &&
                  wv.hasSource()) {
         convSalto = 0;
         ultimaEstim = now;
         std::string cerr;
-        if (wv.pedirChico(&cerr)) {
+        if (wv.pedirChico(&cerr, nullptr, false, currentGameView())) {
           chicoPedido = true;
         } else if (++convFallos == 1 || convFallos % 100 == 0) {
           std::fprintf(stderr, "[conversor] no se pudo pedir el cuadro pequeno (%d): %s\n", (int)convFallos, cerr.c_str());
@@ -8943,8 +8964,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           red.setPlanos(ui.tune.planos);
           red.setMuestras(ui.tune.muestras);
           red.setPermitirJuego(sobreJuego(ui));   /* DLSS's depth, if the layer writes it (v1.13) */
+          submittedGuide = readyGuide.sameView(currentGameView()) ? readyGuide : game_depth::GuideCapture{};
           hiloRed.arrancar(&red, chico.data(), wv.converterSize(), textoAncla, wv.converterGain(),
-                           apoyoAuto ? -1.0f : wv.converterRef(), sobreJuego(ui));
+                           apoyoAuto ? -1.0f : wv.converterRef(), sobreJuego(ui), submittedGuide);
         } else if (++convFallos == 1 || convFallos % 100 == 0) {
           std::fprintf(stderr, "[conversor] no se pudo leer el cuadro pequeno (%d): %s\n", (int)convFallos,
                        cerr.c_str());
@@ -8959,7 +8981,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       int salLado = 0, rgW = 0, rgH = 0;
       const int estado = hiloRed.recoger(mapa, msHecho, errHecho, &mascara, &masW, &masH, &fracTexto, &mapaRG,
                                          &salRejilla, &salLado, &rgW, &rgH);
-      if (estado == 1) {
+      const bool obsolete = estado == 1 && red.associatedGameFrame() && !submittedGuide.currentFor(currentGameView());
+      if (obsolete || estado < 0) {
+        red.invalidateGameAlignment();
+        restoreGameMotion();
+      }
+      if (estado == 1 && !obsolete) {
         convMs = msHecho;
         g_mapaMs = msHecho;
         g_mapasHechos++;                 /* (v1.16) for the debug view's maps per second */
@@ -8970,12 +8997,21 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const char *e = std::getenv("ODYSSEYVK_EXACT_DEPTH");
           return !(e && e[0] == '0');
         }();
-        wv.setExactDepth(!red.usandoJuego() ? 1.0f : gameDepthMode() == GameDepth::kNow ? 4.0f + 0.99f * red.motionSoft() : gameDepthMode() == GameDepth::kBefore ? 3.0f : kExactDepth ? 2.0f : 1.0f);
         const bool subido = rgW > 0 && mapaRG.size() == (size_t)rgW * (size_t)rgH * 4u
                                 ? wv.setDepthMapGuia(mapaRG.data(), rgW, rgH, &cerr)
                                 : mapaRG.size() == mapa.size() * 2
                                       ? wv.setDepthMapRG(mapaRG.data(), red.size(), red.size(), &cerr)
                                       : wv.setDepthMap(mapa.data(), red.size(), red.size(), &cerr);
+        if (subido) {
+          const bool localized = red.localizedGameFrame();
+          displayedGuide = localized ? submittedGuide : game_depth::GuideCapture{};
+          displayedMotion = red.motionSoft();
+          const float shaderSoft = game_depth::motionSoftness(displayedMotion, localized).shader;
+          wv.setExactDepth(!red.usandoJuego() ? 1.0f : gameDepthMode() == GameDepth::kNow ? 4.0f + 0.99f * shaderSoft : gameDepthMode() == GameDepth::kBefore ? 3.0f : kExactDepth ? 2.0f : 1.0f);
+        } else {
+          red.invalidateGameAlignment();
+          restoreGameMotion();
+        }
         /* the debug view (v1.12): this very map's saliency; without it set it is not uploaded */
         if (subido && (wv.verProfundidad() || ui.compactDepth) && salLado > 0) {
           std::string se;
@@ -9654,6 +9690,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             const bool keyStays = !ui.gameKey.empty() && ui.gameKey.find_first_not_of("0123456789") == std::string::npos;
             if (!key.empty() && key != ui.gameKey && !keyStays && red.ready()) {
               ui.gameKey = key;
+              ++gameGuideProfile;
               const std::string own = depthmem::modeOf(key), mode = own.empty() ? depthmem::modeOf("*") : own;
               const int src = depthmem::sourceOf(mode);
               ui.fromMemory = true;
