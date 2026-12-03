@@ -142,7 +142,7 @@ jobs:
           name: native-${{ strategy.job-index }}
           path: native-packages/
           if-no-files-found: error
-          retention-days: 2
+          retention-days: 7
 
   publish:
     name: Upload the packages

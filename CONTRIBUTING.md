@@ -60,6 +60,42 @@ Keep desktop integration IDs, saved profiles, calibration lookups and file forma
 
 ## Prebuilt packages
 
-After each push to `main`, run `tools/paquete.sh`: it builds that commit on this machine and uploads its package to the
-`paquetes` pre-release, which `spatialhub update` uses instead of building when it fits the computer (it builds from the
-source otherwise). `tools/paquete.sh COMMIT --local DIR` leaves it in a folder without uploading.
+The distribution workflow builds on pushes to `main`. It uploads the source installer's
+archives to the `paquetes` pre-release and keeps the seven native CI artifacts for seven
+days. The retention change applies to new artifacts. A release maintainer can reuse an
+existing successful run while its artifacts are available.
+
+### Prepare native release assets
+
+From a checkout containing the chosen commit, supply the distribution workflow run ID,
+its full commit SHA, and a new local directory. The download requires GitHub CLI with
+Actions read access. Both forms print the verified JSON manifest to standard output.
+
+```sh
+python3 tools/verify-native-release.py --run-id "$RUN_ID" --sha "$COMMIT" --download ./native-run
+python3 tools/verify-native-release.py --run-id "$RUN_ID" --sha "$COMMIT" ./native-run
+```
+
+The second command works offline with the saved REST run metadata (`run.json`) and the
+original `native-0` through `native-6` directories. Keep these together as one trusted
+download. The expected version comes from `VERSION` at the full commit. Each artifact
+must contain one x86-64 package and its matching checksum. The Fedora rolling slot uses
+the version in its filename and must be distinct from Fedora 44. The manifest lists the
+tag, intended release URL, artifact directories, package names and SHA-256 digests.
+
+For an approved release candidate, use the draft for the manifest's tag, creating it
+explicitly if necessary. Confirm the repository's tag points to the manifest commit.
+Attach the seven listed packages to that draft. To compare GitHub's uploaded asset digests
+with the local files, use a checkout containing the repository tag and save the draft's
+REST metadata by its numeric release ID (requires read access to the draft).
+
+```sh
+gh api "repos/the-cave-dweller/SpatialHub/releases/$RELEASE_ID" > draft.json
+python3 tools/verify-native-release.py --run-id "$RUN_ID" --sha "$COMMIT" --draft-json draft.json ./native-run
+```
+
+Run the draft check again with fresh metadata after any asset change. Publication as
+the stable latest release is a separate maintainer approval. Native installations use
+the assets of that versioned release with the distribution's package manager.
+
+Run the offline fixtures with `python3 tools/tests/test_native_release.py -v`.
