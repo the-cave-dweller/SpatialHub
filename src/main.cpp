@@ -7836,8 +7836,7 @@ public:
     if (!dx && !dy) return;
     const bool anchored = overlay_->padWindowHasAnchor();
     if (anchored) motionEnds_ = Clock::now() + std::chrono::milliseconds(120);
-    if (painted_.canvas.w != lastWindow_.w + 2 * padframe::kOutlinePadding ||
-        painted_.canvas.h != lastWindow_.h + 2 * padframe::kOutlinePadding) return;
+    if (!painted_.fullCanvas) return;
     auto canvas = painted_.canvas;
     canvas.x += dx;
     canvas.y += dy;

@@ -234,15 +234,16 @@ int main() {
     const padframe::Rect output{-1920, 100, 1920, 1080};
     const padframe::Rect window{-1800, 200, 800, 600}, client{-1798, 232, 796, 566};
     const auto frame = padframe::layout(window, output, true, client);
-    check(frame.canvas == padframe::Rect{118, 98, 804, 604} && frame.window == padframe::Rect{2, 2, 800, 600},
+    check(frame.canvas == padframe::Rect{118, 76, 804, 626} && frame.window == padframe::Rect{2, 24, 800, 600},
           "window frame follows a window on a secondary output with negative coordinates");
     check(frame.titleBar.contains(frame.close) && frame.close.w >= 110 && frame.close.h == 23,
           "the wide close target stays inside the title bar");
-    check(frame.titleBar == padframe::Rect{7, 7, 790, 27} && !frame.titleBar.contains(20, 34) &&
-              !frame.closeInput().contains(3, 7) && !frame.closeInput().contains(775, 4),
+    check(frame.titleBar == padframe::Rect{7, 29, 790, 27} && !frame.titleBar.contains(20, 56) &&
+              !frame.closeInput().contains(3, 29) && !frame.closeInput().contains(775, 26),
           "the decorated bar leaves the top and side resize strips and the app's first content row available");
-    check(frame.titleContour == padframe::Rect{7, 7, 790, 56} && frame.titleContour.contains(frame.titleBar),
-          "the normal window keeps the tall contour as well as the shorter native title area");
+    check(frame.titleContour == padframe::Rect{7, 0, 790, 56} && frame.titleContour.contains(frame.titleBar) &&
+              frame.titleContour.y < frame.window.y && frame.titleContour.y + frame.titleContour.h == frame.titleBar.y + frame.titleBar.h,
+          "the tall contour extends above the window and stops at the bottom of the native title");
     const auto moved = padframe::layout({-1770, 234, 800, 600}, output, true, {-1768, 266, 796, 566});
     check(moved.sameContent(frame) && moved.canvas.x != frame.canvas.x, "moving inside an output reuses the frame pixels");
     const auto resized = padframe::layout({-1770, 234, 950, 600}, output, true, {-1768, 266, 946, 566});
@@ -256,12 +257,17 @@ int main() {
           "the close button remains accessible on the visible part of a clipped window");
     const padframe::Rect crossing{-410, 67, 800, 600}, crossingClient{-408, 99, 796, 566};
     const auto dragging = padframe::layout(crossing, output, true, crossingClient, false, false);
-    check(dragging.sameContent(frame) && dragging.canvas.y == -35 && dragging.canvas.x + dragging.canvas.w > output.w,
+    check(dragging.fullCanvas && dragging.sameContent(frame) && dragging.canvas.y == -57 &&
+              dragging.canvas.x + dragging.canvas.w > output.w,
           "dragging beyond the top and right edges translates the same frame buffer");
     const auto settled = padframe::layout(crossing, output, true, crossingClient);
-    check(!dragging.sameContent(settled) && settled.titleBar.w == 0 && settled.titleContour.w == 0 &&
-              settled.close.x + settled.close.w <= settled.canvas.w && settled.close.y >= 0,
-          "after the drag, the close target returns without covering content with a fabricated title bar");
+    check(!settled.fullCanvas && !dragging.sameContent(settled) && settled.titleBar.w == 0 &&
+              settled.titleContour.w == 0 && settled.close.w == 0,
+          "a title above the display edge does not put controls over the client");
+    const auto nearTop = padframe::layout({-1800, 108, 800, 600}, output, true, {-1798, 140, 796, 566});
+    check(!nearTop.fullCanvas && nearTop.canvas.y == 0 && nearTop.titleContour.y == 0 && nearTop.titleContour.h == 40 &&
+              nearTop.titleBar.contains(nearTop.close),
+          "near the top edge the outward extension clips and the native title keeps its controls");
     const auto clientDecorated = padframe::layout(window, output, true, window);
     check(clientDecorated.titleBar.w == 0 && clientDecorated.close.w > 0, "client-drawn chrome keeps its own controls");
     const auto hint = padframe::placementHint(clientDecorated);
@@ -277,12 +283,13 @@ int main() {
     available.adjustment = padframe::Adjustment::Available;
     check(available.titleBar.contains(available.grip()) && !available.grip().overlaps(available.close),
           "placement grip is inside the title bar next to the native drag region");
-    check(!available.grip().contains(350, 18) && !available.closeInput().contains(350, 18) &&
-              available.closeInput().contains(796, 18),
+    check(!available.grip().contains(350, 40) && !available.closeInput().contains(350, 40) &&
+              available.closeInput().contains(796, 40),
           "native title drags pass through while the replaced button strip stays covered");
-    check(available.titleContour.contains(775, 50) && available.controlAt(775, 50) == padframe::Control::None &&
-              !available.closeInput().contains(775, 50) && !available.grip().contains(24, 50),
-          "the tall contour passes clicks through to the terminal content below the title");
+    check(available.titleContour.contains(775, 15) && available.controlAt(775, 15) == padframe::Control::None &&
+              !available.closeInput().contains(775, 15) && !available.grip().contains(24, 15) &&
+              !available.closeInput().contains(775, 56) && !available.grip().contains(24, 56),
+          "the decoration above the window and the client below the title both pass clicks through");
     using Control = padframe::Control;
     check(padframe::selectControl(Control::None, true, true) == Control::Grip &&
               padframe::selectControl(Control::Grip, true, true) == Control::Close &&

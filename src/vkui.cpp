@@ -2573,12 +2573,12 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
   };
   const Rect grip = scaled(frame.grip());
   if (bar.w > 0 && bar.h > 0) {
+    const float radius = 16.0f * scale;
+    if (contour.y < bar.y) mask9(contour, 1, radius, tint(0, 0.12f), tint(1, 0.12f), tint(2, 0.12f), 0.78f);
     // The opaque backing covers the native title and controls even at the rounded corners.
     solid(bar.x, bar.y, bar.w, bar.h, canal(pal_.pozo, 0), canal(pal_.pozo, 1), canal(pal_.pozo, 2), 1.0f);
-    const float radius = 16.0f * scale;
     const float barTint = preview ? 0.25f : 0.10f;
     mask9(bar, 1, radius, tint(0, barTint), tint(1, barTint), tint(2, barTint), 1.0f);
-    // The taller contour remains transparent over the first row of client content.
     mask9(contour, 2, radius, accent[0], accent[1], accent[2], preview ? 0.85f : 0.50f);
     const float lightWidth = std::min(bar.w, 540.0f * scale);
     icono({bar.x, bar.y, lightWidth, bar.h}, icoGlowLying_, accent[0], accent[1], accent[2], 0.14f,

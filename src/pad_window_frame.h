@@ -33,6 +33,7 @@ struct Layout {
   Adjustment adjustment = Adjustment::Hidden;
   Rect placementHint;
   Control focus = Control::None;
+  bool fullCanvas = false;
   bool preview() const { return adjustment == Adjustment::Move || adjustment == Adjustment::MoveAndResize; }
   Rect gripTarget() const {
     if (adjustment != Adjustment::Available) return {};
@@ -47,7 +48,7 @@ struct Layout {
   }
   Rect grip() const { return titleBar.w || focus != Control::None ? gripTarget() : Rect{}; }
   Rect closeInput() const {
-    if (!close.w || !titleBar.w) return close;
+    if (!titleBar.contains(close)) return close;
     return {close.x, titleBar.y, titleBar.x + titleBar.w - close.x, titleBar.h};
   }
   Control controlAt(double x, double y) const {
@@ -92,24 +93,31 @@ inline Layout layout(Rect window, Rect output, bool closeable, Rect client = {},
     return {{shade.x - output.x, shade.y - output.y, shade.w, shade.h}, {}, {}, {}, {0, 0, shade.w, shade.h}};
   }
   constexpr int resizeEdge = 5, closeSize = 44, closeMargin = 6, inset = 12;
-  const Rect outer{window.x - kOutlinePadding, window.y - kOutlinePadding,
-                   window.w + 2 * kOutlinePadding, window.h + 2 * kOutlinePadding};
-  const Rect bounds = clipToOutput ? output : outer;
-  const Rect canvas = clipped(outer, bounds);
-  Rect titleBar, close, titleContour;
+  constexpr int contourHeight = 56;
+  Rect outer{window.x - kOutlinePadding, window.y - kOutlinePadding,
+             window.w + 2 * kOutlinePadding, window.h + 2 * kOutlinePadding};
+  Rect title, titleBar, titleContour;
   const int nativeTitle = client.y - window.y - resizeEdge;
   if (window.contains(client) && nativeTitle >= 15 && window.w > 2 * resizeEdge) {
     const int height = std::min(window.h - 2 * resizeEdge, nativeTitle);
-    const Rect title{window.x + resizeEdge, window.y + resizeEdge, window.w - 2 * resizeEdge, height};
-    titleBar = clipped(title, bounds);
+    title = {window.x + resizeEdge, window.y + resizeEdge, window.w - 2 * resizeEdge, height};
+    titleBar = clipToOutput ? clipped(title, output) : title;
     if (titleBar.w > 0 && titleBar.h > 0) {
-      constexpr int contourHeight = 56;
-      const int tall = std::min(window.h - 2 * resizeEdge, std::max(height, contourHeight));
-      titleContour = clipped({title.x, title.y, title.w, tall}, bounds);
+      // Extend the decoration above the window so no part reaches into its client.
+      const int extra = std::max(0, contourHeight - height);
+      titleContour = {title.x, title.y - extra, title.w, height + extra};
+      if (titleContour.y < outer.y) {
+        outer.h += outer.y - titleContour.y;
+        outer.y = titleContour.y;
+      }
     }
   }
-  if (closeable) {
-    const bool inTitleBar = titleBar.w > 2 * closeMargin && titleBar.h >= 24;
+  const Rect bounds = clipToOutput ? output : outer;
+  const Rect canvas = clipped(outer, bounds);
+  titleContour = clipped(titleContour, bounds);
+  const bool inTitleBar = titleBar.w > 2 * closeMargin && titleBar.h >= 24;
+  Rect close;
+  if (closeable && (inTitleBar || !title.w)) {
     const Rect inside = inTitleBar ? titleBar : clipped({window.x + inset, window.y + inset,
                                                         window.w - 2 * inset, window.h - 2 * inset}, bounds);
     const int height = inTitleBar ? std::min(closeSize, inside.h - 4) : closeSize;
@@ -119,8 +127,10 @@ inline Layout layout(Rect window, Rect output, bool closeable, Rect client = {},
     if (inside.contains(button)) close = button;
   }
   const auto local = [&](Rect r) { return r.w > 0 && r.h > 0 ? Rect{r.x - canvas.x, r.y - canvas.y, r.w, r.h} : Rect{}; };
-  return {{canvas.x - output.x, canvas.y - output.y, canvas.w, canvas.h}, local(window), local(titleBar), local(close), {},
-          local(titleContour)};
+  Layout frame{{canvas.x - output.x, canvas.y - output.y, canvas.w, canvas.h},
+               local(window), local(titleBar), local(close), {}, local(titleContour)};
+  frame.fullCanvas = canvas == outer;
+  return frame;
 }
 
 }  // namespace padframe
