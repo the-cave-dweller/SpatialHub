@@ -99,6 +99,12 @@ struct WindowCapture::Impl {
   const std::shared_ptr<MemorySlots> memorySlots = std::make_shared<MemorySlots>();
   mutable std::mutex mtx;
   CapturedFrame latest;
+  struct FrameWatch {
+    frame_trace::Boundary boundary;
+    frame_trace::Publication first;
+  };
+  std::array<FrameWatch, frame_trace::EventCount> frameWatches;
+  unsigned frameWatchesPending = 0;
   bool shmSeen = false, dmabufSeen = false;
   std::string note;
 
@@ -579,7 +585,20 @@ struct WindowCapture::Impl {
     frame.sequence = ++frameCount;
     previous = std::move(latest);
     latest = std::move(frame);
-    if (arrivalCount < arrivals.size()) arrivals[arrivalCount++] = std::chrono::steady_clock::now();
+    if (arrivalCount < arrivals.size() || frameWatchesPending) {
+      const auto published = std::chrono::steady_clock::now();
+      if (arrivalCount < arrivals.size()) arrivals[arrivalCount++] = published;
+      if (frameWatchesPending) {
+        const frame_trace::Capture stamp{latest.sequence, latest.processingStartedAt};
+        for (unsigned i = 0; i < frameWatches.size(); ++i) {
+          auto &watch = frameWatches[i];
+          if ((frameWatchesPending & (1u << i)) && watch.boundary.includes(stamp)) {
+            watch.first = {stamp, published};
+            frameWatchesPending &= ~(1u << i);
+          }
+        }
+      }
+    }
   }
 
   static void pwProcess(void *data) {
@@ -824,6 +843,22 @@ uint64_t WindowCapture::frameCount() const {
 uint64_t WindowCapture::currentFrameCount() const {
   std::lock_guard<std::mutex> g(d->mtx);
   return d->latest.sequence;
+}
+
+frame_trace::Boundary WindowCapture::armFrameTrace(frame_trace::Event event, frame_trace::Time start,
+                                                  frame_trace::Publication *previous) {
+  std::lock_guard<std::mutex> g(d->mtx);
+  auto &watch = d->frameWatches[event];
+  if (previous) *previous = watch.first;
+  watch = {{start, d->frameCount}, {}};
+  d->frameWatchesPending |= 1u << event;
+  return watch.boundary;
+}
+
+frame_trace::Publication WindowCapture::finishFrameTrace(frame_trace::Event event) {
+  std::lock_guard<std::mutex> g(d->mtx);
+  d->frameWatchesPending &= ~(1u << event);
+  return d->frameWatches[event].first;
 }
 
 WindowCapture::BufferCounts WindowCapture::bufferCounts() const {

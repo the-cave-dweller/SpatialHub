@@ -252,6 +252,73 @@ void checkDmaTransition() {
   checkPixels(memoryFrame, 0);
   assert(fcntl(dmaFrame.fd, F_GETFD) == FD_CLOEXEC);
 }
+
+void checkFrameTrace() {
+  using namespace frame_trace;
+  CaptureFixture fixture(4, 4, 24);
+  WindowCapture &capture = fixture.capture;
+  const auto stamp = [](const CapturedFrame &frame) { return Capture{frame.sequence, frame.processingStartedAt}; };
+  History history;
+  fixture.process();
+  const Capture old = stamp(latest(capture));
+  assert(!history.repeated({old, {}, false, Clock::now()}));
+
+  Gate copying;
+  copying.source = fixture.source.data();
+  copyGate.store(&copying, std::memory_order_release);
+  auto producer = std::async(std::launch::async, [&] { fixture.process(); });
+  copying.entered.get_future().wait();
+  const Time change = Clock::now();
+  Transition trace;
+  trace.boundary = capture.armFrameTrace(Source, change);
+  capture.armFrameTrace(Focus, change);
+  copying.release.set_value();
+  producer.get();
+  copyGate.store(nullptr, std::memory_order_release);
+  const Capture late = stamp(latest(capture));
+  assert(late.sequence > old.sequence && late.received < change && !trace.boundary.includes(late));
+
+  fixture.chunk.flags = SPA_CHUNK_FLAG_EMPTY;
+  fixture.process();
+  fixture.chunk.flags = 0;
+  assert(!capture.finishFrameTrace(Focus).frame.sequence && capture.frameCount() == late.sequence);
+  capture.stop();
+  fixture.start(3, 4, true);
+  fixture.process();  // Published but the viewer would reject these dimensions.
+  const CapturedFrame wrongSize = latest(capture);
+  assert(wrongSize.w == 3);
+  fixture.start(4, 4, true);
+  fixture.process();
+  const Capture ready = stamp(latest(capture));
+  const auto published = capture.finishFrameTrace(Source);
+  assert(published.frame.sequence == wrongSize.sequence && published.published >= published.frame.received);
+  assert(trace.accepted == Time{} && trace.presented == Time{});
+
+  const auto submit = [&](Presented frame) { trace.present(frame, history.repeated(frame)); };
+  const Time tried = Clock::now();
+  const Presented unknown{{}, {}, false, tried};
+  assert(!history.repeated(unknown));
+  submit(unknown);
+  assert(trace.unknown == 1 && trace.repeated == 0);
+  submit({old, {}, false, tried});  // Upload busy, still presenting the previous texture.
+  submit({{}, {1, 0, old, ready}, true, tried});
+  assert(trace.old == 1 && trace.repeated == 0 && trace.otherGenerated == 1 && trace.presented == Time{});
+  trace.accept(ready, tried);
+  submit({ready, {}, false, {}});  // A failed present cannot consume the identity.
+  assert(trace.acceptedSequence == ready.sequence && trace.presented == Time{});
+  const Time shown = tried + 1ms;
+  submit({ready, {}, false, shown});  // Render retries without a new upload.
+  assert(trace.fresh == 1 && trace.presented == shown && trace.presentedSequence == ready.sequence);
+  fixture.process();
+  const auto next = stamp(latest(capture));
+  const Generated generated{2, 0, ready, next};
+  submit({{}, generated, true, shown + 1ms});
+  submit({{}, generated, true, shown + 2ms});
+  submit({ready, {}, false, shown + 3ms});
+  assert(trace.generated == 1 && trace.firstGenerated == shown + 1ms);
+  assert(trace.repeated == 2 && trace.fresh == 1 && trace.presentedSequence == ready.sequence);
+  std::puts("Frame trace: late copy, invalid and busy buffers, failed present, unknown, old, repeated and generated frames passed.");
+}
 #endif
 
 void bench() {
@@ -295,6 +362,7 @@ int main(int argc, char **argv) {
   checkBoundsAndLifetime();
   checkConcurrentAccess();
   checkDmaTransition();
+  checkFrameTrace();
   std::puts("Capture storage, drops and concurrency checks passed.");
 #endif
 }

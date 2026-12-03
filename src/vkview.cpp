@@ -34,6 +34,7 @@
 #include "reescala.h"    /* (v1.18) the videos' upscaling */
 #include <functional>
 #include <future>
+#include <optional>
 #include "glutil.h"
 #ifdef HAVE_OPENCV
 #include "trackfeed.h"
@@ -3657,7 +3658,88 @@ static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH) {
   std::fflush(stdout);
 }
 
+#ifdef HAVE_CAPTURE
+namespace {
+class CaptureFrameTrace {
+public:
+  explicit CaptureFrameTrace(WindowCapture &capture) : capture_(capture) {}
+  ~CaptureFrameTrace() { flush("session-end"); }
+
+  void begin(frame_trace::Event event, const char *name, frame_trace::Time at) {
+    auto &entry = entries_[event];
+    frame_trace::Publication previous;
+    const auto boundary = capture_.armFrameTrace(event, at, &previous);
+    if (entry.name) report(entry, previous, "superseded");
+    entry = {};
+    entry.name = name;
+    entry.transition.boundary = boundary;
+  }
+
+  void accept(frame_trace::Capture frame) {
+    const auto now = frame_trace::Clock::now();
+    for (auto &entry : entries_)
+      if (entry.name) entry.transition.accept(frame, now);
+  }
+
+  void present(const frame_trace::Presented &frame) {
+    const bool seen = history_.repeated(frame);
+    for (auto &entry : entries_)
+      if (entry.name) entry.transition.present(frame, seen);
+  }
+
+  void expire(double now) {
+    if (now < nextCheck_) return;
+    nextCheck_ = now + 0.05;
+    for (unsigned i = 0; i < entries_.size(); ++i)
+      if (entries_[i].name && frame_trace::Clock::now() - entries_[i].transition.boundary.start >= std::chrono::seconds(5))
+        finish(static_cast<frame_trace::Event>(i), "elapsed");
+  }
+
+  void flush(const char *reason) {
+    for (unsigned i = 0; i < entries_.size(); ++i)
+      finish(static_cast<frame_trace::Event>(i), reason);
+  }
+
+private:
+  struct Entry { const char *name = nullptr; frame_trace::Transition transition; };
+
+  void finish(frame_trace::Event event, const char *reason) {
+    auto &entry = entries_[event];
+    if (!entry.name) return;
+    report(entry, capture_.finishFrameTrace(event), reason);
+    entry.name = nullptr;
+  }
+
+  static void report(const Entry &entry, const frame_trace::Publication &first, const char *reason) {
+    const auto &sample = entry.transition;
+    const auto ms = [&](frame_trace::Time at) {
+      return at == frame_trace::Time{} ? -1.0 : std::chrono::duration<double, std::milli>(at - sample.boundary.start).count();
+    };
+    std::printf("[frame trace] %s %s baseline=%llu received_ms=%.2f published_ms=%.2f received_seq=%llu "
+                "accepted_ms=%.2f accepted_seq=%llu presented_ms=%.2f presented_seq=%llu generated_ms=%.2f "
+                "new=%u repeated=%u old=%u generated=%u other_generated=%u unknown=%u\n",
+                entry.name, reason, (unsigned long long)sample.boundary.sequence,
+                ms(first.frame.received), ms(first.published), (unsigned long long)first.frame.sequence,
+                ms(sample.accepted), (unsigned long long)sample.acceptedSequence,
+                ms(sample.presented), (unsigned long long)sample.presentedSequence, ms(sample.firstGenerated),
+                sample.fresh, sample.repeated, sample.old, sample.generated, sample.otherGenerated, sample.unknown);
+    std::fflush(stdout);
+  }
+
+  std::array<Entry, frame_trace::EventCount> entries_;
+  WindowCapture &capture_;
+  frame_trace::History history_;
+  double nextCheck_ = 0.0;
+};
+}  // namespace
+#endif
+
 int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
+#ifdef HAVE_CAPTURE
+  const char *traceSetting = std::getenv("SPATIALHUB_FRAME_TRACE");
+  const bool traceFrames = kind == SourceKind::Capture && traceSetting && std::strcmp(traceSetting, "1") == 0;
+  const auto viewerStarted = traceFrames ? frame_trace::Clock::now() : frame_trace::Time{};
+#endif
   ViewerOpts opts = initialOpts;
   panelhandoff::Fd panelChannel(panelhandoff::inheritedChannel());
   opts.desktopReturn = opts.desktopReturn && panelChannel.get() >= 0;
@@ -3748,6 +3830,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      The thread is stopped and joined before the loop, which pumps it from there on; if the viewer leaves earlier because of
      an error, it stops by itself. */
   WindowCapture cap;
+  CaptureFrameTrace frameTrace(cap);
+  if (traceFrames) frameTrace.begin(frame_trace::Startup, opts.desktop ? "startup-desktop" : "startup-window", viewerStarted);
   const bool forceMemoryCapture = entornoOdyssey("ODYSSEYVK_CAPTURA_MEMORIA") != nullptr;
   const char *modifierOverride = entornoOdyssey("ODYSSEYVK_CAPTURA_MODIFICADORES");
   const bool flatCapture = opts.no3d && opts.noLens && opts.noScaler;
@@ -4149,6 +4233,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
 
   VkWeave wv;
+#ifdef HAVE_CAPTURE
+  const auto acceptedCapture = [&](const CapturedFrame &frame) {
+    if (!traceFrames) return frame_trace::Capture{};
+    const frame_trace::Capture identity{frame.sequence, frame.processingStartedAt};
+    wv.identifyPendingCapture(identity);
+    frameTrace.accept(identity);
+    return identity;
+  };
+#endif
   /* (v1.18) the videos' frame generation (fgvideo.h): `fg_video` of serve.conf (0 = no, 2 to 4 = the multiplier), looked at
      every 2 s; only with a capture that is not a game. If it fails, it is turned off for the session */
   Stretch stretch;   /* (v1.70) */
@@ -4157,7 +4250,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   bool fgVideoRoto = false;
   double fgVideoMirado = -10.0;
   /* a new real frame (the one that just entered the lattice), to MAKO FG */
-  auto fgVideoReal = [&](VkFormat formato) {
+  auto fgVideoReal = [&](VkFormat formato, frame_trace::Capture capture = {}) {
     if (fgVideoMult < 2 || fgVideoRoto || !seguroNoJuego(ui)) return;
     std::string efg;
     const VkImg *real = wv.fuenteReal();
@@ -4165,7 +4258,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     const bool byItself = wv.hazEncendido() && wv.hazAjustes().porSiSolo();
     bool bien = real && fgVideo.preparar(dev, real->w, real->h, fgVideoMult, formato, &efg, byItself ? haz::kMostMade : 0);
     const std::vector<float> made = wv.hazPuesto() && byItself && wv.hazDrive().made ? haz::madeTimes(wv.hazDrive().into, wv.hazDrive().each) : std::vector<float>();
-    if (bien) bien = fgVideo.nuevoReal(*real, glfwGetTime(), &efg, made.empty() ? nullptr : &made);
+    if (bien) bien = fgVideo.nuevoReal(*real, glfwGetTime(), &efg, made.empty() ? nullptr : &made, capture);
     if (!bien) {
       fgVideoRoto = true;
       fgVideo.cerrar();
@@ -5249,7 +5342,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   double nextGameMonitorRecovery = 0.0;
   auto switchVideoCapture = [&](bool useMonitor, double now) {
     // Keep the current Vulkan frame visible until the new stream supplies a replacement.
+    const auto started = traceFrames ? frame_trace::Clock::now() : frame_trace::Time{};
     cap.stop();
+    if (traceFrames) frameTrace.begin(frame_trace::Source, useMonitor ? "source-monitor" : "source-window", started);
     logCapturePath(monitorVideo, now);
     monitorVideo = useMonitor;
     videoCaptureChanging = true;
@@ -5263,6 +5358,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (useMonitor) {
         monitorRejected = true;
         monitorVideo = false;
+        if (traceFrames) frameTrace.begin(frame_trace::Source, "source-window-fallback", frame_trace::Clock::now());
         if (!askCapture(&error)) std::fprintf(stderr, "[video capture] window capture could not resume: %s\n", error.c_str());
       }
     }
@@ -5487,7 +5583,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     return playback.visible(now);
   };
 #endif
+#ifdef HAVE_CAPTURE
+#ifdef HAVE_WAYLAND_WM
+  std::optional<bool> tracedWindowFocus;
+  std::optional<std::string> tracedDesktopFocus;
+  double nextTraceFocus = 0.0;
+#endif
+  std::array<int, 5> tracedMode{};
+#endif
   while (!glfwWindowShouldClose(win) && !ui.quit) {
+#ifdef HAVE_CAPTURE
+    if (traceFrames) frameTrace.expire(glfwGetTime());
+#endif
     if (!videoCoverReady && videoCoverSubmittedAt >= 0.0) {
       videoCoverReady = panelhandoff::takeControl(panelChannel.get()) == panelhandoff::Control::VideoCoverReady;
       if (!videoCoverReady && glfwGetTime() - videoCoverSubmittedAt > 1.5) {
@@ -5507,7 +5614,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_CAPTURE
     if (gTerm == SIGUSR1 && opts.desktopReturn && !opts.desktop) {
       gTerm = 0;
-      if (!beginDesktopReturn() && !gTerm) gTerm = SIGUSR1;
+      const auto started = traceFrames ? frame_trace::Clock::now() : frame_trace::Time{};
+      if (beginDesktopReturn()) {
+        if (traceFrames) frameTrace.begin(frame_trace::Desktop, "video-to-desktop", started);
+      } else {
+        if (traceFrames) std::puts("[frame trace] video-to-desktop declined");
+        if (!gTerm) gTerm = SIGUSR1;
+      }
     }
     if (returnAt >= 0.0 && !gTerm && glfwGetTime() - returnAt > 3.0) {
       std::fprintf(stderr, "[full3d] the desktop did not become ready in the same viewer; returning through the monitor handoff\n");
@@ -5619,6 +5732,29 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
     }
     glfwPollEvents();
+#if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
+    if (traceFrames && glfwGetTime() >= nextTraceFocus) {
+      nextTraceFocus = glfwGetTime() + 0.03;
+      if (monitorVentanas(ui)) {
+        if (opts.desktop) {
+          std::string focused;
+          for (const auto &window : ui.wm.windows()) {
+            if (window.active() && window.mapped && !window.minimized()) {
+              focused = window.uuid;
+              break;
+            }
+          }
+          if (tracedDesktopFocus && *tracedDesktopFocus != focused)
+            frameTrace.begin(frame_trace::Focus, "focus-desktop", frame_trace::Clock::now());
+          tracedDesktopFocus = std::move(focused);
+        } else if (WindowInfo window; ui.wm.find(opts.captureUuid, window)) {
+          if (tracedWindowFocus && *tracedWindowFocus != window.active())
+            frameTrace.begin(frame_trace::Focus, window.active() ? "focus-window-gained" : "focus-window-lost", frame_trace::Clock::now());
+          tracedWindowFocus = window.active();
+        }
+      }
+    }
+#endif
 #if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
     // A closed tab may change the capture size and title before the service notices the fullscreen exit.
     const bool watchCapture = gameCaptureRecovery || ((managedVideo || opts.desktopReturn) && (tryMonitorVideo || compareCapture));
@@ -7074,7 +7210,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           std::fprintf(stderr, "[vulkan] al volver de minimizada el intercambio no se rehizo\n");
 #ifdef HAVE_CAPTURE
         if (haveCap) {
+          const auto started = traceFrames ? frame_trace::Clock::now() : frame_trace::Time{};
           cap.stop();
+          if (traceFrames) frameTrace.begin(frame_trace::Source, "source-restored", started);
           lastFrameCount = 0;
           ultimoNuevo = 0.0;
           reintentos = 0;
@@ -7465,7 +7603,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               memoriaPedida = true;
               std::printf("[captura] sin 3D: la tarjeta no sabe importar estos cuadros (%s): se piden en memoria normal\n", porQue.c_str());
               std::fflush(stdout);
+              const auto started = traceFrames ? frame_trace::Clock::now() : frame_trace::Time{};
               cap.stop();
+              if (traceFrames) frameTrace.begin(frame_trace::Source, "source-memory", started);
               cap.soloMemoria(true);
               lastFrameCount = 0;
               ultimoNuevo = 0.0;
@@ -7487,7 +7627,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               upload = wv.sourceFromMemoria(px, w0, h0, st0, yaRgb, &err);
             });
             if (upload == VkWeave::MemoryUpload::Queued) {
-              fgVideoReal(yaRgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM);
+              fgVideoReal(yaRgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM, acceptedCapture(cf));
               fallosImport = 0;
               newSource = true;
               static bool dicho = false;
@@ -7526,8 +7666,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           } else {
             fallosImport = 0;
             newSource = true;
-            fgVideoReal(VkDev::vkFormatFor(gf.fourcc) == VK_FORMAT_UNDEFINED ? VK_FORMAT_B8G8R8A8_UNORM
-                                                                            : VkDev::vkFormatFor(gf.fourcc));   /* (v1.18) */
+            const VkFormat format = VkDev::vkFormatFor(gf.fourcc);
+            fgVideoReal(format == VK_FORMAT_UNDEFINED ? VK_FORMAT_B8G8R8A8_UNORM : format, acceptedCapture(cf));
           }
         }
       }
@@ -7726,7 +7866,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               std::printf("[captura] %s, pidiendo el flujo otra vez (intento %d)\n",
                           cortado ? "el flujo se corto" : "el flujo no arranca", reintentos);
             std::fflush(stdout);
+            const auto started = traceFrames ? frame_trace::Clock::now() : frame_trace::Time{};
             cap.stop();
+            if (traceFrames) frameTrace.begin(frame_trace::Source, "source-retry", started);
             lastFrameCount = 0;
             ultimoNuevo = 0.0;
             std::string e2;
@@ -8104,7 +8246,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           vistaFg = fgVideo.vista(now + (onePer ? 0.5 / g_hzPanel : 0.0), &cambio);
         }
         const VkImageView vg = vistaFg;
+#ifdef HAVE_CAPTURE
+        frame_trace::Generated identity;
+        const VkImage image = fgVideo.imagenDe(vg, traceFrames ? &identity : nullptr);
+        wv.setFuenteGenerada(vg, image, fgVideo.ancho(), fgVideo.alto(), identity);
+#else
         wv.setFuenteGenerada(vg, fgVideo.imagenDe(vg), fgVideo.ancho(), fgVideo.alto());
+#endif
         if (cambio) algoNuevo = true;
         {   /* (v1.18) for the videos' monitor: the generated ones shown, each second */
           static double tGen = 0.0;
@@ -8260,6 +8408,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     t.weave = ui.tune.weave && ui.hud.state().weaveOn && !caraPerdida && !waitingForOptics;
     t.swapLR = ui.tune.swapLR;
     t.topBottom = ui.tune.topBottom;
+#ifdef HAVE_CAPTURE
+    if (traceFrames) {
+      const std::array<int, 5> mode{t.weave, t.topBottom, fbW, fbH, hz};
+      if (tracedMode[2] && tracedMode != mode)
+        frameTrace.begin(frame_trace::Mode, "mode-applied", frame_trace::Clock::now());
+      tracedMode = mode;
+    }
+#endif
     t.filterSlope = ui.oemOn ? 10.0f : ui.tune.filterSlope;   /* (v1.48) the OEM mode's, Samsung's: the other eye does not come through */
     t.align = ui.tune.align;
     t.pitch = ui.tune.pitch;
@@ -10823,7 +10979,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
     }
     if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && !wv.hazDrive().loose && wv.hazBeam().takes() && g_haz.taken(now, wv.hazDrive())) g_hazGroups++, g_hazEmpty += !newSource;
+#ifdef HAVE_CAPTURE
+    frame_trace::Presented presented;
+    const bool frameBien = wv.frame(&err, false, traceFrames ? &presented : nullptr);
+    if (traceFrames && frameBien) frameTrace.present(presented);
+#else
     const bool frameBien = wv.frame(&err);
+#endif
     if (frameBien && waitingForOptics && (!convActivo || convHechas > 0) && !gTerm) {
       if (videoCoverSubmittedAt < 0.0) marcaArranque("flat frame submitted");
       if (videoCoverReady) {

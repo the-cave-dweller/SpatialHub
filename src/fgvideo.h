@@ -21,6 +21,7 @@
    nothing goes to the Steam line or the layer. If anything fails, it is turned off for the session and 3D goes on with the
    real frames. */
 #include "vkdev.h"
+#include "frame_trace.h"
 
 #include <string>
 #include <vector>
@@ -46,16 +47,20 @@ public:
      requested and their moments planned. False if the host failed (then it is closed) */
   /* `times`: (v1.78) the moments to generate (0 to 1 between the previous real one and this); without it, the multiplier's. They are brought
      from the host one by one, as they are shown: the first one is waited for, and the others are done by then */
-  bool nuevoReal(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times = nullptr);
+  bool nuevoReal(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times = nullptr,
+                 frame_trace::Capture capture = {});
   /* what has to be drawn now: the view of a generated one, or VK_NULL_HANDLE (the real one). `cambio` = other than before */
   VkImageView vista(double ahora, bool *cambio);
   /* (v1.70) the same by its place in the batch (0 the first generated one, multiplicador()-1 the real one) and not by the clock: with
      ShaderBeam by itself each CRT refresh has its frame, and by the clock a millisecond's difference skipped one or lit it twice */
   VkImageView vistaEn(size_t place, bool *cambio);
   /* (v1.18) that view's image (in GENERAL) and its size: ReShade's effects go over the generated ones too */
-  VkImage imagenDe(VkImageView v) const {
+  VkImage imagenDe(VkImageView v, frame_trace::Generated *identity = nullptr) const {
     for (const Img &im : anillo_)
-      if (im.view == v && v != VK_NULL_HANDLE) return im.img;
+      if (im.view == v && v != VK_NULL_HANDLE) {
+        if (identity) *identity = im.identity;
+        return im.img;
+      }
     return VK_NULL_HANDLE;
   }
   int ancho() const { return w_; }
@@ -69,6 +74,7 @@ private:
     VkImage img = VK_NULL_HANDLE;
     VkDeviceMemory mem = VK_NULL_HANDLE;
     VkImageView view = VK_NULL_HANDLE;
+    frame_trace::Generated identity;
   };
   bool crearExportada(Img &im, VkImageUsageFlags uso, int *fd, std::string *err);
   bool crearAnillo(Img &im, std::string *err);
@@ -81,7 +87,12 @@ private:
   VkFormat formato_ = VK_FORMAT_B8G8R8A8_UNORM;
   uint32_t n_ = 0;   /* generated per real one, at most */
   int mult_ = 1;
-  struct Pending { size_t output = 0, ring = 0; uint64_t value = 0; bool here = false; };
+  struct Pending {
+    size_t output = 0, ring = 0;
+    uint64_t value = 0;
+    bool here = false;
+    frame_trace::Generated identity;
+  };
   std::vector<Pending> pending_;   /* (v1.78) the batch's generated ones that are brought one by one */
   int control_ = -1, ctx_ = -1;
   std::vector<Img> fuente_, destino_, anillo_;
@@ -92,6 +103,8 @@ private:
   size_t cbSig_ = 0;
   uint64_t valor_ = 1, ultimoFin_ = 0;
   long lote_ = 0;
+  uint64_t traceBatch_ = 0;
+  frame_trace::Capture traceInput_;
   size_t anilloSig_ = 0;
   /* the plan: when to show each generated one of the last batch, and then the real one */
   std::vector<std::pair<double, VkImageView>> plan_;

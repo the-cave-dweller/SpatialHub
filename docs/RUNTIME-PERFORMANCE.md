@@ -54,6 +54,29 @@ does not establish the performance of Vulkan presentation, capture, or the compo
 
 ### Linux capture and desktop follow-up
 
+Set `SPATIALHUB_FRAME_TRACE=1` in the environment of the Vulkan capture viewer. It
+reports startup, capture restarts and source changes, KWin window focus, applied
+viewer mode, and the viewer's receipt of the desktop-return request. Each line
+summarizes up to five seconds or ends when that event is superseded or the
+viewer closes. Times are milliseconds from the observed transition. `-1` and
+sequence `0` indicate a stage that was not observed. The trace reports the local
+receive time of the first usable PipeWire buffer, publication after making it
+available to the viewer, the first successful upload or import, and the first
+new captured image selected by a successful Vulkan presentation. Each successful
+presentation contributes to one count. Captures from before the transition stay
+in `old` when shown again. Unidentified non-generated images use `unknown`.
+Generated images are counted as fresh only when both inputs are from after the
+transition. Older or unidentified generated images use `other_generated`.
+External generators upstream of
+PipeWire are part of the captured stream and have no per-image identity here.
+These clocks describe the viewer and Vulkan return, with compositor production
+time and panel scanout outside the measurement.
+
+The `tools/check_capture_memory.cpp` fixture exercises the real PipeWire
+callback and a simulated upload and presentation sequence. A private KWin smoke
+can use numbered test frames and `ctl capture-rate` as a preflight. A software
+compositor that rejects screencasting can only validate the synthetic path.
+
 Candidate `cb81eb2` keeps owned CPU frame snapshots so a consumer can upload pixels
 while PipeWire fills another slot. In a 4K simulation with a consumer blocked for
 5 ms, the producer's median fell from 6.73–6.76 ms to 1.63–1.77 ms. With no consumer

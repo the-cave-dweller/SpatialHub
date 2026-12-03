@@ -3,6 +3,8 @@
    (KDE-specific, unstable: it may change with each Plasma version). */
 #pragma once
 
+#include "frame_trace.h"
+
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -61,6 +63,9 @@ public:
   bool framesFlowing() const;   /* at least one frame arrived from the current source */
   uint64_t frameCount() const;  /* how many frames have arrived over the lifetime of the capture */
   uint64_t currentFrameCount() const;  /* latest lifetime sequence, or zero before the current source publishes */
+  frame_trace::Boundary armFrameTrace(frame_trace::Event event, frame_trace::Time start,
+                                     frame_trace::Publication *previous = nullptr);
+  frame_trace::Publication finishFrameTrace(frame_trace::Event event);
   struct BufferCounts {
     /* Lifetime totals for the frame snapshot path. */
     uint64_t received = 0;

@@ -5,6 +5,7 @@
 #define ODYSSEY_VKWEAVE_H
 
 #include "frame.h"
+#include "frame_trace.h"
 #include "haz.h"
 #include "haz_clock.h"
 #include <chrono>
@@ -51,6 +52,7 @@ public:
   // Captured pixels are copied unchanged. A busy upload leaves the previous source available for rendering.
   enum class MemoryUpload { Queued, Busy, Failed };
   MemoryUpload sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err);
+  void identifyPendingCapture(frame_trace::Capture capture) { nextCapture_ = capture; }
   /* (v1.18) some effect that is on reads the depth: without any, ShaderHub does not run the network */
   bool efectosConProfundidad() const { return efectos_.conProfundidad(); }
   bool hasSource() const { return gen_ > 0; }
@@ -59,8 +61,10 @@ public:
   /* `img`, `w`, `h` (v1.18): its image (in GENERAL) and its size, to pass the effects over it as over the real frame.
      Rodolfo: «los videos parpadean si se usa efecto con framegen»: the effects only ran on the real frame, and the
      generated ones (three out of four with x4) went to the screen without them */
-  void setFuenteGenerada(VkImageView v, VkImage img = VK_NULL_HANDLE, int w = 0, int h = 0) {
+  void setFuenteGenerada(VkImageView v, VkImage img = VK_NULL_HANDLE, int w = 0, int h = 0,
+                         frame_trace::Generated identity = {}) {
     fuenteGenerada_ = v, fuenteGeneradaImg_ = v ? img : VK_NULL_HANDLE, fuenteGeneradaW_ = w, fuenteGeneradaH_ = h;
+    generatedIdentity_ = identity;
   }
   long efectosEnGenerados() const { return efectosEnGenerados_; }   /* for the log */
   /* (v1.18) the ReShade effects on the source, before the weave (efectos_vk.h): the viewer gives it the game's settings */
@@ -260,7 +264,7 @@ public:
   void hazFijarRefresco(long long k) { hazFijo_ = k; }
   uint64_t hazCuenta() const { return hazCuenta_; }
   /* a whole frame: acquire, draw weave + interface, present */
-  bool frame(std::string *err, bool onlyIfReady = false);
+  bool frame(std::string *err, bool onlyIfReady = false, frame_trace::Presented *presented = nullptr);
   /* Where presenting spends its time (experimental branch, stutters): on the CPU, waiting for the card to finish this
      slot's previous frame (valla), waiting for a free swapchain image (adquirir) and handing over (presentar); and on the
      CARD, what our frame really took (timestamps at the beginning and the end of its command list). Maxima and averages
@@ -323,6 +327,7 @@ private:
     VkImg img;
     int gen = -1;
     VkFormat memoryFormat = VK_FORMAT_UNDEFINED;
+    frame_trace::Capture capture;
   };
 
   struct MemoryUploadSlot {
@@ -426,7 +431,9 @@ private:
   std::vector<Keep> keep_; /* live sources: each frame slot points to a generation */
   uint64_t gen_ = 0;
   VkImg next_{};           /* new source waiting to come in */
+  frame_trace::Capture nextCapture_;
   VkImageView fuenteGenerada_ = VK_NULL_HANDLE;   /* (v1.18) */
+  frame_trace::Generated generatedIdentity_;
   VkImage fuenteGeneradaImg_ = VK_NULL_HANDLE;
   int fuenteGeneradaW_ = 0, fuenteGeneradaH_ = 0;
   VkImageView efectosDeGenerada_ = VK_NULL_HANDLE;   /* the generated one that last went through the effects (null: it was the real one) */

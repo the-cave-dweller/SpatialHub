@@ -176,6 +176,7 @@ void FgVideo::cerrar() {
   fuente_.clear(), destino_.clear(), anillo_.clear(), cbs_.clear(), vallas_.clear(), plan_.clear(), pending_.clear();
   pool_ = VK_NULL_HANDLE, tl_ = VK_NULL_HANDLE, ultimaVista_ = VK_NULL_HANDLE;
   valor_ = 1, ultimoFin_ = 0, lote_ = 0, w_ = h_ = 0, n_ = 0, mult_ = 1;
+  traceInput_ = {};
   /* the positions of the ring and the buffers, to zero: on changing the multiplier the ring changes size. MEASURED on
      27 Nov: from x4 (10 images) to x2 (4) it kept writing on the 7th and the viewer crashed */
   anilloSig_ = 0, cbSig_ = 0;
@@ -363,7 +364,8 @@ bool FgVideo::enviar(size_t k, uint64_t espera, uint64_t senal, std::string *err
   return true;
 }
 
-bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times) {
+bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times,
+                       frame_trace::Capture capture) {
   if (ctx_ < 0 || !src.valid()) return false;
   if (src.w != w_ || src.h != h_) return true;   /* another size: whoever calls prepares again */
   const VkDevice d = dev_->device();
@@ -423,12 +425,15 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const 
   ultimoFin_ = genera ? v + count : v;
   valor_ = ultimoFin_ + 1;
   plan_.clear(), pending_.clear();
+  const auto previous = traceInput_;
+  traceInput_ = capture;
   if (!genera) return true;
+  const uint64_t batch = capture.sequence ? ++traceBatch_ : 0;
   if (times) {   /* (v1.78) */
     for (uint32_t i = 0; i < count; i++) {
       const size_t a = anilloSig_;
       anilloSig_ = (anilloSig_ + 1) % anillo_.size();
-      pending_.push_back({i, a, v + 1 + i, false});
+      pending_.push_back({i, a, v + 1 + i, false, {batch, i, previous, capture}});
       plan_.push_back({ahora + intervalo_ * (double)((*times)[i] - (*times)[0]), anillo_[a].view});
     }
     plan_.push_back({ahora + intervalo_ * (double)(1.0f - (*times)[0]), VK_NULL_HANDLE});
@@ -472,7 +477,11 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const 
      is done and the host can already write over its outputs */
   if (!enviar(k2, ultimoFin_, 0, err)) return false;
   const double paso = intervalo_ / (double)(count + 1);
-  for (uint32_t i = 0; i < count; i++) plan_.push_back({ahora + paso * (double)i, anillo_[destinos[i]].view});
+  for (uint32_t i = 0; i < count; i++) {
+    auto &image = anillo_[destinos[i]];
+    image.identity = {batch, i, previous, capture};
+    plan_.push_back({ahora + paso * (double)i, image.view});
+  }
   plan_.push_back({ahora + paso * (double)count, VK_NULL_HANDLE});   /* and the real one */
   return true;
 }
@@ -508,7 +517,9 @@ bool FgVideo::bring(size_t i, std::string *err) {
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, out);
   vkEndCommandBuffer(cb);
   p.here = true;
-  return enviar(k, p.value, 0, err);
+  if (!enviar(k, p.value, 0, err)) return false;
+  anillo_[p.ring].identity = p.identity;
+  return true;
 }
 
 VkImageView FgVideo::vistaEn(size_t place, bool *cambio) {
