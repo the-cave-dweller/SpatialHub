@@ -203,7 +203,9 @@ bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *
   uploadR8(medio, 1, 1, corrB_, &e2);
   /* the shader always needs a valid texture, and its own carries one channel per eye */
   uploadR8(medio2, 1, 1, depth_, &e2, VK_FORMAT_R8G8_UNORM, 2);
-  return createFrames(err);
+  if (createFrames(err)) return true;
+  destroy();
+  return false;
 }
 
 /* the desktop puts the PQ reference white (203 nits) where its SDR white is: what is 1 here goes there (ODYSSEYVK_HDR10_NITS=N) */
@@ -775,9 +777,25 @@ bool VkWeave::createFrames(std::string *err) {
     }
     marcasPuestas_.assign(slots_.size(), false);
   }
-  for (size_t i = 0; i < slots_.size(); i++) {
-    FrameSlot &s = slots_[i];
-    std::string e2;
+  // Queue submission makes these coherent host writes visible to the device.
+  auto createMappedBuffer = [&](VkDeviceSize bytes, VkBufferUsageFlags usage, VkBuffer &buffer, VkDeviceMemory &memory,
+                                void *&mapped, const char *name) {
+    std::string detail;
+    if (!dev_->createBuffer(bytes, usage, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                            buffer, memory, &detail)) {
+      if (err) *err = std::string(name) + ": " + detail;
+      return false;
+    }
+    void *data = nullptr;
+    const VkResult result = vkMapMemory(dev_->device(), memory, 0, bytes, 0, &data);
+    if (result != VK_SUCCESS) {
+      if (err) *err = std::string("vkMapMemory for ") + name + ": " + vkResultName(result);
+      return false;
+    }
+    mapped = data;
+    return true;
+  };
+  for (FrameSlot &s : slots_) {
     VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     cai.commandPool = cmdPool_;
     cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
@@ -804,25 +822,13 @@ bool VkWeave::createFrames(std::string *err) {
       if (err) *err = "el charco de descriptores se quedó vacío";
       return false;
     }
-    if (!dev_->createBuffer(kUboBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.ubo,
-                            s.uboMem, &e2)) {
-      if (err) *err = "buffer de parámetros: " + e2;
+    if (!createMappedBuffer(kUboBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, s.ubo, s.uboMem, s.uboMapped,
+                            "weave uniform buffer") ||
+        !createMappedBuffer(kUboBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, s.uboPre, s.uboPreMem, s.uboPreMapped,
+                            "refinement uniform buffer") ||
+        !createMappedBuffer(kMaxHudVerts * sizeof(HudVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, s.vbo, s.vboMem,
+                            s.vboMapped, "HUD vertex buffer"))
       return false;
-    }
-    if (!dev_->createBuffer(kUboBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
-                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.uboPre,
-                            s.uboPreMem, &e2)) {
-      if (err) *err = "buffer de parámetros del afinado: " + e2;
-      return false;
-    }
-    if (!dev_->createBuffer(kMaxHudVerts * sizeof(HudVertex), VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, s.vbo,
-                            s.vboMem, &e2)) {
-      if (err) *err = "buffer de la interfaz: " + e2;
-      return false;
-    }
-    s.vboSize = kMaxHudVerts * sizeof(HudVertex);
   }
   return true;
 }
@@ -844,11 +850,14 @@ void VkWeave::destroyFrames() {
     if (s.sem) vkDestroySemaphore(dev_->device(), s.sem, nullptr);
     if (s.weave && pool_) vkFreeDescriptorSets(dev_->device(), pool_, 1, &s.weave);
     if (s.weavePre && pool_) vkFreeDescriptorSets(dev_->device(), pool_, 1, &s.weavePre);
+    if (s.uboPreMapped) vkUnmapMemory(dev_->device(), s.uboPreMem);
     if (s.uboPre) vkDestroyBuffer(dev_->device(), s.uboPre, nullptr);
     if (s.uboPreMem) vkFreeMemory(dev_->device(), s.uboPreMem, nullptr);
     if (s.hud && pool_) vkFreeDescriptorSets(dev_->device(), pool_, 1, &s.hud);
+    if (s.uboMapped) vkUnmapMemory(dev_->device(), s.uboMem);
     if (s.ubo) vkDestroyBuffer(dev_->device(), s.ubo, nullptr);
     if (s.uboMem) vkFreeMemory(dev_->device(), s.uboMem, nullptr);
+    if (s.vboMapped) vkUnmapMemory(dev_->device(), s.vboMem);
     if (s.vbo) vkDestroyBuffer(dev_->device(), s.vbo, nullptr);
     if (s.vboMem) vkFreeMemory(dev_->device(), s.vboMem, nullptr);
     if (s.revealPixels) vkUnmapMemory(dev_->device(), s.revealMemory);
@@ -978,7 +987,9 @@ bool VkWeave::resize(int w, int h) {
   // Viewport and scissor are dynamic. A resize with the same colour format can keep the graphics pipelines.
   if (fmt_ != previousFormat) destroyPipelines();
   if (!swapchainReady || (!weavePipe_ && !createPipelines(&err)) || !createFrames(&err)) {
+    destroyFrames();
     destroyPipelines();
+    lost_ = true;
     std::fprintf(stderr, "[vulkan] no se pudo rehacer el dibujado: %s\n", err.c_str());
     return false;
   }
@@ -1364,6 +1375,16 @@ void VkWeave::setAtlas(const std::vector<uint8_t> &px, int w, int h) {
   atlasDirty_ = true;
 }
 
+void VkWeave::setHud(const std::vector<HudVertex> &v) {
+  static_assert(sizeof(HudVertex) == 8 * sizeof(float), "HUD vertices must not contain padding");
+  // Compare the CPU copies since mapped vertex memory may be write-combined.
+  if (v.size() == hud_.size() &&
+      (v.empty() || std::memcmp(v.data(), hud_.data(), v.size() * sizeof(HudVertex)) == 0))
+    return;
+  hud_ = v;
+  for (FrameSlot &s : slots_) s.hudUploaded = false;
+}
+
 /* ------------------------------------------------------------------ frame
    ------------------------------------------------------------------ */
 
@@ -1670,7 +1691,7 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
 }
 
 bool VkWeave::frame(std::string *err, bool onlyIfReady) {
-  if (!dev_ || !sc_ || lost_) return false;
+  if (!dev_ || !sc_ || lost_ || slots_.empty()) return false;
   if (onlyIfReady && (atlasDirty_ || !atlas_.valid())) return false;
   if (atlasDirty_ && atlasW_ > 0) {
     waitIdle();
@@ -1817,29 +1838,18 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady) {
     if (pintarFino) {
       finoFirma_ = std::move(firma);
       writeWeaveSet(s.weavePre, srcView, s.uboPre);
-      void *p = nullptr;
-      if (vkMapMemory(dev_->device(), s.uboPreMem, 0, kUboBytes, 0, &p) == VK_SUCCESS) {
-        memcpy(p, pre, kUboBytes);
-        vkUnmapMemory(dev_->device(), s.uboPreMem);
-      }
+      memcpy(s.uboPreMapped, pre, kUboBytes);
       finoHechos_++;
     } else {
       finoAhorrados_++;
     }
   }
 
-  /* parameters and geometry, written in the slot's mapped memory (we already waited for its fence) */
-  {
-    void *p = nullptr;
-    if (vkMapMemory(dev_->device(), s.uboMem, 0, kUboBytes, 0, &p) == VK_SUCCESS) {
-      memcpy(p, uboData_, kUboBytes);
-      vkUnmapMemory(dev_->device(), s.uboMem);
-    }
-    if (!hud_.empty() &&
-        vkMapMemory(dev_->device(), s.vboMem, 0, (VkDeviceSize)hud_.size() * sizeof(HudVertex), 0, &p) == VK_SUCCESS) {
-      memcpy(p, hud_.data(), hud_.size() * sizeof(HudVertex));
-      vkUnmapMemory(dev_->device(), s.vboMem);
-    }
+  // The slot's fence has completed, so the previous draw has finished reading these buffers.
+  memcpy(s.uboMapped, uboData_, kUboBytes);
+  if (!s.hudUploaded && !hud_.empty()) {
+    memcpy(s.vboMapped, hud_.data(), hud_.size() * sizeof(HudVertex));
+    s.hudUploaded = true;
   }
 
   VkCommandBuffer cb = s.cmd;

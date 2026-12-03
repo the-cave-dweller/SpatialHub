@@ -5114,17 +5114,26 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   uint64_t captureCountAtLog = cap.frameCount();
   auto captureBuffersAtLog = cap.bufferCounts();
   double capturePathLoggedAt = t0;
-  auto logGameCapturePath = [&](bool output, double now) {
-    if (!managedGame || now <= capturePathLoggedAt) return;
+  double captureReadAgeTotal = 0.0, captureReadAgeMax = 0.0;
+  uint64_t captureReads = 0;
+  auto logCapturePath = [&](bool output, double now) {
+    if (now <= capturePathLoggedAt) return;
     const auto counts = cap.bufferCounts();
     const double seconds = now - capturePathLoggedAt;
-    std::printf("[capture path] %s: %.1f PipeWire buffers/s, %.1f usable/s, %llu invalid, %llu unchanged in %.2f s\n",
+    std::printf("[capture path] %s: %.1f PipeWire buffers/s, %.1f usable/s, %llu invalid, %llu unchanged in %.2f s"
+                " | %llu DMA-BUF descriptor reuses, %.1f MiB/s copied, read delay %.2f/%.2f ms (mean/max, %llu reads)\n",
                 output ? "monitor" : "window", (double)(counts.received - captureBuffersAtLog.received) / seconds,
                 (double)(counts.usable - captureBuffersAtLog.usable) / seconds,
                 (unsigned long long)(counts.invalid - captureBuffersAtLog.invalid),
-                (unsigned long long)(counts.unchanged - captureBuffersAtLog.unchanged), seconds);
+                (unsigned long long)(counts.unchanged - captureBuffersAtLog.unchanged), seconds,
+                (unsigned long long)(counts.dmaBufReuses - captureBuffersAtLog.dmaBufReuses),
+                (counts.memoryBytesCopied - captureBuffersAtLog.memoryBytesCopied) / (seconds * 1048576.0),
+                captureReads ? captureReadAgeTotal / captureReads : 0.0, captureReadAgeMax,
+                (unsigned long long)captureReads);
     captureBuffersAtLog = counts;
     capturePathLoggedAt = now;
+    captureReadAgeTotal = captureReadAgeMax = 0.0;
+    captureReads = 0;
   };
 #endif
   /* The hub's global shortcuts (v0.75, atajos.h): so that Ctrl+Shift+1..8 and F1 arrive even if the video or the game has
@@ -5212,7 +5221,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   auto switchVideoCapture = [&](bool useMonitor, double now) {
     // Keep the current Vulkan frame visible until the new stream supplies a replacement.
     cap.stop();
-    logGameCapturePath(monitorVideo, now);
+    logCapturePath(monitorVideo, now);
     monitorVideo = useMonitor;
     videoCaptureChanging = true;
     lastFrameCount = 0;
@@ -7359,6 +7368,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         CapturedFrame cf;
         if (cap.lastFrame(cf)) {
           const uint64_t previousCapture = lastFrameCount;
+          if (cf.sequence != previousCapture) {
+            const double age = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - cf.processingStartedAt).count();
+            captureReadAgeTotal += age;
+            captureReadAgeMax = std::max(captureReadAgeMax, age);
+            ++captureReads;
+          }
           if (lastFrameCount == 0) marcaArranque("primer cuadro capturado");
           lastFrameCount = cf.sequence;
           ultimoNuevo = now;
@@ -7539,7 +7555,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (!live) stoppedAt = -1.0;
         if (stoppedAt < 0.0) {
           if (gameDraws && live && now - std::max(ultimoNuevo, lastArrival) > 0.12) {
-            logGameCapturePath(false, now);
+            logCapturePath(false, now);
             stoppedAt = std::max(ultimoNuevo, lastArrival);
             nudgeAt = stoppedAt;
             nudges = nudgeAttempts = 0;
@@ -10954,8 +10970,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                     2.0 * periodoMs, tirPresentaHueco * 1000.0, medLeeN ? medLeeMs / (double)medLeeN : 0.0, medLeeMax,
                     medSubeN ? medSubeMs / (double)medSubeN : 0.0, medSubeMax, tirRedN ? tirRedMs / (double)tirRedN : 0.0);
 #ifdef HAVE_CAPTURE
-        if (haveCap && !opts.desktop && kind == SourceKind::Capture) {
-          logGameCapturePath(monitorVideo, now);
+        if (haveCap && kind == SourceKind::Capture) {
+          logCapturePath(opts.desktop || monitorVideo, now);
           const uint64_t captured = cap.frameCount();
           std::printf("[captura] %.1f arrived and %.1f used per second\n",
                       (double)(captured - captureCountAtLog) / seg, (double)tirFuenteN / seg);

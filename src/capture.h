@@ -3,8 +3,9 @@
    (KDE-specific, unstable: it may change with each Plasma version). */
 #pragma once
 
-#include <functional>
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,6 +22,7 @@ struct CapturedFrame {
   int offset = 0;
   uint64_t modifier = 0;  /* DRM modifier the compositor uses */
   uint32_t fourcc = 0;    /* DRM format (fourcc) */
+  std::chrono::steady_clock::time_point processingStartedAt;  /* local time before copying or duplicating */
 
 private:
   friend class WindowCapture;
@@ -54,10 +56,13 @@ public:
   bool framesFlowing() const;   /* at least one frame arrived from the current source */
   uint64_t frameCount() const;  /* how many frames have arrived over the lifetime of the capture */
   struct BufferCounts {
+    /* Lifetime totals for the frame snapshot path. */
     uint64_t received = 0;
     uint64_t usable = 0;
     uint64_t invalid = 0;
     uint64_t unchanged = 0;
+    uint64_t dmaBufReuses = 0;  /* published frames that reused an owned DMA-BUF descriptor */
+    uint64_t memoryBytesCopied = 0;  /* bytes copied from PipeWire into the latest-frame cache */
   };
   BufferCounts bufferCounts() const;
   /* (v1.70) when the ones since the last call arrived, as how many seconds ago (noted in PipeWire's thread: whoever asks is late) */
