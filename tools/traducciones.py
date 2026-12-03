@@ -1287,7 +1287,7 @@ T = {
 "No se pudo bajar": ("It could not be downloaded", "Échec du téléchargement", "Konnte nicht geladen werden", "下载失败", "ダウンロードできませんでした"),
 "Copia su enlace y pulsa el botón": ("Copy its link and press the button", "Copiez son lien et appuyez sur le bouton", "Kopiere den Link und drücke den Knopf", "复制链接并按下按钮", "リンクをコピーしてボタンを押してください"),
 "Pegar y bajar": ("Paste and download", "Coller et télécharger", "Einfügen und laden", "粘贴并下载", "貼り付けて保存"),
-"Solo la imagen, sin sonido, hasta 4K. Baja lo que sea tuyo o tengas permiso de usar.": ("The picture alone, without sound, up to 4K. Download what is yours or you have permission to use.", "L'image seule, sans le son, jusqu'en 4K. Téléchargez ce qui est à vous ou que vous avez le droit d'utiliser.", "Nur das Bild, ohne Ton, bis 4K. Lade, was dir gehört oder was du benutzen darfst.", "仅画面，无声音，最高 4K。请下载您自己的或有权使用的内容。", "映像のみ、音声なし、最大 4K。自分のもの、または使用許可のあるものをダウンロードしてください。"),
+"Hasta 4K, con audio si el vídeo lo incluye. Baja lo que sea tuyo o tengas permiso de usar.": ("Up to 4K, with audio when the video includes it. Download content you own or have permission to use.", "Jusqu’en 4K, avec le son si la vidéo en contient. Téléchargez des contenus qui vous appartiennent ou que vous avez le droit d’utiliser.", "Bis zu 4K, mit Ton, wenn das Video eine Tonspur enthält. Lade Inhalte herunter, die dir gehören oder die du verwenden darfst.", "最高 4K，保留视频自带的音频。请下载您自己的或有权使用的内容。", "最大 4K。動画に音声がある場合は音声も保存します。自分のもの、または使用許可のあるものをダウンロードしてください。"),
 "Copia primero el enlace de un vídeo de YouTube": ("Copy the link of a YouTube video first", "Copiez d'abord le lien d'une vidéo YouTube", "Kopiere zuerst den Link eines YouTube-Videos", "请先复制 YouTube 视频链接", "先に YouTube 動画のリンクをコピーしてください"),
 "Bajando el vídeo…": ("Downloading the video…", "Téléchargement de la vidéo…", "Lade das Video…", "正在下载视频…", "動画をダウンロード中…"),
 "No se pudo bajar: {}": ("It could not be downloaded: {}", "Échec du téléchargement : {}", "Konnte nicht geladen werden: {}", "下载失败：{}", "ダウンロードできませんでした：{}"),
@@ -1722,6 +1722,13 @@ T = {
 "Abajo": ("Bottom", "En bas", "Unten", "底部", "下部"),
 "Junto al campo": ("Next to the text field", "Près du champ de saisie", "Neben dem Eingabefeld", "在输入框旁", "入力欄の横"),
 "Y abre el teclado en el escritorio. En un juego, usa el botón central + Y. Al desactivarlo se recupera el teclado virtual anterior de KDE.": ("Press Y on the desktop or the center button + Y in a game to open the keyboard. Turning it off restores your previous KDE virtual keyboard.", "Appuyez sur Y sur le bureau ou sur le bouton central + Y en jeu pour ouvrir le clavier. La désactivation rétablit votre clavier virtuel KDE précédent.", "Drücke auf dem Desktop Y oder im Spiel die mittlere Taste + Y, um die Tastatur zu öffnen. Beim Ausschalten wird die vorherige virtuelle KDE-Tastatur wiederhergestellt.", "在桌面按 Y，在游戏中按中心键 + Y 打开键盘。关闭后会恢复之前的 KDE 虚拟键盘。", "デスクトップでは Y、ゲーム中は中央ボタン + Y でキーボードを開きます。無効にすると以前の KDE 仮想キーボードに戻ります。"),
+"Sonido": ("Sound", "Son", "Ton", "声音", "サウンド"),
+"Pantalla de bloqueo": ("Lock screen", "Écran de verrouillage", "Sperrbildschirm", "锁屏", "ロック画面"),
+"Usar en todas las pantallas": ("Use on all displays", "Utiliser sur tous les écrans", "Auf allen Bildschirmen verwenden", "在所有显示器上使用", "すべてのディスプレイで使用"),
+"Hace falta el complemento de bloqueo de SpatialHub para Plasma": ("The SpatialHub lock screen plugin for Plasma is required", "Le module de verrouillage SpatialHub pour Plasma est nécessaire", "Das SpatialHub-Sperrbildschirmmodul für Plasma wird benötigt", "需要适用于 Plasma 的 SpatialHub 锁屏插件", "Plasma 用の SpatialHub ロック画面プラグインが必要です"),
+"Biblioteca de vídeos": ("Video library", "Vidéothèque", "Videobibliothek", "视频库", "動画ライブラリ"),
+"Usar este vídeo como": ("Use this video as", "Utiliser cette vidéo comme", "Dieses Video verwenden als", "将此视频用作", "この動画の用途"),
+"Vista previa no disponible": ("Preview unavailable", "Aperçu indisponible", "Vorschau nicht verfügbar", "预览不可用", "プレビューを表示できません"),
 }
 
 from traducciones_ru import RU

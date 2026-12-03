@@ -43,6 +43,7 @@ extern char **environ;
 #include "ajuste.h"
 #include "atajos.h"
 #include "wallpaper.h" /* (v1.96) the desktop's wallpaper */
+#include "lockscreen.h"
 #include "screensavers.h" /* (1.98) */
 #include "service.h"   /* (v1.95) the service under any init system */
 #include "informe.h"   /* (v1.18) the bug report for GitHub */
@@ -377,7 +378,8 @@ std::string textoRelieve(float f) { return conDecimal(relieveDe(f), 2); }
 /* (v1.18) the image over the map of the debug view: the last thing set from this panel, in % (-1 = nothing yet: what the
    viewer says in its state holds) */
 int g_verMezcla = -1;
-std::string textoVerMezcla(float f) { return std::to_string((int)std::lround(std::max(0.0f, std::min(1.0f, f)) * 100.0f)) + " %"; }
+int percentOf(float f) { return static_cast<int>(std::lround(fr01(f) * 100.0f)); }
+std::string percentText(float f) { return std::to_string(percentOf(f)) + " %"; }
 std::string textoFantasma(float f) { return conDecimal(fantasmaDe(f) * 100.0, 1) + " %"; }
 std::string textoFull3d(float f) { return std::to_string((int)std::lround(f * (float)desk3d::kMost)) + " %"; }   /* (2.0) */
 std::string textoMezcla(float f) { return std::to_string((int)std::lround(mezclaDe(f) * 100.0)) + " %"; }
@@ -1404,7 +1406,7 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
         const std::string mixValue = de("ver_mezcla");
         const int pct = std::clamp(g_verMezcla >= 0 ? g_verMezcla : mixValue == "-" ?
                                       (int)std::lround(depthdiag::kCenter * 100.0f) : std::atoi(mixValue.c_str()), 0, 100);
-        mz.frac = (float)pct / 100.0f, mz.valorTexto = std::to_string(pct) + " %", mz.textoFraccion = textoVerMezcla;
+        mz.frac = (float)pct / 100.0f, mz.valorTexto = std::to_string(pct) + " %", mz.textoFraccion = percentText;
         mz.fracDefecto = depthdiag::kCenter;
         pon(mz, "ver_mezcla");
       }
@@ -5010,6 +5012,10 @@ static void pantallasAlPanel(Hud::State &st) {
 static std::string connectorChosen(const Hud::State &st) {
   return st.pantalla >= 0 && (size_t)st.pantalla < g_pantallasVistas.size() ? g_pantallasVistas[(size_t)st.pantalla].conector : std::string();
 }
+enum class BackgroundPage { Wallpaper, Screensaver, LockScreen };
+static BackgroundPage backgroundPage = BackgroundPage::Wallpaper;
+static std::vector<std::string> libraryFiles;
+static std::string selectedClip;
 static std::string g_wallConnector;   /* what the rows on sight are of */
 static std::string g_wallRecorded;    /* the screen saver that has already been put after being recorded */
 static wallpaper::Choice wallpaperHere(const Hud::State &st) {
@@ -5029,11 +5035,6 @@ static std::string textoWall(float f) { return std::to_string(screensavers::kLea
 static std::string homeShort(const std::string &path) {
   const char *h = std::getenv("HOME");
   return h && *h && path.rfind(std::string(h) + "/", 0) == 0 ? "~" + path.substr(std::strlen(h)) : path;
-}
-static std::string videoName(const std::string &path) {
-  std::string n = path.substr(path.rfind('/') + 1);
-  if (const size_t dot = n.rfind('.'); dot != std::string::npos) n.resize(dot);
-  return n;
 }
 static std::string saverName(const std::string &id) {
   static const std::map<std::string, const char *> k = {{"bubbles", "Burbujas"}, {"snow", "Nieve"}, {"stars", "Estrellas"}, {"lights", "Luces"}, {"ball", "Pelotas"}, {"pipes", "Tuberías"}, {"gnomes", "Gnomos"}, {"penguins", "Pingüinos"},
@@ -5081,7 +5082,7 @@ static bool saverReadyOn(const std::string &connector) {
 }
 void saverPreview(bool on) {
   const bool shown = saverShown();
-  if (!on || (shown && g_saverOn != g_wallConnector)) {   /* off, or the monitor chosen in the top bar changed */
+  if (!on || backgroundPage != BackgroundPage::Screensaver || (shown && g_saverOn != g_wallConnector)) {   /* off, or the monitor chosen in the top bar changed */
     hideSaver();
     return;
   }
@@ -5090,10 +5091,18 @@ void saverPreview(bool on) {
   g_saverTried = now;
   showSaver(g_wallConnector);
 }
-/* the list of videos of the folder, the folder itself and YouTube: of the wallpaper and of the screen saver */
-static void videoRows(const std::function<void(Hud::ItemPanel, const std::string &)> &put, const std::string &chosen, const char *id) {
-  const std::vector<std::string> files = wallpaper::videos();
-  if (files.empty()) {
+static std::string saverVideo(const screensavers::Choice &s, const wallpaper::Choice &w) {
+  if (!s.on) return {};
+  if (s.mode == screensavers::kVideo) return s.file;
+  if (s.mode == screensavers::kWallpaper && w.on && w.mode == wallpaper::kVideo) return w.file;
+  return {};
+}
+static void libraryRows(const std::function<void(Hud::ItemPanel, const std::string &)> &put,
+                        const wallpaper::Choice &wall, const screensavers::Choice &saver, const lockscreen::Settings &lock) {
+  libraryFiles = wallpaper::videos();
+  const auto at = std::find(libraryFiles.begin(), libraryFiles.end(), selectedClip);
+  if (at == libraryFiles.end()) selectedClip.clear();
+  if (libraryFiles.empty()) {
     Hud::ItemPanel none;
     none.tipo = Hud::ItemPanel::Info, none.rotulo = idioma::tr("Pon tus vídeos en la carpeta Wallpapers de tus vídeos");
     none.nota = homeShort(wallpaper::folder());
@@ -5101,21 +5110,37 @@ static void videoRows(const std::function<void(Hud::ItemPanel, const std::string
     return;
   }
   Hud::ItemPanel list;
-  list.tipo = Hud::ItemPanel::Desplegable, list.elegido = -1;
-  for (size_t k = 0; k < files.size(); k++) {
-    list.opciones.push_back(videoName(files[k]));
-    list.ayudas.push_back("");
-    list.estadosOpc.push_back(0);
-    if (files[k] == chosen) list.elegido = (int)k;
-  }
-  list.valorTexto = list.elegido >= 0 ? list.opciones[(size_t)list.elegido] : std::string(idioma::tr("Elige un vídeo"));
-  put(list, id);
+  list.tipo = Hud::ItemPanel::Desplegable, list.previewFiles = libraryFiles;
+  list.elegido = at == libraryFiles.end() ? -1 : static_cast<int>(at - libraryFiles.begin());
+  for (const auto &file : libraryFiles) list.opciones.push_back(std::filesystem::path(file).filename().string());
+  list.valorTexto = list.elegido < 0 ? idioma::tr("Elige un vídeo") : list.opciones[list.elegido];
+  put(std::move(list), "library");
+  if (selectedClip.empty()) return;
+  Hud::ItemPanel preview;
+  preview.tipo = Hud::ItemPanel::VideoPreview, preview.previewFile = selectedClip;
+  put(std::move(preview), "");
+  Hud::ItemPanel section;
+  section.tipo = Hud::ItemPanel::Seccion, section.talCual = true, section.rotulo = idioma::tr("Usar este vídeo como");
+  put(section, "");
+  const bool player = wallpaper::canPlay();
+  auto target = [&](const char *label, const std::string &id, bool assigned, bool available, const char *reason = "") {
+    Hud::ItemPanel row;
+    row.tipo = Hud::ItemPanel::Interruptor, row.rotulo = idioma::tr(label), row.valor = assigned, row.apagado = !available && !assigned;
+    if (row.apagado) row.ayuda = reason;
+    put(row, id + (assigned ? "_remove" : "_assign"));
+  };
+  const auto needPlayer = idioma::tr("Hace falta QtMultimedia (qt6-multimedia)");
+  target("Fondo", "library_wall", wall.on && wall.mode == wallpaper::kVideo && wall.file == selectedClip,
+         !g_wallConnector.empty() && player, player ? "" : needPlayer);
+  target("Salvapantallas", "library_saver", saverVideo(saver, wall) == selectedClip, !g_wallConnector.empty());
+  target("Pantalla de bloqueo", "library_lock", lock.enabled && lock.source == lockscreen::Source::Video && lock.videoPath == selectedClip,
+         lockscreen::available() && player, player ? idioma::tr("Hace falta el complemento de bloqueo de SpatialHub para Plasma") : needPlayer);
 }
 static void folderRows(const std::function<void(Hud::ItemPanel, const std::string &)> &put) {
   Hud::ItemPanel open;
   open.tipo = Hud::ItemPanel::Boton, open.rotulo = idioma::tr("Tu carpeta de vídeos de fondo"), open.nota = homeShort(wallpaper::folder());
   open.valorTexto = idioma::tr("Abrir"), open.valor = true;
-  put(open, "folder");
+  put(open, "wall:folder");
   const wallpaper::Progress p = wallpaper::downloading();
   Hud::ItemPanel yt;
   yt.tipo = Hud::ItemPanel::Boton, yt.rotulo = idioma::tr("Bajar un vídeo de YouTube");
@@ -5125,8 +5150,8 @@ static void folderRows(const std::function<void(Hud::ItemPanel, const std::strin
             : p.ended                 ? std::string(idioma::tr(p.good ? "Bajado: ya está en la lista" : "No se pudo bajar"))
                                       : std::string(idioma::tr("Copia su enlace y pulsa el botón"));
   yt.valorTexto = idioma::tr("Pegar y bajar"), yt.valor = wallpaper::canDownload() && !busy;
-  yt.ayuda = idioma::tr("Solo la imagen, sin sonido, hasta 4K. Baja lo que sea tuyo o tengas permiso de usar.");
-  put(yt, "youtube");
+  yt.ayuda = idioma::tr("Hasta 4K, con audio si el vídeo lo incluye. Baja lo que sea tuyo o tengas permiso de usar.");
+  put(yt, "wall:youtube");
 }
 /* (2.0) the last screen saver to come out, of the monitors there are, in minutes (0: none): KDE's lock and screen off go after it. The
    monitors' keys are looked at again every two seconds at most: the rows are filled often */
@@ -5158,21 +5183,38 @@ static std::vector<int> afterSteps(int now) {   /* «Empieza a los»: its minute
   if (now > 0 && std::find(seq.begin(), seq.end(), now) == seq.end()) seq.insert(std::upper_bound(seq.begin(), seq.end(), now), now);
   return seq;
 }
+static std::vector<std::string> lockScenes() {
+  std::vector<std::string> scenes;
+  for (const auto &entry : screensavers::all())
+    if (lockscreen::supportsScreensaver(entry.id)) scenes.emplace_back(entry.id);
+  return scenes;
+}
 static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
   auto put = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
     ids.push_back(id.empty() ? id : "wall:" + id);
   };
   g_wallConnector = connectorChosen(st);
-  const wallpaper::Choice c = wallpaperHere(st);
   auto section = [&](const std::string &name) {
     Hud::ItemPanel s;
     s.tipo = Hud::ItemPanel::Seccion, s.talCual = true, s.rotulo = name;
     put(s, "");
   };
-  /* (2.2) no «Vista previa» checkbox: the tab is always in its column (panel_ajustes.cpp), with the screen saver in the rest of the screen while
-     it is on and ready, and the desktop, with its wallpaper, otherwise */
-  const screensavers::Choice saverNow = g_wallConnector.empty() ? screensavers::Choice{} : screensavers::of(pantallas::keyOf(g_wallConnector));
+  auto audioRows = [&](bool sound, int volume, const std::string &prefix) {
+    Hud::ItemPanel toggle;
+    toggle.tipo = Hud::ItemPanel::Interruptor, toggle.rotulo = idioma::tr("Sonido"), toggle.valor = sound;
+    put(toggle, prefix + "sound");
+    Hud::ItemPanel slider;
+    slider.tipo = Hud::ItemPanel::Deslizador, slider.rotulo = idioma::tr("Volumen");
+    slider.frac = volume / 100.0f, slider.textoFraccion = percentText, slider.valorTexto = percentText(slider.frac);
+    put(slider, prefix + "volume");
+  };
+  Hud::ItemPanel page;
+  page.tipo = Hud::ItemPanel::Desplegable;
+  page.opciones = {idioma::tr("Fondo"), idioma::tr("Salvapantallas"), idioma::tr("Pantalla de bloqueo")};
+  page.elegido = static_cast<int>(backgroundPage), page.valorTexto = page.opciones[page.elegido];
+  put(page, "page");
+  const wallpaper::Choice c = wallpaperHere(st);
   const std::string monitor = st.pantalla >= 0 && (size_t)st.pantalla < st.pantallas.size() ? st.pantallas[(size_t)st.pantalla].rotulo : std::string();
   /* (2.2) the column has no top bar: its screens, here. Choosing one does what clicking it there does (the panel goes to that one) */
   if (st.vistaFondos && st.pantallas.size() > 1) {
@@ -5187,26 +5229,62 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     mon.ayuda = idioma::tr("Cada monitor tiene su fondo y su salvapantallas; el hub pasa al que elijas");
     put(mon, "monitor");
   }
-  /* ---- the wallpaper ---- */
-  section(monitor.empty() ? std::string(idioma::tr("Fondos")) : idioma::trf("Fondo de {}", {monitor}));
-  const bool video = c.on && c.mode == wallpaper::kVideo, relief = c.on && c.mode == wallpaper::kRelief;
-  Hud::ItemPanel what;
-  what.tipo = Hud::ItemPanel::Opciones, what.rotulo = idioma::tr("Fondo");
-  what.opciones = {idioma::tr("El del sistema"), idioma::tr("Un vídeo")};
-  what.elegido = video ? 1 : 0;
-  what.estadosOpc = {0, wallpaper::canPlay() ? 0 : 2};
-  what.ayudas = {idioma::tr("El que tengas puesto en Plasma, tal cual"), wallpaper::canPlay() ? std::string() : std::string(idioma::tr("Hace falta QtMultimedia (qt6-multimedia)"))};
-  if (st.full3dCan) {   /* (2.0) on the monitor of Full 3D mode */
-    what.opciones.push_back(idioma::tr("El del sistema, en relieve"));
-    what.estadosOpc.push_back(redPuesta(leer()).empty() ? 2 : 0);
-    what.ayudas.push_back(idioma::tr(redPuesta(leer()).empty() ? "Hace falta la red de profundidad (pestaña 3D)" : "Tu fondo de siempre, con el relieve que le da la red. Solo con el Full 3D mode encendido."));
-    if (relief) what.elegido = 2;
+  const bool video = c.on && c.mode == wallpaper::kVideo;
+  const auto keys = wallpaper::keysFor(g_wallConnector, seenScreens());
+  const auto s = screensavers::of(keys.exact);
+  const auto lock = lockscreen::read();
+  if (backgroundPage == BackgroundPage::Wallpaper && video && !c.file.empty()) audioRows(c.sound, c.volume, "");
+  if (backgroundPage == BackgroundPage::Screensaver && !saverVideo(s, c).empty()) audioRows(s.sound, s.volume, "saver_");
+  if (backgroundPage == BackgroundPage::LockScreen && lock.source == lockscreen::Source::Video && !lock.videoPath.empty())
+    audioRows(lock.sound, lock.volume, "lock_");
+  section(idioma::tr("Biblioteca de vídeos"));
+  libraryRows(put, c, s, lock);
+  if (backgroundPage == BackgroundPage::LockScreen) {
+    section(idioma::tr("Pantalla de bloqueo"));
+    const bool video = lock.source == lockscreen::Source::Video;
+    const bool available = lockscreen::available();
+    Hud::ItemPanel on;
+    on.tipo = Hud::ItemPanel::Interruptor, on.rotulo = idioma::tr("Usar en todas las pantallas"), on.valor = lock.enabled;
+    on.apagado = !lock.enabled && (!available || (video && (lock.videoPath.empty() || !wallpaper::canPlay())));
+    if (!available) on.ayuda = idioma::tr("Hace falta el complemento de bloqueo de SpatialHub para Plasma");
+    else if (on.apagado) on.ayuda = wallpaper::canPlay() ? idioma::tr("Elige un vídeo") : idioma::tr("Hace falta QtMultimedia (qt6-multimedia)");
+    put(on, "lock_on");
+    Hud::ItemPanel source;
+    source.tipo = Hud::ItemPanel::Desplegable;
+    source.opciones = {idioma::tr("Un vídeo"), idioma::tr("Una escena")};
+    source.elegido = video ? 0 : 1, source.valorTexto = source.opciones[source.elegido];
+    put(source, "lock_source");
+    if (!video) {
+      Hud::ItemPanel scene;
+      scene.tipo = Hud::ItemPanel::Desplegable, scene.elegido = -1;
+      for (const auto &id : lockScenes()) {
+        if (lock.screensaver == id) scene.elegido = static_cast<int>(scene.opciones.size());
+        scene.opciones.push_back(saverName(id));
+      }
+      scene.valorTexto = scene.elegido >= 0 ? scene.opciones[scene.elegido] : idioma::tr("Escena");
+      put(scene, "lock_scene");
+    }
+    return;
   }
-  what.ayuda = idioma::tr("Tus iconos y widgets quedan encima; cada monitor tiene el suyo");
-  put(what, "what");
-  if (video) {
-    videoRows(put, c.file, "file");
-    if (!wallpaper::videos().empty()) {
+  if (backgroundPage == BackgroundPage::Wallpaper) {
+    /* ---- the wallpaper ---- */
+    section(monitor.empty() ? std::string(idioma::tr("Fondos")) : idioma::trf("Fondo de {}", {monitor}));
+    const bool relief = c.on && c.mode == wallpaper::kRelief;
+    Hud::ItemPanel what;
+    what.tipo = Hud::ItemPanel::Opciones, what.rotulo = idioma::tr("Fondo");
+    what.opciones = {idioma::tr("El del sistema"), idioma::tr("Un vídeo")};
+    what.elegido = video ? 1 : 0;
+    what.estadosOpc = {0, wallpaper::canPlay() ? 0 : 2};
+    what.ayudas = {idioma::tr("El que tengas puesto en Plasma, tal cual"), wallpaper::canPlay() ? std::string() : std::string(idioma::tr("Hace falta QtMultimedia (qt6-multimedia)"))};
+    if (st.full3dCan) {   /* (2.0) on the monitor of Full 3D mode */
+      what.opciones.push_back(idioma::tr("El del sistema, en relieve"));
+      what.estadosOpc.push_back(redPuesta(leer()).empty() ? 2 : 0);
+      what.ayudas.push_back(idioma::tr(redPuesta(leer()).empty() ? "Hace falta la red de profundidad (pestaña 3D)" : "Tu fondo de siempre, con el relieve que le da la red. Solo con el Full 3D mode encendido."));
+      if (relief) what.elegido = 2;
+    }
+    what.ayuda = idioma::tr("Tus iconos y widgets quedan encima; cada monitor tiene el suyo");
+    put(what, "what");
+    if (video && !c.file.empty()) {
       Hud::ItemPanel loop;
       loop.tipo = Hud::ItemPanel::Interruptor, loop.rotulo = idioma::tr("Repetir en bucle"), loop.valor = c.loop;
       loop.ayuda = idioma::tr("Sin él, se ve una vez y se queda en su última imagen");
@@ -5220,10 +5298,9 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
         put(two, "stereo");
       }
     }
-    folderRows(put);
+    return;
   }
   /* ---- the screen saver ---- */
-  const screensavers::Choice &s = saverNow;
   /* (2.0) in the preview's column the long rows of options do not fit beside their names: there they are lists */
   auto narrow = [&](Hud::ItemPanel &it) {
     if (!st.vistaFondos || it.tipo != Hud::ItemPanel::Opciones) return;
@@ -5319,12 +5396,10 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
       put(get, have && !newer ? "saver_remove" : "saver_fetch");
     }
   } else if (isVid) {
-    videoRows(put, s.file, "saver_file");
     Hud::ItemPanel loop;
     loop.tipo = Hud::ItemPanel::Interruptor, loop.rotulo = idioma::tr("Repetir en bucle"), loop.valor = s.loop;
     loop.ayuda = idioma::tr("Sin él, se ve una vez y se queda en su última imagen");
     put(loop, "saver_loop");
-    if (!video) folderRows(put);
   }
   const bool scene = !isVid && !isWall;
   if (scene) {
@@ -5389,7 +5464,12 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
     if (notice) *notice = ok ? std::string(idioma::tr("Cambiado también en los ajustes de KDE")) : idioma::trf("No se pudo cambiar en KDE: {}", {err});
     return ok;
   }
-  if (id == "saver_on") c.on = !c.on;
+  if (id == "saver_sound") c.sound = !c.sound;
+  else if (id == "saver_volume") {
+    const int value = percentOf(frac);
+    if (value == c.volume) return false;
+    c.volume = value;
+  } else if (id == "saver_on") c.on = !c.on;
   else if (id == "saver_after") {   /* its arrows: 0 down, 2 up */
     const int m = sub == 0 || sub == 2 ? screensavers::stepIn(afterSteps(c.after), c.after, sub == 0 ? -1 : 1) : -1;
     const int limit = screensavers::saverLimit(screensavers::kdeIdle());
@@ -5414,10 +5494,6 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
   } else if (id == "saver_other") {
     if (sub < 0 || first + (size_t)sub >= all.size()) return false;
     c.mode = all[first + (size_t)sub].id, c.behind = screensavers::behindKept(c, c.mode);
-  } else if (id == "saver_file") {
-    const std::vector<std::string> files = wallpaper::videos();
-    if (sub < 0 || (size_t)sub >= files.size()) return false;
-    c.file = files[(size_t)sub];
   } else if (id == "saver_loop") {
     c.loop = !c.loop;
   } else if (id == "saver_behind") {
@@ -5439,7 +5515,105 @@ static bool applySaver(const std::string &id, int sub, float frac, bool released
   if (!ok && notice) *notice = idioma::trf("No se pudo guardar: {}", {err});
   return ok;
 }
+// Library actions refer to the clip that was inspected, even if another profile uses a different one.
+static bool assignLibraryClip(const std::string &target, bool assign, std::string *notice) {
+  if (selectedClip.empty()) return false;
+  std::error_code ec;
+  if (assign && !std::filesystem::is_regular_file(selectedClip, ec)) return false;
+  std::string error;
+  bool saved = false;
+  if (target == "library_lock") {
+    if (assign && !wallpaper::canPlay()) {
+      if (notice) *notice = idioma::tr("Hace falta QtMultimedia (qt6-multimedia)");
+      return false;
+    }
+    auto lock = lockscreen::read();
+    const bool uses = lock.enabled && lock.source == lockscreen::Source::Video && lock.videoPath == selectedClip;
+    if (uses == assign) return false;
+    if (assign) {
+      lock.source = lockscreen::Source::Video;
+      lock.videoPath = selectedClip;
+    }
+    lock.enabled = assign;
+    saved = lockscreen::apply(lock, &error);
+  } else {
+    if (g_wallConnector.empty()) return false;
+    const auto keys = wallpaper::keysFor(g_wallConnector, pantallas::lista());
+    auto wall = wallpaper::of(keys);
+    if (target == "library_saver") {
+      auto saver = screensavers::of(keys.exact);
+      if ((saverVideo(saver, wall) == selectedClip) == assign) return false;
+      if (assign) {
+        saver.mode = screensavers::kVideo;
+        saver.file = selectedClip;
+      }
+      saver.on = assign;
+      saved = screensavers::choose(keys.exact, saver, &error);
+    } else if (target == "library_wall") {
+      const bool uses = wall.on && wall.mode == wallpaper::kVideo && wall.file == selectedClip;
+      if (uses == assign) return false;
+      if (assign) {
+        wall.mode = wallpaper::kVideo;
+        wall.file = selectedClip;
+      }
+      wall.on = assign;
+      saved = wallpaper::choose(g_wallConnector, keys, wall, &error);
+    }
+  }
+  if (!saved && notice && !error.empty()) *notice = idioma::trf("No se pudo guardar: {}", {error});
+  return saved;
+}
 static bool applyWallpaper(const std::string &id, int sub, float frac, bool released, std::string *notice) {
+  if (!released && (id == "volume" || id == "saver_volume" || id == "lock_volume")) return false;
+  if (id.rfind("library_", 0) == 0) {
+    const auto split = id.rfind('_');
+    const auto action = id.substr(split + 1);
+    if (action != "assign" && action != "remove") return false;
+    return assignLibraryClip(id.substr(0, split), action == "assign", notice);
+  }
+  if (id == "library") {
+    if (sub < 0 || static_cast<size_t>(sub) >= libraryFiles.size()) return false;
+    selectedClip = libraryFiles[sub];
+    return true;
+  }
+  if (id == "page") {
+    if (sub < 0 || sub > static_cast<int>(BackgroundPage::LockScreen)) return false;
+    backgroundPage = static_cast<BackgroundPage>(sub);
+    return true;
+  }
+  if (id.rfind("lock_", 0) == 0) {
+    auto lock = lockscreen::read();
+    if (id == "lock_on") lock.enabled = !lock.enabled;
+    else if (id == "lock_source" && (sub == 0 || sub == 1)) {
+      lock.source = sub == 0 ? lockscreen::Source::Video : lockscreen::Source::Screensaver;
+      if (sub == 0 && lock.enabled && lock.videoPath.empty()) {
+        const auto files = wallpaper::videos();
+        if (files.empty()) {
+          if (notice) *notice = idioma::tr("Pon tus vídeos en la carpeta Wallpapers de tus vídeos");
+          return false;
+        }
+        lock.videoPath = files.front();
+      }
+      if (sub == 1 && !lockscreen::supportsScreensaver(lock.screensaver)) {
+        const auto scenes = lockScenes();
+        if (scenes.empty()) return false;
+        lock.screensaver = scenes.front();
+      }
+    } else if (id == "lock_scene") {
+      const auto scenes = lockScenes();
+      if (sub < 0 || static_cast<size_t>(sub) >= scenes.size()) return false;
+      lock.screensaver = scenes[sub];
+    } else if (id == "lock_sound") lock.sound = !lock.sound;
+    else if (id == "lock_volume") {
+      const int value = percentOf(frac);
+      if (lock.volume == value) return false;
+      lock.volume = value;
+    } else return false;
+    std::string error;
+    const bool ok = lockscreen::apply(lock, &error);
+    if (!ok && notice) *notice = idioma::trf("No se pudo guardar: {}", {error});
+    return ok;
+  }
   if (id.rfind("saver_", 0) == 0) return applySaver(id, sub, frac, released, notice);
   if (id == "folder") return wallpaper::openFolder();
   std::string err;
@@ -5452,7 +5626,12 @@ static bool applyWallpaper(const std::string &id, int sub, float frac, bool rele
   if (g_wallConnector.empty()) return false;
   const auto keys = wallpaper::keysFor(g_wallConnector, pantallas::lista());
   wallpaper::Choice c = wallpaper::of(keys);
-  if (id == "what") {
+  if (id == "sound") c.sound = !c.sound;
+  else if (id == "volume") {
+    const int value = percentOf(frac);
+    if (value == c.volume) return false;
+    c.volume = value;
+  } else if (id == "what") {
     c.on = sub != 0;
     if (sub == 1) {
       c.mode = wallpaper::kVideo;
@@ -5461,10 +5640,6 @@ static bool applyWallpaper(const std::string &id, int sub, float frac, bool rele
     } else if (sub == 2) {
       c.mode = wallpaper::kRelief;
     }
-  } else if (id == "file") {
-    const std::vector<std::string> files = wallpaper::videos();
-    if (sub < 0 || (size_t)sub >= files.size()) return false;
-    c.file = files[(size_t)sub];
   } else if (id == "loop") {
     c.loop = !c.loop;
   } else if (id == "stereo") {
@@ -5479,7 +5654,11 @@ static bool applyWallpaper(const std::string &id, int sub, float frac, bool rele
 }
 void fuentesSolas(bool si) { g_fuentesSolas = si; }
 void efectosDe(const std::string &que) { g_efectosDe = que; }
-void panelClosed() { hideSaver(); }   /* (1.98) the preview is of the panel */
+void panelClosed() {
+  hideSaver();
+  selectedClip.clear();
+  libraryFiles.clear();
+}
 void backToGames() {
   g_integJuego.clear(), g_integFromGames = false;
   g_efectosDe.clear(), g_efectosDesdeJuegos = false;
@@ -6454,7 +6633,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   } else if (st.pestana == 5) {
     filasEfectos(st, ids, juegos);   /* (v1.18) the ReShade effects */
   } else if (st.pestana == 6 && v.fondos && desktopCan()) {
-    wallpaperRows(st, ids);   /* (v1.96) */
+    wallpaperRows(st, ids);
+    folderRows(pon);
   } else if (st.pestana == panellayout::kGamepadTab) {
     gamepadRows(st, v, ids);
   } else {
@@ -6645,6 +6825,10 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
    slider is being dragged: the one held is kept, by its id (if rows come out or go above, it changes place) and with the
    knob where it is. Before, it went back to the saved one half way through the drag */
 void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
+  if (st.pestana != 6) {
+    selectedClip.clear();
+    libraryFiles.clear();
+  }
   st.edgeScroll = v.correrBorde;   /* (v1.76) */
   /* (v1.77) */
   if (st.pestana != 2 && st.pestana != 1) g_integFromGames = false;
