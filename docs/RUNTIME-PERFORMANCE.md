@@ -52,6 +52,23 @@ for both binaries. Review slow frames as well as the average.
 Run hardware comparisons in an authorized test session. A report from the CPU harness
 does not establish the performance of Vulkan presentation, capture, or the compositor.
 
+### Linux capture and desktop follow-up
+
+Candidate `cb81eb2` keeps owned CPU frame snapshots so a consumer can upload pixels
+while PipeWire fills another slot. In a 4K simulation with a consumer blocked for
+5 ms, the producer's median fell from 6.73–6.76 ms to 1.63–1.77 ms. With no consumer
+holding a frame it rose from 1.44–1.53 ms to 1.61–1.65 ms. The three slots are allocated
+on demand and the capture log reports frames dropped when all slots are occupied.
+
+A synthetic desktop drag during a background depth fade took 7.49 ms per map before
+and 6.79 ms after. A stable scene with two video maps saved 536,648 bytes of copying
+per map with comparable total time. The old and new depth maps were identical.
+
+The candidate retains the baseline CPU rasterizer. Reusing its worker threads was
+faster in a synthetic loop but increased the 4K animated navigation test's full
+repaint from 8.16 to 11.51 ms. The retained optimizations reduce preference reads,
+library scans, capture requests at startup and unchanged Vulkan descriptor writes.
+
 ## Rendering and capture
 
 - Share the HUD layout and controller focus model. Composite the viewer's HUD on its
