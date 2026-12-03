@@ -17,10 +17,11 @@ Item {
         videoOutput: output
         onSourceChanged: if (source != "" && !root.still) play()
     }
-    /* covered by a window, it waits; uncovered, it goes on (unless it already ended: without a loop its last picture stays) */
+    // Pause while covered and retain the final frame of a non-looping video.
     onStillChanged: {
+        if (player.mediaStatus === MediaPlayer.EndOfMedia) return
         if (still) player.pause()
-        else if (player.mediaStatus !== MediaPlayer.EndOfMedia) player.play()
+        else player.play()
     }
     VideoOutput {
         id: output
