@@ -661,7 +661,7 @@ struct Overlay::Impl {
     }
     restCovers.clear(), restCaption = AttractGl::Cover{};
     restGl = std::move(gl);
-    if (carousel) restGl->steer(carTurn), restGl->label(carLabel);
+    if (carousel) restGl->label(carLabel);
     restAt = clockNow(), rest.since = restAt;
     restPaint();
   }
@@ -702,7 +702,11 @@ struct Overlay::Impl {
        «que si se muevan como aqui, pero solo poco agresivo, sin la camara», «justo como ahorita en el nuevo»): that face's path, 18 cm to
        the sides and 2.5 up and down, slowly. With a camera, its face (and without one in sight, back to the middle, as always) */
     const double faceDt = restDrawn >= 0.0 ? now - restDrawn : 0.0;
-    if (carousel) restGl->steer(carTurn);
+    if (carousel) {
+      float accent[3];
+      hud.cursorAccent(accent);
+      restGl->steer(carTurn, accent);
+    }
     if (!carousel && (headAt < 0.0 || now - headAt > 1.0)) {
       const double t = now - restAt;
       restFace.follow(true, 18.0 * std::sin(1.3 * t), 2.5 * std::sin(0.5 * t), 60.0, faceDt);

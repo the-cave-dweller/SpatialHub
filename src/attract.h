@@ -116,6 +116,24 @@ inline Pose onRing(double d, double W, double H, int n, double t) {
   p.alpha = std::max(0.0, std::min(1.0, (reach(n, k) - std::fabs(d)) / 0.6));
   return p;
 }
+constexpr double kEye = 1.7;   /* eye distance in screen heights */
+
+/* In the controller's bounded launcher, keep the front sleeve broad and the adjacent
+   covers legible. Lay out their projected centres first, then move them back in depth. */
+inline Pose inLauncher(double d, double W, double H, int n, double t) {
+  Pose p;
+  const double k = wide(W, H), distance = std::fabs(d);
+  p.h = std::min(0.61 * H, 0.49 * W);
+  p.z = H * (0.045 - 0.53 * (std::hypot(1.0, 1.4 * d) - 1.0));
+  const double spacing = std::min((0.465 + 0.14 * k) * H, 0.355 * W);
+  const double projection = 1.0 - p.z / (kEye * H);
+  p.x = spacing * std::asinh(1.12 * d) / 1.12 * projection;
+  p.y = -0.105 * H + 0.004 * H * std::sin(0.9 * t + 1.7 * d);
+  p.yaw = -0.35 * std::tanh(d);
+  p.light = 0.48 + 0.52 / (1.0 + 0.38 * d * d);
+  p.alpha = smooth((reach(n, k) - distance) / 0.5);
+  return p;
+}
 /* (v1.81) inside a game, instead of the ring, its cover alone and beside it what is being played (Rodolfo: «si andas en un juego, abres el hub
    y esperas, en vez de la lista 3d que te salga un currently playing con la portada actual»). The cover turned a little towards the text and
    swaying; the text, `tw` wide (0 = none); the two together in the middle. `hasCover` false: the text alone */
@@ -167,7 +185,7 @@ inline void towardsHead(Pose &p, double &pitch, double hx, double hy, double H) 
 /* (v1.83) whoever looks is in front of the middle, kEye screen heights away, and a cover at the side that turns away enough shows them its back,
    with its picture the other way round (Rodolfo: «se me mostraron las caratulas por detras»): from six covers with the head to one side, and
    with nine or more always. It is turned only up to where it is still seen from the front, edge on at the most */
-constexpr double kEye = 1.7, kMostTurn = 1.33;   /* 76 degrees from facing them */
+constexpr double kMostTurn = 1.33;   /* 76 degrees from facing them */
 inline double facing(const Pose &p, double H) {   /* 1 = straight at them, 0 = edge on, under it its back */
   const double ex = -p.x, ez = kEye * H - p.z;
   return (-std::sin(p.yaw) * ex + std::cos(p.yaw) * ez) / std::max(1e-9, std::hypot(ex, ez));
