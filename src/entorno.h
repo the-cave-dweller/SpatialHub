@@ -27,6 +27,7 @@ struct Visto {
   std::map<std::string, unsigned> versions;   /* (2.0) and the version of each one; without it, not known (0) */
   std::set<std::string> bus;         /* the names on the user's bus: owned or activatable */
   std::set<std::string> programas;   /* of those looked for, the ones in PATH */
+  bool x11DisplaySet = false;        /* DISPLAY is nonempty. X11 connectivity is untested. */
 };
 
 enum Estado { Si, AMedias, No };
@@ -67,27 +68,31 @@ inline std::vector<Funcion> evalua(const Visto &v) {
   {
     std::string d;
     if (!kwin) {
-      d = "solo sabe que ventanas hay con KWin (org_kde_plasma_window_management)";
+      d = "The service tracks windows through KWin's org_kde_plasma_window_management.";
       if (tiene(g, "zwlr_foreign_toplevel_manager_v1"))
-        d += "; este compositor ofrece zwlr_foreign_toplevel_manager_v1: se podria escribir";
+        d += " A future window tracker could use the advertised zwlr_foreign_toplevel_manager_v1.";
+      else if (tiene(g, "zcosmic_toplevel_info_v1"))
+        d += " A future COSMIC tracker could read focus and fullscreen state from zcosmic_toplevel_info_v1.";
       else if (tiene(g, "ext_foreign_toplevel_list_v1"))
-        d += "; este compositor ofrece ext_foreign_toplevel_list_v1 (la lista de ventanas, sin poder mandar sobre ellas)";
+        d += " ext_foreign_toplevel_list_v1 identifies windows. The service also needs focus and fullscreen state.";
       else
-        d += "; este compositor no ofrece ningun protocolo para eso";
+        d += " No recognized Wayland window tracking protocol was advertised.";
     }
-    f.push_back({"servicio", "El 3D solo al poner algo a pantalla completa (el servicio)", servicioPuede(v) ? Si : No, d});
+    f.push_back({"servicio", "Automatic 3D for fullscreen windows (service)", servicioPuede(v) ? Si : No, d});
   }
   {
     const bool si = v.wayland && tiene(g, "zkde_screencast_unstable_v1");
     std::string d;
     if (!si) {
-      d = "solo captura con KWin (zkde_screencast_unstable_v1)";
-      if (tiene(g, "ext_image_copy_capture_manager_v1"))
-        d += "; este compositor ofrece ext_image_copy_capture_manager_v1: se podria escribir";
-      else if (portal)
-        d += "; queda el portal de captura (org.freedesktop.portal.ScreenCast), que le pregunta al usuario: sin escribir";
+      d = "SpatialHub captures windows through KWin's zkde_screencast_unstable_v1.";
+      // Window capture needs a toplevel handle and its image source as well as the copy manager.
+      if (tiene(g, "ext_image_copy_capture_manager_v1") &&
+          tiene(g, "ext_foreign_toplevel_image_capture_source_manager_v1") && tiene(g, "ext_foreign_toplevel_list_v1"))
+        d += " A future window capture adapter could use the advertised ext_image_copy_capture_manager_v1.";
+      if (portal)
+        d += " The desktop portal is listed on D-Bus. ScreenCast window support is unverified and portal capture is not implemented.";
     }
-    f.push_back({"captura", "Capturar una ventana (un juego a 3D, ShaderHub)", si ? Si : No, d});
+    f.push_back({"captura", "Window capture for 3D games and ShaderHub", si ? Si : No, d});
   }
   {
     const auto it = v.versions.find("org_kde_plasma_window_management");
@@ -107,10 +112,10 @@ inline std::vector<Funcion> evalua(const Visto &v) {
     const bool si = nombre && kwin;
     std::string d;
     if (!si) {
-      d = nombre ? "KGlobalAccel esta en el bus, pero sin KWin no recibe las teclas" : "solo con KGlobalAccel (KDE)";
-      if (portal) d += "; queda el portal de atajos (org.freedesktop.portal.GlobalShortcuts), si este escritorio lo tiene: sin escribir";
+      d = nombre ? "KGlobalAccel is listed on D-Bus and needs KWin to receive key events." : "SpatialHub uses KGlobalAccel for global shortcuts.";
+      if (portal) d += " The desktop portal is listed on D-Bus. GlobalShortcuts support is unverified and portal shortcuts are not implemented.";
     }
-    f.push_back({"atajos", "Los atajos globales", si ? Si : No, d});
+    f.push_back({"atajos", "Global shortcuts", si ? Si : No, d});
   }
   bool modo = false;
   {
@@ -123,9 +128,19 @@ inline std::vector<Funcion> evalua(const Visto &v) {
     f.push_back({"modo", "Poner el panel en su modo nativo al entrar en 3D", modo ? Si : AMedias, d});
   }
   {
-    const bool si = v.wayland && tiene(g, "wl_compositor") && tiene(g, "xdg_wm_base");
-    f.push_back({"visor", "El visor 3D lanzado a mano (odysseyvk play, odysseyvk test)", si ? Si : No,
-                 !si ? "no hay un compositor de Wayland con xdg_wm_base" : modo ? "" : "con el panel puesto a mano en su modo nativo"});
+    Estado state = No;
+    std::string detail;
+    if (v.wayland && tiene(g, "wl_compositor") && tiene(g, "xdg_wm_base")) {
+      state = Si;
+      if (!modo) detail = "Set the 3D panel to its native mode manually.";
+    } else if (v.x11DisplaySet) {
+      state = AMedias;
+      detail = "DISPLAY is set. The viewer requires a reachable X server and GLFW with X11 support. "
+               "File playback needs libmpv and OpenGL. The default test pattern needs Vulkan presentation on that display.";
+    } else {
+      detail = "The viewer needs Wayland with wl_compositor and xdg_wm_base, or a working X11 display.";
+    }
+    f.push_back({"visor", "Manual 3D viewer (spatialhub play, spatialhub test)", state, detail});
   }
   {
     const bool otros = portal || tiene(v.bus, "org.freedesktop.Notifications") || tiene(v.programas, "notify-send");
@@ -171,7 +186,7 @@ inline std::string resumen(const std::vector<Funcion> &f) {
   return r;
 }
 
-/* to test it without that desktop: "DESKTOP|global,global|bus.name,other|program,program" */
+/* Simulate a desktop with "DESKTOP|global,global|bus.name,other|program,program" and an optional fifth DISPLAY field. */
 inline Visto deTexto(const std::string &t) {
   Visto v;
   std::vector<std::string> campo(1);
@@ -179,7 +194,7 @@ inline Visto deTexto(const std::string &t) {
     if (c == '|') campo.emplace_back();
     else campo.back().push_back(c);
   }
-  campo.resize(4);
+  campo.resize(5);
   auto lista = [](const std::string &s, std::set<std::string> &a) {
     std::string p;
     for (size_t i = 0; i <= s.size(); i++) {
@@ -201,6 +216,7 @@ inline Visto deTexto(const std::string &t) {
     }
   lista(campo[2], v.bus);
   lista(campo[3], v.programas);
+  v.x11DisplaySet = !campo[4].empty();
   v.wayland = !v.globales.empty();
   v.busUsuario = !v.bus.empty();
   return v;
