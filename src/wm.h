@@ -30,6 +30,7 @@ struct WindowInfo {
     KeepBelow = 0x20,
     OnAllDesktops = 0x40,
     DemandsAttention = 0x80,
+    Closeable = 0x100,
     SkipTaskbar = 0x1000,
     SkipSwitcher = 0x40000,
     ExcludeFromCapture = 0x200000

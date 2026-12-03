@@ -2545,6 +2545,28 @@ void Hud::begin(int w, int h, float altoLogico) {
   const int vw = (int)std::lround((float)w / sc_), vh = (int)std::lround((float)h / sc_);
   btnOem_ = oemBox_ = oemYes_ = oemNo_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.48) */
   menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.69) */
+  if (const auto &frame = st_.padWindowFrame; frame.canvas.w > 0) {
+    pal_ = paleta();
+    float accent[3];
+    pillAccent(accent);
+    const float scale = st_.padWindowScale / sc_;
+    const float x = frame.window.x * scale, y = frame.window.y * scale;
+    const float width = frame.window.w * scale, height = frame.window.h * scale;
+    const float border = 1.5f * scale;
+    solid(x - border, y - border, width + 2.0f * border, border, accent[0], accent[1], accent[2], 0.72f);
+    solid(x - border, y + height, width + 2.0f * border, border, accent[0], accent[1], accent[2], 0.72f);
+    solid(x - border, y, border, height, accent[0], accent[1], accent[2], 0.72f);
+    solid(x + width, y, border, height, accent[0], accent[1], accent[2], 0.72f);
+    if (frame.close.w > 0) {
+      const Rect close{frame.close.x * scale, frame.close.y * scale, frame.close.w * scale, frame.close.h * scale};
+      mask9(close, 0, 9.0f * scale, canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2), 0.99f);
+      mask9(close, 2, 9.0f * scale, accent[0], accent[1], accent[2], 0.95f);
+      constexpr float iconSize = 20.0f;
+      const float size = iconSize * scale, pad = (close.w - size) * 0.5f;
+      icono({close.x + pad, close.y + pad, size, size}, icoCerrar_, 0.95f, 0.96f, 1.0f, 1.0f);
+    }
+    return;
+  }
   if (st_.desktopDepthView) {
     // Give the overlay's damage tracker the bounds of the passive depth layer.
     if (!depthThumbnail_.empty()) solid(0.0f, 0.0f, w / sc_, h / sc_, 0.0f, 0.0f, 0.0f, 1.0f);

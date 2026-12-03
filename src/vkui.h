@@ -16,6 +16,7 @@
 
 #include "gamepad.h"
 #include "pad_launcher.h"
+#include "pad_window_frame.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -389,6 +390,8 @@ public:
     } headPosePreview;
     std::string passiveNotice;
     padlauncher::State padLauncher;
+    padframe::Layout padWindowFrame;
+    float padWindowScale = 1.0f;
     std::string desktop3DApp;
     bool padGuideCollapsed = false;
     bool padDeskVideo = false;

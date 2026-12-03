@@ -416,6 +416,7 @@ struct Overlay::Impl {
   long firmaVista = -1;
   std::vector<Overlay::Golpe> golpes;
   double ratonX = -1.0, ratonY = -1.0;
+  bool padWindowClosePressed = false;
   bool ratonDentro = false;
   std::string accion;
   std::string titulo, cuerpo;
@@ -1043,6 +1044,15 @@ struct Overlay::Impl {
      are logical ones of the canvas (real pixels over the scale the compositor announced). */
   void poneRegionEntrada() {
     if (!surf || !comp) return;
+    if (const auto &frame = hud.state().padWindowFrame; frame.canvas.w > 0) {
+      if (wl_region *region = wl_compositor_create_region(comp)) {
+        const auto &close = frame.close;
+        if (close.w > 0) wl_region_add(region, close.x, close.y, close.w, close.h);
+        wl_surface_set_input_region(surf, region);
+        wl_region_destroy(region);
+      }
+      return;
+    }
     float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
     const double e = escala > 0.25 ? escala : 1.0;
     const bool passive = !hud.state().passiveNotice.empty() || hud.state().padLauncher.visible || hud.state().desktopDepthView || hud.state().padDeskHints ||
@@ -1119,12 +1129,15 @@ struct Overlay::Impl {
 
   void pintar() {
     if (bufAncho <= 0 || bufAlto <= 0) return;
+    const bool windowFrame = hud.state().padWindowFrame.canvas.w > 0;
+    if (windowFrame && !hayConfigure) return;
     if (supAncho <= 0) supAncho = bufAncho;
     if (supAlto <= 0) supAlto = bufAlto;
     liberaBloques(false);
     /* the layout is deterministic: same window, same card, same pixels */
-    hud.begin(anchoE, altoE, altoLogico());
-    if (tarjetaPuesta && (std::fabs(hud.scale() - escalaGeom) > 0.01 || std::fabs(escala - escalaMonGeom) > 0.001)) {
+    if (windowFrame) hud.begin(bufAncho, bufAlto, (float)supAlto);
+    else hud.begin(anchoE, altoE, altoLogico());
+    if (!windowFrame && tarjetaPuesta && (std::fabs(hud.scale() - escalaGeom) > 0.01 || std::fabs(escala - escalaMonGeom) > 0.001)) {
       /* the compositor announced its scale after setting the window up: the card is drawn at another size and has to be
          cropped again, otherwise the letters leave the boxes */
       std::printf("[capa] la escala del compositor paso de %.2f a %.2f: la tarjeta se reajusta\n",
@@ -1694,6 +1707,7 @@ struct Overlay::Impl {
     (void)h;
     s->hayConfigure = true;
     zwlr_layer_surface_v1_ack_configure(s->layer, serial);
+    if (s->hud.state().padWindowFrame.canvas.w > 0 && !s->lienzoPuesto) s->sucio = true;
 #ifdef HAVE_FRACTIONAL_SCALE
     if (s->viewport && s->supAncho > 0 && s->supAlto > 0)
       wp_viewport_set_destination(s->viewport, s->supAncho, s->supAlto);
@@ -2095,6 +2109,15 @@ struct Overlay::Impl {
   static void ptrButton(void *data, wl_pointer *, uint32_t, uint32_t, uint32_t boton, uint32_t estado) {
     Impl *s = static_cast<Impl *>(data);
     s->touched = clockNow();
+    if (const auto &frame = s->hud.state().padWindowFrame; frame.canvas.w > 0) {
+      if (boton != BTN_LEFT) return;
+      const auto &close = frame.close;
+      const double x = s->ratonX / s->escala, y = s->ratonY / s->escala;
+      const bool over = close.w > 0 && x >= close.x && x < close.x + close.w && y >= close.y && y < close.y + close.h;
+      if (estado == WL_POINTER_BUTTON_STATE_PRESSED) s->padWindowClosePressed = over;
+      else if (std::exchange(s->padWindowClosePressed, false) && over) s->accion = "close";
+      return;
+    }
     if (s->restSurf && s->rest.phase != attract::Rest::Leaving) {   /* the click that wakes it clicks nothing */
       s->restOut();
       return;
@@ -2496,6 +2519,52 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
 }
 
 Hud &Overlay::hud() { return d->hud; }
+
+bool Overlay::showPadWindowFrame(const padframe::Layout &frame, bool flat) {
+  if (!available() || frame.canvas.w <= 0 || frame.canvas.h <= 0 || d->cerrada) return false;
+  Impl &s = *d;
+  if (!s.layer) {
+    s.eligeMonitor();
+    if (!s.elegido || s.elegido->nombre != s.pistaMonitor) return false;
+    s.layer = zwlr_layer_shell_v1_get_layer_surface(s.shell, s.surf, s.elegido->obj,
+                                                  ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "odysseyvk");
+    if (!s.layer) return false;
+    zwlr_layer_surface_v1_add_listener(s.layer, &Impl::layerListener, d.get());
+    s.capaEn = s.elegido->obj;
+    zwlr_layer_surface_v1_set_anchor(s.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
+    zwlr_layer_surface_v1_set_exclusive_zone(s.layer, -1);
+    zwlr_layer_surface_v1_set_keyboard_interactivity(s.layer, 0);
+  }
+  auto &state = s.hud.state();
+  double renderScale = 1.0;
+#ifdef HAVE_FRACTIONAL_SCALE
+  if (s.viewport) renderScale = s.escala;
+#endif
+  const auto &previous = state.padWindowFrame;
+  const bool resized = frame.canvas.w != previous.canvas.w || frame.canvas.h != previous.canvas.h;
+  const bool moved = frame.canvas.x != previous.canvas.x || frame.canvas.y != previous.canvas.y;
+  const bool redraw = resized || !(frame.window == previous.window) || !(frame.close == previous.close) ||
+                      flat != state.pastilla2D || std::fabs(renderScale - state.padWindowScale) > 0.001;
+  if (moved || !(frame.close == previous.close)) s.padWindowClosePressed = false;
+  state.padWindowFrame = frame;
+  state.padWindowScale = (float)renderScale;
+  state.pastilla2D = flat;
+  if (resized || !s.tarjetaPuesta) {
+    s.supAncho = frame.canvas.w;
+    s.supAlto = frame.canvas.h;
+    zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);
+  }
+  if (moved || !s.tarjetaPuesta)
+    zwlr_layer_surface_v1_set_margin(s.layer, frame.canvas.y, 0, 0, frame.canvas.x);
+  if (redraw) {
+    s.bufAncho = std::max(1, (int)std::lround(s.supAncho * renderScale));
+    s.bufAlto = std::max(1, (int)std::lround(s.supAlto * renderScale));
+    s.sucio = true;
+  }
+  if (resized || moved || !s.tarjetaPuesta) wl_surface_commit(s.surf);
+  s.tarjetaPuesta = true;
+  return true;
+}
 
 void Overlay::showPadHints(bool keyboard, bool keyboardUp, bool video, bool youtube, bool collapsed) {
   if (!d) return;
