@@ -10,7 +10,8 @@ namespace media {
 struct PreviewClip {
   int width = 240;
   int height = 136;
-  static constexpr int frameMillis = 333;
+  static constexpr int framesPerSecond = 12;
+  static constexpr int frameMillis = 1000 / framesPerSecond;
   std::vector<std::vector<uint8_t>> frames;
 };
 

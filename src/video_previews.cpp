@@ -24,7 +24,7 @@ namespace media {
 namespace {
 using Clock = std::chrono::steady_clock;
 constexpr size_t maxEntries = 24;
-constexpr int animationFrames = 6;
+constexpr int animationFrames = 2 * PreviewClip::framesPerSecond;
 
 bool sameFile(const struct stat &a, const struct stat &b) {
   return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size &&
@@ -46,7 +46,7 @@ std::shared_ptr<PreviewClip> decode(const std::string &path, const Request &requ
   const bool stereo = wallpaper::namedStereo(path.substr(path.rfind('/') + 1));
   const std::string aspect = stereo ? "if(lt(dar,1.2),2*dar,dar)" : "dar";
   std::string filter = stereo ? "crop=iw/2:ih:0:0," : "";
-  if (request.animated) filter += "fps=3:start_time=0:eof_action=pass,";
+  if (request.animated) filter += "fps=" + std::to_string(PreviewClip::framesPerSecond) + ":start_time=0:eof_action=pass,";
   const auto width = std::to_string(result->width), height = std::to_string(result->height);
   const std::string fitWidth = "max(1,round(min(" + width + "," + height + "*" + aspect + ")))";
   const std::string fitHeight = "max(1,round(min(" + height + "," + width + "/" + aspect + ")))";
@@ -112,6 +112,7 @@ std::shared_ptr<PreviewClip> decode(const std::string &path, const Request &requ
 struct PreviewCache::Impl {
   struct Entry {
     std::shared_ptr<const PreviewClip> image;
+    std::shared_ptr<const PreviewClip> poster;
     struct stat version{};
     Clock::time_point checked{};
     uint64_t use = 0, id = 0;
@@ -158,13 +159,22 @@ struct PreviewCache::Impl {
       struct stat version{};
       const bool available = stat(path.c_str(), &version) == 0 && S_ISREG(version.st_mode);
       auto image = old.image;
+      auto poster = old.poster;
       bool sampled = old.sampled;
       if (!available) {
         image.reset();
+        poster.reset();
         sampled = false;
       } else if (!image || !sameFile(old.version, version) || (request.animated && !sampled)) {
         image = decode(path, request, true);
         if (!image && !request.cancelled()) image = decode(path, request, false);
+        if (image && image->frames.size() > 1) {
+          auto still = std::make_shared<PreviewClip>();
+          still->frames.push_back(image->frames.front());
+          poster = std::move(still);
+        } else {
+          poster = image;
+        }
         sampled = request.animated;
       }
 
@@ -175,6 +185,7 @@ struct PreviewCache::Impl {
       entry.busy = false;
       if (!request.cancelled()) {
         entry.image = std::move(image);
+        entry.poster = std::move(poster);
         entry.version = version;
         entry.sampled = sampled;
         entry.checked = Clock::now();
@@ -192,6 +203,10 @@ std::shared_ptr<const PreviewClip> PreviewCache::lookup(const std::string &path,
   auto &cache = *impl_;
   std::lock_guard lock(cache.mutex);
   if (animated && cache.selected != path) {
+    if (auto previous = cache.entries.find(cache.selected); previous != cache.entries.end()) {
+      previous->second.image = previous->second.poster;
+      previous->second.sampled = false;
+    }
     cache.selected = path;
     ++cache.selection;
   }
