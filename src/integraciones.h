@@ -122,6 +122,7 @@ void comoTodos(Estado &e, const std::string &appid);
    stores takes each piece into a field of its own (tiendas.h) */
 struct Recipe {
   bool gamescope = false;
+  bool gameWrapper = false;  // Required for Neural Forge, installed MAKO, or native Gamescope.
   std::vector<std::string> gsArgs;   /* gamescope's arguments, without its name or the «--» */
   /* the same, by parts, for the stores with a gamescope of their own */
   std::string render, output;        /* «2048x1536»; empty: not said (the monitor's, isNative) */
@@ -129,7 +130,7 @@ struct Recipe {
   bool fullscreen = false, cursor = false, hdr = false, vrr = false;
   std::string gsOther;               /* the rest of gamescope's, as it is */
   std::vector<std::string> vars;     /* «NAME=value», as they go in the line; «Otros» goes whole, as the last one */
-  std::vector<std::string> front;  /* the commands in front of the game («spatialhub game», «vkdaedalus-run», Comando) */
+  std::vector<std::string> front;  /* the commands in front of the game («odysseyvk juego», «vkdaedalus-run», Comando) */
   std::string options;              /* after the game */
   bool empty() const { return !gamescope && vars.empty() && front.empty() && options.empty(); }
 };
@@ -156,7 +157,10 @@ struct Leida {
   bool makoRender = false;   /* (v1.18) it carries ODYSSEYVK_RENDER: the render one is that, and gamescope goes to the output one */
   bool faltaWsi = false;   /* (v1.18) it carries gamescope without DISABLE_GAMESCOPE_WSI=1 (or, with its HDR, without __NV_DISABLE_EXPLICIT_SYNC=1): it may crash
    like that */
-  bool wrapped = false;    /* it carries `spatialhub game`, which a line at the monitor's resolution needs (isNative) */
+  bool wrapped = false;  // A recognized wrapper in executable position.
+  size_t commandOffset = std::string::npos;  // Where a missing wrapper can be inserted in the original line.
+  std::string migratedLine;  // Original line with only incompatible or duplicate wrappers replaced.
+  std::string oldSeparatorCommand;  // Exact custom field an earlier importer could save after the wrapper.
 };
 bool leerLinea(const std::string &linea, Leida &l);
 

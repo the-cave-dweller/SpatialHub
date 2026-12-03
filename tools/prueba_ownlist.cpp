@@ -69,6 +69,9 @@ int main() {
   CHECK(typed(kVariables, "DXVK_HUD=fps PROTON_LOG=1 DXVK_HUD=fps").size() == 2 && typed(kCommands, "gamemoderun mangohud").size() == 2 && typed(kOptions, "-w 2560 -h 1440").size() == 2,
         "several typed at once are added one by one");
 
+  CHECK(check(kCommands, "'/usr/bin/spatialhub' juego") == kHasRow && check(kCommands, "'/opt/Game Tools/odysseyvk' game") == kHasRow,
+        "quoted executable paths still belong to their dedicated command row");
+
   /* uninstalling */
   CHECK(withoutUs("ODYSSEYVK=1 ENABLE_MAKO=1 MAKO_FG_HOST=/home/u/.local/share/odysseyvk/mako-fg/mako-fg-host odysseyvk juego %command%", false) == "ENABLE_MAKO=1 %command%", "without us: the wrapper, our variables and our generator");
   CHECK(withoutUs("ODYSSEYVK=1 ENABLE_MAKO=1 DISABLE_LSFGVK=1 MAKO_FG_HOST=/opt/x odysseyvk juego %command%", true).empty(), "and MAKO's: nothing is left");
@@ -86,6 +89,31 @@ int main() {
   CHECK(withoutUs("odysseyvk juego %command%; echo hi", false) == "%command%; echo hi", "one that cannot be read only loses the wrapper");
   CHECK(withoutUs("/usr/bin/spatialhub game %command%; echo hi", false) == "%command%; echo hi", "a compound launch line also loses the canonical wrapper");
   CHECK(withoutUs("WINEDLLOVERRIDES=\"a=n;b=n\" ODYSSEYVK_FPS=60 odysseyvk juego %command%", false) == "WINEDLLOVERRIDES=\"a=n;b=n\" %command%", "with its quotes");
+
+  for (bool removeMako : {false, true}) {
+    CHECK(withoutUs("NEURAL_FORGE_ENABLE=1 '/usr/bin/spatialhub' game -- %command% -dx12", removeMako) ==
+              "NEURAL_FORGE_ENABLE=1 %command% -dx12", "uninstall consumes the wrapper's own separator");
+    CHECK(withoutUs("/opt/games/bin/spatialhub juego %command% | tee launch.log", removeMako) ==
+              "%command% | tee launch.log", "uninstall removes the complete executable path before an opaque suffix");
+    CHECK(withoutUs("env NOTE='x y' gamemoderun '/opt/Game Tools/spatialhub' game -- %command%; echo 'spatialhub game profile'", removeMako) ==
+              "env NOTE='x y' gamemoderun %command%; echo 'spatialhub game profile'", "only the quoted executable in the first command is removed");
+    CHECK(withoutUs("gamescope --title 'spatialhub game profile' -- env ODYSSEYVK=1 gamemoderun '/usr/bin/spatialhub' game -- %command% --windowed",
+                    removeMako, "3840x2160") ==
+              "gamescope -W 3840 -H 2160 --title 'spatialhub game profile' -- env gamemoderun %command% --windowed",
+          "native cleanup uses the child executable and preserves the quoted Gamescope title");
+  }
+  for (const char *line : {"./launcher  --profile spatialhub game --windowed %command%",
+                           "gamescope --title 'spatialhub game profile' -- ./launcher --profile spatialhub game %command%",
+                           "gamescope -- ./launcher ODYSSEYVK=1 --profile /usr/bin/spatialhub game %command%",
+                           "%command% --title 'spatialhub game profile' | tee log",
+                           "%command% | /opt/games/bin/spatialhub juego -- tee log",
+                           "echo $(spatialhub game foo) && spatialhub game %command%",
+                           "$launcher_dir/spatialhub juego %command% | tee log",
+                           "spatialhub game \"%command%\" | tee log",
+                           "echo before\nspatialhub game %command%",
+                           "--title 'spatialhub game profile' --profile spatialhub game --windowed"}) {
+    CHECK(withoutUs(line, true, "3840x2160") == line, "unrelated arguments and shell commands survive uninstall byte for byte");
+  }
 
   /* what was changed in Steam */
   auto all = [](const std::vector<std::string> &v) {

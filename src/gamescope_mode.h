@@ -52,7 +52,7 @@ struct Line {
 inline Line lineOf(const std::vector<std::string> &args) {
   int w = 0, h = 0, W = 0, H = 0;
   Line l;
-  bool sized = false, upscales = false, wrapped = false;
+  bool sized = false, upscales = false;
   size_t i = 1;
   for (; i < args.size() && args[i] != "--"; i++) {
     std::string k = args[i], v = i + 1 < args.size() ? args[i + 1] : std::string();
@@ -66,7 +66,7 @@ inline Line lineOf(const std::vector<std::string> &args) {
     else if (k == "-F" || k == "--filter") upscales = v != "linear" && v != "nearest";
     else if (k == "-U" || k == "-Y") upscales = true;   /* those from before -F */
   }
-  for (; i + 1 < args.size() && !wrapped; i++) wrapped = game_command::isWrapper(args[i], args[i + 1]);
+  const bool wrapped = i < args.size() && !game_command::readPrefix(args, i + 1, args.size()).wrappers.empty();
   /* one that is not ours (typed by hand, Lutris) is left as it is: nothing would set its size before it starts */
   l.native = !sized && !upscales && l.scaler.empty() && wrapped;
   if (H <= 0) H = W > 0 ? W * 9 / 16 : 720;

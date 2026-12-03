@@ -49,6 +49,12 @@ int main() {
   check(line({"gamescope", "-f", "--force-grab-cursor", "--", "env", "A=1", "/usr/local/bin/odysseyvk", "juego", "x", "-w", "1"}).native &&
             line({"gamescope", "-F", "linear", "--", "/usr/bin/spatialhub", "game", "x"}).native,
         "canonical and legacy game wrappers both use the monitor's resolution without a size");
+  check(line({"gamescope", "--", "/usr/bin/env", "NOTE=spatialhub game", "gamemoderun", "mangohud", "--dlsym", "/usr/bin/spatialhub", "game", "--", "x"}).native,
+        "known launchers can forward to the native game wrapper");
+  check(!line({"gamescope", "--", "./launcher", "--profile", "spatialhub", "game", "--windowed"}).native &&
+            !line({"gamescope", "--", "env", "A=1", "gamemoderun", "./launcher", "odysseyvk", "juego"}).native &&
+            !line({"gamescope", "--", "env", "-u", "spatialhub", "game"}).native,
+        "launcher options and game arguments do not select native sizing");
   check(!line({"gamescope", "-W", "2560", "-H", "1440", "--", "odysseyvk", "juego", "x"}).native && !line({"gamescope", "--nested-width=1", "--", "odysseyvk", "juego"}).native &&
             !line({"gamescope", "-F", "fsr", "--", "odysseyvk", "juego"}).native && !line({"gamescope", "-U", "--", "odysseyvk", "juego"}).native &&
             !line({"gamescope", "-S", "fit", "--", "odysseyvk", "juego"}).native && !line({}).native,

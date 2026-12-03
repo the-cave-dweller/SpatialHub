@@ -79,74 +79,9 @@ std::string citar(const std::string &v) {
   return s + "\"";
 }
 
-/* ---- the launch line, split the way a shell splits it ---- */
-struct Pieza {
-  std::string texto;   /* without quotes */
-  size_t ini = 0, fin = 0;   /* where it is in the line, with its quotes */
-};
-/* false if the line carries something not modelled: `;`, `&`, `|`, redirections, `$(...)`, unclosed quotes */
-bool partir(const std::string &s, std::vector<Pieza> &out) {
-  out.clear();
-  size_t i = 0;
-  while (i < s.size()) {
-    while (i < s.size() && std::isspace((unsigned char)s[i])) i++;
-    if (i >= s.size()) break;
-    Pieza p;
-    p.ini = i;
-    if (s[i] == '#') return false;   /* a comment */
-    while (i < s.size() && !std::isspace((unsigned char)s[i])) {
-      const char c = s[i];
-      if (c == '\'') {
-        const size_t q = s.find('\'', i + 1);
-        if (q == std::string::npos) return false;
-        p.texto += s.substr(i + 1, q - i - 1);
-        i = q + 1;
-      } else if (c == '"') {
-        i++;
-        while (i < s.size() && s[i] != '"') {
-          if (s[i] == '\\' && i + 1 < s.size() && std::strchr("\"\\$`", s[i + 1])) {
-            p.texto += s[i + 1];
-            i += 2;
-            continue;
-          }
-          if (s[i] == '`' || (s[i] == '$' && i + 1 < s.size() && s[i + 1] == '(')) return false;
-          p.texto += s[i++];
-        }
-        if (i >= s.size()) return false;
-        i++;
-      } else if (c == '\\') {
-        if (i + 1 < s.size()) p.texto += s[i + 1];
-        i += 2;
-      } else if (std::strchr(";&|<>()`", c) || (c == '$' && i + 1 < s.size() && s[i + 1] == '(')) {
-        return false;
-      } else {
-        p.texto += c;
-        i++;
-      }
-    }
-    p.fin = std::min(i, s.size());
-    out.push_back(p);
-  }
-  return true;
-}
-
-bool esAsignacion(const std::string &x) {
-  const size_t ig = x.find('=');
-  if (ig == std::string::npos || ig == 0) return false;
-  if (!(std::isalpha((unsigned char)x[0]) || x[0] == '_')) return false;
-  for (size_t k = 1; k < ig; k++)
-    if (!(std::isalnum((unsigned char)x[k]) || x[k] == '_')) return false;
-  return true;
-}
-
 bool isGamescopeSyncVariable(const std::string &name, bool hdr) {
   if (hdr) return name == "__NV_DISABLE_EXPLICIT_SYNC";
   return name == "ENABLE_GAMESCOPE_WSI" || name == "DISABLE_GAMESCOPE_WSI";
-}
-
-std::string nombreBase(const std::string &s) {
-  const size_t b = s.rfind('/');
-  return b == std::string::npos ? s : s.substr(b + 1);
 }
 
 /* ---- VDF (Steam's text files), with where each thing is so that it can be changed ---- */
@@ -593,17 +528,27 @@ void comoTodos(Estado &e, const std::string &appid) {
 /* ---- the line ---- */
 /* (v1.27) the gamescope options written by hand, without `--framerate-limit N` (see linea()) */
 static std::string sinLimiteDeGamescope(const std::string &otros) {
-  std::istringstream is(otros);
-  std::string x, sale;
-  while (is >> x) {
-    if (x == "--framerate-limit") {
-      is >> x;
-      continue;
-    }
-    if (x.rfind("--framerate-limit=", 0) == 0) continue;
-    sale += (sale.empty() ? "" : " ") + x;
+  if (otros.find("--framerate-limit") == std::string::npos) return otros;
+  std::vector<game_command::Word> words;
+  if (!game_command::split(otros, words)) return otros;
+  std::vector<std::string> kept;
+  for (size_t i = 0; i < words.size(); ++i) {
+    const auto &word = words[i];
+    if (word.value == "--framerate-limit") ++i;
+    else if (word.value.rfind("--framerate-limit=", 0) != 0) kept.push_back(otros.substr(word.begin, word.end - word.begin));
   }
-  return sale;
+  return unir(kept);
+}
+
+// Keep the original quoting and spacing of custom commands around any managed wrappers.
+static std::string customCommands(const std::string &line, const std::vector<game_command::Word> &words,
+                                  size_t first, size_t end, const game_command::Prefix &prefix) {
+  if (first == end) return {};
+  const size_t offset = words[first].begin;
+  std::string custom = line.substr(offset, words[end - 1].end - offset);
+  for (auto it = prefix.wrappers.rbegin(); it != prefix.wrappers.rend(); ++it)
+    if (it->first >= first) game_command::eraseWords(custom, words, *it, offset);
+  return strTrim(custom);
 }
 
 Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu, bool makoEscala) {
@@ -751,11 +696,11 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
      not look at it */
   if (gs) {
     bool syncOverride = false;
-    std::vector<Pieza> extra;
-    if (partir(val("otros"), extra)) {
-      for (const Pieza &p : extra) {
-        if (!esAsignacion(p.texto)) break;
-        if (isGamescopeSyncVariable(p.texto.substr(0, p.texto.find('=')), hdrGs)) {
+    std::vector<game_command::Word> extra;
+    if (game_command::split(val("otros"), extra)) {
+      for (const game_command::Word &p : extra) {
+        if (!game_command::isAssignment(p.value)) break;
+        if (isGamescopeSyncVariable(p.value.substr(0, p.value.find('=')), hdrGs)) {
           syncOverride = true;
           break;
         }
@@ -784,15 +729,22 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
   /* With Neural Forge, the wrapper can retry a game without it after a driver failure. */
   /* (v1.25) and with MAKO installed: ENABLE_MAKO is set or removed there on launching (frame generation is turned on and
      off in its menu, and this line is only written with Steam closed) */
-  if (si("neural_forge") || mako::instalado() || native) delante.push_back(game_command::kSavedInvocation);
+  r.gameWrapper = si("neural_forge") || mako::instalado() || native;
+  if (r.gameWrapper) delante.push_back(game_command::kSavedInvocation);
   if (si("vkdaedalus_run")) delante.push_back("vkdaedalus-run");
-  if (!val("comando").empty()) delante.push_back(val("comando"));
+  std::string custom = val("comando");
+  if (!custom.empty()) {
+    // Older imports could store the managed wrapper in the custom command field.
+    std::vector<game_command::Word> words;
+    if (game_command::split(custom, words))
+      custom = customCommands(custom, words, 0, words.size(), game_command::readPrefix(words, 0, words.size()));
+    if (!custom.empty()) delante.push_back(custom);
+  }
   r.options = val("opciones");
   return r;
 }
 
-std::string linea(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu, bool makoEscala) {
-  const Recipe r = recipe(a, nfExe, nfGpu, makoEscala);
+static std::string steamLine(const Recipe &r) {
   if (r.empty()) return "";
   /* Rodolfo's format: «gamescope ... -- env (los parametros) (un comando) %command% (un flag)» */
   std::vector<std::string> partes;
@@ -809,24 +761,28 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
   return unir(partes);
 }
 
+std::string linea(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu, bool makoEscala) {
+  return steamLine(recipe(a, nfExe, nfGpu, makoEscala));
+}
+
 bool leerLinea(const std::string &lin, Leida &l) {
   l = Leida{};
-  std::vector<Pieza> t;
-  if (!partir(lin, t)) return false;
+  std::vector<game_command::Word> t;
+  if (!game_command::split(lin, t)) return false;
   Ajustes &a = l.ajustes;
   for (const Variable &v : kVariables) a[v.clave] = "0";
   a["nf_offload"] = "0", a["juego_tarjeta"] = "";
   a["otros"] = "", a["vkdaedalus_run"] = "0", a["comando"] = "", a["gamescope"] = "0", a["opciones"] = "";
   a["hdr_juego"] = "0";   /* (v1.18) not gamescope's: outside gamescope the line says nothing about it */
   if (t.empty()) return true;
-  auto crudoDe = [&](const Pieza &p) { return lin.substr(p.ini, p.fin - p.ini); };
+  auto crudoDe = [&](const game_command::Word &p) { return lin.substr(p.begin, p.end - p.begin); };
   auto crudo = [&](size_t de, size_t a0) {
-    return de >= a0 ? std::string() : strTrim(lin.substr(t[de].ini, t[a0 - 1].fin - t[de].ini));
+    return de >= a0 ? std::string() : strTrim(lin.substr(t[de].begin, t[a0 - 1].end - t[de].begin));
   };
   long cmd = -1;
   for (size_t i = 0; i < t.size(); i++) {
-    if (t[i].texto.find("%command%") == std::string::npos) continue;
-    if (cmd >= 0 || t[i].texto != "%command%" || crudoDe(t[i]) != "%command%") return false;
+    if (t[i].value.find("%command%") == std::string::npos) continue;
+    if (cmd >= 0 || t[i].value != "%command%" || crudoDe(t[i]) != "%command%") return false;
     cmd = (long)i;
   }
   if (cmd < 0) {
@@ -839,7 +795,7 @@ bool leerLinea(const std::string &lin, Leida &l) {
   size_t i = 0;
   a["fps"] = "auto";    /* (v1.27) with nothing in the line saying so, the default */
   bool gsHdr = false;   /* (v1.18) gamescope brings --hdr-enabled */
-  if (c > 0 && nombreBase(t[0].texto) == "gamescope") {
+  if (c > 0 && game_command::programName(t[0]) == "gamescope") {
     a["gamescope"] = "1", a["reescalado"] = "0", a["pantalla_completa"] = "0", a["cursor"] = "0";
     std::string w, h, W, H, escala, filtro;
     std::vector<std::string> otros;
@@ -847,7 +803,7 @@ bool leerLinea(const std::string &lin, Leida &l) {
     gsHdr = false;
     i = 1;
     while (i < c) {
-      const std::string &x = t[i].texto;
+      const std::string &x = t[i].value;
       if (x == "--") {
         fin = true;
         i++;
@@ -855,8 +811,8 @@ bool leerLinea(const std::string &lin, Leida &l) {
       }
       auto conValor = [&](const char *corta, const char *larga, std::string &dest) {
         if (x == corta || x == larga) {
-          if (i + 1 < c && t[i + 1].texto != "--") {
-            dest = t[i + 1].texto;
+          if (i + 1 < c && t[i + 1].value != "--") {
+            dest = t[i + 1].value;
             i += 2;
             return true;
           }
@@ -878,8 +834,8 @@ bool leerLinea(const std::string &lin, Leida &l) {
       else if (x == "--force-grab-cursor") a["cursor"] = "1";
       else if (x == "--hdr-enabled") gsHdr = true;   /* (v1.18) */
       else if (x == "--adaptive-sync") a["vrr"] = "1";   /* (v1.27) */
-      else if (x == "--framerate-limit" && i + 1 < c && t[i + 1].texto != "--") {   /* (v1.27) it becomes the layer's limit */
-        if (std::atoi(t[i + 1].texto.c_str()) >= 10) a["fps"] = std::to_string(std::atoi(t[i + 1].texto.c_str()));
+      else if (x == "--framerate-limit" && i + 1 < c && t[i + 1].value != "--") {   /* (v1.27) it becomes the layer's limit */
+        if (std::atoi(t[i + 1].value.c_str()) >= 10) a["fps"] = std::to_string(std::atoi(t[i + 1].value.c_str()));
         i++;
       }
       else if (x == "-U") filtro = "fsr";   /* those from before -F */
@@ -911,9 +867,11 @@ bool leerLinea(const std::string &lin, Leida &l) {
   }
   /* what is in front of the game: [env] VARIABLES... [command...] */
   size_t r = i;
-  if (r < c && t[r].texto == "env") {
+  const bool explicitEnv = r < c && game_command::programName(t[r]) == "env";
+  if (explicitEnv) {
     r++;
-    if (r < c && !t[r].texto.empty() && t[r].texto[0] == '-') return false;   /* env -u ...: not modelled */
+    if (r < c && t[r].value == "--") ++r;
+    else if (r < c && !t[r].value.empty() && t[r].value[0] == '-') return false;   /* env -u ...: not modelled */
   }
   std::vector<std::string> otrosVars;
   std::string exe, gpu, host;
@@ -921,8 +879,8 @@ bool leerLinea(const std::string &lin, Leida &l) {
   bool hdrVar = false, dxvkHdr = false, wayland = false;   /* (v1.18) those of the game's HDR: shared out at the end */
   bool sinSync = false;                                    /* (v1.18) __NV_DISABLE_EXPLICIT_SYNC=1: with gamescope's HDR */
   bool syncOverride = false;
-  for (; r < c && esAsignacion(t[r].texto); r++) {
-    const std::string &x = t[r].texto;
+  for (; r < c && game_command::isAssignment(t[r].value); r++) {
+    const std::string &x = t[r].value;
     const size_t ig = x.find('=');
     const std::string nombre = x.substr(0, ig), valor = x.substr(ig + 1);
     if (isGamescopeSyncVariable(nombre, gsHdr)) syncOverride = true;
@@ -1028,13 +986,27 @@ bool leerLinea(const std::string &lin, Leida &l) {
   if (sinSync && !hdrGs) otrosVars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
   l.faltaWsi = enGamescope && !syncOverride;
   a["otros"] = unir(otrosVars);
-  /* (v1.18) Neural Forge's wrapper: it comes from NEURAL_FORGE_ENABLE=1 (linea() puts it), it is not a command of one's own */
-  if (r + 1 < c && game_command::isWrapper(t[r].texto, t[r + 1].texto)) r += 2, l.wrapped = true;
-  if (r < c && nombreBase(t[r].texto) == "vkdaedalus-run") {
-    a["vkdaedalus_run"] = "1";
-    r++;
+  if (!enGamescope || explicitEnv || r == i) l.commandOffset = t[r].begin;
+  const auto prefix = game_command::readPrefix(t, r, c);
+  l.wrapped = !prefix.wrappers.empty();
+  if (l.wrapped) {
+    const auto outer = prefix.wrappers.front();
+    if (outer.first == r && outer.end == r + 3 && crudoDe(t[r + 2]) == "--")
+      l.oldSeparatorCommand = crudo(r + 2, c);
+    const bool compatible = hubidentity::basename(t[outer.first].value) == hubidentity::kLegacyAppId && t[outer.first + 1].value == "juego";
+    if (!compatible || prefix.wrappers.size() > 1) {
+      l.migratedLine = lin;
+      for (size_t n = prefix.wrappers.size(); n > 1; --n) game_command::eraseWords(l.migratedLine, t, prefix.wrappers[n - 1]);
+      l.migratedLine.replace(t[outer.first].begin, t[outer.end - 1].end - t[outer.first].begin, game_command::kSavedInvocation);
+    }
+    for (const auto &wrapper : prefix.wrappers)
+      if (wrapper.first == r) r = wrapper.end;
   }
-  a["comando"] = crudo(r, c);
+  if (r < c && game_command::programName(t[r]) == "vkdaedalus-run") {
+    a["vkdaedalus_run"] = "1";
+    ++r;
+  }
+  a["comando"] = customCommands(lin, t, r, c, prefix);
   return true;
 }
 
@@ -1606,7 +1578,7 @@ std::map<std::string, std::string> linesWithoutUs(bool mako) {
   for (const pantallas::Pantalla &p : pantallas::lista())
     if ((long)p.ancho * p.alto > most) most = (long)p.ancho * p.alto, size = std::to_string(p.ancho) + "x" + std::to_string(p.alto);
   for (const auto &[id, line] : steam)
-    if (const std::string clean = ownlist::withoutUs(line, mako, size); clean != strTrim(line)) out[id] = clean;
+    if (const std::string clean = ownlist::withoutUs(line, mako, size); clean != line) out[id] = clean;
   return out;
 }
 /* (v1.90) see integraciones.h. Not those that are in the user's lists already */
@@ -1671,6 +1643,15 @@ bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::m
     const auto s = steam.find(id);
     const std::string cur = s == steam.end() ? std::string() : s->second;
     Juego &j = e.juegos[id];
+    // Repair a separator already stored as a custom command only if the last observed line proves its origin.
+    const auto custom = j.propios.find("comando");
+    if (j.visto && !j.propia && custom != j.propios.end() && custom->second.rfind("--", 0) == 0) {
+      Leida previous;
+      if (leerLinea(j.lineaSteam, previous) && previous.oldSeparatorCommand == custom->second) {
+        fijar(e, id, "comando", strTrim(custom->second.substr(2)));
+        cambio = true;
+      }
+    }
     if (j.visto && strTrim(cur) == strTrim(j.lineaSteam)) continue;
     cambio = true;
     Leida nueva;
@@ -1726,7 +1707,8 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
     if (const auto it = e.juegos.find(id); it != e.juegos.end() && it->second.propia) continue;
     const auto s = steam.find(id);
     const std::string cur = s == steam.end() ? std::string() : s->second;
-    const std::string quiero = linea(paraLinea(e, id), exeDe(e, id), gpuDe(e, id), makoEscalaDe(e, id));   /* (v1.25) */
+    const Recipe wanted = recipeOf(e, id);
+    const std::string quiero = steamLine(wanted);
     Leida l;
     if (!leerLinea(cur, l)) {
       /* one that cannot be read is only stepped on if it was already seen and asked to be carried (`comoTodos`, «Usar la de
@@ -1741,9 +1723,13 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
     for (const auto &[k, v] : l.ajustes) comoEsta[k] = v;
     /* (v1.18) except the one that carries gamescope without DISABLE_GAMESCOPE_WSI=1: it says the same as the wanted one,
        but it is the one that brings gamescope down, and it has to be written with the variable */
-    /* nor one at the monitor's that lacks the wrapper which gives it that size */
-    const bool unwrapped = !l.wrapped && quiero.find(game_command::kSavedInvocation) != std::string::npos && isNative(comoEsta);
-    if (!l.faltaWsi && !unwrapped && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) continue;
+    if (!l.faltaWsi && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) {
+      if (wanted.gameWrapper && !l.wrapped) {
+        if (l.commandOffset == std::string::npos) sal[id] = quiero;
+        else sal[id] = std::string(cur).insert(l.commandOffset, std::string(game_command::kSavedInvocation) + " ");
+      } else if (!l.migratedLine.empty()) sal[id] = l.migratedLine;
+      continue;
+    }
     if (strTrim(cur) == quiero) continue;
     sal[id] = quiero;
   }
