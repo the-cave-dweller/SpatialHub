@@ -5211,7 +5211,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   double videoCoverSubmittedAt = -1.0;
   bool videoCoverReady = !coordinateVideoCover;
   const auto canKeepPanel = [&] {
-    return hardwareListo && !opts.no3d && g_peliHz.modoAntes < 0 && !g_beamHz.touched && !g_beamHz.job.valid() &&
+    return hardwareListo && !opts.no3d && g_peliHz.originalMode.empty() && !g_beamHz.touched && !g_beamHz.job.valid() &&
            panelChannel.get() >= 0 && rig.canHoldForFull3D(opts.hz);
   };
 #ifdef HAVE_CAPTURE
@@ -11123,7 +11123,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 
   // Use the last source without a weave if KWin can still display it. A hidden surface must not delay the optical switch.
   const bool releaseOptics = kind == SourceKind::Capture && !opts.no3d && gTerm != SIGUSR1 && !desktopReturnFailed &&
-                             returnAt < 0.0 && !g_beamHz.job.valid() && g_peliHz.modoAntes < 0 && !g_beamHz.touched;
+                             returnAt < 0.0 && !g_beamHz.job.valid() && g_peliHz.originalMode.empty() && !g_beamHz.touched;
   std::thread opticsOff;
   if (releaseOptics) {
     if (!apartado && !ui.entregada && wv.tuning().weave && wv.fuenteReal() &&
