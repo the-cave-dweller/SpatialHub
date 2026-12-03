@@ -4739,10 +4739,11 @@ static int cmdHudSelfTest(int argc, char **argv) {
                                                     : padframe::Rect{W / 4, H / 4, W / 2, H / 2};
     const bool frameless = frameMode[0] == '4' || frameMode[0] == '6';
     const bool placing = frameMode[0] == '5';
-    const int top = placing ? 61 : 32;
-    const auto client = frameless ? window : padframe::Rect{window.x + 2, window.y + top, window.w - 4, window.h - top - 2};
-    auto frame = padframe::layout(window, {0, 0, W, H}, !placing, client, frameMode[0] == '3');
-    frame.adjustment = placing ? padframe::Adjustment::MoveAndResize : padframe::Adjustment::Available;
+    const auto client = frameless ? window : padframe::Rect{window.x + 2, window.y + 32, window.w - 4, window.h - 34};
+    const padframe::Rect output{0, 0, W, H};
+    auto frame = placing ? padframe::previewLayout(window, output, true)
+                         : padframe::layout(window, output, true, client, frameMode[0] == '3');
+    if (!placing) frame.adjustment = padframe::Adjustment::Available;
     if (frameMode[0] == '7') frame.focus = padframe::Control::Grip;
     if (frameMode[0] == '8') frame.focus = padframe::Control::Close;
     if (frameMode[0] == '6') {
@@ -4752,16 +4753,13 @@ static int cmdHudSelfTest(int argc, char **argv) {
     }
     frame.window.x += frame.canvas.x;
     frame.window.y += frame.canvas.y;
-    frame.titleBar.x += frame.canvas.x;
-    frame.titleBar.y += frame.canvas.y;
-    frame.titleContour.x += frame.canvas.x;
-    frame.titleContour.y += frame.canvas.y;
+    frame.previewHeader.x += frame.canvas.x;
+    frame.previewHeader.y += frame.canvas.y;
     frame.close.x += frame.canvas.x;
     frame.close.y += frame.canvas.y;
     frame.shade.x += frame.canvas.x;
     frame.shade.y += frame.canvas.y;
     hud.state().padWindowFrame = frame;
-    hud.state().padWindowTitle = frameMode[0] == '2' ? "Navigator — SpatialHub · Controller window" : "Konsole";
   }
   // Render the isolated controller guide, including video controls (4) or the collapsed hint (5).
   if (const char *me = std::getenv("ODYSSEYVK_HUD_MANDO_ESCRITORIO")) {
@@ -7881,8 +7879,7 @@ public:
     const padframe::Rect geometry{window.x, window.y, (int)window.w, (int)window.h};
     const padframe::Rect screen{output->x, output->y, output->w, output->h};
     const auto &area = window.client;
-    const padframe::Rect client = typing || (window.states & WindowInfo::Movable) ? padframe::Rect{area.x, area.y, (int)area.w, (int)area.h}
-                                                                                : padframe::Rect{};
+    const padframe::Rect client{area.x, area.y, (int)area.w, (int)area.h};
     const bool canPlace = allowPlacement && !typing && padCanPlaceWindow(window);
     if (!original_.uuid.empty()) {
       if (!canPlace || !(screen == placementScreen_)) {
@@ -7902,14 +7899,11 @@ public:
     const bool closeable = !preview && (window.states & WindowInfo::Closeable);
     // Keep the buffer steady during a drag and bring the controls back into view once it stops.
     const bool translating = motionEnds_ != Clock::time_point{} && overlay_ && overlay_->padWindowHasAnchor();
-    auto frame = preview ? padframe::layout(placement_, screen, false,
-                                            {placement_.x, placement_.y + 61, placement_.w, placement_.h - 61})
+    auto frame = preview ? padframe::previewLayout(placement_, screen, original_.states & WindowInfo::Resizable)
                          : padframe::layout(geometry, screen, closeable, client, typing, !translating);
-    if (preview) frame.adjustment = (original_.states & WindowInfo::Resizable) ? padframe::Adjustment::MoveAndResize
-                                                                             : padframe::Adjustment::Move;
-    else if (canPlace) {
+    if (!preview && canPlace) {
       frame.adjustment = padframe::Adjustment::Available;
-      if (!frame.titleBar.w && !translating) {
+      if (!translating) {
         const auto hint = padframe::placementHint(frame);
         if (hint.w && hintedWindow_ != window.uuid) {
           hintedWindow_ = window.uuid;
@@ -7941,12 +7935,11 @@ public:
     pad.windowControls(overlay_->padWindowPointerOnControl(), grip, frame.close.w > 0);
     auto [focus, confirm] = pad.takeWindowControl();
     frame.focus = focus;
-    const std::string title = frame.titleBar.w > 0 ? window.title : std::string{};
-    const bool redraw = !frame.sameContent(painted_) || title != title_;
+    const bool redraw = !frame.sameContent(painted_);
     // Only content changes share the redraw budget.
     waitingRedraw_ = redraw && now < nextRedrawAt_;
     if (!waitingRedraw_) {
-      if (!overlay_->showPadWindowFrame(frame, title, flat, accent)) {
+      if (!overlay_->showPadWindowFrame(frame, flat, accent)) {
         pad.windowControls(false, false, false);
         overlay_.reset();
         endPlacement(pad, "could not show the preview layer");
@@ -7955,7 +7948,6 @@ public:
       }
       if (redraw) nextRedrawAt_ = now + 1.0 / 60.0;
       painted_ = frame;
-      title_ = title;
       lastWindow_ = geometry;
       outputBounds_ = {0, 0, output->w, output->h};
     }
@@ -8029,7 +8021,7 @@ private:
 
   using Clock = std::chrono::steady_clock;
   std::unique_ptr<Overlay> overlay_;
-  std::string target_, output_, title_;
+  std::string target_, output_;
   padframe::Layout painted_;
   padframe::Rect lastWindow_, outputBounds_;
   double retryAt_ = 0.0, nextRedrawAt_ = 0.0;
