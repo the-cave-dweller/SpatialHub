@@ -26,9 +26,9 @@ int main() {
   calib.leftDistortion[1] = 0.02;
   const cv::Matx33d camera(575, 0, 320, 0, 570, 240, 0, 0, 1);
   const cv::Vec<double, 8> distortion(-0.09, 0.02, 0, 0, 0, 0, 0, 0);
-  auto project = [&](const cv::Vec3d &rotation, const cv::Vec3d &position) {
+  auto project = [&](const cv::Vec3d &rotation, const cv::Vec3d &position, double height = headpose::kDefaultHeight) {
     std::vector<cv::Point2d> image;
-    cv::projectPoints(headpose::faceModel(), rotation, position, camera, distortion, image);
+    cv::projectPoints(headpose::faceModel(height), rotation, position, camera, distortion, image);
     headpose::Landmarks points{};
     std::copy(image.begin(), image.end(), points.begin());
     return points;
@@ -46,6 +46,22 @@ int main() {
   displaced[2] += cv::Point2d(45, -35);
   cv::Matx33d rotation;
   check(!headpose::orientation(displaced, calib, rotation), "an inconsistent landmark is rejected");
+  for (double height : {42.0, 57.0}) {
+    const cv::Vec3d rotationVector(0.10, -0.12, 0.06), position(20, -110, 760);
+    cv::Matx33d expected;
+    cv::Rodrigues(rotationVector, expected);
+    const auto model = headpose::faceModel(height);
+    const auto place = [&](int i) {
+      return expected * cv::Vec3d(model[i].x, model[i].y, model[i].z) * 1.08 + position;
+    };
+    const std::array<cv::Vec3d, 4> measured{place(0), place(1), place(3), place(4)};
+    const double fitted = headpose::stereoHeight(measured);
+    check(std::abs(fitted - height) < 1e-5, "stereo estimates the face proportion regardless of seat height and tilt");
+    check(headpose::orientation(project(rotationVector, position, height), calib, rotation, fitted) &&
+          cv::norm(rotation - expected) < 1e-4, "the same vertical tilt is recovered with different face proportions");
+  }
+  const std::array<cv::Vec3d, 4> inconsistent{{{-30, 0, 700}, {30, 0, 700}, {-4, 2, 700}, {4, 2, 700}}};
+  check(headpose::stereoHeight(inconsistent) == 0.0, "an implausible mouth measurement leaves the default fit available");
 
   gaze::HeadDirection direction;
   const gaze::Angles resting{4.0, -6.0, 7.0};
@@ -57,6 +73,7 @@ int main() {
   const auto down = direction.update({4.0, -3.0, 7.0});
   check(up.y < -0.34 && up.x == 0.0, "three degrees up move the vertical axis on its own");
   check(down.y > 0.34 && down.x == 0.0, "three degrees down move the vertical axis on its own");
+  check(direction.update({4.0, -7.8, 7.0}).y < -0.12, "a small chin lift is visible above the resting zone");
   check(direction.update({4.0, 8.0, 7.0}).y == 1.0, "larger tilts keep the vertical limit");
   check(direction.update({4.0, -6.0, 14.0}).x > 0.20, "a small sideways lean also moves horizontally");
   const auto jitter = direction.update({4.7, -5.5, 7.0});

@@ -48,9 +48,9 @@ static bool panelTransform(const TrackerTransform &tr, const double point[3], do
 }
 
 static bool headAngles(const CameraCalibration &calib, const TrackerTransform &xform,
-                       const headpose::Landmarks &points, TrackSample &out) {
+                       const headpose::Landmarks &points, double height, TrackSample &out) {
   cv::Matx33d rotation;
-  if (!headpose::orientation(points, calib, rotation)) return false;
+  if (!headpose::orientation(points, calib, rotation, height)) return false;
   const double forward[3] = {-rotation(0, 2), -rotation(1, 2), -rotation(2, 2)};
   const double up[3] = {-rotation(0, 1), -rotation(1, 1), -rotation(2, 1)};
   const double zero[3]{};
@@ -138,6 +138,21 @@ static bool triangulate(const CameraCalibration &calib, const double pixels[4], 
   }
 }
 
+static double measureFaceHeight(const CameraCalibration &calib, const headpose::Landmarks &left,
+                                const headpose::Landmarks &right, double eyeDepth) {
+  constexpr int indices[]{0, 1, 3, 4};
+  std::array<cv::Vec3d, 4> face;
+  for (size_t i = 0; i < face.size(); ++i) {
+    const auto &a = left[indices[i]], &b = right[indices[i]];
+    const double pixels[]{a.x, a.y, b.x, b.y};
+    double error;
+    if (!triangulate(calib, pixels, 180.0, 3.0, face[i].val, &error, nullptr) ||
+        std::abs(face[i][2] - eyeDepth) > 110.0)
+      return 0.0;
+  }
+  return headpose::stereoHeight(face);
+}
+
 static double nowSeconds() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -161,6 +176,9 @@ bool HeadTracker::init(const CameraCalibration &calib, const TrackerTransform &x
   set_ = set;
   calib_ = calib;
   xform_ = xform;
+  modelHeightCount_ = 0;
+  modelHeightAttempts_ = 0;
+  modelHeight_ = headpose::kDefaultHeight;
   if (set_.model.empty()) {
     if (err) *err = "falta el modelo de cara (--track-model)";
     return false;
@@ -524,7 +542,9 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     out.latencyMs = (nowSeconds() - t0) * 1000.0;
     return true;
   }
-  headpose::Landmarks landmarks;
+  const bool fittingFace = set_.sampleHeadAngles && modelHeightAttempts_ < kFaceFitAttempts &&
+                           modelHeightCount_ < modelHeightSamples_.size();
+  headpose::Landmarks landmarks, rightLandmarks;
   const bool okL = detectEyes(left, w, h, set_, eyesL, scoreL, out.facesLeft, whyL, nullptr, &realceL,
                              set_.sampleGaze || set_.sampleHeadAngles ? &landmarks : nullptr);
   if (out.facesLeft > 0) sinCaraDesde_ = -1.0, sinCaraSalto_ = 0;
@@ -536,7 +556,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
          last disparity, and it is still run one frame in kDerechaCada (and on the frame after any that did not match). */
   const bool enganchado = finoEnganchado_;
   finoEnganchado_ = false;
-  bool okR = false;
+  bool okR = false, stereoLandmarks = false;
   if (okL && set_.fino && enganchado && franjaW_ > 0 && derechaSaltada_ + 1 < kDerechaCada) {
     derechaSaltada_++;
     const cv::Point2f d((float)disp_[0], (float)disp_[1]);
@@ -546,7 +566,12 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     okR = true;
   } else if (okL) {
     derechaSaltada_ = 0;
-    okR = detectEyes(right, w, h, set_, eyesR, scoreR, out.facesRight, whyR, nullptr, &realceR);
+    okR = detectEyes(right, w, h, set_, eyesR, scoreR, out.facesRight, whyR, nullptr, &realceR,
+                     fittingFace ? &rightLandmarks : nullptr);
+    if (fittingFace) {
+      ++modelHeightAttempts_;
+      stereoLandmarks = okR;
+    }
   }
   out.faces = out.facesLeft + out.facesRight;
   out.enhanced = realceL || realceR;
@@ -656,8 +681,25 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     out.gazeX = measured.x;
     out.gazeY = measured.y;
   }
-  if (set_.sampleHeadAngles && out.accepted && !out.predicted)
-    out.headAnglesValid = headAngles(calib_, xform_, landmarks, out);
+  if (set_.sampleHeadAngles && out.accepted && !out.predicted) {
+    // Reuse detections from both views during startup, then keep the fit for this session.
+    if (stereoLandmarks) {
+      const double height = measureFaceHeight(calib_, landmarks, rightLandmarks, mid[2]);
+      if (height > 0.0) {
+        modelHeightSamples_[modelHeightCount_++] = height;
+        if (modelHeightCount_ == modelHeightSamples_.size()) {
+          std::sort(modelHeightSamples_.begin(), modelHeightSamples_.end());
+          if (modelHeightSamples_[3] - modelHeightSamples_[1] <= 8.0) {
+            modelHeight_ = modelHeightSamples_[2];
+            std::printf("[head angle] fitted face proportions from the stereo views\n");
+            std::fflush(stdout);
+          }
+        }
+      }
+    }
+    if (modelHeightAttempts_ >= kFaceFitAttempts || modelHeightCount_ == modelHeightSamples_.size())
+      out.headAnglesValid = headAngles(calib_, xform_, landmarks, modelHeight_, out);
+  }
   out.latencyMs = (nowSeconds() - t0) * 1000.0;
   return true;
 }
