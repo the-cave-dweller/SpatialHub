@@ -2475,17 +2475,16 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     ui.extraHasta = glfwGetTime() + 3.0;
     tag = "generacion";
   }
-  /* (v1.18) ShaderHub's performance mode (shaderhub.h): it is noted in serve.conf; the viewer notices within half a second
-     (it leaves out the effects that read the depth and stops the network) and Ajustes' switch says the same */
+  // The panel and the flat viewer share the depth policy in serve.conf.
   else if (accion == "rendimiento-sh") {
     const bool a = !shaderhub::rendimiento();
     std::string err;
     const bool ok = ajuste::fijarEnServeConf("shaderhub_rendimiento", a ? "si" : "no", &err);
-    ui.extraInfo = ok ? std::string(idioma::tr(a ? "Modo rendimiento: sin profundidad" : "Profundidad disponible para los efectos"))
+    ui.extraInfo = ok ? std::string(idioma::tr(!shaderhub::kDepthConverter ? "Esta compilación no incluye el conversor de profundidad."
+                                             : a ? "Profundidad de la imagen" : "Profundidad disponible para los efectos"))
                       : idioma::trf("no se pudo guardar: {}", {err});
     ui.extraHasta = glfwGetTime() + 3.0;
-    std::printf("[shaderhub] modo rendimiento %s (%s)%s\n", a ? "puesto: sin profundidad" : "quitado", origen,
-                ok ? "" : (" · no se pudo guardar: " + err).c_str());
+    std::printf("[shaderhub] performance mode %s (%s)%s\n", a ? "on" : "off", origen, ok ? "" : err.c_str());
     std::fflush(stdout);
     return;
   }
@@ -3974,11 +3973,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   int deskX = 0, deskY = 0;
   bool overDesktop = false;
   bool gameOverlay = false;
-#if defined(HAVE_CAPTURE) && defined(HAVE_PLASMA_SHELL)
+#ifdef HAVE_CAPTURE
   desk3d::Display deskScreen;
+  if (opts.desktop) desk3d::Session::where(opts.output, deskScreen);
+#endif
+#if defined(HAVE_CAPTURE) && defined(HAVE_PLASMA_SHELL)
   const bool tryGameOverlay = managedGame && coordinateVideoCover && !opts.windowed && !opts.borderless;
-  if ((opts.desktop || tryGameOverlay) &&
-      desk3d::Session::where(opts.desktop ? opts.output : g_pantallaVisor, deskScreen)) {
+  if ((opts.desktop && !deskScreen.connector.empty()) || (tryGameOverlay && desk3d::Session::where(g_pantallaVisor, deskScreen))) {
     const char *e = entornoOdyssey("ODYSSEYVK_FULL3D_PLACE");   /* workshop: 0 = at full screen and always on top */
     gameOverlay = tryGameOverlay;
     overDesktop = gameOverlay || !(e && e[0] == '0');
@@ -4334,15 +4335,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   [[maybe_unused]] long long cuentaFuente = 0;   /* without the network it is not read */
   bool apoyoAuto = true;      /* A manual depth change overrides the network's support plane. */
   [[maybe_unused]] int profundidadVista = ui.hud.state().depth;   /* without the network it is not read */
-  /* (v1.18) ShaderHub (shaderhub.h): the depth network is not loaded on starting, but the first time a set effect reads it
-     (convPendiente); and with its performance mode (shRend), it is neither loaded nor run and those effects are left out */
-  const bool esShaderHub = kind == SourceKind::Capture && opts.no3d && opts.noLens && opts.noScaler;
+  // A flat capture only needs depth while an active effect or a preview reads it.
+  const bool esShaderHub = !opts.desktop && ui.hud.state().pastilla2D;
   const bool guideOpensMainHub = std::getenv("ODYSSEYVK_MAIN_HUB_GUIDE") != nullptr;
   bool shRend = esShaderHub && shaderhub::rendimiento();
   ui.hud.state().p2dRendimiento = shRend;
   [[maybe_unused]] bool convPendiente = false;
 #ifdef HAVE_ORT
   DepthNet red;
+  red.setImageOnly(shRend);
   /* the performance mode (experimental branch): how far the relief's gain, the per-eye caps and the head's parallax are
      exaggerated without a network. By default the «medium» preset (rendimiento.h); the pill's presets change them live. */
   auto numEntorno = [](const char *nombre, float defecto, float lo, float hi) {
@@ -4366,10 +4367,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   double exParalaje = numEntorno("ODYSSEYVK_SIN_RED_PARALAJE", pf.paralaje, 1.0f, 4.0f);
   std::vector<uint8_t> chico, mapa;
   bool convActivo = opts.conver;
-  if (esShaderHub && convActivo) {
+  if (esShaderHub) {
     convActivo = false, convPendiente = true;
-    std::printf("[conversor] ShaderHub: la red de profundidad no se carga hasta que un efecto puesto la lea%s\n",
-                shRend ? " (y en modo rendimiento, ni asi)" : "");
+    std::printf("[conversor] ShaderHub: waiting for a depth effect or preview\n");
     std::fflush(stdout);
   }
   /* smoothed split video from the start: the converter only sees the left image */
@@ -4818,6 +4818,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     return c.gpu;
   };
   auto arrancarRed = [&](int &gpu, std::string *e) {
+    if (shRend) return red.init(modeloActivo, e);
     if (redAuto) gpu = tarjetaDeSalida(modeloActivo, gpu);
     else if (tarjetasVistas.empty()) tarjetasVistas = DepthNet::candidatas(modeloActivo), g_tarjetaPor = "a mano";
     if (red.init(modeloActivo, e, gpu)) return true;
@@ -6099,14 +6100,24 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         const bool rendAhora = esShaderHub && shaderhub::rendimiento();
         if ((int)mediaEffectsAllowed != juegoEf || f != firmaEf || app != appEf || (rendAhora ? 1 : 0) != rendEf || g_reescala.firma != firmaRsEf) {
           juegoEf = (int)mediaEffectsAllowed, firmaEf = f, appEf = app, rendEf = rendAhora ? 1 : 0, firmaRsEf = g_reescala.firma;
+#ifdef HAVE_ORT
+          if (shRend != rendAhora) {
+            hiloRed.esperar();
+            if (!shRend && red.ready()) modeloActivo = red.modelPath();
+            red.setImageOnly(rendAhora);
+            hiloRed.memoriaTexto.olvidar();
+            restoreGameMotion();
+            ++gameGuideProfile;
+            wv.dropDepthMap();
+            convActivo = false;
+            convPendiente = true;
+            cadaConv = opts.convEach;
+          }
+#endif
           shRend = rendAhora;
           ui.hud.state().p2dRendimiento = rendAhora;
           efectos::Ajustes aj = mediaEffectsAllowed ? efectos::cargar(app) : efectos::Ajustes{};
-          std::string fuera;
-          if (rendAhora && efectos::apagarLosDeProfundidad(aj, &fuera) > 0) {
-            std::printf("[efectos] modo rendimiento de ShaderHub: no corren los que leen la profundidad (%s)\n", fuera.c_str());
-            std::fflush(stdout);
-          }
+          if (esShaderHub && !shaderhub::kDepthConverter) efectos::apagarLosDeProfundidad(aj);
           ui.hud.state().efectosPuestos = mediaEffectsAllowed && aj.puestos;
           /* (v1.18) the videos' upscaling (if it has to be upscaled: with a signature), the first of the chain and apart
              from the effects' switch: with them off it runs alone */
@@ -6728,7 +6739,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* (v1.12) Neural | Rendimiento from the pill, live: the converter is reopened with the same path and
        `ODYSSEYVK_SIN_RED` set or removed (DepthNet::init reads it). It is noted in serve.conf (`exp_sin_red`), so that the
        panel and the next session say the same. If the network does not open, it goes back to how it was. */
-    if (ui.modoRedPedido && !hiloRed.ocupado) {
+    if (!shRend && ui.modoRedPedido && !hiloRed.ocupado) {
       const bool aSinRed = ui.modoRedPedido == 1;
       ui.modoRedPedido = 0;
       if (ui.oemOn) ui.oemOn = false, ponerFuenteJuego(ui.oemBaseSource), red.setUsarJuego(ui.oemBaseWanted);   /* (v1.48) */
@@ -6939,7 +6950,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
       }
     }
-    if (ui.redPedida) {
+    if (!shRend && ui.redPedida) {
       const int quiero = ui.redPedida;
       const int ahora = slotRed(red.modelPath());
       if (quiero != 1 && quiero != 2) {
@@ -6987,7 +6998,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        1 or 2: that way the .onnx files the viewer does not offer can be tried, which is what that window is for. It is
        attended to here, with the estimation's thread stopped, just like keys 1 and 2. If the converter is off the errand
        STAYS pending: on turning it on with C the requested network is opened, in the same turn of the loop. */
-    if (!ui.redRutaPedida.empty()) {
+    if (!shRend && !ui.redRutaPedida.empty()) {
       if (red.quemada()) {
         /* An .onnx that did not open leaves ONNX Runtime unusable in this process (v0.33). We do not insist: the errand is
            still written in ~/.local/state/odysseyvk/ajuste and the next session starts with that network, which is what can
@@ -7916,6 +7927,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        we present at 30 per second as a ceiling when the frame does not change (the panel already shows the same). */
     bool algoNuevo = newSource || ui.inputChanged;
 #ifdef HAVE_CAPTURE
+    [[maybe_unused]] bool desktopPreviewOn3D = false;
     if (opts.desktop) {   /* (2.0) Full 3D mode: where its windows are now */
       if (returnAt >= 0.0 && newSource) desktopImageReady = wv.fuenteAncho() == W && wv.fuenteAlto() == H;
       const bool desktopCovered = desk.fullScreen();
@@ -7925,6 +7937,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       static std::array<int, 8> lastGeometry{};
       int toX = 0, toY = 0, toW = 0, toH = 0, seen[4] = {0, 0, 0, 0};
       const bool misplaced = desk.misplaced(toX, toY, toW, toH, seen);
+      desktopPreviewOn3D = deskScreen.is3D && !misplaced && !desk.screenGone();
       if (!misplaced) {
         placeTries = 0;
       } else if (overDesktop) {
@@ -8823,29 +8836,27 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* (v1.18) In ShaderHub the depth only serves the effects: without any set one that reads it, the network does not run
        (there are no two views to take out) and the card stays for the game. It is said on stopping and on coming back */
     bool redHaceFalta = true;
-    if (ui.hud.state().pastilla2D) {
-      redHaceFalta = !shRend && (wv.efectosConProfundidad() || ui.verProfundidad || ui.compactDepth);   /* (v1.18) or to see it: Efectos' depth view */
+    if (esShaderHub) {
+      redHaceFalta = wv.efectosConProfundidad() || ui.verProfundidad || ui.compactDepth;
       if (redHaceFalta && convPendiente) {   /* the first time it is needed: it is loaded now */
         convPendiente = false;
         std::string e;
         const double t0 = glfwGetTime();
-        if (!arrancarRed(convGpu, &e) || !wv.prepareConverter(red.size(), &e)) {
-          std::fprintf(stderr, "[conversor] ShaderHub: la red de profundidad no abrio (%s): los efectos que la leen la veran lejos "
-                               "en todo el cuadro\n", e.c_str());
+        if ((!red.ready() && !arrancarRed(convGpu, &e)) || !wv.prepareConverter(red.size(), &e)) {
+          std::fprintf(stderr, "[conversor] ShaderHub: depth unavailable (%s)\n", e.c_str());
           std::fflush(stderr);
         } else {
           convActivo = true;
           if (red.device() == "CPU" && opts.convEach < 10) cadaConv = 10;   /* as on starting: on the CPU it takes ~150 ms */
-          std::printf("[conversor] ShaderHub: un efecto puesto lee la profundidad: la red se carga ahora (%.0f ms, con %s, cada "
-                      "%d cuadros)\n", (glfwGetTime() - t0) * 1000.0, red.device().c_str(), cadaConv);
+          std::printf("[conversor] ShaderHub: depth ready for effects and preview (%.0f ms, %s, every %d frames)\n",
+                      (glfwGetTime() - t0) * 1000.0, red.device().c_str(), cadaConv);
           std::fflush(stdout);
         }
       }
       static int dicha = -1;
       if (convActivo && dicha != (redHaceFalta ? 1 : 0)) {
         dicha = redHaceFalta ? 1 : 0;
-        std::printf("[conversor] ShaderHub: la red de profundidad %s\n",
-                    redHaceFalta ? "corre: un efecto puesto la usa" : "se queda parada: ningun efecto puesto la usa");
+        std::printf("[conversor] ShaderHub: depth %s\n", redHaceFalta ? "requested" : "idle");
         std::fflush(stdout);
       }
     }
@@ -9166,9 +9177,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          and with 98 it bothered the eyes. */
       /* performance mode without a network (experimental branch): the relief between the eyes, exaggerated by
          ODYSSEYVK_SIN_RED_RELIEVE (x1..x3), and the per-eye caps enlarged by the same */
-      /* a preset asked for (the pill or the panel's `preajuste` order): it is put to work and stored in serve.conf, so the
-         panel shows it and the next session starts with it */
-      {
+      // Only 3D tuning controls write the relief presets. Flat image depth reads the configured mix.
+      if (!shRend) {
         Hud::State &hs = ui.hud.state();
         /* stores the four set values in serve.conf: the panel and the next session start with them */
         auto guardaRend = [&](const char *que) {
@@ -9714,7 +9724,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             /* (v1.49) a viewer is of one window: once its Steam appid is known it does not change. On closing Stray its process
                was gone before its window, the key became another one for a second and the OEM mode asked again */
             const bool keyStays = !ui.gameKey.empty() && ui.gameKey.find_first_not_of("0123456789") == std::string::npos;
-            if (!key.empty() && key != ui.gameKey && !keyStays && red.ready()) {
+            if (!shRend && !key.empty() && key != ui.gameKey && !keyStays && red.ready()) {
               ui.gameKey = key;
               ++gameGuideProfile;
               const std::string own = depthmem::modeOf(key), mode = own.empty() ? depthmem::modeOf("*") : own;
@@ -9910,23 +9920,22 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     wv.setVerMezcla(opts.desktop ? Hud::kDepthPreviewMix : ui.verMezcla);
     wv.setCompactDepth(ui.compactDepth && !ui.verProfundidad);
     ui.hud.state().compactDepthMissing = ui.compactDepth && !ui.verProfundidad && !wv.converterOn();   /* (v1.18) */
-    /* (v1.18) in ShaderHub's performance mode there is no depth (the network is not even loaded): it is said, instead of
-       leaving a grey view unexplained (Rodolfo: «el preview de profundidad debe ser gris en el modo rendimiento de
-       shaderhub, debe comentar que no existe profundidad ahi») */
-    static bool profSinRed = false;
-    const bool profSinRedAhora = ui.verProfundidad && shRend;
-    if (wv.verProfundidad() != ui.verProfundidad || profSinRedAhora != profSinRed) {
-      profSinRed = profSinRedAhora;
+    const bool flatDepthPending = esShaderHub && ui.verProfundidad && !wv.hasDepthMap();
+    static bool pendingLastFrame = false;
+    if (wv.verProfundidad() != ui.verProfundidad || flatDepthPending != pendingLastFrame) {
+      pendingLastFrame = flatDepthPending;
       wv.setVerProfundidad(ui.verProfundidad);
       ui.extraInfo = !ui.verProfundidad ? idioma::tr("vista de profundidad quitada")
                      : opts.desktop ? idioma::tr("Vista de profundidad del escritorio")
-                     : shRend ? idioma::tr("el modo rendimiento de ShaderHub no calcula la profundidad: quítalo para ver el mapa")
+                     : esShaderHub ? idioma::tr(!shaderhub::kDepthConverter ? "Esta compilación no incluye el conversor de profundidad."
+                                                : !flatDepthPending ? "El mapa de profundidad que leen los efectos (blanco = cerca)"
+                                                : convActivo || convPendiente ? "Preparando la vista de profundidad…"
+                                                                              : "No hay mapa de profundidad")
                      : wv.converterOn() ? idioma::tr("profundidad: blanco = cerca · naranja = saliencia · cian = plano de la pantalla")
                                         : idioma::tr("la vista de profundidad necesita el conversor (vídeo normal o dividido suavizado)");
-      ui.extraHasta = glfwGetTime() + (profSinRedAhora ? 3600.0 : ui.verProfundidad ? 12.0 : 3.0);
+      ui.extraHasta = glfwGetTime() + (ui.verProfundidad ? 12.0 : 3.0);
       ui.inputChanged = true;
-      std::printf("[depuracion] la trama %s la profundidad%s\n", ui.verProfundidad ? "ensena" : "deja de ensenar",
-                  ui.verProfundidad && !opts.desktop && !wv.converterOn() ? " (sin conversor ahora: no se vera hasta que lo haya)" : "");
+      std::printf("[depuracion] depth preview %s%s\n", ui.verProfundidad ? "on" : "off", flatDepthPending ? " (waiting for depth)" : "");
       std::fflush(stdout);
     }
     ui.hud.state().hud = rig.hud();
@@ -10423,7 +10432,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       hs.rastreoCamara = fs.nombre.empty() ? fs.camera : fs.nombre;
       hs.uncalibrated = !rastreoVivo && fs.uncalibrated;
 #ifdef HAVE_CAPTURE
-      hs.headPosePreview.visible = opts.desktop && !opts.no3d && (ui.verProfundidad || ui.compactDepth);
+      hs.headPosePreview.visible = desktopPreviewOn3D && !opts.no3d && (ui.verProfundidad || ui.compactDepth);
 #if defined(__linux__) && defined(HAVE_WAYLAND_WM)
       if (!hs.headPosePreview.visible) {
         stopPoseCapture(ui, opts.desktop);

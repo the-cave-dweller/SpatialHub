@@ -117,8 +117,7 @@ struct Descripcion {
    ReShade.fxh declares the DEPTH texture for all, so the module is no use. Without compiling: fast for the 139 in the add
    list. MEASURED in Rodolfo's folder: 39 of 139 */
 bool usaProfundidad(const std::string &ruta);
-/* (v1.18) ShaderHub's performance mode (shaderhub.h): turns off, in those settings already read, the effects that are on and
-   read the depth. Returns how many and, in *cuales, their names. It saves nothing: it is what is given to the chain */
+/* Skip depth effects on a flat viewer built without a converter. Only the in-memory chain is changed. */
 int apagarLosDeProfundidad(Ajustes &a, std::string *cuales = nullptr);
 /* compiles the .fx (without SPIR-V) and takes its controls out; kept by path and modification time */
 Descripcion describir(const std::string &ruta);

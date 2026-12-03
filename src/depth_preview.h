@@ -4,13 +4,25 @@
 
 #include <memory>
 
+// Resolve the shortcut on press. KWin's active output can differ from that of the focused window.
+inline std::string depthPreviewOutput(const std::vector<WindowMonitor::Salida> &outputs, const std::string &pointed,
+                                      const std::string &focused, const std::string &preferred) {
+  for (const auto *name : {&pointed, &focused, &preferred})
+    for (const auto &screen : outputs)
+      if (!screen.name.empty() && screen.name == *name && screen.w > 0 && screen.h > 0) return screen.name;
+  for (const auto &screen : outputs)
+    if (!screen.name.empty() && screen.w > 0 && screen.h > 0) return screen.name;
+  return {};
+}
+
 class DesktopDepthPreview {
 public:
   DesktopDepthPreview();
   ~DesktopDepthPreview();
 
   bool visible() const;
-  void toggle();
+  void toggle(const std::string &output = {});
+  const std::string &requestedOutput() const;
   void hide();
   void step(const WindowMonitor::Salida &output);
 

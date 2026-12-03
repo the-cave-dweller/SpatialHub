@@ -4249,14 +4249,9 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       dp.rotulo = idioma::tr("Vista de profundidad");
       dp.valor = previa && st.vistaProfundidad;
       dp.centrado = !previa;
-      /* in the performance mode there is no depth to show: in grey, and it says so (Rodolfo: «el preview de profundidad debe
-         ser gris en el modo rendimiento de shaderhub, debe comentar que no existe profundidad ahi») */
-      const bool sinRed = shaderhub::rendimiento();
-      dp.apagado = (!st.vistaEnVivo && !dp.valor) || (sinRed && !dp.valor);   /* (2.2) the column is there without a session too */
-      if (sinRed) dp.nota = idioma::tr("En el modo rendimiento no hay profundidad: quítalo para verla");
-      else if (dp.valor) dp.nota = idioma::tr("El mapa de profundidad que leen los efectos (blanco = cerca)");
-      dp.ayuda = sinRed ? idioma::tr("El modo rendimiento de ShaderHub no carga la red de profundidad: no hay mapa que enseñar, y los efectos que lo leen tampoco corren. Quita el modo rendimiento para verlo.")
-                 : idioma::tr(st.vistaEnVivo ? "El mapa de profundidad que leen los efectos, a pantalla completa, con la lista a un lado. La red de profundidad corre mientras esté puesta."
+      dp.apagado = (!st.vistaEnVivo || !shaderhub::kDepthConverter) && !dp.valor;
+      dp.ayuda = idioma::tr(!shaderhub::kDepthConverter ? "Esta compilación no incluye el conversor de profundidad."
+                            : st.vistaEnVivo ? "El mapa de profundidad que leen los efectos (blanco = cerca)"
                                              : "Hace falta un juego o un vídeo abierto con ShaderHub: enseña su mapa de profundidad.");
       pon(dp, "vista_profundidad");
     }
@@ -4375,23 +4370,10 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     return;
   }
   lado = 1;
-  /* (v1.18) Rodolfo: «esconde los efectos que usan profundidad en ese modo, mencionalo». On a 2D monitor with ShaderHub's
-     performance mode (shaderhub.h) the effects that read the depth do not run: they do not come out here, neither in the
-     list nor among those that can be added, and a line says how many they are and how they come back. They are not removed
-     from the settings */
-  const bool sinProf = st.sin3D && shaderhub::rendimiento();
+  const bool sinProf = st.sin3D && !shaderhub::kDepthConverter;
   std::set<std::string> deProf;   /* the folder's ones that read the depth (looked at once: it also groups those to add) */
   for (const auto &[n, r] : disp)
     if (efectos::usaProfundidad(r)) deProf.insert(n);
-  int ocultosLista = 0, ocultosAnadir = 0;
-  if (sinProf) {
-    for (const efectos::Efecto &e : a.lista) ocultosLista += deProf.count(e.nombre) ? 1 : 0;
-    for (const std::string &n : deProf) {
-      bool ya = false;
-      for (const efectos::Efecto &e : a.lista) ya = ya || e.nombre == n;
-      ocultosAnadir += ya ? 0 : 1;
-    }
-  }
   Hud::ItemPanel m;
   m.tipo = Hud::ItemPanel::Interruptor, m.rotulo = idioma::tr("Efectos"), m.valor = a.puestos;
   m.nota = app == efectos::kVideos ? idioma::tr("Se aplican a cada cuadro del vídeo en el visor")
@@ -4402,11 +4384,9 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   m.pildora = true;
   m.sitioAspa = true;   /* (v1.18) aligned with the effects', which carry their cross */
   pon(m, "efx:puestos");
-  if (sinProf && ocultosLista + ocultosAnadir > 0) {
+  if (sinProf && !deProf.empty()) {
     Hud::ItemPanel oc;
-    oc.tipo = Hud::ItemPanel::Info, oc.rotulo = idioma::tr("Modo rendimiento: sin profundidad");
-    oc.nota = idioma::trf("{} efectos que usan la profundidad están ocultos ({} de tu lista). Vuelven al quitar el modo rendimiento.",
-                          {std::to_string(ocultosLista + ocultosAnadir), std::to_string(ocultosLista)});
+    oc.tipo = Hud::ItemPanel::Info, oc.rotulo = idioma::tr("Esta compilación no incluye el conversor de profundidad.");
     pon(oc, "");
   }
   const std::set<std::string> &abiertas = seccionesAbiertas();
@@ -4424,7 +4404,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     if (quitado && i == std::min(g_efxQuitado.puesto, a.lista.size())) ponQuitado();
     if (i == a.lista.size()) break;
     const efectos::Efecto &e = a.lista[i];
-    if (sinProf && deProf.count(e.nombre)) continue;   /* (v1.18) hidden in ShaderHub's performance mode */
+    if (sinProf && deProf.count(e.nombre)) continue;
     const auto it = disp.find(e.nombre);
     efectos::Descripcion d;
     if (it != disp.end()) d = efectos::describir(it->second);
@@ -4503,7 +4483,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     for (const efectos::Efecto &e : a.lista) ya = ya || e.nombre == n;
     if (ya) continue;
     const bool prof = deProf.count(n) > 0;
-    if (sinProf && prof) continue;   /* (v1.18) in ShaderHub's performance mode only those that do not read it are offered */
+    if (sinProf && prof) continue;
     dsp.opciones.push_back(n), dsp.ayudas.push_back(""), dsp.estadosOpc.push_back(0);
     dsp.grupoOpc.push_back(sinProf ? 0 : prof ? 0 : 1);
     idd += '\x1f' + std::string("efx:anadir:") + n;
@@ -5954,7 +5934,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       const bool rd = shaderhub::rendimiento();
       st.teselas.insert(st.teselas.begin(),
                         Hud::State::Tesela{"shaderhub_rendimiento", idioma::tr("Rendimiento"),
-                                           rd ? std::string(idioma::tr("Sin profundidad")) : onOff(false), rd, 9});
+                                           rd ? idioma::tr(shaderhub::kDepthConverter ? "Profundidad de la imagen" : "Sin profundidad") : onOff(false), rd, 9});
     }
     /* (v1.79) in the order they were dragged to */
     {
@@ -6167,11 +6147,11 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       trial.valor = supported::askedToTry();
       pon(trial, "probar_3d");
     }
-    /* (v1.18) Rodolfo: «la profundidad gasta mucho rendimiento en el modo no 3d?, si lo hace considera un modo rendimiento
-       en shaderhub sin elka». `shaderhub_rendimiento = si` in serve.conf (shaderhub.h): the same as its pill's button */
+    // The same switch as the one in ShaderHub's pill.
     Hud::ItemPanel sr;
-    sr.tipo = Hud::ItemPanel::Interruptor, sr.rotulo = idioma::tr("ShaderHub en modo rendimiento (sin profundidad)");
-    sr.ayuda = idioma::tr("Los efectos que leen la profundidad no corren y su red no se carga: la tarjeta queda para el juego");
+    sr.tipo = Hud::ItemPanel::Interruptor, sr.rotulo = idioma::tr("Rendimiento");
+    sr.ayuda = idioma::tr(shaderhub::kDepthConverter ? "Calcula la profundidad a partir de la imagen cuando la necesita un efecto o la vista previa."
+                                                     : "Esta compilación no incluye el conversor de profundidad.");
     sr.valor = shaderhub::rendimiento();
     if (st.sin3D) pon(sr, "shaderhub_rendimiento");   /* (v1.86) only where ShaderHub runs: on a screen without 3D */
     s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("PROGRAMA");
@@ -7217,10 +7197,11 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
                                                            : "se avisará con una tarjeta en la orilla de la pantalla");
     return true;
   }
-  if (id == "shaderhub_rendimiento") {   /* (v1.18) ShaderHub without depth: shaderhub.h */
+  if (id == "shaderhub_rendimiento") {
     const bool ahora = shaderhub::rendimiento();
     if (!fija("shaderhub_rendimiento", ahora ? "no" : "si")) return false;
-    if (aviso) *aviso = idioma::tr(ahora ? "ShaderHub: la profundidad vuelve para los efectos que la usan" : "ShaderHub en modo rendimiento: sin profundidad");
+    if (aviso) *aviso = idioma::tr(!shaderhub::kDepthConverter ? "Esta compilación no incluye el conversor de profundidad."
+                                   : ahora ? "Profundidad disponible para los efectos" : "Profundidad de la imagen");
     return true;
   }
   if (id == "sin_3d") {   /* (v1.18) the 3D monitor, treated as a normal screen */

@@ -1,17 +1,5 @@
-/* shaderhub.h — (v1.18) ShaderHub's performance mode: without depth.
-   Rodolfo: «la profundidad gasta mucho rendimiento en el modo no 3d?, si lo hace considera un modo rendimiento en
-   shaderhub sin elka».
-   MEASURED on 28 Nov with Cyberpunk at 3840x2160 in ShaderHub (that session's tools: three 22 s runs per phase):
-     - with no effect reading it, the depth network did not run, but it was loaded on start-up anyway: some 650 MB of its
-       card's memory and 0.7 s of the start-up;
-     - with MXAO (it reads the depth): one map every 3 frames, a third of a core more in the viewer and the network busying
-       its card (9 to 16 % of an RTX 5080; on the game's card, taken from the game);
-     - and a bug: on removing the effect the network kept running until the session closed (efectos_vk.h, conProfundidad).
-   What remains:
-     - in ShaderHub the network is no longer loaded on start-up: it is loaded the first time an active effect reads depth;
-     - `shaderhub_rendimiento = si` in serve.conf (the switch in Settings and the «Rendimiento» button of ShaderHub's pill):
-       the effects that read depth do not run and the network is neither loaded nor run.
-   It is read here, with no other dependencies, because both the viewer and the panel look at it. tools/prueba_shaderhub.cpp */
+/* ShaderHub computes depth on demand for effects and previews. Performance mode uses the 3D converter's
+   image estimator. Its input is the captured frame and it needs no model file or inference session. */
 #pragma once
 
 #include <cstdlib>
@@ -22,6 +10,12 @@
 #include "config_dir.h"
 
 namespace shaderhub {
+
+#if defined(HAVE_ORT) || defined(SPATIALHUB_DEPTH_CONVERTER)
+inline constexpr bool kDepthConverter = true;
+#else
+inline constexpr bool kDepthConverter = false;
+#endif
 
 /* what a serve.conf's text says: the last `shaderhub_rendimiento = ...` line rules; without it, no */
 inline bool rendimientoEn(const std::string &texto) {

@@ -642,7 +642,7 @@ public:
     HitEngranaje,      /* the pill's gear: opens the settings panel */
     HitP2dCerrar,      /* (v1.18) the pill without 3D: its cross, */
     HitP2dEfectos,     /* the effects switch */
-    HitP2dRend,        /* the performance mode: without depth (shaderhub.h) */
+    HitP2dRend,        /* ShaderHub's image-based depth mode */
     HitP2dFg,          /* and the frame generation: turning it on or off, */
     HitP2dFgMenos,     /* one multiplier less */
     HitP2dFgMas,       /* or one more */

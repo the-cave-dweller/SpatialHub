@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -52,7 +53,7 @@ struct DesktopDepthPreview::Impl {
   };
 
   bool visible = false;
-  std::string output;
+  std::string output, requested;
   std::unique_ptr<Overlay> overlay;
   std::mutex mutex;
   std::condition_variable changed;
@@ -147,17 +148,22 @@ DesktopDepthPreview::DesktopDepthPreview() : d(std::make_unique<Impl>()) {}
 DesktopDepthPreview::~DesktopDepthPreview() = default;
 
 bool DesktopDepthPreview::visible() const { return d->visible; }
+const std::string &DesktopDepthPreview::requestedOutput() const { return d->requested; }
 
 void DesktopDepthPreview::hide() {
   if (!d->visible) return;
   d->visible = false;
+  d->requested.clear();
   d->select({});
   d->overlay.reset();
 }
 
-void DesktopDepthPreview::toggle() {
+void DesktopDepthPreview::toggle(const std::string &output) {
   if (d->visible) hide();
-  else d->visible = true;
+  else {
+    d->requested = output;
+    d->visible = true;
+  }
 }
 
 void DesktopDepthPreview::step(const WindowMonitor::Salida &monitor) {
@@ -177,6 +183,8 @@ void DesktopDepthPreview::step(const WindowMonitor::Salida &monitor) {
       d->updated = true;
     }
     d->overlay->showAsk("", "");
+    std::printf("[depth preview] desktop window map on %s\n", monitor.name.c_str());
+    std::fflush(stdout);
   }
   Impl::Frame frame;
   bool updated;
