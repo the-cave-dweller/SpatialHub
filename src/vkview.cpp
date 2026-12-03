@@ -10019,27 +10019,39 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         };
         // Aim the lens ahead without extrapolating the position of the desktop's layers.
         if (opts.desktop) desktopMotionPose = recoveredPose(panelEye(x, y));
-        /* Anticipation of the head: Leia's weaver computes the lattice for where the eyes will be when the frame reaches the
-           panel. One sample per camera frame (`good` goes up with each one; the held poses are not measurements), carried to
-           this frame plus ODYSSEYVK_ANTICIPACION milliseconds (head_predictor.h). The distance is not anticipated: it is the
-           noisiest of the three and theirs does not either (ft_user.ini, predictZ=false). 0 = off. */
+        // Use one measured sample per camera frame to aim the lens ahead. Full 3D has its own lead; videos and games
+        // keep the lead passed at launch. The distance to the panel stays at its measured value.
         {
-          static const double kAnticipacion = [] {
+          static const double mediaHeadLeadMs = [] {
             const char *a = entornoOdyssey("ODYSSEYVK_ANTICIPACION");
             std::string t = a ? a : "";
             for (char &c : t)
               if (c == ',') c = '.';
             const double v = t.empty() ? 0.0 : std::atof(t.c_str());
-            return (v > 0.0 && v <= 60.0) ? v : 0.0;
+            return (v > 0.0 && v <= desk3d::kHeadLeadMax) ? v : 0.0;
           }();
+          double headLeadMs = mediaHeadLeadMs;
+#ifdef HAVE_CAPTURE
+          if (opts.desktop) headLeadMs = deskOptions.headLeadMs;
+#endif
           static HeadPredictor predictX, predictY;
           static long long seenSamples = -1;
-          if (kAnticipacion > 0.0) {
-            if (relocked) predictX.reset(), predictY.reset();
-            if (seenSamples < 0) {
-              std::printf("[rastreo] head anticipation of %.0f ms\n", kAnticipacion);
+          static double lastHeadLeadMs = -1.0;
+          static bool lastDesktop = opts.desktop;
+          const bool switchedMode = lastDesktop != opts.desktop;
+          if (relocked || switchedMode || (lastHeadLeadMs == 0.0 && headLeadMs > 0.0)) {
+            predictX.reset(), predictY.reset();
+            seenSamples = -1;
+          }
+          if (switchedMode || lastHeadLeadMs != headLeadMs) {
+            if (opts.desktop || headLeadMs > 0.0 || lastHeadLeadMs >= 0.0) {
+              std::printf("[rastreo] head anticipation of %.0f ms\n", headLeadMs);
               std::fflush(stdout);
             }
+            lastHeadLeadMs = headLeadMs;
+            lastDesktop = opts.desktop;
+          }
+          if (headLeadMs > 0.0) {
             if (fs.good != seenSamples) {
               seenSamples = fs.good;
               if (!m.predicted) {
@@ -10054,8 +10066,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               }
             }
             const auto origin = opts.desktop ? HeadPredictor::Origin::Measured : HeadPredictor::Origin::Regression;
-            x = predictX.at(now, x, kAnticipacion / 1000.0, origin);
-            y = predictY.at(now, y, kAnticipacion / 1000.0, origin);
+            x = predictX.at(now, x, headLeadMs / 1000.0, origin);
+            y = predictY.at(now, y, headLeadMs / 1000.0, origin);
           }
         }
         ui.ojoBase = recoveredPose(panelEye(x, y));
