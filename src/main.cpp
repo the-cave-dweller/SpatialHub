@@ -2795,11 +2795,8 @@ static bool writeWorkshopFallback(const std::string &path) {
   if (std::filesystem::symlink_status(path, error).type() != std::filesystem::file_type::regular) return false;
   std::ofstream script(path, std::ios::trunc);
   script << R"sh(#!/bin/sh
-bin=${0%/*}
-if [ -x "$bin/spatialhub" ]; then
-    exec "$bin/spatialhub" settings "$@"
-fi
-exec "$bin/odysseyvk" ajustes "$@"
+printf '%s\n' 'SpatialHub Workshop requires the optional Qt 6 runtime.' >&2
+exit 1
 )sh";
   script.close();
   return script.good() && ::access(path.c_str(), X_OK) == 0;
@@ -2866,7 +2863,7 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why, 
       if (known.find("\t" + lib + " ") == std::string::npos) {
         if (hubidentity::isWorkshop(hubidentity::basename(program))) {
           if (!writeWorkshopFallback(out + "/raiz" + program)) return no("could not prepare the workshop launcher");
-          std::printf("[actualizar] the workshop opens the settings hub (%s is unavailable)\n", lib.c_str());
+          std::printf("[actualizar] the workshop is unavailable (%s is missing)\n", lib.c_str());
           break;
         }
         const auto f = from.find(lib);
