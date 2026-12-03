@@ -911,6 +911,7 @@ void VkWeave::destroy() {
   keep_.clear();
   dev_->destroyImg(next_);
   nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
+  nextCapture_ = {};
   dev_->destroyImg(black_);
   dev_->destroyImg(corrA_);
   dev_->destroyImg(corrB_);
@@ -978,6 +979,7 @@ bool VkWeave::resize(int w, int h) {
   keep_.clear();
   dev_->destroyImg(next_);
   nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
+  nextCapture_ = {};
   /* the refining's image goes with the swapchain's format: it is remade when needed */
   dev_->destroyImg(fino_);
   fino_ = VkImg{};
@@ -1239,6 +1241,7 @@ void VkWeave::replaceSource(VkImg img, VkFormat memoryFormat) {
   }
   next_ = img;
   nextMemoryFormat_ = memoryFormat;
+  nextCapture_ = {};
 }
 
 VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err) {
@@ -1694,7 +1697,8 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
           VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 }
 
-bool VkWeave::frame(std::string *err, bool onlyIfReady) {
+bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *presented) {
+  if (presented) *presented = {};
   if (!dev_ || !sc_ || lost_ || slots_.empty()) return false;
   if (onlyIfReady && (atlasDirty_ || !atlas_.valid())) return false;
   if (atlasDirty_ && atlasW_ > 0) {
@@ -1763,9 +1767,10 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady) {
 
   /* the new source comes in; the previous one is released only if no other slot is using it */
   if (next_.valid()) {
-    keep_.push_back({next_, (int)(gen_++), nextMemoryFormat_});
+    keep_.push_back({next_, (int)(gen_++), nextMemoryFormat_, nextCapture_});
     next_ = {};
     nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
+    nextCapture_ = {};
   }
   int prevGen = s.gen;
   int useGen = keep_.empty() ? -1 : keep_.back().gen;
@@ -1795,6 +1800,12 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady) {
     if (k.gen == useGen) srcView = k.img.view, fuenteImg = &k.img;
   bool externalSource = fuenteGenerada_ != VK_NULL_HANDLE;
   if (fuenteGenerada_) srcView = fuenteGenerada_;   /* (v1.18) a generated frame of the video */
+  frame_trace::Presented selected{};
+  if (presented) {
+    selected.usesGenerated = externalSource;
+    if (externalSource) selected.generated = generatedIdentity_;
+    else if (fuenteImg) selected.capture = keep_.back().capture;
+  }
   /* (v1.18) the ReShade effects: the weave reads their output. They are run with each new frame of the source, or if a
      setting changed or an effect carries time. And over the video's generated frames too (not before: «son solo de juegos»,
      and with effects on videos the real one came out with them and the generated ones without: it flickered) */
@@ -2014,7 +2025,8 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady) {
   pi.pImageIndices = &idx;
   const auto tPre0 = std::chrono::steady_clock::now();
   r = vkQueuePresentKHR(dev_->queue(), &pi);
-  tiempos_.presentarMax = std::max(tiempos_.presentarMax, msDesde(tPre0));
+  const auto presentReturned = std::chrono::steady_clock::now();
+  tiempos_.presentarMax = std::max(tiempos_.presentarMax, std::chrono::duration<double, std::milli>(presentReturned - tPre0).count());
   tiempos_.n++;
   if (hazPuesto()) {   /* (v1.18) ShaderBeam: the next refresh, the next strip */
     hazCuenta_++;
@@ -2039,6 +2051,10 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady) {
     return false;
   }
   frameNo_++;
+  if (presented) {
+    selected.at = presentReturned;
+    *presented = selected;
+  }
   return true;
 }
 
