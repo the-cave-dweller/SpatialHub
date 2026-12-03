@@ -36,7 +36,7 @@ faltan_deps() {
   done
   pkg-config --exists opencv5 || pkg-config --exists 'opencv4 >= 4.8' || f+=("opencv")
   pkg-config --exists libonnxruntime || [ -f /usr/include/onnxruntime/onnxruntime_cxx_api.h ] || f+=("onnxruntime")
-  for p in cmake g++ glslangValidator wayland-scanner git curl; do command -v "$p" >/dev/null 2>&1 || f+=("$p"); done
+  for p in cmake g++ glslangValidator wayland-scanner git curl ffmpeg; do command -v "$p" >/dev/null 2>&1 || f+=("$p"); done
   [ -f /usr/include/spirv/unified1/spirv.hpp ] || f+=("spirv-headers")
   ls /usr/share/plasma-wayland-protocols/plasma-window-management.xml >/dev/null 2>&1 || f+=("plasma-wayland-protocols")
   # (2.4.1) with nothing missing, nothing: printf with an empty list still writes one empty line, `mapfile` took it as one missing thing, and
@@ -57,11 +57,11 @@ lista_deps() {
   case "$gestor" in
     pacman)
       case "$(tarjeta | head -n 1)" in nvidia) ort=onnxruntime-cuda ;; amd) ort=onnxruntime-rocm ;; *) ort=onnxruntime-cpu ;; esac
-      cand=(base-devel cmake pkgconf git curl zstd glfw openssl vulkan-icd-loader vulkan-headers glslang spirv-headers wayland libglvnd
+      cand=(base-devel cmake pkgconf git curl ffmpeg zstd glfw openssl vulkan-icd-loader vulkan-headers glslang spirv-headers wayland libglvnd
             plasma-wayland-protocols wayland-protocols libpipewire systemd-libs libxkbcommon libpng freetype2 libjpeg-turbo mpv opencv "$ort" qt6-base)
       for p in "${cand[@]}"; do pacman -Si "$p" >/dev/null 2>&1 && echo "$p"; done ;;
     apt)
-      cand=(build-essential cmake pkgconf git curl zstd libglfw3-dev libglfw3-wayland libssl-dev libvulkan-dev glslang-tools spirv-headers
+      cand=(build-essential cmake pkgconf git curl ffmpeg zstd libglfw3-dev libglfw3-wayland libssl-dev libvulkan-dev glslang-tools spirv-headers
             libwayland-dev libegl-dev libgles-dev plasma-wayland-protocols wayland-protocols libpipewire-0.3-dev libsystemd-dev libxkbcommon-dev
             libpng-dev libfreetype-dev libjpeg-dev libmpv-dev libopencv-dev libonnxruntime-dev qt6-base-dev)
       for p in "${cand[@]}"; do apt-cache show "$p" >/dev/null 2>&1 && echo "$p"; done ;;
@@ -69,11 +69,13 @@ lista_deps() {
       cand=(gcc-c++ libstdc++-static cmake pkgconf-pkg-config git curl zstd glfw-devel openssl-devel vulkan-loader-devel vulkan-headers glslang spirv-headers-devel
             wayland-devel libglvnd-devel plasma-wayland-protocols wayland-protocols-devel pipewire-devel systemd-devel libxkbcommon-devel
             libpng-devel freetype-devel libjpeg-turbo-devel mpv-devel opencv-devel onnxruntime-devel qt6-qtbase-devel)
+      command -v ffmpeg >/dev/null 2>&1 || cand+=(/usr/bin/ffmpeg)
       printf '%s\n' "${cand[@]}" ;;   # dnf skips what it does not have (--skip-unavailable)
     zypper)
       cand=(gcc-c++ cmake pkgconf-pkg-config git curl zstd glfw-devel libopenssl-devel vulkan-devel vulkan-headers glslang-devel spirv-headers
             wayland-devel Mesa-libEGL-devel Mesa-libGLESv2-devel Mesa-libGLESv3-devel plasma-wayland-protocols wayland-protocols-devel pipewire-devel systemd-devel
             libxkbcommon-devel libpng16-compat-devel freetype2-devel libjpeg8-devel mpv-devel opencv-devel onnxruntime-devel qt6-widgets-devel)
+      command -v ffmpeg >/dev/null 2>&1 || echo /usr/bin/ffmpeg
       for p in "${cand[@]}"; do zypper -q info "$p" 2>/dev/null | grep -q "^Name" && echo "$p"; done ;;
   esac
 }
