@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0">
+    <kcfgfile name=""/>
+    <group name="General">
+        <entry name="State" type="String">
+            <default>{"enabled":false,"sound":false,"volume":50}</default>
+        </entry>
+    </group>
+</kcfg>

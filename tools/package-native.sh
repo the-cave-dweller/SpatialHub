@@ -37,6 +37,16 @@ done
 [[ "$bindir/odysseyvk" -ef "$bindir/spatialhub" ]]
 [[ "$bindir/odysseyvk-panel" -ef "$bindir/spatialhub-panel" ]]
 [[ "$bindir/odysseyvk-ajustes" -ef "$bindir/spatialhub-workshop" ]]
+lockscreen="$root/usr/share/odysseyvk/plugins/lock/org.spatialhub.lockscreen"
+lockscreen_link="$root/usr/share/plasma/wallpapers/org.spatialhub.lockscreen"
+[[ -L "$lockscreen_link" && "$lockscreen_link" -ef "$lockscreen" ]]
+for file in metadata.json contents/config/main.xml contents/ui/main.qml contents/ui/LockScene.qml \
+            contents/ui/video/Video.qml contents/ui/video/qmldir contents/ui/video/LockAudio.qml; do
+  [[ -f "$lockscreen/$file" ]] || { echo "Missing lock screen wallpaper resource: $file" >&2; exit 1; }
+done
+for scene in bubbles snow stars lights ball; do
+  [[ -s "$lockscreen/contents/ui/shaders/$scene.frag.qsb" ]] || { echo "Missing lock screen shader: $scene" >&2; exit 1; }
+done
 install -Dm644 "$payload/raiz/etc/udev/rules.d/70-odysseyvk.rules" "$root/usr/lib/udev/rules.d/70-odysseyvk.rules"
 install -Dm644 "$here/LICENSE" "$root/usr/share/doc/spatialhub/copyright"
 install -Dm644 "$here/LICENSES/MIT-origins.txt" "$root/usr/share/doc/spatialhub/MIT-origins.txt"
@@ -90,7 +100,10 @@ size = $(du -sb usr | cut -f1)
 arch = $machine
 license = CC-BY-NC-SA-4.0
 EOF
-    printf '%s\n' "$deps" curl polkit xdg-utils zstd | sort -u | sed '/^$/d; s/^/depend = /' >> .PKGINFO
+    printf '%s\n' "$deps" curl ffmpeg polkit xdg-utils zstd | sort -u | sed '/^$/d; s/^/depend = /' >> .PKGINFO
+    if ! grep -Fxq qt6-multimedia <<< "$deps"; then
+      printf '%s\n' 'optdepend = qt6-multimedia: video wallpapers and lock screen playback' >> .PKGINFO
+    fi
     bsdtar -cf - --format=mtree --options='mtree:sha256' --uid 0 --gid 0 --uname root --gname root .PKGINFO usr | gzip -n > .MTREE
     bsdtar -cf - --uid 0 --gid 0 --uname root --gname root .PKGINFO .MTREE usr | zstd -q -o "$work/$name.$extension"
   )
