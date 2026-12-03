@@ -3,7 +3,7 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 2.6 · Mando, perfiles de juego y paralaje del escritorio
+## Versión 2.6.2 · Mando, perfiles de juego y paralaje del escritorio
 
 - El fondo de vídeo de Plasma sigue animado en la vista general, en «Presentar ventanas» y en la cuadrícula de escritorios. Al salir de esas vistas, el fondo vuelve a pausarse si la misma ventana sigue cubriéndolo.
 - La vista de profundidad vuelve a mostrar la imagen en vivo a la izquierda y el mapa a la derecha. En el mando, mueve el cursor con el stick izquierdo y sujeta el divisor con A, o muévelo con LT y RT. B cierra la vista. En el escritorio KDE, `Ctrl+Mayús+9` elige la pantalla activa, incluso una secundaria 2D con Full 3D abierto en otra pantalla. La cara de seguimiento sigue en su esquina del escritorio 3D. `Ctrl+Alt+F9` conserva la vista compacta en el visor.
