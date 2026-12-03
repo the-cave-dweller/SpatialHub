@@ -35,6 +35,37 @@ constexpr double kHold = 0.45;
 /* the shift pressed twice within this long stays locked */
 constexpr double kShiftLock = 0.45;
 
+// A decorations click leaves the focused field active. Reopening needs a text update during the click.
+class FieldClick {
+public:
+  void press(double now) { cancel(); pressedAt_ = now; }
+  void release(double now) {
+    if (pressedAt_ >= 0.0 && now - pressedAt_ < kHold) deadline_ = now + 0.12;
+    else cancel();
+  }
+  void cancel() { pressedAt_ = deadline_ = -1.0; changed_ = false; }
+  void contextChanged() { initialState_ = changed_ = false; }
+  void textChanged() {
+    if (pressedAt_ >= 0.0 && initialState_) changed_ = true;
+  }
+  void stateCommitted() {
+    // KWin sends one initial snapshot when a window receives text focus.
+    textChanged();
+    initialState_ = true;
+  }
+  double deadline() const { return deadline_; }
+  bool take(double now) {
+    if (deadline_ < 0.0 || now < deadline_) return false;
+    const bool changed = changed_;
+    cancel();
+    return changed;
+  }
+
+private:
+  bool changed_ = false, initialState_ = false;
+  double pressedAt_ = -1.0, deadline_ = -1.0;
+};
+
 /* one letter in upper case (ASCII, latin-1 and Cyrillic); anything else as it is */
 inline std::string upper(const std::string &s) {
   if (s.empty()) return s;

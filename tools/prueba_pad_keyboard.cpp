@@ -105,6 +105,36 @@ int main() {
   check(ru.page() == padkb::Cyrillic, "RB twice: back to the Russian letters, not the latin ones");
   check(find(b, "lang") < 0, "without Russian there is no globe");
 
+  padkb::FieldClick click;
+  click.stateCommitted();
+  click.textChanged();
+  click.press(1.0);
+  click.release(1.1);
+  check(!click.take(1.3), "a title bar click with stale text state keeps the keyboard hidden");
+  click.press(2.0);
+  click.contextChanged();
+  click.textChanged();
+  click.stateCommitted();
+  click.release(2.1);
+  check(!click.take(2.3), "the initial text snapshot after a window gets focus does not reopen the keyboard");
+  click.press(3.0);
+  click.stateCommitted();
+  click.release(3.1);
+  check(!click.take(3.15) && click.take(3.3), "a fresh text commit from a pad click can reopen the keyboard");
+  click.press(4.0);
+  click.release(4.1);
+  click.textChanged();
+  check(click.take(4.3), "a delayed text update can confirm the click after the button is released");
+  click.press(5.0);
+  click.stateCommitted();
+  click.release(5.6);
+  check(!click.take(5.8), "a window drag cannot reopen the keyboard");
+  click.press(6.0);
+  click.release(6.1);
+  click.stateCommitted();
+  click.cancel();
+  check(!click.take(6.3), "hiding the keyboard cancels a pending reopen");
+
   std::printf("%s\n", bad ? "SOMETHING FAILED" : "all good");
   return bad ? 1 : 0;
 }

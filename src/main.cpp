@@ -7304,8 +7304,7 @@ struct PadDesk {
     if (!changeWindowSize.exchange(false) || !desktopControls || window.uuid.empty() || window.fullscreen() ||
         (window.states & (WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher)) ||
         window.appId == "odysseyvk" || window.appId == "org.kde.plasmashell") return;
-    const auto state = window.states & WindowInfo::Maximized ? WindowInfo::Minimized : WindowInfo::Maximized;
-    wm.setState(window.uuid, state, true);
+    wm.setState(window.uuid, WindowInfo::Maximized, !(window.states & WindowInfo::Maximized));
   }
   void start() {
     if (!th.joinable()) th = std::thread([this] { run(); });
@@ -7484,6 +7483,7 @@ struct PadDesk {
         lastPad = now, lastEmit = now;
         switch (e.button) {
           case pad::A:
+            if (press) kb.fieldPress();
             vin.button(BTN_LEFT, down);
             if (!down) kb.fieldClick();
             break;

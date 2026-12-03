@@ -6992,7 +6992,7 @@ void Hud::drawDeskHints(int vw, int vh) {
                                                                                            : idioma::tr("Pista anterior / siguiente")});
   hints.push_back({padGuideButton(pad::LB) + " " + padGuideButton(pad::RB), idioma::tr("Volumen")});
   if (st_.padDeskKeyboard) hints.push_back({padGuideButton(pad::Y), idioma::tr("Teclado")});
-  hints.push_back({padGuideButton(pad::Menu), st_.padDeskVideo ? idioma::tr("Intro") : idioma::tr("Maximizar / minimizar")});
+  hints.push_back({padGuideButton(pad::Menu), st_.padDeskVideo ? idioma::tr("Intro") : idioma::tr("Maximizar / restaurar")});
   hints.push_back({"guide", idioma::tr("Lanzador")});
   askPanel_ = drawPadGuide(vw, vh, accent, hints);
 }

@@ -1670,7 +1670,7 @@ T = {
 "Ocultar FPS": ("Hide FPS", "Masquer les FPS", "FPS ausblenden", "隐藏帧率", "FPS を隠す"),
 "Retroceder / avanzar": ("Seek back / forward", "Reculer / avancer", "Zurück- / vorspulen", "快退 / 快进", "巻き戻し / 早送り"),
 "Pista anterior / siguiente": ("Previous / next track", "Piste préc. / suivante", "Voriger / nächster Titel", "上一首 / 下一首", "前 / 次のトラック"),
-"Maximizar / minimizar": ("Maximize / minimize", "Agrandir / réduire", "Maximieren / minimieren", "最大化 / 最小化", "最大化 / 最小化"),
+"Maximizar / restaurar": ("Maximize / restore", "Agrandir / restaurer", "Maximieren / wiederherstellen", "最大化 / 还原", "最大化 / 元に戻す"),
 }
 
 from traducciones_ru import RU
