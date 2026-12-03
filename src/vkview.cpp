@@ -3881,7 +3881,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       return (int)desk3d::kPlain;
     }
     const wallpaper::Choice &c = deskWallpaper;
+#ifdef HAVE_MPV
     deskVideo = c.on && c.mode == wallpaper::kVideo && wallpaper::isStereo(c) ? c.file : std::string();
+#endif
     deskLoop = c.loop;
     const int b = desk3d::backdropOf(c.on, c.mode);
     return b == desk3d::kMoving && !deskVideo.empty() ? (int)desk3d::kStereo : b;   /* the network has nothing to do with it */
