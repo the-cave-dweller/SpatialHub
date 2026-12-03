@@ -47,8 +47,8 @@ player. `Tab` hands the screen back to the browser; clicking the taskbar returns
 | Keys | What |
 |---|---|
 | `Ctrl+Shift+1` | 3D on / off (global, like the Odyssey 3D Hub) |
-| `Ctrl+Shift+3` / `4` | 3D depth − / + |
-| `Ctrl+Shift+5` / `6` | 3D pop-out − / + |
+| Configurable in Settings | 3D depth − / + |
+| Configurable in Settings | 3D pop-out − / + |
 | `Ctrl+Shift+7` / `8` | pill smaller / bigger |
 | `Ctrl+Shift+F1` | hide / show the pill |
 | `Ctrl+Shift+9` | depth debug view: depth in gray (white = near), saliency in orange, the screen plane in cyan (`ODYSSEYVK_VER_PROFUNDIDAD=1` starts with it, for `--dump`) |

@@ -361,6 +361,18 @@ bool Hud::buildAtlas(std::string *err) {
     maskRad_[which] = radius;
     cupo = subir(size, size, m, which == 0 ? &pill_ : &card_) && cupo;
   }
+  {
+    constexpr int size = 256;
+    constexpr float radius = size * 0.5f - 2.0f;
+    std::vector<uint8_t> disc((size_t)size * size);
+    // Use a transparent margin so both edges of the feather are sampled at the four axes.
+    for (int y = 0; y < size; ++y)
+      for (int x = 0; x < size; ++x) {
+        const float distance = std::hypot(x + 0.5f - size * 0.5f, y + 0.5f - size * 0.5f);
+        disc[(size_t)y * size + x] = (uint8_t)std::lround(255.0f * std::clamp(0.5f + radius - distance, 0.0f, 1.0f));
+      }
+    cupo = subir(size, size, disc, &padLauncherDisc_) && cupo;
+  }
   /* (1.98) the controller's focus ring: the card's rounded box less the same one 4 points inside it, so that stretched with mask9
      the stroke stays as thick along the sides as at the corners */
   {
@@ -1033,6 +1045,29 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
   /* (v1.16) in several threads, by strips of rows: each thread zeroes its strip and paints everything in it, in the same
      order, so each point comes out the same. MEASURED on 4K full screen: 20 ms per frame in one thread */
   acum.resize((size_t)ancho * (size_t)alto * 4u);
+  if (st_.desktopDepthView) {
+    if (depthThumbnail_.empty() || depthThumbW_ <= 0 || depthThumbH_ <= 0 || W_ <= 0 || H_ <= 0) {
+      std::fill(acum.begin(), acum.end(), 0.0f);
+      return;
+    }
+    // The compositor blends this gray layer over the native desktop.
+    constexpr float alpha = 1.0f - kDepthPreviewMix;
+    std::vector<size_t> columns((size_t)ancho);
+    for (int x = 0; x < ancho; ++x)
+      columns[(size_t)x] = (size_t)std::clamp((int)((x + ox) * depthThumbW_ / W_), 0, depthThumbW_ - 1) * 4u;
+    float *dst = acum.data();
+    for (int y = 0; y < alto; ++y) {
+      const int row = std::clamp((int)((y + oy) * depthThumbH_ / H_), 0, depthThumbH_ - 1);
+      const uint8_t *source = depthThumbnail_.data() + (size_t)row * depthThumbW_ * 4u;
+      for (const size_t x : columns) {
+        const float gray = source[x] * (alpha / 255.0f);
+        dst[0] = dst[1] = dst[2] = gray;
+        dst[3] = alpha;
+        dst += 4;
+      }
+    }
+    return;
+  }
   /* (v1.14) each cover is painted in its turn: after what was drawn before it and under what came after. Before, they all
      went at the end, on top of everything, and covered the help that comes out on hovering (MEASURED by Rodolfo: Red Dead
      Redemption 2's cover over the help of the Copiar button of Juegos' footer) */
@@ -2480,6 +2515,7 @@ bool Hud::zonaCambiada(float *x, float *y, float *w, float *h) {
 }
 
 void Hud::begin(int w, int h, float altoLogico) {
+  alfaGlobal_ = 1.0f;
   poseStrokeBegin_ = poseStrokeEnd_ = 0;
   poseCaptureBox_ = {};
   v_.clear();
@@ -2509,6 +2545,11 @@ void Hud::begin(int w, int h, float altoLogico) {
   const int vw = (int)std::lround((float)w / sc_), vh = (int)std::lround((float)h / sc_);
   btnOem_ = oemBox_ = oemYes_ = oemNo_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.48) */
   menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.69) */
+  if (st_.desktopDepthView) {
+    // Give the overlay's damage tracker the bounds of the passive depth layer.
+    if (!depthThumbnail_.empty()) solid(0.0f, 0.0f, w / sc_, h / sc_, 0.0f, 0.0f, 0.0f, 1.0f);
+    return;
+  }
   if (st_.padLauncher.visible) {
     pal_ = paleta();
     drawPadLauncher(vw, vh);
@@ -2516,7 +2557,7 @@ void Hud::begin(int w, int h, float altoLogico) {
   }
   if (st_.headPosePreview.visible && !st_.compactDepthCard) drawHeadPosePreview(vw, vh);
   if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f &&
-      !st_.padDeskHints && !st_.padKeyboard && !st_.compactDepthCard && !st_.compactDepthMissing && st_.passiveNotice.empty()) return;
+      !st_.padDeskHints && !st_.padGameHints && !st_.padKeyboard && !st_.compactDepthCard && !st_.compactDepthMissing && st_.passiveNotice.empty()) return;
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
   if (!st_.passiveNotice.empty()) {
     fuente_ = hayBarlow_ ? 2 : 0;
@@ -2544,6 +2585,10 @@ void Hud::begin(int w, int h, float altoLogico) {
   if (st_.padDeskHints) {   /* (2.0) the controller's buttons on the desktop: nothing else */
     drawDeskHints(vw, vh);
     return;
+  }
+  if (st_.padGameHints) {   // The game guide does not need the pill or frame generation menu.
+    drawGameHints(vw, vh);
+    if (!st_.overlayOn && !cuadroFps()) return;
   }
 
   /* v0.79: the accent is the purple of the card's landscape (before, green) and the pill's background is the card's almost
@@ -2661,9 +2706,7 @@ void Hud::begin(int w, int h, float altoLogico) {
         (st_.rendimiento || (hubNormal && autoPuesto))
             ? (!st_.teclasRendimiento.empty() ? st_.teclasRendimiento
                                               : std::string(idioma::tr("Ctrl+Shift+  1 el 3D · F1 oculta · Esc sale")))
-        : !st_.teclas.empty() ? st_.teclas
-                              : idioma::trf("Ctrl+Shift+  1 el 3D · 3/4 {} · 5/6 salida · F1 oculta · Esc sale",
-                                            {idioma::tr(leg ? "plano" : "profundidad")});
+        : !st_.teclas.empty() ? st_.teclas : std::string(idioma::tr("Ctrl+Shift+  1 el 3D · F1 oculta · Esc sale"));
     /* the compact pill (performance, normal hub) is widened just enough for the line to be readable */
     if (st_.rendimiento || hubNormal)
       pw = std::max(pw, 2.0f * aire + textWidth(teclas, 9.5f) + toolsWidth);
@@ -3471,20 +3514,26 @@ void Hud::cajaAyuda(const std::vector<std::string> &lineas, float x, float y, fl
 
 void Hud::drawPadLauncher(int vw, int vh) {
   using padlauncher::Action;
-  const float size = std::min(352.0f, (float)std::min(vw, vh) - 28.0f);
-  if (size < 100.0f) {
+  constexpr float margin = 22.0f;
+  const float diameter = std::min(352.0f, (float)std::min(vw, vh) - 2.0f * margin);
+  if (diameter < 100.0f) {
     askPanel_ = {};
     return;
   }
-  const float x = vw * 0.5f, y = vh * 0.5f, s = size / 352.0f;
-  askPanel_ = {x - size * 0.5f, y - size * 0.5f, size, size};
+  askPanel_ = {vw - margin - diameter, vh - margin - diameter, diameter, diameter};
+  const float enter = anima(clv(170), 1.0f, 0.061f, 1.0f, 0.0f);
+  const float size = diameter * (0.90f + 0.10f * enter), s = size / 352.0f;
+  const float x = askPanel_.x + diameter * 0.5f, y = askPanel_.y + diameter * 0.5f + (1.0f - enter) * 8.0f;
+  alfaGlobal_ *= 0.18f + 0.82f * enter;
+  const Rect disc{x - size * 0.5f, y - size * 0.5f, size, size};
   float accent[3];
   pillAccent(accent);
   fuente_ = hayBarlow_ ? 2 : 0;
-  icono(askPanel_, pill_, canal(pal_.filo, 0), canal(pal_.filo, 1), canal(pal_.filo, 2), 0.94f);
-  const float inset = 2.0f * s;
-  icono({askPanel_.x + inset, askPanel_.y + inset, size - 2.0f * inset, size - 2.0f * inset}, pill_,
-        canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2), 0.98f);
+  const float inset = 1.5f * s;
+  icono(disc, padLauncherDisc_, canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2), 0.98f);
+  const auto buttonDisc = [this](Rect r, uint32_t color, float alpha) {
+    icono(r, padLauncherDisc_, canal(color, 0), canal(color, 1), canal(color, 2), alpha);
+  };
   std::string title;
   for (const auto &entry : padlauncher::entries) {
     if (!st_.padLauncher.shows(entry.action)) continue;
@@ -3506,12 +3555,15 @@ void Hud::drawPadLauncher(int vw, int vh) {
     const float cx = x + entry.x * 121.0f * s, cy = y + entry.y * 121.0f * s;
     const Rect button{cx - 30.0f * s, cy - 30.0f * s, 60.0f * s, 60.0f * s};
     const bool chosen = entry.action == st_.padLauncher.selected;
-    mask9(button, 0, 30.0f * s, canal(pal_.control, 0), canal(pal_.control, 1), canal(pal_.control, 2), 1.0f);
-    if (chosen) {
-      mask9(button, 0, 30.0f * s, accent[0], accent[1], accent[2], 0.30f);
-      mask9(button, 2, 30.0f * s, accent[0], accent[1], accent[2], 0.95f);
-      title = name;
+    const float selected = anima(clv(171, (uint64_t)entry.action), chosen ? 1.0f : 0.0f, 0.050f);
+    if (selected > 0.0f) {
+      icono(button, padLauncherDisc_, accent[0], accent[1], accent[2], selected);
     }
+    buttonDisc({button.x + inset, button.y + inset, button.w - 2.0f * inset, button.h - 2.0f * inset}, pal_.control, 1.0f);
+    if (selected > 0.0f)
+      icono({button.x + inset, button.y + inset, button.w - 2.0f * inset, button.h - 2.0f * inset},
+            padLauncherDisc_, accent[0], accent[1], accent[2], selected * 0.28f);
+    if (chosen) title = name;
     if (entry.action == Action::Steam) {
       icono({cx - 10.0f * s, cy - 17.0f * s, 20.0f * s, 20.0f * s}, icon, 0.94f, 0.95f, 0.98f, 0.90f);
       text("Steam", cx, cy + 5.0f * s, 10.0f * s, 0.94f, 0.95f, 0.98f, 1.0f, true);
@@ -3520,7 +3572,7 @@ void Hud::drawPadLauncher(int vw, int vh) {
       paisaje({cx - 16.5f * s, cy - 9.0f * s, 15.0f * s, 18.0f * s}, 0.5f, 0.9f, 3.0f * s, ground, accent);
       paisaje({cx + 1.5f * s, cy - 9.0f * s, 15.0f * s, 18.0f * s}, 0.5f, 0.9f, 3.0f * s, ground, accent);
     } else {
-      icono({cx - 14.0f * s, cy - 14.0f * s, 28.0f * s, 28.0f * s}, icon, 0.94f, 0.95f, 0.98f, chosen ? 1.0f : 0.80f);
+      icono({cx - 14.0f * s, cy - 14.0f * s, 28.0f * s, 28.0f * s}, icon, 0.94f, 0.95f, 0.98f, 0.80f + 0.20f * selected);
     }
   }
   if (title.empty()) title = idioma::tr("Mueve el stick izquierdo");
@@ -6144,7 +6196,8 @@ void Hud::correr(float cuanto) {
 }
 
 bool Hud::askBounds(float *x, float *y, float *w, float *h) const {
-  if ((!st_.ask && !st_.padDeskHints && !st_.compactDepthCard && !st_.padLauncher.visible && st_.passiveNotice.empty()) || askPanel_.w <= 0.0f) return false;
+  if ((!st_.ask && !st_.padDeskHints && !st_.padGameHints && !st_.compactDepthCard && !st_.padLauncher.visible &&
+       st_.passiveNotice.empty()) || askPanel_.w <= 0.0f) return false;
   if (x) *x = askPanel_.x * sc_;
   if (y) *y = askPanel_.y * sc_;
   if (w) *w = askPanel_.w * sc_;
@@ -6774,21 +6827,11 @@ void Hud::drawPadPointer(const float accent[3]) {
   hayRecorte_ = hadClip;
 }
 
-void Hud::setDepthThumbnail(const std::vector<uint8_t> &gray, int w, int h, const std::string &status,
-                            const std::vector<uint8_t> *scene, int sceneW, int sceneH) {
+void Hud::setDepthThumbnail(const std::vector<uint8_t> &gray, int w, int h, const std::string &status) {
   depthThumbnail_.resize(gray.size() * 4);
-  const bool mixScene = scene && w > 0 && h > 0 && gray.size() == (size_t)w * h && sceneW > 0 && sceneH > 0 &&
-                        scene->size() == (size_t)sceneW * sceneH * 4u;
   for (size_t p = 0; p < gray.size(); ++p) {
     uint8_t *pixel = depthThumbnail_.data() + p * 4;
-    if (mixScene) {
-      const size_t x = (p % w) * sceneW / w, y = (p / w) * sceneH / h;
-      const uint8_t *color = scene->data() + (y * sceneW + x) * 4u;
-      for (int c = 0; c < 3; ++c)
-        pixel[c] = (uint8_t)std::lround(gray[p] + kDepthPreviewMix * (color[c] - gray[p]));
-    } else {
-      pixel[0] = pixel[1] = pixel[2] = gray[p];
-    }
+    pixel[0] = pixel[1] = pixel[2] = gray[p];
     pixel[3] = 255;
   }
   depthThumbW_ = w;
@@ -6816,7 +6859,7 @@ void Hud::drawDepthThumbnail(int vw, int vh) {
 
 void Hud::drawHeadPosePreview(int vw, int vh) {
   constexpr float margin = 20.0f;
-  const float size = st_.compactDepthCard ? 64.0f : 128.0f;
+  const float size = st_.compactDepthCard ? 64.0f : 180.0f;
   const float faceScale = size / 64.0f;
   if (vw < size + 2.0f * margin || vh < size + 2.0f * margin) return;
   const Rect box = st_.compactDepthCard ? Rect{askPanel_.x + askPanel_.w - size - 8.0f, askPanel_.y + 8.0f, size, size}
@@ -6901,7 +6944,7 @@ void Hud::drawHeadPosePreview(int vw, int vh) {
   if (pose.captureAvailable) {
     constexpr float width = 128.0f, height = 26.0f;
     if (vw < width + 2.0f * margin || vh < box.y + box.h + height + margin) return;
-    poseCaptureBox_ = {vw - margin - width, box.y + box.h + 6.0f, width, height};
+    poseCaptureBox_ = {box.x + (size - width) * 0.5f, box.y + box.h + 6.0f, width, height};
     mask9(poseCaptureBox_, 0, 7.0f, 0.07f, 0.11f, 0.16f, 0.94f);
     if (pose.capturing) mask9(poseCaptureBox_, 2, 7.0f, 0.44f, 0.78f, 0.93f, 0.88f);
     const auto label = idioma::tr(pose.capturing ? "Detener captura" : "Tomar foco y capturar");
@@ -6951,6 +6994,12 @@ void Hud::drawDeskHints(int vw, int vh) {
   askPanel_ = drawPadGuide(vw, vh, accent, hints);
 }
 
+void Hud::drawGameHints(int vw, int vh) {
+  float accent[3];
+  pillAccent(accent);
+  askPanel_ = drawPadGuide(vw, vh, accent, {{"guide", idioma::tr("Hub")}});
+}
+
 Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::vector<PadHint> &hints) {
   const int font = fuente_;
   fuente_ = hayBarlow_ ? 1 : 0;
@@ -6959,26 +7008,29 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
   const bool floating = st_.panel && (!st_.marco || st_.marcoVentana) && panelCaja_.w > 0.0f;
   const float right = floating ? panelCaja_.x + panelCaja_.w : (float)vw;
   const float center = floating ? panelCaja_.y + 0.5f * panelCaja_.h : 0.5f * (float)vh;
-  if (st_.padGuideCollapsed) {
-    const float g = 20.0f, h = 32.0f;
-    const float glyphWidth = padGlyph(view, 0.0f, 0.0f, g, false);
-    const float w = glyphWidth + 40.0f;
-    const Rect box{right - w - 14.0f, std::round(center - h * 0.5f), w, h};
-    mask9(box, 0, h * 0.5f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.86f);
-    mask9(box, 2, h * 0.5f, accent[0], accent[1], accent[2], 0.35f);
-    padGlyph(view, box.x + 8.0f, box.y + h * 0.5f, g);
-    icono({box.x + w - 27.0f, box.y + 6.0f, 20.0f, 20.0f}, icoAdelante_, ink[0], ink[1], ink[2], 0.95f);
-    fuente_ = font;
-    return {box.x - 2.0f, box.y - 2.0f, box.w + 4.0f, box.h + 4.0f};
-  }
   std::vector<PadHint> rows = hints;
   rows.push_back({view, idioma::tr("Ocultar guía")});
   const float tam = 15.0f, g = 20.0f, gap = 10.0f, row = 30.0f, air = 14.0f, margin = 14.0f;
   float colG = 0.0f, colT = 0.0f;
   for (const PadHint &h : rows) colG = std::max(colG, padGlyph(h.glyph, 0.0f, 0.0f, g, false)), colT = std::max(colT, textWidth(h.text, tam));
-  const float w = std::max(196.0f, air * 2.0f + colG + gap + colT);
+  const float available = std::max(1.0f, std::min(right, floating ? panelCaja_.w : (float)vw) - 2.0f * margin);
+  const float w = std::min(available, std::max(254.0f, air * 2.0f + colG + gap + colT));
   const float hgt = air * 2.0f - 8.0f + row * (float)rows.size();
   const float x = std::round(right - margin - w), y = std::round(center - hgt * 0.5f);
+  const Rect frame{x - 2.0f, y - 2.0f, w + 4.0f, hgt + 4.0f};
+  if (st_.padGuideCollapsed) {
+    const float h = 32.0f;
+    const float glyphWidth = padGlyph(view, 0.0f, 0.0f, g, false);
+    const float chipWidth = glyphWidth + 40.0f;
+    const Rect box{right - chipWidth - margin, std::round(center - h * 0.5f), chipWidth, h};
+    mask9(box, 0, h * 0.5f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.86f);
+    mask9(box, 2, h * 0.5f, accent[0], accent[1], accent[2], 0.35f);
+    padGlyph(view, box.x + 8.0f, box.y + h * 0.5f, g);
+    icono({box.x + chipWidth - 27.0f, box.y + 6.0f, 20.0f, 20.0f}, icoAdelante_, ink[0], ink[1], ink[2], 0.95f);
+    fuente_ = font;
+    if (st_.padGameHints) return frame;
+    return {box.x - 2.0f, box.y - 2.0f, box.w + 4.0f, box.h + 4.0f};
+  }
   mask9({x, y, w, hgt}, 1, 16.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.90f);
   mask9({x, y, w, hgt}, 2, 16.0f, accent[0], accent[1], accent[2], 0.35f);
   const float alfa = alfaGlobal_;
@@ -6989,11 +7041,12 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
     alfaGlobal_ = alfa * (st_.padDeskKeyboardUp && keyboards ? 0.35f : 1.0f);
     const float gw = padGlyph(h.glyph, 0.0f, 0.0f, g, false), cy = y + air - 4.0f + row * ((float)i + 0.5f);
     padGlyph(h.glyph, x + air + 0.5f * (colG - gw), cy, g);
-    text(h.text, x + air + colG + gap, cy - tam * 0.5f - 1.0f, tam, ink[0], ink[1], ink[2], 0.90f);
+    textoCabe(h.text, x + air + colG + gap, cy - tam * 0.5f - 1.0f, tam, std::max(1.0f, w - 2.0f * air - colG - gap),
+              ink[0], ink[1], ink[2], 0.90f);
   }
   alfaGlobal_ = alfa;
   fuente_ = font;
-  return {x - 2.0f, y - 2.0f, w + 4.0f, hgt + 4.0f};
+  return frame;
 }
 
 /* (2.0) a controller button as the hints draw it, its middle at height `cy`: A, B, X and Y in their colours, the central button and Menu in

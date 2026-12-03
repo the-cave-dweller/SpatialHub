@@ -382,7 +382,7 @@ public:
     bool padCarousel = false;
     /* (2.0) the controller's buttons on the desktop, while it is the mouse (the service's own layer, above the panels): that alone */
     bool padDeskHints = false;
-    bool compactDepthCard = false, compactDepthMissing = false;
+    bool compactDepthCard = false, compactDepthMissing = false, desktopDepthView = false;
     struct HeadPosePreview {
       bool visible = false, valid = false;
       float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
@@ -394,6 +394,7 @@ public:
     bool padGuideCollapsed = false;
     bool padDeskVideo = false;
     bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */
+    bool padGameHints = false;
     bool padDeskKeyboardUp = false; /* the keyboard is up: A, B, Y and Menu are its own, and go dim here (the column stays) */
     /* (2.0) the controller's on-screen keyboard (src/linux/teclado.cpp, KWin's input method, in a surface of its own): that alone. Its keys
        as pad_keyboard.h placed them, in canvas points; `padKbBox` the panel, `padKbHide` the button that hides it (for the mouse) */
@@ -746,8 +747,7 @@ public:
   void nudgeDepth(int delta);
   void nudgePopout(int delta);
   /* the mouse arrives in the window's real pixels and is taken to the virtual space */
-  void setDepthThumbnail(const std::vector<uint8_t> &gray, int w, int h, const std::string &status,
-                         const std::vector<uint8_t> *scene = nullptr, int sceneW = 0, int sceneH = 0);
+  void setDepthThumbnail(const std::vector<uint8_t> &gray, int w, int h, const std::string &status);
   void setMouse(float x, float y);
   bool stripSide();   /* (v1.77) the strip of letters goes to the side the mouse is nearer to; true if it changes */
   bool interactive() const { return st_.overlayOn || st_.ask || st_.oemAsk; }
@@ -785,6 +785,11 @@ public:
   float agarreScroll(float mya) const;
   void arrastraScroll(float mya, float agarre);
   bool flotanteBounds(float *x, float *y, float *w, float *h) const {
+    if (st_.desktopDepthView) {
+      *x = *y = 0.0f;
+      *w = (float)W_, *h = (float)H_;
+      return W_ > 0 && H_ > 0;
+    }
     return st_.panel ? panelBounds(x, y, w, h) : askBounds(x, y, w, h);
   }
   /* The hit with its details: which row of the panel, which part of it and where the slider is. */
@@ -1103,6 +1108,7 @@ private:
   void drawCrtRefresh(const float ink[4]);
   void drawGamepadTest(Rect area);
   void drawPadLauncher(int vw, int vh);
+  Rect padLauncherDisc_;
   void drawFpsToggle(Rect box, const float accent[3]);
   std::string padGuideButton(pad::Button button) const;
   std::string padGuideDirections() const;
@@ -1126,6 +1132,7 @@ private:
   Rect drawPadGuide(int vw, int vh, const float accent[3], const std::vector<PadHint> &hints);
   void drawPadPointer(const float accent[3]);
   void drawDeskHints(int vw, int vh);
+  void drawGameHints(int vw, int vh);
   void drawDepthThumbnail(int vw, int vh);
   void drawHeadPosePreview(int vw, int vh);
   size_t poseStrokeBegin_ = 0, poseStrokeEnd_ = 0;

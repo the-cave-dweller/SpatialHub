@@ -203,7 +203,7 @@ odysseyvk capture3d --uuid '<id>' --conver --red auto # (since 1.18) the heavy p
   in its own thread, so not even on the CPU is the video cut.
 
 It is seen in the log: `[conversor] video normal a 3D encendido con NVIDIA`; one estimation takes ~9 ms on an RTX 4090. The strength of the
-relief is still moved by **3D Output** (`Ctrl+Shift+5/6`) and the base depth by **3D Depth** (`Ctrl+Shift+3/4`), the same as with stereo
+relief is still moved by **3D Output** and the base depth by **3D Depth**, the same as with stereo
 video.
 
 ### Fine edges: each object's border in its place (since v0.89)
@@ -301,8 +301,8 @@ putting noise in.
 | `8` | reset the tuning to the nominal values (the ramps go back to `serve.conf`'s) |
 | `Ctrl+Shift+1` | 3D on / off (like the official Odyssey 3D Hub). **Since v0.75 `Ctrl+Shift+1…8` and `Ctrl+Shift+F1` are global shortcuts of the desktop** (KDE): they are valid even if the video or a game has the keyboard. They are only active while there is a 3D session; they are changed in System Settings → Shortcuts → “OdysseyVK”; `atajos_globales = no` in `serve.conf` removes them; `odysseyvk ctl atajos probar` checks them without a keyboard |
 | `Ctrl+Shift+F1` | hide / show the interface's pill (it does not free the mouse: `Tab` is for that). Hidden, it comes back by itself as soon as the pointer enters the top right corner of its usual place. `Ctrl+Shift+2` is still valid; if another fullscreen window has the keyboard, `odysseyvk ctl capa ocultar` does the same through a file |
-| `Ctrl+Shift+3` `4` | lower / raise **3D Depth** (0–100) |
-| `Ctrl+Shift+5` `6` | lower / raise **3D Output** (−50…+50) |
+| Configurable in Settings | lower / raise **3D Depth** (0–100) |
+| Configurable in Settings | lower / raise **3D Output** (−50…+50) |
 | `Ctrl+Shift+7` `8` | shrink / enlarge the pill (0.5× … 3×, useful when going from the desktop to 3D mode) |
 | `--ui-escala X` | start with the pill already at that size (`1` small, `2` large; by default 2 in 4K) |
 | `space`, `-`, `=`, `[`, `]` | pause, ±5 s, frame by frame (in `play`) |
@@ -360,7 +360,7 @@ Measured on the weave's dump (`tools/mide_franjas.py`), the peaks come out at **
 **not** move 0.02 %, it moves fifteen times more (at `paso = 1,005` the 4.34 px line goes to ~5 px). And with `,` (lowering the filter's slope) it
 goes down a lot, because the harmonics go from 134 % of the fundamental to ~27 % with slope 3.
 
-**2. That they do not leave with `Ctrl+Shift+5` does not mean it is not the relief.** With `3D Output` at 0 the gain is not 0:
+**2. Reducing 3D Output can leave visible relief.** With `3D Output` at 0 the gain is not 0:
 `gananciaRelieve(0) = 0.00104`, that is **4.0 px of separation between the eyes** (two and a half periods of the lens). As long as the two views are
 not completely identical, the weave has something to make the lines with. For a clean A/B use `relieve = 0` in `serve.conf` (it leaves the image
 really flat).
@@ -557,8 +557,8 @@ accent (before, green):
 
 * **3D ON/OFF switch** (`Ctrl+Shift+1`): green track with the ball on the left and `ON`, grey track with the ball on the right and `OFF`. It is clicked at any
   point of the track;
-* **Depth** 0…100 (`Ctrl+Shift+3` / `4`) — in legacy mode it is called **Rest plane**;
-* **Output** −50…+50 (`Ctrl+Shift+5` / `6`) — brings the image nearer to or farther from the screen;
+* **Depth** 0…100 — in legacy mode it is called **Rest plane**;
+* **Output** −50…+50 — brings the image nearer to or farther from the screen;
 * two **icon-only buttons**, with the drawing of the card's tiles. The one that is set comes out lit and with an edge; the other one is clicked and the viewer
   changes the kind of 3D without leaving the video. If the application was stored, it stays stored with the new kind. In legacy mode they do not come out:
   * a whole image = **ordinary video** (the converter gives it the relief);

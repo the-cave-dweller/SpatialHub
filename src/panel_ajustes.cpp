@@ -114,6 +114,7 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   Hud::State &st = overlay.hud().state();
   const auto settings = prefs::leer();
   st.padConfirmEast = settings.mandoDerecha;
+  overlay.hud().animaciones(settings.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
   WindowMonitor windows;
   WindowInfo steamWindow;
   VirtualInput steamKeys;
@@ -225,6 +226,7 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       std::fprintf(stderr, "[gamepad] could not switch the video format: %s\n", error.c_str());
   } else if (action == Action::Steam && steamKeys.isOpen()) {
     windows.setState(steamWindow.uuid, WindowInfo::Active, true);
+    bool sent = false;
     for (const double until = clock() + 0.30; clock() < until; ) {
       windows.waitAndDispatch(20);
       WindowInfo current;
@@ -233,8 +235,27 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       steamKeys.key(KEY_LEFTSHIFT, true);
       steamKeys.tap(KEY_TAB);
       steamKeys.key(KEY_LEFTSHIFT, false);
-      windows.waitAndDispatch(35);
+      sent = true;
       break;
+    }
+    if (sent) {
+      // The hidden panel still owns the Guide route. Steam gets the physical tap that dismisses its overlay.
+      pads.settle();
+      pad::GuideTap steamGuide;
+      double lostFocusAt = -1.0;
+      while (!g_cierraPanel && !g_wakePanel && !overlay.conexionCaida()) {
+        windows.waitAndDispatch(16);
+        WindowInfo current;
+        if (!windows.find(steamWindow.uuid, current) || current.minimized() || !current.mapped) break;
+        const double now = clock();
+        if (current.active()) lostFocusAt = -1.0;
+        else if (lostFocusAt < 0.0) lostFocusAt = now;
+        if (lostFocusAt >= 0.0 && now - lostFocusAt > 1.0) break;
+        std::vector<pad::Event> events;
+        pads.poll(now, events);
+        if (pads.count() == 0 ||
+            std::any_of(events.begin(), events.end(), [&](const auto &event) { return steamGuide.step(event); })) break;
+      }
     }
   }
   return action;
@@ -2397,12 +2418,15 @@ int cmdAjustes(int argc, char **argv) {
       rellenar();
       repintar = true;
     }
-    if (st.full3dOn && st.pestana == 0 && reloj() - miradaRend >= 1.0) {
+    if (st.onDesktop && st.pestana == 0 && reloj() - miradaRend >= 1.0) {
       miradaRend = reloj();
       const auto row = std::find(ids.begin(), ids.end(), "desktop-depth-preview");
       if (row != ids.end()) {
-        const auto state = ajuste::leerEstado();
-        const auto depthView = state.find("ver_profundidad");
+        const auto hub = ajuste::leerEstadoHub();
+        const auto mode = hub.find("sesion");
+        const bool full3D = mode != hub.end() && mode->second == "full3d";
+        const auto state = full3D ? ajuste::leerEstado() : hub;
+        const auto depthView = state.find(full3D ? "ver_profundidad" : "desktop_depth_view");
         const bool visible = depthView != state.end() && depthView->second == "si";
         auto &item = st.items[static_cast<size_t>(row - ids.begin())];
         if (item.valor != visible) {

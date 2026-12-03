@@ -2437,19 +2437,17 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     std::fflush(stdout);
     return;
   }
-  else if (accion == "depthcompact") {
-    if (ui.opts && ui.opts->desktop) {
-      ui.compactDepth = false;
-      ui.verProfundidad = !ui.verProfundidad;
-    } else {
-      ui.compactDepth = !ui.compactDepth;
-    }
+  else if (accion == "depthcompact" && !(ui.opts && ui.opts->desktop)) {
+    ui.compactDepth = !ui.compactDepth;
     ui.inputChanged = true;
   }
-  else if (accion == "verprof") {   /* the loop passes it to the lattice and says so below the pill */
+  else if (accion == "verprof" || accion == "depthcompact") {
+    const bool desktop = ui.opts && ui.opts->desktop;
+    if (desktop) ui.compactDepth = false;
     ui.verProfundidad = !ui.verProfundidad;
-    if (ui.verProfundidad) g_fotoMapa = true;   /* (v1.31) and the map, to a file */
-    std::printf("[depuracion] vista de profundidad %s (%s)\n", ui.verProfundidad ? "puesta" : "quitada", origen);
+    ui.inputChanged = true;
+    if (ui.verProfundidad && !desktop) g_fotoMapa = true;
+    std::printf("[depuracion] depth view %s (%s)\n", ui.verProfundidad ? "on" : "off", origen);
   }
   /* in the performance mode there is no Depth or Pop-out: the bolt's menu sets the separation */
   else if (ui.hud.state().rendimiento && (accion == "prof-" || accion == "prof+" || accion == "relieve-" || accion == "relieve+")) {
@@ -2553,6 +2551,7 @@ static void padSettings(VkUi &ui, bool openEffects = false, bool circular = fals
   ui.padToPanelAt = glfwGetTime();
   ui.padGive = true;
   ui.hud.state().pad = ui.hud.state().padPointer = false;
+  ui.hud.state().padGameHints = false;
   ui.dragging = Hud::HitNone;
   ui.hud.state().menuFg = false;
   abrirPanelDeAjustes(true, openEffects ? &ui : nullptr, circular ? &ui : nullptr);
@@ -2573,9 +2572,21 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
     return;
   }
   if (!st.pad) {
-    if (ui.esJuego == 1 && ui.gameViewTap.step(e, now)) {
-      st.padGuideCollapsed = false;
-      padOpen(ui, "View twice");
+    if (sobreJuego(ui) && !st.compactDepthCard) {
+      if (st.padGameHints && !st.padGuideCollapsed) {
+        if (e.button == pad::View && e.kind == pad::Event::Release) {
+          st.padGuideCollapsed = true;
+          ui.padGive = true;
+          ui.gameViewTap.reset();
+          ui.inputChanged = true;
+        }
+      } else if (ui.gameViewTap.step(e, now)) {
+        st.padGameHints = true;
+        st.padGuideCollapsed = false;
+        ui.padGive = false;
+        if (ui.pads) ui.pads->grab(true);
+        ui.inputChanged = true;
+      }
     }
     return;
   }
@@ -2667,6 +2678,7 @@ static void padStep(VkUi &ui, double now) {
       if (st.pad) padClose(ui, "the controller mode was turned off");
       ui.pads.reset();   /* closing them lets go of the grab */
     }
+    st.padGameHints = false;
     return;
   }
   if (!ui.pads) {
@@ -4124,7 +4136,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   /* (v1.13) for the FPS box with the standard model (without DLSS): the game's new frames that arrive, counted without
      stopping (those above are set to 0 on each line of the log) */
   [[maybe_unused]] long long cuentaFuente = 0;   /* without the network it is not read */
-  bool apoyoAuto = true;      /* the network follows the support plane; Ctrl+Shift+3/4 makes it manual */
+  bool apoyoAuto = true;      /* A manual depth change overrides the network's support plane. */
   [[maybe_unused]] int profundidadVista = ui.hud.state().depth;   /* without the network it is not read */
   /* (v1.18) ShaderHub (shaderhub.h): the depth network is not loaded on starting, but the first time a set effect reads it
      (convPendiente); and with its performance mode (shRend), it is neither loaded nor run and those effects are left out */
@@ -4780,11 +4792,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       profundidadVista = ui.hud.state().depth;
       std::printf("[conversor] video normal a 3D con %s, cada %d cuadros (tecla C para apagar)\n",
                   red.device().c_str(), cadaConv);
-      std::printf("[conversor] arranque: relieve %d (%.0f px de separacion entre ojos a %d px de ancho, "
-                  "%s), plano de apoyo automatico -- Ctrl+Shift+6 sube el relieve, "
-                  "Ctrl+Shift+5 lo baja\n",
+      std::printf("[conversor] on: pop-out %d (%.0f px of separation between eyes at %d px wide, %s), automatic support plane\n",
                   ui.hud.state().popout, gananciaRelieve(ui.hud.state().popout) * 3840.0, 3840,
-                  topesPorOjoActivos() ? "tope por ojo +12,67 / -9,98 px" : "sin tope por ojo");
+                  topesPorOjoActivos() ? "per-eye limit +12.67 / -9.98 px" : "no per-eye limit");
       std::printf("[conversor] limpieza del mapa: filtro guiado (radio 8) + %s + corte de plano "
                   "(umbral 0,12, descanso 15 cuadros); apoyo por saliencia\n",
                   red.radioDilatar() > 0 ? "dilate 3" : "sin dilatar (el canto lo afina el sombreador)");
@@ -6164,7 +6174,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             if (atajos.abierto()) {
               atajos.cerrar();
               std::string eA;
-              if (atajos.abrir(&eA)) std::printf("[atajos] de nuevo: %s\n", atajos.resumen().c_str());
+              if (atajos.abrir(&eA)) {
+                atajos.ponerJuego(ui.esJuego == 1);
+                std::printf("[atajos] de nuevo: %s\n", atajos.resumen().c_str());
+              }
               else std::printf("[atajos] no se pudieron registrar otra vez: %s\n", eA.c_str());
             } else {
               std::printf("[atajos] recargados (solo con el visor enfocado)\n");
@@ -6329,8 +6342,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (ui.hud.state().depth == 50) ui.hud.state().depth = 55;
           apoyoAuto = true;
           profundidadVista = ui.hud.state().depth;
-          std::printf("[conversor] video normal a 3D encendido con %s (tecla C para apagar): "
-                      "relieve %d, apoyo automatico -- Ctrl+Shift+6 sube, Ctrl+Shift+5 baja\n",
+          std::printf("[conversor] 2D-to-3D on with %s (C to turn off): pop-out %d, automatic support plane\n",
                       red.device().c_str(), ui.hud.state().popout);
           ui.convInfo = true;
           ui.extraInfo.clear();   /* the reminder of the keys already goes in the pill's line */
@@ -10021,7 +10033,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       hs.rastreoCamara = fs.nombre.empty() ? fs.camera : fs.nombre;
       hs.uncalibrated = !rastreoVivo && fs.uncalibrated;
 #ifdef HAVE_CAPTURE
-      hs.headPosePreview.visible = opts.desktop && (ui.verProfundidad || ui.compactDepth);
+      hs.headPosePreview.visible = opts.desktop && !opts.no3d && (ui.verProfundidad || ui.compactDepth);
 #if defined(__linux__) && defined(HAVE_WAYLAND_WM)
       if (!hs.headPosePreview.visible) {
         stopPoseCapture(ui, opts.desktop);

@@ -1373,12 +1373,13 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
     pon(d, id);
   };
 
-  // Full 3D shows the desktop map across the display. Media sessions keep their network controls.
+  // Desktop diagnostics cover the display. Media sessions keep their network controls.
   if (st.marco) {
     const auto hub = ajuste::leerEstadoHub();
     const auto ses = hub.find("sesion");
     const bool desktop3D = ses != hub.end() && ses->second == "full3d";
-    const bool abierta = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna" && !desktop3D;
+    const bool desktop2D = ses != hub.end() && ses->second == "ninguna";
+    const bool abierta = ses != hub.end() && !ses->second.empty() && !desktop2D && !desktop3D;
     Hud::ItemPanel d;
     d.tipo = Hud::ItemPanel::Interruptor;
     d.rotulo = idioma::tr("Vista de depuración");
@@ -1387,9 +1388,9 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
     d.apagado = !abierta && !dep;
     d.ayuda = idioma::tr(abierta ? "El mapa de profundidad en vivo (Ctrl+Mayús+9), con las dos listas a un lado: prueba las redes con el vídeo a la vista."
                                  : "Hace falta un vídeo o un juego en 3D abierto: enseña su mapa de profundidad, en vivo.");
-    if (desktop3D) {
-      const auto state = ajuste::leerEstado();
-      const auto depthView = state.find("ver_profundidad");
+    if (desktop3D || desktop2D) {
+      const auto state = desktop3D ? ajuste::leerEstado() : hub;
+      const auto depthView = state.find(desktop3D ? "ver_profundidad" : "desktop_depth_view");
       d.valor = depthView != state.end() && depthView->second == "si";
       d.apagado = false;
       d.ayuda = idioma::tr("Vista de profundidad del escritorio");
@@ -5632,7 +5633,7 @@ static void shortcutRows(Hud::State &st, const Valores &v, std::vector<std::stri
     const char *title, *key;
     std::set<std::string> names;
   };
-  static const std::vector<Group> kGroups = {{"Profundidad", "atajos-profundidad", {"prof-", "prof+", "relieve-", "relieve+", "verprof", "modelo"}},
+  static const std::vector<Group> kGroups = {{"Profundidad", "atajos-profundidad", {"prof-", "prof+", "relieve-", "relieve+", "verprof", "depthcompact", "modelo"}},
                                              {"En los juegos", "atajos-juegos", {"capa3", "fg", "fg+", "fg-", "efectos"}},
                                              {"Tamaño de la pastilla", "atajos-pastilla", {"pastilla-", "pastilla+"}}};
   auto grouped = [&](const std::string &n) { return std::any_of(kGroups.begin(), kGroups.end(), [&](const Group &g) { return g.names.count(n) > 0; }); };
@@ -6944,7 +6945,8 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       g_capturando.clear();
       if (!fija(std::string("atajo_") + d->clave, "")) return false;
       avisarVisor({}, {{"atajos", "recargar"}});
-      if (aviso) *aviso = idioma::trf("«{}» vuelve a {}", {idioma::tr(d->texto), d->defecto});
+      if (aviso) *aviso = *d->defecto ? idioma::trf("«{}» vuelve a {}", {idioma::tr(d->texto), d->defecto})
+                                    : idioma::trf("«{}» se queda sin tecla", {idioma::tr(d->texto)});
       return true;
     }
     if (sub == 3) {   /* (v1.80) the cross: without a key */

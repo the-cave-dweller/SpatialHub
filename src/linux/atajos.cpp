@@ -67,10 +67,10 @@ const std::vector<atajos::Def> kDefs = {
     /* (v1.38) Rodolfo: «quiero recuperar el focus al hub con ctrl+shift+space», «del puro mouse al overlay» */
     {"raton", "raton", "Mostrar u ocultar el hub", "Ctrl+Shift+Space"},
     {"3d", "3d", "3D encendido o apagado", "Ctrl+Shift+1"},
-    {"prof-", "profundidad_menos", "Menos profundidad", "Ctrl+Shift+3"},
-    {"prof+", "profundidad_mas", "Más profundidad", "Ctrl+Shift+4"},
-    {"relieve-", "salida_menos", "Menos salida", "Ctrl+Shift+5"},
-    {"relieve+", "salida_mas", "Más salida", "Ctrl+Shift+6"},
+    {"prof-", "profundidad_menos", "Menos profundidad", ""},
+    {"prof+", "profundidad_mas", "Más profundidad", ""},
+    {"relieve-", "salida_menos", "Menos salida", ""},
+    {"relieve+", "salida_mas", "Más salida", ""},
     {"pastilla-", "pastilla_menos", "Pastilla más chica", "Ctrl+Shift+7"},
     {"pastilla+", "pastilla_mas", "Pastilla más grande", "Ctrl+Shift+8"},
     {"capa", "pastilla", "Ocultar o mostrar la pastilla", "Ctrl+Shift+F1"},
@@ -365,10 +365,11 @@ int llamar(sd_bus *bus, const char *metodo, const Accion &a, const std::vector<i
 int alPulsar(sd_bus_message *m, void *dato, sd_bus_error *) {
   const char *comp = nullptr, *nombre = nullptr;
   int64_t reloj = 0;
-  if (sd_bus_message_read(m, "ssx", &comp, &nombre, &reloj) >= 0 && comp && nombre &&
-      std::strcmp(comp, kComponente) == 0 &&
-      (std::strcmp(nombre, "depthcompact") != 0 || sd_bus_message_is_signal(m, "org.kde.kglobalaccel.Component", "globalShortcutPressed") > 0))
-    ((AtajosGlobales *)dato)->anotar(nombre);
+  if (sd_bus_message_read(m, "ssx", &comp, &nombre, &reloj) < 0 || !comp || !nombre || std::strcmp(comp, kComponente) != 0)
+    return 0;
+  const bool depthToggle = std::strcmp(nombre, "depthcompact") == 0 || std::strcmp(nombre, "verprof") == 0;
+  if (!depthToggle || sd_bus_message_is_signal(m, "org.kde.kglobalaccel.Component", "globalShortcutPressed") > 0)
+    static_cast<AtajosGlobales *>(dato)->anotar(nombre);
   return 0;
 }
 
@@ -549,6 +550,9 @@ void AtajosGlobales::letGo() {
   sd_bus_flush_close_unref(bus_);
   bus_ = nullptr;
   escucha_ = false;
+  juego_ = false;
+  ruta_.clear();
+  cola_.clear();
 #endif
 }
 
