@@ -269,12 +269,13 @@ std::string systemPicture(const std::string &connector, const DisplayKeys &keys)
 }
 
 void depth(const std::string &connector, bool on) {
-#ifndef HAVE_MPV
-  // Plasma can keep drawing the left eye when the viewer has no SBS decoder.
-  on = false;
+#ifdef HAVE_MPV
+  constexpr bool hasStereoDecoder = true;
+#else
+  constexpr bool hasStereoDecoder = false;
 #endif
   int x = 0, y = 0;
-  if (placeOf(connector, x, y)) evaluate(depthScript(x, y, on), nullptr);
+  if (placeOf(connector, x, y)) evaluate(depthScript(x, y, on, hasStereoDecoder), nullptr);
 }
 
 bool choose(const std::string &connector, const DisplayKeys &keys, Choice c, std::string *err) {

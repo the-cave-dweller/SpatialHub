@@ -229,9 +229,13 @@ int main() {
   const std::string script = applyScript(2560, 0, s);
   CHECK(script.find("g.x != 2560 || g.y != 0") != std::string::npos && script.find("'/v/it\\'s \\\\ here.mp4'") != std::string::npos, "Plasma's script, with the path quoted");
   const std::string enterDepth = depthScript(5, 6, true);
-  CHECK(script.find("writeConfig('Depth'") == std::string::npos && enterDepth.find("g.x != 5 || g.y != 6") != std::string::npos &&
-            enterDepth.find("writeConfig('Depth', true); if") != std::string::npos && depthScript(5, 6, false).find("writeConfig('Depth', false); if") != std::string::npos,
-        "the viewer sets depth even when the plugin is inactive and applying a video preserves it");
+  CHECK(script.find("writeConfig('Depth'") == std::string::npos && script.find("writeConfig('Full3D'") == std::string::npos &&
+            enterDepth.find("g.x != 5 || g.y != 6") != std::string::npos &&
+            enterDepth.find("writeConfig('Full3D', true); d.writeConfig('Depth', true); if") != std::string::npos &&
+            depthScript(5, 6, false).find("writeConfig('Full3D', false); d.writeConfig('Depth', false); if") != std::string::npos,
+        "the viewer owns both flags even when the plugin is inactive and applying a video preserves them");
+  CHECK(depthScript(5, 6, true, false).find("writeConfig('Full3D', true); d.writeConfig('Depth', false); if") != std::string::npos,
+        "Full 3D can keep Plasma's video playing while the left eye stays in Plasma");
   CHECK(lookScript(0, 0, "").find("'org.kde.image'") != std::string::npos, "the picture there was");
   CHECK(parse("k\t1\trelief\t\t1\t0\t").at("k").mode == kRelief, "Plasma's own, in relief");
   CHECK(restoreScript(0, 0, "").find("org.kde.image") != std::string::npos && restoreScript(0, 0, "org.kde.potd").find("'org.kde.potd'") != std::string::npos, "the one there was, back");
