@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 
 namespace padframe {
 
@@ -19,11 +20,21 @@ struct Rect {
   }
 };
 
+enum class Adjustment { Hidden, Available, Move, MoveAndResize };
+
 struct Layout {
   Rect canvas, window, titleBar, close, shade;
+  Adjustment adjustment = Adjustment::Hidden;
+  bool preview() const { return adjustment == Adjustment::Move || adjustment == Adjustment::MoveAndResize; }
+  Rect grip() const {
+    if (adjustment != Adjustment::Available || titleBar.h < 38) return {};
+    const int right = close.w > 0 ? close.x : titleBar.x + titleBar.w;
+    const int x = titleBar.x + 8;
+    return right - x >= 58 ? Rect{x, titleBar.y + (titleBar.h - 40) / 2, 44, 40} : Rect{};
+  }
   bool sameContent(const Layout &other) const {
     return canvas.w == other.canvas.w && canvas.h == other.canvas.h && window == other.window &&
-           titleBar == other.titleBar && close == other.close && shade == other.shade;
+           titleBar == other.titleBar && close == other.close && shade == other.shade && adjustment == other.adjustment;
   }
 };
 
@@ -31,6 +42,15 @@ inline Rect clipped(Rect r, Rect bounds) {
   const int x = std::max(r.x, bounds.x), y = std::max(r.y, bounds.y);
   return {x, y, std::max(0, std::min(r.x + r.w, bounds.x + bounds.w) - x),
                 std::max(0, std::min(r.y + r.h, bounds.y + bounds.h) - y)};
+}
+
+inline Rect adjustPlacement(Rect window, Rect output, int dx, int dy, int dw, int dh) {
+  if (!(dx || dy || dw || dh) || output.w <= 0 || output.h <= 0) return window;
+  if (dw) window.w = std::clamp(window.w + dw, std::min({160, window.w, output.w}), output.w);
+  if (dh) window.h = std::clamp(window.h + dh, std::min({96, window.h, output.h}), output.h);
+  window.x = std::clamp(window.x + dx, output.x, output.x + std::max(0, output.w - window.w));
+  window.y = std::clamp(window.y + dy, output.y, output.y + std::max(0, output.h - window.h));
+  return window;
 }
 
 inline Layout layout(Rect window, Rect output, bool closeable, Rect client = {}, bool typing = false, bool clipToOutput = true) {

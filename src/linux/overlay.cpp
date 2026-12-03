@@ -25,6 +25,7 @@
 #include "util.h"
 #include "ajuste.h"
 #include "cursor3d.h"
+#include "cursor_theme.h"
 
 #include "xdg-output-unstable-v1-client-protocol.h"
 
@@ -425,7 +426,7 @@ struct Overlay::Impl {
   double ratonX = -1.0, ratonY = -1.0;
   bool padWindowClosePressed = false;
   bool padWindowDragPressed = false;
-  bool padWindowHover = false;
+  bool padWindowHover = false, padWindowGripHover = false, padCursor = false;
   double padWindowPressX = 0.0, padWindowPressY = 0.0;
   bool ratonDentro = false;
   std::string accion;
@@ -831,8 +832,8 @@ struct Overlay::Impl {
     double sc = elegido && elegido->anchoLog > 0 && elegido->anchoFis > 0 ? (double)elegido->anchoFis / elegido->anchoLog : escala;
     if (elegido && (elegido->transformacion & 1u) && elegido->altoLog > 0) sc = (double)elegido->anchoFis / elegido->altoLog;
     sc = std::max(1.0, std::min(4.0, sc));
-    const cursor3d::Image im = Overlay::cursorStyle() == 2 ? cursor3d::drawDot(cursor3d::sizeFor(tall), rgb, (float)pulse)
-                                                           : cursor3d::draw(cursor3d::sizeFor(tall), rgb, (float)pulse);
+    const cursor3d::Image im = effectiveCursorStyle() == 2 ? cursor3d::drawDot(cursor3d::sizeFor(tall), rgb, (float)pulse)
+                                                         : cursor3d::draw(cursor3d::sizeFor(tall), rgb, (float)pulse);
     Bloque *b = nullptr;
     for (Bloque *k : cursorBlocks)
       if (k->libre && k->ancho == im.w && k->alto == im.h) b = k;
@@ -874,12 +875,19 @@ struct Overlay::Impl {
     ::close(k->fd);
     delete k;
   }
+  int effectiveCursorStyle() const {
+    const auto &frame = hud.state().padWindowFrame;
+    return Overlay::cursorStyle(padCursor || (frame.canvas.w > 0 && frame.shade.w <= 0));
+  }
   /* the ring, while it opens, and the colour if the mode changed */
   void cursorTick() {
-    if (!pointerIn || cursorOculto || cursorEsquina || cursorBarra || restMouse) return;
-    if (const int style = Overlay::cursorStyle(); style != styleShown) {   /* (v1.59) the setting was changed */
+    if (!pointerIn || cursorOculto || restMouse) return;
+    const int style = effectiveCursorStyle();
+    if (style != 2 && (cursorEsquina || cursorBarra || cursorShape != 0) && styleShown != 2) return;
+    if (style != styleShown) {
       styleShown = style, bigShown = style != 0;
-      ponCursor(serialPuntero);
+      ponCursor(serialPuntero, cursorEsquina ? "se-resize" : cursorBarra ? "ns-resize" :
+                                 cursorShape == 1 ? "ew-resize" : cursorShape == 2 ? "grabbing" : nullptr);
       wl_display_flush(dpy);
     }
     if (!bigShown) return;
@@ -897,8 +905,8 @@ struct Overlay::Impl {
       wl_pointer_set_cursor(pointer, serial, nullptr, 0, 0);
       return;
     }
-    styleShown = Overlay::cursorStyle(), bigShown = styleShown != 0;
-    if (!forma && bigShown && putJewel(serial)) return;
+    styleShown = effectiveCursorStyle(), bigShown = styleShown != 0;
+    if ((!forma || styleShown == 2) && bigShown && putJewel(serial)) return;
 #ifdef HAVE_FRACTIONAL_SCALE
     if (cursorViewport) wp_viewport_set_destination(cursorViewport, -1, -1);
 #endif
@@ -1050,10 +1058,13 @@ struct Overlay::Impl {
   }
 
   void updatePadWindowHover() {
-    if (hud.state().padWindowFrame.canvas.w <= 0) return;
-    const bool hover = ratonDentro && hud.state().padWindowFrame.close.contains(ratonX / escala, ratonY / escala);
-    if (hover != padWindowHover) sucio = true;
+    const auto &frame = hud.state().padWindowFrame;
+    if (frame.canvas.w <= 0) return;
+    const bool hover = ratonDentro && frame.close.contains(ratonX / escala, ratonY / escala);
+    const bool gripHover = ratonDentro && frame.grip().contains(ratonX / escala, ratonY / escala);
+    if (hover != padWindowHover || gripHover != padWindowGripHover) sucio = true;
     padWindowHover = hover;
+    padWindowGripHover = gripHover;
   }
 
   static const struct wl_buffer_listener bufferListener;
@@ -1100,7 +1111,7 @@ struct Overlay::Impl {
       if (wl_region *region = wl_compositor_create_region(comp)) {
         const auto &close = frame.close;
         const auto &bar = frame.titleBar;
-        if (bar.w > 0 && bar.h > 0) wl_region_add(region, bar.x, bar.y, bar.w, bar.h);
+        if (!frame.preview() && bar.w > 0 && bar.h > 0) wl_region_add(region, bar.x, bar.y, bar.w, bar.h);
         if (close.w > 0) wl_region_add(region, close.x, close.y, close.w, close.h);
         wl_surface_set_input_region(surf, region);
         wl_region_destroy(region);
@@ -2192,9 +2203,11 @@ struct Overlay::Impl {
         s->padWindowPressX = x;
         s->padWindowPressY = y;
       } else {
-        s->padWindowDragPressed = false;
+        const bool titleClick = std::exchange(s->padWindowDragPressed, false);
         if (s->accion == "move") s->accion.clear();   // The button was released before the service handled the drag.
         if (std::exchange(s->padWindowClosePressed, false) && overClose) s->accion = "close";
+        else if (titleClick && frame.grip().contains(x, y) && frame.grip().contains(s->padWindowPressX, s->padWindowPressY))
+          s->accion = "place";
       }
       return;
     }
@@ -2653,7 +2666,7 @@ bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::strin
   const bool redraw = !frame.sameContent(previous) || title != state.padWindowTitle || flat != state.pastilla2D ||
                       std::fabs(renderScale - state.padWindowScale) > 0.001;
   if (moved || !(frame.close == previous.close)) s.padWindowClosePressed = false;
-  if (moved || !(frame.titleBar == previous.titleBar)) s.padWindowDragPressed = false;
+  if (moved || !(frame.titleBar == previous.titleBar) || frame.adjustment != previous.adjustment) s.padWindowDragPressed = false;
   state.padWindowFrame = frame;
   state.padWindowTitle = title;
   state.padWindowScale = (float)renderScale;
@@ -3164,13 +3177,12 @@ void Overlay::quitarVelo() {
 void Overlay::cursorToCentre() {
   if (d) d->warpPending = true;
 }
-bool Overlay::bigCursor() { return cursorStyle() != 0; }
-
-int Overlay::cursorStyle() {
-  /* looked at once per second, and read again only if serve.conf changed */
-  static int on = 1;
-  static double at = -10.0;
-  static long long mark = -1;
+int Overlay::cursorStyle(bool controller) {
+  if (controller || cursortheme::desktopControllerActive()) return 2;
+  // Check for changes to the configured pointer at most once a second.
+  static thread_local int on = 1;
+  static thread_local double at = -10.0;
+  static thread_local long long mark = -1;
   const double now = Impl::clockNow();
   if (now - at >= 1.0) {
     at = now;
@@ -3185,6 +3197,9 @@ int Overlay::cursorStyle() {
     }
   }
   return on;
+}
+void Overlay::controllerCursor(bool active) {
+  if (d) d->padCursor = active;
 }
 void Overlay::cursorColour(const float rgb[3]) {
   if (!d) return;

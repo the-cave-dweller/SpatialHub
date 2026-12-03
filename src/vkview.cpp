@@ -10151,8 +10151,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
       }
     }
+    const bool padCursor = ui.hud.state().pad || ui.hud.state().padPointer;
+    const int style = Overlay::cursorStyle(padCursor);
     static bool hubCursor = false;
-    if (hubCursor && !Overlay::bigCursor()) {   /* (v1.59) back to the desktop's */
+#ifdef HAVE_WAYLAND_WM
+    if (ui.velo) ui.velo->controllerCursor(padCursor);
+#endif
+    if (hubCursor && style == 0) {   /* (v1.59) back to the desktop's */
       hubCursor = false;
       wv.noCursor();
 #ifdef HAVE_WAYLAND_WM
@@ -10162,7 +10167,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (arrow) glfwSetCursor(win, arrow);
       ui.inputChanged = true;
     }
-    if (Overlay::bigCursor()) {
+    if (style != 0) {
       const bool again = !hubCursor;
       hubCursor = true;
       float rgb[3];
@@ -10170,9 +10175,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const double since = ui.mouseTaken >= 0.0 ? glfwGetTime() - ui.mouseTaken : 1e9;
       const bool ring = since < cursor3d::kPulse;
       const int size = cursor3d::sizeFor(fbH);
-      /* (2.0) the controller's round one (cursor_3d = mando) is not woven: the compositor's, with its picture */
-      const int style = Overlay::cursorStyle();
+      // The controller uses a round pointer at the screen plane.
       const bool woven = wv.tuning().weave && style != 2;
+      const bool hideNative = woven || ui.hud.state().padPointer;
       bool in = glfwGetWindowAttrib(win, GLFW_HOVERED) != 0;   /* over the pill, or the mouse taken from the game (the veil) */
 #ifdef HAVE_WAYLAND_WM
       if (ui.robando && ui.conVelo && ui.velo) in = ui.velo->ratonEnVelo();
@@ -10185,17 +10190,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (over) wv.setCursor((float)cx, (float)cy, (float)size, rgb, (float)size * 0.13f, ring ? (float)(since / cursor3d::kPulse) : -1.0f);
       else wv.noCursor();
       if (ring && over) ui.inputChanged = true;   /* it is painted while it opens */
-      static int wovenSeen = -1, styleSeen = -1;
+      static int hiddenSeen = -1, styleSeen = -1;
       static float shown[3] = {-1.0f, -1.0f, -1.0f};
       const bool changed = again || style != styleSeen || rgb[0] != shown[0] || rgb[1] != shown[1] || rgb[2] != shown[2];
       styleSeen = style;
 #ifdef HAVE_WAYLAND_WM
       if (ui.velo) {
         ui.velo->cursorColour(rgb);
-        ui.velo->cursorHidden(woven);
+        ui.velo->cursorHidden(hideNative);
       }
 #endif
-      if ((int)woven != wovenSeen || again) wovenSeen = woven, glfwSetInputMode(win, GLFW_CURSOR, woven ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL);
+      if ((int)hideNative != hiddenSeen || again)
+        hiddenSeen = hideNative, glfwSetInputMode(win, GLFW_CURSOR, hideNative ? GLFW_CURSOR_HIDDEN : GLFW_CURSOR_NORMAL);
       if (changed) {
         static GLFWcursor *jewel = nullptr;
         float sx = 1.0f, sy = 1.0f;

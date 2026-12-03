@@ -1641,3 +1641,6 @@
 {"Maximizar / restaurar", {"Maximize / restore", "Agrandir / restaurer", "Maximieren / wiederherstellen", "最大化 / 还原", "最大化 / 元に戻す", "Развернуть / восстановить"}},
 {"Editar efectos", {"Edit effects", "Modifier les effets", "Effekte bearbeiten", "编辑效果", "エフェクト編集", "Настроить эффекты"}},
 {"Conversión", {"Conversion", "Conversion", "Umwandlung", "转换", "変換", "Преобразование"}},
+{"Stick izq. Mover · Stick der. Tamaño", {"Left stick: Move · Right stick: Resize", "Stick gauche : déplacer · Stick droit : redimensionner", "Linker Stick: Verschieben · Rechter Stick: Größe", "左摇杆移动 · 右摇杆调整大小", "左スティックで移動・右スティックでサイズ変更", "Левый стик: переместить · Правый стик: изменить размер"}},
+{"Stick izq. Mover", {"Left stick: Move", "Stick gauche : déplacer", "Linker Stick: Verschieben", "左摇杆移动", "左スティックで移動", "Левый стик: переместить"}},
+{"A Aplicar · B Cancelar", {"A Apply · B Cancel", "A Appliquer · B Annuler", "A Anwenden · B Abbrechen", "A 应用 · B 取消", "A 適用・B キャンセル", "A Применить · B Отмена"}},

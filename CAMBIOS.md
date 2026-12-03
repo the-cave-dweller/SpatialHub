@@ -17,6 +17,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Al ocultar el teclado del mando, el siguiente clic necesita una señal nueva del campo de texto para volver a abrirlo. Así puede seguir oculto al pulsar la barra de título de una terminal que conserva el foco de texto. Y permite abrirlo directamente.
 - Con el mando en el escritorio, las ventanas con barra de título de KDE muestran un título más grande, un agarre y un botón «Cerrar» redondeado dentro del marco. Las esquinas y los bordes siguen libres para redimensionar. El marco se desplaza al recibir la posición de KWin y reutiliza su imagen mientras se arrastra, incluso junto al borde del monitor. Al escribir con el teclado en pantalla, una capa gris suave atenúa el contenido de la ventana y deja pasar los clics.
 - En la barra superior de vídeos y juegos, el interruptor de FPS queda a la izquierda de Efectos. Los iconos de la barra llevan sus nombres debajo.
+- En el escritorio, A sobre el agarre de la barra abre una vista previa de la posición y el tamaño de la ventana. El stick izquierdo mueve el marco, el derecho lo redimensiona cuando la ventana lo permite y A aplica el ajuste en KDE. B cancela la vista previa.
 - Vista abre y oculta la guía del borde derecho, con los controles del escritorio, los vídeos o el hub sobre un juego. En juegos, una pulsación de Vista se queda en el juego y dos seguidas entregan el mando al hub con la guía visible.
 - YouTube recupera el teclado cuando el visor de vídeo toma el foco. Con la pastilla visible, los clics fuera de sus controles llegan directamente al reproductor.
 - Las guías del escritorio, vídeos, juegos y hub comparten el diseño del borde derecho. Al plegarse dejan una flecha con el botón que las abre.
@@ -26,7 +27,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - En vídeos y juegos, la rueda alterna el contador de FPS con A. Cuando el visor ofrece FrameGen, su opción abre el menú lateral con el primer ajuste seleccionado.
 - La guía de Back en juegos ocupa una capa propia en el borde derecho. El primer toque llega al juego, el segundo abre la guía y otro toque la pliega y devuelve el mando al juego.
 - Al abrir Efectos con el mando, B vuelve directamente al juego, al vídeo o al escritorio. Al salir del lanzador hacia Depuración, el stick vuelve a mover el puntero sin pulsar A.
-- El puntero del mando usa su círculo en el escritorio y dentro del hub. El ratón físico conserva su propio estilo.
+- Plasma encuentra el tema redondo del mando aunque busque en la carpeta de temas clásica. Las capas de SpatialHub y la pastilla de vídeo o juego usan ese puntero cuando el mando las controla. Al volver al ratón físico se recupera el tema de KDE.
 - La rueda del mando en el escritorio y las opciones de Full 3D permiten mantener la aplicación activa en 2D. Una segunda pulsación recupera la regla habitual de 3D para esa aplicación sin reiniciar el hub. En Full 3D, la ventana excluida permanece en el plano de la pantalla.
 - En vídeos 3D, la rueda del mando alterna entre conversión 3D y vídeo dividido SBS con el mismo control de la pastilla.
 - «Ventanas delante y detrás» se activa de fábrica. Con cuatro o más ventanas, dos capas quedan delante y la siguiente queda fija en el plano de la pantalla. Las demás se desplazan con su propia profundidad hacia el fondo.
