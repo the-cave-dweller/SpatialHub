@@ -8640,6 +8640,10 @@ static int cmdServe(int argc, char **argv) {
         std::string window, output = cfg.pantalla;
         for (const WindowInfo &w : wm.windows()) {
           if (w.active() && w.mapped && !w.minimized()) {
+            if (esJuego(w.appId) || (w.fullscreen() && priorityGame(w))) {
+              depthPreview.hide();
+              break;
+            }
             window = w.uuid;
             if (const std::string screen = outputOf(w); !screen.empty()) output = screen;
             break;
