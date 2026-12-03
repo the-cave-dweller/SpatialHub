@@ -91,7 +91,7 @@ arch = $machine
 license = CC-BY-NC-SA-4.0
 EOF
     printf '%s\n' "$deps" curl polkit xdg-utils zstd | sort -u | sed '/^$/d; s/^/depend = /' >> .PKGINFO
-    bsdtar -cf - --format=mtree --uid 0 --gid 0 --uname root --gname root .PKGINFO usr | gzip -n > .MTREE
+    bsdtar -cf - --format=mtree --options='mtree:sha256' --uid 0 --gid 0 --uname root --gname root .PKGINFO usr | gzip -n > .MTREE
     bsdtar -cf - --uid 0 --gid 0 --uname root --gname root .PKGINFO .MTREE usr | zstd -q -o "$work/$name.$extension"
   )
   pacman -Qp "$work/$name.$extension"
