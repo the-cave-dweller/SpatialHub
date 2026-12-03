@@ -6,6 +6,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 ## Versión 2.6 · Mando, perfiles de juego y paralaje del escritorio
 
 - Al salir de 3D, SpatialHub conserva el estado anterior del monitor hasta que KDE confirma la resolución, el refresco y los demás ajustes que se restauraron. Si KDE rechaza un cambio o la pantalla se desconecta, el estado sigue disponible para reintentar.
+- La traza de captura mide cuándo se recibe y presenta el primer cuadro nuevo al cambiar de foco, fuente o modo. Distingue las imágenes repetidas y las generadas por el visor.
 - Los ejecutables, el lanzador de escritorio y la ayuda de terminal usan SpatialHub y comandos en inglés. Los alias anteriores conservan los accesos existentes. Las líneas que el hub guarda en Steam siguen funcionando al volver al paquete anterior, incluso con Gamescope a la resolución del monitor.
 - La interfaz del escritorio conserva el último cambio mientras espera a que KDE libere un búfer para dibujar. El visor reutiliza memoria para la interfaz y la captura, y Full 3D reduce el trabajo de preparar el mapa de profundidad.
 - En Linux, el hub evita volver a leer las preferencias que siguen vigentes. ShaderHub abre la captura con los formatos de la GPU desde la primera solicitud. Si la captura usa memoria normal, el visor puede subir un cuadro mientras PipeWire sigue recibiendo los siguientes.
