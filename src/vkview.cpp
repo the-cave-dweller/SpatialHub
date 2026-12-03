@@ -173,12 +173,16 @@ static bool compareOutputCadence(const WindowCapture &window, const std::string 
   return sample("window after closing output capture");
 }
 
+static bool windowFillsOutput(const WindowInfo &window, const WindowMonitor::Salida &output, const std::string &connector) {
+  return output.name == connector && output.x == window.x && output.y == window.y && output.w > 0 && output.h > 0 &&
+         window.w == static_cast<unsigned>(output.w) && window.h == static_cast<unsigned>(output.h);
+}
+
 static bool videoFillsOutputWithFocusElsewhere(const WindowMonitor &wm, const WindowInfo &video, const std::string &connector) {
   if (video.active() || video.minimized()) return false;
   const auto outputs = wm.outputs();
   const auto output = std::find_if(outputs.begin(), outputs.end(), [&](const WindowMonitor::Salida &o) {
-    return o.name == connector && o.x == video.x && o.y == video.y && o.w > 0 && o.h > 0 &&
-           video.w == static_cast<unsigned>(o.w) && video.h == static_cast<unsigned>(o.h);
+    return windowFillsOutput(video, o, connector);
   });
   if (output == outputs.end()) return false;
   for (const WindowInfo &w : wm.windows()) {
@@ -4990,6 +4994,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   double windowSampleAt = -1.0, checkVideoStackAt = 0.0, monitorFrameAt = -1.0, monitorSampleAt = -1.0;
   uint64_t windowCountAtSample = 0, monitorCountAtSample = 0, monitorFramesUsed = 0;
   bool monitorRejected = false, askedViewerExclusion = false;
+  bool gameCaptureRecovery = false;
+  double nextGameMonitorRecovery = 0.0;
   auto switchVideoCapture = [&](bool useMonitor, double now) {
     // Keep the current Vulkan frame visible until the new stream supplies a replacement.
     cap.stop();
@@ -5025,7 +5031,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       windowCountAtSample = cap.frameCount();
       checkVideoStackAt = now;
     }
-    if (monitorRejected || now - windowSampleAt < 5.0 || now < checkVideoStackAt) return;
+    if (monitorRejected || (!gameCaptureRecovery && now - windowSampleAt < 5.0) || now < checkVideoStackAt) return;
     checkVideoStackAt = now + 0.25;
     bool viewerExcluded = false;
     for (const auto &own : ui.wm.windows()) {
@@ -5044,7 +5050,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (monitorVideo) switchVideoCapture(false, now);
       return;
     }
-    if (!monitorVideo) {
+    if (!monitorVideo && gameCaptureRecovery) {
+      std::printf("[captura] game window frames stalled; trying the monitor stream\n");
+      switchVideoCapture(true, now);
+    } else if (!monitorVideo) {
       const double windowRate = (cap.frameCount() - windowCountAtSample) / (now - windowSampleAt);
       std::printf("[video capture] window alone without focus: %.1f frames/s\n", windowRate);
       switchVideoCapture(true, now);
@@ -5074,6 +5083,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     red.cierra();
 #endif
     if (!startDesktop(false)) return decline(capErr);
+    // Keep the outgoing frame above the windows while the service restores their stacking order.
+    if (!placeOverDesktop(&ui.region, deskScreen.x, deskScreen.y)) {
+      desk.stop();
+      return decline("the viewer could not cover the desktop during the handoff");
+    }
+    if (auto *display = glfwGetWaylandDisplay()) wl_display_flush(display);
     if (!panelhandoff::notify(panelChannel.get(), panelhandoff::Control::EnterDesktop)) {
       desk.stop();
       return decline("could not notify the service");
@@ -5084,6 +5099,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     opts.desktop = true;
     ui.pads.reset();
     monitorVideo = videoCaptureChanging = false;
+    gameCaptureRecovery = false;
     /* The outgoing video may have marked the viewer hidden as its window left fullscreen. */
     apartado = elHubDiceOculto = false;
     devolverCursor(ui, "return to Full 3D", true);
@@ -5336,7 +5352,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     glfwPollEvents();
 #if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
     // A closed tab may change the capture size and title before the service notices the fullscreen exit.
-    const bool watchCapture = (managedVideo || opts.desktopReturn) && (tryMonitorVideo || compareCapture);
+    const bool watchCapture = gameCaptureRecovery || ((managedVideo || opts.desktopReturn) && (tryMonitorVideo || compareCapture));
     const bool watchExit = opts.desktopReturn || (managedVideo && !opts.no3d && panelChannel.get() >= 0);
     const bool watchVideo = (watchExit || watchCapture) && !opts.desktop && !ui.exitVideo &&
                             !ui.entregada && !ui.entregar && haveCap && wv.fuenteReal();
@@ -5352,15 +5368,26 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           ui.exitVideo = true;
         }
         if (fullscreen && wv.fuenteAncho() == W && wv.fuenteAlto() == H) videoWasFullscreen = true;
-        backgroundVideo = watchCapture && (tryMonitorVideo || !comparedCapture) && fullscreen && videoWasFullscreen &&
-                          !ui.hud.state().pad && !ui.padToPanel &&
-                          videoFillsOutputWithFocusElsewhere(ui.wm, video, captureOutput) && !settingsPanelOpen();
+        if (watchCapture && fullscreen && !ui.hud.state().pad && !ui.padToPanel && !ui.robando) {
+          if (gameCaptureRecovery) {
+            const auto outputs = ui.wm.outputs();
+            backgroundVideo = video.active() && !video.minimized() && std::any_of(outputs.begin(), outputs.end(), [&](const auto &output) {
+              return windowFillsOutput(video, output, captureOutput);
+            });
+          } else {
+            backgroundVideo = (tryMonitorVideo || !comparedCapture) && videoWasFullscreen &&
+                              videoFillsOutputWithFocusElsewhere(ui.wm, video, captureOutput);
+          }
+          if (backgroundVideo && settingsPanelOpen()) backgroundVideo = false;
+        }
       }
-      if (compareCapture) updateCaptureComparison(backgroundVideo);
-      if (tryMonitorVideo) updateMonitorVideo(video, backgroundVideo, glfwGetTime());
+      if (compareCapture && !gameCaptureRecovery) updateCaptureComparison(backgroundVideo);
+      if (tryMonitorVideo || gameCaptureRecovery) updateMonitorVideo(video, backgroundVideo, glfwGetTime());
+      if (gameCaptureRecovery && (!backgroundVideo || monitorRejected)) gameCaptureRecovery = false;
     } else if (!watchVideo) {
       if (compareCapture && !cancelComparison) updateCaptureComparison(false);
       if (monitorVideo) updateMonitorVideo({}, false, glfwGetTime());
+      gameCaptureRecovery = false;
     }
 #endif
 #ifdef HAVE_CAPTURE
@@ -7231,13 +7258,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           std::fflush(stdout);
         }
       }
-      /* (v1.48) THE IMAGE STOPS AND THE GAME GOES ON. Rodolfo: «al regresar al juego la imagen tiene un stutter, se ve congelada pero
-         unas franjas transparentes con el contorno de las columnas moviendose». In the log of 30 Nov, 09:20 to 09:23: the
-         compositor sends 0 to 3 frames in seconds while the game and its layer go on at 60 per second; asking for the stream
-         again, 3 s later, brings it back for a while or not at all. Why it stops is not known. The depth says that the game
-         is drawing: with it advancing and 0.12 s without an image, the stream is nudged (paused and resumed, which makes the
-         compositor send one of now), and again every 34 ms while it does not come back by itself. The transparent strips
-         were the map going on over the still image: DepthNet holds it now. ODYSSEYVK_CAPTURE_NUDGE=0 turns the nudges off */
+      // KWin can stop delivering window frames while the game's depth layer still sees the game drawing.
       {
         static const bool kNudge = [] {
           const char *e = std::getenv("ODYSSEYVK_CAPTURE_NUDGE");
@@ -7245,15 +7266,23 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }();
         static uint64_t seqSeen = 0, framesAtNudge = 0;
         static double seqAt = -10.0, seqLook = 0.0, &stoppedAt = g_hazStopped, nudgeAt = 0.0, aloneFrom = -1.0;
-        static int nudges = 0;
+        static int nudges = 0, nudgeAttempts = 0;
         if (kNudge && now - seqLook >= 0.02) {
           seqLook = now;
-          if (const uint64_t s = sobreJuego(ui) ? gameDepthSeq() : 0; s != seqSeen) seqSeen = s, seqAt = now;
+          if (const uint64_t sequence = sobreJuego(ui) ? gameDepthSeq() : 0; sequence != seqSeen) {
+            seqSeen = sequence;
+            seqAt = sequence != 0 ? now : -10.0;
+          }
         }
-        const bool gameDraws = kNudge && now - seqAt < 0.10, live = cap.streamCreated() && ultimoNuevo > 0.0;
+        const bool gameDraws = kNudge && now - seqAt < 0.10;
+        const bool live = !videoCaptureChanging && !monitorVideo && cap.streamCreated() && ultimoNuevo > 0.0;
+        if (!live) stoppedAt = -1.0;
         if (stoppedAt < 0.0) {
           if (gameDraws && live && now - std::max(ultimoNuevo, lastArrival) > 0.12) {
-            stoppedAt = std::max(ultimoNuevo, lastArrival), nudges = 0, aloneFrom = -1.0;
+            stoppedAt = std::max(ultimoNuevo, lastArrival);
+            nudgeAt = stoppedAt;
+            nudges = nudgeAttempts = 0;
+            aloneFrom = -1.0;
             std::printf("[captura] the image stopped with the game drawing (%s%s%s): the stream is nudged\n", cap.stateText().substr(0, 12).c_str(),
                         ui.robando ? ", the mouse is the pill's" : "", ui.hud.state().fg.puesta ? ", frame generation on" : ", frame generation off");
             std::fflush(stdout);
@@ -7269,7 +7298,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           return !(e && e[0] == '0');
         }();
 #ifdef HAVE_WAYLAND_WM
-        if (kCompose && stoppedAt >= 0.0 && gameDraws && now - stoppedAt > 0.6) {
+        if (live && stoppedAt >= 0.0 && gameDraws && now - stoppedAt >= 0.35 &&
+            now >= nextGameMonitorRecovery && !opts.desktop && !opts.no3d) {
+          // The monitor stream still has to pass the fullscreen, stacking and capture-exclusion checks.
+          gameCaptureRecovery = true;
+          nextGameMonitorRecovery = now + 5.0;
+        }
+        if (kCompose && !gameCaptureRecovery && stoppedAt >= 0.0 && gameDraws && now - stoppedAt > 0.6) {
           WindowInfo wg{};
           if (ui.opts && monitorVentanas(ui) && ui.wm.find(ui.opts->captureUuid, wg) && wg.pid != 0) {
             const pid_t game = ajenas::juegoDeLaVentana((pid_t)wg.pid);
@@ -7282,8 +7317,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
 #endif
         if (stoppedAt >= 0.0) {
-          if (gameDraws && live && now - std::max(ultimoNuevo, lastArrival) > 0.034 && now - nudgeAt > 0.030) {
-            nudgeAt = now, aloneFrom = -1.0;
+          // Give PipeWire time to resume instead of toggling it dozens of times per second.
+          const double retryDelay = nudgeAttempts < 2 ? 0.10 : 0.35;
+          if (gameDraws && now - std::max(ultimoNuevo, lastArrival) > 0.034 && now - nudgeAt >= retryDelay) {
+            ++nudgeAttempts;
+            nudgeAt = now;
+            aloneFrom = -1.0;
             if (cap.nudge()) nudges++;
             framesAtNudge = cap.frameCount();
           } else if (newSource && cap.frameCount() > framesAtNudge + 1) {   /* more than the nudge's own: it is coming by itself */
@@ -10327,11 +10366,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
 #if defined(HAVE_CAPTURE) && defined(HAVE_PLASMA_SHELL) && defined(HAVE_WAYLAND_WM)
     if (frameBien && returnAt >= 0.0) {
-      // Keep the fullscreen surface in place until KWin has a desktop frame to display.
-      if (!placeOverDesktop(&ui.region, deskScreen.x, deskScreen.y)) {
-        std::fprintf(stderr, "[full3d] could not place the desktop after presenting its first frame\n");
-        break;
-      }
+      // The same surface is already above the desktop. Leave fullscreen after the first desktop frame.
       overDesktop = true;
       glfwSetWindowAttrib(win, GLFW_DECORATED, GLFW_FALSE);
       glfwSetWindowSizeLimits(win, deskScreen.w, deskScreen.h, deskScreen.w, deskScreen.h);
