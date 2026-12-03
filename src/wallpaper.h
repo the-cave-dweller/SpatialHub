@@ -10,6 +10,8 @@
    The part here does not touch the system (tools/prueba_wallpaper.cpp); what does, in src/linux/wallpaper.cpp */
 #pragma once
 
+#include "media_volume.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -27,15 +29,27 @@ namespace wallpaper {
 
 // Owning this session-bus name suspends animated backgrounds across all outputs.
 inline constexpr char kGameActivity[] = "org.spatialhub.GameActive";
-class GameActivity {
+inline std::string saverActivityName(const std::string &connector) {
+  if (connector.empty()) return {};
+  constexpr char hex[] = "0123456789abcdef";
+  std::string name = "org.spatialhub.ScreenSaver.o";
+  for (unsigned char byte : connector) {
+    name += hex[byte >> 4];
+    name += hex[byte & 15];
+  }
+  return name;
+}
+
+class Activity {
 public:
-  GameActivity() = default;
-  GameActivity(const GameActivity &) = delete;
-  GameActivity &operator=(const GameActivity &) = delete;
-  ~GameActivity();
+  explicit Activity(const std::string &name = kGameActivity) : name_(name) {}
+  Activity(const Activity &) = delete;
+  Activity &operator=(const Activity &) = delete;
+  ~Activity();
   void set(bool playing);
 
 private:
+  std::string name_;
   sd_bus *bus_ = nullptr;
 };
 
@@ -50,6 +64,8 @@ struct Choice {
   bool loop = true;
   int stereo = 0;                 /* two images side by side: 0 = by its name, 1 = no, 2 = yes */
   std::string before;             /* Plasma's wallpaper there was: what is given back */
+  bool sound = false;
+  int volume = media_volume::initial;
 };
 
 /* ---- what is kept, one line per monitor (its key, pantallas::keyOf): fields between tabs ---- */
@@ -59,7 +75,8 @@ inline std::string clean(std::string s) {
   return s;
 }
 inline std::string lineOf(const std::string &key, const Choice &c) {
-  return clean(key) + "\t" + (c.on ? "1" : "0") + "\t" + clean(c.mode) + "\t" + clean(c.file) + "\t" + (c.loop ? "1" : "0") + "\t" + std::to_string(c.stereo) + "\t" + clean(c.before);
+  return clean(key) + "\t" + (c.on ? "1" : "0") + "\t" + clean(c.mode) + "\t" + clean(c.file) + "\t" + (c.loop ? "1" : "0") + "\t" + std::to_string(c.stereo) + "\t" + clean(c.before) +
+         "\t" + (c.sound ? "1" : "0") + "\t" + std::to_string(std::clamp(c.volume, 0, 100));
 }
 inline std::map<std::string, Choice> parse(const std::string &text) {
   std::map<std::string, Choice> out;
@@ -76,6 +93,8 @@ inline std::map<std::string, Choice> parse(const std::string &text) {
     Choice c;
     c.on = f[1] == "1", c.mode = f[2], c.file = f[3], c.loop = f[4] != "0", c.before = f[6];
     c.stereo = f[5] == "1" ? 1 : f[5] == "2" ? 2 : 0;
+    if (f.size() > 7) c.sound = f[7] == "1";
+    if (f.size() > 8) c.volume = media_volume::parse(f[8]);
     if (c.mode != kVideo && c.mode != kRelief) c.mode = kVideo, c.on = false;
     out[f[0]] = c;
   }
@@ -135,9 +154,10 @@ inline std::string youtube(std::string t) {
         for (size_t i = at + 3; i < rest.size() && (std::isalnum((unsigned char)rest[i]) || rest[i] == '-' || rest[i] == '_'); i++) id += rest[i];
   return id.size() == 11 ? "https://www.youtube.com/watch?v=" + id : std::string();
 }
-/* the order: the picture alone, up to 4K, in the folder and with its title */
-inline std::vector<std::string> downloadArgs(const std::string &link, const std::string &folder) {
-  return {"yt-dlp", "--no-playlist", "--newline", "--no-mtime", "--no-overwrites", "-f", "bv*[height<=2160]/bv*/b", "-P", folder, "-o", "%(title).80B [%(id)s].%(ext)s", "--", link};
+// Keep the soundtrack when available so it can be enabled after downloading.
+inline std::vector<std::string> downloadArgs(const std::string &link, const std::string &folder, bool canMerge = true) {
+  const std::string format = canMerge ? "bv*[height<=2160]+ba/b[height<=2160]/bv[height<=2160]/b" : "b[height<=2160]/b/bv[height<=2160]";
+  return {"yt-dlp", "--no-playlist", "--newline", "--no-mtime", "--no-overwrites", "-f", format, "-P", folder, "-o", "%(title).80B [%(id)s].%(ext)s", "--", link};
 }
 /* how far it is, by what yt-dlp says: 0..100, or -1; and whether it ended («done 0», which is added after it) */
 struct Progress {
@@ -188,11 +208,21 @@ inline std::string lookScript(int x, int y, const std::string &before) {
          ") continue; var p = d.wallpaperPlugin == " + js(kPackage) + " ? " + js(before.empty() ? "org.kde.image" : before) +
          " : d.wallpaperPlugin; d.currentConfigGroup = ['Wallpaper', p, 'General']; print(p + ';' + d.readConfig('Image') + ';'); }";
 }
+inline std::string writeAudio(const Choice &c) {
+  return std::string("d.writeConfig('Sound', ") + (c.sound ? "true" : "false") + "); d.writeConfig('Volume', " +
+         std::to_string(std::clamp(c.volume, 0, 100)) + "); ";
+}
+inline std::string audioScript(int x, int y, const Choice &c) {
+  return "for (var d of desktops()) { if (d.screen < 0) continue; var g = screenGeometry(d.screen); if (g.x != " +
+         std::to_string(x) + " || g.y != " + std::to_string(y) + ") continue; d.currentConfigGroup = ['Wallpaper', " + js(kPackage) +
+         ", 'General']; " + writeAudio(c) + "if (d.wallpaperPlugin == " + js(kPackage) + ") d.reloadConfig(); }";
+}
 inline std::string applyScript(int x, int y, const Choice &c) {
   const std::string at = std::to_string(x) + " || g.y != " + std::to_string(y);
   return "for (var d of desktops()) { if (d.screen < 0) continue; var g = screenGeometry(d.screen); if (g.x != " + at + ") continue; print(d.wallpaperPlugin + ';'); "
-         "d.wallpaperPlugin = " + js(kPackage) + "; d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; d.writeConfig('File', " + js(c.file) + "); "
-         "d.writeConfig('Loop', " + (c.loop ? "true" : "false") + "); d.writeConfig('Stereo', " + (isStereo(c) ? "true" : "false") + "); d.reloadConfig(); }";
+         "if (d.wallpaperPlugin != " + js(kPackage) + ") d.wallpaperPlugin = " + js(kPackage) + "; d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; d.writeConfig('File', " + js(c.file) + "); "
+         "d.writeConfig('Loop', " + (c.loop ? "true" : "false") + "); d.writeConfig('Stereo', " + (isStereo(c) ? "true" : "false") +
+         "); " + writeAudio(c) + "d.reloadConfig(); }";
 }
 /* the one there was, back; only if what there is now is ours */
 inline std::string restoreScript(int x, int y, const std::string &before) {

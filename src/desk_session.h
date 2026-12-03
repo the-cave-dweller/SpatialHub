@@ -70,6 +70,7 @@ public:
   /* something is at full screen there: nothing goes in front of it */
   bool fullScreen() const;
   bool backgroundPaused() const;
+  bool saverPresent() const;
   /* the screen saver's penguins and the like, as its drawing takes them; empty if there are none */
   std::vector<float> folk() const;
   /* (2.2) with a screen saver that does not cover them, the windows of the screen: what goes around them (pipes.h, solids.h) */

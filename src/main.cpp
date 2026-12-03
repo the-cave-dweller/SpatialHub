@@ -9418,7 +9418,7 @@ static int cmdServe(int argc, char **argv) {
   std::string placementTarget;
   double placementUntil = 0.0;
   bool saverActivityChanged = true;
-  wallpaper::GameActivity gameActivity;
+  wallpaper::Activity gameActivity;
   std::map<std::string, PadGameFocus> wallpaperGameWindows;
   double wallpaperCheckedAt = -2.0;
   if (!dry) wm.setOnChange([&] { saverActivityChanged = true; }, true);

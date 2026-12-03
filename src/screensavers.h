@@ -7,6 +7,8 @@
    The part here does not touch the system (tools/prueba_screensavers.cpp); what does, in src/linux/screensavers.cpp */
 #pragma once
 
+#include "media_volume.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -80,6 +82,8 @@ struct Choice {
   int behind = kAuto;
   std::map<std::string, int> behinds;   /* (2.2) what was chosen by hand behind each scene (and kX): changing scene and coming back keeps it */
   std::set<std::string> around;         /* (2.2) the solid scenes whose solids go around «Tus ventanas», which stay; the rest, the windows get out of the way */
+  bool sound = false;
+  int volume = media_volume::initial;
 };
 inline bool isVideo(const Choice &c) { return c.mode == kVideo || c.mode == kWallpaper; }
 /* what is behind it, out of what was chosen. The pipes need the place of the picture for themselves. (2.2) Unless one was chosen, your windows, for
@@ -149,7 +153,8 @@ inline std::set<std::string> aroundOf(const std::string &t) {
 }
 inline std::string lineOf(const std::string &key, const Choice &c) {
   return clean(key) + "\t" + (c.on ? "1" : "0") + "\t" + std::to_string(c.after) + "\t" + clean(c.mode) + "\t" + clean(c.file) + "\t" + (c.loop ? "1" : "0") + "\t" + std::to_string(c.many) + "\t" +
-         std::to_string(c.speed) + "\t" + std::to_string(c.behind) + "\t" + behindsText(c.behinds) + "\t" + aroundText(c.around);
+         std::to_string(c.speed) + "\t" + std::to_string(c.behind) + "\t" + behindsText(c.behinds) + "\t" + aroundText(c.around) +
+         "\t" + (c.sound ? "1" : "0") + "\t" + std::to_string(std::clamp(c.volume, 0, 100));
 }
 inline std::map<std::string, Choice> parse(const std::string &text) {
   std::map<std::string, Choice> out;
@@ -173,6 +178,8 @@ inline std::map<std::string, Choice> parse(const std::string &text) {
     c.behind = std::max(0, std::min((int)kBehinds - 1, std::atoi(f[8].c_str())));
     if (f.size() > 9) c.behinds = behindsOf(f[9]);
     if (f.size() > 10) c.around = aroundOf(f[10]);
+    if (f.size() > 11) c.sound = f[11] == "1";
+    if (f.size() > 12) c.volume = media_volume::parse(f[12]);
     if (!find(c.mode) && c.mode != kVideo && c.mode != kWallpaper) c.mode = "bubbles";   /* (2.2) XScreenSaver's recorded originals are gone */
     out[f[0]] = c;
   }

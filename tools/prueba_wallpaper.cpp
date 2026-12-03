@@ -199,6 +199,23 @@ static void fileReloads() {
 
 int main() {
   CHECK(!Choice{}.on && Choice{}.loop, "off as it comes, and in a loop");
+  {
+    const std::string legacy = "DP-1\t1\tvideo\t/v.mp4\t1\t2\torg.kde.image";
+    const Choice old = parse(legacy).at("DP-1");
+    CHECK(!old.sound && old.volume == 50, "old wallpapers stay muted");
+    auto enabled = old;
+    enabled.sound = true;
+    enabled.volume = 0;
+    auto muted = old;
+    muted.volume = 83;
+    const auto rows = parse(lineOf("DP-1", enabled) + "\n" + lineOf("HDMI-1", muted));
+    CHECK(rows.at("DP-1").sound && rows.at("DP-1").volume == 0 && !rows.at("HDMI-1").sound && rows.at("HDMI-1").volume == 83,
+          "wallpapers keep a separate mute and level per output, including zero");
+    CHECK(parse(legacy + "\t1\t133").at("DP-1").volume == 100 && parse(legacy + "\t1\t23x").at("DP-1").volume == 50,
+          "invalid wallpaper volume falls back and high levels are capped");
+    CHECK(saverActivityName("").empty() && saverActivityName("DP-7") == "org.spatialhub.ScreenSaver.o44502d37" &&
+          saverActivityName("DP-7") != saverActivityName("DP-8"), "per-output activity uses valid, distinct bus names");
+  }
   Choice c;
   c.on = true, c.mode = kVideo, c.file = "/v/My video\twith tab.mp4", c.loop = false, c.stereo = 2, c.before = "org.kde.slideshow";
   const auto back = parse(lineOf("IVM-1234", c) + "\n" + lineOf("SAM-1", Choice{}) + "\nrubbish\n");
@@ -221,12 +238,21 @@ int main() {
         "and what is not one");
   const auto args = downloadArgs(y, "/v/Wallpapers");
   CHECK(args.front() == "yt-dlp" && args.back() == y && args[args.size() - 2] == "--", "the download's order");
+  CHECK(args.at(6).find("+ba") != std::string::npos && downloadArgs(y, "/v/Wallpapers", false).at(6).find('+') == std::string::npos,
+        "downloads keep audio with and without a muxer");
   CHECK(progress("[youtube] x\n[download]  43.2% of 10MiB\n").percent == 43 && !progress("[download] 5%\n").ended && progress("[download] 100%\n\ndone 0\n").good && progress("x\ndone 1\n").ended &&
             !progress("x\ndone 1\n").good && progress("").percent == -1,
         "how far it is");
   Choice s;
   s.on = true, s.mode = kVideo, s.file = "/v/it's \\ here.mp4";
+  s.sound = true, s.volume = 28;
   const std::string script = applyScript(2560, 0, s);
+  CHECK(script.find("writeConfig('Sound', true)") != std::string::npos && script.find("writeConfig('Volume', 28)") != std::string::npos,
+        "both audio settings reach the wallpaper plugin");
+  const std::string audio = audioScript(2560, 0, s);
+  CHECK(audio.find("g.x != 2560 || g.y != 0") != std::string::npos && audio.find("writeConfig('Volume', 28)") != std::string::npos &&
+        audio.find("writeConfig('File'") == std::string::npos && audio.find("d.wallpaperPlugin = '") == std::string::npos,
+        "changing sound leaves the video source and wallpaper selection in place");
   CHECK(script.find("g.x != 2560 || g.y != 0") != std::string::npos && script.find("'/v/it\\'s \\\\ here.mp4'") != std::string::npos, "Plasma's script, with the path quoted");
   const std::string enterDepth = depthScript(5, 6, true);
   CHECK(script.find("writeConfig('Depth'") == std::string::npos && script.find("writeConfig('Full3D'") == std::string::npos &&
