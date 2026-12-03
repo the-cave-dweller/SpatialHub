@@ -23,6 +23,25 @@ of a big window (measured with the pipes: 100 % of the time). They go around the
 would be seen over a window nothing is put (`pipes::Field::around`), and behind it they go on. The ones that fly can do either
 («Quién esquiva», `solids::goAround`).
 
+## Built-in scenes in the Plasma lock screen
+
+`LockScene.qml` is a background item in `org.spatialhub.lockscreen`. It reuses the native `bubbles`, `snow`, `stars`,
+`lights`, and `ball` scene bodies and draws their own backgrounds in a flat view with the default density and speed.
+The component uses packaged shaders and does not sample the desktop, windows, video, or other processes. Plasma retains
+control of the lock screen and its authentication. Optional downloaded scenes and the native stereo renderer are outside
+this component. An unknown scene or an unsupported Qt Quick backend displays a dark, static background.
+
+The parent sets `running` from the lock-screen lifecycle and any output power state it has. The component also pauses
+when it or its window is hidden. Each window swap schedules at most one scene update, so an output that stops swapping
+stops advancing after the pending update. If a platform keeps swapping while its output sleeps, the parent must pass
+`running: false` to pause it. The target is at most 30 updates per second. Large outputs use a smaller render target
+with the same aspect ratio, bounded to 1920 pixels on the long side and 1200 on the short side.
+
+After changing a built-in scene or the lock-screen adapter, run `python3 tools/lockscreen_shaders.py --qsb /path/to/qsb`
+with Qt Shader Tools. The resulting `.qsb` assets ship in the package. The renderer does not bake shaders or write frames
+at runtime. `tools/prueba_lock_scene.cpp` exercises the component in an isolated Xvfb window with Qt Quick and Qt Test.
+It compares frames in memory and can also check the fallback with Qt Quick's software backend.
+
 ## To convert (40; «los 45» was a rough count, these are all of them)
 
 | Group | Original | State |
