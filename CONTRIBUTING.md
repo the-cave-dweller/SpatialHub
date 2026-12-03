@@ -1,5 +1,7 @@
 # Contributing
 
+For session handoffs, input and rendering decisions, see the [runtime and UI guidelines](docs/RUNTIME-UI.md).
+
 ## Language
 
 Code is written in **English**; the interface's source strings stay in **Spanish**. ([#6](https://github.com/the-cave-dweller/SpatialHub/issues/6))
@@ -51,7 +53,8 @@ Keep desktop integration IDs, saved profiles, calibration lookups and file forma
 - Keep video and desktop effects separate from game defaults. A game can inherit those defaults or have
   its own settings, and named presets belong to the library of the section that saved them.
 - Keep controller mappings separate for desktop, video and game. For a setting that should follow a
-  physical display, use `pantallas::keyOf`. A destination output uses its connector.
+  physical display, use `pantallas::keyOf`. For game placement, resolve the saved display identity to
+  its current connector when available. Older connector-only selections are also supported.
 - Keep temporary UI state that crosses processes in the runtime directory, scoped to the desktop
   session or the relevant window and mode. Keep live commands, snapshots and logs in the state directory.
 
