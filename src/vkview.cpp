@@ -123,6 +123,7 @@ struct wl_region;
 #include <poll.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -273,9 +274,17 @@ struct VkUi {
      lattice. ODYSSEYVK_VER_PROFUNDIDAD=1 starts with it (for --dump). */
   bool verProfundidad = entornoOdyssey("ODYSSEYVK_VER_PROFUNDIDAD") != nullptr;
   bool compactDepth = false;
+#if defined(__linux__) && defined(HAVE_CAPTURE) && defined(HAVE_OPENCV) && defined(HAVE_WAYLAND_WM)
+  panelhandoff::Fd poseCapture;
+  bool poseCaptureReady = false;
+  std::string poseReturnFocus;
+#endif
   /* (v1.18) in that view, how much of the image is seen over the map, from 0 to 1 (the panel's `ver_mezcla` order, in %;
-     ODYSSEYVK_VER_MEZCLA=50 for the tests) */
-  float verMezcla = entornoOdyssey("ODYSSEYVK_VER_MEZCLA") ? std::max(0.0f, std::min(1.0f, (float)std::atof(entornoOdyssey("ODYSSEYVK_VER_MEZCLA")) / 100.0f)) : 0.0f;
+     ODYSSEYVK_VER_MEZCLA sets a different starting value) */
+  float verMezcla = [] {
+    const char *value = entornoOdyssey("ODYSSEYVK_VER_MEZCLA");
+    return value ? std::clamp((float)std::atof(value) / 100.0f, 0.0f, 1.0f) : Hud::kDepthPreviewMix;
+  }();
   bool alternarModelo = false;   /* (v1.18) Del in a game: DLSS or the chosen model (the loop attends to it: it has the network) */
   std::string extraInfo;     /* the moment's notice, below the pill: it goes away by itself */
   std::string estadoVideo;   /* " · video en pausa": it is no longer painted (the video itself says so), it stays for debugging */
@@ -1124,6 +1133,10 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   }
   s += std::string("ver_profundidad = ") + (ui.verProfundidad ? "si" : "no") + "\n";
   s += std::string("profundidad_compacta = ") + (ui.compactDepth && !ui.verProfundidad ? "si" : "no") + "\n";
+#if defined(__linux__) && defined(HAVE_CAPTURE) && defined(HAVE_OPENCV) && defined(HAVE_WAYLAND_WM)
+  if (ui.poseCapture.get() >= 0 && ui.poseCaptureReady)
+    s += "camara_prueba = /proc/" + std::to_string(::getpid()) + "/fd/" + std::to_string(ui.poseCapture.get()) + "\n";
+#endif
   {
     char vm[24];
     std::snprintf(vm, sizeof vm, "%d", (int)std::lround(ui.verMezcla * 100.0f));
@@ -1248,6 +1261,50 @@ static bool monitorVentanas(VkUi &ui) {
   return false;
 #endif
 }
+#if defined(__linux__) && defined(HAVE_CAPTURE) && defined(HAVE_OPENCV) && defined(HAVE_WAYLAND_WM)
+static void stopPoseCapture(VkUi &ui, bool restoreFocus) {
+  if (ui.poseCapture.get() < 0) return;
+  ui.poseCapture.reset();
+  ui.poseCaptureReady = false;
+  if (restoreFocus && !ui.poseReturnFocus.empty() && monitorVentanas(ui)) {
+    WindowInfo previous;
+    if (ui.wm.find(ui.poseReturnFocus, previous) && previous.mapped && !previous.minimized()) {
+      ui.wm.setState(ui.poseReturnFocus, WindowInfo::Active, true);
+      ui.wm.flush();
+    }
+  }
+  ui.poseReturnFocus.clear();
+  std::printf("[head angle] diagnostic capture stopped\n");
+  std::fflush(stdout);
+}
+
+static void togglePoseCapture(VkUi &ui) {
+  if (ui.poseCapture.get() >= 0) {
+    stopPoseCapture(ui, true);
+    return;
+  }
+  if (!ui.hud.state().headPosePreview.captureAvailable) return;
+  const int fd = ::memfd_create("odysseyvk-diagnostic-preview", MFD_CLOEXEC);
+  if (fd < 0) {
+    std::fprintf(stderr, "[head angle] could not start diagnostic capture: %s\n", std::strerror(errno));
+    return;
+  }
+  ui.poseCapture.reset(fd);
+  glfwFocusWindow(ui.win);
+  std::printf("[head angle] diagnostic capture started\n");
+  std::fflush(stdout);
+}
+
+static void publishPoseCapture(VkUi &ui, const std::vector<uint8_t> &jpeg) {
+  const int fd = ui.poseCapture.get();
+  if (jpeg.empty() || jpeg.size() > 8u * 1024u * 1024u || ::flock(fd, LOCK_EX | LOCK_NB) != 0) return;
+  // The inspector takes a shared lock while reading the JPEG published in the viewer state.
+  ui.poseCaptureReady = ::pwrite(fd, jpeg.data(), jpeg.size(), 0) == (ssize_t)jpeg.size() &&
+                        ::ftruncate(fd, (off_t)jpeg.size()) == 0;
+  if (!ui.poseCaptureReady) ::ftruncate(fd, 0);
+  ::flock(fd, LOCK_UN);
+}
+#endif
 /* the captured window is a Steam game (or gamescope): the same rule as the service */
 static bool sobreJuego(VkUi &ui);
 /* (v1.18) that it is already known NOT to be a game: sobreJuego says «no» while it does not yet know which window it is.
@@ -2030,6 +2087,11 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
   if (hit == Hud::HitFgFondo) return;
   if (st.menuFg) st.menuFg = false, ui.inputChanged = true;
   switch (hit) {
+#if defined(__linux__) && defined(HAVE_CAPTURE) && defined(HAVE_OPENCV) && defined(HAVE_WAYLAND_WM)
+    case Hud::HitPoseCapture:
+      togglePoseCapture(ui);
+      break;
+#endif
     case Hud::Hit3D:
       ui.modoTocado = true;
       ui.hud.toggle3D();
@@ -3101,6 +3163,10 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
      the right edge that brings it out. One point more to the right: the box is rounded and the mouse stops at the very edge. The FPS
      box is no longer here: the clicks go through it */
   if (desktop) n = 0;
+  if (desktop && ui->hud.poseCaptureBounds(&px, &py, &pw, &ph)) {
+    cajaEnLogico(kx, ky, px, py, pw, ph, cajas[n]);
+    ++n;
+  }
   if (!pleno && !desktop && n < 5 && ui->hud.menuFgBounds(&px, &py, &pw, &ph)) {
     cajaEnLogico(kx, ky, px, py, pw + kx, ph, cajas[n]);
     n++;
@@ -9947,6 +10013,22 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       hs.uncalibrated = !rastreoVivo && fs.uncalibrated;
 #ifdef HAVE_CAPTURE
       hs.headPosePreview.visible = opts.desktop && (ui.verProfundidad || ui.compactDepth);
+#if defined(__linux__) && defined(HAVE_WAYLAND_WM)
+      if (!hs.headPosePreview.visible) {
+        stopPoseCapture(ui, opts.desktop);
+        ui.poseReturnFocus.clear();
+      }
+      hs.headPosePreview.captureAvailable = hs.headPosePreview.visible && rastreoVivo;
+      hs.headPosePreview.capturing = ui.poseCapture.get() >= 0;
+      if (hs.headPosePreview.captureAvailable && !hs.headPosePreview.capturing && monitorVentanas(ui)) {
+        for (const auto &window : ui.wm.windows()) {
+          if (window.active() && window.mapped && window.pid != (uint32_t)::getpid()) {
+            ui.poseReturnFocus = window.uuid;
+            break;
+          }
+        }
+      }
+#endif
       if (hs.headPosePreview.visible) {
         const auto &sample = fs.sample;
         hs.headPosePreview.valid = rastreoVivo && fs.seen && fs.age >= 0.0 && fs.age <= 0.15 && sample.headAnglesValid;
@@ -10394,13 +10476,21 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       static bool shownBefore = true;
       if (!g_vistaRapida && shownBefore) std::remove(ajuste::rutaCamaraVista().c_str());
       shownBefore = g_vistaRapida;
-      if (g_vistaRapida && now - ultimoCuadroVisto >= 0.12) {
+#if defined(__linux__) && defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
+      const bool poseCapture = ui.poseCapture.get() >= 0;
+#else
+      const bool poseCapture = false;
+#endif
+      if ((g_vistaRapida || poseCapture) && now - ultimoCuadroVisto >= 0.12) {
         ultimoCuadroVisto = now;
         std::vector<uint8_t> crudo;
         if (feed.ultimoCuadro(&crudo)) {
           std::string err;
-          if (!ajuste::escribirCamaraVista(crudo, &err))
+          if (g_vistaRapida && !ajuste::escribirCamaraVista(crudo, &err))
             std::fprintf(stderr, "[camara] %s\n", err.c_str());
+#if defined(__linux__) && defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
+          if (poseCapture) publishPoseCapture(ui, crudo);
+#endif
         }
       }
     }
@@ -10824,6 +10914,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     opticsOff = std::thread([&rig] { rig.stopOptics(); });
   }
+#if defined(__linux__) && defined(HAVE_CAPTURE) && defined(HAVE_OPENCV) && defined(HAVE_WAYLAND_WM)
+  stopPoseCapture(ui, opts.desktop);
+#endif
   devolverCursor(ui, "el visor se cierra");   /* if it had been taken away, the game recovers the cursor */
   wv.setFuenteGenerada(VK_NULL_HANDLE);
   fgVideo.cerrar();   /* (v1.18) before the lattice and the device */

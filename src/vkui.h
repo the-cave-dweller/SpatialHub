@@ -46,6 +46,7 @@ struct HudVertex {
 
 class Hud {
 public:
+  static constexpr float kDepthPreviewMix = 0.5f;
   /* A row of the settings panel (v0.84). The panel knows nothing about settings: it paints the rows it is given and says
      which one was clicked; what each one does is decided by whoever shows it (src/preferencias.cpp). */
   struct ItemPanel {
@@ -385,6 +386,7 @@ public:
     struct HeadPosePreview {
       bool visible = false, valid = false;
       float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
+      bool captureAvailable = false, capturing = false;
     } headPosePreview;
     std::string passiveNotice;
     padlauncher::State padLauncher;
@@ -698,7 +700,8 @@ public:
     HitFgOpcion0,
     HitFgOpcionFin = HitFgOpcion0 + 55,
     HitEffectsEditor,
-    HitFpsToggle
+    HitFpsToggle,
+    HitPoseCapture
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -743,7 +746,8 @@ public:
   void nudgeDepth(int delta);
   void nudgePopout(int delta);
   /* the mouse arrives in the window's real pixels and is taken to the virtual space */
-  void setDepthThumbnail(const std::vector<uint8_t> &gray, int w, int h, const std::string &status);
+  void setDepthThumbnail(const std::vector<uint8_t> &gray, int w, int h, const std::string &status,
+                         const std::vector<uint8_t> *scene = nullptr, int sceneW = 0, int sceneH = 0);
   void setMouse(float x, float y);
   bool stripSide();   /* (v1.77) the strip of letters goes to the side the mouse is nearer to; true if it changes */
   bool interactive() const { return st_.overlayOn || st_.ask || st_.oemAsk; }
@@ -830,6 +834,7 @@ public:
     return true;
   }
   bool pillBounds(float *x, float *y, float *w, float *h) const;
+  bool poseCaptureBounds(float *x, float *y, float *w, float *h) const;
   /* ---- (1.98) the controller (gamepad.h, pad_focus.h) ----
      What it can go to: the boxes the mouse hits, built from the same ones as hit() and hitDetalle() after each `begin`, each with
      what a click there gives. `group`: 0 the pill, 1 its open menu, 2 the frame generation one at the edge, 3 the card or a
@@ -1124,6 +1129,7 @@ private:
   void drawDepthThumbnail(int vw, int vh);
   void drawHeadPosePreview(int vw, int vh);
   size_t poseStrokeBegin_ = 0, poseStrokeEnd_ = 0;
+  Rect poseCaptureBox_{};
   std::vector<uint8_t> depthThumbnail_;
   int depthThumbW_ = 0, depthThumbH_ = 0;
   std::string depthStatus_;

@@ -29,6 +29,8 @@ struct DesktopDepthPreview::Impl {
     Status status = Status::Waiting;
     int size = 0;
     std::vector<uint8_t> gray;
+    std::vector<uint8_t> scene;
+    int sceneW = 0, sceneH = 0;
   };
 
   bool visible = false;
@@ -99,7 +101,7 @@ struct DesktopDepthPreview::Impl {
         firstFrame = nextRead = Clock::now();
         lastFrame = capture.frameCount();
         waitingForFrame = capture.start(current.window);
-        if (!waitingForFrame) publish(current, {Status::Unavailable, 0, {}});
+        if (!waitingForFrame) publish(current, {Status::Unavailable, 0, {}, {}, 0, 0});
       }
       if (!capture.running()) continue;
       capture.pump();
@@ -108,7 +110,7 @@ struct DesktopDepthPreview::Impl {
       if (capture.frameCount() == lastFrame) {
         if (waitingForFrame && now - firstFrame > 2s) {
           waitingForFrame = false;
-          publish(current, {Status::Unavailable, 0, {}});
+          publish(current, {Status::Unavailable, 0, {}, {}, 0, 0});
         }
         nextRead = now + 250ms;
         continue;
@@ -140,7 +142,7 @@ struct DesktopDepthPreview::Impl {
       if (rgba.empty()) continue;
       std::string error;
       if (!net.ready() && !net.init(current.model, &error, current.gpu)) {
-        publish(current, {Status::Unavailable, 0, {}});
+        publish(current, {Status::Unavailable, 0, {}, {}, 0, 0});
         capture.stop();
         continue;
       }
@@ -148,6 +150,9 @@ struct DesktopDepthPreview::Impl {
       if (net.estimate(rgba.data(), w, h, result.gray, &error)) {
         result.status = Status::Ready;
         result.size = net.size();
+        result.scene = std::move(rgba);
+        result.sceneW = w;
+        result.sceneH = h;
       } else {
         result.status = Status::Unavailable;
       }
@@ -187,6 +192,7 @@ void DesktopDepthPreview::step(const std::string &window, const std::string &out
     }
     d->output = output;
     d->overlay->hud().state().compactDepthCard = true;
+    d->overlay->hud().state().headPosePreview.visible = true;
     {
       std::lock_guard<std::mutex> lock(d->mutex);
       d->updated = true;
@@ -206,7 +212,8 @@ void DesktopDepthPreview::step(const std::string &window, const std::string &out
 #if defined(HAVE_ORT) && defined(HAVE_CAPTURE)
     if (frame.status == Impl::Status::Waiting && !window.empty()) status = idioma::tr("Preparando la vista de profundidad…");
 #endif
-    d->overlay->hud().setDepthThumbnail(frame.gray, frame.size, frame.size, status);
+    d->overlay->hud().setDepthThumbnail(frame.gray, frame.size, frame.size, status,
+                                        &frame.scene, frame.sceneW, frame.sceneH);
     d->overlay->dirty();
   }
   d->overlay->waitAndDispatch(0);

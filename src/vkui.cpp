@@ -2481,6 +2481,7 @@ bool Hud::zonaCambiada(float *x, float *y, float *w, float *h) {
 
 void Hud::begin(int w, int h, float altoLogico) {
   poseStrokeBegin_ = poseStrokeEnd_ = 0;
+  poseCaptureBox_ = {};
   v_.clear();
   imagenes_.clear();
   coverBoxes_.clear();
@@ -2513,7 +2514,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     drawPadLauncher(vw, vh);
     return;
   }
-  if (st_.headPosePreview.visible) drawHeadPosePreview(vw, vh);
+  if (st_.headPosePreview.visible && !st_.compactDepthCard) drawHeadPosePreview(vw, vh);
   if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f &&
       !st_.padDeskHints && !st_.padKeyboard && !st_.compactDepthCard && !st_.compactDepthMissing && st_.passiveNotice.empty()) return;
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
@@ -2537,6 +2538,7 @@ void Hud::begin(int w, int h, float altoLogico) {
   }
   if (st_.compactDepthCard) {
     drawDepthThumbnail(vw, vh);
+    if (st_.headPosePreview.visible) drawHeadPosePreview(vw, vh);
     return;
   }
   if (st_.padDeskHints) {   /* (2.0) the controller's buttons on the desktop: nothing else */
@@ -6201,6 +6203,7 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
   if (!st_.passiveNotice.empty() || st_.padLauncher.visible) return HitNone;
   const float mx = mxa / sc_, my = mya / sc_;
   if (st_.panel) return hitDetalle(mxa, mya, nullptr, nullptr, nullptr);
+  if (poseCaptureBox_.w > 0.0f && poseCaptureBox_.inside(mx, my)) return HitPoseCapture;
   if (st_.oemAsk && oemBox_.w > 0.0f && oemBox_.inside(mx, my))   /* (v1.48) on top of everything else */
     return oemYes_.inside(mx, my) ? HitOemYes : oemNo_.inside(mx, my) ? HitOemNo : HitOemBox;
   if (st_.ask) {
@@ -6771,11 +6774,21 @@ void Hud::drawPadPointer(const float accent[3]) {
   hayRecorte_ = hadClip;
 }
 
-void Hud::setDepthThumbnail(const std::vector<uint8_t> &gray, int w, int h, const std::string &status) {
+void Hud::setDepthThumbnail(const std::vector<uint8_t> &gray, int w, int h, const std::string &status,
+                            const std::vector<uint8_t> *scene, int sceneW, int sceneH) {
   depthThumbnail_.resize(gray.size() * 4);
+  const bool mixScene = scene && w > 0 && h > 0 && gray.size() == (size_t)w * h && sceneW > 0 && sceneH > 0 &&
+                        scene->size() == (size_t)sceneW * sceneH * 4u;
   for (size_t p = 0; p < gray.size(); ++p) {
     uint8_t *pixel = depthThumbnail_.data() + p * 4;
-    pixel[0] = pixel[1] = pixel[2] = gray[p];
+    if (mixScene) {
+      const size_t x = (p % w) * sceneW / w, y = (p / w) * sceneH / h;
+      const uint8_t *color = scene->data() + (y * sceneW + x) * 4u;
+      for (int c = 0; c < 3; ++c)
+        pixel[c] = (uint8_t)std::lround(gray[p] + kDepthPreviewMix * (color[c] - gray[p]));
+    } else {
+      pixel[0] = pixel[1] = pixel[2] = gray[p];
+    }
     pixel[3] = 255;
   }
   depthThumbW_ = w;
@@ -6804,7 +6817,8 @@ void Hud::drawDepthThumbnail(int vw, int vh) {
 void Hud::drawHeadPosePreview(int vw, int vh) {
   constexpr float size = 64.0f, margin = 20.0f;
   if (vw < size + 2.0f * margin || vh < size + 2.0f * margin) return;
-  const Rect box{vw - margin - size, margin, size, size};
+  const Rect box = st_.compactDepthCard ? Rect{askPanel_.x + askPanel_.w - size - 8.0f, askPanel_.y + 8.0f, size, size}
+                                       : Rect{vw - margin - size, margin, size, size};
   mask9(box, 0, 9.0f, 0.06f, 0.08f, 0.11f, 0.76f);
 
   // The head pose rotates a generic wireframe. No camera pixels enter the HUD.
@@ -6835,8 +6849,7 @@ void Hud::drawHeadPosePreview(int vw, int vh) {
   const float u = (white_.x + 2.0f) / aw_, v = (white_.y + 2.0f) / ah_;
   const float visible = pose.valid ? 1.0f : 0.38f;
   const auto stroke = [&](const auto &from, const auto &to, float ink, bool accent) {
-    const auto &[ax, ay] = from;
-    const auto &[bx, by] = to;
+    const float ax = from[0], ay = from[1], bx = to[0], by = to[1];
     const float dx = bx - ax, dy = by - ay, length = std::hypot(dx, dy);
     if (length < 0.05f) return;
     const float nx = -dy / length, ny = dx / length;
@@ -6883,6 +6896,23 @@ void Hud::drawHeadPosePreview(int vw, int vh) {
   curve(nose, false, 0.94f, true);
   curve(mouth, false, 0.60f);
   poseStrokeEnd_ = v_.size();
+  if (pose.captureAvailable) {
+    constexpr float width = 128.0f, height = 26.0f;
+    if (vw < width + 2.0f * margin || vh < box.y + box.h + height + margin) return;
+    poseCaptureBox_ = {vw - margin - width, box.y + box.h + 6.0f, width, height};
+    mask9(poseCaptureBox_, 0, 7.0f, 0.07f, 0.11f, 0.16f, 0.94f);
+    if (pose.capturing) mask9(poseCaptureBox_, 2, 7.0f, 0.44f, 0.78f, 0.93f, 0.88f);
+    const auto label = idioma::tr(pose.capturing ? "Detener captura" : "Tomar foco y capturar");
+    textoCabe(label, poseCaptureBox_.x + width * 0.5f, poseCaptureBox_.y + 7.0f, 11.5f, width - 12.0f,
+              0.88f, 0.94f, 0.98f, 1.0f, true);
+  }
+}
+
+bool Hud::poseCaptureBounds(float *x, float *y, float *w, float *h) const {
+  if (poseCaptureBox_.w <= 0.0f) return false;
+  *x = poseCaptureBox_.x * sc_, *y = poseCaptureBox_.y * sc_;
+  *w = poseCaptureBox_.w * sc_, *h = poseCaptureBox_.h * sc_;
+  return true;
 }
 
 std::string Hud::padGuideButton(pad::Button button) const {
