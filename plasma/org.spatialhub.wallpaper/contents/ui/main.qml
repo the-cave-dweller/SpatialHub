@@ -9,7 +9,14 @@ WallpaperItem {
 
     // A maximized window can cover Plasma's desktop and still expose the video in a reprojected view.
     readonly property bool full3d: root.configuration.Full3D || root.configuration.Depth
-    readonly property bool still: covers.coverage === Covered.Fullscreen || (!full3d && covers.coverage === Covered.Maximized)
+    readonly property bool covered: covers.coverage === Covered.Fullscreen || (!full3d && covers.coverage === Covered.Maximized)
+    readonly property bool still: covered && !(windowView.item && windowView.item.showingWindows)
+
+    Loader {
+        id: windowView
+        active: root.covered && video.active
+        source: "WindowView.qml"
+    }
 
     Rectangle {
         anchors.fill: parent
@@ -19,6 +26,7 @@ WallpaperItem {
         id: covers
     }
     Loader {
+        id: video
         anchors.fill: parent
         active: root.configuration.File !== "" && !(root.configuration.Depth && root.configuration.Stereo)
         source: active ? "Video.qml" : ""
