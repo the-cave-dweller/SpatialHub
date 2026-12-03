@@ -262,6 +262,7 @@ void Session::Impl::run() {
   std::map<std::string, double> to;
   std::string back;   /* the last window that had the focus, ours aside */
   double orderAt = -10.0, stackAt = -10.0, controlAt = -10.0, screensAt = -10.0, steppedAt = clockNow();
+  const double initialOrderDeadline = steppedAt + 0.25;
 #ifdef HAVE_CAPTURE
   double outputScale = 1.0;
   bool revealNeedsUpdate = true, searchDeeperWas = false;
@@ -570,7 +571,9 @@ void Session::Impl::run() {
     gazeWas = gazeEnabled;
     if (flatNow > 0.0 && std::fabs(headNow - headDrawn) > 0.01) moving = true;   /* (2.0) the card turns with the head */
     steppedAt = now;
-    if ((moving || again) && screen.w > 0 && screen.h > 0) {
+    // Keep the video handoff waiting for the first real desktop map unless KWin cannot provide an order.
+    const bool initialOrderReady = haveOrder || orderAt < 0.0 || now >= initialOrderDeadline;
+    if ((moving || again) && initialOrderReady && screen.w > 0 && screen.h > 0) {
       again = moving;
       const auto a = std::chrono::steady_clock::now();
       const int w = 1920, h = std::max(1, 1920 * screen.h / screen.w);
