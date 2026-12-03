@@ -6204,7 +6204,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
                              : overGame               ? priority::overGame(pila->priorityGame, pila->oldPriority)
                                                       : priority::overVideo(pila->priorityVideo, pila->oldPriority);
   int channel[2]{-1, -1};
-  if (!escritorio && !g_sesionSin3D && !overGame &&
+  if (!escritorio && !g_sesionSin3D && modo != "flat" &&
       !panelhandoff::create(channel))
     std::fprintf(stderr, "[full3d] cannot prepare the monitor handoff socket: %s\n", std::strerror(errno));
   const bool useMainHub = !overGame && (g_sesionSin3D || modo == "flat");
@@ -8199,6 +8199,22 @@ static int cmdServe(int argc, char **argv) {
     }
     return !out.uuid.empty();
   };
+  auto gameReadyToStart = [&](const WindowInfo &window, const std::string &output, bool shaderHub, double now) {
+    const auto since = fullVisto.find(window.uuid);
+    if (since == fullVisto.end()) return false;
+    bool fillsOutput = false;
+    if (window.active()) {
+      for (const auto &o : wm.outputs()) {
+        if (o.name != output || o.w <= 0 || o.h <= 0) continue;
+        fillsOutput = std::abs(window.x - o.x) <= 1 && std::abs(window.y - o.y) <= 1 &&
+                      std::abs((int)window.w - o.w) <= 1 && std::abs((int)window.h - o.h) <= 1;
+        break;
+      }
+    }
+    const bool placedByHub = !cfg.full3d && window.uuid == placedLaunchWindow && placedLaunchOutput == output;
+    const double readySince = placedByHub && fillsOutput ? std::max(since->second, launchPlacedAt) : since->second;
+    return now - readySince >= FrenoJuego::enterWait(fillsOutput, placedByHub, shaderHub);
+  };
   /* the game there is: the session's, or the full screen one, or the active one, or the biggest. A game that is not Proton's nor
      gamescope's is known by the environment Steam gave it */
   auto gameWindow = [&](WindowInfo &out, const std::string &onlySteamId = std::string()) {
@@ -8777,7 +8793,10 @@ static int cmdServe(int argc, char **argv) {
           const bool cleanExit = WIFEXITED(st) && WEXITSTATUS(st) == 0;
           deskAt = now + (cleanExit || takeoverFailed ? 0.5 : deskWait);
         }
-        const bool porElUsuario = salioDePantallaCompleta;
+        WindowInfo outgoingGame{};
+        const bool gameClosed = viewerOverGame && !eraForzada && WIFEXITED(st) && WEXITSTATUS(st) == 0 &&
+                                !hijoUuid.empty() && (!wm.find(hijoUuid, outgoingGame) || !outgoingGame.mapped);
+        const bool porElUsuario = salioDePantallaCompleta || gameClosed;
         salioDePantallaCompleta = false;
         /* (v1.18) ShaderHub's one that left on its own (the pill's cross, its shortcut, or us when the window left full
            screen): it is not a crash. It counted as one: two crosses in a row and one minute without a pill (Rodolfo's log,
@@ -8871,6 +8890,10 @@ static int cmdServe(int argc, char **argv) {
              once */
           muertesSeguidas = 0;
           enfriadoHasta = now;
+        } else if (gameClosed && cfg.full3d) {
+          muertesSeguidas = 0;
+          enfriadoHasta = now;
+          std::printf("[full3d] game window closed; the desktop can return immediately\n");
         } else if (porElUsuario) {
           /* (v1.12) The video left full screen with the session already settled (outside the panel's mode change): the user
              or the application did it, the viewer did not crash. Before, it counted as a death if the session had lasted
@@ -9070,22 +9093,27 @@ static int cmdServe(int argc, char **argv) {
          viewer's own, nor an application noted to be ignored) takes Full 3D mode away, and with no session open the usual path takes that
          window: the card or the video's mode, the game's session (a native one too, without steam_app_). When it leaves full screen, Full 3D
          mode comes back */
-      std::string game;
+      WindowInfo takingScreen;
       for (const WindowInfo &w : wm.windows()) {
         if (desk && w.uuid == returningVideo && now - hijoDesde < 1.0) continue;
         const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
         const bool onDesktop = cx >= sx && cx < sx + sw && cy >= sy && cy < sy + sh;
         const bool selectedGame = w.active() && (w.uuid == placedLaunchWindow ||
             (!cfg.hubOutput.empty() && outputOf(w) == cfg.hubOutput && priorityGame(w)));
-        if ((onDesktop || selectedGame) && w.usable() && !(hijo > 0 && (long)w.pid == (long)hijo) && !ignoredApp(w, cfg.ignore))
-          game = w.appId;
+        if ((onDesktop || selectedGame) && w.usable() && !(hijo > 0 && (long)w.pid == (long)hijo) &&
+            !ignoredApp(w, cfg.ignore) && (takingScreen.uuid.empty() || (w.active() && !takingScreen.active())))
+          takingScreen = w;
       }
       const bool ambiguous = !screen.empty() && pantallas::ambiguousLens(screen, known);
-      const bool wanted = cfg.full3d && possible && !screen.empty() && !ambiguous && game.empty();
-      if (desk && hijo > 0 && !wanted && !deskEnding) {
+      const bool desktopAvailable = cfg.full3d && possible && !screen.empty() && !ambiguous;
+      const bool wanted = desktopAvailable && takingScreen.uuid.empty();
+      // Gamescope can replace its startup surface with the game's window. Keep Full 3D through that gap.
+      const bool waitingForGame = desktopAvailable && !takingScreen.uuid.empty() && priorityGame(takingScreen) &&
+                                  !gameReadyToStart(takingScreen, outputOf(takingScreen), false, now);
+      if (desk && hijo > 0 && !wanted && !deskEnding && !waitingForGame) {
         deskEnding = true;
         std::printf("[full3d] %s\n", !cfg.full3d ? "turned off" : screen.empty() ? "waiting for a 3D monitor" :
-                    ambiguous ? "the 3D monitors cannot be matched to their lenses" : ("the screen is for " + game).c_str());
+                    ambiguous ? "the 3D monitors cannot be matched to their lenses" : ("the screen is for " + takingScreen.appId).c_str());
         std::fflush(stdout);
         ::kill(hijo, SIGTERM);
         hijoDesde = now - 60.0;   /* it is not one that fell */
@@ -9488,7 +9516,7 @@ static int cmdServe(int argc, char **argv) {
         }
         if (!wm.find(hijoUuid, video) || !video.mapped) {
           motivo = "la ventana del video ya no esta";
-          paciencia = FrenoJuego::missingWindowWait(g_sesionSin3D, !cfg.full3d, !enCambioDeModo);
+          paciencia = FrenoJuego::missingWindowWait(g_sesionSin3D, !cfg.full3d || viewerOverGame, !enCambioDeModo);
         }
         else if (video.minimized()) {
           if (videoMinimizadaDesde == 0.0) videoMinimizadaDesde = now;
@@ -10390,18 +10418,7 @@ static int cmdServe(int argc, char **argv) {
           if (sin3D) salidaSin3D = candidateOutput;
         }
       }
-      const auto fullSince = fullVisto.find(w.uuid);
-      bool fillsTheOutput = false;
-      if (overGame && w.active()) {
-        for (const auto &o : wm.outputs())
-          if (o.name == candidateOutput && o.w > 0 && o.h > 0)
-            fillsTheOutput = std::abs(w.x - o.x) <= 1 && std::abs(w.y - o.y) <= 1 &&
-                             std::abs((int)w.w - o.w) <= 1 && std::abs((int)w.h - o.h) <= 1;
-      }
-      const bool placedByHub = !cfg.full3d && !w.uuid.empty() && w.uuid == placedLaunchWindow && placedLaunchOutput == candidateOutput;
-      const double settle = FrenoJuego::enterWait(fillsTheOutput, placedByHub, sin3D);
-      const double readySince = fullSince == fullVisto.end() ? now : fullSince->second;
-      const bool gameReady = !overGame || now - std::max(readySince, placedByHub && fillsTheOutput ? launchPlacedAt : 0.0) >= settle;
+      const bool gameReady = !overGame || gameReadyToStart(w, candidateOutput, sin3D, now);
       if (sin3D && !ignoredApp(w, cfg.ignore) && now >= enfriadoHasta && gameReady && !freno.frenada(w.uuid, now)) {
         preguntadas.insert(w.uuid);
         /* (v1.18) and videos too, on any screen without 3D: the effects and the frame generation are valid for them. First
