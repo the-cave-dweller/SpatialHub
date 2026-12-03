@@ -2488,6 +2488,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     drawPadLauncher(vw, vh);
     return;
   }
+  if (st_.headPosePreview.visible) drawHeadPosePreview(vw, vh);
   if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f &&
       !st_.padDeskHints && !st_.padKeyboard && !st_.compactDepthCard && !st_.compactDepthMissing && st_.passiveNotice.empty()) return;
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
@@ -6772,6 +6773,52 @@ void Hud::drawDepthThumbnail(int vw, int vh) {
     textoCabe(depthStatus_, box.x + 12.0f, box.y + box.h * 0.5f - 7.0f, 14.0f, box.w - 24.0f,
               0.93f, 0.94f, 0.96f, 1.0f);
     fuente_ = 0;
+  }
+}
+
+void Hud::drawHeadPosePreview(int vw, int vh) {
+  constexpr float size = 64.0f, margin = 20.0f;
+  if (vw < size + 2.0f * margin || vh < size + 2.0f * margin) return;
+  const Rect box{vw - margin - size, margin, size, size};
+  mask9(box, 0, 9.0f, 0.06f, 0.08f, 0.11f, 0.76f);
+
+  // The head pose rotates a generic wireframe. No camera pixels enter the HUD.
+  constexpr float radians = 0.01745329252f;
+  const auto &pose = st_.headPosePreview;
+  const float yaw = pose.valid ? pose.yaw * radians : 0.0f;
+  const float pitch = pose.valid ? pose.pitch * radians : 0.0f;
+  const float roll = pose.valid ? pose.roll * radians : 0.0f;
+  const float cy = std::cos(yaw), sy = std::sin(yaw);
+  const float cp = std::cos(pitch), sp = std::sin(pitch);
+  const float cr = std::cos(roll), sr = std::sin(roll);
+  constexpr float face[][3] = {
+      {-13, -18, 0}, {0, -22, 0}, {13, -18, 0}, {18, -8, 0}, {16, 8, 0},
+      {10, 17, 1}, {0, 21, 3}, {-10, 17, 1}, {-16, 8, 0}, {-18, -8, 0},
+      {-12, -7, 5}, {-6, -9, 8}, {-3, -7, 8}, {3, -7, 8}, {6, -9, 8}, {12, -7, 5},
+      {0, -6, 10}, {0, 3, 17}, {-4, 6, 10}, {4, 6, 10},
+      {-8, 11, 6}, {0, 13, 10}, {8, 11, 6}};
+  constexpr unsigned edges[][2] = {
+      {0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 6}, {6, 7}, {7, 8}, {8, 9}, {9, 0},
+      {10, 11}, {11, 12}, {13, 14}, {14, 15}, {16, 17}, {17, 18}, {17, 19}, {20, 21}, {21, 22}};
+  std::array<std::array<float, 2>, std::size(face)> points{};
+  for (size_t i = 0; i < points.size(); ++i) {
+    const auto &[x, y, z] = face[i];
+    const float side = cy * x + sy * z, forward = -sy * x + cy * z;
+    const float vertical = cp * y + sp * forward;
+    points[i] = {box.x + size * 0.5f + cr * side - sr * vertical,
+                 box.y + size * 0.5f + sr * side + cr * vertical};
+  }
+  const float u = (white_.x + 2.0f) / aw_, v = (white_.y + 2.0f) / ah_;
+  for (const auto &[from, to] : edges) {
+    const auto &[ax, ay] = points[from];
+    const auto &[bx, by] = points[to];
+    const float dx = bx - ax, dy = by - ay;
+    const float halfWidth = 0.75f / std::max(0.1f, std::hypot(dx, dy));
+    const float nx = -dy * halfWidth, ny = dx * halfWidth;
+    const float xs[] = {ax + nx, bx + nx, ax - nx, bx - nx, ax - nx, bx + nx};
+    const float ys[] = {ay + ny, by + ny, ay - ny, by - ny, ay - ny, by + ny};
+    for (int i = 0; i < 6; ++i)
+      v_.push_back({xs[i] * sc_, ys[i] * sc_, u, v, 0.66f, 0.90f, 0.98f, pose.valid ? 0.96f : 0.36f});
   }
 }
 

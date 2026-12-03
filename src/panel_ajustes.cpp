@@ -361,6 +361,13 @@ int cmdAjustes(int argc, char **argv) {
       ::unlink(rutaPid.c_str());
       return 0;
     }
+    if (action == Action::Debug && !wheelMedia && !wheelGame) {
+      std::string error;
+      const bool sent = ajuste::escribir({}, {}, {{"profundidad_compacta", "toggle"}}, &error);
+      if (!sent) std::fprintf(stderr, "[depth preview] could not open desktop diagnostics: %s\n", error.c_str());
+      ::unlink(rutaPid.c_str());
+      return sent ? 0 : 1;
+    }
     desdePastilla = false;
     if (action == Action::Hub) {
       enJuegos = wheelGame;
