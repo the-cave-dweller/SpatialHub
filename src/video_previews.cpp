@@ -187,7 +187,7 @@ PreviewCache::PreviewCache() = default;
 PreviewCache::~PreviewCache() = default;
 
 std::shared_ptr<const PreviewClip> PreviewCache::lookup(const std::string &path, bool animated) {
-  if (path.empty() || path.front() != '/' || !wallpaper::isVideo(path.substr(path.rfind('/') + 1))) return {};
+  if (path.empty() || path.front() != '/') return {};
   if (!impl_) impl_ = std::make_unique<Impl>();
   auto &cache = *impl_;
   std::lock_guard lock(cache.mutex);
@@ -197,6 +197,7 @@ std::shared_ptr<const PreviewClip> PreviewCache::lookup(const std::string &path,
   }
   auto it = cache.entries.find(path);
   if (it == cache.entries.end()) {
+    if (!wallpaper::isVideo(path.substr(path.rfind('/') + 1))) return {};
     if (cache.entries.size() == maxEntries) {
       auto oldest = cache.entries.end();
       for (auto i = cache.entries.begin(); i != cache.entries.end(); ++i)
@@ -214,6 +215,13 @@ std::shared_ptr<const PreviewClip> PreviewCache::lookup(const std::string &path,
     cache.wake.notify_one();
   }
   return entry.image;
+}
+
+bool PreviewCache::unavailable(const std::string &path) const {
+  if (!impl_) return false;
+  std::lock_guard lock(impl_->mutex);
+  const auto it = impl_->entries.find(path);
+  return it != impl_->entries.end() && it->second.checked != Clock::time_point{} && !it->second.image;
 }
 
 void PreviewCache::clear() {
