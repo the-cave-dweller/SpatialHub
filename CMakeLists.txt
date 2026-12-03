@@ -350,6 +350,7 @@ add_executable(odysseyvk
   src/stores.cpp
   src/accounts.cpp
   src/json_mini.cpp
+  ${PLAT}/lockscreen.cpp
   src/anticheat.cpp
   src/efectos.cpp
   src/efectos_vk.cpp
@@ -512,6 +513,7 @@ if(WAYLAND_CLIENT_FOUND)
                  src/integraciones.cpp src/stores.cpp src/accounts.cpp src/json_mini.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/service.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
                  src/efectos.cpp src/panel.cpp ${PLAT}/gamepad.cpp ${PLAT}/virtual_input.cpp ${PLAT}/kde_corners.cpp
                  ${PROTO_GEN})
+  target_sources(odysseyvk-panel PRIVATE ${PLAT}/lockscreen.cpp)
   add_dependencies(odysseyvk-panel fuentes shaders)
   if(ODYSSEYVK_ORT AND ORT_INC AND ORT_LIB)
     target_compile_definitions(odysseyvk-panel PRIVATE SPATIALHUB_DEPTH_CONVERTER=1)
@@ -593,6 +595,14 @@ endif()
 install(FILES udev/70-odysseyvk.rules DESTINATION /etc/udev/rules.d)
 # (v1.96) the desktop's wallpaper; each user's copy is put when it is turned on (src/wallpaper.h)
 install(DIRECTORY plasma/org.spatialhub.wallpaper DESTINATION share/odysseyvk/plasma)
+# KDE discovers the packaged lock screen through a relative link in its standard wallpaper directory.
+set(lockscreen_package org.spatialhub.lockscreen)
+set(lockscreen_resources share/odysseyvk/plugins/lock)
+set(lockscreen_link_dir "${CMAKE_CURRENT_BINARY_DIR}/lockscreen-links")
+file(MAKE_DIRECTORY "${lockscreen_link_dir}")
+file(CREATE_LINK "../../odysseyvk/plugins/lock/${lockscreen_package}" "${lockscreen_link_dir}/${lockscreen_package}" SYMBOLIC)
+install(DIRECTORY "plasma/${lockscreen_package}" DESTINATION "${lockscreen_resources}")
+install(FILES "${lockscreen_link_dir}/${lockscreen_package}" DESTINATION share/plasma/wallpapers)
 # the default calibration (src/calib.cpp): one unit's, for whoever has not read their own
 install(FILES calib/3DStackCorrection_A.png calib/3DStackCorrection_B.png calib/SR+CALCAM.bin calib/SR+CALET.bin
         DESTINATION share/odysseyvk/calib)

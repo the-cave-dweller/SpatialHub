@@ -55,6 +55,7 @@
 #include "pantallas.h"   /* (v1.18) the connected screens */
 #include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
 #include "wallpaper.h"   /* (v1.96) */
+#include "lockscreen.h"
 #include "screensavers.h"   /* (2.0) KDE's lock and screen given back when uninstalling */
 #include "kde_corners.h"     /* (2.2) and its screen corners */
 #include "saver.h"       /* (1.98) the screen savers */
@@ -3190,6 +3191,13 @@ static int cmdDesinstalar(int argc, char **argv) {
       return 3;
     }
   }
+  if (!dry) {
+    std::string lockscreenError;
+    if (!lockscreen::restore(&lockscreenError)) {
+      std::fprintf(stderr, "[uninstall] Plasma lock screen: %s\n", lockscreenError.c_str());
+      return 1;
+    }
+  }
   const bool native = isNativePackage();
   const char *home = std::getenv("HOME");
   const std::string casa = home ? home : "/tmp";
@@ -3270,6 +3278,7 @@ static int cmdDesinstalar(int argc, char **argv) {
   const std::string raiz = "pkexec sh -c " + comilla("rm -f " + comilla(bindir + "/odysseyvk") + " " + comilla(bindir + "/odysseyvk-panel") + " " + comilla(bindir + "/odysseyvk-ajustes") +
                                                       " " + comilla(bindir + "/spatialhub") + " " + comilla(bindir + "/spatialhub-panel") +
                                                       " " + comilla(bindir + "/spatialhub-workshop") +
+                                                      " " + comilla(prefijo + "/share/plasma/wallpapers/" + lockscreen::kPackage) +
                                                       " /etc/udev/rules.d/70-odysseyvk.rules /etc/modules-load.d/odysseyvk.conf; rm -rf " + comilla(prefijo + "/share/odysseyvk") +
                                                       " " + comilla(prefijo + "/lib/odysseyvk"));
   const int rc = native ? 0 : std::system(raiz.c_str());
