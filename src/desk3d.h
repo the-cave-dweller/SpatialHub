@@ -242,9 +242,9 @@ struct Moves {
     return changed;
   }
 };
-/* the effects that take the windows out of their place all at once: with them the desktop goes flat, and comes back after */
+/* When KWin transforms the captured windows away from their reported bounds, use one surface until the effect ends. */
 inline bool flattens(const std::string &effect) {
-  static const char *kThose[] = {"overview", "windowview", "desktopgrid", "cube", "slide", "fadedesktop", "zoom", "screentransform", "magnifier"};
+  static const char *kThose[] = {"overview", "windowview", "desktopgrid", "cube", "slide", "fadedesktop", "zoom", "screentransform", "magnifier", "magiclamp"};
   for (const char *k : kThose)
     if (effect == k) return true;
   return false;

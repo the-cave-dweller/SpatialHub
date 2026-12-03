@@ -113,6 +113,7 @@ struct Session::Impl {
   /* what is asked of Plasma and KWin over the bus, in a thread of its own: an answer can take long */
   std::thread busThread;
   std::atomic<bool> flat{false};   /* an effect has the windows out of their place (desk3d::flattens) */
+  std::atomic<bool> refreshEffects{false};
   std::atomic<bool> wobbly{true};   /* keep the wider margin until KWin reports whether the effect is loaded */
   std::atomic<float> headSide{0.0f};   /* (2.0) where the head is, for those effects (desk3d::turnTowards) */
   std::vector<Window> panels;      /* under `lock` */
@@ -247,7 +248,10 @@ bool Session::Impl::lookAfterOwn(const std::vector<WindowInfo> &all, const std::
 
 void Session::Impl::run() {
   bool dirty = true, geometryDirty = false, haveOrder = false;
-  wm.setOnChange([&] { dirty = true; }, true);
+  wm.setOnChange([&] {
+    dirty = true;
+    refreshEffects = true;
+  }, true);
   Focus focus;
   Depths depths;
   Display screen;
@@ -597,7 +601,7 @@ void Session::Impl::run() {
   }
 }
 
-/* the panels, every fifteen seconds; and ten times per second, whether an effect has the windows out of their place */
+/* Poll the panels and effects without blocking depth updates. */
 void Session::Impl::bus() {
 #ifdef HAVE_SDBUS
   sd_bus *bus = nullptr;
@@ -640,7 +644,9 @@ void Session::Impl::bus() {
           sd_bus_message_read(reply, "b", &loaded) >= 0) wobbly = loaded != 0;
       sd_bus_message_unref(reply);
     }
-    if (now - effectsAt > 0.1) {
+    // A minimize or restore can start between periodic polls. Coalesce layout events before checking KWin again.
+    const double sinceEffects = now - effectsAt;
+    if ((sinceEffects >= 0.02 && refreshEffects.exchange(false)) || sinceEffects >= 0.1) {
       effectsAt = now;
       char **names = nullptr;
       bool any = false;
