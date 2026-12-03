@@ -253,6 +253,28 @@ int main() {
     guide.update(true, 103.0);
     check(!guide.expanded(), "an explicit dismissal also survives returning to the controller");
   }
+  {
+    padguide::Passive guide;
+    check(!guide.visible(true, true, false), "an earlier pad input cannot start a new desktop introduction under the mouse");
+    guide.toggle();
+    for (bool pointerLeads : {true, false, true, false}) {
+      // A delayed compositor notification can change pointer ownership between two stick events.
+      const bool visible = guide.visible(true, true, pointerLeads);
+      guide.update(visible, 1.0);
+      check(visible && guide.manuallyOpen(), "the manual desktop guide survives pointer ownership changes");
+    }
+    check(guide.visible(true, false, false) && !guide.update(guide.visible(true, false, false), 47.0),
+          "reading a manual guide past the pointer idle timeout leaves it open");
+    guide.toggle();
+    check(!guide.expanded() && guide.visible(true, true, false),
+          "Back folds the logical guide even while its surface is being recreated");
+    guide.update(guide.visible(true, false, false), 95.0);
+    guide.update(guide.visible(true, true, true), 96.0);
+    check(!guide.expanded(), "returning with the stick after an idle period keeps the guide folded");
+    guide.toggle();
+    check(!guide.visible(false, true, true) && guide.update(guide.visible(false, true, true), 97.0),
+          "handing the controller to a game or the hub dismisses the desktop guide immediately");
+  }
   /* ---- the stick ---- */
   {
     check(pad::stickDirection(0.3f, 0.0f, -1) == -1, "stick at 30 %: nothing");
