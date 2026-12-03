@@ -2,14 +2,17 @@
    there once (rutaAjusteOdyssey and moveSettingsToConfig, src/util.cpp). In homes of its own, made and deleted here: never the real
    one. Without windows or card. Run it from the repository root (it looks for the names in src/).
 
-     g++ -std=c++17 -O1 -Isrc tools/prueba_ajustes_config.cpp src/mako.cpp src/util.cpp src/idioma.cpp -o /tmp/ajustes_config -lpthread
+     g++ -std=c++17 -O1 -Isrc tools/prueba_ajustes_config.cpp src/ajuste.cpp src/mako.cpp src/util.cpp src/idioma.cpp -o /tmp/ajustes_config -lpthread
      /tmp/ajustes_config */
+#include "ajuste.h"
 #include "aspect.h"
 #include "depth_memory.h"
 #include "fg_memory.h"
 
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <csignal>
 #include <filesystem>
@@ -57,6 +60,56 @@ static bool clean(const fs::path &dir) {
 
 int main() {
   const bool root = ::geteuid() == 0;   /* the permissions say nothing to it */
+
+  {
+    const auto home = newHome();
+    const auto configFile = config(home) / "serve.conf";
+    const std::string original = std::string(128 << 10, '#') + "\noriginal = yes\n";
+    write(configFile, original);
+    constexpr int writers = 16;
+    int start[2];
+    if (::pipe(start) != 0) return 2;
+    std::vector<pid_t> children;
+    for (int index = 0; index < writers; ++index) {
+      const pid_t pid = ::fork();
+      if (pid < 0) return 2;
+      if (pid == 0) {
+        ::close(start[1]);
+        char signal;
+        if (::read(start[0], &signal, 1) != 1) ::_exit(2);
+        ::_exit(ajuste::fijarEnServeConf("section_" + std::to_string(index), "saved", nullptr) ? 0 : 1);
+      }
+      children.push_back(pid);
+    }
+    ::close(start[0]);
+    const char release[writers]{};
+    if (::write(start[1], release, sizeof release) != sizeof release) return 2;
+    ::close(start[1]);
+    bool saved = true;
+    for (pid_t child : children) {
+      int status = 0;
+      const pid_t reaped = ::waitpid(child, &status, 0);
+      saved = saved && reaped == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    }
+    const std::string contents = text(configFile);
+    const auto values = ajuste::leerServeConf();
+    check(saved && values.size() == writers + 1 && contents.rfind(original, 0) == 0 && clean(config(home)),
+          "simultaneous saves from separate processes keep every change and the original comments");
+
+    const auto backup = config(home) / "serve.conf.auterior";
+    const std::string beforeBackup = text(backup);
+    rlimit before{}, limited{};
+    ::getrlimit(RLIMIT_FSIZE, &before);
+    limited = before;
+    limited.rlim_cur = 64 << 10;
+    const auto oldSignal = std::signal(SIGXFSZ, SIG_IGN);
+    if (::setrlimit(RLIMIT_FSIZE, &limited) != 0) return 2;
+    const bool shortWrite = !ajuste::fijarEnServeConf("original", "changed", nullptr);
+    ::setrlimit(RLIMIT_FSIZE, &before);
+    std::signal(SIGXFSZ, oldSignal);
+    check(shortWrite && text(configFile) == contents && text(backup) == beforeBackup && clean(config(home)),
+          "a short write keeps both the working settings and their backup intact");
+  }
 
   { /* the list is the one in the code */
     std::set<std::string> used, known, state;

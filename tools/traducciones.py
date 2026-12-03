@@ -1678,6 +1678,7 @@ T = {
 "A Aplicar · B Cancelar": ("A Apply · B Cancel", "A Appliquer · B Annuler", "A Anwenden · B Abbrechen", "A 应用 · B 取消", "A 適用・B キャンセル"),
 "Ajustar ventana": ("Arrange window", "Ajuster la fenêtre", "Fenster anordnen", "调整窗口", "ウィンドウを調整"),
 "Botón central": ("Guide button", "Bouton Guide", "Guide-Taste", "中央键", "ガイドボタン"),
+"PERFILES DEL ESCRITORIO": ("DESKTOP PROFILES", "PROFILS DU BUREAU", "DESKTOP-PROFILE", "桌面配置", "デスクトッププロファイル"),
 }
 
 from traducciones_ru import RU

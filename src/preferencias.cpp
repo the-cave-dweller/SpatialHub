@@ -3188,6 +3188,14 @@ void cancelarTexto() { g_edit = Edicion{}; }
 
 namespace {
 std::string efectosDeQuien();   /* (v1.18) whose effects the tab shows (defined further down) */
+
+bool isGameEffectTarget(const std::string &target) {
+  return !target.empty() && target != efectos::kVideos && target != efectos::kDesktop;
+}
+
+std::string sharedEffectProfiles(const std::string &target) {
+  return target == efectos::kVideos || target == efectos::kDesktop ? target : std::string{};
+}
 }
 bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso) {
   if (g_edit.id.empty()) return false;
@@ -3208,7 +3216,8 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso) {
       return true;
     }
     const std::string appP = gameProfile ? clave.substr(13) : efectosDeQuien();
-    const std::string owner = gameProfile || appP == efectos::kVideos ? appP : std::string();
+    if (gameProfile && !isGameEffectTarget(appP)) return false;
+    const std::string owner = gameProfile ? appP : sharedEffectProfiles(appP);
     std::string err;
     if (efectos::guardarPerfil(owner, n, efectos::cargar(appP), &err)) {
       if (aviso) *aviso = idioma::trf("perfil «{}» guardado", {n});
@@ -3960,6 +3969,7 @@ float fabricaDe(const std::string &efecto, const efectos::Control &c, int comp) 
 }
 std::string nombreDeJuego(const std::vector<Juego> &juegos, const std::string &app) {
   if (app == efectos::kVideos) return idioma::tr("Vídeos");   /* (v1.18) the videos' effects, apart */
+  if (app == efectos::kDesktop) return idioma::tr("Escritorio");
   for (const Juego &j : juegos)
     if (j.id == app) return j.nombre;
   return app;
@@ -4217,6 +4227,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     }
   }
   const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;   /* empty: everybody's */
+  const bool specificGame = isGameEffectTarget(app);
   const std::string nombre = app.empty() ? std::string() : nombreDeJuego(juegos, app);
   efectos::Ajustes a = efectos::cargar(app);
   if (g_efectosPagina == 1) {
@@ -4235,8 +4246,8 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   if (!app.empty() && !(g_sobreVideo && app == efectos::kVideos)) {
     Hud::ItemPanel b;
     b.tipo = Hud::ItemPanel::Boton, b.rotulo = nombre;
-    b.nota = app == efectos::kVideos ? std::string(idioma::tr("Los vídeos llevan los suyos, aparte de los juegos"))
-                                     : std::string(idioma::tr(a.propio ? "Este juego tiene los suyos" : "Como todos los juegos: lo que cambies aquí será solo de este"));
+    if (app == efectos::kVideos) b.nota = idioma::tr("Los vídeos llevan los suyos, aparte de los juegos");
+    if (specificGame) b.nota = idioma::tr(a.propio ? "Este juego tiene los suyos" : "Como todos los juegos: lo que cambies aquí será solo de este");
     b.valorTexto = idioma::tr("Todos los juegos"), b.valor = true;   /* (v1.86) the same words as in Integraciones */
     pon(b, "efx:volver");
   } else if (app.empty()) {
@@ -4267,7 +4278,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       pon(j, "efx:abrir:" + g_juegoDelPanel);
     }
   }
-  if (!app.empty() && a.propio && app != efectos::kVideos) {
+  if (specificGame && a.propio) {
     Hud::ItemPanel t;
     t.tipo = Hud::ItemPanel::Boton, t.rotulo = idioma::tr("Volver a los de todos los juegos");
     t.nota = idioma::tr("Se borran los de este juego");
@@ -4296,16 +4307,14 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
           }
       }
     }
-    /* (v1.18) PROFILES (efectos.h): the games' or the videos', depending on whose settings these are. Folded; inside, each
-       one with its load button and its cross (two clicks delete it), and a field to save the current ones */
-    const bool deVideos = app == efectos::kVideos;
-    const bool specificGame = !app.empty() && !deVideos;
+    /* Each context has its own named library. A game's editor can also load shared game profiles. */
     auto profileRows = [&](const std::string &owner, bool own) {
       const std::vector<std::string> nombres = efectos::perfiles(owner);
       const std::string field = own ? "integ:perfil_juego:" + owner : "integ:perfil";
       Hud::ItemPanel sp;
       sp.tipo = Hud::ItemPanel::Seccion;
-      sp.rotulo = idioma::tr(own ? "Perfiles de este juego" : deVideos ? "PERFILES DE VÍDEOS" :
+      sp.rotulo = idioma::tr(own ? "Perfiles de este juego" : app == efectos::kVideos ? "PERFILES DE VÍDEOS" :
+            app == efectos::kDesktop ? "PERFILES DEL ESCRITORIO" :
             specificGame ? "Perfiles generales" : "PERFILES DE JUEGOS");
       sp.plegable = !own;
       sp.talCual = own || specificGame;
@@ -4331,7 +4340,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       }
     };
     if (specificGame) profileRows(app, true);
-    profileRows(deVideos ? efectos::kVideos : std::string(), false);
+    profileRows(sharedEffectProfiles(app), false);
   };
   if (carpeta.empty()) {
     Hud::ItemPanel in;
@@ -4682,9 +4691,9 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
   if (ownProfile || que.rfind("perfil:", 0) == 0) {
     const std::string n = que.substr(ownProfile ? 13 : 7);
     const std::string appP = g_efectosDe == "*" ? std::string() : g_efectosDe;
-    const bool specific = !appP.empty() && appP != efectos::kVideos && appP != efectos::kDesktop;
+    const bool specific = isGameEffectTarget(appP);
     if ((ownProfile && !specific) || (sub == 3 && specific && !ownProfile)) return false;
-    const std::string owner = ownProfile || appP == efectos::kVideos ? appP : std::string();
+    const std::string owner = ownProfile ? appP : sharedEffectProfiles(appP);
     const std::string marca = owner + ":" + n;
     if (sub == 3) {
       const long ahoraB = (long)std::time(nullptr);
@@ -4735,6 +4744,7 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
   }
   const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;
   if (que == "como_todos") {
+    if (!isGameEffectTarget(app)) return false;
     efectos::quitarPropios(app);
     if (aviso) *aviso = idioma::tr("este juego vuelve a los efectos de todos los juegos");
     return true;

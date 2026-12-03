@@ -314,16 +314,31 @@ static bool guardarEn(const std::string &ruta, const std::string &deQuien, const
     for (const auto &kv : e.valores) o << e.nombre << "." << kv.first << " = " << kv.second << "\n";
     for (const auto &kv : e.defs) o << e.nombre << "@" << kv.first << " = " << kv.second << "\n";
   }
-  const std::string tmp = ruta + ".nuevo";
-  {
-    std::ofstream f(tmp, std::ios::trunc);
-    if (!f || !(f << o.str())) {
-      if (err) *err = "no se pudo escribir " + tmp;
-      return false;
-    }
+  // Two editors may save different snapshots. Only a complete snapshot may replace the profile.
+  std::string tmp = ruta + ".nuevo.XXXXXX";
+  const int fd = ::mkstemp(tmp.data());
+  if (fd < 0) {
+    if (err) *err = "Could not create a temporary profile for " + ruta;
+    return false;
+  }
+  FILE *file = ::fdopen(fd, "w");
+  if (!file) {
+    ::close(fd);
+    ::unlink(tmp.c_str());
+    if (err) *err = "Could not open a temporary profile for " + ruta;
+    return false;
+  }
+  const std::string contents = o.str();
+  const bool written = std::fwrite(contents.data(), 1, contents.size(), file) == contents.size();
+  const bool closed = std::fclose(file) == 0;
+  if (!written || !closed) {
+    ::unlink(tmp.c_str());
+    if (err) *err = "Could not finish writing the profile for " + ruta;
+    return false;
   }
   if (std::rename(tmp.c_str(), ruta.c_str()) != 0) {
-    if (err) *err = "no se pudo poner " + ruta;
+    ::unlink(tmp.c_str());
+    if (err) *err = "Could not replace the effects settings at " + ruta;
     return false;
   }
   return true;
@@ -334,6 +349,8 @@ static std::string carpetaPerfiles(const std::string &owner) {
   const std::string root = rutaConfigOdyssey("effects") + "/perfiles/";
   if (owner.empty()) return root + "juegos";
   if (owner == kVideos) return root + "videos";
+  // Keep desktop presets saved by earlier versions in their original library.
+  if (owner == kDesktop) return root + "por-juego/game-desktop";
   // Encode reserved bytes without conflating distinct IDs or interpreting them as paths.
   std::string key = "game-";
   constexpr char hex[] = "0123456789abcdef";
