@@ -151,7 +151,7 @@ Usage: spatialhub COMMAND [OPTIONS]
   update                          Install the latest version for this distribution
   rollback [N]                   List saved versions or restore version N
   uninstall                       Remove the program and keep user settings
-  mako [status|install|remove|uninstall]
+  mako [status|install-layer|install|remove|uninstall]
                                   Manage MAKO frame generation; uninstall removes MAKO itself
 
 Display and viewer diagnostics:
@@ -3163,21 +3163,9 @@ static int cmdVolver(int argc, char **argv) {
 /* ---- `odysseyvk desinstalar` (v0.95) ---------------------------------------------------------- Removes the service, the
    menu launcher and the icon, the depth network and the downloaded source, and through pkexec the binary, the udev rule and
    the system's data. The configuration and the calibration in ~/.config/spatialhub stay, in case it is installed again. */
-/* (v1.93) the pacman packages that bring MAKO's layer (and the 32-bit one if it is there); empty = nobody knows who put it */
-static std::string makoPackages() {
-  std::string packages;
-  for (const std::string &l : {mako::biblioteca(), std::string("/usr/lib32/libmako-render.so")}) {
-    if (l.empty() || !fileExists(l)) continue;
-    if (FILE *f = ::popen(("pacman -Qqo " + comilla(l) + " 2>/dev/null").c_str(), "r")) {
-      char b[256];
-      while (std::fgets(b, sizeof b, f)) {
-        const std::string p = strTrim(b);
-        if (!p.empty() && packages.find(" " + p + " ") == std::string::npos) packages += " " + p + " ";
-      }
-      ::pclose(f);
-    }
-  }
-  return strTrim(packages);
+static std::string nativeRemovalCommand(const std::string &action, bool dry) {
+  const auto prefix = std::filesystem::path(selfPath()).parent_path().parent_path();
+  return "sh " + comilla((prefix / "lib/odysseyvk/install-native.sh").string()) + " " + action + (dry ? " --dry" : "");
 }
 /* (v1.93) `all` (or `todo`): with what the hub installed or manages besides itself (MAKO and its generator, the effects of the public
    sources, the downloads' caches). Rodolfo: «da un boton aparte que se llame desinstalar todo y quite cualquier complemento instalado por el
@@ -3185,10 +3173,6 @@ static std::string makoPackages() {
    line says `odysseyvk juego %command%` does not start. With Steam open they cannot be written (it would put them back on closing), so it is
    asked to be closed; `--force` goes on */
 static int cmdDesinstalar(int argc, char **argv) {
-  if (isNativePackage()) {
-    std::printf("%s\n", idioma::tr("Usa el gestor de paquetes de tu distribución."));
-    return 0;
-  }
   bool all = false, dry = false, force = false;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
@@ -3203,24 +3187,41 @@ static int cmdDesinstalar(int argc, char **argv) {
       std::fprintf(stderr, "[uninstall] close Steam first: its launch options use SpatialHub. Those games need it to start (--force to continue)\n");
       avisoEscritorio(idioma::tr("Cierra Steam antes de desinstalar"), idioma::tr("Las opciones de lanzamiento de tus juegos pasan por OdysseyVK y sin él no arrancarían: con Steam cerrado se limpian solas."));
       return 3;
-    } else {
-      std::string copy, err;
-      if (!integ::steamAbierto() && !integ::escribirSteam(lines, &copy, &err)) std::fprintf(stderr, "[uninstall] Steam's lines: %s\n", err.c_str());
-      else if (!copy.empty()) std::printf("[uninstall] Steam's lines are clean (what there was: %s)\n", copy.c_str());
     }
   }
-  std::string makoRoot;   /* MAKO's package, with the same password */
+  const bool native = isNativePackage();
+  const char *home = std::getenv("HOME");
+  const std::string casa = home ? home : "/tmp";
+  const std::string own = casa + "/.local/bin/mako-installer";
+  if (native) {
+    const bool running = !dry && service::active();
+    if (running && !service::stop()) {
+      std::fprintf(stderr, "[uninstall] Could not stop SpatialHub before package removal\n");
+      return 1;
+    }
+    if (std::system(nativeRemovalCommand(all ? "--remove-all" : "--remove", dry).c_str()) != 0) {
+      if (running && !service::start()) std::fprintf(stderr, "[uninstall] Could not restart SpatialHub\n");
+      std::fprintf(stderr, "[uninstall] The package manager did not remove SpatialHub\n");
+      if (!dry) avisoEscritorio(idioma::tr("SpatialHub sigue instalado"), idioma::tr("El gestor de paquetes no completó la desinstalación."));
+      return 1;
+    }
+  }
+  if (!dry && !lines.empty() && !integ::steamAbierto()) {
+    std::string copy, err;
+    if (!integ::escribirSteam(lines, &copy, &err)) std::fprintf(stderr, "[uninstall] Steam's lines: %s\n", err.c_str());
+    else if (!copy.empty()) std::printf("[uninstall] Steam's lines are clean (what there was: %s)\n", copy.c_str());
+  }
+  bool addonsRemoved = true;
   if (all) {
-    const char *h = std::getenv("HOME");
-    const std::string own = std::string(h ? h : "") + "/.local/bin/mako-installer";
     if (fileExists(own)) {
       std::printf("[uninstall] MAKO: %s --uninstall\n", own.c_str());
-      if (!dry && std::system((comilla(own) + " --uninstall").c_str()) != 0) std::fprintf(stderr, "[uninstall] MAKO's uninstaller did not end well\n");
-    } else if (const std::string packages = makoPackages(); !packages.empty()) {
-      std::printf("[uninstall] MAKO: pacman -R %s\n", packages.c_str());
-      makoRoot = "pacman -R --noconfirm " + packages + "; ";
-    } else if (!mako::biblioteca().empty()) {
-      std::fprintf(stderr, "[uninstall] MAKO stays: nobody knows who put %s\n", mako::biblioteca().c_str());
+      if (!dry && std::system(("MAKO_INSTALLER_ASSUME_YES=1 " + comilla(own) + " --uninstall").c_str()) != 0) {
+        std::fprintf(stderr, "[uninstall] MAKO's uninstaller did not complete\n");
+        addonsRemoved = false;
+      }
+    } else if (!native && !mako::biblioteca().empty()) {
+      addonsRemoved = std::system(nativeRemovalCommand("--remove-mako", dry).c_str()) == 0;
+      if (!addonsRemoved) return 1;
     }
     /* the effects of the public sources: those whose content is theirs (what was edited, or put by hand, stays) */
     for (const auto &[id, state] : efectos::leerFuentes()) {
@@ -3234,17 +3235,15 @@ static int cmdDesinstalar(int argc, char **argv) {
     }
   }
   if (dry) {
-    std::printf("[uninstall] and the program, its service, its layers, the networks, MAKO FG and the kept versions%s. The settings stay in %s\n", all ? ", with the caches" : "", confdir::ofHome().c_str());
+    std::printf("[uninstall] and the program, its service, its layers, the networks and the kept versions%s. The settings stay in %s\n", all ? ", with MAKO FG and the caches" : "", confdir::ofHome().c_str());
     return 0;
   }
-  const char *home = std::getenv("HOME");
-  const std::string casa = home ? home : "/tmp";
   char propio[512] = {0};
   const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
   std::string bin = n > 0 ? std::string(propio, (size_t)n) : std::string("/usr/local/bin/spatialhub");
   const std::string bindir = bin.substr(0, bin.rfind('/'));
   const std::string prefijo = bindir.substr(0, bindir.rfind('/'));
-  avisoEscritorio(idioma::tr("Desinstalando OdysseyVK"), idioma::tr("Se pide tu clave para quitar el programa del sistema."));
+  if (!native) avisoEscritorio(idioma::tr("Desinstalando OdysseyVK"), idioma::tr("Se pide tu clave para quitar el programa del sistema."));
   service::removeFiles();
   wallpaper::restoreAll();   /* (v1.96) each desktop, its own wallpaper back */
   screensavers::giveKdeIdleBack();   /* (2.0) and KDE's lock and screen, what was moved after the screen saver */
@@ -3262,18 +3261,17 @@ static int cmdDesinstalar(int argc, char **argv) {
   std::system(("rm -f " + comilla(datos + "/vulkan/implicit_layer.d/VkLayer_odysseyvk_capa.json")).c_str());
   /* (v1.18) MAKO's counter and its meta-layer, and the MAKO FG that was installed from OdysseyVK */
   std::system(("rm -f " + comilla(datos + "/vulkan/implicit_layer.d/VkLayer_odysseyvk_mako_contado.json") + " " +
-               comilla(datos + "/vulkan/explicit_layer.d/VkLayer_odysseyvk_contador.json") + "; rm -rf " +
-               comilla(datos + "/odysseyvk/mako-fg")).c_str());
+               comilla(datos + "/vulkan/explicit_layer.d/VkLayer_odysseyvk_contador.json")).c_str());
   if (all) {   /* the caches of what was downloaded, and what MAKO FG left half way */
     const char *xc = std::getenv("XDG_CACHE_HOME");
     std::system(("rm -rf " + comilla((xc && *xc ? std::string(xc) : casa + "/.cache") + "/odysseyvk") + " " + comilla(datos + "/odysseyvk")).c_str());
   }
-  const std::string raiz = "pkexec sh -c " + comilla(makoRoot + "rm -f " + comilla(bindir + "/odysseyvk") + " " + comilla(bindir + "/odysseyvk-panel") + " " + comilla(bindir + "/odysseyvk-ajustes") +
+  const std::string raiz = "pkexec sh -c " + comilla("rm -f " + comilla(bindir + "/odysseyvk") + " " + comilla(bindir + "/odysseyvk-panel") + " " + comilla(bindir + "/odysseyvk-ajustes") +
                                                       " " + comilla(bindir + "/spatialhub") + " " + comilla(bindir + "/spatialhub-panel") +
                                                       " " + comilla(bindir + "/spatialhub-workshop") +
                                                       " /etc/udev/rules.d/70-odysseyvk.rules /etc/modules-load.d/odysseyvk.conf; rm -rf " + comilla(prefijo + "/share/odysseyvk") +
                                                       " " + comilla(prefijo + "/lib/odysseyvk"));
-  const int rc = std::system(raiz.c_str());
+  const int rc = native ? 0 : std::system(raiz.c_str());
   /* the state goes away, but nothing the user chose goes with it: a setting that had not been used since it changed folder is
      moved now, and if it cannot be, the state stays */
   std::vector<std::string> left = moveSettingsToConfig();
@@ -3285,7 +3283,7 @@ static int cmdDesinstalar(int argc, char **argv) {
   /* ours is always under HOME: XDG_CONFIG_HOME, which `conf` follows, has no say in rutaConfigOdyssey */
   avisoEscritorio(idioma::tr(rc == 0 ? "OdysseyVK desinstalado" : "OdysseyVK: quedó el programa del sistema"),
                   rc == 0 ? idioma::trf("Tu configuración sigue en {}.", {confdir::in(casa + "/.config")}) : idioma::trf("No se dio la clave: queda {} y la regla udev.", {bin}));
-  return rc == 0 ? 0 : 1;
+  return rc == 0 && addonsRemoved ? 0 : 1;
 }
 
 static int cmdMapa(int argc, char **argv) {
@@ -4347,6 +4345,16 @@ static int cmdMako(int argc, char **argv) {
     std::printf("lsfg-vk (el Lossless Scaling de Linux): %s\n", mako::lsfgVkInstalado() ? "instalado; donde manda MAKO se apaga con DISABLE_LSFGVK=1" : "no esta instalado");
     return dll.empty() || !err.empty() ? 1 : 0;
   }
+  if (que == "install-layer") {
+    if (mako::instalado()) {
+      std::printf("MAKO Renderer is already installed\n");
+      return 0;
+    }
+    const auto helper = std::filesystem::path(selfPath()).parent_path().parent_path() / "lib/odysseyvk/install-mako.sh";
+    const bool ok = std::system(("sh " + comilla(helper.string())).c_str()) == 0 && mako::instalado(true);
+    avisoEscritorio("MAKO Renderer", idioma::tr(ok ? "MAKO Renderer instalado" : "No se pudo instalar MAKO Renderer."));
+    return ok ? 0 : 1;
+  }
   if (que == "instalar" || que == "install") {
     std::printf("MAKO FG %s: %ld bytes de %s\n  a %s\n", mako::kVersionGenerador, mako::bytesGenerador(),
                 mako::origenGenerador().c_str(), mako::carpetaGenerador().c_str());
@@ -4383,7 +4391,6 @@ static int cmdMako(int argc, char **argv) {
   if (que == "desinstalar" || que == "uninstall") {
     avisoEscritorio(idioma::tr("Desinstalando MAKO"), idioma::tr("Se pide tu clave para quitar su paquete del sistema."));
     std::string err;
-    if (!mako::hostPropio().empty() && !mako::quitarGenerador(&err)) std::fprintf(stderr, "MAKO FG: %s\n", err.c_str());
     const char *home = std::getenv("HOME");
     const std::string suyo = std::string(home ? home : "") + "/.local/bin/mako-installer";
     const std::string lib = mako::biblioteca();
@@ -4391,16 +4398,14 @@ static int cmdMako(int argc, char **argv) {
     std::string como = "nada que quitar";
     if (fileExists(suyo)) {
       como = suyo + " --uninstall";
-      rc = std::system((comilla(suyo) + " --uninstall").c_str());
+      rc = std::system(("MAKO_INSTALLER_ASSUME_YES=1 " + comilla(suyo) + " --uninstall").c_str());
     } else if (!lib.empty()) {
-      const std::string paquetes = makoPackages();
-      if (!paquetes.empty()) {
-        como = "pacman -R " + paquetes;
-        rc = std::system(("pkexec pacman -R --noconfirm " + paquetes).c_str());
-      } else {
-        como = "no se sabe quien puso " + lib;
-        rc = 1;
-      }
+      como = nativeRemovalCommand("--remove-mako", false);
+      rc = std::system(como.c_str());
+    }
+    if (rc == 0 && !mako::hostPropio().empty() && !mako::quitarGenerador(&err)) {
+      std::fprintf(stderr, "[uninstall] MAKO FG: %s\n", err.c_str());
+      rc = 1;
     }
     std::printf("MAKO: %s → %s\n", como.c_str(), rc == 0 ? "hecho" : "no se quito");
     avisoEscritorio(idioma::tr(rc == 0 ? "MAKO desinstalado" : "MAKO no se quitó"),
@@ -4409,7 +4414,7 @@ static int cmdMako(int argc, char **argv) {
     return rc == 0 ? 0 : 1;
   }
   if (que != "estado" && que != "status") {
-    std::fprintf(stderr, "Usage: spatialhub mako [status|install|remove|uninstall]\n");
+    std::fprintf(stderr, "Usage: spatialhub mako [status|install-layer|install|remove|uninstall]\n");
     return 2;
   }
   const std::string sis = mako::hostSistema(), propio = mako::hostPropio(), juegos = mako::hostParaJuegos();

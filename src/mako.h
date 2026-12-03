@@ -21,7 +21,7 @@
 namespace mako {
 
 /* MAKO's layer is on the machine (its implicit layer manifest) */
-bool instalado();
+bool instalado(bool refresh = false);
 
 /* ---- MAKO FG, MAKO's own generator ----
    A separate program, mako-fg-host (19 MB, with the V1.24 model inside), which MAKO's layer starts for each game. Rodolfo's
