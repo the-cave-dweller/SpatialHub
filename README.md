@@ -31,6 +31,15 @@ From a source checkout, run `./install.sh` to build and install. If you already 
 
 </details>
 
+## New in 2.6
+
+- **3D follows what's on screen.** The viewer holds the image through mode changes. If a video stays fullscreen when you focus another display, it can switch to capturing the video's display and return to the video window when it regains focus.
+- **More layers on the desktop.** Windows in the middle get their own depth. Full 3D can recover part of a covered window when the view exposes it to the side, above or below. Recenter head position takes a new reading from the hub.
+- **The right display for each task.** The tray icon and Ctrl+Shift+Space open the hub on the active viewer's display. Games launch on the display you picked for play. Ctrl+Shift+9 opens the depth view on the active display, including a secondary 2D display.
+- **Navigate the whole hub with a controller.** The wheel opens controls for each mode. Test and remap your controller from its tab. In Steam games, you choose when to open the Steam overlay.
+
+[Read all the 2.6 changes](CAMBIOS.md)
+
 ## Depth from the game itself
 
 In supported Vulkan titles, SpatialHub reads the depth map the game produces as it draws the scene. The map already separates a character from the wall behind them. If a game doesn't expose its depth, you can convert it from the image.
@@ -43,6 +52,20 @@ In supported Vulkan titles, SpatialHub reads the depth map the game produces as 
 - **HDR per eye.** The runtime converts color before weaving the two views to keep one eye's light from leaking into the other. The viewer continues to use the display's calibration.
 
 <p align="center"><img src="docs/img/readme/hdr.svg" width="960" alt="How the runtime converts color for each eye before weaving both views for the lens."></p>
+
+<p align="center"><img src="docs/img/readme/corners.svg" width="960" alt="The four corners of the display optical correction compared with the previous calculation."></p>
+
+## Smooth edges in motion
+
+<p align="center"><img src="docs/img/readme/edges-motion.png" width="960" alt="The jagged and smooth edges of a moving post, enlarged to compare what one eye sees."></p>
+<p align="center"><sub>In this test scene, misplaced points next to the post's edge dropped from 27% to 3%. The image shows one eye's view at double scale.</sub></p>
+
+In **2.6**, Native and DLSS compare edges in the image with recent depth maps from the game. At a sharp silhouette, the viewer fills the revealed area with color from the nearby background. This reduces the streak that can appear when an object's color stretches across the gap.
+
+<p align="center"><img src="docs/img/readme/dlss-and-use.png" width="960" alt="The same frame from Raji using DLSS depth on the left and depth read from the game on the right."></p>
+<p align="center"><sub>Raji. The median difference between the two maps was 0.02% of the depth range in this test.</sub></p>
+
+[How the maps are aligned and measured](docs/PROFUNDIDAD-FSR.md)
 
 ## Full 3D on the desktop
 
@@ -74,13 +97,19 @@ On a standard display, **ShaderHub** supplies depth maps to the shaders that nee
   <img src="docs/img/readme/panel-shaderhub.png" width="454" alt="The red ShaderHub panel on a standard display">
 </p>
 
-## The hub and controller
+## Ultrawide and multiple displays
 
-The hub brings together covers from Steam, Heroic, Lutris and Faugus. Choose a target display before launching a game. On ultrawide displays, the library and settings can stay visible side by side.
+<p align="center"><img src="docs/img/readme/wide.svg" width="960" alt="The hub on 21:9 and 32:9 ultrawide displays, with game covers on one side and settings on the other."></p>
+
+On **21:9 and 32:9**, game covers and settings can stay visible at the same time. The hub adapts to the space available on each display. Choose the screen for your games from its tab. If the hub is open on a different screen, the destination display shows a notice.
+
+## Full controller navigation
+
+The hub brings together covers from Steam, Heroic, Lutris and Faugus. Use the D-pad to move through the library and Settings, A to confirm and B to go back. The left stick moves the cursor and the right stick scrolls pages. In Effects, the triggers move the live comparison.
 
 The Guide button opens a **wheel** on the desktop, in video and in games. Select with the left stick and confirm with A. From the wheel you can open Effects, Diagnostics or the Steam overlay in a Steam game. The **Gamepad** tab tests buttons, axes and rumble and saves controls per mode.
 
-- **Desktop.** The left stick moves the cursor, the D-pad selects and the right stick scrolls. Start toggles between a maximized window and its previous size.
+- **Desktop.** The wheel lets you move and resize windows that support it. Start toggles between a maximized window and its previous size.
 - **Video.** In YouTube, the triggers skip back and forward. LB and RB change the volume. B takes you back to video from Effects.
 - **Game.** One View press goes to the game. Press twice to open the side guide and hand the controller to the hub. If Guide is assigned to SpatialHub, B or Guide can close the Steam overlay.
 
