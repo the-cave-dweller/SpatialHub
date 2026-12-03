@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <limits.h>
 
 static void say(std::string *err, const std::string &text) {
@@ -103,10 +104,12 @@ std::string Camera::powerState(const std::string &device) {
 
 bool Camera::open(const std::string &device, std::string *err) {
   close();
+  errorCode_ = 0;
   int fd = ::open(device.c_str(), O_RDWR | O_CLOEXEC);
   if (fd < 0) {
+    errorCode_ = errno;
     char buf[256];
-    std::snprintf(buf, sizeof buf, "no se pudo abrir %s: %s", device.c_str(), std::strerror(errno));
+    std::snprintf(buf, sizeof buf, "no se pudo abrir %s: %s", device.c_str(), std::strerror(errorCode_));
     say(err, buf);
     err_ = buf;
     return false;
@@ -162,6 +165,7 @@ void Camera::close() {
 }
 
 bool Camera::setFormat(int width, int height, const std::string &fourcc, int fps, std::string *err) {
+  errorCode_ = 0;
   if (fd_ < 0) {
     say(err, "la camara no esta abierta");
     return false;
@@ -176,7 +180,7 @@ bool Camera::setFormat(int width, int height, const std::string &fourcc, int fps
   fmt.fmt.pix.pixelformat = fourccCode(fourcc);
   fmt.fmt.pix.field = V4L2_FIELD_NONE;
   if (ioctl(fd_, VIDIOC_S_FMT, &fmt) < 0) {
-    const int e = errno;
+    const int e = errorCode_ = errno;
     char buf[420];
     std::snprintf(buf, sizeof buf, "VIDIOC_S_FMT %dx%d %s: %s", width, height, fourcc.c_str(),
                   std::strerror(e));
@@ -215,7 +219,9 @@ bool Camera::setFormat(int width, int height, const std::string &fourcc, int fps
   req.count = 4;
   req.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
   req.memory = V4L2_MEMORY_MMAP;
-  if (ioctl(fd_, VIDIOC_REQBUFS, &req) < 0 || req.count < 2) {
+  const int requested = ioctl(fd_, VIDIOC_REQBUFS, &req);
+  if (requested < 0 || req.count < 2) {
+    if (requested < 0) errorCode_ = errno;
     char buf[200];
     std::snprintf(buf, sizeof buf, "VIDIOC_REQBUFS: %s (pidio %u tampones)", std::strerror(errno),
                   req.count);
@@ -265,14 +271,16 @@ bool Camera::setFormat(int width, int height, const std::string &fourcc, int fps
 }
 
 bool Camera::start(std::string *err) {
+  errorCode_ = 0;
   if (fd_ < 0 || maps_.empty()) {
     say(err, "no hay formato ni tampones preparados");
     return false;
   }
   v4l2_buf_type type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
   if (ioctl(fd_, VIDIOC_STREAMON, &type) < 0) {
+    errorCode_ = errno;
     char buf[200];
-    std::snprintf(buf, sizeof buf, "VIDIOC_STREAMON: %s", std::strerror(errno));
+    std::snprintf(buf, sizeof buf, "VIDIOC_STREAMON: %s", std::strerror(errorCode_));
     say(err, buf);
     err_ = buf;
     return false;
@@ -397,10 +405,53 @@ bool Camera::usbIds(const std::string &device, std::string *id) {
   return false;
 }
 
+std::string Camera::deviceName(const std::string &device) {
+  return leyerPequeno("/sys/class/video4linux/" + nombreNodo(device) + "/name");
+}
+
+static bool knownMonitor(const std::string &device) {
+  std::string usb;
+  return nombreEsDelMonitor(Camera::deviceName(device)) ||
+         (Camera::usbIds(device, &usb) && stereoById(usb));
+}
+
+static bool hasStereoMode(const std::string &device) {
+  for (const Camera::Mode &mode : Camera::modes(device))
+    if (mode.height > 0 && mode.width == 2 * mode.height && mode.width >= 1024) return true;
+  return false;
+}
+
+static bool knownTrialMonitor(const std::string &device) {
+  std::string usb;
+  const supported::Monitor *monitor = Camera::usbIds(device, &usb) ? supported::byCamera(usb) : nullptr;
+  return monitor && !monitor->confirmed && supported::usable(*monitor);
+}
+
+static bool primaryVideoNode(const std::string &device) {
+  // UVC exposes the image stream at index 0 and may also expose a metadata node for the same camera.
+  const std::string index = leyerPequeno("/sys/class/video4linux/" + nombreNodo(device) + "/index");
+  return index.empty() || index == "0";
+}
+
+static std::vector<std::string> cameraNodes() {
+  std::vector<std::string> devices;
+  std::error_code error;
+  std::filesystem::directory_iterator entry("/sys/class/video4linux", error), end;
+  while (!error && entry != end) {
+    const std::string name = entry->path().filename().string();
+    if (name.compare(0, 5, "video") == 0) devices.push_back("/dev/" + name);
+    entry.increment(error);
+  }
+  std::sort(devices.begin(), devices.end(), [](const std::string &a, const std::string &b) {
+    return a.size() == b.size() ? a < b : a.size() < b.size();
+  });
+  return devices;
+}
+
 bool Camera::describe(const std::string &device, Info *out) {
   Info i;
   i.path = device;
-  i.nombre = leyerPequeno("/sys/class/video4linux/" + nombreNodo(device) + "/name");
+  i.nombre = deviceName(device);
   while (!i.nombre.empty() && isspace((unsigned char)i.nombre.back())) i.nombre.pop_back();
   usbIds(device, &i.usb);
   /* First the name and the id: nothing has to be opened to know whether it is the monitor's, and opening a busy node may
@@ -441,8 +492,7 @@ bool Camera::describe(const std::string &device, Info *out) {
 
 std::vector<Camera::Info> Camera::listar() {
   std::vector<Info> out;
-  for (int i = 0; i < 10; i++) {
-    const std::string node = "/dev/video" + std::to_string(i);
+  for (const auto &node : cameraNodes()) {
     Info info;
     if (describe(node, &info)) out.push_back(info);
   }
@@ -450,81 +500,33 @@ std::vector<Camera::Info> Camera::listar() {
 }
 
 bool Camera::esEstereoDelMonitor(const std::string &device) {
-  /* 1) the name the driver announces: "3D Stereo WebCam" on the monitor's */
-  char texto[160] = {};
-  const std::string sys = "/sys/class/video4linux/" + nombreNodo(device) + "/name";
-  FILE *f = std::fopen(sys.c_str(), "rb");
-  if (f) {
-    if (std::fgets(texto, sizeof texto, f)) {
-      std::string nombre(texto);
-      for (char &car : nombre) car = (char)std::tolower((unsigned char)car);
-      if (nombre.find("stereo") != std::string::npos || nombre.find("3d") != std::string::npos) {
-        std::fclose(f);
-        return true;
-      }
-    }
-    std::fclose(f);
-  }
-  /* 2) the USB id of the device the UVC interface hangs from */
-  std::string dir;
-  if (usbSysfs(device, &dir)) {
-    std::string ruta = dir;
-    for (int subidas = 0; subidas < 8 && ruta != "/" && !ruta.empty(); subidas++) {
-      char vid[32] = {}, pid[32] = {};
-      FILE *fv = std::fopen((ruta + "/idVendor").c_str(), "rb");
-      FILE *fp = std::fopen((ruta + "/idProduct").c_str(), "rb");
-      const bool leido = fv && fp && std::fgets(vid, sizeof vid, fv) && std::fgets(pid, sizeof pid, fp);
-      if (fv) std::fclose(fv);
-      if (fp) std::fclose(fp);
-      if (leido) {
-        std::string v(vid), p(pid);
-        while (!v.empty() && isspace((unsigned char)v.back())) v.pop_back();
-        while (!p.empty() && isspace((unsigned char)p.back())) p.pop_back();
-        if (stereoById(v + ":" + p)) return true;
-      }
-      const size_t barra = ruta.find_last_of('/');
-      ruta = barra == std::string::npos ? std::string() : ruta.substr(0, barra);
-    }
-  }
-  /* 3) the usual signs: a mode twice as wide as tall is the two views side by side, which only the monitor's camera has */
-  for (const Mode &m : modes(device))
-    if (m.height > 0 && m.width == 2 * m.height && m.width >= 1024) return true;
-  return false;
+  return knownMonitor(device) || hasStereoMode(device);
 }
 
-bool Camera::pickDevice(std::string &dev, std::string *err) {
-  if (!dev.empty()) return true;
-  std::string alterno, ofCandidate;   /* the camera of a candidate on trial: its name is not known, its USB id is */
-  for (int i = 0; i < 10; i++) {
-    const std::string node = "/dev/video" + std::to_string(i);
-    const std::string sys = "/sys/class/video4linux/video" + std::to_string(i) + "/name";
-    char texto[160] = {};
-    FILE *f = std::fopen(sys.c_str(), "rb");
-    bool buena = false;
-    if (f) {
-      if (std::fgets(texto, sizeof texto, f)) {
-        std::string nombre(texto);
-        for (char &c : nombre) c = (char)std::tolower((unsigned char)c);
-        buena = nombre.find("stereo") != std::string::npos || nombre.find("3d") != std::string::npos;
-      }
-      std::fclose(f);
-    }
-    if (buena) {
-      dev = node;
-      return true;
-    }
-    if (ofCandidate.empty()) {
-      std::string usb;
-      const supported::Monitor *m = usbIds(node, &usb) ? supported::byCamera(usb) : nullptr;
-      if (m && !m->confirmed && supported::usable(*m) && !modes(node).empty()) ofCandidate = node;
-    }
-    if (alterno.empty() && !modes(node).empty()) alterno = node;
-  }
-  if (!ofCandidate.empty()) alterno = ofCandidate;
-  if (!alterno.empty()) {
-    dev = alterno;
-    return true;
-  }
-  say(err, "no se encontro ninguna camara de video (/dev/video*)");
-  return false;
+std::string Camera::monitorDevice(const std::string &preferred) {
+  if (!preferred.empty() && primaryVideoNode(preferred) && knownMonitor(preferred)) return preferred;
+  const auto devices = cameraNodes();
+  for (const auto &device : devices)
+    if (primaryVideoNode(device) && knownMonitor(device)) return device;
+  const auto trialMonitor = [](const std::string &device) {
+    return knownTrialMonitor(device) && !modes(device).empty();
+  };
+  if (!preferred.empty() && trialMonitor(preferred)) return preferred;
+  for (const auto &device : devices)
+    if (trialMonitor(device)) return device;
+  return {};
+}
+
+std::string Camera::webcamDevice(const std::string &preferred) {
+  const auto usableWebcam = [](const std::string &device) {
+    if (knownMonitor(device) || knownTrialMonitor(device)) return false;
+    const auto formats = modes(device);
+    return !formats.empty() && std::none_of(formats.begin(), formats.end(), [](const Mode &mode) {
+      return mode.height > 0 && mode.width == 2 * mode.height && mode.width >= 1024;
+    });
+  };
+  if (!preferred.empty() && usableWebcam(preferred)) return preferred;
+  for (const auto &device : cameraNodes())
+    if (usableWebcam(device)) return device;
+  return {};
 }

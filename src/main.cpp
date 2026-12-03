@@ -795,7 +795,7 @@ static int cmdHeadStream(int argc, char **argv) {
   if (!fake) {
     TrackFeedOptions fo;
     fo.model = fo.set.model = defaultModelPath();
-    if (hasFlag(argc, argv, "--webcam")) fo.fuerzaMono = 1;   /* a normal camera, by the face's width */
+    fo.webcamOnly = hasFlag(argc, argv, "--webcam");
     std::string e;
     if (!feed.start(fo, &e)) {
       std::fprintf(stderr, "[rastreo] %s\n", e.c_str());
@@ -5758,7 +5758,6 @@ struct ServeCfg {
   bool rastreo = false;       /* pasar --track al visor: la camara IR del monitor sigue los ojos */
   float suavizado = 0.0f;     /* 0 = el valor de fabrica del visor (0,35); menor = responde antes */
   std::string camara;         /* dispositivo concreto; vacio = elegir el mejor */
-  std::string mono = "auto";  /* si = webcam normal por la cara; no = la camara del monitor; auto = mirar cual es */
   double campo = 65.0;        /* campo horizontal de la webcam, en grados */
   double cara = 140.0;        /* ancho de cara de oreja a oreja: el numero de Samsung (tracker-ft_
                                    user.ini, FaceWidth_mm=140). Ojo: el hub pasa este valor al visor, asi que
@@ -5921,10 +5920,6 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "nuestra") cfg.nuestra = expansionRuta(v);
     else if (k == "rastreo") cfg.rastreo = (v == "si" || v == "on" || v == "1" || v == "track");
     else if (k == "camara") cfg.camara = v;
-    else if (k == "mono") {
-      const std::string m = strLower(v);
-      cfg.mono = (m == "si" || m == "no" || m == "auto") ? m : "auto";
-    }
     else if (k == "texto") {
       const std::string t = strLower(v);
       cfg.texto = (t == "si" || t == "no" || t == "auto") ? t : "auto";
@@ -6333,8 +6328,6 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       /* with an ordinary webcam the distance comes from the face's size: the field and the face width can be adjusted from
          serve.conf without rebuilding. In legacy mode none of this is passed: there the face is measured with the two views
          of the monitor's camera, with the wide margin of reprojection error. */
-      if (!pila->camara.empty()) { args.push_back("--track-dev"); args.push_back(pila->camara); }
-      if (!pila->mono.empty() && pila->mono != "auto") { args.push_back("--track-mono"); args.push_back(pila->mono); }
       char valor[32];
       std::snprintf(valor, sizeof valor, "%.1f", pila->campo);
       args.push_back("--track-campo");
@@ -8954,7 +8947,7 @@ static int cmdServe(int argc, char **argv) {
     {
       std::map<std::string, double> ordenes;
       std::string modeloCanal;
-      std::map<std::string, std::string> palabras;   /* the orders that carry a word: camara, mono */
+      std::map<std::string, std::string> palabras;
       if (lectorOrden.cambio(ordenes, modeloCanal, &palabras)) {
         const auto it = ordenes.find("overlay");
         /* The FIRST time we look at the file when the service starts is not a change: it may bring an old order from when
@@ -8998,44 +8991,18 @@ static int cmdServe(int argc, char **argv) {
             ::kill(hijo, SIGTERM);
           }
         }
-        /* The Facetracking's camera: `camara = /dev/videoN` and, if needed, `mono = si|no|auto`. The settings window also
-           leaves the choice written in serve.conf, so here it is only necessary for the watcher to remember it for the next
-           session: the viewer has the camera open, and changing it in the middle of a session would mean closing it and
-           opening another with the tracking on top. */
-        bool elegida = false;
-        std::string antesCamara = cfg.camara, antesMono = cfg.mono;
+        // Remember the preferred path for the next viewer. The current viewer owns its stream.
         const auto ic = palabras.find("camara");
-        if (ic != palabras.end() && ic->second != cfg.camara) { cfg.camara = ic->second; elegida = true; }
-        const auto im = palabras.find("mono");
-        if (im != palabras.end()) {
-          const std::string m = strLower(im->second);
-          const std::string fijo = (m == "si" || m == "no") ? m : "auto";
-          if (fijo != cfg.mono) { cfg.mono = fijo; elegida = true; }
-        }
-        if (elegida && !primerOrden) {
-          Camera::Info info;
-          const bool sabe = !cfg.camara.empty() && Camera::describe(cfg.camara, &info);
-          std::string como = cfg.camara.empty() ? "la que encuentre el visor" : cfg.camara;
-          if (sabe) {
-            como += " (" + (info.nombre.empty() ? std::string("sin nombre") : info.nombre);
-            if (!info.usb.empty()) como += " " + info.usb;
-            if (!info.modos.empty()) {
-              char dim[48];
-              std::snprintf(dim, sizeof dim, ", %dx%d", info.modos.front().width, info.modos.front().height);
-              como += dim;
-            }
-            como += info.esMonitor ? ", estereo del monitor)" : ", webcam aparte)";
-          } else if (!cfg.camara.empty()) {
-            como += " · ojo: no se pudo abrir)";
+        if (ic != palabras.end() && ic->second != cfg.camara) {
+          const std::string previous = cfg.camara;
+          cfg.camara = ic->second;
+          if (!primerOrden) {
+            std::printf("[serve] preferred tracking camera for the next session: %s\n",
+                        cfg.camara.empty() ? "automatic" : cfg.camara.c_str());
+            std::fflush(stdout);
+            ajuste::registrar("camara", previous.empty() ? "-" : previous,
+                              cfg.camara.empty() ? "-" : cfg.camara, redActiva, "the settings window");
           }
-          std::printf("[serve] camara del Facetracking ahora %s. Vale para la PROXIMA sesion: la actual"
-                      " sigue con la que tenia abierta (%s)\n", como.c_str(),
-                      cfg.rastreo ? "el visor la tiene cogida" : "sin rastreo pedido");
-          std::fflush(stdout);
-          ajuste::registrar("camara", antesCamara.empty() ? "-" : antesCamara,
-                            cfg.camara.empty() ? "-" : cfg.camara, redActiva, "la ventana de ajustes");
-          if (antesMono != cfg.mono)
-            ajuste::registrar("mono", antesMono, cfg.mono, redActiva, "la ventana de ajustes");
         }
         primerOrden = false;
       }
