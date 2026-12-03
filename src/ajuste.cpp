@@ -12,8 +12,10 @@
 #include <cstring>
 #include <ctime>
 #include <filesystem>
+#include <memory>
 #include <sstream>
 #include <system_error>
+#include <sys/file.h>
 #include <unistd.h>
 
 namespace ajuste {
@@ -371,12 +373,37 @@ std::map<std::string, double> valoresFabrica() {
 }
 
 bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::string *err) {
-  /* serve.conf is where the choice of camera and other start settings really live: ONE line is changed and the rest is left
-     as it is, comments included. If the key was not there, it is added at the end. Before touching it a copy is left in
-     `serve.conf.auterior`, in case the new choice leaves the tracking without a camera and one has to go back. */
   const std::string ruta = rutaServeConf();
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(ruta).parent_path(), ec);
+  if (ec) {
+    if (err) *err = "Could not create the settings folder: " + ec.message();
+    return false;
+  }
+  // Lock a separate file: renaming serve.conf replaces its inode. Hold this
+  // lock from the initial read through the backup and the final replacement.
+  const std::string lockPath = ruta + ".lock";
+  const auto closeLock = [](FILE *file) { std::fclose(file); };
+  std::unique_ptr<FILE, decltype(closeLock)> lock(std::fopen(lockPath.c_str(), "ae"), closeLock);
+  if (!lock) {
+    if (err) *err = "Could not open the settings lock: " + std::string(std::strerror(errno));
+    return false;
+  }
+  int locked;
+  do {
+    locked = ::flock(::fileno(lock.get()), LOCK_EX);
+  } while (locked != 0 && errno == EINTR);
+  if (locked != 0) {
+    if (err) *err = "Could not lock the settings: " + std::string(std::strerror(errno));
+    return false;
+  }
+
   std::string contenido;
   const bool existia = readSmallFile(ruta, contenido);
+  if (!existia && (std::filesystem::exists(ruta, ec) || ec)) {
+    if (err) *err = "Could not read the existing settings: " + ruta;
+    return false;
+  }
   std::vector<std::string> lineas;
   size_t inicio = 0;
   while (inicio <= contenido.size()) {
@@ -408,26 +435,30 @@ bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::s
   for (size_t i = 0; i < lineas.size(); i++)
     if (i + 1 < lineas.size() || !lineas[i].empty()) salida += lineas[i] + "\n";
 
-  std::error_code ec;
-  std::filesystem::create_directories(std::filesystem::path(ruta).parent_path(), ec);
-  if (existia) {
-    /* The backup's name has carried a "u" (auterior) since it exists and that is how the README and the settings window
-       announce it; here ".anterior" was written, so from v0.57 on there were two files in ~/.config/spatialhub: the new
-       little backup and the old one the documentation promised. The usual name is written. (`preferencias.log` does rotate
-       to `.anterior`: they are different things and no other name was promised there.) */
-    std::filesystem::copy_file(ruta, ruta + ".auterior",
-                               std::filesystem::copy_options::overwrite_existing, ec);
-  }
   const std::string temporal = ruta + ".tmp";
   FILE *f = std::fopen(temporal.c_str(), "we");
   if (!f) {
     if (err) *err = "no se pudo escribir " + temporal + ": " + std::strerror(errno);
     return false;
   }
-  std::fputs(salida.c_str(), f);
-  std::fclose(f);
+  const bool written = std::fwrite(salida.data(), 1, salida.size(), f) == salida.size();
+  const bool closed = std::fclose(f) == 0;
+  if (!written || !closed) {
+    if (err) *err = "Could not finish writing the settings: " + ruta;
+    ::unlink(temporal.c_str());
+    return false;
+  }
+  if (existia) {
+    // Preserve the documented backup name and only replace it with a complete copy.
+    const std::string backup = ruta + ".auterior";
+    const std::string stagedBackup = backup + ".tmp";
+    if (!std::filesystem::copy_file(ruta, stagedBackup, std::filesystem::copy_options::overwrite_existing, ec) ||
+        std::rename(stagedBackup.c_str(), backup.c_str()) != 0)
+      ::unlink(stagedBackup.c_str());
+  }
   if (std::rename(temporal.c_str(), ruta.c_str()) != 0) {
     if (err) *err = "no se pudo dejar en su sitio " + ruta + ": " + std::strerror(errno);
+    ::unlink(temporal.c_str());
     return false;
   }
   return true;

@@ -33,6 +33,17 @@ python3 tools/traducciones.py revisar     # every interface string is translated
 
 `check_english.py` is a heuristic: it lists added comments, log messages and commit messages that look Spanish.
 
+## Settings ownership
+
+- Put durable defaults and supported mode overrides in the configuration directory. Update `serve.conf`
+  through `ajuste::fijarEnServeConf` so saves from the viewer and the settings hub are serialized.
+- Keep video and desktop effects separate from game defaults. A game can inherit those defaults or have
+  its own settings, and named presets belong to the library of the section that saved them.
+- Keep controller mappings separate for desktop, video and game. For a setting that should follow a
+  physical display, use `pantallas::keyOf`. A destination output uses its connector.
+- Keep temporary UI state that crosses processes in the runtime directory, scoped to the desktop
+  session or the relevant window and mode. Keep live commands, snapshots and logs in the state directory.
+
 ## Prebuilt packages
 
 After each push to `main`, run `tools/paquete.sh`: it builds that commit on this machine and uploads its package to the
