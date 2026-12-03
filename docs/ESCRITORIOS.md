@@ -42,6 +42,24 @@ the existing behavior and the capability it found in that session.
 KWin window management needs protocol version 13 for the service. Output moves
 use version 15 and Full 3D needs version 20 for capture exclusion.
 
+### GNOME extension integration
+
+SpatialHub can offer a setup action that asks Shell to install a supported
+extension from the official catalogue. Shell selects a compatible release
+and prompts the user. If the extension is already installed, offer to enable
+it. Check that it is active and that the required D-Bus interface responds
+before showing a feature as available. Report incompatible releases and
+administrator policies in the setup status.
+[GNOME Shell installer](https://github.com/GNOME/gnome-shell/blob/51.2/js/ui/extensionDownloader.js#L34-L70) · [Extension commands](https://github.com/GNOME/gnome-shell/blob/51.2/subprojects/extensions-tool/man/gnome-extensions.rst#L52-L71)
+
+AppIndicator provides a host for the tray icon. To use it on GNOME, publish
+the tray independently of the service's KWin check. Window Calls Extended
+provides window identities and focus metadata. A Full 3D adapter also needs
+window geometry, fullscreen state, stacking order, and capture exclusion.
+Use the ScreenCast portal for authorized frames and a Shell-specific surface
+for overlays.
+[AppIndicator](https://extensions.gnome.org/extension/615/appindicator-support/) · [Window Calls Extended](https://extensions.gnome.org/extension/4974/window-calls-extended/) · [ScreenCast portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.ScreenCast.html)
+
 ## What was measured
 
 The commands in these test notes use the executable name from those releases.
@@ -50,6 +68,24 @@ With the packaged viewer on Xvfb, a local clip played through OpenGL and libmpv.
 The Vulkan test pattern rendered through a software driver and the Qt Workshop
 opened. This exercises an X11 server with virtual outputs. The Wayland Hub,
 automatic service and Full 3D still require their compositor interfaces.
+
+The `2d9cadcf` package ran 16 interleaved software trials with the same
+320×180 RGB sequence, CPU affinity and driver per render route. A local
+30 FPS libmpv clip sustained 30 presentations per second with OpenGL on
+both servers, with about 1.09 ms of viewer CPU time per presentation.
+The Vulkan pattern used SwiftShader. The trial ranges overlapped across
+the two servers.
+
+| Render route | Virtual display | First presentation, median | API returns/s, median | Time between returns, p95 |
+|---|---|---:|---:|---:|
+| libmpv and llvmpipe | KWin Wayland | 195 ms | 30.00 | 33.38 ms |
+| libmpv and llvmpipe | Xvfb | 152 ms | 30.00 | 33.40 ms |
+| SwiftShader | KWin Wayland | 1,144 ms | 12.76 | 82.90 ms |
+| SwiftShader | Xvfb | 1,140 ms | 11.75 | 89.28 ms |
+
+These are presentation timings from virtual display servers. Assess game
+frame pacing, live capture, GPU performance and compositor behavior in
+the target desktop session.
 
 A private D-Bus fixture exercised ScreenCast source selection, descriptor
 transfer, restoration and cancellation with simulated data. It included a
