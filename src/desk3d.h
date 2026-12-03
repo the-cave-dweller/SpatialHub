@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace desk3d {
@@ -481,17 +482,49 @@ constexpr double kReliefFade = 1.2;
 /* the network's map of the wallpaper (mapSide x mapSide), as the ground of the map of depth: from the wallpaper's depth to where the windows begin */
 inline void groundOf(const std::vector<uint8_t> &map, int mapSide, int mw, int mh, double amount, std::vector<uint8_t> &ground) {
   ground.assign((size_t)mw * mh, 0);
-  if (mapSide < 2 || (int)map.size() < mapSide * mapSide || mw < 2 || mh < 2) return;
-  for (int y = 0; y < mh; y++) {
-    const float fy = std::max(0.0f, std::min(mapSide - 1.001f, (y + 0.5f) * mapSide / mh - 0.5f));
-    const int iy = (int)fy;
-    for (int x = 0; x < mw; x++) {
-      const float fx = std::max(0.0f, std::min(mapSide - 1.001f, (x + 0.5f) * mapSide / mw - 0.5f));
+  if (mw < 2 || mh < 2 || mapSide < 2 || static_cast<uint64_t>(mapSide) * mapSide > map.size()) return;
+
+  const auto coordinate = [mapSide](int position, int extent) {
+    return std::max(0.0f, std::min(mapSide - 1.001f, (position + 0.5f) * mapSide / extent - 0.5f));
+  };
+  const float gain = (float)(kBackdropNear * amount);
+  // Work in strips so the column weights and both interpolated rows fit in 4 KiB.
+  constexpr int stripWidth = 256;
+  struct Column { int index; float fraction; };
+  Column columns[stripWidth];
+  float rows[2][stripWidth];
+  for (int first = 0; first < mw;) {
+    const int count = std::min(stripWidth, mw - first);
+    for (int x = 0; x < count; ++x) {
+      const float fx = coordinate(first + x, mw);
       const int ix = (int)fx;
-      const uint8_t *a = &map[(size_t)iy * mapSide + ix], *b = a + mapSide;
-      const float u = a[0] + (a[1] - a[0]) * (fx - ix), v = b[0] + (b[1] - b[0]) * (fx - ix);
-      ground[(size_t)y * mw + x] = (uint8_t)((u + (v - u) * (fy - iy)) * (float)(kBackdropNear * amount) + 0.5f);
+      columns[x] = {ix, fx - ix};
     }
+    // Keep the horizontal result in float before the vertical blend and final rounding.
+    auto sampleRow = [&](int y, float *row) {
+      const uint8_t *src = map.data() + (size_t)y * mapSide;
+      for (int x = 0; x < count; ++x) {
+        const auto [ix, fraction] = columns[x];
+        row[x] = src[ix] + (src[ix + 1] - src[ix]) * fraction;
+      }
+    };
+    float *upper = rows[0], *lower = rows[1];
+    int previous = -2;  // Neither cached row is valid for the first sample.
+    for (int y = 0; y < mh; ++y) {
+      const float fy = coordinate(y, mh);
+      const int iy = (int)fy;
+      if (iy != previous) {
+        if (iy == previous + 1) std::swap(upper, lower);
+        else sampleRow(iy, upper);
+        sampleRow(iy + 1, lower);
+        previous = iy;
+      }
+      const float fraction = fy - iy;
+      uint8_t *out = ground.data() + (size_t)y * mw + first;
+      for (int x = 0; x < count; ++x)
+        out[x] = (uint8_t)((upper[x] + (lower[x] - upper[x]) * fraction) * gain + 0.5f);
+    }
+    first += count;
   }
 }
 
