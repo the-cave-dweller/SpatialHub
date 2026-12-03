@@ -3,7 +3,7 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Pendiente de publicar
+## Versión 2.6.4 · Biblioteca de vídeos, sonido por sección y controles de mando
 
 - En Fondos hay una sola biblioteca para el fondo de escritorio, el salvapantallas y el bloqueo de Plasma. Cada vídeo tiene miniatura y vista previa animada. Puedes activarlo por separado para cada uso. El fondo y el salvapantallas recuerdan el volumen por monitor. El bloqueo es opcional, tiene su propio volumen y admite vídeo o cinco escenas integradas. Los tres empiezan silenciados. Las nuevas descargas conservan la pista de audio cuando está disponible.
 
