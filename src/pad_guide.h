@@ -44,6 +44,19 @@ public:
   bool expanded() const { return state_ == State::Timed || manuallyOpen(); }
   bool manuallyOpen() const { return state_ == State::Open; }
 
+  // Only pointer ownership follows compositor seat activity. The manual guide
+  // belongs to the controller until it closes or hands control to another mode.
+  bool visible(bool available, bool recentControllerInput, bool pointerLeads) const {
+    if (!available) return false;
+    if (state_ == State::Ready) return pointerLeads;
+    return manuallyOpen() || recentControllerInput;
+  }
+
+  void toggle() {
+    if (expanded()) fold();
+    else open();
+  }
+
   // Returns true when the guide folded itself during this update.
   bool update(bool visible, double now) {
     if (state_ == State::Ready && visible) {

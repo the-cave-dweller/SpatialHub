@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Pendiente de publicar
+
+- En el escritorio y en Full 3D, la guía lateral que abres con Back sigue visible mientras lees sus controles o mueves el stick. Otra pulsación de Back o B la pliega. Al entrar al hub o ceder el mando a un juego, la guía del escritorio se retira.
+
 ## Versión 2.6.2 · Mando, perfiles de juego y paralaje del escritorio
 
 - El fondo de vídeo de Plasma sigue animado en la vista general, en «Presentar ventanas» y en la cuadrícula de escritorios. Al salir de esas vistas, el fondo vuelve a pausarse si la misma ventana sigue cubriéndolo.

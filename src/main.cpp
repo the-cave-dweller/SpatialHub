@@ -7802,7 +7802,12 @@ struct PadDesk {
             if (press && videoOn) vin.tap(KEY_ENTER);
             else if (press) changeWindowSize = true;
             break;
-          case pad::View: if (press) toggleGuide++; break;
+          case pad::View:
+            if (press) {
+              ++toggleGuide;
+              wakeInput();
+            }
+            break;
           case pad::Y: if (press && kb.linked()) kb.pad("y", 'p'); break;   /* the keyboard */
           case pad::LB:
           case pad::RB:
@@ -8402,7 +8407,7 @@ struct PadDeskHints {
   std::unique_ptr<Overlay> hints;
   padprofiles::Profiles gamepadProfiles;
   std::string guideOutput;
-  bool withKeyboard = false, keyboardWasUp = false, column = true, leadWas = false;
+  bool withKeyboard = false, keyboardWasUp = false, column = true, guideWasAvailable = false;
   bool withVideo = false, withYoutube = false, collapsed = false;
   padguide::Passive visibility;
   std::string guidePath, videoWindow;
@@ -8421,7 +8426,9 @@ struct PadDeskHints {
       column = it == conf.end() || (it->second != "no" && it->second != "0");
     }
     const double used = pd.lastPad.load();
-    const bool lead = pd.controlsActive && used > 0.0 && now - used < 45.0 && pd.otherInputAt < used;
+    const bool recent = used > 0.0 && now - used < 45.0;
+    const bool lead = pd.controlsActive && recent && pd.otherInputAt < used;
+    const bool available = column && pd.mouse && pd.controlsActive;
     pd.lead = lead;   /* (2.0) and A on a text field brings the on-screen keyboard */
     const bool changedContext = !guideReady || activeVideoWindow != videoWindow;
     if (changedContext) {
@@ -8432,23 +8439,21 @@ struct PadDeskHints {
       visibility = {};
       guideReady = true;
     }
-    if ((changedContext || (lead && !leadWas)) && padguide::folded(guidePath)) visibility.fold();
-    if (lead || gameGuide) color.step(now, screen, fallback3d, viewer, performance);
-    const auto &tone = color.tone;
-    cursor.step(lead, tone.data());
-    const bool show = lead && column;
+    if ((changedContext || (available && !guideWasAvailable)) && padguide::folded(guidePath)) visibility.fold();
+    guideWasAvailable = available;
     const bool toggle = pd.toggleGuide.exchange(0) % 2 != 0;
     const bool close = pd.collapseGuide.exchange(false) && !changedContext;
-    if (show && toggle && !close) {
-      const bool wasExpanded = !changedContext && hints && !collapsed;
-      if (wasExpanded) visibility.fold();
-      else visibility.open();
-      padguide::remember(guidePath, wasExpanded);
-    } else if (close || visibility.update(show, now)) {
+    if (available && toggle && !close) {
+      visibility.toggle();
+      padguide::remember(guidePath, !visibility.expanded());
+    } else if (close || visibility.update(visibility.visible(available, recent, lead), now)) {
       visibility.fold();
       padguide::remember(guidePath, true);
     }
-    leadWas = lead;
+    const bool show = visibility.visible(available, recent, lead);
+    if (lead || show || gameGuide) color.step(now, screen, fallback3d, viewer, performance);
+    const auto &tone = color.tone;
+    cursor.step(lead, tone.data());
     const bool keyboard = pd.kbLinked, keyboardUp = pd.kbShown, video = pd.video;
     const bool youtube = pd.youtube;
     const pad::Bindings &bindings = gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop];
