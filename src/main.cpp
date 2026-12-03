@@ -14,6 +14,7 @@
 #include "virtual_input.h"
 #include "pad_keyboard_hud.h"   /* (2.0) the on-screen keyboard, for ctl hud */
 #include "pad_profiles.h"
+#include "pad_guide.h"
 #include "cursor_theme.h"       /* (2.0) the hub's cursor on the desktop, with the controller */
 #include <condition_variable>
 #include <mutex>
@@ -7313,7 +7314,6 @@ struct PadDesk {
   std::atomic<bool> youtube{false};
   std::atomic<int> guide{0}, effects{0};
   std::atomic<pad::GameGuideView> gameGuide{pad::GameGuideView::Hidden};
-  std::atomic<int> recall{0};
   std::atomic<int> toggleGuide{0};
   std::atomic<bool> guideBack{false}, collapseGuide{false};
   std::atomic<bool> depthBack{false}, closeDepth{false};
@@ -7329,6 +7329,9 @@ struct PadDesk {
   std::mutex mediaMutex;
   WindowInfo mediaWindow;
   std::atomic<unsigned> mediaRevision{0};
+  std::mutex gameGuideMutex;
+  std::string gameGuideWindow;
+  std::atomic<unsigned> gameGuideRevision{0};
   std::atomic<bool> placingWindow{false};
   std::mutex placementMutex;
   PlacementInput placement;
@@ -7394,6 +7397,13 @@ struct PadDesk {
     }
     youtube = isYoutube;
   }
+  void setGameGuideWindow(const std::string &window) {
+    std::lock_guard<std::mutex> lock(gameGuideMutex);
+    if (gameGuideWindow == window) return;
+    gameGuideWindow = window;
+    gameGuide = pad::GameGuideView::Hidden;
+    ++gameGuideRevision;
+  }
   void applyWindowSize(WindowMonitor &wm, const WindowInfo &window, bool desktopControls) {
     if (!changeWindowSize.exchange(false) || !desktopControls || window.uuid.empty() || window.fullscreen() ||
         (window.states & (WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher)) ||
@@ -7439,6 +7449,13 @@ struct PadDesk {
     bool wasVideo = false;
     pad::GuideTap tap;
     pad::GameGuide gameHelp;
+    unsigned lastGameGuideRevision = 0;
+    std::string gameGuideMarker;
+    const auto resetGameHelp = [&] {
+      if (gameHelp.view() == pad::GameGuideView::Expanded) padguide::remember(gameGuideMarker, true);
+      gameHelp.reset();
+      gameGuide = pad::GameGuideView::Hidden;
+    };
     KeyboardLink kb;
     IdleWatch activity;
     bool activityTried = false, activityOk = false, watchingActivity = false;
@@ -7463,7 +7480,7 @@ struct PadDesk {
       if (!listen) {
         if (watchingActivity) activity.watch({}), watchingActivity = false;
         if (pads) pads.reset(), vin.close(), mouseWas = false, kbGame = false;
-        gameGuide = pad::GameGuideView::Hidden;
+        resetGameHelp();
         elsewhere = false;
         guideGrab = false;
         placementWas = releasePlacement = false;
@@ -7471,7 +7488,6 @@ struct PadDesk {
         mediaTriggers.reset();
         controlsActive = false;
         kbText = false;
-        gameHelp.reset();
         handled.fill(false);
         fieldClick = false;
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
@@ -7567,10 +7583,13 @@ struct PadDesk {
       }
       const bool videoOn = video;
       const bool canOpenGameHub = gameInput && !keyboardOwnsInput && !elsewhere;
-      if (!canOpenGameHub || pads->count() == 0) {
-        gameHelp.reset();
-        gameGuide = pad::GameGuideView::Hidden;
+      if (gameGuideRevision != lastGameGuideRevision) {
+        resetGameHelp();
+        std::lock_guard<std::mutex> lock(gameGuideMutex);
+        lastGameGuideRevision = gameGuideRevision;
+        gameGuideMarker = padguide::marker(padguide::Mode::Game, gameGuideWindow);
       }
+      if (!canOpenGameHub || pads->count() == 0) resetGameHelp();
       if (guideGrab && gameHelp.view() != pad::GameGuideView::Expanded && pads->idle()) {
         guideGrab = false;
         if (!kbGame && !placing && !releasePlacement) pads->grab(false);
@@ -7586,8 +7605,7 @@ struct PadDesk {
         if (e.button == pad::Guide) guideDown = e.kind != pad::Event::Release;
         if (tap.step(e)) {
           clearWindowFocus();
-          gameHelp.reset();
-          gameGuide = pad::GameGuideView::Hidden;
+          resetGameHelp();
           guide++;
           if (kb.shown()) kb.hide();   /* the hub comes: the keyboard goes */
           continue;
@@ -7639,6 +7657,7 @@ struct PadDesk {
         if (canOpenGameHub) {
           if (gameHelp.step(e, now)) {
             gameGuide = gameHelp.view();
+            padguide::remember(gameGuideMarker, gameHelp.view() == pad::GameGuideView::Folded);
             if (gameHelp.view() == pad::GameGuideView::Expanded) {
               guideGrab = true;
               pads->grab(true);
@@ -7692,7 +7711,6 @@ struct PadDesk {
               nextVolume = -1.0;
             }
             break;
-          case pad::X: if (press) recall++; break;                         /* the column of the buttons, again */
           default: break;
         }
       }
@@ -8234,15 +8252,15 @@ struct PadDeskHints {
   std::string guideOutput;
   bool withKeyboard = false, keyboardWasUp = false, column = true, leadWas = false;
   bool withVideo = false, withYoutube = false, collapsed = false;
-  bool openedWithView = false;
+  padguide::Passive visibility;
+  std::string guidePath, videoWindow;
+  bool guideReady = false;
   DeskAccent color;
   DeskCursor cursor;
 
-  double looked = -100.0, showUntil = -100.0, retryGuideAt = -1.0;
-  // On first use the guide collapses after the introduction. View can then toggle it.
-  static constexpr double kShownFor = 8.0;
+  double looked = -100.0, retryGuideAt = -1.0;
   void step(PadDesk &pd, double now, const std::string &screen, const std::string &fallback3d, pid_t viewer,
-            bool performance, bool gameGuide) {
+            bool performance, bool gameGuide, const std::string &activeVideoWindow) {
     if (now - looked >= 2.0) {   /* `mando_columna = no` (the Mando tile's menu): no column */
       looked = now;
       const auto conf = ajuste::leerServeConf();
@@ -8253,29 +8271,36 @@ struct PadDeskHints {
     const double used = pd.lastPad.load();
     const bool lead = pd.controlsActive && used > 0.0 && now - used < 45.0 && pd.otherInputAt < used;
     pd.lead = lead;   /* (2.0) and A on a text field brings the on-screen keyboard */
-    const bool wasOpen = leadWas && now < showUntil;
-    if (lead && !leadWas) showUntil = now + kShownFor;
-    if (!lead) openedWithView = false;
-    leadWas = lead;
+    const bool changedContext = !guideReady || activeVideoWindow != videoWindow;
+    if (changedContext) {
+      if (visibility.update(false, now)) padguide::remember(guidePath, true);
+      videoWindow = activeVideoWindow;
+      guidePath = videoWindow.empty() ? padguide::marker(padguide::Mode::Desktop)
+                                      : padguide::marker(padguide::Mode::Video, videoWindow);
+      visibility = {};
+      guideReady = true;
+    }
+    if ((changedContext || (lead && !leadWas)) && padguide::folded(guidePath)) visibility.fold();
     if (lead || gameGuide) color.step(now, screen, fallback3d, viewer, performance);
     const auto &tone = color.tone;
     cursor.step(lead, tone.data());
-    if (pd.recall.exchange(0) > 0) {
-      if (!openedWithView) showUntil = now + kShownFor;
-    }
-    if (pd.toggleGuide.exchange(0) % 2 != 0) {
-      showUntil = wasOpen ? now : std::numeric_limits<double>::infinity();
-      openedWithView = !wasOpen && lead;
-    }
-    if (pd.collapseGuide.exchange(false)) {
-      showUntil = now;
-      openedWithView = false;
-    }
     const bool show = lead && column;
+    const bool toggle = pd.toggleGuide.exchange(0) % 2 != 0;
+    const bool close = pd.collapseGuide.exchange(false) && !changedContext;
+    if (show && toggle && !close) {
+      const bool wasExpanded = !changedContext && hints && !collapsed;
+      if (wasExpanded) visibility.fold();
+      else visibility.open();
+      padguide::remember(guidePath, wasExpanded);
+    } else if (close || visibility.update(show, now)) {
+      visibility.fold();
+      padguide::remember(guidePath, true);
+    }
+    leadWas = lead;
     const bool keyboard = pd.kbLinked, keyboardUp = pd.kbShown, video = pd.video;
     const bool youtube = pd.youtube;
     const pad::Bindings &bindings = gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop];
-    const bool hideRows = now >= showUntil;
+    const bool hideRows = !visibility.expanded();
     if (guideOutput != screen) {
       guideOutput = screen;
       hints.reset();
@@ -8310,7 +8335,11 @@ struct PadDeskHints {
     withYoutube = youtube;
     collapsed = hideRows;
     if (hints && (hints->waitAndDispatch(0) < 0 || !hints->askVisible())) hints.reset();
-    pd.guideBack = hints && openedWithView && !hideRows;
+    pd.guideBack = hints && visibility.manuallyOpen();
+  }
+
+  void handOffGuide(double now) {
+    if (visibility.update(false, now)) padguide::remember(guidePath, true);
   }
 };
 
@@ -8452,7 +8481,8 @@ static int cmdServe(int argc, char **argv) {
   double bandejaIntento = -100.0;
   std::function<void()> lookAtVideosAgain;   /* further down: it needs to know what a game is */
   auto abrirPanel = [&](bool juegos, const char *como, bool fromPad = false, const std::string &output = {},
-                        bool effects = false, bool video = false, bool circular = false, bool placement = false) {
+                        bool effects = false, bool video = false, bool circular = false, bool placement = false,
+                        const std::string &guideWindow = {}, bool videoGuide = false) {
     const pid_t p = ::fork();
     if (p == 0) {
       ::setsid();
@@ -8461,6 +8491,10 @@ static int cmdServe(int argc, char **argv) {
       if (fromPad) {
         args.push_back("--mando");
         if (!juegos && !effects) args.insert(args.end(), {"--pestana", "0"});
+        if (!guideWindow.empty()) {
+          args.insert(args.end(), {"--guide-window", guideWindow});
+          if (videoGuide) args.push_back("--guide-video");
+        }
       }
       if (effects) {
         if (video) args.insert(args.end(), {"--desde-pastilla", "--video-effects"});
@@ -9389,7 +9423,9 @@ static int cmdServe(int argc, char **argv) {
         else if (padVideoWindow(activeWindow)) mediaWindow = activeWindow;
       }
       padDesk.video = managedVideo || !mediaWindow.uuid.empty();
+      const std::string guideVideoWindow = managedVideo ? hijoUuid : mediaWindow.uuid;
       padDesk.setMediaWindow(mediaWindow.mapped && !mediaWindow.minimized() ? std::move(mediaWindow) : WindowInfo{});
+      padDesk.setGameGuideWindow(gameInFront ? activeWindow.uuid : std::string{});
       padDesk.gameInput = gameInFront;
       padDesk.mouse = listen && mouseWanted && !busy && !panelOpen;
       padDesk.applyWindowSize(wm, activeWindow, padDesk.mouse && !managedVideo && !gameInFront);
@@ -9410,7 +9446,8 @@ static int cmdServe(int argc, char **argv) {
       const auto gameGuideView = gameInFront ? padDesk.gameGuide.load() : pad::GameGuideView::Hidden;
       const std::string &main3d = deskScreen.empty() ? cfg.pantalla : deskScreen;
       const bool performance = cfg.expSinRed == "si" || cfg.expSinRed == "suelo" || cfg.expSinRed == "imagen";
-      padHints.step(padDesk, now, controllerScreen, main3d, hijo, performance, gameGuideView != pad::GameGuideView::Hidden);
+      padHints.step(padDesk, now, controllerScreen, main3d, hijo, performance,
+                    gameGuideView != pad::GameGuideView::Hidden, guideVideoWindow);
       auto windowOutput = std::find_if(outputs.begin(), outputs.end(), [&](const auto &output) {
         return output.name == activeOutput;
       });
@@ -9443,8 +9480,10 @@ static int cmdServe(int argc, char **argv) {
         const bool circular = guideTapped && !effectsTapped;
         const std::string output = gameInFront && !activeOutput.empty() ? activeOutput : guideScreen;
         const bool placement = circular && windowSurface && padDesk.mouse && padCanPlaceWindow(activeWindow);
+        padHints.handOffGuide(now);
         const pid_t opened = abrirPanel(gameInFront && !effectsTapped, effectsTapped ? "Effects button" : "central button",
-                                        true, output, effectsTapped, flatPlayback, circular, placement);
+                                        true, output, effectsTapped, flatPlayback, circular, placement,
+                                        gameInFront ? activeWindow.uuid : guideVideoWindow, !gameInFront && !guideVideoWindow.empty());
         if (placement && opened > 0) {
           placementLauncher = opened;
           placementTarget = activeWindow.uuid;
@@ -11570,16 +11609,18 @@ int main(int argc, char **argv) {
         std::signal(SIGTERM, [](int) { quit = true; });
         std::signal(SIGINT, [](int) { quit = true; });
         for (const double end = mono() + secs; mono() < end && !quit;) {
+          std::string guideVideoWindow;
           if (watching) {
             wm.waitAndDispatch(0);
             desk.mouse = !padDeskBusy(wm);
             WindowInfo active = padActiveWindow(wm);
             desk.video = desk.mouse && padVideoWindow(active);
+            if (desk.video) guideVideoWindow = active.uuid;
             desk.setMediaWindow(desk.video ? active : WindowInfo{});
             desk.applyWindowSize(wm, active, desk.mouse && !desk.video);
           }
           const double now = mono();
-          hints.step(desk, now, output.step(now, desk.controlsActive), main3d, viewer, performance, false);
+          hints.step(desk, now, output.step(now, desk.controlsActive), main3d, viewer, performance, false, guideVideoWindow);
           std::this_thread::sleep_for(std::chrono::milliseconds(80));
         }
       }
