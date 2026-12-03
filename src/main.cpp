@@ -8451,6 +8451,7 @@ struct PadDeskHints {
       padguide::remember(guidePath, true);
     }
     const bool show = visibility.visible(available, recent, lead);
+    pd.guideBack = show && visibility.manuallyOpen();
     if (lead || show || gameGuide) color.step(now, screen, fallback3d, viewer, performance);
     const auto &tone = color.tone;
     cursor.step(lead, tone.data());
@@ -8470,7 +8471,6 @@ struct PadDeskHints {
       std::string e;
       if (!hints->open(&e)) {
         hints.reset();
-        pd.guideBack = false;
         std::printf("[mando] could not open the controller guide: %s\n", e.c_str());
         std::fflush(stdout);
         return;
@@ -8492,7 +8492,6 @@ struct PadDeskHints {
     withYoutube = youtube;
     collapsed = hideRows;
     if (hints && (hints->waitAndDispatch(0) < 0 || !hints->askVisible())) hints.reset();
-    pd.guideBack = hints && visibility.manuallyOpen();
   }
 
   void handOffGuide(double now) {
