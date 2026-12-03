@@ -3,6 +3,7 @@
    panel list's shapes.
 
      g++ -std=c++17 -O1 -Isrc tools/prueba_gamepad.cpp -o /tmp/prueba_gamepad && /tmp/prueba_gamepad */
+#include "wm.h"
 #include "gamepad.h"
 #include "marca.h"
 #include "pad_focus.h"
@@ -266,6 +267,34 @@ int main() {
     const int r = padfocus::next(b, 0, 1, 0);
     check(r >= 2 && b[(size_t)r].x >= 968.0f, "right from the left column: into the right one");
     check(padfocus::next(b, 4, 1, 0) == 5, "options of a row: right is the next option");
+  }
+  {
+    const WindowMonitor::Salida output{"desk", -1920, 100, 1920, 1080};
+    WindowInfo viewer;
+    viewer.pid = 41;
+    viewer.x = output.x;
+    viewer.y = output.y;
+    viewer.w = output.w;
+    viewer.h = output.h;
+    viewer.states = WindowInfo::ExcludeFromCapture | WindowInfo::KeepAbove;
+    check(output.coveredByDesktopViewer(viewer, 41) && !output.coveredByDesktopViewer(viewer, 0) &&
+          !output.coveredByDesktopViewer(viewer, 42), "only the running desktop viewer owns the captured frame");
+    auto other = output;
+    other.x += other.w;
+    --viewer.h;
+    check(!other.coveredByDesktopViewer(viewer, 41) && !output.coveredByDesktopViewer(viewer, 41),
+          "a viewer that does not cover the target output keeps ordinary controller controls");
+    ++viewer.h;
+    check(!other.coveredByDesktopViewer(viewer, 41), "a complete viewer on another output leaves its controls alone");
+    viewer.states = WindowInfo::KeepAbove;
+    check(!output.coveredByDesktopViewer(viewer, 41), "a visible capture source cannot own the controller frame");
+    viewer.states = WindowInfo::ExcludeFromCapture;
+    check(!output.coveredByDesktopViewer(viewer, 41), "the viewer must be above the ordinary window");
+    viewer.states |= WindowInfo::KeepAbove | WindowInfo::Minimized;
+    check(!output.coveredByDesktopViewer(viewer, 41), "a minimized viewer releases the controller frame");
+    viewer.states &= ~WindowInfo::Minimized;
+    viewer.mapped = false;
+    check(!output.coveredByDesktopViewer(viewer, 41), "an unmapped viewer releases the controller frame");
   }
   {
     const padframe::Rect output{-1920, 100, 1920, 1080};

@@ -575,19 +575,13 @@ bool WindowMonitor::close(const std::string &uuid, std::string *err) {
   return true;
 }
 
-bool WindowMonitor::placeWindow(const WindowInfo &original, const padframe::Rect &destination) {
 #ifdef HAVE_SDBUS
-  WindowInfo current;
-  const auto &uuid = original.uuid;
-  if (uuid.empty() || uuid.find_first_not_of("0123456789abcdefABCDEF{}-") != std::string::npos ||
-      !find(uuid, current) || !current.active() || !current.mapped ||
-      (current.states & (WindowInfo::Fullscreen | WindowInfo::Maximized | WindowInfo::Minimized)) ||
-      !(current.states & WindowInfo::Movable) ||
-      current.x != original.x || current.y != original.y || current.w != original.w || current.h != original.h ||
-      destination.w <= 0 || destination.h <= 0) return false;
+namespace {
+template <class Writer>
+bool runWindowScript(const char *pattern, Writer writeScript) {
   const char *runtime = std::getenv("XDG_RUNTIME_DIR");
   if (!runtime || !*runtime) return false;
-  std::string path = std::string(runtime) + "/spatialhub-placement-XXXXXX";
+  std::string path = std::string(runtime) + "/" + pattern;
   const int fd = ::mkstemp(path.data());
   if (fd < 0) return false;
   FILE *file = ::fdopen(fd, "w");
@@ -596,27 +590,8 @@ bool WindowMonitor::placeWindow(const WindowInfo &original, const padframe::Rect
     ::unlink(path.c_str());
     return false;
   }
-  const auto deadline = std::chrono::time_point_cast<std::chrono::milliseconds>(
-      std::chrono::system_clock::now() + std::chrono::milliseconds(420)).time_since_epoch().count();
-  // Revalidate inside KWin in case focus or geometry changed after the Wayland event.
-  const int written = std::fprintf(file, R"js(
-(() => {
-    const window = workspace.activeWindow;
-    const normalize = value => String(value).replace(/[{}]/g, "").toLowerCase();
-    if (Date.now() > %lld || !window || window.deleted || window.fullScreen ||
-        window.minimized || window.move || window.resize || !window.moveable ||
-        normalize(window.internalId) !== normalize("%s")) return;
-    const frame = window.frameGeometry;
-    const near = (value, expected) => Math.abs(value - expected) <= 1;
-    if (!near(frame.x, %d) || !near(frame.y, %d) ||
-        !near(frame.width, %u) || !near(frame.height, %u)) return;
-    const width = window.resizeable ? %d : frame.width;
-    const height = window.resizeable ? %d : frame.height;
-    window.frameGeometry = {x: %d, y: %d, width, height};
-})();
-)js", (long long)deadline, uuid.c_str(), original.x, original.y, original.w, original.h,
-      destination.w, destination.h, destination.x, destination.y);
-  const bool saved = std::fclose(file) == 0 && written >= 0;
+  const bool written = writeScript(file);
+  const bool saved = std::fclose(file) == 0 && written;
   sd_bus *bus = nullptr;
   bool ran = false;
   if (saved && abrirBusUsuario(&bus) >= 0) {
@@ -644,10 +619,82 @@ bool WindowMonitor::placeWindow(const WindowInfo &original, const padframe::Rect
   }
   ::unlink(path.c_str());
   return ran;
+}
+}  // namespace
+#endif
+
+bool WindowMonitor::placeWindow(const WindowInfo &original, const padframe::Rect &destination) {
+#ifdef HAVE_SDBUS
+  WindowInfo current;
+  const auto &uuid = original.uuid;
+  if (uuid.empty() || uuid.find_first_not_of("0123456789abcdefABCDEF{}-") != std::string::npos ||
+      !find(uuid, current) || !current.active() || !current.mapped ||
+      (current.states & (WindowInfo::Fullscreen | WindowInfo::Maximized | WindowInfo::Minimized)) ||
+      !(current.states & WindowInfo::Movable) ||
+      current.x != original.x || current.y != original.y || current.w != original.w || current.h != original.h ||
+      destination.w <= 0 || destination.h <= 0) return false;
+  const auto deadline = std::chrono::time_point_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now() + std::chrono::milliseconds(420)).time_since_epoch().count();
+  // Revalidate inside KWin in case focus or geometry changed after the Wayland event.
+  return runWindowScript("spatialhub-placement-XXXXXX", [&](FILE *file) {
+    return std::fprintf(file, R"js(
+(() => {
+    const window = workspace.activeWindow;
+    const normalize = value => String(value).replace(/[{}]/g, "").toLowerCase();
+    if (Date.now() > %lld || !window || window.deleted || window.fullScreen ||
+        window.minimized || window.move || window.resize || !window.moveable ||
+        normalize(window.internalId) !== normalize("%s")) return;
+    const frame = window.frameGeometry;
+    const near = (value, expected) => Math.abs(value - expected) <= 1;
+    if (!near(frame.x, %d) || !near(frame.y, %d) ||
+        !near(frame.width, %u) || !near(frame.height, %u)) return;
+    const width = window.resizeable ? %d : frame.width;
+    const height = window.resizeable ? %d : frame.height;
+    window.frameGeometry = {x: %d, y: %d, width, height};
+})();
+)js", (long long)deadline, uuid.c_str(), original.x, original.y, original.w, original.h,
+      destination.w, destination.h, destination.x, destination.y) >= 0;
+  });
 #else
   (void)original;
   (void)destination;
   return false;
+#endif
+}
+
+const std::string &WindowMonitor::desktopViewerAt(uint32_t pid, const Salida &output) const {
+  static const std::string none;
+  if (!pid) return none;
+#ifdef HAVE_SDBUS
+  for (const Impl::Entry *entry : d->entries) {
+    if (output.coveredByDesktopViewer(entry->info, pid)) return entry->info.uuid;
+  }
+#else
+  (void)output;
+#endif
+  return none;
+}
+
+void WindowMonitor::stackCapturedPadFrame(const std::string &viewer) {
+#ifdef HAVE_SDBUS
+  if (viewer.empty() || viewer.find_first_not_of("0123456789abcdefABCDEF{}-") != std::string::npos) return;
+  runWindowScript("spatialhub-frame-XXXXXX", [&](FILE *file) {
+    return std::fprintf(file, R"js(
+(() => {
+    if (typeof workspace.constrain !== "function") return;
+    const windows = workspace.windowList();
+    const id = value => String(value).replace(/[{}]/g, "").toLowerCase();
+    const viewer = windows.find(w => !w.deleted && id(w.internalId) === id("%s") && w.excludeFromCapture && w.keepAbove);
+    if (!viewer) return;
+    for (const frame of windows) {
+        if (!frame.deleted && frame.pid === %ld && frame.utility && frame.skipTaskbar &&
+            frame.skipSwitcher && frame.output === viewer.output) workspace.constrain(frame, viewer);
+    }
+})();
+)js", viewer.c_str(), (long)::getpid()) >= 0;
+  });
+#else
+  (void)viewer;
 #endif
 }
 
