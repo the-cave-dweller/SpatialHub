@@ -48,6 +48,8 @@ struct HudVertex {
   float r, g, b, a;
 };
 
+namespace media { class PreviewCache; struct PreviewClip; }
+
 class Hud {
 public:
   /* A row of the settings panel (v0.84). The panel knows nothing about settings: it paints the rows it is given and says
@@ -68,13 +70,16 @@ public:
        set one (-1 = none) */
     /* Escena (2.0): a drawing of the desktop in 3D, `frac` = how far apart its windows are (0..2), `valor` = it follows the mouse as the
        desktop follows the head (as much as `elegido` says, in percent), `fondo` = its wallpaper (desk3d::Backdrop) */
-    enum Tipo { Seccion, Interruptor, Opciones, Deslizador, Fila, Juego, Nota, Boton, Info, Atajo, Texto, Linea, Desplegable, Escena, GamepadTest };
+    enum Tipo { Seccion, Interruptor, Opciones, Deslizador, Fila, Juego, Nota, Boton, Info, Atajo, Texto, Linea, Desplegable, Escena, GamepadTest,
+                VideoPreview };
     Tipo tipo = Nota;
     std::string rotulo, nota;
     std::string valorTexto;          /* on the right: the slider's number, a row's mode... */
     bool valor = false;              /* switch */
     int elegido = 0;                 /* options */
     std::vector<std::string> opciones;
+    std::vector<std::string> previewFiles;  // Absolute video paths indexed by dropdown option.
+    std::string previewFile;               // Selected video for a noninteractive VideoPreview row.
     float frac = 0.0f;               /* slider, 0..1 */
     /* (v1.16, from Noa3's PR #1) a slider's value for a fraction: the one seen while dragging (the number on the right
        follows the knob); `fracDefecto` >= 0 puts an arrow to the left of the track to go back to that fraction */
@@ -952,6 +957,8 @@ public:
   /* The vertices of the last `begin` painted on the CPU on a width x height canvas whose origin is at (ox, oy) of the
      window. It outputs floating point RGBA, colour already multiplied by opacity. */
   void pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> &acum) const;
+  bool videoPreviewsChanged();
+  int videoPreviewWaitMillis() const;
   /* The right end of the box the pill would take, even when hidden. It is the corner the viewer leaves clickable so that
      the mouse can bring the pill back without using the keyboard. */
   bool huecoDeLaPastilla(float *x, float *y, float *w, float *h) const;
@@ -1013,10 +1020,28 @@ private:
     float brilloX = 0.5f, brilloY = 0.5f, brillo = 0.0f;
     float color[3] = {0.0f, 0.0f, 0.0f};
     bool lisa = false;
+    uint64_t previewStamp = 0;
   };
   /* where the point (x, y) of a tilted card falls on the screen (the same canvas points as its box) */
   static void proyecta(const ImagenCpu &im, float x, float y, float *sx, float *sy);
   std::vector<ImagenCpu> imagenes_;
+  struct VideoPreviewRequest {
+    std::string path;
+    std::weak_ptr<const media::PreviewClip> clip;
+    bool animated = false;
+    bool unavailable = false;
+    double start = 0.0;
+    size_t frame = 0;
+    uint64_t stamp = 0;
+  };
+  void drawVideoPreview(Rect box, const std::string &path, bool animated);
+  void clearVideoPreviews();
+  std::shared_ptr<media::PreviewCache> videoPreviewCache_;
+  std::vector<std::shared_ptr<const media::PreviewClip>> videoPreviewPixels_;
+  std::vector<VideoPreviewRequest> videoPreviews_, previousVideoPreviews_;
+  double nextVideoPreviewPoll_ = 0.0;
+  uint64_t videoPreviewStamp_ = 0;
+  bool videoLibraryActive_ = false;
   float text(const std::string &s, float x, float y, float size, float cr, float cg, float cb, float ca,
              bool center = false);
   float textWidth(const std::string &s, float size) const;
@@ -1216,6 +1241,9 @@ public:
 private:
   std::vector<Rect> panelIdiomaOpc_;   /* the language list's rows, if it is open */
   std::vector<Rect> panelDespOpc_;   /* (v1.16) the open drop-down's options */
+  size_t panelDropdownFirst_ = 0;
+  int videoDropdownRow_ = -1;
+  float videoDropdownRowHeight_ = 0.0f, videoDropdownMaxScroll_ = 0.0f;
   std::vector<Rect> panelTeselaFlecha_, panelMenuOpc_;   /* (v1.17) the tiles' arrows and their open menu */
   Rect panelMenuAncla_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect panelDespCaja_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.16) and its whole box */
