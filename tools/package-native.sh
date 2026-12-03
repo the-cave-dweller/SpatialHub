@@ -2,6 +2,7 @@
 # Build a native package from the payload prepared by paquete.sh on the same distribution.
 set -euo pipefail
 export LC_ALL=C
+umask 022
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 archive=${1:?Usage: package-native.sh ARCHIVE OUTPUT_DIRECTORY}
@@ -53,6 +54,13 @@ sed "s|$prefix/lib/odysseyvk/|/usr/lib/odysseyvk/|g" "$payload/capa/VkLayer_odys
   > "$root/usr/share/vulkan/explicit_layer.d/VkLayer_odysseyvk_contador.json"
 install -m644 "$payload/capa/VkLayer_odysseyvk_mako_contado.json" "$root/usr/share/vulkan/explicit_layer.d/"
 printf '%s\n' "$distro" > "$root/usr/share/odysseyvk/native-package"
+
+# Reject an older payload staged with private permissions before archiving it as root-owned.
+restricted=$(find "$root/usr" \( -type d ! -perm -0555 -o -type f ! -perm -0444 -o -type f -perm /0111 ! -perm -0555 \) -print -quit)
+if [[ -n "$restricted" ]]; then
+  printf 'Native package contains a file or directory inaccessible to regular users: %s\n' "${restricted#"$root"/}" >&2
+  exit 1
+fi
 
 case "$distro" in
   debian-*|ubuntu-*) generator=DEB; extension=deb ;;
