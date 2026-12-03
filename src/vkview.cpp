@@ -3537,6 +3537,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      The thread is stopped and joined before the loop, which pumps it from there on; if the viewer leaves earlier because of
      an error, it stops by itself. */
   WindowCapture cap;
+  const bool forceMemoryCapture = entornoOdyssey("ODYSSEYVK_CAPTURA_MEMORIA") != nullptr;
+  if (forceMemoryCapture) cap.soloMemoria(true);
   bool capPedida = false;
   std::string capErr;
   struct BombaCaptura {
@@ -7069,6 +7071,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (captureFrames > 0 && captureFrames != lastFrameCount && wv.hazTomaCuadro() && tocaPaso) {
         CapturedFrame cf;
         if (cap.lastFrame(cf)) {
+          const uint64_t previousCapture = lastFrameCount;
           if (lastFrameCount == 0) marcaArranque("primer cuadro capturado");
           lastFrameCount = cf.sequence;
           ultimoNuevo = now;
@@ -7127,15 +7130,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             /* the frame in memory, to the card as it arrives (BGRx or RGBx, with its stride): a single copy, to the staging
                buffer. Before, there were four (the viewer's, the point by point conversion to RGBA, the new buffer of each
                frame and its copy): MEASURED on 28 Nov with Cyberpunk at 3840x2160, 39 frames per second */
-            bool subido = false;
+            auto upload = VkWeave::MemoryUpload::Failed;
             int mw = 0, mh = 0, paso = 0;
+            bool yaRgb = false;
             const bool habia = cap.conCuadro([&](const uint8_t *px, int w0, int h0, int st0, uint32_t cc) {
               mw = w0, mh = h0, paso = st0;
-              const bool yaRgb = cc == 0x34324258u || cc == 0x34324241u;   /* XB24 / AB24: R first */
-              subido = wv.sourceFromMemoria(px, w0, h0, st0, yaRgb, &err);
-              if (subido) fgVideoReal(yaRgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM);
+              yaRgb = cc == 0x34324258u || cc == 0x34324241u;   /* XB24 / AB24: R first */
+              upload = wv.sourceFromMemoria(px, w0, h0, st0, yaRgb, &err);
             });
-            if (subido) {
+            if (upload == VkWeave::MemoryUpload::Queued) {
+              fgVideoReal(yaRgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM);
               fallosImport = 0;
               newSource = true;
               static bool dicho = false;
@@ -7144,6 +7148,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                 std::printf("[captura] cuadros en memoria: %dx%d (paso %d), subidos por el visor\n", mw, mh, paso);
                 std::fflush(stdout);
               }
+            } else if (upload == VkWeave::MemoryUpload::Busy) {
+              lastFrameCount = previousCapture;   // Try the newest compositor frame again once a staging slot is free.
             } else if (habia && !importWarned) {
               importWarned = true;
               std::fprintf(stderr, "[captura] el cuadro en memoria no se pudo subir: %s\n", err.c_str());

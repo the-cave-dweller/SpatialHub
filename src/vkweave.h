@@ -15,6 +15,7 @@
 #include "weave.h"
 #include "util.h"
 
+#include <array>
 #include <cstddef>
 #include <cstdlib>
 #include <cstdint>
@@ -47,10 +48,9 @@ public:
   /* new source: imported DMA-BUF or image uploaded by the CPU (test pattern, PNG) */
   bool sourceFromDma(const GpuFrame &f, std::string *err);
   bool sourceFromRgba(const uint8_t *rgba, int w, int h, bool topFirst, std::string *err);
-  /* (v1.18) A frame captured in memory, as it arrives (BGRx or RGBx, with its stride), to the card: without converting it
-     to RGBA on the CPU (the image is created in its format) and through a staging buffer that stays from one frame to the
-     next. It is ShaderHub's path when the card cannot import the compositor's DMA-BUF */
-  bool sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err);
+  // Captured pixels are copied unchanged. A busy upload leaves the previous source available for rendering.
+  enum class MemoryUpload { Queued, Busy, Failed };
+  MemoryUpload sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err);
   /* (v1.18) some effect that is on reads the depth: without any, ShaderHub does not run the network */
   bool efectosConProfundidad() const { return efectos_.conProfundidad(); }
   bool hasSource() const { return gen_ > 0; }
@@ -300,11 +300,22 @@ private:
   struct Keep {
     VkImg img;
     int gen = -1;
+    VkFormat memoryFormat = VK_FORMAT_UNDEFINED;
+  };
+
+  struct MemoryUploadSlot {
+    VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VkFence fence = VK_NULL_HANDLE;
+    VkBuffer stage = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    void *pixels = nullptr;
+    VkDeviceSize capacity = 0;
   };
 
   bool createSwapchain(int w, int h, std::string *err);
   void destroySwapchain();
   bool createPipelines(std::string *err);
+  void destroyPipelines();
   bool createFrames(std::string *err);
   void destroyFrames();
   /* canales=2 is the depth map, which carries one channel per eye (R8G8: .r left, .g right). Each eye sees the map already
@@ -312,11 +323,11 @@ private:
   bool uploadR8(const uint8_t *px, int w, int h, VkImg &out, std::string *err,
                 VkFormat fmt = VK_FORMAT_R8_UNORM, int canales = 1);
   bool uploadRgba8(const uint8_t *px, int w, int h, VkImg &out, std::string *err);
-  /* (v1.18) sourceFromMemoria's staging buffer, with its memory mapped */
-  VkBuffer memPaso_ = VK_NULL_HANDLE;
-  VkDeviceMemory memPasoMem_ = VK_NULL_HANDLE;
-  void *memPasoMapa_ = nullptr;
-  VkDeviceSize memPasoCabe_ = 0;
+  std::array<MemoryUploadSlot, 2> memoryUploads_{};
+  VkImg spareMemorySource_{};
+  VkFormat spareMemoryFormat_ = VK_FORMAT_UNDEFINED, nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
+  bool prepareMemoryUpload(MemoryUploadSlot &slot, VkDeviceSize size, std::string *err);
+  void replaceSource(VkImg img, VkFormat memoryFormat = VK_FORMAT_UNDEFINED);
   void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLayout to, VkAccessFlags srcA,
                VkAccessFlags dstA);
   void fillUbo(uint8_t *dst);

@@ -54,11 +54,10 @@ VkShaderModule makeModule(VkDevice dev, const unsigned char *spv, size_t n, std:
   return m;
 }
 
-// The desktop scene shader is expensive to compile and is used again after each video.
-class DesktopPipelineCache {
+// The renderer uses the same pipelines across sessions on the same driver and device.
+class GraphicsPipelineCache {
 public:
-  explicit DesktopPipelineCache(const VkDev &dev, bool enabled) : device_(dev.device()) {
-    if (!enabled) return;
+  explicit GraphicsPipelineCache(const VkDev &dev, bool scenes) : device_(dev.device()) {
     const char *base = std::getenv("XDG_CACHE_HOME");
     const char *home = std::getenv("HOME");
     if ((!base || !*base) && (!home || !*home)) return;
@@ -68,7 +67,7 @@ public:
     std::error_code error;
     std::filesystem::create_directories(directory, error);
     if (error) return;
-    path_ = directory / ("full3d-pipelines-" + std::to_string(gpu.vendorID) + "-" + std::to_string(gpu.deviceID));
+    path_ = directory / ((scenes ? "full3d-pipelines-" : "media-pipelines-") + std::to_string(gpu.vendorID) + "-" + std::to_string(gpu.deviceID));
 
     std::vector<char> data;
     {
@@ -100,7 +99,7 @@ public:
     }
   }
 
-  ~DesktopPipelineCache() {
+  ~GraphicsPipelineCache() {
     if (cache_) vkDestroyPipelineCache(device_, cache_, nullptr);
   }
 
@@ -489,14 +488,14 @@ bool VkWeave::createPipelines(std::string *err) {
   VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
   pli.setLayoutCount = 1;
   pli.pSetLayouts = &srcSetLay_;
-  if (vkCreatePipelineLayout(dev_->device(), &pli, nullptr, &weaveLay_) != VK_SUCCESS) {
+  if (!weaveLay_ && vkCreatePipelineLayout(dev_->device(), &pli, nullptr, &weaveLay_) != VK_SUCCESS) {
     if (err) *err = "vkCreatePipelineLayout de la trama falló";
     return false;
   }
   pli.pPushConstantRanges = &pc;
   pli.pushConstantRangeCount = 1;
   pli.pSetLayouts = &hudSetLay_;
-  if (vkCreatePipelineLayout(dev_->device(), &pli, nullptr, &hudLay_) != VK_SUCCESS) {
+  if (!hudLay_ && vkCreatePipelineLayout(dev_->device(), &pli, nullptr, &hudLay_) != VK_SUCCESS) {
     if (err) *err = "vkCreatePipelineLayout de la interfaz falló";
     return false;
   }
@@ -529,7 +528,7 @@ bool VkWeave::createPipelines(std::string *err) {
                          {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[0], false, true, VK_COLOR_COMPONENT_R_BIT},
                          {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[1], false, true, VK_COLOR_COMPONENT_G_BIT},
                          {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[2], false, true, VK_COLOR_COMPONENT_B_BIT}};
-  DesktopPipelineCache cache(*dev_, scenes_);
+  GraphicsPipelineCache cache(*dev_, scenes_);
   for (const Spec &sp : specs) {
     VkShaderModule vs = makeModule(dev_->device(), sp.vert, sp.vlen, err);
     VkShaderModule fs = makeModule(dev_->device(), sp.frag, sp.flen, err);
@@ -612,6 +611,15 @@ bool VkWeave::createPipelines(std::string *err) {
   }
   cache.save();
   return true;
+}
+
+void VkWeave::destroyPipelines() {
+  const VkDevice device = dev_->device();
+  if (weavePipe_) vkDestroyPipeline(device, weavePipe_, nullptr), weavePipe_ = VK_NULL_HANDLE;
+  if (hudPipe_) vkDestroyPipeline(device, hudPipe_, nullptr), hudPipe_ = VK_NULL_HANDLE;
+  for (VkPipeline &pipe : cursorPipe_) {
+    if (pipe) vkDestroyPipeline(device, pipe, nullptr), pipe = VK_NULL_HANDLE;
+  }
 }
 
 VkWeave::HudPush VkWeave::hudPush(VkExtent2D ext) const {
@@ -819,6 +827,15 @@ bool VkWeave::createFrames(std::string *err) {
 
 void VkWeave::destroyFrames() {
   if (!dev_) return;
+  for (auto &upload : memoryUploads_) {
+    if (upload.fence) vkDestroyFence(dev_->device(), upload.fence, nullptr);
+    if (upload.pixels) vkUnmapMemory(dev_->device(), upload.memory);
+    if (upload.stage) vkDestroyBuffer(dev_->device(), upload.stage, nullptr);
+    if (upload.memory) vkFreeMemory(dev_->device(), upload.memory, nullptr);
+    upload = {};
+  }
+  dev_->destroyImg(spareMemorySource_);
+  spareMemoryFormat_ = VK_FORMAT_UNDEFINED;
   for (FrameSlot &s : slots_) {
     if (s.cmd && cmdPool_) vkFreeCommandBuffers(dev_->device(), cmdPool_, 1, &s.cmd);
     if (s.fence) vkDestroyFence(dev_->device(), s.fence, nullptr);
@@ -872,19 +889,13 @@ void VkWeave::waitIdle() {
 void VkWeave::destroy() {
   if (!dev_) return;
   waitIdle();
-  if (dev_->device()) {   /* (v1.18) the staging buffer of the frames in memory */
-    if (memPasoMapa_) vkUnmapMemory(dev_->device(), memPasoMem_);
-    if (memPaso_) vkDestroyBuffer(dev_->device(), memPaso_, nullptr);
-    if (memPasoMem_) vkFreeMemory(dev_->device(), memPasoMem_, nullptr);
-    memPaso_ = VK_NULL_HANDLE, memPasoMem_ = VK_NULL_HANDLE, memPasoMapa_ = nullptr, memPasoCabe_ = 0;
-  }
   efectos_.destruir();   /* (v1.18) */
   dev_->destroyImg(blanco_);
   destroyFrames();
   for (Keep &k : keep_) dev_->destroyImg(k.img);
   keep_.clear();
   dev_->destroyImg(next_);
-  next_ = VkImg{};
+  nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
   dev_->destroyImg(black_);
   dev_->destroyImg(corrA_);
   dev_->destroyImg(corrB_);
@@ -932,13 +943,10 @@ void VkWeave::destroy() {
   smallSet_ = VK_NULL_HANDLE;
   smallW_ = smallH_ = 0;
   depthUsable_ = false;
-  if (weavePipe_) vkDestroyPipeline(dev_->device(), weavePipe_, nullptr);
-  if (hudPipe_) vkDestroyPipeline(dev_->device(), hudPipe_, nullptr);
-  for (VkPipeline &p : cursorPipe_)
-    if (p) vkDestroyPipeline(dev_->device(), p, nullptr), p = VK_NULL_HANDLE;
+  destroyPipelines();
   if (cursorLay_) vkDestroyPipelineLayout(dev_->device(), cursorLay_, nullptr), cursorLay_ = VK_NULL_HANDLE;
-  if (weaveLay_) vkDestroyPipelineLayout(dev_->device(), weaveLay_, nullptr);
-  if (hudLay_) vkDestroyPipelineLayout(dev_->device(), hudLay_, nullptr);
+  if (weaveLay_) vkDestroyPipelineLayout(dev_->device(), weaveLay_, nullptr), weaveLay_ = VK_NULL_HANDLE;
+  if (hudLay_) vkDestroyPipelineLayout(dev_->device(), hudLay_, nullptr), hudLay_ = VK_NULL_HANDLE;
   if (srcSetLay_) vkDestroyDescriptorSetLayout(dev_->device(), srcSetLay_, nullptr);
   if (hudSetLay_) vkDestroyDescriptorSetLayout(dev_->device(), hudSetLay_, nullptr);
   if (pool_) vkDestroyDescriptorPool(dev_->device(), pool_, nullptr);
@@ -954,20 +962,21 @@ bool VkWeave::resize(int w, int h) {
   for (Keep &k : keep_) dev_->destroyImg(k.img);
   keep_.clear();
   dev_->destroyImg(next_);
-  next_ = VkImg{};
+  nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
   /* the refining's image goes with the swapchain's format: it is remade when needed */
   dev_->destroyImg(fino_);
   fino_ = VkImg{};
   finoW_ = finoH_ = 0;
   finoFirma_.clear();
   finoPintado_ = false;
+  const VkFormat previousFormat = fmt_;
   destroySwapchain();
-  if (weavePipe_) vkDestroyPipeline(dev_->device(), weavePipe_, nullptr), weavePipe_ = VK_NULL_HANDLE;
-  if (hudPipe_) vkDestroyPipeline(dev_->device(), hudPipe_, nullptr), hudPipe_ = VK_NULL_HANDLE;
-  for (VkPipeline &p : cursorPipe_)
-    if (p) vkDestroyPipeline(dev_->device(), p, nullptr), p = VK_NULL_HANDLE;
   std::string err;
-  if (!createSwapchain(w, h, &err) || !prepareNativeOut(w, h, &err) || !createPipelines(&err) || !createFrames(&err)) {
+  const bool swapchainReady = createSwapchain(w, h, &err) && prepareNativeOut(w, h, &err);
+  // Viewport and scissor are dynamic. A resize with the same colour format can keep the graphics pipelines.
+  if (fmt_ != previousFormat) destroyPipelines();
+  if (!swapchainReady || (!weavePipe_ && !createPipelines(&err)) || !createFrames(&err)) {
+    destroyPipelines();
     std::fprintf(stderr, "[vulkan] no se pudo rehacer el dibujado: %s\n", err.c_str());
     return false;
   }
@@ -1166,58 +1175,136 @@ bool VkWeave::uploadRgba8(const uint8_t *px, int w, int h, VkImg &out, std::stri
   return ok;
 }
 
-bool VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err) {
-  if (!px || w <= 0 || h <= 0 || stride < w * 4) {
-    if (err) *err = "cuadro en memoria sin datos";
-    return false;
-  }
-  std::string e2;
-  const VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h * 4u;
-  if (n > memPasoCabe_) {   /* the staging buffer: one, of the frame's size, mapped for ever */
-    if (memPasoMapa_) vkUnmapMemory(dev_->device(), memPasoMem_);
-    if (memPaso_) vkDestroyBuffer(dev_->device(), memPaso_, nullptr);
-    if (memPasoMem_) vkFreeMemory(dev_->device(), memPasoMem_, nullptr);
-    memPaso_ = VK_NULL_HANDLE, memPasoMem_ = VK_NULL_HANDLE, memPasoMapa_ = nullptr, memPasoCabe_ = 0;
-    if (!dev_->createBuffer(n, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                            memPaso_, memPasoMem_, &e2) ||
-        vkMapMemory(dev_->device(), memPasoMem_, 0, n, 0, &memPasoMapa_) != VK_SUCCESS) {
-      if (err) *err = "buffer de paso: " + e2;
+bool VkWeave::prepareMemoryUpload(MemoryUploadSlot &slot, VkDeviceSize size, std::string *err) {
+  const VkDevice device = dev_->device();
+  if (!slot.cmd) {
+    VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    alloc.commandPool = cmdPool_;
+    alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    alloc.commandBufferCount = 1;
+    if (vkAllocateCommandBuffers(device, &alloc, &slot.cmd) != VK_SUCCESS) {
+      if (err) *err = "Could not allocate a capture upload command buffer";
       return false;
     }
-    memPasoCabe_ = n;
   }
+  if (!slot.fence) {
+    VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    info.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    if (vkCreateFence(device, &info, nullptr, &slot.fence) != VK_SUCCESS) {
+      if (err) *err = "Could not create a capture upload fence";
+      return false;
+    }
+  }
+  if (size <= slot.capacity) return true;
+  if (slot.pixels) vkUnmapMemory(device, slot.memory);
+  if (slot.stage) vkDestroyBuffer(device, slot.stage, nullptr);
+  if (slot.memory) vkFreeMemory(device, slot.memory, nullptr);
+  slot.pixels = nullptr;
+  slot.capacity = 0;
+  slot.stage = VK_NULL_HANDLE;
+  slot.memory = VK_NULL_HANDLE;
+  if (!dev_->createBuffer(size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                          slot.stage, slot.memory, err)) return false;
+  if (vkMapMemory(device, slot.memory, 0, size, 0, &slot.pixels) != VK_SUCCESS) {
+    if (err) *err = "Could not map a capture upload buffer";
+    return false;
+  }
+  slot.capacity = size;
+  return true;
+}
+
+void VkWeave::replaceSource(VkImg img, VkFormat memoryFormat) {
+  if (next_.img != img.img) {
+    // A source replaced before presentation can already be queued for upload or frame generation.
+    if (nextMemoryFormat_ != VK_FORMAT_UNDEFINED) waitIdle();
+    dev_->destroyImg(next_);
+  }
+  next_ = img;
+  nextMemoryFormat_ = memoryFormat;
+}
+
+VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err) {
+  if (!px || w <= 0 || h <= 0 || w > stride / 4 || !cmdPool_) {
+    if (err) *err = "Invalid capture frame in memory";
+    return MemoryUpload::Failed;
+  }
+  const VkDevice device = dev_->device();
+  MemoryUploadSlot *upload = nullptr;
+  for (auto &slot : memoryUploads_) {
+    const VkResult status = slot.fence ? vkGetFenceStatus(device, slot.fence) : VK_SUCCESS;
+    if (status == VK_NOT_READY) continue;
+    if (status != VK_SUCCESS) {
+      if (err) *err = std::string("Capture upload fence: ") + vkResultName(status);
+      return MemoryUpload::Failed;
+    }
+    upload = &slot;
+    break;
+  }
+  if (!upload) return MemoryUpload::Busy;
+  const VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h * 4u;
+  if (!prepareMemoryUpload(*upload, n, err)) return MemoryUpload::Failed;
   if (stride == w * 4) {
-    std::memcpy(memPasoMapa_, px, (size_t)n);
+    std::memcpy(upload->pixels, px, (size_t)n);
   } else {
     for (int y = 0; y < h; y++)
-      std::memcpy((uint8_t *)memPasoMapa_ + (size_t)y * (size_t)w * 4u, px + (size_t)y * (size_t)stride, (size_t)w * 4u);
+      std::memcpy((uint8_t *)upload->pixels + (size_t)y * (size_t)w * 4u, px + (size_t)y * (size_t)stride, (size_t)w * 4u);
   }
+
+  const VkFormat format = rgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM;
+  const bool reuseNext = nextMemoryFormat_ == format && next_.w == w && next_.h == h;
+  const bool reuseSpare = !reuseNext && spareMemoryFormat_ == format && spareMemorySource_.w == w && spareMemorySource_.h == h;
   VkImg img{};
-  if (!dev_->createImage(w, h, rgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM,
-                         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, img, &e2)) {
-    if (err) *err = "imagen del cuadro: " + e2;
-    return false;
-  }
-  VkCommandBuffer cb = dev_->beginOneTime(&e2);
-  if (!cb) {
-    if (err) *err = "buffer de mando: " + e2;
+  if (reuseNext) img = next_;
+  else if (reuseSpare) img = spareMemorySource_;
+  else if (!dev_->createImage(w, h, format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, img, err)) {
     dev_->destroyImg(img);
-    return false;
+    return MemoryUpload::Failed;
   }
-  barrier(cb, img.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+  const auto fail = [&](const char *step, VkResult result) {
+    if (!reuseNext && !reuseSpare) dev_->destroyImg(img);
+    if (err) *err = std::string(step) + ": " + vkResultName(result);
+    return MemoryUpload::Failed;
+  };
+  VkCommandBuffer cb = upload->cmd;
+  VkResult result = vkResetCommandBuffer(cb, 0);
+  if (result != VK_SUCCESS) return fail("Resetting capture upload", result);
+  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  result = vkBeginCommandBuffer(cb, &begin);
+  if (result != VK_SUCCESS) return fail("Beginning capture upload", result);
+  if (reuseNext || reuseSpare) {
+    barrier(cb, img.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+  } else {
+    barrier(cb, img.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+  }
   VkBufferImageCopy reg{};
   reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   reg.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
-  vkCmdCopyBufferToImage(cb, memPaso_, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
-  barrier(cb, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-  if (!dev_->endOneTime(cb, &e2)) {
-    if (err) *err = e2;
-    dev_->destroyImg(img);
-    return false;
+  vkCmdCopyBufferToImage(cb, upload->stage, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+  barrier(cb, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+          VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
+  result = vkEndCommandBuffer(cb);
+  if (result != VK_SUCCESS) return fail("Recording capture upload", result);
+  result = vkResetFences(device, 1, &upload->fence);
+  if (result != VK_SUCCESS) return fail("Resetting capture upload fence", result);
+  VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  submit.commandBufferCount = 1;
+  submit.pCommandBuffers = &cb;
+  // Rendering and frame generation use this same queue, so their reads follow the copy without a CPU wait.
+  result = vkQueueSubmit(dev_->queue(), 1, &submit, upload->fence);
+  if (result != VK_SUCCESS) {
+    vkDestroyFence(device, upload->fence, nullptr);
+    upload->fence = VK_NULL_HANDLE;
+    return fail("Submitting capture upload", result);
   }
-  dev_->destroyImg(next_);
-  next_ = img;
-  return true;
+  if (reuseSpare) {
+    spareMemorySource_ = {};
+    spareMemoryFormat_ = VK_FORMAT_UNDEFINED;
+  }
+  replaceSource(img, format);
+  return MemoryUpload::Queued;
 }
 
 const VkImg *VkWeave::fuenteReal() const {
@@ -1241,8 +1328,7 @@ bool VkWeave::sourceFromDma(const GpuFrame &f, std::string *err) {
     }
     if (!dev_->importImageImplicit(f, img, err, err)) return false;
   }
-  dev_->destroyImg(next_);
-  next_ = img;
+  replaceSource(img);
   return true;
 }
 
@@ -1257,8 +1343,7 @@ bool VkWeave::sourceFromRgba(const uint8_t *rgba, int w, int h, bool topFirst, s
   }
   VkImg img{};
   if (!uploadRgba8(src, w, h, img, err)) return false;
-  dev_->destroyImg(next_);
-  next_ = img;
+  replaceSource(img);
   return true;
 }
 
@@ -1648,18 +1733,28 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady) {
   vkResetFences(dev_->device(), 1, &s.fence);
 
   /* the new source comes in; the previous one is released only if no other slot is using it */
-  if (next_.valid()) keep_.push_back({next_, (int)(gen_++)}), next_ = VkImg{};
+  if (next_.valid()) {
+    keep_.push_back({next_, (int)(gen_++), nextMemoryFormat_});
+    next_ = {};
+    nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
+  }
   int prevGen = s.gen;
   int useGen = keep_.empty() ? -1 : keep_.back().gen;
   s.gen = useGen;
-  if (prevGen >= 0) {
+  if (prevGen >= 0 && prevGen != useGen) {
     bool otros = false;
     for (size_t i = 0; i < slots_.size(); i++)
       if ((int)i != (int)slotIdx && slots_[i].gen == prevGen) otros = true;
     if (!otros) {
       for (size_t i = 0; i < keep_.size(); i++)
         if (keep_[i].gen == prevGen) {
-          dev_->destroyImg(keep_[i].img);
+          if (keep_[i].memoryFormat != VK_FORMAT_UNDEFINED) {
+            dev_->destroyImg(spareMemorySource_);
+            spareMemorySource_ = keep_[i].img;
+            spareMemoryFormat_ = keep_[i].memoryFormat;
+          } else {
+            dev_->destroyImg(keep_[i].img);
+          }
           keep_.erase(keep_.begin() + (long)i);
           break;
         }
