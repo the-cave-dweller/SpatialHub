@@ -31,6 +31,15 @@ Desde una copia del repositorio, ejecuta `./install.sh` para compilar e instalar
 
 </details>
 
+## Lo nuevo en 2.6
+
+- **El 3D sigue al contenido.** El visor mantiene la imagen mientras cambia de modo. Si el vídeo sigue a pantalla completa al dar foco a otro monitor, puede pasar a capturar el monitor del vídeo y volver a su ventana cuando recupera el foco.
+- **Un escritorio con más planos.** Las ventanas intermedias tienen su propia profundidad. Full 3D puede recuperar parte de una ventana tapada al descubrirla por un lado, arriba o abajo. «Centrar postura» mide de nuevo tu posición desde el hub.
+- **La pantalla correcta para cada cosa.** El icono y Ctrl+Mayús+Espacio abren el hub en la pantalla del visor activo. El juego se abre en la pantalla que seleccionaste para jugar. Ctrl+Mayús+9 muestra profundidad en la pantalla activa, incluso en una secundaria 2D.
+- **El mando navega todo el hub.** La rueda abre los controles de cada modo. Prueba y remapea el mando desde su pestaña. En los juegos de Steam, eliges cuándo abrir la superposición.
+
+[Lee todos los cambios de la 2.6](CAMBIOS.md)
+
 ## La profundidad que ya dibuja el juego
 
 En títulos Vulkan compatibles, SpatialHub lee el mapa de profundidad que genera el juego al dibujar la escena. Ese mapa ya distingue al personaje de la pared que tiene detrás. Si el juego no comparte su profundidad, puedes usar la conversión a partir de la imagen.
@@ -43,6 +52,20 @@ En títulos Vulkan compatibles, SpatialHub lee el mapa de profundidad que genera
 - **HDR por ojo.** La conversión de color se hace antes del tramado para evitar que el brillo de un ojo se mezcle con el otro. El visor sigue usando la calibración del monitor.
 
 <p align="center"><img src="docs/img/readme/es/hdr.svg" width="960" alt="Cómo se convierte el color de cada ojo antes de entrelazar los dos para la lente."></p>
+
+<p align="center"><img src="docs/img/readme/es/corners.svg" width="960" alt="Las cuatro esquinas de la corrección óptica del monitor comparadas con el cálculo anterior."></p>
+
+## Bordes lisos en movimiento
+
+<p align="center"><img src="docs/img/readme/es/edges-motion.png" width="960" alt="El borde dentado y el borde liso de un poste en movimiento, ampliados para comparar lo que ve un ojo."></p>
+<p align="center"><sub>En esta escena de prueba, los puntos fuera de sitio junto al borde del poste bajaron del 27 % al 3 %. La imagen compara el resultado en un ojo a escala doble.</sub></p>
+
+En la **2.6**, Nativa y DLSS cotejan los contornos de la imagen con mapas recientes del juego. Si una silueta tiene un corte nítido, el relleno toma el color del fondo junto al borde. Así se reduce la franja que podía aparecer al extender el color del objeto sobre el hueco.
+
+<p align="center"><img src="docs/img/readme/dlss-and-use.png" width="960" alt="El mismo cuadro de Raji con la profundidad de DLSS a la izquierda y la profundidad leída del juego a la derecha."></p>
+<p align="center"><sub>Raji. La diferencia mediana entre ambos mapas fue del 0,02 % del rango de profundidad en esta prueba.</sub></p>
+
+[Cómo se alinean los mapas y qué se midió](docs/PROFUNDIDAD-FSR.md)
 
 ## Full 3D en el escritorio
 
@@ -74,13 +97,19 @@ En una pantalla normal, **ShaderHub** usa mapas de profundidad para los sombread
   <img src="docs/img/readme/es/panel-shaderhub.png" width="454" alt="Panel rojo de ShaderHub en una pantalla normal">
 </p>
 
-## El hub y el mando
+## Ultrawide y varios monitores
 
-El hub reúne las carátulas de Steam, Heroic, Lutris y Faugus. Puedes seleccionar el monitor de destino antes de abrir un juego. En pantallas ultrawide, la biblioteca y los ajustes pueden quedar visibles a la vez.
+<p align="center"><img src="docs/img/readme/es/wide.svg" width="960" alt="El hub en monitores ultrawide de 21:9 y 32:9, con las carátulas a un lado y los ajustes al otro."></p>
+
+En **21:9 y 32:9**, las carátulas y los ajustes pueden quedar visibles a la vez. El hub adapta el espacio a cada pantalla. Elige el monitor donde quieres jugar desde su ficha. Si el hub está abierto en otra pantalla, el destino se marca con un aviso.
+
+## Navegación completa con mando
+
+El hub reúne las carátulas de Steam, Heroic, Lutris y Faugus. Con la cruceta puedes recorrer la biblioteca y Ajustes, A confirma y B vuelve. El stick izquierdo mueve el cursor y el derecho desplaza las páginas. Dentro de Efectos, los gatillos desplazan la comparación en vivo.
 
 El botón central abre una **rueda** en escritorio, vídeo y juegos. Elige con el stick izquierdo y confirma con A. Desde ahí puedes abrir Efectos, Depuración o, en un juego de Steam, su superposición. En la pestaña **Gamepad** puedes probar botones, ejes y vibración y guardar controles por modo.
 
-- **Escritorio.** El stick izquierdo mueve el cursor, la cruceta selecciona y el derecho desplaza páginas. Start alterna entre maximizar una ventana y devolverla a su tamaño anterior.
+- **Escritorio.** Desde la rueda puedes mover y redimensionar las ventanas que lo admiten. Start alterna entre maximizar la ventana y devolverla a su tamaño anterior.
 - **Vídeo.** En YouTube, los gatillos avanzan y retroceden. LB y RB ajustan el volumen. B vuelve al vídeo al salir de Efectos.
 - **Juego.** Una pulsación de Vista llega al juego. Dos seguidas muestran la guía lateral y ceden el mando al hub. Si el botón central está asignado a SpatialHub, B o el propio botón central pueden cerrar la superposición de Steam.
 
