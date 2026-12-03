@@ -160,12 +160,11 @@ inline std::string js(const std::string &s) {
   }
   return o + "'";
 }
-/* for the screen that starts at x, y: says the wallpaper there is and puts ours as `c` says. `depth`: Full 3D mode is on there, so the videos of two
-   images are drawn by it, in 3D. Rodolfo: «que los fondos se alternen de 2d a 3d dependiendo de si full 3d esta activo» */
+// Full 3D owns the SBS handoff for this output, even while the Plasma plugin is disabled.
 inline std::string depthScript(int x, int y, bool depth) {
   return "for (var d of desktops()) { if (d.screen < 0) continue; var g = screenGeometry(d.screen); if (g.x != " + std::to_string(x) + " || g.y != " + std::to_string(y) +
-         ") continue; if (d.wallpaperPlugin == " + js(kPackage) + ") { d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; d.writeConfig('Depth', " +
-         (depth ? "true" : "false") + "); d.reloadConfig(); } }";
+         ") continue; d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; d.writeConfig('Depth', " +
+         (depth ? "true" : "false") + "); if (d.wallpaperPlugin == " + js(kPackage) + ") d.reloadConfig(); }";
 }
 /* what there is now on that screen (or what there was, if it is ours): the wallpaper and its picture */
 inline std::string lookScript(int x, int y, const std::string &before) {
@@ -173,11 +172,11 @@ inline std::string lookScript(int x, int y, const std::string &before) {
          ") continue; var p = d.wallpaperPlugin == " + js(kPackage) + " ? " + js(before.empty() ? "org.kde.image" : before) +
          " : d.wallpaperPlugin; d.currentConfigGroup = ['Wallpaper', p, 'General']; print(p + ';' + d.readConfig('Image') + ';'); }";
 }
-inline std::string applyScript(int x, int y, const Choice &c, bool depth = false) {
+inline std::string applyScript(int x, int y, const Choice &c) {
   const std::string at = std::to_string(x) + " || g.y != " + std::to_string(y);
   return "for (var d of desktops()) { if (d.screen < 0) continue; var g = screenGeometry(d.screen); if (g.x != " + at + ") continue; print(d.wallpaperPlugin + ';'); "
          "d.wallpaperPlugin = " + js(kPackage) + "; d.currentConfigGroup = ['Wallpaper', " + js(kPackage) + ", 'General']; d.writeConfig('File', " + js(c.file) + "); "
-         "d.writeConfig('Loop', " + (c.loop ? "true" : "false") + "); d.writeConfig('Stereo', " + (isStereo(c) ? "true" : "false") + "); d.writeConfig('Depth', " + (depth ? "true" : "false") + "); d.reloadConfig(); }";
+         "d.writeConfig('Loop', " + (c.loop ? "true" : "false") + "); d.writeConfig('Stereo', " + (isStereo(c) ? "true" : "false") + "); d.reloadConfig(); }";
 }
 /* the one there was, back; only if what there is now is ours */
 inline std::string restoreScript(int x, int y, const std::string &before) {
@@ -210,7 +209,7 @@ Choice of(const std::string &key);
 /* An explicit off choice wins across the two IDs. Otherwise prefer the current ID. */
 Choice of(const DisplayKeys &keys);
 /* keeps it and, if it is on (or it was), puts it on the screen of that connector; false with why */
-bool choose(const std::string &connector, const DisplayKeys &keys, Choice c, std::string *err, bool depth = false);
+bool choose(const std::string &connector, const DisplayKeys &keys, Choice c, std::string *err);
 /* (2.0) Full 3D mode came in on that screen, or left it */
 void depth(const std::string &connector, bool on);
 /* where the choices are kept, to notice a change */

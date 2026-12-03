@@ -273,7 +273,7 @@ void depth(const std::string &connector, bool on) {
   if (placeOf(connector, x, y)) evaluate(depthScript(x, y, on), nullptr);
 }
 
-bool choose(const std::string &connector, const DisplayKeys &keys, Choice c, std::string *err, bool depth) {
+bool choose(const std::string &connector, const DisplayKeys &keys, Choice c, std::string *err) {
   auto all = parse(readAll(keptPath()));
   const auto previous = findChoice(all, keys);
   const Choice was = previous == all.end() ? Choice{} : previous->second;
@@ -291,7 +291,7 @@ bool choose(const std::string &connector, const DisplayKeys &keys, Choice c, std
         const bool looked = evaluate(lookScript(x, y, c.before), &said);
         if (const size_t k = said.find(';'); looked && k != std::string::npos) there = said.substr(0, k);
         if (!there.empty() && there != kPackage) c.before = there;
-        if (!looked || !evaluate(applyScript(x, y, c, depth), nullptr)) {
+        if (!looked || !evaluate(applyScript(x, y, c), nullptr)) {
           if (err) *err = "Plasma did not answer";
           return false;
         }
