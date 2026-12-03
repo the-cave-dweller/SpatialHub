@@ -74,6 +74,7 @@ struct WindowCapture::Impl {
   uint64_t lastModifier = 0;
   uint32_t lastFourcc = 0;
   uint64_t frameCount = 0, streamStartCount = 0;
+  uint64_t invalidBuffers = 0, unchangedBuffers = 0;
   bool reportedInvalidFrame = false;
   std::vector<std::chrono::steady_clock::time_point> arrivals;   /* (v1.70) since the last takeArrivals */
   bool soloMemoria = false;   /* (v1.18) see capture.h */
@@ -499,6 +500,10 @@ struct WindowCapture::Impl {
       // KWin can deliver metadata updates with no valid image. Keep the previous frame in that case.
       if ((header && (header->flags & (SPA_META_HEADER_FLAG_CORRUPTED | SPA_META_HEADER_FLAG_GAP))) ||
           (chunk && (chunk->flags & (SPA_CHUNK_FLAG_CORRUPTED | SPA_CHUNK_FLAG_EMPTY)))) {
+        if (!s->memoryConsumer) {
+          std::lock_guard<std::mutex> g(s->mtx);
+          ++s->invalidBuffers;
+        }
         if (!s->reportedInvalidFrame) {
           s->reportedInvalidFrame = true;
           std::fprintf(stderr, "[captura] PipeWire marked a frame invalid; keeping the last usable image\n");
@@ -537,10 +542,15 @@ struct WindowCapture::Impl {
           changed = true;
         }
         if (!changed) {
+          {
+            std::lock_guard<std::mutex> g(s->mtx);
+            ++s->unchangedBuffers;
+          }
           pw_stream_queue_buffer(s->pwStream, b);
           return;
         }
       }
+    bool published = false;
     if (buf && buf->n_datas > 0) {
       if (buf->n_datas > 1) {
         static int avisan = 3;
@@ -590,7 +600,12 @@ struct WindowCapture::Impl {
         deriveSize(sz);
         ++s->frameCount;
         if (s->arrivals.size() < 256) s->arrivals.push_back(std::chrono::steady_clock::now());   /* (v1.70) */
+        published = true;
       }
+    }
+    if (!published) {
+      std::lock_guard<std::mutex> g(s->mtx);
+      ++s->invalidBuffers;
     }
     pw_stream_queue_buffer(s->pwStream, b);
   }
@@ -708,6 +723,11 @@ bool WindowCapture::framesFlowing() const {
 uint64_t WindowCapture::frameCount() const {
   std::lock_guard<std::mutex> g(d->mtx);
   return d->frameCount;
+}
+
+WindowCapture::BufferCounts WindowCapture::bufferCounts() const {
+  std::lock_guard<std::mutex> g(d->mtx);
+  return {d->frameCount + d->invalidBuffers + d->unchangedBuffers, d->frameCount, d->invalidBuffers, d->unchangedBuffers};
 }
 
 void WindowCapture::takeArrivals(std::vector<double> &ago) {
