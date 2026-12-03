@@ -1,8 +1,5 @@
-# (2.0) Builds SpatialHub on each popular distribution, in its own container, on every push to main, and uploads each one's prebuilt package
-# to the «paquetes» pre-release, which `odysseyvk update` uses (it builds on the user's computer only when there is none for its
-# distribution, or it does not fit). Rodolfo: «estima qué paquetes se deben meter en otras distros populares», «igual no sé si git pueda
-# compilar por mí», «que el updater busque el archivo por distro, y si no hay ya haga el build en la pc del usuario», «si se pueden hacer
-# siempre ahí mejor». The job's summary says which features come in on each one (head tracking, the 2D-to-3D converter).
+# Build SpatialHub for each distribution on every push to main and upload the archives to the paquetes pre-release.
+# `spatialhub update` uses a compatible archive when available. The job summary lists the optional features in each build.
 name: Build on other distributions
 
 on:
@@ -50,21 +47,31 @@ jobs:
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release 2>&1 | tee configure.log
           echo "### ${{ matrix.distro }} ($(sh tools/distro-tag.sh))" >> "$GITHUB_STEP_SUMMARY"
-          grep -E '^-- (OpenCV|Sin OpenCV|ONNX Runtime|Sin ONNX|Ventana de ajustes)' configure.log | sed 's/^-- /- /' >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^-- (OpenCV|Sin OpenCV|ONNX Runtime|Sin ONNX|Workshop settings)' configure.log | sed 's/^-- /- /' >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Build
         shell: bash
         run: cmake --build build -j"$(nproc)"
-
-      - name: It starts
-        shell: bash
-        run: ./build/odysseyvk --version
 
       - name: Package
         shell: bash
         run: |
           git config --global --add safe.directory "$PWD"
           bash tools/paquete.sh --build-dir build --commit "$GITHUB_SHA" --out paquetes
+
+      - name: Verify the packaged SpatialHub commands
+        shell: bash
+        run: |
+          archive_root=$(mktemp -d)
+          trap 'rm -rf -- "$archive_root"' EXIT
+          tar --zstd -xf paquetes/spatialhub-*.tar.zst -C "$archive_root"
+          bindir="$archive_root/raiz$(cat "$archive_root/prefix")/bin"
+          for command in spatialhub spatialhub-panel spatialhub-workshop; do
+            test -x "$bindir/$command"
+            sh -n "$bindir/$command"
+          done
+          mkdir "$archive_root/home"
+          env -i HOME="$archive_root/home" PATH=/usr/bin:/bin "$bindir/spatialhub" --version
 
       - uses: actions/upload-artifact@v7
         with:
@@ -82,6 +89,19 @@ jobs:
             zypper --non-interactive install -- rpm-build gawk -busybox-gawk
           fi
           bash tools/package-native.sh paquetes/spatialhub-*.tar.zst native-packages
+          listing=$(mktemp)
+          trap 'rm -- "$listing"' EXIT
+          for package in native-packages/*; do
+            case "$package" in
+              *.deb) dpkg-deb --fsys-tarfile "$package" | tar -tf - > "$listing" ;;
+              *.rpm) rpm -qpl "$package" > "$listing" ;;
+              *.pkg.tar.zst) tar --zstd -tf "$package" > "$listing" ;;
+              *) continue ;;
+            esac
+            for command in spatialhub spatialhub-panel spatialhub-workshop; do
+              grep -Eq "^(\./|/)?usr/bin/$command$" "$listing"
+            done
+          done
 
       - uses: actions/upload-artifact@v7
         with:
@@ -113,8 +133,8 @@ jobs:
           set -euo pipefail
           ls -la paquetes
           if ! gh release view paquetes > /dev/null 2>&1; then
-            gh release create paquetes --target main --prerelease --latest=false --title "Prebuilt packages (odysseyvk update)" \
-              --notes "Packages built by GitHub for each push to main, one per distribution, for \`odysseyvk update\`: it uses the one of its distribution and commit when it fits, installs the libraries it lacks with the distribution's own package manager, and builds from the source otherwise. Nothing to download by hand."
+            gh release create paquetes --target main --prerelease --latest=false --title "SpatialHub prebuilt packages" \
+              --notes "Archives for \`spatialhub update\`, built by GitHub for each push to main. The updater selects a compatible archive for the distribution and commit, installs any missing libraries with the system package manager, and builds from source when needed."
           fi
           # (Arch's also under the name of the updaters of before, which did not say the distribution)
           for f in paquetes/spatialhub-*-arch-x86_64.tar.zst; do

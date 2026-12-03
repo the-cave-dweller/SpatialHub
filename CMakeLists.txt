@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(odysseyvk C CXX)
+project(SpatialHub C CXX)
 
 # (v1.18) The platform. What talks to the desktop and the devices goes behind an interface of src/ (wm.h, capture.h,
 # overlay.h, atajos.h, notify.h, bandeja.h, mpris.h, camera.h, lens.h, scaler.h, ircam.h, plataforma.h) and its
@@ -451,7 +451,7 @@ endif()
 # the keyboard of the panel's screen and nothing can be typed there. It does not link with the viewer: it talks to it
 # through the three files of src/ajuste.h (~/.local/state/odysseyvk/ajuste, estado and preferencias.log), so it can
 # neither break the weave nor hang the 3D. Without Qt6 the project configures and builds the same.
-option(ODYSSEYVK_UI "Ventana de ajustes por Qt (proceso aparte, habla con el visor por ficheros)" ON)
+option(ODYSSEYVK_UI "Build the separate Qt workshop settings window" ON)
 if(ODYSSEYVK_UI)
   find_package(Qt6 COMPONENTS Widgets QUIET)
   if(Qt6_FOUND)
@@ -459,10 +459,10 @@ if(ODYSSEYVK_UI)
     target_include_directories(odysseyvk-ajustes PRIVATE src)
     target_link_libraries(odysseyvk-ajustes PRIVATE Qt6::Widgets)
     add_dependencies(odysseyvk-ajustes odysseyvk)   # the viewer first: the window without a viewer has nothing to handle
-    message(STATUS "Ventana de ajustes: con Qt6 ${Qt6_VERSION} -> odysseyvk-ajustes")
+    message(STATUS "Workshop settings: enabled with Qt ${Qt6_VERSION}")
     install(TARGETS odysseyvk-ajustes RUNTIME DESTINATION bin)   # the window goes to /usr/local/bin too
   else()
-    message(STATUS "Ventana de ajustes: sin Qt6, se omite (el visor y el hub se construyen igual)")
+    message(STATUS "Workshop settings: disabled because Qt 6 Widgets is unavailable")
   endif()
 endif()
 
@@ -552,6 +552,32 @@ if(WAYLAND_CLIENT_FOUND)
   endif()
   install(TARGETS odysseyvk-panel RUNTIME DESTINATION bin)
 endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # Launch the sibling binaries under their existing process names for /proc checks.
+  function(install_spatialhub_command name command)
+    set(launcher "${CMAKE_CURRENT_BINARY_DIR}/${name}")
+    file(GENERATE OUTPUT "${launcher}" CONTENT
+      "#!/bin/sh\nbindir=.\ncase \"$0\" in */*) bindir=\${0%/*} ;; esac\n${command}\n")
+    install(PROGRAMS "${launcher}" DESTINATION bin)
+  endfunction()
+
+  install_spatialhub_command(spatialhub [=[exec "$bindir/odysseyvk" "$@"]=])
+  install_spatialhub_command(spatialhub-panel [=[
+if [ -x "$bindir/odysseyvk-panel" ]; then
+    exec "$bindir/odysseyvk-panel" "$@"
+fi
+exec "$bindir/odysseyvk" settings "$@"
+]=])
+  install_spatialhub_command(spatialhub-workshop [=[
+if [ -x "$bindir/odysseyvk-ajustes" ]; then
+    exec "$bindir/odysseyvk-ajustes" "$@"
+fi
+printf '%s\n' 'SpatialHub Workshop requires the optional Qt 6 build.' >&2
+exit 1
+]=])
+endif()
+
 install(FILES udev/70-odysseyvk.rules DESTINATION /etc/udev/rules.d)
 # (v1.96) the desktop's wallpaper; each user's copy is put when it is turned on (src/wallpaper.h)
 install(DIRECTORY plasma/org.spatialhub.wallpaper DESTINATION share/odysseyvk/plasma)

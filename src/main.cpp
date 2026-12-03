@@ -133,118 +133,101 @@ static const char *rotW(int r) {
   return w ? w : "desconocida";
 }
 
-static const char *kUsage =
-    "odysseyvk — 3D sin gafas en el Samsung Odyssey 3D (G90XF) bajo Wayland\n"
-    "\n"
-    "  odysseyvk play ARCHIVO        reproducir un video side-by-side en 3D sin gafas\n"
-    "  odysseyvk test                patron de calibracion (disparidades, barras RGB) sobre el panel\n"
-    "  odysseyvk screentest [bars|zones|phase|colours|black|hdr|letters|eye] [left|right]   que ve cada ojo, para afinar la lente\n"
-    "                                (docs/SCREEN-TEST.md): barras a cinco profundidades, escaleras de fase por zonas...\n"
-    "  odysseyvk doctor              diagnostico: lente, scaler, camara IR, panel, permisos\n"
-    "  odysseyvk environment         que ofrece este escritorio (KDE, GNOME, Sway...) y que funciona en el\n"
-    "  odysseyvk weave               escribe un PNG con la trama calculada (sin tocar el panel)\n"
-    "  odysseyvk attrs               atributos de trama calculados (para validar el modelo)\n"
-    "  odysseyvk texto-detect PPM    que considera texto el apoyo de los rotulos (foto del --volcado)\n"
-    "  odysseyvk barra-detect PNG..  en un video dividido, que filas tapa la barra del reproductor\n"
-    "  odysseyvk update              baja, compila e instala la ultima version, y reinicia el servicio\n"
-    "  odysseyvk rollback [N]        las dos versiones anteriores guardadas, y volver a una\n"
-    "  odysseyvk uninstall           quita el programa, el servicio y las redes (los ajustes se quedan)\n"
-    "  odysseyvk settings [--juegos] el panel flotante de ajustes y juegos (otra vez lo cierra)\n"
-    "  odysseyvk integrations [ver|escribir]  las opciones de lanzamiento de Steam de cada juego (pestana\n"
-    "                                Integraciones): ver lo que hay y lo que falta; escribir, con Steam cerrado\n"
-    "  odysseyvk stores [list|write|refresh]  los juegos de Heroic, Lutris, Faugus, Epic, GOG y Amazon: list, sin\n"
-    "                                tocar nada; write, lo que Integraciones pone en sus campos; refresh, la biblioteca\n"
-    "                                y las carátulas de las cuentas de Epic, GOG y Amazon\n"
-    "  odysseyvk mako [estado|instalar|quitar|desinstalar]  MAKO FG, el generador de cuadros propio de MAKO: instalar lo baja\n"
-    "                                (19 MB, V1.24 de Hugging Face, SHA-256 comprobado) a ~/.local/share/odysseyvk/mako-fg\n"
-    "                                sin root, y los juegos con MAKO lo reciben con MAKO_FG_HOST (CC BY-NC 4.0);\n"
-    "                                desinstalar quita MAKO entero (pide la clave para su paquete)\n"
-    "  odysseyvk ctl lens   [info|auth|on|off|state] [--port /dev/ttyACM0]\n"
-    "  odysseyvk ctl scaler [on|off] [--dev /dev/sg1]\n"
-    "  odysseyvk ctl ir     [on|off] [--dev /dev/video2]\n"
-    "  odysseyvk ctl edgesync [on|off|estado] [--dev /dev/i2c-N]  EdgeSync: las luces de debajo de la pantalla\n"
-    "                                siguen la imagen (por DDC/CI, lo hace el monitor); on y off quedan en serve.conf\n"
-    "  odysseyvk ctl calib  [--out DIR]     leer del monitor la calibracion de su propia camara (sin ella vale la\n"
-    "                                de por defecto); queda en ~/.config/spatialhub/calib\n"
-    "  odysseyvk ctl camera [--dev N] [--size 1280x480] [--format MJPG]   probar la camara\n"
-    "  odysseyvk ctl vista  [--dev /dev/videoN] [--fps 8] [--segundos 25]  la camara suelta, sin rastreo:\n"
-    "                                        vuelca lo que ve a ~/.local/state/odysseyvk/camara.jpg unas 8\n"
-    "                                        veces por segundo. Es lo que levanta la casilla Previsualizacion\n"
-    "                                        de la ventana de ajustes cuando no hay sesion 3D abierta; cede la\n"
-    "                                        camara en cuanto el visor la pide (codigo 3) y se cierra solo.\n"
-    "  odysseyvk ctl track  [--segundos 20] [--dump foto.jpg]   rastreo de cabeza (cara y ojos)\n"
-    "                     [--foto IMAGEN] revisa la deteccion en un archivo; [--sintetico] prueba la geometria\n"
-    "  odysseyvk ctl panel  [status|apply|restore] [--output DP-4] [--hz 120] [--dry] [--sin-despejar]\n"
-    "                                        status dice tambien el sitio de la salida; apply mueve lo que se\n"
-    "                                        monte encima del panel y restore lo devuelve (apply/restore --dry\n"
-    "                                        imprimen el comando de kscreen-doctor completo, con posiciones)\n"
-    "  odysseyvk ctl windows [--watch]\n"
-    "  odysseyvk ctl ventana [fullscreen|normal|maximizar|minimizar|aparecer|sobre|debajo|libre|salida NOMBRE|cerrar] [--uuid ID]\n"
-    "                                        como esta la ventana del video; `salida DP-4` la devuelve al Odyssey\n"
-    "  odysseyvk ctl aparece   la ventana del visor otra vez a la vista (para atarla a la tecla PB)\n"
-    "  odysseyvk ctl moveto DP-7   el juego abierto pasa a esa pantalla (como al picarla en los ajustes)\n"
-    "  odysseyvk ctl salidas   cada pantalla con su posicion y tamano logicos en el espacio global\n"
-    "  odysseyvk ctl apilamiento  el orden arriba/abajo que ve el compositor (el ultimo esta arriba)\n"
-    "  odysseyvk ctl capture [--uuid X] [--out F] [--segundos N]\n"
-    "  odysseyvk ctl capture-gl [--uuid X] [--out F] [--segundos N]\n"
-    "  odysseyvk ctl vkprobe [--gpu N] [--solamente-gpu] [--verboso] [--uuid X] [--out F]\n"
-      "                                        muestra y guarda un fotograma leido en Vulkan\n"
-    "  odysseyvk ctl notify [--wait N]\n"
-    "  odysseyvk ctl flujo [--uuid ID] [--segundos N]  medir si el compositor manda fotogramas nuevos\n"
-    "  odysseyvk ctl video  [status|pause|play|toggle]   pausar y reanudar el video sin quitar la capa\n"
-    "  odysseyvk ctl overlay [--segundos 12] [--dump F.png] [--titulo T] [--cuerpo T]\n"
-    "                                        poner la tarjeta del hub por encima de todo (capa superpuesta)\n"
-    "  odysseyvk ctl escritorio [poner|quitar|estado]   el overlay FORZADO en el escritorio del monitor:\n"
-    "                                        trama y lente encendidas con patron de prueba, sin video (lo mismo que el boton de la ventana de ajustes)\n"
-    "  odysseyvk ctl 3d     [encender|apagar|alternar|estado]  lo mismo que el interruptor ON/OFF de la\n"
-    "                                        pastilla (Ctrl+Shift+1 con el visor enfocado)\n"
-    "  odysseyvk ctl capa   [ocultar|mostrar|alternar|estado]  quitar o poner la pastilla sin tocar el\n"
-    "                                        teclado (es Ctrl+Shift+F1 mandado por fichero; la trama sigue)\n"
-    "  odysseyvk ctl legado [encender|apagar|alternar|estado]  el modo de LEGADO: video que ya viene en dos\n"
-    "                                        vistas, sin conversor y con la pastilla sencilla (lo mismo que el\n"
-    "                                        interruptor de la ventana de ajustes; se recuerda en serve.conf)\n"
-    "  odysseyvk ctl ajuste [clave valor ...]  mandar numeros vivos al visor (fase, paso, conv, planos, ...)\n"
-    "  odysseyvk ctl ajuste limpiar | fabrica  vaciar el canal | mandar los numeros DE FABRICA (revertir)\n"
-    "  odysseyvk ctl atajos [probar|quitar]    los atajos del hub como globales del escritorio (KDE): probarlos sin teclado\n"
-    "  odysseyvk-ajustes                la ventana de ajustes: redes disponibles/seleccionadas, guardados y sus numeros\n"
-    "  odysseyvk capture3d [--uuid X]   capturar una ventana a pantalla completa y tramarla en 3D\n"
-    "  odysseyvk test [--windowed]      patron de prueba con la interfaz (raton y teclas)\n"
-    "  odysseyvk serve [--dry]          servicio: avisa cuando algo se pone a pantalla completa y lo pone en 3D\n"
-    "\n"
-    "opciones:\n"
-    "  --output NOMBRE   salida del panel (por defecto, la que tenga modo 3840x2160)\n"
-    "  --hz N            frecuencia objetivo del modo (por defecto 120)\n"
-    "  --windowed        ventana en lugar de pantalla completa\n"
-    "  --no-panel        no tocar el modo / la escala / la rotacion del panel\n"
-    "  --sin-pasar-raton el visor se traga todos los clics (como antes); por defecto el\n"
-    "                    raton atraviesa la ventana fuera de la pastilla\n"
-    "  --no-lens         no tocar la lente lenticular\n"
-    "  --no-scaler       no tocar el modo 3D del scaler del monitor\n"
-    "  --2d              arrancar en pase 2D (sin tramar)\n"
-    "  --tb              video arriba/abajo (por defecto: lado a lado)\n"
-    "  --hwdec M         decodificacion de mpv: auto, nvdec, no (prueba `no` si hay artefactos)\n"
-    "  --eye-x/--eye-y/--eye-z CM   posicion del ojo (por defecto 0, 8.39, 65.11 cm)\n"
-    "  --track                      rastrear la cabeza con la camara IR del monitor\n"
-    "  --track-dev DEV  --track-model ONNX  --track-calib-dir DIR   (se solos por separado)\n"
-    "  --track-offset-x/y/z CM      corregir lo medido · --track-flip-x/-y invertir un eje\n"
-    "  --track-score 0.6            umbral de cara · --track-suavizado 0.35 · --track-fixed\n"
-    "  --track-mono si|no|auto      cualquier webcam, midiendo el tamano de la cara (sin calibrar)\n"
-    "  --track-campo 65  --track-cara 140   campo horizontal (grados) y ancho de cara (mm) de esa via\n"
-    "  --texto-panel si|no          apoyar rotulos y subtitulos en el plano de la pantalla\n"
-    "  --align CICLOS    desfase de fase inicial   --pitch F  escala de la rampa de fase\n"
-    "  --filtro F        pendiente del filtro de la trama (10 de fabrica; 0 corte seco, 3 suave)\n"
-    "  --calib-dir DIR   mapas de correccion del panel (3DStackCorrection_A/B.png)\n"
-    "  --solid / --no-corr / --out ARCHIVO   solo `weave`: fuente plana, sin correcciones, salida\n"
-    "  --sin-interfaz    no dibujar la superposicion del hub (solo Vulkan)\n"
-    "  --ui-escala X     tamano de la pastilla: 1 pequena, 2 grande (por defecto x2 en 4K)\n"
-    "  --sin-borde       ventana sin bordes maximada en vez de pantalla completa\n"
-    "  --siempre         representar a ritmo de panel aunque no llegue video nuevo\n"
-    "  --pos X,Y         colocar la ventana en una esquina de la salida capturada\n"
-    "  --gl              usar el camino OpenGL de siempre (por defecto todo se dibuja con Vulkan)\n"
-    "\n"
-    "teclas: ESC salir · 3 2D/3D · F invertir profundidad · flechas fase/paso/crosstalk · , . filtro\n"
-    "        9/0 convergencia · 8 reiniciar ajuste · espacio pausa · - = saltar 5 s · [ ] cuadro\n"
-    "        con Vulkan: raton sobre la pastilla · Ctrl+Shift 1..6 como el hub oficial · 7/8 tamano de la pastilla\n";
+static constexpr char kUsage[] = R"help(SpatialHub · glasses-free 3D on the Samsung Odyssey 3D (G90XF) under Wayland
+
+Usage: spatialhub COMMAND [OPTIONS]
+
+  settings [--games]             Open or close the hub
+  play FILE                       Play a side-by-side video in 3D
+  displays                        List connected displays and their capabilities
+  doctor                          Check the lens, scaler, IR camera, output and permissions
+  environment                     Show supported desktop integration
+  integrations [list|write]       Inspect or write the Steam launch options (close Steam before writing)
+  stores [list|write|refresh]      Inspect or update launcher integration and refresh games and covers
+  effects                         Manage the effects library
+  service [status|enable|start]   Manage the desktop watcher
+  update                          Install the latest version for this distribution
+  rollback [N]                   List saved versions or restore version N
+  uninstall                       Remove the program and keep user settings
+  mako [status|install|remove|uninstall]
+                                  Manage MAKO frame generation; uninstall removes MAKO itself
+
+Display and viewer diagnostics:
+
+  test [--windowed]               Open a calibration pattern with the viewer controls
+  screentest [bars|zones|phase|colours|black|hdr|letters|eye] [left|right]
+                                  Show a lens calibration pattern
+  weave                           Write a PNG of the calculated weave
+  attrs                           Report the calculated weave attributes
+  text-detect PPM                 Inspect the text detection mask
+  player-bar-detect PNG...        Find player bar rows in split video
+  capture3d [--uuid ID]           Convert a captured fullscreen window
+  serve [--dry]                  Watch fullscreen windows
+
+  ctl lens [info|auth|on|off|state] [--port /dev/ttyACM0]
+  ctl scaler [on|off] [--dev /dev/sg1]
+  ctl ir [on|off] [--dev /dev/video2]
+  ctl edgesync [on|off|estado] [--dev /dev/i2c-N]
+  ctl calib [--out DIR]            Read the monitor's camera calibration
+  ctl camera [--dev N] [--size 1280x480] [--format MJPG]
+  ctl camera-preview [--dev /dev/videoN] [--fps 8] [--segundos 25]
+  ctl track [--segundos 20] [--dump FILE] [--foto IMAGE|--sintetico]
+  ctl panel [status|apply|restore] [--output DP-4] [--hz 120] [--dry]
+  ctl windows [--watch]            List or watch desktop windows
+  ctl window ACTION [--uuid ID]    Inspect or control a window
+  ctl show-viewer                  Bring the viewer forward
+  ctl moveto OUTPUT                Move the running game to an output
+  ctl outputs                      List output positions and sizes
+  ctl stacking                     List windows in stacking order
+  ctl capture [--uuid ID] [--out FILE] [--segundos N]
+  ctl capture-gl [--uuid ID] [--out FILE] [--segundos N]
+  ctl vkprobe [--gpu N] [--solamente-gpu] [--verboso] [--uuid ID] [--out FILE]
+  ctl notify [--wait N]
+  ctl capture-rate [--uuid ID] [--segundos N]
+  ctl video [status|pause|play|toggle]
+  ctl overlay [--segundos N] [--dump FILE] [--titulo TITLE] [--cuerpo TEXT]
+  ctl desktop [poner|quitar|estado]
+  ctl 3d [encender|apagar|alternar|estado]
+  ctl pill [ocultar|mostrar|alternar|estado]
+  ctl legacy [encender|apagar|alternar|estado]
+  ctl tuning [KEY VALUE ... | limpiar | fabrica]
+  ctl shortcuts [probar|quitar]
+
+Viewer options:
+
+  --output OUTPUT                 Select the output; defaults to the 3840x2160 panel
+  --hz N                          Target refresh rate; default 120 Hz
+  --windowed                      Open in a window
+  --no-panel                      Leave the output mode, scale and rotation alone
+  --sin-pasar-raton                Route clicks outside the pill to the viewer
+  --no-lens / --no-scaler         Leave the lens or scaler alone
+  --2d                            Start in 2D passthrough
+  --tb                            Use top-bottom video instead of side-by-side
+  --hwdec MODE                    mpv decoding mode: auto, nvdec, no
+  --eye-x/--eye-y/--eye-z CM       Eye position; default 0, 8.39, 65.11 cm
+  --track                         Track the head with the monitor camera
+  --track-dev DEV / --track-model ONNX / --track-calib-dir DIR
+  --track-offset-x/y/z CM / --track-flip-x/-y
+  --track-score 0.6 / --track-suavizado 0.35 / --track-fixed
+  --track-mono si|no|auto          Estimate depth from face size with a webcam
+  --track-campo 65 / --track-cara 140
+                                  Webcam horizontal field of view (degrees) and face width (mm)
+  --texto-panel si|no              Anchor text and subtitles to the screen plane
+  --align CYCLES / --pitch F       Starting phase offset and phase ramp scale
+  --filtro F                       Weave filter slope (default 10; 0 sharp, 3 soft)
+  --calib-dir DIR                  Panel correction maps
+  --solid / --no-corr / --out FILE Available for weave
+  --sin-interfaz                   Hide the Vulkan HUD
+  --ui-escala X                    Pill scale factor (default 2 at 4K)
+  --sin-borde                      Maximize a borderless window
+  --siempre                        Present at the output refresh rate between source frames
+  --pos X,Y                        Set the window offset from the captured output
+  --gl                             Use the legacy OpenGL viewer
+
+Viewer keys: Esc exit, 3 toggle 3D, F invert depth, arrows adjust lens and crosstalk,
+comma/period adjust filter, 9/0 convergence, 8 reset, Space pause, -/= seek 5 s,
+[/] step by frame. Vulkan also supports Ctrl+Shift+1..6 for hub controls and 7/8 for pill size.
+)help";
 
 static std::string flag(int argc, char **argv, const char *name) {
   for (int i = 0; i < argc; i++)
@@ -3267,6 +3250,8 @@ static int cmdDesinstalar(int argc, char **argv) {
     std::system(("rm -rf " + comilla((xc && *xc ? std::string(xc) : casa + "/.cache") + "/odysseyvk") + " " + comilla(datos + "/odysseyvk")).c_str());
   }
   const std::string raiz = "pkexec sh -c " + comilla(makoRoot + "rm -f " + comilla(bindir + "/odysseyvk") + " " + comilla(bindir + "/odysseyvk-panel") + " " + comilla(bindir + "/odysseyvk-ajustes") +
+                                                      " " + comilla(bindir + "/spatialhub") + " " + comilla(bindir + "/spatialhub-panel") +
+                                                      " " + comilla(bindir + "/spatialhub-workshop") +
                                                       " /etc/udev/rules.d/70-odysseyvk.rules /etc/modules-load.d/odysseyvk.conf; rm -rf " + comilla(prefijo + "/share/odysseyvk") +
                                                       " " + comilla(prefijo + "/lib/odysseyvk"));
   const int rc = std::system(raiz.c_str());
@@ -4337,7 +4322,7 @@ static int cmdMako(int argc, char **argv) {
     std::printf("lsfg-vk (el Lossless Scaling de Linux): %s\n", mako::lsfgVkInstalado() ? "instalado; donde manda MAKO se apaga con DISABLE_LSFGVK=1" : "no esta instalado");
     return dll.empty() || !err.empty() ? 1 : 0;
   }
-  if (que == "instalar") {
+  if (que == "instalar" || que == "install") {
     std::printf("MAKO FG %s: %ld bytes de %s\n  a %s\n", mako::kVersionGenerador, mako::bytesGenerador(),
                 mako::origenGenerador().c_str(), mako::carpetaGenerador().c_str());
     std::fflush(stdout);
@@ -4358,7 +4343,7 @@ static int cmdMako(int argc, char **argv) {
     std::printf("listo: %s\n", mako::hostPropio().c_str());
     return 0;
   }
-  if (que == "quitar") {
+  if (que == "quitar" || que == "remove") {
     std::string err;
     if (!mako::quitarGenerador(&err)) {
       std::fprintf(stderr, "no se pudo quitar: %s\n", err.c_str());
@@ -4370,7 +4355,7 @@ static int cmdMako(int argc, char **argv) {
   /* (v1.18) Rodolfo: «tambien añade desinstalador de mako». The whole MAKO: OdysseyVK's MAKO FG and MAKO's layer (its
      package with pacman, which asks for the password with pkexec, or its uninstaller if it was installed per user). Its
      configuration (~/.config/mako-render) stays */
-  if (que == "desinstalar") {
+  if (que == "desinstalar" || que == "uninstall") {
     avisoEscritorio(idioma::tr("Desinstalando MAKO"), idioma::tr("Se pide tu clave para quitar su paquete del sistema."));
     std::string err;
     if (!mako::hostPropio().empty() && !mako::quitarGenerador(&err)) std::fprintf(stderr, "MAKO FG: %s\n", err.c_str());
@@ -4398,8 +4383,8 @@ static int cmdMako(int argc, char **argv) {
                             : idioma::trf("No se dio la clave o no se pudo: {}", {como}));
     return rc == 0 ? 0 : 1;
   }
-  if (que != "estado") {
-    std::fprintf(stderr, "uso: odysseyvk mako [estado|instalar|quitar|desinstalar]\n");
+  if (que != "estado" && que != "status") {
+    std::fprintf(stderr, "Usage: spatialhub mako [status|install|remove|uninstall]\n");
     return 2;
   }
   const std::string sis = mako::hostSistema(), propio = mako::hostPropio(), juegos = mako::hostParaJuegos();
@@ -4425,7 +4410,7 @@ static int cmdIntegraciones(int argc, char **argv) {
     std::printf("%zu parametros de otros programas\n", v.size());
     return 0;
   }
-  if (que == "escribir") {
+  if (que == "escribir" || que == "write") {
     const integ::Resultado r = integ::aplicar(ids, true);
     if (!r.ok) {
       std::fprintf(stderr, "no se pudo escribir en Steam: %s\n", r.error.c_str());
@@ -4504,8 +4489,8 @@ static int cmdIntegraciones(int argc, char **argv) {
     std::printf("con gamescope y la superposicion apagada: %zu · encendidas: %zu%s%s\n", ap.size(), cuales.size(), errS.empty() ? "" : " · ", errS.c_str());
     return errS.empty() ? 0 : 1;
   }
-  if (que != "ver") {
-    std::fprintf(stderr, "uso: odysseyvk integraciones [ver|escribir|linea TEXTO]\n");
+  if (que != "ver" && que != "list") {
+    std::fprintf(stderr, "Usage: spatialhub integrations [list|write|linea TEXT]\n");
     return 2;
   }
   std::map<std::string, std::string> steam;
@@ -11507,6 +11492,15 @@ int main(int argc, char **argv) {
     std::fputs(kUsage, stdout);
     return 2;
   }
+  std::string cmd = argv[1];
+  if (cmd == "-h" || cmd == "--help" || cmd == "help") {
+    std::fputs(kUsage, stdout);
+    return 0;
+  }
+  if (cmd == "--version" || cmd == "-v" || cmd == "version") {
+    std::printf("spatialhub %s\n", ODYSSEYVK_VERSION);
+    return 0;
+  }
   /* Since v0.57 the project is called OdysseyVK: if the user still has their data in the old name's folder, we copy them
      before touching anything (we do not delete the old ones). */
   /* (v1.18) `juego` goes before everything: it is the game's wrapper in the Steam line, and it must not touch its
@@ -11518,7 +11512,6 @@ int main(int argc, char **argv) {
   /* The panel's orders talk to KWin over Wayland: we make sure of the socket in the environment. */
   const std::string waylandSocket = ensureWaylandEnv();
 
-  std::string cmd = argv[1];
   /* (v1.23) the orders of whoever uses the program, in English (Rodolfo, after having to write `odysseyvk actualizar`: «en
      siguientes versiones debe ser comando en ingles»). The earlier ones are still valid: the panel and the card of earlier
      versions launch `actualizar`, `desinstalar` and `volver`, and there are Steam lines and scripts that carry them */
@@ -11530,10 +11523,6 @@ int main(int argc, char **argv) {
         {"tiendas", "stores"}};   /* (1.98) this one is born in English: the Spanish is the alias */
     for (const auto &par : kEnIngles)
       if (cmd == par.first) cmd = par.second;
-  }
-  if (cmd == "-h" || cmd == "--help" || cmd == "help") {
-    std::fputs(kUsage, stdout);
-    return 0;
   }
   if (cmd == "screentest" || cmd == "prueba-pantalla") return cmdScreenTest(argc - 2, argv + 2);
 #ifdef HAVE_OPENCV
@@ -11552,7 +11541,7 @@ int main(int argc, char **argv) {
     if (sub == "ir") return cmdIr(argc - 3, argv + 3);
     if (sub == "calib") return cmdCalib(argc - 3, argv + 3);
     if (sub == "camera") return cmdCamera(argc - 3, argv + 3);
-    if (sub == "vista") return cmdVistaCamara(argc - 3, argv + 3);
+    if (sub == "camera-preview" || sub == "vista") return cmdVistaCamara(argc - 3, argv + 3);
 #ifdef HAVE_OPENCV
     if (sub == "track") return cmdTrack(argc - 3, argv + 3);
 #endif
@@ -11561,11 +11550,11 @@ int main(int argc, char **argv) {
     if (sub == "notify") return cmdNotify(argc - 3, argv + 3);
 #ifdef HAVE_WAYLAND_WM
     if (sub == "video") return cmdVideo(argc - 3, argv + 3);
-    if (sub == "flujo") return cmdFlujo(argc - 3, argv + 3);
-    if (sub == "ventana") return cmdVentana(argc - 3, argv + 3);
-    if (sub == "aparece") return cmdAparece(argc - 3, argv + 3);
-    if (sub == "apilamiento") return cmdApilamiento(argc - 3, argv + 3);
-    if (sub == "salidas") return cmdSalidas(argc - 3, argv + 3);
+    if (sub == "capture-rate" || sub == "flujo") return cmdFlujo(argc - 3, argv + 3);
+    if (sub == "window" || sub == "ventana") return cmdVentana(argc - 3, argv + 3);
+    if (sub == "show-viewer" || sub == "aparece") return cmdAparece(argc - 3, argv + 3);
+    if (sub == "stacking" || sub == "apilamiento") return cmdApilamiento(argc - 3, argv + 3);
+    if (sub == "outputs" || sub == "salidas") return cmdSalidas(argc - 3, argv + 3);
     if (sub == "moveto") return cmdMoveTo(argc - 3, argv + 3);
     if (sub == "gamescope") return cmdGamescope(argc - 3, argv + 3);
     if (sub == "overlay") return cmdOverlay(argc - 3, argv + 3);
@@ -11631,13 +11620,13 @@ int main(int argc, char **argv) {
     if (sub == "efectos") return cmdPruebaEfectos(argc - 3, argv + 3);
     if (sub == "teclado") return Overlay::pruebaTeclado(argc > 3 ? argv[3] : "es");
     if (sub == "planos") return cmdPlanos(argc - 3, argv + 3);
-    if (sub == "ajuste") return cmdAjuste(argc - 3, argv + 3);
-    if (sub == "atajos") return cmdAtajos(argc - 3, argv + 3);
+    if (sub == "tuning" || sub == "ajuste") return cmdAjuste(argc - 3, argv + 3);
+    if (sub == "shortcuts" || sub == "atajos") return cmdAtajos(argc - 3, argv + 3);
     if (sub == "estado") return cmdEstado();
     if (sub == "modelos") return cmdModelos();
     if (sub == "preferencias") return cmdPreferencias(argc - 3, argv + 3);
-    if (sub == "escritorio") return cmdEscritorio(argc - 3, argv + 3);
-    if (sub == "capa") return cmdCapa(argc - 3, argv + 3);
+    if (sub == "desktop" || sub == "escritorio") return cmdEscritorio(argc - 3, argv + 3);
+    if (sub == "pill" || sub == "capa") return cmdCapa(argc - 3, argv + 3);
     if (sub == "barra") {
       /* `ctl barra guardar [N]`: asks the open viewer to leave N small copies of the frame (16 if not said) to tune the
          player's bar detector; `ctl barra` says where. */
@@ -11718,14 +11707,14 @@ int main(int argc, char **argv) {
       return presente() ? 0 : 1;
     }
     if (sub == "3d") return cmd3D(argc - 3, argv + 3);
-    if (sub == "legado") return cmdLegado(argc - 3, argv + 3);
+    if (sub == "legacy" || sub == "legado") return cmdLegado(argc - 3, argv + 3);
     if (sub == "mapa") return cmdMapa(argc - 3, argv + 3);
     std::fprintf(stderr, "subcomando desconocido: %s\n", sub.c_str());
     return 2;
   }
-  if (cmd == "texto-detect")
+  if (cmd == "text-detect" || cmd == "texto-detect")
     return cmdTexto(argc - 2, argv + 2);
-  if (cmd == "barra-detect")
+  if (cmd == "player-bar-detect" || cmd == "barra-detect")
     return cmdBarra(argc - 2, argv + 2);
   if (cmd == "ajustes")
     return cmdAjustes(argc - 2, argv + 2);
@@ -11777,10 +11766,6 @@ int main(int argc, char **argv) {
     ViewerOpts o{};
     if (!parseViewerFlags(argc - 2, argv + 2, o)) return 2;
     return cmdWeavePng(o);
-  }
-  if (cmd == "--version" || cmd == "-v" || cmd == "version") {
-    std::printf("odysseyvk %s\n", ODYSSEYVK_VERSION);
-    return 0;
   }
   if (cmd == "serve") return cmdServe(argc - 1, argv + 1);
   if (cmd == "capture3d") {
