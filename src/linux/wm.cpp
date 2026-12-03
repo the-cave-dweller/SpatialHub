@@ -68,6 +68,7 @@ struct WindowMonitor::Impl {
   /* The compositor's outputs. The name ("DP-4") is not given by wl_output: xdg_output is asked for it, and with the
      wl_output in hand we can send a window to THAT output. */
   struct Out {
+    uint32_t globalName = 0;
     wl_output *obj = nullptr;
     zxdg_output_v1 *xdg = nullptr;
     std::string name;
@@ -78,6 +79,7 @@ struct WindowMonitor::Impl {
   };
   std::vector<Out> outs;
   zxdg_output_manager_v1 *xdgMgr = nullptr;
+  uint32_t xdgMgrGlobal = 0;
 
   Out *outByName(const std::string &nombre) {
     for (Out &o : outs)
@@ -96,6 +98,13 @@ struct WindowMonitor::Impl {
     if (o.xdg) zxdg_output_v1_add_listener(o.xdg, &Impl::xdgListener, this);
   }
 
+  static void destroyOutput(const Out &o) {
+    if (o.xdg) zxdg_output_v1_destroy(o.xdg);
+    if (!o.obj) return;
+    if (wl_output_get_version(o.obj) >= WL_OUTPUT_RELEASE_SINCE_VERSION) wl_output_release(o.obj);
+    else wl_output_destroy(o.obj);
+  }
+
   ~Impl() {
 #ifdef ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION
     if (pendingStack) org_kde_plasma_stacking_order_destroy(pendingStack);
@@ -103,9 +112,7 @@ struct WindowMonitor::Impl {
     for (Entry *e : entries)
       if (e->obj) org_kde_plasma_window_destroy(e->obj);
     for (Entry *e : entries) delete e;
-    /* the compositor withdraws the zxdg_output ones when the connection closes */
-    for (Out &o : outs)
-      if (o.obj) wl_output_destroy(o.obj);
+    for (const Out &o : outs) destroyOutput(o);
     if (xdgMgr) zxdg_output_manager_v1_destroy(xdgMgr);
     if (mgr) org_kde_plasma_window_management_destroy(mgr);
     if (registry) wl_registry_destroy(registry);
@@ -367,10 +374,19 @@ const zxdg_output_v1_listener WindowMonitor::Impl::xdgListener = {
     /* name             */ &Impl::xdgNombre,
     /* description      */ &Impl::xdgHueco};
 
-void WindowMonitor::Impl::onGlobalRemove(void *, wl_registry *, uint32_t name) {
-  /* If a global disappears (for instance KWin is restarted) the connection stops being of use: the service notices shortly
-     because the descriptor gives an error. */
-  (void)name;
+void WindowMonitor::Impl::onGlobalRemove(void *data, wl_registry *, uint32_t name) {
+  Impl *s = static_cast<Impl *>(data);
+  if (s->xdgMgr && s->xdgMgrGlobal == name) {
+    // Existing xdg_output objects survive the removal of their manager.
+    zxdg_output_manager_v1_destroy(s->xdgMgr);
+    s->xdgMgr = nullptr;
+    s->xdgMgrGlobal = 0;
+    return;
+  }
+  const auto output = std::find_if(s->outs.begin(), s->outs.end(), [name](const Out &o) { return o.globalName == name; });
+  if (output == s->outs.end()) return;
+  destroyOutput(*output);
+  s->outs.erase(output);
 }
 
 void WindowMonitor::Impl::onGlobal(void *data, wl_registry *registry, uint32_t name, const char *iface,
@@ -378,6 +394,7 @@ void WindowMonitor::Impl::onGlobal(void *data, wl_registry *registry, uint32_t n
   Impl *s = static_cast<Impl *>(data);
   if (!std::strcmp(iface, wl_output_interface.name)) {
     Out o;
+    o.globalName = name;
     o.obj = static_cast<wl_output *>(
         wl_registry_bind(registry, name, &wl_output_interface, std::min(version, 4u)));
     if (o.obj) {
@@ -391,7 +408,10 @@ void WindowMonitor::Impl::onGlobal(void *data, wl_registry *registry, uint32_t n
     if (!s->xdgMgr) {
       s->xdgMgr = static_cast<zxdg_output_manager_v1 *>(wl_registry_bind(
           registry, name, &zxdg_output_manager_v1_interface, std::min(version, 2u)));
-      for (Out &o : s->outs) s->etiquetaSalida(o);
+      if (s->xdgMgr) {
+        s->xdgMgrGlobal = name;
+        for (Out &o : s->outs) s->etiquetaSalida(o);
+      }
     }
     return;
   }
@@ -673,9 +693,17 @@ bool WindowMonitor::sendToOutput(const std::string &uuid, const std::string &out
   }
   /* The output's name comes in separate events: if we do not have it yet, we pump for a while. */
   Impl::Out *o = d->outByName(outputName);
-  for (int intento = 0; !o && intento < 12; ++intento) {
-    waitAndDispatch(50);
-    o = d->outByName(outputName);
+  if (!o) {
+    for (int intento = 0; !o && intento < 12; ++intento) {
+      if (waitAndDispatch(50) < 0) break;
+      o = d->outByName(outputName);
+    }
+    // Dispatch can remove the window while we wait for the output to appear.
+    e = d->byUuid(uuid);
+    if (!e || !e->obj) {
+      if (err) *err = "no se encontró la ventana " + uuid;
+      return false;
+    }
   }
   if (!o) {
     std::string Tenemos;

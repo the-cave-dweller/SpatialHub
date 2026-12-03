@@ -186,6 +186,15 @@ int main() {
   {
     const Display flat{"DP-7", false, 1920, 0, 1600, 1200}, deep{"DP-4", true, 0, 0, 1920, 1080};
     CHECK(only3D({flat, deep}) == 1 && only3D({deep, flat}) == 0, "with two monitors, only the 3D one");
+    CHECK(select3DDisplay({flat, deep}, flat.connector, true) == 1,
+          "a saved connector reused by a 2D display recovers the only compatible output");
+    CHECK(select3DDisplay({flat, deep}, flat.connector, false) < 0,
+          "an explicit output restricts Full 3D to that output");
+    Display second = deep;
+    second.connector = "DP-8";
+    CHECK(select3DDisplay({flat, deep, second}, flat.connector, true) < 0 &&
+          select3DDisplay({flat, deep, second}, second.connector, true) == 2,
+          "multiple compatible outputs require the saved selection to identify one");
     const std::vector<Display> onlyFlat{flat}, noSize{Display{"DP-4", true, 0, 0, 0, 0}};
     CHECK(only3D(onlyFlat) < 0 && only3D({}) < 0 && only3D(noSize) < 0, "without a 3D monitor it waits");
     std::vector<Window> all = {{"mail", 2000, 100, 800, 600, false, false}, {"code", 100, 100, 900, 700, true, false}, {"term", 800, 300, 700, 500, false, false}};

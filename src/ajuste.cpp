@@ -13,6 +13,7 @@
 #include <ctime>
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <system_error>
 #include <sys/file.h>
@@ -372,7 +373,8 @@ std::map<std::string, double> valoresFabrica() {
   return v;
 }
 
-bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::string *err) {
+bool fijarEnServeConf(const std::map<std::string, std::string> &settings, std::string *err) {
+  if (settings.empty()) return true;
   const std::string ruta = rutaServeConf();
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::path(ruta).parent_path(), ec);
@@ -414,20 +416,22 @@ bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::s
     inicio = fin + 1;
     if (ultimo) break;
   }
-  bool puesto = false;
+  std::set<std::string> updated;
   for (std::string &l : lineas) {
     const std::string limpio = recortar(l);
     if (limpio.empty() || limpio[0] == '#') continue;
     const size_t eq = limpio.find('=');
     if (eq == std::string::npos) continue;
-    if (strLower(recortar(limpio.substr(0, eq))) != clave) continue;
-    l = clave + " = " + valor;
-    puesto = true;
+    const auto setting = settings.find(strLower(recortar(limpio.substr(0, eq))));
+    if (setting == settings.end()) continue;
+    l = setting->first + " = " + setting->second;
+    updated.insert(setting->first);
   }
-  if (!puesto) {
-    /* before the empty line at the end: otherwise, each new key left a blank line */
-    if (!lineas.empty() && recortar(lineas.back()).empty()) lineas.insert(lineas.end() - 1, clave + " = " + valor);
-    else lineas.push_back(clave + " = " + valor);
+  for (const auto &[key, value] : settings) {
+    if (updated.count(key)) continue;
+    // Insert new keys before the final empty line.
+    const auto end = recortar(lineas.back()).empty() ? lineas.end() - 1 : lineas.end();
+    lineas.insert(end, key + " = " + value);
   }
   while (lineas.size() > 1 && recortar(lineas.back()).empty() && recortar(lineas[lineas.size() - 2]).empty())
     lineas.pop_back();
@@ -462,6 +466,10 @@ bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::s
     return false;
   }
   return true;
+}
+
+bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::string *err) {
+  return fijarEnServeConf({{clave, valor}}, err);
 }
 
 /* ---------------- «do not ask again» ---------------- */

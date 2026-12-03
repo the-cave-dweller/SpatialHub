@@ -86,6 +86,7 @@ namespace prefs {
    writing its depth. Empty = none (what new games get) */
 static std::string depthGameKey();
 static std::string selectedLaunchOutput();
+static handover::LaunchTarget gameLaunchTarget(const std::string &id, const std::string &connector);
 namespace {
 
 bool leeTexto(const std::string &ruta, std::string &sal) {
@@ -633,12 +634,9 @@ bool lanzarJuego(const std::string &id, std::string *err, const std::string &con
      with the game, in ~/.local/state/odysseyvk/lanzado-en, and the service sends its window there when it appears
      (main.cpp, serve) */
   {
-    const auto conf = ajuste::leerServeConf();
-    const auto it = conf.find("pantalla_hub");
-    std::string where = connector.empty() ? selectedLaunchOutput() : connector;
-    if (where.empty() && it != conf.end()) where = it->second;
-    if (where.empty()) ::unlink(handover::launchPath().c_str());
-    else if (!handover::noteLaunch({where, id})) std::fprintf(stderr, "[launch] Could not record the selected output %s\n", where.c_str());
+    const auto target = gameLaunchTarget(id, connector);
+    if (!target) ::unlink(handover::launchPath().c_str());
+    else if (!handover::noteLaunch(target)) std::fprintf(stderr, "[launch] Could not record the selected output %s\n", target.output.c_str());
   }
   if (external) {
     if (stores::launch(id, err)) return true;
@@ -4886,18 +4884,58 @@ void sobreVideo(bool si) { g_sobreVideo = si; }
    manager of games, effects and integrations. Knowing of none (the kernel could not be read) nothing is turned off.
    ODYSSEYVK_HUD_PANTALLA=N chooses it for the dumps */
 static int g_pantallaElegida = -1;
-static std::string g_selectedConnector;
+struct GameDisplayChoice {
+  std::string connector;
+  std::string identity;
+};
+static GameDisplayChoice g_gameDisplaySelection;
+static GameDisplayChoice g_viewerDisplay;
+static bool g_gameDisplayDirty = true;
+static std::map<std::string, std::string> g_panelDisplaySettings;
 static std::vector<pantallas::Pantalla> g_pantallasVistas;
+static std::chrono::steady_clock::time_point g_panelDisplayScan{};
 static std::string selectedLaunchOutput() { return conectorDePantalla(g_pantallaElegida); }
+
+static std::string resolveSelectedGameDisplay(const std::vector<pantallas::Pantalla> &displays,
+                                              const std::map<std::string, std::string> &settings) {
+  auto connected = [&](const std::string &connector) {
+    return !connector.empty() && std::any_of(displays.begin(), displays.end(), [&](const pantallas::Pantalla &display) {
+      return display.conector == connector;
+    });
+  };
+  for (const GameDisplayChoice *choice : {&g_gameDisplaySelection, &g_viewerDisplay}) {
+    const std::string output = pantallas::resolveGameDisplay(choice->connector, choice->identity, displays);
+    if (connected(output)) return output;
+  }
+  auto setting = [&](const char *key) {
+    const auto it = settings.find(key);
+    return it == settings.end() ? std::string() : it->second;
+  };
+  const std::string output = pantallas::resolveGameDisplay(setting("pantalla_hub"), setting("game_display_identity"), displays);
+  if (connected(output)) return output;
+  const std::string fallback = setting("pantalla");
+  return connected(fallback) ? fallback : std::string();
+}
+
+static handover::LaunchTarget gameLaunchTarget(const std::string &id, const std::string &connector) {
+  const auto displays = pantallas::lista();
+  std::string output = connector;
+  if (output.empty()) {
+    const bool panelSelection = g_pantallaElegida >= 0;
+    const auto settings = panelSelection ? g_panelDisplaySettings : ajuste::leerServeConf();
+    output = resolveSelectedGameDisplay(displays, settings);
+    if (output.empty() && panelSelection && !displays.empty()) output = displays.front().conector;
+  }
+  return {output, id, 0, pantallas::gameDisplayIdentity(output, displays)};
+}
+
 namespace {
 static const std::vector<pantallas::Pantalla> &seenScreens() {
-  if (g_pantallasVistas.empty()) g_pantallasVistas = pantallas::lista();
+  if (g_pantallasVistas.empty() && g_panelDisplayScan == std::chrono::steady_clock::time_point{})
+    g_pantallasVistas = pantallas::lista();
   return g_pantallasVistas;
 }
 }  // namespace
-/* The chosen one is the hub's screen (Rodolfo: «añade tambien algo para decirle al proframa que pantalla ejecuta el hub»):
-   it is saved in serve.conf (`pantalla_hub = DP-7`, by its connector) and the panel opens on it from the next time
-   (panel_ajustes.cpp); with an open 3D session, the panel still comes out over the 3D */
 std::vector<std::string> allOptions() {
   return {"shaderhub_rendimiento", "profundidad_dlss", "hud_plano", "rastreo", "fps_juego", "buscar_actualizacion", "menu_idioma"};
 }
@@ -4906,8 +4944,15 @@ void elegirPantalla(int cual) {
   const std::string connector = conectorDePantalla(cual);
   if (connector.empty()) return;
   g_pantallaElegida = cual;
-  g_selectedConnector = connector;
-  ajuste::fijarEnServeConf("pantalla_hub", connector, nullptr);
+  g_gameDisplaySelection = {connector, pantallas::gameDisplayIdentity(connector, g_pantallasVistas)};
+  g_gameDisplayDirty = true;
+  std::string error;
+  if (ajuste::fijarEnServeConf({{"pantalla_hub", connector}, {"game_display_identity", g_gameDisplaySelection.identity}}, &error)) {
+    g_panelDisplaySettings["pantalla_hub"] = connector;
+    g_panelDisplaySettings["game_display_identity"] = g_gameDisplaySelection.identity;
+  } else {
+    std::fprintf(stderr, "[settings] Could not save the selected game display: %s\n", error.c_str());
+  }
 }
 std::string notaDePantalla(int clase, bool ahora) {
   return idioma::tr(clase == 1   ? "Pantalla 3D: todo OdysseyVK"
@@ -4920,8 +4965,11 @@ std::string conectorDePantalla(int cual) {
 }
 std::string keyOfScreen(int which) { return pantallas::keyOf(conectorDePantalla(which), g_pantallasVistas); }
 static bool g_pantallasViejas = false;   /* read them again now (`sin_3d` was changed) */
-static std::string g_pantallaDeAhora;    /* the connector whoever opened the panel asked for (the viewer) */
-void pantallaDeAhora(const std::string &conector) { g_pantallaDeAhora = conector; }
+void pantallaDeAhora(const std::string &conector) {
+  if (g_viewerDisplay.connector == conector) return;
+  g_viewerDisplay = {conector, {}};
+  g_gameDisplayDirty = true;
+}
 namespace {
 static const pantallas::Pantalla *chosenScreen() {
   const std::vector<pantallas::Pantalla> &v = seenScreens();
@@ -4939,26 +4987,35 @@ static gsmode::Size chosen43() {
 }  // namespace
 static time_t g_puertoHasta = 0;         /* «Portar el 3D» armed until then */
 static void pantallasAlPanel(Hud::State &st) {
-  static std::vector<pantallas::Pantalla> v;
-  static std::chrono::steady_clock::time_point leidas{};
+  static decltype(st.modes) discoveredModes;
+  static bool testSelectionRead = false;
   const auto ahora = std::chrono::steady_clock::now();
-  if (g_pantallasViejas || leidas == std::chrono::steady_clock::time_point{} || ahora - leidas > std::chrono::seconds(3)) {
+  if (g_pantallasViejas || discoveredModes != st.modes || g_panelDisplayScan == std::chrono::steady_clock::time_point{} ||
+      ahora - g_panelDisplayScan > std::chrono::seconds(3)) {
     g_pantallasViejas = false;
-    v = pantallas::lista();
-    leidas = ahora;
+    discoveredModes = st.modes;
+    g_pantallasVistas = pantallas::lista();
+    g_panelDisplaySettings = ajuste::leerServeConf();
+    g_panelDisplayScan = ahora;
+    g_gameDisplayDirty = true;
   }
-  g_pantallasVistas = v;
-  if (g_selectedConnector.empty() && !v.empty()) {
-    if (const char *e = std::getenv("ODYSSEYVK_HUD_PANTALLA")) g_selectedConnector = conectorDePantalla(std::atoi(e));
-    if (g_selectedConnector.empty()) g_selectedConnector = g_pantallaDeAhora;
-    const auto conf = ajuste::leerServeConf();
-    if (const auto it = conf.find("pantalla_hub"); g_selectedConnector.empty() && it != conf.end()) g_selectedConnector = it->second;
-    if (g_selectedConnector.empty()) g_selectedConnector = v.front().conector;
+  const auto &v = g_pantallasVistas;
+  if (g_gameDisplayDirty) {
+    g_gameDisplayDirty = false;
+    if (!testSelectionRead && !v.empty()) {
+      testSelectionRead = true;
+      if (const char *e = std::getenv("ODYSSEYVK_HUD_PANTALLA")) {
+        const std::string output = conectorDePantalla(std::atoi(e));
+        if (!output.empty()) g_gameDisplaySelection = {output, pantallas::gameDisplayIdentity(output, v)};
+      }
+    }
+    if (g_viewerDisplay.identity.empty() && !g_viewerDisplay.connector.empty())
+      g_viewerDisplay.identity = pantallas::gameDisplayIdentity(g_viewerDisplay.connector, v);
+    g_pantallaElegida = pantallas::selectedIndex(v, resolveSelectedGameDisplay(v, g_panelDisplaySettings));
   }
-  g_pantallaElegida = pantallas::selectedIndex(v, g_selectedConnector);
   st.pantallas.clear();
   for (const pantallas::Pantalla &p : v) st.pantallas.push_back({p.rotulo(), (int)p.clase});
-  st.pantalla = v.empty() ? -1 : g_pantallaElegida;
+  st.pantalla = g_pantallaElegida;
   /* (v1.18) with an unsupported 3D monitor connected, the button to ask for it to be ported */
   auto canBePorted = [](const pantallas::Pantalla &p) { return p.clase == pantallas::Candidata || p.trial; };
   st.puerto3d = std::any_of(v.begin(), v.end(), canBePorted);
@@ -7143,13 +7200,12 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id == "puerto3d") {   /* (v1.18) asking for a monitor's 3D to be ported: see puerto3d.h */
-    if (g_pantallasVistas.empty()) g_pantallasVistas = pantallas::lista();   /* the panel had not been filled in yet */
+    const auto &displays = seenScreens();
     const pantallas::Pantalla *p = nullptr;
     auto canBePorted = [](const pantallas::Pantalla &q) { return q.clase == pantallas::Candidata || q.trial; };
-    if (g_pantallaElegida >= 0 && (size_t)g_pantallaElegida < g_pantallasVistas.size() &&
-        canBePorted(g_pantallasVistas[(size_t)g_pantallaElegida]))
-      p = &g_pantallasVistas[(size_t)g_pantallaElegida];
-    for (const pantallas::Pantalla &q : g_pantallasVistas)
+    if (g_pantallaElegida >= 0 && (size_t)g_pantallaElegida < displays.size() && canBePorted(displays[(size_t)g_pantallaElegida]))
+      p = &displays[(size_t)g_pantallaElegida];
+    for (const pantallas::Pantalla &q : displays)
       if (!p && canBePorted(q)) p = &q;
     if (!p) {
       if (aviso) *aviso = idioma::tr("no hay ningún monitor 3D sin soporte conectado");

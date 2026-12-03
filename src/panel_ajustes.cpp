@@ -386,14 +386,21 @@ int cmdAjustes(int argc, char **argv) {
   Overlay ov;
   if (!pista.empty()) prefs::pantallaDeAhora(pista);   /* (v1.18) the viewer's: its card comes out chosen, with its face */
   if (pista.empty()) {
-    const auto conf = ajuste::leerServeConf();
-    if (const auto it = conf.find("pantalla"); it != conf.end()) pista = it->second;
+    auto conf = ajuste::leerServeConf();
+    pista = conf["pantalla"];
     /* (v1.18) the hub's screen (the card chosen at the top of the panel): the panel opens on it, except with an open 3D
        session, as then it goes over the 3D. If it is no longer connected, the layer falls on the usual one */
     if (const auto it = conf.find("pantalla_hub"); it != conf.end() && !it->second.empty()) {
       std::string estado;
       readSmallFile(rutaEstadoOdyssey("hub"), estado);
-      if (estado.find("sesion = ninguna") != std::string::npos || estado.find("sesion =") == std::string::npos) pista = it->second;
+      if (estado.find("sesion = ninguna") != std::string::npos || estado.find("sesion =") == std::string::npos) {
+        const auto displays = pantallas::lista();
+        const std::string output = pantallas::resolveGameDisplay(it->second, conf["game_display_identity"], displays);
+        // With no DRM inventory, Wayland can still honor a legacy connector hint.
+        if (!output.empty() && (displays.empty() || std::any_of(displays.begin(), displays.end(), [&](const pantallas::Pantalla &display) {
+              return display.conector == output;
+            }))) pista = output;
+      }
     }
   }
   if (!pista.empty()) ov.setPantalla(pista);
@@ -478,10 +485,11 @@ int cmdAjustes(int argc, char **argv) {
   auto widthHere = [&] {
     const std::string on = ov.connector();
     if (on == widthOn || st.resizingWidth) return;
-    widthOn = on, widthKey = pantallas::keyOf(on);
+    const auto displays = pantallas::lista();
+    widthOn = on, widthKey = pantallas::keyOf(on, displays);
     st.contentW = panelWidth(widthKey);
     st.monitorKey = widthKey;   /* (v1.89) and whether it is a wide screen, until the painting says it */
-    for (const pantallas::Pantalla &p : pantallas::lista())
+    for (const pantallas::Pantalla &p : displays)
       if (p.conector == on) st.ultrawide = panellayout::ultrawide((float)p.ancho, (float)p.alto);
   };
   widthHere();
@@ -827,6 +835,7 @@ int cmdAjustes(int argc, char **argv) {
     return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
   };
   double cerrarEn = -1.0, miradaHub = 0.0, miradaRend = 0.0;
+  double displayModesCheckedAt = 0.0;
   double copiadoHasta = -1.0;   /* (v1.14) until when the footer's Copiar button says «Copiado» */
   /* (v1.15) ODYSSEYVK_PANEL_GUION, to test in a separate KWin (without mouse or keyboard): steps «SECONDS ACTION ARG»
      separated by «;». `golpe ID [SUB]` clicks the row of that id; `pestana N`; `escribe TEXT` and `tecla COMBO` are key
@@ -1948,20 +1957,24 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelPantalla && g.sub >= 0 && (size_t)g.sub < st.pantallas.size()) {
         /* (v1.18) another screen of the top bar: what the panel offers becomes that one's */
+        const std::string requestedDisplay = prefs::keyOfScreen(g.sub);
         prefs::elegirPantalla(g.sub);
         st.corrida = 0.0f;
         rellenar();
-        st.pie = prefs::notaDePantalla(st.pantallas[(size_t)g.sub].clase, !haySesion);
-        std::printf("[ajustes] pantalla %s: %s\n", st.pantallas[(size_t)g.sub].rotulo.c_str(), st.sin3D ? "sin 3D" : "con 3D");
-        std::fflush(stdout);
         repintar = true;
+        // Rediscovery may reorder the buttons or disconnect the requested monitor.
+        if (st.pantalla < 0 || prefs::keyOfScreen(st.pantalla) != requestedDisplay) continue;
+        const auto &display = st.pantallas[(size_t)st.pantalla];
+        st.pie = prefs::notaDePantalla(display.clase, !haySesion);
+        std::printf("[ajustes] pantalla %s: %s\n", display.rotulo.c_str(), st.sin3D ? "sin 3D" : "con 3D");
+        std::fflush(stdout);
         /* (v1.25) on the desktop, the panel goes to that screen at once (Rodolfo: «que el dar click de uno a otro monitor
            mueva la interfaz al mismo en el modo desktop, y que se ejecute todo en el monitor seleccionado, añade el texto
            para indicarlo»). The layer opens tied to an output, so the panel starts again on the other one, with the same
            tab; with an open session it stays where it is, over the viewer. What is launched from here goes to that screen:
            prefs::lanzarJuego notes it and the service sends the game's window there */
         {
-          const std::string conector = prefs::conectorDePantalla(g.sub);
+          const std::string conector = prefs::conectorDePantalla(st.pantalla);
           char exe[512] = {0};
           /* (v1.26) `outputName` is «DP-4 (model) 3840x2160»: its beginning is compared, otherwise clicking the screen the
              panel is already on started it again */
@@ -2717,6 +2730,11 @@ int cmdAjustes(int argc, char **argv) {
         st.pieCopiado = false;
         repintar = true;
       }
+    }
+    const double displayCheck = reloj();
+    if (displayCheck - displayModesCheckedAt >= 0.5) {
+      displayModesCheckedAt = displayCheck;
+      if (ov.modes() != st.modes) rellenar(), repintar = true;
     }
     if (repintar) ov.repaint();
     if (!volcadoGuion.empty()) {

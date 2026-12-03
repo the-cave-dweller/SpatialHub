@@ -64,6 +64,31 @@ int main() {
   check(integ::leerLinea("MANGOHUD=1 %command%", r) && !r.ajustes.count("native"), "without gamescope, nothing is said");
   check(integ::leerLinea("%command% -w 1280", r) && r.ajustes["opciones"] == "-w 1280" && !r.ajustes.count("native"), "the game's own -w is the game's");
 
+  /* Gamescope sync defaults and overrides belong to the game's environment. */
+  for (const bool hdr : {false, true}) {
+    const std::string prefix = hdr ? "gamescope --hdr-enabled -- env " : "gamescope -- env ";
+    const std::string layers = "ODYSSEYVK=1 ENABLE_MAKO=1 NEURAL_FORGE_ENABLE=1 NEURAL_FORGE_TARGET_EXE=\"Game Name.exe\" ";
+    const std::string sync = hdr ? "__NV_DISABLE_EXPLICIT_SYNC" : "DISABLE_GAMESCOPE_WSI";
+    const std::string note = "PROBE_NOTE=\"mentions " + sync + "=0 here\"";
+    const std::string suffix = " odysseyvk juego %command%";
+    check(integ::leerLinea(prefix + layers + note + suffix, r) && r.faltaWsi,
+          "a sync name inside an unrelated value does not satisfy the default");
+    l = integ::linea(r.ajustes, r.nfExe, "", true);
+    const std::string expected = prefix + "ODYSSEYVK=1 NEURAL_FORGE_ENABLE=1 NEURAL_FORGE_TARGET_EXE=\"Game Name.exe\" ENABLE_MAKO=1 ";
+    check(l.rfind(expected, 0) == 0 && l.find(sync + "=1 " + note + suffix) != std::string::npos &&
+              !has(l, "ODYSSEYVK_RENDER=") && !has(l, "ODYSSEYVK_CONTAR_MAKO="),
+          "native Gamescope keeps MAKO and Neural Forge alongside the sync default", l);
+    check(integ::leerLinea(l, r) && !r.faltaWsi, "the regenerated line satisfies the sync default");
+
+    const std::string override = "\"" + sync + "\"=0";
+    check(integ::leerLinea(prefix + override + suffix, r) && !r.faltaWsi, "an explicit quoted sync assignment is recognized");
+    l = integ::linea(r.ajustes, "");
+    check(l == prefix + override + suffix, "an explicit quoted assignment stays the only sync setting", l);
+  }
+  check(integ::leerLinea("gamescope -- env ENABLE_GAMESCOPE_WSI=1 odysseyvk juego %command%", r) && !r.faltaWsi &&
+            integ::linea(r.ajustes, "") == "gamescope -- env ENABLE_GAMESCOPE_WSI=1 odysseyvk juego %command%",
+        "an explicit WSI enable also overrides the SDR default");
+
   /* a game and everybody's */
   Estado g;
   g.todos = integ::deFabrica();

@@ -8,6 +8,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Los comandos nuevos y la ayuda de terminal usan `spatialhub` y nombres en inglés. Los accesos y las líneas de Steam guardados siguen funcionando.
 - La interfaz del escritorio conserva el último cambio mientras espera a que KDE libere un búfer para dibujar. El visor reutiliza memoria para la interfaz y la captura, y Full 3D reduce el trabajo de preparar el mapa de profundidad.
 - En Linux, el hub evita volver a leer las preferencias que siguen vigentes. ShaderHub abre la captura con los formatos de la GPU desde la primera solicitud. Si la captura usa memoria normal, el visor puede subir un cuadro mientras PipeWire sigue recibiendo los siguientes.
+- El hub recuerda qué pantalla física elegiste para los juegos cuando cambia el nombre del conector. Si el conector guardado para Full 3D cambia tras reiniciar y hay una sola pantalla 3D activa, el escritorio vuelve a usarla.
+- Al preparar un juego con Gamescope, SpatialHub conserva los ajustes explícitos de sincronización y aplica los valores automáticos cuando corresponden, incluso si otro parámetro contiene esos nombres como texto.
 
 - Los vídeos, juegos y el escritorio Full 3D arrancan con CRT Beam en Automático en pantallas digitales de refresco fijo. La pastilla de vídeo y juego muestra el refresco activo, por ejemplo, «CRT · 165 Hz». Si Adaptive Sync está habilitado en el escritorio, el shader queda en pausa y el perfil conserva su ajuste. En monitores CRT empieza apagado y se puede activar desde Efectos.
 - La generación de cuadros puede seguir activa con CRT Beam en Automático, que acepta un cuadro nuevo en cada refresco del monitor.
