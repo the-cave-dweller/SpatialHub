@@ -1440,9 +1440,11 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
         Hud::ItemPanel mz;
         mz.tipo = Hud::ItemPanel::Deslizador, mz.rotulo = idioma::tr("Ver la imagen");   /* short: in the column a slider's label has ~110 points */
         mz.ayuda = idioma::tr("Deja ver la imagen encima del mapa de profundidad: a medias se ve si los cantos del mapa caen en los de la imagen");
-        const int pct = std::max(0, std::min(100, g_verMezcla >= 0 ? g_verMezcla : std::atoi(de("ver_mezcla").c_str())));
+        const std::string mixValue = de("ver_mezcla");
+        const int pct = std::clamp(g_verMezcla >= 0 ? g_verMezcla : mixValue == "-" ?
+                                      (int)std::lround(Hud::kDepthPreviewMix * 100.0f) : std::atoi(mixValue.c_str()), 0, 100);
         mz.frac = (float)pct / 100.0f, mz.valorTexto = std::to_string(pct) + " %", mz.textoFraccion = textoVerMezcla;
-        mz.fracDefecto = 0.0f;   /* its arrow: only the map */
+        mz.fracDefecto = Hud::kDepthPreviewMix;
         pon(mz, "ver_mezcla");
       }
     }

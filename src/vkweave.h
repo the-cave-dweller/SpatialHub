@@ -496,7 +496,7 @@ private:
   std::vector<uint8_t> mapRG_;   /* the map already split per eye, before uploading it */
   bool compactDepth_ = false;
   bool verProfundidad_ = false;  /* see setVerProfundidad */
-  float verMezcla_ = 0.0f;       /* see setVerMezcla */
+  float verMezcla_ = Hud::kDepthPreviewMix;
   VkImg sal_{};                  /* the saliency's grid (R8), only with the debug view */
   int salLado_ = 0;
   VkBuffer salStage_ = VK_NULL_HANDLE;

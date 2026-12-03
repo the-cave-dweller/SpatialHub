@@ -4757,6 +4757,10 @@ static int cmdHudSelfTest(int argc, char **argv) {
     auto &preview = hud.state().headPosePreview;
     preview.visible = true;
     preview.valid = std::sscanf(pose, "%f,%f,%f", &preview.yaw, &preview.pitch, &preview.roll) == 3;
+    if (const char *capture = std::getenv("ODYSSEYVK_HUD_POSE_CAPTURE")) {
+      preview.captureAvailable = true;
+      preview.capturing = capture[0] == '1';
+    }
   }
   /* (2.0) ODYSSEYVK_HUD_TECLADO=1: the controller's on-screen keyboard at the foot of the screen (2: the numbers, with the shift locked and
      a key pressed; 3: in Russian) */
