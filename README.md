@@ -2,11 +2,13 @@
 
 [Español](README.es.md)
 
-SpatialHub is a Linux runtime for games, video and the desktop. It drives glasses-free 3D on the **Samsung Odyssey 3D G90XF** and runs as **ShaderHub** on regular displays.
+<p align="center"><img src="docs/img/readme/banner.svg" width="960" alt="SpatialHub brings glasses-free 3D to the Odyssey. ShaderHub brings effects, upscaling and frame generation to standard displays."></p>
+
+SpatialHub is a depth runtime built with C++ and Vulkan. It uses the depth games already render to create two views on the **Samsung Odyssey 3D G90XF**. It also converts video, adds depth to the desktop and uses depth maps to drive effects on standard displays.
 
 ## Install
 
-**[Download the latest release](https://github.com/the-cave-dweller/SpatialHub/releases/latest)** for **x86-64 Linux**. Pick the file named for your distribution and open it with your package installer.
+**[Download the latest release](https://github.com/the-cave-dweller/SpatialHub/releases/latest)** for **x86-64 Linux**. Pick the package named for your distribution and open it with your package installer.
 
 | Distribution | Package |
 | --- | --- |
@@ -14,40 +16,87 @@ SpatialHub is a Linux runtime for games, video and the desktop. It drives glasse
 | Debian 13, Ubuntu 24.04 and 26.04 | `.deb` |
 | Fedora (match your release) and openSUSE Tumbleweed | `.rpm` |
 
-After your first native install, start the service from your **KDE Plasma Wayland** session.
+After your first native install, start the service from your **KDE Plasma Wayland** session. Then open **SpatialHub** from your application menu.
 
 ```bash
 spatialhub service enable && spatialhub service start
 ```
 
-Open **SpatialHub** from your application menu or run `spatialhub-panel`.
-
-**Already installed?** Open **Version** in the hub to check and install the update. The current command-line equivalent is `spatialhub update`. Native installs use the package for your distribution and its package manager. Source installs use a matching prebuilt archive when available.
+**Already installed?** Open **Version** in the hub. The updater verifies your distribution's package and installs it with your package manager. If you installed from source, it looks for a compatible prebuilt archive. The current terminal command is `spatialhub update`.
 
 <details>
-<summary>Install from a source checkout</summary>
+<summary>Install from source or from a downloaded package</summary>
 
-Run `./install.sh` to build and install, or `./install.sh --native PATH_TO_PACKAGE` to install a package you already downloaded. See the [build requirements](docs/MANUAL.md#requirements).
+From a source checkout, run `./install.sh` to build and install. If you already downloaded a package, run `./install.sh --native PATH_TO_PACKAGE` to open it with your distribution's package manager. [Build requirements and instructions](docs/MANUAL.md#building-and-installing)
 
 </details>
 
-## What you can do
+## Depth from the game itself
 
-<p align="center"><img src="docs/img/readme/banner.svg" width="960" alt="SpatialHub in blue and ShaderHub in red, two modes of the same Vulkan runtime"></p>
+In supported Vulkan titles, SpatialHub reads the depth map the game produces as it draws the scene. The map already separates a character from the wall behind them. If a game doesn't expose its depth, you can convert it from the image.
 
-- **Play with the game's own depth.** SpatialHub can read depth from supported Vulkan titles or build it from the image. Save effects per game. Games launched from the hub open on the selected monitor.
-- **Give YouTube its own settings.** Other videos use the general profile. Switch between depth conversion and side-by-side 3D, adjust effects during playback and return to Full 3D when you leave a video on the Odyssey.
-- **Use the whole desktop in 3D.** Full 3D separates windows into layers that follow your head movement. Plasma keeps its panels, and the desktop supports video wallpapers and 3D screen savers.
-- **Use shaders on a regular display.** ShaderHub brings effects, upscaling and frame generation to games and video.
-- **Control it from the couch.** The Guide button opens a wheel for the desktop, video or game. The Gamepad tab tests buttons and rumble and lets you remap SpatialHub controls by mode.
+<p align="center"><img src="docs/img/readme/game-and-depth.png" width="960" alt="Cyberpunk 2077 beside the depth map SpatialHub reads. The car interior is bright and the street farther away is dark."></p>
+<p align="center"><sub>Cyberpunk 2077 and its depth map. Brighter pixels are closer to the player.</sub></p>
 
-<p align="center"><img src="docs/img/readme/game-and-depth.png" width="900" alt="Cyberpunk 2077 next to its depth map, with the nearby car interior brighter than the street"></p>
+- **Native, DLSS and Neural.** Each option gets depth from a different source. Native and DLSS compare the edges in the depth map with the image before adjusting smoothing as the camera moves.
+- **OEM mode.** It uses depth from supported games and puts most of the scene behind the display. Performance mode can also estimate a depth map from the image for effects.
+- **HDR per eye.** The runtime converts color before weaving the two views to keep one eye's light from leaking into the other. The viewer continues to use the display's calibration.
 
-Run `spatialhub environment` to see which features are available on your setup. [Desktop compatibility](docs/ESCRITORIOS.md)
+<p align="center"><img src="docs/img/readme/hdr.svg" width="960" alt="How the runtime converts color for each eye before weaving both views for the lens."></p>
+
+## Full 3D on the desktop
+
+Windows can sit in front of the glass, at the screen plane or behind it. As you move your head, the layers travel at different speeds. With **Gaze and head tilt**, the active window can tilt with your posture while the background follows parallax. **Recenter head position** takes a fresh reading from the hub.
+
+If parallax reveals part of a window that was covered, the viewer can recover its real edge from an auxiliary KWin capture. The Plasma panel keeps its plane. When you leave 3D, SpatialHub keeps the previous display settings until KDE confirms that it restored your resolution and refresh rate.
+
+<p align="center"><img src="docs/img/readme/screensavers-windows.png" width="960" alt="Skeletons dancing in front of and behind desktop windows. One dances along the top of a window."></p>
+
+Each display has its own wallpaper and screen saver. Video wallpapers can loop or hold their last frame. In Full 3D, an SBS video supplies two views, and kittens and penguins can walk across your windows. A video wallpaper can pause while a game or video takes over the screen and resume on the desktop.
+
+<p align="center">
+  <img src="docs/img/readme/toasters-windows.png" width="454" alt="Chrome flying toasters avoiding windows">
+  <img src="docs/img/readme/kittens-windows.png" width="454" alt="Kittens walking on top of windows">
+</p>
+
+[Screen saver scenes and credits](docs/SCREENSAVERS-3D.md)
+
+In a CPU test with moving windows and wallpaper, time to prepare the same desktop depth map went from **6.4 ms to 1.55 ms**. [2.6 changelog](CAMBIOS.md)
+
+## Video and effects in 3D or 2D
+
+YouTube has its own depth, upscaling and frame generation settings. Other videos use the general profile. From the pill, you can switch between conversion and side-by-side 3D (SBS), open Effects with a live preview or change frame generation during playback.
+
+On a standard display, **ShaderHub** supplies depth maps to the shaders that need them. **CRT Beam** in Automatic follows the refresh rate of fixed-refresh digital displays and respects your saved setting. Game-specific effects stay with that game, alongside your library of general presets.
+
+<p align="center">
+  <img src="docs/img/readme/panel-spatialhub.png" width="454" alt="The blue SpatialHub panel on a 3D display">
+  <img src="docs/img/readme/panel-shaderhub.png" width="454" alt="The red ShaderHub panel on a standard display">
+</p>
+
+## The hub and controller
+
+The hub brings together covers from Steam, Heroic, Lutris and Faugus. Choose a target display before launching a game. On ultrawide displays, the library and settings can stay visible side by side.
+
+The Guide button opens a **wheel** on the desktop, in video and in games. Select with the left stick and confirm with A. From the wheel you can open Effects, Diagnostics or the Steam overlay in a Steam game. The **Gamepad** tab tests buttons, axes and rumble and saves controls per mode.
+
+- **Desktop.** The left stick moves the cursor, the D-pad selects and the right stick scrolls. Start toggles between a maximized window and its previous size.
+- **Video.** In YouTube, the triggers skip back and forward. LB and RB change the volume. B takes you back to video from Effects.
+- **Game.** One View press goes to the game. Press twice to open the side guide and hand the controller to the hub. If Guide is assigned to SpatialHub, B or Guide can close the Steam overlay.
+
+## Compatibility
+
+| | |
+| --- | --- |
+| **Desktop** | Full integration targets **KDE Plasma on Wayland**. `spatialhub environment` lists features available in your session. [Desktop compatibility](docs/ESCRITORIOS.md) |
+| **GPU** | Vulkan 1.3. Game depth has been tested on NVIDIA and in an AMD test scene. |
+| **Glasses-free 3D** | Samsung Odyssey 3D G90XF. Connect its USB-B cable for the camera and lens. `spatialhub doctor` reports what the runtime detects. |
+| **Other platforms** | This release ships Linux packages. [Windows and macOS status](docs/PLATFORMS.md) |
 
 ## Guides and credits
 
-- [Quick guide](docs/GUIDE.md) · [Full reference](docs/REFERENCE.md) · [Release notes in Spanish](CAMBIOS.md)
-- [Contributing and compatibility](CONTRIBUTING.md) · [Licenses](LICENSES/README) · [Credits](docs/REFERENCE.md#credits)
+- [Quick guide](docs/GUIDE.md) · [Reference](docs/REFERENCE.md) · [2.6 changes in Spanish](CAMBIOS.md)
+- [How game depth is read](docs/PROFUNDIDAD-FSR.md) · [Performance measurements](docs/RUNTIME-PERFORMANCE.md)
+- [Contributing](CONTRIBUTING.md) · [Licenses](LICENSES/README) · [Credits](docs/REFERENCE.md#credits)
 
-SpatialHub uses **CC BY-NC-SA 4.0**. If you'd like to support the project, you can [buy the developer a coffee](https://paypal.me/thecavedweller).
+SpatialHub uses **CC BY-NC-SA 4.0**. The project draws on the work of macdissey-3d and Linux 3D SBS Player. If you'd like to support it, you can [buy the developer a coffee](https://paypal.me/thecavedweller).
