@@ -20,6 +20,7 @@ constexpr char kModel[] = "fake:face-model";
 enum class Stereo { Available, Missing, OpenBusy, FormatBusy, StreamBusy, StreamFails, NoCalibration };
 
 Stereo stereo = Stereo::Available;
+bool webcamAvailable = true;
 std::atomic<bool> stereoLost{false};
 // Read the trace after stop() joins the tracking thread.
 std::vector<std::string> opens;
@@ -34,6 +35,7 @@ bool cameraFailure(int &code, int value, std::string *err, const char *message) 
 
 void resetTrial(Stereo mode) {
   stereo = mode;
+  webcamAvailable = true;
   stereoLost = false;
   opens.clear();
   monitorLookups = webcamLookups = 0;
@@ -78,6 +80,33 @@ void checkStartup(Stereo mode, const TrackFeedOptions &options, const char *sele
   check(outcome && opens == expectedOpens && monitorLookups == (options.webcamOnly ? 0 : 1) &&
         webcamLookups == (expectsWebcam ? 1 : 0), label, feed.state(), err);
 }
+
+void checkBusyRetries(Stereo busy, Stereo last, const TrackFeedOptions &options, const char *selected,
+                      const char *label, bool hasWebcam = true) {
+  using namespace std::chrono_literals;
+  resetTrial(busy);
+  webcamAvailable = hasWebcam;
+  TrackFeed feed;
+  std::string err;
+  constexpr int earlyAttempts = 6;  // The viewer's first attempt and five retries.
+  for (int i = 0; i < earlyAttempts; ++i) {
+    if (feed.start(options, &err, TrackFeed::Attempt::CanRetry)) {
+      feed.stop();
+      check(false, label, feed.state(), err);
+      return;
+    }
+  }
+  const bool waited = webcamLookups == 0 && opens == std::vector<std::string>(earlyAttempts, kStereo);
+  stereo = last;
+  const bool started = feed.start(options, &err, TrackFeed::Attempt::Final);
+  const bool outcome = selected ? started && waitForPose(feed, selected, 2s) : !started && !err.empty();
+  feed.stop();
+  std::vector<std::string> expected(earlyAttempts + 1, kStereo);
+  if (selected && std::string(selected) != kStereo) expected.emplace_back(selected);
+  const bool lookup = last != Stereo::Available && !options.monitorOnly;
+  check(waited && outcome && opens == expected && monitorLookups == earlyAttempts + 1 && webcamLookups == int(lookup),
+        label, feed.state(), err);
+}
 }
 
 std::string Camera::monitorDevice(const std::string &) {
@@ -87,6 +116,7 @@ std::string Camera::monitorDevice(const std::string &) {
 
 std::string Camera::webcamDevice(const std::string &preferred) {
   ++webcamLookups;
+  if (!webcamAvailable) return {};
   return preferred == kWebcam ? kWebcam : kDefaultWebcam;
 }
 
@@ -194,15 +224,20 @@ int main() {
   options.model = options.set.model = kModel;
   checkStartup(Stereo::Available, options, kStereo, {kStereo}, "detected stereo takes priority over a saved webcam");
   checkStartup(Stereo::Missing, options, kWebcam, {kWebcam}, "missing stereo uses the saved webcam in mono");
-  checkStartup(Stereo::OpenBusy, options, nullptr, {kStereo}, "busy stereo at open does not try the webcam");
-  checkStartup(Stereo::FormatBusy, options, nullptr, {kStereo}, "busy stereo at format does not try the webcam");
-  checkStartup(Stereo::StreamBusy, options, nullptr, {kStereo}, "busy stereo at stream start does not try the webcam");
+  auto oneShot = options;
+  oneShot.device.clear();  // headstream has one attempt and no preferred device.
+  checkStartup(Stereo::OpenBusy, oneShot, kDefaultWebcam, {kStereo, kDefaultWebcam}, "one-shot tracking uses an available webcam when stereo is busy");
+  checkBusyRetries(Stereo::OpenBusy, Stereo::OpenBusy, options, kWebcam, "persistently busy stereo falls back to the saved webcam on the final retry");
+  checkBusyRetries(Stereo::FormatBusy, Stereo::FormatBusy, oneShot, kDefaultWebcam, "persistently busy format falls back to an available webcam");
+  checkBusyRetries(Stereo::StreamBusy, Stereo::Available, options, kStereo, "stereo becoming usable on the final retry takes priority");
+  checkBusyRetries(Stereo::StreamBusy, Stereo::StreamBusy, options, nullptr, "a final busy retry reports failure when there is no webcam", false);
   checkStartup(Stereo::StreamFails, options, kWebcam, {kStereo, kWebcam}, "stereo stream failure falls back to the webcam");
   checkStartup(Stereo::NoCalibration, options, kWebcam, {kWebcam}, "missing calibration selects the webcam before opening stereo");
 
   auto monitorOnly = options;
   monitorOnly.monitorOnly = true;
   checkStartup(Stereo::Missing, monitorOnly, nullptr, {}, "monitor-only mode requires stereo");
+  checkBusyRetries(Stereo::OpenBusy, Stereo::OpenBusy, monitorOnly, nullptr, "monitor-only mode keeps the final retry stereo-only");
   auto webcamOnly = options;
   webcamOnly.webcamOnly = true;
   checkStartup(Stereo::Available, webcamOnly, kWebcam, {kWebcam}, "explicit webcam mode bypasses stereo");
