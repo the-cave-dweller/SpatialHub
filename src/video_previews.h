@@ -1,0 +1,31 @@
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace media {
+
+struct PreviewClip {
+  int width = 240;
+  int height = 136;
+  static constexpr int frameMillis = 333;
+  std::vector<std::vector<uint8_t>> frames;
+};
+
+// One worker per open library, allocated on its first request. Pixel data remains
+// valid while a renderer holds the returned snapshot.
+class PreviewCache {
+public:
+  PreviewCache();
+  ~PreviewCache();
+  std::shared_ptr<const PreviewClip> lookup(const std::string &path, bool animated = false);
+  void clear();
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace media

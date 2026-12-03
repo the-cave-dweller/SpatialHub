@@ -332,6 +332,7 @@ add_executable(odysseyvk
   src/vkweave.cpp
   src/scene_pass.cpp
   src/vkui.cpp
+  src/video_previews.cpp
   src/session.cpp
   src/vkview.cpp
   ${PLAT}/mpris.cpp
@@ -507,7 +508,7 @@ install(TARGETS odysseyvk RUNTIME DESTINATION bin)
 # sd-bus): without onnxruntime, OpenCV, mpv or ffmpeg, which loaded ~45 ms on each opening. Whoever opens the panel uses
 # it if it is next to `odysseyvk`; otherwise, `odysseyvk ajustes`.
 if(WAYLAND_CLIENT_FOUND)
-  add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp src/vkui.cpp src/preferencias.cpp src/monitor.cpp
+  add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp src/vkui.cpp src/video_previews.cpp src/preferencias.cpp src/monitor.cpp
                  src/integraciones.cpp src/stores.cpp src/accounts.cpp src/json_mini.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/service.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
                  src/efectos.cpp src/panel.cpp ${PLAT}/gamepad.cpp ${PLAT}/virtual_input.cpp ${PLAT}/kde_corners.cpp
                  ${PROTO_GEN})
