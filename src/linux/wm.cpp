@@ -692,6 +692,10 @@ bool WindowMonitor::sendToOutput(const std::string &uuid, const std::string &out
     if (err) *err = "no se encontró la ventana " + uuid;
     return false;
   }
+  if (org_kde_plasma_window_get_version(e->obj) < ORG_KDE_PLASMA_WINDOW_SEND_TO_OUTPUT_SINCE_VERSION) {
+    if (err) *err = "This KWin window protocol does not support moving windows to another output";
+    return false;
+  }
   /* The output's name comes in separate events: if we do not have it yet, we pump for a while. */
   Impl::Out *o = d->outByName(outputName);
   if (!o) {
