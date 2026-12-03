@@ -3,6 +3,7 @@
 import QtQuick
 import QtQuick.Window
 import org.kde.plasma.plasmoid
+import org.kde.plasma.workspace.dbus as DBus
 
 WallpaperItem {
     id: root
@@ -10,11 +11,17 @@ WallpaperItem {
     // A maximized window can cover Plasma's desktop and still expose the video in a reprojected view.
     readonly property bool full3d: root.configuration.Full3D || root.configuration.Depth
     readonly property bool covered: covers.coverage === Covered.Fullscreen || (!full3d && covers.coverage === Covered.Maximized)
-    readonly property bool still: covered && !(windowView.item && windowView.item.showingWindows)
+    readonly property bool still: game.registered || (covered && !(windowView.item && windowView.item.showingWindows))
+
+    DBus.DBusServiceWatcher {
+        id: game
+        busType: DBus.BusType.Session
+        watchedService: "org.spatialhub.GameActive"
+    }
 
     Loader {
         id: windowView
-        active: root.covered && video.active
+        active: root.covered && video.active && !game.registered
         source: "WindowView.qml"
     }
 
@@ -24,6 +31,7 @@ WallpaperItem {
     }
     Covered {
         id: covers
+        ignoreDesktopViewer: root.full3d
     }
     Loader {
         id: video

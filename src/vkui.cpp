@@ -3744,7 +3744,7 @@ void Hud::drawPadLauncher(int vw, int vh) {
        x, y + (appChosen ? 27.0f : 9.0f) * s, 11.5f * s, 0.72f, 0.77f, 0.83f, 1.0f, true);
 }
 
-void Hud::drawGamepadTest(Rect area) {
+void Hud::drawGamepadTest(Rect area, const std::string &deviceLabel) {
   const float width = std::min(area.w, 640.0f);
   area.x += (area.w - width) * 0.5f;
   area.w = width;
@@ -3760,7 +3760,7 @@ void Hud::drawGamepadTest(Rect area) {
   const int font = fuente_;
   fuente_ = hayBarlow_ ? 2 : 0;
   fill({area.x + 2.0f, area.y + 2.0f, area.w - 4.0f, area.h - 4.0f}, 10.0f, pal_.barra);
-  textoCabe(input.name.empty() ? idioma::tr("Sin mando conectado") : input.name, area.x + area.w * 0.5f,
+  textoCabe(deviceLabel, area.x + area.w * 0.5f,
             area.y + 10.0f, 17.0f, area.w - 24.0f, 0.94f, 0.95f, 0.98f, 1.0f, true);
   fill(box(18, 22, 412, 116), 30.0f, pal_.elevado);
   const bool light = canal(pal_.acento, 0) * 0.30f + canal(pal_.acento, 1) * 0.59f + canal(pal_.acento, 2) * 0.11f > 0.55f;
@@ -4751,7 +4751,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
     switch (it.tipo) {
       case ItemPanel::GamepadTest:
-        drawGamepadTest(z.caja);
+        drawGamepadTest(z.caja, it.rotulo);
         break;
       case ItemPanel::Seccion:
         if (marco) {   /* (v1.16) like vkDaedalus's groups: in sentence case, semibold and light */
@@ -5905,7 +5905,6 @@ const Hud::Rect &Hud::iconoTesela(int k) const {
     case 7: return icoCubo_;
     case 8: return icoEngranaje_;
     case 9: return icoRayo_;
-    case 10: return icoMando_;   /* (2.0) the controller's settings */
     default: return icoAnillo_;
   }
 }

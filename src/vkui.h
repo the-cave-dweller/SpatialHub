@@ -210,7 +210,7 @@ public:
     int pageFrom = -1;
     bool edgeScroll = true;   /* (v1.76) the lists run with the mouse near their edges (`correr_borde`) */
     int pestana = 0;
-    bool gamepadTab = false, gamepadTesting = false;
+    bool gamepadTesting = false;
     int gamepadProfile = 0, gamepadAction = pad::A;
     pad::Bindings gamepadBindings;
     pad::Bindings padGuideBindings;
@@ -432,6 +432,7 @@ public:
     std::vector<std::string> gamesIds;
     float gamesScroll = 0.0f;
     std::string monitorKey;   /* whose screen it is, for what is kept per monitor */
+    std::string panelOutput;
     std::vector<std::pair<std::string, std::pair<int, int>>> modes;   /* (v1.92) each screen's connector and the mode the system has it in */
     std::string pie;                 /* the footer's sentence: the last thing that changed */
     std::string version;             /* "SpatialHub 0.84", at the bottom right */
@@ -1107,7 +1108,7 @@ private:
   Rect p2dCerrar_, p2dEfectos_, p2dRend_, p2dFg_, p2dFgMenos_, p2dFgMas_;   /* (v1.18) the pill without 3D */
   void dibujaPastilla2D(int vw, const float accent[3], const float ink[4], const float dim[4]);
   void drawCrtRefresh(const float ink[4]);
-  void drawGamepadTest(Rect area);
+  void drawGamepadTest(Rect area, const std::string &deviceLabel);
   void drawPadLauncher(int vw, int vh);
   void drawPadWindowFrame(const padframe::Layout &frame);
   Rect padLauncherDisc_;

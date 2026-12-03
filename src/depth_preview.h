@@ -24,6 +24,7 @@ public:
   bool visible() const;
   void toggle(const std::string &output = {});
   const std::string &requestedOutput() const;
+  const std::string &displayedOutput() const;
   void hide();
   void step(const WindowMonitor::Salida &output, const depthdiag::Divider &divider);
 

@@ -20,6 +20,7 @@
 #define ODYSSEY_PREFERENCIAS_H
 
 #include <memory>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,6 +29,8 @@
 #include "vkui.h"
 
 namespace prefs {
+
+bool desktopDepthVisible(const std::map<std::string, std::string> &hub, const std::string &output);
 
 struct Juego {
   std::string id;          /* Steam's appid; (1.98) another store's game: «heroic:gog:1423049311» (stores.h) */
@@ -195,11 +198,6 @@ bool alternarOdysseyTodos(const std::vector<Juego> &juegos, std::string *aviso);
 void opcionesMonitor(std::vector<std::string> &rotulos, std::vector<bool> &marcadas, std::vector<std::string> &claves);
 /* ticking or unticking one: it goes to serve.conf (`monitor = ...`) and to the open viewer (the order `monitor`) */
 bool alternarMonitor(const std::string &clave, std::string *aviso);
-/* (2.0) the Mando tile's menu (Rodolfo: «haz un menu de gamepad abajo del hub que tenga opciones para estas cosas»): the controller's
-   settings, each one ticked or not; the two that choose («elegir con A | B», the keyboard at the foot | next to the field) tick one of two */
-void opcionesMando(std::vector<std::string> &rotulos, std::vector<bool> &marcadas, std::vector<std::string> &claves,
-                   std::vector<bool> *grises = nullptr);
-bool alternarMando(const std::string &clave, std::string *aviso);
 
 /* What the panel shows: it fills tabs and rows from the values and the library. `ids` comes out aligned with the rows and
    says what each one is ("modo", "rastreo", "auto:zen", "juego:1332010"...), to know what to touch when it is clicked. */

@@ -2682,6 +2682,7 @@ static int cmdJuego(int argc, char **argv) {
     if (p < 0) return 1;
     if (p == 0) {
       ::execvp(orden[0], orden.data());
+      std::perror(orden[0]);
       ::_exit(127);
     }
     std::set<std::string> nombres;
@@ -4962,7 +4963,6 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().panel = true;
     hud.state().pestana = std::clamp(std::atoi(pn), 0, panellayout::kGamepadTab);
     if (hud.state().pestana == panellayout::kGamepadTab) {
-      hud.state().gamepadTab = true;
       hud.state().gamepadProfile = padprofiles::Video;
       hud.state().gamepadBindings = padprofiles::load()[padprofiles::Video];
       hud.state().gamepadSnapshot.name = "PDP Afterglow Wave";
@@ -5052,13 +5052,12 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().full3dHint = std::getenv("ODYSSEYVK_HUD_FULL3D_AVISO") != nullptr;
     /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
     if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);
-    /* (v1.17) ODYSSEYVK_HUD_MENU_TESELA=fps_juego: that tile's menu open (2.0: or mando, the controller's) */
+    /* ODYSSEYVK_HUD_MENU_TESELA=fps_juego opens the FPS tile for a render. */
     if (const char *mt = std::getenv("ODYSSEYVK_HUD_MENU_TESELA"))
       for (size_t k = 0; k < hud.state().teselas.size(); k++)
-        if (hud.state().teselas[k].id == mt) {
+        if (hud.state().teselas[k].id == mt && hud.state().teselas[k].id == "fps_juego") {
           std::vector<std::string> claves;
-          if (std::string(mt) == "mando") prefs::opcionesMando(hud.state().menuOpciones, hud.state().menuMarcadas, claves, &hud.state().menuGrises);
-          else prefs::opcionesMonitor(hud.state().menuOpciones, hud.state().menuMarcadas, claves);
+          prefs::opcionesMonitor(hud.state().menuOpciones, hud.state().menuMarcadas, claves);
           for (const std::string &c : claves) hud.state().menuRedondas.push_back(c.find(':') != std::string::npos);
           hud.state().teselaMenu = (int)k;
         }
@@ -5097,7 +5096,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.state().pestanaGris[5] = true;
     }
     /* (2.0) Fondos is seen at once: there it says nothing (Rodolfo: «si los muestra en tiempo real no aplica el mensaje de se aplica en el sig video») */
-    hud.state().pie = !pieCaptura.empty() ? pieCaptura : hud.state().pestana == 6 || hud.state().gamepadTab ?
+    hud.state().pie = !pieCaptura.empty() ? pieCaptura : hud.state().pestana == 6 || hud.state().pestana == panellayout::kGamepadTab ?
         std::string() : std::string(idioma::tr("se aplica desde el siguiente vídeo"));
     hud.state().version = std::string(hubidentity::kProductName) + " " + ODYSSEYVK_VERSION;
     if (const char *co = std::getenv("ODYSSEYVK_HUD_CORRIDA")) hud.state().corrida = (float)std::atof(co);
@@ -7350,6 +7349,7 @@ struct PadDesk {
   std::atomic<bool> lead{false}, kbLinked{false}, kbShown{false}, kbText{false};
   std::mutex mediaMutex;
   WindowInfo mediaWindow;
+  padguide::VideoBackRequest videoBack;
   std::atomic<unsigned> mediaRevision{0};
   std::mutex gameGuideMutex;
   std::string gameGuideWindow;
@@ -7418,7 +7418,7 @@ struct PadDesk {
     depthBack = screen != nullptr && !closeDepth;
     return depthSplit;
   }
-  void setMediaWindow(WindowInfo window) {
+  bool setMediaWindow(WindowInfo window, const std::string &backSource = {}, pid_t viewer = -1) {
     const bool isYoutube = videoprofile::youtubeTitle(window.title);
     if (!isYoutube) window = {};
     std::lock_guard<std::mutex> lock(mediaMutex);
@@ -7427,6 +7427,13 @@ struct PadDesk {
       ++mediaRevision;
     }
     youtube = isYoutube;
+    return videoBack.setTarget(backSource, viewer);
+  }
+  bool requestVideoBack() {
+    std::lock_guard<std::mutex> lock(mediaMutex);
+    if (!videoBack.press()) return false;
+    wakeInput();
+    return true;
   }
   void setGameGuideWindow(const std::string &window) {
     std::lock_guard<std::mutex> lock(gameGuideMutex);
@@ -7787,6 +7794,7 @@ struct PadDesk {
           }
           continue;
         }
+        if (!returning && !elsewhere && press && e.button == pad::View && requestVideoBack()) continue;
         if (!mouseOn) continue;
         padUsed = true;
         if (press && e.button == pad::B && guideBack.exchange(false)) {
@@ -8436,7 +8444,7 @@ struct PadDeskHints {
 
   double looked = -100.0, retryGuideAt = -1.0;
   void step(PadDesk &pd, double now, const std::string &screen, const std::string &fallback3d, pid_t viewer,
-            bool performance, bool gameGuide, const std::string &activeVideoWindow) {
+            bool performance, bool gameGuide, const std::string &activeVideoWindow, bool viewerHandlesBack = false) {
     if (now - looked >= 2.0) {   /* `mando_columna = no` (the Mando tile's menu): no column */
       looked = now;
       const auto conf = ajuste::leerServeConf();
@@ -8448,7 +8456,7 @@ struct PadDeskHints {
     const bool recent = used > 0.0 && now - used < 45.0;
     const bool pointing = pd.mouse && pd.controlsActive && pd.controllerPointer;
     const bool lead = pointing && recent;
-    const bool available = column && pd.mouse && pd.controlsActive;
+    const bool available = !viewerHandlesBack && column && pd.mouse && pd.controlsActive;
     pd.lead = lead;   /* (2.0) and A on a text field brings the on-screen keyboard */
     const bool changedContext = !guideReady || activeVideoWindow != videoWindow;
     if (changedContext) {
@@ -9410,6 +9418,9 @@ static int cmdServe(int argc, char **argv) {
   std::string placementTarget;
   double placementUntil = 0.0;
   bool saverActivityChanged = true;
+  wallpaper::GameActivity gameActivity;
+  std::map<std::string, PadGameFocus> wallpaperGameWindows;
+  double wallpaperCheckedAt = -2.0;
   if (!dry) wm.setOnChange([&] { saverActivityChanged = true; }, true);
   wm.setOnGeometryChange([&padWindow](const WindowInfo &window) { padWindow.followMotion(window); });
   while (!g_stopServe) {
@@ -9660,15 +9671,26 @@ static int cmdServe(int argc, char **argv) {
                                      wm.find(hijoUuid, capturedGame) && capturedGame.mapped && !capturedGame.minimized();
       const bool busy = focusedGame || (gameSession && activeWindow.uuid == hijoUuid && !hijoUuid.empty()) ||
                         gameViewerFocused || padBigPicture(activeWindow);
-      const std::string activeOutput = mainHubGuide && !activeWindow.uuid.empty() ? outputOf(activeWindow) : std::string{};
+      const std::string activeOutput = !activeWindow.uuid.empty() ? outputOf(activeWindow) : std::string{};
       WindowInfo mediaWindow;
+      bool viewerHandlesBack = false;
       if (listen && !busy && !panelOpen && !gameInFront) {
-        if (managedVideo) wm.find(hijoUuid, mediaWindow);
-        else if (padVideoWindow(activeWindow)) mediaWindow = activeWindow;
+        if (managedVideo && !cerrandoSesion && wm.find(hijoUuid, mediaWindow)) {
+          const bool focused = activeWindow.uuid == hijoUuid || activeWindow.pid == (uint32_t)hijo || activeWindow.uuid.empty();
+          viewerHandlesBack = focused && mediaWindow.usable();
+          if (!focused || !mediaWindow.mapped || mediaWindow.minimized()) mediaWindow = {};
+        }
+        if (mediaWindow.uuid.empty() && padVideoWindow(activeWindow)) mediaWindow = activeWindow;
       }
-      padDesk.video = managedVideo || !mediaWindow.uuid.empty();
-      const std::string guideVideoWindow = managedVideo ? hijoUuid : mediaWindow.uuid;
-      padDesk.setMediaWindow(mediaWindow.mapped && !mediaWindow.minimized() ? std::move(mediaWindow) : WindowInfo{});
+      padDesk.video = !mediaWindow.uuid.empty();
+      const std::string guideVideoWindow = mediaWindow.uuid;
+      const std::string videoOutput = mediaWindow.usable() ? outputOf(mediaWindow) : std::string{};
+      const std::string backSource = viewerHandlesBack ? hijoUuid : std::string{};
+      if (padDesk.setMediaWindow(std::move(mediaWindow), backSource, hijo)) {
+        std::string error;
+        if (!ajuste::escribir({}, {}, {{"mando_pastilla", "video-back:" + backSource}}, &error))
+          std::fprintf(stderr, "[gamepad] Could not open the video controls: %s\n", error.c_str());
+      }
       padDesk.setGameGuideWindow(gameInFront ? activeWindow.uuid : std::string{});
       padDesk.gameInput = gameInFront;
       padDesk.mouse = listen && mouseWanted && !busy && !panelOpen;
@@ -9676,15 +9698,16 @@ static int cmdServe(int argc, char **argv) {
       padDesk.applyWindowSize(wm, activeWindow, padDesk.mouse && !managedVideo && !gameInFront);
       const bool guideTapped = padDesk.guide.exchange(0) > 0;
       const bool effectsTapped = padDesk.effects.exchange(0) > 0;
-      const bool pointerGuide = mainHubGuide && !flatPlayback && !gameInFront && !panelOpen;
+      const bool pointerGuide = !gameSession && !gameInFront && !panelOpen && !viewerHandlesBack && videoOutput.empty();
       const std::string &pointerOutput = padOutput.step(now, listen && pointerGuide &&
           ((padDesk.controlsActive && now - padDesk.lastPad.load() < 45.0) || guideTapped || effectsTapped));
       const auto outputs = wm.outputs();
       const auto pointed = std::find_if(outputs.begin(), outputs.end(), [&](const auto &output) {
-        return !pointerOutput.empty() && output.name == pointerOutput;
+        return pointerGuide && !pointerOutput.empty() && output.name == pointerOutput;
       });
       const std::string &deskGuideScreen = pointed != outputs.end() ? pointerOutput : !activeOutput.empty() ? activeOutput : cfg.pantalla;
-      const std::string &guideScreen = flatPlayback && !sesionSalida.empty() ? sesionSalida : deskGuideScreen;
+      const std::string &guideScreen = viewerHandlesBack && !sesionSalida.empty() ? sesionSalida :
+                                       !videoOutput.empty() ? videoOutput : deskGuideScreen;
       const std::string &controllerScreen = gameInFront && !activeOutput.empty() ? activeOutput : guideScreen;
       static PadDeskHints padHints;
       static GameGuideOverlay gameGuide;
@@ -9692,7 +9715,7 @@ static int cmdServe(int argc, char **argv) {
       const std::string &main3d = deskScreen.empty() ? cfg.pantalla : deskScreen;
       const bool performance = cfg.expSinRed == "si" || cfg.expSinRed == "suelo" || cfg.expSinRed == "imagen";
       padHints.step(padDesk, now, controllerScreen, main3d, hijo, performance,
-                    gameGuideView != pad::GameGuideView::Hidden, guideVideoWindow);
+                    gameGuideView != pad::GameGuideView::Hidden, guideVideoWindow, viewerHandlesBack);
       auto windowOutput = std::find_if(outputs.begin(), outputs.end(), [&](const auto &output) {
         return output.name == activeOutput;
       });
@@ -9981,10 +10004,10 @@ static int cmdServe(int argc, char **argv) {
           deskTried = -100.0;
           depthRetryAt.fill(now);
         }
-        // A wheel on a secondary output must not toggle the Full 3D viewer.
+        // The panel and the wheel target the display that owns their surface.
         if (const auto action = palabras.find("depth_comparison"); !primerOrden && !dry && action != palabras.end() &&
-            depthdiag::fromController(action->second)) {
-          const auto target = depthdiag::controllerOutput(action->second);
+            (depthdiag::fromController(action->second) || depthdiag::fromPanel(action->second))) {
+          const auto target = depthdiag::requestedOutput(action->second);
           if (hijo <= 0 || (desk && !target.empty() && target != deskScreen)) {
             const auto outputs = wm.outputs();
             const auto focus = padActiveWindow(wm);
@@ -10059,24 +10082,43 @@ static int cmdServe(int argc, char **argv) {
 
     /* (1.98) the screen savers (saver.h), in a thread of their own */
     if (!dry) {
-      static std::atomic<bool> busy{false};
       static std::mutex ownLock;
       static std::string own;
+      static std::set<std::string> busyOutputs;
+      static std::string viewerOutput;
+      static bool gamePlaying = false;
       static SaverKeeper keeper;
       static int keeping = 0;   /* 0 not yet, 1 yes, -1 it cannot be done here */
-      static bool focusedFullscreen = false;
-      const bool mediaSession = hijo > 0 && !desk;
-      if (!mediaSession && keeping >= 0 && std::exchange(saverActivityChanged, false)) {
-        // Cover native fullscreen playback even before the runtime takes over, or when it stays in 2D.
-        const auto windows = wm.windows();
-        focusedFullscreen = std::any_of(windows.begin(), windows.end(), [&](const WindowInfo &window) {
-          return window.active() && window.usable() && !ignoredApp(window, {});
-        });
+      if ((saverActivityChanged && now - wallpaperCheckedAt >= 0.1) || now - wallpaperCheckedAt >= 2.0) {
+        // KWin can send the PID, output placement or app identity after the window appears.
+        saverActivityChanged = false;
+        wallpaperCheckedAt = now;
+        std::set<std::string> fullscreenOutputs;
+        bool visibleGame = false;
+        std::set<std::string> present;
+        for (const auto &window : wm.windows()) {
+          if (!window.mapped || window.minimized() || window.uuid.empty() || window.w <= 1 || window.h <= 1 ||
+              ignoredApp(window, {})) continue;
+          present.insert(window.uuid);
+          if (wallpaperGameWindows[window.uuid].matches(window)) visibleGame = true;
+          if (window.fullscreen()) {
+            const auto output = outputOf(window);
+            if (!output.empty()) fullscreenOutputs.insert(output);
+          }
+        }
+        for (auto it = wallpaperGameWindows.begin(); it != wallpaperGameWindows.end();) {
+          if (!present.count(it->first)) it = wallpaperGameWindows.erase(it);
+          else ++it;
+        }
+        gameActivity.set(visibleGame);
+        std::lock_guard<std::mutex> lock(ownLock);
+        busyOutputs.swap(fullscreenOutputs);
+        gamePlaying = visibleGame;
       }
-      busy = mediaSession || focusedFullscreen;
       {
         std::lock_guard<std::mutex> g(ownLock);
         own = desk && hijo > 0 ? deskScreen : std::string();
+        viewerOutput = hijo > 0 && !desk ? sesionSalida : std::string();
       }
       if (keeping == 0) {
         std::string why;
@@ -10097,7 +10139,10 @@ static int cmdServe(int argc, char **argv) {
                           out.push_back({display.conector, pantallas::keyOf(display.conector, displays), display.conector == activeOutput});
                         return out;
                       },
-                      [] { return busy.load(); }, &why)
+                      [](const std::string &output) {
+                        std::lock_guard<std::mutex> lock(ownLock);
+                        return gamePlaying || viewerOutput == output || busyOutputs.count(output) != 0;
+                      }, &why)
                       ? 1
                       : -1;
         if (keeping < 0) std::printf("[screensaver] %s\n", why.c_str()), std::fflush(stdout);
@@ -11701,6 +11746,7 @@ static int cmdServe(int argc, char **argv) {
       txt += "servicio = corriendo\n";
       txt += std::string("sesion = ") + (hijo > 0 ? (desk ? "full3d" : forzado ? "escritorio" : "video") : "ninguna") + "\n";
       txt += std::string("desktop_depth_view = ") + (depthPreview.visible() ? "si" : "no") + "\n";
+      if (depthPreview.visible()) txt += "desktop_depth_output = " + depthPreview.displayedOutput() + "\n";
       const char *activity = "idle";
       if (hijo > 0) {
         if (desk) activity = "full3d";

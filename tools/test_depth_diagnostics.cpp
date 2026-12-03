@@ -55,10 +55,12 @@ int main() {
   std::map<std::string, std::string> words;
   std::map<std::string, double> numbers;
   std::string model;
-  check(ajuste::leer(numbers, model, &words) && depthdiag::controllerOutput(words.at("depth_comparison")) == "flat" &&
+  check(ajuste::leer(numbers, model, &words) && depthdiag::requestedOutput(words.at("depth_comparison")) == "flat" &&
         words.at("profundidad_compacta") == "toggle", "both orders round trip independently");
-  check(depthdiag::controllerOutput("mando").empty() && !depthdiag::fromController("toggle"),
+  check(depthdiag::requestedOutput("mando").empty() && !depthdiag::fromController("toggle"),
         "the older untargeted command and a keyboard toggle keep their meanings");
+  check(depthdiag::requestedOutput("panel:DP-7") == "DP-7" && !depthdiag::fromController("panel:DP-7"),
+        "a settings click targets its monitor without taking the controller");
 
   Hud hud;
   check(hud.buildAtlas(&error), "opens the CPU HUD without a display");
