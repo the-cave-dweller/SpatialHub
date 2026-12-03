@@ -1044,6 +1044,7 @@ float Hud::muestra(float u, float v) const {
 void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> &acum) const {
   /* (v1.16) in several threads, by strips of rows: each thread zeroes its strip and paints everything in it, in the same
      order, so each point comes out the same. MEASURED on 4K full screen: 20 ms per frame in one thread */
+  const size_t previousSize = acum.size();
   acum.resize((size_t)ancho * (size_t)alto * 4u);
   if (st_.desktopDepthView) {
     if (depthThumbnail_.empty() || depthThumbW_ <= 0 || depthThumbH_ <= 0 || W_ <= 0 || H_ <= 0) {
@@ -1129,13 +1130,32 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
     const float c00 = muestra(u0, v0), c10 = muestra(u1, v0), c01 = muestra(u0, v1), c11 = muestra(u1, v1);
     const bool liso = (du * (float)aw_ <= 1.01f && dv * (float)ah_ <= 1.01f) ||
                       (c00 >= 0.999f && c10 >= 0.999f && c01 >= 0.999f && c11 >= 0.999f);
+    if (liso) {
+      const float a = al * c00;
+      if (a <= 0.002f) continue;
+      const std::array<float, 4> color{r * a, g * a, b * a, a};
+      const float remaining = 1.0f - a;
+      for (int py = std::max(py0, banda0); py < std::min(py1, banda1); ++py) {
+        float *row = acum.data() + ((size_t)py * ancho + px0) * 4u;
+        if (remaining == 0.0f) {
+          // An opaque rectangle does not need to load or blend the old pixels.
+          for (int px = px0; px < px1; ++px, row += 4)
+            std::copy(color.begin(), color.end(), row);
+        } else {
+          for (int px = px0; px < px1; ++px, row += 4)
+            for (size_t channel = 0; channel < color.size(); ++channel)
+              row[channel] = color[channel] + row[channel] * remaining;
+        }
+      }
+      continue;
+    }
     for (int py = std::max(py0, banda0); py < std::min(py1, banda1); py++) {
       const float fy = ((float)py + 0.5f - (y0 - oy)) / h;
       const float v = v0 + fy * dv;
       float *fila = acum.data() + ((size_t)py * (size_t)ancho + (size_t)px0) * 4u;
       for (int px = px0; px < px1; px++) {
         const float fx = ((float)px + 0.5f - (x0 - ox)) / w;
-        const float a = al * (liso ? c00 : muestra(u0 + fx * du, v));
+        const float a = al * muestra(u0 + fx * du, v);
         if (a > 0.002f) {
           const float unoMenos = 1.0f - a;
           fila[0] = r * a + fila[0] * unoMenos;
@@ -1275,7 +1295,10 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
     }
   };
   auto franja = [&](int banda0, int banda1) {
-    std::fill(acum.begin() + (ptrdiff_t)((size_t)banda0 * (size_t)ancho * 4u), acum.begin() + (ptrdiff_t)((size_t)banda1 * (size_t)ancho * 4u), 0.0f);
+    // resize() already initialized any newly allocated portion of the raster.
+    const size_t first = (size_t)banda0 * ancho * 4u;
+    const size_t last = std::min(previousSize, (size_t)banda1 * ancho * 4u);
+    if (first < last) std::fill(acum.begin() + (ptrdiff_t)first, acum.begin() + (ptrdiff_t)last, 0.0f);
     size_t hecho = 0;
     for (const ImagenCpu &im : imagenes_) {
       const size_t hasta = std::min(im.orden, v_.size());

@@ -50,6 +50,27 @@ std::vector<Display> displaysOf(WindowMonitor &wm) {
   return all;
 }
 
+void packDepthMap(const std::vector<uint8_t> &depth, const std::vector<uint8_t> &owners,
+                  uint8_t gazeIndex, std::vector<uint8_t> &rg) {
+  const size_t size = depth.size();
+  rg.resize(size * 2);
+  const uint8_t *src = depth.data();
+  uint8_t *dst = rg.data();
+  // Keep the gaze decision outside the pixel loops so the compiler can vectorize both.
+  if (gazeIndex == 0) {
+    for (size_t k = 0; k < size; ++k) {
+      dst[k * 2] = src[k];
+      dst[k * 2 + 1] = src[k];
+    }
+  } else {
+    const uint8_t *owner = owners.data();
+    for (size_t k = 0; k < size; ++k) {
+      dst[k * 2] = src[k];
+      dst[k * 2 + 1] = owner[k] == gazeIndex ? 255 : 0;
+    }
+  }
+}
+
 }  // namespace
 
 struct Session::Impl {
@@ -608,11 +629,7 @@ void Session::Impl::run() {
           break;
         }
       }
-      rg.resize(grounds.size() * 2);
-      for (size_t k = 0; k < grounds.size(); k++) {
-        rg[k * 2] = grounds[k];
-        rg[k * 2 + 1] = gazeIndex == 0 ? grounds[k] : top[k] == gazeIndex ? 255 : 0;
-      }
+      packDepthMap(grounds, top, gazeIndex, rg);
       std::lock_guard<std::mutex> g(lock);
       if (mw != w || mh != h || map != rg || gazeFront != gazeBounds) {
         map.swap(rg), mw = w, mh = h, fresh = true;

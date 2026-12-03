@@ -93,7 +93,7 @@ public:
   void setPanelPixels(int w, int h) { pw_ = w, ph_ = h, cornersDirty_ = true; }
   WeaveTuning &tuning() { return tune_; }
   void setAtlas(const std::vector<uint8_t> &px, int w, int h);
-  void setHud(const std::vector<HudVertex> &v) { hud_ = v; }
+  void setHud(const std::vector<HudVertex> &v);
   void setHudState(int st) { hudState_ = st; }
   /* (v1.66) with the window in HDR10: the matrix from sRGB to the panel's colours, by rows (panel_colour.h). Before init */
   void setPanelColours(const float m[9]) { for (int i = 0; i < 9; i++) colourM_[i] = m[i]; }
@@ -285,17 +285,20 @@ private:
     VkDescriptorSet weave = VK_NULL_HANDLE, hud = VK_NULL_HANDLE;
     VkBuffer vbo = VK_NULL_HANDLE;
     VkDeviceMemory vboMem = VK_NULL_HANDLE;
+    void *vboMapped = nullptr;
+    bool hudUploaded = false;
     VkBuffer ubo = VK_NULL_HANDLE;
     VkDeviceMemory uboMem = VK_NULL_HANDLE;
+    void *uboMapped = nullptr;
     /* the map's refining pass (v0.89) has its own bindings and parameters */
     VkDescriptorSet weavePre = VK_NULL_HANDLE;
     VkBuffer uboPre = VK_NULL_HANDLE;
     VkDeviceMemory uboPreMem = VK_NULL_HANDLE;
+    void *uboPreMapped = nullptr;
     VkBuffer revealStage = VK_NULL_HANDLE;
     VkDeviceMemory revealMemory = VK_NULL_HANDLE;
     void *revealPixels = nullptr;
     size_t revealCapacity = 0;
-    size_t vboSize = 0;
     int gen = -1;         /* generation of the source this slot used */
   };
 

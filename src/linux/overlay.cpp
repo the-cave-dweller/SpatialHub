@@ -272,8 +272,9 @@ struct Overlay::Impl {
      measured with one scale and the window with another: the hits fell 20 % off (the cross did not close and the slider
      jumped to its limit; Rodolfo saw it with 0.84). */
   double escalaMonGeom = 0.0;
-  double busySince = -1.0;        /* (v1.73) since when all the canvases are the compositor's */
   bool sucio = false;             /* the panel asks to be painted: it is painted ONCE per batch of events */
+  enum class BufferWait { None, CurrentSize, Pool };
+  BufferWait bufferWait = BufferWait::None;
   /* the veil (experimental branch): with the panel open over a game, a transparent layer that covers the whole screen under
      the panel. It keeps the mouse: the game sees neither movement nor clicks, its locked cursor is released, and a click on
      the veil closes the panel (the game gets control back). It is created before the panel's layer so as to stay under
@@ -310,7 +311,9 @@ struct Overlay::Impl {
   double pulseFrom = -1.0, cursorAt = -1.0;
   bool conexionCaida = false;     /* the compositor closed the layer's connection */
 
-  /* memory maps for the frames (double buffer: one on screen, another drawing) */
+  // Leave room for a resize even when the compositor still holds all three current buffers.
+  static constexpr int maxBuffersPerSize = 3;
+  static constexpr size_t maxCanvasBuffers = 4;
   struct Bloque {
     wl_shm_pool *pozo = nullptr;
     wl_buffer *buf = nullptr;
@@ -318,7 +321,8 @@ struct Overlay::Impl {
     size_t tam = 0;
     int fd = -1;
     int ancho = 0, alto = 0;
-    bool libre = false;
+    bool libre = true;
+    Impl *canvasOwner = nullptr;
     /* (v1.18) repainting by areas: `pintado` = it carries a whole frame of this same box; `falta` (x0, y0, x1, y1), what was
        repainted in the frames that went to other canvases while this one waited: it is due when it is used again */
     bool pintado = false;
@@ -333,7 +337,7 @@ struct Overlay::Impl {
   uint32_t compVersion = 1;
   /* (v1.18) the animations' pace: after sending a frame with something still on its way the compositor is asked to say when
      it has painted it, and the next one is painted then: one per screen frame, no more and no less */
-  bool cuadroPedido = false;
+  wl_callback *animationFrame = nullptr;
   double tCuadroPedido = 0.0;
   /* (v1.18) the compositor has a whole frame of ours up: false on removing the card, on remaking the layer or if a frame
      could not be sent. Without it no pieces are valid: the frame that comes is painted and sent whole */
@@ -354,6 +358,16 @@ struct Overlay::Impl {
   wp_alpha_modifier_surface_v1 *alfaSup = nullptr;
 #endif
   int altoLienzo() const { return bufAlto + filasDeMas; }
+  bool matchesCanvas(const Bloque &block) const {
+    return block.ancho == bufAncho && block.alto == altoLienzo();
+  }
+  void setCanvasSize(int width, int height, int extraRows) {
+    if (width != bufAncho || height + extraRows != altoLienzo()) bufferWait = BufferWait::None;
+    bufAncho = width;
+    bufAlto = height;
+    filasDeMas = extraRows;
+    if (extraRows == 0) filaFuente = 0.0;
+  }
   bool puedeAparecerSola() const {
 #if defined(HAVE_ALFA_MOD) && defined(HAVE_FRACTIONAL_SCALE)
     static const bool no = entornoOdyssey("ODYSSEYVK_APARICION_PINTADA") != nullptr;   /* the earlier way, to compare */
@@ -377,7 +391,7 @@ struct Overlay::Impl {
 #endif
   }
   static void cuadroAnim(void *data, wl_callback *cb, uint32_t) {
-    static_cast<Impl *>(data)->cuadroPedido = false;
+    static_cast<Impl *>(data)->animationFrame = nullptr;
     wl_callback_destroy(cb);
   }
   static const struct wl_callback_listener cuadroAnimListener;
@@ -413,6 +427,7 @@ struct Overlay::Impl {
   float agarreAncho = 0.0f, agarreAlto = 0.0f;
   uint32_t serialPuntero = 0;
   bool esperaMov = false;
+  bool resizePending = false;
   double tMov = 0.0;
   static void cuadroMov(void *data, wl_callback *cb, uint32_t) {
     static_cast<Impl *>(data)->esperaMov = false;
@@ -963,7 +978,7 @@ struct Overlay::Impl {
 
   /* ---------- shared memory ---------- */
 
-  static Bloque *nuevoBloque(wl_shm *shm, int w, int h, std::string *err) {
+  static Bloque *nuevoBloque(wl_shm *shm, int w, int h, std::string *err, Impl *canvasOwner = nullptr) {
     const int stride = w * 4;
     const size_t tam = (size_t)stride * (size_t)h;
     /* (v1.13) the name is deleted as soon as it is created: the compositor only needs the descriptor. Before, it stayed in
@@ -1015,15 +1030,23 @@ struct Overlay::Impl {
     bl->fd = fd;
     bl->ancho = w;
     bl->alto = h;
+    bl->canvasOwner = canvasOwner;
     std::memset(bl->mapa, 0, tam);
     wl_buffer_add_listener(b, &bufferListener, bl);
     return bl;
   }
 
-  static void bufferReleased(void *data, struct wl_buffer *buf) {
+  static void bufferReleased(void *data, wl_buffer *) {
     Bloque *bl = static_cast<Bloque *>(data);
-    if (bl) bl->libre = true;   /* the next frame can reuse it now */
-    (void)buf;
+    bl->libre = true;
+    if (Impl *owner = bl->canvasOwner) {
+      if (owner->matchesCanvas(*bl)) {
+        owner->bufferWait = BufferWait::None;
+      } else {
+        owner->liberaBloques(false);
+        if (owner->bufferWait == BufferWait::Pool) owner->bufferWait = BufferWait::None;
+      }
+    }
   }
 
   bool createPadWindowAnchor() {
@@ -1051,6 +1074,12 @@ struct Overlay::Impl {
   }
 
   void commitCanvas() {
+    if (resizePending) {
+      if (wl_callback *cb = wl_surface_frame(surf)) wl_callback_add_listener(cb, &cuadroMovListener, this);
+      esperaMov = true;
+      tMov = ahoraSeg();
+      resizePending = false;
+    }
     wl_surface_commit(surf);
     if (padWindowAnchor) wl_surface_commit(padWindowAnchor);
   }
@@ -1068,20 +1097,14 @@ struct Overlay::Impl {
   static const struct wl_buffer_listener bufferListener;
 
   void liberaBloques(bool todos) {
-    bool guardado = false;
     for (size_t i = 0; i < bloques.size();) {
       Bloque *bl = bloques[i];
-      if (!todos && (!bl->libre || (bl->ancho == bufAncho && bl->alto == altoLienzo() && !guardado))) {
-        if (bl->libre) guardado = true;   /* a free one of the right size stays for the coming frame */
+      if (!todos && (!bl->libre || bl == ultimoBloque || matchesCanvas(*bl))) {
         ++i;
         continue;
       }
       if (bl == ultimoBloque) ultimoBloque = nullptr;
-      if (bl->buf) wl_buffer_destroy(bl->buf);
-      if (bl->pozo) wl_shm_pool_destroy(bl->pozo);
-      if (bl->mapa) ::munmap(bl->mapa, bl->tam);
-      if (bl->fd >= 0) ::close(bl->fd);
-      delete bl;
+      freeBlock(bl);
       bloques.erase(bloques.begin() + (long)i);
     }
   }
@@ -1191,37 +1214,86 @@ struct Overlay::Impl {
     regionCuadrada[2] = caja[2]; regionCuadrada[3] = caja[3];
   }
 
+  bool canPaint() const {
+    return surf && !cerrada && !conexionCaida && (!layer || hayConfigure) &&
+           bufAncho > 0 && bufAlto > 0 && bufferWait == BufferWait::None;
+  }
+
+  // A blocked repaint waits for Wayland events, including when a frame callback times out.
+  int paintDelay() const {
+    if (!tarjetaPuesta || !canPaint()) return -1;
+    const bool animating = hud.animando();
+    if (!sucio && !animating) return -1;
+    if (!animating || !animationFrame) return 0;
+    return std::max(0, (int)std::ceil((tCuadroPedido + 0.05 - ahoraSeg()) * 1000.0));
+  }
+
+  void paintPending() {
+    if (paintDelay() != 0) return;
+    // Keep the outstanding callback if the compositor delays it while the surface is covered.
+    if (animationFrame && hud.animando()) tCuadroPedido = ahoraSeg();
+    pintar();
+  }
+
   void pintar() {
-    if (bufAncho <= 0 || bufAlto <= 0) return;
+    if (!canPaint()) {
+      sucio = true;
+      return;
+    }
     const bool windowFrame = hud.state().padWindowFrame.canvas.w > 0;
-    if (windowFrame && !hayConfigure) return;
     if (supAncho <= 0) supAncho = bufAncho;
     if (supAlto <= 0) supAlto = bufAlto;
-    liberaBloques(false);
     /* the layout is deterministic: same window, same card, same pixels */
     if (windowFrame) hud.begin(bufAncho, bufAlto, (float)supAlto);
     else hud.begin(anchoE, altoE, altoLogico());
     if (!windowFrame && tarjetaPuesta && (std::fabs(hud.scale() - escalaGeom) > 0.01 || std::fabs(escala - escalaMonGeom) > 0.001)) {
       /* the compositor announced its scale after setting the window up: the card is drawn at another size and has to be
          cropped again, otherwise the letters leave the boxes */
-      std::printf("[capa] la escala del compositor paso de %.2f a %.2f: la tarjeta se reajusta\n",
+      std::printf("[overlay] Resizing the canvas after the HUD scale changed from %.2f to %.2f\n",
                   escalaGeom, hud.scale());
       ajustaGeometria();
     }
-    /* (v1.73) all the canvases of this size are still the compositor's: it waits for one, and paints nothing meanwhile. Writing on one of
-       them is seen as a flicker. MEASURED scrolling Juegos on 4K (Rodolfo: «se sienten parpadeos en el desplazamiento de los juegos»): 128 of
-       987 frames went on a canvas being shown. After 100 ms without any (the layer covered), as before */
-    if (lienzoPuesto) {
-      int ofThis = 0, loose = 0;
-      for (Bloque *b : bloques)
-        if (b->ancho == bufAncho && b->alto == altoLienzo()) ofThis++, loose += b->libre ? 1 : 0;
-      if (ofThis < 3 || loose > 0) busySince = -1.0;
-      else if (busySince < 0.0) busySince = ahoraSeg();
-      if (busySince >= 0.0 && ahoraSeg() - busySince < 0.1) {
+    liberaBloques(false);
+    // Start from the last committed image if Wayland has already released it.
+    Bloque *bl = ultimoBloque && ultimoBloque->libre && matchesCanvas(*ultimoBloque) ? ultimoBloque : nullptr;
+    int matching = 0;
+    if (!bl) {
+      for (Bloque *candidate : bloques) {
+        if (!matchesCanvas(*candidate)) continue;
+        ++matching;
+        if (candidate->libre) {
+          bl = candidate;
+          break;
+        }
+      }
+    }
+    if (!bl) {
+      if (matching >= maxBuffersPerSize) {
+        bufferWait = BufferWait::CurrentSize;
+      } else if (bloques.size() >= maxCanvasBuffers) {
+        // An obsolete frame may still be cached for screenshots even after release.
+        if (ultimoBloque && ultimoBloque->libre && !matchesCanvas(*ultimoBloque)) {
+          ultimoBloque = nullptr;
+          liberaBloques(false);
+        } else {
+          bufferWait = BufferWait::Pool;
+        }
+      }
+      if (bufferWait != BufferWait::None) {
+        // Leave the damage history at the last commit and redraw the latest HUD state on release.
         sucio = true;
         return;
       }
+      std::string err;
+      bl = nuevoBloque(shm, bufAncho, altoLienzo(), &err, this);
+      if (!bl) {
+        sucio = false;
+        aviso = err;
+        return;
+      }
+      bloques.push_back(bl);
     }
+    sucio = false;
     if (entornoOdyssey("ODYSSEYVK_DEBUG_UI"))
       std::printf("[depurar capa] al dibujar: hud %.2f | recorte ox=%.0f buf=%dx%d\n",
                   hud.scale(), ox, bufAncho, bufAlto);
@@ -1235,41 +1307,10 @@ struct Overlay::Impl {
     static const bool comprueba = entornoOdyssey("ODYSSEYVK_PINTA_COMPRUEBA") != nullptr;
     float zx = 0.0f, zy = 0.0f, zw = 0.0f, zh = 0.0f;
     const bool cambio = hud.zonaCambiada(&zx, &zy, &zw, &zh);
-    const bool mismaCaja = !pintaTodo && lienzoPuesto && ox == pintOx && oy == pintOy && bufAncho == pintAncho && bufAlto == pintAlto;
+    const bool mismaCaja = !pintaTodo && lienzoPuesto && ultimoBloque && matchesCanvas(*ultimoBloque) &&
+                           ox == pintOx && oy == pintOy && bufAncho == pintAncho && bufAlto == pintAlto;
     if (!mismaCaja)
       for (Bloque *b : bloques) b->pintado = false;
-    pintOx = ox, pintOy = oy, pintAncho = bufAncho, pintAlto = bufAlto;
-
-    /* ARGB8888 not premultiplied (wl_shm asks for it like that) */
-    Bloque *bl = nullptr;
-    bool tomadoOcupado = false;
-    std::string err;
-    for (Bloque *candidato : bloques)
-      if (candidato->libre && candidato->ancho == bufAncho && candidato->alto == altoLienzo()) {
-        bl = candidato;
-        break;
-      }
-    if (!bl) {
-      /* (v1.18) a canvas is the compositor's until it releases it; if with three of this size it has released none, one
-         that is not the one being seen is used again (before, they were always reused: that way they are not created
-         without end) */
-      int deEste = 0;
-      for (Bloque *b : bloques) deEste += b->ancho == bufAncho && b->alto == altoLienzo() ? 1 : 0;
-      if (deEste >= 3)
-        for (Bloque *b : bloques)
-          if (!bl && b != ultimoBloque && b->ancho == bufAncho && b->alto == altoLienzo()) bl = b, bl->pintado = false, tomadoOcupado = true;
-    }
-    if (!bl) {
-      /* if the card's size changed, the old canvases are no longer any use */
-      liberaBloques(false);   /* loose but of the old size: out */
-      bl = nuevoBloque(shm, bufAncho, altoLienzo(), &err);
-      if (!bl) {
-        aviso = err;
-        hud.olvidaPintado();   /* this frame was not painted: the one that comes, whole */
-        return;
-      }
-      bloques.push_back(bl);
-    }
     /* this frame's area in canvas points (with one of slack) and what this canvas is due: that plus what was lost while it
        waited, or everything if it does not carry a whole frame yet */
     int zona[4] = {0, 0, 0, 0};
@@ -1294,23 +1335,19 @@ struct Overlay::Impl {
     for (Bloque *b : bloques)
       if (b != bl && b->pintado) une(b->falta, zona);
     const int tw = toca[2] - toca[0], th = toca[3] - toca[1];
-    const bool puedeEnviar = surf && !(layer && !hayConfigure);
     /* after sending a frame with something on its way, let the compositor say when it paints it: the next one goes then */
     auto pideCuadro = [&] {
-      if (!hud.animando() || cuadroPedido) return;
-      if (wl_callback *cb = wl_surface_frame(surf)) {
-        wl_callback_add_listener(cb, &cuadroAnimListener, this);
-        cuadroPedido = true;
+      if (!hud.animando() || animationFrame) return;
+      if ((animationFrame = wl_surface_frame(surf))) {
+        wl_callback_add_listener(animationFrame, &cuadroAnimListener, this);
         tCuadroPedido = ahoraSeg();
       }
     };
     if (tw <= 0 || th <= 0) {
       /* nothing to paint: the canvas being seen already is this frame. The rest (the input region) goes all the same */
-      if (puedeEnviar) {
-        poneRegionEntrada();
-        pideCuadro();
-        commitCanvas();
-      }
+      poneRegionEntrada();
+      pideCuadro();
+      commitCanvas();
       return;
     }
     const size_t npx = (size_t)tw * (size_t)th;
@@ -1394,35 +1431,29 @@ struct Overlay::Impl {
                   distintos == 0 ? "igual que el cuadro entero" : ("DISTINTO en " + std::to_string(distintos) + " puntos (hasta " + std::to_string(peor) + " niveles)").c_str());
       std::fflush(stdout);
     }
-    if (puedeEnviar) {
-      /* attaching a canvas before the first size confirmation is a protocol error: the compositor closes the layer's
-         connection and from then on the card never appears again. It happened when remaking the layer, which is what left
-         the notice "tarjeta puesta" in the log but nothing on the screen. */
-      poneRegionEntrada();  /* it goes in the same sending as the canvas */
-      ponFuente();          /* (v1.18) and the piece of the canvas shown, if it carries extra rows */
-      wl_surface_attach(surf, bl->buf, 0, 0);
-      /* (v1.18) the piece that changed, in canvas points (with two of slack: the surface may be scaled); an old compositor
-         knows nothing of pieces of the canvas: the whole surface */
-      if (compVersion >= 4 && (tw < bufAncho || th < bufAlto))
-        wl_surface_damage_buffer(surf, std::max(0, toca[0] - 2), std::max(0, toca[1] - 2), tw + 4, th + 4);
-      else
-        wl_surface_damage(surf, 0, 0, supAncho, supAlto);
-      pideCuadro();
-      commitCanvas();
-      bl->libre = false;   /* it is the compositor's until it releases it */
-      ultimoBloque = bl;
-      lienzoPuesto = true;
-    } else {
-      /* it could not be sent: the compositor does not have this frame, so the one that comes goes whole */
-      lienzoPuesto = false;
-    }
+    poneRegionEntrada();  /* it goes in the same sending as the canvas */
+    ponFuente();          /* (v1.18) and the piece of the canvas shown, if it carries extra rows */
+    wl_surface_attach(surf, bl->buf, 0, 0);
+    /* (v1.18) the piece that changed, in canvas points (with two of slack: the surface may be scaled); an old compositor
+       knows nothing of pieces of the canvas: the whole surface */
+    if (compVersion >= 4 && (tw < bufAncho || th < bufAlto))
+      wl_surface_damage_buffer(surf, std::max(0, toca[0] - 2), std::max(0, toca[1] - 2), tw + 4, th + 4);
+    else
+      wl_surface_damage(surf, 0, 0, supAncho, supAlto);
+    pideCuadro();
+    bl->libre = false;   /* it is the compositor's until it releases it */
+    commitCanvas();
+    ultimoBloque = bl;
+    lienzoPuesto = true;
+    pintOx = ox, pintOy = oy, pintAncho = bufAncho, pintAlto = bufAlto;
+    if (!mismaCaja) liberaBloques(false);
     if (medirPintado) {
       const auto tP2 = std::chrono::steady_clock::now();
       static double tAnterior = 0.0;
       const double tAhora = ahoraSeg();
-      std::printf("[depurar capa] frame of %dx%d, area of %dx%d: painting %.1f ms, conversion and sending %.1f ms · %.1f ms after the previous one%s%s\n", bufAncho,
+      std::printf("[depurar capa] frame of %dx%d, area of %dx%d: painting %.1f ms, conversion and sending %.1f ms · %.1f ms after the previous one%s\n", bufAncho,
                   bufAlto, tw, th, std::chrono::duration<double, std::milli>(tP1 - tP0).count(),
-                  std::chrono::duration<double, std::milli>(tP2 - tP1).count(), (tAhora - tAnterior) * 1000.0, hud.animando() ? " · something on its way" : "", tomadoOcupado ? " · A CANVAS THE COMPOSITOR STILL HAD" : "");
+                  std::chrono::duration<double, std::milli>(tP2 - tP1).count(), (tAhora - tAnterior) * 1000.0, hud.animando() ? " · animating" : "");
       tAnterior = tAhora;
     }
   }
@@ -1473,21 +1504,20 @@ struct Overlay::Impl {
     const int nDeMas = esPanel && aparSola && puedeAparecerSola() && hud.fondoVelado()
                            ? (int)std::ceil(hud.subidaAparicion()) + 1 : 0;
     const bool cambio = (nAncho != bufAncho || nAlto != bufAlto || nDeMas != filasDeMas);
-    filasDeMas = nDeMas;
-    if (nDeMas == 0) filaFuente = 0.0;
+    setCanvasSize(nAncho, nAlto, nDeMas);
     ox = ax;
     oy = sideGuide ? (float)(altoE - nAlto) * 0.5f : ay;
-    bufAncho = nAncho;
-    bufAlto = nAlto;
     escalaGeom = hud.scale();
     escalaMonGeom = escala;
     if (esPanel)
       std::printf("[capa] panel: lienzo %dx%d px · escala del monitor %.2f · dibujo a %.2f\n", nAncho, nAlto, escala,
                   hud.scale());
     margenDer = margenAb = 0;
-    supAncho = aQuiere((double)bufAncho);
-    supAlto = aQuiere((double)bufAlto);
-    if (layer && cambio) {
+    const int width = aQuiere(bufAncho), height = aQuiere(bufAlto);
+    const bool logicalSizeChanged = width != supAncho || height != supAlto;
+    supAncho = width;
+    supAlto = height;
+    if (layer && (cambio || logicalSizeChanged)) {
       zwlr_layer_surface_v1_set_size(layer, (uint32_t)supAncho, (uint32_t)supAlto);
 #ifdef HAVE_FRACTIONAL_SCALE
       if (viewport) wp_viewport_set_destination(viewport, supAncho, supAlto);
@@ -1500,6 +1530,15 @@ struct Overlay::Impl {
     return (int32_t)std::lround(pixelesReales / std::max(0.25, escala));
   }
 
+  void resetCanvas() {
+    sucio = false;
+    bufferWait = BufferWait::None;
+    resizePending = false;
+    lienzoPuesto = false;
+    ultimoBloque = nullptr;
+    if (animationFrame) wl_callback_destroy(std::exchange(animationFrame, nullptr));
+  }
+
   void quitaEscuchaLayer() {
     if (restSub) rest.phase = attract::Rest::Off;   /* the covers are the panel's surface's and go with its layer; restTick takes them away */
     if (layer) {
@@ -1509,7 +1548,7 @@ struct Overlay::Impl {
     }
     ofrecidoAncho = ofrecidoAlto = 0;
     hayConfigure = false;   /* the new layer has to wait for its own confirmation */
-    lienzoPuesto = false;
+    resetCanvas();
   }
 
   void limpiaTarjeta() {
@@ -1518,7 +1557,6 @@ struct Overlay::Impl {
       wl_surface_attach(surf, nullptr, 0, 0);
       wl_surface_commit(surf);
     }
-    lienzoPuesto = false;   /* (v1.18) the surface is left without a canvas: the next frame, whole */
     tarjetaPuesta = false;
   }
 
@@ -1771,7 +1809,7 @@ struct Overlay::Impl {
     (void)h;
     s->hayConfigure = true;
     zwlr_layer_surface_v1_ack_configure(s->layer, serial);
-    if (s->hud.state().padWindowFrame.canvas.w > 0 && !s->lienzoPuesto) s->sucio = true;
+    if (s->tarjetaPuesta && !s->lienzoPuesto) s->sucio = true;
 #ifdef HAVE_FRACTIONAL_SCALE
     if (s->padWindowAnchor) {
       const int width = w > 0 ? (int)w : std::max(1, s->aQuiere(s->anchoE));
@@ -1788,6 +1826,7 @@ struct Overlay::Impl {
   static void layerClosed(void *data, zwlr_layer_surface_v1 *) {
     Impl *s = static_cast<Impl *>(data);
     s->layer = nullptr;   /* the compositor has already destroyed it */
+    s->resetCanvas();
     s->tarjetaPuesta = false;
     s->cerrada = true;
   }
@@ -1800,7 +1839,10 @@ struct Overlay::Impl {
     /* the protocol sends it in 120ths (150 % = 180), not in hundredths: with /100 it came out 1.80 on a monitor at 150 %
        and the panel's mouse fell off, more the further down to the right (Rodolfo: «mouse desfasado en el escritorio») */
     const double scale = (double)nueva / 120.0;
-    if (scale != s->escala && (s->hud.state().padDeskHints || s->hud.state().padGameGuide != pad::GameGuideView::Hidden)) s->sucio = true;
+    if (scale != s->escala) {
+      s->bufferWait = BufferWait::None;  // The new scale can make a different buffer size usable.
+      if (s->hud.state().padDeskHints || s->hud.state().padGameGuide != pad::GameGuideView::Hidden) s->sucio = true;
+    }
     s->escala = scale;
   }
   static const struct wp_fractional_scale_v1_listener escalaListener;
@@ -1909,9 +1951,11 @@ struct Overlay::Impl {
       hud.state().panelAncho = w, hud.state().panelAlto = h;
       esperaMov = true;
       tMov = ahora;
-      if (wl_callback *cb = wl_surface_frame(surf)) wl_callback_add_listener(cb, &cuadroMovListener, this);
       hud.begin(anchoE, altoE, altoLogico());
-      if (ajustaGeometria()) pintar();
+      if (ajustaGeometria()) {
+        resizePending = true;
+        pintar();
+      }
       return;
     }
     if (moviendo && layer) {
@@ -2473,6 +2517,10 @@ int Overlay::dispatchPending() {
   if (!d->dpy) return -1;
   const int r = wl_display_dispatch_pending(d->dpy);
   if (wl_display_get_error(d->dpy) != 0) d->marcaConexionCaida();
+  else {
+    d->paintPending();
+    wl_display_flush(d->dpy);
+  }
   return r;
 }
 
@@ -2494,30 +2542,23 @@ int Overlay::waitAndDispatch(int ms) {
     }
   wl_display_flush(d->dpy);
   /* with a key down, it wakes up in time for its repetition (v1.15) */
-  if (d->repTecla != 0 && d->repRitmo > 0 && d->tecladoPedido != 0)
-    ms = std::max(0, std::min(ms, (int)std::ceil((d->repSiguiente - Impl::ahoraSeg()) * 1000.0)));
-  /* (v1.18) with something animating it comes back soon: as soon as the compositor says it painted the previous frame (the
-     notice wakes the wait) or, if it does not say (the layer covered), after 50 ms */
-  const bool animando = d->tarjetaPuesta && d->hud.animando();
-  if (animando) ms = std::min(ms, d->cuadroPedido ? std::max(1, (int)std::ceil((d->tCuadroPedido + 0.05 - Impl::ahoraSeg()) * 1000.0)) : 0);
+  if (d->repTecla != 0 && d->repRitmo > 0 && d->tecladoPedido != 0) {
+    const int repeatMs = std::max(0, (int)std::ceil((d->repSiguiente - Impl::ahoraSeg()) * 1000.0));
+    ms = ms < 0 ? repeatMs : std::min(ms, repeatMs);
+  }
+  const int paintMs = d->paintDelay();
+  if (paintMs >= 0) ms = ms < 0 ? paintMs : std::min(ms, paintMs);
   struct pollfd p{wl_display_get_fd(d->dpy), POLLIN, 0};
   int n = ::poll(&p, 1, ms);
   int r = 0;
   if (n > 0) {
     wl_display_read_events(d->dpy);
-    r = wl_display_dispatch_pending(d->dpy);
-    if (wl_display_get_error(d->dpy) != 0) d->marcaConexionCaida();
+    r = dispatchPending();
   } else {
     wl_display_cancel_read(d->dpy);
-  }
-  if (d->tarjetaPuesta && !d->conexionCaida) {
-    /* it is painted if something asked for it (the mouse, a key) or if something is on its way; but with an animation
-       running, one frame per screen frame: while the compositor has not painted the previous one, this one waits */
-    const bool esperaCuadro = d->cuadroPedido && Impl::ahoraSeg() - d->tCuadroPedido < 0.05;
-    if ((d->sucio || d->hud.animando()) && !(esperaCuadro && d->hud.animando())) {
-      d->sucio = false;
-      d->cuadroPedido = false;
-      d->pintar();
+    if (paintMs >= 0) {
+      d->paintPending();
+      wl_display_flush(d->dpy);
     }
   }
   d->repetir();
@@ -2657,7 +2698,7 @@ bool Overlay::showPadWindowFrame(const padframe::Layout &frame, bool flat, const
 #endif
   const bool resized = frame.canvas.w != previous.canvas.w || frame.canvas.h != previous.canvas.h;
   const bool moved = frame.canvas.x != previous.canvas.x || frame.canvas.y != previous.canvas.y;
-  const bool redraw = !frame.sameContent(previous) || flat != state.pastilla2D ||
+  const bool redraw = !s.tarjetaPuesta || !frame.sameContent(previous) || flat != state.pastilla2D ||
                       state.controllerAccent != accent ||
                       std::fabs(renderScale - state.padWindowScale) > 0.001;
   if (moved || !(frame.close == previous.close) || !(frame.grip() == previous.grip()))
@@ -2676,8 +2717,8 @@ bool Overlay::showPadWindowFrame(const padframe::Layout &frame, bool flat, const
   }
   if (moved || !s.tarjetaPuesta) s.placePadWindow(frame.canvas.x, frame.canvas.y);
   if (redraw) {
-    s.bufAncho = std::max(1, (int)std::lround(s.supAncho * renderScale));
-    s.bufAlto = std::max(1, (int)std::lround(s.supAlto * renderScale));
+    s.setCanvasSize(std::max(1, (int)std::lround(s.supAncho * renderScale)),
+                    std::max(1, (int)std::lround(s.supAlto * renderScale)), 0);
     s.sucio = true;
   }
   if (s.padWindowAnchor) {
@@ -2940,12 +2981,15 @@ bool Overlay::aparicion(float a) {
   /* the same as dibujaPanel did: the interface, (1 - a)^2 of its rise further up, and everything at that opacity */
   s.filaFuente = s.filasDeMas > 0 ? (double)((1.0f - a) * (1.0f - a)) * (double)s.hud.subidaAparicion() : 0.0;
   wp_alpha_modifier_surface_v1_set_multiplier(s.alfaSup, a >= 1.0f ? UINT32_MAX : (uint32_t)((double)a * 4294967295.0));
-  s.ponFuente();
   if (!(s.layer && !s.hayConfigure)) {
     /* the first canvas could not be sent if the layer was not confirmed yet (it always happens on opening): it is painted
        now, as each turn's repaint used to do. Afterwards, without a new canvas: painting costs nothing */
     if (!s.lienzoPuesto && s.tarjetaPuesta) s.pintar();
-    else if (s.lienzoPuesto) wl_surface_commit(s.surf);
+    else if (s.lienzoPuesto) {
+      // A resize can be pending while the previous buffer is still attached.
+      if (s.ultimoBloque && s.matchesCanvas(*s.ultimoBloque) && s.bufAlto == s.pintAlto) s.ponFuente();
+      wl_surface_commit(s.surf);
+    }
   }
   wl_display_flush(s.dpy);
   return true;
@@ -3284,22 +3328,13 @@ std::string Overlay::takeAction() {
 }
 
 bool Overlay::dumpPng(const std::string &ruta, std::string *err) {
-  if (!d->tarjetaPuesta || d->bufAncho <= 0 || d->bufAlto <= 0) {
+  if (!d->tarjetaPuesta || !d->ultimoBloque) {
     if (err) *err = "no hay nada dibujado que volcar";
     return false;
   }
-  /* (v1.18) the canvas being seen (with repainting by areas, the others may be one frame behind) */
-  const uint32_t *pinta = d->ultimoBloque ? reinterpret_cast<const uint32_t *>(d->ultimoBloque->mapa) : nullptr;
-  for (Impl::Bloque *b : d->bloques)
-    if (!pinta && b->buf) {
-      pinta = reinterpret_cast<const uint32_t *>(b->mapa);
-      break;
-    }
-  if (!pinta) {
-    if (err) *err = "no hay lienzo que volcar";
-    return false;
-  }
-  std::vector<uint8_t> rgba((size_t)d->bufAncho * (size_t)d->bufAlto * 4u);
+  // A pending resize can have different dimensions from the last committed frame.
+  const uint32_t *pinta = reinterpret_cast<const uint32_t *>(d->ultimoBloque->mapa);
+  std::vector<uint8_t> rgba((size_t)d->pintAncho * (size_t)d->pintAlto * 4u);
   for (size_t p = 0; p < rgba.size() / 4u; p++) {
     const uint32_t v = pinta[p];
     rgba[p * 4u + 0u] = (uint8_t)((v >> 16) & 0xFF);
@@ -3307,7 +3342,7 @@ bool Overlay::dumpPng(const std::string &ruta, std::string *err) {
     rgba[p * 4u + 2u] = (uint8_t)(v & 0xFF);
     rgba[p * 4u + 3u] = (uint8_t)((v >> 24) & 0xFF);
   }
-  if (!glPngSave(ruta, d->bufAncho, d->bufAlto, rgba.data())) {
+  if (!glPngSave(ruta, d->pintAncho, d->pintAlto, rgba.data())) {
     if (err) *err = "no se pudo escribir " + ruta;
     return false;
   }

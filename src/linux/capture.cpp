@@ -70,11 +70,13 @@ struct WindowCapture::Impl {
   uint64_t fmtModifier = 0;
   uint32_t fmtFourcc = 0;
   std::shared_ptr<const CapturedFrame::Buffer> lastBuffer;
+  std::chrono::steady_clock::time_point lastProcessingStartedAt;
   int lastOffset = 0;
   uint64_t lastModifier = 0;
   uint32_t lastFourcc = 0;
   uint64_t frameCount = 0, streamStartCount = 0;
   uint64_t invalidBuffers = 0, unchangedBuffers = 0;
+  uint64_t dmaBufReuses = 0, memoryBytesCopied = 0;
   bool reportedInvalidFrame = false;
   std::vector<std::chrono::steady_clock::time_point> arrivals;   /* (v1.70) since the last takeArrivals */
   bool soloMemoria = false;   /* (v1.18) see capture.h */
@@ -164,6 +166,7 @@ struct WindowCapture::Impl {
        and any metadata that belongs to the old source. */
     std::lock_guard<std::mutex> g(mtx);
     lastBuffer.reset();
+    lastProcessingStartedAt = {};
     lastOffset = 0;
     lastModifier = lastFourcc = 0;
     shmSeen = dmabufSeen = false;
@@ -460,8 +463,29 @@ struct WindowCapture::Impl {
       pw_stream_update_params(s->pwStream, meta, 1);
     }
   }
-  static void pwAddBuffer(void *, pw_buffer *) {}
-  static void pwRemoveBuffer(void *, pw_buffer *) {}
+  struct DmaBufSlot {
+    // The stream can recycle this slot immediately. Only the duplicated descriptor is shared with snapshots.
+    int64_t sourceFd = -1;
+    std::shared_ptr<const CapturedFrame::Buffer> descriptor;
+  };
+
+  static bool cacheableDmaBuf(const spa_buffer &buf) {
+    if (buf.n_datas != 1) return false;
+    const spa_data &plane = buf.datas[0];
+    return plane.type == SPA_DATA_DmaBuf && !(plane.flags & SPA_DATA_FLAG_DYNAMIC) && !plane.data;
+  }
+
+  static void pwAddBuffer(void *data, pw_buffer *buffer) {
+    auto *s = static_cast<Impl *>(data);
+    if (!s->memoryConsumer && buffer->buffer && cacheableDmaBuf(*buffer->buffer))
+      buffer->user_data = new DmaBufSlot;
+  }
+
+  static void pwRemoveBuffer(void *, pw_buffer *buffer) {
+    // Snapshots can keep the descriptor open after the stream removes its buffer.
+    delete static_cast<DmaBufSlot *>(buffer->user_data);
+    buffer->user_data = nullptr;
+  }
   static void pwDrained(void *data) {
     static_cast<Impl *>(data)->setNote("el flujo de PipeWire se quedó sin datos");
   }
@@ -557,6 +581,7 @@ struct WindowCapture::Impl {
         if (avisan-- > 0)
           std::fprintf(stderr, "[captura] el fotograma trae %u planos (no es RGBA directo)\n", buf->n_datas);
       }
+      const auto processingStartedAt = std::chrono::steady_clock::now();
       spa_data &d = buf->datas[0];
       const size_t sz = d.chunk && d.chunk->size ? d.chunk->size : d.maxsize;
       const int chunkStride = d.chunk ? static_cast<int>(d.chunk->stride) : 0;
@@ -576,23 +601,41 @@ struct WindowCapture::Impl {
           if (side * side * 4 == static_cast<int>(bytes)) { s->w = s->h = side; s->stride = side * 4; }
         }
       };
-      // Keep a descriptor independent of PipeWire and the next frame the capture publishes.
       std::shared_ptr<const CapturedFrame::Buffer> buffer;
+      bool reusedDmaBuf = false;
+      auto *slot = static_cast<DmaBufSlot *>(b->user_data);
+      const bool cacheDescriptor = slot && cacheableDmaBuf(*buf);
+      if (slot && (!cacheDescriptor || slot->sourceFd != d.fd))
+        slot->descriptor.reset();
       if (!d.data && d.fd >= 0) {
-        const int own = fcntl(d.fd, F_DUPFD_CLOEXEC, 0);
-        if (own >= 0) buffer = std::make_shared<const CapturedFrame::Buffer>(own);
+        if (slot && slot->descriptor) {
+          buffer = slot->descriptor;
+          reusedDmaBuf = true;
+        } else {
+          const int own = fcntl(d.fd, F_DUPFD_CLOEXEC, 0);
+          if (own >= 0) {
+            buffer = std::make_shared<const CapturedFrame::Buffer>(own);
+            if (cacheDescriptor) {
+              slot->sourceFd = d.fd;
+              slot->descriptor = buffer;
+            }
+          }
+        }
       }
       if ((d.data && sz > 0) || buffer) {
         std::lock_guard<std::mutex> g(s->mtx);
         if (d.data) {
           const uint8_t *src = static_cast<const uint8_t *>(d.data) + (d.chunk ? d.chunk->offset : 0);
           s->frame.assign(src, src + sz);
+          s->memoryBytesCopied += sz;
           s->shmSeen = true;
         } else {
           s->frame.clear();
           s->dmabufSeen = true;
+          s->dmaBufReuses += reusedDmaBuf;
         }
         s->lastBuffer = std::move(buffer);
+        s->lastProcessingStartedAt = processingStartedAt;
         s->lastOffset = d.data ? 0 : static_cast<int>(d.mapoffset);
         s->lastModifier = s->fmtModifier;
         s->lastFourcc = s->fmtFourcc;
@@ -727,7 +770,8 @@ uint64_t WindowCapture::frameCount() const {
 
 WindowCapture::BufferCounts WindowCapture::bufferCounts() const {
   std::lock_guard<std::mutex> g(d->mtx);
-  return {d->frameCount + d->invalidBuffers + d->unchangedBuffers, d->frameCount, d->invalidBuffers, d->unchangedBuffers};
+  return {d->frameCount + d->invalidBuffers + d->unchangedBuffers, d->frameCount, d->invalidBuffers,
+          d->unchangedBuffers, d->dmaBufReuses, d->memoryBytesCopied};
 }
 
 void WindowCapture::takeArrivals(std::vector<double> &ago) {
@@ -792,6 +836,7 @@ bool WindowCapture::lastFrame(CapturedFrame &out) const {
   out.offset = d->lastOffset;
   out.modifier = d->lastModifier;
   out.fourcc = d->lastFourcc;
+  out.processingStartedAt = d->lastProcessingStartedAt;
   return true;
 }
 
