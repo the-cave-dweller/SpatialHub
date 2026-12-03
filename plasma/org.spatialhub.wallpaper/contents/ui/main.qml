@@ -11,8 +11,27 @@ WallpaperItem {
     // A maximized window can cover Plasma's desktop and still expose the video in a reprojected view.
     readonly property bool full3d: root.configuration.Full3D || root.configuration.Depth
     readonly property bool covered: covers.coverage === Covered.Fullscreen || (!full3d && covers.coverage === Covered.Maximized)
-    readonly property bool still: game.registered || (covered && !(windowView.item && windowView.item.showingWindows))
+    readonly property bool lockSuspended: screenLock.active && (!screenLock.item || screenLock.item.blocksPlayback)
+    readonly property bool still: lockSuspended || game.registered || (covered && !(windowView.item && windowView.item.showingWindows))
 
+    Loader {
+        id: screenLock
+        active: Qt.application.name !== "kscreenlocker_greet"
+        source: "ScreenLock.qml"
+    }
+
+    function saverActivityName(connector: string): string {
+        if (!connector) return ""
+        // Percent escapes represent UTF-8 bytes. Unescaped characters are ASCII.
+        const bytes = encodeURIComponent(connector).match(/%[0-9a-f]{2}|./gi)
+        return "org.spatialhub.ScreenSaver.o" + bytes.map(b =>
+            b[0] === "%" ? b.slice(1).toLowerCase() : b.charCodeAt(0).toString(16).padStart(2, "0")).join("")
+    }
+    DBus.DBusServiceWatcher {
+        id: saver
+        busType: DBus.BusType.Session
+        watchedService: root.saverActivityName(root.Screen.name)
+    }
     DBus.DBusServiceWatcher {
         id: game
         busType: DBus.BusType.Session
@@ -21,7 +40,7 @@ WallpaperItem {
 
     Loader {
         id: windowView
-        active: root.covered && video.active && !game.registered
+        active: root.covered && video.active && !root.lockSuspended && !game.registered
         source: "WindowView.qml"
     }
 
@@ -42,6 +61,8 @@ WallpaperItem {
             item.still = Qt.binding(() => root.still)
             item.loop = Qt.binding(() => root.configuration.Loop)
             item.stereo = Qt.binding(() => root.configuration.Stereo)
+            item.sound = Qt.binding(() => root.configuration.Sound && !saver.registered)
+            item.volume = Qt.binding(() => root.configuration.Volume)
             item.file = Qt.binding(() => root.configuration.File)
         }
     }

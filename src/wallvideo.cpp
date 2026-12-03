@@ -2,11 +2,15 @@
 #include "wallvideo.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 
 #ifdef HAVE_MPV
 #include <mpv/client.h>
@@ -15,6 +19,8 @@
 
 struct WallVideo::Impl {
   std::string path;
+  std::atomic<int> volume{0};
+  std::function<bool()> audioAllowed;
   std::mutex lock;
   std::condition_variable wake;
   bool due = false, quit = false, paused = false;   /* under lock */
@@ -31,29 +37,54 @@ struct WallVideo::Impl {
     s->due = true;
     s->wake.notify_one();
   }
-  void run();
+  void run(int initialVolume);
 #endif
 };
 
 #ifdef HAVE_MPV
 namespace {
-enum Request : uint64_t { kWidth = 1, kHeight, kPause };
+enum Request : uint64_t { kWidth = 1, kHeight, kPause, kVolume, kAudioTrack };
+// Match Qt AudioOutput's linear amplitude by inverting mpv's cubic gain.
+double mpvVolume(int percent) { return 100.0 * std::cbrt(percent / 100.0); }
 }
 
-void WallVideo::Impl::run() {
+void WallVideo::Impl::run(int initialVolume) {
   std::vector<uint8_t> store, out;
   int64_t vw = 0, vh = 0;
   bool pendingFrame = false, appliedPause = false;
   std::optional<bool> pendingPause;
+  int appliedVolume = initialVolume, requestedVolume = initialVolume, sent = 0;
+  bool trackEnabled = initialVolume > 0;
+  uint64_t audioRequest = 0;
+  using Clock = std::chrono::steady_clock;
+  auto checkAt = Clock::time_point::min();
+  bool allowed = true;
   for (;;) {
-    bool wantPause;
+    bool wantPause, playerUpdate;
     {
       std::unique_lock<std::mutex> g(lock);
-      wake.wait(g, [this] { return due || quit; });
+      const auto ready = [this] { return due || quit; };
+      if (audioAllowed && volume.load() > 0) wake.wait_until(g, checkAt, ready);
+      else wake.wait(g, ready);
       if (quit) break;
+      playerUpdate = due;
       due = false;
       wantPause = paused;
     }
+    const int preferred = volume.load();
+    if (audioAllowed && preferred > 0) {
+      const auto now = Clock::now();
+      if (now >= checkAt) {
+        allowed = audioAllowed();
+        checkAt = now + std::chrono::milliseconds(50);
+      }
+    } else {
+      checkAt = Clock::time_point::min();
+    }
+    const int gain = allowed ? preferred : 0;
+    bool syncAudio = gain != requestedVolume;
+    requestedVolume = gain;
+    if (!playerUpdate && !syncAudio) continue;
     // A zero timeout is safe on the render thread. A synchronous property
     // lookup can block on the very frame that this thread still has to draw.
     for (;;) {
@@ -67,6 +98,15 @@ void WallVideo::Impl::run() {
       } else if (event->event_id == MPV_EVENT_SET_PROPERTY_REPLY && event->reply_userdata == kPause && pendingPause) {
         if (event->error >= 0) appliedPause = *pendingPause;
         pendingPause.reset();
+      } else if (event->event_id == MPV_EVENT_SET_PROPERTY_REPLY && audioRequest && event->reply_userdata == audioRequest) {
+        if (event->error >= 0) {
+          if (audioRequest == kVolume) appliedVolume = sent;
+          else trackEnabled = sent != 0;
+          syncAudio = true;
+        }
+        audioRequest = 0;
+      } else if (event->event_id == MPV_EVENT_FILE_LOADED) {
+        syncAudio = true;
       } else if (event->event_id == MPV_EVENT_END_FILE) {
         const auto *end = static_cast<const mpv_event_end_file *>(event->data);
         if (end->reason == MPV_END_FILE_REASON_ERROR) {
@@ -80,6 +120,18 @@ void WallVideo::Impl::run() {
     if (!pendingPause && wantPause != appliedPause) {
       int flag = wantPause;
       if (mpv_set_property_async(mpv, kPause, "pause", MPV_FORMAT_FLAG, &flag) >= 0) pendingPause = wantPause;
+    }
+    // Set the gain before selecting a track. Serialize replies so the last
+    // control change wins even when the user toggles during an audio restart.
+    if (syncAudio && !audioRequest) {
+      sent = gain;
+      if (appliedVolume != gain) {
+        double value = mpvVolume(gain);
+        if (mpv_set_property_async(mpv, kVolume, "volume", MPV_FORMAT_DOUBLE, &value) >= 0) audioRequest = kVolume;
+      } else if (trackEnabled != (gain > 0)) {
+        const char *track = gain > 0 ? "auto" : "no";
+        if (mpv_set_property_async(mpv, kAudioTrack, "aid", MPV_FORMAT_STRING, &track) >= 0) audioRequest = kAudioTrack;
+      }
     }
     if (mpv_render_context_update(render) & MPV_RENDER_UPDATE_FRAME) pendingFrame = true;
     if (!pendingFrame || vw < 2 || vh < 2) continue;
@@ -108,6 +160,7 @@ void WallVideo::Impl::run() {
 #endif
 
 WallVideo::WallVideo() : d(new Impl) {}
+WallVideo::WallVideo(std::function<bool()> audioAllowed) : WallVideo() { d->audioAllowed = std::move(audioAllowed); }
 WallVideo::~WallVideo() { close(); }
 
 bool WallVideo::open(const std::string &path, bool loop, std::string *err) {
@@ -119,12 +172,17 @@ bool WallVideo::open(const std::string &path, bool loop, std::string *err) {
     if (err) *err = "mpv could not start";
     return false;
   }
-  for (const auto &o : std::vector<std::pair<const char *, const char *>>{{"config", "no"}, {"terminal", "no"}, {"vo", "libmpv"}, {"audio", "no"}, {"sid", "no"}, {"hwdec", "auto-copy-safe"},
+  for (const auto &o : std::vector<std::pair<const char *, const char *>>{{"config", "no"}, {"terminal", "no"}, {"vo", "libmpv"}, {"audio-file-auto", "no"}, {"sid", "no"}, {"hwdec", "auto-copy-safe"},
                                                                           {"keep-open", "yes"}, {"osc", "no"}, {"load-scripts", "no"}, {"ytdl", "no"}, {"loop-file", loop ? "inf" : "no"}})
     mpv_set_option_string(d->mpv, o.first, o.second);
   char api[] = "sw";
   mpv_render_param p[] = {{MPV_RENDER_PARAM_API_TYPE, api}, {MPV_RENDER_PARAM_INVALID, nullptr}};
-  if (mpv_initialize(d->mpv) < 0 || mpv_render_context_create(&d->render, d->mpv, p) < 0 ||
+  const int preferred = d->volume.load();
+  const int initialVolume = preferred && d->audioAllowed && !d->audioAllowed() ? 0 : preferred;
+  double volume = mpvVolume(initialVolume);
+  if (mpv_set_option_string(d->mpv, "aid", initialVolume ? "auto" : "no") < 0 ||
+      mpv_set_option(d->mpv, "volume", MPV_FORMAT_DOUBLE, &volume) < 0 ||
+      mpv_initialize(d->mpv) < 0 || mpv_render_context_create(&d->render, d->mpv, p) < 0 ||
       mpv_observe_property(d->mpv, kWidth, "dwidth", MPV_FORMAT_INT64) < 0 ||
       mpv_observe_property(d->mpv, kHeight, "dheight", MPV_FORMAT_INT64) < 0) {
     if (err) *err = "mpv could not be prepared";
@@ -141,7 +199,7 @@ bool WallVideo::open(const std::string &path, bool loop, std::string *err) {
   }
   d->path = path;
   d->quit = false;
-  d->thread = std::thread([this] { d->run(); });
+  d->thread = std::thread([this, initialVolume] { d->run(initialVolume); });
   return true;
 #else
   (void)path, (void)loop;
@@ -174,6 +232,17 @@ void WallVideo::close() {
 
 bool WallVideo::playing() const { return !d->path.empty(); }
 const std::string &WallVideo::path() const { return d->path; }
+
+void WallVideo::audio(bool enabled, int volume) {
+  const int gain = enabled ? std::clamp(volume, 0, 100) : 0;
+  if (gain == d->volume.load()) return;
+#ifdef HAVE_MPV
+  std::lock_guard<std::mutex> g(d->lock);
+  d->due = true;
+  d->wake.notify_one();
+#endif
+  d->volume = gain;
+}
 
 void WallVideo::pause(bool on) {
 #ifdef HAVE_MPV
