@@ -29,7 +29,7 @@ inline Control selectControl(Control current, bool towardClose, bool closeable) 
 }
 
 struct Layout {
-  Rect canvas, window, titleBar, close, shade;
+  Rect canvas, window, titleBar, close, shade, titleContour;
   Adjustment adjustment = Adjustment::Hidden;
   Rect placementHint;
   Control focus = Control::None;
@@ -57,7 +57,7 @@ struct Layout {
   }
   bool sameContent(const Layout &other) const {
     return canvas.w == other.canvas.w && canvas.h == other.canvas.h && window == other.window &&
-           titleBar == other.titleBar && close == other.close && shade == other.shade &&
+           titleBar == other.titleBar && close == other.close && shade == other.shade && titleContour == other.titleContour &&
            adjustment == other.adjustment && placementHint == other.placementHint && focus == other.focus;
   }
 };
@@ -96,11 +96,17 @@ inline Layout layout(Rect window, Rect output, bool closeable, Rect client = {},
                    window.w + 2 * kOutlinePadding, window.h + 2 * kOutlinePadding};
   const Rect bounds = clipToOutput ? output : outer;
   const Rect canvas = clipped(outer, bounds);
-  Rect titleBar, close;
+  Rect titleBar, close, titleContour;
   const int nativeTitle = client.y - window.y - resizeEdge;
   if (window.contains(client) && nativeTitle >= 15 && window.w > 2 * resizeEdge) {
     const int height = std::min(window.h - 2 * resizeEdge, nativeTitle);
-    titleBar = clipped({window.x + resizeEdge, window.y + resizeEdge, window.w - 2 * resizeEdge, height}, bounds);
+    const Rect title{window.x + resizeEdge, window.y + resizeEdge, window.w - 2 * resizeEdge, height};
+    titleBar = clipped(title, bounds);
+    if (titleBar.w > 0 && titleBar.h > 0) {
+      constexpr int contourHeight = 56;
+      const int tall = std::min(window.h - 2 * resizeEdge, std::max(height, contourHeight));
+      titleContour = clipped({title.x, title.y, title.w, tall}, bounds);
+    }
   }
   if (closeable) {
     const bool inTitleBar = titleBar.w > 2 * closeMargin && titleBar.h >= 24;
@@ -113,7 +119,8 @@ inline Layout layout(Rect window, Rect output, bool closeable, Rect client = {},
     if (inside.contains(button)) close = button;
   }
   const auto local = [&](Rect r) { return r.w > 0 && r.h > 0 ? Rect{r.x - canvas.x, r.y - canvas.y, r.w, r.h} : Rect{}; };
-  return {{canvas.x - output.x, canvas.y - output.y, canvas.w, canvas.h}, local(window), local(titleBar), local(close), {}};
+  return {{canvas.x - output.x, canvas.y - output.y, canvas.w, canvas.h}, local(window), local(titleBar), local(close), {},
+          local(titleContour)};
 }
 
 }  // namespace padframe

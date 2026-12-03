@@ -2549,12 +2549,13 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
   };
   const Rect window = scaled(frame.window);
   const bool preview = frame.preview();
-  const float rim = (preview ? 2.0f : 1.5f) * scale;
+  const float rim = 2.0f * scale;
   mask9({window.x - rim, window.y - rim, window.w + 2.0f * rim, window.h + 2.0f * rim},
         2, (preview ? 15.0f : 8.0f) * scale, accent[0], accent[1], accent[2], preview ? 0.98f : 0.74f);
 
   fuente_ = hayBarlow_ ? 2 : 0;
   const Rect bar = scaled(frame.titleBar);
+  const Rect contour = scaled(frame.titleContour);
   const Rect close = scaled(frame.close);
   const auto drawGrip = [&](Rect target) {
     const float badge = std::min(28.0f * scale, target.h);
@@ -2577,7 +2578,8 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
     const float radius = 16.0f * scale;
     const float barTint = preview ? 0.25f : 0.10f;
     mask9(bar, 1, radius, tint(0, barTint), tint(1, barTint), tint(2, barTint), 1.0f);
-    mask9(bar, 2, radius, accent[0], accent[1], accent[2], preview ? 0.85f : 0.28f);
+    // The taller contour remains transparent over the first row of client content.
+    mask9(contour, 2, radius, accent[0], accent[1], accent[2], preview ? 0.85f : 0.50f);
     const float lightWidth = std::min(bar.w, 540.0f * scale);
     icono({bar.x, bar.y, lightWidth, bar.h}, icoGlowLying_, accent[0], accent[1], accent[2], 0.14f,
           0.0f, 0.5f, 1.0f, 1.0f);

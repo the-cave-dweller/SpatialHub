@@ -241,6 +241,8 @@ int main() {
     check(frame.titleBar == padframe::Rect{7, 7, 790, 27} && !frame.titleBar.contains(20, 34) &&
               !frame.closeInput().contains(3, 7) && !frame.closeInput().contains(775, 4),
           "the decorated bar leaves the top and side resize strips and the app's first content row available");
+    check(frame.titleContour == padframe::Rect{7, 7, 790, 56} && frame.titleContour.contains(frame.titleBar),
+          "the normal window keeps the tall contour as well as the shorter native title area");
     const auto moved = padframe::layout({-1770, 234, 800, 600}, output, true, {-1768, 266, 796, 566});
     check(moved.sameContent(frame) && moved.canvas.x != frame.canvas.x, "moving inside an output reuses the frame pixels");
     const auto resized = padframe::layout({-1770, 234, 950, 600}, output, true, {-1768, 266, 946, 566});
@@ -257,7 +259,7 @@ int main() {
     check(dragging.sameContent(frame) && dragging.canvas.y == -35 && dragging.canvas.x + dragging.canvas.w > output.w,
           "dragging beyond the top and right edges translates the same frame buffer");
     const auto settled = padframe::layout(crossing, output, true, crossingClient);
-    check(!dragging.sameContent(settled) && settled.titleBar.w == 0 &&
+    check(!dragging.sameContent(settled) && settled.titleBar.w == 0 && settled.titleContour.w == 0 &&
               settled.close.x + settled.close.w <= settled.canvas.w && settled.close.y >= 0,
           "after the drag, the close target returns without covering content with a fabricated title bar");
     const auto clientDecorated = padframe::layout(window, output, true, window);
@@ -278,6 +280,9 @@ int main() {
     check(!available.grip().contains(350, 18) && !available.closeInput().contains(350, 18) &&
               available.closeInput().contains(796, 18),
           "native title drags pass through while the replaced button strip stays covered");
+    check(available.titleContour.contains(775, 50) && available.controlAt(775, 50) == padframe::Control::None &&
+              !available.closeInput().contains(775, 50) && !available.grip().contains(24, 50),
+          "the tall contour passes clicks through to the terminal content below the title");
     using Control = padframe::Control;
     check(padframe::selectControl(Control::None, true, true) == Control::Grip &&
               padframe::selectControl(Control::Grip, true, true) == Control::Close &&

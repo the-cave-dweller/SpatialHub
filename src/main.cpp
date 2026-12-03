@@ -4754,6 +4754,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     frame.window.y += frame.canvas.y;
     frame.titleBar.x += frame.canvas.x;
     frame.titleBar.y += frame.canvas.y;
+    frame.titleContour.x += frame.canvas.x;
+    frame.titleContour.y += frame.canvas.y;
     frame.close.x += frame.canvas.x;
     frame.close.y += frame.canvas.y;
     frame.shade.x += frame.canvas.x;
@@ -7861,7 +7863,7 @@ public:
       overlay_.reset();
       motionEnds_ = {};
       placementHintEnds_ = {};
-      endPlacement(pad);
+      endPlacement(pad, "the active window is no longer available");
       return;
     }
     if (window.uuid != target_) {
@@ -7870,7 +7872,7 @@ public:
     }
     if (window.uuid != target_ || output->name != output_) {
       pad.windowControls(false, false, false);
-      endPlacement(pad);
+      endPlacement(pad, "the window or output changed");
       overlay_.reset();
       target_ = window.uuid;
       output_ = output->name;
@@ -7885,7 +7887,7 @@ public:
     const bool canPlace = allowPlacement && !typing && padCanPlaceWindow(window);
     if (!original_.uuid.empty()) {
       if (!canPlace || !(screen == placementScreen_)) {
-        endPlacement(pad);
+        endPlacement(pad, "controller input or the output changed");
       } else {
         // Client-drawn decorations can update frame geometry between the launcher's exit and the preview.
         if (!(geometry == padframe::Rect{original_.x, original_.y, (int)original_.w, (int)original_.h})) {
@@ -7920,7 +7922,7 @@ public:
     if (frame.canvas.w <= 0) {
       pad.windowControls(false, false, false);
       overlay_.reset();
-      endPlacement(pad);
+      endPlacement(pad, "the preview left the output");
       return;
     }
     if (!overlay_) {
@@ -7929,7 +7931,7 @@ public:
       if (!overlay_->open()) {
         pad.windowControls(false, false, false);
         overlay_.reset();
-        endPlacement(pad);
+        endPlacement(pad, "could not open the preview layer");
         retryAt_ = now + 1.0;
         return;
       }
@@ -7948,7 +7950,7 @@ public:
       if (!overlay_->showPadWindowFrame(frame, title, flat, accent)) {
         pad.windowControls(false, false, false);
         overlay_.reset();
-        endPlacement(pad);
+        endPlacement(pad, "could not show the preview layer");
         retryAt_ = now + 1.0;
         return;
       }
@@ -7961,7 +7963,7 @@ public:
     if (overlay_->waitAndDispatch(0) < 0) {
       pad.windowControls(false, false, false);
       overlay_.reset();
-      endPlacement(pad);
+      endPlacement(pad, "the preview layer closed");
       return;
     }
     pad.windowControls(overlay_->padWindowPointerOnControl(), grip, frame.close.w > 0);
@@ -7988,12 +7990,14 @@ private:
     lastPlacementAt_ = now;
     pad.lastPad = now;
     pad.setPlacement(true);
+    std::printf("[mando] window placement preview opened\n");
   }
 
-  void endPlacement(PadDesk &pad) {
+  void endPlacement(PadDesk &pad, const char *reason) {
     if (original_.uuid.empty()) return;
     original_ = {};
     pad.setPlacement(false);
+    std::printf("[mando] window placement ended: %s\n", reason);
   }
 
   void updatePlacement(WindowMonitor &wm, PadDesk &pad, double now) {
@@ -8012,13 +8016,16 @@ private:
     placement_ = padframe::adjustPlacement(placement_, placementScreen_, step(0, input.lx, 0.75), step(1, input.ly, 0.75),
                                             step(2, resize ? input.rx : 0.0f, 0.48), step(3, resize ? input.ry : 0.0f, 0.48));
     if (input.decision == PadDesk::PlacementInput::None) return;
-    if (input.decision == PadDesk::PlacementInput::Apply &&
-        !(placement_ == padframe::Rect{original_.x, original_.y, (int)original_.w, (int)original_.h})) {
-      wm.waitAndDispatch(0);
-      if (!wm.placeWindow(original_, placement_))
-        std::fprintf(stderr, "[mando] KWin did not accept the requested window placement\n");
+    if (input.decision == PadDesk::PlacementInput::Cancel) {
+      endPlacement(pad, "canceled with B");
+      return;
     }
-    endPlacement(pad);
+    if (placement_ == padframe::Rect{original_.x, original_.y, (int)original_.w, (int)original_.h}) {
+      endPlacement(pad, "applied with no geometry change");
+      return;
+    }
+    wm.waitAndDispatch(0);
+    endPlacement(pad, wm.placeWindow(original_, placement_) ? "sent new geometry to KWin" : "KWin request rejected");
   }
 
   using Clock = std::chrono::steady_clock;
@@ -9361,10 +9368,15 @@ static int cmdServe(int argc, char **argv) {
       const bool listen = wanted && !dry;
       const bool busy = padDeskBusy(wm);
       if (const int result = reapPanels(placementLauncher); result >= 0) {
-        placementUntil = result == padlauncher::kWindowPlacementExit ? now + 0.8 : 0.0;
+        placementUntil = result == padlauncher::kWindowPlacementExit ? now + 1.5 : 0.0;
         placementLauncher = -1;
       }
-      if (placementLauncher < 0 && now >= placementUntil) placementTarget.clear();
+      if (placementLauncher < 0 && now >= placementUntil) {
+        if (placementUntil > 0.0)
+          std::printf("[mando] window placement expired while waiting for the selected window\n");
+        placementTarget.clear();
+        placementUntil = 0.0;
+      }
       long open = 0;
       if (FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re")) {
         if (std::fscanf(f, "%ld", &open) != 1) open = 0;
