@@ -55,6 +55,8 @@ struct WindowInfo {
 
 class WindowMonitor {
 public:
+  static constexpr unsigned kMinimumKwinProtocolVersion = 13;
+
   WindowMonitor();
   ~WindowMonitor();
   WindowMonitor(const WindowMonitor &) = delete;

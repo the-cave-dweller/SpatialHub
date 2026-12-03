@@ -17,6 +17,8 @@
 #include <string>
 #include <vector>
 
+#include "wm.h"
+
 namespace entorno {
 
 struct Visto {
@@ -43,7 +45,10 @@ Visto mira();
 inline bool tiene(const std::set<std::string> &s, const char *k) { return s.count(k) > 0; }
 
 /* the service (turning 3D on by itself) needs to know which windows there are, and that is only done for KWin */
-inline bool servicioPuede(const Visto &v) { return v.wayland && tiene(v.globales, "org_kde_plasma_window_management"); }
+inline bool servicioPuede(const Visto &v) {
+  const auto it = v.versions.find("org_kde_plasma_window_management");
+  return v.wayland && it != v.versions.end() && it->second >= WindowMonitor::kMinimumKwinProtocolVersion;
+}
 
 /* (2.0) Full 3D mode (desk3d.h): the whole screen captured without our own window, which windows there are, where and in which order, and a
    layer on top that lets the mouse through. Today only KWin gives it, and from the version of its protocol that can leave a window out of the
@@ -67,7 +72,11 @@ inline std::vector<Funcion> evalua(const Visto &v) {
 
   {
     std::string d;
-    if (!kwin) {
+    const bool service = servicioPuede(v);
+    if (kwin && !service) {
+      d = "The service requires KWin window management protocol version " +
+          std::to_string(WindowMonitor::kMinimumKwinProtocolVersion) + " or later.";
+    } else if (!kwin) {
       d = "The service tracks windows through KWin's org_kde_plasma_window_management.";
       if (tiene(g, "zwlr_foreign_toplevel_manager_v1"))
         d += " A future window tracker could use the advertised zwlr_foreign_toplevel_manager_v1.";
@@ -78,7 +87,7 @@ inline std::vector<Funcion> evalua(const Visto &v) {
       else
         d += " No recognized Wayland window tracking protocol was advertised.";
     }
-    f.push_back({"servicio", "Automatic 3D for fullscreen windows (service)", servicioPuede(v) ? Si : No, d});
+    f.push_back({"servicio", "Automatic 3D for fullscreen windows (service)", service ? Si : No, d});
   }
   {
     const bool si = v.wayland && tiene(g, "zkde_screencast_unstable_v1");
