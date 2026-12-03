@@ -2,46 +2,52 @@
 
 [Español](README.es.md)
 
+SpatialHub is a Linux runtime for games, video and the desktop. It drives glasses-free 3D on the **Samsung Odyssey 3D G90XF** and runs as **ShaderHub** on regular displays.
+
 ## Install
 
-**[Download SpatialHub](https://github.com/the-cave-dweller/SpatialHub/releases/latest)** for x86-64 Linux. Choose the package named for your distribution and open it with your package installer.
+**[Download the latest release](https://github.com/the-cave-dweller/SpatialHub/releases/latest)** for **x86-64 Linux**. Pick the file named for your distribution and open it with your package installer.
 
 | Distribution | Package |
 | --- | --- |
-| Debian 13, Ubuntu 24.04 and 26.04 | `.deb` |
-| Fedora (match your release), openSUSE Tumbleweed | `.rpm` |
 | Arch Linux and CachyOS | `.pkg.tar.zst` |
+| Debian 13, Ubuntu 24.04 and 26.04 | `.deb` |
+| Fedora (match your release) and openSUSE Tumbleweed | `.rpm` |
 
-On your first native installation, run this to start the service in your KDE Plasma Wayland session.
+After your first native install, start the service from your **KDE Plasma Wayland** session.
 
 ```bash
 spatialhub service enable && spatialhub service start
 ```
 
-Open **SpatialHub · ShaderHub** from the application menu or run `spatialhub-panel`. Run `spatialhub-workshop` to open the optional Qt 6 workshop. To update, use **Version** in the hub or run `spatialhub update`. Native installs use the matching package and your system package manager. Source installs use the distribution’s prebuilt archive when available. [Build from source and check requirements](docs/MANUAL.md)
+Open **SpatialHub** from your application menu or run `spatialhub-panel`.
 
-On Linux, `spatialhub` is the executable and the name to use in scripts. Existing launchers and profiles can keep their compatibility names. [Public commands and compatibility](CONTRIBUTING.md#public-commands-and-compatibility)
+**Already installed?** Open **Version** in the hub to check and install the update. The current command-line equivalent is `spatialhub update`. Native installs use the package for your distribution and its package manager. Source installs use a matching prebuilt archive when available.
 
-From a source checkout, `./install.sh --native PATH_TO_PACKAGE` also opens a downloaded package with your distribution’s package manager.
+<details>
+<summary>Install from a source checkout</summary>
 
-## Games, video and the desktop in one runtime
+Run `./install.sh` to build and install, or `./install.sh --native PATH_TO_PACKAGE` to install a package you already downloaded. See the [build requirements](docs/MANUAL.md#requirements).
 
-SpatialHub turns games, videos and the Plasma desktop into glasses-free 3D on the **Samsung Odyssey 3D G90XF**. On a regular display, **ShaderHub** gives games and video shaders, upscaling and frame generation.
+</details>
 
-<p align="center"><img src="docs/img/readme/panel-spatialhub.png" width="900" alt="SpatialHub settings and monitor tabs in KDE Plasma"></p>
+## What you can do
 
-- **Games.** Use depth from supported Vulkan games or convert from the image. Save an Effects profile for one game or reuse a general preset. Games launched from the hub use the selected monitor.
-- **Video.** YouTube has its own settings. Other players use the general video profile. Switch between depth conversion and side-by-side 3D, or open Effects while the video plays.
-- **Full 3D desktop.** Windows sit in front of, on and behind the screen plane. Head tracking makes those layers move separately. KDE panels stay in place, and 3D wallpapers and screen savers share the desktop.
-- **Controller.** Press Guide for a radial launcher with actions for the desktop, video or the current game. View opens the side guide. The Gamepad tab tests inputs and rumble, and stores remaps by mode for SpatialHub controls.
+<p align="center"><img src="docs/img/readme/banner.svg" width="960" alt="SpatialHub in blue and ShaderHub in red, two modes of the same Vulkan runtime"></p>
 
-<p align="center"><img src="docs/img/readme/game-and-depth.png" width="900" alt="Cyberpunk 2077 next to the game’s own depth map, with the nearby cabin brighter than the street"></p>
+- **Play with the game's own depth.** SpatialHub can read depth from supported Vulkan titles or build it from the image. Save effects per game. Games launched from the hub open on the selected monitor.
+- **Give YouTube its own settings.** Other videos use the general profile. Switch between depth conversion and side-by-side 3D, adjust effects during playback and return to Full 3D when you leave a video on the Odyssey.
+- **Use the whole desktop in 3D.** Full 3D separates windows into layers that follow your head movement. Plasma keeps its panels, and the desktop supports video wallpapers and 3D screen savers.
+- **Use shaders on a regular display.** ShaderHub brings effects, upscaling and frame generation to games and video.
+- **Control it from the couch.** The Guide button opens a wheel for the desktop, video or game. The Gamepad tab tests buttons and rumble and lets you remap SpatialHub controls by mode.
 
-Full integration targets KDE Plasma on Wayland. Game-depth extraction has been tested on NVIDIA and with an AMD test scene. Run `spatialhub environment` to check what is available on your setup. [Desktop compatibility](docs/ESCRITORIOS.md)
+<p align="center"><img src="docs/img/readme/game-and-depth.png" width="900" alt="Cyberpunk 2077 next to its depth map, with the nearby car interior brighter than the street"></p>
+
+Run `spatialhub environment` to see which features are available on your setup. [Desktop compatibility](docs/ESCRITORIOS.md)
 
 ## Guides and credits
 
 - [Quick guide](docs/GUIDE.md) · [Full reference](docs/REFERENCE.md) · [Release notes in Spanish](CAMBIOS.md)
-- [Contributing](CONTRIBUTING.md) · [License information](LICENSES/README) · [Project credits](docs/REFERENCE.md#credits)
+- [Contributing and compatibility](CONTRIBUTING.md) · [Licenses](LICENSES/README) · [Credits](docs/REFERENCE.md#credits)
 
-SpatialHub is licensed under **CC BY-NC-SA 4.0**. If you’d like to support the work, you can [buy the developer a coffee](https://paypal.me/thecavedweller).
+SpatialHub uses **CC BY-NC-SA 4.0**. If you'd like to support the project, you can [buy the developer a coffee](https://paypal.me/thecavedweller).
