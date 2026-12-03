@@ -4895,25 +4895,25 @@ static std::vector<pantallas::Pantalla> g_pantallasVistas;
 static std::chrono::steady_clock::time_point g_panelDisplayScan{};
 static std::string selectedLaunchOutput() { return conectorDePantalla(g_pantallaElegida); }
 
-static std::string resolveSelectedGameDisplay(const std::vector<pantallas::Pantalla> &displays,
-                                              const std::map<std::string, std::string> &settings) {
-  auto connected = [&](const std::string &connector) {
-    return !connector.empty() && std::any_of(displays.begin(), displays.end(), [&](const pantallas::Pantalla &display) {
-      return display.conector == connector;
-    });
-  };
-  for (const GameDisplayChoice *choice : {&g_gameDisplaySelection, &g_viewerDisplay}) {
-    const std::string output = pantallas::resolveGameDisplay(choice->connector, choice->identity, displays);
-    if (connected(output)) return output;
-  }
+static GameDisplayChoice resolveSelectedGameDisplay(const std::vector<pantallas::Pantalla> &displays,
+                                                     const std::map<std::string, std::string> &settings) {
   auto setting = [&](const char *key) {
     const auto it = settings.find(key);
     return it == settings.end() ? std::string() : it->second;
   };
-  const std::string output = pantallas::resolveGameDisplay(setting("pantalla_hub"), setting("game_display_identity"), displays);
-  if (connected(output)) return output;
-  const std::string fallback = setting("pantalla");
-  return connected(fallback) ? fallback : std::string();
+  const GameDisplayChoice saved{setting("pantalla_hub"), setting("game_display_identity")};
+  const GameDisplayChoice fallback{setting("pantalla"), {}};
+  const GameDisplayChoice *choices[] = {&g_gameDisplaySelection, &g_viewerDisplay, &saved, &fallback};
+  for (const GameDisplayChoice *choice : choices) {
+    if (choice->connector.empty()) continue;
+    // Keep the request so the service can resolve the saved identity when the inventory returns.
+    if (displays.empty()) return *choice;
+    const std::string output = pantallas::resolveGameDisplay(choice->connector, choice->identity, displays);
+    if (!output.empty() && std::any_of(displays.begin(), displays.end(), [&](const pantallas::Pantalla &display) {
+          return display.conector == output;
+        })) return {output, {}};
+  }
+  return {};
 }
 
 static handover::LaunchTarget gameLaunchTarget(const std::string &id, const std::string &connector) {
@@ -4922,7 +4922,9 @@ static handover::LaunchTarget gameLaunchTarget(const std::string &id, const std:
   if (output.empty()) {
     const bool panelSelection = g_pantallaElegida >= 0;
     const auto settings = panelSelection ? g_panelDisplaySettings : ajuste::leerServeConf();
-    output = resolveSelectedGameDisplay(displays, settings);
+    const GameDisplayChoice selected = resolveSelectedGameDisplay(displays, settings);
+    if (displays.empty()) return {selected.connector, id, 0, selected.identity};
+    output = selected.connector;
     if (output.empty() && panelSelection && !displays.empty()) output = displays.front().conector;
   }
   return {output, id, 0, pantallas::gameDisplayIdentity(output, displays)};
@@ -5010,7 +5012,7 @@ static void pantallasAlPanel(Hud::State &st) {
     }
     if (g_viewerDisplay.identity.empty() && !g_viewerDisplay.connector.empty())
       g_viewerDisplay.identity = pantallas::gameDisplayIdentity(g_viewerDisplay.connector, v);
-    g_pantallaElegida = pantallas::selectedIndex(v, resolveSelectedGameDisplay(v, g_panelDisplaySettings));
+    g_pantallaElegida = pantallas::selectedIndex(v, resolveSelectedGameDisplay(v, g_panelDisplaySettings).connector);
   }
   st.pantallas.clear();
   for (const pantallas::Pantalla &p : v) st.pantallas.push_back({p.rotulo(), (int)p.clase});
