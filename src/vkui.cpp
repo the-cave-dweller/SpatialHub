@@ -4,7 +4,6 @@
 #include "edge_scroll.h"
 #include "games_order.h"
 #include "panel_layout.h"
-#include "hud_rows.h"
 #include "depth_memory.h"
 #include "edge_menu.h"
 #include "pad_focus.h"
@@ -13,6 +12,7 @@
 #include "relief_presets.h"
 #include "marca.h"
 
+#include <thread>
 #include "idioma.h"
 #include "rendimiento.h"
 #include "logo_mascara.inc"
@@ -1311,8 +1311,19 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
   /* (v1.18) and a medium piece (the area that changed: a tilting card on 4K is ~300,000 points), in the threads it is due:
      one for every 60,000 points */
   const size_t puntos = (size_t)ancho * (size_t)alto;
-  const unsigned threads = unHilo || alto < 64 ? 1u : ::hud::rowThreadCount(puntos, 60000);
-  ::hud::paintRows(alto, threads, franja);
+  const unsigned hilos = unHilo ? 1u : puntos >= 120000u ? std::max(1u, std::min({8u, std::thread::hardware_concurrency(), (unsigned)(puntos / 60000u)})) : 1u;
+  if (hilos <= 1 || alto < 64) {
+    franja(0, alto);
+    return;
+  }
+  std::vector<std::thread> trabajo;
+  const int alto1 = (alto + (int)hilos - 1) / (int)hilos;
+  for (unsigned k = 1; k < hilos; k++) {
+    const int b0 = std::min(alto, (int)k * alto1), b1 = std::min(alto, ((int)k + 1) * alto1);
+    if (b0 < b1) trabajo.emplace_back(franja, b0, b1);
+  }
+  franja(0, std::min(alto, alto1));
+  for (std::thread &t : trabajo) t.join();
 }
 
 const Hud::Glyph *Hud::glifo(unsigned cp) const {
