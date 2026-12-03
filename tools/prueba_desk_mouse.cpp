@@ -5,11 +5,55 @@
 #include "desk_mouse.h"
 
 #include <cstdio>
+#include <initializer_list>
 
 static int bad = 0;
 static void check(bool ok, const char *what) {
   std::printf("%s %s\n", ok ? "ok  " : "BAD ", what);
   bad += !ok;
+}
+
+static void testPointerOwner() {
+  deskmouse::PointerOwner pointer;
+  pointer.afterController(true, false, true, 0.0);
+  check(!pointer.controller(), "opening the mouse or releasing virtual buttons cannot claim the cursor");
+  pointer.afterController(true, true, false, 1.0);
+  check(pointer.controller(), "a desktop controller action claims the cursor");
+  for (double delay : {0.040, 0.070, 0.160, 0.400}) {
+    check(!pointer.handOff(1.0 + delay, true, false, false), "an isolated fast wake can be a uinput echo");
+  }
+  check(!pointer.handOff(46.1, false, false, true) && pointer.controller(), "45 seconds of rest keep the controller cursor");
+  check(!pointer.handOff(3601.0, false, false, true) && pointer.controller(), "an hour of rest still keeps the cursor");
+  check(pointer.handOff(3601.1, true, true, false) && !pointer.controller(), "one seat interaction after observed quiet returns the desktop cursor");
+  pointer.afterController(true, false, false, 3602.0);
+  check(!pointer.controller(), "an idle controller does not reclaim the desktop cursor");
+
+  pointer.afterController(true, true, false, 3603.0);
+  pointer.handOff(3603.3, false, false, true);
+  pointer.afterController(true, true, false, 3604.0);
+  check(!pointer.handOff(3604.0, true, true, false), "a stick action in the same poll wins over a queued quiet wake");
+  check(!pointer.handOff(3604.3, true, true, false), "a previous quiet period cannot confirm a wake after the stick moved");
+  pointer.afterController(true, false, true, 3604.32);
+  check(!pointer.handOff(3604.4, true, false, false), "repeating virtual input also clears pending seat evidence");
+  check(!pointer.handOff(3604.6, true, false, false) && !pointer.handOff(3604.61, true, false, false),
+        "a short burst of fast wakes cannot return the desktop cursor");
+  check(!pointer.handOff(3604.68, true, false, false), "fast echoes throughout the observed delay still keep the controller cursor");
+  check(pointer.handOff(3604.76, true, false, false), "sustained independent motion can take over without pausing for the quiet watch");
+
+  pointer.afterController(true, true, false, 3605.0);
+  check(pointer.controller(), "a new controller action takes the cursor back");
+  pointer.afterController(false, true, true, 3606.0);
+  check(!pointer.controller(), "disconnecting or leaving desktop mouse mode releases the cursor");
+  pointer.afterController(true, false, false, 3607.0);
+  check(!pointer.controller(), "reconnecting or re-entering the mode waits for a new controller action");
+
+  pointer.afterController(true, true, false, 3608.0);
+  pointer.handOff(3608.26, false, false, true);
+  check(!pointer.handOff(3608.39, true, true, false), "both watches can report the same delayed uinput event");
+  pointer.afterController(true, true, false, 3609.0);
+  pointer.handOff(3609.04, true, true, false);
+  pointer.handOff(3609.30, false, false, true);
+  check(pointer.handOff(3609.34, true, true, false), "an observed echo, quiet, then one interaction confirms an independent wake");
 }
 
 static void run(float rx, float ry, float lt, float rt, double secs, int *x, int *y, int *w, float sx = 0.0f, float sy = 0.0f, int *h = nullptr) {
@@ -25,9 +69,7 @@ static void run(float rx, float ry, float lt, float rt, double secs, int *x, int
 }
 
 int main() {
-  check(!deskmouse::otherInput(false, 1.2, 1.0), "elapsed time alone does not hand off the controller pointer");
-  check(!deskmouse::otherInput(true, 1.02, 1.0), "KWin activity from a recent virtual mouse event keeps the controller pointer");
-  check(deskmouse::otherInput(true, 1.06, 1.0), "a distinct seat activity hands the pointer back without a long idle period");
+  testPointerOwner();
   int x, y, w;
   run(0.10f, 0.0f, 0.0f, 0.0f, 1.0, &x, &y, &w);
   check(x == 0 && y == 0, "stick at 10 %: still (dead zone)");

@@ -6,10 +6,53 @@
 
 namespace deskmouse {
 
-inline bool otherInput(bool resumed, double now, double lastSynthetic) {
-  // KWin reports all seat activity, including the controller's virtual mouse.
-  return resumed && now - lastSynthetic >= 0.045;
-}
+// KWin's seat notifications include our own virtual mouse and keyboard.
+class PointerOwner {
+public:
+  static constexpr int quietMs = 250;
+  bool controller() const { return controller_; }
+
+  void afterController(bool enabled, bool used, bool emitted, double now) {
+    if (!enabled) {
+      *this = {};
+    } else if (used || emitted) {
+      controller_ = controller_ || used;
+      lastAction_ = now;
+      sawOwnWake_ = false;
+      quietArmed_ = false;
+      firstResume_ = -1.0;
+    }
+  }
+
+  bool handOff(double now, bool resumed, bool quietResumed, bool quietIdle) {
+    if (!controller_) return false;
+    const double sinceAction = now - lastAction_;
+    if (sinceAction < quietMs / 1000.0) {
+      sawOwnWake_ = sawOwnWake_ || resumed || quietResumed;
+      return false;
+    }
+    // Within the observed 400 ms of theme churn, a first wake can still belong
+    // to uinput. An earlier wake followed by compositor-confirmed quiet
+    // distinguishes the next interaction even inside that window.
+    const bool pastEchoWindow = sinceAction > 0.400;
+    const bool wokeFromQuiet = quietArmed_ && quietResumed && (sawOwnWake_ || pastEchoWindow);
+    quietArmed_ = quietIdle;
+    // Continuous mouse motion can start before the quiet watch ever idles.
+    // Require separate fast wakes spread over time to exclude a single queued echo.
+    bool sustained = false;
+    if (resumed) {
+      if (firstResume_ < 0.0 || now - firstResume_ > quietMs / 1000.0) firstResume_ = now;
+      sustained = pastEchoWindow && now - firstResume_ >= 0.060;
+    }
+    if (!wokeFromQuiet && !sustained) return false;
+    *this = {};
+    return true;
+  }
+
+private:
+  bool controller_ = false, quietArmed_ = false, sawOwnWake_ = false;
+  double lastAction_ = 0.0, firstResume_ = -1.0;
+};
 
 constexpr float kDead = 0.12f;      /* a stick at rest wanders past 0.1 (Heronite measures 0.18 for worn ones) */
 constexpr double kSpeed = 1400.0;   /* the pointer's points per second at full tilt (libinput's acceleration goes on top) */

@@ -7336,10 +7336,9 @@ struct PadDesk {
   int depthWidth = 0, depthHeight = 0;
   std::string depthOutput;
   std::atomic<bool> changeWindowSize{false};
-  std::atomic<bool> controlsActive{false};
-  /* the last time the controller was used as the mouse, and the last time something was sent for it (the monotonic clock's seconds): the
-     line of its buttons comes and goes with them */
-  std::atomic<double> lastPad{-1.0}, lastEmit{-1.0}, otherInputAt{-1.0};
+  std::atomic<bool> controlsActive{false}, controllerPointer{false};
+  /* The guide and window controls still use the time of the last interaction. */
+  std::atomic<double> lastPad{-1.0}, otherInputAt{-1.0};
   const int inputActivityFd = ::eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
   /* (2.0) the on-screen keyboard (teclado.h): `lead` from the main loop (the controller is the one in use on the desktop); the keyboard is
      there, and on the screen */
@@ -7502,12 +7501,40 @@ struct PadDesk {
     padprofiles::Profiles gamepadProfiles;
     double readGamepadProfilesAt = -1.0;
     auto clock = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    deskmouse::PointerOwner pointer;
+    auto updatePointer = [&](bool enabled, bool used, bool emitted) {
+      constexpr int quiet = deskmouse::PointerOwner::quietMs;
+      const double now = clock();
+      if (used) lastPad = now;
+      pointer.afterController(enabled, used, emitted, now);
+      if (pointer.controller() && !activityTried) {
+        activityTried = true;
+        activityOk = activity.open(nullptr, true);
+      }
+      if (!activityOk && pointer.controller() && now - lastPad.load() >= 45.0)
+        pointer.afterController(false, false, false, now);
+      if (activityOk && pointer.controller() != watchingActivity) {
+        watchingActivity = pointer.controller();
+        activity.watch(watchingActivity ? std::vector<int>{0, quiet} : std::vector<int>{});
+      }
+      if (watchingActivity) {
+        activity.step(0);
+        if (pointer.handOff(now, activity.takeResumed(0), activity.takeResumed(quiet), activity.idle(quiet))) {
+          otherInputAt = now;
+          clearWindowFocus();
+        }
+      }
+      if (controllerPointer != pointer.controller()) {
+        controllerPointer = pointer.controller();
+        wakeInput();
+      }
+    };
     double last = clock();
     while (!stop) {
       if (!listen) {
         tap = {};
         guideDown = false;
-        if (watchingActivity) activity.watch({}), watchingActivity = false;
+        updatePointer(false, false, false);
         if (pads) pads.reset(), vin.close(), mouseWas = false, kbGame = false;
         resetGameHelp();
         elsewhere = false;
@@ -7585,36 +7612,20 @@ struct PadDesk {
       mouseWas = m;
       const bool mouseOn = m && vin.isOpen();
       controlsActive = mouseOn;
-      const double usedAt = lastPad.load();
-      const bool wantActivity = mouseOn && usedAt > otherInputAt && now - usedAt < 45.0;
-      if (wantActivity && !activityTried) {
-        activityTried = true;
-        activityOk = activity.open(nullptr, true);
-      }
-      if (activityOk && wantActivity != watchingActivity) {
-        activity.watch(wantActivity ? std::vector<int>{0} : std::vector<int>{});
-        watchingActivity = wantActivity;
-      }
-      if (watchingActivity) {
-        activity.step(0);
-        if (deskmouse::otherInput(activity.takeResumed(0), now, lastEmit)) {
-          otherInputAt = now;
-          clearWindowFocus();
-          wakeInput();
-        }
-      }
+      bool padUsed = false, emitted = false;
       const bool keyboardOwnsInput = kb.shown() || kbGame;
       const bool shortcutsOn = mouseOn && !keyboardOwnsInput && !gameInput;
       const bool placing = placingWindow && shortcutsOn;
       if (placing != placementWas) {
         vin.releaseAll();
-        lastEmit = now;
+        emitted = true;
         drive = {};
         mediaTriggers.reset();
         nextVolume = -1.0;
         releasePlacement = !placing;
         placementWas = placing;
         if (placing) {
+          padUsed = true;
           pads->grab(true);
           pads->settle();
           evs.clear();
@@ -7653,6 +7664,7 @@ struct PadDesk {
         depthGrab = true;
         pads->grab(true);
         vin.releaseAll();
+        emitted = true;
         drive = {};
         fieldClick = false;
         tap = {};
@@ -7697,10 +7709,11 @@ struct PadDesk {
           }
           if (depthBack) depthSplit.step(lx, ly, lt, rt, (float)dt, depthWidth, depthHeight);
           if (depthSplit != before) {
-            lastPad = now;
+            padUsed = true;
             wakeInput();
           }
         }
+        updatePointer(mouseOn, padUsed, emitted);
         std::this_thread::sleep_for(std::chrono::milliseconds(4));
         continue;
       }
@@ -7728,7 +7741,7 @@ struct PadDesk {
           continue;
         }
         if (placing) {
-          lastPad = now;
+          padUsed = true;
           if (press && (e.button == pad::A || e.button == pad::B)) {
             std::lock_guard<std::mutex> lock(placementMutex);
             if (placingWindow)
@@ -7747,7 +7760,7 @@ struct PadDesk {
           }
           kbAsked = now;
           kb.show();
-          lastPad = now, lastEmit = now;
+          padUsed = true;
           continue;
         }
         if (kb.shown() || kbGame) {
@@ -7755,7 +7768,7 @@ struct PadDesk {
           if (const char *n = keyName(e.button)) kb.pad(n, press ? 'p' : down ? 'r' : 'x');
           if (!down && e.button == pad::A) vin.button(BTN_LEFT, false);
           if (!down && e.button == pad::B) vin.button(BTN_RIGHT, false);
-          lastPad = now, lastEmit = now;
+          padUsed = true;
           continue;
         }
         if (canOpenGameHub) {
@@ -7770,7 +7783,7 @@ struct PadDesk {
           continue;
         }
         if (!mouseOn) continue;
-        lastPad = now, lastEmit = now;
+        padUsed = true;
         if (press && e.button == pad::B && guideBack.exchange(false)) {
           collapseGuide = true;
           handled[e.button] = true;
@@ -7825,14 +7838,14 @@ struct PadDesk {
       if (nextVolume >= 0.0 && now >= nextVolume) {
         volume(heldVolume);
         nextVolume = now + 0.25;
-        lastEmit = now;
+        emitted = true;
       }
       if (placing) {
         PlacementInput sticks;
         pads->leftStick(&sticks.lx, &sticks.ly);
         pads->rightStick(&sticks.rx, &sticks.ry);
         if (std::max({std::fabs(sticks.lx), std::fabs(sticks.ly), std::fabs(sticks.rx), std::fabs(sticks.ry)}) > deskmouse::kDead)
-          lastPad = now;
+          padUsed = true;
         std::lock_guard<std::mutex> lock(placementMutex);
         if (placingWindow) {
           sticks.decision = placement.decision;
@@ -7859,10 +7872,10 @@ struct PadDesk {
                 std::lock_guard<std::mutex> lock(mediaMutex);
                 if (mediaRevision == revision) window = mediaWindow;
               }
-              if (mediaPlayer.seekVideo(window.pid, window.title, int64_t(direction) * 5000000)) lastPad = now, lastEmit = now;
+              if (mediaPlayer.seekVideo(window.pid, window.title, int64_t(direction) * 5000000)) padUsed = true;
             } else if (direction) {
               vin.tap(direction < 0 ? KEY_PREVIOUSSONG : KEY_NEXTSONG);
-              lastPad = now, lastEmit = now;
+              padUsed = true;
             }
           }
         } else {
@@ -7873,10 +7886,11 @@ struct PadDesk {
         vin.move(dx, dy);
         vin.wheel(wheel);
         vin.hwheel(horizontal);
-        if (dx || dy || wheel || horizontal) lastPad = now, lastEmit = now;
+        if (dx || dy || wheel || horizontal) padUsed = true;
       } else {
         mediaTriggers.reset();
       }
+      updatePointer(mouseOn, padUsed, emitted);
       std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }
     if (kbGame && pads) pads->grab(false);
@@ -8427,7 +8441,8 @@ struct PadDeskHints {
     }
     const double used = pd.lastPad.load();
     const bool recent = used > 0.0 && now - used < 45.0;
-    const bool lead = pd.controlsActive && recent && pd.otherInputAt < used;
+    const bool pointing = pd.mouse && pd.controlsActive && pd.controllerPointer;
+    const bool lead = pointing && recent;
     const bool available = column && pd.mouse && pd.controlsActive;
     pd.lead = lead;   /* (2.0) and A on a text field brings the on-screen keyboard */
     const bool changedContext = !guideReady || activeVideoWindow != videoWindow;
@@ -8452,9 +8467,9 @@ struct PadDeskHints {
     }
     const bool show = visibility.visible(available, recent, lead);
     pd.guideBack = show && visibility.manuallyOpen();
-    if (lead || show || gameGuide) color.step(now, screen, fallback3d, viewer, performance);
+    if (pointing || show || gameGuide) color.step(now, screen, fallback3d, viewer, performance);
     const auto &tone = color.tone;
-    cursor.step(lead, tone.data());
+    cursor.step(pointing, tone.data());
     const bool keyboard = pd.kbLinked, keyboardUp = pd.kbShown, video = pd.video;
     const bool youtube = pd.youtube;
     const pad::Bindings &bindings = gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop];
