@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+namespace padframe { struct Rect; }
+
 struct WindowInfo {
   uint32_t id = 0;
   std::string uuid;
@@ -37,6 +39,7 @@ struct WindowInfo {
     Closeable = 0x100,
     SkipTaskbar = 0x1000,
     Movable = 0x8000,
+    Resizable = 0x10000,
     SkipSwitcher = 0x40000,
     ExcludeFromCapture = 0x200000
   };
@@ -85,6 +88,7 @@ public:
   bool setState(const std::string &uuid, uint32_t flags, bool on, std::string *err = nullptr);
   bool close(const std::string &uuid, std::string *err = nullptr);
   bool requestMove(const std::string &uuid);
+  bool placeWindow(const WindowInfo &original, const padframe::Rect &destination);
   bool showDesktop();
   int windowType(const std::string &uuid) const;   // KWin's NETWM window type, or -1 if unavailable.
 

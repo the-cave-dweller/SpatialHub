@@ -1,15 +1,20 @@
 #include "wm.h"
 
 #include "bususuario.h"
+#include "pad_window_frame.h"
 #include "plasma-window-management-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
 
 #include <wayland-client.h>
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <poll.h>
 #include <utility>
+#include <unistd.h>
 
 /* ---------------- state helpers ---------------- */
 
@@ -542,6 +547,82 @@ bool WindowMonitor::requestMove(const std::string &uuid) {
   org_kde_plasma_window_request_move(e->obj);
   flush();
   return true;
+}
+
+bool WindowMonitor::placeWindow(const WindowInfo &original, const padframe::Rect &destination) {
+#ifdef HAVE_SDBUS
+  WindowInfo current;
+  const auto &uuid = original.uuid;
+  if (uuid.empty() || uuid.find_first_not_of("0123456789abcdefABCDEF{}-") != std::string::npos ||
+      !find(uuid, current) || !current.active() || !current.mapped ||
+      (current.states & (WindowInfo::Fullscreen | WindowInfo::Maximized | WindowInfo::Minimized)) ||
+      !(current.states & WindowInfo::Movable) ||
+      current.x != original.x || current.y != original.y || current.w != original.w || current.h != original.h ||
+      destination.w <= 0 || destination.h <= 0) return false;
+  const char *runtime = std::getenv("XDG_RUNTIME_DIR");
+  if (!runtime || !*runtime) return false;
+  std::string path = std::string(runtime) + "/spatialhub-placement-XXXXXX";
+  const int fd = ::mkstemp(path.data());
+  if (fd < 0) return false;
+  FILE *file = ::fdopen(fd, "w");
+  if (!file) {
+    ::close(fd);
+    ::unlink(path.c_str());
+    return false;
+  }
+  const auto deadline = std::chrono::time_point_cast<std::chrono::milliseconds>(
+      std::chrono::system_clock::now() + std::chrono::milliseconds(420)).time_since_epoch().count();
+  // Revalidate inside KWin in case focus or geometry changed after the Wayland event.
+  const int written = std::fprintf(file, R"js(
+(() => {
+    const window = workspace.activeWindow;
+    const normalize = value => String(value).replace(/[{}]/g, "").toLowerCase();
+    if (Date.now() > %lld || !window || window.deleted || window.fullScreen ||
+        window.minimized || window.move || window.resize || !window.moveable ||
+        normalize(window.internalId) !== normalize("%s")) return;
+    const frame = window.frameGeometry;
+    const near = (value, expected) => Math.abs(value - expected) <= 1;
+    if (!near(frame.x, %d) || !near(frame.y, %d) ||
+        !near(frame.width, %u) || !near(frame.height, %u)) return;
+    const width = window.resizeable ? %d : frame.width;
+    const height = window.resizeable ? %d : frame.height;
+    window.frameGeometry = {x: %d, y: %d, width, height};
+})();
+)js", (long long)deadline, uuid.c_str(), original.x, original.y, original.w, original.h,
+      destination.w, destination.h, destination.x, destination.y);
+  const bool saved = std::fclose(file) == 0 && written >= 0;
+  sd_bus *bus = nullptr;
+  bool ran = false;
+  if (saved && abrirBusUsuario(&bus) >= 0) {
+    sd_bus_set_method_call_timeout(bus, 180000);
+    constexpr const char *service = "org.kde.KWin";
+    constexpr const char *scriptingPath = "/Scripting";
+    constexpr const char *scripting = "org.kde.kwin.Scripting";
+    const char *name = std::strrchr(path.c_str(), '/') + 1;
+    sd_bus_message *result = nullptr;
+    int id = -1;
+    if (sd_bus_call_method(bus, service, scriptingPath, scripting, "loadScript", nullptr, &result, "ss",
+                           path.c_str(), name) >= 0 && sd_bus_message_read(result, "i", &id) > 0 && id >= 0) {
+      const std::string scriptPath = std::string(scriptingPath) + "/Script" + std::to_string(id);
+      ran = sd_bus_call_method(bus, service, scriptPath.c_str(), "org.kde.kwin.Script", "run",
+                               nullptr, nullptr, "") >= 0;
+    }
+    sd_bus_message_unref(result);
+    sd_bus_message *unload = nullptr;
+    if (sd_bus_message_new_method_call(bus, &unload, service, scriptingPath, scripting, "unloadScript") >= 0 &&
+        sd_bus_message_append(unload, "s", name) >= 0 && sd_bus_message_set_expect_reply(unload, 0) >= 0) {
+      sd_bus_send(bus, unload, nullptr);
+    }
+    sd_bus_message_unref(unload);
+    sd_bus_flush_close_unref(bus);
+  }
+  ::unlink(path.c_str());
+  return ran;
+#else
+  (void)original;
+  (void)destination;
+  return false;
+#endif
 }
 
 std::vector<std::string> WindowMonitor::outputNames() const {

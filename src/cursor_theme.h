@@ -10,8 +10,10 @@
 #pragma once
 
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <string>
@@ -38,6 +40,43 @@ inline bool parse(const std::string &name, int *style, float rgb[3]) {
   return true;
 }
 inline bool isOurs(const std::string &theme) { return theme.rfind("spatialhub-", 0) == 0; }
+
+// KWin and some Xcursor clients still search the legacy directory.
+inline void addLegacyEntry(const std::string &home, const std::string &icons, const std::string &name) {
+  if (home.empty()) return;
+  const std::filesystem::path legacy = std::filesystem::path(home) / ".icons";
+  std::error_code error;
+  std::filesystem::create_directories(legacy, error);
+  if (!error) std::filesystem::create_directory_symlink(std::filesystem::path(icons) / name, legacy / name, error);
+}
+
+// The viewer may have a cursor of its own while the service drives the pointer for playback.
+inline bool desktopControllerActive() {
+  using Clock = std::chrono::steady_clock;
+  static thread_local Clock::time_point checked{};
+  static thread_local bool active = false;
+  const auto now = Clock::now();
+  if (now - checked < std::chrono::milliseconds(240)) return active;
+  checked = now;
+  active = false;
+  const char *home = std::getenv("HOME"), *config = std::getenv("XDG_CONFIG_HOME");
+  const std::string dir = config && *config ? config : home && *home ? std::string(home) + "/.config" : "";
+  if (dir.empty()) return false;
+  if (FILE *file = std::fopen((dir + "/kcminputrc").c_str(), "re")) {
+    char line[256];
+    bool mouse = false;
+    while (std::fgets(line, sizeof line, file)) {
+      line[std::strcspn(line, "\r\n")] = 0;
+      if (line[0] == '[') mouse = std::strcmp(line, "[Mouse]") == 0;
+      if (mouse && std::strncmp(line, "cursorTheme=", 12) == 0) {
+        active = std::strncmp(line + 12, "spatialhub-mando-", 17) == 0;
+        break;
+      }
+    }
+    std::fclose(file);
+  }
+  return active;
+}
 
 /* the nominal sizes (KDE asks for 24 at 100 %, 36 at 150 %, 48 at 200 %...) */
 inline const std::vector<int> &sizes() {

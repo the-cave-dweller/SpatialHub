@@ -251,6 +251,18 @@ int main() {
     check(typing.canvas == padframe::Rect{122, 132, 796, 566} && typing.shade == padframe::Rect{0, 0, 796, 566},
           "the typing shade covers only the active window content");
     check(typing.close.w == 0 && typing.titleBar.w == 0, "typing leaves the entire shade click-through");
+    auto available = frame;
+    available.adjustment = padframe::Adjustment::Available;
+    check(available.titleBar.contains(available.grip()) && !available.grip().overlaps(available.close),
+          "placement grip is inside the title bar next to the native drag region");
+    auto preview = available;
+    preview.adjustment = padframe::Adjustment::MoveAndResize;
+    check(preview.preview() && !preview.grip().w && !preview.sameContent(available),
+          "the adjustment preview removes the grip and invalidates the normal frame image");
+    check(padframe::adjustPlacement(window, output, 15, -12, -60, 30) == padframe::Rect{-1785, 188, 740, 630},
+          "the sticks can move and resize a window at the same time");
+    check(padframe::adjustPlacement(window, output, -1000, 900, -999, 0) == padframe::Rect{-1920, 580, 160, 600},
+          "the preview keeps the window reachable without making it too small");
   }
   std::printf("%s\n", bad ? "SOMETHING FAILED" : "all good");
   return bad ? 1 : 0;

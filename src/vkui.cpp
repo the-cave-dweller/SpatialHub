@@ -2531,9 +2531,10 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
     return mezcla(canal(pal_.barra, channel), accent[channel], amount);
   };
   const Rect window = scaled(frame.window);
-  const float rim = 1.5f * scale;
+  const bool preview = frame.preview();
+  const float rim = (preview ? 2.0f : 1.5f) * scale;
   mask9({window.x - rim, window.y - rim, window.w + 2.0f * rim, window.h + 2.0f * rim},
-        2, 8.0f * scale, accent[0], accent[1], accent[2], 0.74f);
+        2, (preview ? 15.0f : 8.0f) * scale, accent[0], accent[1], accent[2], preview ? 0.98f : 0.74f);
 
   fuente_ = hayBarlow_ ? 2 : 0;
   const Rect bar = scaled(frame.titleBar);
@@ -2542,25 +2543,39 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
     // The opaque backing covers the native title and controls even at the rounded corners.
     solid(bar.x, bar.y, bar.w, bar.h, 0.027f, 0.034f, 0.048f, 1.0f);
     const float radius = 16.0f * scale;
-    mask9(bar, 1, radius, tint(0, 0.10f), tint(1, 0.10f), tint(2, 0.10f), 1.0f);
-    mask9(bar, 2, radius, accent[0], accent[1], accent[2], 0.28f);
+    const float barTint = preview ? 0.25f : 0.10f;
+    mask9(bar, 1, radius, tint(0, barTint), tint(1, barTint), tint(2, barTint), 1.0f);
+    mask9(bar, 2, radius, accent[0], accent[1], accent[2], preview ? 0.85f : 0.28f);
     const float lightWidth = std::min(bar.w, 540.0f * scale);
     icono({bar.x, bar.y, lightWidth, bar.h}, icoGlowLying_, accent[0], accent[1], accent[2], 0.14f,
           0.0f, 0.5f, 1.0f, 1.0f);
 
     const float pad = 16.0f * scale;
     const float centerY = bar.y + bar.h * 0.5f;
+    if (preview) {
+      const auto sticks = frame.adjustment == padframe::Adjustment::MoveAndResize
+                            ? idioma::tr("Stick izq. Mover · Stick der. Tamaño") : idioma::tr("Stick izq. Mover");
+      const auto buttons = idioma::tr("A Aplicar · B Cancelar");
+      const float size = std::min(18.0f * scale, bar.h * 0.32f);
+      textoCabe(sticks, bar.x + pad, centerY - size * 1.05f, size, bar.w - 2 * pad, 0.92f, 0.95f, 1.0f, 1.0f);
+      textoCabe(buttons, bar.x + pad, centerY + size * 0.06f, size, bar.w - 2 * pad, 0.98f, 0.98f, 1.0f, 1.0f);
+      return;
+    }
     const float textRight = frame.titleBar.contains(frame.close) ? close.x - pad : bar.x + bar.w - pad;
     float textLeft = bar.x + pad;
-    if (bar.h >= 38.0f * scale && textRight - textLeft >= 120.0f * scale) {
+    const Rect gripTarget = scaled(frame.grip());
+    if (gripTarget.w > 0) {
       const float badge = 28.0f * scale;
-      const Rect grip{textLeft, centerY - badge * 0.5f, badge, badge};
-      mask9(grip, 0, badge * 0.5f, tint(0, 0.20f), tint(1, 0.20f), tint(2, 0.20f), 1.0f);
+      const Rect grip{gripTarget.x + (gripTarget.w - badge) * 0.5f, centerY - badge * 0.5f, badge, badge};
+      const bool focused = gripTarget.inside(mx_, my_);
+      const float gripTint = focused ? 0.46f : 0.20f;
+      mask9(grip, 0, badge * 0.5f, tint(0, gripTint), tint(1, gripTint), tint(2, gripTint), 1.0f);
+      if (focused) mask9(grip, 2, badge * 0.5f, accent[0], accent[1], accent[2], 0.86f);
       for (int row = 0; row < 2; ++row)
         for (int column = 0; column < 3; ++column)
           mask9({grip.x + (7.0f + column * 5.5f) * scale, grip.y + (9.75f + row * 5.5f) * scale,
                  3.0f * scale, 3.0f * scale}, 0, 1.5f * scale, 0.87f, 0.93f, 1.0f, 0.85f);
-      textLeft += badge + 12.0f * scale;
+      textLeft = gripTarget.x + gripTarget.w + 6.0f * scale;
     }
     const float size = std::min(25.0f * scale, bar.h * 0.58f);
     if (textRight - textLeft >= size)

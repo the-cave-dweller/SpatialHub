@@ -138,8 +138,8 @@ public:
   void cursorHidden(bool hidden);
   /* (v1.59) the next time the mouse comes into the veil, it goes to the middle of the screen (wp_pointer_warp_v1) */
   void cursorToCentre();
-  static bool bigCursor();   /* `cursor_3d` in serve.conf; on from the factory */
-  static int cursorStyle();  /* (2.0) and which: 0 the desktop's (`no`), 1 the hub's (`si`, the factory's), 2 the controller's round one (`mando`) */
+  static int cursorStyle(bool controller = false);
+  void controllerCursor(bool active);
   bool ponSoloVelo();
   bool veloPuesto() const;
   bool ratonEnVelo() const;
