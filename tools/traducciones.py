@@ -1653,6 +1653,7 @@ T = {
 "Ligero": ("Light", "Léger", "Leicht", "轻柔", "弱"),
 "Fuerte": ("Strong", "Fort", "Stark", "强烈", "強"),
 "Al mover la cabeza, las capas se deslizan y puedes asomarte entre ventanas. El ajuste se aplica al momento.": ("Move your head to slide the layers and see between windows. The change takes effect immediately.", "Bougez la tête pour faire glisser les couches et voir entre les fenêtres. Le changement est immédiat.", "Bewege den Kopf, damit sich die Ebenen verschieben und du zwischen die Fenster sehen kannst. Die Änderung gilt sofort.", "移动头部可让各层滑动，并从窗口之间窥视。更改立即生效。", "頭を動かすとレイヤーがずれ、ウィンドウの間をのぞけます。変更はすぐに反映されます。"),
+"Anticipar la cabeza en vídeos y juegos": ("Head anticipation in videos and games", "Anticipation de la tête dans les vidéos et les jeux", "Kopfbewegung in Videos und Spielen vorausberechnen", "视频和游戏中的头部位置预测", "動画とゲームでの頭の動きの先読み"),
 }
 
 from traducciones_ru import RU

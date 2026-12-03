@@ -371,7 +371,7 @@ int topeCapaDe(float f) {
   int n = (int)std::lround(fr01(f) * 48.0f) * 5;
   return n > 0 && n < 10 ? 10 : n;
 }
-int anticipacionDe(float f) { return (int)std::lround(fr01(f) * 60.0f); }
+int anticipacionDe(float f) { return (int)std::lround(fr01(f) * desk3d::kHeadLeadMax); }
 std::string textoRelieve(float f) { return conDecimal(relieveDe(f), 2); }
 /* (v1.18) the image over the map of the debug view: the last thing set from this panel, in % (-1 = nothing yet: what the
    viewer says in its state holds) */
@@ -6005,7 +6005,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       c.ayuda = idioma::tr("Desde el siguiente vídeo"), c.valor = v.rastreo;
       if (con3D) pon(c, "rastreo");
       Hud::ItemPanel a;
-      a.tipo = Hud::ItemPanel::Deslizador, a.rotulo = idioma::tr("Anticipar la cabeza");
+      a.tipo = Hud::ItemPanel::Deslizador, a.rotulo = idioma::tr("Anticipar la cabeza en vídeos y juegos");
       a.ayuda = idioma::tr("La trama apunta a donde estarán los ojos dentro de estos milisegundos · 0 = apagado") + std::string(". ") + idioma::tr("Al mover la cabeza, la cámara y la trama llegan tarde unos milisegundos; con esto la trama se calcula para donde estarán los ojos, siguiendo su velocidad. Any2Odyssey usa 25 ms; de más, la trama se pasa al frenar.");
       a.frac = (float)v.expAnticipacion / 60.0f;
       a.valorTexto = std::to_string(v.expAnticipacion) + " ms";
@@ -6264,6 +6264,15 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       hd.opciones = {idioma::tr("Apagado"), idioma::tr("Ligero"), idioma::tr("Medio"), idioma::tr("Fuerte")};
       hd.elegido = desk3d::headLevel(o.head);
       pon(hd, "full3d_cabeza");
+      if (v.rastreo) {
+        Hud::ItemPanel lead;
+        lead.tipo = Hud::ItemPanel::Deslizador, lead.lado = 2, lead.rotulo = idioma::tr("Anticipar la cabeza");
+        lead.ayuda = idioma::tr("La trama apunta a donde estarán los ojos dentro de estos milisegundos · 0 = apagado");
+        lead.frac = (float)o.headLeadMs / desk3d::kHeadLeadMax;
+        lead.valorTexto = textoAnticipacion(lead.frac), lead.textoFraccion = textoAnticipacion;
+        lead.fracDefecto = (float)desk3d::kHeadLeadDefault / desk3d::kHeadLeadMax;
+        pon(lead, "full3d_anticipacion");
+      }
       Hud::ItemPanel vd;
       vd.tipo = Hud::ItemPanel::Interruptor, vd.lado = 2, vd.rotulo = idioma::tr("Profundidad en los vídeos");
       vd.valor = o.videos && !sinRed, vd.apagado = sinRed;
@@ -6935,6 +6944,14 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id.rfind("full3d_app:", 0) == 0) return toggleDesktop3D(id.substr(11), aviso);
+  if (id == "full3d_anticipacion") {
+    if (!soltado) return false;
+    desk3d::Options o = v.full3dOptions;
+    o.headLeadMs = anticipacionDe(frac);
+    if (!fija(id, std::to_string(o.headLeadMs))) return false;
+    avisarVisor({}, {{"full3d_vista", desk3d::order(o)}});
+    return true;
+  }
   if (id == "full3d_profundidad" || id == "full3d_cabeza" || id == "full3d_videos" || id == "full3d_capas_ambos_lados") {
     desk3d::Options o = v.full3dOptions;
     if (id == "full3d_cabeza") {

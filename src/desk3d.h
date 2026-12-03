@@ -95,11 +95,11 @@ inline double behind(int k, bool backdrop = false) {
   return k <= 0 ? kPlane : last + (first - last) * std::pow(0.62, (double)(k - 1));
 }
 
-/* ---- what is chosen, in the 3D tab ---- Rodolfo: «3d mode options must not be in a pill, just in the main menu». serve.conf's `full3d_profundidad`
-   and `full3d_cabeza`, in percent, and `full3d_videos`; to the viewer, live, the three in one order (`full3d_vista`) */
+/* Full 3D settings in the hub's 3D tab. The viewer also receives them live in `full3d_vista`. */
 constexpr int kMost = 200;
 constexpr int kMostHead = 250;
 constexpr int kHeadLevels[] = {0, 50, 100, 200};
+constexpr int kHeadLeadDefault = 16, kHeadLeadMax = 60;  // milliseconds
 inline int headLevel(int percent) {
   if (percent <= 0) return 0;
   if (percent < (kHeadLevels[1] + kHeadLevels[2]) / 2) return 1;
@@ -117,6 +117,7 @@ inline int backdropOf(bool on, const std::string &mode) { return !on ? kPlain : 
 struct Options {
   int depth = 100, head = kHeadLevels[3];
   bool videos = true, bothSides = true;
+  int headLeadMs = kHeadLeadDefault;
 };
 inline int percent(const std::string &t, int otherwise, int maxPercent = kMost) {
   char *end = nullptr;
@@ -134,16 +135,19 @@ inline Options options(const std::map<std::string, std::string> &conf) {
   o.videos = !(v == "no" || v == "0");
   const std::string planes = of("full3d_capas_ambos_lados");
   o.bothSides = planes.empty() ? o.bothSides : planes == "si" || planes == "1";
+  o.headLeadMs = percent(of("full3d_anticipacion"), o.headLeadMs, kHeadLeadMax);
   return o;
 }
 inline std::string order(const Options &o) {
-  return std::to_string(o.depth) + "," + std::to_string(o.head) + "," + (o.videos ? "1" : "0") + "," + (o.bothSides ? "1" : "0");
+  return std::to_string(o.depth) + "," + std::to_string(o.head) + "," + (o.videos ? "1" : "0") + "," +
+         (o.bothSides ? "1" : "0") + "," + std::to_string(o.headLeadMs);
 }
 inline bool readOrder(const std::string &t, Options &o) {
-  int d = 0, h = 0, v = 0, both = 0;
-  const int n = std::sscanf(t.c_str(), "%d,%d,%d,%d", &d, &h, &v, &both);
+  int d = 0, h = 0, v = 0, both = 0, lead = 0;
+  const int n = std::sscanf(t.c_str(), "%d,%d,%d,%d,%d", &d, &h, &v, &both, &lead);
   if (n < 3) return false;
-  o = {std::clamp(d, 0, kMost), std::clamp(h, 0, kMostHead), v != 0, n == 4 ? both != 0 : o.bothSides};
+  o = {std::clamp(d, 0, kMost), std::clamp(h, 0, kMostHead), v != 0,
+       n >= 4 ? both != 0 : o.bothSides, n >= 5 ? std::clamp(lead, 0, kHeadLeadMax) : o.headLeadMs};
   return true;
 }
 

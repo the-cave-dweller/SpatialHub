@@ -232,6 +232,12 @@ int main() {
           headLimit(200) == 1.5 && headLimit(250) == 1.8, "new head range keeps old limits and honors an explicit layer preference");
     CHECK(headLevel(0) == 0 && headLevel(50) == 1 && headLevel(100) == 2 && headLevel(250) == 3 &&
           options({{"full3d_cabeza", "137"}}).head == 137, "stored head motion remains exact and its label uses the nearest level");
+    CHECK(options({}).headLeadMs == 16 && options({{"exp_anticipacion", "49"}}).headLeadMs == 16,
+          "Full 3D defaults to 16 ms regardless of the media anticipation setting");
+    CHECK(options({{"full3d_anticipacion", "0"}}).headLeadMs == 0 && options({{"full3d_anticipacion", "21"}}).headLeadMs == 21,
+          "Full 3D preserves an explicit off or custom adjustment");
+    CHECK(options({{"full3d_anticipacion", "100"}}).headLeadMs == kHeadLeadMax &&
+          options({{"full3d_anticipacion", "bad"}}).headLeadMs == 16, "the Full 3D lead respects the supported range");
     Options back;
     CHECK(backdropOf(true, "relief") == kRelief3d && backdropOf(false, "relief") == kPlain && backdropOf(true, "video") == kMoving && backdropOf(true, "x") == kPlain,
           "the wallpaper: the system's, in relief, or a video");
@@ -239,6 +245,10 @@ int main() {
     o.bothSides = true;
     CHECK(readOrder(order(o), back) && back.bothSides && readOrder("150,0,0", back) && back.bothSides,
           "the layer option can change live and older slider messages keep the current layout");
+    o.headLeadMs = 0;
+    CHECK(readOrder(order(o), back) && back.headLeadMs == 0 && readOrder("100,200,1,0", back) &&
+          !back.bothSides && back.headLeadMs == 0 && readOrder("100,200,1", back) && back.headLeadMs == 0,
+          "older live messages leave the current lead unchanged and the new format carries an explicit zero");
     CHECK(gain(0.0) == 0.0f && std::fabs(gain(1.0) * kPlane * 3840.0 - 9.98) < 0.01, "as it comes, the wallpaper is at the panel's limit");
   }
 
