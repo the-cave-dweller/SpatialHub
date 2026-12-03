@@ -220,9 +220,9 @@ int main() {
     const auto frame = padframe::layout(window, output, true, client);
     check(frame.canvas == padframe::Rect{118, 98, 804, 604} && frame.window == padframe::Rect{2, 2, 800, 600},
           "window frame follows a window on a secondary output with negative coordinates");
-    check(frame.titleBar.contains(frame.close) && frame.close.w >= 84 && frame.close.h >= 40,
+    check(frame.titleBar.contains(frame.close) && frame.close.w >= 110 && frame.close.h == 44,
           "the wide close target stays inside the title bar");
-    check(frame.titleBar == padframe::Rect{7, 7, 790, 46} && !frame.titleBar.contains(3, 7) && !frame.titleBar.contains(20, 4),
+    check(frame.titleBar == padframe::Rect{7, 7, 790, 56} && !frame.titleBar.contains(3, 7) && !frame.titleBar.contains(20, 4),
           "the larger title bar covers the native controls while leaving the top and side resize strips free");
     const auto moved = padframe::layout({-1770, 234, 800, 600}, output, true, {-1768, 266, 796, 566});
     check(moved.sameContent(frame) && moved.canvas.x != frame.canvas.x, "moving inside an output reuses the frame pixels");
@@ -235,6 +235,14 @@ int main() {
     const auto clipped = padframe::layout({-400, 200, 500, 600}, output, true);
     check(clipped.window.contains(clipped.close) && clipped.close.x + clipped.close.w <= clipped.canvas.w,
           "the close button remains accessible on the visible part of a clipped window");
+    const padframe::Rect crossing{-410, 67, 800, 600}, crossingClient{-408, 99, 796, 566};
+    const auto dragging = padframe::layout(crossing, output, true, crossingClient, false, false);
+    check(dragging.sameContent(frame) && dragging.canvas.y == -35 && dragging.canvas.x + dragging.canvas.w > output.w,
+          "dragging beyond the top and right edges translates the same frame buffer");
+    const auto settled = padframe::layout(crossing, output, true, crossingClient);
+    check(!dragging.sameContent(settled) && settled.titleBar.contains(settled.close) &&
+              settled.close.x + settled.close.w <= settled.canvas.w && settled.close.y >= 0,
+          "after the drag, the visible title bar and close target return to the output");
     const auto clientDecorated = padframe::layout(window, output, true, window);
     check(clientDecorated.titleBar.w == 0 && clientDecorated.close.w > 0, "client-drawn chrome keeps its own controls");
     check(padframe::layout(window, output, false, client).close.w == 0,

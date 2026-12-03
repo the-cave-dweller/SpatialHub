@@ -39,6 +39,8 @@ public:
   // A passive guide centered vertically on the right edge.
   void showPadHints(bool keyboard, bool keyboardUp, bool video, bool youtube, bool collapsed);
   bool showPadWindowFrame(const padframe::Layout &frame, const std::string &title, bool flat);
+  bool padWindowHasAnchor() const;
+  void movePadWindowFrame(int x, int y);
   void showGameGuide(pad::GameGuideView view);
   void hideAsk();
   bool askVisible() const;

@@ -2600,6 +2600,20 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
 
 Hud &Overlay::hud() { return d->hud; }
 
+bool Overlay::padWindowHasAnchor() const { return d->padWindowSubsurface != nullptr; }
+
+void Overlay::movePadWindowFrame(int x, int y) {
+  auto &s = *d;
+  auto &canvas = s.hud.state().padWindowFrame.canvas;
+  if (canvas.x == x && canvas.y == y) return;
+  canvas.x = x;
+  canvas.y = y;
+  s.padWindowClosePressed = s.padWindowDragPressed = false;
+  s.placePadWindow(x, y);
+  wl_surface_commit(s.padWindowAnchor ? s.padWindowAnchor : s.surf);
+  wl_display_flush(s.dpy);
+}
+
 bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::string &title, bool flat) {
   if (!available() || frame.canvas.w <= 0 || frame.canvas.h <= 0 || d->cerrada) return false;
   Impl &s = *d;
