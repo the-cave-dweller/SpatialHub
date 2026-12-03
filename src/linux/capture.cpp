@@ -9,13 +9,15 @@
 #include <spa/param/video/format-utils.h>
 #include <wayland-client.h>
 
-#include <chrono>
+#include <array>
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <algorithm>
 #include <cstring>
 #include <cmath>
 #include <mutex>
+#include <new>
 #include <poll.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -32,6 +34,13 @@ struct CapturedFrame::Buffer {
   explicit Buffer(int descriptor) : fd(descriptor) {}
   ~Buffer() { ::close(fd); }
   const int fd;
+};
+
+struct CapturedFrame::Memory {
+  std::unique_ptr<uint8_t[]> bytes;
+  size_t capacity = 0;
+  size_t size = 0;
+  std::atomic<bool> leased{false};
 };
 
 struct WindowCapture::Impl {
@@ -69,16 +78,12 @@ struct WindowCapture::Impl {
   std::chrono::steady_clock::time_point memoryFrameAt;
   uint64_t fmtModifier = 0;
   uint32_t fmtFourcc = 0;
-  std::shared_ptr<const CapturedFrame::Buffer> lastBuffer;
-  std::chrono::steady_clock::time_point lastProcessingStartedAt;
-  int lastOffset = 0;
-  uint64_t lastModifier = 0;
-  uint32_t lastFourcc = 0;
-  uint64_t frameCount = 0, streamStartCount = 0;
+  uint64_t frameCount = 0;
   uint64_t invalidBuffers = 0, unchangedBuffers = 0;
-  uint64_t dmaBufReuses = 0, memoryBytesCopied = 0;
+  uint64_t dmaBufReuses = 0, memoryBytesCopied = 0, memoryDrops = 0;
   bool reportedInvalidFrame = false;
-  std::vector<std::chrono::steady_clock::time_point> arrivals;   /* (v1.70) since the last takeArrivals */
+  std::array<std::chrono::steady_clock::time_point, 256> arrivals;
+  size_t arrivalCount = 0;
   bool soloMemoria = false;   /* (v1.18) see capture.h */
   std::vector<uint64_t> modificadores;   /* (v1.18) the ones the viewer's card can import */
   std::string fmtName;
@@ -87,9 +92,12 @@ struct WindowCapture::Impl {
   bool pwStarted = false;
 
   /* ---- frame ---- */
+  // Allow an older reader, the latest frame and one write in flight. The limit covers padded 8K BGRA.
+  static constexpr size_t kMaxMemoryFrameBytes = 144 * 1024 * 1024;
+  using MemorySlots = std::array<CapturedFrame::Memory, 3>;
+  const std::shared_ptr<MemorySlots> memorySlots = std::make_shared<MemorySlots>();
   mutable std::mutex mtx;
-  std::vector<uint8_t> frame;
-  int w = 0, h = 0, stride = 0;
+  CapturedFrame latest;
   bool shmSeen = false, dmabufSeen = false;
   std::string note;
 
@@ -164,19 +172,16 @@ struct WindowCapture::Impl {
     }
     /* PipeWire is stopped. Keep the lifetime counter and import preferences, but release the last frame
        and any metadata that belongs to the old source. */
+    CapturedFrame previous;
     std::lock_guard<std::mutex> g(mtx);
-    lastBuffer.reset();
-    lastProcessingStartedAt = {};
-    lastOffset = 0;
-    lastModifier = lastFourcc = 0;
+    previous = std::move(latest);
+    latest = {};
     shmSeen = dmabufSeen = false;
-    frame.clear();
-    w = h = stride = fmtW = fmtH = 0;
+    fmtW = fmtH = 0;
     fmtModifier = fmtFourcc = 0;
     fmtName.clear();
-    streamStartCount = frameCount;
     reportedInvalidFrame = false;
-    arrivals.clear();
+    arrivalCount = 0;
     pwState.clear();
     note.clear();
   }
@@ -512,6 +517,70 @@ struct WindowCapture::Impl {
     }
   }
 
+  std::shared_ptr<const CapturedFrame::Memory> copyMemory(const uint8_t *src, size_t bytes) {
+    if (bytes > kMaxMemoryFrameBytes) return {};
+    // Only the PipeWire thread claims slots. The last reader releases a lease, including readers from an earlier source.
+    for (auto &slot : *memorySlots) {
+      if (slot.leased.load(std::memory_order_acquire)) continue;
+      if (slot.capacity < bytes) {
+        slot.bytes.reset();
+        slot.capacity = 0;
+        slot.bytes.reset(new (std::nothrow) uint8_t[bytes]);
+        if (!slot.bytes) return {};
+        slot.capacity = bytes;
+      }
+      slot.leased.store(true, std::memory_order_relaxed);
+      try {
+        auto lease = std::shared_ptr<CapturedFrame::Memory>(&slot, [pool = memorySlots](CapturedFrame::Memory *p) {
+          p->leased.store(false, std::memory_order_release);
+        });
+        std::memcpy(slot.bytes.get(), src, bytes);
+        slot.size = bytes;
+        return lease;
+      } catch (const std::bad_alloc &) {
+        // The shared_ptr constructor released the lease through its deleter.
+        return {};
+      }
+    }
+    return {};
+  }
+
+  void publish(CapturedFrame frame, size_t bytes, bool reusedDmaBuf) {
+    // Retire the previous lease after unlocking.
+    CapturedFrame previous;
+    std::lock_guard<std::mutex> g(mtx);
+    frame.w = latest.w;
+    frame.h = latest.h;
+    if (fmtW > 0 && fmtH > 0) {
+      frame.w = fmtW;
+      frame.h = fmtH;
+      if (frame.stride <= 0 && fmtW <= INT32_MAX / 4) frame.stride = fmtW * 4;
+    }
+    if (frame.w <= 0 && frame.stride > 4 && bytes % static_cast<size_t>(frame.stride) == 0) {
+      frame.w = frame.stride / 4;
+      frame.h = static_cast<int>(bytes / static_cast<size_t>(frame.stride));
+    }
+    if (frame.w <= 0 && frame.stride <= 0) {
+      const int side = static_cast<int>(std::sqrt(static_cast<double>(bytes / 4)) + 0.5);
+      if (static_cast<size_t>(side) * side * 4 == bytes) {
+        frame.w = frame.h = side;
+        frame.stride = side * 4;
+      }
+    }
+    if (frame.dmabuf) {
+      dmabufSeen = true;
+      dmaBufReuses += reusedDmaBuf;
+    } else {
+      shmSeen = true;
+      memoryBytesCopied += bytes;
+    }
+    frame.valid = true;
+    frame.sequence = ++frameCount;
+    previous = std::move(latest);
+    latest = std::move(frame);
+    if (arrivalCount < arrivals.size()) arrivals[arrivalCount++] = std::chrono::steady_clock::now();
+  }
+
   static void pwProcess(void *data) {
     Impl *s = static_cast<Impl *>(data);
     if (!s->pwStream) return;
@@ -557,7 +626,7 @@ struct WindowCapture::Impl {
     /* (2.0) a whole screen's frames come also when only our own window, which is not in them, was drawn: with nothing changed in them. Taking
        them as new, the viewer and the compositor fed each other: MEASURED on 1 Dec in a separate KWin 6.8, with nothing moving on the
        desktop, 60 frames per second, 1163 of 1164 of them without changes */
-    if (buf && s->wantOuts && s->frameCount != s->streamStartCount)
+    if (buf && s->wantOuts && s->latest.valid)
       if (struct spa_meta *m = spa_buffer_find_meta(buf, SPA_META_VideoDamage)) {
         struct spa_meta_region *r;
         bool changed = false;
@@ -575,80 +644,64 @@ struct WindowCapture::Impl {
         }
       }
     bool published = false;
+    bool memoryDropped = false;
     if (buf && buf->n_datas > 0) {
       if (buf->n_datas > 1) {
         static int avisan = 3;
         if (avisan-- > 0)
           std::fprintf(stderr, "[captura] el fotograma trae %u planos (no es RGBA directo)\n", buf->n_datas);
       }
-      const auto processingStartedAt = std::chrono::steady_clock::now();
-      spa_data &d = buf->datas[0];
-      const size_t sz = d.chunk && d.chunk->size ? d.chunk->size : d.maxsize;
-      const int chunkStride = d.chunk ? static_cast<int>(d.chunk->stride) : 0;
-      auto deriveSize = [&](size_t bytes) {
-        if (s->fmtW > 0 && s->fmtH > 0) {
-          s->w = static_cast<int>(s->fmtW);
-          s->h = static_cast<int>(s->fmtH);
-          if (s->stride <= 0) s->stride = s->w * 4;
-        }
-        if (s->w <= 0 && s->stride > 4 && bytes % static_cast<size_t>(s->stride) == 0) {
-          s->w = s->stride / 4;
-          s->h = static_cast<int>(bytes / static_cast<size_t>(s->stride));
-        }
-        if (s->w <= 0 && s->stride <= 0) { /* we guess a square frame of 4 bytes */
-          const size_t px = bytes / 4;
-          const int side = static_cast<int>(std::sqrt(static_cast<double>(px)) + 0.5);
-          if (side * side * 4 == static_cast<int>(bytes)) { s->w = s->h = side; s->stride = side * 4; }
-        }
-      };
-      std::shared_ptr<const CapturedFrame::Buffer> buffer;
+      CapturedFrame frame;
+      frame.processingStartedAt = std::chrono::steady_clock::now();
+      const spa_data &d = buf->datas[0];
+      size_t bytes = d.chunk && d.chunk->size ? d.chunk->size : d.maxsize;
+      frame.stride = d.chunk ? d.chunk->stride : 0;
       bool reusedDmaBuf = false;
       auto *slot = static_cast<DmaBufSlot *>(b->user_data);
       const bool cacheDescriptor = slot && cacheableDmaBuf(*buf);
       if (slot && (!cacheDescriptor || slot->sourceFd != d.fd))
         slot->descriptor.reset();
-      if (!d.data && d.fd >= 0) {
+      if (d.data) {
+        const size_t offset = d.chunk ? d.chunk->offset : 0;
+        if (offset < d.maxsize) {
+          const size_t available = d.maxsize - offset;
+          if (!d.chunk || !d.chunk->size) bytes = available;
+          if (bytes <= available) {
+            frame.memory = s->copyMemory(static_cast<const uint8_t *>(d.data) + offset, bytes);
+            memoryDropped = !frame.memory;
+          }
+        }
+      } else if (d.fd >= 0) {
         if (slot && slot->descriptor) {
-          buffer = slot->descriptor;
+          frame.buffer = slot->descriptor;
           reusedDmaBuf = true;
         } else {
           const int own = fcntl(d.fd, F_DUPFD_CLOEXEC, 0);
           if (own >= 0) {
-            buffer = std::make_shared<const CapturedFrame::Buffer>(own);
+            frame.buffer = std::make_shared<const CapturedFrame::Buffer>(own);
             if (cacheDescriptor) {
               slot->sourceFd = d.fd;
-              slot->descriptor = buffer;
+              slot->descriptor = frame.buffer;
             }
           }
         }
-      }
-      if ((d.data && sz > 0) || buffer) {
-        std::lock_guard<std::mutex> g(s->mtx);
-        if (d.data) {
-          const uint8_t *src = static_cast<const uint8_t *>(d.data) + (d.chunk ? d.chunk->offset : 0);
-          s->frame.assign(src, src + sz);
-          s->memoryBytesCopied += sz;
-          s->shmSeen = true;
-        } else {
-          s->frame.clear();
-          s->dmabufSeen = true;
-          s->dmaBufReuses += reusedDmaBuf;
+        if (frame.buffer) {
+          frame.dmabuf = true;
+          frame.fd = frame.buffer->fd;
+          frame.offset = static_cast<int>(d.mapoffset);
         }
-        s->lastBuffer = std::move(buffer);
-        s->lastProcessingStartedAt = processingStartedAt;
-        s->lastOffset = d.data ? 0 : static_cast<int>(d.mapoffset);
-        s->lastModifier = s->fmtModifier;
-        s->lastFourcc = s->fmtFourcc;
-        s->stride = chunkStride;
-        deriveSize(sz);
-        ++s->frameCount;
-        if (s->arrivals.size() < 256) s->arrivals.push_back(std::chrono::steady_clock::now());   /* (v1.70) */
+      }
+      if (frame.memory || frame.buffer) {
+        frame.modifier = s->fmtModifier;
+        frame.fourcc = s->fmtFourcc;
+        s->publish(std::move(frame), bytes, reusedDmaBuf);
         published = true;
       }
     }
     if (!published) {
       std::lock_guard<std::mutex> g(s->mtx);
-      ++s->invalidBuffers;
+      if (memoryDropped) ++s->memoryDrops;
+      else ++s->invalidBuffers;
     }
     pw_stream_queue_buffer(s->pwStream, b);
   }
@@ -759,8 +812,7 @@ void WindowCapture::pump() {
 bool WindowCapture::streamCreated() const { return d->created; }
 
 bool WindowCapture::framesFlowing() const {
-  std::lock_guard<std::mutex> g(d->mtx);
-  return d->frameCount != d->streamStartCount;
+  return currentFrameCount() != 0;
 }
 
 uint64_t WindowCapture::frameCount() const {
@@ -768,18 +820,25 @@ uint64_t WindowCapture::frameCount() const {
   return d->frameCount;
 }
 
+uint64_t WindowCapture::currentFrameCount() const {
+  std::lock_guard<std::mutex> g(d->mtx);
+  return d->latest.sequence;
+}
+
 WindowCapture::BufferCounts WindowCapture::bufferCounts() const {
   std::lock_guard<std::mutex> g(d->mtx);
-  return {d->frameCount + d->invalidBuffers + d->unchangedBuffers, d->frameCount, d->invalidBuffers,
-          d->unchangedBuffers, d->dmaBufReuses, d->memoryBytesCopied};
+  return {d->frameCount + d->invalidBuffers + d->unchangedBuffers + d->memoryDrops, d->frameCount,
+          d->invalidBuffers, d->unchangedBuffers, d->dmaBufReuses, d->memoryBytesCopied, d->memoryDrops};
 }
 
 void WindowCapture::takeArrivals(std::vector<double> &ago) {
   ago.clear();
   std::lock_guard<std::mutex> g(d->mtx);
+  if (!d->arrivalCount) return;
   const auto now = std::chrono::steady_clock::now();
-  for (const auto &t : d->arrivals) ago.push_back(std::chrono::duration<double>(now - t).count());
-  d->arrivals.clear();
+  for (size_t i = 0; i < d->arrivalCount; ++i)
+    ago.push_back(std::chrono::duration<double>(now - d->arrivals[i]).count());
+  d->arrivalCount = 0;
 }
 
 bool WindowCapture::nudge() {
@@ -796,16 +855,21 @@ bool WindowCapture::dmabufOnly() const {
 }
 
 bool WindowCapture::copyFrame(std::vector<uint8_t> &out, int &w, int &h, int &stride) {
-  std::lock_guard<std::mutex> g(d->mtx);
-  if (d->frame.empty()) {
-    if (d->lastBuffer && d->note.empty())
-      d->note = "los fotogramas llegan en DMA-BUF: hay que usarlos en la GPU (ctl capture-gl)";
-    return false;
+  CapturedFrame frame;
+  {
+    std::lock_guard<std::mutex> g(d->mtx);
+    frame = d->latest;
+    if (!frame.memory) {
+      if (frame.dmabuf && d->note.empty())
+        d->note = "los fotogramas llegan en DMA-BUF: hay que usarlos en la GPU (ctl capture-gl)";
+      return false;
+    }
   }
-  out = d->frame;
-  w = d->w;
-  h = d->h;
-  stride = d->stride;
+  const uint8_t *pixels = frame.memory->bytes.get();
+  out.assign(pixels, pixels + frame.memory->size);
+  w = frame.w;
+  h = frame.h;
+  stride = frame.stride;
   return true;
 }
 
@@ -813,31 +877,27 @@ void WindowCapture::soloMemoria(bool si) { d->soloMemoria = si; }
 void WindowCapture::modificadores(const std::vector<uint64_t> &lista) { d->modificadores = lista; }
 
 bool WindowCapture::conCuadro(const std::function<void(const uint8_t *, int, int, int, uint32_t)> &f) {
-  std::lock_guard<std::mutex> g(d->mtx);
-  if (d->frame.empty() || d->w <= 0 || d->h <= 0 || d->stride < d->w * 4 ||
-      d->frame.size() < (size_t)d->stride * (size_t)d->h)
+  CapturedFrame frame;
+  return lastFrame(frame) && frame.withPixels(f);
+}
+
+bool CapturedFrame::withPixels(const std::function<void(const uint8_t *, int, int, int, uint32_t)> &f) const {
+  auto pixels = memory;
+  if (!pixels || w <= 0 || h <= 0 || stride < int64_t(w) * 4 ||
+      pixels->size < static_cast<uint64_t>(stride) * h)
     return false;
-  f(d->frame.data(), d->w, d->h, d->stride, d->lastFourcc);
+  f(pixels->bytes.get(), w, h, stride, fourcc);
   return true;
 }
 
 bool WindowCapture::lastFrame(CapturedFrame &out) const {
-  std::lock_guard<std::mutex> g(d->mtx);
-  out = {};
-  if (d->frame.empty() && !d->lastBuffer) return false;
-  out.valid = true;
-  out.dmabuf = bool(d->lastBuffer);
-  out.sequence = d->frameCount;
-  out.buffer = d->lastBuffer;
-  out.w = d->w;
-  out.h = d->h;
-  out.stride = d->stride;
-  out.fd = out.buffer ? out.buffer->fd : -1;
-  out.offset = d->lastOffset;
-  out.modifier = d->lastModifier;
-  out.fourcc = d->lastFourcc;
-  out.processingStartedAt = d->lastProcessingStartedAt;
-  return true;
+  CapturedFrame frame;
+  {
+    std::lock_guard<std::mutex> g(d->mtx);
+    frame = d->latest;
+  }
+  out = std::move(frame);
+  return out.valid;
 }
 
 std::string WindowCapture::stateText() const {
@@ -869,14 +929,14 @@ std::string WindowCapture::describe() const {
                   static_cast<unsigned long long>(d->fmtModifier),
                   static_cast<char>(d->fmtFourcc & 0xff), static_cast<char>((d->fmtFourcc >> 8) & 0xff),
                   static_cast<char>((d->fmtFourcc >> 16) & 0xff), static_cast<char>((d->fmtFourcc >> 24) & 0xff),
-                  d->stride);
+                  d->latest.stride);
     s += buf;
   }
   if (d->shmSeen)
-    s += ", en memoria compartida " + std::to_string(d->w) + "x" + std::to_string(d->h) + " paso " +
-         std::to_string(d->stride);
+    s += ", en memoria compartida " + std::to_string(d->latest.w) + "x" + std::to_string(d->latest.h) + " paso " +
+         std::to_string(d->latest.stride);
   if (d->dmabufSeen) s += ", en dmabuf";
-  if (!d->frame.empty()) s += ", último fotograma " + std::to_string(d->frame.size()) + " bytes";
+  if (d->latest.memory) s += ", último fotograma " + std::to_string(d->latest.memory->size) + " bytes";
   if (!d->note.empty()) s += " | " + d->note;
   return s;
 }

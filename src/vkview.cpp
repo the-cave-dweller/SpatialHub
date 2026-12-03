@@ -3716,28 +3716,33 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      an error, it stops by itself. */
   WindowCapture cap;
   const bool forceMemoryCapture = entornoOdyssey("ODYSSEYVK_CAPTURA_MEMORIA") != nullptr;
+  const char *modifierOverride = entornoOdyssey("ODYSSEYVK_CAPTURA_MODIFICADORES");
+  const bool flatCapture = opts.no3d && opts.noLens && opts.noScaler;
+  const bool offerCaptureModifiers = kind == SourceKind::Capture && !opts.desktop && !forceMemoryCapture &&
+      !(modifierOverride && modifierOverride[0] == '0') && (flatCapture || (modifierOverride && modifierOverride[0] == '1'));
   if (forceMemoryCapture) cap.soloMemoria(true);
-  bool capPedida = false;
+  bool captureRequested = false;
   std::string capErr;
-  struct BombaCaptura {
-    std::atomic<bool> parar{false};
-    std::thread hilo;
-    void arranca(WindowCapture &c, std::function<bool()> start = {}) {
-      hilo = std::thread([this, &c, start = std::move(start)] {
-        if (start && !start()) return;
-        while (!parar.load()) {
-          c.pump();
-          pollfd p{c.fd(), POLLIN, 0};
-          if (p.fd >= 0) ::poll(&p, 1, 5);
-          else std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  // The startup thread owns the capture connection until stop() joins it.
+  struct CaptureStartupPump {
+    std::atomic<bool> cancelled{false};
+    std::thread thread;
+    void start(WindowCapture &capture, std::function<bool()> open) {
+      thread = std::thread([this, &capture, open = std::move(open)] {
+        if (!open()) return;
+        while (!cancelled.load()) {
+          capture.pump();
+          pollfd p{capture.fd(), POLLIN, 0};
+          if (p.fd < 0) return;
+          ::poll(&p, 1, 5);
         }
       });
     }
-    void para() {
-      parar = true;
-      if (hilo.joinable()) hilo.join();
+    void stop() {
+      cancelled = true;
+      if (thread.joinable()) thread.join();
     }
-    ~BombaCaptura() { para(); }
+    ~CaptureStartupPump() { stop(); }
   };
   desk3d::Options deskOptions;
   int deskBackdrop = desk3d::kPlain;   /* the wallpaper of its monitor, in 3D */
@@ -3791,14 +3796,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (opts.desktop || monitorVideo) return cap.startOutput(!opts.output.empty() ? opts.output : rig.output, e);
     return cap.start(opts.captureUuid, e);
   };
-  BombaCaptura bomba;
-  if (kind == SourceKind::Capture && !opts.desktop) {
-    capPedida = cap.start(opts.captureUuid, &capErr);
-    if (capPedida) {
-      marcaArranque("pedir la captura");
-      bomba.arranca(cap);
-    }
-  }
+  CaptureStartupPump startupCapture;
+  const auto startWindowCapture = [&] {
+    const auto started = std::chrono::steady_clock::now();
+    captureRequested = cap.start(opts.captureUuid, &capErr);
+    if (captureRequested) marcaArranque("pedir la captura");
+    std::printf("[capture startup] window request %s in %.1f ms\n", captureRequested ? "sent" : "failed",
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count());
+    return captureRequested;
+  };
+  if (kind == SourceKind::Capture && !opts.desktop && !offerCaptureModifiers)
+    startupCapture.start(cap, startWindowCapture);
 #endif
 
   GLFWmonitor *mon = pickMonitor(opts.output.empty() ? rig.output : opts.output, !opts.output.empty());
@@ -4021,14 +4029,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_CAPTURE
   if (opts.desktop && overDesktop) {
     // Wait for KWin to exclude the viewer before capturing the output. It can do this while Vulkan starts.
-    bomba.arranca(cap, [&] {
-      while (!bomba.parar && !desk.leftOut() && !desk.screenGone())
+    startupCapture.start(cap, [&] {
+      while (!startupCapture.cancelled && !desk.leftOut() && !desk.screenGone())
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
-      if (bomba.parar || !desk.leftOut() || desk.screenGone()) return false;
-      capPedida = askCapture(&capErr);
-      if (capPedida) std::printf("[full3d] requested capture of %s during renderer startup\n", opts.output.c_str());
+      if (startupCapture.cancelled || !desk.leftOut() || desk.screenGone()) return false;
+      captureRequested = askCapture(&capErr);
+      if (captureRequested) std::printf("[full3d] requested capture of %s during renderer startup\n", opts.output.c_str());
       else cap.stop();   // The main loop can retry if the output was temporarily unavailable.
-      return capPedida;
+      return captureRequested;
     });
   }
 #endif
@@ -4093,30 +4101,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               dev.hasDmaBufImport() ? "dma-buf disponible" : "sin dma-buf", dev.prioridad().c_str(),
               dev.prioridadNota().empty() ? "" : " · ", dev.prioridadNota().c_str());
 #ifdef HAVE_CAPTURE
-  /* (v1.18) The card is already known: in ShaderHub's session the capture is asked for again offering the compositor the
-     memory orders that card imports in Vulkan (see WindowCapture::modificadores). The first request went out before,
-     without a card, to gain time; the compositor had chosen its own, which NVIDIA does not import well outside 3840x2160.
-     ODYSSEYVK_CAPTURA_MODIFICADORES=1 does it in 3D too (to try it), =0 never does it */
-  {
-    const char *e = entornoOdyssey("ODYSSEYVK_CAPTURA_MODIFICADORES");
-    const bool sin3d = kind == SourceKind::Capture && opts.no3d && opts.noLens && opts.noScaler;
-    if (kind == SourceKind::Capture && capPedida && !(e && e[0] == '0') && (sin3d || (e && e[0] == '1'))) {
-      const std::vector<uint64_t> mods = dev.modificadoresDe(VK_FORMAT_B8G8R8A8_UNORM);
-      if (!mods.empty()) {
-        bomba.para();
-        cap.stop();
-        cap.modificadores(mods);
-        capPedida = cap.start(opts.captureUuid, &capErr);
-        bomba.parar = false;   /* the start's pump goes on until the loop relieves it */
-        if (capPedida) bomba.arranca(cap);
-        std::string lista;
-        char b[32];
-        for (uint64_t m : mods) std::snprintf(b, sizeof b, "%s0x%llx", lista.empty() ? "" : " ", (unsigned long long)m), lista += b;
-        std::printf("[captura] al compositor se le ofrecen los ordenes de memoria que importa esta tarjeta: %s%s\n", lista.c_str(),
-                    capPedida ? "" : " (no se pudo volver a pedir la captura)");
-        std::fflush(stdout);
-      }
-    }
+  // Start ShaderHub with the device's modifiers in the first request.
+  if (offerCaptureModifiers) {
+    const auto modifiers = dev.modificadoresDe(VK_FORMAT_B8G8R8A8_UNORM);
+    cap.modificadores(modifiers);
+    std::printf("[capture startup] offering %zu DMA-BUF modifiers\n", modifiers.size());
+    startupCapture.start(cap, startWindowCapture);
   }
 #endif
 
@@ -4300,7 +4290,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      created per estimation, and with it its OpenMP team (the guided filter and the hole filling go with `omp parallel`),
      which was put together and thrown away twenty times per second. */
    struct HiloRed {
-     std::thread hilo;
+     std::thread thread;
      std::mutex candado;
      std::condition_variable aviso, libre;
      struct Trabajo {
@@ -4335,8 +4325,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          salir = true;
        }
        aviso.notify_all();
-       if (hilo.joinable())
-         hilo.join();
+       if (thread.joinable())
+         thread.join();
      }
      /* staying still until the map in the air ends: needed before changing networks */
      void esperar() {
@@ -4514,7 +4504,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          error.clear();
        }
        ocupado = true;
-       if (!hilo.joinable()) hilo = std::thread([this] { bucle(); });
+       if (!thread.joinable()) hilo = std::thread([this] { bucle(); });
        aviso.notify_one();
      }
      /* 0 = still working, 1 = map ready (in `fuera`), -1 = failure (in `errFuera`) */
@@ -5024,10 +5014,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   double nextMediaCheck = 0.0;
   double reanudaHasta = -1.0;        /* until when a stopped video is resumed by itself (on coming back from Tab) */
   int reanudados = 0;
-  bomba.para();   /* (v1.12) from here on the loop pumps it */
-  if (opts.desktop) haveCap = capPedida;
+  startupCapture.stop();   /* (v1.12) from here on the loop pumps it */
+  if (opts.desktop) haveCap = captureRequested;
   if (kind == SourceKind::Capture && !opts.desktop) {
-    if (!capPedida) {
+    if (!captureRequested) {
       err = capErr;
       std::fprintf(stderr, "[error] captura: %s\n", err.c_str());
       wv.destroy();
@@ -5120,12 +5110,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (now <= capturePathLoggedAt) return;
     const auto counts = cap.bufferCounts();
     const double seconds = now - capturePathLoggedAt;
-    std::printf("[capture path] %s: %.1f PipeWire buffers/s, %.1f usable/s, %llu invalid, %llu unchanged in %.2f s"
+    std::printf("[capture path] %s: %.1f PipeWire buffers/s, %.1f usable/s, %llu invalid, %llu unchanged, %llu memory drops in %.2f s"
                 " | %llu DMA-BUF descriptor reuses, %.1f MiB/s copied, read delay %.2f/%.2f ms (mean/max, %llu reads)\n",
                 output ? "monitor" : "window", (double)(counts.received - captureBuffersAtLog.received) / seconds,
                 (double)(counts.usable - captureBuffersAtLog.usable) / seconds,
                 (unsigned long long)(counts.invalid - captureBuffersAtLog.invalid),
-                (unsigned long long)(counts.unchanged - captureBuffersAtLog.unchanged), seconds,
+                (unsigned long long)(counts.unchanged - captureBuffersAtLog.unchanged),
+                (unsigned long long)(counts.memoryDrops - captureBuffersAtLog.memoryDrops), seconds,
                 (unsigned long long)(counts.dmaBufReuses - captureBuffersAtLog.dmaBufReuses),
                 (counts.memoryBytesCopied - captureBuffersAtLog.memoryBytesCopied) / (seconds * 1048576.0),
                 captureReads ? captureReadAgeTotal / captureReads : 0.0, captureReadAgeMax,
@@ -7351,7 +7342,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          through a pass, the beam paints one above and another below (a cut seen when moving). ShaderBeam's business */
       /* (v1.18) and in Movie Mode, at a fixed pace: the arriving frame is noted and taken when its clock is due (paso.h) */
       static uint64_t llegadaVista = 0;
-      const uint64_t captureFrames = cap.framesFlowing() ? cap.frameCount() : 0;
+      const uint64_t captureFrames = cap.currentFrameCount();
       if (g_paso.activo && captureFrames > 0 && captureFrames != lastFrameCount && captureFrames != llegadaVista) {
         llegadaVista = captureFrames;
         g_cadencia.cuadro(now), g_paso.llegada(now);
@@ -7436,7 +7427,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             auto upload = VkWeave::MemoryUpload::Failed;
             int mw = 0, mh = 0, paso = 0;
             bool yaRgb = false;
-            const bool habia = cap.conCuadro([&](const uint8_t *px, int w0, int h0, int st0, uint32_t cc) {
+            const bool havePixels = cf.withPixels([&](const uint8_t *px, int w0, int h0, int st0, uint32_t cc) {
               mw = w0, mh = h0, paso = st0;
               yaRgb = cc == 0x34324258u || cc == 0x34324241u;   /* XB24 / AB24: R first */
               upload = wv.sourceFromMemoria(px, w0, h0, st0, yaRgb, &err);
@@ -7453,7 +7444,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               }
             } else if (upload == VkWeave::MemoryUpload::Busy) {
               lastFrameCount = previousCapture;   // Try the newest compositor frame again once a staging slot is free.
-            } else if (habia && !importWarned) {
+            } else if (havePixels && !importWarned) {
               importWarned = true;
               std::fprintf(stderr, "[captura] el cuadro en memoria no se pudo subir: %s\n", err.c_str());
             }

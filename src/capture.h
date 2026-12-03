@@ -24,10 +24,15 @@ struct CapturedFrame {
   uint32_t fourcc = 0;    /* DRM format (fourcc) */
   std::chrono::steady_clock::time_point processingStartedAt;  /* local time before copying or duplicating */
 
+  /* Use this snapshot's CPU pixels for the duration of the callback. */
+  bool withPixels(const std::function<void(const uint8_t *, int, int, int, uint32_t)> &f) const;
+
 private:
   friend class WindowCapture;
   struct Buffer;
+  struct Memory;
   std::shared_ptr<const Buffer> buffer;
+  std::shared_ptr<const Memory> memory;
 };
 
 class WindowCapture {
@@ -55,6 +60,7 @@ public:
   bool streamCreated() const;   /* the compositor has already created the PipeWire node */
   bool framesFlowing() const;   /* at least one frame arrived from the current source */
   uint64_t frameCount() const;  /* how many frames have arrived over the lifetime of the capture */
+  uint64_t currentFrameCount() const;  /* latest lifetime sequence, or zero before the current source publishes */
   struct BufferCounts {
     /* Lifetime totals for the frame snapshot path. */
     uint64_t received = 0;
@@ -63,6 +69,7 @@ public:
     uint64_t unchanged = 0;
     uint64_t dmaBufReuses = 0;  /* published frames that reused an owned DMA-BUF descriptor */
     uint64_t memoryBytesCopied = 0;  /* bytes copied from PipeWire into the latest-frame cache */
+    uint64_t memoryDrops = 0;  /* frames declined when the bounded CPU storage cannot accept them */
   };
   BufferCounts bufferCounts() const;
   /* (v1.70) when the ones since the last call arrived, as how many seconds ago (noted in PipeWire's thread: whoever asks is late) */
@@ -90,11 +97,9 @@ public:
 
   /* Last frame in memory, as BGRA bytes (or whatever the compositor gives). */
   bool copyFrame(std::vector<uint8_t> &out, int &w, int &h, int &stride);
-  /* (v1.18) The same without copying it: `f` gets the last frame in memory (its bytes, width, height, stride and fourcc)
-     and uses it right there, with the capture paused meanwhile. To upload it to the card in one go: copying 33 MB (a
-     3840x2160 frame) twice per frame was half of what ShaderHub took at that size */
+  /* Use the latest snapshot's CPU pixels while capture continues. */
   bool conCuadro(const std::function<void(const uint8_t *px, int w, int h, int stride, uint32_t fourcc)> &f);
-  /* Metadata of the last frame (to import it in OpenGL if it comes as dmabuf). */
+  /* Get the latest frame of the current source, with its lifetime sequence and owned payload. */
   bool lastFrame(CapturedFrame &out) const;
 
   /* Diagnostics for the command line. */
