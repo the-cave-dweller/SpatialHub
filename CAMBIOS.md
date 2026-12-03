@@ -5,7 +5,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Pendiente de publicar
 
-- El fondo de vídeo y el salvapantallas recuerdan por separado el sonido y el volumen de cada monitor, incluso cuando usan el mismo archivo. Empiezan silenciados. Las nuevas descargas conservan la pista de audio cuando está disponible.
+- En Fondos hay una sola biblioteca para el fondo de escritorio, el salvapantallas y el bloqueo de Plasma. Cada vídeo tiene miniatura y vista previa animada. Puedes activarlo por separado para cada uso. El fondo y el salvapantallas recuerdan el volumen por monitor. El bloqueo es opcional, tiene su propio volumen y admite vídeo o cinco escenas integradas. Los tres empiezan silenciados. Las nuevas descargas conservan la pista de audio cuando está disponible.
 
 - Al abrir la vista de depuración desde el hub del escritorio, Ajustes se cierra y el mapa queda a la vista en el monitor donde hiciste clic, también en Full 3D.
 - Un vídeo a pantalla completa pausa el fondo animado y el salvapantallas en su monitor. En los demás siguen disponibles. Un juego visible en cualquier monitor los pausa en todos, también en Full 3D. Al minimizar o cerrar el último juego, cada pantalla recupera su comportamiento habitual.
