@@ -53,8 +53,13 @@ int main() {
   const auto neutral = direction.update(resting);
   check(neutral.x == 0.0 && neutral.y == 0.0, "the user's natural tilt is neutral");
   check(direction.update({9.0, -6.0, 7.0}).x > 0.20, "a small turn moves horizontally without a position input");
-  check(direction.update({4.0, -11.0, 7.0}).y < -0.35, "a small pitch moves vertically without a position input");
+  const auto up = direction.update({4.0, -9.0, 7.0});
+  const auto down = direction.update({4.0, -3.0, 7.0});
+  check(up.y < -0.34 && up.x == 0.0, "three degrees up move the vertical axis on its own");
+  check(down.y > 0.34 && down.x == 0.0, "three degrees down move the vertical axis on its own");
+  check(direction.update({4.0, 8.0, 7.0}).y == 1.0, "larger tilts keep the vertical limit");
   check(direction.update({4.0, -6.0, 14.0}).x > 0.20, "a small sideways lean also moves horizontally");
-  check(direction.update({4.7, -5.5, 7.0}).x == 0.0, "subdegree jitter stays within the neutral zone");
+  const auto jitter = direction.update({4.7, -5.5, 7.0});
+  check(jitter.x == 0.0 && jitter.y == 0.0, "subdegree jitter stays within the neutral zone");
   return errors != 0;
 }

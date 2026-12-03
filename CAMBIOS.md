@@ -34,7 +34,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Full 3D usa 16 ms de anticipación de fábrica. Se puede ajustar en su propia sección del hub. Los vídeos y juegos conservan su ajuste de anticipación.
 - El rastreo da prioridad a la cámara estéreo del monitor aunque cambie el número de dispositivo tras reiniciar. Usa la webcam secundaria cuando falta la estéreo o cuando no logra iniciar ni recuperar su imagen.
 - Full 3D cuenta con una prueba de mirada calibrable. Con una señal válida, la ventana activa se inclina levemente hacia la mirada y el fondo se desplaza según su profundidad. La lente conserva su seguimiento habitual.
-- «Mirada e inclinación» mueve las capas con giros leves de la cabeza desde tu postura habitual. Cuando la mirada está calibrada, también contribuye al efecto.
+- «Mirada e inclinación» mueve las capas con giros leves de la cabeza desde tu postura habitual. Un gesto corto con la barbilla da más respuesta vertical. Cuando la mirada está calibrada, también contribuye al efecto.
 - El visor prepara la trama con menos código duplicado y conserva los pipelines al redimensionar si el formato de color coincide.
 - Cuando KWin entrega la captura por RAM, el visor reutiliza los búferes de subida. Si ambos están ocupados, conserva la imagen anterior y toma el cuadro más reciente cuando se libera uno.
 - Full 3D espera a que el juego se estabilice a pantalla completa y vuelve al escritorio sin la pausa de ocho segundos cuando se cierra su ventana. Al salir de YouTube, el visor conserva el último cuadro por encima del escritorio mientras llega la nueva captura.

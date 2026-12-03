@@ -58,11 +58,12 @@ static bool headAngles(const CameraCalibration &calib, const TrackerTransform &x
   if (!panelTransform(xform, zero, origin) || !panelTransform(xform, forward, normal) ||
       !panelTransform(xform, up, top)) return false;
   // Subtract the camera origin so translations and mounting offset do not become angles.
+  const double forwardX = normal[0] - origin[0], forwardY = origin[1] - normal[1];
   const double forwardZ = origin[2] - normal[2], upY = top[1] - origin[1];
   if (!(forwardZ > 0.42 && upY > 0.48)) return false;
   constexpr double degrees = 57.29577951308232;
-  out.yawDegrees = std::atan2(normal[0] - origin[0], forwardZ) * degrees;
-  out.pitchDegrees = std::atan2(origin[1] - normal[1], forwardZ) * degrees;
+  out.yawDegrees = std::atan2(forwardX, forwardZ) * degrees;
+  out.pitchDegrees = std::atan2(forwardY, std::hypot(forwardX, forwardZ)) * degrees;
   out.rollDegrees = std::atan2(top[0] - origin[0], upY) * degrees;
   return true;
 }
