@@ -242,7 +242,6 @@ struct WindowMonitor::Impl {
   static void noOpStr(void *, org_kde_plasma_window *, const char *) {}
   static void noOpU32(void *, org_kde_plasma_window *, uint32_t) {}
   static void noOpI32(void *, org_kde_plasma_window *, int32_t) {}
-  static void noOpGeom(void *, org_kde_plasma_window *, int32_t, int32_t, uint32_t, uint32_t) {}
   static void noOpParent(void *, org_kde_plasma_window *, org_kde_plasma_window *) {}
   static void noOpMenu(void *, org_kde_plasma_window *, const char *, const char *) {}
 
@@ -278,6 +277,9 @@ struct WindowMonitor::Impl {
     if (e->info.x == x && e->info.y == y && e->info.w == w && e->info.h == h) return;
     e->info.x = x; e->info.y = y; e->info.w = w; e->info.h = h;
     s->geometryChanged = true;
+  }
+  static void winClientGeometry(void *data, org_kde_plasma_window *obj, int32_t x, int32_t y, uint32_t w, uint32_t h) {
+    if (Entry *e = static_cast<Impl *>(data)->byObject(obj)) e->info.client = {x, y, w, h};
   }
   static void winPid(void *data, org_kde_plasma_window *obj, uint32_t pid) {
     Entry *e = static_cast<Impl *>(data)->byObject(obj);
@@ -322,7 +324,7 @@ const org_kde_plasma_window_listener WindowMonitor::Impl::windowListener = {
     /* resource_name        */ &Impl::noOpStr,
 #endif
 #ifdef ORG_KDE_PLASMA_WINDOW_CLIENT_GEOMETRY_SINCE_VERSION
-    /* client_geometry      */ &Impl::noOpGeom,
+    /* client_geometry      */ &Impl::winClientGeometry,
 #endif
 #ifdef ORG_KDE_PLASMA_WINDOW_MAPPED_SINCE_VERSION
     /* mapped               */ &Impl::winMapped,
@@ -524,6 +526,14 @@ bool WindowMonitor::close(const std::string &uuid, std::string *err) {
     return false;
   }
   org_kde_plasma_window_close(e->obj);
+  flush();
+  return true;
+}
+
+bool WindowMonitor::requestMove(const std::string &uuid) {
+  Impl::Entry *e = d->byUuid(uuid);
+  if (!e || !e->obj || !(e->info.states & WindowInfo::Movable)) return false;
+  org_kde_plasma_window_request_move(e->obj);
   flush();
   return true;
 }

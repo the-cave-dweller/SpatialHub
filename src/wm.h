@@ -20,6 +20,10 @@ struct WindowInfo {
   int x = 0, y = 0;
   uint32_t w = 0, h = 0;
   bool mapped = true;
+  struct ClientGeometry {
+    int x = 0, y = 0;
+    uint32_t w = 0, h = 0;
+  } client;
 
   enum State {
     Active = 0x1,
@@ -32,6 +36,7 @@ struct WindowInfo {
     DemandsAttention = 0x80,
     Closeable = 0x100,
     SkipTaskbar = 0x1000,
+    Movable = 0x8000,
     SkipSwitcher = 0x40000,
     ExcludeFromCapture = 0x200000
   };
@@ -79,6 +84,7 @@ public:
      leave the video full screen before the session and to remove a test window without killing the application. */
   bool setState(const std::string &uuid, uint32_t flags, bool on, std::string *err = nullptr);
   bool close(const std::string &uuid, std::string *err = nullptr);
+  bool requestMove(const std::string &uuid);
   bool showDesktop();
   int windowType(const std::string &uuid) const;   // KWin's NETWM window type, or -1 if unavailable.
 

@@ -38,7 +38,7 @@ public:
   void showAsk(const std::string &titulo, const std::string &cuerpo);
   // A passive guide centered vertically on the right edge.
   void showPadHints(bool keyboard, bool keyboardUp, bool video, bool youtube, bool collapsed);
-  bool showPadWindowFrame(const padframe::Layout &frame, bool flat);
+  bool showPadWindowFrame(const padframe::Layout &frame, const std::string &title, bool flat);
   void showGameGuide(pad::GameGuideView view);
   void hideAsk();
   bool askVisible() const;
