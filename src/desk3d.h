@@ -118,6 +118,7 @@ struct Options {
   int depth = 100, head = kHeadLevels[3];
   bool videos = true, bothSides = true;
   int headLeadMs = kHeadLeadDefault;
+  bool angularMotion = false;
 };
 inline int percent(const std::string &t, int otherwise, int maxPercent = kMost) {
   char *end = nullptr;
@@ -136,18 +137,21 @@ inline Options options(const std::map<std::string, std::string> &conf) {
   const std::string planes = of("full3d_capas_ambos_lados");
   o.bothSides = planes.empty() ? o.bothSides : planes == "si" || planes == "1";
   o.headLeadMs = percent(of("full3d_anticipacion"), o.headLeadMs, kHeadLeadMax);
+  const std::string angular = of("full3d_inclinacion");
+  o.angularMotion = angular == "si" || angular == "1";
   return o;
 }
 inline std::string order(const Options &o) {
   return std::to_string(o.depth) + "," + std::to_string(o.head) + "," + (o.videos ? "1" : "0") + "," +
-         (o.bothSides ? "1" : "0") + "," + std::to_string(o.headLeadMs);
+         (o.bothSides ? "1" : "0") + "," + std::to_string(o.headLeadMs) + "," + (o.angularMotion ? "1" : "0");
 }
 inline bool readOrder(const std::string &t, Options &o) {
-  int d = 0, h = 0, v = 0, both = 0, lead = 0;
-  const int n = std::sscanf(t.c_str(), "%d,%d,%d,%d,%d", &d, &h, &v, &both, &lead);
+  int d = 0, h = 0, v = 0, both = 0, lead = 0, angular = 0;
+  const int n = std::sscanf(t.c_str(), "%d,%d,%d,%d,%d,%d", &d, &h, &v, &both, &lead, &angular);
   if (n < 3) return false;
   o = {std::clamp(d, 0, kMost), std::clamp(h, 0, kMostHead), v != 0,
-       n >= 4 ? both != 0 : o.bothSides, n >= 5 ? std::clamp(lead, 0, kHeadLeadMax) : o.headLeadMs};
+       n >= 4 ? both != 0 : o.bothSides, n >= 5 ? std::clamp(lead, 0, kHeadLeadMax) : o.headLeadMs,
+       n >= 6 ? angular != 0 : o.angularMotion};
   return true;
 }
 
