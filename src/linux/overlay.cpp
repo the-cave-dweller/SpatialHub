@@ -164,6 +164,7 @@ static bool leeTeclaXkb(xkb_keymap *mapa, xkb_state *estado, xkb_compose_state *
 #endif
 
 struct Overlay::Impl {
+  struct Bloque;
   /* protocols */
   wl_display *dpy = nullptr;
   wl_registry *registry = nullptr;
@@ -253,6 +254,12 @@ struct Overlay::Impl {
   /* the card's surface */
   wl_surface *surf = nullptr;
   zwlr_layer_surface_v1 *layer = nullptr;
+  wl_surface *padWindowAnchor = nullptr;
+  wl_subsurface *padWindowSubsurface = nullptr;
+#ifdef HAVE_FRACTIONAL_SCALE
+  wp_viewport *padWindowAnchorViewport = nullptr;
+  Bloque *padWindowAnchorBuffer = nullptr;
+#endif
   bool hayConfigure = false, cerrada = false;
   int supAncho = 0, supAlto = 0;  /* logical size the compositor assigns to us */
   int bufAncho = 0, bufAlto = 0;  /* map in real pixels */
@@ -418,6 +425,7 @@ struct Overlay::Impl {
   double ratonX = -1.0, ratonY = -1.0;
   bool padWindowClosePressed = false;
   bool padWindowDragPressed = false;
+  bool padWindowHover = false;
   double padWindowPressX = 0.0, padWindowPressY = 0.0;
   bool ratonDentro = false;
   std::string accion;
@@ -444,6 +452,12 @@ struct Overlay::Impl {
     quitaBarra();
     if (wmBase) xdg_wm_base_destroy(wmBase);
     limpiaTarjeta();
+    if (padWindowSubsurface) wl_subsurface_destroy(padWindowSubsurface);
+#ifdef HAVE_FRACTIONAL_SCALE
+    if (padWindowAnchorViewport) wp_viewport_destroy(padWindowAnchorViewport);
+    if (padWindowAnchorBuffer) freeBlock(padWindowAnchorBuffer);
+#endif
+    if (padWindowAnchor) wl_surface_destroy(padWindowAnchor);
     liberaBloques(true);
 #ifdef HAVE_FRACTIONAL_SCALE
     if (escalaSuperf) wp_fractional_scale_v1_destroy(escalaSuperf);
@@ -1006,6 +1020,42 @@ struct Overlay::Impl {
     (void)buf;
   }
 
+  bool createPadWindowAnchor() {
+#ifdef HAVE_FRACTIONAL_SCALE
+    if (!subComp || !viewporter) return true;
+    padWindowAnchorBuffer = nuevoBloque(shm, 1, 1, nullptr);
+    if (!padWindowAnchorBuffer) return false;
+    padWindowAnchor = wl_compositor_create_surface(comp);
+    if (!padWindowAnchor) return false;
+    padWindowAnchorViewport = wp_viewporter_get_viewport(viewporter, padWindowAnchor);
+    if (!padWindowAnchorViewport) return false;
+    wl_region *empty = wl_compositor_create_region(comp);
+    if (!empty) return false;
+    wl_surface_set_input_region(padWindowAnchor, empty);
+    wl_region_destroy(empty);
+    padWindowSubsurface = wl_subcompositor_get_subsurface(subComp, surf, padWindowAnchor);
+    if (!padWindowSubsurface) return false;
+#endif
+    return true;
+  }
+
+  void placePadWindow(int x, int y) {
+    if (padWindowSubsurface) wl_subsurface_set_position(padWindowSubsurface, x, y);
+    else zwlr_layer_surface_v1_set_margin(layer, y, 0, 0, x);
+  }
+
+  void commitCanvas() {
+    wl_surface_commit(surf);
+    if (padWindowAnchor) wl_surface_commit(padWindowAnchor);
+  }
+
+  void updatePadWindowHover() {
+    if (hud.state().padWindowFrame.canvas.w <= 0) return;
+    const bool hover = ratonDentro && hud.state().padWindowFrame.close.contains(ratonX / escala, ratonY / escala);
+    if (hover != padWindowHover) sucio = true;
+    padWindowHover = hover;
+  }
+
   static const struct wl_buffer_listener bufferListener;
 
   void liberaBloques(bool todos) {
@@ -1249,7 +1299,7 @@ struct Overlay::Impl {
       if (puedeEnviar) {
         poneRegionEntrada();
         pideCuadro();
-        wl_surface_commit(surf);
+        commitCanvas();
       }
       return;
     }
@@ -1348,7 +1398,7 @@ struct Overlay::Impl {
       else
         wl_surface_damage(surf, 0, 0, supAncho, supAlto);
       pideCuadro();
-      wl_surface_commit(surf);
+      commitCanvas();
       bl->libre = false;   /* it is the compositor's until it releases it */
       ultimoBloque = bl;
       lienzoPuesto = true;
@@ -1713,6 +1763,14 @@ struct Overlay::Impl {
     zwlr_layer_surface_v1_ack_configure(s->layer, serial);
     if (s->hud.state().padWindowFrame.canvas.w > 0 && !s->lienzoPuesto) s->sucio = true;
 #ifdef HAVE_FRACTIONAL_SCALE
+    if (s->padWindowAnchor) {
+      const int width = w > 0 ? (int)w : std::max(1, s->aQuiere(s->anchoE));
+      const int height = h > 0 ? (int)h : std::max(1, s->aQuiere(s->altoE));
+      wp_viewport_set_destination(s->padWindowAnchorViewport, width, height);
+      wl_surface_attach(s->padWindowAnchor, s->padWindowAnchorBuffer->buf, 0, 0);
+      wl_surface_damage(s->padWindowAnchor, 0, 0, width, height);
+      wl_surface_commit(s->padWindowAnchor);
+    }
     if (s->viewport && s->supAncho > 0 && s->supAlto > 0)
       wp_viewport_set_destination(s->viewport, s->supAncho, s->supAlto);
 #endif
@@ -1799,6 +1857,7 @@ struct Overlay::Impl {
     s->ratonX = s->ox + wl_fixed_to_double(sx) * s->escala;
     s->ratonY = s->oy + wl_fixed_to_double(sy) * s->escala;
     s->hud.setMouse((float)s->ratonX, (float)s->ratonY);
+    s->updatePadWindowHover();
   }
   static void ptrLeave(void *data, wl_pointer *, uint32_t, wl_surface *sobre) {
     Impl *s = static_cast<Impl *>(data);
@@ -1813,6 +1872,7 @@ struct Overlay::Impl {
       return;
     }
     s->ratonDentro = false;
+    s->updatePadWindowHover();
     s->ratonX = s->ratonY = -1.0;
     s->hud.setMouse(-1.0f, -1.0f);
     if (s->tarjetaPuesta && s->hud.state().panel && s->hud.state().arrastrando < 0 && s->hud.state().moviendoFila < 0) {
@@ -2087,6 +2147,7 @@ struct Overlay::Impl {
     s->ratonY = s->oy + wl_fixed_to_double(sy) * s->escala;
     s->hud.setMouse((float)s->ratonX, (float)s->ratonY);
     if (s->hud.state().padWindowFrame.canvas.w > 0) {
+      s->updatePadWindowHover();
       if (s->padWindowDragPressed && std::hypot(wl_fixed_to_double(sx) - s->padWindowPressX,
                                                wl_fixed_to_double(sy) - s->padWindowPressY) >= 5.0) {
         s->padWindowDragPressed = false;
@@ -2542,15 +2603,23 @@ Hud &Overlay::hud() { return d->hud; }
 bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::string &title, bool flat) {
   if (!available() || frame.canvas.w <= 0 || frame.canvas.h <= 0 || d->cerrada) return false;
   Impl &s = *d;
+  const uint32_t layerType = frame.shade.w > 0 ? ZWLR_LAYER_SHELL_V1_LAYER_TOP : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+  const bool first = !s.layer;
   if (!s.layer) {
     s.eligeMonitor();
     if (!s.elegido || s.elegido->nombre != s.pistaMonitor) return false;
-    s.layer = zwlr_layer_shell_v1_get_layer_surface(s.shell, s.surf, s.elegido->obj,
-                                                  ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "odysseyvk");
+    if (!s.createPadWindowAnchor()) return false;
+    wl_surface *anchor = s.padWindowAnchor ? s.padWindowAnchor : s.surf;
+    s.layer = zwlr_layer_shell_v1_get_layer_surface(s.shell, anchor, s.elegido->obj, layerType, "odysseyvk");
     if (!s.layer) return false;
     zwlr_layer_surface_v1_add_listener(s.layer, &Impl::layerListener, d.get());
     s.capaEn = s.elegido->obj;
-    zwlr_layer_surface_v1_set_anchor(s.layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
+    uint32_t edges = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
+    if (s.padWindowAnchor) {
+      edges |= ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+      zwlr_layer_surface_v1_set_size(s.layer, 0, 0);
+    }
+    zwlr_layer_surface_v1_set_anchor(s.layer, edges);
     zwlr_layer_surface_v1_set_exclusive_zone(s.layer, -1);
     zwlr_layer_surface_v1_set_keyboard_interactivity(s.layer, 0);
   }
@@ -2560,6 +2629,11 @@ bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::strin
   if (s.viewport) renderScale = s.escala;
 #endif
   const auto &previous = state.padWindowFrame;
+  const bool layerChanged = !first && ((frame.shade.w > 0) != (previous.shade.w > 0));
+#ifdef ZWLR_LAYER_SURFACE_V1_SET_LAYER_SINCE_VERSION
+  if (layerChanged && s.capaVersion >= ZWLR_LAYER_SURFACE_V1_SET_LAYER_SINCE_VERSION)
+    zwlr_layer_surface_v1_set_layer(s.layer, layerType);
+#endif
   const bool resized = frame.canvas.w != previous.canvas.w || frame.canvas.h != previous.canvas.h;
   const bool moved = frame.canvas.x != previous.canvas.x || frame.canvas.y != previous.canvas.y;
   const bool redraw = !frame.sameContent(previous) || title != state.padWindowTitle || flat != state.pastilla2D ||
@@ -2573,16 +2647,23 @@ bool Overlay::showPadWindowFrame(const padframe::Layout &frame, const std::strin
   if (resized || !s.tarjetaPuesta) {
     s.supAncho = frame.canvas.w;
     s.supAlto = frame.canvas.h;
-    zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);
+    if (!s.padWindowAnchor) zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);
+#ifdef HAVE_FRACTIONAL_SCALE
+    if (s.padWindowAnchor && s.viewport) wp_viewport_set_destination(s.viewport, s.supAncho, s.supAlto);
+#endif
   }
-  if (moved || !s.tarjetaPuesta)
-    zwlr_layer_surface_v1_set_margin(s.layer, frame.canvas.y, 0, 0, frame.canvas.x);
+  if (moved || !s.tarjetaPuesta) s.placePadWindow(frame.canvas.x, frame.canvas.y);
   if (redraw) {
     s.bufAncho = std::max(1, (int)std::lround(s.supAncho * renderScale));
     s.bufAlto = std::max(1, (int)std::lround(s.supAlto * renderScale));
     s.sucio = true;
   }
-  if (resized || moved || !s.tarjetaPuesta) wl_surface_commit(s.surf);
+  if (s.padWindowAnchor) {
+    if (first || (!redraw && moved)) wl_surface_commit(s.padWindowAnchor);
+  } else if (resized || moved || first || layerChanged) {
+    wl_surface_commit(s.surf);
+  }
+  if (moved && !redraw) wl_display_flush(s.dpy);
   s.tarjetaPuesta = true;
   return true;
 }
