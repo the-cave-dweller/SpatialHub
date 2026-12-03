@@ -43,6 +43,9 @@ const Info &info(int store);
 int storeOf(const std::string &id);
 /* a game of a store other than Steam */
 bool isOther(const std::string &id);
+/* The owning game's identity from its process, including Heroic's native
+   game-scoped variables when its already-running client handles the launch. */
+std::string gameIdOfProcess(long pid);
 
 /* its program or its data are on the computer */
 bool installed(int store);
@@ -63,10 +66,14 @@ struct Game {
 /* the installed games of Heroic, Lutris and Faugus, and the whole library of Epic, GOG and Amazon (Steam's: prefs::juegosSteam) */
 std::vector<Game> games();
 
-/* starts it through its store, loose from this process */
+/* Starts it through its store. On success, err may carry a routing warning. */
 bool launch(const std::string &id, std::string *err = nullptr);
 /* what is run for it (for the log and the test) */
 std::vector<std::string> commandFor(const std::string &id);
+/* Prepare the selected game's launch without starting a process. Lutris reads
+   the identity from this game's YAML, including when its client is open. If
+   annotation is unavailable the command stays usable and err explains why. */
+bool prepareLaunch(const std::string &id, std::vector<std::string> &argv, std::string *err = nullptr);
 
 /* ---- Integraciones in the store's own fields ---- */
 /* the stores whose files Integraciones writes (Heroic, Lutris, Faugus); Epic, GOG and Amazon will take it when they launch (phase 3) */

@@ -14,7 +14,10 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <set>
+#include <string_view>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -42,14 +45,24 @@ bool isDir(const std::string &p) {
   struct stat sb;
   return !p.empty() && ::stat(p.c_str(), &sb) == 0 && S_ISDIR(sb.st_mode);
 }
+bool isFile(const std::string &p) {
+  struct stat sb;
+  return ::stat(p.c_str(), &sb) == 0 && S_ISREG(sb.st_mode);
+}
 bool readAll(const std::string &p, std::string &out) {
   out.clear();
   FILE *f = std::fopen(p.c_str(), "rbe");
   if (!f) return false;
   char b[65536];
   size_t n;
-  while ((n = std::fread(b, 1, sizeof b, f)) > 0 && out.size() < (64u << 20)) out.append(b, n);
+  int error = 0;
+  while ((n = std::fread(b, 1, sizeof b, f)) > 0) {
+    if (out.size() + n > (64u << 20)) { error = EFBIG; break; }
+    out.append(b, n);
+  }
+  if (std::ferror(f)) error = errno ? errno : EIO;
   std::fclose(f);
+  if (error) { out.clear(); errno = error; return false; }
   return true;
 }
 bool readJson(const std::string &p, json::Value &v) {
@@ -72,34 +85,49 @@ std::string inPath(const char *cmd) {
   }
   return "";
 }
+std::string xdgHome(const char *key, const char *fallback) {
+  const char *base = std::getenv(key);
+  return base && *base == '/' ? std::string(base) : home() + fallback;
+}
 bool hasFlatpak(const char *app) {
-  return isDir(home() + "/.local/share/flatpak/app/" + app) || isDir(std::string("/var/lib/flatpak/app/") + app);
+  const char *user = std::getenv("FLATPAK_USER_DIR");
+  const std::string dir = user && *user == '/' ? std::string(user) : xdgHome("XDG_DATA_HOME", "/.local/share") + "/flatpak";
+  return isDir(dir + "/app/" + app) || isDir(std::string("/var/lib/flatpak/app/") + app);
 }
 const char *kFlatpakId[kCount] = {"com.valvesoftware.Steam", "com.heroicgameslauncher.hgl", "net.lutris.Lutris", "io.github.Faugus.faugus-launcher", "", "", ""};
 const char *kProgram[kCount] = {"steam", "heroic", "lutris", "faugus-launcher", "", "", ""};
 
-/* where each store keeps its things: the native one first, then Flatpak's */
-std::string heroicDir() {
-  for (const std::string &d : {home() + "/.config/heroic", home() + "/.var/app/com.heroicgameslauncher.hgl/config/heroic"})
-    if (isDir(d)) return d;
-  return "";
-}
-std::string lutrisData() {
-  for (const std::string &d : {home() + "/.local/share/lutris", home() + "/.var/app/net.lutris.Lutris/data/lutris"})
-    if (isDir(d)) return d;
-  return "";
+const char *const heroicManifests[] = {"/legendaryConfig/legendary/installed.json", "/gog_store/installed.json",
+                                       "/nile_config/nile/installed.json", "/sideload_apps/library.json"};
+struct LauncherProfile {
+  std::string dir;
+  bool flatpak = false;
+};
+// Keep the existing native priority when both libraries exist. A leftover empty
+// directory is not a library. Never combine row IDs from two Lutris databases.
+LauncherProfile profileFor(int store) {
+  const bool config = store == kHeroic;
+  const std::string name = kProgram[store];
+  const std::string base = config ? xdgHome("XDG_CONFIG_HOME", "/.config") : xdgHome("XDG_DATA_HOME", "/.local/share");
+  const LauncherProfile native{base + "/" + name, false};
+  const LauncherProfile flat{home() + "/.var/app/" + kFlatpakId[store] + (config ? "/config/" : "/data/") + name, true};
+  for (const LauncherProfile &p : {native, flat}) {
+    if (store == kHeroic) {
+      for (const char *manifest : heroicManifests)
+        if (isFile(p.dir + manifest)) return p;
+    } else if (isFile(p.dir + (store == kLutris ? "/pga.db" : "/games.json"))) {
+      return p;
+    }
+  }
+  // Heroic may already have a game's settings before its first library refresh.
+  if (isDir(native.dir)) return native;
+  if (isDir(flat.dir)) return flat;
+  return {};
 }
 /* Lutris keeps the games' .yml in ~/.config/lutris/games if that folder exists, otherwise next to its data (its settings.py) */
-std::string lutrisGamesDir() {
-  const std::string data = lutrisData();
-  const bool flat = data.find("/.var/app/") != std::string::npos;
-  const std::string conf = flat ? home() + "/.var/app/net.lutris.Lutris/config/lutris" : home() + "/.config/lutris";
-  return (isDir(conf) ? conf : data) + "/games";
-}
-std::string faugusData() {
-  for (const std::string &d : {home() + "/.local/share/faugus-launcher", home() + "/.var/app/io.github.Faugus.faugus-launcher/data/faugus-launcher"})
-    if (isDir(d)) return d;
-  return "";
+std::string lutrisGamesDir(const LauncherProfile &p) {
+  const std::string conf = p.flatpak ? home() + "/.var/app/net.lutris.Lutris/config/lutris" : xdgHome("XDG_CONFIG_HOME", "/.config") + "/lutris";
+  return (isDir(conf) ? conf : p.dir) + "/games";
 }
 
 /* ---- SHA-256: Heroic names its cached images after the address's hash ---- */
@@ -223,6 +251,28 @@ bool validId(const std::string &s) {
     if (std::isspace(c) || c < 0x20 || c == '[' || c == ']' || c == '=' || c == '#') return false;
   return true;
 }
+bool fileName(const std::string &s) {
+  return !s.empty() && s != "." && s != ".." && s.find_first_of("/\\") == std::string::npos && s.find('\0') == std::string::npos;
+}
+bool fileId(const std::string &s) { return validId(s) && fileName(s); }
+bool heroicRunner(const std::string &s) { return s == "legendary" || s == "gog" || s == "nile" || s == "sideload"; }
+bool decimalId(const std::string &s) { return !s.empty() && s.find_first_not_of("0123456789") == std::string::npos; }
+std::string queryValue(const std::string &s) {
+  std::string out;
+  constexpr char hex[] = "0123456789ABCDEF";
+  for (unsigned char c : s) {
+    if (std::isalnum(c) || std::strchr("-._~", c)) out += (char)c;
+    else { out += '%'; out += hex[c >> 4]; out += hex[c & 15]; }
+  }
+  return out;
+}
+std::string identityAssignment(const std::string &id) {
+  const std::string key = "ODYSSEYVK_GAME_ID=";
+  if (id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_-.") == std::string::npos) return key + id;
+  std::string word = key + "'";
+  for (char c : id) word += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  return word + "'";
+}
 
 /* ---- Heroic ---- */
 const char *heroicDetail(const std::string &runner) {
@@ -241,7 +291,7 @@ std::string heroicCover(const std::string &dir, const json::Value &g) {
   return "";
 }
 void heroicGames(std::vector<Game> &out) {
-  const std::string dir = heroicDir();
+  const std::string dir = profileFor(kHeroic).dir;
   if (dir.empty()) return;
   /* when each one was last played: store/timestamp.json, by appName */
   std::map<std::string, long long> playedAt;
@@ -252,55 +302,57 @@ void heroicGames(std::vector<Game> &out) {
     const char *runner, *libraryFile, *listKey;
   };
   /* what is installed, per runner: Epic (legendary), GOG, Amazon (nile) and the ones added by hand (sideload) */
-  std::set<std::string> installedIds[4];
-  {
-    json::Value v;
-    if (readJson(dir + "/legendaryConfig/legendary/installed.json", v) && v.isObject())
-      for (const auto &f : v.fields) installedIds[0].insert(f.first);
-    if (readJson(dir + "/gog_store/installed.json", v))
-      if (const json::Value *a = v.get("installed"); a && a->isArray())
-        for (const json::Value &x : a->items) installedIds[1].insert(x.text("appName"));
-    if (readJson(dir + "/nile_config/nile/installed.json", v) && v.isArray())
-      for (const json::Value &x : v.items) installedIds[2].insert(x.text("id"));
-  }
   const Source sources[4] = {{"legendary", "/store_cache/legendary_library.json", "library"},
                              {"gog", "/store_cache/gog_library.json", "games"},
                              {"nile", "/store_cache/nile_library.json", "library"},
                              {"sideload", "/sideload_apps/library.json", "games"}};
   for (int s = 0; s < 4; s++) {
+    std::map<std::string, std::string> installed;
+    if (s != 3) {
+      json::Value manifest;
+      if (!readJson(dir + heroicManifests[s], manifest)) continue;
+      auto remember = [&](const std::string &app, const json::Value &entry) {
+        if (entry.isObject() && fileId(app) && !entry.flag("is_dlc")) installed.emplace(app, entry.text("title"));
+      };
+      if (s == 0) {
+        for (const auto &f : manifest.fields) remember(f.first, f.second);
+      } else {
+        const json::Value *list = s == 1 ? manifest.get("installed") : &manifest;
+        if (list && list->isArray())
+          for (const auto &entry : list->items) remember(entry.text(s == 1 ? "appName" : "id"), entry);
+      }
+      if (installed.empty()) continue;
+    }
+    auto add = [&](const std::string &app, const std::string &title, const std::string &cover) {
+      Game j;
+      j.store = kHeroic;
+      j.id = std::string("heroic:") + sources[s].runner + ":" + app;
+      j.name = title.empty() ? app : title;
+      if (const auto it = playedAt.find(app); it != playedAt.end()) j.lastPlayed = it->second;
+      j.cover = cover;
+      j.detail = heroicDetail(sources[s].runner);
+      out.push_back(std::move(j));
+    };
     json::Value lib;
     std::set<std::string> seen;
     if (readJson(dir + sources[s].libraryFile, lib))
       if (const json::Value *a = lib.get(sources[s].listKey); a && a->isArray())
         for (const json::Value &g : a->items) {
           const std::string app = g.text("app_name");
-          const bool isInstalled = s == 3 ? g.flag("is_installed") : installedIds[s].count(app) > 0;
-          if (!isInstalled || !validId(app) || seen.count(app)) continue;
+          const auto record = installed.find(app);
+          const bool isInstalled = s == 3 ? g.flag("is_installed") : record != installed.end();
+          if (!isInstalled || !fileId(app) || seen.count(app)) continue;
+          seen.insert(app);
           const json::Value *dlc = g.get("install");
           if (dlc && dlc->flag("is_dlc")) continue;
-          seen.insert(app);
-          Game j;
-          j.store = kHeroic, j.id = std::string("heroic:") + sources[s].runner + ":" + app;
-          j.name = g.text("title").empty() ? app : g.text("title");
-          j.lastPlayed = playedAt.count(app) ? playedAt[app] : 0;
-          j.cover = heroicCover(dir, g);
-          j.detail = heroicDetail(sources[s].runner);
-          out.push_back(j);
+          std::string title = g.text("title");
+          if (title.empty() && record != installed.end()) title = record->second;
+          add(app, title, heroicCover(dir, g));
         }
-    /* Epic's installed ones that the library's cache does not have yet: their name from installed.json */
-    if (s == 0) {
-      json::Value v;
-      if (readJson(dir + "/legendaryConfig/legendary/installed.json", v) && v.isObject())
-        for (const auto &f : v.fields) {
-          if (seen.count(f.first) || !validId(f.first) || f.second.flag("is_dlc")) continue;
-          Game j;
-          j.store = kHeroic, j.id = "heroic:legendary:" + f.first;
-          j.name = f.second.text("title").empty() ? f.first : f.second.text("title");
-          j.lastPlayed = playedAt.count(f.first) ? playedAt[f.first] : 0;
-          j.detail = "Epic";
-          out.push_back(j);
-        }
-    }
+    // The metadata cache can be missing, stale or mid-refresh. The install
+    // manifest still identifies the same game and its per-game settings.
+    for (const auto &[app, title] : installed)
+      if (!seen.count(app)) add(app, title, {});
   }
 }
 
@@ -309,13 +361,14 @@ struct SqliteLib {
   void *lib = nullptr;
   int (*open_v2)(const char *, void **, int, const char *) = nullptr;
   int (*prepare_v2)(void *, const char *, int, void **, const char **) = nullptr;
+  int (*bind_int64)(void *, int, long long) = nullptr;
   int (*step)(void *) = nullptr;
   const unsigned char *(*column_text)(void *, int) = nullptr;
   long long (*column_int64)(void *, int) = nullptr;
   int (*finalize)(void *) = nullptr;
   int (*close)(void *) = nullptr;
   int (*busy_timeout)(void *, int) = nullptr;
-  bool ok() const { return lib && open_v2 && prepare_v2 && step && column_text && column_int64 && finalize && close; }
+  bool ok() const { return lib && open_v2 && prepare_v2 && bind_int64 && step && column_text && column_int64 && finalize && close; }
 };
 const SqliteLib &sqliteLib() {
   static SqliteLib s = [] {
@@ -324,6 +377,7 @@ const SqliteLib &sqliteLib() {
     if (!q.lib) return q;
     q.open_v2 = (int (*)(const char *, void **, int, const char *))::dlsym(q.lib, "sqlite3_open_v2");
     q.prepare_v2 = (int (*)(void *, const char *, int, void **, const char **))::dlsym(q.lib, "sqlite3_prepare_v2");
+    q.bind_int64 = (int (*)(void *, int, long long))::dlsym(q.lib, "sqlite3_bind_int64");
     q.step = (int (*)(void *))::dlsym(q.lib, "sqlite3_step");
     q.column_text = (const unsigned char *(*)(void *, int))::dlsym(q.lib, "sqlite3_column_text");
     q.column_int64 = (long long (*)(void *, int))::dlsym(q.lib, "sqlite3_column_int64");
@@ -338,9 +392,10 @@ struct LutrisRow {
   std::string id, name, slug, runner, configpath;
   long long ultima = 0;
 };
-std::vector<LutrisRow> lutrisRows() {
+std::vector<LutrisRow> lutrisRows(const std::string &data, const std::string &id = {}) {
   std::vector<LutrisRow> out;
-  const std::string db = lutrisData() + "/pga.db";
+  if (data.empty()) return out;
+  const std::string db = data + "/pga.db";
   const SqliteLib &q = sqliteLib();
   if (!exists(db) || !q.ok()) return out;
   void *h = nullptr;
@@ -350,8 +405,10 @@ std::vector<LutrisRow> lutrisRows() {
   }
   if (q.busy_timeout) q.busy_timeout(h, 300);
   void *st = nullptr;
-  const char *sql = "SELECT id, name, slug, runner, configpath, lastplayed FROM games WHERE installed = 1";
-  if (q.prepare_v2(h, sql, -1, &st, nullptr) == 0 && st) {
+  std::string sql = "SELECT id, name, slug, runner, configpath, lastplayed FROM games WHERE installed = 1";
+  if (!id.empty()) sql += " AND id = ?";
+  if (q.prepare_v2(h, sql.c_str(), -1, &st, nullptr) == 0 && st) {
+    if (!id.empty()) q.bind_int64(st, 1, std::strtoll(id.c_str(), nullptr, 10));
     auto col = [&](int c) {
       const unsigned char *t = q.column_text(st, c);
       return t ? std::string((const char *)t) : std::string();
@@ -367,9 +424,9 @@ std::vector<LutrisRow> lutrisRows() {
   return out;
 }
 void lutrisGames(std::vector<Game> &out) {
-  const std::string data = lutrisData();
+  const std::string data = profileFor(kLutris).dir;
   if (data.empty()) return;
-  for (const LutrisRow &f : lutrisRows()) {
+  for (const LutrisRow &f : lutrisRows(data)) {
     /* Steam's games in Lutris are already in Steam's list */
     if (f.runner == "steam" || f.id.empty() || !validId(f.id)) continue;
     Game j;
@@ -385,20 +442,24 @@ void lutrisGames(std::vector<Game> &out) {
     out.push_back(j);
   }
 }
-std::string lutrisConfig(const std::string &dbId) {
-  for (const LutrisRow &f : lutrisRows())
-    if (f.id == dbId) return f.configpath.empty() ? "" : lutrisGamesDir() + "/" + f.configpath + ".yml";
+std::string lutrisConfig(const LauncherProfile &profile, const std::string &dbId, std::string *binding = nullptr) {
+  if (!decimalId(dbId)) return {};
+  for (const LutrisRow &f : lutrisRows(profile.dir, dbId)) {
+    if (f.id != dbId || f.runner == "steam" || !fileName(f.configpath)) continue;
+    if (binding) *binding = (profile.flatpak ? "flatpak/" : "native/") + f.configpath;
+    return lutrisGamesDir(profile) + "/" + f.configpath + ".yml";
+  }
   return "";
 }
 
 /* ---- Faugus Launcher: games.json ---- */
 std::string faugusJson() {
-  const std::string d = faugusData();
+  const std::string d = profileFor(kFaugus).dir;
   return d.empty() ? "" : d + "/games.json";
 }
 void faugusGames(std::vector<Game> &out) {
   json::Value v;
-  const std::string d = faugusData();
+  const std::string d = profileFor(kFaugus).dir;
   if (d.empty() || !readJson(d + "/games.json", v) || !v.isArray()) return;
   for (const json::Value &g : v.items) {
     const std::string gid = g.text("gameid");
@@ -417,6 +478,7 @@ void faugusGames(std::vector<Game> &out) {
 /* ---- a minimal YAML for Lutris's .yml: block mappings with plain or quoted values, as PyYAML writes them ---- */
 struct Yaml {
   std::vector<std::string> l;
+  enum class Identity { Existing, Added, Unsupported, Conflict };
 
   static int indentOf(const std::string &s) {
     int n = 0;
@@ -578,6 +640,95 @@ struct Yaml {
     int at = i + 1;
     for (const auto &p : m) l.insert(l.begin() + at++, "    " + p.first + ": " + quote(p.second));
   }
+  // Read a literal from a flat flow mapping without ever rewriting it. Leave
+  // nested mappings, aliases and other YAML representations to Lutris.
+  static std::optional<std::string> flowGameId(const std::string &flow) {
+    if (flow.empty() || flow.front() != '{') return {};
+    size_t start = 1;
+    char quote = 0;
+    for (size_t i = start; i < flow.size(); ++i) {
+      const char c = flow[i];
+      if (quote) {
+        if (c == '\\' && quote == '"') ++i;
+        else if (c == quote) quote = 0;
+        continue;
+      }
+      if (c == '\'' || c == '"') { quote = c; continue; }
+      if (c == '{' || c == '[' || c == '#') return {};
+      if (c != ',' && c != '}') continue;
+      const std::string entry = flow.substr(start, i - start);
+      const size_t colon = entry.find(':');
+      if (colon == std::string::npos) return {};
+      const std::string name = trimmed(entry.substr(0, colon));
+      if (name == "ODYSSEYVK_GAME_ID" || name == "'ODYSSEYVK_GAME_ID'" || name == "\"ODYSSEYVK_GAME_ID\"") {
+        std::string value = trimmed(entry.substr(colon + 1));
+        if (value.size() >= 2 && (value.front() == '\'' || value.front() == '"') && value.front() == value.back())
+          value = value.substr(1, value.size() - 2);
+        if (value.empty() || (validId(value) && isOther(value))) return value;
+        return {};
+      }
+      if (c == '}') break;
+      start = i + 1;
+    }
+    return {};
+  }
+  std::optional<std::string> storedGameId() const {
+    const std::string env = get("system", "env");
+    if (!env.empty() && env.front() == '{') return flowGameId(env);
+    for (const auto &entry : mapping("system", "env"))
+      if (entry.first == "ODYSSEYVK_GAME_ID") return entry.second;
+    return {};
+  }
+  // Add one game-scoped variable without rewriting the user's environment
+  // values or their comments. Lutris writes these mappings in block style.
+  Identity identifyLutrisGame(const std::string &id) {
+    if (const auto existing = storedGameId()) {
+      if (existing->empty()) return Identity::Unsupported;
+      return *existing == id ? Identity::Existing : Identity::Conflict;
+    }
+    auto blockKeys = [&](int begin, int end, int indent) {
+      for (int i = begin; i < end;) {
+        if (blank(l[i])) { ++i; continue; }
+        const size_t colon = l[i].find(':');
+        if (indentOf(l[i]) != indent || colon == std::string::npos) return false;
+        const std::string key = l[i].substr(indent, colon - indent);
+        if (key.empty() || key.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos)
+          return false;
+        i = endOf(i);
+      }
+      return true;
+    };
+    auto openMapping = [&](int i) {
+      std::string &line = l[(size_t)i];
+      const size_t colon = line.find(':');
+      const std::string tail = trimmed(line.substr(colon + 1));
+      if (tail.empty() || tail.front() == '#') return true;
+      if (tail.compare(0, 2, "{}") != 0) return false;
+      const std::string comment = trimmed(tail.substr(2));
+      if (!comment.empty() && comment.front() != '#') return false;
+      line.erase(line.find("{}", colon), 2);
+      return true;
+    };
+    int end;
+    int sys = section("system", end);
+    if (sys < 0) {
+      if (!blockKeys(0, (int)l.size(), 0)) return Identity::Unsupported;
+      l.push_back("system:");
+      sys = (int)l.size() - 1;
+      end = (int)l.size();
+    }
+    if (!openMapping(sys)) return Identity::Unsupported;
+    int env = key(sys + 1, end, 2, "env");
+    if (env < 0) {
+      if (!blockKeys(sys + 1, end, 2)) return Identity::Unsupported;
+      env = end;
+      l.insert(l.begin() + env, "  env:");
+    }
+    if (!openMapping(env)) return Identity::Unsupported;
+    if (!blockKeys(env + 1, endOf(env), 4)) return Identity::Unsupported;
+    l.insert(l.begin() + endOf(env), "    ODYSSEYVK_GAME_ID: " + quote(id));
+    return Identity::Added;
+  }
 };
 
 /* ---- what of ours goes in each store's fields ---- */
@@ -593,7 +744,7 @@ Pieces piecesFor(const std::string &id, const integ::Recipe &r, int store) {
   p.none = false;
   std::vector<std::string> vars = r.vars;
   /* so that `spatialhub game` and the viewer know which game it is: Steam gives SteamAppId, the others nothing of the sort */
-  vars.push_back("ODYSSEYVK_GAME_ID=" + id);
+  vars.push_back(identityAssignment(id));
   /* Faugus puts its field in a shell line after its own: `env` keeps it valid behind whatever the user had there */
   if (r.gamescope || store == kFaugus) {
     p.front.push_back("env " + join(vars));
@@ -627,6 +778,8 @@ std::string gsRest(const integ::Recipe &r, bool conEscala) {
 /* (1.98) what Integraciones puts in front of a game SpatialHub launches itself (Epic, GOG, Amazon): as in Steam's line, gamescope
    with its «--», then `env` with the variables and the commands */
 std::string accountWrapper(const std::string &id, const integ::Recipe &r) {
+  // Direct account tools apply this to the game, even with all effects off.
+  if (r.empty()) return "env " + identityAssignment(id);
   const Pieces p = piecesFor(id, r, kFaugus);   /* the variables with `env`, as Faugus takes them */
   return r.gamescope ? join({gamescopeLine(r), join(p.front)}) : join(p.front);
 }
@@ -634,7 +787,7 @@ std::string accountWrapper(const std::string &id, const integ::Recipe &r) {
 /* what was put the last time, from integraciones.conf: {"env":[…],"wrap":[…],"pre":"…","args":"…","gs":true} */
 struct Written {
   std::vector<std::string> env, wrap;
-  std::string pre, args;
+  std::string pre, args, lutrisGame;
   bool gs = false;
 };
 Written parseWritten(const std::string &s) {
@@ -645,6 +798,7 @@ Written parseWritten(const std::string &s) {
     if (const json::Value *a = v.get(k); a && a->isArray())
       for (const json::Value &x : a->items) (k[0] == 'e' ? e.env : e.wrap).push_back(x.s);
   e.pre = v.text("pre"), e.args = v.text("args"), e.gs = v.flag("gs");
+  e.lutrisGame = v.text("lutrisGame");
   return e;
 }
 std::string serializeWritten(const Written &e) {
@@ -658,6 +812,7 @@ std::string serializeWritten(const Written &e) {
   if (!e.pre.empty()) v.at("pre") = json::Value::str(e.pre);
   if (!e.args.empty()) v.at("args") = json::Value::str(e.args);
   if (e.gs) v.at("gs") = json::Value::boolean(true);
+  if (!e.lutrisGame.empty()) v.at("lutrisGame") = json::Value::str(e.lutrisGame);
   return json::write(v, 0);
 }
 
@@ -799,7 +954,7 @@ void applyFaugus(json::Value &g, const std::string &id, const integ::Recipe &r, 
 /* the store's file for a game, read (Heroic's, made in memory if it is not there yet) */
 struct StoreFile {
   int store = -1;
-  std::string path, original;
+  std::string path, original, lutrisGame;
   json::Value doc;   /* Heroic, Faugus */
   Yaml yaml;         /* Lutris */
   json::Value *game = nullptr;   /* Faugus: the game's object inside the list */
@@ -807,18 +962,19 @@ struct StoreFile {
   bool ok = false;
   std::string err;
 };
-StoreFile openFile(const std::string &id) {
+StoreFile openFile(const std::string &id, const LauncherProfile *profile = nullptr) {
   StoreFile a;
   a.store = storeOf(id);
   if (a.store == kHeroic) {
     const std::vector<std::string> v = idParts(id, 3);
-    const std::string dir = heroicDir();
-    if (v.size() != 3 || dir.empty()) {
+    const std::string dir = profileFor(kHeroic).dir;
+    if (v.size() != 3 || !heroicRunner(v[1]) || !fileId(v[2]) || dir.empty()) {
       a.err = "Heroic";
       return a;
     }
     a.app = v[2], a.path = dir + "/GamesConfig/" + v[2] + ".json";
     if (!readAll(a.path, a.original)) {
+      if (errno != ENOENT) { a.err = a.path + ": " + std::strerror(errno); return a; }
       a.doc = json::Value::object();
       a.doc.at(a.app) = json::Value::object();
       a.doc.at("version") = json::Value::str("v0");
@@ -830,7 +986,7 @@ StoreFile openFile(const std::string &id) {
     a.ok = json::parse(a.original, a.doc, &e) && a.doc.isObject();
     if (!a.ok) a.err = a.path + ": " + e;
   } else if (a.store == kLutris) {
-    a.path = lutrisConfig(idParts(id, 2).back());
+    a.path = lutrisConfig(profile ? *profile : profileFor(kLutris), idParts(id, 2).back(), &a.lutrisGame);
     if (a.path.empty() || !readAll(a.path, a.original)) {
       a.err = a.path.empty() ? std::string("Lutris: pga.db") : a.path;
       return a;
@@ -852,6 +1008,19 @@ StoreFile openFile(const std::string &id) {
   }
   return a;
 }
+// A Lutris database can reuse its numeric row. Older records have no profile
+// or config key, but a previously managed YAML carries the exact game's ID.
+bool ownsLutrisFile(const StoreFile &a, const std::string &id, const std::string &written) {
+  if (a.store != kLutris) return true;
+  const auto marker = a.yaml.storedGameId();
+  if (marker && *marker != id) return false;
+  if (written.empty()) return true;
+  const Written old = parseWritten(written);
+  if (!old.lutrisGame.empty()) return old.lutrisGame == a.lutrisGame;
+  if (marker) return true;
+  const auto prefix = words(a.yaml.get("system", "prefix_command"));
+  return std::find(prefix.begin(), prefix.end(), "ODYSSEYVK_GAME_ID=" + id) != prefix.end();
+}
 /* what the file would say with `r` applied, and what was put */
 std::string applied(StoreFile &a, const std::string &id, const integ::Recipe &r, const Written &before, Written &now) {
   if (a.store == kHeroic) {
@@ -860,6 +1029,7 @@ std::string applied(StoreFile &a, const std::string &id, const integ::Recipe &r,
   }
   if (a.store == kLutris) {
     applyLutris(a.yaml, id, r, before, now);
+    now.lutrisGame = a.lutrisGame;
     return a.yaml.text();
   }
   applyFaugus(*a.game, id, r, before, now);
@@ -877,28 +1047,63 @@ std::string normalized(const StoreFile &a) {
   return a.store == kHeroic ? json::write(v, 2) + "\n" : json::write(v, 4);
 }
 
-bool writeFile(const std::string &path, const std::string &txt, std::string *err) {
+bool writeFile(const std::string &path, const std::string &txt, std::string *err, const std::string *expected = nullptr) {
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
   struct stat sb;
-  const mode_t modo = ::stat(path.c_str(), &sb) == 0 ? (sb.st_mode & 0777) : 0644;
-  const std::string tmp = path + ".odysseyvk-new";
-  FILE *f = std::fopen(tmp.c_str(), "we");
-  if (!f) {
-    if (err) *err = tmp + ": " + std::strerror(errno);
+  const mode_t modo = ::stat(path.c_str(), &sb) == 0 ? (sb.st_mode & 0777) : (expected ? 0644 : 0600);
+  std::string tmp = path + ".odysseyvk-XXXXXX";
+  const int fd = ::mkostemp(tmp.data(), O_CLOEXEC);
+  if (fd < 0) {
+    if (err) *err = path + ": " + std::strerror(errno);
     return false;
   }
-  const bool bien = std::fwrite(txt.data(), 1, txt.size(), f) == txt.size();
-  std::fflush(f);
-  ::fsync(::fileno(f));
-  std::fclose(f);
-  ::chmod(tmp.c_str(), modo);
-  if (!bien || ::rename(tmp.c_str(), path.c_str()) != 0) {
-    if (err) *err = path + ": " + std::strerror(errno);
+  int error = 0;
+  size_t done = 0;
+  while (done < txt.size()) {
+    const ssize_t n = ::write(fd, txt.data() + done, txt.size() - done);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) { error = n < 0 ? errno : EIO; break; }
+    done += (size_t)n;
+  }
+  if (!error && (::fchmod(fd, modo) != 0 || ::fsync(fd) != 0)) error = errno;
+  if (::close(fd) != 0 && !error) error = errno;
+  if (!error && expected) {
+    std::string current;
+    const bool found = readAll(path, current);
+    if (found ? current != *expected : errno != ENOENT || !expected->empty()) error = EAGAIN;
+  }
+  if (!error && ::rename(tmp.c_str(), path.c_str()) != 0) error = errno;
+  if (error) {
+    if (err) *err = path + ": " + std::strerror(error);
     ::unlink(tmp.c_str());
     return false;
   }
   return true;
+}
+
+// Readers need no lock. Serialize SpatialHub's read-modify-write operations
+// across the panel and service, including the single-game launch preparation.
+struct StoreWriteLock {
+  int fd = -1;
+  bool acquire(std::string *err, bool wait = true) {
+    const std::string dir = rutaEstadoOdyssey("stores");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd >= 0 && ::flock(fd, wait ? LOCK_EX : LOCK_EX | LOCK_NB) == 0) return true;
+    if (err) *err = dir + ": " + std::strerror(errno);
+    return false;
+  }
+  ~StoreWriteLock() { if (fd >= 0) ::close(fd); }
+};
+bool saveStoreFile(const StoreFile &a, const std::string &txt, std::string *err) {
+  if (!a.original.empty()) {
+    const std::string name = std::string(info(a.store).key) + "-" + std::filesystem::path(a.path).filename().string() + ".original";
+    const std::string copyPath = rutaEstadoOdyssey("stores") + "/" + name;
+    if (!exists(copyPath) && !writeFile(copyPath, a.original, err)) return false;
+  }
+  return writeFile(a.path, txt, err, &a.original);
 }
 
 }  // namespace
@@ -916,11 +1121,34 @@ int storeOf(const std::string &id) {
 
 bool isOther(const std::string &id) { return storeOf(id) > kSteam; }
 
+std::string gameIdOfProcess(long pid) {
+  std::string environment;
+  if (pid <= 0 || !readSmallFile("/proc/" + std::to_string(pid) + "/environ", environment)) return {};
+  std::string id, app, runner;
+  for (size_t pos = 0; pos < environment.size();) {
+    size_t end = environment.find('\0', pos);
+    if (end == std::string::npos) end = environment.size();
+    std::string_view entry(environment.data() + pos, end - pos);
+    const size_t equal = entry.find('=');
+    if (equal != entry.npos) {
+      const auto key = entry.substr(0, equal), value = entry.substr(equal + 1);
+      if (key == "ODYSSEYVK_GAME_ID") id = value;
+      else if (key == "HEROIC_APP_NAME") app = value;
+      else if (key == "HEROIC_APP_RUNNER") runner = value;
+    }
+    pos = end + 1;
+  }
+  if (validId(id) && isOther(id)) return id;
+  // Heroic supplies both values to this game, even on a warm URI launch.
+  if (heroicRunner(runner) && fileId(app)) return "heroic:" + runner + ":" + app;
+  return {};
+}
+
 bool installed(int t) {
   if (t >= kEpic && t <= kAmazon) return accounts::available(t - kEpic);   /* (1.98) its tool is there */
   if (t <= kSteam || t >= kCount) return t == kSteam;
   if (!inPath(kProgram[t]).empty() || hasFlatpak(kFlatpakId[t])) return true;
-  return t == kHeroic ? !heroicDir().empty() : t == kLutris ? !lutrisData().empty() : !faugusData().empty();
+  return !profileFor(t).dir.empty();
 }
 
 bool isOpen(int t) {
@@ -1003,41 +1231,106 @@ std::vector<Game> games() {
 
 bool writable(int store) { return store == kHeroic || store == kLutris || store == kFaugus; }
 
+static std::vector<std::string> launcherCommand(const std::string &id, int t, const LauncherProfile &profile) {
+  if (profile.dir.empty()) return {};
+  std::vector<std::string> args;
+  std::string url;
+  if (t == kHeroic) {
+    const std::vector<std::string> v = idParts(id, 3);
+    if (v.size() != 3 || !heroicRunner(v[1]) || !fileId(v[2])) return {};
+    /* as Heroic's own shortcuts do: its program, without its window, with the game's address */
+    url = "heroic://launch?appName=" + queryValue(v[2]) + "&runner=" + v[1];
+    args = {"--no-gui", "--no-sandbox", url};
+  } else if (t == kLutris) {
+    if (!decimalId(idParts(id, 2).back())) return {};
+    url = "lutris:rungameid/" + idParts(id, 2).back();
+    args = {url};
+  } else {
+    args = {"--game", idParts(id, 2).back()};
+  }
+  std::vector<std::string> cmd;
+  if (profile.flatpak) {
+    if (inPath("flatpak").empty()) return {};
+    cmd = {"flatpak", "run"};
+    if (t == kFaugus) {
+      cmd.push_back("--env=ODYSSEYVK_GAME_ID=" + id);
+      cmd.push_back("--command=/app/bin/faugus-launcher");
+    }
+    cmd.push_back(kFlatpakId[t]);
+  } else if (!inPath(kProgram[t]).empty()) {
+    if (t == kFaugus) cmd = {"env", "ODYSSEYVK_GAME_ID=" + id};
+    cmd.push_back(kProgram[t]);
+  } else {
+    // A native AppImage may only register a URI handler. With a competing
+    // Flatpak the handler could open a different library for the same user.
+    if (!url.empty() && !hasFlatpak(kFlatpakId[t]) && !isDir(home() + "/.var/app/" + kFlatpakId[t]) && !inPath("xdg-open").empty())
+      return {"xdg-open", url};
+    return {};
+  }
+  cmd.insert(cmd.end(), args.begin(), args.end());
+  return cmd;
+}
 std::vector<std::string> commandFor(const std::string &id) {
   const int t = storeOf(id);
-  if (t >= kEpic && t <= kAmazon) {   /* (1.98) through its own tool, with Integraciones in its --wrapper */
+  if (t >= kEpic && t <= kAmazon) {
     const integ::Recipe r = integ::recipeOf(integ::cargar(), id);
     return accounts::launchCommand(id, accountWrapper(id, r), piecesFor(id, r, kFaugus).args);
   }
-  if (t == kHeroic) {
-    const std::vector<std::string> v = idParts(id, 3);
-    if (v.size() != 3) return {};
-    /* as Heroic's own shortcuts do: its program, without its window, with the game's address */
-    const std::string url = "heroic://launch?appName=" + v[2] + "&runner=" + v[1];
-    if (!inPath("heroic").empty()) return {"heroic", "--no-gui", "--no-sandbox", url};
-    if (hasFlatpak(kFlatpakId[kHeroic])) return {"flatpak", "run", kFlatpakId[kHeroic], "--no-gui", "--no-sandbox", url};
-    return {"xdg-open", url};
-  }
-  if (t == kLutris) {
-    const std::string url = "lutris:rungameid/" + idParts(id, 2).back();
-    if (!inPath("lutris").empty()) return {"lutris", url};
-    if (hasFlatpak(kFlatpakId[kLutris])) return {"flatpak", "run", kFlatpakId[kLutris], url};
-    return {"xdg-open", url};
-  }
-  if (t == kFaugus) {
-    const std::string gid = idParts(id, 2).back();
-    if (!inPath("faugus-launcher").empty()) return {"faugus-launcher", "--game", gid};
-    if (hasFlatpak(kFlatpakId[kFaugus])) return {"flatpak", "run", "--command=/app/bin/faugus-launcher", kFlatpakId[kFaugus], "--game", gid};
-  }
-  return {};
+  return writable(t) ? launcherCommand(id, t, profileFor(t)) : std::vector<std::string>{};
 }
 
-bool launch(const std::string &id, std::string *err) {
-  const std::vector<std::string> argv = commandFor(id);
+bool prepareLaunch(const std::string &id, std::vector<std::string> &argv, std::string *err) {
+  if (err) err->clear();
+  const bool lutris = storeOf(id) == kLutris;
+  const LauncherProfile profile = lutris ? profileFor(kLutris) : LauncherProfile{};
+  argv = lutris ? launcherCommand(id, kLutris, profile) : commandFor(id);
   if (argv.empty()) {
     if (err) *err = id;
     return false;
   }
+  if (!lutris) return true;
+  auto withoutRouting = [&](const std::string &why) {
+    if (err) *err = "Lutris: " + id + ": output routing could not be attached (" + why + ")";
+    return true;
+  };
+  StoreWriteLock lock;
+  std::string lockError;
+  const bool locked = lock.acquire(&lockError, false);
+  StoreFile a = openFile(id, &profile);
+  const integ::Estado settings = integ::cargar();
+  const auto game = settings.juegos.find(id);
+  const std::string written = game == settings.juegos.end() ? "" : game->second.written;
+  const std::string bound = parseWritten(written).lutrisGame;
+  if (!bound.empty() && !a.lutrisGame.empty() && bound != a.lutrisGame) {
+    if (err) *err = "Lutris: " + id + ": game profile changed (" + bound + " / " + a.lutrisGame + ")";
+    argv.clear();
+    return false;
+  }
+  if (!a.ok) return withoutRouting(a.err);
+  const bool owned = ownsLutrisFile(a, id, written);
+  const auto status = a.yaml.identifyLutrisGame(id);
+  if (status == Yaml::Identity::Conflict) {
+    if (err) *err = "Lutris: " + id + ": conflicting ODYSSEYVK_GAME_ID in " + a.path;
+    argv.clear();
+    return false;
+  }
+  if (status == Yaml::Identity::Existing) return true;
+  if (!owned || status == Yaml::Identity::Unsupported) return withoutRouting(a.path);
+  if (!locked) return withoutRouting(lockError);
+  if (::access(a.path.c_str(), W_OK) != 0) return withoutRouting(a.path + ": " + std::strerror(errno));
+  std::string failure;
+  return saveStoreFile(a, a.yaml.text(), &failure) || withoutRouting(failure);
+}
+
+bool launch(const std::string &id, std::string *err) {
+  std::vector<std::string> argv;
+  std::string message;
+  if (!prepareLaunch(id, argv, &message)) {
+    if (err) *err = message;
+    return false;
+  }
+  if (err) *err = message;
+  if (!message.empty()) std::fprintf(stderr, "[stores] %s\n", message.c_str());
   const pid_t pid = ::fork();
   if (pid < 0) {
     if (err) *err = std::strerror(errno);
@@ -1066,9 +1359,10 @@ std::string fileOf(const std::string &id) {
   const int t = storeOf(id);
   if (t == kHeroic) {
     const std::vector<std::string> v = idParts(id, 3);
-    return v.size() == 3 && !heroicDir().empty() ? heroicDir() + "/GamesConfig/" + v[2] + ".json" : "";
+    const std::string dir = profileFor(kHeroic).dir;
+    return v.size() == 3 && heroicRunner(v[1]) && fileId(v[2]) && !dir.empty() ? dir + "/GamesConfig/" + v[2] + ".json" : "";
   }
-  if (t == kLutris) return lutrisConfig(idParts(id, 2).back());
+  if (t == kLutris) return lutrisConfig(profileFor(kLutris), idParts(id, 2).back());
   if (t == kFaugus) return faugusJson();
   return "";
 }
@@ -1077,7 +1371,7 @@ std::vector<Field> fields(const std::string &id, const integ::Recipe &r) {
   std::vector<Field> c;
   const int t = storeOf(id);
   if (t >= kEpic && t <= kAmazon) {   /* (1.98) launched from here: in its tool's command */
-    const std::string tool = accounts::tool(t - kEpic), w = accounts::wrapperFor(id, accountWrapper(id, r));
+    const std::string tool = accounts::tool(t - kEpic), w = accounts::wrapperFor(id, r.empty() ? "" : accountWrapper(id, r));
     if (!w.empty()) c.push_back({tool + " launch --wrapper", w});
     const std::string args = piecesFor(id, r, kFaugus).args;
     if (!args.empty() && t == kEpic) c.push_back({tool + " launch … ", args});
@@ -1107,8 +1401,10 @@ std::vector<Field> fields(const std::string &id, const integ::Recipe &r) {
 
 bool upToDate(const std::string &id, const integ::Recipe &r, const std::string &written) {
   if (!writable(storeOf(id))) return true;   /* nothing of ours goes in a file of Epic's, GOG's or Amazon's */
+  if (r.empty() && written.empty()) return true;
   StoreFile a = openFile(id);
   if (!a.ok) return r.empty();
+  if (!ownsLutrisFile(a, id, written)) return false;
   Written now;
   const Written before = parseWritten(written);
   const std::string after = applied(a, id, r, before, now);
@@ -1118,9 +1414,16 @@ bool upToDate(const std::string &id, const integ::Recipe &r, const std::string &
 }
 
 bool write(const std::string &id, const integ::Recipe &r, std::string &written, std::string *err) {
+  if (r.empty() && written.empty() && writable(storeOf(id))) return true;
+  StoreWriteLock lock;
+  if (!lock.acquire(err)) return false;
   StoreFile a = openFile(id);
   if (!a.ok) {
     if (err) *err = a.err;
+    return false;
+  }
+  if (!ownsLutrisFile(a, id, written)) {
+    if (err) *err = "Lutris: " + id + " / " + a.path;
     return false;
   }
   Written now;
@@ -1133,16 +1436,7 @@ bool write(const std::string &id, const integ::Recipe &r, std::string &written, 
     written = serializeWritten(now);
     return true;
   }
-  /* the first time a file of that store is touched, a copy of it, for ever */
-  if (!a.original.empty()) {
-    const std::string dir = rutaEstadoOdyssey("stores");
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    std::string name = std::string(info(a.store).key) + "-" + std::filesystem::path(a.path).filename().string();
-    const std::string copyPath = dir + "/" + name + ".original";
-    if (!exists(copyPath)) writeFile(copyPath, a.original, nullptr);
-  }
-  if (!writeFile(a.path, txt, err)) return false;
+  if (!saveStoreFile(a, txt, err)) return false;
   written = serializeWritten(now);
   std::printf("[stores] %s: written to %s\n", id.c_str(), a.path.c_str());
   std::fflush(stdout);
