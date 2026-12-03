@@ -8059,6 +8059,8 @@ static int cmdServe(int argc, char **argv) {
   bool focoJuegoDicho = false;
   bool videoFocusDone = false;   /* (v1.67) the keyboard was already handed to this session's video */
   bool waitingForVideoCover = false, videoFrameSubmitted = false, gameOverlayPlaced = false;
+  bool gameHadFocus = false;
+  double checkPanelFocusUntil = 0.0;
   /* The video's window of a session that closed BECAUSE THE VIDEO LEFT. There it is fair to take the full screen away from
      the browser (not when one chooses flat 2D, hands the screen over with Tab or removes the viewer with ESC: in those
      cases the video is still playing and the full screen is its own). */
@@ -8862,6 +8864,8 @@ static int cmdServe(int argc, char **argv) {
         restoreVideoStack();
         hijo = -1;
         waitingForVideoCover = videoFrameSubmitted = gameOverlayPlaced = false;
+        gameHadFocus = false;
+        checkPanelFocusUntil = 0.0;
         hijoUuid.clear();
         fueraVideoDesde = 0.0;
         cerrandoSesion = false;
@@ -9393,6 +9397,35 @@ static int cmdServe(int argc, char **argv) {
               std::fflush(stdout);
             }
           }
+        }
+      }
+      if (gameOverlayPlaced && hayVisor && !waitingForVideoCover && !cerrandoSesion) {
+        WindowInfo game;
+        if (wm.find(hijoUuid, game) && game.usable()) {
+          if (gameHadFocus && !game.active()) checkPanelFocusUntil = now + 0.3;
+          gameHadFocus = game.active();
+          if (!gameHadFocus && now < checkPanelFocusUntil && !visorTieneElCursor()) {
+            for (const auto &window : wm.windows()) {
+              if (!window.active()) continue;
+              checkPanelFocusUntil = 0.0;
+              if (panelSalida.empty() || window.appId != "org.kde.plasmashell" || outputOf(window) != panelSalida) break;
+              constexpr int dockType = 2;   // KWin's NETWM Dock type. A launcher or an applet can take focus normally.
+              const int type = wm.windowType(window.uuid);
+              std::printf("[focus] Plasma took focus from the game on %s (window type %d)\n", panelSalida.c_str(), type);
+              if (type != dockType) break;
+              wm.waitAndDispatch(0);
+              WindowInfo dock;
+              if (wm.find(window.uuid, dock) && dock.active() && wm.find(hijoUuid, game) && game.usable() && !game.active() &&
+                  wm.setState(hijoUuid, WindowInfo::Active, true)) {
+                std::printf("[focus] Returning focus from the Plasma dock to the fullscreen game\n");
+                std::fflush(stdout);
+              }
+              break;
+            }
+          }
+        } else {
+          gameHadFocus = false;
+          checkPanelFocusUntil = 0.0;
         }
       }
       if (gameOverlayPlaced && hayVisor && waitingForVideoCover && videoFrameSubmitted && !cerrandoSesion &&

@@ -1,5 +1,6 @@
 #include "wm.h"
 
+#include "bususuario.h"
 #include "plasma-window-management-client-protocol.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
 
@@ -481,6 +482,35 @@ bool WindowMonitor::showDesktop() {
   org_kde_plasma_window_management_show_desktop(d->mgr, ORG_KDE_PLASMA_WINDOW_MANAGEMENT_SHOW_DESKTOP_ENABLED);
   flush();
   return true;
+}
+
+int WindowMonitor::windowType(const std::string &uuid) const {
+#ifdef HAVE_SDBUS
+  sd_bus *bus = nullptr;
+  if (abrirBusUsuario(&bus) < 0) return -1;
+  sd_bus_set_method_call_timeout(bus, 75000);
+  sd_bus_message *reply = nullptr;
+  int32_t type = -1;
+  if (sd_bus_call_method(bus, "org.kde.KWin", "/KWin", "org.kde.KWin", "getWindowInfo",
+                         nullptr, &reply, "s", uuid.c_str()) >= 0 &&
+      sd_bus_message_enter_container(reply, 'a', "{sv}") > 0) {
+    while (sd_bus_message_enter_container(reply, 'e', "sv") > 0) {
+      const char *key = nullptr;
+      if (sd_bus_message_read(reply, "s", &key) <= 0) break;
+      if (std::strcmp(key, "type") == 0) {
+        if (sd_bus_message_read(reply, "v", "i", &type) <= 0) type = -1;
+        break;
+      }
+      if (sd_bus_message_skip(reply, "v") < 0 || sd_bus_message_exit_container(reply) < 0) break;
+    }
+  }
+  sd_bus_message_unref(reply);
+  sd_bus_flush_close_unref(bus);
+  return type;
+#else
+  (void)uuid;
+  return -1;
+#endif
 }
 
 bool WindowMonitor::close(const std::string &uuid, std::string *err) {
