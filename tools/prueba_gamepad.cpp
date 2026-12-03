@@ -160,6 +160,29 @@ int main() {
     check(!g.step({pad::Guide, pad::Event::Release}), "a release without its press (held when it was opened): nothing");
   }
   {
+    pad::GuideTap dismiss;
+    using E = pad::Event;
+    using Result = padlauncher::SteamExit;
+    for (auto button : {pad::B, pad::Guide}) {
+      for (bool hubGuide : {false, true}) {
+        const auto send = [&](E::Kind edge) { return padlauncher::steamExit(dismiss, {button, edge}, hubGuide); };
+        const auto expected = button == pad::B || hubGuide ? Result::Toggle : Result::Leave;
+        check(send(E::Release) == Result::Wait && send(E::Press) == Result::Wait && send(E::Repeat) == Result::Wait &&
+              send(E::Release) == expected && send(E::Release) == Result::Wait,
+              "B or a Hub-owned Guide sends one closing shortcut; Steam's raw Guide sends none");
+      }
+    }
+    dismiss.step({pad::Guide, E::Press}, true);
+    dismiss.step({pad::B, E::Press}, true);
+    check(!dismiss.step({pad::B, E::Release}, true) && !dismiss.step({pad::Guide, E::Release}, true),
+          "a Guide+B chord does not dismiss Steam");
+    dismiss.step({pad::B, E::Press}, true);
+    dismiss = {};
+    check(!dismiss.step({pad::B, E::Release}, true), "returning focus cannot finish a tap started in another window");
+    check(!dismiss.step({pad::B, E::Press}) && !dismiss.step({pad::B, E::Release}),
+          "the ordinary Guide route leaves B for the game and its Back guide");
+  }
+  {
     pad::ViewDoubleTap view;
     auto tap = [&](double time) {
       const bool onPress = view.step({pad::View, pad::Event::Press}, time);

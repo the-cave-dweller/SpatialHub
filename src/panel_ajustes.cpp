@@ -155,7 +155,7 @@ static std::string windowGameProfile(const WindowInfo &window) {
 }
 
 static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool video3D, bool frameGen, bool fpsOn,
-                                         bool placement, bool &wheelVisible) {
+                                         bool placement, const std::string &guideWindow, bool &wheelVisible) {
   using padlauncher::Action;
   Hud::State &st = overlay.hud().state();
   const auto settings = prefs::leer();
@@ -165,30 +165,23 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   WindowInfo steamWindow;
   VirtualInput steamKeys;
   const bool watching = windows.open(nullptr);
+  if (watching && (game || !media)) windows.sincroniza();
   if (watching && game) {
     for (const auto &window : windows.windows()) {
-      if (window.active() && !handover::steamIdOf(window.appId, window.pid, 0).empty()) {
+      if (guideWindow.empty() ? !window.active() : window.uuid != guideWindow) continue;
+      if (!window.mapped || window.minimized()) continue;
+      if (!handover::steamIdOf(window.appId, window.pid, 0).empty() ||
+          (strLower(window.appId) == "gamescope" && !gsmode::steamAppInside(window.pid).empty())) {
         steamWindow = window;
+        steamKeys.open(nullptr);
         break;
       }
     }
-    if (steamWindow.uuid.empty()) {
-      const auto state = ajuste::leerEstadoHub();
-      const auto capture = state.find("ventana");
-      if (capture != state.end()) {
-        WindowInfo window;
-        if (windows.find(capture->second, window) && !handover::steamIdOf(window.appId, window.pid, 0).empty()) steamWindow = window;
-      }
-    }
-    if (!steamWindow.uuid.empty()) steamKeys.open(nullptr);
   }
-  if (watching && !media) {
-    windows.sincroniza();
-    st.desktop3DApp = activeDesktopApp(windows);
-  }
+  if (watching && !media) st.desktop3DApp = activeDesktopApp(windows);
   auto clock = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   const double opened = clock();
-  st.padLauncher = {true, media, !steamWindow.uuid.empty(), Action::None};
+  st.padLauncher = {true, media, steamKeys.isOpen(), Action::None};
   st.padLauncher.exclusionAvailable = !st.desktop3DApp.empty();
   st.padLauncher.excluded = prefs::excludedFrom3D(settings, st.desktop3DApp);
   st.padLauncher.videoFormatAvailable = video3D && !game;
@@ -282,36 +275,56 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
     if (!ajuste::escribir({}, {}, {{"mando_formato_3d", "alternar"}}, &error))
       std::fprintf(stderr, "[gamepad] could not switch the video format: %s\n", error.c_str());
   } else if (action == Action::Steam && steamKeys.isOpen()) {
-    windows.setState(steamWindow.uuid, WindowInfo::Active, true);
-    bool sent = false;
-    for (const double until = clock() + 0.30; clock() < until; ) {
-      windows.waitAndDispatch(20);
+    const auto gamePresent = [&](WindowInfo &current) {
+      return windows.find(steamWindow.uuid, current) && current.pid == steamWindow.pid && current.mapped && !current.minimized();
+    };
+    const auto toggleOverlay = [&] {
+      windows.sincroniza();
       WindowInfo current;
-      if (!windows.find(steamWindow.uuid, current)) break;
-      if (!current.active() || clock() - opened < 0.14) continue;
+      if (windows.dispatchPending() < 0 || !gamePresent(current) || !current.active() ||
+          g_cierraPanel || g_wakePanel || overlay.conexionCaida()) return false;
       steamKeys.key(KEY_LEFTSHIFT, true);
       steamKeys.tap(KEY_TAB);
       steamKeys.key(KEY_LEFTSHIFT, false);
-      sent = true;
+      return true;
+    };
+    const bool hubGuide = settings.mando && !settings.guiaASteam && integ::guiaDeSteam() == 0;
+    bool sent = false;
+    for (const double until = clock() + 0.30; clock() < until; ) {
+      if (windows.waitAndDispatch(20) < 0) break;
+      WindowInfo current;
+      if (!gamePresent(current) || g_cierraPanel || g_wakePanel || overlay.conexionCaida()) break;
+      if (!current.active() || clock() - opened < 0.14) continue;
+      sent = toggleOverlay();
       break;
     }
     if (sent) {
-      // The hidden panel still owns the Guide route. Steam gets the physical tap that dismisses its overlay.
+      // Keep the panel PID while Steam uses the controller. B is the physical east button even when the wheel swaps A/B.
+      pads.confirmEast(false);
       pads.settle();
-      pad::GuideTap steamGuide;
+      pad::GuideTap dismiss;
       double lostFocusAt = -1.0;
       while (!g_cierraPanel && !g_wakePanel && !overlay.conexionCaida()) {
-        windows.waitAndDispatch(16);
+        if (windows.waitAndDispatch(16) < 0) break;
         WindowInfo current;
-        if (!windows.find(steamWindow.uuid, current) || current.minimized() || !current.mapped) break;
+        if (!gamePresent(current)) break;
         const double now = clock();
         if (current.active()) lostFocusAt = -1.0;
         else if (lostFocusAt < 0.0) lostFocusAt = now;
         if (lostFocusAt >= 0.0 && now - lostFocusAt > 1.0) break;
         std::vector<pad::Event> events;
         pads.poll(now, events);
-        if (pads.count() == 0 ||
-            std::any_of(events.begin(), events.end(), [&](const auto &event) { return steamGuide.step(event); })) break;
+        if (!pads.count() || g_cierraPanel || g_wakePanel || overlay.conexionCaida()) break;
+        if (!current.active()) {
+          dismiss = {};
+          continue;
+        }
+        for (const auto &event : events) {
+          const auto exit = padlauncher::steamExit(dismiss, event, hubGuide);
+          if (exit == padlauncher::SteamExit::Wait) continue;
+          if (exit == padlauncher::SteamExit::Toggle) toggleOverlay();
+          return action;
+        }
       }
     }
   }
@@ -444,7 +457,7 @@ int cmdAjustes(int argc, char **argv) {
     using padlauncher::Action;
     bool wheelVisible = false;
     const Action action = runPadLauncher(ov, wheelMedia, wheelGame, wheelVideo3D,
-                                         wheelFrameGen, wheelFpsOn, wheelPlacement, wheelVisible);
+                                         wheelFrameGen, wheelFpsOn, wheelPlacement, guideWindow, wheelVisible);
     if (action != Action::Hub && action != Action::Effects && action != Action::Debug) {
       ::unlink(rutaPid.c_str());
       if (action == Action::WindowPlacement) return padlauncher::kWindowPlacementExit;
