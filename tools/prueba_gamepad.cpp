@@ -7,6 +7,7 @@
 #include "pad_focus.h"
 #include "pad_profiles.h"
 #include "pad_launcher.h"
+#include "pad_window_frame.h"
 
 #include <cstdio>
 
@@ -212,6 +213,22 @@ int main() {
     const int r = padfocus::next(b, 0, 1, 0);
     check(r >= 2 && b[(size_t)r].x >= 968.0f, "right from the left column: into the right one");
     check(padfocus::next(b, 4, 1, 0) == 5, "options of a row: right is the next option");
+  }
+  {
+    const padframe::Rect output{-1920, 100, 1920, 1080};
+    const auto frame = padframe::layout({-1800, 200, 800, 600}, output, true);
+    check(frame.canvas == padframe::Rect{118, 98, 804, 604} && frame.window == padframe::Rect{2, 2, 800, 600},
+          "window frame follows a window on a secondary output with negative coordinates");
+    check(frame.close.x + frame.close.w <= frame.window.x + frame.window.w - 16 && frame.close.y >= frame.window.y + 16,
+          "the close button leaves the top and right resize edges free");
+    const auto moved = padframe::layout({-1770, 234, 800, 600}, output, true);
+    check(moved.window == frame.window && moved.close == frame.close, "dragging inside an output reuses the frame pixels");
+    const auto resized = padframe::layout({-1770, 234, 950, 600}, output, true);
+    check(resized.canvas.w == 954 && resized.close.x == moved.close.x + 150, "the close button follows a resized window");
+    const auto clipped = padframe::layout({-400, 200, 500, 600}, output, true);
+    check(clipped.canvas.w == 402 && clipped.close.w == 0, "a frame clips at the output boundary without exposing a partial close button");
+    check(padframe::layout({-1800, 200, 800, 600}, output, false).close.w == 0,
+          "a window without a close action still gets a passive outline");
   }
   std::printf("%s\n", bad ? "SOMETHING FAILED" : "all good");
   return bad ? 1 : 0;

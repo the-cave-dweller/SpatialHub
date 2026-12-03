@@ -4733,6 +4733,14 @@ static int cmdHudSelfTest(int argc, char **argv) {
   const int W = o.w > 0 ? o.w : 1920, H = o.h > 0 ? o.h : 1080;
   /* (2.0) ODYSSEYVK_HUD_FULL3D_MENU=1: Full 3D mode's switch out under the 3D monitor's chip, as when the mouse is on it */
   hud.forceFull3dDrop_ = std::getenv("ODYSSEYVK_HUD_FULL3D_MENU") != nullptr;
+  if (std::getenv("ODYSSEYVK_HUD_PAD_WINDOW_FRAME")) {
+    auto frame = padframe::layout({W / 4, H / 4, W / 2, H / 2}, {0, 0, W, H}, true);
+    frame.window.x += frame.canvas.x;
+    frame.window.y += frame.canvas.y;
+    frame.close.x += frame.canvas.x;
+    frame.close.y += frame.canvas.y;
+    hud.state().padWindowFrame = frame;
+  }
   // Render the isolated controller guide, including video controls (4) or the collapsed hint (5).
   if (const char *me = std::getenv("ODYSSEYVK_HUD_MANDO_ESCRITORIO")) {
     hud.state().padDeskHints = true;
@@ -7593,6 +7601,63 @@ static WindowInfo padActiveWindow(const WindowMonitor &wm) {
   return {};
 }
 
+class PadWindowOverlay {
+public:
+  int fd() const { return overlay_ ? overlay_->fd() : -1; }
+
+  void step(WindowMonitor &wm, const WindowInfo &window, const WindowMonitor::Salida *output, bool flat, double now) {
+    if (!output || window.uuid.empty() || window.fullscreen() ||
+        (window.states & (WindowInfo::Maximized | WindowInfo::SkipTaskbar | WindowInfo::SkipSwitcher)) ||
+        window.appId == "odysseyvk" || window.appId == "org.kde.plasmashell") {
+      overlay_.reset();
+      return;
+    }
+    const auto frame = padframe::layout({window.x, window.y, (int)window.w, (int)window.h},
+                                        {output->x, output->y, output->w, output->h},
+                                        (window.states & WindowInfo::Closeable) != 0);
+    if (window.uuid != target_ || output->name != output_) {
+      overlay_.reset();
+      target_ = window.uuid;
+      output_ = output->name;
+      nextUpdate_ = now;
+    }
+    if (frame.canvas.w <= 0) {
+      overlay_.reset();
+      return;
+    }
+    if (now >= nextUpdate_) {
+      if (!overlay_) {
+        overlay_ = std::make_unique<Overlay>();
+        overlay_->setPantalla(output_);
+        if (!overlay_->open()) overlay_.reset();
+        if (!overlay_) {
+          nextUpdate_ = now + 1.0;
+          return;
+        }
+      }
+      nextUpdate_ = now + 1.0 / 30.0;
+      if (!overlay_->showPadWindowFrame(frame, flat)) {
+        overlay_.reset();
+        nextUpdate_ = now + 1.0;
+        return;
+      }
+    }
+    if (overlay_ && overlay_->waitAndDispatch(0) < 0) overlay_.reset();
+    if (overlay_ && overlay_->takeAction() == "close" && frame.close.w > 0) {
+      wm.waitAndDispatch(0);
+      WindowInfo current;
+      if (wm.find(window.uuid, current) && current.mapped && current.active() && !current.fullscreen() &&
+          (current.states & WindowInfo::Closeable) && !(current.states & (WindowInfo::Minimized | WindowInfo::Maximized)))
+        wm.close(window.uuid);
+    }
+  }
+
+private:
+  std::unique_ptr<Overlay> overlay_;
+  std::string target_, output_;
+  double nextUpdate_ = 0.0;
+};
+
 class PadOutputWatch {
 public:
   ~PadOutputWatch() {
@@ -8688,12 +8753,13 @@ static int cmdServe(int argc, char **argv) {
   AtajosGlobales deskKey;   /* (v1.72) the settings' shortcut on the desktop (further down) */
   double deskTried = -100.0;
   PadOutputWatch padOutput;
+  PadWindowOverlay padWindow;
   while (!g_stopServe) {
     if (hayTarjeta) {
       /* two open Wayland connections: neither can block the other; (v1.75) nor does the shortcut wait for them */
       struct pollfd ojea[] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}, {deskKey.fd(), POLLIN, 0},
                              {depthKeys[0].fd(), POLLIN, 0}, {depthKeys[1].fd(), POLLIN, 0},
-                             {viewerPanelChannel.get(), POLLIN, 0}, {padOutput.fd(), POLLIN, 0}};
+                             {viewerPanelChannel.get(), POLLIN, 0}, {padOutput.fd(), POLLIN, 0}, {padWindow.fd(), POLLIN, 0}};
       ::poll(ojea, sizeof(ojea) / sizeof(ojea[0]), 200);
       wm.waitAndDispatch(0);
       ov->waitAndDispatch(0);
@@ -8716,8 +8782,8 @@ static int cmdServe(int argc, char **argv) {
           std::printf("[serve] capa superpuesta reabierta en %s\n", ov->outputName().c_str());
         std::fflush(stdout);
       }
-    } else if (viewerPanelChannel.get() >= 0) {
-      struct pollfd watching[] = {{wm.fd(), POLLIN, 0}, {viewerPanelChannel.get(), POLLIN, 0}};
+    } else if (viewerPanelChannel.get() >= 0 || padWindow.fd() >= 0) {
+      struct pollfd watching[] = {{wm.fd(), POLLIN, 0}, {viewerPanelChannel.get(), POLLIN, 0}, {padWindow.fd(), POLLIN, 0}};
       ::poll(watching, std::size(watching), 500);
       wm.waitAndDispatch(0);
     } else {
@@ -8917,6 +8983,12 @@ static int cmdServe(int argc, char **argv) {
       static PadDeskHints padHints;
       static GameGuideOverlay gameGuide;
       padHints.step(padDesk, now, guideScreen);
+      const auto windowOutput = std::find_if(outputs.begin(), outputs.end(), [&](const auto &output) {
+        return output.name == activeOutput;
+      });
+      const bool frameVisible = pointerGuide && padDesk.lead && !padDesk.video && !padDesk.kbShown && windowOutput != outputs.end();
+      padWindow.step(wm, activeWindow, frameVisible ? &*windowOutput : nullptr,
+                     activeOutput != (deskScreen.empty() ? cfg.pantalla : deskScreen), now);
       gameGuide.show(gameInFront ? padDesk.gameGuide.load() : pad::GameGuideView::Hidden,
                      gameInFront && !activeOutput.empty() ? activeOutput : guideScreen);
       reapPanels();
