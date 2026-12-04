@@ -1,4 +1,5 @@
 #include "capture.h"
+#include "capture_cadence.h"
 #include "util.h"
 
 #include "zkde-screencast-unstable-v1-client-protocol.h"
@@ -82,6 +83,11 @@ struct WindowCapture::Impl {
   uint64_t frameCount = 0;
   uint64_t invalidBuffers = 0, unchangedBuffers = 0;
   uint64_t dmaBufReuses = 0, memoryBytesCopied = 0, memoryDrops = 0;
+  const bool traceCadence = [] {
+    const char *value = std::getenv("SHADERHUB_TRACE_CAPTURE_CADENCE");
+    return value && std::strcmp(value, "1") == 0;
+  }();
+  capture_cadence::Tracker cadence;
   bool reportedInvalidFrame = false;
   std::array<std::chrono::steady_clock::time_point, 256> arrivals;
   size_t arrivalCount = 0;
@@ -188,6 +194,7 @@ struct WindowCapture::Impl {
     fmtModifier = fmtFourcc = 0;
     fmtName.clear();
     reportedInvalidFrame = false;
+    cadence = {};
     arrivalCount = 0;
     pwState.clear();
     note.clear();
@@ -466,13 +473,20 @@ struct WindowCapture::Impl {
     s->fmtName = cc;
     std::fprintf(stderr, "[captura] formato del flujo: %s %dx%d modificador 0x%016llx\n", cc, s->fmtW,
                  s->fmtH, (unsigned long long)s->fmtModifier);
-    if (s->wantOuts && s->pwStream) {   /* (2.0) of a whole screen, what changed in each frame is asked for (see pwProcess) */
-      uint8_t store[256];
+    if (s->pwStream && (s->wantOuts || s->traceCadence)) {
+      uint8_t store[512];
       struct spa_pod_builder pb = SPA_POD_BUILDER_INIT(store, sizeof store);
-      const struct spa_pod *meta[1] = {(const struct spa_pod *)spa_pod_builder_add_object(
-          &pb, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoDamage), SPA_PARAM_META_size,
-          SPA_POD_CHOICE_RANGE_Int((int)sizeof(struct spa_meta_region) * 16, (int)sizeof(struct spa_meta_region), (int)sizeof(struct spa_meta_region) * 64))};
-      pw_stream_update_params(s->pwStream, meta, 1);
+      const struct spa_pod *meta[2];
+      unsigned count = 0;
+      if (s->wantOuts)
+        meta[count++] = (const struct spa_pod *)spa_pod_builder_add_object(
+            &pb, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoDamage), SPA_PARAM_META_size,
+            SPA_POD_CHOICE_RANGE_Int((int)sizeof(struct spa_meta_region) * 16, (int)sizeof(struct spa_meta_region), (int)sizeof(struct spa_meta_region) * 64));
+      if (s->traceCadence)
+        meta[count++] = (const struct spa_pod *)spa_pod_builder_add_object(
+            &pb, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta, SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Header),
+            SPA_PARAM_META_size, SPA_POD_Int((int)sizeof(spa_meta_header)));
+      pw_stream_update_params(s->pwStream, meta, count);
     }
   }
   struct DmaBufSlot {
@@ -609,6 +623,18 @@ struct WindowCapture::Impl {
     spa_buffer *buf = b->buffer;
     if (buf && buf->n_datas > 0) {
       const auto *header = static_cast<const spa_meta_header *>(spa_buffer_find_meta_data(buf, SPA_META_Header, sizeof(spa_meta_header)));
+      if (s->traceCadence) {
+        const capture_cadence::Sample sample{capture_cadence::Clock::now(), header ? header->pts : -1,
+                                             header ? header->seq : 0, header != nullptr};
+        if (s->cadence.observe(sample, header && (header->flags & SPA_META_HEADER_FLAG_DISCONT))) {
+          const auto &gap = s->cadence.longest;
+          std::fprintf(stderr, "[capture cadence] node=%u route=%s longest delivery=%.2f ms paired PTS=%.2f ms seq=%llu..%llu headers=%d/%d\n",
+                       s->nodeId, s->wantOuts ? "monitor" : "window", gap.arrivalMs(), gap.sourceMs(),
+                       (unsigned long long)gap.first.sequence, (unsigned long long)gap.last.sequence,
+                       int(gap.first.hasHeader), int(gap.last.hasHeader));
+          s->cadence.reported();
+        }
+      }
       const spa_chunk *chunk = buf->datas[0].chunk;
       // KWin can deliver metadata updates with no valid image. Keep the previous frame in that case.
       if ((header && (header->flags & (SPA_META_HEADER_FLAG_CORRUPTED | SPA_META_HEADER_FLAG_GAP))) ||
