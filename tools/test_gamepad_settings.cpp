@@ -77,12 +77,17 @@ int main() {
   check(st.items[index("mando_confirmar")].elegido == 1 && st.items[index("cursor_3d")].elegido == 2 &&
         !st.items[index("mando_columna")].valor && st.items[index("teclado_lugar")].elegido == 1, "saved settings displayed");
   check(st.items[index("gamepad:profile")].elegido == padprofiles::Game && st.items[index("gamepad:reset")].valor, "offline profile can be edited");
-  check(absent("guia_a_steam") && !st.items[index("gamepad:test")].valor && !st.items[index("gamepad:rumble")].valor,
-        "hardware tests are disabled offline and the Steam preference is private");
+  check(st.items[index("guia_a_steam")].valor && !st.items[index("gamepad:test")].valor && !st.items[index("gamepad:rumble")].valor,
+        "hardware tests are disabled offline and the saved Steam preference remains accessible");
   bool close = false;
   check(prefs::aplicar(ids[mode], 0, 0, true, {}, &error, &close), "enable from the visible switch");
   fill();
   check(st.pestana == panellayout::kGamepadTab && st.items[index("mando")].valor && prefs::leer().guiaASteam, "enable preserves legacy Guide ownership");
+  for (const bool expected : {false, true}) {
+    check(prefs::aplicar("guia_a_steam", 0, 0, true, {}, &error, &close), "toggle Steam Guide ownership");
+    fill();
+    check(st.items[index("guia_a_steam")].valor == expected && prefs::leer().guiaASteam == expected, "Guide ownership persists");
+  }
   check(prefs::aplicar("teclado_lugar", 0, 0, true, {}, &error, &close) && ajuste::leerServeConf().at("teclado_lugar") == "abajo",
         "new location row writes the existing keyboard setting");
   check(prefs::aplicar("mando_raton", 0, 0, true, {}, &error, &close) &&

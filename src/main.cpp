@@ -11084,16 +11084,13 @@ static int cmdServe(int argc, char **argv) {
             std::fflush(stdout);
           }
         }
-        /* (1.98) the controller's central button: the hub's with the controller mode (Rodolfo: «roba el key principal del control a steam,
-           que abra el hub», «haz esto por defecto»), Steam's with `guia_a_steam = si` or without the controller mode («solo en ajustes pon la
-           opcion de devolver el mando a steam y que sea dinamico»). Kept so whenever Steam is closed (Steam rewrites its file on closing):
-           looked at again when the settings or Steam's file change */
+        // Steam rewrites its settings on exit. Apply Guide ownership independently of controller mode.
         if (!integ::steamAbierto()) {
           static long long seenFile = -1;
           static int seenWant = -1;
           const auto conf = ajuste::leerServeConf();
-          const auto mo = conf.find("mando"), ga = conf.find("guia_a_steam");
-          const int want = (mo == conf.end() || mo->second != "no") && (ga == conf.end() || ga->second != "si") ? 0 : 1;   /* 1: Steam takes it */
+          const auto guide = conf.find("guia_a_steam");
+          const int want = guide != conf.end() && guide->second == "si";
           struct stat sbl {};
           const std::string lc = integ::rutaLocalconfig();
           const long long file = !lc.empty() && ::stat(lc.c_str(), &sbl) == 0 ? (long long)sbl.st_mtim.tv_sec * 1000000000LL + sbl.st_mtim.tv_nsec : 0;
