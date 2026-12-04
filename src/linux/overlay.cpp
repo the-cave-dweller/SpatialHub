@@ -286,6 +286,7 @@ struct Overlay::Impl {
   zwlr_layer_surface_v1 *veloLayer = nullptr;
   bool veloConfigurado = false, ratonEnVelo = false;
   /* (v1.18) the veil alone (Overlay::ponSoloVelo): what the mouse does over it, raw */
+  int beamAlpha = 0;  // A separate, input-transparent desktop attenuation surface.
   bool veloCrudo = false;
   double veloX = 0.0, veloY = 0.0;
   std::deque<Overlay::Raton> ratones;
@@ -597,10 +598,15 @@ struct Overlay::Impl {
       delete s->veloBloque;
       s->veloBloque = nullptr;
     }
+    if (s->beamAlpha && !estirado) return;
     s->veloBloque = nuevoBloque(s->shm, estirado ? 1 : (int)w, estirado ? 1 : (int)h, &e);
     if (!s->veloBloque) {
+      if (s->beamAlpha) s->quitaVelo();
       std::fprintf(stderr, "[velo] sin lienzo: %s\n", e.c_str());
       return;
+    }
+    if (s->beamAlpha) {
+      *reinterpret_cast<uint32_t *>(s->veloBloque->mapa) = uint32_t(s->beamAlpha) << 24;
     }
     wl_surface_attach(s->veloSurf, s->veloBloque->buf, 0, 0);
     wl_surface_damage(s->veloSurf, 0, 0, (int)w, (int)h);
@@ -790,10 +796,10 @@ struct Overlay::Impl {
   static const struct zwlr_layer_surface_v1_listener veloListener;
   void ponVelo() {
     if (veloSurf || !comp || !shell || !shm) return;
-    pulsePending = true;
+    pulsePending = !beamAlpha;
     veloSurf = wl_compositor_create_surface(comp);
     veloLayer = zwlr_layer_shell_v1_get_layer_surface(shell, veloSurf, elegido ? elegido->obj : nullptr,
-                                                      ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "odysseyvk-velo");
+                                                      ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, beamAlpha ? "spatialhub-desktop-beam" : "odysseyvk-velo");
     if (!veloLayer) {
       wl_surface_destroy(veloSurf);
       veloSurf = nullptr;
@@ -805,7 +811,13 @@ struct Overlay::Impl {
     zwlr_layer_surface_v1_set_size(veloLayer, 0, 0);
     zwlr_layer_surface_v1_set_exclusive_zone(veloLayer, -1);
     zwlr_layer_surface_v1_set_keyboard_interactivity(veloLayer, 0);
+    if (beamAlpha) {
+      wl_region *empty = wl_compositor_create_region(comp);
+      wl_surface_set_input_region(veloSurf, empty);
+      wl_region_destroy(empty);
+    }
     wl_surface_commit(veloSurf);
+    if (beamAlpha) { wl_display_flush(dpy); return; }
     for (int intento = 0; intento < 40 && !veloConfigurado && veloSurf; ++intento)
       if (esperar(50) < 0) break;
     std::printf("[velo] %s\n", !veloConfigurado ? "el compositor no lo configuro"
@@ -1684,7 +1696,7 @@ struct Overlay::Impl {
           wl_registry_bind(reg, name, &zwlr_layer_shell_v1_interface, std::min<uint32_t>(version, 4)));
       s->capaVersion = std::min<uint32_t>(version, 4);   /* v4 brings the «on demand» keyboard (pinned panel) */
     }
-    else if (!std::strcmp(iface, wl_seat_interface.name)) {
+    else if (!s->beamAlpha && !std::strcmp(iface, wl_seat_interface.name)) {
       s->seat = static_cast<wl_seat *>(wl_registry_bind(reg, name, &wl_seat_interface, std::min<uint32_t>(version, 6)));
       if (s->seat) wl_seat_add_listener(s->seat, &s->seatListener, s);
     } else if (!std::strcmp(iface, zxdg_output_manager_v1_interface.name)) {
@@ -2505,6 +2517,7 @@ bool Overlay::open(std::string *err) {
     if (err) *err = "no se conoció el tamaño de ningún monitor";
     return false;
   }
+  if (d->beamAlpha) return true;
   d->surf = wl_compositor_create_surface(d->comp);
 #ifdef HAVE_FRACTIONAL_SCALE
   if (d->escalaMgr) {
@@ -2581,6 +2594,7 @@ int Overlay::waitAndDispatch(int ms) {
     }
   }
   d->repetir();
+  if (d->beamAlpha && !d->veloLayer) return -1;
   return r;
 }
 
@@ -3279,6 +3293,19 @@ void Overlay::cursorHidden(bool hidden) {
   if (!d || d->cursorOculto == hidden) return;
   d->cursorOculto = hidden;
   if (d->pointerIn) d->ponCursor(d->serialPuntero);
+}
+bool Overlay::openDesktopBeam(const std::string &output, int alpha) {
+#ifdef HAVE_FRACTIONAL_SCALE
+  d->beamAlpha = std::clamp(alpha, 1, 254);
+  setPantalla(output);
+  if (!open() || !d->viewporter || connector() != output) return false;
+  d->ponVelo();
+  return d->veloLayer != nullptr;
+#else
+  (void)output;
+  (void)alpha;
+  return false;
+#endif
 }
 bool Overlay::ponSoloVelo() {
   if (!available()) return false;

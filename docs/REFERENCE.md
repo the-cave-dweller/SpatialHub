@@ -942,3 +942,9 @@ and uses its typeface, [Barlow](https://github.com/jpt/barlow) (SIL Open Font Li
 `assets/fuentes/OFL-Barlow.txt`), built into the program.
 
 The screenshots are made with `python3 tools/capturas-readme.py`.
+
+## ShaderBeam on the Linux desktop
+
+On KDE Wayland, the service can dim each fixed-refresh SDR output showing the 2D desktop. KWin composites one translucent black pixel over each screen. This approximates automatic beam gain and keeps desktop color management in the compositor. The service never reads or resubmits desktop pixels. The layer has an empty input region.
+
+Eligible digital displays use automatic timing by default. CRTs require explicit opt-in. The service skips the layer when HDR is on or unknown, or when refresh policy is variable or unknown. It also removes the layer over fullscreen applications and before starting the viewer on that output. In Full 3D the viewer applies ShaderBeam at its own output rate. Manual scanning, BFI and debug visualization require the viewer. The 2D path requires KWin with layer-shell and viewporter.

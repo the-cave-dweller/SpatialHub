@@ -7568,7 +7568,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static const char *forzado = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");
         const bool esVideoHaz = !forzado && ui.esJuego == 0;
         ui.hud.state().effectsButton = mediaEffectsAllowed && !opts.noHud && kind == SourceKind::Capture;
-        const bool useBeamProfile = mediaEffectsAllowed || (opts.desktop && effectDisplay.primary);
+        const bool useBeamProfile = mediaEffectsAllowed || opts.desktop;
         const std::string app = opts.desktop ? std::string(efectos::kDesktop)
                                 : forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
                                         : (esVideoHaz ? std::string(efectos::kVideos) : ui.appJuego);
