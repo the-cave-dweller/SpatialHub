@@ -67,6 +67,7 @@
 #include "wm.h"
 #ifdef HAVE_WAYLAND_WM
 #include "overlay.h"
+#include "desktop_beam.h"
 #endif
 #include "capture.h"
 #include "glimport.h"
@@ -9413,6 +9414,7 @@ static int cmdServe(int argc, char **argv) {
               dry ? "sin ejecutar, --dry" : "ejecutando", cfg.modo.c_str(), cfg.esperaSeg);
   std::fflush(stdout);
 
+  DesktopBeamLayers desktopBeams;
   DesktopDepthPreview depthPreview;
   constexpr std::array<const char *, 2> depthActions{"verprof", "depthcompact"};
   std::array<AtajosGlobales, depthActions.size()> depthKeys;
@@ -9538,6 +9540,7 @@ static int cmdServe(int argc, char **argv) {
           else if (!covered) abrirPanel(false, "shortcut");
         }
     }
+    if (!dry) desktopBeams.step(now, wm, hijo, desk ? deskScreen : sesionSalida);
     {
       const bool desktopPreviewAvailable = !dry && (hijo <= 0 || desk);
       const bool shortcutsEnabled = cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
@@ -10052,6 +10055,7 @@ static int cmdServe(int argc, char **argv) {
             } else {
               /* without a mode and without a uuid: the lattice pattern needs no format and there is no video window to
                  watch; the rest (panel, lens, pill, tracking) is the usual */
+              desktopBeams.suspendOutput(cfg.pantalla);
               hijo = spawnViewer(exe, std::string(), std::string(), cfg.red, cfg.cada, redActiva,
                                  cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg, true);
               if (hijo > 0) {
@@ -10217,6 +10221,7 @@ static int cmdServe(int argc, char **argv) {
       } else if (!desk && wanted && hijo <= 0 && (panelHeldForFull3D || (now >= deskAt && now >= enfriadoHasta)) &&
                  avisoId.empty() && !gameMove.busy()) {
         g_full3d = true;
+        desktopBeams.suspendOutput(screen);
         hijo = spawnViewer(exe, std::string(), std::string(), cfg.red, cfg.cada, redActiva, screen, redOtra, cfg.rastreo, cfg.suavizado,
                            &cfg, true, {}, false, false, true, panelHeldForFull3D);
         if (hijo > 0) panelHeldForFull3D = false;
@@ -11086,28 +11091,13 @@ static int cmdServe(int argc, char **argv) {
         }
         // Steam rewrites its settings on exit. Apply Guide ownership independently of controller mode.
         if (!integ::steamAbierto()) {
-          static long long seenFile = -1;
-          static int seenWant = -1;
           const auto conf = ajuste::leerServeConf();
           const auto guide = conf.find("guia_a_steam");
-          const int want = guide != conf.end() && guide->second == "si";
-          struct stat sbl {};
-          const std::string lc = integ::rutaLocalconfig();
-          const long long file = !lc.empty() && ::stat(lc.c_str(), &sbl) == 0 ? (long long)sbl.st_mtim.tv_sec * 1000000000LL + sbl.st_mtim.tv_nsec : 0;
-          if (file != seenFile || want != seenWant) {
-            seenFile = file, seenWant = want;
-            const int has = integ::guiaDeSteam();
-            if (has >= 0 && has != want) {
-              std::string respG, errG;
-              if (integ::guiaASteam(want == 1, &respG, &errG))
-                std::printf("[serve] mando: the central button is %s now (Controller_CheckGuideButton = %d; copy: %s)\n", want ? "Steam's" : "the hub's", want,
-                            respG.c_str());
-              else
-                std::printf("[serve] mando: Steam's central button could not be set: %s\n", errG.c_str());
-              std::fflush(stdout);
-              if (::stat(lc.c_str(), &sbl) == 0) seenFile = (long long)sbl.st_mtim.tv_sec * 1000000000LL + sbl.st_mtim.tv_nsec;
-            }
-          }
+          std::string backup, error;
+          if (!integ::syncSteamGuide(guide == conf.end() ? "" : guide->second, &backup, &error))
+            std::fprintf(stderr, "[serve] controller: could not sync Steam Guide settings: %s\n", error.c_str());
+          else if (!backup.empty())
+            std::printf("[serve] controller: updated Steam Guide settings (backup: %s)\n", backup.c_str());
         }
         integ::Resultado r;
         if (integ::vigilar(vigia, idsJuegosSteam, r)) {
@@ -11417,6 +11407,7 @@ static int cmdServe(int argc, char **argv) {
           const std::string actualOutput = overGame ? outputOf(below) : std::string();
           const std::string viewerOutput = actualOutput.empty() ? cfg.pantalla : actualOutput;
           const std::string modoVisor = act == "conv" && !accionApp.empty() && !overGame ? std::string("detectar") : act;
+          desktopBeams.suspendOutput(viewerOutput);
           hijo = spawnViewer(exe, avisoUuid, modoVisor, cfg.red, cfg.cada, redActiva, viewerOutput, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
                              false, accionApp.empty() || modoVisor == "detectar" ? std::string() : accionApp + ":" + act,
                              accionGuardada,   /* with a video the card already remembered it: without the checkbox in the pill */
@@ -11597,6 +11588,7 @@ static int cmdServe(int argc, char **argv) {
         if (!planoSin3D && cfg.shaderHub && !dry && !salidaSin3D.empty()) {
           g_sesionSin3D = true;
           sesionSalida = salidaSin3D;
+          desktopBeams.suspendOutput(salidaSin3D);
           hijo = spawnViewer(exe, w.uuid, "conv", cfg.red, cfg.cada, redActiva, salidaSin3D, redOtra, false, cfg.suavizado, &cfg, false,
                              std::string(), false, !overGame, overGame);
           hijoDesde = now;
@@ -11628,6 +11620,7 @@ static int cmdServe(int argc, char **argv) {
         auto fija = cfg.porApp.find(app);
         if (!reabrirUuid.empty() && w.uuid == reabrirUuid && !dry) {
           /* the session the update cut: it is reopened exactly as it was, without asking */
+          desktopBeams.suspendOutput(viewerOutput);
           hijo = spawnViewer(exe, w.uuid, reabrirModo, cfg.red, cfg.cada, redActiva, viewerOutput, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
                              false, std::string(), false, !overGame, overGame);
           hijoDesde = now;
@@ -11653,6 +11646,7 @@ static int cmdServe(int argc, char **argv) {
              nothing is touched: neither viewer, nor lens, nor scaler, nor the panel's mode.
              Neither a card nor the mode kept for the application: the viewer starts as normal video, looks at the first seconds
              and, if it is a split video, changes by itself. Games go on their own way. */
+          desktopBeams.suspendOutput(cfg.pantalla);
           hijo = spawnViewer(exe, w.uuid, "detectar", cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo,
                              cfg.suavizado, &cfg, false, std::string(), false, true, priorityGame(w));   /* (v1.16) a video, always */
           hijoDesde = now;
@@ -11669,6 +11663,7 @@ static int cmdServe(int argc, char **argv) {
             std::fflush(stdout);
             if (unaVez) break;
           } else {
+            desktopBeams.suspendOutput(viewerOutput);
             hijo = spawnViewer(exe, w.uuid, fija->second, cfg.red, cfg.cada, redActiva, viewerOutput, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
                                false, app + ":" + fija->second, true, !overGame, overGame);
             hijoDesde = now;
@@ -11725,6 +11720,7 @@ static int cmdServe(int argc, char **argv) {
           std::fflush(stdout);
           if (unaVez) break;
         } else {
+          desktopBeams.suspendOutput(viewerOutput);
           hijo = spawnViewer(exe, w.uuid, cfg.modo, cfg.red, cfg.cada, redActiva, viewerOutput, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
                              false, std::string(), false, !overGame, overGame);
           hijoDesde = now;
