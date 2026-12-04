@@ -5966,7 +5966,7 @@ static void gamepadRows(Hud::State &st, const Valores &v, std::vector<std::strin
   mode.ayuda = idioma::tr("La cruceta navega por el hub y el stick izquierdo mueve el cursor.");
   auto &guide = row(Hud::ItemPanel::Interruptor, idioma::tr("Abrir Steam Big Picture con Guía"), "guia_a_steam");
   guide.valor = v.guiaASteam;
-  guide.ayuda = idioma::tr("Si Steam está abierto, el cambio se aplica al cerrarlo.");
+  guide.ayuda = idioma::tr("Reservar Guía para SpatialHub desactiva los atajos de Guía de Steam. Devolverla a Steam restaura el ajuste de la cuenta. Se aplica con Steam cerrado.");
   const auto &device = st.gamepadSnapshot;
   row(Hud::ItemPanel::GamepadTest, !v.mando ? idioma::tr("Apagado") :
       device.name.empty() ? idioma::tr("Sin mando conectado") : device.name, "");
