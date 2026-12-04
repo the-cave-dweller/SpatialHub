@@ -1687,3 +1687,5 @@
 {"Biblioteca de vídeos", {"Video library", "Vidéothèque", "Videobibliothek", "视频库", "動画ライブラリ", "Видеотека"}},
 {"Usar este vídeo como", {"Use this video as", "Utiliser cette vidéo comme", "Dieses Video verwenden als", "将此视频用作", "この動画の用途", "Использовать это видео как"}},
 {"Vista previa no disponible", {"Preview unavailable", "Aperçu indisponible", "Vorschau nicht verfügbar", "预览不可用", "プレビューを表示できません", "Предпросмотр недоступен"}},
+{"Abrir Steam Big Picture con Guía", {"Open Steam Big Picture with Guide", "Ouvrir Steam Big Picture avec Guide", "Steam Big Picture mit Guide öffnen", "用指南键打开 Steam 大屏幕模式", "ガイドボタンで Steam Big Picture を開く", "Открывать Steam Big Picture кнопкой Guide"}},
+{"Si Steam está abierto, el cambio se aplica al cerrarlo.", {"If Steam is open, the change takes effect when it exits.", "Si Steam est ouvert, le changement prend effet à sa fermeture.", "Wenn Steam geöffnet ist, wird die Änderung beim Beenden wirksam.", "如果 Steam 正在运行，更改将在退出时生效。", "Steam が起動中の場合、終了時に変更が適用されます。", "Если Steam запущен, изменение вступит в силу после выхода."}},
