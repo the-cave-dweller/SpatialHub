@@ -49,6 +49,18 @@ int main() {
   divider.step(0, 0, 1, 0, 1, 640, 480);
   check(divider.position == depthdiag::kMin, "the divider cannot leave the left edge");
 
+  depthdiag::PointerDrag pointer;
+  divider.set(0.5f);
+  check(!pointer.press(divider, 300, 640), "a click outside the depth handle passes through");
+  check(pointer.press(divider, 330, 640) && !divider.cursor, "the mouse takes the depth handle from the pad");
+  pointer.move(divider, 490, 640);
+  check(divider.position == 0.75f, "dragging preserves the initial pointer offset");
+  pointer.move(divider, -50, 640);
+  check(divider.position == depthdiag::kMin, "out-of-bounds mouse motion stays inside the comparison");
+  pointer.active = false;
+  pointer.move(divider, 500, 640);
+  check(divider.position == depthdiag::kMin, "released mouse movement leaves the comparison alone");
+
   std::string error;
   check(ajuste::escribir({}, {}, {{"depth_comparison", "mando:flat"}, {"profundidad_compacta", "toggle"}}, &error),
         "writes the targeted Guide order and the legacy compact order");

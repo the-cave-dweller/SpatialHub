@@ -53,6 +53,7 @@ struct DesktopDepthPreview::Impl {
   };
 
   bool visible = false;
+  bool pointerActive = false;
   std::string output, requested;
   std::unique_ptr<Overlay> overlay;
   std::mutex mutex;
@@ -150,10 +151,12 @@ DesktopDepthPreview::~DesktopDepthPreview() = default;
 bool DesktopDepthPreview::visible() const { return d->visible; }
 const std::string &DesktopDepthPreview::requestedOutput() const { return d->requested; }
 const std::string &DesktopDepthPreview::displayedOutput() const { return d->output; }
+int DesktopDepthPreview::fd() const { return d->overlay ? d->overlay->fd() : -1; }
 
 void DesktopDepthPreview::hide() {
   if (!d->visible) return;
   d->visible = false;
+  d->pointerActive = false;
   d->requested.clear();
   d->select({});
   d->overlay.reset();
@@ -167,18 +170,20 @@ void DesktopDepthPreview::toggle(const std::string &output) {
   }
 }
 
-void DesktopDepthPreview::step(const WindowMonitor::Salida &monitor, const depthdiag::Divider &divider) {
-  if (!d->visible || monitor.name.empty() || monitor.w <= 0 || monitor.h <= 0) return;
+DesktopDepthPointer DesktopDepthPreview::step(const WindowMonitor::Salida &monitor, const depthdiag::Divider &divider) {
+  if (!d->visible || monitor.name.empty() || monitor.w <= 0 || monitor.h <= 0) return {};
   d->select(monitor);
   if (!d->overlay || d->output != monitor.name) {
+    d->pointerActive = false;
     d->overlay = std::make_unique<Overlay>();
     d->overlay->setPantalla(monitor.name);
     if (!d->overlay->open()) {
       hide();
-      return;
+      return {};
     }
     d->output = monitor.name;
     d->overlay->hud().state().desktopDepthView = true;
+    d->overlay->hud().state().depthDivider = divider;
     {
       std::lock_guard<std::mutex> lock(d->mutex);
       d->updated = true;
@@ -197,10 +202,17 @@ void DesktopDepthPreview::step(const WindowMonitor::Salida &monitor, const depth
   }
   auto &hud = d->overlay->hud();
   if (updated) hud.setDepthThumbnail(frame.gray, frame.width, frame.height, {});
-  if (updated || divider != hud.state().depthDivider) {
-    hud.state().depthDivider = divider;
+  const bool controllerChanged = !d->pointerActive && divider != hud.state().depthDivider;
+  if (controllerChanged) hud.state().depthDivider = divider;
+  if (updated || controllerChanged) {
     hud.olvidaPintado();
     d->overlay->dirty();
   }
-  d->overlay->waitAndDispatch(0);
+  if (d->overlay->waitAndDispatch(0) < 0 || !d->overlay->askVisible()) {
+    hide();
+    return {};
+  }
+  auto pointer = d->overlay->takeDesktopDepthPointer();
+  d->pointerActive = pointer.active;
+  return pointer;
 }

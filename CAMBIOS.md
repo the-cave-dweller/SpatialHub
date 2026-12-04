@@ -3,6 +3,13 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Próxima versión
+
+- Al volver al ratón físico, los controles del marco de ventana recuperan el cursor del escritorio aunque el contorno siga visible.
+
+- En Depuración puedes arrastrar con el ratón la línea entre imagen y profundidad en el escritorio 2D, Full 3D, vídeos y juegos. El mando conserva sus controles.
+- ShaderBeam empieza con «Brillo contra estela» al máximo en todos los modos. Los perfiles que ya guardaron un brillo conservan su valor.
+
 ## Versión 2.6.6 · Arrastre en Full 3D, fondos y botón Guía
 
 - En Full 3D, si se retrasa la presentación, el visor toma la posición de las ventanas después de esperar la imagen disponible.

@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+struct DesktopDepthPointer;
+
 class Overlay {
 public:
   Overlay();
@@ -147,6 +149,7 @@ public:
   bool veloPuesto() const;
   bool ratonEnVelo() const;
   bool takeRaton(Raton &r);
+  DesktopDepthPointer takeDesktopDepthPointer();
   /* to test it without moving the mouse: it puts it in the same queue, as if it had come from the compositor */
   void ratonPruebaVelo(const Raton &r);
   bool takeTecla(std::string &combo);

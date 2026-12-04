@@ -11,6 +11,7 @@
 #include "overlay.h"
 #include "attract.h"
 #include "attract_gl.h"
+#include "depth_preview.h"
 #include "supported_monitors.h"
 #include "wm.h"
 
@@ -290,6 +291,8 @@ struct Overlay::Impl {
   bool veloCrudo = false;
   double veloX = 0.0, veloY = 0.0;
   std::deque<Overlay::Raton> ratones;
+  depthdiag::PointerDrag depthPointer;
+  std::optional<float> depthPointerPosition;
   int veloAncho = 0, veloAlto = 0;
 #ifdef HAVE_FRACTIONAL_SCALE
   wp_viewport *veloViewport = nullptr;
@@ -909,8 +912,9 @@ struct Overlay::Impl {
     delete k;
   }
   int effectiveCursorStyle() const {
-    const auto &frame = hud.state().padWindowFrame;
-    return Overlay::cursorStyle(padCursor || (frame.canvas.w > 0 && frame.shade.w <= 0));
+    // A decoration can remain mapped after the physical mouse takes over.
+    if (hud.state().padWindowFrame.canvas.w > 0) return padCursor ? 2 : 0;
+    return Overlay::cursorStyle(padCursor);
   }
   /* the ring, while it opens, and the colour if the mode changed */
   void cursorTick() {
@@ -1164,8 +1168,8 @@ struct Overlay::Impl {
         const auto &close = frame.close;
         const auto grip = frame.grip();
         // Keep the application's title, borders and content in KWin's input path.
-        if (grip.w > 0) wl_region_add(region, grip.x, grip.y, grip.w, grip.h);
-        if (close.w > 0) wl_region_add(region, close.x, close.y, close.w, close.h);
+        if (padCursor && grip.w > 0) wl_region_add(region, grip.x, grip.y, grip.w, grip.h);
+        if (padCursor && close.w > 0) wl_region_add(region, close.x, close.y, close.w, close.h);
         wl_surface_set_input_region(surf, region);
         wl_region_destroy(region);
       }
@@ -1173,7 +1177,8 @@ struct Overlay::Impl {
     }
     float ax = 0.0f, ay = 0.0f, aw = 0.0f, ah = 0.0f;
     const double e = escala > 0.25 ? escala : 1.0;
-    const bool passive = !hud.state().passiveNotice.empty() || hud.state().padLauncher.visible || hud.state().desktopDepthView || hud.state().padDeskHints ||
+    const bool desktopDepth = hud.state().desktopDepthView;
+    const bool passive = !hud.state().passiveNotice.empty() || hud.state().padLauncher.visible || desktopDepth || hud.state().padDeskHints ||
                          hud.state().padGameGuide != pad::GameGuideView::Hidden;
     int caja[4] = {0, 0, 0, 0};
     if (!passive && tarjetaPuesta && hud.flotanteBounds(&ax, &ay, &aw, &ah)) {
@@ -1188,21 +1193,30 @@ struct Overlay::Impl {
     const bool desenfoca = desenfoqueQuerido && !sinDesenfoque && tarjetaPuesta && hud.fondoVelado() && caja[2] > 0 && caja[3] > 0;
     /* (v1.23) and the preview's line, which goes outside the card (in the column): a strip to be able to grab it */
     int raya[4] = {0, 0, 0, 0};
-    if (!passive && tarjetaPuesta && hud.rayaBounds(&ax, &ay, &aw, &ah)) {
+    if (tarjetaPuesta && desktopDepth) {
+      const double center = (hud.state().depthDivider.position * anchoE - ox) / e;
+      const double radius = depthdiag::kGrabRadius * hud.scale() / e;
+      const int left = std::clamp((int)std::ceil(center - radius), 0, supAncho);
+      const int right = std::clamp((int)std::floor(center + radius), left, supAncho);
+      raya[0] = left, raya[2] = right - left, raya[3] = supAlto;
+    } else if (!passive && tarjetaPuesta && hud.rayaBounds(&ax, &ay, &aw, &ah)) {
       raya[0] = (int)std::floor((ax - (float)ox) / e), raya[1] = (int)std::floor((ay - (float)oy) / e);
       raya[2] = (int)std::ceil(aw / e), raya[3] = (int)std::ceil(ah / e);
     }
     if (caja[0] == regionCuadrada[0] && caja[1] == regionCuadrada[1] && caja[2] == regionCuadrada[2] &&
-        caja[3] == regionCuadrada[3] && (int)desenfoca == desenfoqueMandado && raya[0] == regionRaya[0] && raya[2] == regionRaya[2] &&
+        caja[3] == regionCuadrada[3] && (int)desenfoca == desenfoqueMandado && raya[0] == regionRaya[0] &&
+        raya[1] == regionRaya[1] && raya[2] == regionRaya[2] &&
         raya[3] == regionRaya[3])
       return;  /* the same box as the previous frame: there is nothing to send */
-    regionRaya[0] = raya[0], regionRaya[1] = raya[1], regionRaya[2] = raya[2], regionRaya[3] = raya[3];
-    desenfoqueMandado = (int)desenfoca;
     struct wl_region *r = wl_compositor_create_region(comp);
     if (!r) return;
+    regionRaya[0] = raya[0], regionRaya[1] = raya[1], regionRaya[2] = raya[2], regionRaya[3] = raya[3];
+    desenfoqueMandado = (int)desenfoca;
     if (!hud.state().padDeskHints && !hud.state().compactDepthCard && caja[2] > 0 && caja[3] > 0) wl_region_add(r, caja[0], caja[1], caja[2], caja[3]);
+    const bool hasStrip = raya[2] > 0 && raya[3] > 0;
+    if (desktopDepth && hasStrip) wl_region_add(r, raya[0], raya[1], raya[2], raya[3]);
     wl_surface_set_input_region(surf, r);  /* empty box = nothing is clicked here: everything goes through */
-    if (raya[2] > 0 && raya[3] > 0) {   /* (the blur's region, below, is only the card: another one is sent for the input) */
+    if (!desktopDepth && hasStrip) {   /* (the blur's region, below, is only the card: another one is sent for the input) */
       struct wl_region *r2 = wl_compositor_create_region(comp);
       if (r2) {
         if (caja[2] > 0 && caja[3] > 0) wl_region_add(r2, caja[0], caja[1], caja[2], caja[3]);
@@ -1238,9 +1252,11 @@ struct Overlay::Impl {
     }
 #endif
     wl_region_destroy(r);
-    std::printf("[capa] region de entrada: %s\n",
-                (caja[2] > 0 && caja[3] > 0) ? "solo la tarjeta" : "ninguna (el aviso no esta puesto)");
-    std::fflush(stdout);
+    if (!desktopDepth) {
+      std::printf("[capa] region de entrada: %s\n",
+                  (caja[2] > 0 && caja[3] > 0) ? "solo la tarjeta" : "ninguna (el aviso no esta puesto)");
+      std::fflush(stdout);
+    }
     regionCuadrada[0] = caja[0]; regionCuadrada[1] = caja[1];
     regionCuadrada[2] = caja[2]; regionCuadrada[3] = caja[3];
   }
@@ -1562,6 +1578,7 @@ struct Overlay::Impl {
   }
 
   void resetCanvas() {
+    stopDesktopDepthDrag();
     sucio = false;
     bufferWait = BufferWait::None;
     resizePending = false;
@@ -1887,6 +1904,7 @@ struct Overlay::Impl {
       s->pointer = wl_seat_get_pointer(seat);
       if (s->pointer) wl_pointer_add_listener(s->pointer, &s->pointerListener, s);
     } else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && s->pointer) {
+      s->stopDesktopDepthDrag();
       wl_pointer_destroy(s->pointer);
       s->pointer = nullptr, s->pointerIn = s->ratonEnVelo = false;
     }
@@ -1920,7 +1938,9 @@ struct Overlay::Impl {
     s->cursorEsquina = s->cursorBarra = false;   /* it has just come in with the arrow: what it is on decides in the next movement */
     s->pointerIn = true;
     if (s->pulsePending) s->pulsePending = false, s->pulseFrom = clockNow();   /* (v1.58) the mouse has just been taken */
-    s->ponCursor(serial);
+    const bool depthStrip = sobre == s->surf && s->hud.state().desktopDepthView;
+    if (depthStrip) s->cursorShape = 1;
+    s->ponCursor(serial, depthStrip ? "ew-resize" : nullptr);
     if (sobre && sobre == s->veloSurf) {   /* the veil: outside the panel, nothing is highlighted */
       s->ratonEnVelo = true;
 #ifdef HAVE_POINTER_WARP
@@ -1955,6 +1975,7 @@ struct Overlay::Impl {
       return;
     }
     s->ratonDentro = false;
+    s->stopDesktopDepthDrag();
     s->updatePadWindowHover();
     s->ratonX = s->ratonY = -1.0;
     s->hud.setMouse(-1.0f, -1.0f);
@@ -2206,6 +2227,13 @@ struct Overlay::Impl {
         ((hud.state().desplegado >= 0 || hud.state().teselaMenu >= 0) && h == Hud::HitPanel))   /* (v1.16) a click beside it closes the networks' drop-down */
       golpes.push_back({(int)h, item, sub, fr, true});
   }
+  void stopDesktopDepthDrag() {
+    if (!depthPointer.active) return;
+    depthPointer.active = false;
+    hud.state().depthDivider.dragging = false;
+    sucio = true;
+  }
+
   static void ptrMotion(void *data, wl_pointer *, uint32_t, wl_fixed_t sx, wl_fixed_t sy) {
     Impl *s = static_cast<Impl *>(data);
     if (s->restHere) {
@@ -2231,6 +2259,17 @@ struct Overlay::Impl {
     s->ratonX = s->ox + wl_fixed_to_double(sx) * s->escala;
     s->ratonY = s->oy + wl_fixed_to_double(sy) * s->escala;
     s->hud.setMouse((float)s->ratonX, (float)s->ratonY);
+    if (s->hud.state().desktopDepthView) {
+      auto &divider = s->hud.state().depthDivider;
+      const float previous = divider.position;
+      // Wayland's implicit button grab keeps delivering motion beyond the input strip.
+      s->depthPointer.move(divider, (float)s->ratonX / s->hud.scale(), s->anchoE / s->hud.scale());
+      if (divider.position != previous) {
+        s->depthPointerPosition = divider.position;
+        s->sucio = true;
+      }
+      return;
+    }
     if (s->hud.state().padWindowFrame.canvas.w > 0) {
       s->updatePadWindowHover();
       return;
@@ -2286,6 +2325,20 @@ struct Overlay::Impl {
     }
     if (s->ratonEnVelo) {   /* a click outside the panel: whoever shows it closes it */
       if (estado == WL_POINTER_BUTTON_STATE_PRESSED) s->golpes.push_back({Overlay::kClicFuera, -1, 0, 0.0f, true});
+      return;
+    }
+    if (s->tarjetaPuesta && s->hud.state().desktopDepthView) {
+      if (boton != BTN_LEFT) return;
+      if (estado == WL_POINTER_BUTTON_STATE_PRESSED) {
+        auto &divider = s->hud.state().depthDivider;
+        if (s->ratonDentro && s->depthPointer.press(divider, (float)s->ratonX / s->hud.scale(), s->anchoE / s->hud.scale())) {
+          divider.dragging = true;
+          s->depthPointerPosition = divider.position;
+          s->sucio = true;
+        }
+      } else {
+        s->stopDesktopDepthDrag();
+      }
       return;
     }
     if (s->tarjetaPuesta && s->hud.state().panel) {
@@ -3282,7 +3335,14 @@ int Overlay::cursorStyle(bool controller) {
   return on;
 }
 void Overlay::controllerCursor(bool active) {
-  if (d) d->padCursor = active;
+  if (!d || d->padCursor == active) return;
+  d->padCursor = active;
+  if (d->surf && d->hud.state().padWindowFrame.canvas.w > 0) {
+    d->padWindowPressed = padframe::Control::None;
+    d->poneRegionEntrada();
+    wl_surface_commit(d->surf);
+    wl_display_flush(d->dpy);
+  }
 }
 void Overlay::cursorColour(const float rgb[3]) {
   if (!d) return;
@@ -3333,6 +3393,10 @@ bool Overlay::takeRaton(Raton &r) {
   r = d->ratones.front();
   d->ratones.pop_front();
   return true;
+}
+
+DesktopDepthPointer Overlay::takeDesktopDepthPointer() {
+  return {std::exchange(d->depthPointerPosition, std::nullopt), d->depthPointer.active};
 }
 
 bool Overlay::takeTecla(std::string &combo) {

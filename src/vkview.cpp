@@ -289,6 +289,7 @@ struct VkUi {
     const float mix = value ? (float)std::atof(value) / 100.0f : depthdiag::kCenter;
     return std::isfinite(mix) ? std::clamp(mix, 0.0f, 1.0f) : depthdiag::kCenter;
   }();
+  depthdiag::PointerDrag depthPointer;
   depthdiag::Divider depthDivider = [this] {
     depthdiag::Divider divider;
     divider.set(compactDepthMix);
@@ -2880,10 +2881,10 @@ static bool depthPadStep(VkUi &ui, const std::vector<pad::Event> &events, bool a
       ui.inputChanged = true;
       return true;
     }
-    if (ui.verProfundidad && event.button == pad::A && event.kind != pad::Event::Repeat)
+    if (!ui.depthPointer.active && ui.verProfundidad && event.button == pad::A && event.kind != pad::Event::Repeat)
       divider.hold(event.kind == pad::Event::Press, width);
   }
-  if (ui.verProfundidad) {
+  if (ui.verProfundidad && !ui.depthPointer.active) {
     float lx = 0, ly = 0, lt = 0, rt = 0;
     pads.leftStick(&lx, &ly);
     pads.triggers(&lt, &rt);
@@ -3420,10 +3421,10 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
   /* while dragging a slider we need to keep the whole mouse, otherwise the pointer leaves the box halfway through the drag
      and the slider stays put */
   const bool desktop = ui->opts && ui->opts->desktop;   /* (2.0) Full 3D mode: nothing of it can be clicked, all the mouse goes through */
-  const bool pleno = !desktop && (!dejarPasar || ui->dragging != Hud::HitNone);
+  const bool pleno = ui->depthPointer.active || (!desktop && (!dejarPasar || ui->dragging != Hud::HitNone));
   float kx = 1.0f, ky = 1.0f;
   pointerScale(win, ui, kx, ky);
-  int cajas[6][4];
+  int cajas[7][4];
   int n = 0;
   const Hud::State &st = ui->hud.state();
   float px = 0.0f, py = 0.0f, pw = 0.0f, ph = 0.0f;
@@ -3475,6 +3476,10 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
   if (!pleno && !desktop && n < 6 && ui->hud.fgStripBounds(&px, &py, &pw, &ph)) {
     cajaEnLogico(kx, ky, px, py, pw + kx, ph, cajas[n]);
     n++;
+  }
+  if (!pleno && st.depthDiagnostic) {
+    const float radius = depthdiag::kGrabRadius * ui->hud.scale();
+    cajaEnLogico(kx, ky, ui->depthDivider.position * ui->fbW - radius, 0, 2 * radius, ui->fbH, cajas[n++]);
   }
   std::string firma;
   char pedazo[48];
@@ -3541,6 +3546,11 @@ void onCursorVK(GLFWwindow *win, double x, double y) {
   ui->my = y;
   ui->inputChanged = true;
   ui->hud.setMouse((float)x, (float)y);
+  if (ui->verProfundidad && ui->depthPointer.active) {
+    const float scale = ui->hud.scale();
+    ui->depthPointer.move(ui->depthDivider, (float)x / scale, ui->fbW / scale);
+    return;
+  }
   if (ui->dragging != Hud::HitNone) ui->hud.dragTo(ui->dragging, (float)x);
 }
 
@@ -3592,10 +3602,15 @@ void onButtonVK(GLFWwindow *win, int button, int action, int) {
   if (!ui || button != GLFW_MOUSE_BUTTON_LEFT) return;
   ui->inputChanged = true;
   if (action == GLFW_RELEASE) {
+    ui->depthPointer.active = false;
     ui->dragging = Hud::HitNone;
     return;
   }
   Hud::Hit hit = ui->hud.hit((float)ui->mx, (float)ui->my);
+  if (hit == Hud::HitNone && ui->hud.state().depthDiagnostic && ui->verProfundidad) {
+    const float scale = ui->hud.scale();
+    if (ui->depthPointer.press(ui->depthDivider, (float)ui->mx / scale, ui->fbW / scale)) return;
+  }
   /* with the cursor taken away from the game, a click outside the pill (and its menu) gives it back: the pill leaves, the
      settings panel too if it was open, and the game becomes the active one again */
   if (clicFuera(*ui, hit, ui->mx, ui->my)) return;
@@ -10169,7 +10184,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     wv.setVerMezcla(ui.depthDivider.position);
     wv.setCompactDepthMix(ui.compactDepthMix);
     ui.hud.state().depthDiagnostic = ui.verProfundidad && !wv.panelDepthComparison();
+    if (!ui.hud.state().depthDiagnostic) ui.depthPointer.active = false;
     ui.hud.state().depthDivider = ui.depthDivider;
+    if (ui.depthPointer.active) ui.hud.state().depthDivider.dragging = true;
     wv.setCompactDepth(ui.compactDepth && !ui.verProfundidad);
     ui.hud.state().compactDepthMissing = ui.compactDepth && !ui.verProfundidad && !wv.converterOn();   /* (v1.18) */
     const bool flatDepthPending = esShaderHub && ui.verProfundidad && !wv.hasDepthMap();

@@ -4,6 +4,12 @@
 #include "wm.h"
 
 #include <memory>
+#include <optional>
+
+struct DesktopDepthPointer {
+  std::optional<float> position;
+  bool active = false;
+};
 
 // Resolve the shortcut on press. KWin's active output can differ from that of the focused window.
 inline std::string depthPreviewOutput(const std::vector<WindowMonitor::Salida> &outputs, const std::string &pointed,
@@ -25,8 +31,9 @@ public:
   void toggle(const std::string &output = {});
   const std::string &requestedOutput() const;
   const std::string &displayedOutput() const;
+  int fd() const;
   void hide();
-  void step(const WindowMonitor::Salida &output, const depthdiag::Divider &divider);
+  DesktopDepthPointer step(const WindowMonitor::Salida &output, const depthdiag::Divider &divider);
 
 private:
   struct Impl;
