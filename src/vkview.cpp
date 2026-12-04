@@ -5265,6 +5265,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   bool rastreoVivo = false;
   int intentosCamara = 0;
   double ultimoIntentoCamara = 0.0;
+  double camaraPedidaEn = -1.0;   /* glfwGetTime() of the first request: how long the camera took, for the log */
   g_camaraPedida = opts.track;   /* it is noted even if opening it fails: it is the sign for `ctl vista` to yield */
   if (opts.track) {
     fo.device = opts.trackDevice;
@@ -5311,16 +5312,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       fo.webcamOnly = false;
       fo.set.maxReprojectionPx = 40.0;
     }
-    std::string trk;
-    const bool camaraLista = feed.start(fo, &trk, TrackFeed::Attempt::CanRetry);
-    marcaArranque("camara");
-    if (!camaraLista)
-      std::fprintf(stderr, "[rastreo] no arranco: %s\n", trk.c_str());
-    else {
-      rastreoVivo = true;
-      const TrackFeedState fs = feed.state();
-      std::printf("[rastreo] %s en %s, buscando la cara\n", fs.camera.c_str(), fs.mode.c_str());
-    }
+    /* The camera opens on its own thread: right after the desktop viewer releases it, the monitor's camera can take ~26 s
+       to stream again (UVC format negotiation), and the game must not wait for it to appear in 3D. Until it is ready the
+       weave uses the factory pose; the loop picks the tracking up as soon as poll() says so. */
+    feed.startInBackground(fo, TrackFeed::Attempt::CanRetry);
+    camaraPedidaEn = glfwGetTime();
+    marcaArranque("camara pedida");
   }
 #else
   if (opts.track)
@@ -10761,7 +10758,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (hs.uncalibrated)
         hs.rastreoNota = fs.note;
       else if (!rastreoVivo)
-        hs.rastreoNota = "camara sin abrir: la trama va con la pose de fabrica";
+        hs.rastreoNota = feed.opening() ? "abriendo la camara: la trama va con la pose de fabrica mientras tanto"
+                                        : "camara sin abrir: la trama va con la pose de fabrica";
       else if (!fs.note.empty())
         hs.rastreoNota = fs.note;
       else
@@ -10929,19 +10927,33 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        the tracking joins halfway through the session instead of staying out the whole session. Few attempts and spaced out,
        so as not to hammer the USB if something else really is using the camera. */
     constexpr int maxCameraRetries = 6;
-    if (opts.track && !rastreoVivo && intentosCamara < maxCameraRetries && now - ultimoIntentoCamara >= 2.0) {
-      ultimoIntentoCamara = now;
-      intentosCamara++;
-      const bool finalAttempt = intentosCamara == maxCameraRetries;
+    if (opts.track && !rastreoVivo) {
+      /* every opening, the first one included, runs on the feed's own thread (startInBackground): the loop only asks */
       std::string trk;
-      if (feed.start(fo, &trk, finalAttempt ? TrackFeed::Attempt::Final : TrackFeed::Attempt::CanRetry)) {
+      const TrackFeed::Opening opening = feed.poll(&trk);
+      if (opening == TrackFeed::Opening::Ready) {
         rastreoVivo = true;
         const TrackFeedState arr = feed.state();
-        std::printf("[rastreo] tracking started on retry %d: %s in %s\n", intentosCamara, arr.camera.c_str(), arr.mode.c_str());
+        if (intentosCamara == 0) {
+          std::printf("[rastreo] %s en %s, buscando la cara\n", arr.camera.c_str(), arr.mode.c_str());
+          /* the [arranque] line usually went out already, with the first 3D frame: the camera's moment gets its own */
+          std::printf("[arranque] camara lista %.0f ms despues de pedirla, sin parar el visor\n",
+                      (now - camaraPedidaEn) * 1000.0);
+        } else
+          std::printf("[rastreo] tracking started on retry %d: %s in %s\n", intentosCamara, arr.camera.c_str(), arr.mode.c_str());
         std::fflush(stdout);
-      } else if (finalAttempt && !feed.state().uncalibrated) {
-        std::fprintf(stderr, "[rastreo] tracking could not start after %d retries: %s\n", intentosCamara, trk.c_str());
+      } else if (opening == TrackFeed::Opening::Failed) {
+        ultimoIntentoCamara = now;
+        if (intentosCamara == 0)
+          std::fprintf(stderr, "[rastreo] no arranco: %s\n", trk.c_str());
+        else if (intentosCamara == maxCameraRetries && !feed.state().uncalibrated)
+          std::fprintf(stderr, "[rastreo] tracking could not start after %d retries: %s\n", intentosCamara, trk.c_str());
         std::fflush(stderr);
+      } else if (opening == TrackFeed::Opening::Idle && intentosCamara < maxCameraRetries &&
+                 now - ultimoIntentoCamara >= 2.0) {
+        intentosCamara++;
+        const bool finalAttempt = intentosCamara == maxCameraRetries;
+        feed.startInBackground(fo, finalAttempt ? TrackFeed::Attempt::Final : TrackFeed::Attempt::CanRetry);
       }
     }
     if (rastreoVivo) {

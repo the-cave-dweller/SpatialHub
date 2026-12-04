@@ -20,11 +20,44 @@ void TrackFeed::note(const std::string &text) {
 }
 
 bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err, Attempt attempt) {
+  if (opener_.joinable()) opener_.join();
   opts_ = opts;
   stop_ = false;
   gazeRequested_ = opts.set.sampleGaze;
   headAnglesRequested_ = opts.set.sampleHeadAngles;
-  st_ = TrackFeedState{};
+  return open(attempt, err);
+}
+
+void TrackFeed::startInBackground(const TrackFeedOptions &opts, Attempt attempt) {
+  if (opener_.joinable() || running_) return;
+  opts_ = opts;
+  stop_ = false;
+  /* set here, on the caller's thread: sampleGaze()/sampleHeadAngles() during the opening must not be overwritten */
+  gazeRequested_ = opts.set.sampleGaze;
+  headAnglesRequested_ = opts.set.sampleHeadAngles;
+  openerDone_ = false;
+  opener_ = std::thread([this, attempt] {
+    std::string error;
+    openerOk_ = open(attempt, &error);
+    openerError_ = error;
+    openerDone_ = true;
+  });
+}
+
+TrackFeed::Opening TrackFeed::poll(std::string *err) {
+  if (!opener_.joinable()) return Opening::Idle;
+  if (!openerDone_) return Opening::Busy;
+  opener_.join();
+  if (err) *err = openerError_;
+  return openerOk_ ? Opening::Ready : Opening::Failed;
+}
+
+bool TrackFeed::open(Attempt attempt, std::string *err) {
+  const TrackFeedOptions &opts = opts_;
+  {
+    std::lock_guard<std::mutex> guard(mu_);
+    st_ = TrackFeedState{};
+  }
   if (opts_.model.empty() || !fileExists(opts_.model)) {
     if (err) *err = "no se encontro el modelo de cara (" + opts_.model + "): bajaolo con tools/descargar-modelo.sh";
     return false;
@@ -44,8 +77,13 @@ bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err, Attempt at
     if (!monitorError.empty())
       std::fprintf(stderr, "[rastreo] using the webcam after stereo startup failed: %s\n", monitorError.c_str());
   }
-  th_ = std::thread(&TrackFeed::run, this);
+  if (stop_) {   /* the viewer closed while the camera was opening: release it at once */
+    cam_.close();
+    if (err) *err = "stopped while the camera was opening";
+    return false;
+  }
   running_ = true;
+  th_ = std::thread(&TrackFeed::run, this);
   return true;
 }
 
@@ -328,6 +366,10 @@ bool TrackFeed::readCamera() {
 }
 
 void TrackFeed::stop() {
+  stop_ = true;
+  /* An opening in progress cannot be interrupted (it is a blocking ioctl); it sees stop_ when it returns and closes the
+     camera, so the thread is only waited for. */
+  if (opener_.joinable()) opener_.join();
   if (!running_) return;
   stop_ = true;
   if (th_.joinable()) th_.join();

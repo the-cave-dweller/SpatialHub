@@ -55,8 +55,16 @@ public:
   // A one-shot caller such as headstream can use the webcam on its only attempt.
   enum class Attempt { CanRetry, Final };
   bool start(const TrackFeedOptions &opts, std::string *err = nullptr, Attempt attempt = Attempt::Final);
+  /* The same as start(), on a thread of its own. Opening the monitor's camera (VIDIOC_S_FMT/STREAMON over UVC) can take
+     tens of seconds right after another process released it, and the viewer must not wait for it to show the first 3D
+     frame: it calls this once and asks poll() every frame. */
+  void startInBackground(const TrackFeedOptions &opts, Attempt attempt);
+  enum class Opening { Idle, Busy, Ready, Failed };
+  /* Never blocks. Ready or Failed are reported once (with the error in *err), then it goes back to Idle. */
+  Opening poll(std::string *err = nullptr);
+  bool opening() const { return opener_.joinable(); }
   void stop();
-  bool running() const { return running_; }
+  bool running() const { return running_.load(); }
   void sampleGaze(bool on) { gazeRequested_ = on; }
   void sampleHeadAngles(bool on) { headAnglesRequested_ = on; }
 
@@ -74,6 +82,7 @@ private:
   Startup openWebcam(std::string *err);
   void run();
   bool readCamera();  // Returns true when a new camera is streaming and needs its own tracker.
+  bool open(Attempt attempt, std::string *err);  // start() without resetting stop_: it is what the opener thread runs.
   void note(const std::string &text);
   /* Reopens the device with the last mode that worked. The only decent way to revive a camera that stops sending frames:
      a USB reset is NEVER sent, as it leaves the monitor's 04e8:20d7 dead until the monitor is power cycled. */
@@ -87,7 +96,11 @@ private:
   std::atomic<bool> stop_{false};
   std::atomic<bool> gazeRequested_{false};
   std::atomic<bool> headAnglesRequested_{false};
-  bool running_ = false;
+  std::atomic<bool> running_{false};
+  std::thread opener_;
+  std::atomic<bool> openerDone_{false};
+  bool openerOk_ = false;      /* written by the opener before openerDone_, read after it */
+  std::string openerError_;
   double startedAt_ = 0.0, acceptedAt_ = -1.0;
   double sampleAt_ = -1.0, usualLatency_ = -1.0, worstLatency_ = 0.0, worstSince_ = 0.0;
   bool mono_ = false;

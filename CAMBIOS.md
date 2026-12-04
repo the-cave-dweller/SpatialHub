@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.6.13 · El juego entra en 3D sin esperar a la cámara
+
+- Al abrir un juego en Full 3D, el 3D aparece en uno o dos segundos. Antes tardaba unos 26 s porque el visor esperaba a que la cámara del monitor volviera a dar imagen después de soltarla el escritorio 3D. Ahora la cámara se abre aparte: mientras tanto la trama usa la posición de fábrica, y el seguimiento de la cabeza se suma solo en cuanto la cámara responde.
+
 ## Versión 2.6.12 · Juegos con Neural Forge en gamescope
 
 - Los juegos con Neural Forge dentro de gamescope presentan por la capa propia de gamescope, también en SDR. Con Ninja Gaiden 2 el 3D recibía 2 o 3 cuadros por segundo aunque el juego dibujaba 40 a 60; ahora recibe los mismos que dibuja. Las líneas de Steam se reescriben solas al cerrar Steam.
