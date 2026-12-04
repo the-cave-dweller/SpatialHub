@@ -970,3 +970,9 @@ iguales en un juego, y usa su letra, [Barlow](https://github.com/jpt/barlow) (SI
 `assets/fuentes/OFL-Barlow.txt`), metida en el programa.
 
 Las capturas se hacen con `python3 tools/capturas-readme.py`.
+
+## ShaderBeam en el escritorio Linux
+
+En KDE Wayland, el servicio puede atenuar cada salida SDR con refresco fijo mientras muestra el escritorio 2D. KWin compone un único píxel negro translúcido sobre cada pantalla. Esta capa aproxima la ganancia del modo automático y deja el color del escritorio bajo la gestión del compositor. El servicio no lee ni reenvía los píxeles del escritorio. La región de entrada está vacía.
+
+Las pantallas digitales compatibles usan el automático por defecto. En CRT hace falta activarlo expresamente. El servicio omite la capa si la salida tiene HDR activo, si desconoce el estado HDR o si el refresco es variable o desconocido. También la retira sobre aplicaciones a pantalla completa y al iniciar el visor en esa salida. En Full 3D, el visor aplica ShaderBeam al refresco de su propio monitor. El barrido manual, BFI y la vista de depuración requieren el visor. La ruta 2D requiere KWin con layer-shell y viewporter.

@@ -27,6 +27,7 @@ public:
      (in that case the service will go on giving notice through the notification centre). */
   bool open(std::string *err = nullptr);
   bool available() const;
+  bool openDesktopBeam(const std::string &output, int alpha);
 
   /* Descriptor for poll() and the way to move the event machine. */
   int fd() const;
