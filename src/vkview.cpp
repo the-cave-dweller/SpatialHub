@@ -828,6 +828,11 @@ static double hazFramesTaller() {
 }
 static haz::Auto g_haz;       /* (v1.70) ShaderBeam by itself (haz_clock.h): the pace of the frames that arrive and what beats the CRT */
 static double g_hazStopped = -1.0;   /* the image has stopped and is being nudged (see there): those frames are not the video's pace */
+/* (2.6.12) this session's game: DLSS's depth brought a scene, and the most used buffer did not. MEASURED on 4 Dec with
+   NINJA GAIDEN 2 Black: 6 s after the viewer asked the layer for the most used buffer again (performance mode, then a
+   probe to DLSS and back), the game's GPU stopped with Xid 69 and Xid 32. Once these are known the viewer keeps DLSS's
+   depth and does not ask for that buffer again */
+static bool g_dlssDepthScene = false, g_nativeDepthEmpty = false;
 static long g_hazGroups = 0, g_hazEmpty = 0;   /* groups of CRT refreshes (one per frame of the video), and those that found no new one */
 static int g_hazPedido = -1;
 /* (v1.18) the FPS monitor's style (Hud::State::fpsEstilo): `fps_estilo = completo|pastilla|cuadrado|compacto|basico` in
@@ -6994,7 +6999,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (wv.converterSize() != red.size() && !wv.prepareConverter(red.size(), &cerr1))
             std::fprintf(stderr, "[conversor] %s\n", cerr1.c_str());
           /* (v1.48) over a game it comes after Neural: the game's depth, when it gives it, is the performance mode's too */
-          if (aSinRed && ui.layerPresent) ponerFuenteJuego(2), red.setUsarJuego(true);
+          /* (2.6.12) DLSS's when it already brought a scene and the most used buffer did not (g_nativeDepthEmpty) */
+          if (aSinRed && ui.layerPresent) ponerFuenteJuego(g_nativeDepthEmpty && g_dlssDepthScene ? 1 : 2), red.setUsarJuego(true);
           if (!ui.fromMemory) {
             ajuste::fijarEnServeConf("exp_sin_red", aSinRed ? "si" : "no", &e2);
             /* (v1.48) and over a game it is its mode; on leaving it, the source it had */
@@ -9608,19 +9614,21 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       /* (2.6.12) the most used depth buffer can be the wrong one. MEASURED on 4 Dec with NINJA GAIDEN 2 Black: in native and
          performance mode every read was «sin escena» (an almost empty 1920x1080 buffer), so the relief stayed flat and still,
          while DLSS's depth followed the scene. After 2 s of a flat native depth, DLSS's is tried; it stays if it brings a scene
-         within 2 s, otherwise the native one comes back and is tried again 30 s later. The game's remembered mode is not
-         changed */
+         within 2 s, otherwise the native one comes back. Each switch makes the layer copy another buffer inside the game
+         (see g_nativeDepthEmpty), so it is tried once per session, and again only if DLSS's already brought a scene. Once
+         DLSS's is kept, the native one is not asked for again. The game's remembered mode is not changed */
       {
         static double flatSince = -1.0, probeAt = -1.0, nextProbe = 0.0;
-        static bool probing = false;
+        static bool probing = false, probedOnce = false;
         const bool watch = ui.layerPresent && red.gameDepthWanted() && !ui.oemOn;
+        if (watch && fuenteJuego() == 1 && red.usandoJuego() && !red.gameFlat()) g_dlssDepthScene = true;
         if (!watch) {
           if (probing) ponerFuenteJuego(2), probing = false;
           flatSince = -1.0;
         } else if (probing) {
           if (now - probeAt > 0.5 && red.usandoJuego() && !red.gameFlat()) {
-            probing = false, flatSince = -1.0;
-            std::printf("[depth] the native buffer has no scene; DLSS's depth does: it stays\n");
+            probing = false, flatSince = -1.0, g_nativeDepthEmpty = g_dlssDepthScene = true;
+            std::printf("[depth] the native buffer has no scene; DLSS's depth does: it stays for this session\n");
             std::fflush(stdout);
           } else if (now - probeAt > 2.0) {
             ponerFuenteJuego(2);
@@ -9628,9 +9636,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             std::printf("[depth] the native buffer has no scene and DLSS gives no depth: back to the native one\n");
             std::fflush(stdout);
           }
+        } else if (fuenteJuego() == 2 && g_nativeDepthEmpty && g_dlssDepthScene) {
+          ponerFuenteJuego(1);   /* asked again (native or performance mode): DLSS's, without touching that buffer */
+          std::printf("[depth] the native buffer had no scene in this session: DLSS's depth instead\n");
+          std::fflush(stdout);
         } else if (fuenteJuego() == 2 && red.usandoJuego() && red.gameFlat()) {
           if (flatSince < 0.0) flatSince = now;
-          if (now - flatSince > 2.0 && now >= nextProbe) {
+          if (now - flatSince > 2.0 && now >= nextProbe && (!probedOnce || g_dlssDepthScene)) {
+            probedOnce = true;
             ponerFuenteJuego(1);
             probing = true, probeAt = now;
             std::printf("[depth] the native buffer has had no scene for %.1f s: trying DLSS's depth\n", now - flatSince);
