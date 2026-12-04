@@ -3,8 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Pendiente de publicar
+## Versión 2.6.6 · Arrastre en Full 3D, fondos y botón Guía
 
+- En Full 3D, si se retrasa la presentación, el visor toma la posición de las ventanas después de esperar la imagen disponible.
+- En Fondos aparecen primero los ajustes de cada sección. El control de sonido identifica el archivo y la vista previa distingue los vídeos con pista de audio.
 - En Gamepad puedes elegir si el botón Guía abre Steam Big Picture. La elección se conserva al salir del modo mando. En la rueda de un juego de Steam, la opción de superposición espera a que el juego recupere el foco antes de enviar el atajo.
 - ShaderBeam automático se activa por defecto en los escritorios de las pantallas digitales de refresco fijo, también en las secundarias. Se respeta el apagado manual. En el escritorio 2D de Plasma se aplica la atenuación sobre la salida SDR.
 
