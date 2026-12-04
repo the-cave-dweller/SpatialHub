@@ -487,10 +487,8 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
   const float scene = (float)muestra.size() / (float)(m / 3 + 1);
   flat_ = scene < (flat_ ? 0.14f : 0.08f);
   if (flat_) {
-    if (associate) {
-      resetAlignment();
-      porUso_ = origin == 1;
-    }
+    if (associate) resetAlignment();
+    porUso_ = (associate ? origin : c->origen) == 1;   /* (2.6.12) also unassociated, so that the log names the right source */
     std::fill(cercania.begin(), cercania.end(), 0.0f);
     desc_ = std::to_string(w) + "x" + std::to_string(h) + " " + nombreFormato(formato) + ", sin escena";
     engineCut_ = engine_;   /* (v1.48) when the menu closes, the screen's plane is the scene's at once */

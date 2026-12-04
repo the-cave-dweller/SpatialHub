@@ -9619,6 +9619,41 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       /* (v1.48) the OEM mode: the plane and the gain of its rule, and the separation by what is on screen (playing x1, the
          game's interface open x0.2, menus x0). Without the game's depth: a menu or a loading screen if it was giving it (flat);
          if it never did, the network, as in Auto */
+      /* (2.6.12) the most used depth buffer can be the wrong one. MEASURED on 4 Dec with NINJA GAIDEN 2 Black: in native and
+         performance mode every read was «sin escena» (an almost empty 1920x1080 buffer), so the relief stayed flat and still,
+         while DLSS's depth followed the scene. After 2 s of a flat native depth, DLSS's is tried; it stays if it brings a scene
+         within 2 s, otherwise the native one comes back and is tried again 30 s later. The game's remembered mode is not
+         changed */
+      {
+        static double flatSince = -1.0, probeAt = -1.0, nextProbe = 0.0;
+        static bool probing = false;
+        const bool watch = ui.layerPresent && red.gameDepthWanted() && !ui.oemOn;
+        if (!watch) {
+          if (probing) ponerFuenteJuego(2), probing = false;
+          flatSince = -1.0;
+        } else if (probing) {
+          if (now - probeAt > 0.5 && red.usandoJuego() && !red.gameFlat()) {
+            probing = false, flatSince = -1.0;
+            std::printf("[depth] the native buffer has no scene; DLSS's depth does: it stays\n");
+            std::fflush(stdout);
+          } else if (now - probeAt > 2.0) {
+            ponerFuenteJuego(2);
+            probing = false, flatSince = -1.0, nextProbe = now + 30.0;
+            std::printf("[depth] the native buffer has no scene and DLSS gives no depth: back to the native one\n");
+            std::fflush(stdout);
+          }
+        } else if (fuenteJuego() == 2 && red.usandoJuego() && red.gameFlat()) {
+          if (flatSince < 0.0) flatSince = now;
+          if (now - flatSince > 2.0 && now >= nextProbe) {
+            ponerFuenteJuego(1);
+            probing = true, probeAt = now;
+            std::printf("[depth] the native buffer has had no scene for %.1f s: trying DLSS's depth\n", now - flatSince);
+            std::fflush(stdout);
+          }
+        } else {
+          flatSince = -1.0;
+        }
+      }
       if (ui.oemOn) {
         static double tScene = -1.0;
         static bool seen = false;

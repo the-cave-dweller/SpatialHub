@@ -88,7 +88,9 @@ int main(int argc, char **argv) {
   for (const bool hdr : {false, true}) {
     const std::string prefix = hdr ? "gamescope --hdr-enabled -- env " : "gamescope -- env ";
     const std::string layers = "ODYSSEYVK=1 ENABLE_MAKO=1 NEURAL_FORGE_ENABLE=1 NEURAL_FORGE_TARGET_EXE=\"Game Name.exe\" ";
-    const std::string sync = hdr ? "__NV_DISABLE_EXPLICIT_SYNC" : "DISABLE_GAMESCOPE_WSI";
+    /* with Neural Forge the game goes through gamescope's WSI layer in SDR too (integ::gamescopeWsiPath) */
+    const std::string sync = "__NV_DISABLE_EXPLICIT_SYNC";
+    const std::string plainSync = hdr ? "__NV_DISABLE_EXPLICIT_SYNC" : "DISABLE_GAMESCOPE_WSI";
     const std::string note = "PROBE_NOTE=\"mentions " + sync + "=0 here\"";
     const std::string suffix = " odysseyvk juego %command%";
     check(integ::leerLinea(prefix + layers + note + suffix, r) && r.faltaWsi,
@@ -100,7 +102,9 @@ int main(int argc, char **argv) {
           "native Gamescope keeps MAKO and Neural Forge alongside the sync default", l);
     check(integ::leerLinea(l, r) && !r.faltaWsi, "the regenerated line satisfies the sync default");
 
-    const std::string override = "\"" + sync + "\"=0";
+    check(integ::leerLinea(prefix + layers + "DISABLE_GAMESCOPE_WSI=1" + suffix, r) && r.faltaWsi,
+          "a Neural Forge line through gamescope's Xwayland is rewritten for the WSI layer");
+    const std::string override = "\"" + plainSync + "\"=0";
     check(integ::leerLinea(prefix + override + suffix, r) && !r.faltaWsi, "an explicit quoted sync assignment is recognized");
     l = integ::linea(r.ajustes, "");
     check(l == prefix + override + suffix, "an explicit quoted assignment stays the only sync setting", l);

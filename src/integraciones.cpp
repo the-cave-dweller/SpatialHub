@@ -85,6 +85,14 @@ bool isGamescopeSyncVariable(const std::string &name, bool hdr) {
   return name == "ENABLE_GAMESCOPE_WSI" || name == "DISABLE_GAMESCOPE_WSI";
 }
 
+/* (2.6.12) Inside gamescope the game goes through gamescope's WSI layer, with the NVIDIA driver's explicit sync off, when
+   gamescope's HDR is on or Neural Forge is in the game. MEASURED on 4 Dec with NINJA GAIDEN 2 Black (gamescope 3.17.0,
+   NVIDIA 620.85.02, Neural Forge with its model on the second card): presenting through gamescope's Xwayland
+   (DISABLE_GAMESCOPE_WSI=1) the game drew 40-60 fps and the captured gamescope window got 2-3 new frames per second, with or
+   without MAKO and with FIFO; without Neural Forge, 60 of 60; through the WSI layer with gamescope's HDR, 41 of 41 and 60 of 60.
+   `hdr` is gamescope's HDR; the result says which sync variable applies (see isGamescopeSyncVariable) */
+bool gamescopeWsiPath(bool hdr, bool neuralForge) { return hdr || neuralForge; }
+
 bool outerSyncOverride(const std::string &outer, bool hdr) {
   std::vector<game_command::Word> words;
   if (outer.empty() || !game_command::split(outer, words)) return false;
@@ -710,17 +718,18 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
      «encoding=hdr10-pq-packed»), where without it it crashed after 13 s. The variable is the NVIDIA driver's: the others do
      not look at it */
   const std::string otherVars = val("otros");
-  bool syncOverride = gs && outerSyncOverride(r.steamOuter, hdrGs);
+  const bool wsiGs = gs && gamescopeWsiPath(hdrGs, si("neural_forge"));
+  bool syncOverride = gs && outerSyncOverride(r.steamOuter, wsiGs);
   std::vector<game_command::Word> extra;
   if (game_command::split(otherVars, extra)) {
     for (const auto &p : extra) {
       if (!game_command::isAssignment(p.value)) break;
-      if (isGamescopeSyncVariable(p.value.substr(0, p.value.find('=')), hdrGs)) syncOverride = true;
+      if (isGamescopeSyncVariable(p.value.substr(0, p.value.find('=')), wsiGs)) syncOverride = true;
       // Older imports already kept these words, including quotes around their names.
       if (r.steamEnv.empty() && !game_command::shellAssignment(otherVars, p)) r.steamEnv = "env";
     }
   }
-  if (gs && !syncOverride) vars.push_back(hdrGs ? "__NV_DISABLE_EXPLICIT_SYNC=1" : "DISABLE_GAMESCOPE_WSI=1");
+  if (gs && !syncOverride) vars.push_back(wsiGs ? "__NV_DISABLE_EXPLICIT_SYNC=1" : "DISABLE_GAMESCOPE_WSI=1");
   if (si("hdr_juego")) {
     auto falta = [&](const char *n) { return (" " + val("otros")).find(std::string(" ") + n + "=") == std::string::npos; };
     if (!gs && falta("PROTON_ENABLE_WAYLAND")) vars.push_back("PROTON_ENABLE_WAYLAND=1");
@@ -902,8 +911,9 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter) {
   std::string exe, gpu, host;
   bool contar = false, sinWsi = false, sinLsfgVk = false;
   bool hdrVar = false, dxvkHdr = false, wayland = false;   /* (v1.18) those of the game's HDR: shared out at the end */
-  bool sinSync = false;                                    /* (v1.18) __NV_DISABLE_EXPLICIT_SYNC=1: with gamescope's HDR */
-  bool syncOverride = false;
+  bool sinSync = false;   /* (v1.18) __NV_DISABLE_EXPLICIT_SYNC=1: with gamescope's HDR or Neural Forge (2.6.12) */
+  /* which sync variables the line names: which one rules is known at the end, with Neural Forge (gamescopeWsiPath) */
+  bool namesWsiSync = false, namesNvSync = false;
   const size_t firstVar = r;
   for (; r < c && game_command::isAssignment(t[r].value); r++) {
     if (!game_command::shellAssignment(lin, t[r])) {
@@ -913,7 +923,8 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter) {
     const std::string &x = t[r].value;
     const size_t ig = x.find('=');
     const std::string nombre = x.substr(0, ig), valor = x.substr(ig + 1);
-    if (isGamescopeSyncVariable(nombre, gsHdr)) syncOverride = true;
+    if (isGamescopeSyncVariable(nombre, false)) namesWsiSync = true;
+    if (isGamescopeSyncVariable(nombre, true)) namesNvSync = true;
     bool nuestra = false;
     for (const Variable &v : kVariables)
       if (nombre == v.nombre && valor == "1" && a[v.clave] == "0") {
@@ -1011,10 +1022,12 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter) {
   if (dxvkHdr && !hdrVar) otrosVars.push_back("DXVK_HDR=1");
   if (wayland && !(hdrVar && !enGamescope)) otrosVars.push_back("PROTON_ENABLE_WAYLAND=1");
   if (enGamescope) a["hdr_gamescope"] = gsHdr ? "1" : "0";
-  const bool hdrGs = enGamescope && gsHdr;   /* as in linea(): then it goes with the WSI layer */
-  if (sinWsi && (!enGamescope || hdrGs)) otrosVars.push_back("DISABLE_GAMESCOPE_WSI=1");
-  if (sinSync && !hdrGs) otrosVars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
-  l.faltaWsi = enGamescope && !syncOverride && !outerSyncOverride(a[".steam_outer"], gsHdr);
+  /* as in linea(): with gamescope's HDR or Neural Forge it goes with the WSI layer */
+  const bool wsiGs = enGamescope && gamescopeWsiPath(gsHdr, a["neural_forge"] == "1");
+  const bool syncOverride = wsiGs ? namesNvSync : namesWsiSync;
+  if (sinWsi && (!enGamescope || wsiGs)) otrosVars.push_back("DISABLE_GAMESCOPE_WSI=1");
+  if (sinSync && !wsiGs) otrosVars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
+  l.faltaWsi = enGamescope && !syncOverride && !outerSyncOverride(a[".steam_outer"], wsiGs);
   a["otros"] = unir(otrosVars);
   if (!enGamescope || explicitEnv || r == i) l.commandOffset = t[r].begin;
   const auto prefix = game_command::readPrefix(t, r, c);
