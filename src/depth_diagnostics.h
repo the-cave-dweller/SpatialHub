@@ -6,6 +6,7 @@
 
 namespace depthdiag {
 
+constexpr float kGrabRadius = 14.0f;
 constexpr float kCenter = 0.5f;
 constexpr float kMin = 0.04f;
 constexpr float kMax = 0.96f;
@@ -42,7 +43,7 @@ struct Divider {
 
   void hideCursor() { cursor = dragging = false; }
 
-  bool near(float width) const { return width > 0.0f && std::abs(x - position) * width <= 14.0f; }
+  bool near(float width) const { return width > 0.0f && std::abs(x - position) * width <= kGrabRadius; }
 
   void hold(bool pressed, float width) {
     if (pressed) showCursor();
@@ -69,6 +70,22 @@ struct Divider {
            cursor == other.cursor && dragging == other.dragging;
   }
   bool operator!=(const Divider &other) const { return !(*this == other); }
+};
+
+struct PointerDrag {
+  bool active = false;
+  float offset = 0.0f;
+
+  bool press(Divider &divider, float pointerX, float width) {
+    offset = pointerX - divider.position * width;
+    active = width > 0 && std::abs(offset) <= kGrabRadius;
+    if (active) divider.hideCursor();
+    return active;
+  }
+
+  void move(Divider &divider, float pointerX, float width) const {
+    if (active && width > 0) divider.set((pointerX - offset) / width);
+  }
 };
 
 }  // namespace depthdiag

@@ -76,6 +76,8 @@ int main() {
   check(!factory.forOutput(false, false).puesto, "ineligible monitors default to off");
   check(!factory.forOutput(true, true).puesto, "desktop VRR overrides fixed refresh requested by the viewer");
   haz::Ajustes saved;
+  saved.ganancia = 0.45f;
+  check(saved.forOutput(true, false).ganancia == 0.45f, "saved brightness survives output selection");
   saved.enabledChoice = true;
   check(!saved.forOutput(true, false).puesto, "saved off overrides an eligible monitor");
   saved.puesto = true;
@@ -121,7 +123,7 @@ int main() {
     for (uint64_t refresh = 0; refresh < 11; ++refresh) {
       const haz::Fase phase = haz::fase(refresh, n);
       everyRefresh &= phase.cicloNuevo && phase.raster == 0.0f;
-      for (float gain : {haz::kGananciaMin, 0.3f, factory.ganancia, 0.75f, haz::kGananciaMax})
+      for (float gain : {haz::kGananciaMin, 0.3f, 0.5f, 0.75f, haz::kGananciaMax})
         for (float gamma : {haz::kGammaMin, 1.8f, factory.gamma, 2.4f, haz::kGammaMax})
           for (int level = -1; level <= 1024; ++level) {
             const float c = level / 1023.0f;
@@ -138,7 +140,7 @@ int main() {
     const float white = outputGain1(1.0f, factory.ganancia, factory.gamma);
     std::printf("Automatic CRT: maximum single-precision channel error %.3g, default white %.6f\n", (double)maxError, (double)white);
     check(maxError <= kChannelErrorLimit, "automatic CRT gain matches the original overlap formula");
-    check(std::abs(white - 0.714876f) <= 1e-6f, "automatic CRT keeps the default white level");
+    check(std::abs(white - 1.0f) <= 1e-6f, "automatic CRT starts at full white");
   }
   {
     // Use the fallback matrix and the production EDID math with synthetic Display P3 primaries.
@@ -167,7 +169,7 @@ int main() {
                 const float woven = correctedRight * (1.0f - weight[c]) + correctedLeft * weight[c];
                 sawHighlight |= woven > 1.0f;
                 sawNegative |= woven < 0.0f;
-                for (float gain : {factory.ganancia, haz::kGananciaMax})
+                for (float gain : {0.5f, haz::kGananciaMax})
                   for (float tube : {0.0f, 0.127f, 0.5f, 0.991f, 1.0f}) {
                     const float original = haz1(woven, tube, 1.0f, 0.0f, gain, factory.gamma);
                     maxError = std::max(maxError, std::abs(original - outputGain1(woven, gain, factory.gamma)));

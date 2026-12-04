@@ -7347,6 +7347,7 @@ struct PadDesk {
   std::atomic<bool> depthBack{false}, closeDepth{false}, depthInputAllowed{false};
   std::mutex depthMutex;
   depthdiag::Divider depthSplit;
+  bool depthPointerActive = false;
   int depthWidth = 0, depthHeight = 0;
   std::string depthOutput;
   std::atomic<bool> changeWindowSize{false};
@@ -7421,12 +7422,23 @@ struct PadDesk {
   }
   depthdiag::Divider desktopDepthControls(const WindowMonitor::Salida *screen) {
     std::lock_guard<std::mutex> lock(depthMutex);
-    if (!screen || screen->name != depthOutput) depthSplit = {};
+    if (!screen || screen->name != depthOutput) {
+      depthSplit = {};
+      depthPointerActive = false;
+    }
     depthOutput = screen ? screen->name : std::string{};
     depthWidth = screen ? screen->w : 0;
     depthHeight = screen ? screen->h : 0;
     depthBack = screen != nullptr && !closeDepth;
     return depthSplit;
+  }
+  void desktopDepthPointer(const DesktopDepthPointer &pointer) {
+    std::lock_guard<std::mutex> lock(depthMutex);
+    depthPointerActive = pointer.active;
+    if (pointer.position) {
+      depthSplit.set(*pointer.position);
+      depthSplit.hideCursor();
+    }
   }
   bool setMediaWindow(WindowInfo window, const std::string &backSource = {}, pid_t viewer = -1) {
     const bool isYoutube = videoprofile::youtubeTitle(window.title);
@@ -7726,10 +7738,10 @@ struct PadDesk {
               wakeInput();
               break;
             }
-            if (event.button == pad::A && event.kind != pad::Event::Repeat)
+            if (!depthPointerActive && event.button == pad::A && event.kind != pad::Event::Repeat)
               depthSplit.hold(event.kind == pad::Event::Press, depthWidth);
           }
-          if (depthBack) depthSplit.step(lx, ly, lt, rt, (float)dt, depthWidth, depthHeight);
+          if (depthBack && !depthPointerActive) depthSplit.step(lx, ly, lt, rt, (float)dt, depthWidth, depthHeight);
           if (depthSplit != before) {
             padUsed = true;
             wakeInput();
@@ -8124,6 +8136,7 @@ public:
       painted_ = {};
       nextRedrawAt_ = now;
     }
+    overlay_->controllerCursor(pad.controllerPointer.load());
     const bool grip = frame.gripTarget().w > 0;
     pad.windowControls(overlay_->padWindowPointerOnControl(), grip, frame.close.w > 0);
     auto [focus, confirm] = pad.takeWindowControl();
@@ -9442,7 +9455,7 @@ static int cmdServe(int argc, char **argv) {
       struct pollfd ojea[] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}, {deskKey.fd(), POLLIN, 0},
                              {depthKeys[0].fd(), POLLIN, 0}, {depthKeys[1].fd(), POLLIN, 0},
                              {viewerPanelChannel.get(), POLLIN, 0}, {padOutput.fd(), POLLIN, 0}, {padWindow.fd(), POLLIN, 0},
-                             {padDesk.inputActivityFd, POLLIN, 0}};
+                             {padDesk.inputActivityFd, POLLIN, 0}, {depthPreview.fd(), POLLIN, 0}};
       ::poll(ojea, sizeof(ojea) / sizeof(ojea[0]), padWindow.pollTimeout(200));
       wm.waitAndDispatch(0);
       ov->waitAndDispatch(0);
@@ -9465,9 +9478,9 @@ static int cmdServe(int argc, char **argv) {
           std::printf("[serve] capa superpuesta reabierta en %s\n", ov->outputName().c_str());
         std::fflush(stdout);
       }
-    } else if (viewerPanelChannel.get() >= 0 || padWindow.fd() >= 0 || padDesk.inputActivityFd >= 0) {
+    } else if (viewerPanelChannel.get() >= 0 || padWindow.fd() >= 0 || padDesk.inputActivityFd >= 0 || depthPreview.fd() >= 0) {
       struct pollfd watching[] = {{wm.fd(), POLLIN, 0}, {viewerPanelChannel.get(), POLLIN, 0}, {padWindow.fd(), POLLIN, 0},
-                                  {padDesk.inputActivityFd, POLLIN, 0}};
+                                  {padDesk.inputActivityFd, POLLIN, 0}, {depthPreview.fd(), POLLIN, 0}};
       ::poll(watching, std::size(watching), padWindow.pollTimeout(500));
       wm.waitAndDispatch(0);
     } else {
@@ -9615,7 +9628,8 @@ static int cmdServe(int argc, char **argv) {
           const auto found = std::find_if(outputs.begin(), outputs.end(), [&](const auto &screen) {
             return (output.empty() || screen.name == output) && screen.w > 0 && screen.h > 0;
           });
-          if (found != outputs.end()) depthPreview.step(*found, padDesk.desktopDepthControls(&*found));
+          if (found != outputs.end())
+            padDesk.desktopDepthPointer(depthPreview.step(*found, padDesk.desktopDepthControls(&*found)));
           else depthPreview.hide();
         }
       }
