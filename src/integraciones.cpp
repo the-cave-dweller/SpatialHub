@@ -18,6 +18,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <iomanip>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -97,6 +98,7 @@ struct NodoVdf {
   std::string clave;
   bool objeto = false;
   std::string valor;               /* without escapes */
+  size_t keyStart = 0;
   size_t valIni = 0, valFin = 0;   /* the value between its quotes */
   size_t abre = 0, cierra = 0;     /* the braces */
   std::vector<NodoVdf> hijos;
@@ -176,6 +178,7 @@ struct LectorVdf {
       }
       NodoVdf h;
       h.clave = k.texto;
+      h.keyStart = k.ini;
       Ficha v = siguiente();
       if (v.tipo == Abre) {
         h.objeto = true;
@@ -1197,6 +1200,31 @@ bool leerSteam(std::map<std::string, std::string> &opciones, std::string *err) {
 }
 
 namespace {
+// Serialize Hub writers across reads, backups, the final rename and Guide state updates.
+class LocalconfigLock {
+public:
+  explicit LocalconfigLock(std::string *err) {
+    const std::string dir = rutaEstadoOdyssey("steam");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    fd = ::open(dir.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+      int result;
+      do { result = ::flock(fd, LOCK_EX); } while (result < 0 && errno == EINTR);
+      if (result == 0) return;
+      ::close(fd);
+      fd = -1;
+    }
+    if (err) *err = "Could not lock Steam settings backups in " + dir;
+  }
+  ~LocalconfigLock() { if (fd >= 0) ::close(fd); }
+  LocalconfigLock(const LocalconfigLock &) = delete;
+  LocalconfigLock &operator=(const LocalconfigLock &) = delete;
+  explicit operator bool() const { return fd >= 0; }
+private:
+  int fd = -1;
+};
+
 bool guardarLocalconfig(const std::string &ruta, const std::string &txt, const std::string &nuevo, const struct stat &sb, std::string *respaldo,
                         std::string *err);
 }  // namespace
@@ -1208,6 +1236,8 @@ bool escribirSteam(const std::map<std::string, std::string> &lineas, std::string
     if (err) *err = "Steam está abierto";
     return false;
   }
+  LocalconfigLock lock(err);
+  if (!lock) return false;
   const std::string ruta = rutaLocalconfig();
   std::string txt;
   struct stat sb {};
@@ -1336,47 +1366,122 @@ int guiaDeSteam() {
   return g && !g->objeto && g->valor == "0" ? 0 : 1;
 }
 
-bool guiaASteam(bool steamTakes, std::string *respaldo, std::string *err) {
-  const std::string want = steamTakes ? "1" : "0";
-  if (steamAbiertoSeguro()) {
-    if (err) *err = "Steam está abierto";
-    return false;
-  }
-  const std::string ruta = rutaLocalconfig();
-  std::string txt, e;
-  struct stat sb {};
-  NodoVdf raiz;
-  if (ruta.empty() || !leerFichero(ruta, txt, &sb)) {
-    if (err) *err = "no encontré el localconfig.vdf de Steam";
-    return false;
-  }
-  if (!parsearVdf(txt, raiz, &e)) {
-    if (err) *err = ruta + ": " + e;
-    return false;
-  }
-  const NodoVdf *u = raiz.hijo("UserLocalConfigStore");
-  if (!u || !u->objeto) {
-    if (err) *err = "localconfig.vdf no tiene UserLocalConfigStore";
-    return false;
-  }
-  std::string nuevo = txt;
-  if (const NodoVdf *g = u->hijo("Controller_CheckGuideButton"); g && !g->objeto) {
-    if (g->valor == want) return true;   /* already */
-    nuevo.replace(g->valIni, g->valFin - g->valIni, "\"" + want + "\"");
-  } else {
-    if (steamTakes) return true;   /* without the line Steam takes it: its own default */
-    nuevo.insert(inicioDeLinea(txt, u->cierra), sangriaDe(txt, u->cierra) + "\t\"Controller_CheckGuideButton\"\t\t\"" + want + "\"\n");
-  }
-  {   /* before touching anything: that the new one can be read and says it */
-    NodoVdf r2;
-    const NodoVdf *u2 = parsearVdf(nuevo, r2, &e) ? r2.hijo("UserLocalConfigStore") : nullptr;
-    const NodoVdf *g2 = u2 ? u2->hijo("Controller_CheckGuideButton") : nullptr;
-    if (!g2 || g2->objeto || g2->valor != want) {
-      if (err) *err = "lo escrito no se leía bien de vuelta: no se tocó nada";
-      return false;
+namespace {
+constexpr char guideKey[] = "Controller_CheckGuideButton";
+constexpr char chordKey[] = "SteamController_Enable_Chord";
+
+using SteamValue = std::optional<std::string>;
+
+bool editGuideValue(std::string &text, const std::string &key, const SteamValue &value) {
+  NodoVdf root;
+  const auto *store = parsearVdf(text, root, nullptr) ? root.hijo("UserLocalConfigStore") : nullptr;
+  if (!store || !store->objeto) return false;
+  const auto *node = store->hijo(key);
+  if (node) {
+    if (node->objeto) return false;
+    if (value) {
+      if (node->valor != *value) text.replace(node->valIni, node->valFin - node->valIni, "\"" + escaparVdf(*value) + "\"");
+    } else {
+      size_t start = node->keyStart, end = node->valFin;
+      const size_t line = inicioDeLinea(text, start);
+      const auto newline = text.find_first_not_of(" \t\r", end);
+      if (text.find_first_not_of(" \t", line) == start && newline != std::string::npos && text[newline] == '\n') {
+        start = line;
+        end = newline + 1;
+      }
+      text.erase(start, end - start);
     }
+  } else if (value) {
+    size_t at = inicioDeLinea(text, store->cierra);
+    const bool ownLine = text.find_first_not_of(" \t", at) == store->cierra;
+    const std::string newline = text.find("\r\n") != std::string::npos ? "\r\n" : "\n";
+    const std::string indent = sangriaDe(text, store->cierra);
+    const std::string entry = indent + "\t\"" + key + "\"\t\t\"" + escaparVdf(*value) + "\"" + newline;
+    if (ownLine) text.insert(at, entry);
+    else text.insert(store->cierra, newline + entry + indent);
   }
-  return guardarLocalconfig(ruta, txt, nuevo, sb, respaldo, err);
+  return true;
+}
+
+bool setSteamGuide(const std::string &path, bool steamTakes, bool reserveChords, std::string *backup, std::string *err) {
+  if (backup) backup->clear();
+  auto fail = [&](const std::string &message) { if (err) *err = message; return false; };
+  if (steamAbiertoSeguro()) return fail("Steam está abierto");
+  LocalconfigLock lock(err);
+  if (!lock) return false;
+
+  struct stat before {};
+  std::string text;
+  if (path.empty() || !leerFichero(path, text, &before)) return fail("Could not read Steam localconfig.vdf");
+  NodoVdf root;
+  const auto *store = parsearVdf(text, root, err) ? root.hijo("UserLocalConfigStore") : nullptr;
+  if (!store || !store->objeto) return fail("Invalid Steam UserLocalConfigStore");
+  const auto *guide = store->hijo(guideKey);
+  const auto *chord = store->hijo(chordKey);
+  if ((guide && guide->objeto) || (chord && chord->objeto)) return fail("Unexpected Steam Guide setting type");
+
+  // Steam's path is userdata/<account>/config/localconfig.vdf. Keep the original
+  // chord value outside that file, including when the account relied on Steam's default.
+  const auto account = std::filesystem::path(path).parent_path().parent_path().filename().string();
+  const std::string record = rutaEstadoOdyssey("steam") + "/guide-chord-" + account + ".state";
+  std::error_code ec;
+  const bool owned = std::filesystem::exists(record, ec);
+  if (ec) return fail(record + ": " + ec.message());
+  const SteamValue currentChord = chord ? SteamValue(chord->valor) : std::nullopt;
+  SteamValue original = currentChord;
+  if (owned) {
+    std::string saved;
+    if (!leerFichero(record, saved) || (saved != "-" && (saved.empty() || saved.front() != '+')))
+      return fail("Could not read the previous Steam chord setting: " + record);
+    original = saved == "-" ? std::nullopt : SteamValue(saved.substr(1));
+  }
+
+  const SteamValue wantedGuide = steamTakes && !guide ? std::nullopt : SteamValue(steamTakes ? "1" : "0");
+  const SteamValue wantedChord = reserveChords ? SteamValue("0") : original;
+  const SteamValue currentGuide = guide ? SteamValue(guide->valor) : std::nullopt;
+  std::string next = text;
+  if ((currentGuide != wantedGuide && !editGuideValue(next, guideKey, wantedGuide)) ||
+      (currentChord != wantedChord && !editGuideValue(next, chordKey, wantedChord)))
+    return fail("Could not edit Steam Guide settings");
+  if (next != text) {
+    NodoVdf verified;
+    const auto *user = parsearVdf(next, verified, nullptr) ? verified.hijo("UserLocalConfigStore") : nullptr;
+    if (!user) return fail("Could not verify Steam Guide settings");
+    auto matches = [&](const char *key, const SteamValue &want) {
+      const auto *node = user->hijo(key);
+      return want ? node && !node->objeto && node->valor == *want : !node;
+    };
+    if (!matches(guideKey, wantedGuide) || !matches(chordKey, wantedChord)) return fail("Steam Guide settings failed readback");
+  }
+
+  // Write the recovery record before the VDF. A restart can safely finish either operation.
+  const bool firstClaim = reserveChords && !owned;
+  if (firstClaim && !escribirDeGolpe(record, original ? "+" + *original : "-", 0600, err)) return false;
+  if (next != text && !guardarLocalconfig(path, text, next, before, backup, err)) {
+    if (firstClaim) ::unlink(record.c_str());
+    return false;
+  }
+  if (owned && !reserveChords && ::unlink(record.c_str()) != 0) return fail(record + ": " + std::strerror(errno));
+  return true;
+}
+}  // namespace
+
+bool guiaASteam(bool steamTakes, std::string *backup, std::string *err) {
+  return setSteamGuide(rutaLocalconfig(), steamTakes, !steamTakes, backup, err);
+}
+
+bool syncSteamGuide(const std::string &preference, std::string *backup, std::string *err) {
+  if (backup) backup->clear();
+  if (steamAbierto()) return true;
+  const std::string path = rutaLocalconfig(), stamp = sello(path);
+  if (stamp == "-") return true;
+  static std::string lastPath, lastStamp, lastPreference;
+  if (path == lastPath && stamp == lastStamp && preference == lastPreference) return true;
+  if (!setSteamGuide(path, preference == "si", preference == "no", backup, err)) return false;
+  lastPath = path;
+  lastStamp = stamp;
+  lastPreference = preference;
+  return true;
 }
 
 const std::map<std::string, std::string> &exesNeuralForge() {

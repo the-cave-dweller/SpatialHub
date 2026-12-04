@@ -1730,7 +1730,7 @@ T = {
 "Usar este vídeo como": ("Use this video as", "Utiliser cette vidéo comme", "Dieses Video verwenden als", "将此视频用作", "この動画の用途"),
 "Vista previa no disponible": ("Preview unavailable", "Aperçu indisponible", "Vorschau nicht verfügbar", "预览不可用", "プレビューを表示できません"),
 "Abrir Steam Big Picture con Guía": ("Open Steam Big Picture with Guide", "Ouvrir Steam Big Picture avec Guide", "Steam Big Picture mit Guide öffnen", "用指南键打开 Steam 大屏幕模式", "ガイドボタンで Steam Big Picture を開く"),
-"Si Steam está abierto, el cambio se aplica al cerrarlo.": ("If Steam is open, the change takes effect when it exits.", "Si Steam est ouvert, le changement prend effet à sa fermeture.", "Wenn Steam geöffnet ist, wird die Änderung beim Beenden wirksam.", "如果 Steam 正在运行，更改将在退出时生效。", "Steam が起動中の場合、終了時に変更が適用されます。"),
+"Reservar Guía para SpatialHub desactiva los atajos de Guía de Steam. Devolverla a Steam restaura el ajuste de la cuenta. Se aplica con Steam cerrado.": ("Reserving Guide for SpatialHub disables Steam’s Guide shortcuts. Returning it to Steam restores the account’s setting. Changes apply when Steam is closed.", "Réserver Guide à SpatialHub désactive les raccourcis Guide de Steam. Rendre la touche à Steam rétablit le réglage du compte. Les changements s’appliquent lorsque Steam est fermé.", "Wenn SpatialHub die Guide-Taste übernimmt, werden Steams Guide-Tastenkombinationen deaktiviert. Bei Rückgabe an Steam wird die Kontoeinstellung wiederhergestellt. Änderungen werden bei geschlossenem Steam angewendet.", "将指南键分配给 SpatialHub 会禁用 Steam 的指南键快捷操作。交还给 Steam 时会恢复此账户原来的设置。更改在 Steam 关闭时生效。", "ガイドボタンを SpatialHub に割り当てると、Steam のガイドボタンのショートカットが無効になります。Steam に戻すと、このアカウントの元の設定が復元されます。変更は Steam の終了中に適用されます。"),
 }
 
 from traducciones_ru import RU
