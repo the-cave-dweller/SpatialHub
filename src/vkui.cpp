@@ -2732,6 +2732,11 @@ void Hud::drawVideoPreview(Rect box, const std::string &path, bool animated) {
                 13.0f, box.w - 12.0f, 0.83f, 0.85f, 0.89f, 0.80f, true);
     return;
   }
+  if (animated && clip->audio != media::AudioTrack::Unknown) {
+    const char *label = clip->audio == media::AudioTrack::Present ? idioma::tr("Con pista de audio") : idioma::tr("Sin pista de audio");
+    textoCabe(label, box.x + box.w * 0.5f, box.y + box.h - 19.0f, 13.0f, box.w - 12.0f, 0.90f, 0.90f, 0.90f, 1.0f, true);
+    box.h -= 22.0f;
+  }
   const float scale = std::min((box.w - 2.0f) / clip->width, (box.h - 2.0f) / clip->height);
   if (scale <= 0.0f) return;
   const float w = scale * clip->width, h = scale * clip->height;

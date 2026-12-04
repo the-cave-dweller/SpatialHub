@@ -5105,6 +5105,7 @@ static void libraryRows(const std::function<void(Hud::ItemPanel, const std::stri
   if (selectedClip.empty()) return;
   Hud::ItemPanel preview;
   preview.tipo = Hud::ItemPanel::VideoPreview, preview.previewFile = selectedClip;
+  preview.rotulo = idioma::tr("Vista previa sin sonido");
   put(std::move(preview), "");
   Hud::ItemPanel section;
   section.tipo = Hud::ItemPanel::Seccion, section.talCual = true, section.rotulo = idioma::tr("Usar este vídeo como");
@@ -5176,56 +5177,9 @@ static std::vector<std::string> lockScenes() {
     if (lockscreen::supportsScreensaver(entry.id)) scenes.emplace_back(entry.id);
   return scenes;
 }
-static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
-  auto put = [&](Hud::ItemPanel it, const std::string &id) {
-    st.items.push_back(std::move(it));
-    ids.push_back(id.empty() ? id : "wall:" + id);
-  };
-  g_wallConnector = connectorChosen(st);
-  auto section = [&](const std::string &name) {
-    Hud::ItemPanel s;
-    s.tipo = Hud::ItemPanel::Seccion, s.talCual = true, s.rotulo = name;
-    put(s, "");
-  };
-  auto audioRows = [&](bool sound, int volume, const std::string &prefix) {
-    Hud::ItemPanel toggle;
-    toggle.tipo = Hud::ItemPanel::Interruptor, toggle.rotulo = idioma::tr("Sonido"), toggle.valor = sound;
-    put(toggle, prefix + "sound");
-    Hud::ItemPanel slider;
-    slider.tipo = Hud::ItemPanel::Deslizador, slider.rotulo = idioma::tr("Volumen");
-    slider.frac = volume / 100.0f, slider.textoFraccion = percentText, slider.valorTexto = percentText(slider.frac);
-    put(slider, prefix + "volume");
-  };
-  Hud::ItemPanel page;
-  page.tipo = Hud::ItemPanel::Desplegable;
-  page.opciones = {idioma::tr("Fondo"), idioma::tr("Salvapantallas"), idioma::tr("Pantalla de bloqueo")};
-  page.elegido = static_cast<int>(backgroundPage), page.valorTexto = page.opciones[page.elegido];
-  put(page, "page");
-  const wallpaper::Choice c = wallpaperHere(st);
-  const std::string monitor = st.pantalla >= 0 && (size_t)st.pantalla < st.pantallas.size() ? st.pantallas[(size_t)st.pantalla].rotulo : std::string();
-  /* (2.2) the column has no top bar: its screens, here. Choosing one does what clicking it there does (the panel goes to that one) */
-  if (st.vistaFondos && st.pantallas.size() > 1) {
-    Hud::ItemPanel mon;
-    mon.tipo = Hud::ItemPanel::Desplegable, mon.elegido = st.pantalla;
-    for (const Hud::State::PantallaVista &pv : st.pantallas) {
-      mon.opciones.push_back(pv.rotulo);
-      mon.ayudas.push_back(pv.clase == 1 ? "3D" : "2D");
-      mon.estadosOpc.push_back(0);
-    }
-    mon.valorTexto = idioma::tr("Monitor") + std::string(": ") + monitor;
-    mon.ayuda = idioma::tr("Cada monitor tiene su fondo y su salvapantallas; el hub pasa al que elijas");
-    put(mon, "monitor");
-  }
-  const bool video = c.on && c.mode == wallpaper::kVideo;
-  const auto keys = wallpaper::keysFor(g_wallConnector, seenScreens());
-  const auto s = screensavers::of(keys.exact);
-  const auto lock = lockscreen::read();
-  if (backgroundPage == BackgroundPage::Wallpaper && video && !c.file.empty()) audioRows(c.sound, c.volume, "");
-  if (backgroundPage == BackgroundPage::Screensaver && !saverVideo(s, c).empty()) audioRows(s.sound, s.volume, "saver_");
-  if (backgroundPage == BackgroundPage::LockScreen && lock.source == lockscreen::Source::Video && !lock.videoPath.empty())
-    audioRows(lock.sound, lock.volume, "lock_");
-  section(idioma::tr("Biblioteca de vídeos"));
-  libraryRows(put, c, s, lock);
+static void backgroundOptions(Hud::State &st, const std::function<void(Hud::ItemPanel, const std::string &)> &put,
+                              const std::function<void(const std::string &)> &section, const wallpaper::Choice &c,
+                              const screensavers::Choice &s, const lockscreen::Settings &lock, const std::string &monitor, bool video) {
   if (backgroundPage == BackgroundPage::LockScreen) {
     section(idioma::tr("Pantalla de bloqueo"));
     const bool video = lock.source == lockscreen::Source::Video;
@@ -5422,6 +5376,59 @@ static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
     slider("Cuántos", s.many, "saver_many");
     slider("Velocidad", s.speed, "saver_speed");
   }
+}
+static void wallpaperRows(Hud::State &st, std::vector<std::string> &ids) {
+  auto put = [&](Hud::ItemPanel it, const std::string &id) {
+    st.items.push_back(std::move(it));
+    ids.push_back(id.empty() ? id : "wall:" + id);
+  };
+  g_wallConnector = connectorChosen(st);
+  auto section = [&](const std::string &name) {
+    Hud::ItemPanel s;
+    s.tipo = Hud::ItemPanel::Seccion, s.talCual = true, s.rotulo = name;
+    put(s, "");
+  };
+  auto audioRows = [&](bool sound, int volume, const std::string &prefix, const std::string &file) {
+    Hud::ItemPanel toggle;
+    toggle.tipo = Hud::ItemPanel::Interruptor, toggle.rotulo = idioma::tr("Sonido"), toggle.valor = sound;
+    toggle.nota = std::filesystem::path(file).filename().string();
+    put(toggle, prefix + "sound");
+    Hud::ItemPanel slider;
+    slider.tipo = Hud::ItemPanel::Deslizador, slider.rotulo = idioma::tr("Volumen");
+    slider.frac = volume / 100.0f, slider.textoFraccion = percentText, slider.valorTexto = percentText(slider.frac);
+    put(slider, prefix + "volume");
+  };
+  Hud::ItemPanel page;
+  page.tipo = Hud::ItemPanel::Desplegable;
+  page.opciones = {idioma::tr("Fondo"), idioma::tr("Salvapantallas"), idioma::tr("Pantalla de bloqueo")};
+  page.elegido = static_cast<int>(backgroundPage), page.valorTexto = page.opciones[page.elegido];
+  put(page, "page");
+  const wallpaper::Choice c = wallpaperHere(st);
+  const std::string monitor = st.pantalla >= 0 && (size_t)st.pantalla < st.pantallas.size() ? st.pantallas[(size_t)st.pantalla].rotulo : std::string();
+  /* (2.2) the column has no top bar: its screens, here. Choosing one does what clicking it there does (the panel goes to that one) */
+  if (st.vistaFondos && st.pantallas.size() > 1) {
+    Hud::ItemPanel mon;
+    mon.tipo = Hud::ItemPanel::Desplegable, mon.elegido = st.pantalla;
+    for (const Hud::State::PantallaVista &pv : st.pantallas) {
+      mon.opciones.push_back(pv.rotulo);
+      mon.ayudas.push_back(pv.clase == 1 ? "3D" : "2D");
+      mon.estadosOpc.push_back(0);
+    }
+    mon.valorTexto = idioma::tr("Monitor") + std::string(": ") + monitor;
+    mon.ayuda = idioma::tr("Cada monitor tiene su fondo y su salvapantallas; el hub pasa al que elijas");
+    put(mon, "monitor");
+  }
+  const bool video = c.on && c.mode == wallpaper::kVideo;
+  const auto keys = wallpaper::keysFor(g_wallConnector, seenScreens());
+  const auto s = screensavers::of(keys.exact);
+  const auto lock = lockscreen::read();
+  if (backgroundPage == BackgroundPage::Wallpaper && video && !c.file.empty()) audioRows(c.sound, c.volume, "", c.file);
+  if (backgroundPage == BackgroundPage::Screensaver && !saverVideo(s, c).empty()) audioRows(s.sound, s.volume, "saver_", saverVideo(s, c));
+  if (backgroundPage == BackgroundPage::LockScreen && lock.source == lockscreen::Source::Video && !lock.videoPath.empty())
+    audioRows(lock.sound, lock.volume, "lock_", lock.videoPath);
+  backgroundOptions(st, put, section, c, s, lock, monitor, video);
+  section(idioma::tr("Biblioteca de vídeos"));
+  libraryRows(put, c, s, lock);
 }
 static bool applySaver(const std::string &id, int sub, float frac, bool released, std::string *notice) {
   if (g_wallConnector.empty()) return false;
