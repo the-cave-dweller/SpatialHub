@@ -1509,7 +1509,7 @@ const std::map<std::string, std::string> &exesNeuralForge() {
   for (char ch : cli) orden += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
   orden += "' games 2>/dev/null";
   std::string sal;
-  runCapture(orden, sal);
+  if (runCapture(orden, sal) != 0) return exes;
   /* «   appid  on   name  (library)  target executable», e.g.
      « 1091500  no   Cyberpunk 2077  (/run/media/.../SteamLibrary)  Cyberpunk2077.exe (chosen by hand)  [tested: ...]» */
   size_t p = 0;
@@ -1529,11 +1529,13 @@ const std::map<std::string, std::string> &exesNeuralForge() {
     std::string exe = l.substr(finLib + 3);
     if (const size_t cor = exe.find("  ["); cor != std::string::npos) exe = exe.substr(0, cor);
     exe = strTrim(exe);
-    if (!exe.empty() && exe.back() == ')') {
-      const size_t par = exe.rfind(" (");
-      if (par != std::string::npos) exe = strTrim(exe.substr(0, par));
-    }
-    if (!exe.empty() && exe != "-" && exe != "?") exes[id] = exe;
+    constexpr char manual[] = " (chosen by hand)";
+    constexpr size_t suffixSize = sizeof(manual) - 1;
+    if (exe.size() >= suffixSize && exe.compare(exe.size() - suffixSize, suffixSize, manual) == 0)
+      exe.resize(exe.size() - suffixSize);
+    if (exe.empty() || exe == "-" || exe == "?" || exe == "not found" ||
+        exe.rfind("cannot be switched on: ", 0) == 0) continue;
+    exes[id] = exe;
   }
   return exes;
 }
