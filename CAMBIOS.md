@@ -3,6 +3,11 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.6.10 · Neural Forge y diagnóstico de captura
+
+- Se conserva el ejecutable guardado de cada juego si Neural Forge no encuentra su destino o devuelve una lista incompleta.
+- El diagnóstico opcional de captura compara los tiempos de origen y llegada de los cuadros para investigar las caídas de fluidez observadas en Ninja Gaiden 2.
+
 ## Versión 2.6.8 · Cursor, depuración y brillo de ShaderBeam
 
 - Al volver al ratón físico, los controles del marco de ventana recuperan el cursor del escritorio aunque el contorno siga visible.
