@@ -413,6 +413,16 @@ int main(int argc, char **argv) {
   integ::fijar(x, "150", "gs_otros", "-F linear -r 60");
   check(integ::isNative(integ::efectivo(x, "150")), "with -F linear it is");
 
+  /* (2.6.12) the game's card is the one that shows the image: a saved card that is not the 3D monitor's is not applied */
+  for (const integ::TarjetaJuego &tj : integ::tarjetasParaJuego()) {
+    if (tj.pci == integ::pciJuego() || integ::pciJuego().empty()) continue;
+    integ::Ajustes a = integ::deFabrica();
+    a["juego_tarjeta"] = tj.pci;
+    const std::string ln = integ::linea(a, "");
+    check(!has(ln, "DXVK_FILTER_DEVICE_NAME=") && !has(ln, "MESA_VK_DEVICE_SELECT="),
+          "a saved card other than the 3D monitor's does not move the game", ln);
+  }
+
   std::filesystem::remove_all(home);
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all right");
   return failures ? 1 : 0;

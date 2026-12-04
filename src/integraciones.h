@@ -245,6 +245,9 @@ struct TarjetaJuego {
 /* the discrete ones (NVIDIA and AMD without the processor's), the 3D monitor's first. `juego_tarjeta` empty = the default
    one; the variables are only written for another */
 const std::vector<TarjetaJuego> &tarjetasParaJuego();
+/* (2.6.12) the game's card: always the one that shows the image, the current monitor's (pciPrincipal: SpatialHub's display,
+   else the 3D monitor by its EDID, else the boot card), whatever `juego_tarjeta` says. Empty when none is known */
+std::string pciJuego();
 /* a game's own NEURAL_FORGE_OFFLOAD_GPU (the one its line brought), or empty: secundariaNf's */
 std::string gpuDe(const Estado &e, const std::string &appid);
 

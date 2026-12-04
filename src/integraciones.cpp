@@ -681,7 +681,7 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
     /* (v1.18) Neural Forge's model on the second card: the one its line brought or secundariaNf's */
     if (std::strcmp(v.clave, "neural_forge") == 0 && si("nf_offload")) {
       Secundaria s;
-      const std::string g = !strTrim(nfGpu).empty() ? strTrim(nfGpu) : (secundariaNf(s, val("juego_tarjeta")) ? s.valor() : std::string());
+      const std::string g = !strTrim(nfGpu).empty() ? strTrim(nfGpu) : (secundariaNf(s, pciJuego()) ? s.valor() : std::string());
       if (!g.empty()) vars.push_back("NEURAL_FORGE_OFFLOAD_GPU=" + citar(g));
     }
   }
@@ -736,8 +736,9 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
     if (falta("PROTON_ENABLE_HDR")) vars.push_back("PROTON_ENABLE_HDR=1");
     if (falta("DXVK_HDR")) vars.push_back("DXVK_HDR=1");
   }
-  /* (v1.18) the game on a card other than the 3D monitor's (see tarjetasParaJuego) */
-  if (const std::string pj = val("juego_tarjeta"); !pj.empty())
+  /* (2.6.12) the game always on the card that shows the image, the current monitor's (pciJuego): only when that is not
+     the default one does the line say so (Rodolfo: «si el actual si sale a la segunda gpu, entonces si ofrece la opcion»). A saved `juego_tarjeta` with another card is no longer applied */
+  if (const std::string pj = pciJuego(); !pj.empty())
     for (const TarjetaJuego &tj : tarjetasParaJuego())
       if (tj.pci == pj && !tj.predeterminada) {
         if (!tj.filtro.empty()) {
@@ -1682,6 +1683,16 @@ bool secundariaNf(Secundaria &fuera, const std::string &pciJuego) {
   fuera.gen = mejor->gen, fuera.ancho = mejor->ancho, fuera.anchoTarjeta = mejor->anchoTarjeta;
   fuera.delMonitor = mejor->delMonitor;
   return true;
+}
+
+std::string pciJuego() {
+  /* (2.6.12) Rodolfo: «solo permite que se asigne en ese campo la tarjeta que muestra el cuadro, y que abajo decida cual
+     renderiza, si ambas son iguales actua normal». MEASURED on 4 Dec: with the game on the RTX 5080 and the 3D monitor on
+     the RTX 4090, NINJA GAIDEN 2 Black closed 3 s after entering 3D and Raji (Unreal 4.26) stopped with «hr failed ...
+     WindowsD3D12Viewport.cpp:224 with error E_INVALIDARG». Empty when no card is known to drive the monitor */
+  for (const TarjetaJuego &tj : tarjetasParaJuego())
+    if (tj.delMonitor) return tj.pci;
+  return std::string();
 }
 
 const std::vector<TarjetaJuego> &tarjetasParaJuego() {

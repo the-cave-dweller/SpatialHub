@@ -2365,9 +2365,10 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     }
     /* (v1.18) with Neural Forge on, its model on the second card: NEURAL_FORGE_OFFLOAD_GPU with the card and its link
        (Rodolfo: «remember to consider some users use x8»; see integ::secundariaNf) */
-    if (puesto && std::strcmp(v.clave, "neural_forge") == 0) {
+    /* (2.6.12) only without a TARJETA GRÁFICA section (one discrete card): there, «Neural Forge procesa en» says it */
+    if (puesto && std::strcmp(v.clave, "neural_forge") == 0 && integ::tarjetasParaJuego().size() <= 1) {
       integ::Secundaria s;
-      const bool hay = integ::secundariaNf(s, val("juego_tarjeta"));
+      const bool hay = integ::secundariaNf(s, integ::pciJuego());
       const bool offload = val("nf_offload") == "1";
       const std::string propia = jid.empty() ? std::string() : integ::gpuDe(e, jid);
       const std::string g = !propia.empty() ? propia : (hay ? s.valor() : std::string());
@@ -2448,30 +2449,32 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
   if (const std::vector<integ::TarjetaJuego> &tjs = integ::tarjetasParaJuego(); tjs.size() > 1) {
     sec.rotulo = idioma::tr("TARJETA GRÁFICA");   /* (v1.86) it went inside PARÁMETROS (and in a game's, inside its frame generation) */
     pon(sec, "");
-    Hud::ItemPanel tj;
-    tj.tipo = Hud::ItemPanel::Opciones, tj.rotulo = idioma::tr("Tarjeta del juego"), tj.elegido = 0, tj.propio = propio("juego_tarjeta");
-    const std::string pj = val("juego_tarjeta");
-    const integ::TarjetaJuego *monitor = nullptr, *elegida = nullptr;
-    auto enlaceDe = [](const integ::TarjetaJuego &x) { return "PCIe " + std::to_string(x.gen) + ".0 x" + std::to_string(x.ancho); };
+    /* (2.6.12) Rodolfo: «solo permite que se asigne en ese campo la tarjeta que muestra el cuadro, y que abajo decida cual
+       renderiza, si ambas son iguales actua normal» and «solo ofrece la tarjeta que lo enseña en el hub cuando esta conectada
+       al monitor actual, si no haz el display en la normal». The game's card is the one that drives the current monitor
+       (integ::pciJuego: SpatialHub's display, else the 3D monitor, else the boot card); below, where Neural Forge's model runs */
+    const std::string pj = integ::pciJuego();
+    const integ::TarjetaJuego *juego = nullptr;
     for (const integ::TarjetaJuego &x : tjs)
-      if (x.delMonitor) monitor = &x;
-    for (size_t i = 0; i < tjs.size(); i++) {
-      const integ::TarjetaJuego &x = tjs[i];
-      tj.opciones.push_back(x.nombre);
-      tj.ayudas.push_back(x.delMonitor ? std::string(idioma::tr("La del monitor 3D: el juego y el 3D en la misma tarjeta, sin copias"))
-                                       : idioma::trf("El juego en la {}: cada cuadro cruza el PCIe ({}) hasta la del monitor 3D", {x.nombre, enlaceDe(x)}));
-      if ((pj.empty() && x.predeterminada) || x.pci == pj) tj.elegido = (int)i, elegida = &x;
-    }
-    pon(tj, "integ:juego_tarjeta");
-    /* option rows show no note: what it costs goes in a note below, only with the game on another card */
-    if (elegida && !elegida->delMonitor && monitor) {
-      /* what rules is the slower link of the two */
-      const long a = (long)elegida->ancho << elegida->gen, b = (long)monitor->ancho << monitor->gen;
-      const integ::TarjetaJuego &lento = a <= b ? *elegida : *monitor;
-      Hud::ItemPanel n;
-      n.tipo = Hud::ItemPanel::Nota;
-      n.rotulo = idioma::trf("{} dibuja el juego y {} lo enseña: cada cuadro cruza por {}", {elegida->nombre, monitor->nombre, enlaceDe(lento)});
-      pon(n, "");
+      if ((pj.empty() && x.predeterminada) || x.pci == pj) juego = &x;
+    if (juego) {
+      Hud::ItemPanel tj;
+      tj.tipo = Hud::ItemPanel::Opciones, tj.rotulo = idioma::tr("Tarjeta del juego"), tj.elegido = 0;
+      tj.opciones.push_back(juego->nombre);
+      tj.ayudas.push_back(!pj.empty() ? std::string(idioma::tr("La que da el monitor actual: el juego se dibuja donde se muestra, sin copias"))
+                                      : std::string(idioma::tr("La predeterminada: no se sabe qué tarjeta da el monitor actual")));
+      pon(tj, "integ:juego_tarjeta");
+      integ::Secundaria s;
+      if (val("neural_forge") == "1" && integ::secundariaNf(s, juego->pci)) {
+        Hud::ItemPanel nf;
+        nf.tipo = Hud::ItemPanel::Opciones, nf.rotulo = idioma::tr("Neural Forge procesa en"), nf.propio = propio("nf_offload");
+        nf.opciones = {juego->nombre, s.nombre};
+        nf.elegido = val("nf_offload") == "1" ? 1 : 0;
+        nf.ayudas.push_back(idioma::tr("La misma del juego: sin copias"));
+        nf.ayudas.push_back(idioma::trf("El modelo en la {}: cada cuadro va y vuelve por PCIe {}.0 x{}",
+                                        {s.nombre, std::to_string(s.gen), std::to_string(s.ancho)}));
+        pon(nf, "integ:nf_tarjeta");
+      }
     }
   }
   /* (v1.18) HDR. Rodolfo: «añade el poder activar y apagar hdr con un boton, detecta en automatico si activas el de
@@ -2765,6 +2768,10 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
 
 /* a hit on an Integraciones row ("integ:<what>") */
 bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego> &juegos, std::string *aviso) {
+  if (que == "nf_tarjeta") {   /* (2.6.12) where Neural Forge runs: 0 = the game's card, 1 = the second one (its offloading) */
+    if (sub != 0 && sub != 1) return false;
+    return cambiarIntegracion("nf_offload", sub == 1 ? "1" : "0", juegos, aviso);
+  }
   if (que.rfind("bug_", 0) == 0) {   /* (v1.18) a field of the bug report: start typing */
     const std::string &ahora = que == "bug_que" ? g_informeDatos.que : que == "bug_esperaba" ? g_informeDatos.esperaba : g_informeDatos.pasos;
     g_edit = Edicion{};
