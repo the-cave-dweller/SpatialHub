@@ -33,6 +33,7 @@
 #include "handover.h"
 #include "gamescope_mode.h"
 #include "stores.h"
+#include "steam_wheel.h"
 #include "shaderhub.h"
 #include "efectos.h"   /* (v1.18) the effects view */
 #include "integraciones.h"
@@ -88,6 +89,7 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -154,6 +156,22 @@ static std::string windowGameProfile(const WindowInfo &window) {
   return app.rfind("steam_app_", 0) == 0 ? "*" : "";
 }
 
+static std::string steamWheelGameId(const WindowInfo &window) {
+  const std::string app = strLower(window.appId);
+  if (app == "steam" || hubidentity::isAppId(app)) return {};
+  const std::string id = handover::steamIdOf(app, window.pid, 0);
+  return id.empty() && app == "gamescope" ? gsmode::steamAppInside(window.pid) : id;
+}
+
+static uint32_t steamWheelViewer(const std::map<std::string, std::string> &hub, const std::string &gameUuid) {
+  const auto game = hub.find("ventana"), activity = hub.find("runtime_activity"), viewer = hub.find("runtime_viewer_pid");
+  if (gameUuid.empty() || game == hub.end() || game->second != gameUuid || activity == hub.end() ||
+      activity->second != "game" || viewer == hub.end()) return 0;
+  char *end = nullptr;
+  const long pid = std::strtol(viewer->second.c_str(), &end, 10);
+  return *end == '\0' && pid > 1 && pid <= INT_MAX && hubidentity::ownsProcess(pid) ? (uint32_t)pid : 0;
+}
+
 static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool video3D, bool frameGen, bool fpsOn,
                                          bool placement, const std::string &guideWindow, bool &wheelVisible) {
   using padlauncher::Action;
@@ -163,15 +181,19 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   overlay.hud().animaciones(settings.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
   WindowMonitor windows;
   WindowInfo steamWindow;
+  std::string steamId;
   VirtualInput steamKeys;
   const bool watching = windows.open(nullptr);
   if (watching && (game || !media)) windows.sincroniza();
+  const auto hubState = ajuste::leerEstadoHub();
+  const uint32_t steamViewer = watching && game ? steamWheelViewer(hubState, guideWindow) : 0;
   if (watching && game) {
-    for (const auto &window : windows.windows()) {
+    const auto snapshot = windows.windows();
+    for (const auto &window : snapshot) {
       if (guideWindow.empty() ? !window.active() : window.uuid != guideWindow) continue;
-      if (!window.mapped || window.minimized()) continue;
-      if (!handover::steamIdOf(window.appId, window.pid, 0).empty() ||
-          (strLower(window.appId) == "gamescope" && !gsmode::steamAppInside(window.pid).empty())) {
+      const auto focus = steamwheel::focus(snapshot, window, steamViewer);
+      if (focus == steamwheel::Focus::Missing || focus == steamwheel::Focus::Other) continue;
+      if (steamId = steamWheelGameId(window); !steamId.empty()) {
         steamWindow = window;
         steamKeys.open(nullptr);
         break;
@@ -188,7 +210,6 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   st.padLauncher.frameGenAvailable = frameGen;
   st.padLauncher.fpsOn = fpsOn;
   st.padLauncher.placementAvailable = placement && !game;
-  const auto hubState = ajuste::leerEstadoHub();
   const auto pid = hubState.find("runtime_viewer_pid"), output3d = hubState.find("pantalla");
   const bool performance = settings.expSinRed == "si" || settings.expSinRed == "suelo" || settings.expSinRed == "imagen";
   st.controllerAccent = marca::accentForOutput(overlay.connector(), output3d == hubState.end() ? "" : output3d->second,
@@ -275,47 +296,69 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
     if (!ajuste::escribir({}, {}, {{"mando_formato_3d", "alternar"}}, &error))
       std::fprintf(stderr, "[gamepad] could not switch the video format: %s\n", error.c_str());
   } else if (action == Action::Steam && steamKeys.isOpen()) {
-    const auto gamePresent = [&](WindowInfo &current) {
-      return windows.find(steamWindow.uuid, current) && current.pid == steamWindow.pid && current.mapped && !current.minimized();
+    using steamwheel::Focus;
+    const auto live = [&] { return !g_cierraPanel && !g_wakePanel && !overlay.conexionCaida(); };
+    const auto focus = [&] { return steamwheel::focus(windows.windows(), steamWindow, steamViewer); };
+    const auto refresh = [&] {
+      windows.sincroniza();
+      return windows.dispatchPending() >= 0 && live();
+    };
+    const auto gameActive = [&] {
+      if (!refresh() || focus() != Focus::Game) return false;
+      WindowInfo current;
+      if (!windows.find(steamWindow.uuid, current) || steamWheelGameId(current) != steamId) return false;
+      return refresh() && focus() == Focus::Game;
+    };
+    const auto gameStillActive = [&] {
+      // Drain focus events without a blocking compositor round trip while Shift is down.
+      return live() && windows.dispatchPending() >= 0 && windows.waitAndDispatch(0) >= 0 &&
+             live() && focus() == Focus::Game;
     };
     const auto toggleOverlay = [&] {
-      windows.sincroniza();
-      WindowInfo current;
-      if (windows.dispatchPending() < 0 || !gamePresent(current) || !current.active() ||
-          g_cierraPanel || g_wakePanel || overlay.conexionCaida()) return false;
-      steamKeys.key(KEY_LEFTSHIFT, true);
-      steamKeys.tap(KEY_TAB);
-      steamKeys.key(KEY_LEFTSHIFT, false);
-      return true;
+      return steamwheel::sendChord(gameActive, gameStillActive,
+                                   [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); },
+                                   [&](bool down) { steamKeys.key(KEY_LEFTSHIFT, down); },
+                                   [&](bool down) { steamKeys.key(KEY_TAB, down); });
     };
-    const bool hubGuide = settings.mando && !settings.guiaASteam && integ::guiaDeSteam() == 0;
-    bool sent = false;
-    for (const double until = clock() + 0.30; clock() < until; ) {
-      if (windows.waitAndDispatch(20) < 0) break;
-      WindowInfo current;
-      if (!gamePresent(current) || g_cierraPanel || g_wakePanel || overlay.conexionCaida()) break;
-      if (!current.active() || clock() - opened < 0.14) continue;
-      sent = toggleOverlay();
-      break;
+    bool sent = false, askedViewer = false;
+    if (refresh()) {
+      for (const double until = clock() + 0.30; clock() < until && live(); ) {
+        const Focus active = focus();
+        if (active == Focus::Missing || active == Focus::Other) break;
+        if (active == Focus::Game && clock() - opened >= 0.14) {
+          sent = toggleOverlay();
+          break;
+        }
+        if (active == Focus::Viewer && !askedViewer) {
+          askedViewer = true;
+          WindowInfo current;
+          // Only hand focus back from the viewer that is still presenting this game.
+          if (steamWheelViewer(ajuste::leerEstadoHub(), steamWindow.uuid) == steamViewer &&
+              windows.find(steamWindow.uuid, current) && steamWheelGameId(current) == steamId && refresh() && focus() == Focus::Viewer)
+            windows.setState(steamWindow.uuid, WindowInfo::Active, true);
+        }
+        if (windows.waitAndDispatch(20) < 0) break;
+      }
     }
     if (sent) {
       // Keep the panel PID while Steam uses the controller. B is the physical east button even when the wheel swaps A/B.
+      const bool hubGuide = settings.mando && !settings.guiaASteam && integ::guiaDeSteam() == 0;
       pads.confirmEast(false);
       pads.settle();
       pad::GuideTap dismiss;
       double lostFocusAt = -1.0;
-      while (!g_cierraPanel && !g_wakePanel && !overlay.conexionCaida()) {
+      while (live()) {
         if (windows.waitAndDispatch(16) < 0) break;
-        WindowInfo current;
-        if (!gamePresent(current)) break;
+        const Focus active = focus();
+        if (active == Focus::Missing) break;
         const double now = clock();
-        if (current.active()) lostFocusAt = -1.0;
+        if (active == Focus::Game) lostFocusAt = -1.0;
         else if (lostFocusAt < 0.0) lostFocusAt = now;
         if (lostFocusAt >= 0.0 && now - lostFocusAt > 1.0) break;
         std::vector<pad::Event> events;
         pads.poll(now, events);
-        if (!pads.count() || g_cierraPanel || g_wakePanel || overlay.conexionCaida()) break;
-        if (!current.active()) {
+        if (!pads.count() || !live()) break;
+        if (active != Focus::Game) {
           dismiss = {};
           continue;
         }
