@@ -7,7 +7,10 @@
 
 namespace media {
 
+enum class AudioTrack { Unknown, Present, Absent };
+
 struct PreviewClip {
+  AudioTrack audio = AudioTrack::Unknown;
   int width = 240;
   int height = 136;
   static constexpr int framesPerSecond = 12;

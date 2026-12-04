@@ -1731,6 +1731,9 @@ T = {
 "Vista previa no disponible": ("Preview unavailable", "Aperçu indisponible", "Vorschau nicht verfügbar", "预览不可用", "プレビューを表示できません"),
 "Abrir Steam Big Picture con Guía": ("Open Steam Big Picture with Guide", "Ouvrir Steam Big Picture avec Guide", "Steam Big Picture mit Guide öffnen", "用指南键打开 Steam 大屏幕模式", "ガイドボタンで Steam Big Picture を開く"),
 "Reservar Guía para SpatialHub desactiva los atajos de Guía de Steam. Devolverla a Steam restaura el ajuste de la cuenta. Se aplica con Steam cerrado.": ("Reserving Guide for SpatialHub disables Steam’s Guide shortcuts. Returning it to Steam restores the account’s setting. Changes apply when Steam is closed.", "Réserver Guide à SpatialHub désactive les raccourcis Guide de Steam. Rendre la touche à Steam rétablit le réglage du compte. Les changements s’appliquent lorsque Steam est fermé.", "Wenn SpatialHub die Guide-Taste übernimmt, werden Steams Guide-Tastenkombinationen deaktiviert. Bei Rückgabe an Steam wird die Kontoeinstellung wiederhergestellt. Änderungen werden bei geschlossenem Steam angewendet.", "将指南键分配给 SpatialHub 会禁用 Steam 的指南键快捷操作。交还给 Steam 时会恢复此账户原来的设置。更改在 Steam 关闭时生效。", "ガイドボタンを SpatialHub に割り当てると、Steam のガイドボタンのショートカットが無効になります。Steam に戻すと、このアカウントの元の設定が復元されます。変更は Steam の終了中に適用されます。"),
+"Con pista de audio": ("Has audio track", "Avec piste audio", "Mit Tonspur", "含音轨", "音声トラックあり"),
+"Sin pista de audio": ("No audio track", "Sans piste audio", "Ohne Tonspur", "无音轨", "音声トラックなし"),
+"Vista previa sin sonido": ("Muted preview", "Aperçu muet", "Stumme Vorschau", "静音预览", "消音プレビュー"),
 }
 
 from traducciones_ru import RU

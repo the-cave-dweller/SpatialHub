@@ -39,6 +39,60 @@ struct Request {
   bool cancelled() const { return generation.load() != menu || (animated && selection.load() != clip); }
 };
 
+int startReader(std::vector<std::string> &args, pid_t &child) {
+  std::vector<char *> argv;
+  for (auto &arg : args) argv.push_back(arg.data());
+  argv.push_back(nullptr);
+  int pipeFds[2];
+  if (pipe2(pipeFds, O_CLOEXEC) != 0) return -1;
+  posix_spawn_file_actions_t actions;
+  int error = posix_spawn_file_actions_init(&actions);
+  if (!error) {
+    error = posix_spawn_file_actions_adddup2(&actions, pipeFds[1], STDOUT_FILENO);
+    if (!error) error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    if (!error) error = posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+    if (!error) error = posix_spawnp(&child, argv.front(), &actions, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&actions);
+  }
+  close(pipeFds[1]);
+  if (error) {
+    close(pipeFds[0]);
+    return -1;
+  }
+  return pipeFds[0];
+}
+
+AudioTrack probeAudio(const std::string &path, const Request &request) {
+  std::vector<std::string> args{"ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe", "-select_streams", "a:0",
+                                "-show_entries", "stream=index", "-of", "csv=p=0", "-i", path};
+  pid_t child = -1;
+  const int output = startReader(args, child);
+  if (output < 0) return AudioTrack::Unknown;
+  const auto deadline = Clock::now() + std::chrono::seconds(2);
+  bool found = false, finished = false;
+  while (!request.cancelled() && Clock::now() < deadline) {
+    pollfd fd{output, POLLIN, 0};
+    const int ready = poll(&fd, 1, 40);
+    if (ready < 0 && errno != EINTR) break;
+    if (ready <= 0) continue;
+    char buffer[64];
+    const ssize_t n = read(output, buffer, sizeof(buffer));
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) {
+      finished = n == 0;
+      break;
+    }
+    found = true;
+  }
+  if (!finished) kill(child, SIGKILL);
+  close(output);
+  int status;
+  pid_t waited;
+  do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
+  if (!finished || waited != child || !WIFEXITED(status) || WEXITSTATUS(status)) return AudioTrack::Unknown;
+  return found ? AudioTrack::Present : AudioTrack::Absent;
+}
+
 std::shared_ptr<PreviewClip> decode(const std::string &path, const Request &request, bool seek) {
   if (request.cancelled()) return {};
   auto result = std::make_shared<PreviewClip>();
@@ -57,33 +111,16 @@ std::shared_ptr<PreviewClip> decode(const std::string &path, const Request &requ
   if (seek) args.insert(args.end(), {"-ss", "1"});
   args.insert(args.end(), {"-i", path, "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", filter, "-frames:v", std::to_string(count),
                            "-threads", "1", "-pix_fmt", "rgba", "-f", "rawvideo", "pipe:1"});
-  std::vector<char *> argv;
-  for (auto &arg : args) argv.push_back(arg.data());
-  argv.push_back(nullptr);
-  int pipeFds[2];
-  if (pipe2(pipeFds, O_CLOEXEC) != 0) return {};
-  posix_spawn_file_actions_t actions;
   pid_t child = -1;
-  int error = posix_spawn_file_actions_init(&actions);
-  if (!error) {
-    error = posix_spawn_file_actions_adddup2(&actions, pipeFds[1], STDOUT_FILENO);
-    if (!error) error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
-    if (!error) error = posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
-    if (!error) error = posix_spawnp(&child, argv.front(), &actions, nullptr, argv.data(), environ);
-    posix_spawn_file_actions_destroy(&actions);
-  }
-  close(pipeFds[1]);
-  if (error) {
-    close(pipeFds[0]);
-    return {};
-  }
+  const int output = startReader(args, child);
+  if (output < 0) return {};
   const size_t frameBytes = static_cast<size_t>(result->width) * result->height * 4;
   const auto deadline = Clock::now() + std::chrono::seconds(5);
   bool eof = false;
   size_t offset = 0;
   std::vector<uint8_t> frame(frameBytes);
   while (!request.cancelled() && Clock::now() < deadline) {
-    pollfd fd{pipeFds[0], POLLIN, 0};
+    pollfd fd{output, POLLIN, 0};
     const int ready = poll(&fd, 1, 40);
     if (ready < 0 && errno != EINTR) break;
     if (ready <= 0) continue;
@@ -102,11 +139,12 @@ std::shared_ptr<PreviewClip> decode(const std::string &path, const Request &requ
     }
   }
   if (!eof) kill(child, SIGKILL);
-  close(pipeFds[0]);
+  close(output);
   int status = 0;
   pid_t waited;
   do { waited = waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
   if (!eof || waited != child || !WIFEXITED(status) || WEXITSTATUS(status) || result->frames.empty()) return {};
+  if (request.animated) result->audio = probeAudio(path, request);
   return result;
 }
 }  // namespace
