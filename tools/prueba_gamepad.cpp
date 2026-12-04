@@ -11,6 +11,7 @@
 #include "pad_guide.h"
 #include "pad_launcher.h"
 #include "pad_window_frame.h"
+#include "steam_wheel.h"
 #include "vkui.h"
 
 #include <cstdio>
@@ -194,6 +195,47 @@ int main() {
     check(!dismiss.step({pad::B, E::Release}, true), "returning focus cannot finish a tap started in another window");
     check(!dismiss.step({pad::B, E::Press}) && !dismiss.step({pad::B, E::Release}),
           "the ordinary Guide route leaves B for the game and its Back guide");
+  }
+  {
+    using steamwheel::Focus;
+    WindowInfo game, viewer, other;
+    game.uuid = "game", game.pid = 40, game.states = WindowInfo::Active;
+    viewer.uuid = "viewer", viewer.pid = 41, viewer.appId = "spatialhub", viewer.title = "SpatialHub";
+    other.uuid = "other", other.pid = 42;
+    std::vector<WindowInfo> windows{game, viewer, other};
+    check(steamwheel::focus(windows, game, viewer.pid) == Focus::Game, "the original game owns focus");
+    windows[0].states = 0;
+    check(steamwheel::focus(windows, game, viewer.pid) == Focus::Unassigned, "unassigned focus does not target the game");
+    windows[1].states = WindowInfo::Active;
+    check(steamwheel::focus(windows, game, viewer.pid) == Focus::Viewer &&
+          steamwheel::focus(windows, game, 0) == Focus::Other &&
+          steamwheel::focus(windows, game, viewer.pid + 1) == Focus::Other, "only the associated viewer can hand focus back");
+    windows[2].states = WindowInfo::Active;
+    check(steamwheel::focus(windows, game, viewer.pid) == Focus::Other, "another active window blocks the viewer handoff");
+    windows[0].pid += 10;
+    check(steamwheel::focus(windows, game, viewer.pid) == Focus::Missing, "a reused window identity cannot receive an old chord");
+    windows[0] = game;
+    windows[0].states |= WindowInfo::Minimized;
+    check(steamwheel::focus(windows, game, viewer.pid) == Focus::Missing, "a minimized game cannot receive a chord");
+  }
+  {
+    using TimedKey = std::pair<int, char>;
+    std::vector<TimedKey> edges;
+    int elapsed = 0, loseFocusAt = 0;
+    auto active = [&] { return elapsed < loseFocusAt; };
+    auto wait = [&](int ms) { elapsed += ms; };
+    auto shift = [&](bool down) { edges.emplace_back(elapsed, down ? 'S' : 's'); };
+    auto tab = [&](bool down) { edges.emplace_back(elapsed, down ? 'T' : 't'); };
+    auto chord = [&] { return steamwheel::sendChord(active, active, wait, shift, tab); };
+    check(!chord() && edges.empty(), "away from the game, the shortcut sends no keys");
+    loseFocusAt = 12;
+    check(!chord() && edges == std::vector<TimedKey>{{0, 'S'}, {20, 's'}},
+          "losing focus after Shift suppresses Tab and releases the modifier");
+    edges.clear(), elapsed = 0, loseFocusAt = 40;
+    const std::vector<TimedKey> complete{{0, 'S'}, {20, 'T'}, {70, 't'}, {70, 's'}};
+    check(chord() && edges == complete && !active(), "Tab is held for 50 ms and both keys release after focus is lost");
+    edges.clear(), elapsed = 0, loseFocusAt = 100;
+    check(chord() && edges == complete, "the focused game receives the full timed chord");
   }
   {
     pad::ViewDoubleTap view;
