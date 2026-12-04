@@ -841,6 +841,11 @@ bool VkWeave::createFrames(std::string *err) {
 
 void VkWeave::destroyFrames() {
   if (!dev_) return;
+  desktopImage_ = UINT32_MAX;
+  if (desktopAcquireFence_) {
+    vkDestroyFence(dev_->device(), desktopAcquireFence_, nullptr);
+    desktopAcquireFence_ = VK_NULL_HANDLE;
+  }
   for (auto &upload : memoryUploads_) {
     if (upload.fence) vkDestroyFence(dev_->device(), upload.fence, nullptr);
     if (upload.pixels) vkUnmapMemory(dev_->device(), upload.memory);
@@ -1701,6 +1706,30 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
           VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 }
 
+// When FIFO is holding the desktop back, wait before sampling its windows and pose.
+// Keep the normal semaphore path for games, video and healthy desktop cadence.
+void VkWeave::acquireDesktopImage() {
+  if (!sc_ || lost_ || desktopImage_ != UINT32_MAX) return;
+  if (!desktopAcquireFence_) {
+    VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    if (vkCreateFence(dev_->device(), &info, nullptr, &desktopAcquireFence_) != VK_SUCCESS) return;
+  }
+  const auto start = std::chrono::steady_clock::now();
+  uint32_t index;
+  const VkResult result = vkAcquireNextImageKHR(dev_->device(), sc_, 40000000, VK_NULL_HANDLE, desktopAcquireFence_, &index);
+  if (result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR) {
+    // The host fence replaces the submit semaphore for this particular image.
+    if (vkWaitForFences(dev_->device(), 1, &desktopAcquireFence_, VK_TRUE, UINT64_MAX) != VK_SUCCESS ||
+        vkResetFences(dev_->device(), 1, &desktopAcquireFence_) != VK_SUCCESS) {
+      lost_ = true;
+      return;
+    }
+    desktopImage_ = index;
+  }
+  if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_ERROR_SURFACE_LOST_KHR || result == VK_SUBOPTIMAL_KHR) lost_ = true;
+  tiempos_.adquirirMax = std::max(tiempos_.adquirirMax, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+}
+
 bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *presented) {
   if (presented) *presented = {};
   if (!dev_ || !sc_ || lost_ || slots_.empty()) return false;
@@ -1755,7 +1784,14 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
 
   uint32_t idx = 0;
   const auto tAdq0 = std::chrono::steady_clock::now();
-  VkResult r = vkAcquireNextImageKHR(dev_->device(), sc_, wait, s.sem, VK_NULL_HANDLE, &idx);
+  const bool acquiredEarly = desktopImage_ != UINT32_MAX;
+  VkResult r = VK_SUCCESS;
+  if (acquiredEarly) {
+    idx = desktopImage_;
+    desktopImage_ = UINT32_MAX;
+  } else {
+    r = vkAcquireNextImageKHR(dev_->device(), sc_, wait, s.sem, VK_NULL_HANDLE, &idx);
+  }
   tiempos_.adquirirMax = std::max(tiempos_.adquirirMax, msDesde(tAdq0));
   if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
     lost_ = true;
@@ -2018,7 +2054,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
 
   VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
   VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-  sub.waitSemaphoreCount = 1;
+  sub.waitSemaphoreCount = acquiredEarly ? 0 : 1;
   sub.pWaitSemaphores = &s.sem;
   sub.pWaitDstStageMask = &waitStage;
   sub.commandBufferCount = 1;

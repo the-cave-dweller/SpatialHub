@@ -270,6 +270,7 @@ public:
   /* for the dump's measurement: the refresh the next `frame` or `grab` paints (-1 = the one due) */
   void hazFijarRefresco(long long k) { hazFijo_ = k; }
   uint64_t hazCuenta() const { return hazCuenta_; }
+  void acquireDesktopImage();
   /* a whole frame: acquire, draw weave + interface, present */
   bool frame(std::string *err, bool onlyIfReady = false, frame_trace::Presented *presented = nullptr);
   /* Where presenting spends its time (experimental branch, stutters): on the CPU, waiting for the card to finish this
@@ -434,6 +435,8 @@ private:
   double periodoMarcaNs_ = 0.0;              /* ns per tick of the card's clock (0 = no timestamps) */
   TiemposCuadro tiempos_{};
   double gpuSuma_ = 0.0;
+  VkFence desktopAcquireFence_ = VK_NULL_HANDLE;
+  uint32_t desktopImage_ = UINT32_MAX;
   size_t frameNo_ = 0;
   bool lost_ = false;
 
