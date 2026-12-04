@@ -3,7 +3,7 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Próxima versión
+## Versión 2.6.8 · Cursor, depuración y brillo de ShaderBeam
 
 - Al volver al ratón físico, los controles del marco de ventana recuperan el cursor del escritorio aunque el contorno siga visible.
 
