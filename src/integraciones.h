@@ -248,6 +248,12 @@ const std::vector<TarjetaJuego> &tarjetasParaJuego();
 /* (2.6.12) the game's card: always the one that shows the image, the current monitor's (pciPrincipal: SpatialHub's display,
    else the 3D monitor by its EDID, else the boot card), whatever `juego_tarjeta` says. Empty when none is known */
 std::string pciJuego();
+/* (2.6.12) the connector of the monitor chosen for games (`pantalla_hub` with `game_display_identity`, else the 3D monitor
+   by its EDID); empty when none is connected */
+std::string gameDisplayConnector();
+/* (2.6.12) the KWin rule that opens gamescope's window at (x, y), the top left corner of `output` (logical coordinates); an
+   empty `output` removes it. True when kwinrulesrc changed (and KWin was told); `said` tells what */
+bool gamescopePlacementRule(const std::string &output, int x, int y, std::string *said = nullptr);
 /* a game's own NEURAL_FORGE_OFFLOAD_GPU (the one its line brought), or empty: secundariaNf's */
 std::string gpuDe(const Estado &e, const std::string &appid);
 

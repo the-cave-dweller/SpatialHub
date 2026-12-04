@@ -1689,9 +1689,86 @@ std::string pciJuego() {
   /* (2.6.12) Rodolfo: «solo permite que se asigne en ese campo la tarjeta que muestra el cuadro, y que abajo decida cual
      renderiza, si ambas son iguales actua normal». MEASURED on 4 Dec: with the game on the RTX 5080 and the 3D monitor on
      the RTX 4090, NINJA GAIDEN 2 Black closed 3 s after entering 3D and Raji (Unreal 4.26) stopped with «hr failed ...
-     WindowsD3D12Viewport.cpp:224 with error E_INVALIDARG». Empty when no card is known to drive the monitor */
+     WindowsD3D12Viewport.cpp:224 with error E_INVALIDARG». The monitor is the one chosen for games (gameDisplayConnector),
+     not serve.conf's `pantalla`, which is where the 3D card goes (on Rodolfo's computer, the CRT on the other card). Empty
+     when no card is known */
+  const std::string pci = pciDeConector(gameDisplayConnector());
   for (const TarjetaJuego &tj : tarjetasParaJuego())
-    if (tj.delMonitor) return tj.pci;
+    if (!pci.empty() && tj.pci == pci) return tj.pci;
+  return std::string();
+}
+
+bool gamescopePlacementRule(const std::string &output, int x, int y, std::string *said) {
+  /* (2.6.12) Rodolfo: «mi monitor seleccionado es el odyssey y me acaba de abrir el juego en el segundo». KWin places a new
+     gamescope window on its active output, and a game launched from Steam's window right after Steam restarted went to the
+     CRT three times on 4 Dec. KWin 6.8 has no output rule, only a position one: MEASURED in a virtual KWin 6.8.3 with two
+     outputs, `position` with `positionrule=3` (apply initially) opened a fullscreen gamescope on the second output, and it
+     can still be moved. Our rule is one group of kwinrulesrc; the user's other rules are left as they are */
+  static const char *kGroup = "spatialhub-gamescope";
+  std::string out;
+  if (runCapture("command -v kwriteconfig6 >/dev/null 2>&1 && command -v kreadconfig6 >/dev/null 2>&1 && echo si", out) != 0 ||
+      strTrim(out) != "si")
+    return false;
+  const auto read = [&](const std::string &group, const std::string &key) {
+    std::string v;
+    runCapture("kreadconfig6 --file kwinrulesrc --group '" + group + "' --key '" + key + "' 2>/dev/null", v);
+    return strTrim(v);
+  };
+  const auto write = [&](const std::string &group, const std::string &key, const std::string &value) {
+    std::string v;
+    return runCapture("kwriteconfig6 --file kwinrulesrc --group '" + group + "' --key '" + key + "' '" + value + "' 2>/dev/null", v) == 0;
+  };
+  /* KWin 6 keeps the list in `Order` and turns the old `rules`/`count` into it when it loads them. MEASURED in the virtual
+     KWin 6.8.3: writing `rules`/`count` next to its `Order` made it rewrite the file and drop the user's own rule */
+  std::vector<std::string> rules;
+  std::string orderKey = "Order", listed0 = read("General", "Order");
+  if (listed0.empty() && !read("General", "rules").empty()) orderKey = "rules", listed0 = read("General", "rules");
+  for (std::string r = listed0; !r.empty();) {
+    const size_t c = r.find(',');
+    if (const std::string one = strTrim(r.substr(0, c)); !one.empty()) rules.push_back(one);
+    r = c == std::string::npos ? std::string() : r.substr(c + 1);
+  }
+  const bool listed = std::find(rules.begin(), rules.end(), kGroup) != rules.end();
+  const std::string position = std::to_string(x) + "," + std::to_string(y);
+  if (output.empty()) {
+    if (!listed) return false;
+    rules.erase(std::remove(rules.begin(), rules.end(), std::string(kGroup)), rules.end());
+    for (const char *k : {"Description", "wmclass", "wmclassmatch", "position", "positionrule"}) {
+      std::string v;
+      runCapture(std::string("kwriteconfig6 --file kwinrulesrc --group '") + kGroup + "' --key '" + k + "' --delete 2>/dev/null", v);
+    }
+    if (said) *said = "removed";
+  } else {
+    if (listed && read(kGroup, "position") == position && read(kGroup, "positionrule") == "3") return false;
+    if (!listed) rules.push_back(kGroup);
+    if (!write(kGroup, "Description", "SpatialHub: games in gamescope open on " + output) || !write(kGroup, "wmclass", "gamescope") ||
+        !write(kGroup, "wmclassmatch", "1") || !write(kGroup, "position", position) || !write(kGroup, "positionrule", "3"))
+      return false;
+    if (said) *said = output + " at " + position;
+  }
+  std::string list;
+  for (const std::string &r : rules) list += (list.empty() ? "" : ",") + r;
+  write("General", orderKey, list);
+  if (orderKey == "rules") write("General", "count", std::to_string(rules.size()));
+  std::string v;
+  runCapture("(qdbus6 org.kde.KWin /KWin reconfigure || qdbus org.kde.KWin /KWin reconfigure) >/dev/null 2>&1", v);
+  return true;
+}
+
+std::string gameDisplayConnector() {
+  /* (2.6.12) the monitor chosen for games in the hub (`pantalla_hub`, matched by `game_display_identity` if the connectors
+     moved); without it, the 3D monitor by its EDID; without it, nothing */
+  const std::map<std::string, std::string> conf = ajuste::leerServeConf();
+  const auto get = [&](const char *k) { const auto it = conf.find(k); return it == conf.end() ? std::string() : strTrim(it->second); };
+  const std::vector<pantallas::Pantalla> displays = pantallas::lista();
+  const auto connected = [&](const std::string &c) {
+    return !c.empty() && std::any_of(displays.begin(), displays.end(), [&](const pantallas::Pantalla &d) { return d.conector == c; });
+  };
+  if (const std::string c = pantallas::resolveGameDisplay(get("pantalla_hub"), get("game_display_identity"), displays); connected(c))
+    return c;
+  for (const supported::Monitor &m : supported::all())
+    if (m.edidText)
+      if (const std::string c = conectorConEdid(m.edidText); connected(c)) return c;
   return std::string();
 }
 

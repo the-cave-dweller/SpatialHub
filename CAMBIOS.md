@@ -8,6 +8,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Los juegos con Neural Forge dentro de gamescope presentan por la capa propia de gamescope, también en SDR. Con Ninja Gaiden 2 el 3D recibía 2 o 3 cuadros por segundo aunque el juego dibujaba 40 a 60; ahora recibe los mismos que dibuja. Las líneas de Steam se reescriben solas al cerrar Steam.
 - Si la profundidad nativa del juego no trae escena durante 2 segundos, el visor prueba la de DLSS y se queda con ella si la tiene. En Ninja Gaiden 2 los modos Nativa y Rendimiento dejaban el relieve plano y quieto; ahora siguen la escena.
 - En Integraciones, «Tarjeta del juego» solo ofrece la tarjeta que da el monitor actual; sin ella, la predeterminada. Debajo, «Neural Forge procesa en» elige si el modelo va en esa misma tarjeta o en la segunda. Las líneas guardadas con el juego en otra tarjeta dejan de aplicarla: con el juego en la RTX 5080 y el Odyssey en la 4090, Ninja Gaiden 2 se cerraba al entrar en 3D y Raji fallaba con E_INVALIDARG.
+- Los juegos con gamescope se abren en el monitor elegido para juegos, también desde la ventana de Steam. SpatialHub mantiene una regla de KWin que coloca gamescope en ese monitor al abrirse; después se puede mover. Tus otras reglas de KWin no se tocan. Antes, el primer juego tras reiniciar Steam podía abrirse en otro monitor con su resolución.
 
 ## Versión 2.6.10 · Neural Forge y diagnóstico de captura
 

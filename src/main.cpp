@@ -2465,6 +2465,14 @@ static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string
   const char *qd = "qdbus6";
   std::string out;
   if (runCapture("command -v qdbus6 >/dev/null 2>&1 && echo si || echo no", out) != 0 || strTrim(out) != "si") qd = "qdbus";
+  /* (2.6.12) with SpatialHub's KWin rule (integ::gamescopePlacementRule), gamescope opens on the monitor chosen for games,
+     wherever KWin's active output is: its size is that one's */
+  if (conector.empty()) {
+    out.clear();
+    if (runCapture("kreadconfig6 --file kwinrulesrc --group spatialhub-gamescope --key positionrule 2>/dev/null", out) == 0 &&
+        strTrim(out) == "3")
+      conector = integ::gameDisplayConnector();
+  }
   if (conector.empty()) {
     out.clear();
     if (runCapture(std::string(qd) + " org.kde.KWin /KWin org.kde.KWin.activeOutputName 2>/dev/null", out) == 0) conector = strTrim(out);
@@ -8656,6 +8664,28 @@ static int cmdServe(int argc, char **argv) {
       gameOutputPreference = pantallas::resolveGameDisplay(cfg.hubOutput, cfg.gameDisplayIdentity, knownDisplays);
       resolvedGameConnector = cfg.hubOutput;
       resolvedGameIdentity = cfg.gameDisplayIdentity;
+      /* (2.6.12) gamescope opens on the monitor chosen for games (integ::gamescopePlacementRule), also when it is launched
+         from Steam's window; ODYSSEYVK_GAMESCOPE_RULE=0 leaves KWin's rules alone */
+      static const bool kRule = [] {
+        const char *e = std::getenv("ODYSSEYVK_GAMESCOPE_RULE");
+        return !(e && e[0] == '0');
+      }();
+      static std::string ruleFor = "?";
+      if (kRule) {
+        std::string key;
+        int rx = 0, ry = 0;
+        if (!gameOutputPreference.empty())
+          for (const auto &o : wm.outputs())
+            if (o.name == gameOutputPreference) rx = o.x, ry = o.y, key = o.name + "@" + std::to_string(o.x) + "," + std::to_string(o.y);
+        if (key != ruleFor && (!key.empty() || ruleFor != "?")) {
+          std::string said;
+          if (integ::gamescopePlacementRule(key.empty() ? std::string() : gameOutputPreference, rx, ry, &said)) {
+            std::printf("[serve] KWin rule for gamescope: %s\n", said.c_str());
+            std::fflush(stdout);
+          }
+          ruleFor = key;
+        }
+      }
     }
     full3dDisplay.reset();
     const std::string &requested = displayOverride.empty() ? configuredDesktopOutput : displayOverride;
