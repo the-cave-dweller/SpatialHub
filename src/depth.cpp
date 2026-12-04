@@ -1483,7 +1483,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   }
   if (delJuego) {
     if (gameDepthMode() == GameDepth::kNow)
-      game_depth::softenMotion(dJuego, sz_, game_depth::motionSoftness(motionSoft_.load(), juego_->localized()).map);
+      game_depth::softenMotion(dJuego, sz_, motionSoft_.load());
     d = dJuego.data();
     n = plane;
     tRed1 = std::chrono::steady_clock::now();

@@ -4888,12 +4888,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      }
    } hiloRed;
    uint64_t gameGuideProfile = 1;
-   game_depth::GuideCapture readyGuide, submittedGuide, displayedGuide;
-   float displayedMotion = 0.0f;
-   const auto restoreGameMotion = [&] {
-     if (displayedGuide.size.valid()) wv.setExactDepth(4.0f + 0.99f * displayedMotion);
-     displayedGuide = {};
-   };
+   game_depth::GuideCapture readyGuide, submittedGuide;
    const auto currentGameView = [&]() -> game_depth::GuideCapture {
      if (opts.desktop || wv.mediaFuente() || ui.esJuego != 1 || ui.oemOn || red.sinRed() || !red.gameDepthWanted() ||
          gameDepthMode() != GameDepth::kNow) return {};
@@ -6332,7 +6327,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             if (!shRend && red.ready()) modeloActivo = red.modelPath();
             red.setImageOnly(rendAhora);
             hiloRed.memoriaTexto.olvidar();
-            restoreGameMotion();
             ++gameGuideProfile;
             wv.dropDepthMap();
             convActivo = false;
@@ -9218,9 +9212,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          asked for, the next frame's order paints it and it is collected some frames later, without waiting */
       static bool chicoPedido = false;
       bool chicoListo = false;
-      if (displayedGuide.size.valid() && !displayedGuide.currentFor(currentGameView())) {
-        restoreGameMotion();
-      }
       if (chicoPedido) {
         const double tLee0 = glfwGetTime();
         if (wv.tomarChico(chico, &readyGuide)) {
@@ -9283,7 +9274,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const bool obsolete = estado == 1 && red.associatedGameFrame() && !submittedGuide.currentFor(currentGameView());
       if (obsolete || estado < 0) {
         red.invalidateGameAlignment();
-        restoreGameMotion();
       }
       if (estado == 1 && !obsolete) {
         convMs = msHecho;
@@ -9302,14 +9292,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                                       ? wv.setDepthMapRG(mapaRG.data(), red.size(), red.size(), &cerr)
                                       : wv.setDepthMap(mapa.data(), red.size(), red.size(), &cerr);
         if (subido) {
-          const bool localized = red.localizedGameFrame();
-          displayedGuide = localized ? submittedGuide : game_depth::GuideCapture{};
-          displayedMotion = red.motionSoft();
-          const float shaderSoft = game_depth::motionSoftness(displayedMotion, localized).shader;
+          const float shaderSoft = red.motionSoft();
           wv.setExactDepth(!red.usandoJuego() ? 1.0f : gameDepthMode() == GameDepth::kNow ? 4.0f + 0.99f * shaderSoft : gameDepthMode() == GameDepth::kBefore ? 3.0f : kExactDepth ? 2.0f : 1.0f);
         } else {
           red.invalidateGameAlignment();
-          restoreGameMotion();
         }
         /* the debug view (v1.12): this very map's saliency; without it set it is not uploaded */
         if (subido && (wv.verProfundidad() || ui.compactDepth) && salLado > 0) {

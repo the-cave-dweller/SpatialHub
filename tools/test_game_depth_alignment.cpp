@@ -304,20 +304,18 @@ void precision() {
   for (int k = 0; k < 3; ++k) distractors[k] = decoy.score([&](size_t i) { return alternatives[k][i]; });
   require(game_depth::choose(distractors, -1) != 0 && game_depth::choose(distractors, 0) != 0,
           "color-only overlay must not confirm the distractor");
-  const auto other = game_depth::motionSoftness(1, false);
-  const auto locked = game_depth::motionSoftness(1, true);
-  require(other.map == 1 && other.shader == 1 && locked.map == .25f && locked.shader == .0625f, "fast-motion policy");
-  for (float raw : {0.f, .12f, .54f}) {
-    const auto fallback = game_depth::motionSoftness(raw, false), match = game_depth::motionSoftness(raw, true);
-    require(fallback.map == raw && fallback.shader == raw && match.map == std::min(raw, .25f) &&
-                match.shader == match.map * match.map,
-            "motion knob and envelope");
+  for (const Pose pose : {Pose{}, Pose{.05f, 0.f}}) {
+    const auto original = image(192, 192, pose);
+    auto still = original, moving = original;
+    game_depth::softenMotion(still, 192, 0);
+    game_depth::softenMotion(moving, 192, 1);
+    require(still == original, "preserve stationary edges");
+    const int row = 48 * 192;
+    int edge = row + 1;
+    while (edge < row + 192 && original[edge] == original[edge - 1]) ++edge;
+    require(edge < row + 192 && moving[edge] - moving[edge - 1] < .5f * (original[edge] - original[edge - 1]),
+            "soften the moving silhouette at its current position");
   }
-  auto soft = image(192, 192, {}), sharp = soft;
-  game_depth::softenMotion(soft, 192, other.map);
-  game_depth::softenMotion(sharp, 192, locked.map);
-  const int edge = 48 * 192 + 23;
-  require(sharp[edge] - sharp[edge - 1] > 2 * (soft[edge] - soft[edge - 1]), "filtered silhouette slope");
   const std::array<game_depth::EdgeScore, 3> scores{{{.60f, true}, {.72f, true}, {.10f, true}}};
   require(game_depth::choose(scores, -1) == -1 && game_depth::choose(scores, 1) == 1, "bounded hysteresis");
   const auto now = Clock::now();

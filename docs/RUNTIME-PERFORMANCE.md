@@ -185,11 +185,9 @@ converter applies no estimated spatial offset, crop or jitter correction.
 
 Only the selected map is tested for finer alignment, on 64 lines per axis with a
 budget of 1,536 edge candidates. At least two separated bands on each axis must
-support it. A contradictory contour or an exhausted budget keeps the original
-smoothing. For a localized match and motion softness `s`, map softness is
-`min(s, 0.25)` and shader attenuation is its square. Otherwise both use `s`.
-The shader receives the reduced value only with a successfully uploaded map.
-An expired guide restores that map's original shader attenuation until replacement.
+support it. The motion filter uses the measured motion for both the game depth map and the
+shader, including when the selected depth map matches a localized contour.
+A match does not establish that a contour is stationary during camera motion.
 Residual offsets smaller than the guide spacing and small features between the
 validation lines can escape detection.
 

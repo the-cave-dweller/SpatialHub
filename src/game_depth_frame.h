@@ -39,15 +39,5 @@ struct GuideCapture {
   }
 };
 
-struct MotionSoftness {
-  float map, shader;
-};
-
-inline MotionSoftness motionSoftness(float motion, bool localized) {
-  if (!localized) return {motion, motion};
-  const float map = std::min(motion, 0.25f);
-  return {map, map * map};
-}
-
 void softenMotion(std::vector<float> &map, int side, float motion);
 } // namespace game_depth

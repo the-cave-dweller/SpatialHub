@@ -704,17 +704,15 @@ vec2 mapaGuiado(vec2 uv, vec2 d0, float gF, float gN) {
      little by little from one side's colour to the other's, that is the edge's gradient goes on, only more stretched out.
      With the background's colour extended a step was left half way along the border, and with the background mirrored or
      read farther away, a dark streak (MEASURED: 171 | 30 30 37 47 | 94 instead of going from 171 to 104).
-   Similar coverage in uFino.b normally indicates a blurred edge. Current game depth can also attenuate the coverage on
-   both sides of a sharp cut. In that case the source colour can distinguish the two. */
+   Which of the two it is is said by the colour mix the refining pass left in uFino.b: if it is alike on one side and the
+   other of the cut (less than 0.2 of difference), the edge is blurred. */
 vec3 rellenoHueco(vec2 uv, vec2 view, float parteYAncho, float hFondo, float gF, float gN) {
     vec2 pxl = 1.0 / P.res.xy;
     // Sample along and across the same ray used to reveal the background, including vertical motion.
     vec2 direction = view.y == 0.0 ? vec2(sign(view.x), 0.0) : normalize(view);
     vec2 forward = direction * pxl;
     vec2 across = (view.y == 0.0 ? vec2(0.0, 1.0) : vec2(-direction.y, direction.x)) * pxl;
-    vec2 cut = (floor(uv * P.res.xy) + 0.5) * pxl;              /* the centre of the background pixel next to the cut */
-    vec2 c = cut;
-    const float cleanCoverage = 0.06;
+    vec2 c = (floor(uv * P.res.xy) + 0.5) * pxl;                /* the centre of the background pixel next to the cut */
     /* buscaVista sends in the same number what part of the hole has been covered and its width in pixels */
     float anchoK = floor((parteYAncho - 1e-5) / 4.0);
     float parte = parteYAncho - 4.0 * anchoK;
@@ -735,7 +733,7 @@ vec3 rellenoHueco(vec2 uv, vec2 view, float parteYAncho, float hFondo, float gF,
             vec2 cl = c;
             for (int k = 0; k < 6; k++) {
                 ivec2 p = clamp(ivec2(floor(cl * vec2(tam))), ivec2(0), tam - 1);
-                if (texelFetch(uFino, p, 0).b < cleanCoverage)
+                if (texelFetch(uFino, p, 0).b < 0.06)
                     break;
                 cl += forward;
             }
@@ -744,16 +742,13 @@ vec3 rellenoHueco(vec2 uv, vec2 view, float parteYAncho, float hFondo, float gF,
     }
     vec3 cFondo = colorFuente(c);
     float borroso = 0.0;
-    bool missingCoverage = false;
     if (P.tun10.z == 1.0) {
         ivec2 tam = textureSize(uFino, 0);
         ivec2 p = clamp(ivec2(floor(uv * vec2(tam))), ivec2(0), tam - 1);
         float other = view.y == 0.0
             ? texelFetch(uFino, clamp(p - ivec2(direction), ivec2(0), tam - 1), 0).b
             : textureLod(uFino, (vec2(p) + 0.5) / vec2(tam) - forward, 0.0).b;
-        float background = texelFetch(uFino, p, 0).b;
-        borroso = 1.0 - smoothstep(0.2, 0.45, abs(other - background));
-        missingCoverage = max(other, background) < cleanCoverage;
+        borroso = 1.0 - smoothstep(0.2, 0.45, abs(other - texelFetch(uFino, p, 0).b));
     }
     /* sharp edge: the background next to the cut, averaged with its background neighbours */
     vec2 acrossGap = across * (1.0 + 2.0 * parte);
@@ -761,12 +756,10 @@ vec3 rellenoHueco(vec2 uv, vec2 view, float parteYAncho, float hFondo, float gF,
     float peso0[3] = float[3](0.22, 0.22, 0.16);
     vec3 suma = 0.4 * cFondo;
     float peso = 0.4;
-    vec3 tapColour = vec3(0.0);
     for (int i = 0; i < 3; i++) {
         float h = desplazTotal(profFuente(punto[i], gF, gN), gF, gN);
         float w = abs(h - hFondo) <= 1.25 * pxl.x ? peso0[i] : 0.0;      /* it only counts if it is background too */
-        tapColour = colorFuente(punto[i]);
-        suma += w * tapColour;
+        suma += w * colorFuente(punto[i]);
         peso += w;
     }
     vec3 nitido = suma / peso;
@@ -774,21 +767,8 @@ vec3 rellenoHueco(vec2 uv, vec2 view, float parteYAncho, float hFondo, float gF,
         return nitido;
     /* blurred edge: from this side of the cut's colour to the other's (the other side is always the pixel next to the cut,
        even if the background was read farther away) */
-    vec3 inside = colorFuente(cut - forward);
-    if (P.tun10.w >= 4.0 && P.tun10.w < 5.0 && missingCoverage && c == cut) {
-        // Refinement reported clean background on both sides. Trust a sharp RGB step at this exact
-        // cut only when the colours on both flanks are flat relative to the step.
-        vec3 jump = inside - cFondo;
-        vec3 outerSlope = tapColour - cFondo;  // The last tap is 1.5 pixels towards the background.
-        float jumpEnergy = dot(jump, jump);
-        float flank = max(3.0 / (255.0 * 255.0), dot(outerSlope, outerSlope));
-        if (jumpEnergy > 4.0 * flank) {
-            vec3 innerSlope = inside - colorFuente(cut - 2.0 * forward);
-            flank = max(flank, dot(innerSlope, innerSlope));
-            borroso *= 1.0 - smoothstep(4.0 * flank, 16.0 * flank, jumpEnergy);
-        }
-    }
-    vec3 tendido = mix(cFondo, inside, parte);
+    vec2 cCorte = (floor(uv * P.res.xy) + 0.5) * pxl;
+    vec3 tendido = mix(cFondo, colorFuente(cCorte - forward), parte);
     return mix(nitido, tendido, borroso);
 }
 
