@@ -5817,7 +5817,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
   std::array<int, 5> tracedMode{};
 #endif
+  bool desktopWaitBeforeCapture = false;
   while (!glfwWindowShouldClose(win) && !ui.quit) {
+    if (desktopWaitBeforeCapture && opts.desktop && !gTerm && wv.fuenteReal()) wv.acquireDesktopImage();
 #ifdef HAVE_CAPTURE
     if (traceFrames) frameTrace.expire(glfwGetTime());
 #endif
@@ -11553,6 +11555,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             std::printf("[cuadrito] video · %.0f real and %.0f generated frames/s\n", hsF.fpsJuego, hsF.fpsCapa);
         }
         const VkWeave::TiemposCuadro tc = wv.tomaTiempos();
+        const bool delayedDesktop = opts.desktop && tc.gpuN > 0 && g_fpsVisto < hz * 0.6 &&
+                                    tc.adquirirMax > periodoMs * 2 && tc.gpuMedia < periodoMs * 1.5;
+        if (desktopWaitBeforeCapture != delayedDesktop)
+          std::printf("[presentation] Desktop capture after image acquisition: %s (%.1f FPS, %d Hz)\n",
+                      delayedDesktop ? "enabled" : "disabled", g_fpsVisto, hz);
+        desktopWaitBeforeCapture = delayedDesktop;
         g_tarjetaMs = tc.gpuN > 0 ? tc.gpuMedia : 0.0;
         std::printf("[tirones] valla max %.1f · adquirir max %.1f · entregar max %.1f ms · tarjeta %.2f media / %.1f max "
                     "ms (%ld cuadros) · cola %s\n",
