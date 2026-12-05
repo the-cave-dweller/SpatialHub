@@ -6,6 +6,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 ## Versión 2.6.13 · El juego entra en 3D sin esperar a la cámara
 
 - Al abrir un juego en Full 3D, el 3D aparece en uno o dos segundos. Antes tardaba unos 26 s porque el visor esperaba a que la cámara del monitor volviera a dar imagen después de soltarla el escritorio 3D. Ahora la cámara se abre aparte: mientras tanto la trama usa la posición de fábrica, y el seguimiento de la cabeza se suma solo en cuanto la cámara responde.
+- Los juegos con gamescope, Neural Forge y frame generation de MAKO vuelven a mostrar los cuadros generados. Desde la 2.6.12 presentaban por la capa propia de gamescope, y por ahí esos cuadros no llegaban a la pantalla: Raji dibujaba 21–24 cuadros por segundo y el 3D recibía 24–35. Ahora, al abrir el juego con su generación encendida, presenta por el Xwayland de gamescope y el 3D recibe 80–88 (unas cuatro veces más). Sin generación, o con el HDR de gamescope, se sigue usando su capa, como en Ninja Gaiden 2. Si la generación se enciende con el juego ya abierto, el cambio se aplica la próxima vez que lo abras.
+- Si el monitor 3D se conecta después de encender el equipo, Full 3D ya no se queda en 2D. En ese caso KWin dibuja con la otra tarjeta y sus cuadros no se podían importar en la del monitor 3D, así que la lente nunca se encendía. Ahora el visor pide los cuadros en memoria normal y el 3D aparece, algo más lento. Para la velocidad completa, enciende el equipo con el monitor 3D ya conectado.
 
 ## Versión 2.6.12 · Juegos con Neural Forge en gamescope
 

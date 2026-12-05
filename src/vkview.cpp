@@ -7934,7 +7934,37 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             }
             /* And we do NOT mark the source as new: there is no imported frame to weave. Presenting the last one that was,
                the screen filled with loose pieces. */
-            if (++fallosImport == 12 && !avisoMemoriaHecho) {
+            /* (2.6.13) After 12 failures in a row the frames are asked for in ordinary memory, in 3D too: without a single
+               imported frame the lens and the scaler are never switched on (Rig::enableOpticsAfterFrame) and the monitor stays
+               in 2D. MEASURED on 5 Dec on Rodolfo's computer: switched on with only the CRT (DP-7, RTX 5080, boot_vga) and the
+               Odyssey plugged in later (DP-4, RTX 4090), KWin composited on the 5080 and every frame failed with
+               «vkAllocateMemory del DMA-BUF: sin memoria de dispositivo» on the 4090: Full 3D on, the screen flat. The same
+               modifier imported fine the day before, with KWin on the 4090. Through memory each frame is copied by the CPU
+               (slower), but it is 3D */
+            /* Only when the compositor is on another card (boot_vga, the one KWin takes as its own): a burst of failures on
+               the same card (video memory full for a moment) keeps DMA-BUF, which comes back by itself */
+            static const std::string compositorCard = pciPrincipal();
+            if (++fallosImport == 12 && !memoriaPedida && !compositorCard.empty() && !pciMonitor.empty() &&
+                compositorCard != pciMonitor) {
+              memoriaPedida = true;
+              std::printf("[captura] the compositor draws on the card at %s and this viewer is on %s: its frames cannot be "
+                          "imported here, so they are asked for in ordinary memory (slower; starting the computer with the "
+                          "3D monitor already connected puts the compositor on its card)\n",
+                          compositorCard.c_str(), pciMonitor.c_str());
+              std::fflush(stdout);
+              cap.stop();
+              cap.soloMemoria(true);
+              lastFrameCount = 0;
+              ultimoNuevo = 0.0;
+              lastPoll = now;   /* the stream watchdog gives the new stream its time, as switchVideoCapture does */
+              reintentos = 0;
+              fallosImport = 0;
+              importWarned = false;   /* so a failure of the memory path is said too */
+              std::string e2;
+              if (!askCapture(&e2)) std::fprintf(stderr, "[captura] in memory: %s\n", e2.c_str());
+              continue;
+            }
+            if (fallosImport == 12 && !avisoMemoriaHecho) {
               avisoMemoriaHecho = true;
               std::fprintf(stderr, "[captura] %d fotogramas seguidos sin poder importarse: a la grafica le falta"
                                    " memoria de video. Cierra ventanas o pestanas con aceleracion y el 3D se "

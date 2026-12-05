@@ -2662,6 +2662,27 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     ::unsetenv("ODYSSEYVK_CONTAR_MAKO");
     ::setenv("DISABLE_MAKO", "1", 1);   /* its layer's disable_environment */
   }
+  /* (2.6.13) Neural Forge games go through gamescope's WSI layer (integ::gamescopeWsiPath), but MAKO's generated frames do not
+     reach gamescope's output that way. MEASURED on 4 Dec with Raji (gamescope 3.17.0, MAKO 5.0.0 adaptive up to x4, Neural
+     Forge on the RTX 4090, game at 3840x2160): through the WSI layer the game drew 21-24 fps and the 3D capture of gamescope's
+     window got 24-35 frames per second; through Xwayland (DISABLE_GAMESCOPE_WSI=1), the game 20.5 fps and the capture 80-88.
+     So when MAKO goes in with its frame generation on, it goes through Xwayland. Decided here, with what is really in
+     effect (MAKO loaded, its profile generating, ShaderBeam not holding it), and not in the Steam line, which is only
+     written with Steam closed. Not with gamescope's HDR (it needs the layer) nor when the game's own variables name the
+     layer (ENABLE_GAMESCOPE_WSI=1 there keeps it). Turning frame generation on or off with the game open keeps the path
+     it was launched with until the next launch. The off variable rules over the on one */
+  if (gs && quiere && !std::getenv("DISABLE_GAMESCOPE_WSI") && fgmem::heldByBeam() != exeFg) {
+    const char *nf = std::getenv("NEURAL_FORGE_ENABLE");
+    const mako::Perfil p = exeFg.empty() ? mako::Perfil{} : mako::leer(exeFg);
+    const integ::Ajustes a = integ::efectivo(e, appid);
+    const auto de = [&](const char *k) { const auto it = a.find(k); return it == a.end() ? std::string() : it->second; };
+    if (p.existe && p.puesta && nf && std::strcmp(nf, "1") == 0 && de("hdr_gamescope") != "1" &&
+        de("otros").find("GAMESCOPE_WSI=") == std::string::npos) {
+      std::fprintf(stderr, "[spatialhub] Gamescope: frame generation is on, so the game presents through Xwayland "
+                           "(DISABLE_GAMESCOPE_WSI=1) and its generated frames reach the screen\n");
+      ::setenv("DISABLE_GAMESCOPE_WSI", "1", 1);
+    }
+  }
 }
 
 static int cmdJuego(int argc, char **argv) {
