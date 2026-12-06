@@ -81,6 +81,10 @@ struct NeuralIdent {
      has variants (MEASURED in Raji: 17 launches, or 22 when five that measure the exposure come first), and this tells
      them apart at their first launch, when the plugin has to know after which one the output is written */
   uint64_t firstNames = 0;
+  /* colour images of the input's size the evaluate reads besides it (never as surfaces): guides. Super Resolution reads at
+     most a mask or two; Ray Reconstruction reads albedos, normals and more, and its colour input is the noisy frame.
+     NOT MEASURED in a game with Ray Reconstruction: the count is the rule, three or more (SHN_FRAME_GUIDED) */
+  int guides = 0;
   NeuralNamed motion, exposure, depth;   /* as the last such run named them */
   bool sameColor(const NeuralIdent &o) const {
     return colorFormat == o.colorFormat && colorExtent.width == o.colorExtent.width && colorExtent.height == o.colorExtent.height;
@@ -162,6 +166,9 @@ struct NeuralDevice {
   /* (2.7.0) the lines the game's settings give, and the ones the panel's preview line puts over them while it is in sight */
   std::string configLines, lineLines;
   double lineLooked = -10.0;
+  /* (2.7.2) Neural Forge is in the game too: the plugin is called only while the switch file says so (neuralSwitchSaysOurs) */
+  bool guarded = false, switchOurs = false;
+  long yielded = 0;
   bool enabled = true;
   uint32_t stages = SHN_STAGE_BEFORE_UPSCALER;
   /* with mx */
@@ -285,16 +292,40 @@ const NeuralLibrary &neuralLibrary() {
   }();
   return lib;
 }
+/* (2.7.2) BOTH RENDERERS IN ONE GAME, ONE ACTING. Rodolfo: «sería genial si se pudiera cambiar entre los 2 activamente».
+   MEASURED on 6 Dec 2026 in Raji, with a layer of the plugin's tests below both that writes down what reaches the driver:
+   with Neural Forge's model switched off in its channel (`shmctl set enabled 0`), nothing of Neural Forge's is left in
+   DLSS's command buffer from the next frames on (390 of 390 evaluates in five seconds, against its copies, dispatches and
+   224 network launches in every one while on), and its status says «not holding». And the loader puts this layer nearer
+   the game than Neural Forge's (its manifest's name sorts first), so what Neural Forge records never comes through our
+   hooks, and what the plugin records goes down through Neural Forge's as if the game had recorded it.
+   So both may be loaded when exactly one acts. SPATIALHUB_NEURAL_SWITCH=1 next to NEURAL_FORGE_ENABLE=1 says so (the
+   launcher sets it, launch_decision.h); then the plugin is called ONLY while the switch file names this process as the one
+   where ours acts. Neural Forge's channel is its own format and is not read from here: whoever switches (the panel,
+   src/neural_switch.h) first has Neural Forge's own command line say its model is off and it is not holding, and only
+   then writes the file; to go back it takes the file away, waits for the plugin's status to say it holds nothing, and
+   only then switches Neural Forge's model on. A switcher that dies in between leaves both off, never both on. A file of
+   another process (an earlier run of the game) counts for nothing: ours starts every game standing aside. */
+bool neuralForgeToo() {
+  const char *nf = std::getenv("NEURAL_FORGE_ENABLE"), *nfOff = std::getenv("NEURAL_FORGE_DISABLE");
+  return nf && nf[0] == '1' && !(nfOff && nfOff[0] == '1');
+}
+bool neuralSwitching() {
+  const char *e = std::getenv("SPATIALHUB_NEURAL_SWITCH");
+  return e && e[0] == '1';
+}
 /* decided once per process: the hooks are handed out, or not, when the game asks for its functions */
 bool neuralWanted() {
   static const bool w = [] {
     const char *e = std::getenv("SPATIALHUB_NEURAL");
     if (!(e && e[0] == '1') || inerte()) return false;
-    const char *nf = std::getenv("NEURAL_FORGE_ENABLE"), *nfOff = std::getenv("NEURAL_FORGE_DISABLE");
-    if (nf && nf[0] == '1' && !(nfOff && nfOff[0] == '1')) {
+    if (neuralForgeToo() && !neuralSwitching()) {
       anota("[neural-plugin] Neural Forge is on in this game (NEURAL_FORGE_ENABLE=1): SpatialHub's own renderer stays out, never both");
       return false;
     }
+    if (neuralForgeToo())
+      anota("[neural-plugin] Neural Forge is in this game too, for switching between the two while it runs (SPATIALHUB_NEURAL_SWITCH=1): ours acts only "
+            "while the switch file names this process, and stands aside otherwise");
     return neuralLibrary().api != nullptr;
   }();
   return w;
@@ -335,12 +366,33 @@ std::string neuralLine(const NeuralDevice *n) {
   std::snprintf(lines, sizeof lines, "compare = split\ncompare_split = %.4f\ncompare_side = right\n", (double)split);
   return lines;
 }
+/* (2.7.2) with Neural Forge in the game too: does the switch file say ours acts in THIS process? `pid = N` and
+   `active = ours`, written whole and renamed into place by whoever switches (src/neural_switch.h) */
+bool neuralSwitchSaysOurs(const NeuralDevice *n) {
+  std::string text;
+  if (!neuralReadFile(n->stateDir + "/neural-switch", &text, 256)) return false;
+  long pid = -1;
+  bool ours = false;
+  for (const auto &[k, v] : neuralLines(text, "")) {
+    if (k == "pid") pid = std::atol(v.c_str());
+    else if (k == "active") ours = v == "ours";
+  }
+  return ours && pid == (long)::getpid();
+}
 /* with n->mx. The file is looked at once a second (its time says whether to read it), and the panel's line ten times a
    second, as it is dragged. The plugin is told again when either changes: the game's lines first, the line's after them */
 void neuralSettings(NeuralDevice *n, double t) {
   bool tell = false;
   if (t - n->lineLooked >= 0.1) {
     n->lineLooked = t;
+    if (n->guarded) {
+      const bool ours = neuralSwitchSaysOurs(n);
+      if (ours != n->switchOurs) {
+        anota("[neural-plugin] switch: %s", ours ? "ours acts now" : "ours stands aside (Neural Forge's turn, or nobody's)");
+        n->configLooked = -10.0;   /* whoever switched has just written the settings too: read now, not in a second */
+      }
+      n->switchOurs = ours;
+    }
     std::string line = neuralLine(n);
     if (line != n->lineLines) {
       if (line.empty() != n->lineLines.empty()) anota("[neural-plugin] the panel's preview line %s", line.empty() ? "is gone: the game's own compare again" : "divides the model too");
@@ -356,17 +408,20 @@ void neuralSettings(NeuralDevice *n, double t) {
       std::string text, mine;
       if (stamp >= 0) neuralReadFile(n->configPath, &text);
       /* what holds for this game: the default lines and then its own, which the plugin gets as they are */
-      bool enabled = true;
+      bool enabled = true, automatic = false;
       uint32_t stages = SHN_STAGE_BEFORE_UPSCALER;
       for (const auto &[k, v] : neuralLines(text, n->appId)) {
         mine += k + " = " + v + "\n";
         if (k == "enabled") enabled = !(v == "0" || v == "no" || v == "off");
-        else if (k == "placement")
-          stages = v == "after" ? SHN_STAGE_AFTER_UPSCALER : v == "both" ? (SHN_STAGE_BEFORE_UPSCALER | SHN_STAGE_AFTER_UPSCALER) : SHN_STAGE_BEFORE_UPSCALER;
+        else if (k == "placement") {
+          /* `auto`: both stages are offered and the plugin does its work at one of them (before the upscaler where it can) */
+          automatic = v == "auto";
+          stages = v == "after" ? SHN_STAGE_AFTER_UPSCALER : v == "both" || automatic ? (SHN_STAGE_BEFORE_UPSCALER | SHN_STAGE_AFTER_UPSCALER) : SHN_STAGE_BEFORE_UPSCALER;
+        }
       }
       if (enabled != n->enabled || stages != n->stages || stamp == -1)
         anota("[neural-plugin] settings (%s): %s, %s the upscaler", stamp >= 0 ? n->configPath.c_str() : "no file, the defaults", enabled ? "on" : "off",
-              stages == 3 ? "before and after" : stages == SHN_STAGE_AFTER_UPSCALER ? "after" : "before");
+              automatic ? "before (after it where that cannot be:" : stages == 3 ? "before and after" : stages == SHN_STAGE_AFTER_UPSCALER ? "after" : "before");
       n->enabled = enabled, n->stages = stages;
       n->configLines = std::move(mine), tell = true;
     }
@@ -395,19 +450,33 @@ void neuralRequest(Instancia *inst, VkPhysicalDevice fisico, const std::vector<V
     if (there && !asked) exts.push_back(want);
     else if (!there) anota("[neural-plugin] the card lacks %s, which the plugin asks for", want);
   }
-  if (req.features) {
-    bool clash = false;
-    for (const VkBaseInStructure *p = (const VkBaseInStructure *)req.features; p; p = p->pNext)
+  if (req.features && neuralForgeToo()) {
+    /* (2.7.2) with Neural Forge in the game too, the device is set up for the network by Neural Forge's layer, below this
+       one: it turns on the same kernel launches and matrix features for its own network. MEASURED in Raji: with the plugin's
+       structs linked in front of the game's chain, Neural Forge's layer refused to run its network on that device («the
+       device create info chains a structure the network sets (sType 49) after one this build does not know»), and switching
+       to it showed the picture untouched. So the plugin's feature structs stay out here; its extensions' names still go in */
+    anota("[neural-plugin] Neural Forge is in the game too and turns the network's features on in the device itself: the plugin's feature structs are left out");
+  } else if (req.features) {
+    /* (2.7.2) struct by struct: one the game already passes stays the game's, and the others still go in. (2.7.0 left the
+       whole chain out over one clash: MEASURED in Raji, where DXVK passes one of the four the network's plugin asks for and
+       the kernel-launch feature went missing with it.) The plugin's structs are linked in front of the game's chain: its
+       own links are rewritten, so it makes its chain again at every request */
+    int added = 0, left = 0;
+    for (VkBaseOutStructure *p = (VkBaseOutStructure *)req.features, *next = nullptr; p; p = next) {
+      next = p->pNext;
+      bool clash = false;
       for (const VkBaseInStructure *q = (const VkBaseInStructure *)c.pNext; q; q = q->pNext) clash = clash || p->sType == q->sType;
-    if (clash) {
-      anota("[neural-plugin] the game already passes one of the feature structs the plugin asks for: its chain is left out");
-    } else {
-      VkBaseOutStructure *tail = (VkBaseOutStructure *)req.features;
-      while (tail->pNext) tail = tail->pNext;
-      tail->pNext = (VkBaseOutStructure *)c.pNext;
-      c.pNext = req.features;
-      *featuresAdded = true;
+      if (clash) {
+        left++;
+        continue;
+      }
+      p->pNext = (VkBaseOutStructure *)c.pNext;
+      c.pNext = p;
+      added++;
     }
+    if (left) anota("[neural-plugin] the game already passes %d of the %d feature structs the plugin asks for: those stay the game's", left, added + left);
+    *featuresAdded = left == 0;
   }
 }
 
@@ -467,6 +536,7 @@ void neuralCreate(Dispositivo *d, const VkDeviceCreateInfo &made, bool featuresA
   }
   n->deviceName = deviceName ? deviceName : "";
   n->stateDir = carpeta();
+  n->guarded = neuralForgeToo() && neuralSwitching();
   for (uint32_t i = 0; i < made.enabledExtensionCount; i++) n->extensionNames.push_back(made.ppEnabledExtensionNames[i]);
   for (const std::string &s : n->extensionNames) n->extensionPointers.push_back(s.c_str());
   n->host = {sizeof(ShnHost), SHN_ABI_VERSION, d, neuralLog, neuralDeviceProc, neuralInstanceProc};
@@ -1070,6 +1140,8 @@ void neuralLearn(NeuralDevice *n, NeuralCb *c) {
     if (motion) now.motion = motion->n;
     if (exposure) now.exposure = exposure->n;
     now.depth = depth->n;
+    for (const NeuralSeen &s : c->seen)
+      if (&s != color && s.n.texture && !s.n.everSurface && neuralColorFormat(s.n.im.formato) && neuralSameSize(s.n.im, color->n.im)) now.guides++;
   }
   /* held as a known variant, and it ends differently: what it was held with is no longer believed */
   const bool broke = c->matches && c->exact && !(color && c->held.same(now));
@@ -1144,6 +1216,10 @@ ShnImage neuralImage(VkImage img, const Imagen &im) {
 bool neuralHold(NeuralDevice *n, NeuralCb *c, VkCommandBuffer cb, uint32_t stage, const NeuralNamed &color, const NeuralLaunch &l) {
   Dispositivo *d = n->d;
   if (!n->enabled || !(n->stages & stage)) return false;
+  if (n->guarded && !n->switchOurs) {
+    n->yielded++;
+    return false;
+  }
   const double t0 = ahora();
   auto &heldAt = n->heldAt[stage == SHN_STAGE_AFTER_UPSCALER];
   const auto was = heldAt.find(color.img);
@@ -1177,7 +1253,7 @@ bool neuralHold(NeuralDevice *n, NeuralCb *c, VkCommandBuffer cb, uint32_t stage
   f.motion = neuralImage(id.motion.img, id.motion.im);
   f.exposure = neuralImage(id.exposure.img, id.exposure.im);
   f.render_extent = id.colorExtent, f.output_extent = id.outExtent;
-  f.flags = SHN_FRAME_INFERRED;
+  f.flags = SHN_FRAME_INFERRED | (id.guides >= 3 ? SHN_FRAME_GUIDED : 0u);
   {
     /* what the last run named may be gone by now; and what the card reads for us is not released right away (kAplazar) */
     std::lock_guard<std::mutex> g(g_mx);
@@ -1315,12 +1391,14 @@ void neuralPresent(Dispositivo *d, long presents) {
     return;
   }
   n->lastSummary = t;
-  char status[256] = {};
+  char status[900] = {};
   if (n->api->status) n->api->status(n->self, status, sizeof status);
+  char aside[96] = "";
+  if (n->guarded) std::snprintf(aside, sizeof aside, " · with Neural Forge in the game: %s, stood aside %ld times", n->switchOurs ? "ours acts" : "ours stands aside", n->yielded);
   anota("[neural-plugin] summary: evaluates %ld · held before the upscaler %ld, after %ld · the plugin recorded nothing %ld · refused: render pass %ld, "
-        "secondary %ld, compute state %ld, queue %ld · unread launches %ld · record on the CPU mean %.3f ms, max %.3f ms · %s",
+        "secondary %ld, compute state %ld, queue %ld · unread launches %ld · record on the CPU mean %.3f ms, max %.3f ms%s · %s",
         n->runs, n->heldBefore, n->heldAfter, n->nothing, n->refusedPass, n->refusedSecondary, n->refusedState, n->refusedQueue, n->unread,
-        n->recordN ? n->recordSum / (double)n->recordN * 1e3 : 0.0, n->recordMax * 1e3, status);
+        n->recordN ? n->recordSum / (double)n->recordN * 1e3 : 0.0, n->recordMax * 1e3, aside, status);
   n->recordSum = 0.0, n->recordN = 0, n->recordMax = 0.0;
 }
 

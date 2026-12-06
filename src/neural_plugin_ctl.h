@@ -91,6 +91,9 @@ struct Settings {
   bool editRight = false;     /* (2.7.0) the edit right of the line, the picture as it was on the left */
   std::string debug = "tint";
   bool own = false;           /* the game has a section of its own */
+  /* (2.7.2) Neural Forge is the one that acts in this game, chosen where both renderers go in (neural_switch.h): the next
+     launch puts both in again and Neural Forge starts. `neural_forge = 1`; the layer and the plugin do not read it */
+  bool forge = false;
 };
 
 inline std::string trimmed(const std::string &s) {
@@ -143,6 +146,7 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "compare") s.compare = v == "split";
     else if (k == "compare_split") s.split = unit();
     else if (k == "compare_side") s.editRight = v == "right";
+    else if (k == "neural_forge") s.forge = v == "1";
     else if (k == "debug" && (v == "tint" || v == "insets" || v == "identity")) s.debug = v;
   }
 }
@@ -211,6 +215,10 @@ inline std::string withSection(const std::string &text, const std::string &app, 
     for (auto &kv : mine->lines)
       if (kv.first == "compare_side") kv.second = "left";
   put("debug", s.debug);
+  /* written only where it was ever chosen, so that a game that never switched keeps its section as it was */
+  bool hadForge = false;
+  for (const auto &kv : mine->lines) hadForge = hadForge || kv.first == "neural_forge";
+  if (s.forge || hadForge) put("neural_forge", s.forge ? "1" : "0");
   std::string out = "# SpatialHub · plugin «neural»: own neural rendering inside the game (Efectos › Renderizado neuronal).\n"
                     "# [default] holds for every game; [appid] is a game's own. Read by the layer once a second.\n";
   for (const Section &sec : all) {

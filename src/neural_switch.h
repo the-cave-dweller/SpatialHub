@@ -1,0 +1,245 @@
+/* neural_switch.h — (2.7.2) switching between Neural Forge and SpatialHub's own renderer in a game that runs with BOTH.
+
+   Rodolfo: «sería genial si se pudiera cambiar entre los 2 activamente»; and, after he switched Neural Forge on from the
+   column in a game opened with only ours: «Neural Forge no se está ejecutando en vivo».
+
+   A game opened with both (launch_decision.h, ownNeural: SPATIALHUB_NEURAL_SWITCH=1 next to NEURAL_FORGE_ENABLE=1) has the
+   two layers in it and exactly one of them acting. What makes that safe was MEASURED on 6 Dec 2026 in Raji, with a layer
+   below both that writes down what reaches the driver (the plugin's tests/spy_layer.cpp):
+     - Neural Forge with its model off in the channel records NOTHING in DLSS's command buffer (390 of 390 evaluates in five
+       seconds clean, from the second frame after the change; with the model on, every one carries its copies, its passes
+       and 224 network launches), and its status says «not holding», `native_running=0`;
+     - our layer is nearer the game than Neural Forge's, so what Neural Forge records never passes our hooks;
+     - ours, with the switch file not naming the game's process, calls its plugin for nothing (capa/neural_hook.h).
+
+   THE ORDER IS THE GUARD: never both on, and a switcher that dies half way leaves both off.
+     to ours:          Neural Forge's model off (its own command line; saved for that game, and in the running channel) →
+                       its status says off and not running → a moment for the frames in flight → ours on in its settings →
+                       the switch file names the game's process.
+     to Neural Forge:  the switch file says so (the layer stops calling the plugin within a tenth of a second) → the
+                       plugin's status says it holds nothing (no command buffer of its own is waiting to run) → ours off
+                       in its settings → Neural Forge's model on.
+   Neural Forge's channel is its own format and is not read here: only its command line speaks (neural_forge_ctl.h).
+   The choice is the one «Dónde corre» keeps (ours on or off in the game's settings); Neural Forge's own switch for that
+   game follows it, so that the game opens next time with the same one acting.
+
+   What the plugin says about itself is its status file, /tmp/odysseyvk-capa-<uid>/neural-status-<pid>: `key = value`
+   lines written once a second and whenever `holding` changes. */
+#pragma once
+
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <thread>
+
+#include "neural_forge_ctl.h"
+#include "neural_in_game.h"
+#include "neural_plugin_ctl.h"
+
+namespace neuralswitch {
+
+inline std::string stateDir() {
+  if (const char *e = std::getenv("SPATIALHUB_NEURAL_STATE"); e && e[0]) return e;   /* another folder, for the tests */
+  return "/tmp/odysseyvk-capa-" + std::to_string((long)::getuid());
+}
+inline std::string switchPath() { return stateDir() + "/neural-switch"; }
+
+/* what a running game's plugin says of itself */
+struct Plugin {
+  bool found = false;
+  long pid = 0;
+  std::string app, network, reason, placementNow, placementReason, networkSize, pass;
+  bool holding = false, enabled = false, autoPlacement = false, history = false;
+  double networkMs = 0.0, holdMs = 0.0, passMs[3] = {0, 0, 0}, modelResolution = 1.0, age = 0.0;
+  int passes = 0;
+};
+inline Plugin parsePlugin(const std::string &text) {
+  Plugin p;
+  for (const neuralown::Section &sec : neuralown::sections(text))
+    for (const auto &[k, v] : sec.lines) {
+      if (k == "pid") p.pid = std::atol(v.c_str()), p.found = p.pid > 0;
+      else if (k == "app") p.app = v;
+      else if (k == "closing" && v == "1") p.found = false;
+      else if (k == "holding") p.holding = v == "1";
+      else if (k == "enabled") p.enabled = v == "1";
+      else if (k == "pass") p.pass = v;
+      else if (k == "network") p.network = v;
+      else if (k == "reason") p.reason = v;
+      else if (k == "network_size") p.networkSize = v;
+      else if (k == "network_ms") p.networkMs = std::atof(v.c_str());
+      else if (k == "hold_ms") p.holdMs = std::atof(v.c_str());
+      else if (k == "placement") p.autoPlacement = v == "auto";
+      else if (k == "placement_now") p.placementNow = v;
+      else if (k == "placement_reason") p.placementReason = v;
+      else if (k == "history") p.history = v == "1";
+      else if (k == "passes") p.passes = std::atoi(v.c_str());
+      else if (k == "pass_ms") std::sscanf(v.c_str(), "%lf,%lf,%lf", &p.passMs[0], &p.passMs[1], &p.passMs[2]);
+      else if (k == "model_resolution") p.modelResolution = std::atof(v.c_str());
+    }
+  return p;
+}
+/* the plugin of the game that runs (of `app`, when one is named): the status file written last, if it is fresh. A game
+   that closed leaves its file behind, with `closing = 1` or simply old */
+inline Plugin pluginOf(const std::string &app = std::string(), double fresh = 3.0) {
+  Plugin best;
+  const std::string dir = stateDir();
+  DIR *d = ::opendir(dir.c_str());
+  if (!d) return best;
+  const double now = (double)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() / 1000.0;
+  while (const dirent *e = ::readdir(d)) {
+    const std::string name = e->d_name;
+    if (name.rfind("neural-status-", 0) != 0 || name.find(".tmp") != std::string::npos) continue;
+    struct stat st {};
+    const std::string path = dir + "/" + name;
+    if (::stat(path.c_str(), &st) != 0) continue;
+    const double age = now - ((double)st.st_mtim.tv_sec + (double)st.st_mtim.tv_nsec * 1e-9);
+    if (age > fresh) continue;
+    std::string text;
+    if (!neuralown::readFile(path, &text)) continue;
+    Plugin p = parsePlugin(text);
+    p.age = age;
+    if (!p.found || (!app.empty() && p.app != app)) continue;
+    if (!best.found || p.age < best.age) best = p;
+  }
+  ::closedir(d);
+  return best;
+}
+
+/* what a game's process was opened with (its environment; neural_in_game.h) */
+inline neuralingame::Loaded loadedIn(long pid) {
+  std::string environment;
+  if (pid <= 0 || !neuralown::readFile("/proc/" + std::to_string(pid) + "/environ", &environment)) return {};
+  return neuralingame::loadedFrom(environment, std::string(), false);
+}
+
+enum class Who { Nobody, Ours, Forge };
+inline const char *name(Who w) { return w == Who::Ours ? "ours" : w == Who::Forge ? "forge" : "nobody"; }
+
+/* who the switch file says acts in the game with process `pid`: ours only when it names that very process */
+inline bool fileSaysOurs(long pid) {
+  std::string text;
+  if (!neuralown::readFile(switchPath(), &text)) return false;
+  long named = -1;
+  bool ours = false;
+  for (const neuralown::Section &sec : neuralown::sections(text))
+    for (const auto &[k, v] : sec.lines) {
+      if (k == "pid") named = std::atol(v.c_str());
+      else if (k == "active") ours = v == "ours";
+    }
+  return ours && named == pid && pid > 0;
+}
+inline bool writeFile(long pid, bool ours) {
+  const std::string path = switchPath(), tmp = path + ".tmp";
+  ::mkdir(stateDir().c_str(), 0700);
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    f << "pid = " << pid << "\nactive = " << (ours ? "ours" : "forge") << "\n";
+    if (!f) return false;
+  }
+  return std::rename(tmp.c_str(), path.c_str()) == 0;
+}
+
+/* Neural Forge says, itself, that its model is off and that nothing of it runs */
+inline bool forgeAside(const nfctl::Status &s) {
+  const auto enabled = s.settings.find("enabled");
+  const auto running = s.live.find("native_running");
+  const auto state = s.live.find("preupscale_state");
+  if (!s.channel || enabled == s.settings.end() || nfctl::number(enabled->second, 1.0f) >= 0.5f) return false;
+  if (running != s.live.end() && nfctl::number(running->second, 0.0f) >= 0.5f) return false;
+  /* 2 «holding before the upscaler», 3 and 4 its other holds: anything it calls holding, but «not holding» */
+  if (state != s.live.end() && state->second.find("holding") != std::string::npos && state->second.find("not holding") == std::string::npos) return false;
+  return true;
+}
+inline Who acting(const Plugin &p) {
+  if (p.found && fileSaysOurs(p.pid)) return Who::Ours;
+  const nfctl::Status s = nfctl::status(0.0);
+  return s.channel && !forgeAside(s) ? Who::Forge : Who::Nobody;
+}
+
+struct Done {
+  bool ok = false;
+  std::string why;        /* when it did not: what was waited for */
+  double seconds = 0.0;   /* how long the switch took */
+};
+inline void nap(double seconds) { std::this_thread::sleep_for(std::chrono::duration<double>(seconds)); }
+inline double clock() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+/* ours acts in the game `p` runs in; Neural Forge stands aside first */
+inline Done toOurs(const Plugin &p, double patience = 4.0) {
+  Done d;
+  const double t0 = clock();
+  if (!p.found) {
+    d.why = "no game with SpatialHub's renderer in it is running";
+    return d;
+  }
+  const nfctl::Done off = nfctl::change(p.app, "enabled", "0", true);
+  if (!off.ok) {
+    d.why = "Neural Forge did not take the change: " + off.why;
+    return d;
+  }
+  bool aside = false;
+  while (!(aside = forgeAside(nfctl::status(0.0))) && clock() - t0 < patience) nap(0.05);
+  if (!aside) {
+    d.why = "Neural Forge did not say its model is off and not running: ours stays off";
+    return d;
+  }
+  nap(0.15);   /* its frames in flight */
+  neuralown::Settings s = neuralown::read(p.app);
+  s.enabled = true, s.forge = false;
+  if (!neuralown::write(p.app, s, &d.why)) return d;
+  if (!writeFile(p.pid, true)) {
+    d.why = "could not write " + switchPath();
+    return d;
+  }
+  d.ok = true, d.seconds = clock() - t0;
+  return d;
+}
+
+/* Neural Forge acts; ours stands aside first, and is seen to */
+inline Done toForge(const Plugin &p, double patience = 4.0) {
+  Done d;
+  const double t0 = clock();
+  if (!p.found) {
+    d.why = "no game with SpatialHub's renderer in it is running";
+    return d;
+  }
+  if (!writeFile(p.pid, false)) {
+    d.why = "could not write " + switchPath();
+    return d;
+  }
+  nap(0.12);   /* the layer looks at the file ten times a second */
+  bool aside = false;
+  while (clock() - t0 < patience) {
+    const Plugin now = pluginOf(p.app);
+    if (now.found && now.pid == p.pid && !now.holding) {
+      aside = true;
+      break;
+    }
+    if (!now.found) break;   /* the game is gone */
+    nap(0.03);
+  }
+  if (!aside) {
+    d.why = "SpatialHub's renderer did not say it holds nothing: Neural Forge stays off";
+    return d;
+  }
+  neuralown::Settings s = neuralown::read(p.app);
+  s.enabled = false, s.forge = true;   /* the next launch puts both in again, and Neural Forge starts */
+  if (!neuralown::write(p.app, s, &d.why)) return d;
+  const nfctl::Done on = nfctl::change(p.app, "enabled", "1", true);
+  if (!on.ok) {
+    d.why = "Neural Forge did not take the change: " + on.why;
+    return d;
+  }
+  d.ok = true, d.seconds = clock() - t0;
+  return d;
+}
+
+/* a game with both in it runs (of `app`, when named): the switch can be made while it runs */
+inline bool canSwitchLive(const Plugin &p) { return p.found && loadedIn(p.pid).both; }
+
+}  // namespace neuralswitch

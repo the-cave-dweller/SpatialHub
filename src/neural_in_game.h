@@ -30,6 +30,7 @@ struct Loaded {
   bool known = false;
   bool forge = false;   /* Neural Forge's layer is in the process */
   bool ours = false;    /* SpatialHub's plugin is in the process */
+  bool both = false;    /* (2.7.2) the two of them, for switching while the game runs (neural_switch.h): one acts at a time */
 };
 
 /* a NUL-separated environment (the way /proc/PID/environ gives it) says NAME=VALUE */
@@ -53,7 +54,10 @@ inline Loaded loadedFrom(const std::string &environment, const std::string &laye
   l.forge = variableIs(environment, "NEURAL_FORGE_ENABLE", "1") && !variableIs(environment, "NEURAL_FORGE_DISABLE", "1");
   const bool layerOn = variableIs(environment, "ODYSSEYVK", "1") && !variableIs(environment, "ODYSSEYVK_DISABLE", "1");
   const bool cameIn = !logRead || (layerLog.find("[neural-plugin]") != std::string::npos && layerLog.find(" loaded from ") != std::string::npos);
-  l.ours = layerOn && variableIs(environment, "SPATIALHUB_NEURAL", "1") && !l.forge && cameIn;
+  /* with Neural Forge in, ours comes in only when the launch says both go, to be switched between (SPATIALHUB_NEURAL_SWITCH=1) */
+  const bool switching = variableIs(environment, "SPATIALHUB_NEURAL_SWITCH", "1");
+  l.ours = layerOn && variableIs(environment, "SPATIALHUB_NEURAL", "1") && (!l.forge || switching) && cameIn;
+  l.both = l.ours && l.forge;
   return l;
 }
 

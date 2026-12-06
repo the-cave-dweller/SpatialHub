@@ -43,6 +43,7 @@
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
 #include "neural_model.h"   /* (2.6.19) `spatialhub neural status`: the model the user extracted */
 #include "neural_plugin_ctl.h"   /* (2.6.31) SpatialHub's own neural rendering inside the game: its plugin and settings */
+#include "neural_switch.h"       /* (2.7.2) both renderers in a game, and which one acts */
 #include "efectos_vk.h"
 #include "bandeja.h"
 #include "ddc.h"
@@ -2364,6 +2365,8 @@ static void avisoPropio(const std::string &titulo, const std::vector<std::string
    closing) do not count: only the card's failure, which is what may come from its model */
 namespace {
 std::string marcaNfApagado(const std::string &appid) { return rutaEstadoOdyssey(("nf-apagado-" + appid).c_str()); }
+/* (2.7.2) this launch put both renderers in the game and ours is the one chosen: the launcher hands the game to it (cmdGame's wait) */
+static bool g_neuralStartsOurs = false;
 void quitarNeuralForge() {
   ::unsetenv("NEURAL_FORGE_ENABLE");
   ::unsetenv("NEURAL_FORGE_TARGET_EXE");
@@ -2541,9 +2544,26 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     own.pluginInstalled = !library.empty() && layer && std::strcmp(layer, "1") == 0 && !(layerOff && std::strcmp(layerOff, "1") == 0);
     own.chosen = neuralown::read(appid).enabled;
     own.anticheat = !integ::sinCapa(appid).empty();
-    own.neuralForge = nf && std::strcmp(nf, "1") == 0;
+    own.neuralForge = (nf && std::strcmp(nf, "1") == 0) || neuralown::read(appid).forge;   /* (2.7.2) or chosen through the live switch */
+    /* (2.7.2) both in the game, to switch between them while it runs (neural_switch.h): where both are installed and the
+       game uses either, unless `neural_live_switch = no`, or Neural Forge was taken out of this game after a crash */
+    {
+      const auto conf = ajuste::leerServeConf();
+      const auto it = conf.find("neural_live_switch");
+      own.liveSwitch = it == conf.end() || it->second != "no";
+      own.forgeInstalled = !nfctl::cli().empty();   /* its command line is how it is switched, and comes with its layer */
+      own.forgeBlocked = !appid.empty() && fileExists(marcaNfApagado(appid));
+    }
     const launchdecision::OwnNeuralDecision d = launchdecision::ownNeural(own);
-    if (d.on) {
+    g_neuralStartsOurs = d.both && d.startsOurs;
+    if (d.both) {
+      ::setenv(launchdecision::ownNeuralVariable(), "1", 1);
+      ::setenv(launchdecision::ownNeuralSwitchVariable(), "1", 1);
+      ::setenv("NEURAL_FORGE_ENABLE", "1", 1);
+      std::fprintf(stderr, "[spatialhub] Game %s: Neural Forge and SpatialHub's own neural rendering both go in, one acting at a time (%s starts; "
+                           "switched while the game runs from Efectos, or `spatialhub neural switch`)\n",
+                   appid.c_str(), d.startsOurs ? "SpatialHub's" : "Neural Forge");
+    } else if (d.on) {
       ::setenv(launchdecision::ownNeuralVariable(), "1", 1);
       if (d.neuralForgeOut) ::unsetenv("NEURAL_FORGE_ENABLE");
       std::fprintf(stderr, "[spatialhub] Game %s: SpatialHub's own neural rendering goes in (%s; settings %s)%s\n", appid.c_str(), library.c_str(),
@@ -2799,10 +2819,22 @@ static int cmdJuego(int argc, char **argv) {
     std::set<std::string> nombres;
     double ultima = -10.0;
     int st = 0;
+    bool handed = !g_neuralStartsOurs;
     for (;;) {
       const pid_t r = ::waitpid(p, &st, WNOHANG);
       if (r == p || (r < 0 && errno != EINTR)) break;
       const double t = (double)::time(nullptr);
+      /* (2.7.2) both renderers went in and ours is the one chosen: it waits in the game, standing aside, until Neural
+         Forge is seen to be off (neural_switch.h). Once its plugin says it is there, the game is handed to it */
+      if (!handed) {
+        const neuralswitch::Plugin plugin = neuralswitch::pluginOf(appid);
+        if (plugin.found && neuralswitch::loadedIn(plugin.pid).both) {
+          const neuralswitch::Done done = neuralswitch::toOurs(plugin);
+          handed = done.ok;
+          if (done.ok) std::fprintf(stderr, "[spatialhub] Game %s: handed to SpatialHub's own neural rendering in %.2f s (Neural Forge stands aside)\n", appid.c_str(), done.seconds);
+          else std::fprintf(stderr, "[spatialhub] Game %s: not handed to SpatialHub's own neural rendering yet: %s\n", appid.c_str(), done.why.c_str());
+        }
+      }
       if (conNf && t - ultima >= 2.0) ultima = t, nombresDelJuego(appid, nombres);
       ::usleep(500000);
     }
@@ -4454,7 +4486,45 @@ static int cmdPruebaEfectos(int argc, char **argv) {
    extracted from their own nvngx_dlssnr.dll is on this machine, where, what it came from and whether it is whole
    (neural_model.h). It runs nothing and fetches nothing. `--verify` also hashes every stage file (it reads 148 MB).
    Returns 0 with a whole model, 1 without */
+/* (2.7.2) `spatialhub neural switch [ours|forge|toggle|status] [APPID]`: in a game that runs with both renderers in it,
+   which one acts (neural_switch.h). Without a word it says who acts now. 0: done · 1: not done, with the reason */
+static int cmdNeuralSwitch(int argc, char **argv) {
+  std::string what = "status", app;
+  for (int i = 0; i < argc; i++) {
+    const std::string a = argv[i];
+    if (a == "ours" || a == "forge" || a == "toggle" || a == "status") what = a;
+    else app = a;
+  }
+  const neuralswitch::Plugin plugin = neuralswitch::pluginOf(app);
+  if (!plugin.found) {
+    std::printf("no game with SpatialHub's neural rendering in it is running%s%s\n", app.empty() ? "" : " for ", app.c_str());
+    return 1;
+  }
+  const neuralingame::Loaded loaded = neuralswitch::loadedIn(plugin.pid);
+  const neuralswitch::Who now = neuralswitch::acting(plugin);
+  if (what == "status") {
+    std::printf("game %s (process %ld): %s · acting now: %s · ours: %s, %s, network %s%s%s, %.2f ms on the card\n", plugin.app.c_str(), plugin.pid,
+                loaded.both ? "Neural Forge and SpatialHub's renderer both in it" : loaded.ours ? "only SpatialHub's renderer in it" : "opened another way",
+                neuralswitch::name(now), plugin.holding ? "holding" : "not holding", plugin.placementNow.c_str(), plugin.network.c_str(),
+                plugin.reason.empty() ? "" : ": ", plugin.reason.c_str(), plugin.networkMs);
+    return 0;
+  }
+  if (!loaded.both) {
+    std::printf("game %s was not opened with both renderers in it: the choice applies when it is opened again\n", plugin.app.c_str());
+    return 1;
+  }
+  const bool toOurs = what == "ours" || (what == "toggle" && now != neuralswitch::Who::Ours);
+  const neuralswitch::Done done = toOurs ? neuralswitch::toOurs(plugin) : neuralswitch::toForge(plugin);
+  if (!done.ok) {
+    std::printf("not switched: %s\n", done.why.c_str());
+    return 1;
+  }
+  std::printf("%s acts now in game %s (%.2f s)\n", toOurs ? "SpatialHub's renderer" : "Neural Forge", plugin.app.c_str(), done.seconds);
+  return 0;
+}
+
 static int cmdNeural(int argc, char **argv) {
+  if (argc >= 1 && std::strcmp(argv[0], "switch") == 0) return cmdNeuralSwitch(argc - 1, argv + 1);
   std::string network = "full";
   bool check = false, known = argc >= 1 && std::strcmp(argv[0], "status") == 0;
   for (int i = 1; i < argc && known; i++) {
@@ -4464,7 +4534,7 @@ static int cmdNeural(int argc, char **argv) {
     else known = false;
   }
   if (!known) {
-    std::fprintf(stderr, "usage: spatialhub neural status [full|small] [--verify]\n");
+    std::fprintf(stderr, "usage: spatialhub neural status [full|small] [--verify]\n       spatialhub neural switch [ours|forge|toggle|status] [APPID]\n");
     return 2;
   }
   const char *home = std::getenv("HOME"), *data = std::getenv("XDG_DATA_HOME"), *named = std::getenv("SPATIALHUB_NEURAL_MODEL");

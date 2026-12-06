@@ -382,17 +382,36 @@ struct OwnNeuralInput {
   bool chosen = false;            /* the menu has ours on for this game (neural_plugin_ctl.h) */
   bool anticheat = false;         /* our layer is inert in this game */
   bool neuralForge = false;       /* Neural Forge would go in this game (its switch, or the game's own line) */
+  /* (2.7.2) for switching between the two while the game runs (neural_switch.h) */
+  bool forgeInstalled = false;    /* Neural Forge's layer and command line are on this computer */
+  bool forgeBlocked = false;      /* SpatialHub took Neural Forge out of this game after a crash of the card */
+  bool liveSwitch = true;         /* `neural_live_switch` in serve.conf is not «no» */
 };
 struct OwnNeuralDecision {
   bool on = false;               /* SPATIALHUB_NEURAL=1 goes in the game */
   bool neuralForgeOut = false;   /* NEURAL_FORGE_ENABLE is taken out of it */
+  /* (2.7.2) BOTH go in, and one acts at a time: NEURAL_FORGE_ENABLE=1 and SPATIALHUB_NEURAL_SWITCH=1 next to ours. Ours
+     waits in the game for the switch file; `startsOurs` says which one the launcher hands the game to */
+  bool both = false;
+  bool startsOurs = false;
 };
+/* (2.7.2) Rodolfo: «sería genial si se pudiera cambiar entre los 2 activamente». Where a game uses either renderer and both
+   are installed, both go in, unless the user said no, the game has an anticheat, or Neural Forge was taken out of it after
+   a crash. MEASURED in Raji that this is safe with one acting (the header of neural_switch.h). Otherwise the rule of
+   2.6.31 holds: never both */
 inline OwnNeuralDecision ownNeural(const OwnNeuralInput &in) {
   OwnNeuralDecision d;
-  d.on = in.pluginInstalled && in.chosen && !in.anticheat;
+  const bool ours = in.pluginInstalled && !in.anticheat;
+  d.both = ours && in.liveSwitch && in.forgeInstalled && !in.forgeBlocked && (in.chosen || in.neuralForge);
+  if (d.both) {
+    d.on = true, d.startsOurs = in.chosen;
+    return d;
+  }
+  d.on = ours && in.chosen;
   d.neuralForgeOut = d.on && in.neuralForge;
   return d;
 }
 inline const char *ownNeuralVariable() { return "SPATIALHUB_NEURAL"; }
+inline const char *ownNeuralSwitchVariable() { return "SPATIALHUB_NEURAL_SWITCH"; }
 
 }  // namespace launchdecision
