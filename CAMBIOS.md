@@ -32,6 +32,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Los perfiles guardan todos esos valores, y al cargar uno lo que no diga vuelve a su valor por defecto (no se hereda del perfil anterior).
 - El complemento trae sus propios aspectos, en «Perfiles generales» tras los tuyos y sin poder borrarse: **SpatialHub** (el que elegiste, sin cambios), **Fiel** (el detalle del modelo con la luz y el color del juego), **Luz cálida** (sombras levantadas y más calidez), **Intenso** (los valores de NVIDIA con estilo Natural a 1,3) y **Rendimiento** (el aspecto SpatialHub con la red a media resolución). Medidos en Raji frente al juego sin modelo y frente a Neural Forge: `docs/DESIGN.md` del complemento, sección 15.
 
+### Modelos propios: importar, descargar, comparar y la caché del retoque
+
+- «Modelo» es ahora una lista con «Oficial» y todos los modelos que tengas. Se elige por página (el escritorio, los vídeos, cada juego), cambia en vivo y los perfiles llevan el modelo consigo. Si uno no puede correr, la imagen sale sin tocar y «Ahora» dice por qué.
+- Nueva sección plegable «Modelos», que no gasta nada mientras está cerrada: lista lo instalado con su tamaño y su licencia, importa desde Descargas (archivos `.safetensors` y carpetas de modelo; un `.dll` no se puede leer y se explica por qué), descarga de una lista curada solo lo que no lleva pesos de NVIDIA y elimina modelos con dos clics (la extracción oficial pide una confirmación más fuerte). De lo que sí lleva pesos de NVIDIA o no permite su descarga solo se muestra la página del autor, con un botón para copiar el enlace.
+- «Comparar con la raya»: al otro lado de la raya de la vista previa puede verse el retoque de otro modelo en lugar de la imagen sin tocar (mientras la raya se ve corren los dos: cuesta el doble).
+- «La red corre: uno de cada dos» (o de cada tres): la red pasa por un cuadro de cada dos y su retoque viaja con el movimiento en los de en medio, lo que cuesta más o menos la mitad. En el visor el movimiento es su flujo óptico. La ayuda muestra, ya medido, cuánta imagen no se pudo trasladar.
+
 ### Cambiar en vivo entre Neural Forge y SpatialHub
 
 - Rodolfo: «sería genial si se pudiera cambiar entre los 2 activamente». Donde están instalados los dos y el juego usa alguno, el juego se abre con **los dos cargados y uno solo actuando**. «Dónde corre» cambia entonces con el juego abierto, y hay una fila «Alternar Neural Forge ↔ SpatialHub» (F9 en el teclado, X en el mando, con el panel sobre el juego). También `spatialhub neural switch ours|forge|toggle|status`.

@@ -42,6 +42,12 @@
        pass2_scale, pass3_scale = 0..1        the resolution of the second and the third pass; 0 is «as the first»
        pass2_intensity, pass3_intensity = 0..2   the strength of the second and the third pass, 1 by default
        history = 1 | 0                        keeps what the network adds steady while the picture moves
+       model = official | <name>              (2.7.5) the network's model: the official extraction, or a folder of the user's own under
+                                              models/ (neural_models.h); live, a name that cannot run leaves the frames untouched
+       compare_model = <name>                 (2.7.5) while the line is in sight, that model's edit on its other side instead of the
+                                              untouched picture; empty is off
+       model_interval = 1..4                  (2.7.5) the edit cache: the network on one frame of that many, the edit carried along
+                                              the motion vectors in between; 1 is every frame
        neural_forge = 1 | 0                   (2.7.2) Neural Forge acts in this game instead (neural_switch.h); not read by the plugin
 
    Changes reach a running game within a second, except choosing it at all («Dónde corre»), which is part of the game's
@@ -127,6 +133,9 @@ struct Settings {
   float pass2Scale = 0.0f, pass3Scale = 0.0f;   /* 0 = as the first pass; else 0..1 */
   float pass2Intensity = 1.0f, pass3Intensity = 1.0f;   /* 0..2 */
   bool history = true;
+  std::string model = "official";   /* (2.7.5) `official`, or the folder name of one of the user's own models */
+  std::string compareModel;         /* (2.7.5) the model whose edit is on the line's other side; empty: the untouched picture */
+  int modelInterval = 1;            /* (2.7.5) 1..4: the network runs on one frame of this many */
   bool own = false;           /* the game has a section of its own */
   /* (2.7.2) Neural Forge is the one that acts in this game, chosen where both renderers go in (neural_switch.h): the next
      launch puts both in again and Neural Forge starts. `neural_forge = 1`; the layer and the plugin do not read it */
@@ -215,6 +224,9 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "pass2_intensity") s.pass2Intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
     else if (k == "pass3_intensity") s.pass3Intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
     else if (k == "history") s.history = yes;
+    else if (k == "model" && !v.empty()) s.model = v;
+    else if (k == "compare_model") s.compareModel = v;
+    else if (k == "model_interval") s.modelInterval = std::max(1, std::min(4, std::atoi(v.c_str())));
     else if (k == "debug" && (v == "tint" || v == "insets" || v == "identity")) s.debug = v;
   }
 }
@@ -246,7 +258,7 @@ inline int presetOf(const Settings &s) {
    own settings: the resolution, the passes and their scales and strengths, and the history. (2.7.5) And every value of the look:
    the network's four after the preset, the mask, the exposure, the colour and the grade */
 inline Lines look(const Settings &s) {
-  return {{"placement", placementWord(s.placement)},
+  Lines out = {{"placement", placementWord(s.placement)},
           {"preset", kPresets[std::max(0, std::min(4, s.preset))].name},
           {"intensity", twoDecimals(s.intensity)},
           {"local_tone", twoDecimals(s.tone)},
@@ -269,7 +281,11 @@ inline Lines look(const Settings &s) {
           {"pass3_scale", shortNumber(s.pass3Scale)},
           {"pass2_intensity", twoDecimals(s.pass2Intensity)},
           {"pass3_intensity", twoDecimals(s.pass3Intensity)},
-          {"history", s.history ? "1" : "0"}};
+          {"history", s.history ? "1" : "0"},
+          {"model", s.model},
+          {"model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval)))}};
+  if (!s.compareModel.empty()) out.push_back({"compare_model", s.compareModel});   /* (2.7.5) only when there is one: an empty value is no line */
+  return out;
 }
 /* and put back over what a page has: a profile never switches it on or off. (2.7.5) Over the defaults, not over the page: a key the
    profile does not say takes its default. Without this a profile saved before the grade existed, such as Rodolfo's «SpatialHub», would
@@ -279,6 +295,7 @@ inline void wear(Settings &s, const Lines &profile) {
   Settings worn;
   worn.enabled = s.enabled, worn.own = s.own, worn.forge = s.forge, worn.placement = s.placement;
   worn.compare = s.compare, worn.split = s.split, worn.editRight = s.editRight, worn.debug = s.debug;
+  worn.compareModel = s.compareModel;   /* (2.7.5) the line's other side is the page's, unless the profile names one */
   take(worn, profile);
   worn.enabled = s.enabled;
   s = worn;
@@ -358,6 +375,14 @@ inline std::string withSection(const std::string &text, const std::string &app, 
   put("pass2_intensity", twoDecimals(s.pass2Intensity));
   put("pass3_intensity", twoDecimals(s.pass3Intensity));
   put("history", s.history ? "1" : "0");
+  /* (2.7.5) the model, and the edit cache; the compare model only where it was ever chosen */
+  put("model", s.model.empty() ? "official" : s.model);
+  put("model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval))));
+  {
+    bool hadCompare = false;
+    for (const auto &kv : mine->lines) hadCompare = hadCompare || kv.first == "compare_model";
+    if (!s.compareModel.empty() || hadCompare) put("compare_model", s.compareModel);
+  }
   /* written only where it was ever chosen, so that a game that never switched keeps its section as it was */
   bool hadForge = false;
   for (const auto &kv : mine->lines) hadForge = hadForge || kv.first == "neural_forge";

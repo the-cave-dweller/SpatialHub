@@ -292,6 +292,9 @@ void neuralPreviewLine(bool shown, float split);
 bool neuralToggle(std::string *notice);
 bool neuralSwitching();
 bool takeNeuralNotice(std::string *notice);
+/* (2.7.5) the plugin's own models (neural_models.h): once per loop of the panel. `onNeuralTab`: Efectos' neural tab is in sight. It starts nothing while
+   «MODELOS» is folded; true when the rows should be filled again, and `notice` the end of an import, a download or a removal when one ended */
+bool neuralModelsTick(bool onNeuralTab, std::string *notice);
 /* (v1.25) the Efectos tab is on «Otros efectos» with ShaderBeam and its debug view on (according to what was last filled):
    the panel goes to its column and leaves the viewer with the line and the bars in sight */
 bool hazALaVista();

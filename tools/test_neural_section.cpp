@@ -4,6 +4,7 @@
 #include "glutil.h"
 #include "idioma.h"
 #include "neural_forge_ctl.h"
+#include "neural_models.h"
 #include "neural_plugin_ctl.h"
 #include "neural_profiles.h"
 #include "neural_switch.h"
@@ -1546,6 +1547,317 @@ int main() {
     }
     apply("efx:abrir:*", 0, 0, true);
     unsetenv("SPATIALHUB_NEURAL_VIEWER");
+    fill();
+  }
+  // (2.7.5) THE NETWORK'S MODELS (neural_models.h): the «Modelo» choice, «MODELOS» (folded: nothing runs), import from Descargas, the curated list, the
+  // two-click removal, the model per page and per profile, the compare model and the edit cache. The plugin's `neural-models` is a script of the test's own
+  {
+    const std::string run = std::getenv("XDG_RUNTIME_DIR"), home = std::getenv("HOME"), fake = run + "/fake-neural-models", log = run + "/models-log";
+    std::ofstream(fake, std::ios::trunc) << R"SH(#!/bin/sh
+echo "$*" >> "$XDG_RUNTIME_DIR/models-log"
+case "$1" in
+list) cat <<'EOT'
+model = official
+installed = 1
+folder = /plugin/nr
+bytes = 52000000
+source = nvngx_dlssnr.dll 310.8.0.0
+format = extraction
+training = temporal
+nvidia_weights = yes
+removable = 0
+
+model = alpha
+installed = 1
+folder = /models/alpha
+bytes = 6400000
+format = lora
+source = imported from alpha.safetensors
+author = Someone
+licence = CC-BY-4.0
+training = single-frame
+nvidia_weights = yes
+usable = 1
+refusal =
+removable = 1
+
+model = broken
+installed = 1
+folder = /models/broken
+bytes = 1000
+format = extraction
+usable = 0
+refusal = the folder has no model.conf
+removable = 1
+EOT
+;;
+index) cat <<'EOT'
+entry = free-lora
+name = Free LoRA
+author = Somebody
+page = https://example.org/free
+licence = MIT
+kind = lora
+nvidia_weights = no
+download = auto
+note = A small adapter
+fetchable = 1
+
+entry = full-tune
+name = Full tune
+author = Another
+page = https://example.org/full
+licence = the author's own words
+kind = full
+nvidia_weights = yes
+download = manual
+note = A full fine-tune
+fetchable = 0
+EOT
+;;
+import) case "$2" in *dll) echo "error = a .dll is not read"; exit 1 ;; esac; echo "imported = $(basename "$2" .safetensors)" ;;
+remove) echo "removed = $2" ;;
+download) echo "imported = $2" ;;
+*) echo "error = unknown command"; exit 1 ;;
+esac
+)SH";
+    ::chmod(fake.c_str(), 0755);
+    check(system(("mkdir -p '" + home + "/Descargas/ext' && : > '" + home + "/Descargas/lora.safetensors' && : > '" + home + "/Descargas/old.dll' && : > '" + home +
+                  "/Descargas/ext/manifest.json' && : > '" + home + "/Descargas/notes.txt'").c_str()) == 0,
+          "a downloads folder with a LoRA, a .dll, an extraction folder and a stray file");
+    setenv("SPATIALHUB_NEURAL_MODELS_BIN", fake.c_str(), 1);
+    setenv("SPATIALHUB_NEURAL_PLUGIN", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);
+    setenv("SPATIALHUB_NEURAL_VIEWER", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);
+    ::unlink(log.c_str());
+    const auto logged = [&] {
+      std::ifstream f(log);
+      std::stringstream t;
+      t << f.rdbuf();
+      return t.str();
+    };
+    // the loop of the panel: a job that ended and the list read, until it is quiet
+    const auto settle = [&](bool listToo) {
+      std::string notice, one;
+      for (int i = 0; i < 300; i++) {
+        if (prefs::neuralModelsTick(true, &one) && !one.empty()) notice = one;
+        const neuralmodels::State &m = neuralmodels::state();
+        if (m.job.pid <= 0 && m.listing.pid <= 0 && (!listToo || (m.loaded && m.indexLoaded && !m.dirty))) break;
+        usleep(20000);
+      }
+      fill();
+      return notice;
+    };
+    const auto paint = [&](const std::string &suffix, bool column, float scroll) {
+      const char *png = std::getenv("NEURAL_SECTION_RENDER");
+      if (!png) return;
+      const bool was = st.vistaEfectos;
+      st.vistaEfectos = st.vistaEnVivo = column;
+      fill();
+      const int width = 1920, height = 1080;
+      st.corrida = scroll;
+      hud.begin(width, height);
+      std::vector<float> pixels;
+      hud.pintarCpu(0, 0, width, height, pixels);
+      std::vector<uint8_t> rgba(pixels.size());
+      for (size_t i = 0; i < pixels.size(); ++i) {
+        const float a = pixels[(i / 4) * 4 + 3];
+        const float value = (i % 4 == 3 || a < .0001f) ? pixels[i] : pixels[i] / a;
+        rgba[i] = static_cast<uint8_t>(std::lround(255 * std::clamp(value, 0.0f, 1.0f)));
+      }
+      std::string path = png;
+      path.insert(path.rfind('.'), suffix);
+      check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render " + suffix);
+      st.corrida = 0.0f;
+      st.vistaEfectos = st.vistaEnVivo = was;
+      fill();
+    };
+    const auto optionIndex = [&](const std::string &id, const std::string &name) {
+      const Hud::ItemPanel &r = row(id);
+      const auto it = std::find(r.opciones.begin(), r.opciones.end(), name);
+      check(it != r.opciones.end(), "option «" + name + "» in " + id);
+      return (int)(it - r.opciones.begin());
+    };
+
+    // ---- the in-game page of SpatialHub's renderer
+    check(neuralown::writeWhole("[default]\nenabled = 1\n"), "ours on for every game");
+    apply("efx:abrir:*", 0, 0, true);
+    apply("efx:tab", 1, 0, true);
+    fill();
+    check(has("plegar:efx-models") && row("plegar:efx-models").plegable && !row("plegar:efx-models").valor, "MODELOS is a folded section of the in-game page");
+    check(!has("efx:nf:model_import:" + home + "/Descargas/lora.safetensors"), "and its rows are not there while it is folded");
+    for (int i = 0; i < 5; i++) prefs::neuralModelsTick(true, nullptr);
+    usleep(50000);
+    check(logged().empty() && neuralmodels::state().listing.pid <= 0 && !neuralmodels::busy(), "folded: no process was started: " + logged());
+    check(row("efx:nf:own_model:").opciones == std::vector<std::string>({idioma::tr("Oficial")}) && row("efx:nf:own_model:").elegido == 0,
+          "«Modelo» offers only «Oficial» before any model is on disk");
+
+    check(apply("plegar:efx-models", 0, 0, true) && row("plegar:efx-models").valor, "unfolded");
+    settle(true);
+    check(logged() == "list\nindex\n", "opened: the list and the curated list were read once: " + logged());
+    check(row("plegar:efx-models").nota == "3", "the header counts the models: " + row("plegar:efx-models").nota);
+    check(has("efx:nf:model_remove:alpha") && has("efx:nf:model_remove:broken") && !has("efx:nf:model_remove:official"),
+          "a delete button on each model of the user's, none on the official one that is not the plugin's");
+    check(row("efx:nf:model_remove:alpha").nota == "6 MB" && row("efx:nf:model_remove:alpha").ayuda.find("CC-BY-4.0") != std::string::npos &&
+              row("efx:nf:model_remove:alpha").ayuda.find("single-frame") != std::string::npos && row("efx:nf:model_remove:broken").nota.find("1000") == std::string::npos &&
+              row("efx:nf:model_remove:broken").ayuda.find("no model.conf") != std::string::npos,
+          "size, licence, training and the refusal are in the rows");
+    const std::string lora = home + "/Descargas/lora.safetensors", folder = home + "/Descargas/ext";
+    check(has("efx:nf:model_import:" + lora) && has("efx:nf:model_import:" + folder) && !has("efx:nf:model_import:" + home + "/Descargas/old.dll") &&
+              !has("efx:nf:model_import:" + home + "/Descargas/notes.txt"),
+          "one import button per file or folder that can be imported");
+    check(std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == "old.dll" && r.ayuda.find("(.safetensors)") != std::string::npos; }),
+          "and the .dll says it cannot be read");
+    check(has("efx:nf:model_download:free-lora") && !has("efx:nf:model_download:full-tune") && has("efx:nf:model_link:full-tune") && !has("efx:nf:model_link:free-lora"),
+          "the list: «Descargar» for what may be fetched, only the page's link for what holds NVIDIA's weights");
+    check(std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.rotulo == "Full tune" && r.nota == idioma::tr("lleva pesos de NVIDIA: no se descarga desde aquí"); }),
+          "and says why it is not downloaded");
+    paint("-models-column", true, 0.0f);
+    paint("-models-hub", false, 0.0f);
+    {
+      // the long page's lower half, in the column, scrolled to the models
+      const auto at = std::find(ids.begin(), ids.end(), "plegar:efx-models");
+      check(at != ids.end(), "the section is in the page");
+      paint("-models-column-low", true, 2200.0f);
+    }
+
+    // import: one job, the rows say so, the end is the notice
+    check(apply("efx:nf:model_import:" + lora, 0, 0, true) && error == idioma::tr("Importando…"), "importing: " + error);
+    check(neuralmodels::busy() && !apply("efx:nf:model_import:" + folder, 0, 0, true) && error == idioma::tr("Ya hay un modelo en marcha: espera un momento"), "one job at a time: " + error);
+    std::string notice = settle(false);
+    check(notice == idioma::trf("modelo «{}» importado", {"lora"}) && logged().find("import " + lora + "\n") != std::string::npos, "the import ran and told its end: " + notice + " / " + logged());
+    check(apply("efx:nf:model_import:" + home + "/Descargas/old.dll", 0, 0, true) && (notice = settle(false)) == idioma::trf("no se pudo: {}", {"a .dll is not read"}),
+          "a refusal is shown as the plugin says it: " + notice);
+    // download and the page's link
+    check(apply("efx:nf:model_download:free-lora", 0, 0, true) && settle(false) == idioma::trf("modelo «{}» descargado", {"free-lora"}) && logged().find("download free-lora\n") != std::string::npos,
+          "download of an entry that may be fetched");
+    // removal: two clicks
+    const std::string before = logged();
+    check(apply("efx:nf:model_remove:alpha", 0, 0, true) && error == idioma::trf("¿Borrar el modelo «{}»? Pica otra vez", {"alpha"}) && logged() == before &&
+              row("efx:nf:model_remove:alpha").valorTexto == idioma::tr("¿Seguro? Pica otra vez"),
+          "the first click only asks: " + error);
+    check(apply("efx:nf:model_remove:broken", 0, 0, true) && logged() == before, "another model's first click asks again, it does not delete the first");
+    check(apply("efx:nf:model_remove:alpha", 0, 0, true) && apply("efx:nf:model_remove:alpha", 0, 0, true), "two clicks on the same one");
+    notice = settle(false);
+    check(notice == idioma::trf("modelo «{}» borrado", {"alpha"}) && logged().find("remove alpha\n") != std::string::npos && logged().find("remove broken") == std::string::npos,
+          "the second one deletes it: " + notice);
+    // the official extraction when it is the plugin's own: a stronger question and --yes
+    {
+      neuralmodels::state().models[0].removable = true;
+      fill();
+      check(has("efx:nf:model_remove:official") && apply("efx:nf:model_remove:official", 0, 0, true) &&
+                error == idioma::tr("¿Borrar la extracción oficial? La red no tendrá modelo hasta extraerlo otra vez. Pica otra vez") && logged().find("remove official") == std::string::npos,
+            "the official extraction asks harder: " + error);
+      check(apply("efx:nf:model_remove:official", 0, 0, true), "and on the second click");
+      settle(false);
+      check(logged().find("remove official --yes\n") != std::string::npos, "it is removed with --yes");
+      neuralmodels::state().dirty = true;
+      settle(true);
+    }
+
+    // the choice: «Oficial», what the program lists and a grey one with its refusal
+    {
+      const int alpha = optionIndex("efx:nf:own_model:", "alpha"), broken = optionIndex("efx:nf:own_model:", "broken");
+      check(row("efx:nf:own_model:").estadosOpc[(size_t)broken] == 2 && row("efx:nf:own_model:").ayudas[(size_t)broken].find("no model.conf") != std::string::npos &&
+                row("efx:nf:own_model:").estadosOpc[(size_t)alpha] == 0 && row("efx:nf:own_model:").elegido == 0,
+            "«Modelo»: Oficial chosen, the model the plugin refuses in grey with why");
+      check(apply("efx:nf:own_model:", alpha, 0, true) && neuralown::read("").model == "alpha" && row("efx:nf:own_model:").elegido == alpha, "the model written to the default section: " + error);
+      check(!apply("efx:nf:own_model:", broken, 0, true) && neuralown::read("").model == "alpha" && error.find("no model.conf") != std::string::npos, "one the plugin refuses is not chosen: " + error);
+      // a game's own page writes the game's section only
+      check(apply("efx:abrir:730390", 0, 0, true) && apply("efx:nf:own_model:730390", alpha, 0, true) && neuralown::read("730390").model == "alpha" && neuralown::read("730390").own,
+            "a game's page");
+      check(apply("efx:nf:own_model:730390", 0, 0, true) && neuralown::read("730390").model == "official" && neuralown::read("").model == "alpha", "the game's own, the default untouched");
+      apply("efx:abrir:*", 0, 0, true);
+      // the compare model: none, or a model
+      check(has("efx:nf:own_compare_model:") && row("efx:nf:own_compare_model:").opciones[0] == idioma::tr("La imagen sin modelo") && row("efx:nf:own_compare_model:").elegido == 0 &&
+                row("efx:nf:own_compare_model:").ayuda.find(idioma::tr("cuesta el doble")) != std::string::npos,
+            "COMPARAR: the picture without a model is the default and the double cost is said");
+      check(apply("efx:nf:own_compare_model:", 1, 0, true) && neuralown::read("").compareModel == "official" && row("efx:nf:own_compare_model:").elegido == 1,
+            "a model on the line's other side");
+      check(apply("efx:nf:own_compare_model:", 0, 0, true) && neuralown::read("").compareModel.empty(), "and none again");
+      std::string text;
+      neuralown::readFile(neuralown::configPath(), &text);
+      check(text.find("compare_model = ") != std::string::npos && text.find("model = alpha") != std::string::npos, "both are in the file the layer reads");
+      check(apply("efx:nf:own_compare_model:", optionIndex("efx:nf:own_compare_model:", "alpha"), 0, true) && neuralown::read("").compareModel == "alpha", "compare with another");
+      // the edit cache
+      check(row("efx:nf:own_interval:").opciones.size() == 3 && row("efx:nf:own_interval:").elegido == 0 && neuralown::read("").modelInterval == 1, "«La red corre»: every frame by default");
+      check(apply("efx:nf:own_interval:", 1, 0, true) && neuralown::read("").modelInterval == 2 && row("efx:nf:own_interval:").elegido == 1, "one in two");
+      check(apply("efx:nf:own_interval:", 2, 0, true) && neuralown::read("").modelInterval == 3, "one in three");
+      check(!apply("efx:nf:own_interval:", 3, 0, true) && neuralown::read("").modelInterval == 3, "there is no fourth option");
+      // and a profile carries the model and the interval
+      const neuralown::Lines look = neuralown::look(neuralown::read(""));
+      const auto said = [&](const char *k) {
+        for (const auto &kv : look)
+          if (kv.first == k) return kv.second;
+        return std::string("(none)");
+      };
+      check(said("model") == "alpha" && said("model_interval") == "3" && said("compare_model") == "alpha", "the look carries the model, its interval and the compare model");
+      neuralown::Settings worn = neuralown::read("");
+      worn.model = "official", worn.modelInterval = 1, worn.compareModel = "kept";
+      neuralown::wear(worn, look);
+      check(worn.model == "alpha" && worn.modelInterval == 3 && worn.compareModel == "alpha", "a profile put back brings them");
+      neuralown::Settings plain = neuralown::read("");
+      plain.model = "alpha", plain.modelInterval = 3, plain.compareModel = "stay";
+      neuralown::wear(plain, {{"preset", "light"}});
+      check(plain.model == "official" && plain.modelInterval == 1 && plain.compareModel == "stay", "a profile that says nothing of them: the default model, every frame, the page's compare model");
+    }
+    // the plugin's status: the reason a model cannot run, and what the cache measured
+    {
+      const std::string state = std::getenv("SPATIALHUB_NEURAL_STATE");
+      ::mkdir(state.c_str(), 0700);
+      prefs::juegoDelPanel("730390");
+      std::ofstream(state + "/neural-status-4242", std::ios::trunc)
+          << "pid = 4242\napp = 730390\nclosing = 0\nenabled = 1\nholding = 1\nnetwork = ready\nnetwork_size = 1920x1080\nnetwork_ms = 5.0\nhold_ms = 6.0\n"
+             "passes = 1\npass_ms = 5.0,0,0\nmodel_resolution = 1\nmodel = alpha\nmodel_reason = the folder has no model.conf\nmodel_interval = 2\ncached = 120\ncache_ms = 0.9\ncache_dropped = 0.07\n";
+      fill();
+      const auto it = std::find_if(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == idioma::tr("Ahora"); });
+      check(it != st.items.end() && it->nota == idioma::trf("El modelo «{}» no puede correr", {"alpha"}) && it->ayuda.find("no model.conf") != std::string::npos,
+            "«Ahora» says why the chosen model does not run");
+      check(row("efx:nf:own_interval:").ayuda.find("7 %") != std::string::npos && row("efx:nf:own_interval:").ayuda.find("120") != std::string::npos,
+            "and the measured cache is in the help of «La red corre»: " + row("efx:nf:own_interval:").ayuda);
+      std::ofstream(state + "/neural-status-4242", std::ios::trunc) << "pid = 4242\nclosing = 1\n";
+      ::unlink((state + "/neural-status-4242").c_str());
+      prefs::juegoDelPanel("");
+    }
+
+    // ---- the viewer's pages: their own sections
+    {
+      check(apply("efx:abrir:desktop", 0, 0, true) && has("efx:nf:nv_model:desktop") && has("plegar:efx-models") && row("plegar:efx-models").valor, "the desktop's page has «Modelo» and MODELOS (open: the key is shared)");
+      neuralmodels::opened();
+      settle(true);
+      const int alpha = optionIndex("efx:nf:nv_model:desktop", "alpha");
+      check(apply("efx:nf:nv_model:desktop", alpha, 0, true) && neuralviewer::read("desktop").model == "alpha" && neuralviewer::read("video").model == "official" &&
+                neuralviewer::read("viewer").model == "official" && neuralown::read("").model == "alpha",
+            "the desktop's section got it, no other did: " + error);
+      check(neuralown::read("730390").model == "official", "(and the game's own in-game section is as it was)");
+      check(row("efx:nf:nv_interval:desktop").opciones.size() == 3 && apply("efx:nf:nv_interval:desktop", 1, 0, true) && neuralviewer::read("desktop").modelInterval == 2 &&
+                neuralviewer::read("video").modelInterval == 1,
+            "the desktop's edit cache");
+      check(!apply("efx:nf:nv_model:desktop", optionIndex("efx:nf:nv_model:desktop", "broken"), 0, true) && neuralviewer::read("desktop").model == "alpha", "a refused model is not chosen here either");
+      std::string text;
+      neuralown::readFile(neuralown::configPath(), &text);
+      check(text.find("[desktop]") != std::string::npos && neuralviewer::look(neuralviewer::read("desktop")).size() > 14, "the section is written");
+      bool carries = false;
+      for (const auto &kv : neuralviewer::look(neuralviewer::read("desktop"))) carries = carries || (kv.first == "model_interval" && kv.second == "2");
+      check(carries, "a profile of the viewer carries the interval");
+      paint("-models-desktop", false, 0.0f);
+      paint("-models-desktop-column", true, 0.0f);
+      // the status of the viewer's module: what the cache measured
+      const std::string state = std::getenv("SPATIALHUB_NEURAL_STATE");
+      std::ofstream(state + "/neural-viewer-status-4343", std::ios::trunc)
+          << "pid = 4343\nclosing = 0\ncapable = 1\nenabled = 1\ncontent = desktop\nnetwork = ready\nnetwork_size = 2560x1440\nnetwork_ms = 4.0\npass_ms = 5.0\nmodel_resolution = 0.5\n"
+             "model = alpha\nmodel_interval = 2\ncached = 33\ncache_ms = 0.5\ncache_dropped = 0.12\nran = 10\nlast_ran = 0.1\nhistory = flow\n";
+      fill();
+      check(row("efx:nf:nv_interval:desktop").ayuda.find("12 %") != std::string::npos, "the viewer's measured cache is in its help: " + row("efx:nf:nv_interval:desktop").ayuda);
+      ::unlink((state + "/neural-viewer-status-4343").c_str());
+      // folded again: the key is shared by the pages, and nothing runs
+      check(apply("plegar:efx-models", 0, 0, true) && !row("plegar:efx-models").valor, "folded again");
+      const std::string quiet = logged();
+      for (int i = 0; i < 5; i++) prefs::neuralModelsTick(true, nullptr);
+      usleep(50000);
+      check(logged() == quiet && neuralmodels::state().listing.pid <= 0, "and nothing is started again while it is folded");
+    }
+    apply("efx:abrir:*", 0, 0, true);
+    unsetenv("SPATIALHUB_NEURAL_MODELS_BIN"), unsetenv("SPATIALHUB_NEURAL_PLUGIN"), unsetenv("SPATIALHUB_NEURAL_VIEWER");
     fill();
   }
   std::puts("PASS neural rendering section");

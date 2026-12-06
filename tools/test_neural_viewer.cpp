@@ -116,6 +116,24 @@ int main() {
       page.enabled = true, page.modelResolution = 0.667f, page.history = 2, page.farMask = 0.3f, page.model = "mine";
       wear(page, {{"preset", "remix"}, {"grade_contrast", "0.5"}, {"model_resolution", "1"}, {"history", "0"}, {"far_mask", "0"}, {"model", "other"}, {"passes", "3"}}, true);
       require(page.enabled && page.modelResolution == 0.667f && page.history == 2 && page.farMask == 0.3f && page.model == "mine", "a shipped look keeps resolution and history");
+      // (2.7.5) the edit cache's interval: read, carried by a look, kept by a shipped look, and its status lines
+      require(parse("[desktop]\nmodel_interval = 2\n", "desktop").modelInterval == 2 && parse("[desktop]\nmodel_interval = 9\n", "desktop").modelInterval == 4 &&
+                  parse("[desktop]\nenabled = 1\n", "desktop").modelInterval == 1, "the interval, 1 by default and held to 1..4");
+      Settings cached;
+      cached.modelInterval = 3, cached.model = "mine";
+      bool said = false;
+      for (const auto &kv : look(cached)) said = said || (kv.first == "model_interval" && kv.second == "3");
+      require(said && parse(withSection("", "desktop", cached), "desktop").modelInterval == 3, "a look carries it, and it is written");
+      Settings keep;
+      keep.modelInterval = 2;
+      wear(keep, {{"model_interval", "3"}}, true);
+      require(keep.modelInterval == 2, "a shipped look leaves the page's interval");
+      wear(keep, {{"model_interval", "3"}}, false);
+      require(keep.modelInterval == 3, "a profile of the user's brings it");
+      const Status measured = parseStatus("pid = 1\nmodel_interval = 2\ncached = 40\ncache_ms = 0.75\ncache_dropped = 0.1\n");
+      require(measured.modelInterval == 2 && measured.cached == 40 && std::fabs(measured.cacheMs - 0.75) < 1e-9 && std::fabs(measured.cacheDropped - 0.1) < 1e-9,
+              "the module's cache numbers");
+
       require(presetOf(page) == 4 && std::fabs(page.gradeContrast - 0.5f) < 1e-4f, "and puts its look");
     }
 

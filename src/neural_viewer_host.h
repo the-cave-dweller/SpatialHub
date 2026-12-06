@@ -62,6 +62,7 @@ struct Settings {
   int history = 1;                /* 0 off · 1 along the viewer's flow · 2 that, or in place where there is no flow */
   float farMask = 0.0f;           /* 0 off; else what the depth map says is farther than this stays as it came */
   std::string model = "official";
+  int modelInterval = 1;          /* (2.7.5) 1..4: the network runs on one frame of this many, the edit carried along the flow in between */
   bool own = false;               /* the section is in the file */
 };
 inline constexpr const char *kHistory[3] = {"0", "1", "still"};
@@ -102,6 +103,7 @@ inline void take(Settings &s, const neuralown::Lines &lines) {
     else if (k == "history") s.history = v == "still" ? 2 : yes() ? 1 : 0;
     else if (k == "far_mask") s.farMask = std::max(0.0f, std::min(1.0f, (float)std::atof(v.c_str())));
     else if (k == "model" && !v.empty()) s.model = v;
+    else if (k == "model_interval") s.modelInterval = std::max(1, std::min(4, std::atoi(v.c_str())));
   }
 }
 /* the lines that hold for a section: [viewer] first under a game's own */
@@ -150,7 +152,8 @@ inline neuralown::Lines look(const Settings &s) {
           {"model_resolution", neuralown::shortNumber(s.modelResolution)},
           {"history", kHistory[std::max(0, std::min(2, s.history))]},
           {"far_mask", neuralown::twoDecimals(s.farMask)},
-          {"model", s.model}};
+          {"model", s.model},
+          {"model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval)))}};
 }
 /* (2.7.5) the preset whose four values a page has, or -1 when one of them was moved on its own (as neuralown::presetOf) */
 inline int presetOf(const Settings &s) {
@@ -169,7 +172,7 @@ inline void wear(Settings &s, const neuralown::Lines &profile, bool lookOnly = f
   Settings worn;
   worn.enabled = s.enabled, worn.own = s.own;
   take(worn, profile);
-  if (lookOnly) worn.modelResolution = s.modelResolution, worn.history = s.history, worn.farMask = s.farMask, worn.model = s.model;
+  if (lookOnly) worn.modelResolution = s.modelResolution, worn.history = s.history, worn.farMask = s.farMask, worn.model = s.model, worn.modelInterval = s.modelInterval;
   s = worn;
 }
 /* the file with `s` as that section. The other sections stay as they are (the games' in-game ones among them), and so do the
@@ -245,6 +248,10 @@ struct Status {
   std::string device, content, aside, network, reason, model, training, sourceSize, networkSize, history;
   double networkMs = 0.0, passMs = 0.0, modelResolution = 1.0, lastRan = -1.0, age = 0.0;
   long ran = 0;
+  /* (2.7.5) the edit cache: the interval in use, the holds carried, what that cost and the part of the picture it dropped (0..1) */
+  int modelInterval = 1;
+  long cached = 0;
+  double cacheMs = 0.0, cacheDropped = 0.0;
 };
 inline Status parseStatus(const std::string &text) {
   Status s;
@@ -272,6 +279,10 @@ inline Status parseStatus(const std::string &text) {
       else if (k == "model_resolution") s.modelResolution = std::atof(v.c_str());
       else if (k == "last_ran") s.lastRan = std::atof(v.c_str());
       else if (k == "ran") s.ran = std::atol(v.c_str());
+      else if (k == "model_interval") s.modelInterval = std::max(1, std::min(4, std::atoi(v.c_str())));
+      else if (k == "cached") s.cached = std::atol(v.c_str());
+      else if (k == "cache_ms") s.cacheMs = std::atof(v.c_str());
+      else if (k == "cache_dropped") s.cacheDropped = std::atof(v.c_str());
     }
   return s;
 }

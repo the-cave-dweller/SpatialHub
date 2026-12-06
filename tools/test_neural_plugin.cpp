@@ -193,8 +193,26 @@ int main() {
       };
       require(at("preset") == 1 && at("intensity") == 2 && at("local_tone") == 3 && at("local_structure") == 4 && at("skin_structure") == 5 && at("style") == 6 &&
                   at("auto_mask") == 7 && at("exposure") == 8 && at("color_strength") == 9 && at("grade_shadows") == 10 && at("grade_warmth") == 13 &&
-                  at("compare") == 14 && at("history") == (int)carried.size() - 1 && carried[(size_t)at("skin_structure")].second == "-1",
+                  at("compare") == 14 && at("model") == at("history") + 1 && at("model_interval") == at("model") + 1 && carried[(size_t)at("skin_structure")].second == "-1",
               "a look: the network's values after the preset, the rest after the style");
+      // (2.7.5) the model, the compare model and the edit cache: read, written, and carried by a look
+      {
+        const Settings none = parse("[default]\nenabled = 1\n", "");
+        require(none.model == "official" && none.compareModel.empty() && none.modelInterval == 1, "no model line: the official one, no compare model, every frame");
+        const std::string file = "[default]\nmodel = mine\nmodel_interval = 9\n\n[730390]\ncompare_model = other\nmodel_interval = 2\n";
+        const Settings game = parse(file, "730390");
+        require(game.model == "mine" && game.compareModel == "other" && game.modelInterval == 2 && parse(file, "").modelInterval == 4 && parse(file, "").compareModel.empty(),
+                "the game's section over the default, an interval held to 1..4");
+        const std::string out = withSection(file, "730390", game);
+        require(out.find("model = mine") != std::string::npos && out.find("compare_model = other") != std::string::npos && out.find("model_interval = 2") != std::string::npos,
+                "written back: " + out);
+        require(withSection("", "5", Settings{}).find("compare_model") == std::string::npos && withSection("", "5", Settings{}).find("model = official") != std::string::npos,
+                "a section never set: the model, no compare model line");
+        Settings cleared = game;
+        cleared.compareModel.clear();
+        require(withSection(out, "730390", cleared).find("compare_model = \n") != std::string::npos && parse(withSection(out, "730390", cleared), "730390").compareModel.empty(),
+                "a compare model taken off is written empty where there was one");
+      }
       // a section edited by hand with the network's values above its preset: written, they go below it, and they still count
       const std::string hand = "[730390]\nlocal_tone = 0.40\nintensity = 0.60\nunknown = 3\npreset = overdrive\nstyle = natural\n";
       const Settings read = parse(hand, "730390");

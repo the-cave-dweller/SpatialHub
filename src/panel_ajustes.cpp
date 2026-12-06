@@ -2920,6 +2920,15 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       }
     }
+    /* (2.7.5) the neural models program: an import, a download or a removal that ended, and the list read while «MODELOS» is open */
+    {
+      std::string told;
+      if (prefs::neuralModelsTick(st.pestana == 5, &told)) {
+        if (!told.empty()) st.pie = told;
+        rellenar();
+        repintar = true;
+      }
+    }
     /* (v1.18) Efectos, every second: that of the public sources being checked or downloaded apart */
     if (st.pestana == 5 && reloj() - miradaRend >= 1.0) {
       static std::string firmaEfx;

@@ -57,6 +57,11 @@ struct Plugin {
   bool holding = false, enabled = false, autoPlacement = false, history = false;
   double networkMs = 0.0, holdMs = 0.0, passMs[3] = {0, 0, 0}, modelResolution = 1.0, age = 0.0;
   int passes = 0;
+  /* (2.7.5) the model in use and the one on the line's other side, why the chosen one cannot run (empty when it can), and the edit cache */
+  std::string model, compareModel, modelReason;
+  int modelInterval = 1;
+  long cached = 0;
+  double cacheMs = 0.0, cacheDropped = 0.0;
 };
 inline Plugin parsePlugin(const std::string &text) {
   Plugin p;
@@ -80,6 +85,13 @@ inline Plugin parsePlugin(const std::string &text) {
       else if (k == "passes") p.passes = std::atoi(v.c_str());
       else if (k == "pass_ms") std::sscanf(v.c_str(), "%lf,%lf,%lf", &p.passMs[0], &p.passMs[1], &p.passMs[2]);
       else if (k == "model_resolution") p.modelResolution = std::atof(v.c_str());
+      else if (k == "model") p.model = v;
+      else if (k == "compare_model") p.compareModel = v;
+      else if (k == "model_reason") p.modelReason = v;
+      else if (k == "model_interval") p.modelInterval = std::max(1, std::min(4, std::atoi(v.c_str())));
+      else if (k == "cached") p.cached = std::atol(v.c_str());
+      else if (k == "cache_ms") p.cacheMs = std::atof(v.c_str());
+      else if (k == "cache_dropped") p.cacheDropped = std::atof(v.c_str());
     }
   return p;
 }
