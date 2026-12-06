@@ -16,16 +16,29 @@ libs=$(ninja -C "$build" -t commands spatialhub-panel | tail -1 | sed 's/.* -o s
 (cd "$build" && c++ -O1 -o "$scratch/test" "$scratch/test.o" $objects $libs)
 export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/home/.config" XDG_STATE_HOME="$scratch/home/.local/state" XDG_DATA_HOME="$scratch/home/.local/share"
 export XDG_RUNTIME_DIR="$scratch/run" ODYSSEYVK_NEURAL_FORGE_CLI="$scratch/fake cli" NFCTL_FIXTURE="$scratch/asked" ODYSSEYVK_IDIOMA="${ODYSSEYVK_IDIOMA:-es}"
+export ODYSSEYVK_NEURAL_FORGE_POLL=0 ODYSSEYVK_NEURAL_FORGE_LAYER=-   # each fill looks at Neural Forge again; no layer of this machine's
 mkdir -p "$XDG_CONFIG_HOME/neural-forge" "$XDG_STATE_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 printf 'set_placement=1\nset_intensity=1.3\nset_local_tone=1.25\nset_local_structure=1.45\nset_skin_structure=1.2\n' > "$XDG_CONFIG_HOME/neural-forge/config.ini"
 : > "$NFCTL_FIXTURE"
 cat > "$ODYSSEYVK_NEURAL_FORGE_CLI" <<'CLI'
 #!/bin/sh
-# Stands in for neural-forge-cli: `shmctl set` rewrites config.ini as the real one does, `shmctl status` shows a game holding.
+# Stands in for neural-forge-cli: `shmctl set` rewrites config.ini as the real one does, and `shmctl status` shows a game that
+# runs with what is saved: its frame counter moves at each look, it holds where its Placement says (Auto before DLSS), and
+# its settings are the channel's. The test bends it: NFCTL_STILL=1 a game that closed (its values stay, the counter stands
+# still), NFCTL_STATE its state whatever was set, NFCTL_GAME_PLACEMENT a game with a Placement of its own, NFCTL_REASON
+# Neural Forge's own sentence.
 ini="$XDG_CONFIG_HOME/neural-forge/config.ini"
 if [ "$1 $2" = "shmctl status" ]; then
-  printf '# live status\nlayer_frames=1200\npreupscale_state=2 (holding before the upscaler)\nlayer_reason=\n# settings (x)\n'
+  looks=$(cat "$XDG_RUNTIME_DIR/nf-looks" 2>/dev/null || echo 10)
+  [ "${NFCTL_STILL:-0}" = 1 ] || looks=$((looks + 1))
+  echo "$looks" > "$XDG_RUNTIME_DIR/nf-looks"
+  saved=$(sed -n 's/^set_placement=//p' "$ini" | tail -1)
+  enabled=$(sed -n 's/^set_enabled=//p' "$ini" | tail -1)
+  placement=${NFCTL_GAME_PLACEMENT:-${saved:-0}}
+  case "$placement" in 2) state='3 (holding after DLSS)' ;; 3) state='0 (off)' ;; *) state='2 (holding before the upscaler)' ;; esac
+  printf '# live status\nlayer_frames=%s\npreupscale_state=%s\npreupscale_reason=%s\nlayer_reason=\nsecond_gpu_present_line=\n# settings (x)\nenabled=%s\nplacement=%s\n' \
+    "$((looks * 120))" "${NFCTL_STATE:-$state}" "${NFCTL_REASON:-}" "${enabled:-1}" "$placement"
   exit 0
 fi
 [ "${NFCTL_REFUSE:-0}" = 1 ] && { echo "shmctl set: no"; exit 1; }

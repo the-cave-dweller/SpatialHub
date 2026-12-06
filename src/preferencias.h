@@ -26,9 +26,29 @@
 #include <vector>
 
 #include "desk3d.h"   /* (2.0) Full 3D mode's settings */
+#include "launch_decision.h"   /* (2.6.25) Neural Forge's second card */
 #include "vkui.h"
 
 namespace prefs {
+
+/* (2.6.25) Integraciones › TARJETA GRÁFICA › «Neural Forge procesa en»: the row of the choice and the one that says what comes
+   of it, from what is known. Rodolfo: «¿Y consideraste que neuralforge tiene dos modos de offload?, uno a segunda tarjeta y
+   uno yendo y volviendo», and «que la automática sea la default». Four choices: Automatic (Neural Forge compares the two cards),
+   the game's card, the second one with what it makes coming back, and the second one showing the frame itself. What the
+   installed layer cannot do comes out in grey, with why (launch_decision.h, nfSecondCard). Apart from the rest of the tab so
+   that the test gives it cards and layers this machine has not */
+struct NfSecondCard {
+  std::string gameCard, secondCard;   /* «RTX 4090», «RTX 5080» */
+  std::string link;                   /* the second card's: «PCIe 4.0 x4» */
+  std::string desktopCard;            /* the card the desktop draws on, when it is known and is not the second one */
+  launchdecision::NfInput in;         /* what is chosen and what is known: the layer, where the model acts, the desktop */
+  bool own = false;                   /* a game's own choice */
+  bool steamGame = true;              /* Neural Forge keeps its settings by Steam game: another store's has no «shows it itself» here */
+  std::string live;                   /* Neural Forge's own sentence about that card showing the frames, with a game running */
+};
+/* the option of that row a choice is: 0 Automatic, 1 the game's card, 2 round trip, 3 the second card shows it */
+int nfSecondCardOption(const launchdecision::NfInput &in);
+void nfSecondCardRows(const NfSecondCard &c, Hud::ItemPanel &choice, Hud::ItemPanel &comes);
 
 bool desktopDepthVisible(const std::map<std::string, std::string> &hub, const std::string &output);
 

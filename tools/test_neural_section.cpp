@@ -56,10 +56,26 @@ int main() {
     return changed;
   };
 
+  auto nowRow = [&]() -> Hud::ItemPanel & {
+    const auto it = std::find_if(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == idioma::tr("Ahora"); });
+    check(it != st.items.end(), "the «Ahora» row");
+    return *it;
+  };
+  const std::string nobody = idioma::tr("Ningún juego con Neural Forge abierto: lo que cambies se guarda para el siguiente.");
+  const auto actsIn = [](const char *where) { return idioma::trf("El modelo actúa en: {}", {idioma::tr(where)}); };
+
+  // (2.6.25) a game that closed: its values stay in the channel (frames counted, «holding before the upscaler»), and they are not «now»
+  setenv("NFCTL_STILL", "1", 1);
   fill();
   check(has("plegar:efx-neural") && !has("efx:nf:placement:"), "the section starts folded");
   check(row("plegar:efx-neural").nota == std::string("Neural Forge · ") + idioma::tr("Antes de DLSS"), "folded, it says where the model acts: " + row("plegar:efx-neural").nota);
   check(apply("plegar:efx-neural", 0, 0, true), "unfold");
+  fill();
+  fill();
+  check(nowRow().nota == nobody && row("efx:nf:placement:").nota.empty(), "a closed game's leftovers are not shown as now: " + nowRow().nota);
+  unsetenv("NFCTL_STILL");
+  fill();
+  check(nowRow().nota == actsIn("Antes de DLSS") && row("efx:nf:placement:").nota.empty(), "a game runs, where it was chosen: " + nowRow().nota);
   for (const char *id : {"efx:nf:donde:", "efx:nf:enabled:", "efx:nf:placement:", "efx:nf:network:", "efx:nf:strength:", "efx:nf:intensity:",
                          "efx:nf:local_tone:", "efx:nf:local_structure:", "efx:nf:style:", "efx:nf:scale:", "efx:nf:passes:",
                          "efx:nf:model_interval:", "efx:nf:auto_mask:", "efx:nf:mask_sky:", "efx:nf:mask_dark:", "efx:nf:mask_motion:",
@@ -76,6 +92,27 @@ int main() {
 
   check(apply("efx:nf:placement:", 2, 0, true) && asked() == "shmctl set placement upscaled\n", "after DLSS: " + asked());
   check(row("efx:nf:placement:").elegido == 2, "and the row follows what Neural Forge saved");
+  check(nowRow().nota == actsIn("Después de DLSS") && row("efx:nf:placement:").nota.empty(), "«Ahora» follows it too: " + nowRow().nota);
+  // what the game that runs does when it is not what the page has chosen
+  check(apply("efx:nf:placement:", 0, 0, true) && row("efx:nf:placement:").elegido == 0 &&
+            row("efx:nf:placement:").nota == idioma::trf("Auto eligió: {}", {idioma::tr("Antes de DLSS")}), "Auto says where it landed: " + row("efx:nf:placement:").nota);
+  setenv("NFCTL_STATE", "5 (DLSS input identified, not holding)", 1);
+  setenv("NFCTL_REASON", "the DLSS submit waits on a timeline value not reached yet", 1);
+  check(apply("efx:nf:placement:", 1, 0, true) && row("efx:nf:placement:").elegido == 1 &&
+            row("efx:nf:placement:").nota == idioma::trf("Neural Forge no lo corre ahí, sino en: {}", {idioma::tr("Fotograma terminado")}) +
+                                                 " · the DLSS submit waits on a timeline value not reached yet",
+        "before DLSS chosen, the finished frame used: said, with Neural Forge's why: " + row("efx:nf:placement:").nota);
+  check(nowRow().nota == actsIn("Fotograma terminado") + " · the DLSS submit waits on a timeline value not reached yet", "and «Ahora» the same: " + nowRow().nota);
+  unsetenv("NFCTL_STATE");
+  unsetenv("NFCTL_REASON");
+  setenv("NFCTL_GAME_PLACEMENT", "3", 1);
+  fill();
+  check(row("efx:nf:placement:").elegido == 1 &&
+            row("efx:nf:placement:").nota == idioma::trf("El juego abierto usa «{}», no lo de esta página", {idioma::tr("Fotograma terminado")}) &&
+            nowRow().nota == actsIn("Fotograma terminado"),
+        "a game with a Placement of its own: the page keeps its choice and says what that game uses: " + row("efx:nf:placement:").nota);
+  unsetenv("NFCTL_GAME_PLACEMENT");
+  check(apply("efx:nf:placement:", 2, 0, true) && row("efx:nf:placement:").nota.empty(), "back after DLSS");
   check(apply("efx:nf:compare_mode:", 2, 0, true) && has("efx:nf:compare_split:") && has("efx:nf:compare_swap:"), "a wipe brings its divider");
   check(!apply("efx:nf:compare_split:", 0, 0.25f, false), "the divider waits for the release");
   check(apply("efx:nf:compare_split:", 0, 0.25f, true) && std::fabs(row("efx:nf:compare_split:").frac - 0.25f) < 1e-4f, "divider at a quarter");
@@ -102,6 +139,87 @@ int main() {
             row("efx:nf:placement:730390").elegido == 3 && row("efx:nf:placement:730390").propio, "its own placement, marked as its own");
   check(apply("efx:abrir:*", 0, 0, true) && row("efx:nf:placement:").elegido == 2, "and everybody's is untouched");
 
+  // (2.6.25) Integraciones › TARJETA GRÁFICA › «Neural Forge procesa en», with cards and layers this machine need not have
+  {
+    using namespace launchdecision;
+    NfLayer newer, older, none;
+    newer.known = newer.offload = newer.afterDlss = newer.trial = newer.pacing = newer.secondPresent = true;
+    older.known = older.offload = true;   // main's 4.6.0: a second card, no trial, no present of its own
+    none.known = true;                    // before 4.2.0
+    prefs::NfSecondCard c;
+    c.gameCard = "RTX 4090", c.secondCard = "RTX 5080", c.link = "PCIe 4.0 x4";
+    Hud::ItemPanel choice, comes;
+    const auto rows = [&] { prefs::nfSecondCardRows(c, choice, comes); };
+    const auto starts = [](const std::string &text, const std::string &with) { return text.rfind(with, 0) == 0; };
+    const std::string faster = idioma::tr("Neural Forge la compara con la del juego y deja el modelo en la más rápida");
+
+    c.in.layer = newer;   // nothing chosen: Automatic
+    rows();
+    check(choice.opciones == std::vector<std::string>({idioma::tr("Automática"), "RTX 4090", idioma::trf("{} · ida y vuelta", {"RTX 5080"}),
+                                                       idioma::trf("{} · la muestra ella", {"RTX 5080"})}) &&
+              choice.ayudas.size() == 4 && choice.elegido == 0 && choice.estadosOpc == std::vector<int>({0, 0, 0, 0}),
+          "four choices, Automatic first and chosen as it comes");
+    check(comes.nota.find(faster) != std::string::npos && comes.rotulo == idioma::trf("Con «{}»", {idioma::tr("Auto")}), "Automatic says Neural Forge compares the cards: " + comes.nota);
+    c.in.layer = older;
+    rows();
+    check(choice.elegido == 0 && choice.estadosOpc == std::vector<int>({0, 0, 0, 2}) &&
+              comes.nota == idioma::tr("Este Neural Forge no compara las tarjetas: el modelo se queda en la del juego") &&
+              choice.ayudas[0].find("4.7.0") != std::string::npos && choice.ayudas[3].find("Second GPU shows the frame") != std::string::npos,
+          "a layer without the trial: Automatic says there is none and keeps the game's card; «shows it itself» in grey: " + comes.nota);
+    c.in.layer = NfLayer();
+    rows();
+    check(choice.elegido == 0 && choice.estadosOpc == std::vector<int>({0, 0, 0, 0}) &&
+              comes.nota == idioma::tr("No se sabe si este Neural Forge compara las tarjetas: el modelo se queda en la del juego"),
+          "a layer that was not found: nothing in grey, and the game's card: " + comes.nota);
+    c.in.layer = none, c.in.mode = NfMode::GameCard;
+    rows();
+    check(choice.elegido == 1 && choice.estadosOpc == std::vector<int>({0, 0, 2, 2}), "a layer without a second card: both ways of using one in grey");
+
+    // a saved `nf_offload = 1`: the card named by hand, its trial on
+    c.in.mode = NfMode::RoundTrip, c.in.layer = newer;
+    rows();
+    check(choice.elegido == 0, "where the layer compares, that is Automatic");
+    c.in.layer = older;
+    rows();
+    check(choice.elegido == 2 && comes.nota.find(faster) == std::string::npos, "and where it does not, the round trip");
+    c.in.layer = newer, c.in.keepOnSecond = true, c.in.placement = NfPlacement::FinishedFrame;
+    rows();
+    check(choice.elegido == 2 && comes.nota == idioma::trf("{}: cada cuadro va y vuelve, y se muestra un cuadro más tarde", {"RTX 5080"}) &&
+              comes.rotulo == idioma::trf("Con «{}»", {idioma::tr("Fotograma terminado")}), "kept on the second card, on the finished frame: " + comes.nota);
+    c.in.placement = NfPlacement::BeforeDlss;
+    rows();
+    check(comes.nota == idioma::trf("{}: el retoque se aplica al cuadro siguiente; nada se muestra más tarde", {"RTX 5080"}), "before DLSS: the edit a frame late: " + comes.nota);
+    c.in.placement = NfPlacement::AfterDlss, c.in.layer = older;
+    rows();
+    check(comes.nota == idioma::tr("Después de DLSS, este Neural Forge deja el modelo en la tarjeta del juego"), "an older layer after DLSS: " + comes.nota);
+
+    // the second card shows the frame
+    c.in = NfInput();
+    c.in.mode = NfMode::SecondShows, c.in.layer = newer, c.in.placement = NfPlacement::FinishedFrame, c.in.desktopOnSecond = Tri::Yes;
+    rows();
+    check(choice.elegido == 3 && comes.nota == idioma::trf("{} corre el modelo y muestra el cuadro: un solo cruce, nada vuelve", {"RTX 5080"}), "it shows it: " + comes.nota);
+    c.in.desktopOnSecond = Tri::No, c.desktopCard = "RTX 4090";
+    rows();
+    check(starts(comes.nota, idioma::trf("El escritorio dibuja en la {}: la {} no puede mostrar la ventana", {"RTX 4090", "RTX 5080"})) &&
+              comes.ayuda.find(idioma::tr("Tarjeta del juego")) != std::string::npos && comes.nota.find(faster) != std::string::npos,
+          "the desktop on the other card: why, what to try, and the round trip meanwhile: " + comes.nota);
+    c.in.desktopOnSecond = Tri::Yes, c.in.placement = NfPlacement::Auto;
+    rows();
+    check(starts(comes.nota, idioma::tr("Para que la muestre ella hace falta «Fotograma terminado»")), "the model elsewhere than the finished frame: " + comes.nota);
+    c.in.placement = NfPlacement::FinishedFrame, c.in.insideGamescope = true;
+    c.live = "second GPU shows the frames: RTX 5080; 900 shown, 12 skipped (1%), copy 4.1 ms";
+    rows();
+    check(starts(comes.nota, idioma::trf("Ahora: {}", {c.live})) && comes.nota.find(idioma::tr("dentro de gamescope no está medido")) != std::string::npos,
+          "with a game running, Neural Forge's own line first; inside gamescope, said: " + comes.nota);
+    c.in.layer = older, c.live.clear();
+    rows();
+    check(choice.elegido == 3 && choice.estadosOpc[3] == 0 && starts(comes.nota, idioma::tr("Este Neural Forge no trae ese modo")),
+          "chosen on a layer that has not got it: it stays in sight, and the row says so: " + comes.nota);
+    c.in = NfInput(), c.in.layer = newer, c.steamGame = false, c.own = true;
+    rows();
+    check(choice.estadosOpc == std::vector<int>({0, 0, 0, 2}) && choice.propio, "another store's game: «shows it itself» in grey, the rest as its own");
+  }
+
   if (const char *png = std::getenv("NEURAL_SECTION_RENDER")) {
     apply("efx:nf:enabled:", 0, 0, true);
     const int width = 1920, height = 1080;
@@ -119,6 +237,41 @@ int main() {
       std::string path = png;
       if (page) path.insert(path.rfind('.'), "-" + std::to_string(page + 1));
       check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render");
+    }
+    // (2.6.25) and «Neural Forge procesa en» as Integraciones shows it, in four situations, in COLUMN-cards.png
+    {
+      using namespace launchdecision;
+      NfLayer newer, older;
+      newer.known = newer.offload = newer.afterDlss = newer.trial = newer.pacing = newer.secondPresent = true;
+      older.known = older.offload = true;
+      st.items.clear(), ids.clear();
+      const auto put = [&](const char *title, NfMode mode, bool keep, NfPlacement placement, const NfLayer &layer, Tri desktop) {
+        Hud::ItemPanel section, choice, comes;
+        section.tipo = Hud::ItemPanel::Seccion, section.rotulo = title, section.talCual = true;
+        prefs::NfSecondCard c;
+        c.gameCard = "RTX 4090", c.secondCard = "RTX 5080", c.link = "PCIe 4.0 x4", c.desktopCard = desktop == Tri::No ? "RTX 4090" : "";
+        c.in.mode = mode, c.in.keepOnSecond = keep, c.in.placement = placement, c.in.layer = layer, c.in.desktopOnSecond = desktop;
+        prefs::nfSecondCardRows(c, choice, comes);
+        for (const Hud::ItemPanel &r : {section, choice, comes}) st.items.push_back(r), ids.push_back("");
+      };
+      put("4.7.0 · nothing chosen", NfMode::Auto, false, NfPlacement::Auto, newer, Tri::No);
+      put("4.6.0 · nothing chosen", NfMode::Auto, false, NfPlacement::BeforeDlss, older, Tri::No);
+      put("4.7.0 · kept on the second card, finished frame", NfMode::RoundTrip, true, NfPlacement::FinishedFrame, newer, Tri::No);
+      put("4.7.0 · the second card shows it, the desktop on the other card", NfMode::SecondShows, false, NfPlacement::FinishedFrame, newer, Tri::No);
+      put("4.7.0 · the second card shows it, the desktop on it", NfMode::SecondShows, false, NfPlacement::FinishedFrame, newer, Tri::Yes);
+      st.corrida = 0.0f;
+      hud.begin(width, height);
+      std::vector<float> pixels;
+      hud.pintarCpu(0, 0, width, height, pixels);
+      std::vector<uint8_t> rgba(pixels.size());
+      for (size_t i = 0; i < pixels.size(); ++i) {
+        const float a = pixels[(i / 4) * 4 + 3];
+        const float value = (i % 4 == 3 || a < .0001f) ? pixels[i] : pixels[i] / a;
+        rgba[i] = static_cast<uint8_t>(std::lround(255 * std::clamp(value, 0.0f, 1.0f)));
+      }
+      std::string path = png;
+      path.insert(path.rfind('.'), "-cards");
+      check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render of the cards' rows");
     }
   }
   std::puts("PASS neural rendering section");

@@ -1743,6 +1743,78 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
 
 /* ---- the Integraciones tab (v1.15) ------------------------------------------------------------------------- */
 void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const std::string &deJuego);
+/* (2.6.25) see preferencias.h. A second card named by hand with Neural Forge's trial left on (what `nf_offload = 1` always
+   wrote) is Automatic where the layer has the trial, as it does the same there; without the trial it is the round trip */
+int nfSecondCardOption(const launchdecision::NfInput &in) {
+  using launchdecision::NfMode;
+  if (in.mode == NfMode::Auto) return 0;
+  if (in.mode == NfMode::GameCard) return 1;
+  if (in.mode == NfMode::SecondShows) return 3;
+  return !in.keepOnSecond && in.layer.known && in.layer.trial ? 0 : 2;
+}
+void nfSecondCardRows(const NfSecondCard &c, Hud::ItemPanel &choice, Hud::ItemPanel &comes) {
+  using namespace launchdecision;
+  const NfDecision d = nfSecondCard(c.in);
+  const NfLayer &layer = c.in.layer;
+  choice = Hud::ItemPanel{};
+  choice.tipo = Hud::ItemPanel::Opciones, choice.rotulo = idioma::tr("Neural Forge procesa en"), choice.propio = c.own;
+  choice.opciones = {idioma::tr("Automática"), c.gameCard, idioma::trf("{} · ida y vuelta", {c.secondCard}),
+                     idioma::trf("{} · la muestra ella", {c.secondCard})};
+  choice.elegido = nfSecondCardOption(c.in);
+  const bool trial = layer.known && layer.trial;
+  choice.ayudas.push_back(trial ? idioma::trf("Neural Forge arranca el modelo en la {}, lo prueba unos segundos en la {} y lo deja en la que dé más cuadros hasta cerrar el juego. Cada cambio son como un segundo de cuadros sin modelo.",
+                                              {c.secondCard, c.gameCard})
+                          : layer.known ? std::string(idioma::tr("Este Neural Forge no compara las dos tarjetas (lo hace desde la 4.7.0), así que no hay nada automático: el modelo se queda en la tarjeta del juego, lo más seguro, sin cruces ni retoque tarde."))
+                                        : std::string(idioma::tr("No se encontró la capa de Neural Forge para saber si compara las dos tarjetas: el modelo se queda en la tarjeta del juego, lo más seguro.")));
+  choice.ayudas.push_back(idioma::tr("La misma del juego: sin cruces entre tarjetas ni retraso. El modelo le quita tiempo de cuadro al juego."));
+  const bool noSecond = layer.known && !layer.offload;
+  choice.ayudas.push_back(noSecond ? std::string(idioma::tr("Este Neural Forge no sabe usar una segunda tarjeta."))
+                                   : idioma::trf("El modelo siempre en la {} ({}), aunque vaya más lenta. Antes o después de DLSS solo vuelve el retoque, que se aplica al cuadro siguiente: va un cuadro tarde y nada se muestra más tarde. En el fotograma terminado el cuadro entero va y vuelve por la memoria del equipo y se muestra un cuadro más tarde. El juego espera la respuesta: una segunda tarjeta lenta le baja los cuadros.",
+                                                 {c.secondCard, c.link}));
+  const bool noShows = noSecond || (layer.known && !layer.secondPresent);
+  choice.ayudas.push_back(noShows ? std::string(idioma::tr("Este Neural Forge no trae «Second GPU shows the frame» (llega con la 4.7.0)."))
+                          : !c.steamGame ? std::string(idioma::tr("Neural Forge guarda este ajuste por juego de Steam: para este juego, ponlo en su ventana."))
+                                         : idioma::trf("Solo ida: la {} corre el modelo y presenta el cuadro ella misma. Nada vuelve y el juego no espera; si no da abasto se saltan cuadros. Pide «Dónde actúa: Fotograma terminado» y que el escritorio dibuje la ventana del juego en la {}; si no, Neural Forge sigue con ida y vuelta. El V-Sync del juego deja de limitarlo (ponle un límite de FPS) y Reflex no hace nada. Vale al volver a abrir el juego.",
+                                                       {c.secondCard, c.secondCard}));
+  /* in grey what cannot be chosen; what is already chosen stays in sight, with its why */
+  choice.estadosOpc = {0, 0, noSecond && choice.elegido != 2 ? 2 : 0, (noShows || !c.steamGame) && choice.elegido != 3 ? 2 : 0};
+
+  /* what comes of it, with where the model acts («Dónde actúa», Efectos › Renderizado neuronal) */
+  static const char *const kPlacements[4] = {"Auto", "Antes de DLSS", "Después de DLSS", "Fotograma terminado"};
+  comes = Hud::ItemPanel{};
+  comes.tipo = Hud::ItemPanel::Info, comes.rotulo = idioma::trf("Con «{}»", {idioma::tr(kPlacements[(int)c.in.placement])});
+  std::string says;
+  switch (d.applied) {
+    case NfApplied::GameCard:
+      says = d.notes & kNfNoTrial ? (layer.known ? idioma::tr("Este Neural Forge no compara las tarjetas: el modelo se queda en la del juego")
+                                                 : idioma::tr("No se sabe si este Neural Forge compara las tarjetas: el modelo se queda en la del juego"))
+             : d.notes & kNfAfterDlssStays ? idioma::tr("Después de DLSS, este Neural Forge deja el modelo en la tarjeta del juego")
+             : d.notes & kNfNotInLayer ? idioma::tr("Este Neural Forge no usa una segunda tarjeta: el modelo se queda en la del juego")
+                                       : idioma::tr("El modelo corre en la tarjeta del juego");
+      break;
+    case NfApplied::ByGame: says = idioma::trf("{}: con DLSS, el retoque va un cuadro tarde; sin DLSS, el cuadro va y vuelve", {c.secondCard}); break;
+    case NfApplied::EditLate: says = idioma::trf("{}: el retoque se aplica al cuadro siguiente; nada se muestra más tarde", {c.secondCard}); break;
+    case NfApplied::RoundTrip: says = idioma::trf("{}: cada cuadro va y vuelve, y se muestra un cuadro más tarde", {c.secondCard}); break;
+    case NfApplied::SecondShows: says = idioma::trf("{} corre el modelo y muestra el cuadro: un solo cruce, nada vuelve", {c.secondCard}); break;
+  }
+  /* why «shows it itself» is not what happens goes first: a long line is cut at its end */
+  std::string why, help;
+  if (d.secondPresent && (d.notes & kNfNotInLayer)) why = idioma::tr("Este Neural Forge no trae ese modo");
+  else if (d.notes & kNfNeedsFinishedFrame) {
+    why = idioma::tr("Para que la muestre ella hace falta «Fotograma terminado»");
+    help = idioma::tr("Elige «Fotograma terminado» en Efectos › Renderizado neuronal › «Dónde actúa». Con el modelo antes o después de DLSS, Neural Forge usa la segunda tarjeta con ida y vuelta.");
+  } else if (d.notes & kNfDesktopOnOtherCard) {
+    why = idioma::trf("El escritorio dibuja en la {}: la {} no puede mostrar la ventana", {c.desktopCard, c.secondCard});
+    help = idioma::trf("Solo puede mostrar la ventana del juego la tarjeta en la que dibuja el escritorio ({}). Si eliges la {} en «Tarjeta del juego», la segunda de Neural Forge pasa a ser la {} y sí puede. Mientras tanto, Neural Forge sigue con ida y vuelta.",
+                       {c.desktopCard, c.secondCard, c.desktopCard});
+  }
+  comes.nota = why.empty() ? says : why + " · " + says;
+  if (d.notes & kNfTrialMayReturn) comes.nota += " · " + std::string(idioma::tr("Neural Forge la compara con la del juego y deja el modelo en la más rápida"));
+  if (d.notes & kNfGamescopeUnmeasured) comes.nota += " · " + std::string(idioma::tr("dentro de gamescope no está medido"));
+  if (!c.live.empty()) comes.nota = idioma::trf("Ahora: {}", {c.live}) + " · " + comes.nota;
+  comes.ayuda = help.empty() ? comes.nota : help;
+}
+
 namespace {
 std::string g_integJuego;     /* the game whose integrations are shown (empty = everybody's) */
 bool g_integFromGames = false; /* (v1.77) it was opened from a cover's gear */
@@ -2037,19 +2109,28 @@ static void ataFactorMako(const std::vector<Juego> &juegos, std::string *aviso) 
   if (aviso && ultimo > 0.0) *aviso = idioma::trf("MAKO sube ×{}: el juego lo toma al abrirse", {conDecimal(ultimo, 2)});
 }
 
+/* (2.6.25) several keys in one go: what was changed from outside is taken first, and the lines are made once */
+static bool cambiarIntegraciones(const std::vector<std::pair<std::string, std::string>> &changes, const std::vector<Juego> &juegos, std::string *aviso);
 bool cambiarIntegracion(const std::string &clave, const std::string &valor, const std::vector<Juego> &juegos,
                         std::string *aviso) {
+  return cambiarIntegraciones({{clave, valor}}, juegos, aviso);
+}
+static bool cambiarIntegraciones(const std::vector<std::pair<std::string, std::string>> &changes, const std::vector<Juego> &juegos, std::string *aviso) {
   const std::vector<std::string> ids = idsDe(juegos);
   integ::Estado e = integ::cargar();
   std::map<std::string, std::string> steam;
   if (integ::leerSteam(steam, nullptr)) integ::sincronizar(e, ids, steam);   /* what was changed from outside, first */
-  integ::fijar(e, g_integJuego, clave, valor);
+  bool sizes = false;
+  for (const auto &[clave, valor] : changes) {
+    integ::fijar(e, g_integJuego, clave, valor);
+    sizes = sizes || clave == "render" || clave == "salida";
+  }
   std::string err;
   if (!integ::guardar(e, &err)) {
     if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});
     return true;
   }
-  if (clave == "render" || clave == "salida") ataFactorMako(juegos, nullptr);   /* (v1.18) MAKO's factor goes with them */
+  if (sizes) ataFactorMako(juegos, nullptr);   /* (v1.18) MAKO's factor goes with them */
   if (aviso) *aviso = dichoDe(integ::aplicar(ids, true));
   return true;
 }
@@ -2592,16 +2673,27 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       juego = draws;   /* below, where Neural Forge's model runs: against the card that draws */
       integ::Secundaria s;
       if (val("neural_forge") == "1" && integ::secundariaNf(s, juego->pci)) {
-        Hud::ItemPanel nf;
-        nf.tipo = Hud::ItemPanel::Opciones, nf.rotulo = idioma::tr("Neural Forge procesa en"), nf.propio = propio("nf_offload");
-        nf.opciones = {juego->nombre, s.nombre};
-        nf.elegido = val("nf_offload") == "1" ? 1 : 0;
-        nf.ayudas.push_back(idioma::tr("La misma del juego: sin copias"));
-        /* (2.6.20) and what was measured of it on 4 Dec with NINJA GAIDEN 2 Black: its edit comes a frame late */
-        nf.ayudas.push_back(idioma::trf("El modelo en la {}: cada cuadro va y vuelve por PCIe {}.0 x{}",
-                                        {s.nombre, std::to_string(s.gen), std::to_string(s.ancho)}) +
-                            ". " + idioma::tr("Con su offloading, Neural Forge aplica su retoque un cuadro tarde: sus luces y sombras pueden ir por detrás de lo que se mueve."));
+        /* (2.6.25) the ways Neural Forge has of using that card (nfSecondCardRows). Whether it shows the frame itself and where
+           the model acts are settings Neural Forge keeps: read from its files, for this game or for all */
+        const bool steamGame = jid.empty() || !stores::isOther(jid);
+        const nfctl::Saved kept = nfctl::saved(steamGame ? jid : std::string());
+        NfSecondCard c;
+        c.gameCard = juego->nombre, c.secondCard = s.nombre;
+        c.link = "PCIe " + std::to_string(s.gen) + ".0 x" + std::to_string(s.ancho);
+        c.in = integ::nfInput(ef, nfctl::secondPresentOn(kept.value("second_gpu_present")), nfctl::placementOf(kept.value("placement")));
+        if (const compositorcard::Card desk = compositorcard::compositorCard(); desk.source == compositorcard::Source::Wayland && !desk.pci.empty()) {
+          c.in.desktopOnSecond = desk.pci == s.pci ? launchdecision::Tri::Yes : launchdecision::Tri::No;
+          for (const integ::TarjetaJuego &x : tjs)
+            if (x.pci == desk.pci && desk.pci != s.pci) c.desktopCard = x.nombre;
+          if (c.desktopCard.empty() && desk.pci != s.pci) c.desktopCard = desk.pci;
+        }
+        c.own = propio("nf_offload") || propio("nf_trial") || (!jid.empty() && steamGame && kept.own("second_gpu_present"));
+        c.steamGame = steamGame;
+        if (c.in.mode == launchdecision::NfMode::SecondShows) c.live = nfctl::nowOf(nfctl::status()).secondCard;
+        Hud::ItemPanel nf, comes;
+        nfSecondCardRows(c, nf, comes);
         pon(nf, "integ:nf_tarjeta");
+        if (c.in.mode != launchdecision::NfMode::GameCard) pon(comes, "");
       }
     }
   }
@@ -2896,9 +2988,26 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
 
 /* a hit on an Integraciones row ("integ:<what>") */
 bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego> &juegos, std::string *aviso) {
-  if (que == "nf_tarjeta") {   /* (2.6.12) where Neural Forge runs: 0 = the game's card, 1 = the second one (its offloading) */
-    if (sub != 0 && sub != 1) return false;
-    return cambiarIntegracion("nf_offload", sub == 1 ? "1" : "0", juegos, aviso);
+  if (que == "nf_tarjeta") {
+    /* (2.6.25) where Neural Forge's model runs (nfSecondCardRows): 0 Automatic, 1 the game's card, 2 the second one and back,
+       3 the second one, which shows the frame. The card and the trial go in the game's line; that the second card shows the
+       frame is Neural Forge's own setting, and is told to it first: if it does not take it, nothing is changed */
+    if (sub < 0 || sub > 3) return false;
+    const bool steamGame = g_integJuego.empty() || !stores::isOther(g_integJuego);
+    if (sub == 3 && !steamGame) return false;
+    if (sub != 1 && steamGame) {   /* with the model on the game's card that setting does nothing: left as it is */
+      const bool shows = sub == 3;
+      if (nfctl::secondPresentOn(nfctl::saved(g_integJuego).value("second_gpu_present")) != shows) {
+        std::string why;
+        if (!nfctl::set(g_integJuego, "second_gpu_present", shows ? "1" : "0", &why) && (shows || !nfctl::cli().empty())) {
+          if (aviso) *aviso = idioma::trf("Neural Forge no lo aceptó: {}", {why});
+          return true;
+        }
+      }
+    }
+    if (sub == 0) return cambiarIntegraciones({{"nf_offload", "auto"}, {"nf_trial", "auto"}}, juegos, aviso);
+    if (sub == 1) return cambiarIntegracion("nf_offload", "0", juegos, aviso);
+    return cambiarIntegraciones({{"nf_offload", "1"}, {"nf_trial", sub == 2 ? "off" : "auto"}}, juegos, aviso);
   }
   if (que.rfind("bug_", 0) == 0) {   /* (v1.18) a field of the bug report: start typing */
     const std::string &ahora = que == "bug_que" ? g_informeDatos.que : que == "bug_esperaba" ? g_informeDatos.esperaba : g_informeDatos.pasos;
@@ -3464,6 +3573,16 @@ std::string firmaEfectos() {
     if (::stat(rutaEstadoOdyssey(n).c_str(), &sb) == 0) f += std::to_string((long long)sb.st_mtim.tv_sec) + "." + std::to_string(sb.st_mtim.tv_nsec);
     f += "|";
   }
+  /* (2.6.25) and, with RENDERIZADO NEURONAL open, what Neural Forge is doing and what it has saved: «Ahora» and «Dónde actúa»
+     follow the game that runs and what is changed from Neural Forge's own window */
+  if (seccionesAbiertas().count("efx-neural") && !nfctl::cli().empty()) {
+    const nfctl::Now n = nfctl::nowOf(nfctl::status());
+    f += "nf" + std::to_string((int)n.acting) + "," + std::to_string(n.placement) + "," + n.words + "," + n.secondCard;
+    for (const char *file : {"/config.ini", "/games.ini"}) {
+      struct stat sb {};
+      if (::stat((nfctl::configDir() + file).c_str(), &sb) == 0) f += "," + std::to_string((long long)sb.st_mtim.tv_sec) + "." + std::to_string(sb.st_mtim.tv_nsec);
+    }
+  }
   return f + (efectos::comprobando() ? "c" : "") + (efectos::leerBajada().enMarcha ? "b" : "");
 }
 
@@ -3473,7 +3592,12 @@ std::string firmaIntegraciones() {
   std::string mfg;
   struct stat sb {};
   if (::stat(rutaEstadoOdyssey("mako-fg").c_str(), &sb) == 0) mfg = std::to_string((long long)sb.st_mtim.tv_sec) + "." + std::to_string(sb.st_mtim.tv_nsec);
-  return integ::firma() + (ahoraSeg() < g_copiadoHasta ? "|copiado" : "") + "|" + mfg + (mako::hostPropio().empty() ? "" : "|fg");
+  /* (2.6.25) and what Neural Forge has saved: «Neural Forge procesa en» reads its Placement and whether its second card
+     shows the frame, which may be changed from Efectos or from its own window */
+  std::string nf;
+  for (const char *file : {"/config.ini", "/games.ini"})
+    if (::stat((nfctl::configDir() + file).c_str(), &sb) == 0) nf += "|" + std::to_string((long long)sb.st_mtim.tv_sec) + "." + std::to_string(sb.st_mtim.tv_nsec);
+  return integ::firma() + (ahoraSeg() < g_copiadoHasta ? "|copiado" : "") + "|" + mfg + (mako::hostPropio().empty() ? "" : "|fg") + nf;
 }
 
 void probarEdicion(const std::string &clave, const std::string &texto) {
@@ -4325,20 +4449,23 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
     i.nota = idioma::tr("Instálalo, extrae el modelo en su pestaña Setup y enciéndelo para el juego en Integraciones.");
     pon(i, "");
   } else {
-    const nfctl::Status now = nfctl::status();
+    /* (2.6.25) what the game that runs is really doing (nfctl::nowOf): where the model acts now, in our words, and then Neural
+       Forge's own sentence, as its Status tab has it (it names cards and reasons). A game that closed leaves its values in the
+       channel: they are not «now» */
+    const nfctl::Now doing = nfctl::nowOf(nfctl::status());
+    const auto acting = [&](nfctl::Acting a) {
+      return a == nfctl::Acting::BeforeDlss ? placements[1] : a == nfctl::Acting::AfterDlss ? placements[2]
+             : a == nfctl::Acting::BeforeAndAfter ? idioma::tr("Antes y después de DLSS") : placements[3];
+    };
     Hud::ItemPanel i;
     i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Ahora");
-    const auto live = [&](const char *name) {
-      const auto it = now.live.find(name);
-      return it == now.live.end() ? std::string() : it->second;
-    };
-    /* its own words, as its Status tab has them: they name cards, placements and reasons */
-    const std::string doing = !live("layer_reason").empty() ? live("layer_reason") : !live("preupscale_reason").empty() ? live("preupscale_reason")
-                              : live("preupscale_state").find('(') != std::string::npos
-                                    ? live("preupscale_state").substr(live("preupscale_state").find('(') + 1, live("preupscale_state").rfind(')') - live("preupscale_state").find('(') - 1)
-                                    : std::string();
-    const bool running = nfctl::number(nfctl::word(live("layer_frames")), 0.0f) > 0.0f && !doing.empty();
-    i.nota = running ? doing : std::string(idioma::tr("Ningún juego con Neural Forge abierto: lo que cambies se guarda para el siguiente."));
+    i.nota = doing.acting == nfctl::Acting::NoGame ? std::string(idioma::tr("Ningún juego con Neural Forge abierto: lo que cambies se guarda para el siguiente."))
+             : doing.acting == nfctl::Acting::Off ? std::string(idioma::tr("El modelo está apagado"))
+             : doing.acting == nfctl::Acting::Paused ? std::string(idioma::tr("En pausa con el DLSS del juego (un menú o una carga): sigue con su siguiente cuadro"))
+             : doing.acting == nfctl::Acting::NoWrapper ? std::string(idioma::tr("Apagado: el juego usa DLSS pero no va con el Proton de Neural Forge"))
+                                                        : idioma::trf("El modelo actúa en: {}", {acting(doing.acting)});
+    if (!doing.words.empty()) i.nota += " · " + doing.words, i.ayuda = doing.words;
+    if (!doing.secondCard.empty()) i.ayuda += (i.ayuda.empty() ? "" : "\n") + doing.secondCard;
     pon(i, "");
 
     Hud::ItemPanel sw;
@@ -4356,6 +4483,18 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
                  idioma::tr("Sobre el fotograma ya presentado, HUD incluido. Vale para juegos sin DLSS; es lo más caro.")};
     pl.elegido = placement;
     mine(pl, "placement");
+    /* (2.6.25) what is chosen here is what is saved for this page. The game that runs may be doing something else, and the row
+       says so: its own Placement, where Auto landed, or Neural Forge acting somewhere else than named (nfctl::against) */
+    if (const nfctl::Against vs = nfctl::against(placement, doing); doing.acting != nfctl::Acting::NoGame) {
+      std::vector<std::string> said;
+      if (vs.otherSettings) said.push_back(idioma::trf("El juego abierto usa «{}», no lo de esta página", {placements[vs.placement]}));
+      if (vs.resolved) said.push_back(idioma::trf("Auto eligió: {}", {acting(doing.acting)}));
+      if (vs.moved) {
+        said.push_back(idioma::trf("Neural Forge no lo corre ahí, sino en: {}", {acting(doing.acting)}));
+        if (!doing.words.empty()) said.push_back(doing.words);
+      }
+      for (const std::string &one : said) pl.nota += (pl.nota.empty() ? "" : " · ") + one;
+    }
     pon(pl, "efx:nf:placement" + tail);
 
     const bool small = neuralmodel::find(neuralmodel::candidates("small", std::getenv("HOME") ? std::getenv("HOME") : "",
@@ -6849,7 +6988,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
           nf.tipo = Hud::ItemPanel::Nota;
           nf.rotulo = idioma::tr("Neural Forge tiene el suyo en cada juego: Integraciones › TARJETA GRÁFICA › «Neural Forge procesa en»");
           /* MEASURED on 4 Dec with NINJA GAIDEN 2 Black: on the second card Neural Forge applies its edit a frame late */
-          nf.ayuda = idioma::tr("Con su offloading, Neural Forge aplica su retoque un cuadro tarde: sus luces y sombras pueden ir por detrás de lo que se mueve.");
+          /* (2.6.25) and its ways of using that card, as that row has them */
+          nf.ayuda = idioma::tr("Automática deja que Neural Forge compare las dos tarjetas. A mano hay dos modos: «ida y vuelta» (antes o después de DLSS su retoque va un cuadro tarde; en el fotograma terminado el cuadro se muestra un cuadro más tarde) y «la muestra ella» (solo ida, en la tarjeta que dibuja el escritorio).");
           pon(nf, "");
         }
       }
