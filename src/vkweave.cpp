@@ -1872,6 +1872,11 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
      setting changed or an effect carries time. And over the video's generated frames too (not before: «son solo de juegos»,
      and with effects on videos the real one came out with them and the generated ones without: it flickered) */
   bool correrEfectos = false;
+  /* (2.6.19) the frame as it arrived, before the effects' output takes its place below: what the refining reads when the
+     effects are to get this frame's depth (see depthNow) */
+  const VkImageView rawView = srcView;
+  const bool rawExternal = externalSource;
+  bool effectsShown = false;
   const bool genConImg = fuenteGenerada_ && fuenteGeneradaImg_ && fuenteGeneradaW_ > 0 && fuenteGeneradaH_ > 0;
   const int efW = genConImg ? fuenteGeneradaW_ : (fuenteImg ? fuenteImg->w : 0), efH = genConImg ? fuenteGeneradaH_ : (fuenteImg ? fuenteImg->h : 0);
   if (genConImg || (!fuenteGenerada_ && fuenteImg && fuenteImg->valid())) {
@@ -1887,11 +1892,25 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
       if (efectosEnPantalla_) {
         srcView = salidaEf;
         externalSource = true;
+        effectsShown = true;
       }
     } else {
       efectosGen_ = -1;
     }
   }
+  /* (2.6.19) THE EFFECTS' DEPTH, OF THIS FRAME. The effects read the refined depth (fino_), and the refining ran after them:
+     an effect that reads the depth (MXAO, a depth of field) got the previous draw's, with the map's edges placed on the
+     edges of the PREVIOUS image. That is one frame of the source late: 6 ms with 165 arriving, 17 to 42 ms with a game at 60
+     to 24. Rodolfo, with Neural Forge: «sus efectos tienen un delay (sombras arrastradas)». With an effect that reads the
+     depth on screen, the refining goes first and reads the frame as it arrived, not the effects' output (it cannot: they
+     are not made yet), which is also the image the map's own colours come from. Without such an effect nothing changes.
+     ODYSSEYVK_EFX_DEPTH_LATE=1 leaves the order as it was, to compare. NOT RUN ON A CARD YET (5 Dec: a Full 3D session was
+     on) */
+  static const bool kDepthLate = [] {
+    const char *e = entornoOdyssey("ODYSSEYVK_EFX_DEPTH_LATE");
+    return e && e[0] == '1';
+  }();
+  const bool depthNow = !kDepthLate && effectsShown && finoEnUso_ && efectos_.conProfundidad();
 
   /* the slot's descriptors */
   // The comparison samples the same live input as Effects without changing the refining pass.
@@ -1928,7 +1947,9 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     pintarFino = kSiempre || firma != finoFirma_;
     if (pintarFino) {
       finoFirma_ = std::move(firma);
-      writeWeaveSet(s.weavePre, s.uboPre, {srcView, VK_NULL_HANDLE, VK_NULL_HANDLE, externalSource}, &s.refineBindings);
+      writeWeaveSet(s.weavePre, s.uboPre,
+                    {depthNow ? rawView : srcView, VK_NULL_HANDLE, VK_NULL_HANDLE, depthNow ? rawExternal : externalSource},
+                    &s.refineBindings);
       memcpy(s.uboPreMapped, pre, kUboBytes);
       finoHechos_++;
     } else {
@@ -1984,11 +2005,13 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     }
   }
 
+  /* (2.6.19) with an effect that reads the depth, this frame's refining first: the effects below read it (depthNow) */
+  if (depthNow && pintarFino) pasoFino(cb, s.weavePre), finoPintado_ = true;
   /* (v1.18) the effects, before anything that reads the source */
   if (correrEfectos) {
-    /* (v1.18) the effects' depth: the previous frame's refined one if there is one (with the map's edge on the image's edge
-       and in two bytes; this frame's is painted later, below) and the source fills the screen (the refining goes at screen
-       size); otherwise, the map. MEASURED on 28 Nov with the map alone: around Cyberpunk's weapon the occlusion
+    /* (v1.18) the effects' depth: the refined one if there is one (with the map's edge on the image's edge and in two
+       bytes; this frame's with depthNow, the previous frame's otherwise, painted later, below) and the source fills the
+       screen (the refining goes at screen size); otherwise, the map. MEASURED on 28 Nov with the map alone: around Cyberpunk's weapon the occlusion
        (qUINT_mxao) left stains on the street, because the map's edge does not fall on the weapon's */
     const VkImage efEntrada = genConImg ? fuenteGeneradaImg_ : fuenteImg->img;   /* (v1.18) the generated one, or the real one */
     const bool conFino = finoEnUso_ && finoPintado_ && fino_.valid() && depthUsable_ && efW == finoW_ && efH == finoH_;
@@ -2002,7 +2025,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   }
 
   /* pass 0: the source's depth with the edge in its place (only with the fine edges) */
-  if (pintarFino) pasoFino(cb, s.weavePre), finoPintado_ = true;
+  if (pintarFino && !depthNow) pasoFino(cb, s.weavePre), finoPintado_ = true;
   if (saverOn()) drawSaver(cb, 2 * (int)(slotIdx % 8), srcView);   /* (2.0) */
 
   VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
