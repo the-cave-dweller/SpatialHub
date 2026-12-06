@@ -4509,8 +4509,10 @@ void Hud::dibujaPanel(int vw, int vh) {
         rayaZona_ = {cx - 14.0f * s, 0.0f, 28.0f * s, (float)vh};
         /* (2.7.0) with the line dividing the neural rendering inside the game too (State::vistaNeural), both sides say so */
         const bool neural = clase == 0 && st_.vistaNeural;
-        const std::string ti = idioma::tr(clase == 2 ? "como llega" : clase == 1 ? "imagen" : neural ? "sin modelo ni efectos" : "sin efectos");
+        const bool desktop = clase == 0 && st_.desktopPreview;
+        const std::string ti = idioma::tr(clase == 2 || desktop ? "como llega" : clase == 1 ? "imagen" : neural ? "sin modelo ni efectos" : "sin efectos");
         const std::string td = idioma::tr(clase == 2 ? "reescalado" : clase == 1 ? "profundidad"
+                                          : desktop ? (st_.vistaNeural ? "con modelo" : "renderizado neuronal apagado")
                                           : neural ? (st_.efectosPuestos ? "con modelo y efectos" : "con modelo, efectos apagados")
                                           : !st_.efectosPuestos ? "Efectos apagados" : "con efectos");
         const float tam = 13.0f * s, alto = 28.0f * s, wi = textWidth(ti, tam) + 24.0f * s, wd = textWidth(td, tam) + 24.0f * s;
@@ -8168,7 +8170,7 @@ void Hud::drawPadHints(int vw, int vh, const float accent[3]) {
     hints.push_back({"LS", idioma::tr("Cursor")});
     if (st_.panel) {
       hints.push_back({"RS", idioma::tr("Desplazar")});
-      if ((st_.effectsFromViewer || st_.videoEffects) && st_.pestana == 5 && vistaClase() >= 0)
+      if ((st_.effectsFromViewer || st_.videoEffects || st_.desktopPreview) && st_.pestana == 5 && vistaClase() >= 0)
         hints.push_back({triggers, idioma::tr("Vista previa")});
       hints.push_back({shoulders, idioma::tr("Pestaña")});
       if (st_.pestana == 1 && !gamesHalf_.on && st_.padCarouselOk) hints.push_back({padGuideButton(pad::Y), idioma::tr("Carrusel")});

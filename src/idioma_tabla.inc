@@ -2177,3 +2177,5 @@
 {"Efectos encendidos o apagados", {"Effects on or off", "Effets activés ou désactivés", "Effekte an oder aus", "效果开启或关闭", "エフェクトのオン／オフ", "Эффекты вкл. или выкл."}},
 {"Solo con 3D sobre un juego o un vídeo", {"Only with 3D over a game or a video", "Uniquement avec la 3D sur un jeu ou une vidéo", "Nur mit 3D über einem Spiel oder Video", "仅在游戏或视频的 3D 中", "ゲームや動画の 3D 中のみ", "Только в 3D поверх игры или видео"}},
 {"Los de shader de lo que estás viendo; en el escritorio, ShaderBeam", {"The shader ones of what you are watching; on the desktop, ShaderBeam", "Ceux de shader de ce que vous regardez ; sur le bureau, ShaderBeam", "Die Shader-Effekte dessen, was du siehst; auf dem Desktop ShaderBeam", "当前所看内容的着色器效果；桌面上为 ShaderBeam", "表示中の内容のシェーダー効果。デスクトップでは ShaderBeam", "Шейдерные эффекты того, что вы смотрите; на рабочем столе — ShaderBeam"}},
+{"con modelo", {"with model", "avec modèle", "mit Modell", "有模型", "モデルあり", "с моделью"}},
+{"renderizado neuronal apagado", {"neural rendering off", "rendu neuronal désactivé", "neuronales Rendering aus", "神经渲染已关闭", "ニューラルレンダリング オフ", "нейронный рендеринг выключен"}},
