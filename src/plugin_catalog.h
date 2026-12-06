@@ -275,6 +275,18 @@ inline std::string unmet(const Manifest &m, const Facts &f) {
   return {};
 }
 
+/* the last `key = value` of serve.conf's text for that key, or "" */
+inline std::string serveConfValue(const std::string &text, const std::string &key) {
+  std::istringstream in(text);
+  std::string value;
+  for (std::string line; std::getline(in, line);) {
+    line = trim(line.substr(0, line.find('#')));
+    const size_t eq = line.find('=');
+    if (eq != std::string::npos && trim(line.substr(0, eq)) == key) value = trim(line.substr(eq + 1));
+  }
+  return value;
+}
+
 /* ---------------------------------------------------------------- the catalogue */
 enum class Origin { Ours, ThirdParty };
 enum class Install {
@@ -305,6 +317,7 @@ struct Entry {
   bool enabledByDefault = true;
   std::string display = "any";
   std::vector<std::string> requires_;
+  std::string serveConfKey;  /* a feature that was on serve.conf's switch before it was a plugin: that key stays its switch (on unless `no`) */
 };
 
 /* ours and the third-party tools SpatialHub works with. Plugin manifests installed that are not here are added by
@@ -326,10 +339,11 @@ inline std::vector<Entry> builtinEntries() {
   };
   ours("effects", "Efectos", "Efectos de shader de ReShade sobre juegos, vídeos y el escritorio.", SHP_CATEGORY_EFFECTS, Install::Integrated);
   {
+    /* still built into SpatialHub (its extraction into the spatialhub-backgrounds package is under way); its switch is serve.conf's
+       `fondos`, as it always was */
     Entry &b = ours("backgrounds", "Fondos", "Vídeos de fondo de pantalla, salvapantallas 3D y la pantalla de bloqueo.", SHP_CATEGORY_BACKGROUNDS,
-                    Install::Package);
-    b.package = "spatialhub-backgrounds", b.requires_ = {"desktop:kde"}, b.enabledByDefault = false;
-    b.downloadHow = "spatialhub plugin install backgrounds";
+                    Install::Integrated);
+    b.package = "spatialhub-backgrounds", b.requires_ = {"desktop:kde"}, b.serveConfKey = "fondos";
   }
   {
     Entry &w = ours("workshop", "Taller", "La ventana de ajustes finos de la trama, los perfiles y la cámara (Qt).", SHP_CATEGORY_TOOLS, Install::Package);
@@ -454,14 +468,20 @@ inline std::vector<Item> catalogue(const std::vector<Installed> &inst, const Fac
     Item it;
     it.entry = e;
     it.installed = find(inst, e.id);
-    if (e.install == Install::Integrated) it.state = State::Integrated;
-    else if (it.installed) it.state = it.installed->user ? State::InstalledUser : State::InstalledSystem;
+    if (it.installed) it.state = it.installed->user ? State::InstalledUser : State::InstalledSystem;   /* also one built in that moved out */
+    else if (e.install == Install::Integrated) it.state = State::Integrated;
     else if (detected(e.detect)) it.state = e.origin == Origin::Ours ? State::InstalledSystem : State::Detected;
     Manifest m;
     if (it.installed) m = it.installed->manifest;
     else m.display = e.display, m.requires_ = e.requires_;
     it.unmet = unmet(m, facts);
     const auto c = chosen.find(e.id);
+    if (!e.serveConfKey.empty()) {   /* its old switch rules: the user's settings keep working */
+      it.enabled = serveConfValue(confdir::serveConfText(), e.serveConfKey) != "no";
+      it.hidden = c != chosen.end() && c->second.hidden;
+      out.push_back(std::move(it));
+      continue;
+    }
     const bool byDefault = it.installed ? it.installed->manifest.enabledByDefault && e.enabledByDefault : e.enabledByDefault;
     it.enabled = c != chosen.end() && c->second.enabled >= 0 ? c->second.enabled == 1 : byDefault;
     it.hidden = c != chosen.end() && c->second.hidden;

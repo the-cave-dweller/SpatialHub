@@ -4691,7 +4691,10 @@ static int cmdPlugin(int argc, char **argv) {
     }
     plugins::Choice c = plugins::choices()[id];
     c.enabled = sub == "enable" ? 1 : 0;
-    if (!plugins::setChoice(id, c)) {
+    std::string serveKey, serveErr;   /* a feature with its old serve.conf switch (Fondos: `fondos`) keeps it */
+    for (const plugins::Item &it : items())
+      if (it.entry.id == id) serveKey = it.entry.serveConfKey;
+    if (!serveKey.empty() ? !ajuste::fijarEnServeConf(serveKey, c.enabled ? "si" : "no", &serveErr) : !plugins::setChoice(id, c)) {
       std::fprintf(stderr, "plugin: cannot write %s\n", plugins::choicesPath().c_str());
       return 1;
     }

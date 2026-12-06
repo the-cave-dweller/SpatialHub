@@ -9080,7 +9080,8 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
   if (action == "toggle") {
     plugins::Choice c = plugins::choices()[id];
     c.enabled = it->enabled ? 0 : 1;
-    if (!plugins::setChoice(id, c)) {
+    std::string serveErr;   /* (2.8.0) a feature with its old serve.conf switch (Fondos: `fondos`) keeps it */
+    if (!it->entry.serveConfKey.empty() ? !ajuste::fijarEnServeConf(it->entry.serveConfKey, c.enabled ? "si" : "no", &serveErr) : !plugins::setChoice(id, c)) {
       if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {plugins::choicesPath()});
       return false;
     }
@@ -10319,7 +10320,9 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return false;
   };
   if (id.rfind("plg:", 0) == 0) return pluginpanel::apply(id, sub, frac, soltado, aviso);   /* (2.8.0) a plugin's row */
-  if (id.rfind("plugin:", 0) == 0) return aplicarComplemento(id.substr(7), aviso);   /* (2.8.0) Ajustes › Complementos */
+  /* (2.8.0) Ajustes › Complementos; Fondos' switch there is the same as «Fondos y salvapantallas» (it shows the system's wallpaper again) */
+  if (id == "plugin:toggle:backgrounds") return aplicar("fondos", sub, frac, soltado, juegos, aviso, cerrar);
+  if (id.rfind("plugin:", 0) == 0) return aplicarComplemento(id.substr(7), aviso);
   if (id.rfind("informe:", 0) == 0) return aplicarInforme(id.substr(8), aviso);   /* (v1.18) the bug report */
   /* fold or unfold a section of Ajustes: it is noted and the panel is filled in again */
   if (id.rfind("plegar:", 0) == 0) {
