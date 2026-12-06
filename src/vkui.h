@@ -405,6 +405,8 @@ public:
     bool compactDepthCard = false, compactDepthMissing = false, desktopDepthView = false;
     bool depthDiagnostic = false;
     depthdiag::Divider depthDivider;
+    // How much of the desktop shows through the map of the 2D desktop depth layer, from 0 to 1.
+    float depthImageBlend = depthdiag::kImageBlend;
     struct HeadPosePreview {
       bool visible = false, valid = false;
       float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
@@ -812,6 +814,8 @@ public:
   void nudgePopout(int delta);
   /* the mouse arrives in the window's real pixels and is taken to the virtual space */
   void setDepthThumbnail(const std::vector<uint8_t> &gray, int w, int h, const std::string &status);
+  // The desktop depth layer's map, already in its palette (RGBA).
+  void setDepthImage(std::vector<uint8_t> rgba, int w, int h);
   void setMouse(float x, float y);
   bool stripSide();   /* (v1.77) the strip of letters goes to the side the mouse is nearer to; true if it changes */
   bool interactive() const { return st_.overlayOn || st_.ask || st_.oemAsk; }

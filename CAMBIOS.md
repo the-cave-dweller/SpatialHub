@@ -3,7 +3,7 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 2.6.27 · Fondos y su vídeo en relieve, esqueletos que se asoman por los bordes
+## Versión 2.6.27 · Fondos y su vídeo en relieve, esqueletos que se asoman por los bordes y la vista de profundidad
 
 ### Fondos: «El de pantalla», tu vídeo detrás del salvapantallas y su relieve
 
@@ -24,6 +24,18 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Sin ventanas, solo se asoman por los bordes de la pantalla. Siguen las reglas de antes: nunca dos por la misma ventana ni por el mismo lado, y solo donde no los tapa otra ventana.
 - Los de los bordes salen también con una ventana a pantalla completa y cuando el salvapantallas no puede saber dónde están las ventanas; en esos casos solo faltan los de junto a las ventanas.
 - Probado en CPU (`tools/prueba_skeleton_peek.cpp`): sin ventanas, con una ventana grande en el centro, con varias (algunas pequeñas), en 4:3, en ultrapanorámica, con una ventana a pantalla completa, sin saber las ventanas, con ventanas que se cierran, se mueven o quedan tapadas mientras se asoma, y en un segundo monitor a escala 1,5, cada esqueleto que se asoma está en un borde de la pantalla o en el lado de una ventana de verdad, y dentro de su tamaño. **Sin probar en la pantalla**.
+
+### La vista de depuración de profundidad, con su panel a la izquierda y sus colores
+
+- En el escritorio y en Full 3D, **«Vista de depuración»** ya no cierra el hub. El panel se queda en una columna a la izquierda, como con un vídeo, con la casilla arriba: al quitarla vuelve el menú entero. Antes el hub se cerraba al marcarla y también al desmarcarla, así que no había forma de volver al menú normal desde ahí.
+- Si la vista ya está puesta (con la rueda del mando, con `Ctrl+Mayús+9` o porque cerraste el hub con ella), el hub se abre en esa columna. Si la cierras por fuera (B en el mando, el atajo, un juego que toma la pantalla), el menú vuelve solo.
+- El lado del mapa vuelve a dejar ver la imagen, al 50 % de fábrica: las ventanas se leen y se ve si los cantos del mapa caen sobre los de la imagen. En el escritorio 2D el mapa era un gris opaco, casi blanco, que tapaba las ventanas; en Full 3D, en vídeos y en juegos era el mapa solo.
+- Vuelven sus colores, también en el escritorio: gris para la profundidad (blanco = cerca), **naranja** lo que queda por delante de la pantalla (una ventana adelantada, o lo que sale de un vídeo) y **cian** lo que queda en el plano de la pantalla. En vídeos y juegos el naranja sigue siendo la saliencia. En Full 3D el naranja ya no depende del vídeo que haya de fondo.
+- En la columna hay dos deslizadores: **«Divisor»** mueve la línea entre la imagen y el mapa y **«Ver la imagen»** dice cuánto se ve la imagen sobre el mapa (0 % deja el mapa solo). La línea se sigue arrastrando con el ratón, o con el stick izquierdo y A, y con LT y RT; B cierra la vista.
+- La cara de líneas que enseña la orientación de la cabeza sigue en su esquina, en el escritorio de un monitor 3D.
+- El mapa del escritorio 2D lo pinta el servicio: tras actualizar, reinícialo (`systemctl --user restart odysseyvk-serve`) para ver los colores y la mezcla. Con el servicio de antes todavía en marcha, la casilla del hub ya deja el panel en su columna y lo devuelve al menú.
+- Para pruebas: `ODYSSEYVK_DEPTH_BLEND=0..100` fija la mezcla con que arranca el visor.
+- Probado sin pantalla: la regla del divisor, las órdenes y los colores (`tools/test_depth_diagnostics.cpp`, 43 comprobaciones), el hub y el servicio de verdad en un KWin virtual y aislado (clic en la casilla, columna, deslizadores, cierre por fuera y vuelta al menú) y el sombreador del visor en un compositor aparte, con un escritorio de prueba y con un cuadro de vídeo. **Sin probar en la pantalla**: Full 3D sobre el Odyssey con el hub en su columna, y el mando con la vista abierta.
 
 ## Versión 2.6.25 · Los modos de segunda tarjeta de Neural Forge, con Automática de fábrica
 

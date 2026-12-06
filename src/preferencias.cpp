@@ -378,9 +378,17 @@ int topeCapaDe(float f) {
 }
 int anticipacionDe(float f) { return (int)std::lround(fr01(f) * desk3d::kHeadLeadMax); }
 std::string textoRelieve(float f) { return conDecimal(relieveDe(f), 2); }
-/* (v1.18) the image over the map of the debug view: the last thing set from this panel, in % (-1 = nothing yet: what the
-   viewer says in its state holds) */
-int g_verMezcla = -1;
+/* Where a slider of the depth comparison was dragged to, in %. It rules for a moment, until the viewer or the service
+   publishes it back: after that the row follows them again, so a line dragged on the screen moves its slider too */
+struct DraggedPercent {
+  int value = -1;
+  std::chrono::steady_clock::time_point at{};
+  void set(int percent) { value = percent, at = std::chrono::steady_clock::now(); }
+  int recent() const {
+    return value >= 0 && std::chrono::steady_clock::now() - at < std::chrono::milliseconds(2500) ? value : -1;
+  }
+};
+DraggedPercent g_verMezcla, g_depthBlend;
 int percentOf(float f) { return static_cast<int>(std::lround(fr01(f) * 100.0f)); }
 std::string percentText(float f) { return std::to_string(percentOf(f)) + " %"; }
 std::string textoFantasma(float f) { return conDecimal(fantasmaDe(f) * 100.0, 1) + " %"; }
@@ -1356,11 +1364,47 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
     d.apagado = !abierta && !dep;
     d.ayuda = idioma::tr(abierta ? "El mapa de profundidad en vivo (Ctrl+Mayús+9), con las dos listas a un lado: prueba las redes con el vídeo a la vista."
                                  : "Hace falta un vídeo o un juego en 3D abierto: enseña su mapa de profundidad, en vivo.");
+    /* The comparison's two sliders, in the column: where its line goes and how much of the image shows through the map */
+    auto comparisonSliders = [&](const std::string &dividerValue, const std::string &blendValue) {
+      const auto percent = [](int moved, const std::string &said, float fallback) {
+        return std::clamp(moved >= 0 ? moved : said.empty() || said == "-" ? (int)std::lround(fallback * 100.0f) : std::atoi(said.c_str()), 0, 100);
+      };
+      Hud::ItemPanel mz;
+      mz.tipo = Hud::ItemPanel::Deslizador, mz.rotulo = idioma::tr("Divisor");   /* short: in the column a slider's label has ~110 points */
+      mz.ayuda = idioma::tr("Mueve la línea entre la imagen y el mapa de profundidad");
+      int pct = percent(g_verMezcla.recent(), dividerValue, depthdiag::kCenter);
+      mz.frac = (float)pct / 100.0f, mz.valorTexto = std::to_string(pct) + " %", mz.textoFraccion = percentText;
+      mz.fracDefecto = depthdiag::kCenter;
+      pon(mz, "ver_mezcla");
+      Hud::ItemPanel blend;
+      blend.tipo = Hud::ItemPanel::Deslizador, blend.rotulo = idioma::tr("Ver la imagen");
+      blend.ayuda = idioma::tr("Deja ver la imagen encima del mapa de profundidad: a medias se ve si los cantos del mapa caen en los de la imagen");
+      pct = percent(g_depthBlend.recent(), blendValue, depthdiag::kImageBlend);
+      blend.frac = (float)pct / 100.0f, blend.valorTexto = std::to_string(pct) + " %", blend.textoFraccion = percentText;
+      blend.fracDefecto = depthdiag::kImageBlend;
+      pon(blend, "depth_blend");
+    };
     if (desktop3D || desktop2D) {
-      d.valor = desktopDepthVisible(hub, st.panelOutput);
+      /* The desktop's own view, flat or Full 3D: ticked, the panel stays in its column on the left with this switch at
+         the top, which is the way back to the menu */
+      d.valor = dep || desktopDepthVisible(hub, st.panelOutput);
       d.apagado = false;
       d.ayuda = idioma::tr("Vista de profundidad del escritorio");
+      if (dep) d.nota = idioma::tr("blanco = cerca · naranja = delante de la pantalla · cian = plano de la pantalla");
       pon(d, "desktop-depth-preview");
+      if (dep) {
+        const auto said = [](const std::map<std::string, std::string> &state, const char *key) {
+          const auto it = state.find(key);
+          return it == state.end() ? std::string() : it->second;
+        };
+        const bool flat = said(hub, "desktop_depth_view") == "si" &&
+                          (st.panelOutput.empty() || said(hub, "desktop_depth_output") == st.panelOutput);
+        if (flat) comparisonSliders(said(hub, "desktop_depth_divider"), said(hub, "desktop_depth_blend"));
+        else {
+          const auto viewer = ajuste::leerEstado();
+          comparisonSliders(said(viewer, "ver_mezcla"), said(viewer, "depth_blend"));
+        }
+      }
     } else if (!dep) {
       pon(d, "depuracion");
     } else {
@@ -1402,17 +1446,7 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
         fila(idioma::tr("Cuadros por segundo"), coma(de("fps")));
       }
       // The viewer accepts the standalone divider position through the existing ver_mezcla order.
-      if (conv) {
-        Hud::ItemPanel mz;
-        mz.tipo = Hud::ItemPanel::Deslizador, mz.rotulo = idioma::tr("Divisor");   /* short: in the column a slider's label has ~110 points */
-        mz.ayuda = idioma::tr("Mueve la línea entre la imagen y el mapa de profundidad");
-        const std::string mixValue = de("ver_mezcla");
-        const int pct = std::clamp(g_verMezcla >= 0 ? g_verMezcla : mixValue == "-" ?
-                                      (int)std::lround(depthdiag::kCenter * 100.0f) : std::atoi(mixValue.c_str()), 0, 100);
-        mz.frac = (float)pct / 100.0f, mz.valorTexto = std::to_string(pct) + " %", mz.textoFraccion = percentText;
-        mz.fracDefecto = depthdiag::kCenter;
-        pon(mz, "ver_mezcla");
-      }
+      if (conv) comparisonSliders(de("ver_mezcla"), de("depth_blend"));
     }
   }
 
@@ -7919,13 +7953,24 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   }
   if (id == "ver_mezcla") {   /* (v1.18) live: while dragging too */
     const int pct = (int)std::lround(std::max(0.0f, std::min(1.0f, frac)) * 100.0f);
-    if (pct == g_verMezcla && !soltado) return false;
-    g_verMezcla = pct;
+    if (pct == g_verMezcla.value && !soltado) return false;
+    g_verMezcla.set(pct);
     if (!ajuste::escribir(std::map<std::string, double>(), std::string(), {{"ver_mezcla", std::to_string(pct)}}, &e)) {
       if (aviso) *aviso = e;
       return false;
     }
     if (aviso && soltado) *aviso = idioma::trf("divisor al {} %", {std::to_string(pct)});
+    return true;
+  }
+  if (id == "depth_blend") {   // live as well: the viewer or the service's flat layer takes it
+    const int pct = (int)std::lround(std::clamp(frac, 0.0f, 1.0f) * 100.0f);
+    if (pct == g_depthBlend.value && !soltado) return false;
+    g_depthBlend.set(pct);
+    if (!ajuste::escribir({}, {}, {{"depth_blend", std::to_string(pct)}}, &e)) {
+      if (aviso) *aviso = e;
+      return false;
+    }
+    if (aviso && soltado) *aviso = idioma::trf("la imagen sobre el mapa, al {} %", {std::to_string(pct)});
     return true;
   }
   if (id == "relieve") {

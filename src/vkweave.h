@@ -219,6 +219,8 @@ public:
   // The normalized position of the divider in the standalone comparison.
   void setVerMezcla(float f) { verMezcla_ = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f); }
   float verMezcla() const { return verMezcla_; }
+  // On the map side of that comparison, how much of the image is seen over the map (0 = only the map, 1 = only the image).
+  void setDepthBlend(float f) { depthBlend_ = f < 0.0f ? 0.0f : (f > 1.0f ? 1.0f : f); }
   bool setSaliencia(const uint8_t *s, int lado, std::string *err);
   /* how many refining passes have been drawn and how many were saved because nothing had changed */
   void cuentaAfinado(long *hechos, long *ahorrados) const { *hechos = finoHechos_, *ahorrados = finoAhorrados_; }
@@ -567,6 +569,7 @@ private:
   bool compactDepth_ = false;
   bool verProfundidad_ = false;  /* see setVerProfundidad */
   float verMezcla_ = depthdiag::kCenter;
+  float depthBlend_ = depthdiag::kImageBlend;
   float compactDepthMix_ = depthdiag::kCenter;
   VkImg sal_{};                  /* the saliency's grid (R8), only with the debug view */
   int salLado_ = 0;

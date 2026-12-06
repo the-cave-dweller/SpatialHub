@@ -79,7 +79,8 @@ layout(set = 0, binding = 3) uniform WeaveParams {
     vec4 tun18;    /* xyz: the colour matrix's third row (see tun16) · w (2.4.1) up-and-down motion parallax, Full 3D mode only: how much the head has
                       moved DOWN from where it rests, in half eye distances (0 = still); both eyes the same, see vistaV */
     vec4 tun19;    /* Full 3D desktop composition: x = scene (0 none, 9 SBS wallpaper, 13 screen saver),
-                      y = ordinary video wallpaper, w = scene opacity */
+                      y = ordinary video wallpaper, w = scene opacity ·
+                      z: in the depth comparison, how much of the image shows through the map side (0 = only the map) */
     vec4 rearRect[4];   /* desktop rectangles for the left, right, top and bottom strips */
     vec4 rearFront;  /* the window that occludes it: left, top, right, bottom */
     vec4 rearSample[4]; /* strip width, height and row offset in texture UV, plus the rear window's depth */
@@ -1053,8 +1054,11 @@ void tramar()
        video that does not have two views. */
     if (P.tun2.z == 0.0) {
         if (P.tun11.y == 1.0 && P.tun4.x == 1.0) {
-            vec3 c = gl_FragCoord.x < P.tun11.z * P.res.x
-                   ? depthComparisonSource(fuv) : vec3(texture(uDepth, fuv).r);
+            /* Without weave only the effects read the map: grey (white = near), with the image over it as much as
+               tun19.z says. There is no screen plane or saliency to show there */
+            vec3 c = vec3(texture(uDepth, fuv).r);
+            if (gl_FragCoord.x < P.tun11.z * P.res.x) c = depthComparisonSource(fuv);
+            else if (P.tun19.z > 0.0) c = mix(c, depthComparisonSource(fuv), clamp(P.tun19.z, 0.0, 1.0));
             o = vec4(toPanel(c), 1.0);
             return;
         }
@@ -1093,9 +1097,10 @@ void tramar()
     if (P.tun6.w == 3.0) { o = vec4(texture(uSrc, vec2(u, v)).rgb, 1.0); return; }
 
     /* Depth debug view (v1.12, Ctrl+Shift+9): instead of the two views, the same image to both eyes (it is seen flat,
-       without relief). Grey = the depth the weave uses, already refined and with the signs rested (white = near); orange =
-       where the saliency weighs, which is the one that chooses the plane in Auto (relative to that estimation's point that
-       weighs most); cyan = what falls on the screen plane (tun4.z), what stays still and sharp. */
+       without relief). Left of the line (tun11.z), the image as it arrives; right of it, the map. Grey = the depth the
+       weave uses, already refined and with the signs rested (white = near); orange = where the saliency weighs, which is
+       the one that chooses the plane in Auto (relative to that estimation's point that weighs most); cyan = what falls on
+       the screen plane (tun4.z), what stays still and sharp. */
     if (P.tun11.y == 1.0 && P.tun4.x == 1.0) {
         if (gl_FragCoord.x < P.tun11.z * P.res.x) {
             o = vec4(toPanel(depthComparisonSource(fuv)), 1.0);
@@ -1103,9 +1108,14 @@ void tramar()
         }
         float d = P.tun10.y == 1.0 ? profFuente(fuv, 1.0, 1.0) : texture(uDepth, fuv).r;
         vec3 c = vec3(d);
-        float sal = texture(uSal, fuv).r;
-        c = mix(c, vec3(1.0, 0.45, 0.05) * (0.3 + 0.7 * d), 0.85 * smoothstep(0.15, 0.85, sal));   /* with its shadow */
+        /* On the desktop there is no saliency (uSal carries its wallpaper video): orange is what stands ahead of the
+           screen plane, a window brought forward or what comes out of a video */
+        float relief = kScenes ? smoothstep(0.016, 0.040, d - P.tun4.z) : smoothstep(0.15, 0.85, texture(uSal, fuv).r);
+        c = mix(c, vec3(1.0, 0.45, 0.05) * (0.3 + 0.7 * d), 0.85 * relief);   /* with its shadow */
         c = mix(c, vec3(0.0, 0.85, 1.0), 0.9 * (1.0 - smoothstep(0.008, 0.016, abs(d - P.tun4.z))));
+        /* and the source's image on top, as much as tun19.z says (0 = only the map; 1 = only the image): half way one
+           sees whether the map's edges fall on the image's edges */
+        if (P.tun19.z > 0.0) c = mix(c, depthComparisonSource(fuv), clamp(P.tun19.z, 0.0, 1.0));
         o = vec4(toPanel(c), 1.0);
         return;
     }
