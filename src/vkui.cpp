@@ -6091,8 +6091,11 @@ void Hud::dibujaPanel(int vw, int vh) {
       videoDropdownRowHeight_ = hOp;
       videoDropdownMaxScroll_ = (float)(rows - visibleRows) * hOp;
       float &scroll = st_.despCorrida[0];
-      if (lastVideoDropdown != st_.desplegado && it.elegido >= 0)
+      if (lastVideoDropdown != st_.desplegado && it.elegido >= 0) {
         scroll = (float)std::max(0, it.elegido - (int)visibleRows / 2) * hOp;
+        /* (2.6.17) and the controller's ring starts on the one in use, not on the first in sight */
+        if (st_.pad) st_.padHit = (int)HitPanelItem, st_.padItem = st_.desplegado, st_.padSub = 100 + it.elegido;
+      }
       scroll = std::clamp(scroll, 0.0f, videoDropdownMaxScroll_);
       panelDropdownFirst_ = (size_t)(scroll / hOp);
     }
@@ -7235,6 +7238,28 @@ bool Hud::padMove(int dx, int dy) {
     padHome();
     return true;
   }
+  /* (2.6.17) in a list by groups (the screen saver's «Qué sale»: nineteen scenes before the videos), left and right go to the group before
+     and to the next one, whose first option comes to the top */
+  if (videoDropdownRow_ >= 0 && st_.desplegado == videoDropdownRow_ && t[(size_t)cur].group == 12 && dx != 0 && dy == 0) {
+    const auto &options = st_.items[(size_t)videoDropdownRow_];
+    const int at = t[(size_t)cur].sub - 100, n = (int)options.opciones.size();
+    auto heads = [&](int i) { return i >= 0 && (size_t)i < options.captions.size() && !options.captions[(size_t)i].empty(); };
+    int to = -1;
+    if (dx > 0) {
+      for (int i = at + 1; i < n && to < 0; i++)
+        if (heads(i)) to = i;
+    } else {
+      int start = at;
+      while (start > 0 && !heads(start)) start--;
+      for (int i = (start < at ? start : at - 1); i >= 0 && to < 0; i--)
+        if (heads(i)) to = i;
+    }
+    while (to >= 0 && to < n && (size_t)to < options.estadosOpc.size() && options.estadosOpc[(size_t)to] == 2) to++;   /* in grey: the one after it */
+    if (to < 0 || to >= n) return false;
+    st_.despCorrida[0] = std::clamp((float)to * videoDropdownRowHeight_, 0.0f, videoDropdownMaxScroll_);
+    st_.padHit = (int)HitPanelItem, st_.padItem = videoDropdownRow_, st_.padSub = 100 + to;
+    return true;
+  }
   if (videoDropdownRow_ >= 0 && st_.desplegado == videoDropdownRow_ && t[(size_t)cur].group == 12 && dy != 0) {
     const auto &options = st_.items[(size_t)videoDropdownRow_];
     const int first = (int)panelDropdownFirst_, count = (int)panelDespOpc_.size();
@@ -7861,6 +7886,8 @@ void Hud::drawPadHints(int vw, int vh, const float accent[3]) {
   hints.push_back({ok, idioma::tr(st_.panel && st_.padCarousel ? "Jugar" : "Elegir")});
   hints.push_back({back, idioma::tr(menuOpen || (st_.panel && st_.desdePastilla) ? "Atrás" : "Cerrar")});
   hints.push_back({padGuideDirections(), idioma::tr("Navegar")});
+  if (st_.panel && st_.desplegado >= 0 && (size_t)st_.desplegado < st_.items.size() && !st_.items[(size_t)st_.desplegado].captions.empty())
+    hints.push_back({std::string(idioma::tr("‹")) + " " + idioma::tr("›"), idioma::tr("Cambiar de grupo")});   /* (2.6.17) left and right */
   if (st_.panel && st_.padCarousel) {
     hints.push_back({padGuideButton(pad::Y), idioma::tr("Cuadrícula")});
     hints.push_back({triggers, idioma::tr("Girar")});

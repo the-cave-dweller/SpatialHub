@@ -1757,6 +1757,7 @@ T = {
 "Igual en todas las pantallas": ("The same on every display", "Identique sur tous les écrans", "Auf allen Bildschirmen gleich", "所有显示器相同", "すべてのディスプレイで共通"),
 "El fondo de bloqueo que tengas puesto en Plasma": ("The lock screen wallpaper you have set in Plasma", "Le fond de l'écran de verrouillage défini dans Plasma", "Der in Plasma eingestellte Sperrbildschirm-Hintergrund", "你在 Plasma 中设置的锁屏壁纸", "Plasma で設定しているロック画面の壁紙"),
 "Escena: {}": ("Scene: {}", "Scène : {}", "Szene: {}", "场景：{}", "シーン：{}"),
+"Cambiar de grupo": ("Change group", "Changer de groupe", "Gruppe wechseln", "切换分组", "グループを切り替え"),
 }
 
 from traducciones_ru import RU
