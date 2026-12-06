@@ -441,6 +441,18 @@ private:
   float nativeColour_ = 1.0f;   /* how much of each eye's colour is converted before the weave */
   float colourM_[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   /* to what: panel_colour.h, by rows */
   float nativeParts_ = 0.0f;   /* 1 the workshop's three parts; over 1, the test's two sides (hdr_eyes.h) */
+  /* (2.7.5) the preview's colour as the weave gives it (shaders/vista_colour.frag): the preview is copied into `vistaTmp_` and drawn from it
+     onto the screen with the weave's contrast and toPanel, without its interleave */
+  VkImg vistaTmp_;
+  VkDescriptorSetLayout vistaSetLay_ = VK_NULL_HANDLE;
+  VkDescriptorPool vistaPool_ = VK_NULL_HANDLE;
+  VkDescriptorSet vistaSet_ = VK_NULL_HANDLE;
+  VkPipelineLayout vistaLay_ = VK_NULL_HANDLE;
+  VkPipeline vistaPipe_ = VK_NULL_HANDLE;
+  bool vistaColourFailed_ = false;
+  bool vistaColourWanted() const;
+  bool prepareVistaColour(VkExtent2D size);
+  void destroyVistaColour();
   bool nativeOff_ = false;   /* its pass could not be made: not tried again */
   bool createNativeOut(std::string *err);
   bool prepareNativeOut(int w, int h, std::string *err);
@@ -587,7 +599,7 @@ private:
   void hazAlUbo(uint8_t *dst) const;
   bool swapCopiable_ = false;
   VkImg blanco_{};
-  void pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo, const VkImg &fuente, VkImage conEfectos);
+  void pintarVista(VkCommandBuffer cb, VkImage destino, VkImageView destinoView, VkExtent2D lienzo, const VkImg &fuente, VkImage conEfectos);
   VkImg black_{};          /* spare in case there is no source yet */
   VkImg corrA_{};          /* neutral if there are no files */
   VkImg corrB_{};

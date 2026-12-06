@@ -10,6 +10,7 @@
 #include "hud_vert_sp.h"
 #include "weave_frag_sp.h"
 #include "native_out_frag_sp.h"
+#include "vista_colour_frag_sp.h"
 #include "weave_vert_sp.h"
 
 #include <algorithm>
@@ -489,6 +490,7 @@ void VkWeave::drawNativeOut(VkCommandBuffer cb, uint32_t idx) {
 void VkWeave::destroySwapchain() {
   if (!dev_) return;
   destroyNativeOut();
+  destroyVistaColour();
   for (VkImageView v : views_)
     if (v) vkDestroyImageView(dev_->device(), v, nullptr);
   views_.clear();
@@ -1858,7 +1860,102 @@ void VkWeave::fillUbo(uint8_t *dst) {
 /* (v1.18) the effects view: in the hole (in pixels of the swapchain image) the whole game at its proportion, black in what
    is left over, the left half from the source and the right one from the effects' output (or from the source, without
    them), and a white line in the middle. All copies on the card */
-void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo, const VkImg &fuente, VkImage conEfectos) {
+/* (2.7.5) the weave's colour terms on the flat preview (shaders/vista_colour.frag), under the same conditions the weave puts them on what it
+   draws: toPanel whenever the window is in HDR10 (the weave converts every picture, woven or flat, the same way), and the contrast only
+   where it weaves (tun2.z: in 2D, with the CRT or with 3D off it does not, and then neither does the preview). Nothing to do: the copy
+   goes straight to the screen, as before */
+bool VkWeave::vistaColourWanted() const {
+  const bool panel = nativeOut_ && nativeColour_ > 0.0f;
+  const bool contrast = tune_.weave && !vistaSoloIzq_ && tune_.contrast != 1.0f;
+  return !vistaColourFailed_ && (panel || contrast);
+}
+
+void VkWeave::destroyVistaColour() {
+  if (!dev_) return;
+  if (vistaTmp_.valid()) dev_->destroyImg(vistaTmp_);
+  vistaTmp_ = VkImg{};
+  if (vistaPipe_) vkDestroyPipeline(dev_->device(), vistaPipe_, nullptr);
+  if (vistaLay_) vkDestroyPipelineLayout(dev_->device(), vistaLay_, nullptr);
+  if (vistaPool_) vkDestroyDescriptorPool(dev_->device(), vistaPool_, nullptr);
+  if (vistaSetLay_) vkDestroyDescriptorSetLayout(dev_->device(), vistaSetLay_, nullptr);
+  vistaPipe_ = VK_NULL_HANDLE, vistaLay_ = VK_NULL_HANDLE, vistaPool_ = VK_NULL_HANDLE, vistaSetLay_ = VK_NULL_HANDLE, vistaSet_ = VK_NULL_HANDLE;
+}
+
+bool VkWeave::prepareVistaColour(VkExtent2D size) {
+  if (vistaTmp_.valid() && vistaPipe_ && vistaTmp_.w == (int)size.width && vistaTmp_.h == (int)size.height) return true;
+  const VkDevice device = dev_->device();
+  std::string e;
+  const auto fail = [&](const std::string &what) {
+    std::fprintf(stderr, "[efectos] the preview's colour as the weave's cannot be made (%s): the preview goes as it came\n", what.c_str());
+    destroyVistaColour();
+    vistaColourFailed_ = true;
+    return false;
+  };
+  if (vistaTmp_.valid()) dev_->destroyImg(vistaTmp_), vistaTmp_ = VkImg{};
+  if (!dev_->createImage((int)size.width, (int)size.height, fmt_, VK_IMAGE_USAGE_SAMPLED_BIT, vistaTmp_, &e)) return fail("its image: " + e);
+  if (!vistaPipe_) {
+    VkDescriptorSetLayoutBinding b{};
+    b.binding = 0, b.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, b.descriptorCount = 1, b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    li.bindingCount = 1, li.pBindings = &b;
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+    VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pi.maxSets = 1, pi.poolSizeCount = 1, pi.pPoolSizes = &ps;
+    VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48};
+    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    if (vkCreateDescriptorSetLayout(device, &li, nullptr, &vistaSetLay_) != VK_SUCCESS || vkCreateDescriptorPool(device, &pi, nullptr, &vistaPool_) != VK_SUCCESS)
+      return fail("descriptors");
+    pli.setLayoutCount = 1, pli.pSetLayouts = &vistaSetLay_, pli.pushConstantRangeCount = 1, pli.pPushConstantRanges = &pc;
+    ai.descriptorPool = vistaPool_, ai.descriptorSetCount = 1, ai.pSetLayouts = &vistaSetLay_;
+    if (vkCreatePipelineLayout(device, &pli, nullptr, &vistaLay_) != VK_SUCCESS || vkAllocateDescriptorSets(device, &ai, &vistaSet_) != VK_SUCCESS) return fail("layout");
+    VkShaderModule vs = makeModule(device, weaveVertSpv, weaveVertSpv_len, &e);
+    VkShaderModule fs = makeModule(device, vistaColourFragSpv, vistaColourFragSpv_len, &e);
+    VkPipelineShaderStageCreateInfo st[2]{};
+    st[0].sType = st[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT, st[0].module = vs, st[0].pName = "main";
+    st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT, st[1].module = fs, st[1].pName = "main";
+    VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    ri.colorAttachmentCount = 1, ri.pColorAttachmentFormats = &fmt_;
+    VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vp.viewportCount = vp.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL, rs.cullMode = VK_CULL_MODE_NONE, rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState cba{};
+    cba.colorWriteMask = 0xF;
+    VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cbs.attachmentCount = 1, cbs.pAttachments = &cba;
+    VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dsi{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dsi.dynamicStateCount = 2, dsi.pDynamicStates = dyn;
+    VkGraphicsPipelineCreateInfo gpi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gpi.pNext = &ri, gpi.stageCount = 2, gpi.pStages = st, gpi.pVertexInputState = &vin, gpi.pInputAssemblyState = &ia, gpi.pViewportState = &vp;
+    gpi.pRasterizationState = &rs, gpi.pMultisampleState = &ms, gpi.pDepthStencilState = &ds, gpi.pColorBlendState = &cbs, gpi.pDynamicState = &dsi,
+    gpi.layout = vistaLay_;
+    const VkResult r = vs && fs ? vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &gpi, nullptr, &vistaPipe_) : VK_ERROR_UNKNOWN;
+    if (vs) vkDestroyShaderModule(device, vs, nullptr);
+    if (fs) vkDestroyShaderModule(device, fs, nullptr);
+    if (r != VK_SUCCESS) return fail(std::string("pipeline: ") + vkResultName(r));
+  }
+  VkDescriptorImageInfo ii{dev_->sampler(), vistaTmp_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  w.dstSet = vistaSet_, w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, w.pImageInfo = &ii;
+  vkUpdateDescriptorSets(device, 1, &w, 0, nullptr);
+  std::printf("[efectos] the preview gets the weave's colour (%s%s)\n", nativeOut_ && nativeColour_ > 0.0f ? "the panel's in HDR10" : "",
+              tune_.weave && tune_.contrast != 1.0f ? ", the contrast" : "");
+  return true;
+}
+
+void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destinoFinal, VkImageView destinoView, VkExtent2D lienzo, const VkImg &fuente, VkImage conEfectos) {
+  /* (2.7.5) with the weave's colour terms on, the copies go to vistaTmp_ and from it to the screen through vista_colour.frag */
+  const bool colour = destinoView != VK_NULL_HANDLE && vistaColourWanted() && prepareVistaColour(lienzo);
+  const VkImage destino = colour ? vistaTmp_.img : destinoFinal;
   const float W = (float)lienzo.width, H = (float)lienzo.height;
   int rx = (int)std::lround(vista_[0] * W), ry = (int)std::lround(vista_[1] * H);
   int rw = (int)std::lround(vista_[2] * W), rh = (int)std::lround(vista_[3] * H);
@@ -1874,8 +1971,36 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
      place */
   const int md = std::max(ix + 2, std::min(ix + iw - 2, (int)std::lround(vista_[4] * W)));
   const int mf = std::max(1, std::min(fuente.w - 1, (int)std::lround((double)(md - ix) * fuente.w / std::max(1, iw))));
-  barrier(cb, destino, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-          VK_ACCESS_TRANSFER_WRITE_BIT);
+  if (colour) barrier(cb, destino, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+  else barrier(cb, destino, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+               VK_ACCESS_TRANSFER_WRITE_BIT);
+  /* from the copies in vistaTmp_ to the screen, in the rectangle they cover, with the weave's colour terms */
+  auto colourPass = [&](int x0, int y0, int x1, int y1) {
+    barrier(cb, destino, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    att.imageView = destinoView, att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, lienzo}, ri.layerCount = 1, ri.colorAttachmentCount = 1, ri.pColorAttachments = &att;
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+    vkCmdBeginRendering(cb, &ri);
+    const VkViewport vpc{0.0f, 0.0f, (float)lienzo.width, (float)lienzo.height, 0.0f, 1.0f};
+    const VkRect2D box{{x0, y0}, {(uint32_t)std::max(0, x1 - x0), (uint32_t)std::max(0, y1 - y0)}}, whole{{0, 0}, lienzo};
+    vkCmdSetViewport(cb, 0, 1, &vpc);
+    vkCmdSetScissor(cb, 0, 1, &box);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vistaPipe_);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vistaLay_, 0, 1, &vistaSet_, 0, nullptr);
+    float push[12];
+    const float k = nativeOut_ ? nativeColour_ : 0.0f;
+    for (int r = 0; r < 3; r++) push[r * 4] = colourM_[r * 3], push[r * 4 + 1] = colourM_[r * 3 + 1], push[r * 4 + 2] = colourM_[r * 3 + 2];
+    push[3] = k, push[7] = nativeOut_ ? nativeParts_ : 0.0f, push[11] = tune_.weave && !vistaSoloIzq_ ? tune_.contrast : 1.0f;
+    vkCmdPushConstants(cb, vistaLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdSetScissor(cb, 0, 1, &whole);
+    vkCmdEndRendering(cb);
+  };
   auto copia = [&](VkImage desde, int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1, VkFilter filtro) {
     VkImageBlit bl{};
     bl.srcSubresource = bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -1887,6 +2012,7 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
     /* (v1.23) the depth view with its line: on the left the source, on the right what the weave already painted */
     copia(fuente.img, 0, 0, mf, fuente.h, ix, iy, md, iy + ih, VK_FILTER_LINEAR);
     if (blanco_.valid()) copia(blanco_.img, 0, 0, 1, 1, md - 1, iy, md + 1, iy + ih, VK_FILTER_NEAREST);
+    if (colour) return colourPass(ix, iy, md + 1, iy + ih);
     barrier(cb, destino, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     return;
@@ -1903,6 +2029,7 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
     copia(conEfectos ? conEfectos : fuente.img, me, 0, ew, eh, md, iy, ix + iw, iy + ih, VK_FILTER_LINEAR);
     if (blanco_.valid()) copia(blanco_.img, 0, 0, 1, 1, md - 1, iy, md + 1, iy + ih, VK_FILTER_NEAREST);
   }
+  if (colour) return colourPass(rx, ry, rx + rw, ry + rh);
   barrier(cb, destino, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
           VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 }
@@ -2257,7 +2384,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   if (conVista) {
     VkImg generado;   /* the generated frame, as the view's source: its image and its size */
     generado.img = fuenteGeneradaImg_, generado.w = fuenteGeneradaW_, generado.h = fuenteGeneradaH_;
-    pintarVista(cb, nativeOut_ ? present_.img : imgs_[idx], ext_, genConImg ? generado : *fuenteImg, efectos_.vistaSalida() ? efectos_.imagenSalida() : VK_NULL_HANDLE);
+    pintarVista(cb, nativeOut_ ? present_.img : imgs_[idx], nativeOut_ ? present_.view : views_[idx], ext_, genConImg ? generado : *fuenteImg, efectos_.vistaSalida() ? efectos_.imagenSalida() : VK_NULL_HANDLE);
   }
 
   /* pass 2: the interface on top, keeping what was drawn */
@@ -2625,7 +2752,7 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
 
     /* (v1.18) the effects view comes out in the capture too, as on the screen */
     if (!copiaPura && vista_[2] > 0.0f && vista_[3] > 0.0f && !fuenteGenerada_ && !keep_.empty() && keep_.back().img.valid())
-      pintarVista(cb, tgt.img, ext, keep_.back().img,
+      pintarVista(cb, tgt.img, tgt.view, ext, keep_.back().img,
                   keep_.back().gen == efectosGen_ && efectos_.vistaSalida() ? efectos_.imagenSalida() : VK_NULL_HANDLE);
 
     if (!hud_.empty() && atlas_.valid()) {

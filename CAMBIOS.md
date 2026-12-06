@@ -8,6 +8,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 ### Vista previa: la raya llega casi al otro borde, el panel se aparta y se ven los cuadros por segundo
 
 - La raya de la vista previa (efectos, profundidad y reescalado) se mueve por toda la pantalla, casi hasta cada borde, con el ratón o con los gatillos. Cuando se acerca a la columna del hub, la columna se desliza fuera de la pantalla y vuelve sola cuando la raya se aleja.
+- La vista previa lleva el mismo color que la imagen normal: con la pantalla en HDR, el visor pasa cada imagen al color del panel (y en 3D le pone el contraste), y la vista previa se copiaba sin eso, con un leve tinte en los colores saturados (los grises quedaban igual). Ahora recibe los mismos ajustes de color, sin la trama del 3D; en 2D, sin 3D o en el CRT, solo lo que el visor pone ahí también.
 - Sobre los rótulos de la raya salen los cuadros por segundo que llegan del juego o del vídeo y, con el renderizado neuronal del visor encendido, lo que tarda la red en la tarjeta. Así se ve lo que cuesta mientras se compara.
 
 ### Renderizado neuronal del visor: «Completa» en 4K funciona y un fallo ya no congela el vídeo

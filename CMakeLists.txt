@@ -111,6 +111,7 @@ set(SP_FILES
   "hud.frag|hudFragSpv"
   "cursor.frag|cursorFragSpv"
   "native_out.frag|nativeOutFragSpv"
+  "vista_colour.frag|vistaColourFragSpv"
   "mesh.vert|meshVertSpv"
   "mesh.frag|meshFragSpv"
   "card.vert|cardVertSpv"
