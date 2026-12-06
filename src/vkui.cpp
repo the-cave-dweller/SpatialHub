@@ -376,6 +376,18 @@ bool Hud::buildAtlas(std::string *err) {
       }
     cupo = subir(size, size, disc, &padLauncherDisc_) && cupo;
   }
+  /* the launcher's outer glow: a disc drawn larger than what it lights, so that only its fading rim shows around it */
+  {
+    constexpr int size = 128;
+    std::vector<uint8_t> glow((size_t)size * size);
+    for (int y = 0; y < size; ++y)
+      for (int x = 0; x < size; ++x) {
+        const float d = std::hypot(x + 0.5f - size * 0.5f, y + 0.5f - size * 0.5f) / (size * 0.5f - 1.0f);
+        const float k = std::clamp((1.0f - d) / (1.0f - kSoftDiscCore), 0.0f, 1.0f);
+        glow[(size_t)y * size + x] = (uint8_t)std::lround(255.0f * k * k * (3.0f - 2.0f * k));
+      }
+    cupo = subir(size, size, glow, &softDisc_) && cupo;
+  }
   /* (1.98) the controller's focus ring: the card's rounded box less the same one 4 points inside it, so that stretched with mask9
      the stroke stays as thick along the sides as at the corners */
   {
@@ -3784,19 +3796,34 @@ void Hud::drawPadLauncher(int vw, int vh) {
     return;
   }
   askPanel_ = {vw - margin - diameter, vh - margin - diameter, diameter, diameter};
-  const float enter = anima(clv(170), 1.0f, 0.061f, 1.0f, 0.0f);
+  const bool closing = st_.padLauncher.closing;
+  const float enter = anima(clv(170), closing ? 0.0f : 1.0f, closing ? 0.034f : 0.061f, 1.0f, 0.0f);
   const float size = diameter * (0.90f + 0.10f * enter), s = size / 352.0f;
   const float x = askPanel_.x + diameter * 0.5f, y = askPanel_.y + diameter * 0.5f + (1.0f - enter) * 8.0f;
-  alfaGlobal_ *= 0.18f + 0.82f * enter;
+  // Going out it fades to nothing; coming in it starts faintly visible, as before.
+  alfaGlobal_ *= closing ? enter : 0.18f + 0.82f * enter;
   const Rect disc{x - size * 0.5f, y - size * 0.5f, size, size};
   float accent[3];
   pillAccent(accent);
+  // The close button's soft red, the same as the settings' dangerous buttons.
+  const float red[3] = {0.82f, 0.33f, 0.36f}, redLight[3] = {1.0f, 0.56f, 0.56f};
   fuente_ = hayBarlow_ ? 2 : 0;
   const float inset = 1.5f * s;
-  icono(disc, padLauncherDisc_, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.98f);
-  const auto buttonDisc = [this](Rect r, uint32_t color, float alpha) {
-    icono(r, padLauncherDisc_, canal(color, 0), canal(color, 1), canal(color, 2), alpha);
+  // A light of that radius around a circle: only the fading rim of the soft disc is left outside it.
+  const auto halo = [this](float cx, float cy, float radius, float reach, const float color[3], float alpha) {
+    if (alpha <= 0.003f) return;
+    const float outer = radius + reach;
+    icono({cx - outer, cy - outer, 2.0f * outer, 2.0f * outer}, softDisc_, color[0], color[1], color[2], alpha);
   };
+  // The stick, eased so the dot glides and the glows fade instead of jumping with each reading.
+  float stickX = st_.padLauncher.stickX, stickY = st_.padLauncher.stickY;
+  if (const float length = std::hypot(stickX, stickY); length > 1.0f) stickX /= length, stickY /= length;
+  const float dotX = anima(clv(173, 0), stickX, 0.032f, 2.0f, 0.0f), dotY = anima(clv(173, 1), stickY, 0.032f, 2.0f, 0.0f);
+  const float dotShown = anima(clv(173, 2), std::hypot(stickX, stickY) > 0.10f ? 1.0f : 0.0f, 0.075f, 1.0f, 0.0f);
+  // The menu's own edge glows a little, more while it comes in; scaled by `enter` so the light under the still faint disc
+  // does not show through it.
+  halo(x, y, size * 0.5f, 21.0f * s, accent, (0.75f + 0.25f * (1.0f - enter)) * enter);
+  icono(disc, padLauncherDisc_, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.98f);
   std::string title;
   for (const auto &entry : padlauncher::entries) {
     if (!st_.padLauncher.shows(entry.action)) continue;
@@ -3818,29 +3845,37 @@ void Hud::drawPadLauncher(int vw, int vh) {
         break;
       default: break;
     }
-    const float cx = x + entry.x * 121.0f * s, cy = y + entry.y * 121.0f * s;
-    const Rect button{cx - 30.0f * s, cy - 30.0f * s, 60.0f * s, 60.0f * s};
+    const bool close = entry.action == Action::Desktop;
+    const float *tint = close ? red : accent, *edge = close ? redLight : accent;
     const bool chosen = entry.action == st_.padLauncher.selected;
     const float selected = anima(clv(171, (uint64_t)entry.action), chosen ? 1.0f : 0.0f, 0.050f);
-    if (selected > 0.0f) {
-      icono(button, padLauncherDisc_, accent[0], accent[1], accent[2], selected);
-    }
-    buttonDisc({button.x + inset, button.y + inset, button.w - 2.0f * inset, button.h - 2.0f * inset}, pal_.control, 1.0f);
-    if (selected > 0.0f)
-      icono({button.x + inset, button.y + inset, button.w - 2.0f * inset, button.h - 2.0f * inset},
-            padLauncherDisc_, accent[0], accent[1], accent[2], selected * 0.28f);
+    // The glow follows the eased stick, so a button lights up as the dot nears it and before it is chosen.
+    const float nearness = padlauncher::proximity(entry, dotX, dotY);
+    const float glow = anima(clv(172, (uint64_t)entry.action), std::max(chosen ? 1.0f : 0.0f, 0.72f * nearness), 0.060f);
+    const float grow = 1.0f + 0.07f * selected + 0.03f * glow, radius = 30.0f * s * grow;
+    const float cx = x + entry.x * 121.0f * s, cy = y + entry.y * 121.0f * s;
+    const Rect button{cx - radius, cy - radius, 2.0f * radius, 2.0f * radius};
+    const Rect face{button.x + inset, button.y + inset, button.w - 2.0f * inset, button.h - 2.0f * inset};
+    halo(cx, cy, radius, 15.0f * s, tint, (close ? 0.16f : 0.0f) + (close ? 0.80f : 0.92f) * glow);
+    if (selected > 0.0f) icono(button, padLauncherDisc_, edge[0], edge[1], edge[2], selected);
+    icono(face, padLauncherDisc_, canal(pal_.control, 0), canal(pal_.control, 1), canal(pal_.control, 2), 1.0f);
+    if (close) icono(face, padLauncherDisc_, red[0], red[1], red[2], 0.78f + 0.22f * glow);
+    else if (selected > 0.0f) icono(face, padLauncherDisc_, accent[0], accent[1], accent[2], selected * 0.28f);
     if (chosen) title = name;
+    const float g = s * grow;
     if (entry.action == Action::Steam) {
-      icono({cx - 10.0f * s, cy - 17.0f * s, 20.0f * s, 20.0f * s}, icon, 0.94f, 0.95f, 0.98f, 0.90f);
-      text("Steam", cx, cy + 5.0f * s, 10.0f * s, 0.94f, 0.95f, 0.98f, 1.0f, true);
+      icono({cx - 10.0f * g, cy - 17.0f * g, 20.0f * g, 20.0f * g}, icon, 0.94f, 0.95f, 0.98f, 0.90f);
+      text("Steam", cx, cy + 5.0f * g, 10.0f * g, 0.94f, 0.95f, 0.98f, 1.0f, true);
     } else if (entry.action == Action::VideoFormat) {
       const float ground[] = {canal(pal_.control, 0), canal(pal_.control, 1), canal(pal_.control, 2)};
-      paisaje({cx - 16.5f * s, cy - 9.0f * s, 15.0f * s, 18.0f * s}, 0.5f, 0.9f, 3.0f * s, ground, accent);
-      paisaje({cx + 1.5f * s, cy - 9.0f * s, 15.0f * s, 18.0f * s}, 0.5f, 0.9f, 3.0f * s, ground, accent);
+      paisaje({cx - 16.5f * g, cy - 9.0f * g, 15.0f * g, 18.0f * g}, 0.5f, 0.9f, 3.0f * g, ground, accent);
+      paisaje({cx + 1.5f * g, cy - 9.0f * g, 15.0f * g, 18.0f * g}, 0.5f, 0.9f, 3.0f * g, ground, accent);
     } else if (entry.action == Action::Fps && st_.padLauncher.fpsOn) {
-      icono({cx - 14.0f * s, cy - 14.0f * s, 28.0f * s, 28.0f * s}, icon, accent[0], accent[1], accent[2], 1.0f);
+      icono({cx - 14.0f * g, cy - 14.0f * g, 28.0f * g, 28.0f * g}, icon, accent[0], accent[1], accent[2], 1.0f);
+    } else if (close) {
+      icono({cx - 14.0f * g, cy - 14.0f * g, 28.0f * g, 28.0f * g}, icon, 1.0f, 0.97f, 0.97f, 0.92f + 0.08f * selected);
     } else {
-      icono({cx - 14.0f * s, cy - 14.0f * s, 28.0f * s, 28.0f * s}, icon, 0.94f, 0.95f, 0.98f, 0.80f + 0.20f * selected);
+      icono({cx - 14.0f * g, cy - 14.0f * g, 28.0f * g, 28.0f * g}, icon, 0.94f, 0.95f, 0.98f, 0.80f + 0.20f * selected);
     }
   }
   if (title.empty()) title = idioma::tr("Mueve el stick izquierdo");
@@ -3849,6 +3884,13 @@ void Hud::drawPadLauncher(int vw, int vh) {
   if (appChosen) textoCabe(st_.desktop3DApp, x, y + 5.0f * s, 12.0f * s, 174.0f * s, 0.83f, 0.88f, 0.95f, 1.0f, true);
   text(idioma::tr(st_.padConfirmEast ? "B para elegir · A para volver" : "A para elegir · B para volver"),
        x, y + (appChosen ? 27.0f : 9.0f) * s, 11.5f * s, 0.72f, 0.77f, 0.83f, 1.0f, true);
+  // Where the stick is: a small dot that travels from the centre to the ring of buttons and fades out at rest.
+  if (dotShown > 0.003f) {
+    const float px = x + dotX * 84.0f * s, py = y + dotY * 84.0f * s, r = (4.5f + 1.5f * dotShown) * s;
+    const float white[3] = {0.96f, 0.97f, 1.0f};
+    halo(px, py, r + 1.0f, 7.0f * s, accent, 0.85f * dotShown);
+    icono({px - r, py - r, 2.0f * r, 2.0f * r}, padLauncherDisc_, white[0], white[1], white[2], 0.95f * dotShown);
+  }
 }
 
 void Hud::drawGamepadTest(Rect area, const std::string &deviceLabel) {
@@ -7372,6 +7414,7 @@ void Hud::drawGameHints(int vw, int vh) {
 
 Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::vector<PadHint> &hints, bool game) {
   const int font = fuente_;
+  const float restoreAlpha = alfaGlobal_;
   fuente_ = hayBarlow_ ? 1 : 0;
   const std::string back = game ? idioma::tr("Vista") : padGuideButton(pad::View);
   const bool folded = game ? st_.padGameGuide == pad::GameGuideView::Folded : st_.padGuideCollapsed;
@@ -7393,17 +7436,35 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
     mask9(rect, 1, 12.0f * scale, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.97f);
     mask9(rect, 2, 12.0f * scale, accent[0], accent[1], accent[2], 0.42f);
   };
-  if (folded) {
-    const float glyph = 20.0f * scale, glyphWidth = padGlyph(back, 0.0f, 0.0f, glyph, false);
-    const float w = glyphWidth + (game ? 62.0f : 41.0f) * scale, h = 38.0f * scale;
-    const Rect chip{box.x + box.w - w, center - h * 0.5f, w, h};
-    card(chip);
+  const auto smooth = [](float e0, float e1, float v) {
+    const float k = std::clamp((v - e0) / (e1 - e0), 0.0f, 1.0f);
+    return k * k * (3.0f - 2.0f * k);
+  };
+  // The guide comes in from the right edge, and folding shrinks its card into the chip: the rows fade out first, the card
+  // changes size, and the chip's own drawing fades in last (and back the same way).
+  const uint64_t which = game ? 1 : st_.padDeskHints ? 2 : 0;
+  const float appear = anima(clv(174, which), 1.0f, 0.065f, 1.0f, 0.0f);
+  const float fold = anima(clv(175, which), folded ? 1.0f : 0.0f, 0.060f);
+  const float morph = smooth(0.18f, 0.90f, fold), rowsAlpha = 1.0f - smooth(0.0f, 0.30f, fold), chipAlpha = smooth(0.60f, 1.0f, fold);
+  const float guideAlpha = alfaGlobal_ * (0.15f + 0.85f * appear);
+  const float glyph = 20.0f * scale, backWidth = padGlyph(back, 0.0f, 0.0f, glyph, false);
+  const float chipW = backWidth + (game ? 62.0f : 41.0f) * scale, chipH = 38.0f * scale;
+  const float slide = (1.0f - appear) * 14.0f * scale;
+  const Rect chip{box.x + box.w - chipW + slide, center - chipH * 0.5f, chipW, chipH};
+  const Rect open{box.x + slide, box.y, box.w, box.h};
+  alfaGlobal_ = guideAlpha;
+  card({mezcla(open.x, chip.x, morph), mezcla(open.y, chip.y, morph), mezcla(open.w, chip.w, morph), mezcla(open.h, chip.h, morph)});
+  if (chipAlpha > 0.0f) {
+    alfaGlobal_ = guideAlpha * chipAlpha;
+    const float glyphWidth = backWidth;
     icono({chip.x + 9.0f * scale, chip.y + 11.0f * scale, 16.0f * scale, 16.0f * scale}, icoChevronIzq_,
           0.93f, 0.95f, 1.0f, 0.95f);
     padGlyph(back, chip.x + 31.0f * scale, center, glyph);
     if (game) text("×2", chip.x + glyphWidth + 36.0f * scale, chip.y + 10.0f * scale, 14.0f * scale, 0.93f, 0.95f, 1.0f, 0.95f);
-  } else {
-    card(box);
+  }
+  if (rowsAlpha > 0.0f) {
+    alfaGlobal_ = guideAlpha * rowsAlpha;
+    const Rect box = open;
     const float left = box.x + 18.0f * scale, label = box.x + 124.0f * scale;
     text(idioma::tr("Mando"), left, box.y + 16.0f * scale, 20.0f * scale, 0.95f, 0.96f, 0.98f, 1.0f);
     solid(left, box.y + 48.0f * scale, box.w - 36.0f * scale, scale, accent[0], accent[1], accent[2], 0.32f);
@@ -7419,15 +7480,17 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
                 0.94f, 0.95f, 0.98f, 1.0f);
     };
     const float alpha = alfaGlobal_;
+    const float keyboardUp = anima(clv(176, which), st_.padDeskKeyboardUp ? 1.0f : 0.0f, 0.060f);
     for (size_t i = 0; i < hints.size(); ++i) {
       const std::string &key = hints[i].glyph;
       const bool keyboardUses = key == "A" || key == "B" || key == "Y" || key == "menu";
-      alfaGlobal_ = alpha * (st_.padDeskKeyboardUp && keyboardUses ? 0.35f : 1.0f);
+      alfaGlobal_ = alpha * (keyboardUses ? 1.0f - 0.65f * keyboardUp : 1.0f);
       drawRow(hints[i], i);
     }
     alfaGlobal_ = alpha;
     drawRow({back, idioma::tr("Ocultar guía")}, hints.size());
   }
+  alfaGlobal_ = restoreAlpha;
   fuente_ = font;
   return box;
 }
@@ -7516,9 +7579,18 @@ void Hud::drawPadKeyboard() {
     float veil = k.command ? 0.07f : 0.14f;
     if (k.under) veil += 0.07f;
     if (k.lit) veil = 0.36f;
+    // A pressed key lights at once and fades back; the mouse's highlight and the shift's state ease both ways.
+    const uint64_t slot = (uint64_t)(&k - st_.padKeys.data());
+    const float press = anima(clv(98, slot), k.lit ? 1.0f : 0.0f, k.lit ? 0.012f : 0.070f);
+    veil = std::max(veil, anima(clv(99, slot), veil, k.lit ? 0.012f : 0.060f));
     mask9(r, 1, rad, 1.0f, 1.0f, 1.0f, veil);
-    if (k.icon == 3) mask9(r, 1, rad, accent[0], accent[1], accent[2], k.lit ? 0.85f : 0.55f);
-    if (k.on > 0) mask9(r, 1, rad, accent[0], accent[1], accent[2], k.on == 2 ? 0.80f : 0.45f);
+    if (k.icon == 3) mask9(r, 1, rad, accent[0], accent[1], accent[2], 0.55f + 0.30f * press);
+    if (k.icon == 1) {
+      const float held = anima(clv(100, slot), k.on == 2 ? 0.80f : k.on == 1 ? 0.45f : 0.0f, 0.055f);
+      if (held > 0.0f) mask9(r, 1, rad, accent[0], accent[1], accent[2], held);
+    } else if (k.on > 0) {
+      mask9(r, 1, rad, accent[0], accent[1], accent[2], k.on == 2 ? 0.80f : 0.45f);
+    }
     if (k.icon > 0) {
       const Rect *m = k.icon == 1 ? &icoShift_ : k.icon == 2 ? &icoBorrar_ : k.icon == 3 ? &icoIntro_ : k.icon == 4 ? &icoChevronIzq_
                       : k.icon == 5 ? &icoChevronDer_ : &icoGlobo_;

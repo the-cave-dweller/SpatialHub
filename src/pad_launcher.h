@@ -28,11 +28,26 @@ inline constexpr Entry entries[] = {{Action::Hub, 0, -1}, {Action::Pill, diagona
     {Action::Desktop, 0, 1}, {Action::Debug, -diagonal, diagonal}, {Action::Steam, -1, 0}, {Action::VideoFormat, -1, 0},
     {Action::WindowPlacement, -1, 0}};
 
+// How near the stick is to a button, from 0 to 1: full when it points straight at it and pushed out, nothing from the next
+// button's direction (45 degrees away) or with the stick at rest.
+inline float proximity(const Entry &entry, float x, float y) {
+  const float length = std::hypot(x, y);
+  if (length < 1e-4f) return 0.0f;
+  const float cosine = std::fmin(1.0f, std::fmax(-1.0f, (entry.x * x + entry.y * y) / length));
+  const float aligned = std::fmax(0.0f, 1.0f - std::acos(cosine) / 0.78539816f);
+  const float push = std::fmin(1.0f, std::fmax(0.0f, (length - 0.12f) / 0.58f));
+  return aligned * push * push * (3.0f - 2.0f * push);
+}
+
 struct State {
   bool visible = false, media = false, steam = false;
   Action selected = Action::None;
   bool exclusionAvailable = false, excluded = false, videoFormatAvailable = false;
   bool frameGenAvailable = false, fpsOn = false, placementAvailable = false;
+  // The left stick as read, for the dot that follows it and the glow of the buttons it nears.
+  float stickX = 0.0f, stickY = 0.0f;
+  // The launcher is fading out before its surface goes.
+  bool closing = false;
 
   bool shows(Action a) const {
     if (a == Action::Exclude3D) return !media && exclusionAvailable;

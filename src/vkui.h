@@ -1137,6 +1137,8 @@ private:
   void drawPadLauncher(int vw, int vh);
   void drawPadWindowFrame(const padframe::Layout &frame);
   Rect padLauncherDisc_;
+  Rect softDisc_;   /* a round light: full up to kSoftDiscCore of its radius, fading to nothing at its edge */
+  static constexpr float kSoftDiscCore = 0.66f;
   void drawFpsToggle(Rect box, const float accent[3]);
   void drawPillTool(Rect box, const Rect &icon, const char *label, const float color[3], bool active = false);
   std::string padGuideButton(pad::Button button) const;

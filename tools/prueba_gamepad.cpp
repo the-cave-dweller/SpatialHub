@@ -57,6 +57,19 @@ int main() {
     check(wheel.aim(0, -1) == Action::Hub && wheel.aim(1, 0) == Action::Effects && wheel.aim(-1, 1) == Action::Debug &&
           wheel.aim(0, 1) == Action::Desktop, "the wheel's desktop actions occupy their fixed directions");
     check(wheel.aim(-1, 0) == Action::None && wheel.aim(1, -1) == Action::None, "desktop does not select the hidden Steam or pill actions");
+    {
+      const auto &hub = padlauncher::entries[0], &pill = padlauncher::entries[1], &desktop = padlauncher::entries[6];
+      const float d = padlauncher::diagonal, half = 0.38268343f, rest = 0.92387953f;   // 22.5 degrees off the top
+      check(hub.action == Action::Hub && pill.action == Action::Pill && desktop.action == Action::Desktop, "the glow test reads the entries it names");
+      check(padlauncher::proximity(hub, 0, 0) == 0.0f && padlauncher::proximity(hub, 0, -0.1f) == 0.0f, "a resting stick lights no button");
+      check(std::fabs(padlauncher::proximity(hub, 0, -1) - 1.0f) < 1e-4f && padlauncher::proximity(desktop, 0, -1) == 0.0f &&
+            padlauncher::proximity(pill, 0, -1) < 1e-3f, "a stick on a button lights it alone");
+      const float left = padlauncher::proximity(hub, half, -rest), right = padlauncher::proximity(pill, half, -rest);
+      check(std::fabs(left - 0.5f) < 0.01f && std::fabs(right - 0.5f) < 0.01f, "halfway between two buttons both glow by half");
+      check(padlauncher::proximity(hub, 0, -0.4f) > 0.05f && padlauncher::proximity(hub, 0, -0.4f) < padlauncher::proximity(hub, 0, -0.7f),
+            "the glow grows as the stick is pushed out");
+      check(padlauncher::proximity(pill, 2 * d, -2 * d) <= 1.0f, "a stick past its range does not overshoot");
+    }
     wheel.placementAvailable = true;
     check(wheel.aim(-1, 0) == Action::WindowPlacement, "ordinary desktop windows can be arranged from the wheel");
     check(wheel.aim(-1, -1) == Action::None, "the 2D toggle needs a desktop application");

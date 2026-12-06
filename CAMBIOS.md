@@ -3,6 +3,15 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.6.15 · Lanzador circular y animaciones del mando
+
+- En el lanzador circular (botón central del mando), cada botón brilla por fuera a medida que acercas el stick, y el elegido es el que más brilla. A medio camino entre dos botones brillan los dos.
+- Un punto pequeño muestra dónde está el stick dentro del círculo. Sigue al stick con suavidad y se apaga al soltarlo.
+- El borde del lanzador tiene un brillo suave, y el botón «Volver al escritorio» es rojo, también su brillo.
+- El lanzador se desvanece al cerrarse en vez de desaparecer de golpe, y sus botones crecen un poco al elegirlos.
+- La guía del mando entra desde el borde y se pliega y despliega con transición. En el teclado en pantalla, las teclas pulsadas y las mayúsculas cambian de forma gradual.
+- Con «Animaciones de la interfaz» apagado en Ajustes, todo cambia al instante, como antes.
+
 ## Versión 2.6.13 · El juego entra en 3D sin esperar a la cámara
 
 - Al abrir un juego en Full 3D, el 3D aparece en uno o dos segundos. Antes tardaba unos 26 s porque el visor esperaba a que la cámara del monitor volviera a dar imagen después de soltarla el escritorio 3D. Ahora la cámara se abre aparte: mientras tanto la trama usa la posición de fábrica, y el seguimiento de la cabeza se suma solo en cuanto la cámara responde.

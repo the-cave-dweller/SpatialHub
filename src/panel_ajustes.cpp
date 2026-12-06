@@ -242,6 +242,11 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       st.padLauncher.selected = next;
       overlay.dirty();
     }
+    // The dot and the buttons' glow follow the stick itself, not only what it chooses.
+    if (std::fabs(x - st.padLauncher.stickX) > 0.004f || std::fabs(y - st.padLauncher.stickY) > 0.004f) {
+      st.padLauncher.stickX = x, st.padLauncher.stickY = y;
+      overlay.dirty();
+    }
     for (const auto &event : events) {
       if (guide.step(event) || (event.button == pad::B && event.kind == pad::Event::Release)) {
         done = true;
@@ -266,6 +271,15 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
         break;
       }
     }
+  }
+  // Let the launcher fade out before its surface goes: a fixed short wait, so what was chosen is never held back for long.
+  if (overlay.hud().conAnimaciones() && overlay.askVisible() && !overlay.conexionCaida() && !g_cierraPanel) {
+    st.padLauncher.closing = true;
+    overlay.dirty();
+    const double closingSince = clock();
+    do overlay.waitAndDispatch(12);
+    while ((overlay.hud().animando() || clock() - closingSince < 0.03) && clock() - closingSince < 0.16 && overlay.askVisible() &&
+           !overlay.conexionCaida());
   }
   overlay.hideAsk();
   overlay.dispatchPending();

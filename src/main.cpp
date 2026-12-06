@@ -4892,6 +4892,14 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().padLauncher.frameGenAvailable = video || game;
     hud.state().padLauncher.fpsOn = mode == "fps";
     hud.state().padLauncher.placementAvailable = mode == "placement";
+    /* ODYSSEYVK_HUD_PAD_STICK=x,y: the left stick there (-1..1), and what it chooses as the launcher does */
+    if (const char *stick = std::getenv("ODYSSEYVK_HUD_PAD_STICK")) {
+      auto &wheel = hud.state().padLauncher;
+      if (std::sscanf(stick, "%f,%f", &wheel.stickX, &wheel.stickY) == 2) {
+        wheel.selected = padlauncher::Action::None;
+        wheel.selected = wheel.aim(wheel.stickX, wheel.stickY);
+      }
+    }
   }
   if (const char *mode = std::getenv("ODYSSEYVK_HUD_CONTROLLER_MODE")) {
     const std::string view = mode;
@@ -5373,6 +5381,18 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.animaciones(!(std::getenv("ODYSSEYVK_HUD_ANIMA_SIN") != nullptr));
     double t = 100.0;
     hud.relojDePrueba(t);
+    {
+      /* the controller's launcher and guides were already painted above, still: one frame without them, so they come in here */
+      auto &st = hud.state();
+      const auto wheel = st.padLauncher;
+      const auto gameGuide = st.padGameGuide;
+      const bool deskHints = st.padDeskHints;
+      if (wheel.visible || deskHints || gameGuide != pad::GameGuideView::Hidden) {
+        st.padLauncher = {}, st.padDeskHints = false, st.padGameGuide = pad::GameGuideView::Hidden;
+        hud.begin(W, H);
+        st.padLauncher = wheel, st.padDeskHints = deskHints, st.padGameGuide = gameGuide;
+      }
+    }
     float rx = -1.0f, ry = -1.0f;
     if (const char *raton = std::getenv("ODYSSEYVK_HUD_RATON")) std::sscanf(raton, "%f,%f", &rx, &ry);
     hud.begin(W, H);
@@ -5437,6 +5457,20 @@ static int cmdHudSelfTest(int argc, char **argv) {
       sp >> ms >> que >> arg;
       const int n = std::max(1, (int)std::lround(ms * 60.0 / 1000.0));
       float ax = rx, ay = ry, bx = rx, by = ry;
+      /* the controller's: `stick x,y` takes the launcher's stick there in that time (and chooses as it does), `cierra` fades the
+         launcher out, `guia` folds or unfolds the controller's guide */
+      auto &wheel = hud.state().padLauncher;
+      const float stickFromX = wheel.stickX, stickFromY = wheel.stickY;
+      float stickToX = stickFromX, stickToY = stickFromY;
+      const bool stickStep = que == "stick" && std::sscanf(arg.c_str(), "%f,%f", &stickToX, &stickToY) == 2;
+      if (que == "cierra") {
+        wheel.closing = true;
+      } else if (que == "guia") {
+        auto &st = hud.state();
+        if (st.padGameGuide != pad::GameGuideView::Hidden)
+          st.padGameGuide = st.padGameGuide == pad::GameGuideView::Folded ? pad::GameGuideView::Expanded : pad::GameGuideView::Folded;
+        else st.padGuideCollapsed = !st.padGuideCollapsed;
+      } else
       if (que == "pestana") {
         hud.state().pestana = std::atoi(arg.c_str());
         hud.state().corrida = 0.0f;
@@ -5464,6 +5498,10 @@ static int cmdHudSelfTest(int argc, char **argv) {
       for (int k = 1; k <= n; k++) {
         const float f = (float)k / (float)n;
         rx = ax + (bx - ax) * f, ry = ay + (by - ay) * f;
+        if (stickStep) {
+          wheel.stickX = stickFromX + (stickToX - stickFromX) * f, wheel.stickY = stickFromY + (stickToY - stickFromY) * f;
+          wheel.selected = wheel.aim(wheel.stickX, wheel.stickY);
+        }
         unCuadro();
       }
     }
