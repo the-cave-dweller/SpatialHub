@@ -6547,7 +6547,8 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
         neuralviewer::write(section, start);
       }
     }
-    if (!neuralfovea::writeScope(scope, f, foveaCamera(f), g_foveaScreen, &why)) {
+    if (!neuralfovea::writeScope(scope, f, foveaCamera(f), g_foveaScreen, &why) ||
+        (name == "fov_overlay" && !neuralfovea::overlayEverywhere(f.overlay, &why))) {
       if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
       return false;
     }

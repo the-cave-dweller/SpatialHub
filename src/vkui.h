@@ -425,6 +425,17 @@ public:
       float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
       bool captureAvailable = false, capturing = false;
     } headPosePreview;
+    /* (2.7.9) «Detalle donde miras» over the debug view: the neural pass's zones as its module says them now (neural_viewer_host.h,
+       Status), in parts of the picture. Rodolfo: «que el debug visor muestre el área de foveat, no se ve» */
+    struct FoveaZones {
+      bool visible = false;
+      float full[4] = {0.5f, 0.5f, 0.0f, 0.0f};    /* the full-detail area: centre and half size */
+      float outer[4] = {0.5f, 0.5f, 0.0f, 0.0f};   /* where the faded edge ends (no network past it) */
+      float point[2] = {0.5f, 0.5f};               /* what the area follows now */
+      std::string follows;                         /* its name, shown by the point */
+      int faces = 0;
+      float face[3][5] = {};                       /* each face's box: centre, half size, how much shows */
+    } foveaZones;
     std::string passiveNotice;
     padlauncher::State padLauncher;
     /* the open launcher of another surface on this screen (padlauncher::Area): the guide, the FPS box and the on-screen
@@ -1280,6 +1291,7 @@ private:
   void drawDepthThumbnail(int vw, int vh);
   void drawDepthDivider();
   void drawHeadPosePreview(int vw, int vh);
+  void drawFoveaZones(int vw, int vh);   /* (2.7.9) */
   size_t poseStrokeBegin_ = 0, poseStrokeEnd_ = 0;
   Rect poseCaptureBox_{};
   std::vector<uint8_t> depthThumbnail_;

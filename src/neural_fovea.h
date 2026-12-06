@@ -377,6 +377,21 @@ inline bool wantsHead(const std::string &app, const std::string &screen = std::s
   return on && head;
 }
 
+/* «Ver las zonas» is for looking, not a look: switched on any page, it holds for every page that has the foveation (the
+   games' and the viewer's: desktop, videos, games in the viewer). Rodolfo: «no se ve» in the viewer, switched on a game's page */
+inline bool overlayEverywhere(bool on, std::string *err = nullptr) {
+  std::string text;
+  neuralown::readFile(neuralown::configPath(), &text);
+  std::vector<neuralown::Section> all = neuralown::sections(text);
+  bool any = false;
+  for (neuralown::Section &sec : all) {
+    bool fov = false;
+    for (const auto &kv : sec.lines) fov = fov || kv.first == "foveated";
+    if (fov) putLine(sec, "foveated_overlay", on ? "1" : "0"), any = true;
+  }
+  return !any || neuralown::writeWhole(renderPlugin(all), err);
+}
+
 /* whether any page asks for faces: the viewer looks for them only then */
 inline bool wantsFaces() {
   std::string text;

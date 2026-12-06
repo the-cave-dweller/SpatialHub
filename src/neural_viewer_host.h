@@ -350,6 +350,12 @@ struct Status {
      its area is (0..1) and what steers it (head direction or position, motion, middle) */
   std::string foveated = "off", foveatedHead;
   double foveatedShare = 1.0, foveatedCenter[2] = {0.5, 0.5};
+  /* (2.7.9) plugin 0.4.1: the zones now, centre and half size in parts of the picture (the full area, where the fade ends),
+     the point the area follows, and each face's box with how much it shows; `zones` false when the module did not say them */
+  bool zones = false;
+  double foveatedFull[4] = {0, 0, 0, 0}, foveatedOuter[4] = {0, 0, 0, 0}, foveatedPoint[2] = {0.5, 0.5};
+  int faceBoxes = 0;
+  double faceBox[3][5] = {};
 };
 inline Status parseStatus(const std::string &text) {
   Status s;
@@ -387,6 +393,14 @@ inline Status parseStatus(const std::string &text) {
       else if (k == "foveated_share") s.foveatedShare = std::atof(v.c_str());
       else if (k == "foveated_head") s.foveatedHead = v;
       else if (k == "foveated_center") std::sscanf(v.c_str(), "%lf %lf", &s.foveatedCenter[0], &s.foveatedCenter[1]);
+      else if (k == "foveated_full")
+        s.zones = std::sscanf(v.c_str(), "%lf %lf %lf %lf", &s.foveatedFull[0], &s.foveatedFull[1], &s.foveatedFull[2], &s.foveatedFull[3]) == 4;
+      else if (k == "foveated_outer") std::sscanf(v.c_str(), "%lf %lf %lf %lf", &s.foveatedOuter[0], &s.foveatedOuter[1], &s.foveatedOuter[2], &s.foveatedOuter[3]);
+      else if (k == "foveated_point") std::sscanf(v.c_str(), "%lf %lf", &s.foveatedPoint[0], &s.foveatedPoint[1]);
+      else if (k.rfind("face_box", 0) == 0 && s.faceBoxes < 3) {
+        double *b = s.faceBox[s.faceBoxes];
+        if (std::sscanf(v.c_str(), "%lf %lf %lf %lf %lf", &b[0], &b[1], &b[2], &b[3], &b[4]) == 5) s.faceBoxes++;
+      }
     }
   return s;
 }

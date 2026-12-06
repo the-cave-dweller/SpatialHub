@@ -10991,6 +10991,30 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       std::fflush(stdout);
     }
     ui.hud.state().hud = rig.hud();
+    /* (2.7.9) «Detalle donde miras» in the debug view: this viewer's neural pass's zones, read from its module's status ten
+       times a second (the module writes it that often while the foveation runs), drawn over the picture by the HUD */
+    {
+      auto &zones = ui.hud.state().foveaZones;
+      static double zonesAt = -10.0;
+      const bool debugView = ui.verProfundidad || ui.hud.state().desktopDepthView || ui.hud.state().depthDiagnostic;
+      if (!debugView) {
+        zones.visible = false;
+      } else if (now - zonesAt >= 0.1) {
+        zonesAt = now;
+        const neuralviewer::Status ns = neuralviewer::statusNow(0.5);
+        zones.visible = ns.found && ns.pid == (long)::getpid() && ns.foveated == "on" && ns.zones;
+        if (zones.visible) {
+          for (int i = 0; i < 4; i++) zones.full[i] = (float)ns.foveatedFull[i], zones.outer[i] = (float)ns.foveatedOuter[i];
+          zones.point[0] = (float)ns.foveatedPoint[0], zones.point[1] = (float)ns.foveatedPoint[1];
+          zones.follows = ns.foveatedHead == "direction" || ns.foveatedHead == "position" ? idioma::tr("Tu cabeza")
+                          : ns.foveatedHead == "motion"                                   ? idioma::tr("Movimiento")
+                                                                                          : idioma::tr("Centro");
+          zones.faces = ns.faceBoxes;
+          for (int k = 0; k < ns.faceBoxes; k++)
+            for (int i = 0; i < 5; i++) zones.face[k][i] = (float)ns.faceBox[k][i];
+        }
+      }
+    }
     /* the video's extra sentence goes away by itself, unless we are paused on purpose */
     if (!ui.extraInfo.empty() && ui.extraHasta > 0.0 && now >= ui.extraHasta) {
       ui.extraInfo.clear();

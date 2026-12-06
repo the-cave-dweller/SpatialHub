@@ -5211,6 +5211,25 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.setDepthThumbnail({}, 0, 0, idioma::tr("No hay mapa de profundidad"));
     }
   }
+  if (const char *fovea = std::getenv("ODYSSEYVK_HUD_FOVEA")) {
+    // (2.7.9) the debug view's foveation zones, from a viewer module's status file (plugin 0.4.1 writes them), over the depth
+    // view's divider: what the viewer draws with the debug view on
+    std::string text;
+    neuralown::readFile(fovea, &text);
+    const neuralviewer::Status ns = neuralviewer::parseStatus(text);
+    auto &zones = hud.state().foveaZones;
+    zones.visible = ns.zones;
+    for (int i = 0; i < 4; i++) zones.full[i] = (float)ns.foveatedFull[i], zones.outer[i] = (float)ns.foveatedOuter[i];
+    zones.point[0] = (float)ns.foveatedPoint[0], zones.point[1] = (float)ns.foveatedPoint[1];
+    zones.follows = ns.foveatedHead == "direction" || ns.foveatedHead == "position" ? idioma::tr("Tu cabeza")
+                    : ns.foveatedHead == "motion"                                   ? idioma::tr("Movimiento")
+                                                                                    : idioma::tr("Centro");
+    zones.faces = ns.faceBoxes;
+    for (int k = 0; k < ns.faceBoxes; k++)
+      for (int i = 0; i < 5; i++) zones.face[k][i] = (float)ns.faceBox[k][i];
+    hud.state().depthDiagnostic = true;
+    std::printf("[hud] foveation zones from %s: %s, %d faces\n", fovea, ns.zones ? "drawn" : "none in it", ns.faceBoxes);
+  }
   if (const char *depthView = std::getenv("ODYSSEYVK_HUD_DESKTOP_DEPTH")) {
     // The 2D desktop's depth layer over three sample windows, through the service's own painter.
     // "DIVIDER,BLEND" places the line and sets how much of the desktop shows through, both from 0 to 1.

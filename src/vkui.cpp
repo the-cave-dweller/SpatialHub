@@ -3198,6 +3198,7 @@ void Hud::begin(int w, int h, float altoLogico) {
   }
   if (st_.desktopDepthView) {
     drawDepthDivider();
+    if (st_.foveaZones.visible) drawFoveaZones(vw, vh);
     return;
   }
   if (st_.padLauncher.visible) {
@@ -3206,6 +3207,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     return;
   }
   if (st_.depthDiagnostic) drawDepthDivider();
+  if (st_.foveaZones.visible) drawFoveaZones(vw, vh);   /* (2.7.9) under the panels, over the picture */
   if (st_.headPosePreview.visible && !st_.compactDepthCard) drawHeadPosePreview(vw, vh);
   if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f &&
       !st_.padDeskHints && st_.padGameGuide == pad::GameGuideView::Hidden && !st_.padKeyboard && !st_.compactDepthCard &&
@@ -7917,6 +7919,30 @@ void Hud::drawDepthDivider() {
   if (divider.dragging || (divider.cursor && divider.near(width))) cursorAccent(accent);
   mask9({split - 5.0f, height * 0.5f - 34.0f, 10.0f, 68.0f}, 0, 5.0f, accent[0], accent[1], accent[2], 0.95f);
   if (divider.cursor) drawPadPointer(divider.x * width, divider.y * height);
+}
+
+/* (2.7.9) the foveation's zones over the whole picture: the full-detail area green, the faded edge's end yellow with the band
+   between them lightly tinted, each face's box cyan (as bright as it shows), and a cross where the area is going, with what it
+   follows. Lines and fills only: no picture enters the HUD */
+void Hud::drawFoveaZones(int vw, int vh) {
+  const auto &z = st_.foveaZones;
+  const float W = (float)vw, H = (float)vh, line = 2.0f;
+  const auto box = [&](const float r[4], float cr, float cg, float cb, float ca, float fill) {
+    const float x0 = (r[0] - r[2]) * W, y0 = (r[1] - r[3]) * H, w = 2.0f * r[2] * W, h = 2.0f * r[3] * H;
+    if (fill > 0.0f) solid(x0, y0, w, h, cr, cg, cb, fill);
+    solid(x0, y0, w, line, cr, cg, cb, ca), solid(x0, y0 + h - line, w, line, cr, cg, cb, ca);
+    solid(x0, y0, line, h, cr, cg, cb, ca), solid(x0 + w - line, y0, line, h, cr, cg, cb, ca);
+  };
+  box(z.outer, 1.0f, 0.86f, 0.25f, 0.85f, 0.06f);
+  box(z.full, 0.25f, 1.0f, 0.4f, 0.95f, 0.05f);
+  for (int k = 0; k < std::min(3, z.faces); k++) {
+    const float a = std::max(0.15f, std::min(1.0f, z.face[k][4]));
+    box(z.face[k], 0.2f, 0.9f, 1.0f, a, 0.08f * a);
+  }
+  const float px = z.point[0] * W, py = z.point[1] * H;
+  solid(px - 14.0f, py - 1.0f, 28.0f, 2.0f, 1.0f, 1.0f, 1.0f, 0.95f);
+  solid(px - 1.0f, py - 14.0f, 2.0f, 28.0f, 1.0f, 1.0f, 1.0f, 0.95f);
+  if (!z.follows.empty()) text(z.follows, px + 18.0f, py - 26.0f, 22.0f, 1.0f, 1.0f, 1.0f, 0.95f);
 }
 
 void Hud::drawHeadPosePreview(int vw, int vh) {
