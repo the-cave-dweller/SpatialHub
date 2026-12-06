@@ -2336,7 +2336,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   if (st_.menuFg) menuFg_ = {x0, y0, mw, alto};
   const size_t first = v_.size();
   const float alpha = alfaGlobal_;
-  alfaGlobal_ = alpha * fgShown_;
+  alfaGlobal_ = alpha * fgShown_ * launcherAway_;
   /* (1.98) against the edge, like the pill, with its left corners round; its name calm, and each row a group of choices where the chosen
      one has its colour as an outline and a tint, as in the pill */
   mask9({x0, y0, mw + 14.0f, alto}, 1, 14.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);
@@ -2795,6 +2795,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     for (auto it = anims_.begin(); it != anims_.end();) it = it->second.visto != cuadroAnim_ ? anims_.erase(it) : ++it;
     cuadroAnim_++;
     animando_ = false;
+    launcherAway_ = anima(clv(180), st_.launcherCover.on ? 0.0f : 1.0f, 0.075f);
   }
   W_ = w;
   H_ = h;
@@ -2913,7 +2914,7 @@ void Hud::begin(int w, int h, float altoLogico) {
   drawCenterHint(vw, vh);
   /* (v1.18) the pill, on being shown again, becomes opaque little by little (what is no longer painted is forgotten: each
      time it comes out, it starts from zero) */
-  if (st_.overlayOn) alfaGlobal_ = anima(clv(70), 1.0f, 0.065f, 1.0f, 0.0f);
+  if (st_.overlayOn) alfaGlobal_ = anima(clv(70), 1.0f, 0.065f, 1.0f, 0.0f) * launcherAway_;
   if (st_.overlayOn && st_.pastilla2D) {
     dibujaPastilla2D(vw, accent, ink, dim);   /* (v1.18) on a screen without 3D: effects and frame generation */
   } else if (st_.overlayOn) {
@@ -6677,6 +6678,7 @@ bool Hud::huecoDeLaPastilla(float *x, float *y, float *w, float *h) const {
 }
 
 Hud::Hit Hud::hit(float mxa, float mya) const {
+  if (st_.launcherCover.on && !st_.panel) return HitNone;   // faded while the launcher has the controller: nothing to click
   if (!st_.passiveNotice.empty() || st_.padLauncher.visible || st_.padDeskHints ||
       (st_.padGameGuide != pad::GameGuideView::Hidden && !st_.overlayOn && !st_.ask && !st_.oemAsk))
     return HitNone;
@@ -7581,7 +7583,7 @@ void Hud::drawPadKeyboard() {
   askPanel_ = box;
   fuente_ = hayBarlow_ ? 1 : 0;
   // It rises from the foot as it comes in, and sinks back as it goes.
-  const float shown = anima(clv(101), st_.padKbClosing ? 0.0f : 1.0f, st_.padKbClosing ? 0.040f : 0.065f, 1.0f, 0.0f);
+  const float shown = anima(clv(101), st_.padKbClosing ? 0.0f : 1.0f, st_.padKbClosing ? 0.040f : 0.065f, 1.0f, 0.0f) * launcherAway_;
   const float sunk = desplazY_;
   alfaGlobal_ *= shown;
   desplazY_ += (1.0f - shown) * 22.0f;

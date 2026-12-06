@@ -5499,6 +5499,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
       const bool coverStep = que == "tapa" && std::sscanf(arg.c_str(), "%f,%f,%f", &areaTo.x, &areaTo.y, &areaTo.radius) == 3;
       if (coverStep && !areaFrom.on) area = areaTo, area.on = true;
       if (que == "flechas") wheel.moveHint = !wheel.moveHint;
+      /* `lanzador`: another surface's launcher opens or closes, away from everything here */
+      if (que == "lanzador") area = area.on ? Hud::State::LauncherCover{} : Hud::State::LauncherCover{true, -9.0f, -9.0f, 0.1f};
       /* the on-screen keyboard: `tecla dx,dy` moves its ring, `pulsa` lights the key under it, `suelta` lets it go,
          `teclado` sends it away or brings it back */
       int keyX = 0, keyY = 0;

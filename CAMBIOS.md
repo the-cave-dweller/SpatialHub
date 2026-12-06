@@ -12,6 +12,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - El lanzador circular se apunta ahora con el stick derecho. El stick izquierdo lo mueve por la pantalla, sin dejar que se salga, y la posición se recuerda en cada monitor.
 - Al aparecer, el lanzador muestra unos segundos unas flechas tenues alrededor para indicar que se puede mover. Vuelven a salir mientras lo mueves.
 - Mientras mueves el lanzador, la guía del mando y el cuadro de FPS se desvanecen cuando pasa por encima y vuelven cuando se aleja.
+- Con el lanzador abierto, la pastilla, el menú de generación de cuadros y el teclado en pantalla se desvanecen y no reciben clics, porque el mando lo tiene el lanzador. Vuelven tal como estaban al cerrarlo.
 - Al abrir la superposición de Steam desde el lanzador, un aviso en el centro de la pantalla explica durante unos 4 segundos cómo cerrarla: pulsar el botón central y elegir otra vez «Superposición de Steam». Al cerrarla no sale.
 - La guía del mando entra desde el borde y se pliega y despliega con transición.
 - El teclado en pantalla sube desde el borde al aparecer y se desvanece al cerrarse. Su anillo se desliza de una tecla a otra, y las teclas pulsadas y las mayúsculas cambian de forma gradual.

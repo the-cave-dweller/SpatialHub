@@ -1159,6 +1159,9 @@ private:
   /* 1 while another surface's launcher is away from that box, down to 0 with its disc over it; eased */
   float clearOfLauncher(uint64_t id, const Rect &box);
   Rect fpsBoxPainted_{-10.0f, -10.0f, 0.0f, 0.0f};
+  /* 1 as usual, easing to 0 while another surface's launcher has the controller: the pill, the frame generation menu and the
+     on-screen keyboard cannot be used then, so they go and come back with it */
+  float launcherAway_ = 1.0f;
   Rect softDisc_;   /* a round light: full up to kSoftDiscCore of its radius, fading to nothing at its edge */
   static constexpr float kSoftDiscCore = 0.66f;
   void drawFpsToggle(Rect box, const float accent[3]);

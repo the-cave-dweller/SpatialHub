@@ -302,6 +302,8 @@ struct Kb {
   double showAt = -1.0, hideAt = -1.0, litUntil = -1.0, repeatAt = -1.0;
   /* hidden already, its surface stays until this moment so that it is seen going */
   double removeAt = -1.0;
+  /* when to look again whether the circular launcher is open: the keyboard fades and takes no input while it is */
+  double launcherLookAt = 0.0;
   /* (the tests) ODYSSEYVK_TECLADO_FOTO=DIR: a screenshot (spectacle) a moment after it comes out, to see where KWin put it */
   double photoAt = -1.0;
   int photos = 0;
@@ -419,6 +421,7 @@ struct Kb {
        the keys); the one next to the field it shows by itself */
     if (!overlay || !ctx) forceActivate();
     removeAt = -1.0;
+    launcherLookAt = 0.0;
     hud.state().padKbClosing = false;
     // The interface's transitions, as the panel has them set.
     hud.animaciones(prefs::leer().animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
@@ -462,6 +465,7 @@ struct Kb {
     accentReadAt = -10.0;
     if (surf) wl_surface_destroy(surf), surf = nullptr;
     on = nullptr;
+    hud.state().launcherCover.on = false;
     removeAt = -1.0;
     hud.state().padKbClosing = false;
     hud.forgetAnimations();   // the next time it comes out it comes in again
@@ -538,7 +542,7 @@ struct Kb {
       wl_surface_set_buffer_scale(surf, std::max(1, (int)std::lround(scale)));
     /* the input region: the keyboard (at the foot it is also the window's size for KWin, which places it with it) */
     wl_region *r = wl_compositor_create_region(comp);
-    if (!hud.state().padKbClosing) wl_region_add(r, (int)offX, (int)offY, (int)geo.w, (int)geo.h);
+    if (!hud.state().padKbClosing && !hud.state().launcherCover.on) wl_region_add(r, (int)offX, (int)offY, (int)geo.w, (int)geo.h);
     wl_surface_set_input_region(surf, r);
     wl_region_destroy(r);
     if (compVersion >= 4) wl_surface_damage_buffer(surf, 0, 0, W, H);
@@ -604,6 +608,7 @@ struct Kb {
   }
   /* a key goes down: the ones without another letter write at once; Backspace repeats while held; the others wait to see if they are held */
   void keyDown(int i, int by, double now) {
+    if (hud.state().launcherCover.on) return;   // the launcher has the controller
     if (!board || i < 0) return;
     const padkb::Key &k = board->keys()[(size_t)i];
     if (k.act == padkb::Act::Back) {
@@ -690,6 +695,7 @@ struct Kb {
     for (double d : {showAt, hideAt, fieldClick.deadline(), repeatAt, photoAt, removeAt}) if (d >= 0.0) t = std::min(t, d);
     if (litUntil >= 0.0 && litUntil < 1e17) t = std::min(t, litUntil);
     if (heldKey >= 0 && repeatAt < 0.0 && !heldDone) t = std::min(t, heldAt + padkb::kHold);
+    if (shown && surf) t = std::min(t, launcherLookAt);
     return t;
   }
   void photo() {
@@ -730,6 +736,16 @@ struct Kb {
     }
     if (litUntil >= 0.0 && litUntil < 1e17 && now >= litUntil) lit = -1, litUntil = -1.0, dirty = true;
     if (removeAt >= 0.0 && now >= removeAt) remove();
+    if (shown && surf && now >= launcherLookAt) {
+      launcherLookAt = now + 0.10;
+      padlauncher::Area area;
+      const bool open = launcherArea(&area);
+      if (open != hud.state().launcherCover.on) {
+        hud.state().launcherCover.on = open;
+        if (open) heldKey = -1, heldBy = 0, repeatAt = -1.0, lit = under = -1, litUntil = -1.0;
+        dirty = true;
+      }
+    }
   }
 
   /* ---- Wayland's events ---- */
@@ -844,6 +860,7 @@ struct Kb {
     if (u != under || h != hideUnder) under = u, hideUnder = h, dirty = true;
   }
   void pointDown(int by, double now) {
+    if (hud.state().launcherCover.on) return;
     if (hideUnder) {
       hide("its button", true);
       return;
