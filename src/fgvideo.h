@@ -62,7 +62,8 @@ public:
   FgVideo(const FgVideo &) = delete;
   FgVideo &operator=(const FgVideo &) = delete;
 
-  /* opens (or leaves as it is if it already fits) the host and the images for w x h frames with this multiplier (2 to 4) */
+  /* opens (or leaves as it is if it already fits) the host and the images for w x h frames with this multiplier (2 to 4; with
+     Weft, (2.7.5) 2 to fgpacing::kWeftMost) */
   /* `formato`: the source's (B8G8R8A8 for the capture, R8G8B8A8 for the CPU upload): the ring has the same one, because the
      bytes go through the host's RGBA8 images as they are */
   /* `most`: (v1.78) room for so many generated per real one, whatever the multiplier (those made to measure for ShaderBeam, haz_clock.h) */

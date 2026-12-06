@@ -6,6 +6,7 @@
 #include "panel_layout.h"
 #include "depth_memory.h"
 #include "edge_menu.h"
+#include "fg_pacing.h"
 #include "pad_focus.h"
 #include "oem.h"
 #include "reach.h"
@@ -2309,17 +2310,27 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const std::string presentTag = beamFifo && (deVideo ? g.videoMailbox && !g.videoJit : g.mailbox && !g.jit) ? idioma::tr("FIFO por ShaderBeam")
                                  : g.weftJitDown                                                     ? idioma::tr("parado: va como FIFO")
                                                                                                      : std::string();
+  /* (2.7.5) up to x6, and a multiplier whose frames reach the refresh is capped at it (fgpacing::capped): Weft fills to the
+     refresh then, so the ones above it look the same and cost the same */
   int fillsAt = 0;   /* the least multiplier whose frames already reach the refresh; the ones above it look the same */
-  if (weft && !weftFills && g.weftLive && g.weftReal > 1.0f && g.hzPantalla > 1.0f)
-    for (int m = 2; m <= 4 && !fillsAt; m++)
-      if (g.weftReal * (float)m >= 0.97f * g.hzPantalla) fillsAt = m;
-  const std::string multTag = fillsAt >= 2 && fillsAt < 4 ? idioma::trf("x{} ya llena la pantalla", {std::to_string(fillsAt)}) : std::string();
+  const bool weftMailbox = !beamFifo && (deVideo ? g.videoMailbox && !g.videoJit : g.mailbox && !g.jit);   /* it goes past the refresh there */
+  if (weft && !weftFills && !weftMailbox && g.weftLive && g.weftReal > 1.0f && g.hzPantalla > 1.0f)
+    for (int m = 2; m <= fgpacing::kWeftMost && !fillsAt; m++)
+      if (fgpacing::capped(g.weftReal, m, g.hzPantalla, false)) fillsAt = m;
+  const std::string multTag = fillsAt >= 2 && fillsAt < fgpacing::kWeftMost ? idioma::trf("x{} ya llena la pantalla", {std::to_string(fillsAt)}) : std::string();
+  const std::string weftMultHelp = idioma::tr("x2 genera un cuadro entre cada dos de verdad; x3, dos; y así hasta x6, cinco. Si los cuadros pasan del refresco de la pantalla, Weft hace uno para cada refresco, en su instante exacto: más no se verían.");
+  std::vector<std::string> multNames, multHelps, noMultHelps;
+  std::vector<int> multCodes;
+  for (int m = 2; m <= fgpacing::kWeftMost; m++)
+    multNames.push_back("x" + std::to_string(m)), multHelps.push_back(weftMultHelp), noMultHelps.push_back(noMultHelp), multCodes.push_back(m - 1);
+  std::vector<std::string> weftPaceHelp = paceHelp;
+  weftPaceHelp[0] = idioma::tr("Tantos cuadros por cada cuadro de verdad (x2 a x6), repartidos en su intervalo.");
   auto weftRows = [&](int paceRow, int present, int mult) {
     filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, beamFifo && present == 1 ? 0 : present, weftPresentHelp, {}, {}, presentTag, 2});
     filas.push_back({paceRow, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2"}, weftTarget,
-                     g.fillRefresh ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp} : paceHelp, {}, {}, g.fillRefresh ? idioma::tr("fijo en un CRT") : "", 2});
-    filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, weftFills ? -1 : mult - 2, weftFills ? std::vector<std::string>{noMultHelp, noMultHelp, noMultHelp} : std::vector<std::string>{multHelp, multHelp, multHelp},
-                     deVideo ? std::vector<int>{} : std::vector<int>{1, 2, 3}, {}, weftFills ? notApplied : multTag, 2});
+                     g.fillRefresh ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp} : weftPaceHelp, {}, {}, g.fillRefresh ? idioma::tr("fijo en un CRT") : "", 2});
+    filas.push_back({2, idioma::tr("Multiplicador"), multNames, weftFills ? -1 : mult - 2, weftFills ? noMultHelps : multHelps, deVideo ? std::vector<int>{} : multCodes, {},
+                     weftFills ? notApplied : multTag, 2});
   };
   if (deVideo) {
     if (generates) filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.videoPuesta ? 1 : 0});
@@ -2414,10 +2425,13 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     pie = idioma::tr("Mailbox no se usa ahora: ShaderBeam reparte cada cuadro del CRT en varios refrescos, y un cuadro reemplazado le quitaría un trozo de su barrido. Se presenta en FIFO. Con el CRT automático (al refresco de la pantalla) Mailbox sí se usa.");
   if (pie.empty() && g.weftJitDown)
     pie = idioma::tr("«Justo a tiempo» se ha parado y ahora va como FIFO: sus cuadros no llegaban a su refresco. Vuelve solo cuando las vueltas caben de nuevo.");
-  if (pie.empty() && fillsAt >= 2 && fillsAt < 4)
-    pie = idioma::trf("Con {} cuadros de verdad por segundo, x{} ya llena los {} Hz de la pantalla ({} cuadros distintos por segundo en pantalla): {} se ven igual y solo cuestan más a la tarjeta.",
+  std::string above = multNames.back();   /* the multipliers above the one that fills: «x6», or «x3 a x6» */
+  if (fillsAt + 1 < fgpacing::kWeftMost)
+    above = idioma::trf("x{} a x6", {std::to_string(fillsAt + 1)});
+  if (pie.empty() && fillsAt >= 2 && fillsAt < fgpacing::kWeftMost)
+    pie = idioma::trf("Con {} cuadros de verdad por segundo, x{} ya llega a los {} Hz de la pantalla: desde ahí Weft hace un cuadro para cada refresco, en su instante exacto ({} distintos por segundo en pantalla), y {} se ven igual sin costar más.",
                       {std::to_string((int)std::lround(g.weftReal)), std::to_string(fillsAt), std::to_string((int)std::lround(g.hzPantalla)),
-                       std::to_string((int)std::lround(g.weftShown)), fillsAt == 2 ? std::string(idioma::tr("x3 y x4")) : std::string("x4")});
+                       std::to_string((int)std::lround(g.weftShown)), above});
   if (pie.empty() && weft)
     pie = idioma::tr("Weft genera los cuadros en el visor, a partir de lo capturado: no necesita MAKO ni nada dentro del juego. Es una prueba: puede fallar en los bordes que se tapan y en los movimientos muy rápidos.");
   if (pie.empty() && deVideo && !generates)

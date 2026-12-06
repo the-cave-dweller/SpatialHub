@@ -46,6 +46,9 @@
 
 namespace fgpacing {
 
+/* (2.7.5) Weft's highest multiplier (x5 and x6 since 2.7.5; MAKO FG's host stays at x4) */
+inline constexpr int kWeftMost = 6;
+
 enum class Present { Fifo, Mailbox };
 
 struct Slot {
@@ -88,9 +91,14 @@ inline size_t slotAt(const std::vector<Slot> &slots, double at) {
    ahead instead, which rounds each frame to the refresh nearest to it: every frame lands on a whole refresh of its own
    whenever the screen has enough of them. Only in FIFO, where the turn that takes a real frame is also the one that draws,
    so the batch and the turns keep step. In Mailbox the loop takes the frame when it comes and draws when its refresh is up,
-   out of step with it: there the bare clock is right, and half a refresh ahead would jump over a batch's first frame */
+   out of step with it: there the bare clock is right, and half a refresh ahead would jump over a batch's first frame.
+   (2.7.5) A little more than half: 0.6. With x6 at 25 real frames on 165 Hz each frame is 1.1 refreshes from the one before,
+   so the real one closing a batch falls at 5.5 refreshes, on the tie between two; half a refresh rounded it to the later
+   one, which is the next batch's first turn whenever the real frames' arrival is taken a turn late, and it was never shown.
+   SIMULATED (weft_test pacing): 19 real frames lost in 20 s with half a refresh, none with 0.6, and every other case the
+   same picture for picture */
 inline double lookAt(Present present, double now, double refreshHz, bool nearest) {
-  return present == Present::Fifo && nearest && refreshHz > 30.0 ? now + 0.5 / refreshHz : now;
+  return present == Present::Fifo && nearest && refreshHz > 30.0 ? now + 0.6 / refreshHz : now;
 }
 
 /* ShaderBeam by itself (FgVideo::vistaEn): no clock, each refresh of the group of a real frame has its slot by its place.
@@ -441,6 +449,10 @@ struct RouteInput {
   bool crt = false;         /* fillsToRefresh() */
   bool beam = false;        /* ShaderBeam is on */
   RouteChoice video, game;
+  /* (2.7.5) what Weft is given and what the screen takes: the real frames per second that reach it (0 = not measured yet),
+     the screen's refresh, and whether the last route was already capped at it (capped(), below) */
+  double realFps = 0.0, hz = 0.0;
+  bool capped = false;
 };
 struct Route {
   int multiplier = 0;       /* 0 = nothing is generated */
@@ -448,7 +460,44 @@ struct Route {
   bool fill = false;        /* a frame for each refresh (or for one in `every`) instead of so many per real one */
   int every = 1;
   int present = 0;          /* how the viewer presents Weft's frames: 0 FIFO · 1 Mailbox · 2 FIFO just in time */
+  bool capped = false;      /* (2.7.5) the multiplier reaches the refresh: filling to it instead (capped) */
 };
+
+/* (2.7.5) THE MULTIPLIER CAPPED AT THE REFRESH. Rodolfo: «put effort to try getting framegen x6 on Weft». x5 and x6 are for a
+   low source on a fast screen (27 to 33 real frames on the Odyssey's 165 Hz); the same x6 over a game at 72 asks for 432
+   pictures a second of a screen that takes 165. In batches that was not only wasted work: a screen with fewer refreshes than
+   frames drops some of every batch, unevenly. SIMULATED (weft_test pacing, 20 s, FIFO; judder = the root mean square of
+   how far each refresh's step is from one refresh of the source, 0 = even):
+       30 x6 on 165 Hz   164.3 pictures/s, 299 frames that never got a refresh, judder 0.26
+       72 x6 on 165 Hz   164.7 pictures/s, 5329 frames that never got a refresh, judder 0.35
+       25 x6 on 165 Hz   148.4 pictures/s, 19 frames lost with refreshes to spare (the real one at a batch's end, rounded onto
+                         the next batch's first refresh), judder 0.34
+   Filling to the refresh (Filler) gives every refresh its own frame at its exact moment, whatever the source's rate, and
+   generates no more than the screen takes. Rodolfo, asked whether to go past the 165: «si debes exceder los 165 cuadros
+   para que tenga fluidez, hazlo». Measured both ways in the same terms (weft_test pacing: judder as above, and the mean delay
+   of the picture on screen behind the source's arrival):
+                         batches, FIFO      batches, Mailbox    filling to the refresh
+       30 x6 on 165 Hz   0.47 · 38.4 ms     0.29 · 34.8 ms      0.01 · 50.0 ms
+       72 x6 on 165 Hz   0.27 · 18.8 ms     0.20 · 16.8 ms      0.02 · 26.9 ms
+   Going past the refresh only adds frames the screen drops, unevenly; the even picture is the one made for each refresh's
+   moment. It costs 10 to 15 ms more on average, which is the Filler's place. Then Rodolfo: one frame per refresh is only
+   the CRT's rule, and past the refresh is welcome where it measures better, more so with Weft on the other card. By the
+   figures above it does in one thing, the delay, and Mailbox is what is chosen for the delay: so in Mailbox Weft goes past
+   the refresh (x6 at 30 real frames, 180 a second, each refresh the newest due: 0.29 and 34.8 ms), and in FIFO and just in
+   time, chosen for the even pace, it is capped (0.01 and 50 ms). On the other card (Offload) only the analysis goes there:
+   the generated frames are composed on the display card either way (weft_remote.h), so it does not change this.
+   ODYSSEYVK_WEFT_NO_CAP=1 keeps the batches in FIFO too, to compare on the screen. A CRT fills to its refresh as always.
+   So, in FIFO and just in time, once the multiplier's frames come near the refresh (93 % of it, where a batch
+   already repeats one refresh in fourteen, and until they fall under 86 %, so that a rate on the edge does not open and
+   close the generation every two seconds) Weft fills to the refresh instead: x6 at 30 real frames gives 165 even pictures, and x3 to x6 at 72 give the same 165 at the cost of 93
+   generated. The price is the Filler's place, half a source frame further behind than a batch's last generated one.
+   Not on a CRT or with a target chosen (they fill already), not with ShaderBeam (it keeps its places) and not for MAKO FG's
+   host, which only makes batches */
+inline bool capped(double realFps, int multiplier, double hz, bool wasCapped) {
+  if (hz <= 1.0 || multiplier < 2) return false;
+  if (realFps <= 1.0) return wasCapped;   /* not measured (the generation is opening again, to fill): as it was */
+  return realFps * (double)multiplier >= (wasCapped ? 0.86 : 0.93) * hz;
+}
 inline Route route(const RouteInput &in) {
   Route r;
   bool mailbox = in.video.mailbox, justInTime = in.video.justInTime;
@@ -462,6 +511,9 @@ inline Route route(const RouteInput &in) {
   }
   r.fill = r.weft && (in.crt || target != 0) && !in.beam;
   r.every = !in.crt && target == 2 ? 2 : 1;
+  /* (2.7.5) capped at the refresh in FIFO and just in time; Mailbox, chosen for the latency, goes past it (capped(), above) */
+  const bool wantsMailbox = mailbox && !justInTime;
+  if (r.weft && r.multiplier && !r.fill && !in.beam && !wantsMailbox && capped(in.realFps, r.multiplier, in.hz, in.capped)) r.fill = r.capped = true, r.every = 1;
   /* a CRT and ShaderBeam, in FIFO (a frame out of its refresh is judder), plain or just in time: Mailbox is not for them */
   r.present = !r.multiplier || !r.weft ? 0 : justInTime ? 2 : mailbox && !r.fill ? 1 : 0;
   return r;
