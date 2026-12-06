@@ -429,7 +429,7 @@ int cmdSaver(int argc, char **argv) {
     else if (a == "--seconds" && i + 1 < argc) longest = std::atof(argv[++i]);
   }
   if (output.empty()) {
-    std::fprintf(stderr, "odysseyvk screensaver --output MONITOR [--try | --preview]\n");
+    std::fprintf(stderr, "spatialhub screensaver --output MONITOR [--try | --preview]\n");
     return 2;
   }
   if (preview) ::prctl(PR_SET_PDEATHSIG, SIGTERM);
@@ -763,7 +763,7 @@ void SaverKeeper::Impl::run() {
       if (wanted && p <= 0 && tried[connector] == 0.0) {   /* once each time: one that cannot come out is not started over and over */
         tried[connector] = t;
         const std::string self = "/proc/self/exe";
-        std::vector<std::string> a = {"odysseyvk", "screensaver", "--output", connector};
+        std::vector<std::string> a = {"spatialhub", "screensaver", "--output", connector};
         std::vector<char *> v;
         for (std::string &s : a) v.push_back(s.data());
         v.push_back(nullptr);

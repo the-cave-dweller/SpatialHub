@@ -212,14 +212,14 @@ public:
   }
   void setBalance(float share) { balance_.store(share); }
   /* Time step between estimations for the smoothings (v0.69). With <= 0 (the normal case) it is measured with the clock;
-     the tools that pass pictures at full speed (`odysseyvk mapa`) fix it at kPasoRef so that a burst of frames is smoothed
+     the tools that pass pictures at full speed (`spatialhub depthmap`) fix it at kPasoRef so that a burst of frames is smoothed
      as in a video and not as if it lasted milliseconds. */
   static constexpr double kPasoRef = 1.0 / 6.0;
   /* (v1.16) the shot change by the image: average difference of the thumbnail (0..1) from which there is a cut */
   static constexpr float kCorteImagen = 0.14f;
   void setPasoFijo(double s) { pasoFijo_ = s; }
   /* Forgets what it drags from one frame to the next (previous map, scale, rest plane, sheets): the frame that comes is
-     treated as the first. To measure loose pictures with `mapa --sueltas`: without this, passing several unrelated pictures
+     treated as the first. To measure loose pictures with `mapa --separate`: without this, passing several unrelated pictures
      in a single call mixes each map with the previous one (the smoothing over time) and the measurements come out
      contaminated (it happened on 25 Nov, see CAMBIOS v0.66). */
   void olvidar() {

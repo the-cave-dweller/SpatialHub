@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
       recipe.gsOther = "-r 60";
       recipe.gsArgs = {"-f", "--force-grab-cursor", "-r", "60"};
       recipe.vars = {"ENABLE_MAKO=1", "NEURAL_FORGE_ENABLE=1"};
-      recipe.front = {"odysseyvk juego"};
+      recipe.front = {"spatialhub game"};
       recipe.options = "--fixture";
       if (mode == "scaled") {
         recipe.render = "1280x720";

@@ -36,16 +36,18 @@ case "$command" in
     version=$3
     worked=$4
     case "$worked" in si|no) ;; *) usage ;; esac
-    [ -f "$prefix/bin/odysseyvk" ] || { echo "No installed version to save"; exit 0; }
+    [ -f "$prefix/bin/spatialhub" ] || [ -f "$prefix/bin/odysseyvk" ] || { echo "No installed version to save"; exit 0; }
     mkdir -p "$store"
     lock_store
     stage=$(mktemp -d "$store/.saving.XXXXXX")
     trap 'rm -rf -- "$stage"' EXIT
     mkdir "$stage/bin"
+    # Installs since 2.6.29 ship the English commands and at most the hidden `odysseyvk` link; earlier ones also the
+    # legacy aliases, which are saved when present.
     names=$legacy_names
-    if [ "$(readlink "$prefix/bin/odysseyvk" || true)" = spatialhub ]; then
+    if [ "$(readlink "$prefix/bin/odysseyvk" || true)" = spatialhub ] || { [ ! -e "$prefix/bin/odysseyvk" ] && [ ! -L "$prefix/bin/odysseyvk" ]; }; then
       names="$names $current_names"
-      for name in $names; do
+      for name in $current_names; do
         [ -f "$prefix/bin/$name" ] || { echo "Incomplete installation: $name" >&2; exit 1; }
       done
     fi
@@ -88,7 +90,7 @@ case "$command" in
     case "$snapshot" in */*|""|.*) usage ;; esac
     lock_store
     source="$store/$snapshot"
-    [ -f "$source/info" ] && [ -f "$source/bin/odysseyvk" ] || { echo "Missing snapshot: $snapshot" >&2; exit 1; }
+    [ -f "$source/info" ] && { [ -f "$source/bin/spatialhub" ] || [ -f "$source/bin/odysseyvk" ]; } || { echo "Missing snapshot: $snapshot" >&2; exit 1; }
 
     # Prepare every file before changing the live installation. Rename within
     # each destination filesystem so even running executables can be replaced.

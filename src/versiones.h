@@ -1,5 +1,5 @@
 /* versiones.h — (v1.18) the previous versions kept on install (tools/versiones.sh), seen from the program:
-   `odysseyvk volver` and the error report page list them with this. Rodolfo: «implementa un sistema de fallback
+   `spatialhub rollback` and the error report page list them with this. Rodolfo: «implementa un sistema de fallback
    que permita regresar hasta dos versiones si el programa funcionaba previo al error».
    The script lives in PREFIX/lib/odysseyvk/versiones.sh and what is kept in PREFIX/lib/odysseyvk/anteriores. The prefix is
    the running binary's (/usr/local), or ODYSSEYVK_PREFIJO in the tests. */
@@ -24,7 +24,7 @@ inline std::string prefijo() {
   if (const char *p = std::getenv("ODYSSEYVK_PREFIJO"); p && *p) return p;
   char propio[512] = {0};
   const ssize_t n = ::readlink("/proc/self/exe", propio, sizeof propio - 1);
-  const std::string bin = n > 0 ? std::string(propio, (size_t)n) : std::string("/usr/local/bin/odysseyvk");
+  const std::string bin = n > 0 ? std::string(propio, (size_t)n) : std::string("/usr/local/bin/spatialhub");
   const std::string bindir = bin.substr(0, bin.rfind('/'));
   return bindir.substr(0, bindir.rfind('/'));
 }

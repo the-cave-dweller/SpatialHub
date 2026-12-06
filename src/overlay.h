@@ -157,7 +157,7 @@ public:
      combination comes out empty for a key that only writes (the ñ, a letter with an accent); Backspace, Return and Tab go as
      "Backspace", "Return" and "Tab". A key held down repeats */
   bool takeTecla(std::string &combo, std::string &texto);
-  /* (v1.15) `odysseyvk ctl teclado [es]`: without a compositor, what each press gives in that layout */
+  /* (v1.15) `spatialhub ctl keyboard [es]`: without a compositor, what each press gives in that layout */
   static int pruebaTeclado(const char *distribucion);
 
   /* Dumps the card to a PNG file (to check the drawing without the compositor). */

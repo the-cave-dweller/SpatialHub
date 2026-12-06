@@ -1,7 +1,7 @@
 # medir_redes.py — compares the maps of several depth networks (v0.63).
-# CAREFUL: loose frames go with `mapa --sueltas` and each burst in ITS call; otherwise, the smoothing over time mixes
+# CAREFUL: loose frames go with `mapa --separate` and each burst in ITS call; otherwise, the smoothing over time mixes
 # unrelated frames and the measurements come out contaminated (it happened in v0.63, fixed in v0.66).
-# Use: run `spatialhub depthmap FRAMES... --sueltas --modelo NETWORK.onnx` for each network inside
+# Use: run `spatialhub depthmap FRAMES... --separate --model NETWORK.onnx` for each network inside
 #   FOLDER/res/<network>/cuadros and FOLDER/res/<network>/rafagas (the -mapa.pgm it leaves), with the original frames in
 #   FOLDER/cuadros, and then:  python3 tools/medir_redes.py FOLDER
 # Measures: likeness to mde_large (the Windows network), map edges over image edges, edge hardness (p99 of the

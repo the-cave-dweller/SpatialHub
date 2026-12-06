@@ -3095,7 +3095,7 @@ void Hud::begin(int w, int h, float altoLogico) {
   /* The interface is drawn on a virtual canvas and then scaled to the panel's real pixel. With automatic size: the hub's
      card uses the desktop's logical height (here 1440, that is x1.5) and the viewer uses the physical height (2160, that is
      x2), because in 3D mode the panel stays at scale 1 and if the viewer followed the logical size the pill would come out
-     at half height. With --ui-escala or Ctrl+Shift+7 / 8 the size is fixed by hand and rules over the rest. */
+     at half height. With --ui-scale or Ctrl+Shift+7 / 8 the size is fixed by hand and rules over the rest. */
   const float relacion = altoLogico > 0.0f ? (float)h / altoLogico : 0.0f;
   sc_ = scUser_ > 0.25f ? std::max(0.5f, std::min(3.0f, scUser_))
         : relacion > 0.25f ? std::max(1.0f, std::min(2.0f, relacion))

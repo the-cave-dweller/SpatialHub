@@ -1,6 +1,6 @@
 /* preferencias.h — the everyday settings and the game library (v0.84).
 
-   The usual settings window (`odysseyvk-ajustes`, Qt) is a workshop bench: twenty weave numbers, profiles per network, the
+   The usual settings window (`spatialhub-workshop`, Qt) is a workshop bench: twenty weave numbers, profiles per network, the
    camera's view. Here is what is really touched when using the monitor, which is what the floating panel shows (`odysseyvk
    ajustes`, the pill's gear or the system icon):
 
@@ -203,7 +203,7 @@ bool comprobarActualizacion(std::string *err);
 bool vigilarComprobacion();
 bool comprobacionEnMarcha();
 Actualizacion estadoActualizacion();
-/* `odysseyvk actualizar` / `odysseyvk desinstalar` in a transient systemd unit (outside the service, which is going to be
+/* `spatialhub update` / `spatialhub uninstall` in a transient systemd unit (outside the service, which is going to be
    restarted or removed) */
 bool lanzarActualizacion(std::string *err);
 bool lanzarDesinstalacion(std::string *err, bool all = false);   /* (v1.93) `all`: with the add-ons */

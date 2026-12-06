@@ -380,7 +380,7 @@ std::string exeDeJuego(const std::string &appid, const std::string &alternativa)
 
 bool lanzarInstalacion(std::string *err) {
   if (leerInstalacion().enMarcha) return true;
-  return lanzarOrden("instalar", err);
+  return lanzarOrden("install", err);
 }
 
 bool lanzarOrden(const char *sub, std::string *err) {

@@ -14,56 +14,56 @@ struct ViewerOpts {
   /* borderless and maximised window instead of full screen: it covers the whole output without entering the compositor's
      "fullscreen" state (so the video underneath does not stop repainting). */
   bool borderless = false;
-  int posX = 0, posY = 0;   /* window placement (with --sin-borde) */
-  bool alwaysRender = false;  /* --siempre: present at the panel's pace even if nothing new arrives */
+  int posX = 0, posY = 0;   /* window placement (with --borderless) */
+  bool alwaysRender = false;  /* --always: present at the panel's pace even if nothing new arrives */
   bool noLens = false;
   bool noScaler = false;
   bool noPanel = false;
-  /* --sin-despejar: do not move the other outputs when the panel goes to scale 1. By default they are moved, because as the
+  /* --no-layout: do not move the other outputs when the panel goes to scale 1. By default they are moved, because as the
      panel's logical area grows it climbs over the monitor next to it and that strip is seen duplicated on both screens. */
   bool noLayout = false;
   /* the mouse goes through the viewer's window except over the pill: that way one can pause the video, move the bar or
-     handle the browser without removing the 3D. With --sin-pasar-raton the viewer swallows all the clicks again, which was
+     handle the browser without removing the 3D. With --no-mouse-passthrough the viewer swallows all the clicks again, which was
      what always happened. */
   bool noPassthrough = false;
   bool no3d = false;       /* start in 2D pass */
   /* converter of normal (2D) video to 3D: the depth network says how much to shift each eye.
      empty = the model in ~/.local/share/odysseyvk/models */
   bool conver = false;
-  /* `--detectar` (experimental branch): the kind of video is decided by the viewer looking at the first seconds (normal,
+  /* `--detect` (experimental branch): the kind of video is decided by the viewer looking at the first seconds (normal,
      side by side or top and bottom) and then it stops looking */
   bool detectar = false;
   std::string modelPath;
-  /* the other depth network, the one of the pill's 1 / 2 button (--alterno PATH) */
+  /* the other depth network, the one of the pill's 1 / 2 button (--alt-model PATH) */
   std::string altModel;
-  /* (v1.16) the network only for videos (--modelo-video PATH): the service only sends it when what is underneath is not a
+  /* (v1.16) the network only for videos (--video-model PATH): the service only sends it when what is underneath is not a
      game */
   std::string modeloVideo;
   int convEach = 3;          /* every how many frames the depth is computed again */
   int convGpu = 0;           /* 0 = first NVIDIA card, 1 = the other one (the first may be full) */
-  bool redAuto = false;      /* (v1.18) `--red auto`: the network's card is measured (see EvalTarjeta in vkview.cpp) */
-  /* fixed depth map to measure in the workshop (--mapa-fijo F.pgm): the depth is tested with a map we already know, without
+  bool redAuto = false;      /* (v1.18) `--net-gpu auto`: the network's card is measured (see EvalTarjeta in vkview.cpp) */
+  /* fixed depth map to measure in the workshop (--fixed-map F.pgm): the depth is tested with a map we already know, without
      a network and without sitting in front of the panel. empty = as always. */
   std::string mapaFijo;
-  /* forced rest plane (--apoyo 0..1): it is exactly Ctrl+Shift+3/4, but written on the command line to be able to repeat a
+  /* forced rest plane (--support-plane 0..1): it is exactly Ctrl+Shift+3/4, but written on the command line to be able to repeat a
      measurement the same way. -1 = let the network say, as always. */
   double apoyo = -1.0;
-  /* forced "3D Output" (--relieve 0..100): without it the depth map moves nothing, and to measure the two planes it has to
+  /* forced "3D Output" (--relief 0..100): without it the depth map moves nothing, and to measure the two planes it has to
      be set by hand. -1 = as always (0 without a converter, 50 with it). */
   int relieve = -1;
-  /* «Do not ask again» inside the video (--recordar APP:MODO, and --recordado if it is already noted): passed by the
+  /* «Do not ask again» inside the video (--remember APP:MODO, and --remembered if it is already noted): passed by the
      service, which is the one that keeps the choice per application. With this the pill shows the checkbox; empty = no
      checkbox (viewer launched by hand). */
   std::string recordarApp, recordarModo;
   bool recordado = false;
-  /* Softened split video (--suave, v0.83): the window brings two images side by side, but instead of weaving them as they
+  /* Softened split video (--smooth, v0.83): the window brings two images side by side, but instead of weaving them as they
      are only the left one is taken and the depth is set by the normal video converter. It is for videos whose own depth
      goes beyond what this panel stands. */
   bool suave = false;
-  /* What the pill's «split video» button does (v0.84): normally it sets it SOFTENED; with `--sin-suavizado` (suavizado = no
+  /* What the pill's «split video» button does (v0.84): normally it sets it SOFTENED; with `--no-smoothing` (suavizado = no
      in the settings) it weaves it as it is, with the depth it brings. */
   bool suavizado = true;
-  /* `--suavizado-auto` (dividido_suavizado = auto, v0.88): the split video is woven with its own depth while it fits what
+  /* `--auto-smoothing` (dividido_suavizado = auto, v0.88): the split video is woven with its own depth while it fits what
      the panel stands, and goes to softened by itself while something exceeds it (the separation meter says so). */
   bool suavizadoAuto = false;
   bool noCorr = false;     /* without the panel's correction maps */
@@ -83,7 +83,7 @@ struct ViewerOpts {
      image is left in two sheets with their own shift, as on the Nintendo 3DS. 0 = the usual continuous depth, and it is
      what it starts with. */
   double planos = 0.0;
-  /* Intermediate samples between the two sheets (--muestras 1): the middle stretch stops being a ramp and gets a level of
+  /* Intermediate samples between the two sheets (--samples 1): the middle stretch stops being a ramp and gets a level of
      its own, which looks solid instead of graded. 0 = as always. */
   int muestras = 0;
   /* head tracking with the monitor's infrared camera (needs OpenCV) */
@@ -100,7 +100,7 @@ struct ViewerOpts {
   double trackCampo = 65.0;  /* the webcam's horizontal field, in degrees */
   double trackCara = 140.0;  /* face width from ear to ear, in millimetres (Samsung uses 140) */
 
-  /* Legacy mode (--legado, `legado = si` in serve.conf): the usual way of watching a video that ALREADY comes in two views.
+  /* Legacy mode (--legacy, `legado = si` in serve.conf): the usual way of watching a video that ALREADY comes in two views.
      Without the 2D to 3D converter, without the weave's fine numbers (they stay at the factory ones), with the monitor's
      camera and no webcam, and with the pill reduced to what that path can touch: the 3D, the output and the rest plane. If
      the camera does not see the face, the image goes back to 2D and the lens turns off, instead of going on weaving with a

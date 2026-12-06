@@ -164,7 +164,7 @@ struct WindowCapture::Impl {
        and the new stream never connected. That was the reason the image stayed frozen after a cut (retries that revived
        nothing). pwStarted was missing, and with that flag set the damage was total: readyToConnect() says "I am already
        connected" and connectToNode() never ran again, so the new PipeWire stream was not created even after many retries.
-       Measured on 23 Nov: after a minimise and restore, the viewer's counter got stuck at 3361 frames while `ctl flujo`
+       Measured on 23 Nov: after a minimise and restore, the viewer's counter got stuck at 3361 frames while `ctl capture-rate`
        measured 65.6 fps on the same window; that is, the video was there, what did not exist was our stream. */
     linkMade = false;
     pwStarted = false;

@@ -1,6 +1,6 @@
 """check_eye_views.py - how much of each eye's image a woven frame lets into the other eye, by the lens's model (weave.h). CPU only.
 
-  tools/prueba-aparte.sh ODYSSEYVK_UN_OJO=1 -- --sbs --sin-suavizado --sin-interfaz --siempre --filtro 10 --segundos 4 --dump /tmp/uno
+  tools/prueba-aparte.sh ODYSSEYVK_UN_OJO=1 -- --sbs --no-smoothing --no-hud --always --filter 10 --seconds 4 --dump /tmp/uno
   python3 tools/check_eye_views.py /tmp/uno-trama-vulkan.png [X Y Z of the eye in cm: 0 8.3916 65.1113] [--either: whichever eye is the white one]
 
 The one-eye pattern gives one eye white and the other black. In each of nine zones of the screen it adds up the subpixels that eye sees

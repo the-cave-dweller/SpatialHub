@@ -49,7 +49,7 @@ bool generadorInstalado();
    a program, or MAKO has its own */
 bool generadorEnJuego(const std::string &hostDelJuego);
 
-/* the installation: `odysseyvk mako instalar` does it (blocking). The FPS menu's button and the Integrations one start it
+/* the installation: `spatialhub mako install` does it (blocking). The FPS menu's button and the Integrations one start it
    separately (lanzarInstalacion) and read its progress from ~/.local/state/odysseyvk/mako-fg (leerInstalacion) */
 extern const char *const kVersionGenerador;   /* «1.24» */
 /* what is downloaded: the program, the model (also inside the program; here in case MAKO_FG_PACKAGE is wanted), its
@@ -74,7 +74,7 @@ struct Instalacion {
 };
 Instalacion leerInstalacion();
 bool lanzarInstalacion(std::string *err);
-/* (v1.18) a separate `odysseyvk mako SUB` (instalar, quitar, desinstalar), like the installation: for the FG tab's buttons */
+/* (v1.18) a separate `spatialhub mako SUB` (instalar, quitar, desinstalar), like the installation: for the FG tab's buttons */
 bool lanzarOrden(const char *sub, std::string *err);
 /* the library of MAKO's layer (the one in its manifest), or empty */
 std::string biblioteca();

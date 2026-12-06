@@ -140,5 +140,25 @@ LEGACY
 )
 migration_status=$?
 mira '[ "$migration_status" = 0 ]' "legacy snapshot, canonical aliases, optional Qt and calibration"
+# (2.6.29) English commands only: the panel and workshop aliases are gone and one hidden `odysseyvk` link is left.
+(
+  set -eu
+  prefix="$p/english"
+  bin="$prefix/bin"
+  mkdir -p "$bin" "$prefix/lib/odysseyvk"
+  cp "$p/true-elf" "$bin/spatialhub"
+  cp "$p/echo-elf" "$bin/spatialhub-panel"
+  cp "$p/true-elf" "$bin/spatialhub-workshop"
+  ln -s spatialhub "$bin/odysseyvk"
+  sh "$v" guardar "$prefix" 2.6.29 si
+  saved=$(sh "$v" lista "$prefix" | head -n1 | cut -d'|' -f1)
+  test -f "$prefix/lib/odysseyvk/anteriores/$saved/bin/spatialhub-panel"
+  echo newer > "$bin/spatialhub-panel"
+  sh "$v" volver "$prefix" "$saved"
+  readelf -h "$bin/spatialhub-panel" >/dev/null
+  test "$(readlink "$bin/odysseyvk")" = spatialhub
+  test ! -e "$bin/odysseyvk-panel" && test ! -e "$bin/odysseyvk-ajustes"
+)
+mira '[ "$?" = 0 ]' "an English-only install is saved and restored without the old aliases"
 [ "$fallos" = 0 ] && echo "todo bien" || echo "HAY FALLOS"
 exit "$fallos"

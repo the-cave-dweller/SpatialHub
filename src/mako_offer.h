@@ -3,7 +3,7 @@
    la interfaz pon un popup que ofrezca instalar los componentes de mako para las funciones de framegen y reescalado, solo un
    popup de una vez con un boton de saltar, comenta que si se salta la opción estará en las settings».
 
-   What installs from here is MAKO FG (mako.h): the same `odysseyvk mako instalar` the FG tab's button starts, under HOME and
+   What installs from here is MAKO FG (mako.h): the same `spatialhub mako install` the FG tab's button starts, under HOME and
    without asking for the password. MAKO's layer (games' frame generation and upscaling) is a system package that asks for
    it, so the card only says so when it is missing: MAKO FG alone already generates frames in the videos.
 
@@ -52,7 +52,7 @@ inline void start(Offer &o) {
   o.total = mako::bytesGenerador();
 }
 
-/* the installation as the card shows it, from what `odysseyvk mako instalar` notes (mako::leerInstalacion). `asked` = when
+/* the installation as the card shows it, from what `spatialhub mako install` notes (mako::leerInstalacion). `asked` = when
    this card started it (seconds since 1970): an end noted before that is an earlier one's. Returns whether it changed */
 inline bool follow(Offer &o, const mako::Instalacion &in, long asked, long now) {
   const Offer before = o;
@@ -88,7 +88,7 @@ inline bool answer(Offer &o, bool main, long *asked) {
   }
   *asked = (long)std::time(nullptr);
   o.phase = Offer::Downloading, o.done = 0, o.error.clear();
-  std::printf("[ajustes] MAKO FG offer: installing MAKO FG %s (odysseyvk mako instalar, %ld bytes to %s)\n", mako::kVersionGenerador,
+  std::printf("[ajustes] MAKO FG offer: installing MAKO FG %s (spatialhub mako install, %ld bytes to %s)\n", mako::kVersionGenerador,
               mako::bytesGenerador(), mako::carpetaGenerador().c_str());
   std::fflush(stdout);
   return true;

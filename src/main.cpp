@@ -35,12 +35,12 @@
 #include "preferencias.h"
 #include "json_mini.h"
 #include "integraciones.h"
-#include "stores.h"   /* (1.98) `odysseyvk stores` */
+#include "stores.h"   /* (1.98) `spatialhub stores` */
 #include "accounts.h"
 #include "fg_memory.h"
-#include "mako.h"   /* (v1.18) `odysseyvk mako`: MAKO FG */
+#include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
-#include "efectos.h"   /* (v1.18) `odysseyvk efectos`: the ReShade effects */
+#include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
 #include "neural_model.h"   /* (2.6.19) `spatialhub neural status`: the model the user extracted */
 #include "efectos_vk.h"
 #include "bandeja.h"
@@ -147,9 +147,10 @@ Usage: spatialhub COMMAND [OPTIONS]
   displays                        List connected displays and their capabilities
   doctor                          Check the lens, scaler, IR camera, output and permissions
   environment                     Show supported desktop integration
-  integrations [list|write]       Inspect or write the Steam launch options (close Steam before writing)
+  integrations [list|write|detect] Inspect or write the Steam launch options (close Steam before writing)
   stores [list|write|refresh]      Inspect or update launcher integration and refresh games and covers
-  effects                         Manage the effects library
+  effects [list|sources|download ID|remove ID|clean]
+                                  Manage the effects library
   service [status|enable|start]   Manage the desktop watcher
   update                          Install the latest version for this distribution
   rollback [N]                   List saved versions or restore version N
@@ -172,11 +173,11 @@ Display and viewer diagnostics:
   ctl lens [info|auth|on|off|state] [--port /dev/ttyACM0]
   ctl scaler [on|off] [--dev /dev/sg1]
   ctl ir [on|off] [--dev /dev/video2]
-  ctl edgesync [on|off|estado] [--dev /dev/i2c-N]
+  ctl edgesync [on|off|status] [--dev /dev/i2c-N] [--no-save]
   ctl calib [--out DIR]            Read the monitor's camera calibration
   ctl camera [--dev N] [--size 1280x480] [--format MJPG]
-  ctl camera-preview [--dev /dev/videoN] [--fps 8] [--segundos 25]
-  ctl track [--segundos 20] [--dump FILE] [--foto IMAGE|--sintetico]
+  ctl camera-preview [--dev /dev/videoN] [--fps 8] [--seconds 25]
+  ctl track [--seconds 20] [--dump FILE] [--photo IMAGE|--synthetic]
   ctl panel [status|apply|restore] [--output DP-4] [--hz 120] [--dry]
   ctl windows [--watch]            List or watch desktop windows
   ctl window ACTION [--uuid ID]    Inspect or control a window
@@ -184,19 +185,19 @@ Display and viewer diagnostics:
   ctl moveto OUTPUT                Move the running game to an output
   ctl outputs                      List output positions and sizes
   ctl stacking                     List windows in stacking order
-  ctl capture [--uuid ID] [--out FILE] [--segundos N]
-  ctl capture-gl [--uuid ID] [--out FILE] [--segundos N]
-  ctl vkprobe [--gpu N] [--solamente-gpu] [--verboso] [--uuid ID] [--out FILE]
+  ctl capture [--uuid ID] [--out FILE] [--seconds N]
+  ctl capture-gl [--uuid ID] [--out FILE] [--seconds N]
+  ctl vkprobe [--gpu N] [--gpu-only] [--verbose] [--uuid ID] [--out FILE]
   ctl notify [--wait N]
-  ctl capture-rate [--uuid ID] [--segundos N]
+  ctl capture-rate [--uuid ID] [--seconds N]
   ctl video [status|pause|play|toggle]
-  ctl overlay [--segundos N] [--dump FILE] [--titulo TITLE] [--cuerpo TEXT]
-  ctl desktop [poner|quitar|estado]
-  ctl 3d [encender|apagar|alternar|estado]
-  ctl pill [ocultar|mostrar|alternar|estado]
-  ctl legacy [encender|apagar|alternar|estado]
-  ctl tuning [KEY VALUE ... | limpiar | fabrica]
-  ctl shortcuts [probar|quitar]
+  ctl overlay [--seconds N] [--dump FILE] [--title TITLE] [--body TEXT]
+  ctl desktop [on|off|status]
+  ctl 3d [on|off|toggle|status]
+  ctl pill [hide|show|toggle|status]
+  ctl legacy [on|off|toggle|status]
+  ctl tuning [KEY VALUE ... | clear | factory | status | models]
+  ctl shortcuts [test|remove]
 
 Viewer options:
 
@@ -204,7 +205,7 @@ Viewer options:
   --hz N                          Target refresh rate; default 120 Hz
   --windowed                      Open in a window
   --no-panel                      Leave the output mode, scale and rotation alone
-  --sin-pasar-raton                Route clicks outside the pill to the viewer
+  --no-mouse-passthrough          Route clicks outside the pill to the viewer
   --no-lens / --no-scaler         Leave the lens or scaler alone
   --2d                            Start in 2D passthrough
   --tb                            Use top-bottom video instead of side-by-side
@@ -213,19 +214,19 @@ Viewer options:
   --track                         Track the head with the monitor camera
   --track-dev DEV / --track-model ONNX / --track-calib-dir DIR
   --track-offset-x/y/z CM / --track-flip-x/-y
-  --track-score 0.6 / --track-suavizado 0.35 / --track-fixed
-  --track-mono si|no|auto          Estimate depth from face size with a webcam
-  --track-campo 65 / --track-cara 140
+  --track-score 0.6 / --track-smoothing 0.35 / --track-fixed
+  --track-mono yes|no|auto        Estimate depth from face size with a webcam
+  --track-fov 65 / --track-face 140
                                   Webcam horizontal field of view (degrees) and face width (mm)
-  --texto-panel si|no              Anchor text and subtitles to the screen plane
+  --text-on-panel yes|no|auto     Anchor text and subtitles to the screen plane
   --align CYCLES / --pitch F       Starting phase offset and phase ramp scale
-  --filtro F                       Weave filter slope (default 10; 0 sharp, 3 soft)
+  --filter F                       Weave filter slope (default 10; 0 sharp, 3 soft)
   --calib-dir DIR                  Panel correction maps
   --solid / --no-corr / --out FILE Available for weave
-  --sin-interfaz                   Hide the Vulkan HUD
-  --ui-escala X                    Pill scale factor (default 2 at 4K)
-  --sin-borde                      Maximize a borderless window
-  --siempre                        Present at the output refresh rate between source frames
+  --no-hud                         Hide the Vulkan HUD
+  --ui-scale X                     Pill scale factor (default 2 at 4K)
+  --borderless                     Maximize a borderless window
+  --always                        Present at the output refresh rate between source frames
   --pos X,Y                        Set the window offset from the captured output
   --gl                             Use the legacy OpenGL viewer
 
@@ -473,7 +474,7 @@ static int cmdCamera(int argc, char **argv) {
   std::printf("  energia %s  (%s)\n", Camera::powerState(dev).c_str(), nota.c_str());
   for (const auto &m : Camera::modes(dev))
     std::printf("  modo   %s %dx%d @ %d fps\n", m.fourcc.c_str(), m.width, m.height, m.fps);
-  if (hasFlag(argc, argv, "--solo-modos")) return 0;
+  if (hasFlag(argc, argv, "--modes-only")) return 0;
 
   const std::string sizeS = flag(argc, argv, "--size");
   const std::string format = flag(argc, argv, "--format").empty() ? "MJPG" : flag(argc, argv, "--format");
@@ -530,7 +531,7 @@ static int cmdCamera(int argc, char **argv) {
   return ok > 0 ? 0 : 1;
 }
 
-/* ---------------- the camera's stand-alone view: `odysseyvk ctl vista` --------------------------- It opens the camera and
+/* ---------------- the camera's stand-alone view: `spatialhub ctl camera-preview` --------------------------- It opens the camera and
    dumps the last frame to `camara.jpg` some eight times per second, without tracking and without a network. What it is for:
    the Preview checkbox of the settings window's Camera sheet wants to show what the camera sees even if there is NO 3D
    session open, and the only one that usually opens the camera is the viewer. The window starts this process as a child and
@@ -540,7 +541,7 @@ static int cmdCamera(int argc, char **argv) {
        few times when the session starts);
      - if its standard input is closed, or any key is sent to it, it stops at once (it goes away even if the window that
        started it has its process die);
-     - and it stops by itself after `--segundos` (25 by default), just in case.
+     - and it stops by itself after `--seconds` (25 by default), just in case.
    The frame is stored exactly as the camera gives it (MJPG). If the camera does not know about JPEG, it goes from YUYV to
    PPM, which the window reads without decoders. */
 /* What the viewer did with the camera, read from its `estado` file: how many seconds ago it touched it (-1 if never) and
@@ -599,10 +600,10 @@ static int cmdVistaCamara(int argc, char **argv) {
   double fps = std::atof(flag(argc, argv, "--fps").c_str());
   if (fps <= 0.0) fps = 8.0;
   fps = fps < 1.0 ? 1.0 : (fps > 30.0 ? 30.0 : fps);
-  double limite = std::atof(flag(argc, argv, "--segundos").c_str());
+  double limite = std::atof(flag(argc, argv, "--seconds").c_str());
   if (limite <= 0.0) limite = 25.0;
   if (limite > 600.0) limite = 600.0;
-  bool vigilarEntrada = !hasFlag(argc, argv, "--sin-entrada");
+  bool vigilarEntrada = !hasFlag(argc, argv, "--no-input");
 
   /* The mode: JPEG first (the window paints it as it is) and within that format the one that gives the most pixels, without
      going too far; if it does not know about JPEG, YUYV. Huge modes are skipped: a preview does not need to bring 4K over
@@ -819,12 +820,12 @@ static int cmdHeadStream(int argc, char **argv) {
 
 static int cmdTrack(int argc, char **argv) {
   TrackSettings set;
-  /* --mono: si = use the ordinary webcam through the single-view path; no = demand the two views of the monitor's camera;
+  /* --mono: yes = use the ordinary webcam through the single-view path; no = demand the two views of the monitor's camera;
      auto (by default) = look at the device. The single-view path needs no factory calibration. */
   const std::string pedidoMono = flag(argc, argv, "--mono").empty() ? "auto" : flag(argc, argv, "--mono");
-  if (!flag(argc, argv, "--campo").empty()) set.hFovDegrees = atof(flag(argc, argv, "--campo").c_str());
-  if (!flag(argc, argv, "--cara").empty()) set.faceWidthMillimetres = atof(flag(argc, argv, "--cara").c_str());
-  if (hasFlag(argc, argv, "--mono-simulacro")) {
+  if (!flag(argc, argv, "--fov").empty()) set.hFovDegrees = atof(flag(argc, argv, "--fov").c_str());
+  if (!flag(argc, argv, "--face").empty()) set.faceWidthMillimetres = atof(flag(argc, argv, "--face").c_str());
+  if (hasFlag(argc, argv, "--mono-simulated")) {
     /* The mono path's arithmetic, without a camera or a network: a 150 mm face at 650 mm with an ordinary webcam's field.
        If the inverse does not give the same back, the formula or the units went astray. */
     std::printf("via mono sin camara (cara de %.0f mm, campo de %.0f grados)\n",
@@ -851,10 +852,10 @@ static int cmdTrack(int argc, char **argv) {
     return 1;
   }
   if (!flag(argc, argv, "--score").empty()) set.score = (float)atof(flag(argc, argv, "--score").c_str());
-  if (!flag(argc, argv, "--suavizado").empty()) set.smoothing = atof(flag(argc, argv, "--suavizado").c_str());
-  if (!flag(argc, argv, "--salto").empty()) set.maxJumpCentimetres = atof(flag(argc, argv, "--salto").c_str());
-  if (!flag(argc, argv, "--realce").empty()) set.realce = flag(argc, argv, "--realce") != "no";
-  if (!flag(argc, argv, "--fino").empty()) set.fino = flag(argc, argv, "--fino") != "no";
+  if (!flag(argc, argv, "--smoothing").empty()) set.smoothing = atof(flag(argc, argv, "--smoothing").c_str());
+  if (!flag(argc, argv, "--max-jump").empty()) set.maxJumpCentimetres = atof(flag(argc, argv, "--max-jump").c_str());
+  if (!flag(argc, argv, "--enhance").empty()) set.realce = flag(argc, argv, "--enhance") != "no";
+  if (!flag(argc, argv, "--fine").empty()) set.fino = flag(argc, argv, "--fine") != "no";
   if (!flag(argc, argv, "--euro").empty()) {
     /* --euro MIN[;BETA]: the pose's filter, to compare it on a recording */
     std::string e = flag(argc, argv, "--euro");
@@ -871,28 +872,28 @@ static int cmdTrack(int argc, char **argv) {
   const std::string dir = flag(argc, argv, "--calib-dir");
   bool calibVale = loadFactoryCalib(dir, &calib, &xform, &err);
   const std::string calibFallo = err;
-  const bool pedidoFoto = !flag(argc, argv, "--foto").empty();
-  /* --grabar DIR stores each frame exactly as the camera gives it (and its clock in tiempos.txt); --repetir DIR passes that
+  const bool pedidoFoto = !flag(argc, argv, "--photo").empty();
+  /* --record DIR stores each frame exactly as the camera gives it (and its clock in tiempos.txt); --repeat DIR passes that
      recording through the tracking without opening the camera, with the same times; --csv ARCHIVO leaves one line per
      frame. That way a change in the tracking is measured on the SAME frames, before and after. */
-  const std::string grabar = flag(argc, argv, "--grabar");
-  const std::string repetir = flag(argc, argv, "--repetir");
+  const std::string grabar = flag(argc, argv, "--record");
+  const std::string repetir = flag(argc, argv, "--repeat");
   const std::string csvRuta = flag(argc, argv, "--csv");
-  const bool pedidoSintetico = hasFlag(argc, argv, "--sintetico") || !repetir.empty();
+  const bool pedidoSintetico = hasFlag(argc, argv, "--synthetic") || !repetir.empty();
   bool mono = false;
   std::string dev = flag(argc, argv, "--dev");
   bool delMonitor = false;
   if (pedidoFoto || pedidoSintetico) {
     /* The photo and the geometry's test work on the two views: what is plugged in now does not change what is being
        tested. */
-    mono = (pedidoMono == "si" || pedidoMono == "1");
+    mono = (pedidoMono == "yes" || pedidoMono == "1");
   } else {
     if (!pickCameraDevice(dev, &err)) {
       std::fprintf(stderr, "%s\n", err.c_str());
       return 1;
     }
     delMonitor = Camera::esEstereoDelMonitor(dev);
-    if (pedidoMono == "si" || pedidoMono == "1") mono = true;
+    if (pedidoMono == "yes" || pedidoMono == "1") mono = true;
     else if (pedidoMono == "no" || pedidoMono == "0") mono = false;
     else mono = !delMonitor;   /* auto: any other webcam goes through the face */
   }
@@ -909,18 +910,18 @@ static int cmdTrack(int argc, char **argv) {
     if (!pedidoFoto && !pedidoSintetico && !delMonitor) {
       std::printf("aviso      %s no es la camara del monitor: sus dos mitades no son dos vistas de lo mismo\n",
                   dev.c_str());
-      std::printf("             (usa --mono si, o auto, para rastrear por el tamano de la cara)\n");
+      std::printf("             (use --mono yes, or auto, to track by the size of the face)\n");
     }
   }
   std::printf("modelo       %s\n", set.model.c_str());
 
   const std::string dump = flag(argc, argv, "--dump");
-  const std::string volcar = flag(argc, argv, "--volcar-crudo");
-  const std::string foto = flag(argc, argv, "--foto");
+  const std::string volcar = flag(argc, argv, "--dump-raw");
+  const std::string foto = flag(argc, argv, "--photo");
   if (pedidoFoto) {
     if (mono) {
-      std::fprintf(stderr, "--foto trabaja sobre las dos vistas de la camara del monitor; con una webcam"
-                           " normal usa --dev y mira las lineas de rastreo\n");
+      std::fprintf(stderr, "--photo works on the two views of the monitor's camera; with an ordinary webcam"
+                           " use --dev and read the tracking lines\n");
       return 1;
     }
     HeadTracker tracker;
@@ -945,7 +946,7 @@ static int cmdTrack(int argc, char **argv) {
     return 1;
   }
   if (pedidoSintetico && mono) {
-    std::fprintf(stderr, "--sintetico prueba la geometria de las dos vistas: no vale --mono si\n");
+    std::fprintf(stderr, "--synthetic tests the geometry of the two views: it cannot be used with --mono yes\n");
     return 1;
   }
   if (!repetir.empty()) {
@@ -953,7 +954,7 @@ static int cmdTrack(int argc, char **argv) {
     std::vector<double> tiempos;
     for (double tt; ft >> tt;) tiempos.push_back(tt);
     if (tiempos.empty()) {
-      std::fprintf(stderr, "--repetir: no hay tiempos en %s/tiempos.txt\n", repetir.c_str());
+      std::fprintf(stderr, "--repeat: no timestamps in %s/tiempos.txt\n", repetir.c_str());
       return 1;
     }
     FILE *csv = csvRuta.empty() ? nullptr : std::fopen(csvRuta.c_str(), "w");
@@ -981,7 +982,7 @@ static int cmdTrack(int argc, char **argv) {
     std::printf("%zu cuadros repetidos, %d con cara, %d poses validas\n", tiempos.size(), conCara, validas);
     return 0;
   }
-  if (hasFlag(argc, argv, "--sintetico")) {
+  if (hasFlag(argc, argv, "--synthetic")) {
     /* A known 3D point is compressed into the two views and returned through the whole chain: that way it is seen whether
        the geometry and the signs add up without a camera. */
     const double puntos[][3] = {{0, 0, 600},  {0, 0, 500},   {0, 0, 700},  {30, 0, 600},
@@ -1041,9 +1042,9 @@ static int cmdTrack(int argc, char **argv) {
     std::fprintf(stderr, "arranque del flujo: %s\n", err.c_str());
     return 1;
   }
-  const int segundos = atoi(flag(argc, argv, "--segundos").c_str());
+  const int segundos = atoi(flag(argc, argv, "--seconds").c_str());
   const int segundosLimite = segundos > 0 ? segundos : 20;
-  const int mostrarCada = std::max(1, atoi(flag(argc, argv, "--cada").c_str()) ? atoi(flag(argc, argv, "--cada").c_str()) : 15);
+  const int mostrarCada = std::max(1, atoi(flag(argc, argv, "--every").c_str()) ? atoi(flag(argc, argv, "--every").c_str()) : 15);
   auto t0 = std::chrono::steady_clock::now();
   int leidos = 0, aceptados = 0;
   int sinCara = 0, ojosMal = 0, geoMal = 0, porRealce = 0;
@@ -1098,7 +1099,7 @@ static int cmdTrack(int argc, char **argv) {
       continue;
     }
     const uint8_t *lp = left.data(), *rp = right.data();
-    /* --volcar-crudo: notes the FIRST live frame even if there is no face, to compare the frame that arrives through V4L2
+    /* --dump-raw: notes the FIRST live frame even if there is no face, to compare the frame that arrives through V4L2
        with the same frame saved to disk */
     if (!volcar.empty() && (leidos == 1 || leidos == 30)) {
       double brillo = 0, saturados = 0;
@@ -1198,13 +1199,13 @@ static int cmdScaler(int argc, char **argv) {
   return ok ? 0 : 1;
 }
 
-/* (v1.65) `ctl edgesync [on|off|estado]`: EdgeSync, the lights under the screen following the picture. It goes over DDC/CI
+/* (v1.65) `ctl edgesync [on|off|status]`: EdgeSync, the lights under the screen following the picture. It goes over DDC/CI
    (ddc.h); `estado` only reads. on and off also leave it written in serve.conf (`edgesync = si|no`), which is what the service looks
-   at to set it again: with `--sin-guardar` it is only sent to the monitor. */
+   at to set it again: with `--no-save` it is only sent to the monitor. */
 static int cmdEdgeSyncVigia(int argc, char **argv);   /* the service's part, alone: below, next to it */
 static int cmdEdgeSync(int argc, char **argv) {
-  const std::string que = argc > 0 && argv[0][0] != '-' ? strLower(argv[0]) : std::string("estado");
-  if (que == "vigia") return cmdEdgeSyncVigia(argc - 1, argv + 1);
+  const std::string que = argc > 0 && argv[0][0] != '-' ? strLower(argv[0]) : std::string("status");
+  if (que == "watch") return cmdEdgeSyncVigia(argc - 1, argv + 1);
   const std::string dev = flag(argc, argv, "--dev");
   auto pinta = [](const ddc::luces::Estado &e) {
     std::printf("  DDC/CI bus   : %s\n", e.bus.c_str());
@@ -1216,7 +1217,7 @@ static int cmdEdgeSync(int argc, char **argv) {
   };
   std::string err;
   ddc::luces::Estado e;
-  if (que == "estado" || que == "status") {
+  if (que == "status") {
     if (!ddc::luces::leerEstado(e, &err, dev)) {
       std::fprintf(stderr, "%s\n", err.c_str());
       return 1;
@@ -1224,9 +1225,9 @@ static int cmdEdgeSync(int argc, char **argv) {
     pinta(e);
     return 0;
   }
-  const bool encender = que == "on" || que == "encender" || que == "si";
-  if (!encender && que != "off" && que != "apagar" && que != "no") {
-    std::printf("usage: spatialhub ctl edgesync [on|off|estado] [--dev /dev/i2c-N] [--sin-guardar]\n");
+  const bool encender = que == "on";
+  if (!encender && que != "off") {
+    std::printf("usage: spatialhub ctl edgesync [on|off|status|watch] [--dev /dev/i2c-N] [--no-save]\n");
     return 2;
   }
   std::string hecho;
@@ -1239,7 +1240,7 @@ static int cmdEdgeSync(int argc, char **argv) {
   std::printf("EdgeSync %s%s\n", encender ? "on" : "off",
               hecho.empty() ? " (it already was)" : (" · sent: " + hecho).c_str());
   pinta(e);
-  if (!hasFlag(argc, argv, "--sin-guardar")) {
+  if (!hasFlag(argc, argv, "--no-save")) {
     if (!ajuste::fijarEnServeConf("edgesync", encender ? "si" : "no", &err))
       std::fprintf(stderr, "[edgesync] in the monitor yes, but serve.conf could not be written: %s\n", err.c_str());
     else
@@ -1337,7 +1338,7 @@ static int cmdCapture(int argc, char **argv) {
   std::string out = flag(argc, argv, "--out");
   if (out.empty()) out = "captura.png";
   int secs = 4;
-  std::string sd = flag(argc, argv, "--segundos");
+  std::string sd = flag(argc, argv, "--seconds");
   if (!sd.empty()) secs = std::atoi(sd.c_str());
 
   std::string uuid;
@@ -1347,7 +1348,7 @@ static int cmdCapture(int argc, char **argv) {
 
   std::string err;
   WindowCapture cap;
-  std::string cls = flag(argc, argv, "--clase");
+  std::string cls = flag(argc, argv, "--class");
   if (!cls.empty()) cap.setStreamClass(cls);
   if (!cap.start(uuid, &err)) {
     std::fprintf(stderr, "%s\n", err.c_str());
@@ -1409,7 +1410,7 @@ static int cmdCaptureGl(int argc, char **argv) {
   std::string out = flag(argc, argv, "--out");
   if (out.empty()) out = "captura-gl.png";
   int secs = 4;
-  std::string sd = flag(argc, argv, "--segundos");
+  std::string sd = flag(argc, argv, "--seconds");
   if (!sd.empty()) secs = std::atoi(sd.c_str());
 
   if (!glfwInit()) {
@@ -1434,7 +1435,7 @@ static int cmdCaptureGl(int argc, char **argv) {
   glfwMakeContextCurrent(winGl);
   std::printf("GL: %s | %s\n", reinterpret_cast<const char *>(glGetString(GL_VENDOR)),
               reinterpret_cast<const char *>(glGetString(GL_RENDERER)));
-  if (flag(argc, argv, "--verboso") == "1" || hasFlag(argc, argv, "--verboso")) {
+  if (flag(argc, argv, "--verbose") == "1" || hasFlag(argc, argv, "--verbose")) {
     std::string glx;
     GLint nExt = 0;
     glGetIntegerv(GL_NUM_EXTENSIONS, &nExt);
@@ -1464,7 +1465,7 @@ static int cmdCaptureGl(int argc, char **argv) {
   std::printf("ruta de importación: %s\n", imp.method().c_str());
 
   WindowCapture cap;
-  std::string cls = flag(argc, argv, "--clase");
+  std::string cls = flag(argc, argv, "--class");
   if (!cls.empty()) cap.setStreamClass(cls);
   if (!cap.start(uuid, &err)) {
     std::fprintf(stderr, "%s\n", err.c_str());
@@ -1676,7 +1677,7 @@ static int cmdPanel(int argc, char **argv) {
   }
   if (what == "apply") {
     bool dry = hasFlag(argc, argv, "--dry");
-    bool sinDespejar = hasFlag(argc, argv, "--sin-despejar");
+    bool sinDespejar = hasFlag(argc, argv, "--no-layout");
     int mode = Panel::pickMode(st, hz);
     /* Clearing: if setting the panel to scale 1 makes its logical area grow on top of the other monitor, that monitor is
        moved in the same atomic order (and its original place is stored). */
@@ -1759,11 +1760,11 @@ static int cmdPanel(int argc, char **argv) {
    that decides how the viewer is ported to Vulkan. */
 static int cmdVkProbe(int argc, char **argv) {
   std::string err;
-  bool verboso = hasFlag(argc, argv, "--verboso");
+  bool verboso = hasFlag(argc, argv, "--verbose");
   std::string out = flag(argc, argv, "--out");
-  bool soloGpu = hasFlag(argc, argv, "--solamente-gpu");
+  bool soloGpu = hasFlag(argc, argv, "--gpu-only");
   int secs = 4;
-  if (std::string s = flag(argc, argv, "--segundos"); !s.empty()) secs = std::atoi(s.c_str());
+  if (std::string s = flag(argc, argv, "--seconds"); !s.empty()) secs = std::atoi(s.c_str());
 
   VkDev dev;
   if (!dev.init({}, &err)) {
@@ -1799,7 +1800,7 @@ static int cmdVkProbe(int argc, char **argv) {
   if (!pickWindow(argc, argv, uuid, win, haveWin)) return 1;
 
   WindowCapture cap;
-  std::string cls = flag(argc, argv, "--clase");
+  std::string cls = flag(argc, argv, "--class");
   if (!cls.empty()) cap.setStreamClass(cls);
   if (!cap.start(uuid, &err)) {
     std::fprintf(stderr, "[vulkan] %s\n", err.c_str());
@@ -1890,7 +1891,7 @@ static double leerNumero(const char *s) {
 }
 
 static bool parseViewerFlags(int argc, char **argv, ViewerOpts &o) {
-  bool enEspera = false;   /* --conversor-en-espera: the network travels, but the converter starts off */
+  bool enEspera = false;   /* --converter-standby: the network travels, but the converter starts off */
   for (int i = 0; i < argc; i++) {
     std::string a = argv[i];
     auto need = [&](const char *what) {
@@ -1906,53 +1907,53 @@ static bool parseViewerFlags(int argc, char **argv, ViewerOpts &o) {
     else if (a == "--h") { if (!need("h")) return false; o.h = atoi(argv[++i]); }
     else if (a == "--windowed") o.windowed = true;
     else if (a == "--no-panel") o.noPanel = true;
-    else if (a == "--sin-despejar") o.noLayout = true;
-    else if (a == "--sin-pasar-raton") o.noPassthrough = true;
+    else if (a == "--no-layout") o.noLayout = true;
+    else if (a == "--no-mouse-passthrough") o.noPassthrough = true;
     else if (a == "--no-lens") o.noLens = true;
     else if (a == "--no-scaler") o.noScaler = true;
     else if (a == "--2d") { o.no3d = true; o.fmtGiven = true; }
     else if (a == "--tb" || a == "--top-bottom") { o.topBottom = true; o.fmtGiven = true; }
     else if (a == "--sbs" || a == "--side-by-side") o.fmtGiven = true;
-    else if (a == "--detectar") o.detectar = true;
-    else if (a == "--conver" || a == "--convert") {
+    else if (a == "--detect") o.detectar = true;
+    else if (a == "--convert") {
       o.conver = true;
       o.fmtGiven = true;   /* the format is already chosen: there is no need to ask again */
     }
-    else if (a == "--modelo" || a == "--model") {
+    else if (a == "--model") {
       if (i + 1 >= argc) { std::fprintf(stderr, "%s necesita una ruta\n", a.c_str()); return 2; }
       o.modelPath = argv[++i];
       o.conver = true;
-    } else if (a == "--modelo-video") {   /* (v1.16) the videos-only network */
+    } else if (a == "--video-model") {   /* (v1.16) the videos-only network */
       if (i + 1 >= argc) { std::fprintf(stderr, "%s necesita una ruta\n", a.c_str()); return 2; }
       o.modeloVideo = argv[++i];
-    } else if (a == "--alterno" || a == "--alternativa") {
+    } else if (a == "--alt-model") {
       if (i + 1 >= argc) { std::fprintf(stderr, "%s necesita una ruta\n", a.c_str()); return 2; }
       o.altModel = argv[++i];
       o.conver = true;   /* the other network of the viewer's button 1 / 2 */
     }
-    else if (a == "--red" || a == "--red-gpu") {
+    else if (a == "--net-gpu") {
       if (i + 1 >= argc) { std::fprintf(stderr, "%s necesita un numero\n", a.c_str()); return 2; }
       const std::string v = strLower(argv[++i]);
       o.redAuto = v == "auto";   /* (v1.18) the network's card, measured */
       o.convGpu = o.redAuto ? 0 : std::max(0, std::atoi(v.c_str()));
-    } else if (a == "--cada") {
+    } else if (a == "--every") {
       if (i + 1 >= argc) { std::fprintf(stderr, "%s necesita un numero\n", a.c_str()); return 2; }
       o.convEach = std::max(1, std::atoi(argv[++i]));
     }
-    else if (a == "--ui-escala" || a == "--ui-scale") {
-      if (!need("ui-escala")) return false;
+    else if (a == "--ui-scale") {
+      if (!need("ui-scale")) return false;
       o.uiScale = (float)std::atof(argv[++i]);
     }
-    else if (a == "--sin-interfaz") o.noHud = true;
-    else if (a == "--sin-borde") o.borderless = true;
-    else if (a == "--siempre") o.alwaysRender = true;
+    else if (a == "--no-hud") o.noHud = true;
+    else if (a == "--borderless") o.borderless = true;
+    else if (a == "--always") o.alwaysRender = true;
     else if (a == "--pos") {
       if (!need("pos")) return false;
       const char *v = argv[++i];
       const char *c = std::strchr(v, ',');
       if (c) { o.posX = std::atoi(v); o.posY = std::atoi(c + 1); }
     }
-    else if (a == "--cpu-patron") o.cpuPattern = true;
+    else if (a == "--cpu-pattern") o.cpuPattern = true;
     else if (a == "--no-corr") o.noCorr = true;
     else if (a == "--solid") o.solid = true;
     else if (a == "--out") { if (!need("out")) return false; o.outPath = argv[++i]; }
@@ -1962,7 +1963,7 @@ static bool parseViewerFlags(int argc, char **argv, ViewerOpts &o) {
     else if (a == "--eye-y") { if (!need("eye-y")) return false; o.eyeY = atof(argv[++i]); }
     else if (a == "--eye-z") { if (!need("eye-z")) return false; o.eyeZ = atof(argv[++i]); }
     else if (a == "--track") o.track = true;
-    else if (a == "--legado") o.legado = true;
+    else if (a == "--legacy") o.legado = true;
     else if (a == "--track-fixed") o.trackFixed = true;
     else if (a == "--track-flip-x") o.trackFlipX = true;
     else if (a == "--track-flip-y") o.trackFlipY = true;
@@ -1973,60 +1974,60 @@ static bool parseViewerFlags(int argc, char **argv, ViewerOpts &o) {
     else if (a == "--track-offset-y") { if (!need("track-offset-y")) return false; o.trackOffsetY = atof(argv[++i]); }
     else if (a == "--track-offset-z") { if (!need("track-offset-z")) return false; o.trackOffsetZ = atof(argv[++i]); }
     else if (a == "--track-score") { if (!need("track-score")) return false; o.trackScore = (float)atof(argv[++i]); }
-    else if (a == "--track-suavizado") { if (!need("track-suavizado")) return false; o.trackSmoothing = atof(argv[++i]); }
+    else if (a == "--track-smoothing") { if (!need("track-smoothing")) return false; o.trackSmoothing = atof(argv[++i]); }
     else if (a == "--track-mono") {
       if (!need("track-mono")) return false;
       const std::string v = argv[++i];
-      if (v == "si" || v == "1") o.trackMono = 1;
+      if (v == "yes" || v == "1") o.trackMono = 1;
       else if (v == "no" || v == "0") o.trackMono = 0;
       else if (v == "auto") o.trackMono = -1;
-      else { std::fprintf(stderr, "--track-mono quiere si, no o auto\n"); return false; }
+      else { std::fprintf(stderr, "--track-mono takes yes, no or auto\n"); return false; }
     }
-    else if (a == "--track-campo") { if (!need("track-campo")) return false; o.trackCampo = atof(argv[++i]); }
-    else if (a == "--track-cara") { if (!need("track-cara")) return false; o.trackCara = atof(argv[++i]); }
-    else if (a == "--texto-panel") {
-      if (!need("texto-panel")) return false;
+    else if (a == "--track-fov") { if (!need("track-fov")) return false; o.trackCampo = atof(argv[++i]); }
+    else if (a == "--track-face") { if (!need("track-face")) return false; o.trackCara = atof(argv[++i]); }
+    else if (a == "--text-on-panel") {
+      if (!need("text-on-panel")) return false;
       const std::string v = argv[++i];
-      if (v == "si" || v == "1") o.textoPanel = 1;
+      if (v == "yes" || v == "1") o.textoPanel = 1;
       else if (v == "no" || v == "0") o.textoPanel = 0;
       else if (v == "auto") o.textoPanel = -1;
-      else { std::fprintf(stderr, "--texto-panel quiere si, no o auto\n"); return false; }
+      else { std::fprintf(stderr, "--text-on-panel takes yes, no or auto\n"); return false; }
     }
     else if (a == "--align") { if (!need("align")) return false; o.align = atof(argv[++i]); }
     else if (a == "--pitch") { if (!need("pitch")) return false; o.pitch = atof(argv[++i]); }
-    else if (a == "--filtro") { if (!need("filtro")) return false; o.filtro = atof(argv[++i]); }
-    else if (a == "--planos") { if (!need("planos")) return false; o.planos = (float)leerNumero(argv[++i]); }
-    else if (a == "--muestras") { if (!need("muestras")) return false; o.muestras = (int)leerNumero(argv[++i]); }
-    else if (a == "--mapa-fijo") { if (!need("mapa-fijo")) return false; o.mapaFijo = argv[++i]; }
-    else if (a == "--apoyo") { if (!need("apoyo")) return false; o.apoyo = leerNumero(argv[++i]); }
-    else if (a == "--relieve") { if (!need("relieve")) return false; o.relieve = (int)leerNumero(argv[++i]); }
+    else if (a == "--filter") { if (!need("filter")) return false; o.filtro = atof(argv[++i]); }
+    else if (a == "--planes") { if (!need("planes")) return false; o.planos = (float)leerNumero(argv[++i]); }
+    else if (a == "--samples") { if (!need("samples")) return false; o.muestras = (int)leerNumero(argv[++i]); }
+    else if (a == "--fixed-map") { if (!need("fixed-map")) return false; o.mapaFijo = argv[++i]; }
+    else if (a == "--support-plane") { if (!need("support-plane")) return false; o.apoyo = leerNumero(argv[++i]); }
+    else if (a == "--relief") { if (!need("relief")) return false; o.relieve = (int)leerNumero(argv[++i]); }
     else if (a == "--calib-dir") { if (!need("calib-dir")) return false; o.corrDir = argv[++i]; }
-    else if (a == "--volcado-seguir") o.dumpKeep = true;
+    else if (a == "--dump-follow") o.dumpKeep = true;
     else if (a == "--uuid") { if (!need("uuid")) return false; o.captureUuid = argv[++i]; }
-    else if (a == "--recordar") {
-      if (!need("recordar")) return false;
+    else if (a == "--remember") {
+      if (!need("remember")) return false;
       const std::string par = argv[++i];
       const size_t dd = par.rfind(':');
       if (dd != std::string::npos) o.recordarApp = par.substr(0, dd), o.recordarModo = par.substr(dd + 1);
     }
-    else if (a == "--recordado") o.recordado = true;
-    else if (a == "--conversor-en-espera") enEspera = true;
-    else if (a == "--sin-suavizado") o.suavizado = false;
-    else if (a == "--suavizado-auto") o.suavizadoAuto = true;
-    else if (a == "--suave") {
+    else if (a == "--remembered") o.recordado = true;
+    else if (a == "--converter-standby") enEspera = true;
+    else if (a == "--no-smoothing") o.suavizado = false;
+    else if (a == "--auto-smoothing") o.suavizadoAuto = true;
+    else if (a == "--smooth") {
       /* smoothed split video: one of its two images and the converter's relief */
       o.suave = true;
       o.conver = true;
       o.fmtGiven = true;
     }
-    else if (a == "--segundos") { if (!need("segundos")) return false; o.segundos = atoi(argv[++i]); }
+    else if (a == "--seconds") { if (!need("seconds")) return false; o.segundos = atoi(argv[++i]); }
     else if (a == "--help" || a == "-h") { std::fputs(kUsage, stdout); exit(0); }
     else if (!a.empty() && a[0] == '-') { std::fprintf(stderr, "opcion desconocida: %s\n", a.c_str()); return false; }
     else if (o.file.empty()) o.file = a;
     else { std::fprintf(stderr, "solo se admite un archivo; ignorando %s\n", a.c_str()); }
   }
   if (o.track && o.trackModel.empty()) o.trackModel = defaultModelPath();
-  /* `--modelo` and `--alterno` turn the converter on by themselves (it is what whoever writes them by hand expects). The
+  /* `--model` and `--alt-model` turn the converter on by themselves (it is what whoever writes them by hand expects). The
      service passes them with split video too, so that the pill's normal video button opens serve.conf's network, and there
      the converter has to wait off. */
   if (enEspera) o.conver = false;
@@ -2046,18 +2047,18 @@ static bool parseViewerFlags(int argc, char **argv, ViewerOpts &o) {
 /* ---------------- barra-detect: the player's bar in a split video ----------------- The same the viewer does every four
    frames, but with captures in files: each PNG is reduced to 518 x 518 as the card reduces it (one point per cell,
    interpolated: without averaging) and goes through the detector, in order and with a tenth of a second between one and the
-   next, to see the memory too (two analyses to set the band, half a second to remove it). `--filas` shows the residue of
+   next, to see the memory too (two analyses to set the band, half a second to remove it). `--rows` shows the residue of
    each row of the top and bottom areas. */
 static int cmdBarra(int argc, char **argv) {
   bool filas = false;
   std::vector<std::string> fotos;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
-    if (a == "--filas") filas = true;
+    if (a == "--rows") filas = true;
     else if (!a.empty() && a[0] != '-') fotos.push_back(a);
   }
   if (fotos.empty()) {
-    std::fprintf(stderr, "usage: spatialhub player-bar-detect [--filas] FRAME.png [OTHER.png ...]\n");
+    std::fprintf(stderr, "usage: spatialhub player-bar-detect [--rows] FRAME.png [OTHER.png ...]\n");
     return 2;
   }
   DetectorBarra detector;
@@ -2190,18 +2191,18 @@ static int cmdPlanos(int argc, char **argv) {
   std::vector<std::string> ficheros;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
-    if (a == "--dureza" && i + 1 < argc) dureza = (float)leerNumero(argv[++i]);
-    else if (a == "--muestras" && i + 1 < argc) muestras = (int)leerNumero(argv[++i]);
+    if (a == "--hardness" && i + 1 < argc) dureza = (float)leerNumero(argv[++i]);
+    else if (a == "--samples" && i + 1 < argc) muestras = (int)leerNumero(argv[++i]);
     else if (a == "--out" && i + 1 < argc) out = argv[++i];
     else if (a == "--hist") hist = true;
-    else if (a == "--ayuda" || a == "-h") {
-      std::printf("spatialhub planos MAP.pgm [MAP2.pgm ...] [--dureza 0,6] [--muestras 1] "
+    else if (a == "--help" || a == "-h") {
+      std::printf("spatialhub depth-planes MAP.pgm [MAP2.pgm ...] [--hardness 0,6] [--samples 1] "
                   "[--out lamina.pgm] [--hist]\n");
       return 0;
     } else ficheros.push_back(a);
   }
   if (ficheros.empty()) {
-    std::fprintf(stderr, "usage: spatialhub planos MAP.pgm [MAP2.pgm ...] [--dureza 0,6] [--muestras 1] "
+    std::fprintf(stderr, "usage: spatialhub depth-planes MAP.pgm [MAP2.pgm ...] [--hardness 0,6] [--samples 1] "
                          "[--out lamina.pgm] [--hist]\n");
     return 2;
   }
@@ -2278,7 +2279,7 @@ static int cmdPlanos(int argc, char **argv) {
                                         muestras > 1 ? "s" : ""), bufTmp) : "");
     if (hist) {
       /* the histogram AFTER squashing: there the plateaus (the step's peaks) are seen against the continuous ramp, which is
-         what `--muestras` is asked about */
+         what `--samples` is asked about */
       int hist2[32] = {0};
       for (int i = 0; i < n; i++) {
         const float v = m[(size_t)i] < 0.0f ? 0.0f : (m[(size_t)i] > 1.0f ? 1.0f : m[(size_t)i]);
@@ -2313,12 +2314,12 @@ static int cmdPlanos(int argc, char **argv) {
 
 /* Passing real photos through the depth network and leaving the map in a PGM, without opening the panel. With this the test
    bench of what the converter does with a real film is set up: frames are taken with ffmpeg (`ffmpeg -i pelicula.mkv -vf
-   fps=2 cuadro%%04d.png`), they go through here in order and the output is looked at with `odysseyvk planos
+   fps=2 cuadro%%04d.png`), they go through here in order and the output is looked at with `spatialhub depth-planes
    cuadro*-mapa.pgm`. The network smooths in time just as in the session, so the sequence behaves as in the film. */
 /* Read in glutil.h; it is declared again here so as not to drag the OpenGL headers into this file. Without libpng it
    returns false and that is it. */
 bool pngLoadRGBA(const std::string &path, int &w, int &h, std::vector<uint8_t> &rgba);
-/* ---- `odysseyvk actualizar` (v0.95) ------------------------------------------------------------ Downloads the
+/* ---- `spatialhub update` (v0.95) ------------------------------------------------------------ Downloads the
    repository's main branch to ~/.local/share/odysseyvk/fuente (git), builds and installs it with the usual install.sh (the
    root part goes through pkexec, which asks for the password in a window), notes down the 3D session there is so that the
    new service reopens it, and restarts the service. It runs apart from it (service::apart: with systemd, in its own unit), so the restart
@@ -2352,9 +2353,9 @@ static void avisoPropio(const std::string &titulo, const std::vector<std::string
   for (const std::string &l : lineas) cuerpo += (cuerpo.empty() ? "" : " ") + l;
   avisoEscritorio(titulo, cuerpo);
 }
-/* ---- (v1.18) `odysseyvk juego -- COMANDO`: the game, with Neural Forge watched ---- Rodolfo: «If a game crashes and
+/* ---- (v1.18) `spatialhub game -- COMANDO`: the game, with Neural Forge watched ---- Rodolfo: «If a game crashes and
    neural forge is enabled disable it and reslaunch the game». The Integraciones put it in the Steam line of the games with
-   Neural Forge (`odysseyvk juego %command%`): it runs the game and waits for it. If while it ran the card gave an Xid in
+   Neural Forge (`spatialhub game %command%`): it runs the game and waits for it. If while it ran the card gave an Xid in
    one of its processes (MEASURED on 27 Nov with Stray: Xid 13 «Graphics Exception» and Neural Forge unable to build its
    network, VK_ERROR_DEVICE_LOST, and the game closed after 23 s), it notes Neural Forge as off for that game
    (~/.local/state/odysseyvk/nf-apagado-APPID), says so and opens it again once without it. The next times it goes without
@@ -2412,7 +2413,7 @@ std::string xidDelJuego(time_t desde, const std::set<std::string> &nombres) {
 }  // namespace
 
 /* (v1.25) does this process run inside gamescope? Its environment says so (GAMESCOPE_WAYLAND_DISPLAY) or, if not, one of
-   its parents being gamescope (`gamescope ... -- env ... odysseyvk juego %command%`) */
+   its parents being gamescope (`gamescope ... -- env ... spatialhub game %command%`) */
 static bool dentroDeGamescope() {
   if (const char *g = std::getenv("GAMESCOPE_WAYLAND_DISPLAY"); g && *g) return true;
   pid_t p = ::getppid();
@@ -2799,7 +2800,7 @@ static std::string comilla(const std::string &s) {
   return o + "'";
 }
 static std::string selfPath();
-/* ---- `odysseyvk service` (v1.95, service.h) ---- */
+/* ---- `spatialhub service` (v1.95, service.h) ---- */
 static int cmdService(int argc, char **argv) {
   const std::string what = argc > 0 ? argv[0] : "status";
   std::string err;
@@ -3056,9 +3057,9 @@ static int updateNativePackage(bool downloadOnly, const std::string &log) {
 }
 
 static int cmdActualizar(int argc, char **argv) {
-  bool soloBajar = false;   /* --solo-bajar (workshop): download and build, without installing or restarting anything */
+  bool soloBajar = false;   /* --download-only (workshop): download and build, without installing or restarting anything */
   for (int i = 0; i < argc; i++)
-    if (std::string(argv[i]) == "--solo-bajar") soloBajar = true;
+    if (std::string(argv[i]) == "--download-only") soloBajar = true;
   const std::string registro = rutaEstadoOdyssey("actualizar.log");
   std::printf("lo que pase queda en %s\n", registro.c_str());
   std::fflush(stdout);
@@ -3170,24 +3171,24 @@ static int cmdActualizar(int argc, char **argv) {
   /* install.sh already restarted the service (v0.97); here it is only checked that it runs */
   const int rc = service::active() ? 0 : 1;
   avisoPropio(idioma::trf("OdysseyVK {} instalado", {nueva}),
-              {idioma::tr(rc == 0 ? "El servicio se ha reiniciado con la versión nueva." : "Instalado, pero el servicio no corre: odysseyvk service restart")},
+              {idioma::tr(rc == 0 ? "El servicio se ha reiniciado con la versión nueva." : "Instalado, pero el servicio no corre: spatialhub service restart")},
               10);
   std::printf("[actualizar] hecho (%d)\n", rc);
   return rc == 0 ? 0 : 1;
 }
 
-/* ---- `odysseyvk volver` (v1.18) ---------------------------------------------------------------- The versions install.sh
+/* ---- `spatialhub rollback` (v1.18) ---------------------------------------------------------------- The versions install.sh
    stored before installing over them (tools/versiones.sh, two at most). Without a number it lists them; with 1 (the newest)
    or 2, it puts it back in its place with pkexec, notes the version being left so that the automatic update does not put it
    back by itself, and restarts the service. One that never got to work (no 3D of one minute with it) only comes back with
-   --forzar. */
+   --force. */
 static int cmdVolver(int argc, char **argv) {
   int cual = 0;
   bool forzar = false;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
-    if (a == "--forzar" || a == "--force") forzar = true;
-    else if (a == "--apuntar") {   /* workshop: what the service does after a 3D of one minute */
+    if (a == "--force") forzar = true;
+    else if (a == "--mark-working") {   /* workshop: what the service does after a 3D of one minute */
       versiones::apuntarFuncionaba(rutaEstadoOdyssey("funcionaba"));
       return 0;
     } else cual = std::atoi(a.c_str());
@@ -3240,7 +3241,7 @@ static int cmdVolver(int argc, char **argv) {
   return 0;
 }
 
-/* ---- `odysseyvk desinstalar` (v0.95) ---------------------------------------------------------- Removes the service, the
+/* ---- `spatialhub uninstall` (v0.95) ---------------------------------------------------------- Removes the service, the
    menu launcher and the icon, the depth network and the downloaded source, and through pkexec the binary, the udev rule and
    the system's data. The configuration and the calibration in ~/.config/spatialhub stay, in case it is installed again. */
 static std::string nativeRemovalCommand(const std::string &action, bool dry) {
@@ -3250,13 +3251,13 @@ static std::string nativeRemovalCommand(const std::string &action, bool dry) {
 /* (v1.93) `all` (or `todo`): with what the hub installed or manages besides itself (MAKO and its generator, the effects of the public
    sources, the downloads' caches). Rodolfo: «da un boton aparte que se llame desinstalar todo y quite cualquier complemento instalado por el
    hub, como mako». `--dry`: only what would be done. And always, first, Steam's lines without our wrapper: without the program, a game whose
-   line says `odysseyvk juego %command%` does not start. With Steam open they cannot be written (it would put them back on closing), so it is
+   line says `spatialhub game %command%` does not start. With Steam open they cannot be written (it would put them back on closing), so it is
    asked to be closed; `--force` goes on */
 static int cmdDesinstalar(int argc, char **argv) {
   bool all = false, dry = false, force = false;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
-    all = all || a == "all" || a == "todo", dry = dry || a == "--dry", force = force || a == "--force";
+    all = all || a == "all", dry = dry || a == "--dry", force = force || a == "--force";
   }
   const std::map<std::string, std::string> lines = integ::linesWithoutUs(all);
   if (!lines.empty()) {
@@ -3381,17 +3382,17 @@ static int cmdMapa(int argc, char **argv) {
   std::vector<std::string> ficheros;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
-    if ((a == "--modelo" || a == "--model") && i + 1 < argc) modelo = argv[++i];
-    else if (a == "--red" && i + 1 < argc) gpu = std::max(0, std::atoi(argv[++i]));
-    else if (a == "--sueltas") sueltas = true;
-    else if (a == "--ayuda" || a == "-h") {
-      std::printf("spatialhub depthmap IMAGE.png [IMAGE2.png ...] [--model MODEL.onnx] [--red 0] [--sueltas]\n"
-                  "  Images are treated as consecutive video frames. Use --sueltas to measure them separately.\n");
+    if (a == "--model" && i + 1 < argc) modelo = argv[++i];
+    else if (a == "--net-gpu" && i + 1 < argc) gpu = std::max(0, std::atoi(argv[++i]));
+    else if (a == "--separate") sueltas = true;
+    else if (a == "--help" || a == "-h") {
+      std::printf("spatialhub depthmap IMAGE.png [IMAGE2.png ...] [--model MODEL.onnx] [--net-gpu 0] [--separate]\n"
+                  "  Images are treated as consecutive video frames. Use --separate to measure them separately.\n");
       return 0;
     } else ficheros.push_back(a);
   }
   if (ficheros.empty()) {
-    std::fprintf(stderr, "usage: spatialhub depthmap IMAGE.png [IMAGE2.png ...] [--model MODEL.onnx] [--red 0]\n");
+    std::fprintf(stderr, "usage: spatialhub depthmap IMAGE.png [IMAGE2.png ...] [--model MODEL.onnx] [--net-gpu 0]\n");
     return 2;
   }
   DepthNet net;
@@ -3468,20 +3469,20 @@ static int cmdTexto(int argc, char **argv) {
   std::string foto, mapa, salida;
   float plano = 0.45f;
   int celda = 8;
-  /* --secuencia A.ppm B.ppm ... : several frames in a row through the detector WITH the support's memory (v0.74), as in the
+  /* --sequence A.ppm B.ppm ... : several frames in a row through the detector WITH the support's memory (v0.74), as in the
      viewer; it leaves each one's grid in <frame>-rotulos.pgm. To measure the flicker without sitting in front. */
   std::vector<std::string> secuencia;
   bool enSecuencia = false, juego = false, flat = false;
   /* the dispatch passes the arguments without a program slot, so they are walked from 0 */
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
-    if (a == "--plano" && i + 1 < argc) plano = (float)std::atof(argv[++i]);
-    else if (a == "--celda" && i + 1 < argc) celda = std::atoi(argv[++i]);
-    else if (a == "--mapa" && i + 1 < argc) mapa = argv[++i];
+    if (a == "--plane" && i + 1 < argc) plano = (float)std::atof(argv[++i]);
+    else if (a == "--cell" && i + 1 < argc) celda = std::atoi(argv[++i]);
+    else if (a == "--map" && i + 1 < argc) mapa = argv[++i];
     else if (a == "--out" && i + 1 < argc) salida = argv[++i];
-    else if (a == "--secuencia") enSecuencia = true;
-    else if (a == "--sin-red") flat = true;   /* (v1.43) the performance mode */
-    else if (a == "--juego") juego = true;   /* v1.13: the games' rule (see anclarTexto) */
+    else if (a == "--sequence") enSecuencia = true;
+    else if (a == "--no-net") flat = true;   /* (v1.43) the performance mode */
+    else if (a == "--game") juego = true;   /* v1.13: the games' rule (see anclarTexto) */
     else if (!a.empty() && a[0] != '-' && enSecuencia) secuencia.push_back(a);
     else if (!a.empty() && a[0] != '-') foto = a;
     else {
@@ -3519,9 +3520,9 @@ static int cmdTexto(int argc, char **argv) {
     return 0;
   }
   if (foto.empty()) {
-    std::fprintf(stderr, "usage: spatialhub text-detect IMAGE.ppm [--plano 0,45] [--celda 8] "
-                         "[--mapa MAPA.pgm] [--out ROTULOS.pgm]\n"
-                         "     spatialhub text-detect --secuencia A.ppm B.ppm ...   (keeps context between frames)\n");
+    std::fprintf(stderr, "usage: spatialhub text-detect IMAGE.ppm [--plane 0,45] [--cell 8] "
+                         "[--map MAPA.pgm] [--out ROTULOS.pgm]\n"
+                         "     spatialhub text-detect --sequence A.ppm B.ppm ...   (keeps context between frames)\n");
     return 2;
   }
   int w = 0, h = 0;
@@ -3546,7 +3547,7 @@ static int cmdTexto(int argc, char **argv) {
   if (!mapa.empty()) {
     int dw = 0, dh = 0;
     if (!leerPgm(mapa, dw, dh, m, &err) || dw != w || dh != h) {
-      std::fprintf(stderr, "--mapa quiere un PGM (P5) del mismo tamano que la foto (%d x %d): %s\n", w, h,
+      std::fprintf(stderr, "--map needs a PGM (P5) of the same size as the photo (%d x %d): %s\n", w, h,
                    err.c_str());
       return 1;
     }
@@ -3755,7 +3756,7 @@ static void imprimirModelos() {
   std::string puesto;
   for (const auto &kv : ajuste::leerEstado())
     if (kv.first == "modelo") puesto = kv.second;
-  std::printf("redes que hay en el disco (para `ctl ajuste modelo=RUTA` o la ventana de ajustes):\n");
+  std::printf("networks on disk (for `ctl tuning model=PATH` or the workshop):\n");
   int cont = 0;
   for (const std::string &d : dirs) {
     std::error_code ec;
@@ -3789,7 +3790,7 @@ static int cmdModelos() {
 static int cmdAjuste(int argc, char **argv) {
   if (argc == 0) { imprimirAjusteYEstado(); return 0; }
   const std::string uno = strLower(argv[0]);
-  if (uno == "limpiar" || uno == "borrar") {
+  if (uno == "clear") {
     std::string err;
     if (!ajuste::escribir(std::map<std::string, double>(), std::string(), &err)) {
       std::fprintf(stderr, "%s\n", err.c_str());
@@ -3798,7 +3799,7 @@ static int cmdAjuste(int argc, char **argv) {
     std::printf("canal de ajuste vaciado: vuelven a mandar las teclas y la linea de mando\n");
     return 0;
   }
-  if (uno == "fabrica" || uno == "revertir" || uno == "reset") {
+  if (uno == "factory" || uno == "reset") {
     /* the same the «Revertir los cambios de esta red» button of the settings window does, but without a window: it sends
        ALL the factory numbers to the viewer and removes the note of the network that was set. Factory = what the program
        brings, corrected with what serve.conf says. */
@@ -3821,7 +3822,7 @@ static int cmdAjuste(int argc, char **argv) {
     std::printf("si hay una sesion abierta los toma en una decima; si no, esperan a que se abra\n");
     return 0;
   }
-  if (uno == "estado") {
+  if (uno == "status") {
     std::string est;
     if (!readSmallFile(ajuste::rutaEstado(), est)) {
       std::printf("el visor no ha escrito estado: no hay sesion 3D abierta\n");
@@ -3830,7 +3831,7 @@ static int cmdAjuste(int argc, char **argv) {
     std::fputs(est.c_str(), stdout);
     return 0;
   }
-  if (uno == "modelos" || uno == "redes") { imprimirModelos(); return 0; }
+  if (uno == "models") { imprimirModelos(); return 0; }
   std::map<std::string, double> numeros;
   std::map<std::string, std::string> palabras;
   std::string modelo;
@@ -3851,7 +3852,7 @@ static int cmdAjuste(int argc, char **argv) {
       valor = argv[i + 1];
       i += 2;
     }
-    if (k == "modelo" || k == "red") {
+    if (k == "model") {
       modelo = valor;
       dicho += "  modelo = " + modelo + "\n";
       continue;
@@ -3864,7 +3865,7 @@ static int cmdAjuste(int argc, char **argv) {
     }
     if (ajuste::esOrden(k)) {
       /* it is not a number of the viewer's: it is an order for the watcher (`overlay = 1` puts up the desktop overlay,
-         `overlay = 0` removes it). There is also `ctl escritorio poner|quitar`, which is the same */
+         `overlay = 0` removes it). There is also `ctl desktop on|off`, which is the same */
       const double num = leerNumero(valor.c_str());
       numeros[k] = num >= 0.5 ? 1.0 : 0.0;
       dicho += std::string("  ") + k + " = " + (numeros[k] >= 0.5 ? "1" : "0") +
@@ -3877,7 +3878,7 @@ static int cmdAjuste(int argc, char **argv) {
       std::fprintf(stderr, "no conozco ese numero: %s\n", k.c_str());
       std::fprintf(stderr, "se pueden:");
       for (const ajuste::Clave &cc : ajuste::claves()) std::fprintf(stderr, " %s", cc.nombre);
-      std::fprintf(stderr, " (y `modelo RUTA.onnx`, o todo con `=`: `fase=0,004`)\n");
+      std::fprintf(stderr, " (and `model PATH.onnx`, or each with `=`: `fase=0,004`)\n");
       return 2;
     }
     const double num = leerNumero(valor.c_str());
@@ -3902,12 +3903,12 @@ static int cmdAjuste(int argc, char **argv) {
   return 0;
 }
 
-/* `ctl atajos probar`: registers the hub's global shortcuts, asks the desktop to fire each one (without a keyboard) and
+/* `ctl shortcuts test`: registers the hub's global shortcuts, asks the desktop to fire each one (without a keyboard) and
    checks that they arrive; at the end it leaves them inactive. That way it is known whether the desktop accepts them
-   without putting up a 3D session. `ctl atajos quitar` just leaves them inactive. */
+   without putting up a 3D session. `ctl shortcuts remove` just leaves them inactive. */
 static int cmdAtajos(int argc, char **argv) {
-  const std::string uno = argc > 0 ? strLower(argv[0]) : "probar";
-  if (uno == "quitar" || uno == "soltar") {
+  const std::string uno = argc > 0 ? strLower(argv[0]) : "test";
+  if (uno == "remove") {
     AtajosGlobales::desactivar();
     std::printf("atajos globales del hub: inactivos (las teclas vuelven a las aplicaciones)\n");
     return 0;
@@ -3941,7 +3942,7 @@ static int cmdAtajos(int argc, char **argv) {
 static int cmdPreferencias(int argc, char **argv) {
   int n = 40;
   for (int i = 0; i + 1 < argc; i++)
-    if (strLower(argv[i]) == "--ultimos") n = std::atoi(argv[++i]);
+    if (strLower(argv[i]) == "--last") n = std::atoi(argv[++i]);
   const std::vector<std::string> lineas = ajuste::historial(n);
   if (lineas.empty()) {
     std::printf("todavia no se apunto ningun cambio (%s)\n", ajuste::rutaHistorial().c_str());
@@ -3958,8 +3959,8 @@ static int cmdPreferencias(int argc, char **argv) {
    doing. Careful: the adjustment file is an ORDER and is rewritten WHOLE, so this order takes away the loose numbers that
    were written (the viewer already applied them, it does not miss them). */
 static int cmdEscritorio(int argc, char **argv) {
-  const std::string uno = argc > 0 ? strLower(argv[0]) : "estado";
-  if (uno == "estado" || uno == "status" || uno == "info") {
+  const std::string uno = argc > 0 ? strLower(argv[0]) : "status";
+  if (uno == "status" || uno == "info") {
     const std::map<std::string, std::string> hub = ajuste::leerEstadoHub();
     if (hub.empty()) {
       std::printf("No watcher status in %s. Check that `spatialhub serve` is running.\n",
@@ -3980,10 +3981,10 @@ static int cmdEscritorio(int argc, char **argv) {
     return 0;
   }
   double valor = -1.0;
-  if (uno == "poner" || uno == "montar" || uno == "1" || uno == "si") valor = 1.0;
-  else if (uno == "quitar" || uno == "bajar" || uno == "0" || uno == "no") valor = 0.0;
+  if (uno == "on" || uno == "1") valor = 1.0;
+  else if (uno == "off" || uno == "0") valor = 0.0;
   else {
-    std::printf("usage: spatialhub ctl escritorio [poner|quitar|estado]\n");
+    std::printf("usage: spatialhub ctl desktop [on|off|status]\n");
     return 2;
   }
   std::string err;
@@ -3999,8 +4000,8 @@ static int cmdEscritorio(int argc, char **argv) {
    with the mouse or pressing Ctrl+Shift+1 with the viewer in front. With the lattice off the window stays in its place and
    the panel goes back to 2D. */
 static int cmd3D(int argc, char **argv) {
-  const std::string uno = argc > 0 ? strLower(argv[0]) : "alternar";
-  if (uno == "estado" || uno == "status" || uno == "info") {
+  const std::string uno = argc > 0 ? strLower(argv[0]) : "toggle";
+  if (uno == "status" || uno == "info") {
     const std::map<std::string, std::string> est = ajuste::leerEstado();
     if (est.empty()) {
       std::printf("no hay visor abierto: %s esta vacio o no existe\n", ajuste::rutaEstado().c_str());
@@ -4013,11 +4014,12 @@ static int cmd3D(int argc, char **argv) {
     return 0;
   }
   std::string valor;
-  if (uno == "apagar" || uno == "quitar" || uno == "0" || uno == "no" || uno == "off") valor = "apagar";
-  else if (uno == "encender" || uno == "poner" || uno == "1" || uno == "si" || uno == "on") valor = "encender";
-  else if (uno == "alternar" || uno == "toggle") valor = "alternar";
+  // The viewer's channel keeps its own words (apagar, encender, alternar).
+  if (uno == "off" || uno == "0") valor = "apagar";
+  else if (uno == "on" || uno == "1") valor = "encender";
+  else if (uno == "toggle") valor = "alternar";
   else {
-    std::printf("usage: spatialhub ctl 3d [encender|apagar|alternar|estado]\n");
+    std::printf("usage: spatialhub ctl 3d [on|off|toggle|status]\n");
     return 2;
   }
   std::string err;
@@ -4035,8 +4037,8 @@ static int cmd3D(int argc, char **argv) {
    3D pop-out and support plane). It neither closes nor opens anything: the session that was open goes on, only how the
    image is put together changes. The value is written in serve.conf, so the next session starts the same way. */
 static int cmdLegado(int argc, char **argv) {
-  const std::string uno = argc > 0 ? strLower(argv[0]) : "alternar";
-  if (uno == "estado" || uno == "status" || uno == "info") {
+  const std::string uno = argc > 0 ? strLower(argv[0]) : "toggle";
+  if (uno == "status" || uno == "info") {
     const std::map<std::string, std::string> conf = ajuste::leerServeConf();
     const auto itC = conf.find("legado");
     std::printf("modo de legado pedido en serve.conf: %s\n",
@@ -4050,11 +4052,12 @@ static int cmdLegado(int argc, char **argv) {
     return 0;
   }
   std::string valor;
-  if (uno == "apagar" || uno == "quitar" || uno == "0" || uno == "no" || uno == "off") valor = "apagar";
-  else if (uno == "encender" || uno == "poner" || uno == "1" || uno == "si" || uno == "on") valor = "encender";
-  else if (uno == "alternar" || uno == "toggle") valor = "alternar";
+  // The viewer's channel keeps its own words (apagar, encender, alternar).
+  if (uno == "off" || uno == "0") valor = "apagar";
+  else if (uno == "on" || uno == "1") valor = "encender";
+  else if (uno == "toggle") valor = "alternar";
   else {
-    std::printf("usage: spatialhub ctl legado [encender|apagar|alternar|estado]\n");
+    std::printf("usage: spatialhub ctl legacy [on|off|toggle|status]\n");
     return 2;
   }
   std::string err;
@@ -4070,7 +4073,7 @@ static int cmdLegado(int argc, char **argv) {
       std::printf("ademas queda escrito en serve.conf (legado = %s) para la proxima sesion\n",
                   valor == "encender" ? "si" : "no");
   } else {
-    std::printf("(con `alternar` no se escribe serve.conf: di encender o apagar para que quede para siempre)\n");
+    std::printf("(`toggle` does not write serve.conf: use on or off to keep it for the next sessions)\n");
   }
   std::printf("orden enviada al visor: legado %s\n", valor.c_str());
   return 0;
@@ -4090,14 +4093,14 @@ static const std::vector<std::string> &idsJuegosSteam() {
   return ids;
 }
 
-/* (1.98) `odysseyvk stores`: what is found in Heroic, Lutris and Faugus (the games, their covers, whether each store is open) and what
-   Integraciones puts in each game's fields there, without touching anything; `odysseyvk stores write` writes what is missing, like the
+/* (1.98) `spatialhub stores`: what is found in Heroic, Lutris and Faugus (the games, their covers, whether each store is open) and what
+   Integraciones puts in each game's fields there, without touching anything; `spatialhub stores write` writes what is missing, like the
    panel (with a store's window open, the service writes it when it closes) */
 static int cmdStores(int argc, char **argv) {
   const std::string what = argc > 0 ? argv[0] : "list";
   std::vector<std::string> ids;
   for (const stores::Game &g : stores::games()) ids.push_back(g.id);
-  if (what == "write" || what == "escribir") {
+  if (what == "write") {
     const integ::Resultado r = integ::aplicar(ids, true);
     std::printf("written: %d · pending: %d%s%s\n", r.storesWritten, r.storesPending, r.storesError.empty() ? "" : " · error: ",
                 r.storesError.c_str());
@@ -4105,7 +4108,7 @@ static int cmdStores(int argc, char **argv) {
     return r.storesError.empty() ? 0 : 1;
   }
   if (what == "refresh") return accounts::refreshMain(argc > 1 ? argv[1] : "");   /* in the foreground, with its log */
-  if (what == "signin" && argc > 2) {   /* the same as pasting the code in the panel: `odysseyvk stores signin epic '<code>'` */
+  if (what == "signin" && argc > 2) {   /* the same as pasting the code in the panel: `spatialhub stores signin epic '<code>'` */
     int a = -1;
     for (int k = 0; k < accounts::kCount; k++)
       if (std::string(argv[1]) == accounts::key(k)) a = k;
@@ -4117,7 +4120,7 @@ static int cmdStores(int argc, char **argv) {
     std::printf("signing in to %s in the background; check progress with `spatialhub stores`\n", accounts::name(a));
     return 0;
   }
-  if ((what == "install" || what == "uninstall") && argc > 1) {   /* (phase 2) `odysseyvk stores install epic:Sugar`, in the background */
+  if ((what == "install" || what == "uninstall") && argc > 1) {   /* (phase 2) `spatialhub stores install epic:Sugar`, in the background */
     std::string err, title = argv[1];
     for (const stores::Game &g : stores::games())
       if (g.id == argv[1]) title = g.name;
@@ -4169,24 +4172,19 @@ static int cmdStores(int argc, char **argv) {
 /* (v1.15) the integrations from the terminal: `ver` (the default) lists each game with its Steam line, what OdysseyVK would
    put in it and whether it still has to be written, without touching anything; `escribir` does what the panel does: with
    Steam closed it writes what is missing (with a copy of the file), with Steam open it leaves it for the service */
-/* ---- (v1.18) `odysseyvk mako`: MAKO FG, MAKO's frame generator (see mako.h) ----
+/* ---- (v1.18) `spatialhub mako`: MAKO FG, MAKO's frame generator (see mako.h) ----
    The FPS menu's and Integraciones' buttons do it (mako::lanzarInstalacion), and it can be done by hand */
-/* (v1.18) `odysseyvk efectos [lista|describir NOMBRE|compilar NOMBRE|ajustes [APPID]]`: the ReShade effects (efectos.h) */
+/* (v1.18) `spatialhub effects [list|describe NAME|compile NAME|settings [APPID]]`: the ReShade effects (efectos.h) */
 static int cmdEfectos(int argc, char **argv) {
-  std::string que = argc > 0 ? argv[0] : "list";
-  static constexpr std::pair<const char *, const char *> commands[] = {
-      {"list", "lista"}, {"describe", "describir"}, {"compile", "compilar"}, {"settings", "ajustes"},
-      {"sources", "fuentes"}, {"download", "bajar"}, {"remove", "quitar"}, {"clean", "limpiar"}};
-  for (const auto &[command, legacy] : commands)
-    if (que == command) que = legacy;
+  const std::string que = argc > 0 ? argv[0] : "list";
   const auto disp = efectos::disponibles();
-  if (que == "lista") {
+  if (que == "list") {
     std::printf("carpeta: %s\n", efectos::carpeta().empty() ? "(ninguna)" : efectos::carpeta().c_str());
     for (const auto &[n, r] : disp) std::printf("  %-34s %s\n", n.c_str(), r.c_str());
     std::printf("%zu efectos\n", disp.size());
     return 0;
   }
-  if (que == "ajustes") {
+  if (que == "settings") {
     const std::string app = argc > 1 ? argv[1] : "";
     const efectos::Ajustes a = efectos::cargar(app);
     std::printf("%s (%s) · puestos: %s\n", efectos::rutaAjustes(app).c_str(), a.propio ? "del juego" : "de todos", a.puestos ? "si" : "no");
@@ -4196,14 +4194,14 @@ static int cmdEfectos(int argc, char **argv) {
     }
     return 0;
   }
-  if ((que == "describir" || que == "compilar") && argc > 1) {
+  if ((que == "describe" || que == "compile") && argc > 1) {
     const auto it = disp.find(argv[1]);
     if (it == disp.end()) {
       std::fprintf(stderr, "no hay %s.fx en %s\n", argv[1], efectos::carpeta().c_str());
       return 1;
     }
     const auto t0 = std::chrono::steady_clock::now();
-    if (que == "compilar") {
+    if (que == "compile") {
       auto c = efectos::compilar(it->second, 3840, 2160, {});
       const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
       if (!c->ok) {
@@ -4227,15 +4225,15 @@ static int cmdEfectos(int argc, char **argv) {
     return d.ok ? 0 : 1;
   }
   /* (v1.18) the public sources: checking what is missing from each one and downloading only that (efectos_fuentes.cpp) */
-  if (que == "fuentes") {
+  if (que == "sources") {
     std::vector<std::string> ids(argv + 1, argv + argc);
     return efectos::comprobarFuentes(ids, true);
   }
-  if (que == "limpiar") {
+  if (que == "clean") {
     std::printf("%d duplicados borrados de lo bajado\n", efectos::limpiarDuplicados(true));
     return 0;
   }
-  if (que == "quitar" && argc > 1) {   /* (v1.18) a public source's files, to Quitadas/ID */
+  if (que == "remove" && argc > 1) {   /* (v1.18) a public source's files, to Quitadas/ID */
     std::string err;
     int n = 0;
     if (!efectos::quitarFuente(argv[1], &n, &err)) {
@@ -4245,7 +4243,7 @@ static int cmdEfectos(int argc, char **argv) {
     std::printf("%d archivos de %s quitados (estan en %s/Quitadas/%s)\n", n, argv[1], efectos::carpeta().c_str(), argv[1]);
     return 0;
   }
-  if (que == "bajar" && argc > 1) {
+  if (que == "download" && argc > 1) {
     std::string err;
     if (!efectos::bajarFuente(argv[1], &err)) {
       std::fprintf(stderr, "no se pudo: %s\n", err.c_str());
@@ -4257,13 +4255,13 @@ static int cmdEfectos(int argc, char **argv) {
   return 2;
 }
 
-/* (v1.18) `odysseyvk ctl efectos ENTRADA.png SALIDA.png [--prof PROF.png] [--veces N] [EFECTO...]`: the effects chain on
+/* (v1.18) `spatialhub ctl effects ENTRADA.png SALIDA.png [--depth PROF.png] [--times N] [EFECTO...]`: the effects chain on
    the card, without a window: the image as if it were a frame of the game (in BGRA, as it arrives from KWin) and the depth
    from a greyscale PNG (white = near, like the 3D's map). Without named effects, those of all the games (set even if they
    are not). It writes the output and how long it takes */
 static int cmdPruebaEfectos(int argc, char **argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: spatialhub ctl efectos INPUT.png OUTPUT.png [--prof DEPTH.png] [--veces N] [EFFECT ...]\n");
+    std::fprintf(stderr, "usage: spatialhub ctl effects INPUT.png OUTPUT.png [--depth DEPTH.png] [--times N] [EFFECT ...]\n");
     return 2;
   }
   const std::string entrada = argv[0], salida = argv[1];
@@ -4272,9 +4270,9 @@ static int cmdPruebaEfectos(int argc, char **argv) {
   std::vector<std::string> nombres;
   for (int i = 2; i < argc; i++) {
     const std::string a = argv[i];
-    if (a == "--prof" && i + 1 < argc) rutaProf = argv[++i];
-    else if (a == "--veces" && i + 1 < argc) veces = std::max(1, std::atoi(argv[++i]));
-    else if (a == "--salida" && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &salW, &salH);   /* (v1.23) the background, larger than the input */
+    if (a == "--depth" && i + 1 < argc) rutaProf = argv[++i];
+    else if (a == "--times" && i + 1 < argc) veces = std::max(1, std::atoi(argv[++i]));
+    else if (a == "--output-size" && i + 1 < argc) std::sscanf(argv[++i], "%dx%d", &salW, &salH);   /* (v1.23) the background, larger than the input */
     else nombres.push_back(a);
   }
   int w = 0, h = 0;
@@ -4467,8 +4465,8 @@ static int cmdNeural(int argc, char **argv) {
 }
 
 static int cmdMako(int argc, char **argv) {
-  const std::string que = argc > 0 ? argv[0] : "estado";
-  /* (v1.18) `odysseyvk mako dll`: Lossless Scaling's DLL noted in [global] of MAKO's conf.toml, if it is in Steam */
+  const std::string que = argc > 0 ? argv[0] : "status";
+  /* (v1.18) `spatialhub mako dll`: Lossless Scaling's DLL noted in [global] of MAKO's conf.toml, if it is in Steam */
   if (que == "dll") {
     bool escrita = false;
     std::string err;
@@ -4489,7 +4487,7 @@ static int cmdMako(int argc, char **argv) {
     avisoEscritorio("MAKO Renderer", idioma::tr(ok ? "MAKO Renderer instalado" : "No se pudo instalar MAKO Renderer."));
     return ok ? 0 : 1;
   }
-  if (que == "instalar" || que == "install") {
+  if (que == "install") {
     std::printf("MAKO FG %s: %ld bytes de %s\n  a %s\n", mako::kVersionGenerador, mako::bytesGenerador(),
                 mako::origenGenerador().c_str(), mako::carpetaGenerador().c_str());
     std::fflush(stdout);
@@ -4510,7 +4508,7 @@ static int cmdMako(int argc, char **argv) {
     std::printf("listo: %s\n", mako::hostPropio().c_str());
     return 0;
   }
-  if (que == "quitar" || que == "remove") {
+  if (que == "remove") {
     std::string err;
     if (!mako::quitarGenerador(&err)) {
       std::fprintf(stderr, "no se pudo quitar: %s\n", err.c_str());
@@ -4522,7 +4520,7 @@ static int cmdMako(int argc, char **argv) {
   /* (v1.18) Rodolfo: «tambien añade desinstalador de mako». The whole MAKO: OdysseyVK's MAKO FG and MAKO's layer (its
      package with pacman, which asks for the password with pkexec, or its uninstaller if it was installed per user). Its
      configuration (~/.config/mako-render) stays */
-  if (que == "desinstalar" || que == "uninstall") {
+  if (que == "uninstall") {
     avisoEscritorio(idioma::tr("Desinstalando MAKO"), idioma::tr("Se pide tu clave para quitar su paquete del sistema."));
     std::string err;
     const char *home = std::getenv("HOME");
@@ -4547,7 +4545,7 @@ static int cmdMako(int argc, char **argv) {
                             : idioma::trf("No se dio la clave o no se pudo: {}", {como}));
     return rc == 0 ? 0 : 1;
   }
-  if (que != "estado" && que != "status") {
+  if (que != "status") {
     std::fprintf(stderr, "Usage: spatialhub mako [status|install-layer|install|remove|uninstall]\n");
     return 2;
   }
@@ -4564,17 +4562,17 @@ static int cmdMako(int argc, char **argv) {
 }
 
 static int cmdIntegraciones(int argc, char **argv) {
-  const std::string que = argc > 0 ? argv[0] : "ver";
+  const std::string que = argc > 0 ? argv[0] : "list";
   std::vector<std::string> ids;
   std::map<std::string, std::string> nombres;
   for (const prefs::Juego &j : prefs::juegosSteam(false)) ids.push_back(j.id), nombres[j.id] = j.nombre;
-  if (que == "detectar") {   /* (v1.18) what the tab's «Detectar» button finds (integ::detectarParametros) */
+  if (que == "detect") {   /* (v1.18) what the tab's «Detectar» button finds (integ::detectarParametros) */
     const std::vector<integ::Detectado> v = integ::detectarParametros(integ::cargar());
     for (const integ::Detectado &d : v) std::printf("  %-40s %s\n", d.pieza.c_str(), d.origen.c_str());
     std::printf("%zu parameters from other programs\n", v.size());
     return 0;
   }
-  if (que == "escribir" || que == "write") {
+  if (que == "write") {
     const integ::Resultado r = integ::aplicar(ids, true);
     if (!r.ok) {
       std::fprintf(stderr, "could not write to Steam: %s\n", r.error.c_str());
@@ -4591,7 +4589,7 @@ static int cmdIntegraciones(int argc, char **argv) {
     }
     return 0;
   }
-  if (que == "esperar") {
+  if (que == "wait") {
     /* what the service does, here and with the log in sight: every two seconds, until it writes or 30 s */
     integ::Vigia v;
     for (int k = 0; k < 15; k++) {
@@ -4606,7 +4604,7 @@ static int cmdIntegraciones(int argc, char **argv) {
     }
     return 1;
   }
-  if ((que == "line" || que == "linea") && argc > 1) {
+  if ((que == "line") && argc > 1) {
     /* how a Steam line is read and how OdysseyVK would write it again (with everyone's for what it does not say) */
     integ::Leida l;
     if (!integ::leerLinea(argv[1], l)) {
@@ -4633,7 +4631,7 @@ static int cmdIntegraciones(int argc, char **argv) {
   }
   /* (1.98) `integraciones guia [hub|steam]`: the controller's central button for the hub (Steam's «Guide Button Focuses Steam» off) or back
      for Steam, now, with Steam closed */
-  if (que == "guia" || que == "guide") {
+  if (que == "guide") {
     const bool toSteam = argc > 1 && strLower(argv[1]) == "steam";
     const int antes = integ::guiaDeSteam();
     std::string resp, errG;
@@ -4646,14 +4644,14 @@ static int cmdIntegraciones(int argc, char **argv) {
     return ok ? 0 : 1;
   }
   /* (v1.34) `integraciones superposicion`: turns it on now, with Steam closed */
-  if (que == "superposicion" || que == "overlay") {
+  if (que == "overlay") {
     std::string resp, errS;
     const std::vector<std::string> ap = integ::superposicionApagada(idsJuegosSteam());
     const std::vector<std::string> cuales = integ::encenderSuperposicion(idsJuegosSteam(), &resp, &errS);
     std::printf("Gamescope games with the Steam Overlay off: %zu · enabled for: %zu%s%s\n", ap.size(), cuales.size(), errS.empty() ? "" : " · ", errS.c_str());
     return errS.empty() ? 0 : 1;
   }
-  if (que != "ver" && que != "list") {
+  if (que != "list") {
     std::fprintf(stderr, "Usage: spatialhub integrations [list|write|line TEXT]\n");
     return 2;
   }
@@ -4693,8 +4691,8 @@ static int cmdIntegraciones(int argc, char **argv) {
 
 
 static int cmdCapa(int argc, char **argv) {
-  const std::string uno = argc > 0 ? strLower(argv[0]) : "alternar";
-  if (uno == "estado" || uno == "status" || uno == "info") {
+  const std::string uno = argc > 0 ? strLower(argv[0]) : "toggle";
+  if (uno == "status" || uno == "info") {
     const std::map<std::string, std::string> est = ajuste::leerEstado();
     if (est.empty()) {
       std::printf("no hay visor abierto: %s esta vacio o no existe\n", ajuste::rutaEstado().c_str());
@@ -4709,11 +4707,12 @@ static int cmdCapa(int argc, char **argv) {
     return 0;
   }
   std::string valor;
-  if (uno == "ocultar" || uno == "quitar" || uno == "0" || uno == "no" || uno == "off") valor = "ocultar";
-  else if (uno == "mostrar" || uno == "poner" || uno == "1" || uno == "si" || uno == "on") valor = "mostrar";
-  else if (uno == "alternar" || uno == "toggle") valor = "alternar";
+  // The viewer's channel keeps its own words (ocultar, mostrar, alternar).
+  if (uno == "hide" || uno == "off" || uno == "0") valor = "ocultar";
+  else if (uno == "show" || uno == "on" || uno == "1") valor = "mostrar";
+  else if (uno == "toggle") valor = "alternar";
   else {
-    std::printf("usage: spatialhub ctl capa [ocultar|mostrar|alternar|estado]\n");
+    std::printf("usage: spatialhub ctl pill [hide|show|toggle|status]\n");
     return 2;
   }
   std::string err;
@@ -4726,7 +4725,7 @@ static int cmdCapa(int argc, char **argv) {
   return 0;
 }
 
-/* (2.0) `odysseyvk ctl desk [OUTPUT] [--exclude UUID]... [--seconds N] [--png F] [--net MODEL] [--map F]`: the capture of a whole screen without
+/* (2.0) `spatialhub ctl desk [OUTPUT] [--exclude UUID]... [--seconds N] [--png F] [--net MODEL] [--map F]`: the capture of a whole screen without
    those windows, the videos that are seen in the others and, with a network, the desktop's map of depth (desk3d.h, video_regions.h) */
 static int cmdDeskCapture(int argc, char **argv) {
   std::vector<std::string> out;
@@ -5115,7 +5114,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
   hud.state().controlOjo = true;
   hud.state().rastreoVivo = true;
   hud.state().hud = 3;
-  hud.state().legado = o.legado;   /* `--legado` in the test: the left slider changes name */
+  hud.state().legado = o.legado;   /* `--legacy` in the test: the left slider changes name */
   /* the pill's «do not ask again» checkbox: in sight and ticked, which is the wide case. ODYSSEYVK_HUD_RECORDAR=0 removes
      it (viewer launched by hand) and =2 leaves it in sight unticked. */
   const char *rec = std::getenv("ODYSSEYVK_HUD_RECORDAR");
@@ -5237,7 +5236,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
       Hud::State::MakoOffer &offer = hud.state().makoOffer;
       makooffer::start(offer);
       offer.layer = m.find("-nomako") == std::string::npos;
-      mako::Instalacion in;   /* what `odysseyvk mako instalar` would have noted */
+      mako::Instalacion in;   /* what `spatialhub mako install` would have noted */
       if (m.rfind("downloading", 0) == 0) in.enMarcha = true, in.hecho = 8000000, in.total = mako::bytesGenerador();
       else if (m.rfind("done", 0) == 0) in.lista = true;
       else if (m.rfind("failed", 0) == 0) in.error = std::string(idioma::tr("sin conexión: no se llegó a Hugging Face")) + " (curl 6)";
@@ -5919,7 +5918,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
   std::printf("  interruptor ON/OFF: tramado %s -> %s\n", w0 ? "activo" : "apagado",
               hud.state().weaveOn ? "activo" : "apagado");
   const bool o0 = hud.state().overlayOn;
-  hud.toggleOverlay();   /* the Ctrl+Shift+F1 key and `ctl capa` fall in here */
+  hud.toggleOverlay();   /* the Ctrl+Shift+F1 key and `ctl pill` fall in here */
   std::printf("  pastilla con Ctrl+Shift+F1: superposicion %s -> %s\n", o0 ? "visible" : "oculta",
               hud.state().overlayOn ? "visible" : "oculta");
   /* with the layer hidden a clickable corner has to be left in its usual place, otherwise whoever hid it from the video no
@@ -6008,7 +6007,7 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
     if (pickCameraDevice(alterna, nullptr) && !alterna.empty()) {
       std::printf("    hay otra camara (%s): el rastreo puede ir con ella por el tamano de la cara\n",
                   alterna.c_str());
-      std::printf("    (aproximado: la distancia sale del ancho de la cara; se ajusta con --track-cara)\n");
+      std::printf("    (approximate: the distance comes from the face's width; adjust it with --track-face)\n");
     }
     problems++;
   } else {
@@ -6052,13 +6051,13 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
   if (camDir.empty() && cams.empty()) {
     std::printf("  camera        : (not found)\n");
   } else if (camDir.empty()) {
-    std::printf("  ! %s\n", marca::pon(idioma::tr("falta la calibración de la cámara: léela una vez con «odysseyvk ctl calib»"), false).c_str());
+    std::printf("  ! %s\n", marca::pon(idioma::tr("falta la calibración de la cámara: léela una vez con «spatialhub ctl calib»"), false).c_str());
     problems++;
   } else {
     std::printf("  camera        : %s%s\n", camDir.c_str(),
                 isDefaultCalib(camDir) ? "  (the default one; `spatialhub ctl calib` reads this monitor's calibration)" : "");
     if (calibOfThisBoard(camDir, chip) == 0)
-      std::printf("  ! %s\n", marca::pon(idioma::tr("esa calibración se leyó de otro monitor: léela de este con «odysseyvk ctl calib»"), false).c_str());
+      std::printf("  ! %s\n", marca::pon(idioma::tr("esa calibración se leyó de otro monitor: léela de este con «spatialhub ctl calib»"), false).c_str());
   }
   std::printf("\n%s\n", problems ? "hay problemas: revisa las lineas con !" : "todo lo esencial esta presente");
   return problems ? 1 : 0;
@@ -6095,10 +6094,10 @@ struct ServeCfg {
                                    user.ini, FaceWidth_mm=140). Ojo: el hub pasa este valor al visor, asi que
                                    mientras estuviera en 150 la correccion del visor no llegaba a ninguna sesion. */
   std::string texto = "auto";  /* rotulos apoyados en la pantalla: si / no / auto (auto = si) */
-  /* Modo de legado: el video ya llega en dos vistas, asi que la trama trabaja con los numeros de
-     fabrica, no entra el conversor que saca dos vistas de una y la pastilla sale sencilla (interruptor,
-     salida 3D y plano de apoyo). Se enciende y se apaga desde la pestana General de la ventana de
-     ajustes o con `ctl legado`, y queda escrito en serve.conf para la siguiente sesion. */
+  /* Legacy mode: the video already arrives as two views, so the weave uses the factory numbers, the converter that
+     makes two views out of one stays out and the pill is the simple one (switch, 3D pop-out and screen plane). It is
+     turned on and off from the General tab of the workshop or with `ctl legacy`, and is written to serve.conf for the
+     next session. */
   bool legado = false;
   /* The lattice's adjustment against THIS unit's lens: they are the same numbers moved live with the keys, but here they
      stay stored and are passed to all sessions. */
@@ -6121,7 +6120,7 @@ struct ServeCfg {
   std::string rastreoFino;  /* no = the tracking from before v0.74 (YuNet's eyes subtracted) */
   std::string barra2d;      /* no = in split video do not weave the rows of the player's bar in 2D (v0.81); entera = weave them as they come, without v0.90's cleaning */
   std::string actualizaciones;  /* no = do not say with the card when there is a new version on GitHub (v0.95) */
-  std::string actualizarAuto;   /* si = with a new version, `odysseyvk actualizar` without asking (v0.95) */
+  std::string actualizarAuto;   /* si = with a new version, `spatialhub update` without asking (v0.95) */
   bool barraTareas = true;   /* the viewer in the task bar (v1.02) */
   bool videoFocus = true;    /* (v1.67) `foco_al_video = no`: at the start of a video the keyboard stays with the viewer, as before */
   bool bandeja = true;       /* the icon in the system tray (v1.03) */
@@ -6554,11 +6553,11 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
     ::unsetenv(panelhandoff::kChannel);
   /* `escritorio = true` is the overlay FORCED over the monitor's desktop: there is no video window to capture (capturing
      the monitor's output would bite its own tail: it would weave its own lattice), so the viewer weaves its usual lattice
-     pattern. It is the same path as `odysseyvk test`: panel in 3D, lens, pill and tracking included, only without a video
+     pattern. It is the same path as `spatialhub test`: panel in 3D, lens, pill and tracking included, only without a video
      image behind. */
   std::vector<std::string> args =
       escritorio && g_full3d ? std::vector<std::string>{exe, "full3d"}
-      : escritorio ? std::vector<std::string>{exe, "test", "--siempre"}
+      : escritorio ? std::vector<std::string>{exe, "test", "--always"}
                  : std::vector<std::string>{exe, "capture3d", "--uuid", uuid};
   if (!pantalla.empty()) { args.push_back("--output"); args.push_back(pantalla); }
   if (modo == "sbs") args.push_back("--sbs");
@@ -6568,19 +6567,19 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
      `conv`: Rodolfo, «considera que solo necesita profundidad, ya no un grid 3d»): the depth is for the effects, not for
      two views */
   if (g_sesionSin3D) args.insert(args.end(), {"--2d", "--no-panel", "--no-lens", "--no-scaler"});
-  if (detectar) args.push_back("--detectar");
+  if (detectar) args.push_back("--detect");
   /* the «do not ask again» checkbox inside the video: `aplicacion:modo`, and whether it is already noted */
   if (!recordar.empty()) {
-    args.push_back("--recordar");
+    args.push_back("--remember");
     args.push_back(recordar);
-    if (recordado) args.push_back("--recordado");
+    if (recordado) args.push_back("--remembered");
   }
   /* the legacy mode: the viewer puts the lattice together with the factory numbers, does not open the converter that takes
      two views out of one and paints the simple pill. Up here neither the phase, nor the pitch, nor the filter, nor the
      planes are passed on purpose: there the lattice carries the factory ones. */
   const bool legadoPuesto = pila && pila->legado;
   if (legadoPuesto) {
-    args.push_back("--legado");
+    args.push_back("--legacy");
     if (modo == "conv" || modo == "suave")
       std::fprintf(stderr, "[serve] modo de legado: `modo = conv` no va ahi (aqui el video ya llega en"
                            " dos vistas); se pregunta el formato al arrancar\n");
@@ -6603,14 +6602,14 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
     }
     if (pila->filtro >= 0.0) {
       std::snprintf(valor, sizeof valor, "%.3f", pila->filtro);
-      args.push_back("--filtro");
+      args.push_back("--filter");
       args.push_back(valor);
     }
     if (pila->planos >= 0.0) {
       /* `planos = 0,6` in serve.conf: the image comes out in two sheets with their own displacement instead of the
          continuous relief; 0 leaves it as always */
       std::snprintf(valor, sizeof valor, "%.3f", pila->planos);
-      args.push_back("--planos");
+      args.push_back("--planes");
       args.push_back(valor);
       std::fprintf(stderr, "[serve] dos planos = %s (0 = relieve continuo, 1 = laminas planas)\n", valor);
     }
@@ -6618,7 +6617,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       /* `muestras = 1` in serve.conf: the centre's stretch gets its own sample, so it is seen solid instead of graded; 0 is
          the usual continuous ramp */
       const std::string vm = std::to_string(pila->muestras);
-      args.push_back("--muestras");
+      args.push_back("--samples");
       args.push_back(vm);
       std::fprintf(stderr, "[serve] muestras intermedias = %s (0 = rampa continua)\n", vm.c_str());
     }
@@ -6640,7 +6639,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
          leave: the session stays on the panel while it is being looked at. */
       args.push_back("--dump");
       args.push_back(pila->volcado);
-      args.push_back("--volcado-seguir");
+      args.push_back("--dump-follow");
     }
   }
   if (rastreo && !g_sesionSin3D) {
@@ -6650,7 +6649,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
     if (suavizado > 0.0f) {
       char valor[32];
       std::snprintf(valor, sizeof valor, "%.3f", suavizado);
-      args.push_back("--track-suavizado");
+      args.push_back("--track-smoothing");
       args.push_back(valor);
     }
     if (pila) {
@@ -6662,10 +6661,10 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
          of the monitor's camera, with the wide margin of reprojection error. */
       char valor[32];
       std::snprintf(valor, sizeof valor, "%.1f", pila->campo);
-      args.push_back("--track-campo");
+      args.push_back("--track-fov");
       args.push_back(valor);
       std::snprintf(valor, sizeof valor, "%.1f", pila->cara);
-      args.push_back("--track-cara");
+      args.push_back("--track-face");
       args.push_back(valor);
     }
   }
@@ -6675,46 +6674,46 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
     for (std::string one; words >> one;) args.push_back(one);
   }
   if (escritorio && g_full3d) {   /* (2.0) the network of the videos inside the windows */
-    if (!modelo.empty()) args.insert(args.end(), {"--modelo", modelo});
-    args.insert(args.end(), {"--red", red < 0 ? std::string("auto") : std::to_string(red)});
+    if (!modelo.empty()) args.insert(args.end(), {"--model", modelo});
+    args.insert(args.end(), {"--net-gpu", red < 0 ? std::string("auto") : std::to_string(red)});
   }
   /* normal video: the depth network decides how far to displace each eye */
-  if (modo == "conv") args.push_back("--conver");
+  if (modo == "conv") args.push_back("--convert");
   /* smoothed split video (v0.83): the converter, but only with the window's left image */
-  if (modo == "suave") args.push_back("--suave");
+  if (modo == "suave") args.push_back("--smooth");
   /* and the pill's split video button does the same as the settings */
-  if (pila && !pila->divididoSuave) args.push_back("--sin-suavizado");
-  if (pila && pila->divididoAuto) args.push_back("--suavizado-auto");
+  if (pila && !pila->divididoSuave) args.push_back("--no-smoothing");
+  if (pila && pila->divididoAuto) args.push_back("--auto-smoothing");
   /* The network and its numbers also travel with split video (v0.79): from the pill it is possible to go to normal video
      live, and without this the viewer opened the other network, not serve.conf's. Passing them opens nothing: the network
      is only loaded when the converter is turned on. */
   if (modo == "conv" || modo == "suave" || ((modo == "sbs" || modo == "tb") && !legadoPuesto)) {
-    /* `--modelo` turns the converter on by itself: with split video it has to wait off (this was missing in 0.79 and split
+    /* `--model` turns the converter on by itself: with split video it has to wait off (this was missing in 0.79 and split
        video started converted as if it were normal) */
-    if (modo != "conv" && modo != "suave") args.push_back("--conversor-en-espera");
-    args.push_back("--cada");
+    if (modo != "conv" && modo != "suave") args.push_back("--converter-standby");
+    args.push_back("--every");
     args.push_back(std::to_string(cada));
-    args.push_back("--red");
+    args.push_back("--net-gpu");
     args.push_back(red < 0 ? std::string("auto") : std::to_string(red));
     if (!modelo.empty()) {
-      args.push_back("--modelo");
+      args.push_back("--model");
       args.push_back(modelo);
     }
     if (!alterno.empty()) {   /* the other network, for the viewer's button 1 / 2 */
-      args.push_back("--alterno");
+      args.push_back("--alt-model");
       args.push_back(alterno);
     }
     /* (v1.16) the video network, only if what is below is a video (not a game): whoever calls decides it, as they know
        which application the window is of */
     if (video && pila && !pila->modeloVideo.empty() && fileExists(pila->modeloVideo)) {
-      args.push_back("--modelo-video");
+      args.push_back("--video-model");
       args.push_back(pila->modeloVideo);
     }
     if (pila && !pila->texto.empty() && pila->texto != "auto") {
       /* texto = no in serve.conf leaves the signs with the depth the network gives them; it serves to compare the
          subtitles' sliding on the panel */
-      args.push_back("--texto-panel");
-      args.push_back(pila->texto);
+      args.push_back("--text-on-panel");
+      args.push_back(pila->texto == "si" ? "yes" : pila->texto);   // serve.conf keeps its own si/no
     }
   }
   std::vector<char *> av;
@@ -6950,39 +6949,39 @@ static int cmdVentana(int argc, char **argv) {
   bool ok = false;
   if (!std::strcmp(act, "fullscreen")) ok = wm.setState(u, WindowInfo::Fullscreen, true, &err);
   else if (!std::strcmp(act, "normal")) ok = wm.setState(u, WindowInfo::Fullscreen, false, &err);
-  else if (!std::strcmp(act, "maximizar")) ok = wm.setState(u, WindowInfo::Maximized, true, &err);
-  /* aparecer: unminimise it. It is what `ctl aparece` does with the viewer's window, and it serves to tie the PB key to a
+  else if (!std::strcmp(act, "maximize")) ok = wm.setState(u, WindowInfo::Maximized, true, &err);
+  /* unminimize: it is what `ctl show-viewer` does with the viewer's window, and it serves to tie the PB key to a
      global shortcut of the desktop. */
-  else if (!std::strcmp(act, "aparecer")) ok = wm.setState(u, WindowInfo::Minimized, false, &err);
-  else if (!std::strcmp(act, "minimizar")) ok = wm.setState(u, WindowInfo::Minimized, true, &err);
-  /* sobre / debajo: the compositor has no order to "bring to the front", but it does have one to keep the window always
+  else if (!std::strcmp(act, "unminimize")) ok = wm.setState(u, WindowInfo::Minimized, false, &err);
+  else if (!std::strcmp(act, "minimize")) ok = wm.setState(u, WindowInfo::Minimized, true, &err);
+  /* above / below: the compositor has no order to "bring to the front", but it does have one to keep the window always
      above (KeepAbove). It is what prevents the viewer from coming back BEHIND the video after the window manager minimised
      it. */
-  else if (!std::strcmp(act, "sobre")) ok = wm.setState(u, WindowInfo::KeepAbove, true, &err);
-  else if (!std::strcmp(act, "debajo")) {
+  else if (!std::strcmp(act, "above")) ok = wm.setState(u, WindowInfo::KeepAbove, true, &err);
+  else if (!std::strcmp(act, "below")) {
     wm.setState(u, WindowInfo::KeepAbove, false, &err);
     ok = wm.setState(u, WindowInfo::KeepBelow, true, &err);
-  } else if (!std::strcmp(act, "libre")) {
+  } else if (!std::strcmp(act, "free")) {
     wm.setState(u, WindowInfo::KeepAbove, false, &err);
     ok = wm.setState(u, WindowInfo::KeepBelow, false, &err);
   }
-  /* salida DP-4: giving the window back to THE Odyssey's output. KWin places it where it pleases and the lattice needs the
+  /* output DP-4: giving the window back to THE Odyssey's output. KWin places it where it pleases and the lattice needs the
      panel's output pixel by pixel. */
-  else if (!std::strcmp(act, "salida")) {
-    std::string nom = flag(argc, argv, "--salida");
+  else if (!std::strcmp(act, "output")) {
+    std::string nom = flag(argc, argv, "--output");
     if (nom.empty() && argc > 1) nom = argv[1];
     if (nom.empty()) {
-      std::fprintf(stderr, "falta el nombre de la salida: ctl ventana salida DP-4 [--uuid ID]\n");
+      std::fprintf(stderr, "missing output name: ctl window output DP-4 [--uuid ID]\n");
       for (const std::string &p : wm.outputNames()) std::fprintf(stderr, "  salida: %s\n", p.c_str());
       return 2;
     }
     ok = wm.sendToOutput(u, nom, &err);
   }
-  else if (!std::strcmp(act, "cerrar")) ok = wm.close(u, &err);
+  else if (!std::strcmp(act, "close")) ok = wm.close(u, &err);
   else {
     std::fprintf(stderr,
-                 "uso: ctl ventana [fullscreen|normal|maximizar|minimizar|aparecer|sobre|debajo|libre|salida"
-                 " NOMBRE|cerrar] [--uuid ID]\n");
+                 "usage: spatialhub ctl window [fullscreen|normal|maximize|minimize|unminimize|above|below|free|output"
+                 " NAME|close] [--uuid ID]\n");
     return 2;
   }
   if (!ok) {
@@ -6998,10 +6997,10 @@ static int cmdVentana(int argc, char **argv) {
   return 0;
 }
 
-/* ctl aparece: the viewer's window in sight again, whoever has the focus. It is the answer to the PB key when the video is
+/* ctl show-viewer: the viewer's window in sight again, whoever has the focus. It is the answer to the PB key when the video is
    the one in command: no key of ours reaches the viewer, but the hub can order the compositor to bring the window back. It
    can be tied to a global shortcut of the desktop (System Settings -> Keyboard shortcuts -> new action) with the command
-   `odysseyvk ctl aparece`. */
+   `spatialhub ctl show-viewer`. */
 static int cmdAparece(int, char **) {
   WindowMonitor wm;
   std::string err;
@@ -7055,7 +7054,7 @@ static int cmdAparece(int, char **) {
   return 0;
 }
 
-/* ctl apilamiento: the stacking order the compositor has, from bottom to top (or the other way round: it is checked with
+/* ctl stacking: the stacking order the compositor has, from bottom to top (or the other way round: it is checked with
    the window one knows to be in front). It is the only way to really check whether the viewer ended up above the video. */
 static int cmdApilamiento(int, char **) {
   WindowMonitor wm;
@@ -7070,7 +7069,7 @@ static int cmdApilamiento(int, char **) {
     std::fprintf(stderr, "[apilamiento] %s\n", err.c_str());
     return 1;
   }
-  /* Measured on this machine with KWin 6.8: the list goes from BOTTOM to TOP. With `ctl ventana sobre` the window jumps to
+  /* Measured on this machine with KWin 6.8: the list goes from BOTTOM to TOP. With `ctl window above` the window jumps to
      the last place and with `libre` it goes back to its gap, and the desktop's background is always the first. */
   std::printf("[apilamiento] %zu ventanas, de abajo (1) hacia arriba (%zu), en el orden que manda el compositor\n",
               orden.size(), orden.size());
@@ -7084,7 +7083,7 @@ static int cmdApilamiento(int, char **) {
   return 0;
 }
 
-/* ctl salidas: names and geometries of the outputs, to know where each monitor is in the compositor's global space (the
+/* ctl outputs: names and geometries of the outputs, to know where each monitor is in the compositor's global space (the
    position windows then report). */
 static int cmdSalidas(int, char **) {
   WindowMonitor wm;
@@ -7166,7 +7165,7 @@ static int cmdVideo(int argc, char **argv) {
     std::printf("[video] %s · %s\n", m.playerName().c_str(), st.empty() ? "cambiado" : st.c_str());
     return 0;
   }
-  if (accion == "play" || accion == "reanudar") {
+  if (accion == "play") {
     if (!m.status(&st, &err)) {
       std::fprintf(stderr, "[video] %s\n", err.c_str());
       return 1;
@@ -7182,7 +7181,7 @@ static int cmdVideo(int argc, char **argv) {
     std::printf("[video] en marcha (%s)\n", m.playerName().c_str());
     return 0;
   }
-  if (accion == "pause" || accion == "pausa") {
+  if (accion == "pause") {
     if (m.status(&st) && st != "Playing") {
       std::printf("[video] ya estaba parado (%s)\n", st.c_str());
       return 0;
@@ -7205,7 +7204,7 @@ static int cmdFlujo(int argc, char **argv) {
   return 1;
 #else
   int secs = 12;
-  if (std::string v = flag(argc, argv, "--segundos"); !v.empty()) secs = std::max(2, std::atoi(v.c_str()));
+  if (std::string v = flag(argc, argv, "--seconds"); !v.empty()) secs = std::max(2, std::atoi(v.c_str()));
   std::string uuid;
   WindowInfo win;
   bool haveWin = false;
@@ -7216,7 +7215,7 @@ static int cmdFlujo(int argc, char **argv) {
 
   std::string err;
   WindowCapture cap;
-  std::string cls = flag(argc, argv, "--clase");
+  std::string cls = flag(argc, argv, "--class");
   if (!cls.empty()) cap.setStreamClass(cls);
   if (!cap.start(uuid, &err)) {
     std::fprintf(stderr, "[flujo] %s\n", err.c_str());
@@ -7257,7 +7256,7 @@ static int cmdFlujo(int argc, char **argv) {
 #endif
 }
 
-/* (v1.18) `odysseyvk ctl velo-prueba [SEGUNDOS]`: what KWin does with a confined cursor when the veil is put on top of it,
+/* (v1.18) `spatialhub ctl veil-test [SEGUNDOS]`: what KWin does with a confined cursor when the veil is put on top of it,
    without a game. A full-screen window that confines the cursor like a game (GLFW_CURSOR_DISABLED: Wayland's pointer
    constraints, the same XWayland asks for a Proton game); after 2 s the veil is put up alone (Overlay::ponSoloVelo, the
    pill's) and after SEGUNDOS it is removed. It says whether the window keeps the focus and whether the mouse went to the
@@ -7340,17 +7339,17 @@ static int cmdVeloPrueba(int argc, char **argv) {
 
 static int cmdOverlay(int argc, char **argv) {
   int segundos = 12;
-  if (std::string v = flag(argc, argv, "--segundos"); !v.empty()) segundos = std::max(1, std::atoi(v.c_str()));
+  if (std::string v = flag(argc, argv, "--seconds"); !v.empty()) segundos = std::max(1, std::atoi(v.c_str()));
   const std::string volcado = flag(argc, argv, "--dump");
   std::string titulo;   /* empty = the card's factory question */
   std::string cuerpo = "Nombre del vídeo de prueba — Navegador";
-  if (std::string v = flag(argc, argv, "--titulo"); !v.empty()) titulo = v;
-  if (std::string v = flag(argc, argv, "--cuerpo"); !v.empty()) cuerpo = v;
+  if (std::string v = flag(argc, argv, "--title"); !v.empty()) titulo = v;
+  if (std::string v = flag(argc, argv, "--body"); !v.empty()) cuerpo = v;
 
   std::signal(SIGTERM, onServeSignal);
   std::signal(SIGINT, onServeSignal);
 
-  const std::string pista = flag(argc, argv, "--pantalla");
+  const std::string pista = flag(argc, argv, "--output");
   Overlay ov;
   if (!pista.empty()) ov.setPantalla(pista);
   std::string err;
@@ -7463,7 +7462,7 @@ static void devolverPanelHuerfano(const char *motivo) {
    takes a second and a half) so as not to stop the loop. */
 struct LucesServe {
   std::atomic<bool> ocupado{false};
-  bool seco = false;                /* (2.4.1) `ctl edgesync vigia --seco`: it says what it would send, without the monitor */
+  bool seco = false;                /* (2.4.1) `ctl edgesync watch --dry`: it says what it would send, without the monitor */
   std::atomic<bool> fallo{false};   /* the settings' order could not be carried out: the loop says so */
   int pedido = -1;                  /* -1 nothing; 0 off; 1 on */
   bool conAviso = false;
@@ -7527,12 +7526,12 @@ struct LucesServe {
 };
 static LucesServe g_luces;
 
-/* (v1.65) `ctl edgesync vigia [--segundos N] [--sesion A,B] [--seco]` ((2.4.1) --seco: without the monitor): EdgeSync's part of the service, alone. It reads serve.conf as the service does
+/* (v1.65) `ctl edgesync watch [--seconds N] [--session A,B] [--dry]` ((2.4.1) --dry: without the monitor): EdgeSync's part of the service, alone. It reads serve.conf as the service does
    and sends the monitor the same it would send (it is the same code), without windows or cards: to test it without
-   starting another service. `--sesion A,B` fakes a 3D session between seconds A and B. */
+   starting another service. `--session A,B` fakes a 3D session between seconds A and B. */
 static int cmdEdgeSyncVigia(int argc, char **argv) {
-  const std::string seg = flag(argc, argv, "--segundos"), ses = flag(argc, argv, "--sesion");
-  for (int i = 0; i < argc; i++) if (!std::strcmp(argv[i], "--seco")) g_luces.seco = true;   /* (2.4.1) without the monitor */
+  const std::string seg = flag(argc, argv, "--seconds"), ses = flag(argc, argv, "--session");
+  for (int i = 0; i < argc; i++) if (!std::strcmp(argv[i], "--dry")) g_luces.seco = true;   /* (2.4.1) without the monitor */
   const double tope = seg.empty() ? 60.0 : std::max(1.0, std::atof(seg.c_str()));
   double sesA = -1.0, sesB = -1.0;
   if (!ses.empty() && std::sscanf(ses.c_str(), "%lf,%lf", &sesA, &sesB) != 2) sesA = sesB = -1.0;
@@ -8823,15 +8822,30 @@ static int cmdServe(int argc, char **argv) {
   loadServeCfg(cfg);
   bool dry = hasFlag(argc, argv, "--dry");
   bool unaVez = hasFlag(argc, argv, "--once");
-  if (std::string v = flag(argc, argv, "--espera"); !v.empty()) cfg.esperaSeg = std::max(5, std::atoi(v.c_str()));
-  if (std::string v = flag(argc, argv, "--red"); !v.empty()) cfg.red = strLower(v) == "auto" ? -1 : std::max(0, std::atoi(v.c_str()));
-  if (std::string v = flag(argc, argv, "--cada"); !v.empty()) cfg.cada = std::max(1, std::atoi(v.c_str()));
-  if (std::string v = flag(argc, argv, "--modo"); !v.empty()) cfg.modo = strLower(v);
-  const std::string displayOverride = flag(argc, argv, "--pantalla");
+  /* (2.6.29) commands are English only: what an earlier version wrote with `odysseyvk` or a Spanish command (the user unit,
+     the autostart entry, the menu entries, the Steam launch options and the store files) is rewritten once. With Steam
+     open its launch options wait for it to close, like any other change of theirs. */
+  if (!dry) {
+    for (const std::string &line : service::migrateLegacyCommands()) std::printf("[migrate] %s\n", line.c_str());
+    if (integ::legacyWrappersLeft()) {
+      std::vector<std::string> ids = idsJuegosSteam();
+      for (const stores::Game &game : stores::games()) ids.push_back(game.id);
+      const integ::Resultado r = integ::aplicar(ids, true);
+      std::printf("[migrate] launch options with `odysseyvk juego`: %d rewritten to `spatialhub game`, %d waiting for Steam to close, "
+                  "%d store files written, %d waiting%s%s\n", r.escritos, r.steamAbierto ? r.pendientes : 0, r.storesWritten,
+                  r.storesPending, r.error.empty() ? "" : " · ", r.error.c_str());
+    }
+    std::fflush(stdout);
+  }
+  if (std::string v = flag(argc, argv, "--wait"); !v.empty()) cfg.esperaSeg = std::max(5, std::atoi(v.c_str()));
+  if (std::string v = flag(argc, argv, "--net-gpu"); !v.empty()) cfg.red = strLower(v) == "auto" ? -1 : std::max(0, std::atoi(v.c_str()));
+  if (std::string v = flag(argc, argv, "--every"); !v.empty()) cfg.cada = std::max(1, std::atoi(v.c_str()));
+  if (std::string v = flag(argc, argv, "--mode"); !v.empty()) cfg.modo = strLower(v);
+  const std::string displayOverride = flag(argc, argv, "--output");
   std::string configuredDesktopOutput = cfg.pantalla;
   if (!displayOverride.empty()) cfg.pantalla = displayOverride;
-  if (std::string v = flag(argc, argv, "--modelo"); !v.empty()) cfg.modelo = expansionRuta(v);
-  if (std::string v = flag(argc, argv, "--nuestra"); !v.empty()) cfg.nuestra = expansionRuta(v);
+  if (std::string v = flag(argc, argv, "--model"); !v.empty()) cfg.modelo = expansionRuta(v);
+  if (std::string v = flag(argc, argv, "--own-model"); !v.empty()) cfg.nuestra = expansionRuta(v);
   if (std::string v = flag(argc, argv, "--ignore"); !v.empty()) splitList(v, cfg.ignore);
   if (cfg.modo == "preguntar") cfg.modo = "ask";
 
@@ -8873,7 +8887,7 @@ static int cmdServe(int argc, char **argv) {
       const std::string este = visto.escritorio.empty() ? "?" : visto.escritorio;
       if (strTrim(ya) != este) {
         avisoEscritorio(idioma::tr("OdysseyVK no puede poner el 3D solo en este escritorio"),
-                        idioma::tr("Aquí no hay cómo saber qué ventanas están a pantalla completa: solo está hecho para KDE. El visor se puede lanzar a mano; «odysseyvk environment» dice qué funciona."));
+                        idioma::tr("Aquí no hay cómo saber qué ventanas están a pantalla completa: solo está hecho para KDE. El visor se puede lanzar a mano; «spatialhub environment» dice qué funciona."));
         std::ofstream(marcaAviso) << este << "\n";
       }
       return 3;
@@ -8995,7 +9009,7 @@ static int cmdServe(int argc, char **argv) {
   bool hayAvisos = hayTarjeta ? false : nt.open(&err);
   if (!hayTarjeta && !hayAvisos) std::fprintf(stderr, "[serve] sin portal de avisos: %s\n", err.c_str());
   if (cfg.modo == "ask" && !hayAvisos && !hayTarjeta) {
-    std::fprintf(stderr, "[serve] para preguntar hace falta la capa superpuesta o las notificaciones; usa --modo sbs|tb|flat\n");
+    std::fprintf(stderr, "[serve] asking needs the overlay or the notifications; use --mode sbs|tb|flat\n");
     return 1;
   }
 
@@ -9031,10 +9045,10 @@ static int cmdServe(int argc, char **argv) {
     if (p == 0) {
       ::setsid();
       std::vector<std::string> args;
-      if (juegos && !effects) args.push_back("--juegos");
+      if (juegos && !effects) args.push_back("--games");
       if (fromPad) {
-        args.push_back("--mando");
-        if (!juegos && !effects) args.insert(args.end(), {"--pestana", "0"});
+        args.push_back("--pad");
+        if (!juegos && !effects) args.insert(args.end(), {"--tab", "0"});
         if (!guideWindow.empty()) {
           args.insert(args.end(), {"--guide-window", guideWindow});
           if (videoGuide) args.push_back("--guide-video");
@@ -9042,11 +9056,11 @@ static int cmdServe(int argc, char **argv) {
       }
       if (effects) {
         if (juegos) args.insert(args.end(), {"--game-effects", gameProfile});
-        else if (video) args.insert(args.end(), {"--desde-pastilla", "--video-effects"});
+        else if (video) args.insert(args.end(), {"--from-pill", "--video-effects"});
         else args.push_back("--desktop-effects");
       } else if (!gameProfile.empty()) args.insert(args.end(), {"--effects-profile", gameProfile});
       if (circular) {
-        args.push_back("--mando-circular");
+        args.push_back("--pad-wheel");
         if (placement) args.push_back("--circular-window-placement");
         if (video) {
           args.push_back("--circular-multimedia");
@@ -9056,9 +9070,9 @@ static int cmdServe(int argc, char **argv) {
           if (const auto info = viewer.find("fps_visible"); info != viewer.end() && info->second == "si")
             args.push_back("--circular-fps-on");
         }
-        if (juegos) args.push_back("--circular-juego");
+        if (juegos) args.push_back("--circular-game");
       }
-      if (!output.empty()) args.insert(args.end(), {"--pantalla", output});
+      if (!output.empty()) args.insert(args.end(), {"--output", output});
       execPanelDeAjustes(args);
       ::_exit(127);
     }
@@ -9116,7 +9130,7 @@ static int cmdServe(int argc, char **argv) {
   std::string versionAvisada;
   readSmallFile(rutaEstadoOdyssey("actualizacion-avisada"), versionAvisada);
   versionAvisada = strTrim(versionAvisada);
-  /* the viewer that is reopened after an update: `odysseyvk actualizar` leaves here the window and the mode of the session
+  /* the viewer that is reopened after an update: `spatialhub update` leaves here the window and the mode of the session
      it cut on restarting the service; it is valid for three minutes */
   std::string reabrirUuid, reabrirModo;
   /* (v1.61) a full screen video that was left alone is looked at again (the tray's «Vídeos y YouTube en 3D»). Not the games: one whose
@@ -9261,7 +9275,7 @@ static int cmdServe(int argc, char **argv) {
   bool fullAvisado = false;       /* the "the browser puts it back" notice goes only once */
 
   /* The overlay FORCED on the monitor's desktop. The settings window asks for it (the button writes `overlay = 1` in the
-     adjustment file) or `odysseyvk ctl escritorio poner`: the panel goes to 3D and the viewer weaves its lattice pattern,
+     adjustment file) or `spatialhub ctl desktop on`: the panel goes to 3D and the viewer weaves its lattice pattern,
      without a video behind. It serves to look at and tune the lattice, the bands and the ramps with the desktop in front,
      without having to open any video. It is an ORDER, not the truth: we only do something when the number CHANGES in the
      file and when what it asks for is not already done, so the same button removes it (`overlay = 0`) and one click too
@@ -9329,7 +9343,7 @@ static int cmdServe(int argc, char **argv) {
   /* Lowering the other windows while the session lasts. The video goes with KeepBelow so that a click on its time bar does
      not bring the browser above the lattice, but KeepBelow sends it to the bottom of the WHOLE stack: if there is also
      another ordinary window, the click the viewer lets through is kept by THAT window and the video answers nothing
-     (measured with `ctl apilamiento`: the game launcher's maximised window ended up in position 9 of 10, above the already
+     (measured with `ctl stacking`: the game launcher's maximised window ended up in position 9 of 10, above the already
      lowered video). Lowering the others too, the video ends up at the top of the bottom group —it was the active window,
      that is, the last of its group— and the click still reaches its time bar. At the end everything is given back. */
   auto bajarDemas = [&](double now) -> int {
@@ -10158,7 +10172,7 @@ static int cmdServe(int argc, char **argv) {
         /* (v1.18) the brake for the game that loses its full screen each time the 3D comes in (frenojuego.h): after two
            short closings in a row it is not launched by itself on that window for a while, and why is said */
         /* (v1.18) this version works: there was a 3D of one minute. install.sh looks at it when storing it
-           (tools/versiones.sh) and `odysseyvk volver` only offers without further ado those that have it */
+           (tools/versiones.sh) and `spatialhub rollback` only offers without further ado those that have it */
         {
           static bool apuntado = false;
           if (!apuntado && hijoDesde > 0.0 && now - hijoDesde >= 60.0)
@@ -10294,9 +10308,9 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    /* The settings window (or `odysseyvk ctl escritorio poner`) can ask for the overlay put up ON THE monitor's DESKTOP,
+    /* The settings window (or `spatialhub ctl desktop on`) can ask for the overlay put up ON THE monitor's DESKTOP,
       without waiting for anyone to go full screen: the panel goes to 3D and the viewer weaves its lattice pattern (the same
-      path as `odysseyvk test`), so the lattice, the bands and the ramps are seen and tuned with the desktop in front. We do
+      path as `spatialhub test`), so the lattice, the bands and the ramps are seen and tuned with the desktop in front. We do
       NOT capture the monitor's output: our own window would be there and the lattice would weave itself. A second click on
       the button writes `overlay = 0` and removes it; if it is already as asked, we do nothing else. */
     {
@@ -10360,10 +10374,10 @@ static int cmdServe(int argc, char **argv) {
                                  cfg.pantalla, redOtra, cfg.rastreo, cfg.suavizado, &cfg, true);
               if (hijo > 0) {
                 forzado = true;
-                ajuste::registrar("overlay", "0", "1", redActiva, "el boton del overlay (o ctl escritorio)");
+                ajuste::registrar("overlay", "0", "1", redActiva, "el boton del overlay (o ctl desktop)");
                 hijoDesde = now;
                 std::printf("[serve] overlay puesto en el escritorio de %s: patron de trama sin video."
-                            " Se quita con el mismo boton, con ESC en la ventana o con `ctl escritorio"
+                            " Se quita con el mismo boton, con ESC en la ventana o con `ctl desktop"
                             " quitar`\n", cfg.pantalla.empty() ? "la pantalla del panel" : cfg.pantalla.c_str());
                 std::fflush(stdout);
               } else {
@@ -10372,7 +10386,7 @@ static int cmdServe(int argc, char **argv) {
               }
             }
           } else if (!quiere && forzado && !desk && hijo > 0) {
-            ajuste::registrar("overlay", "1", "0", redActiva, "el boton del overlay (o ctl escritorio)");
+            ajuste::registrar("overlay", "1", "0", redActiva, "el boton del overlay (o ctl desktop)");
             std::printf("[serve] quitamos el overlay del escritorio (lo pidio la ventana de ajustes)\n");
             std::fflush(stdout);
             ::kill(hijo, SIGTERM);
@@ -11435,10 +11449,10 @@ static int cmdServe(int argc, char **argv) {
       g_luces.vuelta(now, cfg.edgeSync, hijo);
       if (g_luces.fallo.exchange(false))
         avisoEscritorio(idioma::tr("EdgeSync no se pudo cambiar"),
-                        idioma::tr("El monitor no contestó por DDC/CI. `odysseyvk ctl edgesync estado` dice por qué."));
+                        idioma::tr("El monitor no contestó por DDC/CI. `spatialhub ctl edgesync status` dice por qué."));
     }
 
-    /* The panel's settings (`odysseyvk ajustes`) are written in serve.conf. Before, the service had to be restarted for
+    /* The panel's settings (`spatialhub settings`) are written in serve.conf. Before, the service had to be restarted for
        them to be valid; now, when the file changes, those the panel touches are read again. The others (camera, screen, the
        lattice's numbers) are still starting ones. */
     {
@@ -12165,8 +12179,18 @@ int main(int argc, char **argv) {
     std::printf("%s %s\n", hubidentity::kAppId, ODYSSEYVK_VERSION);
     return 0;
   }
+  /* Launchers written before the commands were English-only call `odysseyvk juego`. This hidden path keeps those games
+     starting until their launch options are rewritten; it is not in the help, the docs or anything generated. */
+  const bool legacyName = hubidentity::basename(argv[0]) == hubidentity::kLegacyAppId;
+  if (cmd == "juego" || legacyName) {
+    std::fprintf(stderr, "[compat] `%s %s` is deprecated: running `spatialhub %s`. Launch options are rewritten to the new command%s\n",
+                 hubidentity::kLegacyAppId, cmd.c_str(), cmd == "juego" ? "game" : cmd.c_str(),
+                 cmd == "juego" ? " when Steam closes" : "");
+    if (cmd == "juego" || cmd == "game") integ::ponerMarca();   // the service rewrites the Steam launch options when Steam closes
+    if (cmd == "juego") cmd = "game";
+  }
   // The game wrapper must inherit its launcher's environment, before any Wayland setup.
-  if (cmd == "game" || cmd == "juego") return cmdJuego(argc - 2, argv + 2);
+  if (cmd == "game") return cmdJuego(argc - 2, argv + 2);
   ::setenv("GLFW_APPLICATION_ID", hubidentity::kAppId, 1);
   migrarDatosDeViejoNombre();
   /* the interface's language (v1.07): `idioma =` of serve.conf, English if it is not there */
@@ -12174,22 +12198,12 @@ int main(int argc, char **argv) {
   /* The panel's orders talk to KWin over Wayland: we make sure of the socket in the environment. */
   const std::string waylandSocket = ensureWaylandEnv();
 
-  /* (v1.23) the orders of whoever uses the program, in English (Rodolfo, after having to write `odysseyvk actualizar`: «en
-     siguientes versiones debe ser comando en ingles»). The earlier ones are still valid: the panel and the card of earlier
-     versions launch `actualizar`, `desinstalar` and `volver`, and there are Steam lines and scripts that carry them */
-  {
-    static const std::pair<const char *, const char *> kEnIngles[] = {
-        {"update", "actualizar"},     {"uninstall", "desinstalar"},       {"rollback", "volver"},
-        {"settings", "ajustes"},      {"integrations", "integraciones"},  {"effects", "efectos"},
-        {"displays", "pantallas"},    {"environment", "entorno"},         {"depthmap", "mapa"},
-        {"tiendas", "stores"}};   /* (1.98) this one is born in English: the Spanish is the alias */
-    for (const auto &par : kEnIngles)
-      if (cmd == par.first) cmd = par.second;
-  }
-  if (cmd == "screentest" || cmd == "prueba-pantalla") return cmdScreenTest(argc - 2, argv + 2);
+  /* Commands and options are English only (2.6.29, Rodolfo: «cosas como `odysseyvk juego` no deberían existir puesto que todo
+     se migró a inglés»): the Spanish aliases are gone. */
+  if (cmd == "screentest") return cmdScreenTest(argc - 2, argv + 2);
 #ifdef HAVE_OPENCV
   if (cmd == "headstream") return cmdHeadStream(argc - 2, argv + 2);
-  if (cmd == "keyboard" || cmd == "teclado") return cmdTeclado(argc - 2, argv + 2);   /* (2.0) KWin starts it: the controller's keyboard */
+  if (cmd == "keyboard") return cmdTeclado(argc - 2, argv + 2);   /* (2.0) KWin starts it: the controller's keyboard */
 #endif
   if (cmd == "ctl") {
     if (argc < 3) {
@@ -12203,7 +12217,7 @@ int main(int argc, char **argv) {
     if (sub == "ir") return cmdIr(argc - 3, argv + 3);
     if (sub == "calib") return cmdCalib(argc - 3, argv + 3);
     if (sub == "camera") return cmdCamera(argc - 3, argv + 3);
-    if (sub == "camera-preview" || sub == "vista") return cmdVistaCamara(argc - 3, argv + 3);
+    if (sub == "camera-preview") return cmdVistaCamara(argc - 3, argv + 3);
 #ifdef HAVE_OPENCV
     if (sub == "track") return cmdTrack(argc - 3, argv + 3);
 #endif
@@ -12212,24 +12226,24 @@ int main(int argc, char **argv) {
     if (sub == "notify") return cmdNotify(argc - 3, argv + 3);
 #ifdef HAVE_WAYLAND_WM
     if (sub == "video") return cmdVideo(argc - 3, argv + 3);
-    if (sub == "capture-rate" || sub == "flujo") return cmdFlujo(argc - 3, argv + 3);
-    if (sub == "window" || sub == "ventana") return cmdVentana(argc - 3, argv + 3);
-    if (sub == "show-viewer" || sub == "aparece") return cmdAparece(argc - 3, argv + 3);
-    if (sub == "stacking" || sub == "apilamiento") return cmdApilamiento(argc - 3, argv + 3);
-    if (sub == "outputs" || sub == "salidas") return cmdSalidas(argc - 3, argv + 3);
+    if (sub == "capture-rate") return cmdFlujo(argc - 3, argv + 3);
+    if (sub == "window") return cmdVentana(argc - 3, argv + 3);
+    if (sub == "show-viewer") return cmdAparece(argc - 3, argv + 3);
+    if (sub == "stacking") return cmdApilamiento(argc - 3, argv + 3);
+    if (sub == "outputs") return cmdSalidas(argc - 3, argv + 3);
     if (sub == "moveto") return cmdMoveTo(argc - 3, argv + 3);
     if (sub == "gamescope") return cmdGamescope(argc - 3, argv + 3);
     if (sub == "overlay") return cmdOverlay(argc - 3, argv + 3);
-    if (sub == "velo-prueba") return cmdVeloPrueba(argc - 3, argv + 3);
+    if (sub == "veil-test") return cmdVeloPrueba(argc - 3, argv + 3);
 #endif
     if (sub == "capture") return cmdCapture(argc - 3, argv + 3);
     if (sub == "capture-gl") return cmdCaptureGl(argc - 3, argv + 3);
     if (sub == "vkprobe") return cmdVkProbe(argc - 3, argv + 3);
     if (sub == "hud") return cmdHudSelfTest(argc - 3, argv + 3);
-    /* (2.0) `ctl raton-mando [SECONDS]`: the controller as the desktop's mouse alone, without the service (to try it before installing): the
+    /* (2.0) `ctl pad-mouse [SECONDS]`: the controller as the desktop's mouse alone, without the service (to try it before installing): the
        same thread, its line of buttons and the on-screen keyboard's link, for that long (30 s); with a game in front it rests, as in the
        service (and ⊙ + Y takes the controller from the game for the keyboard) */
-    if (sub == "raton-mando") {
+    if (sub == "pad-mouse") {
       const double secs = argc > 3 ? std::max(1.0, std::atof(argv[3])) : 30.0;
       {
         PadDesk desk;
@@ -12280,22 +12294,22 @@ int main(int argc, char **argv) {
       return 0;
     }
     if (sub == "desk") return cmdDeskCapture(argc - 3, argv + 3);
-    if (sub == "efectos") return cmdPruebaEfectos(argc - 3, argv + 3);
-    if (sub == "teclado") return Overlay::pruebaTeclado(argc > 3 ? argv[3] : "es");
-    if (sub == "planos") return cmdPlanos(argc - 3, argv + 3);
-    if (sub == "tuning" || sub == "ajuste") return cmdAjuste(argc - 3, argv + 3);
-    if (sub == "shortcuts" || sub == "atajos") return cmdAtajos(argc - 3, argv + 3);
-    if (sub == "estado") return cmdEstado();
-    if (sub == "modelos") return cmdModelos();
-    if (sub == "preferencias") return cmdPreferencias(argc - 3, argv + 3);
-    if (sub == "desktop" || sub == "escritorio") return cmdEscritorio(argc - 3, argv + 3);
-    if (sub == "pill" || sub == "capa") return cmdCapa(argc - 3, argv + 3);
-    if (sub == "barra") {
-      /* `ctl barra guardar [N]`: asks the open viewer to leave N small copies of the frame (16 if not said) to tune the
-         player's bar detector; `ctl barra` says where. */
+    if (sub == "effects") return cmdPruebaEfectos(argc - 3, argv + 3);
+    if (sub == "keyboard") return Overlay::pruebaTeclado(argc > 3 ? argv[3] : "es");
+    if (sub == "depth-planes") return cmdPlanos(argc - 3, argv + 3);
+    if (sub == "tuning") return cmdAjuste(argc - 3, argv + 3);
+    if (sub == "shortcuts") return cmdAtajos(argc - 3, argv + 3);
+    if (sub == "status") return cmdEstado();
+    if (sub == "models") return cmdModelos();
+    if (sub == "preferences") return cmdPreferencias(argc - 3, argv + 3);
+    if (sub == "desktop") return cmdEscritorio(argc - 3, argv + 3);
+    if (sub == "pill") return cmdCapa(argc - 3, argv + 3);
+    if (sub == "player-bar") {
+      /* `ctl player-bar save [N]`: asks the open viewer to leave N small copies of the frame (16 if not said) to tune the
+         player's bar detector; `ctl player-bar` says where. */
       const std::string que = argc > 3 ? strLower(argv[3]) : std::string();
-      if (que != "guardar") {
-        std::printf("usage: spatialhub ctl barra guardar [N]   (writes captures to %s)\n", ajuste::rutaBarra().c_str());
+      if (que != "save") {
+        std::printf("usage: spatialhub ctl player-bar save [N]   (writes captures to %s)\n", ajuste::rutaBarra().c_str());
         return que.empty() ? 0 : 2;
       }
       const int cuantas = argc > 4 ? std::max(1, std::min(60, std::atoi(argv[4]))) : 16;
@@ -12310,14 +12324,13 @@ int main(int argc, char **argv) {
                   ajuste::rutaBarra().c_str());
       return 0;
     }
-    if (sub == "red" || sub == "net" || sub == "network") {
-      /* `ctl red`: which depth network there is; `ctl red descargar`: downloads the open one to its folder, through the
+    if (sub == "net" || sub == "network") {
+      /* `ctl net`: which depth network there is; `ctl net download`: downloads the open one to its folder, through the
          same path as the settings panel's button (v0.92), and waits for it to end. (v1.16) In English, `ctl net download
          [fp16|fp32]` (Rodolfo: «change to english in this command»); the usual one is still valid */
-      std::string que = argc > 3 ? strLower(argv[3]) : std::string();
-      if (que == "download") que = "descargar";
+      const std::string que = argc > 3 ? strLower(argv[3]) : std::string();
       const bool hay = prefs::redAbiertaPresente();
-      if (que != "descargar") {
+      if (que != "download") {
         /* (v1.18) the one used by default is FP32 if it is there; if not, FP16 */
         std::printf("red abierta (Depth Anything V2 pequena%s): %s\n  %s\n", prefs::redFp32Presente() ? ", fp32" : (prefs::redLigeraPresente() ? ", fp16" : ""),
                     hay ? "en su sitio" : "FALTA", rutaRedNuestra().c_str());
@@ -12334,7 +12347,7 @@ int main(int argc, char **argv) {
           std::printf("  spatialhub ctl net download video   Video Depth Anything Small (117 MB, experimental, video only)\n");
         return hay ? 0 : 1;
       }
-      /* (v1.16) `ctl red descargar fp32`: the full precision one (99 MB); anything else, the usage (from Noa3's PR #2) */
+      /* (v1.16) `ctl net download fp32`: the full precision one (99 MB); anything else, the usage (from Noa3's PR #2) */
       const std::string precision = argc > 4 ? strLower(argv[4]) : std::string("fp32");   /* (v1.18) the default one, FP32 */
       if (argc > 5 || (precision != "fp16" && precision != "fp32" && precision != "video")) {
         std::fprintf(stderr, "usage: spatialhub ctl net download [fp16|fp32|video]\n");
@@ -12370,42 +12383,42 @@ int main(int argc, char **argv) {
       return presente() ? 0 : 1;
     }
     if (sub == "3d") return cmd3D(argc - 3, argv + 3);
-    if (sub == "legacy" || sub == "legado") return cmdLegado(argc - 3, argv + 3);
-    if (sub == "mapa") return cmdMapa(argc - 3, argv + 3);
-    std::fprintf(stderr, "subcomando desconocido: %s\n", sub.c_str());
+    if (sub == "legacy") return cmdLegado(argc - 3, argv + 3);
+    if (sub == "depthmap") return cmdMapa(argc - 3, argv + 3);
+    std::fprintf(stderr, "unknown ctl command: %s\n", sub.c_str());
     return 2;
   }
-  if (cmd == "text-detect" || cmd == "texto-detect")
+  if (cmd == "text-detect")
     return cmdTexto(argc - 2, argv + 2);
-  if (cmd == "player-bar-detect" || cmd == "barra-detect")
+  if (cmd == "player-bar-detect")
     return cmdBarra(argc - 2, argv + 2);
-  if (cmd == "ajustes")
+  if (cmd == "settings")
     return cmdAjustes(argc - 2, argv + 2);
   if (cmd == "stores") return cmdStores(argc - 2, argv + 2);   /* (1.98) */
   if (cmd == "--stores-refresh") return accounts::refreshMain(argc >= 3 ? argv[2] : "");   /* (1.98) what the panel starts */
   if ((cmd == "--stores-install" || cmd == "--stores-uninstall") && argc >= 4)
     return accounts::installMain(argv[2], argv[3], argc >= 5 ? argv[4] : argv[3], cmd == "--stores-uninstall");
-  if (cmd == "integraciones")
+  if (cmd == "integrations")
     return cmdIntegraciones(argc - 2, argv + 2);
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
-  if (cmd == "efectos") return cmdEfectos(argc - 2, argv + 2);
+  if (cmd == "effects") return cmdEfectos(argc - 2, argv + 2);
   if (cmd == "neural") return cmdNeural(argc - 2, argv + 2);   /* (2.6.19) */
-  if (cmd == "planos")
+  if (cmd == "depth-planes")
     return cmdPlanos(argc - 2, argv + 2);
-  if (cmd == "mapa")
+  if (cmd == "depthmap")
     return cmdMapa(argc - 2, argv + 2);
   if (cmd == "service") return cmdService(argc - 2, argv + 2);   /* (v1.95) */
-  if (cmd == "actualizar") return cmdActualizar(argc - 2, argv + 2);
-  if (cmd == "desinstalar") return cmdDesinstalar(argc - 2, argv + 2);
-  if (cmd == "volver") return cmdVolver(argc - 2, argv + 2);
-  if (cmd == "entorno") {   /* (v1.18) what this desktop offers and what works on it (entorno.h) */
+  if (cmd == "update") return cmdActualizar(argc - 2, argv + 2);
+  if (cmd == "uninstall") return cmdDesinstalar(argc - 2, argv + 2);
+  if (cmd == "rollback") return cmdVolver(argc - 2, argv + 2);
+  if (cmd == "environment") {   /* (v1.18) what this desktop offers and what works on it (entorno.h) */
     ensureWaylandEnv();
     const char *prueba = std::getenv("ODYSSEYVK_ENTORNO_PRUEBA");
     const entorno::Visto visto = prueba ? entorno::deTexto(prueba) : entorno::mira();
     std::fputs(entorno::texto(visto, entorno::evalua(visto)).c_str(), stdout);
     return 0;
   }
-  if (cmd == "pantallas") {   /* (v1.18) the connected screens and which one does 3D (pantallas.h) */
+  if (cmd == "displays") {   /* (v1.18) the connected screens and which one does 3D (pantallas.h) */
     const std::vector<pantallas::Pantalla> v = pantallas::lista();
     if (v.empty()) std::printf("no se sabe de ninguna pantalla conectada\n");
     for (const pantallas::Pantalla &p : v) {
@@ -12500,7 +12513,7 @@ int main(int argc, char **argv) {
       if (o.file.empty()) {
         /* without a file (the launcher pinned in the task bar, v1.05): the settings panel */
         std::fprintf(stderr, "Opening Settings. To play a video, use `spatialhub play FILE`\n");
-        char *args[] = {argv[0], (char *)"ajustes", nullptr};
+        char *args[] = {argv[0], (char *)"settings", nullptr};
         return cmdAjustes(0, args + 2);
       }
       return runViewer(o, SourceKind::Mpv);

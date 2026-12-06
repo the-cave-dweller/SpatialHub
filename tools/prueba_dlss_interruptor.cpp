@@ -7,7 +7,7 @@
          build/CMakeFiles/odysseyvk.dir/src/{depth,profjuego,util}.cpp.o \ /usr/lib/libonnxruntime.so -lopencv_dnn
          -lopencv_imgproc -lopencv_core -lopencv_photo -ldl -lpthread -o /tmp/interruptor
      export ODYSSEYVK_PROFUNDIDAD_SHM=/odysseyvk-profundidad-prueba
-     python3 tools/simula-capa.py profundidad.r32f 1920 1080 --segundos 30 &
+     python3 tools/simula-capa.py profundidad.r32f 1920 1080 --seconds 30 &
      ODYSSEYVK_GPU=-1 /tmp/interruptor ~/.local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx */
 #include "depth.h"
 

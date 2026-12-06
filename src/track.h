@@ -95,7 +95,7 @@ struct TrackSettings {
   bool mono = false;
   double faceWidthMillimetres = 140.0;  /* ear to ear; Samsung's tracker uses 140
                                            (tracker-ft_user.ini: FaceWidth_mm=140). It is changed without
-                                           rebuilding with --track-cara. */
+                                           rebuilding with --track-face. */
   double hFovDegrees = 65.0;
 };
 

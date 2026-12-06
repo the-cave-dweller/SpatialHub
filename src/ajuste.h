@@ -4,7 +4,7 @@
    be moved with the keys inside that window. This channel breaks that without touching the compositor: three files in
    ~/.local/state/odysseyvk.
 
-     ajuste          written from outside (the Qt window or `odysseyvk ctl ajuste`) and read by the viewer every tenth of a
+     ajuste          written from outside (the Qt window or `spatialhub ctl tuning`) and read by the viewer every tenth of a
                      second; `key=value`, one per line, `#` comments.
      estado          written by the viewer twice per second: its REAL value of each number, the network it has open and how
                      long it takes. The development window reads from there.
@@ -74,7 +74,7 @@ std::map<std::string, std::string> leerEstadoHub();
 
 /* Writes the settings file WHOLE with these values: what is not sent this time goes away. It is an ORDER for the viewer,
    not the memory of what was sent (if earlier orders were dragged along, a number somebody later moved with the keys would
-   go back by itself). It is left atomically in place. Used by `ctl ajuste`, `ctl escritorio` and the settings window. */
+   go back by itself). It is left atomically in place. Used by `ctl tuning`, `ctl desktop` and the settings window. */
 bool escribir(const std::map<std::string, double> &numeros, const std::string &modelo,
               std::string *err);
 /* The same, but able to send the word ORDERS too (`camara`, `mono`). The settings window uses it to say which camera it
@@ -115,7 +115,7 @@ std::string rutaServeConf();
    and the settings window shows it. Two write it, never at the same time:
      - the VIEWER, once every two seconds while tracking, or some eight times per second if the settings window sent it
        `vista = 1` (the Previsualizacion checkbox, which wants the camera live and not one frame every two seconds);
-     - `odysseyvk ctl vista`, a child the window itself starts when there is NO 3D session open: it opens the camera alone,
+     - `spatialhub ctl camera-preview`, a child the window itself starts when there is NO 3D session open: it opens the camera alone,
        without tracking, and releases it when the checkbox is unticked, when the window dies or as soon as the viewer starts
        writing its `estado`.
    It is done this way and not by opening the camera from the window because the monitor's camera (04e8:20d7) does not admit
@@ -135,10 +135,10 @@ bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::s
    its memory and rewrites the line. `fijarAutoEnServeConf` removes the application from all the `auto` lines and, if `modo`
    is not empty, notes it again at the end; the rest of the file is not touched. */
 std::string rutaRecordar();
-/* the folder where the viewer leaves, on request (`odysseyvk ctl barra guardar`), small copies of the frame to refine the
+/* the folder where the viewer leaves, on request (`spatialhub ctl player-bar save`), small copies of the frame to refine the
    player bar's detector (src/barra.h) */
 std::string rutaBarra();
-/* the process of the open settings panel (`odysseyvk ajustes`): opening it again closes it */
+/* the process of the open settings panel (`spatialhub settings`): opening it again closes it */
 std::string rutaPanel();
 /* (v1.18) a notice for the service's card, left by another process (the updater, which runs apart and during which the
    service restarts): `cuenta` > 0 = it closes by itself after those seconds. `tomarAviso` reads it and deletes it; one more

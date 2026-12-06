@@ -3431,7 +3431,7 @@ EXPORTA VKAPI_ATTR VkResult VKAPI_CALL OdysseyContador_Negotiate(VkNegotiateLaye
    Rodolfo, with 1.25 and Stray closed after 12 s: «stray se me acaba de cerrar, ve si fue lo mismo, recuerda que debe
    aplicar general el fix». It was the same (22:45:06: «timeline: SyncobjFdToHandle failed», «vkImportSemaphoreFdKHR failed»
    and gamescope down): the game inside gamescope with gamescope's WSI layer. The Steam line carries DISABLE_GAMESCOPE_WSI=1
-   since 29 Nov and `odysseyvk juego` sets it on launching, but the lines are only written with Steam closed (there were 11
+   since 29 Nov and `spatialhub game` sets it on launching, but the lines are only written with Steam closed (there were 11
    pending) and Stray's did not carry that wrapper. What they all do carry is ODYSSEYVK=1, which loads this layer inside the
    game: so the variable is set here, in the process itself, before the Vulkan loader decides which implicit layers the
    instance carries. The loader looks at each implicit layer's variables when creating each instance, and the one that turns

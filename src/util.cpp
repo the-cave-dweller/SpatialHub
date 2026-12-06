@@ -534,11 +534,8 @@ bool executableFile(const std::string &path) {
   return std::filesystem::is_regular_file(path, error) && ::access(path.c_str(), X_OK) == 0;
 }
 
-std::string programIn(const std::string &directory, const char *primary, const char *legacy) {
-  const auto candidate = (std::filesystem::path(directory) / primary).string();
-  if (executableFile(candidate)) return candidate;
-  const auto alias = (std::filesystem::path(directory) / legacy).string();
-  return executableFile(alias) ? alias : candidate;
+std::string programIn(const std::string &directory, const char *name) {
+  return (std::filesystem::path(directory) / name).string();
 }
 }  // namespace
 
@@ -555,7 +552,7 @@ bool hubidentity::ownsProcess(long pid) {
 }
 
 std::string hubidentity::mainProgramIn(const std::string &directory) {
-  return programIn(directory, kAppId, kLegacyAppId);
+  return programIn(directory, kAppId);
 }
 
 std::string rutaProgramaPrincipal() {
@@ -566,12 +563,10 @@ std::string rutaProgramaPrincipal() {
     if (executableFile(adjacent)) return adjacent;
   }
   const char *path = std::getenv("PATH");
-  for (const char *name : {hubidentity::kAppId, hubidentity::kLegacyAppId}) {
-    std::istringstream directories(path ? std::string(path) + ':' : "/usr/bin:/bin");
-    for (std::string dir; std::getline(directories, dir, ':');) {
-      const auto candidate = (std::filesystem::path(dir.empty() ? "." : dir) / name).string();
-      if (executableFile(candidate)) return candidate;
-    }
+  std::istringstream directories(path ? std::string(path) + ':' : "/usr/bin:/bin");
+  for (std::string dir; std::getline(directories, dir, ':');) {
+    const auto candidate = (std::filesystem::path(dir.empty() ? "." : dir) / hubidentity::kAppId).string();
+    if (executableFile(candidate)) return candidate;
   }
   return hubidentity::kAppId;
 }
@@ -597,10 +592,10 @@ void execPanelDeAjustes(const std::vector<std::string> &args) {
   };
   const char *heavy = std::getenv("ODYSSEYVK_PANEL_PESADO");
   if (!directory.empty() && !(heavy && heavy[0] == '1')) {
-    const auto panel = programIn(directory, hubidentity::kPanel, hubidentity::kLegacyPanel);
+    const auto panel = programIn(directory, hubidentity::kPanel);
     if (executableFile(panel)) launch({panel});
   }
-  launch({exe, hubidentity::basename(exe) == hubidentity::kLegacyAppId ? "ajustes" : "settings"});
+  launch({exe, "settings"});
 }
 
 std::string ensureWaylandEnv() {

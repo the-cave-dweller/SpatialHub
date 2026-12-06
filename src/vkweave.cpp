@@ -1472,12 +1472,12 @@ void VkWeave::fillUbo(uint8_t *dst) {
                        the limit is removed. */
   float *t5 = (float *)(dst + kOffTun5);
   /* Since v0.51 these two numbers are members of the viewer, not constants read once: the development window
-     (`odysseyvk-ajustes`, or `ctl ajuste`) moves them with the weave running. */
+     (`spatialhub-workshop`, or `ctl tuning`) moves them with the weave running. */
   /* ODYSSEYVK_CANTO  width of the edge's bridge (0.004 by default). The smaller it is, the less shift is taken from an edge
      where the map changes a lot: with the hole filling the map sets more edge, so this number is the one that decides how
      much relief an object's border keeps. 0 in the shader means "the default", that is why it is always sent positive. */
   t5[0] = temblorPx_;
-  /* (the workshop) ODYSSEYVK_TOPE_ESCALA=<x>: the limits by that factor, with --mapa-fijo too (which does not go through
+  /* (the workshop) ODYSSEYVK_TOPE_ESCALA=<x>: the limits by that factor, with --fixed-map too (which does not go through
      the presets); the gain, with ODYSSEYVK_RELIEVE */
   static const float topeTaller = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_TOPE_ESCALA");

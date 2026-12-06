@@ -1,9 +1,9 @@
 """mide_rastreo.py — compares two passes of the head tracking over the SAME frames (v0.74).
 
 How it is used (only one process can have the camera: let there be no open 3D session):
-  mkdir /tmp/toma && spatialhub ctl track --segundos 20 --grabar /tmp/toma      # records the camera as it is
-  spatialhub ctl track --repetir /tmp/toma --csv /tmp/antes.csv --fino no       # the earlier tracking
-  spatialhub ctl track --repetir /tmp/toma --csv /tmp/ahora.csv                 # the fine tracking
+  mkdir /tmp/toma && spatialhub ctl track --seconds 20 --record /tmp/toma      # records the camera as it is
+  spatialhub ctl track --repeat /tmp/toma --csv /tmp/antes.csv --fine no       # the earlier tracking
+  spatialhub ctl track --repeat /tmp/toma --csv /tmp/ahora.csv                 # the fine tracking
   python3 tools/mide_rastreo.py /tmp/antes.csv /tmp/ahora.csv [start end]      # [still stretch, in seconds]
 
 It outputs the raw measurement's noise, what reaches the weave (the filtered pose) with the head still and

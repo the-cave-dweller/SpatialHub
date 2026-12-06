@@ -3,7 +3,7 @@
 # frames per second video:
 #   FOLDER/sec/<clip>-A  one in every four frames, with ODYSSEYVK_PASO_FIJO=0.16  (~6 maps/s)
 #   FOLDER/sec/<clip>-B  all the frames,           with ODYSSEYVK_PASO_FIJO=0.04  (25 maps/s)
-# (the frames are taken out with ffmpeg and both `mapa` runs go WITHOUT --sueltas: they are consecutive frames.)
+# (the frames are taken out with ffmpeg and both `mapa` runs go WITHOUT --separate: they are consecutive frames.)
 # Output, in screen pixels per second (27.2 px per map unit): everything the map moves, what is in excess of the net
 # change, and the back-and-forths (changes that undo themselves): that is the trembling.
 #   python3 tools/mide_temblor.py FOLDER

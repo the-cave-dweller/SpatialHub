@@ -4,12 +4,12 @@ memory with the same protocol as capa/protocolo.h (version 2), some 60 times per
 the separate compositor. With --hud, the HUD mask too.
 
   ODYSSEYVK_PROFUNDIDAD_SHM=/odysseyvk-profundidad-prueba \\
-    python3 tools/simula-capa.py profundidad.r32f 1920 1080 [--segundos 60] [--hud destino.raw]
+    python3 tools/simula-capa.py profundidad.r32f 1920 1080 [--seconds 60] [--hud destino.raw]
 
 The depth is the device's in float32 (the one the layer dumps in phase 1, or the depth.r32f of a Neural Forge
 dump). --hud: the HUD layer's image as the probe dumps it (destino-<pid>-<n>.raw, RGBA8 of the size of
 --hud-medida, 3840x2160 by default); it is reduced to 960x540 as on the card (the average of 4x4) and written
-in the HUD slots. --otra / --cada alternate two depths. On finishing it deletes the shared memory."""
+in the HUD slots. --otra / --every alternate two depths. On finishing it deletes the shared memory."""
 import argparse
 import mmap
 import os
@@ -39,9 +39,9 @@ def main():
     p.add_argument("profundidad")
     p.add_argument("ancho", type=int)
     p.add_argument("alto", type=int)
-    p.add_argument("--segundos", type=float, default=60.0)
+    p.add_argument("--seconds", type=float, default=60.0)
     p.add_argument("--otra", help="otra profundidad del mismo tamano, que se turna con la primera")
-    p.add_argument("--cada", type=float, default=3.0, help="segundos de cada una al turnarse (con --otra)")
+    p.add_argument("--every", type=float, default=3.0, help="segundos de cada una al turnarse (con --otra)")
     p.add_argument("--hud", help="la capa del HUD (RGBA8) volcada por la sonda: su alfa va como mascara")
     p.add_argument("--hud-medida", default="3840x2160")
     p.add_argument("--hud2", help="una segunda capa del mismo cuadro (como el menu sobre el HUD): va su union")

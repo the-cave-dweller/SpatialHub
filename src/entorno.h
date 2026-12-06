@@ -5,7 +5,7 @@
    launched it again every 4 seconds, endlessly and telling the user nothing.
    Here, from what is seen of the desktop (the interfaces the compositor announces, the names on the user's bus and some
    programs), what works, what does not and what there is instead that could be used. It serves three things: the command
-   `odysseyvk entorno`, which anyone can run on their desktop and paste; the service, which where it cannot work says so
+   `spatialhub environment`, which anyone can run on their desktop and paste; the service, which where it cannot work says so
    once and stays quiet; and the table in docs/ESCRITORIOS.md.
    The part here does not touch the system (tools/prueba_entorno.cpp); looking at it belongs to each platform:
    src/linux/entorno.cpp */

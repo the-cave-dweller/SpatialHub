@@ -70,21 +70,21 @@ void Rig::bringUp(const ViewerOpts &o, bool deferOptics) {
             else
               std::fprintf(stderr,
                            "[aviso] hay un estado del panel sin restaurar de otra sesion (modo %d %s, escala %g, "
-                           "rotacion %s). Si quieres recuperarlo: odysseyvk ctl panel restore\n",
+                           "rotacion %s). Si quieres recuperarlo: spatialhub ctl panel restore\n",
                            stale.modeIndex, stale.modeRes.c_str(), stale.scale, rotW(stale.rotation));
           }
           /* Places of the other outputs. When the panel goes to scale 1 its logical area grows (here: from 2560x1440 to
              3840x2160) and if the other monitor is attached to the right, the two areas overlap by 1280 logical px: that
              strip is seen on both monitors at once and KWin resizes the video's window in the middle of the session. We
              move the other monitor in the SAME atomic order as the mode and give it back on leaving.
-             Gate: ODYSSEYVK_LAYOUT=0 or --sin-despejar leave the desktop untouched. */
+             Gate: ODYSSEYVK_LAYOUT=0 or --no-layout leave the desktop untouched. */
           /* Panel scale in 3D (v0.76). It always went to scale 1, and that changes the desktop's logical size. KWin keeps
              how each window was in each display configuration and restores it on going back to it: measured on 25 Nov, on
              entering 3D it took the video out of full screen (as it had been left the time before) and on leaving it put it
              back, and the browser (Zen) did not come out well from that back and forth. Scale 1 is not needed: with the
              desktop at 1.5 the viewer's window measures 2560x1440 logical and its canvas is the panel's 3840x2160 points
              (measured: «lienzo 3840x2160 fisicos, ventana logica 2560x1440»), and the video's window reaches 3840x2160 all
-             the same (measured with `ctl flujo`: 2014x868 logical -> 3022x1303). So the panel keeps the desktop's scale and
+             the same (measured with `ctl capture-rate`: 2014x868 logical -> 3022x1303). So the panel keeps the desktop's scale and
              KWin has nothing to restore. `escala_3d = 1` in serve.conf (ODYSSEYVK_ESCALA_3D=1) goes back to the earlier
              way. */
           static const bool kEscalaUno = [] {

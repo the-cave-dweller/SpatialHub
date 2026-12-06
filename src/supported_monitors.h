@@ -85,7 +85,7 @@ struct Monitor {
    corner, the pixel and the nominal distance were captured from another G90XF (see README).
    (v1.63) The phase at the corner carries 0.568 of a cycle more than what was captured (0.2305, 0.4150 and 0.5996), and ky 0.00003
    cycles per pixel more than the factory numbers give (0.1602204205). Half a cycle: with the field right and that phase, Rodolfo
-   saw the left eye's letter with the right one and the other way round (odysseyvk screentest letters); before, the field's
+   saw the left eye's letter with the right one and the other way round (spatialhub screentest letters); before, the field's
    error and the ramps tuned by eye had it turned. The rest, on the panel at 62 to 67 cm, one eye at a time: the ladders (`phase`,
    `zones`) put the dark's middle one column further, and with the bars the left eye's ghost went away from the top downwards as
    the phase went up, until it was clean everywhere with 0.04 at the top, 0.06 in the middle and 0.08 at the bottom */

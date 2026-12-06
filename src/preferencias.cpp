@@ -1228,10 +1228,10 @@ Actualizacion estadoActualizacion() {
 
 namespace {
 /* an order of ours apart from the service (service::apart: with systemd, in a transient unit) */
-bool lanzarAparte(const char *orden, std::string *err, const char *arg = nullptr) {   /* (v1.18) `arg`: «volver 1» */
+bool lanzarAparte(const char *orden, std::string *err, const char *arg = nullptr) {   /* (v1.18) `arg`: «rollback 1» */
   // Update, uninstall, and rollback are commands of the main program.
   const std::string exe = rutaProgramaPrincipal();
-  const std::string unidad = std::string("odysseyvk-") + orden + "-" + std::to_string((long)::time(nullptr));
+  const std::string unidad = std::string("spatialhub-") + orden + "-" + std::to_string((long)::time(nullptr));
   std::vector<std::string> todo = {exe, orden};
   if (arg) todo.push_back(arg);
   std::string why;
@@ -1241,8 +1241,8 @@ bool lanzarAparte(const char *orden, std::string *err, const char *arg = nullptr
 }
 }  // namespace
 
-bool lanzarActualizacion(std::string *err) { return lanzarAparte("actualizar", err); }
-bool lanzarDesinstalacion(std::string *err, bool all) { return lanzarAparte("desinstalar", err, all ? "todo" : nullptr); }
+bool lanzarActualizacion(std::string *err) { return lanzarAparte("update", err); }
+bool lanzarDesinstalacion(std::string *err, bool all) { return lanzarAparte("uninstall", err, all ? "all" : nullptr); }
 
 bool desktopDepthVisible(const std::map<std::string, std::string> &hub, const std::string &output) {
   auto matches = [&](const char *key) {
@@ -2568,7 +2568,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     if (esAjena(v.clave)) continue;
     const bool puesto = val(v.clave) == "1";
     const size_t k = interruptor(v.clave, std::string(v.nombre) + (puesto ? "=1" : ""), idioma::tr(v.ayuda));
-    /* (v1.18) turned off here because the game crashed with it (odysseyvk juego): it comes out off, with the time */
+    /* (v1.18) turned off here because the game crashed with it (spatialhub game): it comes out off, with the time */
     if (!jid.empty() && puesto && std::strcmp(v.clave, "neural_forge") == 0 &&
         fileExists(rutaEstadoOdyssey(("nf-apagado-" + jid).c_str()))) {
       std::string txt;
@@ -2782,7 +2782,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
        corre horrendo», «no te lo exijo, pero detectalo»): forced FIFO, one frame per refresh of the screen the game runs
        on, 165 on one and 75 on another. It is not the default: it is chosen */
     /* and «Automático», the default («en un monitor moderno no me afecta pero en un crt si»): FIFO only if the screen the
-       game goes to has a low refresh; `odysseyvk juego` decides it on launching */
+       game goes to has a low refresh; `spatialhub game` decides it on launching */
     static const int kLim[8] = {-2, -1, 30, 45, 60, 90, 120, 0};
     Hud::ItemPanel lf;
     lf.tipo = Hud::ItemPanel::Opciones, lf.rotulo = idioma::tr("Límite de FPS"), lf.elegido = -1, lf.propio = propio("fps");
@@ -3362,7 +3362,7 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
   if (fab == integ::deFabrica().end()) return false;
   const std::string ahora = ef.count(que) ? ef.at(que) : fab->second;
   std::string nuevo;
-  /* (v1.18) Neural Forge turned off in a game after crashing with it (odysseyvk juego): the switch comes out off and
+  /* (v1.18) Neural Forge turned off in a game after crashing with it (spatialhub game): the switch comes out off and
      clicking it sets it again (removes the mark) */
   if (que == "neural_forge" && !g_integJuego.empty() && fileExists(rutaEstadoOdyssey(("nf-apagado-" + g_integJuego).c_str()))) {
     ::unlink(rutaEstadoOdyssey(("nf-apagado-" + g_integJuego).c_str()).c_str());
@@ -4096,7 +4096,7 @@ static bool aplicarFg(const std::string &que, int sub, std::string *aviso) {
     }
     hasta = 0;
     std::string err;
-    if (!mako::lanzarOrden(que == "desinstalar" ? "desinstalar" : "quitar", &err)) {
+    if (!mako::lanzarOrden(que == "desinstalar" ? "uninstall" : "remove", &err)) {
       if (aviso) *aviso = err;
       return true;
     }
@@ -5103,7 +5103,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   static bool pedida = false;
   if (g_fuentesSolas && !pedida && !mirando && (long)std::time(nullptr) - hora > 12 * 3600) {
     pedida = true;
-    efectos::lanzarOrden({"fuentes"});
+    efectos::lanzarOrden({"sources"});
   }
   Hud::ItemPanel sf;
   sf.tipo = Hud::ItemPanel::Seccion, sf.rotulo = idioma::tr("FUENTES PÚBLICAS");
@@ -5231,7 +5231,7 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
     }
     std::string err;
     if (que == "fuentes") {
-      if (!efectos::lanzarOrden({"fuentes"}, &err)) return false;
+      if (!efectos::lanzarOrden({"sources"}, &err)) return false;
       if (aviso) *aviso = idioma::tr("buscando cambios en GitHub…");
       return true;
     }
@@ -5246,7 +5246,7 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
         return true;
       }
       g_fuenteQuitar.clear(), g_fuenteQuitarHasta = 0;
-      if (!efectos::lanzarOrden({"quitar", id}, &err)) {
+      if (!efectos::lanzarOrden({"remove", id}, &err)) {
         if (aviso) *aviso = idioma::trf("no se pudo: {}", {err});
         return false;
       }
@@ -5254,7 +5254,7 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
       return true;
     }
     const bool remirar = it != est.end() && !it->second.error.empty();
-    if (!efectos::lanzarOrden(remirar ? std::vector<std::string>{"fuentes", id} : std::vector<std::string>{"bajar", id}, &err)) {
+    if (!efectos::lanzarOrden(remirar ? std::vector<std::string>{"sources", id} : std::vector<std::string>{"download", id}, &err)) {
       if (aviso) *aviso = idioma::trf("no se pudo: {}", {err});
       return false;
     }
@@ -6427,7 +6427,7 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     g_informeDiag = informe::diagnostico();
     return true;
   }
-  if (que.rfind("version:", 0) == 0) {   /* (v1.18) going back to that kept one: the second click launches `odysseyvk volver N` */
+  if (que.rfind("version:", 0) == 0) {   /* (v1.18) going back to that kept one: the second click launches `spatialhub rollback N` */
     const int cual = std::atoi(que.c_str() + 8);
     const std::vector<versiones::Guardada> gs = versiones::lista();
     if (cual < 1 || (size_t)cual > gs.size() || !gs[(size_t)cual - 1].funcionaba) return false;
@@ -6440,7 +6440,7 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     g_volverCual = 0, g_volverHasta = 0;
     std::string err;
     const std::string n = std::to_string(cual);
-    const bool ok = std::getenv("ODYSSEYVK_PRUEBA_SIN_NAVEGADOR") ? true : lanzarAparte("volver", &err, n.c_str());
+    const bool ok = std::getenv("ODYSSEYVK_PRUEBA_SIN_NAVEGADOR") ? true : lanzarAparte("rollback", &err, n.c_str());
     if (aviso) *aviso = ok ? idioma::trf("volviendo a la {}: se pide tu clave y el servicio se reinicia", {gs[(size_t)cual - 1].version})
                            : idioma::trf("no se pudo: {}", {err});
     return ok;

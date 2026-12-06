@@ -208,6 +208,28 @@ std::string logCommand(int lines, bool follow) {
   return std::string("tail ") + (follow ? "-F " : "") + "-n " + std::to_string(lines) + " " + quoted(logPath()) + " 2>/dev/null";
 }
 
+std::vector<std::string> migrateLegacyCommands() {
+  std::vector<std::string> said;
+  const std::string program = rutaProgramaPrincipal();
+  const std::string data = !env("XDG_DATA_HOME").empty() ? env("XDG_DATA_HOME") : env("HOME") + "/.local/share";
+  bool unitChanged = false;
+  for (const std::string &path : {unitPath(), autostartPath(), data + "/applications/odysseyvk.desktop",
+                                  data + "/applications/odysseyvk-play.desktop", data + "/applications/spatialhub.desktop"}) {
+    if (!exists(path)) continue;
+    const std::string before = readAll(path), after = modernCommandText(before, program);
+    if (after == before) continue;
+    std::string err;
+    if (!writeAll(path, after, &err)) {
+      said.push_back("could not rewrite the legacy commands in " + path + ": " + err);
+      continue;
+    }
+    said.push_back("rewrote the legacy commands in " + path + " to the English ones");
+    unitChanged = unitChanged || path == unitPath();
+  }
+  if (unitChanged && kind() == Kind::Systemd) systemctl("daemon-reload");
+  return said;
+}
+
 std::string kernelSince(long seconds) {
   std::string out;
   auto take = [&](const std::string &order) {

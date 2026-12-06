@@ -113,14 +113,14 @@ bool loadFactoryCalib(const std::string &dir, CameraCalibration *cam, TrackerTra
   for (const std::string &d : dirs) {
     if (!loadPair(d, cam, track)) continue;
     if (!said && isDefaultCalib(d))
-      std::fprintf(stderr, "[calib] the camera's default calibration, %s (another unit's): `odysseyvk ctl calib` reads this "
+      std::fprintf(stderr, "[calib] the camera's default calibration, %s (another unit's): `spatialhub ctl calib` reads this "
                            "monitor's own\n", d.c_str());
     said = true;
     return true;
   }
   *cam = CameraCalibration{};
   *track = TrackerTransform{};
-  if (err) *err = idioma::tr("falta la calibración de la cámara: léela una vez con «odysseyvk ctl calib»");
+  if (err) *err = idioma::tr("falta la calibración de la cámara: léela una vez con «spatialhub ctl calib»");
   /* the notice ends up in the panel and the pill; where it was looked for goes to the log */
   if (!said) {
     said = true;

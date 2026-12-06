@@ -162,7 +162,7 @@ struct Recipe {
   bool fullscreen = false, cursor = false, hdr = false, vrr = false;
   std::string gsOther;               /* the rest of gamescope's, as it is */
   std::vector<std::string> vars;     /* «NAME=value», as they go in the line; «Otros» goes whole, as the last one */
-  std::vector<std::string> front;  /* the commands in front of the game («odysseyvk juego», «vkdaedalus-run», Comando) */
+  std::vector<std::string> front;  /* the commands in front of the game («spatialhub game», «vkdaedalus-run», Comando) */
   std::string options;              /* after the game */
   bool empty() const { return !gamescope && steamOuter.empty() && vars.empty() && front.empty() && options.empty(); }
 };
@@ -341,6 +341,8 @@ bool vigilar(Vigia &v, const std::vector<std::string> &(*appids)(), Resultado &r
 bool hayMarca();
 void ponerMarca();
 void quitarMarca();
+/* a Steam launch option or a store file still names a legacy wrapper (`odysseyvk juego`); aplicar() rewrites them */
+bool legacyWrappersLeft();
 
 /* (1.98) The games of the other stores (tiendas.h), each one in its store's own file: Lutris at once (it reads it on each
    launch), Heroic and Faugus with their window closed (they rewrite their file from what they have in memory). With one of

@@ -774,7 +774,7 @@ bool HeadTracker::publish(const double raw[3], TrackSample &out) {
    The monitor's infrared camera brings two calibrated views and can be
    triangulated. A normal webcam does not: it has a single image and no
    calibration, so the pose comes from the face's box. The focal length is
-   deduced from the horizontal field assumed for it (--track-campo); with that,
+   deduced from the horizontal field assumed for it (--track-fov); with that,
    a face `caraMm` wide that takes `caraPx` pixels in the image is at
    `f * caraMm / caraPx`. The distance number is coarse (YuNet's box changes
    with beard, glasses or hair) but the face's centre and side are good, and to

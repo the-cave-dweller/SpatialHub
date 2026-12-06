@@ -6,7 +6,7 @@
    Since v0.56 the pill is STRAIGHT: without rounded corners on the panel, the buttons, the face tracking boxes or the
    notice cards. The only curves: the ON/OFF switch itself (Rodolfo asked for it like that, with its knob) and the sliders'
    heads. The row to hide the pill no longer exists as a button: it is hidden and shown with Ctrl+Shift+F1 (or with
-   `spatialhub ctl capa`, which sends the same request by file when another window holds the keyboard).
+   `spatialhub ctl pill`, which sends the same request by file when another window holds the keyboard).
 
    Since v0.78 the pill is ONE row (switch, two sliders and the «do not ask again» checkbox) with the keys in one line, and
    the card at the edge looks like the official application's: round, with two illustrated tiles. The pill is still
@@ -793,7 +793,7 @@ public:
   /* altoLogico: the screen's height in logical points (the ones the desktop sees). Used by the hub's card, which lives on
      the desktop: with the panel at 150 % it is 1440 and not the physical 2160. The viewer does NOT pass it: when the panel
      goes into 3D mode it stays at scale 1 and there the pill is drawn in physical pixels, so it measures the same with the
-     panel in 2 or in 3. setScale leaves the size fixed by hand (Ctrl+Shift+7 / 8 in the viewer, --ui-escala at
+     panel in 2 or in 3. setScale leaves the size fixed by hand (Ctrl+Shift+7 / 8 in the viewer, --ui-scale at
      start-up). */
   void begin(int w, int h, float altoLogico = 0.0f);  /* cleans and computes the layout */
   void setScale(float s) { scUser_ = s; }             /* 0 = automatic size */
@@ -1197,7 +1197,7 @@ private:
   std::vector<HudVertex> v_;
   int W_ = 0, H_ = 0;      /* the window's real size */
   float sc_ = 1.0f;      /* the interface's scale: 1 at 1080, up to 2 at 2160 */
-  float scUser_ = 0.0f;  /* size fixed by hand (--ui-escala, Ctrl+Shift+7/8); 0 = automatic */
+  float scUser_ = 0.0f;  /* size fixed by hand (--ui-scale, Ctrl+Shift+7/8); 0 = automatic */
 
   /* sw3D_ is the 3D's round power button (v1.12; before, the ON/OFF switch's track and swKnob_ its knob) and pillModo_ the
      Neural | Rendimiento switch of the normal video's pill. btnOv_ is no longer there: hiding the pill is a key. */

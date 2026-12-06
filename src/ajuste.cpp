@@ -189,9 +189,9 @@ bool escribir(const std::map<std::string, double> &numeros, const std::string &m
      earlier commands. If it did, a number somebody later changed with the keys inside the viewer would go back when another
      number is sent again. */
   std::string texto = "# The viewer's live settings: written by the settings window or"
-                      " `odysseyvk ctl ajuste`, read by the viewer every tenth of a second.\n"
+                      " `spatialhub ctl tuning`, read by the viewer every tenth of a second.\n"
                       "# Loose numbers, with the same words as serve.conf; all of it is removed with"
-                      " `odysseyvk ctl ajuste limpiar`.\n";
+                      " `spatialhub ctl tuning clear`.\n";
   for (const auto &kv : numeros) {
     if (kv.first == "modelo") continue;
     texto += kv.first + " = " + std::to_string(kv.second) + "\n";

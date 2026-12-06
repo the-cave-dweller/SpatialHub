@@ -1194,7 +1194,8 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
     const auto outer = prefix.wrappers.front();
     if (outer.first == r && outer.end == r + 3 && crudoDe(t[r + 2]) == "--")
       l.oldSeparatorCommand = crudo(r + 2, c);
-    const bool compatible = hubidentity::basename(t[outer.first].value) == hubidentity::kLegacyAppId && t[outer.first + 1].value == "juego";
+    // Current means exactly the generated `spatialhub game`, without the separator an earlier importer kept.
+    const bool compatible = game_command::isCurrentWrapper(t[outer.first].value, t[outer.first + 1].value) && outer.end == outer.first + 2;
     if (!compatible || prefix.wrappers.size() > 1) {
       l.migratedLine = lin;
       for (size_t n = prefix.wrappers.size(); n > 1; --n) game_command::eraseWords(l.migratedLine, t, prefix.wrappers[n - 1]);
@@ -2209,9 +2210,13 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
   std::map<std::string, std::string> sal;
   for (const std::string &id : appids) {
     if (!esAppid(id)) continue;   /* (1.98) another store's game: its file, not Steam's line */
-    if (const auto it = e.juegos.find(id); it != e.juegos.end() && it->second.propia) continue;
     const auto s = steam.find(id);
     const std::string cur = s == steam.end() ? std::string() : s->second;
+    // A line of the user's own keeps its words; only a legacy wrapper in it becomes the current command.
+    if (const auto it = e.juegos.find(id); it != e.juegos.end() && it->second.propia) {
+      if (std::string modern = cur; game_command::modernizeWrappers(modern)) sal[id] = modern;
+      continue;
+    }
     const Recipe wanted = recipeOf(e, id);
     const std::string quiero = steamLine(wanted);
     /* (2.6.17) read for the generator the wanted one was made for: a line left on the other way of presenting lacks its variable */
@@ -2222,6 +2227,7 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
          SpatialHub») */
       const auto it = e.juegos.find(id);
       if (it != e.juegos.end() && it->second.visto && !it->second.propia && strTrim(cur) != quiero) sal[id] = quiero;
+      else if (std::string modern = cur; game_command::modernizeWrappers(modern)) sal[id] = modern;
       continue;
     }
     /* what the current one says, with what it does not decide taken from everybody's: if the same line comes out, it is not
@@ -2443,6 +2449,19 @@ void ponerMarca() {
   }
 }
 void quitarMarca() { ::unlink(rutaMarca().c_str()); }
+
+bool legacyWrappersLeft() {
+  std::map<std::string, std::string> steam;
+  if (leerSteam(steam, nullptr))
+    for (const auto &[id, line] : steam)
+      if (std::string modern = line; game_command::modernizeWrappers(modern)) return true;
+  // Store files are rewritten from their recipe; what was last written to them is kept here.
+  std::string conf;
+  if (!readSmallFile(rutaConf(), conf)) return false;
+  for (const char *old : {"odysseyvk juego", "odysseyvk game", "spatialhub juego"})
+    if (conf.find(old) != std::string::npos) return true;
+  return false;
+}
 
 /* ---- what is installed ---- */
 namespace {

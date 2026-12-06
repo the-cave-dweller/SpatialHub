@@ -1091,7 +1091,7 @@ struct Kb {
 
 int cmdTeclado(int argc, char **argv) {
   for (int i = 0; i + 1 < argc; i++)
-    if (!std::strcmp(argv[i], "--registro")) g_log = std::fopen(argv[i + 1], "ae");
+    if (!std::strcmp(argv[i], "--log")) g_log = std::fopen(argv[i + 1], "ae");
   /* what writes to stdout (the interface's atlas, a library) goes nowhere: KWin does not read that pipe */
   if (const int nul = ::open("/dev/null", O_WRONLY | O_CLOEXEC); nul >= 0) ::dup2(nul, STDOUT_FILENO), ::close(nul);
   auto kb = std::make_unique<Kb>();

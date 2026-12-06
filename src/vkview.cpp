@@ -227,7 +227,7 @@ static bool videoIsVisibleInOutputCapture(WindowMonitor &wm, const WindowInfo &v
    cannot be paused nor its progress bar moved because what is clicked is the viewer. We mark it an input region with the
    pill (and with the notice, if it is up): outside those boxes the mouse goes through the viewer and reaches the window
    behind. The keys keep going to the window that has the focus: a click on the video keeps it and a click on the pill gives
-   the control back to the viewer. --sin-pasar-raton turns it off. */
+   the control back to the viewer. --no-mouse-passthrough turns it off. */
 struct RegionEntrada {
 #ifdef HAVE_PLASMA_SHELL
   struct org_kde_plasma_shell *shell = nullptr;   /* (2.0) */
@@ -419,7 +419,7 @@ struct VkUi {
   bool layerPresent = false;   /* a game with the layer, alive (once per second) */
   std::string rutaRed[3];    /* [1] and [2]: .onnx path of each network; empty = that network is not available */
   double extraHasta = 0.0;   /* the extra sentence goes away by itself after a few seconds */
-  /* The settings window (a SEPARATE process) and `odysseyvk ctl ajuste` write numbers and an .onnx path in
+  /* The settings window (a SEPARATE process) and `spatialhub ctl tuning` write numbers and an .onnx path in
      ~/.local/state/odysseyvk/ajuste; the loop reads them from there. redRutaPedida is the model change ordered, which is
      attended to with the network stopped, just as keys 1 and 2, and stays ordered until the converter is on. */
   std::string redRutaPedida;
@@ -445,7 +445,7 @@ void printTuning(const VkUi &ui, const char *what) {
 
 /* ---- the live adjustment channel ------------------------------------------------------------- The viewer keeps the
    keyboard of the panel's screen, so the numbers could only be moved with that window's keys. The settings window (another
-   process) and `odysseyvk ctl ajuste` move them through files: see src/ajuste.h. Here is the other half: the snapshot of
+   process) and `spatialhub ctl tuning` move them through files: see src/ajuste.h. Here is the other half: the snapshot of
    what the viewer really uses (the `estado` file) and the account of what keeps changing (`preferencias.log`). */
 /* The settings panel, on top of the video. It is another process (the overlaid layer of the card at the edge); it is fully
    detached so that it lives on its own, and pressing the gear again closes it. The pill's gear opens it and, since v0.94,
@@ -464,8 +464,8 @@ enum class SettingsPage { Hub, Effects, Launcher };
 static bool sobreJuego(VkUi &ui);
 
 static std::vector<std::string> viewerPanelArgs(const VkUi *viewer, SettingsPage page, bool fromPad) {
-  std::vector<std::string> args = {"--desde-pastilla"};
-  if (fromPad) args.push_back("--mando");
+  std::vector<std::string> args = {"--from-pill"};
+  if (fromPad) args.push_back("--pad");
   if (viewer) {
     const bool desktop = viewer->opts && viewer->opts->desktop;
     const bool game = !desktop && viewer->esJuego == 1;
@@ -478,21 +478,21 @@ static std::vector<std::string> viewerPanelArgs(const VkUi *viewer, SettingsPage
       if (game) args.insert(args.end(), {"--game-effects", viewer->appJuego});
       else if (desktop) args.push_back("--desktop-effects");
       else if (video) args.push_back("--video-effects");
-      else args.insert(args.end(), {"--pestana", "5"});
+      else args.insert(args.end(), {"--tab", "5"});
     } else if (game || video || desktop) {
       const std::string profile = desktop ? efectos::kDesktop : video ? efectos::kVideos :
                                   viewer->appJuego.empty() ? "*" : viewer->appJuego;
       args.insert(args.end(), {"--effects-profile", profile});
     }
     if (page == SettingsPage::Launcher) {
-      args.insert(args.end(), {"--mando-circular", "--circular-multimedia"});
-      if (game) args.push_back("--circular-juego");
+      args.insert(args.end(), {"--pad-wheel", "--circular-multimedia"});
+      if (game) args.push_back("--circular-game");
       else if (!viewer->hud.state().pastilla2D) args.push_back("--circular-video-3d");
       if (controllerFrameGenAvailable(*viewer)) args.push_back("--circular-framegen");
       if (viewer->hud.state().fpsToggleOn) args.push_back("--circular-fps-on");
     }
   }
-  if (!g_pantallaVisor.empty()) args.insert(args.end(), {"--pantalla", g_pantallaVisor});
+  if (!g_pantallaVisor.empty()) args.insert(args.end(), {"--output", g_pantallaVisor});
   return args;
 }
 
@@ -1033,9 +1033,9 @@ static void guardarTarjetaRed(const std::string &clave, const std::string &valor
    at its rate, so this opens nothing and takes nothing from the monitor's camera: it only changes how often we store a
    photo of what we already had in hand. */
 static bool g_vistaRapida = false;
-static int g_barraGuardar = 0;   /* small copies left to store (`ctl barra guardar`) */
+static int g_barraGuardar = 0;   /* small copies left to store (`ctl player-bar save`) */
 /* Whether this session wants the camera (`--track`, the hub decides it): it is noted from the start, even if opening it
-   fails. It is the sign `ctl vista` looks at to yield it: the settings window's preview knows the viewer wants it and
+   fails. It is the sign `ctl camera-preview` looks at to yield it: the settings window's preview knows the viewer wants it and
    releases it within half a second, and the viewer opens it again. */
 static bool g_camaraPedida = false;
 
@@ -1235,7 +1235,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   }
   s += "captura_memoria = " + compositorcard::memoryFallbackText(g_captureMemory) + "\n";   // (2.6.20) read by the hub
   s += std::string("trama = ") + (ui.tune.weave && ui.hud.state().weaveOn ? "activa" : "apagada") + "\n";
-  /* whether the pill is in sight or hidden (Ctrl+Shift+F1 / `ctl capa`): `ctl capa estado` and the settings window read it.
+  /* whether the pill is in sight or hidden (Ctrl+Shift+F1 / `ctl pill`): `ctl pill status` and the settings window read it.
      With the pill hidden the lattice goes on just the same, only the interface is removed. */
   s += std::string("capa = ") + (ui.hud.overlayVisible() ? "puesta" : "oculta") + "\n";
   s += std::string("fps_visible = ") + (ui.hud.state().fpsToggleOn ? "si" : "no") + "\n";
@@ -1296,7 +1296,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     s += std::string("camara_nota = ") + (hs.rastreoNota.empty() ? "-" : hs.rastreoNota) + "\n";
     s += std::string("camara_sin_calibrar = ") + (hs.uncalibrated ? "si" : "no") + "\n";
     /* whether this session wants the camera, even if it does not have it open right now (it found it busy and is retrying):
-       `ctl vista` looks at it to yield it at once, and the settings window to know whether the preview has to get out of
+       `ctl camera-preview` looks at it to yield it at once, and the settings window to know whether the preview has to get out of
        the way or can go on with the camera free. */
     s += std::string("camara_pedida = ") + (g_camaraPedida ? "si" : "no") + "\n";
     /* how often we store the copy in `camara.jpg`: `rapida` while the Preview checkbox asks for it. The window reads it to
@@ -1331,7 +1331,7 @@ std::string infoLine(const Hud::State &st, const std::string &extra) {
 /* slotRed() lives in util.h: it is the same rule for the hub and for the viewer. */
 [[maybe_unused]] const char *nombreRed(int slot) { return slot == 1 ? "la de Samsung" : "la nativa"; }
 
-/* hiding or showing the pill. The Ctrl+Shift+F1 key, `odysseyvk ctl capa` (which arrives through a file) and the clickable
+/* hiding or showing the pill. The Ctrl+Shift+F1 key, `spatialhub ctl pill` (which arrives through a file) and the clickable
    corner Hud::huecoDeLaPastilla talks about rule there. The only thing removed is the interface: the lattice keeps being
    woven and the tracking keeps watching the eyes, which is what one wants while watching something full screen. The input
    region is redone with `inputChanged`, because without a pill there is nothing to click except the corner at the top
@@ -1728,7 +1728,7 @@ static void cambioCapa(VkUi &ui, bool puesta, const char *fuente) {
      controller opens: the mouse stays with the game, nothing is clicked */
   if (puesta && !ui.padOpening) robarCursor(ui, fuente);
   else if (!puesta) devolverCursor(ui, fuente);
-  /* (1.98) hidden however it was (`ctl capa`, the panel's Guide), the controller goes back to the game */
+  /* (1.98) hidden however it was (`ctl pill`, the panel's Guide), the controller goes back to the game */
   if (!puesta && ui.hud.state().pad) {
     foldControllerGuide(ui);
     ui.hud.state().pad = ui.hud.state().padPointer = false;
@@ -1737,7 +1737,7 @@ static void cambioCapa(VkUi &ui, bool puesta, const char *fuente) {
   }
 }
 
-/* turning the 3D off or on from outside: it is the pill's ON/OFF switch sent through a file (`odysseyvk ctl 3d`), the same
+/* turning the 3D off or on from outside: it is the pill's ON/OFF switch sent through a file (`spatialhub ctl 3d`), the same
    as clicking the track with the mouse or pressing Ctrl+Shift+1. With the 3D off the window is still there and the panel
    goes back to 2D; on turning it on the lattice comes back. */
 static void cambio3D(VkUi &ui, bool puesto, const char *fuente) {
@@ -2060,7 +2060,7 @@ static long g_fgInstalarPedido = 0;
 /* (v1.18) an option of the frame generation menu: to the game's MAKO profile, as vkDaedalus does */
 static void aplicarFg(VkUi &ui, int fila, int k) {
   Hud::State::Fg &g = ui.hud.state().fg;
-  /* row 5: the button to install MAKO FG (a game is not needed). `odysseyvk mako instalar`, apart: the viewer does not
+  /* row 5: the button to install MAKO FG (a game is not needed). `spatialhub mako install`, apart: the viewer does not
      wait */
   if (fila == 5 && !g.video) {
     if (!g.mako || g.generador || g.instalando) return;
@@ -2346,7 +2346,7 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       ui.hud.toggle3D();
       printTuning(ui, "3D/2D");
       break;
-    /* there is no layer button any more: the pill is hidden with Ctrl+Shift+F1 or with `ctl capa` */
+    /* there is no layer button any more: the pill is hidden with Ctrl+Shift+F1 or with `ctl pill` */
     case Hud::HitDepth:
     case Hud::HitPopout:
       ui.dragging = hit;
@@ -3274,7 +3274,7 @@ static std::string comboDeGlfw(int key, int mods) {
   return c + t;
 }
 
-/* Closes the settings panel (`odysseyvk ajustes`) if it is open: its process leaves its number in a file. Esc and the
+/* Closes the settings panel (`spatialhub settings`) if it is open: its process leaves its number in a file. Esc and the
    viewer's exit call it, so that the panel is not left alone on screen. */
 static void cerrarPanelDeAjustes() {
   FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re");
@@ -3670,7 +3670,7 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
               pleno ? (dejarPasar ? "arrastrando: el raton se queda en el visor"
                                   : ui->robando ? "la pastilla le quito el cursor al juego: el raton entero es del visor"
                                   : ui->oyeClicFuera ? "la pastilla esta a la vista: un clic fuera de ella la oculta"
-                                                : "el visor se queda todos los clics (--sin-pasar-raton)")
+                                                : "el visor se queda todos los clics (--no-mouse-passthrough)")
                     : (re->hayHogar ? (n > withoutStrip ? "the pill is hidden: only its top right corner and the right edge can be clicked"
                                                         : "pastilla oculta: solo se pica su rincon de arriba a la derecha")
                                     : (n ? "el raton atraviesa el visor fuera de la pastilla"
@@ -4451,7 +4451,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   ui.tune.planos = (float)opts.planos;   /* two planes: 0 = the usual continuous relief */
   ui.tune.muestras = opts.muestras;      /* samples between the two sheets */
   if (opts.apoyo >= 0.0) {
-    /* the support written in the command line (--apoyo 0..1) is set on the panel's lever: there the loop itself sees it
+    /* the support written in the command line (--support-plane 0..1) is set on the panel's lever: there the loop itself sees it
        changed, announces it once and uses it as the reference plane */
     ui.hud.state().depth = (int)std::lround(opts.apoyo * 100.0);
     std::printf("[taller] plano de apoyo forzado a %.2f (la palanca 3D Depth queda en %d)\n", opts.apoyo,
@@ -4465,8 +4465,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                 opts.relieve);
   }
   if (!opts.mapaFijo.empty() && opts.apoyo < 0.0)
-    std::printf("[taller] con --mapa-fijo deberias escribir --apoyo 0..1: sin red nadie sabe donde va "
-                "el plano de apoyo y se pone a la mitad del rango (0,50)\n");
+    std::printf("[taller] with --fixed-map also pass --support-plane 0..1: without a network nothing knows where the "
+                "screen plane goes, so it is put in the middle of the range (0.50)\n");
   /* The even compensation of the crosstalk (`crosstalk_base` in serve.conf, v0.83). By default it is 0.0128535: 1.3 % of
      the other eye's image is subtracted. If the lens lets through more than that, the excess is seen as a ghost, set apart
      by whatever the video separates its two images there. */
@@ -4498,14 +4498,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   ui.hud.state().pastilla2D = kind == SourceKind::Capture && opts.no3d && opts.noLens && opts.noScaler;
   ui.hud.state().suavizado = opts.suavizado;
   ui.hud.state().ratonLibre = !opts.noPassthrough;
-  /* size of the pill asked for by hand (--ui-escala); live it is adjusted with Ctrl+Shift+7 / 8 */
+  /* size of the pill asked for by hand (--ui-scale); live it is adjusted with Ctrl+Shift+7 / 8 */
   if (opts.uiScale > 0.25f) {
     ui.hud.setScale(opts.uiScale);
     std::printf("[pastilla] tamano fijo x%.2f (Ctrl+Shift+7 mas pequena, Ctrl+Shift+8 mas grande)\n",
                 opts.uiScale);
   }
-  /* the legacy mode may come from the start (`--legado`, the hub passes it with `legado = si` in serve.conf) or be sent
-     live with `ctl legado`. In both cases the pill shrinks. */
+  /* the legacy mode may come from the start (`--legacy`, the hub passes it with `legado = si` in serve.conf) or be sent
+     live with `ctl legacy`. In both cases the pill shrinks. */
   ui.hud.state().legado = opts.legado;
   if (opts.legado) {
     std::printf("[legado] modo de legado desde el arranque: la trama lleva los numeros de fabrica, no"
@@ -4731,7 +4731,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
   }
   /* ODYSSEYVK_PRUEBA_ESCENAS=1 (workshop): the desktop's variant of the shader over a test source, to dump what Full 3D
-     paints (its depth view, with --mapa-fijo) without a desktop session */
+     paints (its depth view, with --fixed-map) without a desktop session */
   wv.withScenes(opts.desktop || opts.desktopReturn || entornoOdyssey("ODYSSEYVK_PRUEBA_ESCENAS") != nullptr);
   if (!wv.init(dev, surface, fbW, fbH, &err)) {
     std::fprintf(stderr, "[error] trazador Vulkan: %s\n", err.c_str());
@@ -5126,7 +5126,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          gameDepthMode() != GameDepth::kNow) return {};
      return {{wv.fuenteAncho(), wv.fuenteAlto()}, fuenteJuego(), gameGuideProfile};
    };
-  /* The two networks of button 1 / 2: the one the service sends (--modelo) and the other (--alterno). What does not come by
+  /* The two networks of button 1 / 2: the one the service sends (--model) and the other (--alt-model). What does not come by
      flag is filled in by convention if the file is in its folder. */
   auto anotarRed = [&](const std::string &r) {
     if (!r.empty())
@@ -5265,7 +5265,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     else if (tarjetasVistas.empty()) tarjetasVistas = DepthNet::candidatas(modeloActivo), g_tarjetaPor = "a mano";
     if (red.init(modeloActivo, e, gpu)) return true;
     if (gpu == 0) {   /* the screen's GPU is usually busy: try the next card */
-      std::fprintf(stderr, "[conversor] %s\n[conversor] se prueba en la grafica 1 (se fuerza con --red N)\n",
+      std::fprintf(stderr, "[conversor] %s\n[conversor] trying GPU 1 (force one with --net-gpu N)\n",
                    e->c_str());
       std::fflush(stderr);
       if (red.init(modeloActivo, e, 1)) {
@@ -5434,7 +5434,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (red.device() == "CPU" && opts.convEach < 10) {
         cadaConv = 10;   /* the network on the CPU takes ~150 ms: there is no point in asking for it every 3 frames */
         std::printf("[conversor] la red va por CPU: la profundidad se recalcula cada %d cuadros "
-                    "(se cambia con --cada N)\n", cadaConv);
+                    "(se cambia con --every N)\n", cadaConv);
       }
       /* without displacement there is no relief: start at the new curve's middle ground, which is the Samsung program's
          budget (some 22.6 px of separation between the eyes at 3840 wide, split into 12.67 px per eye outwards and 9.98 px
@@ -5493,7 +5493,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   int intentosCamara = 0;
   double ultimoIntentoCamara = 0.0;
   double camaraPedidaEn = -1.0;   /* glfwGetTime() of the first request: how long the camera took, for the log */
-  g_camaraPedida = opts.track;   /* it is noted even if opening it fails: it is the sign for `ctl vista` to yield */
+  g_camaraPedida = opts.track;   /* it is noted even if opening it fails: it is the sign for `ctl camera-preview` to yield */
   if (opts.track) {
     fo.device = opts.trackDevice;
     fo.model = opts.trackModel;
@@ -5667,8 +5667,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   std::printf("\n  teclas  ESC salir · 3 2D/3D · F invertir profundidad · ←/→ fase · RePag/SavPg paso de lente\n"
               "          ↑/↓ crosstalk · , . pendiente de filtro · 9/0 convergencia · 8 reiniciar ajuste\n");
   std::printf("          raton  botones y deslizadores de la pastilla · Ctrl+Shift 1..6 como el hub oficial\n");
-  std::printf("                 fuera de la pastilla el raton atraviesa el visor: pausar el video, mover la\n");
-  std::printf("                 barra o manejar el navegador sin quitar el 3D (--sin-pasar-raton lo apaga)\n");
+  std::printf("                 outside the pill the mouse goes through the viewer: pause the video, move the\n");
+  std::printf("                 bar or use the browser without leaving 3D (--no-mouse-passthrough turns it off)\n");
   std::printf("                 Ctrl+Shift+7 achica la pastilla · Ctrl+Shift+8 la agranda\n");
   std::printf("          P o espacio  pausa o reanuda el video · Tab entrega la pantalla al navegador (nos\n");
   std::printf("          minimizamos y el panel vuelve a 2D; Meta+Alt+Tab o un clic en la barra de tareas la\n          "
@@ -6703,7 +6703,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       std::fflush(stdout);
     }
 #endif
-    /* ---- the live adjustment channel: the settings window (separate process) and `ctl ajuste` ---- Once every tenth of a
+    /* ---- the live adjustment channel: the settings window (separate process) and `ctl tuning` ---- Once every tenth of a
        second the file ~/.local/state/odysseyvk/ajuste is looked at and, only if it CHANGED, the numbers asked for are
        applied. The "only if it changed" is important: the written numbers are an ORDER, not the truth, and if they were
        applied again frame after frame a key pressed afterwards would be undone by itself. Besides, the viewer leaves in
@@ -6772,7 +6772,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               querida = !puesta;
             else
               std::printf("[capa] no entiendo `capa = %s`: vale ocultar, mostrar o alternar\n", v.c_str());
-            cambioCapa(ui, querida, "ctl capa");
+            cambioCapa(ui, querida, "ctl pill");
           }
           const auto orden3D = palabras.find("3d");
           if (orden3D != palabras.end()) {
@@ -6803,7 +6803,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               querido = !querido;
             else
               std::printf("[legado] no entiendo `legado = %s`: vale encender, apagar o alternar\n", v.c_str());
-            cambioLegado(ui, wv, querido, "ctl legado");
+            cambioLegado(ui, wv, querido, "ctl legacy");
           }
           /* `vista = 1|0`: the Camera sheet's Preview checkbox asking for the live camera. With `vista = 1` the copy of the
              frame we store in `camara.jpg` goes out eight times per second instead of one every two, and the window keeps
@@ -7466,7 +7466,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         ui.redPedida = 0;                      /* we are already on that network: nothing to do */
       } else if (ui.rutaRed[quiero].empty()) {
         ui.redPedida = 0;
-        std::fprintf(stderr, "[conversor] no sabemos donde esta la red %d (%s): pasele --alterno RUTA\n",
+        std::fprintf(stderr, "[conversor] network %d (%s) was not found: pass --alt-model PATH\n",
                      quiero, nombreRed(quiero));
         std::fflush(stderr);
       } else if (!red.ready()) {
@@ -7501,7 +7501,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
       }
     }
-    /* The settings window (or `ctl ajuste modelo=RUTA`) asks for a specific network by its path, not only the pill's button
+    /* The settings window (or `ctl tuning model=RUTA`) asks for a specific network by its path, not only the pill's button
        1 or 2: that way the .onnx files the viewer does not offer can be tried, which is what that window is for. It is
        attended to here, with the estimation's thread stopped, just like keys 1 and 2. If the converter is off the errand
        STAYS pending: on turning it on with C the requested network is opened, in the same turn of the loop. */
@@ -7966,7 +7966,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     bool newSource = false;
     if (kind == SourceKind::Test) {
       /* ODYSSEYVK_FUENTE_PNG (workshop, v0.62): a PNG of the screen's size instead of the pattern. It serves to pass a real
-         frame (e.g. a dump's -trama-cruda.png) through the real shader with --mapa-fijo and --dump, without a video,
+         frame (e.g. a dump's -trama-cruda.png) through the real shader with --fixed-map and --dump, without a video,
          without a network and without a panel. */
       static const std::string kFuentePng = [] {
         const char *e = entornoOdyssey("ODYSSEYVK_FUENTE_PNG");
@@ -8433,10 +8433,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             if (!est.empty()) std::printf("[captura] ventana capturada: %s\n", est.c_str());
             /* the browser's advice only applies if our flow is still alive: if the state is not "streaming" the broken one
               is ours (the new flow never connected), and sending people to about:config was noise. Measured on 23 Nov: with
-              the counter stuck, `ctl flujo --uuid <video> --segundos 8` still gave 65.6 fps. */
+              the counter stuck, `ctl capture-rate --uuid <video> --seconds 8` still gave 65.6 fps. */
             if (pareceNavegador(est) && avisosFlujo == 1 && flujo.rfind("streaming", 0) == 0) {
               std::printf("[captura] The browser stopped drawing after the viewer covered it completely.\n"
-                          "            Check the compositor stream with spatialhub ctl capture-rate --uuid ID --segundos 5.\n"
+                          "            Check the compositor stream with spatialhub ctl capture-rate --uuid ID --seconds 5.\n"
                           "            If that reports frames, the viewer's capture is the one that failed to start.\n"
                           "            Firefox or Zen: set gfx.vsync.compositor.unobserve-count to 0 in about:config and restart.\n"
                           "            Chrome or Chromium: launch with --disable-gpu-vsync.\n"
@@ -8478,7 +8478,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
     }
     /* If the compositor sent no new frame and nothing changed here, presenting the same again only consumes GPU: with a
-       4K60 video in the browser that extra GPU was precisely what was missing for the flow not to choke. Without --siempre
+       4K60 video in the browser that extra GPU was precisely what was missing for the flow not to choke. Without --always
        we present at 30 per second as a ceiling when the frame does not change (the panel already shows the same). */
     bool algoNuevo = newSource || ui.inputChanged;
 #ifdef HAVE_CAPTURE
@@ -9125,7 +9125,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
     }
     primeraVez = false;
-    /* --mapa-fijo: measuring the relief with a map we already know (the one --dump writes, or the one from `odysseyvk mapa
+    /* --fixed-map: measuring the relief with a map we already know (the one --dump writes, or the one from `spatialhub depthmap
        foto.png`), without a network and without sitting in front of the panel. It is uploaded only once and left still:
        that way the difference between two passes of the same order is only what was changed. */
     if (!opts.mapaFijo.empty()) {
@@ -9530,7 +9530,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             pAnalisis = pConBanda = pNoDividido = 0;
             pCentroMin = 1e9f, pCentroMax = pMaxAbajo = pMaxArriba = 0.0f;
           }
-          /* `odysseyvk ctl barra guardar [N]`: leaves the next N small copies in ~/.local/state/odysseyvk/barra (each time
+          /* `spatialhub ctl player-bar save [N]`: leaves the next N small copies in ~/.local/state/odysseyvk/barra (each time
              the band is set or removed, and if not one per second), to tune the detector with the player's real frames. */
           if (g_barraGuardar > 0 && (cambio || now - ultimoGuardado >= 1.0)) {
             ultimoGuardado = now;
@@ -10159,8 +10159,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       wv.setConverter(desk3d::gain(deskOptions.depth / 100.0), (float)desk3d::kPlane, true);
 #endif
 #ifdef HAVE_ORT
-    /* With the map come from a file (--mapa-fijo) there is no network to command the relief, and without relief the map
-       moves nothing: it is sent through the usual path, with the support --apoyo says (that is why that flag asks for the
+    /* With the map come from a file (--fixed-map) there is no network to command the relief, and without relief the map
+       moves nothing: it is sent through the usual path, with the support --support-plane says (that is why that flag asks for the
        written support: there is no network to get it from the scene). */
     if (!opts.mapaFijo.empty() && wv.hasDepthMap())
       wv.setConverter(gananciaRelieve(st.popout), (float)(opts.apoyo >= 0.0 ? opts.apoyo : 0.5), true);
@@ -10263,7 +10263,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           fg.lsfg = lsfg;
           /* (v1.18) MAKO FG is no longer fixed within a session: it is installed from the menu. Whether it is there (every
              2 s), whether the game received it (its MAKO_FG_HOST) and how its installation is going: this button's or one
-             from elsewhere (Integraciones, `odysseyvk mako`) */
+             from elsewhere (Integraciones, `spatialhub mako`) */
           static double tGenerador = -10.0;
           static std::string hostVisto = "-";
           const mako::Instalacion in = mako::leerInstalacion();
@@ -11406,7 +11406,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
 #endif
     /* and if the camera was busy when the session started, it is retried. Whoever usually has it is the settings window's
-       preview (`ctl vista`), which on seeing that this session wants the camera releases it within half a second: that way
+       preview (`ctl camera-preview`), which on seeing that this session wants the camera releases it within half a second: that way
        the tracking joins halfway through the session instead of staying out the whole session. Few attempts and spaced out,
        so as not to hammer the USB if something else really is using the camera. */
     constexpr int maxCameraRetries = 6;
@@ -12045,8 +12045,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         std::fprintf(stderr, "[volcado] %s\n", err.c_str());
       }
       dumpHecho = true;
-      /* if a time was also asked for (--segundos), the dump does not cut the session: it lets the 3D be seen on the panel
-         and leaves when the time is up. With --volcado-seguir the same happens for ever: it is what the hub uses when
+      /* if a time was also asked for (--seconds), the dump does not cut the session: it lets the 3D be seen on the panel
+         and leaves when the time is up. With --dump-follow the same happens for ever: it is what the hub uses when
          `volcado` is in serve.conf, to be able to look at the screen while the lattice and the depth map are stored. */
       if (opts.segundos <= 0 && !opts.dumpKeep) ui.quit = true;
     }

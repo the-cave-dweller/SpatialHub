@@ -17,7 +17,7 @@
    back when it hides and nothing is held. KWin puts input panels above windows at full screen and does not resize those; what is written
    reaches the game as keys (KWin types them for programs without text fields of their own, XWayland's and Proton's).
 
-   `odysseyvk keyboard [--registro FILE]` is what KWin starts (`teclado` is its alias); `keyboardRegister` puts it in kwinrc (or takes it
+   `spatialhub keyboard [--log FILE]` is what KWin starts (`teclado` is its alias); `keyboardRegister` puts it in kwinrc (or takes it
    out) */
 #pragma once
 

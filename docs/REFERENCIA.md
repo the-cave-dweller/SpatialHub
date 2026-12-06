@@ -352,7 +352,7 @@ Lo que tienes:
 ### Lo nuevo de la 1.23
 
 - **Las órdenes de la terminal, en inglés**: `odysseyvk update`, `rollback`, `uninstall`, `settings`… Las de antes
-  (`actualizar`, `volver`, `desinstalar`) siguen valiendo.
+  (`actualizar`, `volver`, `desinstalar`) valieron hasta la 2.6.29, que quitó los nombres en español.
 - **El reescalado de los vídeos llega a más**: reconoce el 144p, reescala todo lo que llegue a menos resolución que la
   pantalla (también un 1440p en 4K) y admite 6K y 8K de resolución final. Su resolución final se elige también en el
   menú del cuadrito de los FPS.

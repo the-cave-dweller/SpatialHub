@@ -1,5 +1,5 @@
 /* rendimiento.h — the three presets of performance mode (experimental branch, 26 Nov).
-   MEASURED with `odysseyvk mapa` without a network on three frames (person, ship, balloon), with Pop-out at 50 and
+   MEASURED with `spatialhub depthmap` without a network on three frames (person, ship, balloon), with Pop-out at 50 and
    `relieve = 2,00`: with gain and limits multiplied by the same factor, 43-57 % of the frame was squashed against the
    limits (relief of flat cut-outs). With the limits above the gain almost nothing is squashed and the separation between
    the eyes grows:

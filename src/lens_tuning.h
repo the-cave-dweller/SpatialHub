@@ -42,7 +42,7 @@ inline std::string retire(const std::string &text, std::string *out) {
 
 /* the mark that it was done. It goes beside serve.conf: without it, what the user set afterwards would be taken out too, and the
    uninstaller deletes the state, where it was before. That one is copied and not moved, because the versions from 1.63 on look
-   for it there and would do it again on going back to one (`odysseyvk rollback`). If it cannot be copied, it still counts */
+   for it there and would do it again on going back to one (`spatialhub rollback`). If it cannot be copied, it still counts */
 inline const char *const kMark = "campo-lente-1.63";
 inline std::string markPath() {
   namespace fs = std::filesystem;

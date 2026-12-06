@@ -7,7 +7,7 @@ if [ "${1:-}" = --native ]; then
   exec sh "$here/tools/install-native.sh" "${2:?Usage: install.sh --native PACKAGE}"
 fi
 cd "$here"
-# (2.0) `install.sh --prebuilt DIR`: from a package already built (tools/paquete.sh; `odysseyvk update` downloads it from GitHub): no
+# (2.0) `install.sh --prebuilt DIR`: from a package already built (tools/paquete.sh; `spatialhub update` downloads it from GitHub): no
 # dependencies to build with and no build; the rest is the same
 prebuilt=""
 deps=""
@@ -15,7 +15,7 @@ if [ "${1:-}" = "--prebuilt" ]; then
   [ -f "${2:-}/prefix" ] || { echo "install.sh --prebuilt: ${2:-} is not an unpacked package" >&2; exit 1; }
   prebuilt=$(cd "$2" && pwd)
   # (2.0) `--deps "a b"`: the libraries the package needs and the computer lacks, installed with the distribution's own manager (pacman,
-  # apt, dnf or zypper) in the same password step. If it cannot, it ends with 3 and `odysseyvk update` builds from the source instead
+  # apt, dnf or zypper) in the same password step. If it cannot, it ends with 3 and `spatialhub update` builds from the source instead
   if [ "${3:-}" = "--deps" ]; then
     deps=${4:-}
     case "$deps" in *[!A-Za-z0-9._+\ -]*) echo "install.sh --deps: not package names: $deps" >&2; exit 1 ;; esac
@@ -114,7 +114,7 @@ if ((${#missing[@]})) && [ "${ODYSSEYVK_DEPS:-}" != no ]; then
         zypper) orden=(zypper --non-interactive install "${lista[@]}") ;;
       esac
       echo "  Using $gestor: ${orden[*]}"
-      respuesta=n   # without a terminal (odysseyvk update) nothing is installed: only said, so that no password is asked at each update
+      respuesta=n   # without a terminal (spatialhub update) nothing is installed: only said, so that no password is asked at each update
       if [ -n "$solo_deps" ]; then respuesta=s
       elif [ -t 0 ]; then read -r -p "Install them now? [Y/n] " respuesta || respuesta=n; [ -n "$respuesta" ] || respuesta=s; fi
       case "$respuesta" in [nN]*) ;; *) ${ODYSSEYVK_SUDO-sudo} "${orden[@]}" || echo "  Some dependencies could not be installed. Continuing with the available features." ;; esac ;;
@@ -157,7 +157,7 @@ fi
 fi
 # --- install ----------------------------------------------------------------
 echo
-# ODYSSEYVK_SUDO=pkexec is used by `odysseyvk actualizar` (v0.95): it asks for the password in a desktop window instead
+# ODYSSEYVK_SUDO=pkexec is used by `spatialhub update` (v0.95): it asks for the password in a desktop window instead
 # of the terminal. A single request for the binary, the udev rule and the data.
 su=${ODYSSEYVK_SUDO:-sudo}
 echo "Administrator access ($su) is required to install the binary, udev rule and calibration data."
@@ -172,13 +172,15 @@ else
 fi
 prefix=${prefix:-/usr/local}
 # (v1.18) before installing, what is there now is kept to be able to go back (tools/versiones.sh: the last two stay in
-# $prefix/lib/odysseyvk/anteriores; `odysseyvk volver` gives them back). With the same password as the installation.
+# $prefix/lib/odysseyvk/anteriores; `spatialhub rollback` gives them back). With the same password as the installation.
 # «funcionaba»: the service notes in ~/.local/state/odysseyvk/funcionaba the binary with which there was a minute of 3D
 # (its checksum, not its version number: many binaries come out of one version)
 ver_ahora=""
-[ -x "$prefix/bin/odysseyvk" ] && ver_ahora=$("$prefix/bin/odysseyvk" --version 2>/dev/null | awk 'NR==1{print $2}') || true
+actual="$prefix/bin/spatialhub"
+[ -x "$actual" ] || actual="$prefix/bin/odysseyvk"   # installs from before the rename
+[ -x "$actual" ] && ver_ahora=$("$actual" --version 2>/dev/null | awk 'NR==1{print $2}') || true
 funcionaba=no
-[ -n "$ver_ahora" ] && grep -qxF "$(cksum < "$prefix/bin/odysseyvk")" "${XDG_STATE_HOME:-$HOME/.local/state}/odysseyvk/funcionaba" 2>/dev/null && funcionaba=si
+[ -n "$ver_ahora" ] && grep -qxF "$(cksum < "$actual")" "${XDG_STATE_HOME:-$HOME/.local/state}/odysseyvk/funcionaba" 2>/dev/null && funcionaba=si
 guardar=":"
 [ -n "$ver_ahora" ] && guardar="sh '$here/tools/versiones.sh' guardar '$prefix' '$ver_ahora' $funcionaba || echo 'Warning: could not save the previous version'"
 # (v1.64) the permission for the viewer's queue, given here with the same password (src/linux/priority.cpp says what it does): an installation
@@ -213,7 +215,11 @@ if [ -n "$deps" ]; then
   else dependencias="exit 3"
   fi
 fi
-$su sh -c "$dependencias; $guardar; $instalar && $reglas && { $permiso; } && { $luces; }"
+# (2.6.29) commands are English only: the panel and workshop aliases an earlier install left are removed, but only while
+# they are still the links it made. The hidden `odysseyvk` link stays one more version for old launch options.
+alias_links="for pair in odysseyvk-panel:spatialhub-panel odysseyvk-ajustes:spatialhub-workshop; do \
+  [ \"\$(readlink '$prefix/bin/'\"\${pair%%:*}\" 2>/dev/null)\" = \"\${pair#*:}\" ] && rm -f '$prefix/bin/'\"\${pair%%:*}\"; done; true"
+$su sh -c "$dependencias; $guardar; $instalar && $reglas && { $alias_links; } && { $permiso; } && { $luces; }"
 
 # --- background service (per user, without sudo) -----------------------------
 unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
@@ -261,7 +267,7 @@ for carpeta in "$here"/assets/hicolor/*x*/apps; do
   fi
 done
 mkdir -p "$datos/applications"
-# The menu launcher opens the settings window. It used to do `odysseyvk play %F`, and pressing it without a file behind
+# The menu launcher opens the settings window. It used to do `spatialhub play %F`, and pressing it without a file behind
 # leaves %F empty: the viewer answers "falta el archivo" and exits with code 2, so the menu icon opened nothing. The
 # association with videos lives apart, in odysseyvk-play.desktop (NoDisplay, it does not appear in the menu).
 cp -f "$here/spatialhub.desktop" "$datos/applications/spatialhub.desktop"
@@ -283,7 +289,7 @@ if [ -f "$unit_dir/odyssey3d-serve.service" ]; then
 fi
 rm -f "$datos/applications/odyssey3d.desktop"
 if [ -e "$prefix/bin/odyssey3d" ] || [ -e "$prefix/bin/odyssey3d-ajustes" ]; then
-  # (v1.13) through $su like the rest: with `odysseyvk actualizar` there is no terminal and `sudo` cannot ask for the password
+  # (v1.13) through $su like the rest: with `spatialhub update` there is no terminal and `sudo` cannot ask for the password
   $su mkdir -p "$prefix/bin/viejo-odyssey3d"
   for b in odyssey3d odyssey3d-ajustes; do
     if [ -e "$prefix/bin/$b" ]; then

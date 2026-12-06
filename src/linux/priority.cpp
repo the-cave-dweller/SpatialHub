@@ -84,7 +84,7 @@ struct ViewerFile {
 ViewerFile openTrustedViewer(const std::string &bindir) {
   const int dir = openTrustedDirectory(bindir);
   if (dir < 0) return {};
-  for (const char *name : {hubidentity::kAppId, hubidentity::kLegacyAppId}) {
+  for (const char *name : {hubidentity::kAppId}) {
     const int fd = ::openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) continue;
     if (isTrustedElf(fd)) {
@@ -143,11 +143,6 @@ int main(int argc, char **argv) {
   std::string viewer = bindir + '/' + hubidentity::kAppId;
   argv[0] = viewer.data();
   ::execv(viewer.c_str(), argv);
-  if (errno == ENOENT) {
-    viewer = bindir + '/' + hubidentity::kLegacyAppId;
-    argv[0] = viewer.data();
-    ::execv(viewer.c_str(), argv);
-  }
   std::perror(viewer.c_str());
   return 127;
 }

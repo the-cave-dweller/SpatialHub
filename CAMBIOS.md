@@ -3,7 +3,7 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 2.6.29 · Las escenas descargadas se actualizan solas y los esqueletos que se asoman van delante
+## Versión 2.6.29 · Órdenes solo en inglés, escenas que se actualizan solas y la rueda del mando con los sticks al revés
 
 ### La rueda del mando: el stick izquierdo elige, el derecho la mueve
 
@@ -23,6 +23,15 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - En **Esqueletos bailando**, los esqueletos que se asoman se dibujan ahora delante de todos los demás (las filas que bailan, el que sube a una ventana y el búho). Antes cada uno iba en la capa de la profundidad de su ventana, así que las filas de delante bailaban por encima. Siguen escondidos detrás de la ventana o el borde por el que se asoman.
 - En el escritorio 3D, donde tapa otra figura, su profundidad queda un poco más cerca que la de esa figura; su sitio sigue pegado a su ventana.
 - Probado en CPU (`tools/prueba_skeleton_peek.cpp`, que ahora mira también el orden de dibujo de `skeletons.frag`). **Sin probar en la pantalla**.
+
+### Las órdenes, solo en inglés
+
+- **Todas las órdenes de terminal y sus opciones son ya solo en inglés**, y los nombres en español dejan de existir: `spatialhub`, `spatialhub-panel` y `spatialhub-workshop`, con `spatialhub game`, `settings`, `integrations`, `effects`, `displays`, `environment`, `depthmap`, `update`, `rollback`, `uninstall`, `screentest`, `keyboard`… Las de diagnóstico también: `ctl status`, `ctl tuning clear|factory`, `ctl desktop on|off|status`, `ctl 3d on|off|toggle|status`, `ctl pill hide|show|toggle|status`, `ctl legacy on|off|toggle|status`, `ctl edgesync on|off|status|watch`, `ctl camera-preview`, `ctl window above|below|free|output`, `ctl net download`, `ctl player-bar save`, `ctl depth-planes`, `ctl pad-mouse`. Y las opciones: `--seconds`, `--photo`, `--synthetic`, `--verbose`, `--class`, `--no-hud`, `--borderless`, `--always`, `--filter`, `--track-smoothing`, `--track-fov`, `--track-face`, `--text-on-panel yes|no|auto`, `--games`… `spatialhub help` y las guías tienen la lista entera.
+- Lo que el programa escribe para otros ya no nombra `odysseyvk` ni órdenes en español: las opciones de lanzamiento de Steam y los lanzadores de Heroic, Lutris y Faugus llevan `spatialhub game`, y la unidad del servicio, el arranque automático y los lanzadores del menú, `spatialhub`.
+- **Lo que escribieron las versiones anteriores se cambia solo, una vez**, al arrancar el servicio: las opciones de lanzamiento con `odysseyvk juego` pasan a `spatialhub game` (con Steam abierto, al cerrarlo, como cualquier otro cambio de Integraciones; en una línea tuya solo cambia esa palabra), los archivos de las tiendas se reescriben, y tu unidad del servicio, el arranque automático y tus lanzadores del menú que aún dijeran `odysseyvk`, `odysseyvk-panel` u `odysseyvk-ajustes` pasan a los nombres nuevos. El registro del servicio dice cada cosa que cambió (`[migrate]`).
+- Los enlaces `odysseyvk-panel` y `odysseyvk-ajustes` ya no se instalan, y el instalador quita los que dejó una versión anterior (solo si siguen siendo suyos). Queda **un único enlace `odysseyvk`, oculto y solo de paso**, para que un juego con la línea vieja y el servicio con la unidad vieja sigan arrancando hasta que se reescriban: avisa de que está obsoleto y pone en marcha el cambio. Se quitará en la próxima versión menor.
+- Las variables de entorno (`ODYSSEYVK=1`, `ODYSSEYVK_*`), los nombres de las capas, las claves de los ajustes y las carpetas no cambian.
+- Probado: las líneas de Steam leídas y reescritas (`tools/prueba_native.cpp`, con y sin MAKO), las de las tiendas (`tools/check_stores.py`), la unidad, el arranque automático y los lanzadores del menú (`tools/prueba_service.cpp`), y el cambio de punta a punta sobre copias en una carpeta personal aparte: un Steam de prueba con `odysseyvk juego` (pendiente con Steam abierto, escrito al cerrarlo), copias de tu unidad y tus lanzadores, y el enlace `odysseyvk juego` que lanza el juego y deja el cambio pendiente.
 
 ## Versión 2.6.27 · Fondos y su vídeo en relieve, esqueletos que se asoman por los bordes y la vista de profundidad
 
