@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""screensaver_toasters.py -- makes screensavers/1/toast.mesh (meshes.h says how it is) out of XScreenSaver's sources: the models by Baconmonkey and the
+"""screensaver_toasters.py -- makes screensavers/2/toast.mesh (meshes.h says how it is) out of XScreenSaver's sources: the models by Baconmonkey and the
 pictures of its «FlyingToasters», by Jamie Zawinski, whose terms let it be used with their notice, which goes inside (and in screensavers/COPYING.toasters).
 
     python3 -I tools/screensaver_toasters.py FOLDER      with toaster*.c, toast*.c, chromesphere.png and toast.png in it
@@ -37,7 +37,7 @@ def main():
     out += struct.pack("<I", len(pictures))
     for p in pictures:
         out += struct.pack("<II", *p.size) + p.tobytes()
-    path = os.path.join(ROOT, "screensavers", "1", "toast.mesh")
+    path = os.path.join(ROOT, "screensavers", "2", "toast.mesh")
     open(path, "wb").write(out)
     print(path, len(out), "bytes")
 

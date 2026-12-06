@@ -1,5 +1,5 @@
 /* prueba_dodge.cpp — (1.98) the windows out of the way of what comes to the front (src/dodge.h), and where the toasters will pass (src/toasters.h).
-   g++ -std=c++17 -O1 -Isrc tools/prueba_dodge.cpp -o /tmp/dodge && /tmp/dodge screensavers/1/toast.mesh   */
+   g++ -std=c++17 -O1 -Isrc tools/prueba_dodge.cpp -o /tmp/dodge && /tmp/dodge screensavers/2/toast.mesh   */
 #include "dodge.h"
 #include "toasters.h"
 

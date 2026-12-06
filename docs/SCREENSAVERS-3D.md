@@ -11,7 +11,7 @@ How a conversion is made (the first five, 2.2):
 
 - The solids are our own, made by maths in `tools/screensaver_solids.py`. Nothing of the original's code, models or pictures is
   used; the notice in each `.mesh` names whose idea it was.
-- One `.mesh` per scene, in `screensavers/1/`. Its parts fit in a sphere of one, and its first picture is what the metal reflects.
+- One `.mesh` per scene, in `screensavers/2/`. Its parts fit in a sphere of one, and its first picture is what the metal reflects.
 - Its sky goes in `screensavers/NAME.frag`, with `void draw() {}`.
 - Its entry goes in `screensavers.h` with folk 7, and its style in `src/solids.h` (size, how many, colours, metal or plain, own axle).
 - Its name goes in `saverName` (`src/preferencias.cpp`), with its translations.

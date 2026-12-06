@@ -12,6 +12,7 @@
 #include "snow_spv.h"
 #include "stars_spv.h"
 
+#include <cctype>
 #include <chrono>
 #include <set>
 #include <cerrno>
@@ -23,6 +24,7 @@
 #include <mutex>
 #include <spawn.h>
 #include <sstream>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <thread>
@@ -43,10 +45,11 @@ std::string readAll(const std::string &path) {
   s << f.rdbuf();
   return s.str();
 }
-std::string folder() {
+std::string folderOf(int abi) {
   const std::string x = env("XDG_DATA_HOME");
-  return (!x.empty() ? x : env("HOME") + "/.local/share") + "/odysseyvk/screensavers/" + std::to_string(kAbi);
+  return (!x.empty() ? x : env("HOME") + "/.local/share") + "/odysseyvk/screensavers/" + std::to_string(abi);
 }
+std::string folder() { return folderOf(kAbi); }
 std::string fileOf(const std::string &id) { return folder() + "/" + id + ".spv"; }
 std::string solidsOf(const std::string &id) { return folder() + "/" + id + ".mesh"; }
 bool hasSolids(const std::string &id) { return isSolid(folkOf(id)); }
@@ -273,6 +276,7 @@ double g_lookedAt = -1e9;
 double secondsNow() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 }  // namespace
 void lookForNew() {
+  keepUpToDate();   /* (2.6.29) once, also from the panel */
   {
     std::lock_guard<std::mutex> g(g_newLock);
     if (g_looking || secondsNow() - g_lookedAt < 6 * 3600.0 || !canFetch() || !fs::is_directory(folder())) return;
@@ -281,7 +285,7 @@ void lookForNew() {
   std::thread([] {
     const std::string index = folder() + "/.index-new";
     std::set<std::string> now;
-    const bool got = get(base() + "index", index);
+    const bool got = get(base() + "index", index) && interfaceOf(readAll(index)) == kAbi;   /* (2.6.29) not a list for another interface */
     if (got)
       now = changedOf(readIndex(readAll(index)), [](const std::string &name) {
         const std::string path = folder() + "/" + name;
@@ -302,6 +306,61 @@ bool changed(const std::string &id) {
   std::lock_guard<std::mutex> g(g_newLock);
   return g_changed.count(id) != 0;
 }
+namespace {
+/* (2.6.29) GitHub's list, if it is for this interface; `why` empty if it came */
+std::vector<Entry> fetchIndex(const std::string &to, std::string &why) {
+  std::vector<Entry> list;
+  if (!get(base() + "index", to)) why = "there is no connection, or it is not there";
+  else if (const std::string text = readAll(to); interfaceOf(text) != kAbi)
+    why = "GitHub's list is for interface " + std::to_string(interfaceOf(text)) + ", and this program takes " + std::to_string(kAbi);
+  else list = readIndex(text);
+  ::unlink(to.c_str());
+  return list;
+}
+/* one, by GitHub's list, into its folder: its drawing and its solids, each checked against the list before it takes the place of the one
+   there. `tag` names its partial files, so that two bringing at once do not mix them; "" if it came */
+std::string bring(const std::string &id, const std::vector<Entry> &list, const std::string &tag) {
+  std::error_code ec;
+  fs::create_directories(folder(), ec);
+  const std::string part = folder() + "/." + tag + id + ".part";
+  std::string why;
+  std::vector<std::pair<std::string, std::string>> files = {{id, ".spv"}};   /* its name in the list, and its ending */
+  if (hasSolids(id)) files.push_back({id + ".mesh", ""});
+  for (const auto &[name, ending] : files) {
+    Entry e;
+    for (const Entry &x : list)
+      if (x.name == name) e = x;
+    if (e.name.empty()) why = "it is not in the list";
+    else if (!get(base() + name + ending, part)) why = "it did not come whole";
+    if (!why.empty()) break;
+    const std::string bytes = readAll(part);
+    meshes::File m;
+    if (bytes.size() != e.bytes || sha256Hex(bytes) != e.sha || !(ending.empty() ? meshes::read(bytes, m) : isDrawing(bytes))) why = "it is not what the list says";
+    else if (::rename(part.c_str(), (folder() + "/" + name + ending).c_str()) != 0) why = std::strerror(errno);
+    if (!why.empty()) break;
+  }
+  ::unlink(part.c_str());
+  return why;
+}
+/* (2.6.29) its copies for an older interface, once it is here for this one (or taken away) */
+bool dropStale(const std::string &id) {
+  bool had = false;
+  std::error_code ec;
+  for (int abi = 1; abi < kAbi; abi++) {
+    had = fs::remove(folderOf(abi) + "/" + id + ".spv", ec) || had;
+    fs::remove(folderOf(abi) + "/" + id + ".mesh", ec);
+    fs::remove(folderOf(abi), ec);   /* only if nothing is left in it */
+  }
+  return had;
+}
+}  // namespace
+bool stale(const std::string &id) {
+  const One *o = find(id);
+  if (!o || o->elegant || here(id)) return false;
+  for (int abi = 1; abi < kAbi; abi++)
+    if (fs::exists(folderOf(abi) + "/" + id + ".spv")) return true;
+  return false;
+}
 bool fetch(const std::string &id, std::string *err) {
   const One *o = find(id);
   if (!o || o->elegant || (here(id) && !changed(id))) return false;   /* (2.2) one that GitHub has changed is brought again */
@@ -316,27 +375,12 @@ bool fetch(const std::string &id, std::string *err) {
   std::thread([id] {
     std::error_code ec;
     fs::create_directories(folder(), ec);
-    const std::string index = folder() + "/.index", part = folder() + "/." + id + ".part";
     std::string why;
-    if (!get(base() + "index", index)) why = "there is no connection, or it is not there";
-    const std::vector<Entry> list = readIndex(readAll(index));
-    std::vector<std::pair<std::string, std::string>> files = {{id, ".spv"}};   /* its name in the list, and its ending */
-    if (hasSolids(id)) files.push_back({id + ".mesh", ""});
-    for (const auto &[name, ending] : files) {
-      Entry e;
-      for (const Entry &x : list)
-        if (x.name == name) e = x;
-      if (why.empty() && e.name.empty()) why = "it is not in the list";
-      if (why.empty() && !get(base() + name + ending, part)) why = "it did not come whole";
-      if (!why.empty()) break;
-      const std::string bytes = readAll(part);
-      meshes::File m;
-      if (bytes.size() != e.bytes || sha256Hex(bytes) != e.sha || !(ending.empty() ? meshes::read(bytes, m) : isDrawing(bytes))) why = "it is not what the list says";
-      else if (::rename(part.c_str(), (folder() + "/" + name + ending).c_str()) != 0) why = std::strerror(errno);
-    }
-    ::unlink(part.c_str()), ::unlink(index.c_str());
+    const std::vector<Entry> list = fetchIndex(folder() + "/.index", why);
+    if (why.empty()) why = bring(id, list, "");
     if (!why.empty()) std::fprintf(stderr, "[screensaver] %s: %s\n", id.c_str(), why.c_str());
     if (why.empty()) {
+      dropStale(id);
       std::lock_guard<std::mutex> g(g_newLock);
       g_changed.erase(id);
     }
@@ -345,11 +389,84 @@ bool fetch(const std::string &id, std::string *err) {
   }).detach();
   return true;
 }
+namespace {
+std::string programVersion() {
+#ifdef ODYSSEYVK_VERSION
+  return ODYSSEYVK_VERSION;
+#else
+  return "";
+#endif
+}
+std::string trimmed(std::string s) {
+  while (!s.empty() && std::isspace((unsigned char)s.back())) s.pop_back();
+  return s;
+}
+}  // namespace
+bool refreshNow() {
+  std::set<std::string> downloaded;
+  bool anyStale = false;
+  for (const One &o : all()) {
+    if (o.elegant) continue;
+    if (here(o.id)) downloaded.insert(o.id);
+    else if (stale(o.id)) downloaded.insert(o.id), anyStale = true;
+  }
+  const std::string stamp = folder() + "/program_version", version = programVersion();
+  if (downloaded.empty() || (!anyStale && trimmed(readAll(stamp)) == version) || !canFetch()) return true;
+  std::error_code ec;
+  fs::create_directories(folder(), ec);
+  /* the service and the panel may both try: one at a time, and the other one finds it done */
+  const int lock = ::open((folder() + "/.refresh.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+  if (lock < 0 || ::flock(lock, LOCK_EX | LOCK_NB) != 0) {
+    if (lock >= 0) ::close(lock);
+    return false;
+  }
+  std::string why;
+  const std::vector<Entry> list = fetchIndex(folder() + "/.index-refresh", why);
+  std::string done, bad;
+  if (why.empty())
+    for (const std::string &id : toRefresh(list, downloaded, [](const std::string &name) {
+           const std::string path = folder() + "/" + name;
+           return fs::exists(path) ? sha256Hex(readAll(path)) : std::string();
+         })) {
+      const std::string w = bring(id, list, "refresh-");
+      if (!w.empty()) {
+        bad += " " + id + " (" + w + ")";
+        continue;
+      }
+      done += " " + id;
+      dropStale(id);
+      std::lock_guard<std::mutex> g(g_newLock);
+      g_changed.erase(id);
+    }
+  const bool good = why.empty() && bad.empty();
+  if (!done.empty()) std::printf("[screensaver] updated after program update:%s\n", done.c_str());
+  if (!good)
+    std::fprintf(stderr, "[screensaver] could not update after program update: %s; trying again in half an hour, and the ones there stay meanwhile\n",
+                 why.empty() ? ("not all came:" + bad).c_str() : why.c_str());
+  else if (done.empty())
+    std::printf("[screensaver] the downloaded scenes are already GitHub's for %s\n", version.empty() ? "this program" : version.c_str());
+  std::fflush(stdout), std::fflush(stderr);
+  if (good) {
+    std::ofstream f(stamp, std::ios::trunc);
+    f << version << "\n";
+  }
+  ::close(lock);
+  return good;
+}
+void keepUpToDate() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    std::thread([] {
+      while (!refreshNow()) std::this_thread::sleep_for(std::chrono::minutes(30));
+    }).detach();
+  });
+}
 bool remove(const std::string &id) {
   const One *o = find(id);
   if (!o || o->elegant) return false;
   if (hasSolids(id)) ::unlink(solidsOf(id).c_str());
-  return ::unlink(fileOf(id).c_str()) == 0;
+  const bool here = ::unlink(fileOf(id).c_str()) == 0;
+  return dropStale(id) || here;   /* (2.6.29) and its copies for an older interface, or the update after the program's would bring it back */
 }
 
 }  // namespace screensavers

@@ -5958,6 +5958,7 @@ static void saverPage(Hud::State &st, const PutRow &put, const std::function<voi
       const std::string tag = one.elegant                         ? std::string()
                               : coming == one.id                  ? std::string(idioma::tr("Descargando…"))
                               : have && screensavers::changed(one.id) ? std::string(idioma::tr("Hay una versión nueva"))
+                              : screensavers::stale(one.id)       ? std::string(idioma::tr("Necesita actualizarse"))
                               : have                              ? std::string(idioma::tr("Descargado"))
                                                                   : idioma::trf("Descargar · {} KB", {std::to_string(std::max(10, (screensavers::kbOf(one.id) + 5) / 10 * 10))});
       add(one.id, saverName(one.id), "", tag, have ? 0 : 1, scene && s.mode == one.id);
@@ -5979,6 +5980,7 @@ static void saverPage(Hud::State &st, const PutRow &put, const std::function<voi
     if (const screensavers::One *one = screensavers::find(s.mode); one && !one->elegant) {   /* a downloaded one: its state, and taking it away */
       screensavers::lookForNew();   /* (2.2) at most every six hours, in the background */
       const bool have = screensavers::here(s.mode), coming = screensavers::fetching() == s.mode, newer = have && screensavers::changed(s.mode);
+      const bool old = screensavers::stale(s.mode);   /* (2.6.29) downloaded for an older version of the program: not used until it is updated */
       const int folk = screensavers::folkOf(s.mode);   /* 6: XScreenSaver's toasters, whose models are jwz's and Baconmonkey's; 7: our own solids (solids.h) */
       Hud::ItemPanel get;
       get.tipo = Hud::ItemPanel::Boton, get.rotulo = saverName(s.mode);
@@ -5986,12 +5988,14 @@ static void saverPage(Hud::State &st, const PutRow &put, const std::function<voi
                  : newer                            ? idioma::trf("Hay una versión nueva: unos {} KB, del GitHub de SpatialHub", {std::to_string(std::max(10, (screensavers::kbOf(s.mode) + 5) / 10 * 10))})
                  : have                             ? std::string(idioma::tr("Descargado"))
                  : screensavers::failed() == s.mode ? std::string(idioma::tr("No se pudo descargar"))
+                 : old && !screensavers::canFetch() ? std::string(idioma::tr("Esta escena necesita actualizarse, y falta `curl`: instálalo y vuelve a intentarlo"))
+                 : old                              ? std::string(idioma::tr("Esta escena necesita actualizarse para esta versión del programa; mientras, no sale. Se actualiza sola al haber conexión"))
                  : !screensavers::canFetch()        ? std::string(idioma::tr("falta `curl`: instálalo y vuelve a intentarlo"))
                                                     : idioma::trf(folk == 6   ? "Los de XScreenSaver (Jamie Zawinski, Baconmonkey): unos {} KB, del GitHub de SpatialHub"
                                                                   : folk == 7 ? "Figuras nuestras con la idea de XScreenSaver: unos {} KB, del GitHub de SpatialHub"
                                                                               : "Ocupa unos {} KB; viene del GitHub de SpatialHub",
                                                                   {std::to_string(std::max(10, (screensavers::kbOf(s.mode) + 5) / 10 * 10))});   /* (2.2) its real size */
-      get.valorTexto = idioma::tr(newer ? "Actualizar" : have ? "Quitar" : "Descargar"), get.valor = !coming && ((have && !newer) || screensavers::canFetch());
+      get.valorTexto = idioma::tr(newer || old ? "Actualizar" : have ? "Quitar" : "Descargar"), get.valor = !coming && ((have && !newer) || screensavers::canFetch());
       put(get, have && !newer ? "saver_remove" : "saver_fetch");
     }
     const int behind = screensavers::behindOf(s);

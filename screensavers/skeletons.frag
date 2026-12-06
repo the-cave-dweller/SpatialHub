@@ -397,8 +397,14 @@ void peek(int k, int code)
     if ((code & 64) == 0) p.x = -p.x;
     if (edge && ((code & 4) != 0 ? p.y : p.x) < -0.05) return;   /* past the edge of the screen there is nothing */
     vec4 body = peeker(p, code, s, false, px), grip = peeker(p, code, s, true, px);
+    /* (2.6.29) drawn after every other figure (draw), so it is in front of them; where it covers one, the depth the weave gets stays a little
+       nearer than that figure's, so that in 3D it is not hidden behind it. Where it is drawn its place is still its window's (d): it does not
+       part from it */
+    float was = g_near;
+    g_near = -1.0;
     put(body, d);
     put(grip, d + 0.030);
+    g_near = g_near < 0.0 ? was : was > g_near ? min(1.0, was + 0.005) : g_near;
     if (edge && P.how.w != 0.0 && max(body.a, grip.a) > 0.02) g_shift = P.shift.y;
 }
 /* (2.2) now and then, one that comes up from behind the top of a window and dances on it; -1 if there is none now, or how near */
@@ -532,17 +538,11 @@ void row(int l, float d, float near, float s, int kind, float many)
 void draw()
 {
     float t = P.res.w, many = P.how.x, s = t * 1.9;
-    int kind = stepOf(s), dancer = onWindowIs(t), done = 0;
+    int kind = stepOf(s), dancer = onWindowIs(t);
     float dancerAt = dancer >= 0 ? P.near[dancer / 4][dancer % 4] + 0.012 : 9.0;
     moon();
     for (int l = 0; l < 5; l++) {
         float near = float(l) / 4.0, d = layerAt(l, 3);
-        for (; done < 24 && P.folk[done].z < (l == 4 ? 2.0 : max(d, 0.0)); done++)   /* those that peek, each one in its place (they come from far to near) */
-        {   /* (2.6.27) with a window on the whole screen, none beside the windows, but those at the screen's edges (128) still peek in
-               (penguins.h, peekDrawn) */
-            int code = int(floor(P.folk[done].w));
-            if (P.folk[done].z >= 0.0 && ((code & 128) != 0 || P.how.z > 0.5)) peek(done, code);
-        }
         if (dancer >= 0 && (l == 4 || d > dancerAt)) onWindow(t, s, kind, dancer), dancer = -1;
         if (d < 0.0) continue;
         notes(l, d, t);
@@ -550,4 +550,12 @@ void draw()
     }
     if (dancer >= 0) onWindow(t, s, kind, dancer);
     owl(t);
+    /* those that peek, last: (2.6.29) Rodolfo: «que los esqueletos que se asoman siempre vayan frente a los otros». Before, each one was drawn
+       in the layer of its window's depth, and the rows nearer than it danced over it. Their windows still hide them (seen, in put); among
+       them, from far to near. (2.6.27) With a window on the whole screen, none beside the windows, but those at the screen's edges (128)
+       still peek in (penguins.h, peekDrawn) */
+    for (int k = 0; k < 24; k++) {
+        int code = int(floor(P.folk[k].w));
+        if (P.folk[k].z >= 0.0 && ((code & 128) != 0 || P.how.z > 0.5)) peek(k, code);
+    }
 }

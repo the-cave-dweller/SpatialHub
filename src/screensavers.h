@@ -22,7 +22,11 @@
 
 namespace screensavers {
 
-constexpr int kAbi = 1;   /* of what head.glsl gives them: the folder they are in */
+/* the interface between the downloaded drawings and this program: what head.glsl gives them and what the program packs for them (penguins.h's
+   codes). It is the folder they are in, here and on GitHub, and the first line of its index. (2.6.29) 2: 2.6.27 put the size of the skeletons
+   that peek in their codes and took edgePeek out of skeletons.frag, but kept 1, and an older skeletons.spv with the new program drew a giant
+   skeleton at the bottom of the screen. Those still in an older folder are not used (stale); they are brought again (keepUpToDate) */
+constexpr int kAbi = 2;
 
 struct One {
   const char *id;
@@ -195,7 +199,7 @@ struct Now {
 inline bool starts(const Choice &c, const Now &n) { return c.on && n.idle >= 60.0 * c.after && !n.session && !n.fullScreen; }
 
 /* ---- the downloaded ones ---- */
-/* screensavers/1/index: each one's name, its bytes and its SHA-256 (and what it was compiled from) */
+/* screensavers/2/index: `interface 2` (kAbi), and then each one's name, its bytes and its SHA-256 (and what it was compiled from) */
 struct Entry {
   std::string name, sha;
   size_t bytes = 0;
@@ -234,6 +238,26 @@ inline std::set<std::string> changedOf(const std::vector<Entry> &list, const std
     if (!o || o->elegant) continue;
     const std::string sha = shaHere(mesh ? e.name : e.name + ".spv");
     if (!sha.empty() && sha != e.sha) out.insert(id);
+  }
+  return out;
+}
+/* (2.6.29) the interface its index's first line says; 0 if it says none (the lists before 2.6.29) */
+inline int interfaceOf(const std::string &index) {
+  const size_t end = std::min(index.find('\n'), index.size());
+  const std::string first = index.substr(0, end);
+  return first.compare(0, 10, "interface ") == 0 ? std::atoi(first.c_str() + 10) : 0;
+}
+/* (2.6.29) after a new version of the program: of those downloaded (`downloaded`, here or in an older folder), the ones to bring again, because
+   a file of theirs here is not GitHub's (`shaHere`, as in changedOf: empty if it is not here). Those not downloaded are not brought */
+inline std::set<std::string> toRefresh(const std::vector<Entry> &list, const std::set<std::string> &downloaded,
+                                       const std::function<std::string(const std::string &)> &shaHere) {
+  std::set<std::string> out;
+  for (const Entry &e : list) {
+    const bool mesh = e.name.size() > 5 && e.name.compare(e.name.size() - 5, 5, ".mesh") == 0;
+    const std::string id = mesh ? e.name.substr(0, e.name.size() - 5) : e.name;
+    const One *o = find(id);
+    if (!o || o->elegant || !downloaded.count(id)) continue;
+    if (shaHere(mesh ? e.name : e.name + ".spv") != e.sha) out.insert(id);
   }
   return out;
 }
@@ -401,6 +425,13 @@ bool remove(const std::string &id);
    older than GitHub's, and fetch() brings it again */
 void lookForNew();
 bool changed(const std::string &id);
+/* (2.6.29) downloaded for an older interface (in screensavers/1, say) and not yet for this one: it is not used until it is brought again */
+bool stale(const std::string &id);
+/* (2.6.29) when the program is another version than the one that last brought them (`program_version`, beside them), or some are stale: those
+   downloaded that GitHub has newer, brought again in the background, without asking. If it cannot (offline), it tries again every half hour,
+   and the old ones stay; the stale ones are not used meanwhile. Once per process; the service calls it at its start, and the panel too */
+void keepUpToDate();
+bool refreshNow();   /* one try of it, here and now: true when nothing is left to do */
 std::string base();   /* where they are downloaded from */
 
 }  // namespace screensavers

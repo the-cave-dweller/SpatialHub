@@ -2,12 +2,17 @@
    from what the weave gets, as skeletons.frag reads it: only from the edges of the screen or beside a real window, and never bigger than that
    window allows. Rodolfo: «hay esqueletos que se muestran asomándose, pero directamente en el centro de la pantalla».
    With PNG_DIR set, it also draws a few frames on the CPU (a port of skeletons.frag's peeker) there.
+   (2.6.29) And, from skeletons.frag itself, that those that peek are drawn after every other figure, in front of them (Rodolfo: «que los
+   esqueletos que se asoman siempre vayan frente a los otros»), with the depth the weave gets nearer than the figure they cover. Run it from
+   the repository's folder.
    g++ -std=c++17 -O2 -Isrc -DHAVE_PNG tools/prueba_skeleton_peek.cpp src/pngsave.cpp -lpng -o /tmp/skeleton_peek && PNG_DIR=/tmp/x /tmp/skeleton_peek */
 #include "glutil.h"
 #include "penguins.h"
 
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -376,6 +381,22 @@ int main() {
     std::snprintf(what, sizeof what, "on a monitor at 2560,0 with scale 1.5: %d peeks, all at a window's edge in its pixels%s%s", beside,
                   bad.empty() ? "" : ": ", bad.c_str());
     CHECK(beside > 300 && pixels && bad.empty(), what);
+  }
+  {   /* (2.6.29) where one that peeks and another figure overlap, the one that peeks is in front: in skeletons.frag's draw(), it is drawn
+         after the rows, the one on a window and the owl (put paints over what is there), and in peek() the depth the weave gets where it
+         covers one is that figure's and a little nearer, not its own window's */
+    std::ifstream f("screensavers/skeletons.frag");
+    std::stringstream b;
+    b << f.rdbuf();
+    const std::string frag = b.str(), drawAt = "\nvoid draw()\n";
+    const size_t from = frag.find(drawAt), peekAt = frag.find("\nvoid peek(int k, int code)");
+    const std::string draw = from == std::string::npos ? std::string() : frag.substr(from), peekBody = peekAt == std::string::npos ? std::string() : frag.substr(peekAt, 1400);
+    const size_t peeks = draw.find("peek(k, code)");
+    bool after = !draw.empty() && peeks != std::string::npos && draw.find("peek(", peeks + 1) == std::string::npos;
+    for (const char *other : {"row(l", "onWindow(t", "owl(t)", "notes(l"}) after = after && draw.rfind(other) != std::string::npos && draw.rfind(other) < peeks;
+    CHECK(after, "in skeletons.frag those that peek are drawn once, after the rows, the one on a window, the notes and the owl: in front of them");
+    CHECK(peekBody.find("float was = g_near;") != std::string::npos && peekBody.find("was > g_near ? min(1.0, was + 0.005) : g_near") != std::string::npos,
+          "and where one covers another figure, the weave gets it nearer than that figure (3D)");
   }
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all ok");
   return failures ? 1 : 0;

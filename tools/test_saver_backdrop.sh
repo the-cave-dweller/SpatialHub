@@ -16,7 +16,7 @@ glslangValidator -V -Os -g0 "$work/probe.frag" -o "$work/probe.spv" > /dev/null
 cmake --build "$build" --target test_saver_backdrop > /dev/null
 if [ $# -ge 2 ]; then
   mkdir -p "$2"
-  "$build/test_saver_backdrop" "$work/probe.spv" "$here/screensavers/1/bubbles.spv" "$2"
+  "$build/test_saver_backdrop" "$work/probe.spv" "$here/screensavers/2/bubbles.spv" "$2"
 else
   "$build/test_saver_backdrop" "$work/probe.spv"
 fi

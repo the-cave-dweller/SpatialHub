@@ -3,6 +3,23 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.6.29 · Las escenas descargadas se actualizan solas y los esqueletos que se asoman van delante
+
+### Las escenas descargadas se actualizan al instalar una versión nueva
+
+- Las escenas del salvapantallas que se descargan (esqueletos, tuberías, tostadores, gatitos…) no van en el paquete: se bajan del GitHub de SpatialHub a `~/.local/share/odysseyvk/screensavers/`. Hasta ahora, al instalar una versión nueva seguían las descargadas antes, aunque el panel dijera «Hay una versión nueva». Con la 2.6.27 eso hizo que un `skeletons.spv` viejo dibujara un esqueleto gigante asomándose abajo en el centro, encima de las ventanas.
+- Ahora, cuando el programa es de otra versión que la que bajó las escenas, el servicio (y el panel al abrir una escena en Fondos) vuelve a bajar **solo las que ya tenías descargadas** y que en GitHub han cambiado, en segundo plano y sin preguntar. Las que nunca descargaste no se bajan. El registro lo dice: `[screensaver] updated after program update: …`. La versión que las bajó queda en `program_version`, junto a ellas. El botón **Actualizar** sigue igual.
+- Sin conexión, se queda con las que hay y lo vuelve a intentar cada media hora.
+- Las escenas llevan ahora un número de interfaz con el programa (el 2: la carpeta y la primera línea de su lista, `interface 2`). Una escena bajada para una interfaz anterior (la carpeta `1`) **no se usa** con el programa nuevo hasta que se actualiza: el salvapantallas no sale con ella, y el panel dice «Necesita actualizarse» en la lista y «Esta escena necesita actualizarse para esta versión del programa» en su fila, con el botón **Actualizar**. Al actualizarla o quitarla se borra su copia vieja.
+- Se bajan de la rama `main`, de la carpeta de su interfaz, y no de la etiqueta de cada versión: así un arreglo de una escena llega sin sacar versión nueva. Lo que cambie la interfaz pasará a otra carpeta, y la `1` se queda como la dejó la 2.6.27 para quien siga con ella.
+- Probado con un HOME aparte y un «GitHub» en una carpeta local (`tools/prueba_scenes_update.cpp`): sin conexión se quedan las viejas, una lista de otra interfaz no se acepta, con conexión se bajan para la 2 los esqueletos y las tuberías de la carpeta `1` y un gato más viejo de la `2`, no se baja ninguna que no estuviera, y con la misma versión no vuelve a mirar GitHub.
+
+### Los esqueletos que se asoman van siempre delante de los demás
+
+- En **Esqueletos bailando**, los esqueletos que se asoman se dibujan ahora delante de todos los demás (las filas que bailan, el que sube a una ventana y el búho). Antes cada uno iba en la capa de la profundidad de su ventana, así que las filas de delante bailaban por encima. Siguen escondidos detrás de la ventana o el borde por el que se asoman.
+- En el escritorio 3D, donde tapa otra figura, su profundidad queda un poco más cerca que la de esa figura; su sitio sigue pegado a su ventana.
+- Probado en CPU (`tools/prueba_skeleton_peek.cpp`, que ahora mira también el orden de dibujo de `skeletons.frag`). **Sin probar en la pantalla**.
+
 ## Versión 2.6.27 · Fondos y su vídeo en relieve, esqueletos que se asoman por los bordes y la vista de profundidad
 
 ### Fondos: «El de pantalla», tu vídeo detrás del salvapantallas y su relieve

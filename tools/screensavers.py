@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-"""screensavers.py -- compiles the screen savers' drawings (screensavers/NAME.frag, with head.glsl before) into screensavers/1/NAME.spv, which is what the
-program takes: the elegant ones go inside it, and the rest are downloaded from there. 1 is the version of what head.glsl gives them (screensavers::kAbi).
+"""screensavers.py -- compiles the screen savers' drawings (screensavers/NAME.frag, with head.glsl before) into screensavers/2/NAME.spv, which is what the
+program takes: the elegant ones go inside it, and the rest are downloaded from there. 2 is the interface between the drawings and the program
+(screensavers::kAbi): what head.glsl gives them and what the program packs for them (penguins.h's codes). The index's first line says it
+(`interface 2`), and the program does not take a list of another one.
+(2.6.29) screensavers/1 stays as 2.6.27 left it, for the programs up to 2.6.27, which download from there: it is not written any more.
 
     python3 tools/screensavers.py        with glslangValidator at hand
     python3 tools/screensavers.py -n     without writing: only says whether they are as they should be
@@ -13,7 +16,7 @@ import tempfile
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 DIR = os.path.join(ROOT, "screensavers")
-ABI = "1"
+ABI = "2"
 
 
 def main():
@@ -58,11 +61,13 @@ def main():
         '{"%s", %d},\n' % (n, max(1, round(b / 1000))) for n, b in sorted(kb.items()))
     sizes_path = os.path.join(ROOT, "src", "screensavers_size.inc")
     if dry:
+        if not os.path.exists(path) or open(path).readline().split() != ["interface", ABI]:
+            wrong.append("index")
         if not os.path.exists(sizes_path) or open(sizes_path).read() != sizes:
             wrong.append("src/screensavers_size.inc")
         print("the screen savers are as they should be" if not wrong else "to write again (python3 tools/screensavers.py): " + " ".join(wrong))
         return 1 if wrong else 0
-    open(path, "w").write("\n".join(index) + "\n")
+    open(path, "w").write("\n".join(["interface " + ABI] + index) + "\n")
     open(sizes_path, "w").write(sizes)
     return 0
 

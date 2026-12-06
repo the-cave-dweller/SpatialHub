@@ -8850,6 +8850,7 @@ static int cmdServe(int argc, char **argv) {
   }
 
   ensureWaylandEnv();
+  screensavers::keepUpToDate();   /* (2.6.29) the downloaded scenes, brought again after a new version of the program, in the background */
   std::signal(SIGTERM, onServeSignal);
   std::signal(SIGINT, onServeSignal);
   std::signal(SIGPIPE, SIG_IGN);

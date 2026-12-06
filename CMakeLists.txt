@@ -148,8 +148,8 @@ foreach(n bubbles snow stars lights ball recorded)
   set(hdr "${SP_DIR}/${n}_spv.h")
   add_custom_command(
     OUTPUT "${hdr}"
-    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/screensavers/1/${n}.spv -DNAME=${n}Spv -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
-    DEPENDS "${CMAKE_SOURCE_DIR}/screensavers/1/${n}.spv" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake")
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/screensavers/2/${n}.spv -DNAME=${n}Spv -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+    DEPENDS "${CMAKE_SOURCE_DIR}/screensavers/2/${n}.spv" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake")
   list(APPEND SP_GEN "${hdr}")
 endforeach()
 add_custom_target(shaders ALL DEPENDS ${SP_GEN})

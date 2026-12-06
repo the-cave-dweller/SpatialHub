@@ -1,6 +1,6 @@
 /* prueba_meshes.cpp — (2.0) the solids of the screen savers and the toasters (src/meshes.h, src/toasters.h), and SHA-256 (src/sha256.h); (2.2) the
    other solids (src/solids.h), with all their files when they are given after the toasters'.
-   g++ -std=c++17 -O1 -Isrc tools/prueba_meshes.cpp -o /tmp/meshes && cd screensavers/1 && /tmp/meshes toast.mesh gears.mesh superquadrics.mesh polyhedra.mesh spikyballs.mesh knots.mesh   */
+   g++ -std=c++17 -O1 -Isrc tools/prueba_meshes.cpp -o /tmp/meshes && cd screensavers/2 && /tmp/meshes toast.mesh gears.mesh superquadrics.mesh polyhedra.mesh spikyballs.mesh knots.mesh   */
 #include "sha256.h"
 #include "solids.h"
 #include "toasters.h"

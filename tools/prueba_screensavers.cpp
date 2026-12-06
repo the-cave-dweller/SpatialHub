@@ -1,6 +1,6 @@
 /* prueba_screensavers.cpp — (2.0) the screen savers (src/screensavers.h) and what they take from the wallpaper (src/saver_media.h), without
    touching the system.
-   g++ -std=c++17 -O1 -Isrc tools/prueba_screensavers.cpp -o /tmp/screensavers && /tmp/screensavers screensavers/1   */
+   g++ -std=c++17 -O1 -Isrc tools/prueba_screensavers.cpp -o /tmp/screensavers && /tmp/screensavers screensavers/2   */
 #include "desk3d.h"
 #include "saver_media.h"
 #include "screensavers.h"

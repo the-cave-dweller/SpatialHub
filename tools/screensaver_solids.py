@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """screensaver_solids.py -- (2.2) the solids of the screen savers that fly like the toasters (src/solids.h): our own, made by maths, after the
-idea of XScreenSaver's that look good in 3D (docs/SCREENSAVERS-3D.md). Each scene is screensavers/1/NAME.mesh (meshes.h): its parts fit in a
+idea of XScreenSaver's that look good in 3D (docs/SCREENSAVERS-3D.md). Each scene is screensavers/2/NAME.mesh (meshes.h): its parts fit in a
 sphere of one, and its first picture is what their metal reflects (a sphere map, drawn here too).
 
     python3 tools/screensaver_solids.py            writes them all; then python3 tools/screensavers.py for the index
@@ -14,7 +14,7 @@ import sys
 import numpy as np
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-OUT = os.path.join(ROOT, "screensavers", "1")
+OUT = os.path.join(ROOT, "screensavers", "2")
 MOST = 60000   # vertices in a file (meshes.h)
 BYTES = 512 * 1024   # (2.4) what 2.2 and 2.3 take at most per file (readIndex in screensavers.h; curl took 600 KB): each one under it
 PHI = (1 + 5 ** 0.5) / 2
