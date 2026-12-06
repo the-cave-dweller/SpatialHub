@@ -8844,6 +8844,28 @@ static std::string pluginStateName(plugins::State s) {
   }
   return idioma::tr("No instalado");
 }
+/* (2.8.2) an essential as it is now: its download, when one runs (the depth network's through `descargar`, a neural model's through the
+   plugin's program), with its percentage when it is known; Complementos and the first-run picker share it */
+struct EssentialLive {
+  plugins::EssentialState state = plugins::EssentialState::Missing;
+  int percent = -1;
+  std::string progress;   /* what a download in progress says, when it says something of its own */
+};
+static EssentialLive essentialLive(const plugins::Essential &e) {
+  using ES = plugins::EssentialState;
+  EssentialLive l;
+  l.state = e.state;
+  if (l.state == ES::Missing && e.id == "depth" && descargaEnMarcha()) l.state = ES::Downloading, l.progress = textoDescarga();
+  if ((l.state == ES::Missing || l.state == ES::NeedsPlugin) && neuralmodels::busy() && neuralmodels::state().job.what == "download" &&
+      neuralmodels::state().job.subject == e.id) {
+    l.state = ES::Downloading;
+    struct stat sb {};
+    const std::string part = neuralmodels::modelsDir() + "/.downloads/" + e.id + ".safetensors.part";
+    if (e.downloadBytes > 0 && ::stat(part.c_str(), &sb) == 0 && sb.st_size > 0)
+      l.percent = (int)std::min<unsigned long long>(100, (unsigned long long)sb.st_size * 100 / e.downloadBytes);
+  }
+  return l;
+}
 static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
@@ -8885,17 +8907,10 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
   }
   for (const plugins::Essential &e : plugins::essentials(neuralOn)) {
     using ES = plugins::EssentialState;
-    ES state = e.state;
-    int percent = -1;
-    std::string progress;   /* what a download in progress says */
-    if (state == ES::Missing && e.id == "depth" && descargaEnMarcha()) state = ES::Downloading, progress = textoDescarga();
-    if (state == ES::Missing && neuralmodels::busy() && neuralmodels::state().job.what == "download" && neuralmodels::state().job.subject == e.id) {
-      state = ES::Downloading;
-      struct stat sb {};
-      const std::string part = neuralmodels::modelsDir() + "/.downloads/" + e.id + ".safetensors.part";
-      if (e.downloadBytes > 0 && ::stat(part.c_str(), &sb) == 0 && sb.st_size > 0)
-        percent = (int)std::min<unsigned long long>(100, (unsigned long long)sb.st_size * 100 / e.downloadBytes);
-    }
+    const EssentialLive live = essentialLive(e);
+    const ES state = live.state;
+    const int percent = live.percent;
+    const std::string &progress = live.progress;
     std::string text;
     switch (state) {
     case ES::Installed: text = idioma::tr("Instalado"); break;
@@ -9135,6 +9150,369 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
   }
   return false;
 }
+/* ---- (2.8.2) THE FIRST START'S PLUGIN PICKER ----------------------------------------------------------------------------------------
+   Rodolfo: «una ventana en tu primera abierta del programa que te diga elige qué plugins deseas instalar». A card over the hub the first time
+   the panel opens on the desktop (no plugins.conf and no `first-run` mark in ~/.config/spatialhub): «Lo esencial» (the depth network, the
+   Neural Re-Detailer with its notice, the official DLSS model the user brings), then the catalogue by groups. What can be downloaded gets a
+   box to tick (A, or a click); a tool that is only detected gets a link to its author's page (copied); ours say «Integrado». «Descargar lo
+   elegido» starts everything the way Complementos does (the same commands, apart from the panel: closing the card or the panel does not
+   stop them); «Ahora no» closes it. Everything here stays in Ajustes › Complementos. Its rows are rebuilt from what is on the machine each
+   time something changes, so a download's bar and its end show by themselves. */
+namespace {
+struct PickerRef {
+  char kind = 0;   /* 'e' an essential, 'p' a plugin, 0 nothing to do */
+  std::string id;
+};
+struct PickerMemory {
+  std::vector<PickerRef> refs;          /* by row of State::picker.rows */
+  std::set<std::string> chosen;         /* "e:<id>", "p:<id>" */
+  std::set<std::string> started;        /* what «Descargar lo elegido» started (or queued) */
+  std::set<std::string> queued;         /* essentials waiting: the Re-Detailer for the neural plugin, or for another model's download */
+  std::string armed;                    /* the essential whose notice is open, waiting for the second A that accepts it */
+  std::string notice;                   /* a moment's line in place of the foot (copied, could not start) */
+  double noticeUntil = 0.0;
+  std::string demo;                     /* ctl hud: a state painted without starting anything */
+} g_picker;
+}  // namespace
+
+std::string pickerMarkPath() { return plugins::configDir() + "/first-run"; }
+
+bool pickerDue() {
+  if (const char *f = std::getenv("SPATIALHUB_PLUGIN_PICKER"); f && *f) return f[0] != '0';
+  return ::access(plugins::choicesPath().c_str(), F_OK) != 0 && ::access(pickerMarkPath().c_str(), F_OK) != 0;
+}
+
+void pickerMarkShown() {
+  std::error_code ec;
+  std::filesystem::create_directories(plugins::configDir(), ec);
+  std::ofstream f(pickerMarkPath(), std::ios::trunc);
+  f << "# SpatialHub showed its plugin picker on the first start (preferencias.cpp, pickerStart): it is not shown again.\n"
+       "# Everything it offers is in Ajustes > Complementos.\nshown = "
+    << (long)::time(nullptr) << "\n";
+}
+
+static std::string pickerHost(const std::string &url) {
+  std::string host = url;
+  if (const size_t p = host.find("://"); p != std::string::npos) host = host.substr(p + 3);
+  return host.substr(0, host.find('/'));
+}
+
+/* the plugin rows' groups, in Rodolfo's order; ours that are not effects, upscaling or frame generation go in the last one */
+static std::string pickerGroupOf(const std::string &category) {
+  if (category == SHP_CATEGORY_NEURAL || category == SHP_CATEGORY_EFFECTS || category == SHP_CATEGORY_UPSCALING || category == SHP_CATEGORY_FRAMEGEN)
+    return category;
+  return "desktop";
+}
+
+void pickerFill(Hud::State &st) {
+  using Row = Hud::State::PluginPicker::Row;
+  using ES = plugins::EssentialState;
+  Hud::State::PluginPicker &p = st.picker;
+  PickerMemory &m = g_picker;
+  p.rows.clear(), m.refs.clear();
+  auto add = [&](Row r, PickerRef ref = {}) {
+    p.rows.push_back(std::move(r));
+    m.refs.push_back(std::move(ref));
+  };
+  auto heading = [&](const char *name) {
+    Row h;
+    h.kind = Row::Heading, h.name = idioma::tr(name);
+    add(h);
+  };
+  auto noteRow = [&](const std::string &text) {
+    Row n;
+    n.kind = Row::Note, n.line = text;
+    add(n);
+  };
+  const bool demo = !m.demo.empty();
+  const std::vector<plugins::Installed> inst = plugins::installed();
+  const std::vector<plugins::Item> items = plugins::catalogue(inst, pluginFacts(st), plugins::choices());
+  const bool neuralOn = !neuralown::installedLibrary().empty();
+  const plugins::Item *neural = nullptr;
+  for (const plugins::Item &it : items)
+    if (it.entry.id == "neural") neural = &it;
+  const bool neuralCanCome = neural && neural->applies() && !neural->entry.downloadHow.empty();
+  p.title = idioma::tr("Elige qué complementos instalar");
+  p.intro = idioma::tr("Marca lo que quieras y pulsa «Descargar lo elegido». Nada es obligatorio.");
+
+  /* ---- LO ESENCIAL */
+  heading("LO ESENCIAL");
+  dlssimport::Result dlss;
+  bool dlssDone = false, dlssExtractedNow = false;
+  if (g_dlss.phase.load() == 2) {
+    std::lock_guard<std::mutex> g(g_dlss.lock);
+    dlss = g_dlss.result, dlssExtractedNow = g_dlss.extractedNow, dlssDone = true;
+  }
+  for (const plugins::Essential &e : plugins::essentials(neuralOn)) {
+    EssentialLive live = essentialLive(e);
+    const std::string key = "e:" + e.id;
+    if (demo && m.started.count(key) && live.state != ES::Installed) {   /* ctl hud: the download as it would be going */
+      live.state = ES::Downloading;
+      live.percent = e.id == "depth" ? 64 : 23;
+    }
+    Row r;
+    r.name = idioma::tr(e.name.c_str());
+    const std::string size = e.downloadBytes > 0 ? neuralMegabytes(e.downloadBytes) + " MB" : std::string();
+    if (e.id == "depth") r.line = idioma::tr("Convierte en 3D cualquier imagen plana. Hace falta para el 3D de vídeos y escritorio.");
+    else if (e.id == "neural-re-detailer") r.line = idioma::tr("Red modificada que publica su autor (bambushu). Se baja de su página tras aceptar su aviso.");
+    else if (e.id == "neural-official") r.name = idioma::tr("Modelo oficial de DLSS"), r.line = idioma::tr("Lo pones tú: SpatialHub no trae el modelo propio de NVIDIA.");
+    else r.line = idioma::tr(e.description.c_str());
+    const bool downloadable = !e.downloadHow.empty() && (live.state == ES::Missing || (live.state == ES::NeedsPlugin && neuralCanCome));
+    const bool failed = live.state == ES::Missing && g_modelOutcome.count(e.id) && !g_modelOutcome[e.id].empty();
+    switch (live.state) {
+    case ES::Installed: r.badge = idioma::tr("Instalado"), r.ok = true; break;
+    case ES::Downloading:
+      r.badge = live.percent >= 0 ? idioma::trf("{} %", {std::to_string(live.percent)}) : std::string(idioma::tr("Descargando…"));
+      r.percent = live.percent >= 0 ? live.percent : 101;
+      break;
+    case ES::Missing:
+    case ES::NeedsPlugin: r.badge = size; break;
+    case ES::NeedsOwnFile: r.badge = idioma::tr("Lo pones tú"); break;
+    }
+    if (failed) r.badge = idioma::tr("No se pudo"), r.warn = true;
+    if (live.state == ES::NeedsPlugin && !neuralCanCome) r.badge = idioma::tr("Necesita el complemento neuronal");
+    if (downloadable && live.state != ES::Downloading) {
+      r.mark = Row::Check, r.on = m.chosen.count(key) > 0;
+      r.active = !m.started.count(key) || failed;
+      r.action = idioma::tr("Descargar");
+      if (e.notice && m.armed == e.id) {
+        r.action = idioma::tr("Pulsa otra vez: acepto");
+        r.notice.push_back(idioma::trf("Es una red modificada que publica su autor; SpatialHub no trae el modelo propio de NVIDIA. Se descarga de la página de su autor ({}) y la usas bajo sus condiciones.",
+                                       {pickerHost(e.page)}));
+      }
+      if (live.state == ES::NeedsPlugin && r.on) r.badge = idioma::tr("Con el complemento neuronal");
+    }
+    if (m.queued.count(e.id) && live.state != ES::Downloading && live.state != ES::Installed) r.badge = idioma::tr("En cola"), r.percent = -1;
+    add(r, {'e', e.id});
+    if (e.id == "neural-official" && live.state != ES::Installed) {
+      noteRow(idioma::tr("Descarga tú mismo nvngx_dlssnr.dll y déjalo en tu carpeta de Descargas. Al siguiente inicio SpatialHub lo extrae y te avisa; "
+                         "después puedes borrar el archivo, porque la extracción se queda en el programa."));
+      if (dlssDone && dlss.outcome == dlssimport::Outcome::WrongFile) noteRow(idioma::tr(dlssimport::describe(dlss.verdict)));
+      if (dlssDone && dlss.outcome == dlssimport::Outcome::NeedsExtractor) noteRow(idioma::tr("Para extraerlo hace falta Neural Forge instalado"));
+    }
+    if (e.id == "neural-official" && dlssDone && dlssExtractedNow)
+      noteRow(idioma::tr("Extrajimos el modelo de DLSS de tu carpeta de Descargas; ya puedes borrar el archivo, SpatialHub conserva la extracción."));
+  }
+
+  /* ---- the plugins, by group */
+  struct Group {
+    const char *key, *name;
+  };
+  static const Group kGroups[] = {{SHP_CATEGORY_NEURAL, "RENDERIZADO NEURONAL"},
+                                  {SHP_CATEGORY_EFFECTS, "EFECTOS DE SHADER"},
+                                  {SHP_CATEGORY_UPSCALING, "ESCALADO (UPSCALING)"},
+                                  {SHP_CATEGORY_FRAMEGEN, "GENERACIÓN DE CUADROS"},
+                                  {"desktop", "ESCRITORIO Y HERRAMIENTAS"}};
+  for (const Group &g : kGroups) {
+    bool titled = false;
+    for (const plugins::Item &it : items) {
+      const plugins::Entry &en = it.entry;
+      const bool here = pickerGroupOf(en.category) == g.key || std::find(en.alsoIn.begin(), en.alsoIn.end(), std::string(g.key)) != en.alsoIn.end();
+      if (!here || it.hidden) continue;
+      if (!titled) heading(g.name), titled = true;
+      const std::string key = "p:" + en.id;
+      Row r;
+      r.name = idioma::tr(en.name.c_str()), r.line = idioma::tr(en.description.c_str());
+      PickerRef ref{'p', en.id};
+      const pluginactions::Apart run = demo && m.started.count(key) ? pluginactions::Apart::Running : pluginactions::apartState(en.id);
+      if (it.state == plugins::State::Integrated) {
+        r.badge = idioma::tr("Integrado"), r.ok = true;
+      } else if (it.state != plugins::State::NotInstalled) {
+        r.badge = pluginStateName(it.state == plugins::State::InstalledSystem ? plugins::State::InstalledUser : it.state), r.ok = true;
+      } else if (!it.applies()) {
+        r.badge = idioma::tr("No aplica en este equipo");
+      } else if (en.install == plugins::Install::DetectOnly) {
+        r.mark = Row::Link, r.active = true;
+        r.line = idioma::tr("Se detecta solo si está instalado");
+        r.action = idioma::tr("Descárgalo del desarrollador");
+      } else if (!en.downloadHow.empty()) {
+        if (run == pluginactions::Apart::Running) {
+          r.badge = idioma::tr("Descargando…"), r.percent = 101;
+        } else {
+          r.mark = Row::Check, r.on = m.chosen.count(key) > 0, r.action = idioma::tr("Descargar");
+          r.active = !m.started.count(key) || run == pluginactions::Apart::Failed;
+          if (run == pluginactions::Apart::Failed) r.badge = idioma::tr("No se pudo"), r.warn = true;
+          else if (run == pluginactions::Apart::Done) r.badge = idioma::tr("Hecho: se aplica al volver a abrir"), r.ok = true;
+        }
+      } else {
+        r.badge = idioma::tr("Con el paquete de tu distribución");
+      }
+      if (!r.active) ref = {};
+      add(r, ref);
+    }
+  }
+
+  /* ---- the buttons and the foot. What was chosen and is no longer offered (it got installed, found or does not apply) is let go */
+  std::set<std::string> offered;
+  for (size_t i = 0; i < p.rows.size(); i++)
+    if (p.rows[i].mark == Row::Check && p.rows[i].active && m.refs[i].kind) offered.insert(std::string(1, m.refs[i].kind) + ":" + m.refs[i].id);
+  for (auto it = m.chosen.begin(); it != m.chosen.end();)
+    it = offered.count(*it) || m.started.count(*it) ? std::next(it) : m.chosen.erase(it);
+  size_t pending = 0;
+  for (const std::string &k : m.chosen)
+    if (!m.started.count(k)) pending++;
+  bool running = false;
+  for (const Row &r : p.rows) running = running || r.percent >= 0;
+  p.main = pending ? idioma::trf("Descargar lo elegido ({})", {std::to_string(pending)}) : std::string(idioma::tr("Listo"));
+  p.skip = m.started.empty() ? idioma::tr("Ahora no") : idioma::tr("Cerrar");
+  if (running && !pending) p.main.clear();
+  p.foot = !m.notice.empty() && monotonicSeconds() < m.noticeUntil ? m.notice
+           : running || !m.queued.empty() ? idioma::tr("Puedes cerrar esto: las descargas siguen y se ven en Ajustes › Complementos.")
+                                          : idioma::tr("Todo esto queda en Ajustes › Complementos, para cuando quieras.");
+}
+
+void pickerStart(Hud::State &st) {
+  g_picker = PickerMemory{};
+  startDlssWatch();
+  /* the depth network comes ticked for a new user (the 3D of videos and the desktop needs it); nothing else does */
+  for (const plugins::Essential &e : plugins::essentials(!neuralown::installedLibrary().empty()))
+    if (e.id == "depth" && e.state == plugins::EssentialState::Missing && !descargaEnMarcha()) g_picker.chosen.insert("e:depth");
+  st.picker.on = true;
+  pickerFill(st);
+}
+
+/* starts one essential; false (with `why`) when it cannot now */
+static bool pickerStartEssential(const plugins::Essential &e, std::string *why) {
+  std::string err;
+  if (e.id == "depth") {
+    if (!descargaEnMarcha() && !descargar(0, &err)) {
+      if (why) *why = err;
+      return false;
+    }
+    return true;
+  }
+  if (neuralown::installedLibrary().empty() || neuralmodels::busy()) {   /* after the plugin, or after the model being downloaded */
+    g_picker.queued.insert(e.id);
+    return true;
+  }
+  std::vector<std::string> args = {"download", e.id};
+  if (e.notice) args.push_back("--accept");   /* its notice was accepted in the card */
+  g_modelOutcome.erase(e.id);
+  if (!neuralmodels::startJob("download", e.id, args, &err)) {
+    if (why) *why = err;
+    return false;
+  }
+  g_picker.queued.erase(e.id);
+  std::printf("[plugins] picker: downloading the model %s\n", e.id.c_str());
+  std::fflush(stdout);
+  return true;
+}
+
+bool pickerAnswer(Hud::State &st, int hit, int row, std::string *notice) {
+  PickerMemory &m = g_picker;
+  auto say = [&](const std::string &s) {
+    m.notice = s, m.noticeUntil = monotonicSeconds() + 4.0;
+    if (notice) *notice = s;
+  };
+  if (!st.picker.on) return false;
+  const bool neuralOn = !neuralown::installedLibrary().empty();
+  if (hit == (int)Hud::HitPickerSkip || (hit == (int)Hud::HitPickerMain && st.picker.main == idioma::tr("Listo"))) {
+    std::printf("[plugins] picker: %s (everything stays in Ajustes > Complementos)\n", m.started.empty() ? "skipped" : "closed");
+    std::fflush(stdout);
+    st.picker.on = false;
+    return true;
+  }
+  if (hit == (int)Hud::HitPickerMain) {
+    std::vector<std::string> order(m.chosen.begin(), m.chosen.end());
+    /* the plugins first: a model that needs the neural plugin waits for it */
+    std::stable_sort(order.begin(), order.end(), [](const std::string &a, const std::string &b) { return a[0] == 'p' && b[0] != 'p'; });
+    for (const std::string &k : order) {
+      if (m.started.count(k)) continue;
+      const std::string id = k.substr(2);
+      std::string err;
+      bool ok = true;
+      if (k[0] == 'p') {
+        for (const plugins::Entry &en : plugins::builtinEntries())
+          if (en.id == id && !en.downloadHow.empty()) {
+            if (!m.demo.empty()) break;
+            ok = pluginactions::apartState(id) == pluginactions::Apart::Running || pluginactions::runApart(id, en.downloadHow, &err);
+            std::printf("[plugins] picker: downloading %s: %s\n", id.c_str(), ok ? "started" : err.c_str());
+          }
+      } else if (m.demo.empty()) {
+        for (const plugins::Essential &e : plugins::essentials(neuralOn))
+          if (e.id == id) ok = pickerStartEssential(e, &err);
+      }
+      if (ok) m.started.insert(k);
+      else say(idioma::trf("No se pudo empezar: {}", {err}));
+    }
+    std::fflush(stdout);
+    pickerFill(st);
+    return false;
+  }
+  if (hit != (int)Hud::HitPickerRow || row < 0 || (size_t)row >= m.refs.size() || (size_t)row >= st.picker.rows.size()) return false;
+  const PickerRef ref = m.refs[(size_t)row];
+  const Hud::State::PluginPicker::Row &r = st.picker.rows[(size_t)row];
+  if (!r.active || ref.kind == 0) return false;
+  if (r.mark == Hud::State::PluginPicker::Row::Link) {   /* a tool we never download: its author's page, copied */
+    for (const plugins::Entry &en : plugins::builtinEntries())
+      if (en.id == ref.id) {
+        std::string err;
+        if (copiarAlPortapapeles(en.homepage, &err)) say(idioma::trf("Enlace copiado: {}", {en.homepage}));
+        else say(idioma::trf("Su página: {}", {en.homepage}));
+      }
+    pickerFill(st);
+    return false;
+  }
+  const std::string key = std::string(1, ref.kind) + ":" + ref.id;
+  if (m.chosen.count(key)) {
+    m.chosen.erase(key), m.started.erase(key);
+    if (key == "p:neural")   /* a model that needs the plugin goes with it */
+      for (const plugins::Essential &e : plugins::essentials(neuralOn))
+        if (e.state == plugins::EssentialState::NeedsPlugin) m.chosen.erase("e:" + e.id);
+  } else {
+    bool notice = false, needsPlugin = false;
+    for (const plugins::Essential &e : plugins::essentials(neuralOn))
+      if (ref.kind == 'e' && e.id == ref.id) notice = e.notice, needsPlugin = e.state == plugins::EssentialState::NeedsPlugin;
+    if (notice && m.armed != ref.id) {   /* a third party's notice: the first A shows it, the second accepts it */
+      m.armed = ref.id;
+      pickerFill(st);
+      return false;
+    }
+    if (notice) m.armed.clear();
+    if (needsPlugin) m.chosen.insert("p:neural"), m.started.erase("p:neural");   /* the model comes with the plugin it needs */
+    m.started.erase(key);
+    m.chosen.insert(key);
+  }
+  pickerFill(st);
+  return false;
+}
+
+bool pickerTick(Hud::State &st) {
+  if (!st.picker.on && g_picker.queued.empty()) return false;
+  /* a model that waited for the neural plugin or for another download */
+  if (!g_picker.queued.empty() && !neuralown::installedLibrary().empty() && !neuralmodels::busy()) {
+    const std::string id = *g_picker.queued.begin();
+    for (const plugins::Essential &e : plugins::essentials(true))
+      if (e.id == id) {
+        std::string err;
+        if (!pickerStartEssential(e, &err)) g_picker.queued.erase(id), g_modelOutcome[id] = err;
+      }
+  }
+  if (!st.picker.on) return false;
+  const std::vector<Hud::State::PluginPicker::Row> before = st.picker.rows;
+  const std::string foot = st.picker.foot, main = st.picker.main;
+  pickerFill(st);
+  bool same = before.size() == st.picker.rows.size() && foot == st.picker.foot && main == st.picker.main;
+  bool running = false;
+  for (size_t i = 0; same && i < before.size(); i++) {
+    const auto &a = before[i], &b = st.picker.rows[i];
+    same = a.badge == b.badge && a.percent == b.percent && a.on == b.on && a.active == b.active && a.line == b.line && a.kind == b.kind;
+  }
+  for (const auto &r : st.picker.rows) running = running || r.percent > 100;
+  return !same || running;   /* a bar without a known size moves on its own */
+}
+
+void pickerDemo(Hud::State &st, const std::string &phase) {
+  g_picker = PickerMemory{};
+  g_picker.demo = phase;
+  st.picker.on = true;
+  if (phase == "choose") g_picker.chosen = {"e:depth"};
+  if (phase == "chosen" || phase == "notice") g_picker.chosen = {"e:depth", "p:mako", "p:neural"};
+  if (phase == "notice") g_picker.armed = "neural-re-detailer";
+  if (phase == "working") g_picker.chosen = g_picker.started = {"e:depth", "p:mako", "e:neural-re-detailer", "p:neural"};
+  pickerFill(st);
+}
+
 static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   const Actualizacion act = estadoActualizacion();   /* what llenarFilas read: a file, read again */
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {

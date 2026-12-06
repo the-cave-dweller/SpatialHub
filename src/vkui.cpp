@@ -1713,7 +1713,7 @@ void Hud::drawOemAsk(int vw, int vh) {
 void Hud::drawFull3dHint(int vw) {
   full3dHintBox_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   const Rect &chip = full3dHintChip_;
-  if (!st_.panel || !st_.marco || !st_.full3dHint || !st_.full3dCan || st_.makoOffer.on || full3dDrop_.w > 0.0f || chip.w <= 0.0f) return;
+  if (!st_.panel || !st_.marco || !st_.full3dHint || !st_.full3dCan || st_.makoOffer.on || st_.picker.on || full3dDrop_.w > 0.0f || chip.w <= 0.0f) return;
   const int font = fuente_;
   const float s = full3dHintS_;
   const float ink[3] = {canal(0xE9ECEFu, 0), canal(0xE9ECEFu, 1), canal(0xE9ECEFu, 2)};
@@ -1847,6 +1847,216 @@ void Hud::drawMakoOffer(int vw, int vh) {
     const bool hov = makoSkip_.inside(mx_, my_);
     mask9(makoSkip_, 0, 4.0f, canal(hov ? pal_.controlHov : pal_.control, 0), canal(hov ? pal_.controlHov : pal_.control, 1), canal(hov ? pal_.controlHov : pal_.control, 2), 1.0f);
     text(skip, makoSkip_.x + 0.5f * makoSkip_.w, by + 8.0f, 14.0f, ink[0], ink[1], ink[2], hov ? 1.0f : 0.88f, true);
+  }
+  fuente_ = font;
+}
+
+/* (2.8.2) the plugin picker of the first start (State::PluginPicker; preferencias.cpp fills it): a card in the middle of the panel, dimmed
+   behind it, with the title and one line, the rows (headings, items with their mark and their pill, notes) in a part that scrolls with
+   the wheel and follows the controller's focus, a dim line and the two buttons. Only painting: what the rows say and do is the panel's */
+void Hud::drawPluginPicker(int vw, int vh) {
+  const Rect out{-10.0f, -10.0f, 0.0f, 0.0f};
+  pickerBox_ = pickerMain_ = pickerSkip_ = pickerList_ = out;
+  const State::PluginPicker &p = st_.picker;
+  pickerRows_.assign(p.rows.size(), out);
+  if (!st_.panel || !p.on) return;
+  using Row = State::PluginPicker::Row;
+  const int font = fuente_;
+  const int regular = hayBarlow_ ? 1 : 0, bold = hayBarlow_ ? 2 : 0;
+  const float ink[3] = {canal(0xE9ECEFu, 0), canal(0xE9ECEFu, 1), canal(0xE9ECEFu, 2)};
+  const float dim[3] = {canal(0xA3ACB6u, 0), canal(0xA3ACB6u, 1), canal(0xA3ACB6u, 2)};
+  const float green[3] = {canal(0x86D39Bu, 0), canal(0x86D39Bu, 1), canal(0x86D39Bu, 2)};
+  const float amber[3] = {canal(0xDEAA7Cu, 0), canal(0xDEAA7Cu, 1), canal(0xDEAA7Cu, 2)};
+  const float accent[3] = {canal(pal_.acento, 0), canal(pal_.acento, 1), canal(pal_.acento, 2)};
+  const float pad = 28.0f, w = std::min(760.0f, (float)vw - 48.0f), inner = w - 2.0f * pad;
+  const float nameSize = 14.5f, lineSize = 12.5f, noteSize = 13.0f, notePitch = 18.0f;
+  const float markW = 30.0f;   /* the column of the marks: every item's name starts after it */
+  fuente_ = regular;
+  /* ---- measuring: each row's height and what it is split into */
+  struct Laid {
+    float y = 0.0f, h = 0.0f;
+    std::vector<std::string> lines;                      /* a note's */
+    std::vector<std::vector<std::string>> notice;        /* an item's paragraphs under it */
+  };
+  std::vector<Laid> laid(p.rows.size());
+  float contentH = 0.0f;
+  for (size_t i = 0; i < p.rows.size(); i++) {
+    const Row &r = p.rows[i];
+    Laid &l = laid[i];
+    l.y = contentH;
+    if (r.kind == Row::Heading) {
+      l.h = i == 0 ? 30.0f : 42.0f;
+    } else if (r.kind == Row::Note) {
+      l.lines = renglones(r.line, noteSize, inner - markW);
+      l.h = 6.0f + notePitch * (float)l.lines.size() + 4.0f;
+    } else {
+      l.h = r.line.empty() ? 36.0f : 50.0f;
+      for (const std::string &n : r.notice) {
+        l.notice.push_back(renglones(n, lineSize, inner - markW - 24.0f));
+        l.h += 8.0f + 17.0f * (float)l.notice.back().size();
+      }
+      if (!r.notice.empty()) l.h += 22.0f;
+    }
+    contentH += l.h;
+  }
+  /* ---- the card's size: as tall as it needs, up to the screen's */
+  fuente_ = regular;
+  const std::vector<std::string> intro = p.intro.empty() ? std::vector<std::string>() : renglones(p.intro, 13.5f, inner);
+  const std::vector<std::string> foot = p.foot.empty() ? std::vector<std::string>() : renglones(p.foot, 12.5f, inner);
+  const float top = 62.0f + 19.0f * (float)intro.size() + 10.0f;
+  const float bottom = 14.0f + 18.0f * (float)foot.size() + 64.0f;
+  const float h = std::min((float)vh - 48.0f, top + contentH + bottom);
+  const float x = std::floor(0.5f * ((float)vw - w)), y = std::floor(0.5f * ((float)vh - h));
+  pickerList_ = {x + 1.0f, y + top, w - 2.0f, std::max(40.0f, h - top - bottom)};
+  pickerMaxScroll_ = std::max(0.0f, contentH - pickerList_.h);
+  /* the controller's focus moved to a row: it comes into view */
+  const int focus = st_.pad && !st_.padPointer && st_.padHit == (int)HitPickerRow ? st_.padSub : -1;
+  if (focus >= 0 && (size_t)focus < laid.size() && focus != pickerFocusSeen_) {
+    const float a = laid[(size_t)focus].y, b = a + laid[(size_t)focus].h;
+    if (a - pickerScroll_ < 0.0f) pickerScroll_ = a - (focus > 0 && p.rows[(size_t)focus - 1].kind == Row::Heading ? laid[(size_t)focus - 1].h : 0.0f);
+    else if (b - pickerScroll_ > pickerList_.h) pickerScroll_ = b - pickerList_.h;
+  }
+  pickerFocusSeen_ = focus;
+  pickerScroll_ = std::max(0.0f, std::min(pickerMaxScroll_, pickerScroll_));
+  /* ---- the card */
+  solid(0.0f, 0.0f, (float)vw, (float)vh, 0.0f, 0.0f, 0.0f, 0.55f);
+  pickerBox_ = {x, y, w, h};
+  mask9(pickerBox_, 1, 8.0f, canal(pal_.filo, 0), canal(pal_.filo, 1), canal(pal_.filo, 2), 1.0f);
+  mask9({x + 1.0f, y + 1.0f, w - 2.0f, h - 2.0f}, 1, 7.0f, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.98f);
+  mask9({x, y, 5.0f, h}, 0, 2.0f, accent[0], accent[1], accent[2], 1.0f);
+  fuente_ = bold;
+  textoCabe(p.title, x + pad, y + 24.0f, 20.0f, inner, ink[0], ink[1], ink[2], 1.0f);
+  fuente_ = regular;
+  float ly = y + 58.0f;
+  for (const std::string &l : intro) {
+    text(l, x + pad, ly, 13.5f, dim[0], dim[1], dim[2], 1.0f);
+    ly += 19.0f;
+  }
+  /* ---- the rows, clipped to their part */
+  const Rect clipBefore = recorte_;
+  const bool clippedBefore = hayRecorte_;
+  recorte_ = pickerList_, hayRecorte_ = true;
+  const float listTop = pickerList_.y - pickerScroll_;
+  for (size_t i = 0; i < p.rows.size(); i++) {
+    const Row &r = p.rows[i];
+    const Laid &l = laid[i];
+    const float ry = listTop + l.y;
+    if (ry + l.h < pickerList_.y || ry > pickerList_.y + pickerList_.h) continue;
+    const float rx = x + pad;
+    if (r.kind == Row::Heading) {
+      fuente_ = bold;
+      textoCabe(r.name, rx, ry + l.h - 22.0f, 12.5f, inner, accent[0], accent[1], accent[2], 1.0f);
+      solid(rx, ry + l.h - 4.0f, inner, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
+      continue;
+    }
+    if (r.kind == Row::Note) {
+      fuente_ = regular;
+      float ny = ry + 6.0f;
+      for (const std::string &s : l.lines) {
+        text(s, rx + markW, ny, noteSize, dim[0], dim[1], dim[2], 0.95f);
+        ny += notePitch;
+      }
+      continue;
+    }
+    /* an item: the whole row is its box */
+    const float rowH = r.line.empty() ? 36.0f : 50.0f;
+    const Rect box{x + pad - 8.0f, ry + 2.0f, inner + 16.0f, l.h - 4.0f};
+    const bool visible = box.y >= pickerList_.y - 1.0f && box.y + box.h <= pickerList_.y + pickerList_.h + 1.0f;
+    const bool hov = r.active && box.inside(mx_, my_) && pickerList_.inside(mx_, my_);
+    if (r.active && visible) pickerRows_[i] = box;
+    if (hov) mask9(box, 0, 6.0f, 1.0f, 1.0f, 1.0f, 0.05f);
+    /* its mark: a box to tick, or the link's arrow */
+    const float cy = ry + 0.5f * rowH;
+    if (r.mark == Row::Check) {
+      const Rect c{rx, std::floor(cy - 9.0f), 18.0f, 18.0f};
+      if (r.on) {
+        mask9(c, 0, 3.0f, accent[0], accent[1], accent[2], r.active ? 1.0f : 0.5f);
+        icono({c.x + 2.0f, c.y + 2.0f, 14.0f, 14.0f}, icoPalomita_, 0.07f, 0.06f, 0.10f, 1.0f);
+      } else {
+        mask9(c, 0, 3.0f, canal(pal_.filoCasilla, 0), canal(pal_.filoCasilla, 1), canal(pal_.filoCasilla, 2), r.active ? 1.0f : 0.4f);
+        mask9({c.x + 1.5f, c.y + 1.5f, c.w - 3.0f, c.h - 3.0f}, 0, 2.0f, canal(pal_.pozo, 0), canal(pal_.pozo, 1), canal(pal_.pozo, 2), 1.0f);
+      }
+    } else if (r.mark == Row::Link) {
+      icono({rx + 1.0f, std::floor(cy - 8.0f), 16.0f, 16.0f}, icoAdelante_, accent[0], accent[1], accent[2], 0.9f);
+    }
+    /* the pill on the right, then what fits of the name and its line */
+    float right = x + pad + inner;
+    if (!r.badge.empty()) {
+      fuente_ = regular;
+      const float bw = textWidth(r.badge, 12.0f) + 22.0f;
+      const Rect b{right - bw, std::floor(cy - 11.0f), bw, 22.0f};
+      const float *c = r.warn ? amber : r.ok ? green : dim;
+      mask9(b, 0, 11.0f, c[0], c[1], c[2], 0.16f);
+      text(r.badge, b.x + 0.5f * b.w, b.y + 4.0f, 12.0f, c[0], c[1], c[2], 1.0f, true);
+      right = b.x - 12.0f;
+    }
+    if (!r.action.empty()) {
+      fuente_ = regular;
+      const float aw = textWidth(r.action, 13.0f);
+      const float *c = r.on || r.mark == Row::Link ? accent : dim;
+      text(r.action, right - aw, cy - 8.0f, 13.0f, c[0], c[1], c[2], r.active ? 1.0f : 0.6f);
+      right -= aw + 14.0f;
+    }
+    const float nx = rx + markW, nw = std::max(60.0f, right - nx);
+    fuente_ = bold;
+    textoCabe(r.name, nx, r.line.empty() ? cy - 9.0f : ry + 7.0f, nameSize, nw, ink[0], ink[1], ink[2], r.active || r.mark == Row::NoMark ? 1.0f : 0.7f);
+    if (!r.line.empty()) {
+      fuente_ = regular;
+      textoCabe(r.line, nx, ry + 27.0f, lineSize, nw, dim[0], dim[1], dim[2], 0.95f);
+    }
+    /* a download: its bar along the bottom of the row (running without a known size: a piece that goes back and forth) */
+    if (r.percent >= 0) {
+      const float bx = nx, bw = x + pad + inner - nx, by = ry + rowH - 3.0f;
+      mask9({bx, by, bw, 4.0f}, 0, 2.0f, canal(pal_.control, 0), canal(pal_.control, 1), canal(pal_.control, 2), 1.0f);
+      if (r.percent <= 100) {
+        if (r.percent > 0) mask9({bx, by, std::max(4.0f, bw * (float)r.percent / 100.0f), 4.0f}, 0, 2.0f, accent[0], accent[1], accent[2], 1.0f);
+      } else {
+        const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const float f = (float)(0.5 + 0.5 * std::sin(t * 2.4)), pw = bw * 0.25f;
+        mask9({bx + (bw - pw) * f, by, pw, 4.0f}, 0, 2.0f, accent[0], accent[1], accent[2], 1.0f);
+      }
+    }
+    /* a third party's terms, in a box under it */
+    if (!l.notice.empty()) {
+      float ny = ry + rowH + 6.0f;
+      const float boxH = l.h - rowH - 12.0f;
+      mask9({nx - 10.0f, ny, x + pad + inner - nx + 10.0f, boxH}, 0, 5.0f, amber[0], amber[1], amber[2], 0.10f);
+      fuente_ = regular;
+      ny += 8.0f;
+      for (const auto &para : l.notice) {
+        for (const std::string &s : para) {
+          text(s, nx + 2.0f, ny, lineSize, ink[0], ink[1], ink[2], 0.92f);
+          ny += 17.0f;
+        }
+        ny += 8.0f;
+      }
+    }
+  }
+  recorte_ = clipBefore, hayRecorte_ = clippedBefore;
+  /* the list goes on below or above: a thin shadow at that edge */
+  if (pickerScroll_ > 0.5f) solid(pickerList_.x, pickerList_.y, pickerList_.w, 1.0f, 1.0f, 1.0f, 1.0f, 0.10f);
+  if (pickerScroll_ < pickerMaxScroll_ - 0.5f) solid(pickerList_.x, pickerList_.y + pickerList_.h - 1.0f, pickerList_.w, 1.0f, 1.0f, 1.0f, 1.0f, 0.10f);
+  /* ---- the line above the buttons and the buttons, at the bottom left */
+  fuente_ = regular;
+  ly = y + h - bottom + 14.0f;
+  for (const std::string &l : foot) {
+    text(l, x + pad, ly, 12.5f, dim[0], dim[1], dim[2], 0.95f);
+    ly += 18.0f;
+  }
+  const float by = y + h - 52.0f;
+  float bx = x + pad;
+  if (!p.main.empty()) {
+    pickerMain_ = {bx, by, std::max(120.0f, textWidth(p.main, 14.0f) + 40.0f), 34.0f};
+    const bool hov = pickerMain_.inside(mx_, my_);
+    mask9(pickerMain_, 0, 4.0f, canal(hov ? pal_.fuerteHov : pal_.fuerte, 0), canal(hov ? pal_.fuerteHov : pal_.fuerte, 1), canal(hov ? pal_.fuerteHov : pal_.fuerte, 2), 1.0f);
+    text(p.main, pickerMain_.x + 0.5f * pickerMain_.w, by + 8.0f, 14.0f, 1.0f, 1.0f, 1.0f, 1.0f, true);
+    bx += pickerMain_.w + 12.0f;
+  }
+  if (!p.skip.empty()) {
+    pickerSkip_ = {bx, by, std::max(92.0f, textWidth(p.skip, 14.0f) + 40.0f), 34.0f};
+    const bool hov = pickerSkip_.inside(mx_, my_);
+    mask9(pickerSkip_, 0, 4.0f, canal(hov ? pal_.controlHov : pal_.control, 0), canal(hov ? pal_.controlHov : pal_.control, 1), canal(hov ? pal_.controlHov : pal_.control, 2), 1.0f);
+    text(p.skip, pickerSkip_.x + 0.5f * pickerSkip_.w, by + 8.0f, 14.0f, ink[0], ink[1], ink[2], hov ? 1.0f : 0.88f, true);
   }
   fuente_ = font;
 }
@@ -4095,6 +4305,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     }
   }
   drawMakoOffer(vw, vh);   /* (1.98) on top of the whole panel */
+  drawPluginPicker(vw, vh);   /* (2.8.2) and the plugin picker of the first start */
 
   /* ---- the moment's notice, hanging below the pill ---- Before, it was a line at the bottom left, and it was placed with
      the window's REAL height instead of the virtual one: on the 2160 panel (scale 2) it fell off the screen and was never
@@ -6865,6 +7076,18 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   const float mx = mxa / sc_, my = mya / sc_;
   /* (1.98) the MAKO FG offer, on top of everything: until it is answered, nothing else is clicked */
   if (st_.makoOffer.on && makoBox_.w > 0.0f) return makoMain_.inside(mx, my) ? HitMakoInstall : makoSkip_.inside(mx, my) ? HitMakoSkip : HitMakoBox;
+  /* (2.8.2) and the first start's plugin picker the same way: a row (sub), its buttons, or the rest of the screen, which does nothing */
+  if (st_.picker.on && pickerBox_.w > 0.0f) {
+    if (pickerMain_.inside(mx, my)) return HitPickerMain;
+    if (pickerSkip_.inside(mx, my)) return HitPickerSkip;
+    if (pickerList_.inside(mx, my))
+      for (size_t k = 0; k < pickerRows_.size(); k++)
+        if (pickerRows_[k].w > 0.0f && pickerRows_[k].inside(mx, my)) {
+          if (sub) *sub = (int)k;
+          return HitPickerRow;
+        }
+    return HitPickerBox;
+  }
   if (st_.full3dHint && full3dHintBox_.inside(mx, my)) return HitFull3dHint;   /* (2.2) the Full 3D hint's card, over the panel */
   /* (v1.23) the preview's line, outside the column */
   if (rayaZona_.w > 0.0f && rayaZona_.inside(mx, my) && !panelCaja_.inside(mx, my)) return HitPanelRaya;
@@ -7180,6 +7403,10 @@ bool Hud::autodesplazar(float dt) {
 }
 
 void Hud::correr(float cuanto) {
+  if (st_.picker.on) {   /* (2.8.2) the plugin picker's rows, and nothing behind it */
+    pickerScroll_ = std::max(0.0f, std::min(pickerScroll_, pickerMaxScroll_) + cuanto);   /* the drawing keeps it under its end */
+    return;
+  }
   if (videoDropdownRow_ >= 0 && st_.desplegado == videoDropdownRow_) {
     st_.despCorrida[0] = std::clamp(st_.despCorrida[0] + cuanto, 0.0f, videoDropdownMaxScroll_);
     return;
@@ -7398,6 +7625,12 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
   /* a menu's slider: its whole row, the label and the value above the track included (the click only needs the track) */
   auto track = [&](const Rect &t) { return Rect{t.x - pad, t.y - 26.0f, t.w + 2.0f * pad, 38.0f}; };
   if (st_.panel) {
+    /* (2.8.2) the first start's plugin picker, on top of everything: only its rows and buttons until it is answered */
+    if (st_.picker.on && pickerBox_.w > 0.0f) {
+      for (size_t k = 0; k < pickerRows_.size(); k++) add(pickerRows_[k], HitPickerRow, 3, -1, (int)k);
+      add(pickerMain_, HitPickerMain, 3), add(pickerSkip_, HitPickerSkip, 3);
+      return v;
+    }
     /* an open list of options is the only thing reached until it closes (B) */
     if (st_.menuIdioma && !panelIdiomaOpc_.empty()) {
       for (size_t k = 0; k < panelIdiomaOpc_.size(); k++) add(panelIdiomaOpc_[k], HitPanelIdiomaOpcion, 12, -1, (int)k);
@@ -7669,6 +7902,24 @@ bool Hud::padMove(int dx, int dy) {
       st_.padHit = (int)HitPanelItem, st_.padItem = videoDropdownRow_, st_.padSub = 100 + i;
       return true;
     }
+    return false;
+  }
+  /* (2.8.2) the plugin picker's rows: up and down go row by row, also to those out of sight (the card scrolls to them); past the last
+     one, to the buttons */
+  if (st_.picker.on && t[(size_t)cur].hit == HitPickerRow && dy != 0) {
+    const auto &rows = st_.picker.rows;
+    int r = t[(size_t)cur].sub + dy;
+    while (r >= 0 && r < (int)rows.size() && !rows[(size_t)r].active) r += dy;
+    if (r >= 0 && r < (int)rows.size()) {
+      st_.padHit = (int)HitPickerRow, st_.padItem = -1, st_.padSub = r;
+      return true;
+    }
+    if (dy < 0) return false;
+    for (const PadTarget &x : t)
+      if (x.hit == HitPickerMain || x.hit == HitPickerSkip) {
+        padSetFocus(x);
+        return true;
+      }
     return false;
   }
   const int n = padfocus::next(padBoxes(t), cur, dx, dy);

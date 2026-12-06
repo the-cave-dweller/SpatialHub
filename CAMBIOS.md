@@ -3,6 +3,14 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.8.2 · Elige tus complementos al empezar
+
+- La primera vez que abres el panel en el escritorio sale una ventana para elegir qué complementos instalar. Arriba, «Lo esencial» con su tamaño y su estado: la red de profundidad (50 MB, ya marcada), el Neural Re-Detailer (se descarga de la página de su autor después de aceptar su aviso) y el modelo oficial de DLSS, que pones tú: descargas nvngx_dlssnr.dll, lo dejas en tu carpeta de Descargas, y al siguiente inicio SpatialHub lo extrae, te avisa y ya puedes borrar el archivo.
+- Debajo, los complementos por grupos: renderizado neuronal, efectos de shader, escalado, generación de cuadros, y escritorio y herramientas. Los nuestros dicen «Integrado»; los de otros autores que se pueden bajar tienen su casilla de «Descargar»; los que no (Neural Forge, lsfg-vk, vkBasalt, vkDaedalus) se detectan solo si están instalados y llevan «Descárgalo del desarrollador», que copia el enlace a su página.
+- Se maneja con el mando: la cruceta y la palanca mueven el foco, A marca y B es «Ahora no».
+- «Descargar lo elegido» arranca todo a la vez con su barra de progreso; puedes cerrar la ventana y las descargas siguen. Si eliges el Re-Detailer sin el complemento neuronal, se marca también el complemento y el modelo espera a que esté.
+- Sale una sola vez (si no hay `plugins.conf` ni la marca `first-run` en `~/.config/spatialhub`) y se puede saltar con «Ahora no»: todo lo que ofrece sigue en Ajustes › Complementos.
+
 ## Versión 2.8.0 · Complementos: un núcleo más ligero y lo demás aparte
 
 Primer paso para separar SpatialHub en un núcleo y complementos que se instalan o se quitan cuando quieras.

@@ -318,6 +318,7 @@ struct Entry {
   std::string display = "any";
   std::vector<std::string> requires_;
   std::string serveConfKey;  /* a feature that was on serve.conf's switch before it was a plugin: that key stays its switch (on unless `no`) */
+  std::vector<std::string> alsoIn;   /* (2.8.2) other categories the first-run picker lists it under too (MAKO also upscales) */
 };
 
 /* ours and the third-party tools SpatialHub works with. Plugin manifests installed that are not here are added by
@@ -361,6 +362,7 @@ inline std::vector<Entry> builtinEntries() {
                       Install::Download, "https://github.com/eugeniosegala/MAKO");
     m.downloadHow = "spatialhub mako install-layer";   /* tools/install-mako.sh: pinned release asset and SHA-256 */
     m.detect.layerEnv = {"ENABLE_MAKO"};
+    m.alsoIn = {SHP_CATEGORY_UPSCALING};
   }
   {
     Entry &f = theirs("neural-forge", "Neural Forge", "Renderizado neuronal y su propia generación de cuadros, de otro autor.", SHP_CATEGORY_NEURAL,

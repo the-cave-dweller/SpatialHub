@@ -306,6 +306,19 @@ bool debugOnlyInColumn();
 std::string hazAutoFirma(const Hud::State &st);
 /* for ctl hud: as if `texto` were being typed in the field `clave` */
 void probarEdicion(const std::string &clave, const std::string &texto);
+/* (2.8.2) the plugin picker of the first start (State::picker). `pickerDue`: it has not been shown (no plugins.conf and no `first-run` mark in
+   ~/.config/spatialhub; SPATIALHUB_PLUGIN_PICKER=1 brings it out anyway, =0 never). `pickerMarkShown` writes the mark once it is in sight.
+   `pickerStart` puts it up; `pickerAnswer` takes a click or A on it (HitPickerRow with its row, HitPickerMain, HitPickerSkip) and returns
+   true when it closed; `pickerTick`, a few times per second, starts what waited and says whether it must be painted again. `pickerDemo`
+   (ctl hud) paints it in a phase (choose, chosen, notice, working) without starting anything */
+bool pickerDue();
+std::string pickerMarkPath();
+void pickerMarkShown();
+void pickerStart(Hud::State &st);
+void pickerFill(Hud::State &st);
+bool pickerAnswer(Hud::State &st, int hit, int row, std::string *notice);
+bool pickerTick(Hud::State &st);
+void pickerDemo(Hud::State &st, const std::string &phase);
 
 }  /* namespace prefs */
 

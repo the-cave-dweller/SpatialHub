@@ -526,6 +526,31 @@ public:
       std::string error;       /* Failed: why, in the interface language */
     };
     MakoOffer makoOffer;
+    /* (2.8.2) the plugin picker of the first start (preferencias.cpp, «pickerStart»): a card over the panel with «Lo esencial» and the
+       catalogue by groups. Its rows are only what is painted; what each one does is the panel's (prefs::pickerAnswer). HitPickerRow
+       (sub = the row), HitPickerMain, HitPickerSkip */
+    struct PluginPicker {
+      struct Row {
+        enum Kind { Heading, Item, Note };
+        enum Mark { NoMark, Check, Link };
+        Kind kind = Item;
+        Mark mark = NoMark;
+        std::string name, line;   /* the name and one short line under it (dim) */
+        std::string badge;        /* the pill on the right: «Integrado», «Instalado», «50 MB»… */
+        std::string action;       /* the words next to the mark: «Descargar», «Descárgalo del desarrollador» */
+        bool on = false;          /* the mark is ticked */
+        bool active = false;      /* it takes the focus and A */
+        bool ok = false, warn = false;   /* the badge in green (installed) or amber (failed, a notice) */
+        int percent = -1;         /* a download: -1 none, 0..100 its bar, 101 running without a known size */
+        std::vector<std::string> notice;   /* paragraphs under the row (a third party's terms while they are being accepted) */
+      };
+      bool on = false;
+      std::vector<Row> rows;
+      std::string title, intro;   /* the card's title and the line under it */
+      std::string main, skip;     /* the buttons' words; empty: that button is not there */
+      std::string foot;           /* the dim line above the buttons */
+    };
+    PluginPicker picker;
     bool dlssLive = false;
     /* (2.7.3) where neural rendering acts in the game: the depth-source labels («DLSS», «Nativa») say it when it does. 0 it is not at
        work (or it is on the finished frame) · 1 before DLSS · 2 after DLSS · 3 on both sides (neural_where.h) */
@@ -781,6 +806,10 @@ public:
     HitMakoInstall,    /* (1.98) the MAKO FG offer (State::MakoOffer): its main button, the other one and the rest of the screen */
     HitMakoSkip,
     HitMakoBox,
+    HitPickerRow,      /* (2.8.2) the first start's plugin picker (State::PluginPicker): a row (sub), its two buttons and the rest */
+    HitPickerMain,
+    HitPickerSkip,
+    HitPickerBox,
     HitFull3dHint,     /* (2.2) the card of the hint inviting to try Full 3D mode (State::full3dHint): a click closes it */
     /* (v1.18) the frame generation: the menu, and its options: row * 8 + the option, from HitFgOpcion0. Row 5 is the button that
        installs MAKO FG. (v1.69) the FPS box is only looked at: the menu comes out of the right edge of the screen.
@@ -1347,6 +1376,12 @@ private:
       oemNo_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.45) the keys that take the mouse to the pill, in the middle, on opening */
   void drawMakoOffer(int vw, int vh);   /* (1.98) State::MakoOffer, over the panel */
   Rect makoBox_{-10.0f, -10.0f, 0.0f, 0.0f}, makoMain_{-10.0f, -10.0f, 0.0f, 0.0f}, makoSkip_{-10.0f, -10.0f, 0.0f, 0.0f};
+  void drawPluginPicker(int vw, int vh);   /* (2.8.2) State::PluginPicker, over the panel */
+  Rect pickerBox_{-10.0f, -10.0f, 0.0f, 0.0f}, pickerMain_{-10.0f, -10.0f, 0.0f, 0.0f}, pickerSkip_{-10.0f, -10.0f, 0.0f, 0.0f};
+  Rect pickerList_{-10.0f, -10.0f, 0.0f, 0.0f};   /* the part that scrolls */
+  std::vector<Rect> pickerRows_;                   /* by row; w = 0 out of sight or not clickable */
+  float pickerScroll_ = 0.0f, pickerMaxScroll_ = 0.0f;
+  int pickerFocusSeen_ = -1;                       /* the row the focus was on last frame: when it moves, it comes into view */
   void drawFpsPreview(const Rect &menu);   /* (v1.38) */
   void pillAccent(float out[3]) const;     /* (v1.40) */
 public:

@@ -5532,6 +5532,23 @@ static int cmdHudSelfTest(int argc, char **argv) {
       else if (m.rfind("failed", 0) == 0) in.error = std::string(idioma::tr("sin conexión: no se llegó a Hugging Face")) + " (curl 6)";
       makooffer::follow(offer, in, 0, 0);
     }
+    /* (2.8.2) ODYSSEYVK_HUD_PICKER=choose|chosen|notice|working: the first start's plugin picker in that phase (nothing is started);
+       ODYSSEYVK_HUD_PICKER_SCROLL=N scrolls its rows N points, ODYSSEYVK_HUD_PICKER_FOCUS=N puts the controller's ring on row N */
+    if (const char *pk = std::getenv("ODYSSEYVK_HUD_PICKER")) {
+      prefs::pickerDemo(hud.state(), pk);
+      /* ODYSSEYVK_HUD_PICKER_TAPS=2;2;main: those rows (or «main», «skip») answered first, as A or a click would */
+      if (const char *pt = std::getenv("ODYSSEYVK_HUD_PICKER_TAPS")) {
+        std::stringstream ss(pt);
+        for (std::string one; std::getline(ss, one, ';');) {
+          const int hit = one == "main" ? (int)Hud::HitPickerMain : one == "skip" ? (int)Hud::HitPickerSkip : (int)Hud::HitPickerRow;
+          const bool closed = prefs::pickerAnswer(hud.state(), hit, std::atoi(one.c_str()), nullptr);
+          std::printf("  picker %s: %s\n", one.c_str(), closed ? "closed" : hud.state().picker.main.c_str());
+        }
+      }
+      if (const char *ps = std::getenv("ODYSSEYVK_HUD_PICKER_SCROLL")) hud.correr((float)std::atof(ps));
+      if (const char *pf = std::getenv("ODYSSEYVK_HUD_PICKER_FOCUS"))
+        hud.state().pad = true, hud.state().padHit = (int)Hud::HitPickerRow, hud.state().padItem = -1, hud.state().padSub = std::atoi(pf);
+    }
     /* (2.2) ODYSSEYVK_HUD_FULL3D_AVISO=1: the hint inviting to try Full 3D mode (full3d_hint.h), at the first 3D monitor's chip */
     hud.state().full3dHint = std::getenv("ODYSSEYVK_HUD_FULL3D_AVISO") != nullptr;
     /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
