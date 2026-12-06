@@ -85,6 +85,10 @@ public:
     bool bgr = false;         /* the frames' bytes are B, G, R, A (a capture) and not R, G, B, A */
     bool wideSeeds = true;    /* each level starts from the 3x3 texels of the level before, not only the 2x2 nearest */
     bool fill = true;         /* pass 5 */
+    /* (2.6.20) the half that runs on another card (weft_remote.h): passes 2 to 5 alone. The luminance of each real frame
+       arrives by upload into lumaImage and the flow is read back from flowImage; it has no frames and no outputs, so `init`
+       takes no views and no count for it */
+    bool analysisOnly = false;
   };
   /* the caller's depth maps of the two real frames (their first channel; any size), written in turn like the frames */
   struct Depth {
@@ -106,11 +110,34 @@ public:
     device_ = VK_NULL_HANDLE;
     destroy();
   }
-  bool ready() const { return device_ != VK_NULL_HANDLE && !outputs_.empty(); }
+  bool ready() const { return device_ != VK_NULL_HANDLE && built_; }
 
   /* the analysis of a new real frame, already written to frames[newest] (and readable from a compute shader). The other
      one must hold the frame before it */
-  void recordAnalysis(VkCommandBuffer cb, int newest);
+  void recordAnalysis(VkCommandBuffer cb, int newest) {
+    recordLuma(cb, newest);
+    recordFlow(cb, newest);
+  }
+  /* (2.6.20) The analysis in its two halves, for when the second one runs on another card (weft_remote.h). recordLuma is pass
+     1 (and the pyramid down to the level the flow stops at, which is what recordGenerate reads): the card that holds the
+     frames does it, and its lumaImage(newest) is what crosses. recordFlow is the rest (passes 2 to 5), from the luminance of
+     both frames to flowImage. On the card with the frames it is also what is done when the other card's flow does not come:
+     `olderToo` then rebuilds the previous frame's pyramid, which was left at its luminance alone */
+  void recordLuma(VkCommandBuffer cb, int newest);
+  void recordFlow(VkCommandBuffer cb, int newest, bool olderToo = false);
+  /* gives its images their layout, the first time: for a caller that writes to one of them (an upload) before recording
+     anything else. recordLuma and recordFlow do it by themselves */
+  void recordFirst(VkCommandBuffer cb);
+  /* each real frame's luminance (R16F at lumaWidth x lumaHeight, in GENERAL): read back on one card, uploaded on the other */
+  VkImage lumaImage(int k) const { return pyramid_[k & 1].empty() ? VK_NULL_HANDLE : pyramid_[k & 1][0].image; }
+  int lumaWidth() const { return sizes_.empty() ? 0 : (int)sizes_[0].width; }
+  int lumaHeight() const { return sizes_.empty() ? 0 : (int)sizes_[0].height; }
+  /* (2.6.20) a third frame, one that waits to take the older one's place (FgVideo's, filling to the refresh): its luminance
+     can be made ahead, into an image of its own, so that its flow is measured on the other card while it waits. Right after
+     init; `frame` is its view, like the two of init */
+  bool addAhead(VkImageView frame, std::string *err);
+  void recordAheadLuma(VkCommandBuffer cb);
+  VkImage aheadLumaImage() const { return ahead_.image; }
   /* one generated frame at `t` (0 = the previous real frame, 1 = the newest) into output `index`; after recordAnalysis.
      It is left readable for a transfer or a shader */
   void recordGenerate(VkCommandBuffer cb, int newest, float t, uint32_t index);
@@ -145,12 +172,16 @@ private:
   VkDescriptorSet makeSet(const std::vector<VkImageView> &sampled, const std::vector<VkImageView> &stored,
                           const std::vector<VkImageView> &more = {});
   void run(VkCommandBuffer cb, Pass pass, VkDescriptorSet set, const Push &push);
+  void recordDown(VkCommandBuffer cb, int k, int l);
 
   VkPhysicalDevice phys_ = VK_NULL_HANDLE;
   VkDevice device_ = VK_NULL_HANDLE;
   Options options_;
   int w_ = 0, h_ = 0, flowW_ = 0, flowH_ = 0, depthW_ = 0, depthH_ = 0;
   bool fresh_ = true;   /* its images have not been given their layout yet */
+  bool built_ = false;  /* init went through */
+  Texture ahead_;       /* the waiting frame's luminance (addAhead) */
+  VkDescriptorSet aheadSet_ = VK_NULL_HANDLE;
   std::vector<VkExtent2D> sizes_;           /* of each pyramid level */
   std::vector<Texture> all_;                /* everything made, to destroy it */
   std::vector<Texture> pyramid_[2];         /* luminance of each real frame, by level */

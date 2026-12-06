@@ -80,9 +80,11 @@ VkDescriptorSet Weft::makeSet(const std::vector<VkImageView> &sampled, const std
 bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkImageView frames[2], uint32_t outputs,
                 const Options &options, std::string *err, const Depth *depth) {
   destroy();
-  if (w < 64 || h < 64 || outputs < 1) return fail(err, "Weft: frame too small");
+  const bool whole = !options.analysisOnly;   /* with the frames and the outputs; if not, the flow alone (weft_remote.h) */
+  if (!whole) outputs = 0;
+  if (w < 64 || h < 64 || (whole && (outputs < 1 || !frames))) return fail(err, "Weft: frame too small");
   phys_ = phys, device_ = device, w_ = w, h_ = h, options_ = options, fresh_ = true;
-  const bool guided = depth && depth->views[0] && depth->views[1] && depth->w > 0 && depth->h > 0;
+  const bool guided = whole && depth && depth->views[0] && depth->views[1] && depth->w > 0 && depth->h > 0;
   depthW_ = guided ? depth->w : 0, depthH_ = guided ? depth->h : 0;
   auto broken = [&](const char *what) {
     if (err && err->empty()) *err = what;
@@ -162,19 +164,22 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
   rough_.resize((size_t)count), median_.resize((size_t)count), flow_.resize((size_t)count);
   for (int l = 0; l < count; l++) {
     const int sw = (int)sizes_[(size_t)l].width, sh = (int)sizes_[(size_t)l].height;
+    /* (2.6.20) each frame's luminance can cross to another card: read back here, or uploaded here (weft_remote.h) */
+    const VkImageUsageFlags crosses = l == 0 ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0;
     for (int k = 0; k < 2; k++) {
-      if (!makeTexture(pyramid_[k][(size_t)l], VK_FORMAT_R16_SFLOAT, sw, sh, 0, err)) return broken("");
+      if (!makeTexture(pyramid_[k][(size_t)l], VK_FORMAT_R16_SFLOAT, sw, sh, crosses, err)) return broken("");
       if (guided && !makeTexture(guide_[k][(size_t)l], VK_FORMAT_R16_SFLOAT, sw, sh, 0, err)) return broken("");
     }
     if (l < last) continue;
     if (!makeTexture(rough_[(size_t)l], VK_FORMAT_R16G16B16A16_SFLOAT, sw, sh, 0, err) ||
         !makeTexture(median_[(size_t)l], VK_FORMAT_R16G16B16A16_SFLOAT, sw, sh, 0, err) ||
-        !makeTexture(flow_[(size_t)l], VK_FORMAT_R16G16B16A16_SFLOAT, sw, sh, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, err))
+        !makeTexture(flow_[(size_t)l], VK_FORMAT_R16G16B16A16_SFLOAT, sw, sh,
+                     VK_IMAGE_USAGE_TRANSFER_SRC_BIT | (l == last ? VK_IMAGE_USAGE_TRANSFER_DST_BIT : 0), err))
       return broken("");
   }
   flowLast_ = flow_[(size_t)last].image;
-  if (!makeTexture(offsets_, VK_FORMAT_R16G16B16A16_SFLOAT, flowW_, flowH_, 0, err) ||
-      !makeTexture(weights_, VK_FORMAT_R8G8B8A8_UNORM, flowW_, flowH_, 0, err))
+  if (whole && (!makeTexture(offsets_, VK_FORMAT_R16G16B16A16_SFLOAT, flowW_, flowH_, 0, err) ||
+                !makeTexture(weights_, VK_FORMAT_R8G8B8A8_UNORM, flowW_, flowH_, 0, err)))
     return broken("");
   outputs_.resize(outputs), depthOutputs_.resize(guided ? outputs : 0);
   for (Texture &o : outputs_)
@@ -190,8 +195,10 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
     const std::vector<Texture> &newer = pyramid_[k], &older = pyramid_[1 - k];
     /* what tells two surfaces apart: the depth maps' pyramid if there is one, the luminance if not */
     const std::vector<Texture> &guideNewer = guided ? guide_[k] : pyramid_[k], &guideOlder = guided ? guide_[1 - k] : pyramid_[1 - k];
-    lumaSet_[k] = makeSet({frames[k]}, {newer[0].view});
-    allSets = allSets && lumaSet_[k];
+    if (whole) {
+      lumaSet_[k] = makeSet({frames[k]}, {newer[0].view});
+      allSets = allSets && lumaSet_[k];
+    }
     if (guided) allSets = (guideLumaSet_[k] = makeSet({depth->views[k]}, {guide_[k][0].view})) && allSets;
     downSet_[k].assign((size_t)count, VK_NULL_HANDLE), guideDownSet_[k].assign((size_t)count, VK_NULL_HANDLE);
     searchSet_[k].assign((size_t)count, VK_NULL_HANDLE), polishSet_[k].assign((size_t)count, VK_NULL_HANDLE);
@@ -210,6 +217,7 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
                                        {flow_[(size_t)l].view}, {guideOlder[up].view, guideNewer[up].view});
       allSets = allSets && searchSet_[k][(size_t)l] && polishSet_[k][(size_t)l] && fillSet_[k][(size_t)l];
     }
+    if (!whole) continue;
     projectSet_[k] = makeSet({flow_[(size_t)last].view, older[(size_t)last].view, newer[(size_t)last].view}, {offsets_.view, weights_.view});
     allSets = allSets && projectSet_[k];
     composeSet_[k].resize(outputs), depthComposeSet_[k].resize(guided ? outputs : 0);
@@ -220,7 +228,15 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
     }
   }
   if (!allSets) return broken("Weft: descriptor sets");
+  built_ = true;
   return true;
+}
+
+bool Weft::addAhead(VkImageView frame, std::string *err) {
+  if (!ready() || options_.analysisOnly || !frame || !fresh_ || ahead_.image) return fail(err, "Weft: the waiting frame's luminance is asked for right after init");
+  if (!makeTexture(ahead_, VK_FORMAT_R16_SFLOAT, (int)sizes_[0].width, (int)sizes_[0].height, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, err)) return false;
+  aheadSet_ = makeSet({frame}, {ahead_.view});
+  return aheadSet_ ? true : fail(err, "Weft: descriptor sets");
 }
 
 void Weft::destroy() {
@@ -245,7 +261,8 @@ void Weft::destroy() {
     fillSet_[k].clear(), composeSet_[k].clear(), depthComposeSet_[k].clear();
   }
   for (int i = 0; i < kPasses; i++) pipelines_[i] = VK_NULL_HANDLE, modules_[i] = VK_NULL_HANDLE;
-  offsets_ = weights_ = Texture{};
+  offsets_ = weights_ = ahead_ = Texture{};
+  aheadSet_ = VK_NULL_HANDLE, built_ = false;
   flowLast_ = VK_NULL_HANDLE;
   pool_ = VK_NULL_HANDLE, pipelineLayout_ = VK_NULL_HANDLE, layout_ = VK_NULL_HANDLE, sampler_ = VK_NULL_HANDLE;
   device_ = VK_NULL_HANDLE, phys_ = VK_NULL_HANDLE;
@@ -265,23 +282,62 @@ void Weft::run(VkCommandBuffer cb, Pass pass, VkDescriptorSet set, const Push &p
                        nullptr, 0, nullptr);
 }
 
-void Weft::recordAnalysis(VkCommandBuffer cb, int newest) {
+void Weft::recordFirst(VkCommandBuffer cb) {
+  if (!ready() || !fresh_) return;
+  fresh_ = false;
+  std::vector<VkImageMemoryBarrier> first;
+  for (const Texture &t : all_) {
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, b.image = t.image;
+    b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    first.push_back(b);
+  }
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
+                       (uint32_t)first.size(), first.data());
+}
+
+/* one level of a frame's pyramid from the level before it (and its depth guide's, if there is one) */
+void Weft::recordDown(VkCommandBuffer cb, int k, int l) {
+  Push p{};
+  p.size[0] = (int32_t)sizes_[(size_t)l].width, p.size[1] = (int32_t)sizes_[(size_t)l].height;
+  p.other[0] = (int32_t)sizes_[(size_t)l - 1].width, p.other[1] = (int32_t)sizes_[(size_t)l - 1].height;
+  run(cb, kDown, downSet_[k][(size_t)l], p);
+  if (!guide_[0].empty()) run(cb, kDown, guideDownSet_[k][(size_t)l], p);
+}
+
+void Weft::recordLuma(VkCommandBuffer cb, int newest) {
+  if (!ready() || options_.analysisOnly) return;
+  const int k = newest & 1;
+  recordFirst(cb);
+  const int count = (int)sizes_.size();
+  const int last = std::max(0, std::min(options_.flowLevel, count - 1));
+  Push p{};
+  p.size[0] = (int32_t)sizes_[0].width, p.size[1] = (int32_t)sizes_[0].height;
+  p.other[0] = w_, p.other[1] = h_, p.f[0] = options_.bgr ? 1.0f : 0.0f;
+  run(cb, kLuma, lumaSet_[k], p);
+  if (!guide_[0].empty()) {
+    p.other[0] = depthW_, p.other[1] = depthH_, p.f[0] = 2.0f;
+    run(cb, kLuma, guideLumaSet_[k], p);
+  }
+  /* down to the level the flow stops at: recordGenerate reads both frames there */
+  for (int l = 1; l <= last; l++) recordDown(cb, k, l);
+}
+
+void Weft::recordAheadLuma(VkCommandBuffer cb) {
+  if (!ready() || !aheadSet_) return;
+  recordFirst(cb);
+  Push p{};
+  p.size[0] = (int32_t)sizes_[0].width, p.size[1] = (int32_t)sizes_[0].height;
+  p.other[0] = w_, p.other[1] = h_, p.f[0] = options_.bgr ? 1.0f : 0.0f;
+  run(cb, kLuma, aheadSet_, p);
+}
+
+void Weft::recordFlow(VkCommandBuffer cb, int newest, bool olderToo) {
   if (!ready()) return;
   const int k = newest & 1;
-  if (fresh_) {
-    fresh_ = false;
-    std::vector<VkImageMemoryBarrier> first;
-    for (const Texture &t : all_) {
-      VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-      b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-      b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, b.image = t.image;
-      b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-      b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-      first.push_back(b);
-    }
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
-                         (uint32_t)first.size(), first.data());
-  }
+  recordFirst(cb);
   const int count = (int)sizes_.size();
   const int last = std::max(0, std::min(options_.flowLevel, count - 1));
   const bool guided = !guide_[0].empty();
@@ -290,21 +346,11 @@ void Weft::recordAnalysis(VkCommandBuffer cb, int newest) {
     p.size[0] = (int32_t)sizes_[(size_t)l].width, p.size[1] = (int32_t)sizes_[(size_t)l].height;
     return p;
   };
-  {
-    Push p = sized(0);
-    p.other[0] = w_, p.other[1] = h_, p.f[0] = options_.bgr ? 1.0f : 0.0f;
-    run(cb, kLuma, lumaSet_[k], p);
-    if (guided) {
-      p.other[0] = depthW_, p.other[1] = depthH_, p.f[0] = 2.0f;
-      run(cb, kLuma, guideLumaSet_[k], p);
-    }
-  }
-  for (int l = 1; l < count; l++) {
-    Push p = sized(l);
-    p.other[0] = (int32_t)sizes_[(size_t)l - 1].width, p.other[1] = (int32_t)sizes_[(size_t)l - 1].height;
-    run(cb, kDown, downSet_[k][(size_t)l], p);
-    if (guided) run(cb, kDown, guideDownSet_[k][(size_t)l], p);
-  }
+  /* the rest of the newest frame's pyramid: recordLuma left it at the level the flow stops at; on the card without the
+     frames, where the luminance came by upload, all of it. And the older frame's, when it was left at its luminance */
+  for (int l = options_.analysisOnly ? 1 : last + 1; l < count; l++) recordDown(cb, k, l);
+  if (olderToo)
+    for (int l = options_.analysisOnly ? 1 : last + 1; l < count; l++) recordDown(cb, 1 - k, l);
   const float smoothness = 0.004f;
   /* the median and then the filling of one level: the level's flow, for the next level, the polish or the generated frames */
   auto settle = [&](int l) {
