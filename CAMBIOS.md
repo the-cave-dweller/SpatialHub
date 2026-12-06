@@ -15,6 +15,11 @@ Pide el complemento SpatialHub Neural 0.4.2.
 - Al pie de la raya, cada lado dice qué modelo o aspecto lleva.
 - Cada modelo corre solo en su lado de la raya (con un pequeño margen) y con su propio historial: dos modelos cuestan poco más que uno, no el doble. Mientras la raya se mueve, el lado que aún no está preparado se ve como llega; al pararla, cada uno ocupa el suyo.
 
+## Versión 2.7.11 · Las ventanas que asoman sobre el vídeo pasan detrás
+
+- En un vídeo en 3D, una ventana que estaba a caballo entre el monitor 3D y el de al lado (con la mayor parte en el otro) se quedaba por encima del navegador. El visor seguía mostrando el vídeo entero, pero el ratón llegaba a esa ventana y no al vídeo: en YouTube no aparecían los controles de la esquina inferior derecha (ajustes, minirreproductor, modo cine, pantalla completa). Pasó con la ventana de Neural Forge.
+- Ahora pasa detrás del visor cualquier ventana que toque el vídeo, esté donde esté su centro, y vuelve a su sitio al terminar la sesión, como las demás.
+
 ## Versión 2.7.9 · Detalle donde miras: la red completa donde miras y más ligera hacia los lados
 
 Pide el complemento SpatialHub Neural 0.4.1.
