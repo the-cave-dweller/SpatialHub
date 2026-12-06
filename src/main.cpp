@@ -41,6 +41,7 @@
 #include "mako.h"   /* (v1.18) `odysseyvk mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `odysseyvk efectos`: the ReShade effects */
+#include "neural_model.h"   /* (2.6.19) `spatialhub neural status`: the model the user extracted */
 #include "efectos_vk.h"
 #include "bandeja.h"
 #include "ddc.h"
@@ -4383,6 +4384,52 @@ static int cmdPruebaEfectos(int argc, char **argv) {
   dev.destroyImg(fuente);
   if (prof.valid()) dev.destroyImg(prof);
   return rc;
+}
+
+/* ---- (2.6.19) `spatialhub neural status [full|small] [--verify]` ---- Groundwork for a neural pass of our own (Rodolfo:
+   «puede extraer el oficial como neuralforge», «no los distribuye, el usuario lo pone»): says whether a model THE USER
+   extracted from their own nvngx_dlssnr.dll is on this machine, where, what it came from and whether it is whole
+   (neural_model.h). It runs nothing and fetches nothing. `--verify` also hashes every stage file (it reads 148 MB).
+   Returns 0 with a whole model, 1 without */
+static int cmdNeural(int argc, char **argv) {
+  std::string network = "full";
+  bool check = false, known = argc >= 1 && std::strcmp(argv[0], "status") == 0;
+  for (int i = 1; i < argc && known; i++) {
+    const std::string a = argv[i];
+    if (a == "full" || a == "small") network = a;
+    else if (a == "--verify") check = true;
+    else known = false;
+  }
+  if (!known) {
+    std::fprintf(stderr, "usage: spatialhub neural status [full|small] [--verify]\n");
+    return 2;
+  }
+  const char *home = std::getenv("HOME"), *data = std::getenv("XDG_DATA_HOME"), *named = std::getenv("SPATIALHUB_NEURAL_MODEL");
+  std::vector<std::string> looked;
+  neuralmodel::Model m =
+      neuralmodel::find(neuralmodel::candidates(network, home ? home : "", data ? data : "", named ? named : ""), &looked);
+  if (!m.found) {
+    std::printf("[neural] no «%s» model on this machine. SpatialHub does not include NVIDIA's network and does not download it.\n",
+                network.c_str());
+    std::printf("[neural] It uses one you extracted from your own nvngx_dlssnr.dll (Neural Forge: Setup, «Extract from DLL», or\n"
+                "[neural] `neural-forge-cli extract-model DIR`), looked for in:\n");
+    for (const std::string &dir : looked) std::printf("[neural]   %s\n", dir.c_str());
+    return 1;
+  }
+  std::printf("[neural] «%s» model in %s (%s)\n", m.network.empty() ? network.c_str() : m.network.c_str(), m.dir.c_str(),
+              m.origin == "neural-forge" ? "Neural Forge's extraction, used where it is" : m.origin == "spatialhub" ? "SpatialHub's folder"
+                                                                                                                 : "named by SPATIALHUB_NEURAL_MODEL");
+  std::printf("[neural] from %s build %s · %zu stages, %d tensors, %.1f MB\n", m.sourceFile.empty() ? "?" : m.sourceFile.c_str(),
+              m.build.empty() ? "?" : m.build.c_str(), m.stages.size(), m.tensors, (double)m.bytes / 1e6);
+  if (m.whole && check) neuralmodel::verify(m);
+  if (!m.whole) {
+    std::printf("[neural] not usable: %s. Extract it again.\n", m.problem.c_str());
+    return 1;
+  }
+  std::printf("[neural] %s\n", check ? "every stage file matches the SHA-256 of its manifest"
+                                     : "every stage file is there with its size (--verify also checks their SHA-256)");
+  std::printf("[neural] nothing runs it yet: this only finds and checks the model\n");
+  return 0;
 }
 
 static int cmdMako(int argc, char **argv) {
@@ -12268,6 +12315,7 @@ int main(int argc, char **argv) {
     return cmdIntegraciones(argc - 2, argv + 2);
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
   if (cmd == "efectos") return cmdEfectos(argc - 2, argv + 2);
+  if (cmd == "neural") return cmdNeural(argc - 2, argv + 2);   /* (2.6.19) */
   if (cmd == "planos")
     return cmdPlanos(argc - 2, argv + 2);
   if (cmd == "mapa")
