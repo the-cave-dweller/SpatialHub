@@ -8,6 +8,12 @@
          (what they cover and uncover), and a still bar on top, like a game's HUD
      weft_test clip RAWDIR FRAMES WIDTH HEIGHT OUTDIR [SAVE_FROM SAVE_COUNT]
          RAWDIR/001.rgba, 002.rgba...: every even frame is left out and generated from its two neighbours
+     weft_test carry RAWDIR FRAMES WIDTH HEIGHT
+         (2.7.5) the flow as the motion of a HISTORY (the neural pass in the viewer, src/neural_stage.h, which hands the network's
+         previous answer on along it): for each frame and the one before, the flow's last two channels say where each texel
+         came from; the frame before is read there and compared with the new one. Printed per pair: the mean difference
+         with that carry and without it (0 to 255), and how many texels the carry leaves worse than not moving at all.
+         The frames are given at the size the stage analyses them at (about 540 rows)
      weft_test compare WIDTH HEIGHT A.rgba B.rgba
          the two measures between two frames (to measure another generator's output with the same ruler)
      weft_test png WIDTH HEIGHT FILE.rgba...
@@ -402,7 +408,7 @@ struct Bench {
     for (Image &i : in) i = frameImage(g, w, h);
     if (guided)
       for (Image &i : depthIn) i = frameImage(g, w, h);
-    stage = staging(g, (VkDeviceSize)w * h * 4);
+    stage = staging(g, (VkDeviceSize)w * h * 8);   /* a frame, or the flow in halves (carry) */
     Weft::Options o;
     if (const char *e = std::getenv("WEFT_ROWS")) o.analysisRows = std::atoi(e);
     if (const char *e = std::getenv("WEFT_LEVEL")) o.flowLevel = std::atoi(e);
@@ -483,6 +489,29 @@ struct Bench {
     }
     if (depthOut && fg.hasDepth()) *depthOut = download(fg.depthOutput(0), w, h);
     return download(fg.output(0), w, h);
+  }
+  /* (2.7.5) the flow from `a` to `b` as Weft leaves it (RGBA16F, flowWidth x flowHeight): b's analysis against a */
+  std::vector<float> flowBetween(const Frame &a, const Frame &b) {
+    upload(a, 0);
+    if (first) upload(b, 1);
+    first = false;
+    begin(g);
+    fg.recordAnalysis(g.cb, 0);
+    finish(g);
+    upload(b, 1);
+    begin(g);
+    fg.recordAnalysis(g.cb, 1);
+    analysis.push_back(finish(g) * 1000);
+    const int fw = fg.flowWidth(), fh = fg.flowHeight();
+    begin(g);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)fw, (uint32_t)fh, 1};
+    vkCmdCopyImageToBuffer(g.cb, fg.flowImage(), VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    finish(g);
+    const uint16_t *half = (const uint16_t *)stage.bytes;
+    std::vector<float> flow((size_t)fw * fh * 4);
+    for (size_t i = 0; i < flow.size(); i++) flow[i] = halfToFloat(half[i]);
+    return flow;
   }
   void times() {
     auto median = [](std::vector<double> v) {
@@ -1467,6 +1496,57 @@ int main(int argc, char **argv) {
       std::printf("depth map of the generated frame: Weft's PSNR %.2f dB · the newest real frame's %.2f dB · the two blended %.2f dB\n",
                   psnr(depthOwn, depthTruth), psnr(depthB, depthTruth), psnr(blend(depthA, depthB), depthTruth));
     }
+    bench.times();
+    return 0;
+  }
+  if (mode == "carry" && argc >= 6) {
+    const std::string raw = argv[2];
+    const int frames = std::atoi(argv[3]), w = std::atoi(argv[4]), h = std::atoi(argv[5]);
+    Bench bench;
+    bench.start(w, h);
+    const int fw = bench.fg.flowWidth(), fh = bench.fg.flowHeight();
+    auto path = [&](int i) {
+      char name[600];
+      std::snprintf(name, sizeof name, "%s/%03d.rgba", raw.c_str(), i);
+      return std::string(name);
+    };
+    double sumCarried = 0, sumStill = 0, sumWorse = 0, sumSpeed = 0;
+    int n = 0;
+    Frame before = load(path(1), w, h);
+    for (int i = 2; i <= frames; i++, n++) {
+      const Frame now = load(path(i), w, h);
+      const std::vector<float> flow = bench.flowBetween(before, now);
+      double carried = 0, still = 0, speed = 0;
+      long worse = 0;
+      for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+          /* this texel's flow (the nearest of the flow's own grid), in parts of the picture, as the pass uses it */
+          const int fx = std::min(fw - 1, x * fw / w), fy = std::min(fh - 1, y * fh / h);
+          const float *f = &flow[((size_t)fy * fw + fx) * 4];
+          const float px = (float)x + f[2] * (float)w / (float)fw, py = (float)y + f[3] * (float)h / (float)fh;
+          speed += std::sqrt(f[2] * f[2] + f[3] * f[3]) * (double)w / fw;
+          const float cx = std::min((float)w - 1.001f, std::max(0.0f, px)), cy = std::min((float)h - 1.001f, std::max(0.0f, py));
+          const int x0 = (int)cx, y0 = (int)cy;
+          const float ax = cx - (float)x0, ay = cy - (float)y0;
+          double dc = 0, ds = 0;
+          for (int k = 0; k < 3; k++) {
+            const auto at = [&](int xx, int yy) { return (float)before[((size_t)yy * w + xx) * 4 + (size_t)k]; };
+            const float was = (at(x0, y0) * (1 - ax) + at(x0 + 1, y0) * ax) * (1 - ay) + (at(x0, y0 + 1) * (1 - ax) + at(x0 + 1, y0 + 1) * ax) * ay;
+            const float is = (float)now[((size_t)y * w + x) * 4 + (size_t)k];
+            dc += std::fabs(was - is), ds += std::fabs((float)before[((size_t)y * w + x) * 4 + (size_t)k] - is);
+          }
+          carried += dc / 3, still += ds / 3;
+          if (dc > ds + 3.0) worse++;
+        }
+      const double pixels = (double)w * h;
+      std::printf("frames %03d-%03d: carried along the flow %.3f · not carried %.3f (of 255) · worse than still on %.2f %% of the texels · mean speed %.2f texels\n", i - 1, i,
+                  carried / pixels, still / pixels, 100.0 * (double)worse / pixels, speed / pixels);
+      sumCarried += carried / pixels, sumStill += still / pixels, sumWorse += 100.0 * (double)worse / pixels, sumSpeed += speed / pixels;
+      before = now;
+    }
+    if (n == 0) die("not enough frames");
+    std::printf("mean of %d pairs: carried along the flow %.3f · not carried %.3f (of 255) · worse than still on %.2f %% of the texels · mean speed %.2f texels\n", n,
+                sumCarried / n, sumStill / n, sumWorse / n, sumSpeed / n);
     bench.times();
     return 0;
   }

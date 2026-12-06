@@ -7,6 +7,7 @@
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -40,6 +41,20 @@ public:
                     int gpuIndex = -1, const std::string &pciPreferida = std::string());
   void destroy();
   bool ok() const { return device_ != VK_NULL_HANDLE; }
+  /* (2.7.5) WHAT A PLUGIN'S MODULE NEEDS TURNED ON IN THE DEVICE (neural_viewer.h, ShvDeviceRequest). The card is chosen
+     inside createDevice, so the module is asked there, through `ask`, with the card taken: it names extensions and a
+     chain of feature structs. The extensions go in if the card has them all. Of the chain, the structs of the types this
+     device passes itself (VkPhysicalDeviceFeatures2, and Vulkan 1.1, 1.2 and 1.3's) come first and are merged into ours,
+     every feature they set turned on; the module's own structs after them are linked in as they are. Nothing is written
+     into the chain. If the device cannot be made that way it is made as always, and wishGranted() says no */
+  struct Wish {
+    std::vector<const char *> extensions;
+    const void *features = nullptr;
+  };
+  void askBeforeDevice(std::function<void(VkInstance, VkPhysicalDevice, Wish &)> ask) { ask_ = std::move(ask); }
+  bool wishGranted() const { return wishGranted_; }
+  /* the extensions the device was made with */
+  const std::vector<std::string> &deviceExtensions() const { return enabledExtensions_; }
   /* (2.6.17) shaderStorageImageExtendedFormats is on: compute shaders can write R16F (weft.h) */
   bool storageExtendedFormats() const { return storageExtendedFormats_; }
   /* (2.6.17) VK_KHR_present_id and VK_KHR_present_wait are on: a present can be waited for until it is on screen */
@@ -112,6 +127,9 @@ private:
   VkPhysicalDevice phys_ = VK_NULL_HANDLE;
   VkDevice device_ = VK_NULL_HANDLE;
   bool storageExtendedFormats_ = false, presentWait_ = false;
+  std::function<void(VkInstance, VkPhysicalDevice, Wish &)> ask_;
+  bool wishGranted_ = false;
+  std::vector<std::string> enabledExtensions_;
   VkDeviceSize hostPointerAlign_ = 0;
   VkQueue queue_ = VK_NULL_HANDLE;
   uint32_t qFamily_ = 0;

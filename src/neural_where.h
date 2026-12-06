@@ -21,6 +21,19 @@
 namespace neuralwhere {
 
 enum class At { Off = 0, Before = 1, After = 2, Both = 3 };
+/* (2.7.5) who acts inside the game, wherever in the frame: for the viewer's own neural pass, which stands aside for either
+   (neural_viewer_host.h). Neural Forge on the finished frame counts here, where the labels leave it out */
+enum class Who { Nobody = 0, Ours = 1, Forge = 2 };
+inline Who who(const neuralswitch::Plugin &plugin, const nfctl::Now &forge) {
+  if (plugin.found && plugin.holding) return Who::Ours;
+  switch (forge.acting) {
+    case nfctl::Acting::BeforeDlss:
+    case nfctl::Acting::AfterDlss:
+    case nfctl::Acting::BeforeAndAfter:
+    case nfctl::Acting::FinishedFrame: return Who::Forge;
+    default: return Who::Nobody;
+  }
+}
 
 /* PURE: where the neural rendering acts, from what each renderer says. `plugin`: SpatialHub's status (found = false: none);
    `forge`: what Neural Forge's status says it does (nfctl::Now; NoGame when it was not asked) */
@@ -41,6 +54,7 @@ struct Poller {
   std::string app;                    /* the game's id, as its status file says it («730390»), or empty for any */
   long pid = 0;                       /* the game's process, to know what it was opened with */
   std::atomic<int> value{0};
+  std::atomic<int> inside{0};         /* (2.7.5) Who */
   std::atomic<double> askedAt{-1e9};
   std::atomic<bool> running{false};
 };
@@ -53,7 +67,7 @@ inline void loop() {
   for (;;) {
     std::this_thread::sleep_for(std::chrono::seconds(1));
     if (detail::seconds() - p.askedAt.load() > 5.0) {   /* nobody looks at the label: nothing is asked of anything */
-      p.value.store(0);
+      p.value.store(0), p.inside.store(0);
       continue;
     }
     std::string app;
@@ -70,6 +84,7 @@ inline void loop() {
       if (process > 0 && !nfctl::cli().empty() && neuralswitch::loadedIn(process).forge) forge = nfctl::nowOf(nfctl::status(0.0));
     }
     p.value.store((int)decide(plugin, forge));
+    p.inside.store((int)who(plugin, forge));
   }
 }
 }  // namespace detail
@@ -85,6 +100,13 @@ inline At now(const std::string &app, long pid) {
   p.askedAt.store(detail::seconds());
   if (!p.running.exchange(true)) std::thread(detail::loop).detach();
   return (At)p.value.load();
+}
+
+/* (2.7.5) the same question for the viewer's own neural pass: who acts inside the game `app` running as `pid`, from what the
+   thread last saw. It keeps the thread looking, as now() does */
+inline Who insideNow(const std::string &app, long pid) {
+  now(app, pid);
+  return (Who)detail::poller().inside.load();
 }
 
 }  // namespace neuralwhere

@@ -89,6 +89,7 @@
 #include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
 #include "vkui.h"
 #include "neural_where.h"   /* (2.7.3) where neural rendering acts, for the depth-source labels */
+#include "neural_stage.h"   /* (2.7.5) the neural plugin's pass in the viewer: the desktop, videos and any game */
 #include "gamepad.h"   /* (1.98) the controller opens the hub with its central button */
 #include "pad_profiles.h"
 #include "pad_guide.h"
@@ -4579,6 +4580,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   }
 
   VkDev dev;
+  /* (2.7.5) the neural plugin's viewer module, if it is installed (neural_stage.h): it says what this device needs before
+     the device is made, and stops before the device goes */
+  NeuralStage neuralStage;
   if (!dev.init(instExts, &err)) {
     std::fprintf(stderr, "[error] Vulkan: %s\n", err.c_str());
     glfwDestroyWindow(win);
@@ -4646,6 +4650,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     std::fflush(stdout);
   }
+  neuralStage.attach(dev);
   if (!dev.createDevice({"VK_KHR_swapchain"}, surface, &err, -1, pciMonitor)) {
     std::fprintf(stderr, "[error] dispositivo Vulkan: %s\n", err.c_str());
     vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
@@ -4709,7 +4714,39 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   bool fgFill = false;
   int fgEvery = 1;   /* filling: a frame for each refresh, or for one in two (the target chosen on a screen that is not a CRT) */
   /* a new real frame (the one that just entered the lattice), to MAKO FG or to Weft */
+  /* (2.7.5) THE NEURAL PASS (neural_stage.h), first of all on a frame that has just arrived: what it makes takes the source's
+     place before frame generation is given it, so Weft's and MAKO FG's frames are generated from the edited ones and carry
+     the edit along their own flow: one run of the network per SOURCE frame. What the viewer is over says whose settings
+     hold: the desktop's, a video's or a game's (SPATIALHUB_NEURAL_VIEWER_CONTENT says it for a test) */
+  if (neuralStage.start(dev)) wv.setNeuralStage(&neuralStage);
+  auto neuralContent = [&]() -> int {
+    static const int forced = [] {
+      const char *e = std::getenv("SPATIALHUB_NEURAL_VIEWER_CONTENT");
+      return !e ? -2 : !std::strcmp(e, "desktop") ? 0 : !std::strcmp(e, "video") ? 1 : !std::strcmp(e, "game") ? 2 : -2;
+    }();
+    if (forced != -2) return forced;
+    if (opts.desktop) return neuralviewer::Desktop;
+    sobreJuego(ui);
+    return ui.esJuego == 1 ? (int)neuralviewer::Game : ui.esJuego == 0 ? (int)neuralviewer::Video : -1;   /* -1: not known yet, nothing runs */
+  };
+  /* the settings, and who acts inside a game (never two neural passes on one picture): with every frame and once a turn */
+  auto neuralLook = [&]() -> int {
+    if (!neuralStage.running()) return -1;
+    static double pidAt = -10.0;
+    static long gamePid = 0;
+    const double t = glfwGetTime();
+    if (t - pidAt >= 1.0 || t < pidAt) pidAt = t, gamePid = depthmem::layerPid();
+    const int content = neuralContent();
+    neuralStage.look(content, content == neuralviewer::Game ? (ui.appJuego.empty() ? ui.gameKey : ui.appJuego) : std::string(), gamePid, t);
+    wv.setNeuralContent(content);
+    return content;
+  };
+  auto neuralReal = [&](VkFormat format) {
+    const int content = neuralLook();
+    if (content >= 0) wv.neuralSource(content, format);
+  };
   auto fgVideoReal = [&](VkFormat formato, frame_trace::Capture capture = {}) {
+    neuralReal(formato);
     if (fgVideoMult < 2 || fgVideoRoto || !(fgOverGame ? sobreJuego(ui) : seguroNoJuego(ui))) return;
     std::string efg;
     const VkImg *real = wv.fuenteReal();
@@ -8017,6 +8054,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (pngLoadRGBA(kFuentePng, pw, ph, px) && pw == fbW && ph == fbH) {
           testPx.swap(px);
           newSource = wv.sourceFromRgba(testPx.data(), fbW, fbH, true, &err);
+          if (newSource) neuralReal(VK_FORMAT_R8G8B8A8_UNORM);
           haveTest = true;
           testAnim = false;
           std::printf("[taller] fuente fija %s (%dx%d)\n", kFuentePng.c_str(), pw, ph);
@@ -8093,6 +8131,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (!haveTest || (testAnim && now >= animNext)) {
         makeTestSbs(testPx, fbW, fbH, now - t0, 34.0);
         newSource = wv.sourceFromRgba(testPx.data(), fbW, fbH, true, &err);
+        if (newSource) neuralReal(VK_FORMAT_R8G8B8A8_UNORM);
         if (!newSource && !importWarned) {
           importWarned = true;
           std::fprintf(stderr, "[prueba] %s\n", err.c_str());
@@ -11963,7 +12002,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && !wv.hazDrive().loose && wv.hazBeam().takes() && g_haz.taken(now, wv.hazDrive())) g_hazGroups++, g_hazEmpty += !newSource;
 #ifdef HAVE_CAPTURE
     frame_trace::Presented presented;
+    neuralLook();   /* (2.7.5) a picture that stands still follows its settings and the hand-off too */
     const bool frameBien = wv.frame(&err, false, traceFrames ? &presented : nullptr);
+    static uint64_t neuralTurns = 0;
+    neuralStage.tick(++neuralTurns);
     if (traceFrames && frameBien) frameTrace.present(presented);
     /* (2.6.17) the turn's work, from its sleep to here; (2.6.31) stood down, to the present call, which in plain FIFO waits for
        room in the swapchain: that wait is not work */
@@ -12311,6 +12353,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
   if (opticsOff.joinable()) opticsOff.join();
   wv.destroy();
+  neuralStage.stop();   /* (2.7.5) the device is idle: the module's side of it goes first */
   vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
   dev.destroy();
   if (arrow) glfwDestroyCursor(arrow);

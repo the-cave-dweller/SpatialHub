@@ -69,6 +69,7 @@ extern char **environ;
 #include "neural_plugin_ctl.h"  /* (2.6.31) SpatialHub's own neural rendering inside the game */
 #include "neural_profiles.h"    /* (2.7.0) and the section's named profiles */
 #include "neural_switch.h"      /* (2.7.3) which of the two acts in a game that runs with both, and the hand-over between them */
+#include "neural_viewer_host.h" /* (2.7.5) the plugin's pass in the viewer: the desktop, videos and any game, with settings of their own */
 #include "util.h"
 #include "compositor_card.h"   /* (2.6.20) the card KWin composites on */
 #include "json_mini.h"
@@ -3548,7 +3549,11 @@ static bool neuralPageIsOurs(const std::string &game) {
   return !neuralown::installedLibrary().empty() && neuralown::read(game).enabled;
 }
 /* what a page shows now, kept under a name (neural_profiles.h): the game's own profile, or one for all games */
+static std::string neuralViewerOwner(const std::string &section);
 static bool saveNeuralProfile(const std::string &game, const std::string &name, std::string *err) {
+  /* (2.7.5) «@section»: a page of the viewer's own pass, whose profiles are its own (the desktop's, the videos', the viewer's games') */
+  if (!game.empty() && game[0] == '@')
+    return neuralprofiles::save(neuralprofiles::kViewer, neuralViewerOwner(game.substr(1)), name, neuralviewer::look(neuralviewer::read(game.substr(1))), err);
   const std::string owner = neuralprofiles::ownerOf(game);
   if (neuralPageIsOurs(game)) return neuralprofiles::save(neuralprofiles::kOurs, owner, name, neuralown::look(neuralOwnSettings(game)), err);
   const nfctl::Saved saved = neuralNfSaved(game);
@@ -3717,6 +3722,7 @@ int tomarPestana() {
 void integracionesDe(const std::string &appid) { g_integJuego = appid, g_integFromGames = false; }
 
 static std::string neuralSignature();   /* (2.7.3) what SpatialHub's plugin says of the running game, for the tab's signature */
+static std::string neuralViewerSignature();   /* (2.7.5) and what its viewer module says of itself */
 
 /* (v1.18) the part of the effect sources: it changes while checking or downloading (the panel remakes the tab) */
 std::string firmaEfectos() {
@@ -3740,6 +3746,7 @@ std::string firmaEfectos() {
   if (g_efectosTab == 1) f += neuralown::installedLibrary().empty() ? "|p0" : "|p1", f += monotonicSeconds() < g_neuralCopiedUntil ? "c" : "";
   /* (2.7.3) and what that plugin says of the game that runs (where it acts, its times), who acts of the two, and the hand-over */
   if (g_efectosTab == 1 && !neuralown::installedLibrary().empty()) f += neuralSignature();
+  if (g_efectosTab == 1) f += neuralViewerSignature();   /* (2.7.5) and what the viewer's own pass says of itself */
   return f + (efectos::comprobando() ? "c" : "") + (efectos::leerBajada().enMarcha ? "b" : "");
 }
 
@@ -4724,11 +4731,250 @@ static bool neuralLiveSwitchChosen() {
   return it == conf.end() || it->second != "no";
 }
 
+/* ---- (2.7.5) THE VIEWER'S OWN PASS (neural_viewer_host.h): «En el visor» ----
+   Rodolfo: «correrlo donde sea con el visor, aprovechando inyectarlo, en juegos o escritorio». The plugin's viewer module runs the
+   network on the finished frame, in the viewer: on the desktop (Full 3D), on a video and on any game it shows. His two rules:
+   the desktop and videos have their OWN settings and profiles, never a game's (the sections [desktop], [video], [viewer] and
+   [viewer:<game>] of the plugin's file, pages of their own here, profile owners of their own), and never two neural passes on
+   one picture: the viewer's stands aside while a renderer inside the game acts, and «Ahora» says so.
+   What a page of Efectos edits: the videos' page [video], the desktop's [desktop], everybody's [viewer], a game's [viewer:<id>] */
+static bool neuralViewerInstalled() {
+  static bool kept = false;
+  static double at = -10.0;
+  const double now = monotonicSeconds();
+  double every = 1.0;
+  if (const char *asked = std::getenv("ODYSSEYVK_NEURAL_FORGE_POLL")) every = std::atof(asked);   /* the tests look at once */
+  if (now - at >= every || now < at) at = now, kept = !neuralviewer::installedModule().empty();
+  return kept;
+}
+static neuralviewer::Status neuralViewerNow() {
+  static neuralviewer::Status kept;
+  static double at = -10.0;
+  const double now = monotonicSeconds();
+  double every = 1.0;
+  if (const char *asked = std::getenv("ODYSSEYVK_NEURAL_FORGE_POLL")) every = std::atof(asked);   /* the tests look at once */
+  if (now - at >= every || now < at) at = now, kept = neuralviewer::statusNow();
+  return kept;
+}
+static std::string neuralViewerSignature() {
+  if (!neuralViewerInstalled()) return "|v0";
+  const neuralviewer::Status n = neuralViewerNow();
+  char b[200];
+  std::snprintf(b, sizeof b, "|v1%d%d,%s,%s,%s,%s,%.1f,%.1f,%s", n.found ? 1 : 0, n.capable ? 1 : 0, n.content.c_str(), n.aside.c_str(), n.network.c_str(),
+                n.networkSize.c_str(), n.networkMs, n.passMs, n.history.c_str());
+  return b;
+}
+static std::string neuralViewerSection(const std::string &app) {
+  if (app == efectos::kVideos) return neuralviewer::kSections[neuralviewer::Video];
+  if (app == efectos::kDesktop) return neuralviewer::kSections[neuralviewer::Desktop];
+  return neuralviewer::sectionOf(neuralviewer::Game, app);
+}
+static int neuralViewerContentOf(const std::string &section) {
+  return section == neuralviewer::kSections[neuralviewer::Desktop] ? neuralviewer::Desktop
+         : section == neuralviewer::kSections[neuralviewer::Video] ? neuralviewer::Video : neuralviewer::Game;
+}
+/* whose profiles a section's page keeps: the desktop's, the videos', every game's through the viewer, or a game's own */
+static std::string neuralViewerOwner(const std::string &section) {
+  if (section.rfind("viewer:", 0) == 0) return neuralprofiles::ownerOf(section.substr(7));
+  return neuralViewerContentOf(section) == neuralviewer::Game ? std::string(neuralprofiles::kEveryone) : section;
+}
+/* the viewer's pass is where the model runs for this page of games (empty: everybody's) */
+static bool neuralViewerChosen(const std::string &app) { return neuralViewerInstalled() && neuralviewer::read(neuralViewerSection(app)).enabled; }
+/* why «En el visor» cannot be chosen now, in the words of its tag; empty when it can */
+static std::string neuralViewerCannot() {
+  if (!neuralViewerInstalled()) return idioma::tr("sin el módulo");
+  const neuralviewer::Status n = neuralViewerNow();
+  return n.found && !n.capable ? std::string(idioma::tr("la tarjeta no puede")) : std::string();
+}
+
+/* a page of the viewer's pass: `section` of the plugin's settings. `withSwitch`: the page has its own «Encendido» (the desktop's
+   and the videos'; on a game's page «Dónde corre» is the switch) */
+template <class Pon, class Side> static void filasNeuralVisor(const std::string &section, bool narrow, bool withSwitch, Pon &&pon, Side &&side) {
+  const int content = neuralViewerContentOf(section);
+  const neuralviewer::Settings s = neuralviewer::read(section);
+  const neuralviewer::Status now = neuralViewerNow();
+  const std::string tail = ":" + section;
+  const auto fit = [&](Hud::ItemPanel &it, bool always = false, std::vector<std::string> tags = {}) {
+    if (!narrow && !always) return;
+    it.tipo = Hud::ItemPanel::Desplegable;
+    const bool chosen = it.elegido >= 0 && (size_t)it.elegido < it.opciones.size();
+    it.valorTexto = it.rotulo + ": " + (chosen ? it.opciones[(size_t)it.elegido] : std::string("…"));
+    if (chosen && (size_t)it.elegido < it.ayudas.size()) it.ayuda = it.ayudas[(size_t)it.elegido];
+    it.ayudas = std::move(tags);
+    it.ayudas.resize(it.opciones.size());
+    it.estadosOpc.resize(it.opciones.size(), 0);
+  };
+  const auto heading = [&](const char *name) {
+    Hud::ItemPanel h;
+    h.tipo = Hud::ItemPanel::Seccion, h.rotulo = name;
+    pon(h, "");
+  };
+  side(1);
+  {
+    /* what the viewer's module says of itself: its status file, written once a second while a viewer is open */
+    static const char *const kModuleContent[3] = {"desktop", "video", "game"};
+    Hud::ItemPanel i;
+    i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Ahora");
+    std::string size = now.networkSize;
+    if (size == "0x0") size.clear();
+    else if (const size_t x = size.find('x'); x != std::string::npos) size.replace(x, 1, "×");
+    if (!now.found) {
+      i.nota = idioma::tr("El visor no está abierto: lo que cambies se guarda para cuando lo esté.");
+    } else if (!now.capable) {
+      i.nota = idioma::tr("La tarjeta del visor no puede correr la red"), i.ayuda = now.reason;
+    } else if (!now.aside.empty()) {
+      const bool ours = now.aside.rfind("ours:", 0) == 0;
+      i.nota = idioma::tr(ours ? "En pausa: ya actúa el renderizado de SpatialHub dentro del juego" : "En pausa: ya actúa Neural Forge dentro del juego");
+      i.ayuda = idioma::tr("Nunca dos pasadas neuronales sobre la misma imagen: la del visor se aparta mientras algo actúa dentro del juego y vuelve sola cuando deja de hacerlo.");
+    } else if (now.network == "loading") {
+      i.nota = idioma::tr("La red se está cargando");
+    } else if (now.network == "failed" || now.network == "unavailable") {
+      i.nota = idioma::tr("La red no está disponible"), i.ayuda = now.reason;
+    } else if (now.content != kModuleContent[content]) {
+      const int shows = now.content == kModuleContent[0] ? 0 : now.content == kModuleContent[1] ? 1 : 2;
+      i.nota = idioma::tr(shows == 0 ? "El visor muestra ahora el escritorio" : shows == 1 ? "El visor muestra ahora un vídeo" : "El visor muestra ahora un juego");
+    } else if (!s.enabled) {
+      i.nota = idioma::tr("Apagado");
+    } else if (now.ran > 0 && !size.empty()) {
+      i.nota = std::string(idioma::tr("Actúa en el visor")) + " · " + size + (now.networkMs > 0.0 ? " · " + neuralMsText(now.networkMs) : std::string());
+      const int history = now.history == "flow" ? 1 : now.history == "still" ? 2 : 0;
+      i.ayuda = idioma::tr(history == 1 ? "Historial: sigue el flujo óptico del visor" : history == 2 ? "Historial: en su sitio (nada se mueve)" : "Sin historial");
+    } else {
+      i.nota = idioma::tr("La red espera su primer cuadro");
+    }
+    if (now.found && !now.device.empty()) i.ayuda += (i.ayuda.empty() ? "" : "\n") + now.device;
+    pon(i, "");
+  }
+  if (withSwitch) {
+    Hud::ItemPanel sw;
+    sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Renderizado neuronal en el visor"), sw.valor = s.enabled;
+    sw.ayuda = idioma::tr(content == neuralviewer::Desktop
+                              ? "La red pasa por el escritorio en Full 3D cada vez que algo cambia en él; quieto, no cuesta nada. Tiene sus propios ajustes, aparte de los juegos y de los vídeos."
+                              : "La red pasa por cada fotograma del vídeo antes del 3D; los que genera Weft llevan el retoque consigo. Tiene sus propios ajustes, aparte de los juegos y del escritorio.");
+    const std::string cannot = neuralViewerCannot();
+    if (!cannot.empty()) sw.nota = cannot;
+    pon(sw, "efx:nf:nv_enabled" + tail);
+  }
+  heading(idioma::tr("ASPECTO"));
+  Hud::ItemPanel fz;
+  fz.tipo = Hud::ItemPanel::Opciones, fz.rotulo = idioma::tr("Fuerza");
+  fz.opciones = {idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"), idioma::tr("Intensa"), "Remix"};
+  fz.ayuda = idioma::tr("Fija juntas la intensidad, el tono local, la estructura local y la de la piel. Referencia son los valores de NVIDIA.");
+  fz.elegido = std::max(0, std::min(4, s.preset));
+  fit(fz);
+  pon(fz, "efx:nf:nv_preset" + tail);
+  Hud::ItemPanel d;
+  d.tipo = Hud::ItemPanel::Deslizador, d.rotulo = idioma::tr("Intensidad");
+  d.frac = std::max(0.0f, std::min(1.0f, s.intensity / 2.0f)), d.textoFraccion = neuralFraction2, d.valorTexto = neuralFraction2(d.frac);
+  d.fracDefecto = 0.5f;
+  pon(d, "efx:nf:nv_intensity" + tail);
+  Hud::ItemPanel sty;
+  sty.tipo = Hud::ItemPanel::Opciones, sty.rotulo = idioma::tr("Estilo");
+  sty.opciones = {idioma::tr("Predeterminado"), idioma::tr("Natural"), idioma::tr("Cinematográfico")};
+  sty.elegido = std::max(0, std::min(2, s.style));
+  fit(sty);
+  pon(sty, "efx:nf:nv_style" + tail);
+
+  heading(idioma::tr("COSTE"));
+  const bool measured = now.found && now.network == "ready" && now.networkMs > 0.0 && now.modelResolution > 0.0;
+  Hud::ItemPanel res;
+  res.tipo = Hud::ItemPanel::Opciones, res.rotulo = idioma::tr("Resolución del modelo");
+  res.opciones = {idioma::tr("Completa"), idioma::tr("Calidad"), idioma::tr("Equilibrada"), idioma::tr("Rendimiento"), idioma::tr("Ultra rendimiento")};
+  res.ayuda = idioma::tr("A qué parte del fotograma trabaja la red; su retoque se amplía sobre la imagen entera. En el visor el fotograma ya viene a la resolución de la pantalla: en 4K conviene Rendimiento o menos.");
+  res.elegido = neuralown::resolutionOf(s.modelResolution);
+  std::vector<std::string> resTags(5);
+  if (measured)
+    for (int o = 0; o < 5; o++)
+      if (o != res.elegido) resTags[(size_t)o] = neuralMsApprox(neuralScaledMs(now.networkMs, now.modelResolution, neuralown::kResolutions[o]));
+  fit(res, true, resTags);
+  pon(res, "efx:nf:nv_resolution" + tail);
+  Hud::ItemPanel hy;
+  hy.tipo = Hud::ItemPanel::Opciones, hy.rotulo = idioma::tr("Historial");
+  hy.opciones = {idioma::tr("Apagado"), idioma::tr("Con el flujo"), idioma::tr("Con el flujo o en su sitio")};
+  hy.ayudas = {idioma::tr("Cada fotograma se retoca de cero: lo que la red añade puede parpadear."),
+               idioma::tr("Lo que la red añadió sigue a la imagen por el flujo óptico del visor (Weft): estable mientras se mueve."),
+               idioma::tr("Como el anterior y, donde no hay flujo, lo deja en su sitio: lo propio de un escritorio, donde casi nada se mueve.")};
+  hy.ayuda = hy.ayudas[(size_t)std::max(0, std::min(2, s.history))];
+  hy.elegido = std::max(0, std::min(2, s.history));
+  fit(hy);
+  pon(hy, "efx:nf:nv_history" + tail);
+  Hud::ItemPanel far;
+  far.tipo = Hud::ItemPanel::Deslizador, far.rotulo = idioma::tr("Fondo intacto");
+  far.frac = std::max(0.0f, std::min(1.0f, s.farMask)), far.textoFraccion = neuralFraction1, far.valorTexto = neuralFraction1(far.frac);
+  far.fracDefecto = 0.0f;
+  far.ayuda = idioma::tr("Con el mapa de profundidad del visor: lo que queda más lejos que este punto (el cielo, el fondo de pantalla) no se retoca. En 0, todo se retoca.");
+  pon(far, "efx:nf:nv_far" + tail);
+  if (measured && now.content == (content == neuralviewer::Desktop ? "desktop" : content == neuralviewer::Video ? "video" : "game")) {
+    Hud::ItemPanel each;
+    each.tipo = Hud::ItemPanel::Info, each.rotulo = idioma::tr("La red en la tarjeta");
+    each.nota = neuralMsText(now.networkMs);
+    pon(each, "");
+    Hud::ItemPanel whole;
+    whole.tipo = Hud::ItemPanel::Info, whole.rotulo = idioma::tr("Todo el retoque en la tarjeta");
+    whole.nota = neuralMsText(now.passMs);
+    whole.ayuda = idioma::tr("La red, las copias de la imagen y el flujo: lo que el visor paga por cada fotograma nuevo.");
+    pon(whole, "");
+  }
+  side(2);
+  {
+    /* its own named profiles: the desktop's, the videos', or the games' through the viewer. Never an in-game one */
+    const std::string owner = neuralViewerOwner(section);
+    const auto rows = [&](const std::string &who, bool own) {
+      const std::vector<std::string> names = neuralprofiles::list(neuralprofiles::kViewer, who);
+      if (!own && names.empty()) return;
+      Hud::ItemPanel sp;
+      sp.tipo = Hud::ItemPanel::Seccion, sp.talCual = true;
+      sp.rotulo = idioma::tr(content == neuralviewer::Desktop ? "Perfiles del escritorio" : content == neuralviewer::Video ? "Perfiles de vídeos"
+                             : who == neuralprofiles::kEveryone ? "Perfiles generales" : "Perfiles de este juego");
+      sp.nota = names.empty() ? std::string(idioma::tr("ninguno guardado")) : std::to_string(names.size());
+      pon(sp, "");
+      for (const std::string &n : names) {
+        Hud::ItemPanel b;
+        b.tipo = Hud::ItemPanel::Boton, b.rotulo = n;
+        b.nota = idioma::tr("Pone aquí sus valores");
+        b.valorTexto = idioma::tr("Cargar"), b.valor = true;
+        b.borrable = own;
+        if (g_perfilBorrar == std::string("neural|") + neuralprofiles::kViewer + "|" + who + "|" + n && (long)std::time(nullptr) < g_perfilBorrarHasta)
+          b.valorTexto = idioma::tr("¿Borrar? Pica el aspa otra vez");
+        pon(b, "efx:nf:perfil|@" + section + "|" + who + "|" + n);
+      }
+      if (!own) return;
+      const std::string field = "integ:perfil_neural:@" + section;
+      Hud::ItemPanel tx;
+      tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Guardar lo de ahora como perfil"), tx.nota = idioma::tr("Nombre del perfil");
+      tx.ayuda = idioma::tr("Escribe un nombre y pulsa Intro: guarda estos ajustes tal como están");
+      if (g_edit.id == field) tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
+      pon(tx, field);
+    };
+    rows(owner, true);
+    if (section.rfind("viewer:", 0) == 0) rows(neuralprofiles::kEveryone, false);
+  }
+  heading(idioma::tr("MODELO"));
+  {
+    Hud::ItemPanel i;
+    i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Modelo");
+    const bool single = now.found && now.model == s.model && now.training == "single-frame";
+    i.nota = s.model == "official" ? std::string(idioma::tr("El oficial, extraído de tu archivo: con el flujo del visor como movimiento"))
+             : single ? idioma::trf("«{}», de un solo fotograma: no necesita movimiento", {s.model}) : idioma::trf("«{}», de tu carpeta de modelos", {s.model});
+    i.ayuda = idioma::tr("Un modelo entrenado para un solo fotograma no necesita vectores de movimiento ni jitter, que el visor no tiene: aquí va mejor que el oficial. Se elige con «model = nombre» en la sección de esta página; su carpeta es ~/.local/share/spatialhub/plugins/neural/models/nombre, con un model.conf que diga «training = single-frame».");
+    pon(i, "");
+    Hud::ItemPanel legal;
+    legal.tipo = Hud::ItemPanel::Info, legal.rotulo = idioma::tr("El modelo es de NVIDIA");
+    legal.nota = idioma::tr("SpatialHub no lo trae ni lo descarga: lo extraes tú de un archivo tuyo.");
+    pon(legal, "");
+    Hud::ItemPanel risk;
+    risk.tipo = Hud::ItemPanel::Info, risk.rotulo = idioma::tr("Bajo tu responsabilidad");
+    risk.nota = idioma::tr("NVIDIA no da licencia para usar su modelo fuera de su propio programa.");
+    pon(risk, "");
+  }
+}
+
 /* (2.7.0) what the tab's header says: who renders, where, and whether it is on */
 static std::string neuralSaid(const std::string &app, bool specificGame) {
   const nfctl::Saved saved = neuralNfSaved(specificGame ? app : std::string());
   const neuralown::Settings own = neuralown::read(specificGame ? app : std::string());
   const char *const placements[4] = {idioma::tr("Auto"), idioma::tr("Antes de DLSS"), idioma::tr("Después de DLSS"), idioma::tr("Fotograma terminado")};
+  if (neuralViewerChosen(specificGame ? app : std::string())) return std::string("SpatialHub · ") + idioma::tr("En el visor");   /* (2.7.5) */
   if (!neuralown::installedLibrary().empty() && own.enabled) {
     const char *const ownPlacements[4] = {placements[0], placements[1], placements[2], idioma::tr("Antes y después de DLSS")};
     return std::string("SpatialHub · ") + ownPlacements[ownPlacementShown(own.placement)];
@@ -4793,25 +5039,33 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
   {
     Hud::ItemPanel w;
     w.tipo = Hud::ItemPanel::Opciones, w.rotulo = idioma::tr("Dónde corre");
-    w.opciones = {idioma::tr("En el juego · Neural Forge"), idioma::tr("En el juego · SpatialHub"), idioma::tr("En el visor · aún no")};
+    w.opciones = {idioma::tr("En el juego · Neural Forge"), idioma::tr("En el juego · SpatialHub"), idioma::tr("En el visor")};
     w.ayudas = {idioma::tr("Lo hace Neural Forge dentro del juego, con el modelo de NVIDIA que extrajiste tú. Solo ahí se puede actuar antes o después de DLSS."),
                 ownLibrary.empty()
                     ? idioma::tr("Es un complemento aparte y no está instalado. Va por usuario, sin sudo: copia la orden de abajo y pégala en una terminal.")
                     : idioma::tr("Lo hace el complemento de SpatialHub dentro del juego, antes o después de DLSS, con el modelo que extrajiste tú. Si el juego se abrió con los dos cargados, se cambia entre ellos sin cerrarlo."),
-                idioma::tr("Todavía no existe: le falta un módulo del visor. Desde el visor solo se alcanza el fotograma terminado, donde la red cuesta más que un cuadro: 13–16 ms a 2564×1444 en una RTX 4090, medido. Para el fotograma terminado dentro del juego, elige Neural Forge y «Dónde actúa: Fotograma terminado».")};
-    w.estadosOpc = {0, ownLibrary.empty() ? 2 : 0, 2};
-    w.elegido = ours ? 1 : 0;
+                /* (2.7.5) the plugin's viewer module: any game, with or without DLSS, on the finished frame */
+                idioma::tr("Lo hace el complemento de SpatialHub en el visor, sobre el fotograma terminado: sirve para cualquier juego, con DLSS o sin él. Cuesta más que dentro del juego, porque trabaja a la resolución de la pantalla. Mientras Neural Forge o el renderizado de SpatialHub actúen dentro del juego, el del visor se aparta: nunca dos sobre la misma imagen.")};
+    const std::string viewerCannot = neuralViewerCannot();
+    const bool inViewer = neuralViewerChosen(specificGame ? app : std::string());
+    w.estadosOpc = {0, ownLibrary.empty() ? 2 : 0, viewerCannot.empty() ? 0 : 2};
+    w.elegido = inViewer ? 2 : ours ? 1 : 0;
     w.propio = specificGame && own.own;
     /* (2.7.3) in a game that has both loaded the row says who acts NOW, not only what is saved, and while the hand-over runs, where it goes */
-    if (live) {
+    if (live && !inViewer) {
       if (busy) w.elegido = g_neuralSwitchTarget.load() == 1 ? 1 : 0, w.nota = idioma::tr("Cambiando…");
       else if (gameNow.acting == neuralswitch::Who::Ours) w.elegido = 1;
       else if (gameNow.acting == neuralswitch::Who::Forge) w.elegido = 0;
     }
-    fit(w, false, {std::string(), ownLibrary.empty() ? std::string(idioma::tr("sin instalar")) : std::string(), idioma::tr("aún no")});
+    fit(w, false, {std::string(), ownLibrary.empty() ? std::string(idioma::tr("sin instalar")) : std::string(), viewerCannot});
     /* a drop-down shows no note under it: while the hand-over runs, the state goes with what is chosen */
     if (w.tipo == Hud::ItemPanel::Desplegable && !w.nota.empty()) w.valorTexto += " · " + w.nota;
     pon(w, "efx:nf:donde" + tail);
+  }
+  /* (2.7.5) in the viewer: its own rows, from its own section of the settings, and nothing of the in-game ones */
+  if (neuralViewerChosen(specificGame ? app : std::string())) {
+    filasNeuralVisor(neuralViewerSection(specificGame ? app : std::string()), narrow, false, pon, side);
+    return;
   }
   if (live && !busy && gameNow.acting == neuralswitch::Who::Nobody) {
     Hud::ItemPanel none;
@@ -5448,10 +5702,11 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     const size_t a = que.find('|', 7), b = a == std::string::npos ? a : que.find('|', a + 1);
     if (b == std::string::npos) return false;
     const std::string game = que.substr(7, a - 7), owner = que.substr(a + 1, b - a - 1), n = que.substr(b + 1);
+    const bool viewerPage = !game.empty() && game[0] == '@';   /* (2.7.5) a page of the viewer's own pass: «@section» */
     if (sub == 3) {
       if (owner == neuralprofiles::kBuiltin) return false;        /* (2.7.5) the plugin's own are not the panel's to delete */
-      if (owner != neuralprofiles::ownerOf(game)) return false;   /* the ones for all games are deleted on their own page */
-      const char *backend = neuralPageIsOurs(game) ? neuralprofiles::kOurs : neuralprofiles::kForge;
+      if (owner != (viewerPage ? neuralViewerOwner(game.substr(1)) : neuralprofiles::ownerOf(game))) return false;   /* the ones for all games are deleted on their own page */
+      const char *backend = viewerPage ? neuralprofiles::kViewer : neuralPageIsOurs(game) ? neuralprofiles::kOurs : neuralprofiles::kForge;
       const std::string mark = std::string("neural|") + backend + "|" + owner + "|" + n;
       const long nowB = (long)std::time(nullptr);
       if (g_perfilBorrar != mark || nowB >= g_perfilBorrarHasta) {
@@ -5465,6 +5720,22 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       return true;
     }
     g_perfilBorrar.clear();
+    if (viewerPage) {
+      neuralprofiles::Values profile;
+      neuralviewer::Settings v = neuralviewer::read(game.substr(1));
+      std::string why;
+      if (!neuralprofiles::load(neuralprofiles::kViewer, owner, n, &profile)) {
+        if (aviso) *aviso = idioma::trf("no se pudo: {}", {n});
+        return false;
+      }
+      neuralviewer::wear(v, profile);
+      if (!neuralviewer::write(game.substr(1), v, &why)) {
+        if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
+        return false;
+      }
+      if (aviso) *aviso = idioma::trf("perfil «{}» puesto", {n});
+      return true;
+    }
     return loadNeuralProfile(game, owner, n, aviso);
   }
   const size_t colon = que.find(':');
@@ -5501,6 +5772,47 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     return true;
   }
   if (name == "alternar") return neuralToggleNow(aviso);   /* (2.7.3) the A/B row: the other renderer takes over in the game that runs */
+  /* (2.7.5) a row of the viewer's own pass: `game` is its section of the plugin's settings ([desktop], [video], [viewer], [viewer:<id>]),
+     which the viewer reads within a second. A section switched on for the first time starts from neuralviewer::starting */
+  if (name.rfind("nv_", 0) == 0) {
+    const std::string &section = game;
+    neuralviewer::Settings v = neuralviewer::read(section);
+    if (name == "nv_enabled") {
+      if (!v.enabled) {
+        const std::string cannot = neuralViewerCannot();
+        if (!cannot.empty()) {
+          if (aviso) *aviso = idioma::trf("No se puede encender en el visor: {}", {cannot});
+          return false;
+        }
+        if (!v.own) v = neuralviewer::starting(neuralViewerContentOf(section));
+      }
+      v.enabled = !v.enabled;
+    } else if (name == "nv_preset") {
+      if (sub < 0 || sub > 4) return false;
+      v.preset = sub, v.intensity = neuralown::kPresets[sub].intensity;
+    } else if (name == "nv_style") {
+      if (sub < 0 || sub > 2) return false;
+      v.style = sub;
+    } else if (name == "nv_intensity") {
+      if (!soltado) return false;
+      v.intensity = std::round(std::max(0.0f, std::min(1.0f, frac)) * 2.0f * 20.0f) / 20.0f;
+    } else if (name == "nv_resolution") {
+      if (sub < 0 || sub > 4) return false;
+      v.modelResolution = neuralown::kResolutions[sub];
+    } else if (name == "nv_history") {
+      if (sub < 0 || sub > 2) return false;
+      v.history = sub;
+    } else if (name == "nv_far") {
+      if (!soltado) return false;
+      v.farMask = std::round(std::max(0.0f, std::min(1.0f, frac)) * 20.0f) / 20.0f;
+    } else {
+      return false;
+    }
+    std::string why;
+    if (neuralviewer::write(section, v, &why)) return true;
+    if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
+    return false;
+  }
   /* (2.6.31) SpatialHub's own renderer inside the game: its settings file, read by the layer (neural_plugin_ctl.h). Choosing
      where it runs counts at the game's next launch, or at once in a game that has both loaded (2.7.3); the rest reaches a running
      game within a second */
@@ -5508,10 +5820,36 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     const bool installed = !neuralown::installedLibrary().empty();
     neuralown::Settings own = neuralOwnSettings(game);
     if (name == "donde") {
-      if (sub < 0 || sub > 1) return false;   /* «En el visor» is not there yet */
+      if (sub < 0 || sub > 2) return false;
+      /* (2.7.5) «En el visor»: this page's games through the viewer's own pass, with its own section; ours inside the game goes off
+         for the page, so that the two are never both chosen. One of the places inside the game takes the viewer's off the same way */
+      const std::string viewerSection = neuralViewerSection(game);
+      neuralviewer::Settings inViewer = neuralviewer::read(viewerSection);
+      if (sub == 2) {
+        const std::string cannot = neuralViewerCannot();
+        if (!cannot.empty()) {
+          if (aviso) *aviso = idioma::trf("No se puede encender en el visor: {}", {cannot});
+          return false;
+        }
+        std::string why;
+        if (!inViewer.own && !neuralviewer::read(neuralviewer::kSections[neuralviewer::Game]).own) inViewer = neuralviewer::starting(neuralviewer::Game);
+        inViewer.enabled = true;
+        if (!neuralviewer::write(viewerSection, inViewer, &why)) {
+          if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
+          return false;
+        }
+        if (own.enabled) own.enabled = false, neuralown::write(game, own, &why);   /* whether its plugin is installed now or not */
+        if (aviso) *aviso = idioma::tr("En el visor: se aparta mientras algo actúe dentro del juego");
+        return true;
+      }
       if (sub == 1 && !installed) {           /* (2.7.0) in grey until its plugin is installed: the row under it says how */
         if (aviso) *aviso = idioma::tr("Falta el complemento de SpatialHub: instálalo con la orden de abajo");
         return false;
+      }
+      if (inViewer.enabled && neuralViewerInstalled()) {
+        std::string why;
+        inViewer.enabled = false;
+        neuralviewer::write(viewerSection, inViewer, &why);
       }
       /* (2.7.3) in the game that runs with both loaded the choice is made now: the hand-over writes it (and the page's, for all games) */
       if (installed && neuralPageSpeaksForGame(game)) {
@@ -5697,8 +6035,10 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
      selector, to leave): the rest of the tab keeps quiet */
   const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;   /* empty: everybody's */
   const bool specificGame = isGameEffectTarget(app);
-  /* (2.7.0) the two kinds, each in its tab (g_efectosTab): only the games have neural rendering */
-  const bool kinds = app.empty() || specificGame;
+  /* (2.7.0) the two kinds, each in its tab (g_efectosTab). (2.7.5) The videos and the desktop have neural rendering too where the
+     plugin's viewer module is installed: pages of their own, with their own settings and profiles, never a game's */
+  const bool viewerPage = (app == efectos::kVideos || app == efectos::kDesktop) && neuralViewerInstalled();
+  const bool kinds = app.empty() || specificGame || viewerPage;
   const int tab = kinds && g_efectosTab == 1 ? 1 : 0;
   st.subPage = tab, st.vistaNeural = false;
   bool callar = previa && st.vistaHaz && g_efectosPagina == 1 && tab == 0;
@@ -5748,10 +6088,25 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     st.efectosPuestos = beam.puesto;
     g_hazALaVista = false;
     g_debugOnlyInColumn = false;
+    if (viewerPage) {   /* (2.7.5) its two tabs, as the games' pages have them */
+      Hud::ItemPanel tabs;
+      tabs.tipo = Hud::ItemPanel::Opciones, tabs.tabs = true;
+      tabs.opciones = {idioma::tr("Efectos de shader"), idioma::tr("Renderizado neuronal")};
+      tabs.elegido = tab;
+      pon(tabs, "efx:tab");
+    }
     Hud::ItemPanel back;
     back.tipo = Hud::ItemPanel::Boton, back.rotulo = idioma::tr("Escritorio");
     back.valorTexto = idioma::tr("Volver"), back.valor = true;
     pon(back, "efx:volver");
+    if (viewerPage && tab == 1) {
+      Hud::ItemPanel head;
+      head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("RENDERIZADO NEURONAL · ESCRITORIO");
+      head.nota = idioma::tr(neuralviewer::read(neuralViewerSection(app)).enabled ? "SpatialHub · En el visor" : "apagado");
+      pon(head, "");
+      filasNeuralVisor(neuralViewerSection(app), previa || !st.marco, true, pon, [&](int half) { lado = half ? half : 1; });
+      return;
+    }
     filasHaz(beam, false, pon);
     profileRows(efectos::kDesktop, false);
     return;
@@ -5772,6 +6127,21 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     st.efectosPuestos = efectos::cargar(app).puestos;   /* the preview goes on painting them, and says whether they are off */
     g_hazALaVista = false, g_debugOnlyInColumn = false;
     const std::string name = app.empty() ? std::string() : nombreDeJuego(juegos, app);
+    if (viewerPage) {   /* (2.7.5) the videos' own page (the desktop's is above, with its own layout) */
+      Hud::ItemPanel head;
+      head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("RENDERIZADO NEURONAL · VÍDEOS");
+      head.nota = idioma::tr(neuralviewer::read(neuralViewerSection(app)).enabled ? "SpatialHub · En el visor" : "apagado");
+      pon(head, "");
+      if (!g_sobreVideo) {
+        Hud::ItemPanel b;
+        b.tipo = Hud::ItemPanel::Boton, b.rotulo = name;
+        b.nota = idioma::tr("Los vídeos llevan los suyos, aparte de los juegos");
+        b.valorTexto = idioma::tr("Todos los juegos"), b.valor = true;
+        pon(b, "efx:volver");
+      }
+      filasNeuralVisor(neuralViewerSection(app), previa || !st.marco, true, pon, [&](int half) { lado = half; });
+      return;
+    }
     Hud::ItemPanel head;
     head.tipo = Hud::ItemPanel::Seccion;
     head.rotulo = app.empty() ? std::string(idioma::tr("RENDERIZADO NEURONAL · TODOS LOS JUEGOS")) : idioma::trf("RENDERIZADO NEURONAL · {}", {name});

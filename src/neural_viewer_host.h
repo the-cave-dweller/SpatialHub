@@ -1,0 +1,281 @@
+/* neural_viewer_host.h — (2.7.5) SpatialHub's side of the neural plugin's VIEWER module (neural_viewer.h is the interface).
+
+   Rodolfo: «correrlo donde sea con el visor, aprovechando inyectarlo, en juegos o escritorio». The plugin's layer module
+   runs NVIDIA's network inside a game, at DLSS's evaluate (capa/neural_plugin.h). Its viewer module runs the same network
+   on the FINISHED frame, here in the viewer: the desktop (Full 3D), a video, and any game the viewer shows, with or
+   without DLSS. It goes first, on the captured 2D frame: before the shader effects, before frame generation and before
+   the weave, so both eyes are made from the same edited picture.
+
+   What is here, with no Vulkan in it (the panel and the tests use it too):
+     - where the module is: the plugin's manifest names it (`viewer = viewer.so`), in the folders neural_plugin_ctl.h knows;
+     - THE SETTINGS, in the plugin's own file (~/.config/spatialhub/plugins/neural.conf) and in sections of their own:
+           [desktop]             the desktop
+           [video]               a video
+           [viewer]              a game through the viewer, every game; [viewer:<Steam id>] a game's own, over it
+       Rodolfo's rule: the desktop and videos have their OWN settings and profiles, never a game's. Nothing is taken from
+       [default] or from a game's in-game section. A section that was never written is off;
+     - what the module says of itself: its status file, next to the layer module's (neural_switch.h);
+     - THE OTHER RULE: never two neural passes on one picture. inGame() says whether a renderer inside the game acts on the
+       frames the viewer shows (ours: the layer module's status says `holding`; Neural Forge: neural_where.h's thread),
+       and the viewer then hands its module `aside = <who>` after the settings: it records nothing until that goes.
+
+   The module itself is opened and called by neural_stage.h, which is the part with Vulkan. */
+#pragma once
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "neural_plugin_ctl.h"
+#include "neural_switch.h"
+#include "neural_where.h"
+
+namespace neuralviewer {
+
+enum Content { Desktop = 0, Video = 1, Game = 2 };
+inline constexpr const char *kSections[3] = {"desktop", "video", "viewer"};
+/* a page's section: the content's own, or a game's own over [viewer] */
+inline std::string sectionOf(int content, const std::string &app = std::string()) {
+  const int c = std::max(0, std::min(2, content));
+  return c == Game && !app.empty() ? std::string("viewer:") + app : std::string(kSections[c]);
+}
+
+/* a section's settings. What a line does not say is what the module does without it (its own defaults) */
+struct Settings {
+  bool enabled = false;
+  int preset = 2;                 /* an index into neuralown::kPresets */
+  float intensity = 1.0f;         /* 0..2 */
+  int style = 0;                  /* an index into neuralown::kStyles */
+  float modelResolution = 1.0f;   /* the part of the picture the network works on */
+  int history = 1;                /* 0 off · 1 along the viewer's flow · 2 that, or in place where there is no flow */
+  float farMask = 0.0f;           /* 0 off; else what the depth map says is farther than this stays as it came */
+  std::string model = "official";
+  bool own = false;               /* the section is in the file */
+};
+inline constexpr const char *kHistory[3] = {"0", "1", "still"};
+
+/* what the panel writes the first time a page is switched on: the network on half the picture (a 4K frame at full size
+   costs several frames of the screen), and for the desktop a history that stays in place, where almost nothing moves */
+inline Settings starting(int content) {
+  Settings s;
+  s.modelResolution = 0.5f;
+  if (content == Desktop) s.history = 2, s.preset = 1, s.intensity = neuralown::kPresets[1].intensity;
+  return s;
+}
+
+inline void take(Settings &s, const neuralown::Lines &lines) {
+  for (const auto &[k, v] : lines) {
+    const auto yes = [&] { return !(v == "0" || v == "no" || v == "off" || v.empty()); };
+    if (k == "enabled") s.enabled = yes();
+    else if (k == "preset" && neuralown::presetNamed(v) >= 0) s.preset = neuralown::presetNamed(v), s.intensity = neuralown::kPresets[s.preset].intensity;
+    else if (k == "intensity") s.intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if (k == "style") s.style = v == "natural" ? 1 : v == "cinematic" ? 2 : 0;
+    else if (k == "model_resolution") s.modelResolution = std::max(0.25f, std::min(1.0f, (float)std::atof(v.c_str())));
+    else if (k == "history") s.history = v == "still" ? 2 : yes() ? 1 : 0;
+    else if (k == "far_mask") s.farMask = std::max(0.0f, std::min(1.0f, (float)std::atof(v.c_str())));
+    else if (k == "model" && !v.empty()) s.model = v;
+  }
+}
+/* the lines that hold for a section: [viewer] first under a game's own */
+inline neuralown::Lines linesOf(const std::string &text, const std::string &section, bool *own = nullptr) {
+  neuralown::Lines out;
+  const std::vector<neuralown::Section> all = neuralown::sections(text);
+  const bool game = section.rfind("viewer:", 0) == 0;
+  if (own) *own = false;
+  for (const neuralown::Section &sec : all)
+    if (game && sec.name == kSections[Game]) out.insert(out.end(), sec.lines.begin(), sec.lines.end());
+  for (const neuralown::Section &sec : all)
+    if (sec.name == section) {
+      out.insert(out.end(), sec.lines.begin(), sec.lines.end());
+      if (own) *own = true;
+    }
+  return out;
+}
+inline Settings parse(const std::string &text, const std::string &section) {
+  Settings s;
+  take(s, linesOf(text, section, &s.own));
+  return s;
+}
+/* what the viewer hands the module for a section (neural_viewer.h, `configure`): its lines as they are, and `aside` after them */
+inline std::string moduleLines(const std::string &text, const std::string &section, const std::string &aside = std::string()) {
+  std::string out;
+  for (const auto &[k, v] : linesOf(text, section))
+    if (k != "aside") out += k + " = " + v + "\n";   /* that word is the viewer's alone */
+  if (!aside.empty()) out += "aside = " + aside + "\n";
+  return out;
+}
+/* a page's look as a named profile carries it: everything but whether it is on (neural_profiles.h) */
+inline neuralown::Lines look(const Settings &s) {
+  return {{"preset", neuralown::kPresets[std::max(0, std::min(4, s.preset))].name},
+          {"intensity", neuralown::twoDecimals(s.intensity)},
+          {"style", neuralown::kStyles[std::max(0, std::min(2, s.style))]},
+          {"model_resolution", neuralown::shortNumber(s.modelResolution)},
+          {"history", kHistory[std::max(0, std::min(2, s.history))]},
+          {"far_mask", neuralown::twoDecimals(s.farMask)},
+          {"model", s.model}};
+}
+inline void wear(Settings &s, const neuralown::Lines &profile) {
+  const bool enabled = s.enabled;
+  take(s, profile);
+  s.enabled = enabled;
+}
+/* the file with `s` as that section. The other sections stay as they are (the games' in-game ones among them), and so do the
+   lines of this one that this program does not know */
+inline std::string withSection(const std::string &text, const std::string &section, const Settings &s) {
+  std::vector<neuralown::Section> all = neuralown::sections(text);
+  neuralown::Section *mine = nullptr;
+  for (neuralown::Section &sec : all)
+    if (sec.name == section) mine = &sec;
+  if (!mine) {
+    all.push_back({section, {}});
+    mine = &all.back();
+  }
+  const auto put = [&](const std::string &k, const std::string &v) {
+    for (auto &kv : mine->lines)
+      if (kv.first == k) {
+        kv.second = v;
+        return;
+      }
+    mine->lines.push_back({k, v});
+  };
+  put("enabled", s.enabled ? "1" : "0");
+  for (const auto &[k, v] : look(s)) put(k, v);   /* `preset` before `intensity`: a preset sets it, and the line after may change it */
+  std::string out = "# SpatialHub · plugin «neural»: own neural rendering (Efectos › Renderizado neuronal).\n"
+                    "# [default] and [appid]: inside a game, read by the layer once a second. [desktop], [video], [viewer] and\n"
+                    "# [viewer:appid]: in the viewer, on the finished frame, read by the viewer once a second.\n";
+  for (const neuralown::Section &sec : all) {
+    out += "\n[" + sec.name + "]\n";
+    for (const auto &[k, v] : sec.lines) out += k + " = " + v + "\n";
+  }
+  return out;
+}
+inline Settings read(const std::string &section) {
+  std::string t;
+  return neuralown::readFile(neuralown::configPath(), &t) ? parse(t, section) : Settings{};
+}
+inline bool write(const std::string &section, const Settings &s, std::string *err = nullptr) {
+  std::string before;
+  neuralown::readFile(neuralown::configPath(), &before);
+  return neuralown::writeWhole(withSection(before, section, s), err);
+}
+
+/* ---- the module ---- */
+/* the viewer module a manifest names, if the manifest is this plugin's; empty when it names none (a plugin of before 0.3) */
+inline std::string moduleOf(const std::string &manifest) {
+  std::string id, module;
+  for (const neuralown::Section &sec : neuralown::sections(manifest)) {
+    if (sec.name != "default") continue;
+    for (const auto &[k, v] : sec.lines) {
+      if (k == "id") id = v;
+      else if (k == "viewer") module = v;
+    }
+  }
+  return id == neuralown::kId && !module.empty() && module.find('/') == std::string::npos ? module : std::string();
+}
+/* the installed module, or empty: SPATIALHUB_NEURAL_VIEWER names one outright (the tests) */
+inline std::string installedModule() {
+  if (const char *e = std::getenv("SPATIALHUB_NEURAL_VIEWER"); e && e[0]) return ::access(e, R_OK) == 0 ? std::string(e) : std::string();
+  for (const std::string &root : neuralown::pluginRoots()) {
+    std::string manifest;
+    if (!neuralown::readFile(root + "/plugin.conf", &manifest)) continue;
+    const std::string module = moduleOf(manifest);
+    if (!module.empty() && ::access((root + "/" + module).c_str(), R_OK) == 0) return root + "/" + module;
+  }
+  return {};
+}
+
+/* ---- what a running viewer's module says of itself: <state>/neural-viewer-status-<pid> ---- */
+struct Status {
+  bool found = false;
+  long pid = 0;
+  bool capable = true, enabled = false, on[3] = {false, false, false};
+  std::string device, content, aside, network, reason, model, training, sourceSize, networkSize, history;
+  double networkMs = 0.0, passMs = 0.0, modelResolution = 1.0, lastRan = -1.0, age = 0.0;
+  long ran = 0;
+};
+inline Status parseStatus(const std::string &text) {
+  Status s;
+  for (const neuralown::Section &sec : neuralown::sections(text))
+    for (const auto &[k, v] : sec.lines) {
+      if (k == "pid") s.pid = std::atol(v.c_str()), s.found = s.pid > 0;
+      else if (k == "closing" && v == "1") s.found = false;
+      else if (k == "capable") s.capable = v == "1";
+      else if (k == "enabled") s.enabled = v == "1";
+      else if (k == "enabled_desktop") s.on[Desktop] = v == "1";
+      else if (k == "enabled_video") s.on[Video] = v == "1";
+      else if (k == "enabled_game") s.on[Game] = v == "1";
+      else if (k == "device") s.device = v;
+      else if (k == "content") s.content = v;
+      else if (k == "aside") s.aside = v;
+      else if (k == "network") s.network = v;
+      else if (k == "reason") s.reason = v;
+      else if (k == "model") s.model = v;
+      else if (k == "training") s.training = v;
+      else if (k == "source_size") s.sourceSize = v;
+      else if (k == "network_size") s.networkSize = v;
+      else if (k == "history") s.history = v;
+      else if (k == "network_ms") s.networkMs = std::atof(v.c_str());
+      else if (k == "pass_ms") s.passMs = std::atof(v.c_str());
+      else if (k == "model_resolution") s.modelResolution = std::atof(v.c_str());
+      else if (k == "last_ran") s.lastRan = std::atof(v.c_str());
+      else if (k == "ran") s.ran = std::atol(v.c_str());
+    }
+  return s;
+}
+/* the module of the viewer that runs now: the status file written last, if it is fresh (a viewer that closed leaves its file
+   behind, with `closing = 1` or simply old). The module writes it at least once a second */
+inline Status statusNow(double fresh = 3.0) {
+  Status best;
+  const std::string dir = neuralswitch::stateDir();
+  DIR *d = ::opendir(dir.c_str());
+  if (!d) return best;
+  const double now = (double)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() / 1000.0;
+  while (const dirent *e = ::readdir(d)) {
+    const std::string name = e->d_name;
+    if (name.rfind("neural-viewer-status-", 0) != 0 || name.find(".tmp") != std::string::npos) continue;
+    struct stat st {};
+    const std::string path = dir + "/" + name;
+    if (::stat(path.c_str(), &st) != 0) continue;
+    const double age = now - ((double)st.st_mtim.tv_sec + (double)st.st_mtim.tv_nsec * 1e-9);
+    if (age > fresh) continue;
+    std::string text;
+    if (!neuralown::readFile(path, &text)) continue;
+    Status s = parseStatus(text);
+    s.age = age;
+    if (s.found && (!best.found || s.age < best.age)) best = s;
+  }
+  ::closedir(d);
+  return best;
+}
+
+/* ---- never two neural passes on one picture ---- */
+/* PURE: who acts inside the game, in the words the module is handed and the menu shows. `plugin`: the layer module's status
+   (any game's: on the desktop the game is one more window of the picture); `forge`: what neural_where.h's thread saw of
+   Neural Forge (neuralwhere::Who). Empty: nobody, the viewer's pass may act */
+inline std::string asideFor(const neuralswitch::Plugin &plugin, int forge) {
+  if (plugin.found && plugin.holding) return "ours:" + (plugin.app.empty() ? std::to_string(plugin.pid) : plugin.app);
+  if (forge == 2) return "neural-forge";
+  return {};
+}
+/* who acts inside a game now, asked by the viewer for each source frame it is about to edit. Ours is read here, at most ten
+   times a second (a folder and a small file); Neural Forge's status is a run of its command line, which a thread of its own
+   looks at once a second and only for a game that has its layer in it (neural_where.h). `gamePid`: the game under the
+   viewer, or the one that writes its depth; 0 when there is none */
+inline std::string inGame(const std::string &gameKey, long gamePid) {
+  static std::string kept;
+  static double at = -1e9;
+  const double now = neuralwhere::detail::seconds();
+  if (now - at < 0.1 && now >= at) return kept;
+  at = now;
+  if (const char *forced = std::getenv("SPATIALHUB_NEURAL_VIEWER_ASIDE")) return kept = forced;   /* the tests say who */
+  const int forge = gamePid > 0 ? (int)neuralwhere::insideNow(gameKey, gamePid) : 0;
+  return kept = asideFor(neuralswitch::pluginOf(std::string(), 3.0), forge);
+}
+
+}  // namespace neuralviewer

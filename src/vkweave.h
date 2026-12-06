@@ -12,6 +12,7 @@
 #include <chrono>
 #include "vkdev.h"
 #include "efectos_vk.h"
+#include "neural_stage.h"
 #include "scene_pass.h"
 #include "vkui.h"
 #include "weave.h"
@@ -87,6 +88,22 @@ public:
   }
   /* the newest real source (the one that arrived and has not yet gone through frame(), or the last one that did) */
   const VkImg *fuenteReal() const;
+
+  /* (2.7.5) THE NEURAL PLUGIN'S PASS, on the frame that has just arrived (neural_stage.h). Called right after a new source is
+     taken (sourceFromDma, sourceFromMemoria, sourceFromRgba) and BEFORE frame generation is given it: the edited picture
+     takes the source's place, so the effects, the depth, frame generation and the weave all read it, and both eyes are made
+     from the same edit. `format`: the source's. `cut`: this frame does not follow the one before (another window). True:
+     the edited picture is the source now. False: the frame goes as it came (no module, the pass off for this content,
+     standing aside for a renderer in the game, or the network not ready yet).
+     THE PREVIEW'S LINE DIVIDES IT TOO: with the effects preview in sight the pass leaves the picture as it came left of the
+     line, like the effects (pintarVista paints the source there, and the source is this). A picture that stands still is
+     made again when the line moves or the settings change (neuralRefresh, at every frame drawn).
+     The frame as it came is kept until the card has run its pass; the last one stays for those re-runs */
+  void setNeuralStage(NeuralStage *stage) { neural_ = stage; }
+  /* what the viewer is over now (neuralviewer::Content, -1 not known): told every turn, for a picture that stands still */
+  void setNeuralContent(int content) { neuralContent_ = content; }
+  bool neuralSource(int content, VkFormat format, bool cut = false);
+  long neuralRuns() const { return neuralRuns_; }
 
   /* the panel's correction maps (grey R8) */
   void setCorrections(const uint8_t *a, int aw, int ah, const uint8_t *b, int bw, int bh);
@@ -361,6 +378,7 @@ private:
     int gen = -1;
     VkFormat memoryFormat = VK_FORMAT_UNDEFINED;
     frame_trace::Capture capture;
+    bool pooled = false;   /* (2.7.5) one of the neural pass's own pictures: its pool keeps it */
   };
 
   struct MemoryUploadSlot {
@@ -471,6 +489,36 @@ private:
   uint64_t gen_ = 0;
   VkImg next_{};           /* new source waiting to come in */
   frame_trace::Capture nextCapture_;
+  /* (2.7.5) the neural pass (neuralSource, above) */
+  NeuralStage *neural_ = nullptr;
+  struct NeuralRaw {       /* a frame as it came, kept while a run may still read it */
+    VkImg img;
+    VkFormat memoryFormat = VK_FORMAT_UNDEFINED, format = VK_FORMAT_UNDEFINED;
+    uint64_t run = 0;
+    frame_trace::Capture capture;
+  };
+  struct NeuralOut {       /* an edited picture: free again when no slot shows it and it is not waiting to come in */
+    VkImg img;
+    bool fresh = true, retired = false;
+  };
+  std::vector<NeuralRaw> neuralRaws_;
+  std::vector<NeuralOut> neuralPool_;
+  VkFormat neuralPoolFormat_ = VK_FORMAT_UNDEFINED;
+  int neuralPoolW_ = 0, neuralPoolH_ = 0;
+  bool nextPooled_ = false, neuralShown_ = false;
+  int neuralContent_ = -1;
+  VkImage neuralCame_ = VK_NULL_HANDLE;     /* the last frame offered, as it came, and its format */
+  VkFormat neuralCameFormat_ = VK_FORMAT_UNDEFINED;
+  std::chrono::steady_clock::time_point neuralTried_{};
+  float neuralSplit_ = -1.0f;
+  uint64_t neuralSerial_ = 0;
+  long neuralRuns_ = 0;
+  float neuralLine(int w, int h) const;
+  NeuralOut *neuralTarget(int w, int h, VkFormat format);
+  NeuralStage::Depth neuralDepth() const;
+  void neuralRelease(bool keepLast);
+  void neuralRefresh();
+  void neuralDropAll();
   VkImageView fuenteGenerada_ = VK_NULL_HANDLE;   /* (v1.18) */
   frame_trace::Generated generatedIdentity_;
   VkImage fuenteGeneradaImg_ = VK_NULL_HANDLE;
