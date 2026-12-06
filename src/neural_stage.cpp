@@ -149,9 +149,10 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
   /* who acts inside a game, at every frame offered (it looks at most ten times a second by itself): a pass of our own in the
      game, or Neural Forge's, and this one stands aside. On the desktop the game is one more window of the picture. Asked only
      while some content has the pass on: with all of it off nothing is looked at */
-  bool any = false;
-  for (int c = 0; c < 3 && !any; c++)
-    any = neuralviewer::parse(configText_, neuralviewer::sectionOf(c, c == neuralviewer::Game ? gameKey : std::string())).enabled;
+  if (changed)   /* what is on, as the file says now (the module is told below) */
+    for (int c = 0; c < 3; c++)
+      enabled_[c] = neuralviewer::parse(configText_, neuralviewer::sectionOf(c, c == neuralviewer::Game ? gameKey : std::string())).enabled;
+  const bool any = enabled_[0] || enabled_[1] || enabled_[2];
   const std::string aside = any ? neuralviewer::inGame(content == neuralviewer::Game ? gameKey : std::string(), gamePid) : std::string();
   changed = changed || aside != aside_;
   if (!changed) return;
