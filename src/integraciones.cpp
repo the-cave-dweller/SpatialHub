@@ -1709,9 +1709,7 @@ const std::map<std::string, std::string> &exesNeuralForge() {
     }
   }
   if (cli.empty() || cli == "-") return exes;
-  std::string orden = "timeout 15 '";
-  for (char ch : cli) orden += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
-  orden += "' games 2>/dev/null";
+  const std::string orden = "timeout 15 " + shellQuoted(cli) + " games 2>/dev/null";
   std::string sal;
   if (runCapture(orden, sal) != 0) return exes;
   /* «   appid  on   name  (library)  target executable», e.g.

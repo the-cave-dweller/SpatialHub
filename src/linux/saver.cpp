@@ -44,11 +44,7 @@
 extern char **environ;
 
 namespace {
-double clockNow() {
-  timespec t;
-  clock_gettime(CLOCK_MONOTONIC, &t);
-  return (double)t.tv_sec + 1e-9 * (double)t.tv_nsec;
-}
+double clockNow() { return monotonicSeconds(); }
 std::atomic<bool> g_end{false};
 void onTerm(int) { g_end = true; }
 

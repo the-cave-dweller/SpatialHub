@@ -75,20 +75,6 @@ bool writeAtomic(const std::string &p, const std::string &text, mode_t mode = 06
   }
   return true;
 }
-std::string inPath(const char *cmd) {
-  const char *path = std::getenv("PATH");
-  const std::string all = path && *path ? path : "/usr/local/bin:/usr/bin:/bin";
-  size_t p = 0;
-  while (p <= all.size()) {
-    size_t q = all.find(':', p);
-    if (q == std::string::npos) q = all.size();
-    const std::string f = all.substr(p, q - p) + "/" + cmd;
-    p = q + 1;
-    struct stat sb;
-    if (f.size() > 1 && ::stat(f.c_str(), &sb) == 0 && S_ISREG(sb.st_mode) && ::access(f.c_str(), X_OK) == 0) return f;
-  }
-  return "";
-}
 
 std::string configDir(int a) { return rutaConfigOdyssey("stores") + "/" + kKey[a]; }
 /* the sessions' folder, made only for this user: the tools keep their tokens there */
@@ -223,7 +209,7 @@ bool run(const std::vector<std::string> &argv, const std::vector<std::string> &e
 
 /* an address with curl (as the rest of the program does), with headers; false if it did not come */
 bool fetch(const std::string &url, const std::vector<std::string> &headers, std::string *body, const std::string &toFile = std::string()) {
-  const std::string curl = inPath("curl");
+  const std::string curl = findInPath("curl");
   std::vector<std::string> a = {curl, "-fsSL", "--proto", "=https", "--max-time", "60", "--max-filesize", "20000000"};
   for (const std::string &h : headers) a.insert(a.end(), {"-H", h});
   if (!toFile.empty()) a.insert(a.end(), {"-o", toFile});
@@ -573,7 +559,7 @@ int ofId(const std::string &id) {
 
 std::string toolPath(int a) {
   if (a < 0 || a >= kCount) return "";
-  if (const std::string p = inPath(kTool[a]); !p.empty()) return p;
+  if (const std::string p = findInPath(kTool[a]); !p.empty()) return p;
   /* they come inside Heroic's package (and the AppImage's or /opt's layout) */
   for (const char *d : {"/usr/lib/heroic-games-launcher/app.asar.unpacked/build/bin/x64/linux", "/opt/Heroic/resources/app.asar.unpacked/build/bin/x64/linux",
                         "/usr/lib/heroic/resources/app.asar.unpacked/build/bin/x64/linux"}) {
@@ -886,7 +872,7 @@ bool entryOf(const std::string &fullId, int &a, std::string &id, Owned &game) {
     }
   return false;
 }
-bool viaUmu(const Owned &game) { return (game.platform.empty() || strLower(game.platform) == "windows") && !inPath("umu-run").empty(); }
+bool viaUmu(const Owned &game) { return (game.platform.empty() || strLower(game.platform) == "windows") && !findInPath("umu-run").empty(); }
 }  // namespace
 
 std::string wrapperFor(const std::string &fullId, const std::string &wrapper) {
@@ -896,7 +882,7 @@ std::string wrapperFor(const std::string &fullId, const std::string &wrapper) {
   if (!entryOf(fullId, a, id, game)) return strTrim(wrapper);
   /* the variables and commands first, umu-run (Proton) last: it is the one that runs the game */
   const std::string w = strTrim(wrapper);
-  return viaUmu(game) ? (w.empty() ? inPath("umu-run") : w + " " + inPath("umu-run")) : w;
+  return viaUmu(game) ? (w.empty() ? findInPath("umu-run") : w + " " + findInPath("umu-run")) : w;
 }
 
 std::vector<std::string> launchCommand(const std::string &fullId, const std::string &wrapper, const std::string &gameArgs) {

@@ -69,22 +69,6 @@ bool readJson(const std::string &p, json::Value &v) {
   std::string t;
   return readAll(p, t) && json::parse(t, v);
 }
-/* the command in the PATH, or "" */
-std::string inPath(const char *cmd) {
-  const char *path = std::getenv("PATH");
-  std::string todo = path && *path ? path : "/usr/local/bin:/usr/bin:/bin";
-  size_t p = 0;
-  while (p <= todo.size()) {
-    size_t q = todo.find(':', p);
-    if (q == std::string::npos) q = todo.size();
-    const std::string dir = todo.substr(p, q - p);
-    p = q + 1;
-    if (dir.empty()) continue;
-    const std::string f = dir + "/" + cmd;
-    if (::access(f.c_str(), X_OK) == 0 && !isDir(f)) return f;
-  }
-  return "";
-}
 std::string xdgHome(const char *key, const char *fallback) {
   const char *base = std::getenv(key);
   return base && *base == '/' ? std::string(base) : home() + fallback;
@@ -269,9 +253,7 @@ std::string queryValue(const std::string &s) {
 std::string identityAssignment(const std::string &id) {
   const std::string key = "ODYSSEYVK_GAME_ID=";
   if (id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_-.") == std::string::npos) return key + id;
-  std::string word = key + "'";
-  for (char c : id) word += c == '\'' ? std::string("'\\''") : std::string(1, c);
-  return word + "'";
+  return key + shellQuoted(id);
 }
 
 /* ---- Heroic ---- */
@@ -1147,7 +1129,7 @@ std::string gameIdOfProcess(long pid) {
 bool installed(int t) {
   if (t >= kEpic && t <= kAmazon) return accounts::available(t - kEpic);   /* (1.98) its tool is there */
   if (t <= kSteam || t >= kCount) return t == kSteam;
-  if (!inPath(kProgram[t]).empty() || hasFlatpak(kFlatpakId[t])) return true;
+  if (!findInPath(kProgram[t]).empty() || hasFlatpak(kFlatpakId[t])) return true;
   return !profileFor(t).dir.empty();
 }
 
@@ -1155,9 +1137,7 @@ bool isOpen(int t) {
   /* one look at /proc for the three, kept for a second and a half (the panel asks every two seconds) */
   static bool openNow[kCount] = {};
   static double playedAt = -10.0;
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  const double now = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+  const double now = monotonicSeconds();
   if (t <= kSteam || t >= kCount) return false;
   if (now - playedAt < 1.5) return openNow[t];
   playedAt = now;
@@ -1250,20 +1230,20 @@ static std::vector<std::string> launcherCommand(const std::string &id, int t, co
   }
   std::vector<std::string> cmd;
   if (profile.flatpak) {
-    if (inPath("flatpak").empty()) return {};
+    if (findInPath("flatpak").empty()) return {};
     cmd = {"flatpak", "run"};
     if (t == kFaugus) {
       cmd.push_back("--env=ODYSSEYVK_GAME_ID=" + id);
       cmd.push_back("--command=/app/bin/faugus-launcher");
     }
     cmd.push_back(kFlatpakId[t]);
-  } else if (!inPath(kProgram[t]).empty()) {
+  } else if (!findInPath(kProgram[t]).empty()) {
     if (t == kFaugus) cmd = {"env", "ODYSSEYVK_GAME_ID=" + id};
     cmd.push_back(kProgram[t]);
   } else {
     // A native AppImage may only register a URI handler. With a competing
     // Flatpak the handler could open a different library for the same user.
-    if (!url.empty() && !hasFlatpak(kFlatpakId[t]) && !isDir(home() + "/.var/app/" + kFlatpakId[t]) && !inPath("xdg-open").empty())
+    if (!url.empty() && !hasFlatpak(kFlatpakId[t]) && !isDir(home() + "/.var/app/" + kFlatpakId[t]) && !findInPath("xdg-open").empty())
       return {"xdg-open", url};
     return {};
   }

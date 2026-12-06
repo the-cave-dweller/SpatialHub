@@ -59,10 +59,6 @@ bool leer(const std::string &ruta, std::string &out) {
   out.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
   return true;
 }
-std::string minusculas(std::string s) {
-  for (char &c : s) c = (char)std::tolower((unsigned char)c);
-  return s;
-}
 std::string nombreBase(const std::string &r) {
   const size_t b = r.rfind('/');
   return b == std::string::npos ? r : r.substr(b + 1);
@@ -250,7 +246,7 @@ Local indexar(const std::string &carpeta) {
       const std::string sha = blobDe(contenido);
       l.shaDe[rel] = sha;
       l.shas.insert(sha);
-      l.porNombre[minusculas(std::string(arriba) + "/" + it->path().filename().string())].push_back(rel);
+      l.porNombre[strLower(std::string(arriba) + "/" + it->path().filename().string())].push_back(rel);
       l.porSha[sha].push_back(rel);
     }
   }
@@ -290,7 +286,7 @@ std::string rutaLocal(const Fuente &f, const std::string &ruta) {
     if (ruta.rfind(base, 0) != 0) return {};
     std::string n = ruta.substr(base.size());
     if (n.empty() || n.find('/') != std::string::npos) return {};
-    if (n.size() > 3 && minusculas(n.substr(n.size() - 3)) == ".fx") n = "MAKO_" + n;
+    if (n.size() > 3 && strLower(n.substr(n.size() - 3)) == ".fx") n = "MAKO_" + n;
     return "Shaders/MAKO/" + n;
   }
   std::vector<std::string> trozos;
@@ -299,7 +295,7 @@ std::string rutaLocal(const Fuente &f, const std::string &ruta) {
   while (std::getline(ss, t, '/'))
     if (!t.empty()) trozos.push_back(t);
   for (size_t k = 0; k + 1 < trozos.size(); k++) {
-    const std::string m = minusculas(trozos[k]);
+    const std::string m = strLower(trozos[k]);
     if (m != "shaders" && m != "textures") continue;
     std::string rel = m == "shaders" ? "Shaders" : "Textures";
     for (size_t j = k + 1; j < trozos.size(); j++) rel += "/" + trozos[j];
@@ -314,7 +310,7 @@ std::string rutaLocal(const Fuente &f, const std::string &ruta) {
 /* the top part (Shaders or Textures) and the name, in lower case: two files with the same key would be a duplicate */
 std::string claveNombre(const std::string &rel) {
   const size_t barra = rel.find('/');
-  return minusculas(rel.substr(0, barra + 1) + nombreBase(rel));
+  return strLower(rel.substr(0, barra + 1) + nombreBase(rel));
 }
 
 struct Plan {
@@ -486,7 +482,7 @@ bool quitarFuente(const std::string &id, int *cuantos, std::string *err) {
     const auto it = l.porSha.find(r.sha);
     if (it == l.porSha.end()) continue;
     for (const std::string &rel : it->second) {
-      const std::string nb = minusculas(nombreBase(rel));
+      const std::string nb = strLower(nombreBase(rel));
       if (nb == "reshade.fxh" || nb == "reshadeui.fxh") continue;   /* everybody's headers stay */
       rutas.insert(rel);
     }

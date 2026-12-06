@@ -15,6 +15,17 @@ std::string toHexUpper(const std::vector<uint8_t> &v);
 
 /* Reads a small file (sysfs, config) into a string. False if it does not exist. */
 bool readSmallFile(const std::string &path, std::string &out);
+/* The whole file as text; empty if it is missing or cannot be read. */
+std::string readFileText(const std::string &path);
+/* An environment variable's value; empty if it is not set. */
+std::string envText(const char *name);
+/* `s` in single quotes for /bin/sh, with any single quote inside escaped. */
+std::string shellQuoted(const std::string &s);
+/* The full path of an executable regular file called `cmd` in $PATH (/usr/local/bin:/usr/bin:/bin without one); empty if
+   there is none. Empty $PATH entries are skipped. */
+std::string findInPath(const char *cmd);
+/* CLOCK_MONOTONIC in seconds. */
+double monotonicSeconds();
 
 namespace hubidentity {
 inline constexpr char kProductName[] = "SpatialHub";
