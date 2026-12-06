@@ -698,8 +698,22 @@ int pacing() {
 int viewer(int w, int h, double hz, double fps, bool offload = false) {
   VkDev dev;
   std::string err;
-  if (!dev.init({}, &err) || !dev.createDevice({}, VK_NULL_HANDLE, &err)) die("VkDev: " + err);
-  std::printf("card: %s\n", dev.deviceName().c_str());
+  if (!dev.init({}, &err)) die("VkDev: " + err);
+  int card = -1;   /* CARD=name here too: which card is the viewer's (without it, the one VkDev takes by itself) */
+  if (const char *wanted = std::getenv("CARD"); wanted && *wanted) {
+    uint32_t count = 0;
+    vkEnumeratePhysicalDevices(dev.instance(), &count, nullptr);
+    std::vector<VkPhysicalDevice> cards(count);
+    vkEnumeratePhysicalDevices(dev.instance(), &count, cards.data());
+    for (uint32_t i = 0; i < count && card < 0; i++) {
+      VkPhysicalDeviceProperties p{};
+      vkGetPhysicalDeviceProperties(cards[i], &p);
+      if (std::strstr(p.deviceName, wanted)) card = (int)i;
+    }
+    if (card < 0) die("CARD: no card with that in its name");
+  }
+  if (!dev.createDevice({}, VK_NULL_HANDLE, &err, card)) die("VkDev: " + err);
+  std::printf("card: %s%s%s\n", dev.deviceName().c_str(), dev.pci().empty() ? "" : " at ", dev.pci().c_str());
   Gpu g;   /* the helpers above, on VkDev's device and queue */
   g.phys = dev.phys(), g.device = dev.device(), g.family = dev.queueFamily(), g.queue = dev.queue();
   VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -873,6 +887,12 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
     alike(here, there, "with the analysis there");
     alike(here, late, "with every flow late (measured here instead)");
     if (none.used != 0 || none.late < 1) std::printf("  with no wait, %ld flows still came and %ld were late  FAILED\n", none.used, none.late), bad = true;
+    {   /* and with the wait the viewer uses, which says whether the other card answers in time (on the CPU driver it does not) */
+      unsetenv("ODYSSEYVK_OFFLOAD_WAIT_MS");
+      Sent usual;
+      batches(other, nullptr, &usual);
+      std::printf("  with the viewer's own wait (10 ms): %ld flows came in time and %ld did not\n", usual.used, usual.late);
+    }
 
     here.clear(), there.clear(), late.clear();
     sent = Sent{}, none = Sent{};
@@ -888,6 +908,12 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
     bad = bad || fillFailed;
     alike(here, there, "with the analysis there");
     alike(here, late, "with every flow late (measured here instead)");
+    std::printf("  a flow takes %.1f ms to be back: %.1f on this card and %.1f there\n", sent.figures.total, sent.figures.here, sent.figures.there);
+    {   /* this loop does not run at the screen's pace, so a flow is asked for sooner here than the viewer would ask for it */
+      Sent usual;
+      filling(other, nullptr, &usual);
+      std::printf("  with the viewer's own wait (3 ms) and no time between turns: %ld flows came in time and %ld did not\n", usual.used, usual.late);
+    }
     std::printf("what crosses for a %dx%d frame: %.2f MB of luminance out and %.2f MB of flow back (%dx%d), against %.2f MB for the frame\n", w, h,
                 offload::weftBytesOut(w, h) / 1e6, offload::weftBytesBack(w, h) / 1e6, aw, ah, offload::pictureBytes(w, h) / 1e6);
   }

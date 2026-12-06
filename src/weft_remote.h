@@ -16,9 +16,25 @@
    The display card keeps pass 1 (it has the frame) and passes 6 and 7 (the generated frame, from the two real frames it
    already holds); the search, which is where Weft's time goes, is the other card's. By the links' arithmetic the two
    crossings add about 1 ms to a real frame between a PCIe 4.0 x16 card and a 4.0 x4 one (offload::weftCrossingMs), against
-   6.2 ms for one frame; the other card's own work and the two waits are on top. NOT MEASURED on the cards: it was written
-   with a Full 3D session running, when no test goes on them. What was run is this very path on the CPU driver, with the
-   second device on the same one (tools/weft_test.cpp, `offload`): the flow that comes back gives the same pictures.
+   6.2 ms for one frame; the other card's own work and the two waits are on top.
+   MEASURED on 5 Dec 2026 on Rodolfo's computer, without a window and with no 3D session (the desktop in use: the RTX 5080
+   at 77 % with it), tools/weft_test.cpp:
+     - `synth 3840 2160`, what there is to move: on the RTX 4090 the analysis of a real frame takes 0.49 ms and a generated
+       frame 0.15 ms (0.65 ms for x2); on the RTX 5080, 0.82 and 0.55 ms. Three quarters of Weft's x2 cost is the analysis;
+     - `offload 3840 2160 75 30`, the viewer's part on the RTX 4090 (PCIe 4.0 x16) and the analysis on the RTX 5080 (4.0 x4):
+       a real frame's flow is back in ordinary memory 3.6 to 3.7 ms after the frame is taken (0.4 to 1.0 ms on the display
+       card, its queue and the luminance's read-back; 2.7 to 3.1 ms on the other one, the upload, the analysis and the
+       flow's read-back). The same at 1920x1080 (3.1 to 3.6 ms: what crosses is the same size);
+     - `offload 1600 1200 75 60`, the other way round (the CRT's case: the RTX 5080 shows, the RTX 4090 analyses): 2.8 to
+       3.1 ms;
+     - in all of them the frames FgVideo gives are bit for bit the ones made with the analysis on its own card, with every
+       flow waited for and with every flow late (two different cards measure the same flow), and with the viewer's own wait
+       of 10 ms every flow of a batch came in time.
+   So in batches the first generated frame of each real one comes out about 3.5 ms later than with the analysis on the
+   display card; filling to the refresh, nothing later (the flow is there before it is needed). NOT MEASURED: any of it
+   under the viewer with a game filling the display card, which is where its queue's wait would show.
+   The same path on the CPU driver, both devices on it, with the validation layer and its synchronization check: nothing
+   reported.
 
    How. `open` only makes what lives on the viewer's device and starts a thread; the thread opens the other card (a Vulkan
    instance and device of its own, which takes a moment the viewer's loop must not wait for), and from then on it is the only
