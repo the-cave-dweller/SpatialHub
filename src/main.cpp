@@ -41,6 +41,7 @@
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
+#include "neural_forge_app.h"   /* (2.7.0) Neural Forge's app, opened in the background for a game */
 #include "neural_model.h"   /* (2.6.19) `spatialhub neural status`: the model the user extracted */
 #include "neural_plugin_ctl.h"   /* (2.6.31) SpatialHub's own neural rendering inside the game: its plugin and settings */
 #include "efectos_vk.h"
@@ -2765,6 +2766,44 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   }
 }
 
+/* (2.7.0) Neural Forge's app, opened in the background when this game runs with Neural Forge and the app is not running
+   (neural_forge_app.h has why and how). Returns when its KWin rule was put (monotonic seconds), to take it off later; 0 if
+   none was */
+static double openNeuralForgeApp() {
+  const char *nf = std::getenv("NEURAL_FORGE_ENABLE");
+  if (!nf || std::strcmp(nf, "1") != 0) return 0.0;
+  const std::map<std::string, std::string> conf = ajuste::leerServeConf();
+  if (const auto it = conf.find(nfapp::kSetting); it != conf.end() && strTrim(it->second) == "0") {
+    std::fprintf(stderr, "[neural-forge] its app is not opened for the game: turned off in Integraciones\n");
+    return 0.0;
+  }
+  if (nfapp::running()) {
+    std::fprintf(stderr, "[neural-forge] its app is already running\n");
+    return 0.0;
+  }
+  /* another game's launch started it a moment ago, and it is still coming up under another name */
+  const std::string stamp = rutaEstadoOdyssey("neural-forge-app");
+  struct stat st{};
+  if (::stat(stamp.c_str(), &st) == 0 && std::labs((long)(::time(nullptr) - st.st_mtime)) < 20) return 0.0;
+  std::string from;
+  const std::vector<std::string> words = nfapp::command(&from);
+  if (words.empty()) {
+    std::fprintf(stderr, "[neural-forge] its app was not found (no desktop entry, ~/.local/share/neural-forge/bin/neural-forge or neural-forge in PATH)\n");
+    return 0.0;
+  }
+  const bool rule = nfapp::kde() && nfapp::putRule();
+  std::string how;
+  if (!nfapp::start(words, &how)) {
+    if (rule) nfapp::removeRule();
+    std::fprintf(stderr, "[neural-forge] its app could not be started (%s)\n", from.c_str());
+    return 0.0;
+  }
+  if (FILE *f = std::fopen(stamp.c_str(), "we")) std::fprintf(f, "%ld\n", (long)::time(nullptr)), std::fclose(f);
+  std::fprintf(stderr, "[neural-forge] started its app in the background (%s, %s; %s)\n", from.c_str(), how.c_str(),
+               rule ? "a KWin rule opens its window minimized, without the focus" : "no KWin rule outside KDE");
+  return rule ? monotonicSeconds() : 0.0;
+}
+
 static int cmdJuego(int argc, char **argv) {
   int i0 = argc > 0 && std::strcmp(argv[0], "--") == 0 ? 1 : 0;
   if (argc - i0 <= 0) {
@@ -2784,6 +2823,11 @@ static int cmdJuego(int argc, char **argv) {
     std::fprintf(stderr, "[spatialhub] Neural Forge is disabled for game %s after an earlier crash (%s)\n", appid.c_str(),
                  marcaNfApagado(appid).c_str());
   }
+  double nfRule = openNeuralForgeApp();
+  const auto dropNfRule = [&nfRule] {
+    if (nfRule > 0.0 && nfapp::removeRule()) std::fprintf(stderr, "[neural-forge] took off the KWin rule for its app's window\n");
+    nfRule = 0.0;
+  };
   int rc = 0;
   for (int vez = 0; vez < 2; vez++) {
     const char *nf = std::getenv("NEURAL_FORGE_ENABLE");
@@ -2804,8 +2848,10 @@ static int cmdJuego(int argc, char **argv) {
       if (r == p || (r < 0 && errno != EINTR)) break;
       const double t = (double)::time(nullptr);
       if (conNf && t - ultima >= 2.0) ultima = t, nombresDelJuego(appid, nombres);
+      if (nfRule > 0.0 && monotonicSeconds() - nfRule >= nfapp::kRuleSeconds) dropNfRule();
       ::usleep(500000);
     }
+    dropNfRule();
     rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
     if (!conNf || vez == 1) break;
     const std::string xid = xidDelJuego(desde, nombres);

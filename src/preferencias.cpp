@@ -61,6 +61,7 @@ extern char **environ;
 #include "attract.h"   /* (v1.72) the covers' colour */
 #include "games_order.h"   /* (v1.74) */
 #include "efectos.h"   /* (v1.18) the ReShade effects: General and each cover's icon */
+#include "neural_forge_app.h"   /* (2.7.0) Neural Forge's app in the background: its setting */
 #include "neural_forge_ctl.h"   /* (2.6.22) Efectos → Renderizado neuronal: Neural Forge's settings */
 #include "neural_model.h"       /* (2.6.22) and the model the user extracted */
 #include "neural_plugin_ctl.h"  /* (2.6.31) SpatialHub's own neural rendering inside the game */
@@ -2601,6 +2602,18 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
          «needs the game added to their list»): its Setup tab does that */
       else st.items[k].nota = idioma::tr("No está en la lista de Neural Forge: añádelo en su pestaña Setup");
     }
+    /* (2.7.0) Neural Forge's app, opened in the background for the game when it is not running (neural_forge_app.h). One
+       setting for every game, in serve.conf */
+    if (puesto && std::strcmp(v.clave, "neural_forge") == 0) {
+      const std::map<std::string, std::string> conf = ajuste::leerServeConf();
+      const auto it = conf.find(nfapp::kSetting);
+      Hud::ItemPanel ap;
+      ap.tipo = Hud::ItemPanel::Interruptor, ap.rotulo = idioma::tr("Abrir Neural Forge en segundo plano");
+      ap.valor = it == conf.end() || strTrim(it->second) != "0";
+      ap.nota = idioma::tr("Si no está abierto, SpatialHub abre su ventana minimizada al lanzar el juego, sin quitarle el foco");
+      ap.ayuda = idioma::tr("Al abrirse, Neural Forge pone al día su capa y su envoltorio de NGX, y en su ventana están la tecla, el estado y los ajustes. Sigue abierto al cerrar el juego. Vale para todos los juegos.");
+      pon(ap, "integ:nf_app_fondo");
+    }
     /* (v1.18) with Neural Forge on, its model on the second card: NEURAL_FORGE_OFFLOAD_GPU with the card and its link
        (Rodolfo: «remember to consider some users use x8»; see integ::secundariaNf) */
     /* (2.6.12) only without a TARJETA GRÁFICA section (one discrete card): there, «Neural Forge procesa en» says it */
@@ -3041,6 +3054,18 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
 
 /* a hit on an Integraciones row ("integ:<what>") */
 bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego> &juegos, std::string *aviso) {
+  if (que == "nf_app_fondo") {   /* (2.7.0) every game's: serve.conf */
+    const std::map<std::string, std::string> conf = ajuste::leerServeConf();
+    const auto it = conf.find(nfapp::kSetting);
+    const bool on = it == conf.end() || strTrim(it->second) != "0";
+    std::string err;
+    if (!ajuste::fijarEnServeConf(nfapp::kSetting, on ? "0" : "1", &err)) {
+      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});
+      return true;
+    }
+    if (aviso) *aviso = on ? idioma::tr("Neural Forge ya no se abre solo con los juegos") : idioma::tr("Neural Forge se abre en segundo plano con los juegos que lo usan");
+    return true;
+  }
   if (que == "nf_tarjeta") {
     /* (2.6.25) where Neural Forge's model runs (nfSecondCardRows): 0 Automatic, 1 the game's card, 2 the second one and back,
        3 the second one, which shows the frame. The card and the trial go in the game's line; that the second card shows the

@@ -64,6 +64,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Cuando la imagen de un juego se para y ese juego presenta por el Xwayland de gamescope, el visor lo dice ahora bajo la pastilla y en el registro, como mucho cada dos minutos: si lleva la capa de MAKO, que con Weft va por la capa de gamescope; si no, que con Weft o Neural Forge irá por ella al abrirlo de nuevo. **El aviso no se ha visto en la pantalla.**
 - La prioridad del servicio frente al programa que tiene el foco (plasma-foreground-booster) no era la causa: con el juego en primer plano y 100 veces su peso de CPU, las vueltas del visor seguían en 0,1–3 ms, y la tarjeta tenía 5,2 de 20,6 GiB ocupados, sin nada que desalojar. No se ha tocado.
 
+### Neural Forge se abre solo, en segundo plano, con los juegos que lo usan
+
+- Rodolfo: «Neural Forge suele exigir tener la ventana activa para correr; si un usuario no lo ha abierto, que se abra la ventana en el fondo». Al lanzar un juego con Neural Forge, si su app no está abierta, `spatialhub game` la abre desde su AppImage (su entrada de escritorio), fuera del entorno del juego y del de gamescope.
+- En KDE, una regla de KWin de SpatialHub abre su ventana **minimizada y sin quitarle el foco al juego**, así que no lo tapa ni tapa la sesión Full 3D; la regla se quita a los 25 segundos, y un Neural Forge que abras tú después sale como siempre. Fuera de KDE se abre sin más.
+- Se abre por el gestor de servicios del usuario (`systemd-run --user`) para que no quede colgado del juego: Steam no lo cuenta como parte del juego y no lo cierra al salir. Sin systemd, desligado en una sesión propia. Queda abierto al cerrar el juego: es tu app. Nunca se abre dos veces.
+- Medido con Neural Forge 4.7.0: el modelo corre en su capa dentro del juego también sin la app abierta. Lo que hace la app al abrirse es poner al día su capa y su envoltorio de NGX tras actualizar el AppImage; y en su ventana están la tecla, el estado y los ajustes.
+- Integraciones › PARÁMETROS, debajo de `NEURAL_FORGE_ENABLE`: **Abrir Neural Forge en segundo plano**, encendido de serie, para todos los juegos (`nf_app_background` en `serve.conf`).
+
 ### Renderizado neuronal: el interruptor de un juego llega al juego abierto
 
 - En **Efectos › Renderizado neuronal** de la página de un juego, «Modelo encendido» (y las demás opciones) guardaban el ajuste propio del juego pero el juego abierto no lo tomaba. Medido el 6 de diciembre: nueve clics, Neural Forge aceptó los nueve y siguió pasando el modelo por todos los cuadros.
