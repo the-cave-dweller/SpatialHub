@@ -23,6 +23,21 @@ of a big window (measured with the pipes: 100 % of the time). They go around the
 would be seen over a window nothing is put (`pipes::Field::around`), and behind it they go on. The ones that fly can do either
 («Quién esquiva», `solids::goAround`).
 
+## The wallpaper's video behind a scene
+
+With «Detrás» set to the wallpaper (`screensavers::kSystem`, which is also what the solids fly over while your windows get out of
+their way), a scene has behind it whatever the desktop has: the system's picture, or the wallpaper's video when the wallpaper is
+one. `screensavers::mediaOf` (`src/saver_media.h`) decides it for the flat screen saver and for the Full 3D viewer alike. The
+video plays with the wallpaper's loop setting and without sound.
+
+In Full 3D mode a video of one image keeps its relief there. The drawing gets `mode.y` 2.25 and the video's depth map in `uBack`
+(`deepBack()` in `screensavers/head.glsl`). The video stays in the band of depth the wallpaper has on the desktop, 0 to 0.36, and
+what the scene draws goes from 0.40 on (`shiftOf`, and `shaders/mesh.vert` and `card.vert` for the solids and the windows'
+pictures), so no part of the video is nearer than a figure. A video of two images goes behind as its left image, flat. A drawing
+compiled before 2.6.27 reads 2.25 as 2 and shows the same video flat.
+
+`tools/test_saver_backdrop.sh BUILD_DIR [PICTURES_DIR]` renders what each eye sees without a window and checks those shifts.
+
 ## Built-in scenes in the Plasma lock screen
 
 `LockScene.qml` is a background item in `org.spatialhub.lockscreen`. It reuses the native `bubbles`, `snow`, `stars`,

@@ -75,7 +75,7 @@ Si el paralaje descubre parte de una ventana tapada, el visor puede tomar el bor
 
 <p align="center"><img src="docs/img/readme/screensavers-windows.png" width="960" alt="Esqueletos bailando delante y detrás de las ventanas del escritorio. Uno baila sobre el borde de una ventana."></p>
 
-Cada monitor tiene su fondo y su salvapantallas. Un vídeo puede ir en bucle o conservar el último cuadro. En Full 3D, un vídeo SBS aporta dos vistas y los gatitos y pingüinos pueden caminar por tus ventanas. Un vídeo a pantalla completa pausa el fondo de su monitor. Un juego visible pausa los fondos animados en todos los monitores.
+Cada monitor tiene su fondo y su salvapantallas. Un vídeo puede ir en bucle o conservar el último cuadro. Con un vídeo de fondo, una escena del salvapantallas puede ir sobre ese mismo vídeo, que en Full 3D conserva su relieve detrás de las figuras. En Full 3D, un vídeo SBS aporta dos vistas y los gatitos y pingüinos pueden caminar por tus ventanas. Un vídeo a pantalla completa pausa el fondo de su monitor. Un juego visible pausa los fondos animados en todos los monitores.
 
 **Fondos** tiene tres pestañas: Fondo, Salvapantallas y Bloqueo. Cada una tiene una lista con tus vídeos y sus miniaturas, y al elegir un vídeo se aplica. El vídeo que señalas con el ratón o con el mando se ve sin sonido en una vista previa grande junto al panel. El fondo y el salvapantallas se aplican al monitor elegido. El bloqueo usa la misma selección en todos los monitores y también admite cinco escenas integradas. Cada uso empieza silenciado y recuerda su propio volumen.
 

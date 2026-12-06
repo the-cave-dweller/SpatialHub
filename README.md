@@ -75,7 +75,7 @@ If parallax reveals part of a window that was covered, the viewer can recover it
 
 <p align="center"><img src="docs/img/readme/screensavers-windows.png" width="960" alt="Skeletons dancing in front of and behind desktop windows. One dances along the top of a window."></p>
 
-Each display has its own wallpaper and screen saver. A video can loop or hold its last frame. In Full 3D, an SBS video supplies two views, and kittens and penguins can walk across your windows. A fullscreen video pauses the wallpaper on its display. A visible game pauses animated backgrounds on every display.
+Each display has its own wallpaper and screen saver. A video can loop or hold its last frame. With a video as wallpaper, a screen saver scene can play over that same video, which keeps its relief behind the figures in Full 3D. In Full 3D, an SBS video supplies two views, and kittens and penguins can walk across your windows. A fullscreen video pauses the wallpaper on its display. A visible game pauses animated backgrounds on every display.
 
 **Wallpapers** has three tabs: Wallpaper, Screen saver and Lock. Each one has a list of your local videos with thumbnails, and choosing a video applies it. The video under the pointer or the controller plays muted in a large preview beside the panel. The wallpaper and the screen saver apply to the selected monitor. The lock screen uses one choice across all monitors and can also show one of five built-in scenes. Each use starts muted and remembers its own volume.
 
