@@ -38,6 +38,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Nueva sección plegable «Modelos», que no gasta nada mientras está cerrada: lista lo instalado con su tamaño y su licencia, importa desde Descargas (archivos `.safetensors` y carpetas de modelo; un `.dll` no se puede leer y se explica por qué), descarga de una lista curada solo lo que no lleva pesos de NVIDIA y elimina modelos con dos clics (la extracción oficial pide una confirmación más fuerte). De lo que sí lleva pesos de NVIDIA o no permite su descarga solo se muestra la página del autor, con un botón para copiar el enlace.
 - «Comparar con la raya»: al otro lado de la raya de la vista previa puede verse el retoque de otro modelo en lugar de la imagen sin tocar (mientras la raya se ve corren los dos: cuesta el doble).
 - «La red corre: uno de cada dos» (o de cada tres): la red pasa por un cuadro de cada dos y su retoque viaja con el movimiento en los de en medio, lo que cuesta más o menos la mitad. En el visor el movimiento es su flujo óptico. La ayuda muestra, ya medido, cuánta imagen no se pudo trasladar.
+- Medido el 6 de diciembre en Raji (RTX 5080, entrada de 1920×1080 antes de DLSS, complemento 0.3.0): a tamaño completo, 47 cuadros por segundo con la red en cada cuadro y 57 con «uno de cada dos» (60 con «uno de cada tres»); Neural Forge con sus propios ajustes, 44. Sin la caché, la imagen es la misma bit a bit que antes; con ella, se distingue de la de sin caché lo mismo que dos capturas seguidas entre sí.
+- En el visor, una página sin resolución elegida corre ya a la mitad de la imagen: en 4K, unos 7 ms en lugar de 21–29.
 
 ### Cambiar en vivo entre Neural Forge y SpatialHub
 
