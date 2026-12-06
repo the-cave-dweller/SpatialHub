@@ -712,6 +712,14 @@ int cmdAjustes(int argc, char **argv) {
     const auto vp = e.find("ver_profundidad");
     st.depuracion = vp != e.end() && vp->second == "si";
   }
+  /* The desktop's own depth view, flat or Full 3D, takes the same column: its switch at the top is the way back to the
+     menu. The panel in a window (ODYSSEYVK_PANEL_VENTANA) already leaves the desktop in sight */
+  const bool desktopDebugColumn = st.marco && !haySesion && !effectsPage && !entornoOdyssey("ODYSSEYVK_PANEL_VENTANA");
+  double desktopDebugAt = -10.0, desktopDebugLooked = 0.0;   // when its switch was clicked here, and when its state was last read
+  if (desktopDebugColumn && prefs::desktopDepthVisible(hub, ov.connector())) {
+    st.depuracion = true;
+    st.pestana = 0;
+  }
   /* (v1.16) inside a game (or with a 3D session) the tabs are seen, but Integraciones goes grey and in Juegos only the
      current game comes out in colour (Rodolfo: «si muestra el boton de juegos e integraciones, pero integraciones en gris,
      que juegos deje entrar pero solo se vea de color el juego actual»). Before, with a 3D session, Juegos did not come out.
@@ -2441,15 +2449,31 @@ int cmdAjustes(int argc, char **argv) {
         }
       } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "desktop-depth-preview") {
         if (!g.soltado) continue;
+        /* The desktop's depth view is drawn beneath this layer, by the service or by the Full 3D viewer. The panel steps
+           aside into its column on the left, as with a video's, and unticking brings the whole menu back. (Closing the
+           panel here left the view with no way back to the menu.) The order names the state, not a toggle: the hub
+           file and the viewer's state take up to a second to follow */
+        const bool show = desktopDebugColumn ? !st.depuracion : !st.items[(size_t)g.item].valor;
         std::string error;
-        if (ajuste::escribir({}, {}, {{"depth_comparison", "panel:" + ov.connector()}}, &error)) {
-          // The comparison is drawn in the desktop viewer beneath this layer.
-          ov.tomarTeclado(false);
-          ov.hideAsk();
-          g_cierraPanel = 1;
-          break;
+        if (ajuste::escribir({}, {}, {{"depth_comparison", (show ? "show:" : "hide:") + ov.connector()}}, &error)) {
+          desktopDebugAt = reloj();
+          st.items[(size_t)g.item].valor = show;
+          if (desktopDebugColumn) {
+            st.depuracion = show;
+            st.desplegado = -1;
+            st.corrida = 0.0f;
+            if (show) ov.quitarVelo();
+            else if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
+          }
+          st.pie = idioma::tr(show ? "vista de depuración: imagen a la izquierda, mapa a la derecha"
+                                   : "vista de depuración quitada");
+          std::printf("[settings] desktop depth view %s on %s\n", show ? "shown" : "hidden", ov.connector().c_str());
+          std::fflush(stdout);
+          miradaRend = reloj();
+          rellenar();
+        } else {
+          st.pie = idioma::trf("no se pudo guardar: {}", {error});
         }
-        st.pie = idioma::trf("no se pudo guardar: {}", {error});
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "depuracion") {
         /* (v1.16) the debug view: the viewer shows its depth map (the order `ver_profundidad`, what Ctrl+Shift+9 does) and
@@ -2735,14 +2759,28 @@ int cmdAjustes(int argc, char **argv) {
       rellenar();
       repintar = true;
     }
-    if (st.onDesktop && st.pestana == 0 && reloj() - miradaRend >= 1.0) {
-      miradaRend = reloj();
+    /* The desktop's depth view also opens and closes outside the panel (B on the controller, Ctrl+Shift+9, a game taking
+       the screen): the column follows it. After a click here the published state needs a moment to catch up */
+    if (st.onDesktop && (st.pestana == 0 || st.depuracion) && reloj() - desktopDebugLooked >= 0.5 &&
+        reloj() - desktopDebugAt >= 2.5) {
+      desktopDebugLooked = reloj();
       const auto row = std::find(ids.begin(), ids.end(), "desktop-depth-preview");
       if (row != ids.end()) {
         const auto hub = ajuste::leerEstadoHub();
         const bool visible = prefs::desktopDepthVisible(hub, ov.connector());
-        auto &item = st.items[static_cast<size_t>(row - ids.begin())];
-        if (item.valor != visible) {
+        if (desktopDebugColumn && visible != st.depuracion) {
+          st.depuracion = visible;
+          st.desplegado = -1;
+          st.corrida = 0.0f;
+          if (visible) ov.quitarVelo();
+          else if (quiereVelo && !st.fijado) ov.showPanel(grande, true);
+          st.pie = idioma::tr(visible ? "vista de depuración: imagen a la izquierda, mapa a la derecha"
+                                      : "vista de depuración quitada");
+          std::printf("[settings] desktop depth view %s outside the panel\n", visible ? "shown" : "hidden");
+          std::fflush(stdout);
+          rellenar();
+          repintar = true;
+        } else if (auto &item = st.items[static_cast<size_t>(row - ids.begin())]; item.valor != visible) {
           item.valor = visible;
           repintar = true;
         }
