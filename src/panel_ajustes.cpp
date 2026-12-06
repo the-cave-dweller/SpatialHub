@@ -653,6 +653,7 @@ int cmdAjustes(int argc, char **argv) {
   prefs::fuentesSolas(true);   /* (v1.18) the effects tab looks at the public sources by itself every 12 h */
   /* (v1.18) on the desktop, the pin's tab (by default, Juegos); with an open session, as always: the 3D one */
   st.pestanaInicio = pestanaInicio();
+  st.padTabShown = fromPad || pestanaPedida == panellayout::kGamepadTab;   /* the Gamepad tab: only with a controller (or asked for by number) */
   /* (v1.79) the interface as wide as it was left; (v1.80) on this monitor */
   std::string widthOn, widthKey;
   auto widthHere = [&] {
@@ -1589,6 +1590,12 @@ int cmdAjustes(int argc, char **argv) {
           if (!padHere) pads->grab(false);
           waitForTestRelease = false;
         }
+      }
+      /* the controller is in use: its tab appears from now on, and stays even if the mouse takes over again */
+      if (padHere && (st.pad || st.padPointer) && !st.padTabShown) {
+        st.padTabShown = true;
+        rellenar();
+        repintar = true;
       }
       /* the mouse or the keyboard were used: the ring (and the stick's pointer) step aside until the controller is touched again */
       if (padHere && (st.pad || st.padPointer) && ov.lastTouch() > padTouched + 0.001) {

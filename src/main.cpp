@@ -5305,6 +5305,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().ask = false;
     hud.state().panel = true;
     hud.state().pestana = std::clamp(std::atoi(pn), 0, panellayout::kGamepadTab);
+    hud.state().padTabShown = hud.state().pestana == panellayout::kGamepadTab || std::getenv("ODYSSEYVK_HUD_PAD_TAB");   /* the tab only exists once a controller is in use */
     if (hud.state().pestana == panellayout::kGamepadTab) {
       hud.state().gamepadProfile = padprofiles::Video;
       hud.state().gamepadBindings = padprofiles::load()[padprofiles::Video];

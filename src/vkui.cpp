@@ -587,6 +587,18 @@ bool Hud::buildAtlas(std::string *err) {
       d = std::min(d, std::hypot(x - 47, y - 37) - 3.2f);
       return d;
     }, &icoMando_);
+    /* the Gamepad tab's: a controller seen from the front, its shoulder bumpers, the two sticks and four face dots */
+    dibujo([&](float x, float y) {
+      float d = std::fabs(cajaRedonda(x, y, 32, 36, 25, 15, 12)) - 2.4f;
+      d = std::min(d, distSegmento(x, y, 14, 15, 24, 15) - 2.4f);
+      d = std::min(d, distSegmento(x, y, 40, 15, 50, 15) - 2.4f);
+      d = std::min(d, std::fabs(std::hypot(x - 21, y - 36) - 6.0f) - 2.0f);
+      d = std::min(d, std::fabs(std::hypot(x - 43, y - 42) - 6.0f) - 2.0f);
+      d = std::min(d, std::hypot(x - 41, y - 29) - 2.2f);
+      d = std::min(d, std::hypot(x - 47, y - 35) - 2.2f);
+      d = std::min(d, std::hypot(x - 35, y - 35) - 2.2f);
+      return d;
+    }, &icoGamepadTab_);
     /* Integraciones' plug: the two prongs, the body and the cable */
     dibujo([&](float x, float y) {
       float d = std::fabs(cajaRedonda(x, y, 32, 32, 13, 10, 5)) - 2.4f;
@@ -4665,7 +4677,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     const std::vector<panellayout::Span> spans = panellayout::spread(anchoC, nT, how, heldT >= 0 ? -1 : chosenT, underT);
     panelPestanas_.assign(st_.pestanas.size(), fuera);
     panelPinPestana_.assign(st_.pestanas.size(), fuera), pinPestanaHov_ = -1;
-    const Rect *iconoPest[panellayout::kTabsThereAre] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_, &icoFondos_, &icoMando_};
+    const Rect *iconoPest[panellayout::kTabsThereAre] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_, &icoFondos_, &icoGamepadTab_};
     auto nombrePest = [&](int i) { return i == 0 ? std::string(idioma::tr("3D")) : st_.pestanas[(size_t)i]; };
     Rect rayaPuesta{-10.0f, -10.0f, 0.0f, 0.0f};
     auto tab = [&](int k) {
@@ -4713,7 +4725,7 @@ void Hud::dibujaPanel(int vw, int vh) {
           for (int fx = 0; fx < 2; fx++)
             mask9({d.x + (4.0f + 4.0f * (float)fx) * s, d.y + (19.5f + 5.5f * (float)fy) * s, 2.2f * s, 2.2f * s}, 0, 1.1f * s, ink[0], ink[1], ink[2], (moving ? 0.90f : 0.40f) * rd);
       if (puesta) rayaPuesta = {d.x, d.y + d.h - 3.0f * s, d.w, 3.0f * s};
-      if (i < 7) {
+      if (i < panellayout::kTabsThereAre) {
         const float ix = d.x + mezcla((d.w - 24.0f * s) * 0.5f, 16.0f * s, open);
         icono({ix, d.y + (d.h - 24.0f * s) * 0.5f, 24.0f * s, 24.0f * s}, *iconoPest[i], mezcla(hex(0xC9D0D7u, 0), accent[0], rp),
               mezcla(hex(0xC9D0D7u, 1), accent[1], rp), mezcla(hex(0xC9D0D7u, 2), accent[2], rp), (0.85f + 0.15f * std::max(rh, rp)) * tenueT);

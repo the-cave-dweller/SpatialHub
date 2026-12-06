@@ -430,6 +430,7 @@ public:
     float padWindowScale = 1.0f;
     std::string desktop3DApp;
     bool padGuideCollapsed = false;
+    bool padTabShown = false;   /* the Gamepad tab exists only once the panel has been opened or used with a controller; it stays after that */
     bool padDeskVideo = false;
     bool padDeskYoutube = false;
     bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */
@@ -1153,7 +1154,7 @@ private:
   /* (v1.16) those of the vkDaedalus-style tiles: the 3D's cube, Juegos' gamepad, Integraciones' plug, Ajustes' sliders, the
      tracking's head, the FPS bars and the HUD's layers */
   std::vector<Rect> panelStores_;   /* (1.98) the stores' icons next to Juegos' title */
-  Rect icoFondos_, icoCubo_, icoMando_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
+  Rect icoFondos_, icoCubo_, icoMando_, icoGamepadTab_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
       icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_, icoBack_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
   Rect icoArrowUp_;   /* (2.2) the Full 3D hint's arrow: head and stem, filled */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
