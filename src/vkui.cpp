@@ -2275,6 +2275,8 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     std::vector<std::string> notes = {};   /* a second, smaller line in each button: then they go one per line, and taller */
     std::string tag = {};                  /* a few words at the right of the label: when, or why not */
     int tone = 0;                          /* whose colour: 0 the viewer's (the accent), 1 the game's (warm), 2 none (the tag in grey) */
+    bool power = false;                    /* (2.7.5) the first button is generation's power: red off, its colour on */
+    bool on = false;                       /* and generation is on: `elegida` (the multiplier kept) is lit only then */
   };
   /* (2.6.17) the ways of presenting, said: Weft's are the viewer's own swapchain (fg_pacing.h); MAKO's, the game's */
   const std::vector<std::string> weftPresentHelp = {
@@ -2287,7 +2289,6 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const std::string makoHelp = idioma::tr("El modelo de MAKO, dentro del juego con su capa; en los vídeos, con su programa aparte. Solo en Linux.");
   const std::string weftHelp = idioma::tr("El generador propio del visor: trabaja con lo capturado, sin meter nada en el juego, y es el que podrá ir en Windows. En prueba.");
   const std::string multHelp = idioma::tr("x2 genera un cuadro entre cada dos de verdad; x3, dos; x4, tres. Más multiplicador, más cuadros inventados entre los de verdad.");
-  const std::string offHelp = idioma::tr("Apagada, sin perder el multiplicador elegido.");
   const std::vector<std::string> paceHelp = {
       idioma::tr("Tantos cuadros por cada cuadro de verdad (x2 a x4), repartidos en su intervalo."),
       idioma::tr("Un cuadro para cada refresco de la pantalla, hecho para ese instante, venga el juego al ritmo que venga. Va algo más de un cuadro del juego por detrás."),
@@ -2331,36 +2332,42 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       if (fgpacing::capped(g.weftReal, m, g.hzPantalla, false)) fillsAt = m;
   const std::string multTag = fillsAt >= 2 && fillsAt < fgpacing::kWeftMost ? idioma::trf("x{} ya llena la pantalla", {std::to_string(fillsAt)}) : std::string();
   const std::string weftMultHelp = idioma::tr("x2 genera un cuadro entre cada dos de verdad; x3, dos; y así hasta x6, cinco. Si los cuadros pasan del refresco de la pantalla, Weft hace uno para cada refresco, en su instante exacto: más no se verían.");
-  /* (2.7.5) x0 first (Rodolfo: «y no está el x0»; Weft's default since fc67edf): no frame generated, the multiplier kept. Every row of
-     multipliers sends aplicarFg's codes, the video's too: 0 off, m - 1 for xm (before, the video's sent its place from x2, and the
-     YouTube profile only took 2 to 4, so x5 and x6 did not stay chosen) */
-  const std::string zeroName = idioma::tr("x0 · sin generar");
-  std::vector<std::string> multNames{zeroName}, multHelps{offHelp}, noMultHelps{noMultHelp};
+  /* (2.7.5) one row: generation's power button where x0 was, and x2 to x6 (Rodolfo: «en vez de on/off para la generación, muestra x2
+     x3 x4 x5 y x6 pero agrega el botón de encendido donde estaría el x0»; «ahorra la primer fila y pone los números en la misma»).
+     The power button turns generation off and on keeping the multiplier; an xN turns it on at that one. Every row sends aplicarFg's
+     codes, the video's too: 0 the power button, m - 1 for xm */
+  const std::string powerHelp = idioma::tr("Enciende o apaga la generación sin perder el multiplicador elegido. Elegir un multiplicador también la enciende.");
+  std::vector<std::string> multNames{""}, multHelps{powerHelp}, noMultHelps{powerHelp};
   std::vector<int> multCodes{0};
   for (int m = 2; m <= fgpacing::kWeftMost; m++)
     multNames.push_back("x" + std::to_string(m)), multHelps.push_back(weftMultHelp), noMultHelps.push_back(noMultHelp), multCodes.push_back(m - 1);
   std::vector<std::string> weftPaceHelp = paceHelp;
   weftPaceHelp[0] = idioma::tr("Tantos cuadros por cada cuadro de verdad (x2 a x6), repartidos en su intervalo.");
-  auto weftRows = [&](int paceRow, int present, int mult, bool on) {
+  auto weftRows = [&](int paceRow, int present, int mult, bool on, const std::string &onHelp) {
+    std::vector<std::string> helps = weftFills ? noMultHelps : multHelps;
+    if (on && !onHelp.empty()) helps[0] += " " + onHelp;
+    Fila row{2, idioma::tr("Generación"), multNames, weftFills ? -1 : std::clamp(mult - 1, 1, fgpacing::kWeftMost - 1), helps, multCodes, {},
+             weftFills ? notApplied : multTag, 2};
+    row.power = true, row.on = on;
+    filas.push_back(row);   /* first: on or off, then how it presents and keeps time */
     filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, beamFifo && present == 1 ? 0 : present, weftPresentHelp, {}, {}, presentTag, 2});
     filas.push_back({paceRow, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2"}, weftTarget,
                      g.fillRefresh ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp} : weftPaceHelp, {}, {}, g.fillRefresh ? idioma::tr("fijo en un CRT") : "", 2});
-    filas.push_back({2, idioma::tr("Multiplicador"), multNames, weftFills ? -1 : on ? mult - 1 : 0, weftFills ? noMultHelps : multHelps, multCodes, {},
-                     weftFills ? notApplied : multTag, 2});
   };
   /* MAKO's (in the game, and MAKO FG's host for videos): up to x4; x5 and x6 are there in grey, with why */
   const std::string makoTop = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
   auto makoMult = [&](bool on, int mult, int tone) {
     std::vector<std::string> helps(multNames.size(), multHelp);
-    helps[0] = offHelp;
+    helps[0] = powerHelp;
     for (size_t k = 4; k < helps.size(); k++) helps[k] = makoTop;
-    filas.push_back({2, idioma::tr("Multiplicador"), multNames, on ? std::max(1, std::min(3, mult - 1)) : 0, helps, multCodes, {}, "", tone});
+    Fila row{2, idioma::tr("Generación"), multNames, std::max(1, std::min(3, mult - 1)), helps, multCodes, {}, "", tone};
+    row.power = true, row.on = on;
+    filas.push_back(row);
   };
   if (deVideo) {
-    if (generates) filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.videoPuesta ? 1 : 0});
     /* (2.6.17) who generates: MAKO FG (its host) or Weft; and, with Weft, how the viewer presents */
     filas.push_back({1, idioma::tr("Modelo"), {"MAKO FG", weftName}, g.videoModelo == 1 ? 1 : 0, {makoHelp, weftHelp}});
-    if (weft) weftRows(5, g.videoJit ? 2 : g.videoMailbox && !weftFills ? 1 : 0, g.videoMult, g.videoPuesta);
+    if (weft) weftRows(5, g.videoJit ? 2 : g.videoMailbox && !weftFills ? 1 : 0, g.videoMult, g.videoPuesta, {});
     else if (generates) makoMult(g.videoPuesta, g.videoMult, 0);
     /* (v1.18) and its upscaling (reescala.h; Rodolfo: «si se puede que tambien se puedan reescalar los videos desde
        aqui») */
@@ -2380,16 +2387,14 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
                       !g.mako ? idioma::tr("hace falta MAKO, que no está instalado") : g.blocked != 0 ? idioma::tr("se aplica al volver a abrir el juego") : idioma::tr("en vivo: MAKO ya está en este juego")}});
     if (weft) {
       filas.push_back({-1, std::string(idioma::tr("EN EL VISOR")) + " · WEFT", {}, -1, {}, {}, {}, idioma::tr("en vivo"), 0});
-      filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0, {offHelp, weftOnHelp}});
-      weftRows(3, g.jit ? 2 : g.mailbox && !weftFills ? 1 : 0, g.multiplicador, g.puesta);
+      weftRows(3, g.jit ? 2 : g.mailbox && !weftFills ? 1 : 0, g.multiplicador, g.puesta, weftOnHelp);
     } else if (g.mako) {
       /* the section's name says when its rows hold; live, only the two MAKO takes at launch say it */
       const std::string when = deferred ? std::string() : whenRelaunch;
       filas.push_back({-1, std::string(idioma::tr("EN EL JUEGO")) + " · MAKO", {}, -1, {}, {}, {}, deferred ? whenRelaunch : idioma::tr("en vivo"), 1});
       filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, g.modelo == 0 ? 0 : 1, {lsfgHelp, makoHelp}, {}, {}, when, 1});
       if (generates) {
-        filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0, {}, {}, {}, "", 1});
-        makoMult(g.puesta, g.multiplicador, 1);   /* (v1.53) x0 = off, with MAKO in the game */
+        makoMult(g.puesta, g.multiplicador, 1);   /* (v1.53) x0 = off, with MAKO in the game; (2.7.5) the power button now */
         /* (v1.48) the flow and the performance mode by hand again: the test that chose them took too long (Rodolfo: «el test de
            framegen tarda mucho, trae de vuelta las opciones manuales») */
         static const int kFlow[4] = {50, 75, 85, 100};   /* aplicarFg's */
@@ -2413,6 +2418,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   auto disponible = [&](const Fila &f, size_t k) {
     const int id = f.id, code = codeOf(f, k);
     if (id == kFgWhere) return code == 0 || g.mako;
+    if (id == 2 && code == 0) return true;                                /* (2.7.5) the power button, always */
     if (weft && id == 2) return !weftFills;                               /* «no aplica» */
     if (!weft && id == 2) return code <= 3;                               /* (2.7.5) MAKO: up to x4 */
     if (weft && id == (deVideo ? 5 : 3)) return !g.fillRefresh || code == 1;   /* a CRT: its refresh, always */
@@ -2427,7 +2433,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const float mw = 320.0f, pad = 18.0f, inner = mw - 2.0f * pad, tam = 12.0f, gap = 3.0f, buttonH = 30.0f, tallH = 44.0f, labelH = 20.0f, after = 14.0f;
   const float line = 16.0f, edge = 8.0f, sectionH = 30.0f;
   /* up to four buttons in a row; more (the videos' final resolution), in rows of three; the ones with two lines, one per row */
-  auto perRow = [](const Fila &f) { return !f.notes.empty() ? (size_t)1 : f.opc.size() > 4 ? (size_t)3 : std::max<size_t>(1, f.opc.size()); };
+  auto perRow = [](const Fila &f) { return !f.notes.empty() ? (size_t)1 : f.power ? f.opc.size() : f.opc.size() > 4 ? (size_t)3 : std::max<size_t>(1, f.opc.size()); };
   auto rowsOf = [&](const Fila &f) { return (f.opc.size() + perRow(f) - 1) / perRow(f); };
   auto heightOf = [&](const Fila &f) { return f.notes.empty() ? buttonH : tallH; };
   auto tall = [&](const Fila &f) { return f.id < 0 ? sectionH : labelH + (heightOf(f) + gap) * (float)rowsOf(f) - gap + 6.0f + after; };
@@ -2586,7 +2592,17 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       if (hovered && vale && (said || rowDeferred)) hoverHelp = (said ? f.help[k] : std::string()) + (said && rowDeferred ? " " : "") + (rowDeferred ? relaunchHelp : std::string()), hoverAt = r;
       const float *tint = tintOf(f, k, false), *tintLit = tintOf(f, k, true);
       const uint64_t key = (uint64_t)(f.id * 8 + code);
-      const float hov = realce(clv(192, key), hovered && puede), sel = anima(clv(193, key), (int)k == f.elegida ? 1.0f : 0.0f, 0.050f);
+      /* (2.7.5) the power button: always outlined, red while off and the row's colour while on; the multiplier kept, lit only while on */
+      const bool powerButton = f.power && k == 0;
+      float powerTint[3], powerLit[3];
+      if (powerButton) {
+        const float on = anima(clv(199, key), f.on ? 1.0f : 0.0f, 0.050f);
+        const float red[3] = {0.90f, 0.26f, 0.28f}, redLit[3] = {1.0f, 0.52f, 0.52f};
+        for (int i = 0; i < 3; i++) powerTint[i] = mezcla(red[i], tint[i], on), powerLit[i] = mezcla(redLit[i], tintLit[i], on);
+        tint = powerTint, tintLit = powerLit;
+      }
+      const float chosen = powerButton ? 1.0f : (int)k == f.elegida && (!f.power || f.on) ? 1.0f : 0.0f;
+      const float hov = realce(clv(192, key), hovered && puede), sel = anima(clv(193, key), chosen, 0.050f);
       /* the pointer's light, in the option's own colour: soft, a little beyond its edges */
       if (hov > 0.003f) icono({r.x - 12.0f, r.y - 9.0f, r.w + 24.0f, r.h + 18.0f}, softDisc_, tint[0], tint[1], tint[2], 0.20f * hov);
       /* chosen: its colour as an outline and a tint. One kept for the next launch, or one that cannot be: the same in grey */
@@ -2596,10 +2612,15 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
         mask9({r.x + 1.3f, r.y + 1.3f, r.w - 2.6f, r.h - 2.6f}, 0, 6.7f, 0.10f + tint[0] * 0.30f * strength, 0.10f + tint[1] * 0.30f * strength, 0.11f + tint[2] * 0.30f * strength, 0.96f * sel);
       }
       if (hov > 0.003f) mask9(r, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.07f * hov * (1.0f - sel));
+      if (f.power && !f.on && (int)k == f.elegida && puede) mask9(r, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.06f);   /* (2.7.5) off: the multiplier kept */
       const float a = !puede ? 0.35f : rowDeferred ? mezcla(0.42f, 0.70f, std::max(sel, hov)) : mezcla(0.72f, 1.0f, std::max(sel, hov));
       const float c[3] = {mezcla(ink[0], tintLit[0], sel), mezcla(ink[1], tintLit[1], sel), mezcla(ink[2], tintLit[2], sel)};
-      if (f.notes.empty()) {
-        textoCabe(f.opc[k], r.x + bw * 0.5f, r.y + 8.0f, 12.0f, bw - 10.0f, c[0], c[1], c[2], a, true);
+      if (powerButton) {
+        icono({r.x + std::floor((bw - 16.0f) * 0.5f), r.y + std::floor((bh - 16.0f) * 0.5f), 16.0f, 16.0f}, icoEncender_, tintLit[0], tintLit[1], tintLit[2], a);
+      } else if (f.notes.empty()) {
+        /* off, the multiplier kept stands out a little from the others */
+        const float kept = f.power && !f.on && (int)k == f.elegida && puede ? 0.14f : 0.0f;
+        textoCabe(f.opc[k], r.x + bw * 0.5f, r.y + 8.0f, 12.0f, bw - 10.0f, c[0], c[1], c[2], std::min(1.0f, a + kept), true);
       } else {   /* its name and, below, when it holds */
         textoCabe(f.opc[k], r.x + 12.0f, r.y + 7.0f, 12.5f, bw - 24.0f, c[0], c[1], c[2], a);
         if (k < f.notes.size())
@@ -5666,8 +5687,13 @@ void Hud::dibujaPanel(int vw, int vh) {
         }
         /* (2.0) the cursor's: each one with its picture before its name */
         const float pic = it.cursores ? 26.0f : 0.0f;
+        /* (2.7.5) frame generation's: the power button first, as wide as a multiplier's, and the multipliers lit only while on */
+        const auto optionWidth = [&](size_t k) { return it.power && k == 0 ? 44.0f : textWidth(it.opciones[k], 13.5f) + 26.0f + pic; };
+        const int litIndex = it.power ? (it.valor ? it.elegido : 0) : it.elegido;   /* the one under the sliding background */
+        const float powerOn = it.power ? anima(clv(198, kf), it.valor ? 1.0f : 0.0f, 0.060f) : 1.0f;
+        const float offRed[3] = {0.86f, 0.24f, 0.26f}, offRedLit[3] = {1.0f, 0.46f, 0.46f};
         float total = 6.0f;
-        for (const std::string &o : it.opciones) total += textWidth(o, 13.5f) + 26.0f + pic;
+        for (size_t k = 0; k < it.opciones.size(); k++) total += optionWidth(k);
         const Rect caja{der - total, y + 10.0f, total, 34.0f};
         textoCabe(it.rotulo, izq, y + 17.0f, 15.0f, caja.x - 14.0f - izq, ink[0], ink[1], ink[2], 1.0f);
         mask9(caja, 0, R(17.0f), 0.17f, 0.175f, 0.21f, 0.98f);
@@ -5676,8 +5702,8 @@ void Hud::dibujaPanel(int vw, int vh) {
         {
           float xe = -1.0f, we = 0.0f, xx = 3.0f;
           for (size_t k = 0; k < it.opciones.size(); k++) {
-            const float w = textWidth(it.opciones[k], 13.5f) + 26.0f + pic;
-            if ((int)k == it.elegido) xe = xx, we = w;
+            const float w = optionWidth(k);
+            if ((int)k == litIndex) xe = xx, we = w;
             xx += w;
           }
           if (xe >= 0.0f) {
@@ -5685,13 +5711,15 @@ void Hud::dibujaPanel(int vw, int vh) {
             /* (v1.16) the set one, like vkDaedalus's: a lighter background and white letters, not the accent */
             if (marco) mask9(o, 0, R(14.0f), Hud::canal(pal_.suave, 0), Hud::canal(pal_.suave, 1), Hud::canal(pal_.suave, 2), 1.0f);
             else mask9(o, 0, R(14.0f), accent[0], accent[1], accent[2], 0.98f);
+            /* off: the power button's background turns red */
+            if (powerOn < 0.997f) mask9(o, 0, R(14.0f), offRed[0] * 0.55f, offRed[1] * 0.55f, offRed[2] * 0.55f, 1.0f - powerOn);
           }
         }
         for (size_t k = 0; k < it.opciones.size(); k++) {
-          const float w = textWidth(it.opciones[k], 13.5f) + 26.0f + pic;
+          const float w = optionWidth(k);
           const Rect o{ox, caja.y + 3.0f, w, 28.0f};
           z.subs.push_back(o);
-          const bool puesta = (int)k == it.elegido, grey = k < it.estadosOpc.size() && it.estadosOpc[k] == 2, ho = dentro && !grey && o.inside(mx_, my_);
+          const bool puesta = (int)k == litIndex && !(it.power && k == 0), grey = k < it.estadosOpc.size() && it.estadosOpc[k] == 2, ho = dentro && !grey && o.inside(mx_, my_);
           const float ro = realce(clv(15, kf, k), ho && !puesta), rp = anima(clv(16, kf, k), puesta ? 1.0f : 0.0f, 0.060f);
           if (ro > 0.004f) mask9(o, 0, R(14.0f), 1.0f, 1.0f, 1.0f, 0.10f * ro);
           const bool sobreAc = puesta && !marco;
@@ -5714,8 +5742,18 @@ void Hud::dibujaPanel(int vw, int vh) {
               icono(q, icoJoyaLuz_, luz[0], luz[1], luz[2], lit);
             }
           }
+          if (it.power && k == 0) {   /* the power icon: red while off, the hub's accent while on */
+            float c[3];
+            for (int i = 0; i < 3; i++) c[i] = mezcla(offRedLit[i], accent[i], powerOn);
+            icono({o.x + (o.w - 18.0f) * 0.5f, o.y + 5.0f, 18.0f, 18.0f}, icoEncender_, c[0], c[1], c[2], grey ? 0.35f : 0.88f + 0.12f * ro);
+            ox += w;
+            continue;
+          }
+          /* off, the multiplier kept says so, a little brighter than the others */
+          const float kept = it.power && !it.valor && (int)k == it.elegido && !grey ? 0.12f : 0.0f;
+          if (kept > 0.0f) mask9(o, 0, R(14.0f), 1.0f, 1.0f, 1.0f, 0.06f);
           text(it.opciones[k], o.x + pic + (o.w - pic) * 0.5f, o.y + 5.5f, 13.5f, sobreAc ? tinta[0] : ink[0], sobreAc ? tinta[1] : ink[1],
-               sobreAc ? tinta[2] : ink[2], grey ? 0.30f : 0.70f + 0.30f * std::max(ro, rp), true);
+               sobreAc ? tinta[2] : ink[2], grey ? 0.30f : 0.70f + kept + 0.30f * std::max(ro, rp), true);
           ox += w;
         }
         break;

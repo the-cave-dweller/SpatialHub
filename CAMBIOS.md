@@ -24,7 +24,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ### Atajos de teclado: pocos, claros y sin chocar con los juegos
 
-- De diecisiete atajos quedan nueve, todos con Meta+Mayús y una letra que dice lo que hace: **Meta+Mayús+H** el hub, **D** el 3D, **P** la pastilla, **E** los efectos, **N** el renderizado neuronal y **V** la vista de profundidad (depuración). La generación de cuadros sigue en **Fin** (encender o apagar) y **RePág/AvPág** (más o menos cuadros, de x0 a x6 con Weft y hasta x4 con MAKO), solo con el 3D sobre un juego o un vídeo.
+- De diecisiete atajos quedan nueve, todos con Meta+Mayús y una letra que dice lo que hace: **Meta+Mayús+H** el hub, **D** el 3D, **P** la pastilla, **E** los efectos, **N** el renderizado neuronal y **V** la vista de profundidad (depuración). La generación de cuadros sigue en **Fin** (encender o apagar) y **RePág/AvPág** (más o menos cuadros, de x2 a x6 con Weft y hasta x4 con MAKO; apagada, la encienden en el multiplicador que tenía), solo con el 3D sobre un juego o un vídeo.
 - Antes se usaban Ctrl+Mayús y los números: KDE los ve como el signo de cada número (en el teclado español Ctrl+/ o Ctrl+( quedaban robados a todas las aplicaciones), Ctrl+Alt+F9 cambia de terminal, e Insert, Supr e Inicio se los quitaban a los juegos. Se quitaron los de profundidad y salida, el tamaño de la pastilla, la vista compacta de profundidad, DLSS o el modelo elegido y las teclas viejas de la pastilla; todo eso sigue en el hub.
 - Los que cambiaste en el hub se conservan; los que tenían la tecla de antes por defecto pasan a la nueva. KDE deja de listar las acciones quitadas.
 - **Efectos (Meta+Mayús+E)** enciende o apaga los efectos de shader de lo que estás viendo: los del juego, los de los vídeos y los del escritorio 3D completo. **Renderizado neuronal (Meta+Mayús+N)** hace lo mismo con el modelo: el del juego, o el paso del visor en vídeos y en el escritorio. Van separados porque cuestan muy distinto y se comparan por separado. Al pulsarlos la pastilla dice «Efectos encendidos/apagados» o «Renderizado neuronal encendido/apagado» unos segundos sin quitarle el ratón al juego; en el escritorio 3D completo lo dice una notificación.
@@ -59,10 +59,16 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Solo una pantalla a la vez: si lo enciendes en una, se apaga en la otra y el hub avisa con «Renderizado neuronal: ahora en …». Cada pasada cuesta de 4 a 28 ms por cuadro 4K.
 - En otra pantalla empieza a un tamaño que cabe en su refresco (en el CRT de 1600×1200, dos tercios: unos 0,85 Mpx).
 
-### Multiplicador: x0, x5 y x6 donde tocan
+### Generación de cuadros: el botón de encendido y los multiplicadores en una sola fila
 
-- En YouTube, x5 y x6 no se quedaban marcados: su perfil solo aceptaba x2 a x4. Ahora acepta hasta x6, y el desplegable de YouTube del hub los ofrece.
-- Todas las filas de multiplicador (juego y vídeo, con Weft o MAKO) empiezan por **x0 · sin generar**, que apaga la generación sin olvidar el multiplicador.
+- Ya no hay una fila de «Apagada / Encendida» encima del multiplicador: cada fila de generación es **⏻ x2 x3 x4 x5 x6**, con el botón de encendido donde estaba el x0. Así en el menú del borde derecho (juegos y vídeos, con Weft o MAKO), en la pestaña FG del hub (vídeos y el juego), en la generación de cada juego de Integraciones y en la fila de YouTube.
+- El botón sale en rojo con la generación apagada y en el color del hub con ella encendida. Apagarla no olvida el multiplicador: se queda marcado en tenue y el botón la vuelve a encender en él. Elegir un multiplicador con la generación apagada la enciende en ese.
+- **Fin** es el botón de encendido; **RePág/AvPág** y **LB/RB** del mando van de x2 a x6 (x4 con MAKO) y, con la generación apagada, la encienden en el multiplicador que tenía.
+- YouTube recuerda su propio multiplicador mientras está apagada; hasta que elijas en su fila, sigue el ajuste general de los vídeos.
+
+### Multiplicador: x5 y x6 donde tocan
+
+- En YouTube, x5 y x6 no se quedaban marcados: su perfil solo aceptaba x2 a x4. Ahora acepta hasta x6, y la fila de YouTube del hub los ofrece.
 - Con MAKO, x5 y x6 salen en gris con el motivo: MAKO llega a x4.
 - LB/RB del mando suben hasta x6 también con Weft en un juego sin MAKO.
 

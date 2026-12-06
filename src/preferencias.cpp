@@ -3851,7 +3851,17 @@ void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::s
     o.tipo = Hud::ItemPanel::Interruptor, o.rotulo = label, o.valor = on;
     pon(o, idDe(what));
   };
-  yesNo(idioma::tr("Generación de cuadros"), p.existe && p.puesta, "puesta");
+  /* (2.7.5) one row: the power button where x0 would be, then x2 to x6 (MAKO goes up to x4: x5 and x6 in grey, with why) */
+  {
+    Hud::ItemPanel o;
+    o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Generación de cuadros"), o.power = true;
+    o.opciones = {"", "x2", "x3", "x4", "x5", "x6"};
+    o.valor = p.existe && p.puesta, o.elegido = std::max(1, std::min(3, p.multiplicador - 1));
+    o.estadosOpc = {0, 0, 0, 0, 2, 2};
+    o.ayudas = {idioma::tr("Enciende o apaga la generación sin perder el multiplicador elegido. Elegir un multiplicador también la enciende."), "", "", "",
+                idioma::tr("MAKO llega a x4: x5 y x6 son de Weft"), idioma::tr("MAKO llega a x4: x5 y x6 son de Weft")};
+    pon(o, idDe("multiplicador"));
+  }
   /* (v1.18) the rest belongs to the generation: off, it is not seen (the profile keeps it and it comes back on turning it
      on) */
   if (!(p.existe && p.puesta)) {
@@ -3861,7 +3871,6 @@ void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::s
     pon(n, "");
     return;
   }
-  opciones(idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, std::max(0, std::min(2, p.multiplicador - 2)), "multiplicador");
   /* (v1.18) the model only if there is something to choose: with Lossless Scaling in Steam (Rodolfo: «que no se muestre
      lsfg salvo que este instalado»); without it, MAKO FG */
   if (lsfg) opciones(idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, modelo, "modelo");
@@ -3963,7 +3972,28 @@ static void filasReescalado(Hud::State &st, std::vector<std::string> &ids) {
 }
 static const std::vector<std::string> youtubeStrengths{"", "60", "80", "100", "120", "150"};
 static const std::vector<std::string> youtubeUpscale{"", "no", "si"};
-static const std::vector<std::string> youtubeFrames{"", "0", "2", "3", "4", "5", "6"};   /* (2.7.5) x5 and x6: Weft's */
+/* (2.7.5) YouTube's frame generation, as its row shows it: on or off and the multiplier kept (`youtube_fg_video_last` while
+   off); with nothing of its own, the videos' general setting */
+struct YoutubeFrames {
+  bool on = false, own = false;
+  int mult = 2;
+};
+static YoutubeFrames youtubeFrames(const std::map<std::string, std::string> &config) {
+  YoutubeFrames f;
+  f.on = fgVideoPuesta() > 0, f.mult = fgVideoMultiplicador();
+  const auto it = config.find(videoprofile::kFrames);
+  if (it == config.end() || it->second.empty()) return f;
+  const int value = std::atoi(it->second.c_str());
+  if (it->second != "0" && (value < 2 || value > fgpacing::kWeftMost)) return f;
+  f.own = true, f.on = value >= 2;
+  if (f.on) f.mult = value;
+  else if (const auto last = config.find(videoprofile::kFramesLast); last != config.end()) {
+    const int kept = std::atoi(last->second.c_str());
+    if (kept >= 2 && kept <= fgpacing::kWeftMost) f.mult = kept;
+  }
+  f.mult = std::min(f.mult, fgVideoMasAlto());
+  return f;
+}
 
 static void youtubeRows(Hud::State &st, std::vector<std::string> &ids) {
   const auto config = ajuste::leerServeConf();
@@ -3993,11 +4023,20 @@ static void youtubeRows(Hud::State &st, std::vector<std::string> &ids) {
     pick(videoprofile::kStrength, idioma::tr("Fuerza del relieve"), youtubeStrengths,
          {"60 %", "80 %", "100 %", "120 %", "150 %"}, idioma::tr("Para vídeos en el visor con el enfoque automático activo."));
   pick(videoprofile::kUpscale, idioma::tr("Reescalado"), youtubeUpscale, {idioma::tr("Apagado"), idioma::tr("Encendido")});
-  pick(videoprofile::kFrames, idioma::tr("Generación de cuadros"), youtubeFrames, {idioma::tr("x0 · sin generar"), "×2", "×3", "×4", "×5", "×6"});
-  if (fgVideoMasAlto() < 6) {   /* MAKO FG's host stops at x4: x5 and x6 in grey, with why */
-    st.items.back().estadosOpc = {0, 0, 0, 0, 0, 2, 2};
-    st.items.back().ayuda = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
+  /* (2.7.5) one row: the power button where x0 was, then x2 to x6 (MAKO FG's host stops at x4: x5 and x6 in grey, with why) */
+  const YoutubeFrames frames = youtubeFrames(config);
+  Hud::ItemPanel row;
+  row.tipo = Hud::ItemPanel::Opciones, row.rotulo = idioma::tr("Generación de cuadros"), row.power = true;
+  row.opciones = {"", "x2", "x3", "x4", "x5", "x6"};
+  row.valor = frames.on, row.elegido = std::clamp(frames.mult - 1, 1, fgpacing::kWeftMost - 1);
+  row.ayudas = {idioma::tr("Enciende o apaga la generación sin perder el multiplicador elegido. Elegir un multiplicador también la enciende.")};
+  if (!frames.own) row.ayudas[0] += std::string(" ") + idioma::tr("Hasta que elijas aquí, sigue el ajuste general de los vídeos.");
+  if (fgVideoMasAlto() < 6) {
+    row.estadosOpc = {0, 0, 0, 0, 2, 2};
+    row.ayudas.resize(6), row.ayudas[4] = row.ayudas[5] = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
   }
+  st.items.push_back(std::move(row));
+  ids.emplace_back(videoprofile::kFrames);
 }
 
 static bool aplicarReescalado(const std::string &que, int sub, float frac, std::string *aviso) {
@@ -4165,20 +4204,21 @@ static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
     sv.tipo = Hud::ItemPanel::Seccion, sv.rotulo = idioma::tr("VÍDEOS");
     pon(sv, "");
     const bool hay = mako::generadorInstalado();
-    /* (v1.18) Rodolfo: «dejalo con multiplicadores, que se active con un toggle que se llame activar en videos» */
-    Hud::ItemPanel sw;
-    sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Activar en vídeos");
-    sw.valor = fgVideoPuesta() > 0;
-    sw.ayuda = idioma::tr("Cuadros intermedios para los vídeos (no los juegos), hechos con MAKO FG dentro del visor. El vídeo va un poco por detrás: 21 ms a 24 fps con x2.");
-    if (hay || sw.valor) pon(sw, "fg:video_activo");   /* (v1.86) without MAKO FG there is nothing to turn on: the note says what is missing */
+    /* (v1.18) Rodolfo: «dejalo con multiplicadores, que se active con un toggle que se llame activar en videos». (2.7.5) The
+       switch and the multipliers in one row: the power button where x0 would be, then x2 to x6 (x5 and x6 in grey, with why, while
+       MAKO FG's host generates) */
     Hud::ItemPanel o;
-    o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Multiplicador");
-    o.opciones = {"x2", "x3", "x4"};
-    if (fgVideoMasAlto() > 4) o.opciones.push_back("x5"), o.opciones.push_back("x6");   /* (2.7.5) with Weft */
-    o.elegido = fgVideoMultiplicador() - 2;
-    /* (v1.18) only with «Activar en vídeos» on (Rodolfo: «opciones que dependan una de otra y se deban mostrar solo si
-       la otra esta activa») */
-    if (sw.valor) pon(o, "fg:video");
+    o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Activar en vídeos"), o.power = true;
+    o.opciones = {"", "x2", "x3", "x4", "x5", "x6"};
+    o.valor = fgVideoPuesta() > 0, o.elegido = fgVideoMultiplicador() - 1;
+    o.ayuda = idioma::tr("Cuadros intermedios para los vídeos (no los juegos), hechos con MAKO FG dentro del visor. El vídeo va un poco por detrás: 21 ms a 24 fps con x2.");
+    o.ayudas = {idioma::tr("Enciende o apaga la generación sin perder el multiplicador elegido. Elegir un multiplicador también la enciende.")};
+    if (fgVideoMasAlto() < 6) {
+      o.estadosOpc = {0, 0, 0, 0, 2, 2};
+      o.ayudas.resize(6), o.ayudas[4] = o.ayudas[5] = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
+    }
+    /* (v1.86) without MAKO FG there is nothing to turn on (the note says what is missing); (2.7.5) unless Weft generates them */
+    if (hay || o.valor || fgVideoMasAlto() > 4) pon(o, "fg:video");
     /* (v1.18) the videos' basic monitor, with its switch (apart from the games') */
     {
       Hud::ItemPanel fv;
@@ -4278,10 +4318,15 @@ static bool aplicarFg(const std::string &que, int sub, std::string *aviso) {
                               : std::string(idioma::tr("generación en vídeos apagada"));
     return true;
   }
-  if (que == "video") {
+  if (que == "video" && sub == 0) return aplicarFg("video_activo", 0, aviso);   /* (2.7.5) the row's power button */
+  if (que == "video") {   /* (2.7.5) xN from the row's second button, and it turns generation on */
     std::string e;
-    const std::string val = std::to_string(std::max(2, std::min(fgVideoMasAlto(), sub + 2)));
-    if (!ajuste::fijarEnServeConf("fg_video", val, &e)) {
+    if (sub + 1 > fgVideoMasAlto()) {
+      if (aviso) *aviso = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
+      return true;
+    }
+    const std::string val = std::to_string(std::max(2, std::min(fgVideoMasAlto(), sub + 1)));
+    if (!ajuste::fijarEnServeConf("fg_video", val, &e) || !ajuste::fijarEnServeConf("fg_video_activo", "si", &e)) {
       if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
       return true;
     }
@@ -4297,7 +4342,7 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
   static const int kFlujo[4] = {50, 75, 85, 100};
   std::map<std::string, std::string> c;
   const mako::Perfil before = mako::leer(exe);
-  const bool on = que == "puesta" ? !(before.existe && before.puesta) : true;   /* (v1.86) a switch: the other way round */
+  bool on = que == "puesta" ? !(before.existe && before.puesta) : true;   /* (v1.86) a switch: the other way round */
   if (que == "puesta") c["frame_generation_enabled"] = on ? "true" : "false";
   else if (que == "modelo") {
     if (sub == 0 ? mako::dllLossless().empty() : !mako::generadorInstalado()) {
@@ -4306,9 +4351,16 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
     }
     c["frame_generation_model"] = sub == 0 ? "'lossless-scaling'" : "'mako-fg'";
     if (sub == 0) mako::asegurarDll();   /* (v1.18) its DLL, noted in MAKO's [global] */
-  } else if (que == "multiplicador") {
+  } else if (que == "multiplicador" && sub == 0) {   /* (2.7.5) the power button: off or on again, the multiplier kept */
+    on = !(before.existe && before.puesta);
+    c["frame_generation_enabled"] = on ? "true" : "false";
+  } else if (que == "multiplicador") {   /* (2.7.5) xN, from the row's second button: on at that one */
+    if (sub > 3) {
+      if (aviso) *aviso = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
+      return true;
+    }
     c["frame_generation_enabled"] = "true";
-    c["multiplier"] = std::to_string(std::max(2, std::min(4, sub + 2)));
+    c["multiplier"] = std::to_string(std::max(2, std::min(4, sub + 1)));
     if (before.adaptativa) c["adaptive_max_multiplier"] = c["multiplier"];
   }
   else if (que == "flujo") {
@@ -9717,7 +9769,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     /* (v1.25) with gamescope MAKO's frame generation does work (the upscaling does not): with it on that game's line
        carries ENABLE_MAKO (integ::paraLinea), so it has to be brought up to date */
     const bool hecho = aplicarPerfilMako(id.substr(dos + 1), id.substr(4, dos - 4), sub, aviso);
-    if (hecho && id.substr(4, dos - 4) == "puesta") integ::aplicar(idsDe(juegos), true);
+    if (hecho && (id.substr(4, dos - 4) == "puesta" || id.substr(4, dos - 4) == "multiplicador")) integ::aplicar(idsDe(juegos), true);
     return hecho;
   }
   /* (v1.15) a cover's gear: that game's Integraciones */
@@ -9825,10 +9877,17 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   const std::vector<std::string> *youtubeValues = nullptr;
   if (id == videoprofile::kStrength) youtubeValues = &youtubeStrengths;
   else if (id == videoprofile::kUpscale) youtubeValues = &youtubeUpscale;
-  else if (id == videoprofile::kFrames) youtubeValues = &youtubeFrames;
-  if (youtubeValues && youtubeValues == &youtubeFrames && sub >= 5 && fgVideoMasAlto() < 6) {
-    if (aviso) *aviso = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
-    return false;
+  if (id == videoprofile::kFrames) {   /* (2.7.5) the power button (sub 0), or xN from the second one, which turns it on */
+    if (sub >= 4 && fgVideoMasAlto() < 6) {
+      if (aviso) *aviso = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
+      return false;
+    }
+    const YoutubeFrames now = youtubeFrames(ajuste::leerServeConf());
+    const int mult = sub == 0 ? now.mult : std::clamp(sub + 1, 2, fgpacing::kWeftMost);
+    const bool on = sub == 0 ? !now.on : true;
+    if (!fija(videoprofile::kFramesLast, std::to_string(mult)) || !fija(id, on ? std::to_string(mult) : "0")) return false;
+    if (aviso) *aviso = on ? idioma::trf("Generación x{}", {std::to_string(mult)}) : std::string(idioma::tr("Generación apagada"));
+    return true;
   }
   if (youtubeValues)
     return sub >= 0 && static_cast<size_t>(sub) < youtubeValues->size() && fija(id, (*youtubeValues)[sub]);
