@@ -272,6 +272,7 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
   vkGetPhysicalDeviceSurfacePresentModesKHR(dev_->phys(), surface_, &np, nullptr);
   std::vector<VkPresentModeKHR> modes(np);
   vkGetPhysicalDeviceSurfacePresentModesKHR(dev_->phys(), surface_, &np, modes.data());
+  presentId_ = waitedId_ = 0;   /* (2.6.17) the presents are numbered per swapchain */
   pm_ = VK_PRESENT_MODE_FIFO_KHR; /* at the panel's pace: it is what the weave needs */
   bool haveFifo = false;
   for (VkPresentModeKHR m : modes)
@@ -1713,6 +1714,14 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
           VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 }
 
+int VkWeave::waitPresented() {
+  if (!presentIds_ || !sc_ || lost_ || presentId_ == waitedId_) return 0;
+  waitedId_ = presentId_;
+  /* by its address: the loader here does not export it */
+  if (!waitForPresent_) waitForPresent_ = (PFN_vkWaitForPresentKHR)vkGetDeviceProcAddr(dev_->device(), "vkWaitForPresentKHR");
+  return waitForPresent_ && waitForPresent_(dev_->device(), sc_, presentId_, 40000000ull) == VK_SUCCESS ? 1 : -1;
+}
+
 // When FIFO is holding the desktop back, wait before sampling its windows and pose.
 // Keep the normal semaphore path for games, video and healthy desktop cadence.
 void VkWeave::acquireDesktopImage() {
@@ -2081,6 +2090,10 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   pi.swapchainCount = 1;
   pi.pSwapchains = &sc_;
   pi.pImageIndices = &idx;
+  /* (2.6.17) its number, for whoever waits until it is on screen (waitPresented) */
+  VkPresentIdKHR numbered{VK_STRUCTURE_TYPE_PRESENT_ID_KHR};
+  const uint64_t number = presentId_ + 1;
+  if (presentIds_) numbered.swapchainCount = 1, numbered.pPresentIds = &number, pi.pNext = &numbered, presentId_ = number;
   const auto tPre0 = std::chrono::steady_clock::now();
   r = vkQueuePresentKHR(dev_->queue(), &pi);
   const auto presentReturned = std::chrono::steady_clock::now();

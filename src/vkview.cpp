@@ -1794,8 +1794,7 @@ static void leerFg(Hud::State::Fg &g) {
       }
     }
     if (w.selected) {
-      g.modelo = 2, g.puesta = w.on, g.multiplicador = w.multiplier, g.mailbox = w.mailbox, g.objetivo = w.target, g.adaptativa = true;
-      g.automatico.clear();
+      g.modelo = 2, g.puesta = w.on, g.multiplicador = w.multiplier, g.mailbox = w.mailbox, g.jit = w.justInTime, g.objetivo = w.target, g.adaptativa = true;
       return;
     }
     if (g.modelo == 2) g.modelo = 1, g.puesta = false;
@@ -1853,6 +1852,7 @@ static void leerFg(Hud::State::Fg &g) {
   g.flujo = (int)std::lround(p.flujo * 100.0);
   g.rendimiento = p.rendimiento;
   g.mailbox = p.mailbox;
+  g.jit = false;   /* Weft's only */
   /* without a profile, the model there is: its own if it is there, if not Lossless Scaling's */
   g.modelo = p.existe ? (p.modelo == "lossless-scaling" ? 0 : 1) : (g.generador || !g.lsfg ? 1 : 0);
   /* the menu's «Automático» line: what there is in the profile and, if it came from a test, that it is tested (while one
@@ -2069,9 +2069,9 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
       if (k == 0 && !g.generador) return;
       bien = ajuste::fijarEnServeConf("fg_video_modelo", k == 1 ? "weft" : "mako", &err);
       if (bien) g.videoModelo = k, g.aviso = k == 1 ? "Weft" : "MAKO FG";
-    } else if (fila == 6 && k <= 1) {   /* (2.6.17) and how the viewer presents Weft's frames */
-      bien = ajuste::fijarEnServeConf("fg_video_presentacion", k == 1 ? "mailbox" : "fifo", &err);
-      if (bien) g.videoMailbox = k == 1, g.aviso = k == 1 ? "Mailbox" : "FIFO";
+    } else if (fila == 6 && k <= 2) {   /* (2.6.17) and how the viewer presents Weft's frames */
+      bien = ajuste::fijarEnServeConf("fg_video_presentacion", k == 2 ? "justo" : k == 1 ? "mailbox" : "fifo", &err);
+      if (bien) g.videoMailbox = k == 1, g.videoJit = k == 2, g.aviso = k == 2 ? idioma::tr("Justo a tiempo") : k == 1 ? "Mailbox" : "FIFO";
     } else if (fila == 5 && k <= 2) {   /* (2.6.17) what Weft's output keeps to: the multiplier, the screen's refresh or half of it */
       static const char *kTarget[3] = {"multiplicador", "refresco", "mitad"};
       bien = ajuste::fijarEnServeConf("fg_video_objetivo", kTarget[k], &err);
@@ -2091,7 +2091,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     if (!bien) g.aviso = idioma::trf("no se pudo guardar: {}", {err});
     std::printf("[fg-video] menu: %s%s\n",
                 fila == 5 ? (k == 0 ? "Weft keeps to the multiplier" : k == 1 ? "Weft fills to the refresh" : "Weft fills to half the refresh") :
-                fila == 6 ? (k == 1 ? "Weft presents in Mailbox" : "Weft presents in FIFO") : fila == 1 ? (k == 1 ? "model Weft" : "model MAKO FG") :
+                fila == 6 ? (k == 2 ? "Weft presents in FIFO, just in time" : k == 1 ? "Weft presents in Mailbox" : "Weft presents in FIFO") : fila == 1 ? (k == 1 ? "model Weft" : "model MAKO FG") :
                 fila == 4 ? "resolucion final del reescalado" : fila == 3 ? (k == 1 ? "reescalado encendido" : "reescalado apagado") : fila == 0 ? (k == 1 ? "encendida" : "apagada") : ("x" + std::to_string(k + 2)).c_str(),
                 bien ? "" : (" · no se pudo guardar: " + err).c_str());
     std::fflush(stdout);
@@ -2123,9 +2123,10 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     } else if (fila == 2 && k <= 3) {
       w.multiplier = k + 1, w.on = true;
       said = logged = "x" + std::to_string(k + 1);
-    } else if (fila == 6 && k <= 1) {
-      w.mailbox = k == 1;
-      said = logged = k == 1 ? "Mailbox" : "FIFO";
+    } else if (fila == 6 && k <= 2) {
+      w.mailbox = k == 1, w.justInTime = k == 2;
+      said = k == 2 ? idioma::tr("Justo a tiempo") : k == 1 ? "Mailbox" : "FIFO";
+      logged = k == 2 ? "FIFO, just in time" : k == 1 ? "Mailbox" : "FIFO";
     } else if (fila == 3 && k <= 2) {   /* what its output keeps to: the multiplier, the screen's refresh or half of it */
       w.target = k;
       said = idioma::tr(k == 0 ? "Multiplicador" : "Refresco") + std::string(k == 2 ? " / 2" : "");
@@ -4585,7 +4586,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   /* (2.6.17) who generates: MAKO FG's host (videos only) or Weft (weft.h), which also goes over a game when it is that game's
      model (weft_profile.h); and whether the viewer presents Weft's frames in Mailbox (fg_pacing.h) */
   FgVideo::Engine fgEngine = FgVideo::Engine::Mako;
-  bool fgOverGame = false, fgMailbox = false;
+  bool fgOverGame = false;
+  /* how the viewer presents Weft's frames: 0 FIFO, 1 Mailbox, 2 FIFO just in time (fg_pacing.h, JustInTime), whose clock this is */
+  int fgPresent = 0;
+  fgpacing::JustInTime fgJit;
+  bool fgJitBroken = false;
   /* (2.6.17) on a CRT (a screen under 100 Hz, or a 4:3 one) Weft fills to the refresh, always: a frame for each refresh, made
      for its moment, and no multiplier (fg_pacing.h, Filler). Rodolfo: «eso siempre en CRT» */
   bool fgFill = false;
@@ -5948,6 +5953,37 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   bool desktopWaitBeforeCapture = false;
   while (!glfwWindowShouldClose(win) && !ui.quit) {
     if (desktopWaitBeforeCapture && opts.desktop && !gTerm && wv.fuenteReal()) wv.acquireDesktopImage();
+    /* (2.6.17) Weft presenting just in time (fg_pacing.h, JustInTime): the last picture is waited for until it is on screen, which
+       says when the refreshes are, and the turn sleeps so that its work ends a margin before the next one. Everything below (the
+       real frame, the head, the frame generated for this refresh, the weave) is taken after that sleep: as late as it can be */
+    if (wv.presentIds() && g_hzPanel > 30.0) {
+      const double period = 1.0 / g_hzPanel;
+      const int shown = wv.waitPresented();
+      if (shown < 0) fgJit.unknown();
+      else if (shown > 0 && fgJit.shown(glfwGetTime(), period)) {
+        std::printf("[weft] just in time: a refresh was missed (%ld of %ld): the margin goes to %.2f ms (a turn takes %.2f ms)\n", fgJit.misses, fgJit.aimed,
+                    fgJit.marginNow() * 1000.0, fgJit.budget() * 1000.0);
+        std::fflush(stdout);
+      }
+      if (fgJit.failed()) {
+        fgJitBroken = true, wv.setPresentIds(false);
+        std::printf("[weft] just in time: this screen does not say when a picture is shown (VK_KHR_present_wait gave nothing 40 times in a row): plain FIFO from here on\n");
+        std::fflush(stdout);
+      } else {
+        const double wait = fgJit.wait(glfwGetTime(), period);
+        if (wait > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(wait));
+        fgJit.begin(glfwGetTime());
+        static const char *say = entornoOdyssey("ODYSSEYVK_WEFT_JIT_LOG");
+        static double said = 0.0;
+        if (say && *say && *say != '0' && glfwGetTime() - said >= 3.0) {
+          said = glfwGetTime();
+          std::printf("[weft] just in time: %.2f Hz · a turn takes %.2f ms (mean %.2f, 95 %% %.2f) · margin %.2f ms · it waited %.2f ms · %ld missed of %ld\n",
+                      g_hzPanel, fgJit.budget() * 1000.0, fgJit.mean * 1000.0, fgJit.high() * 1000.0, fgJit.marginNow() * 1000.0, fgJit.lastWait * 1000.0,
+                      fgJit.misses, fgJit.aimed);
+          std::fflush(stdout);
+        }
+      }
+    }
 #ifdef HAVE_CAPTURE
     if (traceFrames) frameTrace.expire(glfwGetTime());
 #endif
@@ -8676,19 +8712,19 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            serve.conf; over a game, Weft if it is that game's model and is on there (weft_profile.h) */
         const auto vm = sc.find("fg_video_modelo"), vp = sc.find("fg_video_presentacion");
         FgVideo::Engine engine = vm != sc.end() && vm->second == "weft" ? FgVideo::Engine::Weft : FgVideo::Engine::Mako;
-        bool mailbox = vp != sc.end() && vp->second == "mailbox", overGame = false;
+        bool mailbox = vp != sc.end() && vp->second == "mailbox", jit = vp != sc.end() && vp->second == "justo", overGame = false;
         const auto vo = sc.find("fg_video_objetivo");
         int target = vo == sc.end() ? 0 : vo->second == "refresco" ? 1 : vo->second == "mitad" ? 2 : 0;
         {
           Hud::State::Fg &fgV = ui.hud.state().fg;
           const int model = engine == FgVideo::Engine::Weft ? 1 : 0;
-          if (fgV.videoModelo != model || fgV.videoMailbox != mailbox || fgV.videoObjetivo != target)
-            fgV.videoModelo = model, fgV.videoMailbox = mailbox, fgV.videoObjetivo = target, ui.inputChanged = true;
+          if (fgV.videoModelo != model || fgV.videoMailbox != mailbox || fgV.videoJit != jit || fgV.videoObjetivo != target)
+            fgV.videoModelo = model, fgV.videoMailbox = mailbox, fgV.videoJit = jit, fgV.videoObjetivo = target, ui.inputChanged = true;
         }
         if (sobreJuego(ui)) {
           const weftprofile::Game w = weftprofile::of(ui.hud.state().fg.exe);
           quiere = 0, target = 0;
-          if (w.selected && w.on) quiere = w.multiplier, engine = FgVideo::Engine::Weft, mailbox = w.mailbox, target = w.target, overGame = true;
+          if (w.selected && w.on) quiere = w.multiplier, engine = FgVideo::Engine::Weft, mailbox = w.mailbox, jit = w.justInTime, target = w.target, overGame = true;
         }
         /* (2.6.17) a CRT gets its frames filled to the refresh, whatever the multiplier chosen; ShaderBeam, which draws a CRT on
            another kind of screen, keeps its own places */
@@ -8704,7 +8740,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                         W, H, crt ? ", a CRT: always" : "", overGame ? ("the game " + ui.hud.state().fg.exe).c_str() : "a video");
           else if (engine == FgVideo::Engine::Weft && quiere)
             std::printf("[weft] x%d over %s, presenting in %s\n", quiere, overGame ? ("the game " + ui.hud.state().fg.exe).c_str() : "a video",
-                        mailbox ? "Mailbox" : "FIFO");
+                        jit ? "FIFO, just in time" : mailbox ? "Mailbox" : "FIFO");
           else
             std::printf("[fg-video] %s\n", quiere ? ("x" + std::to_string(quiere)).c_str() : "apagada");
           std::fflush(stdout);
@@ -8712,10 +8748,32 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           fgVideoMult = quiere, fgEngine = engine, fgOverGame = overGame, fgFill = fill, fgEvery = every;
           fgVideoRoto = false;
         }
-        fgMailbox = quiere && engine == FgVideo::Engine::Weft && mailbox && !fill;   /* a CRT, in FIFO: a frame out of its refresh is judder */
+        /* a CRT and ShaderBeam, in FIFO (a frame out of its refresh is judder), plain or just in time: Mailbox is not for them */
+        const int present = !quiere || engine != FgVideo::Engine::Weft ? 0 : jit ? 2 : mailbox && !fill ? 1 : 0;
+        if (present == 2 && fgPresent != 2) {
+          fgJit.reset(), fgJitBroken = false;
+          static const char *byHand = entornoOdyssey("ODYSSEYVK_WEFT_JIT_MARGIN_MS");
+          if (byHand && *byHand) fgJit.force(std::max(0.0, std::atof(byHand)) / 1000.0);
+          std::printf("[weft] just in time: on (the margin %s; ODYSSEYVK_WEFT_JIT_LOG=1 says how it goes every 3 s)\n",
+                      byHand && *byHand ? "is the one given in ODYSSEYVK_WEFT_JIT_MARGIN_MS" : "adapts by itself");
+          std::fflush(stdout);
+        }
+        fgPresent = present;
+        /* what the menu's line says while Weft generates over a game */
+        if (Hud::State::Fg &fgV = ui.hud.state().fg; fgV.modelo == 2 && overGame) {
+          char made[16], margin[16];
+          std::snprintf(made, sizeof made, "%.0f", (double)g_genVideoPorSeg), std::snprintf(margin, sizeof margin, "%.1f", fgJit.marginNow() * 1000.0);
+          std::string line = idioma::trf("{} generados por segundo", {made});
+          if (wv.presentIds()) line += " · " + idioma::trf("margen {} ms, {} refrescos repetidos", {margin, std::to_string(fgJit.misses)});
+          if (line != fgV.automatico) fgV.automatico = line, ui.inputChanged = true;
+        } else if (Hud::State::Fg &fgO = ui.hud.state().fg; fgO.modelo == 2 && !fgO.automatico.empty()) {
+          fgO.automatico.clear(), ui.inputChanged = true;
+        }
       }
       /* (2.6.17) Mailbox only while Weft is generating and without ShaderBeam, whose passes are counted by refresh: FIFO */
-      wv.setMailbox(fgMailbox && fgVideo.abierto() && fgVideo.engine() == FgVideo::Engine::Weft && !wv.hazEncendido());
+      const bool weftOpen = fgVideo.abierto() && fgVideo.engine() == FgVideo::Engine::Weft;
+      wv.setMailbox(fgPresent == 1 && weftOpen && !wv.hazEncendido());
+      wv.setPresentIds(fgPresent == 2 && weftOpen && !fgJitBroken);
       if (!fgVideo.abierto()) g_genVideoPorSeg = 0.0f;
       if (fgVideo.abierto()) {
         bool cambio = false;
@@ -11570,6 +11628,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     frame_trace::Presented presented;
     const bool frameBien = wv.frame(&err, false, traceFrames ? &presented : nullptr);
     if (traceFrames && frameBien) frameTrace.present(presented);
+    if (wv.presentIds()) fgJit.end(glfwGetTime());   /* (2.6.17) the turn's work, from its sleep to here */
 #else
     const bool frameBien = wv.frame(&err);
 #endif

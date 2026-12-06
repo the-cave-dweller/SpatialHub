@@ -239,6 +239,10 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
                        "VK_KHR_external_memory_fd", "VK_EXT_queue_family_foreign", "VK_KHR_external_semaphore_fd"};
   for (const char *o : opt)
     if (has(o)) names.push_back(o);
+  /* (2.6.17) VK_KHR_present_id and VK_KHR_present_wait: to know when a picture reached the screen, for Weft's just-in-time
+     pace (fg_pacing.h, JustInTime). Only where the card has both */
+  if (has(VK_KHR_PRESENT_ID_EXTENSION_NAME) && has(VK_KHR_PRESENT_WAIT_EXTENSION_NAME))
+    names.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME), names.push_back(VK_KHR_PRESENT_WAIT_EXTENSION_NAME), presentWait_ = true;
   /* (v1.66) the window in HDR10: to say how bright it gets */
   if (std::getenv("ODYSSEYVK_HDR10") && has("VK_EXT_hdr_metadata")) names.push_back("VK_EXT_hdr_metadata"), hdrMetadata_ = true;
 
@@ -273,6 +277,11 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     storageExtendedFormats_ = have.shaderStorageImageExtendedFormats == VK_TRUE;
   }
   f12.pNext = &core;
+  VkPhysicalDevicePresentIdFeaturesKHR presentIdFeature{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
+  VkPhysicalDevicePresentWaitFeaturesKHR presentWaitFeature{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
+  presentIdFeature.presentId = VK_TRUE, presentWaitFeature.presentWait = VK_TRUE;
+  presentIdFeature.pNext = &presentWaitFeature;
+  if (presentWait_) core.pNext = &presentIdFeature;
 
   /* Queue priority (experimental branch, stutters in Cyberpunk 26 Nov): with the game filling the card, our frames waited
      in line behind its own for 15-23 ms when presenting. With high priority the card puts the viewer's frame first, as

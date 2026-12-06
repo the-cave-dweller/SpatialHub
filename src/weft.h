@@ -26,6 +26,15 @@
    in init. Then «the same surface» of pass 5 is told by depth instead of luminance, and each generated frame also gets
    its depth map, the two real ones read through the same offsets as the picture (depthOutput).
 
+   Where it runs, and what that spares it. Only in the viewer's process, on the viewer's own Vulkan device, and only on
+   frames that are already captured. It is never loaded into the game, wraps none of the game's Vulkan calls and never sees
+   the game's swapchain, its semaphores or its explicit-sync timeline. So the trouble MAKO's and Lossless Scaling's
+   generation have inside a game under gamescope (gamescope's WSI layer failing to import the layer's semaphores, «timeline:
+   SyncobjFdToHandle failed», the GPU faults after turning generation on, with or without DISABLE_GAMESCOPE_WSI or
+   __NV_DISABLE_EXPLICIT_SYNC) has nowhere to happen: for Weft a game under gamescope's WSI, under Xwayland or native is the
+   same captured picture. And when Weft is a game's model the launcher keeps MAKO out of that game altogether
+   (weftprofile::makoStaysOut), so MAKO's side of that clash does not come along either.
+
    The class owns no queue and submits nothing: it records into the caller's command buffer. The two real frames live in two
    images of the caller (`init` takes their views, sampled in GENERAL), written in turn; the generated ones come out in images
    of its own, in GENERAL, for the caller to copy. That is all a backend needs to share with it, on any system. */

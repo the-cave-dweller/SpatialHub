@@ -296,6 +296,12 @@ public:
     if (sc_) lost_ = true;
   }
   bool mailbox() const { return pm_ == VK_PRESENT_MODE_MAILBOX_KHR; }
+  /* (2.6.17) for the just-in-time pace (fg_pacing.h, JustInTime): each present carries a number, and waitPresented waits (40 ms
+     at most) until the last one is on screen. False = nothing new was presented since the last wait, the card cannot say, or
+     the wait gave up */
+  void setPresentIds(bool on) { presentIds_ = on && dev_ && dev_->presentWait(); }
+  bool presentIds() const { return presentIds_; }
+  int waitPresented();   /* 1 = it is on screen now · 0 = nothing new was presented · -1 = the card cannot say, or the wait gave up */
   void waitIdle();
 
 private:
@@ -416,6 +422,9 @@ private:
   void drawNativeOut(VkCommandBuffer cb, uint32_t idx);
   VkPresentModeKHR pm_ = VK_PRESENT_MODE_FIFO_KHR;
   bool wantMailbox_ = false;
+  bool presentIds_ = false;
+  uint64_t presentId_ = 0, waitedId_ = 0;   /* of this swapchain: the last one presented and the last one waited for */
+  PFN_vkWaitForPresentKHR waitForPresent_ = nullptr;
   VkExtent2D ext_{};
   std::vector<VkImage> imgs_;
   std::vector<VkImageView> views_;

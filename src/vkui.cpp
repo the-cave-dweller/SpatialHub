@@ -2224,9 +2224,9 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const int weftTarget = !weft || g.fillRefresh ? 0 : std::max(0, std::min(2, deVideo ? g.videoObjetivo : g.objetivo));
   const bool weftFills = weft && (g.fillRefresh || weftTarget != 0);
   /* the row to choose it on the screens that are not a CRT (a video's is row 5, which over a game is the install button) */
-  auto targetRow = [&](auto &rows) {
+  auto targetRow = [&](auto &rows, const std::vector<std::string> &paceHelp) {
     if (weft && !g.fillRefresh)
-      rows.push_back({deVideo ? 5 : 3, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2"}, weftTarget});
+      rows.push_back({deVideo ? 5 : 3, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2"}, weftTarget, paceHelp});
   };
   const bool vale = deVideo || !g.exe.empty();
   struct Fila {
@@ -2239,7 +2239,19 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   /* (2.6.17) the ways of presenting, said: Weft's are the viewer's own swapchain (fg_pacing.h); MAKO's, the game's */
   const std::vector<std::string> weftPresentHelp = {
       idioma::tr("Un cuadro por refresco, en orden: lo más fluido y sin cortes; puede añadir algo de latencia. Es lo que se usa siempre en un CRT y con ShaderBeam."),
-      idioma::tr("El visor no espera al refresco y enseña siempre el cuadro más reciente: menos latencia, pero puede saltarse un cuadro generado si dos llegan juntos. Si la pantalla no lo ofrece, se usa FIFO.")};
+      weftFills ? idioma::tr("Rellenando hasta el refresco no se usa: Mailbox puede dejar un refresco sin cuadro nuevo, y en un CRT eso se nota mucho. Para bajar la latencia sin perder un cuadro por refresco está «Justo a tiempo».")
+                : idioma::tr("El visor no espera al refresco y enseña siempre el cuadro más reciente: menos latencia, pero puede saltarse un cuadro generado si dos llegan juntos. Si la pantalla no lo ofrece, se usa FIFO."),
+      idioma::tr("FIFO, pero el visor espera hasta el último momento seguro antes de cada refresco para tomar el cuadro más reciente y la posición de la cabeza: un cuadro por refresco con menos latencia. Si el margen se queda corto se repite un refresco, y entonces lo amplía solo.")};
+  /* (2.6.17) and the rest of what there is to choose, said too */
+  const std::string lsfgHelp = idioma::tr("Lossless Scaling, dentro del juego con la capa de MAKO: hace falta tenerlo en Steam. Solo en Linux.");
+  const std::string makoHelp = idioma::tr("El modelo de MAKO, dentro del juego con su capa; en los vídeos, con su programa aparte. Solo en Linux.");
+  const std::string weftHelp = idioma::tr("El generador propio del visor: trabaja con lo capturado, sin meter nada en el juego, y es el que podrá ir en Windows. En prueba.");
+  const std::string multHelp = idioma::tr("x2 genera un cuadro entre cada dos de verdad; x3, dos; x4, tres. Más multiplicador, más cuadros inventados entre los de verdad.");
+  const std::string offHelp = idioma::tr("Apagada, sin perder el multiplicador elegido.");
+  const std::vector<std::string> paceHelp = {
+      idioma::tr("Tantos cuadros por cada cuadro de verdad (x2 a x4), repartidos en su intervalo."),
+      idioma::tr("Un cuadro para cada refresco de la pantalla, hecho para ese instante, venga el juego al ritmo que venga. Va algo más de un cuadro del juego por detrás."),
+      idioma::tr("Lo mismo para uno de cada dos refrescos: la mitad del ritmo de la pantalla.")};
   const std::vector<std::string> makoPresentHelp = {
       idioma::tr("MAKO presenta en orden, un cuadro por refresco, pida lo que pida el juego: lo más fluido. Vale al volver a abrir el juego."),
       idioma::tr("MAKO presenta el cuadro más reciente sin esperar al refresco: menos latencia, y puede saltarse cuadros. Vale al volver a abrir el juego.")};
@@ -2255,12 +2267,13 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   if (deVideo) {
     if (generates) {
       filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.videoPuesta ? 1 : 0});
-      if (!weftFills) filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, g.videoMult - 2});
+      if (!weftFills) filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, g.videoMult - 2, {multHelp, multHelp, multHelp}});
     }
     /* (2.6.17) who generates: MAKO FG (its host) or Weft; and, with Weft, how the viewer presents */
-    filas.push_back({1, idioma::tr("Modelo"), {"MAKO FG", weftName}, g.videoModelo == 1 ? 1 : 0});
-    targetRow(filas);
-    if (weft && !weftFills) filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.videoMailbox ? 1 : 0, weftPresentHelp});
+    filas.push_back({1, idioma::tr("Modelo"), {"MAKO FG", weftName}, g.videoModelo == 1 ? 1 : 0, {makoHelp, weftHelp}});
+    targetRow(filas, paceHelp);
+    if (weft)
+      filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, g.videoJit ? 2 : g.videoMailbox && !weftFills ? 1 : 0, weftPresentHelp});
     /* (v1.18) and its upscaling (reescala.h; Rodolfo: «si se puede que tambien se puedan reescalar los videos desde
        aqui») */
     filas.push_back({3, idioma::tr("Reescalado"), {idioma::tr("Apagado"), idioma::tr("Encendido")}, g.reescala ? 1 : 0});
@@ -2271,11 +2284,12 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   } else if (vale) {
     if (generates) filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0});
     /* (2.6.17) always there now: Weft is one more model, and the one there is without MAKO */
-    filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG", weftName}, g.modelo});
-    if (generates && !weftFills) filas.push_back({2, idioma::tr("Multiplicador"), {"x0", "x2", "x3", "x4"}, g.puesta ? g.multiplicador - 1 : 0});   /* (v1.53) x0 = off, with MAKO in the game */
+    filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG", weftName}, g.modelo, {lsfgHelp, makoHelp, weftHelp}});
+    if (generates && !weftFills) filas.push_back({2, idioma::tr("Multiplicador"), {"x0", "x2", "x3", "x4"}, g.puesta ? g.multiplicador - 1 : 0, {offHelp, multHelp, multHelp, multHelp}});   /* (v1.53) x0 = off, with MAKO in the game */
     /* (2.6.17) Weft has no flow or performance mode to choose: only how the viewer presents its frames */
-    targetRow(filas);
-    if (weft && !weftFills) filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.mailbox ? 1 : 0, weftPresentHelp});
+    targetRow(filas, paceHelp);
+    if (weft)
+      filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, g.jit ? 2 : g.mailbox && !weftFills ? 1 : 0, weftPresentHelp});
     /* (v1.48) the flow and the performance mode by hand again: the test that chose them took too long (Rodolfo: «el test de
        framegen tarda mucho, trae de vuelta las opciones manuales») */
     if (!weft && generates) {
@@ -2296,6 +2310,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
        elsewhere is said in the footer */
   }
   auto disponible = [&](int id, size_t k) {
+    if (id == 6 && k == 1 && weftFills) return false;   /* (2.6.17) a CRT, and filling to the refresh: FIFO, plain or just in time */
     if (deVideo) return id == 1 ? k == 1 || g.generador : id != 4 || g.reescala;
     return id != 1 || k == 2 || (g.mako && (k == 0 ? g.lsfg : g.generador));
   };
@@ -2314,7 +2329,8 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   if (pie.empty() && weftTarget != 0)
     pie = idioma::tr("Ritmo «Refresco»: Weft hace un cuadro para cada refresco de la pantalla (o para uno de cada dos), en su instante exacto, sea cual sea el ritmo del juego o del vídeo. La sincronización adaptativa sigue apagada, como en todo el 3D.");
   if (pie.empty() && weftFills)
-    pie = idioma::tr("En esta pantalla (un CRT) Weft rellena hasta su refresco: cada refresco tiene su cuadro, el de verdad si le toca y si no uno generado para ese instante. No hay multiplicador que elegir.");
+    pie = std::string(idioma::tr("En esta pantalla (un CRT) Weft rellena hasta su refresco: cada refresco tiene su cuadro, el de verdad si le toca y si no uno generado para ese instante. No hay multiplicador que elegir.")) + " " +
+          idioma::tr("Va algo más de un cuadro del juego por detrás: es lo que cuesta que ningún refresco se quede sin el suyo. «Justo a tiempo» recorta la espera de cada refresco.");
   if (pie.empty() && weft)
     pie = idioma::tr("Weft genera los cuadros en el visor, a partir de lo capturado: no necesita MAKO ni nada dentro del juego. Es una prueba: puede fallar en los bordes que se tapan y en los movimientos muy rápidos.");
   if (pie.empty() && deVideo && !generates)
@@ -2404,7 +2420,8 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       const bool puede = vale && disponible(f.id, k);
       if (st_.menuFg && puede && f.id >= 0 && f.id < 7) fgOpc_[f.id][k] = r;
       const bool elegida = (int)k == f.elegida && puede, hov = st_.menuFg && puede && r.inside(mx_, my_);
-      if (hov && k < f.help.size() && !f.help[k].empty()) hoverHelp = &f.help[k], hoverAt = r;
+      /* also over one that cannot be chosen here: why not is what there is to say */
+      if (st_.menuFg && vale && r.inside(mx_, my_) && k < f.help.size() && !f.help[k].empty()) hoverHelp = &f.help[k], hoverAt = r;
       if (elegida) {
         mask9(r, 0, 8.0f, accent[0], accent[1], accent[2], 0.62f);
         mask9({r.x + 1.3f, r.y + 1.3f, r.w - 2.6f, r.h - 2.6f}, 0, 6.7f, 0.10f + accent[0] * 0.30f, 0.10f + accent[1] * 0.30f, 0.11f + accent[2] * 0.30f, 0.96f);
@@ -2449,7 +2466,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     y += buttonH + after;
   }
   if (renglonAuto) {   /* (v1.18) what was adjusted by itself, or how the test is going */
-    textoCabe(idioma::tr(deVideo ? "Resolución" : "Automático"), x0 + pad, y, tam, inner, dim[0], dim[1], dim[2], dim[3]);
+    textoCabe(idioma::tr(deVideo ? "Resolución" : weft ? "Ahora" : "Automático"), x0 + pad, y, tam, inner, dim[0], dim[1], dim[2], dim[3]);
     y += labelH - 2.0f;
     for (const std::string &l : autoLines) {
       text(l, x0 + pad, y, tam, lit[0], lit[1], lit[2], 1.0f);

@@ -32,12 +32,12 @@
                          refresh in Mailbox (nextTurn), so there it is Mailbox under another name. Not added.
      Just in time        FIFO's pace, but each turn sleeps until the last moment that still makes its refresh and only then
                          takes the newest real frame, the head and the slot: FIFO's evenness with less delay than Mailbox
-                         (about a refresh less the turn's work: 3 ms of 6 at 165 Hz, 9 of 13 at 75 Hz). It is the one worth
-                         having. It needs the refresh's true moment (VK_EXT_present_timing or present_wait2, not the moment
-                         the present call returns), a measured budget for the turn and a margin, and a miss is a refresh
-                         repeated, which a CRT does not forgive: it has to be tuned in front of the screens, not blind.
-                         VkWeave::acquireDesktopImage already does the first half of it for the desktop (it takes the
-                         swapchain image first and samples the windows and the head after). */
+                         (about a refresh less the turn's work and a margin). It is the one that was added: JustInTime,
+                         below. The refresh's moment comes from VK_KHR_present_wait (the loop waits for its last picture
+                         to be on screen, as VkWeave::acquireDesktopImage waits for the swapchain image before sampling the
+                         desktop); the budget of a turn is measured, and the margin grows by itself when a refresh is
+                         missed. It was written without the screens in front: its margin is to be tuned on them
+                         (ODYSSEYVK_WEFT_JIT_MARGIN_MS, ODYSSEYVK_WEFT_JIT_LOG). */
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -179,7 +179,10 @@ struct Filler {
     tick = k, r.fresh = true, r.refresh = k;
     const double at = origin + (double)k * refresh;
     const double step = (double)every * refresh / interval;
-    const double wanted = (double)(newest - 1) - 0.5 + nudge + (at - arrival) / interval;
+    /* half a frame behind, or less where the source is slow against the screen: the room starts at half a step (see above), and a
+       tenth of a frame over that is kept. It is delay taken off a CRT, which is why a CRT was not given FIFO before */
+    const double behind = std::min(0.5, 0.5 * step + 0.1);
+    const double wanted = (double)(newest - 1) - behind + nudge + (at - arrival) / interval;
     /* forwards only; unless the two clocks came apart (the source stopped, or changed rate): then, where it should be */
     place = placed && wanted < place && place - wanted < 1.5 ? place : wanted;
     placed = true;
@@ -190,7 +193,7 @@ struct Filler {
     r.place = place;
     /* the refresh nearest to a real frame, towards it: where the rates allow, it ends up on it */
     if (const double off = place - std::round(place); std::fabs(off) <= 0.5 * step) {
-      const double most = 0.8 * std::max(0.0, 0.5 - 0.5 * step);
+      const double most = 0.8 * std::max(0.0, behind - 0.5 * step);
       nudge = std::max(-most, std::min(most, nudge - 0.1 * off));
     }
     r.kind = within < kSnap ? Older : within > 1.0 - kSnap ? Newer : Between;
@@ -215,6 +218,84 @@ private:
   double origin = 0.0, refresh = 0.0;     /* the screen's refreshes: origin + k * refresh */
   long tick = -1;                         /* the last refresh a frame was made for */
   double place = 0.0, nudge = 0.0;
+};
+
+/* ---- just in time, over FIFO ----
+   Each turn of the loop: the last picture presented is waited for (its refresh has just happened: `shown`), then the turn
+   sleeps (`wait`) so that its work ends a margin before the next refresh, and only then takes the real frame, the head and
+   the slot. The work of a turn is measured from `begin` to `end` (taking the frame, Weft, the weave and the present call):
+   the budget is the larger of its running mean and the 95th percentile of the last 64 turns. A picture aimed at a refresh
+   that shows up later than it missed it: the screen repeated the one before, and the margin grows by half; while nothing
+   is missed it comes down very slowly to its floor. A margin given by hand stays where it was put. */
+struct JustInTime {
+  static constexpr int kTurns = 64;
+  static constexpr double kFloor = 0.0008;   /* the least margin, in seconds */
+
+  void reset() { *this = JustInTime(); }
+  /* a margin by hand, in seconds (negative = by itself again) */
+  void force(double seconds) { forced = seconds; }
+
+  /* the last picture presented reached the screen at `at`, on a screen of this period. True = it missed the refresh it was aimed at */
+  bool shown(double at, double period) {
+    unknowns = 0;
+    bool missed = false;
+    if (target > 0.0 && at > target + 0.5 * period) {
+      missed = true, misses++;
+      if (forced < 0.0) margin = std::min(period, margin * 1.5 + 0.0003);
+    } else if (target > 0.0 && forced < 0.0) {
+      margin = std::max(kFloor, margin - 0.0005 * (margin - kFloor));
+    }
+    /* the refreshes: `origin` plus whole periods. The moment comes a little late and never early, so it is followed gently */
+    if (!phased || std::fabs(period - lastPeriod) > 1e-9) origin = at, phased = true, lastPeriod = period;
+    else {
+      const double off = at - origin - std::round((at - origin) / period) * period;
+      origin += std::round((at - origin) / period) * period + 0.1 * off;
+    }
+    target = 0.0, aimed++;
+    return missed;
+  }
+  /* the wait for the last picture gave nothing (no such extension at work, or it timed out) */
+  void unknown() { unknowns++, target = 0.0; }
+  /* so many in a row: this screen does not say when it shows a picture, and the pace goes back to plain FIFO */
+  bool failed() const { return unknowns >= 40; }
+
+  /* how long to sleep now, at the top of the turn, before its work */
+  double wait(double now, double period) {
+    if (margin <= 0.0) margin = std::max(0.0025, 0.3 * period);
+    target = 0.0;
+    if (!phased || count < 8) return lastWait = 0.0;   /* nothing is held back until the screen's beat and the turn's work are known */
+    const double lead = budget() + (forced >= 0.0 ? forced : margin);
+    const double refresh = origin + std::ceil((now + lead - origin) / period) * period;   /* the first one this turn can make */
+    target = refresh;
+    lastWait = std::max(0.0, std::min(period, refresh - lead - now));
+    return lastWait;
+  }
+  void begin(double now) { started = now; }
+  void end(double now) {
+    if (started <= 0.0) return;
+    const double took = std::max(0.0, now - started);
+    started = 0.0;
+    mean = count == 0 ? took : mean + 0.1 * (took - mean);
+    recent[head] = took, head = (head + 1) % kTurns, count = std::min(count + 1, kTurns);
+  }
+  double high() const {   /* the 95th percentile of the turns remembered */
+    if (count == 0) return 0.0;
+    double sorted[kTurns];
+    std::copy(recent, recent + count, sorted);
+    std::sort(sorted, sorted + count);
+    return sorted[std::min(count - 1, (count * 95) / 100)];
+  }
+  double budget() const { return std::max(mean, high()); }
+  double marginNow() const { return forced >= 0.0 ? forced : margin; }
+
+  double mean = 0.0, margin = 0.0, forced = -1.0, lastWait = 0.0;
+  long misses = 0, aimed = 0;
+
+private:
+  double recent[kTurns] = {};
+  int head = 0, count = 0, unknowns = 0;
+  bool phased = false;
+  double origin = 0.0, lastPeriod = 0.0, target = 0.0, started = 0.0;
 };
 
 }  // namespace fgpacing

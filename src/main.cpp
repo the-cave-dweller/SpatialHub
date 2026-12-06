@@ -2514,7 +2514,11 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   if (exeFg.empty()) exeFg = fgmem::exeOfCommand(argv);
   /* (v1.53) x0: its profile, ready before it starts (not in a game with an anticheat); ODYSSEYVK_MAKO_X0=0, as before */
   const char *x0e = std::getenv("ODYSSEYVK_MAKO_X0");
-  const bool x0 = !(x0e && x0e[0] == '0') && integ::sinCapa(appid).empty();
+  /* (2.6.17) with Weft as this game's model (weft_profile.h) the frames are generated in the viewer, and MAKO does not go into
+     the game at all, not even asleep in x0: what MAKO's layer does to a game's swapchain under gamescope (its clash with
+     gamescope's WSI layer and with explicit sync) cannot happen where it is not loaded */
+  const bool weftGame = weftprofile::makoStaysOut(exeFg);
+  const bool x0 = !(x0e && x0e[0] == '0') && integ::sinCapa(appid).empty() && !weftGame;
   if (mako::instalado() && !appid.empty()) {
     const std::string exe = exeFg;
     std::string errP;
@@ -2644,6 +2648,13 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       if (mako::fijar(exe, {{"scaling_enabled", "false"}}, &err))
         std::fprintf(stderr, "[spatialhub] Gamescope: disabled MAKO upscaling for %s\n", exe.c_str());
     }
+  }
+  if (weftGame) {
+    quiere = false;
+    std::fprintf(stderr, "[spatialhub] Game %s (%s) launches without MAKO: Weft generates its frames, in the viewer\n", appid.c_str(), exeFg.c_str());
+    ::unsetenv("ENABLE_MAKO");
+    ::unsetenv("ODYSSEYVK_CONTAR_MAKO");
+    ::setenv("DISABLE_MAKO", "1", 1);   /* its layer's disable_environment */
   }
   const char *mk = std::getenv("ENABLE_MAKO");
   const bool puesto = mk && std::strcmp(mk, "1") == 0;

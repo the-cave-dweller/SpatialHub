@@ -601,6 +601,9 @@ public:
          frames over a video (`fg_video_presentacion`): FIFO or Mailbox */
       int videoModelo = 0;
       bool videoMailbox = false;
+      /* (2.6.17) Weft's third way of presenting, FIFO just in time (fg_pacing.h, JustInTime): over a game and over a video. It goes
+         before `mailbox` and `videoMailbox` when both are set */
+      bool jit = false, videoJit = false;
       /* (2.6.17) this screen is a CRT (under 100 Hz, or 4:3): Weft fills to its refresh, always, and there is no multiplier or way
          of presenting to choose (fg_pacing.h) */
       bool fillRefresh = false;

@@ -16,6 +16,9 @@
          FgVideo with Weft as the viewer drives it (src/fgvideo.h), on a device made by VkDev with no window: first in batches
          (x2: the frame halfway, against the true one), then filling to the refresh of a screen of HZ (75) from a source of FPS
          (30): the frame FgVideo gives for every refresh, against the drawn scene at that very moment
+     weft_test profile
+         no card: what is kept of Weft in each game (src/weft_profile.h) is written and read back in the HOME given (a temporary
+         one), and the launcher's question, whether MAKO stays out of a game, answers by the model alone
      weft_test pacing
          no card: the moments each generated frame is shown at (src/fg_pacing.h, what FgVideo follows), against a simulated
          screen presenting in FIFO and in Mailbox, for several sources, multipliers and refreshes. It fails if a picture
@@ -29,6 +32,7 @@
 #include "../src/weft.h"
 #include "../src/fg_pacing.h"
 #include "../src/fgvideo.h"
+#include "../src/weft_profile.h"
 
 #include <algorithm>
 #include <chrono>
@@ -622,6 +626,53 @@ int pacing() {
                 (double)reals / (seconds - 2.0), (double)made / (seconds - 2.0), stale, backwards, uneven, worstStep * 100.0, worstLag * 1000.0,
                 failed ? "  FAILED" : "");
   }
+  /* just in time over FIFO (fgpacing::JustInTime), against a simulated screen: refreshes at whole periods, and a desktop that
+     takes what it will show `latch` before each one. A turn waits for its last picture's refresh, sleeps what JustInTime says,
+     works for a while that trembles (and, once, for far too long) and presents; its picture is on screen at the first refresh
+     whose latch comes after the work ended. Measured: how old the turn's inputs are when they reach the screen, against plain
+     FIFO (a turn that starts as soon as the refresh before has passed). Checked: the long turn is seen as a miss and the margin
+     grows with it, misses stay rare afterwards, the margin comes down again, and the inputs are fresher than in plain FIFO */
+  std::printf("\njust in time over FIFO      | age of the inputs on screen (plain FIFO) | misses | margin: start, after the late turn, end | budget\n");
+  for (const double hz : {165.0, 75.0}) {
+    fgpacing::JustInTime jit;
+    const double period = 1.0 / hz, latch = 0.0012, work = 0.0022;
+    uint32_t noise = 4242;
+    auto roll = [&]() {
+      noise = noise * 1664525u + 1013904223u;
+      return (double)(noise >> 16) / 65535.0;
+    };
+    double now = 0.0, shownAt = -1.0, age = 0.0, plainAge = 0.0, marginStart = 0.0, marginAfter = 0.0;
+    long turns = 0, missesBefore = 0, missesAtSpike = 0, lateMisses = 0;
+    const long total = (long)(40.0 * hz), spike = (long)(10.0 * hz);
+    for (long i = 0; i < total; i++) {
+      if (shownAt >= 0.0) {   /* the wait for the last picture: it comes back a moment after its refresh */
+        now = std::max(now, shownAt + 0.0001 + 0.0003 * roll());
+        const bool missed = jit.shown(now, period);
+        if (missed && i > spike + 2 && i > (long)(12.0 * hz)) lateMisses++;
+      }
+      if (i == spike) missesBefore = jit.misses, marginStart = jit.marginNow();
+      if (i == spike + 3) missesAtSpike = jit.misses - missesBefore, marginAfter = jit.marginNow();
+      now += jit.wait(now, period);
+      const double started = now;
+      jit.begin(now);
+      now += work * (0.85 + 0.3 * roll()) + (roll() > 0.97 ? 0.0006 : 0.0) + (i == spike ? 1.4 * period : 0.0);
+      jit.end(now);
+      /* on screen at the first refresh whose latch is after the present, and never before the picture before it */
+      const double first = std::ceil((now + latch) / period) * period;
+      shownAt = std::max(first, shownAt + period);
+      if (i > (long)(12.0 * hz)) {
+        turns++, age += shownAt - started;
+        /* plain FIFO: the turn starts when the refresh before has passed and its picture waits for the next one */
+        plainAge += period - 0.0003;
+      }
+    }
+    const double meanAge = age / (double)std::max(1L, turns), meanPlain = plainAge / (double)std::max(1L, turns);
+    const bool failed = missesAtSpike < 1 || marginAfter <= marginStart || lateMisses > turns / 200 || jit.marginNow() >= marginAfter || meanAge >= meanPlain;
+    bad = bad || failed;
+    std::printf("%5.1f Hz, turns of %.1f ms   | %.2f ms (%.2f ms)                       | %6ld | %.2f, %.2f, %.2f ms                     | %.2f ms%s\n", hz,
+                work * 1000.0, meanAge * 1000.0, meanPlain * 1000.0, jit.misses, marginStart * 1000.0, marginAfter * 1000.0, jit.marginNow() * 1000.0,
+                jit.budget() * 1000.0, failed ? "  FAILED" : "");
+  }
   std::printf(bad ? "pacing: FAILED\n" : "pacing: ok (no picture went back or stalled, no frame lost its refresh in FIFO where the screen has one for each, and filling gave every refresh its own frame)\n");
   return bad ? 1 : 0;
 }
@@ -733,6 +784,21 @@ int viewer(int w, int h, double hz, double fps) {
 int main(int argc, char **argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   if (mode == "pacing") return pacing();
+  if (mode == "profile") {
+    weftprofile::Game g;
+    g.selected = true, g.on = false, g.multiplier = 3, g.justInTime = true, g.target = 2;
+    bool ok = weftprofile::store("Game-Win64-Shipping.exe", g) && weftprofile::store("Other.exe", weftprofile::Game{});
+    const weftprofile::Game back = weftprofile::of("Game-Win64-Shipping.exe");
+    ok = ok && back.selected && !back.on && back.multiplier == 3 && back.justInTime && !back.mailbox && back.target == 2;
+    /* MAKO stays out of a game whose model is Weft, on or off; it does not of one that went back to MAKO's, or was never seen */
+    ok = ok && weftprofile::makoStaysOut("Game-Win64-Shipping.exe") && !weftprofile::makoStaysOut("Other.exe") && !weftprofile::makoStaysOut("Unseen.exe") &&
+         !weftprofile::makoStaysOut("");
+    g.selected = false, g.on = true;
+    ok = ok && weftprofile::store("Game-Win64-Shipping.exe", g) && !weftprofile::makoStaysOut("Game-Win64-Shipping.exe") &&
+         weftprofile::of("Game-Win64-Shipping.exe").multiplier == 3;
+    std::printf("profile (%s): %s\n", weftprofile::path().c_str(), ok ? "ok" : "FAILED");
+    return ok ? 0 : 1;
+  }
   if (mode == "viewer" && argc >= 4) return viewer(std::atoi(argv[2]), std::atoi(argv[3]), argc > 4 ? std::atof(argv[4]) : 75.0, argc > 5 ? std::atof(argv[5]) : 30.0);
   if (mode == "png" && argc >= 5) {
     const int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
