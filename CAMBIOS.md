@@ -3,6 +3,38 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.6.31 · Weft sin tirones con el análisis en la otra tarjeta, «Justo a tiempo» que se retira cuando no cabe y el interruptor de Neural Forge en el juego abierto
+
+### Weft sobre un juego: ya no espera al flujo de la otra tarjeta
+
+- Con **Offload › Weft: su análisis en la otra tarjeta** encendido, cada cuadro de verdad dejaba al visor parado esperando el flujo de la otra tarjeta, hasta 10 ms. Medido el 6 de diciembre con Raji a 35 cuadros en la pantalla de 165 Hz, y la RTX 5080 haciendo además la red de profundidad: el flujo volvía entre 7,8 y 9,3 ms después de tomar el cuadro (con esa tarjeta libre son 3,6 ms), así que cada cuadro de verdad costaba una vuelta de 8,5 ms en un refresco de 6,06 ms: un refresco repetido 35 veces por segundo. Eran los tironcitos en FIFO.
+- Ahora el visor sigue dando vueltas mientras llega el flujo y enseña el cuadro de verdad anterior; el cuadro generado sale en la vuelta en que el flujo ya está (o cuando se acaba su espera, y entonces se mide en la tarjeta del monitor, como antes), y los cuadros del lote conservan su separación. La imagen llega igual de tarde que antes, porque el flujo tarda lo que tarda, pero ninguna vuelta se queda parada. Medido con la misma partida: las vueltas con cuadro de verdad pasan de 8,5–11 ms a 0,8–2,4 ms.
+- Con ShaderBeam por sí solo, donde cada refresco del grupo tiene su cuadro, se sigue esperando al flujo como antes.
+- El cuadro de FPS no cuenta ese cuadro anterior como una imagen más: con 32 cuadros de verdad y 32 generados dice 64, no 96.
+
+### «Justo a tiempo» se retira solo cuando la vuelta no cabe en un refresco
+
+- Medido en la misma partida, antes del cambio de arriba: con vueltas de 8,6 a 11 ms el margen se quedaba en su tope (un refresco entero), cada vuelta apuntaba varios refrescos más allá y además esperaba a que su imagen anterior estuviera en pantalla. Resultado: una imagen cada cuatro refrescos (unas 40 por segundo en 165 Hz), 5406 de 8297 contadas como tarde y una línea de registro por cada una (5420 en tres minutos y medio).
+- Ahora apunta siempre al primer refresco al que llega el trabajo de la vuelta: un margen grande solo hace que la vuelta empiece antes, como mucho «ya», y nunca deja pasar un refresco. Antes, una sola vuelta larga dejaba la pantalla a la mitad de imágenes durante unos diez segundos.
+- Si el trabajo solo ya ocupa el refresco, o las imágenes llegan tarde aunque la vuelta empiece en el acto (con la tarjeta llena, la imagen tarda más de un refresco en llegar a la pantalla), se retira: las vueltas van como en FIFO normal, sin esperar a cada imagen. Vuelve solo cuando el trabajo cabe de nuevo durante un rato, y ese rato se dobla (de 2 a 64 s) si tiene que retirarse otra vez enseguida.
+- El registro dice una vez cuándo se retira y por qué, y cuándo vuelve; los refrescos perdidos salen juntos, como mucho cada 10 s.
+- Medido con la misma partida y el visor de esta rama: de unas 40 imágenes por segundo a 87–92, con «Justo a tiempo» retirado casi todo el rato porque la tarjeta va llena.
+
+### Lo que NO es del visor: el juego se congela al mover el ratón
+
+- Medido el 6 de diciembre con Raji bajo gamescope 3.17, que por sus «Otros parámetros» (`DISABLE_GAMESCOPE_WSI=1`) presenta por el Xwayland de gamescope y lleva Neural Forge: mientras el ratón se mueve sobre el juego, la ventana de gamescope no entrega ni un cuadro nuevo a KWin (0 en 4 s, contra 30 a 44 por segundo con el ratón quieto), con el visor encima y también sin ningún visor, y el juego sigue presentando 31 a 36 cuadros por dentro. Con el mando no pasa, y vuelve al dejar de mover el ratón. El visor no puede capturar lo que no llega: cada «empujón» a la captura trae la misma imagen otra vez (eran los «2,8 cuadros de verdad por segundo» del registro).
+- `composite_force`, `cursor_composite` y `paint_cursor_plane` de gamescope no lo cambian, y un `vkcube` en gamescope no lo hace por ninguno de los dos caminos. La regla del programa ya dice que con Weft o con Neural Forge el juego debe presentar por la capa de gamescope y no por su Xwayland («2–3 cuadros nuevos por segundo» por Xwayland en NINJA GAIDEN 2); en este juego manda lo escrito en «Otros parámetros». **Sin comprobar** si quitándolo desaparece: queda por probar.
+- La prioridad del servicio frente al programa que tiene el foco (plasma-foreground-booster) no era la causa: con el juego en primer plano y 100 veces su peso de CPU, las vueltas del visor seguían en 0,1–3 ms, y la tarjeta tenía 5,2 de 20,6 GiB ocupados, sin nada que desalojar. No se ha tocado.
+
+### Renderizado neuronal: el interruptor de un juego llega al juego abierto
+
+- En **Efectos › Renderizado neuronal** de la página de un juego, «Modelo encendido» (y las demás opciones) guardaban el ajuste propio del juego pero el juego abierto no lo tomaba. Medido el 6 de diciembre: nueve clics, Neural Forge aceptó los nueve y siguió pasando el modelo por todos los cuadros.
+- La causa: Neural Forge solo aplica en vivo el ajuste propio de un juego cuando ese juego se abrió ya con ajustes propios. Uno que no tenía ninguno corre con los ajustes de todos los juegos, y ahí su orden solo guarda.
+- Ahora, si Neural Forge no dice que lo aplicó y el panel está abierto sobre ese juego, el valor se manda también al juego abierto, sin escribir los ajustes de todos los juegos. Comprobado con Raji abierto: apagado, el registro de Neural Forge dice «the model is switched off» en menos de cinco segundos; encendido, vuelve a pasar el modelo por todos los cuadros.
+- Un cambio posterior en la página de todos los juegos no se lleva ese valor a los demás juegos.
+- Si no se puede llegar al juego abierto, el pie del panel lo dice: «Guardado para este juego. El juego abierto lo toma al volver a abrirlo.»
+- El registro dice cada cambio con su valor y de quién es (`[neural-forge] enabled=0 as game 730390's own: saved, and put in the running game's channel alone`). Antes solo salía el nombre de la fila, que parecía un valor vacío.
+
 ## Versión 2.6.29 · Órdenes solo en inglés, escenas que se actualizan solas y la rueda del mando con los sticks al revés
 
 ### La rueda del mando: el stick izquierdo elige, el derecho la mueve
