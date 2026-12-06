@@ -660,6 +660,11 @@ public:
          keeps (milliseconds) and the refreshes it had to repeat. `weftLive`: it is generating now */
       bool weftLive = false, weftJit = false;
       float weftReal = 0.0f, weftMade = 0.0f, weftCost = 0.0f, weftMargin = 0.0f;
+      /* (2.7.x) what makes a choice do nothing now, said in the menu: ShaderBeam paints a CRT frame over several refreshes and
+         keeps FIFO (Mailbox is not used); just in time has stood down and goes as plain FIFO; and the distinct pictures
+         presented per second (real and generated), which the screen's refresh caps */
+      bool beamHoldsFifo = false, weftJitDown = false;
+      float weftShown = 0.0f;
       int weftMisses = 0;
     } fg;
     /* (v1.40) the viewer's own FPS box, read by the panel from `estado` for the preview: `on` = a session is showing it;

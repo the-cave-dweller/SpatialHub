@@ -306,7 +306,10 @@ public:
      the wait gave up */
   void setPresentIds(bool on) { presentIds_ = on && dev_ && dev_->presentWait(); }
   bool presentIds() const { return presentIds_; }
-  int waitPresented();   /* 1 = it is on screen now · 0 = nothing new was presented · -1 = the card cannot say, or the wait gave up */
+  /* (2.7.x) `behind`: the picture so many presents before the last one (a compositor shows each a refresh later: fg_pacing.h) */
+  int waitPresented(int behind = 0);   /* 1 = it is on screen now · 0 = nothing new was presented · -1 = the card cannot say, or the wait gave up */
+  uint64_t presentedId() const { return waitedId_; }   /* the one waitPresented last waited for */
+  uint64_t presentCount() const { return presentId_; }
   void waitIdle();
 
 private:

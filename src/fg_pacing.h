@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace fgpacing {
@@ -246,7 +247,18 @@ private:
        to get to the screen after the turn ended, each turn waited for it, and by then every turn had a real frame to
        take: one picture every FOUR refreshes (24.2 ms between the log's lines), all of them late.
        It comes back when the work has taken less than kBack of a refresh for `hold` seconds, with the margin it starts
-       with, and `hold` doubles each time it has to stand down again soon after. */
+       with, and `hold` doubles each time it has to stand down again soon after.
+
+   (2.7.x) The compositor's own refresh. Rodolfo: «no noto diferencia alguna presionando entre Mailbox, FIFO, las 3 opciones».
+   MEASURED on 6 Dec 2026 (Raji, Weft x2 to x4, 165 Hz, KWin): just in time stood down within a second, every time, «its
+   pictures reach the screen a refresh late even when the turn starts at once», 51 of 53 refreshes counted as missed. Under a
+   compositor VK_KHR_present_wait says a picture is on screen a whole refresh after the one it was latched for (KWin composes
+   it at one refresh and scans it out at the next), always. That is not a miss: no refresh is repeated. So the delay the
+   screen always adds is learned (`lag`, in whole refreshes: what three in four of the last kLagSeen pictures came within;
+   MEASURED, mostly two refreshes with some at one, and the least of them flapped between both and stood it down), a picture
+   is missed only when it comes later than that, and the caller waits for the picture `lag` presents back (behind()) instead
+   of the last one, which held every turn a refresh more and gave one picture every two refreshes. Each picture's aim is
+   kept by its present number (end), so the one waited for is judged against its own. */
 struct JustInTime {
   static constexpr int kTurns = 64;
   static constexpr double kFloor = 0.0008;   /* the least margin, in seconds */
@@ -259,11 +271,24 @@ struct JustInTime {
   /* a margin by hand, in seconds (negative = by itself again) */
   void force(double seconds) { forced = seconds; }
 
-  /* the last picture presented reached the screen at `at`, on a screen of this period. True = it missed the refresh it was aimed at */
-  bool shown(double at, double period) {
+  /* the picture with present number `id` reached the screen at `at`, on a screen of this period. True = it missed the refresh it
+     was aimed at (later than the delay this screen always adds). Without an id (0), the last turn's aim */
+  bool shown(double at, double period, uint64_t id = 0) {
     unknowns = 0;
     bool missed = false;
-    if (target > 0.0 && at > target + 0.5 * period) {
+    if (id != 0) {
+      const Aim &a = aims[id % kAims];
+      target = a.id == id ? a.target : 0.0;
+    }
+    if (target > 0.0) {   /* the whole refreshes it came after its aim; what most of the last ones came by is the screen's own delay */
+      const int late = (int)std::max(0.0, std::floor((at - target) / period + 0.5));
+      seen[seenHead] = std::min(late, kMostLag), seenHead = (seenHead + 1) % kLagSeen, seenCount = std::min(seenCount + 1, kLagSeen);
+      int sorted[kLagSeen];
+      std::copy(seen, seen + seenCount, sorted);
+      std::sort(sorted, sorted + seenCount);
+      lag = sorted[seenCount / 4];
+    }
+    if (target > 0.0 && at > target + lag * period + 0.5 * period) {
       missed = true, misses++;
       if (forced < 0.0) margin = std::min(period, margin * 1.5 + 0.0003);
       lateRow = lastWait <= 0.0 ? lateRow + 1 : 0;   /* (2.6.31) late without having been held back: no margin can mend that */
@@ -328,7 +353,9 @@ struct JustInTime {
   /* why it stood down: its pictures were late though the work fitted (the way to the screen takes the refresh), or the work did not fit */
   bool downForLate() const { return late; }
   void begin(double now) { started = now; }
-  void end(double now) {
+  /* `id`: the present number of the picture this turn presented (0 = none), whose aim is kept for when it is shown */
+  void end(double now, uint64_t id = 0) {
+    if (id != 0 && id != lastAim) aims[id % kAims] = {id, target}, lastAim = id;   /* a turn that presented nothing keeps the aim before */
     if (started <= 0.0) return;
     const double took = std::max(0.0, now - started);
     started = 0.0;
@@ -343,6 +370,8 @@ struct JustInTime {
     return sorted[std::min(count - 1, (count * 95) / 100)];
   }
   double budget() const { return std::max(mean, high()); }
+  /* how many presents back the caller waits for: the screen's own delay, in whole refreshes */
+  int behind() const { return lag; }
   double marginNow() const { return forced >= 0.0 ? forced : margin; }
 
   double mean = 0.0, margin = 0.0, forced = -1.0, lastWait = 0.0;
@@ -350,6 +379,14 @@ struct JustInTime {
 
 private:
   static double startMargin(double period) { return std::max(0.0025, 0.3 * period); }
+  static constexpr int kLagSeen = 32, kMostLag = 3, kAims = 8;
+  struct Aim {
+    uint64_t id = 0;
+    double target = 0.0;
+  };
+  Aim aims[kAims] = {};
+  uint64_t lastAim = 0;
+  int seen[kLagSeen] = {}, seenHead = 0, seenCount = 0, lag = 0;   /* the delays seen, in refreshes, and the screen's own */
   double recent[kTurns] = {};
   int head = 0, count = 0, unknowns = 0, over = 0, lateRow = 0, change = 0;
   bool phased = false, down = false, late = false;
@@ -361,14 +398,22 @@ private:
    Rodolfo: «32+32 no suman 96 fps, está mal el counter». A picture is counted when what is given to draw is another one than
    before: a generated frame, or the real one that closes its batch (no view, with a new source). The frame HELD while a
    batch's flow comes from the other card (fgvideo.h) is not another picture: it is the real frame already on screen, given
-   again, and counting it made three of every real frame's two (96 for 32 real and 32 generated). */
+   again, and counting it made three of every real frame's two (96 for 32 real and 32 generated).
+   (2.7.x) But only when that real frame WAS on screen. Rodolfo: «el cuadro de arriba otra vez anda mal, es como la mitad de lo
+   que debía». MEASURED in Raji on 6 Dec 2026 (72 real frames, Weft x3 with its flow on the RTX 5080, 5.1 ms away): each batch
+   waits for its flow, the turns meanwhile show the held frame, and the next real frame comes before the batch reaches its own
+   real one at the end. So the held frame is the ONLY time each real frame is seen, and not counting it left «llegan 86–89»
+   where 72 real and some 76 generated reached the screen. The held frame is the real one before: it is counted as that
+   real frame, once, when what was on screen before it was a generated one */
 struct ShownCount {
   long shown = 0;
+  long generated = 0;   /* (2.7.x) of them, the generated ones */
   /* one turn's picture: `view` what is drawn (null = the real frame), `newSource` a real frame was taken in this turn, `held`
-     the view is the held frame */
+     the view is the held frame (the real frame before, given again while a flow comes) */
   void turn(const void *view, bool newSource, bool held) {
-    if (!held && (view != before || (newSource && !view))) shown++;
-    before = view;
+    const void *picture = held ? nullptr : view;
+    if (picture != before || (newSource && !picture && !held)) shown++, generated += picture != nullptr;
+    before = picture;
   }
 
 private:

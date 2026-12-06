@@ -658,8 +658,16 @@ int pacing() {
      once, the turns go as fast as plain FIFO would take them (before: one picture every three refreshes), and it comes back
      by itself when the turns are short again */
   std::printf("\njust in time over FIFO      | age of the inputs on screen (plain FIFO) | misses | margin: start, after the late turn, end | budget  | pictures after the late turn | with long turns (plain FIFO) | stood down, back\n");
-  for (const double hz : {165.0, 75.0}) {
+  /* (2.7.x) and under a compositor: each picture is said to be on screen `reportLag` refreshes after the one it was latched for
+     (KWin, measured in Raji on 6 Dec 2026). Before, every picture was taken as late and it stood down within a second */
+  const struct {
+    double hz;
+    double reportLag;   /* in refreshes */
+  } jitCases[] = {{165.0, 0.0}, {75.0, 0.0}, {165.0, 1.0}, {75.0, 1.0}, {165.0, 2.0}};
+  for (const auto &jc : jitCases) {
+    const double hz = jc.hz;
     fgpacing::JustInTime jit;
+    std::vector<double> reportedAt(1, 0.0);   /* by present number, from 1 */
     const double period = 1.0 / hz, latch = 0.0012, work = 0.0022;
     const double heavyFrom = 20.0, heavyTo = 26.0, longTurn = 1.45 * period, share = 0.21;
     uint32_t noise = 4242;
@@ -675,9 +683,10 @@ int pacing() {
         /* stood down, the viewer is in plain FIFO: the present call waits for room in the swapchain (a picture ahead), not
            for the picture to be seen */
         now = std::max(now, shownAt - period);
-      } else if (shownAt >= 0.0) {   /* the wait for the last picture: it comes back a moment after its refresh */
-        now = std::max(now, shownAt + 0.0001 + 0.0003 * roll());
-        const bool missed = jit.shown(now, period);
+      } else if (shownAt >= 0.0 && (long)reportedAt.size() - 1 > jit.behind()) {   /* the wait for the picture `behind` presents back */
+        const uint64_t id = (uint64_t)(reportedAt.size() - 1 - (size_t)jit.behind());
+        now = std::max(now, reportedAt[id] + 0.0001 + 0.0003 * roll());
+        const bool missed = jit.shown(now, period, id);
         /* late ones are counted where the turns are short: after the one long turn, and before and well after the six seconds */
         if (missed && i > spike + 2 && now > 12.0 && (now < heavyFrom || now > heavyTo + 6.0)) lateMisses++;
       }
@@ -693,10 +702,11 @@ int pacing() {
       jit.begin(now);
       now += work * (0.85 + 0.3 * roll()) + (roll() > 0.97 ? 0.0006 : 0.0) + (i == spike ? 1.4 * period : 0.0);
       if (longOnes && roll() < share) now = started + longTurn * (0.95 + 0.1 * roll());
-      jit.end(now);
       /* on screen at the first refresh whose latch is after the present, and never before the picture before it */
       const double first = std::ceil((now + latch) / period) * period;
       shownAt = std::max(first, shownAt + period);
+      reportedAt.push_back(shownAt + jc.reportLag * period);
+      jit.end(now, (uint64_t)(reportedAt.size() - 1));
       if (i > spike && started < spikeAt + 2.0) afterSpike++;
       if (longOnes) heavyTurns++;
       if (started > 32.0) {
@@ -712,8 +722,8 @@ int pacing() {
                         (double)afterSpike < 0.97 * 2.0 * hz || (double)heavyTurns < 0.97 * plainHeavy || downs != 1 || backs != 1 || heldWhileDown > 0 ||
                         downAt < heavyFrom || downAt > heavyFrom + 1.0 || backAt < heavyTo || backAt > heavyTo + fgpacing::JustInTime::kHold + 1.5;
     bad = bad || failed;
-    std::printf("%5.1f Hz, turns of %.1f ms   | %.2f ms (%.2f ms)                       | %6ld | %.2f, %.2f, %.2f ms                     | %.2f ms | %ld in 2 s (%.0f refreshes)   | %ld (%.0f)                 | %ld at %.2f s, %ld at %.2f s%s\n",
-                hz, work * 1000.0, meanAge * 1000.0, meanPlain * 1000.0, jit.misses, marginStart * 1000.0, marginAfter * 1000.0, jit.marginNow() * 1000.0,
+    std::printf("%5.1f Hz%s, turns of %.1f ms   | %.2f ms (%.2f ms)                       | %6ld | %.2f, %.2f, %.2f ms                     | %.2f ms | %ld in 2 s (%.0f refreshes)   | %ld (%.0f)                 | %ld at %.2f s, %ld at %.2f s%s\n",
+                hz, jc.reportLag == 0.0 ? "     " : jc.reportLag == 1.0 ? " +1  " : " +2  ", work * 1000.0, meanAge * 1000.0, meanPlain * 1000.0, jit.misses, marginStart * 1000.0, marginAfter * 1000.0, jit.marginNow() * 1000.0,
                 jit.budget() * 1000.0, afterSpike, 2.0 * hz, heavyTurns, plainHeavy, downs, downAt, backs, backAt, failed ? "  FAILED" : "");
   }
   /* (2.6.31) «En pantalla» in the FPS box (fgpacing::ShownCount): what the viewer is given to draw, turn by turn, for 32 real
@@ -739,12 +749,22 @@ int pacing() {
         pictures.turn(nullptr, false, false);                                           /* and the real frame that closes the batch */
         pictures.turn(nullptr, false, false);
       }
-      return pictures.shown;
+      return pictures.generated == pictures.shown - reals ? pictures.shown : -1;   /* (2.7.x) and of them, the generated ones */
     };
     fgpacing::ShownCount plain;   /* nothing generated: each real frame is a picture */
     for (int frame = 0; frame < reals; frame++) plain.turn(nullptr, true, false), plain.turn(nullptr, false, false);
     const long x2 = count(2, false), x2held = count(2, true), x3held = count(3, true);
-    const bool failed = x2 != 2 * reals || x2held != 2 * reals || x3held != 3 * reals || plain.shown != reals;
+    /* (2.7.x) the next real frame comes before a batch reaches its own real one (the flow took a third of the interval, Raji
+       on 6 Dec 2026): the held frame is the only time each real frame is seen, and it counts */
+    fgpacing::ShownCount cut;
+    int stand[3] = {0, 0, 0};
+    cut.turn(&stand[2], false, false);    /* a generated one of the batch before on screen */
+    for (int frame = 0; frame < reals; frame++) {
+      cut.turn(&stand[0], true, true);    /* the held frame: the real one before, never seen otherwise */
+      cut.turn(&stand[1], false, false);  /* one generated one, and the next real frame comes */
+    }
+    const bool cutOk = cut.shown == 2 * reals + 1 && cut.generated == reals + 1;
+    const bool failed = x2 != 2 * reals || x2held != 2 * reals || x3held != 3 * reals || plain.shown != reals || plain.generated != 0 || !cutOk;
     bad = bad || failed;
     std::printf("%d real frames a second     | %d + %d              | %ld               | %ld                           | %ld%s\n", reals, reals, reals, x2, x2held,
                 x3held, failed ? "  FAILED" : "");

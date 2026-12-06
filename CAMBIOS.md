@@ -25,6 +25,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - En «Renderizado neuronal» ya no hay divisor ni «Comparar» aparte, ni para Neural Forge ni para el nuestro: la raya es la misma de la vista previa de los efectos, con los gatillos o arrastrando su pastilla con el ratón.
 - La pastilla de la profundidad y el título del cuadro de FPS dicen dónde corre el renderizado neuronal cuando está activo: «Antes de DLSS · NR», «Después de DLSS · NR», «Nativa · NR antes de DLSS».
 
+### Generación de cuadros (Weft): FIFO, Mailbox, «Justo a tiempo» y x2–x4 que sí cambian algo
+
+- Rodolfo: «no noto diferencia alguna presionando entre Mailbox, FIFO, las 3 opciones y x2, x3 y x4». Medido en Raji (72 cuadros, 165 Hz, ShaderBeam automático, análisis en la RTX 5080): **Mailbox** no se usaba con ShaderBeam encendido aunque el registro dijera «Mailbox»; ahora solo se queda en FIFO cuando ShaderBeam reparte cada cuadro del CRT en varios refrescos, y el menú lo dice («FIFO por ShaderBeam»). **«Justo a tiempo»** se paraba en un segundo siempre: KWin enseña cada cuadro uno o dos refrescos después y eso se contaba como cuadro perdido; ahora aprende ese retraso y se queda puesto (9 refrescos repetidos de 1648). Si se para, el menú dice «parado: va como FIFO».
+- El cuadro de FPS contaba la mitad («llegan 86–89» con 72 de verdad y unos 76 generados): el cuadro de verdad que se enseña mientras llega el flujo de la otra tarjeta no se contaba, y es la única vez que se ve. El registro `[fg-video]` dice ahora cuadros que llegan, generados y distintos en pantalla, contados al presentar.
+- Medido después (distintos en pantalla por segundo, con el juego a ~72): Mailbox x2 ~131, x4 ~150; «Justo a tiempo» x2 ~138, x4 ~158; con ShaderBeam encendido o apagado, igual. x3 y x4 se ven igual a 165 Hz: el menú lo dice («x2 ya llena la pantalla» o «x3…») con una línea abajo que explica por qué.
+
 ## Versión 2.7.0 · Efectos en dos pestañas (shader y renderizado neuronal), el renderizado neuronal propio como complemento, perfiles con nombre y una sola raya para comparar
 
 ### Efectos, en dos pestañas por tipo

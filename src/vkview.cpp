@@ -813,6 +813,10 @@ static bool g_fpsVideo = [] {
   return e && e[0] == '1';
 }();
 static float g_realPerSec = 0.0f;   /* (2.6.17) the real frames the viewer's generation is given per second: the menu's «Ahora» */
+/* (2.7.x) the pictures presented (fg_pacing.h, ShownCount), and what the turn being drawn carries: counted after its present */
+static fgpacing::ShownCount g_pictures;
+static const void *g_turnView = nullptr;
+static bool g_turnNew = false, g_turnHeld = false, g_turnFg = false;
 static float g_genVideoPorSeg = 0.0f, g_shownPerSec = 0.0f;   /* (v1.78) the second one, the pictures on screen: made to measure, the real one is not shown */
 /* (v1.18) ShaderBeam, asked for in the settings of the game below: -1 not known yet · 0 no · 1 yes (see the loop, where it
    is read, and where the game's frame generation is turned off while it is on) */
@@ -6071,9 +6075,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const double period = 1.0 / g_hzPanel;
       /* (2.6.31) stood down (the turn's work does not fit in a refresh): plain FIFO, whose turns do not wait for the picture
          before them to be on screen */
-      const int shown = fgJit.standingDown() ? 0 : wv.waitPresented();
+      /* (2.7.x) the picture as many presents back as the screen's own delay (a compositor's refresh: fg_pacing.h) */
+      const int shown = fgJit.standingDown() ? 0 : wv.waitPresented(fgJit.behind());
       if (shown < 0) fgJit.unknown();
-      else if (shown > 0) fgJit.shown(glfwGetTime(), period);
+      else if (shown > 0) fgJit.shown(glfwGetTime(), period, wv.presentedId());
+      if (static int saidBehind = 0; fgJit.behind() != saidBehind) {
+        saidBehind = fgJit.behind();
+        std::printf("[weft] just in time: the screen says a picture is shown %d refresh(es) after the one it was aimed at (a compositor's own delay, "
+                    "not a miss); each turn waits for the picture %d presents back\n",
+                    saidBehind, saidBehind);
+        std::fflush(stdout);
+      }
       if (fgJit.failed()) {
         fgJitBroken = true, wv.setPresentIds(false);
         std::printf("[weft] just in time: this screen does not say when a picture is shown (VK_KHR_present_wait gave nothing 40 times in a row): plain FIFO from here on\n");
@@ -9042,11 +9054,33 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (fgV.modelo == 2 && !fgV.automatico.empty()) fgV.automatico.clear(), ui.inputChanged = true;   /* the figures say it now */
         }
       }
-      /* (2.6.17) Mailbox only while Weft is generating and without ShaderBeam, whose passes are counted by refresh: FIFO */
+      /* (2.6.17) Mailbox only while Weft is generating. (2.7.x) ShaderBeam keeps FIFO only where it paints one CRT frame over
+         several refreshes: a picture replaced in Mailbox would lose a stretch of its pass. With the CRT at the screen's own rate
+         (ShaderBeam's automatic CRT, one refresh per CRT frame) each refresh is a whole pass and nothing is lost, so the beam
+         does not decide how Weft presents. Before, any ShaderBeam kept FIFO and said nothing: Rodolfo chose Mailbox in Raji,
+         the log said «presenting in Mailbox» and the swapchain stayed FIFO (6 Dec 2026) */
       const bool weftOpen = fgVideo.abierto() && fgVideo.engine() == FgVideo::Engine::Weft;
-      wv.setMailbox(fgPresent == 1 && weftOpen && !wv.hazEncendido());
+      const bool beamHoldsFifo = wv.hazEncendido() && wv.hazRefrescos() > 1.05f;
+      wv.setMailbox(fgPresent == 1 && weftOpen && !beamHoldsFifo);
+      {
+        static bool saidBeamFifo = false;
+        const bool held = fgPresent == 1 && weftOpen && beamHoldsFifo;
+        if (held != saidBeamFifo) {
+          saidBeamFifo = held;
+          if (held)
+            std::printf("[weft] Mailbox asked, FIFO kept: ShaderBeam paints each CRT frame over %.2f refreshes, and a replaced picture would lose part of its pass\n",
+                        (double)wv.hazRefrescos()),
+                std::fflush(stdout);
+        }
+        Hud::State::Fg &fgV = ui.hud.state().fg;
+        const bool jitDown = fgPresent == 2 && wv.presentIds() && fgJit.standingDown();
+        if (fgV.beamHoldsFifo != beamHoldsFifo || fgV.weftJitDown != jitDown || std::fabs(fgV.weftShown - g_shownPerSec) > 0.4f) {
+          fgV.beamHoldsFifo = beamHoldsFifo, fgV.weftJitDown = jitDown, fgV.weftShown = g_shownPerSec;
+          if (fgV.modelo == 2 || fgV.video) ui.inputChanged = ui.inputChanged || ui.hud.state().menuFg;
+        }
+      }
       wv.setPresentIds(fgPresent == 2 && weftOpen && !fgJitBroken);
-      if (!fgVideo.abierto()) g_genVideoPorSeg = g_realPerSec = 0.0f;
+      if (!fgVideo.abierto()) g_genVideoPorSeg = g_realPerSec = 0.0f, g_turnFg = false;
       if (fgVideo.abierto()) {
         bool cambio = false;
         /* (v1.18) with its image: the effects also pass over the generated ones (see setFuenteGenerada) */
@@ -9089,29 +9123,34 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         wv.setFuenteGenerada(vg, fgVideo.imagenDe(vg), fgVideo.ancho(), fgVideo.alto());
 #endif
         if (cambio) algoNuevo = true;
+        /* (2.7.x) what this turn would show, counted when it is presented (below, after wv.frame): in Mailbox the loop goes round
+           without drawing until its refresh is up, and counting here gave 72 real and 189 generated "on screen" a second on a
+           165 Hz screen (Raji, x4, 6 Dec 2026) */
+        g_turnView = (const void *)vg, g_turnNew = g_turnNew || newSource, g_turnHeld = fgVideo.holding(), g_turnFg = true;
         {   /* (v1.18) for the videos' monitor: the generated ones shown, each second */
           static double tGen = 0.0;
           static long gen0 = 0, shown0 = 0, real0 = 0;
-          /* (2.6.31) the frame held while a flow comes is the picture already on screen: not another one (fg_pacing.h) */
-          static fgpacing::ShownCount pictures;
-          pictures.turn((const void *)vg, newSource, fgVideo.holding());
-          const long shown = pictures.shown;
-          if (tGen <= 0.0 || now - tGen > 5.0) tGen = now, gen0 = fgVideo.generados(), shown0 = shown, real0 = fgVideo.reales();
+          const long shown = g_pictures.shown, generated = g_pictures.generated;
+          if (tGen <= 0.0 || now - tGen > 5.0) tGen = now, gen0 = generated, shown0 = shown, real0 = fgVideo.reales();
           else if (now - tGen >= 1.0) {
-            g_genVideoPorSeg = (float)((double)(fgVideo.generados() - gen0) / (now - tGen)), g_shownPerSec = (float)((double)(shown - shown0) / (now - tGen));
+            g_genVideoPorSeg = (float)((double)(generated - gen0) / (now - tGen)), g_shownPerSec = (float)((double)(shown - shown0) / (now - tGen));
             g_realPerSec = (float)((double)(fgVideo.reales() - real0) / (now - tGen));
-            tGen = now, gen0 = fgVideo.generados(), shown0 = shown, real0 = fgVideo.reales();
+            tGen = now, gen0 = generated, shown0 = shown, real0 = fgVideo.reales();
           }
         }
         static double tCuenta = 0.0;
-        static long r0 = 0, g0 = 0, e0 = 0;
+        static long r0 = 0, g0 = 0, e0 = 0, s0 = 0;
         if (now - tCuenta >= 5.0) {
+          /* (2.7.x) the real frames that came, the generated ones and all the distinct pictures that were presented, against the
+             screen's refresh and the way it presents: x3 and x4 over a game at 72 both end at the refresh */
           if (tCuenta > 0.0)
-            std::printf("[fg-video] x%d · %.1f reales y %.1f generados por segundo en pantalla · los efectos pasaron por %.1f generados por segundo\n",
-                        fgVideo.multiplicador(), (double)(fgVideo.reales() - r0) / (now - tCuenta), (double)(fgVideo.generados() - g0) / (now - tCuenta),
-                        (double)(wv.efectosEnGenerados() - e0) / (now - tCuenta));
+            std::printf("[fg-video] x%d · per second: %.1f real frames came, %.1f generated and %.1f distinct pictures were presented (%.0f Hz, %s%s) · "
+                        "the effects went over %.1f generated\n",
+                        fgVideo.multiplicador(), (double)(fgVideo.reales() - r0) / (now - tCuenta), (double)(g_pictures.generated - g0) / (now - tCuenta),
+                        (double)(g_pictures.shown - s0) / (now - tCuenta), g_hzPanel, wv.mailbox() ? "Mailbox" : wv.presentIds() ? "FIFO just in time" : "FIFO",
+                        wv.presentIds() && fgJit.standingDown() ? ", stood down" : "", (double)(wv.efectosEnGenerados() - e0) / (now - tCuenta));
           std::fflush(stdout);
-          tCuenta = now, r0 = fgVideo.reales(), g0 = fgVideo.generados(), e0 = wv.efectosEnGenerados();
+          tCuenta = now, r0 = fgVideo.reales(), g0 = g_pictures.generated, s0 = g_pictures.shown, e0 = wv.efectosEnGenerados();
         }
       }
     }
@@ -11928,10 +11967,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (traceFrames && frameBien) frameTrace.present(presented);
     /* (2.6.17) the turn's work, from its sleep to here; (2.6.31) stood down, to the present call, which in plain FIFO waits for
        room in the swapchain: that wait is not work */
-    if (wv.presentIds()) fgJit.end(fgJit.standingDown() ? tirPresenta0 : glfwGetTime());
+    if (wv.presentIds()) fgJit.end(fgJit.standingDown() ? tirPresenta0 : glfwGetTime(), frameBien ? wv.presentCount() : 0);
 #else
     const bool frameBien = wv.frame(&err);
 #endif
+    if (frameBien && g_turnFg) g_pictures.turn(g_turnView, g_turnNew, g_turnHeld), g_turnNew = false;
     if (frameBien && waitingForOptics && (!convActivo || convHechas > 0) && !gTerm) {
       if (videoCoverSubmittedAt < 0.0) marcaArranque("flat frame submitted");
       if (videoCoverReady) {
