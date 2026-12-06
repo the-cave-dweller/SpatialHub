@@ -52,6 +52,11 @@ struct Settings {
   bool faces = false;       /* «Caras con detalle»: a full-detail box on every face SpatialHub's viewer sees (plugin 0.4.1) */
   float scale = 1.0f;       /* the area's size, times the recommended one: 0.5..2 */
   float panelCm[2] = {0, 0};
+  /* (2.7.23, plugin 0.4.7) where each of the model's passes runs while the area is on: on the area (true) or on the whole
+     picture. A later pass's area is the first one's, widened to fade out over the rest of the screen (the plugin's
+     src/passes.h): with several passes on the old narrow area its edge showed. Rodolfo: «que a cada pase se le pueda decir
+     si es completo o por área» */
+  bool passArea[3] = {true, true, true};
 };
 
 /* what a monitor never set starts with, by its shape (`aspect`: width over height, 0 when not known). An ultrawide sits
@@ -78,6 +83,7 @@ inline void takeOwn(Settings &s, const neuralown::Lines &lines) {
     else if (k == "faces") s.faces = yes;
     else if (k == "scale") s.scale = std::max(0.5f, std::min(2.0f, n));
     else if (k == "panel_cm") std::sscanf(v.c_str(), "%f %f", &s.panelCm[0], &s.panelCm[1]);
+    else if (k.size() == 14 && k.compare(0, 4, "pass") == 0 && k[4] >= '1' && k[4] <= '3' && k.compare(5, 9, "_coverage") == 0) s.passArea[k[4] - '1'] = v != "whole";
   }
 }
 
@@ -195,6 +201,7 @@ inline bool write(const Settings &s, const std::string &monitor, std::string *er
   putLine(m, "webcam", s.webcam ? "1" : "0");
   putLine(m, "faces", s.faces ? "1" : "0");
   putLine(m, "scale", neuralown::twoDecimals(s.scale));
+  for (int k = 0; k < 3; k++) putLine(m, "pass" + std::to_string(k + 1) + "_coverage", s.passArea[k] ? "area" : "whole");
   if (s.panelCm[0] > 0.0f) {
     char b[64];
     std::snprintf(b, sizeof b, "%.1f %.1f", (double)s.panelCm[0], (double)s.panelCm[1]);
@@ -211,7 +218,10 @@ inline neuralown::Lines pluginLines(const Settings &s, bool camera) {
                         {"foveated_scale", neuralown::twoDecimals(s.scale)},
                         {"foveated_contour", neuralown::twoDecimals(s.contour)},
                         {"foveated_overlay", s.overlay ? "1" : "0"},
-                        {"foveated_faces", s.faces ? "1" : "0"}};
+                        {"foveated_faces", s.faces ? "1" : "0"},
+                        {"pass1_coverage", s.passArea[0] ? "area" : "whole"},
+                        {"pass2_coverage", s.passArea[1] ? "area" : "whole"},
+                        {"pass3_coverage", s.passArea[2] ? "area" : "whole"}};
   if (s.panelCm[0] > 0.0f) {
     char b[64];
     std::snprintf(b, sizeof b, "%.1f %.1f", (double)s.panelCm[0], (double)s.panelCm[1]);
@@ -237,6 +247,7 @@ inline void take(Settings &s, const neuralown::Lines &lines) {
     else if (k == "foveated_contour") s.contour = std::max(0.25f, std::min(0.9f, n));
     else if (k == "foveated_overlay") s.overlay = v == "1";
     else if (k == "foveated_faces") s.faces = v == "1";
+    else if (k.size() == 14 && k.compare(0, 4, "pass") == 0 && k[4] >= '1' && k[4] <= '3' && k.compare(5, 9, "_coverage") == 0) s.passArea[k[4] - '1'] = v != "whole";
   }
 }
 inline neuralown::Lines sectionLines(const std::string &text, const std::string &name) {

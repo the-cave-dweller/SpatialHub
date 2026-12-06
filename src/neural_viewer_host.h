@@ -352,6 +352,20 @@ inline bool modulePasses() {
       if (k == "version") return versionAtLeast(v, 0, 3, 1);
   return false;
 }
+/* (2.7.23) whether the installed plugin says where each pass runs while the area is on (`passN_coverage`, plugin 0.4.7).
+   SPATIALHUB_NEURAL_PASS_AREAS=0|1 says it outright (the tests) */
+inline bool modulePassAreas() {
+  if (const char *e = std::getenv("SPATIALHUB_NEURAL_PASS_AREAS"); e && e[0]) return e[0] == '1';
+  const std::string module = installedModule();
+  const size_t slash = module.rfind('/');
+  if (slash == std::string::npos) return false;
+  std::string manifest;
+  if (!neuralown::readFile(module.substr(0, slash) + "/plugin.conf", &manifest)) return false;
+  for (const neuralown::Section &sec : neuralown::sections(manifest))
+    for (const auto &[k, v] : sec.lines)
+      if (k == "version") return versionAtLeast(v, 0, 4, 7);
+  return false;
+}
 
 /* ---- what a running viewer's module says of itself: <state>/neural-viewer-status-<pid> ---- */
 struct Status {

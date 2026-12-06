@@ -41,6 +41,7 @@
        passes = 1..3                          how many times the network runs on each frame
        pass2_scale, pass3_scale = 0..1        the resolution of the second and the third pass; 0 is «as the first»
        pass2_intensity, pass3_intensity = 0..2   the strength of the second and the third pass, 1 by default
+       pass2_preset, pass3_preset = first|light|…   (2.7.23) the second and the third pass's own look; `first`: the first's
        history = 1 | 0                        keeps what the network adds steady while the picture moves
        model = official | <name>              (2.7.5) the network's model: the official extraction, or a folder of the user's own under
                                               models/ (neural_models.h); live, a name that cannot run leaves the frames untouched
@@ -135,6 +136,7 @@ struct Settings {
   int passes = 1;                               /* 1..3 */
   float pass2Scale = 0.0f, pass3Scale = 0.0f;   /* 0 = as the first pass; else 0..1 */
   float pass2Intensity = 1.0f, pass3Intensity = 1.0f;   /* 0..2 */
+  int pass2Preset = -1, pass3Preset = -1;       /* (2.7.23) a later pass's own look, one of kPresets; -1 = as the first */
   bool history = true;
   std::string model = "official";   /* (2.7.5) `official`, or the folder name of one of the user's own models */
   std::string compareModel;         /* (2.7.5) the model whose edit is on the line's other side; empty: the untouched picture */
@@ -230,6 +232,8 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "pass3_scale") s.pass3Scale = unit();
     else if (k == "pass2_intensity") s.pass2Intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
     else if (k == "pass3_intensity") s.pass3Intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if (k == "pass2_preset") s.pass2Preset = presetNamed(v);   /* «first»: -1 */
+    else if (k == "pass3_preset") s.pass3Preset = presetNamed(v);
     else if (k == "history") s.history = yes;
     else if (k == "model" && !v.empty()) s.model = v;
     else if (k == "compare_model") s.compareModel = v;
@@ -291,6 +295,8 @@ inline Lines look(const Settings &s) {
           {"pass3_scale", shortNumber(s.pass3Scale)},
           {"pass2_intensity", twoDecimals(s.pass2Intensity)},
           {"pass3_intensity", twoDecimals(s.pass3Intensity)},
+          {"pass2_preset", s.pass2Preset >= 0 && s.pass2Preset < 5 ? kPresets[s.pass2Preset].name : "first"},
+          {"pass3_preset", s.pass3Preset >= 0 && s.pass3Preset < 5 ? kPresets[s.pass3Preset].name : "first"},
           {"history", s.history ? "1" : "0"},
           {"model", s.model},
           {"model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval)))}};
@@ -385,6 +391,8 @@ inline std::string withSection(const std::string &text, const std::string &app, 
   put("pass3_scale", shortNumber(s.pass3Scale));
   put("pass2_intensity", twoDecimals(s.pass2Intensity));
   put("pass3_intensity", twoDecimals(s.pass3Intensity));
+  put("pass2_preset", s.pass2Preset >= 0 && s.pass2Preset < 5 ? kPresets[s.pass2Preset].name : "first");   /* (2.7.23) */
+  put("pass3_preset", s.pass3Preset >= 0 && s.pass3Preset < 5 ? kPresets[s.pass3Preset].name : "first");
   put("history", s.history ? "1" : "0");
   /* (2.7.5) the model, and the edit cache; the compare model only where it was ever chosen */
   put("model", s.model.empty() ? "official" : s.model);

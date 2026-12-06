@@ -3,6 +3,15 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.7.23 · Renderizado neuronal: varios pases con «Detalle donde miras» sin borde, y cada pase con su línea
+
+### Renderizado neuronal (complemento 0.4.7)
+
+- Con dos o tres pases y «Detalle donde miras», el área ya no se nota como una caja. Antes todos los pases trabajaban en la misma área y se apagaban en la misma franja estrecha: el borde llevaba dos o tres retoques de golpe y, dentro, lo que inventa el modelo se movía el doble o el triple que fuera, donde no se movía nada. Ahora el segundo y el tercer pase trabajan completos donde trabaja el primero y se desvanecen poco a poco hasta el borde de la pantalla.
+- Medido a 4K con tres pases en un vídeo que se mueve (RTX 5080): el salto de fuerza en el borde del área baja de 0,53 a 0,18, el de tono de 3,2 a 2,1 (con un pase es 1,2) y el del movimiento del modelo de 0,56 a 0,13. Cuesta más que antes y mucho menos que en toda la imagen: 16,9 ms frente a 10,4 antes y 33,8 con los tres completos.
+- Cada pase tiene su línea en «Pases del modelo», con lo que tiene puesto y «Editar»: su resolución, su aspecto y su fuerza y, con «Detalle donde miras» encendido, «Cubre: Por área» o «Completo». Se guarda por monitor y por juego, con el área. La página de cada juego gana el aspecto propio de cada pase, que ya tenían las páginas del visor.
+- Probado y descartado: estabilizar cada pase con su fotograma anterior (como un TAA). Casi no calmaba el movimiento y dibujaba bandas en los lados.
+
 ## Versión 2.7.19 · Prueba conjunta: generación de cuadros sin fantasmas en tejidos de rayas, y prioridad del visor con los paquetes
 
 ### Generación de cuadros (Weft)

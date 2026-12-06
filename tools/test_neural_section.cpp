@@ -1094,21 +1094,61 @@ int main() {
     check(apply("efx:nf:own_resolution:", 0, 0, true) && neuralown::read("").modelResolution == 1.0f, "back to the whole picture");
     plugin(ready);
     // the passes: the others' rows come with them
-    check(apply("efx:nf:own_passes:", 1, 0, true) && neuralown::read("").passes == 2 && row("efx:nf:own_passes:").elegido == 1 && has("efx:nf:own_pass2_scale:") &&
-              has("efx:nf:own_pass2_intensity:") && !has("efx:nf:own_pass3_scale:") && !has("efx:nf:own_pass3_intensity:"),
-          "two passes: the second one's resolution and strength");
+    // (2.7.23) a line a pass with «Editar»; its rows under it once opened
+    check(apply("efx:nf:own_passes:", 1, 0, true) && neuralown::read("").passes == 2 && row("efx:nf:own_passes:").elegido == 1 && has("plegar:efx-own-pass2") &&
+              !has("plegar:efx-own-pass1") && !has("efx:nf:own_pass2_scale:") && row("plegar:efx-own-pass2").valorTexto == idioma::tr("Editar") &&
+              row("plegar:efx-own-pass2").rotulo == idioma::trf("Pase {}", {"2"}) && row("plegar:efx-own-pass2").nota == idioma::tr("Como el primero"),
+          "two passes: the second one's line, closed, and no line for the first without the area");
+    check(apply("plegar:efx-own-pass2", 0, 0, true) && row("plegar:efx-own-pass2").valorTexto == idioma::tr("Cerrar") && has("efx:nf:own_pass2_scale:") &&
+              has("efx:nf:own_pass2_preset:") && has("efx:nf:own_pass2_intensity:") && !has("efx:nf:own_pass3_scale:") && !has("efx:nf:own_pass3_intensity:"),
+          "«Editar» opens the second one's resolution, look and strength");
     check(row("efx:nf:own_pass2_scale:").opciones.size() == 6 && row("efx:nf:own_pass2_scale:").opciones[0] == idioma::tr("Como el primero") &&
-              row("efx:nf:own_pass2_scale:").elegido == 0 && row("efx:nf:own_pass2_scale:").rotulo == idioma::trf("Resolución del pase {}", {"2"}) &&
-              row("efx:nf:own_pass2_intensity:").rotulo == idioma::trf("Fuerza del pase {}", {"2"}) && std::fabs(row("efx:nf:own_pass2_intensity:").frac - 0.5f) < 1e-4f,
-          "its resolution says «Como el primero», and its strength is 1");
+              row("efx:nf:own_pass2_scale:").elegido == 0 && row("efx:nf:own_pass2_scale:").rotulo == idioma::tr("Resolución") &&
+              row("efx:nf:own_pass2_intensity:").rotulo == idioma::tr("Fuerza") && std::fabs(row("efx:nf:own_pass2_intensity:").frac - 0.5f) < 1e-4f &&
+              row("efx:nf:own_pass2_preset:").elegido == 0,
+          "its resolution and look say «Como el primero», and its strength is 1");
+    check(apply("efx:nf:own_pass2_preset:", 5, 0, true) && neuralown::read("").pass2Preset == 4 && row("plegar:efx-own-pass2").nota == "Remix" &&
+              apply("efx:nf:own_pass2_preset:", 0, 0, true) && neuralown::read("").pass2Preset == -1,
+          "the second pass's own look, said on its line, and back to the first's");
     check(apply("efx:nf:own_pass2_scale:", 4, 0, true) && std::fabs(neuralown::read("").pass2Scale - 0.5f) < 1e-4f && row("efx:nf:own_pass2_scale:").elegido == 4 &&
               apply("efx:nf:own_pass2_scale:", 0, 0, true) && neuralown::read("").pass2Scale == 0.0f, "the second pass's own resolution, and back to the first's");
     check(!apply("efx:nf:own_pass2_intensity:", 0, 0.3f, false) && neuralown::read("").pass2Intensity == 1.0f &&
               apply("efx:nf:own_pass2_intensity:", 0, 0.3f, true) && std::fabs(neuralown::read("").pass2Intensity - 0.6f) < 1e-4f, "its strength waits for the release");
-    check(apply("efx:nf:own_passes:", 2, 0, true) && has("efx:nf:own_pass3_scale:") && has("efx:nf:own_pass3_intensity:") && neuralown::read("").passes == 3 &&
+    check(apply("efx:nf:own_passes:", 2, 0, true) && apply("plegar:efx-own-pass3", 0, 0, true) && has("efx:nf:own_pass3_scale:") &&
+              has("efx:nf:own_pass3_intensity:") && neuralown::read("").passes == 3 &&
               apply("efx:nf:own_pass3_scale:", 5, 0, true) && std::fabs(neuralown::read("").pass3Scale - 0.333f) < 1e-4f &&
               apply("efx:nf:own_pass3_intensity:", 0, 1.0f, true) && neuralown::read("").pass3Intensity == 2.0f, "three passes");
     check(!apply("efx:nf:own_passes:", 3, 0, true) && !apply("efx:nf:own_pass2_scale:", 6, 0, true) && !apply("efx:nf:own_resolution:", 5, 0, true), "nothing outside the options is written");
+    // (2.7.23, plugin 0.4.7) with «Detalle donde miras» on, each pass says whether it covers the area or the whole picture, the first too;
+    // kept with the area (per monitor and game), and only with a plugin that knows it
+    if (!has("efx:nf:fov_on:")) apply("plegar:efx-fovea", 0, 0, true);
+    const bool fovWasOn = row("efx:nf:fov_on:").valor;
+    if (!fovWasOn) apply("efx:nf:fov_on:", 0, 0, true);
+    check(row("efx:nf:fov_on:").valor && !has("plegar:efx-own-pass1") && !has("efx:nf:fov_cover2:"), "an older plugin: no coverage");
+    setenv("SPATIALHUB_NEURAL_PASS_AREAS", "1", 1);
+    fill();
+    check(has("plegar:efx-own-pass1") && row("plegar:efx-own-pass2").nota.rfind(idioma::tr("Por área"), 0) == 0 && has("efx:nf:fov_cover2:") &&
+              row("efx:nf:fov_cover2:").elegido == 0 && row("efx:nf:fov_cover2:").opciones.size() == 2,
+          "the first pass gets its line, and each line says «Por área»: " + row("plegar:efx-own-pass2").nota);
+    check(apply("efx:nf:fov_cover2:", 1, 0, true) && row("efx:nf:fov_cover2:").elegido == 1 && row("plegar:efx-own-pass2").nota.rfind(idioma::tr("Completo"), 0) == 0 &&
+              [] {
+                std::string text;
+                neuralown::readFile(neuralown::configPath(), &text);
+                return text.find("pass2_coverage = whole") != std::string::npos && text.find("pass1_coverage = area") != std::string::npos;
+              }(),
+          "the second pass on the whole picture, kept with the area");
+    // the list closed, as it first shows
+    check(apply("plegar:efx-own-pass2", 0, 0, true) && apply("plegar:efx-own-pass3", 0, 0, true) && !has("efx:nf:fov_cover2:") && !has("efx:nf:own_pass3_scale:"),
+          "every line closed");
+    snap("-ours-passes-closed", 650.0f, true);
+    check(apply("plegar:efx-own-pass2", 0, 0, true) && apply("plegar:efx-own-pass3", 0, 0, true), "the second and the third open again");
+    check(apply("plegar:efx-own-pass1", 0, 0, true) && has("efx:nf:fov_cover1:") && has("efx:nf:fov_cover3:"), "the first opened, with the third still open");
+    snap("-ours-passes-list", 650.0f, true);
+    check(apply("efx:nf:fov_cover2:", 0, 0, true) && apply("plegar:efx-own-pass1", 0, 0, true) && apply("plegar:efx-own-pass3", 0, 0, true) &&
+              apply("efx:nf:fov_on:", 0, 0, true) && !has("efx:nf:fov_cover2:") && !has("plegar:efx-own-pass1"),
+          "back: the area off, only the later passes' lines");
+    if (fovWasOn) apply("efx:nf:fov_on:", 0, 0, true);
+    unsetenv("SPATIALHUB_NEURAL_PASS_AREAS");
     // two passes of 6 and 4 ms: the estimates add each one's, and a pass with a resolution of its own does not move with the model's
     check(apply("efx:nf:own_passes:", 1, 0, true) && apply("efx:nf:own_pass2_scale:", 0, 0, true), "two passes again");
     plugin("holding = 1\nnetwork = ready\nnetwork_size = 1920x1080\nnetwork_ms = 10.000\nhold_ms = 12.000\nplacement_now = before\nhistory = 1\npasses = 2\n"
