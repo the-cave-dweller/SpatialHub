@@ -4464,8 +4464,12 @@ void Hud::dibujaPanel(int vw, int vh) {
         corteVista_ = cx;
         rayaIzq_ = x0, rayaDer_ = (float)vw;
         rayaZona_ = {cx - 14.0f * s, 0.0f, 28.0f * s, (float)vh};
-        const std::string ti = idioma::tr(clase == 2 ? "como llega" : clase == 1 ? "imagen" : "sin efectos");
-        const std::string td = idioma::tr(clase == 2 ? "reescalado" : clase == 1 ? "profundidad" : !st_.efectosPuestos ? "Efectos apagados" : "con efectos");
+        /* (2.7.0) with the line dividing the neural rendering inside the game too (State::vistaNeural), both sides say so */
+        const bool neural = clase == 0 && st_.vistaNeural;
+        const std::string ti = idioma::tr(clase == 2 ? "como llega" : clase == 1 ? "imagen" : neural ? "sin modelo ni efectos" : "sin efectos");
+        const std::string td = idioma::tr(clase == 2 ? "reescalado" : clase == 1 ? "profundidad"
+                                          : neural ? (st_.efectosPuestos ? "con modelo y efectos" : "con modelo, efectos apagados")
+                                          : !st_.efectosPuestos ? "Efectos apagados" : "con efectos");
         const float tam = 13.0f * s, alto = 28.0f * s, wi = textWidth(ti, tam) + 24.0f * s, wd = textWidth(td, tam) + 24.0f * s;
         const float y = (float)vh - m - alto, alfaCol = alfaGlobal_;
         alfaGlobal_ = a;   /* it is outside the column: it does not step aside with it */
@@ -5194,7 +5198,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* (not when the panel opens: it already appears whole, and the contents coming in would force repainting it every
      frame) */
   /* (2.6.17) and on changing one of Fondos' own tabs */
-  const uint64_t tabNow = (uint64_t)st_.pestana + (st_.pestana == 6 ? 16u * (uint64_t)std::max(0, st_.subPage) : 0u);
+  const uint64_t tabNow = (uint64_t)st_.pestana + (st_.pestana == 6 || st_.pestana == 5 ? 16u * (uint64_t)std::max(0, st_.subPage) : 0u);   /* (2.7.0) and Efectos' two */
   const float entra = anima(clv(4, tabNow), 1.0f, 0.075f, 1.0f, st_.aparicion < 1.0f || st_.apareceSola ? 1.0f : 0.0f);
   const float alfaAntes = alfaGlobal_, desplazAntes = desplazY_, subeEntra = (1.0f - entra) * (1.0f - entra) * 10.0f;
   alfaGlobal_ *= entra;

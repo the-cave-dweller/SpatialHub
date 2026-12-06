@@ -1,4 +1,4 @@
-/* neural_profiles.h — (2.6.33) named profiles of Efectos › Renderizado neuronal, per game and for all games.
+/* neural_profiles.h — (2.7.0) named profiles of Efectos › Renderizado neuronal, per game and for all games.
 
    Rodolfo: «debe mostrarse una parte para editar en vivo y guardar perfiles por juego, cuando esté implementado, o si se
    puede de Neural Forge igual, mejor». The section already edits live (Neural Forge through its command line, ours through

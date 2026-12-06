@@ -280,6 +280,11 @@ std::string firmaIntegraciones();
 void fuentesSolas(bool si);
 /* (v1.18) that of the public sources of effects (what is checked or downloaded apart) */
 std::string firmaEfectos();
+/* (2.7.0) the effects preview's line, each time the panel looks: `shown`, it is in sight over a game, at `split` (0..1 of the
+   game's picture, from its left). The line then divides the neural rendering inside the game too, at the same place and with
+   the same sides: SpatialHub's own renderer, or Neural Forge where it composes. With `shown` false, what was put for it is
+   taken back. The panel calls it once more as it closes */
+void neuralPreviewLine(bool shown, float split);
 /* (v1.25) the Efectos tab is on «Otros efectos» with ShaderBeam and its debug view on (according to what was last filled):
    the panel goes to its column and leaves the viewer with the line and the bars in sight */
 bool hazALaVista();

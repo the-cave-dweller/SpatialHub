@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Efectos → RENDERIZADO NEURONAL on the CPU: the rows, what each click sends to Neural Forge and, with a path as the second
+# Efectos → «Renderizado neuronal» (its own tab since 2.7.0) on the CPU: the rows, what each click sends to Neural Forge and, with a path as the second
 # argument, the painted column. BUILD is a CMake build folder of this tree with spatialhub-panel already built.
 #   tools/test_neural_section.sh BUILD [COLUMN.png]
 set -eu
@@ -17,6 +17,7 @@ libs=$(ninja -C "$build" -t commands spatialhub-panel | tail -1 | sed 's/.* -o s
 export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/home/.config" XDG_STATE_HOME="$scratch/home/.local/state" XDG_DATA_HOME="$scratch/home/.local/share"
 export XDG_RUNTIME_DIR="$scratch/run" ODYSSEYVK_NEURAL_FORGE_CLI="$scratch/fake cli" NFCTL_FIXTURE="$scratch/asked" ODYSSEYVK_IDIOMA="${ODYSSEYVK_IDIOMA:-es}"
 export NFCTL_USER_CONFIG="$XDG_CONFIG_HOME"
+export SPATIALHUB_NEURAL_LINE="$scratch/neural-line"   # the preview line's file: not the one a running game looks at
 export ODYSSEYVK_NEURAL_FORGE_POLL=0 ODYSSEYVK_NEURAL_FORGE_LAYER=-   # each fill looks at Neural Forge again; no layer of this machine's
 mkdir -p "$XDG_CONFIG_HOME/neural-forge" "$XDG_STATE_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"

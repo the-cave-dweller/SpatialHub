@@ -1,4 +1,4 @@
-// CPU-only panel test of Efectos → RENDERIZADO NEURONAL. Link with the spatialhub-panel objects in place of
+// CPU-only panel test of Efectos → «Renderizado neuronal», the tab of its own it has since 2.7.0. Link with the spatialhub-panel objects in place of
 // panel_main.cpp and run through tools/test_neural_section.sh, which gives it a temporary home, a stand-in
 // neural-forge-cli and Neural Forge's two settings files. NEURAL_SECTION_RENDER=/path.png also writes the column.
 #include "glutil.h"
@@ -15,6 +15,8 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+
+#include <unistd.h>
 
 static void check(bool ok, const std::string &message) {
   if (!ok) {
@@ -59,6 +61,14 @@ int main() {
     return changed;
   };
 
+  // (2.7.0) the tab's header: «RENDERIZADO NEURONAL · …», whose note says who renders, where, and whether it is on
+  auto header = [&]() -> Hud::ItemPanel & {
+    const auto it = std::find_if(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) {
+      return r.tipo == Hud::ItemPanel::Seccion && r.rotulo.rfind(idioma::trf("RENDERIZADO NEURONAL · {}", {""}), 0) == 0;
+    });
+    check(it != st.items.end(), "the neural rendering tab's header");
+    return *it;
+  };
   auto nowRow = [&]() -> Hud::ItemPanel & {
     const auto it = std::find_if(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == idioma::tr("Ahora"); });
     check(it != st.items.end(), "the «Ahora» row");
@@ -70,9 +80,20 @@ int main() {
   // (2.6.25) a game that closed: its values stay in the channel (frames counted, «holding before the upscaler»), and they are not «now»
   setenv("NFCTL_STILL", "1", 1);
   fill();
-  check(has("plegar:efx-neural") && !has("efx:nf:placement:"), "the section starts folded");
-  check(row("plegar:efx-neural").nota == std::string("Neural Forge · ") + idioma::tr("Antes de DLSS"), "folded, it says where the model acts: " + row("plegar:efx-neural").nota);
-  check(apply("plegar:efx-neural", 0, 0, true), "unfold");
+  // (2.7.0) Rodolfo: «me mezclaste todo en el panel de efectos y es demasiado», «no son lo mismo los efectos de shader que los
+  // efectos neurales». Two tabs at the top of the page, and nothing of one kind in the other's
+  check(!ids.empty() && ids[0] == "efx:tab" && row("efx:tab").tabs && row("efx:tab").opciones.size() == 2 && row("efx:tab").elegido == 0,
+        "two tabs at the top of the page, the shader effects' first");
+  check(has("efx:donde:") && has("efx:pagina") && !has("efx:nf:donde:") && !has("efx:nf:placement:") && !has("efx:nf:compare_mode:"),
+        "the shader effects' tab has nothing of the neural rendering");
+  check(apply("efx:tab", 1, 0, true) && row("efx:tab").elegido == 1 && st.subPage == 1, "the neural rendering tab");
+  check(!has("efx:donde:") && !has("efx:pagina") && !has("efx:puestos") && has("efx:nf:donde:") && has("efx:nf:placement:"),
+        "and it has nothing of the shader effects");
+  check(header().nota == std::string("Neural Forge · ") + idioma::tr("Antes de DLSS"), "its header says who renders and where: " + header().nota);
+  check(apply("efx:tab_step", 1, 0, true) && row("efx:tab").elegido == 0 && apply("efx:tab_step", -1, 0, true) && row("efx:tab").elegido == 1,
+        "the controller's LB and RB go round the two");
+  check(!has("efx:nf:auto_mask:") && row("plegar:efx-nf-masks").plegable && apply("plegar:efx-nf-masks", 0, 0, true) && has("efx:nf:auto_mask:"),
+        "the masks' seven switches come folded");
   fill();
   fill();
   check(nowRow().nota == nobody && row("efx:nf:placement:").nota.empty(), "a closed game's leftovers are not shown as now: " + nowRow().nota);
@@ -85,8 +106,21 @@ int main() {
                          "efx:nf:hud_detect:", "efx:nf:ghost_guard:", "efx:nf:hold_frame:", "efx:nf:sharpen_cas:", "efx:nf:clarity_strength:",
                          "efx:nf:compare_mode:"})
     check(has(id), std::string("row: ") + id);
-  check(row("efx:nf:donde:").estadosOpc == std::vector<int>({0, 2}) && row("efx:nf:donde:").elegido == 0, "«En el visor» is grey");
-  check(!apply("efx:nf:donde:", 1, 0, true) && asked().empty(), "and choosing it does nothing");
+  // (2.7.0) Rodolfo: «no veo ninguna opción que no sea Neural Forge, no veo nuestro modelo». SpatialHub's own renderer is always
+  // among the places: in grey while its plugin is not installed, with how to install it under the row
+  check(row("efx:nf:donde:").opciones.size() == 3 && row("efx:nf:donde:").opciones[1] == idioma::tr("En el juego · SpatialHub") &&
+            row("efx:nf:donde:").estadosOpc == std::vector<int>({0, 2, 2}) && row("efx:nf:donde:").elegido == 0,
+        "three places to run: SpatialHub's in grey without its plugin, and the viewer's in grey");
+  check(has("efx:nf:copy_install:") && row("efx:nf:copy_install:").tipo == Hud::ItemPanel::Linea &&
+            row("efx:nf:copy_install:").valorTexto.find("tools/install-user.sh") != std::string::npos &&
+            row("efx:nf:copy_install:").valorTexto.find("sudo") == std::string::npos,
+        "and how to install it: its own script, for one user");
+  check(!apply("efx:nf:donde:", 1, 0, true) && error == idioma::tr("Falta el complemento de SpatialHub: instálalo con la orden de abajo") && asked().empty() &&
+            !neuralown::read("").enabled,
+        "choosing it without the plugin says what is missing and changes nothing: " + error);
+  check(!apply("efx:nf:donde:", 2, 0, true) && asked().empty(), "and the viewer's does nothing");
+  check(row("efx:nf:donde:").ayudas[2].find("13–16 ms") != std::string::npos && row("efx:nf:donde:").ayudas[2].find(idioma::tr("Fotograma terminado")) != std::string::npos,
+        "the viewer's help says what it needs, what was measured, and where Neural Forge's finished frame is");
   check(row("efx:nf:placement:").opciones.size() == 4 && row("efx:nf:placement:").ayudas.size() == 4 && row("efx:nf:placement:").elegido == 1,
         "four placements with their help, the saved one chosen");
   check(row("efx:nf:strength:").elegido == 3 && row("efx:nf:enabled:").valor && row("efx:nf:network:").estadosOpc == std::vector<int>({0, 2}),
@@ -124,7 +158,7 @@ int main() {
             std::fabs(row("efx:nf:intensity:").frac - 0.225f) < 1e-4f, "Light sets the four numbers");
   check(apply("efx:nf:scale:", 3, 0, true) && row("efx:nf:scale:").elegido == 3, "model resolution: performance");
   check(apply("efx:nf:enabled:", 0, 0, true) && !row("efx:nf:enabled:").valor &&
-            row("plegar:efx-neural").nota == idioma::tr("apagado"), "the model off, and the header says so");
+            header().nota == std::string("Neural Forge · ") + idioma::tr("apagado"), "the model off, and the header says so: " + header().nota);
   const std::string sent = asked();
   for (const char *line : {"shmctl set compare_mode 2\n", "shmctl set compare_split 0.25\n", "shmctl set compare_swap 1\n", "shmctl set intensity 0.45\n",
                            "shmctl set local_tone 0.55\n", "shmctl set local_structure 0.25\n", "shmctl set skin_structure 0.15\n",
@@ -242,7 +276,7 @@ int main() {
     check(choice.estadosOpc == std::vector<int>({0, 0, 0, 2}) && choice.propio, "another store's game: «shows it itself» in grey, the rest as its own");
   }
 
-  // (2.6.33) named profiles of what the page shows (neural_profiles.h): typed into the section's field, loaded with a click,
+  // (2.7.0) named profiles of what the page shows (neural_profiles.h): typed into the section's field, loaded with a click,
   // deleted with the cross twice. With Neural Forge they are a snapshot of its settings, put back through its command line
   {
     const auto type = [&](const std::string &field, const std::string &text) {
@@ -298,6 +332,11 @@ int main() {
     fill();
     check(has("efx:nf:donde:730390") && has("efx:nf:compare_mode:730390") && has("integ:perfil_neural:730390") && has("efx:nf:perfil|730390|default|Suave"),
           "over a game: the same rows, its compare and its profiles");
+    // (2.7.0) in the column a row of many options did not fit beside its label: a drop-down that says what is chosen
+    check(ids[0] == "efx:tab" && row("efx:nf:placement:730390").tipo == Hud::ItemPanel::Desplegable && row("efx:nf:donde:730390").tipo == Hud::ItemPanel::Desplegable &&
+              row("efx:nf:placement:730390").valorTexto.rfind(std::string(idioma::tr("Dónde actúa")) + ": ", 0) == 0 &&
+              row("efx:nf:donde:730390").ayudas == std::vector<std::string>({"", idioma::tr("sin instalar"), idioma::tr("aún no")}),
+          "in the column over a game: the tabs, and drop-downs for the rows of many options: " + row("efx:nf:placement:730390").valorTexto);
     st.vistaEfectos = false;
     prefs::juegoDelPanel("");
     prefs::efectosDe("*");
@@ -307,15 +346,57 @@ int main() {
     std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
   }
 
+  // (2.7.0) one line for everything. Rodolfo: «revisa que funcione y que esté enlazada con los gatillos, para que se aplique junto
+  // con nuestros efectos». With the panel over a game that runs with Neural Forge, the preview's line puts Neural Forge's wipe at
+  // its own place in that game's channel ALONE (never saved), moves it with the line, and gives back what is saved when it goes
+  {
+    const auto lines = [](const std::string &text) { return std::count(text.begin(), text.end(), '\n'); };
+    check(has("efx:nf:line:") && row("efx:nf:line:").valor, "the preview's line divides the model too, unless switched off");
+    prefs::neuralPreviewLine(true, 0.4f);
+    check(asked().empty(), "without a game under the panel the line asks nothing of Neural Forge: " + asked());
+    prefs::juegoDelPanel("730390");
+    fill();
+    fill();   // two looks: a game is there
+    prefs::neuralPreviewLine(true, 0.4f);
+    const std::string put = "alone: shmctl set compare_mode 2\nalone: shmctl set compare_split 0.4\nalone: shmctl set compare_swap 0\n";
+    check(asked() == put, "the wipe at the line's place, in the channel alone:\n" + asked());
+    prefs::neuralPreviewLine(true, 0.4f);
+    check(asked() == put, "a line that stands still is not sent again");
+    usleep(200000);
+    prefs::neuralPreviewLine(true, 0.625f);
+    check(asked() == put + "alone: shmctl set compare_split 0.625\n", "a line that moves sends its place alone:\n" + asked());
+    // a change for all games meanwhile: the wipe is taken off the channel around it, so that it is not saved as everybody's
+    check(apply("efx:nf:mask_dark:", 0, 0, true), "a change for all games with the line in sight");
+    check(nfctl::number(nfctl::saved("").value("compare_mode"), -1.0f) == 2.0f && std::fabs(nfctl::number(nfctl::saved("").value("compare_split"), -1.0f) - 0.25f) < 1e-4f,
+          "what is saved for all games is not the line's: compare_split " + nfctl::saved("").value("compare_split"));
+    const nfctl::Saved kept = nfctl::saved("730390");
+    const long before = lines(asked());
+    prefs::neuralPreviewLine(false, 0.5f);
+    const std::string back = "alone: shmctl set compare_mode " + kept.value("compare_mode") + "\nalone: shmctl set compare_split " + kept.value("compare_split") +
+                             "\nalone: shmctl set compare_swap " + kept.value("compare_swap") + "\n";
+    check(lines(asked()) == before + 3 && asked().size() >= back.size() && asked().compare(asked().size() - back.size(), back.size(), back) == 0,
+          "the line gone, what is saved is back in the channel:\n" + asked());
+    prefs::neuralPreviewLine(false, 0.5f);
+    check(lines(asked()) == before + 3, "and nothing more is sent");
+    // switched off in the tab, the line only divides the effects
+    check(apply("efx:nf:line:", 0, 0, true) && !row("efx:nf:line:").valor, "switched off");
+    prefs::neuralPreviewLine(true, 0.4f);
+    check(lines(asked()) == before + 3, "then the line asks nothing of Neural Forge");
+    check(apply("efx:nf:line:", 0, 0, true) && row("efx:nf:line:").valor, "and on again");
+    prefs::juegoDelPanel("");
+    fill();
+    std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
+  }
+
   // (2.6.31) SpatialHub's own renderer inside the game (neural_plugin_ctl.h): a third place to run, only where its plugin is
   // installed. Its rows write the settings file the layer reads, and ask nothing of Neural Forge
   {
-    check(row("efx:nf:donde:").opciones.size() == 2, "without the plugin: Neural Forge and the viewer");
+    check(row("efx:nf:donde:").estadosOpc == std::vector<int>({0, 2, 2}) && has("efx:nf:copy_install:"), "without the plugin: its place in grey, and how to install it");
     setenv("SPATIALHUB_NEURAL_PLUGIN", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);   // any readable file stands in for the library
     fill();
     check(row("efx:nf:donde:").opciones.size() == 3 && row("efx:nf:donde:").estadosOpc == std::vector<int>({0, 0, 2}) && row("efx:nf:donde:").elegido == 0 &&
-              row("efx:nf:donde:").opciones[1] == idioma::tr("En el juego · SpatialHub") && row("efx:nf:donde:").ayudas.size() == 3,
-          "with the plugin: a third place, between the two");
+              row("efx:nf:donde:").opciones[1] == idioma::tr("En el juego · SpatialHub") && row("efx:nf:donde:").ayudas.size() == 3 && !has("efx:nf:copy_install:"),
+          "with the plugin: its place can be chosen, and the install line is gone");
     check(!apply("efx:nf:donde:", 2, 0, true), "«En el visor» is still grey");
     const std::string before = asked();
     check(apply("efx:nf:donde:", 1, 0, true) && error.empty(), "choosing SpatialHub: " + error);
@@ -327,7 +408,10 @@ int main() {
           "its own rows, and none of Neural Forge's");
     check(row("efx:nf:own_placement:").opciones.size() == 3 && row("efx:nf:own_placement:").elegido == 0, "before DLSS by default");
     check(apply("efx:nf:own_placement:", 2, 0, true) && neuralown::read("").placement == 2, "before and after");
-    check(row("plegar:efx-neural").nota == std::string("SpatialHub · ") + idioma::tr("Antes y después de DLSS"), "the section says so: " + row("plegar:efx-neural").nota);
+    check(header().nota == std::string("SpatialHub · ") + idioma::tr("Antes y después de DLSS"), "the header says so: " + header().nota);
+    // (2.7.0) said as it is: until its network is there, a test pass
+    check(std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == idioma::tr("Vista previa: pase de prueba, todavía sin red"); }),
+          "ours says it is a preview: a test pass, no network yet");
     check(row("efx:nf:own_preset:").opciones.size() == 5 && row("efx:nf:own_preset:").elegido == 2 && row("efx:nf:own_style:").opciones.size() == 3,
           "Neural Forge's five strengths, Reference by default, and its three styles");
     check(apply("efx:nf:own_preset:", 3, 0, true) && neuralown::read("").preset == 3 && std::fabs(neuralown::read("").intensity - 1.30f) < 0.011f,
@@ -339,6 +423,26 @@ int main() {
     check(apply("efx:nf:own_compare:", 1, 0, true) && neuralown::read("").compare && has("efx:nf:own_split:"), "the wipe brings its divider");
     check(apply("efx:nf:own_split:", 0, 0.25f, true) && std::fabs(neuralown::read("").split - 0.25f) < 0.011f, "divider");
     check(!apply("efx:nf:own_placement:", 3, 0, true) && !apply("efx:nf:own_nothing:", 0, 0, true), "what is not there is refused");
+    // (2.7.0) the preview's line over a game that runs with ours: where it is goes to the file the layer in the game looks at, and
+    // nothing to Neural Forge nor to the settings file; the line gone, so is the file
+    {
+      const std::string path = neuralown::linePath(), settings = nfctl::fileText(neuralown::configPath()), sentBefore = asked();
+      check(path == std::getenv("SPATIALHUB_NEURAL_LINE"), "the test's own line file");
+      prefs::juegoDelPanel("730390");
+      fill();
+      check(st.vistaNeural, "the preview's signs say the line divides the model too");
+      prefs::neuralPreviewLine(true, 0.3f);
+      float at = -1.0f;
+      check(neuralown::parseLine(nfctl::fileText(path), &at) && std::fabs(at - 0.3f) < 1e-3f, "the line's place, for the layer in the game: " + nfctl::fileText(path));
+      prefs::neuralPreviewLine(true, 0.71f);
+      check(neuralown::parseLine(nfctl::fileText(path), &at) && std::fabs(at - 0.71f) < 1e-3f, "and it follows the line");
+      check(asked() == sentBefore && nfctl::fileText(neuralown::configPath()) == settings, "nothing is asked of Neural Forge, and the settings file is not written");
+      prefs::neuralPreviewLine(false, 0.5f);
+      check(::access(path.c_str(), F_OK) != 0, "the line gone, its file goes");
+      prefs::juegoDelPanel("");
+      fill();
+      check(!st.vistaNeural, "and without a game under the panel the signs are the effects' alone");
+    }
     // its profiles are its own settings, kept apart from Neural Forge's, and never switch it on or off
     {
       using namespace neuralprofiles;
@@ -381,7 +485,7 @@ int main() {
     check(neuralown::read("").placement == 2, "and what was set for ours is kept");
     unsetenv("SPATIALHUB_NEURAL_PLUGIN");
     fill();
-    check(row("efx:nf:donde:").opciones.size() == 2, "the plugin gone, the place goes with it");
+    check(row("efx:nf:donde:").estadosOpc == std::vector<int>({0, 2, 2}), "the plugin gone, its place is in grey again");
   }
 
   if (const char *png = std::getenv("NEURAL_SECTION_RENDER")) {

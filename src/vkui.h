@@ -268,6 +268,9 @@ public:
        column in the full-screen panel (panel_ajustes.cpp sets this on going in), and the viewer paints when there is a session */
     bool vistaEfectos = false;
     bool vistaEnVivo = false;
+    /* (2.7.0) the effects preview's line divides the neural rendering inside the game too (preferencias.cpp, neuralPreviewLine):
+       its signs say «sin modelo ni efectos» and «con modelo y efectos» */
+    bool vistaNeural = false;
     /* (v1.18) in ShaderHub, Efectos' «Vista de profundidad» checkbox: the panel in its column (with `vistaEfectos`) and, on
        the screen, the depth map instead of the game with its effects */
     bool vistaProfundidad = false;

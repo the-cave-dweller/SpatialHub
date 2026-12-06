@@ -1940,17 +1940,19 @@ int cmdAjustes(int argc, char **argv) {
           case pad::RB: {
             /* (2.6.17) inside Fondos, its own tabs (Fondo, Salvapantallas, Bloqueo), going round: before, LB and RB left the page, and its
                three parts were a list to open. The hub's tabs are one B away, as from any page */
-            if (st.pestana == 6 && !ids.empty() && ids[0] == "wall:page") {
+            /* (2.7.0) and inside Efectos, its two: the shader effects and neural rendering */
+            const bool effectsTabs = st.pestana == 5 && !ids.empty() && ids[0] == "efx:tab";
+            if ((st.pestana == 6 && !ids.empty() && ids[0] == "wall:page") || effectsTabs) {
               if (!again) {
                 std::string notice;
                 bool close = false;
-                prefs::aplicar("wall:page_step", e.button == pad::RB ? 1 : -1, 0.0f, true, juegos, &notice, &close);
+                prefs::aplicar(effectsTabs ? "efx:tab_step" : "wall:page_step", e.button == pad::RB ? 1 : -1, 0.0f, true, juegos, &notice, &close);
                 st.desplegado = -1;
                 rellenar();
                 /* the ring goes with the tab that is now set, and the rows start from the top */
                 st.padHit = (int)Hud::HitPanelItem, st.padItem = 0, st.padSub = st.items.empty() ? 0 : std::max(0, st.items[0].elegido);
                 st.corrida = 0.0f;
-                std::printf("[mando] wallpapers: tab %d\n", st.padSub);
+                std::printf("[mando] %s: tab %d\n", effectsTabs ? "effects" : "wallpapers", st.padSub);
                 std::fflush(stdout);
                 repintar = true;
               }
@@ -2614,7 +2616,7 @@ int cmdAjustes(int argc, char **argv) {
         }
         if (!aviso.empty()) st.pie = aviso;
         if (cambio) {
-          if (id == "wall:page") st.corrida = 0.0f;
+          if (id == "wall:page" || id == "efx:tab") st.corrida = 0.0f;   /* (2.7.0) Efectos' two tabs too: each from its top */
           if (id == "mando" || id == "mando_confirmar") padLooked = -2.0;
           std::printf("[ajustes] %s%s%s\n", id.c_str(), aviso.empty() ? "" : " · ", aviso.c_str());
           std::fflush(stdout);
@@ -2850,6 +2852,9 @@ int cmdAjustes(int argc, char **argv) {
         else if (!publicado.empty()) efectos::soltarVista();
         publicado = b, cuando = reloj();
       }
+      /* (2.7.0) and the same line to the neural rendering inside the game (prefs::neuralPreviewLine): where it is in the game's
+         picture, which the viewer paints over that whole rectangle (a game as wide as its screen) */
+      prefs::neuralPreviewLine(hay && modoV == 0 && st.pestana == 5 && w > 0.0f, w > 0.0f ? std::clamp((c - x) / w, 0.0f, 1.0f) : 0.5f);
     }
     /* (2.2) Efectos and Fondos live in the column on the left, with their preview always on in the rest of the screen (Rodolfo: «find a way for
        the preview to be on by default there and integrated to the other options, like the options being moved to the left side and a back
@@ -3019,6 +3024,7 @@ int cmdAjustes(int argc, char **argv) {
   const double t0Cierre = reloj();
   if (padHere) foldGuide();
   if (previewMoved) savePreviewSplit();
+  prefs::neuralPreviewLine(false, 0.5f);   /* (2.7.0) what the preview's line put in the game goes with the panel */
   if (backToContent || st.vistaProfundidad) {
     std::map<std::string, std::string> orders;
     if (backToContent) orders["capa"] = "ocultar";

@@ -64,7 +64,7 @@ extern char **environ;
 #include "neural_forge_ctl.h"   /* (2.6.22) Efectos → Renderizado neuronal: Neural Forge's settings */
 #include "neural_model.h"       /* (2.6.22) and the model the user extracted */
 #include "neural_plugin_ctl.h"  /* (2.6.31) SpatialHub's own neural rendering inside the game */
-#include "neural_profiles.h"    /* (2.6.33) and the section's named profiles */
+#include "neural_profiles.h"    /* (2.7.0) and the section's named profiles */
 #include "util.h"
 #include "compositor_card.h"   /* (2.6.20) the card KWin composites on */
 #include "json_mini.h"
@@ -1546,6 +1546,13 @@ double monotonicSeconds() {
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
 }
+/* (2.7.0) Efectos in two tabs by kind. Rodolfo: «me mezclaste todo en el panel de efectos y es demasiado», «no son lo mismo los
+   efectos de shader que los efectos neurales»: 0 = the shader effects (where they run, the ReShade list and ShaderBeam) ·
+   1 = neural rendering (Neural Forge, or SpatialHub's own renderer), with nothing of one in the other. Only the games' pages
+   have the second: the videos and the desktop have no neural rendering */
+int g_efectosTab = 0;
+double g_neuralCopiedUntil = 0.0;    /* the plugin's install line was just copied: its button says so */
+double g_neuralLineLooked = -10.0;   /* when `neural_compare_line` was last read for the preview's line (neuralPreviewLine) */
 /* The card of the connected 3D monitor (by its EDID), or empty: without a 3D monitor there is nothing to warn about */
 std::string threeDMonitorCard() {
   for (const supported::Monitor &m : supported::all())
@@ -3147,7 +3154,7 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     return true;
   }
   /* (1.98) and the code of a store's sign in (accounts.h) */
-  /* (2.6.33) and the name of a profile of the neural rendering section (neural_profiles.h) */
+  /* (2.7.0) and the name of a profile of the neural rendering section (neural_profiles.h) */
   if (que == "perfil" || que.rfind("perfil_juego:", 0) == 0 || que.rfind("perfil_neural:", 0) == 0 || que == "app" || que == "games_search" ||
       que.rfind("account_code_", 0) == 0) {
     g_edit = Edicion{};
@@ -3467,7 +3474,7 @@ std::string sharedEffectProfiles(const std::string &target) {
   return target == efectos::kVideos || target == efectos::kDesktop ? target : std::string{};
 }
 }
-/* (2.6.33) Efectos › Renderizado neuronal: is SpatialHub's own renderer the one a page edits (neural_plugin_ctl.h)? Else it
+/* (2.7.0) Efectos › Renderizado neuronal: is SpatialHub's own renderer the one a page edits (neural_plugin_ctl.h)? Else it
    is Neural Forge's settings the page shows */
 static bool neuralPageIsOurs(const std::string &game) {
   return !neuralown::installedLibrary().empty() && neuralown::read(game).enabled;
@@ -3490,7 +3497,7 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso) {
     dst = strTrim(ed.texto);
     return true;
   }
-  if (clave.rfind("perfil_neural:", 0) == 0) {   /* (2.6.33) a profile of the neural rendering section: what its page shows now */
+  if (clave.rfind("perfil_neural:", 0) == 0) {   /* (2.7.0) a profile of the neural rendering section: what its page shows now */
     if (strTrim(ed.texto).empty()) return true;
     const std::string n = neuralprofiles::cleanName(ed.texto);
     if (n.empty()) {
@@ -3651,14 +3658,16 @@ std::string firmaEfectos() {
   }
   /* (2.6.25) and, with RENDERIZADO NEURONAL open, what Neural Forge is doing and what it has saved: «Ahora» and «Dónde actúa»
      follow the game that runs and what is changed from Neural Forge's own window */
-  if (seccionesAbiertas().count("efx-neural") && !nfctl::cli().empty()) {
+  if (g_efectosTab == 1 && !nfctl::cli().empty()) {   /* (2.7.0) with that tab in sight */
     const nfctl::Now n = nfctl::nowOf(nfctl::status());
-    f += "nf" + std::to_string((int)n.acting) + "," + std::to_string(n.placement) + "," + n.words + "," + n.secondCard;
+    f += "nf" + std::to_string((int)n.acting) + "," + std::to_string(n.placement) + "," + std::to_string(n.composing) + "," + n.words + "," + n.secondCard;
     for (const char *file : {"/config.ini", "/games.ini"}) {
       struct stat sb {};
       if (::stat((nfctl::configDir() + file).c_str(), &sb) == 0) f += "," + std::to_string((long long)sb.st_mtim.tv_sec) + "." + std::to_string(sb.st_mtim.tv_nsec);
     }
   }
+  /* (2.7.0) and SpatialHub's own plugin, which may be installed or removed with the panel open, and its copied install line */
+  if (g_efectosTab == 1) f += neuralown::installedLibrary().empty() ? "|p0" : "|p1", f += monotonicSeconds() < g_neuralCopiedUntil ? "c" : "";
   return f + (efectos::comprobando() ? "c" : "") + (efectos::leerBajada().enMarcha ? "b" : "");
 }
 
@@ -4251,7 +4260,7 @@ bool g_efectosDesdeJuegos = false;     /* it was opened from a cover: Volver lea
 /* (v1.18) the tab in two pages (Rodolfo: «separa las opciones de shader de otros efectos»): 0 = the ReShade shaders (the
    list, adding and the public sources) · 1 = the other effects, which are not shaders (ShaderBeam). Before, ShaderBeam went
    between «Añadir un efecto» and the sources, and could not be found */
-int g_efectosPagina = 0;
+int g_efectosPagina = 0;   /* (2.7.0) both inside the shader effects' tab: g_efectosTab, above, says which of the two kinds is in sight */
 bool g_debugOnlyInColumn = false;     /* (v1.69) see debugOnlyInColumn() in preferencias.h */
 bool g_hazALaVista = false;            /* (v1.25) see hazALaVista() in preferencias.h: filasEfectos notes it */
 /* (v1.18) the effect just removed from the list with its cross (Rodolfo: «que la lista de shaders deje borrarlos con un
@@ -4486,17 +4495,40 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
    settings, changed through its command line (neural_forge_ctl.h): where the model acts (its four placements), its
    network, strength, style, resolution, passes, masks, sharpening and the comparison it paints in the game's picture
    (side by side or a wipe: in 3D both eyes get the same halves, as the split is in the image the 3D is made from).
-   For all the games, or a game's own. «En el visor», a pass of our own on the finished frame, is shown in grey: it is not
-   built, and it has to be timed on the card first. The model row says whether the user's own extraction is there
-   (neural_model.h), and the last row what using it means */
+   For all the games, or a game's own. The model row says whether the user's own extraction is there (neural_model.h), and
+   the last row what using it means.
+   (2.7.0) Its own tab of Efectos, apart from the shaders'. Rodolfo: «me mezclaste todo en el panel de efectos y es
+   demasiado», «no son lo mismo los efectos de shader que los efectos neurales». In groups (who renders and where, the look,
+   the cost, the masks, comparing, the profiles, the model); in the hub's page the first three on the left and the rest on
+   the right, in the column over a game one under the other, where a row of many options is a drop-down (`narrow`): beside
+   its label it did not fit. SpatialHub's own renderer is always among the places to run: in grey while its plugin is not
+   installed, with how to install it under the row. «En el visor» stays in grey: it needs our own network and a module of
+   the viewer, and what it would cost is in its help */
 static std::string neuralFraction2(float f) { return nfctl::decimal(std::round(f * 2.0f * 20.0f) / 20.0f); }   /* 0..2 in steps of 0.05 */
 static std::string neuralFraction1(float f) { return nfctl::decimal(std::round(f * 20.0f) / 20.0f); }          /* 0..1 */
 static std::string neuralPercent(float f) { return std::to_string((int)std::lround(f * 100.0f)) + " %"; }
-template <class Pon> static void filasNeural(const std::string &app, bool specificGame, Pon &&pon) {
-  Hud::ItemPanel sec;
-  sec.tipo = Hud::ItemPanel::Seccion, sec.rotulo = idioma::tr("RENDERIZADO NEURONAL");
-  sec.plegable = true;
-  sec.valor = seccionesAbiertas().count("efx-neural") > 0;
+/* (2.7.0) `neural_compare_line` in serve.conf: the preview's line divides the model too (the header of neural_plugin_ctl.h and
+   of neural_forge_ctl.h). On unless it says no */
+static bool neuralLineChosen() {
+  const auto conf = ajuste::leerServeConf();
+  const auto it = conf.find("neural_compare_line");
+  return it == conf.end() || it->second != "no";
+}
+/* (2.7.0) what the tab's header says: who renders, where, and whether it is on */
+static std::string neuralSaid(const std::string &app, bool specificGame) {
+  const nfctl::Saved saved = nfctl::saved(specificGame ? app : std::string());
+  const neuralown::Settings own = neuralown::read(specificGame ? app : std::string());
+  const char *const placements[4] = {idioma::tr("Auto"), idioma::tr("Antes de DLSS"), idioma::tr("Después de DLSS"), idioma::tr("Fotograma terminado")};
+  if (!neuralown::installedLibrary().empty() && own.enabled) {
+    const char *const ownPlacements[3] = {placements[1], placements[2], idioma::tr("Antes y después de DLSS")};
+    return std::string("SpatialHub · ") + ownPlacements[std::max(0, std::min(2, own.placement))];
+  }
+  if (nfctl::cli().empty()) return idioma::tr("Neural Forge no está instalado");
+  return std::string("Neural Forge · ") +
+         (nfctl::number(saved.value("enabled"), 0.0f) >= 0.5f ? placements[nfctl::placementOf(saved.value("placement"))] : idioma::tr("apagado"));
+}
+/* `narrow`: in the column over a game. `side(1)` and `side(2)`: the hub's page puts what follows on its left or right half */
+template <class Pon, class Side> static void filasNeural(const std::string &app, bool specificGame, bool narrow, Pon &&pon, Side &&side) {
   const std::string cli = nfctl::cli();
   const nfctl::Saved saved = nfctl::saved(specificGame ? app : std::string());
   const auto value = [&](const char *name) { return saved.value(name); };
@@ -4504,39 +4536,72 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
   const int placement = nfctl::placementOf(value("placement"));
   const char *const placements[4] = {idioma::tr("Auto"), idioma::tr("Antes de DLSS"), idioma::tr("Después de DLSS"),
                                      idioma::tr("Fotograma terminado")};
-  /* (2.6.31) SpatialHub's own renderer inside the game, where its plugin is installed (neural_plugin_ctl.h): a third place to
-     run, with its own few rows. Chosen for a game, Neural Forge stays out of that game's launch (launch_decision.h, ownNeural) */
+  /* (2.6.31) SpatialHub's own renderer inside the game (neural_plugin_ctl.h): another place to run, with its own few rows.
+     Chosen for a game, Neural Forge stays out of that game's launch (launch_decision.h, ownNeural) */
   const std::string ownLibrary = neuralown::installedLibrary();
   const neuralown::Settings own = neuralown::read(specificGame ? app : std::string());
   const bool ours = !ownLibrary.empty() && own.enabled;
   const char *const ownPlacements[3] = {placements[1], placements[2], idioma::tr("Antes y después de DLSS")};
-  sec.nota = ours ? std::string("SpatialHub · ") + ownPlacements[std::max(0, std::min(2, own.placement))]
-             : cli.empty() ? std::string(idioma::tr("Neural Forge no está instalado"))
-             : !on("enabled") ? std::string(idioma::tr("apagado")) : std::string("Neural Forge · ") + placements[placement];
-  pon(sec, "plegar:efx-neural");
-  if (!sec.valor) return;
   const std::string tail = ":" + (specificGame ? app : std::string());
   const auto mine = [&](Hud::ItemPanel &it, const char *name) { it.propio = specificGame && saved.own(name); };
+  /* a row of options that does not fit beside its label (in the column, or `always`): a drop-down that says what is chosen,
+     with the chosen one's help as the row's. `tags`: a word beside an option of the open list (why it is in grey) */
+  const auto fit = [&](Hud::ItemPanel &it, bool always = false, std::vector<std::string> tags = {}) {
+    if (!narrow && !always) return;
+    it.tipo = Hud::ItemPanel::Desplegable;
+    const bool chosen = it.elegido >= 0 && (size_t)it.elegido < it.opciones.size();
+    it.valorTexto = it.rotulo + ": " + (chosen ? it.opciones[(size_t)it.elegido] : std::string("…"));
+    if (chosen && (size_t)it.elegido < it.ayudas.size()) it.ayuda = it.ayudas[(size_t)it.elegido];
+    it.ayudas = std::move(tags);
+    it.ayudas.resize(it.opciones.size());
+    it.estadosOpc.resize(it.opciones.size(), 0);
+  };
+  const auto section = [&](const char *name) {
+    Hud::ItemPanel s;
+    s.tipo = Hud::ItemPanel::Seccion, s.rotulo = name;
+    pon(s, "");
+  };
+  /* what the game that runs is really doing with Neural Forge (nfctl::nowOf) */
+  const nfctl::Now doing = cli.empty() ? nfctl::Now() : nfctl::nowOf(nfctl::status());
+  side(0);
   {
     Hud::ItemPanel w;
     w.tipo = Hud::ItemPanel::Opciones, w.rotulo = idioma::tr("Dónde corre");
-    w.opciones = {idioma::tr("En el juego · Neural Forge")};
-    w.ayudas = {idioma::tr("Lo hace Neural Forge dentro del juego, con el modelo de NVIDIA que extrajiste tú. Solo ahí se puede actuar antes o después de DLSS.")};
-    w.estadosOpc = {0};
-    if (!ownLibrary.empty()) {
-      w.opciones.push_back(idioma::tr("En el juego · SpatialHub"));
-      w.ayudas.push_back(idioma::tr("Lo hace el complemento de SpatialHub dentro del juego, antes o después de DLSS, sin Neural Forge. Por ahora solo marca la imagen para probar el enganche: la red llega después."));
-      w.estadosOpc.push_back(0);
-    }
-    w.opciones.push_back(idioma::tr("En el visor"));
-    w.ayudas.push_back(idioma::tr("Todavía no. Desde el visor solo se alcanza el fotograma terminado, el sitio más caro, y antes hay que medirlo en la tarjeta."));
-    w.estadosOpc.push_back(2);
+    w.opciones = {idioma::tr("En el juego · Neural Forge"), idioma::tr("En el juego · SpatialHub"), idioma::tr("En el visor · aún no")};
+    w.ayudas = {idioma::tr("Lo hace Neural Forge dentro del juego, con el modelo de NVIDIA que extrajiste tú. Solo ahí se puede actuar antes o después de DLSS."),
+                ownLibrary.empty()
+                    ? idioma::tr("Es un complemento aparte y no está instalado. Va por usuario, sin sudo: copia la orden de abajo y pégala en una terminal.")
+                    : idioma::tr("Lo hace el complemento de SpatialHub dentro del juego, antes o después de DLSS, sin Neural Forge. Por ahora solo marca la imagen para probar el enganche: la red llega después."),
+                idioma::tr("Todavía no existe: le falta nuestra propia red (el hito 2 del complemento) y un módulo del visor. Desde el visor solo se alcanza el fotograma terminado, donde la red cuesta más que un cuadro: 13–16 ms a 2564×1444 en una RTX 4090, medido. Para el fotograma terminado dentro del juego, elige Neural Forge y «Dónde actúa: Fotograma terminado».")};
+    w.estadosOpc = {0, ownLibrary.empty() ? 2 : 0, 2};
     w.elegido = ours ? 1 : 0;
     w.propio = specificGame && own.own;
+    fit(w, false, {std::string(), ownLibrary.empty() ? std::string(idioma::tr("sin instalar")) : std::string(), idioma::tr("aún no")});
     pon(w, "efx:nf:donde" + tail);
   }
+  if (ownLibrary.empty()) {
+    /* (2.7.0) Rodolfo: «no veo ninguna opción que no sea Neural Forge, no veo nuestro modelo». It is a plugin of its own:
+       while it is not installed the place is in grey, and here is how to get it, for this user and without root */
+    Hud::ItemPanel i;
+    i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("SpatialHub · complemento sin instalar");
+    i.nota = idioma::tr("Va aparte y por usuario, sin sudo. Copia la orden y pégala en una terminal:");
+    i.ayuda = idioma::tr("Queda en ~/.local/share/spatialhub/plugins/neural. Al volver a abrir el panel, «En el juego · SpatialHub» ya se puede elegir.");
+    pon(i, "");
+    Hud::ItemPanel l;
+    l.tipo = Hud::ItemPanel::Linea, l.valorTexto = neuralown::kInstallCommand;
+    l.valor = monotonicSeconds() < g_neuralCopiedUntil;
+    l.nota = idioma::tr(l.valor ? "Copiado" : "Copiar");
+    l.ayuda = i.ayuda;
+    pon(l, "efx:nf:copy_install" + tail);
+  }
+  side(1);
   if (ours) {
     const auto ownMine = [&](Hud::ItemPanel &it) { it.propio = specificGame && own.own; };
+    /* (2.7.0) said as it is: until the network is in the plugin, what it runs is its test pass */
+    Hud::ItemPanel test;
+    test.tipo = Hud::ItemPanel::Info, test.rotulo = idioma::tr("Vista previa: pase de prueba, todavía sin red");
+    test.nota = idioma::tr("Tiñe la imagen; solo actúa la intensidad. La red llega con el hito 2.");
+    pon(test, "");
     Hud::ItemPanel i;
     i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Complemento de SpatialHub");
     i.nota = idioma::tr("Se aplica al volver a abrir el juego. Neural Forge queda fuera de ese juego.");
@@ -4548,7 +4613,9 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
     pl.ayuda = idioma::tr("Antes de DLSS, sobre la imagen que le entra, al tamaño de render; después, sobre lo que saca, antes del HUD.");
     pl.elegido = std::max(0, std::min(2, own.placement));
     ownMine(pl);
+    fit(pl);
     pon(pl, "efx:nf:own_placement" + tail);
+    section(idioma::tr("ASPECTO"));
     /* the same names and numbers as Neural Forge's, so that the two can be compared side by side (neural_plugin_ctl.h) */
     Hud::ItemPanel fz;
     fz.tipo = Hud::ItemPanel::Opciones, fz.rotulo = idioma::tr("Fuerza");
@@ -4556,6 +4623,7 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
     fz.ayuda = idioma::tr("Fija juntas la intensidad, el tono local, la estructura local y la de la piel. Referencia son los valores de NVIDIA.");
     fz.elegido = std::max(0, std::min(4, own.preset));
     ownMine(fz);
+    fit(fz);
     pon(fz, "efx:nf:own_preset" + tail);
     Hud::ItemPanel d;
     d.tipo = Hud::ItemPanel::Deslizador, d.rotulo = idioma::tr("Intensidad");
@@ -4568,30 +4636,16 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
     sty.opciones = {idioma::tr("Predeterminado"), idioma::tr("Natural"), idioma::tr("Cinematográfico")};
     sty.elegido = std::max(0, std::min(2, own.style));
     ownMine(sty);
+    fit(sty);
     pon(sty, "efx:nf:own_style" + tail);
-    Hud::ItemPanel cmp;
-    cmp.tipo = Hud::ItemPanel::Opciones, cmp.rotulo = idioma::tr("Comparar");
-    cmp.opciones = {idioma::tr("Apagado"), idioma::tr("Cortina")};
-    cmp.elegido = own.compare ? 1 : 0;
-    ownMine(cmp);
-    pon(cmp, "efx:nf:own_compare" + tail);
-    if (own.compare) {
-      Hud::ItemPanel dv;
-      dv.tipo = Hud::ItemPanel::Deslizador, dv.rotulo = idioma::tr("Divisor");
-      dv.frac = std::max(0.0f, std::min(1.0f, own.split)), dv.textoFraccion = neuralPercent, dv.valorTexto = neuralPercent(dv.frac), dv.fracDefecto = 0.5f;
-      ownMine(dv);
-      pon(dv, "efx:nf:own_split" + tail);
-    }
   } else if (cli.empty()) {
     Hud::ItemPanel i;
     i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Neural Forge no está instalado");
     i.nota = idioma::tr("Instálalo, extrae el modelo en su pestaña Setup y enciéndelo para el juego en Integraciones.");
     pon(i, "");
   } else {
-    /* (2.6.25) what the game that runs is really doing (nfctl::nowOf): where the model acts now, in our words, and then Neural
-       Forge's own sentence, as its Status tab has it (it names cards and reasons). A game that closed leaves its values in the
-       channel: they are not «now» */
-    const nfctl::Now doing = nfctl::nowOf(nfctl::status());
+    /* (2.6.25) where the model acts now, in our words, and then Neural Forge's own sentence, as its Status tab has it (it
+       names cards and reasons). A game that closed leaves its values in the channel: they are not «now» */
     const auto acting = [&](nfctl::Acting a) {
       return a == nfctl::Acting::BeforeDlss ? placements[1] : a == nfctl::Acting::AfterDlss ? placements[2]
              : a == nfctl::Acting::BeforeAndAfter ? idioma::tr("Antes y después de DLSS") : placements[3];
@@ -4634,6 +4688,7 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
       }
       for (const std::string &one : said) pl.nota += (pl.nota.empty() ? "" : " · ") + one;
     }
+    fit(pl);
     pon(pl, "efx:nf:placement" + tail);
 
     const bool small = neuralmodel::find(neuralmodel::candidates("small", std::getenv("HOME") ? std::getenv("HOME") : "",
@@ -4649,6 +4704,7 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
     mine(net, "network");
     pon(net, "efx:nf:network" + tail);
 
+    section(idioma::tr("ASPECTO"));
     const float intensity = nfctl::number(value("intensity"), 1.0f), tone = nfctl::number(value("local_tone"), 1.0f),
                 structure = nfctl::number(value("local_structure"), 1.0f), skin = nfctl::number(value("skin_structure"), -1.0f);
     Hud::ItemPanel st;
@@ -4656,6 +4712,7 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
     st.opciones = {idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"), idioma::tr("Intensa"), "Remix"};
     st.ayuda = idioma::tr("Fija juntas la intensidad, el tono local, la estructura local y la de la piel. Referencia son los valores de NVIDIA.");
     st.elegido = nfctl::strengthOf(intensity, tone, structure, skin);
+    fit(st);
     pon(st, "efx:nf:strength" + tail);
     const auto slider2 = [&](const char *label, const char *name, float v, const char *help) {
       Hud::ItemPanel d;
@@ -4674,13 +4731,24 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
     sty.opciones = {idioma::tr("Predeterminado"), idioma::tr("Natural"), idioma::tr("Cinematográfico")};
     sty.elegido = std::max(0, std::min(2, (int)nfctl::number(value("style"), 0.0f)));
     mine(sty, "style");
+    fit(sty);
     pon(sty, "efx:nf:style" + tail);
 
+    Hud::ItemPanel cas;
+    cas.tipo = Hud::ItemPanel::Deslizador, cas.rotulo = idioma::tr("Nitidez");
+    cas.frac = std::max(0.0f, std::min(1.0f, nfctl::number(value("sharpen_cas"), 0.0f)));
+    cas.textoFraccion = neuralFraction1, cas.valorTexto = neuralFraction1(cas.frac), cas.fracDefecto = 0.0f;
+    mine(cas, "sharpen_cas");
+    pon(cas, "efx:nf:sharpen_cas" + tail);
+    slider2(idioma::tr("Claridad"), "clarity_strength", nfctl::number(value("clarity_strength"), 0.0f), idioma::tr("Contraste de los tonos medios sobre el fotograma terminado."));
+
+    section(idioma::tr("COSTE"));
     Hud::ItemPanel res;
     res.tipo = Hud::ItemPanel::Opciones, res.rotulo = idioma::tr("Resolución del modelo");
     res.opciones = {idioma::tr("Completa"), idioma::tr("Calidad"), idioma::tr("Equilibrada"), idioma::tr("Rendimiento"), idioma::tr("Ultra rendimiento")};
     res.ayuda = idioma::tr("A qué parte del fotograma trabaja el modelo. Antes de DLSS conviene Completa: más pequeña casi no añade detalle. Después de DLSS, bajarla ahorra mucho.");
     res.elegido = nfctl::scaleOf(nfctl::number(value(placement >= 2 ? "working_scale" : "preupscale_scale"), 1.0f));
+    fit(res, true);   /* five long names: beside its label it does not fit in half the page either */
     pon(res, "efx:nf:scale" + tail);
 
     Hud::ItemPanel pa;
@@ -4698,49 +4766,94 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
     every.elegido = std::max(1, std::min(4, (int)nfctl::number(value("model_interval"), 1.0f))) - 1;
     mine(every, "model_interval");
     pon(every, "efx:nf:model_interval" + tail);
-
-    const auto toggle = [&](const char *label, const char *name, const char *help) {
-      Hud::ItemPanel t;
-      t.tipo = Hud::ItemPanel::Interruptor, t.rotulo = label, t.valor = on(name);
-      if (help) t.ayuda = help;
-      mine(t, name);
-      pon(t, std::string("efx:nf:") + name + tail);
-    };
-    toggle(idioma::tr("Máscara automática"), "auto_mask", idioma::tr("El modelo decide dónde actuar menos, como en el programa de NVIDIA."));
-    toggle(idioma::tr("Conservar el cielo del juego"), "mask_sky", nullptr);
-    toggle(idioma::tr("Menos en las zonas oscuras"), "mask_dark", nullptr);
-    toggle(idioma::tr("Menos en lo que se mueve rápido"), "mask_motion", nullptr);
-    toggle(idioma::tr("Buscar el HUD"), "hud_detect", idioma::tr("En el fotograma terminado, deja sin tocar lo que parece HUD. Puede tomar por HUD un arma en primera persona."));
-    toggle(idioma::tr("Guarda contra estelas"), "ghost_guard", idioma::tr("Después de DLSS y en el fotograma terminado: no reutiliza el cambio donde la imagen se movió."));
-    toggle(idioma::tr("Retener el fotograma"), "hold_frame", idioma::tr("Después de DLSS: cada fotograma espera su propio cambio. Sin estela, con más latencia."));
-
-    Hud::ItemPanel cas;
-    cas.tipo = Hud::ItemPanel::Deslizador, cas.rotulo = idioma::tr("Nitidez");
-    cas.frac = std::max(0.0f, std::min(1.0f, nfctl::number(value("sharpen_cas"), 0.0f)));
-    cas.textoFraccion = neuralFraction1, cas.valorTexto = neuralFraction1(cas.frac), cas.fracDefecto = 0.0f;
-    mine(cas, "sharpen_cas");
-    pon(cas, "efx:nf:sharpen_cas" + tail);
-    slider2(idioma::tr("Claridad"), "clarity_strength", nfctl::number(value("clarity_strength"), 0.0f), idioma::tr("Contraste de los tonos medios sobre el fotograma terminado."));
-
-    Hud::ItemPanel cmp;
-    cmp.tipo = Hud::ItemPanel::Opciones, cmp.rotulo = idioma::tr("Comparar");
-    cmp.opciones = {idioma::tr("Apagado"), idioma::tr("Lado a lado"), idioma::tr("Cortina")};
-    cmp.ayudas = {idioma::tr("La imagen entera con el modelo."),
-                  idioma::tr("El mismo trozo de la imagen dos veces: sin el modelo y con él. Lo pinta Neural Forge en la imagen del juego, así que en 3D los dos ojos ven las mismas mitades."),
-                  idioma::tr("La imagen partida por el divisor: a un lado sin el modelo y al otro con él. En 3D los dos ojos ven el mismo corte.")};
-    cmp.elegido = std::max(0, std::min(2, (int)nfctl::number(value("compare_mode"), 0.0f)));
-    mine(cmp, "compare_mode");
-    pon(cmp, "efx:nf:compare_mode" + tail);
-    if (cmp.elegido != 0) {
-      Hud::ItemPanel dv;
-      dv.tipo = Hud::ItemPanel::Deslizador, dv.rotulo = idioma::tr("Divisor");
-      dv.frac = std::max(0.0f, std::min(1.0f, nfctl::number(value("compare_split"), 0.5f)));
-      dv.textoFraccion = neuralPercent, dv.valorTexto = neuralPercent(dv.frac), dv.fracDefecto = 0.5f;
-      pon(dv, "efx:nf:compare_split" + tail);
-      toggle(idioma::tr("Intercambiar los lados"), "compare_swap", nullptr);
+  }
+  side(2);
+  const auto toggle = [&](const char *label, const char *name, const char *help) {
+    Hud::ItemPanel t;
+    t.tipo = Hud::ItemPanel::Interruptor, t.rotulo = label, t.valor = on(name);
+    if (help) t.ayuda = help;
+    mine(t, name);
+    pon(t, std::string("efx:nf:") + name + tail);
+  };
+  if (!ours && !cli.empty()) {
+    /* (2.7.0) seven switches that are set once: folded until asked for, and the header says how many are on */
+    static const char *const kMasks[7] = {"auto_mask", "mask_sky", "mask_dark", "mask_motion", "hud_detect", "ghost_guard", "hold_frame"};
+    int lit = 0;
+    for (const char *name : kMasks) lit += on(name) ? 1 : 0;
+    Hud::ItemPanel sm;
+    sm.tipo = Hud::ItemPanel::Seccion, sm.rotulo = idioma::tr("MÁSCARAS Y ESTELAS"), sm.plegable = true;
+    sm.valor = seccionesAbiertas().count("efx-nf-masks") > 0;
+    sm.nota = std::to_string(lit) + " / 7";
+    pon(sm, "plegar:efx-nf-masks");
+    if (sm.valor) {
+      toggle(idioma::tr("Máscara automática"), "auto_mask", idioma::tr("El modelo decide dónde actuar menos, como en el programa de NVIDIA."));
+      toggle(idioma::tr("Conservar el cielo del juego"), "mask_sky", nullptr);
+      toggle(idioma::tr("Menos en las zonas oscuras"), "mask_dark", nullptr);
+      toggle(idioma::tr("Menos en lo que se mueve rápido"), "mask_motion", nullptr);
+      toggle(idioma::tr("Buscar el HUD"), "hud_detect", idioma::tr("En el fotograma terminado, deja sin tocar lo que parece HUD. Puede tomar por HUD un arma en primera persona."));
+      toggle(idioma::tr("Guarda contra estelas"), "ghost_guard", idioma::tr("Después de DLSS y en el fotograma terminado: no reutiliza el cambio donde la imagen se movió."));
+      toggle(idioma::tr("Retener el fotograma"), "hold_frame", idioma::tr("Después de DLSS: cada fotograma espera su propio cambio. Sin estela, con más latencia."));
     }
   }
-  /* (2.6.33) named profiles of what this page shows (neural_profiles.h), like the effects' own: a game's, with a field to
+  if (ours || !cli.empty()) {
+    section(idioma::tr("COMPARAR"));
+    /* (2.7.0) one line for everything (the headers of neural_plugin_ctl.h and neural_forge_ctl.h). Rodolfo: «revisa que
+       funcione y que esté enlazada con los gatillos, para que se aplique junto con nuestros efectos» */
+    Hud::ItemPanel ln;
+    ln.tipo = Hud::ItemPanel::Interruptor, ln.rotulo = idioma::tr("La raya de la vista previa parte también el modelo"), ln.valor = neuralLineChosen();
+    ln.ayuda = idioma::tr("Con el panel sobre el juego, la raya que mueven los gatillos deja a su izquierda la imagen sin modelo ni efectos y a su derecha con todo. Al cerrar el panel se quita sola.");
+    pon(ln, "efx:nf:line" + tail);
+    if (ours) {
+      const auto ownMine = [&](Hud::ItemPanel &it) { it.propio = specificGame && own.own; };
+      Hud::ItemPanel cmp;
+      cmp.tipo = Hud::ItemPanel::Opciones, cmp.rotulo = idioma::tr("Comparar");
+      cmp.opciones = {idioma::tr("Apagado"), idioma::tr("Cortina")};
+      cmp.ayudas = {idioma::tr("La imagen entera con el modelo."),
+                    idioma::tr("Siempre, también con el panel cerrado: la imagen partida por el divisor, a un lado sin el modelo y al otro con él. En 3D los dos ojos ven el mismo corte.")};
+      cmp.elegido = own.compare ? 1 : 0;
+      ownMine(cmp);
+      pon(cmp, "efx:nf:own_compare" + tail);
+      if (own.compare) {
+        Hud::ItemPanel dv;
+        dv.tipo = Hud::ItemPanel::Deslizador, dv.rotulo = idioma::tr("Divisor");
+        dv.frac = std::max(0.0f, std::min(1.0f, own.split)), dv.textoFraccion = neuralPercent, dv.valorTexto = neuralPercent(dv.frac), dv.fracDefecto = 0.5f;
+        ownMine(dv);
+        pon(dv, "efx:nf:own_split" + tail);
+      }
+    } else {
+      /* (2.7.0) MEASURED in Raji (neural_forge_ctl.h): Neural Forge paints its compare only where it pastes its edit over the
+         presented frame. Said here, as the rows below reach its channel and nothing is seen in a hold */
+      const bool finished = doing.acting == nfctl::Acting::NoGame ? placement == 3 : doing.acting == nfctl::Acting::FinishedFrame;
+      const bool paints = doing.acting == nfctl::Acting::NoGame ? finished : nfctl::comparePaints(doing);
+      if (!paints) {
+        Hud::ItemPanel no;
+        no.tipo = Hud::ItemPanel::Info, no.rotulo = idioma::tr("Neural Forge solo compara sobre el fotograma terminado");
+        no.nota = finished ? idioma::tr("En este juego ahora no lo está pintando: su imagen sale sin tocar.")
+                           : idioma::tr("Antes o después de DLSS escribe dentro de DLSS: no queda imagen sin modelo.");
+        no.ayuda = idioma::tr("Medido en Raji: con el modelo antes o después de DLSS, su comparación llega a Neural Forge y la imagen no cambia. Elige «Dónde actúa: Fotograma terminado» para verla, o usa el renderizado de SpatialHub, que sí parte la imagen antes y después de DLSS.");
+        pon(no, "");
+      }
+      Hud::ItemPanel cmp;
+      cmp.tipo = Hud::ItemPanel::Opciones, cmp.rotulo = idioma::tr("Comparar");
+      cmp.opciones = {idioma::tr("Apagado"), idioma::tr("Lado a lado"), idioma::tr("Cortina")};
+      cmp.ayudas = {idioma::tr("La imagen entera con el modelo."),
+                    idioma::tr("El mismo trozo de la imagen dos veces: sin el modelo y con él. Lo pinta Neural Forge en la imagen del juego, así que en 3D los dos ojos ven las mismas mitades."),
+                    idioma::tr("La imagen partida por el divisor: a un lado sin el modelo y al otro con él. En 3D los dos ojos ven el mismo corte.")};
+      cmp.elegido = std::max(0, std::min(2, (int)nfctl::number(value("compare_mode"), 0.0f)));
+      mine(cmp, "compare_mode");
+      fit(cmp);
+      pon(cmp, "efx:nf:compare_mode" + tail);
+      if (cmp.elegido != 0) {
+        Hud::ItemPanel dv;
+        dv.tipo = Hud::ItemPanel::Deslizador, dv.rotulo = idioma::tr("Divisor");
+        dv.frac = std::max(0.0f, std::min(1.0f, nfctl::number(value("compare_split"), 0.5f)));
+        dv.textoFraccion = neuralPercent, dv.valorTexto = neuralPercent(dv.frac), dv.fracDefecto = 0.5f;
+        pon(dv, "efx:nf:compare_split" + tail);
+        toggle(idioma::tr("Intercambiar los lados"), "compare_swap", nullptr);
+      }
+    }
+  }
+  /* (2.7.0) named profiles of what this page shows (neural_profiles.h), like the effects' own: a game's, with a field to
      keep what is set now under a name, and on a game's page the ones for all games too. The same rows whoever runs the
      model: ours keeps its settings, Neural Forge's is a snapshot of the settings above, put back through its command line */
   if (ours || !cli.empty()) {
@@ -4777,6 +4890,7 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
   }
   /* the model: the user's own extraction, where it is and what is missing */
   {
+    section(idioma::tr("MODELO"));
     const char *home = std::getenv("HOME"), *data = std::getenv("XDG_DATA_HOME"), *named = std::getenv("SPATIALHUB_NEURAL_MODEL");
     std::vector<std::string> looked;
     const neuralmodel::Model m =
@@ -4807,7 +4921,7 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
 
 /* (2.6.22) a click in RENDERIZADO NEURONAL: one change sent to Neural Forge, which checks it. `que` = «name:app» (app empty =
    all the games) */
-/* (2.6.33) a named profile put back over a page (neural_profiles.h). Ours: its settings file, which the running game reads
+/* (2.7.0) a named profile put back over a page (neural_profiles.h). Ours: its settings file, which the running game reads
    within a second. Neural Forge's: one change per setting that differs, through its command line, live in the game that
    runs as any other change of the section (nfctl::change) */
 static bool loadNeuralProfile(const std::string &game, const std::string &owner, const std::string &name, std::string *aviso) {
@@ -4845,7 +4959,7 @@ static bool loadNeuralProfile(const std::string &game, const std::string &owner,
 }
 
 static bool aplicarNeural(const std::string &que, int sub, float frac, bool soltado, std::string *aviso) {
-  if (que.rfind("perfil|", 0) == 0) {   /* (2.6.33) «perfil|page's game|owner|name»: load it, or (its cross, twice) delete it */
+  if (que.rfind("perfil|", 0) == 0) {   /* (2.7.0) «perfil|page's game|owner|name»: load it, or (its cross, twice) delete it */
     const size_t a = que.find('|', 7), b = a == std::string::npos ? a : que.find('|', a + 1);
     if (b == std::string::npos) return false;
     const std::string game = que.substr(7, a - 7), owner = que.substr(a + 1, b - a - 1), n = que.substr(b + 1);
@@ -4870,14 +4984,38 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   const size_t colon = que.find(':');
   if (colon == std::string::npos) return false;
   const std::string name = que.substr(0, colon), game = que.substr(colon + 1);
+  if (name == "copy_install") {   /* (2.7.0) how to install SpatialHub's plugin: copied, never run from here */
+    std::string err;
+    if (copiarAlPortapapeles(neuralown::kInstallCommand, &err)) {
+      g_neuralCopiedUntil = monotonicSeconds() + 2.5;
+      if (aviso) *aviso = idioma::tr("copiada: pégala en una terminal y vuelve a abrir el panel");
+    } else if (aviso) {
+      *aviso = idioma::trf("no se pudo copiar ({}): escríbelo a mano", {err});
+    }
+    return true;
+  }
+  if (name == "line") {   /* (2.7.0) the preview's line divides the model too, or only the effects (serve.conf) */
+    std::string err;
+    const bool now = !neuralLineChosen();
+    if (!ajuste::fijarEnServeConf("neural_compare_line", now ? "si" : "no", &err)) {
+      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});
+      return false;
+    }
+    g_neuralLineLooked = -10.0;
+    return true;
+  }
   /* (2.6.31) SpatialHub's own renderer inside the game: its settings file, read by the layer (neural_plugin_ctl.h). Choosing
      where it runs counts at the game's next launch; the rest reaches a running game within a second */
   if (name == "donde" || name.rfind("own_", 0) == 0) {
     const bool installed = !neuralown::installedLibrary().empty();
     neuralown::Settings own = neuralown::read(game);
     if (name == "donde") {
-      if (!installed || sub < 0 || sub > 1) return false;   /* «En el visor» is not there yet */
-      if (own.enabled == (sub == 1)) return true;
+      if (sub < 0 || sub > 1) return false;   /* «En el visor» is not there yet */
+      if (sub == 1 && !installed) {           /* (2.7.0) in grey until its plugin is installed: the row under it says how */
+        if (aviso) *aviso = idioma::tr("Falta el complemento de SpatialHub: instálalo con la orden de abajo");
+        return false;
+      }
+      if (!installed || own.enabled == (sub == 1)) return true;
       own.enabled = sub == 1;
     } else if (name == "own_placement") {
       if (sub < 0 || sub > 2) return false;
@@ -4964,6 +5102,53 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   return true;
 }
 
+/* ---- (2.7.0) one line for everything ---- Rodolfo: «el modo de pantalla dividida con los gatillos sirve bien para los efectos
+   del programa, pero para Neural Forge o nuestro modelo no funciona … revisa que funcione y que esté enlazada con los gatillos,
+   para que se aplique junto con nuestros efectos». With the panel over a game, the viewer paints the game without effects
+   left of the preview's line and with them to its right (efectos::pedirVista). The same line now divides the model inside
+   the game, at the same place and with the same sides: SpatialHub's own renderer through the file its layer looks at
+   (neural_plugin_ctl.h, writeLine), Neural Forge through its channel alone (neural_forge_ctl.h, line), which shows where
+   Neural Forge composes its edit. On unless `neural_compare_line = no` (the tab's «COMPARAR»).
+   Who renders in the game under the panel, as far as the line goes: 0 nobody, 1 ours, 2 Neural Forge */
+static int neuralLineWho() {
+  if (g_juegoDelPanel.empty() || g_sobreVideo) return 0;
+  if (!neuralown::installedLibrary().empty() && neuralown::read(g_juegoDelPanel).enabled) return 1;
+  return !nfctl::cli().empty() && nfctl::status().alive ? 2 : 0;
+}
+/* the line would divide the model now, and something of it would be seen */
+static bool neuralLineActs() {
+  const int who = neuralLineWho();
+  return who != 0 && neuralLineChosen() && (who == 1 || nfctl::comparePaints(nfctl::nowOf(nfctl::status())));
+}
+/* see preferencias.h */
+void neuralPreviewLine(bool shown, float split) {
+  static bool chosen = true, ownOn = false;
+  static float ownAt = -1.0f;
+  static double ownWritten = -10.0, forgeSent = -10.0;
+  const double now = monotonicSeconds();
+  if (now - g_neuralLineLooked >= 1.0) chosen = neuralLineChosen(), g_neuralLineLooked = now;
+  const int who = shown && chosen ? neuralLineWho() : 0;
+  /* ours: a small file, written when the line moves and once a second (not written for 2.5 s, it stops counting) */
+  if (who == 1) {
+    if (split != ownAt || now - ownWritten >= 1.0) neuralown::writeLine(split), ownAt = split, ownWritten = now;
+    if (!ownOn) std::printf("[neural-plugin] the preview's line divides the model too, at %.3f\n", (double)split), std::fflush(stdout);
+    ownOn = true;
+  } else if (ownOn) {
+    neuralown::dropLine(), ownOn = false, ownAt = -1.0f;
+    std::printf("[neural-plugin] the preview's line is gone: the game's own compare again\n"), std::fflush(stdout);
+  }
+  /* Neural Forge's: each value is a run of its command line, so not at every pixel the line moves */
+  if (who == 2 ? now - forgeSent >= 0.15 : !nfctl::lineSent().empty()) {
+    const bool was = !nfctl::lineSent().empty();
+    if (nfctl::line(g_juegoDelPanel, who == 2, split)) {
+      forgeSent = now;
+      if (was != (who == 2))
+        std::printf("[neural-forge] the preview's line %s\n", who == 2 ? "divides the model too: its wipe in the running game's channel alone" : "is gone: what is saved is back in the channel"),
+            std::fflush(stdout);
+    }
+  }
+}
+
 static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const std::vector<Juego> &juegos) {
   /* (v1.18) in two halves (Rodolfo: «divide the effect space at the bottom half into two parts, in half», «el menu normal
      se queda asi mitad y mitad»): on the left the list's effects with their settings; on the right, adding and the public
@@ -4973,15 +5158,19 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   int lado = 0;
   /* (v1.25) with ShaderBeam's debug view in sight (`vistaHaz`), the column only carries ShaderBeam's part (and the page
      selector, to leave): the rest of the tab keeps quiet */
-  bool callar = previa && st.vistaHaz && g_efectosPagina == 1;
+  const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;   /* empty: everybody's */
+  const bool specificGame = isGameEffectTarget(app);
+  /* (2.7.0) the two kinds, each in its tab (g_efectosTab): only the games have neural rendering */
+  const bool kinds = app.empty() || specificGame;
+  const int tab = kinds && g_efectosTab == 1 ? 1 : 0;
+  st.subPage = tab, st.vistaNeural = false;
+  bool callar = previa && st.vistaHaz && g_efectosPagina == 1 && tab == 0;
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     if (callar) return;
     if (st.marco && !previa) it.lado = lado;
     st.items.push_back(std::move(it));
     ids.push_back(id);
   };
-  const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;   /* empty: everybody's */
-  const bool specificGame = isGameEffectTarget(app);
   /* Each context has its own named library. A game's editor can also load shared game profiles. */
   auto profileRows = [&](const std::string &owner, bool own) {
     const std::vector<std::string> nombres = efectos::perfiles(owner);
@@ -5028,6 +5217,50 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     pon(back, "efx:volver");
     filasHaz(beam, false, pon);
     profileRows(efectos::kDesktop, false);
+    return;
+  }
+  /* (2.7.0) its two tabs, first of all: the controller changes them with LB and RB, as Fondos' (panel_ajustes.cpp looks for this
+     row at the top) */
+  if (kinds) {
+    Hud::ItemPanel tabs;
+    tabs.tipo = Hud::ItemPanel::Opciones, tabs.tabs = true;
+    tabs.opciones = {idioma::tr("Efectos de shader"), idioma::tr("Renderizado neuronal")};
+    tabs.elegido = tab;
+    pon(tabs, "efx:tab");
+  }
+  /* with the panel over a game, whether its preview line divides the model too: the signs at the line's foot say so */
+  st.vistaNeural = kinds && neuralLineActs();
+  if (tab == 1) {
+    /* neural rendering: whose it is, the way to the other's, and its rows (filasNeural). Nothing of the shaders' */
+    st.efectosPuestos = efectos::cargar(app).puestos;   /* the preview goes on painting them, and says whether they are off */
+    g_hazALaVista = false, g_debugOnlyInColumn = false;
+    const std::string name = app.empty() ? std::string() : nombreDeJuego(juegos, app);
+    Hud::ItemPanel head;
+    head.tipo = Hud::ItemPanel::Seccion;
+    head.rotulo = app.empty() ? std::string(idioma::tr("RENDERIZADO NEURONAL · TODOS LOS JUEGOS")) : idioma::trf("RENDERIZADO NEURONAL · {}", {name});
+    head.nota = neuralSaid(app, specificGame);
+    pon(head, "");
+    if (specificGame) {
+      const bool own = !nfctl::saved(app).game.empty() || neuralown::read(app).own;
+      Hud::ItemPanel b;
+      b.tipo = Hud::ItemPanel::Boton, b.rotulo = name;
+      b.nota = idioma::tr(own ? "Este juego tiene sus propios ajustes" : "Como todos los juegos: lo que cambies aquí será solo de este");
+      b.valorTexto = idioma::tr("Todos los juegos"), b.valor = true;
+      pon(b, "efx:volver");
+    } else {
+      Hud::ItemPanel n0;
+      n0.tipo = Hud::ItemPanel::Nota, n0.rotulo = idioma::tr("Lo de cada juego que no tenga sus propios ajustes");
+      pon(n0, "");
+      if (!g_juegoDelPanel.empty()) {   /* over a game: a button to its own */
+        const bool own = !nfctl::saved(g_juegoDelPanel).game.empty() || neuralown::read(g_juegoDelPanel).own;
+        Hud::ItemPanel j;
+        j.tipo = Hud::ItemPanel::Boton, j.rotulo = idioma::trf("Renderizado neuronal de {}", {nombreDeJuego(juegos, g_juegoDelPanel)});
+        j.nota = idioma::tr(own ? "Este juego tiene sus propios ajustes" : "Como todos los juegos");
+        j.valorTexto = idioma::tr("Abrir"), j.valor = true;
+        pon(j, "efx:abrir:" + g_juegoDelPanel);
+      }
+    }
+    filasNeural(app, specificGame, previa || !st.marco, pon, [&](int half) { lado = half; });
     return;
   }
   /* (2.2) no «Vista previa» checkbox (before v2.2 it took the panel to its column): with the panel over a game's or a video's 3D, the
@@ -5144,8 +5377,6 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     }
     pon(w, "efx:donde:" + app);
   }
-  /* (2.6.22) the neural rendering of the game, next to where its effects run: for all the games and for each game */
-  if (app.empty() || specificGame) filasNeural(app, specificGame, pon);
   if (specificGame && a.propio) {
     Hud::ItemPanel t;
     t.tipo = Hud::ItemPanel::Boton, t.rotulo = idioma::tr("Volver a los de todos los juegos");
@@ -5539,6 +5770,10 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
     }
     g_perfilBorrar.clear();
     if (aviso) *aviso = idioma::trf("perfil «{}» puesto", {n});
+    return true;
+  }
+  if (que == "tab" || que == "tab_step") {   /* (2.7.0) shader effects or neural rendering; the controller's LB and RB go round */
+    g_efectosTab = que == "tab" ? (sub == 1 ? 1 : 0) : 1 - (g_efectosTab == 1 ? 1 : 0);
     return true;
   }
   if (que == "pagina") {   /* (v1.18) ReShade shaders or other effects */
