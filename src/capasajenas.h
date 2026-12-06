@@ -49,7 +49,8 @@ struct Estado {
   bool operator==(const Estado &o) const {
     return menuVkd == o.menuVkd && hudVkd == o.hudVkd && fpsVkd == o.fpsVkd && mangohud == o.mangohud && mako == o.mako &&
            exe == o.exe && fgHost == o.fgHost && launched.known == o.launched.known && launched.insideGamescope == o.launched.insideGamescope &&
-           launched.path == o.launched.path && launched.makoOut == o.launched.makoOut && launched.neuralForge == o.launched.neuralForge;
+           launched.path == o.launched.path && launched.makoOut == o.launched.makoOut && launched.neuralForge == o.launched.neuralForge &&
+           launched.effectsInGame == o.launched.effectsInGame;
   }
 };
 

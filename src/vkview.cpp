@@ -1983,6 +1983,9 @@ struct Reescalado {
   std::future<std::pair<reescala::Votos, std::string>> cuenta;
 };
 static Reescalado g_reescala;
+/* (2.6.20) the game under the viewer was launched with its ReShade effects inside it (vkDaedalus's or vkBasalt's layer with
+   SpatialHub's config, launch_decision.h): the viewer then applies none, or they would go twice. ShaderBeam stays here */
+static bool g_effectsInGame = false;
 
 /* (v1.18) what the layer's counter counts, below MAKO (capa/protocolo.h, OdvkFgCuenta): the region of the running game, and
    its real and generated frames per second, taken from the two counts each second. False if there is none */
@@ -6503,9 +6506,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static std::string firmaRsEf;
         /* (v1.18) ShaderHub's performance mode, which can be changed live (its button, or Ajustes) */
         static int rendEf = -1;
+        static bool inGameEf = false;
         const bool rendAhora = esShaderHub && shaderhub::rendimiento();
-        if ((int)mediaEffectsAllowed != juegoEf || f != firmaEf || app != appEf || (rendAhora ? 1 : 0) != rendEf || g_reescala.firma != firmaRsEf) {
-          juegoEf = (int)mediaEffectsAllowed, firmaEf = f, appEf = app, rendEf = rendAhora ? 1 : 0, firmaRsEf = g_reescala.firma;
+        const bool inGameNow = g_effectsInGame && !forzado && !esVideoEf;
+        if ((int)mediaEffectsAllowed != juegoEf || f != firmaEf || app != appEf || (rendAhora ? 1 : 0) != rendEf || g_reescala.firma != firmaRsEf ||
+            inGameNow != inGameEf) {
+          juegoEf = (int)mediaEffectsAllowed, firmaEf = f, appEf = app, rendEf = rendAhora ? 1 : 0, firmaRsEf = g_reescala.firma, inGameEf = inGameNow;
 #ifdef HAVE_ORT
           if (shRend != rendAhora) {
             hiloRed.esperar();
@@ -6523,6 +6529,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           ui.hud.state().p2dRendimiento = rendAhora;
           efectos::Ajustes aj = mediaEffectsAllowed ? efectos::cargar(app) : efectos::Ajustes{};
           if (esShaderHub && !shaderhub::kDepthConverter) efectos::apagarLosDeProfundidad(aj);
+          if (inGameNow) {
+            aj.puestos = false, aj.lista.clear();
+            std::printf("[efectos] the game runs its effects inside it (its layer): none here\n");
+          }
           ui.hud.state().efectosPuestos = mediaEffectsAllowed && aj.puestos;
           /* (v1.18) the videos' upscaling (if it has to be upscaled: with a signature), the first of the chain and apart
              from the effects' switch: with them off it runs alone */
@@ -10009,6 +10019,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         tAjenas = ahoraA;
         ajenas::Estado e;
         pid_t pidVentana = 0;   /* (v1.27) that of the game's window, for what is further below too */
+        g_effectsInGame = false;
         if (sobreJuego(ui)) {
           pid_t pid = 0;
 #ifdef HAVE_WAYLAND_WM
@@ -10018,6 +10029,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
           e = ajenas::mirar(pid);
           pidVentana = pid;
+          g_effectsInGame = e.launched.effectsInGame;
           /* (v1.18) MAKO's real and generated frames, from the layer's counter */
           Hud::State::Fg &fgC = ui.hud.state().fg;
           const long antes = std::lround(fgC.reales) * 100000 + std::lround(fgC.generados);
