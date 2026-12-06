@@ -36,6 +36,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Al quitar un efecto con su aspa, un segundo clic en la misma aspa mandaba su archivo .fx a la papelera de los efectos: así desapareció LUT-RA. Ahora esa fila solo ofrece **Deshacer** (vuelve a su sitio con sus valores) y quitar de una lista nunca toca archivos.
 - Borrar el archivo es un botón aparte, «Borrar archivo», que pide confirmación. Lo borrado queda en la nueva sección **Papelera de los efectos**, con **Recuperar**, que lo devuelve a su carpeta.
 
+### Renderizado neuronal en la otra pantalla (una a la vez)
+
+- El renderizado neuronal del visor también sirve en el CRT o en cualquier otra pantalla que muestre el visor, con sus propios ajustes por monitor. Hasta que los cambies, esa pantalla toma el aspecto del monitor 3D, pero no su interruptor.
+- Solo una pantalla a la vez: si lo enciendes en una, se apaga en la otra y el hub avisa con «Renderizado neuronal: ahora en …». Cada pasada cuesta de 4 a 28 ms por cuadro 4K.
+- En otra pantalla empieza a un tamaño que cabe en su refresco (en el CRT de 1600×1200, dos tercios: unos 0,85 Mpx).
+
 ### La pestaña Gamepad solo con el mando
 
 - La pestaña Gamepad del hub sale solo si lo abriste con el mando (o cuando lo usas con el hub abierto), y tiene su propio icono como las demás.

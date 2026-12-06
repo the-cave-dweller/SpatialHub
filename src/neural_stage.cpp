@@ -151,7 +151,8 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
      while some content has the pass on: with all of it off nothing is looked at */
   if (changed)   /* what is on, as the file says now (the module is told below) */
     for (int c = 0; c < 3; c++)
-      enabled_[c] = neuralviewer::parse(configText_, neuralviewer::sectionOf(c, c == neuralviewer::Game ? gameKey : std::string())).enabled;
+      enabled_[c] = neuralviewer::parse(configText_, neuralviewer::sectionOf(c, c == neuralviewer::Game ? gameKey : std::string(),
+                                                                          c == neuralviewer::Desktop ? std::string() : screen_)).enabled;
   const bool any = enabled_[0] || enabled_[1] || enabled_[2];
   const std::string aside = any ? neuralviewer::inGame(content == neuralviewer::Game ? gameKey : std::string(), gamePid) : std::string();
   changed = changed || aside != aside_;
@@ -163,7 +164,7 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
   }
   configured_ = true, aside_ = aside, gameKey_ = gameKey, settingsSerial_++;
   for (int c = 0; c < 3; c++) {
-    const std::string section = neuralviewer::sectionOf(c, c == neuralviewer::Game ? gameKey : std::string());
+    const std::string section = neuralviewer::sectionOf(c, c == neuralviewer::Game ? gameKey : std::string(), c == neuralviewer::Desktop ? std::string() : screen_);
     const neuralviewer::Settings s = neuralviewer::parse(configText_, section);
     enabled_[c] = s.enabled, history_[c] = s.history != 0;
     plugin_->configure(self_, (uint32_t)c, neuralviewer::moduleLines(configText_, section, aside).c_str());

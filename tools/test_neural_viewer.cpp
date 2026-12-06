@@ -5,6 +5,7 @@
 //   c++ -std=c++17 -O2 tools/test_neural_viewer.cpp -o /tmp/test_neural_viewer && /tmp/test_neural_viewer
 #include "../src/neural_viewer_host.h"
 
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 
@@ -160,6 +161,29 @@ int main() {
     put(root + "/state/neural-status-99", "pid = 99\napp = 730390\nclosing = 0\nholding = 1\n");
     require(inGame("", 0) == "ours:730390", "a game holds: " + inGame("", 0));
     system(("rm -rf '" + root + "'").c_str());
+    /* (2.7.5) per screen and one screen at a time */
+    {
+      const std::string crt = "SNY-0abc-12345678";
+      require(sectionOf(Video, {}, crt) == "video@" + crt && sectionOf(Game, "730390", crt) == "viewer:730390@" + crt, "screen section names");
+      require(screenOf("viewer:730390@" + crt) == crt && baseOf("viewer:730390@" + crt) == "viewer:730390" && screenOf("video").empty(), "screen of a section");
+      Settings odyssey = starting(Video);
+      odyssey.enabled = true, odyssey.intensity = 1.4f;
+      require(write("video", odyssey), "write the 3D monitor's videos");
+      Settings onCrt = read(sectionOf(Video, {}, crt));
+      require(!onCrt.enabled && !onCrt.own && std::fabs(onCrt.intensity - 1.4f) < 0.01f, "another screen takes the look, never the switch");
+      Settings first = startingOn(Video, 1600, 1200);
+      require(first.modelResolution < 1.0f && 1600.0 * first.modelResolution * 1200.0 * first.modelResolution <= 1.2e6, "the CRT's first size fits its refresh");
+      first.enabled = true;
+      std::vector<std::string> others;
+      require(write(sectionOf(Video, {}, crt), first, nullptr, &others), "write the CRT's");
+      require(others.size() == 1 && others[0].empty(), "the 3D monitor is named as turned off");
+      require(!read("video").enabled && read(sectionOf(Video, {}, crt)).enabled && read(sectionOf(Video, {}, crt)).own, "one screen at a time");
+      Settings back = read("video");
+      back.enabled = true;
+      others.clear();
+      require(write("video", back, nullptr, &others) && others.size() == 1 && others[0] == crt, "and back to the 3D monitor");
+      require(read("video").enabled && !read(sectionOf(Video, {}, crt)).enabled, "the CRT went off");
+    }
     std::printf("test_neural_viewer: ok\n");
     return 0;
   } catch (const std::exception &e) {

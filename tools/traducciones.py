@@ -2242,6 +2242,7 @@ T = {
 "Recuperar": ("Restore", "Récupérer", "Wiederherstellen", "恢复", "復元"),
 "{} vuelve a la lista": ("{} is back in the list", "{} revient dans la liste", "{} ist wieder in der Liste", "{} 已回到列表", "{} がリストに戻りました"),
 "{} vuelve a la carpeta: añádelo a la lista para usarlo": ("{} is back in the folder: add it to the list to use it", "{} revient dans le dossier : ajoutez-le à la liste pour l'utiliser", "{} ist wieder im Ordner: füge sie zur Liste hinzu, um sie zu nutzen", "{} 已回到文件夹：将其添加到列表即可使用", "{} がフォルダーに戻りました。使うにはリストに追加してください"),
+"Renderizado neuronal: ahora en {}": ("Neural rendering: now on {}", "Rendu neuronal : maintenant sur {}", "Neuronales Rendering: jetzt auf {}", "神经渲染：现在在 {}", "ニューラルレンダリング：現在 {}"),
 }
 
 from traducciones_ru import RU

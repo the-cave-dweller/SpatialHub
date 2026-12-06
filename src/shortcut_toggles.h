@@ -54,7 +54,8 @@ inline Result toggleEffects(Content content, const std::string &app) {
   return r;
 }
 
-inline Result toggleNeural(Content content, const std::string &app) {
+/* `screen`: the viewer's screen key for a video (empty: the 3D monitor); the desktop is always the 3D monitor's */
+inline Result toggleNeural(Content content, const std::string &app, const std::string &screen = std::string()) {
   Result r;
   std::string err;
   if (content == Content::Game && !app.empty()) {
@@ -64,13 +65,16 @@ inline Result toggleNeural(Content content, const std::string &app) {
     r.ok = neuralown::write(app, s, &err);
     r.log = std::string("in-game neural rendering of ") + app + (r.on ? " on" : " off");
   } else {
-    const std::string section = neuralviewer::sectionOf(content == Content::Desktop ? neuralviewer::Desktop : neuralviewer::Video);
+    const std::string section = neuralviewer::sectionOf(content == Content::Desktop ? neuralviewer::Desktop : neuralviewer::Video, std::string(),
+                                                        content == Content::Desktop ? std::string() : screen);
     neuralviewer::Settings s = neuralviewer::read(section);
     if (!s.own) s = neuralviewer::starting(content == Content::Desktop ? neuralviewer::Desktop : neuralviewer::Video);
     s.enabled = !s.enabled;
     r.on = s.enabled;
-    r.ok = neuralviewer::write(section, s, &err);
+    std::vector<std::string> others;
+    r.ok = neuralviewer::write(section, s, &err, &others);
     r.log = "the viewer's neural pass [" + section + "]" + (r.on ? " on" : " off");
+    if (!others.empty()) r.log += " (turned off on the other screen: one at a time)";
   }
   r.said = r.ok ? std::string(idioma::tr(r.on ? "Renderizado neuronal encendido" : "Renderizado neuronal apagado"))
                 : idioma::trf("no se pudo guardar: {}", {err});

@@ -454,6 +454,7 @@ void printTuning(const VkUi &ui, const char *what) {
    detached so that it lives on its own, and pressing the gear again closes it. The pill's gear opens it and, since v0.94,
    the viewer itself when it is asked for the converter and there is no depth network to load. */
 static std::string g_pantallaVisor;   /* (v1.18) the viewer's output: the pill's veil and the panel go on the same one */
+static std::string g_neuralScreenKey;   /* (2.7.5) its key for the neural pass's own sections; empty on the 3D monitor */
 static std::string g_beamDesktopVrr;
 /* (2.6.20) Offload (offload.h), for the state the panel reads: the card the viewer opened on instead of the monitor's (empty:
    the monitor's), and Weft's analysis on another card as «name · ms a flow takes · flows that came · flows that did not» */
@@ -2697,7 +2698,7 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
                          : (forzado || ui.esJuego == 1) ? shortcuttoggles::Content::Game : shortcuttoggles::Content::Video;
     const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado)) : ui.appJuego;
     const shortcuttoggles::Result r = accion == "efectos" ? shortcuttoggles::toggleEffects(content, app)
-                                                          : shortcuttoggles::toggleNeural(content, app);
+                                                          : shortcuttoggles::toggleNeural(content, app, g_neuralScreenKey);
     avisoAtajo(ui, r.said);
     std::printf("[efectos] shortcut (%s): %s\n", origen, r.log.c_str());
     std::fflush(stdout);
@@ -4726,6 +4727,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      the edit along their own flow: one run of the network per SOURCE frame. What the viewer is over says whose settings
      hold: the desktop's, a video's or a game's (SPATIALHUB_NEURAL_VIEWER_CONTENT says it for a test) */
   if (neuralStage.start(dev)) wv.setNeuralStage(&neuralStage);
+  {   /* (2.7.5) the screen's own settings on any screen but the 3D monitor (the CRT, a second monitor) */
+    const auto displays = pantallas::lista();
+    bool is3d = false;
+    for (const pantallas::Pantalla &p : displays)
+      if (p.conector == g_pantallaVisor) is3d = p.clase == pantallas::Con3D;
+    const std::string key = is3d || g_pantallaVisor.empty() ? std::string() : pantallas::keyOf(g_pantallaVisor, displays);
+    neuralStage.setScreen(key);
+    g_neuralScreenKey = key;
+    if (!key.empty()) std::printf("[neural-viewer] on %s: this screen's own sections (@%s)\n", g_pantallaVisor.c_str(), key.c_str()), std::fflush(stdout);
+  }
   auto neuralContent = [&]() -> int {
     static const int forced = [] {
       const char *e = std::getenv("SPATIALHUB_NEURAL_VIEWER_CONTENT");

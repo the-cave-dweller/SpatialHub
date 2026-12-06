@@ -4777,17 +4777,24 @@ static std::string neuralViewerSignature() {
                 n.networkSize.c_str(), n.networkMs, n.passMs, n.history.c_str());
   return b;
 }
+/* (2.7.5) the screen chosen at the top of the panel, for the viewer's pass: empty on the 3D monitor, its key on any other (the CRT,
+   a second monitor), with its name for the notices. pantallasAlPanel sets them */
+std::string g_neuralScreen, g_neuralScreenName, g_neural3dName;
+int g_neuralScreenW = 0, g_neuralScreenH = 0;
 static std::string neuralViewerSection(const std::string &app) {
-  if (app == efectos::kVideos) return neuralviewer::kSections[neuralviewer::Video];
-  if (app == efectos::kDesktop) return neuralviewer::kSections[neuralviewer::Desktop];
-  return neuralviewer::sectionOf(neuralviewer::Game, app);
+  if (app == efectos::kVideos) return neuralviewer::sectionOf(neuralviewer::Video, {}, g_neuralScreen);
+  if (app == efectos::kDesktop) return neuralviewer::sectionOf(neuralviewer::Desktop);   /* Full 3D: the 3D monitor's alone */
+  return neuralviewer::sectionOf(neuralviewer::Game, app, g_neuralScreen);
 }
-static int neuralViewerContentOf(const std::string &section) {
+static int neuralViewerContentOf(const std::string &sectionWithScreen) {
+  const std::string section = neuralviewer::baseOf(sectionWithScreen);
   return section == neuralviewer::kSections[neuralviewer::Desktop] ? neuralviewer::Desktop
          : section == neuralviewer::kSections[neuralviewer::Video] ? neuralviewer::Video : neuralviewer::Game;
 }
-/* whose profiles a section's page keeps: the desktop's, the videos', every game's through the viewer, or a game's own */
-static std::string neuralViewerOwner(const std::string &section) {
+/* whose profiles a section's page keeps: the desktop's, the videos', every game's through the viewer, or a game's own (the same
+   on every screen) */
+static std::string neuralViewerOwner(const std::string &sectionWithScreen) {
+  const std::string section = neuralviewer::baseOf(sectionWithScreen);
   if (section.rfind("viewer:", 0) == 0) return neuralprofiles::ownerOf(section.substr(7));
   return neuralViewerContentOf(section) == neuralviewer::Game ? std::string(neuralprofiles::kEveryone) : section;
 }
@@ -6160,7 +6167,9 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
           if (aviso) *aviso = idioma::trf("No se puede encender en el visor: {}", {cannot});
           return false;
         }
-        if (!v.own) v = neuralviewer::starting(neuralViewerContentOf(section));
+        if (!v.own)
+          v = neuralviewer::screenOf(section).empty() ? neuralviewer::starting(neuralViewerContentOf(section))
+                                                      : neuralviewer::startingOn(neuralViewerContentOf(section), g_neuralScreenW, g_neuralScreenH);
       }
       v.enabled = !v.enabled;
     } else if (name == "nv_preset") {
@@ -6204,7 +6213,19 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       return false;
     }
     std::string why;
-    if (neuralviewer::write(section, v, &why)) return true;
+    std::vector<std::string> others;
+    if (neuralviewer::write(section, v, &why, &others)) {
+      /* (2.7.5) one screen at a time: the others that had it went off */
+      if (!others.empty()) {
+        const std::string here = neuralviewer::screenOf(section).empty() ? g_neural3dName : g_neuralScreenName;
+        std::string offList;
+        for (const std::string &o : others) offList += (offList.empty() ? "" : ", ") + (o.empty() ? std::string("3D") : o);
+        std::printf("[neural-viewer] turned on for %s; turned off on: %s (one screen at a time)\n", here.c_str(), offList.c_str());
+        std::fflush(stdout);
+        if (aviso) *aviso = idioma::trf("Renderizado neuronal: ahora en {}", {here});
+      }
+      return true;
+    }
     if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
     return false;
   }
@@ -6531,6 +6552,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     if (viewerPage) {   /* (2.7.5) the videos' own page (the desktop's is above, with its own layout) */
       Hud::ItemPanel head;
       head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("RENDERIZADO NEURONAL · VÍDEOS");
+      if (!g_neuralScreen.empty()) head.rotulo += " · " + g_neuralScreenName;   /* (2.7.5) this screen's own, not the 3D monitor's */
       head.nota = idioma::tr(neuralviewer::read(neuralViewerSection(app)).enabled ? "SpatialHub · En el visor" : "apagado");
       pon(head, "");
       if (!g_sobreVideo) {
@@ -7502,6 +7524,12 @@ static void pantallasAlPanel(Hud::State &st) {
   st.puerto3d = std::any_of(v.begin(), v.end(), canBePorted);
   st.puerto3dArmado = st.puerto3d && g_puertoHasta > ::time(nullptr);
   st.sin3D = !v.empty() && v[(size_t)g_pantallaElegida].clase != pantallas::Con3D;
+  g_neuralScreen = st.sin3D ? pantallas::keyOf(v[(size_t)g_pantallaElegida].conector, v) : std::string();
+  g_neuralScreenName = v.empty() ? std::string() : v[(size_t)g_pantallaElegida].rotulo();
+  g_neuralScreenW = v.empty() ? 0 : v[(size_t)g_pantallaElegida].ancho, g_neuralScreenH = v.empty() ? 0 : v[(size_t)g_pantallaElegida].alto;
+  g_neural3dName.clear();
+  for (const pantallas::Pantalla &p : v)
+    if (p.clase == pantallas::Con3D && g_neural3dName.empty()) g_neural3dName = p.rotulo();
   /* (2.0) Full 3D mode: with the 3D monitor chosen, and only where it can be done */
   static const bool canFull3d = [] {
     const char *fake = std::getenv("ODYSSEYVK_ENTORNO_PRUEBA");

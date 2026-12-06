@@ -14,6 +14,11 @@
            [viewer]              a game through the viewer, every game; [viewer:<Steam id>] a game's own, over it
        Rodolfo's rule: the desktop and videos have their OWN settings and profiles, never a game's. Nothing is taken from
        [default] or from a game's in-game section. A section that was never written is off;
+     - (2.7.5) PER SCREEN. Those sections are the 3D monitor's. Any other screen the viewer drives (the CRT on the RTX 5080, a
+       second monitor) has its own, the same names with `@<its key>` (pantallas::keyOf: maker, product and EDID serial), as
+       [video@DEL-a0f1-12345678] or [viewer:730390@…]. Until one is written it takes the 3D monitor's look, never its switch.
+       And ONE SCREEN AT A TIME (Rodolfo): each pass costs ~4–28 ms per 4K frame, so turning a screen on turns the others off
+       (write() says which);
      - what the module says of itself: its status file, next to the layer module's (neural_switch.h);
      - THE OTHER RULE: never two neural passes on one picture. inGame() says whether a renderer inside the game acts on the
        frames the viewer shows (ours: the layer module's status says `holding`; Neural Forge: neural_where.h's thread),
@@ -22,6 +27,7 @@
    The module itself is opened and called by neural_stage.h, which is the part with Vulkan. */
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -40,10 +46,21 @@ namespace neuralviewer {
 
 enum Content { Desktop = 0, Video = 1, Game = 2 };
 inline constexpr const char *kSections[3] = {"desktop", "video", "viewer"};
-/* a page's section: the content's own, or a game's own over [viewer] */
-inline std::string sectionOf(int content, const std::string &app = std::string()) {
+/* a page's section: the content's own, or a game's own over [viewer]; on a screen other than the 3D monitor, `screen` is its key */
+inline std::string sectionOf(int content, const std::string &app = std::string(), const std::string &screen = std::string()) {
   const int c = std::max(0, std::min(2, content));
-  return c == Game && !app.empty() ? std::string("viewer:") + app : std::string(kSections[c]);
+  return (c == Game && !app.empty() ? std::string("viewer:") + app : std::string(kSections[c])) + (screen.empty() ? std::string() : "@" + screen);
+}
+/* (2.7.5) a section's screen (empty: the 3D monitor's) and its name without it */
+inline std::string screenOf(const std::string &section) {
+  const size_t at = section.find('@');
+  return at == std::string::npos ? std::string() : section.substr(at + 1);
+}
+inline std::string baseOf(const std::string &section) { return section.substr(0, section.find('@')); }
+/* whether a section of neural.conf is one of the viewer's (the others are the in-game ones: [default], [<appid>]) */
+inline bool viewerSection(const std::string &section) {
+  const std::string b = baseOf(section);
+  return b == kSections[Desktop] || b == kSections[Video] || b == kSections[Game] || b.rfind("viewer:", 0) == 0;
 }
 
 /* a section's settings. What a line does not say is what the module does without it (its own defaults) */
@@ -79,6 +96,21 @@ inline Settings starting(int content) {
   return s;
 }
 
+/* (2.7.5) the first settings on a screen other than the 3D monitor (the CRT, a second monitor) of w x h: the largest of the
+   network's sizes whose picture stays near 1.2 Mpx, about 7 ms on the RTX 5080, so that the pass fits a 75 Hz refresh (13.3 ms)
+   with room for the rest of the frame. Measured on the 4090: 3.7 Mpx 13.5 ms (COORDINACION-IA, hito 2) */
+inline Settings startingOn(int content, int w, int h) {
+  Settings s = starting(content);
+  if (w <= 0 || h <= 0) return s;
+  for (float r : neuralown::kResolutions)
+    if ((double)w * r * (double)h * r <= 1.2e6) {
+      s.modelResolution = r;
+      break;
+    }
+  if ((double)w * s.modelResolution * (double)h * s.modelResolution > 1.2e6) s.modelResolution = neuralown::kResolutions[4];
+  return s;
+}
+
 inline void take(Settings &s, const neuralown::Lines &lines) {
   for (const auto &[k, v] : lines) {
     const auto yes = [&] { return !(v == "0" || v == "no" || v == "off" || v.empty()); };
@@ -110,15 +142,25 @@ inline void take(Settings &s, const neuralown::Lines &lines) {
 inline neuralown::Lines linesOf(const std::string &text, const std::string &section, bool *own = nullptr) {
   neuralown::Lines out;
   const std::vector<neuralown::Section> all = neuralown::sections(text);
-  const bool game = section.rfind("viewer:", 0) == 0;
+  const std::string screen = screenOf(section), base = baseOf(section);
+  const bool game = base.rfind("viewer:", 0) == 0;
   if (own) *own = false;
-  for (const neuralown::Section &sec : all)
-    if (game && sec.name == kSections[Game]) out.insert(out.end(), sec.lines.begin(), sec.lines.end());
-  for (const neuralown::Section &sec : all)
-    if (sec.name == section) {
-      out.insert(out.end(), sec.lines.begin(), sec.lines.end());
-      if (own) *own = true;
-    }
+  /* (2.7.5) another screen: first the 3D monitor's look, without its switch */
+  const auto add = [&](const std::string &name, bool switchToo, bool mine) {
+    for (const neuralown::Section &sec : all)
+      if (sec.name == name) {
+        for (const auto &kv : sec.lines)
+          if (switchToo || kv.first != "enabled") out.push_back(kv);
+        if (mine && own) *own = true;
+      }
+  };
+  const bool here = screen.empty();
+  if (game) add(kSections[Game], here, false);
+  add(base, here, here);
+  if (!here) {
+    if (game) add(std::string(kSections[Game]) + "@" + screen, true, false);
+    add(section, true, true);
+  }
   return out;
 }
 inline Settings parse(const std::string &text, const std::string &section) {
@@ -209,10 +251,27 @@ inline Settings read(const std::string &section) {
   std::string t;
   return neuralown::readFile(neuralown::configPath(), &t) ? parse(t, section) : Settings{};
 }
-inline bool write(const std::string &section, const Settings &s, std::string *err = nullptr) {
+/* (2.7.5) one screen at a time: with `s` on, the viewer's sections of every other screen that are on go off. `others` gets
+   those screens' keys (empty string: the 3D monitor) */
+inline bool write(const std::string &section, const Settings &s, std::string *err = nullptr, std::vector<std::string> *others = nullptr) {
   std::string before;
   neuralown::readFile(neuralown::configPath(), &before);
-  return neuralown::writeWhole(withSection(before, section, s), err);
+  std::string text = withSection(before, section, s);
+  if (s.enabled) {
+    const std::string screen = screenOf(section);
+    for (const neuralown::Section &sec : neuralown::sections(text)) {
+      if (!viewerSection(sec.name) || screenOf(sec.name) == screen) continue;
+      bool on = false;
+      for (const auto &kv : sec.lines)
+        if (kv.first == "enabled") on = !(kv.second == "0" || kv.second == "no" || kv.second == "off" || kv.second.empty());
+      if (!on) continue;
+      Settings off = parse(text, sec.name);
+      off.enabled = false;
+      text = withSection(text, sec.name, off);
+      if (others && std::find(others->begin(), others->end(), screenOf(sec.name)) == others->end()) others->push_back(screenOf(sec.name));
+    }
+  }
+  return neuralown::writeWhole(text, err);
 }
 
 /* ---- the module ---- */

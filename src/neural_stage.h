@@ -48,6 +48,11 @@ public:
   /* the settings and who acts inside the game: called with every source frame and once a turn; it looks at the file once a
      second. `content`: neuralviewer::Content, or -1 while it is not known what the viewer is over */
   void look(int content, const std::string &gameKey, long gamePid, double now);
+  /* (2.7.5) the screen this viewer shows on: empty for the 3D monitor, its key (pantallas::keyOf) for any other, whose own
+     sections of neural.conf it then reads (neural_viewer_host.h) */
+  void setScreen(const std::string &key) {
+    if (key != screen_) screen_ = key, configured_ = false;
+  }
   /* this content's pass would record now: on, and not standing aside */
   bool wants(int content) const { return running() && content >= 0 && content < 3 && enabled_[content] && aside_.empty(); }
   /* the settings or the aside changed since the caller last asked: a picture that stands still is to be made again */
@@ -107,4 +112,5 @@ private:
   long configStamp_ = -1;
   uint64_t settingsSerial_ = 0;
   bool configured_ = false;
+  std::string screen_;   /* (2.7.5) see setScreen */
 };
