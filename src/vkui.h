@@ -131,6 +131,9 @@ public:
     int fondo = 0;
     bool centrado = false;
     std::vector<int> estadosOpc;   /* Desplegable; (v1.86) and Opciones: 2 = in grey, it cannot be chosen (its help says why) */
+    /* (2.7.5) an Opciones of frame generation: its first option is a power button (red off, the accent on) and the rest the
+       multipliers; `valor` = on, `elegido` = the multiplier kept (lit only while on) */
+    bool power = false;
     /* (v1.18) the ReShade effects (Rodolfo: «the shaders must have a toggle pill»): `pildora`, an Interruptor with the
        lozenge switch on the right instead of the checkbox; `talCual`, a Seccion with its label as it comes (CRT, not
        Crt) */

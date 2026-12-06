@@ -2098,6 +2098,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     if (fila == 0 && k <= 1) {
       bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video_activo",
                                        ui.youtube ? (k == 1 ? std::to_string(g.videoMult) : "0") : (k == 1 ? "si" : "no"), &err);
+      if (bien && ui.youtube) bien = ajuste::fijarEnServeConf(videoprofile::kFramesLast, std::to_string(g.videoMult), &err);   /* (2.7.5) kept for the power button */
       if (bien) g.videoPuesta = k == 1, g.aviso = idioma::tr(k == 1 ? "Generación encendida" : "Generación apagada");
     } else if (fila == 2 && k == 0) {   /* (2.7.5) x0: off, the multiplier kept (codes as the games': 0 off, m - 1 for xm) */
       bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video_activo", ui.youtube ? "0" : "no", &err);
@@ -2105,6 +2106,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     } else if (fila == 2 && k >= 1 && k <= (g.videoModelo == 1 ? fgpacing::kWeftMost - 1 : 3)) {   /* (2.7.5) x5 and x6 with Weft */
       bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video", std::to_string(k + 1), &err);
       if (bien && !ui.youtube && !g.videoPuesta) bien = ajuste::fijarEnServeConf("fg_video_activo", "si", &err);
+      if (bien && ui.youtube) bien = ajuste::fijarEnServeConf(videoprofile::kFramesLast, std::to_string(k + 1), &err);
       if (bien) g.videoMult = k + 1, g.videoPuesta = true, g.aviso = idioma::trf("Generación x{}", {std::to_string(k + 1)});
     } else if (fila == 1 && k <= 1) {   /* (2.6.17) who generates: MAKO FG's host or Weft, in the viewer */
       if (k == 0 && !g.generador) return;
@@ -2133,7 +2135,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     std::printf("[fg-video] menu: %s%s\n",
                 fila == 5 ? (k == 0 ? "Weft keeps to the multiplier" : k == 1 ? "Weft fills to the refresh" : "Weft fills to half the refresh") :
                 fila == 6 ? (k == 2 ? "Weft presents in FIFO, just in time" : k == 1 ? "Weft presents in Mailbox" : "Weft presents in FIFO") : fila == 1 ? (k == 1 ? "model Weft" : "model MAKO FG") :
-                fila == 4 ? "resolucion final del reescalado" : fila == 3 ? (k == 1 ? "reescalado encendido" : "reescalado apagado") : fila == 0 ? (k == 1 ? "encendida" : "apagada") : ("x" + std::to_string(k + 2)).c_str(),
+                fila == 4 ? "resolucion final del reescalado" : fila == 3 ? (k == 1 ? "reescalado encendido" : "reescalado apagado") : fila == 0 ? (k == 1 ? "encendida" : "apagada") : (k == 0 ? std::string("x0") : "x" + std::to_string(k + 1)).c_str(),
                 bien ? "" : (" · no se pudo guardar: " + err).c_str());
     std::fflush(stdout);
     g_fgVideoMirarYa = true;
@@ -2347,7 +2349,10 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
   if (hit >= Hud::HitFgOpcion0 && hit <= Hud::HitFgOpcionFin) {
     const int n = (int)hit - (int)Hud::HitFgOpcion0;
     /* (2.6.17) one in grey is in the menu to say why it cannot be chosen (the gamepad's ring reaches it): it does nothing */
-    if (ui.hud.fgOptionEnabled(n / 8, n % 8)) aplicarFg(ui, n / 8, n % 8);
+    if (!ui.hud.fgOptionEnabled(n / 8, n % 8)) return;
+    /* (2.7.5) the multiplier row's first button is generation's power: off and on again at the multiplier kept */
+    if (n / 8 == 2 && n % 8 == 0) aplicarFg(ui, 0, (st.fg.video ? st.fg.videoPuesta : st.fg.puesta) ? 0 : 1);
+    else aplicarFg(ui, n / 8, n % 8);
     return;
   }
   if (hit == Hud::HitFgFondo) return;
@@ -2660,16 +2665,18 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
       return;
     }
     const bool quiere = !g.puesta;
-    /* (v1.53) x0, x2, x3, x4 */
-    /* (2.7.5) with Weft as the game's model, up to x6 */
-    const int kNow = g.puesta ? g.multiplicador - 1 : 0, k = std::max(0, std::min(g.modelo == 2 ? fgpacing::kWeftMost - 1 : 3, kNow + (accion == "fg+" ? 1 : -1)));
+    /* (2.7.5) as the menu's row: End is its power button and PgUp/PgDn move between x2 and x6 (x4 with MAKO); off, they turn
+       generation on at the multiplier kept */
+    const int kNow = std::max(1, g.multiplicador - 1);
+    const int k = !g.puesta ? std::min(kNow, g.modelo == 2 ? fgpacing::kWeftMost - 1 : 3)
+                            : std::max(1, std::min(g.modelo == 2 ? fgpacing::kWeftMost - 1 : 3, kNow + (accion == "fg+" ? 1 : -1)));
     /* (v1.27) with the multiplier already at its cap (or at its floor) the key writes nothing. MEASURED in their log of 30
        Nov: with x4 set, the raise key repeated rewrote the profile ten times in two seconds; each one reloaded MAKO
        («updated configuration in place») and started the flow's test again */
     if (accion == "fg") aplicarFg(ui, 0, quiere ? 1 : 0);
-    else if (k != kNow) aplicarFg(ui, 2, k);
+    else if (k != kNow || !g.puesta) aplicarFg(ui, 2, k);
     /* what was left in the profile (aplicarFg reads it again); if MAKO did not accept it, its reason */
-    const bool hecho = accion == "fg" ? g.puesta == quiere : (g.puesta ? g.multiplicador - 1 : 0) == k;
+    const bool hecho = accion == "fg" ? g.puesta == quiere : g.puesta && g.multiplicador - 1 == k;
     ui.extraInfo = !hecho && !g.aviso.empty() ? g.aviso
                    : accion == "fg"           ? std::string(idioma::tr(g.puesta ? "Generación encendida" : "Generación apagada"))
                                               : idioma::trf("Generación x{}", {std::to_string(g.puesta ? g.multiplicador : 0)});
@@ -2984,13 +2991,10 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
     case pad::RB: {
       if (again) break;
       const int direction = e.button == pad::RB ? 1 : -1;
-      if (st.fg.video) {
-        if (!st.fg.videoPuesta && direction > 0) aplicarFg(ui, 0, 1);
-        else if (st.fg.videoPuesta && st.fg.videoMult == 2 && direction < 0) aplicarFg(ui, 0, 0);
-        else if (st.fg.videoPuesta) {
-          const int next = std::clamp(st.fg.videoMult + direction, 2, st.fg.videoModelo == 1 ? fgpacing::kWeftMost : 4);
-          if (next != st.fg.videoMult) aplicarFg(ui, 2, next - 1);
-        }
+      if (st.fg.video) {   /* (2.7.5) as PgUp/PgDn: x2 to x6 (x4 with MAKO FG); off, on at the multiplier kept */
+        const int most = st.fg.videoModelo == 1 ? fgpacing::kWeftMost : 4;
+        const int next = st.fg.videoPuesta ? std::clamp(st.fg.videoMult + direction, 2, most) : std::clamp(st.fg.videoMult, 2, most);
+        if (next != st.fg.videoMult || !st.fg.videoPuesta) aplicarFg(ui, 2, next - 1);
       } else if ((st.fg.mako || st.fg.modelo == 2) && !st.fg.exe.empty()) {   /* (2.7.5) and with Weft: up to x6 */
         atajoHub(ui, direction > 0 ? "fg+" : "fg-", "gamepad");
       } else {

@@ -5253,8 +5253,9 @@ static int cmdHudSelfTest(int argc, char **argv) {
       /* and what the FPS box reads of it (ODYSSEYVK_HUD_FPS=2): the real ones, Weft's and what is on screen */
       if (g.weftLive) g.reales = g.weftReal, g.generados = g.weftMade, g.medida = true, g.enPantalla = g.weftReal + g.weftMade;
     }
-    if (caso == 17)
+    if (caso == 17 || caso == 18)   /* (2.7.5) 18 = the same, generation off (its power button in red, x4 kept) */
       g.video = true, g.videoPuesta = true, g.videoMult = 2, g.videoModelo = 1, g.exe.clear(), g.reescala = false, g.weftLive = true, g.weftReal = 24.0f, g.weftMade = 24.0f, g.weftCost = 1.8f;
+    if (caso == 18) g.videoPuesta = false, g.videoMult = 4, g.weftLive = false;
     if (const char *crt = std::getenv("ODYSSEYVK_HUD_FG_CRT"); crt && crt[0] == '1') g.fillRefresh = true;
   }
   /* (v1.18) ODYSSEYVK_HUD_FG_CUENTA=reales,generados: what MAKO's counter gives in the FPS box */

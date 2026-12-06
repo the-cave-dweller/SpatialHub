@@ -17,6 +17,10 @@ int main() {
   std::map<std::string, std::string> off{{"fg_video", "5"}, {videoprofile::kFrames, "0"}};
   videoprofile::applyYoutube(off);
   if (off["fg_video_activo"] != "no" || off["fg_video"] != "5") std::printf("FAIL x0\n"), failed++;
+  // Off by the power button: the multiplier kept for YouTube comes back, not the general one.
+  std::map<std::string, std::string> kept{{"fg_video", "2"}, {videoprofile::kFrames, "0"}, {videoprofile::kFramesLast, "6"}};
+  videoprofile::applyYoutube(kept);
+  if (kept["fg_video_activo"] != "no" || kept["fg_video"] != "6") std::printf("FAIL power off keeps x6\n"), failed++;
   std::map<std::string, std::string> bad{{"fg_video", "3"}, {videoprofile::kFrames, "7"}};
   videoprofile::applyYoutube(bad);
   if (bad["fg_video"] != "3" || bad.count("fg_video_activo")) std::printf("FAIL x7 should be ignored\n"), failed++;
