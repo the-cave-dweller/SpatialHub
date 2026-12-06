@@ -11,7 +11,7 @@ set(CPACK_PACKAGE_RELOCATABLE OFF)
 set(CPACK_DEBIAN_PACKAGE_RELEASE 1)
 set(CPACK_DEBIAN_PACKAGE_SECTION video)
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "curl, ffmpeg, pkexec, udev, xdg-utils, zstd")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "curl, ffmpeg, libcap2-bin, pkexec, udev, xdg-utils, zstd")
 set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qml6-module-qtmultimedia")
 
 set(CPACK_RPM_PACKAGE_RELEASE 1)

@@ -30,6 +30,7 @@
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include "bususuario.h"
@@ -9320,6 +9321,22 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       };
       priorityRow(idioma::tr("Prioridad del visor en los vídeos"), v.priorityVideo, "prioridad_video");
       priorityRow(idioma::tr("Prioridad del visor en los juegos"), v.priorityGame, "prioridad_juego");
+      /* (2.7.15) NVIDIA's driver grants neither high nor real time without CAP_SYS_NICE, which odysseyvk-priority carries
+         (src/linux/priority.cpp). The native packages installed it without it until 2.7.15, so every viewer fell back to
+         normal and said so only in its log: one line here says it, and how to give it */
+      if (v.priorityVideo != priority::kNormal || v.priorityGame != priority::kNormal) {
+        char exe[4096] = "";
+        const ssize_t n = ::readlink("/proc/self/exe", exe, sizeof exe - 1);
+        std::string helper = n > 0 ? std::string(exe, (size_t)n) : std::string();
+        const size_t bar = helper.rfind("/bin/");
+        helper = bar == std::string::npos ? std::string() : helper.substr(0, bar) + "/lib/odysseyvk/odysseyvk-priority";
+        if (!helper.empty() && ::access(helper.c_str(), X_OK) == 0 && ::getxattr(helper.c_str(), "security.capability", nullptr, 0) <= 0) {
+          Hud::ItemPanel n2;
+          n2.tipo = Hud::ItemPanel::Nota;
+          n2.rotulo = idioma::tr("Sin permiso para esa prioridad: el visor va con la normal. Lo da instalar SpatialHub otra vez (el paquete de tu distribución o spatialhub update), que pide la clave.");
+          pon(n2, "");
+        }
+      }
       /* (v1.14) the DLSS layer's FPS limit (Rodolfo: «en ajustes en fluidez añade una casilla de Layer FPS cap,
          y limitala como te digan»): 0 = no limit, and from 10 to 240 in fives */
       Hud::ItemPanel tc;
