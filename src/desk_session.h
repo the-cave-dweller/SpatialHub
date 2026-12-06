@@ -63,6 +63,12 @@ public:
   void head(float side);
   /* «Profundidad en los vídeos», and the wallpaper */
   void choose(const Options &o, int backdrop);
+  /* (2.6.17) the settings' depth mode: performance mode (`exp_sin_red`) estimates the wallpaper's and the videos' depth from the
+     image; any other mode uses the network, also when the desktop was started in the other one */
+  void performance(bool on);
+  /* (2.6.17) a mono video screen saver covers the screen (`on`): each new frame (RGBX, w x h; null if none) is offered to the network, which then goes
+     to it first, about ten times per second. True when the map to draw changed: `map` side x side, 255 = near; empty when it ends */
+  bool saverVideo(bool on, const uint8_t *rgbx, int w, int h, std::vector<uint8_t> &map, int &side);
   /* the screen saver that is out now (screensavers.h; empty = none), in percent how many there are and how fast, and whether it covers the windows */
   void saver(const std::string &id, int many = 100, int speed = 100, bool covers = false);
   /* part of the screen where the wallpaper is seen now, from 0 to 1 */

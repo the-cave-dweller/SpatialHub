@@ -4254,6 +4254,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     const auto conf = ajuste::leerServeConf();
     deskOptions = desk3d::options(conf);
     deskFondos = !conf.count("fondos") || conf.at("fondos") != "no";   /* (2.2) on unless it was turned off */
+    desk.performance(conf.count("exp_sin_red") && desk3d::performanceDepth(conf.at("exp_sin_red")));   /* (2.6.17) before its network opens */
     deskBackdrop = wallpaperNow();
 #ifdef HAVE_OPENCV
     desk.gazeTilt(gazeOn || deskOptions.angularMotion);
@@ -8499,6 +8500,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           };
           const auto conf = ajuste::leerServeConf();
           const bool fondos = !conf.count("fondos") || conf.at("fondos") != "no";
+          desk.performance(conf.count("exp_sin_red") && desk3d::performanceDepth(conf.at("exp_sin_red")));   /* (2.6.17) as it changes */
           const bool displayChanged = deskWallpaperDisplays->update(deskWallpaperKeys);
           if (displayChanged && shownUsesWallpaper) {
             // Stop presenting frames selected using the old inventory.
@@ -8640,7 +8642,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             if (wv.setWall(px.data(), pipes::kW, pipes::kH * pipes::kPlanes, &e3)) algoNuevo = true;
           }
           wallVideo.pause(paused);
-          if (!desktopCovered && wallVideo.take(px, vw, vh) && wv.setWall(px.data(), vw, vh, &e3)) wallFrameReady = algoNuevo = true;
+          const bool wallFrame = !desktopCovered && wallVideo.take(px, vw, vh);
+          if (wallFrame && wv.setWall(px.data(), vw, vh, &e3)) wallFrameReady = algoNuevo = true;
+          /* (2.6.17) a mono video screen saver, with its depth from the desktop's network (performance mode: from the image) */
+          static std::vector<uint8_t> saverDepth;
+          int saverDepthSide = 0;
+          const bool monoSaver = !desktopCovered && shown == 13 && !own.empty() &&
+              !(deskSaver.mode == screensavers::kWallpaper ? wallpaper::isStereo(deskWallpaper) : wallpaper::fileStereo(own));
+          if (desk.saverVideo(monoSaver, wallFrame ? px.data() : nullptr, vw, vh, saverDepth, saverDepthSide))
+            wv.setSaverDepth(saverDepth.empty() ? nullptr : saverDepth.data(), saverDepthSide, &e3), algoNuevo = true;
           wallVideo.audio(sound && wallFrameReady, visibleScene == 13 ? deskSaver.volume : deskWallpaper.volume);
         }
         if (!desktopCovered && shown == 13 && screensavers::isSolid(screensavers::folkOf(deskSaver.mode)) && !deskSolids.parts.empty()) {

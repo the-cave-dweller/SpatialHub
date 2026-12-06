@@ -1929,6 +1929,24 @@ int cmdAjustes(int argc, char **argv) {
           }
           case pad::LB:
           case pad::RB: {
+            /* (2.6.17) inside Fondos, its own tabs (Fondo, Salvapantallas, Bloqueo), going round: before, LB and RB left the page, and its
+               three parts were a list to open. The hub's tabs are one B away, as from any page */
+            if (st.pestana == 6 && !ids.empty() && ids[0] == "wall:page") {
+              if (!again) {
+                std::string notice;
+                bool close = false;
+                prefs::aplicar("wall:page_step", e.button == pad::RB ? 1 : -1, 0.0f, true, juegos, &notice, &close);
+                st.desplegado = -1;
+                rellenar();
+                /* the ring goes with the tab that is now set, and the rows start from the top */
+                st.padHit = (int)Hud::HitPanelItem, st.padItem = 0, st.padSub = st.items.empty() ? 0 : std::max(0, st.items[0].elegido);
+                st.corrida = 0.0f;
+                std::printf("[mando] wallpapers: tab %d\n", st.padSub);
+                std::fflush(stdout);
+                repintar = true;
+              }
+              break;
+            }
             const int tab = again ? -1 : h.padTab(e.button == pad::RB ? 1 : -1);
             if (tab >= 0) gg.tipo = (int)Hud::HitPanelPestana, gg.sub = tab, golpesGuion.push_back(gg);
             break;

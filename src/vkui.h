@@ -136,6 +136,12 @@ public:
        Crt) */
     bool pildora = false;
     bool talCual = false;
+    /* (2.6.17) Fondos. `tabs`: an Opciones without a label, from edge to edge and with all its options the same width: Fondos' own tabs
+       (with the controller, LB and RB at its ends). With `badges`, a small tag before each name (a monitor's 3D or 2D): the screens'
+       chips. `captions[k]`: in an open list of videos, a small heading over option k, the first of its group */
+    bool tabs = false;
+    std::vector<std::string> badges;
+    std::vector<std::string> captions;
     /* (v1.18) a `plegable` Interruptor: the arrow to the left of the label (Rodolfo: «que el dropdown este a la
        izquierda de cada nombre»); `desplegada` = open. Clicking the arrow or the label is sub 1 */
     bool desplegada = false;
@@ -285,6 +291,10 @@ public:
        deberias rediseñar esa seccion para que opere similar a los preview de efectos, moviendose a la izquierda»). (2.2) No checkbox: set
        while Fondos is in sight in the full-screen panel */
     bool vistaFondos = false;
+    /* (2.6.17) Fondos: which of its own tabs is in sight (its rows come in again when it changes), and the video chosen in it, which is
+       seen beside the column while no list is open (empty: none; a screen saver's is already on the whole screen) and what it is called */
+    int subPage = 0;
+    std::string sidePreview, sidePreviewName;
     /* (v1.18) the general switch of the effects being seen: off, the preview says so */
     bool efectosPuestos = true;
     /* (v1.18) ShaderBeam's debug view (haz.h): the box at the bottom left with its figures and the verdict (`nivel`: 0
@@ -1081,10 +1091,25 @@ private:
     double start = 0.0;
     size_t frame = 0;
     uint64_t stamp = 0;
+    bool large = false;   /* (2.6.17) from the cache of the preview beside the column */
   };
-  void drawVideoPreview(Rect box, const std::string &path, bool animated);
+  /* `source` 1: the clip of the preview beside Fondos' column, without the well behind it nor the note about its sound; 2: the same, but only
+     if it is already there (the one being left: nothing is asked for it) */
+  void drawVideoPreview(Rect box, const std::string &path, bool animated, int source = 0);
   void clearVideoPreviews();
   std::shared_ptr<media::PreviewCache> videoPreviewCache_;
+  /* (2.6.17) Rodolfo: «el preview puede ir a la derecha del panel de settings ahí». The video under the mouse or the controller's ring
+     while a list of videos is open, and otherwise the chosen one (State::sidePreview), in a card beside Fondos' column: larger clips
+     than the thumbnails', asked for once the focus has rested on one, and one fading into the next. `sideRoom_`: this layout has room
+     for it, so the list's own preview row is left out (without it, or in the window, that row stays) */
+  std::shared_ptr<media::PreviewCache> sidePreviewCache_;
+  void drawSidePreview(int vw, int vh, const std::string &file, const std::string &title);
+  bool sideRoom_ = false;
+  Rect sideBox_{0.0f, 0.0f, 0.0f, 0.0f};   /* where it may go: its corner, the widest and the tallest it can be */
+  std::string sideFile_, sidePrev_, sideTitle_;
+  double sideSwap_ = -10.0;
+  float columnAlpha_ = 1.0f;   /* how much of itself the column is (it steps aside with the mouse out of it) */
+  Rect padGuideBox_{0.0f, 0.0f, 0.0f, 0.0f};   /* the controller's guide as it was last drawn in the panel (no width: none) */
   std::vector<std::shared_ptr<const media::PreviewClip>> videoPreviewPixels_;
   std::vector<VideoPreviewRequest> videoPreviews_, previousVideoPreviews_;
   double nextVideoPreviewPoll_ = 0.0;

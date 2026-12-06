@@ -2895,7 +2895,9 @@ size_t videoPreviewFrame(const media::PreviewClip &clip, bool animated, double e
 }  // namespace
 
 void Hud::clearVideoPreviews() {
-  if (videoLibraryActive_) videoPreviewCache_->clear();
+  if (videoLibraryActive_ && videoPreviewCache_) videoPreviewCache_->clear();
+  if (sidePreviewCache_) sidePreviewCache_->clear();
+  sideFile_.clear(), sidePrev_.clear(), sideTitle_.clear();
   videoLibraryActive_ = false;
   nextVideoPreviewPoll_ = 0.0;
   videoPreviews_.clear();
@@ -2920,17 +2922,19 @@ bool Hud::videoPreviewsChanged() {
   const bool animated = std::any_of(videoPreviews_.begin(), videoPreviews_.end(), [](const VideoPreviewRequest &p) { return p.animated; });
   nextVideoPreviewPoll_ = now + (animated ? media::PreviewClip::frameMillis / 1000.0 : 0.1);
   for (const auto &preview : videoPreviews_) {
-    if (!preview.animated && st_.desplegado != videoDropdownRow_) continue;
-    const auto clip = videoPreviewCache_->lookup(preview.path, preview.animated);
+    const auto &cache = preview.large ? sidePreviewCache_ : videoPreviewCache_;
+    if (!cache) continue;
+    const auto clip = cache->lookup(preview.path, preview.animated);
     if (preview.clip.owner_before(clip) || clip.owner_before(preview.clip)) return true;
     if (clip && videoPreviewFrame(*clip, preview.animated, now - preview.start) != preview.frame) return true;
-    if (!clip && preview.animated && videoPreviewCache_->unavailable(preview.path) != preview.unavailable) return true;
+    if (!clip && preview.animated && cache->unavailable(preview.path) != preview.unavailable) return true;
   }
   return false;
 }
 
-void Hud::drawVideoPreview(Rect box, const std::string &path, bool animated) {
+void Hud::drawVideoPreview(Rect box, const std::string &path, bool animated, int source) {
   if (rehacerPanel_) return;
+  const bool large = source != 0;
   Rect clipBox{0.0f, 0.0f, W_ / sc_, H_ / sc_};
   if (hayRecorte_) {
     const float left = std::max(0.0f, recorte_.x), top = std::max(0.0f, recorte_.y + desplazY_);
@@ -2943,27 +2947,30 @@ void Hud::drawVideoPreview(Rect box, const std::string &path, bool animated) {
       paintedY + box.h <= clipBox.y) return;
 
   if (!videoPreviewCache_) videoPreviewCache_ = std::make_shared<media::PreviewCache>();
+  /* (2.6.17) the preview beside the column: 960 x 540, and only the one in sight and the one it comes from are kept */
+  if (large && !sidePreviewCache_) sidePreviewCache_ = std::make_shared<media::PreviewCache>(960, 540, 3);
+  const auto &cache = large ? sidePreviewCache_ : videoPreviewCache_;
   videoLibraryActive_ = true;
-  const auto clip = videoPreviewCache_->lookup(path, animated);
+  const auto clip = source == 2 ? cache->peek(path) : cache->lookup(path, animated);
   const auto old = std::find_if(previousVideoPreviews_.begin(), previousVideoPreviews_.end(),
-                                [&](const VideoPreviewRequest &p) { return p.animated == animated && p.path == path; });
+                                [&](const VideoPreviewRequest &p) { return p.animated == animated && p.large == large && p.path == path; });
   const bool sameClip = old != previousVideoPreviews_.end() && !old->clip.owner_before(clip) && !clip.owner_before(old->clip);
   const double start = sameClip ? old->start : tAnim_;
   const size_t frame = clip ? videoPreviewFrame(*clip, animated, tAnim_ - start) : 0;
   const uint64_t stamp = sameClip && old->frame == frame ? old->stamp : ++videoPreviewStamp_;
-  const bool unavailable = !clip && animated && videoPreviewCache_->unavailable(path);
-  videoPreviews_.push_back({path, clip, animated, unavailable, start, frame, stamp});
+  const bool unavailable = !clip && animated && cache->unavailable(path);
+  if (source != 2) videoPreviews_.push_back({path, clip, animated, unavailable, start, frame, stamp, large});
 
   const float radius = animated ? 8.0f : 5.0f;
-  mask9(box, 1, radius, canal(pal_.pozo, 0), canal(pal_.pozo, 1), canal(pal_.pozo, 2), 1.0f);
+  if (!large) mask9(box, 1, radius, canal(pal_.pozo, 0), canal(pal_.pozo, 1), canal(pal_.pozo, 2), 1.0f);
   if (!clip || clip->width < 2 || clip->height < 2 || clip->frames.empty() ||
       clip->frames[frame].size() != static_cast<size_t>(clip->width) * static_cast<size_t>(clip->height) * 4u) {
-    if (unavailable)
+    if (unavailable && !large)
       textoCabe(idioma::tr("Vista previa no disponible"), box.x + box.w * 0.5f, box.y + (box.h - 14.0f) * 0.5f,
                 13.0f, box.w - 12.0f, 0.83f, 0.85f, 0.89f, 0.80f, true);
     return;
   }
-  if (animated && clip->audio != media::AudioTrack::Unknown) {
+  if (animated && !large && clip->audio != media::AudioTrack::Unknown) {
     const char *label = clip->audio == media::AudioTrack::Present ? idioma::tr("Con pista de audio") : idioma::tr("Sin pista de audio");
     textoCabe(label, box.x + box.w * 0.5f, box.y + box.h - 19.0f, 13.0f, box.w - 12.0f, 0.90f, 0.90f, 0.90f, 1.0f, true);
     box.h -= 22.0f;
@@ -2977,6 +2984,76 @@ void Hud::drawVideoPreview(Rect box, const std::string &path, bool animated) {
   rgba.previewStamp = stamp;
   videoPreviewPixels_.push_back(clip);
   imagenes_.push_back(rgba);
+}
+
+/* (2.6.17) The video's preview beside Fondos' column. `file` empty: none is wanted now, and the one there was fades away. A new one
+   comes in over the one it replaces in a fifth of a second; its thumbnail first, which the list already had, and the larger clip, in
+   motion, once the focus has rested on it for a moment (going down a list does not start a decoder per row) */
+void Hud::drawSidePreview(int vw, int vh, const std::string &file, const std::string &title) {
+  (void)vw, (void)vh;
+  const bool wanted = !file.empty();
+  const float appear = anima(clv(190), wanted ? 1.0f : 0.0f, 0.070f, 1.0f, 0.0f);
+  if (!wanted && (appear <= 0.004f || sideFile_.empty())) {
+    sideFile_.clear(), sidePrev_.clear();
+    return;
+  }
+  if (wanted && file != sideFile_) sidePrev_ = sideFile_, sideFile_ = file, sideSwap_ = tAnim_;
+  if (wanted) sideTitle_ = title;
+  const double since = tAnim_ >= sideSwap_ ? tAnim_ - sideSwap_ : 1.0;   /* a clock set back (the tests' own): as if long ago */
+  const float mix = sidePrev_.empty() || !animar_ ? 1.0f : std::clamp((float)(since / 0.20), 0.0f, 1.0f);
+  if (mix >= 1.0f) sidePrev_.clear();
+  const bool rested = !animar_ || since >= 0.15;
+  if (mix < 1.0f || !rested) animando_ = true;
+
+  const float pad = 12.0f, foot = 54.0f;
+  float wide = sideBox_.w;
+  if (pad + (wide - 2.0f * pad) * 9.0f / 16.0f + foot > sideBox_.h) wide = (sideBox_.h - pad - foot) * 16.0f / 9.0f + 2.0f * pad;
+  const float w = anima(clv(191), wide, 0.070f, 400.0f), iw = w - 2.0f * pad, ih = iw * 9.0f / 16.0f;
+  const Rect card{sideBox_.x, sideBox_.y, w, pad + ih + foot}, image{card.x + pad, card.y + pad, iw, ih};
+
+  const float alphaBefore = alfaGlobal_, shiftBefore = desplazY_;
+  const Rect clipBefore = recorte_;
+  const bool clippedBefore = hayRecorte_;
+  const int fontBefore = fuente_;
+  hayRecorte_ = false;
+  /* it goes with the panel as it appears, and steps aside whole when the column does (the desktop is what is looked at then) */
+  const float base = std::clamp(st_.aparicion, 0.0f, 1.0f) * std::clamp((columnAlpha_ - 0.22f) / 0.78f, 0.0f, 1.0f) * appear;
+  alfaGlobal_ = base;
+  desplazY_ += (1.0f - appear) * 8.0f;
+  mask9(card, 1, 8.0f, canal(pal_.filo, 0), canal(pal_.filo, 1), canal(pal_.filo, 2), 1.0f);
+  mask9({card.x + 1.0f, card.y + 1.0f, card.w - 2.0f, card.h - 2.0f}, 1, 7.0f, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.95f);
+  mask9(image, 1, 8.0f, canal(pal_.pozo, 0), canal(pal_.pozo, 1), canal(pal_.pozo, 2), 1.0f);
+  if (!sidePrev_.empty()) {   /* the one being left, as it was, under the new one */
+    drawVideoPreview(image, sidePrev_, false, 0);
+    drawVideoPreview(image, sidePrev_, false, 2);
+  }
+  alfaGlobal_ = base * mix;
+  drawVideoPreview(image, sideFile_, false, 0);
+  media::AudioTrack audio = media::AudioTrack::Unknown;
+  if (rested) {
+    const auto clip = sidePreviewCache_ ? sidePreviewCache_->peek(sideFile_) : nullptr;
+    const float sharp = anima(clv(192, clvTexto(sideFile_)), clip && !clip->frames.empty() ? 1.0f : 0.0f, 0.060f);
+    if (clip) audio = clip->audio;
+    /* never quite transparent: drawing it is what asks for the clip, and what is not seen is not drawn */
+    alfaGlobal_ = std::max(base * mix * sharp, 0.0015f);
+    drawVideoPreview(image, sideFile_, true, 1);
+  }
+  alfaGlobal_ = base;
+  const float left = card.x + pad + 2.0f, top = image.y + image.h + 8.0f;
+  float right = card.x + card.w - pad;
+  if (audio != media::AudioTrack::Unknown) {
+    const std::string tag = idioma::tr(audio == media::AudioTrack::Present ? "Con pista de audio" : "Sin pista de audio");
+    const float wt = textWidth(tag, 11.5f) + 20.0f;
+    const Rect chip{right - wt, top + 10.0f, wt, 22.0f};
+    mask9(chip, 0, 11.0f, 0.30f, 0.31f, 0.36f, 0.95f);
+    text(tag, chip.x + chip.w * 0.5f, chip.y + 4.5f, 11.5f, 0.92f, 0.93f, 0.95f, 0.85f, true);
+    right = chip.x - 12.0f;
+  }
+  fuente_ = hayBarlow_ ? 2 : 0;
+  textoCabe(sideTitle_, left, top, 17.0f, right - left, 0.95f, 0.96f, 0.98f, 1.0f);
+  fuente_ = hayBarlow_ ? 1 : 0;
+  textoCabe(idioma::tr("Vista previa sin sonido"), left, top + 24.0f, 12.0f, right - left, 0.64f, 0.67f, 0.71f, 0.90f);
+  alfaGlobal_ = alphaBefore, desplazY_ = shiftBefore, recorte_ = clipBefore, hayRecorte_ = clippedBefore, fuente_ = fontBefore;
 }
 
 void Hud::begin(int w, int h, float altoLogico) {
@@ -3942,6 +4019,7 @@ void Hud::begin(int w, int h, float altoLogico) {
   }
   drawPadFocus(accent);
   if (st_.pad || (st_.panel && st_.padPointer)) drawPadHints(vw, vh, accent);
+  else padGuideBox_ = {0.0f, 0.0f, 0.0f, 0.0f};
   if (st_.padGameGuide != pad::GameGuideView::Hidden) drawGameHints(vw, vh);
   drawPadPointer();
   fuente_ = 0;
@@ -4206,6 +4284,7 @@ void Hud::drawGamepadTest(Rect area, const std::string &deviceLabel) {
    the bottom, the sentence about the last thing changed. The colours are those of the card at the edge and of the pill.
    --------------------------------------------------------------------------------------------- */
 void Hud::dibujaPanel(int vw, int vh) {
+  sideRoom_ = false, columnAlpha_ = 1.0f;   /* (2.6.17) only Fondos' column has a preview beside it */
   vistaRect_ = {0.0f, 0.0f, 0.0f, 0.0f}, corteVista_ = 0.0f;
   rayaZona_ = {0.0f, 0.0f, 0.0f, 0.0f};   /* (v1.18) the effects' preview sets it */
   lienzoW_ = (float)vw, lienzoH_ = (float)vh;
@@ -4323,7 +4402,17 @@ void Hud::dibujaPanel(int vw, int vh) {
         for (const ItemPanel &it : st_.items)
           if ((it.tipo == ItemPanel::Texto && it.cursor >= 0) || (it.tipo == ItemPanel::Atajo && it.valor)) ocupada = true;
         const bool presente = dentroCol || ocupada || !ratonEntroColumna_;
-        alfaGlobal_ *= anima(clv(81), presente ? 1.0f : 0.22f, presente ? 0.050f : 0.260f);
+        columnAlpha_ = anima(clv(81), presente ? 1.0f : 0.22f, presente ? 0.050f : 0.260f);
+        alfaGlobal_ *= columnAlpha_;
+      }
+      /* (2.6.17) Fondos: the room at the column's right for the video's preview, up to the controller's guide when it is out. Under some
+         420 points (a screen stood on end) there is none, and the list keeps its own preview row */
+      if (pagina && st_.pestana == 6) {
+        const float gap = 16.0f * s, x = col.x + col.w + gap;
+        float right = (float)vw - gap;
+        if (padGuideBox_.w > 0.0f) right = std::min(right, padGuideBox_.x - gap);
+        sideBox_ = {x, m, std::min(right - x, 904.0f), (float)vh - 2.0f * m};
+        sideRoom_ = sideBox_.w >= 420.0f && sideBox_.h >= 320.0f;
       }
       panelCerrar_ = panelVolver_ = panelActualizar_ = panelError_ = panelPuerto_ = fuera;
       panelPantallas_.clear();
@@ -4927,6 +5016,11 @@ void Hud::dibujaPanel(int vw, int vh) {
     const float wb = it.nota.empty() ? 0.0f : textWidth(it.nota, 12.5f) + 28.0f + 12.0f;
     return std::max(80.0f, (der0 - wb) - izq0);   /* the Linea ones always go at full width */
   };
+  /* (2.6.17) a list of videos shows the chosen one's thumbnail in its box */
+  auto chosenVideo = [](const ItemPanel &it) -> const std::string & {
+    static const std::string none;
+    return it.elegido >= 0 && (size_t)it.elegido < it.previewFiles.size() ? it.previewFiles[(size_t)it.elegido] : none;
+  };
   auto alto = [&](const ItemPanel &it) {
     switch (it.tipo) {
       case ItemPanel::Linea: {
@@ -4936,12 +5030,13 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
       case ItemPanel::Texto: return 48.0f;
       case ItemPanel::Seccion: return 38.0f;
-      case ItemPanel::Opciones: return 54.0f;
+      case ItemPanel::Opciones: return it.tabs && !it.badges.empty() ? 46.0f : 54.0f;
+      case ItemPanel::Desplegable: return chosenVideo(it).empty() ? 46.0f : 62.0f;   /* (2.6.17) with the chosen video's thumbnail */
       case ItemPanel::Fila: return 42.0f;
       case ItemPanel::Juego: return 56.0f;
       case ItemPanel::Nota: return 32.0f;
       case ItemPanel::GamepadTest: return 184.0f;
-      case ItemPanel::VideoPreview: return it.rotulo.empty() ? 154.0f : 178.0f;
+      case ItemPanel::VideoPreview: return sideRoom_ ? 0.0f : it.rotulo.empty() ? 154.0f : 178.0f;   /* (2.6.17) beside the column, if it fits there */
       case ItemPanel::Escena: return 196.0f;   /* (2.0) */
       case ItemPanel::Info: return it.nota.empty() ? 36.0f : 54.0f;
       case ItemPanel::Atajo: return it.nota.empty() ? 44.0f : 60.0f;   /* (v1.80) */
@@ -5090,7 +5185,9 @@ void Hud::dibujaPanel(int vw, int vh) {
      so that what is seen is still the body's box */
   /* (not when the panel opens: it already appears whole, and the contents coming in would force repainting it every
      frame) */
-  const float entra = anima(clv(4, (uint64_t)st_.pestana), 1.0f, 0.075f, 1.0f, st_.aparicion < 1.0f || st_.apareceSola ? 1.0f : 0.0f);
+  /* (2.6.17) and on changing one of Fondos' own tabs */
+  const uint64_t tabNow = (uint64_t)st_.pestana + (st_.pestana == 6 ? 16u * (uint64_t)std::max(0, st_.subPage) : 0u);
+  const float entra = anima(clv(4, tabNow), 1.0f, 0.075f, 1.0f, st_.aparicion < 1.0f || st_.apareceSola ? 1.0f : 0.0f);
   const float alfaAntes = alfaGlobal_, desplazAntes = desplazY_, subeEntra = (1.0f - entra) * (1.0f - entra) * 10.0f;
   alfaGlobal_ *= entra;
   desplazY_ += subeEntra;
@@ -5127,7 +5224,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     ZonaItem &z = zonas_[i];
     z.caja = {sitio[i].x, y, sitio[i].w, h};
     z.yCentro = y + h * 0.5f;
-    if (y + h < panelCuerpo_.y || y > panelCuerpo_.y + panelCuerpo_.h) {   /* out of view */
+    if (h <= 0.0f || y + h < panelCuerpo_.y || y > panelCuerpo_.y + panelCuerpo_.h) {   /* out of view, or left out */
       z.caja = {-10.0f, -10.0f, 0.0f, 0.0f};
       continue;
     }
@@ -5174,6 +5271,13 @@ void Hud::dibujaPanel(int vw, int vh) {
         /* (v1.18) and its `nota`, next to the arrow (vkDaedalus's and vkBasalt's in Integraciones) */
         if (it.plegable && !it.nota.empty())
           text(it.nota, der - 26.0f - textWidth(it.nota, 12.5f), y + 15.0f, 12.5f, dim[0], dim[1], dim[2], 0.90f);
+        /* (2.6.17) and of one that does not fold, after its title: what its rows are («el mismo valor que en KDE») */
+        if (!it.plegable && marco && !it.nota.empty()) {
+          fuente_ = hayBarlow_ ? 2 : 0;
+          const float after = izq + textWidth(it.talCual ? it.rotulo : enFrase(it.rotulo), 15.0f) + 12.0f;
+          fuente_ = hayBarlow_ ? 1 : 0;
+          textoCabe(it.nota, after, y + 15.5f, 12.0f, der - after, dim[0], dim[1], dim[2], 0.85f);
+        }
         break;
       case ItemPanel::Escena: {   /* (2.0) the desktop, as Full 3D mode shows it */
         const Rect card{izq, y + 4.0f, der - izq, h - 16.0f};
@@ -5347,7 +5451,9 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
       case ItemPanel::Desplegable: {
         /* (v1.16) the box with what was chosen, its label and the arrow; open, the list is painted at the end (on top) */
-        const Rect caja{izq - 4.0f, y + (h - 34.0f) * 0.5f, der - izq + 8.0f, 34.0f};
+        const std::string &thumb = chosenVideo(it);
+        const float hBox = thumb.empty() ? 34.0f : 50.0f;
+        const Rect caja{izq - 4.0f, y + (h - hBox) * 0.5f, der - izq + 8.0f, hBox};
         z.subs.push_back(caja);
         const bool abierto = st_.desplegado == (int)i, hc = dentro && caja.inside(mx_, my_);
         const float rd = realce(clv(19, kf), hc || abierto);   /* (v1.18) */
@@ -5357,14 +5463,19 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (it.elegido >= 0 && (size_t)it.elegido < it.ayudas.size() && !it.ayudas[(size_t)it.elegido].empty()) {
           const std::string &et = it.ayudas[(size_t)it.elegido];
           const float wp = textWidth(et, 11.5f) + 20.0f;
-          const Rect pa{derT - wp, caja.y + 6.0f, wp, 22.0f};
+          const Rect pa{derT - wp, caja.y + (hBox - 22.0f) * 0.5f, wp, 22.0f};
           mask9(pa, 0, R(11.0f), accent[0], accent[1], accent[2], 0.22f);
           text(et, pa.x + pa.w * 0.5f, pa.y + 4.5f, 11.5f, std::min(1.0f, accent[0] + 0.22f), std::min(1.0f, accent[1] + 0.22f),
                std::min(1.0f, accent[2] + 0.22f), 1.0f, true);
           derT = pa.x - 10.0f;
         }
-        textoCabe(it.valorTexto, caja.x + 12.0f, caja.y + 8.0f, 14.5f, derT - caja.x - 12.0f, ink[0], ink[1], ink[2], 1.0f);
-        icono({caja.x + caja.w - 26.0f, caja.y + 9.0f, 16.0f, 16.0f}, icoBajar_, ink[0], ink[1], ink[2], 0.75f + 0.25f * rd);
+        float textX = caja.x + 12.0f;
+        if (!thumb.empty()) {
+          drawVideoPreview({caja.x + 5.0f, caja.y + 5.0f, 71.0f, hBox - 10.0f}, thumb, false);
+          textX = caja.x + 86.0f;
+        }
+        textoCabe(it.valorTexto, textX, caja.y + (hBox - 18.0f) * 0.5f, 14.5f, derT - textX, ink[0], ink[1], ink[2], 1.0f);
+        icono({caja.x + caja.w - 26.0f, caja.y + (hBox - 16.0f) * 0.5f, 16.0f, 16.0f}, icoBajar_, ink[0], ink[1], ink[2], 0.75f + 0.25f * rd);
         if (abierto) despCaja = caja;
         break;
       }
@@ -5404,6 +5515,49 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       }
       case ItemPanel::Opciones: {
+        if (it.tabs && !it.opciones.empty()) {
+          /* (2.6.17) Fondos' own tabs (Rodolfo approved them in place of a list that «looked like a setting») and, with `badges`, its
+             screens: from edge to edge, all the same width, and the set one's background slides to the new one. With the controller
+             the tabs carry LB and RB at their ends, which is what changes them */
+          const bool chips = !it.badges.empty(), shoulders = !chips && st_.pad;
+          const float hBox = chips ? 32.0f : 38.0f, ends = shoulders ? 36.0f : 3.0f;
+          const Rect caja{izq - 4.0f, y + (h - hBox) * 0.5f, der - izq + 8.0f, hBox};
+          const float w = (caja.w - 2.0f * ends) / (float)it.opciones.size();
+          mask9(caja, 0, R(6.0f), 0.17f, 0.175f, 0.21f, 0.98f);
+          if (shoulders) {
+            const float g = 16.0f;
+            padGlyph("LB", caja.x + (ends - padGlyph("LB", 0.0f, 0.0f, g, false)) * 0.5f, caja.y + hBox * 0.5f, g);
+            padGlyph("RB", caja.x + caja.w - ends + (ends - padGlyph("RB", 0.0f, 0.0f, g, false)) * 0.5f, caja.y + hBox * 0.5f, g);
+          }
+          if (it.elegido >= 0 && (size_t)it.elegido < it.opciones.size()) {
+            const Rect o{caja.x + ends + anima(clv(13, kf), (float)it.elegido * w, 0.060f, 240.0f), caja.y + 3.0f, w, hBox - 6.0f};
+            mask9(o, 0, R(5.0f), Hud::canal(pal_.suave, 0), Hud::canal(pal_.suave, 1), Hud::canal(pal_.suave, 2), 1.0f);
+            if (!chips) mask9({o.x + 12.0f, o.y + o.h - 3.0f, o.w - 24.0f, 2.0f}, 0, 1.0f, accent[0], accent[1], accent[2], 0.95f);
+          }
+          for (size_t k = 0; k < it.opciones.size(); k++) {
+            const Rect o{caja.x + ends + (float)k * w, caja.y + 3.0f, w, hBox - 6.0f};
+            z.subs.push_back(o);
+            const bool puesta = (int)k == it.elegido, grey = k < it.estadosOpc.size() && it.estadosOpc[k] == 2, ho = dentro && !grey && o.inside(mx_, my_);
+            const float ro = realce(clv(15, kf, k), ho && !puesta), rp = anima(clv(16, kf, k), puesta ? 1.0f : 0.0f, 0.060f);
+            if (ro > 0.004f) mask9(o, 0, R(5.0f), 1.0f, 1.0f, 1.0f, 0.08f * ro);
+            const float lit = grey ? 0.30f : 0.66f + 0.34f * std::max(ro, rp), size = chips ? 13.0f : 14.5f;
+            if (chips && k < it.badges.size() && !it.badges[k].empty()) {
+              /* the tag and the name, together in the middle of their chip */
+              const float wb = textWidth(it.badges[k], 10.5f) + 12.0f, room = o.w - 16.0f - wb - 7.0f;
+              const float wn = std::min(room, textWidth(it.opciones[k], size)), x0 = o.x + (o.w - wb - 7.0f - wn) * 0.5f;
+              const Rect tag{x0, o.y + (o.h - 17.0f) * 0.5f, wb, 17.0f};
+              mask9(tag, 0, R(4.0f), accent[0], accent[1], accent[2], 0.16f + 0.14f * rp);
+              text(it.badges[k], tag.x + tag.w * 0.5f, tag.y + 2.5f, 10.5f, std::min(1.0f, accent[0] + 0.22f), std::min(1.0f, accent[1] + 0.22f),
+                   std::min(1.0f, accent[2] + 0.22f), lit, true);
+              textoCabe(it.opciones[k], tag.x + wb + 7.0f, o.y + (o.h - size - 4.0f) * 0.5f, size, room, ink[0], ink[1], ink[2], lit);
+            } else {
+              if (puesta && !chips) fuente_ = hayBarlow_ ? 2 : 0;
+              textoCabe(it.opciones[k], o.x + o.w * 0.5f, o.y + (o.h - size - 4.0f) * 0.5f, size, o.w - 12.0f, ink[0], ink[1], ink[2], lit, true);
+              fuente_ = marco && hayBarlow_ ? 1 : 0;
+            }
+          }
+          break;
+        }
         /* (2.0) the cursor's: each one with its picture before its name */
         const float pic = it.cursores ? 26.0f : 0.0f;
         float total = 6.0f;
@@ -6030,6 +6184,7 @@ void Hud::dibujaPanel(int vw, int vh) {
      each option with its label in blue (it is there) or in grey (clicking it downloads it) and the tick on the set one */
   panelDespOpc_.clear();
   panelDropdownFirst_ = 0;
+  int listHover = -1;   /* (2.6.17) the option of an open list of videos the mouse is on */
   const int lastVideoDropdown = videoDropdownRow_;
   videoDropdownRow_ = -1;
   panelDespCaja_ = {-10.0f, -10.0f, 0.0f, 0.0f};
@@ -6132,10 +6287,11 @@ void Hud::dibujaPanel(int vw, int vh) {
     const bool videoOptions = !it.previewFiles.empty();
     const size_t columns = st_.pestana == panellayout::kGamepadTab ? 2 : 1;
     const size_t rows = (it.opciones.size() + columns - 1) / columns;
-    const float hOp = videoOptions ? 54.0f : 36.0f;
+    const float hOp = videoOptions ? (it.captions.empty() ? 54.0f : 44.0f) : 36.0f;   /* (2.6.17) a list by groups is long: lower rows */
     const float available = std::max(1.0f, std::min(panelCaja_.y + panelCaja_.h, (float)vh) - std::max(panelCaja_.y, 0.0f) - 8.0f);
+    /* (2.6.17) up to eight in sight (before, six), and eleven in a list by groups */
     const size_t visibleRows = videoOptions
-        ? std::min(rows, (size_t)std::clamp((int)((available - 8.0f) / hOp), 1, 6))
+        ? std::min(rows, (size_t)std::clamp((int)((available - 8.0f) / hOp), 1, it.captions.empty() ? 8 : 11))
         : rows;
     const float hLista = videoOptions ? std::min(available, hOp * (float)visibleRows + 8.0f) : hOp * (float)rows + 8.0f;
     if (videoOptions) {
@@ -6143,8 +6299,11 @@ void Hud::dibujaPanel(int vw, int vh) {
       videoDropdownRowHeight_ = hOp;
       videoDropdownMaxScroll_ = (float)(rows - visibleRows) * hOp;
       float &scroll = st_.despCorrida[0];
-      if (lastVideoDropdown != st_.desplegado && it.elegido >= 0)
+      if (lastVideoDropdown != st_.desplegado && it.elegido >= 0) {
         scroll = (float)std::max(0, it.elegido - (int)visibleRows / 2) * hOp;
+        /* (2.6.17) and the controller's ring starts on the one in use, not on the first in sight */
+        if (st_.pad) st_.padHit = (int)HitPanelItem, st_.padItem = st_.desplegado, st_.padSub = 100 + it.elegido;
+      }
       scroll = std::clamp(scroll, 0.0f, videoDropdownMaxScroll_);
       panelDropdownFirst_ = (size_t)(scroll / hOp);
     }
@@ -6182,14 +6341,21 @@ void Hud::dibujaPanel(int vw, int vh) {
       const int est = k < it.estadosOpc.size() ? it.estadosOpc[k] : 0;
       const bool ho = hitBox.h > 0.0f && hitBox.inside(mx_, my_) && est != 2 && (!videoOptions || !st_.pad);
       if (ho) mask9(o, 0, R(6.0f), Hud::canal(pal_.controlHov, 0), Hud::canal(pal_.controlHov, 1), Hud::canal(pal_.controlHov, 2), 1.0f);
+      if (ho) listHover = (int)k;
+      /* (2.6.17) the first of a group: a line over it (not over the list's first one) and the group's name */
+      const bool captioned = videoOptions && k < it.captions.size() && !it.captions[k].empty();
+      if (captioned && k > panelDropdownFirst_) solid(lista.x + 10.0f, o.y, lista.w - 20.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.09f);
       if ((int)k == it.elegido)
         icono({o.x + 10.0f, o.y + (hOp - 16.0f) * 0.5f, 16.0f, 16.0f}, icoPalomita_, accent[0], accent[1], accent[2], 1.0f);
       float textX = o.x + 34.0f;
       if (videoOptions && k < it.previewFiles.size() && !it.previewFiles[k].empty()) {
-        const float thumbWidth = std::min(72.0f, o.w * 0.35f);
+        const float thumbWidth = std::min((hOp - 12.0f) * 16.0f / 9.0f, o.w * 0.35f);
         drawVideoPreview({textX, o.y + 6.0f, thumbWidth, hOp - 12.0f}, it.previewFiles[k], false);
         textX += thumbWidth + 10.0f;
       }
+      if (captioned)
+        text(it.captions[k], textX, o.y + 3.0f, 10.5f, std::min(1.0f, accent[0] + 0.22f), std::min(1.0f, accent[1] + 0.22f),
+             std::min(1.0f, accent[2] + 0.22f), 0.90f);
       float derO = o.x + o.w - 10.0f;
       if (k < it.ayudas.size() && !it.ayudas[k].empty()) {
         const std::string &et = it.ayudas[k];
@@ -6205,7 +6371,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         }
         derO = pa.x - 10.0f;
       }
-      textoCabe(it.opciones[k], textX, o.y + (hOp - 18.0f) * 0.5f, 14.5f, derO - textX, ink[0], ink[1], ink[2],
+      textoCabe(it.opciones[k], textX, o.y + (hOp - 18.0f) * 0.5f + (captioned ? 6.0f : 0.0f), 14.5f, derO - textX, ink[0], ink[1], ink[2],
                 est == 1 || (videoOptions && est == 2) ? 0.6f : 1.0f);
     }
     if (videoOptions && rows > visibleRows && recorte_.h > 0.0f) {
@@ -6267,6 +6433,20 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
     if (st_.previewFps) drawFpsPreview(lista);   /* (v1.38) */
     alfaGlobal_ = alfaM, desplazY_ = despM;
+  }
+  /* (2.6.17) the video's preview beside Fondos' column: with a list of videos open, the one the controller's ring or the mouse is on (a
+     scene has none: its screen saver is behind), and without one, the chosen video of the tab in sight */
+  if (sideRoom_) {
+    std::string file = st_.sidePreview, title = st_.sidePreviewName;
+    if (st_.desplegado >= 0 && (size_t)st_.desplegado < st_.items.size() && !st_.items[(size_t)st_.desplegado].previewFiles.empty()) {
+      const ItemPanel &list = st_.items[(size_t)st_.desplegado];
+      int k = st_.pad ? (st_.padItem == st_.desplegado && st_.padSub >= 100 ? st_.padSub - 100 : -1) : listHover;
+      if (k < 0) k = list.elegido;
+      const bool has = k >= 0 && (size_t)k < list.previewFiles.size() && !list.previewFiles[(size_t)k].empty();
+      file = has ? list.previewFiles[(size_t)k] : std::string();
+      title = has && (size_t)k < list.opciones.size() ? list.opciones[(size_t)k] : std::string();
+    }
+    drawSidePreview(vw, vh, file, title);
   }
   if (gripHelp && ayudaRaton.empty()) ayudaRaton = idioma::tr("Arrastra para cambiar el ancho en este monitor. Doble clic: el inicial");   /* (v1.79) */
   /* the help of the value under the mouse: a box of up to 460 points, split in lines */
@@ -7266,6 +7446,28 @@ bool Hud::padMove(int dx, int dy) {
     padHome();
     return true;
   }
+  /* (2.6.17) in a list by groups (the screen saver's «Qué sale»: nineteen scenes before the videos), left and right go to the group before
+     and to the next one, whose first option comes to the top */
+  if (videoDropdownRow_ >= 0 && st_.desplegado == videoDropdownRow_ && t[(size_t)cur].group == 12 && dx != 0 && dy == 0) {
+    const auto &options = st_.items[(size_t)videoDropdownRow_];
+    const int at = t[(size_t)cur].sub - 100, n = (int)options.opciones.size();
+    auto heads = [&](int i) { return i >= 0 && (size_t)i < options.captions.size() && !options.captions[(size_t)i].empty(); };
+    int to = -1;
+    if (dx > 0) {
+      for (int i = at + 1; i < n && to < 0; i++)
+        if (heads(i)) to = i;
+    } else {
+      int start = at;
+      while (start > 0 && !heads(start)) start--;
+      for (int i = (start < at ? start : at - 1); i >= 0 && to < 0; i--)
+        if (heads(i)) to = i;
+    }
+    while (to >= 0 && to < n && (size_t)to < options.estadosOpc.size() && options.estadosOpc[(size_t)to] == 2) to++;   /* in grey: the one after it */
+    if (to < 0 || to >= n) return false;
+    st_.despCorrida[0] = std::clamp((float)to * videoDropdownRowHeight_, 0.0f, videoDropdownMaxScroll_);
+    st_.padHit = (int)HitPanelItem, st_.padItem = videoDropdownRow_, st_.padSub = 100 + to;
+    return true;
+  }
   if (videoDropdownRow_ >= 0 && st_.desplegado == videoDropdownRow_ && t[(size_t)cur].group == 12 && dy != 0) {
     const auto &options = st_.items[(size_t)videoDropdownRow_];
     const int first = (int)panelDropdownFirst_, count = (int)panelDespOpc_.size();
@@ -7704,7 +7906,9 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
   const Rect chip{box.x + box.w - chipW + slide, center - chipH * 0.5f, chipW, chipH};
   const Rect open{box.x + slide, box.y, box.w, box.h};
   alfaGlobal_ = guideAlpha;
-  card({mezcla(open.x, chip.x, morph), mezcla(open.y, chip.y, morph), mezcla(open.w, chip.w, morph), mezcla(open.h, chip.h, morph)});
+  const Rect shown{mezcla(open.x, chip.x, morph), mezcla(open.y, chip.y, morph), mezcla(open.w, chip.w, morph), mezcla(open.h, chip.h, morph)};
+  if (st_.panel && !game) padGuideBox_ = shown;   /* (2.6.17) Fondos' preview stays clear of it */
+  card(shown);
   if (chipAlpha > 0.0f) {
     alfaGlobal_ = guideAlpha * chipAlpha;
     const float glyphWidth = backWidth;
@@ -7891,6 +8095,8 @@ void Hud::drawPadHints(int vw, int vh, const float accent[3]) {
   hints.push_back({ok, idioma::tr(st_.panel && st_.padCarousel ? "Jugar" : "Elegir")});
   hints.push_back({back, idioma::tr(menuOpen || (st_.panel && st_.desdePastilla) ? "Atrás" : "Cerrar")});
   hints.push_back({padGuideDirections(), idioma::tr("Navegar")});
+  if (st_.panel && st_.desplegado >= 0 && (size_t)st_.desplegado < st_.items.size() && !st_.items[(size_t)st_.desplegado].captions.empty())
+    hints.push_back({std::string(idioma::tr("‹")) + " " + idioma::tr("›"), idioma::tr("Cambiar de grupo")});   /* (2.6.17) left and right */
   if (st_.panel && st_.padCarousel) {
     hints.push_back({padGuideButton(pad::Y), idioma::tr("Cuadrícula")});
     hints.push_back({triggers, idioma::tr("Girar")});

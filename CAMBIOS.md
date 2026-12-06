@@ -3,7 +3,7 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 2.6.17 · Weft, generación de cuadros propia (prueba)
+## Versión 2.6.17 · Weft, y profundidad en los fondos y salvapantallas de vídeo
 
 - Nuevo modelo de generación de cuadros, **Weft (prueba)**, junto a LSFG y MAKO FG en el menú del borde derecho. Lo hace el propio visor con lo que captura: no necesita MAKO ni nada dentro del juego, así que también vale para los juegos y es el que podrá ir en Windows.
 - Se elige por juego y se recuerda, con su interruptor, su multiplicador (x2 a x4) y su presentación (FIFO o Mailbox). Al elegirlo, la generación de MAKO de ese juego se apaga para que no generen los dos a la vez; al volver a LSFG o MAKO FG, MAKO queda como estaba Weft.
@@ -24,6 +24,23 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - El cuadro de FPS cuenta también los cuadros de Weft sobre un juego, como ya hacía con los de MAKO: «Reales», «Generados» y «En pantalla», en todos sus estilos y en el registro (`[cuadrito]`). Los reales son los que le llegan al visor, los generados son los que de verdad se enseñaron y «En pantalla» son las imágenes mostradas, con FIFO, Mailbox, «Justo a tiempo» o rellenando el refresco de un CRT.
 - Weft no depende de dónde sale la profundidad: genera igual con la red, con la profundidad del juego y en el modo Rendimiento. Sus cuadros se dibujan con el mapa de profundidad del último cuadro de verdad, lo haya hecho quien lo haya hecho.
 - Es una prueba: puede fallar en los bordes que se tapan y con objetos pequeños muy rápidos. Sus medidas están en `tools/weft_test.cpp` (calidad contra el cuadro de verdad, milisegundos por cuadro y el reparto de cuadros por refresco).
+- En el escritorio 3D, un fondo de vídeo tiene ahora siempre relieve que sigue al vídeo cuando el modo de profundidad no es el de rendimiento. El modo rendimiento sigue como antes, sin red.
+- Si cambias entre el modo rendimiento y la red con el escritorio 3D abierto, el fondo y los vídeos del escritorio pasan al momento al modo nuevo. Antes se quedaban con el que tenían al empezar la sesión.
+- Si la red de profundidad no se pudo abrir (sin modelo descargado o sin memoria en la gráfica), se vuelve a intentar cada medio minuto. Antes el fondo de vídeo se quedaba plano hasta la siguiente sesión.
+- El relieve del fondo de vídeo ya no va un mapa por detrás de lo que se ve: cada mapa nuevo entra en unas décimas de segundo, partiendo de lo que hay dibujado.
+- Con vídeos en ventanas usando la red a la vez, el fondo de vídeo recibe su turno al menos cuatro veces por segundo y su relieve no se congela.
+- El salvapantallas de vídeo («El vídeo del fondo» o un vídeo de la carpeta) también tiene relieve en el escritorio 3D cuando no es de dos imágenes: la misma red del fondo calcula su profundidad unas diez veces por segundo y sigue al vídeo. En modo rendimiento se calcula desde la imagen, sin red.
+- Ese relieve se mueve con la cabeza como las ventanas y el fondo: con la cámara, cada ojo ve el vídeo desde donde estás, de lado y de arriba abajo.
+- Fondos tiene tres pestañas: Fondo, Salvapantallas y Bloqueo. Con el mando se cambian con LB y RB sin salir de Fondos, y B vuelve a las pestañas del hub. Antes era una lista sin nombre al principio de la página.
+- Los monitores aparecen como botones bajo las pestañas. En Bloqueo no salen, porque el bloqueo es igual en todas las pantallas.
+- Cada pestaña tiene una sola lista con tus vídeos, con su miniatura y su nombre sin la extensión ni el código de YouTube. Al elegir un vídeo se aplica, y la lista se abre en el que está en uso. Desaparecen la «Biblioteca de vídeos» aparte y «Usar este vídeo como». La carpeta y la descarga de YouTube siguen al pie de cada pestaña, en «Tus vídeos».
+- El vídeo elegido se ve sin sonido en una vista previa grande a la derecha del panel. Con la lista abierta, la vista previa sigue al vídeo que señalas con el ratón o con el mando. Si no hay sitio, como en una pantalla muy estrecha o con el panel en ventana, la vista previa sigue dentro de la lista. El salvapantallas conserva su vista previa a pantalla completa.
+- En Salvapantallas, «Qué sale» es una sola lista con dos grupos, escenas y vídeos. Las escenas por descargar indican su tamaño y se descargan al elegirlas. Con el mando, izquierda y derecha saltan de un grupo al otro. Antes hacían falta hasta cuatro filas para elegir una escena.
+- Pasar el salvapantallas de un vídeo a una escena ya no lo apaga.
+- Los tiempos de bloqueo y de apagado de la pantalla están bajo «Toda la sesión (KDE)». Son los mismos valores que en KDE y valen para todos los monitores.
+- En Bloqueo, «Qué se ve» elige entre el fondo de Plasma, un vídeo o una escena. Antes había que marcar «Usar en todas las pantallas».
+- El sonido y el volumen van después del vídeo al que pertenecen, y el volumen solo aparece con el sonido encendido.
+- «Vídeo en 3D (SBS)» sustituye a «Dos imágenes, lado a lado (SBS)», con Automático, No y Sí.
 
 ## Versión 2.6.15 · Lanzador circular y animaciones del mando
 

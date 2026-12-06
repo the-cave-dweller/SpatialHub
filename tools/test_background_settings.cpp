@@ -97,9 +97,17 @@ int main(int argc, char **argv) {
     check(false, std::string("pointer hit: ") + id);
   };
 
-  auto chooseClip = [&](int which) {
-    const int row = index("wall:library");
-    reachable("wall:library");
+  // Going back to the system's wallpaper says so in the footer: a notice, not an error.
+  auto backToSystem = [&] {
+    bool close = false;
+    error.clear();
+    check(prefs::aplicar("wall:what", 0, 0, true, {}, &error, &close) && error == idioma::tr("De vuelta el fondo de Plasma que tenías"), "wall:what " + error);
+    fill();
+  };
+  // Open a list of videos and choose one of its options, checking that the pointer and the controller reach it.
+  auto pickVideo = [&](const char *id, int which) {
+    const int row = index(id);
+    reachable(id);
     st.desplegado = row;
     draw();
     for (const auto &target : hud.padTargets()) {
@@ -108,10 +116,10 @@ int main(int argc, char **argv) {
       check(hud.hitDetalle((target.x + target.w / 2) * hud.scale(), (target.y + target.h / 2) * hud.scale(), &hit, &sub, nullptr)
                 == Hud::HitPanelItem && hit == row && sub == target.sub, "video option works with the pointer and controller");
       st.desplegado = -1;
-      select("wall:library", sub - 100);
+      select(id, sub - 100);
       return;
     }
-    check(false, "missing video option");
+    check(false, std::string("missing video option: ") + id);
   };
   auto frontVolume = [&](const char *id, bool capture = false) {
     st.corrida = 0;
@@ -166,10 +174,11 @@ int main(int argc, char **argv) {
   const auto a = prefs::keyOfScreen(0), b = prefs::keyOfScreen(1);
   check(!a.empty() && !b.empty() && a != b, "independent output keys");
   const std::string path = wallpaper::folder() + "/Clip A.mp4";
-  const std::string second = wallpaper::folder() + "/Movimiento RGB.mp4";
+  const std::string second = wallpaper::folder() + "/Movimiento RGB [abcDEF12345].mp4";
   std::filesystem::create_directories(wallpaper::folder());
   std::filesystem::copy_file("/fixture/first.mp4", path);
   std::filesystem::copy_file("/fixture/sample.mp4", second);
+  check(wallpaper::title(second) == "Movimiento RGB" && wallpaper::title(path) == "Clip A", "names without the extension or the download's id");
   wallpaper::Choice wall;
   wall.on = true;
   wall.file = path;
@@ -180,28 +189,30 @@ int main(int argc, char **argv) {
   saver.on = true;
   saver.mode = screensavers::kWallpaper;
   check(screensavers::choose(a, saver, &error), error);
+  const int scenes = static_cast<int>(screensavers::all().size());   // «Qué sale»: the scenes, the wallpaper's video, the folder's videos
 
   if (missingPlayer) {
     check(!wallpaper::canPlay() && lockscreen::available(), "only QtMultimedia is missing");
     st.vistaFondos = true;
     fill();
-    chooseClip(0);
-    const auto &disabled = st.items[index("wall:library_lock_assign")];
-    check(disabled.apagado && disabled.ayuda == idioma::tr("Hace falta QtMultimedia (qt6-multimedia)"), "new lock assignment disabled with dependency help");
+    select("wall:page", 2);
+    const auto &what = st.items[index("wall:lock_what")];
+    check(what.elegido == 0 && what.estadosOpc[1] == 2 && what.ayudas[1] == idioma::tr("Hace falta QtMultimedia (qt6-multimedia)") && what.estadosOpc[2] == 0,
+          "a lock video is in grey with the dependency's help; scenes stay");
     auto lock = lockscreen::read();
     lock.enabled = true;
     lock.videoPath = path;
-    setenv("ODYSSEYVK_WALLPAPER_TEST", "1", 1); // Simulate when the existing assignment had its player.
+    setenv("ODYSSEYVK_WALLPAPER_TEST", "1", 1); // Simulate when the existing choice had its player.
     const bool seeded = lockscreen::apply(lock, &error);
     unsetenv("ODYSSEYVK_WALLPAPER_TEST");
     check(seeded && !wallpaper::canPlay(), "seed a prior active video, then remove its player: " + error);
     fill();
-    check(!st.items[index("wall:library_lock_remove")].apagado, "existing assignment may still be removed");
-    reachable("wall:library_lock_remove");
-    select("wall:library_lock_remove", 0);
-    check(!lockscreen::read().enabled, "removal succeeds without QtMultimedia");
+    check(st.items[index("wall:lock_what")].elegido == 1 && st.items[index("wall:lock_what")].estadosOpc[1] == 0, "the video in use stays shown");
+    reachable("wall:lock_what");
+    select("wall:lock_what", 0);
+    check(!lockscreen::read().enabled, "going back to Plasma's succeeds without QtMultimedia");
     std::filesystem::remove_all(home);
-    std::puts("Missing QtMultimedia blocks assignment and preserves removal.");
+    std::puts("Missing QtMultimedia blocks a new lock video and preserves going back.");
     return 0;
   }
 
@@ -209,106 +220,116 @@ int main(int argc, char **argv) {
     st.vistaFondos = column;
     fill();
     const int page = index("wall:page");
-    check(st.items[page].tipo == Hud::ItemPanel::Desplegable && st.items[page].opciones.size() == 3, "three pages in a dropdown");
+    check(st.items[page].tipo == Hud::ItemPanel::Opciones && st.items[page].tabs && st.items[page].opciones.size() == 3 && st.items[page].elegido == 0,
+          "three tabs, the wallpaper's first");
     reachable("wall:page");
-    st.desplegado = page;
-    draw();
-    int options = 0;
+    int tabs = 0;
     for (const auto &target : hud.padTargets()) {
-      if (target.item != page || target.sub < 100 || target.sub > 102) continue;
+      if (target.item != page) continue;
       int hit = -1, sub = -1;
       check(hud.hitDetalle((target.x + target.w / 2) * hud.scale(), (target.y + target.h / 2) * hud.scale(), &hit, &sub, nullptr)
-                == Hud::HitPanelItem && hit == page && sub == target.sub, "dropdown option can be clicked");
-      ++options;
+                == Hud::HitPanelItem && hit == page && sub == target.sub, "a tab can be clicked");
+      ++tabs;
     }
-    check(options == 3, "controller reaches all three page choices");
-    st.desplegado = -1;
-    draw();
+    check(tabs == 3, "controller reaches all three tabs");
+    check(absent("wall:monitor") == !column, "the column has its screens' chips; the window has the top bar");
+    if (column) check(st.items[index("wall:monitor")].tabs && st.items[index("wall:monitor")].badges.size() == 2, "two chips");
+    const auto &list = st.items[index("wall:video")];
+    check(list.previewFiles == std::vector<std::string>{path, second} && list.elegido == 0 && list.valorTexto == "Clip A" &&
+          list.opciones[1] == "Movimiento RGB", "the list is the library, with the video in use ticked");
+    check(st.sidePreview == path && std::any_of(st.items.begin(), st.items.end(), [&](const auto &item) {
+            return item.tipo == Hud::ItemPanel::VideoPreview && item.previewFile == path;
+          }), "the video in use is the one previewed");
+    reachable("wall:video");
     reachable("wall:sound");
-    reachable("wall:volume");
-    if (column) frontVolume("wall:volume");
-    check(!absent("wall:library") && !absent("wall:folder") && !absent("wall:youtube"), "one shared library, folder and download");
-    check(absent("wall:library_wall_assign") && absent("wall:library_wall_remove"), "opening has no candidate or assignment");
-    check(absent("wall:saver_sound") && absent("wall:lock_sound"), "only wallpaper controls on this page");
+    check(absent("wall:volume"), "silent to start with: the volume comes with the sound");
+    check(!absent("wall:folder") && !absent("wall:youtube"), "folder and download at the tab's foot");
+    check(absent("wall:saver_sound") && absent("wall:lock_sound") && absent("wall:saver_lock"), "only wallpaper controls on this tab");
   }
+  select("wall:sound", 0);
+  reachable("wall:volume");
+  frontVolume("wall:volume");
   check(!apply("wall:volume", 0, .825f, false) && wallpaper::of(a).volume == 50, "no wallpaper write during drag");
-  check(apply("wall:volume", 0, .825f, true) && wallpaper::of(a).volume == 83, "round and save on release while muted");
+  check(apply("wall:volume", 0, .825f, true) && wallpaper::of(a).volume == 83, "round and save on release");
   check(!apply("wall:volume", 0, .83f, true), "unchanged volume does not reapply the wallpaper");
   select("wall:sound", 0);
-  select("wall:sound", 0);
-  check(!wallpaper::of(a).sound && wallpaper::of(a).volume == 83 && wallpaper::of(b).volume == 19, "mute preserves monitor-specific level");
+  check(!wallpaper::of(a).sound && wallpaper::of(a).volume == 83 && wallpaper::of(b).volume == 19 && absent("wall:volume"),
+        "mute preserves monitor-specific level");
   prefs::elegirPantalla(1);
   fill();
-  check(st.items[index("wall:volume")].valorTexto == "19 %", "selected monitor shown in column");
+  check(st.items[index("wall:monitor")].elegido == 1 && st.items[index("wall:video")].elegido == 0, "selected monitor shown in column");
   prefs::elegirPantalla(0);
+  fill();
+
+  // The screen saver: one list by groups, the wallpaper's video inherited to start with.
   select("wall:page", 1);
+  {
+    const auto &what = st.items[index("wall:saver_pick")];
+    check(static_cast<int>(what.opciones.size()) == scenes + 3 && what.elegido == scenes && what.previewFiles[scenes] == path &&
+          what.previewFiles[scenes + 2] == second && what.previewFiles[0].empty() && !what.captions[0].empty() && !what.captions[scenes].empty(),
+          "scenes, then the wallpaper's video and the folder's, each group with its heading");
+    check(st.sidePreview.empty(), "the screen saver has its own preview on the whole screen");
+  }
+  check(!absent("wall:saver_lock") && !absent("wall:saver_off"), "KDE's times, under their own heading");
+  select("wall:saver_sound", 0);
   frontVolume("wall:saver_volume");
   reachable("wall:saver_sound");
   reachable("wall:saver_volume");
   float fraction = 0;
   check(hud.padSlide(1, &fraction) && apply("wall:saver_volume", 0, fraction, true), "controller adjusts inherited-video volume");
-  check(screensavers::of(a).volume == 55 && !screensavers::of(a).sound && wallpaper::of(a).volume == 83, "inherited video keeps independent saver audio");
-  select("wall:saver_kind", 2);
+  check(screensavers::of(a).volume == 55 && screensavers::of(a).sound && wallpaper::of(a).volume == 83, "inherited video keeps independent saver audio");
+  pickVideo("wall:saver_pick", scenes + 2);
+  check(screensavers::of(a).mode == screensavers::kVideo && screensavers::of(a).file == second && wallpaper::of(a).file == path,
+        "a video of its own, without touching the wallpaper");
   check(!apply("wall:saver_volume", 0, 0, false) && screensavers::of(a).volume == 55, "no saver write during drag");
   check(apply("wall:saver_volume", 0, 0, true) && screensavers::of(a).volume == 0, "lower volume endpoint");
   check(apply("wall:saver_volume", 0, 1, true) && screensavers::of(a).volume == 100, "upper volume endpoint");
-  select("wall:saver_sound", 0);
-  check(screensavers::of(a).sound && screensavers::of(a).volume == 100, "own video has its own sound setting");
-  select("wall:saver_kind", 0);
-  check(absent("wall:saver_volume") && absent("wall:saver_sound") && !absent("wall:saver_scene"), "silent scenes keep their original controls");
+  select("wall:saver_pick", 0);
+  check(screensavers::of(a).on && screensavers::of(a).mode == screensavers::all().front().id, "from a video back to a scene, the screen saver stays on");
+  check(absent("wall:saver_volume") && absent("wall:saver_sound") && !absent("wall:saver_behind"), "silent scenes keep their own controls");
+  select("wall:saver_pick", scenes + 2);
+  check(screensavers::of(a).sound && screensavers::of(a).volume == 100, "back on the video, its sound is as it was left");
+
+  // The lock: the same on every screen, Plasma's until asked.
   select("wall:page", 2);
-  check(!lockscreen::read().enabled && !absent("wall:monitor"), "global lock opt-in and shared per-monitor targets");
+  check(!lockscreen::read().enabled && absent("wall:monitor") && absent("wall:lock_video"), "global, opt-in, and without the screens' chips");
   const auto beforeWall = wallpaper::lineOf(a, wallpaper::of(a));
   const auto beforeSaver = screensavers::lineOf(a, screensavers::of(a));
-  chooseClip(0);
-  check(st.items[index("wall:library")].previewFiles == std::vector<std::string>{path, second} &&
-        std::any_of(st.items.begin(), st.items.end(), [&](const auto &item) {
-          return item.tipo == Hud::ItemPanel::VideoPreview && item.previewFile == path;
-        }), "picker and silent preview refer to the same clip");
-  check(beforeWall == wallpaper::lineOf(a, wallpaper::of(a)) && beforeSaver == screensavers::lineOf(a, screensavers::of(a))
-        && !lockscreen::read().enabled && lockscreen::read().videoPath.empty(), "preview updates zero profiles");
-  select("wall:library_lock_assign", 0);
+  reachable("wall:lock_what");
+  select("wall:lock_what", 1);
+  check(lockscreen::read().enabled && lockscreen::read().videoPath == path, "with none chosen yet, the wallpaper's video of the screen in sight");
+  check(st.items[index("wall:lock_video")].previewFiles == std::vector<std::string>{path, second} && st.sidePreview == path,
+        "list and preview refer to the lock's video");
+  select("wall:lock_sound", 0);
   frontVolume("wall:lock_volume");
   reachable("wall:lock_sound");
   reachable("wall:lock_volume");
   const int before = lockscreen::read().volume;
   check(!apply("wall:lock_volume", 0, .27f, false) && lockscreen::read().volume == before, "no lock write during drag");
-  select("wall:lock_sound", 0);
   check(apply("wall:lock_volume", 0, .27f, true) && lockscreen::read().volume == 27, "independent lock level");
   select("wall:lock_sound", 0);
   check(!lockscreen::read().sound && lockscreen::read().videoPath == path && lockscreen::read().enabled, "mute preserves lock source and level");
-  select("wall:lock_source", 1);
-  check(absent("wall:lock_volume") && absent("wall:lock_sound") && !st.items[index("wall:lock_scene")].opciones.empty(), "only supported silent lock scenes");
-  select("wall:lock_scene", 0);
-  check(lockscreen::read().enabled, "switching to a supported lock scene preserves opt-in");
-  select("wall:lock_on", 0);
-  select("wall:lock_source", 0);
+  pickVideo("wall:lock_video", 1);
+  check(lockscreen::read().videoPath == second && beforeWall == wallpaper::lineOf(a, wallpaper::of(a)) &&
+        beforeSaver == screensavers::lineOf(a, screensavers::of(a)), "the lock's video leaves the other two as they were");
+  select("wall:lock_what", 2);
+  check(absent("wall:lock_volume") && absent("wall:lock_sound") && absent("wall:lock_video") && !st.items[index("wall:lock_scene")].opciones.empty(),
+        "only supported silent lock scenes");
+  select("wall:lock_scene", 1);
+  check(lockscreen::read().enabled && lockscreen::read().source == lockscreen::Source::Screensaver, "a supported lock scene keeps the opt-in");
+  select("wall:lock_what", 0);
   check(!lockscreen::read().enabled && lockscreen::read().volume == 27 && screensavers::of(a).volume == 100 && wallpaper::of(a).volume == 83,
-        "opt out retains distinct choices on all three pages");
-  select("wall:page", 1);
-  select("wall:saver_kind", 1);
-  select("wall:library_lock_assign", 0);
-  check(!absent("wall:library_wall_remove") && !absent("wall:library_saver_remove") && !absent("wall:library_lock_remove"),
-        "all three destinations play A, including the inherited saver");
-  chooseClip(1);
-  for (const auto *id : {"wall:library_wall_assign", "wall:library_saver_assign", "wall:library_lock_assign"}) reachable(id);
-  check(wallpaper::of(a).file == path && screensavers::of(a).mode == screensavers::kWallpaper &&
-        lockscreen::read().videoPath == path, "inspecting B leaves A and its inheritance intact");
-  const auto linkedSaver = screensavers::lineOf(a, screensavers::of(a));
-  select("wall:library_wall_assign", 0);
-  check(wallpaper::of(a).file == second && screensavers::lineOf(a, screensavers::of(a)) == linkedSaver &&
-        !absent("wall:library_saver_remove") && lockscreen::read().videoPath == path && wallpaper::of(b).file == path,
-        "historical use-wallpaper follows B without a saver write");
-  select("wall:library_wall_remove", 0);
-  check(!wallpaper::of(a).on && screensavers::lineOf(a, screensavers::of(a)) == linkedSaver && !absent("wall:library_saver_assign"),
-        "removing wallpaper keeps the historical saver enabled and linked even without an effective video");
-  select("wall:library_saver_assign", 0);
-  select("wall:library_lock_assign", 0);
-  select("wall:library_wall_assign", 0);
-  select("wall:page", 0);
-  select("wall:sound", 0);
-  select("wall:page", 2);
+        "opt out retains distinct choices on all three tabs");
+  select("wall:lock_what", 1);
+  check(lockscreen::read().enabled && lockscreen::read().videoPath == second, "opting in again, the video it had");
   select("wall:lock_sound", 0);
+
+  // The wallpaper: choosing in its list applies it, on this screen only.
+  select("wall:page", 0);
+  pickVideo("wall:video", 1);
+  check(wallpaper::of(a).file == second && wallpaper::of(a).on && wallpaper::of(b).file == path &&
+        screensavers::of(a).file == second && lockscreen::read().videoPath == second, "wallpaper B on this screen; the other one keeps A");
+  select("wall:sound", 0);
   select("wall:page", 1);
   check(wallpaper::of(a).sound && screensavers::of(a).sound && lockscreen::read().sound, "all three initially audible");
   select("wall:saver_sound", 0);
@@ -320,31 +341,29 @@ int main(int argc, char **argv) {
   }
   int status = 0;
   check(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0, "disk readback after muting just saver");
-  frontVolume("wall:saver_volume", true);
+  select("wall:page", 0);
+  frontVolume("wall:volume", true);
   const auto fixedSaver = screensavers::lineOf(a, screensavers::of(a));
-  select("wall:library_wall_remove", 0);
-  check(!wallpaper::of(a).on && screensavers::of(a).mode == screensavers::kVideo && screensavers::of(a).file == second &&
-        screensavers::lineOf(a, screensavers::of(a)) == fixedSaver && !absent("wall:library_saver_remove") &&
+  backToSystem();
+  check(!wallpaper::of(a).on && screensavers::lineOf(a, screensavers::of(a)) == fixedSaver && absent("wall:video") && absent("wall:sound") &&
         lockscreen::read().enabled && lockscreen::read().videoPath == second && wallpaper::of(b).on,
-        "removing wallpaper B preserves explicitly assigned saver B and lock B");
-  select("wall:library_saver_remove", 0);
-  check(!screensavers::of(a).on && lockscreen::read().enabled && absent("wall:library_saver_remove"), "remove just saver B");
-  prefs::elegirPantalla(1);
-  fill();
-  check(!absent("wall:library_wall_assign") && !absent("wall:library_lock_remove"), "global lock assignment follows the selected clip on another output");
-  select("wall:library_lock_remove", 0);
-  check(!lockscreen::read().enabled && wallpaper::of(b).on && wallpaper::of(b).volume == 19, "remove just lock B");
-  prefs::elegirPantalla(0);
-  fill();
-  check(!wallpaper::of(a).on && !screensavers::of(a).on && !lockscreen::read().enabled, "all three uses off");
-  reachable("wall:library");
-  for (const auto *id : {"wall:library_wall_assign", "wall:library_saver_assign", "wall:library_lock_assign"}) reachable(id);
+        "the system's wallpaper back: the screen saver's own video and the lock's stay");
+  select("wall:what", 1);
+  check(wallpaper::of(a).on && wallpaper::of(a).file == second && st.items[index("wall:video")].elegido == 1, "a video again: the one it had");
+  backToSystem();
+  select("wall:page", 1);
+  select("wall:saver_on", 0);
+  select("wall:page", 2);
+  select("wall:lock_what", 0);
+  check(!wallpaper::of(a).on && !screensavers::of(a).on && !lockscreen::read().enabled && wallpaper::of(b).on && wallpaper::of(b).volume == 19,
+        "all three uses off on this screen; the other screen untouched");
   std::ifstream config(lockerConfig);
   const std::string contents{std::istreambuf_iterator<char>(config), {}};
   check(contents.find("WallpaperPlugin=fixture.original") != std::string::npos, "previous global lock wallpaper restored");
+  prefs::elegirPantalla(1);
   prefs::panelClosed();
-  fill();
-  check(st.items[index("wall:library")].elegido < 0, "reopening clears the transient preview only");
+  select("wall:page", 0);
+  check(st.items[index("wall:video")].elegido == 0 && st.sidePreview == path, "reopening shows the video in use, ticked in its list");
   std::filesystem::remove_all(home);
-  std::puts("Three pages, pointer and controller, preview-only selection, independent assignments and audio, release-only writes, mute and lock opt-in passed.");
+  std::puts("Three tabs, pointer and controller, one list per use, grouped screen saver list, independent audio, release-only writes, mute and lock opt-in passed.");
 }

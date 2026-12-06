@@ -61,6 +61,14 @@ int main() {
   require(!flat.ready() && !flat.init(missing, &error), "normal mode again requires its configured source");
   flat.setImageOnly(true);
   require(flat.init(missing, &error) && flat.estimate(frame.data(), n, n, map, &error), "recover without a model");
+  // Full 3D follows the settings' mode, not a stale ODYSSEYVK_SIN_RED left from performance mode.
+  setenv("ODYSSEYVK_SIN_RED", "imagen", 1);
+  DepthNet desktop;
+  desktop.setFollowNoNetworkEnv(false);
+  require(!desktop.init(missing, &error) && desktop.sinRed() == 0, "Full 3D outside performance mode opens the network despite the variable");
+  desktop.setImageOnly(true);
+  require(desktop.init(missing, &error) && desktop.sinRed() == 2, "Full 3D in performance mode estimates from the image");
+  unsetenv("ODYSSEYVK_SIN_RED");
   std::printf("PASS: six output routes, two identical %dx%d map pairs, %zu/%zu pixels changed with texture, live policy reset\n",
               n, n, changed, map.size());
 }

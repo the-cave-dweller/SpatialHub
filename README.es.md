@@ -77,7 +77,7 @@ Si el paralaje descubre parte de una ventana tapada, el visor puede tomar el bor
 
 Cada monitor tiene su fondo y su salvapantallas. Un vídeo puede ir en bucle o conservar el último cuadro. En Full 3D, un vídeo SBS aporta dos vistas y los gatitos y pingüinos pueden caminar por tus ventanas. Un vídeo a pantalla completa pausa el fondo de su monitor. Un juego visible pausa los fondos animados en todos los monitores.
 
-En **Fondos**, la biblioteca muestra una miniatura de cada vídeo. Al elegir uno ves una muestra animada y silenciosa. Puedes activarlo para el fondo, el salvapantallas o la pantalla de bloqueo de Plasma. Las dos primeras opciones se aplican al monitor elegido. El bloqueo usa la misma selección en todos los monitores y también admite cinco escenas integradas. Cada uso empieza silenciado y recuerda su propio volumen.
+**Fondos** tiene tres pestañas: Fondo, Salvapantallas y Bloqueo. Cada una tiene una lista con tus vídeos y sus miniaturas, y al elegir un vídeo se aplica. El vídeo que señalas con el ratón o con el mando se ve sin sonido en una vista previa grande junto al panel. El fondo y el salvapantallas se aplican al monitor elegido. El bloqueo usa la misma selección en todos los monitores y también admite cinco escenas integradas. Cada uso empieza silenciado y recuerda su propio volumen.
 
 <p align="center">
   <img src="docs/img/readme/toasters-windows.png" width="454" alt="Tostadores cromados con alas que esquivan las ventanas">

@@ -956,7 +956,8 @@ vec3 scene(vec3 c, vec2 uv, vec2 view, float depth, float gF, float gN, float pa
     /* (2.4.1) it was drawn moved for each eye sideways only (head.glsl's how.w): up and down it is moved here, by the shift of how near it is at
        this point, between two rows so that it slides without steps */
     if (view.y != 0.0) {
-        float dy = view.y * desplazTotal(d, gF, gN) * P.res.x;
+        /* (2.6.17) g: how near it is for this shift; a covering video with depth is near in r (it hides the windows) and at its own depth in g */
+        float dy = view.y * desplazTotal(texelFetch(uPackNear, at, 0).g, gF, gN) * P.res.x;
         float f = floor(dy), t = dy - f;
         int alto = textureSize(uPack, 0).y - 1;
         ivec2 a = ivec2(at.x, clamp(at.y + int(f), 0, alto)), b = ivec2(at.x, clamp(at.y + int(f) + 1, 0, alto));

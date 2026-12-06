@@ -1794,6 +1794,23 @@ T = {
 "de verdad / s": ("real / s", "vraies / s", "echt / s", "真实 / 秒", "実 / 秒"),
 "generados / s": ("generated / s", "générées / s", "erzeugt / s", "生成 / 秒", "生成 / 秒"),
 "ms por cuadro": ("ms per frame", "ms par image", "ms pro Bild", "每帧毫秒", "1 枚あたり ms"),
+"Tus vídeos": ("Your videos", "Vos vidéos", "Deine Videos", "你的视频", "あなたの動画"),
+"Carpeta de vídeos": ("Video folder", "Dossier des vidéos", "Videoordner", "视频文件夹", "動画フォルダー"),
+"Pon antes un vídeo en tu carpeta": ("Put a video in your folder first", "Mettez d'abord une vidéo dans votre dossier", "Zuerst ein Video in deinen Ordner legen", "请先在文件夹中放入视频", "先にフォルダーへ動画を入れてください"),
+"En relieve": ("In relief", "En relief", "Als Relief", "带立体感", "立体"),
+"Vídeo en 3D (SBS)": ("3D video (SBS)", "Vidéo 3D (SBS)", "3D-Video (SBS)", "3D 视频 (SBS)", "3D 動画 (SBS)"),
+"Un vídeo en 3D trae una imagen por ojo. Automático: si su nombre lleva «SBS». Uno normal recibe su relieve en el escritorio 3D, fuera del modo rendimiento.": ("A 3D video brings an image per eye. Automatic: if its name has «SBS». A normal one gets its relief on the 3D desktop, outside performance mode.", "Une vidéo 3D contient une image par œil. Automatique : si son nom contient « SBS ». Une vidéo normale reçoit son relief sur le bureau 3D, hors du mode performance.", "Ein 3D-Video bringt ein Bild je Auge. Automatisch: wenn sein Name «SBS» enthält. Ein normales erhält sein Relief auf dem 3D-Desktop, außerhalb des Leistungsmodus.", "3D 视频为每只眼睛提供一幅图像。自动：名称含“SBS”。普通视频在 3D 桌面上获得立体感（性能模式除外）。", "3D 動画は目ごとに1画像あります。自動：名前に「SBS」を含む場合。通常の動画は、パフォーマンスモード以外の 3D デスクトップで立体になります。"),
+"Descargar · {} KB": ("Download · {} KB", "Télécharger · {} Ko", "Herunterladen · {} KB", "下载 · {} KB", "ダウンロード · {} KB"),
+"Escenas": ("Scenes", "Scènes", "Szenen", "场景", "シーン"),
+"Qué sale: {}": ("What comes out: {}", "Ce qui apparaît : {}", "Was erscheint: {}", "显示内容：{}", "表示するもの：{}"),
+"Toda la sesión (KDE)": ("The whole session (KDE)", "Toute la session (KDE)", "Die ganze Sitzung (KDE)", "整个会话 (KDE)", "セッション全体 (KDE)"),
+"el mismo valor que en KDE": ("the same value as in KDE", "la même valeur que dans KDE", "derselbe Wert wie in KDE", "与 KDE 中的值相同", "KDE と同じ値"),
+"Bloquear a los": ("Lock after", "Verrouiller après", "Sperren nach", "锁定于", "ロックまで"),
+"Apagar la pantalla a los": ("Turn off the screen after", "Éteindre l'écran après", "Bildschirm ausschalten nach", "关闭屏幕于", "画面オフまで"),
+"Igual en todas las pantallas": ("The same on every display", "Identique sur tous les écrans", "Auf allen Bildschirmen gleich", "所有显示器相同", "すべてのディスプレイで共通"),
+"El fondo de bloqueo que tengas puesto en Plasma": ("The lock screen wallpaper you have set in Plasma", "Le fond de l'écran de verrouillage défini dans Plasma", "Der in Plasma eingestellte Sperrbildschirm-Hintergrund", "你在 Plasma 中设置的锁屏壁纸", "Plasma で設定しているロック画面の壁紙"),
+"Escena: {}": ("Scene: {}", "Scène : {}", "Szene: {}", "场景：{}", "シーン：{}"),
+"Cambiar de grupo": ("Change group", "Changer de groupe", "Gruppe wechseln", "切换分组", "グループを切り替え"),
 }
 
 from traducciones_ru import RU

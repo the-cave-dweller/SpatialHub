@@ -23,7 +23,6 @@ extern char **environ;
 namespace media {
 namespace {
 using Clock = std::chrono::steady_clock;
-constexpr size_t maxEntries = 24;
 constexpr int animationFrames = 2 * PreviewClip::framesPerSecond;
 
 bool sameFile(const struct stat &a, const struct stat &b) {
@@ -36,6 +35,7 @@ struct Request {
   const std::atomic<uint64_t> &generation, &selection;
   uint64_t menu, clip;
   bool animated;
+  int width, height;
   bool cancelled() const { return generation.load() != menu || (animated && selection.load() != clip); }
 };
 
@@ -96,6 +96,7 @@ AudioTrack probeAudio(const std::string &path, const Request &request) {
 std::shared_ptr<PreviewClip> decode(const std::string &path, const Request &request, bool seek) {
   if (request.cancelled()) return {};
   auto result = std::make_shared<PreviewClip>();
+  result->width = request.width, result->height = request.height;
   const int count = request.animated ? animationFrames : 1;
   const bool stereo = wallpaper::namedStereo(path.substr(path.rfind('/') + 1));
   const std::string aspect = stereo ? "if(lt(dar,1.2),2*dar,dar)" : "dar";
@@ -165,9 +166,10 @@ struct PreviewCache::Impl {
   uint64_t uses = 0;
   std::atomic<uint64_t> generation{0}, selection{0};
   bool quit = false;
+  const int width, height;
   std::thread worker;
 
-  Impl() : worker([this] { run(); }) {}
+  Impl(int width, int height) : width(width), height(height), worker([this] { run(); }) {}
   ~Impl() {
     {
       std::lock_guard guard(mutex);
@@ -193,7 +195,7 @@ struct PreviewCache::Impl {
       const auto old = job->second;
       job->second.queued = false;
       job->second.busy = true;
-      const Request request{generation, selection, generation.load(), selection.load(), selected == path};
+      const Request request{generation, selection, generation.load(), selection.load(), selected == path, width, height};
       lock.unlock();
 
       struct stat version{};
@@ -210,6 +212,7 @@ struct PreviewCache::Impl {
         if (!image && !request.cancelled()) image = decode(path, request, false);
         if (image && image->frames.size() > 1) {
           auto still = std::make_shared<PreviewClip>();
+          still->width = image->width, still->height = image->height;
           still->frames.push_back(image->frames.front());
           poster = std::move(still);
         } else {
@@ -234,12 +237,13 @@ struct PreviewCache::Impl {
   }
 };
 
-PreviewCache::PreviewCache() = default;
+PreviewCache::PreviewCache(int width, int height, size_t capacity)
+    : width_(std::max(16, width)), height_(std::max(16, height)), capacity_(std::max<size_t>(2, capacity)) {}
 PreviewCache::~PreviewCache() = default;
 
 std::shared_ptr<const PreviewClip> PreviewCache::lookup(const std::string &path, bool animated) {
   if (path.empty() || path.front() != '/') return {};
-  if (!impl_) impl_ = std::make_unique<Impl>();
+  if (!impl_) impl_ = std::make_unique<Impl>(width_, height_);
   auto &cache = *impl_;
   std::lock_guard lock(cache.mutex);
   if (animated && cache.selected != path) {
@@ -253,11 +257,11 @@ std::shared_ptr<const PreviewClip> PreviewCache::lookup(const std::string &path,
   auto it = cache.entries.find(path);
   if (it == cache.entries.end()) {
     if (!wallpaper::isVideo(path.substr(path.rfind('/') + 1))) return {};
-    if (cache.entries.size() == maxEntries) {
+    if (cache.entries.size() >= capacity_) {
       auto oldest = cache.entries.end();
       for (auto i = cache.entries.begin(); i != cache.entries.end(); ++i)
         if (i->first != cache.selected && (oldest == cache.entries.end() || i->second.use < oldest->second.use)) oldest = i;
-      cache.entries.erase(oldest);
+      if (oldest != cache.entries.end()) cache.entries.erase(oldest);
     }
     it = cache.entries.try_emplace(path).first;
     it->second.id = ++cache.uses;
@@ -270,6 +274,13 @@ std::shared_ptr<const PreviewClip> PreviewCache::lookup(const std::string &path,
     cache.wake.notify_one();
   }
   return entry.image;
+}
+
+std::shared_ptr<const PreviewClip> PreviewCache::peek(const std::string &path) const {
+  if (!impl_) return {};
+  std::lock_guard lock(impl_->mutex);
+  const auto it = impl_->entries.find(path);
+  return it == impl_->entries.end() ? nullptr : it->second.image;
 }
 
 bool PreviewCache::unavailable(const std::string &path) const {

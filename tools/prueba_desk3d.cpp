@@ -306,6 +306,62 @@ int main() {
     CHECK(filled && kept, "what is seen as it is, and what is not filled with what is around");
     CHECK(!wp.due(11.0) && !wp.due(30.0), "the same one is not asked for again");
     CHECK(!wp.due(10.05, true) && wp.due(10.2, true), "a video's, ten times per second");
+    {   /* (2.6.17) a video wallpaper's relief follows the video: each map comes in from what is drawn, over about one map's time */
+      CHECK(reliefFadeFor(kMoving) < 0.2 && reliefFadeFor(kRelief3d) == kReliefFade, "a video's maps blend in quickly, a picture's slowly");
+      CHECK(performanceDepth("si") && performanceDepth("imagen") && performanceDepth("suelo") && !performanceDepth("no") && !performanceDepth(""),
+            "only performance mode goes without the network");
+      auto lagAfter = [](double seconds) {
+        ReliefFade r;
+        int target = 0;
+        double worst = 0.0, last = 0.0;
+        bool changed = true;
+        for (int map = 0; map < 30; map++) {
+          target = std::min(255, map * 8);   /* what the video shows moves on */
+          std::vector<uint8_t> m(16, (uint8_t)target);
+          r.arrive(m);
+          bool moved = false;
+          for (int tick = 0; tick < 5; tick++) moved = r.advance(0.02, seconds) || moved;
+          if (map > 2) changed = changed && moved;
+          last = target - r.shown()[0];
+          if (map > 10 && map < 25) worst = std::max(worst, last);
+        }
+        return std::make_pair(worst, changed);
+      };
+      const auto video = lagAfter(reliefFadeFor(kMoving)), still = lagAfter(reliefFadeFor(kRelief3d));
+      CHECK(video.second && video.first < 8.0, "a moving wallpaper's relief is less than one map behind the video");
+      CHECK(still.first >= 8.0, "with a picture's fade it would stay a map or more behind");
+      ReliefFade r;
+      std::vector<uint8_t> a(4, 0), b(4, 200), c(4, 100);
+      r.arrive(a);
+      CHECK(r.fade == 1.0 && r.shown() == std::vector<uint8_t>(4, 0), "the first map at once");
+      r.arrive(b);
+      r.advance(0.075, 0.15);
+      const int half = r.shown()[0];
+      r.arrive(c);
+      CHECK(half > 80 && half < 120 && r.shown()[0] == half, "a new map starts from what is drawn, not from the last target");
+      for (int k = 0; k < 10; k++) r.advance(0.02, 0.15);
+      CHECK(r.shown() == std::vector<uint8_t>(4, 100), "and ends on it");
+      {   /* (2.6.17) a mono video screen saver's frame, for the network */
+        const int fw = 8, fh = 4;
+        std::vector<uint8_t> frame((size_t)fw * fh * 4, 0);
+        for (int y = 0; y < fh; y++)
+          for (int x = 0; x < fw; x++) frame[((size_t)y * fw + x) * 4] = (uint8_t)(x * 30), frame[((size_t)y * fw + x) * 4 + 1] = (uint8_t)(y * 60);
+        std::vector<uint8_t> sq;
+        sampleSquare(frame.data(), fw, fh, 4, sq);
+        bool right = sq.size() == 4 * 4 * 4;
+        for (int y = 0; y < 4 && right; y++)
+          for (int x = 0; x < 4; x++) {
+            const uint8_t *p = &sq[((size_t)y * 4 + x) * 4];
+            right = right && p[0] == (2 * x + 1) * 8 / 8 * 30 && p[1] == y * 60 && p[3] == 255;
+          }
+        CHECK(right, "a screen saver's frame goes to the network as a square, every point from its place, opaque");
+        CHECK(kSaverVideoEvery <= 0.1 && kSaverVideoHold > kSaverVideoEvery && kSaverPart < 0 && kSaverPart != -1,
+              "the screen saver's video asks ten times per second, and the network stays its own between maps");
+      }
+      std::vector<uint8_t> other(9, 50);
+      r.arrive(other);
+      CHECK(r.fade == 1.0 && r.shown().size() == 9, "a map of another size, at once");
+    }
     wp.look(scr, N, window(0, 0));
     CHECK(wp.due(30.0), "with much more of it seen, again");
     wp.whole(30.0);

@@ -480,6 +480,64 @@ struct Wallpaper {
 };
 /* (2.0) how long a new map of the wallpaper takes to come in, instead of at once (desk_session.cpp) */
 constexpr double kReliefFade = 1.2;
+/* (2.6.17) a video wallpaper gets a map about ten times per second: with the still picture's fade each new map started over
+   from the previous target, so the relief stayed one map behind what the video showed. Each map blends in over about one map's time */
+constexpr double kVideoReliefFade = 0.15;
+inline double reliefFadeFor(int backdrop) { return backdrop == kMoving ? kVideoReliefFade : kReliefFade; }
+/* with videos in windows sharing the network, the video wallpaper goes first once it has waited this long for a map */
+constexpr double kVideoWallpaperWait = 0.25;
+/* (2.6.17) a mono video screen saver over the whole screen: its frames go to the network as a square of this side, about ten times per second, and
+   while it is out (said within the hold) the network is its own: the wallpaper and the videos in windows are under it */
+constexpr int kSaverPart = -2, kSaverVideoSide = 518;
+constexpr double kSaverVideoEvery = 0.1, kSaverVideoHold = 0.5;
+/* `rgbx` (w x h, four bytes per point) as a square of `side`, RGBA, the nearest point of each */
+inline void sampleSquare(const uint8_t *rgbx, int w, int h, int side, std::vector<uint8_t> &out) {
+  out.assign((size_t)side * side * 4, 255);
+  if (!rgbx || w < 1 || h < 1 || side < 1) return;
+  for (int y = 0; y < side; ++y) {
+    const uint8_t *row = rgbx + (size_t)std::min(h - 1, (int)(((long long)y * 2 + 1) * h / (2LL * side))) * w * 4;
+    uint8_t *to = out.data() + (size_t)y * side * 4;
+    for (int x = 0; x < side; ++x) {
+      const uint8_t *p = row + (size_t)std::min(w - 1, (int)(((long long)x * 2 + 1) * w / (2LL * side))) * 4;
+      to[x * 4] = p[0], to[x * 4 + 1] = p[1], to[x * 4 + 2] = p[2];
+    }
+  }
+}
+/* the depth mode chosen in the settings (`exp_sin_red` in serve.conf): performance mode estimates depth from the image,
+   every other mode uses the depth network, also for the wallpaper of Full 3D mode */
+inline bool performanceDepth(const std::string &noNetwork) { return noNetwork == "si" || noNetwork == "suelo" || noNetwork == "imagen"; }
+/* the wallpaper's map as it is drawn: a new one comes in little by little from what is drawn now, not from the last target */
+struct ReliefFade {
+  std::vector<uint8_t> was, now, mix;
+  double fade = 1.0;
+  int step = -1;
+  /* a new map: `map` is left with the old one's bytes */
+  void arrive(std::vector<uint8_t> &map) {
+    if (!now.empty() && map.size() == now.size()) {
+      if (fade < 1.0 && mix.size() == now.size()) was.swap(mix);
+      else was.swap(now);
+      mix = was;   /* what is drawn until the first step */
+      fade = 0.0;
+    } else {
+      was.clear(), fade = 1.0;
+    }
+    now.swap(map);
+    step = -1;
+  }
+  /* true if what is drawn changed */
+  bool advance(double dt, double seconds) {
+    if (fade >= 1.0) return false;
+    fade = seconds > 0.0 ? std::min(1.0, fade + dt / seconds) : 1.0;
+    const int f = (int)std::lround(256.0 * fade);
+    if (f == step) return false;
+    // A repeated step has the same bytes. Step 256 already equals the new map.
+    mix.resize(now.size());
+    for (size_t k = 0; k < now.size() && k < was.size(); ++k) mix[k] = (uint8_t)((was[k] * (256 - f) + now[k] * f) >> 8);
+    step = f;
+    return true;
+  }
+  const std::vector<uint8_t> &shown() const { return fade < 1.0 && mix.size() == now.size() ? mix : now; }
+};
 /* the network's map of the wallpaper (mapSide x mapSide), as the ground of the map of depth: from the wallpaper's depth to where the windows begin */
 inline void groundOf(const std::vector<uint8_t> &map, int mapSide, int mw, int mh, double amount, std::vector<uint8_t> &ground) {
   ground.assign((size_t)mw * mh, 0);

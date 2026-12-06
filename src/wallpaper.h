@@ -127,7 +127,27 @@ inline bool namedStereo(const std::string &name) {
     if (one.find(k) != std::string::npos) return true;
   return false;
 }
+/* (2.6.17) what a video is called in the lists: its file's name without the extension, and without the « [id]» that yt-dlp leaves at the end
+   of the ones it downloads (downloadArgs: eleven letters, digits, hyphens or underscores between brackets) */
+inline std::string title(const std::string &path) {
+  const std::string file = path.substr(path.rfind('/') + 1);
+  std::string t = file;
+  if (const size_t dot = t.rfind('.'); dot != std::string::npos && dot > 0) t.resize(dot);
+  if (t.size() > 14 && t.back() == ']' && t[t.size() - 13] == '[' && t[t.size() - 14] == ' ') {
+    bool id = true;
+    for (size_t i = t.size() - 12; i + 1 < t.size(); i++) id = id && (std::isalnum((unsigned char)t[i]) || t[i] == '-' || t[i] == '_');
+    if (id) t.resize(t.size() - 14);
+  }
+  while (!t.empty() && t.back() == ' ') t.pop_back();
+  return t.empty() ? file : t;
+}
 inline bool isStereo(const Choice &c) { return c.mode == kVideo && (c.stereo == 2 || (c.stereo == 0 && namedStereo(c.file.substr(c.file.rfind('/') + 1)))); }
+/* (2.6.17) a file played on its own (a screen saver's): two images by its name */
+inline bool fileStereo(const std::string &file) {
+  Choice c;
+  c.mode = kVideo, c.file = file;
+  return isStereo(c);
+}
 
 /* ---- YouTube ---- */
 /* the link, clean, if it is one of a YouTube video; empty if not. What it carries besides the video (a list, the second) is left out */
