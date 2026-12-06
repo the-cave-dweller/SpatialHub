@@ -3,420 +3,63 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 2.8.5 · `spatialhub play` abre mpv y el servicio lo pone en 3D
+## Versión 2.9.0 · Complementos, renderizado neuronal propio, Weft hasta x6 y `spatialhub play` por mpv
 
-- `spatialhub play ARCHIVO` (y «Abrir con SpatialHub» del gestor de archivos) ya no usa el reproductor interno por OpenGL: abre **mpv** a pantalla completa y sin bordes en el monitor 3D, con decodificación por GPU y HDR hacia el compositor donde mpv lo admite, y el servicio pone esa ventana en 3D en el acto, como cualquier vídeo: sin tarjeta, con la profundidad, el relieve y Weft de Vídeos. Si el servicio no estaba en marcha, lo arranca (con systemd o sin él). La orden termina cuando se cierra mpv.
-- El formato lo decide el visor en los primeros segundos; `--sbs` o `--tb` lo fijan, y `--output` elige otro monitor.
-- Sin mpv instalado, un aviso dice cómo instalarlo. mpv pasa a ser un paquete recomendado u opcional en todas las distribuciones, no obligatorio.
-- `play --legacy` no hacía nada visible; ahora se rechaza y dice dónde poner el modo heredado (Ajustes › General o `spatialhub ctl legacy on`).
-- Por dentro: el núcleo ya no enlaza libmpv. Los vídeos de fondo y de salvapantallas del visor la abren solo cuando la necesitan. Al arrancar se cargan 123 bibliotecas en vez de 288, y empezar una orden pasa de ~52 ms a ~14 ms.
-## Versión 2.8.2 · Elige tus complementos al empezar
+Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no se publicaron). Para el renderizado neuronal pide el complemento SpatialHub Neural 0.5.0.
 
-- La primera vez que abres el panel en el escritorio sale una ventana para elegir qué complementos instalar. Arriba, «Lo esencial» con su tamaño y su estado: la red de profundidad (50 MB, ya marcada), el Neural Re-Detailer (se descarga de la página de su autor después de aceptar su aviso) y el modelo oficial de DLSS, que pones tú: descargas nvngx_dlssnr.dll, lo dejas en tu carpeta de Descargas, y al siguiente inicio SpatialHub lo extrae, te avisa y ya puedes borrar el archivo.
-- Debajo, los complementos por grupos: renderizado neuronal, efectos de shader, escalado, generación de cuadros, y escritorio y herramientas. Los nuestros dicen «Integrado»; los de otros autores que se pueden bajar tienen su casilla de «Descargar»; los que no (Neural Forge, lsfg-vk, vkBasalt, vkDaedalus) se detectan solo si están instalados y llevan «Descárgalo del desarrollador», que copia el enlace a su página.
-- Se maneja con el mando: la cruceta y la palanca mueven el foco, A marca y B es «Ahora no».
-- «Descargar lo elegido» arranca todo a la vez con su barra de progreso; puedes cerrar la ventana y las descargas siguen. Si eliges el Re-Detailer sin el complemento neuronal, se marca también el complemento y el modelo espera a que esté.
-- Sale una sola vez (si no hay `plugins.conf` ni la marca `first-run` en `~/.config/spatialhub`) y se puede saltar con «Ahora no»: todo lo que ofrece sigue en Ajustes › Complementos.
+### Complementos: un núcleo más ligero y lo demás aparte
 
-### El Neural Re-Detailer, sin el modelo oficial
+- **Ventana de primer inicio.** La primera vez que abres el panel en el escritorio sale una ventana para elegir qué instalar. Arriba, «Lo esencial» con su tamaño y su estado: la red de profundidad (50 MB, ya marcada), el Neural Re-Detailer (de la página de su autor, después de aceptar su aviso) y el modelo oficial de DLSS, que pones tú. Debajo, los complementos por grupos (renderizado neuronal, efectos de shader, escalado, generación de cuadros, escritorio y herramientas). Se maneja con el mando, descarga todo a la vez con su barra y se puede saltar con «Ahora no».
+- **Ajustes › Complementos**: todos los complementos de SpatialHub (Efectos, Fondos, Taller, Renderizado neuronal) y los de otros autores que el programa conoce (MAKO, Neural Forge, Lossless Scaling, vkBasalt, vkDaedalus), con lo que hace cada uno y su estado. Se encienden, se apagan y se quitan desde ahí, con confirmación; lo que no se puede bajar de forma fiable (Neural Forge) solo se detecta y lleva el enlace a su desarrollador.
+- **El modelo de DLSS desde Descargas.** Deja tu nvngx_dlssnr.dll en la carpeta de Descargas: al siguiente inicio el complemento neuronal (0.4.3 o posterior, con su propio extractor) lo comprueba, extrae el modelo y te avisa de que ya puedes borrar el archivo. Sin Neural Forge.
+- El Neural Re-Detailer ya no necesita la extracción oficial, y si no hay modelo oficial el renderizado neuronal lo usa en su lugar.
+- `spatialhub plugin list|enable|disable|remove|essentials|path` para la terminal.
+- El Taller (Qt) va en su propio paquete, `spatialhub-workshop`, recomendado por el principal: Qt ya no es obligatorio. Las actualizaciones traen los dos.
+- Las escenas de los salvapantallas se descargan ahora del repositorio de complementos (`spatialhub-plugins`, `backgrounds/scenes`); las instalaciones antiguas siguen encontrando las suyas. `scenes_url` en `plugins/backgrounds.conf` o `SPATIALHUB_SCENES_URL` cambian la dirección.
+- Por dentro: las pestañas del panel salen de un registro de páginas, el servicio vigila a sus hijos desde un registro (con o sin systemd) y los dos motores de salvapantallas comparten la lógica de escena.
 
-- El Neural Re-Detailer ya no necesita la extracción oficial de DLSS. Los textos dicen ahora lo que es: una red modificada que publica su autor y que se baja de su página después de aceptar su aviso; SpatialHub no trae el modelo propio de NVIDIA.
+### Renderizado neuronal propio (Efectos › Renderizado neuronal)
 
-### El modelo de DLSS lo extrae el complemento neuronal
-
-- Tu nvngx_dlssnr.dll de Descargas lo extrae ahora el propio complemento de renderizado neuronal (0.4.3 o posterior), sin Neural Forge, y la extracción queda en la carpeta del complemento (`plugins/neural/model/full`). Al terminar te avisa de que ya puedes borrar el archivo. Con un complemento más antiguo se sigue usando la línea de órdenes de Neural Forge.
-- Si no hay extracción oficial y tienes el Neural Re-Detailer, el renderizado neuronal pasa a usarlo como modelo (lo dice en el pie y se cambia en «Modelo»), en vez de quedarse sin ninguno.
-- «Lo esencial» pregunta al complemento si el Re-Detailer necesita el modelo oficial; con una versión antigua lo dice y sugiere actualizarlo.
-
-### Las escenas de los salvapantallas, desde el repositorio de complementos
-
-- Las escenas que se descargan para los salvapantallas vienen ahora del repositorio de complementos (https://github.com/the-cave-dweller/spatialhub-plugins, `backgrounds/scenes`). `SPATIALHUB_SCENES_URL` y `scenes_url` en `plugins/backgrounds.conf` siguen sirviendo para cambiar la dirección.
-- La copia que había en este repositorio (`screensavers/`) se quitó: solo quedan las seis escenas que van dentro del programa, en `assets/scenes`.
-
-## Versión 2.8.0 · Complementos: un núcleo más ligero y lo demás aparte
-
-Primer paso para separar SpatialHub en un núcleo y complementos que se instalan o se quitan cuando quieras.
-
-### Ajustes › Complementos
-
-- Nueva sección plegable al final de Ajustes con todos los complementos: los de SpatialHub (Efectos, Fondos, Taller, Renderizado neuronal) y los de otros autores que el programa conoce (MAKO, Neural Forge, Lossless Scaling, vkBasalt, vkDaedalus), cada uno con lo que hace y su estado: integrado, instalado, detectado o no instalado.
-- Se encienden y se apagan desde ahí. El interruptor de Fondos es el mismo de siempre («Fondos y salvapantallas»): tus ajustes siguen donde estaban.
-- Lo que se puede bajar de forma fiable desde su autor tiene «Descargar». Lo que no (por ejemplo Neural Forge) no se descarga nunca: se detecta solo si está instalado y lleva el enlace a la página de su desarrollador.
-- Cualquier complemento se puede quitar en cualquier momento, con confirmación: lo instalado en tu carpeta se borra (sus ajustes se quedan salvo que marques «Borrar también sus ajustes»); lo de un paquete de la distribución muestra la orden para quitarlo con su gestor; de lo de otros autores solo se muestra cómo quitarlo, sin tocar sus archivos.
-- «Lo esencial», arriba de la lista: la red de profundidad (para el 3D, 50 MB) y los modelos de renderizado neuronal (el Neural Re-Detailer de su autor, o el oficial de tu propio nvngx_dlssnr.dll), con su tamaño y su estado, y todo se puede saltar.
-
-### El modelo de DLSS desde Descargas
-
-- Si dejas tu propio nvngx_dlssnr.dll en tu carpeta de Descargas, SpatialHub lo comprueba y extrae el modelo una sola vez (con la línea de órdenes de Neural Forge) y te avisa: «Extrajimos el modelo de DLSS de tu carpeta de Descargas; ya puedes borrar el archivo, SpatialHub conserva la extracción». Tu archivo no se mueve ni se borra, y si no es el de DLSS lo dice.
-
-### Por dentro
-
-- Las pestañas del menú salen de un registro de páginas; los complementos pueden añadir las suyas.
-- El servicio vigila sus procesos hijos desde un registro (los salvapantallas y los servicios de los complementos), con o sin systemd.
-- Los dos motores de salvapantallas (2D y escritorio 3D) comparten la misma lógica de escena.
-- Las escenas de los salvapantallas se pueden bajar de otra dirección (`scenes_url` en `~/.config/spatialhub/plugins/backgrounds.conf`).
-- El Taller (Qt) va en su propio paquete, `spatialhub-workshop`, que el paquete principal recomienda: Qt ya no es obligatorio. Las actualizaciones lo traen junto al principal.
-- `spatialhub plugin list|enable|disable|remove|essentials|path` para manejar los complementos desde la terminal.
-## Versión 2.7.23 · Renderizado neuronal: varios pases con «Detalle donde miras» sin borde, y cada pase con su línea
-
-### Renderizado neuronal (complemento 0.4.7)
-
-- Con dos o tres pases y «Detalle donde miras», el área ya no se nota como una caja. Antes todos los pases trabajaban en la misma área y se apagaban en la misma franja estrecha: el borde llevaba dos o tres retoques de golpe y, dentro, lo que inventa el modelo se movía el doble o el triple que fuera, donde no se movía nada. Ahora el segundo y el tercer pase trabajan completos donde trabaja el primero y se desvanecen poco a poco hasta el borde de la pantalla.
-- Medido a 4K con tres pases en un vídeo que se mueve (RTX 5080): el salto de fuerza en el borde del área baja de 0,53 a 0,18, el de tono de 3,2 a 2,1 (con un pase es 1,2) y el del movimiento del modelo de 0,56 a 0,13. Cuesta más que antes y mucho menos que en toda la imagen: 16,9 ms frente a 10,4 antes y 33,8 con los tres completos.
-- Cada pase tiene su línea en «Pases del modelo», con lo que tiene puesto y «Editar»: su resolución, su aspecto y su fuerza y, con «Detalle donde miras» encendido, «Cubre: Por área» o «Completo». Se guarda por monitor y por juego, con el área. La página de cada juego gana el aspecto propio de cada pase, que ya tenían las páginas del visor.
-- Probado y descartado: estabilizar cada pase con su fotograma anterior (como un TAA). Casi no calmaba el movimiento y dibujaba bandas en los lados.
-
-## Versión 2.7.21 · Ritmo parejo de los cuadros generados en los vídeos, y Mailbox sin tope
-
-### Generación de cuadros (Weft) sobre vídeos
-
-- Un vídeo de 24 o 25 cuadros en el navegador ya no da tirones con Weft. La captura de la ventana trae unos 35 cuadros por segundo, así que cada cuadro del vídeo llega uno o dos cuadros de la captura después del anterior. Weft tomaba el más corto como el ritmo del vídeo (unos 33 en vez de 25): cada tanda acababa antes de tiempo y el cuadro real se quedaba quieto hasta el siguiente.
-- Ahora el ritmo se mide sobre los cuadros distintos de verdad (24,00 para un vídeo de 24; 23,98, 25, 29,97, 30, 50 y 60 también), se ajusta en menos de un segundo si el vídeo cambia de ritmo, y un cuadro que el vídeo se salta no lo cambia.
-- Cada tanda empieza un intervalo después de la anterior, al compás del vídeo y no de cuándo lo trae la captura: los cuadros generados quedan repartidos igual entre cada par de cuadros reales. El vídeo va unos 13 ms más atrás que antes.
-- Medido sin pantalla (25 cuadros en 35 por segundo, 165 Hz): con x6, lo que dura cada imagen en pantalla varía 1,8 ms en vez de 7,9, y el paso de cada imagen se desvía un 0 % en vez de un 52 %. Con x2, 2,8 ms en vez de 13,5. Con 24 cuadros, lo mismo.
-- El registro del visor dice a qué ritmo van las tandas («paced at 24.00»).
-- En los juegos el ritmo se mide igual de bien, pero cada tanda sigue empezando al llegar su cuadro.
-
-### Mailbox sin tope en el refresco
-
-- Con Mailbox, Weft presenta los cuadros reales por el multiplicador, aunque pasen del refresco de la pantalla: x6 con 60 cuadros reales son 360 imágenes por segundo, x4 con 60 son 240 y x6 con 30 son 180. Antes el visor se quedaba en una imagen por refresco (unas 160 en la de 165 Hz) y se saltaba las demás de forma desigual.
-- Cada imagen generada sale en su momento, repartida igual entre los cuadros reales; la pantalla muestra en cada refresco la más reciente.
-- FIFO y «Justo a tiempo» siguen topados en el refresco, y el CRT sigue llenando cada refresco en FIFO.
-
-## Versión 2.7.19 · Prueba conjunta: generación de cuadros sin fantasmas en tejidos de rayas, y prioridad del visor con los paquetes
+- **Efectos en dos pestañas**: los de shader y el renderizado neuronal, con aspectos con nombre y todos sus valores, y **una sola raya** para comparar efectos y modelo, que llega casi a cada borde y aparta la columna del hub.
+- La red corre de verdad **antes de DLSS** dentro del juego, y también **en el visor**: escritorio 3D completo, vídeos y cualquier juego. Cambia en vivo entre Neural Forge y SpatialHub.
+- **Pases del modelo** (1, 2 o 3) en el juego y en el visor, cada uno en su línea con «Editar»: resolución, aspecto, fuerza y, con «Detalle donde miras», si cubre el área o la imagen entera. Los pases posteriores trabajan completos donde trabaja el primero y se desvanecen hasta el borde: el área ya no se nota como una caja (salto de fuerza en el borde 0,53 → 0,18 a 4K con tres pases).
+- **Detalle donde miras**: la red entera donde miras y más ligera hacia los lados, siguiendo tu cabeza, el movimiento o el centro; «Ahorro» Ligero, Moderado o Intenso. En Raji a 4K (RTX 4090) la red pasa de 30,6 ms a 15,5 con Intenso y el juego de 24 a 37 cuadros por segundo. Todo por monitor y por juego.
+- **Caras con detalle**: hasta tres caras con detalle completo aunque estén lejos del área. La vista de depuración dibuja las zonas («Ver las zonas»).
+- **Comparar con**: al otro lado de la raya, la imagen original, otro modelo instalado o uno de tus aspectos, y «Cambiar de lado». Cada modelo corre solo en su lado: dos cuestan poco más que uno.
+- **Una pantalla a la vez**: un juego o un vídeo se quedan el renderizado neuronal mientras duran y luego vuelve solo a donde estaba; nunca se enciende solo. Meta+Mayús+N actúa en la pantalla donde lo pulsas.
+- Modelos propios: importar, descargar en un solo clic (con el aviso de su autor a la vista), comparar y la caché del retoque. «Completa» en 4K funciona en el visor, y un fallo ya no congela el vídeo.
 
 ### Generación de cuadros (Weft)
 
-- Un jersey de canalé, una rejilla o cualquier dibujo de rayas finas ya no se tuerce ni se desdobla en los cuadros generados, desde x2 hasta x6. Antes el movimiento de esas rayas se tomaba una raya más allá: el jersey temblaba y, alrededor de una mano que pasaba por delante, las rayas salían desplazadas media raya.
-- Lo que una mano rápida tapa o destapa se rellena con el movimiento del fondo, no con una mezcla del de la mano y el del fondo.
-- Medido con una escena de prueba (canalé que se mueve despacio y una mano rápida con los dedos moviéndose, a 24 cuadros): las rayas pasan de 19,6 a 46,5 dB frente a la imagen verdadera (la mezcla simple da 38,7) y ningún punto del canalé toma la raya equivocada (antes el 23 %; con rayas más finas, el 98 %). La mano mejora un poco (16,9 a 17,5 dB).
-- Cuesta 0,16 ms más por cada cuadro real a 4K en la RTX 5080; los cuadros generados cuestan lo mismo.
-- El paso neuronal del visor usa ese mismo movimiento para llevar su historial: también se beneficia.
+- **Hasta x6**, con FIFO, Mailbox y «Justo a tiempo», y el botón de encendido y los multiplicadores en una sola fila (x5 y x6 donde tocan). Weft queda encendido en x0 en todos los juegos, listo para subirlo en vivo.
+- **Sin fantasmas en tejidos de rayas**: un jersey de canalé o una rejilla ya no se tuercen en los cuadros generados (19,6 → 46,5 dB en la escena de prueba, 0 % de raya equivocada), y lo que tapa una mano rápida se rellena con el fondo.
+- **Vídeos de 24 y 25 cuadros sin tirones**: el ritmo se mide sobre los cuadros distintos de verdad y cada tanda empieza al compás del vídeo (con x6, la duración de cada imagen varía 1,8 ms en vez de 7,9). El registro dice «paced at 25.00».
+- **Mailbox sin tope**: x6 con 60 cuadros reales son 360 imágenes por segundo; FIFO, «Justo a tiempo» y el CRT siguen topados en el refresco.
+- Sobre un juego, Weft ya no espera al flujo de la otra tarjeta, y «Justo a tiempo» se retira solo cuando no cabe en un refresco.
 
-### Prioridad del visor en la tarjeta
+### Vídeo: `spatialhub play` por mpv
 
-- Los paquetes de cada distribución (Arch, Debian, Ubuntu, Fedora y openSUSE) dan ahora el permiso para la prioridad alta o de tiempo real al instalar y al actualizar, como ya hacía install.sh. Antes se instalaban sin él y el visor iba siempre con prioridad normal.
-- Si falta el permiso, Ajustes › Fluidez lo dice debajo de las dos prioridades y cómo darlo: instalar SpatialHub otra vez.
+- `spatialhub play ARCHIVO` (y «Abrir con SpatialHub») abre **mpv** a pantalla completa en el monitor 3D, con decodificación por GPU y HDR donde mpv lo admite, y el servicio lo pone en 3D al momento, como cualquier vídeo. Arranca el servicio si hace falta. `--sbs`/`--tb` fijan el formato y `--output` elige el monitor.
+- mpv pasa a ser opcional o recomendado en todas las distribuciones. El núcleo ya no enlaza libmpv: al arrancar se cargan 123 bibliotecas en vez de 288 y una orden empieza en ~14 ms en vez de ~52.
+- En un vídeo en 3D, cualquier ventana que lo toque (como la de Neural Forge a caballo entre dos monitores) pasa detrás del visor: los controles de la esquina de YouTube vuelven a responder.
 
-Incluye todo lo de la 2.7.17 (comparar modelos, cabeza compartida y ventanas detrás del vídeo), que sigue más abajo.
+### Escritorio, cabeza y visores
 
-## Versión 2.7.17 · Prueba conjunta: comparar modelos, cabeza compartida y ventanas que pasan detrás del vídeo
+- **Efectos de ReShade en el escritorio 3D completo**, con vista previa y Efectos en el menú principal. Quitar un efecto de la lista ya no borra su archivo.
+- **La cabeza, compartida**: un solo rastreo (el del visor) para el paralaje, el área de detalle, las carátulas del hub y el mando; lo que abre la cámara para un juego sin visor ya no se la quita al visor.
+- Los visores siguen al HDR de la pantalla sin reiniciarse, y el 3D completo ya no se queda a 29 imágenes por segundo después de un rato con la tarjeta ocupada. Vuelve a ceder la pantalla a juegos y vídeos.
+- Atajos de teclado pocos y claros, sin chocar con los juegos. La pestaña Gamepad sale solo con el mando. Profundidad más rápida solo con CPU.
 
-Reúne la 2.7.9 (Detalle donde miras, abajo), la 2.7.11 (comparar dos modelos y ventanas detrás del vídeo) y la 2.7.13 (la cabeza compartida). Pide el complemento SpatialHub Neural 0.4.5.
+### Prioridad del visor con los paquetes
 
-### Comparar con (Efectos › Renderizado neuronal)
+- Los paquetes de cada distribución dan el permiso de prioridad alta o de tiempo real (`cap_sys_nice` en `odysseyvk-priority`) al instalar y al actualizar, como ya hacía install.sh. Si falta, Ajustes › Fluidez lo dice y cómo darlo. Se comprueba con `getcap /usr/lib/odysseyvk/odysseyvk-priority`.
 
-- «Comparar con», en COMPARAR: qué se ve al otro lado de la raya que mueven los gatillos. «Original» (la imagen sin modelo, como hasta ahora), otro modelo instalado (por ejemplo el oficial frente a Neural Re-Detailer) o uno de tus aspectos (tus perfiles y los que trae el complemento), con el mismo modelo o con otro.
-- «Cambiar de lado» pasa cada uno al lado de enfrente: el oficial a la izquierda y el descargado a la derecha, o al revés. Los efectos siguen a la derecha de la raya.
-- Está en la página de cada juego y en las del visor (vídeos, escritorio y juegos en el visor). Solo sale con la raya encendida y más de un modelo instalado. Cada juego recuerda lo suyo con los demás ajustes del renderizado; las páginas del visor, en cada monitor.
-- Al pie de la raya, cada lado dice qué modelo o aspecto lleva.
-- Cada modelo corre solo en su lado de la raya (con un pequeño margen) y con su propio historial: dos modelos cuestan poco más que uno, no el doble. Mientras la raya se mueve, el lado que aún no está preparado se ve como llega; al pararla, cada uno ocupa el suyo.
+### Instalación y otros
 
-### Las ventanas que asoman sobre el vídeo pasan detrás
-
-- En un vídeo en 3D, una ventana que estaba a caballo entre el monitor 3D y el de al lado (con la mayor parte en el otro) se quedaba por encima del navegador. El visor seguía mostrando el vídeo entero, pero el ratón llegaba a esa ventana y no al vídeo: en YouTube no aparecían los controles de la esquina inferior derecha (ajustes, minirreproductor, modo cine, pantalla completa). Pasó con la ventana de Neural Forge.
-- Ahora pasa detrás del visor cualquier ventana que toque el vídeo, esté donde esté su centro, y vuelve a su sitio al terminar la sesión, como las demás.
-
-### La cabeza, compartida entre el paralaje y «Detalle donde miras»
-
-- Con «Tu cabeza» puesto, el paralaje y el mirar alrededor ya no se quedan sin cabeza. Hay un solo rastreo, el del visor (vídeos, escritorio Full 3D y juegos en el visor), y todo lo demás lee lo que él comparte: el área de detalle del juego y del visor, las carátulas del hub y el mando. Encender o apagar «Tu cabeza» no cambia el paralaje en ningún sitio.
-- Lo que abre la cámara para un juego sin visor 3D ya no se la quita al visor: la suelta en un cuarto de segundo cuando hay una sesión 3D o el visor la pide, y no la vuelve a abrir hasta que nadie la ha tenido durante 3 segundos. Antes podía quedársela al empezar el juego o en el instante entre dos sesiones, y el visor se quedaba sin rastreo.
-- El visor dice hacia dónde apunta la cabeza mientras «Tu cabeza» esté puesto en cualquier página, también si lo pones con el visor ya abierto.
-- Con las carátulas del hub fuera, la cabeza que ven también la lee el área de detalle.
-
-## Versión 2.7.9 · Detalle donde miras: la red completa donde miras y más ligera hacia los lados
-
-Pide el complemento SpatialHub Neural 0.4.1.
-
-### Detalle donde miras (Efectos › Renderizado neuronal)
-
-- Un grupo nuevo, plegado, en la página del juego y en las del visor: un interruptor, apagado de entrada. Encendido, la red trabaja entera en un área de la pantalla y cada vez más ligera hacia los lados; en los bordes no pasa y la imagen queda como llega. El paso entre una cosa y otra es una caída suave y ancha, sin línea ni escalón.
-- Lo que cambies en la página de un juego (o en la columna encima de él) queda para ese juego, al momento; los demás juegos siguen con lo general, y el escritorio y los vídeos tienen lo suyo en sus páginas del visor.
-- «Sigue»: «Tu cabeza» si hay una cámara que la siga (la del monitor 3D, o una webcam si la permites), «Movimiento» (va hacia lo que se mueve por su cuenta en la imagen; sin nada que se mueva, al centro) o «Centro». Sin cámara funciona igual y nunca pide una: en un monitor normal la opción de partida es «Movimiento».
-- «Ahorro»: Ligero, Moderado o Intenso, cada uno con lo que ahorra en tu pantalla y, al pasar por encima, lo medido. Debajo, «Tamaño del área» lo afina de 50 % a 200 % del recomendado para el tamaño y la forma de la pantalla (16:9, 21:9 o 32:9), y «Recomendado» lo devuelve (solo en la página donde lo pulsas). Lo general se guarda para cada monitor.
-- «Avanzado», ahí mismo: usar una webcam en una pantalla sin la cámara del monitor 3D, la calidad de los lados y «Ver las zonas», que tiñe el área, los lados y los bordes para ajustarlos.
-- Con el juego o el visor en marcha, «Medido» dice en qué parte de los píxeles corre la red y lo que tarda.
-- Medido en Raji después de DLSS, a 4K en la RTX 4090: la red pasa de 30,6 ms a 15,5 (Intenso), 19,5 (Moderado) o 25,0 ms (Ligero), y el juego de 24 a 37, 33 o 27 cuadros por segundo (Intenso, Moderado, Ligero). En el visor a 4K, de 8,1 ms a 4,1, 5,0 o 6,1.
-- El área se mueve solo con un giro claro de la cabeza, y al moverse no se pierde lo que la red ya tenía hecho (sin parpadeo de más).
-- «Caras con detalle», en el mismo grupo: cada cara que se vea (hasta tres) lleva detalle completo aunque esté lejos del área, con el borde suave, siguiéndola sin saltos y apagándose poco a poco cuando se va. Funciona con cámara y sin ella; con la opción puesta, «Movimiento» se llama «Movimiento y caras». Las caras las busca el visor en lo que muestra (en un juego, mientras el visor lo enseña). Medido a 4K en la RTX 5080: 0,3 ms más en el visor y 2,5 ms con la red completa; buscar las caras, unos 3 ms de procesador diez veces por segundo. Lo que la red ya tenía hecho en el área no se pierde cuando aparece, se mueve o se va una cara.
-- La vista de depuración del visor (la de profundidad, con su panel a la izquierda) dibuja ahora las zonas encima de la imagen, en el escritorio, los vídeos y los juegos del visor, y se mueven con el área: verde el área completa, amarillo hasta dónde llega la caída suave, cian cada cara y una cruz en lo que sigue el área («Tu cabeza», «Movimiento» o «Centro»). «Ver las zonas» vale ya para todas las páginas: puesto en la de un juego, el visor también tiñe las suyas.
-- Cada monitor tiene sus propios valores: encendido, ahorro, tamaño del área, lo que sigue, «Caras con detalle» y lo de «Avanzado». Un ultrawide guarda los suyos aparte del Odyssey o de una pantalla 16:9, y cada juego recuerda lo suyo dentro de cada monitor. Un monitor que nunca tocaste empieza según su tamaño y su forma: en un ultrawide, el área más ancha y su webcam. Lo que ya tenías puesto pasa al monitor donde lo pusiste.
-
-### La cabeza, para todo el programa
-
-- La cámara del monitor y la webcam dicen ahora también hacia dónde apunta la cabeza en la pantalla, no solo dónde está.
-- Con «Tu cabeza» y un juego sin visor 3D, el lanzador abre la cámara mientras dura el juego y la suelta en cuanto la pide una sesión 3D.
-
-## Versión 2.7.7 · Pases del modelo en vídeos, escritorio y juegos en el visor, descargar modelos con un solo clic y ayudas que no tapan la imagen
-
-Reúne lo de la 2.7.5 (abajo, que no llegó a publicarse) con lo que sigue. Pide el complemento SpatialHub Neural 0.3.1 para los pases en el visor; con el 0.3.2 el escritorio deja de tener puntitos en los bordes.
-
-### Renderizado neuronal: una pantalla a la vez, y vuelve solo
-
-- Ya no se apaga en las demás pantallas al encenderlo en una: cada pantalla guarda su interruptor como lo dejaste, y el programa decide en marcha dónde corre. Un juego o un vídeo se lo quedan mientras duran, estén en la pantalla que estén y aunque muevas el foco a otra; cuando terminan, vuelve solo al escritorio o a donde estaba antes, con el aviso «Renderizado neuronal: ahora en …».
-- Nunca se enciende solo: solo se mueve entre lo que tú encendiste. Una pantalla o un contenido que nunca encendiste se queda apagado.
-- La pantalla que espera lo dice en el panel: «En pausa: el renderizado neuronal está ahora en …».
-- Meta+Mayús+N actúa en la pantalla donde lo pulsas: el vídeo o el juego del CRT si estás allí, el escritorio 3D si estás en el Odyssey. En una pantalla sin nada en el visor lo dice y no toca el escritorio 3D.
-- Complemento 0.3.2: con la red a un tercio del tamaño, los bordes de botones, las líneas finas y las letras pequeñas ya no tienen puntitos oscuros o claros que parpadean (el borde de arriba tampoco ondula por eso).
-
-### Pases del modelo también en el visor
-
-- Las páginas de Renderizado neuronal de vídeos, del escritorio 3D completo y de los juegos en el visor tienen ya «Pases del modelo» (1, 2 o 3), como la de dentro del juego. Cada pase de más va en su propia línea plegada, «Pase 2» y «Pase 3», que dice de un vistazo cómo está («Como el primero», o su tamaño, su aspecto y su fuerza); al abrirla, su resolución, su aspecto (el del primero o una de las cinco fuerzas) y su fuerza. Cada página guarda los suyos.
-- Con los pases encendidos, «La red en la tarjeta» dice también lo que tarda cada pase.
-- Solo salen con un complemento que corre varios pases en el visor (0.3.1 o posterior); con uno anterior la página sigue como antes, con un pase.
-
-### Modelos: descargar es un solo paso
-
-- «Descargar» ya no pide un segundo clic escondido. Un modelo de terceros derivado de los pesos de NVIDIA muestra su aviso y las condiciones de su autor debajo de la fila desde el principio, y su botón dice «Acepto: descargar»: un clic lo acepta y lo descarga.
-- La propia fila dice cómo va («Descargando… 45 % · 130 de 292 MB») y cómo acabó: «Instalado» si salió bien, o «No se pudo» y el motivo si no, con el botón listo para reintentar.
-- Un modelo ya instalado no se vuelve a descargar por error; si lo eliminas, su fila vuelve a ofrecer la descarga y funciona a la primera.
-
-### Las ayudas ya no tapan la imagen
-
-- Al pasar el ratón por una opción, su ayuda cabe en la columna del panel y en pocas líneas; nunca se sale encima del juego o del vídeo (Rodolfo: «una descripción larga tapando todo el cuadro»). Lo mismo la tarjeta de ayuda del menú de generación de cuadros, que va al lado del menú y con un tamaño fijo.
-- «La red corre» (Cada cuadro, 1 de 2, 1 de 3) explica en una línea lo que hace; la explicación larga de cada opción está debajo, en «Qué hace cada una», plegada hasta que la abras.
-
-## Versión 2.7.5 · El renderizado neuronal propio ya corre la red, cambia en vivo con Neural Forge y se coloca solo
-
-### Los visores siguen al HDR de la pantalla, y el 3D completo no se queda lento
-
-- Encender o apagar el HDR en la configuración de la pantalla cambia también los visores abiertos (3D completo, vídeo o juego), sin reiniciarlos: con HDR, la ventana en HDR10 y el color de cada ojo convertido al del panel; sin él, como siempre. Antes se quedaba como estaba al abrirse.
-- Si el 3D completo pasaba un rato con la tarjeta ocupada por otra cosa, podía quedarse a 29 imágenes por segundo para siempre (arrastrar ventanas iba con retraso). Ahora lo vuelve a probar cada pocos segundos y regresa solo a la frecuencia de la pantalla.
-
-### Vista previa: la raya llega casi al otro borde, el panel se aparta y se ven los cuadros por segundo
-
-- La raya de la vista previa (efectos, profundidad y reescalado) se mueve por toda la pantalla, casi hasta cada borde, con el ratón o con los gatillos. Cuando se acerca a la columna del hub, la columna se desliza fuera de la pantalla y vuelve sola cuando la raya se aleja.
-- La vista previa lleva el mismo color que la imagen normal: con la pantalla en HDR, el visor pasa cada imagen al color del panel (y en 3D le pone el contraste), y la vista previa se copiaba sin eso, con un leve tinte en los colores saturados (los grises quedaban igual). Ahora recibe los mismos ajustes de color, sin la trama del 3D; en 2D, sin 3D o en el CRT, solo lo que el visor pone ahí también.
-- Sobre los rótulos de la raya salen los cuadros por segundo que llegan del juego o del vídeo y, con el renderizado neuronal del visor encendido, lo que tarda la red en la tarjeta. Así se ve lo que cuesta mientras se compara.
-
-### Renderizado neuronal del visor: «Completa» en 4K funciona y un fallo ya no congela el vídeo
-
-- Pasar un vídeo 4K de «Rendimiento» a «Completa» apagaba la red («split-K partials exceed the scratch buffer») y, al volver, el vídeo se quedaba congelado. Lo arregla el complemento SpatialHub Neural (rama `fix-viewer-4k`): «Completa» en 4K funciona (unos 22 ms por cuadro en una RTX 5080) y, si algo falla, los cuadros siguen pasando tal como llegan.
-- Si la red se apaga por un fallo, el panel dice «Renderizado neuronal apagado:» y el motivo, en lugar de parecer que no hay modelo. Apagarlo y encenderlo, o cambiar la resolución, lo vuelve a intentar al momento.
-- «Completa» avisa de lo que cuesta: en 4K pasa de lo que dura un cuadro a 60 Hz.
-
-### Atajos de teclado: pocos, claros y sin chocar con los juegos
-
-- De diecisiete atajos quedan nueve, todos con Meta+Mayús y una letra que dice lo que hace: **Meta+Mayús+H** el hub, **D** el 3D, **P** la pastilla, **E** los efectos, **N** el renderizado neuronal y **V** la vista de profundidad (depuración). La generación de cuadros sigue en **Fin** (encender o apagar) y **RePág/AvPág** (más o menos cuadros, de x2 a x6 con Weft y hasta x4 con MAKO; apagada, la encienden en el multiplicador que tenía), solo con el 3D sobre un juego o un vídeo.
-- Antes se usaban Ctrl+Mayús y los números: KDE los ve como el signo de cada número (en el teclado español Ctrl+/ o Ctrl+( quedaban robados a todas las aplicaciones), Ctrl+Alt+F9 cambia de terminal, e Insert, Supr e Inicio se los quitaban a los juegos. Se quitaron los de profundidad y salida, el tamaño de la pastilla, la vista compacta de profundidad, DLSS o el modelo elegido y las teclas viejas de la pastilla; todo eso sigue en el hub.
-- Los que cambiaste en el hub se conservan; los que tenían la tecla de antes por defecto pasan a la nueva. KDE deja de listar las acciones quitadas.
-- **Efectos (Meta+Mayús+E)** enciende o apaga los efectos de shader de lo que estás viendo: los del juego, los de los vídeos y los del escritorio 3D completo. **Renderizado neuronal (Meta+Mayús+N)** hace lo mismo con el modelo: el del juego, o el paso del visor en vídeos y en el escritorio. Van separados porque cuestan muy distinto y se comparan por separado. Al pulsarlos la pastilla dice «Efectos encendidos/apagados» o «Renderizado neuronal encendido/apagado» unos segundos sin quitarle el ratón al juego; en el escritorio 3D completo lo dice una notificación.
-- Mantener pulsada una tecla ya no enciende y apaga varias veces seguidas.
-- La lista completa está en un solo sitio: Ajustes › Atajos de teclado.
-
-### El 3D completo vuelve a ceder la pantalla a juegos y vídeos (la pastilla no salía)
-
-- Con el seguimiento de cabeza encendido, el servicio relanzaba el visor del escritorio cada segundo y medio (anotaba el seguimiento solo en el proceso hijo y creía que seguía apagado). Eso cerraba la vista de depuración de profundidad a los pocos segundos de abrirla.
-- En uno de esos relanzamientos la orden de cerrar llegó justo al arrancar el visor y se perdió: el visor siguió abierto y el servicio se quedó esperando que se cerrara. Desde entonces ni los juegos ni los vídeos a pantalla completa pasaban a su 3D, y por eso no salía la pastilla. Ahora la señal no se pierde y, si el visor no se va en 5 s, se le vuelve a pedir.
-
-### Efectos del escritorio con vista previa
-
-- En el 3D completo, la página de Efectos del escritorio tiene la raya de vista previa como en juegos y vídeos (ratón o gatillos): a un lado el escritorio tal como llega y al otro con el renderizado neuronal, en vivo.
-
-### Efectos de ReShade en el escritorio 3D completo, y Efectos en el menú principal
-
-- Los efectos de ReShade del escritorio ya se aplican: el visor del 3D completo los pasa a todo el escritorio antes del 3D, con su profundidad, igual que en un juego. Antes la página los dejaba elegir pero el visor nunca los cargaba.
-- La página de Efectos del escritorio tiene su lista de ReShade (con «Otros efectos» para ShaderBeam), su interruptor general y la raya de vista previa: a la izquierda el escritorio tal como llega, a la derecha con efectos y modelo. Si el interruptor «Efectos» está apagado, la página lo dice bajo él.
-- **Meta+Mayús+E** en el escritorio enciende y apaga esos efectos (antes apagaba ShaderBeam).
-- Efectos ya se abre desde el menú principal: su botón junto al título de 3D y de Juegos, y «Escritorio · Efectos» en el 3D completo. En el escritorio estaba en gris y solo lo abría la rueda del mando.
-- El botón que en la página del escritorio decía «Volver» y llevaba a los efectos de todos los juegos ahora dice «Todos los juegos».
-
-### Quitar un efecto de la lista ya no borra su archivo
-
-- Al quitar un efecto con su aspa, un segundo clic en la misma aspa mandaba su archivo .fx a la papelera de los efectos: así desapareció LUT-RA. Ahora esa fila solo ofrece **Deshacer** (vuelve a su sitio con sus valores) y quitar de una lista nunca toca archivos.
-- Borrar el archivo es un botón aparte, «Borrar archivo», que pide confirmación. Lo borrado queda en la nueva sección **Papelera de los efectos**, con **Recuperar**, que lo devuelve a su carpeta.
-
-### Renderizado neuronal en la otra pantalla (una a la vez)
-
-- El renderizado neuronal del visor también sirve en el CRT o en cualquier otra pantalla que muestre el visor, con sus propios ajustes por monitor. Hasta que los cambies, esa pantalla toma el aspecto del monitor 3D, pero no su interruptor.
-- Solo una pantalla a la vez: si lo enciendes en una, se apaga en la otra y el hub avisa con «Renderizado neuronal: ahora en …». Cada pasada cuesta de 4 a 28 ms por cuadro 4K.
-- En otra pantalla empieza a un tamaño que cabe en su refresco (en el CRT de 1600×1200, dos tercios: unos 0,85 Mpx).
-
-### Generación de cuadros: el botón de encendido y los multiplicadores en una sola fila
-
-- Ya no hay una fila de «Apagada / Encendida» encima del multiplicador: cada fila de generación es **⏻ x2 x3 x4 x5 x6**, con el botón de encendido donde estaba el x0. Así en el menú del borde derecho (juegos y vídeos, con Weft o MAKO), en la pestaña FG del hub (vídeos y el juego), en la generación de cada juego de Integraciones y en la fila de YouTube.
-- El botón sale en rojo con la generación apagada y en el color del hub con ella encendida. Apagarla no olvida el multiplicador: se queda marcado en tenue y el botón la vuelve a encender en él. Elegir un multiplicador con la generación apagada la enciende en ese.
-- **Fin** es el botón de encendido; **RePág/AvPág** y **LB/RB** del mando van de x2 a x6 (x4 con MAKO) y, con la generación apagada, la encienden en el multiplicador que tenía.
-- YouTube recuerda su propio multiplicador mientras está apagada; hasta que elijas en su fila, sigue el ajuste general de los vídeos.
-
-### Multiplicador: x5 y x6 donde tocan
-
-- En YouTube, x5 y x6 no se quedaban marcados: su perfil solo aceptaba x2 a x4. Ahora acepta hasta x6, y la fila de YouTube del hub los ofrece.
-- Con MAKO, x5 y x6 salen en gris con el motivo: MAKO llega a x4.
-- LB/RB del mando suben hasta x6 también con Weft en un juego sin MAKO.
-
-### La pestaña Gamepad solo con el mando
-
-- La pestaña Gamepad del hub sale solo si lo abriste con el mando (o cuando lo usas con el hub abierto), y tiene su propio icono como las demás.
-
-### Weft en x0 y renderizado neuronal listo en vivo
-
-- Cada juego sin elección propia abre con Weft como generador y sin generar cuadros (x0), sin coste; se sube a x2–x6 desde el menú FG con el juego abierto. Lo que ya habías elegido en cada juego se conserva, y un juego donde MAKO ya generaba sigue con MAKO (elegir MAKO en un juego abierto con Weft pide volver a abrirlo).
-- El complemento de SpatialHub entra en cada juego que puede llevarlo, con el modelo apagado hasta que lo pidas; encenderlo ya no exige volver a abrir el juego. Medido en Raji (DLSS, sin tope de refresco): sin el complemento 66,3 y 66,9 fps; armado y apagado 65,0 y 67,7 fps; no cambia. Neural Forge sigue entrando solo en los juegos donde lo eliges, para no cargar una capa ajena en todos. Sin un ajuste guardado, el renderizado neuronal dentro del juego queda apagado.
-
-### Profundidad más rápida solo con CPU
-
-- Cuando la red de profundidad corre solo por el procesador (sin tarjeta que la pueda usar), usa el modelo FP32 y una entrada reducida de 252 (la FP16 va muy lenta en CPU): unos 41 ms por mapa en lugar de 186, medido con ONNX Runtime 1.29. Con tarjeta no cambia nada, y `ODYSSEYVK_RED_ENTRADA` sigue mandando si la fijas.
-
-### La red de verdad, antes de DLSS
-
-- El complemento «neural» (0.2.0) ya no es una vista previa: corre la red de renderizado neuronal de DLSS 5 (OpenDLSS-NR, MIT) dentro del juego, sobre la imagen que DLSS está a punto de leer, con el modelo que extrajiste tú. Medido el 6 de diciembre en Raji (RTX 4090, entrada de 1920×1080, antes de DLSS): 9,6 ms de red por cuadro y 41 cuadros por segundo, contra 10,8 ms y 36 de Neural Forge con los mismos ajustes, y 74–78 sin modelo.
-- Lleva su **historial**: la respuesta anterior vuelve a la red, llevada con los vectores de movimiento del juego. Rodolfo, con la primera versión: «la sombra de la piedra parpadea al moverse». Era nuestro: sin historial cada cuadro se inventaba de nuevo.
-- **Dónde actúa › Auto** (nuevo, y lo que sale por defecto): antes de DLSS donde se puede, y después de DLSS él solo donde no (por ejemplo con Ray Reconstruction, cuya entrada es el cuadro con ruido). La fila «Ahora» dice dónde actúa de verdad, con el tamaño de la red y su tiempo en la tarjeta; si pasó a después, dice «Después de DLSS: este modo no permite antes» y por qué.
-- Grupo **Coste**: «Resolución del modelo» (los mismos pasos que Neural Forge, con el tiempo estimado de cada opción al abrirla), «Pases del modelo» (1 a 3), la resolución y la fuerza de cada pase, «Historial», y el tiempo medido de cada pase y del retoque entero. Todo se edita con el juego abierto y se guarda en los perfiles.
-- La capa añade al dispositivo del juego lo que pide el complemento estructura por estructura (la 2.7.0 dejaba fuera toda la cadena si el juego ya pasaba una).
-- El complemento se instala con una sola orden, sin sudo ni compilar: `curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh` descarga la versión publicada de su repositorio, comprueba su suma, la deja en `~/.local/share/spatialhub/plugins/neural` y busca el modelo (o dice en una frase dónde poner tu `nvngx_dlssnr.dll`). La fila «cómo conseguirlo» del menú copia esa orden. `install.sh --remove` lo quita.
-
-### La red también en el visor: escritorio, vídeos y cualquier juego
-
-- Con el complemento 0.3.0 (su módulo `viewer.so`), el visor puede pasar la red por el cuadro terminado que captura: el escritorio (Full 3D), los vídeos y cualquier juego, tenga DLSS o no. Va antes de los efectos, de la generación de cuadros y del entrelazado, así que los dos ojos salen de la misma imagen retocada y Weft genera a partir de ella: una pasada por cuadro real, ninguna por cuadro generado.
-- Usa el flujo óptico de Weft como vectores de movimiento para el historial (en el escritorio, quieto donde no hay movimiento), y la profundidad del visor como máscara opcional de lo lejano (`far_mask`).
-- Ajustes y perfiles propios para el escritorio y los vídeos (`[desktop]`, `[video]`), aparte de los de cada juego; en la página de un juego, «Dónde corre» ofrece «En el visor». Al encenderlo por primera vez empieza a media resolución.
-- **Nunca dos veces sobre la misma imagen**: si dentro del juego ya actúa nuestro renderizado o Neural Forge, la pasada del visor se aparta sola y vuelve cuando termina. Apagado no cuesta nada, y en un escritorio quieto solo corre cuando algo cambia.
-- Medido en el visor real con la RTX 4090 sobre una imagen de 3840×2160: 28 ms con la red a tamaño completo, 14 ms a 0,667, 8 ms a 0,5 y 5 ms a 0,333; un vídeo 4K de 24 cuadros va a tamaño completo sin perder ninguno. Detalle en `docs/DESIGN.md` del complemento, sección 14.
-
-### Aspectos con nombre y todos sus valores
-
-- La página de nuestro renderizador enseña todos los valores del aspecto: «Tono local» y «Estructura local» como deslizadores, igual que en Neural Forge (al mover uno, «Fuerza» deja de marcar un preajuste), y un grupo plegado **Tono y color** con «Sombras», «Contraste», «Saturación», «Calidez» y «Color del modelo». Con todo en su sitio la imagen es la de antes, bit a bit.
-- Los perfiles guardan todos esos valores, y al cargar uno lo que no diga vuelve a su valor por defecto (no se hereda del perfil anterior).
-- El complemento trae sus propios aspectos, en «Perfiles generales» tras los tuyos y sin poder borrarse: **SpatialHub** (el que elegiste, sin cambios), **Fiel** (el detalle del modelo con la luz y el color del juego), **Luz cálida** (sombras levantadas y más calidez), **Intenso** (los valores de NVIDIA con estilo Natural a 1,3) y **Rendimiento** (el aspecto SpatialHub con la red a media resolución). Medidos en Raji frente al juego sin modelo y frente a Neural Forge: `docs/DESIGN.md` del complemento, sección 15.
-
-### Modelos propios: importar, descargar, comparar y la caché del retoque
-
-- «Modelo» es ahora una lista con «Oficial» y todos los modelos que tengas. Se elige por página (el escritorio, los vídeos, cada juego), cambia en vivo y los perfiles llevan el modelo consigo. Si uno no puede correr, la imagen sale sin tocar y «Ahora» dice por qué.
-- Nueva sección plegable «Modelos», que no gasta nada mientras está cerrada: lista lo instalado con su tamaño y su licencia, importa desde Descargas (archivos `.safetensors` y carpetas de modelo; un `.dll` no se puede leer y se explica por qué), descarga de una lista curada y elimina modelos con dos clics (la extracción oficial pide una confirmación más fuerte). De lo que no se puede bajar desde aquí solo se muestra la página del autor, con un botón para copiar el enlace.
-- La lista trae el **Neural Re-Detailer** de bambushu, un ajuste fino de la red para fuentes blandas (vídeo de IA, del móvil o reescalado). SpatialHub no lo aloja: con el primer clic en «Descargar» sale el aviso (modelo de terceros derivado de los pesos de DLSS de NVIDIA, bajo tu propia responsabilidad) y las condiciones de su autor; con el segundo se baja de su página de Hugging Face (292 MB, comprobado por su SHA-256), se convierte en el equipo al formato de la red y queda en la lista de «Modelo» para elegirlo por página o compararlo con la raya. Como la red corre en FP8 y él lo afinó en FP16, solo conserva en parte lo que cambió su autor: el 3,4 % de los pesos toma otro valor que el oficial.
-- El complemento importa también los pesos «lógicos» de MLX-DLSS (`.safetensors`), el formato en que se publican sus ajustes finos.
-- «Comparar con la raya»: al otro lado de la raya de la vista previa puede verse el retoque de otro modelo en lugar de la imagen sin tocar (mientras la raya se ve corren los dos: cuesta el doble).
-- «La red corre: 1 de 2» (o 1 de 3): la red pasa por un cuadro de cada dos y su retoque viaja con el movimiento en los de en medio, lo que cuesta más o menos la mitad. En el visor el movimiento es su flujo óptico. La ayuda muestra, ya medido, cuánta imagen no se pudo trasladar. Las tres opciones son cortas («Cada cuadro», «1 de 2», «1 de 3», cada una con su coste) y se leen enteras en todos los idiomas, también en la columna sobre el juego; lo que hace cada una está en la ayuda.
-- Medido el 6 de diciembre en Raji (RTX 5080, entrada de 1920×1080 antes de DLSS, complemento 0.3.0): a tamaño completo, 47 cuadros por segundo con la red en cada cuadro y 57 con «1 de 2» (60 con «1 de 3»); Neural Forge con sus propios ajustes, 44. Sin la caché, la imagen es la misma bit a bit que antes; con ella, se distingue de la de sin caché lo mismo que dos capturas seguidas entre sí.
-- En el visor, una página sin resolución elegida corre ya a la mitad de la imagen: en 4K, unos 7 ms en lugar de 21–29.
-
-### Cambiar en vivo entre Neural Forge y SpatialHub
-
-- Rodolfo: «sería genial si se pudiera cambiar entre los 2 activamente». Donde están instalados los dos y el juego usa alguno, el juego se abre con **los dos cargados y uno solo actuando**. «Dónde corre» cambia entonces con el juego abierto, y hay una fila «Alternar Neural Forge ↔ SpatialHub» (F9 en el teclado, X en el mando, con el panel sobre el juego). También `spatialhub neural switch ours|forge|toggle|status`.
-- Por qué es seguro, medido en Raji con una capa de prueba debajo de las dos: con su modelo apagado, Neural Forge no graba nada en el búfer de DLSS; y nuestra capa queda más cerca del juego que la suya. El cambio espera a que el que sale diga que ya no actúa antes de encender al otro: nunca los dos a la vez. Veinte cambios seguidos: 0,17–0,26 s hacia Neural Forge y 0,7 s hacia el nuestro, ningún cuadro con los dos retoques, sin cierres.
-- «Cambiar en vivo entre los dos» (encendido por defecto) lo quita: entonces vuelve la regla de antes, uno solo por juego. No se cargan los dos en juegos con anticheat ni donde Neural Forge se quitó tras un fallo de la tarjeta.
-- Si el juego se abrió con uno solo, el menú lo dice («Se aplica al volver a abrir el juego») en vez de no hacer nada.
-
-### Una sola raya, y dónde corre junto a «DLSS»
-
-- En «Renderizado neuronal» ya no hay divisor ni «Comparar» aparte, ni para Neural Forge ni para el nuestro: la raya es la misma de la vista previa de los efectos, con los gatillos o arrastrando su pastilla con el ratón.
-- La pastilla de la profundidad y el título del cuadro de FPS dicen dónde corre el renderizado neuronal cuando está activo: «Antes de DLSS · NR», «Después de DLSS · NR», «Nativa · NR antes de DLSS».
-
-### Generación de cuadros (Weft): FIFO, Mailbox, «Justo a tiempo» y x2–x4 que sí cambian algo
-
-- Rodolfo: «no noto diferencia alguna presionando entre Mailbox, FIFO, las 3 opciones y x2, x3 y x4». Medido en Raji (72 cuadros, 165 Hz, ShaderBeam automático, análisis en la RTX 5080): **Mailbox** no se usaba con ShaderBeam encendido aunque el registro dijera «Mailbox»; ahora solo se queda en FIFO cuando ShaderBeam reparte cada cuadro del CRT en varios refrescos, y el menú lo dice («FIFO por ShaderBeam»). **«Justo a tiempo»** se paraba en un segundo siempre: KWin enseña cada cuadro uno o dos refrescos después y eso se contaba como cuadro perdido; ahora aprende ese retraso y se queda puesto (9 refrescos repetidos de 1648). Si se para, el menú dice «parado: va como FIFO».
-- El cuadro de FPS contaba la mitad («llegan 86–89» con 72 de verdad y unos 76 generados): el cuadro de verdad que se enseña mientras llega el flujo de la otra tarjeta no se contaba, y es la única vez que se ve. El registro `[fg-video]` dice ahora cuadros que llegan, generados y distintos en pantalla, contados al presentar.
-- Medido después (distintos en pantalla por segundo, con el juego a ~72): Mailbox x2 ~131, x4 ~150; «Justo a tiempo» x2 ~138, x4 ~158; con ShaderBeam encendido o apagado, igual. x3 y x4 se ven igual a 165 Hz: el menú lo dice («x2 ya llena la pantalla» o «x3…») con una línea abajo que explica por qué.
-
-### Weft hasta x6
-
-- Weft ofrece ahora **x5 y x6** (en los juegos, en los vídeos, en el panel cuando Weft genera los vídeos y con las teclas de subir y bajar la generación). Son para pocos cuadros de verdad en una pantalla rápida: unos 27–33 por segundo en los 165 Hz del Odyssey. MAKO FG sigue hasta x4.
-- Cuando el multiplicador ya pasa del refresco (x6 a 30 cuadros son 180 por segundo en 165 Hz), en FIFO y en «Justo a tiempo» Weft hace **un cuadro para cada refresco, en su instante exacto**, en vez de lotes que la pantalla recorta a saltos. Simulado (`weft_test pacing`, 20 s): x6 a 30 en lotes, 299 cuadros sin refresco y una irregularidad de 0,26–0,47; al refresco, ninguno y 0,01, a cambio de unos 12 ms más de retraso medio (50 frente a 38). En **Mailbox**, que se elige por la latencia, sigue en lotes y pasa del refresco (0,29 y 35 ms). En un CRT, igual que antes: un cuadro por refresco. `ODYSSEYVK_WEFT_NO_CAP=1` deja los lotes también en FIFO, para comparar.
-- El menú lo dice: «x3 ya llena la pantalla» y, abajo, desde qué multiplicador se ven igual sin costar más.
-- Arreglado: con x6 a 25 cuadros el cuadro de verdad que cierra cada lote caía justo entre dos refrescos y a veces no se veía (19 en 20 s simulados); ahora ninguno.
-- Coste medido en la RTX 4090 a 3840×2160 con la tarjeta ocupada por la sesión: cada cuadro generado de más añade unos 0,11 ms al lote (x2 1,6 ms, x6 2,0 ms con el análisis aparte), y al rellenar el refresco 0,27 ms por cuadro. La calidad a mitad de camino es la misma que en x2: en la escena de prueba, 35,8 dB de media en los 15 cuadros de x2 a x6 (mezcla simple 27,0) y 32,5 con el doble de movimiento.
-
-### Weft en vídeos: sin cortes al cambiar de modo y contando solo cuadros distintos
-
-- Rodolfo: «just in time frames sometimes have slight cuts; it's also being miscalculated». Medido en su registro (un vídeo de YouTube a 3840×2160, Weft x4, «Justo a tiempo», 165 Hz): la captura daba por nuevo cada búfer con algo redibujado, y eran de 24 a 131 por segundo de un vídeo de 24 (el navegador, el cursor y los controles del reproductor redibujan la misma imagen). Con «39 cuadros» x4 pasaba a rellenar el refresco, a los 2 s volvía a lotes con 24, y cada cambio cerraba y volvía a abrir Weft: **161 veces en 25 minutos**, cada una una vuelta de 35 a 65 ms sin imagen nueva. Mientras rellenaba, el visor bajaba a 133–153 cuadros por segundo con presentaciones de hasta 70 ms.
-- Ahora, sobre un vídeo, cada cuadro se compara con el anterior por una muestra de sus filas: si es la misma imagen no cuenta como cuadro de verdad ni se le da a Weft. El cuadro espera un refresco para eso (no se nota en un vídeo; en los juegos no se hace). El registro `[fg-video]` dice cuántos llegaron y cuántos eran repetidos, y el cuadro de FPS cuenta solo los distintos.
-- Pasar de lotes a rellenar el refresco y volver se hace sin cerrar Weft, y solo cuando dos miradas seguidas (4 s) lo piden.
-- Simulado (`weft_test pacing`, un vídeo de 24 con 1 a 7 búferes por cuadro, x4 a 165 Hz, 30 s): antes 45,9 cuadros «de verdad», 6 cambios de modo, irregularidad 1,14 en lotes y 3,92 al rellenar; ahora 24,0, ninguno, 0,85 (lo mismo que un vídeo limpio de 24) y 0,01.
-- «Justo a tiempo» se paraba también porque las vueltas que traen un cuadro de verdad (con el paso neuronal y los efectos) no caben en un refresco: medido, se paraba con vueltas de 5,3 a 9,1 ms y volvía con 1,2 a 2,2. Sin los cierres de Weft se para menos; cuando se pare, el registro dice ya cuánto tardan las vueltas con cuadro de verdad y las demás.
-
-### Neural Forge se abre solo, en segundo plano, con los juegos que lo usan
-
-- Rodolfo: «Neural Forge suele exigir tener la ventana activa para correr; si un usuario no lo ha abierto, que se abra la ventana en el fondo». Al lanzar un juego con Neural Forge, si su app no está abierta, `spatialhub game` la abre desde su AppImage (su entrada de escritorio), fuera del entorno del juego y del de gamescope.
-- En KDE, una regla de KWin de SpatialHub abre su ventana **minimizada y sin quitarle el foco al juego**, así que no lo tapa ni tapa la sesión Full 3D; la regla se quita a los 25 segundos, y un Neural Forge que abras tú después sale como siempre. Fuera de KDE se abre sin más.
-- Se abre por el gestor de servicios del usuario (`systemd-run --user`) para que no quede colgado del juego: Steam no lo cuenta como parte del juego y no lo cierra al salir. Sin systemd, desligado en una sesión propia. Queda abierto al cerrar el juego: es tu app. Nunca se abre dos veces.
-- Medido con Neural Forge 4.7.0: el modelo corre en su capa dentro del juego también sin la app abierta. Lo que hace la app al abrirse es poner al día su capa y su envoltorio de NGX tras actualizar el AppImage; y en su ventana están la tecla, el estado y los ajustes.
-- Integraciones › PARÁMETROS, debajo de `NEURAL_FORGE_ENABLE`: **Abrir Neural Forge en segundo plano**, encendido de serie, para todos los juegos (`nf_app_background` en `serve.conf`).
-
-### La cabeza se aplica al momento en el modo 3D completo
-
-- Encender o apagar **Cabeza** con el modo 3D completo abierto decía «se aplica desde el siguiente vídeo», y en el escritorio no hay siguiente vídeo: el visor seguía sin cámara, así que **Centrar postura** no hacía nada y las carátulas no seguían la cara. Medido el 6 de diciembre: el visor del escritorio había arrancado sin rastreo y no se reinició al encenderlo.
-- Ahora el servicio reinicia el visor del modo 3D completo con el nuevo ajuste, y el panel lo dice: «el modo 3D completo se reinicia para aplicarlo».
-
-## Versión 2.7.0 · Efectos en dos pestañas (shader y renderizado neuronal), el renderizado neuronal propio como complemento, perfiles con nombre y una sola raya para comparar
-
-### Efectos, en dos pestañas por tipo
-
-- Rodolfo: «me mezclaste todo en el panel de efectos y es demasiado», «no son lo mismo los efectos de shader que los efectos neurales». La página Efectos tiene ahora dos pestañas arriba, **Efectos de shader** y **Renderizado neuronal**, que con el mando se cambian con LB y RB como las de Fondos. Nada de una sale en la otra, en el hub y en la columna que se abre sobre el juego. Los vídeos y el escritorio, que no tienen renderizado neuronal, siguen sin pestañas.
-- **Efectos de shader** queda como era antes de la 2.6.22: de quién son, «Dónde corren», «Tipo de efecto» (shaders de ReShade u otros efectos, ShaderBeam), la lista, añadir, perfiles y fuentes.
-- **Renderizado neuronal** va por grupos: quién lo hace y dónde, **Aspecto** (fuerza, intensidad, tono, estructura, estilo, nitidez, claridad), **Coste** (resolución del modelo, pases, cada cuántos cuadros), **Máscaras y estelas** (plegado; su cabecera dice cuántas hay encendidas), **Comparar**, los perfiles y el **Modelo**. En el hub, los tres primeros a la izquierda y el resto a la derecha; en la columna sobre el juego, uno bajo otro. Su cabecera dice quién renderiza, dónde y si está encendido («Neural Forge · Antes de DLSS», «SpatialHub · Antes de DLSS», «Neural Forge · apagado»).
-- En la columna, las filas de muchas opciones («Dónde corre», «Dónde actúa», «Fuerza», «Estilo», «Comparar») son desplegables que dicen lo elegido: al lado de su nombre no cabían y lo tapaban. «Resolución del modelo» lo es siempre.
-
-### Renderizado neuronal propio dentro del juego, como complemento
-
-- SpatialHub puede hacer su propio renderizado neuronal dentro del juego, antes o después de DLSS, sin Neural Forge. Es un complemento aparte («neural», proyecto `spatialhub-neural`): la capa de SpatialHub lo carga en el juego y lo llama justo antes del primer núcleo de DLSS que lee el color y justo después del último que escribe la salida, en el búfer de órdenes del propio juego. Es la primera interfaz de complementos del programa (`capa/neural_plugin.h`, en C, versión 1), y por eso esta versión es la 2.7.
-- **Por ahora es una vista previa: un pase de prueba que tiñe la imagen, todavía sin red.** La pestaña lo dice así. La red (OpenDLSS-NR, MIT, con el modelo que extraes tú) es el siguiente hito del complemento.
-- «Dónde corre» ofrece siempre **En el juego · SpatialHub**. Rodolfo: «no veo ninguna opción que no sea Neural Forge, no veo nuestro modelo». Mientras el complemento no está instalado sale en gris, y debajo está la orden para instalarlo, con su botón Copiar: va por usuario y sin sudo (`tools/install-user.sh` del complemento, a `~/.local/share/spatialhub/plugins/neural`).
-- Al elegirlo para un juego no hay que tocar nada más: `spatialhub game` pone `SPATIALHUB_NEURAL=1` al abrirlo y saca a Neural Forge de ese juego (nunca los dos en el mismo juego). No entra en juegos con anticheat. Sus ajustes están en `~/.config/spatialhub/plugins/neural.conf` y llegan al juego abierto en un segundo; elegirlo o quitarlo cuenta al volver a abrir el juego.
-- **En el visor** sigue en gris, ahora con su motivo de verdad en vez de «falta medirlo»: necesita nuestra propia red y un módulo del visor, y desde el visor solo se alcanza el fotograma terminado. Medido el 6 de diciembre en Raji con la red de Neural Forge en la RTX 4090: 13 a 16 ms por evaluación a 2564×1444, y el juego pasa de 55 a 28–31 cuadros por segundo. Para el fotograma terminado dentro del juego está «Dónde actúa: Fotograma terminado» de Neural Forge, que sigue disponible.
-
-### Perfiles con nombre del renderizado neuronal
-
-- «Perfiles de este juego» y «Perfiles generales» en la pestaña, para los dos motores: un botón por perfil (cargar; su aspa dos veces lo borra) y un campo para guardar lo de ahora con un nombre. Los de Neural Forge son una foto de los 23 ajustes que edita la pestaña, repuestos por su orden de terminal, un cambio por valor que difiera. Un perfil nunca enciende ni apaga el modelo.
-
-### Una sola raya para comparar: efectos y modelo
-
-- Rodolfo: «el modo de pantalla dividida con los gatillos sirve bien para los efectos del programa, pero para Neural Forge o nuestro modelo no funciona … revisa que funcione y que esté enlazada con los gatillos».
-- **Por qué la comparación de Neural Forge no hacía nada.** Medido el 6 de diciembre en Raji (dentro de gamescope, Neural Forge 4.7.0), leyendo la imagen del juego en gamescope: con el modelo antes de DLSS, y después de DLSS, «Lado a lado» y «Cortina» llegan al canal de Neural Forge (su estado lo dice) y la imagen no cambia: las dos mitades llevan el modelo. Neural Forge pinta su comparación donde pega su retoque sobre el fotograma presentado, que es solo «Fotograma terminado»; antes o después de DLSS escribe dentro de DLSS y no queda imagen sin modelo que enseñar. Y en ese juego el fotograma terminado tampoco corre: gamescope le da una cadena de imágenes SDR de 10 bits, que Neural Forge presenta sin tocar. El menú mandaba bien los nombres y los valores; desde fuera no se puede hacer más. La pestaña lo dice ahora en «Comparar».
-- **La raya de la vista previa parte también el modelo** (interruptor nuevo en «Comparar», encendido de entrada; `neural_compare_line` en `serve.conf`). Con el panel sobre el juego, la raya que mueven los gatillos deja a su izquierda la imagen sin modelo ni efectos y a su derecha con todo, y sus rótulos lo dicen. Con el renderizado de SpatialHub funciona antes y después de DLSS: el panel escribe dónde está la raya y la capa del juego lo mira diez veces por segundo. Con Neural Forge, su cortina va al canal del juego abierto, sin guardarse, y se ve donde Neural Forge compone (fotograma terminado). Al cerrar el panel se quita sola.
-- En el complemento, `compare_side = left | right` dice de qué lado de la raya va el retoque.
-- **Sin medir:** de qué lado deja Neural Forge la imagen sin modelo con `compare_swap` 0 (aquí ningún juego compuso); se ha tomado el izquierdo. La raya enlazada no se ha visto todavía en el monitor con un juego.
-
-## Versión 2.6.32 · Weft sin tirones con el análisis en la otra tarjeta, «Justo a tiempo» que se retira cuando no cabe y el interruptor de Neural Forge en el juego abierto, y limpieza interna
-
-### Weft sobre un juego: ya no espera al flujo de la otra tarjeta
-
-- Con **Offload › Weft: su análisis en la otra tarjeta** encendido, cada cuadro de verdad dejaba al visor parado esperando el flujo de la otra tarjeta, hasta 10 ms. Medido el 6 de diciembre con Raji a 35 cuadros en la pantalla de 165 Hz, y la RTX 5080 haciendo además la red de profundidad: el flujo volvía entre 7,8 y 9,3 ms después de tomar el cuadro (con esa tarjeta libre son 3,6 ms), así que cada cuadro de verdad costaba una vuelta de 8,5 ms en un refresco de 6,06 ms: un refresco repetido 35 veces por segundo. Eran los tironcitos en FIFO.
-- Ahora el visor sigue dando vueltas mientras llega el flujo y enseña el cuadro de verdad anterior; el cuadro generado sale en la vuelta en que el flujo ya está (o cuando se acaba su espera, y entonces se mide en la tarjeta del monitor, como antes), y los cuadros del lote conservan su separación. La imagen llega igual de tarde que antes, porque el flujo tarda lo que tarda, pero ninguna vuelta se queda parada. Medido con la misma partida: las vueltas con cuadro de verdad pasan de 8,5–11 ms a 0,8–2,4 ms.
-- Con ShaderBeam por sí solo, donde cada refresco del grupo tiene su cuadro, se sigue esperando al flujo como antes.
-- El cuadro de FPS no cuenta ese cuadro anterior como una imagen más: con 32 cuadros de verdad y 32 generados dice 64, no 96.
-
-### «Justo a tiempo» se retira solo cuando la vuelta no cabe en un refresco
-
-- Medido en la misma partida, antes del cambio de arriba: con vueltas de 8,6 a 11 ms el margen se quedaba en su tope (un refresco entero), cada vuelta apuntaba varios refrescos más allá y además esperaba a que su imagen anterior estuviera en pantalla. Resultado: una imagen cada cuatro refrescos (unas 40 por segundo en 165 Hz), 5406 de 8297 contadas como tarde y una línea de registro por cada una (5420 en tres minutos y medio).
-- Ahora apunta siempre al primer refresco al que llega el trabajo de la vuelta: un margen grande solo hace que la vuelta empiece antes, como mucho «ya», y nunca deja pasar un refresco. Antes, una sola vuelta larga dejaba la pantalla a la mitad de imágenes durante unos diez segundos.
-- Si el trabajo solo ya ocupa el refresco, o las imágenes llegan tarde aunque la vuelta empiece en el acto (con la tarjeta llena, la imagen tarda más de un refresco en llegar a la pantalla), se retira: las vueltas van como en FIFO normal, sin esperar a cada imagen. Vuelve solo cuando el trabajo cabe de nuevo durante un rato, y ese rato se dobla (de 2 a 64 s) si tiene que retirarse otra vez enseguida.
-- El registro dice una vez cuándo se retira y por qué, y cuándo vuelve; los refrescos perdidos salen juntos, como mucho cada 10 s.
-- Medido con la misma partida y el visor de esta rama: de unas 40 imágenes por segundo a 87–92, con «Justo a tiempo» retirado casi todo el rato porque la tarjeta va llena.
-
-### El juego se congela al mover el ratón: es el Xwayland de gamescope, y el visor ahora lo dice
-
-- Medido el 6 de diciembre con Raji bajo gamescope 3.17, que por sus «Otros parámetros» (`DISABLE_GAMESCOPE_WSI=1`) presenta por el Xwayland de gamescope y lleva Neural Forge: mientras el ratón se mueve sobre el juego, la ventana de gamescope no entrega ni un cuadro nuevo a KWin (0 en 4 s, contra 30 a 44 por segundo con el ratón quieto), con el visor encima y también sin ningún visor, y el juego sigue presentando 31 a 36 cuadros por dentro. Con el mando no pasa, y vuelve un rato después de dejar de mover el ratón. El visor no puede capturar lo que no llega: cada «empujón» a la captura trae la misma imagen otra vez (eran los «2,8 cuadros de verdad por segundo» del registro, y lo que se veía al abrir el menú de generación o el panel con el ratón).
-- Comprobado con el mismo juego abierto sin ese parámetro, que es lo que la regla del programa ya pide para Weft y para Neural Forge (presenta por la capa de gamescope): 37,75 entregas por segundo con el ratón moviéndose y 37 cuadros de verdad por segundo en el visor, sin un solo corte.
-- `composite_force`, `cursor_composite` y `paint_cursor_plane` de gamescope no lo cambian, y un `vkcube` en gamescope no lo hace por ninguno de los dos caminos.
-- Con **Weft** o **Neural Forge** en el juego, el programa ahora quita solo `DISABLE_GAMESCOPE_WSI=1` (y `ENABLE_GAMESCOPE_WSI=0`, que hace lo mismo) de la línea de lanzamiento, de modo que el juego presenta por la capa de gamescope. Lo escrito en «Otros parámetros» no se borra: Integraciones dice debajo «Se ignora DISABLE_GAMESCOPE_WSI=1: con Weft o Neural Forge el juego va por la capa de gamescope, para que el ratón no congele la imagen», el registro lo cuenta una vez con `[launch]`, y una línea de Steam escrita antes, que aún lo lleva, se vuelve a escribir sin él (y al abrir el juego se corrige igualmente). Si MAKO genera en el juego, se queda como estaba: MAKO nunca va con la capa de gamescope. Sin Weft ni Neural Forge, lo que digan «Otros parámetros» sigue mandando.
-- Cuando la imagen de un juego se para y ese juego presenta por el Xwayland de gamescope, el visor lo dice ahora bajo la pastilla y en el registro, como mucho cada dos minutos: si lleva la capa de MAKO, que con Weft va por la capa de gamescope; si no, que con Weft o Neural Forge irá por ella al abrirlo de nuevo. **El aviso no se ha visto en la pantalla.**
-- La prioridad del servicio frente al programa que tiene el foco (plasma-foreground-booster) no era la causa: con el juego en primer plano y 100 veces su peso de CPU, las vueltas del visor seguían en 0,1–3 ms, y la tarjeta tenía 5,2 de 20,6 GiB ocupados, sin nada que desalojar. No se ha tocado.
-
-### Renderizado neuronal: el interruptor de un juego llega al juego abierto
-
-- En **Efectos › Renderizado neuronal** de la página de un juego, «Modelo encendido» (y las demás opciones) guardaban el ajuste propio del juego pero el juego abierto no lo tomaba. Medido el 6 de diciembre: nueve clics, Neural Forge aceptó los nueve y siguió pasando el modelo por todos los cuadros.
-- La causa: Neural Forge solo aplica en vivo el ajuste propio de un juego cuando ese juego se abrió ya con ajustes propios. Uno que no tenía ninguno corre con los ajustes de todos los juegos, y ahí su orden solo guarda.
-- Ahora, si Neural Forge no dice que lo aplicó y el panel está abierto sobre ese juego, el valor se manda también al juego abierto, sin escribir los ajustes de todos los juegos. Comprobado con Raji abierto: apagado, el registro de Neural Forge dice «the model is switched off» en menos de cinco segundos; encendido, vuelve a pasar el modelo por todos los cuadros.
-- Un cambio posterior en la página de todos los juegos no se lleva ese valor a los demás juegos.
-- Si no se puede llegar al juego abierto, el pie del panel lo dice: «Guardado para este juego. El juego abierto lo toma al volver a abrirlo.»
-- El registro dice cada cambio con su valor y de quién es (`[neural-forge] enabled=0 as game 730390's own: saved, and put in the running game's channel alone`). Antes solo salía el nombre de la fila, que parecía un valor vacío.
-
-### Limpieza interna, `serve.conf` con XDG_CONFIG_HOME e `install.sh --deps-only`
-
-- Limpieza interna sin cambios a la vista: las piezas pequeñas que estaban copiadas en varios archivos (leer un archivo entero, buscar una orden en el `PATH`, poner comillas para la terminal, el reloj, el SHA-256 de las carátulas de Heroic) son ahora una sola; los ajustes de KDE (Full 3D, las esquinas de la pantalla y la pantalla de bloqueo) se leen y escriben con una sola ayuda que llama a `kreadconfig6` y `kwriteconfig6` sin terminal; las dos funciones que se llamaban igual para la tarjeta gráfica tienen ya nombres distintos (la de arranque y la de la pantalla de SpatialHub), y se quitaron funciones que nadie usaba.
-- El fondo de Plasma dice ahora el icono de SpatialHub y la licencia del proyecto (CC BY-NC-SA 4.0), como la pantalla de bloqueo.
-- Probado con un HOME aparte, comparando con el programa de la 2.6.29: las mismas descargas de escenas y de efectos desde GitHub (y los mismos errores sin conexión, con un 404 y con una suma que no cuadra), los mismos juegos y carátulas de Heroic, y los mismos cambios en copias de `kwinrc`, `kdeglobals` y `kscreenlockerrc`.
-
-### `serve.conf` con XDG_CONFIG_HOME
-
-- Con `XDG_CONFIG_HOME` puesto, el modo **Rendimiento** de ShaderHub, «Monitor 3D sin soporte» (`sin_3d`) y «Probar el 3D» (`probar_3d`) se leían de otro `serve.conf` que el que usan el servicio y el panel. Ahora todos leen el mismo, `~/.config/spatialhub/serve.conf`.
-- Esos interruptores solo se encienden con `si`, `on` o `1` y con la clave exacta, como los lee el servicio: antes valía cualquier valor que llevara esas letras dentro (`none`) o una clave que empezara igual (`sin_3d_algo`).
-
-### `install.sh --deps-only`
-
-- La opción que instala solo las dependencias se llama ahora `install.sh --deps-only` (antes `--solo-dependencias`, que ya no se acepta y lo dice).
+- `serve.conf` respeta XDG_CONFIG_HOME, e `install.sh --deps-only` instala solo las dependencias.
+- El juego que se congela al mover el ratón en gamescope es el Xwayland de gamescope: el visor ahora lo dice.
+- El interruptor del renderizado neuronal de un juego llega al juego abierto, y Neural Forge se abre solo, en segundo plano, con los juegos que lo usan.
+- Paquetes nuevos: `libcap` (Arch) y `libcap2-bin` (Debian y Ubuntu) para el permiso de prioridad; `mpv` recomendado.
 
 ## Versión 2.6.29 · Órdenes solo en inglés, escenas que se actualizan solas y la rueda del mando con los sticks al revés
 
