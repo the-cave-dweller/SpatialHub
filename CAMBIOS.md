@@ -3,6 +3,14 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.6.27 · Los esqueletos se asoman solo por los bordes o junto a las ventanas
+
+- En **Esqueletos bailando**, los esqueletos grandes que se asoman ya no salen en medio de la pantalla. El de abajo podía subir en cualquier punto entre el 20 % y el 80 % del ancho y medir hasta tres cuartos del ancho de la pantalla: su calavera ocupaba un tercio de la altura. Ahora se asoman solo por los lados de la pantalla o por el tercio izquierdo o derecho del borde de abajo (encima del panel), y nunca entran más del 22 % del lado corto de la pantalla, también en el CRT 4:3 y en las ultrapanorámicas.
+- Los que se asoman junto a una ventana son medianos y a la medida de esa ventana: como mucho un tercio del lado por el que se asoman. Antes su tamaño dependía solo de lo cerca que estaba la ventana, así que junto a una ventana pequeña salía un esqueleto más grande que ella. Junto a las ventanas demasiado pequeñas no se asoma ninguno.
+- Sin ventanas, solo se asoman por los bordes de la pantalla. Siguen las reglas de antes: nunca dos por la misma ventana ni por el mismo lado, y solo donde no los tapa otra ventana.
+- Con una ventana a pantalla completa, los de los bordes tampoco salen.
+- Probado en CPU (`tools/prueba_skeleton_peek.cpp`): sin ventanas, con una ventana grande en el centro, con varias (algunas pequeñas), en 4:3 y en ultrapanorámica, cada esqueleto que se asoma está en un borde de la pantalla o en el lado de una ventana de verdad, y dentro de su tamaño. **Sin probar en la pantalla**.
+
 ## Versión 2.6.25 · Los modos de segunda tarjeta de Neural Forge, con Automática de fábrica
 
 - En **Integraciones › Tarjeta gráfica**, **«Neural Forge procesa en»** ya no es solo «la del juego o la segunda». Ofrece lo que Neural Forge tiene de verdad, por juego o para todos:
