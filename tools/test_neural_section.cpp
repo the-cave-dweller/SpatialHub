@@ -1821,17 +1821,42 @@ esac
             "a game's page");
       check(apply("efx:nf:own_model:730390", 0, 0, true) && neuralown::read("730390").model == "official" && neuralown::read("").model == "alpha", "the game's own, the default untouched");
       apply("efx:abrir:*", 0, 0, true);
-      // the compare model: none, or a model
-      check(has("efx:nf:own_compare_model:") && row("efx:nf:own_compare_model:").opciones[0] == idioma::tr("La imagen sin modelo") && row("efx:nf:own_compare_model:").elegido == 0 &&
-                row("efx:nf:own_compare_model:").ayuda.find(idioma::tr("cuesta el doble")) != std::string::npos,
-            "COMPARAR: the picture without a model is the default and the double cost is said");
-      check(apply("efx:nf:own_compare_model:", 1, 0, true) && neuralown::read("").compareModel == "official" && row("efx:nf:own_compare_model:").elegido == 1,
+      // (2.7.11) «Comparar con»: «Original», the other installed models and the page's looks, and the sides swapped
+      check(has("efx:nf:own_compare_with:") && has("efx:nf:own_compare_swap:") && row("efx:nf:own_compare_with:").opciones[0] == idioma::tr("Original") &&
+                row("efx:nf:own_compare_with:").elegido == 0 && !row("efx:nf:own_compare_swap:").valor,
+            "COMPARAR: «Original» by default, the sides as they were");
+      check(std::find(row("efx:nf:own_compare_with:").opciones.begin(), row("efx:nf:own_compare_with:").opciones.end(), "alpha") == row("efx:nf:own_compare_with:").opciones.end(),
+            "the page's own model is not offered against itself");
+      const int official = optionIndex("efx:nf:own_compare_with:", idioma::tr("Oficial"));
+      check(apply("efx:nf:own_compare_with:", official, 0, true) && neuralown::read("").compareModel == "official" && neuralown::read("").compareLook.empty() &&
+                row("efx:nf:own_compare_with:").elegido == official && row("efx:nf:own_compare_with:").ayudas[(size_t)official] == idioma::tr("modelo"),
             "a model on the line's other side");
-      check(apply("efx:nf:own_compare_model:", 0, 0, true) && neuralown::read("").compareModel.empty(), "and none again");
+      check(apply("efx:nf:own_compare_swap:", 0, 0, true) && neuralown::read("").compareSwap && row("efx:nf:own_compare_swap:").valor, "the sides swapped");
+      check(apply("efx:nf:own_compare_swap:", 0, 0, true) && !neuralown::read("").compareSwap, "and back");
+      check(neuralprofiles::save(neuralprofiles::kOurs, neuralprofiles::kEveryone, "Suave", {{"preset", "light"}, {"style", "natural"}, {"model", "official"}, {"model_resolution", "0.5"}}),
+            "a look of the user's");
+      fill();
+      const int soft = optionIndex("efx:nf:own_compare_with:", "Suave");
+      check(row("efx:nf:own_compare_with:").ayudas[(size_t)soft] == idioma::tr("aspecto"), "a look is tagged as one");
+      check(apply("efx:nf:own_compare_with:", soft, 0, true) && neuralown::read("").compareLook == "Suave" && neuralown::read("").compareModel == "official" &&
+                neuralown::read("").vsLines == neuralown::Lines({{"preset", "light"}, {"style", "natural"}}) && row("efx:nf:own_compare_with:").elegido == soft,
+            "a look on the other side: its look's values, its model, not its cost");
       std::string text;
       neuralown::readFile(neuralown::configPath(), &text);
-      check(text.find("compare_model = ") != std::string::npos && text.find("model = alpha") != std::string::npos, "both are in the file the layer reads");
-      check(apply("efx:nf:own_compare_model:", optionIndex("efx:nf:own_compare_model:", "alpha"), 0, true) && neuralown::read("").compareModel == "alpha", "compare with another");
+      check(text.find("compare_look = Suave\n") != std::string::npos && text.find("vs.preset = light\nvs.style = natural\n") != std::string::npos &&
+                text.find("vs.model_resolution") == std::string::npos && text.find("model = alpha") != std::string::npos,
+            "in the file the layer reads: " + text);
+      check(apply("efx:nf:own_compare_with:", 0, 0, true) && neuralown::read("").compareModel.empty() && neuralown::read("").compareLook.empty() &&
+                neuralown::read("").vsLines.empty(),
+            "and «Original» again");
+      neuralown::readFile(neuralown::configPath(), &text);
+      check(text.find("vs.") == std::string::npos && text.find("compare_look = \n") != std::string::npos, "its lines gone: " + text);
+      {   /* the checks below carry a compare model in a look */
+        neuralown::Settings d = neuralown::read("");
+        d.compareModel = "alpha";
+        check(neuralown::write("", d), "a compare model for the look below");
+        fill();
+      }
       // the edit cache
       check(row("efx:nf:own_interval:").opciones.size() == 3 && row("efx:nf:own_interval:").elegido == 0 && neuralown::read("").modelInterval == 1, "«La red corre»: every frame by default");
       check(apply("efx:nf:own_interval:", 1, 0, true) && neuralown::read("").modelInterval == 2 && row("efx:nf:own_interval:").elegido == 1, "one in two");
