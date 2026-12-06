@@ -11,6 +11,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - En un CRT (una pantalla 4:3 o de menos de 100 Hz) Weft rellena siempre hasta el refresco: cada refresco tiene su cuadro, el de verdad si le toca y si no uno generado para ese instante, venga el juego a 30, 37,5, 45 o 60. Ahí no hay multiplicador que elegir y se presenta en FIFO.
 - En las demás pantallas, «Ritmo de salida» deja elegir lo mismo si se quiere: un cuadro para cada refresco, o para uno de cada dos. De fábrica sigue el multiplicador. La sincronización adaptativa sigue apagada durante el 3D.
 - ShaderBeam sigue colocando cada cuadro en su refresco, también con Weft.
+- En el menú de generación de cuadros, al poner el puntero (del ratón o del mando) sobre «FIFO» o «Mailbox» sale una tarjeta que explica qué hace cada uno y cuándo conviene.
 - Es una prueba: puede fallar en los bordes que se tapan y con objetos pequeños muy rápidos. Sus medidas están en `tools/weft_test.cpp` (calidad contra el cuadro de verdad, milisegundos por cuadro y el reparto de cuadros por refresco).
 
 ## Versión 2.6.15 · Lanzador circular y animaciones del mando

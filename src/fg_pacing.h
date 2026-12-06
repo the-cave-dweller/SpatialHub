@@ -19,7 +19,25 @@
    (Rodolfo: «el CRT se ve pésimo al recortar el frame bajo el número de la pantalla»). So every refresh gets its own
    frame, made for that refresh's exact moment between the last two real ones: the real one itself when it falls on the
    refresh, a generated one when it does not, whatever the source's rate (30, 37.5, 45, 60 on 75 Hz). Only an engine that
-   generates when asked and for any moment can do it: Weft. */
+   generates when asked and for any moment can do it: Weft.
+
+   A third way of presenting was looked for and is not here. What this machine has (5 Dec 2026, read without a window):
+   NVIDIA 620.85.02 lists VK_KHR/EXT_present_mode_fifo_latest_ready, VK_KHR_present_wait and present_wait2, VK_KHR_present_id
+   and present_id2, VK_EXT_present_timing (revision 3) and VK_NV_low_latency2 on both cards; KWin 6.8.3 carries
+   wp_presentation, wp_fifo_manager_v1, wp_commit_timing_manager_v1 and wp_tearing_control_manager_v1 (whether a given
+   surface offers FIFO_LATEST_READY is only known with a swapchain's surface: not asked).
+     FIFO_RELAXED        tears when a frame is late. A torn frame is two weaves in one picture: no. On this desktop, FIFO.
+     FIFO_LATEST_READY   the screen takes the newest FINISHED picture at each refresh and drops the ones before. It only
+                         differs from Mailbox when two pictures are presented inside one refresh; this loop draws one per
+                         refresh in Mailbox (nextTurn), so there it is Mailbox under another name. Not added.
+     Just in time        FIFO's pace, but each turn sleeps until the last moment that still makes its refresh and only then
+                         takes the newest real frame, the head and the slot: FIFO's evenness with less delay than Mailbox
+                         (about a refresh less the turn's work: 3 ms of 6 at 165 Hz, 9 of 13 at 75 Hz). It is the one worth
+                         having. It needs the refresh's true moment (VK_EXT_present_timing or present_wait2, not the moment
+                         the present call returns), a measured budget for the turn and a margin, and a miss is a refresh
+                         repeated, which a CRT does not forgive: it has to be tuned in front of the screens, not blind.
+                         VkWeave::acquireDesktopImage already does the first half of it for the desktop (it takes the
+                         swapchain image first and samples the windows and the head after). */
 #include <algorithm>
 #include <cmath>
 #include <cstddef>

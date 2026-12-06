@@ -2234,7 +2234,15 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     std::string rot;
     std::vector<std::string> opc;
     int elegida;
+    std::vector<std::string> help = {};   /* (2.6.17) what each option is, in a card next to the menu while the pointer (the mouse's or the gamepad's) is on it */
   };
+  /* (2.6.17) the ways of presenting, said: Weft's are the viewer's own swapchain (fg_pacing.h); MAKO's, the game's */
+  const std::vector<std::string> weftPresentHelp = {
+      idioma::tr("Un cuadro por refresco, en orden: lo más fluido y sin cortes; puede añadir algo de latencia. Es lo que se usa siempre en un CRT y con ShaderBeam."),
+      idioma::tr("El visor no espera al refresco y enseña siempre el cuadro más reciente: menos latencia, pero puede saltarse un cuadro generado si dos llegan juntos. Si la pantalla no lo ofrece, se usa FIFO.")};
+  const std::vector<std::string> makoPresentHelp = {
+      idioma::tr("MAKO presenta en orden, un cuadro por refresco, pida lo que pida el juego: lo más fluido. Vale al volver a abrir el juego."),
+      idioma::tr("MAKO presenta el cuadro más reciente sin esperar al refresco: menos latencia, y puede saltarse cuadros. Vale al volver a abrir el juego.")};
   /* (v1.18) without a card row: MAKO does not generate on one other than the game's («Cross-GPU Frame Generation is
      unsupported», its documents). The model's only comes out if there is something to choose: with Lossless Scaling in
      Steam (Rodolfo: «que no se muestre lsfg salvo que este instalado»); without it, the model is MAKO FG. The flow and
@@ -2252,7 +2260,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     /* (2.6.17) who generates: MAKO FG (its host) or Weft; and, with Weft, how the viewer presents */
     filas.push_back({1, idioma::tr("Modelo"), {"MAKO FG", weftName}, g.videoModelo == 1 ? 1 : 0});
     targetRow(filas);
-    if (weft && !weftFills) filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.videoMailbox ? 1 : 0});
+    if (weft && !weftFills) filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.videoMailbox ? 1 : 0, weftPresentHelp});
     /* (v1.18) and its upscaling (reescala.h; Rodolfo: «si se puede que tambien se puedan reescalar los videos desde
        aqui») */
     filas.push_back({3, idioma::tr("Reescalado"), {idioma::tr("Apagado"), idioma::tr("Encendido")}, g.reescala ? 1 : 0});
@@ -2267,7 +2275,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     if (generates && !weftFills) filas.push_back({2, idioma::tr("Multiplicador"), {"x0", "x2", "x3", "x4"}, g.puesta ? g.multiplicador - 1 : 0});   /* (v1.53) x0 = off, with MAKO in the game */
     /* (2.6.17) Weft has no flow or performance mode to choose: only how the viewer presents its frames */
     targetRow(filas);
-    if (weft && !weftFills) filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.mailbox ? 1 : 0});
+    if (weft && !weftFills) filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.mailbox ? 1 : 0, weftPresentHelp});
     /* (v1.48) the flow and the performance mode by hand again: the test that chose them took too long (Rodolfo: «el test de
        framegen tarda mucho, trae de vuelta las opciones manuales») */
     if (!weft && generates) {
@@ -2278,7 +2286,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       filas.push_back({3, idioma::tr("Flujo"), {"50 %", "75 %", "85 %", "100 %"}, flow});
       filas.push_back({4, idioma::tr("Modo rendimiento"), {idioma::tr("No"), idioma::tr("Sí")}, g.rendimiento ? 1 : 0});
       /* (v1.52) Rodolfo: «añade opcion fifo a mako». Row 6: the 5 is the install button */
-      filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.mailbox ? 1 : 0});
+      filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.mailbox ? 1 : 0, makoPresentHelp});
     }
     /* (v1.27) MAKO's pacing, always adaptive (Rodolfo, with x4 in Stray and in Raji: «estoy teniendo tirones de raton /
        cursor en el juego, afecta a la camara», «recuerdo que framegen solia servir»). MEASURED with vkcube inside gamescope
@@ -2382,6 +2390,8 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     y += line;
   }
   y += 10.0f;
+  const std::string *hoverHelp = nullptr;   /* (2.6.17) the option under the pointer has something to say */
+  Rect hoverAt{};
   for (const Fila &f : filas) {
     textoCabe(f.rot, x0 + pad, y, tam, inner, dim[0], dim[1], dim[2], dim[3]);
     y += labelH;
@@ -2394,6 +2404,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       const bool puede = vale && disponible(f.id, k);
       if (st_.menuFg && puede && f.id >= 0 && f.id < 7) fgOpc_[f.id][k] = r;
       const bool elegida = (int)k == f.elegida && puede, hov = st_.menuFg && puede && r.inside(mx_, my_);
+      if (hov && k < f.help.size() && !f.help[k].empty()) hoverHelp = &f.help[k], hoverAt = r;
       if (elegida) {
         mask9(r, 0, 8.0f, accent[0], accent[1], accent[2], 0.62f);
         mask9({r.x + 1.3f, r.y + 1.3f, r.w - 2.6f, r.h - 2.6f}, 0, 6.7f, 0.10f + accent[0] * 0.30f, 0.10f + accent[1] * 0.30f, 0.11f + accent[2] * 0.30f, 0.96f);
@@ -2404,6 +2415,18 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       textoCabe(f.opc[k], r.x + bw * 0.5f, r.y + 8.0f, 12.0f, bw - 10.0f, elegida ? lit[0] : ink[0], elegida ? lit[1] : ink[1], elegida ? lit[2] : ink[2], a, true);
     }
     y += (buttonH + gap) * (float)rows - gap + 6.0f + after;
+  }
+  if (hoverHelp) {   /* its card, to the left of the menu and level with the option */
+    const float cardW = 252.0f, cardPad = 12.0f;
+    const std::vector<std::string> said = renglones(*hoverHelp, 11.5f, cardW - 2.0f * cardPad);
+    const float cardH = 2.0f * cardPad + line * (float)said.size() - 4.0f;
+    const Rect card{x0 - cardW - 8.0f, std::max(edge, std::min(hoverAt.y + 0.5f * (hoverAt.h - cardH), (float)vh - edge - cardH)), cardW, cardH};
+    mask9(card, 0, 10.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);
+    float at = card.y + cardPad;
+    for (const std::string &l : said) {
+      text(l, card.x + cardPad, at, 11.5f, ink[0], ink[1], ink[2], 0.92f);
+      at += line;
+    }
   }
   if (botonInstalar) {
     const Rect r{x0 + pad, y, inner, buttonH};
