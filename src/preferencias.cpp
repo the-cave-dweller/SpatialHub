@@ -64,6 +64,7 @@ extern char **environ;
 #include "neural_forge_ctl.h"   /* (2.6.22) Efectos → Renderizado neuronal: Neural Forge's settings */
 #include "neural_model.h"       /* (2.6.22) and the model the user extracted */
 #include "util.h"
+#include "compositor_card.h"   /* (2.6.20) the card KWin composites on */
 #include "json_mini.h"
 #include "panel_layout.h"
 #include "pad_profiles.h"
@@ -1492,6 +1493,116 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
 /* Performance (v0.86): what the viewer tells in its `estado` (twice per second) and what nvidia-smi says of the cards.
    Since the experimental branch it goes inside Programa (Rodolfo: «mete la info de rendimiento en la casilla de programa»);
    it is filled in every second while in sight. */
+/* (2.6.20) KWin composites on the other card. KWin picks its card once at login (most monitors; a tie goes to the first by
+   PCI path) and the viewer cannot import the frames of a compositor on another card: the capture falls back to memory.
+   MEASURED on 5 Dec (/var/tmp/spatialhub-kwin-gpu/REPORT.md): 37 instead of 164 fps captured, 39-49 instead of 3.3 ms. The
+   hub says so in Ajustes, under the cards, with how to fix it; it writes nothing (the env file is the user's) */
+struct KwinCardNotice {
+  bool otherCard = false;          /* the compositor is not on the 3D monitor's card */
+  std::string compositorPci, displayPci;
+  bool memory = false;             /* the open viewer's capture fell back to memory */
+  std::string memoryReason;        /* «other-card» or «format» (compositor_card.h) */
+  std::string line;                /* export KWIN_DRM_DEVICES=... for this machine; empty off KDE or when unknown */
+};
+double g_kwinLineCopiedUntil = 0.0;
+double monotonicSeconds() {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+}
+/* The card of the connected 3D monitor (by its EDID), or empty: without a 3D monitor there is nothing to warn about */
+std::string threeDMonitorCard() {
+  for (const supported::Monitor &m : supported::all())
+    if (m.edidText)
+      if (const std::string p = pciDeConector(conectorConEdid(m.edidText)); !p.empty()) return p;
+  return {};
+}
+/* «RTX 4090» for a PCI address, else the address */
+std::string cardName(const std::string &pci) {
+  std::string vendor, device;
+  const std::string dir = "/sys/bus/pci/devices/" + pci + "/";
+  if (readSmallFile(dir + "vendor", vendor) && readSmallFile(dir + "device", device)) {
+    std::string n = nombrePciIds(vendor, device);
+    for (const char *q : {"GeForce ", "NVIDIA "})
+      if (n.rfind(q, 0) == 0) n = n.substr(std::strlen(q));
+    if (!n.empty()) return n + " (" + (pci.rfind("0000:", 0) == 0 ? pci.substr(5) : pci) + ")";
+  }
+  return pci;
+}
+const KwinCardNotice &kwinCardNotice() {
+  static KwinCardNotice n;
+  static double at = -10.0;
+  static std::string logged;
+  const double now = monotonicSeconds();
+  if (now - at < 2.0) return n;   /* the hub fills its rows often: sysfs and the state, every 2 s at most */
+  at = now;
+  n = KwinCardNotice{};
+  const compositorcard::Card comp = compositorcard::compositorCard();
+  n.displayPci = threeDMonitorCard();
+  n.compositorPci = comp.pci;
+  n.otherCard = compositorcard::shouldWarn(comp, n.displayPci);
+  /* what the open viewer measured: its capture went to memory, and why */
+  const auto hub = ajuste::leerEstadoHub();
+  const auto ses = hub.find("sesion");
+  if (ses != hub.end() && !ses->second.empty() && ses->second != "ninguna") {
+    const auto est = ajuste::leerEstado();
+    compositorcard::MemoryFallback m;
+    if (const auto it = est.find("captura_memoria"); it != est.end() && compositorcard::memoryFallbackOf(it->second, m)) {
+      n.memory = true, n.memoryReason = m.reason;
+      if (m.reason == "other-card" && !m.compositorPci.empty() && !m.viewerPci.empty()) {
+        n.otherCard = true;
+        if (comp.source != compositorcard::Source::Wayland) n.compositorPci = m.compositorPci;
+        if (n.displayPci.empty()) n.displayPci = m.viewerPci;
+      }
+    }
+  }
+  if (n.otherCard) {
+    const char *desk = std::getenv("XDG_CURRENT_DESKTOP");
+    if (desk && std::strstr(desk, "KDE")) n.line = compositorcard::kwinDrmDevicesLine(compositorcard::kwinDrmDevicesValue(
+          n.displayPci, "/dev/dri/by-path", [](const std::string &pci) { return compositorcard::hasConnectedOutput(pci); }));
+    const std::string key = n.compositorPci + " " + n.displayPci + (n.memory ? " memory" : "");
+    if (key != logged) {
+      logged = key;
+      std::printf("[compositor] warning: the compositor composites on %s and the 3D monitor is on %s: the viewer cannot "
+                  "import its frames, so capture goes through memory (slower)%s. Fix: turn the 3D monitor on before logging in%s%s\n",
+                  n.compositorPci.c_str(), n.displayPci.c_str(), n.memory ? "; the open viewer already fell back to memory" : "",
+                  n.line.empty() ? "" : ", or in ", n.line.empty() ? "" : (std::string(compositorcard::kwinEnvFile()) + ": " + n.line).c_str());
+      std::fflush(stdout);
+    }
+  }
+  return n;
+}
+/* The notice's rows: what happens, how to fix it and the line to copy */
+void kwinCardRows(const std::function<void(Hud::ItemPanel, const std::string &)> &pon) {
+  const KwinCardNotice &n = kwinCardNotice();
+  if (n.otherCard) {
+    Hud::ItemPanel w;
+    w.tipo = Hud::ItemPanel::Info;
+    w.rotulo = idioma::trf("KWin compone en la {} y el monitor 3D está en la {}: la captura va más lenta.",
+                           {cardName(n.compositorPci), cardName(n.displayPci)});
+    std::string how = n.memory ? std::string(idioma::tr("Ahora mismo la captura va por memoria.")) + " " : std::string();
+    how += n.line.empty() ? idioma::tr("Para arreglarlo, enciende el monitor 3D antes de entrar en la sesión.")
+                          : idioma::trf("Para arreglarlo, enciende el monitor 3D antes de entrar en la sesión, o pon esta línea en {} y vuelve a entrar.",
+                                        {compositorcard::kwinEnvFile()});
+    w.nota = how;
+    w.ayuda = idioma::tr("KWin elige su tarjeta al entrar en la sesión y no la cambia después. El visor no puede importar los cuadros de otra tarjeta y los copia por memoria.");
+    pon(w, "");
+    if (!n.line.empty()) {
+      Hud::ItemPanel l;
+      l.tipo = Hud::ItemPanel::Linea, l.valorTexto = n.line;
+      l.valor = monotonicSeconds() < g_kwinLineCopiedUntil;
+      l.nota = idioma::tr(l.valor ? "Copiado" : "Copiar");
+      l.ayuda = idioma::tr("La tarjeta del monitor 3D va primero; la otra sigue en la lista para que su monitor no se apague. Para deshacerlo, borra el archivo y vuelve a entrar.");
+      pon(l, "kwin_card:copy");
+    }
+  } else if (n.memory && n.memoryReason == "format") {
+    Hud::ItemPanel w;
+    w.tipo = Hud::ItemPanel::Info;
+    w.rotulo = idioma::tr("La captura va por memoria: esta tarjeta no sabe importar los cuadros del compositor (más lenta).");
+    pon(w, "");
+  }
+}
+
 void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
@@ -1576,6 +1687,7 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
   /* (v1.16) the depth network is no longer repeated here: it goes in the 3D tab, with its checkboxes */
   s.rotulo = idioma::tr("TARJETAS GRÁFICAS");
   pon(s, "");
+  kwinCardRows(pon);   /* (2.6.20) KWin on the other card: only when it is */
   bool alguna = false;
   if (FILE *f = ::popen("nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu "
                         "--format=csv,noheader,nounits 2>/dev/null", "r")) {
@@ -6452,6 +6564,11 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       st.pestanasNota[2] = n == 1 ? std::string(idioma::tr("1 cambio en Steam")) : idioma::trf("{} cambios en Steam", {std::to_string(n)});
       st.pestanasAviso[2] = true;
     }
+    /* (2.6.20) KWin composites on the other card: Ajustes says so without opening it (the update keeps its place) */
+    if (kwinCardNotice().otherCard && st.actualizacion.empty() && st.pestanasNota.size() > 3) {
+      st.pestanasNota[3] = idioma::tr("KWin en la otra tarjeta");
+      st.pestanasAviso[3] = true;
+    }
     auto onOff = [](bool b) { return std::string(idioma::tr(b ? "Encendido" : "Apagado")); };
     /* (v1.18) over a video, in the place of Integraciones (the games' Steam line: no use there) goes the videos' upscaling.
        Rodolfo: «en videos se puede mostrar una seccion de upscaling en lugar de integraciones?» */
@@ -7446,6 +7563,18 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id.rfind("integ:", 0) == 0) return aplicarIntegracion(id.substr(6), sub, juegos, aviso);
+  if (id == "kwin_card:copy") {   /* (2.6.20) the KWIN_DRM_DEVICES line: copied, never written by SpatialHub */
+    const std::string line = kwinCardNotice().line;
+    std::string err;
+    if (line.empty()) return false;
+    if (copiarAlPortapapeles(line, &err)) {
+      g_kwinLineCopiedUntil = monotonicSeconds() + 2.5;
+      if (aviso) *aviso = idioma::trf("copiada: pégala en {} y vuelve a entrar en la sesión", {compositorcard::kwinEnvFile()});
+    } else if (aviso) {
+      *aviso = idioma::trf("no se pudo copiar ({}): escríbelo a mano", {err});
+    }
+    return true;
+  }
   if (id.rfind("fg:", 0) == 0) return aplicarFg(id.substr(3), sub, aviso);   /* (v1.18) the FG tab */
   if (id.rfind("fgj:", 0) == 0) {   /* (v1.18) a game's MAKO profile, from its Integraciones: «fgj:what:exe» */
     const size_t dos = id.find(':', 4);

@@ -119,8 +119,9 @@ std::string nombrePciIds(const std::string &fabricante, const std::string &model
 /* (v1.18) the PCI address of the card that gives a DRM output («DP-4» → «0000:01:00.0»). In sysfs the connector's `device`
    (card2-DP-4/device) is the DRM card, not the PCI one: the PCI one is card2/device's. Empty if it is not there */
 std::string pciDeConector(const std::string &conector);
-/* (v1.18) the computer's main card (the boot one, `boot_vga`: the one the compositor draws on), by its PCI address; empty if
-   not known */
+/* (v1.18) the computer's boot card (`boot_vga`), by its PCI address; empty if not known. (2.6.20) It is NOT always the
+   compositor's card: KWin breaks ties by PCI path and keeps the card it started on. For that, compositorcard::compositorCard()
+   (compositor_card.h), which asks the compositor and only falls back to this */
 std::string pciPrincipal();
 /* (v1.18) the connected output whose EDID carries `texto` («G90XF»: the 3D monitor), or empty */
 std::string conectorConEdid(const std::string &texto);

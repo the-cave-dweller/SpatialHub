@@ -281,6 +281,14 @@ if(WAYLAND_CLIENT_FOUND)
       list(APPEND PROTO_PROTOCOLS input-method-unstable-v1)
       add_compile_definitions(HAVE_INPUT_METHOD=1)
     endif()
+    # (2.6.20) the card the compositor composites on: the main device of linux-dmabuf's default feedback (v4)
+    find_file(LINUX_DMABUF_XML NAMES linux-dmabuf-v1.xml
+              PATHS /usr/share/wayland-protocols/stable/linux-dmabuf /usr/local/share/wayland-protocols/stable/linux-dmabuf)
+    if(LINUX_DMABUF_XML)
+      set(PROTO_XML_linux-dmabuf-v1 ${LINUX_DMABUF_XML})
+      list(APPEND PROTO_PROTOCOLS linux-dmabuf-v1)
+      add_compile_definitions(HAVE_LINUX_DMABUF=1)
+    endif()
     foreach(p ${PROTO_PROTOCOLS})
       add_custom_command(
         OUTPUT ${PROTO_DIR}/${p}-client-protocol.h ${PROTO_DIR}/${p}-protocol.c
@@ -317,7 +325,7 @@ target_compile_options(reshadefx PRIVATE -w)
 add_executable(odysseyvk
   src/main.cpp
   src/profjuego.cpp
-  src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/entorno.cpp ${PLAT}/service.cpp
+  src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/entorno.cpp ${PLAT}/service.cpp ${PLAT}/compositor_card.cpp
   src/ajuste.cpp
   src/sha3.c
   ${PLAT_LENS}
@@ -520,7 +528,7 @@ install(TARGETS odysseyvk RUNTIME DESTINATION bin)
 # it if it is next to `odysseyvk`; otherwise, `odysseyvk ajustes`.
 if(WAYLAND_CLIENT_FOUND)
   add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp src/vkui.cpp src/video_previews.cpp src/preferencias.cpp src/monitor.cpp
-                 src/integraciones.cpp src/stores.cpp src/accounts.cpp src/json_mini.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/service.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
+                 src/integraciones.cpp src/stores.cpp src/accounts.cpp src/json_mini.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/service.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT}/compositor_card.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
                  src/efectos.cpp src/panel.cpp ${PLAT}/gamepad.cpp ${PLAT}/virtual_input.cpp ${PLAT}/kde_corners.cpp
                  ${PROTO_GEN})
   target_sources(odysseyvk-panel PRIVATE ${PLAT}/lockscreen.cpp)
