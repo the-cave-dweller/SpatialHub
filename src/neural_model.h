@@ -10,8 +10,8 @@
      2. ~/.local/share/odysseyvk/models/neural-rendering/<network>   ours: a copy or an extraction put there by the user
      3. ~/.local/share/neural-forge/model/<network>                  Neural Forge's own extraction
    ($XDG_DATA_HOME in place of ~/.local/share when it is set.) <network> is `full` or `small`.
-   Running those weights outside NVIDIA's runtime is not covered by any licence NVIDIA gives (see the notes of 5 Dec in
-   COORDINACION-IA.md): the user decides, and what is missing is said, never fetched.
+   Running those weights outside NVIDIA's runtime is not covered by any licence NVIDIA gives (the NVIDIA RTX SDKs
+   licence grants no such use, §1 and §4): the user decides, and what is missing is said, never fetched.
 
    Only the finding and the checking are here; nothing runs the network yet. `spatialhub neural status` prints it. */
 #pragma once
