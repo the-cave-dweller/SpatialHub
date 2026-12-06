@@ -4677,6 +4677,10 @@ static std::string neuralMs(double ms) {
     if (c == '.') c = idioma::decimal();
   return t;
 }
+/* «9,9 ms» and «≈ 9,9 ms» in the language's own words (Chinese says 毫秒, Russian мс): the sign «≈» is in the translation table so that the
+   interface's letter atlas has it */
+static std::string neuralMsText(double ms) { return idioma::trf("{} ms", {neuralMs(ms)}); }
+static std::string neuralMsApprox(double ms) { return idioma::trf("≈ {} ms", {neuralMs(ms)}); }
 /* the network's work goes with the area it works on, which is the square of the scale: what a pass measured at `now` would take at `then` */
 static double neuralScaledMs(double ms, double now, double then) { return now > 0.0 ? ms * (then / now) * (then / now) : 0.0; }
 /* `neural_live_switch` in serve.conf: both renderers are loaded in a game, and only one acts (neural_switch.h). On unless it says no */
@@ -4745,7 +4749,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
   /* what the game that runs is really doing with Neural Forge (nfctl::nowOf) */
   const nfctl::Now doing = cli.empty() ? nfctl::Now() : nfctl::nowOf(neuralNfStatus());
   /* (2.7.3) SpatialHub's plugin in the game under the panel, and whether this page can hand the game over between the two */
-  const NeuralGameNow gameNow = neuralGameNow();
+  const NeuralGameNow gameNow = !specificGame || app == g_juegoDelPanel ? neuralGameNow() : NeuralGameNow();   /* another game's page says nothing of this one */
   const bool live = neuralPageSpeaksForGame(specificGame ? app : std::string()) && gameNow.both();
   /* the A/B row is the game's, on any page over it: a hand-over writes the game's own section, and from then on everybody's page no longer
      speaks for it, but the game still has both loaded */
@@ -4769,10 +4773,17 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
       if (busy) w.elegido = g_neuralSwitchTarget.load() == 1 ? 1 : 0, w.nota = idioma::tr("Cambiando…");
       else if (gameNow.acting == neuralswitch::Who::Ours) w.elegido = 1;
       else if (gameNow.acting == neuralswitch::Who::Forge) w.elegido = 0;
-      else w.nota = idioma::tr("Ninguno de los dos actúa ahora");
     }
     fit(w, false, {std::string(), ownLibrary.empty() ? std::string(idioma::tr("sin instalar")) : std::string(), idioma::tr("aún no")});
+    /* a drop-down shows no note under it: while the hand-over runs, the state goes with what is chosen */
+    if (w.tipo == Hud::ItemPanel::Desplegable && !w.nota.empty()) w.valorTexto += " · " + w.nota;
     pon(w, "efx:nf:donde" + tail);
+  }
+  if (live && !busy && gameNow.acting == neuralswitch::Who::Nobody) {
+    Hud::ItemPanel none;
+    none.tipo = Hud::ItemPanel::Info, none.rotulo = idioma::tr("Ninguno de los dos actúa ahora");
+    none.ayuda = idioma::tr("Neural Forge no corre su modelo en este juego y el renderizado de SpatialHub tampoco: un cambio a medias, o los dos apagados. Elige uno de los dos.");
+    pon(none, "");
   }
   /* (2.7.1) the place chosen here is not loaded in the game that runs under the panel: saved, and it counts when the game is opened
      again. Rodolfo turned Neural Forge on from the column in a game opened with only ours, and nothing said why nothing happened */
@@ -4828,7 +4839,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
       std::string size = pg.networkSize;   /* «1920x1080» */
       if (size == "0x0") size.clear();
       else if (const size_t x = size.find('x'); x != std::string::npos) size.replace(x, 1, "×");
-      const std::string ms = pg.networkMs > 0.0 ? neuralMs(pg.networkMs) + " ms" : std::string();
+      const std::string ms = pg.networkMs > 0.0 ? neuralMsText(pg.networkMs) : std::string();
       if (!gameNow.found) {
         i.nota = idioma::tr("Ningún juego con el complemento abierto: lo que cambies se guarda para el siguiente.");
       } else if (gameNow.acting == neuralswitch::Who::Forge && !pg.holding) {
@@ -4911,7 +4922,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
         if (o == res.elegido) continue;
         double total = 0.0;
         for (int k = 0; k < passes; k++) total += asFirst[k] ? neuralScaledMs(passMs(k), scales[k], neuralown::kResolutions[o]) : passMs(k);
-        resTags[(size_t)o] = "≈ " + neuralMs(total) + " ms";
+        resTags[(size_t)o] = neuralMsApprox(total);
       }
     ownMine(res);
     fit(res, true, resTags);   /* five long names: beside its label it does not fit in half the page either */
@@ -4937,7 +4948,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
         for (int o = 0; o < 6; o++) {
           if (o == ps.elegido) continue;
           const double then = o == 0 ? firstScale : (double)neuralown::kResolutions[o - 1];
-          tags[(size_t)o] = "≈ " + neuralMs(neuralScaledMs(passMs(k), scales[k], then)) + " ms";
+          tags[(size_t)o] = neuralMsApprox(neuralScaledMs(passMs(k), scales[k], then));
         }
       ownMine(ps);
       fit(ps, true, tags);
@@ -4958,12 +4969,13 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     if (gameNow.found && pg.network == "ready") {
       Hud::ItemPanel each;
       each.tipo = Hud::ItemPanel::Info, each.rotulo = idioma::tr("Tiempo de cada pase en la tarjeta");
-      for (int k = 0; k < passes && k < 3; k++) each.nota += (k ? " · " : "") + neuralMs(pg.passMs[k]);
-      each.nota += " ms";
+      std::string times;
+      for (int k = 0; k < passes && k < 3; k++) times += (k ? " · " : "") + neuralMs(pg.passMs[k]);
+      each.nota = idioma::trf("{} ms", {times});
       pon(each, "");
       Hud::ItemPanel whole;
       whole.tipo = Hud::ItemPanel::Info, whole.rotulo = idioma::tr("Todo el retoque en la tarjeta");
-      whole.nota = neuralMs(pg.holdMs) + " ms";
+      whole.nota = neuralMsText(pg.holdMs);
       whole.ayuda = idioma::tr("Los pases, las copias de la imagen y el resto de lo que el complemento hace en cada fotograma.");
       pon(whole, "");
     } else {

@@ -2081,6 +2081,9 @@ T = {
 "Nativa · NR antes de DLSS": ("Native · NR before DLSS", "Native · NR avant DLSS", "Nativ · NR vor DLSS", "原生 · NR 在 DLSS 之前", "ネイティブ · NR は DLSS の前"),
 "Nativa · NR después de DLSS": ("Native · NR after DLSS", "Native · NR après DLSS", "Nativ · NR nach DLSS", "原生 · NR 在 DLSS 之后", "ネイティブ · NR は DLSS の後"),
 "Nativa · NR antes y después de DLSS": ("Native · NR before and after DLSS", "Native · NR avant et après DLSS", "Nativ · NR vor und nach DLSS", "原生 · NR 在 DLSS 之前和之后", "ネイティブ · NR は DLSS の前と後"),
+"{} ms": ("{} ms", "{} ms", "{} ms", "{} 毫秒", "{} ms"),
+"≈ {} ms": ("≈ {} ms", "≈ {} ms", "≈ {} ms", "≈ {} 毫秒", "≈ {} ms"),
+"Neural Forge no corre su modelo en este juego y el renderizado de SpatialHub tampoco: un cambio a medias, o los dos apagados. Elige uno de los dos.": ("Neural Forge is not running its model in this game and neither is SpatialHub's rendering: a switch left half way, or both off. Choose one of the two.", "Neural Forge n'exécute pas son modèle dans ce jeu et le rendu de SpatialHub non plus : un changement à moitié fait, ou les deux éteints. Choisissez l'un des deux.", "Neural Forge führt sein Modell in diesem Spiel nicht aus, und SpatialHubs Rendering auch nicht: ein halb fertiger Wechsel oder beide aus. Wähle eines von beiden.", "在这款游戏中 Neural Forge 没有运行其模型，SpatialHub 的渲染也没有：切换只做了一半，或者两者都已关闭。请选择其中一个。", "このゲームでは Neural Forge もモデルを実行しておらず、SpatialHub のレンダリングも動作していません。切り替えが途中で止まったか、両方がオフです。どちらかを選んでください。"),
 }
 
 from traducciones_ru import RU

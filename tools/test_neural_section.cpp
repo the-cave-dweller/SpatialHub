@@ -851,6 +851,10 @@ int main() {
                 tags[4] == "≈ " + ms("1", "1"),
             "the options that are not in use say what they would take, with «≈»: " + tags[1] + " " + tags[2] + " " + tags[3] + " " + tags[4]);
     }
+    // the list of resolutions open, with what each would take
+    st.desplegado = (int)(std::find(ids.begin(), ids.end(), "efx:nf:own_resolution:") - ids.begin());
+    snap("-ours-resolution-open", 650.0f, true);
+    st.desplegado = -1;
     check(apply("efx:nf:own_resolution:", 3, 0, true) && neuralown::read("").modelResolution == 0.5f && row("efx:nf:own_resolution:").elegido == 3, "the model's resolution: performance");
     plugin(std::string(ready).replace(ready.find("model_resolution = 1.000"), 24, "model_resolution = 0.500").replace(ready.find("9.900,0.000"), 11, "2.500,0.000"));
     fill();
@@ -913,6 +917,14 @@ int main() {
 
     // a game opened with ours only: nothing to switch
     check(!has("efx:nf:alternar:") && !prefs::neuralToggle(&error), "ours only in the game: no A/B row, and the shortcut is not for it");
+    // choosing a place where the game has only one: saved as before, and with the flag that makes the next launch load both, the chosen one acting
+    check(apply("efx:nf:donde:", 0, 0, true) && error == reopen && neuralown::read("").forge && !neuralown::read("").enabled && !neuralown::read("730390").own &&
+              noteBelow(idioma::tr("Este juego se abrió sin Neural Forge")),
+          "Neural Forge chosen in a game opened with only ours: saved with its flag, and the page says it counts at the next opening: " + error);
+    check(apply("efx:nf:donde:", 1, 0, true) && error.empty() && !neuralown::read("").forge && neuralown::read("").enabled && !noteBelow(idioma::tr("Este juego se abrió sin Neural Forge")),
+          "and ours chosen: its flag off, nothing to wait for: " + error);
+    check(nfctl::fileText(neuralown::configPath()).find("neural_forge = 0") != std::string::npos, "the flag is written off where it was on");
+    check(neuralown::writeWhole("[default]\nenabled = 1\nplacement = auto\n"), "the settings as they were");
 
     // a game opened with both: the live switch
     game(both);
@@ -936,7 +948,8 @@ int main() {
     // to Neural Forge: on a thread of its own, «Cambiando…» meanwhile, then a notice. The plugin says at once that it holds nothing
     plugin("holding = 0\nnetwork = ready\nnetwork_size = 1920x1080\nnetwork_ms = 0.000\nplacement_now = before\npasses = 1\n");
     check(apply("efx:nf:donde:", 0, 0, true) && error == idioma::tr("Cambiando…") && prefs::neuralSwitching(), "choosing Neural Forge starts the hand-over and does not wait for it: " + error);
-    check(row("efx:nf:donde:").elegido == 0 && row("efx:nf:donde:").nota == idioma::tr("Cambiando…") && row("efx:nf:alternar:").valorTexto == idioma::tr("Cambiando…") &&
+    check(row("efx:nf:donde:").elegido == 0 && row("efx:nf:donde:").nota == idioma::tr("Cambiando…") && row("efx:nf:donde:").valorTexto.find(idioma::tr("Cambiando…")) != std::string::npos &&
+              row("efx:nf:alternar:").valorTexto == idioma::tr("Cambiando…") &&
               !row("efx:nf:alternar:").valor,
           "meanwhile the row says where it goes, and the A/B button waits");
     check(!apply("efx:nf:strength:", 0, 0, true) && error == idioma::tr("Se está cambiando entre Neural Forge y SpatialHub: espera un momento"),
@@ -1005,7 +1018,7 @@ int main() {
     std::ofstream(std::string(std::getenv("XDG_RUNTIME_DIR")) + "/nf-live-enabled", std::ios::trunc) << "0\n";
     plugin("holding = 0\nnetwork = ready\nplacement_now = before\npasses = 1\n");
     fill();
-    check(row("efx:nf:donde:").nota == idioma::tr("Ninguno de los dos actúa ahora"), "neither acts: said: " + row("efx:nf:donde:").nota);
+    check(info(idioma::tr("Ninguno de los dos actúa ahora")) != nullptr, "neither acts: said");
     // a game that closed: the status says so
     check(sw::writeFile(4242, true), "ours again");
     std::ofstream(state + "/neural-status-4242", std::ios::trunc) << "pid = 4242\napp = 730390\nclosing = 1\nholding = 0\n";
