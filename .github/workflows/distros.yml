@@ -1,4 +1,4 @@
-# Build SpatialHub for each distribution on every push to main and upload the archives to the paquetes pre-release.
+# Build SpatialHub for each distribution on every push to main and upload the archives to the paquetes pre-release (only from main; a manual run on another branch only builds).
 # `spatialhub update` uses a compatible archive when available. The job summary lists the optional features in each build.
 name: Build on other distributions
 
@@ -149,7 +149,7 @@ jobs:
   publish:
     name: Upload the packages
     needs: build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
