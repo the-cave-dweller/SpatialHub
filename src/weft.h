@@ -32,6 +32,33 @@
    need each real frame's map as a card image, in step with its colour), and the weave holds one depth map for whatever it
    draws, not one per generated frame. Left for when it is worth its cost.
 
+   (2.6.17) ON A SECOND CARD? Asked by Rodolfo (two NVIDIA cards: the game and the 3D monitor on one, near 95 % in games; the
+   other at 11-22 %), with his rule: only the card the monitor hangs from presents, the other one only computes and hands its
+   result over once, and nothing goes back. Verdict: NO, not for Weft alone, on any link. What decides:
+     - what there is to win is only Weft's own share of the display card, and no link makes it bigger: 0.65 ms per generated
+       frame at 3840x2160 on the RTX 4090. x2 from 60 real frames is 39 ms each second, 3.9 % of the card; filling 165 Hz
+       from 60, 105 frames, 6.8 %; from 41, 124 frames, 8 %. The weave and the presenting stay on the display card whatever
+       is moved, so the viewer waits its turn behind the game there just the same;
+     - what it costs is the link. Two NVIDIA cards share no image (an opaque handle needs the same device; the viewer already
+       asks for frames in plain memory when the compositor's card is not its own), so a crossing is a read-back on one card's
+       link and an upload on the other's. One 3840x2160 RGBA8 frame is 33.2 MB; by the links' own arithmetic (128b/130b,
+       taking 85 % of it as payload, which is an assumption), each of the two steps takes
+           PCIe 3.0 x4   10 ms        PCIe 4.0 x4   5.0 ms       PCIe 5.0 x4 or 4.0 x8   2.5 ms       PCIe 5.0 x8 or 4.0 x16   1.2 ms
+       and the flow alone (960x540 RGBA16F, 4.1 MB) an eighth of that. So every generated frame arrives later by: 6.2 ms on
+       this machine as it is (READ on 5 Dec from /sys/bus/pci: the RTX 5080 at 16 GT/s x4, the RTX 4090 at 16 GT/s x16),
+       more than a whole refresh at 165 Hz; about 2.5 ms plus the waiting with both cards at PCIe 5.0 x8, close to half a
+       refresh at 165 Hz. And an RTX 4090 is a PCIe 4.0 card: in an x8 slot it links at 4.0 x8, so the pair would be 3.7 ms;
+     - carrying every shown frame one way at 165 Hz is 5.5 GB/s: more than a 3.0 x4 link has, 82 % of a 4.0 x4 one, a fifth
+       of a 5.0 x8 one. Both ways it is twice that.
+   So, with the best links, 4 to 8 % of the display card for 2.5 to 3 ms on every generated frame; with an x4 link, of any
+   generation, a loss outright: A SECOND CARD ON AN x4 LINK IS NOT TO BE USED FOR THIS. The one design that fits the rule, if
+   it is ever built: the analysis (the pyramid and the flow) on the card where the captured frame already is, the flow handed once to
+   the display card with the real frame, which already crosses once, and the generated frame made, woven and presented
+   there. It saves only the analysis's part of those 0.65 ms.
+   NOT MEASURED: the copy between the two cards itself (a Full 3D session was running, and no test goes on the cards then);
+   the times above are the links' arithmetic, and Neural Forge's measured 4.6 to 14 ms there and back is of that order.
+   The depth network has its own choice of card already (depth.h, `tarjeta`).
+
    Where it runs, and what that spares it. Only in the viewer's process, on the viewer's own Vulkan device, and only on
    frames that are already captured. It is never loaded into the game, wraps none of the game's Vulkan calls and never sees
    the game's swapchain, its semaphores or its explicit-sync timeline. So the trouble MAKO's and Lossless Scaling's
