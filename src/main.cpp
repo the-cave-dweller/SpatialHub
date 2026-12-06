@@ -6685,7 +6685,22 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
     std::fprintf(stderr, "[full3d] cannot prepare the monitor handoff socket: %s\n", std::strerror(errno));
   const bool useMainHub = !overGame && (g_sesionSin3D || modo == "flat");
   panelhandoff::Fd serviceChannel(channel[0]), videoChannel(channel[1]);
+  /* SIGTERM and SIGINT are held across the fork: until the exec the child still has the service's handler, which only sets
+     its own copy of g_stopServe, so a SIGTERM sent right after the launch was swallowed and the viewer never left. The child
+     sets them back to their default and unblocks them, so a pending one ends it before it touches anything. Measured on
+     6 Dec at 10:10:18: the head tracking relaunch sent SIGTERM 0.5 ms after the fork, the viewer stayed for good, and the
+     service, waiting for it to leave, no longer handed a full screen video over to its 3D mode */
+  sigset_t terminating, previousMask;
+  sigemptyset(&terminating);
+  sigaddset(&terminating, SIGTERM);
+  sigaddset(&terminating, SIGINT);
+  ::sigprocmask(SIG_BLOCK, &terminating, &previousMask);
   const pid_t pid = ::fork();
+  if (pid == 0) {
+    std::signal(SIGTERM, SIG_DFL);
+    std::signal(SIGINT, SIG_DFL);
+  }
+  ::sigprocmask(SIG_SETMASK, &previousMask, nullptr);
   if (pid != 0) {
     if (pid > 0) {
       /* recorded here, in the service: set after the fork it only reached the child, and Full 3D mode's viewer was
@@ -9442,6 +9457,7 @@ static int cmdServe(int argc, char **argv) {
   double deskAt = 0.0, deskWait = 2.0;   /* not before; and how long after one that did not last */
   std::string deskScreen;                /* where it is */
   bool deskEnding = false;               /* it has been told to leave */
+  double deskEndingAt = 0.0;             /* when it was told (or told again) */
   bool deskWaits = false;                /* it has already been said why it does not come out */
   ajuste::Lector lectorOrden;       /* the adjustment file, looked at only when it changes */
   bool primerOrden = true;          /* the first read is not an order: it may be old */
@@ -10683,13 +10699,20 @@ static int cmdServe(int argc, char **argv) {
       const bool trackingChanged = desk && hijo > 0 && !deskEnding && wanted && !desktopMoved &&
                                    g_viewerTracks != (cfg.rastreo && !g_sesionSin3D);
       if (trackingChanged) {
-        deskEnding = true;
+        deskEnding = true, deskEndingAt = now;
         std::printf("[full3d] head tracking turned %s: relaunching the viewer\n", cfg.rastreo ? "on" : "off");
         std::fflush(stdout);
         ::kill(hijo, SIGTERM);
         hijoDesde = now - 60.0;   /* it is not one that fell */
+      } else if (desk && hijo > 0 && deskEnding && now - deskEndingAt > 5.0) {
+        /* told to leave and still there: the viewer closes in about a second, so the order was lost. Without asking again,
+           Full 3D mode stayed on for ever and no full screen window could take the monitor */
+        deskEndingAt = now;
+        std::printf("[full3d] the viewer (PID %ld) has not left after 5 s: asking it again\n", (long)hijo);
+        std::fflush(stdout);
+        ::kill(hijo, SIGTERM);
       } else if (desk && hijo > 0 && (!wanted || desktopMoved) && !deskEnding && (!waitingForGame || desktopMoved)) {
-        deskEnding = true;
+        deskEnding = true, deskEndingAt = now;
         std::printf("[full3d] %s\n", !cfg.full3d ? "turned off" : screen.empty() ? "waiting for a 3D monitor" :
                     ambiguous ? "the 3D monitors cannot be matched to their lenses" : desktopMoved ?
                     ("moving the desktop to " + screen).c_str() : ("the screen is for " + takingScreen.appId).c_str());
