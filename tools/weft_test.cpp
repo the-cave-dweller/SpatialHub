@@ -651,47 +651,70 @@ int pacing() {
      works for a while that trembles (and, once, for far too long) and presents; its picture is on screen at the first refresh
      whose latch comes after the work ended. Measured: how old the turn's inputs are when they reach the screen, against plain
      FIFO (a turn that starts as soon as the refresh before has passed). Checked: the long turn is seen as a miss and the margin
-     grows with it, misses stay rare afterwards, the margin comes down again, and the inputs are fresher than in plain FIFO */
-  std::printf("\njust in time over FIFO      | age of the inputs on screen (plain FIFO) | misses | margin: start, after the late turn, end | budget\n");
+     grows with it, misses stay rare afterwards, the margin comes down again, and the inputs are fresher than in plain FIFO.
+     (2.6.31) And what Rodolfo's log of 6 Dec 2026 showed it did not do: after the one long turn the screen keeps getting a
+     picture for each refresh (before, a margin that had grown sent every turn two refreshes ahead); and through six seconds
+     in which one turn in five takes 1.45 refreshes (a real frame that waits for its flow: 8.6 ms on 6.06) it stands down,
+     once, the turns go as fast as plain FIFO would take them (before: one picture every three refreshes), and it comes back
+     by itself when the turns are short again */
+  std::printf("\njust in time over FIFO      | age of the inputs on screen (plain FIFO) | misses | margin: start, after the late turn, end | budget  | pictures after the late turn | with long turns (plain FIFO) | stood down, back\n");
   for (const double hz : {165.0, 75.0}) {
     fgpacing::JustInTime jit;
     const double period = 1.0 / hz, latch = 0.0012, work = 0.0022;
+    const double heavyFrom = 20.0, heavyTo = 26.0, longTurn = 1.45 * period, share = 0.21;
     uint32_t noise = 4242;
     auto roll = [&]() {
       noise = noise * 1664525u + 1013904223u;
       return (double)(noise >> 16) / 65535.0;
     };
-    double now = 0.0, shownAt = -1.0, age = 0.0, plainAge = 0.0, marginStart = 0.0, marginAfter = 0.0;
-    long turns = 0, missesBefore = 0, missesAtSpike = 0, lateMisses = 0;
-    const long total = (long)(40.0 * hz), spike = (long)(10.0 * hz);
-    for (long i = 0; i < total; i++) {
-      if (shownAt >= 0.0) {   /* the wait for the last picture: it comes back a moment after its refresh */
+    double now = 0.0, shownAt = -1.0, age = 0.0, plainAge = 0.0, marginStart = 0.0, marginAfter = 0.0, spikeAt = -1.0, downAt = -1.0, backAt = -1.0;
+    long turns = 0, missesBefore = 0, missesAtSpike = 0, lateMisses = 0, afterSpike = 0, heavyTurns = 0, heldWhileDown = 0, downs = 0, backs = 0;
+    const long spike = (long)(10.0 * hz);
+    for (long i = 0; now < 40.0; i++) {
+      if (shownAt >= 0.0 && jit.standingDown()) {
+        /* stood down, the viewer is in plain FIFO: the present call waits for room in the swapchain (a picture ahead), not
+           for the picture to be seen */
+        now = std::max(now, shownAt - period);
+      } else if (shownAt >= 0.0) {   /* the wait for the last picture: it comes back a moment after its refresh */
         now = std::max(now, shownAt + 0.0001 + 0.0003 * roll());
         const bool missed = jit.shown(now, period);
-        if (missed && i > spike + 2 && i > (long)(12.0 * hz)) lateMisses++;
+        /* late ones are counted where the turns are short: after the one long turn, and before and well after the six seconds */
+        if (missed && i > spike + 2 && now > 12.0 && (now < heavyFrom || now > heavyTo + 6.0)) lateMisses++;
       }
-      if (i == spike) missesBefore = jit.misses, marginStart = jit.marginNow();
+      if (i == spike) missesBefore = jit.misses, marginStart = jit.marginNow(), spikeAt = now;
       if (i == spike + 3) missesAtSpike = jit.misses - missesBefore, marginAfter = jit.marginNow();
-      now += jit.wait(now, period);
+      const double slept = jit.wait(now, period);
+      if (const int change = jit.changed(); change > 0) downs++, downAt = now;
+      else if (change < 0) backs++, backAt = now;
+      if (jit.standingDown() && slept > 0.0) heldWhileDown++;
+      now += slept;
       const double started = now;
+      const bool longOnes = started >= heavyFrom && started < heavyTo;
       jit.begin(now);
       now += work * (0.85 + 0.3 * roll()) + (roll() > 0.97 ? 0.0006 : 0.0) + (i == spike ? 1.4 * period : 0.0);
+      if (longOnes && roll() < share) now = started + longTurn * (0.95 + 0.1 * roll());
       jit.end(now);
       /* on screen at the first refresh whose latch is after the present, and never before the picture before it */
       const double first = std::ceil((now + latch) / period) * period;
       shownAt = std::max(first, shownAt + period);
-      if (i > (long)(12.0 * hz)) {
+      if (i > spike && started < spikeAt + 2.0) afterSpike++;
+      if (longOnes) heavyTurns++;
+      if (started > 32.0) {
         turns++, age += shownAt - started;
         /* plain FIFO: the turn starts when the refresh before has passed and its picture waits for the next one */
         plainAge += period - 0.0003;
       }
     }
+    /* plain FIFO through those six seconds: a short turn is a refresh, a long one two */
+    const double plainHeavy = (heavyTo - heavyFrom) * hz / (1.0 + share);
     const double meanAge = age / (double)std::max(1L, turns), meanPlain = plainAge / (double)std::max(1L, turns);
-    const bool failed = missesAtSpike < 1 || marginAfter <= marginStart || lateMisses > turns / 200 || jit.marginNow() >= marginAfter || meanAge >= meanPlain;
+    const bool failed = missesAtSpike < 1 || marginAfter <= marginStart || lateMisses > turns / 200 || jit.marginNow() >= marginAfter || meanAge >= meanPlain ||
+                        (double)afterSpike < 0.97 * 2.0 * hz || (double)heavyTurns < 0.97 * plainHeavy || downs != 1 || backs != 1 || heldWhileDown > 0 ||
+                        downAt < heavyFrom || downAt > heavyFrom + 1.0 || backAt < heavyTo || backAt > heavyTo + fgpacing::JustInTime::kHold + 1.5;
     bad = bad || failed;
-    std::printf("%5.1f Hz, turns of %.1f ms   | %.2f ms (%.2f ms)                       | %6ld | %.2f, %.2f, %.2f ms                     | %.2f ms%s\n", hz,
-                work * 1000.0, meanAge * 1000.0, meanPlain * 1000.0, jit.misses, marginStart * 1000.0, marginAfter * 1000.0, jit.marginNow() * 1000.0,
-                jit.budget() * 1000.0, failed ? "  FAILED" : "");
+    std::printf("%5.1f Hz, turns of %.1f ms   | %.2f ms (%.2f ms)                       | %6ld | %.2f, %.2f, %.2f ms                     | %.2f ms | %ld in 2 s (%.0f refreshes)   | %ld (%.0f)                 | %ld at %.2f s, %ld at %.2f s%s\n",
+                hz, work * 1000.0, meanAge * 1000.0, meanPlain * 1000.0, jit.misses, marginStart * 1000.0, marginAfter * 1000.0, jit.marginNow() * 1000.0,
+                jit.budget() * 1000.0, afterSpike, 2.0 * hz, heavyTurns, plainHeavy, downs, downAt, backs, backAt, failed ? "  FAILED" : "");
   }
   std::printf(bad ? "pacing: FAILED\n" : "pacing: ok (no picture went back or stalled, no frame lost its refresh in FIFO where the screen has one for each, and filling gave every refresh its own frame)\n");
   return bad ? 1 : 0;
@@ -941,6 +964,8 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
      that every pair's flow is the other card's. `kept`: every frame FgVideo gave, to compare two runs */
   struct Sent {
     long used = 0, late = 0;
+    long heldTurns = 0, heldBatches = 0, longestMs = 0;   /* (2.6.31) the turns that went on with the frame before, and the longest call */
+    double heldWorst = 99.0;                               /* the frame they showed, against the real frame before */
     WeftRemote::Figures figures;
   };
   auto ready = [&](FgVideo &fg, int other, bool fill) {
@@ -961,14 +986,33 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
       put(scene(w, h, 2.0f * j));
       if (!fg.preparar(dev, w, h, 2, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft) || !fg.nuevoReal(real, now, &err)) die("FgVideo: " + err);
       bool changed = false;
-      const VkImageView first = fg.vista(now, &changed), then = fg.vista(now + 0.6 * interval, &changed);
+      /* (2.6.31) with the analysis on another card a turn does not wait for the flow: it is given the real frame from before
+         (which is checked to be it) and goes on, a refresh later each time, until the batch is made. No call may stand still */
+      double at = now, longest = 0.0, heldWorst = 99.0;
+      const auto turn = [&](double when) {
+        const auto began = std::chrono::steady_clock::now();
+        const VkImageView view = fg.vista(when, &changed);
+        longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+        return view;
+      };
+      VkImageView first = turn(at);
+      for (int held = 0; fg.holding(); held++) {
+        if (held == 0 && j > 0) heldWorst = psnr(get(fg.imagenDe(first)), scene(w, h, 2.0f * (j - 1)));
+        if (held > 200000) die("FgVideo: the batch never came out of its hold");
+        usleep(300);
+        first = turn(at += 1.0 / 165.0);
+      }
+      const VkImageView then = turn(at + 0.6 * interval);
+      if (sent) sent->longestMs = std::max(sent->longestMs, (long)std::lround(longest)), sent->heldWorst = std::min(sent->heldWorst, heldWorst);
       if (j == 0) continue;
       if (!first || then) die("FgVideo: the batch is not a generated frame and then the real one");
       const Frame made = get(fg.imagenDe(first));
       worst = std::min(worst, psnr(made, scene(w, h, 2.0f * j - 1.0f)));
       if (kept) kept->push_back(made);
     }
-    if (sent) sent->used = fg.offloadUsed(), sent->late = fg.offloadLate(), sent->figures = fg.offloadFigures();
+    if (sent)
+      sent->used = fg.offloadUsed(), sent->late = fg.offloadLate(), sent->figures = fg.offloadFigures(), sent->heldTurns = fg.offloadHeldTurns(),
+      sent->heldBatches = fg.offloadHeldBatches();
     fg.cerrar();
     return worst;
   };
@@ -1062,6 +1106,14 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
     std::printf("  a flow takes %.1f ms to be back: %.1f on this card and %.1f there (on the CPU driver these are not the cards' times)\n", sent.figures.total,
                 sent.figures.here, sent.figures.there);
     bad = bad || sent.used != 5 || sent.late != 0 || worstThere < 27.0;
+    {   /* (2.6.31) no turn stood waiting for a flow: the ones that came before it went on with the real frame from before */
+      const bool failed = sent.longestMs > 4 || (sent.heldBatches > 0 && sent.heldWorst < 50.0) || (sent.heldTurns > 0) != (sent.heldBatches > 0);
+      std::printf("  while a flow came, %ld turns went on with the frame before (for %ld of the batches: %s); the longest call for a picture took %ld ms%s\n",
+                  sent.heldTurns, sent.heldBatches,
+                  sent.heldBatches == 0 ? "every flow was in already" : sent.heldWorst >= 50.0 ? "it is the real frame before, bit for bit or nearly" : "NOT the real frame before",
+                  sent.longestMs, failed ? "  FAILED" : "");
+      bad = bad || failed;
+    }
     alike(here, there, "with the analysis there");
     alike(here, late, "with every flow late (measured here instead)");
     if (none.used != 0 || none.late < 1) std::printf("  with no wait, %ld flows still came and %ld were late  FAILED\n", none.used, none.late), bad = true;

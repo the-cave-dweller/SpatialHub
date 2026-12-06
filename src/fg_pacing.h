@@ -226,10 +226,34 @@ private:
    the slot. The work of a turn is measured from `begin` to `end` (taking the frame, Weft, the weave and the present call):
    the budget is the larger of its running mean and the 95th percentile of the last 64 turns. A picture aimed at a refresh
    that shows up later than it missed it: the screen repeated the one before, and the margin grows by half; while nothing
-   is missed it comes down very slowly to its floor. A margin given by hand stays where it was put. */
+   is missed it comes down very slowly to its floor. A margin given by hand stays where it was put.
+
+   (2.6.31) When the work does not fit. Rodolfo: «el generador de cuadros nativo al tomar foco perdía el rendimiento», «no
+   solo just in time iba lento». MEASURED in his log of 6 Dec 2026 (Weft x2 over a game at 35 frames, 165 Hz): the turns that
+   took a real frame lasted 8 to 12 ms, more than the 6.06 ms of a refresh, so the budget (their 95th percentile) was 8.6 ms
+   and the margin, grown by the misses, stood at its cap of one refresh. With that lead of 14.7 ms the turn aimed three
+   refreshes ahead and slept towards it, EVERY turn, the light ones too: the viewer showed 40 pictures a second on a
+   165 Hz screen, 5406 of 8297 of them counted as late, and each one was logged.
+   A turn is only worth holding back while its work fits in one refresh. So now:
+     - the refresh aimed at is the first one the WORK can reach, and the margin only moves the start earlier, down to «at
+       once». Before, a margin that did not fit before that refresh sent the turn to the one after: a single long turn
+       (the margin grows by half) left a 165 Hz screen at 82 pictures a second for some ten seconds, until it came down;
+     - when the work alone takes the refresh, the turn goes at once and aims at nothing. If that lasts (kOver turns in a
+       row), or the pictures are late even when started at once, it has stood down, said once (changed): the caller then
+       stops waiting for each picture to be on screen before the next turn, which is plain FIFO (pictures queue in the
+       swapchain, so a slow picture does not hold the turn after it), and gives `end` the turn's work without the present
+       call, which waits for room there. That wait was the worst of it: with the card full, a picture took over a refresh
+       to get to the screen after the turn ended, each turn waited for it, and by then every turn had a real frame to
+       take: one picture every FOUR refreshes (24.2 ms between the log's lines), all of them late.
+       It comes back when the work has taken less than kBack of a refresh for `hold` seconds, with the margin it starts
+       with, and `hold` doubles each time it has to stand down again soon after. */
 struct JustInTime {
   static constexpr int kTurns = 64;
   static constexpr double kFloor = 0.0008;   /* the least margin, in seconds */
+  static constexpr int kOver = 16;           /* so many turns in a row that do not fit: it stands down */
+  static constexpr double kBack = 0.7;       /* it comes back when the work takes less than this of a refresh */
+  static constexpr double kHold = 2.0;       /* for this long, in seconds; doubled (up to kHoldMost) when it stands down again within kSoon */
+  static constexpr double kHoldMost = 64.0, kSoon = 30.0;
 
   void reset() { *this = JustInTime(); }
   /* a margin by hand, in seconds (negative = by itself again) */
@@ -242,8 +266,10 @@ struct JustInTime {
     if (target > 0.0 && at > target + 0.5 * period) {
       missed = true, misses++;
       if (forced < 0.0) margin = std::min(period, margin * 1.5 + 0.0003);
-    } else if (target > 0.0 && forced < 0.0) {
-      margin = std::max(kFloor, margin - 0.0005 * (margin - kFloor));
+      lateRow = lastWait <= 0.0 ? lateRow + 1 : 0;   /* (2.6.31) late without having been held back: no margin can mend that */
+    } else if (target > 0.0) {
+      if (forced < 0.0) margin = std::max(kFloor, margin - 0.0005 * (margin - kFloor));
+      lateRow = 0;
     }
     /* the refreshes: `origin` plus whole periods. The moment comes a little late and never early, so it is followed gently */
     if (!phased || std::fabs(period - lastPeriod) > 1e-9) origin = at, phased = true, lastPeriod = period;
@@ -261,15 +287,44 @@ struct JustInTime {
 
   /* how long to sleep now, at the top of the turn, before its work */
   double wait(double now, double period) {
-    if (margin <= 0.0) margin = std::max(0.0025, 0.3 * period);
+    if (margin <= 0.0) margin = startMargin(period);
     target = 0.0;
     if (!phased || count < 8) return lastWait = 0.0;   /* nothing is held back until the screen's beat and the turn's work are known */
-    const double lead = budget() + (forced >= 0.0 ? forced : margin);
-    const double refresh = origin + std::ceil((now + lead - origin) / period) * period;   /* the first one this turn can make */
+    const double work = budget();
+    if (down) {
+      if (work + kFloor >= kBack * period) calmSince = now;
+      if (now - calmSince < hold) return lastWait = 0.0;
+      /* back: this turn still goes at once, and the screen's beat is taken again from the next picture shown */
+      down = false, change = -1, over = 0, lateRow = 0, upSince = now, phased = false;
+      if (forced < 0.0) margin = startMargin(period);
+      return lastWait = 0.0;
+    }
+    if (work + kFloor >= period || lateRow >= kOver) {
+      /* the work alone takes the refresh (or its pictures are late even started at once): this turn goes now and aims at
+         nothing. If it goes on, it has stood down */
+      if (++over >= kOver || lateRow >= kOver) {
+        hold = now - upSince < kSoon ? std::min(kHoldMost, hold * 2.0) : kHold;
+        down = true, change = +1, calmSince = now, stoodDown++;
+      }
+      return lastWait = 0.0;
+    }
+    over = 0;
+    /* the first refresh this turn's work can reach, and the latest start that still leaves the margin before it. A margin
+       that does not fit there is a turn that starts at once: it never lets a refresh go by to have its margin */
+    const double refresh = origin + std::ceil((now + work + kFloor - origin) / period) * period;
     target = refresh;
-    lastWait = std::max(0.0, std::min(period, refresh - lead - now));
+    lastWait = std::max(0.0, std::min(period, refresh - work - (forced >= 0.0 ? forced : margin) - now));
     return lastWait;
   }
+  /* (2.6.31) the work does not fit in a refresh and the turns go as in plain FIFO, until it fits again */
+  bool standingDown() const { return down; }
+  /* once per turn: +1 it has just stood down · -1 it is back · 0 neither */
+  int changed() {
+    const int c = change;
+    change = 0;
+    return c;
+  }
+  double holdNow() const { return hold; }
   void begin(double now) { started = now; }
   void end(double now) {
     if (started <= 0.0) return;
@@ -289,13 +344,15 @@ struct JustInTime {
   double marginNow() const { return forced >= 0.0 ? forced : margin; }
 
   double mean = 0.0, margin = 0.0, forced = -1.0, lastWait = 0.0;
-  long misses = 0, aimed = 0;
+  long misses = 0, aimed = 0, stoodDown = 0;
 
 private:
+  static double startMargin(double period) { return std::max(0.0025, 0.3 * period); }
   double recent[kTurns] = {};
-  int head = 0, count = 0, unknowns = 0;
-  bool phased = false;
+  int head = 0, count = 0, unknowns = 0, over = 0, lateRow = 0, change = 0;
+  bool phased = false, down = false;
   double origin = 0.0, lastPeriod = 0.0, target = 0.0, started = 0.0;
+  double hold = kHold, calmSince = 0.0, upSince = -1e9;
 };
 
 /* ---- (2.6.17) what the viewer's own generation does over what is under it: the one decision the viewer follows every 2 s ----
