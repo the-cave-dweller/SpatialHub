@@ -82,6 +82,18 @@ std::string rutaReescalado();
 bool guardar(const std::string &appid, const Ajustes &a, std::string *err = nullptr);
 /* the game goes back to everybody's */
 bool quitarPropios(const std::string &appid);
+/* (2.6.20) The same effects inside the game, as a Vulkan layer (launch_decision.h, effectsLayer): the text of the config that
+   vkDaedalus (VKDAEDALUS_CONFIG_FILE) or vkBasalt (VKBASALT_CONFIG_FILE) reads, in vkBasalt's format, made from these settings
+   and the same folder: `effects`, each `NAME = path.fx`, its values and its #defines, the include and texture folders, and
+   `enableOnLaunch` from the general switch. vkDaedalus also gets the effects that are off, in `disabledEffects` (its overlay can
+   turn them on); plain vkBasalt only those that are on, as it does not know that key. The depth stays off (`depthCapture = off`,
+   as in Rodolfo's vkdaedalus.conf): a layer only gets the game's own depth buffer, and reading it is what anticheats look at.
+   ShaderBeam is not an effect of the layer: it stays in the viewer. Pure: `disp` is disponibles(), `folder` carpeta() */
+std::string textoCapa(const Ajustes &a, const std::map<std::string, std::string> &disp, const std::string &folder, bool vkDaedalus,
+                      const std::string &appid);
+/* writes it, from cargar(appid), at `ruta` (integ::rutaCapaEfectos): at each launch with the effects in the game, so that
+   the layer reads what the Efectos menu says now */
+bool escribirCapa(const std::string &appid, const std::string &ruta, bool vkDaedalus, std::string *err = nullptr);
 /* (v1.18) PROFILES. Rodolfo: «crea un sistema de guardado de perfiles, con perfiles en juegos y perfiles en videos, que se
    puedan borrar y crear». A profile is a named copy of some settings (the list, each value, the general switch):
    An empty owner selects the shared game library, kVideos selects video profiles and a game ID selects its own library. */

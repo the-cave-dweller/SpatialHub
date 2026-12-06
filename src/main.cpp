@@ -2600,6 +2600,39 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       }
     }
   }
+  /* (2.6.20) where this game's ReShade effects run, as the Efectos menu says NOW (the line is only written with Steam closed):
+     inside the game, their config is written for the layer (efectos::textoCapa) and the layer goes in with it; in the viewer,
+     a config of ours left by an earlier line is taken out, with the enable variable that came only with it */
+  if (!appid.empty()) {
+    const launchdecision::EffectsDecision fx = integ::effectsOf(settings);
+    for (const launchdecision::EffectsLayer layer : {launchdecision::EffectsLayer::VkDaedalus, launchdecision::EffectsLayer::VkBasalt}) {
+      const char *config = std::getenv(launchdecision::configVariable(layer));
+      if (layer == fx.layer || !config || !launchdecision::isEffectsLayerConfig(config)) continue;
+      ::unsetenv(launchdecision::configVariable(layer));
+      const bool ownSwitch = layer == launchdecision::EffectsLayer::VkDaedalus ? setting("vkdaedalus") == "1" || setting("vkdaedalus_run") == "1"
+                                                                            : setting("vkbasalt") == "1";
+      if (!ownSwitch) ::unsetenv(launchdecision::enableVariable(layer));
+      std::fprintf(stderr, "[spatialhub] Game %s: its effects run in the viewer; %s left out of it\n", appid.c_str(), launchdecision::name(layer));
+    }
+    if (fx.layer != launchdecision::EffectsLayer::None) {
+      const std::string path = integ::rutaCapaEfectos(appid);
+      std::string err;
+      if (efectos::escribirCapa(appid, path, fx.layer == launchdecision::EffectsLayer::VkDaedalus, &err)) {
+        ::setenv(launchdecision::configVariable(fx.layer), path.c_str(), 1);
+        if (fx.addEnable) ::setenv(launchdecision::enableVariable(fx.layer), "1", 1);
+        std::fprintf(stderr, "[spatialhub] Game %s: its effects run inside it, in %s (%s)\n", appid.c_str(), launchdecision::name(fx.layer), path.c_str());
+      } else {
+        /* without the config the layer would run its own effects: neither goes in, and the viewer applies them */
+        ::unsetenv(launchdecision::configVariable(fx.layer));
+        if (fx.addEnable) ::unsetenv(launchdecision::enableVariable(fx.layer));
+        std::fprintf(stderr, "[spatialhub] Game %s: the effects config for %s could not be written, so they run in the viewer: %s\n", appid.c_str(),
+                     launchdecision::name(fx.layer), err.c_str());
+      }
+    } else if (setting("efectos_juego") == "1") {
+      std::fprintf(stderr, "[spatialhub] Game %s: its effects were chosen inside it, but neither vkDaedalus nor vkBasalt is installed: they run in the viewer\n",
+                   appid.c_str());
+    }
+  }
   /* (v1.27) this game's FPS limit (Integraciones), for the layer: the one it says now, not the line's */
   if (!appid.empty()) {
     const integ::Ajustes a = integ::efectivo(e, appid);

@@ -277,9 +277,33 @@ Ajustes cargar(const std::string &appid) {
 }
 
 static bool guardarEn(const std::string &ruta, const std::string &deQuien, const Ajustes &a, std::string *err);
+static void refreshLayers(const std::string &appid);
 bool guardar(const std::string &appid, const Ajustes &a, std::string *err) {
-  return guardarEn(rutaAjustes(appid), appid.empty() ? "of all the games" : appid == kVideos ? "of the videos" :
-                   appid == kDesktop ? "of the desktop" : "of game " + appid, a, err);
+  const bool ok = guardarEn(rutaAjustes(appid), appid.empty() ? "of all the games" : appid == kVideos ? "of the videos" :
+                            appid == kDesktop ? "of the desktop" : "of game " + appid, a, err);
+  if (ok) refreshLayers(appid);
+  return ok;
+}
+/* (2.6.20) the layer configs already written (games launched with their effects inside them) follow what was saved, so that a
+   reload in the layer (vkDaedalus: F10) or the next launch reads it: the game's own, or those of every game that takes all.conf */
+static void refreshLayers(const std::string &appid) {
+  if (appid == kVideos || appid == kDesktop) return;
+  const fs::path dir = fs::path(rutaConfigOdyssey("effects")) / "layer";
+  std::error_code ec;
+  if (!fs::is_directory(dir, ec)) return;
+  for (const auto &f : fs::directory_iterator(dir, ec)) {
+    if (f.path().extension() != ".conf") continue;
+    const std::string id = f.path().stem().string();
+    if (id == "all" || (!appid.empty() && id != appid) || (appid.empty() && fs::exists(rutaAjustes(id), ec))) continue;
+    std::string head;
+    {
+      std::ifstream in(f.path());
+      std::getline(in, head);
+    }
+    std::string err;
+    if (!escribirCapa(id, f.path().string(), head.find("vkDaedalus") != std::string::npos, &err))
+      std::fprintf(stderr, "[efectos] %s\n", err.c_str());
+  }
 }
 static bool guardarEn(const std::string &ruta, const std::string &deQuien, const Ajustes &a, std::string *err) {
   std::error_code ec;
@@ -400,9 +424,65 @@ bool borrarPerfil(const std::string &owner, const std::string &nombre) {
   return !n.empty() && ::unlink((carpetaPerfiles(owner) + "/" + n + ".conf").c_str()) == 0;
 }
 
+std::string textoCapa(const Ajustes &a, const std::map<std::string, std::string> &disp, const std::string &folder, bool vkDaedalus,
+                      const std::string &appid) {
+  std::vector<const Efecto *> listed;
+  bool anyOn = false;
+  for (const Efecto &e : a.lista) {
+    if (e.nombre == kReescalado || !disp.count(e.nombre)) continue;   /* only what is in the folder */
+    if (!e.activo && !vkDaedalus) continue;
+    listed.push_back(&e);
+    anyOn = anyOn || e.activo;
+  }
+  std::ostringstream o;
+  o << "# SpatialHub: the ReShade effects " << (appid.empty() ? std::string("of all the games") : "of game " + appid)
+    << " for " << (vkDaedalus ? "vkDaedalus" : "vkBasalt") << ".\n"
+    << "# Written from " << rutaAjustes(a.propio ? appid : std::string()) << " at every launch: change them in SpatialHub's Efectos menu.\n";
+  o << "enableOnLaunch = " << (a.puestos && anyOn ? "true" : "false") << "\n";
+  o << "depthCapture = off\n";
+  if (!folder.empty()) o << "reshadeIncludePath = " << folder << "/Shaders\n" << "reshadeTexturePath = " << folder << "/Textures\n";
+  std::string order, off;
+  for (const Efecto *e : listed) {
+    order += (order.empty() ? "" : ":") + e->nombre;
+    if (!e->activo) off += (off.empty() ? "" : ":") + e->nombre;
+  }
+  o << "effects = " << order << "\n";
+  if (vkDaedalus) o << "disabledEffects = " << off << "\n";
+  for (const Efecto *e : listed) {
+    o << "\n" << e->nombre << " = " << disp.at(e->nombre) << "\n";
+    for (const auto &kv : e->valores) o << e->nombre << "." << kv.first << " = " << kv.second << "\n";
+    if (vkDaedalus)
+      for (const auto &kv : e->defs) o << e->nombre << "@" << kv.first << " = " << kv.second << "\n";
+  }
+  return o.str();
+}
+
+bool escribirCapa(const std::string &appid, const std::string &ruta, bool vkDaedalus, std::string *err) {
+  const std::string text = textoCapa(cargar(appid), disponibles(), carpeta(), vkDaedalus, appid);
+  std::error_code ec;
+  fs::create_directories(fs::path(ruta).parent_path(), ec);
+  const std::string tmp = ruta + ".nuevo";
+  {
+    std::ofstream f(tmp, std::ios::trunc);
+    f << text;
+    if (!f) {
+      if (err) *err = "Could not write " + tmp;
+      return false;
+    }
+  }
+  if (::rename(tmp.c_str(), ruta.c_str()) != 0) {
+    if (err) *err = "Could not replace " + ruta + ": " + std::strerror(errno);
+    ::unlink(tmp.c_str());
+    return false;
+  }
+  return true;
+}
+
 bool quitarPropios(const std::string &appid) {
   if (appid.empty()) return false;
-  return ::unlink(rutaAjustes(appid).c_str()) == 0;
+  const bool removed = ::unlink(rutaAjustes(appid).c_str()) == 0;
+  if (removed) refreshLayers(appid);   /* (2.6.20) its layer config goes back to all.conf's */
+  return removed;
 }
 
 long long firma(const std::string &appid) {
