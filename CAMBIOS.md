@@ -18,6 +18,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - La capa añade al dispositivo del juego lo que pide el complemento estructura por estructura (la 2.7.0 dejaba fuera toda la cadena si el juego ya pasaba una).
 - El complemento se instala con una sola orden, sin sudo ni compilar: `curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh` descarga la versión publicada de su repositorio, comprueba su suma, la deja en `~/.local/share/spatialhub/plugins/neural` y busca el modelo (o dice en una frase dónde poner tu `nvngx_dlssnr.dll`). La fila «cómo conseguirlo» del menú copia esa orden. `install.sh --remove` lo quita.
 
+### Aspectos con nombre y todos sus valores
+
+- La página de nuestro renderizador enseña todos los valores del aspecto: «Tono local» y «Estructura local» como deslizadores, igual que en Neural Forge (al mover uno, «Fuerza» deja de marcar un preajuste), y un grupo plegado **Tono y color** con «Sombras», «Contraste», «Saturación», «Calidez» y «Color del modelo». Con todo en su sitio la imagen es la de antes, bit a bit.
+- Los perfiles guardan todos esos valores, y al cargar uno lo que no diga vuelve a su valor por defecto (no se hereda del perfil anterior).
+- El complemento trae sus propios aspectos, en «Perfiles generales» tras los tuyos y sin poder borrarse: **SpatialHub** (el que elegiste, sin cambios), **Fiel** (el detalle del modelo con la luz y el color del juego), **Luz cálida** (sombras levantadas y más calidez), **Intenso** (los valores de NVIDIA con estilo Natural a 1,3) y **Rendimiento** (el aspecto SpatialHub con la red a media resolución). Medidos en Raji frente al juego sin modelo y frente a Neural Forge: `docs/DESIGN.md` del complemento, sección 15.
+
 ### Cambiar en vivo entre Neural Forge y SpatialHub
 
 - Rodolfo: «sería genial si se pudiera cambiar entre los 2 activamente». Donde están instalados los dos y el juego usa alguno, el juego se abre con **los dos cargados y uno solo actuando**. «Dónde corre» cambia entonces con el juego abierto, y hay una fila «Alternar Neural Forge ↔ SpatialHub» (F9 en el teclado, X en el mando, con el panel sobre el juego). También `spatialhub neural switch ours|forge|toggle|status`.
