@@ -3159,6 +3159,20 @@ static int updateNativePackage(bool downloadOnly, const std::string &log) {
   if (runCapture("sha256sum -- " + comilla(path), sum) != 0 || sum.substr(0, 64) != digest.substr(7))
     return fail("The native package checksum does not match");
   std::printf("[update] verified %s\n", name.c_str());
+  /* (2.8.0) the Qt workshop is a package of its own, which depends on this exact version: it is fetched next to the core and
+     install-native.sh installs both in one transaction (an installed workshop would otherwise block the update) */
+  const std::string workshopStart = "spatialhub-workshop-" + version + "-" + name.substr(start.size(), 12) + end;
+  for (const auto &asset : assets->items) {
+    if (asset.text("name") != workshopStart) continue;
+    const std::string wdigest = asset.text("digest"), wpath = std::string(temporary) + "/" + workshopStart;
+    if (wdigest.compare(0, 7, "sha256:") != 0 || !hex(wdigest.substr(7), 64)) return fail("The workshop package has no valid SHA-256 digest");
+    const std::string wurl = std::string(prefs::kRepoGitHub) + "/releases/download/v" + version + "/" + workshopStart;
+    std::string wsum;
+    if (std::system((curl + " --max-time 300 -o " + comilla(wpath) + " " + comilla(wurl)).c_str()) != 0 ||
+        runCapture("sha256sum -- " + comilla(wpath), wsum) != 0 || wsum.substr(0, 64) != wdigest.substr(7))
+      return fail("Could not download or verify the workshop package");
+    std::printf("[update] verified %s\n", workshopStart.c_str());
+  }
   if (downloadOnly) return 0;
 
   const bool running = service::active();
