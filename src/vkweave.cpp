@@ -1867,7 +1867,9 @@ void VkWeave::fillUbo(uint8_t *dst) {
 bool VkWeave::vistaColourWanted() const {
   const bool panel = nativeOut_ && nativeColour_ > 0.0f;
   const bool contrast = tune_.weave && !vistaSoloIzq_ && tune_.contrast != 1.0f;
-  return !vistaColourFailed_ && (panel || contrast);
+  /* ODYSSEYVK_VISTA_COLOR=1 (tests): the pass even with nothing to change, to see that it leaves the picture as it was */
+  static const bool forced = entornoOdyssey("ODYSSEYVK_VISTA_COLOR") != nullptr;
+  return !vistaColourFailed_ && (panel || contrast || forced);
 }
 
 void VkWeave::destroyVistaColour() {
