@@ -77,10 +77,10 @@ int main() {
       const Position wild = padlauncher::clampPosition({-0.4f, 7.0f}), broken = padlauncher::clampPosition({std::nanf(""), 0.5f});
       check(wild.x == 0.0f && wild.y == 1.0f && broken.x == 1.0f && broken.y == 0.5f, "a position off the screen or broken comes back inside it");
       const Position still = padlauncher::movePosition({0.5f, 0.5f}, 0.15f, -0.1f, 0.016f, 1000.0f, 500.0f);
-      check(still.x == 0.5f && still.y == 0.5f && !padlauncher::moving(0.15f, -0.1f), "a resting left stick does not carry the launcher");
+      check(still.x == 0.5f && still.y == 0.5f && !padlauncher::moving(0.15f, -0.1f), "a resting right stick does not carry the launcher");
       const Position slow = padlauncher::movePosition({0.5f, 0.5f}, -0.5f, 0.0f, 0.016f, 1000.0f, 500.0f);
       const Position fast = padlauncher::movePosition({0.5f, 0.5f}, -1.0f, 0.0f, 0.016f, 1000.0f, 500.0f);
-      check(fast.x < slow.x && slow.x < 0.5f && fast.y == 0.5f, "the further the left stick is pushed, the faster the launcher goes");
+      check(fast.x < slow.x && slow.x < 0.5f && fast.y == 0.5f, "the further the right stick is pushed, the faster the launcher goes");
       check(std::fabs((0.5f - fast.x) * 1000.0f - padlauncher::kMoveSpeed * 0.016f) < 0.01f, "a full push carries it at its top speed");
       const Position half = padlauncher::movePosition({0.5f, 0.5f}, -1.0f, 0.0f, 0.008f, 1000.0f, 500.0f);
       const Position twice = padlauncher::movePosition(half, -1.0f, 0.0f, 0.008f, 1000.0f, 500.0f);
