@@ -1,6 +1,7 @@
 #include "util.h"
 
 #include "config_dir.h"
+#include "gpus.h"
 #include "pad_launcher.h"
 
 #include <array>
@@ -354,7 +355,7 @@ std::string pciDeConector(const std::string &conector) {
   return {};
 }
 
-std::string pciPrincipal() {
+std::string gpus::bootCard() {
   namespace fs = std::filesystem;
   std::error_code ec;
   for (const fs::directory_entry &c : fs::directory_iterator("/sys/class/drm", ec)) {

@@ -1,5 +1,6 @@
 /* integraciones.cpp — see integraciones.h */
 #include "integraciones.h"
+#include "gpus.h"
 
 #include "anticheat.h"
 #include "game_command.h"
@@ -1765,8 +1766,8 @@ int genDe(const std::string &velocidad) {
   const double gts = std::atof(velocidad.c_str());
   return gts >= 60 ? 6 : gts >= 30 ? 5 : gts >= 15 ? 4 : gts >= 7 ? 3 : gts >= 4 ? 2 : gts > 0 ? 1 : 0;
 }
-/* the PCI address of the 3D monitor's card (see secundariaNf) */
-std::string pciPrincipal() {
+/* the card that drives SpatialHub's display: gpus::displayCard3d (gpus.h) */
+std::string displayCard3d() {
   namespace fs = std::filesystem;
   std::string salida;
   for (const auto &m : {ajuste::leerServeConf(), ajuste::leerEstadoHub()}) {
@@ -1801,7 +1802,7 @@ const std::vector<Grafica> &graficas() {
   static const std::vector<Grafica> v = [] {
     namespace fs = std::filesystem;
     std::vector<Grafica> todas;
-    const std::string principal = pciPrincipal();
+    const std::string principal = displayCard3d();
     const std::vector<TarjetaAmd> amd = tarjetasAmd();
     long amdGrande = 0;
     for (const TarjetaAmd &a : amd) amdGrande = std::max(amdGrande, a.totalMiB);
@@ -1852,7 +1853,7 @@ long enlace(int gen, int ancho) { return (long)ancho << std::max(0, gen); }
 std::string pciMonitor3d() {
   for (const Grafica &g : graficas())
     if (g.delMonitor) return g.pci;
-  return pciPrincipal();
+  return displayCard3d();
 }
 
 bool secundariaNf(Secundaria &fuera, const std::string &pciJuego) {
@@ -2730,3 +2731,5 @@ std::vector<Detectado> detect(ownlist::Kind k, const Estado &e) {
 }
 
 }  // namespace integ
+
+std::string gpus::displayCard3d() { return integ::displayCard3d(); }
