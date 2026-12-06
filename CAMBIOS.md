@@ -5,6 +5,10 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 2.6.29 · Las escenas descargadas se actualizan solas y los esqueletos que se asoman van delante
 
+### La rueda del mando: el stick izquierdo elige, el derecho la mueve
+
+- En la rueda que abre el botón central, ahora se apunta a las opciones con el stick izquierdo y se mueve la rueda por la pantalla con el derecho (antes era al revés).
+
 ### Las escenas descargadas se actualizan al instalar una versión nueva
 
 - Las escenas del salvapantallas que se descargan (esqueletos, tuberías, tostadores, gatitos…) no van en el paquete: se bajan del GitHub de SpatialHub a `~/.local/share/odysseyvk/screensavers/`. Hasta ahora, al instalar una versión nueva seguían las descargadas antes, aunque el panel dijera «Hay una versión nueva». Con la 2.6.27 eso hizo que un `skeletons.spv` viejo dibujara un esqueleto gigante asomándose abajo en el centro, encima de las ventanas.

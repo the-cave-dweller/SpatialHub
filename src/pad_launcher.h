@@ -54,7 +54,7 @@ inline Position clampPosition(Position p) {
   return {one(p.x), one(p.y)};
 }
 
-// The left stick carries the launcher: nothing inside the dead zone, then faster the further it is pushed (up to
+// The right stick carries the launcher: nothing inside the dead zone, then faster the further it is pushed (up to
 // kMoveSpeed points per second). `travelW` and `travelH` are the room it has, in points.
 inline constexpr float kMoveDeadZone = 0.20f, kMoveSpeed = 1100.0f;
 inline bool moving(float stickX, float stickY) { return std::hypot(stickX, stickY) > kMoveDeadZone; }
@@ -131,7 +131,7 @@ struct State {
   Action selected = Action::None;
   bool exclusionAvailable = false, excluded = false, videoFormatAvailable = false;
   bool frameGenAvailable = false, fpsOn = false, placementAvailable = false;
-  // The stick that aims (the right one) as read, for the dot that follows it and the glow of the buttons it nears.
+  // The stick that aims (the left one) as read, for the dot that follows it and the glow of the buttons it nears.
   float stickX = 0.0f, stickY = 0.0f;
   // Where it sits (see Position), and whether the arrows that say it can be moved are up.
   float posX = 1.0f, posY = 1.0f;

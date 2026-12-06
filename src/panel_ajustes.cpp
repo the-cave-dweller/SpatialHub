@@ -262,10 +262,11 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
     std::vector<pad::Event> events;
     pads.poll(clock(), events);
     if (pads.count() == 0 && clock() - opened > 0.5) break;
-    // The right stick aims; the left one carries the launcher around the screen.
+    // The left stick aims; the right one carries the launcher around the screen (Rodolfo, 2.6.29: «izquierdo para
+    // opciones, derecho para moverlo en la pantalla»).
     float x = 0.0f, y = 0.0f, moveX = 0.0f, moveY = 0.0f;
-    pads.rightStick(&x, &y);
-    pads.leftStick(&moveX, &moveY);
+    pads.leftStick(&x, &y);
+    pads.rightStick(&moveX, &moveY);
     const double now = clock();
     const float elapsed = (float)(now - tick);
     tick = now;

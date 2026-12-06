@@ -38,8 +38,8 @@ when a game or a video needs it. Samsung only ships software for Windows; this i
   thumbnails and a big muted preview. A video wallpaper keeps its **relief in Full 3D, even behind the screen saver's
   figures**.
 - **Games enter 3D in a second or two** instead of about 26 s: head tracking joins as soon as the camera answers.
-- **The controller moves with style.** The radial launcher glows as you aim with the right stick and moves with the
-  left one; the guide, the on-screen keyboard and the help cards slide and fade in.
+- **The controller moves with style.** The radial launcher glows as you aim with the left stick and moves with the
+  right one; the guide, the on-screen keyboard and the help cards slide and fade in.
 - **The depth debug view is back**, with its panel in a column on the left, the picture showing through the map and its
   colours: grey for depth, **orange** in front of the screen, **cyan** on the screen plane.
 - **The dancing skeletons peek in only from the edges** or from behind a real window, sized to it.
@@ -276,8 +276,8 @@ When no game holds it, your controller is the desktop's mouse: the left stick mo
 drag), the D-pad selects and the right stick scrolls; LB and RB set the volume. Pick a text box and a keyboard like a
 phone's slides in.
 
-The central button opens the **wheel** on the desktop, in videos and in games: aim with the right stick and each button
-glows as you get near it; the left stick moves the wheel around, and each monitor remembers where. From it you reach the
+The central button opens the **wheel** on the desktop, in videos and in games: aim with the left stick and each button
+glows as you get near it; the right stick moves the wheel around, and each monitor remembers where. From it you reach the
 hub, Effects, the debug view, the desktop and, in a Steam game, the Steam overlay.
 
 - **Desktop:** the wheel moves and resizes windows; Start toggles a window between maximized and its size.

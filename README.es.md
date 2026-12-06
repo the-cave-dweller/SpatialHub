@@ -40,7 +40,7 @@ desde cero en C++ y Vulkan.
   las figuras del salvapantallas**.
 - **Los juegos entran en 3D en uno o dos segundos**, en vez de unos 26: el seguimiento de la cabeza se suma en cuanto
   responde la cámara.
-- **El mando, con movimiento.** El lanzador circular brilla al apuntar con el stick derecho y se mueve con el izquierdo;
+- **El mando, con movimiento.** El lanzador circular brilla al apuntar con el stick izquierdo y se mueve con el derecho;
   la guía, el teclado en pantalla y las tarjetas de ayuda entran y se desvanecen con suavidad.
 - **Vuelve la vista de depuración de profundidad**, con su panel en una columna a la izquierda, la imagen que se ve a
   través del mapa y sus colores: gris para la profundidad, **naranja** lo que queda delante de la pantalla y **cian** lo
@@ -283,8 +283,8 @@ Cuando ningún juego lo tiene, tu mando es el ratón del escritorio: el stick iz
 (mantenido arrastra), la cruceta selecciona y el stick derecho desplaza; LB y RB ajustan el volumen. Elige un campo de
 texto y sube un teclado como el de un teléfono.
 
-El botón central abre la **rueda** en el escritorio, en los vídeos y en los juegos: se apunta con el stick derecho y
-cada botón brilla al acercarte; el stick izquierdo mueve la rueda por la pantalla, y cada monitor recuerda dónde. Desde
+El botón central abre la **rueda** en el escritorio, en los vídeos y en los juegos: se apunta con el stick izquierdo y
+cada botón brilla al acercarte; el stick derecho mueve la rueda por la pantalla, y cada monitor recuerda dónde. Desde
 ella llegas al hub, a Efectos, a la vista de depuración, al escritorio y, en un juego de Steam, a su superposición.
 
 - **Escritorio:** la rueda mueve y cambia el tamaño de las ventanas; Start alterna una ventana entre maximizada y su
