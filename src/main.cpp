@@ -6688,6 +6688,9 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
   const pid_t pid = ::fork();
   if (pid != 0) {
     if (pid > 0) {
+      /* recorded here, in the service: set after the fork it only reached the child, and Full 3D mode's viewer was
+         relaunched every second and a half while head tracking was on (6 Dec, 2.7.5: it closed the debug view) */
+      g_viewerTracks = rastreo && !g_sesionSin3D;
       viewerOverGame = !escritorio && overGame;
       viewerUsesMainHub = useMainHub;
       viewerPanelChannel.reset(serviceChannel.release());
@@ -6792,7 +6795,6 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       args.push_back("--dump-follow");
     }
   }
-  g_viewerTracks = rastreo && !g_sesionSin3D;
   if (rastreo && !g_sesionSin3D) {
     /* the monitor's IR camera follows the eyes and the lattice is recomputed; without this the lattice lives for the
        factory's nominal eye position */
