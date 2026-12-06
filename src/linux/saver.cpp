@@ -5,6 +5,7 @@
 #include "idle.h"
 #include "pantallas.h"
 #include "pipes.h"
+#include "saver_media.h"
 #include "saver_windows.h"
 #include "screen_lock.h"
 #include "scene_pass.h"
@@ -471,20 +472,22 @@ int cmdSaver(int argc, char **argv) {
     auto seen = changed(screensavers::keptFile());
     auto wallpaperSeen = changed(wallpaper::keptFile());
     const screensavers::Choice c = screensavers::of(key);
-    const wallpaper::Choice w = c.mode == screensavers::kWallpaper ? wallpaper::of(wallpaperKeys) : wallpaper::Choice{};
-    const std::string video = c.mode == screensavers::kVideo ? c.file : c.mode == screensavers::kWallpaper ? (w.on && w.mode == wallpaper::kVideo ? w.file : std::string()) : std::string();
+    /* (2.6.27) the wallpaper's video is also what a scene has behind when the wallpaper is what is behind it (saver_media.h) */
+    const wallpaper::Choice w = wallpaper::of(wallpaperKeys);
+    const screensavers::Media media = screensavers::mediaOf(c, w);
+    const std::string &video = media.own;
     if (c.mode == screensavers::kWallpaper && video.empty()) {
       // An ambiguous display can lose its wallpaper. Keep the saver available for the next valid inventory.
       ::usleep(300000);
       if (back() || (longest > 0.0 && clockNow() - began > longest)) return 0;
       continue;
     }
-    int behind = screensavers::isVideo(c) ? (int)screensavers::kBlack : screensavers::behindOf(c);
     /* (1.98) with the solids, «Tus ventanas» are their pictures, which get out of the way and come back (dodge.h): the screen is covered, with the
-       system's wallpaper behind */
-    const bool dodging = behind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(c.mode)) && !screensavers::goesAround(c);
-    const bool rounding = behind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(c.mode)) && screensavers::goesAround(c);   /* (2.2) they go around your windows */
-    if (dodging) behind = screensavers::kSystem;
+       wallpaper behind (screensavers::behindShown) */
+    const int chosenBehind = screensavers::isVideo(c) ? (int)screensavers::kBlack : screensavers::behindOf(c);
+    const bool dodging = chosenBehind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(c.mode)) && !screensavers::goesAround(c);
+    const bool rounding = chosenBehind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(c.mode)) && screensavers::goesAround(c);   /* (2.2) they go around your windows */
+    const int behind = screensavers::behindShown(c);
     const bool usesWallpaper = c.mode == screensavers::kWallpaper || behind == screensavers::kSystem;
     const bool covers = behind != screensavers::kWindows;
     const std::string id = screensavers::find(c.mode) ? c.mode : screensavers::kX;
@@ -529,12 +532,13 @@ int cmdSaver(int argc, char **argv) {
       vid.audio(presented && !sessionLock.blocksPlayback() && !game.active && !video.empty() && sound, volume);
     };
     std::vector<uint8_t> px;
-    const std::string shown = !video.empty() ? video : behind == screensavers::kSystem ? wallpaper::systemPicture(output, wallpaperKeys) : std::string();
+    /* its own video; or, behind a scene, the wallpaper: its video if it is one (2.6.27: it was the picture Plasma had before that video), or
+       the system's picture */
+    const std::string shown = !media.video().empty() ? media.video() : behind == screensavers::kSystem ? wallpaper::systemPicture(output, wallpaperKeys) : std::string();
     if (sessionLock.blocksPlayback()) continue;
-    if (!shown.empty() && !vid.open(shown, c.loop || video.empty(), &err)) std::fprintf(stderr, "[screensaver] %s: %s\n", shown.c_str(), err.c_str());
-    wallpaper::Choice asVideo;
-    asVideo.mode = wallpaper::kVideo, asVideo.file = video;
-    const bool two = screensavers::isVideo(c) && wallpaper::isStereo(c.mode == screensavers::kWallpaper ? w : asVideo);
+    if (!shown.empty() && !vid.open(shown, media.video().empty() || media.loop, &err)) std::fprintf(stderr, "[screensaver] %s: %s\n", shown.c_str(), err.c_str());
+    const bool two = !video.empty() && media.stereo;
+    if (!media.backdrop.empty()) std::printf("[screensaver] the wallpaper's video behind it: %s\n", media.backdrop.c_str());
     /* the windows' pictures, where they are now */
     std::vector<dodge::Card> cards;
     std::vector<ScenePass::Card> drawn;
@@ -602,9 +606,11 @@ int cmdSaver(int argc, char **argv) {
           sound = n.sound;
           volume = n.volume;
           syncAudio();
-          if (c.mode == screensavers::kWallpaper) {
+          if (usesWallpaper) {   /* its video, or what a scene has behind */
             const auto next = wallpaper::of(wallpaperKeys);
-            if (next.on != w.on || next.file != w.file || next.mode != w.mode || next.stereo != w.stereo) again = true;
+            if (next.on != w.on || next.file != w.file || next.mode != w.mode || next.stereo != w.stereo ||
+                (behind == screensavers::kSystem && next.loop != w.loop))
+              again = true;
           }
           if (n.mode != c.mode || n.file != c.file || n.behind != c.behind || n.loop != c.loop || n.around != c.around) again = true;
           many = n.many, speed = n.speed;
@@ -622,6 +628,7 @@ int cmdSaver(int argc, char **argv) {
       seconds = std::fmod(seconds + dt * speed / 100.0, 3600.0);
       int vw = 0, vh = 0;
       if (vid.take(px, vw, vh)) {
+        if (!media.backdrop.empty() && media.stereo) screensavers::leftImage(px, vw, vh);   /* one image fills the screen behind the scene */
         p.setVideo(px, vw, vh);
         if (behind == screensavers::kSystem && video.empty()) b.mode[1] = 2.0f;
       }

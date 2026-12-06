@@ -1,5 +1,7 @@
-/* prueba_screensavers.cpp — (2.0) the screen savers (src/screensavers.h), without touching the system.
+/* prueba_screensavers.cpp — (2.0) the screen savers (src/screensavers.h) and what they take from the wallpaper (src/saver_media.h), without
+   touching the system.
    g++ -std=c++17 -O1 -Isrc tools/prueba_screensavers.cpp -o /tmp/screensavers && /tmp/screensavers screensavers/1   */
+#include "saver_media.h"
 #include "screensavers.h"
 
 #include <cstdio>
@@ -135,6 +137,77 @@ int main(int argc, char **argv) {
                                                      {"bubbles.spv", std::string(64, '0')}};           /* inside the program: never */
     const std::set<std::string> got = changedOf(list, [&](const std::string &n) { const auto it = here.find(n); return it == here.end() ? std::string() : it->second; });
     CHECK(got == std::set<std::string>{"gears"}, "a changed one is offered again; the same, the not downloaded (pipes) and those inside the program are not");
+  }
+  {   /* (2.6.27) what a screen saver takes from its monitor's wallpaper: with a video as wallpaper, «the wallpaper» is that video */
+    wallpaper::Choice video, sbs, relief, off, nameless;
+    video.on = true, video.mode = wallpaper::kVideo, video.file = "/v/Reef.mp4", video.loop = false;
+    sbs = video, sbs.file = "/v/Reef 3D SBS.mp4", sbs.loop = true;
+    relief = video, relief.mode = wallpaper::kRelief;
+    off = video, off.on = false;
+    nameless = video, nameless.file.clear();
+    Choice scene;
+    scene.on = true, scene.mode = "bubbles", scene.behind = kSystem, scene.loop = true;
+    const Media behind = mediaOf(scene, video);
+    CHECK(behindShown(scene) == kSystem && behind.own.empty() && behind.backdrop == video.file && behind.video() == video.file,
+          "a scene with the wallpaper behind it has the wallpaper's video there, not the picture Plasma had before it");
+    CHECK(!behind.loop && !behind.stereo && behind.relief(), "that video plays as the wallpaper does (here, once) and, with one image, has its relief");
+    CHECK(mediaOf(scene, off).video().empty() && mediaOf(scene, relief).video().empty() && mediaOf(scene, nameless).video().empty() &&
+              mediaOf(scene, wallpaper::Choice{}).video().empty() && !mediaOf(scene, off).relief(),
+          "with the screen's own wallpaper, or that one in relief, what is behind is the system's picture");
+    const Media two = mediaOf(scene, sbs);
+    CHECK(two.backdrop == sbs.file && two.stereo && two.loop && !two.relief(), "a video of two images goes behind as one image, without relief");
+    bool onlyWallpaper = true;
+    for (int b : {(int)kAuto, (int)kWindows, (int)kOwn, (int)kBlack}) {
+      scene.behind = b;
+      onlyWallpaper = onlyWallpaper && mediaOf(scene, video).video().empty();
+    }
+    CHECK(onlyWallpaper, "your windows, its own ground and black have nothing of the wallpaper");
+    Choice solids;
+    solids.on = true, solids.mode = "toast";
+    CHECK(behindOf(solids) == kWindows && behindShown(solids) == kSystem && mediaOf(solids, video).backdrop == video.file,
+          "solids that your windows get out of the way of fly over the wallpaper: its video too");
+    solids.around = {"toast"};
+    CHECK(behindShown(solids) == kWindows && mediaOf(solids, video).video().empty(), "going around your windows, the desktop itself is behind");
+    Choice pipes;
+    pipes.mode = "pipes", pipes.behind = kSystem;
+    CHECK(behindShown(pipes) == kOwn && mediaOf(pipes, video).video().empty(), "the pipes keep the picture's place for themselves");
+    Choice asWallpaper;
+    asWallpaper.on = true, asWallpaper.mode = kWallpaper, asWallpaper.loop = true;
+    const Media own = mediaOf(asWallpaper, video);
+    CHECK(behindShown(asWallpaper) == kBlack && own.own == video.file && own.backdrop.empty() && own.loop && own.relief(),
+          "«the wallpaper» as the screen saver is the wallpaper's video, with its relief; its loop is the screen saver's");
+    CHECK(mediaOf(asWallpaper, sbs).stereo && !mediaOf(asWallpaper, sbs).relief() && mediaOf(asWallpaper, off).own.empty() && mediaOf(asWallpaper, relief).own.empty(),
+          "two images are shown as two; without a video as wallpaper there is nothing to play");
+    Choice folder;
+    folder.on = true, folder.mode = kVideo, folder.file = "/v/Lluvia.mkv", folder.loop = false;
+    const Media file = mediaOf(folder, sbs);
+    CHECK(file.own == folder.file && !file.loop && !file.stereo && file.relief() && file.backdrop.empty(), "a video of the folder is itself, whatever the wallpaper is");
+    folder.file = "/v/Deep sea HSBS.mp4";
+    CHECK(mediaOf(folder, video).stereo && !mediaOf(folder, video).relief(), "and two images by its name");
+    folder.file.clear();
+    CHECK(mediaOf(folder, video).video().empty() && !mediaOf(folder, video).relief(), "none chosen yet: nothing");
+    /* the left image of a frame of two, for behind a scene */
+    auto frame = [](int w, int h) {
+      std::vector<uint8_t> px((size_t)w * h * 4);
+      for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) px[((size_t)y * w + x) * 4] = (uint8_t)(10 * y + x);
+      return px;
+    };
+    std::vector<uint8_t> whole = frame(8, 2);
+    int w = 8;
+    leftImage(whole, w, 2);
+    CHECK(w == 4 && whole.size() == 4 * 2 * 4 && whole[0] == 0 && whole[3 * 4] == 3 && whole[4 * 4] == 10 && whole[7 * 4] == 13,
+          "two whole images side by side: the left half, as it is");
+    std::vector<uint8_t> squeezed = frame(4, 4);
+    w = 4;
+    leftImage(squeezed, w, 4);
+    CHECK(w == 4 && squeezed.size() == 4 * 4 * 4 && squeezed[0] == 0 && squeezed[1 * 4] == 0 && squeezed[2 * 4] == 1 && squeezed[3 * 4] == 1 &&
+              squeezed[(3 * 4 + 2) * 4] == 31,
+          "two images squeezed into one frame: the left half, stretched back to the frame's width");
+    std::vector<uint8_t> tiny = frame(1, 1);
+    w = 1;
+    leftImage(tiny, w, 1);
+    CHECK(w == 1 && tiny.size() == 4, "a frame too small to split is left alone");
   }
   Choice on;
   on.on = true, on.after = 5;

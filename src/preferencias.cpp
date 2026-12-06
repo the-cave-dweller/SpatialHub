@@ -5916,7 +5916,8 @@ static void saverPage(Hud::State &st, const PutRow &put, const std::function<voi
     }
     what.captions.front() = idioma::tr("Escenas");
     const size_t videos = saverChoices.size();
-    add(screensavers::kWallpaper, idioma::tr("El vídeo del fondo"), video ? c.file : std::string(),
+    /* (2.6.27) the wallpaper, which is a video: named as in «Detrás», where the same video goes behind a scene */
+    add(screensavers::kWallpaper, idioma::tr(video ? "Tu fondo (el vídeo)" : "El vídeo del fondo"), video ? c.file : std::string(),
         video ? std::string() : std::string(idioma::tr("Pon antes un vídeo de fondo")), video || isWall ? 0 : 2, isWall);
     const std::vector<std::string> names = videoTitles(libraryFiles);
     for (size_t k = 0; k < libraryFiles.size(); k++) add(libraryFiles[k], names[k], libraryFiles[k], "", 0, isVid && s.file == libraryFiles[k]);
@@ -5946,7 +5947,9 @@ static void saverPage(Hud::State &st, const PutRow &put, const std::function<voi
     const int behind = screensavers::behindOf(s);
     Hud::ItemPanel back;
     back.tipo = Hud::ItemPanel::Opciones, back.rotulo = idioma::tr("Detrás");
-    back.opciones = {idioma::tr("Tus ventanas"), idioma::tr("El suyo"), idioma::tr("El fondo del sistema"), idioma::tr("Negro")};
+    /* (2.6.27) Rodolfo: «en la opción del fondo de pantalla, el fondo de pantalla tiene que ser un video, porque ya elegiste un video de
+       fondo»: with a video as wallpaper, that option is that same video, playing behind the scene (saver_media.h), and it says so */
+    back.opciones = {idioma::tr("Tus ventanas"), idioma::tr("El suyo"), idioma::tr(wallpaper::videoOn(c) ? "Tu fondo (el vídeo)" : "El fondo del sistema"), idioma::tr("Negro")};
     back.elegido = behind - (int)screensavers::kWindows;
     const int folk = screensavers::folkOf(s.mode);
     const bool solid = screensavers::isSolid(folk), around = screensavers::goesAround(s);

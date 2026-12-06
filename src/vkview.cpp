@@ -14,6 +14,7 @@
 #include "wallpaper.h"
 #include "screen_lock.h"
 #include "screensavers.h"
+#include "saver_media.h"
 #include "pipes.h"
 #include "solids.h"
 #include "saver_windows.h"
@@ -8567,6 +8568,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static double steppedAt = now, drawnAt = 0.0, lookedAt = 0.0, sceneTime = 0.0;
         static std::filesystem::file_time_type saverStamp;
         static std::string picture;   /* the system's wallpaper, when it goes behind */
+        static screensavers::Media backdrop;   /* (2.6.27) or the wallpaper's video, as it was when the scene came out */
+        static double shownAt = 0.0;           /* and when it did */
         static std::string requestedWallFile;
         static bool requestedWallLoop = true;
         static bool shownUsesWallpaper = false, wallFrameReady = false;
@@ -8590,6 +8593,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             amount = 0.0f;
             shownId.clear();
             picture.clear();
+            backdrop = screensavers::Media{};
             requestedWallFile.clear();
             shownUsesWallpaper = wallFrameReady = false;
             wallVideo.close();
@@ -8618,20 +8622,22 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const bool asked = who == opts.output && ::time(nullptr) - at(ask) < 2;
           saverRequested = asked || (deskSaver.on && deskIdle.idle(wait));
         }
-        const std::string own = !saverRequested ? std::string() : deskSaver.mode == screensavers::kVideo ? deskSaver.file :
-            deskSaver.mode == screensavers::kWallpaper && deskWallpaper.on && deskWallpaper.mode == wallpaper::kVideo ? deskWallpaper.file : std::string();
+        /* (2.6.27) what it plays of the wallpaper, or has of it behind a scene: its video, when the wallpaper is one (saver_media.h) */
+        const screensavers::Media media = screensavers::mediaOf(deskSaver, deskWallpaper);
+        const std::string own = saverRequested ? media.own : std::string();
         const bool isScene = screensavers::find(deskSaver.mode) != nullptr;
-        int behind = screensavers::isVideo(deskSaver) ? (int)screensavers::kBlack : screensavers::behindOf(deskSaver);
+        const int chosenBehind = screensavers::isVideo(deskSaver) ? (int)screensavers::kBlack : screensavers::behindOf(deskSaver);
         /* (1.98) with the solids, «Tus ventanas» are their pictures, which get out of the way and come back (dodge.h) */
-        const bool around = behind == screensavers::kWindows && screensavers::goesAround(deskSaver);   /* (2.2) or they go around your windows, which stay */
-        const bool dodging = behind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(deskSaver.mode)) && !around;
-        if (dodging) behind = screensavers::kSystem;
+        const bool around = chosenBehind == screensavers::kWindows && screensavers::goesAround(deskSaver);   /* (2.2) or they go around your windows, which stay */
+        const bool dodging = chosenBehind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(deskSaver.mode)) && !around;
+        const int behind = screensavers::behindShown(deskSaver);
         static std::vector<dodge::Card> cards;
         static std::vector<ScenePass::Card> drawn;
         static double backAt = 0.0;   /* the screen saver goes: when they began to go back */
         const bool showSaver = saverRequested && (!desktopCovered || shown == 13) && (isScene || !own.empty());
         const int wanted = showSaver ? 13 : !deskVideo.empty() ? 9 : 0;
-        const std::string wantedId = wanted == 13 ? deskSaver.mode + "\t" + own + "\t" + std::to_string(behind) + (around ? "\taround" : "") : std::string();
+        const std::string wantedId = wanted == 13 ? deskSaver.mode + "\t" + own + "\t" + std::to_string(behind) + (around ? "\taround" : "") + "\t" + media.backdrop +
+                                                    (media.backdrop.empty() ? "" : media.stereo ? "\ttwo" : media.loop ? "\tloop" : "\tonce") : std::string();
         const double dt = std::min(0.1, now - steppedAt);
         float step = (float)dt / (shown == 13 && wanted != 13 ? 0.25f : 0.6f);
         if (!desktopCovered && shown == 13 && (wanted != 13 || shownId != wantedId) && !cards.empty()) {   /* first the windows, back where they were */
@@ -8646,6 +8652,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           amount -= step;
           if (amount <= 0.0f) {
             amount = 0.0f, shown = wanted, shownId = wantedId, picture.clear();
+            shownAt = now;
             shownUsesWallpaper = shown == 9 || (shown == 13 && (deskSaver.mode == screensavers::kWallpaper || (isScene && behind == screensavers::kSystem)));
             const std::string id = isScene ? deskSaver.mode : screensavers::kX;
             std::vector<uint32_t> words;
@@ -8653,7 +8660,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             const bool solid = shown == 13 && screensavers::isSolid(screensavers::folkOf(id));
             if (solid && !meshes::read(screensavers::solids(id), deskSolids)) shown = 0, std::fprintf(stderr, "[full3d] the screen saver: %s is not downloaded\n", id.c_str());
             if (shown == 13 && (!screensavers::drawing(id, words, &e3) || !wv.setSaver(words, &e3, solid ? &deskSolids : nullptr))) std::fprintf(stderr, "[full3d] the screen saver: %s\n", e3.c_str());
-            if (shown == 13 && isScene && behind == screensavers::kSystem) picture = wallpaper::systemPicture(opts.output, deskWallpaperKeys);
+            /* (2.6.27) behind a scene, the wallpaper: its video if it is one (it was the picture Plasma had before that video), or the system's picture */
+            backdrop = shown == 13 && isScene && behind == screensavers::kSystem ? media : screensavers::Media{};
+            if (shown == 13 && isScene && behind == screensavers::kSystem)
+              picture = !backdrop.backdrop.empty() ? backdrop.backdrop : wallpaper::systemPicture(opts.output, deskWallpaperKeys);
+            if (!backdrop.backdrop.empty()) std::printf("[full3d] the screen saver has the wallpaper's video behind it\n"), std::fflush(stdout);
             cards.clear(), drawn.clear();
             std::vector<ScenePass::Picture> pics;
             std::vector<WindowShot> shots;
@@ -8684,11 +8695,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             if (!pics.empty() && !wv.setSaverCards(pics, &e3)) std::fprintf(stderr, "[full3d] the windows' pictures: %s\n", e3.c_str()), cards.clear(), drawn.clear();
           }
         } else if (shown) {
-          amount = std::min(1.0f, amount + step);
+          /* (2.6.27) with the wallpaper's video behind it, the scene comes in with the video's first image and not over its own ground before
+             it. Without one after two seconds (a file that is gone), it comes in as it is */
+          const bool waiting = shown == 13 && own.empty() && !backdrop.backdrop.empty() && !wallFrameReady && now - shownAt < 2.0;
+          if (!waiting) amount = std::min(1.0f, amount + step);
         }
         desk.saver(shown == 13 && isScene ? deskSaver.mode : std::string(),
                    deskSaver.many, deskSaver.speed, behind != screensavers::kWindows);
         const int visibleScene = desktopCovered ? 0 : shown;
+        const bool behindVideo = shown == 13 && own.empty() && !backdrop.backdrop.empty();   /* (2.6.27) the wallpaper's video behind the scene */
         if (saverVisible != (visibleScene == 13)) {
           // Silence the outgoing source before transferring this output's audio.
           wallVideo.audio(false, 0);
@@ -8698,7 +8713,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           static std::vector<uint8_t> px;
           int vw = 0, vh = 0;
           const std::string file = shown == 13 ? (!own.empty() ? own : picture) : shown == 9 ? deskVideo : std::string();
-          const bool loop = shown == 9 ? deskLoop : deskSaver.loop || !screensavers::isVideo(deskSaver);
+          const bool loop = shown == 9 ? deskLoop : behindVideo ? backdrop.loop : deskSaver.loop || !screensavers::isVideo(deskSaver);
           const bool paused = desktopCovered || (shown == 9 && desk.wallpaperSeen() < 0.002);
           const bool sound = !paused && (visibleScene == 13 ? !own.empty() && deskSaver.sound :
                                          visibleScene == 9 && deskWallpaper.sound);
@@ -8725,12 +8740,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
           wallVideo.pause(paused);
           const bool wallFrame = !desktopCovered && wallVideo.take(px, vw, vh);
+          if (wallFrame && behindVideo && backdrop.stereo) screensavers::leftImage(px, vw, vh);   /* one image fills the screen behind the scene */
           if (wallFrame && wv.setWall(px.data(), vw, vh, &e3)) wallFrameReady = algoNuevo = true;
           /* (2.6.17) a mono video screen saver, with its depth from the desktop's network (performance mode: from the image) */
           static std::vector<uint8_t> saverDepth;
           int saverDepthSide = 0;
-          const bool monoSaver = !desktopCovered && shown == 13 && !own.empty() &&
-              !(deskSaver.mode == screensavers::kWallpaper ? wallpaper::isStereo(deskWallpaper) : wallpaper::fileStereo(own));
+          const bool monoSaver = !desktopCovered && shown == 13 && !own.empty() && media.relief();
           if (desk.saverVideo(monoSaver, wallFrame ? px.data() : nullptr, vw, vh, saverDepth, saverDepthSide))
             wv.setSaverDepth(saverDepth.empty() ? nullptr : saverDepth.data(), saverDepthSide, &e3), algoNuevo = true;
           wallVideo.audio(sound && wallFrameReady, visibleScene == 13 ? deskSaver.volume : deskWallpaper.volume);
@@ -8759,9 +8774,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
         if (!desktopCovered && shown == 13) {
           SceneBlock &b = wv.saverBlock();
-          wallpaper::Choice asVideo;
-          asVideo.mode = wallpaper::kVideo, asVideo.file = own;
-          const bool two = screensavers::isVideo(deskSaver) && wallpaper::isStereo(deskSaver.mode == screensavers::kWallpaper ? deskWallpaper : asVideo);
+          const bool two = screensavers::isVideo(deskSaver) && media.stereo;
           b.res[3] = (float)sceneTime;
           b.how[0] = isScene ? (float)deskSaver.many / 100.0f : two ? 2.0f : 1.0f;
           b.how[2] = 1.0f;
