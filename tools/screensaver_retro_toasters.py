@@ -340,8 +340,10 @@ def sheet(frames, palette, scale=5):
     return im
 
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-FRAG = os.path.join(ROOT, "screensavers", "retro.frag")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # also under python3 -I
+from scenes_dir import scenes_dir   # (2.8.2) the plugins repository's backgrounds/scenes
+
+FRAG = os.path.join(scenes_dir(), "retro.frag")
 BEGIN = "/* ---- the drawings: written by tools/screensaver_retro_toasters.py, not by hand ---- */\n"
 END = "/* ---- until here ---- */\n"
 

@@ -11,6 +11,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - «Descargar lo elegido» arranca todo a la vez con su barra de progreso; puedes cerrar la ventana y las descargas siguen. Si eliges el Re-Detailer sin el complemento neuronal, se marca también el complemento y el modelo espera a que esté.
 - Sale una sola vez (si no hay `plugins.conf` ni la marca `first-run` en `~/.config/spatialhub`) y se puede saltar con «Ahora no»: todo lo que ofrece sigue en Ajustes › Complementos.
 
+### Las escenas de los salvapantallas, desde el repositorio de complementos
+
+- Las escenas que se descargan para los salvapantallas vienen ahora del repositorio de complementos (https://github.com/the-cave-dweller/spatialhub-plugins, `backgrounds/scenes`). `SPATIALHUB_SCENES_URL` y `scenes_url` en `plugins/backgrounds.conf` siguen sirviendo para cambiar la dirección.
+- La copia que había en este repositorio (`screensavers/`) se quitó: solo quedan las seis escenas que van dentro del programa, en `assets/scenes`.
+
 ## Versión 2.8.0 · Complementos: un núcleo más ligero y lo demás aparte
 
 Primer paso para separar SpatialHub en un núcleo y complementos que se instalan o se quitan cuando quieras.

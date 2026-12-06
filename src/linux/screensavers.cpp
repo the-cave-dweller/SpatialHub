@@ -68,13 +68,13 @@ std::mutex g_lock;
 std::string g_now, g_failed;   /* the one being brought; why the last one did not come */
 }  // namespace
 
-/* (2.8.0) where the scenes come from. The scenes are content of their own (the spatialhub-scenes repository, the same layout:
+/* (2.8.0) where the scenes come from. The scenes are content of their own (the plugins repository's backgrounds/scenes, the same layout:
    <abi>/index and <abi>/<name>.spv|.mesh), so the address is not fixed in the code: SPATIALHUB_SCENES_URL (or the older
    ODYSSEYVK_SCREENSAVERS_RAW, tests) names the folder of this ABI outright; else `scenes_url` in
    ~/.config/spatialhub/plugins/backgrounds.conf names the folder that holds the ABI folders; else the build's
-   (CMake SPATIALHUB_SCENES_URL), which is this repository's screensavers/ until the scenes repository is published */
+   (CMake SPATIALHUB_SCENES_URL), which is (2.8.2) the plugins repository's backgrounds/scenes on its main branch */
 #ifndef SPATIALHUB_SCENES_URL
-#define SPATIALHUB_SCENES_URL "https://raw.githubusercontent.com/the-cave-dweller/SpatialHub/main/screensavers/"
+#define SPATIALHUB_SCENES_URL "https://raw.githubusercontent.com/the-cave-dweller/spatialhub-plugins/main/backgrounds/scenes/"
 #endif
 std::string base() {
   for (const char *var : {"SPATIALHUB_SCENES_URL", "ODYSSEYVK_SCREENSAVERS_RAW"})
