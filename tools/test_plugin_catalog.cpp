@@ -1,0 +1,162 @@
+/* test_plugin_catalog.cpp — src/plugin_catalog.h in folders of its own (never the user's): manifests, discovery order,
+   the neural plugin's manifest as it ships, requirements, the user's choices and the catalogue's states and removals.
+   g++ -std=c++17 -O1 -Isrc tools/test_plugin_catalog.cpp -o /tmp/test_plugin_catalog && /tmp/test_plugin_catalog */
+#include "plugin_catalog.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+
+static int failures = 0;
+#define CHECK(c)                                                    \
+  do {                                                              \
+    if (!(c)) std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c), failures++; \
+  } while (0)
+
+static void write(const std::string &path, const std::string &text) {
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path());
+  std::ofstream(path) << text;
+}
+
+int main() {
+  char tmpl[] = "/tmp/plugin-catalog-XXXXXX";
+  const std::string root = ::mkdtemp(tmpl);
+  ::setenv("HOME", (root + "/home").c_str(), 1);
+  ::setenv("XDG_DATA_HOME", (root + "/data").c_str(), 1);
+  ::setenv("XDG_CONFIG_HOME", (root + "/config").c_str(), 1);
+  ::setenv("XDG_STATE_HOME", (root + "/state").c_str(), 1);
+  ::setenv("XDG_CONFIG_DIRS", (root + "/etc").c_str(), 1);
+  ::setenv("XDG_DATA_DIRS", (root + "/share").c_str(), 1);
+  ::setenv("PATH", (root + "/bin").c_str(), 1);
+  ::setenv("SPATIALHUB_PLUGIN_PATH", (root + "/system").c_str(), 1);   /* stands for /usr/lib/spatialhub/plugins */
+
+  /* the manifest */
+  {
+    const plugins::Manifest m = plugins::parseManifest(
+        "id = backgrounds\nabi = 1\nversion = 1.0.0 # ours\nname = Fondos\ncategory = backgrounds\ndisplay = any\n"
+        "requires = desktop:kde session:wayland\npanel = panel.so\nservice = bin/service\nservice_when = desktop\n"
+        "command = screensaver wallpaper\nfuture_key = x\n[other]\nid = nope\n");
+    CHECK(m.id == "backgrounds" && m.abi == 1 && m.version == "1.0.0" && m.name == "Fondos");
+    CHECK(m.requires_.size() == 2 && m.requires_[1] == "session:wayland");
+    CHECK(m.commands.size() == 2 && m.commands[0] == "screensaver");
+    CHECK(m.other.at("future_key") == "x");
+    CHECK(m.stage.empty());
+    CHECK(!plugins::insideFolder("../x.so") && !plugins::insideFolder("/usr/lib/x.so") && plugins::insideFolder("bin/service"));
+  }
+  /* the neural plugin's manifest as 0.3.1 ships it: no name nor category, a viewer module without a stage, abi 1 */
+  const std::string neural = "id = neural\nabi = 1\nversion = 0.3.1\nlayer = layer.so\nviewer = viewer.so\nrequires = layer\n";
+  {
+    const plugins::Manifest m = plugins::parseManifest(neural);
+    CHECK(m.abi == SHP_ABI_VERSION && m.layer == "layer.so" && m.viewer == "viewer.so" && m.stage == "frame");
+  }
+
+  /* discovery: the system's neural, the user's backgrounds, a user copy of a system plugin hides it, a folder whose
+     manifest names another id is not a plugin */
+  write(root + "/system/neural/plugin.conf", neural);
+  write(root + "/system/backgrounds/plugin.conf", "id = backgrounds\nabi = 1\nversion = 0.9\n");
+  write(root + "/data/spatialhub/plugins/backgrounds/plugin.conf", "id = backgrounds\nabi = 1\nversion = 1.0\nrequires = desktop:kde\n");
+  write(root + "/data/spatialhub/plugins/wrong/plugin.conf", "id = other\nabi = 1\n");
+  write(root + "/data/spatialhub/plugins/future/plugin.conf", "id = future\nabi = 2\nname = Futuro\ncategory = tools\n");
+  /* SPATIALHUB_PLUGIN_PATH is first: drop it for the order test, then put it back */
+  ::unsetenv("SPATIALHUB_PLUGIN_PATH");
+  {
+    const auto inst = plugins::installed();
+    CHECK(plugins::find(inst, "neural") == nullptr);   /* only in the stand-in system folder */
+    const plugins::Installed *b = plugins::find(inst, "backgrounds");
+    CHECK(b && b->user && b->manifest.version == "1.0");
+    CHECK(plugins::find(inst, "wrong") == nullptr && plugins::find(inst, "other") == nullptr);
+    const plugins::Installed *f = plugins::find(inst, "future");
+    CHECK(f && !f->abiOk);
+  }
+  ::setenv("SPATIALHUB_PLUGIN_PATH", (root + "/system").c_str(), 1);
+  const auto inst = plugins::installed();
+  {
+    const plugins::Installed *n = plugins::find(inst, "neural");
+    CHECK(n && !n->user && n->abiOk && n->module(n->manifest.viewer) == root + "/system/neural/viewer.so");
+    const plugins::Installed *b = plugins::find(inst, "backgrounds");
+    CHECK(b && !b->user && b->manifest.version == "0.9");   /* the path in front rules */
+  }
+
+  /* requirements */
+  {
+    plugins::Facts f;
+    plugins::Manifest m;
+    m.display = "3d";
+    CHECK(plugins::unmet(m, f) == "display:3d");
+    f.monitor3d = true;
+    CHECK(plugins::unmet(m, f).empty());
+    m.requires_ = {"desktop:kde", "something-new"};
+    CHECK(plugins::unmet(m, f) == "desktop:kde");
+    f.desktop = "kde";
+    CHECK(plugins::unmet(m, f).empty());
+  }
+
+  /* choices */
+  {
+    CHECK(plugins::choices().empty());
+    plugins::Choice c;
+    c.enabled = 1;
+    CHECK(plugins::setChoice("backgrounds", c));
+    c.enabled = 0, c.hidden = true;
+    CHECK(plugins::setChoice("mako", c));
+    const auto all = plugins::choices();
+    CHECK(all.at("backgrounds").enabled == 1 && !all.at("backgrounds").hidden);
+    CHECK(all.at("mako").enabled == 0 && all.at("mako").hidden);
+    CHECK(plugins::choicesPath() == root + "/config/spatialhub/plugins.conf");
+    CHECK(plugins::settingsPath("neural") == root + "/config/spatialhub/plugins/neural.conf");
+  }
+
+  /* the catalogue: a detect-only tool found by its layer manifest, one found by its program, ours integrated */
+  write(root + "/config/vulkan/implicit_layer.d/vkBasalt.json", "{\"layer\": {\"enable_environment\": {\"ENABLE_VKBASALT\": \"1\"}}}");
+  write(root + "/home/.local/share/neural-forge/bin/neural-forge", "");
+  {
+    plugins::Facts f;
+    f.desktop = "kde", f.nvidia = true;
+    const auto cat = plugins::catalogue(inst, f, plugins::choices());
+    auto item = [&](const char *id) -> const plugins::Item & {
+      for (const plugins::Item &i : cat)
+        if (i.entry.id == id) return i;
+      std::printf("FAIL no catalogue entry %s\n", id), std::exit(1);
+    };
+    CHECK(item("effects").state == plugins::State::Integrated && item("effects").shown());
+    CHECK(item("vkbasalt").state == plugins::State::Detected && item("vkbasalt").entry.install == plugins::Install::DetectOnly);
+    CHECK(item("neural-forge").state == plugins::State::Detected);
+    CHECK(item("lsfg").state == plugins::State::NotInstalled && !item("lsfg").entry.homepage.empty());
+    CHECK(item("mako").entry.install == plugins::Install::Download && !item("mako").entry.downloadHow.empty());
+    CHECK(item("mako").hidden && !item("mako").enabled);
+    CHECK(item("backgrounds").state == plugins::State::InstalledSystem && item("backgrounds").enabled && item("backgrounds").shown());
+    CHECK(item("neural").state == plugins::State::InstalledSystem && !item("neural").enabled);   /* off until chosen */
+    CHECK(item("future").entry.origin == plugins::Origin::ThirdParty && item("future").entry.name == "Futuro");
+    for (const plugins::Item &i : cat) CHECK(!i.entry.category.empty() && !i.entry.name.empty());
+
+    /* removals: the system package by the package manager; a detect-only tool never by us */
+    const plugins::Removal rb = plugins::removal(item("backgrounds"), "arch");
+    CHECK(rb.how == plugins::RemoveHow::PackageManager && rb.command == "pkexec pacman -R spatialhub-backgrounds");
+    CHECK(plugins::removal(item("backgrounds"), "fedora-45").command == "pkexec dnf remove spatialhub-backgrounds");
+    const plugins::Removal rv = plugins::removal(item("vkbasalt"), "arch");
+    CHECK(rv.how == plugins::RemoveHow::ItsOwn && !rv.hint.empty());
+    CHECK(plugins::removal(item("effects"), "arch").how == plugins::RemoveHow::Not);
+    std::string err;
+    CHECK(!plugins::removeUserPlugin(rb, false, &err));   /* not in the user's folder: refused */
+  }
+  /* a user plugin is removed whole, its settings kept unless asked */
+  ::unsetenv("SPATIALHUB_PLUGIN_PATH");
+  write(plugins::settingsPath("backgrounds"), "x = 1\n");
+  {
+    const auto mine = plugins::installed();
+    const auto cat = plugins::catalogue(mine, plugins::Facts{}, {});
+    for (const plugins::Item &i : cat) {
+      if (i.entry.id != "backgrounds") continue;
+      CHECK(i.state == plugins::State::InstalledUser);
+      CHECK(!i.shown());   /* desktop:kde is not met */
+      const plugins::Removal r = plugins::removal(i, "arch");
+      CHECK(r.how == plugins::RemoveHow::Folder);
+      std::string err;
+      CHECK(plugins::removeUserPlugin(r, false, &err));
+      CHECK(!std::filesystem::exists(r.folder) && std::filesystem::exists(r.settings));
+    }
+  }
+  std::filesystem::remove_all(root);
+  std::printf(failures ? "test_plugin_catalog: %d failures\n" : "test_plugin_catalog: all passed\n", failures);
+  return failures ? 1 : 0;
+}

@@ -1,0 +1,520 @@
+/* plugin_catalog.h — (2.8.0) SpatialHub's plugins as the host sees them: where they are installed, their manifests
+   (include/spatialhub/plugin.h says what a manifest holds), whether each one applies on this machine and is enabled,
+   and THE CATALOGUE: every plugin the hub can offer, ours and other people's, with how it is installed, found and
+   removed. The first-run picker and Ajustes › Complementos read the same catalogue (entries()).
+
+   Rodolfo's rules for the catalogue:
+     - a third-party tool that can be fetched directly and reliably (a release asset with a stable URL and a checksum, no
+       login, a licence that lets the user fetch it from its author) gets a «Descargar» button (Install::Download);
+     - one that cannot (an AppImage or installer of its own, a login, manual steps) is never downloaded: it is found only
+       when it is installed (Install::DetectOnly), with «Se detecta solo si está instalado», its state and a link
+       «Descárgalo del desarrollador» to its own page;
+     - any plugin can be removed at any time and installed again. What is in the user's folder is removed directly; a
+       distro package's removal is the package manager's command (shown, it needs root); a detect-only tool's files are
+       never touched: its own uninstall hint and page are shown. Removal asks first, and keeps the plugin's settings unless
+       the user ticks «borrar también sus ajustes».
+     - what the user chose (enabled, hidden) lives in ~/.config/spatialhub/plugins.conf; a plugin's settings in
+       ~/.config/spatialhub/plugins/<id>.conf.
+
+   Header-only and without the rest of the program, so the panel, the service, the viewer and the tests share it
+   (tools/test_plugin_catalog.cpp). */
+#pragma once
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <system_error>
+#include <vector>
+
+#include <unistd.h>
+
+#include "../include/spatialhub/plugin.h"
+#include "config_dir.h"
+
+namespace plugins {
+
+/* ---------------------------------------------------------------- folders */
+inline std::string envOr(const char *var, const std::string &fallback) {
+  const char *v = std::getenv(var);
+  return v && *v ? std::string(v) : fallback;
+}
+inline std::string home() { return envOr("HOME", ""); }
+inline std::string userRoot() { return envOr("XDG_DATA_HOME", home() + "/.local/share") + "/spatialhub/plugins"; }
+inline std::vector<std::string> systemRoots() {
+  return {"/usr/lib/spatialhub/plugins", "/usr/local/lib/spatialhub/plugins", "/run/host/usr/lib/spatialhub/plugins"};
+}
+/* every folder of plugin folders, the first one ruling: SPATIALHUB_PLUGIN_PATH's, the user's, the system's */
+inline std::vector<std::string> roots() {
+  std::vector<std::string> out;
+  const std::string extra = envOr("SPATIALHUB_PLUGIN_PATH", "");
+  for (size_t i = 0; i <= extra.size();) {
+    const size_t j = std::min(extra.find(':', i), extra.size());
+    if (j > i) out.push_back(extra.substr(i, j - i));
+    i = j + 1;
+  }
+  out.push_back(userRoot());
+  for (const std::string &r : systemRoots()) out.push_back(r);
+  return out;
+}
+inline std::string configDir() { return confdir::ofXdg(); }
+inline std::string choicesPath() { return configDir() + "/plugins.conf"; }
+inline std::string settingsPath(const std::string &id) { return configDir() + "/plugins/" + id + ".conf"; }
+inline std::string stateDir(const std::string &id) {
+  return envOr("XDG_STATE_HOME", home() + "/.local/state") + "/spatialhub/plugins/" + id;
+}
+
+inline bool readText(const std::string &path, std::string *out) {
+  std::ifstream f(path, std::ios::binary);
+  if (!f) return false;
+  std::ostringstream ss;
+  ss << f.rdbuf();
+  *out = ss.str();
+  return true;
+}
+inline std::string trim(const std::string &s) {
+  const size_t a = s.find_first_not_of(" \t\r\n");
+  if (a == std::string::npos) return {};
+  return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+}
+inline std::vector<std::string> words(const std::string &s) {
+  std::istringstream in(s);
+  std::vector<std::string> out;
+  for (std::string w; in >> w;) out.push_back(w);
+  return out;
+}
+
+/* ---------------------------------------------------------------- the manifest */
+struct Manifest {
+  std::string id, version, name, description, category, homepage;
+  unsigned abi = 0;
+  std::string display = "any";          /* 3d · 2d · any */
+  std::vector<std::string> requires_;   /* desktop:kde, session:wayland, layer, viewer, gpu:nvidia, gpu:rtx40 */
+  bool enabledByDefault = true;
+  std::string panel, viewer, stage, layer, service, serviceWhen = "desktop", cli, lang;
+  std::vector<std::string> commands;
+  std::map<std::string, std::string> other;   /* keys the host does not know, kept for the plugin's own use */
+};
+/* `key = value` lines; sections (`[name]`) are skipped: only the lines before the first one, or under [default], count
+   (the neural plugin's manifest is read the same way by its own code) */
+inline Manifest parseManifest(const std::string &text) {
+  Manifest m;
+  std::istringstream in(text);
+  bool inDefault = true;
+  for (std::string line; std::getline(in, line);) {
+    line = trim(line.substr(0, line.find('#')));
+    if (line.empty()) continue;
+    if (line.front() == '[') {
+      inDefault = line == "[default]";
+      continue;
+    }
+    if (!inDefault) continue;
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos) continue;
+    const std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
+    if (k == "id") m.id = v;
+    else if (k == "abi") m.abi = (unsigned)std::strtoul(v.c_str(), nullptr, 10);
+    else if (k == "version") m.version = v;
+    else if (k == "name") m.name = v;
+    else if (k == "description") m.description = v;
+    else if (k == "category") m.category = v;
+    else if (k == "homepage") m.homepage = v;
+    else if (k == "display") m.display = v;
+    else if (k == "requires") m.requires_ = words(v);
+    else if (k == "enabled") m.enabledByDefault = v != "0" && v != "no";
+    else if (k == "panel") m.panel = v;
+    else if (k == "viewer") m.viewer = v;
+    else if (k == "stage") m.stage = v;
+    else if (k == "layer") m.layer = v;
+    else if (k == "service") m.service = v;
+    else if (k == "service_when") m.serviceWhen = v;
+    else if (k == "cli") m.cli = v;
+    else if (k == "lang") m.lang = v;
+    else if (k == "command")
+      for (const std::string &w : words(v)) m.commands.push_back(w);
+    else m.other[k] = v;
+  }
+  if (m.stage.empty() && !m.viewer.empty()) m.stage = "frame";   /* the neural plugin's viewer module, which says no stage */
+  return m;
+}
+/* a module path a manifest names must stay inside its folder */
+inline bool insideFolder(const std::string &rel) {
+  return !rel.empty() && rel.front() != '/' && rel.find("..") == std::string::npos;
+}
+
+/* ---------------------------------------------------------------- what is installed */
+struct Installed {
+  Manifest manifest;
+  std::string dir;       /* its folder */
+  bool user = false;     /* in the user's folder (removable without root) */
+  bool abiOk = false;    /* speaks SHP_ABI_VERSION (the neural plugin's abi = 1 is the same number) */
+  std::string module(const std::string &rel) const { return insideFolder(rel) ? dir + "/" + rel : std::string(); }
+};
+/* every plugin folder with a manifest whose id is its folder's name; the first root that has an id rules */
+inline std::vector<Installed> installed() {
+  std::vector<Installed> out;
+  const std::string user = userRoot();
+  for (const std::string &root : roots()) {
+    std::error_code ec;
+    std::vector<std::filesystem::path> dirs;
+    for (const auto &e : std::filesystem::directory_iterator(root, ec))
+      if (e.is_directory(ec)) dirs.push_back(e.path());
+    std::sort(dirs.begin(), dirs.end());
+    for (const auto &d : dirs) {
+      std::string text;
+      if (!readText((d / SHP_MANIFEST_NAME).string(), &text)) continue;
+      Manifest m = parseManifest(text);
+      if (m.id.empty() || m.id != d.filename().string()) continue;
+      if (std::any_of(out.begin(), out.end(), [&](const Installed &i) { return i.manifest.id == m.id; })) continue;
+      Installed i;
+      i.dir = d.string(), i.user = root == user, i.abiOk = m.abi == SHP_ABI_VERSION;
+      i.manifest = std::move(m);
+      out.push_back(std::move(i));
+    }
+  }
+  return out;
+}
+inline const Installed *find(const std::vector<Installed> &all, const std::string &id) {
+  for (const Installed &i : all)
+    if (i.manifest.id == id) return &i;
+  return nullptr;
+}
+
+/* ---------------------------------------------------------------- the user's choices: plugins.conf */
+struct Choice {
+  int enabled = -1;   /* -1 not chosen (the manifest's or the catalogue's default), 0, 1 */
+  bool hidden = false;
+};
+inline std::map<std::string, Choice> parseChoices(const std::string &text) {
+  std::map<std::string, Choice> out;
+  std::istringstream in(text);
+  std::string section;
+  for (std::string line; std::getline(in, line);) {
+    line = trim(line.substr(0, line.find('#')));
+    if (line.empty()) continue;
+    if (line.front() == '[' && line.back() == ']') {
+      section = trim(line.substr(1, line.size() - 2));
+      continue;
+    }
+    const size_t eq = line.find('=');
+    if (section.empty() || eq == std::string::npos) continue;
+    const std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
+    if (k == "enabled") out[section].enabled = v == "1" ? 1 : 0;
+    else if (k == "hidden") out[section].hidden = v == "1";
+  }
+  return out;
+}
+inline std::string choicesText(const std::map<std::string, Choice> &all) {
+  std::string t = "# SpatialHub: which plugins are on (Ajustes › Complementos). Each plugin's settings: plugins/<id>.conf\n";
+  for (const auto &[id, c] : all) {
+    t += "\n[" + id + "]\n";
+    if (c.enabled >= 0) t += "enabled = " + std::to_string(c.enabled) + "\n";
+    if (c.hidden) t += "hidden = 1\n";
+  }
+  return t;
+}
+inline std::map<std::string, Choice> choices() {
+  std::string t;
+  readText(choicesPath(), &t);
+  return parseChoices(t);
+}
+/* written whole through a temporary file and a rename */
+inline bool setChoice(const std::string &id, const Choice &c) {
+  auto all = choices();
+  all[id] = c;
+  std::error_code ec;
+  std::filesystem::create_directories(configDir(), ec);
+  const std::string path = choicesPath(), tmp = path + ".tmp";
+  {
+    std::ofstream f(tmp, std::ios::trunc);
+    if (!(f << choicesText(all))) return false;
+  }
+  return ::rename(tmp.c_str(), path.c_str()) == 0;
+}
+
+/* ---------------------------------------------------------------- where the host runs: does a plugin apply here? */
+struct Facts {
+  bool monitor3d = false;        /* a 3D monitor is connected */
+  bool monitor2d = true;         /* an ordinary one */
+  std::string desktop;           /* "kde", "gnome", … */
+  bool wayland = false;
+  bool layer = false;            /* SpatialHub's Vulkan layer is installed */
+  bool viewer = true;            /* this build has the Vulkan viewer */
+  bool nvidia = false, rtx40 = false;
+};
+/* the first requirement that is not met, or "" (all are) */
+inline std::string unmet(const Manifest &m, const Facts &f) {
+  if (m.display == "3d" && !f.monitor3d) return "display:3d";
+  if (m.display == "2d" && !f.monitor2d) return "display:2d";
+  for (const std::string &r : m.requires_) {
+    const bool ok = r == "desktop:kde"       ? f.desktop == "kde"
+                    : r == "session:wayland" ? f.wayland
+                    : r == "layer"           ? f.layer
+                    : r == "viewer"          ? f.viewer
+                    : r == "gpu:nvidia"      ? f.nvidia
+                    : r == "gpu:rtx40"       ? f.rtx40
+                                             : true;   /* one the host does not know is not held against it */
+    if (!ok) return r;
+  }
+  return {};
+}
+
+/* ---------------------------------------------------------------- the catalogue */
+enum class Origin { Ours, ThirdParty };
+enum class Install {
+  Integrated,   /* part of SpatialHub's own package: cannot be removed apart, only turned off */
+  Package,      /* ours, as a package of its own (spatialhub-<id>) or into the user's folder from our releases */
+  Download,     /* a third party's, fetched by SpatialHub from its author's release (URL and checksum pinned) */
+  DetectOnly    /* a third party's that SpatialHub never downloads: found when installed, with its author's page */
+};
+enum class State { Integrated, InstalledUser, InstalledSystem, Detected, NotInstalled };
+
+struct Detection {
+  std::vector<std::string> layerEnv;    /* a Vulkan layer manifest that names this enable variable */
+  std::vector<std::string> binaries;    /* in PATH */
+  std::vector<std::string> paths;       /* relative to $HOME when they do not start with '/' */
+};
+struct Entry {
+  std::string id;
+  std::string name;          /* Spanish; the hub translates it */
+  std::string description;   /* Spanish, one sentence */
+  std::string category;      /* SHP_CATEGORY_* */
+  Origin origin = Origin::Ours;
+  Install install = Install::Package;
+  std::string homepage;
+  std::string package;       /* the distro package's name, when it has one */
+  std::string downloadHow;   /* Install::Download/Package: what «Descargar» runs (a `spatialhub …` command line) */
+  std::string uninstallHint; /* DetectOnly: what its author says to remove it */
+  Detection detect;          /* DetectOnly/Download: how it is found */
+  bool enabledByDefault = true;
+  std::string display = "any";
+  std::vector<std::string> requires_;
+};
+
+/* ours and the third-party tools SpatialHub works with. Plugin manifests installed that are not here are added by
+   entries() as ours with what their manifest says (a third party may ship a plugin in our format too) */
+inline std::vector<Entry> builtinEntries() {
+  std::vector<Entry> e;
+  auto ours = [&](const char *id, const char *name, const char *desc, const char *cat, Install how) -> Entry & {
+    Entry x;
+    x.id = id, x.name = name, x.description = desc, x.category = cat, x.origin = Origin::Ours, x.install = how;
+    x.homepage = "https://github.com/the-cave-dweller/spatialhub-plugins";
+    e.push_back(x);
+    return e.back();
+  };
+  auto theirs = [&](const char *id, const char *name, const char *desc, const char *cat, Install how, const char *page) -> Entry & {
+    Entry x;
+    x.id = id, x.name = name, x.description = desc, x.category = cat, x.origin = Origin::ThirdParty, x.install = how, x.homepage = page;
+    e.push_back(x);
+    return e.back();
+  };
+  ours("effects", "Efectos", "Efectos de shader de ReShade sobre juegos, vídeos y el escritorio.", SHP_CATEGORY_EFFECTS, Install::Integrated);
+  {
+    Entry &b = ours("backgrounds", "Fondos", "Vídeos de fondo de pantalla, salvapantallas 3D y la pantalla de bloqueo.", SHP_CATEGORY_BACKGROUNDS,
+                    Install::Package);
+    b.package = "spatialhub-backgrounds", b.requires_ = {"desktop:kde"}, b.enabledByDefault = false;
+    b.downloadHow = "spatialhub plugin install backgrounds";
+  }
+  {
+    Entry &w = ours("workshop", "Taller", "La ventana de ajustes finos de la trama, los perfiles y la cámara (Qt).", SHP_CATEGORY_TOOLS, Install::Package);
+    w.package = "spatialhub-workshop", w.detect.binaries = {"spatialhub-workshop"};
+  }
+  {
+    Entry &n = ours("neural", "Renderizado neuronal", "La red de NVIDIA dentro del juego y en el visor, antes o después de DLSS.",
+                    SHP_CATEGORY_NEURAL, Install::Package);
+    n.homepage = "https://github.com/the-cave-dweller/spatialhub-neural", n.package = "spatialhub-neural";
+    n.requires_ = {"gpu:nvidia"}, n.enabledByDefault = false;
+    n.downloadHow = "curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh";   /* neuralown::kInstallCommand */
+  }
+  {
+    Entry &m = theirs("mako", "MAKO", "Generación de cuadros y renderizado dentro del juego, con su capa de Vulkan.", SHP_CATEGORY_FRAMEGEN,
+                      Install::Download, "https://github.com/eugeniosegala/MAKO");
+    m.downloadHow = "spatialhub mako install-layer";   /* tools/install-mako.sh: pinned release asset and SHA-256 */
+    m.detect.layerEnv = {"ENABLE_MAKO"};
+  }
+  {
+    Entry &f = theirs("neural-forge", "Neural Forge", "Renderizado neuronal y su propia generación de cuadros, de otro autor.", SHP_CATEGORY_NEURAL,
+                      Install::DetectOnly, "https://neuralforge.dev");
+    f.detect.layerEnv = {"NEURAL_FORGE_ENABLE"};
+    f.detect.binaries = {"neural-forge"};
+    f.detect.paths = {".local/share/neural-forge/bin/neural-forge"};
+    f.uninstallHint = "Se quita con su propio desinstalador o borrando su AppImage.";
+  }
+  {
+    Entry &l = theirs("lsfg", "Lossless Scaling (lsfg-vk)", "La generación de cuadros de Lossless Scaling en Linux; necesita el juego de Steam.",
+                      SHP_CATEGORY_FRAMEGEN, Install::DetectOnly, "https://github.com/PancakeTAS/lsfg-vk");
+    l.detect.layerEnv = {"ENABLE_LSFG"};
+    l.uninstallHint = "Se quita con el paquete de tu distribución o con su script de instalación.";
+  }
+  {
+    Entry &v = theirs("vkbasalt", "vkBasalt", "Capa de Vulkan con efectos ReShade dentro del juego.", SHP_CATEGORY_EFFECTS, Install::DetectOnly,
+                      "https://github.com/DadSchoorse/vkBasalt");
+    v.detect.layerEnv = {"ENABLE_VKBASALT"};
+    v.uninstallHint = "Se quita con el paquete de tu distribución (vkbasalt).";
+  }
+  {
+    Entry &d = theirs("vkdaedalus", "vkDaedalus", "Capa de Vulkan con menú de efectos dentro del juego.", SHP_CATEGORY_EFFECTS, Install::DetectOnly,
+                      "https://github.com/vkdaedalus/vkdaedalus");
+    d.detect.layerEnv = {"ENABLE_VKDAEDALUS"};
+    d.detect.binaries = {"vkdaedalus-run"};
+    d.uninstallHint = "Se quita con el paquete de tu distribución o con su propio desinstalador.";
+  }
+  return e;
+}
+
+/* the Vulkan loader's implicit layer folders, as integraciones.cpp's carpetasCapas */
+inline std::vector<std::string> layerFolders() {
+  std::vector<std::string> v;
+  auto list = [&](const char *var, const char *fallback, const char *suffix) {
+    const std::string t = envOr(var, fallback);
+    for (size_t i = 0; i <= t.size();) {
+      const size_t j = std::min(t.find(':', i), t.size());
+      if (j > i) v.push_back(t.substr(i, j - i) + suffix);
+      i = j + 1;
+    }
+  };
+  v.push_back(envOr("XDG_CONFIG_HOME", home() + "/.config") + "/vulkan/implicit_layer.d");
+  list("XDG_CONFIG_DIRS", "/etc/xdg", "/vulkan/implicit_layer.d");
+  v.push_back("/etc/vulkan/implicit_layer.d");
+  v.push_back(envOr("XDG_DATA_HOME", home() + "/.local/share") + "/vulkan/implicit_layer.d");
+  list("XDG_DATA_DIRS", "/usr/local/share:/usr/share", "/vulkan/implicit_layer.d");
+  return v;
+}
+inline bool layerWithEnv(const std::string &var) {
+  for (const std::string &d : layerFolders()) {
+    std::error_code ec;
+    for (const auto &f : std::filesystem::directory_iterator(d, ec)) {
+      if (f.path().extension() != ".json") continue;
+      std::string t;
+      if (readText(f.path().string(), &t) && t.find("\"" + var + "\"") != std::string::npos) return true;
+    }
+  }
+  return false;
+}
+inline bool inPath(const std::string &name) {
+  const std::string p = envOr("PATH", "/usr/bin:/bin");
+  for (size_t i = 0; i <= p.size();) {
+    const size_t j = std::min(p.find(':', i), p.size());
+    if (j > i && ::access((p.substr(i, j - i) + "/" + name).c_str(), X_OK) == 0) return true;
+    i = j + 1;
+  }
+  return false;
+}
+inline bool detected(const Detection &d) {
+  for (const std::string &v : d.layerEnv)
+    if (layerWithEnv(v)) return true;
+  for (const std::string &b : d.binaries)
+    if (inPath(b)) return true;
+  for (const std::string &p : d.paths)
+    if (::access((p.front() == '/' ? p : home() + "/" + p).c_str(), F_OK) == 0) return true;
+  return false;
+}
+
+/* one line of the catalogue, as the picker and «Complementos» show it */
+struct Item {
+  Entry entry;
+  State state = State::NotInstalled;
+  const Installed *installed = nullptr;   /* into the list catalogue() was given */
+  bool enabled = false;                   /* the user's choice, or the default */
+  bool hidden = false;
+  std::string unmet;                      /* a requirement this machine does not meet ("" all are) */
+  bool applies() const { return unmet.empty(); }
+  /* whether its sections show in the hub: installed (or integrated, or detected), applies here and is enabled */
+  bool shown() const { return state != State::NotInstalled && applies() && enabled; }
+};
+inline std::vector<Item> catalogue(const std::vector<Installed> &inst, const Facts &facts, const std::map<std::string, Choice> &chosen) {
+  std::vector<Entry> list = builtinEntries();
+  for (const Installed &i : inst)
+    if (std::none_of(list.begin(), list.end(), [&](const Entry &e) { return e.id == i.manifest.id; })) {
+      Entry e;
+      e.id = i.manifest.id, e.name = i.manifest.name.empty() ? i.manifest.id : i.manifest.name;
+      e.description = i.manifest.description, e.category = i.manifest.category.empty() ? SHP_CATEGORY_TOOLS : i.manifest.category;
+      e.origin = Origin::ThirdParty, e.install = Install::Package, e.homepage = i.manifest.homepage;
+      e.enabledByDefault = i.manifest.enabledByDefault;
+      list.push_back(e);
+    }
+  std::vector<Item> out;
+  for (const Entry &e : list) {
+    Item it;
+    it.entry = e;
+    it.installed = find(inst, e.id);
+    if (e.install == Install::Integrated) it.state = State::Integrated;
+    else if (it.installed) it.state = it.installed->user ? State::InstalledUser : State::InstalledSystem;
+    else if (detected(e.detect)) it.state = e.origin == Origin::Ours ? State::InstalledSystem : State::Detected;
+    Manifest m;
+    if (it.installed) m = it.installed->manifest;
+    else m.display = e.display, m.requires_ = e.requires_;
+    it.unmet = unmet(m, facts);
+    const auto c = chosen.find(e.id);
+    const bool byDefault = it.installed ? it.installed->manifest.enabledByDefault && e.enabledByDefault : e.enabledByDefault;
+    it.enabled = c != chosen.end() && c->second.enabled >= 0 ? c->second.enabled == 1 : byDefault;
+    it.hidden = c != chosen.end() && c->second.hidden;
+    out.push_back(std::move(it));
+  }
+  return out;
+}
+
+/* ---------------------------------------------------------------- removing one */
+enum class RemoveHow { Folder, PackageManager, ItsOwn, Not };
+struct Removal {
+  RemoveHow how = RemoveHow::Not;
+  std::string folder;     /* Folder: what is deleted */
+  std::string command;    /* PackageManager: the command, to show or run (needs root) */
+  std::string hint;       /* ItsOwn / Not: what to tell the user */
+  std::string settings;   /* the settings file, kept unless the user asks */
+};
+/* the package manager's removal command on this distribution (tools/distro-tag.sh's tag) */
+inline std::string packageRemoveCommand(const std::string &distro, const std::string &package) {
+  if (distro == "arch") return "pkexec pacman -R " + package;
+  if (distro.rfind("debian", 0) == 0 || distro.rfind("ubuntu", 0) == 0) return "pkexec apt-get remove " + package;
+  if (distro.rfind("fedora", 0) == 0) return "pkexec dnf remove " + package;
+  if (distro.rfind("opensuse", 0) == 0) return "pkexec zypper remove " + package;
+  return {};
+}
+inline Removal removal(const Item &it, const std::string &distro) {
+  Removal r;
+  r.settings = settingsPath(it.entry.id);
+  switch (it.state) {
+  case State::InstalledUser:
+    r.how = RemoveHow::Folder, r.folder = it.installed->dir;
+    break;
+  case State::InstalledSystem: {
+    const std::string pkg = it.entry.package.empty() ? "spatialhub-" + it.entry.id : it.entry.package;
+    r.command = packageRemoveCommand(distro, pkg);
+    r.how = r.command.empty() ? RemoveHow::ItsOwn : RemoveHow::PackageManager;
+    if (r.command.empty()) r.hint = "Se quita con el gestor de paquetes de tu distribución: " + pkg;
+    break;
+  }
+  case State::Detected:
+    r.how = RemoveHow::ItsOwn, r.hint = it.entry.uninstallHint;
+    break;
+  case State::Integrated:
+    r.how = RemoveHow::Not, r.hint = "Va con SpatialHub: se puede apagar, no quitar aparte.";
+    break;
+  case State::NotInstalled:
+    break;
+  }
+  return r;
+}
+/* removes a plugin from the user's folder (never anything else) and, if asked, its settings. Asking the user first is
+   the caller's. Returns false with `err` when something could not be removed */
+inline bool removeUserPlugin(const Removal &r, bool settingsToo, std::string *err) {
+  if (r.how != RemoveHow::Folder || r.folder.rfind(userRoot() + "/", 0) != 0) {
+    if (err) *err = "not in the user's plugin folder";
+    return false;
+  }
+  std::error_code ec;
+  std::filesystem::remove_all(r.folder, ec);
+  if (ec) {
+    if (err) *err = ec.message();
+    return false;
+  }
+  if (settingsToo) std::filesystem::remove(r.settings, ec);
+  return true;
+}
+
+}  // namespace plugins
