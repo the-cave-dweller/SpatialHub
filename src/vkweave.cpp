@@ -922,11 +922,14 @@ void VkWeave::destroy() {
   efectos_.destruir();   /* (v1.18) */
   dev_->destroyImg(blanco_);
   destroyFrames();
-  for (Keep &k : keep_) dev_->destroyImg(k.img);
+  for (Keep &k : keep_)
+    if (!k.pooled) dev_->destroyImg(k.img);
   keep_.clear();
-  dev_->destroyImg(next_);
+  if (!nextPooled_) dev_->destroyImg(next_);
+  next_ = {};
   nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
   nextCapture_ = {};
+  neuralDropAll();   /* (2.7.5) the neural pass's pictures and the frames it kept */
   dev_->destroyImg(black_);
   dev_->destroyImg(corrA_);
   dev_->destroyImg(corrB_);
@@ -996,11 +999,14 @@ bool VkWeave::resize(int w, int h) {
   if (!dev_) return false;
   waitIdle();
   destroyFrames();
-  for (Keep &k : keep_) dev_->destroyImg(k.img);
+  for (Keep &k : keep_)
+    if (!k.pooled) dev_->destroyImg(k.img);
   keep_.clear();
-  dev_->destroyImg(next_);
+  if (!nextPooled_) dev_->destroyImg(next_);
+  next_ = {};
   nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
   nextCapture_ = {};
+  neuralDropAll();   /* (2.7.5) the neural pass's pictures and the frames it kept */
   /* the refining's image goes with the swapchain's format: it is remade when needed */
   dev_->destroyImg(fino_);
   fino_ = VkImg{};
@@ -1255,7 +1261,8 @@ bool VkWeave::prepareMemoryUpload(MemoryUploadSlot &slot, VkDeviceSize size, std
 }
 
 void VkWeave::replaceSource(VkImg img, VkFormat memoryFormat) {
-  if (next_.img != img.img) {
+  /* (2.7.5) a picture of the neural pass that never came in goes back to its pool by itself: nothing to destroy */
+  if (next_.img != img.img && !nextPooled_) {
     // A source replaced before presentation can already be queued for upload or frame generation.
     if (nextMemoryFormat_ != VK_FORMAT_UNDEFINED) waitIdle();
     destroyDescriptorImage(next_);
@@ -1263,6 +1270,184 @@ void VkWeave::replaceSource(VkImg img, VkFormat memoryFormat) {
   next_ = img;
   nextMemoryFormat_ = memoryFormat;
   nextCapture_ = {};
+  nextPooled_ = false, neuralShown_ = false;   /* a frame as it came, until the pass has made its picture of it */
+}
+
+/* ---------------- (2.7.5) the neural plugin's pass (vkweave.h, neuralSource) ---------------- */
+/* where the preview's line cuts the source, in parts of its width: the arithmetic of pintarVista. Below 0: no line in sight */
+float VkWeave::neuralLine(int w, int h) const {
+  if (!(vista_[2] > 0.0f && vista_[3] > 0.0f && vista_[4] > 0.0f) || vistaSoloIzq_ || w <= 0 || h <= 0) return -1.0f;
+  const float W = (float)ext_.width, H = (float)ext_.height;
+  int rx = (int)std::lround(vista_[0] * W), ry = (int)std::lround(vista_[1] * H);
+  int rw = (int)std::lround(vista_[2] * W), rh = (int)std::lround(vista_[3] * H);
+  rx = std::max(0, std::min(rx, (int)W - 2)), ry = std::max(0, std::min(ry, (int)H - 2));
+  rw = std::max(2, std::min(rw, (int)W - rx)), rh = std::max(2, std::min(rh, (int)H - ry));
+  const float prop = (float)w / (float)h;
+  int iw = rw, ih = (int)std::lround(rw / prop);
+  if (ih > rh) ih = rh, iw = (int)std::lround(rh * prop);
+  iw &= ~1;
+  const int ix = rx + (rw - iw) / 2;
+  const int md = std::max(ix + 2, std::min(ix + iw - 2, (int)std::lround(vista_[4] * W)));
+  return std::max(0.0f, std::min(1.0f, (float)(md - ix) / (float)std::max(1, iw)));
+}
+
+/* the depth map the weave holds (how near in its first channel; the left eye's, so off by that eye's parallax at an edge) */
+NeuralStage::Depth VkWeave::neuralDepth() const {
+  NeuralStage::Depth d;
+  if (depthUsable_ && depth_.valid() && depthW_ > 1 && depthH_ > 1)
+    d.image = depth_.img, d.format = depthCanales_ == 4 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8_UNORM, d.w = depthW_, d.h = depthH_;
+  return d;
+}
+
+/* a picture to write to: one of the pool that no slot shows and that is not waiting to come in, or a new one */
+VkWeave::NeuralOut *VkWeave::neuralTarget(int w, int h, VkFormat format) {
+  if (format != neuralPoolFormat_ || w != neuralPoolW_ || h != neuralPoolH_) {
+    for (NeuralOut &o : neuralPool_) o.retired = true;   /* another size: they go as they stop being shown (neuralRelease) */
+    neuralPoolFormat_ = format, neuralPoolW_ = w, neuralPoolH_ = h;
+  }
+  const auto inUse = [&](const VkImg &img) {
+    if (next_.img == img.img) return true;
+    for (const Keep &k : keep_)
+      if (k.img.img == img.img) return true;
+    return false;
+  };
+  size_t live = 0;
+  for (NeuralOut &o : neuralPool_) {
+    if (o.retired) continue;
+    live++;
+    if (!inUse(o.img)) return &o;
+  }
+  if (live >= 8) return nullptr;
+  NeuralOut made;
+  std::string err;
+  if (!dev_->createImage(w, h, format, VK_IMAGE_USAGE_SAMPLED_BIT, made.img, &err)) {
+    dev_->destroyImg(made.img);
+    return nullptr;
+  }
+  neuralPool_.push_back(made);
+  return &neuralPool_.back();
+}
+
+/* the frames kept whose run the card has finished go (a memory frame back to the spare, to be uploaded into again); the last
+   one stays while its picture may have to be made again. And the pool's pictures of another size, once nothing shows them */
+void VkWeave::neuralRelease(bool keepLast) {
+  for (size_t i = 0; i < neuralRaws_.size();) {
+    const bool last = i + 1 == neuralRaws_.size();
+    /* one that came in before the pass could take it is still what some slot shows: not while it is */
+    bool shown = next_.img == neuralRaws_[i].img.img;
+    for (const Keep &k : keep_) shown = shown || k.img.img == neuralRaws_[i].img.img;
+    if ((last && keepLast) || shown || (neural_ && !neural_->finished(neuralRaws_[i].run))) {
+      i++;
+      continue;
+    }
+    NeuralRaw &raw = neuralRaws_[i];
+    if (raw.memoryFormat != VK_FORMAT_UNDEFINED) {
+      destroyDescriptorImage(spareMemorySource_);
+      spareMemorySource_ = raw.img, spareMemoryFormat_ = raw.memoryFormat;
+    } else {
+      destroyDescriptorImage(raw.img);
+    }
+    neuralRaws_.erase(neuralRaws_.begin() + (long)i);
+  }
+  for (size_t i = 0; i < neuralPool_.size();) {
+    NeuralOut &o = neuralPool_[i];
+    bool shown = next_.img == o.img.img;
+    for (const Keep &k : keep_) shown = shown || k.img.img == o.img.img;
+    /* the card may still be writing it: only once every run is over */
+    if (o.retired && !shown && (!neural_ || neural_->finished(neural_->lastRun()))) {
+      destroyDescriptorImage(o.img);
+      neuralPool_.erase(neuralPool_.begin() + (long)i);
+    } else {
+      i++;
+    }
+  }
+}
+
+/* everything of the pass's, with the device idle (destroy, resize) */
+void VkWeave::neuralDropAll() {
+  for (NeuralRaw &raw : neuralRaws_) dev_->destroyImg(raw.img);
+  neuralRaws_.clear();
+  for (NeuralOut &o : neuralPool_) dev_->destroyImg(o.img);
+  neuralPool_.clear();
+  nextPooled_ = neuralShown_ = false;
+}
+
+bool VkWeave::neuralSource(int content, VkFormat format, bool cut) {
+  if (!neural_ || !neural_->running()) return false;
+  neuralContent_ = content;
+  if (!next_.valid() || nextPooled_) return false;
+  /* this frame as it came, in case the pass cannot take it now (the network still loading, the pass switched on later) and
+     nothing else arrives: a desktop that stands still. neuralRefresh takes it then */
+  neuralCame_ = next_.img, neuralCameFormat_ = format;
+  if (!neural_->wants(content)) {
+    neuralRelease(false);   /* this frame goes as it came: no picture of the pass is the one shown any more */
+    return false;
+  }
+  neuralRelease(true);
+  NeuralOut *target = neuralTarget(next_.w, next_.h, format);
+  if (!target) return false;
+  const float split = neuralLine(next_.w, next_.h);
+  if (!neural_->run(next_, format, target->img, target->fresh, content, split, cut, neuralDepth())) return false;
+  target->fresh = false;
+  neuralRaws_.push_back({next_, nextMemoryFormat_, format, neural_->lastRun(), nextCapture_});
+  next_ = target->img, nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextPooled_ = true, neuralShown_ = true;   /* the capture's identity stays with it */
+  neuralSplit_ = split, neuralSerial_ = neural_->settingsSerial(), neuralRuns_++;
+  return true;
+}
+
+/* at every frame drawn: the picture the pass made of the last frame, made again if the preview's line moved or the settings
+   changed while the source stood still (a paused game, a still desktop); or the frame as it came back in its place when the
+   pass went off or stands aside. One run at a time */
+void VkWeave::neuralRefresh() {
+  if (!neural_ || !neural_->running() || neuralContent_ < 0) return;
+  if (!neuralShown_) {
+    /* THE FRAME SHOWN CAME IN AS IT ARRIVED (the network was not ready, or the pass was off) and it is still the newest one:
+       the pass on it now, if it may. Asked ten times a second at most */
+    if (!neural_->wants(neuralContent_) || neuralCame_ == VK_NULL_HANDLE) return;
+    const bool waiting = next_.valid();
+    if (!waiting && keep_.empty()) return;
+    const VkImg current = waiting ? next_ : keep_.back().img;
+    if (current.img != neuralCame_ || (waiting ? nextPooled_ : keep_.back().pooled)) return;
+    const auto t = std::chrono::steady_clock::now();
+    if (t - neuralTried_ < std::chrono::milliseconds(100)) return;
+    neuralTried_ = t;
+    NeuralOut *target = neuralTarget(current.w, current.h, neuralCameFormat_);
+    const float split = neuralLine(current.w, current.h);
+    if (!target || !neural_->run(current, neuralCameFormat_, target->img, target->fresh, neuralContent_, split, true, neuralDepth())) return;
+    target->fresh = false;
+    /* the frame as it came is the pass's to keep from now on: a slot may still show it, and its run reads it */
+    if (waiting) {
+      neuralRaws_.push_back({next_, nextMemoryFormat_, neuralCameFormat_, neural_->lastRun(), nextCapture_});
+    } else {
+      neuralRaws_.push_back({keep_.back().img, keep_.back().memoryFormat, neuralCameFormat_, neural_->lastRun(), keep_.back().capture});
+      keep_.back().pooled = true;
+      nextCapture_ = keep_.back().capture;
+    }
+    next_ = target->img, nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextPooled_ = true, neuralShown_ = true;
+    neuralSplit_ = split, neuralSerial_ = neural_->settingsSerial(), neuralRuns_++;
+    return;
+  }
+  if (neuralRaws_.empty()) return;
+  static const bool kEvery = std::getenv("SPATIALHUB_NEURAL_VIEWER_EVERY_FRAME") != nullptr;   /* to measure: a run with every frame drawn */
+  const NeuralRaw last = neuralRaws_.back();
+  const float split = neuralLine(last.img.w, last.img.h);
+  const bool wants = neural_->wants(neuralContent_);
+  if (wants && !kEvery && std::fabs(split - neuralSplit_) < 0.0015f && neuralSerial_ == neural_->settingsSerial()) return;
+  if (!neural_->finished(last.run)) return;
+  if (!wants) {
+    neuralRaws_.pop_back();
+    replaceSource(last.img, last.memoryFormat);
+    nextCapture_ = last.capture;
+    neuralCame_ = last.img.img, neuralCameFormat_ = last.format;   /* and it is taken again if the pass comes back while it stands */
+    return;
+  }
+  neuralSerial_ = neural_->settingsSerial(), neuralSplit_ = split;   /* whether it runs or not: not asked again for the same reason */
+  NeuralOut *target = neuralTarget(last.img.w, last.img.h, last.format);
+  if (!target || !neural_->run(last.img, last.format, target->img, target->fresh, neuralContent_, split, false, neuralDepth())) return;
+  target->fresh = false;
+  neuralRaws_.back().run = neural_->lastRun();
+  next_ = target->img, nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextCapture_ = last.capture, nextPooled_ = true;
+  neuralRuns_++;
 }
 
 VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err) {
@@ -1831,11 +2016,13 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   vkResetFences(dev_->device(), 1, &s.fence);
 
   /* the new source comes in; the previous one is released only if no other slot is using it */
+  neuralRefresh();   /* (2.7.5) the neural pass's picture of a source that stands still, when it has to be made again */
   if (next_.valid()) {
-    keep_.push_back({next_, (int)(gen_++), nextMemoryFormat_, nextCapture_});
+    keep_.push_back({next_, (int)(gen_++), nextMemoryFormat_, nextCapture_, nextPooled_});
     next_ = {};
     nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
     nextCapture_ = {};
+    nextPooled_ = false;
   }
   int prevGen = s.gen;
   int useGen = keep_.empty() ? -1 : keep_.back().gen;
@@ -1847,7 +2034,9 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     if (!otros) {
       for (size_t i = 0; i < keep_.size(); i++)
         if (keep_[i].gen == prevGen) {
-          if (keep_[i].memoryFormat != VK_FORMAT_UNDEFINED) {
+          if (keep_[i].pooled) {
+            /* (2.7.5) the neural pass's: its pool has it, free for another frame from now on */
+          } else if (keep_[i].memoryFormat != VK_FORMAT_UNDEFINED) {
             destroyDescriptorImage(spareMemorySource_);
             spareMemorySource_ = keep_[i].img;
             spareMemoryFormat_ = keep_[i].memoryFormat;

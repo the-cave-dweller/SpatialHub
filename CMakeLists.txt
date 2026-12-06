@@ -346,6 +346,7 @@ add_executable(odysseyvk
   src/vkdev.cpp
   src/vkprobe.cpp
   src/vkweave.cpp
+  src/neural_stage.cpp
   src/scene_pass.cpp
   src/vkui.cpp
   src/video_previews.cpp

@@ -37,6 +37,9 @@ using Values = std::vector<std::pair<std::string, std::string>>;
 
 constexpr const char *kOurs = "spatialhub";
 constexpr const char *kForge = "neural-forge";
+/* (2.7.5) the viewer's own pass (neural_viewer_host.h): the desktop's and the videos' profiles are theirs alone, never a game's.
+   Its owners: «desktop», «video», «default» for every game through the viewer, or a game's id */
+constexpr const char *kViewer = "viewer";
 constexpr const char *kEveryone = "default";
 
 inline std::string trimmed(const std::string &s) {

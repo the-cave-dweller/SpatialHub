@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 
@@ -281,6 +282,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     f12.timelineSemaphore = hay.timelineSemaphore;
   }
   f13.pNext = &f12;
+  VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};   /* (2.7.5) empty unless a module asks (below) */
   /* (2.6.17) R16F written from a compute shader: Weft's luminance pyramid (weft.h). Every desktop card has it */
   VkPhysicalDeviceFeatures2 core{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
   {
@@ -289,12 +291,71 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     core.features.shaderStorageImageExtendedFormats = have.shaderStorageImageExtendedFormats;
     storageExtendedFormats_ = have.shaderStorageImageExtendedFormats == VK_TRUE;
   }
-  f12.pNext = &core;
+  f12.pNext = &f11;
+  f11.pNext = &core;
   VkPhysicalDevicePresentIdFeaturesKHR presentIdFeature{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
   VkPhysicalDevicePresentWaitFeaturesKHR presentWaitFeature{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR};
   presentIdFeature.presentId = VK_TRUE, presentWaitFeature.presentWait = VK_TRUE;
   presentIdFeature.pNext = &presentWaitFeature;
   if (presentWait_) core.pNext = &presentIdFeature;
+
+  /* (2.7.5) a plugin's module asks for what it needs in this device (vkdev.h, Wish): its extensions and its features, merged
+     into the structs above. What these were before is kept, to make the device as always if it cannot be made with them */
+  const std::vector<const char *> namesAsAlways = names;
+  const VkPhysicalDeviceVulkan13Features f13AsAlways = f13;
+  const VkPhysicalDeviceVulkan12Features f12AsAlways = f12;
+  const VkPhysicalDeviceVulkan11Features f11AsAlways = f11;
+  const VkPhysicalDeviceFeatures2 coreAsAlways = core;
+  void **const chainEnd = presentWait_ ? &presentWaitFeature.pNext : &core.pNext;
+  bool wished = false;
+  if (ask_) {
+    Wish wish;
+    ask_(inst_, phys_, wish);
+    bool all = !wish.extensions.empty();
+    for (const char *e : wish.extensions) all = all && has(e);
+    struct Any {
+      VkStructureType sType;
+      const void *pNext;
+    };
+    /* each of ours is an sType, a pNext and then nothing but VkBool32: every one the module set is turned on in ours */
+    const auto merge = [](void *ours, const void *theirs, size_t size) {
+      const size_t head = offsetof(VkPhysicalDeviceVulkan11Features, storageBuffer16BitAccess);
+      VkBool32 *a = (VkBool32 *)((char *)ours + head);
+      const VkBool32 *b = (const VkBool32 *)((const char *)theirs + head);
+      for (size_t i = 0; i < (size - head) / sizeof(VkBool32); i++) a[i] = a[i] || b[i];
+    };
+    const Any *link = (const Any *)wish.features;
+    if (all) {
+      for (; link; link = (const Any *)link->pNext) {
+        if (link->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2) {
+          const VkBool32 *b = (const VkBool32 *)&((const VkPhysicalDeviceFeatures2 *)link)->features;
+          VkBool32 *a = (VkBool32 *)&core.features;
+          for (size_t i = 0; i < sizeof(VkPhysicalDeviceFeatures) / sizeof(VkBool32); i++) a[i] = a[i] || b[i];
+        } else if (link->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES) merge(&f11, link, sizeof f11);
+        else if (link->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES) merge(&f12, link, sizeof f12);
+        else if (link->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES) merge(&f13, link, sizeof f13);
+        else break;
+      }
+      /* the module's own structs, as they are; one of ours among them would be in the chain twice: then nothing is taken */
+      for (const Any *rest = link; rest; rest = (const Any *)rest->pNext)
+        all = all && rest->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 && rest->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES &&
+              rest->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES && rest->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES &&
+              rest->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR && rest->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR;
+    }
+    if (all) {
+      for (const char *e : wish.extensions) names.push_back(e);
+      *chainEnd = (void *)link;
+      wished = true;
+    } else {
+      f13 = f13AsAlways, f12 = f12AsAlways, f11 = f11AsAlways, core = coreAsAlways;
+    }
+  }
+  const auto asAlways = [&] {
+    names = namesAsAlways;
+    f13 = f13AsAlways, f12 = f12AsAlways, f11 = f11AsAlways, core = coreAsAlways;
+    presentWaitFeature.pNext = nullptr;   /* where the module's structs hung when the chain ends there */
+    wished = false;
+  };
 
   /* Queue priority (experimental branch, stutters in Cyberpunk 26 Nov): with the game filling the card, our frames waited
      in line behind its own for 15-23 ms when presenting. With high priority the card puts the viewer's frame first, as
@@ -348,8 +409,24 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     qci.pNext = nullptr;
     di.enabledExtensionCount = static_cast<uint32_t>(names.size());
     di.ppEnabledExtensionNames = names.data();
-    VKTRY(vkCreateDevice(phys_, &di, nullptr, &device_));
+    VkResult made = vkCreateDevice(phys_, &di, nullptr, &device_);
+    if (made != VK_SUCCESS && wished) {
+      /* (2.7.5) not with what the module asked for: as always, and the module is told */
+      std::printf("[vulkan] the device could not be made with what a plugin asked for (%s): made as always\n", vkResultName(made));
+      asAlways();
+      di.enabledExtensionCount = static_cast<uint32_t>(names.size());
+      di.ppEnabledExtensionNames = names.data();
+      made = vkCreateDevice(phys_, &di, nullptr, &device_);
+    }
+    if (made != VK_SUCCESS) {
+      setErr(std::string("vkCreateDevice: ") + vkResultName(made), err);
+      return false;
+    }
   }
+  wishGranted_ = wished;
+  enabledExtensions_.clear();
+  for (const char *e : names) enabledExtensions_.push_back(e);
+  if (prioridad_ != "normal" && extPrio) enabledExtensions_.push_back(extPrio);
   if (!f13.dynamicRendering) {
     vkDestroyDevice(device_, nullptr);
     device_ = VK_NULL_HANDLE;

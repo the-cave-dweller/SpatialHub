@@ -7,6 +7,7 @@
 #include "neural_plugin_ctl.h"
 #include "neural_profiles.h"
 #include "neural_switch.h"
+#include "neural_viewer_host.h"
 #include "preferencias.h"
 #include "vkui.h"
 
@@ -119,9 +120,11 @@ int main() {
   check(!apply("efx:nf:donde:", 1, 0, true) && error == idioma::tr("Falta el complemento de SpatialHub: instálalo con la orden de abajo") && asked().empty() &&
             !neuralown::read("").enabled,
         "choosing it without the plugin says what is missing and changes nothing: " + error);
-  check(!apply("efx:nf:donde:", 2, 0, true) && asked().empty(), "and the viewer's does nothing");
-  check(row("efx:nf:donde:").ayudas[2].find("13–16 ms") != std::string::npos && row("efx:nf:donde:").ayudas[2].find(idioma::tr("Fotograma terminado")) != std::string::npos,
-        "the viewer's help says what it needs, what was measured, and where Neural Forge's finished frame is");
+  // (2.7.5) «En el visor» is the plugin's viewer module: in grey while that is not installed, and choosing it says so
+  check(!apply("efx:nf:donde:", 2, 0, true) && asked().empty() && error == idioma::trf("No se puede encender en el visor: {}", {idioma::tr("sin el módulo")}),
+        "the viewer's place without its module says what is missing and changes nothing: " + error);
+  check(row("efx:nf:donde:").opciones[2] == idioma::tr("En el visor") && row("efx:nf:donde:").ayudas[2].find("DLSS") != std::string::npos,
+        "the viewer's help says what it is for");
   check(row("efx:nf:placement:").opciones.size() == 4 && row("efx:nf:placement:").ayudas.size() == 4 && row("efx:nf:placement:").elegido == 1,
         "four placements with their help, the saved one chosen");
   check(row("efx:nf:strength:").elegido == 3 && row("efx:nf:enabled:").valor && row("efx:nf:network:").estadosOpc == std::vector<int>({0, 2}),
@@ -340,7 +343,7 @@ int main() {
     // (2.7.0) in the column a row of many options did not fit beside its label: a drop-down that says what is chosen
     check(ids[0] == "efx:tab" && row("efx:nf:placement:730390").tipo == Hud::ItemPanel::Desplegable && row("efx:nf:donde:730390").tipo == Hud::ItemPanel::Desplegable &&
               row("efx:nf:placement:730390").valorTexto.rfind(std::string(idioma::tr("Dónde actúa")) + ": ", 0) == 0 &&
-              row("efx:nf:donde:730390").ayudas == std::vector<std::string>({"", idioma::tr("sin instalar"), idioma::tr("aún no")}),
+              row("efx:nf:donde:730390").ayudas == std::vector<std::string>({"", idioma::tr("sin instalar"), idioma::tr("sin el módulo")}),
           "in the column over a game: the tabs, and drop-downs for the rows of many options: " + row("efx:nf:placement:730390").valorTexto);
     st.vistaEfectos = false;
     prefs::juegoDelPanel("");
@@ -1201,10 +1204,130 @@ int main() {
       unsetenv("SPATIALHUB_NEURAL_GAME_PROC");
       ::unlink((proc + "/environ").c_str()), ::rmdir(proc.c_str());
     }
+    // (2.7.5) the viewer's own pass: the column over a game that runs through it, the same standing aside for a renderer inside the
+    // game, and the desktop's own page
+    {
+      const std::string state = std::getenv("SPATIALHUB_NEURAL_STATE");
+      ::mkdir(state.c_str(), 0700);
+      const auto says = [&](const std::string &text) { std::ofstream(state + "/neural-viewer-status-4242", std::ios::trunc) << text; };
+      setenv("SPATIALHUB_NEURAL_VIEWER", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);
+      says("pid = 4242\ndevice = NVIDIA GeForce RTX 4090\ncapable = 1\ncontent = game\nenabled = 1\naside = \nnetwork = ready\nnetwork_size = 1920x1080\n"
+           "network_ms = 8.2\npass_ms = 8.9\nhistory = flow\nmodel_resolution = 0.5\nran = 40\n");
+      apply("efx:nf:donde:", 2, 0, true);
+      for (float scroll : {0.0f, 700.0f}) paint("-column-viewer-" + std::to_string((int)scroll), scroll);
+      says("pid = 4242\ndevice = NVIDIA GeForce RTX 4090\ncapable = 1\ncontent = game\nenabled = 1\naside = ours:730390\nnetwork = ready\n");
+      fill();
+      paint("-column-viewer-aside", 0.0f);
+      says("pid = 4242\ndevice = NVIDIA GeForce RTX 4090\ncapable = 1\ncontent = desktop\nenabled = 1\naside = \nnetwork = ready\nnetwork_size = 1920x1080\n"
+           "network_ms = 9.1\npass_ms = 9.8\nhistory = still\nmodel_resolution = 0.5\nran = 12\n");
+      apply("efx:abrir:desktop", 0, 0, true);
+      if (!neuralviewer::read("desktop").enabled) apply("efx:nf:nv_enabled:desktop", 0, 0, true);
+      paint("-desktop-page", 0.0f);
+      apply("efx:abrir:*", 0, 0, true);
+      ::unlink((state + "/neural-viewer-status-4242").c_str());
+      unsetenv("SPATIALHUB_NEURAL_VIEWER");
+    }
     apply("efx:nf:donde:", 0, 0, true);
     unsetenv("SPATIALHUB_NEURAL_PLUGIN");
     st.vistaEfectos = st.vistaEnVivo = false;
     prefs::juegoDelPanel("");
+  }
+  // (2.7.5) THE VIEWER'S OWN PASS (neural_viewer_host.h): «En el visor» for the games, and pages of their own for the desktop and the
+  // videos. Rodolfo's two rules: their settings and profiles are their own, never a game's; and never two neural passes on one picture
+  {
+    const auto type = [&](const std::string &field, const std::string &text) {
+      std::string said;
+      check(apply(field, 0, 0, true) && prefs::editandoTexto(), "the field takes the keyboard: " + field);
+      prefs::teclaTexto("", text, {}, &said);
+      prefs::teclaTexto("Return", "", {}, &said);
+      fill();
+      return said;
+    };
+    const auto nowNote = [&] {
+      for (const Hud::ItemPanel &it : st.items)
+        if (it.tipo == Hud::ItemPanel::Info && it.rotulo == idioma::tr("Ahora")) return it.nota;
+      return std::string("(no row)");
+    };
+    apply("efx:abrir:*", 0, 0, true);
+    apply("efx:tab", 1, 0, true);
+    check(neuralown::writeWhole("[default]\nenabled = 0\npreset = overdrive\n\n[730390]\nenabled = 1\nstyle = cinematic\n"), "a settings file with the games' in-game sections");
+    fill();
+    check(row("efx:nf:donde:").estadosOpc[2] == 2, "without the viewer's module its place is in grey");
+    check(apply("efx:abrir:desktop", 0, 0, true) && !has("efx:tab") && !has("efx:nf:nv_enabled:desktop"), "and the desktop's page has no neural tab");
+    apply("efx:abrir:*", 0, 0, true);
+    setenv("SPATIALHUB_NEURAL_VIEWER", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);   // any readable file stands in for the module
+    fill();
+    check(row("efx:nf:donde:").estadosOpc[2] == 0 && row("efx:nf:donde:").elegido != 2, "with the module it can be chosen");
+    check(apply("efx:nf:donde:", 2, 0, true) && row("efx:nf:donde:").elegido == 2, "the viewer chosen for every game: " + error);
+    check(neuralviewer::read("viewer").enabled && std::fabs(neuralviewer::read("viewer").modelResolution - 0.5f) < 1e-6f,
+          "its own section, starting on half the picture");
+    check(neuralown::read("730390").style == 2 && neuralown::read("730390").enabled && !neuralown::read("").enabled && neuralown::read("").preset == 3,
+          "the in-game sections are as they were");
+    check(has("efx:nf:nv_preset:viewer") && has("efx:nf:nv_resolution:viewer") && has("efx:nf:nv_history:viewer") && has("efx:nf:nv_far:viewer") &&
+              !has("efx:nf:nv_enabled:viewer") && !has("efx:nf:own_preset:") && !has("efx:nf:placement:"),
+          "the viewer's own rows, and none of the in-game ones");
+    check(apply("efx:nf:nv_resolution:viewer", 4, 0, true) && std::fabs(neuralviewer::read("viewer").modelResolution - 0.333f) < 1e-6f, "its resolution");
+    check(apply("efx:nf:nv_preset:viewer", 4, 0, true) && neuralviewer::read("viewer").preset == 4 && neuralown::read("").preset == 3,
+          "its strength, not the games' in-game one");
+    check(apply("efx:nf:nv_history:viewer", 0, 0, true) && neuralviewer::read("viewer").history == 0, "its history");
+    // «Ahora», from the module's own status file
+    const std::string state = std::getenv("SPATIALHUB_NEURAL_STATE");
+    ::mkdir(state.c_str(), 0700);
+    const auto says = [&](const std::string &text) {
+      std::ofstream(state + "/neural-viewer-status-4242", std::ios::trunc) << text;
+      fill();
+    };
+    check(nowNote() == idioma::tr("El visor no está abierto: lo que cambies se guarda para cuando lo esté."), "no viewer open: " + nowNote());
+    says("pid = 4242\ncapable = 1\ncontent = game\nenabled = 1\naside = \nnetwork = ready\nnetwork_size = 1920x1080\nnetwork_ms = 8.2\npass_ms = 8.9\nhistory = flow\n"
+         "model_resolution = 0.5\nran = 40\n");
+    check(nowNote().find(idioma::tr("Actúa en el visor")) == 0 && nowNote().find("1920×1080") != std::string::npos, "acting, with its size and time: " + nowNote());
+    says("pid = 4242\ncapable = 1\ncontent = desktop\nenabled = 1\naside = \nnetwork = ready\n");
+    check(nowNote() == idioma::tr("El visor muestra ahora el escritorio"), "the viewer is over something else: " + nowNote());
+    // never two neural passes on one picture: the viewer's stands aside, and the row says for whom
+    says("pid = 4242\ncapable = 1\ncontent = game\nenabled = 1\naside = ours:730390\nnetwork = ready\n");
+    check(nowNote() == idioma::tr("En pausa: ya actúa el renderizado de SpatialHub dentro del juego"), "the hand-off to ours inside the game: " + nowNote());
+    says("pid = 4242\ncapable = 1\ncontent = game\nenabled = 1\naside = neural-forge\nnetwork = ready\n");
+    check(nowNote() == idioma::tr("En pausa: ya actúa Neural Forge dentro del juego"), "the hand-off to Neural Forge: " + nowNote());
+    says("pid = 4242\ncapable = 0\nnetwork = unavailable\nreason = this card has no VK_NV_cuda_kernel_launch\n");
+    check(nowNote() == idioma::tr("La tarjeta del visor no puede correr la red"), "a card that cannot: " + nowNote());
+    check(apply("efx:nf:donde:", 0, 0, true) && !neuralviewer::read("viewer").enabled && row("efx:nf:donde:").elegido == 0, "a place inside the game takes the viewer's off");
+    check(row("efx:nf:donde:").estadosOpc[2] == 2 && !apply("efx:nf:donde:", 2, 0, true) &&
+              error == idioma::trf("No se puede encender en el visor: {}", {idioma::tr("la tarjeta no puede")}),
+          "and on a card that cannot it is in grey, with why: " + error);
+    ::unlink((state + "/neural-viewer-status-4242").c_str());
+    // a game's own: [viewer:<id>], over [viewer]
+    check(apply("efx:abrir:730390", 0, 0, true) && apply("efx:nf:donde:730390", 2, 0, true) && neuralviewer::read("viewer:730390").own &&
+              neuralviewer::read("viewer:730390").enabled && !neuralviewer::read("viewer").enabled && !neuralown::read("730390").enabled,
+          "a game's own page: its own viewer section on, ours inside that game off: " + error);
+    check(has("efx:nf:nv_style:viewer:730390") && has("integ:perfil_neural:@viewer:730390"), "its rows and its profiles' field");
+    check(!apply("efx:nf:donde:730390", 1, 0, true) && neuralviewer::read("viewer:730390").enabled, "a place that cannot be chosen leaves the viewer's on");
+    apply("efx:nf:donde:730390", 0, 0, true);
+    check(!neuralviewer::read("viewer:730390").enabled && row("efx:nf:donde:730390").elegido == 0, "back inside the game, with Neural Forge");
+    // the desktop's and the videos' pages: their own settings and profiles
+    check(apply("efx:abrir:desktop", 0, 0, true) && has("efx:tab") && has("efx:nf:nv_enabled:desktop") && !row("efx:nf:nv_enabled:desktop").valor,
+          "the desktop's own page, off");
+    check(apply("efx:nf:nv_enabled:desktop", 0, 0, true) && neuralviewer::read("desktop").enabled && neuralviewer::read("desktop").history == 2 &&
+              neuralviewer::read("desktop").preset == 1 && std::fabs(neuralviewer::read("desktop").modelResolution - 0.5f) < 1e-6f,
+          "switched on, from the desktop's own start: " + error);
+    check(!neuralviewer::read("video").enabled && !neuralviewer::read("viewer").enabled && neuralown::read("730390").style == 2, "and nothing else moved");
+    check(apply("efx:nf:nv_style:desktop", 1, 0, true) && neuralviewer::read("desktop").style == 1, "the desktop's style");
+    check(type("integ:perfil_neural:@desktop", "Suave de día") == idioma::trf("perfil «{}» guardado", {"Suave de día"}) &&
+              neuralprofiles::list(neuralprofiles::kViewer, "desktop") == std::vector<std::string>({"Suave de día"}) &&
+              neuralprofiles::list(neuralprofiles::kViewer, neuralprofiles::kEveryone).empty() && neuralprofiles::list(neuralprofiles::kViewer, "video").empty() &&
+              !neuralprofiles::load(neuralprofiles::kOurs, neuralprofiles::kEveryone, "Suave de día", nullptr) &&
+              !neuralprofiles::load(neuralprofiles::kForge, neuralprofiles::kEveryone, "Suave de día", nullptr),
+          "a profile of the desktop's is the desktop's, not the games'");
+    check(apply("efx:nf:nv_style:desktop", 2, 0, true) && apply("efx:nf:perfil|@desktop|desktop|Suave de día", 0, 0, true) && neuralviewer::read("desktop").style == 1 &&
+              neuralviewer::read("desktop").enabled,
+          "and it is put back: " + error);
+    check(apply("efx:abrir:video", 0, 0, true) && has("efx:tab") && has("efx:nf:nv_enabled:video") && !has("efx:nf:perfil|@video|video|Suave de día") &&
+              !row("efx:nf:nv_enabled:video").valor,
+          "the videos' own page, off, without the desktop's profiles");
+    check(apply("efx:nf:nv_enabled:video", 0, 0, true) && neuralviewer::read("video").enabled && neuralviewer::read("video").history == 1, "the videos' own, on: " + error);
+    check(apply("efx:nf:nv_enabled:video", 0, 0, true) && !neuralviewer::read("video").enabled && neuralviewer::read("desktop").enabled, "and off again, alone");
+    apply("efx:abrir:*", 0, 0, true);
+    unsetenv("SPATIALHUB_NEURAL_VIEWER");
+    fill();
   }
   std::puts("PASS neural rendering section");
   return 0;
