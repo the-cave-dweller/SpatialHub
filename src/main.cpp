@@ -5339,6 +5339,10 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().vistaEnVivo = std::getenv("ODYSSEYVK_HUD_VISTA_EN_VIVO") != nullptr;
     hud.state().vistaEfectos = std::getenv("ODYSSEYVK_HUD_VISTA_PREVIA") != nullptr;
     hud.state().vistaFondos = std::getenv("ODYSSEYVK_HUD_VISTA_FONDOS") != nullptr;   /* (2.0) and Fondos', with ODYSSEYVK_HUD_PANEL=6 */
+    /* (2.7.5) ODYSSEYVK_HUD_VISTA_RAYA=0..1: where the preview line is (over the whole screen); ODYSSEYVK_HUD_VISTA_MEDIDA=text: what it costs */
+    if (const char *raya = std::getenv("ODYSSEYVK_HUD_VISTA_RAYA"))
+      for (float &r : hud.state().vistaRaya) r = std::clamp((float)std::atof(raya), 0.02f, 0.98f);
+    if (const char *medida = std::getenv("ODYSSEYVK_HUD_VISTA_MEDIDA")) hud.state().vistaMedida = medida;
     /* (2.2) ODYSSEYVK_HUD_VIDEO=1: over a video (as the panel tells prefs): Reescalado in Integraciones' place, Efectos from 3D and Reescalado */
     if (std::getenv("ODYSSEYVK_HUD_VIDEO")) prefs::sobreVideo(true);
     /* (2.2) ODYSSEYVK_HUD_DESDE=N: Efectos or Fondos opened from that tab (its way back says it) */

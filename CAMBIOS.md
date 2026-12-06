@@ -5,6 +5,17 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 2.7.5 · El renderizado neuronal propio ya corre la red, cambia en vivo con Neural Forge y se coloca solo
 
+### Vista previa: la raya llega casi al otro borde, el panel se aparta y se ven los cuadros por segundo
+
+- La raya de la vista previa (efectos, profundidad y reescalado) se mueve por toda la pantalla, casi hasta cada borde, con el ratón o con los gatillos. Cuando se acerca a la columna del hub, la columna se desliza fuera de la pantalla y vuelve sola cuando la raya se aleja.
+- Sobre los rótulos de la raya salen los cuadros por segundo que llegan del juego o del vídeo y, con el renderizado neuronal del visor encendido, lo que tarda la red en la tarjeta. Así se ve lo que cuesta mientras se compara.
+
+### Renderizado neuronal del visor: «Completa» en 4K funciona y un fallo ya no congela el vídeo
+
+- Pasar un vídeo 4K de «Rendimiento» a «Completa» apagaba la red («split-K partials exceed the scratch buffer») y, al volver, el vídeo se quedaba congelado. Lo arregla el complemento SpatialHub Neural (rama `fix-viewer-4k`): «Completa» en 4K funciona (unos 22 ms por cuadro en una RTX 5080) y, si algo falla, los cuadros siguen pasando tal como llegan.
+- Si la red se apaga por un fallo, el panel dice «Renderizado neuronal apagado:» y el motivo, en lugar de parecer que no hay modelo. Apagarlo y encenderlo, o cambiar la resolución, lo vuelve a intentar al momento.
+- «Completa» avisa de lo que cuesta: en 4K pasa de lo que dura un cuadro a 60 Hz.
+
 ### Atajos de teclado: pocos, claros y sin chocar con los juegos
 
 - De diecisiete atajos quedan nueve, todos con Meta+Mayús y una letra que dice lo que hace: **Meta+Mayús+H** el hub, **D** el 3D, **P** la pastilla, **E** los efectos, **N** el renderizado neuronal y **V** la vista de profundidad (depuración). La generación de cuadros sigue en **Fin** (encender o apagar) y **RePág/AvPág** (más o menos cuadros, de x0 a x6 con Weft y hasta x4 con MAKO), solo con el 3D sobre un juego o un vídeo.

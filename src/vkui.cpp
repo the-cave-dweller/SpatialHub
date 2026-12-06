@@ -4465,7 +4465,20 @@ void Hud::dibujaPanel(int vw, int vh) {
          room */
       const float altoJusto = altoColumna_ < 0.0f || st_.desplegado >= 0 ? altoLleno : std::min(altoLleno, cabeza + altoColumna_ + 10.0f + 44.0f);
       /* (the first time what they measure is not known yet: whole, and `begin` redoes it at once to its size) */
-      const Rect col{m, m, cw, altoColumna_ < 0.0f ? altoLleno : std::max(120.0f, std::min(altoLleno, anima(clv(80), altoJusto, 0.075f, 400.0f)))};
+      /* (2.7.5) the preview line over the whole screen: when it comes near the column, the column slides out to the left (as the panels make
+         room for the controller's launcher) and comes back once the line has gone a little further away; never with something half done */
+      float colShift = 0.0f;
+      {
+        const int clase = vistaClase();
+        const bool lineAnywhere = clase >= 0 && clase != 3;
+        const float lineX = std::max(0.02f, std::min(0.98f, st_.vistaRaya[std::max(0, std::min(3, clase))])) * (float)vw, homeRight = m + cw;
+        bool busy = st_.desplegado >= 0 || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || st_.teselaMenu >= 0 || st_.menuIdioma;
+        if (!lineAnywhere) columnDodging_ = false;
+        else if (!columnDodging_ && !busy && lineX < homeRight + 36.0f * s) columnDodging_ = true;
+        else if (columnDodging_ && lineX > homeRight + 96.0f * s) columnDodging_ = false;
+        colShift = anima(clv(196), columnDodging_ ? -(homeRight + 12.0f * s) : 0.0f, 0.060f, homeRight + 12.0f * s);
+      }
+      const Rect col{m + colShift, m, cw, altoColumna_ < 0.0f ? altoLleno : std::max(120.0f, std::min(altoLleno, anima(clv(80), altoJusto, 0.075f, 400.0f)))};
       panelCaja_ = col;
       /* and with the mouse out of it, it steps aside: it stays as a shadow of itself and the whole picture is seen; when
          the mouse comes back, opaque again (quickly on coming back, slowly on leaving). It does not step aside until the
@@ -4528,7 +4541,8 @@ void Hud::dibujaPanel(int vw, int vh) {
          on each side, what it is */
       if (st_.vistaEfectos && st_.vistaEnVivo) {
         const int clase = vistaClase();
-        const float x0 = col.x + col.w, frac = std::max(0.04f, std::min(0.96f, st_.vistaRaya[std::max(0, std::min(3, clase))]));
+        /* (2.7.5) over the whole screen (the column dodges it, above); ShaderBeam's, in what the column leaves visible */
+        const float x0 = clase == 3 ? col.x + col.w : 0.0f, frac = std::max(0.02f, std::min(0.98f, st_.vistaRaya[std::max(0, std::min(3, clase))]));
         const float cx = std::floor(x0 + frac * ((float)vw - x0));
         vistaRect_ = {0.0f, 0.0f, (float)vw, (float)vh};
         corteVista_ = cx;
@@ -4557,6 +4571,13 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (clase != 3 && cx + 10.0f * s + wd < (float)vw - 4.0f * s) {
           relleno({cx + 10.0f * s, y, wd, alto}, 14.0f * s, pal_.tarjeta, 0.88f);
           text(td, cx + 10.0f * s + wd * 0.5f, y + (alto - tam) * 0.5f, tam, ink[0], ink[1], ink[2], 1.0f, true);
+        }
+        /* (2.7.5) what it costs, centred on the line above its signs (kept on the screen when the line is near an edge) */
+        if (clase != 3 && !st_.vistaMedida.empty()) {
+          const float wm = textWidth(st_.vistaMedida, tam) + 24.0f * s;
+          const float xm = std::max(4.0f * s, std::min((float)vw - 4.0f * s - wm, cx - wm * 0.5f)), ym = y - alto - 8.0f * s;
+          relleno({xm, ym, wm, alto}, 14.0f * s, pal_.tarjeta, 0.88f);
+          text(st_.vistaMedida, xm + wm * 0.5f, ym + (alto - tam) * 0.5f, tam, ink[0], ink[1], ink[2], 1.0f, true);
         }
         alfaGlobal_ = alfaCol;
       }
@@ -6643,7 +6664,7 @@ bool Hud::rayaBounds(float *x, float *y, float *w, float *h) const {
 void Hud::arrastraRaya(float mxa) {
   const int clase = vistaClase();
   if (clase < 0 || rayaDer_ - rayaIzq_ < 8.0f) return;
-  st_.vistaRaya[clase] = std::max(0.04f, std::min(0.96f, (mxa / sc_ - rayaIzq_) / (rayaDer_ - rayaIzq_)));
+  st_.vistaRaya[clase] = std::max(0.02f, std::min(0.98f, (mxa / sc_ - rayaIzq_) / (rayaDer_ - rayaIzq_)));
 }
 
 /* (v1.61, Noa3's PR #5) the panel's bar on the right. `agarre` is what there is between the click and the beginning of the thumb: that
@@ -7008,7 +7029,7 @@ bool Hud::movePreviewSplit(float delta) {
   const int view = vistaClase();
   if (view < 0 || vistaRect_.w <= 0.0f) return false;
   float &position = st_.vistaRaya[view];
-  const float next = std::clamp(position + delta, 0.04f, 0.96f);
+  const float next = std::clamp(position + delta, 0.02f, 0.98f);
   if (position == next) return false;
   position = next;
   return true;

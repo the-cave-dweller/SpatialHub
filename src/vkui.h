@@ -287,6 +287,11 @@ public:
        its column and, elsewhere, the viewer as it is with the line, the bars and its box (Rodolfo: «dentro del menu la que
        abre tampoco es muy funcional»: the panel covered it, and the effects preview does not carry the beam) */
     float vistaRaya[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+    /* (2.7.5) over the effects', depth and upscaling previews the line goes over the whole screen (from 0 to 1 of its width), almost to
+       either edge (Rodolfo: «la línea central debe poder moverse casi hasta el borde opuesto»); near the column, the column slides out of
+       its way and comes back when the line leaves. ShaderBeam's keeps the part the column leaves visible. And above the line's signs, what
+       it costs (Rodolfo: «que se vean los FPS en la vista previa»): `vistaMedida`, written by the panel; empty, nothing */
+    std::string vistaMedida;
     bool vistaHaz = false;
     bool arrastrandoRaya = false;
     /* (v1.82) the HDR test (hdr_eyes.h): the panel in its column, with the question, and the test's picture on the rest of the screen */
@@ -1127,6 +1132,7 @@ private:
   std::string sideFile_, sidePrev_, sideTitle_;
   double sideSwap_ = -10.0;
   float columnAlpha_ = 1.0f;   /* how much of itself the column is (it steps aside with the mouse out of it) */
+  bool columnDodging_ = false; /* (2.7.5) slid out of the preview line's way */
   Rect padGuideBox_{0.0f, 0.0f, 0.0f, 0.0f};   /* the controller's guide as it was last drawn in the panel (no width: none) */
   std::vector<std::shared_ptr<const media::PreviewClip>> videoPreviewPixels_;
   std::vector<VideoPreviewRequest> videoPreviews_, previousVideoPreviews_;

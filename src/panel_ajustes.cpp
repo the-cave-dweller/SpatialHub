@@ -40,6 +40,7 @@
 #include "bandeja.h"
 #include "filasmonitor.h"
 #include "idioma.h"
+#include "neural_viewer_host.h"
 #include "wm.h"
 #ifdef HAVE_WAYLAND_WM
 #include "kde_corners.h"
@@ -672,7 +673,7 @@ int cmdAjustes(int argc, char **argv) {
     std::string t;
     float r[4] = {0.5f, 0.5f, 0.5f, 0.5f};   /* (v1.25) and ShaderBeam's (the earlier file brings three) */
     if (readSmallFile(rutaAjusteOdyssey("panel-raya"), t) && std::sscanf(t.c_str(), "%f %f %f %f", &r[0], &r[1], &r[2], &r[3]) >= 3)
-      for (int k = 0; k < 4; k++) st.vistaRaya[k] = std::max(0.04f, std::min(0.96f, r[k]));
+      for (int k = 0; k < 4; k++) st.vistaRaya[k] = std::max(0.02f, std::min(0.98f, r[k]));
   }
   /* (2.2) a pin left on Efectos or Fondos, from when they were tabs, is not followed: they are pages now */
   st.pestana = effectsPage ? 5 : pestanaPedida >= 0 ? pestanaPedida : enJuegos ? 1 : (haySesion || Hud::isPage(st.pestanaInicio) ? 0 : st.pestanaInicio);
@@ -2878,6 +2879,37 @@ int cmdAjustes(int argc, char **argv) {
         std::fflush(stdout);
         rellenar();
         repintar = true;
+      }
+    }
+    /* (2.7.5) above the preview line's signs, what it costs now (Rodolfo: «que se vean los FPS en la vista previa»): the frames per second
+       the viewer takes from the game or the video (its `cuadro_fps` in `estado`) and, when the viewer's neural pass acts on them, its time
+       on the card. Twice a second, only while the line is up */
+    {
+      static double looked = -10.0;
+      const bool lineUp = st.vistaEfectos && st.vistaEnVivo && !st.vistaHaz;
+      if (!lineUp && !st.vistaMedida.empty()) st.vistaMedida.clear(), repintar = true;
+      if (lineUp && reloj() - looked >= 0.5) {
+        looked = reloj();
+        std::string said;
+        const auto viewer = ajuste::leerEstado();
+        int mode = 0, measured = 0;
+        float game = 0.0f, layer = 0.0f, real = 0.0f;
+        if (const auto it = viewer.find("cuadro_fps");
+            it != viewer.end() && std::sscanf(it->second.c_str(), "%d %f %f %d %f", &mode, &game, &layer, &measured, &real) == 5) {
+          const float fps = mode > 0 && game > 0.5f ? game : real;
+          if (fps > 0.5f) said = idioma::trf("{} cuadros/s", {std::to_string((int)std::lround(fps))});
+        }
+        const neuralviewer::Status nv = neuralviewer::statusNow();
+        if (nv.found && nv.enabled && nv.network == "ready" && nv.networkMs > 0.0 && nv.lastRan >= 0.0 && nv.lastRan < 2.0) {
+          char ms[32];
+          std::snprintf(ms, sizeof ms, "%.1f", nv.networkMs);
+          for (char &c : ms)
+            if (c == '.') c = idioma::decimal();
+          said += (said.empty() ? "" : " · ") + idioma::trf("modelo {} ms", {std::string(ms)});
+        } else if (nv.found && nv.enabled && (nv.network == "failed" || nv.network == "unavailable")) {
+          said += (said.empty() ? "" : " · ") + std::string(idioma::tr("Renderizado neuronal apagado"));
+        }
+        if (said != st.vistaMedida) st.vistaMedida = said, repintar = true;
       }
     }
     /* (v1.18) the effects preview: what the last drawing left (where the game goes and the line), to the viewer, on

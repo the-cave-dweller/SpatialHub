@@ -5054,6 +5054,11 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
       i.ayuda = idioma::tr("Nunca dos pasadas neuronales sobre la misma imagen: la del visor se aparta mientras algo actúa dentro del juego y vuelve sola cuando deja de hacerlo.");
     } else if (now.network == "loading") {
       i.nota = idioma::tr("La red se está cargando");
+    } else if (s.enabled && (now.network == "failed" || now.network == "unavailable")) {
+      /* (2.7.5) said as what it is: the pass is off, and why (a build that failed, no memory, a model missing). The frames still go on as
+         they came (Rodolfo: «primero ya no mostró el modelo»: it looked as if the model had gone) */
+      i.nota = idioma::trf("Renderizado neuronal apagado: {}", {now.reason.empty() ? std::string(idioma::tr("sin motivo dicho")) : now.reason});
+      i.ayuda = idioma::tr("Los cuadros siguen pasando tal como llegan. Cambiar la resolución del modelo o apagarlo y encenderlo lo vuelve a intentar.");
     } else if (now.network == "failed" || now.network == "unavailable") {
       i.nota = idioma::tr("La red no está disponible"), i.ayuda = now.reason;
     } else if (now.content != kModuleContent[content]) {
@@ -5143,10 +5148,15 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
   res.opciones = {idioma::tr("Completa"), idioma::tr("Calidad"), idioma::tr("Equilibrada"), idioma::tr("Rendimiento"), idioma::tr("Ultra rendimiento")};
   res.ayuda = idioma::tr("A qué parte del fotograma trabaja la red; su retoque se amplía sobre la imagen entera. En el visor el fotograma ya viene a la resolución de la pantalla: en 4K conviene Rendimiento o menos.");
   res.elegido = neuralown::resolutionOf(s.modelResolution);
+  /* (2.7.5) «Completa» on a 4K picture: about four times «Rendimiento» (MEASURED 22 ms on the RTX 5080, ~28 on the 4090), more than a
+     60 Hz frame. It works, and says so before it is chosen */
+  if (res.elegido == 0) res.ayudas.assign(res.opciones.size(), std::string()), res.ayudas[0] = idioma::tr("La red trabaja sobre el fotograma entero. En 4K cuesta unos 22 ms en una RTX 5080 y unos 28 en una RTX 4090 por cuadro: "
+                             "más de lo que dura un cuadro a 60 Hz, así que un vídeo puede ir a saltos.");
   std::vector<std::string> resTags(5);
   if (measured)
     for (int o = 0; o < 5; o++)
       if (o != res.elegido) resTags[(size_t)o] = neuralMsApprox(neuralScaledMs(now.networkMs, now.modelResolution, neuralown::kResolutions[o]));
+  if (!measured && res.elegido != 0) resTags[0] = idioma::tr("pesado en 4K");
   fit(res, true, resTags);
   pon(res, "efx:nf:nv_resolution" + tail);
   Hud::ItemPanel hy;
