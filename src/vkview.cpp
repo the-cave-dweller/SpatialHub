@@ -6728,7 +6728,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         float vx = 0, vy = 0, vw = 0, vh = 0, vc = 0;
         bool vSoloIzq = false;   /* (v1.23) the depth's: to the right of the line, what the lattice paints */
         int vModo = 0;           /* (v1.25) 2: ShaderBeam's debug view, from the panel */
-        bool hayVista = mediaEffectsAllowed && efectos::vistaPedida(&vx, &vy, &vw, &vh, &vc, &vSoloIzq, &vModo);
+        /* (2.7.5) and the Full 3D viewer, for the desktop's page: the same line divides its neural pass (VkWeave::neuralLine), and
+           left of it the desktop is painted as it is captured. Only the plain view: the depth and ShaderBeam views are a game's */
+        bool hayVista = (mediaEffectsAllowed || opts.desktop) && efectos::vistaPedida(&vx, &vy, &vw, &vh, &vc, &vSoloIzq, &vModo);
+        if (hayVista && opts.desktop && !mediaEffectsAllowed && vModo != 0) hayVista = false, vSoloIzq = false, vModo = 0;
         /* ODYSSEYVK_VISTA_PRUEBA="x y ancho alto raya solo" (workshop, v1.23): the view as if the panel asked for it,
            without its file (which belongs to the real runtime folder): to try it in the separate compositor */
         if (static const char *vp = entornoOdyssey("ODYSSEYVK_VISTA_PRUEBA"); vp) {

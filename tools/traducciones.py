@@ -2210,6 +2210,8 @@ T = {
 "modelo «{}» importado": ("model «{}» imported", "modèle « {} » importé", "Modell «{}» importiert", "已导入模型“{}”", "モデル「{}」をインポートしました"),
 "modelo «{}» descargado": ("model «{}» downloaded", "modèle « {} » téléchargé", "Modell «{}» heruntergeladen", "已下载模型“{}”", "モデル「{}」をダウンロードしました"),
 "modelo «{}» borrado": ("model «{}» deleted", "modèle « {} » supprimé", "Modell «{}» gelöscht", "已删除模型“{}”", "モデル「{}」を削除しました"),
+"con modelo": ("with model", "avec modèle", "mit Modell", "有模型", "モデルあり"),
+"renderizado neuronal apagado": ("neural rendering off", "rendu neuronal désactivé", "neuronales Rendering aus", "神经渲染已关闭", "ニューラルレンダリング オフ"),
 }
 
 from traducciones_ru import RU

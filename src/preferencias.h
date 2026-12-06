@@ -274,6 +274,8 @@ std::string notaDePantalla(int clase, bool ahora = false);
 std::string conectorDePantalla(int cual);   /* the connector (DP-4) of the card `cual`, or empty */
 /* (v1.18) open the effects page: "*" = those of all the games, or an appid (the HUD test) */
 void efectosDe(const std::string &que);
+/* (2.7.5) the effects page shows the desktop's (Full 3D mode's) settings */
+bool desktopEffectsPage();
 /* (v1.15) what, if it changes, requires remaking the Integraciones tab (integ::firma and the button's «Copiado») */
 std::string firmaIntegraciones();
 /* (v1.18) let the effects tab look at the public sources on GitHub by itself (only the real panel; the HUD test does not) */

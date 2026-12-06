@@ -841,7 +841,8 @@ int cmdAjustes(int argc, char **argv) {
   prefs::efectosDe(effectsProfile);
   prefs::sobreVideo(sobreVideoPanel);
   st.videoEffects = sobreVideoPanel;
-  st.vistaEnVivo = haySesion || (effectsPage && (!padWheel || wheelMedia));
+  const bool viewerUnderPanel = haySesion || (effectsPage && (!padWheel || wheelMedia));
+  st.vistaEnVivo = viewerUnderPanel;
   sinIntegraciones = haySesion || gameProfile || effectsPage;
   rellenar();
   paso("filas");
@@ -2816,6 +2817,29 @@ int cmdAjustes(int argc, char **argv) {
           item.valor = visible;
           repintar = true;
         }
+      }
+    }
+    /* (2.7.5) the desktop's page with Full 3D mode on this screen: the Full 3D viewer is underneath and paints the preview
+       with its line, as a game's viewer does (Rodolfo: «que haya un menú de efectos con preview ya funcionando en el
+       escritorio, por lo mismo de que ya corre el neural»). Its left side is the desktop as it is captured and its right
+       side has the neural pass; the triggers and the mouse move the line. The hub file is read once a second */
+    {
+      static double full3dLooked = -10.0;
+      static bool full3dHere = false;
+      if (reloj() - full3dLooked >= 1.0) {
+        full3dLooked = reloj();
+        const auto hubNow = ajuste::leerEstadoHub();
+        const auto session = hubNow.find("sesion");
+        const auto output = hubNow.find("runtime_output");
+        full3dHere = session != hubNow.end() && session->second == "full3d" && output != hubNow.end() && output->second == ov.connector();
+      }
+      const bool live = viewerUnderPanel || (prefs::desktopEffectsPage() && full3dHere);
+      if (live != st.vistaEnVivo) {
+        st.vistaEnVivo = live;
+        std::printf("[settings] desktop effects preview %s\n", live ? "on the Full 3D viewer" : "off");
+        std::fflush(stdout);
+        rellenar();
+        repintar = true;
       }
     }
     /* (v1.25) ShaderBeam's debug view, from the panel (Rodolfo: «dentro del menu la que abre tampoco es muy funcional»: the

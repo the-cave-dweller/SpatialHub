@@ -6434,7 +6434,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   const bool viewerPage = (app == efectos::kVideos || app == efectos::kDesktop) && neuralViewerInstalled();
   const bool kinds = app.empty() || specificGame || viewerPage;
   const int tab = kinds && g_efectosTab == 1 ? 1 : 0;
-  st.subPage = tab, st.vistaNeural = false;
+  st.subPage = tab, st.vistaNeural = false, st.desktopPreview = false;
   bool callar = previa && st.vistaHaz && g_efectosPagina == 1 && tab == 0;
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     if (callar) return;
@@ -6482,6 +6482,9 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     st.efectosPuestos = beam.puesto;
     g_hazALaVista = false;
     g_debugOnlyInColumn = false;
+    /* (2.7.5) the Full 3D viewer's preview: its line divides the neural pass (ShaderBeam goes over the whole output) */
+    st.desktopPreview = true;
+    st.vistaNeural = viewerPage && neuralviewer::read(neuralViewerSection(app)).enabled;
     if (viewerPage) {   /* (2.7.5) its two tabs, as the games' pages have them */
       Hud::ItemPanel tabs;
       tabs.tipo = Hud::ItemPanel::Opciones, tabs.tabs = true;
@@ -8106,6 +8109,7 @@ static bool applyWallpaper(const std::string &id, int sub, float frac, bool rele
 }
 void fuentesSolas(bool si) { g_fuentesSolas = si; }
 void efectosDe(const std::string &que) { g_efectosDe = que; }
+bool desktopEffectsPage() { return g_efectosDe == efectos::kDesktop; }
 void panelClosed() {
   hideSaver();
   libraryFiles.clear();

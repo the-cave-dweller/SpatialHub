@@ -271,6 +271,8 @@ public:
     /* (2.7.0) the effects preview's line divides the neural rendering inside the game too (preferencias.cpp, neuralPreviewLine):
        its signs say «sin modelo ni efectos» and «con modelo y efectos» */
     bool vistaNeural = false;
+    /* (2.7.5) the preview is the desktop's, on the Full 3D viewer: its signs say what the neural pass does there */
+    bool desktopPreview = false;
     /* (v1.18) in ShaderHub, Efectos' «Vista de profundidad» checkbox: the panel in its column (with `vistaEfectos`) and, on
        the screen, the depth map instead of the game with its effects */
     bool vistaProfundidad = false;

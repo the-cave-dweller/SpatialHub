@@ -2168,3 +2168,5 @@
 {"modelo «{}» importado", {"model «{}» imported", "modèle « {} » importé", "Modell «{}» importiert", "已导入模型“{}”", "モデル「{}」をインポートしました", "модель «{}» импортирована"}},
 {"modelo «{}» descargado", {"model «{}» downloaded", "modèle « {} » téléchargé", "Modell «{}» heruntergeladen", "已下载模型“{}”", "モデル「{}」をダウンロードしました", "модель «{}» скачана"}},
 {"modelo «{}» borrado", {"model «{}» deleted", "modèle « {} » supprimé", "Modell «{}» gelöscht", "已删除模型“{}”", "モデル「{}」を削除しました", "модель «{}» удалена"}},
+{"con modelo", {"with model", "avec modèle", "mit Modell", "有模型", "モデルあり", "с моделью"}},
+{"renderizado neuronal apagado", {"neural rendering off", "rendu neuronal désactivé", "neuronales Rendering aus", "神经渲染已关闭", "ニューラルレンダリング オフ", "нейронный рендеринг выключен"}},
