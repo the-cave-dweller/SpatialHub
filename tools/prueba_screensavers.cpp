@@ -1,6 +1,7 @@
 /* prueba_screensavers.cpp — (2.0) the screen savers (src/screensavers.h) and what they take from the wallpaper (src/saver_media.h), without
    touching the system.
    g++ -std=c++17 -O1 -Isrc tools/prueba_screensavers.cpp -o /tmp/screensavers && /tmp/screensavers screensavers/1   */
+#include "desk3d.h"
 #include "saver_media.h"
 #include "screensavers.h"
 
@@ -208,6 +209,17 @@ int main(int argc, char **argv) {
     w = 1;
     leftImage(tiny, w, 1);
     CHECK(w == 1 && tiny.size() == 4, "a frame too small to split is left alone");
+    /* its relief behind a scene: in the band the wallpaper has on the desktop, and the scene's figures in front of that band. The solids and
+       the layers of the drawings go from 0.05 to 0.93 by themselves (shaders/mesh.vert, head.glsl's layerAt) */
+    CHECK(kBackdropNear == desk3d::kBackdropNear, "behind a scene the video keeps the wallpaper's band of depth: the same relief as on the desktop");
+    CHECK(backdropDepth(0.0) == 0.0 && backdropDepth(1.0) == kBackdropNear && kBackdropNear < kFigureFar, "the video's nearest point is behind where the figures begin");
+    bool inFront = true, inOrder = true;
+    for (double d = 0.0; d <= 1.0001; d += 0.05) {
+      inFront = inFront && figureDepth(d) > backdropDepth(1.0) && figureDepth(d) <= 1.0 + 1e-9;
+      inOrder = inOrder && (d < 0.05 || figureDepth(d) > figureDepth(d - 0.05));
+    }
+    CHECK(inFront && inOrder && figureDepth(1.0) == 1.0, "every figure, from the farthest to the nearest, is in front of the video and keeps its order");
+    CHECK(figureDepth(0.90) - figureDepth(0.05) > 0.5 && kBackdropNear > 0.3, "and both keep most of their depth: neither is squashed flat");
   }
   Choice on;
   on.on = true, on.after = 5;
@@ -234,6 +246,15 @@ int main(int argc, char **argv) {
       }
     }
     CHECK(whole, "every one is in the repository, as its list says");
+    /* (2.6.27) the drawings' and the solids' numbers for a video's relief behind a scene are saver_media.h's */
+    char numbers[96], solids[64];
+    std::snprintf(numbers, sizeof numbers, "const float kBackdropNear = %.2f, kFigureFar = %.2f;", kBackdropNear, kFigureFar);
+    std::snprintf(solids, sizeof solids, "mix(%.2f, 1.0, vNear)", kFigureFar);
+    const std::string head = readAll(dir + "/../head.glsl");
+    CHECK(head.find(numbers) != std::string::npos && head.find("bool deepBack() { return P.mode.y > 2.1 && P.mode.y < 2.5") != std::string::npos,
+          "head.glsl draws the video's relief and the figures with the same numbers");
+    CHECK(readAll(dir + "/../../shaders/mesh.vert").find(solids) != std::string::npos && readAll(dir + "/../../shaders/card.vert").find(solids) != std::string::npos,
+          "and so do the solids and the windows' pictures");
   }
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all ok");
   return failures ? 1 : 0;

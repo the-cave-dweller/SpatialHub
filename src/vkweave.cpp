@@ -2892,10 +2892,15 @@ void VkWeave::drawSaver(VkCommandBuffer cb, int use, VkImageView src) {
   for (int eye = 0; eye < 2; eye++) {
     b.how[3] = (eye == 0 ? -1.0f : 1.0f) + t9[0], b.mode[0] = eye == 0 ? -1.0f : -2.0f;
     /* (2.6.17) a mono video with its depth: `how.x` 3, and the map where the desktop goes, which a covering video does not show. The head's
-       parallax (t9[0], tun18.w in the weave) moves it as the windows */
-    const bool deep = saverDepthOn_ && saverDepth_.valid() && b.how[0] > 0.5f && b.how[0] < 1.5f;
+       parallax (t9[0], tun18.w in the weave) moves it as the windows. (2.6.27) Only the video alone, which has black behind it (`mode.y` 3):
+       a scene's `how.x` is how many there are of it */
+    const bool mapped = saverDepthOn_ && saverDepth_.valid();
+    const bool deep = mapped && b.mode[1] > 2.5f && b.how[0] > 0.5f && b.how[0] < 1.5f;
     if (deep) b.how[0] = 3.0f;
-    saverPass_.set(use + eye, b, deep ? saverDepth_.view : src, wall_.valid() ? wall_.view : black_.view);
+    /* (2.6.27) a scene with a video's relief behind it (`mode.y` 2.25, screensavers/head.glsl): the video's map goes there too. Until the
+       first map comes the video is on the farthest plane, and the scene's figures are already where they stay */
+    const bool behind = b.mode[1] > 2.1f && b.mode[1] < 2.5f;
+    saverPass_.set(use + eye, b, deep || (behind && mapped) ? saverDepth_.view : behind ? black_.view : src, wall_.valid() ? wall_.view : black_.view);
   }
   VkRenderingAttachmentInfo att[2]{};
   for (int i = 0; i < 2; i++) {

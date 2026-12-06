@@ -8695,15 +8695,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             if (!pics.empty() && !wv.setSaverCards(pics, &e3)) std::fprintf(stderr, "[full3d] the windows' pictures: %s\n", e3.c_str()), cards.clear(), drawn.clear();
           }
         } else if (shown) {
-          /* (2.6.27) with the wallpaper's video behind it, the scene comes in with the video's first image and not over its own ground before
-             it. Without one after two seconds (a file that is gone), it comes in as it is */
+          /* (2.6.27) with the wallpaper's video behind it, the scene comes in with the video's first image: before it, its figures would be
+             drawn over its own ground and at other depths. Without one after two seconds (a file that is gone), it comes in as it is */
           const bool waiting = shown == 13 && own.empty() && !backdrop.backdrop.empty() && !wallFrameReady && now - shownAt < 2.0;
           if (!waiting) amount = std::min(1.0f, amount + step);
         }
         desk.saver(shown == 13 && isScene ? deskSaver.mode : std::string(),
                    deskSaver.many, deskSaver.speed, behind != screensavers::kWindows);
         const int visibleScene = desktopCovered ? 0 : shown;
-        const bool behindVideo = shown == 13 && own.empty() && !backdrop.backdrop.empty();   /* (2.6.27) the wallpaper's video behind the scene */
+        /* (2.6.27) the wallpaper's video behind the scene, and whether it has its relief there: one image has, two go as the left one, flat */
+        const bool behindVideo = shown == 13 && own.empty() && !backdrop.backdrop.empty();
+        const bool behindRelief = behindVideo && backdrop.relief();
         if (saverVisible != (visibleScene == 13)) {
           // Silence the outgoing source before transferring this output's audio.
           wallVideo.audio(false, 0);
@@ -8742,10 +8744,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const bool wallFrame = !desktopCovered && wallVideo.take(px, vw, vh);
           if (wallFrame && behindVideo && backdrop.stereo) screensavers::leftImage(px, vw, vh);   /* one image fills the screen behind the scene */
           if (wallFrame && wv.setWall(px.data(), vw, vh, &e3)) wallFrameReady = algoNuevo = true;
-          /* (2.6.17) a mono video screen saver, with its depth from the desktop's network (performance mode: from the image) */
+          /* (2.6.17) a mono video screen saver, with its depth from the desktop's network (performance mode: from the image). (2.6.27) And the
+             wallpaper's mono video behind a scene: the same map, drawn in the wallpaper's band of depth (screensavers/head.glsl) */
           static std::vector<uint8_t> saverDepth;
           int saverDepthSide = 0;
-          const bool monoSaver = !desktopCovered && shown == 13 && !own.empty() && media.relief();
+          const bool monoSaver = !desktopCovered && shown == 13 && ((!own.empty() && media.relief()) || behindRelief);
           if (desk.saverVideo(monoSaver, wallFrame ? px.data() : nullptr, vw, vh, saverDepth, saverDepthSide))
             wv.setSaverDepth(saverDepth.empty() ? nullptr : saverDepth.data(), saverDepthSide, &e3), algoNuevo = true;
           wallVideo.audio(sound && wallFrameReady, visibleScene == 13 ? deskSaver.volume : deskWallpaper.volume);
@@ -8778,7 +8781,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           b.res[3] = (float)sceneTime;
           b.how[0] = isScene ? (float)deskSaver.many / 100.0f : two ? 2.0f : 1.0f;
           b.how[2] = 1.0f;
-          b.mode[1] = behind == screensavers::kWindows ? 0.0f : behind == screensavers::kSystem && !picture.empty() && wallFrameReady ? 2.0f : behind == screensavers::kBlack ? 3.0f : 1.0f;
+          b.mode[1] = behind == screensavers::kWindows ? 0.0f : behind == screensavers::kSystem && !picture.empty() && wallFrameReady ? (behindRelief ? 2.25f : 2.0f) :
+                      behind == screensavers::kBlack ? 3.0f : 1.0f;
           const std::vector<float> folk = desk.folk();
           for (size_t k = 0; k < 24 * 4; k++) b.folk[k] = k < folk.size() ? folk[k] : (k % 4 == 2 ? -1.0f : 0.0f);
         }

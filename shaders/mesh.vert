@@ -47,5 +47,7 @@ void main()
     vNear = 0.05 + 0.88 * clamp((1.0 / far - 1.0 / 140.0) / (1.0 / 14.0 - 1.0 / 140.0), 0.0, 1.0);
     const float kTall = 2.7474774;   /* 40 degrees */
     gl_Position = vec4(at.x * kTall * P.res.z, -at.y * kTall, (-at.z * 250.0 - 250.0) / 249.0, -at.z);
-    gl_Position.x -= 2.0 * P.how.w * shiftOf(vNear) * gl_Position.w;
+    /* (2.6.27) with a video's relief behind the scene (`mode.y` 2.25, screensavers/head.glsl) what is drawn over it goes from kFigureFar on */
+    float drawn = P.mode.y > 2.1 && P.mode.y < 2.5 ? mix(0.40, 1.0, vNear) : vNear;
+    gl_Position.x -= 2.0 * P.how.w * shiftOf(drawn) * gl_Position.w;
 }

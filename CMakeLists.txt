@@ -641,3 +641,16 @@ set_target_properties(weft_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED
 add_dependencies(weft_test shaders)
 target_include_directories(weft_test PRIVATE src ${SP_DIR} ${VULKAN_INCLUDE_DIRS})
 target_link_libraries(weft_test PRIVATE ${VULKAN_LIBRARIES})
+
+# (2.6.27) a scene with the wallpaper's video behind it, as each eye sees it, without a window (tools/test_saver_backdrop.sh): built on
+# request, `ninja test_saver_backdrop`. The screen saver's own pass on a device made by VkDev with no surface
+add_executable(test_saver_backdrop EXCLUDE_FROM_ALL tools/test_saver_backdrop.cpp src/scene_pass.cpp src/vkdev.cpp src/mako.cpp src/idioma.cpp src/util.cpp src/pngsave.cpp)
+set_target_properties(test_saver_backdrop PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_dependencies(test_saver_backdrop shaders)
+target_include_directories(test_saver_backdrop PRIVATE src ${SP_DIR} ${VULKAN_INCLUDE_DIRS})
+target_link_libraries(test_saver_backdrop PRIVATE ${VULKAN_LIBRARIES})
+if(PNG_FOUND)
+  target_include_directories(test_saver_backdrop PRIVATE ${PNG_INCLUDE_DIRS})
+  target_link_libraries(test_saver_backdrop PRIVATE ${PNG_LIBRARIES})
+  target_compile_definitions(test_saver_backdrop PRIVATE HAVE_PNG=1)
+endif()

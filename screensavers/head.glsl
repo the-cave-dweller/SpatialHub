@@ -8,8 +8,9 @@ layout(set = 0, binding = 0, std140) uniform Pack {
     vec4 shift;      /* 3D: x how much each eye shifts · y the plane of the screen · z, w the scale of what is behind it and in front */
     vec4 limits;     /* 3D: x, y limits per eye, in points · z, w fixed shift of each band, in points */
     vec4 mode;       /* x how many windows there are in `box` (without 3D, they hide things here); -1 and -2 = 3D, the left and the right eye · y 0 = the
-                        windows are in sight, 1 = covered, with a ground of its own, 2 = covered, with the picture of `uVideo`, 3 = covered, in black ·
-                        z 1 = `uBack` is there · w 1 = smooth limits */
+                        windows are in sight, 1 = covered, with a ground of its own, 2 = covered, with the picture of `uVideo`, 2.25 = that picture is a
+                        video with its relief, whose map is in `uBack` (deepBack, below), 3 = covered, in black · z 1 = `uBack` is there ·
+                        w 1 = smooth limits */
     vec4 folk[24];   /* those that go about on the windows (penguins.h) */
     vec4 box[32];    /* the windows, from the bottom to the top: x, y, width and height, in widths of the screen */
     vec4 near[8];    /* and how near each one is */
@@ -49,8 +50,15 @@ vec3 pick(float h)
     if (h < 0.8) return vec3(0.55, 0.25, 0.66);
     return vec3(0.90, 0.56, 0.12);
 }
+/* ---- (2.6.27) a video behind the scene, with its relief: `mode.y` 2.25, and its map (0 far, 1 near) in `uBack`, which a scene that covers the
+   screen does not show. Rodolfo: «si puede mantener el relieve sin que choque el salvapantallas, mejor». The video keeps the band of depth
+   the wallpaper has on the desktop, from the farthest to kBackdropNear, and what the scene draws goes from kFigureFar on instead of from the
+   farthest: nothing of the video comes nearer than a figure. The same numbers are in src/saver_media.h and in shaders/mesh.vert and
+   card.vert, for the solids. A drawing compiled before this takes 2.25 for 2: the same video, flat and behind everything ---- */
+const float kBackdropNear = 0.36, kFigureFar = 0.40;
+bool deepBack() { return P.mode.y > 2.1 && P.mode.y < 2.5 && P.how.w != 0.0; }
 /* ---- 3D: how much what is that near shifts; the same as the weave's desplazTotal ---- */
-float shiftOf(float d)
+float shiftAt(float d)
 {
     if (P.how.w == 0.0) return 0.0;
     float s = (d - P.shift.y) * P.shift.x * (d < P.shift.y ? P.shift.z : P.shift.w);
@@ -67,6 +75,8 @@ float shiftOf(float d)
     }
     return s;
 }
+/* what the scene draws that near: with a video's relief behind it, from kFigureFar on */
+float shiftOf(float d) { return shiftAt(deepBack() ? mix(kFigureFar, 1.0, d) : d); }
 /* this point, in widths of the screen and y downwards, for what is that near */
 vec2 at(float d) { return vec2(fuv.x + P.how.w * shiftOf(d), fuv.y * P.res.z); }
 /* how much of what is that near is seen here: without 3D, what the windows let; with it, the weave does it */
@@ -126,7 +136,17 @@ void main()
         vec2 q = vec2(fuv.x, fuv.y * P.res.z);
         if (q.x >= b.x && q.y >= b.y && q.x < b.x + b.z && q.y < b.y + b.w) g_here = P.near[k / 4][k % 4];
     }
-    if (covered()) g_o = vec4(behind(vec2(fuv.x + P.how.w * shiftOf(0.0), fuv.y)), 1.0);
+    if (covered()) {
+        vec2 uv = vec2(fuv.x + P.how.w * shiftOf(0.0), fuv.y);
+        if (deepBack()) {   /* each eye looks for what is at this point, as recorded.frag does for a video alone; the head's parallax comes in the eye */
+            vec2 size = vec2(textureSize(uVideo, 0));
+            float x = fuv.x;
+            for (int k = 0; k < 4; k++)
+                x = fuv.x + P.how.w * shiftAt(kBackdropNear * texture(uBack, filling(vec2(clamp(x, 0.0, 1.0), fuv.y), size)).r);
+            uv = vec2(clamp(x, 0.0005, 0.9995), fuv.y);
+        }
+        g_o = vec4(behind(uv), 1.0);
+    }
     draw();
     oColour = g_o * P.how.y;
     float n = covered() ? 1.0 : g_near;
