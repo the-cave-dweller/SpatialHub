@@ -387,14 +387,19 @@ float peekTall(int k, int code)
 }
 void peek(int k, int code)
 {
+    bool edge = (code & 128) != 0;
     float tall = peekTall(k, code), d = P.folk[k].z, px = 1.0 / (tall * P.res.x), s = fract(P.folk[k].w);
-    vec2 p = (at(d + 0.020) - P.folk[k].xy) / tall;
+    /* (2.6.27) one at an edge of the screen holds that edge, which is on the plane of the screen: in 3D it does not shift away from it
+       (nor go up and down with the head), or it would peek from the air beside the edge */
+    vec2 p = ((edge ? at(P.shift.y) : at(d + 0.020)) - P.folk[k].xy) / tall;
     p.y = -p.y;
     if (abs(p.x) > 0.75 || abs(p.y) > 0.65) return;
     if ((code & 64) == 0) p.x = -p.x;
-    if ((code & 128) != 0 && ((code & 4) != 0 ? p.y : p.x) < -0.05) return;   /* past the edge of the screen there is nothing */
-    put(peeker(p, code, s, false, px), d);
-    put(peeker(p, code, s, true, px), d + 0.030);
+    if (edge && ((code & 4) != 0 ? p.y : p.x) < -0.05) return;   /* past the edge of the screen there is nothing */
+    vec4 body = peeker(p, code, s, false, px), grip = peeker(p, code, s, true, px);
+    put(body, d);
+    put(grip, d + 0.030);
+    if (edge && P.how.w != 0.0 && max(body.a, grip.a) > 0.02) g_shift = P.shift.y;
 }
 /* (2.2) now and then, one that comes up from behind the top of a window and dances on it; -1 if there is none now, or how near */
 const float kOnCycle = 11.0;

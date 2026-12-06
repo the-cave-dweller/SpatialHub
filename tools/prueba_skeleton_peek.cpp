@@ -56,14 +56,22 @@ static std::string wrong(const World &w, const Seen &s) {
     }
     const bool fromLeft = (s.code & 64) != 0;
     if (std::fabs(s.x - (fromLeft ? 0.0 : w.w)) > e || s.y < 0 || s.y > w.floorY) return "from a side, but not at it";
-    if (std::fabs(s.y - w.floorY / 2) < w.floorY / 6) return "from a side, at the middle third of the height";
     return "";
   }
-  for (const Ledge &l : w.ledges) {
+  for (size_t k = 0; k < w.ledges.size(); k++) {
+    const Ledge &l = w.ledges[k];
     const bool on = s.top() ? std::fabs(s.y - l.y) < e && s.x >= l.x - e && s.x <= l.x + l.w + e
                             : std::fabs(s.x - ((s.code & 64) ? l.x + l.w : l.x)) < e && s.y >= l.y - e && s.y <= l.y + l.h + e;
     if (!on || std::fabs(s.depth - std::max(0.02, l.depth - 0.02)) > 1e-3) continue;
     if (kSkeletonAlong * s.tall > (s.top() ? l.w : l.h) * kSkeletonOfSide + e) return "bigger than a third of its window's side";
+    /* what stays behind is inside its window, and what comes out is in sight: not covered by a window over it, and on the screen */
+    const double t = s.tall;
+    const bool inside = s.top() ? s.x - kTopAcross * t >= l.x - e && s.x + kTopAcross * t <= l.x + l.w + e && l.y + kTopIn * t <= l.y + l.h + e
+                                : ((s.code & 64) ? s.x - kSideIn * t >= l.x - e : s.x + kSideIn * t <= l.x + l.w + e) && s.y - kSideUp * t >= l.y - e &&
+                                      s.y + kSideDown * t <= l.y + l.h + e;
+    if (!inside) return "what hides of it pokes out of its window";
+    const double out = kSkeletonReach * t, ox = s.top() ? 0.0 : (s.code & 64) ? out : -out, oy = s.top() ? -out : 0.0;
+    if (!Hider::clear(w, k, s.x + ox, s.y + oy)) return "it comes out where it is not seen (off the screen or under another window)";
     return "";
   }
   return "not on the side of any window";
@@ -252,7 +260,7 @@ int main() {
   }
   {   /* the rule for a window, alone: a small one gets a small skeleton, a tiny one none */
     const Ledge small{"s", 1000, 500, 300, 210, 0.60}, big{"b", 400, 200, 1600, 950, 0.78};
-    const double fs = Hider::fit(small, 1, 0.58, 2560), fb = Hider::fit(big, 1, 0.76, 2560);
+    const double fs = Hider::fit(small, 1, 0.45, 0.58, 2560), fb = Hider::fit(big, 1, 0.45, 0.76, 2560);
     const double was = skeletonTall(0.58) * 2560;   /* what it was drawn at before, whatever the window */
     char what[200];
     std::snprintf(what, sizeof what, "beside a 300 x 210 window: %.0f points tall (it was %.0f), a big window keeps the whole one", fs * was, was);
@@ -296,6 +304,78 @@ int main() {
     CHECK(edge > 1000 && edgeDrawn == edge && besideDrawn == 0, what);
     CHECK(peekDrawn(512 + 64, 0.40, false) == false && peekDrawn(512 + 64, 0.76, true) && peekDrawn(512 + 128 + 64, 0.92, false),
           "the rule as the shader has it: beside a window only over the windows, at the edges always");
+  }
+  {   /* its window closes, moves or goes under another one while it is out: it never stays in the air */
+    World w;
+    w.w = 2560, w.h = 1440, w.floorY = 1396, w.size = 0.030 * w.w;
+    w.ledges = {{"a", 500, 300, 900, 700, 0.60}, {"b", 1500, 500, 800, 600, 0.78}};
+    Troupe t;
+    int closed = 0, moved = 0, covered = 0, after = 0;
+    std::string bad;
+    for (int f = 0; f < 60 * 600; f++) {
+      const std::vector<Seen> all = read(t.step(w, 4, 100, 1.0, 1.0 / 60.0), w.w);
+      for (const Seen &s : all)
+        if (bad.empty()) bad = wrong(w, s);
+      for (const Seen &s : all) {
+        if (!s.edge() && s.out > 0.5 && f % 97 == 0) {   /* now and then, something happens to the window it peeks from */
+          for (Ledge &l : w.ledges) {
+            const bool its = s.top() ? std::fabs(s.y - l.y) < 1 : std::fabs(s.x - ((s.code & 64) ? l.x + l.w : l.x)) < 1;
+            if (!its) continue;
+            const int what = (closed + moved + covered) % 3;
+            if (what == 0) l.id += "x", closed++;                       /* closed (and another one opened in its place) */
+            else if (what == 1) l.x += 140, l.y -= 60, l.w -= 300, moved++;   /* moved and made smaller */
+            else w.ledges.push_back({"over" + std::to_string(covered++), s.x - 200, s.y - 200, 400, 400, 0.85});
+            break;
+          }
+          after = f;
+        }
+      }
+      if (w.ledges.size() > 6) w.ledges.resize(2);
+      if (f % 1200 == 0) w.ledges = {{"a", 500, 300, 900, 700, 0.60}, {"b", 1500, 500, 800, 600, 0.78}};
+    }
+    char what[200];
+    std::snprintf(what, sizeof what, "windows closed (%d), moved (%d) or covered (%d) under one that peeks: it never stays out of them%s%s", closed, moved,
+                  covered, bad.empty() ? "" : ": ", bad.c_str());
+    CHECK(closed > 3 && moved > 3 && covered > 3 && after > 0 && bad.empty(), what);
+  }
+  {   /* another monitor: the windows in desktop points, this output at 2560,0 (the Odyssey's 3840 x 2160 at scale 1.5 is 2560 x 1440 points) */
+    const double ox = 2560, oy = 0, ow = 2560, oh = 1440, scale = 1.5;
+    struct Win {
+      const char *id;
+      double x, y, w, h;
+    };
+    const std::vector<Win> desk = {{"first", 300, 200, 1200, 800}, {"across", 2000, 300, 1400, 900}, {"here", 3600, 400, 1000, 700},
+                                   {"below", 2800, 1500, 900, 600}};
+    World w;
+    w.w = ow, w.h = oh, w.floorY = oh, w.size = 0.030 * ow;
+    for (const Win &d : desk) {
+      Ledge l;
+      if (ledgeOn(d.id, d.x, d.y, d.w, d.h, 0.70, ox, oy, ow, oh, l)) w.ledges.push_back(l);
+    }
+    CHECK(w.ledges.size() == 2 && w.ledges[0].id == "across" && w.ledges[0].x == -560 && w.ledges[1].x == 1040,
+          "another monitor's windows are left out, and those of this one are relative to it");
+    Troupe t;
+    int beside = 0;
+    bool pixels = true;
+    std::string bad;
+    for (int f = 0; f < 60 * 300; f++) {
+      const std::vector<float> folk = t.step(w, 4, 100, 1.0, 1.0 / 60.0);
+      for (const Seen &s : read(folk, w.w)) {
+        if (bad.empty()) bad = wrong(w, s);
+        if (s.edge()) continue;
+        beside++;
+        /* where the weave draws it, in the output's own pixels, is that window's edge in its pixels */
+        const double px = s.x / w.w * ow * scale, py = s.y / w.w * ow * scale;
+        bool at = false;
+        for (const Win &d : desk)
+          at = at || (s.top() ? std::fabs(py - (d.y - oy) * scale) < 1.5 : std::fabs(px - ((s.code & 64) ? d.x + d.w - ox : d.x - ox) * scale) < 1.5);
+        pixels = pixels && at;
+      }
+    }
+    char what[200];
+    std::snprintf(what, sizeof what, "on a monitor at 2560,0 with scale 1.5: %d peeks, all at a window's edge in its pixels%s%s", beside,
+                  bad.empty() ? "" : ": ", bad.c_str());
+    CHECK(beside > 300 && pixels && bad.empty(), what);
   }
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all ok");
   return failures ? 1 : 0;

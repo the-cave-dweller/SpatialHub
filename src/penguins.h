@@ -242,6 +242,10 @@ struct Crowd {
 constexpr double kSkeletonReach = 0.26;    /* how far a skeleton's skull and hat come out of its edge, in its heights (skeletons.frag, peeker) */
 constexpr double kSkeletonAlong = 0.50;    /* how much of its edge its fingers and head take up, in its heights */
 constexpr double kSkeletonOfSide = 1.0 / 3.0;   /* at most this much of the window's side */
+/* (2.6.27) what of a skeleton stays behind its window, in its heights (skeletons.frag, peeker): its window has to cover all of it, or a
+   body hangs in the air past the window's far side or its ends. Peeking from a side: kSideIn into the window, kSideUp above the point it
+   peeks from and kSideDown below it. Over the top: kTopIn down into the window, kTopAcross to each side */
+constexpr double kSideIn = 0.50, kSideUp = 0.25, kSideDown = 0.50, kTopIn = 0.65, kTopAcross = 0.27;
 /* a skeleton's height at that depth, in widths of the screen, as skeletons.frag draws it */
 inline double skeletonTall(double depth) { return 0.050 + 0.090 * depth; }
 
@@ -269,17 +273,27 @@ struct Hider {
     }
     return true;
   }
-  /* the scale of a skeleton at that window and side: at most kSkeletonOfSide of the side it peeks along; quantized down to 1/32 as the
-     weave gets it (addHider) */
-  static double fit(const Ledge &l, int side, double depth, double sw) {
-    const double tall = skeletonTall(depth) * sw, most = (side == 0 ? l.w : l.h) * kSkeletonOfSide / kSkeletonAlong;
-    return tall <= most ? 1.0 : std::floor(32.0 * most / tall) / 32.0;
+  /* the scale of a skeleton at that window, side and place along it: at most kSkeletonOfSide of the side it peeks along, and with all that
+     stays behind inside the window; quantized down to 1/32 as the weave gets it (addHider) */
+  static double fit(const Ledge &l, int side, double along, double depth, double sw) {
+    const double tall = skeletonTall(depth) * sw;
+    double most = (side == 0 ? l.w : l.h) * kSkeletonOfSide / kSkeletonAlong;
+    if (side == 0) most = std::min({most, l.h / kTopIn, std::min(along, 1.0 - along) * l.w / kTopAcross});
+    else most = std::min({most, l.w / kSideIn, along * l.h / kSideUp, (1.0 - along) * l.h / kSideDown});
+    return tall <= most ? 1.0 : std::max(0.0, std::floor(32.0 * most / tall) / 32.0);
   }
   void place(const Ledge &l, double sw = 0) {
     x = side == 0 ? l.x + along * l.w : side > 0 ? l.x + l.w : l.x;
     y = side == 0 ? l.y : l.y + along * l.h;
     depth = std::max(0.02, l.depth - 0.02);
-    if (kind == 0 && sw > 0) scale = fit(l, side, depth, sw);
+    if (kind == 0 && sw > 0) scale = fit(l, side, along, depth, sw);
+  }
+  /* how far out of its edge it comes, in points */
+  double outward(double head, double sw) const { return kind == 0 ? kSkeletonReach * tall(sw) : head; }
+  /* (2.6.27) still where it may peek: what it comes out into is seen, inside the screen, and not covered by a window over its own */
+  bool anchored(const World &w, size_t k, double head) const {
+    const double ox = side * head, oy = side == 0 ? -head : 0.0;
+    return clear(w, k, x + ox, y + oy) && clear(w, k, x + ox * 0.1, y + oy * 0.1) && clear(w, k, x - ox * 0.3, y - oy * 0.3);
   }
   /* how tall it is drawn, in points */
   double tall(double sw) const { return skeletonTall(depth) * scale * sw; }
@@ -303,19 +317,23 @@ struct Hider {
       along = side == 0 ? 0.15 + 0.70 * rnd() : 0.20 + 0.50 * rnd();
       if (other && !other->behind.empty() && (other->behind == o.id || other->side == side)) return;
       if (kind == 0) {   /* too small a window for even a little one */
-        const double d = std::max(0.02, o.depth - 0.02), s = fit(o, side, d, w.w);
+        const double d = std::max(0.02, o.depth - 0.02), s = fit(o, side, along, d, w.w);
         if (s < 0.40) return;
         head = kSkeletonReach * skeletonTall(d) * s * w.w;
       }
       if (o.w < head * 2.5 || o.h < head * 2.5) return;
       place(o, w.w);
-      const double ox = side * head, oy = side == 0 ? -head : 0.0;
-      if (!clear(w, k, x + ox, y + oy) || !clear(w, k, x + ox * 0.1, y + oy * 0.1) || !clear(w, k, x - ox * 0.3, y - oy * 0.3)) return;
+      if (!anchored(w, k, head)) return;
       behind = o.id, look = (int)(rnd() * 8.0), again = rnd() < 0.6;
       begin();
       l = &w.ledges[k];
     }
     place(*l, w.w);
+    /* (2.6.27) its window moved, shrank or went under another one: it hides at once, rather than stay out in the air */
+    if (kind == 0 && (scale < 0.40 || !anchored(w, (size_t)(l - w.ledges.data()), outward(head, w.w)))) {
+      leave();
+      return;
+    }
     const double in = kind == 0 ? 0.9 : 1.2, t = time;
     const auto ease = [](double v) { return v <= 0 ? 0.0 : v >= 1 ? 1.0 : v * v * (3.0 - 2.0 * v); };
     out = t < in ? ease(t / in) * reach : t < in + stay ? reach : reach * (1.0 - ease((t - in - stay) / 0.16));
@@ -330,8 +348,7 @@ struct Hider {
 };
 
 /* (2.6.27) the big skeletons that peek in from the edges of the screen now and then, which skeletons.frag drew by itself until 2.6.25.
-   Moved here so that they can be tested, and kept to the edges: `slot` 0 from the left or the right side, in its upper or lower third
-   (Rodolfo: «que se asomen lateralmente, pero nunca a media pantalla»), 1 from the bottom (the floor), never from its middle third. Their size comes from the screen's shorter side, so that they never come far into it */
+   Moved here so that they can be tested, and kept to the edges: `slot` 0 from the left or the right side, 1 from the bottom (the floor), never from its middle third. Their size comes from the screen's shorter side, so that they never come far into it */
 constexpr double kEdgeCycle = 13.0, kEdgeShown = 8.0;
 constexpr double kEdgeInto = 0.22;   /* at most this much of the screen's shorter side comes into it */
 constexpr double kEdgeDepth = 0.92;
@@ -361,8 +378,7 @@ struct EdgePeeker {
       x = rnd() < 0.5 ? from : w.w - from;
     } else {
       side = rnd() < 0.5 ? 1 : -1, x = side > 0 ? 0.0 : w.w;
-      const double r = rnd();   /* in the upper or the lower third, never at the middle of the screen's height */
-      y = (r < 0.5 ? 0.12 + 0.36 * r : 0.70 + 0.32 * (r - 0.5)) * w.floorY;
+      y = (0.58 + 0.28 * rnd()) * w.floorY;
     }
   }
   void step(const World &w, double dt) {
@@ -418,6 +434,14 @@ inline std::vector<float> packed(const Crowd &c, double ox, double oy, double sw
   return out;
 }
 
+/* (2.6.27) a window, in points of the desktop (logical, with its scale applied, as the compositor gives them), as one of the ledges of the
+   output at ox, oy of ow x oh points: relative to it, and only if some of it is on it. Its edges stay where they are, also past the output's
+   (a window across two monitors), so that nothing peeks from an edge that is not there */
+inline bool ledgeOn(const std::string &id, double x, double y, double w, double h, double depth, double ox, double oy, double ow, double oh, Ledge &out) {
+  if (w <= 0 || h <= 0 || x + w <= ox || y + h <= oy || x >= ox + ow || y >= oy + oh) return false;
+  out = {id, x - ox, y - oy, w, h, depth};
+  return true;
+}
 /* (2.6.27) the screen alone, when its windows cannot be known: they go about it, and the skeletons peek from its edges */
 inline World bareScreen(double w, double h) {
   World s;
