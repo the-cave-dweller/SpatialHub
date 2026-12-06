@@ -3,6 +3,28 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.7.5 · El renderizado neuronal propio ya corre la red, cambia en vivo con Neural Forge y se coloca solo
+
+### La red de verdad, antes de DLSS
+
+- El complemento «neural» (0.2.0) ya no es una vista previa: corre la red de renderizado neuronal de DLSS 5 (OpenDLSS-NR, MIT) dentro del juego, sobre la imagen que DLSS está a punto de leer, con el modelo que extrajiste tú. Medido el 6 de diciembre en Raji (RTX 4090, entrada de 1920×1080, antes de DLSS): 9,6 ms de red por cuadro y 41 cuadros por segundo, contra 10,8 ms y 36 de Neural Forge con los mismos ajustes, y 74–78 sin modelo.
+- Lleva su **historial**: la respuesta anterior vuelve a la red, llevada con los vectores de movimiento del juego. Rodolfo, con la primera versión: «la sombra de la piedra parpadea al moverse». Era nuestro: sin historial cada cuadro se inventaba de nuevo.
+- **Dónde actúa › Auto** (nuevo, y lo que sale por defecto): antes de DLSS donde se puede, y después de DLSS él solo donde no (por ejemplo con Ray Reconstruction, cuya entrada es el cuadro con ruido). La fila «Ahora» dice dónde actúa de verdad, con el tamaño de la red y su tiempo en la tarjeta; si pasó a después, dice «Después de DLSS: este modo no permite antes» y por qué.
+- Grupo **Coste**: «Resolución del modelo» (los mismos pasos que Neural Forge, con el tiempo estimado de cada opción al abrirla), «Pases del modelo» (1 a 3), la resolución y la fuerza de cada pase, «Historial», y el tiempo medido de cada pase y del retoque entero. Todo se edita con el juego abierto y se guarda en los perfiles.
+- La capa añade al dispositivo del juego lo que pide el complemento estructura por estructura (la 2.7.0 dejaba fuera toda la cadena si el juego ya pasaba una).
+
+### Cambiar en vivo entre Neural Forge y SpatialHub
+
+- Rodolfo: «sería genial si se pudiera cambiar entre los 2 activamente». Donde están instalados los dos y el juego usa alguno, el juego se abre con **los dos cargados y uno solo actuando**. «Dónde corre» cambia entonces con el juego abierto, y hay una fila «Alternar Neural Forge ↔ SpatialHub» (F9 en el teclado, X en el mando, con el panel sobre el juego). También `spatialhub neural switch ours|forge|toggle|status`.
+- Por qué es seguro, medido en Raji con una capa de prueba debajo de las dos: con su modelo apagado, Neural Forge no graba nada en el búfer de DLSS; y nuestra capa queda más cerca del juego que la suya. El cambio espera a que el que sale diga que ya no actúa antes de encender al otro: nunca los dos a la vez. Veinte cambios seguidos: 0,17–0,26 s hacia Neural Forge y 0,7 s hacia el nuestro, ningún cuadro con los dos retoques, sin cierres.
+- «Cambiar en vivo entre los dos» (encendido por defecto) lo quita: entonces vuelve la regla de antes, uno solo por juego. No se cargan los dos en juegos con anticheat ni donde Neural Forge se quitó tras un fallo de la tarjeta.
+- Si el juego se abrió con uno solo, el menú lo dice («Se aplica al volver a abrir el juego») en vez de no hacer nada.
+
+### Una sola raya, y dónde corre junto a «DLSS»
+
+- En «Renderizado neuronal» ya no hay divisor ni «Comparar» aparte, ni para Neural Forge ni para el nuestro: la raya es la misma de la vista previa de los efectos, con los gatillos o arrastrando su pastilla con el ratón.
+- La pastilla de la profundidad y el título del cuadro de FPS dicen dónde corre el renderizado neuronal cuando está activo: «Antes de DLSS · NR», «Después de DLSS · NR», «Nativa · NR antes de DLSS».
+
 ## Versión 2.7.0 · Efectos en dos pestañas (shader y renderizado neuronal), el renderizado neuronal propio como complemento, perfiles con nombre y una sola raya para comparar
 
 ### Efectos, en dos pestañas por tipo
