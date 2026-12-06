@@ -1722,12 +1722,13 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
           VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 }
 
-int VkWeave::waitPresented() {
-  if (!presentIds_ || !sc_ || lost_ || presentId_ == waitedId_) return 0;
-  waitedId_ = presentId_;
+int VkWeave::waitPresented(int behind) {
+  const uint64_t id = presentId_ > (uint64_t)std::max(0, behind) ? presentId_ - (uint64_t)std::max(0, behind) : 0;
+  if (!presentIds_ || !sc_ || lost_ || id == 0 || id <= waitedId_) return 0;
+  waitedId_ = id;
   /* by its address: the loader here does not export it */
   if (!waitForPresent_) waitForPresent_ = (PFN_vkWaitForPresentKHR)vkGetDeviceProcAddr(dev_->device(), "vkWaitForPresentKHR");
-  return waitForPresent_ && waitForPresent_(dev_->device(), sc_, presentId_, 40000000ull) == VK_SUCCESS ? 1 : -1;
+  return waitForPresent_ && waitForPresent_(dev_->device(), sc_, id, 40000000ull) == VK_SUCCESS ? 1 : -1;
 }
 
 // When FIFO is holding the desktop back, wait before sampling its windows and pose.

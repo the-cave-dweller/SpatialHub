@@ -2257,7 +2257,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   };
   /* (2.6.17) the ways of presenting, said: Weft's are the viewer's own swapchain (fg_pacing.h); MAKO's, the game's */
   const std::vector<std::string> weftPresentHelp = {
-      idioma::tr("Un cuadro por refresco, en orden: lo más fluido y sin cortes; puede añadir algo de latencia. Es lo que se usa siempre en un CRT y con ShaderBeam."),
+      idioma::tr("Un cuadro por refresco, en orden: lo más fluido y sin cortes; puede añadir algo de latencia. Es lo que se usa siempre en un CRT, y con ShaderBeam cuando reparte cada cuadro del CRT en varios refrescos."),
       weftFills ? idioma::tr("Rellenando hasta el refresco no se usa: Mailbox puede dejar un refresco sin cuadro nuevo, y en un CRT eso se nota mucho. Para bajar la latencia sin perder un cuadro por refresco está «Justo a tiempo».")
                 : idioma::tr("El visor no espera al refresco y enseña siempre el cuadro más reciente: menos latencia, pero puede saltarse un cuadro generado si dos llegan juntos. Si la pantalla no lo ofrece, se usa FIFO."),
       idioma::tr("FIFO, pero el visor espera hasta el último momento seguro antes de cada refresco para tomar el cuadro más reciente y la posición de la cabeza: un cuadro por refresco con menos latencia. Si el margen se queda corto se repite un refresco, y entonces lo amplía solo.")};
@@ -2294,12 +2294,24 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const bool generates = weft || makoGenerates;
   /* Weft's own rows, the same over a game and over a video: how it presents, what its output keeps to and the multiplier, always
      there (a row that comes and goes would move what is under the pointer); what does not apply says so */
+  /* (2.7.x) what makes a choice do nothing now, said on its row (Rodolfo: «no noto diferencia alguna presionando entre Mailbox,
+     FIFO, las 3 opciones y x2, x3 y x4»; MEASURED in Raji at 72 frames on 165 Hz, 6 Dec 2026): ShaderBeam keeping FIFO, just in
+     time stood down, and the multipliers past the one that already fills the screen's refresh */
+  const bool beamFifo = weft && g.beamHoldsFifo && !weftFills;
+  const std::string presentTag = beamFifo && (deVideo ? g.videoMailbox && !g.videoJit : g.mailbox && !g.jit) ? idioma::tr("FIFO por ShaderBeam")
+                                 : g.weftJitDown                                                     ? idioma::tr("parado: va como FIFO")
+                                                                                                     : std::string();
+  int fillsAt = 0;   /* the least multiplier whose frames already reach the refresh; the ones above it look the same */
+  if (weft && !weftFills && g.weftLive && g.weftReal > 1.0f && g.hzPantalla > 1.0f)
+    for (int m = 2; m <= 4 && !fillsAt; m++)
+      if (g.weftReal * (float)m >= 0.97f * g.hzPantalla) fillsAt = m;
+  const std::string multTag = fillsAt >= 2 && fillsAt < 4 ? idioma::trf("x{} ya llena la pantalla", {std::to_string(fillsAt)}) : std::string();
   auto weftRows = [&](int paceRow, int present, int mult) {
-    filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, present, weftPresentHelp});
+    filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, beamFifo && present == 1 ? 0 : present, weftPresentHelp, {}, {}, presentTag, 2});
     filas.push_back({paceRow, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2"}, weftTarget,
                      g.fillRefresh ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp} : paceHelp, {}, {}, g.fillRefresh ? idioma::tr("fijo en un CRT") : "", 2});
     filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, weftFills ? -1 : mult - 2, weftFills ? std::vector<std::string>{noMultHelp, noMultHelp, noMultHelp} : std::vector<std::string>{multHelp, multHelp, multHelp},
-                     deVideo ? std::vector<int>{} : std::vector<int>{1, 2, 3}, {}, weftFills ? notApplied : "", 2});
+                     deVideo ? std::vector<int>{} : std::vector<int>{1, 2, 3}, {}, weftFills ? notApplied : multTag, 2});
   };
   if (deVideo) {
     if (generates) filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.videoPuesta ? 1 : 0});
@@ -2361,6 +2373,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     if (weft && id == 2) return !weftFills;                               /* «no aplica» */
     if (weft && id == (deVideo ? 5 : 3)) return !g.fillRefresh || code == 1;   /* a CRT: its refresh, always */
     if (id == 6 && code == 1 && weftFills) return false;   /* (2.6.17) a CRT, and filling to the refresh: FIFO, plain or just in time */
+    if (id == 6 && code == 1 && beamFifo) return false;    /* (2.7.x) ShaderBeam over several refreshes per CRT frame: FIFO */
     if (deVideo) return id == 1 ? code == 1 || g.generador : id != 4 || g.reescala;
     return id != 1 || (g.mako && (code == 0 ? g.lsfg : g.generador));
   };
@@ -2389,6 +2402,14 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   if (pie.empty() && weftFills)
     pie = std::string(idioma::tr("En esta pantalla (un CRT) Weft rellena hasta su refresco: cada refresco tiene su cuadro, el de verdad si le toca y si no uno generado para ese instante. No hay multiplicador que elegir.")) + " " +
           idioma::tr("Va algo más de un cuadro del juego por detrás: es lo que cuesta que ningún refresco se quede sin el suyo. «Justo a tiempo» recorta la espera de cada refresco.");
+  if (pie.empty() && beamFifo && (deVideo ? g.videoMailbox && !g.videoJit : g.mailbox && !g.jit))
+    pie = idioma::tr("Mailbox no se usa ahora: ShaderBeam reparte cada cuadro del CRT en varios refrescos, y un cuadro reemplazado le quitaría un trozo de su barrido. Se presenta en FIFO. Con el CRT automático (al refresco de la pantalla) Mailbox sí se usa.");
+  if (pie.empty() && g.weftJitDown)
+    pie = idioma::tr("«Justo a tiempo» se ha parado y ahora va como FIFO: sus cuadros no llegaban a su refresco. Vuelve solo cuando las vueltas caben de nuevo.");
+  if (pie.empty() && fillsAt >= 2 && fillsAt < 4)
+    pie = idioma::trf("Con {} cuadros de verdad por segundo, x{} ya llena los {} Hz de la pantalla ({} cuadros distintos por segundo en pantalla): {} se ven igual y solo cuestan más a la tarjeta.",
+                      {std::to_string((int)std::lround(g.weftReal)), std::to_string(fillsAt), std::to_string((int)std::lround(g.hzPantalla)),
+                       std::to_string((int)std::lround(g.weftShown)), fillsAt == 2 ? std::string(idioma::tr("x3 y x4")) : std::string("x4")});
   if (pie.empty() && weft)
     pie = idioma::tr("Weft genera los cuadros en el visor, a partir de lo capturado: no necesita MAKO ni nada dentro del juego. Es una prueba: puede fallar en los bordes que se tapan y en los movimientos muy rápidos.");
   if (pie.empty() && deVideo && !generates)
