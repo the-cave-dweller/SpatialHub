@@ -6634,6 +6634,9 @@ static std::string g_modoVisor;   /* the mode of the last launched viewer (sbs, 
 static bool g_sesionSin3D = false;
 static bool viewerUsesMainHub = false;
 static bool g_full3d = false;   /* (2.0) the one being launched is Full 3D mode's */
+/* Whether the last viewer launched was given the camera (--track). Full 3D mode's viewer lives for hours, so when the
+   head setting changes it is relaunched instead of waiting for a next video that never comes. */
+static bool g_viewerTracks = false;
 static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const std::string &modoPedido, int red = 0,
                         int cada = 3, const std::string &modelo = std::string(),
                         const std::string &pantalla = std::string(),
@@ -6789,6 +6792,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       args.push_back("--dump-follow");
     }
   }
+  g_viewerTracks = rastreo && !g_sesionSin3D;
   if (rastreo && !g_sesionSin3D) {
     /* the monitor's IR camera follows the eyes and the lattice is recomputed; without this the lattice lives for the
        factory's nominal eye position */
@@ -10671,7 +10675,18 @@ static int cmdServe(int argc, char **argv) {
       // Gamescope can replace its startup surface with the game's window. Keep Full 3D through that gap.
       const bool waitingForGame = desktopAvailable && !takingScreen.uuid.empty() && priorityGame(takingScreen) &&
                                   !gameReadyToStart(takingScreen, outputOf(takingScreen), false, now);
-      if (desk && hijo > 0 && (!wanted || desktopMoved) && !deskEnding && (!waitingForGame || desktopMoved)) {
+      /* the head setting changed while Full 3D mode was on: its viewer opened the camera (or not) when it started, so
+         it is relaunched with the new setting. Without this the hub's head controls (recentring, the covers following
+         the face) did nothing until the next game or video: measured 6 Dec, 2.6.32. */
+      const bool trackingChanged = desk && hijo > 0 && !deskEnding && wanted && !desktopMoved &&
+                                   g_viewerTracks != (cfg.rastreo && !g_sesionSin3D);
+      if (trackingChanged) {
+        deskEnding = true;
+        std::printf("[full3d] head tracking turned %s: relaunching the viewer\n", cfg.rastreo ? "on" : "off");
+        std::fflush(stdout);
+        ::kill(hijo, SIGTERM);
+        hijoDesde = now - 60.0;   /* it is not one that fell */
+      } else if (desk && hijo > 0 && (!wanted || desktopMoved) && !deskEnding && (!waitingForGame || desktopMoved)) {
         deskEnding = true;
         std::printf("[full3d] %s\n", !cfg.full3d ? "turned off" : screen.empty() ? "waiting for a 3D monitor" :
                     ambiguous ? "the 3D monitors cannot be matched to their lenses" : desktopMoved ?

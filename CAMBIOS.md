@@ -39,6 +39,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Medido con Neural Forge 4.7.0: el modelo corre en su capa dentro del juego también sin la app abierta. Lo que hace la app al abrirse es poner al día su capa y su envoltorio de NGX tras actualizar el AppImage; y en su ventana están la tecla, el estado y los ajustes.
 - Integraciones › PARÁMETROS, debajo de `NEURAL_FORGE_ENABLE`: **Abrir Neural Forge en segundo plano**, encendido de serie, para todos los juegos (`nf_app_background` en `serve.conf`).
 
+### La cabeza se aplica al momento en el modo 3D completo
+
+- Encender o apagar **Cabeza** con el modo 3D completo abierto decía «se aplica desde el siguiente vídeo», y en el escritorio no hay siguiente vídeo: el visor seguía sin cámara, así que **Centrar postura** no hacía nada y las carátulas no seguían la cara. Medido el 6 de diciembre: el visor del escritorio había arrancado sin rastreo y no se reinició al encenderlo.
+- Ahora el servicio reinicia el visor del modo 3D completo con el nuevo ajuste, y el panel lo dice: «el modo 3D completo se reinicia para aplicarlo».
+
 ## Versión 2.7.0 · Efectos en dos pestañas (shader y renderizado neuronal), el renderizado neuronal propio como complemento, perfiles con nombre y una sola raya para comparar
 
 ### Efectos, en dos pestañas por tipo
