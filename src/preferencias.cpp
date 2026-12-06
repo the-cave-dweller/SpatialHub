@@ -4292,6 +4292,39 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       pon(j, "efx:abrir:" + g_juegoDelPanel);
     }
   }
+  /* (2.6.20) where they run: in the viewer (the default) or inside the game, through vkDaedalus's or vkBasalt's layer. Kept per
+     game in integraciones.conf (`efectos_juego`), as it goes in the game's launch (launch_decision.h, effectsLayer) */
+  bool effectsInGame = false;
+  if (app.empty() || specificGame) {
+    const integ::Estado ie = integ::cargar();
+    const integ::Ajustes ia = integ::efectivo(ie, app);
+    const bool inGame = ia.count("efectos_juego") && ia.at("efectos_juego") == "1";
+    integ::Ajustes withGame = ia;
+    withGame["efectos_juego"] = "1";
+    const launchdecision::EffectsLayer layer = integ::effectsOf(withGame).layer;
+    Hud::ItemPanel w;
+    w.tipo = Hud::ItemPanel::Opciones, w.rotulo = idioma::tr("Dónde corren");
+    w.opciones = {idioma::tr("En el visor (recomendado)"), idioma::tr("Inyectar en el juego")};
+    w.ayudas = {idioma::tr("Sobre cada fotograma capturado, con la profundidad de la red o de DLSS y después de generar fotogramas. No se ven si compartes solo la ventana del juego (Discord)."),
+                idioma::trf("Los aplica {} dentro del juego: se ven al compartir su ventana (Discord). Pierden la profundidad de la red y de DLSS (la capa no lee la del juego) y ShaderBeam sigue en el visor. Se aplica al abrir el juego.",
+                            {layer == launchdecision::EffectsLayer::VkBasalt ? "vkBasalt" : "vkDaedalus"})};
+    w.elegido = inGame ? 1 : 0;
+    effectsInGame = inGame && layer != launchdecision::EffectsLayer::None;
+    w.estadosOpc = {0, layer == launchdecision::EffectsLayer::None && !inGame ? 2 : 0};
+    if (layer == launchdecision::EffectsLayer::None) w.ayudas[1] = idioma::tr("Hace falta vkDaedalus o vkBasalt instalado.");
+    if (specificGame) {
+      const auto own = ie.juegos.find(app);
+      w.propio = own != ie.juegos.end() && own->second.propios.count("efectos_juego");
+      /* the game running now was launched the other way: the change waits for its next launch */
+      static std::string lastApp;
+      static double lastLook = -10.0;
+      static int running = -1;
+      const double now = (double)std::time(nullptr);
+      if (app != lastApp || now - lastLook >= 2.0) lastApp = app, lastLook = now, running = integ::runningEffectsInGame(app);
+      if (running >= 0 && running != (inGame ? 1 : 0)) w.nota = idioma::tr("Se aplica al volver a abrir el juego");
+    }
+    pon(w, "efx:donde:" + app);
+  }
   if (specificGame && a.propio) {
     Hud::ItemPanel t;
     t.tipo = Hud::ItemPanel::Boton, t.rotulo = idioma::tr("Volver a los de todos los juegos");
@@ -4363,6 +4396,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   Hud::ItemPanel m;
   m.tipo = Hud::ItemPanel::Interruptor, m.rotulo = idioma::tr("Efectos"), m.valor = a.puestos;
   m.nota = app == efectos::kVideos ? idioma::tr("Se aplican a cada cuadro del vídeo en el visor")
+           : effectsInGame ? idioma::tr("Corren dentro del juego, sin profundidad")
            : st.sin3D ? idioma::tr("Corren en el visor sobre cada cuadro del juego")
                     : idioma::tr("Corren en el visor 3D sobre cada cuadro del juego, antes del 3D, con su profundidad");
   m.ayuda = carpeta;
@@ -7078,6 +7112,15 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (youtubeValues)
     return sub >= 0 && static_cast<size_t>(sub) < youtubeValues->size() && fija(id, (*youtubeValues)[sub]);
   if (id.rfind("reesc:", 0) == 0) return aplicarReescalado(id.substr(6), sub, frac, aviso);   /* (v1.18) the videos' upscaling */
+  if (id.rfind("efx:donde:", 0) == 0) {   /* (2.6.20) where a game's effects run: its launch line, as in Integraciones */
+    if (sub != 0 && sub != 1) return false;
+    const std::string app = id.substr(10);
+    const std::string before = g_integJuego;
+    g_integJuego = app;
+    cambiarIntegracion("efectos_juego", sub == 1 ? "1" : "0", juegos, aviso);
+    g_integJuego = before;
+    return true;
+  }
   if (id.rfind("efx:", 0) == 0) return aplicarEfectos(id.substr(4), sub, frac, aviso);
   if (id.rfind("juego:", 0) == 0 && sub == 2) {
     g_integJuego = id.substr(6), g_integFromGames = true;

@@ -3,6 +3,14 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.6.20 · Efectos dentro del juego
+
+- En **Efectos** (el de todos los juegos y el icono de efectos de cada carátula) hay una fila nueva, **«Dónde corren»**: «En el visor (recomendado)», la de siempre y la de fábrica, o «Inyectar en el juego». Se recuerda por juego.
+- En el visor, los efectos van sobre cada cuadro capturado, con la profundidad de la red o de DLSS y después de generar cuadros, pero no se ven si compartes solo la ventana del juego (por ejemplo en Discord).
+- Inyectados, los aplica vkDaedalus (o vkBasalt si es el que tienes o el que ya usa ese juego) dentro del propio juego, con la misma lista, los mismos valores y la misma carpeta de efectos: así se ven al compartir la ventana del juego. Van sin profundidad (ni la de la red ni la de DLSS) y ShaderBeam sigue en el visor. El visor deja de aplicarlos en ese juego para que no salgan dos veces.
+- Se aplica al abrir el juego: si el juego está abierto con la otra forma, la fila dice que se aplica al volver a abrirlo. La línea de Steam se escribe como siempre al cerrar Steam; si la línea del juego ya lleva el lanzador de SpatialHub, vale en el siguiente arranque aunque Steam siga abierto.
+- vkDaedalus y vkBasalt nunca van juntos en el mismo juego (aplicarían los efectos dos veces). Sin ninguno de los dos instalado, la opción sale en gris y lo dice.
+
 ## Versión 2.6.17 · Weft, y profundidad en los fondos y salvapantallas de vídeo
 
 - Nuevo modelo de generación de cuadros, **Weft (prueba)**, junto a LSFG y MAKO FG en el menú del borde derecho. Lo hace el propio visor con lo que captura: no necesita MAKO ni nada dentro del juego, así que también vale para los juegos y es el que podrá ir en Windows.
