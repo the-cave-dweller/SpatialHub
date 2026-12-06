@@ -38,9 +38,9 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      - name: Dependencies (install.sh --solo-dependencias)
+      - name: Dependencies (install.sh --deps-only)
         shell: bash
-        run: ODYSSEYVK_SUDO= bash install.sh --solo-dependencias
+        run: ODYSSEYVK_SUDO= bash install.sh --deps-only
 
       - name: Configure
         shell: bash

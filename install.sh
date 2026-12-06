@@ -87,9 +87,11 @@ gestor_deps() {
   elif command -v zypper >/dev/null 2>&1; then echo zypper
   fi
 }
-# `install.sh --solo-dependencias`: installs them without asking and ends (the GitHub build uses it, as root in each distribution's container)
+# `install.sh --deps-only`: installs them without asking and ends (the GitHub build uses it, as root in each distribution's container)
 solo_deps=""
-[ "${1:-}" = "--solo-dependencias" ] && solo_deps=1
+[ "${1:-}" = "--deps-only" ] && solo_deps=1
+# 2.6.32: the option is English only; refused rather than read as a full install
+[ "${1:-}" = "--solo-dependencias" ] && { echo "install.sh: --solo-dependencias is now --deps-only" >&2; exit 2; }
 if [ "${1:-}" = "--faltan" ]; then
   f=$(faltan_deps)
   [ -z "$f" ] && exit 0
