@@ -5,6 +5,33 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 2.7.5 · El renderizado neuronal propio ya corre la red, cambia en vivo con Neural Forge y se coloca solo
 
+### Atajos de teclado: pocos, claros y sin chocar con los juegos
+
+- De diecisiete atajos quedan nueve, todos con Meta+Mayús y una letra que dice lo que hace: **Meta+Mayús+H** el hub, **D** el 3D, **P** la pastilla, **E** los efectos, **N** el renderizado neuronal y **V** la vista de profundidad (depuración). La generación de cuadros sigue en **Fin** (encender o apagar) y **RePág/AvPág** (más o menos cuadros, de x0 a x6 con Weft y hasta x4 con MAKO), solo con el 3D sobre un juego o un vídeo.
+- Antes se usaban Ctrl+Mayús y los números: KDE los ve como el signo de cada número (en el teclado español Ctrl+/ o Ctrl+( quedaban robados a todas las aplicaciones), Ctrl+Alt+F9 cambia de terminal, e Insert, Supr e Inicio se los quitaban a los juegos. Se quitaron los de profundidad y salida, el tamaño de la pastilla, la vista compacta de profundidad, DLSS o el modelo elegido y las teclas viejas de la pastilla; todo eso sigue en el hub.
+- Los que cambiaste en el hub se conservan; los que tenían la tecla de antes por defecto pasan a la nueva. KDE deja de listar las acciones quitadas.
+- **Efectos (Meta+Mayús+E)** enciende o apaga los efectos de shader de lo que estás viendo: los del juego, los de los vídeos y, en el escritorio 3D completo, ShaderBeam. **Renderizado neuronal (Meta+Mayús+N)** hace lo mismo con el modelo: el del juego, o el paso del visor en vídeos y en el escritorio. Van separados porque cuestan muy distinto y se comparan por separado. Al pulsarlos la pastilla dice «Efectos encendidos/apagados» o «Renderizado neuronal encendido/apagado» unos segundos sin quitarle el ratón al juego; en el escritorio 3D completo lo dice una notificación.
+- Mantener pulsada una tecla ya no enciende y apaga varias veces seguidas.
+- La lista completa está en un solo sitio: Ajustes › Atajos de teclado.
+
+### El 3D completo vuelve a ceder la pantalla a juegos y vídeos (la pastilla no salía)
+
+- Con el seguimiento de cabeza encendido, el servicio relanzaba el visor del escritorio cada segundo y medio (anotaba el seguimiento solo en el proceso hijo y creía que seguía apagado). Eso cerraba la vista de depuración de profundidad a los pocos segundos de abrirla.
+- En uno de esos relanzamientos la orden de cerrar llegó justo al arrancar el visor y se perdió: el visor siguió abierto y el servicio se quedó esperando que se cerrara. Desde entonces ni los juegos ni los vídeos a pantalla completa pasaban a su 3D, y por eso no salía la pastilla. Ahora la señal no se pierde y, si el visor no se va en 5 s, se le vuelve a pedir.
+
+### Efectos del escritorio con vista previa
+
+- En el 3D completo, la página de Efectos del escritorio tiene la raya de vista previa como en juegos y vídeos (ratón o gatillos): a un lado el escritorio tal como llega y al otro con el renderizado neuronal, en vivo.
+
+### La pestaña Gamepad solo con el mando
+
+- La pestaña Gamepad del hub sale solo si lo abriste con el mando (o cuando lo usas con el hub abierto), y tiene su propio icono como las demás.
+
+### Weft en x0 y renderizado neuronal listo en vivo
+
+- Cada juego sin elección propia abre con Weft como generador y sin generar cuadros (x0), sin coste; se sube a x2–x6 desde el menú FG con el juego abierto. Lo que ya habías elegido en cada juego se conserva, y un juego donde MAKO ya generaba sigue con MAKO (elegir MAKO en un juego abierto con Weft pide volver a abrirlo).
+- El complemento de SpatialHub entra en cada juego que puede llevarlo, con el modelo apagado hasta que lo pidas; encenderlo ya no exige volver a abrir el juego. Medido en Raji (DLSS, sin tope de refresco): sin el complemento 66,3 y 66,9 fps; armado y apagado 65,0 y 67,7 fps; no cambia. Neural Forge sigue entrando solo en los juegos donde lo eliges, para no cargar una capa ajena en todos. Sin un ajuste guardado, el renderizado neuronal dentro del juego queda apagado.
+
 ### Profundidad más rápida solo con CPU
 
 - Cuando la red de profundidad corre solo por el procesador (sin tarjeta que la pueda usar), usa el modelo FP32 y una entrada reducida de 252 (la FP16 va muy lenta en CPU): unos 41 ms por mapa en lugar de 186, medido con ONNX Runtime 1.29. Con tarjeta no cambia nada, y `ODYSSEYVK_RED_ENTRADA` sigue mandando si la fijas.
