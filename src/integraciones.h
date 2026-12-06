@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "launch_decision.h"
 #include "ownlist.h"
 
 namespace integ {
@@ -95,6 +96,16 @@ Ajustes efectivo(const Estado &e, const std::string &appid);
    (`makoGenera`: its MAKO profile). It is what goes to linea() */
 Ajustes paraLinea(const Estado &e, const std::string &appid);
 bool makoGenera(const Estado &e, const std::string &appid);
+/* (2.6.17) what launch_decision.h is asked with, for the line and for the launcher alike:
+     - `generatorOf`: who generates that game's frames, from what is kept of it (Weft's choice, MAKO's profile);
+     - `wsiSaid`: what the game's own variables («Otros parámetros», and what its Steam line carries before gamescope) say
+       about gamescope's WSI layer;
+     - `launchInput`: the whole question, from a game's settings.
+   paraLinea leaves the generator in `kGeneratorKey` of what it returns, for recipe(): it is not a setting and is never kept */
+inline constexpr const char *kGeneratorKey = ".generator";
+launchdecision::Generator generatorOf(const Estado &e, const std::string &appid);
+launchdecision::Said wsiSaid(const Ajustes &a);
+launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, launchdecision::Generator generator);
 /* (v1.18) the anticheat because of which that game goes without SpatialHub's layer («EasyAntiCheat», «VAC»...), or empty
    (anticheat.h) */
 std::string sinCapa(const std::string &appid);
@@ -163,7 +174,8 @@ struct Leida {
   std::string migratedLine;  // Original line with only incompatible or duplicate wrappers replaced.
   std::string oldSeparatorCommand;  // Exact custom field an earlier importer could save after the wrapper.
 };
-bool leerLinea(const std::string &linea, Leida &l);
+/* (2.6.17) `generator`: who generates the game's frames, as it decides which sync variable is the line's own (launch_decision.h) */
+bool leerLinea(const std::string &linea, Leida &l, launchdecision::Generator generator = launchdecision::Generator::None);
 
 /* ---- Steam ---- */
 std::string raizSteam();

@@ -5,6 +5,7 @@
        -o /tmp/native -lpthread && /tmp/native   */
 #include "integraciones.h"
 #include "mako.h"
+#include "weft_profile.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -421,6 +422,58 @@ int main(int argc, char **argv) {
     const std::string ln = integ::linea(a, "");
     check(!has(ln, "DXVK_FILTER_DEVICE_NAME=") && !has(ln, "MESA_VK_DEVICE_SELECT="),
           "a saved card other than the 3D monitor's does not move the game", ln);
+  }
+
+  /* (2.6.17) one decision for the line (launch_decision.h): who generates a game's frames decides MAKO and gamescope's way */
+  {
+    using launchdecision::Generator;
+    Estado w;
+    w.todos = integ::deFabrica();
+    integ::fijar(w, "", "gamescope", "1");
+    w.juegos["200"].nfExe = "Woven-Win64-Shipping.exe";
+    w.juegos["210"].nfExe = "Plain-Win64-Shipping.exe";
+    check(integ::generatorOf(w, "200") == Generator::None, "a game nobody generates for");
+    weftprofile::Game chosen;
+    chosen.selected = true;
+    check(weftprofile::store("Woven-Win64-Shipping.exe", chosen) && integ::generatorOf(w, "200") == Generator::Weft && integ::generatorOf(w, "210") != Generator::Weft,
+          "Weft chosen in a game is that game's generator");
+    std::string ln = integ::linea(integ::paraLinea(w, "200"), "");
+    check(has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && !has(ln, "DISABLE_GAMESCOPE_WSI") && !has(ln, "ENABLE_MAKO") && has(ln, "odysseyvk juego"),
+          "Weft inside gamescope: the WSI layer, no MAKO, and the launcher in front", ln);
+    check(integ::leerLinea(ln, r, Generator::Weft) && !r.faltaWsi && r.ajustes["otros"].empty(), "read back for Weft, that line is whole and nothing of it is the user's", r.ajustes["otros"]);
+    check(integ::leerLinea(ln, r) && r.faltaWsi, "read back for another generator, it lacks its variable and is written again");
+    const auto pending = integ::porEscribir(w, {"200", "210"}, {{"200", ln}, {"210", ln}});
+    check(!pending.count("200") && pending.count("210") && has(pending.at("210"), "DISABLE_GAMESCOPE_WSI=1") && !has(pending.at("210"), "__NV_DISABLE_EXPLICIT_SYNC"),
+          "Weft's line is up to date in its game, and is rewritten for Xwayland in one that does not use Weft", pending.count("210") ? pending.at("210") : std::string());
+    const std::string plain = integ::linea(integ::paraLinea(w, "210"), "");
+    check(has(plain, "DISABLE_GAMESCOPE_WSI=1") && has(plain, "ENABLE_MAKO=1") == mako::instalado(), "without Weft: Xwayland, with MAKO asleep if it is installed", plain);
+    const auto stale = integ::porEscribir(w, {"200"}, {{"200", plain}});
+    check(stale.count("200") && stale.at("200") == ln, "a line from before Weft was chosen is written again for the WSI layer", stale.count("200") ? stale.at("200") : std::string());
+    integ::fijar(w, "210", "neural_forge", "1");
+    ln = integ::linea(integ::paraLinea(w, "210"), "");
+    check(has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && !has(ln, "ENABLE_MAKO"), "Neural Forge inside gamescope: the WSI layer, and never MAKO with it", ln);
+    integ::fijar(w, "210", "neural_forge", "0");
+    integ::fijar(w, "210", "hdr_gamescope", "1");
+    ln = integ::linea(integ::paraLinea(w, "210"), "");
+    check(has(ln, "--hdr-enabled") && has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && !has(ln, "ENABLE_MAKO"), "gamescope's HDR: the WSI layer, and never MAKO with it", ln);
+    integ::fijar(w, "210", "hdr_gamescope", "0");
+    integ::fijar(w, "210", "otros", "ENABLE_GAMESCOPE_WSI=1");
+    ln = integ::linea(integ::paraLinea(w, "210"), "");
+    check(integ::wsiSaid(integ::efectivo(w, "210")) == launchdecision::Said::Wsi && !has(ln, "ENABLE_MAKO") && !has(ln, "DISABLE_GAMESCOPE_WSI"),
+          "the game's own ENABLE_GAMESCOPE_WSI=1 keeps the layer, and MAKO out of it", ln);
+    integ::fijar(w, "210", "otros", "");
+    integ::fijar(w, "210", "gamescope", "0");
+    integ::fijar(w, "200", "gamescope", "0");
+    ln = integ::linea(integ::paraLinea(w, "200"), "");
+    check(!has(ln, "ENABLE_MAKO") && !has(ln, "GAMESCOPE_WSI") && !has(ln, "__NV_DISABLE_EXPLICIT_SYNC"), "Weft outside gamescope: no MAKO and nothing of gamescope's", ln);
+    check(has(integ::linea(integ::paraLinea(w, "210"), ""), "ENABLE_MAKO=1") == mako::instalado(), "and another game outside gamescope, with MAKO if it is installed");
+    /* the generator named in the settings is the one the line is made for (what paraLinea leaves there) */
+    integ::Ajustes a = integ::efectivo(w, "");
+    a[integ::kGeneratorKey] = "mako-fg", a["neural_forge"] = "1", a["hdr_gamescope"] = "1";
+    ln = integ::linea(a, "");
+    check(has(ln, "DISABLE_GAMESCOPE_WSI=1") && !has(ln, "__NV_DISABLE_EXPLICIT_SYNC"), "MAKO generating: Xwayland, even with Neural Forge and gamescope's HDR", ln);
+    a[integ::kGeneratorKey] = "lsfg", a["neural_forge"] = "0", a["hdr_gamescope"] = "0";
+    check(has(integ::linea(a, ""), "DISABLE_GAMESCOPE_WSI=1"), "and LSFG the same");
   }
 
   std::filesystem::remove_all(home);

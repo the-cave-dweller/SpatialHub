@@ -5,6 +5,7 @@
 #include "game_command.h"
 #include "paramspropios.h"
 #include "mako.h"   /* (v1.18) MAKO_FG_HOST, the MAKO generator SpatialHub installs */
+#include "weft_profile.h"   /* (2.6.17) whether Weft is a game's generator */
 #include "stores.h"   /* (1.98) the other stores' games */
 
 #include <algorithm>
@@ -90,8 +91,19 @@ bool isGamescopeSyncVariable(const std::string &name, bool hdr) {
    NVIDIA 620.85.02, Neural Forge with its model on the second card): presenting through gamescope's Xwayland
    (DISABLE_GAMESCOPE_WSI=1) the game drew 40-60 fps and the captured gamescope window got 2-3 new frames per second, with or
    without MAKO and with FIFO; without Neural Forge, 60 of 60; through the WSI layer with gamescope's HDR, 41 of 41 and 60 of 60.
-   `hdr` is gamescope's HDR; the result says which sync variable applies (see isGamescopeSyncVariable) */
-bool gamescopeWsiPath(bool hdr, bool neuralForge) { return hdr || neuralForge; }
+   `hdr` is gamescope's HDR; the result says which sync variable applies (see isGamescopeSyncVariable).
+   (2.6.17) And with Weft as the game's generator, which wants the capture whole; with MAKO's or Lossless Scaling's generation
+   in the game, never: one rule for the line, the launcher and the menu (launch_decision.h) */
+bool gamescopeWsiPath(bool hdr, bool neuralForge, launchdecision::Generator generator) {
+  launchdecision::Input in;
+  in.generator = generator, in.hdrGamescope = hdr, in.neuralForge = neuralForge, in.insideGamescope = true;
+  return launchdecision::wsiPath(in);
+}
+/* the generator a line was made for: `.generator`, which paraLinea leaves in what it gives (it is not a setting: it is not kept) */
+launchdecision::Generator generatorIn(const Ajustes &a) {
+  const auto it = a.find(kGeneratorKey);
+  return it == a.end() ? launchdecision::Generator::None : launchdecision::generatorNamed(it->second);
+}
 
 bool outerSyncOverride(const std::string &outer, bool hdr) {
   std::vector<game_command::Word> words;
@@ -497,11 +509,46 @@ bool makoGenera(const Estado &e, const std::string &appid) {
   const mako::Perfil p = mako::leer(exe);
   return p.existe && p.puesta;
 }
+launchdecision::Generator generatorOf(const Estado &e, const std::string &appid) {
+  if (appid.empty()) return launchdecision::Generator::None;
+  const std::string exe = mako::exeDeJuego(appid, exeDe(e, appid));
+  if (exe.empty()) return launchdecision::Generator::None;
+  const bool installed = mako::instalado();
+  const mako::Perfil p = installed ? mako::leer(exe) : mako::Perfil{};
+  return launchdecision::generatorOf(weftprofile::of(exe).selected, installed, p.existe && p.puesta, p.modelo == "lossless-scaling");
+}
+launchdecision::Said wsiSaid(const Ajustes &a) {
+  launchdecision::Said said = launchdecision::Said::Nothing;
+  for (const char *key : {".steam_outer", "otros"}) {
+    const auto it = a.find(key);
+    std::vector<game_command::Word> words;
+    if (it == a.end() || it->second.empty() || !game_command::split(it->second, words)) continue;
+    for (const auto &w : words) {
+      const size_t eq = w.value.find('=');
+      if (game_command::isAssignment(w.value)) said = launchdecision::saidBy(said, w.value.substr(0, eq), w.value.substr(eq + 1));
+    }
+  }
+  return said;
+}
+launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, launchdecision::Generator generator) {
+  const auto on = [&](const char *k) { const auto it = a.find(k); return it != a.end() && it->second == "1"; };
+  launchdecision::Input in;
+  in.generator = generator;
+  in.insideGamescope = on("gamescope");
+  in.hdrGamescope = in.insideGamescope && on("hdr_gamescope");
+  in.neuralForge = on("neural_forge");
+  in.anticheat = !sinCapa(appid).empty();
+  in.makoInstalled = mako::instalado();
+  in.said = in.insideGamescope ? wsiSaid(a) : launchdecision::Said::Nothing;
+  return in;
+}
+/* (2.6.17) ENABLE_MAKO as launch_decision.h says: without gamescope, set, unless Weft generates this game's frames; with
+   gamescope, generating or asleep in x0 only where the game goes through Xwayland, and never with the WSI layer */
 Ajustes paraLinea(const Estado &e, const std::string &appid) {
   Ajustes a = efectivo(e, appid);
-  if (!mako::instalado()) a["mako"] = "0";
-  else if (a["gamescope"] != "1") a["mako"] = "1";
-  else a["mako"] = makoGenera(e, appid) || sinCapa(appid).empty() ? "1" : "0";   /* (v1.53) x0: in the game, generating nothing */
+  const launchdecision::Generator generator = generatorOf(e, appid);
+  a["mako"] = launchdecision::decide(launchInput(a, appid, generator)).makoLoaded ? "1" : "0";
+  a[kGeneratorKey] = launchdecision::name(generator);
   return a;
 }
 
@@ -718,7 +765,7 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
      «encoding=hdr10-pq-packed»), where without it it crashed after 13 s. The variable is the NVIDIA driver's: the others do
      not look at it */
   const std::string otherVars = val("otros");
-  const bool wsiGs = gs && gamescopeWsiPath(hdrGs, si("neural_forge"));
+  const bool wsiGs = gs && gamescopeWsiPath(hdrGs, si("neural_forge"), generatorIn(a));
   bool syncOverride = gs && outerSyncOverride(r.steamOuter, wsiGs);
   std::vector<game_command::Word> extra;
   if (game_command::split(otherVars, extra)) {
@@ -752,7 +799,9 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
   /* With Neural Forge, the wrapper can retry a game without it after a driver failure. */
   /* (v1.25) and with MAKO installed: ENABLE_MAKO is set or removed there on launching (frame generation is turned on and
      off in its menu, and this line is only written with Steam closed) */
-  r.gameWrapper = si("neural_forge") || mako::instalado() || native;
+  /* (2.6.17) and with Weft, whose game is launched without MAKO and through gamescope's layer whatever this line said when
+     it was written */
+  r.gameWrapper = si("neural_forge") || mako::instalado() || native || generatorIn(a) == launchdecision::Generator::Weft;
   if (r.gameWrapper) delante.push_back(game_command::kSavedInvocation);
   if (si("vkdaedalus_run")) delante.push_back("vkdaedalus-run");
   std::string custom = val("comando");
@@ -791,7 +840,7 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
   return steamLine(recipe(a, nfExe, nfGpu, makoEscala));
 }
 
-static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter) {
+static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, launchdecision::Generator generator) {
   l = Leida{};
   std::vector<game_command::Word> t;
   if (!game_command::split(lin, t)) return false;
@@ -1023,8 +1072,8 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter) {
   if (dxvkHdr && !hdrVar) otrosVars.push_back("DXVK_HDR=1");
   if (wayland && !(hdrVar && !enGamescope)) otrosVars.push_back("PROTON_ENABLE_WAYLAND=1");
   if (enGamescope) a["hdr_gamescope"] = gsHdr ? "1" : "0";
-  /* as in linea(): with gamescope's HDR or Neural Forge it goes with the WSI layer */
-  const bool wsiGs = enGamescope && gamescopeWsiPath(gsHdr, a["neural_forge"] == "1");
+  /* as in linea(): with gamescope's HDR, Neural Forge or Weft it goes with the WSI layer; with MAKO generating, never */
+  const bool wsiGs = enGamescope && gamescopeWsiPath(gsHdr, a["neural_forge"] == "1", generator);
   const bool syncOverride = wsiGs ? namesNvSync : namesWsiSync;
   if (sinWsi && (!enGamescope || wsiGs)) otrosVars.push_back("DISABLE_GAMESCOPE_WSI=1");
   if (sinSync && !wsiGs) otrosVars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
@@ -1054,7 +1103,7 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter) {
   return true;
 }
 
-bool leerLinea(const std::string &lin, Leida &l) { return readSteamLine(lin, l, true); }
+bool leerLinea(const std::string &lin, Leida &l, launchdecision::Generator generator) { return readSteamLine(lin, l, true, generator); }
 
 /* ---- Steam ---- */
 std::string raizSteam() {
@@ -1879,7 +1928,7 @@ static bool repairSeenGamescope(const Ajustes &global, Juego &game, const std::s
   if (custom.find("gamescope") == std::string::npos || game.propios.count(".steam_outer")) return false;
   Leida current, former;
   if (!leerLinea(game.lineaSteam, current) || current.ajustes.at("gamescope") != "1" || current.ajustes.at(".steam_outer").empty() ||
-      !readSteamLine(game.lineaSteam, former, false) || former.ajustes.at("comando") != custom) return false;
+      !readSteamLine(game.lineaSteam, former, false, launchdecision::Generator::None) || former.ajustes.at("comando") != custom) return false;
 
   // In this old layout editing "otros" edited the environment of Gamescope itself.
   // Move that edit only when the entire former group can be identified word for word.
@@ -1946,14 +1995,16 @@ bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::m
       continue;
     }
     cambio = true;
+    /* (2.6.17) both lines read for the generator the game has now: what differs between them is what was changed from outside */
+    const launchdecision::Generator generator = generatorOf(e, id);
     Leida nueva;
-    if (!leerLinea(cur, nueva)) {
+    if (!leerLinea(cur, nueva, generator)) {
       /* it cannot be read: it is left as it is */
       j.propia = true, j.visto = true, j.lineaSteam = cur;
       continue;
     }
     Leida vieja;
-    const bool hayVieja = j.visto && !j.propia && leerLinea(j.lineaSteam, vieja);
+    const bool hayVieja = j.visto && !j.propia && leerLinea(j.lineaSteam, vieja, generator);
     for (const auto &[k, v] : nueva.ajustes) {
       /* only what changed from outside: the rest stays as it was (everybody's, or what is pending to be written) */
       if (hayVieja)
@@ -2001,8 +2052,10 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
     const std::string cur = s == steam.end() ? std::string() : s->second;
     const Recipe wanted = recipeOf(e, id);
     const std::string quiero = steamLine(wanted);
+    /* (2.6.17) read for the generator the wanted one was made for: a line left on the other way of presenting lacks its variable */
+    const launchdecision::Generator generator = generatorOf(e, id);
     Leida l;
-    if (!leerLinea(cur, l)) {
+    if (!leerLinea(cur, l, generator)) {
       /* one that cannot be read is only stepped on if it was already seen and asked to be carried (`comoTodos`, «Usar la de
          SpatialHub») */
       const auto it = e.juegos.find(id);
@@ -2013,6 +2066,7 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
        touched (even if Steam's is in another order or carries an extra `env`) */
     Ajustes comoEsta = efectivo(e, "");
     for (const auto &[k, v] : l.ajustes) comoEsta[k] = v;
+    comoEsta[kGeneratorKey] = launchdecision::name(generator);
     /* (v1.18) except the one that carries gamescope without DISABLE_GAMESCOPE_WSI=1: it says the same as the wanted one,
        but it is the one that brings gamescope down, and it has to be written with the variable */
     if (!l.faltaWsi && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) {

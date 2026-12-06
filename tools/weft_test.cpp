@@ -19,6 +19,10 @@
      weft_test profile
          no card: what is kept of Weft in each game (src/weft_profile.h) is written and read back in the HOME given (a temporary
          one), and the launcher's question, whether MAKO stays out of a game, answers by the model alone
+     weft_test launch
+         no card: how a game is launched (src/launch_decision.h), for every combination of who generates its frames, gamescope,
+         its HDR, Neural Forge, an anticheat, MAKO installed or not, x0 allowed or not and what the game's own variables say
+         about gamescope's layer. It fails if MAKO and gamescope's WSI layer ever meet, and on each rule it was written from
      weft_test pacing
          no card: the moments each generated frame is shown at (src/fg_pacing.h, what FgVideo follows), against a simulated
          screen presenting in FIFO and in Mailbox, for several sources, multipliers and refreshes. It fails if a picture
@@ -33,6 +37,7 @@
 #include "../src/fg_pacing.h"
 #include "../src/fgvideo.h"
 #include "../src/weft_profile.h"
+#include "../src/launch_decision.h"
 
 #include <algorithm>
 #include <chrono>
@@ -779,11 +784,114 @@ int viewer(int w, int h, double hz, double fps) {
   std::printf(bad ? "viewer: FAILED\n" : "viewer: ok\n");
   return bad ? 1 : 0;
 }
+/* how a game is launched (launch_decision.h): every combination against the rules, and the cases that were measured by name */
+int launch() {
+  using namespace launchdecision;
+  int bad = 0, seen = 0;
+  const auto fail = [&](const Input &in, const char *rule) {
+    bad++;
+    std::printf("FAIL  %s  [%s%s%s%s%s%s%s said=%d]\n", rule, name(in.generator), in.insideGamescope ? " gamescope" : "", in.hdrGamescope ? " hdr" : "",
+                in.neuralForge ? " neural-forge" : "", in.anticheat ? " anticheat" : "", in.makoInstalled ? "" : " no-mako", in.asleepAllowed ? "" : " no-x0", (int)in.said);
+  };
+  for (const Generator g : {Generator::None, Generator::Weft, Generator::MakoFg, Generator::Lsfg})
+    for (int bits = 0; bits < 64; bits++)
+      for (const Said said : {Said::Nothing, Said::Wsi, Said::Xwayland}) {
+        Input in;
+        in.generator = g, in.said = said;
+        in.insideGamescope = bits & 1, in.hdrGamescope = bits & 2, in.neuralForge = bits & 4, in.anticheat = bits & 8, in.makoInstalled = bits & 16, in.asleepAllowed = bits & 32;
+        const Decision d = decide(in);
+        seen++;
+        const bool gen = inGame(g) && in.makoInstalled;   /* without MAKO there is nothing to generate with in the game */
+        /* the rule everything else serves */
+        if (d.makoLoaded && d.path == Path::Wsi) fail(in, "MAKO and gamescope's WSI layer in the same game");
+        if (d.makoLoaded && !in.makoInstalled) fail(in, "MAKO loaded where it is not installed");
+        if (g == Generator::Weft && (d.makoLoaded || d.x0)) fail(in, "MAKO in a game whose frames Weft generates");
+        if (d.x0 && (!d.makoLoaded || g != Generator::None || in.anticheat || !in.asleepAllowed)) fail(in, "x0 where MAKO is out, generates, or may not sleep");
+        if (d.neuralForgeKept != in.neuralForge) fail(in, "Neural Forge taken out, or put in");
+        if (!in.insideGamescope) {
+          if (d.path != Path::Direct || d.sync != Sync::None || d.notes || d.hdrKept) fail(in, "something of gamescope's outside gamescope");
+          if (d.makoLoaded != (in.makoInstalled && g != Generator::Weft)) fail(in, "outside gamescope MAKO goes in, except with Weft");
+          continue;
+        }
+        if (d.path == Path::Direct) fail(in, "no way of presenting inside gamescope");
+        if (said != Said::Nothing) {
+          if (d.path != (said == Said::Wsi ? Path::Wsi : Path::Xwayland) || d.sync != Sync::None) fail(in, "the game's own variables do not rule");
+        } else {
+          if (d.sync != (d.path == Path::Wsi ? Sync::NvDisableExplicitSync : Sync::DisableGamescopeWsi)) fail(in, "the variable is not its way's");
+          if (gen && d.path != Path::Xwayland) fail(in, "MAKO or LSFG generating, and not through Xwayland");
+          if (!gen && (g == Generator::Weft || in.neuralForge || in.hdrGamescope) && d.path != Path::Wsi) fail(in, "Weft, Neural Forge or gamescope's HDR, and not through the WSI layer");
+          if (!gen && g != Generator::Weft && !in.neuralForge && !in.hdrGamescope && d.path != Path::Xwayland) fail(in, "nothing asks for the WSI layer, and it is used");
+          if (gen && !d.makoLoaded) fail(in, "MAKO generates in the game and is not loaded");
+        }
+        if (d.path == Path::Xwayland && g == Generator::None && d.makoLoaded != (in.makoInstalled && in.asleepAllowed && !in.anticheat)) fail(in, "x0 through Xwayland");
+        if (d.hdrKept != (in.hdrGamescope && d.path == Path::Wsi)) fail(in, "gamescope's HDR kept without its layer, or lost with it");
+        if (((d.notes & kNeuralForgeStarvedOnXwayland) != 0) != (in.neuralForge && d.path == Path::Xwayland)) fail(in, "the Neural Forge note");
+        if (((d.notes & kHdrLostOnXwayland) != 0) != (in.hdrGamescope && d.path == Path::Xwayland)) fail(in, "the HDR note");
+        if (((d.notes & kMakoOutOnWsi) != 0) != (d.path == Path::Wsi && in.makoInstalled && g != Generator::Weft)) fail(in, "the note of MAKO left out by the layer");
+        if (wsiPath(in) != (d.path == Path::Wsi)) fail(in, "wsiPath says another thing");
+      }
+  /* by name: the cases that were measured */
+  const auto expect = [&](const char *what, bool ok) {
+    if (!ok) bad++;
+    std::printf("%s  %s\n", ok ? "ok   " : "FAIL ", what);
+  };
+  Input in;
+  in.insideGamescope = true;
+  Decision d = decide(in);
+  expect("gamescope, nothing else: Xwayland with DISABLE_GAMESCOPE_WSI and MAKO asleep in x0", d.path == Path::Xwayland && d.sync == Sync::DisableGamescopeWsi && d.makoLoaded && d.x0 && !d.notes);
+  in.neuralForge = true, d = decide(in);
+  expect("Neural Forge (NINJA GAIDEN 2): the WSI layer with __NV_DISABLE_EXPLICIT_SYNC, and MAKO out", d.path == Path::Wsi && d.sync == Sync::NvDisableExplicitSync && !d.makoLoaded && d.notes == kMakoOutOnWsi);
+  in.generator = Generator::MakoFg, d = decide(in);
+  expect("Neural Forge and MAKO FG (Raji): Xwayland, MAKO loaded, Neural Forge kept and its capture warned about",
+         d.path == Path::Xwayland && d.makoLoaded && !d.x0 && d.neuralForgeKept && d.notes == kNeuralForgeStarvedOnXwayland);
+  in.generator = Generator::Weft, d = decide(in);
+  expect("Neural Forge and Weft: the WSI layer, no MAKO, nothing to warn about", d.path == Path::Wsi && !d.makoLoaded && d.neuralForgeKept && !d.notes);
+  in = Input{}, in.insideGamescope = true, in.generator = Generator::Weft, d = decide(in);
+  expect("Weft alone inside gamescope: the WSI layer", d.path == Path::Wsi && d.sync == Sync::NvDisableExplicitSync && !d.makoLoaded);
+  in.generator = Generator::Lsfg, in.hdrGamescope = true, d = decide(in);
+  expect("LSFG with gamescope's HDR: Xwayland, and the HDR is said to be lost", d.path == Path::Xwayland && d.makoLoaded && !d.hdrKept && d.notes == kHdrLostOnXwayland);
+  in.generator = Generator::None, d = decide(in);
+  expect("gamescope's HDR alone: the WSI layer, HDR kept, MAKO out", d.path == Path::Wsi && d.hdrKept && !d.makoLoaded);
+  in = Input{}, in.insideGamescope = true, in.anticheat = true, d = decide(in);
+  expect("an anticheat inside gamescope: MAKO out unless it generates", !d.makoLoaded && !d.x0);
+  in.generator = Generator::MakoFg, d = decide(in);
+  expect("and with MAKO FG chosen in it, loaded", d.makoLoaded && !d.x0 && d.path == Path::Xwayland);
+  in = Input{}, in.insideGamescope = true, in.generator = Generator::MakoFg, in.said = Said::Wsi, d = decide(in);
+  expect("the game's own ENABLE_GAMESCOPE_WSI=1 with MAKO FG: the layer rules, and MAKO stays out", d.path == Path::Wsi && d.sync == Sync::None && !d.makoLoaded && (d.notes & kMakoOutOnWsi));
+  in = Input{}, in.generator = Generator::MakoFg, in.makoInstalled = false, in.insideGamescope = true, in.neuralForge = true, d = decide(in);
+  expect("MAKO FG chosen and MAKO gone: as with nobody generating", d.path == Path::Wsi && !d.makoLoaded && !d.notes);
+  /* who generates, from what is kept of the game */
+  expect("generatorOf: Weft's choice goes first; MAKO's model only where MAKO generates",
+         generatorOf(true, true, true, false) == Generator::Weft && generatorOf(false, true, true, false) == Generator::MakoFg && generatorOf(false, true, true, true) == Generator::Lsfg &&
+             generatorOf(false, true, false, true) == Generator::None && generatorOf(false, false, true, false) == Generator::None && generatorNamed(name(Generator::Lsfg)) == Generator::Lsfg);
+  /* the game's own variables */
+  expect("saidBy: the off variable rules, whatever its value and its order",
+         saidBy(Said::Nothing, "DISABLE_GAMESCOPE_WSI", "0") == Said::Xwayland && saidBy(Said::Xwayland, "ENABLE_GAMESCOPE_WSI", "1") == Said::Xwayland &&
+             saidBy(Said::Nothing, "ENABLE_GAMESCOPE_WSI", "1") == Said::Wsi && saidBy(Said::Nothing, "ENABLE_GAMESCOPE_WSI", "0") == Said::Xwayland &&
+             saidBy(Said::Wsi, "__NV_DISABLE_EXPLICIT_SYNC", "1") == Said::Wsi);
+  /* the running game, read back, and what can be turned on in it */
+  const std::map<std::string, std::string> wsi{{"GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0"}, {"ENABLE_GAMESCOPE_WSI", "1"}, {"__NV_DISABLE_EXPLICIT_SYNC", "1"}, {"DISABLE_MAKO", "1"}, {"NEURAL_FORGE_ENABLE", "1"}};
+  const std::map<std::string, std::string> xwl{{"GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0"}, {"ENABLE_GAMESCOPE_WSI", "1"}, {"DISABLE_GAMESCOPE_WSI", "1"}, {"ENABLE_MAKO", "1"}};
+  const std::map<std::string, std::string> plain{{"HOME", "/home/someone"}, {"ENABLE_MAKO", "1"}};
+  const Launched a = launched(wsi), b = launched(xwl), c = launched(plain), none = launched({});
+  expect("launched: the WSI layer, without MAKO and with Neural Forge", a.known && a.insideGamescope && a.path == Path::Wsi && a.makoOut && a.neuralForge);
+  expect("launched: Xwayland with MAKO", b.known && b.insideGamescope && b.path == Path::Xwayland && !b.makoOut && !b.neuralForge);
+  expect("launched: outside gamescope", c.known && !c.insideGamescope && c.path == Path::Direct && !c.makoOut);
+  expect("launched: an environment that could not be read is not known", !none.known);
+  expect("blocked: Weft and off are always allowed", blocked(a, Generator::Weft, false) == Blocked::No && blocked(a, Generator::None, false) == Blocked::No && blocked(none, Generator::Weft, false) == Blocked::No);
+  expect("blocked: MAKO FG and LSFG, never in a game launched through the WSI layer",
+         blocked(a, Generator::MakoFg, false) == Blocked::WsiPath && blocked(a, Generator::Lsfg, true) == Blocked::WsiPath);
+  expect("blocked: nor where MAKO's layer is not in the game", blocked(b, Generator::MakoFg, false) == Blocked::MakoNotLoaded && blocked(none, Generator::Lsfg, false) == Blocked::MakoNotLoaded);
+  expect("blocked: allowed through Xwayland, or outside gamescope, with MAKO in the game", blocked(b, Generator::MakoFg, true) == Blocked::No && blocked(c, Generator::Lsfg, true) == Blocked::No);
+  std::printf("launch: %d combinations, %s\n", seen, bad ? "FAILED" : "ok");
+  return bad ? 1 : 0;
+}
 }  // namespace
 
 int main(int argc, char **argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   if (mode == "pacing") return pacing();
+  if (mode == "launch") return launch();
   if (mode == "profile") {
     weftprofile::Game g;
     g.selected = true, g.on = false, g.multiplier = 3, g.justInTime = true, g.target = 2;
