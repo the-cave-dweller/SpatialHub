@@ -1,4 +1,5 @@
-/* mpv plays wallpaper and screensaver media. The viewer uploads the latest CPU frame. */
+/* mpv plays wallpaper and screensaver media. The viewer uploads the latest CPU frame.
+   (2.8.5) libmpv is loaded on the first use, so the core does not need it to start. */
 #pragma once
 
 #include <cstdint>
@@ -16,6 +17,9 @@ public:
   ~WallVideo();
   WallVideo(const WallVideo &) = delete;
   WallVideo &operator=(const WallVideo &) = delete;
+
+  /* libmpv can be loaded (it is loaded once, on the first call); `why` says why not. */
+  static bool available(std::string *why = nullptr);
 
   /* Queue a file, looping or holding its last frame. A successful open means
      mpv accepted the request; the first successful take delivers the pixels. */

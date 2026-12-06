@@ -147,6 +147,9 @@ if [[ "$distro" == arch ]]; then
   if ! grep -Fxq qt6-multimedia "$work/core.deps"; then
     printf '%s\n' 'optdepend = qt6-multimedia: video wallpapers and lock screen playback' >> "$work/core.extra"
   fi
+  # (2.8.5) libmpv is opened at run time, so mpv is optional: `spatialhub play` and the wallpaper and screen saver videos.
+  grep -Fxq mpv "$work/core.deps" && { echo "The core links libmpv again: mpv must stay optional" >&2; exit 1; }
+  printf '%s\n' 'optdepend = mpv: spatialhub play, and wallpaper and screen saver videos in the viewer' >> "$work/core.extra"
   for plugin in "${recommended_plugins[@]}"; do printf 'optdepend = %s\n' "$plugin" >> "$work/core.extra"; done
   : > "$work/workshop.extra"
   make_arch spatialhub "A 3D and depth runtime for the Linux desktop" "$root" "$name" "$work/core.deps" "$work/core.extra"

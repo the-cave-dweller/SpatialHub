@@ -13,6 +13,7 @@
 #include "util.h"
 #include "video_regions.h"
 #include "wallpaper.h"
+#include "wallvideo.h"
 #include "wm.h"
 #ifdef HAVE_CAPTURE
 #include "capture.h"
@@ -691,7 +692,7 @@ void Session::Impl::bus() {
   double panelsAt = -60.0, effectsAt = -10.0, wobblyAt = -10.0;
   double wallpaperAt = -60.0;
   std::string referencePath;
-  wallpaper::depth(connector, true);   /* the desktop's wallpaper leaves the videos of two images to us; on leaving, it plays them again, flat */
+  wallpaper::depth(connector, true, WallVideo::available());   /* the desktop's wallpaper leaves the videos of two images to us; on leaving, it plays them again, flat */
   while (!quit.load()) {
     while (sd_bus_process(bus, nullptr) > 0) {}
     const double now = clockNow();

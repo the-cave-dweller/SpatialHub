@@ -281,12 +281,7 @@ std::string systemPicture(const std::string &connector, const DisplayKeys &keys)
   return pictureOf(a == std::string::npos ? std::string() : said.substr(a + 1, b == std::string::npos ? b : b - a - 1));
 }
 
-void depth(const std::string &connector, bool on) {
-#ifdef HAVE_MPV
-  constexpr bool hasStereoDecoder = true;
-#else
-  constexpr bool hasStereoDecoder = false;
-#endif
+void depth(const std::string &connector, bool on, bool hasStereoDecoder) {
   int x = 0, y = 0;
   if (placeOf(connector, x, y)) evaluate(depthScript(x, y, on, hasStereoDecoder), nullptr);
 }

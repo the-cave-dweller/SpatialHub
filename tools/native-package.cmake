@@ -33,8 +33,9 @@ if(SPATIALHUB_PACKAGE STREQUAL workshop)
   set(CPACK_RPM_PACKAGE_REQUIRES "spatialhub = ${CPACK_PACKAGE_VERSION}-${CPACK_RPM_PACKAGE_RELEASE}")
 else()
   set(CPACK_DEBIAN_PACKAGE_DEPENDS "curl, ffmpeg, pkexec, udev, xdg-utils, zstd")
-  set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qml6-module-qtmultimedia, ${SPATIALHUB_RECOMMENDED_PLUGINS_TEXT}")
+  # (2.8.5) mpv is not linked: `spatialhub play` runs the player and the viewer opens libmpv when a wallpaper video needs it.
+  set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "mpv, qml6-module-qtmultimedia, ${SPATIALHUB_RECOMMENDED_PLUGINS_TEXT}")
   set(CPACK_RPM_PACKAGE_REQUIRES "curl, /usr/bin/ffmpeg, /usr/bin/pkexec, xdg-utils, zstd")
   # CPACK_RPM_PACKAGE_RECOMMENDS needs CMake 4.1; the spec tag works with every version.
-  set(CPACK_RPM_SPEC_MORE_DEFINE "Recommends: ${SPATIALHUB_RECOMMENDED_PLUGINS_TEXT}")
+  set(CPACK_RPM_SPEC_MORE_DEFINE "Recommends: mpv, ${SPATIALHUB_RECOMMENDED_PLUGINS_TEXT}")
 endif()

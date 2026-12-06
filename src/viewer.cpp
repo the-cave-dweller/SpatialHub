@@ -2,7 +2,6 @@
 
 #include "glutil.h"
 #include "lens.h"
-#include "mpvsrc.h"
 #ifdef HAVE_CAPTURE
 #include "capture.h"
 #include "glimport.h"
@@ -29,7 +28,6 @@ static void glfwError(int code, const char *desc) { std::fprintf(stderr, "[glfw 
 
 struct Ui {
   WeaveTuning tune{};
-  MpvSrc *mpv = nullptr;
   bool warned = false;
   bool sizeWarned = false;
   bool quit = false;
@@ -53,32 +51,6 @@ static void onKey(GLFWwindow *win, int key, int, int action, int) {
     return;
   }
   tuningKey(ui->tune, key, &tag);
-  if (ui->mpv) {
-    switch (key) {
-      case GLFW_KEY_SPACE:
-        ui->mpv->togglePause();
-        tag = "pausa";
-        break;
-      case GLFW_KEY_MINUS:
-        ui->mpv->seek(ui->mpv->time() - 5.0);
-        tag = "-5 s";
-        break;
-      case GLFW_KEY_EQUAL:
-        ui->mpv->seek(ui->mpv->time() + 5.0);
-        tag = "+5 s";
-        break;
-      case GLFW_KEY_LEFT_BRACKET:
-        ui->mpv->frameStep(-1);
-        tag = "cuadro -";
-        break;
-      case GLFW_KEY_RIGHT_BRACKET:
-        ui->mpv->frameStep(1);
-        tag = "cuadro +";
-        break;
-      default:
-        break;
-    }
-  }
   if (tag) printTuning(*ui, tag);
 }
 
@@ -195,8 +167,7 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
   glfwSetKeyCallback(win, onKey);
 
   TestSrc test;
-  MpvSrc mpv;
-  bool haveTest = false, haveMpv = false;
+  bool haveTest = false;
 #ifdef HAVE_CAPTURE
   WindowCapture cap;
   GpuImporter imp;
@@ -207,20 +178,6 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
     haveTest = test.init(&err);
     if (!haveTest) std::fprintf(stderr, "[error] patron de prueba: %s\n", err.c_str());
     test.createFbo(W, H);
-  } else if (kind == SourceKind::Mpv) {
-    haveMpv = mpv.init(&err);
-    if (!haveMpv) {
-      std::fprintf(stderr, "[error] mpv: %s\n", err.c_str());
-      weave.destroy();
-      glfwDestroyWindow(win);
-      rig.shutDown();
-      glfwTerminate();
-      return 1;
-    }
-    mpv.createFbo(W, H);
-    ui.mpv = &mpv;
-    if (!mpv.load(opts.file, &err)) std::fprintf(stderr, "[error] %s\n", err.c_str());
-    std::printf("[mpv] %s\n", opts.file.c_str());
 #ifdef HAVE_CAPTURE
   } else if (kind == SourceKind::Capture) {
     if (!imp.init(&err)) {
@@ -240,7 +197,7 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
       return 1;
     }
     haveCap = true;
-    /* the compositor's frame has row 0 at the top (Wayland convention), the opposite of mpv's texture */
+    /* the compositor's frame has row 0 at the top (Wayland convention), the opposite of the test pattern's texture */
     weave.setSrcFlipY(0);
     std::printf("[captura] pidiendo el flujo de la ventana %s\n", opts.captureUuid.c_str());
 #endif
@@ -248,7 +205,6 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
 
   std::printf("\n  teclas  ESC salir · 3 2D/3D · F invertir profundidad · ←/→ fase · RePag/SavPg paso de lente\n"
               "          ↑/↓ crosstalk · , . pendiente de filtro · 9/0 convergencia · 8 reiniciar ajuste\n");
-  if (kind == SourceKind::Mpv) std::printf("          espacio pausa · - = saltar 5 s · [ ] cuadro a cuadro\n\n");
 #ifdef HAVE_CAPTURE
   if (kind == SourceKind::Capture)
     std::printf("          ventana capturada: si la cierras o pierdes el foco, ESC para volver al escritorio\n\n");
@@ -309,12 +265,6 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
         if (!cap.streamCreated()) std::fprintf(stderr, "[captura] %s\n", cap.describe().c_str());
       }
 #endif
-    } else if (kind == SourceKind::Mpv && haveMpv) {
-      tex = mpv.render();
-      if (now - lastPoll > 0.25) {
-        lastPoll = now;
-        mpv.poll();
-      }
     }
     if (tex) {
       weave.refreshCorners();
@@ -328,7 +278,7 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
       glReadPixels(0, 0, pw, ph, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
       saveRgbaFlipped(opts.dumpPath + "-trama.png", pw, ph, buf.data());
       if (kind != SourceKind::Capture) {
-        GLuint srcFbo = (kind == SourceKind::Test) ? test.fboId() : mpv.fboId();
+        GLuint srcFbo = test.fboId();
         glBindFramebuffer(GL_READ_FRAMEBUFFER, srcFbo);
         glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, buf.data());
         glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
@@ -348,7 +298,6 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
   }
 
   if (kind == SourceKind::Test) test.destroy();
-  if (kind == SourceKind::Mpv) mpv.destroy();
 #ifdef HAVE_CAPTURE
   if (haveCap) {
     cap.stop();

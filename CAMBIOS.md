@@ -3,6 +3,14 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.8.5 · `spatialhub play` abre mpv y el servicio lo pone en 3D
+
+- `spatialhub play ARCHIVO` (y «Abrir con SpatialHub» del gestor de archivos) ya no usa el reproductor interno por OpenGL: abre **mpv** a pantalla completa y sin bordes en el monitor 3D, con decodificación por GPU y HDR hacia el compositor donde mpv lo admite, y el servicio pone esa ventana en 3D en el acto, como cualquier vídeo: sin tarjeta, con la profundidad, el relieve y Weft de Vídeos. Si el servicio no estaba en marcha, lo arranca (con systemd o sin él). La orden termina cuando se cierra mpv.
+- El formato lo decide el visor en los primeros segundos; `--sbs` o `--tb` lo fijan, y `--output` elige otro monitor.
+- Sin mpv instalado, un aviso dice cómo instalarlo. mpv pasa a ser un paquete recomendado u opcional en todas las distribuciones, no obligatorio.
+- `play --legacy` no hacía nada visible; ahora se rechaza y dice dónde poner el modo heredado (Ajustes › General o `spatialhub ctl legacy on`).
+- Por dentro: el núcleo ya no enlaza libmpv. Los vídeos de fondo y de salvapantallas del visor la abren solo cuando la necesitan. Al arrancar se cargan 123 bibliotecas en vez de 288, y empezar una orden pasa de ~52 ms a ~14 ms.
+
 ## Versión 2.8.0 · Complementos: un núcleo más ligero y lo demás aparte
 
 Primer paso para separar SpatialHub en un núcleo y complementos que se instalan o se quitan cuando quieras.

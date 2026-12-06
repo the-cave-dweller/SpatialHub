@@ -123,7 +123,8 @@ struct ViewerOpts {
   int segundos = 0;      /* exit by itself after N seconds (for sequences and tests) */
 };
 
-enum class SourceKind { Test, Mpv, Capture };
+/* (2.8.5) files are no longer played here: `spatialhub play` hands them to mpv and the service captures its window */
+enum class SourceKind { Test, Capture };
 
 int runViewer(const ViewerOpts &opts, SourceKind kind);      /* OpenGL path  */
 int runViewerVk(const ViewerOpts &opts, SourceKind kind);    /* Vulkan path  */

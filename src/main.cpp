@@ -141,6 +141,7 @@
 #include "plugin_actions.h"     /* (2.8.0) */
 #include "plugin_catalog.h"     /* (2.8.0) */
 #include "service_children.h"   /* (2.8.0) */
+#include "play_claim.h"         /* (2.8.5) */
 
 static const char *rotW(int r) {
   const char *w = Panel::rotationWord(r);
@@ -152,7 +153,7 @@ static constexpr char kUsage[] = R"help(SpatialHub · glasses-free 3D on the Sam
 Usage: spatialhub COMMAND [OPTIONS]
 
   settings [--games]             Open or close the hub
-  play FILE                       Play a side-by-side video in 3D
+  play [--sbs|--tb] FILE          Play a video in mpv; the service shows it in 3D
   displays                        List connected displays and their capabilities
   doctor                          Check the lens, scaler, IR camera, output and permissions
   environment                     Show supported desktop integration
@@ -220,7 +221,7 @@ Viewer options:
   --no-lens / --no-scaler         Leave the lens or scaler alone
   --2d                            Start in 2D passthrough
   --tb                            Use top-bottom video instead of side-by-side
-  --hwdec MODE                    mpv decoding mode: auto, nvdec, no
+  --hwdec MODE                    play: mpv decoding mode (default auto-safe; nvdec, no...)
   --eye-x/--eye-y/--eye-z CM       Eye position; default 0, 8.39, 65.11 cm
   --track                         Track the head with the monitor camera
   --track-dev DEV / --track-model ONNX / --track-calib-dir DIR
@@ -242,8 +243,8 @@ Viewer options:
   --gl                             Use the legacy OpenGL viewer
 
 Viewer keys: Esc exit, 3 toggle 3D, F invert depth, arrows adjust lens and crosstalk,
-comma/period adjust filter, 9/0 convergence, 8 reset, Space pause, -/= seek 5 s,
-[/] step by frame. Vulkan also supports Ctrl+Shift+1..6 for hub controls and 7/8 for pill size.
+comma/period adjust filter, 9/0 convergence, 8 reset. Vulkan also supports Ctrl+Shift+1..6 for hub
+controls and 7/8 for pill size. In play, mpv keeps its own keys.
 )help";
 
 static std::string flag(int argc, char **argv, const char *name) {
@@ -2958,6 +2959,133 @@ static int cmdService(int argc, char **argv) {
   }
   std::fprintf(stderr, "usage: spatialhub service status|start|stop|restart|enable|disable|log [-f]\n");
   return 2;
+}
+
+/* ---- (2.8.5) `spatialhub play FILE`: the file goes to mpv, and the service shows its window in 3D ----
+   Rodolfo's decision: the in-process libmpv/OpenGL player is gone, so the core no longer links libmpv. The service already
+   captures any full-screen video window; this command starts it if needed, opens mpv full screen on the 3D monitor and
+   claims that window (play_claim.h), so it goes to 3D at once, with the video settings (depth, relief, Weft), as if the
+   user had opened the video. It is also the «Open with» handler (odysseyvk-play.desktop). It returns when mpv exits. */
+static pid_t g_playChild = -1;
+static void forwardToPlayer(int sig) {
+  if (g_playChild > 0) ::kill(g_playChild, sig);
+}
+
+/* the 3D monitor's connector: the service's choice, else the first confirmed 3D display */
+static std::string playOutput() {
+  if (service::active()) {
+    const auto hub = ajuste::leerEstadoHub();
+    const auto at = hub.find("pantalla");
+    if (at != hub.end() && !at->second.empty() && at->second.front() != '(') return at->second;
+  }
+  for (const pantallas::Pantalla &p : pantallas::lista())
+    if (p.clase == pantallas::Con3D && !p.conector.empty()) return p.conector;
+  return {};
+}
+
+static int cmdPlay(int argc, char **argv, char *self) {
+  std::string file, output, hwdec, mode;
+  for (int i = 0; i < argc; i++) {
+    const std::string a = argv[i];
+    auto value = [&](std::string &into) {
+      if (i + 1 >= argc) return false;
+      into = argv[++i];
+      return true;
+    };
+    if (a == "--output") {
+      if (!value(output)) return 2;
+    } else if (a == "--hwdec") {
+      if (!value(hwdec)) return 2;
+    } else if (a == "--sbs") mode = "sbs";
+    else if (a == "--tb") mode = "tb";
+    else if (a == "--legacy") {
+      std::fprintf(stderr, "%s\n", idioma::tr("play ya no lleva --legacy: el modo heredado se pone en Ajustes › General o con «spatialhub ctl legacy on»."));
+      return 2;
+    } else if (a == "--") {
+      if (i + 1 < argc) file = argv[++i];
+    } else if (!a.empty() && a[0] == '-') {
+      std::fprintf(stderr, "usage: spatialhub play [--sbs|--tb] [--output OUTPUT] [--hwdec MODE] FILE\n");
+      return 2;
+    } else file = a;
+  }
+  if (file.empty()) {
+    /* without a file (the launcher pinned in the task bar, v1.05): the settings panel */
+    std::fprintf(stderr, "Opening Settings. To play a video, use `spatialhub play FILE`\n");
+    char *args[] = {self, (char *)"settings", nullptr};
+    return cmdAjustes(0, args + 2);
+  }
+  /* a URL (file:// from some file managers) goes to mpv as it is; a path has to exist */
+  const bool url = file.find("://") != std::string::npos;
+  if (!url && ::access(file.c_str(), R_OK) != 0) {
+    std::fprintf(stderr, "%s\n", idioma::trf("No se encuentra el archivo {}", {file}).c_str());
+    return 1;
+  }
+  if (!plugins::inPath("mpv")) {
+    const std::string title = idioma::tr("Para reproducir vídeos hace falta mpv");
+    const std::string body = idioma::tr("Instálalo con el gestor de paquetes de tu distribución (por ejemplo, pacman -S mpv, apt install mpv o dnf install mpv) y vuelve a abrir el vídeo.");
+    std::fprintf(stderr, "%s. %s\n", title.c_str(), body.c_str());
+    avisoPropio(title, {body}, 0);   /* opened from the file manager there is no terminal to read it */
+    return 1;
+  }
+
+  if (!service::active()) {
+    std::printf("[play] starting the service\n");
+    std::fflush(stdout);
+    std::string err;
+    bool started = service::start(&err);
+    if (!started && service::kind() == service::Kind::Systemd) {
+      /* no unit (a build run from its folder): the service runs on its own, as without systemd */
+      ::setenv("ODYSSEYVK_SERVICE", "own", 1);
+      started = service::start(&err);
+    }
+    if (!started) {
+      const std::string why = idioma::trf("El servicio no arrancó: el vídeo se ve en 2D ({})", {err});
+      std::fprintf(stderr, "%s\n", why.c_str());
+      avisoPropio(why, {}, 8);
+    }
+  }
+  if (output.empty()) output = playOutput();
+  if (hwdec.empty())
+    if (const char *e = std::getenv("ODYSSEY_HWDEC"); e && *e) hwdec = e;
+
+  std::vector<std::string> args = {"mpv", "--fs", "--no-border", "--force-window=immediate", "--hwdec=" + (hwdec.empty() ? std::string("auto-safe") : hwdec)};
+  if (!output.empty()) args.push_back("--fs-screen-name=" + output), args.push_back("--screen-name=" + output);
+  /* HDR passthrough where this mpv can do it (0.40 and later: gpu-next tells the compositor the video's colour space) */
+  std::string hints;
+  runCapture("mpv --no-config --target-colorspace-hint=help 2>&1", hints);
+  if (hints.find("\n    auto") != std::string::npos)
+    args.push_back("--vo=gpu-next"), args.push_back("--target-colorspace-hint=auto");
+  args.push_back("--");
+  args.push_back(file);
+
+  const pid_t child = ::fork();
+  if (child < 0) {
+    std::fprintf(stderr, "[play] cannot start mpv: %s\n", std::strerror(errno));
+    return 1;
+  }
+  if (child == 0) {
+    std::vector<char *> v;
+    for (std::string &a : args) v.push_back(a.data());
+    v.push_back(nullptr);
+    ::execvp(v[0], v.data());
+    std::fprintf(stderr, "[play] cannot run mpv: %s\n", std::strerror(errno));
+    ::_exit(127);
+  }
+  g_playChild = child;
+  std::signal(SIGTERM, forwardToPlayer);
+  std::signal(SIGHUP, forwardToPlayer);
+  std::signal(SIGINT, SIG_IGN);   /* Ctrl+C reaches mpv too: wait for it to close, then remove the claim */
+  const std::string claimPath = rutaEstadoOdyssey("play-claim");
+  if (!playclaim::write(claimPath, {(long)child, mode}))
+    std::fprintf(stderr, "[play] cannot write %s: the service will treat mpv as any other video\n", claimPath.c_str());
+  std::printf("[play] mpv (PID %ld) on %s%s%s\n", (long)child, output.empty() ? "the current display" : output.c_str(),
+              mode.empty() ? "" : ", ", mode.c_str());
+  std::fflush(stdout);
+  int status = 0;
+  while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {}
+  playclaim::clear(claimPath, (long)child);
+  g_playChild = -1;
+  return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
 /* (2.0) the prebuilt package of the commit just downloaded (tools/paquete.sh, in GitHub's «paquetes» release), unpacked and checked; ""
@@ -12397,6 +12525,21 @@ static int cmdServe(int argc, char **argv) {
           std::printf("[serve] reabierto en %s tras la actualizacion (%s)\n", reabrirModo.c_str(), app.c_str());
           std::fflush(stdout);
           reabrirUuid.clear();
+        } else if (const playclaim::Claim claim = overGame || dry ? playclaim::Claim{} : playclaim::read(rutaEstadoOdyssey("play-claim"));
+                   claim && claim.pid == (long)w.pid) {
+          /* (2.8.5) the mpv that `spatialhub play` opened: it asked for 3D, so no card and no 2D note, and the usual video
+             settings */
+          const std::string mode = playclaim::viewerMode(claim, fija == cfg.porApp.end() ? std::string() : fija->second);
+          desktopBeams.suspendOutput(viewerOutput);
+          hijo = spawnViewer(exe, w.uuid, mode, cfg.red, cfg.cada, redActiva, viewerOutput, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
+                             false, std::string(), false, true, false);
+          hijoDesde = now;
+          hijoUuid = w.uuid;
+          hijoApp = app;
+          visorEscondidas = 0;
+          std::printf("[serve] play: 3D (%s) for mpv PID %ld | %s\n", mode.c_str(), claim.pid, w.title.c_str());
+          std::fflush(stdout);
+          if (hijo > 0 && unaVez) break;
         } else if (fija != cfg.porApp.end() && fija->second == "flat") {
           std::printf("[serve] %s esta marcada como 2D plano: no se hace nada\n", app.c_str());
           std::fflush(stdout);
@@ -12960,19 +13103,11 @@ int main(int argc, char **argv) {
     return runViewerVk(o, SourceKind::Capture);
 #endif
   }
-  if (cmd == "test" || cmd == "play" || cmd == "doctor") {
+  if (cmd == "play") return cmdPlay(argc - 2, argv + 2, argv[0]);
+  if (cmd == "test" || cmd == "doctor") {
     ViewerOpts o{};
     if (!parseViewerFlags(argc - 2, argv + 2, o)) return 2;
     if (cmd == "doctor") return cmdDoctor(o, waylandSocket);
-    if (cmd == "play") {
-      if (o.file.empty()) {
-        /* without a file (the launcher pinned in the task bar, v1.05): the settings panel */
-        std::fprintf(stderr, "Opening Settings. To play a video, use `spatialhub play FILE`\n");
-        char *args[] = {argv[0], (char *)"settings", nullptr};
-        return cmdAjustes(0, args + 2);
-      }
-      return runViewer(o, SourceKind::Mpv);
-    }
     return hasFlag(argc - 2, argv + 2, "--gl") ? runViewer(o, SourceKind::Test)
                                                : runViewerVk(o, SourceKind::Test);
   }
