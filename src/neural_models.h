@@ -50,6 +50,7 @@ struct Entry {
   unsigned long long bytes = 0;
   bool fetchable = false;
   bool notice = false;   /* a third party's model derived from NVIDIA's weights: fetched only after its notice (`download ID --accept`) */
+  std::string needsOfficial;   /* (2.8.2, plugin 0.4.3) `no`: it runs without the official extraction; empty: an older plugin, which needs it */
 };
 struct Candidate {
   enum Kind { File, Folder, Dll } kind = File;
@@ -108,6 +109,7 @@ inline std::vector<Entry> parseIndex(const std::string &text) {
     e.kind = get(b, "kind"), e.nvidiaWeights = get(b, "nvidia_weights"), e.download = get(b, "download"), e.note = get(b, "note");
     e.fetchable = get(b, "fetchable") == "1", e.notice = e.fetchable && get(b, "notice") == "1";
     e.url = get(b, "url"), e.bytes = std::strtoull(get(b, "bytes").c_str(), nullptr, 10);
+    e.needsOfficial = get(b, "needs_official");
     if (e.name.empty()) e.name = e.id;
     out.push_back(std::move(e));
   }
@@ -339,6 +341,20 @@ inline bool tick(bool wanted, double now = seconds()) {
     }
   }
   return changed;
+}
+/* (2.8.2) the curated list read once, also with «MODELOS» folded («Lo esencial» and the first-run picker ask what a model needs) */
+inline void wantIndex() {
+  State &s = state();
+  if (s.indexLoaded || s.listing.pid > 0 || program().empty()) return;
+  spawn(s.listing, {"index"});
+}
+/* whether the installed plugin runs `id` without the official extraction: 1 it needs it, 0 it does not, -1 not known (yet) */
+inline int needsOfficial(const std::string &id) {
+  const State &s = state();
+  if (!s.indexLoaded) return -1;
+  for (const Entry &e : s.index)
+    if (e.id == id) return e.needsOfficial == "no" ? 0 : 1;
+  return -1;
 }
 /* the oldest finished job, taken; false when there is none */
 inline bool takeDone(Result *r) {

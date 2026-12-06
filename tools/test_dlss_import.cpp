@@ -1,6 +1,6 @@
 /* test_dlss_import.cpp — src/dlss_import.h in folders of its own: the Downloads folder from user-dirs.dirs, the file only by its exact
    name at the top, the PE check on built files (not NVIDIA's), a stand-in extractor, the note that stops a second extraction.
-   g++ -std=c++17 -O1 -Isrc tools/test_dlss_import.cpp -o /tmp/test_dlss_import && /tmp/test_dlss_import */
+   g++ -std=c++17 -O1 -Isrc tools/test_dlss_import.cpp -o /tmp/test_dlss_import && /tmp/test_dlss_import   (needs `cc` for a stand-in extract.so) */
 #include "dlss_import.h"
 
 #include <cstdio>
@@ -89,6 +89,31 @@ int main() {
   std::string calls;
   plugins::readText(root + "/calls", &calls);
   CHECK(std::count(calls.begin(), calls.end(), '\n') == 1);
+
+  /* (2.8.2) the plugin's extract.so goes first: a stand-in built here, which writes into the plugin's place, and one of another ABI */
+  auto library = [&](const std::string &name, int abi) {
+    const std::string src = root + "/" + name + ".c", so = root + "/" + name + ".so";
+    std::ofstream(src) << "#include <stdio.h>\n#include <stdlib.h>\n#include <sys/stat.h>\nint shn_extract_abi(void){return " << abi
+                       << ";}\nint shn_extract_dlssnr(const char*d,const char*o,int r,char*m,size_t n){(void)o;(void)r;char p[4096];"
+                          "snprintf(p,sizeof p,\"mkdir -p \\\"%s/spatialhub/plugins/neural/model/full\\\" && echo '{}' > \\\"%s/spatialhub/plugins/neural/model/full/manifest.json\\\"\","
+                          "getenv(\"XDG_DATA_HOME\"),getenv(\"XDG_DATA_HOME\"));if(system(p))return 1;"
+                          "snprintf(m,n,\"state = extracted\\nfolder = %s/spatialhub/plugins/neural/model/full\\nbuild = 310.5\\n\",getenv(\"XDG_DATA_HOME\"));"
+                          "FILE*f=fopen(d,\"rb\");if(!f)return 1;fclose(f);return 0;}\n";
+    CHECK(std::system(("cc -shared -fPIC -o '" + so + "' '" + src + "'").c_str()) == 0);
+    return so;
+  };
+  std::filesystem::remove_all(root + "/data/neural-forge"), std::filesystem::remove(dlssimport::statePath());
+  ::setenv("SPATIALHUB_NEURAL_EXTRACT", library("other", 2).c_str(), 1);
+  CHECK(dlssimport::extract(dlssimport::scan()).outcome == dlssimport::Outcome::Failed);
+  ::setenv("SPATIALHUB_NEURAL_EXTRACT", library("extract", 1).c_str(), 1);
+  const dlssimport::Result own = dlssimport::extract(dlssimport::scan());
+  CHECK(own.outcome == dlssimport::Outcome::Extracted && own.folder == dlssimport::extractionDir() && own.detail == "extracted");
+  CHECK(std::filesystem::exists(dlssimport::extractionDir() + "/manifest.json") && dlssimport::extractionThere());
+  CHECK(dlssimport::scan().outcome == dlssimport::Outcome::AlreadyDone);
+  calls.clear();
+  plugins::readText(root + "/calls", &calls);
+  CHECK(std::count(calls.begin(), calls.end(), '\n') == 1);   /* Neural Forge's command line was not used */
+  ::unsetenv("SPATIALHUB_NEURAL_EXTRACT");
   std::filesystem::remove_all(root);
   std::printf(failures ? "test_dlss_import: %d failures\n" : "test_dlss_import: all passed\n", failures);
   return failures ? 1 : 0;

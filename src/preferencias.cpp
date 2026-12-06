@@ -8953,10 +8953,15 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         pon(l, "");
       }
     }
+    if (e.id == "neural-re-detailer" && neuralOn) {   /* (2.8.2) the plugin's index says whether it runs without the official extraction */
+      neuralmodels::wantIndex();
+      if (neuralmodels::needsOfficial(e.id) == 1 && !dlssimport::extractionThere())
+        note(idioma::tr("Con tu versión del complemento neuronal necesita también el modelo oficial: actualízalo para usarlo solo."));
+    }
     if (e.id == "neural-official") {
       if (state != ES::Installed) note(idioma::tr("Descarga tú mismo nvngx_dlssnr.dll y déjalo en tu carpeta de Descargas: SpatialHub lo extrae una vez y no lo toca."));
       if (dlssDone && dlss.outcome == dlssimport::Outcome::WrongFile) note(idioma::tr(dlssimport::describe(dlss.verdict)));
-      if (dlssDone && dlss.outcome == dlssimport::Outcome::NeedsExtractor) note(idioma::tr("Para extraerlo hace falta Neural Forge instalado"));
+      if (dlssDone && dlss.outcome == dlssimport::Outcome::NeedsExtractor) note(idioma::tr("Para extraerlo hace falta el complemento de renderizado neuronal al día (0.4.3 o posterior)"));
       if (dlssDone && dlssExtractedNow)
         note(idioma::tr("Extrajimos el modelo de DLSS de tu carpeta de Descargas; ya puedes borrar el archivo, SpatialHub conserva la extracción."));
     }
@@ -9254,7 +9259,12 @@ void pickerFill(Hud::State &st) {
     r.name = idioma::tr(e.name.c_str());
     const std::string size = e.downloadBytes > 0 ? neuralMegabytes(e.downloadBytes) + " MB" : std::string();
     if (e.id == "depth") r.line = idioma::tr("Convierte en 3D cualquier imagen plana. Hace falta para el 3D de vídeos y escritorio.");
-    else if (e.id == "neural-re-detailer") r.line = idioma::tr("Red modificada que publica su autor (bambushu). Se baja de su página tras aceptar su aviso.");
+    else if (e.id == "neural-re-detailer") {
+      r.line = idioma::tr("Red modificada que publica su autor (bambushu). Se baja de su página tras aceptar su aviso.");
+      if (neuralOn) neuralmodels::wantIndex();   /* (2.8.2) an older plugin needs the official extraction to run it */
+      if (neuralOn && neuralmodels::needsOfficial(e.id) == 1 && !dlssimport::extractionThere())
+        r.line = idioma::tr("Con tu versión del complemento neuronal necesita también el modelo oficial: actualízalo para usarlo solo.");
+    }
     else if (e.id == "neural-official") r.name = idioma::tr("Modelo oficial de DLSS"), r.line = idioma::tr("Lo pones tú: SpatialHub no trae el modelo propio de NVIDIA.");
     else r.line = idioma::tr(e.description.c_str());
     const bool downloadable = !e.downloadHow.empty() && (live.state == ES::Missing || (live.state == ES::NeedsPlugin && neuralCanCome));
@@ -9288,7 +9298,7 @@ void pickerFill(Hud::State &st) {
       noteRow(idioma::tr("Descarga tú mismo nvngx_dlssnr.dll y déjalo en tu carpeta de Descargas. Al siguiente inicio SpatialHub lo extrae y te avisa; "
                          "después puedes borrar el archivo, porque la extracción se queda en el programa."));
       if (dlssDone && dlss.outcome == dlssimport::Outcome::WrongFile) noteRow(idioma::tr(dlssimport::describe(dlss.verdict)));
-      if (dlssDone && dlss.outcome == dlssimport::Outcome::NeedsExtractor) noteRow(idioma::tr("Para extraerlo hace falta Neural Forge instalado"));
+      if (dlssDone && dlss.outcome == dlssimport::Outcome::NeedsExtractor) noteRow(idioma::tr("Para extraerlo hace falta el complemento de renderizado neuronal al día (0.4.3 o posterior)"));
     }
     if (e.id == "neural-official" && dlssDone && dlssExtractedNow)
       noteRow(idioma::tr("Extrajimos el modelo de DLSS de tu carpeta de Descargas; ya puedes borrar el archivo, SpatialHub conserva la extracción."));
@@ -10520,7 +10530,34 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
    knob where it is. Before, it went back to the saved one half way through the drag */
 /* (2.7.5) once per loop of the panel: the plugin's models program, when «MODELOS» is open on a page of the neural tab, or a job is running.
    True when what the rows show changed; `notice` then holds the end of a job, if one ended */
+/* (2.8.2) without an official extraction the default `official` finds nothing: with the Neural Re-Detailer installed, the default section's
+   model becomes it (only while it says `official`, which is also what a file without the line means). True when it was written */
+static bool adoptReDetailer(std::string *notice) {
+  if (neuralown::installedLibrary().empty() || dlssimport::extractionThere()) return false;
+  if (::access((neuralmodels::modelsDir() + "/neural-re-detailer/manifest.json").c_str(), R_OK) != 0 &&
+      ::access((neuralmodels::modelsDir() + "/neural-re-detailer").c_str(), R_OK) != 0)
+    return false;
+  neuralown::Settings s = neuralown::read("");
+  if (!s.model.empty() && s.model != "official") return false;
+  s.model = "neural-re-detailer";
+  std::string err;
+  if (!neuralown::write("", s, &err)) {
+    std::fprintf(stderr, "[neural-models] could not choose the Re-Detailer: %s\n", err.c_str());
+    return false;
+  }
+  std::printf("[neural-models] no official extraction: the default model is now neural-re-detailer\n");
+  std::fflush(stdout);
+  if (notice) *notice = idioma::tr("Sin el modelo oficial, el renderizado neuronal usa el Neural Re-Detailer: cámbialo en «Modelo» cuando quieras.");
+  return true;
+}
+
 bool neuralModelsTick(bool onNeuralTab, std::string *notice) {
+  static bool looked = false;   /* once per panel: a Re-Detailer installed before this version */
+  bool adopted = false;
+  if (!looked) {
+    looked = true;
+    adopted = adoptReDetailer(notice);
+  }
   const bool changed = neuralmodels::tick(onNeuralTab && g_modelsShown && seccionesAbiertas().count("efx-models") > 0);
   neuralmodels::Result r;
   bool told = false;
@@ -10532,6 +10569,7 @@ bool neuralModelsTick(bool onNeuralTab, std::string *notice) {
                                                                                                        : idioma::trf("modelo «{}» borrado", {name});
     }
     if (r.what == "download") g_modelOutcome[r.subject] = r.ok ? std::string() : r.error;   /* (2.7.7) its row says it */
+    if (r.what == "download" && r.ok && r.subject == "neural-re-detailer") adoptReDetailer(notice);   /* (2.8.2) */
     std::printf("[neural-models] %s %s: %s\n", r.what.c_str(), r.subject.c_str(), r.ok ? "done" : r.error.c_str());
     std::fflush(stdout);
     told = true;
@@ -10543,7 +10581,7 @@ bool neuralModelsTick(bool onNeuralTab, std::string *notice) {
     const double t = monotonicSeconds();
     if (t - progressAt >= 1.0 || t < progressAt) progressAt = t, progress = true;
   }
-  return changed || told || progress;
+  return changed || told || progress || adopted;
 }
 
 void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {

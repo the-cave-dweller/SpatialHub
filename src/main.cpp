@@ -9173,13 +9173,13 @@ static void importDlssFromDownloads() {
     }
     const dlssimport::Result r = dlssimport::extract(found);
     if (r.outcome == dlssimport::Outcome::Extracted) {
-      std::printf("[neural] extracted %s into %s\n", r.path.c_str(), dlssimport::extractionDir().c_str());
+      std::printf("[neural] extracted %s into %s (%s)\n", r.path.c_str(), r.folder.c_str(), r.detail.empty() ? "extracted" : r.detail.c_str());
       avisoEscritorio(idioma::tr("Renderizado neuronal"),
                       idioma::tr("Extrajimos el modelo de DLSS de tu carpeta de Descargas; ya puedes borrar el archivo, SpatialHub conserva la extracción."));
     } else if (r.outcome == dlssimport::Outcome::NeedsExtractor) {
-      std::printf("[neural] %s is there, but extracting it needs Neural Forge's command line (neural-forge-cli)\n", r.path.c_str());
+      std::printf("[neural] %s is there, but extracting it needs the neural plugin's extract.so (0.4.3 or later) or Neural Forge's command line\n", r.path.c_str());
     } else if (r.outcome == dlssimport::Outcome::Failed) {
-      std::printf("[neural] extracting %s with %s failed\n", r.path.c_str(), r.detail.c_str());
+      std::printf("[neural] extracting %s failed: %s\n", r.path.c_str(), r.detail.c_str());
       avisoEscritorio(idioma::tr("Renderizado neuronal"), idioma::tr("No se pudo extraer el modelo de DLSS de tu carpeta de Descargas."));
     }
   }).detach();

@@ -15,6 +15,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 - El Neural Re-Detailer ya no necesita la extracción oficial de DLSS. Los textos dicen ahora lo que es: una red modificada que publica su autor y que se baja de su página después de aceptar su aviso; SpatialHub no trae el modelo propio de NVIDIA.
 
+### El modelo de DLSS lo extrae el complemento neuronal
+
+- Tu nvngx_dlssnr.dll de Descargas lo extrae ahora el propio complemento de renderizado neuronal (0.4.3 o posterior), sin Neural Forge, y la extracción queda en la carpeta del complemento (`plugins/neural/model/full`). Al terminar te avisa de que ya puedes borrar el archivo. Con un complemento más antiguo se sigue usando la línea de órdenes de Neural Forge.
+- Si no hay extracción oficial y tienes el Neural Re-Detailer, el renderizado neuronal pasa a usarlo como modelo (lo dice en el pie y se cambia en «Modelo»), en vez de quedarse sin ninguno.
+- «Lo esencial» pregunta al complemento si el Re-Detailer necesita el modelo oficial; con una versión antigua lo dice y sugiere actualizarlo.
+
 ### Las escenas de los salvapantallas, desde el repositorio de complementos
 
 - Las escenas que se descargan para los salvapantallas vienen ahora del repositorio de complementos (https://github.com/the-cave-dweller/spatialhub-plugins, `backgrounds/scenes`). `SPATIALHUB_SCENES_URL` y `scenes_url` en `plugins/backgrounds.conf` siguen sirviendo para cambiar la dirección.

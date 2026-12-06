@@ -7,15 +7,17 @@
      - it is checked before anything is done with it (a PE file for x86-64 that exports NVSDK_NGX functions, of a plausible size)
        and a wrong file is reported as such;
      - the user's file is never deleted, moved or copied anywhere, and nothing of it is redistributed;
-     - the extraction is done by the tool that can do it today: Neural Forge's command line (`neural-forge-cli extract-model DLL
-       --network full`, as the neural plugin's tools/find-model.sh), into Neural Forge's model folder, where the plugin looks. The
-       plugin has no extractor of its own yet; without Neural Forge the file is found and the user is told what is missing;
+     - (2.8.2) the extraction is the neural plugin's own: its `extract.so` (include/spatialhub/neural_extract.h, plugin 0.4.3 and later),
+       opened with dlopen and never linked, writes it into the plugin's model/full, where the plugin looks first. Only with an older
+       plugin, without extract.so, Neural Forge's command line does it (`neural-forge-cli extract-model DLL --network full`) into Neural
+       Forge's model folder; without either, the file is found and the user is told what is missing;
      - the SHA-256 of the file extracted is kept in ~/.local/state/spatialhub/plugins/neural/dlss-import: the same file with its
        extraction in place is not extracted again and the notice is not repeated.
    Header-only; the work (reading the file, running the tool) is in `scan` and `extract`, called away from the panel's thread.
    tools/test_dlss_import.cpp */
 #pragma once
 
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -27,6 +29,7 @@
 #include <string>
 #include <vector>
 
+#include "../include/spatialhub/neural_extract.h"
 #include "plugin_catalog.h"
 #include "sha256.h"
 
@@ -124,8 +127,23 @@ inline std::string extractedHash() {
   const size_t p = t.find("sha256 = ");
   return p == std::string::npos ? std::string() : plugins::trim(t.substr(p + 9, 64));
 }
-inline std::string extractionDir() { return plugins::envOr("XDG_DATA_HOME", plugins::home() + "/.local/share") + "/neural-forge/model/full"; }
-inline bool extractionThere() { return ::access((extractionDir() + "/manifest.json").c_str(), R_OK) == 0; }
+inline std::string dataHome() { return plugins::envOr("XDG_DATA_HOME", plugins::home() + "/.local/share"); }
+/* (2.8.2) where the plugin's extract.so writes it (NULL out_dir), and where Neural Forge's command line does */
+inline std::string extractionDir() { return dataHome() + "/spatialhub/plugins/neural/model/full"; }
+inline std::string forgeExtractionDir() { return dataHome() + "/neural-forge/model/full"; }
+inline bool extractionThere() {
+  return ::access((extractionDir() + "/manifest.json").c_str(), R_OK) == 0 || ::access((forgeExtractionDir() + "/manifest.json").c_str(), R_OK) == 0;
+}
+/* the installed neural plugin's extract.so, or "" (SPATIALHUB_NEURAL_EXTRACT names another one: the tests) */
+inline std::string extractLibrary() {
+  if (const std::string e = plugins::envOr("SPATIALHUB_NEURAL_EXTRACT", ""); !e.empty()) return ::access(e.c_str(), R_OK) == 0 ? e : std::string();
+  const std::vector<plugins::Installed> all = plugins::installed();
+  const plugins::Installed *n = plugins::find(all, "neural");
+  if (!n) return {};
+  const std::string lib = n->dir + "/extract.so";
+  return ::access(lib.c_str(), R_OK) == 0 ? lib : std::string();
+}
+/* Neural Forge's command line, the way an older plugin extracted it */
 inline std::string extractor() {
   const std::string own = plugins::envOr("NEURAL_FORGE_CLI", plugins::envOr("XDG_DATA_HOME", plugins::home() + "/.local/share") + "/neural-forge/bin/neural-forge-cli");
   if (::access(own.c_str(), X_OK) == 0) return own;
@@ -145,6 +163,7 @@ struct Result {
   Outcome outcome = Outcome::Nothing;
   Verdict verdict = Verdict::Missing;
   std::string path, sha256, detail;
+  std::string folder;   /* (2.8.2) where it was extracted */
 };
 /* what is in Downloads and what would be done; reads the file only when it is there */
 inline Result scan() {
@@ -161,12 +180,60 @@ inline Result scan() {
   }
   r.sha256 = sha256Hex(bytes);
   if (r.sha256 == extractedHash() && extractionThere()) r.outcome = Outcome::AlreadyDone;
-  else r.outcome = extractor().empty() ? Outcome::NeedsExtractor : Outcome::Nothing;
+  else r.outcome = extractLibrary().empty() && extractor().empty() ? Outcome::NeedsExtractor : Outcome::Nothing;
   return r;
 }
-/* runs the extraction for a scan that found a good file not extracted yet; notes its hash when it worked. Blocking */
+/* the `key = value` lines of extract.so's message */
+inline std::string messageValue(const std::string &text, const std::string &key) {
+  std::istringstream in(text);
+  for (std::string line; std::getline(in, line);) {
+    const size_t eq = line.find('=');
+    if (eq != std::string::npos && plugins::trim(line.substr(0, eq)) == key) return plugins::trim(line.substr(eq + 1));
+  }
+  return {};
+}
+/* notes that the file with this hash was extracted into `into` */
+inline void noteExtracted(const Result &r, const std::string &into) {
+  std::error_code ec;
+  std::filesystem::create_directories(plugins::stateDir("neural"), ec);
+  std::ofstream(statePath(), std::ios::trunc) << "# the user's nvngx_dlssnr.dll from Downloads, extracted once (dlss_import.h)\nsha256 = " << r.sha256
+                                              << "\nfile = " << r.path << "\ninto = " << into << "\n";
+}
+/* (2.8.2) through the plugin's extract.so: dlopen, its ABI, then shn_extract_dlssnr into the plugin's own place. Blocking */
+inline Result extractWithLibrary(Result r, const std::string &lib) {
+  void *h = ::dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL);
+  if (!h) {
+    r.outcome = Outcome::Failed, r.detail = ::dlerror();
+    return r;
+  }
+  auto abi = reinterpret_cast<int (*)()>(::dlsym(h, "shn_extract_abi"));
+  auto run = reinterpret_cast<int (*)(const char *, const char *, int, char *, size_t)>(::dlsym(h, "shn_extract_dlssnr"));
+  if (!abi || !run || abi() != SHN_EXTRACT_ABI) {
+    ::dlclose(h);
+    r.outcome = Outcome::Failed, r.detail = lib + " speaks another extraction ABI";
+    return r;
+  }
+  char message[4096] = {};
+  const int rc = run(r.path.c_str(), nullptr, 0, message, sizeof message);
+  ::dlclose(h);
+  const std::string text(message);
+  if (rc != 0) {
+    r.outcome = Outcome::Failed, r.detail = messageValue(text, "error");
+    if (r.detail.empty()) r.detail = "the extraction failed";
+    return r;
+  }
+  r.folder = messageValue(text, "folder");
+  if (r.folder.empty()) r.folder = extractionDir();
+  r.detail = messageValue(text, "state");   /* extracted | unchanged */
+  noteExtracted(r, r.folder);
+  r.outcome = Outcome::Extracted;
+  return r;
+}
+/* runs the extraction for a scan that found a good file not extracted yet; notes its hash when it worked. The plugin's extract.so when it
+   has one; else Neural Forge's command line. Blocking */
 inline Result extract(Result r) {
   if (r.verdict != Verdict::Ok || r.outcome == Outcome::AlreadyDone || r.outcome == Outcome::WrongFile) return r;
+  if (const std::string lib = extractLibrary(); !lib.empty()) return extractWithLibrary(r, lib);
   const std::string cli = extractor();
   if (cli.empty()) {
     r.outcome = Outcome::NeedsExtractor;
@@ -180,14 +247,13 @@ inline Result extract(Result r) {
     ::_exit(127);
   }
   int status = 0;
-  if (pid < 0 || ::waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0 || !extractionThere()) {
+  if (pid < 0 || ::waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
+      ::access((forgeExtractionDir() + "/manifest.json").c_str(), R_OK) != 0) {
     r.outcome = Outcome::Failed, r.detail = cli;
     return r;
   }
-  std::error_code ec;
-  std::filesystem::create_directories(plugins::stateDir("neural"), ec);
-  std::ofstream(statePath(), std::ios::trunc) << "# the user's nvngx_dlssnr.dll from Downloads, extracted once (dlss_import.h)\nsha256 = " << r.sha256
-                                              << "\nfile = " << r.path << "\ninto = " << extractionDir() << "\n";
+  r.folder = forgeExtractionDir();
+  noteExtracted(r, r.folder);
   r.outcome = Outcome::Extracted;
   return r;
 }

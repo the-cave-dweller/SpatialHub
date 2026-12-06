@@ -545,8 +545,10 @@ inline std::vector<Essential> essentials(bool neuralInstalled) {
   {
     Essential o;
     o.id = "neural-official", o.plugin = "neural", o.name = "Modelo oficial (de tu nvngx_dlssnr.dll)";
-    o.description = "El modelo de NVIDIA sacado de tu propio nvngx_dlssnr.dll; se detecta solo si Neural Forge ya lo extrajo o está en Descargas.";
-    o.present = {envOr("XDG_DATA_HOME", home() + "/.local/share") + "/neural-forge/model/full/manifest.json",
+    o.description = "El modelo de NVIDIA sacado de tu propio nvngx_dlssnr.dll: déjalo en Descargas y el complemento neuronal lo extrae una vez.";
+    /* (2.8.2) the plugin's own extraction (extract.so) first, then Neural Forge's and the old place */
+    o.present = {envOr("XDG_DATA_HOME", home() + "/.local/share") + "/spatialhub/plugins/neural/model/full/manifest.json",
+                 envOr("XDG_DATA_HOME", home() + "/.local/share") + "/neural-forge/model/full/manifest.json",
                  envOr("XDG_DATA_HOME", home() + "/.local/share") + "/odysseyvk/models/neural-rendering/full/manifest.json"};
     e.push_back(o);
   }
