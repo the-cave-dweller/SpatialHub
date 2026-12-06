@@ -6,8 +6,11 @@
    tools/prueba_config_dir.cpp */
 #pragma once
 
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <system_error>
 
@@ -29,6 +32,37 @@ inline std::string ofHome() {
 inline std::string ofXdg() {
   const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");
   return in(x && *x ? std::string(x) : std::string(h ? h : "") + "/.config");
+}
+
+/* serve.conf, where every reader looks: the same file as rutaConfigOdyssey("serve.conf") (util.cpp) and the service's
+   loadServeCfg, which go by HOME and not by XDG_CONFIG_HOME */
+inline std::string serveConfPath() { return ofHome() + "/serve.conf"; }
+inline std::string serveConfText() {
+  std::ifstream f(serveConfPath());
+  std::stringstream t;
+  t << f.rdbuf();
+  return t.str();
+}
+
+/* An on/off key in serve.conf's text: the last `key = value` line rules, and only the exact key (not one that starts the
+   same). On is `si`, `on` or `1`, as the service reads them; anything else, or no line, is off. A comment after the value
+   does not count. */
+inline bool switchIn(const std::string &text, const std::string &key) {
+  std::istringstream f(text);
+  bool on = false;
+  for (std::string l; std::getline(f, l);) {
+    const size_t a = l.find_first_not_of(" \t");
+    if (a == std::string::npos || l.compare(a, key.size(), key) != 0) continue;
+    const size_t eq = l.find_first_not_of(" \t", a + key.size());
+    if (eq == std::string::npos || l[eq] != '=') continue;
+    std::string v = l.substr(eq + 1);
+    v = v.substr(0, v.find('#'));
+    const size_t b = v.find_first_not_of(" \t\r"), e = v.find_last_not_of(" \t\r");
+    v = b == std::string::npos ? std::string() : v.substr(b, e - b + 1);
+    for (char &c : v) c = (char)std::tolower((unsigned char)c);
+    on = v == "si" || v == "on" || v == "1";
+  }
+  return on;
 }
 
 enum class Moved { Nothing, Whole, Missing, Failed };
