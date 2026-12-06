@@ -825,6 +825,10 @@ static float g_realPerSec = 0.0f;   /* (2.6.17) the real frames the viewer's gen
 static fgpacing::ShownCount g_pictures;
 static const void *g_turnView = nullptr;
 static bool g_turnNew = false, g_turnHeld = false, g_turnFg = false;
+/* (2.7.21) Mailbox with Weft's batches: a slot of the batch came due this turn (it is presented at once, past the refresh:
+   fgpacing::mailboxMay), and when the next one is due (-1 = none), for the nap of a turn that draws nothing */
+static bool g_fgSlotDue = false;
+static double g_fgNextDue = -1.0;
 static float g_genVideoPorSeg = 0.0f, g_shownPerSec = 0.0f;   /* (v1.78) the second one, the pictures on screen: made to measure, the real one is not shown */
 /* (v1.18) ShaderBeam, asked for in the settings of the game below: -1 not known yet · 0 no · 1 yes (see the loop, where it
    is read, and where the game's frame generation is turned off while it is on) */
@@ -9251,6 +9255,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           vistaFg = fgVideo.vista(fgpacing::lookAt(wv.mailbox() ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo, now, g_hzPanel,
                                                    onePer || fgVideo.engine() == FgVideo::Engine::Weft),
                                   &cambio);
+          if (wv.mailbox() && fgVideo.engine() == FgVideo::Engine::Weft) g_fgSlotDue = g_fgSlotDue || cambio, g_fgNextDue = fgVideo.nextDue(now);
         }
         const VkImageView vg = vistaFg;
 #ifdef HAVE_CAPTURE
@@ -9284,12 +9289,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (tCuenta > 0.0 && fgVideo.repeats() > d0)
             std::snprintf(repeats, sizeof repeats, " (of %.1f that arrived; %.1f were the same picture again)", (double)(fgVideo.arrivals() - a0) / (now - tCuenta),
                           (double)(fgVideo.repeats() - d0) / (now - tCuenta));
+          /* (2.7.21) the source's rate the batches are paced by (fgpacing::Cadence) */
+          char paced[64] = "";
+          if (fgVideo.engine() == FgVideo::Engine::Weft && !fgVideo.fills()) std::snprintf(paced, sizeof paced, ", paced at %.2f", fgVideo.pace());
           /* (2.7.x) the real frames that came, the generated ones and all the distinct pictures that were presented, against the
              screen's refresh and the way it presents: x3 and x4 over a game at 72 both end at the refresh */
           if (tCuenta > 0.0)
-            std::printf("[fg-video] x%d · per second: %.1f real frames came%s, %.1f generated and %.1f distinct pictures were presented (%.0f Hz, %s%s) · "
+            std::printf("[fg-video] x%d · per second: %.1f real frames came%s%s, %.1f generated and %.1f distinct pictures were presented (%.0f Hz, %s%s) · "
                         "the effects went over %.1f generated\n",
-                        fgVideo.multiplicador(), (double)(fgVideo.reales() - r0) / (now - tCuenta), repeats, (double)(g_pictures.generated - g0) / (now - tCuenta),
+                        fgVideo.multiplicador(), (double)(fgVideo.reales() - r0) / (now - tCuenta), repeats, paced, (double)(g_pictures.generated - g0) / (now - tCuenta),
                         (double)(g_pictures.shown - s0) / (now - tCuenta), g_hzPanel, wv.mailbox() ? "Mailbox" : wv.presentIds() ? "FIFO just in time" : "FIFO",
                         wv.presentIds() && fgJit.standingDown() ? ", stood down" : "", (double)(wv.efectosEnGenerados() - e0) / (now - tCuenta));
           std::fflush(stdout);
@@ -12147,13 +12155,19 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
 #endif
     if (!wv.mailbox()) mailboxOwed = false;
-    else if (dibujar && ultimoPresente > 0.0 && now < fgpacing::nextTurn(ultimoPresente, g_hzPanel)) mailboxOwed = true, dibujar = false;
+    else if (dibujar && ultimoPresente > 0.0 && !fgpacing::mailboxMay(now, ultimoPresente, g_hzPanel, g_fgSlotDue)) mailboxOwed = true, dibujar = false;
     else if (dibujar) mailboxOwed = false;
+    if (!wv.mailbox()) g_fgSlotDue = false, g_fgNextDue = -1.0;
     if (!dibujar) {
-      /* nothing new: a short turn without drawing (the video's frames, the mouse and the camera keep being looked at) */
-      std::this_thread::sleep_for(std::chrono::microseconds(mailboxOwed ? 400 : 1500));
+      /* nothing new: a short turn without drawing (the video's frames, the mouse and the camera keep being looked at).
+         (2.7.21) In Mailbox with Weft's batches, until the next slot is due, so that each one is presented on its moment */
+      long nap = mailboxOwed ? 400 : 1500;
+      if (!mailboxOwed && g_fgNextDue > now) nap = std::max(100L, std::min(nap, (long)((g_fgNextDue - now) * 1e6)));
+      g_fgNextDue = -1.0;
+      std::this_thread::sleep_for(std::chrono::microseconds(nap));
       continue;
     }
+    g_fgSlotDue = false, g_fgNextDue = -1.0;
     ultimoPresente = now;
     ui.inputChanged = false;
     const double tirPresenta0 = glfwGetTime();

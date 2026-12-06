@@ -185,7 +185,7 @@ bool FgVideo::openWeft(std::string *err) {
   if (!createOwn(waiting_, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                  "Weft waiting frame", err))
     return false;
-  if (!openProbe(err) || !crearAnillo(lastReal_, err)) return false;
+  if (!openProbe(err) || !crearAnillo(lastReal_, err) || !crearAnillo(beforeReal_, err)) return false;
   /* filling to the refresh, every refresh takes a ring image: what may be in flight, and room */
   anillo_.resize(std::max<size_t>((size_t)n_ * 3 + 1, 6));
   for (Img &i : anillo_)
@@ -255,7 +255,7 @@ bool FgVideo::openWeft(std::string *err) {
   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   vkBeginCommandBuffer(cb, &bi);
   std::vector<VkImageMemoryBarrier> bs;
-  std::vector<Img> waiting = {waiting_, held_, trial_, lastReal_};
+  std::vector<Img> waiting = {waiting_, held_, trial_, lastReal_, beforeReal_};
   for (const std::vector<Img> *group : {&fuente_, &anillo_, &waiting})
     for (const Img &i : *group) {
       if (!i.img) continue;
@@ -323,7 +323,11 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
   const bool generates = lote_ > 0 && count > 0;
   const auto previous = traceInput_;
   traceInput_ = capture;
-  plan_.clear(), pending_.clear(), batch_.clear();
+  /* (2.7.21) the batch before, which goes on until this one's beat (fgpacing::carry) */
+  std::vector<fgpacing::Slot> planBefore;
+  std::vector<VkImageView> batchBefore;
+  planBefore.swap(plan_), batchBefore.swap(batch_);
+  pending_.clear();
   dropFlow(flowTicket_);   /* the batch before never came to be shown: its flow is not wanted */
   owed_ = Owed{};
   flowHere_ = !away;
@@ -346,7 +350,14 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     } else {
       recordBatch(cb, newest, moments, ring);
     }
-    plan_ = fgpacing::plan(ahora, intervalo_, (int)count, times);
+    const double start = times ? ahora : std::max(ahora, batchStart_);
+    plan_ = fgpacing::carry(planBefore, ahora, start, fgpacing::plan(start, intervalo_, (int)count, times));
+    /* the batch before's real frame is still the other input: copied aside (in the ring's format) if it is to be shown */
+    batchBefore_.clear();
+    if (std::any_of(plan_.begin(), plan_.end(), [](const fgpacing::Slot &slot) { return slot.before; })) {
+      batchBefore_ = batchBefore;
+      if (beforeReal_.img) recordCopy(cb, fuente_[(size_t)(1 - newest)].img, beforeReal_.img);
+    }
   }
   heldFrom_ = -1.0;
   stampClose(cb, k, generates && !away ? (int)count : 0);
@@ -646,6 +657,7 @@ void FgVideo::cerrar() {
     destruir(held_);
     destruir(trial_);
     destruir(lastReal_);
+    destruir(beforeReal_);
     if (probeMap_) vkUnmapMemory(dev_->device(), probeMem_);
     if (probe_) vkDestroyBuffer(dev_->device(), probe_, nullptr);
     if (probeMem_) vkFreeMemory(dev_->device(), probeMem_, nullptr);
@@ -659,9 +671,9 @@ void FgVideo::cerrar() {
   }
   stamps_ = VK_NULL_HANDLE, stamped_.clear(), costMs_ = 0.0;
   weft_.abandon();   /* if the device was gone already, its handles went with it */
-  waiting_ = held_ = trial_ = lastReal_ = Img{};
+  waiting_ = held_ = trial_ = lastReal_ = beforeReal_ = Img{};
   probe_ = VK_NULL_HANDLE, probeMem_ = VK_NULL_HANDLE, probeMap_ = nullptr, probeSlot_ = 0, probeBefore_ = false, trialOn_ = false;
-  cadence_.reset(), realBeforeAt_ = -1.0;
+  cadence_.reset(), realBeforeAt_ = -1.0, batchStart_ = 0.0, batchBefore_.clear();
   heldReady_ = false, heldFrom_ = -1.0, bringWaitMs_ = -1.0;
   filler_.reset();
   fill_ = false;
@@ -990,12 +1002,17 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const 
 
 bool FgVideo::takeReal(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times, frame_trace::Capture capture) {
   const VkDevice d = dev_->device();
-  /* the video's pace: the average of the intervals between real ones (between 1/60 and 1/12 s). (2.7.5) Weft's, the median of
-     the last ones between distinct frames (fgpacing::Cadence): a picture that stood still does not stretch the batches */
-  if (ultimoReal_ > 0.0) {
+  /* the video's pace: the average of the intervals between real ones (between 1/60 and 1/12 s). (2.7.5) Weft's, over the
+     distinct frames only: a picture that stood still does not stretch the batches */
+  /* (2.7.21) Weft's, the mean over the distinct frames, and the beat each batch starts on (fgpacing::Cadence): over a video,
+     where a frame comes on the capture's beat and not on its own; not over a game (a turn later is felt) nor with
+     ShaderBeam's moments */
+  if (engine_ == Engine::Weft) {
+    cadence_.smooth = watchRepeats_ && !times && !fill_;
+    batchStart_ = cadence_.taken(ahora), intervalo_ = cadence_.interval(intervalo_);
+  } else if (ultimoReal_ > 0.0) {
     const double dt = ahora - ultimoReal_;
-    if (engine_ == Engine::Weft) cadence_.add(dt), intervalo_ = cadence_.interval(intervalo_);
-    else if (dt > 1.0 / 90.0 && dt < 0.2) intervalo_ = intervalo_ * 0.8 + dt * 0.2;
+    if (dt > 1.0 / 90.0 && dt < 0.2) intervalo_ = intervalo_ * 0.8 + dt * 0.2;
   }
   realBeforeAt_ = ultimoReal_, ultimoReal_ = ahora;
   reales_++;
@@ -1158,6 +1175,17 @@ VkImageView FgVideo::vistaEn(size_t place, bool *cambio) {
 
 VkImageView FgVideo::vista(double ahora, bool *cambio) {
   VkImageView v = ultimaVista_;
+  /* (2.7.21) the batch before, carried until this batch's beat: its frames are all made, and nothing of this one is wanted yet */
+  if (!plan_.empty()) {
+    if (const fgpacing::Slot &slot = plan_[fgpacing::slotAt(plan_, ahora)]; slot.before) {
+      v = viewOf(slot);
+      if (v == VK_NULL_HANDLE) v = ultimaVista_;
+      if (cambio) *cambio = v != ultimaVista_;
+      if (v != ultimaVista_ && v != VK_NULL_HANDLE && v != beforeReal_.view) generadosVistos_++;
+      ultimaVista_ = v;
+      return v;
+    }
+  }
   /* (v1.70) the turn that has just brought the batch: its first one. The batch is dated a moment after that turn's `ahora`, so until here the
      view was the last batch's, which is «the real one»: the real one just taken was shown first, then the generated ones that go before
      it, then it again. Simulated with this code at 165 Hz: with 24 x2 the picture went back in 718 of 719 frames (fgpacing::slotAt) */
