@@ -389,6 +389,7 @@ struct OwnNeuralInput {
 };
 struct OwnNeuralDecision {
   bool on = false;               /* SPATIALHUB_NEURAL=1 goes in the game */
+  bool armed = false;            /* (2.7.5) and only armed: in, with its model off until it is chosen (on without `chosen`) */
   bool neuralForgeOut = false;   /* NEURAL_FORGE_ENABLE is taken out of it */
   /* (2.7.2) BOTH go in, and one acts at a time: NEURAL_FORGE_ENABLE=1 and SPATIALHUB_NEURAL_SWITCH=1 next to ours. Ours
      waits in the game for the switch file; `startsOurs` says which one the launcher hands the game to */
@@ -399,16 +400,31 @@ struct OwnNeuralDecision {
    are installed, both go in, unless the user said no, the game has an anticheat, or Neural Forge was taken out of it after
    a crash. MEASURED in Raji that this is safe with one acting (the header of neural_switch.h). Otherwise the rule of
    2.6.31 holds: never both */
+/* (2.7.5) ARMED BY DEFAULT. Rodolfo: «el render solo si se pide, pero que cualquier flag necesario se integre en vivo». Where ours
+   can run, every game is opened with it in and its model off (its settings say `enabled = 0` unless it was chosen): turning it
+   on later is a line of its settings, which the layer reads once a second, and needs no new launch. MEASURED on 6 Dec 2026 in
+   Raji's menu (DLSS on, about 20 kernel launches a frame, Mailbox, 65-70 frames a second on the RTX 4090 with the Full 3D
+   viewer running, so far from the 165 Hz refresh; the layer's frame counter read once a second, seconds 25 to 110 of each
+   run): without the plugin 66.3 and 66.9; armed and off 65.0 and 67.7; the game's CPU 147 % against 144 and 149 %. Nothing
+   that rises above the run-to-run spread (about 2 frames a second). The one game where it stays out without being chosen is
+   one that Neural Forge goes in alone (no live switch there): never both without the switch file between them.
+   Neural Forge is NOT put in a game that did not ask for it (its switch, its own line, or ours chosen with the live switch).
+   Its layer loaded with its model off cost nothing measurable in the same menu (68.5 and 66.2 frames a second; CPU 158 and
+   146 %), but that is one game, and in every game it would set the device up for its network, open its app and arm the
+   launcher's guard that relaunches a game after a card crash (Xid) without it: a third-party layer in every game is a risk
+   to stability that one menu does not rule out. So choosing Neural Forge in a game opened without it still counts at the
+   next launch, and the menu says so */
 inline OwnNeuralDecision ownNeural(const OwnNeuralInput &in) {
   OwnNeuralDecision d;
   const bool ours = in.pluginInstalled && !in.anticheat;
   d.both = ours && in.liveSwitch && in.forgeInstalled && !in.forgeBlocked && (in.chosen || in.neuralForge);
   if (d.both) {
-    d.on = true, d.startsOurs = in.chosen;
+    d.on = true, d.startsOurs = in.chosen, d.armed = !in.chosen;
     return d;
   }
-  d.on = ours && in.chosen;
-  d.neuralForgeOut = d.on && in.neuralForge;
+  d.on = ours && (in.chosen || !in.neuralForge);
+  d.armed = d.on && !in.chosen;
+  d.neuralForgeOut = d.on && in.chosen && in.neuralForge;
   return d;
 }
 inline const char *ownNeuralVariable() { return "SPATIALHUB_NEURAL"; }

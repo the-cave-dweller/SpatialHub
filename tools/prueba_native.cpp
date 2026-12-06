@@ -481,11 +481,13 @@ int main(int argc, char **argv) {
     integ::fijar(w, "", "gamescope", "1");
     w.juegos["200"].nfExe = "Woven-Win64-Shipping.exe";
     w.juegos["210"].nfExe = "Plain-Win64-Shipping.exe";
-    check(integ::generatorOf(w, "200") == Generator::None, "a game nobody generates for");
-    weftprofile::Game chosen;
+    /* (2.7.5) a game nobody chose anything for: Weft in x0 (weft_profile.h) */
+    check(integ::generatorOf(w, "200") == Generator::Weft, "a game nobody chose a generator for gets Weft");
+    weftprofile::Game chosen, other;
     chosen.selected = true;
-    check(weftprofile::store("Woven-Win64-Shipping.exe", chosen) && integ::generatorOf(w, "200") == Generator::Weft && integ::generatorOf(w, "210") != Generator::Weft,
-          "Weft chosen in a game is that game's generator");
+    check(weftprofile::store("Woven-Win64-Shipping.exe", chosen) && weftprofile::store("Plain-Win64-Shipping.exe", other) &&
+              integ::generatorOf(w, "200") == Generator::Weft && integ::generatorOf(w, "210") != Generator::Weft,
+          "Weft chosen in a game is that game's generator, and a game that left it does not get it back");
     std::string ln = integ::linea(integ::paraLinea(w, "200"), "");
     check(has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && !has(ln, "DISABLE_GAMESCOPE_WSI") && !has(ln, "ENABLE_MAKO") && has(ln, "spatialhub game"),
           "Weft inside gamescope: the WSI layer, no MAKO, and the launcher in front", ln);

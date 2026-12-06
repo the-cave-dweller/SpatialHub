@@ -7,6 +7,10 @@
    command buffer and writes the colour input back in place, so DLSS upscales what the plugin left; after the kernel
    that writes DLSS's output, the same on the output.
 
+   (2.7.5) The launcher arms every game with it (launch_decision.h, ownNeural) and its model stays off until the game's settings
+   say `enabled = 1`: the hooks below then only note binds and launches. MEASURED in Raji, with nothing above the spread between
+   runs (the numbers are in launch_decision.h).
+
    Off unless the game's environment carries SPATIALHUB_NEURAL=1 AND the plugin is installed (its folder, with its
    manifest: see neural_plugin.h) and speaks this interface's version: without both, none of this file's hooks is handed to the game and CmdCuLaunchKernelNVX pays one
    null check. Never in a game with an anticheat (the layer is inert there) and never with Neural Forge in the same game.
@@ -169,7 +173,7 @@ struct NeuralDevice {
   /* (2.7.2) Neural Forge is in the game too: the plugin is called only while the switch file says so (neuralSwitchSaysOurs) */
   bool guarded = false, switchOurs = false;
   long yielded = 0;
-  bool enabled = true;
+  bool enabled = false;   /* (2.7.5) off until the settings say `enabled = 1`: the launcher arms every game with it (launch_decision.h) */
   uint32_t stages = SHN_STAGE_BEFORE_UPSCALER;
   /* with mx */
   std::vector<NeuralIdent> idents;   /* at most four, in the order they were first seen */
@@ -407,8 +411,11 @@ void neuralSettings(NeuralDevice *n, double t) {
       n->configStamp = stamp;
       std::string text, mine;
       if (stamp >= 0) neuralReadFile(n->configPath, &text);
-      /* what holds for this game: the default lines and then its own, which the plugin gets as they are */
-      bool enabled = true, automatic = false;
+      /* what holds for this game: the default lines and then its own, which the plugin gets as they are. (2.7.5) Off unless a
+         line turns it on: every game is opened with the plugin armed (launch_decision.h, ownNeural), and a game nobody chose it
+         for, or a home without the file, must not run the model. The plugin is told so first, as it reads its lines in order */
+      bool enabled = false, automatic = false;
+      mine = "enabled = 0\n";
       uint32_t stages = SHN_STAGE_BEFORE_UPSCALER;
       for (const auto &[k, v] : neuralLines(text, n->appId)) {
         mine += k + " = " + v + "\n";

@@ -30,14 +30,22 @@ int main() {
     setenv("XDG_DATA_HOME", (root + "/data").c_str(), 1);
     unsetenv("SPATIALHUB_NEURAL_PLUGIN");
 
-    // the rule: ours only where it is installed, chosen and the layer is not inert; Neural Forge never with it
+    // the rule (2.7.5): ours in every game where it is installed and the layer is not inert, armed with its model off unless chosen;
+    // without the live switch never with Neural Forge, which goes out only where ours was chosen
     using launchdecision::ownNeural;
-    for (int bits = 0; bits < 16; bits++) {
+    for (int bits = 0; bits < 64; bits++) {
       launchdecision::OwnNeuralInput in;
-      in.pluginInstalled = bits & 1, in.chosen = bits & 2, in.anticheat = bits & 4, in.neuralForge = bits & 8;
+      in.pluginInstalled = bits & 1, in.chosen = bits & 2, in.anticheat = bits & 4, in.neuralForge = bits & 8, in.forgeInstalled = bits & 16,
+      in.liveSwitch = bits & 32;
       const launchdecision::OwnNeuralDecision d = ownNeural(in);
-      require(d.on == (in.pluginInstalled && in.chosen && !in.anticheat), "ownNeural: on");
-      require(d.neuralForgeOut == (d.on && in.neuralForge), "ownNeural: Neural Forge goes out exactly where ours goes in");
+      const bool ours = in.pluginInstalled && !in.anticheat;
+      const bool both = ours && in.liveSwitch && in.forgeInstalled && (in.chosen || in.neuralForge);
+      require(d.both == both, "ownNeural: both only with the live switch and Neural Forge installed, where either is asked for");
+      require(d.on == (ours && (both || in.chosen || !in.neuralForge)), "ownNeural: on");
+      require(d.armed == (d.on && !in.chosen), "ownNeural: armed is in and not chosen");
+      require(!d.both || d.startsOurs == in.chosen, "ownNeural: the chosen one starts");
+      require(d.neuralForgeOut == (!both && d.on && in.chosen && in.neuralForge), "ownNeural: Neural Forge goes out only where ours is chosen without the switch");
+      require(!(d.on && !d.both && in.neuralForge && !d.neuralForgeOut), "ownNeural: never both without the switch");
     }
 
     // nothing installed, nothing set
