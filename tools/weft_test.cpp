@@ -640,6 +640,8 @@ Paced pace(fgpacing::Present present, double fps, int mult, double hz, double co
   r.meanLag = lags ? r.meanLag / (double)lags : 0.0;
   return r;
 }
+int repeats();
+
 int pacing() {
   /* Rodolfo's two screens: the Odyssey at 165 Hz and the 4:3 CRT at 75 Hz (FIFO, and ShaderBeam by its refreshes); and the usual 60 and 120 */
   const struct {
@@ -860,9 +862,174 @@ int pacing() {
     std::printf("%d real frames a second     | %d + %d              | %ld               | %ld                           | %ld%s\n", reals, reals, reals, x2, x2held,
                 x3held, failed ? "  FAILED" : "");
   }
+  bad = repeats() != 0 || bad;
   std::printf(bad ? "pacing: FAILED\n" : "pacing: ok (no picture went back or stalled, no frame lost its refresh in FIFO where the screen has one for each, and filling gave every refresh its own frame)\n");
   return bad ? 1 : 0;
 }
+
+/* (2.7.5) A VIDEO WHOSE CAPTURE BRINGS REPEATS. Rodolfo: «just in time frames sometimes have slight cuts; it's also being
+   miscalculated». A video of 24 frames in the browser, on the 165 Hz screen, Weft x4 just in time: the compositor brings a
+   buffer whenever something drew, and in his log of 6 Dec 2026 that was 24 to 131 a second. Here: the video's own 24, and
+   for stretches (4-8 s and 20-24 s at 60 a second, 12-14 s at every refresh, with the cursor moving over the picture)
+   buffers of the same picture between them. Every other frame of the video changes only a mouth's worth of it (75 pixels
+   wide on three of the 48 rows read back, at 1920 wide), the hardest change to tell from a repeat.
+   Two ways, against the same buffers: as before (every buffer a real frame, taken in its turn) and as now (FgVideo: each one
+   compared with the one before by its rows, fgpacing::samePicture, and taken the turn after or let go). Checked as now: 24
+   real frames a second counted, the multiplier never capped at the refresh nor back (fgpacing::route every 2 s, as the
+   viewer looks), and in batches and filling to the refresh no picture goes back and the steps are as even as 24 x4 on 165
+   Hz allows (the batches' 0.85 of pacing above; filling, 0.01) */
+static int repeatsOn(double hz, int mult) {
+  const double refresh = 1.0 / hz, fps = 24.0, seconds = 30.0;
+  const int w = 1920, rows = 48;
+  struct Buffer {
+    double at;
+    long content;
+    int cursor;   /* where the cursor crosses row 10; -1 = not there */
+  };
+  /* the compositor's buffers, on its refreshes: the video's frames, and with `busy` the ones of the same picture between them */
+  const auto make = [&](bool busy) {
+    std::vector<Buffer> buffers;
+    const auto extra = [&](double t) { return !busy ? 0.0 : t >= 4.0 && t < 8.0 ? 60.0 : t >= 12.0 && t < 14.0 ? hz : t >= 20.0 && t < 24.0 ? 60.0 : 0.0; };
+    long last = -1;
+    double nextExtra = 0.0;
+    for (long k = 1; (double)k * refresh < seconds; k++) {
+      const double t = (double)k * refresh;
+      const long c = (long)std::floor(t * fps);
+      bool comes = c != last;
+      if (const double rate = extra(t); rate > 0.0 && t >= nextExtra - 1e-9) comes = true, nextExtra = t + 1.0 / rate;
+      if (!comes) continue;
+      buffers.push_back({t + 0.0005, c, busy && t >= 12.0 && t < 14.0 ? (int)((k * 37) % (w - 16)) : -1});
+      last = c;
+    }
+    return buffers;
+  };
+  const std::vector<Buffer> buffers = make(true), clean = make(false);
+  /* the rows read back of a buffer: a picture that changes whole every other frame and only in a mouth (rows 20 to 22, x 900
+     to 975) in between, and the cursor 16 pixels wide on row 10 */
+  const auto rowsOf = [&](const Buffer &b) {
+    std::vector<uint8_t> px((size_t)w * rows * 4);
+    for (int y = 0; y < rows; y++)
+      for (int x = 0; x < w; x++) {
+        const bool mouth = y >= 20 && y <= 22 && x >= 900 && x < 975;
+        const uint32_t v = (uint32_t)(hash(x, y, mouth ? (int)b.content * 2 + 1 : (int)(b.content / 2) * 2) * 255.0f);
+        uint8_t *p = &px[((size_t)y * w + x) * 4];
+        p[0] = (uint8_t)v, p[1] = (uint8_t)(v * 3), p[2] = (uint8_t)(v * 7), p[3] = 255;
+        if (y == 10 && b.cursor >= 0 && x >= b.cursor && x < b.cursor + 16) p[0] = p[1] = p[2] = 255;
+      }
+    return px;
+  };
+  /* what FgVideo's comparison says of each buffer against the one before */
+  std::vector<char> same(buffers.size(), 0);
+  long wrong = 0;
+  {
+    std::vector<uint8_t> before;
+    for (size_t i = 0; i < buffers.size(); i++) {
+      std::vector<uint8_t> now = rowsOf(buffers[i]);
+      same[i] = i > 0 && fgpacing::samePicture(now.data(), before.data(), (size_t)w * rows);
+      /* a video frame that moved only its mouth is not a repeat; the cursor alone does not make one new */
+      const bool truth = i > 0 && buffers[i].content == buffers[i - 1].content;
+      if (i > 0 && (bool)same[i] != truth) wrong++;
+      before.swap(now);
+    }
+  }
+  bool bad = wrong > 0;
+  std::printf("\na 24 fps video, x%d on %.0f Hz                 | buffers/s | real frames/s | capped and back | batches: judder, went back | filling: judder, went back\n", mult, hz);
+  double cleanJudder = 0.0, cleanFill = 0.0;   /* the same video without repeats, as it always went: what «as now» is held to */
+  for (int way : {2, 0, 1}) {
+    const bool now = way == 1;
+    const std::vector<Buffer> &source = way == 2 ? clean : buffers;
+    size_t next = 0;
+    long a = -1, b = -1, newest = -1, taken = 0, windowTaken = 0, flips = 0, backwards = 0, fillBack = 0, steps = 0, fillSteps = 0;
+    std::vector<fgpacing::Slot> plan;
+    double interval = 1.0 / 24.0, last = -1.0, before = -1.0, fillBefore = -1.0, judder = 0.0, fillJudder = 0.0, window = 0.0;
+    fgpacing::Cadence cadence;
+    fgpacing::Filler filler;
+    std::vector<long> contents;   /* the Filler's frames by number */
+    bool trial = false, capped = false;
+    size_t trialAt = 0;
+    int looks = 0;
+    const auto take = [&](const Buffer &buf, double at) {
+      taken++, windowTaken++;
+      if (last > 0.0) {
+        const double dt = at - last;
+        if (now) cadence.add(dt), interval = cadence.interval(interval);
+        else if (dt > 1.0 / 90.0 && dt < 0.2) interval = interval * 0.8 + dt * 0.2;
+      }
+      last = at;
+      a = b, b = buf.content;
+      if (a >= 0) plan = fgpacing::plan(at, interval, mult - 1);
+      filler.arrived(at), contents.push_back(buf.content);
+    };
+    for (long tick = 1; (double)tick * refresh < seconds; tick++) {
+      const double turn = (double)tick * refresh + 0.0003;
+      if (trial) {   /* the turn after: taken, or let go */
+        trial = false;
+        if (!same[trialAt]) take(buffers[trialAt], turn);
+      }
+      while (next < source.size() && source[next].at <= turn) {
+        newest = source[next].content;
+        if (!now) take(source[next], turn);
+        else {
+          if (trial && !same[trialAt]) take(buffers[trialAt], turn);
+          trial = true, trialAt = next;
+        }
+        next++;
+      }
+      /* every 2 s the viewer looks at the route, with the real frames of the last stretch */
+      if (turn - window >= 2.0) {
+        fgpacing::RouteInput in;
+        in.notGame = true, in.video.on = true, in.video.weft = true, in.video.multiplier = mult, in.video.justInTime = true, in.hz = hz;
+        in.realFps = (double)windowTaken / (turn - window), in.capped = capped;
+        fgpacing::Route r = fgpacing::route(in);
+        if (now && r.capped != capped && ++looks < 2) in.realFps = 0.0, r = fgpacing::route(in);   /* two looks in a row */
+        else looks = 0;
+        if (r.capped != capped && turn > 2.5) flips++;
+        capped = r.capped, window = turn, windowTaken = 0;
+      }
+      /* batches: the source moment on screen at the next refresh */
+      double moment = (double)std::max(0L, newest) / fps;
+      if (!plan.empty()) {
+        const fgpacing::Slot &slot = plan[fgpacing::slotAt(plan, fgpacing::lookAt(fgpacing::Present::Fifo, turn, hz, true))];
+        moment = slot.frame < 0 ? (double)(now && trial ? b : newest) / fps : ((double)a + (double)(slot.frame + 1) / mult * (double)(b - a)) / fps;
+      }
+      if (turn > 1.0 && before >= 0.0) {
+        const double off = (moment - before - refresh) / refresh;
+        judder += off * off, steps++;
+        if (moment < before - 1e-9) backwards++;
+      }
+      before = moment;
+      /* filling to the refresh, from the same real frames */
+      if (filler.fills(hz)) {
+        const fgpacing::Filler::Turn t = filler.turn(turn, hz);
+        if (t.fresh) {
+          const long i0 = (long)std::floor(t.place);
+          const double frac = t.place - (double)i0;
+          const double m = i0 + 1 < (long)contents.size() ? ((double)contents[(size_t)i0] + frac * (double)(contents[(size_t)i0 + 1] - contents[(size_t)i0])) / fps
+                                                         : (double)contents[(size_t)std::min<long>(i0, (long)contents.size() - 1)] / fps;
+          if (turn > 2.0 && fillBefore >= 0.0) {
+            const double off = (m - fillBefore - refresh) / refresh;
+            fillJudder += off * off, fillSteps++;
+            if (m < fillBefore - 1e-9) fillBack++;
+          }
+          fillBefore = m;
+        }
+      }
+    }
+    judder = steps ? std::sqrt(judder / (double)steps) : 0.0, fillJudder = fillSteps ? std::sqrt(fillJudder / (double)fillSteps) : 0.0;
+    const double perSecond = (double)taken / seconds;
+    if (way == 2) cleanJudder = judder, cleanFill = fillJudder;
+    const bool failed = now && (perSecond < 23.5 || perSecond > 24.5 || flips > 0 || backwards > 0 || fillBack > 0 || judder > cleanJudder + 0.05 ||
+                                fillJudder > cleanFill + 0.02);
+    bad = bad || failed;
+    std::printf("%-46s | %9.1f | %13.1f | %15ld | %6.2f, %ld %13s | %6.2f, %ld%s\n",
+                way == 2 ? "without repeats (the reference)" : now ? "as now: repeats let go, a turn later" : "as before: every buffer a real frame",
+                (double)source.size() / seconds, perSecond, flips, judder, backwards, "", fillJudder, fillBack, failed ? "  FAILED" : "");
+  }
+  if (wrong) std::printf("the comparison of rows was wrong for %ld buffers  FAILED\n", wrong);
+  return bad ? 1 : 0;
+}
+/* the Odyssey's 165 Hz with x4 (batches), and the 75 Hz CRT, which always fills to its refresh */
+int repeats() { return repeatsOn(165.0, 4) | repeatsOn(75.0, 2); }
 
 /* ---- FgVideo with Weft, as the viewer drives it ---- */
 /* (2.6.20) `share`: can two cards share memory without going through the processor's? What each pair of dedicated cards says,
