@@ -144,13 +144,20 @@ foreach(entry ${SP_FILES})
     COMMENT "compilando shaders/${archivo} a SPIR-V")
   list(APPEND SP_GEN "${hdr}")
 endforeach()
-# (1.98) the screen savers that go inside the program: already compiled (tools/screensavers.py)
+# (2.8.0) where the screen savers' scenes are downloaded from: the folder that holds their ABI folders (<abi>/index). Empty: the plugins
+# repository's backgrounds/scenes (src/linux/screensavers.cpp, base())
+set(SPATIALHUB_SCENES_URL "" CACHE STRING "base URL of the downloadable screen-saver scenes")
+if(SPATIALHUB_SCENES_URL)
+  add_compile_definitions(SPATIALHUB_SCENES_URL="${SPATIALHUB_SCENES_URL}")
+endif()
+# (1.98) the screen savers that go inside the program: already compiled (tools/screensavers.py). (2.8.2) Their sources and the downloadable
+# scenes live in the plugins repository (backgrounds/scenes); only these six compiled ones stay here, in assets/scenes
 foreach(n bubbles snow stars lights ball recorded)
   set(hdr "${SP_DIR}/${n}_spv.h")
   add_custom_command(
     OUTPUT "${hdr}"
-    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/screensavers/2/${n}.spv -DNAME=${n}Spv -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
-    DEPENDS "${CMAKE_SOURCE_DIR}/screensavers/2/${n}.spv" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake")
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/assets/scenes/${n}.spv -DNAME=${n}Spv -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+    DEPENDS "${CMAKE_SOURCE_DIR}/assets/scenes/${n}.spv" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake")
   list(APPEND SP_GEN "${hdr}")
 endforeach()
 add_custom_target(shaders ALL DEPENDS ${SP_GEN})

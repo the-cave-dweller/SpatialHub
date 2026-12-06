@@ -1,5 +1,6 @@
 /* saver.cpp — see saver.h */
 #include "saver.h"
+#include "saver_scene.h"   /* (2.8.0) */
 
 #include "bususuario.h"
 #include "idle.h"
@@ -481,13 +482,13 @@ int cmdSaver(int argc, char **argv) {
     }
     /* (1.98) with the solids, «Tus ventanas» are their pictures, which get out of the way and come back (dodge.h): the screen is covered, with the
        wallpaper behind (screensavers::behindShown) */
-    const int chosenBehind = screensavers::isVideo(c) ? (int)screensavers::kBlack : screensavers::behindOf(c);
-    const bool dodging = chosenBehind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(c.mode)) && !screensavers::goesAround(c);
-    const bool rounding = chosenBehind == screensavers::kWindows && screensavers::isSolid(screensavers::folkOf(c.mode)) && screensavers::goesAround(c);   /* (2.2) they go around your windows */
-    const int behind = screensavers::behindShown(c);
-    const bool usesWallpaper = c.mode == screensavers::kWallpaper || behind == screensavers::kSystem;
-    const bool covers = behind != screensavers::kWindows;
-    const std::string id = screensavers::find(c.mode) ? c.mode : screensavers::kX;
+    const saverscene::Plan plan = saverscene::plan(c);   /* (2.8.0) as the Full 3D driver decides it (saver_scene.h) */
+    const bool dodging = plan.dodging;
+    const bool rounding = plan.around && screensavers::isSolid(screensavers::folkOf(c.mode));   /* (2.2) they go around your windows */
+    const int behind = plan.behind;
+    const bool usesWallpaper = plan.usesWallpaper;
+    const bool covers = plan.covers;
+    const std::string id = plan.id;
     std::vector<uint32_t> words;
     if (!screensavers::drawing(id, words, &err) || (id == screensavers::kX && video.empty())) {
       std::fprintf(stderr, "[screensaver] %s\n", id == screensavers::kX ? "there is no video to play" : err.c_str());
@@ -545,22 +546,10 @@ int cmdSaver(int argc, char **argv) {
     if (dodging) {
       std::vector<SaverWindows::Box> boxes;
       for (int i = 0; i < 40 && boxes.empty(); i++) ::usleep(25000), boxes = desk.boxes();
-      std::vector<std::string> ids;
-      for (const SaverWindows::Box &x : boxes)
-        if (x.id.rfind("panel ", 0) != 0) ids.push_back(x.id);
+      const std::vector<std::string> ids = saverscene::windowIds(boxes);
       shots = takeShots(ids, 1.5);
       std::vector<ScenePass::Picture> pics;
-      for (const SaverWindows::Box &x : boxes)
-        for (size_t k = 0; k < shots.size(); k++)
-          if (shots[k].id == x.id) {
-            dodge::Card d;
-            d.home = d.at = d.goal = {x.x * pw, x.y * pw, x.w * pw, x.h * pw};
-            cards.push_back(d);
-            ScenePass::Card s;
-            s.picture = (int)pics.size();
-            pics.push_back({shots[k].w, shots[k].h, shots[k].rgba.data()});
-            drawn.push_back(s);
-          }
+      saverscene::cardsOf(boxes, shots, pw, ph, cards, drawn, pics);
       if (!p.pass.setCards(pics, (int)p.slots.size(), &err)) std::fprintf(stderr, "[screensaver] %s\n", err.c_str());
       std::printf("[screensaver] %zu of %zu windows, out of the way\n", pics.size(), ids.size());
     }
@@ -641,23 +630,15 @@ int cmdSaver(int argc, char **argv) {
         }
         parts = flight.draws(solids);
       }
-      if (!cards.empty()) {   /* the windows: out of the way of what comes; back when it ends */
-        static const std::vector<dodge::Threat> kNothing;
-        const std::vector<dodge::Threat> th = leaving ? kNothing : flight.threats(45.0f, 1.2f, (float)pw, (float)ph);
-        dodge::step(cards, th, pw, ph, dt, now, leaving);
-        for (size_t k = 0; k < cards.size(); k++) {
-          const dodge::Rect &r = cards[k].at;
-          drawn[k].rect[0] = (float)(r.x / pw), drawn[k].rect[1] = (float)(r.y / ph), drawn[k].rect[2] = (float)(r.w / pw), drawn[k].rect[3] = (float)(r.h / ph);
-          drawn[k].far = 60.0f - 0.4f * (float)k, drawn[k].amount = 1.0f;   /* the one on top, a little nearer */
-        }
-      }
+      if (!cards.empty())   /* the windows: out of the way of what comes; back when it ends */
+        saverscene::moveCards(cards, drawn, leaving ? std::vector<dodge::Threat>() : flight.threats(45.0f, 1.2f, (float)pw, (float)ph), pw, ph, dt, now, leaving);
       if (isPipes) {
         if (!covers) {   /* (2.2) they go around your windows, which stay (screensavers::goesAround) */
           std::vector<pipes::Hole> holes;
           for (const SaverWindows::Box &x : desk.boxes()) holes.push_back({x.x, x.y, x.w, x.h, x.depth});
           tubes.around(holes, (float)ph / (float)std::max(1, pw), !desk.fullScreen());
         }
-        tubes.step(dt * speed / 100.0, 7.0, std::max(1, 4 * many / 100), (size_t)std::max(60, 420 * many / 100));
+        saverscene::stepPipes(tubes, dt, many, speed);
         tubes.picture(px);
         p.setVideo(px, pipes::kW, pipes::kH * pipes::kPlanes);
       }
@@ -673,7 +654,7 @@ int cmdSaver(int argc, char **argv) {
       const std::vector<float> folk = windowsKnown ? desk.folk()
                                       : watching && folkKind >= 1 && folkKind <= 4 ? alone.step(penguins::bareScreen(pw, ph), folkKind, many, speed / 100.0, dt)
                                                                                     : std::vector<float>();
-      for (size_t k = 0; k < 24 * 4; k++) b.folk[k] = k < folk.size() ? folk[k] : (k % 4 == 2 ? -1.0f : 0.0f);
+      saverscene::putFolk(b, folk);
       const std::vector<SaverWindows::Box> boxes = watching && !covers ? desk.boxes() : std::vector<SaverWindows::Box>();
       const size_t from = boxes.size() > 32 ? boxes.size() - 32 : 0;   /* the ones on top */
       for (size_t k = from; k < boxes.size(); k++) {

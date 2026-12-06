@@ -13,8 +13,10 @@ import sys
 
 import numpy as np
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-OUT = os.path.join(ROOT, "screensavers", "2")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # also under python3 -I
+from scenes_dir import scenes_dir   # (2.8.2) the plugins repository's backgrounds/scenes
+
+OUT = os.path.join(scenes_dir(), "2")
 MOST = 60000   # vertices in a file (meshes.h)
 BYTES = 512 * 1024   # (2.4) what 2.2 and 2.3 take at most per file (readIndex in screensavers.h; curl took 600 KB): each one under it
 PHI = (1 + 5 ** 0.5) / 2

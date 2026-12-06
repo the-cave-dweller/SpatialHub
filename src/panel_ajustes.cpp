@@ -885,7 +885,11 @@ int cmdAjustes(int argc, char **argv) {
   const prefs::Valores &blurSettings = panelPreferences.read();
   ov.desenfoque(blurSettings.desenfoque && !overFull3d && ((juegoUuid.empty() && !haySesion) || blurSettings.desenfoqueSiempre));
   /* (1.98) the first time the interface opens, the offer of MAKO FG (mako_offer.h): on the desktop, with nothing in front */
-  const bool makoOffered = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && makooffer::due();
+  /* (2.8.2) the very first start: the plugin picker (prefs::pickerStart) goes first; the MAKO FG offer waits for another opening */
+  const bool pickerShown = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && prefs::pickerDue();
+  if (pickerShown) prefs::pickerStart(st);
+  double pickerLooked = 0.0;
+  const bool makoOffered = !pickerShown && st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && makooffer::due();
   if (makoOffered) makooffer::start(st.makoOffer);
   /* (2.2) the hint inviting to try Full 3D mode (full3d_hint.h), on the desktop too: it waits for the MAKO FG offer, if that one is up */
   bool full3dHintDue = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && full3dhint::due();
@@ -964,6 +968,11 @@ int cmdAjustes(int argc, char **argv) {
     notice->showAsk({}, {});
     if (notice->askVisible()) destinationNotice = std::move(notice);
   };
+  if (pickerShown) {   /* (2.8.2) the same: in sight, so it is not shown again */
+    prefs::pickerMarkShown();
+    std::printf("[plugins] first-run picker shown; noted in %s\n", prefs::pickerMarkPath().c_str());
+    std::fflush(stdout);
+  }
   if (makoOffered) {   /* it is in sight: whatever is answered, it is not shown again */
     makooffer::markShown();
     std::printf("[ajustes] MAKO FG offer shown (MAKO's layer %s); noted in %s\n", st.makoOffer.layer ? "installed" : "missing", makooffer::markPath().c_str());
@@ -1326,7 +1335,7 @@ int cmdAjustes(int argc, char **argv) {
         restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, st.pestana == 1 || ov.hud().overGames()) : 0.0;   /* (v1.89) with the mouse on Juegos' half, its time */
         if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
       }
-      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !ov.hud().enColumna() && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 && !st.makoOffer.on &&
+      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !ov.hud().enColumna() && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 && !st.makoOffer.on && !st.picker.on &&
                         !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
                         !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
       const double quiet = now - ov.lastTouch();
@@ -1943,6 +1952,10 @@ int cmdAjustes(int argc, char **argv) {
             break;
           case pad::B: {
             if (again) break;
+            if (st.picker.on) {   /* (2.8.2) the plugin picker: B is «Ahora no» (or «Cerrar») */
+              gg.tipo = (int)Hud::HitPickerSkip, golpesGuion.push_back(gg);
+              break;
+            }
             if (st.desplegado >= 0 || st.menuIdioma || st.teselaMenu >= 0) {   /* an open list closes */
               st.desplegado = -1, st.menuIdioma = false, st.teselaMenu = -1;
               break;
@@ -2017,6 +2030,14 @@ int cmdAjustes(int argc, char **argv) {
         break;
       }
       /* (1.98) the MAKO FG offer's buttons (mako_offer.h); while it is up, nothing else is clicked (Hud::hitDetalle) */
+      /* (2.8.2) the first-run plugin picker: its rows and buttons; while it is up, nothing else is clicked (Hud::hitDetalle) */
+      if (g.tipo == (int)Hud::HitPickerRow || g.tipo == (int)Hud::HitPickerMain || g.tipo == (int)Hud::HitPickerSkip) {
+        std::string told;
+        if (prefs::pickerAnswer(st, g.tipo, g.sub, &told)) rellenar();
+        pickerLooked = 0.0;
+        repintar = true;
+        continue;
+      }
       if (g.tipo == (int)Hud::HitMakoInstall || g.tipo == (int)Hud::HitMakoSkip) {
         if (st.makoOffer.on && makooffer::answer(st.makoOffer, g.tipo == (int)Hud::HitMakoInstall, &makoAsked)) makoLooked = 0.0, rellenar();
         repintar = true;
@@ -2692,7 +2713,10 @@ int cmdAjustes(int argc, char **argv) {
             repintar = true;
           }
         } else if (combo == "Escape") {
-          if (st.makoOffer.on) {   /* (1.98) the MAKO FG offer's card, as its second button: the panel stays */
+          if (st.picker.on) {   /* (2.8.2) the plugin picker, as «Ahora no»: the panel stays */
+            prefs::pickerAnswer(st, (int)Hud::HitPickerSkip, -1, nullptr);
+            repintar = true;
+          } else if (st.makoOffer.on) {   /* (1.98) the MAKO FG offer's card, as its second button: the panel stays */
             makooffer::answer(st.makoOffer, false, &makoAsked);
             repintar = true;
           } else if (st.menuIdioma || st.desplegado >= 0 || st.teselaMenu >= 0) {
@@ -2781,6 +2805,12 @@ int cmdAjustes(int argc, char **argv) {
       repintar = true;
       std::printf("[ajustes] Full 3D hint: put away (%s)\n", st.full3dOn ? "Full 3D mode is on" : "its switch is out under the chip");
       std::fflush(stdout);
+    }
+    /* (2.8.2) the plugin picker, four times per second: its downloads' bars and ends, and a model that waited for the neural plugin.
+       It goes on after the card closes, while something waits */
+    if (reloj() - pickerLooked >= 0.25) {
+      pickerLooked = reloj();
+      if (prefs::pickerTick(st)) repintar = true;
     }
     /* (1.98) the MAKO FG offer while its installation runs: its bar and how it ended, four times per second */
     if (st.makoOffer.on && st.makoOffer.phase == Hud::State::MakoOffer::Downloading && reloj() - makoLooked >= 0.25) {

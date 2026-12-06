@@ -4,7 +4,8 @@
    Rodolfo: «que las escenas descargadas se actualicen solas al instalar una versión nueva».
    B=build folder (for the embedded drawings' headers):
    g++ -std=c++17 -O1 -Isrc -Isrc/linux -I$B/shadersp -DODYSSEYVK_VERSION='"2.6.29"' tools/prueba_scenes_update.cpp src/linux/screensavers.cpp \
-       src/util.cpp -o /tmp/scenes_update && /tmp/scenes_update "$PWD/screensavers"   */
+       src/util.cpp -o /tmp/scenes_update && /tmp/scenes_update "$SCENES"
+   (2.8.2) SCENES = the plugins repository's backgrounds/scenes (tools/scenes_dir.py)   */
 #include "screensavers.h"
 #include "sha256.h"
 

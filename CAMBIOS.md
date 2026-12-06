@@ -3,6 +3,53 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.8.2 · Elige tus complementos al empezar
+
+- La primera vez que abres el panel en el escritorio sale una ventana para elegir qué complementos instalar. Arriba, «Lo esencial» con su tamaño y su estado: la red de profundidad (50 MB, ya marcada), el Neural Re-Detailer (se descarga de la página de su autor después de aceptar su aviso) y el modelo oficial de DLSS, que pones tú: descargas nvngx_dlssnr.dll, lo dejas en tu carpeta de Descargas, y al siguiente inicio SpatialHub lo extrae, te avisa y ya puedes borrar el archivo.
+- Debajo, los complementos por grupos: renderizado neuronal, efectos de shader, escalado, generación de cuadros, y escritorio y herramientas. Los nuestros dicen «Integrado»; los de otros autores que se pueden bajar tienen su casilla de «Descargar»; los que no (Neural Forge, lsfg-vk, vkBasalt, vkDaedalus) se detectan solo si están instalados y llevan «Descárgalo del desarrollador», que copia el enlace a su página.
+- Se maneja con el mando: la cruceta y la palanca mueven el foco, A marca y B es «Ahora no».
+- «Descargar lo elegido» arranca todo a la vez con su barra de progreso; puedes cerrar la ventana y las descargas siguen. Si eliges el Re-Detailer sin el complemento neuronal, se marca también el complemento y el modelo espera a que esté.
+- Sale una sola vez (si no hay `plugins.conf` ni la marca `first-run` en `~/.config/spatialhub`) y se puede saltar con «Ahora no»: todo lo que ofrece sigue en Ajustes › Complementos.
+
+### El Neural Re-Detailer, sin el modelo oficial
+
+- El Neural Re-Detailer ya no necesita la extracción oficial de DLSS. Los textos dicen ahora lo que es: una red modificada que publica su autor y que se baja de su página después de aceptar su aviso; SpatialHub no trae el modelo propio de NVIDIA.
+
+### El modelo de DLSS lo extrae el complemento neuronal
+
+- Tu nvngx_dlssnr.dll de Descargas lo extrae ahora el propio complemento de renderizado neuronal (0.4.3 o posterior), sin Neural Forge, y la extracción queda en la carpeta del complemento (`plugins/neural/model/full`). Al terminar te avisa de que ya puedes borrar el archivo. Con un complemento más antiguo se sigue usando la línea de órdenes de Neural Forge.
+- Si no hay extracción oficial y tienes el Neural Re-Detailer, el renderizado neuronal pasa a usarlo como modelo (lo dice en el pie y se cambia en «Modelo»), en vez de quedarse sin ninguno.
+- «Lo esencial» pregunta al complemento si el Re-Detailer necesita el modelo oficial; con una versión antigua lo dice y sugiere actualizarlo.
+
+### Las escenas de los salvapantallas, desde el repositorio de complementos
+
+- Las escenas que se descargan para los salvapantallas vienen ahora del repositorio de complementos (https://github.com/the-cave-dweller/spatialhub-plugins, `backgrounds/scenes`). `SPATIALHUB_SCENES_URL` y `scenes_url` en `plugins/backgrounds.conf` siguen sirviendo para cambiar la dirección.
+- La copia que había en este repositorio (`screensavers/`) se quitó: solo quedan las seis escenas que van dentro del programa, en `assets/scenes`.
+
+## Versión 2.8.0 · Complementos: un núcleo más ligero y lo demás aparte
+
+Primer paso para separar SpatialHub en un núcleo y complementos que se instalan o se quitan cuando quieras.
+
+### Ajustes › Complementos
+
+- Nueva sección plegable al final de Ajustes con todos los complementos: los de SpatialHub (Efectos, Fondos, Taller, Renderizado neuronal) y los de otros autores que el programa conoce (MAKO, Neural Forge, Lossless Scaling, vkBasalt, vkDaedalus), cada uno con lo que hace y su estado: integrado, instalado, detectado o no instalado.
+- Se encienden y se apagan desde ahí. El interruptor de Fondos es el mismo de siempre («Fondos y salvapantallas»): tus ajustes siguen donde estaban.
+- Lo que se puede bajar de forma fiable desde su autor tiene «Descargar». Lo que no (por ejemplo Neural Forge) no se descarga nunca: se detecta solo si está instalado y lleva el enlace a la página de su desarrollador.
+- Cualquier complemento se puede quitar en cualquier momento, con confirmación: lo instalado en tu carpeta se borra (sus ajustes se quedan salvo que marques «Borrar también sus ajustes»); lo de un paquete de la distribución muestra la orden para quitarlo con su gestor; de lo de otros autores solo se muestra cómo quitarlo, sin tocar sus archivos.
+- «Lo esencial», arriba de la lista: la red de profundidad (para el 3D, 50 MB) y los modelos de renderizado neuronal (el Neural Re-Detailer de su autor, o el oficial de tu propio nvngx_dlssnr.dll), con su tamaño y su estado, y todo se puede saltar.
+
+### El modelo de DLSS desde Descargas
+
+- Si dejas tu propio nvngx_dlssnr.dll en tu carpeta de Descargas, SpatialHub lo comprueba y extrae el modelo una sola vez (con la línea de órdenes de Neural Forge) y te avisa: «Extrajimos el modelo de DLSS de tu carpeta de Descargas; ya puedes borrar el archivo, SpatialHub conserva la extracción». Tu archivo no se mueve ni se borra, y si no es el de DLSS lo dice.
+
+### Por dentro
+
+- Las pestañas del menú salen de un registro de páginas; los complementos pueden añadir las suyas.
+- El servicio vigila sus procesos hijos desde un registro (los salvapantallas y los servicios de los complementos), con o sin systemd.
+- Los dos motores de salvapantallas (2D y escritorio 3D) comparten la misma lógica de escena.
+- Las escenas de los salvapantallas se pueden bajar de otra dirección (`scenes_url` en `~/.config/spatialhub/plugins/backgrounds.conf`).
+- El Taller (Qt) va en su propio paquete, `spatialhub-workshop`, que el paquete principal recomienda: Qt ya no es obligatorio. Las actualizaciones lo traen junto al principal.
+- `spatialhub plugin list|enable|disable|remove|essentials|path` para manejar los complementos desde la terminal.
 ## Versión 2.7.23 · Renderizado neuronal: varios pases con «Detalle donde miras» sin borde, y cada pase con su línea
 
 ### Renderizado neuronal (complemento 0.4.7)

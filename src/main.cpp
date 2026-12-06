@@ -141,6 +141,11 @@
 #include <unistd.h>
 #include <vector>
 
+#include "dlss_import.h"        /* (2.8.0) */
+#include "plugin_actions.h"     /* (2.8.0) */
+#include "plugin_catalog.h"     /* (2.8.0) */
+#include "service_children.h"   /* (2.8.0) */
+
 static const char *rotW(int r) {
   const char *w = Panel::rotationWord(r);
   return w ? w : "desconocida";
@@ -165,6 +170,8 @@ Usage: spatialhub COMMAND [OPTIONS]
   uninstall                       Remove the program and keep user settings
   mako [status|install-layer|install|remove|uninstall]
                                   Manage MAKO frame generation; uninstall removes MAKO itself
+  plugin [list|enable ID|disable ID|remove ID [--settings]|essentials|path]
+                                  List and manage plugins and the models a new user needs
 
 Display and viewer diagnostics:
 
@@ -3301,6 +3308,20 @@ static int updateNativePackage(bool downloadOnly, const std::string &log) {
   if (runCapture("sha256sum -- " + comilla(path), sum) != 0 || sum.substr(0, 64) != digest.substr(7))
     return fail("The native package checksum does not match");
   std::printf("[update] verified %s\n", name.c_str());
+  /* (2.8.0) the Qt workshop is a package of its own, which depends on this exact version: it is fetched next to the core and
+     install-native.sh installs both in one transaction (an installed workshop would otherwise block the update) */
+  const std::string workshopStart = "spatialhub-workshop-" + version + "-" + name.substr(start.size(), 12) + end;
+  for (const auto &asset : assets->items) {
+    if (asset.text("name") != workshopStart) continue;
+    const std::string wdigest = asset.text("digest"), wpath = std::string(temporary) + "/" + workshopStart;
+    if (wdigest.compare(0, 7, "sha256:") != 0 || !hex(wdigest.substr(7), 64)) return fail("The workshop package has no valid SHA-256 digest");
+    const std::string wurl = std::string(prefs::kRepoGitHub) + "/releases/download/v" + version + "/" + workshopStart;
+    std::string wsum;
+    if (std::system((curl + " --max-time 300 -o " + comilla(wpath) + " " + comilla(wurl)).c_str()) != 0 ||
+        runCapture("sha256sum -- " + comilla(wpath), wsum) != 0 || wsum.substr(0, 64) != wdigest.substr(7))
+      return fail("Could not download or verify the workshop package");
+    std::printf("[update] verified %s\n", workshopStart.c_str());
+  }
   if (downloadOnly) return 0;
 
   const bool running = service::active();
@@ -4764,6 +4785,118 @@ static int cmdNeural(int argc, char **argv) {
   return 0;
 }
 
+/* (2.8.0) `spatialhub plugin`: the plugin catalogue from the terminal, in plain `key value` lines (plugin_catalog.h) */
+static const char *pluginStateName(plugins::State s) {
+  switch (s) {
+  case plugins::State::Integrated: return "integrated";
+  case plugins::State::InstalledUser: return "installed-user";
+  case plugins::State::InstalledSystem: return "installed-system";
+  case plugins::State::Detected: return "detected";
+  case plugins::State::NotInstalled: break;
+  }
+  return "not-installed";
+}
+static const char *pluginInstallName(plugins::Install i) {
+  switch (i) {
+  case plugins::Install::Integrated: return "integrated";
+  case plugins::Install::Package: return "package";
+  case plugins::Install::Download: return "download";
+  case plugins::Install::DetectOnly: return "detect-only";
+  }
+  return "";
+}
+static int cmdPlugin(int argc, char **argv) {
+  const std::string sub = argc >= 1 ? argv[0] : "list";
+  const auto facts = [] {
+    plugins::Facts f;
+    const std::string desk = plugins::envOr("XDG_CURRENT_DESKTOP", "");
+    f.desktop = desk.find("KDE") != std::string::npos ? "kde" : desk.find("GNOME") != std::string::npos ? "gnome" : std::string();
+    f.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
+    f.layer = plugins::layerWithEnv("ODYSSEYVK");
+    f.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
+    f.monitor3d = true;   /* the terminal does not know which monitor the panel is on: a 3D plugin is not held against it */
+    return f;
+  };
+  const auto items = [&] {
+    static std::vector<plugins::Installed> inst;
+    inst = plugins::installed();
+    return plugins::catalogue(inst, facts(), plugins::choices());
+  };
+  if (sub == "list") {
+    for (const plugins::Item &it : items()) {
+      std::printf("id %s category %s state %s enabled %s applies %s install %s homepage %s\n", it.entry.id.c_str(), it.entry.category.c_str(),
+                  pluginStateName(it.state), it.enabled ? "yes" : "no", it.applies() ? "yes" : ("no:" + it.unmet).c_str(),
+                  pluginInstallName(it.entry.install), it.entry.homepage.c_str());
+    }
+    return 0;
+  }
+  if ((sub == "enable" || sub == "disable") && argc >= 2) {
+    const std::string id = argv[1];
+    bool known = false;
+    for (const plugins::Item &it : items()) known = known || it.entry.id == id;
+    if (!known) {
+      std::fprintf(stderr, "plugin: unknown plugin %s\n", id.c_str());
+      return 1;
+    }
+    plugins::Choice c = plugins::choices()[id];
+    c.enabled = sub == "enable" ? 1 : 0;
+    std::string serveKey, serveErr;   /* a feature with its old serve.conf switch (Fondos: `fondos`) keeps it */
+    for (const plugins::Item &it : items())
+      if (it.entry.id == id) serveKey = it.entry.serveConfKey;
+    if (!serveKey.empty() ? !ajuste::fijarEnServeConf(serveKey, c.enabled ? "si" : "no", &serveErr) : !plugins::setChoice(id, c)) {
+      std::fprintf(stderr, "plugin: cannot write %s\n", plugins::choicesPath().c_str());
+      return 1;
+    }
+    std::printf("%s %s\n", id.c_str(), sub == "enable" ? "enabled" : "disabled");
+    return 0;
+  }
+  if (sub == "remove" && argc >= 2) {
+    const std::string id = argv[1];
+    bool settingsToo = false;
+    for (int i = 2; i < argc; i++) settingsToo = settingsToo || std::string(argv[i]) == "--settings";
+    for (const plugins::Item &it : items()) {
+      if (it.entry.id != id) continue;
+      const plugins::Removal r = plugins::removal(it, pluginactions::distroTag());
+      if (it.state == plugins::State::NotInstalled) {
+        std::fprintf(stderr, "plugin: %s is not installed\n", id.c_str());
+        return 1;
+      }
+      if (r.how == plugins::RemoveHow::Folder) {
+        std::string err;
+        if (!plugins::removeUserPlugin(r, settingsToo, &err)) {
+          std::fprintf(stderr, "plugin: cannot remove %s: %s\n", r.folder.c_str(), err.c_str());
+          return 1;
+        }
+        std::printf("%s removed%s\n", id.c_str(), settingsToo ? " with its settings" : " (settings kept)");
+        return 0;
+      }
+      if (r.how == plugins::RemoveHow::PackageManager) std::printf("remove-with %s\n(it needs your password: run it in a terminal)\n", r.command.c_str());
+      else if (r.how == plugins::RemoveHow::ItsOwn) std::printf("remove-with its own uninstaller\nhomepage %s\n", it.entry.homepage.c_str());
+      else std::printf("%s ships with SpatialHub: turn it off with `plugin disable %s`, it is not removed apart\n", id.c_str(), id.c_str());
+      return 1;
+    }
+    std::fprintf(stderr, "plugin: unknown plugin %s\n", id.c_str());
+    return 1;
+  }
+  if (sub == "essentials") {
+    for (const plugins::Essential &e : plugins::essentials(plugins::find(plugins::installed(), "neural") != nullptr)) {
+      const char *state = e.state == plugins::EssentialState::Installed ? "installed" : e.state == plugins::EssentialState::Missing ? "missing"
+                          : e.state == plugins::EssentialState::Downloading ? "downloading" : e.state == plugins::EssentialState::NeedsPlugin ? "needs-plugin" : "needs-own-file";
+      std::printf("id %s\nstate %s\nsize-mb %llu\nneeded-for-3d %s\ndownload %s\n\n", e.id.c_str(), state, (e.downloadBytes + 999999) / 1000000,
+                  e.neededFor3d ? "yes" : "no", e.downloadHow.empty() ? "-" : e.downloadHow.c_str());
+    }
+    return 0;
+  }
+  if (sub == "path") {
+    for (const std::string &r : plugins::roots()) std::printf("root %s\n", r.c_str());
+    std::printf("choices %s\nsettings %s/<id>.conf\nstate %s/<id>\n", plugins::choicesPath().c_str(), (plugins::configDir() + "/plugins").c_str(),
+                plugins::stateDir("").substr(0, plugins::stateDir("").size() - 1).c_str());
+    return 0;
+  }
+  std::fputs("usage: spatialhub plugin [list|enable ID|disable ID|remove ID [--settings]|essentials|path]\n", stderr);
+  return 2;
+}
+
 static int cmdMako(int argc, char **argv) {
   const std::string que = argc > 0 ? argv[0] : "status";
   /* (v1.18) `spatialhub mako dll`: Lossless Scaling's DLL noted in [global] of MAKO's conf.toml, if it is in Steam */
@@ -5475,7 +5608,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (const char *pn = std::getenv("ODYSSEYVK_HUD_PANEL")) {
     hud.state().ask = false;
     hud.state().panel = true;
-    hud.state().pestana = std::clamp(std::atoi(pn), 0, panellayout::kGamepadTab);
+    hud.state().pestana = std::clamp(std::atoi(pn), 0, 63);   /* (2.8.0) plugins' tabs come after the Gamepad one */
     hud.state().padTabShown = hud.state().pestana == panellayout::kGamepadTab || std::getenv("ODYSSEYVK_HUD_PAD_TAB");   /* the tab only exists once a controller is in use */
     if (hud.state().pestana == panellayout::kGamepadTab) {
       hud.state().gamepadProfile = padprofiles::Video;
@@ -5566,6 +5699,23 @@ static int cmdHudSelfTest(int argc, char **argv) {
       else if (m.rfind("done", 0) == 0) in.lista = true;
       else if (m.rfind("failed", 0) == 0) in.error = std::string(idioma::tr("sin conexión: no se llegó a Hugging Face")) + " (curl 6)";
       makooffer::follow(offer, in, 0, 0);
+    }
+    /* (2.8.2) ODYSSEYVK_HUD_PICKER=choose|chosen|notice|working: the first start's plugin picker in that phase (nothing is started);
+       ODYSSEYVK_HUD_PICKER_SCROLL=N scrolls its rows N points, ODYSSEYVK_HUD_PICKER_FOCUS=N puts the controller's ring on row N */
+    if (const char *pk = std::getenv("ODYSSEYVK_HUD_PICKER")) {
+      prefs::pickerDemo(hud.state(), pk);
+      /* ODYSSEYVK_HUD_PICKER_TAPS=2;2;main: those rows (or «main», «skip») answered first, as A or a click would */
+      if (const char *pt = std::getenv("ODYSSEYVK_HUD_PICKER_TAPS")) {
+        std::stringstream ss(pt);
+        for (std::string one; std::getline(ss, one, ';');) {
+          const int hit = one == "main" ? (int)Hud::HitPickerMain : one == "skip" ? (int)Hud::HitPickerSkip : (int)Hud::HitPickerRow;
+          const bool closed = prefs::pickerAnswer(hud.state(), hit, std::atoi(one.c_str()), nullptr);
+          std::printf("  picker %s: %s\n", one.c_str(), closed ? "closed" : hud.state().picker.main.c_str());
+        }
+      }
+      if (const char *ps = std::getenv("ODYSSEYVK_HUD_PICKER_SCROLL")) hud.correr((float)std::atof(ps));
+      if (const char *pf = std::getenv("ODYSSEYVK_HUD_PICKER_FOCUS"))
+        hud.state().pad = true, hud.state().padHit = (int)Hud::HitPickerRow, hud.state().padItem = -1, hud.state().padSub = std::atoi(pf);
     }
     /* (2.2) ODYSSEYVK_HUD_FULL3D_AVISO=1: the hint inviting to try Full 3D mode (full3d_hint.h), at the first 3D monitor's chip */
     hud.state().full3dHint = std::getenv("ODYSSEYVK_HUD_FULL3D_AVISO") != nullptr;
@@ -9150,6 +9300,59 @@ struct PadDeskHints {
   }
 };
 
+/* (2.8.0) the services of the installed plugins that are on (plugin.conf's `service`), as children of serve (service_children.h).
+   `service_when`: always, desktop (a graphical session: what serve itself needs) or session3d (while a viewer runs) */
+static void addPluginServices(svcchildren::Registry &children, std::function<bool()> session3d) {
+  plugins::Facts facts;
+  facts.desktop = std::string(plugins::envOr("XDG_CURRENT_DESKTOP", "")).find("KDE") != std::string::npos ? "kde" : "";
+  facts.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
+  facts.layer = plugins::layerWithEnv("ODYSSEYVK");
+  facts.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
+  facts.monitor3d = true;   /* the hub decides the 3D-only sections; a service runs where its plugin is on */
+  const std::vector<plugins::Installed> inst = plugins::installed();
+  for (const plugins::Item &item : plugins::catalogue(inst, facts, plugins::choices())) {
+    if (!item.installed || !item.shown() || !item.installed->abiOk || item.installed->manifest.service.empty()) continue;
+    const plugins::Manifest &m = item.installed->manifest;
+    const std::string exe = item.installed->module(m.service);
+    if (exe.empty() || ::access(exe.c_str(), X_OK) != 0) {
+      std::fprintf(stderr, "[serve] plugin %s: its service %s is not there\n", m.id.c_str(), m.service.c_str());
+      continue;
+    }
+    svcchildren::Process p;
+    p.id = "plugin:" + m.id, p.argv = {exe};
+    p.env = {{"SPATIALHUB_PLUGIN_ID", m.id}, {"SPATIALHUB_PLUGIN_DIR", item.installed->dir}, {"SPATIALHUB_CONFIG", plugins::settingsPath(m.id)},
+             {"SPATIALHUB_STATE", plugins::stateDir(m.id)}};
+    if (m.serviceWhen == "session3d") p.wanted = session3d;
+    children.addProcess(std::move(p));
+    std::fprintf(stderr, "[serve] plugin %s: service %s (%s)\n", m.id.c_str(), exe.c_str(), m.serviceWhen.c_str());
+  }
+}
+
+/* (2.8.0) the user's own nvngx_dlssnr.dll left in Downloads: checked and extracted once, apart (dlss_import.h). Only with the neural
+   plugin installed; what was extracted before is not extracted nor announced again */
+static void importDlssFromDownloads() {
+  if (!plugins::find(plugins::installed(), "neural")) return;
+  std::thread([] {
+    const dlssimport::Result found = dlssimport::scan();
+    if (found.verdict == dlssimport::Verdict::Missing || found.outcome == dlssimport::Outcome::AlreadyDone) return;
+    if (found.outcome == dlssimport::Outcome::WrongFile) {
+      std::printf("[neural] %s is not NVIDIA's DLSS library (check %d of dlss_import.h failed): left as it is\n", found.path.c_str(), (int)found.verdict);
+      return;
+    }
+    const dlssimport::Result r = dlssimport::extract(found);
+    if (r.outcome == dlssimport::Outcome::Extracted) {
+      std::printf("[neural] extracted %s into %s (%s)\n", r.path.c_str(), r.folder.c_str(), r.detail.empty() ? "extracted" : r.detail.c_str());
+      avisoEscritorio(idioma::tr("Renderizado neuronal"),
+                      idioma::tr("Extrajimos el modelo de DLSS de tu carpeta de Descargas; ya puedes borrar el archivo, SpatialHub conserva la extracción."));
+    } else if (r.outcome == dlssimport::Outcome::NeedsExtractor) {
+      std::printf("[neural] %s is there, but extracting it needs the neural plugin's extract.so (0.4.3 or later) or Neural Forge's command line\n", r.path.c_str());
+    } else if (r.outcome == dlssimport::Outcome::Failed) {
+      std::printf("[neural] extracting %s failed: %s\n", r.path.c_str(), r.detail.c_str());
+      avisoEscritorio(idioma::tr("Renderizado neuronal"), idioma::tr("No se pudo extraer el modelo de DLSS de tu carpeta de Descargas."));
+    }
+  }).detach();
+}
+
 static int cmdServe(int argc, char **argv) {
 #ifndef HAVE_WAYLAND_WM
   (void)argc; (void)argv;
@@ -10091,6 +10294,79 @@ static int cmdServe(int argc, char **argv) {
   double wallpaperCheckedAt = -2.0;
   if (!dry) wm.setOnChange([&] { saverActivityChanged = true; }, true);
   wm.setOnGeometryChange([&padWindow](const WindowInfo &window) { padWindow.followMotion(window); });
+  /* (2.8.0) what serve keeps running besides the viewer (service_children.h). (1.98) the screen savers (saver.h), in a thread of
+     their own: built in, with the code it had in the loop */
+  svcchildren::Registry children;
+  if (!dry)
+    children.addBuiltin("backgrounds", [&](double now) {
+      static std::mutex ownLock;
+      static std::string own;
+      static std::set<std::string> busyOutputs;
+      static std::string viewerOutput;
+      static bool gamePlaying = false;
+      static SaverKeeper keeper;
+      static int keeping = 0;   /* 0 not yet, 1 yes, -1 it cannot be done here */
+      if ((saverActivityChanged && now - wallpaperCheckedAt >= 0.1) || now - wallpaperCheckedAt >= 2.0) {
+        // KWin can send the PID, output placement or app identity after the window appears.
+        saverActivityChanged = false;
+        wallpaperCheckedAt = now;
+        std::set<std::string> fullscreenOutputs;
+        bool visibleGame = false;
+        std::set<std::string> present;
+        for (const auto &window : wm.windows()) {
+          if (!window.mapped || window.minimized() || window.uuid.empty() || window.w <= 1 || window.h <= 1 ||
+              ignoredApp(window, {})) continue;
+          present.insert(window.uuid);
+          if (wallpaperGameWindows[window.uuid].matches(window)) visibleGame = true;
+          if (window.fullscreen()) {
+            const auto output = outputOf(window);
+            if (!output.empty()) fullscreenOutputs.insert(output);
+          }
+        }
+        for (auto it = wallpaperGameWindows.begin(); it != wallpaperGameWindows.end();) {
+          if (!present.count(it->first)) it = wallpaperGameWindows.erase(it);
+          else ++it;
+        }
+        gameActivity.set(visibleGame);
+        std::lock_guard<std::mutex> lock(ownLock);
+        busyOutputs.swap(fullscreenOutputs);
+        gamePlaying = visibleGame;
+      }
+      {
+        std::lock_guard<std::mutex> g(ownLock);
+        own = desk && hijo > 0 ? deskScreen : std::string();
+        viewerOutput = hijo > 0 && !desk ? sesionSalida : std::string();
+      }
+      if (keeping == 0) {
+        std::string why;
+        keeping = keeper.start(
+                      [] {
+                        std::vector<SaverKeeper::Screen> out;
+                        const auto conf = ajuste::leerServeConf();   /* only with «Fondos y salvapantallas» on */
+                        const auto on = conf.find("fondos");   /* (2.2) on unless it was turned off */
+                        if (on != conf.end() && on->second == "no") return out;
+                        const auto displays = pantallas::lista();
+                        std::string activeOutput;
+                        {
+                          std::lock_guard<std::mutex> g(ownLock);
+                          activeOutput = own;
+                        }
+                        out.reserve(displays.size());
+                        for (const auto &display : displays)
+                          out.push_back({display.conector, pantallas::keyOf(display.conector, displays), display.conector == activeOutput});
+                        return out;
+                      },
+                      [](const std::string &output) {
+                        std::lock_guard<std::mutex> lock(ownLock);
+                        return gamePlaying || viewerOutput == output || busyOutputs.count(output) != 0;
+                      }, &why)
+                      ? 1
+                      : -1;
+        if (keeping < 0) std::printf("[screensaver] %s\n", why.c_str()), std::fflush(stdout);
+      }
+        });
+  if (!dry) addPluginServices(children, [&] { return hijo > 0; });
+  if (!dry) importDlssFromDownloads();   /* (2.8.0) the user's nvngx_dlssnr.dll in Downloads, extracted once (dlss_import.h) */
   while (!g_stopServe) {
     if (hayTarjeta) {
       /* two open Wayland connections: neither can block the other; (v1.75) nor does the shortcut wait for them */
@@ -10823,74 +11099,7 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    /* (1.98) the screen savers (saver.h), in a thread of their own */
-    if (!dry) {
-      static std::mutex ownLock;
-      static std::string own;
-      static std::set<std::string> busyOutputs;
-      static std::string viewerOutput;
-      static bool gamePlaying = false;
-      static SaverKeeper keeper;
-      static int keeping = 0;   /* 0 not yet, 1 yes, -1 it cannot be done here */
-      if ((saverActivityChanged && now - wallpaperCheckedAt >= 0.1) || now - wallpaperCheckedAt >= 2.0) {
-        // KWin can send the PID, output placement or app identity after the window appears.
-        saverActivityChanged = false;
-        wallpaperCheckedAt = now;
-        std::set<std::string> fullscreenOutputs;
-        bool visibleGame = false;
-        std::set<std::string> present;
-        for (const auto &window : wm.windows()) {
-          if (!window.mapped || window.minimized() || window.uuid.empty() || window.w <= 1 || window.h <= 1 ||
-              ignoredApp(window, {})) continue;
-          present.insert(window.uuid);
-          if (wallpaperGameWindows[window.uuid].matches(window)) visibleGame = true;
-          if (window.fullscreen()) {
-            const auto output = outputOf(window);
-            if (!output.empty()) fullscreenOutputs.insert(output);
-          }
-        }
-        for (auto it = wallpaperGameWindows.begin(); it != wallpaperGameWindows.end();) {
-          if (!present.count(it->first)) it = wallpaperGameWindows.erase(it);
-          else ++it;
-        }
-        gameActivity.set(visibleGame);
-        std::lock_guard<std::mutex> lock(ownLock);
-        busyOutputs.swap(fullscreenOutputs);
-        gamePlaying = visibleGame;
-      }
-      {
-        std::lock_guard<std::mutex> g(ownLock);
-        own = desk && hijo > 0 ? deskScreen : std::string();
-        viewerOutput = hijo > 0 && !desk ? sesionSalida : std::string();
-      }
-      if (keeping == 0) {
-        std::string why;
-        keeping = keeper.start(
-                      [] {
-                        std::vector<SaverKeeper::Screen> out;
-                        const auto conf = ajuste::leerServeConf();   /* only with «Fondos y salvapantallas» on */
-                        const auto on = conf.find("fondos");   /* (2.2) on unless it was turned off */
-                        if (on != conf.end() && on->second == "no") return out;
-                        const auto displays = pantallas::lista();
-                        std::string activeOutput;
-                        {
-                          std::lock_guard<std::mutex> g(ownLock);
-                          activeOutput = own;
-                        }
-                        out.reserve(displays.size());
-                        for (const auto &display : displays)
-                          out.push_back({display.conector, pantallas::keyOf(display.conector, displays), display.conector == activeOutput});
-                        return out;
-                      },
-                      [](const std::string &output) {
-                        std::lock_guard<std::mutex> lock(ownLock);
-                        return gamePlaying || viewerOutput == output || busyOutputs.count(output) != 0;
-                      }, &why)
-                      ? 1
-                      : -1;
-        if (keeping < 0) std::printf("[screensaver] %s\n", why.c_str()), std::fflush(stdout);
-      }
-    }
+    children.tick(now);   /* (2.8.0) the screen savers' keeper and plugins' services (service_children.h) */
 
     /* (2.0) KDE's side of Full 3D mode (full3d_kde.h): «Slide back» and the animation speed while it is on, given back when it is turned off
        (not when it steps aside for a game) */
@@ -12540,6 +12749,7 @@ static int cmdServe(int argc, char **argv) {
   wm.setOnGeometryChange({});
   if (!avisoId.empty()) nt.remove(avisoId);
   if (hayTarjeta) ov->hideAsk();
+  children.stopAll();   /* (2.8.0) plugins' services */
   if (hijo > 0) {
     ::kill(hijo, SIGTERM);
     int st = 0;
@@ -12833,6 +13043,7 @@ int main(int argc, char **argv) {
   if (cmd == "integrations")
     return cmdIntegraciones(argc - 2, argv + 2);
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
+  if (cmd == "plugin") return cmdPlugin(argc - 2, argv + 2);   /* (2.8.0) */
   if (cmd == "effects") return cmdEfectos(argc - 2, argv + 2);
   if (cmd == "neural") return cmdNeural(argc - 2, argv + 2);   /* (2.6.19) */
   if (cmd == "depth-planes")
