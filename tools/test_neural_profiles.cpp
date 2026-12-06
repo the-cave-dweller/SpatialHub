@@ -1,8 +1,10 @@
 // CPU-only check of the neural rendering section's named profiles (src/neural_profiles.h). Everything it writes goes to a
 // temporary folder named in the environment it sets.
 //   c++ -std=c++17 -O2 tools/test_neural_profiles.cpp -o /tmp/test_neural_profiles && /tmp/test_neural_profiles
+#include "../src/neural_plugin_ctl.h"
 #include "../src/neural_profiles.h"
 
+#include <cmath>
 #include <map>
 #include <stdexcept>
 
@@ -56,6 +58,31 @@ int main() {
 
     // a file touched by hand
     require(parse("# x\n intensity = 0.5 \nbroken line\n = 3\nstyle=2\n") == Values({{"intensity", "0.5"}, {"style", "2"}}), "comments and broken lines");
+
+    // (2.7.3) a profile of ours carries the network's own settings too (neural_plugin_ctl.h, look and wear): the resolution, the passes
+    // with their scales and strengths, and the history; and one written by hand or by an older version still loads
+    {
+      neuralown::Settings page;
+      page.enabled = true, page.placement = 3, page.preset = 4, page.style = 1, page.modelResolution = 0.58f, page.passes = 2;
+      page.pass2Scale = 0.5f, page.pass2Intensity = 0.4f, page.history = false;
+      require(save(kOurs, "730390", "Con pases", neuralown::look(page), &err), "save a look with the new keys: " + err);
+      require(load(kOurs, "730390", "Con pases", &got), "and load it");
+      neuralown::Settings other;
+      other.enabled = true, other.passes = 3, other.history = true, other.modelResolution = 1.0f;
+      neuralown::wear(other, got);
+      require(other.enabled && other.placement == 3 && other.preset == 4 && other.style == 1 && std::fabs(other.modelResolution - 0.58f) < 1e-3f && other.passes == 2 &&
+                  std::fabs(other.pass2Scale - 0.5f) < 1e-3f && std::fabs(other.pass2Intensity - 0.4f) < 1e-2f && !other.history,
+              "the page wears all of it, and stays on");
+      // «SpatialHub», the general profile kept by hand with `exposure`, a key this program does not know: it loads, and is left as it is
+      const std::string liked = "placement = before\npreset = remix\nintensity = 1.00\nstyle = natural\ncompare = off\ncompare_split = 0.50\ndebug = tint\n"
+                                "model_resolution = 1\npasses = 1\nhistory = 1\nexposure = 1.00\n";
+      require(save(kOurs, kEveryone, "SpatialHub", parse(liked), &err) && load(kOurs, kEveryone, "SpatialHub", &got) && got.size() == 11, "the liked profile is kept as it was written");
+      neuralown::Settings third;
+      third.enabled = false, third.passes = 3, third.modelResolution = 0.5f;
+      neuralown::wear(third, got);
+      require(!third.enabled && third.preset == 4 && third.style == 1 && third.passes == 1 && third.modelResolution == 1.0f && third.history && third.placement == 0,
+              "and puts a page's look back without turning it on");
+    }
 
     // Neural Forge: what a page shows, and what to send to put a profile back
     std::map<std::string, std::string> saved = {{"placement", "1"}, {"intensity", "1"}, {"local_tone", "0.3"}, {"style", "0"}, {"enabled", "1"}, {"mask_sky", "1"}};

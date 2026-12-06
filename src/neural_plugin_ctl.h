@@ -13,7 +13,10 @@
    The settings are lines of `key = value` under `[default]` and under `[<appid>]` for a game's own, which rule over the
    default ones. The layer reads `enabled` and `placement`; the plugin, the rest:
        enabled = 0 | 1
-       placement = before | after | both      before DLSS (on its colour input), after it (on its output), or both
+       placement = auto | before | after | both
+                                              auto: before DLSS where the game allows it, after it by itself where it does not
+                                              (for example with Ray Reconstruction); before DLSS (on its colour input), after it
+                                              (on its output), or both. A section the panel writes new says `auto`
        preset = light | moderate | reference | overdrive | remix
                                               the model's strength: intensity, local tone, local structure and skin
                                               structure together, with Neural Forge's names and numbers so that the two
@@ -23,7 +26,12 @@
        compare = off | split                  split: the edit only on one side of the line
        compare_split = 0..1
        compare_side = left | right            (2.7.0) the side of the line the edit is on; left when the line is missing
-       debug = tint | insets | identity       the plugin's test pass, while it has no network
+       debug = tint | insets | identity       the plugin's test pass, which only shows when `network = off` (not exposed)
+       model_resolution = 1 | 0.667 | 0.58 | 0.5 | 0.333   (2.7.3) the part of the picture the network works on, Neural Forge's options
+       passes = 1..3                          how many times the network runs on each frame
+       pass2_scale, pass3_scale = 0..1        the resolution of the second and the third pass; 0 is «as the first»
+       pass2_intensity, pass3_intensity = 0..2   the strength of the second and the third pass, 1 by default
+       history = 1 | 0                        keeps what the network adds steady while the picture moves
 
    Changes reach a running game within a second, except choosing it at all («Dónde corre»), which is part of the game's
    launch (launch_decision.h, ownNeural). No process is started and nothing is downloaded.
@@ -45,6 +53,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -82,7 +91,7 @@ inline int presetNamed(const std::string &v) {
 
 struct Settings {
   bool enabled = false;
-  int placement = 0;          /* 0 before DLSS · 1 after · 2 both */
+  int placement = 3;          /* 0 before DLSS · 1 after · 2 both · 3 auto (2.7.3: what a section that never was written has) */
   int preset = 2;             /* an index into kPresets */
   float intensity = 1.0f;     /* 0..2 */
   int style = 0;              /* an index into kStyles */
@@ -90,6 +99,12 @@ struct Settings {
   float split = 0.5f;
   bool editRight = false;     /* (2.7.0) the edit right of the line, the picture as it was on the left */
   std::string debug = "tint";
+  /* (2.7.3) the network's own settings, now that it is real (the plugin reads them as they are, within a second) */
+  float modelResolution = 1.0f;                 /* the part of the picture the network works on: 1, 0.667, 0.58, 0.5 or 0.333 */
+  int passes = 1;                               /* 1..3 */
+  float pass2Scale = 0.0f, pass3Scale = 0.0f;   /* 0 = as the first pass; else 0..1 */
+  float pass2Intensity = 1.0f, pass3Intensity = 1.0f;   /* 0..2 */
+  bool history = true;
   bool own = false;           /* the game has a section of its own */
   /* (2.7.2) Neural Forge is the one that acts in this game, chosen where both renderers go in (neural_switch.h): the next
      launch puts both in again and Neural Forge starts. `neural_forge = 1`; the layer and the plugin do not read it */
@@ -101,7 +116,16 @@ inline std::string trimmed(const std::string &s) {
   if (a == std::string::npos) return {};
   return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
 }
-inline const char *placementWord(int p) { return p == 1 ? "after" : p == 2 ? "both" : "before"; }
+inline const char *placementWord(int p) { return p == 1 ? "after" : p == 2 ? "both" : p == 3 ? "auto" : "before"; }
+/* the model's resolutions, Neural Forge's own (nfctl::kScales) so that the two tabs offer the same ones */
+inline constexpr float kResolutions[5] = {1.0f, 0.667f, 0.58f, 0.5f, 0.333f};
+/* the option nearest to a value; what the plugin takes in between is still shown as the nearest */
+inline int resolutionOf(float r) {
+  int best = 0;
+  for (int i = 1; i < 5; i++)
+    if (std::fabs(kResolutions[i] - r) < std::fabs(kResolutions[best] - r)) best = i;
+  return best;
+}
 
 /* ---- the file as text (no file is touched here) ---- */
 using Lines = std::vector<std::pair<std::string, std::string>>;
@@ -139,7 +163,7 @@ inline void take(Settings &s, const Lines &lines) {
   for (const auto &[k, v] : lines) {
     const auto unit = [&] { return std::max(0.0f, std::min(1.0f, (float)std::atof(v.c_str()))); };
     if (k == "enabled") s.enabled = !(v == "0" || v == "no" || v == "off" || v.empty());
-    else if (k == "placement") s.placement = v == "after" ? 1 : v == "both" ? 2 : 0;
+    else if (k == "placement") s.placement = v == "after" ? 1 : v == "both" ? 2 : v == "auto" ? 3 : 0;
     else if (k == "preset" && presetNamed(v) >= 0) s.preset = presetNamed(v), s.intensity = kPresets[s.preset].intensity;
     else if (k == "intensity") s.intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
     else if (k == "style") s.style = v == "natural" ? 1 : v == "cinematic" ? 2 : 0;
@@ -147,21 +171,47 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "compare_split") s.split = unit();
     else if (k == "compare_side") s.editRight = v == "right";
     else if (k == "neural_forge") s.forge = v == "1";
+    else if (k == "model_resolution") s.modelResolution = std::max(0.25f, std::min(1.0f, (float)std::atof(v.c_str())));
+    else if (k == "passes") s.passes = std::max(1, std::min(3, std::atoi(v.c_str())));
+    else if (k == "pass2_scale") s.pass2Scale = unit();
+    else if (k == "pass3_scale") s.pass3Scale = unit();
+    else if (k == "pass2_intensity") s.pass2Intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if (k == "pass3_intensity") s.pass3Intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if (k == "history") s.history = !(v == "0" || v == "no" || v == "off" || v.empty());
     else if (k == "debug" && (v == "tint" || v == "insets" || v == "identity")) s.debug = v;
   }
 }
-/* a page's look as a named profile carries it (neural_profiles.h): everything but whether it is on */
+/* (2.7.3) a resolution or a scale as the file keeps it: three decimals without the zeros that add nothing («1», «0.667», «0.58») */
+inline std::string shortNumber(float v) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%.3f", (double)v);
+  std::string t = b;
+  while (!t.empty() && t.back() == '0') t.pop_back();
+  if (!t.empty() && t.back() == '.') t.pop_back();
+  return t.empty() ? "0" : t;
+}
+inline std::string twoDecimals(float v) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%.2f", (double)v);
+  return b;
+}
+/* a page's look as a named profile carries it (neural_profiles.h): everything but whether it is on. (2.7.3) With the network's
+   own settings: the resolution, the passes and their scales and strengths, and the history */
 inline Lines look(const Settings &s) {
-  char intensity[32], split[32];
-  std::snprintf(intensity, sizeof intensity, "%.2f", (double)s.intensity);
-  std::snprintf(split, sizeof split, "%.2f", (double)s.split);
   return {{"placement", placementWord(s.placement)},
           {"preset", kPresets[std::max(0, std::min(4, s.preset))].name},
-          {"intensity", intensity},
+          {"intensity", twoDecimals(s.intensity)},
           {"style", kStyles[std::max(0, std::min(2, s.style))]},
           {"compare", s.compare ? "split" : "off"},
-          {"compare_split", split},
-          {"debug", s.debug}};
+          {"compare_split", twoDecimals(s.split)},
+          {"debug", s.debug},
+          {"model_resolution", shortNumber(s.modelResolution)},
+          {"passes", std::to_string(std::max(1, std::min(3, s.passes)))},
+          {"pass2_scale", shortNumber(s.pass2Scale)},
+          {"pass3_scale", shortNumber(s.pass3Scale)},
+          {"pass2_intensity", twoDecimals(s.pass2Intensity)},
+          {"pass3_intensity", twoDecimals(s.pass3Intensity)},
+          {"history", s.history ? "1" : "0"}};
 }
 /* and put back over what a page has: a profile never switches it on or off */
 inline void wear(Settings &s, const Lines &profile) {
@@ -215,6 +265,14 @@ inline std::string withSection(const std::string &text, const std::string &app, 
     for (auto &kv : mine->lines)
       if (kv.first == "compare_side") kv.second = "left";
   put("debug", s.debug);
+  /* (2.7.3) the network's own settings */
+  put("model_resolution", shortNumber(s.modelResolution));
+  put("passes", std::to_string(std::max(1, std::min(3, s.passes))));
+  put("pass2_scale", shortNumber(s.pass2Scale));
+  put("pass3_scale", shortNumber(s.pass3Scale));
+  put("pass2_intensity", twoDecimals(s.pass2Intensity));
+  put("pass3_intensity", twoDecimals(s.pass3Intensity));
+  put("history", s.history ? "1" : "0");
   /* written only where it was ever chosen, so that a game that never switched keeps its section as it was */
   bool hadForge = false;
   for (const auto &kv : mine->lines) hadForge = hadForge || kv.first == "neural_forge";

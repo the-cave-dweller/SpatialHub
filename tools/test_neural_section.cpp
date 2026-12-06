@@ -413,8 +413,14 @@ int main() {
               has("efx:nf:own_style:") && !has("efx:nf:own_compare:") &&
               !has("efx:nf:own_split:") && !has("efx:nf:compare_mode:") && !has("efx:nf:placement:") && !has("efx:nf:enabled:"),
           "its own rows, and none of Neural Forge's, and no compare of its own either");
-    check(row("efx:nf:own_placement:").opciones.size() == 3 && row("efx:nf:own_placement:").elegido == 0, "before DLSS by default");
-    check(apply("efx:nf:own_placement:", 2, 0, true) && neuralown::read("").placement == 2, "before and after");
+    check(row("efx:nf:own_placement:").opciones.size() == 4 && row("efx:nf:own_placement:").elegido == 0 &&
+              row("efx:nf:own_placement:").opciones[0] == idioma::tr("Auto") && neuralown::read("").placement == 3,
+          "four places, Auto first and the one a section that never was written has");
+    check(row("efx:nf:own_placement:").ayudas.size() == 4 && row("efx:nf:own_placement:").ayudas[0].find("Ray Reconstruction") != std::string::npos,
+          "and Auto says it goes after DLSS by itself where before is not possible");
+    check(apply("efx:nf:own_placement:", 1, 0, true) && neuralown::read("").placement == 0 && row("efx:nf:own_placement:").elegido == 1, "before DLSS");
+    check(apply("efx:nf:own_placement:", 2, 0, true) && neuralown::read("").placement == 1 && row("efx:nf:own_placement:").elegido == 2, "after DLSS");
+    check(apply("efx:nf:own_placement:", 3, 0, true) && neuralown::read("").placement == 2 && row("efx:nf:own_placement:").elegido == 3, "before and after");
     check(header().nota == std::string("SpatialHub · ") + idioma::tr("Antes y después de DLSS"), "the header says so: " + header().nota);
     // (2.7.0) said as it is: until its network is there, a test pass
     check(std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == idioma::tr("Vista previa: pase de prueba, todavía sin red"); }),
@@ -469,7 +475,7 @@ int main() {
       check(neuralprofiles::remove(neuralprofiles::kOurs, "default", "Con raya") && neuralown::writeWhole(mine), "back as it was");
       fill();
     }
-    check(!apply("efx:nf:own_placement:", 3, 0, true) && !apply("efx:nf:own_nothing:", 0, 0, true), "what is not there is refused");
+    check(!apply("efx:nf:own_placement:", 4, 0, true) && !apply("efx:nf:own_nothing:", 0, 0, true), "what is not there is refused");
     // (2.7.0) the preview's line over a game that runs with ours: where it is goes to the file the layer in the game looks at, and
     // nothing to Neural Forge nor to the settings file; the line gone, so is the file
     {

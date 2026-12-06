@@ -70,6 +70,68 @@ int main() {
       require(again.preset == 0 && std::fabs(again.intensity - 0.9f) < 1e-2f && again.style == 2, "written and read back");
     }
 
+    // (2.7.3) placement `auto`, and the network's own settings: the resolution, the passes with their scales and strengths, the history
+    {
+      using namespace neuralown;
+      const Settings fresh = parse("", "");
+      require(fresh.placement == 3 && fresh.modelResolution == 1.0f && fresh.passes == 1 && fresh.pass2Scale == 0.0f && fresh.pass3Scale == 0.0f &&
+                  fresh.pass2Intensity == 1.0f && fresh.pass3Intensity == 1.0f && fresh.history,
+              "a game that never had a section: auto, the whole picture, one pass, the history on");
+      require(std::string(placementWord(0)) == "before" && std::string(placementWord(1)) == "after" && std::string(placementWord(2)) == "both" &&
+                  std::string(placementWord(3)) == "auto",
+              "the placements' words: 0, 1 and 2 as they were, 3 is auto");
+      require(parse("placement = auto\n", "").placement == 3 && parse("placement = before\n", "").placement == 0 && parse("placement = after\n", "").placement == 1 &&
+                  parse("placement = both\n", "").placement == 2 && parse("placement = sideways\n", "").placement == 0,
+              "auto is read, the other words as before, and an unknown one is still «before»");
+      const Settings n = parse("placement = auto\nmodel_resolution = 0.5\npasses = 3\npass2_scale = 0.667\npass3_scale = 0.333\npass2_intensity = 0.6\n"
+                               "pass3_intensity = 1.5\nhistory = 0\n",
+                               "");
+      require(n.modelResolution == 0.5f && n.passes == 3 && std::fabs(n.pass2Scale - 0.667f) < 1e-4f && std::fabs(n.pass3Scale - 0.333f) < 1e-4f &&
+                  std::fabs(n.pass2Intensity - 0.6f) < 1e-4f && std::fabs(n.pass3Intensity - 1.5f) < 1e-4f && !n.history,
+              "the network's settings are read");
+      const Settings wild = parse("model_resolution = 7\npasses = 9\npass2_scale = 4\npass2_intensity = 9\npass3_intensity = -2\n", "");
+      const Settings tiny = parse("model_resolution = 0\npasses = 0\n", "");
+      require(wild.modelResolution == 1.0f && wild.passes == 3 && wild.pass2Scale == 1.0f && wild.pass2Intensity == 2.0f && wild.pass3Intensity == 0.0f &&
+                  tiny.modelResolution == 0.25f && tiny.passes == 1,
+              "values out of range are held to what the plugin takes");
+      require(resolutionOf(1.0f) == 0 && resolutionOf(0.667f) == 1 && resolutionOf(0.58f) == 2 && resolutionOf(0.5f) == 3 && resolutionOf(0.333f) == 4 &&
+                  resolutionOf(0.6f) == 2 && resolutionOf(0.25f) == 4 && shortNumber(1.0f) == "1" && shortNumber(0.667f) == "0.667" && shortNumber(0.58f) == "0.58" &&
+                  shortNumber(0.0f) == "0",
+              "the resolutions are Neural Forge's five, and the file keeps them short");
+      // written, read back, and carried by a look
+      Settings w = n;
+      w.enabled = true, w.placement = 3;
+      const std::string text = withSection("", "730390", w);
+      require(text.find("placement = auto") != std::string::npos && text.find("model_resolution = 0.5\n") != std::string::npos &&
+                  text.find("passes = 3") != std::string::npos && text.find("pass2_scale = 0.667") != std::string::npos && text.find("pass3_intensity = 1.50") != std::string::npos &&
+                  text.find("history = 0") != std::string::npos,
+              "written as the plugin reads them: " + text);
+      const Settings back = parse(text, "730390");
+      require(back.placement == 3 && back.modelResolution == 0.5f && back.passes == 3 && std::fabs(back.pass2Scale - 0.667f) < 1e-3f && !back.history &&
+                  std::fabs(back.pass3Intensity - 1.5f) < 1e-3f,
+              "and read back");
+      Settings carried;
+      wear(carried, look(w));
+      require(carried.placement == 3 && carried.modelResolution == 0.5f && carried.passes == 3 && std::fabs(carried.pass2Scale - 0.667f) < 1e-3f &&
+                  std::fabs(carried.pass3Scale - 0.333f) < 1e-3f && std::fabs(carried.pass2Intensity - 0.6f) < 1e-2f && !carried.history && !carried.enabled,
+              "a look carries all of them, and never switches the page on");
+      // a section written by 2.7.2, with none of the new lines: its own placement stays, and what is not there takes the plugin's defaults
+      const Settings old = parse("[730390]\nenabled = 1\nplacement = before\nstyle = natural\nunknown = 3\n", "730390");
+      require(old.placement == 0 && old.passes == 1 && old.history && old.modelResolution == 1.0f, "a section from before keeps its «before»");
+      const std::string kept = withSection("[730390]\nenabled = 1\nplacement = after\nunknown = 3\nexposure = 1.40\n", "730390", old);
+      require(kept.find("unknown = 3") != std::string::npos && kept.find("exposure = 1.40") != std::string::npos && kept.find("history = 1") != std::string::npos,
+              "the lines of a later version stay, and the new ones are written");
+      // the general profile Rodolfo likes, as it is kept on his machine (neural_profiles.h): it loads with the new keys, and `exposure` is not ours
+      const Lines liked = {{"placement", "before"}, {"preset", "remix"}, {"intensity", "1.00"}, {"style", "natural"}, {"compare", "off"},
+                           {"compare_split", "0.50"}, {"debug", "tint"}, {"model_resolution", "1"}, {"passes", "1"}, {"history", "1"}, {"exposure", "1.00"}};
+      Settings page;
+      page.enabled = true, page.placement = 3, page.passes = 2, page.modelResolution = 0.5f, page.history = false;
+      wear(page, liked);
+      require(page.enabled && page.placement == 0 && page.preset == 4 && page.style == 1 && std::fabs(page.intensity - 1.0f) < 1e-4f && page.modelResolution == 1.0f &&
+                  page.passes == 1 && page.history,
+              "«SpatialHub», the liked general profile, puts its look back, and leaves the page on");
+    }
+
     // writing one section leaves the others, and the lines it does not know
     neuralown::Settings mine = raji;
     mine.placement = 0, mine.intensity = 0.8f;

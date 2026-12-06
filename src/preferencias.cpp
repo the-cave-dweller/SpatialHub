@@ -3482,6 +3482,10 @@ static neuralown::Settings neuralOwnSettings(const std::string &game) {
   s.compare = false;
   return s;
 }
+/* (2.7.3) «Dónde actúa» of our own renderer lists Auto first (neural_plugin_ctl.h: placement 3), then before DLSS, after it and both:
+   the order of the options, and the settings' own numbers (0 before · 1 after · 2 both · 3 auto) */
+static int ownPlacementShown(int placement) { return placement == 3 ? 0 : std::max(0, std::min(2, placement)) + 1; }
+static int ownPlacementOfShown(int shown) { return shown == 0 ? 3 : shown - 1; }
 /* (2.7.0) Efectos › Renderizado neuronal: is SpatialHub's own renderer the one a page edits (neural_plugin_ctl.h)? Else it
    is Neural Forge's settings the page shows */
 static bool neuralPageIsOurs(const std::string &game) {
@@ -4587,8 +4591,8 @@ static std::string neuralSaid(const std::string &app, bool specificGame) {
   const neuralown::Settings own = neuralown::read(specificGame ? app : std::string());
   const char *const placements[4] = {idioma::tr("Auto"), idioma::tr("Antes de DLSS"), idioma::tr("Después de DLSS"), idioma::tr("Fotograma terminado")};
   if (!neuralown::installedLibrary().empty() && own.enabled) {
-    const char *const ownPlacements[3] = {placements[1], placements[2], idioma::tr("Antes y después de DLSS")};
-    return std::string("SpatialHub · ") + ownPlacements[std::max(0, std::min(2, own.placement))];
+    const char *const ownPlacements[4] = {placements[0], placements[1], placements[2], idioma::tr("Antes y después de DLSS")};
+    return std::string("SpatialHub · ") + ownPlacements[ownPlacementShown(own.placement)];
   }
   if (nfctl::cli().empty()) return idioma::tr("Neural Forge no está instalado");
   return std::string("Neural Forge · ") +
@@ -4617,7 +4621,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
   const std::string ownLibrary = neuralown::installedLibrary();
   const neuralown::Settings own = neuralown::read(specificGame ? app : std::string());
   const bool ours = !ownLibrary.empty() && own.enabled;
-  const char *const ownPlacements[3] = {placements[1], placements[2], idioma::tr("Antes y después de DLSS")};
+  const char *const ownPlacements[4] = {placements[0], placements[1], placements[2], idioma::tr("Antes y después de DLSS")};
   const std::string tail = ":" + (specificGame ? app : std::string());
   const auto mine = [&](Hud::ItemPanel &it, const char *name) { it.propio = specificGame && saved.own(name); };
   /* a row of options that does not fit beside its label (in the column, or `always`): a drop-down that says what is chosen,
@@ -4697,8 +4701,11 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     Hud::ItemPanel pl;
     pl.tipo = Hud::ItemPanel::Opciones, pl.rotulo = idioma::tr("Dónde actúa");
     for (const char *name : ownPlacements) pl.opciones.push_back(name);
-    pl.ayuda = idioma::tr("Antes de DLSS, sobre la imagen que le entra, al tamaño de render; después, sobre lo que saca, antes del HUD.");
-    pl.elegido = std::max(0, std::min(2, own.placement));
+    pl.ayudas = {idioma::tr("Antes de DLSS donde el juego lo permite, y después de DLSS por sí solo donde no (por ejemplo con Ray Reconstruction)."),
+                 idioma::tr("Sobre la imagen pequeña que entra a DLSS, al tamaño de render: lo más barato."),
+                 idioma::tr("Sobre lo que sale de DLSS, antes del HUD, a la resolución de salida: cuesta bastante más."),
+                 idioma::tr("Una vez antes de DLSS y otra después.")};
+    pl.elegido = ownPlacementShown(own.placement);
     ownMine(pl);
     fit(pl);
     pon(pl, "efx:nf:own_placement" + tail);
@@ -5073,8 +5080,8 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       if (!installed || own.enabled == (sub == 1)) return true;
       own.enabled = sub == 1;
     } else if (name == "own_placement") {
-      if (sub < 0 || sub > 2) return false;
-      own.placement = sub;
+      if (sub < 0 || sub > 3) return false;
+      own.placement = ownPlacementOfShown(sub);
     } else if (name == "own_preset") {
       if (sub < 0 || sub > 4) return false;
       own.preset = sub, own.intensity = neuralown::kPresets[sub].intensity;
