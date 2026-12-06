@@ -3,6 +3,35 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.7.0 · Efectos en dos pestañas (shader y renderizado neuronal), el renderizado neuronal propio como complemento, perfiles con nombre y una sola raya para comparar
+
+### Efectos, en dos pestañas por tipo
+
+- Rodolfo: «me mezclaste todo en el panel de efectos y es demasiado», «no son lo mismo los efectos de shader que los efectos neurales». La página Efectos tiene ahora dos pestañas arriba, **Efectos de shader** y **Renderizado neuronal**, que con el mando se cambian con LB y RB como las de Fondos. Nada de una sale en la otra, en el hub y en la columna que se abre sobre el juego. Los vídeos y el escritorio, que no tienen renderizado neuronal, siguen sin pestañas.
+- **Efectos de shader** queda como era antes de la 2.6.22: de quién son, «Dónde corren», «Tipo de efecto» (shaders de ReShade u otros efectos, ShaderBeam), la lista, añadir, perfiles y fuentes.
+- **Renderizado neuronal** va por grupos: quién lo hace y dónde, **Aspecto** (fuerza, intensidad, tono, estructura, estilo, nitidez, claridad), **Coste** (resolución del modelo, pases, cada cuántos cuadros), **Máscaras y estelas** (plegado; su cabecera dice cuántas hay encendidas), **Comparar**, los perfiles y el **Modelo**. En el hub, los tres primeros a la izquierda y el resto a la derecha; en la columna sobre el juego, uno bajo otro. Su cabecera dice quién renderiza, dónde y si está encendido («Neural Forge · Antes de DLSS», «SpatialHub · Antes de DLSS», «Neural Forge · apagado»).
+- En la columna, las filas de muchas opciones («Dónde corre», «Dónde actúa», «Fuerza», «Estilo», «Comparar») son desplegables que dicen lo elegido: al lado de su nombre no cabían y lo tapaban. «Resolución del modelo» lo es siempre.
+
+### Renderizado neuronal propio dentro del juego, como complemento
+
+- SpatialHub puede hacer su propio renderizado neuronal dentro del juego, antes o después de DLSS, sin Neural Forge. Es un complemento aparte («neural», proyecto `spatialhub-neural`): la capa de SpatialHub lo carga en el juego y lo llama justo antes del primer núcleo de DLSS que lee el color y justo después del último que escribe la salida, en el búfer de órdenes del propio juego. Es la primera interfaz de complementos del programa (`capa/neural_plugin.h`, en C, versión 1), y por eso esta versión es la 2.7.
+- **Por ahora es una vista previa: un pase de prueba que tiñe la imagen, todavía sin red.** La pestaña lo dice así. La red (OpenDLSS-NR, MIT, con el modelo que extraes tú) es el siguiente hito del complemento.
+- «Dónde corre» ofrece siempre **En el juego · SpatialHub**. Rodolfo: «no veo ninguna opción que no sea Neural Forge, no veo nuestro modelo». Mientras el complemento no está instalado sale en gris, y debajo está la orden para instalarlo, con su botón Copiar: va por usuario y sin sudo (`tools/install-user.sh` del complemento, a `~/.local/share/spatialhub/plugins/neural`).
+- Al elegirlo para un juego no hay que tocar nada más: `spatialhub game` pone `SPATIALHUB_NEURAL=1` al abrirlo y saca a Neural Forge de ese juego (nunca los dos en el mismo juego). No entra en juegos con anticheat. Sus ajustes están en `~/.config/spatialhub/plugins/neural.conf` y llegan al juego abierto en un segundo; elegirlo o quitarlo cuenta al volver a abrir el juego.
+- **En el visor** sigue en gris, ahora con su motivo de verdad en vez de «falta medirlo»: necesita nuestra propia red y un módulo del visor, y desde el visor solo se alcanza el fotograma terminado. Medido el 6 de diciembre en Raji con la red de Neural Forge en la RTX 4090: 13 a 16 ms por evaluación a 2564×1444, y el juego pasa de 55 a 28–31 cuadros por segundo. Para el fotograma terminado dentro del juego está «Dónde actúa: Fotograma terminado» de Neural Forge, que sigue disponible.
+
+### Perfiles con nombre del renderizado neuronal
+
+- «Perfiles de este juego» y «Perfiles generales» en la pestaña, para los dos motores: un botón por perfil (cargar; su aspa dos veces lo borra) y un campo para guardar lo de ahora con un nombre. Los de Neural Forge son una foto de los 23 ajustes que edita la pestaña, repuestos por su orden de terminal, un cambio por valor que difiera. Un perfil nunca enciende ni apaga el modelo.
+
+### Una sola raya para comparar: efectos y modelo
+
+- Rodolfo: «el modo de pantalla dividida con los gatillos sirve bien para los efectos del programa, pero para Neural Forge o nuestro modelo no funciona … revisa que funcione y que esté enlazada con los gatillos».
+- **Por qué la comparación de Neural Forge no hacía nada.** Medido el 6 de diciembre en Raji (dentro de gamescope, Neural Forge 4.7.0), leyendo la imagen del juego en gamescope: con el modelo antes de DLSS, y después de DLSS, «Lado a lado» y «Cortina» llegan al canal de Neural Forge (su estado lo dice) y la imagen no cambia: las dos mitades llevan el modelo. Neural Forge pinta su comparación donde pega su retoque sobre el fotograma presentado, que es solo «Fotograma terminado»; antes o después de DLSS escribe dentro de DLSS y no queda imagen sin modelo que enseñar. Y en ese juego el fotograma terminado tampoco corre: gamescope le da una cadena de imágenes SDR de 10 bits, que Neural Forge presenta sin tocar. El menú mandaba bien los nombres y los valores; desde fuera no se puede hacer más. La pestaña lo dice ahora en «Comparar».
+- **La raya de la vista previa parte también el modelo** (interruptor nuevo en «Comparar», encendido de entrada; `neural_compare_line` en `serve.conf`). Con el panel sobre el juego, la raya que mueven los gatillos deja a su izquierda la imagen sin modelo ni efectos y a su derecha con todo, y sus rótulos lo dicen. Con el renderizado de SpatialHub funciona antes y después de DLSS: el panel escribe dónde está la raya y la capa del juego lo mira diez veces por segundo. Con Neural Forge, su cortina va al canal del juego abierto, sin guardarse, y se ve donde Neural Forge compone (fotograma terminado). Al cerrar el panel se quita sola.
+- En el complemento, `compare_side = left | right` dice de qué lado de la raya va el retoque.
+- **Sin medir:** de qué lado deja Neural Forge la imagen sin modelo con `compare_swap` 0 (aquí ningún juego compuso); se ha tomado el izquierdo. La raya enlazada no se ha visto todavía en el monitor con un juego.
+
 ## Versión 2.6.32 · Weft sin tirones con el análisis en la otra tarjeta, «Justo a tiempo» que se retira cuando no cabe y el interruptor de Neural Forge en el juego abierto, y limpieza interna
 
 ### Weft sobre un juego: ya no espera al flujo de la otra tarjeta
