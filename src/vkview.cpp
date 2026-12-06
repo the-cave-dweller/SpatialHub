@@ -292,6 +292,13 @@ struct VkUi {
     const float mix = value ? (float)std::atof(value) / 100.0f : depthdiag::kCenter;
     return std::isfinite(mix) ? std::clamp(mix, 0.0f, 1.0f) : depthdiag::kCenter;
   }();
+  // How much of the image shows through the map side of the comparison (the panel's `depth_blend` order, in %;
+  // ODYSSEYVK_DEPTH_BLEND sets a different starting value, 0 for the map alone).
+  float depthBlend = [] {
+    const char *value = entornoOdyssey("ODYSSEYVK_DEPTH_BLEND");
+    const float blend = value ? (float)std::atof(value) / 100.0f : depthdiag::kImageBlend;
+    return std::isfinite(blend) ? std::clamp(blend, 0.0f, 1.0f) : depthdiag::kImageBlend;
+  }();
   depthdiag::PointerDrag depthPointer;
   depthdiag::Divider depthDivider = [this] {
     depthdiag::Divider divider;
@@ -1222,6 +1229,8 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     char vm[24];
     std::snprintf(vm, sizeof vm, "%d", (int)std::lround(wv.verMezcla() * 100.0f));
     s += std::string("ver_mezcla = ") + vm + "\n";   // The standalone divider, in percent.
+    std::snprintf(vm, sizeof vm, "%d", (int)std::lround(ui.depthBlend * 100.0f));
+    s += std::string("depth_blend = ") + vm + "\n";   // The image over the map side, in percent.
   }
   s += "captura_memoria = " + compositorcard::memoryFallbackText(g_captureMemory) + "\n";   // (2.6.20) read by the hub
   s += std::string("trama = ") + (ui.tune.weave && ui.hud.state().weaveOn ? "activa" : "apagada") + "\n";
@@ -4720,7 +4729,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       std::printf("[hdr10] the screen's EDID does not say its colours: converted to BT.2020\n");
     }
   }
-  wv.withScenes(opts.desktop || opts.desktopReturn);
+  /* ODYSSEYVK_PRUEBA_ESCENAS=1 (workshop): the desktop's variant of the shader over a test source, to dump what Full 3D
+     paints (its depth view, with --mapa-fijo) without a desktop session */
+  wv.withScenes(opts.desktop || opts.desktopReturn || entornoOdyssey("ODYSSEYVK_PRUEBA_ESCENAS") != nullptr);
   if (!wv.init(dev, surface, fbW, fbH, &err)) {
     std::fprintf(stderr, "[error] trazador Vulkan: %s\n", err.c_str());
     vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
@@ -6997,11 +7008,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
           if (const auto action = palabras.find("depth_comparison"); !vistazoInicial && action != palabras.end()) {
             const auto output = depthdiag::requestedOutput(action->second);
-            if (output.empty() || output == g_pantallaVisor) {
+            // The settings column names the state it wants; the wheel and the shortcut toggle.
+            const auto wanted = depthdiag::requestedState(action->second);
+            if ((output.empty() || output == g_pantallaVisor) && wanted.value_or(!ui.verProfundidad) != ui.verProfundidad) {
               const char *source = depthdiag::fromPanel(action->second) ? "settings panel" :
                                    depthdiag::fromController(action->second) ? "controller" : "desktop shortcut";
               atajoHub(ui, "verprof", source);
             }
+          }
+          if (const auto blend = palabras.find("depth_blend"); blend != palabras.end() && !vistazoInicial) {
+            const float value = (float)std::atof(blend->second.c_str()) / 100.0f;
+            ui.depthBlend = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : depthdiag::kImageBlend;
+            ui.inputChanged = true;
           }
           if (const auto action = palabras.find("profundidad_compacta"); !vistazoInicial && action != palabras.end()) {
             if (action->second == "ocultar") {
@@ -10660,6 +10678,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* the depth's debug view (v1.12): the shortcut changes it in `ui` and here it goes to the lattice; below the pill, what
        each colour is (or that the converter is needed to see it) */
     wv.setVerMezcla(ui.depthDivider.position);
+    wv.setDepthBlend(ui.depthBlend);
     wv.setCompactDepthMix(ui.compactDepthMix);
     ui.hud.state().depthDiagnostic = ui.verProfundidad && !wv.panelDepthComparison();
     if (!ui.hud.state().depthDiagnostic) ui.depthPointer.active = false;

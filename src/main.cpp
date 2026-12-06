@@ -4938,10 +4938,25 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.setDepthThumbnail({}, 0, 0, idioma::tr("No hay mapa de profundidad"));
     }
   }
-  if (std::getenv("ODYSSEYVK_HUD_DESKTOP_DEPTH")) {
+  if (const char *depthView = std::getenv("ODYSSEYVK_HUD_DESKTOP_DEPTH")) {
+    // The 2D desktop's depth layer over three sample windows, through the service's own painter.
+    // "DIVIDER,BLEND" places the line and sets how much of the desktop shows through, both from 0 to 1.
     hud.state().desktopDepthView = true;
-    const std::vector<uint8_t> sample{32, 96, 160, 224};
-    hud.setDepthThumbnail(sample, 2, 2, {});
+    float divider = depthdiag::kCenter, blend = depthdiag::kImageBlend;
+    if (std::strchr(depthView, ',') && std::sscanf(depthView, "%f,%f", &divider, &blend) == 2) {
+      hud.state().depthDivider.set(divider);
+      hud.state().depthImageBlend = std::clamp(blend, 0.0f, 1.0f);
+    }
+    WindowMonitor::Salida screen;
+    screen.w = W, screen.h = H;
+    const auto at = [&](const char *name, float x, float y, float w, float h, bool active) {
+      return desk3d::Window{name, (int)(x * W), (int)(y * H), (int)(w * W), (int)(h * H), active, false};
+    };
+    const std::vector<desk3d::Window> sample{at("files", 0.055f, 0.083f, 0.43f, 0.528f, false),
+                                             at("browser", 0.352f, 0.208f, 0.469f, 0.556f, false),
+                                             at("terminal", 0.586f, 0.125f, 0.352f, 0.444f, true)};
+    const int mapWidth = 512, mapHeight = std::max(1, mapWidth * H / W);
+    hud.setDepthImage(desktopDepthImage(sample, screen, mapWidth, mapHeight), mapWidth, mapHeight);
   }
   if (const char *pose = std::getenv("ODYSSEYVK_HUD_HEAD_POSE")) {
     auto &preview = hud.state().headPosePreview;
@@ -7670,6 +7685,14 @@ struct PadDesk {
       depthSplit.hideCursor();
     }
   }
+  void desktopDepthSplit(float position) {
+    std::lock_guard<std::mutex> lock(depthMutex);
+    if (!depthSplit.dragging && !depthPointerActive) depthSplit.set(position);
+  }
+  float desktopDepthSplit() {
+    std::lock_guard<std::mutex> lock(depthMutex);
+    return depthSplit.position;
+  }
   bool setMediaWindow(WindowInfo window, const std::string &backSource = {}, pid_t viewer = -1) {
     const bool isYoutube = videoprofile::youtubeTitle(window.title);
     if (!isYoutube) window = {};
@@ -10293,9 +10316,19 @@ static int cmdServe(int argc, char **argv) {
             const auto focus = padActiveWindow(wm);
             const auto output = depthPreviewOutput(outputs, std::string(target), focus.mapped ? outputOf(focus) : "",
                                                    desk ? deskScreen : cfg.pantalla);
-            if (!output.empty() && (hijo <= 0 || output != deskScreen)) depthPreview.toggle(output);
+            if (!output.empty() && (hijo <= 0 || output != deskScreen)) {
+              if (const auto wanted = depthdiag::requestedState(action->second)) depthPreview.set(output, *wanted);
+              else depthPreview.toggle(output);
+              hubEstadoDesde = -10.0;   // the settings column reads the new state from the hub file
+            }
           }
         }
+        // The settings column moves the flat preview's line and its image blend with the viewer's own orders.
+        if (const auto blend = palabras.find("depth_blend"); !primerOrden && !dry && blend != palabras.end())
+          depthPreview.setImageBlend((float)std::atof(blend->second.c_str()) / 100.0f);
+        if (const auto split = palabras.find("ver_mezcla");
+            !primerOrden && !dry && split != palabras.end() && depthPreview.visible())
+          padDesk.desktopDepthSplit((float)std::atof(split->second.c_str()) / 100.0f);
         if (const auto action = palabras.find("profundidad_compacta");
             !primerOrden && !dry && hijo <= 0 && action != palabras.end()) {
           if (action->second == "ocultar") depthPreview.hide();
@@ -12016,7 +12049,13 @@ static int cmdServe(int argc, char **argv) {
       txt += "servicio = corriendo\n";
       txt += std::string("sesion = ") + (hijo > 0 ? (desk ? "full3d" : forzado ? "escritorio" : "video") : "ninguna") + "\n";
       txt += std::string("desktop_depth_view = ") + (depthPreview.visible() ? "si" : "no") + "\n";
-      if (depthPreview.visible()) txt += "desktop_depth_output = " + depthPreview.displayedOutput() + "\n";
+      if (depthPreview.visible()) {
+        // A requested display is published at once: its layer opens on the next turn of this loop.
+        const std::string &requested = depthPreview.requestedOutput();
+        txt += "desktop_depth_output = " + (requested.empty() ? depthPreview.displayedOutput() : requested) + "\n";
+        txt += "desktop_depth_divider = " + std::to_string((int)std::lround(padDesk.desktopDepthSplit() * 100.0f)) + "\n";
+      }
+      txt += "desktop_depth_blend = " + std::to_string((int)std::lround(depthPreview.imageBlend() * 100.0f)) + "\n";
       const char *activity = "idle";
       if (hijo > 0) {
         if (desk) activity = "full3d";

@@ -1070,6 +1070,11 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
                          depthThumbW_ > 0 && depthThumbH_ > 0 && W_ > 0 && H_ > 0;
   const float split = st_.depthDivider.position * W_ - ox;
   const int firstDepth = paintDepth ? std::clamp((int)std::ceil(split - 0.5f), 0, ancho) : ancho;
+  // The compositor blends the desktop under the map by as much as this layer leaves transparent.
+  const float mapOpacity = 1.0f - std::clamp(st_.depthImageBlend, 0.0f, 1.0f);
+  std::array<float, 256> mapLevel{};
+  if (paintDepth)
+    for (size_t level = 0; level < mapLevel.size(); ++level) mapLevel[level] = (float)level / 255.0f * mapOpacity;
   std::vector<size_t> depthColumns((size_t)(ancho - firstDepth));
   for (int x = firstDepth; x < ancho; ++x)
     depthColumns[(size_t)(x - firstDepth)] =
@@ -1310,8 +1315,11 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
         const uint8_t *source = depthThumbnail_.data() + (size_t)row * depthThumbW_ * 4u;
         float *dst = acum.data() + ((size_t)y * ancho + firstDepth) * 4u;
         for (const size_t x : depthColumns) {
-          dst[0] = dst[1] = dst[2] = source[x] / 255.0f;
-          dst[3] = 1.0f;
+          const uint8_t *pixel = source + x;
+          dst[0] = mapLevel[pixel[0]];
+          dst[1] = mapLevel[pixel[1]];
+          dst[2] = mapLevel[pixel[2]];
+          dst[3] = mapOpacity;
           dst += 4;
         }
       }
@@ -7691,6 +7699,14 @@ void Hud::setDepthThumbnail(const std::vector<uint8_t> &gray, int w, int h, cons
   depthThumbW_ = w;
   depthThumbH_ = h;
   depthStatus_ = status;
+}
+
+void Hud::setDepthImage(std::vector<uint8_t> rgba, int w, int h) {
+  if (w <= 0 || h <= 0 || rgba.size() != (size_t)w * h * 4u) rgba.clear(), w = h = 0;
+  depthThumbnail_ = std::move(rgba);
+  depthThumbW_ = w;
+  depthThumbH_ = h;
+  depthStatus_.clear();
 }
 
 void Hud::drawDepthThumbnail(int vw, int vh) {

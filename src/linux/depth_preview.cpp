@@ -1,11 +1,10 @@
 #include "depth_preview.h"
 
-#include "desk3d.h"
 #include "overlay.h"
-#include "rendimiento.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstdio>
 #include <mutex>
@@ -49,10 +48,11 @@ std::vector<desk3d::Window> desktopStack(WindowMonitor &monitor, const desk3d::D
 struct DesktopDepthPreview::Impl {
   struct Frame {
     int width = 0, height = 0;
-    std::vector<uint8_t> gray;
+    std::vector<uint8_t> image;
   };
 
   bool visible = false;
+  float imageBlend = depthdiag::kImageBlend;
   bool pointerActive = false;
   std::string output, requested;
   std::unique_ptr<Overlay> overlay;
@@ -125,16 +125,7 @@ struct DesktopDepthPreview::Impl {
       Frame next;
       next.width = 512;
       next.height = std::max(1, next.width * screen.h / screen.w);
-      std::vector<uint8_t> ground((size_t)next.width * next.height);
-      for (int y = 0; y < next.height; ++y) {
-        const auto level = (uint8_t)std::lround(255.0f * rendimiento::groundDepth((y + 0.5f) / next.height));
-        const auto row = ground.begin() + (size_t)y * next.width;
-        std::fill_n(row, next.width, level);
-      }
-      desk3d::Depths depths;
-      depths.now = desk3d::places(drawn, false, true);
-      desk3d::paint(drawn, depths, screen.x, screen.y, screen.w, screen.h,
-                    next.width, next.height, next.gray, nullptr, nullptr, &ground);
+      next.image = desktopDepthImage(drawn, screen, next.width, next.height);
       {
         std::lock_guard<std::mutex> lock(mutex);
         if (revision != handled || stopping) continue;
@@ -170,6 +161,23 @@ void DesktopDepthPreview::toggle(const std::string &output) {
   }
 }
 
+void DesktopDepthPreview::set(const std::string &output, bool show) {
+  const bool shown = d->visible && (output.empty() || output == (d->requested.empty() ? d->output : d->requested));
+  if (shown != show) toggle(output);
+}
+
+float DesktopDepthPreview::imageBlend() const { return d->imageBlend; }
+
+void DesktopDepthPreview::setImageBlend(float blend) {
+  blend = std::isfinite(blend) ? std::clamp(blend, 0.0f, 1.0f) : depthdiag::kImageBlend;
+  if (blend == d->imageBlend) return;
+  d->imageBlend = blend;
+  if (!d->overlay) return;
+  d->overlay->hud().state().depthImageBlend = blend;
+  d->overlay->hud().olvidaPintado();
+  d->overlay->dirty();
+}
+
 DesktopDepthPointer DesktopDepthPreview::step(const WindowMonitor::Salida &monitor, const depthdiag::Divider &divider) {
   if (!d->visible || monitor.name.empty() || monitor.w <= 0 || monitor.h <= 0) return {};
   d->select(monitor);
@@ -184,6 +192,7 @@ DesktopDepthPointer DesktopDepthPreview::step(const WindowMonitor::Salida &monit
     d->output = monitor.name;
     d->overlay->hud().state().desktopDepthView = true;
     d->overlay->hud().state().depthDivider = divider;
+    d->overlay->hud().state().depthImageBlend = d->imageBlend;
     {
       std::lock_guard<std::mutex> lock(d->mutex);
       d->updated = true;
@@ -201,7 +210,7 @@ DesktopDepthPointer DesktopDepthPreview::step(const WindowMonitor::Salida &monit
     d->updated = false;
   }
   auto &hud = d->overlay->hud();
-  if (updated) hud.setDepthThumbnail(frame.gray, frame.width, frame.height, {});
+  if (updated) hud.setDepthImage(std::move(frame.image), frame.width, frame.height);
   const bool controllerChanged = !d->pointerActive && divider != hud.state().depthDivider;
   if (controllerChanged) hud.state().depthDivider = divider;
   if (updated || controllerChanged) {
