@@ -96,6 +96,7 @@
 #include "pad_guide.h"
 #include "virtual_input.h"
 #include <linux/input-event-codes.h>
+#include "hdr_watch.h"
 #include "vkweave.h"
 #include "attract.h"   /* (2.4.1) kHeadUp: Full 3D mode's up and down, as the covers' */
 
@@ -4189,11 +4190,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   }
   /* (v1.66) the window in HDR10 only serves with the screen in HDR and in 3D: with an SDR screen it would be the desktop that mixes the
      channels when converting it */
-  if (entornoOdyssey("ODYSSEYVK_HDR10") && (rig.panelHdr == 0 || (opts.no3d && opts.noLens))) {
-    std::printf("[hdr10] %s: drawing as always\n", rig.panelHdr == 0 ? "the screen is not in HDR" : "without 3D");
+  if (entornoOdyssey("ODYSSEYVK_HDR10") && opts.no3d && opts.noLens) {
+    std::printf("[hdr10] without 3D: drawing as always\n");
     ::unsetenv("ODYSSEYVK_HDR10");
     ::unsetenv("ODYSSEY3D_HDR10");
   }
+  /* (2.7.5) with the screen in SDR the window is drawn as always, and it follows the screen when its HDR is turned on or off later
+     (hdr_watch.h): what HDR10 needs (the surface's colour spaces, the panel's colours) is asked for anyway */
+  const bool hdrChosen = entornoOdyssey("ODYSSEYVK_HDR10") != nullptr;
+  if (hdrChosen && rig.panelHdr == 0) std::printf("[hdr10] the screen is not in HDR: drawing as always until it is\n");
+  HdrWatch hdrWatch;
   glfwPollEvents(); /* so that GLFW sees the panel's mode change */
 #if defined(HAVE_CAPTURE) && defined(HAVE_OPENCV)
   gaze::Calibration gazeCalibration;
@@ -4801,6 +4807,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   /* ODYSSEYVK_PRUEBA_ESCENAS=1 (workshop): the desktop's variant of the shader over a test source, to dump what Full 3D
      paints (its depth view, with --fixed-map) without a desktop session */
   wv.withScenes(opts.desktop || opts.desktopReturn || entornoOdyssey("ODYSSEYVK_PRUEBA_ESCENAS") != nullptr);
+  if (hdrChosen) {
+    wv.setScreenHdr(rig.panelHdr != 0);
+    hdrWatch.start(opts.output.empty() ? rig.output : opts.output, rig.panelHdr);
+  }
   if (!wv.init(dev, surface, fbW, fbH, &err)) {
     std::fprintf(stderr, "[error] trazador Vulkan: %s\n", err.c_str());
     vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
@@ -12047,6 +12057,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
     }
     if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && !wv.hazDrive().loose && wv.hazBeam().takes() && g_haz.taken(now, wv.hazDrive())) g_hazGroups++, g_hazEmpty += !newSource;
+    /* (2.7.5) the screen's HDR turned on or off: the window follows it, HDR10 with each eye's colour converted or as always */
+    if (const int hdrNow = hdrWatch.changed(); hdrNow >= 0 && wv.setScreenHdr(hdrNow == 1)) {
+      std::printf("[hdr10] the screen's HDR is now %s: the window is drawn again %s\n", hdrNow ? "on" : "off",
+                  hdrNow ? "in HDR10, each eye's colour converted before the weave" : "as always (SDR)");
+      std::fflush(stdout);
+      if (!wv.resize(fbW, fbH)) std::fprintf(stderr, "[hdr10] the swapchain could not follow the screen's HDR\n");
+    }
 #ifdef HAVE_CAPTURE
     frame_trace::Presented presented;
     neuralLook();   /* (2.7.5) a picture that stands still follows its settings and the hand-off too */
@@ -12304,11 +12321,22 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             std::printf("[cuadrito] video · %.0f real and %.0f generated frames/s\n", hsF.fpsJuego, hsF.fpsCapa);
         }
         const VkWeave::TiemposCuadro tc = wv.tomaTiempos();
-        const bool delayedDesktop = opts.desktop && tc.gpuN > 0 && g_fpsVisto < hz * 0.6 &&
-                                    tc.adquirirMax > periodoMs * 2 && tc.gpuMedia < periodoMs * 1.5;
-        if (desktopWaitBeforeCapture != delayedDesktop)
+        bool delayedDesktop = opts.desktop && tc.gpuN > 0 && g_fpsVisto < hz * 0.6 &&
+                              tc.adquirirMax > periodoMs * 2 && tc.gpuMedia < periodoMs * 1.5;
+        /* (2.7.5) the wait holds itself: with the capture taken after the image, the loop goes at the pace of that wait, and what
+           made the presents slow (MEASURED 6 Dec: another program's 38 ms kernels on the same card for a minute) is never looked at
+           again. Rodolfo, dragging windows: Full 3D stayed at 29 presents a second, the acquire at 35 ms, for good. After 10 s it is
+           left off for one turn of this log: if the presents were slow on their own, it comes back */
+        static double desktopWaitSince = -1.0;
+        if (desktopWaitBeforeCapture && delayedDesktop && desktopWaitSince >= 0.0 && now - desktopWaitSince >= 10.0) {
+          delayedDesktop = false;
+          std::printf("[presentation] Desktop capture after image acquisition: off for one turn, to see whether the presents are slow without it\n");
+        }
+        if (desktopWaitBeforeCapture != delayedDesktop) {
           std::printf("[presentation] Desktop capture after image acquisition: %s (%.1f FPS, %d Hz)\n",
                       delayedDesktop ? "enabled" : "disabled", g_fpsVisto, hz);
+          desktopWaitSince = delayedDesktop ? now : -1.0;
+        }
         desktopWaitBeforeCapture = delayedDesktop;
         g_tarjetaMs = tc.gpuN > 0 ? tc.gpuMedia : 0.0;
         std::printf("[tirones] valla max %.1f · adquirir max %.1f · entregar max %.1f ms · tarjeta %.2f media / %.1f max "
@@ -12399,6 +12427,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   desktopReturnFailed = desktopReturnFailed || returnAt >= 0.0;
 #endif
   if (opticsOff.joinable()) opticsOff.join();
+  hdrWatch.stop();
   wv.destroy();
   neuralStage.stop();   /* (2.7.5) the device is idle: the module's side of it goes first */
   vkDestroySurfaceKHR(dev.instance(), surface, nullptr);

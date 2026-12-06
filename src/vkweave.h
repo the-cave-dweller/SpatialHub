@@ -119,6 +119,14 @@ public:
   void setHudState(int st) { hudState_ = st; }
   /* (v1.66) with the window in HDR10: the matrix from sRGB to the panel's colours, by rows (panel_colour.h). Before init */
   void setPanelColours(const float m[9]) { for (int i = 0; i < 9; i++) colourM_[i] = m[i]; }
+  /* (2.7.5) whether the screen is in HDR now (hdr_watch.h): the window is drawn in HDR10 only then. True when it changed; the swapchain
+     is remade with the next resize */
+  bool setScreenHdr(bool on) {
+    if (screenHdr_ == on) return false;
+    screenHdr_ = on;
+    return true;
+  }
+  bool nativeOut() const { return nativeOut_; }
   /* (v1.58) the hub's cursor, on top of everything and woven: its tip and its length in pixels (0 = none), its colour, how much each
      eye shifts at its end and 0..1 of its ring (< 0 without it) */
   void setCursor(float x, float y, float size, const float rgb[3], float depthPx, float pulse) {
@@ -438,6 +446,8 @@ private:
   VkDescriptorSet outSet_ = VK_NULL_HANDLE;
   VkPipelineLayout outLay_ = VK_NULL_HANDLE;
   VkPipeline outPipe_ = VK_NULL_HANDLE;
+  bool screenHdr_ = true;       /* (2.7.5) the screen in HDR (hdr_watch.h)
+                                   */
   float nativeColour_ = 1.0f;   /* how much of each eye's colour is converted before the weave */
   float colourM_[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   /* to what: panel_colour.h, by rows */
   float nativeParts_ = 0.0f;   /* 1 the workshop's three parts; over 1, the test's two sides (hdr_eyes.h) */

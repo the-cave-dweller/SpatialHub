@@ -248,7 +248,7 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
      wrong), to check it without a screen in HDR. 3 = 1 with each fifth of the width in three parts: the colours mixed after the weave,
      as the desktop does with an sRGB window; converted before it; and not converted. ODYSSEYVK_HDR10_COLOUR: how much, 0 to 1 */
   /* (v1.82) 4 = the test's two sides (hdr_eyes.h): as the desktop does it, and converted before; 42, the same over an ordinary surface */
-  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && e[0] >= '1' && e[0] <= '4' && !nativeOff_) {
+  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && e[0] >= '1' && e[0] <= '4' && !nativeOff_ && (screenHdr_ || e[0] == '2' || e[1] == '2')) {
     nativeParts_ = e[0] == '3' ? 1.0f : e[0] == '4' ? 1.0f + (float)hdreyes::kSplit : 0.0f;
     nativeColour_ = 1.0f;
     if (const char *c = entornoOdyssey("ODYSSEYVK_HDR10_COLOUR")) nativeColour_ = std::max(0.0f, std::min(1.0f, (float)std::atof(c)));

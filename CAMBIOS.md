@@ -5,6 +5,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 2.7.5 · El renderizado neuronal propio ya corre la red, cambia en vivo con Neural Forge y se coloca solo
 
+### Los visores siguen al HDR de la pantalla, y el 3D completo no se queda lento
+
+- Encender o apagar el HDR en la configuración de la pantalla cambia también los visores abiertos (3D completo, vídeo o juego), sin reiniciarlos: con HDR, la ventana en HDR10 y el color de cada ojo convertido al del panel; sin él, como siempre. Antes se quedaba como estaba al abrirse.
+- Si el 3D completo pasaba un rato con la tarjeta ocupada por otra cosa, podía quedarse a 29 imágenes por segundo para siempre (arrastrar ventanas iba con retraso). Ahora lo vuelve a probar cada pocos segundos y regresa solo a la frecuencia de la pantalla.
+
 ### Vista previa: la raya llega casi al otro borde, el panel se aparta y se ven los cuadros por segundo
 
 - La raya de la vista previa (efectos, profundidad y reescalado) se mueve por toda la pantalla, casi hasta cada borde, con el ratón o con los gatillos. Cuando se acerca a la columna del hub, la columna se desliza fuera de la pantalla y vuelve sola cuando la raya se aleja.
