@@ -68,6 +68,21 @@ struct Choice {
   int volume = media_volume::initial;
 };
 
+/* ---- (2.6.27) Fondos' «Qué se ve», in the order its options are shown. Rodolfo: «El de pantalla» on the left, «En relieve» in the middle and
+   «Un vídeo» on the right. What is kept is `on` and `mode`, never an option's place, so a file written by any version reads the same ---- */
+enum What { kWhatScreen, kWhatRelief, kWhatVideo, kWhats };
+inline int whatOf(const Choice &c) { return !c.on ? kWhatScreen : c.mode == kRelief ? kWhatRelief : kWhatVideo; }
+/* the option picked, into what is kept; which video it is stays the caller's business. False if it is not one of the options */
+inline bool pickWhat(Choice &c, int what) {
+  if (what < 0 || what >= kWhats) return false;
+  if (what == kWhatRelief) c.mode = kRelief;
+  else if (what == kWhatVideo) c.mode = kVideo;
+  c.on = what != kWhatScreen;
+  return true;
+}
+/* a video is what the desktop has: the one a screen saver means by «the wallpaper» */
+inline bool videoOn(const Choice &c) { return c.on && c.mode == kVideo && !c.file.empty(); }
+
 /* ---- what is kept, one line per monitor (its key, pantallas::keyOf): fields between tabs ---- */
 inline std::string clean(std::string s) {
   for (char &c : s)

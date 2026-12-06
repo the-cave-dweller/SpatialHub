@@ -5834,17 +5834,18 @@ static void wallpaperPage(Hud::State &st, const PutRow &put, const wallpaper::Ch
   const bool can = wallpaper::canPlay(), any = !libraryFiles.empty();
   Hud::ItemPanel what;
   what.tipo = Hud::ItemPanel::Opciones, what.rotulo = idioma::tr("Qué se ve");
-  what.opciones = {idioma::tr("El del sistema"), idioma::tr("Un vídeo")};
-  what.elegido = video ? 1 : 0;
-  what.estadosOpc = {0, video || (can && any) ? 0 : 2};
+  /* (2.6.27) always the three, in wallpaper::What's order: the screen's own, in relief, a video. Rodolfo: «El de pantalla» on the left, «En
+     relieve» in the middle and «Un vídeo» on the right. Relief is of Full 3D mode's monitor and needs the network: where it cannot be, its
+     place stays, in grey and saying why, so that the other two do not move from one monitor to the next. The one in use is never grey */
+  const bool relief = wallpaper::whatOf(c) == wallpaper::kWhatRelief, noNet = redPuesta(leer()).empty();
+  what.opciones = {idioma::tr("El de pantalla"), idioma::tr("En relieve"), idioma::tr("Un vídeo")};
+  what.elegido = wallpaper::whatOf(c);
+  what.estadosOpc = {0, relief || (st.full3dCan && !noNet) ? 0 : 2, video || (can && any) ? 0 : 2};
   what.ayudas = {idioma::tr("El que tengas puesto en Plasma, tal cual"),
+                 idioma::tr(!st.full3dCan ? "Solo en el monitor 3D, con el Full 3D mode"
+                            : noNet       ? "Hace falta la red de profundidad (pestaña 3D)"
+                                          : "Tu fondo de siempre, con el relieve que le da la red. Solo con el Full 3D mode encendido."),
                  !can ? std::string(idioma::tr("Hace falta QtMultimedia (qt6-multimedia)")) : any ? std::string() : std::string(idioma::tr("Pon antes un vídeo en tu carpeta"))};
-  if (st.full3dCan) {   /* (2.0) on the monitor of Full 3D mode */
-    what.opciones.push_back(idioma::tr("En relieve"));
-    what.estadosOpc.push_back(redPuesta(leer()).empty() ? 2 : 0);
-    what.ayudas.push_back(idioma::tr(redPuesta(leer()).empty() ? "Hace falta la red de profundidad (pestaña 3D)" : "Tu fondo de siempre, con el relieve que le da la red. Solo con el Full 3D mode encendido."));
-    if (c.on && c.mode == wallpaper::kRelief) what.elegido = 2;
-  }
   what.ayuda = idioma::tr("Tus iconos y widgets quedan encima; cada monitor tiene el suyo");
   put(what, "what");
   if (!video) return;
@@ -6226,8 +6227,8 @@ static bool applyWallpaper(const std::string &id, int sub, float frac, bool rele
     const int value = percentOf(frac);
     if (value == c.volume) return false;
     c.volume = value;
-  } else if (id == "what") {
-    if (sub == 1) {
+  } else if (id == "what") {   /* (2.6.27) its options, in wallpaper::What's order */
+    if (sub == wallpaper::kWhatVideo) {
       /* the one it had, if it is still there, or the folder's first: the list below shows which, and changes it */
       const std::vector<std::string> files = wallpaper::videos();
       if (files.empty()) {
@@ -6235,11 +6236,8 @@ static bool applyWallpaper(const std::string &id, int sub, float frac, bool rele
         return false;
       }
       if (std::find(files.begin(), files.end(), c.file) == files.end()) c.file = files.front();
-      c.mode = wallpaper::kVideo;
-    } else if (sub == 2) {
-      c.mode = wallpaper::kRelief;
     }
-    c.on = sub != 0;
+    if (!wallpaper::pickWhat(c, sub)) return false;
   } else if (id == "video") {   /* (2.6.17) a video of the list: it is the wallpaper at once */
     if (!listed(c.file)) return false;
     c.on = true, c.mode = wallpaper::kVideo;

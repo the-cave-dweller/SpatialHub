@@ -46,7 +46,8 @@ int main(int argc, char **argv) {
   for (const char *var : {"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"})
     setenv(var, home, 1);
   setenv("ODYSSEYVK_PANTALLAS_PRUEBA", "Virtual-0|SAM|Odyssey G90XF|800x600;Virtual-1|GSM|Flat|800x600", 1);
-  setenv("ODYSSEYVK_ENTORNO_PRUEBA", "KDE|org_kde_plasma_window_management@20,zwlr_layer_shell_v1||", 1);
+  // A desktop where Full 3D mode can run: the 3D screen offers its own options (relief, SBS), the flat one does not.
+  setenv("ODYSSEYVK_ENTORNO_PRUEBA", "KDE|org_kde_plasma_window_management@20,zwlr_layer_shell_v1,zkde_screencast_unstable_v1||", 1);
   if (!missingPlayer) setenv("ODYSSEYVK_WALLPAPER_TEST", "1", 1);
   setenv("XDG_CURRENT_DESKTOP", "KDE", 1);
 
@@ -234,6 +235,27 @@ int main(int argc, char **argv) {
     check(tabs == 3, "controller reaches all three tabs");
     check(absent("wall:monitor") == !column, "the column has its screens' chips; the window has the top bar");
     if (column) check(st.items[index("wall:monitor")].tabs && st.items[index("wall:monitor")].badges.size() == 2, "two chips");
+    {   // «Qué se ve»: the screen's own, in relief, a video. Relief keeps the middle place, in grey with its reason, where it cannot be.
+      const auto &what = st.items[index("wall:what")];
+      check(what.opciones == std::vector<std::string>{idioma::tr("El de pantalla"), idioma::tr("En relieve"), idioma::tr("Un vídeo")},
+            "the screen's own on the left, relief in the middle, a video on the right");
+      check(what.elegido == wallpaper::kWhatVideo && what.estadosOpc == std::vector<int>{0, 2, 0} && what.ayudas.size() == 3 &&
+            what.ayudas[1] == idioma::tr("Hace falta la red de profundidad (pestaña 3D)"),
+            "the video in use is the right-hand option; on the 3D screen relief is grey until there is a depth network");
+      if (column) {
+        prefs::elegirPantalla(1);
+        fill();
+        const auto &flat = st.items[index("wall:what")];
+        check(flat.opciones.size() == 3 && flat.elegido == wallpaper::kWhatVideo && flat.estadosOpc == std::vector<int>{0, 2, 0} &&
+              flat.ayudas[1] == idioma::tr("Solo en el monitor 3D, con el Full 3D mode"),
+              "a screen without 3D keeps the three places, relief in grey saying why");
+        bool close = false;
+        std::string said;
+        check(!prefs::aplicar("wall:what", 3, 0, true, {}, &said, &close) && wallpaper::of(b).on, "a place that is not an option changes nothing");
+        prefs::elegirPantalla(0);
+        fill();
+      }
+    }
     const auto &list = st.items[index("wall:video")];
     check(list.previewFiles == std::vector<std::string>{path, second} && list.elegido == 0 && list.valorTexto == "Clip A" &&
           list.opciones[1] == "Movimiento RGB", "the list is the library, with the video in use ticked");
@@ -348,8 +370,18 @@ int main(int argc, char **argv) {
   check(!wallpaper::of(a).on && screensavers::lineOf(a, screensavers::of(a)) == fixedSaver && absent("wall:video") && absent("wall:sound") &&
         lockscreen::read().enabled && lockscreen::read().videoPath == second && wallpaper::of(b).on,
         "the system's wallpaper back: the screen saver's own video and the lock's stay");
-  select("wall:what", 1);
-  check(wallpaper::of(a).on && wallpaper::of(a).file == second && st.items[index("wall:video")].elegido == 1, "a video again: the one it had");
+  check(st.items[index("wall:what")].elegido == wallpaper::kWhatScreen, "the screen's own is the left-hand option");
+  select("wall:what", wallpaper::kWhatVideo);
+  check(wallpaper::of(a).on && wallpaper::of(a).mode == wallpaper::kVideo && wallpaper::of(a).file == second &&
+        st.items[index("wall:video")].elegido == 1 && st.items[index("wall:what")].elegido == wallpaper::kWhatVideo, "a video again, on the right: the one it had");
+  select("wall:what", wallpaper::kWhatRelief);
+  {
+    const auto &what = st.items[index("wall:what")];
+    check(wallpaper::of(a).on && wallpaper::of(a).mode == wallpaper::kRelief && wallpaper::of(a).file == second && what.elegido == wallpaper::kWhatRelief &&
+          what.estadosOpc[wallpaper::kWhatRelief] == 0 && absent("wall:video"), "relief is the middle option, shown as the one in use, and the video is remembered");
+  }
+  select("wall:what", wallpaper::kWhatVideo);
+  check(wallpaper::of(a).mode == wallpaper::kVideo && wallpaper::of(a).file == second, "from relief back to the same video");
   backToSystem();
   select("wall:page", 1);
   select("wall:saver_on", 0);

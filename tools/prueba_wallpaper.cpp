@@ -270,6 +270,30 @@ int main() {
   CHECK(lookScript(0, 0, "").find("'org.kde.image'") != std::string::npos, "the picture there was");
   CHECK(parse("k\t1\trelief\t\t1\t0\t").at("k").mode == kRelief, "Plasma's own, in relief");
   CHECK(restoreScript(0, 0, "").find("org.kde.image") != std::string::npos && restoreScript(0, 0, "org.kde.potd").find("'org.kde.potd'") != std::string::npos, "the one there was, back");
+  {   /* (2.6.27) «Qué se ve»: the screen's own on the left, in relief in the middle, a video on the right */
+    CHECK(kWhatScreen == 0 && kWhatRelief == 1 && kWhatVideo == 2 && kWhats == 3, "the options' order: the screen's, in relief, a video");
+    /* lines as 2.6.25 and before wrote them, when «Un vídeo» was the second option and «En relieve» the third */
+    const auto old = parse("V\t1\tvideo\t/v/a.mp4\t1\t0\torg.kde.image\nR\t1\trelief\t\t1\t0\torg.kde.image\nS\t0\tvideo\t/v/a.mp4\t1\t0\t\nT\t0\trelief\t\t1\t0\t\n");
+    CHECK(whatOf(old.at("V")) == kWhatVideo && whatOf(old.at("R")) == kWhatRelief && whatOf(old.at("S")) == kWhatScreen && whatOf(old.at("T")) == kWhatScreen,
+          "a saved choice keeps its meaning in the new order: it is kept by name, not by its place");
+    CHECK(whatOf(Choice{}) == kWhatScreen, "nothing chosen is the screen's own");
+    Choice w = old.at("V");
+    CHECK(pickWhat(w, kWhatRelief) && w.on && w.mode == kRelief && w.file == "/v/a.mp4" && whatOf(w) == kWhatRelief, "the middle option is relief, and the video is remembered");
+    CHECK(pickWhat(w, kWhatScreen) && !w.on && w.file == "/v/a.mp4" && w.before == "org.kde.image" && whatOf(w) == kWhatScreen, "the left one gives the screen's own back");
+    CHECK(pickWhat(w, kWhatVideo) && w.on && w.mode == kVideo && w.file == "/v/a.mp4" && whatOf(w) == kWhatVideo, "the right one is the video it had");
+    const Choice kept = w;
+    CHECK(!pickWhat(w, kWhats) && !pickWhat(w, -1) && lineOf("k", w) == lineOf("k", kept), "what is not an option changes nothing");
+    bool each = true;
+    for (int what = 0; what < kWhats; ++what) {
+      Choice one = old.at("V");
+      pickWhat(one, what);
+      each = each && whatOf(parse(lineOf("k", one)).at("k")) == what;
+    }
+    CHECK(each, "each option, written and read again, is the same option");
+    Choice none;
+    none.on = true, none.mode = kVideo;
+    CHECK(videoOn(old.at("V")) && !videoOn(old.at("R")) && !videoOn(old.at("S")) && !videoOn(none), "a video is the wallpaper only when it is on and has its file");
+  }
 #ifdef WALLPAPER_FILE_TEST
   fileReloads();
 #endif
