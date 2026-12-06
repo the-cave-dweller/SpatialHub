@@ -1,6 +1,7 @@
 /* preferencias.cpp — see preferencias.h. */
 #include "preferencias.h"
 #include "hub_pages.h"
+#include "plugin_panel.h"   /* (2.8.0) plugins' pages */
 #include "video_profile.h"
 #include "priority_choice.h"
 
@@ -9599,7 +9600,44 @@ static hubpages::Registry<HubCtx> &hubPages() {
   return reg;
 }
 
+/* (2.8.0) what the hub knows of where it is, for plugins: their manifests' `requires` and `display`, and their pages' `applies` */
+static plugins::Facts pluginFacts(const Hud::State &st) {
+  plugins::Facts f;
+  f.monitor3d = !st.sin3D;
+  const std::string desk = plugins::envOr("XDG_CURRENT_DESKTOP", "");
+  f.desktop = desk.find("KDE") != std::string::npos ? "kde" : desk.find("GNOME") != std::string::npos ? "gnome" : std::string();
+  f.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
+  f.layer = plugins::layerWithEnv("ODYSSEYVK");
+  f.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
+  return f;
+}
+/* the installed plugins' pages, into the registry once, after the built-in ones; their tab numbers follow in the order */
+static void pluginPages(const Hud::State &st) {
+  static bool done = false;
+  if (done) return;
+  done = true;
+  pluginpanel::open(pluginFacts(st));
+  for (auto &p : pluginpanel::loaded())
+    for (uint32_t k = 0; k < p->module->page_count; k++) {
+      pluginpanel::Loaded *mod = p.get();
+      const ShpPage page = p->module->pages[k];
+      hubpages::Page<HubCtx> pg;
+      pg.tab = hubPages().nextTab(panellayout::kTabsThereAre), pg.key = p->id + ":" + pluginpanel::str(page.id), pg.plugin = p->id;
+      pg.title = [mod, k, page](const HubCtx &c) {
+        ShpPlace place{};
+        place.struct_size = sizeof place, place.monitor_3d = !c.st.sin3D, place.on_desktop = c.st.onDesktop;
+        place.over_video = g_sobreVideo, place.over_game = !g_juegoDelPanel.empty(), place.desktop = "", place.language = "", place.screen_key = "";
+        if ((page.flags & SHP_PAGE_DESKTOP_ONLY) && !c.st.onDesktop) return std::string();
+        return pluginpanel::applies(*mod, k, place) ? std::string(pluginpanel::hostTr(mod, page.title)) : std::string();
+      };
+      pg.note = [mod, k](const HubCtx &) { return pluginpanel::note(*mod, k); };
+      pg.rows = [mod, k](HubCtx &c) { pluginpanel::rows(*mod, k, c.st.items, c.ids); };
+      hubPages().add(std::move(pg));
+    }
+}
+
 static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
+  pluginPages(st);
   st.pieParametro.clear(), st.pieInterruptor = false;   /* (v1.14) the footer's Steam parameter: only in the Juegos tab */
   st.pieCopiado = false;
   /* experimental branch: the first one (0) is not a lozenge, the logo and the program's name open it; the Rendimiento one
@@ -9608,7 +9646,9 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   /* (v1.15) 2, the Rendimiento one no longer shown, is now Integraciones: it stays between Juegos and Ajustes */
   HubCtx ctx{st, v, juegos, ids};
   st.pestanas = hubPages().titles(ctx);   /* (2.8.0) from the page registry (hubPages) */
-  st.ordenPestanas = panellayout::tabOrder(tabsOrder());   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects»); (v1.86) as the user left them */
+  st.ordenPestanas = panellayout::tabOrder(tabsOrder());
+  for (const auto &pg : hubPages().pages())   /* (2.8.0) plugins' tabs, after the built-in ones */
+    if (pg.tab >= panellayout::kTabsThereAre) st.ordenPestanas.push_back(pg.tab);   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects»); (v1.86) as the user left them */
   /* (2.2) Efectos and Fondos are pages opened by a button beside a tab's title, not tabs (Hud::State::pageButtons): Efectos from Juegos, and
      over a video, where Juegos is in grey, from 3D and from Reescalado; Fondos, where it can be, from 3D and from Ajustes */
   st.pageButtons.clear();
@@ -9922,6 +9962,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
     return false;
   };
+  if (id.rfind("plg:", 0) == 0) return pluginpanel::apply(id, sub, frac, soltado, aviso);   /* (2.8.0) a plugin's row */
   if (id.rfind("informe:", 0) == 0) return aplicarInforme(id.substr(8), aviso);   /* (v1.18) the bug report */
   /* fold or unfold a section of Ajustes: it is noted and the panel is filled in again */
   if (id.rfind("plegar:", 0) == 0) {
