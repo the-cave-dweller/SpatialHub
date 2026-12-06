@@ -5,6 +5,7 @@
 #include "idioma.h"
 #include "lockscreen.h"
 #include "preferencias.h"
+#include "saver_media.h"
 #include "screensavers.h"
 #include "wallpaper.h"
 
@@ -242,6 +243,8 @@ int main(int argc, char **argv) {
       check(what.elegido == wallpaper::kWhatVideo && what.estadosOpc == std::vector<int>{0, 2, 0} && what.ayudas.size() == 3 &&
             what.ayudas[1] == idioma::tr("Hace falta la red de profundidad (pestaña 3D)"),
             "the video in use is the right-hand option; on the 3D screen relief is grey until there is a depth network");
+      check(what.ayudas[2].find(idioma::tr("un vídeo normal lleva relieve")) != std::string::npos && st.items[index("wall:video")].ayuda == what.ayudas[2],
+            "on the 3D screen the video's help says it has relief as wallpaper and as screen saver, and is flat on the lock");
       if (column) {
         prefs::elegirPantalla(1);
         fill();
@@ -249,6 +252,7 @@ int main(int argc, char **argv) {
         check(flat.opciones.size() == 3 && flat.elegido == wallpaper::kWhatVideo && flat.estadosOpc == std::vector<int>{0, 2, 0} &&
               flat.ayudas[1] == idioma::tr("Solo en el monitor 3D, con el Full 3D mode"),
               "a screen without 3D keeps the three places, relief in grey saying why");
+        check(flat.ayudas[2].empty() && st.items[index("wall:video")].ayuda.empty(), "and nothing about relief where there is none");
         bool close = false;
         std::string said;
         check(!prefs::aplicar("wall:what", 3, 0, true, {}, &said, &close) && wallpaper::of(b).on, "a place that is not an option changes nothing");
@@ -291,6 +295,11 @@ int main(int argc, char **argv) {
           what.previewFiles[scenes + 2] == second && what.previewFiles[0].empty() && !what.captions[0].empty() && !what.captions[scenes].empty(),
           "scenes, then the wallpaper's video and the folder's, each group with its heading");
     check(st.sidePreview.empty(), "the screen saver has its own preview on the whole screen");
+    check(what.opciones[scenes] == idioma::tr("Tu fondo (el vídeo)") && what.estadosOpc[scenes] == 0 &&
+          what.ayuda.find(idioma::tr("sale con su relieve")) != std::string::npos,
+          "the wallpaper, a video, is named as such, and as the screen saver its help says it keeps its relief");
+    const auto own = screensavers::mediaOf(screensavers::of(a), wallpaper::of(a));
+    check(own.own == path && own.backdrop.empty() && own.relief(), "what plays is the wallpaper's own video, with relief");
   }
   check(!absent("wall:saver_lock") && !absent("wall:saver_off"), "KDE's times, under their own heading");
   select("wall:saver_sound", 0);
@@ -309,6 +318,21 @@ int main(int argc, char **argv) {
   select("wall:saver_pick", 0);
   check(screensavers::of(a).on && screensavers::of(a).mode == screensavers::all().front().id, "from a video back to a scene, the screen saver stays on");
   check(absent("wall:saver_volume") && absent("wall:saver_sound") && !absent("wall:saver_behind"), "silent scenes keep their own controls");
+  {   // Behind a scene, «the wallpaper» is the wallpaper's video: named as such, said in its help, and what the screen saver then plays.
+    const auto &back = st.items[index("wall:saver_behind")];
+    const int third = screensavers::kSystem - screensavers::kWindows;
+    check(back.opciones.size() == 4 && back.opciones[third] == idioma::tr("Tu fondo (el vídeo)") && back.elegido == 0 && st.items[index("wall:saver_pick")].ayuda.empty(),
+          "with a video as wallpaper, the wallpaper option behind a scene is that video");
+    check(back.ayudas.size() == 4 && back.ayudas[third].find(idioma::tr("El mismo vídeo que tienes de fondo")) == 0 &&
+          back.ayudas[third].find(idioma::tr("conserva su relieve")) != std::string::npos && back.ayudas[0].empty(),
+          "its help says it is the same video and that on the 3D desktop it keeps its relief behind the figures");
+    check(screensavers::mediaOf(screensavers::of(a), wallpaper::of(a)).video().empty(), "with your windows behind, nothing of the wallpaper is played");
+    select("wall:saver_behind", third);
+    const auto behind = screensavers::mediaOf(screensavers::of(a), wallpaper::of(a));
+    check(screensavers::of(a).behind == screensavers::kSystem && st.items[index("wall:saver_behind")].elegido == third && behind.backdrop == path &&
+          behind.own.empty() && behind.relief() && behind.loop == wallpaper::of(a).loop,
+          "chosen, the scene has the wallpaper's video behind it, played as the wallpaper plays it and with its relief");
+  }
   select("wall:saver_pick", scenes + 2);
   check(screensavers::of(a).sound && screensavers::of(a).volume == 100, "back on the video, its sound is as it was left");
 
@@ -322,6 +346,8 @@ int main(int argc, char **argv) {
   check(lockscreen::read().enabled && lockscreen::read().videoPath == path, "with none chosen yet, the wallpaper's video of the screen in sight");
   check(st.items[index("wall:lock_video")].previewFiles == std::vector<std::string>{path, second} && st.sidePreview == path,
         "list and preview refer to the lock's video");
+  check(st.items[index("wall:lock_what")].ayudas[1] == idioma::tr("El bloqueo lo dibuja Plasma, no el visor 3D: ahí el vídeo se ve plano, sin relieve") &&
+        st.items[index("wall:lock_video")].ayuda == st.items[index("wall:lock_what")].ayudas[1], "the lock's video says it is flat: Plasma draws it");
   select("wall:lock_sound", 0);
   frontVolume("wall:lock_volume");
   reachable("wall:lock_sound");
@@ -384,6 +410,16 @@ int main(int argc, char **argv) {
   check(wallpaper::of(a).mode == wallpaper::kVideo && wallpaper::of(a).file == second, "from relief back to the same video");
   backToSystem();
   select("wall:page", 1);
+  {   // Without a video as wallpaper the same options are the system's again.
+    const auto &what = st.items[index("wall:saver_pick")];
+    check(what.opciones[scenes] == idioma::tr("El vídeo del fondo") && what.estadosOpc[scenes] == 2, "no video as wallpaper: its entry is grey");
+    select("wall:saver_pick", 0);
+    const auto &back = st.items[index("wall:saver_behind")];
+    const int third = screensavers::kSystem - screensavers::kWindows;
+    check(back.opciones[third] == idioma::tr("El fondo del sistema") && back.elegido == third && back.ayudas[third].empty() &&
+          screensavers::mediaOf(screensavers::of(a), wallpaper::of(a)).video().empty(),
+          "and behind the scene, kept as chosen, there is the system's picture");
+  }
   select("wall:saver_on", 0);
   select("wall:page", 2);
   select("wall:lock_what", 0);

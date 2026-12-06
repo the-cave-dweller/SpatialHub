@@ -5828,6 +5828,18 @@ static void libraryActions(const PutRow &put, const std::function<void(const std
   yt.ayuda = idioma::tr("Hasta 4K, con audio si el vídeo lo incluye. Baja lo que sea tuyo o tengas permiso de usar.");
   put(yt, "youtube");
 }
+/* (2.6.27) Rodolfo: «tiene que recordar que el video tiene que tener el relieve en todas las secciones». A video of one image has its
+   relief wherever the 3D viewer draws it: as the wallpaper, as the screen saver and behind a screen saver's scene (saver_media.h). Each
+   tab's help says so on the monitor of Full 3D mode, and nothing on a screen without it. Plasma draws the lock screen, flat: that is said
+   too (lockRelief) */
+static std::string videoRelief(const Hud::State &st) {
+  return st.full3dCan ? std::string(idioma::tr("En el escritorio 3D (Full 3D mode) un vídeo normal lleva relieve y sigue tu cabeza, de fondo y de salvapantallas, fuera del modo rendimiento. En el bloqueo va plano."))
+                      : std::string();
+}
+static std::string lockRelief(const Hud::State &st) {
+  const bool has3D = std::any_of(st.pantallas.begin(), st.pantallas.end(), [](const Hud::State::PantallaVista &p) { return p.clase == 1; });
+  return has3D ? std::string(idioma::tr("El bloqueo lo dibuja Plasma, no el visor 3D: ahí el vídeo se ve plano, sin relieve")) : std::string();
+}
 /* ---- (2.6.17) Fondos' three tabs. Each one says what is seen and, with a video, which one, how it sounds and how it plays: the same order in
    the three, and nothing of one in another's ---- */
 static void wallpaperPage(Hud::State &st, const PutRow &put, const wallpaper::Choice &c, bool video) {
@@ -5845,11 +5857,13 @@ static void wallpaperPage(Hud::State &st, const PutRow &put, const wallpaper::Ch
                  idioma::tr(!st.full3dCan ? "Solo en el monitor 3D, con el Full 3D mode"
                             : noNet       ? "Hace falta la red de profundidad (pestaña 3D)"
                                           : "Tu fondo de siempre, con el relieve que le da la red. Solo con el Full 3D mode encendido."),
-                 !can ? std::string(idioma::tr("Hace falta QtMultimedia (qt6-multimedia)")) : any ? std::string() : std::string(idioma::tr("Pon antes un vídeo en tu carpeta"))};
+                 !can ? std::string(idioma::tr("Hace falta QtMultimedia (qt6-multimedia)")) : !any ? std::string(idioma::tr("Pon antes un vídeo en tu carpeta")) : videoRelief(st)};
   what.ayuda = idioma::tr("Tus iconos y widgets quedan encima; cada monitor tiene el suyo");
   put(what, "what");
   if (!video) return;
-  put(videoPicker(c.file), "video");
+  Hud::ItemPanel list = videoPicker(c.file);
+  list.ayuda = videoRelief(st);
+  put(list, "video");
   if (c.file.empty()) return;
   audioRows(put, c.sound, c.volume, "");
   Hud::ItemPanel loop;
@@ -5923,6 +5937,8 @@ static void saverPage(Hud::State &st, const PutRow &put, const std::function<voi
     for (size_t k = 0; k < libraryFiles.size(); k++) add(libraryFiles[k], names[k], libraryFiles[k], "", 0, isVid && s.file == libraryFiles[k]);
     what.captions[videos] = idioma::tr("Vídeos");
     what.valorTexto = idioma::trf("Qué sale: {}", {what.elegido >= 0 ? what.opciones[(size_t)what.elegido] : std::string(idioma::tr("Elige un vídeo"))});
+    if (!scene && st.full3dCan)   /* (2.6.27) a video as the screen saver: its relief, said here */
+      what.ayuda = idioma::tr("En el escritorio 3D, un vídeo normal sale con su relieve y sigue tu cabeza, fuera del modo rendimiento. Uno en 3D (SBS) sale con sus dos imágenes.");
     put(what, "saver_pick");
   }
   if (scene) {
@@ -5949,7 +5965,15 @@ static void saverPage(Hud::State &st, const PutRow &put, const std::function<voi
     back.tipo = Hud::ItemPanel::Opciones, back.rotulo = idioma::tr("Detrás");
     /* (2.6.27) Rodolfo: «en la opción del fondo de pantalla, el fondo de pantalla tiene que ser un video, porque ya elegiste un video de
        fondo»: with a video as wallpaper, that option is that same video, playing behind the scene (saver_media.h), and it says so */
-    back.opciones = {idioma::tr("Tus ventanas"), idioma::tr("El suyo"), idioma::tr(wallpaper::videoOn(c) ? "Tu fondo (el vídeo)" : "El fondo del sistema"), idioma::tr("Negro")};
+    const bool behindVideo = wallpaper::videoOn(c);
+    back.opciones = {idioma::tr("Tus ventanas"), idioma::tr("El suyo"), idioma::tr(behindVideo ? "Tu fondo (el vídeo)" : "El fondo del sistema"), idioma::tr("Negro")};
+    /* what the video does there: in Full 3D mode it keeps its relief behind the figures, unless it brings two images */
+    back.ayudas = {std::string(), std::string(),
+                   !behindVideo        ? std::string()
+                   : !st.full3dCan     ? std::string(idioma::tr("El mismo vídeo que tienes de fondo, en marcha detrás de las figuras y sin sonido"))
+                   : wallpaper::isStereo(c) ? std::string(idioma::tr("El mismo vídeo que tienes de fondo, en marcha detrás de las figuras y sin sonido. Al ser un vídeo en 3D (SBS), aquí va plano, con su imagen izquierda: su relieve llegaría hasta las figuras."))
+                                       : std::string(idioma::tr("El mismo vídeo que tienes de fondo, en marcha detrás de las figuras y sin sonido. En el escritorio 3D conserva su relieve, recogido al fondo: las figuras pasan siempre por delante, sin chocar con él.")),
+                   std::string()};
     back.elegido = behind - (int)screensavers::kWindows;
     const int folk = screensavers::folkOf(s.mode);
     const bool solid = screensavers::isSolid(folk), around = screensavers::goesAround(s);
@@ -6013,11 +6037,13 @@ static void lockPage(Hud::State &st, const PutRow &put, const lockscreen::Settin
   what.elegido = isVideo ? 1 : isScene ? 2 : 0;
   what.estadosOpc = {0, isVideo || (available && can && any) ? 0 : 2, isScene || available ? 0 : 2};
   what.ayudas = {idioma::tr("El fondo de bloqueo que tengas puesto en Plasma"),
-                 !available ? plugin : !can ? std::string(idioma::tr("Hace falta QtMultimedia (qt6-multimedia)")) : any ? std::string() : std::string(idioma::tr("Pon antes un vídeo en tu carpeta")),
+                 !available ? plugin : !can ? std::string(idioma::tr("Hace falta QtMultimedia (qt6-multimedia)")) : !any ? std::string(idioma::tr("Pon antes un vídeo en tu carpeta")) : lockRelief(st),
                  available ? std::string() : plugin};
   put(what, "lock_what");
   if (isVideo) {
-    put(videoPicker(lock.videoPath), "lock_video");
+    Hud::ItemPanel list = videoPicker(lock.videoPath);
+    list.ayuda = lockRelief(st);
+    put(list, "lock_video");
     if (lock.videoPath.empty()) return;
     audioRows(put, lock.sound, lock.volume, "lock_");
     chosenPreview(st, put, lock.videoPath);
