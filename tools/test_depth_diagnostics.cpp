@@ -73,11 +73,50 @@ int main() {
         "the older untargeted command and a keyboard toggle keep their meanings");
   check(depthdiag::requestedOutput("panel:DP-7") == "DP-7" && !depthdiag::fromController("panel:DP-7"),
         "a settings click targets its monitor without taking the controller");
+  check(depthdiag::requestedState("show:DP-7") == std::optional<bool>(true) &&
+        depthdiag::requestedState("hide:DP-7") == std::optional<bool>(false) &&
+        depthdiag::fromPanel("show:DP-7") && depthdiag::requestedOutput("hide:DP-7") == "DP-7" &&
+        !depthdiag::fromController("show:DP-7"), "the settings column names the state it wants on its monitor");
+  check(!depthdiag::requestedState("panel:DP-7") && !depthdiag::requestedState("mando:DP-7") &&
+        !depthdiag::requestedState("toggle"), "the wheel, the shortcut and older panels still toggle");
+
+  // The palette weave.frag paints: grey depth, shaded orange relief and cyan on the screen plane.
+  const auto near = [](float a, float b) { return std::abs(a - b) < 1e-5f; };
+  const auto grey = depthdiag::shade(0.5f, depthdiag::Tone::Depth);
+  const auto orange = depthdiag::shade(0.8f, depthdiag::Tone::Relief);
+  const auto cyan = depthdiag::shade(0.78f, depthdiag::Tone::Plane);
+  check(grey[0] == 0.5f && grey[1] == 0.5f && grey[2] == 0.5f, "depth alone stays grey");
+  check(near(orange[0], 0.8f + (0.86f - 0.8f) * 0.85f) && near(orange[1], 0.8f + (0.45f * 0.86f - 0.8f) * 0.85f) &&
+        near(orange[2], 0.8f + (0.05f * 0.86f - 0.8f) * 0.85f), "relief takes the shader's shaded orange");
+  check(near(cyan[0], 0.078f) && near(cyan[1], 0.078f + 0.85f * 0.9f) && near(cyan[2], 0.078f + 0.9f),
+        "the screen plane takes the shader's cyan");
+
+  // Three windows on a 1000x500 desktop, bottom to top: one behind, one on the plane and the focused one ahead.
+  WindowMonitor::Salida desktop;
+  desktop.w = 1000, desktop.h = 500;
+  const std::vector<desk3d::Window> stack{{"behind", 0, 0, 300, 250, false, false},
+                                          {"plane", 350, 0, 300, 250, false, false},
+                                          {"ahead", 700, 0, 300, 250, true, false}};
+  const auto image = desktopDepthImage(stack, desktop, 100, 50);
+  const auto texel = [&](int x, int y) { return image.data() + ((size_t)y * 100 + x) * 4; };
+  check(image.size() == 100u * 50u * 4u && texel(15, 10)[3] == 255, "the desktop map is an opaque RGBA image");
+  check(texel(15, 10)[0] == texel(15, 10)[1] && texel(15, 10)[1] == texel(15, 10)[2] &&
+        texel(15, 10)[0] == (uint8_t)std::lround(255.0 * desk3d::kFirstBehind), "a window behind the plane stays grey");
+  check(texel(50, 10)[2] > 200 && texel(50, 10)[0] < 40, "the window on the screen plane goes in cyan");
+  check(texel(85, 10)[0] > 200 && texel(85, 10)[0] > texel(85, 10)[1] && texel(85, 10)[1] > texel(85, 10)[2],
+        "the window ahead of the plane goes in orange");
+  check(texel(15, 45)[0] == texel(15, 45)[2] && texel(15, 45)[0] > texel(15, 30)[0],
+        "the bare desktop keeps Performance mode's grey height cue");
+  const auto single = desktopDepthImage({{"only", 100, 100, 400, 300, true, false}}, desktop, 100, 50);
+  check(single[((size_t)20 * 100 + 30) * 4 + 2] > 200 && single[((size_t)20 * 100 + 30) * 4] < 40,
+        "a lone focused window rests on the screen plane");
 
   Hud hud;
   check(hud.buildAtlas(&error), "opens the CPU HUD without a display");
   auto &state = hud.state();
   state.desktopDepthView = true;
+  check(state.depthImageBlend == depthdiag::kImageBlend, "the desktop shows through the map by half from the start");
+  state.depthImageBlend = 0.0f;
   constexpr int width = 160, height = 120;
   hud.setDepthThumbnail({10, 20, 30, 40, 50, 60, 70, 80}, 4, 2, {});
   const auto color = [](int x, int y, int rowWidth, const auto &pixels, int channel) {
@@ -102,6 +141,20 @@ int main() {
   hud.pintarCpu(0, 0, width, height, pixels);
   check(color(110, 10, width, pixels, 3) == 0.0f &&
         color(145, 95, width, pixels, 0) == 80.0f / 255.0f, "moving the other way clears stale overlay pixels");
+  state.depthImageBlend = 0.5f;
+  hud.begin(width, height);
+  hud.pintarCpu(0, 0, width, height, pixels);
+  check(near(color(145, 95, width, pixels, 3), 0.5f) && near(color(145, 95, width, pixels, 0), 0.5f * 80.0f / 255.0f) &&
+        color(110, 10, width, pixels, 3) == 0.0f, "the image blend leaves the map half transparent, premultiplied");
+  hud.setDepthImage({255, 115, 13, 255, 0, 217, 255, 255}, 2, 1);
+  hud.begin(width, height);
+  hud.pintarCpu(0, 0, width, height, pixels);
+  check(near(color(150, 60, width, pixels, 1), 0.5f * 217.0f / 255.0f) && near(color(150, 60, width, pixels, 2), 0.5f) &&
+        color(150, 60, width, pixels, 0) == 0.0f, "a coloured map keeps its palette under the blend");
+  state.depthImageBlend = 0.0f;
+  hud.setDepthThumbnail({10, 20, 30, 40, 50, 60, 70, 80}, 4, 2, {});
+  hud.begin(width, height);
+  hud.pintarCpu(0, 0, width, height, pixels);
   hud.pintarCpu(100, 3, 42, 12, tile);
   check(color(10, 7, 42, tile, 3) == 0.0f && color(34, 7, 42, tile, 0) == color(134, 10, width, pixels, 0),
         "a partial repaint uses the same registered image and depth coordinates");
