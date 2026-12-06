@@ -52,6 +52,7 @@
 #include "handover.h"   /* (1.98) a process's environment */
 #include "stores.h"
 #include "util.h"
+#include "compositor_card.h"   /* (2.6.20) the card the compositor really composites on */
 #include "capasajenas.h"
 #include "profjuego.h"   /* (v1.16) DLSS's layer does not depend on the network: without ONNX Runtime too */
 #include "depth_memory.h"
@@ -872,6 +873,8 @@ static const bool g_topeCapaPuesto = [] {
   return true;
 }();
 static std::string g_tarjetaEnUso;    /* "NVIDIA" or "CPU": what ONNX Runtime reports */
+/* (2.6.20) why the capture fell back to memory, for the hub (`captura_memoria` in the state; see compositor_card.h) */
+static compositorcard::MemoryFallback g_captureMemory;
 
 /* ---------- (v1.18) the network's card, alone (`red = auto`) ---------- Rodolfo: «replicar el offloading de gpu: ellos
    hacen evaluaciones al inicio de la partida y ajustan y se quedan con la gpu y capa que mejor rinda», «que se haga con la
@@ -1214,6 +1217,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     std::snprintf(vm, sizeof vm, "%d", (int)std::lround(wv.verMezcla() * 100.0f));
     s += std::string("ver_mezcla = ") + vm + "\n";   // The standalone divider, in percent.
   }
+  s += "captura_memoria = " + compositorcard::memoryFallbackText(g_captureMemory) + "\n";   // (2.6.20) read by the hub
   s += std::string("trama = ") + (ui.tune.weave && ui.hud.state().weaveOn ? "activa" : "apagada") + "\n";
   /* whether the pill is in sight or hidden (Ctrl+Shift+F1 / `ctl capa`): `ctl capa estado` and the settings window read it.
      With the pill hidden the lattice goes on just the same, only the interface is removed. */
@@ -4569,8 +4573,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      Nov on Rodolfo's machine (DP-7 on the RTX 5080, the compositor on the RTX 4090): the flat viewer on the 5080 opened and
      painted the pill, and each captured frame failed with «vkAllocateMemory (DMA-BUF sin modificador): sin memoria de
      dispositivo» («fuente 0.0/s»). In 3D it is not touched: there each woven frame has to come out of the monitor's card */
+  /* (2.6.20) The compositor's card as the compositor reports it (linux-dmabuf main device), not boot_vga: KWin breaks ties by
+     PCI path and keeps the card it started on, so boot_vga named the wrong card on Rodolfo's computer */
   if (kind == SourceKind::Capture && opts.no3d && opts.noLens && opts.noScaler)
-    if (const std::string principal = pciPrincipal(); !principal.empty() && principal != pciMonitor) {
+    if (const std::string principal = compositorcard::compositorCardPci(); !principal.empty() && principal != pciMonitor) {
       std::printf("[vulkan] sin 3D: el visor va en la tarjeta del compositor (%s) y no en la de la pantalla (%s): ahi se importan los cuadros capturados\n",
                   principal.c_str(), pciMonitor.empty() ? "?" : pciMonitor.c_str());
       pciMonitor = principal;
@@ -8064,6 +8070,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               memoriaPedida = true;
               std::printf("[captura] sin 3D: la tarjeta no sabe importar estos cuadros (%s): se piden en memoria normal\n", porQue.c_str());
               std::fflush(stdout);
+              if (!memoriaForzada) {
+                const std::string compositor = compositorcard::compositorCardPci();
+                g_captureMemory = {"format", compositor, pciMonitor};
+                std::fprintf(stderr, "[captura] warning: capture falls back to memory (slower): this card cannot import the "
+                                     "compositor's %dx%d frames (%s); compositor card %s, viewer card %s\n",
+                             gf.w, gf.h, porQue.c_str(), compositor.empty() ? "?" : compositor.c_str(),
+                             pciMonitor.empty() ? "?" : pciMonitor.c_str());
+                std::fflush(stderr);
+              }
               const auto started = traceFrames ? frame_trace::Clock::now() : frame_trace::Time{};
               cap.stop();
               if (traceFrames) frameTrace.begin(frame_trace::Source, "source-memory", started);
@@ -8124,17 +8139,20 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                «vkAllocateMemory del DMA-BUF: sin memoria de dispositivo» on the 4090: Full 3D on, the screen flat. The same
                modifier imported fine the day before, with KWin on the 4090. Through memory each frame is copied by the CPU
                (slower), but it is 3D */
-            /* Only when the compositor is on another card (boot_vga, the one KWin takes as its own): a burst of failures on
-               the same card (video memory full for a moment) keeps DMA-BUF, which comes back by itself */
-            static const std::string compositorCard = pciPrincipal();
-            if (++fallosImport == 12 && !memoriaPedida && !compositorCard.empty() && !pciMonitor.empty() &&
-                compositorCard != pciMonitor) {
+            /* Only when the compositor is on another card: a burst of failures on the same card (video memory full for a
+               moment) keeps DMA-BUF, which comes back by itself. (2.6.20) The card is the one the compositor reports
+               (linux-dmabuf main device; boot_vga only when it does not say), cached by compositorCard() */
+            const bool twelfth = ++fallosImport == 12;
+            const std::string compositorCard = twelfth && !memoriaPedida ? compositorcard::compositorCardPci() : std::string();
+            if (twelfth && !memoriaPedida && !compositorCard.empty() && !pciMonitor.empty() && compositorCard != pciMonitor) {
               memoriaPedida = true;
-              std::printf("[captura] the compositor draws on the card at %s and this viewer is on %s: its frames cannot be "
-                          "imported here, so they are asked for in ordinary memory (slower; starting the computer with the "
-                          "3D monitor already connected puts the compositor on its card)\n",
-                          compositorCard.c_str(), pciMonitor.c_str());
-              std::fflush(stdout);
+              g_captureMemory = {"other-card", compositorCard, pciMonitor};
+              std::fprintf(stderr, "[captura] warning: capture falls back to memory (slower, about 37 instead of 164 fps "
+                                   "measured): the compositor composites on the card at %s and this viewer is on %s, so its "
+                                   "DMA-BUF frames cannot be imported here (%s). Turning the 3D monitor on before logging in, "
+                                   "or KWIN_DRM_DEVICES with its card first, puts the compositor on its card\n",
+                           compositorCard.c_str(), pciMonitor.c_str(), err.c_str());
+              std::fflush(stderr);
               cap.stop();
               cap.soloMemoria(true);
               lastFrameCount = 0;
