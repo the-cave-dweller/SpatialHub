@@ -1,6 +1,7 @@
 /* kde_corners.cpp — (2.2) KDE's screen corners held while the hub is open: see src/kde_corners.h */
 #include "../kde_corners.h"
 #include "../util.h"
+#include "kde_config.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -33,8 +34,7 @@ bool writeNote(const Held &h) {
 }
 void reconfigure() { quietly("dbus-send --session --type=method_call --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure"); }
 bool writeKey(const char *key, long v) {   /* -1: the key removed */
-  const std::string base = std::string("kwriteconfig6 --file kwinrc --group Windows --key ") + key + " ";
-  return quietly(v < 0 ? base + "--delete" : base + std::to_string(v));
+  return v < 0 ? kdeconfig::remove("kwinrc", {"Windows"}, key) : kdeconfig::write("kwinrc", {"Windows"}, key, std::to_string(v));
 }
 void letGo(const Held &h, const char *why) {
   const std::string text = readFileText(kwinrc());
