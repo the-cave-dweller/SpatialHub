@@ -156,6 +156,19 @@ int main() {
       CHECK(!std::filesystem::exists(r.folder) && std::filesystem::exists(r.settings));
     }
   }
+  /* the essentials: nothing at first, the neural ones waiting for the plugin; then the depth network and the re-detailer found */
+  {
+    auto es = plugins::essentials(false);
+    CHECK(es.size() == 3 && es[0].id == "depth" && es[0].neededFor3d && es[0].state == plugins::EssentialState::Missing);
+    CHECK(es[1].notice && es[1].state == plugins::EssentialState::NeedsPlugin && es[1].downloadBytes > es[1].diskBytes);
+    es = plugins::essentials(true);
+    CHECK(es[1].state == plugins::EssentialState::Missing && es[2].state == plugins::EssentialState::NeedsOwnFile);
+    write(root + "/home/.local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx", "x");
+    write(root + "/data/spatialhub/plugins/neural/models/neural-re-detailer/manifest.json", "{}");
+    write(root + "/data/neural-forge/model/full/manifest.json", "{}");
+    es = plugins::essentials(true);
+    for (const plugins::Essential &x : es) CHECK(x.state == plugins::EssentialState::Installed);
+  }
   std::filesystem::remove_all(root);
   std::printf(failures ? "test_plugin_catalog: %d failures\n" : "test_plugin_catalog: all passed\n", failures);
   return failures ? 1 : 0;

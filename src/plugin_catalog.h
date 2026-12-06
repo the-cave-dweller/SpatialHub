@@ -458,6 +458,71 @@ inline std::vector<Item> catalogue(const std::vector<Installed> &inst, const Fac
   return out;
 }
 
+/* ---------------------------------------------------------------- the essentials: models a new user needs */
+/* Rodolfo: the first-run window and Ajustes › Complementos offer, before the plugin list, what a brand-new user needs, each with
+   one plain sentence, its size and its state, any of it skippable: the depth network (needed for 3D) and a neural rendering
+   model. Downloads go through the commands the rest of the program already uses; the host reads their progress (the depth
+   network's from prefs::descargaEnMarcha, the neural models' from neural_models.h) and fills `percent`. */
+enum class EssentialState { Installed, Missing, Downloading, NeedsPlugin, NeedsOwnFile };
+struct Essential {
+  std::string id;
+  std::string name, description;     /* Spanish */
+  std::string plugin;                /* the plugin it belongs to ("" SpatialHub's own) */
+  unsigned long long downloadBytes = 0, diskBytes = 0;
+  std::string licence, page;
+  std::string downloadHow;           /* the command «Descargar» runs; empty: not downloadable (the user's own file) */
+  bool notice = false;               /* a third party's terms are shown and accepted first (`--accept`) */
+  bool neededFor3d = false;
+  std::vector<std::string> present;  /* any of these existing (relative to $HOME when not absolute) is «installed» */
+  EssentialState state = EssentialState::Missing;
+  int percent = -1;                  /* while downloading, when known */
+};
+inline bool anyExists(const std::vector<std::string> &paths) {
+  for (const std::string &p : paths)
+    if (!p.empty() && ::access((p.front() == '/' ? p : home() + "/" + p).c_str(), F_OK) == 0) return true;
+  return false;
+}
+/* `neuralInstalled`: the neural plugin is installed (its models are imported by its own `neural-models` program) */
+inline std::vector<Essential> essentials(bool neuralInstalled) {
+  std::vector<Essential> e;
+  const std::string neuralModels = userRoot() + "/neural/models";
+  {
+    Essential d;
+    d.id = "depth", d.name = "Red de profundidad", d.neededFor3d = true;
+    d.description = "Convierte cualquier imagen plana en 3D; sin ella solo se ven en 3D los juegos con profundidad propia.";
+    d.downloadBytes = d.diskBytes = 49642442;   /* prefs::kBytesRedAbierta: Depth Anything V2 Small, FP16 */
+    d.licence = "Apache-2.0", d.page = "https://huggingface.co/onnx-community/depth-anything-v2-small";
+    d.downloadHow = "spatialhub ctl net download";
+    d.present = {".local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx", ".local/share/odysseyvk/models/depth_anything_v2_small.onnx"};
+    e.push_back(d);
+  }
+  {
+    Essential r;
+    r.id = "neural-re-detailer", r.plugin = "neural", r.name = "Neural Re-Detailer";
+    r.description = "Modelo de renderizado neuronal de un tercero (bambushu) que se baja de su autor; el camino fácil para empezar.";
+    r.downloadBytes = 291576218, r.diskBytes = 147683904;
+    r.licence = "Derivado de los pesos de NVIDIA: términos de su autor";
+    r.page = "https://huggingface.co/bambushu/neural-re-detailer";
+    r.downloadHow = "neural-models download neural-re-detailer --accept", r.notice = true;
+    r.present = {neuralModels + "/neural-re-detailer/manifest.json"};
+    e.push_back(r);
+  }
+  {
+    Essential o;
+    o.id = "neural-official", o.plugin = "neural", o.name = "Modelo oficial (de tu nvngx_dlssnr.dll)";
+    o.description = "El modelo de NVIDIA sacado de tu propio nvngx_dlssnr.dll; se detecta solo si Neural Forge ya lo extrajo o está en Descargas.";
+    o.present = {envOr("XDG_DATA_HOME", home() + "/.local/share") + "/neural-forge/model/full/manifest.json",
+                 envOr("XDG_DATA_HOME", home() + "/.local/share") + "/odysseyvk/models/neural-rendering/full/manifest.json"};
+    e.push_back(o);
+  }
+  for (Essential &x : e) {
+    if (anyExists(x.present)) x.state = EssentialState::Installed;
+    else if (!x.plugin.empty() && !neuralInstalled) x.state = EssentialState::NeedsPlugin;
+    else if (x.downloadHow.empty()) x.state = EssentialState::NeedsOwnFile;
+  }
+  return e;
+}
+
 /* ---------------------------------------------------------------- removing one */
 enum class RemoveHow { Folder, PackageManager, ItsOwn, Not };
 struct Removal {
