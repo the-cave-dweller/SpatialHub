@@ -87,19 +87,14 @@ inline Accent accentForOutput(const std::string &output, const std::string &fall
 }
 
 // Older notification producers pass a translated message, sometimes with the version already filled in.
-// Only the literal part of a known message owns a brand or a CLI name.
+// Only the literal part of a known message owns a brand or a CLI name (the CLI names in today's messages are already English).
 inline std::string pon(std::string text, bool sin3D) {
   if (text.find(hubidentity::kLegacyProductName) == text.npos && text.find("odysseyvk ") == text.npos) return text;
   static constexpr const char *messages[] = {
       "Abrir OdysseyVK", "Cerrar OdysseyVK", "Actualizando OdysseyVK", "OdysseyVK {} instalado",
       "OdysseyVK volvió a una versión anterior", "Desinstalando OdysseyVK", "OdysseyVK desinstalado",
       "OdysseyVK: quedó el programa del sistema", "OdysseyVK no puede poner el 3D solo en este escritorio",
-      "Las opciones de lanzamiento de tus juegos pasan por OdysseyVK y sin él no arrancarían: con Steam cerrado se limpian solas.",
-      "falta la calibración de la cámara: léela una vez con «odysseyvk ctl calib»",
-      "esa calibración se leyó de otro monitor: léela de este con «odysseyvk ctl calib»",
-      "Instalado, pero el servicio no corre: odysseyvk service restart",
-      "Aquí no hay cómo saber qué ventanas están a pantalla completa: solo está hecho para KDE. El visor se puede lanzar a mano; «odysseyvk environment» dice qué funciona.",
-      "El monitor no contestó por DDC/CI. `odysseyvk ctl edgesync estado` dice por qué."};
+      "Las opciones de lanzamiento de tus juegos pasan por OdysseyVK y sin él no arrancarían: con Steam cerrado se limpian solas."};
   for (const char *key : messages) {
     const std::string_view pattern = idioma::tr(key);
     const auto slot = pattern.find("{}");

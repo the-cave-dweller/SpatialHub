@@ -12,7 +12,7 @@
    with openid.oa2.authorization_code=). The sessions live in ~/.config/spatialhub/stores/, apart from Heroic's.
 
    Everything slow (the tools start Python, the library and the covers come from the network) runs in a process of its own
-   (`odysseyvk stores refresh`, or the panel's `--stores-refresh`), which leaves small files in ~/.cache/spatialhub/stores/:
+   (`spatialhub stores refresh`, or the panel's `--stores-refresh`), which leaves small files in ~/.cache/spatialhub/stores/:
    the panel only reads them, and never waits for the network. */
 #ifndef ODYSSEY_ACCOUNTS_H
 #define ODYSSEY_ACCOUNTS_H

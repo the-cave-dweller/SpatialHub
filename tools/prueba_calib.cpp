@@ -43,7 +43,7 @@ int main() {
 
   /* nothing: false, with the order that gets it in the notice */
   OK(ownCalibDir() == own.string());
-  OK(!loadFactoryCalib({}, &cam, &tr, &err) && err.find("odysseyvk ctl calib") != std::string::npos);
+  OK(!loadFactoryCalib({}, &cam, &tr, &err) && err.find("spatialhub ctl calib") != std::string::npos);
   OK(!cam.valid && !tr.valid && cameraCalibDir().empty());
 
   /* what is in the current folder or next to it is nobody's */

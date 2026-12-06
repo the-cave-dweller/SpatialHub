@@ -78,9 +78,10 @@ jobs:
             test -x "$command"
             test ! -L "$command"
           done
+          # Only the hidden transition link for launchers written by 2.6.27 and earlier remains.
           test "$(readlink odysseyvk)" = spatialhub
-          test "$(readlink odysseyvk-panel)" = spatialhub-panel
-          test "$(readlink odysseyvk-ajustes)" = spatialhub-workshop
+          test ! -e odysseyvk-panel && test ! -L odysseyvk-panel
+          test ! -e odysseyvk-ajustes && test ! -L odysseyvk-ajustes
 
           readelf -h spatialhub >/dev/null
           if [[ -f "$GITHUB_WORKSPACE/build/spatialhub-panel" ]]; then
@@ -130,8 +131,11 @@ jobs:
               *.pkg.tar.zst) tar --zstd -tf "$package" > "$listing" ;;
               *) continue ;;
             esac
-            for command in spatialhub spatialhub-panel spatialhub-workshop odysseyvk odysseyvk-panel odysseyvk-ajustes; do
+            for command in spatialhub spatialhub-panel spatialhub-workshop odysseyvk; do
               grep -Eq "^(\./|/)?usr/bin/$command$" "$listing"
+            done
+            for command in odysseyvk-panel odysseyvk-ajustes; do
+              ! grep -Eq "^(\./|/)?usr/bin/$command$" "$listing"
             done
             for entry in spatialhub odysseyvk; do
               grep -Eq "^(\./|/)?usr/share/applications/$entry\.desktop$" "$listing"

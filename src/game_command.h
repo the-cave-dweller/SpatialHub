@@ -11,11 +11,16 @@
 
 namespace game_command {
 
-// Older launchers require "juego" and identify native Gamescope sessions by the executable name.
-inline constexpr char kSavedInvocation[] = "odysseyvk juego";
+// Generated launch options name the public command. Lines written by earlier versions may still carry the legacy
+// executable or the Spanish action: they are read as the same wrapper and rewritten (modernizeWrappers).
+inline constexpr char kSavedInvocation[] = "spatialhub game";
 
 inline bool isWrapper(std::string_view executable, std::string_view action) {
   return hubidentity::isMain(hubidentity::basename(executable)) && (action == "game" || action == "juego");
+}
+
+inline bool isCurrentWrapper(std::string_view executable, std::string_view action) {
+  return hubidentity::basename(executable) == hubidentity::kAppId && action == "game";
 }
 
 struct Word {
@@ -172,6 +177,23 @@ inline void eraseWords(std::string &line, const std::vector<Word> &words, WordRa
   const size_t begin = words[range.first].begin;
   const size_t end = range.end < words.size() ? words[range.end].begin : words[range.end - 1].end;
   line.erase(begin - offset, end - begin);
+}
+
+// Replaces each legacy wrapper (`odysseyvk juego`, `odysseyvk game`, `spatialhub juego`) before the game's own
+// `%command%` with the current invocation and keeps everything else as written. True when the line changed.
+inline bool modernizeWrappers(std::string &line) {
+  std::vector<Word> words;
+  split(line, words);  // On shell syntax only the first command's words come back, which is where a wrapper can be.
+  std::vector<std::pair<size_t, size_t>> spans;
+  for (size_t i = 0; i + 1 < words.size(); ++i) {
+    if (words[i].value == "%command%") break;
+    const auto name = programName(words[i]);
+    if (!isWrapper(name, words[i + 1].value) || isCurrentWrapper(name, words[i + 1].value)) continue;
+    spans.push_back({words[i].begin, words[i + 1].end});
+    ++i;
+  }
+  for (auto it = spans.rbegin(); it != spans.rend(); ++it) line.replace(it->first, it->second - it->first, kSavedInvocation);
+  return !spans.empty();
 }
 
 }  // namespace game_command

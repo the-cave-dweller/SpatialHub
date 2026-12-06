@@ -1,5 +1,5 @@
 /* efectos_fuentes.cpp — (v1.18) the public sources of effects: check and download only the difference. See efectos.h.
-   Only in `odysseyvk` (the SHA-1 is libcrypto's): the panel starts `odysseyvk efectos fuentes|bajar` apart.
+   Only in `odysseyvk` (the SHA-1 is libcrypto's): the panel starts `spatialhub effects sources|download` apart.
 
    GitHub's part: GET https://api.github.com/repos/OWNER/REPO/git/trees/HEAD?recursive=1 gives each file of the repository
    with its `sha`, the git SHA-1 of its content (sha1("blob <size>\0" + content)), and its `size`. The same SHA-1 of each

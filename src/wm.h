@@ -63,7 +63,7 @@ public:
   WindowMonitor &operator=(const WindowMonitor &) = delete;
 
   /* Connects to the compositor and binds the window manager. Returns false if the compositor does not offer the protocol
-     (everything else in the service can keep using `odysseyvk play`). */
+     (everything else in the service can keep using `spatialhub play`). */
   bool open(std::string *err = nullptr);
   bool available() const;
 

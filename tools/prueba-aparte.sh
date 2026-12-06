@@ -7,7 +7,7 @@
 #   tools/prueba-aparte.sh [-t SECONDS] [-e STATE_FOLDER] [VAR=value ...] -- ARGUMENTS
 #
 #   tools/prueba-aparte.sh ODYSSEYVK_FUENTE_PNG=/path/frame.png ODYSSEYVK_FUENTE_VIVA=1 \
-#       ODYSSEYVK_VOLCADO_CUADRO=80 -- --sbs --sin-interfaz --dump /path/output
+#       ODYSSEYVK_VOLCADO_CUADRO=80 -- --sbs --no-hud --dump /path/output
 #
 # The ARGUMENTS are those of `spatialhub test`; --windowed --no-panel --no-lens --no-scaler are always added here (without
 # panel, lens or scaler: there is no monitor in there). The canvas comes out at 3840x2160.

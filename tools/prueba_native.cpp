@@ -3,6 +3,7 @@
    own, made and deleted here.
    g++ -std=c++17 -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tools/prueba_native.cpp src/integraciones.cpp src/stores.cpp src/anticheat.cpp src/mako.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp \
        -o /tmp/native -lpthread && /tmp/native   */
+#include "game_command.h"
 #include "integraciones.h"
 #include "mako.h"
 #include "weft_profile.h"
@@ -49,7 +50,7 @@ int main(int argc, char **argv) {
   e.todos = integ::deFabrica();
   integ::fijar(e, "", "native", "1");
   std::string l = lineOf(e, "");
-  check(l == "gamescope -f --force-grab-cursor -- env DISABLE_GAMESCOPE_WSI=1 odysseyvk juego %command%", "save the invocation understood by the older native-resolution launcher", l);
+  check(l == "gamescope -f --force-grab-cursor -- env DISABLE_GAMESCOPE_WSI=1 spatialhub game %command%", "the launch line names the English command", l);
   check(e.todos["gamescope"] == "1" && e.todos["reescalado"] == "0" && e.todos["render"] == "2048x1536" && e.todos["salida"] == "3840x2160", "it turns gamescope on, the upscaling off, and the sizes stay");
   integ::fijar(e, "", "gs_otros", "-r 60");
   l = lineOf(e, "");
@@ -93,7 +94,7 @@ int main(int argc, char **argv) {
     const std::string sync = "__NV_DISABLE_EXPLICIT_SYNC";
     const std::string plainSync = hdr ? "__NV_DISABLE_EXPLICIT_SYNC" : "DISABLE_GAMESCOPE_WSI";
     const std::string note = "PROBE_NOTE=\"mentions " + sync + "=0 here\"";
-    const std::string suffix = " odysseyvk juego %command%";
+    const std::string suffix = " spatialhub game %command%";
     check(integ::leerLinea(prefix + layers + note + suffix, r) && r.faltaWsi,
           "a sync name inside an unrelated value does not satisfy the default");
     l = integ::linea(r.ajustes, r.nfExe, "", true);
@@ -110,8 +111,8 @@ int main(int argc, char **argv) {
     l = integ::linea(r.ajustes, "");
     check(l == prefix + override + suffix, "an explicit quoted assignment stays the only sync setting", l);
   }
-  check(integ::leerLinea("gamescope -- env ENABLE_GAMESCOPE_WSI=1 odysseyvk juego %command%", r) && !r.faltaWsi &&
-            integ::linea(r.ajustes, "") == "gamescope -- env ENABLE_GAMESCOPE_WSI=1 odysseyvk juego %command%",
+  check(integ::leerLinea("gamescope -- env ENABLE_GAMESCOPE_WSI=1 spatialhub game %command%", r) && !r.faltaWsi &&
+            integ::linea(r.ajustes, "") == "gamescope -- env ENABLE_GAMESCOPE_WSI=1 spatialhub game %command%",
         "an explicit WSI enable also overrides the SDR default");
 
   /* a game and everybody's */
@@ -120,7 +121,7 @@ int main(int argc, char **argv) {
   integ::fijar(g, "", "reescalado", "1");
   integ::fijar(g, "10", "native", "1");
   l = lineOf(g, "10");
-  check(has(l, "gamescope -f ") && has(l, "odysseyvk juego"), "a game at the monitor's with everybody upscaling", l);
+  check(has(l, "gamescope -f ") && has(l, "spatialhub game"), "a game at the monitor's with everybody upscaling", l);
   check(has(lineOf(g, "20"), "-F fsr"), "the others, as they were");
   integ::fijar(g, "10", "reescalado", "1");
   check(lineOf(g, "10") == lineOf(g, "20"), "and back with them", lineOf(g, "10"));
@@ -148,7 +149,7 @@ int main(int argc, char **argv) {
   empty.todos = integ::deFabrica();
   for (const char *k : {"render", "salida", "escala"}) empty.juegos["60"].propios[k] = "";
   empty.juegos["60"].propios["gamescope"] = "1";
-  check(integ::isNative(integ::efectivo(empty, "60")) && has(lineOf(empty, "60"), "odysseyvk juego"), "both sizes empty, from before, is the same");
+  check(integ::isNative(integ::efectivo(empty, "60")) && has(lineOf(empty, "60"), "spatialhub game"), "both sizes empty, from before, is the same");
 
   /* changed in Steam */
   const std::map<std::string, std::string> steam = {{"70", "gamescope -f -- %command%"}, {"80", "gamescope -w 1920 -h 1080 -W 3840 -H 2160 -S fit -f -- %command%"}};
@@ -168,9 +169,9 @@ int main(int argc, char **argv) {
   w.juegos["90"].propios["gamescope"] = "1";
   w.juegos["90"].visto = true, w.juegos["90"].lineaSteam = "gamescope -f -- env DISABLE_GAMESCOPE_WSI=1 %command%";
   auto pend = integ::porEscribir(w, {"90"}, {{"90", w.juegos["90"].lineaSteam}});
-  check(pend.count("90") && has(pend["90"], "odysseyvk juego"), "without its wrapper it is written again", pend.count("90") ? pend["90"] : std::string("(nothing pending)"));
+  check(pend.count("90") && has(pend["90"], "spatialhub game"), "without its wrapper it is written again", pend.count("90") ? pend["90"] : std::string("(nothing pending)"));
   integ::fijar(w, "95", "native", "1");
-  const std::string saved = "odysseyvk juego";
+  const std::string saved = "spatialhub game";
   auto variablesOf = [](const integ::Recipe &recipe) {
     std::string variables;
     for (const auto &var : recipe.vars) variables += var + " ";
@@ -181,10 +182,10 @@ int main(int argc, char **argv) {
   auto pending = [&](const std::string &current) { return integ::porEscribir(w, {"95"}, {{"95", current}}); };
   check(integ::linea(integ::paraLinea(w, "95"), "") == native && pending(native).empty(), "the saved native recipe is up to date");
   // Vary only the wrapper. The legacy path must compare against the very same MAKO and WSI assignments.
-  check(pending(nativePrefix + "/usr/bin/odysseyvk juego %command%").empty(), "the equivalent legacy path stays current with the same MAKO variables");
-  for (const char *alias : {"spatialhub game", "spatialhub juego", "odysseyvk game", "'/usr/bin/spatialhub' game"}) {
+  check(pending(nativePrefix + "/usr/bin/spatialhub game %command%").empty(), "the English command by path stays current with the same MAKO variables");
+  for (const char *alias : {"odysseyvk juego", "/usr/bin/odysseyvk juego", "spatialhub juego", "odysseyvk game", "'/usr/local/bin/odysseyvk' juego"}) {
     const auto edits = pending(nativePrefix + alias + " %command%");
-    check(edits.count("95") && edits.at("95") == native, "an equivalent alias is migrated for rollback", alias);
+    check(edits.count("95") && edits.at("95") == native, "a legacy wrapper is migrated to the English command", alias);
   }
 
   Estado nf;
@@ -216,14 +217,14 @@ int main(int argc, char **argv) {
     integ::fijar(clean, "97", "comando", strTrim(prefix));
     integ::fijar(clean, "97", "opciones", options);
     const auto expected = integ::linea(integ::paraLinea(clean, "97"), "");
-    check(edits.count("97") && edits.at("97") == expected && has(expected, "odysseyvk juego") == mako::instalado(),
+    check(edits.count("97") && edits.at("97") == expected && has(expected, "spatialhub game") == mako::instalado(),
           "turning off NF preserves custom launchers and options and leaves only a required MAKO wrapper",
           edits.count("97") ? edits.at("97") : "(nothing pending)");
   }
   Ajustes stored = integ::deFabrica();
   stored["neural_forge"] = "1";
   stored["comando"] = "gamemoderun spatialhub juego -- mangohud --dlsym";
-  check(integ::linea(stored, "") == "NEURAL_FORGE_ENABLE=1 odysseyvk juego gamemoderun mangohud --dlsym %command%",
+  check(integ::linea(stored, "") == "NEURAL_FORGE_ENABLE=1 spatialhub game gamemoderun mangohud --dlsym %command%",
         "a wrapper saved in the old custom field does not get emitted twice");
   const std::string profile = "./launcher --profile spatialhub game --windowed";
   check(integ::leerLinea(profile + " %command%", r) && !r.wrapped && r.ajustes["comando"] == profile,
@@ -261,7 +262,7 @@ int main(int argc, char **argv) {
   };
   const std::string start = "env  " + variables + "gamemoderun  ";
   const std::string end = "   mangohud --dlsym %command%  " + options;
-  check(migrateLine(start + "'/usr/bin/spatialhub' game --" + end, start + saved + end),
+  check(migrateLine(start + "'/usr/bin/odysseyvk' juego --" + end, start + saved + end),
         "migration changes just the alias, preserving launcher order, quoting and spacing");
   check(migrateLine(start + "spatialhub juego -- prime-run odysseyvk juego --" + end, start + saved + " prime-run mangohud --dlsym %command%  " + options),
         "duplicate executable wrappers become one compatible invocation and the next sync is clean");
@@ -272,11 +273,11 @@ int main(int argc, char **argv) {
   std::filesystem::create_directory(bin);
   std::filesystem::create_symlink("/usr/bin/env", bin / "env");
   std::filesystem::create_symlink("/usr/bin/nice", bin / "nice");
-  // Dispatch only the game action understood by the older package.
-  std::ofstream(bin / "odysseyvk") << "#!/bin/sh\n[ \"$1\" = juego ] || exit 2\nshift\nexec \"$@\"\n";
+  // Dispatch only the English game action.
+  std::ofstream(bin / "spatialhub") << "#!/bin/sh\n[ \"$1\" = game ] || exit 2\nshift\nexec \"$@\"\n";
   std::ofstream(bin / "gamescope") << "#!/bin/sh\n[ \"$STEAM_OUTER\" = 'outer  value' ] && [ -z \"${NOTE+x}\" ] || exit 2\n"
                                      "while [ \"$#\" -gt 0 ] && [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n";
-  for (const char *name : {"gamescope", "odysseyvk"}) std::filesystem::permissions(bin / name, std::filesystem::perms::owner_all);
+  for (const char *name : {"gamescope", "spatialhub"}) std::filesystem::permissions(bin / name, std::filesystem::perms::owner_all);
 
   auto pendingLine = [](const Estado &state, const std::string &line) {
     const auto pending = integ::porEscribir(state, {"301"}, {{"301", line}});
@@ -295,8 +296,29 @@ int main(int argc, char **argv) {
   const std::string outside = "STEAM_OUTER='outer  value'";
   const std::string inner = variablesOf(integ::recipeOf(w, "95")) + "'NOTE=dos palabras' ";
   const std::string original = outside + "  gamescope -f --force-grab-cursor -- env " + inner + "nice -n 5 -- spatialhub game -- %command%";
-  const std::string compatible = outside + "  gamescope -f --force-grab-cursor -- env " + inner + "nice -n 5 -- odysseyvk juego %command%";
-  check(migrateLine(original, compatible), "native rollback changes only the nested wrapper after leading shell assignments", original);
+  const std::string legacy = outside + "  gamescope -f --force-grab-cursor -- env " + inner + "nice -n 5 -- odysseyvk juego -- %command%";
+  const std::string compatible = outside + "  gamescope -f --force-grab-cursor -- env " + inner + "nice -n 5 -- spatialhub game %command%";
+  check(migrateLine(legacy, compatible), "migration changes only the nested legacy wrapper after leading shell assignments", legacy);
+  {
+    // A line of the user's own, or one that cannot be read, keeps every word but the legacy wrapper.
+    Estado own;
+    own.juegos["302"].propia = true, own.juegos["302"].visto = true;
+    const std::string mine = "DXVK_HUD=fps /usr/local/bin/odysseyvk juego gamemoderun %command% -dx12 odysseyvk juego";
+    auto edits = integ::porEscribir(own, {"302"}, {{"302", mine}});
+    check(edits.count("302") && edits.at("302") == "DXVK_HUD=fps spatialhub game gamemoderun %command% -dx12 odysseyvk juego",
+          "a line of the user's own only loses the legacy wrapper before the game", edits.count("302") ? edits.at("302") : "(nothing pending)");
+    own.juegos["302"].lineaSteam = "spatialhub game %command%";
+    check(integ::porEscribir(own, {"302"}, {{"302", "spatialhub game %command%"}}).empty(), "an English line of the user's own is left alone");
+    Estado unread;
+    const std::string compound = "odysseyvk juego %command% | tee log";
+    edits = integ::porEscribir(unread, {"303"}, {{"303", compound}});
+    check(edits.count("303") && edits.at("303") == "spatialhub game %command% | tee log", "an unreadable line loses only the legacy wrapper",
+          edits.count("303") ? edits.at("303") : "(nothing pending)");
+    std::string modern = "env A=1 'odysseyvk' game %command%";
+    check(game_command::modernizeWrappers(modern) && modern == "env A=1 spatialhub game %command%", "a quoted legacy name is replaced", modern);
+    modern = "spatialhub game %command%";
+    check(!game_command::modernizeWrappers(modern), "the English wrapper is current");
+  }
   Estado scoped;
   integ::sincronizar(scoped, {"301"}, {{"301", original}});
   integ::fijar(scoped, "301", "opciones", "-dx12");
@@ -465,7 +487,7 @@ int main(int argc, char **argv) {
     check(weftprofile::store("Woven-Win64-Shipping.exe", chosen) && integ::generatorOf(w, "200") == Generator::Weft && integ::generatorOf(w, "210") != Generator::Weft,
           "Weft chosen in a game is that game's generator");
     std::string ln = integ::linea(integ::paraLinea(w, "200"), "");
-    check(has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && !has(ln, "DISABLE_GAMESCOPE_WSI") && !has(ln, "ENABLE_MAKO") && has(ln, "odysseyvk juego"),
+    check(has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && !has(ln, "DISABLE_GAMESCOPE_WSI") && !has(ln, "ENABLE_MAKO") && has(ln, "spatialhub game"),
           "Weft inside gamescope: the WSI layer, no MAKO, and the launcher in front", ln);
     check(integ::leerLinea(ln, r, Generator::Weft) && !r.faltaWsi && r.ajustes["otros"].empty(), "read back for Weft, that line is whole and nothing of it is the user's", r.ajustes["otros"]);
     check(integ::leerLinea(ln, r) && r.faltaWsi, "read back for another generator, it lacks its variable and is written again");
@@ -526,7 +548,7 @@ int main(int argc, char **argv) {
     a[integ::kEffectsConfigKey] = cfg;
     a[integ::kEffectsLayerKey] = "vkdaedalus";
     ln = integ::linea(a, "");
-    check(has(ln, ("ENABLE_VKDAEDALUS=1 VKDAEDALUS_CONFIG_FILE=" + cfg).c_str()) && !has(ln, "VKBASALT") && has(ln, "odysseyvk juego"),
+    check(has(ln, ("ENABLE_VKDAEDALUS=1 VKDAEDALUS_CONFIG_FILE=" + cfg).c_str()) && !has(ln, "VKBASALT") && has(ln, "spatialhub game"),
           "in the game with vkDaedalus: its layer, our config and the launcher, which writes it at launch", ln);
     integ::Leida r;
     check(integ::leerLinea(ln, r) && r.ajustes["efectos_juego"] == "1" && r.ajustes["vkdaedalus"] == "0" && r.ajustes["otros"].empty(),
@@ -692,7 +714,7 @@ int main(int argc, char **argv) {
       Estado sy;
       sy.todos = integ::deFabrica();
       integ::fijar(sy, "", "neural_forge", "1");
-      const std::string plain = "NEURAL_FORGE_ENABLE=1 odysseyvk juego %command%", named = "NEURAL_FORGE_ENABLE=1 NEURAL_FORGE_OFFLOAD_GPU=same odysseyvk juego %command%";
+      const std::string plain = "NEURAL_FORGE_ENABLE=1 spatialhub game %command%", named = "NEURAL_FORGE_ENABLE=1 NEURAL_FORGE_OFFLOAD_GPU=same spatialhub game %command%";
       integ::sincronizar(sy, {"600", "610"}, {{"600", plain}, {"610", named}});
       check(!sy.juegos["600"].propios.count("nf_offload") && integ::nfInput(integ::efectivo(sy, "600")).mode == NfMode::Auto,
             "a line seen for the first time without the card chose nothing: the game stays on Automatic");

@@ -4,7 +4,7 @@
    «todo esto puede no afectar a como lo hace con los juegos?, digo, ser independiente».
 
    A Vulkan layer only lives inside the program that draws (the game, mpv): between the video's window and the viewer there
-   is none. So here the viewer talks to mako-fg-host (MAKO FG, the one `odysseyvk mako instalar` installs) through its
+   is none. So here the viewer talks to mako-fg-host (MAKO FG, the one `spatialhub mako install` installs) through its
    protocol 3, the same one MAKO's layer uses (engine/mako-backend/src/mako_fg.cpp):
      - Hello (protocol 3), Devices (the viewer's card, by its deviceUUID) and Open with 2 input images and N output ones,
        optimal RGBA8 with exported dedicated memory (opaque fd), and an exported timeline semaphore

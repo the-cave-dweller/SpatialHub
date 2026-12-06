@@ -1,5 +1,5 @@
 /* tipovideo.h — the kind of video (normal, split side by side or top and bottom), looking at the image. Used by the viewer
-   with `--detectar` (vkview.cpp); apart here, without Vulkan, to test it on its own: tools/prueba_tipo.cpp
+   with `--detect` (vkview.cpp); apart here, without Vulkan, to test it on its own: tools/prueba_tipo.cpp
 
    In a split video the two halves are almost the same image, shifted a few points horizontally (the parallax); in a normal
    one they look nothing alike. Two things are looked at, on the small frame already read for the network (reduced to half):

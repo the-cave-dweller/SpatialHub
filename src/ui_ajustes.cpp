@@ -313,15 +313,15 @@ int main(int argc, char **argv) {
   const QString workshopTitle = QString::fromUtf8(idioma::tr("SpatialHub — Taller"));
   QApplication::setApplicationDisplayName(workshopTitle);
 
-  /* `--prueba` serves to check the window without a screen (over ssh, or with QT_QPA_PLATFORM=offscreen): it tells what it
+  /* `--test` serves to check the window without a screen (over ssh, or with QT_QPA_PLATFORM=offscreen): it tells what it
      sees on the disk and in the viewer's files and exits without opening anything.
-     `--vista` opens the window with the Previsualizacion checkbox already ticked (handy over ssh, and to test the camera's
+     `--preview` opens the window with the Previsualizacion checkbox already ticked (handy over ssh, and to test the camera's
      side without having to click anything on a screen). */
   bool arrancarConVista = false;
   for (int i = 1; i < argc; i++)
-    if (std::strcmp(argv[i], "--vista") == 0) arrancarConVista = true;
+    if (std::strcmp(argv[i], "--preview") == 0) arrancarConVista = true;
   for (int i = 1; i < argc; i++) {
-    if (std::strcmp(argv[i], "--prueba") != 0) continue;
+    if (std::strcmp(argv[i], "--test") != 0) continue;
     const std::map<std::string, std::string> est = ajuste::leerEstado();
     std::printf("fichero de orden : %s\n", ajuste::rutaAjuste().c_str());
     std::printf("fichero de estado: %s\n", ajuste::rutaEstado().c_str());
@@ -890,7 +890,7 @@ int main(int argc, char **argv) {
      is the viewer. With the Previsualizacion checkbox ticked two things happen depending on who is in front:
        - if there is a 3D session and that session wants the camera, this window sends `vista = 1` to the viewer and the
          viewer saves a frame eight times per second instead of one every two;
-       - if there is no session, or the session does not use the camera, this window starts `spatialhub ctl vista` as a
+       - if there is no session, or the session does not use the camera, this window starts `spatialhub ctl camera-preview` as a
          child: it opens the camera alone, without tracking, and releases it as soon as the viewer wants it.
      With the checkbox unticked nothing new arrives: the last frame there was stays on screen and the text next to it says
      how old it is. */
@@ -922,13 +922,13 @@ int main(int argc, char **argv) {
 
   /* the Previsualizacion checkbox (v0.58): ticked = the camera is seen here and STAYS seen live while it is ticked, whether
      or not there is an open 3D session. Who sends the frames depends on who has the camera: the viewer if its session is
-     using it, `ctl vista` started by this window if nobody has it. It is a checkbox and not a button: one does not have to
+     using it, `ctl camera-preview` started by this window if nobody has it. It is a checkbox and not a button: one does not have to
      keep pressing anything to go on seeing it. */
   auto *filaCasilla = new QHBoxLayout();
   auto *casillaVista = new QCheckBox(QString::fromUtf8("Previsualizacion (la camara aqui, en vivo)"), hojaCamara);
   casillaVista->setToolTip(QString::fromUtf8(idioma::tr(
       "Muestra la cámara a ocho cuadros por segundo. Si el visor usa la cámara, envía sus cuadros al taller. "
-      "Si está libre, el taller la abre con <code>spatialhub ctl vista</code> y la libera cuando el visor la necesita.<br>"
+      "Si está libre, el taller la abre con <code>spatialhub ctl camera-preview</code> y la libera cuando el visor la necesita.<br>"
       "Al desmarcar, queda el último cuadro y se indica su antigüedad.")));
   filaCasilla->addWidget(casillaVista);
   auto *fuenteVista = new QLabel(hojaCamara);
@@ -1016,7 +1016,7 @@ int main(int argc, char **argv) {
   mirarCamaras();
 
   /* ---------------- the Previsualizacion checkbox: who sends the frames ---------------- `camara.jpg` may be being written
-     by the viewer (eight times per second if we send it `vista = 1`) or by the child `spatialhub ctl vista` we start. There
+     by the viewer (eight times per second if we send it `vista = 1`) or by the child `spatialhub ctl camera-preview` we start. There
      is a single rule: the monitor's camera cannot be open twice, so the child is only started when the viewer is not using
      it, and falls as soon as the viewer asks for it (the child looks at `estado` and leaves by itself, code 3). The ticked
      checkbox means "keep watching": if the child ends (we gave it 60 s) another one is started, and if the viewer takes the
@@ -1150,7 +1150,7 @@ int main(int argc, char **argv) {
       }
     }
     QStringList arg;
-    arg << "ctl" << "vista" << "--fps" << "8" << "--segundos" << "60";
+    arg << "ctl" << "camera-preview" << "--fps" << "8" << "--seconds" << "60";
     if (!dev.isEmpty()) arg << "--dev" << dev;
     ultimoLevantado = QDateTime::currentDateTime();
     hijoVista->setProcessChannelMode(QProcess::MergedChannels);
@@ -1241,7 +1241,7 @@ int main(int argc, char **argv) {
     if (modoVista == "visor")
       fuente = QString::fromUtf8("los cuadros los manda el visor, ocho veces por segundo");
     else if (modoVista == "hijo")
-      fuente = QString::fromUtf8(idioma::tr("Esta ventana abrió la cámara con <code>spatialhub ctl vista</code>."));
+      fuente = QString::fromUtf8(idioma::tr("Esta ventana abrió la cámara con <code>spatialhub ctl camera-preview</code>."));
     else if (vistaMarcada)
       fuente = QString::fromUtf8("la casilla esta marcada, pero ahora mismo no hay fuente de cuadros");
     else
@@ -1497,7 +1497,7 @@ int main(int argc, char **argv) {
     ts << "# what differs from the defaults goes plain; the rest goes commented out, so that the whole is seen\n";
     ts << "# to make it that network's base: paste these lines in "
          << QString::fromStdString(ajuste::rutaServeConf()) << "\n";
-    ts << "# or send them live: spatialhub ctl ajuste key value\n";
+    ts << "# or send them live: spatialhub ctl tuning key value\n";
     ts << "modelo = " << ruta << "\n\n";
     for (const ajuste::Clave &c : ajuste::claves()) {
       const auto v = valores.find(c.nombre);
@@ -1705,7 +1705,7 @@ int main(int argc, char **argv) {
         .arg(QString::fromStdString(ajuste::rutaServeConf()), QString::fromStdString(ajuste::rutaPerfiles()),
              QString::fromStdString(ajuste::rutaSeleccion())));
 
-  /* on closing the window, the camera is left free: if we had started `ctl vista` it is closed (and releases the device)
+  /* on closing the window, the camera is left free: if we had started `ctl camera-preview` it is closed (and releases the device)
      and if we had asked the viewer for fast frames the request is taken off it. Without this there would be a live opening
      until the child got tired at 60 seconds. */
   QObject::connect(&app, &QCoreApplication::aboutToQuit, [&]() {
@@ -1714,7 +1714,7 @@ int main(int argc, char **argv) {
   });
 
   ventana.resize(1240, 900);
-  /* `--vista`: ticking the checkbox on the spot is the same as if a hand had ticked it, and the checkbox's connection takes
+  /* `--preview`: ticking the checkbox on the spot is the same as if a hand had ticked it, and the checkbox's connection takes
      care of starting whatever is needed */
   if (arrancarConVista) casillaVista->setChecked(true);
 

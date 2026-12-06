@@ -1,6 +1,6 @@
 """check_lens_field.py - does the field the Vulkan shader reads have the slopes lensCorner() gives it?
 
-  tools/prueba-aparte.sh ODYSSEYVK_PRUEBA=7 -- --sin-interfaz --siempre --segundos 5 --dump /tmp/pr7
+  tools/prueba-aparte.sh ODYSSEYVK_PRUEBA=7 -- --no-hud --always --seconds 5 --dump /tmp/pr7
   python3 tools/check_lens_field.py /tmp/pr7-trama-vulkan.png [eye z in cm, 65.1113]
 
 With ODYSSEYVK_LENTE set it has to be set here too.

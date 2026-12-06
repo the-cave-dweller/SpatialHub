@@ -176,8 +176,8 @@ bool vistaPedida(float *x, float *y, float *w, float *h, float *corte, bool *sol
    downloaded files»); the rest is downloaded, stepping on nothing. Only what is in the repository's Shaders/ and Textures/,
    each to the folder's own; ReShade.fxh and ReShadeUI.fxh only from crosire's. Each downloaded file is checked with its git
    SHA-1 before being put in place and noted in ~/.local/state/odysseyvk/efectos-bajados: if later it ends up duplicated
-   (another equal one or with its name), limpiarDuplicados deletes it. It is done by `odysseyvk efectos fuentes` (check),
-   `odysseyvk efectos bajar ID` and `odysseyvk efectos limpiar` (efectos_fuentes.cpp, with libcrypto); the panel starts them
+   (another equal one or with its name), limpiarDuplicados deletes it. It is done by `spatialhub effects sources` (check),
+   `spatialhub effects download ID` and `spatialhub effects clean` (efectos_fuentes.cpp, with libcrypto); the panel starts them
    apart */
 struct Fuente {
   const char *id, *nombre, *repo, *nota;
@@ -193,7 +193,7 @@ struct EstadoFuente {
 };
 std::map<std::string, EstadoFuente> leerFuentes();
 long horaComprobacion();            /* the time of the last complete check, 0 if never */
-bool comprobando();                 /* an `odysseyvk efectos fuentes` is running */
+bool comprobando();                 /* an `spatialhub effects sources` is running */
 /* the download in progress or the last one (~/.local/state/odysseyvk/efectos-bajada) */
 struct Bajada {
   bool enMarcha = false, lista = false;
@@ -201,7 +201,7 @@ struct Bajada {
   long hecho = 0, total = 0, hora = 0;
 };
 Bajada leerBajada();
-/* `odysseyvk efectos ARGS...`, apart and loose (like mako::lanzarOrden) */
+/* `spatialhub effects ARGS...`, apart and loose (like mako::lanzarOrden) */
 bool lanzarOrden(const std::vector<std::string> &args, std::string *err = nullptr);
 /* (efectos_fuentes.cpp, only in `odysseyvk`) check some (all if `ids` is empty) and download one */
 int comprobarFuentes(const std::vector<std::string> &ids, bool decir);
@@ -212,7 +212,7 @@ bool bajarFuente(const std::string &id, std::string *err);
    the folder what there is from that source: each file of Shaders/ and Textures/ with the SAME content as one of its
    repository (those the user changed stay, and ReShade.fxh and ReShadeUI.fxh too: everybody uses them). They are not
    deleted: they go to `carpeta()/Quitadas/ID/`, outside what is looked at, so the source appears again with its download
-   button. In *cuantos, the ones it moved. `odysseyvk efectos quitar ID` */
+   button. In *cuantos, the ones it moved. `spatialhub effects remove ID` */
 bool quitarFuente(const std::string &id, int *cuantos = nullptr, std::string *err = nullptr);
 
 }  // namespace efectos

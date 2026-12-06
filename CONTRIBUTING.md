@@ -18,8 +18,9 @@ Code is written in **English**; the interface's source strings stay in **Spanish
   so that diffs stay readable.
 - **Translating a file on its own** is welcome if the commit changes nothing but comments: `tools/same_code.py FILE...`
   must say "same" for every file. Leave files that open pull requests are changing for later.
-- **Do not rename existing identifiers, setting keys, environment variables or commands** just to translate them:
-  `serve.conf`, scripts and users depend on them.
+- **Do not rename existing identifiers, setting keys or environment variables** just to translate them:
+  `serve.conf`, scripts and users depend on them. Commands and their options are the exception: they are English only
+  (2.6.29), with no Spanish aliases.
 - **Log lines:** keep the leading tag (`[fps]`, `[fg]`, `[red]`…) when you reword one, and search the repository
   (`src/`, `tools/`, `systemd/`) for code that reads it before changing the rest.
 - **Quotes** from a request may stay in the language they were written in.
@@ -37,11 +38,11 @@ python3 tools/traducciones.py revisar     # every interface string is translated
 
 ## Public commands and compatibility
 
-Use **SpatialHub** for the Linux runtime and **ShaderHub** for its regular-display interface. The public command names are `spatialhub` for the main ELF, `spatialhub-panel` for the hub, and `spatialhub-workshop` for the optional Qt 6 workshop. Use these names and the supported English command forms in new examples in either language. Keep the spelling of existing arguments and keys where the runtime requires it.
+Use **SpatialHub** for the Linux runtime and **ShaderHub** for its regular-display interface. The command names are `spatialhub` for the main ELF, `spatialhub-panel` for the hub, and `spatialhub-workshop` for the optional Qt 6 workshop. Commands, subcommands and options are English only, in code, scripts, generated files and examples in either language: do not add Spanish aliases, and do not emit `odysseyvk`. Setting keys and values in configuration files keep their spelling.
 
-- Linux installs provide `odysseyvk`, `odysseyvk-panel`, and `odysseyvk-ajustes` as compatibility aliases for existing launchers and scripts. The main executable's process name is `spatialhub` in the new build. Tools that also support earlier builds should accept the `odysseyvk` process name.
+- Since 2.6.29 the `odysseyvk-panel` and `odysseyvk-ajustes` aliases are not installed. One hidden `odysseyvk` link remains for one transition version: launch options and user units written by 2.6.27 and earlier call it. Through it, `odysseyvk juego` runs `spatialhub game`, logs a deprecation line and asks the service to rewrite the launch options. It is not in the help or the docs, and nothing generates it. The service rewrites what earlier versions wrote (`[migrate]` in its log). Remove the link in the next minor version. Tools that also support earlier builds should still accept the `odysseyvk` process name.
 - Existing Steam launch options and Vulkan loaders use `ODYSSEYVK=1` and the `VK_LAYER_odysseyvk_*` layer IDs. Keep those spellings, the existing `ODYSSEYVK_*` variables, and the accepted aliases of existing commands. The layer built from `capa/spatialhub_layer.cpp` is installed as `VkLayer_odysseyvk_capa.so` with the `VkLayer_odysseyvk_capa.json` manifest. `ODYSSEYVK_BIN` is the executable override used by the screen test.
-- `spatialhub game` is the public command. Generated Steam launch options retain `odysseyvk juego` so earlier native packages can launch games and recognize their native Gamescope resolution after a downgrade.
+- `spatialhub game` is the game wrapper in generated Steam launch options and store launchers. The line parser still reads `odysseyvk juego` and rewrites it.
 - `spatialhub service` is the public service command. The systemd unit is `odysseyvk-serve.service`. State and user data use the `odysseyvk` directory under their XDG roots (`~/.local/state` and `~/.local/share` by default). User settings and per-unit calibration use `~/.config/spatialhub` and its `calib` subdirectory. Older configurations can still use `~/.config/odysseyvk` as a compatibility path.
 
 Keep desktop integration IDs, saved profiles, calibration lookups and file formats compatible across a rename. In particular, editing public examples does not require renaming any of those on disk.

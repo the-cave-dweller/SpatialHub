@@ -3,12 +3,12 @@
    uninstall, nor the report knew of the service.
 
    With systemd and its user manager, as always: the unit of systemd/odysseyvk-serve.service. Without it (OpenRC, runit, dinit, s6, SysV),
-   what they all have in common is the desktop session: an XDG autostart entry starts `odysseyvk service run`, which keeps `odysseyvk serve`
+   what they all have in common is the desktop session: an XDG autostart entry starts `spatialhub service run`, which keeps `spatialhub serve`
    running the way the unit does (again after 4 s if it falls; not if it left on purpose or said that this desktop cannot do it), leaves what
    it says in ~/.local/state/odysseyvk/serve.log and goes away with the session. Their own user services (rc-service --user, turnstile,
    dinitctl) are each one different and not all of them know when the desktop has come up.
 
-   `odysseyvk service status|start|stop|restart|enable|disable|log|install|remove` is the same order for both.
+   `spatialhub service status|start|stop|restart|enable|disable|log|install|remove` is the same order for both.
    The part here does not run anything (tools/prueba_service.cpp); what does, below, is in src/linux/service.cpp */
 #pragma once
 
@@ -77,6 +77,73 @@ inline std::string unitText(std::string text, const std::string &bindir) {
   return text;
 }
 
+/* (2.6.29) Commands are English only. An Exec=, TryExec= or ExecStart= line written by an earlier version may still name
+   `odysseyvk`, `odysseyvk-panel` or `odysseyvk-ajustes`, or a Spanish argument of ours (`ajustes`, `juego`, `--juegos`): it
+   comes back with the current names. A legacy program given by path becomes the one next to `program` (the current main
+   executable). Any other line, and any line of another program, comes back as it was. */
+inline std::string modernCommandLine(const std::string &line, const std::string &program) {
+  const size_t eq = line.find('=');
+  if (eq == std::string::npos) return line;
+  const std::string key = line.substr(0, eq);
+  if (key != "Exec" && key != "TryExec" && key != "ExecStart") return line;
+  std::string value = line.substr(eq + 1);
+  size_t start = 0;
+  while (start < value.size() && value[start] == ' ') start++;
+  if (start < value.size() && (value[start] == '-' || value[start] == '@')) start++;   /* systemd's prefixes */
+  const char quote = start < value.size() && (value[start] == '"' || value[start] == '\'') ? value[start] : 0;
+  size_t end = quote ? value.find(quote, start + 1) : value.find(' ', start);
+  if (quote && end == std::string::npos) return line;
+  const std::string path = quote ? value.substr(start + 1, end - start - 1) : value.substr(start, end == std::string::npos ? std::string::npos : end - start);
+  if (quote) end++;
+  const size_t slash = path.rfind('/');
+  const std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+  std::string current;
+  if (name == "odysseyvk") current = "spatialhub";
+  else if (name == "odysseyvk-panel") current = "spatialhub-panel";
+  else if (name == "odysseyvk-ajustes") current = "spatialhub-workshop";
+  else if (name != "spatialhub" && name != "spatialhub-panel" && name != "spatialhub-workshop") return line;
+  std::string rest = end == std::string::npos ? std::string() : value.substr(end);
+  /* the arguments: the first one is the command; options anywhere */
+  std::vector<std::string> words;
+  for (size_t at = 0; at < rest.size();) {
+    const size_t next = rest.find(' ', at);
+    words.push_back(rest.substr(at, next == std::string::npos ? std::string::npos : next - at));
+    if (next == std::string::npos) break;
+    at = next + 1;
+  }
+  bool changed = !current.empty(), first = true;
+  for (std::string &word : words) {
+    if (word.empty()) continue;
+    if (first && (word == "ajustes" || word == "juego")) word = word == "ajustes" ? "settings" : "game", changed = true;
+    else if (word == "--juegos") word = "--games", changed = true;
+    first = false;
+  }
+  if (!changed) return line;
+  std::string head = path;
+  if (!current.empty()) {
+    const size_t dir = program.rfind('/');
+    head = slash == std::string::npos ? current : (dir == std::string::npos ? current : program.substr(0, dir + 1) + current);
+  }
+  std::string quoted = head;
+  if (quote == '"') quoted = execQuoted(head);
+  else if (quote == '\'') quoted = "'" + head + "'";
+  rest.clear();
+  for (size_t i = 0; i < words.size(); i++) rest += (i ? " " : "") + words[i];
+  return key + "=" + value.substr(0, start) + quoted + rest;
+}
+inline std::string modernCommandText(const std::string &text, const std::string &program) {
+  std::string out;
+  for (size_t at = 0; at < text.size();) {
+    const size_t nl = text.find('\n', at);
+    const std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+    out += modernCommandLine(line, program);
+    if (nl == std::string::npos) break;
+    out += '\n';
+    at = nl + 1;
+  }
+  return out;
+}
+
 /* what is done when `serve` ends: the unit's Restart=on-failure and RestartPreventExitStatus=3. `signaled`: it fell */
 enum class Next { Again, End };
 inline Next after(bool signaled, int status) { return !signaled && (status == 0 || status == 3) ? Next::End : Next::Again; }
@@ -126,11 +193,14 @@ bool install(const std::string &bindir, const std::string &unitFile, std::string
 void removeFiles();
 /* the order that says the last lines of what the service wrote */
 std::string logCommand(int lines, bool follow = false);
-/* keeps `program serve` running until the session ends or it is told to stop; `odysseyvk service run` */
+/* keeps `program serve` running until the session ends or it is told to stop; `spatialhub service run` */
 int run(const std::string &program);
 /* `program` with those arguments, apart from this process and from the service (which may be about to restart) */
 bool apart(const std::vector<std::string> &args, const std::string &unitName, std::string *err);
 /* the kernel's messages of the last `seconds`: the journal's or, without it, dmesg's */
 std::string kernelSince(long seconds);
+/* (2.6.29) rewrites the user unit, the autostart entry and this user's own menu entries that still name a legacy command
+   (modernCommandText); one log line for each file changed */
+std::vector<std::string> migrateLegacyCommands();
 
 }  // namespace service

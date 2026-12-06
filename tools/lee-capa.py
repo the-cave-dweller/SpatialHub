@@ -2,7 +2,7 @@
 """Acts as OdysseyVK's viewer before the layer (v1.18): it says it reads (its heartbeat), waits for it to copy and saves one
 depth of the game, the one the viewer would get. It is the partner of simula-capa.py, which acts as the layer.
 
-  python3 tools/lee-capa.py OUTPUT [--segundos 20] [--espera 60]
+  python3 tools/lee-capa.py OUTPUT [--seconds 20] [--wait 60]
   python3 tools/lee-capa.py - --fases no:15,si:15,no:15,si:15 [--tarjeta 0]
 
 With --fases it saves nothing: it measures. In each «si» phase it tells the layer it reads (and the layer copies the depth on
@@ -26,8 +26,8 @@ MAGIA, CABECERA, DATOS = 0x4F564450, 4096, 64
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("salida")
-    p.add_argument("--segundos", type=float, default=20.0, help="cuanto se lee antes de guardar")
-    p.add_argument("--espera", type=float, default=60.0, help="cuanto se espera a que la capa cree la memoria")
+    p.add_argument("--seconds", type=float, default=20.0, help="cuanto se lee antes de guardar")
+    p.add_argument("--wait", type=float, default=60.0, help="cuanto se espera a que la capa cree la memoria")
     p.add_argument("--fases", help="medir en vez de guardar: no:15,si:15,... (si = se lee y la capa copia)")
     p.add_argument("--tarjeta", type=int, default=-1, help="con --fases: la tarjeta de nvidia-smi que se apunta")
     a = p.parse_args()

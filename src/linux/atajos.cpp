@@ -36,7 +36,7 @@ struct Accion {
      anybody (the browser, the player). They are registered with AtajosGlobales::ponerJuego */
   bool juego = false;
 };
-/* the order is that of the usual keys (1..8 and F1): the viewer and `ctl atajos` use it like that */
+/* the order is that of the usual keys (1..8 and F1): the viewer and `ctl shortcuts` use it like that */
 const Accion kAcciones[] = {
     {"3d", "3D encendido o apagado"},
     {"capa2", "Ocultar o mostrar la pastilla (tecla de siempre)"},

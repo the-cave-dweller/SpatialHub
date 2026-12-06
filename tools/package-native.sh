@@ -34,9 +34,10 @@ readelf -h "$bindir/spatialhub" >/dev/null
 for command in spatialhub spatialhub-panel spatialhub-workshop; do
   [[ -x "$bindir/$command" ]]
 done
-[[ "$bindir/odysseyvk" -ef "$bindir/spatialhub" ]]
-[[ "$bindir/odysseyvk-panel" -ef "$bindir/spatialhub-panel" ]]
-[[ "$bindir/odysseyvk-ajustes" -ef "$bindir/spatialhub-workshop" ]]
+# The only legacy name is the hidden transition link for launch options and units written by 2.6.27 and earlier.
+[[ "$(readlink "$bindir/odysseyvk")" == spatialhub ]]
+[[ ! -e "$bindir/odysseyvk-panel" && ! -L "$bindir/odysseyvk-panel" ]]
+[[ ! -e "$bindir/odysseyvk-ajustes" && ! -L "$bindir/odysseyvk-ajustes" ]]
 lockscreen="$root/usr/share/odysseyvk/plugins/lock/org.spatialhub.lockscreen"
 lockscreen_link="$root/usr/share/plasma/wallpapers/org.spatialhub.lockscreen"
 [[ -L "$lockscreen_link" && "$lockscreen_link" -ef "$lockscreen" ]]

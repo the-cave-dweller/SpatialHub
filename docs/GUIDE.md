@@ -22,7 +22,7 @@ spatialhub capture3d --uuid ID           # Weave a window captured by KWin
 spatialhub ctl net download              # Download the default depth network
 spatialhub ctl windows                   # List windows and the fullscreen candidate
 spatialhub ctl tuning fase=0.004        # Send a live setting to the viewer
-spatialhub depthmap frame.png --sueltas  # Generate a depth map from a still image
+spatialhub depthmap frame.png --separate  # Generate a depth map from a still image
 spatialhub update                        # Install the latest version for this distribution
 spatialhub uninstall                     # Remove the program and keep user settings
 spatialhub uninstall all                 # Also remove MAKO, MAKO FG and downloaded effects
@@ -293,7 +293,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   layers load in discovery order, closest to the game first), and Neural Forge would then run its model on generated frames too.
   `install.sh` puts the counter in `~/.local/share/vulkan/explicit_layer.d` and the meta-layer next to the SpatialHub
   layer's manifest. `ODYSSEYVK_NO_CONTAR=1` turns it off.
-- Integrations puts `spatialhub game` before `%command%` in games with Neural Forge. The wrapper introduced in 1.18 used `odysseyvk juego`, which remains supported. It runs the game and
+- Integrations puts `spatialhub game` before `%command%` in games with Neural Forge. The wrapper introduced in 1.18 used `spatialhub game`, which remains supported. It runs the game and
   waits; if the kernel log (`journalctl -k`) shows an `NVRM: Xid` for one of the game's processes (those with its
   `SteamAppId`) while it ran, it writes `~/.local/state/odysseyvk/nf-apagado-<appid>`, shows a notice and starts the
   game once more with `NEURAL_FORGE_DISABLE=1`. While that file exists the game starts without Neural Forge; turning
@@ -316,15 +316,15 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   the 3D depth map (R8G8, 255 = near) stretched into a 16-bit image, with `RESHADE_DEPTH_INPUT_IS_REVERSED=1` and
   `RESHADE_DEPTH_LINEARIZATION_FAR_PLANE=1.0`. Settings: `~/.config/spatialhub/effects/all.conf` and `<appid>.conf`
   (vkBasalt syntax plus `puestos = si|no`); folder: `efectos_carpeta` in serve.conf or `~/.config/vkdaedalus/reshade`.
-  Not supported: compute passes, 3D textures, stencil. Tests: `spatialhub effects compilar NAME`, `spatialhub ctl
-  efectos IN.png OUT.png [--prof DEPTH.png] [NAME...]`, and `ODYSSEYVK_EFECTOS_JUEGO=APPID|todos` to force a game's
+  Not supported: compute passes, 3D textures, stencil. Tests: `spatialhub effects compile NAME`, `spatialhub ctl
+  efectos IN.png OUT.png [--depth DEPTH.png] [NAME...]`, and `ODYSSEYVK_EFECTOS_JUEGO=APPID|todos` to force a game's
   effects in a test viewer. If vkDaedalus also runs effects in the game, they apply twice.
-- Public shader sources: `spatialhub effects fuentes [ID...]` asks GitHub for each repository's tree
+- Public shader sources: `spatialhub effects sources [ID...]` asks GitHub for each repository's tree
   (`api.github.com/repos/OWNER/REPO/git/trees/HEAD?recursive=1`, one request each) and compares every file's git blob SHA-1
   with the files under the ReShade folder's `Shaders/` and `Textures/`; the result goes to `~/.local/state/odysseyvk/efectos-fuentes`.
-  `spatialhub effects bajar ID` downloads only new files from `raw.githubusercontent.com`, checks each SHA-1 and never
+  `spatialhub effects download ID` downloads only new files from `raw.githubusercontent.com`, checks each SHA-1 and never
   replaces an existing file: anything named like a file you already have (same path or elsewhere) is skipped. Downloaded
-  files are listed in `~/.local/state/odysseyvk/efectos-bajados`; `spatialhub effects limpiar` (also run after every
+  files are listed in `~/.local/state/odysseyvk/efectos-bajados`; `spatialhub effects clean` (also run after every
   download and check) deletes the ones that later duplicate another file by content or name, newest first, never your own.
   `ODYSSEYVK_EFECTOS_API` / `ODYSSEYVK_EFECTOS_RAW` point both at fixtures for testing.
 - Only one overlay in front at a time:

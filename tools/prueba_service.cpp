@@ -29,6 +29,24 @@ int main() {
   CHECK(isHidden(off) && !isHidden(entry) && autostartHidden(off, false) == entry && autostartHidden(off, true) == off, "off and on again");
   CHECK(unitText("ExecStart=@BINDIR@/spatialhub serve # @BINDIR@", "/opt/bin") == "ExecStart=/opt/bin/spatialhub serve # /opt/bin", "the unit points to the public executable");
   CHECK(unitText("ExecStart=@BINDIR@/odysseyvk serve", "/opt/bin") == "ExecStart=/opt/bin/odysseyvk serve", "a legacy unit template keeps its executable name");
+  // (2.6.29) what an earlier version wrote with the legacy commands
+  const std::string program = "/usr/bin/spatialhub";
+  CHECK(modernCommandLine("ExecStart=/usr/local/bin/odysseyvk serve", program) == "ExecStart=/usr/bin/spatialhub serve", "a legacy unit runs the current program");
+  CHECK(modernCommandLine("Exec='/usr/local/bin/odysseyvk' service run", program) == "Exec='/usr/bin/spatialhub' service run" &&
+            modernCommandLine("Exec=\"/opt/odysseyvk\" service run", program) == "Exec=\"/usr/bin/spatialhub\" service run",
+        "a quoted autostart entry keeps its quotes");
+  CHECK(modernCommandLine("Exec=odysseyvk-panel --juegos", program) == "Exec=spatialhub-panel --games" &&
+            modernCommandLine("TryExec=odysseyvk-panel", program) == "TryExec=spatialhub-panel" &&
+            modernCommandLine("Exec=odysseyvk-ajustes", program) == "Exec=spatialhub-workshop" &&
+            modernCommandLine("Exec=odysseyvk play %f", program) == "Exec=spatialhub play %f" &&
+            modernCommandLine("Exec=/usr/bin/odysseyvk ajustes", program) == "Exec=/usr/bin/spatialhub settings",
+        "menu entries name the English commands");
+  for (const char *same : {"Exec=spatialhub-panel --games", "ExecStart=/usr/bin/spatialhub serve", "Exec=firefox odysseyvk", "Name=odysseyvk",
+                           "Icon=odysseyvk", "StartupWMClass=odysseyvk", "Exec=odysseyvk-priority"})
+    CHECK(modernCommandLine(same, program) == same, same);
+  CHECK(modernCommandText("[Unit]\nDescription=x\n[Service]\nExecStart=/usr/local/bin/odysseyvk serve\nRestart=on-failure\n", program) ==
+            "[Unit]\nDescription=x\n[Service]\nExecStart=/usr/bin/spatialhub serve\nRestart=on-failure\n",
+        "only the command line of a whole file changes");
   CHECK(after(false, 0) == Next::End && after(false, 3) == Next::End, "it left on purpose, or said that this desktop cannot do it");
   CHECK(after(false, 1) == Next::Again && after(true, 0) == Next::Again && after(false, 127) == Next::Again, "it fell: again");
   const std::string kernel = "[    0.000000] Linux version\n[  100.500000] old\n[ 1000.250000] NVRM: Xid (PCI:0000:01:00): 13, name=Game, x\nno time\n[ab.1] bad\n[ 1001.000000] last";

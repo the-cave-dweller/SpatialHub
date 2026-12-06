@@ -17,7 +17,7 @@ overlay's pill is left only with what is used there.
 | where | how |
 |---|---|
 | settings window | **General** sheet → *App mode* group → **“legacy mode”** checkbox |
-| the viewer's command line | `spatialhub play --legado …` |
+| the viewer's command line | `spatialhub play --legacy …` |
 | a live order | `spatialhub ctl legacy on \| off \| toggle \| status` |
 | for the next session | `legado = si` / `legado = no` in `~/.config/spatialhub/serve.conf` |
 
@@ -40,7 +40,7 @@ service read the file only once on starting, so the mode changed from the window
   on the console with the current value (`src/vkview.cpp:202-210`). The fine tuning keys (`C`, `1`/`2`, and those of the `g`/`v`
   boxes) are refused with a notice (`src/vkview.cpp:596-603`); so are the converter's key (`C`) and the change of network (`1`/`2`)
   (`src/vkview.cpp:545-546`, `582-585`).
-- **Without network or converter.** At the start of the tracking the network's fine hints (`--track-campo` / `--track-cara`) are not
+- **Without network or converter.** At the start of the tracking the network's fine hints (`--track-fov` / `--track-face`) are not
   asked for, nor is the forced mono: `fo.fuerzaMono = 0` (the two views of the monitor's camera, always) and
   `fo.set.maxReprojectionPx = 40` (`src/vkview.cpp:1374-1380`).
 - **The camera rules over the picture.** If the camera stops seeing the face the weave is dropped and the video is seen as it is, and
@@ -69,7 +69,7 @@ does not go into 3D and nothing is seen. That is why the legacy mode changes *wh
 
 ## 5. The pill measured in the two modes
 
-Self-test without a screen: `./spatialhub ctl hud --w 1440 --h 900 [--legado]`.
+Self-test without a screen: `./spatialhub ctl hud --w 1440 --h 900 [--legacy]`.
 
 | | full mode | legacy mode |
 |---|---|---|
@@ -99,7 +99,7 @@ Letters measured inside their gap (width used / gap): `ON` 22.5 / 70 · `OFF` 28
 spatialhub ctl legacy status          # what is asked for in serve.conf + what the viewer says
 spatialhub ctl legacy toggle        # changes it live
 tail -f ~/.local/state/odysseyvk/estado | grep legado
-spatialhub ctl hud --w 1440 --h 900 --legado | grep pastilla
+spatialhub ctl hud --w 1440 --h 900 --legacy | grep pastilla
 ```
 
 In the settings window, with the mode on, the **“Advanced editing” tab comes out dimmed** (disabled) and the *App mode* group's state

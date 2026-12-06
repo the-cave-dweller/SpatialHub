@@ -72,7 +72,7 @@ if [ -z "$dry" ] && command -v fuser >/dev/null; then
   for i in 1 2 3 4 5 6; do fuser -s "${cam:-/dev/video0}" 2>/dev/null || break; [ "$i" -lt 6 ] || { echo "the camera is taken by: $(fuser -v "${cam:-/dev/video0}" 2>&1 | tail -n +2)" >&2; exit 1; }; sleep 1; done
 fi
 
-envs=() args=(test --sbs --sin-suavizado --track --segundos "$seconds")
+envs=() args=(test --sbs --no-smoothing --track --seconds "$seconds")
 to_env() { [ -z "$2" ] || envs+=("$1=$2"); }
 to_arg() { [ -z "$2" ] || args+=("$1" "$2"); }
 # the four that were tuned against the lens field's error before 1.63 count only once the service has retired the old ones
@@ -83,9 +83,9 @@ if [ "$what" != hdr ] && [ -z "${ODYSSEYVK_HDR10:-}" ] && [ "$(key hdr_sin_mezcl
 to_env ODYSSEYVK_RAMPA_X "$(now rampa_x)"
 to_env ODYSSEYVK_RAMPA_Y "$(now rampa_y)"
 to_arg --align "$(now fase)"
-to_arg --filtro "${set[filtro]:-$(key filtro)}"
+to_arg --filter "${set[filtro]:-$(key filtro)}"
 to_arg --hz "$(key hz)"
-to_arg --track-suavizado "$(key suavizado)"
+to_arg --track-smoothing "$(key suavizado)"
 to_arg --track-dev "$(key camara)"
 to_arg --output "$output"
 crosstalk=$(now crosstalk_base)

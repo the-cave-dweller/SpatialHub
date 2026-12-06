@@ -74,9 +74,9 @@ In v0.57 the project adopted the name **OdysseyVK** (previously `odyssey3d`). Th
 and `odysseyvk-ajustes`, the unit `odysseyvk-serve.service`, the udev rule `70-odysseyvk.rules` and the data `~/.config/spatialhub`,
 `~/.local/state/odysseyvk` and `~/.local/share/odysseyvk`. In that layout, `install.sh` put in the **icon**
 (`assets/hicolor/…/apps/odysseyvk.png`, eight sizes from 16 to 512) and **two launchers** in `~/.local/share/applications`:
-`odysseyvk.desktop`, which opens the settings window when clicked (`Exec=odysseyvk-ajustes`), and `odysseyvk-play.desktop`
-(`NoDisplay=true`, it does not come out in the menu), which opens a video with `odysseyvk play %f`. The menu's launcher can no longer
-be `odysseyvk play %F`: without a file behind it the `%F` is left empty and the viewer answers that the file is missing and leaves
+`odysseyvk.desktop`, which opens the settings window when clicked (`Exec=spatialhub-workshop`), and `odysseyvk-play.desktop`
+(`NoDisplay=true`, it does not come out in the menu), which opens a video with `spatialhub play %f`. The menu's launcher can no longer
+be `spatialhub play %F`: without a file behind it the `%F` is left empty and the viewer answers that the file is missing and leaves
 with code 2, so the menu's icon opened nothing. `install.sh` also **cleans up the old name's**: it turns off and deletes
 `odyssey3d-serve.service`, removes `odyssey3d.desktop` and the rule `/etc/udev/rules.d/70-odyssey-3d.rules`, and moves the old
 binaries to `/usr/local/bin/viejo-odyssey3d/` instead of deleting them.
@@ -126,7 +126,7 @@ spatialhub ctl moveto DP-7                # the open game goes to that screen (a
 spatialhub ctl gamescope [WxH]            # the size the game of each gamescope sees (or change it)
 spatialhub ctl outputs                    # each screen with its logical position and size
 spatialhub ctl stacking                # the above/below order the compositor sees
-spatialhub ctl window sobre --uuid <id>  # on top of everything / below / free / output DP-4
+spatialhub ctl window above --uuid <id>  # on top of everything / below / free / output DP-4
 spatialhub capture3d --uuid <id>        # weaves in 3D the window KWin captures
 spatialhub ctl capture-rate --uuid <id>        # measure whether the compositor sends that window's frames
 ```
@@ -162,9 +162,9 @@ neural network from a single image (there are no two cameras), so it gets reflec
 computed, so the relief appears a fraction of a second after the video.
 
 ```sh
-spatialhub capture3d --uuid '<id>' --conver            # ordinary video, with the network on GPU 0
-spatialhub capture3d --uuid '<id>' --conver --red 1    # the network on GPU 1 (if 0 is full)
-spatialhub capture3d --uuid '<id>' --conver --red auto # (since 1.18) the heavy part, the network, on the secondary card
+spatialhub capture3d --uuid '<id>' --convert            # ordinary video, with the network on GPU 0
+spatialhub capture3d --uuid '<id>' --convert --net-gpu 1    # the network on GPU 1 (if 0 is full)
+spatialhub capture3d --uuid '<id>' --convert --net-gpu auto # (since 1.18) the heavy part, the network, on the secondary card
 ```
 
 * `red = auto` (since 1.18, the factory value in `serve.conf`): the network goes to a secondary card, never to the one that draws the 3D
@@ -178,7 +178,7 @@ spatialhub capture3d --uuid '<id>' --conver --red auto # (since 1.18) the heavy 
   (`[prueba]`) and in its `estado` (`prueba =`): the game's FPS, the layer's copies, the maps per second and how long each one takes,
   the missed refreshes and how busy each card is.
 
-* `--conver` (or `--convert`) starts with the converter already on; without that option it is turned on with the `C` key or with the
+* `--convert` (or `--convert`) starts with the converter already on; without that option it is turned on with the `C` key or with the
   card's “Ordinary video” tile.
 * The depth network is the open one, *Depth Anything V2 Small* in ONNX (95 MB), in `~/.local/share/odysseyvk/models/` (up to 1.15,
   `modelos/`: 1.16 changes its name on starting). Since 1.16 the 3D tab lists the networks with their checkbox: the FP32 one (99 MB, the
@@ -196,14 +196,14 @@ spatialhub capture3d --uuid '<id>' --conver --red auto # (since 1.18) the heavy 
 
   It is downloaded from <https://huggingface.co/XnetShadow/depth_anything_v2_small>. If there is an `mde_large.onnx` in that same folder
   (the Windows program's network, which gives the same edge, measured, and takes 9–11 ms per map instead of 13–16), the service starts
-  with it and leaves the open one in the viewer's key 2; without touching anything. `--modelo PATH` (or `modelo =` in `serve.conf`) forces
+  with it and leaves the open one in the viewer's key 2; without touching anything. `--model PATH` (or `modelo =` in `serve.conf`) forces
   another.
-* `--cada N` computes the depth every `N` frames (3 by default). With a moving camera 2 is better; if the GPU is short, 4 or 5.
-* `--texto-panel si|no` sticks signs to the screen plane or lets them go (stuck by default; live it is the `R` key, and
+* `--every N` computes the depth every `N` frames (3 by default). With a moving camera 2 is better; if the GPU is short, 4 or 5.
+* `--text-on-panel yes|no` sticks signs to the screen plane or lets them go (stuck by default; live it is the `R` key, and
   `ODYSSEYVK_TEXTO=0` turns it off to compare without rebuilding).
-* `--red N` puts the network on GPU `N` (`0` by default). The program looks at how much free memory each card has: if ~1.1 GB do not fit
+* `--net-gpu N` puts the network on GPU `N` (`0` by default). The program looks at how much free memory each card has: if ~1.1 GB do not fit
   in the one asked for it sends it to the one with the most and gives notice. If it fits in none, the network **goes to the CPU** (it takes
-  150 ms instead of 9) and then the depth is computed again every 10 frames instead of every 3; `--cada N` changes it. The estimation runs
+  150 ms instead of 9) and then the depth is computed again every 10 frames instead of every 3; `--every N` changes it. The estimation runs
   in its own thread, so not even on the CPU is the video cut.
 
 It is seen in the log: `[conversor] video normal a 3D encendido con NVIDIA`; one estimation takes ~9 ms on an RTX 4090. The strength of the
@@ -225,7 +225,7 @@ uncovers on shifting is filled with the background next to it. There is nothing 
 * `cantos = viejo` in `serve.conf` goes back to the earlier way, to compare on the panel. Removing the line goes back to the fine edges.
 * It costs 0.4 to 0.7 ms more per frame on an RTX 4090 at 3840 × 2160 (1.0–1.4 ms against 0.66).
 * In the log: `[conversor] cantos: finos …` on starting and, every 20 s, `[cantos] finos: el mapa se afinó en N de M cuadros`.
-* To try it without a panel: `tools/prueba-aparte.sh ODYSSEYVK_FUENTE_PNG=frame.png ODYSSEYVK_PRUEBA=15 -- --conver --modelo NET.onnx
+* To try it without a panel: `tools/prueba-aparte.sh ODYSSEYVK_FUENTE_PNG=frame.png ODYSSEYVK_PRUEBA=15 -- --convert --model NET.onnx
   --dump output` leaves in `output-trama-vulkan.png` the depth already refined (probe 15); with `ODYSSEYVK_PRUEBA=1` or `2`, each eye's view.
 
 ### Two planes per frame, like on the Nintendo 3DS (since v0.48)
@@ -236,10 +236,10 @@ layers, the **game** did, which drew two or three planes and a potentiometer tha
 here: the converter can close the map into **two flat sheets**, one behind and one in front, and the relief slider takes them apart.
 
 ```sh
-spatialhub capture3d --uuid '<id>' --conver --planos 0,6    # two planes from the start
+spatialhub capture3d --uuid '<id>' --convert --planes 0,6    # two planes from the start
 ```
 
-* `--planos 0..1` (or `planos = 0,6` in `serve.conf`) is the **hardness**: `0` is the starting value and leaves the relief continuous,
+* `--planes 0..1` (or `planos = 0,6` in `serve.conf`) is the **hardness**: `0` is the starting value and leaves the relief continuous,
   pixel by pixel, exactly as it was; `1` leaves two perfectly flat sheets. Live it goes up and down with `g`/`v`.
 * Where the cut falls is decided **neither by a fixed parameter nor by a new network**: the frame itself decides it with an Otsu over the
   histogram of the already clean map, and of each group its average is taken. If the frame does not have two clear groups (the two peaks
@@ -250,10 +250,10 @@ spatialhub capture3d --uuid '<id>' --conver --planos 0,6    # two planes from th
 * At the seam there is a **soft strip** of width `min(0.33 · separation, 0.05)` with `smoothstep`, not a dry cut; even so, in a badly
   segmented still shot the cut will be noticed: that is why the hardness starts at 0 and is raised to each one's liking.
 * **An intermediate sample between the two sheets (since v0.50)**: with the soft strip above, the middle portion of the frame comes out as a
-  **continuous ramp** — each point with its shift — and that reads as a gradient between layer and layer. With `--muestras 1` (or
+  **continuous ramp** — each point with its shift — and that reads as a gradient between layer and layer. With `--samples 1` (or
   `muestras = 1` in `serve.conf`) the centre stretch gets **its own level**, nailed exactly halfway between the two sheets, with its plateau:
   it looks solid. Going from one level to the next is still the usual `smoothstep`, only squeezed into a narrow strip, so the edge is neither
-  cut nor flickers. `--muestras 2` or `3` add two or three levels (up to five in all); `0` is the usual continuous ramp. Measured over eight
+  cut nor flickers. `--samples 2` or `3` add two or three levels (up to five in all); `0` is the usual continuous ramp. Measured over eight
   real frames: the seam's flicker **does not go up** (0.21 % with and without the sample) and the frame in front moves one point. Live:
   **`n`** adds a sample and **`x`** removes it. As the sample is applied before mixing by hardness, with `planos = 0,3` only 30 % of the way
   to the plateau is covered: to see it solid the hardness has to be raised with `g`.
@@ -265,13 +265,13 @@ It is checked without looking at the panel:
 
 ```sh
 spatialhub depthmap photo.png           # real photo -> PGM map, without panel and without viewer
-spatialhub planos map.pgm           # where the two planes are and how much they flicker
+spatialhub depth-planes map.pgm           # where the two planes are and how much they flicker
 ODYSSEYVK_MEDIR=1 odysseyvk ...    # prints [planos] hardness · behind · in front · % of the frame in front
 ```
 
-`spatialhub planos` accepts several maps in a row (a sequence) and with `--hist` prints the histogram's 32 boxes with bars, which is the
-quick way of seeing whether a frame really has two planes or only one; `--dureza 0,6` writes the map already closed into sheets (`--out`)
-to compare it byte by byte. With `--mapa-fijo MAP.pgm --apoyo 0,4 --relieve 50` the viewer starts with that map set and without a network,
+`spatialhub depth-planes` accepts several maps in a row (a sequence) and with `--hist` prints the histogram's 32 boxes with bars, which is the
+quick way of seeing whether a frame really has two planes or only one; `--hardness 0,6` writes the map already closed into sheets (`--out`)
+to compare it byte by byte. With `--fixed-map MAP.pgm --support-plane 0,4 --relief 50` the viewer starts with that map set and without a network,
 so the same weave can be measured twice and come out identical: it is the only way of comparing A/B without the panel and the network
 putting noise in.
 
@@ -303,12 +303,12 @@ putting noise in.
 | `g` `v` | **hardness of the two planes** (0…1, in steps of 0.1): 0 leaves the usual continuous relief; on raising it the frame is left in two flat sheets, one behind and one in front, like the Nintendo 3DS (v0.48). It only has an effect with the converter of ordinary video on |
 | `n` `x` | **intermediate samples** between the two sheets (v0.50): `n` adds a level nailed halfway, with its plateau, so that the centre looks solid instead of a gradient (up to 3); `x` removes it and at 0 the continuous ramp comes back. First raise the hardness with `g` |
 | `8` | reset the tuning to the nominal values (the ramps go back to `serve.conf`'s) |
-| `Ctrl+Shift+1` | 3D on / off (like the official Odyssey 3D Hub). **Since v0.75 `Ctrl+Shift+1…8` and `Ctrl+Shift+F1` are global shortcuts of the desktop** (KDE): they are valid even if the video or a game has the keyboard. They are only active while there is a 3D session; they are changed in System Settings → Shortcuts → “OdysseyVK”; `atajos_globales = no` in `serve.conf` removes them; `spatialhub ctl shortcuts probar` checks them without a keyboard |
+| `Ctrl+Shift+1` | 3D on / off (like the official Odyssey 3D Hub). **Since v0.75 `Ctrl+Shift+1…8` and `Ctrl+Shift+F1` are global shortcuts of the desktop** (KDE): they are valid even if the video or a game has the keyboard. They are only active while there is a 3D session; they are changed in System Settings → Shortcuts → “OdysseyVK”; `atajos_globales = no` in `serve.conf` removes them; `spatialhub ctl shortcuts test` checks them without a keyboard |
 | `Ctrl+Shift+F1` | hide / show the interface's pill (it does not free the mouse: `Tab` is for that). Hidden, it comes back by itself as soon as the pointer enters the top right corner of its usual place. `Ctrl+Shift+2` is still valid; if another fullscreen window has the keyboard, `spatialhub ctl pill off` does the same through a file |
 | Configurable in Settings | lower / raise **3D Depth** (0–100) |
 | Configurable in Settings | lower / raise **3D Output** (−50…+50) |
 | `Ctrl+Shift+7` `8` | shrink / enlarge the pill (0.5× … 3×, useful when going from the desktop to 3D mode) |
-| `--ui-escala X` | start with the pill already at that size (`1` small, `2` large; by default 2 in 4K) |
+| `--ui-scale X` | start with the pill already at that size (`1` small, `2` large; by default 2 in 4K) |
 | `space`, `-`, `=`, `[`, `]` | pause, ±5 s, frame by frame (in `play`) |
 
 The keys go **by position**, with the names of the US keyboard (that is how GLFW gives them): on a Latin American keyboard `[` `]` are the
@@ -414,16 +414,16 @@ second one, the window checks that the viewer heeded it.
 spatialhub-workshop                       # the window (it can be on the other monitor)
 spatialhub ctl tuning                    # see the channel and the viewer's state
 spatialhub ctl tuning planos 0,6 fase 0,004     # send numbers by hand (fase=0,004 works too)
-spatialhub ctl tuning modelo=/path/mde_large_fp32.onnx   # change networks live
-spatialhub ctl tuning limpiar            # removes the order: the keys rule again
-spatialhub ctl estado                    # what the viewer is using now
-spatialhub ctl modelos                   # the .onnx files on disk, with the one that is set marked
-spatialhub ctl preferencias --ultimos 20 # what has been changed
-spatialhub ctl desktop poner          # the weave ON TOP OF THE DESKTOP, without a video (the window's same button)
-spatialhub ctl desktop quitar         # and down: the viewer says goodbye giving the panel back
+spatialhub ctl tuning model=/path/mde_large_fp32.onnx   # change networks live
+spatialhub ctl tuning clear            # removes the order: the keys rule again
+spatialhub ctl status                    # what the viewer is using now
+spatialhub ctl models                   # the .onnx files on disk, with the one that is set marked
+spatialhub ctl preferences --last 20 # what has been changed
+spatialhub ctl desktop on          # the weave ON TOP OF THE DESKTOP, without a video (the window's same button)
+spatialhub ctl desktop off         # and down: the viewer says goodbye giving the panel back
 spatialhub ctl desktop status         # which session the watcher has open right now
 spatialhub ctl pill off               # hide / show / toggle the pill through a file (state: `ctl pill`)
-spatialhub ctl 3d apagar                 # the same as the pill's ON/OFF switch (state: `ctl 3d`)
+spatialhub ctl 3d off                 # the same as the pill's ON/OFF switch (state: `ctl 3d`)
 spatialhub ctl legacy on           # set legacy mode (off / toggle / status)
 ```
 
@@ -435,10 +435,10 @@ Besides numbers, the channel admits **an order**: `overlay = 1` asks for the wea
 anyone to go fullscreen, and `overlay = 0` takes it away. It is not the viewer that attends to it but the hub (it is the only one that can launch and
 dispatch a session), and the window's button puts it and takes it away with one click each:
 
-- One click launches `spatialhub test --siempre`: panel to 3D, scale, lens, pill, tracking and ramps as in a normal session, but weaving its **weave
+- One click launches `spatialhub test --always`: panel to 3D, scale, lens, pill, tracking and ramps as in a normal session, but weaving its **weave
   pattern** instead of a video. It serves to look at and refine the weave, the stripes and the ramps without opening anything, and to leave the 3D on
   while you work.
-- Another click (or `ctl desktop quitar`, or ESC/Tab on the viewer) sends SIGTERM to the viewer, which gives the panel back through the front
+- Another click (or `ctl desktop off`, or ESC/Tab on the viewer) sends SIGTERM to the viewer, which gives the panel back through the front
   door. While it is on, the hub does **not** offer the video 3D: there is an open session.
 - We do not capture the monitor's output to put the desktop inside the 3D: our own window would be in that image and the weave would weave itself. The
   weave pattern is what is woven.
@@ -458,7 +458,7 @@ Facetracking checkbox. The two buttons are disabled if there is no open viewer.
 The legacy mode is fully explained in `docs/metodo-legado.md`. In short: the weave is left with its **factory numbers** (only *3D Output* and *Rest
 plane* can be moved), no depth network nor 2D→3D converter is opened, the face is always measured with the two views of the monitor's camera
 (admitted reprojection error 40 px, as in the reference), and if the camera stops seeing the face the weave is dropped at 0.5 s and the lens turned
-off at 0.75 s. The pill is trimmed to what is needed (see *The interface*). It is also set with `spatialhub play --legado`, with `ctl legacy` or with
+off at 0.75 s. The pill is trimmed to what is needed (see *The interface*). It is also set with `spatialhub play --legacy`, with `ctl legacy` or with
 `legado = si` in `serve.conf`. **On the `--gl` path it is not implemented** (the flag is accepted and does nothing).
 
 The window's checkbox and `ctl legacy` send the live order to the open viewer **and** write `legado` in `serve.conf` (what there was is left in
@@ -480,13 +480,13 @@ Since v0.54 the window showed the face tracking in its own sheet:
   * if there is a 3D session and that session wants the camera (in `estado`, `camara_pedida = si`), the window sends it `vista = 1` through the usual
     channel and the viewer dumps a frame **eight times per second** instead of one every two. It can be checked in `estado`: it says
     `camara_vista = rapida`;
-  * if there is no session, or the session does not use the camera, the window raises `spatialhub ctl camera-preview --fps 8 --segundos 60 [--dev /dev/videoN]`
+  * if there is no session, or the session does not use the camera, the window raises `spatialhub ctl camera-preview --fps 8 --seconds 60 [--dev /dev/videoN]`
     as its child: it opens the camera **loose**, without tracking, and keeps saving the frame. It lasts 60 s and the window raises it again by itself,
     without hurry, so nothing has to be touched to go on seeing.
   The child looks at `estado` on each turn and, as soon as it sees that the open session wants the camera, lets it go and leaves with **code 3**
   (without fights or brute retries); the viewer, for its part, retries opening the camera a couple of times every 2 s if it found it busy on starting,
   so the tracking joins in the middle of a session. On unticking the checkbox the source is closed and **the last frame** that arrived stays in the
-  box, with a notice next to it of how old it is (`ojo: lo del recuadro es un cuadro de hace 12 s`). With `spatialhub-workshop --vista` the window starts
+  box, with a notice next to it of how old it is (`ojo: lo del recuadro es un cuadro de hace 12 s`). With `spatialhub-workshop --preview` the window starts
   with the checkbox already ticked.
 - the `Use this camera in the tracking` button, which writes `camara = /dev/videoN` (and `mono = si|no` if how to read it was chosen) in `serve.conf`
   —the previous line is left in `serve.conf.auterior`— and sends the same live order through the usual channel. It is valid for the **next** session:
@@ -495,12 +495,12 @@ Since v0.54 the window showed the face tracking in its own sheet:
 The networks come in **a single list**, without separators, and each one carries its mark according to the file's name: Samsung's are recognised by what
 they are called (`mde_*` and `Disp_*`) and come out as **Samsung replicate**; the rest, **Native**. The names stay simple (the file's name, with its size
 and what we know of it —`mde_tiny` warns that it did not open here, and `face_detection_yunet` that it is not a depth one but the tracking's face—).
-Measured with `--prueba` on this machine: 10 networks, `mde_large.onnx → Samsung replicate`, `depth_anything_v2_small.onnx → Native`.
+Measured with `--test` on this machine: 10 networks, `mde_large.onnx → Samsung replicate`, `depth_anything_v2_small.onnx → Native`.
 
 Three things worth knowing:
 
 - **The order is for one time only.** Each write replaces the whole file, so a number you then moved with the keys inside the viewer does not go back when
-  you send a different one. To see what the viewer really has, look at `ctl estado`, not at the `ajuste` file.
+  you send a different one. To see what the viewer really has, look at `ctl status`, not at the `ajuste` file.
 - **Changing networks may need closing and opening the viewer.** If an `.onnx` does not open, ONNX Runtime is left useless in that process (it is v0.33's
   fix so that the viewer does not crash without giving the panel back): the errand stays written in `ajuste` and the network opens by itself in the next
   session. The viewer says so in the log and in the pill.
@@ -525,7 +525,7 @@ it cannot do by itself) and restarts the service; the video or game that was in 
 **There is none.** The coloured square at the top left of the video (green with lens and scaler, orange or red if one was missing) was removed from the
 shader in v0.78, and with it the `lente y scaler activos` sign that was written above the pill. If the lens, the scaler or the camera do **not** answer, a
 notice hanging below the pill says so (the 3D lens did not respond, the monitor's scaler did not respond, no camera: the weave goes with the factory
-position); with everything in order nothing is painted. The full detail is still in `spatialhub ctl estado` or
+position); with everything in order nothing is painted. The full detail is still in `spatialhub ctl status` or
 `tail -f ~/.local/state/odysseyvk/estado`.
 
 ## The settings panel and the games (v0.84)
@@ -576,7 +576,7 @@ accent (before, green):
 * a line with the keys: `Ctrl+Shift+ 1 the 3D · 3/4 depth · 5/6 output · F1 hides · Esc leaves`.
 
 These left the pill (v0.78): the **network button** (Samsung's is always used, as it is the one that measures best; the loose keys `1` and `2` still change it,
-and `ctl tuning modelo=PATH`), the **Facetracking** row (it informed, it did not command), the scattered key notices and the hardware's sign. The pill keeps
+and `ctl tuning model=PATH`), the **Facetracking** row (it informed, it did not command), the scattered key notices and the hardware's sign. The pill keeps
 its square corners (v0.56); the only curves are the track and the ball.
 
 The **frame generation menu** (since 1.69) comes out on touching the right edge of the screen with the mouse: a vertical panel against it, at the height that was
@@ -632,7 +632,7 @@ are needed; to keep it much less is enough, and it is removed 0.6 s after the pl
 other half. Before, the video's two halves were seen behind the bar, one next to the other. And the strip no longer stays on with videos of a lot of relief: the
 detector matches the two halves up to 12 % of the width (before, 3 %, and a very near object was taken for a bar). `barra_2d = entera` in `serve.conf` goes back to
 the earlier strip (in case some control of a player were missing) and `barra_2d = no` turns it off altogether. To try the detector with captures: `spatialhub
-barra-detect [--filas] FRAME.png …`. With a split video open, `spatialhub ctl barra guardar [N]` asks the viewer to leave N small copies of the frame (518 × 518) in
+barra-detect [--rows] FRAME.png …`. With a split video open, `spatialhub ctl player-bar save [N]` asks the viewer to leave N small copies of the frame (518 × 518) in
 `~/.local/state/odysseyvk/barra/`, to refine the detector with the real player; the log also carries a report every 20 s (`[barra] 20 s: …`).
 
 **When the split video looks double** (v0.83). In a split video the distance between the image and its ghost is the one the video itself puts between its two images
@@ -651,12 +651,12 @@ left fixed with `crosstalk_base = 0,03` in `serve.conf`. (`crosstalk`, the usual
 *headless* mode), with its own state folder and a copy of the settings (`-e FOLDER` keeps them). Nothing appears on the desktop nor is an open 3D session touched, so the weave can be measured (dump, `ODYSSEY_GOLPE`,
 `ODYSSEYVK_FUENTE_PNG`) while watching a video.
 
-To look at the interface without the panel: `ODYSSEYVK_HUD_PNG=/path/output.png spatialhub ctl hud --w 3840 --h 2160 [--legado]` leaves it painted in a file with a
+To look at the interface without the panel: `ODYSSEYVK_HUD_PNG=/path/output.png spatialhub ctl hud --w 3840 --h 2160 [--legacy]` leaves it painted in a file with a
 transparent background (the same CPU painting the card uses), besides measuring that each label fits in its box. `ODYSSEYVK_HUD_RATON=x,y` leaves the pointer at a
 point, `ODYSSEYVK_HUD_RECORDAR=0|1|2` removes, ticks or unticks the checkbox.
 
 The pill is computed in a virtual canvas 1080 px high and scaled with the panel's height, so it keeps the official application's proportions at 3840x2160. It is
-turned off by starting with `--sin-interfaz`, or at any moment with `Ctrl+Shift+F1` (`spatialhub ctl pill off` if another window kept the keyboard). The fine
+turned off by starting with `--no-hud`, or at any moment with `Ctrl+Shift+F1` (`spatialhub ctl pill off` if another window kept the keyboard). The fine
 alignment keys (`3`, `F`, arrows, `PgUp`…) go on working the same.
 
 ### Tracking without the monitor's camera: any webcam as a fallback (since v0.31)
@@ -665,24 +665,24 @@ The good camera is **the monitor's own stereo infrared one** (`3D Stereo Webcam`
 from there comes the eyes' position with an error of few millimetres. If that camera does not appear or is busy, the viewer **uses the first webcam it finds** (an HP
 320 FHD, for example) and measures the head by the size of the face in the frame:
 
-* estimated focal length `f = (0.5·width) / tan(0.5·field)` with the horizontal field the webcam announces (`--track-campo`, `campo =` in `serve.conf`);
-* distance `z = f · face / facewidth`, with `face = 150 mm` from ear to ear (`--track-cara`, `cara =`);
+* estimated focal length `f = (0.5·width) / tan(0.5·field)` with the horizontal field the webcam announces (`--track-fov`, `campo =` in `serve.conf`);
+* distance `z = f · face / facewidth`, with `face = 150 mm` from ear to ear (`--track-face`, `cara =`);
 * `x` and `y` come from the centre of the face's box, in centimetres of the panel.
 
 It is approximate: if someone measures half the face, the distance comes out twice as far, and from there the error in `x`. Even so it still serves to move the relief
 with the head. The tracking is **not offered to be turned on or off**: the pill's `Facetracking` row says which camera feeds it (`3D Studio` the monitor's built-in
-one, `fallback` a separate webcam). The behaviour can be forced with `--track-mono si|no|auto` (`auto` = look at which camera it is: if the name says “stereo”/“3D” or
+one, `fallback` a separate webcam). The behaviour can be forced with `--track-mono yes|no|auto` (`auto` = look at which camera it is: if the name says “stereo”/“3D” or
 the mode is 2× high, the calibrated way is tried; otherwise, the face's).
 
 To check it without sitting in front:
 
 ```
-spatialhub ctl track --mono-simulacro              # the sums, without a camera: it has to say "la cuenta cuadra"
-spatialhub ctl track --dev /dev/video0 --segundos 8  # live: face yes · panel x y z in cm
-spatialhub ctl track --foto frame.jpg --dump annotated.jpg   # a stored frame, without touching the camera
-spatialhub ctl track --segundos 5 --volcar-crudo /tmp/ab     # dumps raw frame + annotated + A/B
-spatialhub ctl track --segundos 20 --grabar DIR              # records the camera as it is (DIR already created)
-spatialhub ctl track --repetir DIR --csv pose.csv [--fino no]   # the same recording through the tracking, without a camera
+spatialhub ctl track --mono-simulated              # the sums, without a camera: it has to say "la cuenta cuadra"
+spatialhub ctl track --dev /dev/video0 --seconds 8  # live: face yes · panel x y z in cm
+spatialhub ctl track --photo frame.jpg --dump annotated.jpg   # a stored frame, without touching the camera
+spatialhub ctl track --seconds 5 --dump-raw /tmp/ab     # dumps raw frame + annotated + A/B
+spatialhub ctl track --seconds 20 --record DIR              # records the camera as it is (DIR already created)
+spatialhub ctl track --repeat DIR --csv pose.csv [--fine no]   # the same recording through the tracking, without a camera
 ```
 
 Since v0.74 the distance does not come from subtracting the eyes YuNet gives in each view (a slow bias of ±4 cm, measured), but from comparing the image of the eyes'
@@ -692,13 +692,13 @@ strip between the two views, and the middle point of the eyes is followed with a
 And the **loose camera, without tracking**, which is what the settings window's Preview checkbox raises when there is no open 3D session (v0.58):
 
 ```
-spatialhub ctl camera-preview --dev /dev/video0 --fps 8 --segundos 60   # what the checkbox raises
+spatialhub ctl camera-preview --dev /dev/video0 --fps 8 --seconds 60   # what the checkbox raises
 ```
 
 It opens the camera in the mode that suits it best (MJPG before YUYV, and nothing above 1920x1200), keeps the raw frame in `~/.local/state/odysseyvk/camara.jpg` eight
 times per second and **gives the camera up**: if a session that wants it appears in `estado` (`camara_pedida = si`), it lets it go and leaves with **code 3**; if its
 standard input is closed —the window that raised it was closed— it leaves too, and if the camera sends no frame in two seconds it says so and leaves with code 1. It
-leaves by itself when `--segundos` runs out. The monitor's camera (`04e8:20d7`) does not admit two open processes, so this is never used at the same time as the
+leaves by itself when `--seconds` runs out. The monitor's camera (`04e8:20d7`) does not admit two open processes, so this is never used at the same time as the
 viewer's tracking: what the window does is turn the child off as soon as the viewer claims the camera.
 
 The live probe closes with the account of why the pose did not come out, which are three different things:
@@ -710,7 +710,7 @@ careos       sin cara 512, cara descartada por los ojos 3, geometria rechazada 7
 (no face; face discarded because of the eyes; geometry rejected; and how many the retry with CLAHE got out.)
 
 The detection recipe is the Mac client's: the view goes into YuNet with **letterbox** (proportion kept, padding 114) instead of squashed, face threshold **0.5**, and if
-the first pass sees nobody it is **retried with CLAHE** (`clipLimit 40`, `tile 8x8`) —it is turned off with `--realce no`, it is only paid on frames without a face—. The
+the first pass sees nobody it is **retried with CLAHE** (`clipLimit 40`, `tile 8x8`) —it is turned off with `--enhance no`, it is only paid on frames without a face—. The
 triangulation admits up to **10 px** of reprojection error (before, 3 px; the Mac one admits 40). Sitting in front, the 8 s probe with the monitor's camera gives **465
 valid poses of 467 frames**, with 0.5-2.1 px of reprojection error and 3.6-4.6 ms of YuNet per frame. Two things to know: the frame arrives as **two 640x480 views side
 by side**, and they have to be cropped with `clone()` (a region of a frame 1280 wide is not contiguous: copying it to flat bytes without cloning mixes the two views and
@@ -746,11 +746,11 @@ To adjust the thresholds without sitting in front of the panel (with a photo fro
 
 ```
 spatialhub text-detect photo.ppm                                  # what it believes is text, in ASCII
-spatialhub text-detect photo.ppm --mapa map.pgm --plano 0.45      # and how the map is left
+spatialhub text-detect photo.ppm --map map.pgm --plane 0.45      # and how the map is left
 ODYSSEYVK_TEXTO_CONTRASTE=45 ODYSSEYVK_TEXTO_FINO=0.20 spatialhub text-detect photo.ppm
 ```
 
-With `--mapa` it writes `mapa-apoyado.pgm` and says how many points it moved and how much; without it, it only prints the grid, row by row. The resting costs some 15 ms in the
+With `--map` it writes `mapa-apoyado.pgm` and says how many points it moved and how much; without it, it only prints the grid, row by row. The resting costs some 15 ms in the
 network's thread, so it does not cut the video.
 
 ### The mouse goes through the viewer (since v0.22)
@@ -765,7 +765,7 @@ Two details:
 * the keyboard stays with the active window. A click on the video takes the focus, and from there the fine keys (`3`, `F`, arrows, `9`/`0`…) command the browser until the pill
   is clicked, which gives the command back to the viewer. `Tab` and `ESC` are still the session's clean exit.
 
-With `--sin-pasar-raton` the window keeps all the clicks again, which was the behaviour up to v0.21. On X11 there are no input regions: the viewer keeps the clicks and says so
+With `--no-mouse-passthrough` the window keeps all the clicks again, which was the behaviour up to v0.21. On X11 there are no input regions: the viewer keeps the clicks and says so
 (`[raton] el compositor no dio wl_compositor: el visor seguira tragando los clics`).
 
 ### The pill always comes back (`PB` key, since v0.23)
@@ -782,7 +782,7 @@ With `--sin-pasar-raton` the window keeps all the clicks again, which was the be
 If the video has the focus, `PB` does not reach the viewer (the active window keeps the keyboard). For the key to work from any window, bind a global shortcut: **System Settings →
 Keyboard shortcuts → Add new… → custom action**, with the command `/usr/local/bin/spatialhub ctl show-viewer` and pressing `Pause` as the trigger. This KWin protocol brings no order to
 activate windows, so the window comes back in sight but without the focus; a click on the pill gives the command back to the viewer. From the console it is tried with `spatialhub ctl
-show-viewer`, and one can play with any window's state in `ctl window [minimizar|aparecer|sobre|debajo|libre|salida DP-4] --uuid …`.
+show-viewer`, and one can play with any window's state in `ctl window [minimize|unminimize|above|below|free|output DP-4] --uuid …`.
 
 ### The viewer comes back in front of the video and without broken graphics (since v0.24)
 
@@ -897,7 +897,7 @@ session off.
 **The place of the outputs is taken care of too** (v0.49). `Panel` reads the `Geometry:` kscreen reports and, if on setting the panel to scale 1 its logical area grows over the monitor next to it, that
 monitor **is moved in the same atomic order** as the mode change and given back on leaving (`[panel] DP-7 pasa a 3840,624` / `[panel] DP-7 devuelta a 2560,624`). Without this the panel's right area was
 seen duplicated on the two screens and KWin changed the size of the video's window in the middle of the session. `ctl panel status` prints each output's place and `ctl panel apply --dry` prints the full
-command, positions included. If you want nothing to be moved: `--sin-despejar` in the viewer or `ODYSSEYVK_LAYOUT=0`. On this computer the panel was already left **at scale 1 for good** and the other
+command, positions included. If you want nothing to be moved: `--no-layout` in the viewer or `ODYSSEYVK_LAYOUT=0`. On this computer the panel was already left **at scale 1 for good** and the other
 monitor on the right, so in a normal session nothing changes.
 
 **Since v0.76 the 3D does not change the panel's scale.** Before, it took it to scale 1 and gave it back on leaving; KWin keeps how each window was in each screen configuration and sets it again on going
@@ -932,7 +932,7 @@ does not appear:
 1. `systemctl --user is-active odysseyvk-serve` → it has to be `active`;
 2. the window has to be **really fullscreen** (not maximised) and its `app_id` must not be in `ignore` (players under XWayland appear as `xwayland` and are ignored by default: take them off the list if you
    want to use them);
-3. in `journalctl`, `[serve] tarjeta puesta por <app_id> | <title>` and then `[serve] tarjeta -> <mode>` have to appear; to try the card without any video: `spatialhub ctl overlay --segundos 8` (it accepts
+3. in `journalctl`, `[serve] tarjeta puesta por <app_id> | <title>` and then `[serve] tarjeta -> <mode>` have to appear; to try the card without any video: `spatialhub ctl overlay --seconds 8` (it accepts
    `--dump CARD.png` to dump it to a file).
 
 If during a session **the image freezes**, the viewer says so in the log and that lets one know whose fault it is:
@@ -943,7 +943,7 @@ If during a session **the image freezes**, the viewer says so in the log and tha
 
 Since 1.48, over a game that gives its depth, the capture is nudged as soon as the image stops with the game drawing (`[captura] the image stopped with the game drawing`).
 
-To look at the stream without opening anything on top: `spatialhub ctl capture-rate --uuid <id> --segundos 10` prints how many frames the compositor sends each second (an ordinary video gives 24-25).
+To look at the stream without opening anything on top: `spatialhub ctl capture-rate --uuid <id> --seconds 10` prints how many frames the compositor sends each second (an ordinary video gives 24-25).
 
 > KWin 6.8 only exposes KDE's own portal (`zkde_screencast_unstable_v1`, version 6). It is what the port uses; there is no Wlr-Fragment-Capture nor ext-image-copy-capture in this compositor.
 
@@ -974,21 +974,21 @@ To look at the stream without opening anything on top: `spatialhub ctl capture-r
     the lens's authentication is lost, which the program does again by itself.
 * On Windows the loop is closed by Samsung's software at another pace: the IR cameras at 60-90 fps and its tracker publishing poses at up to 240 Hz, with the interlacing **15.6 ms ahead** to make up for the camera's
   20.7 ms of delay (`configs/leiasr/tracker-ft_user.ini` in the analysis of that installation). Here the tracking goes at some tens of Hz with a median of 3 + a **One-Euro** filter (v0.60: minimum cutoff 0.6 Hz, β
-  0.01; `ODYSSEYVK_EURO=0` goes back to `--track-suavizado`'s moving average, `ODYSSEYVK_EURO="0,6;0,01"` changes both) and without anticipating anything, so the adjustment is noticed later. The One-Euro was chosen
+  0.01; `ODYSSEYVK_EURO=0` goes back to `--track-smoothing`'s moving average, `ODYSSEYVK_EURO="0,6;0,01"` changes both) and without anticipating anything, so the adjustment is noticed later. The One-Euro was chosen
   with `tools/prueba_euro.cpp`: at 60 cm the weave's phase trembles 0.015 cycles at the centre and 0.033 at the edge (before, 0.034 and 0.066), against a margin of ±0.04 before the red or the blue subpixel slips
   into the eye that is not its own.
 * 2D→3D converter, `serve.conf`'s keys for the depth (v0.64–v0.68; each has its variable `ODYSSEYVK_…` and its entry in `CAMBIOS.md`): `relieve` (scale of the gain; 1.2 ≈ the Hub), `saliencia = si|no` (choosing the
   subject like the Hub; `si` by default), `pivote` (0–0.9: how much the subject comes out of the screen; 0 = on the screen), `relieve_local` (enhancement of the relief inside objects; it yields little), `paralaje`
   (gain of the parallax on moving the head; 0 = off, negative = inverted; over a video, since 1.50, `paralaje_video` in percent, the slider in the relief menu; in the OEM mode, since 1.56, `paralaje_oem`, 150, and `alcance_margen_oem`, 15; over a game in the other modes, since 1.58, `paralaje_juego`, 150, and `alcance_margen_juego`, 15; since 1.68 the strength in Auto, `relieve_fuerza` and `relieve_fuerza_juego`, 100, from 60 to 150, which the relief menu's presets set), `alcance_margen` (since 1.50: how much more reach videos
   have, in percent, 0 to 50; 15 from the factory), `detalle` (enhancement of the subject's sharpness; 0.4 from the factory), `foco_iir` (how long the plane takes to follow the subject). To
-  measure loose photos: `spatialhub depthmap PHOTOS… --sueltas`.
+  measure loose photos: `spatialhub depthmap PHOTOS… --separate`.
 * 2D→3D converter: since v0.89 the **fine edges** go (see above); what follows is valid for `cantos = viejo`. Since v0.62 the map is enlarged **guided by the image** (Windows' `jbu`) instead of with the cubic, so that
   the edges do not come out as a comb. `ODYSSEYVK_JBU=0` goes back to the earlier way; `ODYSSEYVK_JBU_COLOR` (0.06) changes how alike the colour has to be. To try it without a video: `ODYSSEYVK_FUENTE_PNG=frame.png
-  spatialhub test ... --mapa-fijo map.pgm --dump output` (see CAMBIOS v0.62). When the camera works again the real pace is measured (`cameraFps`, `latencyMs`) and adjusted.
+  spatialhub test ... --fixed-map map.pgm --dump output` (see CAMBIOS v0.62). When the camera works again the real pace is measured (`cameraFps`, `latencyMs`) and adjusted.
 * The panel has to be at **scale 1 and normal rotation** during the 3D (the weave needs pixel to pixel); the program changes it and gives it back. If your desktop uses scale 1.5, on leaving it will go back to 1.5.
   (Since v0.76, see above, the desktop's scale is left as it is.)
 * Plasma 6's `kscreen-doctor` does not expose VRR: if you have it on, turn it off in Settings → Display before the 3D (interlacing with a variable rate produces bands).
-* **The legacy mode (v0.57) only exists on the Vulkan path.** With `--gl` the `--legado` flag is accepted and does nothing; the window's *Advanced editing* sheet is not turned off there either, because the OpenGL
+* **The legacy mode (v0.57) only exists on the Vulkan path.** With `--gl` the `--legacy` flag is accepted and does nothing; the window's *Advanced editing* sheet is not turned off there either, because the OpenGL
   viewer does not write `legado` in `estado`. It is left pending, as are the **16 stereo formats** the reference client uses (here we go on with side by side, top and bottom and flat 2D) and the exact curves with
   which that client turns its interface's number into uniforms. What is copied and measured: the fixed uniforms `r = 0.0128535`, `m = 0.05`, `s = 10` (`Sources/OdysseyGL/Renderer.cpp:68-71`) and the pair
   `minimumDepth: 200` / `maximumError: 40` when triangulating the face (`Sources/OdysseyCore/StereoTracking.swift:82`). And a **deliberate** difference: here the legacy mode **does** go on sending the command of the
@@ -1002,13 +1002,13 @@ spatialhub doctor                      # what it sees, what it touches, what is 
 spatialhub weave [--solid] [--out f.png]  # writes a PNG with the weave (it does not touch the panel)
 spatialhub attrs                       # the weave's attributes (to debug the model)
 spatialhub ctl hud --w 1920 --h 1080   # tries the interface without opening a window (atlas, mouse)
-spatialhub ctl estado                  # which network, which card and which numbers the live viewer is using
+spatialhub ctl status                  # which network, which card and which numbers the live viewer is using
 spatialhub ctl tuning fase 0,004       # send the viewer a number without touching the panel
-spatialhub ctl preferencias            # the account of what has been changed (preferencias.log)
+spatialhub ctl preferences            # the account of what has been changed (preferencias.log)
 spatialhub ctl desktop status       # which session the watcher has: none, of video or of the desktop
 spatialhub ctl pill status             # pill set or hidden; `ctl 3d status`, the weave
 spatialhub ctl capture-gl --out p.png  # a real capture of the window, to see the interface without looking at the screen
-spatialhub-workshop --prueba            # the window without a screen: networks with their mark, state, watcher, cameras and their view
+spatialhub-workshop --test            # the window without a screen: networks with their mark, state, watcher, cameras and their view
 spatialhub ctl vkprobe                 # imports KWin's frame and draws it as it is in Vulkan
 spatialhub play clip.mp4 --windowed --no-panel --no-lens --no-scaler --dump chk
                                       # keeps chk-trama.png and chk-origen.png and leaves
@@ -1090,14 +1090,14 @@ Symptom: with a YouTube video open, on choosing a 3D mode the image stays still 
 What it means: KWin only sends the synchronisation notice to the windows that paint. When the browser stops getting it —because the window was covered by our fullscreen layer— its internal compositor stops producing frames,
 and without new frames there is nothing to interlace. **It is not a problem of the viewer's**: with mpv, VLC or similar players the stream is never cut, and with local videos in the browser (1080p and 4K60 tested) neither.
 
-Before touching anything in the browser, check who is broken: `spatialhub ctl capture-rate --uuid <id> --segundos 5` measures the stream with a new connection. On KWin 6.8 that measurement gave **65.6 frames per second** on a window
+Before touching anything in the browser, check who is broken: `spatialhub ctl capture-rate --uuid <id> --seconds 5` measures the stream with a new connection. On KWin 6.8 that measurement gave **65.6 frames per second** on a window
 completely covered by the viewer, so if the notice appears with `flujo: sin estado` or `flujo: paused` the one that is cut is ours, not the browser's (that was the case fixed in v0.24).
 
 It is checked in two seconds, without opening the layer:
 
 ```sh
 spatialhub ctl windows                                  # find the video's window
-spatialhub ctl capture-rate --uuid '{...}' --segundos 5        # frames per second KWin sends
+spatialhub ctl capture-rate --uuid '{...}' --seconds 5        # frames per second KWin sends
 ```
 
 If it shows 0 frames/s with the video playing, the one that stopped painting is the browser. It has a fix on the browser's side:
@@ -1119,7 +1119,7 @@ hitting the player's pause button with the viewer on top, the viewer does it ove
 If the mouse has to be used on the player (changing the quality, looking along the time line), since v0.22 clicking **outside the pill** is enough: the click goes through the viewer and the window behind gets it, which also keeps
 the keyboard. The clean exit is still `Tab` or `ESC`: it closes the session, gives the panel back to 2D and the hub's card appears again.
 
-The viewer does what it can on its side: if the stream is cut it asks for it again and again as long as the session lasts, it does not spend GPU again presenting the same frame (`--siempre` recovers the panel's pace of 120 presents
+The viewer does what it can on its side: if the stream is cut it asks for it again and again as long as the session lasts, it does not spend GPU again presenting the same frame (`--always` recovers the panel's pace of 120 presents
 per second), and if you closed the video's window it leaves by itself and gives the panel back to 2D.
 
 ## Verification without hardware
@@ -1142,12 +1142,12 @@ generate.
 `spatialhub ctl hud --w 1920 --h 1080` checks the interface without opening a window: it builds the font atlas, counts the vertices and sweeps the whole screen every 2 px to check that the mouse hits the button, the slider or the tile it
 should, and then moves the sliders and the buttons.
 
-Vulkan weave against OpenGL weave, the same pattern and the same parameters (`--cpu-patron` so that the source is identical on both paths):
+Vulkan weave against OpenGL weave, the same pattern and the same parameters (`--cpu-pattern` so that the source is identical on both paths):
 
 ```sh
-./build/spatialhub weave --w 1350 --h 900 --cpu-patron --out /tmp/glc      # OpenGL
+./build/spatialhub weave --w 1350 --h 900 --cpu-pattern --out /tmp/glc      # OpenGL
 ./build/spatialhub test --windowed --no-panel --no-lens --no-scaler \
-    --w 900 --h 600 --sin-interfaz --dump /tmp/vkn                        # Vulkan (read back from the GPU)
+    --w 900 --h 600 --no-hud --dump /tmp/vkn                        # Vulkan (read back from the GPU)
 python3 -c "d=[[abs(a-b) for a,b in zip(x,y)] for x,y in zip(__import__('PIL.Image',fromlist=['x']).open('/tmp/glc').convert('RGB').load(),__import__('PIL.Image',fromlist=['x']).open('/tmp/vkn-trama-vulkan.png').convert('RGB').load())]"
 ```
 

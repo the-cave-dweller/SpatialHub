@@ -97,7 +97,7 @@
    the game library, in a translucent card with rounded corners that floats in the centre of the screen, on top of whatever
    there is: the desktop (opened with the system icon) or the 3D video (with the pill's gear; there it is drawn at double
    size because it is seen through the lens). It is the same overlay layer as the card at the edge. Opening it when it is
-   already open closes it. `--juegos` opens it on that tab and `--dump F.png` leaves its drawing in a file. */
+   already open closes it. `--games` opens it on that tab and `--dump F.png` leaves its drawing in a file. */
 static volatile sig_atomic_t g_cierraPanel = 0;
 static void alCerrarPanel(int) { g_cierraPanel = 1; }
 static volatile sig_atomic_t g_wakePanel = 0;   /* (v1.72) the desktop's shortcut, with the panel already open */
@@ -493,21 +493,21 @@ int cmdAjustes(int argc, char **argv) {
   bool padWheel = false, wheelMedia = false, wheelGame = false, wheelVideo3D = false, debugDirect = false, desktopEffectsAsked = false;
   bool wheelFrameGen = false, wheelFpsOn = false, wheelPlacement = false;
   std::string effectsProfile;
-  int pestanaPedida = -1;   /* (v1.25) --pestana N: the one that was open when the panel moved to another screen */
-  int pageFromAsked = -1;   /* (2.2) --desde N: with a page (Efectos, Fondos), where its way back leads */
+  int pestanaPedida = -1;   /* (v1.25) --tab N: the one that was open when the panel moved to another screen */
+  int pageFromAsked = -1;   /* (2.2) --from N: with a page (Efectos, Fondos), where its way back leads */
   std::string volcado, pista, guideWindow;
   bool videoGuide = false;
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
-    if (a == "--games" || a == "--juegos") enJuegos = true;
-    else if (a == "--grande") forzarGrande = true;   /* to try the 3D's size without a video */
-    else if (a == "--desde-pastilla") desdePastilla = true;   /* (v1.16) opened by the gear of the viewer's pill */
-    else if (a == "--mando") fromPad = true;   /* (1.98) opened from the controller: it has it from the start */
+    if (a == "--games") enJuegos = true;
+    else if (a == "--large") forzarGrande = true;   /* to try the 3D's size without a video */
+    else if (a == "--from-pill") desdePastilla = true;   /* (v1.16) opened by the gear of the viewer's pill */
+    else if (a == "--pad") fromPad = true;   /* (1.98) opened from the controller: it has it from the start */
     else if (a == "--guide-window" && i + 1 < argc) guideWindow = argv[++i];
     else if (a == "--guide-video") videoGuide = true;
-    else if (a == "--mando-circular") padWheel = fromPad = true;
+    else if (a == "--pad-wheel") padWheel = fromPad = true;
     else if (a == "--circular-multimedia") wheelMedia = true;
-    else if (a == "--circular-juego") wheelGame = true;
+    else if (a == "--circular-game") wheelGame = true;
     else if (a == "--circular-video-3d") wheelVideo3D = true;
     else if (a == "--circular-framegen") wheelFrameGen = true;
     else if (a == "--circular-fps-on") wheelFpsOn = true;
@@ -520,9 +520,9 @@ int cmdAjustes(int argc, char **argv) {
       effectsProfile = argv[++i];
     }
     else if (a == "--dump" && i + 1 < argc) volcado = argv[++i];
-    else if (a == "--pantalla" && i + 1 < argc) pista = argv[++i];
-    else if (a == "--pestana" && i + 1 < argc) pestanaPedida = std::clamp(std::atoi(argv[++i]), 0, panellayout::kGamepadTab);
-    else if (a == "--desde" && i + 1 < argc) pageFromAsked = std::atoi(argv[++i]);   /* (2.2) and the tab that page was opened from */
+    else if (a == "--output" && i + 1 < argc) pista = argv[++i];
+    else if (a == "--tab" && i + 1 < argc) pestanaPedida = std::clamp(std::atoi(argv[++i]), 0, panellayout::kGamepadTab);
+    else if (a == "--from" && i + 1 < argc) pageFromAsked = std::atoi(argv[++i]);   /* (2.2) and the tab that page was opened from */
   }
   if (effectsProfile.find('/') != std::string::npos) effectsProfile.clear();
   std::signal(SIGTERM, alCerrarPanel);
@@ -2095,7 +2095,7 @@ int cmdAjustes(int argc, char **argv) {
       if (g.tipo == (int)Hud::HitPanelCerrar) {
         g_cierraPanel = 1;
       } else if (g.tipo == (int)Hud::HitPanelVolver) {
-        /* (v1.16) back to the pill: the panel closes and the viewer puts it up again (what `ctl capa mostrar` does) */
+        /* (v1.16) back to the pill: the panel closes and the viewer puts it up again (what `ctl pill show` does) */
         std::string e;
         if (!ajuste::escribir(std::map<std::string, double>(), std::string(), {{"capa", "mostrar"}}, &e))
           std::fprintf(stderr, "[ajustes] volver a la pastilla: %s\n", e.c_str());
@@ -2185,8 +2185,8 @@ int cmdAjustes(int argc, char **argv) {
             const std::string pest = std::to_string(st.pestana), from = std::to_string(st.pageFrom);
             /* (1.98) with the controller, the new one takes it again (Rodolfo: «al cambiar monitor pierdes foco»), once the A that chose the
                screen is let go: the descriptors close on exec, and that A's release reached the game */
-            std::vector<char *> av = {exe, (char *)"--pantalla", (char *)conector.c_str(), (char *)"--pestana", (char *)pest.c_str(), (char *)"--desde", (char *)from.c_str()};
-            if (padHere) av.push_back((char *)"--mando");
+            std::vector<char *> av = {exe, (char *)"--output", (char *)conector.c_str(), (char *)"--tab", (char *)pest.c_str(), (char *)"--from", (char *)from.c_str()};
+            if (padHere) av.push_back((char *)"--pad");
             if (desktopEffectsAsked && st.pestana == 5) av.push_back((char *)"--desktop-effects");
             if (!effectsProfile.empty()) av.insert(av.end(), {(char *)"--effects-profile", effectsProfile.data()});
             if (!guideWindow.empty()) av.insert(av.end(), {(char *)"--guide-window", guideWindow.data()});

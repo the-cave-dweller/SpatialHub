@@ -592,7 +592,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
   if (stat(path.c_str(), &stt) != 0) {
     if (err)
       *err = "no esta el modelo de profundidad en " + path +
-             "\n    la red abierta se baja con: odysseyvk ctl net download [fp32] (o su casilla en la pestana 3D)";
+             "\n    la red abierta se baja con: spatialhub ctl net download [fp32] (o su casilla en la pestana 3D)";
     return false;
   }
 #ifdef HAVE_ORT
@@ -791,7 +791,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
         std::printf("[conversor] por la CPU se usa la FP32 (%s): la FP16 alli va unas 5 veces mas lenta\n", rutaRedVieja().c_str());
         path = rutaRedVieja();
       } else {
-        std::printf("[conversor] por la CPU la FP32 iria unas 5 veces mas rapida: odysseyvk ctl net download fp32\n");
+        std::printf("[conversor] on the CPU the FP32 one would be about 5 times faster: spatialhub ctl net download fp32\n");
       }
       std::fflush(stdout);
     }
@@ -2301,7 +2301,7 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
     /* (v1.13) In the middle of the frame, only a real line; and in the bands, lower blocks. MEASURED with Cyberpunk's dump
        (third person on a motorbike, a city with signs): 23.2 % of the frame was rested, 16.9 % outside the bands (façades,
        the railing, the rider's torso) and the rider and the bike came out in flat strips. In the bench of photos
-       (`texto-detect --secuencia`, each one still for 4 maps) everything marked in the middle was false: a T-shirt's print,
+       (`texto-detect --sequence`, each one still for 4 maps) everything marked in the middle was false: a T-shirt's print,
        a microphone, a guitar's neck; real subtitles fall in the bands. In the middle: a BLOCK (the marked cells that touch,
        forgiving one gap cell between words) stays if its box is a line: 3 rows at most, 6 columns or more and twice as wide
        as high (cell by cell was not enough: inside a large blob, the cells of its thin border passed for a line). And if
@@ -2594,7 +2594,7 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
     }
     /* The veto's memory (v1.12). In motion one map in which the hand covers strings is enough for that piece of neck to
        pass for text again and be rested on the screen, and to be released in the next: the frets flickered between two
-       separations. MEASURED with 20 s of Rodolfo's video at 6 maps per second (`texto-detect --secuencia`): without memory,
+       separations. MEASURED with 20 s of Rodolfo's video at 6 maps per second (`texto-detect --sequence`): without memory,
        22 of 120 maps with more than 2 % rested and 10 jumps of more than 3 points between consecutive maps. What once came
        out as strings is still vetoed while its mark does not fall below 0.25: it wears off 5 % per map (some 4.5 s at 6
        maps per second). */

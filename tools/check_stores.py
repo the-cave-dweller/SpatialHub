@@ -195,7 +195,7 @@ class Stores(unittest.TestCase):
         written = json.loads(first["written"])
         content = yml.read_text()
         for text in ["--user", "user-wrapper", "ENABLE_MAKO=1", "NEURAL_FORGE_ENABLE=1",
-                     "odysseyvk juego", "ODYSSEYVK_GAME_ID=lutris:42"]:
+                     "spatialhub game", "ODYSSEYVK_GAME_ID=lutris:42"]:
             self.assertIn(text, content)
         self.assertNotIn("gamescope_game_res:", content)
         self.assertTrue(self.call("settings", "lutris:42", "native", first["written"])["current"])
@@ -233,12 +233,12 @@ class Stores(unittest.TestCase):
         env, wrapper, user = h["wrapperOptions"]
         self.assertEqual(env["exe"], "env")
         self.assertIn("ENABLE_MAKO=1 NEURAL_FORGE_ENABLE=1", env["args"])
-        self.assertEqual(wrapper, {"exe": "odysseyvk", "args": "juego"})
+        self.assertEqual(wrapper, {"exe": "spatialhub", "args": "game"})
         self.assertEqual(user, user_wrapper)
         f = json.loads(faugus_file.read_text())[0]
         self.assertEqual(f["game_arguments"], "--original --fixture")
         self.assertIn("user-wrapper gamescope -f --force-grab-cursor -r 60 -- env ENABLE_MAKO=1 "
-                      "NEURAL_FORGE_ENABLE=1 ODYSSEYVK_GAME_ID=faugus:demo odysseyvk juego", f["launch_arguments"])
+                      "NEURAL_FORGE_ENABLE=1 ODYSSEYVK_GAME_ID=faugus:demo spatialhub game", f["launch_arguments"])
 
     def test_direct_account_id_from_offline_cache(self):
         for store in ("epic", "gog", "amazon"):

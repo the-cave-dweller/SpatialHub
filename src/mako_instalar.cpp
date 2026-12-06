@@ -1,4 +1,4 @@
-/* (v1.18) the installation of MAKO FG, MAKO's generator (see mako.h): `odysseyvk mako instalar`.
+/* (v1.18) the installation of MAKO FG, MAKO's generator (see mako.h): `spatialhub mako install`.
    Rodolfo: «offer an install button» and «quiero que tu controles a mako, no quiero tener que ver con su ui».
 
    Each file of the pinned Hugging Face revision is downloaded with a separate `curl` (https only, also in the redirects to

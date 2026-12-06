@@ -8,7 +8,7 @@ DLSS gets; its dump (`neural-forge-cli shmctl dump-cache --holds 2`) leaves it i
 that same frame's colour. This puts it against our network's:
 
   python3 tools/comparar-profundidad.py ~/.local/share/neural-forge/captures/preupscale-cache-<ms>
-          [--hold N] [--salida FOLDER] [--relieve 50] [--gpu 1]
+          [--hold N] [--salida FOLDER] [--relief 50] [--gpu 1]
 
 1. The dump's colour (linear HDR, at the render resolution) is tone mapped to a normal image and
    taken to 3840x2160 (with bars if it is not 16:9).
@@ -21,7 +21,7 @@ that same frame's colour. This puts it against our network's:
    (Ctrl+Shift+9).
 4. The game's screen plane is put on the same thing the network chose (the median of the game's
    depth where the network falls on its plane), so that the two views compare equally.
-5. The two maps go through the SAME path (--mapa-fijo, with the image as the edges' guide): the
+5. The two maps go through the SAME path (--fixed-map, with the image as the edges' guide): the
    depth view and the left eye's view (probe 16) of each one.
 6. It outputs `comparacion.png` (the maps, the depth views and a crop of the two left eyes on the
    game's most marked edge) and `resumen.txt` with the numbers.
@@ -129,7 +129,7 @@ def visor(casa, salida, nombre, entorno, args, gpu):
     env = [f"HOME={casa}", f"XDG_CONFIG_HOME={casa}/.config", f"ODYSSEYVK_GPU={gpu}",
            "ODYSSEYVK_FUENTE_VIVA=1", "ODYSSEYVK_VOLCADO_CUADRO=150"] + entorno
     orden = [APARTE, "-t", "60", "-e", os.path.join(salida, "estado")] + env + ["--"] + args + \
-            ["--sin-interfaz", "--dump", os.path.join(salida, nombre)]
+            ["--no-hud", "--dump", os.path.join(salida, nombre)]
     r = subprocess.run(orden, capture_output=True, text=True)
     reg = r.stdout + r.stderr
     with open(os.path.join(salida, nombre + ".log"), "w") as f:
@@ -152,7 +152,7 @@ def main():
     p.add_argument("volcado")
     p.add_argument("--hold", type=int, default=-1, help="que cuadro del volcado (de fabrica, el del medio)")
     p.add_argument("--salida", default=None)
-    p.add_argument("--relieve", type=float, default=50.0)
+    p.add_argument("--relief", type=float, default=50.0)
     p.add_argument("--gpu", default=os.environ.get("ODYSSEYVK_GPU", "1"))
     a = p.parse_args()
     salida = os.path.abspath(a.salida or os.path.join(a.volcado, "odysseyvk-comparacion"))
@@ -181,7 +181,7 @@ def main():
           f"Z {'invertida' if invertida else 'normal'} ({motivo}) · cielo {100 * cielo:.1f} %")
     # 1) the network on this frame: its map, its plane and its depth view
     reg = visor(casa, salida, "red", [f"ODYSSEYVK_FUENTE_PNG={cuadro4k}", "ODYSSEYVK_VER_PROFUNDIDAD=1"],
-                ["--conver"], a.gpu)
+                ["--convert"], a.gpu)
     planos = re.findall(r"apoyo (\d+)% del rango", reg)
     plano_red = int(planos[-1]) / 100.0 if planos else 0.5
     mapa_red = leer_pgm(os.path.join(salida, "red-profundidad.pgm"))
@@ -198,7 +198,7 @@ def main():
 
     # 3) the two maps through the same path
     comun = [f"ODYSSEYVK_FUENTE_PNG={cuadro4k}", f"ODYSSEYVK_GUIA_PNG={cuadro4k}"]
-    fijo = lambda mapa, plano: ["--mapa-fijo", mapa, "--apoyo", f"{plano:.4f}", "--relieve", f"{a.relieve:g}"]
+    fijo = lambda mapa, plano: ["--fixed-map", mapa, "--support-plane", f"{plano:.4f}", "--relief", f"{a.relieve:g}"]
     visor(casa, salida, "juego-vista", comun + ["ODYSSEYVK_VER_PROFUNDIDAD=1"],
           fijo(os.path.join(salida, "juego.pgm"), plano_juego), a.gpu)
     visor(casa, salida, "juego-ojo", comun + ["ODYSSEYVK_PRUEBA=16"],

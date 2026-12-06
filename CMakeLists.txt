@@ -512,7 +512,7 @@ configure_file(capa/VkLayer_odysseyvk_capa.json.in ${CMAKE_BINARY_DIR}/capa/inst
 configure_file(capa/VkLayer_odysseyvk_contador.json.in ${CMAKE_BINARY_DIR}/capa/instalada/VkLayer_odysseyvk_contador.json @ONLY)
 configure_file(capa/VkLayer_odysseyvk_mako_contado.json ${CMAKE_BINARY_DIR}/capa/instalada/VkLayer_odysseyvk_mako_contado.json COPYONLY)
 install(TARGETS VkLayer_odysseyvk_capa LIBRARY DESTINATION lib/odysseyvk)
-# (v1.18) the earlier versions (tools/versiones.sh): `odysseyvk volver` calls it from here with pkexec
+# (v1.18) the earlier versions (tools/versiones.sh): `spatialhub rollback` calls it from here with pkexec
 install(PROGRAMS tools/versiones.sh tools/install-mako.sh tools/install-native.sh tools/distro-tag.sh DESTINATION lib/odysseyvk)
 # (v1.64) the one that passes the viewer the permission for the queue's priority (src/linux/priority.cpp; install.sh gives it to it)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -523,9 +523,9 @@ endif()
 install(TARGETS odysseyvk RUNTIME DESTINATION bin)
 
 # --- (v1.16) the settings panel, light -------------------------------------------------------------------
-# The same panel as `odysseyvk ajustes`, in an executable that only links its own (Wayland, FreeType, libjpeg, xkbcommon,
+# The same panel as `spatialhub settings`, in an executable that only links its own (Wayland, FreeType, libjpeg, xkbcommon,
 # sd-bus): without onnxruntime, OpenCV, mpv or ffmpeg, which loaded ~45 ms on each opening. Whoever opens the panel uses
-# it if it is next to `odysseyvk`; otherwise, `odysseyvk ajustes`.
+# it if it is next to `spatialhub`; otherwise, `spatialhub settings`.
 if(WAYLAND_CLIENT_FOUND)
   add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp src/vkui.cpp src/video_previews.cpp src/preferencias.cpp src/monitor.cpp
                  src/integraciones.cpp src/stores.cpp src/accounts.cpp src/json_mini.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/service.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT}/compositor_card.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
@@ -582,12 +582,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set_target_properties(odysseyvk PROPERTIES OUTPUT_NAME spatialhub)
   set(launcher_dir "${CMAKE_CURRENT_BINARY_DIR}/launchers")
   file(MAKE_DIRECTORY "${launcher_dir}")
-  function(install_command_alias alias command)
-    file(CREATE_LINK "${command}" "${launcher_dir}/${alias}" SYMBOLIC)
-    install(PROGRAMS "${launcher_dir}/${alias}" DESTINATION bin)
-  endfunction()
-
-  install_command_alias(odysseyvk spatialhub)
+  # Commands are English only. The one legacy name left is a hidden link for launch options and user units written by
+  # 2.6.27 and earlier (`odysseyvk juego`, `odysseyvk serve`): the program rewrites those on its first run and the link
+  # goes in the next minor version. The panel and workshop aliases are gone.
+  file(CREATE_LINK spatialhub "${launcher_dir}/odysseyvk" SYMBOLIC)
+  install(PROGRAMS "${launcher_dir}/odysseyvk" DESTINATION bin)
   if(TARGET odysseyvk-panel)
     set_target_properties(odysseyvk-panel PROPERTIES OUTPUT_NAME spatialhub-panel)
   else()
@@ -596,7 +595,6 @@ exec "$(dirname "$0")/spatialhub" settings "$@"
 ]=])
     install(PROGRAMS "${launcher_dir}/spatialhub-panel" DESTINATION bin)
   endif()
-  install_command_alias(odysseyvk-panel spatialhub-panel)
 
   if(TARGET odysseyvk-ajustes)
     set_target_properties(odysseyvk-ajustes PROPERTIES OUTPUT_NAME spatialhub-workshop)
@@ -607,7 +605,6 @@ exit 1
 ]=])
     install(PROGRAMS "${launcher_dir}/spatialhub-workshop" DESTINATION bin)
   endif()
-  install_command_alias(odysseyvk-ajustes spatialhub-workshop)
 endif()
 
 install(FILES udev/70-odysseyvk.rules DESTINATION /etc/udev/rules.d)
@@ -624,7 +621,7 @@ install(FILES "${lockscreen_link_dir}/${lockscreen_package}" DESTINATION share/p
 # the default calibration (src/calib.cpp): one unit's, for whoever has not read their own
 install(FILES calib/3DStackCorrection_A.png calib/3DStackCorrection_B.png calib/SR+CALCAM.bin calib/SR+CALET.bin
         DESTINATION share/odysseyvk/calib)
-# the screen tests (v1.63): `odysseyvk screentest`
+# the screen tests (v1.63): `spatialhub screentest`
 install(PROGRAMS tools/screentest.sh DESTINATION share/odysseyvk/screentest)
 install(FILES assets/screentest/bars.png assets/screentest/letters.png assets/screentest/phase-left.png assets/screentest/phase-right.png
               assets/screentest/zones-left.png assets/screentest/zones-right.png

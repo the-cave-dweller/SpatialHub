@@ -969,7 +969,7 @@ bool lanzarOrden(const std::vector<std::string> &args, std::string *err) {
     for (int fd = 3; fd < 1024; fd++) ::close(fd);
     std::vector<char *> av;
     av.push_back((char *)bin.c_str());
-    av.push_back((char *)"efectos");
+    av.push_back((char *)"effects");
     for (const std::string &a : args) av.push_back((char *)a.c_str());
     av.push_back(nullptr);
     ::execvp(bin.c_str(), av.data());

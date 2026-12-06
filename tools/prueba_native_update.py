@@ -74,7 +74,7 @@ def check(runtime, scratch, distro, variant):
     release.write_text(json.dumps({"tag_name": TAG, "assets": contents}))
     urls = folder / "urls"
     result = subprocess.run(
-        [str(runtime), "update", "--solo-bajar"], capture_output=True, text=True, timeout=15,
+        [str(runtime), "update", "--download-only"], capture_output=True, text=True, timeout=15,
         env={
             "PATH": f"{scratch / 'bin'}:/usr/bin:/bin",
             "HOME": str(folder),
