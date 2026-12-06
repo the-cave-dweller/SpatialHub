@@ -52,7 +52,9 @@ def session(missing):
                 if trial.poll() is None:
                     trial.kill()
         assert len(changes) == (0 if missing else 4), changes
-        assert all("writeConfig('Volume', 83)" in s and "writeConfig('Sound'," in s for s in changes), changes
+        # The sound comes on at the starting level; the slider only shows with it, and sets 83.
+        assert all("writeConfig('Sound'," in s for s in changes), changes
+        assert ["writeConfig('Volume', 83)" in s for s in changes] == [False, True, True, True][:len(changes)], changes
         print(f"PlasmaShell received {len(changes)} audio-only updates.")
     finally:
         plasma.remove_from_connection()

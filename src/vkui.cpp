@@ -2791,7 +2791,7 @@ void Hud::drawSidePreview(int vw, int vh, const std::string &file, const std::st
   }
   if (wanted && file != sideFile_) sidePrev_ = sideFile_, sideFile_ = file, sideSwap_ = tAnim_;
   if (wanted) sideTitle_ = title;
-  const double since = tAnim_ - sideSwap_;
+  const double since = tAnim_ >= sideSwap_ ? tAnim_ - sideSwap_ : 1.0;   /* a clock set back (the tests' own): as if long ago */
   const float mix = sidePrev_.empty() || !animar_ ? 1.0f : std::clamp((float)(since / 0.20), 0.0f, 1.0f);
   if (mix >= 1.0f) sidePrev_.clear();
   const bool rested = !animar_ || since >= 0.15;

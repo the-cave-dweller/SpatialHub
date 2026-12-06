@@ -44,6 +44,19 @@ int main(int argc, char **argv) {
     std::this_thread::sleep_for(10ms);
   if (!cache.unavailable("/missing/video.mp4")) return fail("missing clip did not settle");
   cache.clear();
-  std::puts("PASS: motion preview, immutable thumbnails, short portrait, SBS left eye, cancellation");
+  // The preview beside the column: a cache of larger clips that keeps few of them.
+  media::PreviewCache large(960, 540, 2);
+  if (large.peek(argv[1])) return fail("peek asked for a clip");
+  std::shared_ptr<const media::PreviewClip> wide;
+  const auto until = std::chrono::steady_clock::now() + 12s;
+  while ((!(wide = large.lookup(argv[1], true)) || wide->frames.size() < 6) && std::chrono::steady_clock::now() < until)
+    std::this_thread::sleep_for(12ms);
+  if (!wide || wide->width != 960 || wide->height != 540 || wide->frames.front().size() != 960u * 540u * 4u) return fail("wrong large clip");
+  if (large.peek(argv[1]) != wide) return fail("peek does not return what is there");
+  if (still->width != 240 || still->height != 136) return fail("the thumbnails changed size");
+  large.lookup(argv[3], true);
+  large.lookup(argv[2], false);
+  if (large.peek(argv[1])) return fail("the large cache kept more clips than its capacity");
+  std::puts("PASS: motion preview, immutable thumbnails, short portrait, SBS left eye, cancellation, large clips");
   return 0;
 }

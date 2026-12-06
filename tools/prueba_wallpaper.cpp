@@ -224,6 +224,11 @@ int main() {
         "each monitor's, there and back");
   CHECK(!parse("k\t1\tsnow\t\t1\t0\t").at("k").on, "what moves is not a wallpaper");
   CHECK(isVideo("a.MP4") && isVideo("b.webm") && !isVideo("c.jpg") && !isVideo(".mp4") && !isVideo("mp4"), "what is a video");
+  /* (2.6.17) what the lists call a video: without the extension, and without the id yt-dlp leaves (eleven of its characters between brackets) */
+  CHECK(title("/v/Wallpapers/Aurora boreal 4K [a1B2c3D4e5F].mp4") == "Aurora boreal 4K" && title("/v/Reef - 3D SBS [Qw3_r5-y7Ui].webm") == "Reef - 3D SBS", "a video's name, without the download's id");
+  CHECK(title("/v/Lluvia.mkv") == "Lluvia" && title("Olas [2024].mp4") == "Olas [2024]" && title("/v/[a1B2c3D4e5F].mp4") == "[a1B2c3D4e5F]" &&
+        title("/v/Tokio [a1B2c3D4e5!].mp4") == "Tokio [a1B2c3D4e5!]" && title("/v/.mp4") == ".mp4",
+        "only the id is taken away, and a name is never left empty");
   CHECK(namedStereo("Deep sea 3D SBS.mp4") && namedStereo("x_HSBS_1080p.mkv") && namedStereo("Reef (side-by-side) 4K.webm") && !namedStereo("absbsolute.mp4") && !namedStereo("3D render.mp4"),
         "two images side by side, by its name");
   c.mode = kVideo, c.file = "/v/sbs folder/plain.mp4", c.stereo = 0;
