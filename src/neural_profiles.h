@@ -1,0 +1,186 @@
+/* neural_profiles.h — (2.6.33) named profiles of Efectos › Renderizado neuronal, per game and for all games.
+
+   Rodolfo: «debe mostrarse una parte para editar en vivo y guardar perfiles por juego, cuando esté implementado, o si se
+   puede de Neural Forge igual, mejor». The section already edits live (Neural Forge through its command line, ours through
+   the settings file the layer reads once a second); this is the other half: what a page shows, kept under a name and put
+   back later. The same for both places the model runs in:
+
+       ~/.config/spatialhub/plugins/neural/profiles/<backend>/<owner>/<name>.conf
+
+   `backend`: «spatialhub» (our own renderer's settings, neural_plugin_ctl.h) or «neural-forge» (a snapshot of the settings of
+   Neural Forge's that the section edits, put back through its command line, one change per value that differs: its own
+   `profile` command keeps one list for the running game only, not one per game). `owner`: a game's id, or «default» for
+   the profiles every game can load. A file is lines of `key = value`.
+
+   A profile is a look, not a switch: it does not carry whether the model is on, nor where it runs. No process is started
+   here: applying a Neural Forge profile is the caller's (nfctl::change), which this header only tells what to send. */
+#pragma once
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <dirent.h>
+#include <fstream>
+#include <functional>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace neuralprofiles {
+
+using Values = std::vector<std::pair<std::string, std::string>>;
+
+constexpr const char *kOurs = "spatialhub";
+constexpr const char *kForge = "neural-forge";
+constexpr const char *kEveryone = "default";
+
+inline std::string trimmed(const std::string &s) {
+  const size_t a = s.find_first_not_of(" \t\r\n");
+  if (a == std::string::npos) return {};
+  return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+}
+/* the name as it is kept, or empty if it will not do: up to 40 bytes, no path or list separators, no dots, nothing unseen */
+inline std::string cleanName(const std::string &typed) {
+  const std::string n = trimmed(typed);
+  if (n.empty() || n.size() > 40) return {};
+  for (unsigned char c : n)
+    if (c < 0x20 || c == 0x7f || c == '/' || c == '\\' || c == ':' || c == '.' || c == '|') return {};
+  return n;
+}
+/* a game's id or «default»: digits, letters, - and _ (another store's ids carry them) */
+inline bool validOwner(const std::string &owner) {
+  if (owner.empty() || owner.size() > 96) return false;
+  for (unsigned char c : owner)
+    if (!(std::isalnum(c) || c == '-' || c == '_')) return false;
+  return true;
+}
+
+/* the owner of a page's profiles: the game's id made safe for a folder's name, or «default» for the page of all games */
+inline std::string ownerOf(const std::string &game) {
+  if (game.empty()) return kEveryone;
+  std::string o;
+  for (unsigned char c : game) o += std::isalnum(c) || c == '-' || c == '_' ? (char)c : '_';
+  return o.substr(0, 96);
+}
+
+inline std::string root() {
+  const char *x = std::getenv("XDG_CONFIG_HOME");
+  const char *h = std::getenv("HOME");
+  return (x && x[0] == '/' ? std::string(x) : std::string(h ? h : "") + "/.config") + "/spatialhub/plugins/neural/profiles";
+}
+inline std::string dir(const std::string &backend, const std::string &owner) { return root() + "/" + backend + "/" + owner; }
+inline std::string path(const std::string &backend, const std::string &owner, const std::string &name) { return dir(backend, owner) + "/" + name + ".conf"; }
+
+inline Values parse(const std::string &text) {
+  Values out;
+  std::istringstream f(text);
+  std::string line;
+  while (std::getline(f, line)) {
+    line = trimmed(line);
+    const size_t eq = line.find('=');
+    if (line.empty() || line[0] == '#' || eq == std::string::npos) continue;
+    const std::string k = trimmed(line.substr(0, eq));
+    if (!k.empty()) out.push_back({k, trimmed(line.substr(eq + 1))});
+  }
+  return out;
+}
+inline std::string text(const Values &values) {
+  std::string out;
+  for (const auto &[k, v] : values) out += k + " = " + v + "\n";
+  return out;
+}
+
+/* the saved names, in alphabetical order */
+inline std::vector<std::string> list(const std::string &backend, const std::string &owner) {
+  std::vector<std::string> names;
+  if (!validOwner(owner)) return names;
+  if (DIR *d = ::opendir(dir(backend, owner).c_str())) {
+    while (const dirent *e = ::readdir(d)) {
+      const std::string f = e->d_name;
+      if (f.size() > 5 && f.compare(f.size() - 5, 5, ".conf") == 0 && cleanName(f.substr(0, f.size() - 5)) == f.substr(0, f.size() - 5))
+        names.push_back(f.substr(0, f.size() - 5));
+    }
+    ::closedir(d);
+  }
+  std::sort(names.begin(), names.end());
+  return names;
+}
+inline bool save(const std::string &backend, const std::string &owner, const std::string &name, const Values &values, std::string *err = nullptr) {
+  if (!validOwner(owner) || cleanName(name) != name) {
+    if (err) *err = "name";
+    return false;
+  }
+  const std::string folder = dir(backend, owner), file = path(backend, owner, name), tmp = file + ".tmp";
+  for (size_t i = 1; i <= folder.size(); i++)
+    if (i == folder.size() || folder[i] == '/') ::mkdir(folder.substr(0, i).c_str(), 0755);
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    f << text(values);
+    if (!f) {
+      if (err) *err = tmp;
+      return false;
+    }
+  }
+  if (std::rename(tmp.c_str(), file.c_str()) != 0) {
+    if (err) *err = file;
+    return false;
+  }
+  return true;
+}
+inline bool load(const std::string &backend, const std::string &owner, const std::string &name, Values *out) {
+  if (!validOwner(owner) || cleanName(name) != name) return false;
+  std::ifstream f(path(backend, owner, name), std::ios::binary);
+  if (!f) return false;
+  std::ostringstream ss;
+  ss << f.rdbuf();
+  *out = parse(ss.str());
+  return true;
+}
+inline bool remove(const std::string &backend, const std::string &owner, const std::string &name) {
+  return validOwner(owner) && cleanName(name) == name && ::unlink(path(backend, owner, name).c_str()) == 0;
+}
+/* false if `to` is taken, or will not do */
+inline bool rename(const std::string &backend, const std::string &owner, const std::string &from, const std::string &to) {
+  if (!validOwner(owner) || cleanName(from) != from || cleanName(to) != to || from == to) return false;
+  if (::access(path(backend, owner, to).c_str(), F_OK) == 0) return false;
+  return std::rename(path(backend, owner, from).c_str(), path(backend, owner, to).c_str()) == 0;
+}
+
+/* Neural Forge: the settings a profile carries, which are the ones the section edits (the model's switch is not one) */
+inline const std::vector<std::string> &forgeKeys() {
+  static const std::vector<std::string> k = {"placement",        "network",       "intensity",     "local_tone",   "local_structure", "skin_structure",
+                                             "style",            "preupscale_scale", "working_scale", "passes",    "model_interval",  "auto_mask",
+                                             "mask_sky",         "mask_dark",     "mask_motion",   "hud_detect",   "ghost_guard",     "hold_frame",
+                                             "sharpen_cas",      "clarity_strength", "compare_mode", "compare_split", "compare_swap"};
+  return k;
+}
+/* what a page shows now, as a profile: `now` gives a setting's value in effect (empty: Neural Forge has none saved) */
+inline Values forgeSnapshot(const std::function<std::string(const std::string &)> &now) {
+  Values out;
+  for (const std::string &k : forgeKeys())
+    if (const std::string v = now(k); !v.empty()) out.push_back({k, v});
+  return out;
+}
+/* what to send to put a profile back: its values that differ from what is in effect, in the profile's order. Numbers are
+   compared as numbers («1» and «1.0» are the same setting) */
+inline Values forgeChanges(const Values &profile, const std::function<std::string(const std::string &)> &now) {
+  Values out;
+  const auto same = [](const std::string &a, const std::string &b) {
+    if (a == b) return true;
+    char *ea = nullptr, *eb = nullptr;
+    const double x = std::strtod(a.c_str(), &ea), y = std::strtod(b.c_str(), &eb);
+    return ea != a.c_str() && eb != b.c_str() && *ea == '\0' && *eb == '\0' && x == y;
+  };
+  for (const auto &[k, v] : profile) {
+    if (v.empty() || std::find(forgeKeys().begin(), forgeKeys().end(), k) == forgeKeys().end()) continue;   /* a file edited by hand */
+    if (!same(v, now(k))) out.push_back({k, v});
+  }
+  return out;
+}
+
+}  // namespace neuralprofiles

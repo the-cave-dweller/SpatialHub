@@ -1994,6 +1994,8 @@ T = {
 "Complemento de SpatialHub": ("SpatialHub plugin", "Module de SpatialHub", "SpatialHub-Plugin", "SpatialHub 插件", "SpatialHub のプラグイン"),
 "Se aplica al volver a abrir el juego. Neural Forge queda fuera de ese juego.": ("It applies the next time the game is opened. Neural Forge stays out of that game.", "S'applique à la prochaine ouverture du jeu. Neural Forge reste hors de ce jeu.", "Gilt beim nächsten Start des Spiels. Neural Forge bleibt aus diesem Spiel heraus.", "下次打开游戏时生效。Neural Forge 不会进入该游戏。", "次にゲームを開いたときに適用されます。そのゲームでは Neural Forge は使われません。"),
 "Antes de DLSS, sobre la imagen que le entra, al tamaño de render; después, sobre lo que saca, antes del HUD.": ("Before DLSS, on the picture that goes into it, at render size; after it, on what comes out, before the HUD.", "Avant DLSS, sur l'image qui y entre, à la taille de rendu ; après, sur ce qui en sort, avant le HUD.", "Vor DLSS auf dem Bild, das hineingeht, in Rendergröße; danach auf dem, was herauskommt, vor dem HUD.", "DLSS 之前：处理输入给它的画面，按渲染分辨率；之后：处理它的输出，在 HUD 之前。", "DLSS の前では入力される映像にレンダリング解像度で、後ではその出力に、HUD の前で処理します。"),
+"Pone aquí sus valores": ("Puts its values here", "Applique ici ses valeurs", "Übernimmt seine Werte hier", "在此应用其数值", "その値をここに適用します"),
+"Escribe un nombre y pulsa Intro: guarda estos ajustes tal como están": ("Type a name and press Enter: it saves these settings as they are", "Saisissez un nom et appuyez sur Entrée : enregistre ces réglages tels quels", "Namen eingeben und Enter drücken: speichert diese Einstellungen, wie sie sind", "输入名称并按回车：按当前状态保存这些设置", "名前を入力して Enter：これらの設定を現在のまま保存します"),
 }
 
 from traducciones_ru import RU

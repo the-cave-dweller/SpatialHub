@@ -64,6 +64,7 @@ extern char **environ;
 #include "neural_forge_ctl.h"   /* (2.6.22) Efectos → Renderizado neuronal: Neural Forge's settings */
 #include "neural_model.h"       /* (2.6.22) and the model the user extracted */
 #include "neural_plugin_ctl.h"  /* (2.6.31) SpatialHub's own neural rendering inside the game */
+#include "neural_profiles.h"    /* (2.6.33) and the section's named profiles */
 #include "util.h"
 #include "compositor_card.h"   /* (2.6.20) the card KWin composites on */
 #include "json_mini.h"
@@ -3146,7 +3147,9 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     return true;
   }
   /* (1.98) and the code of a store's sign in (accounts.h) */
-  if (que == "perfil" || que.rfind("perfil_juego:", 0) == 0 || que == "app" || que == "games_search" || que.rfind("account_code_", 0) == 0) {
+  /* (2.6.33) and the name of a profile of the neural rendering section (neural_profiles.h) */
+  if (que == "perfil" || que.rfind("perfil_juego:", 0) == 0 || que.rfind("perfil_neural:", 0) == 0 || que == "app" || que == "games_search" ||
+      que.rfind("account_code_", 0) == 0) {
     g_edit = Edicion{};
     g_edit.id = "integ:" + que;
     if (aviso) *aviso = idioma::tr("escribe y pulsa Intro para guardarlo (Esc lo deja como estaba)");
@@ -3464,6 +3467,19 @@ std::string sharedEffectProfiles(const std::string &target) {
   return target == efectos::kVideos || target == efectos::kDesktop ? target : std::string{};
 }
 }
+/* (2.6.33) Efectos › Renderizado neuronal: is SpatialHub's own renderer the one a page edits (neural_plugin_ctl.h)? Else it
+   is Neural Forge's settings the page shows */
+static bool neuralPageIsOurs(const std::string &game) {
+  return !neuralown::installedLibrary().empty() && neuralown::read(game).enabled;
+}
+/* what a page shows now, kept under a name (neural_profiles.h): the game's own profile, or one for all games */
+static bool saveNeuralProfile(const std::string &game, const std::string &name, std::string *err) {
+  const std::string owner = neuralprofiles::ownerOf(game);
+  if (neuralPageIsOurs(game)) return neuralprofiles::save(neuralprofiles::kOurs, owner, name, neuralown::look(neuralown::read(game)), err);
+  const nfctl::Saved saved = nfctl::saved(game);
+  return neuralprofiles::save(neuralprofiles::kForge, owner, name, neuralprofiles::forgeSnapshot([&](const std::string &k) { return saved.value(k); }), err);
+}
+
 bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso) {
   if (g_edit.id.empty()) return false;
   const Edicion ed = g_edit;
@@ -3472,6 +3488,21 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso) {
   if (clave.rfind("bug_", 0) == 0) {   /* (v1.18) a field of the bug report */
     std::string &dst = clave == "bug_que" ? g_informeDatos.que : clave == "bug_esperaba" ? g_informeDatos.esperaba : g_informeDatos.pasos;
     dst = strTrim(ed.texto);
+    return true;
+  }
+  if (clave.rfind("perfil_neural:", 0) == 0) {   /* (2.6.33) a profile of the neural rendering section: what its page shows now */
+    if (strTrim(ed.texto).empty()) return true;
+    const std::string n = neuralprofiles::cleanName(ed.texto);
+    if (n.empty()) {
+      if (aviso) *aviso = idioma::tr("ese nombre no vale: hasta 40 letras, sin / : ni puntos");
+      return true;
+    }
+    std::string err;
+    if (saveNeuralProfile(clave.substr(14), n, &err)) {
+      if (aviso) *aviso = idioma::trf("perfil «{}» guardado", {n});
+    } else if (aviso) {
+      *aviso = idioma::trf("no se pudo guardar: {}", {err});
+    }
     return true;
   }
   const bool gameProfile = clave.rfind("perfil_juego:", 0) == 0;
@@ -4709,6 +4740,41 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
       toggle(idioma::tr("Intercambiar los lados"), "compare_swap", nullptr);
     }
   }
+  /* (2.6.33) named profiles of what this page shows (neural_profiles.h), like the effects' own: a game's, with a field to
+     keep what is set now under a name, and on a game's page the ones for all games too. The same rows whoever runs the
+     model: ours keeps its settings, Neural Forge's is a snapshot of the settings above, put back through its command line */
+  if (ours || !cli.empty()) {
+    const char *backend = ours ? neuralprofiles::kOurs : neuralprofiles::kForge;
+    const std::string scope = specificGame ? app : std::string();
+    const auto rows = [&](const std::string &owner, bool own) {
+      const std::vector<std::string> names = neuralprofiles::list(backend, owner);
+      if (!own && names.empty()) return;
+      Hud::ItemPanel sp;
+      sp.tipo = Hud::ItemPanel::Seccion, sp.talCual = true;
+      sp.rotulo = idioma::tr(owner == neuralprofiles::kEveryone ? "Perfiles generales" : "Perfiles de este juego");
+      sp.nota = names.empty() ? std::string(idioma::tr("ninguno guardado")) : std::to_string(names.size());
+      pon(sp, "");
+      for (const std::string &n : names) {
+        Hud::ItemPanel b;
+        b.tipo = Hud::ItemPanel::Boton, b.rotulo = n;
+        b.nota = idioma::tr("Pone aquí sus valores");
+        b.valorTexto = idioma::tr("Cargar"), b.valor = true;
+        b.borrable = own;
+        if (g_perfilBorrar == std::string("neural|") + backend + "|" + owner + "|" + n && (long)std::time(nullptr) < g_perfilBorrarHasta)
+          b.valorTexto = idioma::tr("¿Borrar? Pica el aspa otra vez");
+        pon(b, "efx:nf:perfil|" + scope + "|" + owner + "|" + n);
+      }
+      if (!own) return;
+      const std::string field = "integ:perfil_neural:" + scope;
+      Hud::ItemPanel tx;
+      tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Guardar lo de ahora como perfil"), tx.nota = idioma::tr("Nombre del perfil");
+      tx.ayuda = idioma::tr("Escribe un nombre y pulsa Intro: guarda estos ajustes tal como están");
+      if (g_edit.id == field) tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
+      pon(tx, field);
+    };
+    rows(neuralprofiles::ownerOf(scope), true);
+    if (specificGame) rows(neuralprofiles::kEveryone, false);
+  }
   /* the model: the user's own extraction, where it is and what is missing */
   {
     const char *home = std::getenv("HOME"), *data = std::getenv("XDG_DATA_HOME"), *named = std::getenv("SPATIALHUB_NEURAL_MODEL");
@@ -4741,7 +4807,66 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
 
 /* (2.6.22) a click in RENDERIZADO NEURONAL: one change sent to Neural Forge, which checks it. `que` = «name:app» (app empty =
    all the games) */
+/* (2.6.33) a named profile put back over a page (neural_profiles.h). Ours: its settings file, which the running game reads
+   within a second. Neural Forge's: one change per setting that differs, through its command line, live in the game that
+   runs as any other change of the section (nfctl::change) */
+static bool loadNeuralProfile(const std::string &game, const std::string &owner, const std::string &name, std::string *aviso) {
+  const bool ours = neuralPageIsOurs(game);
+  neuralprofiles::Values profile;
+  if (!neuralprofiles::load(ours ? neuralprofiles::kOurs : neuralprofiles::kForge, owner, name, &profile)) {
+    if (aviso) *aviso = idioma::trf("no se pudo: {}", {name});
+    return false;
+  }
+  if (ours) {
+    neuralown::Settings s = neuralown::read(game);
+    neuralown::wear(s, profile);
+    std::string why;
+    if (!neuralown::write(game, s, &why)) {
+      if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
+      return false;
+    }
+  } else {
+    const nfctl::Saved saved = nfctl::saved(game);
+    const bool running = game.empty() ? !g_juegoDelPanel.empty() || nfctl::status().alive : game == g_juegoDelPanel;
+    for (const auto &[k, v] : neuralprofiles::forgeChanges(profile, [&](const std::string &key) { return saved.value(key); })) {
+      /* its files keep the placement as a number and its command line takes it as a word */
+      const std::string value = k == "placement" ? std::string(nfctl::placementWord(nfctl::placementOf(v))) : v;
+      const nfctl::Done done = nfctl::change(game, k, value, running);
+      std::printf("[neural-forge] profile «%s»: %s=%s %s\n", name.c_str(), k.c_str(), value.c_str(), done.ok ? (done.live ? "saved, and live" : "saved") : ("refused: " + done.why).c_str());
+      std::fflush(stdout);
+      if (!done.ok) {
+        if (aviso) *aviso = idioma::trf("Neural Forge no lo aceptó: {}", {done.why});
+        return false;
+      }
+    }
+  }
+  if (aviso) *aviso = idioma::trf("perfil «{}» puesto", {name});
+  return true;
+}
+
 static bool aplicarNeural(const std::string &que, int sub, float frac, bool soltado, std::string *aviso) {
+  if (que.rfind("perfil|", 0) == 0) {   /* (2.6.33) «perfil|page's game|owner|name»: load it, or (its cross, twice) delete it */
+    const size_t a = que.find('|', 7), b = a == std::string::npos ? a : que.find('|', a + 1);
+    if (b == std::string::npos) return false;
+    const std::string game = que.substr(7, a - 7), owner = que.substr(a + 1, b - a - 1), n = que.substr(b + 1);
+    if (sub == 3) {
+      if (owner != neuralprofiles::ownerOf(game)) return false;   /* the ones for all games are deleted on their own page */
+      const char *backend = neuralPageIsOurs(game) ? neuralprofiles::kOurs : neuralprofiles::kForge;
+      const std::string mark = std::string("neural|") + backend + "|" + owner + "|" + n;
+      const long nowB = (long)std::time(nullptr);
+      if (g_perfilBorrar != mark || nowB >= g_perfilBorrarHasta) {
+        g_perfilBorrar = mark, g_perfilBorrarHasta = nowB + 12;
+        if (aviso) *aviso = idioma::trf("¿Borrar el perfil «{}»? Pica el aspa otra vez", {n});
+        return true;
+      }
+      g_perfilBorrar.clear(), g_perfilBorrarHasta = 0;
+      const bool done = neuralprofiles::remove(backend, owner, n);
+      if (aviso) *aviso = done ? idioma::trf("perfil «{}» borrado", {n}) : std::string(idioma::tr("no se pudo borrar"));
+      return true;
+    }
+    g_perfilBorrar.clear();
+    return loadNeuralProfile(game, owner, n, aviso);
+  }
   const size_t colon = que.find(':');
   if (colon == std::string::npos) return false;
   const std::string name = que.substr(0, colon), game = que.substr(colon + 1);

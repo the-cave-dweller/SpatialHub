@@ -3,7 +3,9 @@
 // neural-forge-cli and Neural Forge's two settings files. NEURAL_SECTION_RENDER=/path.png also writes the column.
 #include "glutil.h"
 #include "idioma.h"
+#include "neural_forge_ctl.h"
 #include "neural_plugin_ctl.h"
+#include "neural_profiles.h"
 #include "preferencias.h"
 #include "vkui.h"
 
@@ -240,6 +242,71 @@ int main() {
     check(choice.estadosOpc == std::vector<int>({0, 0, 0, 2}) && choice.propio, "another store's game: «shows it itself» in grey, the rest as its own");
   }
 
+  // (2.6.33) named profiles of what the page shows (neural_profiles.h): typed into the section's field, loaded with a click,
+  // deleted with the cross twice. With Neural Forge they are a snapshot of its settings, put back through its command line
+  {
+    const auto type = [&](const std::string &field, const std::string &text) {
+      std::string said;
+      check(apply(field, 0, 0, true) && prefs::editandoTexto(), "the field takes the keyboard: " + field);
+      prefs::teclaTexto("", text, {}, &said);
+      prefs::teclaTexto("Return", "", {}, &said);
+      fill();
+      return said;
+    };
+    using namespace neuralprofiles;
+    check(has("integ:perfil_neural:") && list(kForge, kEveryone).empty(), "the section has a field to keep what is set, and nothing saved yet");
+    check(type("integ:perfil_neural:", "a/b") == idioma::tr("ese nombre no vale: hasta 40 letras, sin / : ni puntos") && list(kForge, kEveryone).empty(),
+          "a name that will not do is said, and nothing is saved");
+    apply("efx:nf:strength:", 0, 0, true);   // Light: 0.45, 0.55, 0.25, 0.15
+    check(type("integ:perfil_neural:", "Suave") == idioma::trf("perfil «{}» guardado", {"Suave"}) && list(kForge, kEveryone) == std::vector<std::string>({"Suave"}),
+          "what the page shows, kept under a name");
+    Values kept;
+    check(load(kForge, kEveryone, "Suave", &kept), "the profile's file");
+    const auto valueOf = [&](const char *k) {
+      for (const auto &[key, v] : kept)
+        if (key == k) return v;
+      return std::string("(none)");
+    };
+    check(std::fabs(std::atof(valueOf("intensity").c_str()) - 0.45) < 1e-6 && std::fabs(std::atof(valueOf("local_tone").c_str()) - 0.55) < 1e-6 &&
+              valueOf("enabled") == "(none)",
+          "it carries the section's settings and not the model's switch: intensity " + valueOf("intensity"));
+    const std::string button = "efx:nf:perfil||default|Suave";
+    check(has(button) && row(button).tipo == Hud::ItemPanel::Boton && row(button).borrable, "a button to load it, with its cross");
+    apply("efx:nf:strength:", 3, 0, true);   // Overdrive
+    std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
+    check(apply(button, 0, 0, true) && error == idioma::trf("perfil «{}» puesto", {"Suave"}), "loading it: " + error);
+    const std::string sent = asked();
+    check(sent.find("intensity 0.45") != std::string::npos && sent.find("local_tone 0.55") != std::string::npos && sent.find("placement") == std::string::npos &&
+              sent.find("enabled") == std::string::npos,
+          "only what differs is sent to Neural Forge:\n" + sent);
+    check(std::fabs(nfctl::number(nfctl::saved("").value("local_structure"), -1.0f) - 0.25f) < 0.006f, "and Neural Forge has it");
+    std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
+    check(apply(button, 0, 0, true) && asked().empty(), "loading it again sends nothing");
+    // a game's page: its own profiles, and the ones for all games to load, which are not deleted from there
+    prefs::efectosDe("730390");
+    fill();
+    check(has("integ:perfil_neural:730390") && has("efx:nf:perfil|730390|default|Suave") && !row("efx:nf:perfil|730390|default|Suave").borrable,
+          "a game's page offers the general ones, without a cross");
+    check(!apply("efx:nf:perfil|730390|default|Suave", 3, 0, true) && list(kForge, kEveryone).size() == 1, "and does not delete them");
+    check(type("integ:perfil_neural:730390", "Raji de noche").find("Raji de noche") != std::string::npos && list(kForge, "730390") == std::vector<std::string>({"Raji de noche"}),
+          "a game's own profile");
+    check(apply("efx:nf:perfil|730390|730390|Raji de noche", 3, 0, true) && list(kForge, "730390").size() == 1, "the cross once only asks");
+    check(apply("efx:nf:perfil|730390|730390|Raji de noche", 3, 0, true) && list(kForge, "730390").empty(), "the cross twice deletes it");
+    // the panel over a running game is this same tab as a column: the section and its profiles are there for that game
+    prefs::juegoDelPanel("730390");
+    st.vistaEfectos = true;
+    fill();
+    check(has("efx:nf:donde:730390") && has("efx:nf:compare_mode:730390") && has("integ:perfil_neural:730390") && has("efx:nf:perfil|730390|default|Suave"),
+          "over a game: the same rows, its compare and its profiles");
+    st.vistaEfectos = false;
+    prefs::juegoDelPanel("");
+    prefs::efectosDe("*");
+    fill();
+    check(apply(button, 3, 0, true) && apply(button, 3, 0, true) && list(kForge, kEveryone).empty(), "the general one deleted on its own page");
+    apply("efx:nf:strength:", 3, 0, true);   // as the checks below expect it
+    std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
+  }
+
   // (2.6.31) SpatialHub's own renderer inside the game (neural_plugin_ctl.h): a third place to run, only where its plugin is
   // installed. Its rows write the settings file the layer reads, and ask nothing of Neural Forge
   {
@@ -272,6 +339,20 @@ int main() {
     check(apply("efx:nf:own_compare:", 1, 0, true) && neuralown::read("").compare && has("efx:nf:own_split:"), "the wipe brings its divider");
     check(apply("efx:nf:own_split:", 0, 0.25f, true) && std::fabs(neuralown::read("").split - 0.25f) < 0.011f, "divider");
     check(!apply("efx:nf:own_placement:", 3, 0, true) && !apply("efx:nf:own_nothing:", 0, 0, true), "what is not there is refused");
+    // its profiles are its own settings, kept apart from Neural Forge's, and never switch it on or off
+    {
+      using namespace neuralprofiles;
+      std::string said;
+      check(apply("integ:perfil_neural:", 0, 0, true) && prefs::editandoTexto(), "the field, with ours");
+      prefs::teclaTexto("", "Cine", {}, &said);
+      prefs::teclaTexto("Return", "", {}, &said);
+      fill();
+      check(list(kOurs, kEveryone) == std::vector<std::string>({"Cine"}) && list(kForge, kEveryone).empty(), "kept with ours, not with Neural Forge's: " + said);
+      check(apply("efx:nf:own_style:", 0, 0, true) && apply("efx:nf:own_placement:", 0, 0, true) && neuralown::read("").style == 0, "changed since");
+      check(apply("efx:nf:perfil||default|Cine", 0, 0, true) && neuralown::read("").style == 2 && neuralown::read("").placement == 2 &&
+                std::fabs(neuralown::read("").intensity - 0.4f) < 0.011f && neuralown::read("").enabled,
+            "loaded: its look is back, and it is still on");
+    }
     if (const char *png = std::getenv("NEURAL_SECTION_RENDER")) {
       const int width = 1920, height = 1080;
       st.corrida = 0.0f;

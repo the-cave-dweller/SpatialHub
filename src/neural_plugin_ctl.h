@@ -128,6 +128,26 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "debug" && (v == "tint" || v == "insets" || v == "identity")) s.debug = v;
   }
 }
+/* a page's look as a named profile carries it (neural_profiles.h): everything but whether it is on */
+inline Lines look(const Settings &s) {
+  char intensity[32], split[32];
+  std::snprintf(intensity, sizeof intensity, "%.2f", (double)s.intensity);
+  std::snprintf(split, sizeof split, "%.2f", (double)s.split);
+  return {{"placement", placementWord(s.placement)},
+          {"preset", kPresets[std::max(0, std::min(4, s.preset))].name},
+          {"intensity", intensity},
+          {"style", kStyles[std::max(0, std::min(2, s.style))]},
+          {"compare", s.compare ? "split" : "off"},
+          {"compare_split", split},
+          {"debug", s.debug}};
+}
+/* and put back over what a page has: a profile never switches it on or off */
+inline void wear(Settings &s, const Lines &profile) {
+  const bool enabled = s.enabled;
+  take(s, profile);
+  s.enabled = enabled;
+}
+
 /* a game's settings: the default lines and then its own. `app` empty: the default ones */
 inline Settings parse(const std::string &text, const std::string &app) {
   Settings s;
