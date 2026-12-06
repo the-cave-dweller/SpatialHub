@@ -3,6 +3,13 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.6.19 · La profundidad de los efectos, con el cuadro que le toca
+
+- Los efectos que leen la profundidad (MXAO, la profundidad de campo, DisplayDepth) recibían la profundidad afinada del cuadro anterior, así que sus sombras iban un cuadro por detrás de lo que se mueve: 6 ms con 165 cuadros llegando por segundo, y de 17 a 42 ms con un juego a 60 o a 24. Con uno de esos efectos puesto, el afinado se hace ahora antes que los efectos y con el cuadro tal como llega. Sin efectos que lean la profundidad no cambia nada. `ODYSSEYVK_EFX_DEPTH_LATE=1` deja el orden de antes, para comparar.
+- Con la profundidad del juego (DLSS o Nativa), la profundidad sale del juego antes de que llegue la imagen de su cuadro, y con Neural Forge o con la generación de cuadros la diferencia crece. El visor solo emparejaba las dos cuando la imagen se movía mucho; el resto del tiempo tomaba la profundidad más nueva, que es de un cuadro posterior al que se ve. Ahora cada emparejado seguro mide ese adelanto y, durante dos segundos, los mapas en los que no se puede emparejar leen la profundidad que le corresponde a la imagen, hasta dos cuadros atrás. Con la imagen quieta sigue como antes. `ODYSSEYVK_DEPTH_HOLD=0` lo quita.
+- Para medirlo, `SHADERHUB_TRACE_DEPTH_PAIR=1` escribe en el registro cada cinco segundos una línea `[pair]`: las profundidades por segundo, cuántos mapas se emparejaron 0, 1 o 2 cuadros atrás, cuántos mantuvieron el adelanto medido y cuántos milisegundos va la profundidad por delante de su imagen.
+- Sin probar en la tarjeta ni en un juego: había una sesión Full 3D abierta. Pasa la prueba de CPU del emparejado (`tools/test_game_depth_alignment.cpp`, con los modos nuevos `nohold` y `trace`).
+
 ## Versión 2.6.17 · Weft, y profundidad en los fondos y salvapantallas de vídeo
 
 - Nuevo modelo de generación de cuadros, **Weft (prueba)**, junto a LSFG y MAKO FG en el menú del borde derecho. Lo hace el propio visor con lo que captura: no necesita MAKO ni nada dentro del juego, así que también vale para los juegos y es el que podrá ir en Windows.
