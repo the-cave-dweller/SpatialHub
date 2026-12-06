@@ -10,7 +10,10 @@ cat > "$ODYSSEYVK_NEURAL_FORGE_CLI" <<'CLI'
 #!/bin/sh
 dir="$XDG_CONFIG_HOME/neural-forge"
 if [ "$1 $2" = "shmctl status" ]; then
-  printf '# live status\npreupscale_state=2 (holding before the upscaler)\n# settings (x)\nplacement=1\n'
+  # a game is running: its frame counter moves between two looks
+  looks=$(($(cat "$dir/looks" 2>/dev/null || echo 0) + 1))
+  echo "$looks" > "$dir/looks"
+  printf '# live status\nlayer_frames=%s\npreupscale_state=2 (holding before the upscaler)\n# settings (x)\nplacement=1\n' "$((looks * 120))"
   exit 0
 fi
 echo "$*" >> "$NFCTL_FIXTURE"

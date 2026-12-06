@@ -13,6 +13,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
@@ -68,9 +69,11 @@ inline Values parseGame(const std::string &ini, const std::string &game) {
 }
 
 /* `shmctl status`: «name=value» lines, the live ones before «# settings» and the settings after. A value may carry its
-   meaning in brackets («2 (holding before the upscaler)»): `word` takes it off. Without a channel there are no lines */
+   meaning in brackets («2 (holding before the upscaler)»): `word` takes it off. Without a channel there are no lines.
+   The settings are the channel's: those of the game that runs (its own from games.ini over everybody's), not the files' */
 struct Status {
   bool channel = false;
+  bool alive = false;   /* (2.6.25) a game's layer is writing there now: only status() can say it (Pulse) */
   Values live, settings;
 };
 inline Status parseStatus(const std::string &text) {
@@ -89,6 +92,90 @@ inline Status parseStatus(const std::string &text) {
   return s;
 }
 inline std::string word(const std::string &value) { return trimmed(value.substr(0, value.find(" ("))); }
+
+/* ---- (2.6.25) what the game that runs is really doing ----
+   Rodolfo's render of the section said «Ahora: holding before the upscaler» with «Después de DLSS» chosen under it. In that
+   render it was the test's stand-in command line, which answered the same whatever was set. But the section had the two ways
+   of really saying it:
+     - a game that closed leaves its last values in the channel until the computer restarts, and they were shown as «now»
+       (it only asked for a frame count above zero). `shmctl status` does not print the layer's heartbeat, so what says a game
+       is there is its frame counter moving between two looks (Pulse);
+     - «Dónde actúa» is what is SAVED for the page being looked at, and the game that runs may be using something else: its
+       own Placement over everybody's, Auto resolved to one place, or Neural Forge acting somewhere else than chosen (before
+       DLSS with Ray Reconstruction goes to the finished frame; after DLSS, where the output cannot be held, to where Auto
+       would). What it does is in `preupscale_state`, 0 to 7, READ in its protocol's notes and in the label its own Status
+       tab makes of it: 2 holds DLSS's input, 3 its output, 4 both, 6 paused with the game's DLSS, 7 a DLSS game without its
+       Proton (the model off, unless Placement is the finished frame), and with 0, 1 or 5 the model is on the finished frame. */
+struct Pulse {
+  bool seen = false;
+  std::string frames;
+  double movedAt = -1e9;
+  /* one look, at `now` seconds: true while the counter moved within `window`. The first look cannot tell */
+  bool look(const std::string &framesNow, double now, double window) {
+    if (seen && framesNow != frames) movedAt = now;
+    seen = true, frames = framesNow;
+    return now - movedAt <= window;
+  }
+};
+enum class Acting {
+  NoGame,           /* no game is writing in the channel */
+  Off,              /* the model is switched off */
+  Paused,           /* the game stopped calling DLSS (a menu, a loading screen): it resumes with it */
+  NoWrapper,        /* a DLSS game that is not on Neural Forge's Proton: the model is off */
+  BeforeDlss,
+  AfterDlss,
+  BeforeAndAfter,   /* passes on both sides */
+  FinishedFrame
+};
+struct Now {
+  Acting acting = Acting::NoGame;
+  int placement = -1;       /* the Placement that game runs with, 0 to 3; -1 = the status does not say */
+  std::string words;        /* Neural Forge's own sentence: why it does not hold, which card runs the model */
+  std::string secondCard;   /* and its sentence about the second card showing the frames */
+};
+inline float number(const std::string &text, float fallback);
+inline int placementOf(const std::string &value);
+inline Now nowOf(const Status &s) {
+  Now n;
+  if (!s.channel || !s.alive) return n;
+  const auto of = [](const Values &v, const char *k) {
+    const auto it = v.find(k);
+    return it == v.end() ? std::string() : it->second;
+  };
+  if (s.settings.count("placement")) n.placement = placementOf(of(s.settings, "placement"));
+  n.words = !of(s.live, "layer_reason").empty() ? of(s.live, "layer_reason") : of(s.live, "preupscale_reason");
+  n.secondCard = of(s.live, "second_gpu_present_line");
+  const int state = (int)number(word(of(s.live, "preupscale_state")), 0.0f);
+  const bool enabled = !s.settings.count("enabled") || number(of(s.settings, "enabled"), 1.0f) >= 0.5f;
+  n.acting = !enabled ? Acting::Off
+             : state == 2 ? Acting::BeforeDlss
+             : state == 3 ? Acting::AfterDlss
+             : state == 4 ? Acting::BeforeAndAfter
+             : state == 6 ? Acting::Paused
+             : state == 7 && n.placement != 3 ? Acting::NoWrapper
+                                              : Acting::FinishedFrame;
+  return n;
+}
+/* the model is at work somewhere in the frame */
+inline bool acts(Acting a) { return a == Acting::BeforeDlss || a == Acting::AfterDlss || a == Acting::BeforeAndAfter || a == Acting::FinishedFrame; }
+/* what the game that runs does against the Placement of the page being looked at (`chosen`, 0 to 3) */
+struct Against {
+  bool otherSettings = false;   /* that game runs with another Placement than the page's: its own settings, or another game's */
+  int placement = 0;            /* the Placement it runs with (the page's when the status does not say) */
+  bool resolved = false;        /* that one is Auto, and this is where it landed */
+  bool moved = false;           /* that one names a place and the model acts somewhere else */
+};
+inline Against against(int chosen, const Now &now) {
+  Against a;
+  a.placement = now.placement >= 0 ? now.placement : chosen;
+  if (now.acting == Acting::NoGame) return a;
+  a.otherSettings = a.placement != chosen;
+  if (!acts(now.acting)) return a;
+  a.resolved = a.placement == 0;
+  const Acting named = a.placement == 1 ? Acting::BeforeDlss : a.placement == 2 ? Acting::AfterDlss : Acting::FinishedFrame;
+  a.moved = a.placement != 0 && now.acting != named && now.acting != Acting::BeforeAndAfter;   /* both sides: passes of their own */
+  return a;
+}
 
 /* Neural Forge's defaults for what the menu shows (its `shmctl status` on a new channel, 4.7.0) */
 inline const char *defaultOf(const std::string &name) {
@@ -264,17 +351,23 @@ inline bool set(const std::string &game, const std::string &name, const std::str
   return code == 0;
 }
 
-/* what the game that runs is doing, looked at no more often than every `every` seconds */
+/* what the game that runs is doing, looked at no more often than every `every` seconds. `alive` needs two looks: a closed
+   game's values stay in the channel, and only its frame counter moving says a game is there (kPulseWindow seconds back) */
+inline constexpr double kPulseWindow = 6.0;
 inline Status status(double every = 2.0) {
   static Status kept;
-  static double at = -10.0;
-  const double now = (double)std::time(nullptr);
-  if (now - at < every && now >= at) return kept;
+  static double at = -1e9;
+  static Pulse pulse;
+  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  if (const char *asked = std::getenv("ODYSSEYVK_NEURAL_FORGE_POLL")) every = std::atof(asked);   /* the tests look at once */
+  if (now - at < every) return kept;
   at = now;
   kept = {};
   const std::string program = cli();
   std::string said;
   if (!program.empty() && runCapture("timeout 5 " + quoted(program) + " shmctl status 2>/dev/null", said) == 0) kept = parseStatus(said);
+  if (!kept.channel) pulse = Pulse();
+  else if (const auto frames = kept.live.find("layer_frames"); frames != kept.live.end()) kept.alive = pulse.look(frames->second, now, kPulseWindow);
   return kept;
 }
 
