@@ -25,6 +25,12 @@
    Optional, for a caller that has a depth map of each real frame (the viewer's network, or the game's own depth): `depth`
    in init. Then «the same surface» of pass 5 is told by depth instead of luminance, and each generated frame also gets
    its depth map, the two real ones read through the same offsets as the picture (depthOutput).
+   (2.6.17) The viewer does NOT use that yet, on purpose: FgVideo gives Weft no depth maps and takes none back, so a generated
+   frame is drawn with the depth map the weave holds, the last real frame's (the network's, the game's buffer or performance
+   mode's estimator alike). MEASURED in weft_test synth (WEFT_DEPTH=1): the generated frame's own map is 30.0 dB against the
+   true one, where the nearest real frame's is 25.65. Wiring it is not a small step: FgVideo has no depth input (it would
+   need each real frame's map as a card image, in step with its colour), and the weave holds one depth map for whatever it
+   draws, not one per generated frame. Left for when it is worth its cost.
 
    Where it runs, and what that spares it. Only in the viewer's process, on the viewer's own Vulkan device, and only on
    frames that are already captured. It is never loaded into the game, wraps none of the game's Vulkan calls and never sees

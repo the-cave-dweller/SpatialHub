@@ -1209,6 +1209,7 @@ private:
   static constexpr int kFgRows = 8, kFgWhere = 7;
   Rect cuadroFps_{-10.0f, -10.0f, 0.0f, 0.0f}, menuFg_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect fgOpc_[kFgRows][8];
+  Rect fgHelp_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (2.6.17) the card of the option under the pointer, while there is one: the gamepad's guide steps aside for it */
   bool fgCan_[kFgRows][8] = {};   /* (2.6.17) whether each one can be chosen: one in grey keeps its place for the pointer, to say why not */
   float fgShown_ = 0.0f, fgTop_ = -1.0f;   /* (v1.69) how much of it is out, from 0 to 1, and the height it opened at */
   bool fgWasOpen_ = false;

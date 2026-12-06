@@ -5315,6 +5315,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
      It lists what the controller can reach, with `*` on the one that has the focus */
   if (const char *md = std::getenv("ODYSSEYVK_HUD_MANDO")) {
     hud.state().pad = true;
+    if (hud.state().menuFg) hud.state().padGuideCollapsed = true;   /* as the viewer does: the guide folds while the frame generation menu is open */
     /* ODYSSEYVK_HUD_CABEZA=x,y (-1..1): the face seen there, for the cover with the focus (without a camera) */
     /* ODYSSEYVK_HUD_PUNTERO=x,y: the left stick's pointer there (virtual points), with the ring stepped aside */
     if (const char *hp = std::getenv("ODYSSEYVK_HUD_PUNTERO"))

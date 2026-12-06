@@ -2218,7 +2218,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     for (Rect &r : fila) r = {-10.0f, -10.0f, 0.0f, 0.0f};
   for (auto &fila : fgCan_)
     for (bool &can : fila) can = false;
-  menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+  menuFg_ = fgHelp_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   fgShown_ = fgMenuShown() ? anima(clv(95), st_.menuFg ? 1.0f : 0.0f, st_.menuFg ? 0.060f : 0.045f, 1.0f, 0.0f) : 0.0f;
   const bool closed = !fgMenuShown();   /* (1.98) its size is worked out the same: the edge's notice is as tall as it */
   const int font = fuente_;
@@ -2322,11 +2322,10 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     } else if (g.mako) {
       /* the section's name says when its rows hold; live, only the two MAKO takes at launch say it */
       const std::string when = deferred ? std::string() : whenRelaunch;
-      const auto all = [&](size_t n, const std::string &text) { return std::vector<std::string>(n, text); };
       filas.push_back({-1, std::string(idioma::tr("EN EL JUEGO")) + " · MAKO", {}, -1, {}, {}, {}, deferred ? whenRelaunch : idioma::tr("en vivo"), 1});
       filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, g.modelo == 0 ? 0 : 1, {lsfgHelp, makoHelp}, {}, {}, when, 1});
       if (generates) {
-        filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0, deferred ? all(2, relaunchHelp) : std::vector<std::string>{}, {}, {}, "", 1});
+        filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0, {}, {}, {}, "", 1});
         filas.push_back({2, idioma::tr("Multiplicador"), {"x0", "x2", "x3", "x4"}, g.puesta ? g.multiplicador - 1 : 0, {offHelp, multHelp, multHelp, multHelp}, {}, {}, "", 1});   /* (v1.53) x0 = off, with MAKO in the game */
         /* (v1.48) the flow and the performance mode by hand again: the test that chose them took too long (Rodolfo: «el test de
            framegen tarda mucho, trae de vuelta las opciones manuales») */
@@ -2505,22 +2504,23 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       const int code = codeOf(f, k);
       const bool puede = vale && disponible(f, k), said = k < f.help.size() && !f.help[k].empty();
       /* one that cannot be chosen keeps its place for the pointer if it has something to say: why not is what there is to say */
-      if (st_.menuFg && f.id < kFgRows && code >= 0 && code < 8 && (puede || said)) fgOpc_[f.id][code] = r, fgCan_[f.id][code] = puede;
+      if (st_.menuFg && f.id < kFgRows && code >= 0 && code < 8 && (puede || said || rowDeferred)) fgOpc_[f.id][code] = r, fgCan_[f.id][code] = puede;
       const bool hovered = over(r, f.id, code);
-      if (hovered && vale && said) hoverHelp = f.help[k], hoverAt = r;
+      /* its card; and where the game's section waits for another launch, every one of its options says so too */
+      if (hovered && vale && (said || rowDeferred)) hoverHelp = (said ? f.help[k] : std::string()) + (said && rowDeferred ? " " : "") + (rowDeferred ? relaunchHelp : std::string()), hoverAt = r;
       const float *tint = tintOf(f, k, false), *tintLit = tintOf(f, k, true);
       const uint64_t key = (uint64_t)(f.id * 8 + code);
       const float hov = realce(clv(192, key), hovered && puede), sel = anima(clv(193, key), (int)k == f.elegida ? 1.0f : 0.0f, 0.050f);
       /* the pointer's light, in the option's own colour: soft, a little beyond its edges */
       if (hov > 0.003f) icono({r.x - 12.0f, r.y - 9.0f, r.w + 24.0f, r.h + 18.0f}, softDisc_, tint[0], tint[1], tint[2], 0.20f * hov);
       /* chosen: its colour as an outline and a tint. One kept for the next launch, or one that cannot be: the same in grey */
-      const float strength = !puede ? 0.30f : rowDeferred ? 0.55f : 1.0f;
+      const float strength = !puede ? 0.30f : rowDeferred ? 0.36f : 1.0f;
       if (sel > 0.003f) {
         mask9(r, 0, 8.0f, tint[0], tint[1], tint[2], 0.62f * sel * strength);
         mask9({r.x + 1.3f, r.y + 1.3f, r.w - 2.6f, r.h - 2.6f}, 0, 6.7f, 0.10f + tint[0] * 0.30f * strength, 0.10f + tint[1] * 0.30f * strength, 0.11f + tint[2] * 0.30f * strength, 0.96f * sel);
       }
       if (hov > 0.003f) mask9(r, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.07f * hov * (1.0f - sel));
-      const float a = !puede ? 0.35f : rowDeferred ? mezcla(0.50f, 0.80f, std::max(sel, hov)) : mezcla(0.72f, 1.0f, std::max(sel, hov));
+      const float a = !puede ? 0.35f : rowDeferred ? mezcla(0.42f, 0.70f, std::max(sel, hov)) : mezcla(0.72f, 1.0f, std::max(sel, hov));
       const float c[3] = {mezcla(ink[0], tintLit[0], sel), mezcla(ink[1], tintLit[1], sel), mezcla(ink[2], tintLit[2], sel)};
       if (f.notes.empty()) {
         textoCabe(f.opc[k], r.x + bw * 0.5f, r.y + 8.0f, 12.0f, bw - 10.0f, c[0], c[1], c[2], a, true);
@@ -2573,6 +2573,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     const float cardH = 2.0f * cardPad + line * (float)said.size() - 4.0f;
     const Rect card{x0 - cardW - 8.0f, std::max(edge, std::min(hoverAt.y + 0.5f * (hoverAt.h - cardH), (float)vh - edge - cardH)), cardW, cardH};
     const float in = anima(clv(197, clvTexto(hoverHelp)), 1.0f, 0.050f, 1.0f, 0.0f);   /* it comes eased, from the menu's side */
+    fgHelp_ = card;
     alfaGlobal_ = whole * in;
     mask9({card.x + (1.0f - in) * 6.0f, card.y, card.w, card.h}, 0, 10.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);
     float at = card.y + cardPad;
@@ -7671,6 +7672,7 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
   float right = floating ? panelCaja_.x + panelCaja_.w : (float)vw;
   if (!st_.panel && !game && !st_.padDeskHints) {
     if (menuFg_.w > 0.0f && menuFg_.x > 120.0f) right = menuFg_.x;
+    if (fgHelp_.w > 0.0f && fgHelp_.x > 120.0f) right = std::min(right, fgHelp_.x);   /* (2.6.17) nor on the card of the option the ring is on */
     if (menuRend_.w > 0.0f && menuRend_.x > 120.0f) right = std::min(right, menuRend_.x);
   }
   const float center = floating ? panelCaja_.y + panelCaja_.h * 0.5f : vh * 0.5f;
