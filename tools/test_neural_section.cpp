@@ -1746,27 +1746,43 @@ esac
     // download and the page's link
     check(apply("efx:nf:model_download:free-lora", 0, 0, true) && settle(false) == idioma::trf("modelo «{}» descargado", {"free-lora"}) && logged().find("download free-lora\n") != std::string::npos,
           "download of an entry that may be fetched");
-    // (2.7.5) a third party's model derived from NVIDIA's weights: the first click shows the notice and the author's terms, the second fetches it with --accept
+    // (2.7.7) a third party's model derived from NVIDIA's weights: its notice and its author's terms are under the row from the start,
+    // and one click («Acepto: descargar») fetches it with --accept
     {
-      const std::string before = logged();
       check(has("efx:nf:model_download:re-detailer") && row("efx:nf:model_download:re-detailer").nota == "bambushu · 292 MB" &&
-                row("efx:nf:model_download:re-detailer").ayuda.find("huggingface.co") != std::string::npos,
-            "the notice entry has «Descargar», its size, and the notice in its help: " + row("efx:nf:model_download:re-detailer").nota);
-      check(apply("efx:nf:model_download:re-detailer", 0, 0, true) && error == idioma::tr("Lee el aviso y pulsa otra vez para aceptarlo y descargar") && logged() == before &&
-                row("efx:nf:model_download:re-detailer").valorTexto == idioma::tr("Acepto: descargar"),
-            "the first click only shows the notice: " + error);
+                row("efx:nf:model_download:re-detailer").valorTexto == idioma::tr("Acepto: descargar") && row("efx:nf:model_download:re-detailer").valor,
+            "the notice entry says that pressing it accepts, with its size: " + row("efx:nf:model_download:re-detailer").nota);
       const bool shown = std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) {
         return r.tipo == Hud::ItemPanel::Linea && r.valorTexto.find("huggingface.co") != std::string::npos;
       });
       const bool terms = std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) {
         return r.tipo == Hud::ItemPanel::Linea && r.valorTexto.find("redistribute") != std::string::npos;
       });
-      check(shown && terms, "the notice and the author's terms are under the row");
+      check(shown && terms, "the notice and the author's terms are under the row before any click");
       paint("-models-notice-column", true, 2200.0f);
       paint("-models-notice-hub", false, 0.0f);
-      check(apply("efx:nf:model_download:re-detailer", 0, 0, true) && settle(false) == idioma::trf("modelo «{}» descargado", {"re-detailer"}) &&
-                logged().find("download re-detailer --accept\n") != std::string::npos,
-            "the second click accepts it and fetches it: " + logged());
+      check(apply("efx:nf:model_download:re-detailer", 0, 0, true) && error == idioma::tr("Descargando…"), "one click starts it: " + error);
+      fill();
+      check(row("efx:nf:model_download:re-detailer").valorTexto == idioma::tr("Descargando…") && !row("efx:nf:model_download:re-detailer").valor,
+            "while it runs the row says so and cannot be pressed again");
+      check(settle(false) == idioma::trf("modelo «{}» descargado", {"re-detailer"}) && logged().find("download re-detailer --accept\n") != std::string::npos,
+            "it was fetched with --accept: " + logged());
+      // installed: the row says so and does not fetch it again; removed, it can be downloaded again
+      neuralmodels::Model m;
+      m.name = "neural-re-detailer";
+      neuralmodels::state().models.push_back(m);
+      fill();
+      const std::string before = logged();
+      check(row("efx:nf:model_download:re-detailer").valorTexto == idioma::tr("Instalado") && !row("efx:nf:model_download:re-detailer").valor &&
+                !std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Linea && r.valorTexto.find("huggingface.co") != std::string::npos; }),
+            "installed: «Instalado», no notice");
+      check(!apply("efx:nf:model_download:re-detailer", 0, 0, true) && logged() == before && error == idioma::tr("Ya está instalado: elígelo en «Modelo»"),
+            "and a click does not fetch it again: " + error);
+      neuralmodels::state().models.pop_back();
+      fill();
+      check(row("efx:nf:model_download:re-detailer").valor && apply("efx:nf:model_download:re-detailer", 0, 0, true) && settle(false) == idioma::trf("modelo «{}» descargado", {"re-detailer"}) &&
+                logged().size() > before.size(),
+            "removed, it downloads again in one click");
     }
     // removal: two clicks
     const std::string before = logged();
@@ -1824,8 +1840,17 @@ esac
       // (2.7.5) short options with short tags (Rodolfo: «the menu has very long items»), the explanation in the row's help
       check(row("efx:nf:own_interval:").opciones == std::vector<std::string>({idioma::tr("Cada cuadro"), idioma::tr("1 de 2"), idioma::tr("1 de 3")}) &&
                 row("efx:nf:own_interval:").ayudas.size() == 3 && row("efx:nf:own_interval:").ayudas[1] == idioma::tr("~1/2 de coste") &&
-                row("efx:nf:own_interval:").ayuda.find(idioma::tr("Cada cuadro: la red pasa por todos los cuadros, lo más fino y lo más caro. 1 de 2: corre en un cuadro de cada dos y su retoque viaja con el movimiento en los de en medio, más o menos la mitad de coste. 1 de 3: todavía más barato, con más riesgo de estela donde algo se mueve.")) == 0,
-            "«La red corre»: three short options, short tags, the explanation in the help");
+                row("efx:nf:own_interval:").ayuda.find(idioma::tr("Cada cuántos cuadros pasa la red; en los de en medio, su retoque sigue al movimiento.")) == 0 &&
+                row("efx:nf:own_interval:").ayuda.find(idioma::tr("1 de 3: todavía")) == std::string::npos,
+            "«La red corre»: three short options, short tags, one short line of help");
+      // (2.7.7) the long explanation, folded under the row and shown only when asked for (it covered the picture as a hover)
+      check(has("plegar:efx-interval-help") && !row("plegar:efx-interval-help").valor &&
+                !std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.nota.find("1 de 3: todavía") != std::string::npos; }),
+            "«Qué hace cada una» is folded");
+      check(apply("plegar:efx-interval-help", 0, 0, true) &&
+                std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.nested && r.nota.find(idioma::tr("Cada cuadro: la red pasa por todos los cuadros")) == 0; }),
+            "unfolded, the explanation is a row of the page");
+      apply("plegar:efx-interval-help", 0, 0, true);
       st.desplegado = (int)(std::find(ids.begin(), ids.end(), "efx:nf:own_interval:") - ids.begin());
       for (float scroll : {500.0f, 800.0f, 1100.0f}) paint("-interval-open-column-" + std::to_string((int)scroll), true, scroll);
       for (float scroll : {0.0f, 400.0f, 800.0f}) paint("-interval-open-hub-" + std::to_string((int)scroll), false, scroll);

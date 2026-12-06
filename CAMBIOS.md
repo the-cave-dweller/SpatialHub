@@ -3,6 +3,27 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.7.7 · Pases del modelo en vídeos, escritorio y juegos en el visor, descargar modelos con un solo clic y ayudas que no tapan la imagen
+
+Reúne lo de la 2.7.5 (abajo, que no llegó a publicarse) con lo que sigue. Pide el complemento SpatialHub Neural 0.3.1 para los pases en el visor.
+
+### Pases del modelo también en el visor
+
+- Las páginas de Renderizado neuronal de vídeos, del escritorio 3D completo y de los juegos en el visor tienen ya «Pases del modelo» (1, 2 o 3), como la de dentro del juego. Cada pase de más va en su propia línea plegada, «Pase 2» y «Pase 3», que dice de un vistazo cómo está («Como el primero», o su tamaño, su aspecto y su fuerza); al abrirla, su resolución, su aspecto (el del primero o una de las cinco fuerzas) y su fuerza. Cada página guarda los suyos.
+- Con los pases encendidos, «La red en la tarjeta» dice también lo que tarda cada pase.
+- Solo salen con un complemento que corre varios pases en el visor (0.3.1 o posterior); con uno anterior la página sigue como antes, con un pase.
+
+### Modelos: descargar es un solo paso
+
+- «Descargar» ya no pide un segundo clic escondido. Un modelo de terceros derivado de los pesos de NVIDIA muestra su aviso y las condiciones de su autor debajo de la fila desde el principio, y su botón dice «Acepto: descargar»: un clic lo acepta y lo descarga.
+- La propia fila dice cómo va («Descargando… 45 % · 130 de 292 MB») y cómo acabó: «Instalado» si salió bien, o «No se pudo» y el motivo si no, con el botón listo para reintentar.
+- Un modelo ya instalado no se vuelve a descargar por error; si lo eliminas, su fila vuelve a ofrecer la descarga y funciona a la primera.
+
+### Las ayudas ya no tapan la imagen
+
+- Al pasar el ratón por una opción, su ayuda cabe en la columna del panel y en pocas líneas; nunca se sale encima del juego o del vídeo (Rodolfo: «una descripción larga tapando todo el cuadro»). Lo mismo la tarjeta de ayuda del menú de generación de cuadros, que va al lado del menú y con un tamaño fijo.
+- «La red corre» (Cada cuadro, 1 de 2, 1 de 3) explica en una línea lo que hace; la explicación larga de cada opción está debajo, en «Qué hace cada una», plegada hasta que la abras.
+
 ## Versión 2.7.5 · El renderizado neuronal propio ya corre la red, cambia en vivo con Neural Forge y se coloca solo
 
 ### Los visores siguen al HDR de la pantalla, y el 3D completo no se queda lento

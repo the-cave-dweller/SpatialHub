@@ -2666,7 +2666,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   }
   if (!hoverHelp.empty()) {   /* its card, to the left of the menu and level with the option */
     const float cardW = 252.0f, cardPad = 12.0f;
-    const std::vector<std::string> said = renglones(hoverHelp, 11.5f, cardW - 2.0f * cardPad);
+    const std::vector<std::string> said = helpLines(hoverHelp, 11.5f, cardW - 2.0f * cardPad, 5);   /* (2.7.7) a small card, beside the menu */
     const float cardH = 2.0f * cardPad + line * (float)said.size() - 4.0f;
     const Rect card{x0 - cardW - 8.0f, std::max(edge, std::min(hoverAt.y + 0.5f * (hoverAt.h - cardH), (float)vh - edge - cardH)), cardW, cardH};
     const float in = anima(clv(197, clvTexto(hoverHelp)), 1.0f, 0.050f, 1.0f, 0.0f);   /* it comes eased, from the menu's side */
@@ -4183,6 +4183,37 @@ std::vector<std::string> Hud::renglones(const std::string &s, float tam, float m
   return lineas;
 }
 
+std::vector<std::string> Hud::helpLines(const std::string &s, float tam, float maxW, size_t most) const {
+  std::vector<std::string> out;
+  size_t from = 0;
+  bool cut = false;
+  while (from <= s.size()) {
+    const size_t nl = s.find('\n', from);
+    const std::string para = s.substr(from, nl == std::string::npos ? std::string::npos : nl - from);
+    for (const std::string &l : renglones(para, tam, maxW)) {
+      if (out.size() >= most) {
+        cut = true;
+        break;
+      }
+      out.push_back(l);
+    }
+    if (cut || nl == std::string::npos) break;
+    from = nl + 1;
+  }
+  if (cut && !out.empty()) {
+    /* room for the ellipsis on the last line */
+    std::string &last = out.back();
+    while (!last.empty() && textWidth(last + "…", tam) > maxW) {
+      size_t i = last.size();
+      while (i > 0 && (last[i - 1] & 0xC0) == 0x80) i--;
+      last.erase(i > 0 ? i - 1 : 0);
+    }
+    while (!last.empty() && (last.back() == ' ' || last.back() == ',' || last.back() == ':')) last.pop_back();
+    last += "…";
+  }
+  return out;
+}
+
 void Hud::cajaAyuda(const std::vector<std::string> &lineas, float x, float y, float tam) {
   const float ink[4] = {0.93f, 0.94f, 0.96f, 1.0f};
   float w = 0.0f;
@@ -5323,10 +5354,19 @@ void Hud::dibujaPanel(int vw, int vh) {
   std::vector<float> revela(st_.items.size(), 1.0f);
   {
     float deSeccion = 1.0f, deBloque = 1.0f;
+    float deFuera = 1.0f;   /* (2.7.7) the section around a nested one: its rows are only those marked nested, the first other row is the outer's */
+    bool dentro = false;
     int bloque = -2;
     for (size_t i = 0; i < st_.items.size(); i++) {
       const ItemPanel &it = st_.items[i];
-      if (it.tipo == ItemPanel::Seccion) {
+      if (dentro && !it.nested) deSeccion = deFuera, dentro = false;
+      if (it.tipo == ItemPanel::Seccion && it.nested) {
+        if (!dentro) deFuera = deSeccion;
+        dentro = true;
+        deSeccion = deFuera * (it.plegable ? anima(clv(8, filaClv[i]), it.valor ? 1.0f : 0.0f, 0.080f) : 1.0f);
+        revela[i] = deFuera;
+        bloque = -2;
+      } else if (it.tipo == ItemPanel::Seccion) {
         deSeccion = it.plegable ? anima(clv(8, filaClv[i]), it.valor ? 1.0f : 0.0f, 0.080f) : 1.0f;
         bloque = -2;
       } else if (it.tipo == ItemPanel::Interruptor && it.plegable) {
@@ -6596,18 +6636,24 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* the help of the value under the mouse: a box of up to 460 points, split in lines */
   if (!ayudaRaton.empty()) {
     const float tam = 12.5f;
-    const std::vector<std::string> lineas = renglones(ayudaRaton, tam, 460.0f);
+    /* (2.7.7) never over the picture: as wide as the panel at most and a few lines (Rodolfo: «una descripción larga tapando todo el
+       cuadro»); what does not fit belongs in the page, not in the hover */
+    /* full screen the panel is the whole screen: the list's column (panelCuerpo_) is what it must stay inside */
+    const bool overList = marco && panelCuerpo_.w > 0.0f && mx_ >= panelCuerpo_.x && mx_ <= panelCuerpo_.x + panelCuerpo_.w;
+    const float hx0 = overList ? panelCuerpo_.x : px, hx1 = overList ? panelCuerpo_.x + panelCuerpo_.w : px + pw;
+    const float room = std::max(160.0f, std::min(460.0f, hx1 - hx0 - 48.0f));
+    const std::vector<std::string> lineas = helpLines(ayudaRaton, tam, room, 4);
     float w = 0.0f;
     for (const std::string &l : lineas) w = std::max(w, textWidth(l, tam));
     w += 24.0f;
     const float h = 14.0f + 19.0f * (float)lineas.size();
-    float bx = std::min(mx_ + 14.0f, px + pw - 12.0f - w), by = my_ + 18.0f;
+    float bx = std::min(mx_ + 14.0f, hx1 - 12.0f - w), by = my_ + 18.0f;
     if (helpX1 > helpX0 && mx_ >= helpX0 && mx_ <= helpX1) {   /* (v1.75) a cover's column of buttons: beside it, not over the next one */
       bx = helpX1 + 6.0f + w <= px + pw - 12.0f ? helpX1 + 6.0f : helpX0 - 6.0f - w;
       by = my_ - 0.5f * h;
     }
     if (by + h > py + ph - 8.0f) by = my_ - 10.0f - h;   /* with no room below: above the mouse */
-    bx = std::max(px + 12.0f, bx);
+    bx = std::max(hx0 + 12.0f, bx);
     /* (v1.18) it appears little by little: each text, from zero */
     const float antes = alfaGlobal_;
     alfaGlobal_ *= anima(clv(49, clvTexto(ayudaRaton)), 1.0f, 0.060f, 1.0f, 0.0f);

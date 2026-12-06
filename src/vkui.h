@@ -1152,6 +1152,8 @@ private:
   /* a text split in lines of up to `maxAncho` (words without spaces, like Chinese or Japanese, are split by letters): the
      help boxes use it */
   std::vector<std::string> renglones(const std::string &s, float size, float maxAncho) const;
+  /* (2.7.7) a hover help's lines: each paragraph («\n») on lines of its own, at most `most` lines, the last one cut with «…» */
+  std::vector<std::string> helpLines(const std::string &s, float size, float maxWidth, size_t most) const;
   /* the help box with its text already split, with the top left corner at (x, y) */
   void cajaAyuda(const std::vector<std::string> &lineas, float x, float y, float size);
 

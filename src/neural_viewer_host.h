@@ -80,6 +80,11 @@ struct Settings {
   float farMask = 0.0f;           /* 0 off; else what the depth map says is farther than this stays as it came */
   std::string model = "official";
   int modelInterval = 1;          /* (2.7.5) 1..4: the network runs on one frame of this many, the edit carried along the flow in between */
+  /* (2.7.7) the network again over what it left (plugin 0.3.1's viewer module; modulePasses): how many times, and the second and the
+     third pass's size (0 = as the first), strength (a multiplier, 1 by default) and look (-1 = as the first, else a kPresets index) */
+  int passes = 1;
+  float passScale[3] = {0.0f, 0.0f, 0.0f}, passIntensity[3] = {1.0f, 1.0f, 1.0f};
+  int passPreset[3] = {-1, -1, -1};
   bool own = false;               /* the section is in the file */
 };
 inline constexpr const char *kHistory[3] = {"0", "1", "still"};
@@ -136,6 +141,10 @@ inline void take(Settings &s, const neuralown::Lines &lines) {
     else if (k == "far_mask") s.farMask = std::max(0.0f, std::min(1.0f, (float)std::atof(v.c_str())));
     else if (k == "model" && !v.empty()) s.model = v;
     else if (k == "model_interval") s.modelInterval = std::max(1, std::min(4, std::atoi(v.c_str())));
+    else if (k == "passes") s.passes = std::max(1, std::min(3, std::atoi(v.c_str())));
+    else if ((k == "pass2_scale" || k == "pass3_scale") && !v.empty()) s.passScale[k[4] - '1'] = std::max(0.0f, std::min(1.0f, (float)std::atof(v.c_str())));
+    else if ((k == "pass2_intensity" || k == "pass3_intensity") && !v.empty()) s.passIntensity[k[4] - '1'] = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if (k == "pass2_preset" || k == "pass3_preset") s.passPreset[k[4] - '1'] = neuralown::presetNamed(v);   /* «first»: -1 */
   }
 }
 /* the lines that hold for a section: [viewer] first under a game's own */
@@ -195,7 +204,15 @@ inline neuralown::Lines look(const Settings &s) {
           {"history", kHistory[std::max(0, std::min(2, s.history))]},
           {"far_mask", neuralown::twoDecimals(s.farMask)},
           {"model", s.model},
-          {"model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval)))}};
+          {"model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval)))},
+          {"passes", std::to_string(std::max(1, std::min(3, s.passes)))},
+          {"pass2_scale", neuralown::shortNumber(s.passScale[1])},
+          {"pass3_scale", neuralown::shortNumber(s.passScale[2])},
+          {"pass2_intensity", neuralown::twoDecimals(s.passIntensity[1])},
+          {"pass3_intensity", neuralown::twoDecimals(s.passIntensity[2])},
+          /* a name the module does not know leaves the pass's look as the first's */
+          {"pass2_preset", s.passPreset[1] >= 0 && s.passPreset[1] < 5 ? neuralown::kPresets[s.passPreset[1]].name : "first"},
+          {"pass3_preset", s.passPreset[2] >= 0 && s.passPreset[2] < 5 ? neuralown::kPresets[s.passPreset[2]].name : "first"}};
 }
 /* (2.7.5) the preset whose four values a page has, or -1 when one of them was moved on its own (as neuralown::presetOf) */
 inline int presetOf(const Settings &s) {
@@ -214,7 +231,11 @@ inline void wear(Settings &s, const neuralown::Lines &profile, bool lookOnly = f
   Settings worn;
   worn.enabled = s.enabled, worn.own = s.own;
   take(worn, profile);
-  if (lookOnly) worn.modelResolution = s.modelResolution, worn.history = s.history, worn.farMask = s.farMask, worn.model = s.model, worn.modelInterval = s.modelInterval;
+  if (lookOnly) {
+    worn.modelResolution = s.modelResolution, worn.history = s.history, worn.farMask = s.farMask, worn.model = s.model, worn.modelInterval = s.modelInterval;
+    worn.passes = s.passes;   /* (2.7.7) the passes are cost too */
+    for (int k = 0; k < 3; k++) worn.passScale[k] = s.passScale[k], worn.passIntensity[k] = s.passIntensity[k], worn.passPreset[k] = s.passPreset[k];
+  }
   s = worn;
 }
 /* the file with `s` as that section. The other sections stay as they are (the games' in-game ones among them), and so do the
@@ -287,6 +308,12 @@ inline std::string moduleOf(const std::string &manifest) {
   }
   return id == neuralown::kId && !module.empty() && module.find('/') == std::string::npos ? module : std::string();
 }
+/* (2.7.7) whether a plugin version («0.3.1») is at least major.minor.patch */
+inline bool versionAtLeast(const std::string &v, int major, int minor, int patch) {
+  int a = 0, b = 0, c = 0;
+  if (std::sscanf(v.c_str(), "%d.%d.%d", &a, &b, &c) < 2) return false;
+  return a != major ? a > major : b != minor ? b > minor : c >= patch;
+}
 /* the installed module, or empty: SPATIALHUB_NEURAL_VIEWER names one outright (the tests) */
 inline std::string installedModule() {
   if (const char *e = std::getenv("SPATIALHUB_NEURAL_VIEWER"); e && e[0]) return ::access(e, R_OK) == 0 ? std::string(e) : std::string();
@@ -297,6 +324,20 @@ inline std::string installedModule() {
     if (!module.empty() && ::access((root + "/" + module).c_str(), R_OK) == 0) return root + "/" + module;
   }
   return {};
+}
+/* (2.7.7) whether the installed module runs several passes (plugin 0.3.1 and later): its manifest's version, next to it.
+   SPATIALHUB_NEURAL_VIEWER_PASSES=0|1 says it outright (the tests) */
+inline bool modulePasses() {
+  if (const char *e = std::getenv("SPATIALHUB_NEURAL_VIEWER_PASSES"); e && e[0]) return e[0] == '1';
+  const std::string module = installedModule();
+  const size_t slash = module.rfind('/');
+  if (slash == std::string::npos) return false;
+  std::string manifest;
+  if (!neuralown::readFile(module.substr(0, slash) + "/plugin.conf", &manifest)) return false;
+  for (const neuralown::Section &sec : neuralown::sections(manifest))
+    for (const auto &[k, v] : sec.lines)
+      if (k == "version") return versionAtLeast(v, 0, 3, 1);
+  return false;
 }
 
 /* ---- what a running viewer's module says of itself: <state>/neural-viewer-status-<pid> ---- */
@@ -311,6 +352,9 @@ struct Status {
   int modelInterval = 1;
   long cached = 0;
   double cacheMs = 0.0, cacheDropped = 0.0;
+  /* (2.7.7) plugin 0.3.1: how many passes ran and what each took (`pass_ms` is then all of them) */
+  int passes = 0;
+  double passEachMs[3] = {0.0, 0.0, 0.0};
 };
 inline Status parseStatus(const std::string &text) {
   Status s;
@@ -342,6 +386,8 @@ inline Status parseStatus(const std::string &text) {
       else if (k == "cached") s.cached = std::atol(v.c_str());
       else if (k == "cache_ms") s.cacheMs = std::atof(v.c_str());
       else if (k == "cache_dropped") s.cacheDropped = std::atof(v.c_str());
+      else if (k == "passes") s.passes = std::max(0, std::min(3, std::atoi(v.c_str())));
+      else if (k == "pass_each_ms") std::sscanf(v.c_str(), "%lf,%lf,%lf", &s.passEachMs[0], &s.passEachMs[1], &s.passEachMs[2]);
     }
   return s;
 }

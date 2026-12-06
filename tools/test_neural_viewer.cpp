@@ -134,6 +134,22 @@ int main() {
       const Status measured = parseStatus("pid = 1\nmodel_interval = 2\ncached = 40\ncache_ms = 0.75\ncache_dropped = 0.1\n");
       require(measured.modelInterval == 2 && measured.cached == 40 && std::fabs(measured.cacheMs - 0.75) < 1e-9 && std::fabs(measured.cacheDropped - 0.1) < 1e-9,
               "the module's cache numbers");
+      // (2.7.7) the passes: read, written, kept by a shipped look, and what each took
+      {
+        Settings two;
+        two.passes = 2, two.passScale[1] = 0.5f, two.passIntensity[1] = 1.5f, two.passPreset[1] = 0;
+        const Settings back = parse(withSection("", "video", two), "video");
+        require(back.passes == 2 && back.passScale[1] == 0.5f && std::fabs(back.passIntensity[1] - 1.5f) < 1e-4f && back.passPreset[1] == 0 && back.passPreset[2] == -1,
+                "two passes, the second's size, strength and look, written and read back");
+        require(withSection("", "video", Settings{}).find("pass2_preset = first") != std::string::npos && parse("[video]\npasses = 7\n", "video").passes == 3,
+                "«as the first» is written as a word the module ignores, and the count is held to 1..3");
+        Settings mine = two;
+        wear(mine, {{"passes", "1"}}, true);
+        require(mine.passes == 2 && mine.passScale[1] == 0.5f, "a shipped look leaves the page's passes");
+        const Status each = parseStatus("pid = 1\npasses = 2\npass_ms = 9.5\npass_each_ms = 4.000,5.000,0.000\n");
+        require(each.passes == 2 && std::fabs(each.passEachMs[1] - 5.0) < 1e-9 && std::fabs(each.passMs - 9.5) < 1e-9, "the module's time per pass");
+        require(versionAtLeast("0.3.1", 0, 3, 1) && !versionAtLeast("0.3.0", 0, 3, 1) && versionAtLeast("0.4", 0, 3, 1) && !versionAtLeast("x", 0, 3, 1), "versions");
+      }
 
       require(presetOf(page) == 4 && std::fabs(page.gradeContrast - 0.5f) < 1e-4f, "and puts its look");
     }
