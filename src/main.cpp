@@ -57,6 +57,9 @@
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
 #include "hdr_eyes.h"
 #include "pantallas.h"   /* (v1.18) the connected screens */
+#include "headshare.h"    /* (2.7.9) the head for the foveated neural rendering (headstream --share) */
+#include "headlook.h"
+#include "neural_fovea.h"
 #include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
 #include "wallpaper.h"   /* (v1.96) */
 #include "lockscreen.h"
@@ -775,11 +778,73 @@ static void csvLinea(FILE *f, double t, const TrackSample &m) {
    whichever camera there is. `--fake`, without any */
 static volatile std::sig_atomic_t g_headStop = 0;
 static void onHeadStop(int) { g_headStop = 1; }
+/* (2.7.9) `headstream --share [--webcam] [--panel-cm W H]`: the head for «Detalle donde miras» while a game runs without a viewer (on a
+   screen without 3D, or a 2D game): written to the headshare (headshare.h) with where it points (headlook.h), nothing on stdout. It
+   opens the camera only while nobody else has it: a 3D session or Full 3D mode (the hub's `sesion`) or another writer of the
+   headshare gets it back within a second, and it takes it again when they are gone. `spatialhub game` starts it, and it ends with
+   the game (its parent) */
+#ifdef HAVE_OPENCV
+static int headShare(int argc, char **argv) {
+  const bool webcam = hasFlag(argc, argv, "--webcam");
+  double panel[2] = {0.0, 0.0};
+  for (int i = 0; i + 2 < argc; i++)
+    if (std::strcmp(argv[i], "--panel-cm") == 0) panel[0] = std::atof(argv[i + 1]), panel[1] = std::atof(argv[i + 2]);
+  TrackFeed feed;
+  TrackFeedOptions fo;
+  fo.model = fo.set.model = defaultModelPath();
+  fo.webcamOnly = webcam, fo.monitorOnly = !webcam;
+  fo.set.sampleHeadAngles = true;
+  headlook::Look look;
+  double lookedAt = -10.0, startedAt = -10.0;
+  bool yield = false;
+  std::fprintf(stderr, "[head-share] the head for the foveated neural rendering, from %s\n", webcam ? "a webcam" : "the monitor's camera");
+  while (!g_headStop) {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    const double now = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+    if (now - lookedAt >= 1.0) {
+      lookedAt = now;
+      /* somebody else's: a viewer's session, or another fresh writer */
+      const auto hub = ajuste::leerEstadoHub();
+      const auto it = hub.find("sesion");
+      headshare::Pose other;
+      const bool session = it != hub.end() && !it->second.empty() && it->second != "ninguna";
+      const bool otherWriter = headshare::read(other) && other.pid != (int)::getpid();
+      const bool should = session || otherWriter;
+      if (should && !yield) std::fprintf(stderr, "[head-share] %s has the camera: letting it go\n", session ? "a 3D session" : "another program");
+      yield = should;
+      if (yield && (feed.running() || feed.opening())) feed.stop(), look.forget();
+      if (!yield && !feed.running() && !feed.opening() && now - startedAt >= 5.0) startedAt = now, feed.startInBackground(fo, TrackFeed::Attempt::Final);
+    }
+    std::string err;
+    if (feed.poll(&err) == TrackFeed::Opening::Failed) std::fprintf(stderr, "[head-share] the camera did not open: %s\n", err.c_str());
+    if (!yield && feed.running()) {
+      const TrackFeedState st = feed.state();
+      const bool fresh = st.seen && st.age >= 0.0 && st.age < 0.3;
+      double at[2];
+      /* a webcam measures from itself, at the screen's top edge: the panel's middle is half its height lower */
+      double head[3] = {st.sample.panelCentimetres[0], st.sample.panelCentimetres[1], st.sample.panelCentimetres[2]};
+      if (st.mono && panel[1] > 0.0) head[1] += 0.5 * panel[1];
+      const int kind = look.point(head, st.sample.headAnglesValid, st.sample.yawDegrees, st.sample.pitchDegrees, at);
+      headshare::publish(fresh, head, kind, at, panel);
+    }
+    ::usleep(16000);
+  }
+  feed.stop();
+  return 0;
+}
+#endif
+
 static int cmdHeadStream(int argc, char **argv) {
   ::prctl(PR_SET_PDEATHSIG, SIGTERM);
   std::signal(SIGTERM, onHeadStop);
   std::signal(SIGINT, onHeadStop);
   std::signal(SIGPIPE, SIG_IGN);
+#ifdef HAVE_OPENCV
+  if (hasFlag(argc, argv, "--share")) return headShare(argc, argv);
+#else
+  if (hasFlag(argc, argv, "--share")) return 1;
+#endif
   const bool fake = hasFlag(argc, argv, "--fake");
   auto say = [](int seen, double x, double y, double z) {
     char line[96];
@@ -2572,7 +2637,38 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       std::fprintf(stderr, "[spatialhub] Game %s: SpatialHub's own neural rendering goes in%s (%s; settings %s)%s\n", appid.c_str(),
                    d.armed ? ", armed with its model off (turned on live from Efectos)" : "", library.c_str(), neuralown::configPath().c_str(),
                    d.neuralForgeOut ? "; Neural Forge stays out of this game, never both" : "");
-    } else if (own.chosen) {
+    }
+    /* (2.7.9) «Detalle donde miras» following the head: somebody must measure it while the game runs. A 3D session's viewer does
+       (it writes the headshare); else `headstream --share`, which lets the camera go as soon as a viewer wants it, and ends with this
+       launcher. The 3D monitor's camera where there is one, else the webcam the user allowed (the panel writes `head` only then) */
+    if ((d.on || d.both) && neuralfovea::wantsHead(appid)) {
+      std::string panel;
+      {
+        std::string text;
+        neuralown::readFile(neuralown::configPath(), &text);
+        for (const neuralown::Section &sec : neuralown::sections(text))
+          if (sec.name == "default" || sec.name == appid)
+            for (const auto &[k, v] : sec.lines)
+              if (k == "foveated_panel_cm") panel = v;
+      }
+      const bool webcam = !pantallas::hay3D(pantallas::lista());
+      const pid_t head = ::fork();
+      if (head == 0) {
+        const std::string self = rutaProgramaPrincipal();
+        float w = 0.0f, h = 0.0f;
+        std::sscanf(panel.c_str(), "%f %f", &w, &h);
+        const std::string ws = std::to_string(w), hs = std::to_string(h);
+        const int null = ::open("/dev/null", O_RDWR);
+        if (null >= 0) ::dup2(null, 0), ::dup2(null, 1);
+        std::vector<const char *> args = {self.c_str(), "headstream", "--share", "--panel-cm", ws.c_str(), hs.c_str()};
+        if (webcam) args.push_back("--webcam");
+        args.push_back(nullptr);
+        ::execv(self.c_str(), (char *const *)args.data());
+        ::_exit(127);
+      }
+      std::fprintf(stderr, "[spatialhub] Game %s: «Detalle donde miras» follows the head: headstream --share (%s) measures it while no viewer does\n",
+                   appid.c_str(), webcam ? "a webcam" : "the monitor's camera");
+    } else if (own.chosen && !(d.on || d.both)) {
       std::fprintf(stderr, "[spatialhub] Game %s: SpatialHub's own neural rendering is chosen but does not go in: %s\n", appid.c_str(),
                    own.anticheat ? "the game has an anticheat" : library.empty() ? "its plugin is not installed" : "SpatialHub's layer is off for this game");
     }

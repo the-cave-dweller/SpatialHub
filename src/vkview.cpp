@@ -6,6 +6,8 @@
 #include "viewer.h"
 #include "video_profile.h"
 #include "headshare.h"   /* (2.0) the head, shared with the rest of the runtime */
+#include "headlook.h"    /* (2.7.9) where the head points, for the foveated neural rendering */
+#include "neural_fovea.h"
 #include "gaze.h"
 
 #ifdef HAVE_CAPTURE
@@ -5600,6 +5602,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_CAPTURE
     fo.set.sampleGaze = gazeProbe || gazeOn;
     fo.set.sampleHeadAngles = opts.desktop && deskOptions.angularMotion;
+    /* (2.7.9) «Detalle donde miras» following the head wants where it points, in a game or the viewer */
+    if (neuralfovea::wantsHead(std::string()) || neuralfovea::wantsHead(std::getenv("SteamAppId") ? std::getenv("SteamAppId") : ""))
+      fo.set.sampleHeadAngles = true;
 #endif
     /* ODYSSEYVK_EURO: "0" turns the One-Euro off (`suavizado`'s exponential comes back); "MIN;BETA" with a decimal comma or
        point changes the minimum cut (Hz) and how far it opens per cm/s. */
@@ -11684,7 +11689,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const bool dentro = fs.sample.panelCentimetres[1] >= -50.0 && fs.sample.panelCentimetres[1] <= 50.0 &&
                           fs.sample.panelCentimetres[2] >= 50.0 && fs.sample.panelCentimetres[2] <= 130.0;
       fresco = fs.seen && fs.age >= 0.0 && fs.age <= 0.15 && dentro;
-      headshare::publish(fresco, fs.sample.panelCentimetres);   /* (2.0) for the rest of the runtime, which cannot open the camera (headshare.h) */
+      {
+        /* (2.0) for the rest of the runtime, which cannot open the camera (headshare.h). (2.7.9) With where the head points and the
+           panel's size, for the foveated neural rendering (headlook.h) */
+        static headlook::Look look;
+        double at[2];
+        const int kind = look.point(fs.sample.panelCentimetres, fs.sample.headAnglesValid, fs.sample.yawDegrees, fs.sample.pitchDegrees, at);
+        const double panel[2] = {(double)fbW * wv.field().pxPcm, altoCm};
+        headshare::publish(fresco, fs.sample.panelCentimetres, kind, at, panel);
+      }
 #ifdef HAVE_CAPTURE
       if (gazeProbe && opts.desktop && fresco && fs.sample.gazeValid && now - gazeLoggedAt > 0.18) {
         gazeLoggedAt = now;

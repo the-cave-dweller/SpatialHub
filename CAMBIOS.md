@@ -3,6 +3,25 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.7.9 · Detalle donde miras: la red completa donde miras y más ligera hacia los lados
+
+Pide el complemento SpatialHub Neural 0.4.0.
+
+### Detalle donde miras (Efectos › Renderizado neuronal)
+
+- Un grupo nuevo, plegado, en la página del juego y en las del visor: un interruptor, apagado de entrada. Encendido, la red trabaja entera en un área de la pantalla y cada vez más ligera hacia los lados; en los bordes no pasa y la imagen queda como llega. El paso entre una cosa y otra es una caída suave y ancha, sin línea ni escalón.
+- «Sigue»: «Tu cabeza» si hay una cámara que la siga (la del monitor 3D, o una webcam si la permites), «Movimiento» (va hacia lo que se mueve por su cuenta en la imagen; sin nada que se mueva, al centro) o «Centro». Sin cámara funciona igual y nunca pide una: en un monitor normal la opción de partida es «Movimiento».
+- «Tamaño del área»: Pequeña, Media o Grande, cada una con lo que ahorra en tu pantalla. «Ajuste del tamaño» lo afina de 50 % a 200 % del recomendado para el tamaño y la forma de la pantalla (16:9, 21:9 o 32:9), y «Recomendado» lo devuelve. Se guarda para cada monitor.
+- «Avanzado», ahí mismo: usar una webcam en una pantalla sin la cámara del monitor 3D, la calidad de los lados y «Ver las zonas», que tiñe el área, los lados y los bordes para ajustarlos.
+- Con el juego o el visor en marcha, «Medido» dice en qué parte de los píxeles corre la red y lo que tarda.
+- Medido en Raji después de DLSS, a 4K en la RTX 4090: la red pasa de 30,6 ms a 15,5 (Pequeña), 19,5 (Media) o 25,0 ms (Grande), y el juego de 24 a 37, 33 o 27 cuadros por segundo. En el visor a 4K, de 8,1 ms a 4,1, 5,0 o 6,1.
+- El área se mueve solo con un giro claro de la cabeza, y al moverse no se pierde lo que la red ya tenía hecho (sin parpadeo de más).
+
+### La cabeza, para todo el programa
+
+- La cámara del monitor y la webcam dicen ahora también hacia dónde apunta la cabeza en la pantalla, no solo dónde está.
+- Con «Tu cabeza» y un juego sin visor 3D, el lanzador abre la cámara mientras dura el juego y la suelta en cuanto la pide una sesión 3D.
+
 ## Versión 2.7.7 · Pases del modelo en vídeos, escritorio y juegos en el visor, descargar modelos con un solo clic y ayudas que no tapan la imagen
 
 Reúne lo de la 2.7.5 (abajo, que no llegó a publicarse) con lo que sigue. Pide el complemento SpatialHub Neural 0.3.1 para los pases en el visor; con el 0.3.2 el escritorio deja de tener puntitos en los bordes.

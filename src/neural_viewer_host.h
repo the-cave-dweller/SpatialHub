@@ -346,6 +346,10 @@ struct Status {
   /* (2.7.7) plugin 0.3.1: how many passes ran and what each took (`pass_ms` is then all of them) */
   int passes = 0;
   double passEachMs[3] = {0.0, 0.0, 0.0};
+  /* (2.7.9) plugin 0.4.0's foveation: on, off, standing-down or waiting; the part of the uniform pass's pixels it runs on; where
+     its area is (0..1) and what steers it (head direction or position, motion, middle) */
+  std::string foveated = "off", foveatedHead;
+  double foveatedShare = 1.0, foveatedCenter[2] = {0.5, 0.5};
 };
 inline Status parseStatus(const std::string &text) {
   Status s;
@@ -379,6 +383,10 @@ inline Status parseStatus(const std::string &text) {
       else if (k == "cache_dropped") s.cacheDropped = std::atof(v.c_str());
       else if (k == "passes") s.passes = std::max(0, std::min(3, std::atoi(v.c_str())));
       else if (k == "pass_each_ms") std::sscanf(v.c_str(), "%lf,%lf,%lf", &s.passEachMs[0], &s.passEachMs[1], &s.passEachMs[2]);
+      else if (k == "foveated") s.foveated = v;
+      else if (k == "foveated_share") s.foveatedShare = std::atof(v.c_str());
+      else if (k == "foveated_head") s.foveatedHead = v;
+      else if (k == "foveated_center") std::sscanf(v.c_str(), "%lf %lf", &s.foveatedCenter[0], &s.foveatedCenter[1]);
     }
   return s;
 }
