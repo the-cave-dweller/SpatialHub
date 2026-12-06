@@ -73,6 +73,7 @@ extern char **environ;
 #include "neural_switch.h"      /* (2.7.3) which of the two acts in a game that runs with both, and the hand-over between them */
 #include "neural_viewer_host.h" /* (2.7.5) the plugin's pass in the viewer: the desktop, videos and any game, with settings of their own */
 #include "neural_fovea.h"       /* (2.7.9) «Detalle donde miras»: the plugin's foveation, steered by the head or the motion */
+#include "neural_compare.h"     /* (2.7.11) «Comparar con»: two models or two looks on the preview's line */
 #include "util.h"
 #include "compositor_card.h"   /* (2.6.20) the card KWin composites on */
 #include "json_mini.h"
@@ -4883,6 +4884,12 @@ static std::string neuralViewerOwner(const std::string &sectionWithScreen) {
   if (section.rfind("viewer:", 0) == 0) return neuralprofiles::ownerOf(section.substr(7));
   return neuralViewerContentOf(section) == neuralviewer::Game ? std::string(neuralprofiles::kEveryone) : section;
 }
+/* (2.7.11) whose looks «Comparar con» lists on a viewer's page: its own, and on a game's the ones for every game through the viewer */
+static std::vector<std::string> neuralViewerOwners(const std::string &sectionWithScreen) {
+  std::vector<std::string> owners = {neuralViewerOwner(sectionWithScreen)};
+  if (neuralviewer::baseOf(sectionWithScreen).rfind("viewer:", 0) == 0) owners.push_back(neuralprofiles::kEveryone);
+  return owners;
+}
 /* the viewer's pass is where the model runs for this page of games (empty: everybody's) */
 static bool neuralViewerChosen(const std::string &app) { return neuralViewerInstalled() && neuralviewer::read(neuralViewerSection(app)).enabled; }
 /* why «En el visor» cannot be chosen now, in the words of its tag; empty when it can */
@@ -4954,6 +4961,89 @@ static bool neuralModelOf(int sub, const std::string &current, bool withNone, st
   }
   *name = all[(size_t)at].name;
   return true;
+}
+/* (2.7.11) «Comparar con» (neural_compare.h): «Original», the installed models but the page's own, and the page's looks: its profiles
+   (`backend`, the `owners` in order, the first of a name hiding the others) and then the plugin's own that none of them hides */
+struct NeuralCompareChoice {
+  std::string label;                /* as the row shows it */
+  std::string model, look;          /* one of the two, or neither for «Original» */
+  neuralprofiles::Values values;    /* a look's */
+  bool usable = true;
+  std::string refusal;
+};
+static std::vector<NeuralCompareChoice> neuralCompareChoices(const std::string &pageModel, const char *backend, const std::vector<std::string> &owners) {
+  std::vector<NeuralCompareChoice> out(1);
+  out[0].label = idioma::tr("Original");
+  for (const NeuralModelChoice &c : neuralModelChoices(std::string()))
+    if (c.name != (pageModel.empty() ? std::string("official") : pageModel)) {
+      NeuralCompareChoice m;
+      m.label = c.name == "official" ? std::string(idioma::tr("Oficial")) : c.name, m.model = c.name, m.usable = c.usable, m.refusal = c.refusal;
+      out.push_back(std::move(m));
+    }
+  std::vector<std::string> seen;
+  for (const std::string &owner : owners)
+    for (const std::string &n : neuralprofiles::list(backend, owner)) {
+      NeuralCompareChoice l;
+      if (std::find(seen.begin(), seen.end(), n) != seen.end() || !neuralprofiles::load(backend, owner, n, &l.values)) continue;
+      l.label = n, l.look = n;
+      seen.push_back(n), out.push_back(std::move(l));
+    }
+  for (neuralprofiles::Builtin &b : neuralprofiles::builtins(neuralown::profilesDir())) {
+    if (std::find(seen.begin(), seen.end(), b.name) != seen.end()) continue;
+    NeuralCompareChoice l;
+    l.label = idioma::tr(b.name.c_str()), l.look = b.name, l.values = std::move(b.values);
+    seen.push_back(b.name), out.push_back(std::move(l));
+  }
+  return out;
+}
+static int neuralCompareIndex(const std::vector<NeuralCompareChoice> &all, const std::string &model, const std::string &look) {
+  for (size_t i = 1; i < all.size(); i++)
+    if (look.empty() ? !all[i].model.empty() && all[i].model == model : all[i].look == look) return (int)i;
+  return model.empty() && look.empty() ? 0 : -1;
+}
+/* what a click on «Comparar con» chooses, into the page's three values; false when it cannot be chosen (`why` says it) */
+static bool neuralCompareOf(int sub, const std::vector<NeuralCompareChoice> &all, std::string *model, std::string *look, neuralown::Lines *vs, std::string *why) {
+  if (sub < 0 || (size_t)sub >= all.size()) return false;
+  const NeuralCompareChoice &c = all[(size_t)sub];
+  if (!c.usable) return *why = c.refusal, false;
+  model->clear(), look->clear(), vs->clear();
+  if (!c.look.empty()) *look = c.look, *vs = neuralcompare::vsLinesOf(c.values, model);   /* a look that names no model: the page's */
+  else *model = c.model;
+  return true;
+}
+static std::string neuralModelLabel(const std::string &m) { return m.empty() || m == "official" ? std::string(idioma::tr("Oficial")) : m; }
+/* the line's two signs by name, left and right (neural_compare.h); both empty when nothing is compared */
+static void neuralCompareSigns(const std::string &model, const std::string &compareModel, const std::string &compareLook, bool swap, std::string *left, std::string *right) {
+  const std::string other = !compareLook.empty() ? std::string(idioma::tr(compareLook.c_str())) : !compareModel.empty() ? neuralModelLabel(compareModel)
+                                                                                                                         : std::string(idioma::tr("Original"));
+  neuralcompare::sides(neuralModelLabel(model), other, !compareLook.empty() || !compareModel.empty(), swap, left, right);
+}
+/* the two rows: shown while the line divides the model (`lineOn`: in a game, the line's own switch; the viewer's line always does)
+   and more than one model is installed. `id` is the rows' id without its end («efx:nf:own_compare» or «efx:nf:nv_compare»),
+   `tail` the page's */
+template <class Pon, class Fit>
+static void neuralCompareRows(Pon &&pon, Fit &&fit, bool lineOn, const std::string &pageModel, const std::string &model, const std::string &look, bool swap,
+                              const char *backend, const std::vector<std::string> &owners, const std::string &id, const std::string &tail, bool own) {
+  if (!lineOn || neuralModelChoices(std::string()).size() < 2) return;
+  const std::vector<NeuralCompareChoice> all = neuralCompareChoices(pageModel, backend, owners);
+  Hud::ItemPanel cw;
+  cw.tipo = Hud::ItemPanel::Opciones, cw.rotulo = idioma::tr("Comparar con");
+  std::vector<std::string> tags;
+  for (const NeuralCompareChoice &c : all) {
+    cw.opciones.push_back(c.label);
+    tags.push_back(!c.usable ? c.refusal : !c.look.empty() ? std::string(idioma::tr("aspecto")) : !c.model.empty() ? std::string(idioma::tr("modelo")) : std::string());
+  }
+  cw.elegido = neuralCompareIndex(all, model, look);
+  fit(cw, true, tags);
+  for (size_t i = 0; i < all.size() && i < cw.estadosOpc.size(); i++) cw.estadosOpc[i] = all[i].usable ? 0 : 2;
+  cw.ayuda = idioma::tr("Qué se ve al otro lado de la raya: la imagen sin modelo, otro modelo instalado o uno de tus aspectos. Cada uno corre solo en su lado, así que dos cuestan poco más que uno.");
+  cw.propio = own;
+  pon(cw, id + "_with" + tail);
+  Hud::ItemPanel sw;
+  sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Cambiar de lado"), sw.valor = swap;
+  sw.ayuda = idioma::tr("Cada lado de la raya pasa al de enfrente: el modelo de esta página a la izquierda y lo elegido a la derecha. Los efectos siguen a la derecha.");
+  sw.propio = own;
+  pon(sw, id + "_swap" + tail);
 }
 static std::string neuralMegabytes(unsigned long long bytes) {
   char b[32];
@@ -5569,6 +5659,11 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
     rows(owner, true);
     if (section.rfind("viewer:", 0) == 0) rows(neuralprofiles::kEveryone, false);
   }
+  if (s.enabled && neuralModelChoices(std::string()).size() >= 2) {
+    /* (2.7.11) the preview line's other side, as on a game's page (neural_compare.h) */
+    heading(idioma::tr("COMPARAR"));
+    neuralCompareRows(pon, fit, true, s.model, s.compareModel, s.compareLook, s.compareSwap, neuralprofiles::kViewer, neuralViewerOwners(section), "efx:nf:nv_compare", tail, false);
+  }
   heading(idioma::tr("MODELO"));
   {
     /* (2.7.5) the model of this page: «Oficial», or one of the user's; written to this page's own section. A model trained on one frame
@@ -6113,15 +6208,12 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     ln.ayuda = idioma::tr("Con el panel sobre el juego, la raya que mueven los gatillos deja a su izquierda la imagen sin modelo ni efectos y a su derecha con todo. Al cerrar el panel se quita sola.");
     pon(ln, "efx:nf:line" + tail);
     if (ours) {
-      /* (2.7.5) the line's other side: the picture as it came, or the edit of another model. Both models run while the line is in sight */
-      Hud::ItemPanel cm;
-      cm.tipo = Hud::ItemPanel::Opciones, cm.rotulo = idioma::tr("Comparar con la raya");
-      neuralModelRow(cm, own.compareModel, idioma::tr("La imagen sin modelo"));
-      const std::vector<std::string> tags = cm.ayudas;
-      fit(cm, true, tags);
-      cm.ayuda = idioma::tr("Al otro lado de la raya de la vista previa se ve el retoque de este modelo en lugar de la imagen sin tocar. Mientras la raya se ve corren los dos modelos: cuesta el doble.");
-      cm.propio = specificGame && own.own;
-      pon(cm, "efx:nf:own_compare_model" + tail);
+      /* (2.7.5) the line's other side: the picture as it came, or the edit of another model. (2.7.11) Or a look, and either side
+         (neural_compare.h); each runs only on its side of the line */
+      std::vector<std::string> owners = {neuralprofiles::kEveryone};
+      if (specificGame) owners.insert(owners.begin(), neuralprofiles::ownerOf(app));
+      neuralCompareRows(pon, fit, neuralLineChosen(), own.model, own.compareModel, own.compareLook, own.compareSwap, neuralprofiles::kOurs, owners, "efx:nf:own_compare", tail,
+                        specificGame && own.own);
     }
     if (!ours) {
       /* (2.7.0) MEASURED in Raji (neural_forge_ctl.h): Neural Forge paints its compare only where it pastes its edit over the
@@ -6595,6 +6687,14 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     } else if (name == "nv_history") {
       if (sub < 0 || sub > 2) return false;
       v.history = sub;
+    } else if (name == "nv_compare_with") {   /* (2.7.11) «Comparar con»: «Original», a model or a look (neural_compare.h) */
+      std::string why;
+      if (!neuralCompareOf(sub, neuralCompareChoices(v.model, neuralprofiles::kViewer, neuralViewerOwners(section)), &v.compareModel, &v.compareLook, &v.vsLines, &why)) {
+        if (aviso && !why.empty()) *aviso = idioma::trf("No se puede usar: {}", {why});
+        return false;
+      }
+    } else if (name == "nv_compare_swap") {
+      v.compareSwap = !v.compareSwap;
     } else if (name == "nv_model") {   /* (2.7.5) this page's model, which the viewer takes within a second */
       std::string chosen, why;
       if (!neuralModelOf(sub, v.model, false, &chosen, &why)) {
@@ -6692,6 +6792,16 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       (name == "own_pass2_intensity" ? own.pass2Intensity : own.pass3Intensity) = std::round(std::max(0.0f, std::min(1.0f, frac)) * 2.0f * 20.0f) / 20.0f;
     } else if (name == "own_history") {
       own.history = !own.history;
+    } else if (name == "own_compare_with") {   /* (2.7.11) «Comparar con»: «Original», a model or a look (neural_compare.h) */
+      std::vector<std::string> owners = {neuralprofiles::kEveryone};
+      if (!game.empty()) owners.insert(owners.begin(), neuralprofiles::ownerOf(game));
+      std::string why;
+      if (!neuralCompareOf(sub, neuralCompareChoices(own.model, neuralprofiles::kOurs, owners), &own.compareModel, &own.compareLook, &own.vsLines, &why)) {
+        if (aviso && !why.empty()) *aviso = idioma::trf("No se puede usar: {}", {why});
+        return false;
+      }
+    } else if (name == "own_compare_swap") {
+      own.compareSwap = !own.compareSwap;
     } else if (name == "own_model" || name == "own_compare_model") {   /* (2.7.5) the game's (or the default) model, and the one on the line's other side */
       const bool compare = name == "own_compare_model";
       std::string chosen, why;
@@ -6914,6 +7024,16 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   if (desktopPage) {
     st.desktopPreview = true;
     st.vistaNeural = viewerPage && neuralviewer::read(neuralViewerSection(app)).enabled;
+  }
+  /* (2.7.11) two models or two looks on the line (neural_compare.h): its signs say each side's name. The viewer's pass on its pages and
+     on a game it shows; ours inside the game under the panel */
+  st.vistaIzq.clear(), st.vistaDer.clear();
+  if (viewerPage || (specificGame && neuralViewerChosen(app))) {
+    const neuralviewer::Settings v = neuralviewer::read(neuralViewerSection(app));
+    if (v.enabled) neuralCompareSigns(v.model, v.compareModel, v.compareLook, v.compareSwap, &st.vistaIzq, &st.vistaDer);
+  } else if (neuralLineChosen() && neuralLineWho() == 1) {
+    const neuralown::Settings o = neuralown::read(g_juegoDelPanel);
+    neuralCompareSigns(o.model, o.compareModel, o.compareLook, o.compareSwap, &st.vistaIzq, &st.vistaDer);
   }
   if (desktopPage && viewerPage && tab == 1) {
     callar = false;

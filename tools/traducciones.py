@@ -2316,6 +2316,15 @@ T = {
 "Caras con detalle": ("Detailed faces", "Visages détaillés", "Gesichter mit Detail", "面部细节", "顔を精細に"),
 "Movimiento y caras": ("Motion and faces", "Mouvement et visages", "Bewegung und Gesichter", "运动和面部", "動きと顔"),
 "Cada cara que se vea lleva detalle completo, aunque esté lejos del área. Cuesta 0,3 ms en el visor y 2,5 ms en el juego, a 4K.": ("Every face in view gets full detail, even far from the area. It costs 0.3 ms in the viewer and 2.5 ms in the game, at 4K.", "Chaque visage visible reçoit tout le détail, même loin de la zone. Coût : 0,3 ms dans le visualiseur et 2,5 ms dans le jeu, en 4K.", "Jedes sichtbare Gesicht bekommt volles Detail, auch fern vom Bereich. Kostet 0,3 ms im Viewer und 2,5 ms im Spiel, bei 4K.", "画面中的每张脸都获得完整细节，即使远离区域。4K 下在查看器中耗时 0.3 毫秒，在游戏中 2.5 毫秒。", "見えている顔はすべて、範囲から離れていても細部まで描きます。4K でビューアー 0.3 ms、ゲーム 2.5 ms かかります。"),
+"Comparar con": ("Compare with", "Comparer avec", "Vergleichen mit", "对比对象", "比較対象"),
+"Original": ("Original", "Original", "Original", "原始", "オリジナル"),
+"modelo": ("model", "modèle", "Modell", "模型", "モデル"),
+"aspecto": ("look", "rendu", "Look", "风格", "ルック"),
+"Qué se ve al otro lado de la raya: la imagen sin modelo, otro modelo instalado o uno de tus aspectos. Cada uno corre solo en su lado, así que dos cuestan poco más que uno.": ("What shows on the other side of the line: the picture without a model, another installed model or one of your looks. Each one runs only on its own side, so two cost little more than one.", "Ce qui s'affiche de l'autre côté de la ligne : l'image sans modèle, un autre modèle installé ou l'un de vos rendus. Chacun ne tourne que de son côté, donc deux coûtent à peine plus qu'un.", "Was auf der anderen Seite der Linie zu sehen ist: das Bild ohne Modell, ein anderes installiertes Modell oder einer deiner Looks. Jedes läuft nur auf seiner Seite, zwei kosten also kaum mehr als eines.", "分割线另一侧显示的内容：不带模型的画面、另一个已安装的模型，或你的某个风格。每个只在自己那一侧运行，所以两个的开销只比一个多一点。", "線の反対側に表示するもの：モデルなしの映像、インストール済みの別のモデル、またはあなたのルックのひとつ。それぞれ自分の側だけで動くので、2 つでも 1 つより少し重い程度です。"),
+"Cambiar de lado": ("Swap sides", "Inverser les côtés", "Seiten tauschen", "交换两侧", "左右を入れ替える"),
+"Cada lado de la raya pasa al de enfrente: el modelo de esta página a la izquierda y lo elegido a la derecha. Los efectos siguen a la derecha.": ("Each side of the line moves to the other one: this page's model on the left and the chosen one on the right. The effects stay on the right.", "Chaque côté de la ligne passe de l'autre côté : le modèle de cette page à gauche et le choix à droite. Les effets restent à droite.", "Jede Seite der Linie wechselt auf die andere: das Modell dieser Seite links und das gewählte rechts. Die Effekte bleiben rechts.", "分割线两侧互换：本页的模型在左侧，所选的在右侧。效果仍在右侧。", "線の左右が入れ替わります：このページのモデルが左、選んだものが右に。エフェクトは右のままです。"),
+"{} · sin efectos": ("{} · no effects", "{} · sans effets", "{} · ohne Effekte", "{} · 无效果", "{} · エフェクトなし"),
+"{} · con efectos": ("{} · with effects", "{} · avec effets", "{} · mit Effekten", "{} · 含效果", "{} · エフェクトあり"),
 }
 
 from traducciones_ru import RU

@@ -295,6 +295,8 @@ public:
        its way and comes back when the line leaves. ShaderBeam's keeps the part the column leaves visible. And above the line's signs, what
        it costs (Rodolfo: «que se vean los FPS en la vista previa»): `vistaMedida`, written by the panel; empty, nothing */
     std::string vistaMedida;
+    /* (2.7.11) with two models or two looks on the line (neural_compare.h), each side's name for its sign; empty: the usual signs */
+    std::string vistaIzq, vistaDer;
     bool vistaHaz = false;
     bool arrastrandoRaya = false;
     /* (v1.82) the HDR test (hdr_eyes.h): the panel in its column, with the question, and the test's picture on the rest of the screen */

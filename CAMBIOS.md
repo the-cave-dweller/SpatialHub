@@ -3,6 +3,18 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.7.11 · Dos modelos lado a lado en la raya de la vista previa
+
+Pide el complemento SpatialHub Neural 0.4.2.
+
+### Comparar con (Efectos › Renderizado neuronal)
+
+- «Comparar con», en COMPARAR: qué se ve al otro lado de la raya que mueven los gatillos. «Original» (la imagen sin modelo, como hasta ahora), otro modelo instalado (por ejemplo el oficial frente a Neural Re-Detailer) o uno de tus aspectos (tus perfiles y los que trae el complemento), con el mismo modelo o con otro.
+- «Cambiar de lado» pasa cada uno al lado de enfrente: el oficial a la izquierda y el descargado a la derecha, o al revés. Los efectos siguen a la derecha de la raya.
+- Está en la página de cada juego y en las del visor (vídeos, escritorio y juegos en el visor). Solo sale con la raya encendida y más de un modelo instalado. Cada juego recuerda lo suyo con los demás ajustes del renderizado; las páginas del visor, en cada monitor.
+- Al pie de la raya, cada lado dice qué modelo o aspecto lleva.
+- Cada modelo corre solo en su lado de la raya (con un pequeño margen) y con su propio historial: dos modelos cuestan poco más que uno, no el doble. Mientras la raya se mueve, el lado que aún no está preparado se ve como llega; al pararla, cada uno ocupa el suyo.
+
 ## Versión 2.7.9 · Detalle donde miras: la red completa donde miras y más ligera hacia los lados
 
 Pide el complemento SpatialHub Neural 0.4.1.

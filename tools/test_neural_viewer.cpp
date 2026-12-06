@@ -228,6 +228,27 @@ int main() {
       require(claimsNow().empty(), "dropped");
       system(("rm -rf '" + root + "'").c_str());
     }
+    {   // (2.7.11) the preview line's other side on a viewer's page: read, written, handed to the module, kept by a profile
+      using namespace neuralviewer;
+      Settings s = starting(Video);
+      s.enabled = true, s.compareModel = "neural-re-detailer", s.compareSwap = true;
+      const std::string text = withSection("", "video", s);
+      const Settings back = parse(text, "video");
+      require(back.compareModel == "neural-re-detailer" && back.compareSwap && back.compareLook.empty() && back.vsLines.empty(), "a model on the other side: " + text);
+      require(moduleLines(text, "video").find("compare_model = neural-re-detailer\n") != std::string::npos &&
+                  moduleLines(text, "video").find("compare_swap = 1\n") != std::string::npos,
+              "the module gets it");
+      Settings look = back;
+      look.compareModel.clear(), look.compareLook = "Intenso", look.vsLines = {{"preset", "overdrive"}};
+      const std::string withLook = withSection(text, "video", look);
+      const Settings again = parse(withLook, "video@DEL-1");
+      require(again.compareLook == "Intenso" && again.vsLines == neuralown::Lines({{"preset", "overdrive"}}) && again.compareModel.empty(),
+              "a look, and another screen takes it from the 3D monitor's until it has its own: " + withLook);
+      Settings worn = again;
+      wear(worn, {{"preset", "light"}});
+      require(worn.compareLook == "Intenso" && worn.vsLines.size() == 1 && worn.compareSwap, "a profile put on the page leaves its compare as it was");
+      require(withSection("", "desktop", starting(Desktop)).find("compare_") == std::string::npos, "never written where never chosen");
+    }
     std::printf("test_neural_viewer: ok\n");
     return 0;
   } catch (const std::exception &e) {
