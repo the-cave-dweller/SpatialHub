@@ -36,6 +36,7 @@
 #include "teclado.h"     /* (2.0) the controller's on-screen keyboard, KWin's input method */
 #include "depth_memory.h"
 #include "fg_memory.h"
+#include "fg_pacing.h"
 #include "handover.h"
 #include "aspect.h"      /* (v1.57) the shape on a 4:3 monitor */
 
@@ -3789,19 +3790,25 @@ JuegoFg juegoFg() {
 }  // namespace
 
 /* (v1.18) the videos', in serve.conf: `fg_video_activo` (si/no, the «Activar en vídeos» switch) and `fg_video`, the
-   multiplier from 2 to 4 (fgvideo.h). Returns the multiplier if it is on, otherwise 0 */
+   multiplier from 2 to 4 (fgvideo.h); (2.7.5) to 6 when Weft generates them (`fg_video_modelo = weft`). Returns the
+   multiplier if it is on, otherwise 0 */
+int fgVideoMasAlto() {
+  const auto sc = ajuste::leerServeConf();
+  const auto vm = sc.find("fg_video_modelo");
+  return vm != sc.end() && vm->second == "weft" ? fgpacing::kWeftMost : 4;
+}
 int fgVideoMultiplicador() {
   const auto sc = ajuste::leerServeConf();
   const auto it = sc.find("fg_video");
   const int m = it == sc.end() ? 0 : std::atoi(it->second.c_str());
-  return m >= 2 && m <= 4 ? m : 2;
+  return m >= 2 && m <= fgVideoMasAlto() ? m : 2;
 }
 int fgVideoPuesta() {
   const auto sc = ajuste::leerServeConf();
   const auto it = sc.find("fg_video");
   const auto ia = sc.find("fg_video_activo");
   const int m = it == sc.end() ? 0 : std::atoi(it->second.c_str());
-  const bool activa = ia != sc.end() ? ia->second == "si" : (m >= 2 && m <= 4);
+  const bool activa = ia != sc.end() ? ia->second == "si" : (m >= 2 && m <= fgVideoMasAlto());
   return activa ? fgVideoMultiplicador() : 0;
 }
 
@@ -4163,6 +4170,7 @@ static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
     Hud::ItemPanel o;
     o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Multiplicador");
     o.opciones = {"x2", "x3", "x4"};
+    if (fgVideoMasAlto() > 4) o.opciones.push_back("x5"), o.opciones.push_back("x6");   /* (2.7.5) with Weft */
     o.elegido = fgVideoMultiplicador() - 2;
     /* (v1.18) only with «Activar en vídeos» on (Rodolfo: «opciones que dependan una de otra y se deban mostrar solo si
        la otra esta activa») */
@@ -4268,7 +4276,7 @@ static bool aplicarFg(const std::string &que, int sub, std::string *aviso) {
   }
   if (que == "video") {
     std::string e;
-    const std::string val = std::to_string(std::max(2, std::min(4, sub + 2)));
+    const std::string val = std::to_string(std::max(2, std::min(fgVideoMasAlto(), sub + 2)));
     if (!ajuste::fijarEnServeConf("fg_video", val, &e)) {
       if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
       return true;

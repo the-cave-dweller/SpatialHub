@@ -59,6 +59,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - El cuadro de FPS contaba la mitad («llegan 86–89» con 72 de verdad y unos 76 generados): el cuadro de verdad que se enseña mientras llega el flujo de la otra tarjeta no se contaba, y es la única vez que se ve. El registro `[fg-video]` dice ahora cuadros que llegan, generados y distintos en pantalla, contados al presentar.
 - Medido después (distintos en pantalla por segundo, con el juego a ~72): Mailbox x2 ~131, x4 ~150; «Justo a tiempo» x2 ~138, x4 ~158; con ShaderBeam encendido o apagado, igual. x3 y x4 se ven igual a 165 Hz: el menú lo dice («x2 ya llena la pantalla» o «x3…») con una línea abajo que explica por qué.
 
+### Weft hasta x6
+
+- Weft ofrece ahora **x5 y x6** (en los juegos, en los vídeos, en el panel cuando Weft genera los vídeos y con las teclas de subir y bajar la generación). Son para pocos cuadros de verdad en una pantalla rápida: unos 27–33 por segundo en los 165 Hz del Odyssey. MAKO FG sigue hasta x4.
+- Cuando el multiplicador ya pasa del refresco (x6 a 30 cuadros son 180 por segundo en 165 Hz), en FIFO y en «Justo a tiempo» Weft hace **un cuadro para cada refresco, en su instante exacto**, en vez de lotes que la pantalla recorta a saltos. Simulado (`weft_test pacing`, 20 s): x6 a 30 en lotes, 299 cuadros sin refresco y una irregularidad de 0,26–0,47; al refresco, ninguno y 0,01, a cambio de unos 12 ms más de retraso medio (50 frente a 38). En **Mailbox**, que se elige por la latencia, sigue en lotes y pasa del refresco (0,29 y 35 ms). En un CRT, igual que antes: un cuadro por refresco. `ODYSSEYVK_WEFT_NO_CAP=1` deja los lotes también en FIFO, para comparar.
+- El menú lo dice: «x3 ya llena la pantalla» y, abajo, desde qué multiplicador se ven igual sin costar más.
+- Arreglado: con x6 a 25 cuadros el cuadro de verdad que cierra cada lote caía justo entre dos refrescos y a veces no se veía (19 en 20 s simulados); ahora ninguno.
+- Coste medido en la RTX 4090 a 3840×2160 con la tarjeta ocupada por la sesión: cada cuadro generado de más añade unos 0,11 ms al lote (x2 1,6 ms, x6 2,0 ms con el análisis aparte), y al rellenar el refresco 0,27 ms por cuadro. La calidad a mitad de camino es la misma que en x2: en la escena de prueba, 35,8 dB de media en los 15 cuadros de x2 a x6 (mezcla simple 27,0) y 32,5 con el doble de movimiento.
+
 ### Neural Forge se abre solo, en segundo plano, con los juegos que lo usan
 
 - Rodolfo: «Neural Forge suele exigir tener la ventana activa para correr; si un usuario no lo ha abierto, que se abra la ventana en el fondo». Al lanzar un juego con Neural Forge, si su app no está abierta, `spatialhub game` la abre desde su AppImage (su entrada de escritorio), fuera del entorno del juego y del de gamescope.

@@ -6,6 +6,10 @@
      weft_test synth WIDTH HEIGHT OUTDIR
          a drawn scene: a textured background that pans, a textured disc and a small fast square crossing it the other way
          (what they cover and uncover), and a still bar on top, like a game's HUD
+     weft_test multi WIDTH HEIGHT OUTDIR [SPAN]
+         (2.7.5) the same scene for the multipliers x2 to x6: a and b SPAN scene frames apart (2 by default, what synth leaves
+         between them; 4 is a 30 fps source with the motion of a 15 fps one), each generated frame at k/x against the scene
+         drawn at that moment and against the plain blend, and the time of each batch. OUTDIR gets the frames of x6
      weft_test clip RAWDIR FRAMES WIDTH HEIGHT OUTDIR [SAVE_FROM SAVE_COUNT]
          RAWDIR/001.rgba, 002.rgba...: every even frame is left out and generated from its two neighbours
      weft_test carry RAWDIR FRAMES WIDTH HEIGHT
@@ -196,6 +200,12 @@ float halfToFloat(uint16_t v) {
 Frame blend(const Frame &a, const Frame &b) {
   Frame r(a.size());
   for (size_t i = 0; i < a.size(); i++) r[i] = (uint8_t)(((int)a[i] + (int)b[i] + 1) / 2);
+  return r;
+}
+/* (2.7.5) the plain blend at t (what compose falls back to there) */
+Frame blendAt(const Frame &a, const Frame &b, float t) {
+  Frame r(a.size());
+  for (size_t i = 0; i < a.size(); i++) r[i] = (uint8_t)std::lround((1.0f - t) * a[i] + t * b[i]);
   return r;
 }
 
@@ -402,7 +412,7 @@ struct Bench {
   bool first = true, guided = false;
   std::vector<double> analysis, generate;
 
-  void start(int width, int height, bool withDepth = false) {
+  void start(int width, int height, bool withDepth = false, uint32_t outputs = 1) {
     w = width, h = height, guided = withDepth;
     open(g);
     for (Image &i : in) i = frameImage(g, w, h);
@@ -419,7 +429,7 @@ struct Bench {
     Weft::Depth depth;
     depth.views[0] = depthIn[0].view, depth.views[1] = depthIn[1].view, depth.w = w, depth.h = h;
     std::string err;
-    if (!fg.init(g.phys, g.device, w, h, views, 1, o, &err, guided ? &depth : nullptr)) die(err);
+    if (!fg.init(g.phys, g.device, w, h, views, outputs, o, &err, guided ? &depth : nullptr)) die(err);
     std::printf("frame %dx%d · flow %dx%d · %d pyramid levels · %d polish round(s) · %s seeds · %s\n", w, h, fg.flowWidth(), fg.flowHeight(),
                 fg.levels(), o.polish, o.wideSeeds ? "3x3" : "2x2", !o.fill ? "no filling" : guided ? "filling guided by depth" : "filling guided by luminance");
   }
@@ -490,6 +500,32 @@ struct Bench {
     if (depthOut && fg.hasDepth()) *depthOut = download(fg.depthOutput(0), w, h);
     return download(fg.output(0), w, h);
   }
+  /* (2.7.5) the frames of a multiplier between a and b: generated `mult - 1`, at 1/mult, 2/mult... as FgVideo's batch does,
+     all in one command buffer like the viewer's. `repeat` runs measure the time of the analysis and of the whole batch */
+  std::vector<Frame> batch(const Frame &a, const Frame &b, int mult, int repeat, double *batchMs) {
+    upload(a, 0);
+    if (first) upload(b, 1);
+    first = false;
+    begin(g);
+    fg.recordAnalysis(g.cb, 0);
+    finish(g);
+    upload(b, 1);
+    std::vector<double> took;
+    for (int i = 0; i < repeat; i++) {
+      begin(g);
+      fg.recordAnalysis(g.cb, 1);
+      const double ta = finish(g);
+      begin(g);
+      for (int k = 1; k < mult; k++) fg.recordGenerate(g.cb, 1, (float)k / (float)mult, (uint32_t)(k - 1));
+      const double tg = finish(g);
+      if (i > 0 || repeat == 1) analysis.push_back(ta * 1000), took.push_back(tg * 1000);
+    }
+    std::sort(took.begin(), took.end());
+    if (batchMs) *batchMs = took.empty() ? 0.0 : took[took.size() / 2];
+    std::vector<Frame> out;
+    for (int k = 1; k < mult; k++) out.push_back(download(fg.output((uint32_t)(k - 1)), w, h));
+    return out;
+  }
   /* (2.7.5) the flow from `a` to `b` as Weft leaves it (RGBA16F, flowWidth x flowHeight): b's analysis against a */
   std::vector<float> flowBetween(const Frame &a, const Frame &b) {
     upload(a, 0);
@@ -537,6 +573,11 @@ struct Bench {
 struct Paced {
   long refreshes = 0, shown = 0, missed = 0, backwards = 0;
   double worstLag = 0.0;
+  /* (2.7.5) how unevenly the picture moves: at each refresh it should advance by one refresh of the source's time. The root
+     mean square of what it advances by less that, over the refresh (0 = as even as the screen allows; a picture held for
+     two refreshes is 1 there and 1 at the next one) */
+  double judder = 0.0;
+  double meanLag = 0.0;   /* (2.7.5) how far behind the source the picture on screen is, on average (its moment against the refresh) */
 };
 /* `byPlace`: ShaderBeam by itself, where the screen's refreshes come in groups of `mult` per real frame and each one
    takes the slot of its place in the group (fgpacing::slotOfPlace), with no clock */
@@ -549,6 +590,7 @@ Paced pace(fgpacing::Present present, double fps, int mult, double hz, double co
   std::vector<char> seen;
   long seenBatch = -1;
   size_t place = 0;
+  long steps = 0, lags = 0;
   uint32_t noise = 12345;
   /* the screen has a refresh for every frame, with room to spare, and the way of presenting drops none: then none may be lost.
      Mailbox is «the newest wins»: a frame may go without its refresh there, and it is only counted */
@@ -586,10 +628,16 @@ Paced pace(fgpacing::Present present, double fps, int mult, double hz, double co
     r.refreshes++;
     if (drawn != before) r.shown++;
     if (drawn < before - 1e-9) r.backwards++;
+    if (vblank > 1.0 && before >= 0.0) {
+      const double off = (drawn - before - refresh) / refresh;
+      r.judder += off * off, steps++;
+    }
     before = drawn;
-    if (vblank > 1.0) r.worstLag = std::max(r.worstLag, vblank - drawn);
+    if (vblank > 1.0) r.worstLag = std::max(r.worstLag, vblank - drawn), r.meanLag += vblank - drawn, lags++;
   }
   if (!enough) r.missed = -r.missed;   /* some may go, and it is no failure */
+  r.judder = steps ? std::sqrt(r.judder / (double)steps) : 0.0;
+  r.meanLag = lags ? r.meanLag / (double)lags : 0.0;
   return r;
 }
 int pacing() {
@@ -602,9 +650,11 @@ int pacing() {
   } cases[] = {{37.5, 2, 75, false}, {37.5, 2, 75, true}, {25, 3, 75, false}, {25, 3, 75, true}, {30, 2, 75, false}, {24, 3, 75, false},
                {45, 2, 75, false},   {60, 2, 75, false},  {82.5, 2, 165, false}, {82.5, 2, 165, true}, {60, 2, 165, false}, {55, 3, 165, true},
                {48, 3, 165, false},  {30, 4, 165, false}, {24, 4, 165, false},  {60, 3, 165, false},  {24, 2, 60, false},  {30, 2, 60, false},
-               {48, 2, 120, false},  {60, 2, 120, false}};
+               {48, 2, 120, false},  {60, 2, 120, false},
+               /* (2.7.5) x5 and x6: a low source on the Odyssey's 165 Hz, and a fast one the screen caps */
+               {27.5, 6, 165, false}, {25, 6, 165, false}, {30, 6, 165, false}, {33, 5, 165, false}, {30, 5, 165, false}, {72, 6, 165, false}, {22, 6, 165, false}};
   bool bad = false;
-  std::printf("source x mult on screen  | way              | pictures/s | frames with no refresh | went back | worst delay (limit)\n");
+  std::printf("source x mult on screen  | way              | pictures/s | frames with no refresh | went back | judder | mean delay | worst delay (limit)\n");
   for (const auto &c : cases)
     for (int way = 0; way < (c.byPlace ? 1 : 2); way++) {
       const fgpacing::Present present = way ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo;
@@ -618,8 +668,8 @@ int pacing() {
       char missed[48];
       if (r.missed < 0) std::snprintf(missed, sizeof missed, "%ld (allowed)", -r.missed);
       else std::snprintf(missed, sizeof missed, "%ld", r.missed);
-      std::printf("%5.1f x%d on %5.1f Hz    | %-16s | %10.1f | %22s | %9ld | %.1f ms (%.1f)%s\n", c.fps, c.mult, c.hz,
-                  c.byPlace ? "FIFO, by place" : way ? "Mailbox" : "FIFO", (double)r.shown / seconds, missed, r.backwards, r.worstLag * 1000.0,
+      std::printf("%5.1f x%d on %5.1f Hz    | %-16s | %10.1f | %22s | %9ld | %6.2f | %7.1f ms | %.1f ms (%.1f)%s\n", c.fps, c.mult, c.hz,
+                  c.byPlace ? "FIFO, by place" : way ? "Mailbox" : "FIFO", (double)r.shown / seconds, missed, r.backwards, r.judder, r.meanLag * 1000.0, r.worstLag * 1000.0,
                   limit * 1000.0, failed ? "  FAILED" : "");
     }
   /* filling to the refresh, what a CRT gets: fgpacing::Filler as FgVideo drives it, against a FIFO screen. The loop turns once
@@ -630,13 +680,16 @@ int pacing() {
     double fps, hz;
     int every;   /* a frame for each refresh, or for one in so many (a target of half the screen's rate) */
   } fills[] = {{30, 75, 1}, {37.5, 75, 1}, {45, 75, 1}, {60, 75, 1}, {24, 75, 1}, {50, 75, 1}, {37.4, 75, 1},
-               {30, 60, 1}, {48, 85, 1}, {60, 165, 1}, {90, 165, 1}, {48, 165, 2}, {60, 165, 2}};
-  std::printf("\nfilling to the refresh (FIFO) | real + generated per s | refreshes without a new frame | went back | uneven steps (worst) | delay\n");
+               {30, 60, 1}, {48, 85, 1}, {60, 165, 1}, {90, 165, 1}, {48, 165, 2}, {60, 165, 2},
+               /* (2.7.5) where x5 and x6 are capped at the refresh (fgpacing::capped): what replaces their batches above */
+               {30, 165, 1}, {33, 165, 1}, {27.5, 165, 1}, {72, 165, 1}};
+  std::printf("\nfilling to the refresh (FIFO) | real + generated per s | refreshes without a new frame | went back | uneven steps (worst) | judder | mean delay | delay\n");
   for (const auto &c : fills) {
     fgpacing::Filler filler;
     const double interval = 1.0 / c.fps, refresh = 1.0 / c.hz, step = (double)c.every * refresh / interval, seconds = 20.0;
     long taken = 0, stale = 0, backwards = 0, uneven = 0, reals = 0, made = 0, counted = 0, between = 0;
-    double before = -1e9, worstStep = 0.0, worstLag = 0.0;
+    double before = -1e9, worstStep = 0.0, worstLag = 0.0, judder = 0.0, lagSum = 0.0, shownPlace = -1.0;
+    long judged = 0;
     uint32_t noise = 777;
     for (long tick = 1; (double)tick * refresh < seconds; tick++) {
       noise = noise * 1664525u + 1013904223u;
@@ -657,6 +710,14 @@ int pacing() {
         continue;
       }
       if (!t.fresh || t.place <= before + 1e-6) stale++;
+      {   /* (2.7.5) the same judder and delay as the batches above: the picture is on screen at the next refresh */
+        const double place = t.fresh ? t.place : shownPlace;
+        if (shownPlace >= 0.0) {
+          const double off = ((place - shownPlace) * interval - refresh) / refresh;
+          judder += off * off, lagSum += std::ceil(now / refresh) * refresh - (place + 1.0) * interval, judged++;
+        }
+        shownPlace = place;
+      }
       if (t.fresh && t.place < before - 1e-6) backwards++;
       if (t.fresh) {
         const double off = std::fabs(t.place - before - step) / step;
@@ -671,8 +732,9 @@ int pacing() {
     const bool failed = stale > 0 || backwards > 0 || uneven > 0 || counted < (long)((seconds - 2.1) * c.hz) || worstLag > 2.2 * interval + 2.0 * refresh ||
                         (c.every > 1 && std::labs(between * (long)c.every - counted * (long)(c.every - 1)) > 2 * (long)c.every);
     bad = bad || failed;
-    std::printf("%5.1f on %5.1f Hz %-4s        | %8.1f + %-11.1f | %29ld | %9ld | %7ld (%4.1f %%)    | %.1f ms%s\n", c.fps, c.hz, c.every > 1 ? "(/2)" : "",
-                (double)reals / (seconds - 2.0), (double)made / (seconds - 2.0), stale, backwards, uneven, worstStep * 100.0, worstLag * 1000.0,
+    std::printf("%5.1f on %5.1f Hz %-4s        | %8.1f + %-11.1f | %29ld | %9ld | %7ld (%4.1f %%)    | %6.2f | %7.1f ms | %.1f ms%s\n", c.fps, c.hz, c.every > 1 ? "(/2)" : "",
+                (double)reals / (seconds - 2.0), (double)made / (seconds - 2.0), stale, backwards, uneven, worstStep * 100.0,
+                judged ? std::sqrt(judder / (double)judged) : 0.0, judged ? lagSum / (double)judged * 1000.0 : 0.0, worstLag * 1000.0,
                 failed ? "  FAILED" : "");
   }
   /* just in time over FIFO (fgpacing::JustInTime), against a simulated screen: refreshes at whole periods, and a desktop that
@@ -1277,6 +1339,38 @@ int route() {
   expect("MAKO FG over a video: no filling and nothing of Weft's presenting", r.multiplier == 4 && !r.weft && !r.fill && r.present == 0);
   video.notGame = false, r = route(video);
   expect("not yet known whether it is a game: the videos' generation waits", r.multiplier == 0);
+  /* (2.7.5) x5 and x6, and the multiplier capped at the refresh (fgpacing::capped) */
+  RouteInput low;
+  low.overGame = true, low.game.weft = true, low.game.on = true, low.game.multiplier = 6, low.game.mailbox = true, low.hz = 165.0;
+  r = route(low);
+  expect("x6 with the source not measured yet: batches of six", r.multiplier == 6 && !r.fill && !r.capped && r.present == 1);
+  low.realFps = 30.0, r = route(low);
+  expect("x6 at 30 on 165 Hz in Mailbox (chosen for the delay): past the refresh, batches of six", r.multiplier == 6 && !r.fill && !r.capped && r.present == 1);
+  low.game.mailbox = false, low.realFps = 25.0, r = route(low);
+  expect("x6 at 25 real frames on 165 Hz (150 pictures), FIFO: batches", r.multiplier == 6 && !r.fill && !r.capped && r.present == 0);
+  low.realFps = 30.0, r = route(low);
+  expect("x6 at 30 on 165 Hz (180 pictures), FIFO: capped, filling to the refresh", r.multiplier == 6 && r.fill && r.capped && r.every == 1 && r.present == 0);
+  low.game.justInTime = true, r = route(low);
+  expect("and just in time: capped too", r.capped && r.fill && r.present == 2);
+  low.game.justInTime = false;
+  low.capped = true, low.realFps = 26.0, r = route(low);
+  expect("capped at 30 and the source falls to 26 (156 pictures): it stays capped", r.capped && r.fill);
+  low.realFps = 0.0, r = route(low);
+  expect("capped, and the source not measured while the generation opens again to fill: still capped", r.capped && r.fill);
+  low.realFps = 23.0, r = route(low);
+  expect("and under 86 % of the refresh (138 pictures): batches again", !r.capped && !r.fill);
+  low.capped = false, low.game.multiplier = 2, low.realFps = 72.0, r = route(low);
+  expect("x2 at 72 on 165 Hz (144 pictures): batches", !r.capped && r.multiplier == 2);
+  low.game.multiplier = 3, r = route(low);
+  expect("x3 at 72 on 165 Hz: capped", r.capped && r.fill);
+  low.beam = true, r = route(low);
+  expect("ShaderBeam: never capped, it keeps its places", !r.capped && !r.fill);
+  low.beam = false, low.game.target = 2, r = route(low);
+  expect("half the refresh chosen: its own filling, not the cap", r.fill && r.every == 2 && !r.capped);
+  RouteInput makoVideo;
+  makoVideo.notGame = true, makoVideo.video.on = true, makoVideo.video.multiplier = 4, makoVideo.realFps = 60.0, makoVideo.hz = 165.0;
+  r = route(makoVideo);
+  expect("MAKO FG's host over a video: never capped (it only makes batches)", !r.capped && !r.fill && r.multiplier == 4);
   std::printf("route: %s\n", bad ? "FAILED" : "ok (and nothing in it asks where the depth comes from)");
   return bad ? 1 : 0;
 }
@@ -1496,6 +1590,38 @@ int main(int argc, char **argv) {
       std::printf("depth map of the generated frame: Weft's PSNR %.2f dB · the newest real frame's %.2f dB · the two blended %.2f dB\n",
                   psnr(depthOwn, depthTruth), psnr(depthB, depthTruth), psnr(blend(depthA, depthB), depthTruth));
     }
+    bench.times();
+    return 0;
+  }
+  if (mode == "multi" && argc >= 5) {
+    const int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
+    const std::string out = argv[4];
+    const float span = argc > 5 ? (float)std::atof(argv[5]) : 2.0f;
+    Bench bench;
+    bench.start(w, h, false, 5);
+    const Frame a = scene(w, h, 0.0f), b = scene(w, h, span);
+    double worstOwn = 99.0, sumOwn = 0.0, sumBlend = 0.0;
+    int frames = 0;
+    for (int mult = 2; mult <= 6; mult++) {
+      double ms = 0.0;
+      const std::vector<Frame> made = bench.batch(a, b, mult, 12, &ms);
+      std::printf("x%d: batch of %d generated %.2f ms (%.3f each) ·", mult, mult - 1, ms, ms / (mult - 1));
+      for (int k = 1; k < mult; k++) {
+        const Frame truth = scene(w, h, span * (float)k / (float)mult);
+        const Frame plain = blendAt(a, b, (float)k / (float)mult);
+        const double own = psnr(made[(size_t)k - 1], truth), flat = psnr(plain, truth);
+        std::printf(" t=%d/%d %.2f dB (SSIM %.4f, blend %.2f)", k, mult, own, ssim(made[(size_t)k - 1], truth, w, h), flat);
+        worstOwn = std::min(worstOwn, own), sumOwn += own, sumBlend += flat, frames++;
+        if (mult == 6) {
+          char name[64];
+          std::snprintf(name, sizeof name, "/x6-%d", k);
+          keep(out + name, made[(size_t)k - 1], w, h), keep(out + name + "-truth", truth, w, h);
+        }
+      }
+      std::printf("\n");
+    }
+    std::printf("mean over %d generated frames: Weft %.2f dB, plain blend %.2f dB · the worst %.2f dB\n", frames, sumOwn / frames, sumBlend / frames, worstOwn);
+    bench.saveFlow(out + "/flow.png");
     bench.times();
     return 0;
   }

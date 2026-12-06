@@ -72,6 +72,16 @@
    same captured picture. And when Weft is a game's model the launcher keeps MAKO out of that game altogether
    (weftprofile::makoStaysOut), so MAKO's side of that clash does not come along either.
 
+   (2.7.5) x5 and x6 (fgvideo.h, fg_pacing.h). Each generated frame is passes 6 and 7 at its own t, so a sixth of the way
+   costs and looks like a half: MEASURED in weft_test multi (RTX 4090, 3840x2160, the card busy with a Full 3D session),
+   about 0.11 ms more per generated frame in a batch, and 35.8 dB over the 15 frames of x2 to x6 (37.0 at t = 1/6, 35.3 at
+   1/2; the plain blend 27.0), 32.5 with twice the motion. What it misses at x6 it misses at x2: the drawn scene's small
+   square, which moves more than its own size between real frames and has the luminance of the ground, is found at no
+   level of the pyramid, and both of its places show. TRIED for it, and left out because none moved the mean by 0.2 dB: a
+   search radius of 2 to 8 texels at the middle levels, a step of 2 texels there, no median at the coarse levels, a share of
+   red against blue in the luminance (worse: 32.5 to 29.8 dB with twice the motion), six rounds instead of three in pass 6,
+   and a blend that leans to the nearer frame where the flow is not trusted.
+
    The class owns no queue and submits nothing: it records into the caller's command buffer. The two real frames live in two
    images of the caller (`init` takes their views, sampled in GENERAL), written in turn; the generated ones come out in images
    of its own, in GENERAL, for the caller to copy. That is all a backend needs to share with it, on any system. */

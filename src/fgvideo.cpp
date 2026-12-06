@@ -663,7 +663,8 @@ void FgVideo::cerrar() {
 }
 
 bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std::string *err, int most, Engine engine, bool fill) {
-  mult = std::max(2, std::min(4, mult));
+  /* (2.7.5) Weft up to x6 (x5 and x6 for a low source on a fast screen, fg_pacing.h: capped); MAKO FG's host stays at x4 */
+  mult = std::max(2, std::min(engine == Engine::Weft ? fgpacing::kWeftMost : 4, mult));
   fill = fill && engine == Engine::Weft;
   const uint32_t n = fill ? 1u : (uint32_t)std::max(mult - 1, std::min(most, (int)kMaxSalidas));
   /* (2.6.20) and with Weft's analysis where it was asked to be (offloadTo): another card, or none, is opening again */

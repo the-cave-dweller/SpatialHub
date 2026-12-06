@@ -2097,7 +2097,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
       bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video_activo",
                                        ui.youtube ? (k == 1 ? std::to_string(g.videoMult) : "0") : (k == 1 ? "si" : "no"), &err);
       if (bien) g.videoPuesta = k == 1, g.aviso = idioma::tr(k == 1 ? "Generación encendida" : "Generación apagada");
-    } else if (fila == 2 && k <= 2) {
+    } else if (fila == 2 && k <= (g.videoModelo == 1 ? fgpacing::kWeftMost - 2 : 2)) {   /* (2.7.5) x5 and x6 with Weft */
       bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video", std::to_string(k + 2), &err);
       if (bien) g.videoMult = k + 2, g.aviso = idioma::trf("Generación x{}", {std::to_string(k + 2)});
     } else if (fila == 1 && k <= 1) {   /* (2.6.17) who generates: MAKO FG's host or Weft, in the viewer */
@@ -2183,7 +2183,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     } else if (fila == 2 && k == 0) {
       w.on = false;
       said = logged = "x0";
-    } else if (fila == 2 && k <= 3) {
+    } else if (fila == 2 && k <= fgpacing::kWeftMost - 1) {   /* (2.7.5) x2 to x6 */
       w.multiplier = k + 1, w.on = true;
       said = logged = "x" + std::to_string(k + 1);
     } else if (fila == 6 && k <= 2) {
@@ -2655,7 +2655,8 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     }
     const bool quiere = !g.puesta;
     /* (v1.53) x0, x2, x3, x4 */
-    const int kNow = g.puesta ? g.multiplicador - 1 : 0, k = std::max(0, std::min(3, kNow + (accion == "fg+" ? 1 : -1)));
+    /* (2.7.5) with Weft as the game's model, up to x6 */
+    const int kNow = g.puesta ? g.multiplicador - 1 : 0, k = std::max(0, std::min(g.modelo == 2 ? fgpacing::kWeftMost - 1 : 3, kNow + (accion == "fg+" ? 1 : -1)));
     /* (v1.27) with the multiplier already at its cap (or at its floor) the key writes nothing. MEASURED in their log of 30
        Nov: with x4 set, the raise key repeated rewrote the profile ten times in two seconds; each one reloaded MAKO
        («updated configuration in place») and started the flow's test again */
@@ -2981,7 +2982,7 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
         if (!st.fg.videoPuesta && direction > 0) aplicarFg(ui, 0, 1);
         else if (st.fg.videoPuesta && st.fg.videoMult == 2 && direction < 0) aplicarFg(ui, 0, 0);
         else if (st.fg.videoPuesta) {
-          const int next = std::clamp(st.fg.videoMult + direction, 2, 4);
+          const int next = std::clamp(st.fg.videoMult + direction, 2, st.fg.videoModelo == 1 ? fgpacing::kWeftMost : 4);
           if (next != st.fg.videoMult) aplicarFg(ui, 2, next - 2);
         }
       } else if (st.fg.mako && !st.fg.exe.empty()) {
@@ -8965,8 +8966,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         ui.steamGuide = guide != sc.end() && guide->second == "si";
         if (ui.pads) ui.pads->confirmEast(ui.padEast);
         const int m0 = it == sc.end() ? 0 : std::atoi(it->second.c_str());
-        const int m = m0 >= 2 && m0 <= 4 ? m0 : 2;
-        const bool activa = ia != sc.end() ? ia->second == "si" : (m0 >= 2 && m0 <= 4);
+        /* (2.7.5) up to x6 for Weft; FgVideo::preparar keeps MAKO FG's host at x4 */
+        const int m = m0 >= 2 && m0 <= fgpacing::kWeftMost ? m0 : 2;
+        const bool activa = ia != sc.end() ? ia->second == "si" : (m0 >= 2 && m0 <= fgpacing::kWeftMost);
         {   /* (v1.18) what the menu shows over a video */
           Hud::State::Fg &fgV = ui.hud.state().fg;
           if (fgV.videoPuesta != activa || fgV.videoMult != m) fgV.videoPuesta = activa, fgV.videoMult = m, ui.inputChanged = true;
@@ -9002,7 +9004,22 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            the refresh, or half of it */
         const bool crt = asked.crt = fgpacing::fillsToRefresh(W, H, g_hzPanel);
         asked.beam = wv.hazEncendido();
+        /* (2.7.5) the multiplier capped at the refresh (fgpacing::capped): the real frames Weft is given, measured while it is open */
+        static bool capped = false;
+        static const char *noCap = entornoOdyssey("ODYSSEYVK_WEFT_NO_CAP");   /* batches past the refresh, to compare */
+        asked.realFps = fgEngine == FgVideo::Engine::Weft ? g_realPerSec : 0.0f, asked.hz = noCap && noCap[0] == '1' ? 0.0 : g_hzPanel, asked.capped = capped;
         const fgpacing::Route routed = fgpacing::route(asked);
+        if (routed.capped != capped && routed.multiplier) {
+          if (routed.capped)
+            std::printf("[weft] x%d at %.1f real frames is %.0f pictures a second, the %.0f Hz screen takes %.0f: filling to the refresh instead, every refresh "
+                        "its own frame\n",
+                        routed.multiplier, asked.realFps, asked.realFps * routed.multiplier, g_hzPanel, g_hzPanel);
+          else
+            std::printf("[weft] x%d at %.1f real frames is under the refresh again (%.0f of %.0f Hz): batches of %d\n", routed.multiplier, asked.realFps,
+                        asked.realFps * routed.multiplier, g_hzPanel, routed.multiplier);
+          std::fflush(stdout);
+        }
+        capped = routed.capped && routed.multiplier;
         const int quiere = routed.multiplier, every = routed.every;
         const FgVideo::Engine engine = routed.weft ? FgVideo::Engine::Weft : FgVideo::Engine::Mako;
         const bool overGame = routed.overGame, fill = routed.fill, jit = routed.present == 2, mailbox = routed.present == 1;
