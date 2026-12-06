@@ -50,7 +50,12 @@
    (2.7.5) Over a video, a frame that is the same picture as the one before is not a real frame (fg_pacing.h, samePicture):
    Weft's frames wait a turn on arrival (trial_), copied aside with a sample of their rows read back, and the turn after they
    are taken as real or let go. And filling to the refresh and batches are switched in place (switchFill): both have their
-   images from the start, and nothing is closed and opened again when the multiplier comes near the refresh or leaves it. */
+   images from the start, and nothing is closed and opened again when the multiplier comes near the refresh or leaves it.
+
+   (2.7.21) Over a video, Weft's batches are paced by the source's own beat, not by when the capture's buffers bring its
+   frames (fg_pacing.h, Cadence): the interval is measured over the distinct frames, and each batch starts an interval after
+   the one before, so a frame that came a buffer early does not cut the batch before short. Until it starts the batch
+   before goes on (fgpacing::carry): its generated frames from the ring and its real frame, copied aside (beforeReal_). */
 #include "vkdev.h"
 #include "frame_trace.h"
 #include "fg_pacing.h"
@@ -89,7 +94,9 @@ public:
   long offloadLate() const { return remoteLate_; }
   /* (2.6.31) the batches whose flow was still on its way when a turn first asked for them: the turns went on with the frame before */
   /* the last picture given was that frame; (2.7.5) or the real frame closing a batch, shown while the next one is in trial */
-  bool holding() const { return ultimaVista_ != VK_NULL_HANDLE && (ultimaVista_ == held_.view || ultimaVista_ == lastReal_.view); }
+  bool holding() const {
+    return ultimaVista_ != VK_NULL_HANDLE && (ultimaVista_ == held_.view || ultimaVista_ == lastReal_.view || ultimaVista_ == beforeReal_.view);
+  }
   long offloadHeldBatches() const { return heldBatches_; }
   bool fills() const { return fill_; }
   /* filling: where in the source the last frame made stands, in source frames since this was opened (tools/weft_test.cpp) */
@@ -128,6 +135,7 @@ public:
   VkImage imagenDe(VkImageView v, frame_trace::Generated *identity = nullptr) const {
     if (v != VK_NULL_HANDLE && v == held_.view) return held_.img;   /* (2.6.31) the real frame held while a batch's flow comes */
     if (v != VK_NULL_HANDLE && v == lastReal_.view) return lastReal_.img;   /* (2.7.5) and the one shown while the next is in trial */
+    if (v != VK_NULL_HANDLE && v == beforeReal_.view) return beforeReal_.img;   /* (2.7.21) the batch before's, until this batch's beat */
     for (const Img &im : anillo_)
       if (im.view == v && v != VK_NULL_HANDLE) {
         if (identity) *identity = im.identity;
@@ -139,6 +147,10 @@ public:
   int alto() const { return h_; }
   /* how many have been shown (for the log and the state); (2.7.5) over a video, only the distinct pictures */
   long reales() const { return reales_; }
+  /* (2.7.21) the source's rate the batches are paced by: distinct frames a second */
+  double pace() const { return intervalo_ > 0.0 ? 1.0 / intervalo_ : 0.0; }
+  /* (2.7.21) when the next slot of the batch comes due after `ahora` (-1 = none): Mailbox presents each one on its moment */
+  double nextDue(double ahora) const { return fill_ ? -1.0 : fgpacing::nextDue(plan_, ahora); }
   long generados() const { return generadosVistos_; }
   /* (2.6.17) what each frame Weft generates costs the card, in milliseconds (the menu's «Ahora»): the time of its command
      buffers that generate, by the card's own clock, over the frames made in them, smoothed. 0 = not measured (yet, or a card
@@ -182,6 +194,7 @@ private:
   bool flowPending(double ahora);   /* (2.6.31) the batch's flow is still on its way from the other card, within its wait */
   void recordBatch(VkCommandBuffer cb, int newest, const std::vector<float> &moments, const std::vector<size_t> &ring);
   VkImageView viewOf(const fgpacing::Slot &slot) const {
+    if (slot.before) return slot.frame < 0 ? beforeReal_.view : (size_t)slot.frame < batchBefore_.size() ? batchBefore_[(size_t)slot.frame] : VK_NULL_HANDLE;
     return slot.frame < 0 || (size_t)slot.frame >= batch_.size() ? VK_NULL_HANDLE : batch_[(size_t)slot.frame];
   }
   void destruir(Img &im);
@@ -267,4 +280,9 @@ private:
   long arrivals_ = 0, repeats_ = 0;
   double realBeforeAt_ = -1.0;   /* the real frame before ultimoReal_: the pair the Filler starts from (switchFill) */
   fgpacing::Cadence cadence_;
+  /* (2.7.21) when the last batch starts (its beat: fgpacing::Cadence::taken), and the batch before, shown until then: its
+     generated frames' views (still in the ring) and its real frame, copied aside in the ring's format */
+  double batchStart_ = 0.0;
+  std::vector<VkImageView> batchBefore_;
+  Img beforeReal_;
 };

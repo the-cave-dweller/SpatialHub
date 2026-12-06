@@ -10,8 +10,10 @@
                refresh and each turn draws the slot due by the clock (or, with ShaderBeam by itself, the slot of its place
                in the group of refreshes: FgVideo::vistaEn). Nothing is dropped by the swapchain.
      Mailbox   the present call never waits and the newest picture replaces the one still waiting, so the loop paces
-               itself (nextTurn) and draws the slot due by the clock; a turn that comes late skips to the newest slot
-               instead of queueing the old ones.
+               itself and draws the slot due by the clock; a turn that comes late skips to the newest slot instead of
+               queueing the old ones. (2.7.21) Each slot of a batch is presented when it comes due (mailboxMay), past the
+               refresh where the multiplier asks for it: real frames x N a second. Anything else (the head, the mouse)
+               is drawn once per refresh at most (nextTurn).
    In both the slot only moves forwards: a batch replaces the one before whole, and inside a batch the latest slot due wins.
 
    Filling to the refresh (Filler, below) is another thing, and what a CRT gets, always: no batch and no multiplier. A CRT
@@ -55,6 +57,7 @@ enum class Present { Fifo, Mailbox };
 struct Slot {
   double due = 0.0;   /* from when it is the one to show */
   int frame = -1;     /* which generated one of the batch (0 = the first); -1 = the real frame that closed the batch */
+  bool before = false;   /* (2.7.21) of the batch before, carried until this one starts (carry) */
 };
 
 /* The batch of a real frame taken at `now`, with `count` generated ones. Without `times`, evenly: one every
@@ -109,6 +112,23 @@ inline size_t slotOfPlace(const std::vector<Slot> &slots, size_t place) { return
 /* Mailbox: when the loop should turn again after drawing at `drawn`. Never before a refresh has passed (a picture drawn
    sooner would only replace one nobody saw), and never after the next slot is due plus that refresh */
 inline double nextTurn(double drawn, double refreshHz) { return drawn + 1.0 / std::max(30.0, refreshHz); }
+
+/* (2.7.21) Mailbox: whether a turn at `now` may present. Rodolfo: «Mailbox no debería ser sobre la cantidad normal de cuadros
+   sin framegen?», «justo, creo que lo toparon». It was capped: nextTurn held every turn to one picture per refresh, so x6 at
+   60 real frames presented 165 pictures a second on the Odyssey, not 360, and which slots made it depended on when each
+   refresh fell. Mailbox is Weft's real frames times the multiplier, whatever the refresh: a slot of the batch that has just
+   come due (`newFrame`) is presented at once, and the swapchain keeps the newest for the screen. Anything else waits for a
+   refresh since the last picture, as before */
+inline bool mailboxMay(double now, double drawn, double refreshHz, bool newFrame) {
+  return drawn <= 0.0 || newFrame || now >= nextTurn(drawn, refreshHz);
+}
+/* (2.7.21) the next slot to come due after `at` (-1 = none): how long a Mailbox turn that drew nothing may nap, so that each
+   slot is presented on its moment and the pictures keep their even spacing */
+inline double nextDue(const std::vector<Slot> &slots, double at) {
+  for (const Slot &slot : slots)
+    if (slot.due > at) return slot.due;
+  return -1.0;
+}
 
 /* ---- filling to the refresh ---- */
 
@@ -470,31 +490,111 @@ inline bool samePicture(const uint8_t *a, const uint8_t *b, size_t pixels, int t
   return true;
 }
 
-/* (2.7.5) the source's interval from the intervals between its distinct frames: the median of the last ones, so that a picture
-   that stood still for two of them (the same picture, not taken) does not stretch the batches, and a change of rate is
-   followed within a few frames. Intervals outside 1/240 s to 1/4 s are pauses or bursts, not the source's pace */
+/* ---- (2.7.21) the source's pace, and when each batch starts ----
+   (2.7.5) took the MEDIAN of the last nine intervals between distinct frames, so that a picture that stood still did not
+   stretch the batches. Rodolfo's log of 6 Dec 2026 (a 24 fps YouTube video in Firefox, captured as a window, Weft x6 on
+   165 Hz): «25.8 real frames came (of 35.4 that arrived; 9.8 were the same picture again)». The window's buffers come at
+   about 35 a second, so each of the video's frames is seen 1 or 2 buffers after the one before: 28.6 ms or 57.1 ms, and
+   more than half of them are the short one. The median was 1/35 s, the batches were planned for 28.6 ms, and each real
+   frame then stood still until the next came: judder, not ghosting. And even with the right interval, a batch that starts
+   when its frame is TAKEN starts up to one buffer (28.6 ms, four of x6's steps) early or late, so the batch before is cut
+   short or its real frame held.
+   Now, over the distinct frames:
+     - the interval is the slope of the last kN frames' moments against their numbers (least squares, a second or so),
+       which is the source's own rate however its frames fall on the capture's buffers; a pause (kPause) starts it again,
+       and when the last kRecent alone give a slope kChange away from it the rate changed, and only they are kept (a video
+       that goes from 24 to 60, a game that drops to 40);
+     - each batch starts on a beat of that interval (`taken` returns when): the batch before plus one interval, pulled a
+       little (kPull) towards the frame's arrival so the delay does not grow, never before the frame is taken and never more
+       than kLead of an interval after it. A frame that comes later than its beat starts its batch at once, and the beat
+       goes on from there. So the batches follow one another an interval apart and their frames are evenly spaced, the
+       capture's beat is taken out, and the picture runs as far behind as the latest buffers;
+     - a frame that comes more than half an interval past its beat, once the beat is steady, is a frame the source dropped
+       (or several): it is numbered as so many frames later, so a drop does not stretch the estimate.
+   `smooth` off (a game, ShaderBeam's moments): the beat is not used and each batch starts when its frame is taken, as
+   before; the interval is measured the same */
 struct Cadence {
-  void add(double dt) {
-    if (dt <= 1.0 / 240.0 || dt >= 0.25) return;
-    ring[head] = dt, head = (head + 1) % kN, count = std::min(count + 1, kN);
+  bool smooth = true;
+
+  /* a distinct frame taken at `now`: learnt from, and the moment its batch starts (`now` or later) */
+  double taken(double now) {
+    if (count == 0 || now - at[(head + kN - 1) % kN] >= kPause || now <= at[(head + kN - 1) % kN]) {
+      count = 0, steady = 0, beat = now, index = 0.0;
+      push(now);
+      return now;
+    }
+    const double before = interval(0.0);
+    int frames = 1;
+    if (before > 0.0 && steady >= kSteady && now - (beat + before) > 0.5 * before)
+      frames = (int)std::max(1L, std::min((long)kMostMissed, std::lround((now - beat) / before)));
+    missed += frames - 1, index += (double)frames;
+    push(now);
+    if (count > kRecent + 2) {   /* the rate changed: only the latest are kept */
+      const double recent = slope(kRecent), all = slope(count);
+      if (recent > 0.0 && all > 0.0 && std::fabs(recent - all) > kChange * all) count = kRecent, changes++;
+    }
+    const double interval = this->interval(0.0);
+    if (!smooth || interval <= 0.0 || now < beat) {   /* not known yet, or the batch before had not even started: from now */
+      steady = 0, beat = now;
+      return now;
+    }
+    const double due = beat + (double)frames * interval;
+    if (now >= due) beat = now, steady = frames > 1 ? 0 : steady + 1;
+    else beat = std::min(due - kPull * (due - now), now + kLead * interval), steady++;
+    return beat;
   }
   double interval(double fallback) const {
-    if (count < 3) return fallback;
-    double sorted[kN] = {};
-    for (int i = 0; i < count; i++) {   /* nine at most: by hand (std::sort's own bounds made GCC warn) */
-      int j = i;
-      for (; j > 0 && sorted[j - 1] > ring[i]; j--) sorted[j] = sorted[j - 1];
-      sorted[j] = ring[i];
-    }
-    return sorted[count / 2];
+    const double s = count >= kLock ? slope(count) : 0.0;
+    return s > 0.0 ? s : fallback;
   }
-  void reset() { *this = Cadence(); }
+  void reset() {
+    const bool keep = smooth;
+    *this = Cadence();
+    smooth = keep;
+  }
+  long missed = 0, changes = 0;   /* frames the source dropped, and changes of rate (for the test) */
+
+  static constexpr int kN = 32, kRecent = 8, kLock = 3, kSteady = 4, kMostMissed = 6;
+  static constexpr double kPause = 0.25, kPull = 0.05, kLead = 0.75, kChange = 0.15;
 
 private:
-  static constexpr int kN = 9;
-  double ring[kN] = {};
-  int head = 0, count = 0;
+  void push(double now) { at[head] = now, number[head] = index, head = (head + 1) % kN, count = std::min(count + 1, kN); }
+  /* the least-squares interval over the last `n` frames: their moments against their numbers. The ends' own jitter weighs
+     less than in (last - first) / n, and a dropped frame keeps its number */
+  double slope(int n) const {
+    n = std::min(n, count);
+    if (n < 2) return 0.0;
+    double sx = 0.0, sy = 0.0;
+    for (int i = 0; i < n; i++) {
+      const int k = (head + kN - 1 - i) % kN;
+      sx += number[k], sy += at[k] - at[(head + kN - 1) % kN];
+    }
+    const double mx = sx / n, my = sy / n;
+    double sxy = 0.0, sxx = 0.0;
+    for (int i = 0; i < n; i++) {
+      const int k = (head + kN - 1 - i) % kN;
+      const double dx = number[k] - mx;
+      sxy += dx * (at[k] - at[(head + kN - 1) % kN] - my), sxx += dx * dx;
+    }
+    return sxx > 0.0 ? sxy / sxx : 0.0;
+  }
+  double at[kN] = {}, number[kN] = {};
+  int head = 0, count = 0, steady = 0;
+  double index = 0.0, beat = -1.0;
 };
+
+/* (2.7.21) The new batch starts at `start`, later than `now`: until then the batch before goes on. Its slots from the one on
+   screen at `now` to `start` are kept in front of the new ones, marked `before` (FgVideo shows them from the batch before's
+   images: its generated frames, still in the ring, and its real frame, copied aside). Slots that were already the batch
+   before's are not carried twice */
+inline std::vector<Slot> carry(const std::vector<Slot> &old, double now, double start, std::vector<Slot> fresh) {
+  if (start <= now || old.empty() || fresh.empty()) return fresh;
+  std::vector<Slot> kept;
+  for (size_t i = slotAt(old, now); i < old.size(); i++)
+    if (!old[i].before && old[i].due < start) kept.push_back(old[i]), kept.back().before = true;
+  kept.insert(kept.end(), fresh.begin(), fresh.end());
+  return kept;
+}
 
 /* ---- (2.6.17) what the viewer's own generation does over what is under it: the one decision the viewer follows every 2 s ----
    Over a video, the videos' settings (serve.conf: `fg_video_activo`, `fg_video`, `fg_video_modelo`, `fg_video_presentacion`,
@@ -551,7 +651,8 @@ struct Route {
    moment. It costs 10 to 15 ms more on average, which is the Filler's place. Then Rodolfo: one frame per refresh is only
    the CRT's rule, and past the refresh is welcome where it measures better, more so with Weft on the other card. By the
    figures above it does in one thing, the delay, and Mailbox is what is chosen for the delay: so in Mailbox Weft goes past
-   the refresh (x6 at 30 real frames, 180 a second, each refresh the newest due: 0.29 and 34.8 ms), and in FIFO and just in
+   the refresh (x6 at 30 real frames, 180 a second, each refresh the newest due: 0.29 and 34.8 ms; (2.7.21) and since then
+   all 180 are presented, mailboxMay: the loop had kept them to one per refresh), and in FIFO and just in
    time, chosen for the even pace, it is capped (0.01 and 50 ms). On the other card (Offload) only the analysis goes there:
    the generated frames are composed on the display card either way (weft_remote.h), so it does not change this.
    ODYSSEYVK_WEFT_NO_CAP=1 keeps the batches in FIFO too, to compare on the screen. A CRT fills to its refresh as always.

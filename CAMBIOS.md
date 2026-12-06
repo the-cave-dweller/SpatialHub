@@ -3,6 +3,23 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.7.21 · Ritmo parejo de los cuadros generados en los vídeos, y Mailbox sin tope
+
+### Generación de cuadros (Weft) sobre vídeos
+
+- Un vídeo de 24 o 25 cuadros en el navegador ya no da tirones con Weft. La captura de la ventana trae unos 35 cuadros por segundo, así que cada cuadro del vídeo llega uno o dos cuadros de la captura después del anterior. Weft tomaba el más corto como el ritmo del vídeo (unos 33 en vez de 25): cada tanda acababa antes de tiempo y el cuadro real se quedaba quieto hasta el siguiente.
+- Ahora el ritmo se mide sobre los cuadros distintos de verdad (24,00 para un vídeo de 24; 23,98, 25, 29,97, 30, 50 y 60 también), se ajusta en menos de un segundo si el vídeo cambia de ritmo, y un cuadro que el vídeo se salta no lo cambia.
+- Cada tanda empieza un intervalo después de la anterior, al compás del vídeo y no de cuándo lo trae la captura: los cuadros generados quedan repartidos igual entre cada par de cuadros reales. El vídeo va unos 13 ms más atrás que antes.
+- Medido sin pantalla (25 cuadros en 35 por segundo, 165 Hz): con x6, lo que dura cada imagen en pantalla varía 1,8 ms en vez de 7,9, y el paso de cada imagen se desvía un 0 % en vez de un 52 %. Con x2, 2,8 ms en vez de 13,5. Con 24 cuadros, lo mismo.
+- El registro del visor dice a qué ritmo van las tandas («paced at 24.00»).
+- En los juegos el ritmo se mide igual de bien, pero cada tanda sigue empezando al llegar su cuadro.
+
+### Mailbox sin tope en el refresco
+
+- Con Mailbox, Weft presenta los cuadros reales por el multiplicador, aunque pasen del refresco de la pantalla: x6 con 60 cuadros reales son 360 imágenes por segundo, x4 con 60 son 240 y x6 con 30 son 180. Antes el visor se quedaba en una imagen por refresco (unas 160 en la de 165 Hz) y se saltaba las demás de forma desigual.
+- Cada imagen generada sale en su momento, repartida igual entre los cuadros reales; la pantalla muestra en cada refresco la más reciente.
+- FIFO y «Justo a tiempo» siguen topados en el refresco, y el CRT sigue llenando cada refresco en FIFO.
+
 ## Versión 2.7.15 · Generación de cuadros sin fantasmas en tejidos de rayas, y prioridad del visor con los paquetes
 
 ### Generación de cuadros (Weft)
