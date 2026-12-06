@@ -330,8 +330,8 @@ struct Hider {
 };
 
 /* (2.6.27) the big skeletons that peek in from the edges of the screen now and then, which skeletons.frag drew by itself until 2.6.25.
-   Moved here so that they can be tested, and kept to the edges: `slot` 0 from the left or the right side, 1 from the bottom (the floor),
-   never from its middle third. Their size comes from the screen's shorter side, so that they never come far into it */
+   Moved here so that they can be tested, and kept to the edges: `slot` 0 from the left or the right side, in its upper or lower third
+   (Rodolfo: «que se asomen lateralmente, pero nunca a media pantalla»), 1 from the bottom (the floor), never from its middle third. Their size comes from the screen's shorter side, so that they never come far into it */
 constexpr double kEdgeCycle = 13.0, kEdgeShown = 8.0;
 constexpr double kEdgeInto = 0.22;   /* at most this much of the screen's shorter side comes into it */
 constexpr double kEdgeDepth = 0.92;
@@ -361,7 +361,8 @@ struct EdgePeeker {
       x = rnd() < 0.5 ? from : w.w - from;
     } else {
       side = rnd() < 0.5 ? 1 : -1, x = side > 0 ? 0.0 : w.w;
-      y = (0.58 + 0.28 * rnd()) * w.floorY;
+      const double r = rnd();   /* in the upper or the lower third, never at the middle of the screen's height */
+      y = (r < 0.5 ? 0.12 + 0.36 * r : 0.70 + 0.32 * (r - 0.5)) * w.floorY;
     }
   }
   void step(const World &w, double dt) {
@@ -416,6 +417,16 @@ inline std::vector<float> packed(const Crowd &c, double ox, double oy, double sw
   }
   return out;
 }
+
+/* (2.6.27) the screen alone, when its windows cannot be known: they go about it, and the skeletons peek from its edges */
+inline World bareScreen(double w, double h) {
+  World s;
+  s.w = w, s.h = h, s.floorY = h, s.size = 0.030 * w;
+  return s;
+}
+/* (2.6.27) whether skeletons.frag draws one that peeks (keep the two the same): with a window on the whole screen (`overWindows` false, the
+   weave's how.z) none beside the windows, but those at the screen's edges still peek in, as they always did */
+inline bool peekDrawn(int code, double depth, bool overWindows) { return depth >= 0.0 && ((code & 128) != 0 || overWindows); }
 
 /* all of them for a screen saver (screensavers::One::folk): 1 penguins, 2 rodents, 3 kittens, 4 only those that peek */
 struct Troupe {

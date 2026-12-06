@@ -533,7 +533,11 @@ void draw()
     for (int l = 0; l < 5; l++) {
         float near = float(l) / 4.0, d = layerAt(l, 3);
         for (; done < 24 && P.folk[done].z < (l == 4 ? 2.0 : max(d, 0.0)); done++)   /* those that peek, each one in its place (they come from far to near) */
-            if (P.folk[done].z >= 0.0 && (P.how.z > 0.5 || P.folk[done].z < 0.5)) peek(done, int(floor(P.folk[done].w)));
+        {   /* (2.6.27) with a window on the whole screen, none beside the windows, but those at the screen's edges (128) still peek in
+               (penguins.h, peekDrawn) */
+            int code = int(floor(P.folk[done].w));
+            if (P.folk[done].z >= 0.0 && ((code & 128) != 0 || P.how.z > 0.5)) peek(done, code);
+        }
         if (dancer >= 0 && (l == 4 || d > dancerAt)) onWindow(t, s, kind, dancer), dancer = -1;
         if (d < 0.0) continue;
         notes(l, d, t);

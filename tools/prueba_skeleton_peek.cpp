@@ -56,6 +56,7 @@ static std::string wrong(const World &w, const Seen &s) {
     }
     const bool fromLeft = (s.code & 64) != 0;
     if (std::fabs(s.x - (fromLeft ? 0.0 : w.w)) > e || s.y < 0 || s.y > w.floorY) return "from a side, but not at it";
+    if (std::fabs(s.y - w.floorY / 2) < w.floorY / 6) return "from a side, at the middle third of the height";
     return "";
   }
   for (const Ledge &l : w.ledges) {
@@ -216,7 +217,7 @@ int main() {
     w.w = c.w, w.h = c.h, w.floorY = c.floorY, w.size = 0.030 * c.w, w.ledges = c.ledges;
     for (int many : {45, 100}) {
       Troupe t;
-      int beside = 0, bottoms = 0, sides = 0, shots = 0;
+      int beside = 0, bottoms = 0, sides = 0, shots = 0, lateral = 0;
       double biggest = 0;
       std::string bad;
       for (int f = 0; f < 60 * 240; f++) {
@@ -228,6 +229,9 @@ int main() {
           if (s.edge()) bottoms += s.top(), sides += !s.top(), biggest = std::max(biggest, s.tall);
           else beside++;
         }
+        for (const Seen &s : all)   /* one lateral frame of each screen, with the head well out */
+          if (dir && many == 45 && !lateral && s.edge() && !s.top() && s.out > 0.9 && f > 60 * 20)
+            lateral = draw(w, all, std::string(dir) + "/" + c.name + "-lateral.png", (int)std::min(1600.0, c.w / 2)) ? 1 : -1;
         if (dir && many == 45 && shots < 3 && f % 600 == 450 && all.size() >= (c.ledges.empty() ? 1u : 2u) && f > 60 * 20) {
           bool out = false;
           for (const Seen &s : all) out = out || s.out > 0.5;
@@ -259,6 +263,39 @@ int main() {
     bool none = true;
     for (int f = 0; f < 60 * 120; f++) h.step(w, 1.0 / 60.0, 56), none = none && h.behind.empty();
     CHECK(none, "a window too small for even a little skeleton has none");
+  }
+  {   /* without the windows (SaverWindows could not start): the bare screen, and still from its edges */
+    Troupe t;
+    const World w = bareScreen(2560, 1440);
+    int edge = 0, other = 0;
+    std::string bad;
+    for (int f = 0; f < 60 * 120; f++)
+      for (const Seen &s : read(t.step(w, 4, 45, 1.0, 1.0 / 60.0), w.w)) {
+        if (s.edge()) edge++;
+        else other++;
+        if (bad.empty()) bad = wrong(w, s);
+      }
+    char what[160];
+    std::snprintf(what, sizeof what, "without the windows known, they still peek from the screen's edges (%d), and from nothing else", edge);
+    CHECK(edge > 1000 && other == 0 && bad.empty(), what);
+  }
+  {   /* a window on the whole screen, in the plain screen saver (the weave's how.z = 0): the edges still, none beside the windows */
+    Troupe t;
+    World w;
+    w.w = 2560, w.h = 1440, w.floorY = 1440, w.size = 0.030 * w.w;
+    w.ledges = {{"behind", 300, 300, 900, 600, 0.44}, {"full", 0, 0, 2560, 1440, 0.78}};
+    int edge = 0, besideDrawn = 0, edgeDrawn = 0;
+    for (int f = 0; f < 60 * 120; f++)
+      for (const Seen &s : read(t.step(w, 4, 100, 1.0, 1.0 / 60.0), w.w)) {
+        edge += s.edge();
+        if (peekDrawn(s.code, s.depth, false)) (s.edge() ? edgeDrawn : besideDrawn)++;
+      }
+    char what[160];
+    std::snprintf(what, sizeof what, "with a window on the whole screen, the edge ones are drawn (%d of %d) and none beside a window (%d)", edgeDrawn, edge,
+                  besideDrawn);
+    CHECK(edge > 1000 && edgeDrawn == edge && besideDrawn == 0, what);
+    CHECK(peekDrawn(512 + 64, 0.40, false) == false && peekDrawn(512 + 64, 0.76, true) && peekDrawn(512 + 128 + 64, 0.92, false),
+          "the rule as the shader has it: beside a window only over the windows, at the edges always");
   }
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all ok");
   return failures ? 1 : 0;
