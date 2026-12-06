@@ -3,6 +3,14 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.6.17 · Profundidad siempre en los fondos de vídeo
+
+- En el escritorio 3D, un fondo de vídeo tiene ahora siempre relieve que sigue al vídeo cuando el modo de profundidad no es el de rendimiento. El modo rendimiento sigue como antes, sin red.
+- Si cambias entre el modo rendimiento y la red con el escritorio 3D abierto, el fondo y los vídeos del escritorio pasan al momento al modo nuevo. Antes se quedaban con el que tenían al empezar la sesión.
+- Si la red de profundidad no se pudo abrir (sin modelo descargado o sin memoria en la gráfica), se vuelve a intentar cada medio minuto. Antes el fondo de vídeo se quedaba plano hasta la siguiente sesión.
+- El relieve del fondo de vídeo ya no va un mapa por detrás de lo que se ve: cada mapa nuevo entra en unas décimas de segundo, partiendo de lo que hay dibujado.
+- Con vídeos en ventanas usando la red a la vez, el fondo de vídeo recibe su turno al menos cuatro veces por segundo y su relieve no se congela.
+
 ## Versión 2.6.15 · Lanzador circular y animaciones del mando
 
 - En el lanzador circular (botón central del mando), cada botón brilla por fuera a medida que acercas el stick derecho, y el elegido es el que más brilla. A medio camino entre dos botones brillan los dos.

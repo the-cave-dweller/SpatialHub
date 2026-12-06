@@ -4127,6 +4127,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     const auto conf = ajuste::leerServeConf();
     deskOptions = desk3d::options(conf);
     deskFondos = !conf.count("fondos") || conf.at("fondos") != "no";   /* (2.2) on unless it was turned off */
+    desk.performance(conf.count("exp_sin_red") && desk3d::performanceDepth(conf.at("exp_sin_red")));   /* (2.6.17) before its network opens */
     deskBackdrop = wallpaperNow();
 #ifdef HAVE_OPENCV
     desk.gazeTilt(gazeOn || deskOptions.angularMotion);
@@ -8328,6 +8329,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           };
           const auto conf = ajuste::leerServeConf();
           const bool fondos = !conf.count("fondos") || conf.at("fondos") != "no";
+          desk.performance(conf.count("exp_sin_red") && desk3d::performanceDepth(conf.at("exp_sin_red")));   /* (2.6.17) as it changes */
           const bool displayChanged = deskWallpaperDisplays->update(deskWallpaperKeys);
           if (displayChanged && shownUsesWallpaper) {
             // Stop presenting frames selected using the old inventory.

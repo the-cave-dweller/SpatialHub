@@ -108,6 +108,9 @@ struct Session::Impl {
   std::vector<Video> videos;
   int nextId = 1, lastGiven = 0;
   bool netReady = false, netBusy = false, videosMoved = false, videosOn = true;
+  bool performance = false;   /* (2.6.17) the settings' depth mode is performance mode: depth from the image, no network */
+  /* (2.6.17) a video wallpaper has waited too long for the network: the videos in windows let it go first */
+  bool wallWaiting = false;
   int backdrop = kPlain, many = 100, speed = 100;
   bool revealEnabled = true, bothSides = false;
   std::string saverId;
@@ -304,12 +307,10 @@ void Session::Impl::run() {
   Wallpaper wallpaper;
   int folkWas = 0;   /* who goes about on the windows now (screensavers::One) */
   penguins::Troupe troupe;
-  std::vector<uint8_t> ground, wallMapNow;
+  std::vector<uint8_t> ground;
   int wallSideNow = 0, backdropWas = kPlain;
   double relief = 0.0, reliefDrawn = -1.0;
-  std::vector<uint8_t> wallMapWas, wallMix;   /* (2.0) the wallpaper's previous map, while the new one comes in (kReliefFade) */
-  double wallFade = 1.0;
-  int wallMixStep = -1;
+  ReliefFade wallRelief;   /* (2.0) the wallpaper's map, and the previous one while the new one comes in (reliefFadeFor) */
   double groundRelief = -1.0;
   int groundWidth = 0, groundHeight = 0;
   std::shared_ptr<const WallpaperReference> referenceUsed;
@@ -470,6 +471,7 @@ void Session::Impl::run() {
     }
     if (chosen != backdropWas || saverNow != saverWas) backdropWas = chosen, saverWas = saverNow, dirty = again = true;
     const int topW = 1920, topH = screen.w > 0 ? std::max(1, 1920 * screen.h / screen.w) : 0;
+    bool wallWaits = false;
     if ((chosen == kRelief3d || chosen == kMoving) && side > 0 && flatNow <= 0.0 && moves.loose.empty() && (int)top.size() == topW * topH) {
       wallpaper.look(seenSmall, side, [&](int x, int y) { return top[(size_t)(y * topH / side) * topW + (size_t)(x * topW / side)] == 0; });
       std::shared_ptr<const WallpaperReference> reference;
@@ -486,34 +488,25 @@ void Session::Impl::run() {
           workPart.id = -1, workSide = wallpaper.side;
           workPx = wallpaper.whole(now, reference ? reference->cover(wallpaper.side, screen.w, screen.h) : std::vector<uint8_t>{});
           work.notify_all();
+        } else {
+          wallWaits = chosen == kMoving && now - wallpaper.doneAt >= kVideoWallpaperWait;
         }
       }
     }
     {
       std::lock_guard<std::mutex> g(lock);
+      wallWaiting = wallWaits;
       if (wallNew) {
         wallNew = false;
         /* (2.0) little by little: swapped at once, the icons and the wallpaper jumped in depth each time the network made it again */
-        if (!wallMapNow.empty() && wallMap.size() == wallMapNow.size()) wallMapWas.swap(wallMapNow), wallFade = 0.0;
-        else wallMapWas.clear(), wallFade = 1.0;
-        wallMapNow.swap(wallMap);
+        wallRelief.arrive(wallMap);
         wallSideNow = wallSide, reliefDrawn = -1.0;
-        wallMixStep = -1;
         groundRelief = -1.0;
       }
     }
-    if (wallFade < 1.0) {
-      wallFade = std::min(1.0, wallFade + dt / kReliefFade);
+    if (wallRelief.fade < 1.0) {
       reliefDrawn = -1.0, again = true;
-      const int f = (int)std::lround(256.0 * wallFade);
-      // A repeated step has the same bytes. Step 256 already equals the new map.
-      if (f != wallMixStep) {
-        wallMix.resize(wallMapNow.size());
-        for (size_t k = 0; k < wallMapNow.size() && k < wallMapWas.size(); ++k)
-          wallMix[k] = (uint8_t)((wallMapWas[k] * (256 - f) + wallMapNow[k] * f) >> 8);
-        wallMixStep = f;
-        groundRelief = -1.0;
-      }
+      if (wallRelief.advance(dt, reliefFadeFor(chosen))) groundRelief = -1.0;
     }
     folkWas = folkNow;
     const bool hasFlock = folkNow >= 1 && folkNow <= 4;
@@ -542,7 +535,7 @@ void Session::Impl::run() {
       std::lock_guard<std::mutex> g(lock);
       seenWindows.swap(seen);
     }
-    const double reliefGoal = (chosen == kRelief3d || chosen == kMoving) && !wallMapNow.empty() ? 1.0 : 0.0;
+    const double reliefGoal = (chosen == kRelief3d || chosen == kMoving) && !wallRelief.now.empty() ? 1.0 : 0.0;
     relief += std::max(-dt / 0.6, std::min(dt / 0.6, reliefGoal - relief));
     if (relief != reliefDrawn) again = true;
     bool changing = false;
@@ -626,7 +619,7 @@ void Session::Impl::run() {
           contents.push_back({v.window, screen.x + v.box.x0 * screen.w, screen.y + v.box.y0 * screen.h, screen.x + v.box.x1 * screen.w, screen.y + v.box.y1 * screen.h,
                               v.map->data(), v.side, v.side, v.amount});
       if (relief > 0.0 && relief != reliefDrawn && (relief != groundRelief || w != groundWidth || h != groundHeight)) {
-        groundOf(wallFade < 1.0 && wallMix.size() == wallMapNow.size() ? wallMix : wallMapNow, wallSideNow, w, h, relief, ground);
+        groundOf(wallRelief.shown(), wallSideNow, w, h, relief, ground);
         groundRelief = relief;
         groundWidth = w, groundHeight = h;
       }
@@ -756,23 +749,46 @@ void Session::Impl::bus() {
 #endif
 }
 
-/* the network, on each video's part of the screen */
+/* the network, on each video's part of the screen and on the wallpaper. (2.6.17) It follows the depth mode of the settings: a switch
+   between performance mode and the network while the desktop is on used to keep the one it started with, and a network that did not
+   open (no model yet, no room on the card) left the video wallpaper flat until the next session: it is tried again now and then */
 void Session::Impl::net() {
 #ifdef HAVE_ORT
+  constexpr double kRetrySeconds = 30.0;
   DepthNet depth;
   std::string err;
-  if (!depth.init(model, &err, gpu)) {
-    std::fprintf(stderr, "[full3d] the videos go without depth: %s\n", err.c_str());
-    return;
-  }
-  std::printf("[full3d] the network of the videos: %s\n", depth.device().c_str());
-  std::fflush(stdout);
   std::unique_lock<std::mutex> g(lock);
-  netReady = true;
-  int last = 0;
+  int last = 0, openFor = -1;   /* the mode it is open for: 0 the network, 1 performance mode; -1 not open */
+  int failedFor = -1;
+  double failedAt = -1e9;
   while (!quit.load()) {
-    work.wait(g, [this] { return hasWork || quit.load(); });
+    const int wanted = performance ? 1 : 0;
+    if (openFor != wanted) {
+      if (failedFor == wanted && clockNow() - failedAt < kRetrySeconds) {
+        work.wait_for(g, std::chrono::seconds(1), [this, wanted] { return quit.load() || (performance ? 1 : 0) != wanted; });
+        continue;
+      }
+      g.unlock();
+      depth.cierra();
+      depth.setImageOnly(wanted == 1);
+      depth.setFollowNoNetworkEnv(false);
+      err.clear();
+      const bool ok = depth.init(model, &err, gpu);
+      g.lock();
+      if (!ok) {
+        if (failedFor != wanted) std::fprintf(stderr, "[full3d] the videos and the wallpaper go without depth: %s\n", err.c_str());
+        failedFor = wanted, failedAt = clockNow(), openFor = -1;
+        netReady = netBusy = hasWork = false;
+        continue;
+      }
+      std::printf("[full3d] the network of the videos and the wallpaper: %s%s\n", depth.device().c_str(), wanted ? " (performance mode)" : "");
+      std::fflush(stdout);
+      openFor = wanted, failedFor = -1, last = 0;
+      netReady = true;
+    }
+    work.wait(g, [this, wanted] { return hasWork || quit.load() || (performance ? 1 : 0) != wanted; });
     if (quit.load()) break;
+    if (!hasWork) continue;   /* the mode changed: open the other one first */
     const Part part = workPart;
     std::vector<uint8_t> px;
     px.swap(workPx);
@@ -815,7 +831,7 @@ void Session::look(const std::vector<uint8_t> &rgba, int side) {
 
 bool Session::due(Part &part) {
   std::lock_guard<std::mutex> g(d->lock);
-  if (!d->netReady || d->netBusy || !d->videosOn) return false;
+  if (!d->netReady || d->netBusy || !d->videosOn || d->wallWaiting) return false;
   const double now = clockNow();
   Impl::Video *next = nullptr;   /* the one that has waited the longest */
   for (Impl::Video &v : d->videos)
@@ -834,6 +850,12 @@ void Session::choose(const Options &o, int backdrop) {
   std::lock_guard<std::mutex> g(d->lock);
   d->videosOn = o.videos, d->backdrop = backdrop, d->revealEnabled = o.depth > 0;
   d->bothSides = o.bothSides;
+}
+void Session::performance(bool on) {
+  std::lock_guard<std::mutex> g(d->lock);
+  if (d->performance == on) return;
+  d->performance = on;
+  d->work.notify_all();
 }
 void Session::saver(const std::string &id, int many, int speed, bool covers) {
   std::lock_guard<std::mutex> g(d->lock);
@@ -903,7 +925,8 @@ bool Session::start(const std::string &connector, const std::string &model, int 
 #ifdef HAVE_CAPTURE
   d->revealThread = std::thread([this] { d->runReveal(); });
 #endif
-  if (!model.empty()) d->netThread = std::thread([this] { d->net(); });
+  /* (2.6.17) always: performance mode needs no model, and a missing one is looked for again (net) */
+  d->netThread = std::thread([this] { d->net(); });
   return true;
 }
 

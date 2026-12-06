@@ -103,6 +103,8 @@ public:
   void cierra();          /* releases the ONNX Runtime session */
   // Switch the flat viewer's depth policy with the worker stopped. The next consumer opens its source.
   void setImageOnly(bool enabled);
+  // Full 3D picks its depth mode from the settings: when false, init() ignores a stale ODYSSEYVK_SIN_RED.
+  void setFollowNoNetworkEnv(bool follow) { followNoNetworkEnv_ = follow; }
   /* path of the .onnx model; empty = ~/.local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx */
   bool init(const std::string &model, std::string *err, int gpu = 0);   /* gpu: NVIDIA card to use */
 
@@ -311,6 +313,7 @@ private:
      the rest like the network's. 0 = the network, 1 = ground, 2 = image. */
   int sinRed_ = 0;
   bool imageOnly_ = false;
+  bool followNoNetworkEnv_ = true;
   std::vector<float> imageInput_;
   /* the mix without a network: 0 = only the height (ground), 1 = only the image's cues (sharpness, colour, centre);
      ODYSSEYVK_SIN_RED_MEZCLA. Without it: ground = 0, image = 0.35 (the most perceptible). */

@@ -562,7 +562,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
   if (imageOnly_) {
     sinRed_ = 2;
     mezcla_.store(rendimiento::kPreajustes[rendimiento::kDeFabrica].mezcla);
-  } else if (const char *e = entornoOdyssey("ODYSSEYVK_SIN_RED")) {
+  } else if (const char *e = followNoNetworkEnv_ ? entornoOdyssey("ODYSSEYVK_SIN_RED") : nullptr) {
     const std::string v = e;
     if (v == "suelo") sinRed_ = 1, mezcla_.store(0.0f);
     else if (v == "imagen" || v == "1" || v == "si") sinRed_ = 2, mezcla_.store(0.35f);

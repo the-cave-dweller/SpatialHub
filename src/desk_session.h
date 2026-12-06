@@ -63,6 +63,9 @@ public:
   void head(float side);
   /* «Profundidad en los vídeos», and the wallpaper */
   void choose(const Options &o, int backdrop);
+  /* (2.6.17) the settings' depth mode: performance mode (`exp_sin_red`) estimates the wallpaper's and the videos' depth from the
+     image; any other mode uses the network, also when the desktop was started in the other one */
+  void performance(bool on);
   /* the screen saver that is out now (screensavers.h; empty = none), in percent how many there are and how fast, and whether it covers the windows */
   void saver(const std::string &id, int many = 100, int speed = 100, bool covers = false);
   /* part of the screen where the wallpaper is seen now, from 0 to 1 */
