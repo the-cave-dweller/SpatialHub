@@ -91,6 +91,7 @@
 #include "kwin_output.h"   /* (2.7.7) the screen a shortcut is pressed on */
 #include "neural_where.h"   /* (2.7.3) where neural rendering acts, for the depth-source labels */
 #include "neural_stage.h"
+#include "viewer_stages.h"   /* (2.8.0) */
 #include "shortcut_toggles.h"   /* (2.7.5) the Efectos and neural rendering shortcuts */   /* (2.7.5) the neural plugin's pass in the viewer: the desktop, videos and any game */
 #include "gamepad.h"   /* (1.98) the controller opens the hub with its central button */
 #include "pad_profiles.h"
@@ -4615,6 +4616,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   /* (2.7.5) the neural plugin's viewer module, if it is installed (neural_stage.h): it says what this device needs before
      the device is made, and stops before the device goes */
   NeuralStage neuralStage;
+  /* (2.8.0) the stages a frame goes through and who provides each, plugins' viewer modules among them (viewer_stages.h) */
+  std::printf("[viewer] stages: %s\n", viewerstages::describe(viewerstages::table(plugins::installed(), plugins::choices())).c_str());
   if (!dev.init(instExts, &err)) {
     std::fprintf(stderr, "[error] Vulkan: %s\n", err.c_str());
     glfwDestroyWindow(win);
