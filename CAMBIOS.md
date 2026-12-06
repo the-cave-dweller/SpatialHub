@@ -3,9 +3,9 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 2.7.11 · Dos modelos lado a lado en la raya de la vista previa
+## Versión 2.7.17 · Prueba conjunta: comparar modelos, cabeza compartida y ventanas que pasan detrás del vídeo
 
-Pide el complemento SpatialHub Neural 0.4.2.
+Reúne la 2.7.9 (Detalle donde miras, abajo), la 2.7.11 (comparar dos modelos y ventanas detrás del vídeo) y la 2.7.13 (la cabeza compartida). Pide el complemento SpatialHub Neural 0.4.5.
 
 ### Comparar con (Efectos › Renderizado neuronal)
 
@@ -15,10 +15,17 @@ Pide el complemento SpatialHub Neural 0.4.2.
 - Al pie de la raya, cada lado dice qué modelo o aspecto lleva.
 - Cada modelo corre solo en su lado de la raya (con un pequeño margen) y con su propio historial: dos modelos cuestan poco más que uno, no el doble. Mientras la raya se mueve, el lado que aún no está preparado se ve como llega; al pararla, cada uno ocupa el suyo.
 
-## Versión 2.7.11 · Las ventanas que asoman sobre el vídeo pasan detrás
+### Las ventanas que asoman sobre el vídeo pasan detrás
 
 - En un vídeo en 3D, una ventana que estaba a caballo entre el monitor 3D y el de al lado (con la mayor parte en el otro) se quedaba por encima del navegador. El visor seguía mostrando el vídeo entero, pero el ratón llegaba a esa ventana y no al vídeo: en YouTube no aparecían los controles de la esquina inferior derecha (ajustes, minirreproductor, modo cine, pantalla completa). Pasó con la ventana de Neural Forge.
 - Ahora pasa detrás del visor cualquier ventana que toque el vídeo, esté donde esté su centro, y vuelve a su sitio al terminar la sesión, como las demás.
+
+### La cabeza, compartida entre el paralaje y «Detalle donde miras»
+
+- Con «Tu cabeza» puesto, el paralaje y el mirar alrededor ya no se quedan sin cabeza. Hay un solo rastreo, el del visor (vídeos, escritorio Full 3D y juegos en el visor), y todo lo demás lee lo que él comparte: el área de detalle del juego y del visor, las carátulas del hub y el mando. Encender o apagar «Tu cabeza» no cambia el paralaje en ningún sitio.
+- Lo que abre la cámara para un juego sin visor 3D ya no se la quita al visor: la suelta en un cuarto de segundo cuando hay una sesión 3D o el visor la pide, y no la vuelve a abrir hasta que nadie la ha tenido durante 3 segundos. Antes podía quedársela al empezar el juego o en el instante entre dos sesiones, y el visor se quedaba sin rastreo.
+- El visor dice hacia dónde apunta la cabeza mientras «Tu cabeza» esté puesto en cualquier página, también si lo pones con el visor ya abierto.
+- Con las carátulas del hub fuera, la cabeza que ven también la lee el área de detalle.
 
 ## Versión 2.7.9 · Detalle donde miras: la red completa donde miras y más ligera hacia los lados
 

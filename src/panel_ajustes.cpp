@@ -1339,7 +1339,8 @@ int cmdAjustes(int argc, char **argv) {
       const bool restShown = ov.restShown();
       const bool padMayTrack = padHere && st.pad && !st.sin3D && st.pestana == 1;
       const bool headIsActive = headPid > 0 || headAt >= 0.0;
-      const bool viewerHead = (restShown || padMayTrack || headIsActive) && headshare::read(shared);
+      /* (2.7.13) not the panel's own headstream, which now writes the headshare too: that one is read through its pipe */
+      const bool viewerHead = (restShown || padMayTrack || headIsActive) && headshare::read(shared) && shared.pid != (int)headPid;
       /* (2.0) a session or Full 3D mode that starts while the covers are out wants the camera: headstream gives it back at once, the
          viewer takes it (it asks again every second when it finds it busy, trackfeed.cpp) and the covers then read what it shares.
          The session is looked at again every second: what was read when the panel opened says nothing of one started since. Rodolfo:

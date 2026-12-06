@@ -781,9 +781,15 @@ static volatile std::sig_atomic_t g_headStop = 0;
 static void onHeadStop(int) { g_headStop = 1; }
 /* (2.7.9) `headstream --share [--webcam] [--panel-cm W H]`: the head for «Detalle donde miras» while a game runs without a viewer (on a
    screen without 3D, or a 2D game): written to the headshare (headshare.h) with where it points (headlook.h), nothing on stdout. It
-   opens the camera only while nobody else has it: a 3D session or Full 3D mode (the hub's `sesion`) or another writer of the
-   headshare gets it back within a second, and it takes it again when they are gone. `spatialhub game` starts it, and it ends with
-   the game (its parent) */
+   opens the camera only while nobody else has it: a 3D session or Full 3D mode (the hub's `sesion`), a viewer that asks for the
+   camera (`camara_pedida` in its `estado`) or another writer of the headshare gets it back within a quarter of a second, and it
+   takes it again only after the camera has been nobody's for kFreeFor seconds. `spatialhub game` starts it, and it ends with the
+   game (its parent).
+   (2.7.13) Rodolfo: «creo que el linkearlo al movimiento de cabeza se lo quita al paralaje, ¿lo pueden compartir?». The parallax's
+   tracker is the viewer: this one is only for when there is none. Before, it looked once a second and took the camera as soon as
+   the hub said `sesion = ninguna`: at a game's start (before its viewer) and in the instant between two viewers (the hub writes
+   its state once a second), so the viewer found the camera busy and the parallax went without a head until its retries got it
+   back, or for the whole session once they ran out */
 #ifdef HAVE_OPENCV
 static int headShare(int argc, char **argv) {
   const bool webcam = hasFlag(argc, argv, "--webcam");
@@ -796,26 +802,42 @@ static int headShare(int argc, char **argv) {
   fo.webcamOnly = webcam, fo.monitorOnly = !webcam;
   fo.set.sampleHeadAngles = true;
   headlook::Look look;
-  double lookedAt = -10.0, startedAt = -10.0;
-  bool yield = false;
+  /* how long the camera must have been nobody's before this takes it: longer than the hub's state takes to say a new viewer
+     (once a second) and than a viewer's restart, so the gap between two viewers never hands it the camera */
+  constexpr double kFreeFor = 3.0;
+  double lookedAt = -10.0, startedAt = -10.0, freeSince = -1.0;
+  bool yield = true;
   std::fprintf(stderr, "[head-share] the head for the foveated neural rendering, from %s\n", webcam ? "a webcam" : "the monitor's camera");
   while (!g_headStop) {
     timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
     const double now = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
-    if (now - lookedAt >= 1.0) {
+    if (now - lookedAt >= 0.25) {
       lookedAt = now;
-      /* somebody else's: a viewer's session, or another fresh writer */
+      /* somebody else's: a viewer's session, a viewer that asks for the camera, or another fresh writer */
       const auto hub = ajuste::leerEstadoHub();
       const auto it = hub.find("sesion");
-      headshare::Pose other;
       const bool session = it != hub.end() && !it->second.empty() && it->second != "ninguna";
+      double viewerAge = -1.0;
+      bool viewerWants = false;
+      estadoVisor(&viewerAge, &viewerWants);
+      const bool viewer = viewerWants && viewerAge >= 0.0 && viewerAge < 2.5;
+      headshare::Pose other;
       const bool otherWriter = headshare::read(other) && other.pid != (int)::getpid();
-      const bool should = session || otherWriter;
-      if (should && !yield) std::fprintf(stderr, "[head-share] %s has the camera: letting it go\n", session ? "a 3D session" : "another program");
+      const bool taken = session || viewer || otherWriter;
+      if (taken) freeSince = -1.0;
+      else if (freeSince < 0.0) freeSince = now;
+      const bool should = taken || now - freeSince < kFreeFor;
+      if (should && !yield && taken)
+        std::fprintf(stderr, "[head-share] %s has the camera: letting it go\n",
+                     session ? "a 3D session" : viewer ? "a viewer" : "another program");
       yield = should;
       if (yield && (feed.running() || feed.opening())) feed.stop(), look.forget();
-      if (!yield && !feed.running() && !feed.opening() && now - startedAt >= 5.0) startedAt = now, feed.startInBackground(fo, TrackFeed::Attempt::Final);
+      if (!yield && !feed.running() && !feed.opening() && now - startedAt >= 5.0) {
+        startedAt = now;
+        std::fprintf(stderr, "[head-share] nobody has had the camera for %.0f s: opening it\n", kFreeFor);
+        feed.startInBackground(fo, TrackFeed::Attempt::Final);
+      }
     }
     std::string err;
     if (feed.poll(&err) == TrackFeed::Opening::Failed) std::fprintf(stderr, "[head-share] the camera did not open: %s\n", err.c_str());
@@ -878,6 +900,10 @@ static int cmdHeadStream(int argc, char **argv) {
       const TrackFeedState st = feed.state();
       const double *c = st.sample.panelCentimetres;
       say(st.seen && st.age >= 0.0 && st.age < 0.6 ? 1 : 0, c[0], c[1], c[2]);
+      /* (2.7.13) while the camera is this one's, the rest of the runtime reads the head here too (headshare.h): «Detalle donde
+         miras» following the head, and `headstream --share`, which sees a writer and leaves the camera alone. Only from the
+         monitor's two views, which measure from the panel's middle as the viewer does */
+      if (feed.running() && !st.mono) headshare::publish(st.seen && st.age >= 0.0 && st.age < 0.3, c);
     }
 #endif
     ::usleep(16000);
