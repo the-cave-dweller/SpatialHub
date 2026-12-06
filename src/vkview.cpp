@@ -2006,6 +2006,9 @@ static Reescalado g_reescala;
 /* (2.6.20) the game under the viewer was launched with its ReShade effects inside it (vkDaedalus's or vkBasalt's layer with
    SpatialHub's config, launch_decision.h): the viewer then applies none, or they would go twice. ShaderBeam stays here */
 static bool g_effectsInGame = false;
+/* (2.6.31) the game under the viewer runs inside gamescope and presents through its Xwayland (launch_decision.h, Launched): where
+   its picture was measured to stop while the mouse moves over it */
+static bool g_gameThroughXwayland = false;
 
 /* (v1.18) what the layer's counter counts, below MAKO (capa/protocolo.h, OdvkFgCuenta): the region of the running game, and
    its real and generated frames per second, taken from the two counts each second. False if there is none */
@@ -8370,6 +8373,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             aloneFrom = -1.0;
             std::printf("[captura] the image stopped with the game drawing (%s%s%s): the stream is nudged\n", cap.stateText().substr(0, 12).c_str(),
                         ui.robando ? ", the mouse is the pill's" : "", ui.hud.state().fg.puesta ? ", frame generation on" : ", frame generation off");
+            /* (2.6.31) where that was measured to come from, said where it can be mended: at most every two minutes */
+            static double toldXwayland = -1e9;
+            if (g_gameThroughXwayland && now - toldXwayland > 120.0) {
+              toldXwayland = now;
+              std::printf("[captura] this game presents through gamescope's Xwayland (DISABLE_GAMESCOPE_WSI in its launch options or in its other "
+                          "parameters): its picture was measured to stop while the mouse moves over it, and not through gamescope's WSI layer\n");
+              ui.extraInfo = idioma::tr("El juego deja de mandar imagen al mover el ratón: presenta por el Xwayland de gamescope. Quita DISABLE_GAMESCOPE_WSI=1 de sus «Otros parámetros» en Integraciones y ábrelo de nuevo.");
+              ui.extraHasta = now + 12.0;
+            }
             std::fflush(stdout);
           }
         }
@@ -10211,7 +10223,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         tAjenas = ahoraA;
         ajenas::Estado e;
         pid_t pidVentana = 0;   /* (v1.27) that of the game's window, for what is further below too */
-        g_effectsInGame = false;
+        g_effectsInGame = false, g_gameThroughXwayland = false;
         if (sobreJuego(ui)) {
           pid_t pid = 0;
 #ifdef HAVE_WAYLAND_WM
@@ -10222,6 +10234,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           e = ajenas::mirar(pid);
           pidVentana = pid;
           g_effectsInGame = e.launched.effectsInGame;
+          g_gameThroughXwayland = e.launched.known && e.launched.insideGamescope && e.launched.path == launchdecision::Path::Xwayland;
           /* (v1.18) MAKO's real and generated frames, from the layer's counter */
           Hud::State::Fg &fgC = ui.hud.state().fg;
           const long antes = std::lround(fgC.reales) * 100000 + std::lround(fgC.generados);
