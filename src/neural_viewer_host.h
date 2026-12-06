@@ -17,8 +17,11 @@
      - (2.7.5) PER SCREEN. Those sections are the 3D monitor's. Any other screen the viewer drives (the CRT on the RTX 5080, a
        second monitor) has its own, the same names with `@<its key>` (pantallas::keyOf: maker, product and EDID serial), as
        [video@DEL-a0f1-12345678] or [viewer:730390@…]. Until one is written it takes the 3D monitor's look, never its switch.
-       And ONE SCREEN AT A TIME (Rodolfo): each pass costs ~4–28 ms per 4K frame, so turning a screen on turns the others off
-       (write() says which);
+       And ONE SCREEN AT A TIME (Rodolfo): each pass costs ~4–28 ms per 4K frame. (2.7.7) Decided while the viewers run, not
+       by switching the others off in the file: every viewer says what it shows and whether its user turned the pass on there
+       (a claim, below), and only one of those runs, the others standing aside. A game or a video keeps it while it lasts,
+       wherever it is and wherever the focus goes; the desktop gets it back by itself when that ends. Nothing is ever switched
+       ON that the user did not switch on: the rules only say WHERE a pass the user turned on runs;
      - what the module says of itself: its status file, next to the layer module's (neural_switch.h);
      - THE OTHER RULE: never two neural passes on one picture. inGame() says whether a renderer inside the game acts on the
        frames the viewer shows (ours: the layer module's status says `holding`; Neural Forge: neural_where.h's thread),
@@ -28,7 +31,10 @@
 #pragma once
 
 #include <algorithm>
+#include <cerrno>
+#include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -272,27 +278,12 @@ inline Settings read(const std::string &section) {
   std::string t;
   return neuralown::readFile(neuralown::configPath(), &t) ? parse(t, section) : Settings{};
 }
-/* (2.7.5) one screen at a time: with `s` on, the viewer's sections of every other screen that are on go off. `others` gets
-   those screens' keys (empty string: the 3D monitor) */
-inline bool write(const std::string &section, const Settings &s, std::string *err = nullptr, std::vector<std::string> *others = nullptr) {
+/* the section written. (2.7.7) The other screens' sections stay as the user left them: one screen at a time is decided while
+   the viewers run (holderOf, below), so a desktop that lent its pass to a video gets it back when the video ends */
+inline bool write(const std::string &section, const Settings &s, std::string *err = nullptr) {
   std::string before;
   neuralown::readFile(neuralown::configPath(), &before);
-  std::string text = withSection(before, section, s);
-  if (s.enabled) {
-    const std::string screen = screenOf(section);
-    for (const neuralown::Section &sec : neuralown::sections(text)) {
-      if (!viewerSection(sec.name) || screenOf(sec.name) == screen) continue;
-      bool on = false;
-      for (const auto &kv : sec.lines)
-        if (kv.first == "enabled") on = !(kv.second == "0" || kv.second == "no" || kv.second == "off" || kv.second.empty());
-      if (!on) continue;
-      Settings off = parse(text, sec.name);
-      off.enabled = false;
-      text = withSection(text, sec.name, off);
-      if (others && std::find(others->begin(), others->end(), screenOf(sec.name)) == others->end()) others->push_back(screenOf(sec.name));
-    }
-  }
-  return neuralown::writeWhole(text, err);
+  return neuralown::writeWhole(withSection(before, section, s), err);
 }
 
 /* ---- the module ---- */
@@ -440,5 +431,112 @@ inline std::string inGame(const std::string &gameKey, long gamePid) {
   const int forge = gamePid > 0 ? (int)neuralwhere::insideNow(gameKey, gamePid) : 0;
   return kept = asideFor(neuralswitch::pluginOf(std::string(), 3.0), forge);
 }
+
+/* ---- (2.7.7) one screen at a time, while the viewers run ----
+   Rodolfo: «el que tenga el juego se lo queda, sea el que sea; igual el vídeo», «cuando termine, regresa solo», and never on
+   by itself for someone who did not turn it on. Each viewer that has the module writes, once a second, a CLAIM: what it shows
+   now, on which screen, and whether its user turned the pass on for that (`wants`). Every viewer reads them all and runs the
+   pass only if it is the holder; the others are handed `aside = elsewhere:<screen>`. The holder is chosen the same way by
+   all of them from the same files, so no one has to tell the others:
+     - only claims that want it (a pass the user switched off stays off, and a screen never switched on never gets one);
+     - a game or a video before the desktop, wherever it is and wherever the focus is;
+     - between two games or videos, the one that has been showing longer: it keeps it until it ends;
+     - a viewer that closes takes its claim with it (or leaves it to go stale in three seconds): the next one in this order
+       gets the pass back by itself, which is the desktop when the video or the game ends.
+   The service reads the same claims to say «Renderizado neuronal: ahora en <pantalla>» when the pass moves (main.cpp). */
+struct Claim {
+  long pid = 0;
+  std::string screen;    /* the screen's key (empty: the 3D monitor) */
+  std::string output;    /* its connector, as KWin names it */
+  std::string name;      /* what the panel calls it */
+  std::string app;       /* the game shown (its Steam id or key), for a game */
+  int content = -1;      /* Content, or -1 not known yet */
+  bool wants = false;    /* the user's switch for what it shows, on that screen */
+  double since = 0.0;    /* when it began showing that content, in seconds of the wall clock */
+};
+inline double wallSeconds() {
+  return (double)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() / 1000.0;
+}
+inline std::string claimPath(long pid) { return neuralswitch::stateDir() + "/neural-viewer-claim-" + std::to_string(pid); }
+inline std::string claimText(const Claim &c) {
+  char since[32];
+  std::snprintf(since, sizeof since, "%.3f", c.since);
+  return "pid = " + std::to_string(c.pid) + "\nscreen = " + c.screen + "\noutput = " + c.output + "\nname = " + c.name + "\napp = " + c.app +
+         "\ncontent = " + (c.content >= 0 && c.content < 3 ? kSections[c.content] : "none") + "\nwants = " + (c.wants ? "1" : "0") +
+         "\nsince = " + since + "\n";
+}
+inline Claim parseClaim(const std::string &text) {
+  Claim c;
+  for (const neuralown::Section &sec : neuralown::sections(text))
+    for (const auto &[k, v] : sec.lines) {
+      if (k == "pid") c.pid = std::atol(v.c_str());
+      else if (k == "screen") c.screen = v;
+      else if (k == "output") c.output = v;
+      else if (k == "name") c.name = v;
+      else if (k == "app") c.app = v;
+      else if (k == "content") c.content = v == kSections[Desktop] ? Desktop : v == kSections[Video] ? Video : v == kSections[Game] ? Game : -1;
+      else if (k == "wants") c.wants = v == "1";
+      else if (k == "since") c.since = std::atof(v.c_str());
+    }
+  return c;
+}
+/* written whole under another name, then renamed: a reader never sees half of it */
+inline bool writeClaim(const Claim &c) {
+  const std::string path = claimPath(c.pid), tmp = path + ".tmp";
+  FILE *f = std::fopen(tmp.c_str(), "w");
+  if (!f) return false;
+  const std::string text = claimText(c);
+  const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+  if (std::fclose(f) != 0 || !ok) return ::unlink(tmp.c_str()), false;
+  return std::rename(tmp.c_str(), path.c_str()) == 0;
+}
+inline void dropClaim(long pid) { ::unlink(claimPath(pid).c_str()); }
+/* the claims of the viewers running now: fresh (written in the last `fresh` seconds) and of a process that is still there */
+inline std::vector<Claim> claimsNow(double fresh = 3.0) {
+  std::vector<Claim> out;
+  const std::string dir = neuralswitch::stateDir();
+  DIR *d = ::opendir(dir.c_str());
+  if (!d) return out;
+  const double now = wallSeconds();
+  while (const dirent *e = ::readdir(d)) {
+    const std::string name = e->d_name;
+    if (name.rfind("neural-viewer-claim-", 0) != 0 || name.find(".tmp") != std::string::npos) continue;
+    struct stat st {};
+    const std::string path = dir + "/" + name;
+    if (::stat(path.c_str(), &st) != 0) continue;
+    if (now - ((double)st.st_mtim.tv_sec + (double)st.st_mtim.tv_nsec * 1e-9) > fresh) continue;
+    std::string text;
+    if (!neuralown::readFile(path, &text)) continue;
+    const Claim c = parseClaim(text);
+    if (c.pid > 0 && (::kill((pid_t)c.pid, 0) == 0 || errno == EPERM)) out.push_back(c);
+  }
+  ::closedir(d);
+  return out;
+}
+/* PURE: which viewer runs the pass (its pid), or 0 when no claim wants it. The order is the one above */
+inline long holderOf(const std::vector<Claim> &claims) {
+  const Claim *best = nullptr;
+  const auto rank = [](const Claim &c) { return c.content == Desktop ? 1 : 0; };
+  for (const Claim &c : claims) {
+    if (!c.wants || c.content < 0 || c.content > 2) continue;
+    if (!best || rank(c) < rank(*best) || (rank(c) == rank(*best) && (c.since < best->since || (c.since == best->since && c.pid < best->pid))))
+      best = &c;
+  }
+  return best ? best->pid : 0;
+}
+inline const Claim *claimOf(const std::vector<Claim> &claims, long pid) {
+  for (const Claim &c : claims)
+    if (c.pid == pid) return &c;
+  return nullptr;
+}
+/* the claim of the viewer showing on `output` (a connector), if one is */
+inline const Claim *claimOn(const std::vector<Claim> &claims, const std::string &output) {
+  for (const Claim &c : claims)
+    if (!output.empty() && c.output == output) return &c;
+  return nullptr;
+}
+/* the word a viewer that is not the holder hands its module, and what the panel shows of it */
+inline constexpr const char *kElsewhere = "elsewhere:";
+inline std::string elsewhereFor(const Claim &holder) { return kElsewhere + (holder.name.empty() ? holder.output : holder.name); }
 
 }  // namespace neuralviewer

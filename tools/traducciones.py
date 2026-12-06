@@ -2277,6 +2277,9 @@ T = {
 "Aspecto": ("Look", "Rendu", "Aussehen", "风格", "見た目"),
 "La fuerza de este pase: la misma del primero u otra de las cinco.": ("This pass's strength: the first one's, or another of the five.", "La force de cette passe : celle de la première ou une autre des cinq.", "Die Stärke dieses Durchgangs: die des ersten oder eine andere der fünf.", "此次的力度：与第一次相同，或五种中的另一种。", "このパスの強さ：最初と同じか、5 つのうちの別のもの。"),
 "Ya está instalado: elígelo en «Modelo»": ("It is already installed: choose it in «Model»", "Il est déjà installé : choisissez-le dans « Modèle »", "Es ist bereits installiert: wähle es unter „Modell“", "已经安装：在「模型」中选择", "すでにインストール済みです：「モデル」で選んでください"),
+"En pausa: el renderizado neuronal está ahora en {}": ("Paused: neural rendering is now on {}", "En pause : le rendu neuronal est maintenant sur {}", "Pausiert: Neuronales Rendering ist jetzt auf {}", "已暂停：神经渲染现在在 {}", "一時停止：ニューラルレンダリングは現在 {} にあります"),
+"Una pantalla a la vez: un juego o un vídeo se lo quedan mientras duran, y al terminar vuelve solo a donde estaba.": ("One screen at a time: a game or a video keeps it while it lasts, and when it ends it goes back by itself to where it was.", "Un écran à la fois : un jeu ou une vidéo le garde tant qu'il dure, et à la fin il revient tout seul là où il était.", "Ein Bildschirm nach dem anderen: Ein Spiel oder Video behält es, solange es läuft, und danach kehrt es von selbst dorthin zurück, wo es war.", "一次一个屏幕：游戏或视频在进行时保留它，结束后它会自动回到原来的位置。", "一度に 1 画面：ゲームや動画は続く間それを保持し、終わると自動的に元の場所へ戻ります。"),
+"Renderizado neuronal: en {} solo actúa sobre vídeos y juegos": ("Neural rendering: on {} it only acts on videos and games", "Rendu neuronal : sur {} il n'agit que sur les vidéos et les jeux", "Neuronales Rendering: auf {} wirkt es nur auf Videos und Spiele", "神经渲染：在 {} 上只作用于视频和游戏", "ニューラルレンダリング：{} では動画とゲームにのみ作用します"),
 }
 
 from traducciones_ru import RU

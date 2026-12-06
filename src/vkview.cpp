@@ -88,6 +88,7 @@
 #include "weft_profile.h"   /* (2.6.17) Weft, the viewer's own generator, in each game */
 #include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
 #include "vkui.h"
+#include "kwin_output.h"   /* (2.7.7) the screen a shortcut is pressed on */
 #include "neural_where.h"   /* (2.7.3) where neural rendering acts, for the depth-source labels */
 #include "neural_stage.h"
 #include "shortcut_toggles.h"   /* (2.7.5) the Efectos and neural rendering shortcuts */   /* (2.7.5) the neural plugin's pass in the viewer: the desktop, videos and any game */
@@ -2709,7 +2710,16 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     const auto content = desktop ? shortcuttoggles::Content::Desktop
                          : (forzado || ui.esJuego == 1) ? shortcuttoggles::Content::Game : shortcuttoggles::Content::Video;
     const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado)) : ui.appJuego;
+    /* (2.7.7) neural rendering on the screen where the key is pressed: when that is another viewer's screen (the Full 3D
+       desktop while this one shows a video on the CRT, or the other way round), that viewer's pass */
+    const neuralviewer::Claim *there = nullptr;
+    std::vector<neuralviewer::Claim> claims;
+    if (accion == "neural") {
+      claims = neuralviewer::claimsNow();
+      there = shortcuttoggles::neuralTarget(claims, kwinout::activeOutput(), g_pantallaVisor);
+    }
     const shortcuttoggles::Result r = accion == "efectos" ? shortcuttoggles::toggleEffects(content, app)
+                                      : there             ? shortcuttoggles::toggleNeuralOf(*there)
                                                           : shortcuttoggles::toggleNeural(content, app, g_neuralScreenKey);
     avisoAtajo(ui, r.said);
     std::printf("[efectos] shortcut (%s): %s\n", origen, r.log.c_str());
@@ -4744,10 +4754,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   {   /* (2.7.5) the screen's own settings on any screen but the 3D monitor (the CRT, a second monitor) */
     const auto displays = pantallas::lista();
     bool is3d = false;
+    std::string label;
     for (const pantallas::Pantalla &p : displays)
-      if (p.conector == g_pantallaVisor) is3d = p.clase == pantallas::Con3D;
+      if (p.conector == g_pantallaVisor) is3d = p.clase == pantallas::Con3D, label = p.rotulo();
     const std::string key = is3d || g_pantallaVisor.empty() ? std::string() : pantallas::keyOf(g_pantallaVisor, displays);
     neuralStage.setScreen(key);
+    neuralStage.setOutput(g_pantallaVisor, label.empty() ? g_pantallaVisor : label);   /* (2.7.7) for its claim: one screen at a time */
     g_neuralScreenKey = key;
     if (!key.empty()) std::printf("[neural-viewer] on %s: this screen's own sections (@%s)\n", g_pantallaVisor.c_str(), key.c_str()), std::fflush(stdout);
   }

@@ -5166,6 +5166,10 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
       i.nota = idioma::tr("El visor no está abierto: lo que cambies se guarda para cuando lo esté.");
     } else if (!now.capable) {
       i.nota = idioma::tr("La tarjeta del visor no puede correr la red"), i.ayuda = now.reason;
+    } else if (now.aside.rfind(neuralviewer::kElsewhere, 0) == 0) {
+      /* (2.7.7) one screen at a time: another screen's game or video has it, or the desktop waits for it */
+      i.nota = idioma::trf("En pausa: el renderizado neuronal está ahora en {}", {now.aside.substr(std::strlen(neuralviewer::kElsewhere))});
+      i.ayuda = idioma::tr("Una pantalla a la vez: un juego o un vídeo se lo quedan mientras duran, y al terminar vuelve solo a donde estaba.");
     } else if (!now.aside.empty()) {
       const bool ours = now.aside.rfind("ours:", 0) == 0;
       i.nota = idioma::tr(ours ? "En pausa: ya actúa el renderizado de SpatialHub dentro del juego" : "En pausa: ya actúa Neural Forge dentro del juego");
@@ -6435,19 +6439,8 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       return false;
     }
     std::string why;
-    std::vector<std::string> others;
-    if (neuralviewer::write(section, v, &why, &others)) {
-      /* (2.7.5) one screen at a time: the others that had it went off */
-      if (!others.empty()) {
-        const std::string here = neuralviewer::screenOf(section).empty() ? g_neural3dName : g_neuralScreenName;
-        std::string offList;
-        for (const std::string &o : others) offList += (offList.empty() ? "" : ", ") + (o.empty() ? std::string("3D") : o);
-        std::printf("[neural-viewer] turned on for %s; turned off on: %s (one screen at a time)\n", here.c_str(), offList.c_str());
-        std::fflush(stdout);
-        if (aviso) *aviso = idioma::trf("Renderizado neuronal: ahora en {}", {here});
-      }
-      return true;
-    }
+    /* (2.7.7) the other screens keep their switches: which one runs is decided while the viewers run (neural_viewer_host.h) */
+    if (neuralviewer::write(section, v, &why)) return true;
     if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
     return false;
   }

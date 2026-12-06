@@ -10052,18 +10052,60 @@ static int cmdServe(int argc, char **argv) {
       static Notifier shortcutToast;
       static double toastGoneAt = -1.0;
       if (toastGoneAt > 0.0 && now >= toastGoneAt) toastGoneAt = -1.0, shortcutToast.remove("shortcut");
+      /* (2.7.7) one screen at a time (neural_viewer_host.h): when the viewers' pass moves from one screen to another (a video or a
+         game took it, or gave it back when it ended), said where it is now. Not when it is just switched on or off */
+      static double holderAt = -10.0;
+      static std::string holderOutput;
+      if (!dry && now - holderAt >= 1.0) {
+        holderAt = now;
+        const std::vector<neuralviewer::Claim> claims = neuralviewer::claimsNow();
+        const neuralviewer::Claim *held = neuralviewer::claimOf(claims, neuralviewer::holderOf(claims));
+        const std::string output = held ? held->output : std::string();
+        if (held && !holderOutput.empty() && output != holderOutput) {
+          const std::string where = held->name.empty() ? held->output : held->name;
+          std::printf("[neural-viewer] the pass moved from %s to %s (its %s)\n", holderOutput.c_str(), output.c_str(),
+                      held->content >= 0 ? neuralviewer::kSections[held->content] : "?");
+          std::fflush(stdout);
+          if (shortcutToast.available() || shortcutToast.open()) {
+            shortcutToast.send("shortcut", "SpatialHub", idioma::trf("Renderizado neuronal: ahora en {}", {where}), {});
+            toastGoneAt = now + 3.0;
+          }
+        }
+        holderOutput = output;   /* nobody holding it: the next one to hold it was switched on, not moved */
+      }
       for (size_t i = 0; i < depthKeys.size(); ++i) {
         if (depthKeys[i].pulsados().empty()) continue;
         if (std::string_view(depthActions[i]) != "verprof") {
-          if (!(desk && hijo > 0)) {
+          const bool neural = std::string_view(depthActions[i]) == "neural";
+          /* (2.7.7) neural rendering on the screen where the key is pressed: another screen's viewer (a video or a game on the
+             CRT) gets its own pass switched; the Full 3D desktop when it is pressed there */
+          const neuralviewer::Claim *there = nullptr;
+          std::vector<neuralviewer::Claim> claims;
+          std::string pressedOn;
+          if (neural) {
+            claims = neuralviewer::claimsNow();
+            pressedOn = wm.outputs().size() > 1 ? padOutput.atKeyPress() : std::string();
+            there = shortcuttoggles::neuralTarget(claims, pressedOn, desk && hijo > 0 ? deskScreen : std::string());
+          }
+          if (!there && !(desk && hijo > 0)) {
             std::printf("[shortcuts] %s: nothing in 3D on the desktop to switch\n", depthActions[i]);
             std::fflush(stdout);
             continue;
           }
-          const auto r = std::string_view(depthActions[i]) == "efectos"
-                             ? shortcuttoggles::toggleEffects(shortcuttoggles::Content::Desktop, std::string())
-                             : shortcuttoggles::toggleNeural(shortcuttoggles::Content::Desktop, std::string());
-          std::printf("[shortcuts] %s on the Full 3D desktop: %s\n", depthActions[i], r.log.c_str());
+          if (neural && !there && !pressedOn.empty() && pressedOn != deskScreen) {
+            /* another screen with no viewer on it: nothing there has a pass of its own, and the 3D desktop's is left alone */
+            std::printf("[shortcuts] neural pressed on %s: no viewer there, nothing switched\n", pressedOn.c_str());
+            std::fflush(stdout);
+            if (shortcutToast.available() || shortcutToast.open()) {
+              shortcutToast.send("shortcut", "SpatialHub", idioma::trf("Renderizado neuronal: en {} solo actúa sobre vídeos y juegos", {pressedOn}), {});
+              toastGoneAt = now + 3.0;
+            }
+            continue;
+          }
+          const auto r = !neural ? shortcuttoggles::toggleEffects(shortcuttoggles::Content::Desktop, std::string())
+                         : there ? shortcuttoggles::toggleNeuralOf(*there)
+                                 : shortcuttoggles::toggleNeural(shortcuttoggles::Content::Desktop, std::string());
+          std::printf("[shortcuts] %s on %s: %s\n", depthActions[i], there ? there->output.c_str() : "the Full 3D desktop", r.log.c_str());
           std::fflush(stdout);
           if (shortcutToast.available() || shortcutToast.open()) {
             shortcutToast.send("shortcut", "SpatialHub", r.said, {});

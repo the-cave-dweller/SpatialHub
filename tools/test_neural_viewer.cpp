@@ -190,15 +190,43 @@ int main() {
       Settings first = startingOn(Video, 1600, 1200);
       require(first.modelResolution < 1.0f && 1600.0 * first.modelResolution * 1200.0 * first.modelResolution <= 1.2e6, "the CRT's first size fits its refresh");
       first.enabled = true;
-      std::vector<std::string> others;
-      require(write(sectionOf(Video, {}, crt), first, nullptr, &others), "write the CRT's");
-      require(others.size() == 1 && others[0].empty(), "the 3D monitor is named as turned off");
-      require(!read("video").enabled && read(sectionOf(Video, {}, crt)).enabled && read(sectionOf(Video, {}, crt)).own, "one screen at a time");
-      Settings back = read("video");
-      back.enabled = true;
-      others.clear();
-      require(write("video", back, nullptr, &others) && others.size() == 1 && others[0] == crt, "and back to the 3D monitor");
-      require(read("video").enabled && !read(sectionOf(Video, {}, crt)).enabled, "the CRT went off");
+      /* (2.7.7) the file keeps both switches: which one runs is decided while the viewers run */
+      require(write(sectionOf(Video, {}, crt), first), "write the CRT's");
+      require(read("video").enabled && read(sectionOf(Video, {}, crt)).enabled && read(sectionOf(Video, {}, crt)).own, "the other screen's switch stays");
+    }
+    /* (2.7.7) one screen at a time, while the viewers run: the claims and their holder */
+    {
+      const auto claim = [](long pid, const std::string &output, int content, bool wants, double since) {
+        Claim c;
+        c.pid = pid, c.output = output, c.name = output, c.content = content, c.wants = wants, c.since = since;
+        return c;
+      };
+      const Claim desk = claim(100, "DP-4", Desktop, true, 10.0);
+      require(holderOf({}) == 0, "nobody: no holder");
+      require(holderOf({desk}) == 100, "the desktop alone holds it");
+      require(holderOf({claim(100, "DP-4", Desktop, false, 10.0)}) == 0, "never on by itself: a desktop switched off does not hold it");
+      require(holderOf({desk, claim(200, "DP-2", Video, true, 50.0)}) == 200, "a video on the other screen takes it from the desktop");
+      require(holderOf({desk, claim(200, "DP-2", Video, false, 50.0)}) == 100, "a video the user did not switch on leaves it where it is");
+      require(holderOf({desk, claim(200, "DP-2", Video, true, 50.0), claim(300, "DP-4", Game, true, 60.0)}) == 200,
+              "the one that had a video keeps it while a game starts elsewhere");
+      require(holderOf({desk, claim(300, "DP-4", Game, true, 40.0), claim(200, "DP-2", Video, true, 50.0)}) == 300,
+              "the one that had the game keeps it, whatever screen it is on");
+      require(holderOf({desk, claim(200, "DP-2", Video, true, 50.0)}) == 200 && holderOf({desk}) == 100, "the video ends: back to the desktop");
+      /* the files: written, read back, gone with their viewer */
+      require(system(("mkdir -p '" + neuralswitch::stateDir() + "'").c_str()) == 0, "mkdir state");
+      Claim mine = claim((long)::getpid(), "DP-2", Video, true, wallSeconds());
+      mine.screen = "SNY-0abc-12345678", mine.app = "";
+      require(writeClaim(mine), "write a claim");
+      std::vector<Claim> now = claimsNow();
+      require(now.size() == 1 && now[0].pid == mine.pid && now[0].output == "DP-2" && now[0].content == Video && now[0].wants &&
+                  std::fabs(now[0].since - mine.since) < 0.01 && now[0].screen == mine.screen, "the claim reads back");
+      require(claimOn(now, "DP-2") && !claimOn(now, "DP-4") && !claimOn(now, ""), "the claim on a screen");
+      require(elsewhereFor(now[0]) == std::string(kElsewhere) + "DP-2", "the word for standing aside");
+      Claim dead = claim(999999999, "DP-4", Desktop, true, 1.0);
+      require(writeClaim(dead) && claimsNow().size() == 1, "a claim of a process that is gone does not count");
+      dropClaim(mine.pid), dropClaim(dead.pid);
+      require(claimsNow().empty(), "dropped");
+      system(("rm -rf '" + root + "'").c_str());
     }
     std::printf("test_neural_viewer: ok\n");
     return 0;

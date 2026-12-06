@@ -3,6 +3,7 @@
 
 #include <dlfcn.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -119,6 +120,7 @@ void NeuralStage::dropFlow() {
 }
 
 void NeuralStage::stop() {
+  if (claimContent_ != -2) neuralviewer::dropClaim((long)::getpid()), claimContent_ = -2;   /* (2.7.7) the pass goes back to whoever is next */
   if (!dev_ || !dev_->device()) {
     self_ = nullptr;
     return;
@@ -154,10 +156,36 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
       enabled_[c] = neuralviewer::parse(configText_, neuralviewer::sectionOf(c, c == neuralviewer::Game ? gameKey : std::string(),
                                                                           c == neuralviewer::Desktop ? std::string() : screen_)).enabled;
   const bool any = enabled_[0] || enabled_[1] || enabled_[2];
-  const std::string aside = any ? neuralviewer::inGame(content == neuralviewer::Game ? gameKey : std::string(), gamePid) : std::string();
+  /* (2.7.7) one screen at a time: once a second (and when what it shows or its switch changes) this viewer says what it shows
+     and whether its user wants the pass on it, and reads what the others say. Not the holder: it stands aside */
+  {
+    const bool wants = content >= 0 && content < 3 && enabled_[content];
+    const std::string app = content == neuralviewer::Game ? gameKey : std::string();
+    if (content != claimContent_) claimContent_ = content, claimSince_ = neuralviewer::wallSeconds();
+    if (now - claimedAt_ >= 1.0 || now < claimedAt_ || wants != claimWants_ || app != claimApp_ || changed) {
+      claimedAt_ = now, claimWants_ = wants, claimApp_ = app;
+      neuralviewer::Claim mine;
+      mine.pid = (long)::getpid(), mine.screen = screen_, mine.output = output_, mine.name = outputName_, mine.app = app;
+      mine.content = content, mine.wants = wants, mine.since = claimSince_;
+      neuralviewer::writeClaim(mine);
+      const std::vector<neuralviewer::Claim> claims = neuralviewer::claimsNow();
+      const long holder = neuralviewer::holderOf(claims);
+      const neuralviewer::Claim *other = holder > 0 && holder != mine.pid ? neuralviewer::claimOf(claims, holder) : nullptr;
+      const std::string elsewhere = wants && other ? neuralviewer::elsewhereFor(*other) : std::string();
+      if (elsewhere != elsewhere_) {
+        if (!elsewhere.empty()) std::printf("[neural-viewer] one screen at a time: the pass is on %s (pid %ld, its %s), this one waits\n",
+                                            other->output.c_str(), holder, other->content >= 0 ? neuralviewer::kSections[other->content] : "?");
+        else std::printf("[neural-viewer] one screen at a time: the pass is back here\n");
+        std::fflush(stdout);
+        elsewhere_ = elsewhere;
+      }
+    }
+  }
+  std::string aside = any ? neuralviewer::inGame(content == neuralviewer::Game ? gameKey : std::string(), gamePid) : std::string();
+  if (aside.empty()) aside = elsewhere_;
   changed = changed || aside != aside_;
   if (!changed) return;
-  if (aside != aside_) {
+  if (aside != aside_ && aside.rfind(neuralviewer::kElsewhere, 0) != 0 && aside_.rfind(neuralviewer::kElsewhere, 0) != 0) {
     if (!aside.empty()) std::printf("[neural-viewer] standing aside: a renderer inside the game acts on this picture (%s)\n", aside.c_str());
     else std::printf("[neural-viewer] nobody acts inside a game any more: the viewer's pass is back\n");
     std::fflush(stdout);

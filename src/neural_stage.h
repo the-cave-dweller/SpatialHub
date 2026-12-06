@@ -12,7 +12,9 @@
      - THE HISTORY'S MOTION: a Weft of its own (weft.h) measures the flow between each frame and the one before, on a copy
        of them a quarter of 4K wide, in the same submit and ahead of the module's commands. The module carries the
        network's previous answer along it. It runs only for content whose settings ask for a history;
-     - THE SETTINGS, looked at once a second, and who acts inside the game, at each frame offered.
+     - THE SETTINGS, looked at once a second, and who acts inside the game, at each frame offered;
+     - (2.7.7) ONE SCREEN AT A TIME: once a second its claim (what it shows, whether the user wants the pass there), and the
+       others' read; it stands aside while another viewer holds the pass (neuralviewer::holderOf).
    The weave (vkweave.cpp, neuralSource) owns the images: the raw frame until its run is over, and a pool the edited ones
    come from.
 
@@ -53,6 +55,9 @@ public:
   void setScreen(const std::string &key) {
     if (key != screen_) screen_ = key, configured_ = false;
   }
+  /* (2.7.7) the screen's connector and the name the panel gives it: what this viewer's claim says (one screen at a time) */
+  void setOutput(const std::string &output, const std::string &name) { output_ = output, outputName_ = name; }
+  const std::string &output() const { return output_; }
   /* this content's pass would record now: on, and not standing aside */
   bool wants(int content) const { return running() && content >= 0 && content < 3 && enabled_[content] && aside_.empty(); }
   /* the settings or the aside changed since the caller last asked: a picture that stands still is to be made again */
@@ -113,4 +118,10 @@ private:
   uint64_t settingsSerial_ = 0;
   bool configured_ = false;
   std::string screen_;   /* (2.7.5) see setScreen */
+  /* (2.7.7) one screen at a time: this viewer's claim, written once a second, and who holds the pass (neural_viewer_host.h) */
+  std::string output_, outputName_, elsewhere_;
+  int claimContent_ = -2;
+  double claimSince_ = 0.0, claimedAt_ = -10.0;
+  bool claimWants_ = false;
+  std::string claimApp_;
 };

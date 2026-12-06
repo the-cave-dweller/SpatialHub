@@ -5,7 +5,15 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 2.7.7 · Pases del modelo en vídeos, escritorio y juegos en el visor, descargar modelos con un solo clic y ayudas que no tapan la imagen
 
-Reúne lo de la 2.7.5 (abajo, que no llegó a publicarse) con lo que sigue. Pide el complemento SpatialHub Neural 0.3.1 para los pases en el visor.
+Reúne lo de la 2.7.5 (abajo, que no llegó a publicarse) con lo que sigue. Pide el complemento SpatialHub Neural 0.3.1 para los pases en el visor; con el 0.3.2 el escritorio deja de tener puntitos en los bordes.
+
+### Renderizado neuronal: una pantalla a la vez, y vuelve solo
+
+- Ya no se apaga en las demás pantallas al encenderlo en una: cada pantalla guarda su interruptor como lo dejaste, y el programa decide en marcha dónde corre. Un juego o un vídeo se lo quedan mientras duran, estén en la pantalla que estén y aunque muevas el foco a otra; cuando terminan, vuelve solo al escritorio o a donde estaba antes, con el aviso «Renderizado neuronal: ahora en …».
+- Nunca se enciende solo: solo se mueve entre lo que tú encendiste. Una pantalla o un contenido que nunca encendiste se queda apagado.
+- La pantalla que espera lo dice en el panel: «En pausa: el renderizado neuronal está ahora en …».
+- Meta+Mayús+N actúa en la pantalla donde lo pulsas: el vídeo o el juego del CRT si estás allí, el escritorio 3D si estás en el Odyssey. En una pantalla sin nada en el visor lo dice y no toca el escritorio 3D.
+- Complemento 0.3.2: con la red a un tercio del tamaño, los bordes de botones, las líneas finas y las letras pequeñas ya no tienen puntitos oscuros o claros que parpadean (el borde de arriba tampoco ondula por eso).
 
 ### Pases del modelo también en el visor
 
