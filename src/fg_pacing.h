@@ -283,7 +283,7 @@ struct JustInTime {
     if (target > 0.0) {   /* the whole refreshes it came after its aim; what most of the last ones came by is the screen's own delay */
       const int late = (int)std::max(0.0, std::floor((at - target) / period + 0.5));
       seen[seenHead] = std::min(late, kMostLag), seenHead = (seenHead + 1) % kLagSeen, seenCount = std::min(seenCount + 1, kLagSeen);
-      int sorted[kLagSeen];
+      int sorted[kLagSeen] = {};   /* zeroed: GCC cannot see seenCount >= 1 here */
       std::copy(seen, seen + seenCount, sorted);
       std::sort(sorted, sorted + seenCount);
       lag = sorted[seenCount / 4];
