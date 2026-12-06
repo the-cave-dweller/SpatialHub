@@ -13,7 +13,7 @@
 {"retro", 54},
 {"rodents", 28},
 {"ships", 47},
-{"skeletons", 197},
+{"skeletons", 180},
 {"snow", 17},
 {"spikyballs", 481},
 {"stars", 18},

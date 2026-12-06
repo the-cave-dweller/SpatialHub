@@ -374,38 +374,27 @@ vec4 peeker(vec2 p, int code, float e, bool grip, float px)
     }
     return o;
 }
-/* one that peeks: its head, behind the window; its fingers, over the edge. As far as its window, so that it does not part from it */
-void peek(int k, int code, float tall)
+/* one that peeks: its head, behind the window; its fingers, over the edge. As far as its window, so that it does not part from it.
+   (2.6.27) Its height comes with it (penguins.h, addHider): bits 10 to 14 are its scale in 32nds beside a window, so that it fits it, or, at
+   an edge of the screen (128), its height in 0.02 of the screen's width. Those at the edges came from here before (edgePeek), as big as a
+   third of the screen and in the middle of its bottom; now penguins.h places them and keeps them to the edges */
+float peekTall(int k, int code)
 {
-    float d = P.folk[k].z, px = 1.0 / (tall * P.res.x), s = fract(P.folk[k].w);
+    float n = float((code >> 10) & 31);
+    if ((code & 128) != 0) return n > 0.0 ? 0.02 * n : 0.30;
+    float t = mix(0.050, 0.140, P.folk[k].z);
+    return n > 0.0 ? t * n / 32.0 : t;
+}
+void peek(int k, int code)
+{
+    float tall = peekTall(k, code), d = P.folk[k].z, px = 1.0 / (tall * P.res.x), s = fract(P.folk[k].w);
     vec2 p = (at(d + 0.020) - P.folk[k].xy) / tall;
     p.y = -p.y;
     if (abs(p.x) > 0.75 || abs(p.y) > 0.65) return;
     if ((code & 64) == 0) p.x = -p.x;
+    if ((code & 128) != 0 && ((code & 4) != 0 ? p.y : p.x) < -0.05) return;   /* past the edge of the screen there is nothing */
     put(peeker(p, code, s, false, px), d);
     put(peeker(p, code, s, true, px), d + 0.030);
-}
-/* (2.2) big ones that peek in from the edges of the screen, now and then: `slot` 0 from the left or the right, 1 from below */
-void edgePeek(float t, int slot)
-{
-    const float kCycle = 13.0;
-    float tt = t + 6.5 * float(slot), n = floor(tt / kCycle), ph = tt - n * kCycle;
-    if (ph > 8.0) return;
-    vec2 h = sceneHash(vec2(n, 61.0 + float(slot))), g = sceneHash(vec2(n, 67.0 + float(slot)));
-    float e = smoothstep(0.0, 1.6, ph) * (1.0 - smoothstep(6.4, 8.0, ph)), tall = mix(0.35, 0.75, h.x), d = 0.94;
-    vec2 q = at(d), p;
-    int code = 128 | (int(8.0 * g.x) << 3) | int(3.0 * sceneHash(vec2(floor(ph / 1.4), n + 3.0)).x);
-    if (slot == 1) {
-        p = vec2(q.x - mix(0.20, 0.80, g.y), P.res.z - q.y) / tall, code |= 4 | 64;
-    } else {
-        float y = mix(0.58, 0.86, g.y) * P.res.z;
-        if (h.y < 0.5) p = vec2(q.x, y - q.y) / tall, code |= 64;
-        else p = vec2(1.0 - q.x, y - q.y) / tall;
-    }
-    if (p.x < -0.05 || p.x > 0.75 || abs(p.y) > 0.65) return;
-    float px = 1.0 / (tall * P.res.x);
-    put(peeker(p, code, e, false, px), d);
-    put(peeker(p, code, e, true, px), d + 0.002);
 }
 /* (2.2) now and then, one that comes up from behind the top of a window and dances on it; -1 if there is none now, or how near */
 const float kOnCycle = 11.0;
@@ -544,7 +533,7 @@ void draw()
     for (int l = 0; l < 5; l++) {
         float near = float(l) / 4.0, d = layerAt(l, 3);
         for (; done < 24 && P.folk[done].z < (l == 4 ? 2.0 : max(d, 0.0)); done++)   /* those that peek, each one in its place (they come from far to near) */
-            if (P.folk[done].z >= 0.0 && (P.how.z > 0.5 || P.folk[done].z < 0.5)) peek(done, int(floor(P.folk[done].w)), mix(0.050, 0.140, P.folk[done].z));
+            if (P.folk[done].z >= 0.0 && (P.how.z > 0.5 || P.folk[done].z < 0.5)) peek(done, int(floor(P.folk[done].w)));
         if (dancer >= 0 && (l == 4 || d > dancerAt)) onWindow(t, s, kind, dancer), dancer = -1;
         if (d < 0.0) continue;
         notes(l, d, t);
@@ -552,5 +541,4 @@ void draw()
     }
     if (dancer >= 0) onWindow(t, s, kind, dancer);
     owl(t);
-    for (int k = 0; k < 2; k++) edgePeek(t, k);
 }

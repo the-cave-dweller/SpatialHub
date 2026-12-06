@@ -236,7 +236,15 @@ struct Crowd {
 };
 
 /* the ones that hide behind a window and peek: a skeleton («you can add a sketleton hiding behind a window too, as in the video»), or the head of a
-   kitten. First the fingers on the edge, then the head, that looks to both sides; it hides at once, peeks once more or goes to another window */
+   kitten. First the fingers on the edge, then the head, that looks to both sides; it hides at once, peeks once more or goes to another window.
+   (2.6.27) A skeleton is never bigger than its window allows: Rodolfo saw big ones peeking in the middle of the screen, from beside small
+   windows, because its size came only from how near the window was */
+constexpr double kSkeletonReach = 0.26;    /* how far a skeleton's skull and hat come out of its edge, in its heights (skeletons.frag, peeker) */
+constexpr double kSkeletonAlong = 0.50;    /* how much of its edge its fingers and head take up, in its heights */
+constexpr double kSkeletonOfSide = 1.0 / 3.0;   /* at most this much of the window's side */
+/* a skeleton's height at that depth, in widths of the screen, as skeletons.frag draws it */
+inline double skeletonTall(double depth) { return 0.050 + 0.090 * depth; }
+
 struct Hider {
   std::string behind;   /* the window; empty = none now */
   int kind = 0;         /* 0 a skeleton, 1 a kitten */
@@ -244,6 +252,7 @@ struct Hider {
   int look = 0, gaze = 0;   /* which one it is; and where it looks: 0 ahead, 1 to the left, 2 to the right */
   double along = 0.5;   /* where of that side, from 0 to 1 */
   double x = 0, y = 0, depth = 0, out = 0, time = 0, rest = 1.0, stay = 3.0, reach = 0;
+  double scale = 1.0;   /* a skeleton: how much of skeletonTall(depth) it keeps, so that it fits its window (1 = all) */
   bool again = false;
   uint32_t seed = 88675123u;
 
@@ -260,16 +269,25 @@ struct Hider {
     }
     return true;
   }
-  void place(const Ledge &l) {
+  /* the scale of a skeleton at that window and side: at most kSkeletonOfSide of the side it peeks along; quantized down to 1/32 as the
+     weave gets it (addHider) */
+  static double fit(const Ledge &l, int side, double depth, double sw) {
+    const double tall = skeletonTall(depth) * sw, most = (side == 0 ? l.w : l.h) * kSkeletonOfSide / kSkeletonAlong;
+    return tall <= most ? 1.0 : std::floor(32.0 * most / tall) / 32.0;
+  }
+  void place(const Ledge &l, double sw = 0) {
     x = side == 0 ? l.x + along * l.w : side > 0 ? l.x + l.w : l.x;
     y = side == 0 ? l.y : l.y + along * l.h;
     depth = std::max(0.02, l.depth - 0.02);
+    if (kind == 0 && sw > 0) scale = fit(l, side, depth, sw);
   }
+  /* how tall it is drawn, in points */
+  double tall(double sw) const { return skeletonTall(depth) * scale * sw; }
   void leave() { behind.clear(), out = 0, again = false, rest = 1.5 + 3.5 * rnd(); }
   void begin() { time = 0, reach = 0.55 + 0.45 * rnd(), stay = 1.6 + 1.8 * rnd(); }
 
-  /* `head`: how much of it comes out at most, in points; `other`: the one that peeks at the same time; never from the same window, nor
-     from the same side */
+  /* `head`: how much of a kitten comes out at most, in points (a skeleton's comes from its size); `other`: the one that peeks at the same
+     time; never from the same window, nor from the same side */
   void step(const World &w, double dt, double head, const Hider *other = nullptr) {
     time += dt;
     const Ledge *l = behind.empty() ? nullptr : Crowd::find(w, behind);
@@ -283,15 +301,21 @@ struct Hider {
       const double r = rnd();
       side = r < 0.34 ? -1 : r < 0.68 ? 1 : 0;
       along = side == 0 ? 0.15 + 0.70 * rnd() : 0.20 + 0.50 * rnd();
-      if ((other && !other->behind.empty() && (other->behind == o.id || other->side == side)) || o.w < head * 2.5 || o.h < head * 2.5) return;
-      place(o);
+      if (other && !other->behind.empty() && (other->behind == o.id || other->side == side)) return;
+      if (kind == 0) {   /* too small a window for even a little one */
+        const double d = std::max(0.02, o.depth - 0.02), s = fit(o, side, d, w.w);
+        if (s < 0.40) return;
+        head = kSkeletonReach * skeletonTall(d) * s * w.w;
+      }
+      if (o.w < head * 2.5 || o.h < head * 2.5) return;
+      place(o, w.w);
       const double ox = side * head, oy = side == 0 ? -head : 0.0;
       if (!clear(w, k, x + ox, y + oy) || !clear(w, k, x + ox * 0.1, y + oy * 0.1) || !clear(w, k, x - ox * 0.3, y - oy * 0.3)) return;
       behind = o.id, look = (int)(rnd() * 8.0), again = rnd() < 0.6;
       begin();
       l = &w.ledges[k];
     }
-    place(*l);
+    place(*l, w.w);
     const double in = kind == 0 ? 0.9 : 1.2, t = time;
     const auto ease = [](double v) { return v <= 0 ? 0.0 : v >= 1 ? 1.0 : v * v * (3.0 - 2.0 * v); };
     out = t < in ? ease(t / in) * reach : t < in + stay ? reach : reach * (1.0 - ease((t - in - stay) / 0.16));
@@ -304,11 +328,71 @@ struct Hider {
     }
   }
 };
-/* for the weave, like the rest. Its place is that of the edge */
+
+/* (2.6.27) the big skeletons that peek in from the edges of the screen now and then, which skeletons.frag drew by itself until 2.6.25.
+   Moved here so that they can be tested, and kept to the edges: `slot` 0 from the left or the right side, 1 from the bottom (the floor),
+   never from its middle third. Their size comes from the screen's shorter side, so that they never come far into it */
+constexpr double kEdgeCycle = 13.0, kEdgeShown = 8.0;
+constexpr double kEdgeInto = 0.22;   /* at most this much of the screen's shorter side comes into it */
+constexpr double kEdgeDepth = 0.92;
+inline double edgeMostTall(const World &w) { return kEdgeInto * std::min(w.w, w.floorY) / kSkeletonReach; }
+
+struct EdgePeeker {
+  int slot = 0;
+  int side = 1;          /* 1 it comes in from the left edge (and looks to the right), -1 from the right one, 0 from the bottom */
+  int look = 0, gaze = 0;
+  double x = 0, y = 0, tall = 0, out = 0;   /* its place on the edge and its height, in points */
+  double time = 0, gazeAt = 0;
+  bool shown = false;
+  uint32_t seed = 362436069u;
+
+  double rnd() {
+    seed ^= seed << 13, seed ^= seed >> 17, seed ^= seed << 5;
+    return (double)(seed % 100000u) / 100000.0;
+  }
+  void choose(const World &w) {
+    const double most = edgeMostTall(w);
+    tall = most * (0.65 + 0.35 * rnd());
+    look = (int)(rnd() * 8.0);
+    if (slot == 1) {   /* from the bottom, at one of its outer thirds; its hands within that third */
+      side = 0, y = w.floorY;
+      const double half = 0.26 * tall, lo = 0.04 * w.w + half, hi = std::max(lo, w.w / 3.0 - half);
+      const double from = lo + (hi - lo) * rnd();
+      x = rnd() < 0.5 ? from : w.w - from;
+    } else {
+      side = rnd() < 0.5 ? 1 : -1, x = side > 0 ? 0.0 : w.w;
+      y = (0.58 + 0.28 * rnd()) * w.floorY;
+    }
+  }
+  void step(const World &w, double dt) {
+    if (time == 0) time = 6.5 * slot;   /* the two, at their own moments */
+    time += dt;
+    const double ph = std::fmod(time, kEdgeCycle);
+    if (ph > kEdgeShown) {
+      shown = false, out = 0;
+      return;
+    }
+    if (!shown) shown = true, choose(w), gazeAt = 0;
+    const auto ease = [](double a, double b, double v) { v = std::max(0.0, std::min(1.0, (v - a) / (b - a))); return v * v * (3.0 - 2.0 * v); };
+    out = ease(0.0, 1.6, ph) * (1.0 - ease(6.4, 8.0, ph));
+    if (ph >= gazeAt) gaze = (int)(3.0 * rnd()), gazeAt = ph + 1.4;
+  }
+};
+
+/* for the weave, like the rest. Its place is that of the edge. Bits 10 to 14 of a skeleton's code: its scale in 32nds (0 = whole), or, for
+   one at the edge of the screen (128), its height in 0.02 of the screen's width */
 inline void addHider(const Hider &h, double ox, double oy, double sw, std::vector<float> &out) {
   if (h.behind.empty() || h.out <= 0.001) return;
+  const int n = h.kind == 0 && h.scale < 1.0 ? std::max(1, std::min(31, (int)std::lround(32.0 * h.scale))) : 0;
   out.push_back((float)((h.x - ox) / sw)), out.push_back((float)((h.y - oy) / sw)), out.push_back((float)h.depth);
-  out.push_back((float)(h.gaze + (h.side == 0 ? 4 : 0) + 8 * (h.look & 7) + (h.side >= 0 ? 64 : 0) + (h.kind == 1 ? 256 : 0) + 512) + (float)std::min(0.998, h.out));
+  out.push_back((float)(h.gaze + (h.side == 0 ? 4 : 0) + 8 * (h.look & 7) + (h.side >= 0 ? 64 : 0) + (h.kind == 1 ? 256 : 0) + 512 + 1024 * n) +
+                (float)std::min(0.998, h.out));
+}
+inline void addEdge(const EdgePeeker &e, double sw, std::vector<float> &out) {
+  if (!e.shown || e.out <= 0.001 || sw <= 0) return;
+  const int n = std::max(1, std::min(31, (int)std::floor(e.tall / sw / 0.02)));
+  out.push_back((float)(e.x / sw)), out.push_back((float)(e.y / sw)), out.push_back((float)kEdgeDepth);
+  out.push_back((float)(e.gaze + (e.side == 0 ? 4 : 0) + 8 * (e.look & 7) + (e.side >= 0 ? 64 : 0) + 128 + 512 + 1024 * n) + (float)std::min(0.998, e.out));
 }
 /* the far ones first */
 inline void sortFolk(std::vector<float> &folk) {
@@ -337,6 +421,7 @@ inline std::vector<float> packed(const Crowd &c, double ox, double oy, double sw
 struct Troupe {
   Crowd crowd;
   Hider hiders[2];
+  EdgePeeker edges[2];
 
   std::vector<float> step(const World &w, int folk, int many, double speed, double dt) {
     const int what = folk == 2 ? 1 : folk == 3 ? 2 : 0, peeking = folk < 3 ? 0 : many < 60 ? 1 : 2;
@@ -350,6 +435,13 @@ struct Troupe {
     if (folk != 4) crowd.step(w, dt * speed, std::max(1, std::min(22, many * 12 / 100)));
     std::vector<float> out = packed(crowd, 0, 0, w.w);
     for (int k = 0; k < peeking; k++) addHider(hiders[k], 0, 0, w.w, out);
+    for (int k = 0; folk == 4 && k < 2; k++) {   /* the skeletons, also from the edges of the screen, with windows or without */
+      EdgePeeker &e = edges[k];
+      e.slot = k;
+      if (e.time == 0) e.seed += 104729u * (uint32_t)k;
+      e.step(w, dt);
+      addEdge(e, w.w, out);
+    }
     sortFolk(out);
     return out;
   }
