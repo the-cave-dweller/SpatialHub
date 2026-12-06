@@ -111,6 +111,12 @@ struct Session::Impl {
   bool performance = false;   /* (2.6.17) the settings' depth mode is performance mode: depth from the image, no network */
   /* (2.6.17) a video wallpaper has waited too long for the network: the videos in windows let it go first */
   bool wallWaiting = false;
+  /* (2.6.17) a mono video screen saver that covers the screen: when the viewer last said so, its map from the network and the one drawn */
+  double saverVideoAt = -10.0, saverAskedAt = -10.0, saverFadeAt = 0.0;
+  std::vector<uint8_t> saverMap;
+  int saverSide = 0, saverShownSide = 0;
+  bool saverNew = false;
+  ReliefFade saverRelief;
   int backdrop = kPlain, many = 100, speed = 100;
   bool revealEnabled = true, bothSides = false;
   std::string saverId;
@@ -481,14 +487,15 @@ void Session::Impl::run() {
       }
       if (wallpaper.due(now, chosen == kMoving) || (reference && reference != referenceUsed && wallpaper.part() >= 0.25)) {
         std::lock_guard<std::mutex> g(lock);
-        if (!netBusy) {
+        const bool saverFirst = now - saverVideoAt < kSaverVideoHold;   /* (2.6.17) it covers the wallpaper */
+        if (!netBusy && !saverFirst) {
           referenceUsed = reference;
           netBusy = hasWork = true;
           workPart = Part{};
           workPart.id = -1, workSide = wallpaper.side;
           workPx = wallpaper.whole(now, reference ? reference->cover(wallpaper.side, screen.w, screen.h) : std::vector<uint8_t>{});
           work.notify_all();
-        } else {
+        } else if (!saverFirst) {
           wallWaits = chosen == kMoving && now - wallpaper.doneAt >= kVideoWallpaperWait;
         }
       }
@@ -807,6 +814,10 @@ void Session::Impl::net() {
       told = true;
       continue;
     }
+    if (part.id == kSaverPart) {   /* (2.6.17) the screen saver's video */
+      saverMap.swap(out), saverSide = depth.size(), saverNew = true;
+      continue;
+    }
     if (part.id < 0) {   /* the wallpaper's */
       wallMap.swap(out), wallSide = depth.size(), wallNew = true;
       continue;
@@ -831,8 +842,8 @@ void Session::look(const std::vector<uint8_t> &rgba, int side) {
 
 bool Session::due(Part &part) {
   std::lock_guard<std::mutex> g(d->lock);
-  if (!d->netReady || d->netBusy || !d->videosOn || d->wallWaiting) return false;
   const double now = clockNow();
+  if (!d->netReady || d->netBusy || !d->videosOn || d->wallWaiting || now - d->saverVideoAt < kSaverVideoHold) return false;
   Impl::Video *next = nullptr;   /* the one that has waited the longest */
   for (Impl::Video &v : d->videos)
     if (v.here && now - v.askedAt > 1.0 / 15.0 && (!next || v.askedAt < next->askedAt)) next = &v;
@@ -850,6 +861,45 @@ void Session::choose(const Options &o, int backdrop) {
   std::lock_guard<std::mutex> g(d->lock);
   d->videosOn = o.videos, d->backdrop = backdrop, d->revealEnabled = o.depth > 0;
   d->bothSides = o.bothSides;
+}
+bool Session::saverVideo(bool on, const uint8_t *rgbx, int w, int h, std::vector<uint8_t> &map, int &side) {
+  const double now = clockNow();
+  bool ask = false;
+  {
+    std::lock_guard<std::mutex> g(d->lock);
+    if (!on) {
+      const bool had = !d->saverRelief.now.empty();
+      d->saverVideoAt = -10.0, d->saverNew = false, d->saverRelief = ReliefFade{};
+      if (had) map.clear(), side = 0;
+      return had;
+    }
+    d->saverVideoAt = now;
+    ask = rgbx && w > 1 && h > 1 && d->netReady && !d->netBusy && now - d->saverAskedAt >= kSaverVideoEvery;
+    if (ask) d->netBusy = true, d->saverAskedAt = now;
+  }
+  if (ask) {
+    std::vector<uint8_t> small((size_t)kSaverVideoSide * kSaverVideoSide * 4);
+    sampleSquare(rgbx, w, h, kSaverVideoSide, small);
+    std::lock_guard<std::mutex> g(d->lock);
+    d->workPart = Part{};
+    d->workPart.id = kSaverPart, d->workSide = kSaverVideoSide;
+    d->workPx.swap(small);
+    d->hasWork = true;
+    d->work.notify_all();
+  }
+  std::lock_guard<std::mutex> g(d->lock);
+  bool changed = false;
+  if (d->saverNew) {
+    d->saverNew = false;
+    d->saverRelief.arrive(d->saverMap);
+    d->saverShownSide = d->saverSide, changed = true;
+  }
+  const double dt = std::max(0.0, std::min(0.1, now - d->saverFadeAt));
+  d->saverFadeAt = now;
+  changed = d->saverRelief.advance(dt, reliefFadeFor(kMoving)) || changed;
+  if (!changed || d->saverRelief.now.empty()) return false;
+  map = d->saverRelief.shown(), side = d->saverShownSide;
+  return true;
 }
 void Session::performance(bool on) {
   std::lock_guard<std::mutex> g(d->lock);

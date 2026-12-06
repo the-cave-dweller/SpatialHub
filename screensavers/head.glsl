@@ -22,6 +22,7 @@ layout(location = 1) out vec4 oNear;
 
 vec4 g_o = vec4(0.0);      /* what there is so far */
 float g_near = 0.0, g_here = 0.0;
+float g_shift = -1.0;      /* (2.6.17) how near it is for the head's up and down parallax, if not g_near's (second output, g) */
 bool covered() { return P.mode.y > 0.5; }
 
 vec2 sceneHash(vec2 p)
@@ -128,6 +129,7 @@ void main()
     if (covered()) g_o = vec4(behind(vec2(fuv.x + P.how.w * shiftOf(0.0), fuv.y)), 1.0);
     draw();
     oColour = g_o * P.how.y;
-    oNear = vec4(covered() ? 1.0 : g_near);
+    float n = covered() ? 1.0 : g_near;
+    oNear = vec4(n, g_shift >= 0.0 ? g_shift : n, n, n);
 }
 

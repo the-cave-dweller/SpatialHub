@@ -486,6 +486,23 @@ constexpr double kVideoReliefFade = 0.15;
 inline double reliefFadeFor(int backdrop) { return backdrop == kMoving ? kVideoReliefFade : kReliefFade; }
 /* with videos in windows sharing the network, the video wallpaper goes first once it has waited this long for a map */
 constexpr double kVideoWallpaperWait = 0.25;
+/* (2.6.17) a mono video screen saver over the whole screen: its frames go to the network as a square of this side, about ten times per second, and
+   while it is out (said within the hold) the network is its own: the wallpaper and the videos in windows are under it */
+constexpr int kSaverPart = -2, kSaverVideoSide = 518;
+constexpr double kSaverVideoEvery = 0.1, kSaverVideoHold = 0.5;
+/* `rgbx` (w x h, four bytes per point) as a square of `side`, RGBA, the nearest point of each */
+inline void sampleSquare(const uint8_t *rgbx, int w, int h, int side, std::vector<uint8_t> &out) {
+  out.assign((size_t)side * side * 4, 255);
+  if (!rgbx || w < 1 || h < 1 || side < 1) return;
+  for (int y = 0; y < side; ++y) {
+    const uint8_t *row = rgbx + (size_t)std::min(h - 1, (int)(((long long)y * 2 + 1) * h / (2LL * side))) * w * 4;
+    uint8_t *to = out.data() + (size_t)y * side * 4;
+    for (int x = 0; x < side; ++x) {
+      const uint8_t *p = row + (size_t)std::min(w - 1, (int)(((long long)x * 2 + 1) * w / (2LL * side))) * 4;
+      to[x * 4] = p[0], to[x * 4 + 1] = p[1], to[x * 4 + 2] = p[2];
+    }
+  }
+}
 /* the depth mode chosen in the settings (`exp_sin_red` in serve.conf): performance mode estimates depth from the image,
    every other mode uses the depth network, also for the wallpaper of Full 3D mode */
 inline bool performanceDepth(const std::string &noNetwork) { return noNetwork == "si" || noNetwork == "suelo" || noNetwork == "imagen"; }

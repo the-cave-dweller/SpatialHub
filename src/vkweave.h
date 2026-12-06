@@ -192,6 +192,9 @@ public:
      does not use */
   bool setWall(const uint8_t *rgba, int w, int h, std::string *err);
   bool hasWall() const { return wall_.valid(); }
+  /* (2.6.17) the depth of a mono video screen saver that covers the screen (desk3d::Session::saverVideo): side x side, 255 = near. The recorded
+     drawing shifts each eye by it, as the windows; null = without it */
+  bool setSaverDepth(const uint8_t *map, int side, std::string *err);
   void withScenes(bool on) { scenes_ = on; }   /* before init: whether the shader carries what follows */
   /* (2.0) what there is on the desktop besides its windows (scene, in weave.frag): 0 nothing of ours, 9 the video of two images, 13 the screen saver;
      and how much of it there is */
@@ -491,6 +494,13 @@ private:
   int wallW_ = 0, wallH_ = 0;
   bool wallToCopy_ = false;
   void recordWall(VkCommandBuffer cb);
+  VkImg saverDepth_;
+  VkBuffer saverDepthStage_ = VK_NULL_HANDLE;
+  VkDeviceMemory saverDepthStageMem_ = VK_NULL_HANDLE;
+  int saverDepthSide_ = 0;
+  bool saverDepthToCopy_ = false, saverDepthOn_ = false;
+  std::vector<uint8_t> saverDepthRgba_;
+  void recordSaverDepth(VkCommandBuffer cb);
   int chicoEstado_ = 0;
   bool smallWhole_ = false;
   uint64_t chicoCuadro_ = 0;

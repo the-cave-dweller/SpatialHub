@@ -941,6 +941,12 @@ void VkWeave::destroy() {
   if (wallStage_) vkDestroyBuffer(dev_->device(), wallStage_, nullptr);
   if (wallStageMem_) vkFreeMemory(dev_->device(), wallStageMem_, nullptr);
   wallStage_ = VK_NULL_HANDLE, wallStageMem_ = VK_NULL_HANDLE;
+  dev_->destroyImg(saverDepth_);
+  saverDepth_ = VkImg{};
+  if (saverDepthStage_) vkDestroyBuffer(dev_->device(), saverDepthStage_, nullptr);
+  if (saverDepthStageMem_) vkFreeMemory(dev_->device(), saverDepthStageMem_, nullptr);
+  saverDepthStage_ = VK_NULL_HANDLE, saverDepthStageMem_ = VK_NULL_HANDLE;
+  saverDepthSide_ = 0, saverDepthToCopy_ = saverDepthOn_ = false;
   sal_ = VkImg{};
   salLado_ = 0;
   if (salStage_) vkDestroyBuffer(dev_->device(), salStage_, nullptr);
@@ -1945,6 +1951,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   /* (v1.26) the network's new map, before anything reads it; and the small copy requested for the next pass */
   if (mapaPorCopiar_ && depth_.valid() && mapStage_) grabarMapa(cb), mapaPorCopiar_ = false;
   if (wallToCopy_ && wall_.valid() && wallStage_) recordWall(cb), wallToCopy_ = false;   /* (2.0) */
+  if (saverDepthToCopy_ && saverDepth_.valid() && saverDepthStage_) recordSaverDepth(cb), saverDepthToCopy_ = false;   /* (2.6.17) */
   if (chicoEstado_ == 1) {
     std::string e;
     if (prepararChico(fuenteImg && fuenteImg->valid() ? fuenteImg->view : black_.view, smallWhole_, 0.0f, &e, smallPart_[2] > 0.0f ? smallPart_ : nullptr)) {
@@ -2351,6 +2358,7 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
     /* (v1.26) the map not copied yet (each frame's command list does it): the dump wants it now */
     if (mapaPorCopiar_ && depth_.valid() && mapStage_) grabarMapa(cb), mapaPorCopiar_ = false;
   if (wallToCopy_ && wall_.valid() && wallStage_) recordWall(cb), wallToCopy_ = false;   /* (2.0) */
+  if (saverDepthToCopy_ && saverDepth_.valid() && saverDepthStage_) recordSaverDepth(cb), saverDepthToCopy_ = false;   /* (2.6.17) */
     barrier(cb, tgt.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
             VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     if (finoEnUso_) pasoFino(cb, wsetPre);
@@ -2838,7 +2846,11 @@ void VkWeave::drawSaver(VkCommandBuffer cb, int use, VkImageView src) {
   b.mode[2] = 1.0f, b.mode[3] = t8[3];
   for (int eye = 0; eye < 2; eye++) {
     b.how[3] = (eye == 0 ? -1.0f : 1.0f) + t9[0], b.mode[0] = eye == 0 ? -1.0f : -2.0f;
-    saverPass_.set(use + eye, b, src, wall_.valid() ? wall_.view : black_.view);
+    /* (2.6.17) a mono video with its depth: `how.x` 3, and the map where the desktop goes, which a covering video does not show. The head's
+       parallax (t9[0], tun18.w in the weave) moves it as the windows */
+    const bool deep = saverDepthOn_ && saverDepth_.valid() && b.how[0] > 0.5f && b.how[0] < 1.5f;
+    if (deep) b.how[0] = 3.0f;
+    saverPass_.set(use + eye, b, deep ? saverDepth_.view : src, wall_.valid() ? wall_.view : black_.view);
   }
   VkRenderingAttachmentInfo att[2]{};
   for (int i = 0; i < 2; i++) {
@@ -2872,6 +2884,44 @@ void VkWeave::recordWall(VkCommandBuffer cb) {
   reg.imageExtent = {(uint32_t)wallW_, (uint32_t)wallH_, 1};
   vkCmdCopyBufferToImage(cb, wallStage_, wall_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
   barrier(cb, wall_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+}
+void VkWeave::recordSaverDepth(VkCommandBuffer cb) {
+  barrier(cb, saverDepth_.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+  VkBufferImageCopy reg{};
+  reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  reg.imageExtent = {(uint32_t)saverDepthSide_, (uint32_t)saverDepthSide_, 1};
+  vkCmdCopyBufferToImage(cb, saverDepthStage_, saverDepth_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+  barrier(cb, saverDepth_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+}
+bool VkWeave::setSaverDepth(const uint8_t *map, int side, std::string *err) {
+  saverDepthOn_ = false;
+  if (!dev_ || !map || side < 2) return true;
+  const size_t points = (size_t)side * (size_t)side;
+  saverDepthRgba_.resize(points * 4);
+  for (size_t k = 0; k < points; ++k) std::memset(&saverDepthRgba_[k * 4], map[k], 4);
+  if (!saverDepth_.valid() || side != saverDepthSide_) {
+    waitIdle();
+    saverDepthToCopy_ = false;
+    if (saverDepthStage_) {
+      vkDestroyBuffer(dev_->device(), saverDepthStage_, nullptr);
+      vkFreeMemory(dev_->device(), saverDepthStageMem_, nullptr);
+      saverDepthStage_ = VK_NULL_HANDLE, saverDepthStageMem_ = VK_NULL_HANDLE;
+    }
+    dev_->destroyImg(saverDepth_);
+    saverDepth_ = VkImg{};
+    if (!uploadRgba8(saverDepthRgba_.data(), side, side, saverDepth_, err)) return false;
+    if (!dev_->createBuffer(points * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                            saverDepthStage_, saverDepthStageMem_, err))
+      return false;
+    saverDepthSide_ = side, saverDepthOn_ = true;
+    return true;
+  }
+  void *p = nullptr;
+  if (vkMapMemory(dev_->device(), saverDepthStageMem_, 0, points * 4, 0, &p) != VK_SUCCESS) return false;
+  memcpy(p, saverDepthRgba_.data(), points * 4);
+  vkUnmapMemory(dev_->device(), saverDepthStageMem_);
+  saverDepthToCopy_ = saverDepthOn_ = true;
+  return true;
 }
 bool VkWeave::setWall(const uint8_t *rgba, int w, int h, std::string *err) {
   if (!dev_ || !rgba || w <= 0 || h <= 0) return false;

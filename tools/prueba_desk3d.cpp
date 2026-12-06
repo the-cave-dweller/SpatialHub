@@ -341,6 +341,23 @@ int main() {
       CHECK(half > 80 && half < 120 && r.shown()[0] == half, "a new map starts from what is drawn, not from the last target");
       for (int k = 0; k < 10; k++) r.advance(0.02, 0.15);
       CHECK(r.shown() == std::vector<uint8_t>(4, 100), "and ends on it");
+      {   /* (2.6.17) a mono video screen saver's frame, for the network */
+        const int fw = 8, fh = 4;
+        std::vector<uint8_t> frame((size_t)fw * fh * 4, 0);
+        for (int y = 0; y < fh; y++)
+          for (int x = 0; x < fw; x++) frame[((size_t)y * fw + x) * 4] = (uint8_t)(x * 30), frame[((size_t)y * fw + x) * 4 + 1] = (uint8_t)(y * 60);
+        std::vector<uint8_t> sq;
+        sampleSquare(frame.data(), fw, fh, 4, sq);
+        bool right = sq.size() == 4 * 4 * 4;
+        for (int y = 0; y < 4 && right; y++)
+          for (int x = 0; x < 4; x++) {
+            const uint8_t *p = &sq[((size_t)y * 4 + x) * 4];
+            right = right && p[0] == (2 * x + 1) * 8 / 8 * 30 && p[1] == y * 60 && p[3] == 255;
+          }
+        CHECK(right, "a screen saver's frame goes to the network as a square, every point from its place, opaque");
+        CHECK(kSaverVideoEvery <= 0.1 && kSaverVideoHold > kSaverVideoEvery && kSaverPart < 0 && kSaverPart != -1,
+              "the screen saver's video asks ten times per second, and the network stays its own between maps");
+      }
       std::vector<uint8_t> other(9, 50);
       r.arrive(other);
       CHECK(r.fade == 1.0 && r.shown().size() == 9, "a map of another size, at once");

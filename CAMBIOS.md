@@ -3,13 +3,15 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 2.6.17 · Profundidad siempre en los fondos de vídeo
+## Versión 2.6.17 · Profundidad siempre en los fondos y salvapantallas de vídeo
 
 - En el escritorio 3D, un fondo de vídeo tiene ahora siempre relieve que sigue al vídeo cuando el modo de profundidad no es el de rendimiento. El modo rendimiento sigue como antes, sin red.
 - Si cambias entre el modo rendimiento y la red con el escritorio 3D abierto, el fondo y los vídeos del escritorio pasan al momento al modo nuevo. Antes se quedaban con el que tenían al empezar la sesión.
 - Si la red de profundidad no se pudo abrir (sin modelo descargado o sin memoria en la gráfica), se vuelve a intentar cada medio minuto. Antes el fondo de vídeo se quedaba plano hasta la siguiente sesión.
 - El relieve del fondo de vídeo ya no va un mapa por detrás de lo que se ve: cada mapa nuevo entra en unas décimas de segundo, partiendo de lo que hay dibujado.
 - Con vídeos en ventanas usando la red a la vez, el fondo de vídeo recibe su turno al menos cuatro veces por segundo y su relieve no se congela.
+- El salvapantallas de vídeo («El vídeo del fondo» o un vídeo de la carpeta) también tiene relieve en el escritorio 3D cuando no es de dos imágenes: la misma red del fondo calcula su profundidad unas diez veces por segundo y sigue al vídeo. En modo rendimiento se calcula desde la imagen, sin red.
+- Ese relieve se mueve con la cabeza como las ventanas y el fondo: con la cámara, cada ojo ve el vídeo desde donde estás, de lado y de arriba abajo.
 
 ## Versión 2.6.15 · Lanzador circular y animaciones del mando
 

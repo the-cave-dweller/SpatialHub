@@ -9,7 +9,7 @@
 {"penguins", 29},
 {"pipes", 44},
 {"polyhedra", 109},
-{"recorded", 13},
+{"recorded", 17},
 {"retro", 54},
 {"rodents", 28},
 {"ships", 47},

@@ -128,6 +128,12 @@ inline bool namedStereo(const std::string &name) {
   return false;
 }
 inline bool isStereo(const Choice &c) { return c.mode == kVideo && (c.stereo == 2 || (c.stereo == 0 && namedStereo(c.file.substr(c.file.rfind('/') + 1)))); }
+/* (2.6.17) a file played on its own (a screen saver's): two images by its name */
+inline bool fileStereo(const std::string &file) {
+  Choice c;
+  c.mode = kVideo, c.file = file;
+  return isStereo(c);
+}
 
 /* ---- YouTube ---- */
 /* the link, clean, if it is one of a YouTube video; empty if not. What it carries besides the video (a list, the second) is left out */
