@@ -42,6 +42,7 @@
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
 #include "neural_model.h"   /* (2.6.19) `spatialhub neural status`: the model the user extracted */
+#include "neural_plugin_ctl.h"   /* (2.6.31) SpatialHub's own neural rendering inside the game: its plugin and settings */
 #include "efectos_vk.h"
 #include "bandeja.h"
 #include "ddc.h"
@@ -2529,6 +2530,29 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   const bool installed = mako::instalado();
   const integ::Ajustes settings = integ::efectivo(e, appid);
   const auto setting = [&](const char *k) { const auto it = settings.find(k); return it == settings.end() ? std::string() : it->second; };
+  /* (2.6.31) SpatialHub's own neural rendering in this game (launch_decision.h, ownNeural), as Efectos › Renderizado neuronal
+     says NOW (the line is only written with Steam closed): its variables go in and Neural Forge's switch comes out, never
+     both in one game. It needs our layer in the game (ODYSSEYVK=1) and the plugin installed; where it cannot run, the launch
+     stays as it was. Before the decision below, which asks whether Neural Forge goes in */
+  {
+    const char *nf = std::getenv("NEURAL_FORGE_ENABLE"), *layer = std::getenv("ODYSSEYVK"), *layerOff = std::getenv("ODYSSEYVK_DISABLE");
+    const std::string library = neuralown::installedLibrary();
+    launchdecision::OwnNeuralInput own;
+    own.pluginInstalled = !library.empty() && layer && std::strcmp(layer, "1") == 0 && !(layerOff && std::strcmp(layerOff, "1") == 0);
+    own.chosen = neuralown::read(appid).enabled;
+    own.anticheat = !integ::sinCapa(appid).empty();
+    own.neuralForge = nf && std::strcmp(nf, "1") == 0;
+    const launchdecision::OwnNeuralDecision d = launchdecision::ownNeural(own);
+    if (d.on) {
+      ::setenv(launchdecision::ownNeuralVariable(), "1", 1);
+      if (d.neuralForgeOut) ::unsetenv("NEURAL_FORGE_ENABLE");
+      std::fprintf(stderr, "[spatialhub] Game %s: SpatialHub's own neural rendering goes in (%s; settings %s)%s\n", appid.c_str(), library.c_str(),
+                   neuralown::configPath().c_str(), d.neuralForgeOut ? "; Neural Forge stays out of this game, never both" : "");
+    } else if (own.chosen) {
+      std::fprintf(stderr, "[spatialhub] Game %s: SpatialHub's own neural rendering is chosen but does not go in: %s\n", appid.c_str(),
+                   own.anticheat ? "the game has an anticheat" : library.empty() ? "its plugin is not installed" : "SpatialHub's layer is off for this game");
+    }
+  }
   launchdecision::Input in;
   {
     const mako::Perfil p = installed && !exeFg.empty() ? mako::leer(exeFg) : mako::Perfil{};

@@ -500,6 +500,8 @@ target_compile_options(VkLayer_odysseyvk_capa PRIVATE -Wno-missing-field-initial
 # ODYSSEYVK_COMPARTIR=0. Stack variables start at zero, so that none is ever read uninitialised
 target_compile_options(VkLayer_odysseyvk_capa PRIVATE -O2 -ftrivial-auto-var-init=zero)
 target_link_options(VkLayer_odysseyvk_capa PRIVATE -static-libstdc++ -static-libgcc -Wl,--no-undefined)
+# (2.6.31) the optional neural rendering plugin is a library the layer opens itself (capa/neural_hook.h): dlopen is in libdl before glibc 2.34
+target_link_libraries(VkLayer_odysseyvk_capa PRIVATE ${CMAKE_DL_LIBS})
 set(CAPA_RUTA ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa.so)
 configure_file(capa/VkLayer_odysseyvk_capa.json.in ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa.json @ONLY)
 # (v1.18) the counter of MAKO's frame generation (same library) and the meta-layer that puts it below MAKO

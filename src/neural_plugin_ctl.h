@@ -1,0 +1,254 @@
+/* neural_plugin_ctl.h — (2.6.31) SpatialHub's own neural rendering inside the game: whether its plugin is installed, and each
+   game's settings for it.
+
+   The plugin is a separate, optional project. SpatialHub's layer loads it inside the game and calls it at DLSS's evaluate
+   (capa/neural_plugin.h); nothing of it is in this program. What is here is what the menu and the launcher need, in
+   SpatialHub's layout for every plugin (this one's id is «neural»):
+
+       ~/.local/share/spatialhub/plugins/neural/      the plugin's folder (the user's own; or /usr/lib/…, /usr/local/lib/…)
+           plugin.conf                                its manifest: id = neural, abi = 1, version, layer = <the module>
+           layer.so                                   the module the layer opens
+       ~/.config/spatialhub/plugins/neural.conf       its settings, which the layer reads once a second while a game runs
+
+   The settings are lines of `key = value` under `[default]` and under `[<appid>]` for a game's own, which rule over the
+   default ones. The layer reads `enabled` and `placement`; the plugin, the rest:
+       enabled = 0 | 1
+       placement = before | after | both      before DLSS (on its colour input), after it (on its output), or both
+       preset = light | moderate | reference | overdrive | remix
+                                              the model's strength: intensity, local tone, local structure and skin
+                                              structure together, with Neural Forge's names and numbers so that the two
+                                              can be compared side by side (kPresets below; «overkill» reads as overdrive)
+       intensity = 0..2                       how much of the model's change reaches the picture; over the preset's own
+       style = default | natural | cinematic  the model's style, as NVIDIA's network takes it
+       compare = off | split                  split: the edit only left of the line
+       compare_split = 0..1
+       debug = tint | insets | identity       the plugin's test pass, while it has no network
+
+   Changes reach a running game within a second, except choosing it at all («Dónde corre»), which is part of the game's
+   launch (launch_decision.h, ownNeural). No process is started and nothing is downloaded. */
+#pragma once
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace neuralown {
+
+constexpr const char *kId = "neural";
+constexpr const char *kAbi = "1";   /* capa/neural_plugin.h, SHN_ABI_VERSION */
+
+/* the strength presets, in Neural Forge's order and with its numbers (its user guide's table; Reference is NVIDIA's own
+   defaults for the network, with the skin following the local structure) */
+struct Preset {
+  const char *name;
+  float intensity, tone, structure, skin;
+};
+inline constexpr Preset kPresets[5] = {{"light", 0.45f, 0.55f, 0.25f, 0.15f},
+                                       {"moderate", 0.70f, 0.80f, 0.55f, 0.40f},
+                                       {"reference", 1.00f, 1.00f, 1.00f, -1.0f},
+                                       {"overdrive", 1.30f, 1.25f, 1.45f, 1.20f},
+                                       {"remix", 1.00f, 0.30f, 0.70f, 0.50f}};
+inline constexpr const char *kStyles[3] = {"default", "natural", "cinematic"};
+inline int presetNamed(const std::string &v) {
+  if (v == "overkill") return 3;   /* said for Overdrive */
+  for (int i = 0; i < 5; i++)
+    if (v == kPresets[i].name) return i;
+  return -1;
+}
+
+struct Settings {
+  bool enabled = false;
+  int placement = 0;          /* 0 before DLSS · 1 after · 2 both */
+  int preset = 2;             /* an index into kPresets */
+  float intensity = 1.0f;     /* 0..2 */
+  int style = 0;              /* an index into kStyles */
+  bool compare = false;
+  float split = 0.5f;
+  std::string debug = "tint";
+  bool own = false;           /* the game has a section of its own */
+};
+
+inline std::string trimmed(const std::string &s) {
+  const size_t a = s.find_first_not_of(" \t\r\n");
+  if (a == std::string::npos) return {};
+  return s.substr(a, s.find_last_not_of(" \t\r\n") - a + 1);
+}
+inline const char *placementWord(int p) { return p == 1 ? "after" : p == 2 ? "both" : "before"; }
+
+/* ---- the file as text (no file is touched here) ---- */
+using Lines = std::vector<std::pair<std::string, std::string>>;
+struct Section {
+  std::string name;   /* «default», or a game's id */
+  Lines lines;
+};
+/* every section in the file's order; what comes before any `[section]` is «default» */
+inline std::vector<Section> sections(const std::string &text) {
+  std::vector<Section> out;
+  const auto in = [&](const std::string &name) -> Section & {
+    for (Section &s : out)
+      if (s.name == name) return s;
+    out.push_back({name, {}});
+    return out.back();
+  };
+  std::string now = "default";
+  std::istringstream f(text);
+  std::string line;
+  while (std::getline(f, line)) {
+    line = trimmed(line);
+    if (line.empty() || line[0] == '#') continue;
+    if (line[0] == '[' && line.back() == ']') {
+      now = trimmed(line.substr(1, line.size() - 2));
+      in(now);
+      continue;
+    }
+    const size_t eq = line.find('=');
+    if (eq == std::string::npos) continue;
+    in(now).lines.push_back({trimmed(line.substr(0, eq)), trimmed(line.substr(eq + 1))});
+  }
+  return out;
+}
+inline void take(Settings &s, const Lines &lines) {
+  for (const auto &[k, v] : lines) {
+    const auto unit = [&] { return std::max(0.0f, std::min(1.0f, (float)std::atof(v.c_str()))); };
+    if (k == "enabled") s.enabled = !(v == "0" || v == "no" || v == "off" || v.empty());
+    else if (k == "placement") s.placement = v == "after" ? 1 : v == "both" ? 2 : 0;
+    else if (k == "preset" && presetNamed(v) >= 0) s.preset = presetNamed(v), s.intensity = kPresets[s.preset].intensity;
+    else if (k == "intensity") s.intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if (k == "style") s.style = v == "natural" ? 1 : v == "cinematic" ? 2 : 0;
+    else if (k == "compare") s.compare = v == "split";
+    else if (k == "compare_split") s.split = unit();
+    else if (k == "debug" && (v == "tint" || v == "insets" || v == "identity")) s.debug = v;
+  }
+}
+/* a game's settings: the default lines and then its own. `app` empty: the default ones */
+inline Settings parse(const std::string &text, const std::string &app) {
+  Settings s;
+  const std::vector<Section> all = sections(text);
+  for (const Section &sec : all)
+    if (sec.name == "default") take(s, sec.lines);
+  for (const Section &sec : all)
+    if (!app.empty() && sec.name == app) take(s, sec.lines), s.own = true;
+  return s;
+}
+/* the file with `s` as the section of `app` (empty: the default one). The other sections stay, and so do the lines of that
+   section this program does not know */
+inline std::string withSection(const std::string &text, const std::string &app, const Settings &s) {
+  std::vector<Section> all = sections(text);
+  const std::string name = app.empty() ? "default" : app;
+  Section *mine = nullptr;
+  for (Section &sec : all)
+    if (sec.name == name) mine = &sec;
+  if (!mine) {
+    all.push_back({name, {}});
+    mine = &all.back();
+  }
+  char num[32];
+  const auto put = [&](const char *k, const std::string &v) {
+    for (auto &kv : mine->lines)
+      if (kv.first == k) {
+        kv.second = v;
+        return;
+      }
+    mine->lines.push_back({k, v});
+  };
+  put("enabled", s.enabled ? "1" : "0");
+  put("placement", placementWord(s.placement));
+  put("preset", kPresets[std::max(0, std::min(4, s.preset))].name);   /* before `intensity`: a preset sets it, and the line after may change it */
+  std::snprintf(num, sizeof num, "%.2f", (double)s.intensity);
+  put("intensity", num);
+  put("style", kStyles[std::max(0, std::min(2, s.style))]);
+  put("compare", s.compare ? "split" : "off");
+  std::snprintf(num, sizeof num, "%.2f", (double)s.split);
+  put("compare_split", num);
+  put("debug", s.debug);
+  std::string out = "# SpatialHub · plugin «neural»: own neural rendering inside the game (Efectos › Renderizado neuronal).\n"
+                    "# [default] holds for every game; [appid] is a game's own. Read by the layer once a second.\n";
+  for (const Section &sec : all) {
+    out += "\n[" + sec.name + "]\n";
+    for (const auto &[k, v] : sec.lines) out += k + " = " + v + "\n";
+  }
+  return out;
+}
+
+/* ---- where things are ---- */
+inline std::string homeDir(const char *xdg, const char *under) {
+  const char *x = std::getenv(xdg);
+  if (x && x[0] == '/') return x;
+  const char *h = std::getenv("HOME");
+  return std::string(h ? h : "") + under;
+}
+inline std::string configPath() { return homeDir("XDG_CONFIG_HOME", "/.config") + "/spatialhub/plugins/" + kId + ".conf"; }
+/* the plugin's folders, outside Steam's container, in the order the layer looks */
+inline std::vector<std::string> pluginRoots() {
+  return {homeDir("XDG_DATA_HOME", "/.local/share") + "/spatialhub/plugins/" + kId, std::string("/usr/lib/spatialhub/plugins/") + kId,
+          std::string("/usr/local/lib/spatialhub/plugins/") + kId};
+}
+inline bool readFile(const std::string &path, std::string *out) {
+  std::ifstream f(path, std::ios::binary);
+  if (!f) return false;
+  std::ostringstream ss;
+  ss << f.rdbuf();
+  *out = ss.str();
+  return true;
+}
+/* the module a manifest names, if the manifest is this plugin's and of this interface's version; else empty */
+inline std::string moduleOf(const std::string &manifest) {
+  std::string id, abi, module = "layer.so";
+  for (const Section &sec : sections(manifest)) {
+    if (sec.name != "default") continue;
+    for (const auto &[k, v] : sec.lines) {
+      if (k == "id") id = v;
+      else if (k == "abi") abi = v;
+      else if (k == "layer") module = v;
+    }
+  }
+  return id == kId && abi == kAbi && !module.empty() && module.find('/') == std::string::npos ? module : std::string();
+}
+/* the installed plugin's module, or empty: SPATIALHUB_NEURAL_PLUGIN names one outright, as for the layer */
+inline std::string installedLibrary() {
+  if (const char *e = std::getenv("SPATIALHUB_NEURAL_PLUGIN"); e && e[0] && ::access(e, R_OK) == 0) return e;
+  for (const std::string &root : pluginRoots()) {
+    std::string manifest;
+    if (!readFile(root + "/plugin.conf", &manifest)) continue;
+    const std::string module = moduleOf(manifest);
+    if (!module.empty() && ::access((root + "/" + module).c_str(), R_OK) == 0) return root + "/" + module;
+  }
+  return {};
+}
+
+/* a game's settings (`app` empty: the default ones); off without a file */
+inline Settings read(const std::string &app) {
+  std::string t;
+  return readFile(configPath(), &t) ? parse(t, app) : Settings{};
+}
+/* written whole and renamed into place: the layer never reads half a file */
+inline bool write(const std::string &app, const Settings &s, std::string *err = nullptr) {
+  const std::string path = configPath(), tmp = path + ".tmp", dir = path.substr(0, path.rfind('/'));
+  for (size_t i = 1; i <= dir.size(); i++)
+    if (i == dir.size() || dir[i] == '/') ::mkdir(dir.substr(0, i).c_str(), 0755);
+  std::string before;
+  readFile(path, &before);
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    f << withSection(before, app, s);
+    if (!f) {
+      if (err) *err = "could not write " + tmp;
+      return false;
+    }
+  }
+  if (std::rename(tmp.c_str(), path.c_str()) != 0) {
+    if (err) *err = "could not replace " + path;
+    return false;
+  }
+  return true;
+}
+
+}  // namespace neuralown

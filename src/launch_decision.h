@@ -369,4 +369,30 @@ inline Blocked blocked(const Launched &l, Generator wanted, bool makoInGame) {
   return makoInGame ? Blocked::No : Blocked::MakoNotLoaded;
 }
 
+/* ---- (2.6.31) SpatialHub's own neural rendering inside the game ----
+   Rodolfo: «No veo por qué no podrías tener un modo before DLSS … si obtienes la profundidad DLSS directamente del juego».
+   An optional plugin (its own project; SpatialHub's plugin «neural») that SpatialHub's layer loads inside the game and calls at
+   DLSS's evaluate (capa/neural_plugin.h, capa/neural_hook.h). Neural Forge does the same thing from its own layer, on the same
+   image at the same point: the two NEVER go in the same game. Where ours is chosen and can run, Neural Forge is taken out of
+   that game's launch, whatever its switch in Integraciones says; where ours cannot run (the plugin is not installed, or the
+   game has an anticheat and our layer stays inert in it), Neural Forge is left as it was. The layer keeps the same rule on
+   its side: with NEURAL_FORGE_ENABLE=1 in the game it does not load the plugin. */
+struct OwnNeuralInput {
+  bool pluginInstalled = false;   /* the plugin's library is where the layer looks for it */
+  bool chosen = false;            /* the menu has ours on for this game (neural_plugin_ctl.h) */
+  bool anticheat = false;         /* our layer is inert in this game */
+  bool neuralForge = false;       /* Neural Forge would go in this game (its switch, or the game's own line) */
+};
+struct OwnNeuralDecision {
+  bool on = false;               /* SPATIALHUB_NEURAL=1 goes in the game */
+  bool neuralForgeOut = false;   /* NEURAL_FORGE_ENABLE is taken out of it */
+};
+inline OwnNeuralDecision ownNeural(const OwnNeuralInput &in) {
+  OwnNeuralDecision d;
+  d.on = in.pluginInstalled && in.chosen && !in.anticheat;
+  d.neuralForgeOut = d.on && in.neuralForge;
+  return d;
+}
+inline const char *ownNeuralVariable() { return "SPATIALHUB_NEURAL"; }
+
 }  // namespace launchdecision

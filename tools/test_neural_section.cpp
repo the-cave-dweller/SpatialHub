@@ -3,6 +3,7 @@
 // neural-forge-cli and Neural Forge's two settings files. NEURAL_SECTION_RENDER=/path.png also writes the column.
 #include "glutil.h"
 #include "idioma.h"
+#include "neural_plugin_ctl.h"
 #include "preferencias.h"
 #include "vkui.h"
 
@@ -237,6 +238,69 @@ int main() {
     c.in = NfInput(), c.in.layer = newer, c.steamGame = false, c.own = true;
     rows();
     check(choice.estadosOpc == std::vector<int>({0, 0, 0, 2}) && choice.propio, "another store's game: «shows it itself» in grey, the rest as its own");
+  }
+
+  // (2.6.31) SpatialHub's own renderer inside the game (neural_plugin_ctl.h): a third place to run, only where its plugin is
+  // installed. Its rows write the settings file the layer reads, and ask nothing of Neural Forge
+  {
+    check(row("efx:nf:donde:").opciones.size() == 2, "without the plugin: Neural Forge and the viewer");
+    setenv("SPATIALHUB_NEURAL_PLUGIN", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);   // any readable file stands in for the library
+    fill();
+    check(row("efx:nf:donde:").opciones.size() == 3 && row("efx:nf:donde:").estadosOpc == std::vector<int>({0, 0, 2}) && row("efx:nf:donde:").elegido == 0 &&
+              row("efx:nf:donde:").opciones[1] == idioma::tr("En el juego · SpatialHub") && row("efx:nf:donde:").ayudas.size() == 3,
+          "with the plugin: a third place, between the two");
+    check(!apply("efx:nf:donde:", 2, 0, true), "«En el visor» is still grey");
+    const std::string before = asked();
+    check(apply("efx:nf:donde:", 1, 0, true) && error.empty(), "choosing SpatialHub: " + error);
+    check(asked() == before, "nothing is asked of Neural Forge");
+    check(neuralown::read("").enabled && neuralown::read("730390").enabled && !neuralown::read("730390").own, "saved for every game");
+    check(row("efx:nf:donde:").elegido == 1 && has("efx:nf:own_placement:") && has("efx:nf:own_preset:") && has("efx:nf:own_intensity:") &&
+              has("efx:nf:own_style:") && has("efx:nf:own_compare:") &&
+              !has("efx:nf:own_split:") && !has("efx:nf:placement:") && !has("efx:nf:enabled:"),
+          "its own rows, and none of Neural Forge's");
+    check(row("efx:nf:own_placement:").opciones.size() == 3 && row("efx:nf:own_placement:").elegido == 0, "before DLSS by default");
+    check(apply("efx:nf:own_placement:", 2, 0, true) && neuralown::read("").placement == 2, "before and after");
+    check(row("plegar:efx-neural").nota == std::string("SpatialHub · ") + idioma::tr("Antes y después de DLSS"), "the section says so: " + row("plegar:efx-neural").nota);
+    check(row("efx:nf:own_preset:").opciones.size() == 5 && row("efx:nf:own_preset:").elegido == 2 && row("efx:nf:own_style:").opciones.size() == 3,
+          "Neural Forge's five strengths, Reference by default, and its three styles");
+    check(apply("efx:nf:own_preset:", 3, 0, true) && neuralown::read("").preset == 3 && std::fabs(neuralown::read("").intensity - 1.30f) < 0.011f,
+          "Overdrive brings its intensity");
+    check(!apply("efx:nf:own_intensity:", 0, 0.2f, false) && std::fabs(neuralown::read("").intensity - 1.30f) < 0.011f, "a slider waits for the release");
+    check(apply("efx:nf:own_intensity:", 0, 0.2f, true) && std::fabs(neuralown::read("").intensity - 0.4f) < 0.011f && neuralown::read("").preset == 3,
+          "the intensity alone, over the preset's");
+    check(apply("efx:nf:own_style:", 2, 0, true) && neuralown::read("").style == 2 && !apply("efx:nf:own_style:", 3, 0, true), "cinematic");
+    check(apply("efx:nf:own_compare:", 1, 0, true) && neuralown::read("").compare && has("efx:nf:own_split:"), "the wipe brings its divider");
+    check(apply("efx:nf:own_split:", 0, 0.25f, true) && std::fabs(neuralown::read("").split - 0.25f) < 0.011f, "divider");
+    check(!apply("efx:nf:own_placement:", 3, 0, true) && !apply("efx:nf:own_nothing:", 0, 0, true), "what is not there is refused");
+    if (const char *png = std::getenv("NEURAL_SECTION_RENDER")) {
+      const int width = 1920, height = 1080;
+      st.corrida = 0.0f;
+      hud.begin(width, height);
+      std::vector<float> pixels;
+      hud.pintarCpu(0, 0, width, height, pixels);
+      std::vector<uint8_t> rgba(pixels.size());
+      for (size_t i = 0; i < pixels.size(); ++i) {
+        const float a = pixels[(i / 4) * 4 + 3];
+        const float value = (i % 4 == 3 || a < .0001f) ? pixels[i] : pixels[i] / a;
+        rgba[i] = static_cast<uint8_t>(std::lround(255 * std::clamp(value, 0.0f, 1.0f)));
+      }
+      std::string path = png;
+      path.insert(path.rfind('.'), "-own");
+      check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render of SpatialHub's own rows");
+    }
+    // a game's own page writes that game's section, and leaves the default one alone
+    {
+      neuralown::Settings game = neuralown::read("");
+      game.placement = 1;
+      check(neuralown::write("730390", game) && neuralown::read("730390").own && neuralown::read("730390").placement == 1 && neuralown::read("").placement == 2,
+            "a game's own section");
+    }
+    check(apply("efx:nf:donde:", 0, 0, true) && !neuralown::read("").enabled && has("efx:nf:placement:") && !has("efx:nf:own_placement:"),
+          "back to Neural Forge: its rows return");
+    check(neuralown::read("").placement == 2, "and what was set for ours is kept");
+    unsetenv("SPATIALHUB_NEURAL_PLUGIN");
+    fill();
+    check(row("efx:nf:donde:").opciones.size() == 2, "the plugin gone, the place goes with it");
   }
 
   if (const char *png = std::getenv("NEURAL_SECTION_RENDER")) {

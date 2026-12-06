@@ -63,6 +63,7 @@ extern char **environ;
 #include "efectos.h"   /* (v1.18) the ReShade effects: General and each cover's icon */
 #include "neural_forge_ctl.h"   /* (2.6.22) Efectos → Renderizado neuronal: Neural Forge's settings */
 #include "neural_model.h"       /* (2.6.22) and the model the user extracted */
+#include "neural_plugin_ctl.h"  /* (2.6.31) SpatialHub's own neural rendering inside the game */
 #include "util.h"
 #include "compositor_card.h"   /* (2.6.20) the card KWin composites on */
 #include "json_mini.h"
@@ -4472,7 +4473,14 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
   const int placement = nfctl::placementOf(value("placement"));
   const char *const placements[4] = {idioma::tr("Auto"), idioma::tr("Antes de DLSS"), idioma::tr("Después de DLSS"),
                                      idioma::tr("Fotograma terminado")};
-  sec.nota = cli.empty() ? std::string(idioma::tr("Neural Forge no está instalado"))
+  /* (2.6.31) SpatialHub's own renderer inside the game, where its plugin is installed (neural_plugin_ctl.h): a third place to
+     run, with its own few rows. Chosen for a game, Neural Forge stays out of that game's launch (launch_decision.h, ownNeural) */
+  const std::string ownLibrary = neuralown::installedLibrary();
+  const neuralown::Settings own = neuralown::read(specificGame ? app : std::string());
+  const bool ours = !ownLibrary.empty() && own.enabled;
+  const char *const ownPlacements[3] = {placements[1], placements[2], idioma::tr("Antes y después de DLSS")};
+  sec.nota = ours ? std::string("SpatialHub · ") + ownPlacements[std::max(0, std::min(2, own.placement))]
+             : cli.empty() ? std::string(idioma::tr("Neural Forge no está instalado"))
              : !on("enabled") ? std::string(idioma::tr("apagado")) : std::string("Neural Forge · ") + placements[placement];
   pon(sec, "plegar:efx-neural");
   if (!sec.valor) return;
@@ -4481,13 +4489,69 @@ template <class Pon> static void filasNeural(const std::string &app, bool specif
   {
     Hud::ItemPanel w;
     w.tipo = Hud::ItemPanel::Opciones, w.rotulo = idioma::tr("Dónde corre");
-    w.opciones = {idioma::tr("En el juego · Neural Forge"), idioma::tr("En el visor")};
-    w.ayudas = {idioma::tr("Lo hace Neural Forge dentro del juego, con el modelo de NVIDIA que extrajiste tú. Solo ahí se puede actuar antes o después de DLSS."),
-                idioma::tr("Todavía no. Desde el visor solo se alcanza el fotograma terminado, el sitio más caro, y antes hay que medirlo en la tarjeta.")};
-    w.elegido = 0, w.estadosOpc = {0, 2};
+    w.opciones = {idioma::tr("En el juego · Neural Forge")};
+    w.ayudas = {idioma::tr("Lo hace Neural Forge dentro del juego, con el modelo de NVIDIA que extrajiste tú. Solo ahí se puede actuar antes o después de DLSS.")};
+    w.estadosOpc = {0};
+    if (!ownLibrary.empty()) {
+      w.opciones.push_back(idioma::tr("En el juego · SpatialHub"));
+      w.ayudas.push_back(idioma::tr("Lo hace el complemento de SpatialHub dentro del juego, antes o después de DLSS, sin Neural Forge. Por ahora solo marca la imagen para probar el enganche: la red llega después."));
+      w.estadosOpc.push_back(0);
+    }
+    w.opciones.push_back(idioma::tr("En el visor"));
+    w.ayudas.push_back(idioma::tr("Todavía no. Desde el visor solo se alcanza el fotograma terminado, el sitio más caro, y antes hay que medirlo en la tarjeta."));
+    w.estadosOpc.push_back(2);
+    w.elegido = ours ? 1 : 0;
+    w.propio = specificGame && own.own;
     pon(w, "efx:nf:donde" + tail);
   }
-  if (cli.empty()) {
+  if (ours) {
+    const auto ownMine = [&](Hud::ItemPanel &it) { it.propio = specificGame && own.own; };
+    Hud::ItemPanel i;
+    i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Complemento de SpatialHub");
+    i.nota = idioma::tr("Se aplica al volver a abrir el juego. Neural Forge queda fuera de ese juego.");
+    i.ayuda = ownLibrary;
+    pon(i, "");
+    Hud::ItemPanel pl;
+    pl.tipo = Hud::ItemPanel::Opciones, pl.rotulo = idioma::tr("Dónde actúa");
+    for (const char *name : ownPlacements) pl.opciones.push_back(name);
+    pl.ayuda = idioma::tr("Antes de DLSS, sobre la imagen que le entra, al tamaño de render; después, sobre lo que saca, antes del HUD.");
+    pl.elegido = std::max(0, std::min(2, own.placement));
+    ownMine(pl);
+    pon(pl, "efx:nf:own_placement" + tail);
+    /* the same names and numbers as Neural Forge's, so that the two can be compared side by side (neural_plugin_ctl.h) */
+    Hud::ItemPanel fz;
+    fz.tipo = Hud::ItemPanel::Opciones, fz.rotulo = idioma::tr("Fuerza");
+    fz.opciones = {idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"), idioma::tr("Intensa"), "Remix"};
+    fz.ayuda = idioma::tr("Fija juntas la intensidad, el tono local, la estructura local y la de la piel. Referencia son los valores de NVIDIA.");
+    fz.elegido = std::max(0, std::min(4, own.preset));
+    ownMine(fz);
+    pon(fz, "efx:nf:own_preset" + tail);
+    Hud::ItemPanel d;
+    d.tipo = Hud::ItemPanel::Deslizador, d.rotulo = idioma::tr("Intensidad");
+    d.frac = std::max(0.0f, std::min(1.0f, own.intensity / 2.0f)), d.textoFraccion = neuralFraction2, d.valorTexto = neuralFraction2(d.frac);
+    d.fracDefecto = 0.5f;
+    ownMine(d);
+    pon(d, "efx:nf:own_intensity" + tail);
+    Hud::ItemPanel sty;
+    sty.tipo = Hud::ItemPanel::Opciones, sty.rotulo = idioma::tr("Estilo");
+    sty.opciones = {idioma::tr("Predeterminado"), idioma::tr("Natural"), idioma::tr("Cinematográfico")};
+    sty.elegido = std::max(0, std::min(2, own.style));
+    ownMine(sty);
+    pon(sty, "efx:nf:own_style" + tail);
+    Hud::ItemPanel cmp;
+    cmp.tipo = Hud::ItemPanel::Opciones, cmp.rotulo = idioma::tr("Comparar");
+    cmp.opciones = {idioma::tr("Apagado"), idioma::tr("Cortina")};
+    cmp.elegido = own.compare ? 1 : 0;
+    ownMine(cmp);
+    pon(cmp, "efx:nf:own_compare" + tail);
+    if (own.compare) {
+      Hud::ItemPanel dv;
+      dv.tipo = Hud::ItemPanel::Deslizador, dv.rotulo = idioma::tr("Divisor");
+      dv.frac = std::max(0.0f, std::min(1.0f, own.split)), dv.textoFraccion = neuralPercent, dv.valorTexto = neuralPercent(dv.frac), dv.fracDefecto = 0.5f;
+      ownMine(dv);
+      pon(dv, "efx:nf:own_split" + tail);
+    }
+  } else if (cli.empty()) {
     Hud::ItemPanel i;
     i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Neural Forge no está instalado");
     i.nota = idioma::tr("Instálalo, extrae el modelo en su pestaña Setup y enciéndelo para el juego en Integraciones.");
@@ -4681,7 +4745,41 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   const size_t colon = que.find(':');
   if (colon == std::string::npos) return false;
   const std::string name = que.substr(0, colon), game = que.substr(colon + 1);
-  if (name == "donde") return false;   /* «En el visor» is not there yet */
+  /* (2.6.31) SpatialHub's own renderer inside the game: its settings file, read by the layer (neural_plugin_ctl.h). Choosing
+     where it runs counts at the game's next launch; the rest reaches a running game within a second */
+  if (name == "donde" || name.rfind("own_", 0) == 0) {
+    const bool installed = !neuralown::installedLibrary().empty();
+    neuralown::Settings own = neuralown::read(game);
+    if (name == "donde") {
+      if (!installed || sub < 0 || sub > 1) return false;   /* «En el visor» is not there yet */
+      if (own.enabled == (sub == 1)) return true;
+      own.enabled = sub == 1;
+    } else if (name == "own_placement") {
+      if (sub < 0 || sub > 2) return false;
+      own.placement = sub;
+    } else if (name == "own_compare") {
+      if (sub < 0 || sub > 1) return false;
+      own.compare = sub == 1;
+    } else if (name == "own_preset") {
+      if (sub < 0 || sub > 4) return false;
+      own.preset = sub, own.intensity = neuralown::kPresets[sub].intensity;
+    } else if (name == "own_style") {
+      if (sub < 0 || sub > 2) return false;
+      own.style = sub;
+    } else if (name == "own_intensity") {
+      if (!soltado) return false;
+      own.intensity = std::round(std::max(0.0f, std::min(1.0f, frac)) * 2.0f * 20.0f) / 20.0f;
+    } else if (name == "own_split") {
+      if (!soltado) return false;
+      own.split = std::round(std::max(0.0f, std::min(1.0f, frac)) * 100.0f) / 100.0f;
+    } else {
+      return false;
+    }
+    std::string why;
+    if (neuralown::write(game, own, &why)) return true;
+    if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
+    return false;
+  }
   const nfctl::Saved saved = nfctl::saved(game);
   std::vector<std::pair<std::string, std::string>> changes;
   const auto flip = [&](const std::string &n) { changes.push_back({n, nfctl::number(saved.value(n), 0.0f) >= 0.5f ? "0" : "1"}); };
