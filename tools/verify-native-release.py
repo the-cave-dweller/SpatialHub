@@ -72,7 +72,7 @@ def make_manifest(directory, run_id, sha, version):
             raise ValueError(f"expected a directory for {artifact.name}")
         files = list(artifact.iterdir())
         packages_only = sorted(p for p in files if not p.name.endswith(".sha256"))
-        # Since 2.9.0 each artifact also holds the Qt workshop package, built from the same payload.
+        # Since 3.0 each artifact also holds the Qt workshop package, built from the same payload.
         if len(packages_only) not in (1, 2) or len(files) != 2 * len(packages_only):
             raise ValueError(f"{artifact.name}: expected the package, optionally the workshop package, and their checksums")
         distro = None

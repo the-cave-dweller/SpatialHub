@@ -1,5 +1,5 @@
 #!/bin/sh
-# get.sh — (2.9.0) install SpatialHub's native package for this distribution in one line:
+# get.sh — (3.0) install SpatialHub's native package for this distribution in one line:
 #   curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/SpatialHub/main/get.sh | sh
 # It finds the distribution the way tools/distro-tag.sh does, downloads the package of the latest release (and the Qt
 # workshop package next to it), checks both against their .sha256 files and installs them with the distribution's package
@@ -8,7 +8,7 @@
 #     --dry               download and check, then print the install command without running it
 #     --download-only DIR download and check into DIR, and stop
 #     --no-workshop       leave out the optional Qt workshop package
-#     --release TAG       a given release (v2.9.0) instead of the latest
+#     --release TAG       a given release (v3.0) instead of the latest
 # ODYSSEYVK_DISTRO names the distribution instead (tests), like tools/distro-tag.sh.
 set -eu
 
