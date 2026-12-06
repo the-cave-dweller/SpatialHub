@@ -240,12 +240,45 @@ int ProfundidadJuego::matchSlots(uint64_t seq, uint32_t bpp, uint64_t stride, ui
   return game_depth::choose(scores, history_.previousLag);
 }
 
+/* (2.6.19) SHADERHUB_TRACE_DEPTH_PAIR=1: every five seconds, how the maps were paired with the image. «sure» = the matcher
+   chose that many depths back; «held» = it abstained and the measured lead was held; «newest» = it abstained with nothing
+   to hold; «not tried» = no new image, a still one, or the ring too young. No output without the variable */
+void ProfundidadJuego::tracePair(double now, uint64_t seq, bool tried, int match, bool held, int back) {
+  static const bool kTrace = [] {
+    const char *e = std::getenv("SHADERHUB_TRACE_DEPTH_PAIR");
+    return e && e[0] == '1';
+  }();
+  if (!kTrace) return;
+  PairTrace &p = trace_;
+  if (p.since <= 0.0 || seq < p.seq) p = PairTrace{}, p.since = now, p.seq = seq;
+  p.maps++;
+  if (match >= 0 && match < 3) p.sure[match]++;
+  else if (held && back >= 0 && back < 3) p.held[back]++;
+  else if (tried) p.abstained++;
+  else p.untried++;
+  const double span = now - p.since;
+  if (span < 5.0) return;
+  const game_depth::LeadHold &h = history_.hold;
+  char lead[96];
+  if (h.valid(now))
+    std::snprintf(lead, sizeof lead, "depth %.0f ms ahead of its image (measured %.1f s ago)", h.lead * 1000.0, now - h.measuredAt);
+  else
+    std::snprintf(lead, sizeof lead, "no sure pairing in the last %.0f s", game_depth::LeadHold::kValidFor);
+  std::printf("[pair] %.1f s · %.1f depths/s (%.1f ms apart) · %u maps: sure 0/1/2 back %u/%u/%u · held 1/2 back %u/%u · "
+              "newest %u · not tried %u · %s\n",
+              span, (double)(seq - p.seq) / span, interval_ * 1000.0, p.maps, p.sure[0], p.sure[1], p.sure[2], p.held[1],
+              p.held[2], p.abstained, p.untried, lead);
+  std::fflush(stdout);
+  p = PairTrace{}, p.since = now, p.seq = seq;
+}
+
 bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *fine, const std::vector<float> *guide,
                             game_depth::GuideCapture capture, bool imageChanged) {
   const int lastLag = history_.confirmed;
   history_.confirmed = -1;
   history_.localized = false;
   readBack_ = 0;
+  heldRead_ = false;
   auto unavailable = [this] { resetAlignment(); return false; };
   if (lado < 2 || !abrir()) return unavailable();
   volatile OdvkProfCabecera *c = (volatile OdvkProfCabecera *)base_;
@@ -290,6 +323,15 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     }
   }
   if (seq == 0) return unavailable();
+  /* (2.6.19) how far apart the depths come, from one map to the next: what turns a pairing in depths into milliseconds */
+  if (intervalSeq_ == 0 || seq < intervalSeq_ || t - intervalAt_ > 1.0) {
+    if (intervalSeq_ == 0 || seq < intervalSeq_) interval_ = 0.0;   /* another producer */
+    intervalSeq_ = seq, intervalAt_ = t;
+  } else if (seq > intervalSeq_) {
+    const double step = (t - intervalAt_) / (double)(seq - intervalSeq_);
+    if (step >= 0.002 && step <= 0.25) interval_ = interval_ > 0.0 ? 0.7 * interval_ + 0.3 * step : step;
+    intervalSeq_ = seq, intervalAt_ = t;
+  }
   const bool stale = t - cuandoCambio_ > 0.5;
   if (seq != ultimoSeq_) {
     ultimoSeq_ = seq;
@@ -347,7 +389,27 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
   const bool associate = kPair < 0 && gameDepthMode() == GameDepth::kNow && !engine_ && source != 0 && knownDepth &&
                          capture.size.valid() && capture.source == source && guide && guide->size() == size_t(lado) * lado && lado >= 64 &&
                          w >= 64 && h >= 64 && huecos == ODVK_PROF_HUECOS;
+  /* (2.6.19) BETWEEN TWO SURE PAIRINGS, THE LEAD THE LAST ONE MEASURED. The depth leaves the game before the image of its
+     frame arrives (the rest of the frame, Neural Forge's pass, the frame generation's hold, the compositor, the capture),
+     and the matcher only tells the three slots apart when the picture moves a lot (tools/test_game_depth_alignment.cpp, the
+     4K fixture: it abstains under 16 to 32 px per frame). Abstaining meant the newest depth: one or two frames ahead of
+     the image with a game at 60, more with Neural Forge holding each frame and the game at 24 to 50. Rodolfo: «sus efectos
+     tienen un delay (sombras arrastradas)». A sure pairing now also measures that lead in seconds, and while it is fresh
+     (2 s) a map the matcher abstains on is read as many depths back as the lead says for the moment it reaches the screen.
+     The ring still has three slots: more than two back cannot be read. ODYSSEYVK_DEPTH_HOLD=0 turns it off;
+     ODYSSEYVK_DEPTH_AHEAD_MS=<ms> is how long a map takes from here to the screen (12 by default: the rest of the map and
+     its upload). NOT MEASURED IN A GAME YET (5 Dec: a Full 3D session was on); SHADERHUB_TRACE_DEPTH_PAIR=1 logs it */
+  static const bool kHold = [] {
+    const char *e = std::getenv("ODYSSEYVK_DEPTH_HOLD");
+    return !(e && e[0] == '0');
+  }();
+  static const double kAhead = [] {
+    const char *e = std::getenv("ODYSSEYVK_DEPTH_AHEAD_MS");
+    const double v = e ? std::atof(e) : 12.0;
+    return (v >= 0.0 && v <= 100.0 ? v : 12.0) / 1000.0;
+  }();
   int match = -1, back = 0;
+  bool tried = false, held = false;
   std::optional<game_depth::EdgeGuide> edges;
   if (associate) {
     const std::array<uint64_t, 11> layout = {uint32_t(pid), origin, w, h, bpp, formato, tamHueco, uint32_t(lado),
@@ -366,11 +428,21 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
       if (historyReady() && imageChanged) {
         edges.emplace(guide->data(), lado, w, h, capture.size);
         match = matchSlots(seq, bpp, tamHueco, formato, *edges);
+        tried = true;
       }
       history_.lastGuide = capture.received;
     }
-    if (match >= 0) back = match;
-    else history_.previousLag = -1;
+    if (match >= 0) {
+      back = match;
+      const double guideAge = std::chrono::duration<double>(game_depth::GuideCapture::Clock::now() - capture.received).count();
+      history_.hold.measure(match, interval_, guideAge, t);
+    } else {
+      history_.previousLag = -1;
+      if (tried && kHold) {
+        const int keep = history_.hold.framesBack(interval_, kAhead, t, (int)ODVK_PROF_HUECOS - 1);
+        if (keep > 0) back = keep, held = true;
+      }
+    }
   } else {
     resetAlignment();
     if (kPair >= 0) back = kPair;
@@ -378,9 +450,10 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
       back = pairFrame(seq, w, h, bpp, huecos, tamHueco, formato, lado, *guide);
   }
   size_t malos = 0;
-  if (seq <= (uint64_t)back || !take(seq - (uint64_t)back, malos) || (match > 0 && malos > n / 1000)) {
+  if (seq <= (uint64_t)back || !take(seq - (uint64_t)back, malos) || ((match > 0 || held) && malos > n / 1000)) {
     if (back == 0 || !take(seq, malos)) return unavailable();
     back = 0;
+    held = false;
     match = history_.previousLag = -1;
   }
   if (associate && (c->origen != origin || c->pid != pid || c->ancho != w || c->alto != h || c->formato != formato ||
@@ -401,6 +474,8 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     return unavailable();
   }
   readBack_ = back;
+  heldRead_ = held;
+  tracePair(t, seq, tried, match, held, back);
   const std::vector<float> &dep = dep_;
   /* reversed or normal Z: the sky is cleared to the far end (0 with reversed Z, 1 with normal); without sky, the ground
      (below) is usually nearer than what is above. Both are linear in 1/distance, like the disparity the network gives: the

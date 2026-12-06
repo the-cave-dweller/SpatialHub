@@ -432,6 +432,77 @@ void legacy(Fixture &f, const std::string &mode) {
 }
 } // namespace
 
+// The lead a sure pairing measured, in numbers: no ring, no clock.
+void holdMath() {
+  game_depth::LeadHold hold;
+  require(hold.framesBack(.020, .012, 1.0, 2) == -1, "nothing measured, nothing held");
+  hold.measure(2, .020, .005, 10.0);
+  require(std::fabs(hold.lead - .035) < 1e-9, "two depths back, seen 5 ms after its image arrived");
+  require(hold.framesBack(.020, .012, 10.5, 2) == 1, "23 ms of lead at 20 ms a depth");
+  require(hold.framesBack(0.0, .012, 10.5, 2) == -1, "unknown interval");
+  require(hold.framesBack(.020, .012, 12.1, 2) == -1 && !hold.valid(12.1), "a measurement expires");
+  hold.measure(2, .020, .005, 20.0);   // an expired lead is replaced, not averaged
+  require(std::fabs(hold.lead - .035) < 1e-9 && hold.framesBack(.020, .012, 20.0, 2) == 1, "fresh measurement");
+  require(hold.framesBack(.020, .004, 20.1, 2) == 1, "1.55 depths: within reach of the held answer");
+  require(hold.framesBack(.020, .001, 20.1, 2) == 2, "1.70 depths: the answer moves");
+  hold.measure(2, .020, 0.0, 20.2);   // averaged with the one before: (35 + 40) / 2
+  require(std::fabs(hold.lead - .0375) < 1e-9, "two close measurements are averaged");
+  game_depth::LeadHold far;
+  far.measure(2, .100, 0.0, 1.0);
+  require(far.framesBack(.010, .012, 1.0, 2) == 2, "a lead longer than the ring: its last slot");
+  game_depth::LeadHold newest;
+  newest.measure(0, .020, .010, 1.0);
+  require(newest.framesBack(.020, .012, 1.0, 2) == 0, "the image already shows the newest depth");
+  newest.measure(-1, .020, .010, 1.0);
+  newest.measure(1, 0.0, .010, 1.0);
+  require(newest.lead < 0.0, "an abstention or an unknown interval measures nothing");
+}
+
+// Depths 12 ms apart and sure pairings two back; then an image without edges, where the matcher abstains.
+void hold(bool enabled) {
+  Fixture f;
+  f.warm();
+  for (int i = 0; i < 5; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(12));
+    f.ring.advance();
+    f.check(f.guide(2), 2, true, "sure pairing two depths back");
+    require(!f.reader.heldLag(), "a sure pairing is not a held one");
+  }
+  const std::vector<float> plain(size_t(f.side) * f.side, .5f);
+  std::this_thread::sleep_for(std::chrono::milliseconds(12));
+  f.ring.advance();
+  require(f.read(plain, f.capture()) && !f.reader.aligned() && !f.reader.localized(), "no edges, no sure pairing");
+  if (enabled) {
+    require(f.reader.heldLag() && f.reader.framesBack() >= 1 && f.reader.framesBack() <= 2,
+            "the measured lead is held: back=" + std::to_string(f.reader.framesBack()));
+    std::this_thread::sleep_for(std::chrono::milliseconds(12));
+    f.ring.advance();
+    require(f.read(plain, f.capture(), false) && !f.reader.heldLag() && !f.reader.framesBack(), "a still image holds nothing");
+    const auto copy = f.capture();
+    require(f.read(plain, copy) && f.reader.heldLag(), "a new moving image holds the lead again");
+    require(f.read(plain, copy) && !f.reader.heldLag() && !f.reader.framesBack(), "a repeated guide holds nothing");
+  } else {
+    require(!f.reader.heldLag() && f.reader.framesBack() == 0, "ODYSSEYVK_DEPTH_HOLD=0 keeps the newest depth");
+  }
+  f.reader.resetAlignment();
+  std::this_thread::sleep_for(std::chrono::milliseconds(12));
+  f.ring.advance();
+  require(f.read(plain, f.capture()) && !f.reader.heldLag() && !f.reader.framesBack(), "a reset forgets the lead");
+}
+
+// SHADERHUB_TRACE_DEPTH_PAIR=1: five seconds of maps, two sure pairings in three, so that the line comes out once.
+void trace() {
+  Fixture f;
+  f.warm();
+  const std::vector<float> plain(size_t(f.side) * f.side, .5f);
+  const auto start = Clock::now();
+  for (int i = 0; Clock::now() - start < std::chrono::milliseconds(5300); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(12));
+    f.ring.advance();
+    require(f.read(i % 3 ? f.guide(2) : plain, f.capture()), "a map for every depth");
+  }
+}
+
 int main(int argc, char **argv) {
   try {
     Fixture f;
@@ -441,6 +512,14 @@ int main(int argc, char **argv) {
       safety(f);
       boundaries(f);
       precision();
+      holdMath();
+      hold(true);
+    } else if (argc == 2 && std::string(argv[1]) == "nohold") {
+      const char *off = std::getenv("ODYSSEYVK_DEPTH_HOLD");
+      require(off && off[0] == '0', "set ODYSSEYVK_DEPTH_HOLD=0");
+      hold(false);
+    } else if (argc == 2 && std::string(argv[1]) == "trace") {
+      trace();
     }
 #ifdef HAVE_ORT
     else if (argc == 3 && std::string(argv[1]) == "worker")

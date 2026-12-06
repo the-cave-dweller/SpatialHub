@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "game_depth_frame.h"
+#include "game_depth_hold.h"
 #include "oem.h"
 
 /* (v1.14, protocol v6) the layer's FPS cap requested by the viewer (Settings → Smoothness, `capa_fps_tope`): it is written
@@ -61,6 +62,9 @@ public:
   bool leer(std::vector<float> &cercania, int lado, FineDepth *fine = nullptr, const std::vector<float> *guide = nullptr,
             game_depth::GuideCapture capture = {}, bool imageChanged = true);
   int framesBack() const { return readBack_; }
+  /* (2.6.19) the last map was read that many depths back without a sure pairing of its own: the lead a sure one measured
+     is held (game_depth_hold.h) */
+  bool heldLag() const { return heldRead_; }
   bool aligned() const { return history_.confirmed >= 0; }
   bool localized() const { return history_.localized; }
   void forgetMatch() { history_.localized = false; history_.confirmed = history_.previousLag = -1; }
@@ -119,8 +123,20 @@ private:
     uint64_t first = 0, latest = 0;
     int previousLag = -1, confirmed = -1;
     bool localized = false;
+    game_depth::LeadHold hold;   /* (2.6.19) forgotten with the rest: another layout, a cut, a menu */
   } history_;
   int readBack_ = 0;
+  bool heldRead_ = false;
+  /* (2.6.19) how far apart the depths come, followed from one map to the next (seconds; 0 = not known yet) */
+  double interval_ = 0.0, intervalAt_ = 0.0;
+  uint64_t intervalSeq_ = 0;
+  /* (2.6.19) SHADERHUB_TRACE_DEPTH_PAIR=1: what the pairing chose, every five seconds */
+  struct PairTrace {
+    double since = 0.0;
+    uint64_t seq = 0;
+    unsigned maps = 0, sure[3] = {0, 0, 0}, held[3] = {0, 0, 0}, abstained = 0, untried = 0;
+  } trace_;
+  void tracePair(double now, uint64_t seq, bool tried, int match, bool held, int back);
   int matchSlots(uint64_t seq, uint32_t bpp, uint64_t stride, uint32_t format, const game_depth::EdgeGuide &edges) const;
   double tasaDesde_ = 0.0;
   uint64_t tasaSeq0_ = 0, tasaPres0_ = 0;

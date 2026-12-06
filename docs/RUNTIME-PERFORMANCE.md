@@ -191,6 +191,18 @@ A match does not establish that a contour is stationary during camera motion.
 Residual offsets smaller than the guide spacing and small features between the
 validation lines can escape detection.
 
+A confident match also measures how far the depth runs ahead of its image, in
+seconds: the selected lag times the interval between depths, minus the age of
+the RGB guide. While that measurement is under two seconds old, a map on which
+the matcher abstains reads the slot that lead points to for the moment the map
+reaches the screen (12 ms ahead by default, `ODYSSEYVK_DEPTH_AHEAD_MS`), at most
+two slots back. A repeated guide, an unchanged image, a reset and a stale ring
+hold nothing. `ODYSSEYVK_DEPTH_HOLD=0` restores newest selection on abstention.
+`SHADERHUB_TRACE_DEPTH_PAIR=1` logs one `[pair]` line every five seconds with the
+depth rate, the maps paired 0, 1 or 2 slots back, the maps that held the lead,
+the abstentions and the measured lead. The held lead has CPU coverage only; its
+effect in a game with frame generation or a neural pass remains to be measured.
+
 `ODYSSEYVK_DEPTH_PAIR=0|1|2` retains its forced lag. `ODYSSEYVK_GAME_DEPTH=before`
 retains newest selection and `new` retains the three-vote matcher. The existing
 motion thresholds and disable switch still apply. The focused CPU regression
@@ -209,7 +221,9 @@ bwrap --unshare-all --die-with-parent --new-session --ro-bind /usr /usr \
       -Wl,--gc-sections -lrt -o /tmp/alignment
     /tmp/alignment
     for lag in 0 1 2; do ODYSSEYVK_DEPTH_PAIR=$lag /tmp/alignment manual; done
-    for mode in before new; do ODYSSEYVK_GAME_DEPTH=$mode /tmp/alignment $mode; done'
+    for mode in before new; do ODYSSEYVK_GAME_DEPTH=$mode /tmp/alignment $mode; done
+    ODYSSEYVK_DEPTH_HOLD=0 /tmp/alignment nohold
+    SHADERHUB_TRACE_DEPTH_PAIR=1 /tmp/alignment trace'
 ```
 
 ## Naming and compatibility
