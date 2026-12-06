@@ -4,6 +4,7 @@
 #include "bususuario.h"
 #include "idle.h"
 #include "pantallas.h"
+#include "penguins.h"
 #include "pipes.h"
 #include "saver_media.h"
 #include "saver_windows.h"
@@ -521,7 +522,9 @@ int cmdSaver(int argc, char **argv) {
     const bool isPipes = screensavers::folkOf(id) == 5;
     SaverWindows desk;
     const bool watching = !covers || dodging || (screensavers::folkOf(id) && !isPipes && !isToasters);
-    if (watching && !desk.start(output, &err)) std::fprintf(stderr, "[screensaver] without the windows: %s\n", err.c_str());
+    bool windowsKnown = watching;
+    if (watching && !desk.start(output, &err)) windowsKnown = false, std::fprintf(stderr, "[screensaver] without the windows: %s\n", err.c_str());
+    penguins::Troupe alone;   /* (2.6.27) without the windows, the folk still go about the bare screen (the skeletons, at its edges) */
     desk.saver(screensavers::find(c.mode) ? id : std::string(), c.many, c.speed, covers);
     wallpaper::Activity activity(wallpaper::saverActivityName(output));
     GameWatch game;
@@ -670,7 +673,10 @@ int cmdSaver(int argc, char **argv) {
       b.res[3] = (float)seconds;
       b.how[0] = id == screensavers::kX ? (two ? 2.0f : 1.0f) : (float)many / 100.0f, b.how[1] = amount;
       b.how[2] = desk.fullScreen() ? 0.0f : 1.0f;
-      const std::vector<float> folk = watching ? desk.folk() : std::vector<float>();
+      const int folkKind = screensavers::folkOf(id);
+      const std::vector<float> folk = windowsKnown ? desk.folk()
+                                      : watching && folkKind >= 1 && folkKind <= 4 ? alone.step(penguins::bareScreen(pw, ph), folkKind, many, speed / 100.0, dt)
+                                                                                    : std::vector<float>();
       for (size_t k = 0; k < 24 * 4; k++) b.folk[k] = k < folk.size() ? folk[k] : (k % 4 == 2 ? -1.0f : 0.0f);
       const std::vector<SaverWindows::Box> boxes = watching && !covers ? desk.boxes() : std::vector<SaverWindows::Box>();
       const size_t from = boxes.size() > 32 ? boxes.size() - 32 : 0;   /* the ones on top */

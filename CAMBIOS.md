@@ -3,7 +3,9 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 2.6.27 · Fondos: «El de pantalla», tu vídeo detrás del salvapantallas y su relieve
+## Versión 2.6.27 · Fondos y su vídeo en relieve, esqueletos que se asoman por los bordes
+
+### Fondos: «El de pantalla», tu vídeo detrás del salvapantallas y su relieve
 
 - En **Fondos › Fondo**, «Qué se ve» va ahora en este orden: **«El de pantalla»** a la izquierda (el fondo que tengas en Plasma; antes se llamaba «El del sistema»), **«En relieve»** en medio y **«Un vídeo»** a la derecha. Las tres opciones salen siempre. Donde el relieve no puede ser (un monitor sin Full 3D mode, o sin red de profundidad) su sitio se queda, en gris y diciendo por qué, así que las otras dos no cambian de sitio de un monitor a otro. Lo que tenías elegido sigue igual: se guarda por su nombre, no por su posición.
 - Con un vídeo de fondo, **el fondo es ese vídeo también en el salvapantallas**. En «Detrás» de una escena (burbujas, tostadores, gatitos…), la opción del fondo se llama «Tu fondo (el vídeo)» y pone ese mismo vídeo, en marcha, detrás de las figuras. Antes ponía la imagen de Plasma que había antes del vídeo. Vale igual para las figuras que hacen apartarse a tus ventanas, que vuelan sobre el fondo. El vídeo sigue el «Repetir en bucle» del fondo y va sin sonido. En la lista «Qué sale», «El vídeo del fondo» se llama también «Tu fondo (el vídeo)» mientras el fondo sea un vídeo.
@@ -12,6 +14,16 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - La ayuda de cada pestaña dice ahora dónde tiene relieve un vídeo normal: de fondo y de salvapantallas (solo o detrás de una escena) en el escritorio 3D, fuera del modo rendimiento. **En el bloqueo el vídeo sigue plano**: la pantalla de bloqueo la dibuja Plasma, no el visor 3D, y ahí no hay trama ni seguimiento de la cabeza. La pestaña Bloqueo lo dice.
 - Las escenas que se descargan se han vuelto a compilar, así que Fondos ofrecerá actualizar las que tengas («Hay una versión nueva»). Con la versión anterior siguen funcionando; solo que el vídeo de detrás se ve plano.
 - Probado: las reglas (`tools/prueba_wallpaper.cpp`, `tools/prueba_screensavers.cpp`); el panel con ratón y mando en un KWin aparte (`tools/test_background_settings.py`, que con `--render-dir` deja una imagen de cada pestaña); lo que ve cada ojo, medido en la tarjeta y sin ventana (`tools/test_saver_backdrop.sh`: el relieve del vídeo y las cinco capas de una escena caen donde deben, con 0,02 puntos de error sobre 3840); el salvapantallas de un monitor sin 3D en un KWin aparte, y el visor de Full 3D en otro, con su red de profundidad y sin cámara. **Sin probar en el monitor 3D**: cómo se ve el relieve del vídeo detrás de las figuras y el paso del escritorio al salvapantallas.
+
+### Los esqueletos se asoman solo por los bordes o junto a las ventanas
+
+- En **Esqueletos bailando**, los esqueletos grandes que se asoman ya no salen en medio de la pantalla. El de abajo podía subir en cualquier punto entre el 20 % y el 80 % del ancho y medir hasta tres cuartos del ancho de la pantalla: su calavera ocupaba un tercio de la altura. Ahora se asoman solo por los lados de la pantalla o por el tercio izquierdo o derecho del borde de abajo (encima del panel), y nunca entran más del 22 % del lado corto de la pantalla, también en el CRT 4:3 y en las ultrapanorámicas.
+- Los que se asoman junto a una ventana son medianos y a la medida de esa ventana: como mucho un tercio del lado por el que se asoman. Antes su tamaño dependía solo de lo cerca que estaba la ventana, así que junto a una ventana pequeña salía un esqueleto más grande que ella. Junto a las ventanas demasiado pequeñas no se asoma ninguno.
+- Cada esqueleto que se asoma sale de detrás de algo de verdad: un borde de la pantalla o el lado o el borde de arriba de una ventana que se ve. Lo que queda escondido cabe siempre detrás de esa ventana (antes, junto a una ventana baja o estrecha, el cuerpo podía asomar por el otro lado, como en el aire). Si la ventana se cierra, se mueve, se encoge o queda tapada por otra mientras se asoma, se esconde al momento en vez de quedarse al aire.
+- Las ventanas de otro monitor ya no cuentan, ni tampoco las que no salen en las capturas (superposiciones), igual que en el escritorio 3D. En 3D, los de los bordes se quedan pegados al borde de la pantalla en vez de separarse de él.
+- Sin ventanas, solo se asoman por los bordes de la pantalla. Siguen las reglas de antes: nunca dos por la misma ventana ni por el mismo lado, y solo donde no los tapa otra ventana.
+- Los de los bordes salen también con una ventana a pantalla completa y cuando el salvapantallas no puede saber dónde están las ventanas; en esos casos solo faltan los de junto a las ventanas.
+- Probado en CPU (`tools/prueba_skeleton_peek.cpp`): sin ventanas, con una ventana grande en el centro, con varias (algunas pequeñas), en 4:3, en ultrapanorámica, con una ventana a pantalla completa, sin saber las ventanas, con ventanas que se cierran, se mueven o quedan tapadas mientras se asoma, y en un segundo monitor a escala 1,5, cada esqueleto que se asoma está en un borde de la pantalla o en el lado de una ventana de verdad, y dentro de su tamaño. **Sin probar en la pantalla**.
 
 ## Versión 2.6.25 · Los modos de segunda tarjeta de Neural Forge, con Automática de fábrica
 

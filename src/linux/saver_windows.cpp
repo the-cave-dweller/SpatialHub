@@ -88,7 +88,8 @@ void SaverWindows::Impl::run() {
       if (wm.stackingOrder(&order)) {
         for (const std::string &u : order) {
           WindowInfo i;
-          if (!wm.find(u, i) || i.minimized() || i.pid == (uint32_t)::getpid() || i.w == 0 || i.h == 0) continue;
+          /* (2.6.27) as the desktop session: windows kept out of captures (overlays) are not ones to peek from */
+          if (!wm.find(u, i) || i.minimized() || i.pid == (uint32_t)::getpid() || (i.states & WindowInfo::ExcludeFromCapture) || i.w == 0 || i.h == 0) continue;
           seen.push_back({i.uuid, i.x, i.y, (int)i.w, (int)i.h, i.active(), (i.states & WindowInfo::KeepAbove) != 0});
           anyFull = anyFull || (i.fullscreen() && desk3d::areaOn(seen.back(), here) * 2.0 > (double)i.w * i.h);
         }
@@ -110,7 +111,8 @@ void SaverWindows::Impl::run() {
       if (it == depths.now.end()) continue;
       const double x = v.x - here.x, y = v.y - here.y;
       b.push_back({(float)(x / here.w), (float)(y / here.w), (float)v.w / (float)here.w, (float)v.h / (float)here.w, (float)it->second, v.uuid});
-      if (!v.above && !coversNow) world.ledges.push_back({v.uuid, x, y, (double)v.w, (double)v.h, it->second});
+      penguins::Ledge l;
+      if (!v.above && !coversNow && penguins::ledgeOn(v.uuid, v.x, v.y, v.w, v.h, it->second, here.x, here.y, here.w, here.h, l)) world.ledges.push_back(l);
     }
     for (const desk3d::Window &p : panelsNow)
       if (!coversNow && p.y > here.y + here.h / 2 && p.w > here.w / 2) world.floorY = std::min(world.floorY, (double)(p.y - here.y));
