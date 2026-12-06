@@ -144,6 +144,12 @@ foreach(entry ${SP_FILES})
     COMMENT "compilando shaders/${archivo} a SPIR-V")
   list(APPEND SP_GEN "${hdr}")
 endforeach()
+# (2.8.0) where the screen savers' scenes are downloaded from: the folder that holds their ABI folders (<abi>/index). Empty: this
+# repository's screensavers/ (src/linux/screensavers.cpp, base()); the scenes repository's address once it is published
+set(SPATIALHUB_SCENES_URL "" CACHE STRING "base URL of the downloadable screen-saver scenes")
+if(SPATIALHUB_SCENES_URL)
+  add_compile_definitions(SPATIALHUB_SCENES_URL="${SPATIALHUB_SCENES_URL}")
+endif()
 # (1.98) the screen savers that go inside the program: already compiled (tools/screensavers.py)
 foreach(n bubbles snow stars lights ball recorded)
   set(hdr "${SP_DIR}/${n}_spv.h")

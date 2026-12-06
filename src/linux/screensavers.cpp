@@ -68,9 +68,29 @@ std::mutex g_lock;
 std::string g_now, g_failed;   /* the one being brought; why the last one did not come */
 }  // namespace
 
+/* (2.8.0) where the scenes come from. The scenes are content of their own (the spatialhub-scenes repository, the same layout:
+   <abi>/index and <abi>/<name>.spv|.mesh), so the address is not fixed in the code: SPATIALHUB_SCENES_URL (or the older
+   ODYSSEYVK_SCREENSAVERS_RAW, tests) names the folder of this ABI outright; else `scenes_url` in
+   ~/.config/spatialhub/plugins/backgrounds.conf names the folder that holds the ABI folders; else the build's
+   (CMake SPATIALHUB_SCENES_URL), which is this repository's screensavers/ until the scenes repository is published */
+#ifndef SPATIALHUB_SCENES_URL
+#define SPATIALHUB_SCENES_URL "https://raw.githubusercontent.com/the-cave-dweller/SpatialHub/main/screensavers/"
+#endif
 std::string base() {
-  const std::string t = envText("ODYSSEYVK_SCREENSAVERS_RAW");   /* tests */
-  return t.empty() ? "https://raw.githubusercontent.com/the-cave-dweller/SpatialHub/main/screensavers/" + std::to_string(kAbi) + "/" : t;
+  for (const char *var : {"SPATIALHUB_SCENES_URL", "ODYSSEYVK_SCREENSAVERS_RAW"})
+    if (const std::string t = envText(var); !t.empty()) return t.back() == '/' ? t : t + "/";
+  std::string root = SPATIALHUB_SCENES_URL;
+  if (std::ifstream f(rutaConfigOdyssey("plugins/backgrounds.conf")); f)
+    for (std::string line; std::getline(f, line);) {
+      const size_t eq = line.find('=');
+      if (eq == std::string::npos) continue;
+      std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+      k.erase(0, k.find_first_not_of(" \t")), k.erase(k.find_last_not_of(" \t") + 1);
+      v.erase(0, v.find_first_not_of(" \t")), v.erase(v.find_last_not_of(" \t\r") + 1);
+      if (k == "scenes_url" && v.rfind("https://", 0) == 0) root = v;
+    }
+  if (root.back() != '/') root += '/';
+  return root + std::to_string(kAbi) + "/";
 }
 
 std::string keptFile() { return rutaConfigOdyssey("screensaver"); }
