@@ -4827,7 +4827,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     Hud::ItemPanel i;
     i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("SpatialHub · complemento sin instalar");
     i.nota = idioma::tr("Va aparte y por usuario, sin sudo. Copia la orden y pégala en una terminal:");
-    i.ayuda = idioma::tr("Queda en ~/.local/share/spatialhub/plugins/neural. Al volver a abrir el panel, «En el juego · SpatialHub» ya se puede elegir.");
+    i.ayuda = idioma::tr("Descarga el complemento ya compilado de github.com/the-cave-dweller/spatialhub-neural, comprueba su suma, lo deja en ~/.local/share/spatialhub/plugins/neural y busca el modelo que extrajiste tú. Al volver a abrir el panel, «En el juego · SpatialHub» ya se puede elegir.");
     pon(i, "");
     Hud::ItemPanel l;
     l.tipo = Hud::ItemPanel::Linea, l.valorTexto = neuralown::kInstallCommand;

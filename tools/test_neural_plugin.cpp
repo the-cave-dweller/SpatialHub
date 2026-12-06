@@ -198,8 +198,9 @@ int main() {
       require(!readFile(linePath(), &text), "and gone with the line");
       unsetenv("SPATIALHUB_NEURAL_LINE");
       require(linePath().rfind("/tmp/odysseyvk-capa-", 0) == 0, "by default in the layer's own folder, which Steam's container shares");
-      require(std::string(kInstallCommand).find("tools/install-user.sh") != std::string::npos && std::string(kInstallCommand).find("sudo") == std::string::npos,
-              "how to install it: its own script, for one user");
+      require(std::string(kInstallCommand).find("/the-cave-dweller/spatialhub-neural/main/install.sh | sh") != std::string::npos &&
+                  std::string(kInstallCommand).find("sudo") == std::string::npos,
+              "how to install it: its repository's one-line installer, for one user");
     }
 
     // (2.7.1) no permanent compare any more: the panel reads it as off, and takes it off the file wherever a section holds it

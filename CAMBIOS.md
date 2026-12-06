@@ -12,6 +12,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - **Dónde actúa › Auto** (nuevo, y lo que sale por defecto): antes de DLSS donde se puede, y después de DLSS él solo donde no (por ejemplo con Ray Reconstruction, cuya entrada es el cuadro con ruido). La fila «Ahora» dice dónde actúa de verdad, con el tamaño de la red y su tiempo en la tarjeta; si pasó a después, dice «Después de DLSS: este modo no permite antes» y por qué.
 - Grupo **Coste**: «Resolución del modelo» (los mismos pasos que Neural Forge, con el tiempo estimado de cada opción al abrirla), «Pases del modelo» (1 a 3), la resolución y la fuerza de cada pase, «Historial», y el tiempo medido de cada pase y del retoque entero. Todo se edita con el juego abierto y se guarda en los perfiles.
 - La capa añade al dispositivo del juego lo que pide el complemento estructura por estructura (la 2.7.0 dejaba fuera toda la cadena si el juego ya pasaba una).
+- El complemento se instala con una sola orden, sin sudo ni compilar: `curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh` descarga la versión publicada de su repositorio, comprueba su suma, la deja en `~/.local/share/spatialhub/plugins/neural` y busca el modelo (o dice en una frase dónde poner tu `nvngx_dlssnr.dll`). La fila «cómo conseguirlo» del menú copia esa orden. `install.sh --remove` lo quita.
 
 ### Cambiar en vivo entre Neural Forge y SpatialHub
 

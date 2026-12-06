@@ -113,9 +113,9 @@ int main() {
             row("efx:nf:donde:").estadosOpc == std::vector<int>({0, 2, 2}) && row("efx:nf:donde:").elegido == 0,
         "three places to run: SpatialHub's in grey without its plugin, and the viewer's in grey");
   check(has("efx:nf:copy_install:") && row("efx:nf:copy_install:").tipo == Hud::ItemPanel::Linea &&
-            row("efx:nf:copy_install:").valorTexto.find("tools/install-user.sh") != std::string::npos &&
+            row("efx:nf:copy_install:").valorTexto.find("spatialhub-neural/main/install.sh | sh") != std::string::npos &&
             row("efx:nf:copy_install:").valorTexto.find("sudo") == std::string::npos,
-        "and how to install it: its own script, for one user");
+        "and how to install it: its repository's one-line installer, for one user");
   check(!apply("efx:nf:donde:", 1, 0, true) && error == idioma::tr("Falta el complemento de SpatialHub: instálalo con la orden de abajo") && asked().empty() &&
             !neuralown::read("").enabled,
         "choosing it without the plugin says what is missing and changes nothing: " + error);

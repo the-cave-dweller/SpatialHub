@@ -170,6 +170,14 @@ fuerza, el estilo, la resolución, las máscaras, la nitidez y la claridad. **Co
 o en cortina, y en 3D los dos ojos ven las mismas mitades. *Ahora* dice lo que hace de verdad el juego abierto. El
 modelo es el que extrajiste de tu propio `nvngx_dlssnr.dll`; SpatialHub no lo trae ni lo descarga.
 
+Opcional: el renderizado propio de SpatialHub dentro del juego, **En el juego · SpatialHub** en *Dónde corre*, es un
+complemento aparte, [SpatialHub Neural](https://github.com/the-cave-dweller/spatialhub-neural), que se instala por
+usuario y sin root (cambia con Neural Forge con el juego abierto):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh
+```
+
 ## Dos tarjetas gráficas
 
 Con dos tarjetas dedicadas, **Ajustes → Offload** le da a cada una lo suyo (todo viene apagado):

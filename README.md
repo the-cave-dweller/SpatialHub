@@ -164,6 +164,14 @@ masks, sharpness and clarity. **Compare** shows the difference side by side or a
 the same halves. *Now* says what the running game is really doing. The model is the one you extracted from your own
 `nvngx_dlssnr.dll`; SpatialHub neither ships nor downloads it.
 
+Optional: SpatialHub's own in-game renderer, **In the game · SpatialHub** under *Where it runs*, is a separate plugin,
+[SpatialHub Neural](https://github.com/the-cave-dweller/spatialhub-neural), installed per user without root (it can
+switch with Neural Forge while the game runs):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh
+```
+
 ## Two graphics cards
 
 With two dedicated cards, **Settings → Offload** gives each one its job (everything starts off):

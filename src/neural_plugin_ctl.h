@@ -332,11 +332,11 @@ inline std::string installedLibrary() {
   return {};
 }
 
-/* (2.7.0) how to get the plugin, for the menu's row while it is not installed: built from its own project and copied to the
-   user's plugin folder by its own script. For one user; no root, nothing of the system is touched */
+/* (2.7.0) how to get the plugin, for the menu's row while it is not installed. (2.7.5) its public repository's one-line installer:
+   the prebuilt release, checked against its SHA-256, into the user's plugin folder, and the model looked for. For one user; no
+   root, nothing of the system is touched */
 inline constexpr const char *kInstallCommand =
-    "git clone https://github.com/the-cave-dweller/spatialhub-neural; cd spatialhub-neural && cmake -S . -B build -G Ninja && ninja -C build && "
-    "tools/install-user.sh";
+    "curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh";
 
 /* ---- (2.7.0) the panel's preview line over the running game (the header says how it goes) ---- */
 inline constexpr double kLineLasts = 2.5;   /* seconds a written line counts for; the panel writes it again every second */
