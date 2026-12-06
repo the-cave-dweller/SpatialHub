@@ -1904,8 +1904,10 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
      to 24. Rodolfo, with Neural Forge: «sus efectos tienen un delay (sombras arrastradas)». With an effect that reads the
      depth on screen, the refining goes first and reads the frame as it arrived, not the effects' output (it cannot: they
      are not made yet), which is also the image the map's own colours come from. Without such an effect nothing changes.
-     ODYSSEYVK_EFX_DEPTH_LATE=1 leaves the order as it was, to compare. NOT RUN ON A CARD YET (5 Dec: a Full 3D session was
-     on) */
+     ODYSSEYVK_EFX_DEPTH_LATE=1 leaves the order as it was, to compare. RUN on 5 Dec on the RTX 4090 in the separate
+     compositor (tools/prueba-aparte.sh, a moving post, DisplayDepth): the effects get the refined depth on the first frame
+     that has a map, where the old order gave them the bare map for one frame more; the validation layer with its
+     synchronisation checks reports the same three things in both orders (none about this image). NOT MEASURED in a game */
   static const bool kDepthLate = [] {
     const char *e = entornoOdyssey("ODYSSEYVK_EFX_DEPTH_LATE");
     return e && e[0] == '1';
