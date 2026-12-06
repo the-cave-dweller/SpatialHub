@@ -138,6 +138,7 @@
 #include <vector>
 
 #include "dlss_import.h"        /* (2.8.0) */
+#include "plugin_actions.h"     /* (2.8.0) */
 #include "plugin_catalog.h"     /* (2.8.0) */
 #include "service_children.h"   /* (2.8.0) */
 
@@ -165,6 +166,8 @@ Usage: spatialhub COMMAND [OPTIONS]
   uninstall                       Remove the program and keep user settings
   mako [status|install-layer|install|remove|uninstall]
                                   Manage MAKO frame generation; uninstall removes MAKO itself
+  plugin [list|enable ID|disable ID|remove ID [--settings]|essentials|path]
+                                  List and manage plugins and the models a new user needs
 
 Display and viewer diagnostics:
 
@@ -4617,6 +4620,115 @@ static int cmdNeural(int argc, char **argv) {
                                      : "every stage file is there with its size (--verify also checks their SHA-256)");
   std::printf("[neural] nothing runs it yet: this only finds and checks the model\n");
   return 0;
+}
+
+/* (2.8.0) `spatialhub plugin`: the plugin catalogue from the terminal, in plain `key value` lines (plugin_catalog.h) */
+static const char *pluginStateName(plugins::State s) {
+  switch (s) {
+  case plugins::State::Integrated: return "integrated";
+  case plugins::State::InstalledUser: return "installed-user";
+  case plugins::State::InstalledSystem: return "installed-system";
+  case plugins::State::Detected: return "detected";
+  case plugins::State::NotInstalled: break;
+  }
+  return "not-installed";
+}
+static const char *pluginInstallName(plugins::Install i) {
+  switch (i) {
+  case plugins::Install::Integrated: return "integrated";
+  case plugins::Install::Package: return "package";
+  case plugins::Install::Download: return "download";
+  case plugins::Install::DetectOnly: return "detect-only";
+  }
+  return "";
+}
+static int cmdPlugin(int argc, char **argv) {
+  const std::string sub = argc >= 1 ? argv[0] : "list";
+  const auto facts = [] {
+    plugins::Facts f;
+    const std::string desk = plugins::envOr("XDG_CURRENT_DESKTOP", "");
+    f.desktop = desk.find("KDE") != std::string::npos ? "kde" : desk.find("GNOME") != std::string::npos ? "gnome" : std::string();
+    f.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
+    f.layer = plugins::layerWithEnv("ODYSSEYVK");
+    f.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
+    f.monitor3d = true;   /* the terminal does not know which monitor the panel is on: a 3D plugin is not held against it */
+    return f;
+  };
+  const auto items = [&] {
+    static std::vector<plugins::Installed> inst;
+    inst = plugins::installed();
+    return plugins::catalogue(inst, facts(), plugins::choices());
+  };
+  if (sub == "list") {
+    for (const plugins::Item &it : items()) {
+      std::printf("id %s category %s state %s enabled %s applies %s install %s homepage %s\n", it.entry.id.c_str(), it.entry.category.c_str(),
+                  pluginStateName(it.state), it.enabled ? "yes" : "no", it.applies() ? "yes" : ("no:" + it.unmet).c_str(),
+                  pluginInstallName(it.entry.install), it.entry.homepage.c_str());
+    }
+    return 0;
+  }
+  if ((sub == "enable" || sub == "disable") && argc >= 2) {
+    const std::string id = argv[1];
+    bool known = false;
+    for (const plugins::Item &it : items()) known = known || it.entry.id == id;
+    if (!known) {
+      std::fprintf(stderr, "plugin: unknown plugin %s\n", id.c_str());
+      return 1;
+    }
+    plugins::Choice c = plugins::choices()[id];
+    c.enabled = sub == "enable" ? 1 : 0;
+    if (!plugins::setChoice(id, c)) {
+      std::fprintf(stderr, "plugin: cannot write %s\n", plugins::choicesPath().c_str());
+      return 1;
+    }
+    std::printf("%s %s\n", id.c_str(), sub == "enable" ? "enabled" : "disabled");
+    return 0;
+  }
+  if (sub == "remove" && argc >= 2) {
+    const std::string id = argv[1];
+    bool settingsToo = false;
+    for (int i = 2; i < argc; i++) settingsToo = settingsToo || std::string(argv[i]) == "--settings";
+    for (const plugins::Item &it : items()) {
+      if (it.entry.id != id) continue;
+      const plugins::Removal r = plugins::removal(it, pluginactions::distroTag());
+      if (it.state == plugins::State::NotInstalled) {
+        std::fprintf(stderr, "plugin: %s is not installed\n", id.c_str());
+        return 1;
+      }
+      if (r.how == plugins::RemoveHow::Folder) {
+        std::string err;
+        if (!plugins::removeUserPlugin(r, settingsToo, &err)) {
+          std::fprintf(stderr, "plugin: cannot remove %s: %s\n", r.folder.c_str(), err.c_str());
+          return 1;
+        }
+        std::printf("%s removed%s\n", id.c_str(), settingsToo ? " with its settings" : " (settings kept)");
+        return 0;
+      }
+      if (r.how == plugins::RemoveHow::PackageManager) std::printf("remove-with %s\n(it needs your password: run it in a terminal)\n", r.command.c_str());
+      else if (r.how == plugins::RemoveHow::ItsOwn) std::printf("remove-with its own uninstaller\nhomepage %s\n", it.entry.homepage.c_str());
+      else std::printf("%s ships with SpatialHub: turn it off with `plugin disable %s`, it is not removed apart\n", id.c_str(), id.c_str());
+      return 1;
+    }
+    std::fprintf(stderr, "plugin: unknown plugin %s\n", id.c_str());
+    return 1;
+  }
+  if (sub == "essentials") {
+    for (const plugins::Essential &e : plugins::essentials(plugins::find(plugins::installed(), "neural") != nullptr)) {
+      const char *state = e.state == plugins::EssentialState::Installed ? "installed" : e.state == plugins::EssentialState::Missing ? "missing"
+                          : e.state == plugins::EssentialState::Downloading ? "downloading" : e.state == plugins::EssentialState::NeedsPlugin ? "needs-plugin" : "needs-own-file";
+      std::printf("id %s\nstate %s\nsize-mb %llu\nneeded-for-3d %s\ndownload %s\n\n", e.id.c_str(), state, (e.downloadBytes + 999999) / 1000000,
+                  e.neededFor3d ? "yes" : "no", e.downloadHow.empty() ? "-" : e.downloadHow.c_str());
+    }
+    return 0;
+  }
+  if (sub == "path") {
+    for (const std::string &r : plugins::roots()) std::printf("root %s\n", r.c_str());
+    std::printf("choices %s\nsettings %s/<id>.conf\nstate %s/<id>\n", plugins::choicesPath().c_str(), (plugins::configDir() + "/plugins").c_str(),
+                plugins::stateDir("").substr(0, plugins::stateDir("").size() - 1).c_str());
+    return 0;
+  }
+  std::fputs("usage: spatialhub plugin [list|enable ID|disable ID|remove ID [--settings]|essentials|path]\n", stderr);
+  return 2;
 }
 
 static int cmdMako(int argc, char **argv) {
@@ -12726,6 +12838,7 @@ int main(int argc, char **argv) {
   if (cmd == "integrations")
     return cmdIntegraciones(argc - 2, argv + 2);
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
+  if (cmd == "plugin") return cmdPlugin(argc - 2, argv + 2);   /* (2.8.0) */
   if (cmd == "effects") return cmdEfectos(argc - 2, argv + 2);
   if (cmd == "neural") return cmdNeural(argc - 2, argv + 2);   /* (2.6.19) */
   if (cmd == "depth-planes")
