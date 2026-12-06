@@ -201,6 +201,23 @@ bool FgVideo::openWeft(std::string *err) {
   VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
   for (VkFence &f : vallas_) vkCreateFence(d, &fci, nullptr, &f);
+  /* (2.6.17) the card's clock around each buffer, for costMs(): only where this queue gives timestamps. Without them Weft
+     works the same and the cost is not said */
+  stamped_.assign(cbs_.size(), 0), costMs_ = 0.0, stampNs_ = 0.0, stampMask_ = 0;
+  {
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(dev_->phys(), &props);
+    uint32_t families = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(dev_->phys(), &families, nullptr);
+    std::vector<VkQueueFamilyProperties> family(families);
+    vkGetPhysicalDeviceQueueFamilyProperties(dev_->phys(), &families, family.data());
+    const uint32_t bits = dev_->queueFamily() < families ? family[dev_->queueFamily()].timestampValidBits : 0;
+    VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+    qi.queryType = VK_QUERY_TYPE_TIMESTAMP, qi.queryCount = (uint32_t)(2 * cbs_.size());
+    if (bits > 0 && props.limits.timestampPeriod > 0.0f && vkCreateQueryPool(d, &qi, nullptr, &stamps_) == VK_SUCCESS)
+      stampNs_ = (double)props.limits.timestampPeriod, stampMask_ = bits >= 64 ? ~0ull : (1ull << bits) - 1ull;
+    else stamps_ = VK_NULL_HANDLE;
+  }
   /* the inputs and the ring, to GENERAL once */
   VkCommandBuffer cb = cbs_[0];
   vkResetFences(d, 1, &vallas_[0]);
@@ -246,11 +263,13 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     if (err) *err = "Weft: the card did not finish in time";
     return false;
   }
+  stampRead(k);
   vkResetFences(d, 1, &vallas_[k]);
   vkResetCommandBuffer(cb, 0);
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   vkBeginCommandBuffer(cb, &bi);
+  stampOpen(cb, k);
   const int newest = (int)(lote_ % 2);
   const Img &in = fuente_[(size_t)newest];
   const uint32_t same = VK_QUEUE_FAMILY_IGNORED;
@@ -293,6 +312,7 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
                          give.data());
     plan_ = fgpacing::plan(ahora, intervalo_, (int)count, times);
   }
+  stampClose(cb, k, generates ? (int)count : 0);
   vkEndCommandBuffer(cb);
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount = 1, si.pCommandBuffers = &cb;
@@ -313,15 +333,42 @@ VkCommandBuffer FgVideo::beginOwn(size_t *k, std::string *err) {
     if (err) *err = "Weft: the card did not finish in time";
     return VK_NULL_HANDLE;
   }
+  stampRead(*k);
   vkResetFences(d, 1, &vallas_[*k]);
   vkResetCommandBuffer(cbs_[*k], 0);
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   vkBeginCommandBuffer(cbs_[*k], &bi);
+  stampOpen(cbs_[*k], *k);
   return cbs_[*k];
 }
 
-bool FgVideo::submitOwn(size_t k, std::string *err) {
+/* (2.6.17) what buffer k cost the last time it was used, into costMs(). Its fence has been waited for: its two timestamps are
+   there. Both are taken once everything before them has finished, so the first one does not count the viewer's own drawing
+   queued ahead of it */
+void FgVideo::stampRead(size_t k) {
+  if (!stamps_ || k >= stamped_.size() || stamped_[k] <= 0) return;
+  uint64_t t[2] = {0, 0};
+  const int made = stamped_[k];
+  stamped_[k] = 0;
+  if (vkGetQueryPoolResults(dev_->device(), stamps_, (uint32_t)(2 * k), 2, sizeof t, t, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) != VK_SUCCESS) return;
+  const double ms = (double)((t[1] - t[0]) & stampMask_) * stampNs_ / 1e6 / (double)made;
+  if (ms <= 0.0 || ms > 1000.0) return;   /* a clock that wrapped or was reset: not a measure */
+  costMs_ = costMs_ > 0.0 ? costMs_ * 0.85 + ms * 0.15 : ms;
+}
+void FgVideo::stampOpen(VkCommandBuffer cb, size_t k) {
+  if (!stamps_) return;
+  vkCmdResetQueryPool(cb, stamps_, (uint32_t)(2 * k), 2);
+  vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, stamps_, (uint32_t)(2 * k));
+}
+void FgVideo::stampClose(VkCommandBuffer cb, size_t k, int made) {
+  if (!stamps_ || k >= stamped_.size()) return;
+  stamped_[k] = std::max(0, made);
+  if (made > 0) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, stamps_, (uint32_t)(2 * k + 1));
+}
+
+bool FgVideo::submitOwn(size_t k, std::string *err, int made) {
+  stampClose(cbs_[k], k, made);
   vkEndCommandBuffer(cbs_[k]);
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount = 1, si.pCommandBuffers = &cbs_[k];
@@ -394,7 +441,7 @@ VkImageView FgVideo::vistaRefresh(double ahora, double refreshHz, bool *cambio, 
   } else {
     recordCopy(cb, fuente_[(size_t)(turn.kind == fgpacing::Filler::Newer ? newest : 1 - newest)].img, anillo_[a].img);
   }
-  if (!submitOwn(k, &e)) return ultimaVista_;
+  if (!submitOwn(k, &e, turn.kind == fgpacing::Filler::Between ? 1 : 0)) return ultimaVista_;
   anillo_[a].identity = {};
   if (turn.kind == fgpacing::Filler::Between) generadosVistos_++;
   fillPlace_ = turn.place;
@@ -433,8 +480,10 @@ void FgVideo::cerrar() {
     for (Img &i : anillo_) destruir(i);
     for (VkFence f : vallas_) vkDestroyFence(dev_->device(), f, nullptr);
     if (pool_) vkDestroyCommandPool(dev_->device(), pool_, nullptr);
+    if (stamps_) vkDestroyQueryPool(dev_->device(), stamps_, nullptr);
     if (tl_) vkDestroySemaphore(dev_->device(), tl_, nullptr);
   }
+  stamps_ = VK_NULL_HANDLE, stamped_.clear(), costMs_ = 0.0;
   weft_.abandon();   /* if the device was gone already, its handles went with it */
   waiting_ = Img{};
   filler_.reset();

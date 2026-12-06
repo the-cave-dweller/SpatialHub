@@ -88,6 +88,10 @@ public:
   /* how many have been shown (for the log and the state) */
   long reales() const { return reales_; }
   long generados() const { return generadosVistos_; }
+  /* (2.6.17) what each frame Weft generates costs the card, in milliseconds (the menu's «Ahora»): the time of its command
+     buffers that generate, by the card's own clock, over the frames made in them, smoothed. 0 = not measured (yet, or a card
+     without timestamps) */
+  double costMs() const { return costMs_; }
 
 private:
   struct Img {
@@ -103,7 +107,11 @@ private:
   bool newRealWeft(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times, frame_trace::Capture capture);
   bool newRealFill(const VkImg &src, double ahora, std::string *err);
   VkCommandBuffer beginOwn(size_t *k, std::string *err);
-  bool submitOwn(size_t k, std::string *err);
+  bool submitOwn(size_t k, std::string *err, int made = 0);   /* `made`: the frames generated in it, for costMs() */
+  /* two timestamps around a buffer of Weft's: read back when the buffer comes round again, its fence already waited for */
+  void stampRead(size_t k);
+  void stampOpen(VkCommandBuffer cb, size_t k);
+  void stampClose(VkCommandBuffer cb, size_t k, int made);
   void recordCopy(VkCommandBuffer cb, VkImage from, VkImage to);
   void recordPromote(VkCommandBuffer cb);   /* the waiting frame to the engine: its input and its analysis */
   VkImageView viewOf(const fgpacing::Slot &slot) const {
@@ -142,6 +150,11 @@ private:
   std::vector<VkImageView> batch_;   /* the ring views of the last batch's generated ones, by their number */
   Engine engine_ = Engine::Mako;
   Weft weft_;
+  VkQueryPool stamps_ = VK_NULL_HANDLE;   /* two per buffer of cbs_; none on a queue without timestamps */
+  double stampNs_ = 0.0;                  /* nanoseconds per tick of the card's clock */
+  uint64_t stampMask_ = 0;                /* the bits of it that count */
+  std::vector<int> stamped_;              /* the frames generated in each buffer's last use; 0 = nothing to read */
+  double costMs_ = 0.0;
   bool fill_ = false;
   fgpacing::Filler filler_;
   double fillPlace_ = 0.0;

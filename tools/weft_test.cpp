@@ -773,6 +773,8 @@ int viewer(int w, int h, double hz, double fps) {
     std::printf("FgVideo + Weft filling %.1f fps to %.1f Hz: %ld refreshes, %ld without a frame of their own, %ld generated in all; each against the scene at "
                 "its moment: PSNR mean %.2f dB, worst %.2f%s\n",
                 fps, hz, frames, stale, generated, frames ? sum / (double)frames : 0.0, worst, failed ? "  FAILED" : "");
+    /* what the menu's «Ahora» says each generated frame costs, by the card's own clock */
+    std::printf("FgVideo + Weft: the card takes %.2f ms per generated frame (FgVideo::costMs; 0 = this queue gives no timestamps)\n", fg.costMs());
     bad = bad || failed;
     fg.cerrar();
   }

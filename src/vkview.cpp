@@ -798,6 +798,7 @@ static bool g_fpsVideo = [] {
   const char *e = std::getenv("ODYSSEYVK_FPS_VIDEO");
   return e && e[0] == '1';
 }();
+static float g_realPerSec = 0.0f;   /* (2.6.17) the real frames the viewer's generation is given per second: the menu's «Ahora» */
 static float g_genVideoPorSeg = 0.0f, g_shownPerSec = 0.0f;   /* (v1.78) the second one, the pictures on screen: made to measure, the real one is not shown */
 /* (v1.18) ShaderBeam, asked for in the settings of the game below: -1 not known yet · 0 no · 1 yes (see the loop, where it
    is read, and where the game's frame generation is turned off while it is on) */
@@ -8788,22 +8789,29 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           std::fflush(stdout);
         }
         fgPresent = present;
-        /* what the menu's line says while Weft generates over a game */
-        if (Hud::State::Fg &fgV = ui.hud.state().fg; fgV.modelo == 2 && overGame) {
-          char made[16], margin[16];
-          std::snprintf(made, sizeof made, "%.0f", (double)g_genVideoPorSeg), std::snprintf(margin, sizeof margin, "%.1f", fgJit.marginNow() * 1000.0);
-          std::string line = idioma::trf("{} generados por segundo", {made});
-          if (wv.presentIds()) line += " · " + idioma::trf("margen {} ms, {} refrescos repetidos", {margin, std::to_string(fgJit.misses)});
-          if (line != fgV.automatico) fgV.automatico = line, ui.inputChanged = true;
-        } else if (Hud::State::Fg &fgO = ui.hud.state().fg; fgO.modelo == 2 && !fgO.automatico.empty()) {
-          fgO.automatico.clear(), ui.inputChanged = true;
+        /* (2.6.17) the menu's «Ahora» while Weft generates, over a game or over a video: the real frames it is given and the ones
+           it makes per second, what each costs the card and, presenting just in time, its margin and the refreshes repeated */
+        {
+          Hud::State::Fg &fgV = ui.hud.state().fg;
+          const bool live = quiere > 0 && engine == FgVideo::Engine::Weft && fgVideo.abierto() && fgVideo.engine() == FgVideo::Engine::Weft;
+          const bool inTime = present == 2 && wv.presentIds();
+          const float real = live ? g_realPerSec : 0.0f, made = live ? g_genVideoPorSeg : 0.0f, cost = live ? (float)fgVideo.costMs() : 0.0f;
+          const float margin = inTime ? (float)(fgJit.marginNow() * 1000.0) : 0.0f;
+          const int misses = inTime ? (int)fgJit.misses : 0;
+          const bool moved = live != fgV.weftLive || inTime != fgV.weftJit || std::fabs(real - fgV.weftReal) > 0.4f || std::fabs(made - fgV.weftMade) > 0.4f ||
+                             std::fabs(cost - fgV.weftCost) > 0.04f || std::fabs(margin - fgV.weftMargin) > 0.04f || misses != fgV.weftMisses;
+          if (moved) {
+            fgV.weftLive = live, fgV.weftJit = inTime, fgV.weftReal = real, fgV.weftMade = made, fgV.weftCost = cost, fgV.weftMargin = margin, fgV.weftMisses = misses;
+            if (fgV.modelo == 2 || fgV.video) ui.inputChanged = ui.inputChanged || ui.hud.state().menuFg;
+          }
+          if (fgV.modelo == 2 && !fgV.automatico.empty()) fgV.automatico.clear(), ui.inputChanged = true;   /* the figures say it now */
         }
       }
       /* (2.6.17) Mailbox only while Weft is generating and without ShaderBeam, whose passes are counted by refresh: FIFO */
       const bool weftOpen = fgVideo.abierto() && fgVideo.engine() == FgVideo::Engine::Weft;
       wv.setMailbox(fgPresent == 1 && weftOpen && !wv.hazEncendido());
       wv.setPresentIds(fgPresent == 2 && weftOpen && !fgJitBroken);
-      if (!fgVideo.abierto()) g_genVideoPorSeg = 0.0f;
+      if (!fgVideo.abierto()) g_genVideoPorSeg = g_realPerSec = 0.0f;
       if (fgVideo.abierto()) {
         bool cambio = false;
         /* (v1.18) with its image: the effects also pass over the generated ones (see setFuenteGenerada) */
@@ -8848,13 +8856,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (cambio) algoNuevo = true;
         {   /* (v1.18) for the videos' monitor: the generated ones shown, each second */
           static double tGen = 0.0;
-          static long gen0 = 0, shown = 0, shown0 = 0;
+          static long gen0 = 0, shown = 0, shown0 = 0, real0 = 0;
           static VkImageView before = VK_NULL_HANDLE;
           if (vg != before || (newSource && vg == VK_NULL_HANDLE)) shown++, before = vg;
-          if (tGen <= 0.0 || now - tGen > 5.0) tGen = now, gen0 = fgVideo.generados(), shown0 = shown;
+          if (tGen <= 0.0 || now - tGen > 5.0) tGen = now, gen0 = fgVideo.generados(), shown0 = shown, real0 = fgVideo.reales();
           else if (now - tGen >= 1.0) {
             g_genVideoPorSeg = (float)((double)(fgVideo.generados() - gen0) / (now - tGen)), g_shownPerSec = (float)((double)(shown - shown0) / (now - tGen));
-            tGen = now, gen0 = fgVideo.generados(), shown0 = shown;
+            g_realPerSec = (float)((double)(fgVideo.reales() - real0) / (now - tGen));
+            tGen = now, gen0 = fgVideo.generados(), shown0 = shown, real0 = fgVideo.reales();
           }
         }
         static double tCuenta = 0.0;
