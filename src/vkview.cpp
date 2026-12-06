@@ -6064,28 +6064,45 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        real frame, the head, the frame generated for this refresh, the weave) is taken after that sleep: as late as it can be */
     if (wv.presentIds() && g_hzPanel > 30.0) {
       const double period = 1.0 / g_hzPanel;
-      const int shown = wv.waitPresented();
+      /* (2.6.31) stood down (the turn's work does not fit in a refresh): plain FIFO, whose turns do not wait for the picture
+         before them to be on screen */
+      const int shown = fgJit.standingDown() ? 0 : wv.waitPresented();
       if (shown < 0) fgJit.unknown();
-      else if (shown > 0 && fgJit.shown(glfwGetTime(), period)) {
-        std::printf("[weft] just in time: a refresh was missed (%ld of %ld): the margin goes to %.2f ms (a turn takes %.2f ms)\n", fgJit.misses, fgJit.aimed,
-                    fgJit.marginNow() * 1000.0, fgJit.budget() * 1000.0);
-        std::fflush(stdout);
-      }
+      else if (shown > 0) fgJit.shown(glfwGetTime(), period);
       if (fgJit.failed()) {
         fgJitBroken = true, wv.setPresentIds(false);
         std::printf("[weft] just in time: this screen does not say when a picture is shown (VK_KHR_present_wait gave nothing 40 times in a row): plain FIFO from here on\n");
         std::fflush(stdout);
       } else {
         const double wait = fgJit.wait(glfwGetTime(), period);
+        /* (2.6.31) what is said: when it stands down and comes back, once each, and the refreshes missed together, not one line
+           for each (MEASURED on 6 Dec 2026: 5420 lines in three and a half minutes) */
+        if (const int change = fgJit.changed(); change > 0) {
+          std::printf("[weft] just in time: stood down: a turn takes %.2f ms and a refresh lasts %.2f ms, so the turns go as in plain FIFO "
+                      "(looked at again once the work has fitted for %.0f s)\n", fgJit.budget() * 1000.0, period * 1000.0, fgJit.holdNow());
+          std::fflush(stdout);
+        } else if (change < 0) {
+          std::printf("[weft] just in time: back: a turn takes %.2f ms of the %.2f ms of a refresh\n", fgJit.budget() * 1000.0, period * 1000.0);
+          std::fflush(stdout);
+        }
+        static long saidMisses = 0, saidAimed = 0;
+        static double saidAt = -60.0;
+        if (fgJit.misses < saidMisses || fgJit.aimed < saidAimed) saidMisses = saidAimed = 0;   /* it was started again */
+        if (fgJit.misses > saidMisses && glfwGetTime() - saidAt >= 10.0) {
+          std::printf("[weft] just in time: %ld refreshes missed of %ld since the last line: the margin is %.2f ms (a turn takes %.2f ms)\n",
+                      fgJit.misses - saidMisses, fgJit.aimed - saidAimed, fgJit.marginNow() * 1000.0, fgJit.budget() * 1000.0);
+          std::fflush(stdout);
+          saidAt = glfwGetTime(), saidMisses = fgJit.misses, saidAimed = fgJit.aimed;
+        }
         if (wait > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(wait));
         fgJit.begin(glfwGetTime());
         static const char *say = entornoOdyssey("ODYSSEYVK_WEFT_JIT_LOG");
         static double said = 0.0;
         if (say && *say && *say != '0' && glfwGetTime() - said >= 3.0) {
           said = glfwGetTime();
-          std::printf("[weft] just in time: %.2f Hz · a turn takes %.2f ms (mean %.2f, 95 %% %.2f) · margin %.2f ms · it waited %.2f ms · %ld missed of %ld\n",
+          std::printf("[weft] just in time: %.2f Hz · a turn takes %.2f ms (mean %.2f, 95 %% %.2f) · margin %.2f ms · it waited %.2f ms · %ld missed of %ld%s\n",
                       g_hzPanel, fgJit.budget() * 1000.0, fgJit.mean * 1000.0, fgJit.high() * 1000.0, fgJit.marginNow() * 1000.0, fgJit.lastWait * 1000.0,
-                      fgJit.misses, fgJit.aimed);
+                      fgJit.misses, fgJit.aimed, fgJit.standingDown() ? " · stood down" : "");
           std::fflush(stdout);
         }
       }
@@ -8320,11 +8337,30 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static uint64_t seqSeen = 0, framesAtNudge = 0;
         static double seqAt = -10.0, seqLook = 0.0, &stoppedAt = g_hazStopped, nudgeAt = 0.0, aloneFrom = -1.0;
         static int nudges = 0, nudgeAttempts = 0;
-        if (kNudge && now - seqLook >= 0.02) {
+        /* (2.6.31) Rodolfo: «el generador de cuadros nativo al tomar foco perdía el rendimiento», «se ponía especialmente lento
+           en el menú de preview». MEASURED in his log of 6 Dec 2026 (Raji under gamescope, drawing 36 to 47 frames the whole
+           time by Neural Forge's own count): the window's stream stopped four times in six minutes, and for as long as it was
+           stopped the viewer got 2.8 frames a second, which are these nudges, one every 0.35 s since 2 Dec («79 nudges» in
+           28.3 s). Two of the stops began as Plasma or the viewer's own menu took the pointer, and with a menu or the panel
+           open nothing else is tried (the stream is not asked for again while the cursor is taken from the game), so they
+           lasted as long as the menu was open: 31 s and 28 s. Each nudge does bring one frame of now. So, after the first two
+           (which give a stream that only hiccuped its time), a frame is PULLED for each frame the game draws (`gameFrame`: its
+           depth layer counts them), no closer than kPullGap; and every so often the pulling stops for kListen to hear whether
+           the stream is back by itself, which pulled frames would hide. ODYSSEYVK_CAPTURE_PULL=0: the spaced nudges of before */
+        static const bool kPull = [] {
+          const char *e = std::getenv("ODYSSEYVK_CAPTURE_PULL");
+          return !(e && e[0] == '0');
+        }();
+        constexpr double kPullGap = 0.012, kListen = 0.12;
+        static bool gameFrame = false;
+        static double listenFrom = -1.0, listenNext = 0.0;
+        static uint64_t framesAtListen = 0;
+        if (kNudge && now - seqLook >= (kPull && stoppedAt >= 0.0 ? 0.004 : 0.02)) {
           seqLook = now;
           if (const uint64_t sequence = sobreJuego(ui) ? gameDepthSeq() : 0; sequence != seqSeen) {
             seqSeen = sequence;
             seqAt = sequence != 0 ? now : -10.0;
+            gameFrame = sequence != 0;
           }
         }
         const bool gameDraws = kNudge && now - seqAt < 0.10;
@@ -8337,6 +8373,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             nudgeAt = stoppedAt;
             nudges = nudgeAttempts = 0;
             aloneFrom = -1.0;
+            listenFrom = -1.0, listenNext = now + 1.0;
             std::printf("[captura] the image stopped with the game drawing (%s%s%s): the stream is nudged\n", cap.stateText().substr(0, 12).c_str(),
                         ui.robando ? ", the mouse is the pill's" : "", ui.hud.state().fg.puesta ? ", frame generation on" : ", frame generation off");
             std::fflush(stdout);
@@ -8352,7 +8389,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           return !(e && e[0] == '0');
         }();
 #ifdef HAVE_WAYLAND_WM
-        if (live && stoppedAt >= 0.0 && gameDraws && now - stoppedAt >= 0.35 &&
+        /* (2.6.31) only while nothing comes at all. MEASURED on 6 Dec 2026: three tries in six minutes, each said «staying with
+           the window: the monitor view is unavailable or obscured» (the viewer covers the game there) after 3.3 s in which
+           not even the nudges' frames were taken; with a frame pulled for each one the game draws there is a picture to keep */
+        if (live && stoppedAt >= 0.0 && gameDraws && now - stoppedAt >= 0.35 && (!kPull || now - std::max(ultimoNuevo, lastArrival) > 0.5) &&
             now >= nextGameMonitorRecovery && !opts.desktop && !opts.no3d) {
           // The monitor stream still has to pass the fullscreen, stacking and capture-exclusion checks.
           gameCaptureRecovery = true;
@@ -8373,12 +8413,31 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (stoppedAt >= 0.0) {
           // Give PipeWire time to resume instead of toggling it dozens of times per second.
           const double retryDelay = nudgeAttempts < 2 ? 0.10 : 0.35;
-          if (gameDraws && now - std::max(ultimoNuevo, lastArrival) > 0.034 && now - nudgeAt >= retryDelay) {
+          const bool pulling = kPull && nudgeAttempts >= 2;
+          if (pulling && listenFrom < 0.0 && now >= listenNext) listenFrom = now, framesAtListen = cap.frameCount();
+          if (pulling && listenFrom >= 0.0) {
+            /* listening: nothing is pulled. Two frames in that while came by themselves; none, and the pulling goes on (and
+               the next listen comes later: a second apart at first, three once the stop is five seconds old) */
+            if (cap.frameCount() >= framesAtListen + 2) {
+              if (aloneFrom < 0.0) aloneFrom = now - 0.6;   /* it is back: said just below */
+            } else if (now - listenFrom >= kListen) {
+              listenFrom = -1.0, listenNext = now + (now - stoppedAt < 5.0 ? 1.0 : 3.0);
+              gameFrame = true;   /* and a frame is pulled at once */
+            }
+          } else if (pulling) {
+            if (gameDraws && gameFrame && now - nudgeAt >= kPullGap) {
+              gameFrame = false;
+              ++nudgeAttempts;
+              nudgeAt = now;
+              if (cap.nudge()) nudges++;
+            }
+          } else if (gameDraws && now - std::max(ultimoNuevo, lastArrival) > 0.034 && now - nudgeAt >= retryDelay) {
             ++nudgeAttempts;
             nudgeAt = now;
             aloneFrom = -1.0;
             if (cap.nudge()) nudges++;
             framesAtNudge = cap.frameCount();
+            if (nudgeAttempts >= 2) listenNext = now + 1.0, gameFrame = true;
           } else if (newSource && cap.frameCount() > framesAtNudge + 1) {   /* more than the nudge's own: it is coming by itself */
             if (aloneFrom < 0.0) aloneFrom = now;
           }
@@ -8939,9 +8998,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             g_offloadWeft = figures;
             if (now - figuresTold > 30.0 && f.done > 0) {
               figuresTold = now;
+              /* (2.6.31) and the turns that went on with the frame before while a flow came, where each used to stand waiting */
               std::printf("[offload] Weft: a flow is back from the %s %.1f ms after its frame is taken (%.1f on the viewer's card, %.1f there); %ld came in time and "
-                          "%ld were measured here instead\n",
-                          fgVideo.offloadCard().c_str(), f.total, f.here, f.there, fgVideo.offloadUsed(), fgVideo.offloadLate());
+                          "%ld were measured here instead; %ld turns went on while one came, for %ld batches\n",
+                          fgVideo.offloadCard().c_str(), f.total, f.here, f.there, fgVideo.offloadUsed(), fgVideo.offloadLate(), fgVideo.offloadHeldTurns(),
+                          fgVideo.offloadHeldBatches());
               std::fflush(stdout);
             }
           } else {
@@ -11864,7 +11925,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     frame_trace::Presented presented;
     const bool frameBien = wv.frame(&err, false, traceFrames ? &presented : nullptr);
     if (traceFrames && frameBien) frameTrace.present(presented);
-    if (wv.presentIds()) fgJit.end(glfwGetTime());   /* (2.6.17) the turn's work, from its sleep to here */
+    /* (2.6.17) the turn's work, from its sleep to here; (2.6.31) stood down, to the present call, which in plain FIFO waits for
+       room in the swapchain: that wait is not work */
+    if (wv.presentIds()) fgJit.end(fgJit.standingDown() ? tirPresenta0 : glfwGetTime());
 #else
     const bool frameBien = wv.frame(&err);
 #endif
