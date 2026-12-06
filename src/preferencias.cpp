@@ -61,6 +61,8 @@ extern char **environ;
 #include "attract.h"   /* (v1.72) the covers' colour */
 #include "games_order.h"   /* (v1.74) */
 #include "efectos.h"   /* (v1.18) the ReShade effects: General and each cover's icon */
+#include "neural_forge_ctl.h"   /* (2.6.22) Efectos → Renderizado neuronal: Neural Forge's settings */
+#include "neural_model.h"       /* (2.6.22) and the model the user extracted */
 #include "util.h"
 #include "json_mini.h"
 #include "panel_layout.h"
@@ -4145,6 +4147,268 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
   return true;
 }
 
+/* ---- (2.6.22) Efectos → RENDERIZADO NEURONAL ---- Rodolfo: «que tenga su seccion de neural rendering en efectos, igual con
+   side by side», «que se asegure de que tambien tenga los modos de neural forge, before dlss y mas». Neural Forge's own
+   settings, changed through its command line (neural_forge_ctl.h): where the model acts (its four placements), its
+   network, strength, style, resolution, passes, masks, sharpening and the comparison it paints in the game's picture
+   (side by side or a wipe: in 3D both eyes get the same halves, as the split is in the image the 3D is made from).
+   For all the games, or a game's own. «En el visor», a pass of our own on the finished frame, is shown in grey: it is not
+   built, and it has to be timed on the card first. The model row says whether the user's own extraction is there
+   (neural_model.h), and the last row what using it means */
+static std::string neuralFraction2(float f) { return nfctl::decimal(std::round(f * 2.0f * 20.0f) / 20.0f); }   /* 0..2 in steps of 0.05 */
+static std::string neuralFraction1(float f) { return nfctl::decimal(std::round(f * 20.0f) / 20.0f); }          /* 0..1 */
+static std::string neuralPercent(float f) { return std::to_string((int)std::lround(f * 100.0f)) + " %"; }
+template <class Pon> static void filasNeural(const std::string &app, bool specificGame, Pon &&pon) {
+  Hud::ItemPanel sec;
+  sec.tipo = Hud::ItemPanel::Seccion, sec.rotulo = idioma::tr("RENDERIZADO NEURONAL");
+  sec.plegable = true;
+  sec.valor = seccionesAbiertas().count("efx-neural") > 0;
+  const std::string cli = nfctl::cli();
+  const nfctl::Saved saved = nfctl::saved(specificGame ? app : std::string());
+  const auto value = [&](const char *name) { return saved.value(name); };
+  const auto on = [&](const char *name) { return nfctl::number(value(name), 0.0f) >= 0.5f; };
+  const int placement = nfctl::placementOf(value("placement"));
+  const char *const placements[4] = {idioma::tr("Auto"), idioma::tr("Antes de DLSS"), idioma::tr("Después de DLSS"),
+                                     idioma::tr("Fotograma terminado")};
+  sec.nota = cli.empty() ? std::string(idioma::tr("Neural Forge no está instalado"))
+             : !on("enabled") ? std::string(idioma::tr("apagado")) : std::string("Neural Forge · ") + placements[placement];
+  pon(sec, "plegar:efx-neural");
+  if (!sec.valor) return;
+  const std::string tail = ":" + (specificGame ? app : std::string());
+  const auto mine = [&](Hud::ItemPanel &it, const char *name) { it.propio = specificGame && saved.own(name); };
+  {
+    Hud::ItemPanel w;
+    w.tipo = Hud::ItemPanel::Opciones, w.rotulo = idioma::tr("Dónde corre");
+    w.opciones = {idioma::tr("En el juego · Neural Forge"), idioma::tr("En el visor")};
+    w.ayudas = {idioma::tr("Lo hace Neural Forge dentro del juego, con el modelo de NVIDIA que extrajiste tú. Solo ahí se puede actuar antes o después de DLSS."),
+                idioma::tr("Todavía no. Desde el visor solo se alcanza el fotograma terminado, el sitio más caro, y antes hay que medirlo en la tarjeta.")};
+    w.elegido = 0, w.estadosOpc = {0, 2};
+    pon(w, "efx:nf:donde" + tail);
+  }
+  if (cli.empty()) {
+    Hud::ItemPanel i;
+    i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Neural Forge no está instalado");
+    i.nota = idioma::tr("Instálalo, extrae el modelo en su pestaña Setup y enciéndelo para el juego en Integraciones.");
+    pon(i, "");
+  } else {
+    const nfctl::Status now = nfctl::status();
+    Hud::ItemPanel i;
+    i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Ahora");
+    const auto live = [&](const char *name) {
+      const auto it = now.live.find(name);
+      return it == now.live.end() ? std::string() : it->second;
+    };
+    /* its own words, as its Status tab has them: they name cards, placements and reasons */
+    const std::string doing = !live("layer_reason").empty() ? live("layer_reason") : !live("preupscale_reason").empty() ? live("preupscale_reason")
+                              : live("preupscale_state").find('(') != std::string::npos
+                                    ? live("preupscale_state").substr(live("preupscale_state").find('(') + 1, live("preupscale_state").rfind(')') - live("preupscale_state").find('(') - 1)
+                                    : std::string();
+    const bool running = nfctl::number(nfctl::word(live("layer_frames")), 0.0f) > 0.0f && !doing.empty();
+    i.nota = running ? doing : std::string(idioma::tr("Ningún juego con Neural Forge abierto: lo que cambies se guarda para el siguiente."));
+    pon(i, "");
+
+    Hud::ItemPanel sw;
+    sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Modelo encendido"), sw.valor = on("enabled");
+    sw.ayuda = idioma::tr("Enciende y apaga el modelo en vivo, como F11 en Neural Forge.");
+    mine(sw, "enabled");
+    pon(sw, "efx:nf:enabled" + tail);
+
+    Hud::ItemPanel pl;
+    pl.tipo = Hud::ItemPanel::Opciones, pl.rotulo = idioma::tr("Dónde actúa");
+    for (const char *name : placements) pl.opciones.push_back(name);
+    pl.ayudas = {idioma::tr("Neural Forge elige: antes de DLSS si el juego lo usa, después de DLSS con Ray Reconstruction, y el fotograma terminado si no hay DLSS."),
+                 idioma::tr("Sobre la imagen pequeña que entra a DLSS: lo más barato y donde más cambia texturas y detalle. Con Ray Reconstruction pasa al fotograma terminado."),
+                 idioma::tr("Sobre lo que sale de DLSS, antes del HUD y del posprocesado, a la resolución de salida: cuesta bastante más."),
+                 idioma::tr("Sobre el fotograma ya presentado, HUD incluido. Vale para juegos sin DLSS; es lo más caro.")};
+    pl.elegido = placement;
+    mine(pl, "placement");
+    pon(pl, "efx:nf:placement" + tail);
+
+    const bool small = neuralmodel::find(neuralmodel::candidates("small", std::getenv("HOME") ? std::getenv("HOME") : "",
+                                                                 std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : "", "")).whole;
+    Hud::ItemPanel net;
+    net.tipo = Hud::ItemPanel::Opciones, net.rotulo = idioma::tr("Red");
+    net.opciones = {idioma::tr("Completa"), idioma::tr("Pequeña")};
+    net.ayudas = {idioma::tr("La red entera: el efecto de referencia."),
+                  small ? idioma::tr("Cuesta más o menos la mitad y cambia menos la imagen.")
+                        : idioma::tr("No está extraída: viene en nvngx_dlssnr.dll 310.9.16 o más nuevo; extráela en Neural Forge.")};
+    net.elegido = on("network") ? 1 : 0;
+    net.estadosOpc = {0, small || net.elegido == 1 ? 0 : 2};
+    mine(net, "network");
+    pon(net, "efx:nf:network" + tail);
+
+    const float intensity = nfctl::number(value("intensity"), 1.0f), tone = nfctl::number(value("local_tone"), 1.0f),
+                structure = nfctl::number(value("local_structure"), 1.0f), skin = nfctl::number(value("skin_structure"), -1.0f);
+    Hud::ItemPanel st;
+    st.tipo = Hud::ItemPanel::Opciones, st.rotulo = idioma::tr("Fuerza");
+    st.opciones = {idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"), idioma::tr("Intensa"), "Remix"};
+    st.ayuda = idioma::tr("Fija juntas la intensidad, el tono local, la estructura local y la de la piel. Referencia son los valores de NVIDIA.");
+    st.elegido = nfctl::strengthOf(intensity, tone, structure, skin);
+    pon(st, "efx:nf:strength" + tail);
+    const auto slider2 = [&](const char *label, const char *name, float v, const char *help) {
+      Hud::ItemPanel d;
+      d.tipo = Hud::ItemPanel::Deslizador, d.rotulo = label;
+      d.frac = std::max(0.0f, std::min(1.0f, v / 2.0f)), d.textoFraccion = neuralFraction2, d.valorTexto = neuralFraction2(d.frac);
+      d.fracDefecto = 0.5f, d.ayuda = help;
+      mine(d, name);
+      pon(d, std::string("efx:nf:") + name + tail);
+    };
+    slider2(idioma::tr("Intensidad"), "intensity", intensity, idioma::tr("Cuánto del cambio del modelo llega a la imagen. NVIDIA lo para en 1; Neural Forge deja pasar de ahí."));
+    slider2(idioma::tr("Tono local"), "local_tone", tone, idioma::tr("Cuánto cambia el modelo la luz y el contraste de cada zona."));
+    slider2(idioma::tr("Estructura local"), "local_structure", structure, idioma::tr("Cuánto detalle y relieve añade el modelo."));
+
+    Hud::ItemPanel sty;
+    sty.tipo = Hud::ItemPanel::Opciones, sty.rotulo = idioma::tr("Estilo");
+    sty.opciones = {idioma::tr("Predeterminado"), idioma::tr("Natural"), idioma::tr("Cinematográfico")};
+    sty.elegido = std::max(0, std::min(2, (int)nfctl::number(value("style"), 0.0f)));
+    mine(sty, "style");
+    pon(sty, "efx:nf:style" + tail);
+
+    Hud::ItemPanel res;
+    res.tipo = Hud::ItemPanel::Opciones, res.rotulo = idioma::tr("Resolución del modelo");
+    res.opciones = {idioma::tr("Completa"), idioma::tr("Calidad"), idioma::tr("Equilibrada"), idioma::tr("Rendimiento"), idioma::tr("Ultra rendimiento")};
+    res.ayuda = idioma::tr("A qué parte del fotograma trabaja el modelo. Antes de DLSS conviene Completa: más pequeña casi no añade detalle. Después de DLSS, bajarla ahorra mucho.");
+    res.elegido = nfctl::scaleOf(nfctl::number(value(placement >= 2 ? "working_scale" : "preupscale_scale"), 1.0f));
+    pon(res, "efx:nf:scale" + tail);
+
+    Hud::ItemPanel pa;
+    pa.tipo = Hud::ItemPanel::Opciones, pa.rotulo = idioma::tr("Pases del modelo");
+    pa.opciones = {"1", "2", "3"};
+    pa.ayuda = idioma::tr("Cuántas veces seguidas pasa el modelo por cada fotograma. Cada pase cuesta lo que el primero.");
+    pa.elegido = std::max(1, std::min(3, (int)nfctl::number(value("passes"), 1.0f))) - 1;
+    mine(pa, "passes");
+    pon(pa, "efx:nf:passes" + tail);
+
+    Hud::ItemPanel every;
+    every.tipo = Hud::ItemPanel::Opciones, every.rotulo = idioma::tr("Modelo cada");
+    every.opciones = {"1", "2", "3", "4"};
+    every.ayuda = idioma::tr("Cada cuántos fotogramas corre el modelo después de DLSS o en el fotograma terminado; los de en medio repiten su último cambio y pueden dejar estela. Antes de DLSS lo decide Neural Forge.");
+    every.elegido = std::max(1, std::min(4, (int)nfctl::number(value("model_interval"), 1.0f))) - 1;
+    mine(every, "model_interval");
+    pon(every, "efx:nf:model_interval" + tail);
+
+    const auto toggle = [&](const char *label, const char *name, const char *help) {
+      Hud::ItemPanel t;
+      t.tipo = Hud::ItemPanel::Interruptor, t.rotulo = label, t.valor = on(name);
+      if (help) t.ayuda = help;
+      mine(t, name);
+      pon(t, std::string("efx:nf:") + name + tail);
+    };
+    toggle(idioma::tr("Máscara automática"), "auto_mask", idioma::tr("El modelo decide dónde actuar menos, como en el programa de NVIDIA."));
+    toggle(idioma::tr("Conservar el cielo del juego"), "mask_sky", nullptr);
+    toggle(idioma::tr("Menos en las zonas oscuras"), "mask_dark", nullptr);
+    toggle(idioma::tr("Menos en lo que se mueve rápido"), "mask_motion", nullptr);
+    toggle(idioma::tr("Buscar el HUD"), "hud_detect", idioma::tr("En el fotograma terminado, deja sin tocar lo que parece HUD. Puede tomar por HUD un arma en primera persona."));
+    toggle(idioma::tr("Guarda contra estelas"), "ghost_guard", idioma::tr("Después de DLSS y en el fotograma terminado: no reutiliza el cambio donde la imagen se movió."));
+    toggle(idioma::tr("Retener el fotograma"), "hold_frame", idioma::tr("Después de DLSS: cada fotograma espera su propio cambio. Sin estela, con más latencia."));
+
+    Hud::ItemPanel cas;
+    cas.tipo = Hud::ItemPanel::Deslizador, cas.rotulo = idioma::tr("Nitidez");
+    cas.frac = std::max(0.0f, std::min(1.0f, nfctl::number(value("sharpen_cas"), 0.0f)));
+    cas.textoFraccion = neuralFraction1, cas.valorTexto = neuralFraction1(cas.frac), cas.fracDefecto = 0.0f;
+    mine(cas, "sharpen_cas");
+    pon(cas, "efx:nf:sharpen_cas" + tail);
+    slider2(idioma::tr("Claridad"), "clarity_strength", nfctl::number(value("clarity_strength"), 0.0f), idioma::tr("Contraste de los tonos medios sobre el fotograma terminado."));
+
+    Hud::ItemPanel cmp;
+    cmp.tipo = Hud::ItemPanel::Opciones, cmp.rotulo = idioma::tr("Comparar");
+    cmp.opciones = {idioma::tr("Apagado"), idioma::tr("Lado a lado"), idioma::tr("Cortina")};
+    cmp.ayudas = {idioma::tr("La imagen entera con el modelo."),
+                  idioma::tr("El mismo trozo de la imagen dos veces: sin el modelo y con él. Lo pinta Neural Forge en la imagen del juego, así que en 3D los dos ojos ven las mismas mitades."),
+                  idioma::tr("La imagen partida por el divisor: a un lado sin el modelo y al otro con él. En 3D los dos ojos ven el mismo corte.")};
+    cmp.elegido = std::max(0, std::min(2, (int)nfctl::number(value("compare_mode"), 0.0f)));
+    mine(cmp, "compare_mode");
+    pon(cmp, "efx:nf:compare_mode" + tail);
+    if (cmp.elegido != 0) {
+      Hud::ItemPanel dv;
+      dv.tipo = Hud::ItemPanel::Deslizador, dv.rotulo = idioma::tr("Divisor");
+      dv.frac = std::max(0.0f, std::min(1.0f, nfctl::number(value("compare_split"), 0.5f)));
+      dv.textoFraccion = neuralPercent, dv.valorTexto = neuralPercent(dv.frac), dv.fracDefecto = 0.5f;
+      pon(dv, "efx:nf:compare_split" + tail);
+      toggle(idioma::tr("Intercambiar los lados"), "compare_swap", nullptr);
+    }
+  }
+  /* the model: the user's own extraction, where it is and what is missing */
+  {
+    const char *home = std::getenv("HOME"), *data = std::getenv("XDG_DATA_HOME"), *named = std::getenv("SPATIALHUB_NEURAL_MODEL");
+    std::vector<std::string> looked;
+    const neuralmodel::Model m =
+        neuralmodel::find(neuralmodel::candidates("full", home ? home : "", data ? data : "", named ? named : ""), &looked);
+    Hud::ItemPanel i;
+    i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Modelo");
+    char mb[32];
+    std::snprintf(mb, sizeof mb, "%.0f", (double)m.bytes / 1e6);
+    /* one line each: a note of an Info row is not wrapped. The folders go in the help */
+    if (m.whole)
+      i.nota = idioma::trf("Completo: sale de {} {}, {} MB", {m.sourceFile.empty() ? "nvngx_dlssnr.dll" : m.sourceFile, m.build, mb}), i.ayuda = m.dir;
+    else if (m.found)
+      i.nota = idioma::tr("Incompleto: vuelve a extraerlo en Neural Forge (Setup, «Extract from DLL»)."), i.ayuda = m.dir;
+    else
+      i.nota = idioma::tr("Falta. Extráelo de tu propio nvngx_dlssnr.dll en Neural Forge (Setup, «Extract from DLL»)."),
+      i.ayuda = idioma::trf("Se busca en {} y en {}", {looked.empty() ? "" : looked.front(), looked.empty() ? "" : looked.back()});
+    pon(i, "");
+    Hud::ItemPanel legal;
+    legal.tipo = Hud::ItemPanel::Info, legal.rotulo = idioma::tr("El modelo es de NVIDIA");
+    legal.nota = idioma::tr("SpatialHub no lo trae ni lo descarga: lo extraes tú de un archivo tuyo.");
+    pon(legal, "");
+    Hud::ItemPanel risk;
+    risk.tipo = Hud::ItemPanel::Info, risk.rotulo = idioma::tr("Bajo tu responsabilidad");
+    risk.nota = idioma::tr("NVIDIA no da licencia para usar su modelo fuera de su propio programa.");
+    pon(risk, "");
+  }
+}
+
+/* (2.6.22) a click in RENDERIZADO NEURONAL: one change sent to Neural Forge, which checks it. `que` = «name:app» (app empty =
+   all the games) */
+static bool aplicarNeural(const std::string &que, int sub, float frac, bool soltado, std::string *aviso) {
+  const size_t colon = que.find(':');
+  if (colon == std::string::npos) return false;
+  const std::string name = que.substr(0, colon), game = que.substr(colon + 1);
+  if (name == "donde") return false;   /* «En el visor» is not there yet */
+  const nfctl::Saved saved = nfctl::saved(game);
+  std::vector<std::pair<std::string, std::string>> changes;
+  const auto flip = [&](const std::string &n) { changes.push_back({n, nfctl::number(saved.value(n), 0.0f) >= 0.5f ? "0" : "1"}); };
+  if (name == "placement") {
+    if (sub < 0 || sub > 3) return false;
+    changes.push_back({"placement", nfctl::placementWord(sub)});
+  } else if (name == "network" || name == "style" || name == "compare_mode") {
+    if (sub < 0 || sub > (name == "network" ? 1 : 2)) return false;
+    changes.push_back({name, std::to_string(sub)});
+  } else if (name == "passes" || name == "model_interval") {
+    if (sub < 0 || sub > (name == "passes" ? 2 : 3)) return false;
+    changes.push_back({name, std::to_string(sub + 1)});
+  } else if (name == "strength") {
+    if (sub < 0 || sub >= (int)nfctl::strengths().size()) return false;
+    const nfctl::Strength &s = nfctl::strengths()[sub];
+    changes = {{"intensity", nfctl::decimal(s.intensity)}, {"local_tone", nfctl::decimal(s.tone)},
+               {"local_structure", nfctl::decimal(s.structure)}, {"skin_structure", nfctl::decimal(s.skin)}};
+  } else if (name == "scale") {
+    if (sub < 0 || sub >= (int)nfctl::kScales.size()) return false;
+    changes = {{"preupscale_scale", nfctl::decimal(nfctl::kScales[sub])}, {"working_scale", nfctl::decimal(nfctl::kScales[sub])}};
+  } else if (name == "intensity" || name == "local_tone" || name == "local_structure" || name == "clarity_strength") {
+    if (!soltado) return false;
+    changes.push_back({name, neuralFraction2(std::max(0.0f, std::min(1.0f, frac)))});
+  } else if (name == "sharpen_cas") {
+    if (!soltado) return false;
+    changes.push_back({name, neuralFraction1(std::max(0.0f, std::min(1.0f, frac)))});
+  } else if (name == "compare_split") {
+    if (!soltado) return false;
+    changes.push_back({name, nfctl::decimal(std::round(std::max(0.0f, std::min(1.0f, frac)) * 100.0f) / 100.0f)});
+  } else if (name == "enabled" || name == "auto_mask" || name == "mask_sky" || name == "mask_dark" || name == "mask_motion" ||
+             name == "hud_detect" || name == "ghost_guard" || name == "hold_frame" || name == "compare_swap") {
+    flip(name);
+  } else {
+    return false;
+  }
+  for (const auto &[n, v] : changes) {
+    std::string why;
+    if (nfctl::set(game, n, v, &why)) continue;
+    if (aviso) *aviso = idioma::trf("Neural Forge no lo aceptó: {}", {why});
+    return false;
+  }
+  return true;
+}
+
 static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const std::vector<Juego> &juegos) {
   /* (v1.18) in two halves (Rodolfo: «divide the effect space at the bottom half into two parts, in half», «el menu normal
      se queda asi mitad y mitad»): on the left the list's effects with their settings; on the right, adding and the public
@@ -4325,6 +4589,8 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     }
     pon(w, "efx:donde:" + app);
   }
+  /* (2.6.22) the neural rendering of the game, next to where its effects run: for all the games and for each game */
+  if (app.empty() || specificGame) filasNeural(app, specificGame, pon);
   if (specificGame && a.propio) {
     Hud::ItemPanel t;
     t.tipo = Hud::ItemPanel::Boton, t.rotulo = idioma::tr("Volver a los de todos los juegos");
@@ -7112,6 +7378,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (youtubeValues)
     return sub >= 0 && static_cast<size_t>(sub) < youtubeValues->size() && fija(id, (*youtubeValues)[sub]);
   if (id.rfind("reesc:", 0) == 0) return aplicarReescalado(id.substr(6), sub, frac, aviso);   /* (v1.18) the videos' upscaling */
+  if (id.rfind("efx:nf:", 0) == 0) return aplicarNeural(id.substr(7), sub, frac, soltado, aviso);   /* (2.6.22) Neural Forge's settings */
   if (id.rfind("efx:donde:", 0) == 0) {   /* (2.6.20) where a game's effects run: its launch line, as in Integraciones */
     if (sub != 0 && sub != 1) return false;
     const std::string app = id.substr(10);
