@@ -139,6 +139,25 @@ int main() {
             row("efx:nf:placement:730390").elegido == 3 && row("efx:nf:placement:730390").propio, "its own placement, marked as its own");
   check(apply("efx:abrir:*", 0, 0, true) && row("efx:nf:placement:").elegido == 2, "and everybody's is untouched");
 
+  // (2.6.31) Rodolfo: «encender no hacía nada en Neural Forge desde el menú de Efectos». The panel open over the game whose
+  // page it is: its switch is saved as the game's own and goes to the channel of the game that runs as well, by itself
+  // (Neural Forge only puts a game's own change there when the game was opened with settings of its own)
+  prefs::juegoDelPanel("730390");
+  check(apply("efx:abrir:730390", 0, 0, true) && has("efx:nf:enabled:730390"), "the game's page, over the game");
+  const bool wasOn = row("efx:nf:enabled:730390").valor;
+  check(apply("efx:nf:enabled:730390", 0, 0, true) && row("efx:nf:enabled:730390").valor != wasOn && row("efx:nf:enabled:730390").propio && error.empty() &&
+            asked().find(std::string("game-settings set 730390 enabled ") + (wasOn ? "0" : "1") + "\nalone: shmctl set enabled " + (wasOn ? "0" : "1") + "\n") !=
+                std::string::npos,
+        "the game's switch: saved as its own, then the running game's channel alone: " + asked());
+  check(setenv("NFCTL_LIVE_FAILS", "1", 1) == 0 && apply("efx:nf:hold_frame:730390", 0, 0, true) &&
+            error == idioma::tr("Guardado para este juego. El juego abierto lo toma al volver a abrirlo."),
+        "when the channel cannot be reached it is saved all the same, and the notice says when it will count: " + error);
+  unsetenv("NFCTL_LIVE_FAILS");
+  prefs::juegoDelPanel("");
+  check(apply("efx:nf:mask_dark:730390", 0, 0, true) && error.empty() && asked().find("alone: shmctl set mask_dark") == std::string::npos,
+        "a game's page without that game under the panel: saved for its next start, nothing sent to the channel");
+  check(apply("efx:abrir:*", 0, 0, true), "back to everybody's");
+
   // (2.6.25) Integraciones › TARJETA GRÁFICA › «Neural Forge procesa en», with cards and layers this machine need not have
   {
     using namespace launchdecision;

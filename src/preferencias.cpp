@@ -4707,12 +4707,27 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   } else {
     return false;
   }
+  /* (2.6.31) the game that runs has to take it too (neural_forge_ctl.h, change): in a game's page, when the panel is open
+     over that game; in everybody's, when any game runs. And what was sent is logged with its value and whose it is: the
+     row's name alone («efx:nf:placement:») read as if nothing had been sent */
+  const bool running = game.empty() ? !g_juegoDelPanel.empty() || nfctl::status().alive : game == g_juegoDelPanel;
+  bool later = false;
   for (const auto &[n, v] : changes) {
-    std::string why;
-    if (nfctl::set(game, n, v, &why)) continue;
-    if (aviso) *aviso = idioma::trf("Neural Forge no lo aceptó: {}", {why});
-    return false;
+    const nfctl::Done done = nfctl::change(game, n, v, running);
+    const std::string whose = game.empty() ? std::string("for all games") : "as game " + game + "'s own";
+    std::printf("[neural-forge] %s=%s %s: %s\n", n.c_str(), v.c_str(), whose.c_str(),
+                !done.ok ? ("refused: " + done.why).c_str()
+                : done.liveOnly ? "saved, and put in the running game's channel alone"
+                : done.live ? "saved, and live in the game that runs"
+                : running ? "saved, but the running game did not take it" : "saved");
+    std::fflush(stdout);
+    if (!done.ok) {
+      if (aviso) *aviso = idioma::trf("Neural Forge no lo aceptó: {}", {done.why});
+      return false;
+    }
+    later = later || (running && !game.empty() && !done.live);
   }
+  if (later && aviso) *aviso = idioma::tr("Guardado para este juego. El juego abierto lo toma al volver a abrirlo.");
   return true;
 }
 

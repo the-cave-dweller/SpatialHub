@@ -9,7 +9,23 @@
                      `neural-forge-cli game-settings set APPID NAME VALUE` (that game's own). Neural Forge checks the name
                      and the value and says why not;
      - what it does now: `neural-forge-cli shmctl status`, which only looks («# live status», then «# settings»).
-   The command line is found as integ::exesNeuralForge finds it (ODYSSEYVK_NEURAL_FORGE_CLI, its folder in the home, PATH). */
+   The command line is found as integ::exesNeuralForge finds it (ODYSSEYVK_NEURAL_FORGE_CLI, its folder in the home, PATH).
+
+   (2.6.31) A game's own change did not reach the game that runs. Rodolfo: «encender no hacía nada en Neural Forge desde el
+   menú de Efectos». MEASURED in his log of 6 Dec 2026 (Raji, 730390, opened without settings of its own: its layer said
+   «applied the saved settings from config.ini»): nine clicks on «Modelo encendido» in the game's page, each taken by
+   `game-settings set 730390 enabled …` (games.ini changed each time), and the layer went on running the model for every
+   frame («held 194, ran 194»); afterwards `shmctl status` still said enabled=1 with games.ini at enabled=0. Neural Forge's
+   own help says why: a game's own setting is applied when the game starts, and at once only «while the channel holds
+   GAME's settings», which it says with «applied to the live channel» (saidLive). A game that had none when it started runs
+   on the channel of the settings for all games, and `game-settings set` leaves that channel alone.
+   So change(), below, does what the page promises: after the game's own setting is saved, if Neural Forge did not put it in
+   the channel and that game is the one that runs, the same value goes to the channel ALONE (setLive): `shmctl set` with a
+   settings folder of our own, so the user's config.ini, which is everybody's, is not written. MEASURED with Neural Forge's
+   command line 4.7.0 in a home of the test's: that changes the one value in the channel and nothing else of it, even with
+   older values left in that folder. `shmctl set` saves the WHOLE channel, though, so a later change for all games would
+   carry that value into config.ini (measured too): what was put in the channel alone is remembered (Override) and taken
+   off it around such a change. */
 #pragma once
 
 #include <array>
@@ -17,6 +33,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <sstream>
@@ -283,6 +300,25 @@ inline std::string quoted(const std::string &s) {
   return out + "'";
 }
 
+/* (2.6.31) Neural Forge's answer to a game's own change says so when the game that runs took it */
+inline bool saidLive(const std::string &said) { return said.find("applied to the live channel") != std::string::npos; }
+/* config.ini's `shm=`: the channel, when the user moved it (empty = Neural Forge's own place for it) */
+inline std::string channelOf(const std::string &ini) {
+  std::istringstream f(ini);
+  std::string line;
+  while (std::getline(f, line)) {
+    line = trimmed(line);
+    if (line.rfind("shm=", 0) == 0) return trimmed(line.substr(4));
+  }
+  return {};
+}
+/* two values of a setting are the same one: the status and the files say a number where `set` takes a word or a decimal */
+inline bool sameValue(const std::string &name, const std::string &a, const std::string &b) {
+  if (name == "placement" || (name.size() > 10 && name.compare(name.size() - 10, 10, "_placement") == 0)) return placementOf(a) == placementOf(b);
+  const float x = number(a, NAN), y = number(b, NAN);
+  return std::isfinite(x) && std::isfinite(y) ? std::fabs(x - y) < 0.0005f : trimmed(a) == trimmed(b);
+}
+
 /* ---- on this machine ---- */
 
 /* the command line, or empty: Neural Forge is not installed */
@@ -335,19 +371,28 @@ inline Saved saved(const std::string &game) {
   return kept;
 }
 
-/* one change. False and Neural Forge's own words in `why` if it does not take it (or is not installed) */
-inline bool set(const std::string &game, const std::string &name, const std::string &value, std::string *why = nullptr) {
+/* one change. False and Neural Forge's own words in `why` if it does not take it (or is not installed). `said`: everything it
+   answered. `settings`: (2.6.31) a settings folder of our own instead of the user's (setLive) */
+inline bool set(const std::string &game, const std::string &name, const std::string &value, std::string *why = nullptr, std::string *said = nullptr,
+                const std::string &settings = std::string()) {
   const std::string program = cli();
   if (program.empty()) {
     if (why) *why = "neural-forge-cli";
     return false;
   }
   std::string order = "timeout 5 " + quoted(program);
+  if (!settings.empty()) {
+    /* the channel is the user's: the one his config.ini names, or the one the command line finds by itself */
+    order = "env XDG_CONFIG_HOME=" + quoted(settings);
+    if (const std::string channel = channelOf(fileText(configDir() + "/config.ini")); !channel.empty()) order += " NEURAL_FORGE_SHM=" + quoted(channel);
+    order += " timeout 5 " + quoted(program);
+  }
   for (const std::string &a : setArgs(game, name, value)) order += " " + quoted(a);
-  std::string said;
-  const int code = runCapture(order + " 2>&1", said);
+  std::string answer;
+  const int code = runCapture(order + " 2>&1", answer);
   savedStamp() = -10.0;   /* what is shown is read again */
-  if (code != 0 && why) *why = trimmed(said.substr(0, said.find('\n')));
+  if (code != 0 && why) *why = trimmed(answer.substr(0, answer.find('\n')));
+  if (said) *said = answer;
   return code == 0;
 }
 
@@ -369,6 +414,118 @@ inline Status status(double every = 2.0) {
   if (!kept.channel) pulse = Pulse();
   else if (const auto frames = kept.live.find("layer_frames"); frames != kept.live.end()) kept.alive = pulse.look(frames->second, now, kPulseWindow);
   return kept;
+}
+
+/* ---- (2.6.31) a change from a page of the menu, and the game that runs (the header says what was measured) ---- */
+
+/* the settings folder of our own that the live-only changes go through, and where they are remembered: the user's alone */
+inline std::string liveDir() {
+  const char *run = std::getenv("XDG_RUNTIME_DIR");
+  const std::string dir = (run && *run ? std::string(run) : "/tmp/spatialhub-" + std::to_string((long)::getuid())) + "/spatialhub/neural-forge-live";
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  std::filesystem::permissions(dir, std::filesystem::perms::owner_all, ec);
+  return dir;
+}
+/* one value into the channel alone: the game that runs takes it, and config.ini is not written */
+inline bool setLive(const std::string &name, const std::string &value, std::string *why = nullptr) {
+  return set(std::string(), name, value, why, nullptr, liveDir());
+}
+/* what was put in the channel alone: the value everybody has for it, the one the channel was given, and whose game it is */
+struct Override {
+  std::string all, live, game;
+};
+using Overrides = std::map<std::string, Override>;
+inline Overrides overrides() {
+  Overrides out;
+  std::istringstream f(fileText(liveDir() + "/overrides"));
+  std::string line;
+  while (std::getline(f, line)) {
+    std::vector<std::string> field;
+    for (size_t a = 0; a <= line.size();) {
+      const size_t b = std::min(line.find('\t', a), line.size());
+      field.push_back(line.substr(a, b - a));
+      a = b + 1;
+    }
+    if (field.size() == 4 && !field[0].empty()) out[field[0]] = {field[1], field[2], field[3]};
+  }
+  return out;
+}
+inline void keepOverrides(const Overrides &all) {
+  std::ofstream f(liveDir() + "/overrides", std::ios::trunc);
+  for (const auto &[name, o] : all) f << name << '\t' << o.all << '\t' << o.live << '\t' << o.game << '\n';
+}
+/* a value as the files say it, the way `set` takes it (a Placement is a number there and a word here) */
+inline std::string valueWord(const std::string &name, const std::string &value) {
+  return name == "placement" || (name.size() > 10 && name.compare(name.size() - 10, 10, "_placement") == 0) ? std::string(placementWord(placementOf(value))) : value;
+}
+
+struct Done {
+  bool ok = false;         /* Neural Forge took it */
+  bool live = false;       /* and the game that runs has it now */
+  bool liveOnly = false;   /* through the channel alone: Neural Forge keeps a game's own setting for its next start */
+  std::string why;         /* Neural Forge's own words when it did not */
+};
+/* One change from a page of the menu: `game` empty = for all games. `running`: a game runs now and, in a game's page, it is
+   that game (the panel is open over it).
+     for all games   `shmctl set`: saved, and live. What was put in the channel alone is taken off it first, so that it is
+                     not saved with it as everybody's, and goes back afterwards if a game still runs;
+     a game's own    `game-settings set`: saved. If Neural Forge does not say the game took it and it is the one that
+                     runs, the value goes to the channel alone.
+   No value is ever sent empty: Neural Forge would take it for another order's argument */
+inline Done change(const std::string &game, const std::string &name, const std::string &value, bool running) {
+  Done d;
+  if (name.empty() || value.empty()) {
+    d.why = "an empty value";
+    return d;
+  }
+  Overrides kept = overrides();
+  if (game.empty()) {
+    std::vector<std::pair<std::string, std::string>> back;
+    if (!kept.empty()) {
+      const Status channel = status(0.0);
+      for (auto it = kept.begin(); it != kept.end();) {
+        const auto has = channel.settings.find(it->first);
+        bool there = has != channel.settings.end() && sameValue(it->first, has->second, it->second.live);
+        if (there) {
+          /* its game was opened again, and that value is in the channel as the game's own this time: Neural Forge says so
+             when it is given the game's own value once more, and it is not ours to take off */
+          const Values own = parseGame(fileText(configDir() + "/games.ini"), it->second.game);
+          std::string said;
+          if (const auto mine = own.find(it->first);
+              mine != own.end() && set(it->second.game, it->first, valueWord(it->first, mine->second), nullptr, &said) && saidLive(said))
+            there = false;
+        }
+        /* not there: it went with its game (the next one started from what is saved). The very setting this change is for:
+           everybody's new value takes its place. The others come off, and go back only while a game runs */
+        const bool off = there && it->first != name && set(std::string(), it->first, it->second.all);
+        if (off && running) back.push_back({it->first, it->second.live}), ++it;
+        else it = kept.erase(it);
+      }
+    }
+    d.ok = set(std::string(), name, value, &d.why);
+    d.live = d.ok && running;
+    for (const auto &[n, v] : back)
+      if (!setLive(n, v)) kept.erase(n);
+    keepOverrides(kept);
+    return d;
+  }
+  std::string said;
+  d.ok = set(game, name, value, &d.why, &said);
+  if (!d.ok) return d;
+  d.live = saidLive(said);
+  if (d.live) kept.erase(name);
+  else if (running) {
+    /* what everybody has for it, as the channel had it: to put back before a change for all games is saved */
+    const std::string all = kept.count(name) ? kept[name].all : effective(parseSaved(fileText(configDir() + "/config.ini")), {}, name);
+    if (setLive(name, value)) {
+      d.live = d.liveOnly = true;
+      if (sameValue(name, all, value)) kept.erase(name);
+      else kept[name] = {all, value, game};
+    }
+  }
+  keepOverrides(kept);
+  return d;
 }
 
 } // namespace nfctl

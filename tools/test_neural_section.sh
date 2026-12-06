@@ -16,6 +16,7 @@ libs=$(ninja -C "$build" -t commands spatialhub-panel | tail -1 | sed 's/.* -o s
 (cd "$build" && c++ -O1 -o "$scratch/test" "$scratch/test.o" $objects $libs)
 export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/home/.config" XDG_STATE_HOME="$scratch/home/.local/state" XDG_DATA_HOME="$scratch/home/.local/share"
 export XDG_RUNTIME_DIR="$scratch/run" ODYSSEYVK_NEURAL_FORGE_CLI="$scratch/fake cli" NFCTL_FIXTURE="$scratch/asked" ODYSSEYVK_IDIOMA="${ODYSSEYVK_IDIOMA:-es}"
+export NFCTL_USER_CONFIG="$XDG_CONFIG_HOME"
 export ODYSSEYVK_NEURAL_FORGE_POLL=0 ODYSSEYVK_NEURAL_FORGE_LAYER=-   # each fill looks at Neural Forge again; no layer of this machine's
 mkdir -p "$XDG_CONFIG_HOME/neural-forge" "$XDG_STATE_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
@@ -28,7 +29,10 @@ cat > "$ODYSSEYVK_NEURAL_FORGE_CLI" <<'CLI'
 # its settings are the channel's. The test bends it: NFCTL_STILL=1 a game that closed (its values stay, the counter stands
 # still), NFCTL_STATE its state whatever was set, NFCTL_GAME_PLACEMENT a game with a Placement of its own, NFCTL_REASON
 # Neural Forge's own sentence.
+# (2.6.31) NFCTL_LIVE_FAILS=1: it refuses a change that comes with a settings folder other than the user's (the live-only one).
 ini="$XDG_CONFIG_HOME/neural-forge/config.ini"
+mkdir -p "$XDG_CONFIG_HOME/neural-forge"
+[ "$XDG_CONFIG_HOME" = "$NFCTL_USER_CONFIG" ] && whose= || whose='alone: '
 if [ "$1 $2" = "shmctl status" ]; then
   looks=$(cat "$XDG_RUNTIME_DIR/nf-looks" 2>/dev/null || echo 10)
   [ "${NFCTL_STILL:-0}" = 1 ] || looks=$((looks + 1))
@@ -42,7 +46,8 @@ if [ "$1 $2" = "shmctl status" ]; then
   exit 0
 fi
 [ "${NFCTL_REFUSE:-0}" = 1 ] && { echo "shmctl set: no"; exit 1; }
-echo "$*" >> "$NFCTL_FIXTURE"
+[ -n "$whose" ] && [ "${NFCTL_LIVE_FAILS:-0}" = 1 ] && { echo "shmctl set: no channel"; exit 1; }
+echo "$whose$*" >> "$NFCTL_FIXTURE"
 if [ "$1 $2" = "game-settings set" ]; then
   case "$4=$5" in placement=auto) v=0 ;; placement=before) v=1 ;; placement=upscaled) v=2 ;; placement=present) v=3 ;; *) v=$5 ;; esac
   printf '[%s]\nset_%s=%s\n' "$3" "$4" "$v" >> "$XDG_CONFIG_HOME/neural-forge/games.ini"
