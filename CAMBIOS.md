@@ -18,6 +18,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - La capa añade al dispositivo del juego lo que pide el complemento estructura por estructura (la 2.7.0 dejaba fuera toda la cadena si el juego ya pasaba una).
 - El complemento se instala con una sola orden, sin sudo ni compilar: `curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh` descarga la versión publicada de su repositorio, comprueba su suma, la deja en `~/.local/share/spatialhub/plugins/neural` y busca el modelo (o dice en una frase dónde poner tu `nvngx_dlssnr.dll`). La fila «cómo conseguirlo» del menú copia esa orden. `install.sh --remove` lo quita.
 
+### La red también en el visor: escritorio, vídeos y cualquier juego
+
+- Con el complemento 0.3.0 (su módulo `viewer.so`), el visor puede pasar la red por el cuadro terminado que captura: el escritorio (Full 3D), los vídeos y cualquier juego, tenga DLSS o no. Va antes de los efectos, de la generación de cuadros y del entrelazado, así que los dos ojos salen de la misma imagen retocada y Weft genera a partir de ella: una pasada por cuadro real, ninguna por cuadro generado.
+- Usa el flujo óptico de Weft como vectores de movimiento para el historial (en el escritorio, quieto donde no hay movimiento), y la profundidad del visor como máscara opcional de lo lejano (`far_mask`).
+- Ajustes y perfiles propios para el escritorio y los vídeos (`[desktop]`, `[video]`), aparte de los de cada juego; en la página de un juego, «Dónde corre» ofrece «En el visor». Al encenderlo por primera vez empieza a media resolución.
+- **Nunca dos veces sobre la misma imagen**: si dentro del juego ya actúa nuestro renderizado o Neural Forge, la pasada del visor se aparta sola y vuelve cuando termina. Apagado no cuesta nada, y en un escritorio quieto solo corre cuando algo cambia.
+- Medido en el visor real con la RTX 4090 sobre una imagen de 3840×2160: 28 ms con la red a tamaño completo, 14 ms a 0,667, 8 ms a 0,5 y 5 ms a 0,333; un vídeo 4K de 24 cuadros va a tamaño completo sin perder ninguno. Detalle en `docs/DESIGN.md` del complemento, sección 14.
+
 ### Aspectos con nombre y todos sus valores
 
 - La página de nuestro renderizador enseña todos los valores del aspecto: «Tono local» y «Estructura local» como deslizadores, igual que en Neural Forge (al mover uno, «Fuerza» deja de marcar un preajuste), y un grupo plegado **Tono y color** con «Sombras», «Contraste», «Saturación», «Calidez» y «Color del modelo». Con todo en su sitio la imagen es la de antes, bit a bit.
