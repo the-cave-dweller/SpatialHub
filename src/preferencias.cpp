@@ -4854,8 +4854,9 @@ std::string g_foveaScreen;
 double g_foveaScreenCm[2] = {0.0, 0.0};
 bool g_foveaScreen3D = false;
 /* this screen's settings, with its size filled in from its EDID when the user never set one */
-static neuralfovea::Settings foveaSettings() {
-  neuralfovea::Settings f = neuralfovea::read(g_foveaScreen);
+/* `scope`: the page's (neural_fovea.h: "" every game, "app:<id>" one game, "sec:<section>" a page of the viewer) */
+static neuralfovea::Settings foveaSettings(const std::string &scope = std::string()) {
+  neuralfovea::Settings f = neuralfovea::readScope(scope, g_foveaScreen);
   if (f.panelCm[0] <= 0.0f && g_foveaScreenCm[0] > 0.0) f.panelCm[0] = (float)g_foveaScreenCm[0], f.panelCm[1] = (float)g_foveaScreenCm[1];
   return f;
 }
@@ -4999,8 +5000,8 @@ template <class Pon> static void neuralIntervalDetail(Pon &&pon, bool viewer) {
    «que sea sencilla de entender»: the switch, what the area follows, its size with what each one saves and the way back to the
    recommended one; the rest under «Avanzado», right there. `on`, `ms`, `share`: what the game's or the viewer's pass measures now
    (`on` empty: nothing runs) */
-template <class Pon> static void filasFoveado(Pon &&pon, const std::string &on, double ms, double share) {
-  const neuralfovea::Settings f = foveaSettings();
+template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scope, const std::string &on, double ms, double share) {
+  const neuralfovea::Settings f = foveaSettings(scope);
   const bool camera = foveaCamera(f);
   double cm[2];
   foveaPanelCm(cm, f);
@@ -5014,7 +5015,7 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &on, 
   Hud::ItemPanel sw;
   sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Detalle donde miras"), sw.valor = f.on;
   sw.ayuda = idioma::trf("La red trabaja completa donde miras y más ligera hacia los lados: ahorra {} %", {std::to_string(saving)});
-  pon(sw, "efx:nf:fov_on:");
+  pon(sw, "efx:nf:fov_on:" + scope);
   if (!f.on) return;
   /* what the area follows: the head only where a camera can follow it; without one, never asked for */
   Hud::ItemPanel fo;
@@ -5034,7 +5035,7 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &on, 
     fo.elegido = follow == neuralfovea::Middle ? 1 : 0;
   }
   fo.ayuda = fo.ayudas[(size_t)fo.elegido];
-  pon(fo, camera ? "efx:nf:fov_follow3:" : "efx:nf:fov_follow2:");
+  pon(fo, std::string(camera ? "efx:nf:fov_follow3:" : "efx:nf:fov_follow2:") + scope);
   /* (2.7.9) three strengths, Rodolfo: «Ligero», «Moderado», «Intenso»: the area large, medium or small around the size
      recommended for this screen, each with what it saves here and, on hovering, what it measured (Raji after DLSS at 4K on
      an RTX 4090, the viewer at 4K on an RTX 5080: plugin 0.4.0, docs/DESIGN.md section 17) */
@@ -5052,7 +5053,7 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &on, 
   }
   sz.elegido = 2 - std::max(0, std::min(2, f.size));
   sz.ayuda = sz.ayudas[(size_t)sz.elegido];
-  pon(sz, "efx:nf:fov_size:");
+  pon(sz, "efx:nf:fov_size:" + scope);
   /* and finer, for this monitor: 50 % to 200 % of the recommended size, with the arrow back to it */
   Hud::ItemPanel sc;
   sc.tipo = Hud::ItemPanel::Deslizador, sc.rotulo = idioma::tr("Tamaño del área");
@@ -5067,12 +5068,12 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &on, 
   };
   sc.valorTexto = sc.textoFraccion(sc.frac);
   sc.ayuda = idioma::tr("El tamaño del área en esta pantalla; 100 % es el recomendado por su tamaño y su forma. Se guarda para este monitor.");
-  pon(sc, "efx:nf:fov_scale:");
+  pon(sc, "efx:nf:fov_scale:" + scope);
   if (std::fabs(f.scale - 1.0f) > 0.005f) {
     Hud::ItemPanel rc;
     rc.tipo = Hud::ItemPanel::Boton, rc.rotulo = idioma::tr("Tamaño recomendado"), rc.valorTexto = idioma::tr("Recomendado"), rc.rowAction = true;
     rc.ayuda = idioma::tr("Vuelve al tamaño recomendado para esta pantalla.");
-    pon(rc, "efx:nf:fov_recommended:");
+    pon(rc, "efx:nf:fov_recommended:" + scope);
   }
   if (!on.empty() && on != "off") {
     Hud::ItemPanel m;
@@ -5095,7 +5096,7 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &on, 
     Hud::ItemPanel wc;
     wc.tipo = Hud::ItemPanel::Interruptor, wc.nested = true, wc.rotulo = idioma::tr("Usar una webcam"), wc.valor = f.webcam;
     wc.ayuda = idioma::tr("Para que el área siga tu cabeza en una pantalla sin la cámara del monitor 3D. Solo se abre con un juego en marcha y esta opción puesta.");
-    pon(wc, "efx:nf:fov_webcam:");
+    pon(wc, "efx:nf:fov_webcam:" + scope);
   }
   Hud::ItemPanel q;
   q.tipo = Hud::ItemPanel::Deslizador, q.nested = true, q.rotulo = idioma::tr("Calidad de los lados");
@@ -5103,11 +5104,11 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &on, 
   q.textoFraccion = [](float fr) { return std::to_string((int)std::lround((0.25f + 0.65f * std::max(0.0f, std::min(1.0f, fr))) * 100.0f)) + " %"; };
   q.valorTexto = q.textoFraccion(q.frac);
   q.ayuda = idioma::tr("Cuánto detalle pone la red entre el área y los bordes: más, menos ahorro.");
-  pon(q, "efx:nf:fov_contour:");
+  pon(q, "efx:nf:fov_contour:" + scope);
   Hud::ItemPanel ov;
   ov.tipo = Hud::ItemPanel::Interruptor, ov.nested = true, ov.rotulo = idioma::tr("Ver las zonas"), ov.valor = f.overlay;
   ov.ayuda = idioma::tr("Tiñe la imagen: verde el área completa, amarillo los lados, rojo donde la red no pasa. Para ajustar el tamaño.");
-  pon(ov, "efx:nf:fov_overlay:");
+  pon(ov, "efx:nf:fov_overlay:" + scope);
 }
 
 /* «MODELOS»: folded until asked for. Models installed, import, download. One of these per page of the neural tab */
@@ -5493,7 +5494,7 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
   far.fracDefecto = 0.0f;
   far.ayuda = idioma::tr("Con el mapa de profundidad del visor: lo que queda más lejos que este punto (el cielo, el fondo de pantalla) no se retoca. En 0, todo se retoca.");
   pon(far, "efx:nf:nv_far" + tail);
-  filasFoveado(pon, now.found && s.enabled ? now.foveated : std::string(), now.networkMs, now.foveatedShare);   /* (2.7.9) */
+  filasFoveado(pon, "sec:" + section, now.found && s.enabled ? now.foveated : std::string(), now.networkMs, now.foveatedShare);   /* (2.7.9) */
   if (measured && now.content == (content == neuralviewer::Desktop ? "desktop" : content == neuralviewer::Video ? "video" : "game")) {
     Hud::ItemPanel each;
     each.tipo = Hud::ItemPanel::Info, each.rotulo = idioma::tr("La red en la tarjeta");
@@ -5918,7 +5919,8 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
       pon(every, "efx:nf:own_interval" + tail);
       neuralIntervalDetail(pon, false);
     }
-    filasFoveado(pon, gameNow.found && pg.network == "ready" ? pg.foveated : std::string(), pg.networkMs, pg.foveatedShare);   /* (2.7.9) */
+    filasFoveado(pon, specificGame && !app.empty() ? "app:" + app : std::string(), gameNow.found && pg.network == "ready" ? pg.foveated : std::string(), pg.networkMs,
+                 pg.foveatedShare);   /* (2.7.9) a game's own page (and the column over it) keeps its own */
     /* what it costs, measured in the game that runs */
     if (gameNow.found && pg.network == "ready") {
       Hud::ItemPanel each;
@@ -6506,7 +6508,8 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   }
   /* (2.7.9) «Detalle donde miras»: one choice for every game and the viewer, this monitor's size apart (neural_fovea.h) */
   if (name.rfind("fov_", 0) == 0) {
-    neuralfovea::Settings f = foveaSettings();
+    const std::string &scope = game;   /* the page's: every game, one game, or a page of the viewer */
+    neuralfovea::Settings f = foveaSettings(scope);
     if (name == "fov_on") f.on = !f.on;
     else if (name == "fov_follow3" || name == "fov_follow2") {
       if (sub < 0 || sub > (name == "fov_follow3" ? 2 : 1)) return false;
@@ -6525,7 +6528,19 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     } else if (name == "fov_overlay") f.overlay = !f.overlay;
     else return false;
     std::string why;
-    if (!neuralfovea::write(f, g_foveaScreen, &why) || !neuralfovea::apply(f, foveaCamera(f), &why)) {
+    /* a viewer's page never written before starts from its own look (as its switch does), off, before these lines go in */
+    if (scope.rfind("sec:", 0) == 0) {
+      const std::string section = scope.substr(4);
+      const neuralviewer::Settings v = neuralviewer::read(section);
+      if (!v.own) {
+        neuralviewer::Settings start = neuralviewer::screenOf(section).empty()
+                                           ? neuralviewer::starting(neuralViewerContentOf(section))
+                                           : neuralviewer::startingOn(neuralViewerContentOf(section), g_neuralScreenW, g_neuralScreenH);
+        start.enabled = false;
+        neuralviewer::write(section, start);
+      }
+    }
+    if (!neuralfovea::writeScope(scope, f, foveaCamera(f), g_foveaScreen, &why)) {
       if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
       return false;
     }
@@ -6602,14 +6617,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     }
     std::string why;
     /* (2.7.7) the other screens keep their switches: which one runs is decided while the viewers run (neural_viewer_host.h) */
-    if (neuralviewer::write(section, v, &why)) {
-      /* (2.7.9) a viewer section made just now gets «Detalle donde miras» too */
-      if (name == "nv_enabled" && v.enabled) {
-        const neuralfovea::Settings f = foveaSettings();
-        neuralfovea::apply(f, foveaCamera(f));
-      }
-      return true;
-    }
+    if (neuralviewer::write(section, v, &why)) return true;
     if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
     return false;
   }

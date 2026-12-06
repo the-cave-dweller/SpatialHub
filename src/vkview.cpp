@@ -5603,7 +5603,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     fo.set.sampleGaze = gazeProbe || gazeOn;
     fo.set.sampleHeadAngles = opts.desktop && deskOptions.angularMotion;
     /* (2.7.9) «Detalle donde miras» following the head wants where it points, in a game or the viewer */
-    if (neuralfovea::wantsHead(std::string()) || neuralfovea::wantsHead(std::getenv("SteamAppId") ? std::getenv("SteamAppId") : ""))
+    if (neuralfovea::wantsHead("*"))
       fo.set.sampleHeadAngles = true;
 #endif
     /* ODYSSEYVK_EURO: "0" turns the One-Euro off (`suavizado`'s exponential comes back); "MIN;BETA" with a decimal comma or

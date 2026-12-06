@@ -10,11 +10,12 @@ Pide el complemento SpatialHub Neural 0.4.0.
 ### Detalle donde miras (Efectos › Renderizado neuronal)
 
 - Un grupo nuevo, plegado, en la página del juego y en las del visor: un interruptor, apagado de entrada. Encendido, la red trabaja entera en un área de la pantalla y cada vez más ligera hacia los lados; en los bordes no pasa y la imagen queda como llega. El paso entre una cosa y otra es una caída suave y ancha, sin línea ni escalón.
+- Lo que cambies en la página de un juego (o en la columna encima de él) queda para ese juego, al momento; los demás juegos siguen con lo general, y el escritorio y los vídeos tienen lo suyo en sus páginas del visor.
 - «Sigue»: «Tu cabeza» si hay una cámara que la siga (la del monitor 3D, o una webcam si la permites), «Movimiento» (va hacia lo que se mueve por su cuenta en la imagen; sin nada que se mueva, al centro) o «Centro». Sin cámara funciona igual y nunca pide una: en un monitor normal la opción de partida es «Movimiento».
-- «Tamaño del área»: Pequeña, Media o Grande, cada una con lo que ahorra en tu pantalla. «Ajuste del tamaño» lo afina de 50 % a 200 % del recomendado para el tamaño y la forma de la pantalla (16:9, 21:9 o 32:9), y «Recomendado» lo devuelve. Se guarda para cada monitor.
+- «Ahorro»: Ligero, Moderado o Intenso, cada uno con lo que ahorra en tu pantalla y, al pasar por encima, lo medido. Debajo, «Tamaño del área» lo afina de 50 % a 200 % del recomendado para el tamaño y la forma de la pantalla (16:9, 21:9 o 32:9), y «Recomendado» lo devuelve (solo en la página donde lo pulsas). Lo general se guarda para cada monitor.
 - «Avanzado», ahí mismo: usar una webcam en una pantalla sin la cámara del monitor 3D, la calidad de los lados y «Ver las zonas», que tiñe el área, los lados y los bordes para ajustarlos.
 - Con el juego o el visor en marcha, «Medido» dice en qué parte de los píxeles corre la red y lo que tarda.
-- Medido en Raji después de DLSS, a 4K en la RTX 4090: la red pasa de 30,6 ms a 15,5 (Pequeña), 19,5 (Media) o 25,0 ms (Grande), y el juego de 24 a 37, 33 o 27 cuadros por segundo. En el visor a 4K, de 8,1 ms a 4,1, 5,0 o 6,1.
+- Medido en Raji después de DLSS, a 4K en la RTX 4090: la red pasa de 30,6 ms a 15,5 (Intenso), 19,5 (Moderado) o 25,0 ms (Ligero), y el juego de 24 a 37, 33 o 27 cuadros por segundo (Intenso, Moderado, Ligero). En el visor a 4K, de 8,1 ms a 4,1, 5,0 o 6,1.
 - El área se mueve solo con un giro claro de la cabeza, y al moverse no se pierde lo que la red ya tenía hecho (sin parpadeo de más).
 
 ### La cabeza, para todo el programa

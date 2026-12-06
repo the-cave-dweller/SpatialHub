@@ -5,12 +5,12 @@
    opción», «que sea sencilla de entender». The network runs whole around one area of the picture and lighter towards the
    sides, and not at the far edges; the area follows the head (a camera), what moves in the picture, or stays in the middle.
 
-   One choice for every game and for the viewer, kept in ~/.config/spatialhub/foveated.conf: whether it is on, what the area
-   follows, its size and the ring's quality, the zones drawn over the picture, and whether a webcam may be opened on a screen
-   without the 3D monitor's camera. What depends on the screen (the area's own size, the screen's size in centimetres) is kept
-   per monitor, by its EDID, in a `[monitor:KEY]` section. Each change is written to the plugin's settings file as
-   `foveated*` lines in [default] (every game) and in the viewer's [desktop], [video] and [viewer]: the plugin reads them
-   within a second, the game running or not.
+   A general choice for every game, kept in ~/.config/spatialhub/foveated.conf (whether it is on, what the area follows, its
+   strength and the ring's quality, the zones drawn over the picture, and whether a webcam may be opened on a screen without
+   the 3D monitor's camera; per monitor, by its EDID, in a `[monitor:KEY]` section, the area's own size and the screen's size
+   in centimetres) and written as `foveated*` lines in the plugin's [default]. A game changed on its own page (or in the
+   column over it) gets the lines in its own section, and the viewer's pages (desktop, videos, games in the viewer) have
+   their own: see «pages» below. The plugin reads them within a second, the game running or not.
 
    The size of the area: three strengths, «Ligero», «Moderado» and «Intenso» (cones of 30°, 25° and 20° around where it points,
    rings out to 56°, 45° and 36°), and
@@ -189,53 +189,95 @@ inline neuralown::Lines pluginLines(const Settings &s, bool camera) {
   return l;
 }
 
-/* into the plugin's settings file: [default] and the viewer's three base sections, which every game, screen and viewer page
-   inherits. A section of a game or a screen that says a `foveated*` line of its own keeps it */
-inline bool apply(const Settings &s, bool camera, std::string *err = nullptr) {
+/* ---- pages ----
+   Rodolfo: a change made for one game is that game's; the other games keep the general one, and the desktop and videos their
+   own. A page is a SCOPE: "" the general one (every game: [default], and this file for the monitor's size), "app:<id>" one
+   game ([<id>], read live by its layer), "sec:<section>" one of the viewer's pages ([desktop], [video], [viewer],
+   [viewer:<id>], each maybe @screen), whose lines the viewer hands its module with their inheritance */
+
+/* a page's `foveated*` lines over `s` */
+inline void take(Settings &s, const neuralown::Lines &lines) {
+  for (const auto &[k, v] : lines) {
+    const float n = (float)std::atof(v.c_str());
+    if (k == "foveated") s.on = v == "1";
+    else if (k == "foveated_follow") s.follow = v == "head" ? Head : v == "middle" ? Middle : Motion;
+    else if (k == "foveated_size") s.size = v == "small" ? 0 : v == "large" ? 2 : 1;
+    else if (k == "foveated_scale") s.scale = std::max(0.5f, std::min(2.0f, n));
+    else if (k == "foveated_contour") s.contour = std::max(0.25f, std::min(0.9f, n));
+    else if (k == "foveated_overlay") s.overlay = v == "1";
+  }
+}
+inline neuralown::Lines sectionLines(const std::string &text, const std::string &name) {
+  for (const neuralown::Section &sec : neuralown::sections(text))
+    if (sec.name == name) return sec.lines;
+  return {};
+}
+/* what a page shows: the general settings, then a game's own lines; a viewer's page starts from nothing of the games' */
+inline Settings readScope(const std::string &scope, const std::string &monitor) {
+  Settings s = read(monitor);
+  if (scope.empty()) return s;
+  std::string text;
+  neuralown::readFile(neuralown::configPath(), &text);
+  if (scope.rfind("app:", 0) == 0) {
+    take(s, sectionLines(text, scope.substr(4)));
+  } else if (scope.rfind("sec:", 0) == 0) {
+    Settings page;
+    page.webcam = s.webcam, page.scale = s.scale, page.panelCm[0] = s.panelCm[0], page.panelCm[1] = s.panelCm[1];
+    take(page, neuralviewer::linesOf(text, scope.substr(4)));
+    return page;
+  }
+  return s;
+}
+/* a page's settings into the plugin's file (and, for the general page, this file): only that page's section */
+inline bool writeScope(const std::string &scope, const Settings &s, bool camera, const std::string &monitor, std::string *err = nullptr) {
+  /* the general page's settings are this file's; another page changes in it only the webcam, which is everybody's */
+  Settings general = scope.empty() ? s : read(monitor);
+  general.webcam = s.webcam;
+  if (!write(general, monitor, err)) return false;
   std::string text;
   neuralown::readFile(neuralown::configPath(), &text);
   std::vector<neuralown::Section> all = neuralown::sections(text);
-  const neuralown::Lines lines = pluginLines(s, camera);
-  for (const char *name : {"default", neuralviewer::kSections[neuralviewer::Desktop], neuralviewer::kSections[neuralviewer::Video],
-                           neuralviewer::kSections[neuralviewer::Game]}) {
-    neuralown::Section *sec = nullptr;
-    for (neuralown::Section &x : all)
-      if (x.name == name) sec = &x;
-    if (!sec) {
-      /* off: no section is made only to say so; and a viewer's section is made by its own switch, which starts it from its
-         own look (neuralviewer::starting): the panel applies these lines again after it */
-      if (!s.on || std::string(name) != "default") continue;
-      all.push_back({name, {}});
-      sec = &all.back();
-    }
-    for (const auto &[k, v] : lines) {
-      bool found = false;
-      for (auto &kv : sec->lines)
-        if (kv.first == k) kv.second = v, found = true;
-      if (!found) sec->lines.push_back({k, v});
-    }
+  const std::string name = scope.empty() ? std::string("default") : scope.substr(4);
+  neuralown::Section *sec = nullptr;
+  for (neuralown::Section &x : all)
+    if (x.name == name) sec = &x;
+  if (!sec) {
+    all.push_back({name, {}});
+    sec = &all.back();
+  }
+  for (const auto &[k, v] : pluginLines(s, camera)) {
+    bool found = false;
+    for (auto &kv : sec->lines)
+      if (kv.first == k) kv.second = v, found = true;
+    if (!found) sec->lines.push_back({k, v});
   }
   std::string out = "# SpatialHub · plugin «neural»: own neural rendering inside the game (Efectos › Renderizado neuronal).\n"
                     "# [default] holds for every game; [appid] is a game's own. Read by the layer once a second.\n";
-  for (const neuralown::Section &sec : all) {
-    out += "\n[" + sec.name + "]\n";
-    for (const auto &[k, v] : sec.lines) out += k + " = " + v + "\n";
+  for (const neuralown::Section &x : all) {
+    out += "\n[" + x.name + "]\n";
+    for (const auto &[k, v] : x.lines) out += k + " = " + v + "\n";
   }
   return neuralown::writeWhole(out, err);
 }
 
-/* whether the game being launched wants a head followed: the plugin's lines for it say so */
+/* whether the game being launched wants a head followed: the plugin's lines for it say so. `app` "*": any page at all (the
+   viewer, which shows the desktop, videos and games) */
 inline bool wantsHead(const std::string &app) {
   std::string text;
   neuralown::readFile(neuralown::configPath(), &text);
-  bool on = false, head = false;
-  for (const neuralown::Section &sec : neuralown::sections(text))
-    if (sec.name == "default" || (!app.empty() && sec.name == app))
-      for (const auto &[k, v] : sec.lines) {
-        if (k == "foveated") on = v == "1";
-        else if (k == "foveated_follow") head = v == "head";
-      }
-  return on && head;
+  bool on = false, head = false, any = false;
+  for (const neuralown::Section &sec : neuralown::sections(text)) {
+    const bool mine = sec.name == "default" || (!app.empty() && sec.name == app);
+    if (!mine && app != "*") continue;
+    bool secOn = app == "*" ? false : on, secHead = app == "*" ? false : head;
+    for (const auto &[k, v] : sec.lines) {
+      if (k == "foveated") secOn = v == "1";
+      else if (k == "foveated_follow") secHead = v == "head";
+    }
+    if (app == "*") any = any || (secOn && secHead);
+    else on = secOn, head = secHead;
+  }
+  return app == "*" ? any : on && head;
 }
 
 }  // namespace neuralfovea
