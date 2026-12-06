@@ -31,6 +31,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - El cuadro de FPS contaba la mitad («llegan 86–89» con 72 de verdad y unos 76 generados): el cuadro de verdad que se enseña mientras llega el flujo de la otra tarjeta no se contaba, y es la única vez que se ve. El registro `[fg-video]` dice ahora cuadros que llegan, generados y distintos en pantalla, contados al presentar.
 - Medido después (distintos en pantalla por segundo, con el juego a ~72): Mailbox x2 ~131, x4 ~150; «Justo a tiempo» x2 ~138, x4 ~158; con ShaderBeam encendido o apagado, igual. x3 y x4 se ven igual a 165 Hz: el menú lo dice («x2 ya llena la pantalla» o «x3…») con una línea abajo que explica por qué.
 
+### Neural Forge se abre solo, en segundo plano, con los juegos que lo usan
+
+- Rodolfo: «Neural Forge suele exigir tener la ventana activa para correr; si un usuario no lo ha abierto, que se abra la ventana en el fondo». Al lanzar un juego con Neural Forge, si su app no está abierta, `spatialhub game` la abre desde su AppImage (su entrada de escritorio), fuera del entorno del juego y del de gamescope.
+- En KDE, una regla de KWin de SpatialHub abre su ventana **minimizada y sin quitarle el foco al juego**, así que no lo tapa ni tapa la sesión Full 3D; la regla se quita a los 25 segundos, y un Neural Forge que abras tú después sale como siempre. Fuera de KDE se abre sin más.
+- Se abre por el gestor de servicios del usuario (`systemd-run --user`) para que no quede colgado del juego: Steam no lo cuenta como parte del juego y no lo cierra al salir. Sin systemd, desligado en una sesión propia. Queda abierto al cerrar el juego: es tu app. Nunca se abre dos veces.
+- Medido con Neural Forge 4.7.0: el modelo corre en su capa dentro del juego también sin la app abierta. Lo que hace la app al abrirse es poner al día su capa y su envoltorio de NGX tras actualizar el AppImage; y en su ventana están la tecla, el estado y los ajustes.
+- Integraciones › PARÁMETROS, debajo de `NEURAL_FORGE_ENABLE`: **Abrir Neural Forge en segundo plano**, encendido de serie, para todos los juegos (`nf_app_background` en `serve.conf`).
+
 ## Versión 2.7.0 · Efectos en dos pestañas (shader y renderizado neuronal), el renderizado neuronal propio como complemento, perfiles con nombre y una sola raya para comparar
 
 ### Efectos, en dos pestañas por tipo
