@@ -4776,6 +4776,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     const bool byItself = wv.hazEncendido() && wv.hazAjustes().porSiSolo();
     bool bien = real && fgVideo.preparar(dev, real->w, real->h, fgVideoMult, formato, &efg, byItself ? haz::kMostMade : 0, fgEngine, fgFill);
     const std::vector<float> made = wv.hazPuesto() && byItself && wv.hazDrive().made ? haz::madeTimes(wv.hazDrive().into, wv.hazDrive().each) : std::vector<float>();
+    /* (2.7.5) over a video, a frame that is the same picture as the one before is not a real frame (fgvideo.h) */
+    fgVideo.watchRepeats(!fgOverGame && !wv.hazEncendido());
     if (bien) bien = fgVideo.nuevoReal(*real, glfwGetTime(), &efg, made.empty() ? nullptr : &made, capture);
     if (!bien) {
       fgVideoRoto = true;
@@ -6154,10 +6156,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (2.6.31) what is said: when it stands down and comes back, once each, and the refreshes missed together, not one line
            for each (MEASURED on 6 Dec 2026: 5420 lines in three and a half minutes) */
         if (const int change = fgJit.changed(); change > 0) {
-          std::printf("[weft] just in time: stood down: %s (a turn takes %.2f ms, a refresh lasts %.2f ms), so the turns go as in plain FIFO "
-                      "(looked at again once the work has fitted for %.0f s)\n",
+          /* (2.7.5) and what the turns that take a real frame take, apart from the others */
+          std::printf("[weft] just in time: stood down: %s (a turn takes %.2f ms: %.2f with a real frame, %.2f without; a refresh lasts %.2f ms), so the "
+                      "turns go as in plain FIFO (looked at again once the work has fitted for %.0f s)\n",
                       fgJit.downForLate() ? "its pictures reach the screen a refresh late even when the turn starts at once" : "a turn's work does not fit in a refresh",
-                      fgJit.budget() * 1000.0, period * 1000.0, fgJit.holdNow());
+                      fgJit.budget() * 1000.0, fgJit.highOf(true) * 1000.0, fgJit.highOf(false) * 1000.0, period * 1000.0, fgJit.holdNow());
           std::fflush(stdout);
         } else if (change < 0) {
           std::printf("[weft] just in time: back: a turn takes %.2f ms of the %.2f ms of a refresh\n", fgJit.budget() * 1000.0, period * 1000.0);
@@ -9029,7 +9032,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static bool capped = false;
         static const char *noCap = entornoOdyssey("ODYSSEYVK_WEFT_NO_CAP");   /* batches past the refresh, to compare */
         asked.realFps = fgEngine == FgVideo::Engine::Weft ? g_realPerSec : 0.0f, asked.hz = noCap && noCap[0] == '1' ? 0.0 : g_hzPanel, asked.capped = capped;
-        const fgpacing::Route routed = fgpacing::route(asked);
+        fgpacing::Route routed = fgpacing::route(asked);
+        /* (2.7.5) and only when two looks in a row (4 s) say so: a source on the edge does not go back and forth with each one.
+           A source not measured (0) keeps it as it was */
+        static int capLooks = 0;
+        if (routed.capped != capped && routed.multiplier && ++capLooks < 2) asked.realFps = 0.0f, routed = fgpacing::route(asked);
+        else capLooks = 0;
         if (routed.capped != capped && routed.multiplier) {
           if (routed.capped)
             std::printf("[weft] x%d at %.1f real frames is %.0f pictures a second, the %.0f Hz screen takes %.0f: filling to the refresh instead, every refresh "
@@ -9108,7 +9116,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           else
             std::printf("[fg-video] %s\n", quiere ? ("x" + std::to_string(quiere)).c_str() : "apagada");
           std::fflush(stdout);
-          if (!quiere || engine != fgEngine || fill != fgFill) fgVideo.cerrar(), wv.setFuenteGenerada(VK_NULL_HANDLE);
+          /* (2.7.5) Weft goes from batches to filling and back in place (FgVideo::switchFill), at its next real frame: it was
+             closed and opened again, 161 times in 25 minutes of a video, each one a turn of 35 to 65 ms */
+          if (!quiere || engine != fgEngine || (fill != fgFill && engine != FgVideo::Engine::Weft)) fgVideo.cerrar(), wv.setFuenteGenerada(VK_NULL_HANDLE);
           fgVideoMult = quiere, fgEngine = engine, fgOverGame = overGame, fgFill = fill, fgEvery = every;
           fgVideoRoto = false;
         }
@@ -9183,7 +9193,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (v1.78) made to measure: each CRT refresh since the frame was taken, its own; after the last, the real one */
         static double madeFrom = 0.0;
         if (wv.hazPuesto() && wv.hazTomaCuadro()) batch = newSource, madeFrom = wv.hazDrive().into;
-        if (fgVideo.fills()) {
+        /* (2.7.5) over a video, the frame that came last turn: taken as real now, or let go as the same picture again */
+        if (std::string e; !fgVideo.settleTrial(glfwGetTime(), &e)) {
+          fgVideoRoto = true;
+          fgVideo.cerrar();
+          wv.setFuenteGenerada(VK_NULL_HANDLE);
+          std::printf("[weft] off for this session: %s\n", e.c_str());
+          std::fflush(stdout);
+        }
+        if (!fgVideo.abierto()) {
+          vistaFg = VK_NULL_HANDLE;
+        } else if (fgVideo.fills()) {
           /* (2.6.17) Weft on a CRT: this refresh's frame, made now for its moment */
           vistaFg = fgVideo.vistaRefresh(now, g_hzPanel, &cambio, fgEvery);
         } else if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && wv.hazDrive().made) {
@@ -9225,18 +9245,24 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
         }
         static double tCuenta = 0.0;
-        static long r0 = 0, g0 = 0, e0 = 0, s0 = 0;
+        static long r0 = 0, g0 = 0, e0 = 0, s0 = 0, a0 = 0, d0 = 0;
         if (now - tCuenta >= 5.0) {
+          /* (2.7.5) over a video, the frames that came and were the same picture as the one before: not real frames */
+          char repeats[96] = "";
+          if (tCuenta > 0.0 && fgVideo.repeats() > d0)
+            std::snprintf(repeats, sizeof repeats, " (of %.1f that arrived; %.1f were the same picture again)", (double)(fgVideo.arrivals() - a0) / (now - tCuenta),
+                          (double)(fgVideo.repeats() - d0) / (now - tCuenta));
           /* (2.7.x) the real frames that came, the generated ones and all the distinct pictures that were presented, against the
              screen's refresh and the way it presents: x3 and x4 over a game at 72 both end at the refresh */
           if (tCuenta > 0.0)
-            std::printf("[fg-video] x%d · per second: %.1f real frames came, %.1f generated and %.1f distinct pictures were presented (%.0f Hz, %s%s) · "
+            std::printf("[fg-video] x%d · per second: %.1f real frames came%s, %.1f generated and %.1f distinct pictures were presented (%.0f Hz, %s%s) · "
                         "the effects went over %.1f generated\n",
-                        fgVideo.multiplicador(), (double)(fgVideo.reales() - r0) / (now - tCuenta), (double)(g_pictures.generated - g0) / (now - tCuenta),
+                        fgVideo.multiplicador(), (double)(fgVideo.reales() - r0) / (now - tCuenta), repeats, (double)(g_pictures.generated - g0) / (now - tCuenta),
                         (double)(g_pictures.shown - s0) / (now - tCuenta), g_hzPanel, wv.mailbox() ? "Mailbox" : wv.presentIds() ? "FIFO just in time" : "FIFO",
                         wv.presentIds() && fgJit.standingDown() ? ", stood down" : "", (double)(wv.efectosEnGenerados() - e0) / (now - tCuenta));
           std::fflush(stdout);
-          tCuenta = now, r0 = fgVideo.reales(), g0 = g_pictures.generated, s0 = g_pictures.shown, e0 = wv.efectosEnGenerados();
+          tCuenta = now, r0 = fgVideo.reales(), g0 = g_pictures.generated, s0 = g_pictures.shown, e0 = wv.efectosEnGenerados(), a0 = fgVideo.arrivals(),
+          d0 = fgVideo.repeats();
         }
       }
     }
@@ -12056,7 +12082,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (traceFrames && frameBien) frameTrace.present(presented);
     /* (2.6.17) the turn's work, from its sleep to here; (2.6.31) stood down, to the present call, which in plain FIFO waits for
        room in the swapchain: that wait is not work */
-    if (wv.presentIds()) fgJit.end(fgJit.standingDown() ? tirPresenta0 : glfwGetTime(), frameBien ? wv.presentCount() : 0);
+    if (wv.presentIds()) fgJit.end(fgJit.standingDown() ? tirPresenta0 : glfwGetTime(), frameBien ? wv.presentCount() : 0, newSource);
 #else
     const bool frameBien = wv.frame(&err);
 #endif

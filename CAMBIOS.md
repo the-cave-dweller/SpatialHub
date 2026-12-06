@@ -120,6 +120,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Arreglado: con x6 a 25 cuadros el cuadro de verdad que cierra cada lote caía justo entre dos refrescos y a veces no se veía (19 en 20 s simulados); ahora ninguno.
 - Coste medido en la RTX 4090 a 3840×2160 con la tarjeta ocupada por la sesión: cada cuadro generado de más añade unos 0,11 ms al lote (x2 1,6 ms, x6 2,0 ms con el análisis aparte), y al rellenar el refresco 0,27 ms por cuadro. La calidad a mitad de camino es la misma que en x2: en la escena de prueba, 35,8 dB de media en los 15 cuadros de x2 a x6 (mezcla simple 27,0) y 32,5 con el doble de movimiento.
 
+### Weft en vídeos: sin cortes al cambiar de modo y contando solo cuadros distintos
+
+- Rodolfo: «just in time frames sometimes have slight cuts; it's also being miscalculated». Medido en su registro (un vídeo de YouTube a 3840×2160, Weft x4, «Justo a tiempo», 165 Hz): la captura daba por nuevo cada búfer con algo redibujado, y eran de 24 a 131 por segundo de un vídeo de 24 (el navegador, el cursor y los controles del reproductor redibujan la misma imagen). Con «39 cuadros» x4 pasaba a rellenar el refresco, a los 2 s volvía a lotes con 24, y cada cambio cerraba y volvía a abrir Weft: **161 veces en 25 minutos**, cada una una vuelta de 35 a 65 ms sin imagen nueva. Mientras rellenaba, el visor bajaba a 133–153 cuadros por segundo con presentaciones de hasta 70 ms.
+- Ahora, sobre un vídeo, cada cuadro se compara con el anterior por una muestra de sus filas: si es la misma imagen no cuenta como cuadro de verdad ni se le da a Weft. El cuadro espera un refresco para eso (no se nota en un vídeo; en los juegos no se hace). El registro `[fg-video]` dice cuántos llegaron y cuántos eran repetidos, y el cuadro de FPS cuenta solo los distintos.
+- Pasar de lotes a rellenar el refresco y volver se hace sin cerrar Weft, y solo cuando dos miradas seguidas (4 s) lo piden.
+- Simulado (`weft_test pacing`, un vídeo de 24 con 1 a 7 búferes por cuadro, x4 a 165 Hz, 30 s): antes 45,9 cuadros «de verdad», 6 cambios de modo, irregularidad 1,14 en lotes y 3,92 al rellenar; ahora 24,0, ninguno, 0,85 (lo mismo que un vídeo limpio de 24) y 0,01.
+- «Justo a tiempo» se paraba también porque las vueltas que traen un cuadro de verdad (con el paso neuronal y los efectos) no caben en un refresco: medido, se paraba con vueltas de 5,3 a 9,1 ms y volvía con 1,2 a 2,2. Sin los cierres de Weft se para menos; cuando se pare, el registro dice ya cuánto tardan las vueltas con cuadro de verdad y las demás.
+
 ### Neural Forge se abre solo, en segundo plano, con los juegos que lo usan
 
 - Rodolfo: «Neural Forge suele exigir tener la ventana activa para correr; si un usuario no lo ha abierto, que se abra la ventana en el fondo». Al lanzar un juego con Neural Forge, si su app no está abierta, `spatialhub game` la abre desde su AppImage (su entrada de escritorio), fuera del entorno del juego y del de gamescope.

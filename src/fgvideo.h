@@ -45,7 +45,12 @@
    batch's frames go between the two, so the new one cannot be shown yet); when the flow is in, or its wait is over (it is
    measured here then, as before), the batch is made and its frames keep the distances they were planned with, counted
    from that turn. The picture is as late as it was (the flow takes what it takes) and no turn stands still for it. By
-   place (ShaderBeam by itself, vistaEn), where each refresh of the group has its frame, it is waited for as before. */
+   place (ShaderBeam by itself, vistaEn), where each refresh of the group has its frame, it is waited for as before.
+
+   (2.7.5) Over a video, a frame that is the same picture as the one before is not a real frame (fg_pacing.h, samePicture):
+   Weft's frames wait a turn on arrival (trial_), copied aside with a sample of their rows read back, and the turn after they
+   are taken as real or let go. And filling to the refresh and batches are switched in place (switchFill): both have their
+   images from the start, and nothing is closed and opened again when the multiplier comes near the refresh or leaves it. */
 #include "vkdev.h"
 #include "frame_trace.h"
 #include "fg_pacing.h"
@@ -83,7 +88,8 @@ public:
   long offloadUsed() const { return remoteUsed_; }
   long offloadLate() const { return remoteLate_; }
   /* (2.6.31) the batches whose flow was still on its way when a turn first asked for them: the turns went on with the frame before */
-  bool holding() const { return ultimaVista_ != VK_NULL_HANDLE && ultimaVista_ == held_.view; }   /* the last picture given was that frame */
+  /* the last picture given was that frame; (2.7.5) or the real frame closing a batch, shown while the next one is in trial */
+  bool holding() const { return ultimaVista_ != VK_NULL_HANDLE && (ultimaVista_ == held_.view || ultimaVista_ == lastReal_.view); }
   long offloadHeldBatches() const { return heldBatches_; }
   bool fills() const { return fill_; }
   /* filling: where in the source the last frame made stands, in source frames since this was opened (tools/weft_test.cpp) */
@@ -104,6 +110,15 @@ public:
      from the host one by one, as they are shown: the first one is waited for, and the others are done by then */
   bool nuevoReal(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times = nullptr,
                  frame_trace::Capture capture = {});
+  /* (2.7.5) whether each Weft frame waits a turn to be compared with the one before (over a video; not over a game, where a
+     turn more is felt, nor with ShaderBeam's moments) */
+  void watchRepeats(bool on) { watchRepeats_ = on; }
+  /* the frames that came, and of them the ones that were the same picture as the one before (not counted in reales()) */
+  long arrivals() const { return arrivals_; }
+  /* once a turn, before vista (whose moment looks ahead of the turn): the frame that came last turn, if its rows are back, is
+     taken as real at `ahora` or let go. False = the card did not finish (as nuevoReal) */
+  bool settleTrial(double ahora, std::string *err) { return settle(ahora, false, err); }
+  long repeats() const { return repeats_; }
   /* what has to be drawn now: the view of a generated one, or VK_NULL_HANDLE (the real one). `cambio` = other than before */
   VkImageView vista(double ahora, bool *cambio);
   /* (v1.70) the same by its place in the batch (0 the first generated one, multiplicador()-1 the real one) and not by the clock: with
@@ -112,6 +127,7 @@ public:
   /* (v1.18) that view's image (in GENERAL) and its size: ReShade's effects go over the generated ones too */
   VkImage imagenDe(VkImageView v, frame_trace::Generated *identity = nullptr) const {
     if (v != VK_NULL_HANDLE && v == held_.view) return held_.img;   /* (2.6.31) the real frame held while a batch's flow comes */
+    if (v != VK_NULL_HANDLE && v == lastReal_.view) return lastReal_.img;   /* (2.7.5) and the one shown while the next is in trial */
     for (const Img &im : anillo_)
       if (im.view == v && v != VK_NULL_HANDLE) {
         if (identity) *identity = im.identity;
@@ -121,7 +137,7 @@ public:
   }
   int ancho() const { return w_; }
   int alto() const { return h_; }
-  /* how many have been shown (for the log and the state) */
+  /* how many have been shown (for the log and the state); (2.7.5) over a video, only the distinct pictures */
   long reales() const { return reales_; }
   long generados() const { return generadosVistos_; }
   /* (2.6.17) what each frame Weft generates costs the card, in milliseconds (the menu's «Ahora»): the time of its command
@@ -142,6 +158,13 @@ private:
   bool openWeft(std::string *err);
   bool newRealWeft(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times, frame_trace::Capture capture);
   bool newRealFill(const VkImg &src, double ahora, std::string *err);
+  /* (2.7.5) a real frame taken: what nuevoReal did before, and what the frame in trial gets when it is not a repeat */
+  bool takeReal(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times, frame_trace::Capture capture);
+  /* the frame in trial, once its rows are back (or, with `wait`, waiting for them): taken, or let go as a repeat */
+  bool settle(double ahora, bool wait, std::string *err);
+  void recordProbe(VkCommandBuffer cb, VkImage from);
+  bool openProbe(std::string *err);
+  void switchFill(bool fill);
   VkCommandBuffer beginOwn(size_t *k, std::string *err);
   bool submitOwn(size_t k, std::string *err, int made = 0);   /* `made`: the frames generated in it, for costMs() */
   /* two timestamps around a buffer of Weft's: read back when the buffer comes round again, its fence already waited for */
@@ -229,4 +252,19 @@ private:
   VkImageView ultimaVista_ = VK_NULL_HANDLE;
   double ultimoReal_ = -1.0, intervalo_ = 1.0 / 24.0;
   long reales_ = 0, generadosVistos_ = 0;
+  /* (2.7.5) the frame in trial and the rows read back: two slots of kProbeRows rows, the trial's and the frame's before */
+  static constexpr int kProbeRows = 48;
+  Img trial_, lastReal_;
+  VkBuffer probe_ = VK_NULL_HANDLE;
+  VkDeviceMemory probeMem_ = VK_NULL_HANDLE;
+  uint8_t *probeMap_ = nullptr;
+  int probeSlot_ = 0;          /* where the frame in trial's rows go */
+  bool probeBefore_ = false;   /* the other slot has the rows of the frame before */
+  bool trialOn_ = false, watchRepeats_ = false;
+  size_t trialCb_ = 0;         /* the buffer of cbs_ that copied it and read its rows */
+  double trialAt_ = 0.0;
+  frame_trace::Capture trialCapture_;
+  long arrivals_ = 0, repeats_ = 0;
+  double realBeforeAt_ = -1.0;   /* the real frame before ultimoReal_: the pair the Filler starts from (switchFill) */
+  fgpacing::Cadence cadence_;
 };

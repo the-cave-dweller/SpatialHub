@@ -42,6 +42,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 namespace fgpacing {
@@ -361,14 +362,28 @@ struct JustInTime {
   /* why it stood down: its pictures were late though the work fitted (the way to the screen takes the refresh), or the work did not fit */
   bool downForLate() const { return late; }
   void begin(double now) { started = now; }
-  /* `id`: the present number of the picture this turn presented (0 = none), whose aim is kept for when it is shown */
-  void end(double now, uint64_t id = 0) {
+  /* `id`: the present number of the picture this turn presented (0 = none), whose aim is kept for when it is shown. (2.7.5)
+     `real`: the turn took a real frame, to say apart what those turns take (highOf) */
+  void end(double now, uint64_t id = 0, bool real = false) {
     if (id != 0 && id != lastAim) aims[id % kAims] = {id, target}, lastAim = id;   /* a turn that presented nothing keeps the aim before */
     if (started <= 0.0) return;
     const double took = std::max(0.0, now - started);
     started = 0.0;
     mean = count == 0 ? took : mean + 0.1 * (took - mean);
     recent[head] = took, head = (head + 1) % kTurns, count = std::min(count + 1, kTurns);
+    Kind &k = kinds[real ? 1 : 0];
+    k.recent[k.head] = took, k.head = (k.head + 1) % kTurns, k.count = std::min(k.count + 1, kTurns);
+  }
+  /* (2.7.5) the 95th percentile of the last turns that took a real frame (true) or did not. MEASURED over a video on 6 Dec 2026
+     (Weft x4, neural pass and effects, 165 Hz): it stood down with a turn of 5.3 to 9.1 ms, and came back with 1.2 to 2.2 ms;
+     a real frame comes in one turn of four to seven, so the 95th percentile of all of them is those turns' */
+  double highOf(bool real) const {
+    const Kind &k = kinds[real ? 1 : 0];
+    if (k.count == 0) return 0.0;
+    double sorted[kTurns];
+    std::copy(k.recent, k.recent + k.count, sorted);
+    std::sort(sorted, sorted + k.count);
+    return sorted[std::min(k.count - 1, (k.count * 95) / 100)];
   }
   double high() const {   /* the 95th percentile of the turns remembered */
     if (count == 0) return 0.0;
@@ -397,6 +412,10 @@ private:
   int seen[kLagSeen] = {}, seenHead = 0, seenCount = 0, lag = 0;   /* the delays seen, in refreshes, and the screen's own */
   double recent[kTurns] = {};
   int head = 0, count = 0, unknowns = 0, over = 0, lateRow = 0, change = 0;
+  struct Kind {
+    double recent[kTurns] = {};
+    int head = 0, count = 0;
+  } kinds[2];
   bool phased = false, down = false, late = false;
   double origin = 0.0, lastPeriod = 0.0, target = 0.0, started = 0.0;
   double hold = kHold, calmSince = 0.0, upSince = -1e9;
@@ -426,6 +445,55 @@ struct ShownCount {
 
 private:
   const void *before = nullptr;
+};
+
+/* ---- (2.7.5) over a video, a real frame that is the same picture as the one before ----
+   Rodolfo: «just in time frames sometimes have slight cuts; it's also being miscalculated». MEASURED in his log of 6 Dec 2026
+   (a YouTube video at 3840x2160 in the browser, Weft x4, 165 Hz, just in time): the capture takes as new every buffer with
+   damage, and those came at 24 to 131 a second from a video whose 5 s counts in batches sat on 24.0 (the browser, the cursor
+   and the player's controls draw over the same picture). So x4 at «39 real frames» was 156 pictures and was capped to fill the
+   refresh, the next look found 24 and went back to batches: in 25 minutes Weft was closed and opened again 161 times for it,
+   each time a turn of 35 to 65 ms («[vuelta] a turn of 41.3 ms: 41.2 of them in taking the frame and the generated ones»), and
+   just in time measured those turns and stood down. A repeated picture taken as real is also a stretch (a batch, or a pair to
+   fill between) where nothing moves, and then one that moves twice as far: uneven steps.
+   So over a video FgVideo reads back a sample of each frame's rows and compares them with the frame before (samePicture); a
+   frame that is the same picture is not a real frame: not counted, not given to Weft. It is the same when almost none of the
+   sampled pixels changed: the cursor crossing a sampled row changes a few dozen of them, a video frame where only a mouth
+   moves changes hundreds. `tolerance` is per channel, out of 255; `share` the part of the pixels that may change */
+inline bool samePicture(const uint8_t *a, const uint8_t *b, size_t pixels, int tolerance = 3, double share = 1.0 / 2000.0) {
+  if (!a || !b || pixels == 0) return false;
+  const size_t most = (size_t)((double)pixels * share);
+  size_t changed = 0;
+  for (size_t i = 0; i < pixels; i++, a += 4, b += 4)
+    if (std::abs((int)a[0] - (int)b[0]) > tolerance || std::abs((int)a[1] - (int)b[1]) > tolerance || std::abs((int)a[2] - (int)b[2]) > tolerance)
+      if (++changed > most) return false;
+  return true;
+}
+
+/* (2.7.5) the source's interval from the intervals between its distinct frames: the median of the last ones, so that a picture
+   that stood still for two of them (the same picture, not taken) does not stretch the batches, and a change of rate is
+   followed within a few frames. Intervals outside 1/240 s to 1/4 s are pauses or bursts, not the source's pace */
+struct Cadence {
+  void add(double dt) {
+    if (dt <= 1.0 / 240.0 || dt >= 0.25) return;
+    ring[head] = dt, head = (head + 1) % kN, count = std::min(count + 1, kN);
+  }
+  double interval(double fallback) const {
+    if (count < 3) return fallback;
+    double sorted[kN] = {};
+    for (int i = 0; i < count; i++) {   /* nine at most: by hand (std::sort's own bounds made GCC warn) */
+      int j = i;
+      for (; j > 0 && sorted[j - 1] > ring[i]; j--) sorted[j] = sorted[j - 1];
+      sorted[j] = ring[i];
+    }
+    return sorted[count / 2];
+  }
+  void reset() { *this = Cadence(); }
+
+private:
+  static constexpr int kN = 9;
+  double ring[kN] = {};
+  int head = 0, count = 0;
 };
 
 /* ---- (2.6.17) what the viewer's own generation does over what is under it: the one decision the viewer follows every 2 s ----
