@@ -100,9 +100,8 @@ bool guardar(const Estado &e, std::string *err = nullptr);
 Ajustes efectivo(const Estado &e, const std::string &appid);
 /* (v1.25) the same, with ENABLE_MAKO decided here and not by its switch, which is no longer seen in the panel (see
    linea()): without gamescope, set (with MAKO installed); with gamescope, only if that game has its frame generation on
-   (`makoGenera`: its MAKO profile). It is what goes to linea() */
+   (its MAKO profile). It is what goes to linea() */
 Ajustes paraLinea(const Estado &e, const std::string &appid);
-bool makoGenera(const Estado &e, const std::string &appid);
 /* (2.6.17) what launch_decision.h is asked with, for the line and for the launcher alike:
      - `generatorOf`: who generates that game's frames, from what is kept of it (Weft's choice, MAKO's profile);
      - `wsiSaid`: what the game's own variables («Otros parámetros», and what its Steam line carries before gamescope) say

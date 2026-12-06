@@ -83,9 +83,6 @@ int migrarDatosDeViejoNombre();
    (ODYSSEY3D_...), for the usual shortcuts and scripts. */
 const char *entornoOdyssey(const char *nombre);
 
-/* Preference of the 2D to 3D converter's network, saved in ~/.config/spatialhub/red-elegida:
-   1 = Samsung's network (mde_*.onnx), 2 = the native one (depth_anything_v2_small.onnx).
-   leerRedPreferida() returns 0 if none has been chosen yet. */
 std::string rutaConfigOdyssey(const char *nombre);
 /* A path inside ~/.local/state/odysseyvk: what is happening right now (the panel's snapshot, the signal that we hand the
    screen over on purpose), what was measured or downloaded, logs and locks. Never something the user chose: the uninstaller
@@ -100,7 +97,8 @@ std::string rutaAjusteOdyssey(const char *nombre);
 const std::vector<const char *> &settingsOnceInState();
 /* takes all of them over at once, for whoever is about to delete the state folder; returns the ones that are still only there */
 std::vector<std::string> moveSettingsToConfig();
-int leerRedPreferida();
+/* Preference of the 2D to 3D converter's network, saved in ~/.config/spatialhub/red-elegida:
+   1 = Samsung's network (mde_*.onnx), 2 = the native one (depth_anything_v2_small.onnx). Nothing reads it back any more. */
 void grabarRedPreferida(int red);
 /* Path by convention of the native network (the one tools/descargar-modelo.sh downloads). */
 /* Which button (1 or 2) an .onnx belongs to by its name: the networks Samsung's program brought are mde_... or Disp_...;

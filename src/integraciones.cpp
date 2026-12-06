@@ -512,14 +512,6 @@ Ajustes efectivo(const Estado &e, const std::string &appid) {
 
 std::string sinCapa(const std::string &appid) { return appid.empty() ? std::string() : anticheat::deJuego(appid); }
 
-/* (v1.25) see integraciones.h and linea() */
-bool makoGenera(const Estado &e, const std::string &appid) {
-  if (appid.empty() || !mako::instalado()) return false;
-  const std::string exe = mako::exeDeJuego(appid, exeDe(e, appid));
-  if (exe.empty()) return false;
-  const mako::Perfil p = mako::leer(exe);
-  return p.existe && p.puesta;
-}
 launchdecision::Generator generatorOf(const Estado &e, const std::string &appid) {
   if (appid.empty()) return launchdecision::Generator::None;
   const std::string exe = mako::exeDeJuego(appid, exeDe(e, appid));
