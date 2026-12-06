@@ -9669,15 +9669,18 @@ static int cmdServe(int argc, char **argv) {
      that is, the last of its group— and the click still reaches its time bar. At the end everything is given back. */
   auto bajarDemas = [&](double now) -> int {
     WindowInfo source;
-    if (!wm.find(hijoUuid, source)) return 0;
-    const std::string sourceOutput = outputOf(source);
-    if (sourceOutput.empty()) return 0;
+    if (!wm.find(hijoUuid, source) || !source.w || !source.h) return 0;
     int hechas = 0;
     for (const WindowInfo &w : wm.windows()) {
       if (!w.mapped || w.minimized() || w.uuid == hijoUuid) continue;
       if (hubidentity::isAppId(w.appId)) continue;              /* not the viewer or the card */
       if (w.states & (WindowInfo::KeepBelow | WindowInfo::KeepAbove)) continue;  /* it already has an order of its own */
-      if (outputOf(w) != sourceOutput) continue;
+      /* (2.7.11) Any window over the video, not only those whose centre is on its output. Rodolfo, 6 Dec, YouTube in 3D:
+         «no veo los controles de la esquina derecha para minimizar … esa área se me esconde», «recoinocia el borde de
+         neuralforge». Neural Forge straddled DP-4 and the monitor to its right; with its centre on the other output it
+         was skipped, stayed above the lowered browser, kept the pointer in that corner (YouTube's controls never woke)
+         and made the monitor stream refuse the video as covered. */
+      if (!w.overlaps(source)) continue;
       std::string e7;
       if (temporarilyLower(w, now, &e7)) ++hechas;
     }
