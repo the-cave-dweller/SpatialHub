@@ -285,6 +285,13 @@ std::string firmaEfectos();
    the same sides: SpatialHub's own renderer, or Neural Forge where it composes. With `shown` false, what was put for it is
    taken back. The panel calls it once more as it closes */
 void neuralPreviewLine(bool shown, float split);
+/* (2.7.3) A game that runs with Neural Forge and SpatialHub's renderer both loaded has one of them acting, and the other takes over without
+   closing the game. The hand-over takes 0.2 to 0.7 s and runs on a thread of its own: `neuralSwitching` says it is on, and
+   `takeNeuralNotice` gives, once, the sentence for the panel's footer when it ends. `neuralToggle` (the panel's F9 and the controller's X)
+   starts it from the one acting to the other, and returns false when there is no such game under the panel (the key is not for it) */
+bool neuralToggle(std::string *notice);
+bool neuralSwitching();
+bool takeNeuralNotice(std::string *notice);
 /* (v1.25) the Efectos tab is on «Otros efectos» with ShaderBeam and its debug view on (according to what was last filled):
    the panel goes to its column and leaves the viewer with the line and the bars in sight */
 bool hazALaVista();

@@ -6,6 +6,7 @@
 #include "neural_forge_ctl.h"
 #include "neural_plugin_ctl.h"
 #include "neural_profiles.h"
+#include "neural_switch.h"
 #include "preferencias.h"
 #include "vkui.h"
 
@@ -422,9 +423,30 @@ int main() {
     check(apply("efx:nf:own_placement:", 2, 0, true) && neuralown::read("").placement == 1 && row("efx:nf:own_placement:").elegido == 2, "after DLSS");
     check(apply("efx:nf:own_placement:", 3, 0, true) && neuralown::read("").placement == 2 && row("efx:nf:own_placement:").elegido == 3, "before and after");
     check(header().nota == std::string("SpatialHub · ") + idioma::tr("Antes y después de DLSS"), "the header says so: " + header().nota);
-    // (2.7.0) said as it is: until its network is there, a test pass
-    check(std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == idioma::tr("Vista previa: pase de prueba, todavía sin red"); }),
-          "ours says it is a preview: a test pass, no network yet");
+    // (2.7.3) its network is real now: nothing calls it a preview or a test pass, and «Ahora» says there is no game of it open
+    {
+      const auto said = [&](const std::string &part) {
+        return std::any_of(st.items.begin(), st.items.end(), [&](const Hud::ItemPanel &r) {
+          return r.rotulo.find(part) != std::string::npos || r.nota.find(part) != std::string::npos || r.ayuda.find(part) != std::string::npos;
+        });
+      };
+      check(!said("Vista previa:") && !said("pase de prueba") && !said("sin red") && !said("hito 2") && !said(idioma::tr("Complemento de SpatialHub")),
+            "ours is not called a preview or a test pass any more");
+      check(nowRow().nota == idioma::tr("Ningún juego con el complemento abierto: lo que cambies se guarda para el siguiente."), "«Ahora»: no game of it is open: " + nowRow().nota);
+      check(has("efx:nf:own_resolution:") && has("efx:nf:own_passes:") && has("efx:nf:own_history:") && !has("efx:nf:own_pass2_scale:") && !has("efx:nf:own_pass3_scale:") &&
+                !has("efx:nf:own_pass2_intensity:") && !has("efx:nf:alternar:") && has("efx:nf:live_switch:"),
+            "the network's own rows: the resolution, the passes and the history; the other passes' only when there are other passes; no A/B without a game; the live switch where both are installed");
+      check(row("efx:nf:own_resolution:").opciones == std::vector<std::string>({idioma::tr("Completa"), idioma::tr("Calidad"), idioma::tr("Equilibrada"), idioma::tr("Rendimiento"),
+                                                                                  idioma::tr("Ultra rendimiento")}) &&
+                row("efx:nf:own_resolution:").elegido == 0 && row("efx:nf:own_passes:").opciones.size() == 3 && row("efx:nf:own_passes:").rotulo == idioma::tr("Pases del modelo") &&
+                row("efx:nf:own_history:").tipo == Hud::ItemPanel::Interruptor && row("efx:nf:own_history:").valor,
+            "Neural Forge's names for the resolution and the passes, the history on");
+      const auto info = [&](const std::string &title) {
+        return std::any_of(st.items.begin(), st.items.end(), [&](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == title; });
+      };
+      check(info(idioma::tr("Se mide con el juego abierto")) && !info(idioma::tr("Todo el retoque en la tarjeta")), "COSTE without a game: «Se mide con el juego abierto»");
+      for (const std::string &tag : row("efx:nf:own_resolution:").ayudas) check(tag.empty(), "and no estimate without a measure");
+    }
     check(row("efx:nf:own_preset:").opciones.size() == 5 && row("efx:nf:own_preset:").elegido == 2 && row("efx:nf:own_style:").opciones.size() == 3,
           "Neural Forge's five strengths, Reference by default, and its three styles");
     check(apply("efx:nf:own_preset:", 3, 0, true) && neuralown::read("").preset == 3 && std::fabs(neuralown::read("").intensity - 1.30f) < 0.011f,
@@ -703,6 +725,299 @@ int main() {
     unsetenv("SPATIALHUB_NEURAL_GAME_PROC");
     unsetenv("SPATIALHUB_NEURAL_PLUGIN");
     ::unlink((proc + "/environ").c_str()), ::unlink((proc + "/log").c_str()), ::rmdir(proc.c_str());
+    st.vistaEfectos = st.vistaEnVivo = false;
+    prefs::juegoDelPanel("");
+    prefs::efectosDe("*");
+    fill();
+  }
+
+  // (2.7.3) THE NETWORK IS REAL, AND TWO RENDERERS CAN BE IN ONE GAME. What SpatialHub's plugin says of the game that runs (its status file, in a
+  // folder of the test's own) shows in «Ahora» and in COSTE; a game opened with both loaded hands over from one to the other without a freeze
+  // (a thread of its own, «Cambiando…», then the notice); a game opened with one keeps saying it counts at the next opening
+  {
+    namespace sw = neuralswitch;
+    const std::string proc = std::string(std::getenv("XDG_RUNTIME_DIR")) + "/game-proc-both", state = std::getenv("SPATIALHUB_NEURAL_STATE");
+    ::mkdir(proc.c_str(), 0700);
+    ::mkdir(state.c_str(), 0700);
+    const auto game = [&](std::string environment) {   // `\n` stands for the NUL between variables
+      for (char &c : environment)
+        if (c == '\n') c = '\0';
+      std::ofstream(proc + "/environ", std::ios::binary | std::ios::trunc) << environment;
+    };
+    // what the plugin of game 730390, process 4242, writes once a second (neural_switch.h parsePlugin); written now, so it is fresh
+    const auto plugin = [&](const std::string &fields) {
+      std::ofstream(state + "/neural-status-4242", std::ios::trunc) << "pid = 4242\napp = 730390\ndevice = RTX 5080\nversion = 0.3.0\nclosing = 0\nenabled = 1\n" << fields;
+    };
+    const std::string ready = "holding = 1\npass = network\nnetwork = ready\nreason = \nnetwork_size = 1920x1080\nnetwork_ms = 9.900\nhold_ms = 11.300\nplacement = auto\n"
+                              "placement_now = before\nplacement_reason = \nhistory = 1\npasses = 1\npass_ms = 9.900,0.000,0.000\nmodel_resolution = 1.000\n";
+    const std::string both = "SteamAppId=730390\nODYSSEYVK=1\nNEURAL_FORGE_ENABLE=1\nSPATIALHUB_NEURAL=1\nSPATIALHUB_NEURAL_SWITCH=1\n";
+    const std::string reopen = idioma::tr("Se aplica al volver a abrir el juego");
+    const auto noteBelow = [&](const std::string &title) {
+      return std::any_of(st.items.begin(), st.items.end(), [&](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == title && r.nota == reopen; });
+    };
+    const auto info = [&](const std::string &title) -> const Hud::ItemPanel * {
+      const auto it = std::find_if(st.items.begin(), st.items.end(), [&](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == title; });
+      return it == st.items.end() ? nullptr : &*it;
+    };
+    // the painted page (CPU): `column` is the one over a running game, else the hub's own page with its two halves
+    const auto snap = [&](const std::string &suffix, float scroll, bool column) {
+      const char *png = std::getenv("NEURAL_SECTION_RENDER");
+      if (!png) return;
+      const bool wasColumn = st.vistaEfectos;
+      st.vistaEfectos = st.vistaEnVivo = column;
+      fill();
+      const int width = 1920, height = 1080;
+      st.corrida = scroll;
+      hud.begin(width, height);
+      std::vector<float> pixels;
+      hud.pintarCpu(0, 0, width, height, pixels);
+      std::vector<uint8_t> rgba(pixels.size());
+      for (size_t i = 0; i < pixels.size(); ++i) {
+        const float a = pixels[(i / 4) * 4 + 3];
+        const float value = (i % 4 == 3 || a < .0001f) ? pixels[i] : pixels[i] / a;
+        rgba[i] = static_cast<uint8_t>(std::lround(255 * std::clamp(value, 0.0f, 1.0f)));
+      }
+      std::string path = png;
+      path.insert(path.rfind('.'), suffix);
+      check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render " + suffix);
+      st.corrida = 0.0f;
+      st.vistaEfectos = st.vistaEnVivo = wasColumn;
+      fill();
+    };
+    const std::string dec(1, idioma::decimal());
+    const auto ms = [&](const char *whole, const char *tenth) { return std::string(whole) + dec + tenth + " ms"; };
+    const auto wait = [&] {
+      for (int i = 0; i < 300 && prefs::neuralSwitching(); i++) usleep(20000);
+      check(!prefs::neuralSwitching(), "the hand-over ended");
+    };
+    const auto ended = [&] {   // wait, and take its notice
+      wait();
+      std::string said;
+      check(prefs::takeNeuralNotice(&said), "the hand-over left a notice");
+      check(!prefs::takeNeuralNotice(&said) || said.empty(), "once");
+      return said;
+    };
+    setenv("SPATIALHUB_NEURAL_GAME_PROC", proc.c_str(), 1);
+    setenv("SPATIALHUB_NEURAL_PLUGIN", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);
+    setenv("NFCTL_LIVE_FOLLOW", "1", 1);
+    const std::string configBefore = nfctl::fileText(neuralown::configPath());
+    check(neuralown::writeWhole("[default]\nenabled = 1\nplacement = auto\n"), "ours chosen for all games");
+    prefs::juegoDelPanel("730390");
+    prefs::efectosDe("*");
+    st.vistaEfectos = st.vistaEnVivo = true;
+    check(apply("efx:tab", 1, 0, true) && st.subPage == 1, "the neural tab");
+
+    // «Ahora», in its states, from the plugin's own status
+    game("SteamAppId=730390\nODYSSEYVK=1\nSPATIALHUB_NEURAL=1\n");
+    plugin(ready);
+    fill();
+    check(nowRow().nota == std::string(idioma::tr("Antes de DLSS")) + " · 1920×1080 · " + ms("9", "9"), "«Ahora»: where it acts, the size, the time on the card: " + nowRow().nota);
+    snap("-ours-before", 0.0f, true);
+    snap("-ours-before-hub", 0.0f, false);
+    check(nowRow().ayuda.find(neuralown::installedLibrary()) != std::string::npos, "and the plugin's file in its help");
+    plugin("holding = 1\nnetwork = ready\nnetwork_size = 3840x2160\nnetwork_ms = 12.040\nhold_ms = 13.000\nplacement = auto\nplacement_now = after\n"
+           "placement_reason = Ray Reconstruction takes the upscaler's colour away\npasses = 1\npass_ms = 12.040,0,0\nmodel_resolution = 1\n");
+    fill();
+    check(nowRow().nota == std::string(idioma::tr("Después de DLSS: este modo no permite antes")) + " · 3840×2160 · " + ms("12", "0") &&
+              nowRow().ayuda.find("Ray Reconstruction takes the upscaler's colour away") != std::string::npos,
+          "after DLSS by itself, with the reason in the help: " + nowRow().nota);
+    snap("-ours-after-reason", 0.0f, true);
+    plugin("holding = 0\nnetwork = loading\nnetwork_size = 0x0\nplacement_now = before\n");
+    fill();
+    check(nowRow().nota == idioma::tr("La red se está cargando"), "the network is loading: " + nowRow().nota);
+    snap("-ours-loading", 0.0f, true);
+    plugin("holding = 0\nnetwork = failed\nreason = no model at /x/stage0.bin\nplacement_now = before\n");
+    fill();
+    check(nowRow().nota == idioma::tr("La red falló") && nowRow().ayuda.find("no model at /x/stage0.bin") != std::string::npos, "failed, with its reason: " + nowRow().nota);
+    plugin("holding = 0\nnetwork = unavailable\nreason = the device refused the network's features\nplacement_now = before\n");
+    fill();
+    check(nowRow().nota == idioma::tr("La red no está disponible") && nowRow().ayuda.find("the device refused") != std::string::npos, "unavailable, with its reason: " + nowRow().nota);
+    ::unlink((state + "/neural-status-4242").c_str());
+    fill();
+    check(nowRow().nota == idioma::tr("Ningún juego con el complemento abierto: lo que cambies se guarda para el siguiente."), "without a status the game is not there: " + nowRow().nota);
+    snap("-ours-no-game", 0.0f, true);
+    snap("-ours-no-game-cost", 650.0f, true);
+
+    // COSTE: each pass and the whole hold, measured; the other resolutions, estimated with «≈»
+    plugin(ready);
+    fill();
+    check(info(idioma::tr("Tiempo de cada pase en la tarjeta")) && info(idioma::tr("Tiempo de cada pase en la tarjeta"))->nota == ms("9", "9") &&
+              info(idioma::tr("Todo el retoque en la tarjeta")) && info(idioma::tr("Todo el retoque en la tarjeta"))->nota == ms("11", "3") &&
+              !info(idioma::tr("Se mide con el juego abierto")),
+          "COSTE: the pass and the whole hold, measured");
+    {
+      const auto &tags = row("efx:nf:own_resolution:").ayudas;   // Completa (the one in use), Calidad .667, Equilibrada .58, Rendimiento .5, Ultra .333
+      check(tags.size() == 5 && tags[0].empty() && tags[1] == "≈ " + ms("4", "4") && tags[2] == "≈ " + ms("3", "3") && tags[3] == "≈ " + ms("2", "5") &&
+                tags[4] == "≈ " + ms("1", "1"),
+            "the options that are not in use say what they would take, with «≈»: " + tags[1] + " " + tags[2] + " " + tags[3] + " " + tags[4]);
+    }
+    check(apply("efx:nf:own_resolution:", 3, 0, true) && neuralown::read("").modelResolution == 0.5f && row("efx:nf:own_resolution:").elegido == 3, "the model's resolution: performance");
+    plugin(std::string(ready).replace(ready.find("model_resolution = 1.000"), 24, "model_resolution = 0.500").replace(ready.find("9.900,0.000"), 11, "2.500,0.000"));
+    fill();
+    {
+      const auto &tags = row("efx:nf:own_resolution:").ayudas;   // measured at half: 2.5 ms
+      check(tags[3].empty() && tags[0] == "≈ " + ms("10", "0") && tags[4] == "≈ " + ms("1", "1"), "measured at another resolution, the estimates scale from it: " + tags[0] + " " + tags[4]);
+    }
+    check(apply("efx:nf:own_resolution:", 0, 0, true) && neuralown::read("").modelResolution == 1.0f, "back to the whole picture");
+    plugin(ready);
+    // the passes: the others' rows come with them
+    check(apply("efx:nf:own_passes:", 1, 0, true) && neuralown::read("").passes == 2 && row("efx:nf:own_passes:").elegido == 1 && has("efx:nf:own_pass2_scale:") &&
+              has("efx:nf:own_pass2_intensity:") && !has("efx:nf:own_pass3_scale:") && !has("efx:nf:own_pass3_intensity:"),
+          "two passes: the second one's resolution and strength");
+    check(row("efx:nf:own_pass2_scale:").opciones.size() == 6 && row("efx:nf:own_pass2_scale:").opciones[0] == idioma::tr("Como el primero") &&
+              row("efx:nf:own_pass2_scale:").elegido == 0 && row("efx:nf:own_pass2_scale:").rotulo == idioma::trf("Resolución del pase {}", {"2"}) &&
+              row("efx:nf:own_pass2_intensity:").rotulo == idioma::trf("Fuerza del pase {}", {"2"}) && std::fabs(row("efx:nf:own_pass2_intensity:").frac - 0.5f) < 1e-4f,
+          "its resolution says «Como el primero», and its strength is 1");
+    check(apply("efx:nf:own_pass2_scale:", 4, 0, true) && std::fabs(neuralown::read("").pass2Scale - 0.5f) < 1e-4f && row("efx:nf:own_pass2_scale:").elegido == 4 &&
+              apply("efx:nf:own_pass2_scale:", 0, 0, true) && neuralown::read("").pass2Scale == 0.0f, "the second pass's own resolution, and back to the first's");
+    check(!apply("efx:nf:own_pass2_intensity:", 0, 0.3f, false) && neuralown::read("").pass2Intensity == 1.0f &&
+              apply("efx:nf:own_pass2_intensity:", 0, 0.3f, true) && std::fabs(neuralown::read("").pass2Intensity - 0.6f) < 1e-4f, "its strength waits for the release");
+    check(apply("efx:nf:own_passes:", 2, 0, true) && has("efx:nf:own_pass3_scale:") && has("efx:nf:own_pass3_intensity:") && neuralown::read("").passes == 3 &&
+              apply("efx:nf:own_pass3_scale:", 5, 0, true) && std::fabs(neuralown::read("").pass3Scale - 0.333f) < 1e-4f &&
+              apply("efx:nf:own_pass3_intensity:", 0, 1.0f, true) && neuralown::read("").pass3Intensity == 2.0f, "three passes");
+    check(!apply("efx:nf:own_passes:", 3, 0, true) && !apply("efx:nf:own_pass2_scale:", 6, 0, true) && !apply("efx:nf:own_resolution:", 5, 0, true), "nothing outside the options is written");
+    // two passes of 6 and 4 ms: the estimates add each one's, and a pass with a resolution of its own does not move with the model's
+    check(apply("efx:nf:own_passes:", 1, 0, true) && apply("efx:nf:own_pass2_scale:", 0, 0, true), "two passes again");
+    plugin("holding = 1\nnetwork = ready\nnetwork_size = 1920x1080\nnetwork_ms = 10.000\nhold_ms = 12.000\nplacement_now = before\nhistory = 1\npasses = 2\n"
+           "pass_ms = 6.000,4.000,0.000\nmodel_resolution = 1.000\n");
+    fill();
+    snap("-ours-two-passes-cost", 650.0f, true);
+    check(info(idioma::tr("Tiempo de cada pase en la tarjeta"))->nota == ms("6", "0").substr(0, ms("6", "0").size() - 3) + " · " + ms("4", "0") &&
+              row("efx:nf:own_resolution:").ayudas[1] == "≈ " + ms("4", "4"),
+          "each pass is listed, and the estimate adds both: " + info(idioma::tr("Tiempo de cada pase en la tarjeta"))->nota + " / " + row("efx:nf:own_resolution:").ayudas[1]);
+    check(apply("efx:nf:own_pass2_scale:", 4, 0, true), "the second pass at half");
+    plugin("holding = 1\nnetwork = ready\nnetwork_size = 1920x1080\nnetwork_ms = 8.000\nhold_ms = 10.000\nplacement_now = before\nhistory = 1\npasses = 2\n"
+           "pass_ms = 6.000,2.000,0.000\nmodel_resolution = 1.000\n");
+    fill();
+    check(row("efx:nf:own_resolution:").ayudas[1] == "≈ " + ms("4", "7") && row("efx:nf:own_pass2_scale:").ayudas[0] == "≈ " + ms("8", "0"),
+          "that one stays where it is when the model's resolution changes, and says what «Como el primero» would take: " + row("efx:nf:own_resolution:").ayudas[1] + " / " + row("efx:nf:own_pass2_scale:").ayudas[0]);
+    // the history, and a profile that carries all of it
+    check(apply("efx:nf:own_history:", 0, 0, true) && !neuralown::read("").history && !row("efx:nf:own_history:").valor, "the history off");
+    check(apply("integ:perfil_neural:", 0, 0, true) && prefs::editandoTexto(), "the field for a profile");
+    {
+      std::string said;
+      prefs::teclaTexto("", "Dos pases", {}, &said);
+      prefs::teclaTexto("Return", "", {}, &said);
+      fill();
+    }
+    check(apply("efx:nf:own_passes:", 0, 0, true) && apply("efx:nf:own_history:", 0, 0, true) && apply("efx:nf:own_resolution:", 2, 0, true) &&
+              neuralown::read("").passes == 1 && neuralown::read("").history && neuralown::read("").modelResolution < 0.6f,
+          "changed since");
+    check(apply("efx:nf:perfil||default|Dos pases", 0, 0, true) && neuralown::read("").passes == 2 && !neuralown::read("").history && neuralown::read("").enabled &&
+              std::fabs(neuralown::read("").pass2Scale - 0.5f) < 1e-4f && neuralown::read("").modelResolution == 1.0f,
+          "a profile brings back the passes, their resolutions and the history: " + error);
+    check(neuralprofiles::remove(neuralprofiles::kOurs, "default", "Dos pases"), "that profile out");
+    check(neuralown::writeWhole("[default]\nenabled = 1\nplacement = auto\n"), "the settings as they were");
+    plugin(ready);
+    fill();
+
+    // a game opened with ours only: nothing to switch
+    check(!has("efx:nf:alternar:") && !prefs::neuralToggle(&error), "ours only in the game: no A/B row, and the shortcut is not for it");
+
+    // a game opened with both: the live switch
+    game(both);
+    ::unlink((state + "/neural-switch").c_str());
+    check(sw::writeFile(4242, true), "the switch file names the game: SpatialHub acts");
+    fill();
+    check(has("efx:nf:alternar:") && row("efx:nf:alternar:").tipo == Hud::ItemPanel::Boton && row("efx:nf:alternar:").rowAction && row("efx:nf:alternar:").valor &&
+              row("efx:nf:alternar:").nota == idioma::trf("Teclado: {} · Mando: {}", {"F9", "X"}) && row("efx:nf:alternar:").rotulo == idioma::tr("Alternar Neural Forge ↔ SpatialHub"),
+          "the A/B row, with its keys on it");
+    snap("-both-ours-acts", 0.0f, true);
+    snap("-both-ours-acts-hub", 0.0f, false);
+    check(row("efx:nf:donde:").elegido == 1 && row("efx:nf:donde:").nota.empty() && !noteBelow(idioma::tr("Este juego se abrió sin Neural Forge")) &&
+              !noteBelow(idioma::tr("Este juego se abrió sin el complemento de SpatialHub")),
+          "«Dónde corre» says SpatialHub acts, and nothing says the choice waits for the next opening");
+    check(row("efx:nf:live_switch:").tipo == Hud::ItemPanel::Interruptor && row("efx:nf:live_switch:").valor, "«Cambiar en vivo entre los dos» is on by default");
+    check(apply("efx:nf:live_switch:", 0, 0, true) && !row("efx:nf:live_switch:").valor &&
+              nfctl::fileText(std::string(std::getenv("XDG_CONFIG_HOME")) + "/spatialhub/serve.conf").find("neural_live_switch = no") != std::string::npos &&
+              apply("efx:nf:live_switch:", 0, 0, true) && row("efx:nf:live_switch:").valor, "its switch is serve.conf's neural_live_switch, which the launcher reads");
+    std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
+
+    // to Neural Forge: on a thread of its own, «Cambiando…» meanwhile, then a notice. The plugin says at once that it holds nothing
+    plugin("holding = 0\nnetwork = ready\nnetwork_size = 1920x1080\nnetwork_ms = 0.000\nplacement_now = before\npasses = 1\n");
+    check(apply("efx:nf:donde:", 0, 0, true) && error == idioma::tr("Cambiando…") && prefs::neuralSwitching(), "choosing Neural Forge starts the hand-over and does not wait for it: " + error);
+    check(row("efx:nf:donde:").elegido == 0 && row("efx:nf:donde:").nota == idioma::tr("Cambiando…") && row("efx:nf:alternar:").valorTexto == idioma::tr("Cambiando…") &&
+              !row("efx:nf:alternar:").valor,
+          "meanwhile the row says where it goes, and the A/B button waits");
+    check(!apply("efx:nf:strength:", 0, 0, true) && error == idioma::tr("Se está cambiando entre Neural Forge y SpatialHub: espera un momento"),
+          "nothing is sent to Neural Forge while it runs: " + error);
+    check(ended() == idioma::tr("Ahora corre en Neural Forge"), "the notice says where it runs now");
+    prefs::juegoDelPanel("730390");
+    fill();
+    check(!sw::fileSaysOurs(4242) && neuralown::read("").forge && !neuralown::read("").enabled && !neuralown::read("730390").own,
+          "chosen on everybody's page: kept for all games, and the game gets no section of its own");
+    check(asked().find("game-settings set 730390 enabled 1\n") != std::string::npos && asked().find("alone: shmctl set enabled 1\n") != std::string::npos,
+          "Neural Forge's model was switched on through its command line: " + asked());
+    check(row("efx:nf:donde:").elegido == 0 && row("efx:nf:donde:").nota.empty() && has("efx:nf:placement:") && !has("efx:nf:own_placement:") && !noteBelow(idioma::tr("Este juego se abrió sin Neural Forge")),
+          "the row shows who acts, and Neural Forge's rows are the page's");
+    check(apply("efx:nf:donde:", 0, 0, true) && !prefs::neuralSwitching(), "choosing the one that acts does nothing");
+
+    // and back to SpatialHub's from the same page: Neural Forge stands aside first (its model off, and its status says so)
+    std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
+    check(apply("efx:nf:donde:", 1, 0, true) && prefs::neuralSwitching(), "SpatialHub chosen");
+    check(ended() == idioma::tr("Ahora corre en SpatialHub"), "to SpatialHub");
+    check(asked().find("alone: shmctl set enabled 0\n") != std::string::npos && sw::fileSaysOurs(4242) && neuralown::read("").enabled && !neuralown::read("").forge &&
+              !neuralown::read("730390").own,
+          "its model off, ours on, kept for all games");
+    fill();
+    check(row("efx:nf:donde:").elegido == 1 && has("efx:nf:own_placement:") && !has("efx:nf:placement:"), "and the page follows");
+
+    // the A/B row: for the game, not for all games. A section of its own comes with it
+    plugin("holding = 0\nnetwork = ready\nplacement_now = before\npasses = 1\n");
+    check(apply("efx:nf:alternar:", 0, 0, true) && prefs::neuralSwitching(), "the A/B row starts the other way");
+    check(ended() == idioma::tr("Ahora corre en Neural Forge") && !sw::fileSaysOurs(4242) && neuralown::read("730390").own && neuralown::read("730390").forge &&
+              !neuralown::read("730390").enabled && neuralown::read("").enabled,
+          "to Neural Forge, kept for that game alone");
+    fill();
+    check(has("efx:nf:alternar:") && nowRow().nota != "", "everybody's page does not speak for that game now, and the row stays on it");
+
+    // the keyboard's and the controller's shortcut run the same thing
+    check(prefs::neuralToggle(&error) && error == idioma::tr("Cambiando…") && prefs::neuralSwitching(), "the shortcut alternates: " + error);
+    check(ended() == idioma::tr("Ahora corre en SpatialHub") && sw::fileSaysOurs(4242) && neuralown::read("730390").enabled, "to SpatialHub again");
+    plugin("holding = 0\nnetwork = ready\nplacement_now = before\npasses = 1\n");
+
+    // a game's own page speaks for that game: the choice is made there, live, and everybody's is left as it was
+    check(apply("efx:abrir:730390", 0, 0, true) && has("efx:nf:donde:730390") && row("efx:nf:donde:730390").elegido == 1, "the game's own page");
+    check(apply("efx:nf:donde:730390", 0, 0, true) && prefs::neuralSwitching(), "Neural Forge chosen on the game's page");
+    check(ended() == idioma::tr("Ahora corre en Neural Forge") && neuralown::read("730390").forge && !neuralown::read("730390").enabled && neuralown::read("").enabled,
+          "kept for that game, and everybody's left as it was");
+    check(apply("efx:abrir:*", 0, 0, true), "back to everybody's page");
+
+    // what can go wrong says why. Neural Forge refuses the change: nothing is touched
+    check(neuralown::writeWhole("[default]\nenabled = 1\nplacement = auto\n"), "all games: SpatialHub");
+    plugin(ready);
+    check(sw::writeFile(4242, false), "Neural Forge acts");
+    std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
+    setenv("NFCTL_REFUSE", "1", 1);
+    check(apply("efx:nf:donde:", 1, 0, true) && prefs::neuralSwitching(), "SpatialHub chosen, Neural Forge refuses");
+    check(ended() == idioma::trf("No se pudo cambiar: {}", {"Neural Forge did not take the change: shmctl set: no"}) && !sw::fileSaysOurs(4242),
+          "its own words in the notice, and ours stays off");
+    unsetenv("NFCTL_REFUSE");
+    // the plugin never says it stood aside: Neural Forge stays off, and it is said in the language of the panel
+    check(sw::writeFile(4242, true) && neuralown::writeWhole("[default]\nenabled = 1\nplacement = auto\n"), "SpatialHub acts");
+    plugin(ready);   // holding = 1, and nobody changes it
+    check(apply("efx:nf:donde:", 0, 0, true) && prefs::neuralSwitching(), "Neural Forge chosen, and the plugin keeps holding");
+    snap("-both-switching", 0.0f, true);
+    check(ended() == idioma::trf("No se pudo cambiar: {}", {idioma::tr("el renderizado de SpatialHub no dijo que dejó de actuar: Neural Forge sigue apagado")}) && !sw::fileSaysOurs(4242),
+          "the fixed outcome is said in our words");
+    // neither acts: Neural Forge's model off through its channel, and no switch file for ours
+    ::unlink((state + "/neural-switch").c_str());
+    std::ofstream(std::string(std::getenv("XDG_RUNTIME_DIR")) + "/nf-live-enabled", std::ios::trunc) << "0\n";
+    plugin("holding = 0\nnetwork = ready\nplacement_now = before\npasses = 1\n");
+    fill();
+    check(row("efx:nf:donde:").nota == idioma::tr("Ninguno de los dos actúa ahora"), "neither acts: said: " + row("efx:nf:donde:").nota);
+    // a game that closed: the status says so
+    check(sw::writeFile(4242, true), "ours again");
+    std::ofstream(state + "/neural-status-4242", std::ios::trunc) << "pid = 4242\napp = 730390\nclosing = 1\nholding = 0\n";
+    fill();
+    check(!has("efx:nf:alternar:") && nowRow().nota == idioma::tr("Ningún juego con el complemento abierto: lo que cambies se guarda para el siguiente."), "a game that closed leaves nothing to switch");
+    check(!prefs::neuralToggle(&error), "and the shortcut is not for it");
+
+    ::unlink((state + "/neural-status-4242").c_str()), ::unlink((state + "/neural-switch").c_str());
+    ::unlink((proc + "/environ").c_str()), ::rmdir(proc.c_str());
+    std::ofstream(std::string(std::getenv("XDG_RUNTIME_DIR")) + "/nf-live-enabled", std::ios::trunc) << "1\n";
+    unsetenv("NFCTL_LIVE_FOLLOW"), unsetenv("SPATIALHUB_NEURAL_GAME_PROC"), unsetenv("SPATIALHUB_NEURAL_PLUGIN");
+    check(neuralown::writeWhole(configBefore), "the settings file as it was");
     st.vistaEfectos = st.vistaEnVivo = false;
     prefs::juegoDelPanel("");
     prefs::efectosDe("*");

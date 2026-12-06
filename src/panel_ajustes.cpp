@@ -1910,6 +1910,18 @@ int cmdAjustes(int argc, char **argv) {
             }
             break;
           }
+          case pad::X:
+            /* (2.7.3) Efectos over a game with both neural renderers loaded: X alternates the one that acts (its row says so) */
+            if (!again && st.pestana == 5) {
+              std::string notice;
+              if (prefs::neuralToggle(&notice)) {
+                if (!notice.empty()) st.pie = notice;
+                std::printf("[mando] X: neural renderer switched\n");
+                std::fflush(stdout);
+                rellenar();
+              }
+            }
+            break;
           case pad::A:
             if (again || !has || t.slider) break;
             /* a cover starts its game: the controller is the game's from now on (not one still to install: that one installs) */
@@ -2661,6 +2673,14 @@ int cmdAjustes(int argc, char **argv) {
             rellenar();
             repintar = true;
           }
+        } else if (combo == "F9" && st.pestana == 5) {
+          /* (2.7.3) Efectos over a game that has Neural Forge and SpatialHub's renderer both loaded: F9 alternates the one that acts */
+          std::string notice;
+          if (prefs::neuralToggle(&notice)) {
+            if (!notice.empty()) st.pie = notice;
+            rellenar();
+            repintar = true;
+          }
         } else if (combo == "Escape") {
           if (st.makoOffer.on) {   /* (1.98) the MAKO FG offer's card, as its second button: the panel stays */
             makooffer::answer(st.makoOffer, false, &makoAsked);
@@ -2891,6 +2911,15 @@ int cmdAjustes(int argc, char **argv) {
       repintar = true;
     }
     prefs::saverPreview(st.vistaFondos);
+    /* (2.7.3) the hand-over between Neural Forge and SpatialHub's renderer ended (it runs on a thread of its own): its result, and the rows again */
+    {
+      std::string handed;
+      if (prefs::takeNeuralNotice(&handed)) {
+        st.pie = handed;
+        rellenar();
+        repintar = true;
+      }
+    }
     /* (v1.18) Efectos, every second: that of the public sources being checked or downloaded apart */
     if (st.pestana == 5 && reloj() - miradaRend >= 1.0) {
       static std::string firmaEfx;

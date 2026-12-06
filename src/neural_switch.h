@@ -110,10 +110,15 @@ inline Plugin pluginOf(const std::string &app = std::string(), double fresh = 3.
   return best;
 }
 
-/* what a game's process was opened with (its environment; neural_in_game.h) */
+/* what a game's process was opened with (its environment; neural_in_game.h). (2.7.3) SPATIALHUB_NEURAL_GAME_PROC names a folder
+   with an `environ` file in place of /proc/PID, as the panel's tests have it for the game under the panel */
 inline neuralingame::Loaded loadedIn(long pid) {
   std::string environment;
-  if (pid <= 0 || !neuralown::readFile("/proc/" + std::to_string(pid) + "/environ", &environment)) return {};
+  if (const char *stand = std::getenv("SPATIALHUB_NEURAL_GAME_PROC"); stand && stand[0]) {
+    if (!neuralown::readFile(std::string(stand) + "/environ", &environment)) return {};
+  } else if (pid <= 0 || !neuralown::readFile("/proc/" + std::to_string(pid) + "/environ", &environment)) {
+    return {};
+  }
   return neuralingame::loadedFrom(environment, std::string(), false);
 }
 
@@ -155,11 +160,19 @@ inline bool forgeAside(const nfctl::Status &s) {
   if (state != s.live.end() && state->second.find("holding") != std::string::npos && state->second.find("not holding") == std::string::npos) return false;
   return true;
 }
-inline Who acting(const Plugin &p) {
+/* `lookEvery`: how old Neural Forge's status may be, in seconds. 0 asks it again (what a switch needs); a menu that looks once a
+   second does not need to start its command line each time (2.7.3) */
+inline Who acting(const Plugin &p, double lookEvery = 0.0) {
   if (p.found && fileSaysOurs(p.pid)) return Who::Ours;
-  const nfctl::Status s = nfctl::status(0.0);
+  const nfctl::Status s = nfctl::status(lookEvery);
   return s.channel && !forgeAside(s) ? Who::Forge : Who::Nobody;
 }
+
+/* what a hand-over says when it stops half way, so that a menu can say it in its own language (2.7.3). The other reasons are
+   Neural Forge's own words or a path, and are shown as they come */
+inline constexpr const char *kWhyNoGame = "no game with SpatialHub's renderer in it is running";
+inline constexpr const char *kWhyForgeStaysOn = "Neural Forge did not say its model is off and not running: ours stays off";
+inline constexpr const char *kWhyOursStaysOn = "SpatialHub's renderer did not say it holds nothing: Neural Forge stays off";
 
 struct Done {
   bool ok = false;
@@ -169,12 +182,13 @@ struct Done {
 inline void nap(double seconds) { std::this_thread::sleep_for(std::chrono::duration<double>(seconds)); }
 inline double clock() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-/* ours acts in the game `p` runs in; Neural Forge stands aside first */
-inline Done toOurs(const Plugin &p, double patience = 4.0) {
+/* ours acts in the game `p` runs in; Neural Forge stands aside first. The choice is written into the game's own section of the settings
+   file, or (2.7.3, `forEveryone`) into the default one, for a page that speaks for every game that has no section of its own */
+inline Done toOurs(const Plugin &p, double patience = 4.0, bool forEveryone = false) {
   Done d;
   const double t0 = clock();
   if (!p.found) {
-    d.why = "no game with SpatialHub's renderer in it is running";
+    d.why = kWhyNoGame;
     return d;
   }
   const nfctl::Done off = nfctl::change(p.app, "enabled", "0", true);
@@ -185,13 +199,14 @@ inline Done toOurs(const Plugin &p, double patience = 4.0) {
   bool aside = false;
   while (!(aside = forgeAside(nfctl::status(0.0))) && clock() - t0 < patience) nap(0.05);
   if (!aside) {
-    d.why = "Neural Forge did not say its model is off and not running: ours stays off";
+    d.why = kWhyForgeStaysOn;
     return d;
   }
   nap(0.15);   /* its frames in flight */
-  neuralown::Settings s = neuralown::read(p.app);
+  const std::string section = forEveryone ? std::string() : p.app;
+  neuralown::Settings s = neuralown::read(section);
   s.enabled = true, s.forge = false;
-  if (!neuralown::write(p.app, s, &d.why)) return d;
+  if (!neuralown::write(section, s, &d.why)) return d;
   if (!writeFile(p.pid, true)) {
     d.why = "could not write " + switchPath();
     return d;
@@ -200,12 +215,12 @@ inline Done toOurs(const Plugin &p, double patience = 4.0) {
   return d;
 }
 
-/* Neural Forge acts; ours stands aside first, and is seen to */
-inline Done toForge(const Plugin &p, double patience = 4.0) {
+/* Neural Forge acts; ours stands aside first, and is seen to. `forEveryone`: as toOurs */
+inline Done toForge(const Plugin &p, double patience = 4.0, bool forEveryone = false) {
   Done d;
   const double t0 = clock();
   if (!p.found) {
-    d.why = "no game with SpatialHub's renderer in it is running";
+    d.why = kWhyNoGame;
     return d;
   }
   if (!writeFile(p.pid, false)) {
@@ -224,12 +239,13 @@ inline Done toForge(const Plugin &p, double patience = 4.0) {
     nap(0.03);
   }
   if (!aside) {
-    d.why = "SpatialHub's renderer did not say it holds nothing: Neural Forge stays off";
+    d.why = kWhyOursStaysOn;
     return d;
   }
-  neuralown::Settings s = neuralown::read(p.app);
+  const std::string section = forEveryone ? std::string() : p.app;
+  neuralown::Settings s = neuralown::read(section);
   s.enabled = false, s.forge = true;   /* the next launch puts both in again, and Neural Forge starts */
-  if (!neuralown::write(p.app, s, &d.why)) return d;
+  if (!neuralown::write(section, s, &d.why)) return d;
   const nfctl::Done on = nfctl::change(p.app, "enabled", "1", true);
   if (!on.ok) {
     d.why = "Neural Forge did not take the change: " + on.why;
