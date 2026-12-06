@@ -101,17 +101,27 @@ size = $(du -sb usr | cut -f1)
 arch = $machine
 license = CC-BY-NC-SA-4.0
 EOF
-    printf '%s\n' "$deps" curl ffmpeg polkit xdg-utils zstd | sort -u | sed '/^$/d; s/^/depend = /' >> .PKGINFO
+    printf '%s\n' "$deps" curl ffmpeg libcap polkit xdg-utils zstd | sort -u | sed '/^$/d; s/^/depend = /' >> .PKGINFO
     if ! grep -Fxq qt6-multimedia <<< "$deps"; then
       printf '%s\n' 'optdepend = qt6-multimedia: video wallpapers and lock screen playback' >> .PKGINFO
     fi
-    bsdtar -cf - --format=mtree --options='mtree:sha256' --uid 0 --gid 0 --uname root --gname root .PKGINFO usr | gzip -n > .MTREE
-    bsdtar -cf - --uid 0 --gid 0 --uname root --gname root .PKGINFO .MTREE usr | zstd -q -o "$work/$name.$extension"
+    # (2.7.15) the queue priority's capability, set again after every install and upgrade (tools/native-postinst.sh)
+    {
+      printf 'post_install() {\n'
+      sed -e '1d' -e '/^#/d' -e 's/^/  /' -e 's/exit 0/return 0/' "$here/tools/native-postinst.sh"
+      printf '}\n\npost_upgrade() {\n  post_install\n}\n'
+    } > .INSTALL
+    bsdtar -cf - --format=mtree --options='mtree:sha256' --uid 0 --gid 0 --uname root --gname root .PKGINFO .INSTALL usr | gzip -n > .MTREE
+    bsdtar -cf - --uid 0 --gid 0 --uname root --gname root .PKGINFO .INSTALL .MTREE usr | zstd -q -o "$work/$name.$extension"
   )
   pacman -Qp "$work/$name.$extension"
 else
+  # (2.7.15) the queue priority's capability after every install and upgrade: the deb's postinst, the rpm's %post
+  mkdir -p "$work/control"
+  install -m755 "$here/tools/native-postinst.sh" "$work/control/postinst"
   cpack --config "$here/tools/native-package.cmake" -G "$generator" -B "$work" \
-    -D "CPACK_INSTALLED_DIRECTORIES=$root;." -D "CPACK_PACKAGE_VERSION=$version" -D "CPACK_PACKAGE_FILE_NAME=$name"
+    -D "CPACK_INSTALLED_DIRECTORIES=$root;." -D "CPACK_PACKAGE_VERSION=$version" -D "CPACK_PACKAGE_FILE_NAME=$name" \
+    -D "CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA=$work/control/postinst" -D "CPACK_RPM_POST_INSTALL_SCRIPT_FILE=$work/control/postinst"
   if [[ "$generator" == DEB ]]; then
     dpkg-deb --info "$work/$name.$extension"
   else

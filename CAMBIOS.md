@@ -3,6 +3,23 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.7.19 · Prueba conjunta: generación de cuadros sin fantasmas en tejidos de rayas, y prioridad del visor con los paquetes
+
+### Generación de cuadros (Weft)
+
+- Un jersey de canalé, una rejilla o cualquier dibujo de rayas finas ya no se tuerce ni se desdobla en los cuadros generados, desde x2 hasta x6. Antes el movimiento de esas rayas se tomaba una raya más allá: el jersey temblaba y, alrededor de una mano que pasaba por delante, las rayas salían desplazadas media raya.
+- Lo que una mano rápida tapa o destapa se rellena con el movimiento del fondo, no con una mezcla del de la mano y el del fondo.
+- Medido con una escena de prueba (canalé que se mueve despacio y una mano rápida con los dedos moviéndose, a 24 cuadros): las rayas pasan de 19,6 a 46,5 dB frente a la imagen verdadera (la mezcla simple da 38,7) y ningún punto del canalé toma la raya equivocada (antes el 23 %; con rayas más finas, el 98 %). La mano mejora un poco (16,9 a 17,5 dB).
+- Cuesta 0,16 ms más por cada cuadro real a 4K en la RTX 5080; los cuadros generados cuestan lo mismo.
+- El paso neuronal del visor usa ese mismo movimiento para llevar su historial: también se beneficia.
+
+### Prioridad del visor en la tarjeta
+
+- Los paquetes de cada distribución (Arch, Debian, Ubuntu, Fedora y openSUSE) dan ahora el permiso para la prioridad alta o de tiempo real al instalar y al actualizar, como ya hacía install.sh. Antes se instalaban sin él y el visor iba siempre con prioridad normal.
+- Si falta el permiso, Ajustes › Fluidez lo dice debajo de las dos prioridades y cómo darlo: instalar SpatialHub otra vez.
+
+Incluye todo lo de la 2.7.17 (comparar modelos, cabeza compartida y ventanas detrás del vídeo), que sigue más abajo.
+
 ## Versión 2.7.17 · Prueba conjunta: comparar modelos, cabeza compartida y ventanas que pasan detrás del vídeo
 
 Reúne la 2.7.9 (Detalle donde miras, abajo), la 2.7.11 (comparar dos modelos y ventanas detrás del vídeo) y la 2.7.13 (la cabeza compartida). Pide el complemento SpatialHub Neural 0.4.5.

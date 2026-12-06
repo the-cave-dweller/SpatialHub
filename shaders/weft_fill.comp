@@ -20,37 +20,60 @@ layout(push_constant) uniform Push {
   vec4 f;             /* x: how sharply the guide tells two surfaces apart; negative = no filling, the flow as it comes */
 } pc;
 
+/* (2.7.15) candidates further apart than this (texels) are two surfaces, and only the slower one fills */
+const float kBoundary = 4.0;
+
 bool answered(vec2 v, vec2 answer) { return length(v + answer) < 0.6 + 0.12 * length(v); }
 
 vec2 component(vec4 both, int direction) { return direction == 0 ? both.xy : both.zw; }
 
+/* (2.7.15) Two rounds over the same candidates, the answered neighbours and the coarser level's four. The first only
+   averages them as before and measures how slow the slowest is and how fast the fastest; only where they are two surfaces
+   (further apart than kBoundary) a second averages the slower one's alone. A texel one frame hides is nearly always the slower
+   surface's (what a moving hand covers or uncovers is what it moves over), and an average of the hand's motion with the
+   ground's is neither: on a ribbed knit it read the ribs half a rib off all around the hand. A second round and no list of
+   candidates: a list spilled out of the registers and made the whole pass slower */
 vec2 filled(int direction, ivec2 at, vec2 own, sampler2D guide, sampler2D coarseGuide) {
   const vec2 inv = 1.0 / vec2(pc.size);
   const float here = texelFetch(guide, at, 0).r;
+  const bool coarse = pc.coarseSize.x > 0;
+  const vec2 scale = coarse ? vec2(pc.size) / vec2(pc.coarseSize) : vec2(1.0);
+  const vec2 q = (vec2(at) + 0.5) / scale - 0.5;
+  const ivec2 base = ivec2(floor(q));
+  const vec2 part = q - vec2(base);
+  float reach = 1e9;
   vec2 sum = vec2(0.0);
   float total = 0.0;
-  for (int j = -2; j <= 2; j++)
-    for (int i = -2; i <= 2; i++) {
-      if (i == 0 && j == 0) continue;
-      const ivec2 n = clamp(at + ivec2(i, j), ivec2(0), pc.size - 1);
-      const vec4 theirs = texelFetch(flow, n, 0);
-      const vec2 v = component(theirs, direction);
-      const vec4 back = textureLod(flow, (vec2(n) + 0.5 + v) * inv, 0.0);
-      if (!answered(v, component(back, 1 - direction))) continue;
-      const float w = exp(-abs(texelFetch(guide, n, 0).r - here) * pc.f.x) / (1.0 + 0.25 * float(i * i + j * j));
-      sum += w * v, total += w;
-    }
-  if (pc.coarseSize.x > 0) {
-    const vec2 scale = vec2(pc.size) / vec2(pc.coarseSize);
-    const vec2 q = (vec2(at) + 0.5) / scale - 0.5;
-    const ivec2 base = ivec2(floor(q));
-    const vec2 part = q - vec2(base);
-    for (int k = 0; k < 4; k++) {
-      const ivec2 c = clamp(base + ivec2(k & 1, k >> 1), ivec2(0), pc.coarseSize - 1);
-      const float bilinear = ((k & 1) == 1 ? part.x : 1.0 - part.x) * ((k >> 1) == 1 ? part.y : 1.0 - part.y);
-      const float w = 0.6 * (0.1 + bilinear) * exp(-abs(texelFetch(coarseGuide, c, 0).r - here) * pc.f.x);
-      sum += w * component(texelFetch(coarseFlow, c, 0), direction) * scale, total += w;
-    }
+  for (int round = 0; round < 2; round++) {
+    float slowest = 1e9, fastest = 0.0;
+    for (int j = -2; j <= 2; j++)
+      for (int i = -2; i <= 2; i++) {
+        if (i == 0 && j == 0) continue;
+        const ivec2 n = clamp(at + ivec2(i, j), ivec2(0), pc.size - 1);
+        const vec2 v = component(texelFetch(flow, n, 0), direction);
+        const vec4 back = textureLod(flow, (vec2(n) + 0.5 + v) * inv, 0.0);
+        if (!answered(v, component(back, 1 - direction))) continue;
+        const float speed = length(v);
+        slowest = min(slowest, speed), fastest = max(fastest, speed);
+        if (speed <= reach) {
+          const float w = exp(-abs(texelFetch(guide, n, 0).r - here) * pc.f.x) / (1.0 + 0.25 * float(i * i + j * j));
+          sum += w * v, total += w;
+        }
+      }
+    if (coarse)
+      for (int k = 0; k < 4; k++) {
+        const ivec2 c = clamp(base + ivec2(k & 1, k >> 1), ivec2(0), pc.coarseSize - 1);
+        const vec2 v = component(texelFetch(coarseFlow, c, 0), direction) * scale;
+        const float speed = length(v);
+        slowest = min(slowest, speed), fastest = max(fastest, speed);
+        if (speed <= reach) {
+          const float bilinear = ((k & 1) == 1 ? part.x : 1.0 - part.x) * ((k >> 1) == 1 ? part.y : 1.0 - part.y);
+          const float w = 0.6 * (0.1 + bilinear) * exp(-abs(texelFetch(coarseGuide, c, 0).r - here) * pc.f.x);
+          sum += w * v, total += w;
+        }
+      }
+    if (round == 1 || fastest - slowest < kBoundary) break;
+    reach = slowest + 1.0 + 0.15 * slowest, sum = vec2(0.0), total = 0.0;
   }
   return total > 1e-4 ? sum / total : own;
 }

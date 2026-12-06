@@ -10,6 +10,10 @@
          (2.7.5) the same scene for the multipliers x2 to x6: a and b SPAN scene frames apart (2 by default, what synth leaves
          between them; 4 is a 30 fps source with the motion of a 15 fps one), each generated frame at k/x against the scene
          drawn at that moment and against the plain blend, and the time of each batch. OUTDIR gets the frames of x6
+     weft_test ribs WIDTH HEIGHT OUTDIR [PERIOD PAIRS]
+         (2.7.15) a ribbed knit drifting slowly (ribs PERIOD px apart at 1080 rows, 26 by default) and a fast hand with
+         flexing fingers over it, 24 fps: x2, x4 and x6 over PAIRS pairs (8), measured apart over the hand and over the
+         ribs, and the share of the ribs' flow that took the wrong rib. OUTDIR gets crops of a, the truth, Weft, the blend, b
      weft_test clip RAWDIR FRAMES WIDTH HEIGHT OUTDIR [SAVE_FROM SAVE_COUNT]
          RAWDIR/001.rgba, 002.rgba...: every even frame is left out and generated from its two neighbours
      weft_test carry RAWDIR FRAMES WIDTH HEIGHT
@@ -1697,6 +1701,185 @@ int launch() {
   std::printf("launch: %d combinations, %s\n", seen, bad ? "FAILED" : "ok");
   return bad ? 1 : 0;
 }
+
+/* ---- (2.7.15) a ribbed sweater and a fast hand: what ghosted in Rodolfo's video at x2 and up ----
+   A knit of fine vertical ribs that drifts slowly (the body breathing), and over it a hand whose palm crosses fast and
+   whose four fingers flex on their own (non-rigid). `time` in source frames (24 fps); sizes follow the height. `mask`, if
+   given, gets 1 where the hand is. `period`: the ribs' spacing in pixels at 1080 rows */
+Frame ribScene(int w, int h, float time, float period, std::vector<uint8_t> *mask = nullptr) {
+  Frame f((size_t)w * h * 4);
+  if (mask) mask->assign((size_t)w * h, 0);
+  const float s = (float)h / 1080.0f, pi = 3.14159265f;
+  const float panX = 1.6f * s * time + 3.0f * s * std::sin(2 * pi * time / 31.0f), panY = 0.6f * s * time;
+  const float cx = 0.5f * w + 0.12f * w * std::sin(2 * pi * time / 20.0f), cy = 0.62f * h + 0.05f * h * std::sin(2 * pi * time / 13.0f);
+  const float rx = 0.09f * h, ry = 0.065f * h, len = 0.11f * h, half = 0.017f * h;
+  float bx[4], by[4], dx[4], dy[4];
+  const float base = -0.3f + 0.35f * std::sin(2 * pi * time / 9.0f);
+  for (int i = 0; i < 4; i++) {
+    const float a = base + ((float)i - 1.5f) * 0.32f, phi = a + 0.45f * std::sin(2 * pi * time / 7.0f + (float)i * 1.3f);
+    bx[i] = cx + 0.8f * rx * std::cos(a), by[i] = cy + 0.8f * ry * std::sin(a);
+    dx[i] = std::cos(phi), dy[i] = std::sin(phi);
+  }
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      const float px = x + 0.5f, py = y + 0.5f;
+      bool hand = ((px - cx) * (px - cx)) / (rx * rx) + ((py - cy) * (py - cy)) / (ry * ry) < 1.0f;
+      float shade = 1.0f;
+      for (int i = 0; i < 4 && !hand; i++) {
+        const float qx = px - bx[i], qy = py - by[i];
+        const float along = std::max(0.0f, std::min(len, qx * dx[i] + qy * dy[i]));
+        const float ex = qx - along * dx[i], ey = qy - along * dy[i];
+        const float d2 = ex * ex + ey * ey;
+        if (d2 < half * half) hand = true, shade = 0.8f + 0.2f * std::sqrt(1.0f - d2 / (half * half));
+      }
+      float r, g, b;
+      if (hand) {
+        /* skin, in the hand's own frame (it moves with the palm) */
+        const float v = texture((px - cx) / s * 2 + 300, (py - cy) / s * 2 + 300, 41);
+        r = (0.80f + 0.15f * v) * shade, g = (0.58f + 0.12f * v) * shade, b = (0.52f + 0.10f * v) * shade;
+      } else {
+        const float u = (px + panX) / s, v2 = (py + panY) / s;
+        const float rib = 0.5f + 0.5f * std::cos(2 * pi * u / period);
+        const float knit = 0.8f + 0.4f * noise(u / 2.5f, v2 / 2.5f, 7) * (0.5f + 0.5f * noise(u / 9.0f, v2 / 40.0f, 9));
+        const float l = (0.25f + 0.65f * std::pow(rib, 0.8f)) * knit;
+        r = 0.30f * l + 0.05f, g = 0.42f * l + 0.06f, b = 0.95f * l + 0.08f;
+      }
+      uint8_t *p = &f[((size_t)y * w + x) * 4];
+      p[0] = (uint8_t)std::lround(std::min(1.0f, r) * 255), p[1] = (uint8_t)std::lround(std::min(1.0f, g) * 255);
+      p[2] = (uint8_t)std::lround(std::min(1.0f, b) * 255), p[3] = 255;
+      if (mask && hand) (*mask)[(size_t)y * w + x] = 1;
+    }
+  return f;
+}
+/* the mask grown by `r` pixels (a square), cheaply: rows then columns */
+std::vector<uint8_t> grown(const std::vector<uint8_t> &m, int w, int h, int r) {
+  std::vector<uint8_t> a(m.size(), 0), b(m.size(), 0);
+  for (int y = 0; y < h; y++) {
+    int last = -1000000;
+    for (int x = 0; x < w; x++) if (m[(size_t)y * w + x]) last = x; else if (x - last <= r) a[(size_t)y * w + x] = 1;
+    last = 1000000;
+    for (int x = w - 1; x >= 0; x--) { if (m[(size_t)y * w + x]) { last = x; a[(size_t)y * w + x] = 1; } else if (last - x <= r) a[(size_t)y * w + x] = 1; }
+  }
+  for (int x = 0; x < w; x++) {
+    int last = -1000000;
+    for (int y = 0; y < h; y++) if (a[(size_t)y * w + x]) last = y, b[(size_t)y * w + x] = 1; else if (y - last <= r) b[(size_t)y * w + x] = 1;
+    last = 1000000;
+    for (int y = h - 1; y >= 0; y--) if (a[(size_t)y * w + x]) last = y; else if (last - y <= r) b[(size_t)y * w + x] = 1;
+  }
+  return b;
+}
+/* PSNR and the share of pixels off by more than 40 (of 255, any channel) where `m` is `want` */
+struct Region {
+  double psnr = 0.0, off = 0.0;
+};
+Region region(const Frame &a, const Frame &b, const std::vector<uint8_t> &m, uint8_t want) {
+  double sum = 0.0;
+  size_t n = 0, bad = 0;
+  for (size_t i = 0; i < m.size(); i++) {
+    if (m[i] != want) continue;
+    int worst = 0;
+    for (int c = 0; c < 3; c++) {
+      const int d = (int)a[i * 4 + c] - (int)b[i * 4 + c];
+      sum += (double)d * d, worst = std::max(worst, std::abs(d));
+    }
+    n++, bad += worst > 40;
+  }
+  Region r;
+  const double mse = sum / (double)std::max<size_t>(n * 3, 1);
+  r.psnr = mse <= 1e-9 ? 99.0 : 10.0 * std::log10(255.0 * 255.0 / mse);
+  r.off = n ? (double)bad / (double)n : 0.0;
+  return r;
+}
+/* a crop of several frames side by side, as one PNG */
+void crops(const std::string &path, const std::vector<const Frame *> &frames, int w, int x0, int y0, int cw, int ch) {
+  Frame out((size_t)cw * frames.size() * ch * 4);
+  for (size_t k = 0; k < frames.size(); k++)
+    for (int y = 0; y < ch; y++)
+      std::memcpy(&out[(((size_t)y * cw * frames.size()) + k * cw) * 4], &(*frames[k])[(((size_t)(y0 + y) * w) + x0) * 4], (size_t)cw * 4);
+  savePng(path, out.data(), cw * (int)frames.size(), ch);
+}
+
+/* weft_test ribs WIDTH HEIGHT OUTDIR [PERIOD PAIRS]: x2, x4 and x6 between consecutive source frames of ribScene, each
+   generated frame against the scene drawn at its moment, apart over the hand (grown by 16 px over the hand in the two real
+   frames and the true one) and over the ribs (the rest). Next to it the plain blend and the nearest real frame (what the
+   screen shows with no generation). And the flow over the ribs: the share of texels whose horizontal motion is off by more
+   than a third of a rib from the true drift (a vector that took the wrong rib) */
+int ribs(int w, int h, const std::string &out, float period, int pairs) {
+  Bench bench;
+  bench.start(w, h, false, 5);
+  const float s = (float)h / 1080.0f;
+  const int mults[3] = {2, 4, 6};
+  for (int mi = 0; mi < 3; mi++) {
+    const int mult = mults[mi];
+    double hand = 0, handOff = 0, rib = 0, ribOff = 0, handBlend = 0, handBlendOff = 0, handNear = 0, ribBlend = 0, ms = 0;
+    int n = 0;
+    for (int j = 0; j < pairs; j++) {
+      std::vector<uint8_t> ma, mb;
+      const Frame a = ribScene(w, h, (float)j, period, &ma), b = ribScene(w, h, (float)j + 1, period, &mb);
+      double took = 0.0;
+      const std::vector<Frame> made = bench.batch(a, b, mult, mi == 0 && j == 0 ? 12 : 1, &took);
+      ms += took;
+      for (int k = 1; k < mult; k++) {
+        const float t = (float)k / (float)mult;
+        std::vector<uint8_t> mt;
+        const Frame truth = ribScene(w, h, (float)j + t, period, &mt);
+        for (size_t i = 0; i < mt.size(); i++) mt[i] = mt[i] | ma[i] | mb[i];
+        const std::vector<uint8_t> m = grown(mt, w, h, (int)(16 * s));
+        const Frame plain = blendAt(a, b, t);
+        const Region gh = region(made[(size_t)k - 1], truth, m, 1), gr = region(made[(size_t)k - 1], truth, m, 0);
+        const Region bh = region(plain, truth, m, 1), br = region(plain, truth, m, 0);
+        const Region nh = region(t < 0.5f ? a : b, truth, m, 1);
+        hand += gh.psnr, handOff += gh.off, rib += gr.psnr, ribOff += gr.off, handBlend += bh.psnr, handBlendOff += bh.off, ribBlend += br.psnr, handNear += nh.psnr;
+        n++;
+        if ((mult == 2 && (j == 0 || j == pairs / 2)) || (j == pairs / 2 && k == 1)) {
+          char name[96];
+          std::snprintf(name, sizeof name, "/x%d-t%d-of-%d-pair%d.png", mult, k, mult, j);
+          const int cw = (int)(0.42f * h), ch = (int)(0.36f * h);
+          const float cx = 0.5f * w + 0.12f * w * std::sin(2 * 3.14159265f * ((float)j + t) / 20.0f);
+          const int x0 = std::max(0, std::min(w - cw, (int)cx - cw / 2)), y0 = std::max(0, std::min(h - ch, (int)(0.62f * h) - ch / 2));
+          crops(out + name, {&a, &truth, &made[(size_t)k - 1], &plain, &b}, w, x0, y0, cw, ch);
+        }
+      }
+    }
+    std::printf("x%d over %d pairs (%d generated): batch %.3f ms · hand %.2f dB, %.1f %% off (blend %.2f dB, %.1f %% off; nearest real %.2f dB) · ribs %.2f dB, %.2f %% off (blend %.2f dB)\n",
+                mult, pairs, n, ms / pairs, hand / n, 100 * handOff / n, handBlend / n, 100 * handBlendOff / n, handNear / n, rib / n, 100 * ribOff / n, ribBlend / n);
+  }
+  /* the flow over the ribs */
+  double wrong = 0.0, total = 0.0;
+  std::vector<float> found;
+  float firstTruth = 0.0f;
+  for (int j = 0; j < pairs; j++) {
+    std::vector<uint8_t> ma, mb;
+    const Frame a = ribScene(w, h, (float)j, period, &ma), b = ribScene(w, h, (float)j + 1, period, &mb);
+    const std::vector<float> flow = bench.flowBetween(a, b);
+    const int fw = bench.fg.flowWidth(), fh = bench.fg.flowHeight();
+    const float pi = 3.14159265f;
+    auto pan = [&](float t) { return 1.6f * s * t + 3.0f * s * std::sin(2 * pi * t / 31.0f); };
+    /* the ribs drift left by pan's growth: a texel of a goes to x - dpan in b */
+    const float truthX = -(pan((float)j + 1) - pan((float)j)) * (float)fw / (float)w;
+    const float ribTexels = period * s * (float)fw / (float)w;
+    if (j == 0) firstTruth = truthX;
+    const std::vector<uint8_t> m = grown(ma, w, h, (int)(40 * s)), m2 = grown(mb, w, h, (int)(40 * s));
+    for (int y = 0; y < fh; y++)
+      for (int x = 0; x < fw; x++) {
+        const size_t at = (size_t)((y + 0.5f) * h / fh) * w + (size_t)((x + 0.5f) * w / fw);
+        if (m[at] || m2[at]) continue;
+        total++;
+        const float fx = flow[((size_t)y * fw + x) * 4];
+        if (std::fabs(fx - truthX) > ribTexels / 3.0f) wrong++;
+        if (j == 0) found.push_back(fx);
+      }
+  }
+  std::sort(found.begin(), found.end());
+  if (!found.empty())
+    std::printf("first pair, horizontal flow over the ribs: true %.2f texels, measured 10th/50th/90th percentile %.2f / %.2f / %.2f\n", firstTruth,
+                found[found.size() / 10], found[found.size() / 2], found[found.size() * 9 / 10]);
+  std::printf("flow over the ribs: %.2f %% of texels off by more than a third of a rib (a rib is %.1f texels at the analysis size)\n",
+              100.0 * wrong / std::max(1.0, total), period * s * (float)bench.fg.flowWidth() / (float)w);
+  bench.saveFlow(out + "/flow.png");
+  bench.times();
+  return 0;
+}
 }  // namespace
 
 int main(int argc, char **argv) {
@@ -1763,6 +1946,8 @@ int main(int argc, char **argv) {
     bench.times();
     return 0;
   }
+  if (mode == "ribs" && argc >= 5)
+    return ribs(std::atoi(argv[2]), std::atoi(argv[3]), argv[4], argc > 5 ? (float)std::atof(argv[5]) : 26.0f, argc > 6 ? std::atoi(argv[6]) : 8);
   if (mode == "multi" && argc >= 5) {
     const int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
     const std::string out = argv[4];

@@ -1,7 +1,10 @@
 #version 450
 /* Weft, pass 2: one level of the luminance pyramid, half the size of the one before.
-   Four bilinear taps half a texel apart: a small tent filter, smoother than a plain 2x2 box, which keeps the block
-   matching of the coarse levels from locking on aliasing. */
+   Four bilinear taps, each three quarters of a finer texel from the centre: a [1 3 3 1] tent on each axis, over the 4x4
+   finer texels around. (2.7.15) Before, the taps were half a finer texel out, on the texel centres themselves: a plain
+   2x2 box, which lets a fine repeating pattern through as aliasing. A ribbed knit 7 texels apart at the finest level
+   came out at the coarse levels as a moire moving its own way, every level below took it as the motion, and the whole
+   knit was matched one rib off (measured in weft_test ribs: 99 % of its texels; with the tent, none). */
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D finer;
 layout(set = 0, binding = 4, r16f) uniform writeonly image2D outLuma;
@@ -16,7 +19,7 @@ void main() {
   if (at.x >= pc.size.x || at.y >= pc.size.y) return;
   const vec2 inv = 1.0 / vec2(pc.size);
   const vec2 uv = (vec2(at) + 0.5) * inv;
-  const vec2 d = 0.25 * inv;
+  const vec2 d = 0.375 * inv;
   float sum = textureLod(finer, uv + vec2(-d.x, -d.y), 0.0).r + textureLod(finer, uv + vec2(d.x, -d.y), 0.0).r +
               textureLod(finer, uv + vec2(-d.x, d.y), 0.0).r + textureLod(finer, uv + vec2(d.x, d.y), 0.0).r;
   imageStore(outLuma, at, vec4(sum * 0.25, 0.0, 0.0, 1.0));

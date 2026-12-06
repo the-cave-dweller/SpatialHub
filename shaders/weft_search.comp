@@ -20,6 +20,8 @@ layout(push_constant) uniform Push {
 } pc;
 
 const float kSpread = 2.0;
+/* how much dearer than the best a seed may be and still count as «as good» (mean absolute luminance difference, 0 to 1) */
+const float kAmbiguity = 0.004, kAmbiguityShare = 0.2;
 const vec2 kTaps[9] = vec2[9](vec2(-1.0, -1.0), vec2(0.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 0.0), vec2(0.0, 0.0),
                               vec2(1.0, 0.0), vec2(-1.0, 1.0), vec2(0.0, 1.0), vec2(1.0, 1.0));
 
@@ -38,11 +40,21 @@ vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[10],
   const float smoothness = pc.f.w;
   vec2 best = seeds[0];
   float bestCost = 1e9, bestRaw = 0.0;
+  float raws[10];
   for (int i = 0; i < seedCount; i++) {
     const float raw = patchCost(to, p, seeds[i], ref, inv);
+    raws[i] = raw;
     const float c = raw + smoothness * length(seeds[i] - mean);
     if (c < bestCost) bestCost = c, bestRaw = raw, best = seeds[i];
   }
+  /* (2.7.15) A repeating pattern (a ribbed knit, a grille, stripes) matches itself one period away about as well as in
+     place, so seeds that disagree by a whole period cost nearly the same and the noise picks one: the ribs jump by a rib,
+     or follow a hand that crosses them. Among the seeds that explain the patch about as well as the best, the smallest
+     motion is taken. Where the patch is not ambiguous (the hand itself) only the right seed is that cheap */
+  const float slack = kAmbiguity + kAmbiguityShare * bestRaw;
+  float shortest = length(best);
+  for (int i = 0; i < seedCount; i++)
+    if (raws[i] <= bestRaw + slack && length(seeds[i]) < shortest - 0.5) shortest = length(seeds[i]), best = seeds[i], bestRaw = raws[i];
   const float stepLen = pc.f.x;
   const int radius = int(pc.f.y);
   if (radius < 1) return best;

@@ -2325,6 +2325,13 @@ T = {
 "Cada lado de la raya pasa al de enfrente: el modelo de esta página a la izquierda y lo elegido a la derecha. Los efectos siguen a la derecha.": ("Each side of the line moves to the other one: this page's model on the left and the chosen one on the right. The effects stay on the right.", "Chaque côté de la ligne passe de l'autre côté : le modèle de cette page à gauche et le choix à droite. Les effets restent à droite.", "Jede Seite der Linie wechselt auf die andere: das Modell dieser Seite links und das gewählte rechts. Die Effekte bleiben rechts.", "分割线两侧互换：本页的模型在左侧，所选的在右侧。效果仍在右侧。", "線の左右が入れ替わります：このページのモデルが左、選んだものが右に。エフェクトは右のままです。"),
 "{} · sin efectos": ("{} · no effects", "{} · sans effets", "{} · ohne Effekte", "{} · 无效果", "{} · エフェクトなし"),
 "{} · con efectos": ("{} · with effects", "{} · avec effets", "{} · mit Effekten", "{} · 含效果", "{} · エフェクトあり"),
+# (2.7.15) the viewer's priority without the permission for it
+"Sin permiso para esa prioridad: el visor va con la normal. Lo da instalar SpatialHub otra vez (el paquete de tu distribución o spatialhub update), que pide la clave.": (
+ "No permission for that priority: the viewer runs at normal. Installing SpatialHub again (your distribution's package or spatialhub update) gives it; it asks for the password.",
+ "Pas d'autorisation pour cette priorité : la visionneuse tourne en normale. Réinstaller SpatialHub (le paquet de votre distribution ou spatialhub update) la donne ; le mot de passe est demandé.",
+ "Keine Berechtigung für diese Priorität: Der Viewer läuft mit normaler. SpatialHub erneut installieren (das Paket deiner Distribution oder spatialhub update) erteilt sie; dabei wird das Passwort abgefragt.",
+ "没有该优先级的权限：查看器以普通优先级运行。重新安装 SpatialHub（发行版的软件包或 spatialhub update）即可授予，需要输入密码。",
+ "その優先度の権限がありません。ビューアーは通常の優先度で動きます。SpatialHub を再インストールすると（ディストリビューションのパッケージまたは spatialhub update）付与されます。パスワードが求められます。"),
 }
 
 from traducciones_ru import RU
