@@ -122,6 +122,7 @@ struct Lento {
   bool mango = false, vkd = false, hudVkd = false, fpsVkd = false, mako = false;
   std::string exe, fgHost;
   std::string posMango = "top-left";
+  launchdecision::Launched launched;   /* (2.6.17) */
 };
 
 /* (v1.26) THE GAME INSIDE GAMESCOPE. Rodolfo: «activar el framegen en raji no mostro los frames generados, cualquier
@@ -262,6 +263,7 @@ void mirarJuego(pid_t ventana, Lento &l) {
     if (ig != std::string::npos) vars[kv.substr(0, ig)] = kv.substr(ig + 1);
   }
   if (vars.count("MAKO_FG_HOST")) l.fgHost = vars["MAKO_FG_HOST"];   /* (v1.18) */
+  l.launched = launchdecision::launched(vars);   /* (2.6.17) which way it presents, and whether MAKO was left out of it */
   if (l.mango) {
     std::map<std::string, std::string> op;
     if (vars.count("MANGOHUD_CONFIG")) op = opcionesMango(vars["MANGOHUD_CONFIG"]);
@@ -308,7 +310,7 @@ Estado mirar(pid_t pid) {
   e.mangohud = l.mango;
   e.hudVkd = l.hudVkd;
   e.fpsVkd = l.fpsVkd;
-  e.mako = l.mako, e.exe = l.exe, e.fgHost = l.fgHost;
+  e.mako = l.mako, e.exe = l.exe, e.fgHost = l.fgHost, e.launched = l.launched;
   if (e.menuVkd) {
     e.planas.push_back({0.0f, 0.0f, 1.0f, 1.0f});
     return e;

@@ -2205,10 +2205,16 @@ void Hud::dibujaDepuraHaz(int vw, int vh, const float ink[4], const float dim[4]
 /* (v1.18) the frame generation menu: like vkDaedalus's, this game's MAKO profile (see mako.h), or the videos' generation. With
    something that does not allow it (no MAKO, no game), in grey and the footer says why. (v1.69) It comes out of the right edge of
    the screen, at the height it was touched, as a vertical panel against it (edge_menu.h): each row is its label and its buttons
-   below. Before, it hung from the FPS box, by its arrow */
+   below. Before, it hung from the FPS box, by its arrow.
+   (2.6.17) Over a game it asks first WHERE the frames are generated: in the viewer (Weft: live, however the game was launched) or
+   in the game (MAKO FG or LSFG through MAKO's layer: only what the launch allows, launch_decision.h). Below it, the chosen one's
+   section alone. What cannot be turned on in the game as it runs is not offered as if it could: its controls go in grey, are kept
+   for the next launch and say so in their card. Every option has its card; the pointer's glow is tinted with each one's colour */
 void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4], const float dim[4]) {
   for (auto &fila : fgOpc_)
     for (Rect &r : fila) r = {-10.0f, -10.0f, 0.0f, 0.0f};
+  for (auto &fila : fgCan_)
+    for (bool &can : fila) can = false;
   menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   fgShown_ = fgMenuShown() ? anima(clv(95), st_.menuFg ? 1.0f : 0.0f, st_.menuFg ? 0.060f : 0.045f, 1.0f, 0.0f) : 0.0f;
   const bool closed = !fgMenuShown();   /* (1.98) its size is worked out the same: the edge's notice is as tall as it */
@@ -2220,21 +2226,23 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   /* (2.6.17) Weft (weft.h) generates in the viewer, with or without MAKO: a game's menu no longer needs MAKO to come out */
   const bool weft = deVideo ? g.videoModelo == 1 : g.modelo == 2;
   const std::string weftName = std::string("Weft (") + idioma::tr("prueba") + ")";
-  /* on a CRT Weft fills to the refresh, always: the multiplier and the way of presenting are not there to choose */
-  const int weftTarget = !weft || g.fillRefresh ? 0 : std::max(0, std::min(2, deVideo ? g.videoObjetivo : g.objetivo));
+  /* on a CRT Weft fills to the refresh, always: the multiplier does not apply and Mailbox is not for it */
+  const int weftTarget = !weft ? 0 : g.fillRefresh ? 1 : std::max(0, std::min(2, deVideo ? g.videoObjetivo : g.objetivo));
   const bool weftFills = weft && (g.fillRefresh || weftTarget != 0);
-  /* the row to choose it on the screens that are not a CRT (a video's is row 5, which over a game is the install button) */
-  auto targetRow = [&](auto &rows, const std::vector<std::string> &paceHelp) {
-    if (weft && !g.fillRefresh)
-      rows.push_back({deVideo ? 5 : 3, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2"}, weftTarget, paceHelp});
-  };
   const bool vale = deVideo || !g.exe.empty();
+  /* MAKO's or Lossless Scaling's generation cannot be turned on in this game as it runs (it was launched without MAKO, or
+     through gamescope's WSI layer): what is chosen in its section is kept for the next launch */
+  const bool deferred = !deVideo && vale && !weft && g.mako && g.blocked != 0;
   struct Fila {
-    int id;                    /* its row in fgOpc_ (aplicarFg's): 0 generation, 1 model, 2 multiplier */
+    int id;                    /* its row in fgOpc_ (aplicarFg's): 0 generation, 1 model, 2 multiplier...; kFgWhere, where; -1, a section's name */
     std::string rot;
     std::vector<std::string> opc;
     int elegida;
-    std::vector<std::string> help = {};   /* (2.6.17) what each option is, in a card next to the menu while the pointer (the mouse's or the gamepad's) is on it */
+    std::vector<std::string> help = {};    /* (2.6.17) what each option is, in a card next to the menu while the pointer (the mouse's or the gamepad's) is on it */
+    std::vector<int> code = {};            /* the option each button sends (aplicarFg's `k`); empty: its place */
+    std::vector<std::string> notes = {};   /* a second, smaller line in each button: then they go one per line, and taller */
+    std::string tag = {};                  /* a few words at the right of the label: when, or why not */
+    int tone = 0;                          /* whose colour: 0 the viewer's (the accent), 1 the game's (warm), 2 none (the tag in grey) */
   };
   /* (2.6.17) the ways of presenting, said: Weft's are the viewer's own swapchain (fg_pacing.h); MAKO's, the game's */
   const std::vector<std::string> weftPresentHelp = {
@@ -2255,25 +2263,39 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const std::vector<std::string> makoPresentHelp = {
       idioma::tr("MAKO presenta en orden, un cuadro por refresco, pida lo que pida el juego: lo más fluido. Vale al volver a abrir el juego."),
       idioma::tr("MAKO presenta el cuadro más reciente sin esperar al refresco: menos latencia, y puede saltarse cuadros. Vale al volver a abrir el juego.")};
+  /* (2.6.17) why the game's generation waits for the next launch, as the game was found (launchdecision::Blocked) */
+  const std::string relaunchHelp =
+      g.blocked == 2 ? idioma::tr("Este juego se abrió por la capa de gamescope (así van Weft, Neural Forge y el HDR de gamescope), y MAKO nunca va con ella. Lo que elijas aquí se guarda y vale al volver a abrir el juego.")
+                     : idioma::tr("Este juego se abrió sin MAKO, y MAKO solo entra al abrir el juego. Lo que elijas aquí se guarda y vale al volver a abrir el juego.");
+  const std::string noMultHelp =
+      g.fillRefresh ? idioma::tr("No aplica en esta pantalla (un CRT): Weft rellena siempre hasta su refresco, y cada refresco tiene su cuadro venga el juego al ritmo que venga.")
+                    : idioma::tr("No aplica con el ritmo «Refresco»: Weft hace un cuadro para cada refresco (o para uno de cada dos), no tantos por cada cuadro de verdad.");
+  const std::string crtPaceHelp = idioma::tr("En un CRT el ritmo es siempre su refresco: un refresco sin cuadro nuevo se ve como un tirón.");
+  const std::string weftOnHelp = idioma::tr("Weft genera en el visor desde ya: no hace falta volver a abrir el juego ni nada dentro de él.");
+  const std::string whenRelaunch = idioma::tr("al volver a abrir el juego"), notApplied = idioma::tr("no aplica");
   /* (v1.18) without a card row: MAKO does not generate on one other than the game's («Cross-GPU Frame Generation is
-     unsupported», its documents). The model's only comes out if there is something to choose: with Lossless Scaling in
-     Steam (Rodolfo: «que no se muestre lsfg salvo que este instalado»); without it, the model is MAKO FG. The flow and
-     performance mode rows went (the viewer tried those two by itself, fgauto.h) and came back in 1.48 */
+     unsupported», its documents). The flow and performance mode rows went (the viewer tried those two by itself, fgauto.h) and
+     came back in 1.48 */
   std::vector<Fila> filas;
   /* (1.98) nothing that depends on MAKO without it (Rodolfo: «que no haya multiplicador sin mako, no tiene sentido, que nada que dependa de mako
      este sin mako, solo con el»): the videos' generation is MAKO FG's, and a game's, MAKO's with something to generate with */
   const bool makoGenerates = deVideo ? g.generador : g.mako && (g.generador || g.lsfg);
   const bool generates = weft || makoGenerates;
+  /* Weft's own rows, the same over a game and over a video: how it presents, what its output keeps to and the multiplier, always
+     there (a row that comes and goes would move what is under the pointer); what does not apply says so */
+  auto weftRows = [&](int paceRow, int present, int mult) {
+    filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, present, weftPresentHelp});
+    filas.push_back({paceRow, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2"}, weftTarget,
+                     g.fillRefresh ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp} : paceHelp, {}, {}, g.fillRefresh ? idioma::tr("fijo en un CRT") : "", 2});
+    filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, weftFills ? -1 : mult - 2, weftFills ? std::vector<std::string>{noMultHelp, noMultHelp, noMultHelp} : std::vector<std::string>{multHelp, multHelp, multHelp},
+                     deVideo ? std::vector<int>{} : std::vector<int>{1, 2, 3}, {}, weftFills ? notApplied : "", 2});
+  };
   if (deVideo) {
-    if (generates) {
-      filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.videoPuesta ? 1 : 0});
-      if (!weftFills) filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, g.videoMult - 2, {multHelp, multHelp, multHelp}});
-    }
+    if (generates) filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.videoPuesta ? 1 : 0});
     /* (2.6.17) who generates: MAKO FG (its host) or Weft; and, with Weft, how the viewer presents */
     filas.push_back({1, idioma::tr("Modelo"), {"MAKO FG", weftName}, g.videoModelo == 1 ? 1 : 0, {makoHelp, weftHelp}});
-    targetRow(filas, paceHelp);
-    if (weft)
-      filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, g.videoJit ? 2 : g.videoMailbox && !weftFills ? 1 : 0, weftPresentHelp});
+    if (weft) weftRows(5, g.videoJit ? 2 : g.videoMailbox && !weftFills ? 1 : 0, g.videoMult);
+    else if (generates) filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, g.videoMult - 2, {multHelp, multHelp, multHelp}});
     /* (v1.18) and its upscaling (reescala.h; Rodolfo: «si se puede que tambien se puedan reescalar los videos desde
        aqui») */
     filas.push_back({3, idioma::tr("Reescalado"), {idioma::tr("Apagado"), idioma::tr("Encendido")}, g.reescala ? 1 : 0});
@@ -2282,25 +2304,38 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
        comes out would move what is under the mouse */
     filas.push_back({4, idioma::tr("Resolución final"), {idioma::tr("Pantalla"), "1080p", "1440p", "4K", "6K", "8K"}, g.reescalaFinal});
   } else if (vale) {
-    if (generates) filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0});
-    /* (2.6.17) always there now: Weft is one more model, and the one there is without MAKO */
-    filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG", weftName}, g.modelo, {lsfgHelp, makoHelp, weftHelp}});
-    if (generates && !weftFills) filas.push_back({2, idioma::tr("Multiplicador"), {"x0", "x2", "x3", "x4"}, g.puesta ? g.multiplicador - 1 : 0, {offHelp, multHelp, multHelp, multHelp}});   /* (v1.53) x0 = off, with MAKO in the game */
-    /* (2.6.17) Weft has no flow or performance mode to choose: only how the viewer presents its frames */
-    targetRow(filas, paceHelp);
-    if (weft)
-      filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, g.jit ? 2 : g.mailbox && !weftFills ? 1 : 0, weftPresentHelp});
-    /* (v1.48) the flow and the performance mode by hand again: the test that chose them took too long (Rodolfo: «el test de
-       framegen tarda mucho, trae de vuelta las opciones manuales») */
-    if (!weft && generates) {
-      static const int kFlow[4] = {50, 75, 85, 100};   /* aplicarFg's */
-      int flow = 0;
-      for (int k = 1; k < 4; k++)
-        if (std::abs(g.flujo - kFlow[k]) < std::abs(g.flujo - kFlow[flow])) flow = k;
-      filas.push_back({3, idioma::tr("Flujo"), {"50 %", "75 %", "85 %", "100 %"}, flow});
-      filas.push_back({4, idioma::tr("Modo rendimiento"), {idioma::tr("No"), idioma::tr("Sí")}, g.rendimiento ? 1 : 0});
-      /* (v1.52) Rodolfo: «añade opcion fifo a mako». Row 6: the 5 is the install button */
-      filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.mailbox ? 1 : 0, makoPresentHelp});
+    /* (2.6.17) where: the viewer, live; or the game, as the launch allows */
+    filas.push_back({kFgWhere, idioma::tr("Dónde se generan los cuadros"), {std::string(idioma::tr("En el visor")) + " · Weft", std::string(idioma::tr("En el juego")) + " · MAKO FG / LSFG"}, weft ? 0 : g.mako ? 1 : -1,
+                     {weftHelp + " " + idioma::tr("Se enciende y se apaga en vivo, se haya abierto el juego como se haya abierto."),
+                      std::string(idioma::tr("MAKO FG o Lossless Scaling generan dentro del juego, con la capa de MAKO. MAKO solo entra al abrir el juego y nunca va con la capa de gamescope: dentro de gamescope, el juego presenta entonces por Xwayland.")) +
+                          (g.mako && g.blocked != 0 ? " " + relaunchHelp : std::string())},
+                     {},
+                     {idioma::tr("en vivo, sin tocar el juego"),
+                      !g.mako ? idioma::tr("hace falta MAKO, que no está instalado") : g.blocked != 0 ? idioma::tr("se aplica al volver a abrir el juego") : idioma::tr("en vivo: MAKO ya está en este juego")}});
+    if (weft) {
+      filas.push_back({-1, std::string(idioma::tr("EN EL VISOR")) + " · WEFT", {}, -1, {}, {}, {}, idioma::tr("en vivo"), 0});
+      filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0, {offHelp, weftOnHelp}});
+      weftRows(3, g.jit ? 2 : g.mailbox && !weftFills ? 1 : 0, g.multiplicador);
+    } else if (g.mako) {
+      /* the section's name says when its rows hold; live, only the two MAKO takes at launch say it */
+      const std::string when = deferred ? std::string() : whenRelaunch;
+      const auto all = [&](size_t n, const std::string &text) { return std::vector<std::string>(n, text); };
+      filas.push_back({-1, std::string(idioma::tr("EN EL JUEGO")) + " · MAKO", {}, -1, {}, {}, {}, deferred ? whenRelaunch : idioma::tr("en vivo"), 1});
+      filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, g.modelo == 0 ? 0 : 1, {lsfgHelp, makoHelp}, {}, {}, when, 1});
+      if (generates) {
+        filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0, deferred ? all(2, relaunchHelp) : std::vector<std::string>{}, {}, {}, "", 1});
+        filas.push_back({2, idioma::tr("Multiplicador"), {"x0", "x2", "x3", "x4"}, g.puesta ? g.multiplicador - 1 : 0, {offHelp, multHelp, multHelp, multHelp}, {}, {}, "", 1});   /* (v1.53) x0 = off, with MAKO in the game */
+        /* (v1.48) the flow and the performance mode by hand again: the test that chose them took too long (Rodolfo: «el test de
+           framegen tarda mucho, trae de vuelta las opciones manuales») */
+        static const int kFlow[4] = {50, 75, 85, 100};   /* aplicarFg's */
+        int flow = 0;
+        for (int k = 1; k < 4; k++)
+          if (std::abs(g.flujo - kFlow[k]) < std::abs(g.flujo - kFlow[flow])) flow = k;
+        filas.push_back({3, idioma::tr("Flujo"), {"50 %", "75 %", "85 %", "100 %"}, flow, {}, {}, {}, "", 1});
+        filas.push_back({4, idioma::tr("Modo rendimiento"), {idioma::tr("No"), idioma::tr("Sí")}, g.rendimiento ? 1 : 0, {}, {}, {}, "", 1});
+        /* (v1.52) Rodolfo: «añade opcion fifo a mako». Row 6: the 5 is the install button */
+        filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.mailbox ? 1 : 0, makoPresentHelp, {}, {}, when, 1});
+      }
     }
     /* (v1.27) MAKO's pacing, always adaptive (Rodolfo, with x4 in Stray and in Raji: «estoy teniendo tirones de raton /
        cursor en el juego, afecta a la camara», «recuerdo que framegen solia servir»). MEASURED with vkcube inside gamescope
@@ -2309,24 +2344,37 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
        consideres para hacerlo mas simple»): what is turned on or chosen here is left adaptive, and a fixed profile from
        elsewhere is said in the footer */
   }
-  auto disponible = [&](int id, size_t k) {
-    if (id == 6 && k == 1 && weftFills) return false;   /* (2.6.17) a CRT, and filling to the refresh: FIFO, plain or just in time */
-    if (deVideo) return id == 1 ? k == 1 || g.generador : id != 4 || g.reescala;
-    return id != 1 || k == 2 || (g.mako && (k == 0 ? g.lsfg : g.generador));
+  const auto codeOf = [](const Fila &f, size_t k) { return k < f.code.size() ? f.code[k] : (int)k; };
+  auto disponible = [&](const Fila &f, size_t k) {
+    const int id = f.id, code = codeOf(f, k);
+    if (id == kFgWhere) return code == 0 || g.mako;
+    if (weft && id == 2) return !weftFills;                               /* «no aplica» */
+    if (weft && id == (deVideo ? 5 : 3)) return !g.fillRefresh || code == 1;   /* a CRT: its refresh, always */
+    if (id == 6 && code == 1 && weftFills) return false;   /* (2.6.17) a CRT, and filling to the refresh: FIFO, plain or just in time */
+    if (deVideo) return id == 1 ? code == 1 || g.generador : id != 4 || g.reescala;
+    return id != 1 || (g.mako && (code == 0 ? g.lsfg : g.generador));
   };
   /* the line below the rows: with a game, what was adjusted by itself; with a video, what its upscaling does */
-  const std::string renglon = deVideo ? (g.reescala ? g.reescalaDicho : std::string()) : g.automatico;
+  const std::string renglon = deVideo ? (g.reescala ? g.reescalaDicho : std::string()) : weft ? std::string() : g.automatico;
   const bool renglonAuto = vale && !renglon.empty();
-  const float mw = 320.0f, pad = 18.0f, inner = mw - 2.0f * pad, tam = 12.0f, gap = 3.0f, buttonH = 30.0f, labelH = 20.0f, after = 14.0f;
-  const float line = 16.0f, edge = 8.0f;
-  /* up to four buttons in a row; more (the videos' final resolution), in rows of three */
-  auto perRow = [](size_t n) { return n > 4 ? (size_t)3 : std::max<size_t>(1, n); };
-  auto rowsOf = [&](const Fila &f) { return (f.opc.size() + perRow(f.opc.size()) - 1) / perRow(f.opc.size()); };
+  const float mw = 320.0f, pad = 18.0f, inner = mw - 2.0f * pad, tam = 12.0f, gap = 3.0f, buttonH = 30.0f, tallH = 44.0f, labelH = 20.0f, after = 14.0f;
+  const float line = 16.0f, edge = 8.0f, sectionH = 30.0f;
+  /* up to four buttons in a row; more (the videos' final resolution), in rows of three; the ones with two lines, one per row */
+  auto perRow = [](const Fila &f) { return !f.notes.empty() ? (size_t)1 : f.opc.size() > 4 ? (size_t)3 : std::max<size_t>(1, f.opc.size()); };
+  auto rowsOf = [&](const Fila &f) { return (f.opc.size() + perRow(f) - 1) / perRow(f); };
+  auto heightOf = [&](const Fila &f) { return f.notes.empty() ? buttonH : tallH; };
+  auto tall = [&](const Fila &f) { return f.id < 0 ? sectionH : labelH + (heightOf(f) + gap) * (float)rowsOf(f) - gap + 6.0f + after; };
+  /* (2.6.17) Weft at work, in three figures: what comes, what it makes and what each one costs */
+  const bool tiles = weft && vale;
+  const float tileH = 46.0f, tilesTall = labelH + tileH + (g.weftJit ? line + 2.0f : 0.0f) + after;
   /* (v1.18) without MAKO FG, its button below the options (Rodolfo: «offer an install button»): it downloads and installs
      it without root (see mako.h); while downloading, the same button is the progress bar */
-  const bool botonInstalar = !deVideo && g.mako && (!g.generador || g.instalando);
+  const bool botonInstalar = !deVideo && !weft && g.mako && (!g.generador || g.instalando);
   std::string pie = g.aviso;
-  if (pie.empty() && weftTarget != 0)
+  if (pie.empty() && !deVideo && vale && !weft && g.mako && g.launchNeuralForge && g.enGamescope)
+    pie = idioma::tr("Con Neural Forge, generar en el juego obliga a presentar por Xwayland, donde su captura se midió a 2–3 cuadros por segundo en un juego. Weft genera en el visor y deja al juego en la capa de gamescope.");
+  if (pie.empty() && deferred) pie = relaunchHelp;
+  if (pie.empty() && weft && !g.fillRefresh && weftTarget != 0)
     pie = idioma::tr("Ritmo «Refresco»: Weft hace un cuadro para cada refresco de la pantalla (o para uno de cada dos), en su instante exacto, sea cual sea el ritmo del juego o del vídeo. La sincronización adaptativa sigue apagada, como en todo el 3D.");
   if (pie.empty() && weftFills)
     pie = std::string(idioma::tr("En esta pantalla (un CRT) Weft rellena hasta su refresco: cada refresco tiene su cuadro, el de verdad si le toca y si no uno generado para ese instante. No hay multiplicador que elegir.")) + " " +
@@ -2361,11 +2409,12 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     if (botonInstalar && !g.instalando)
       pie += std::string(" ") + idioma::tr("MAKO FG V1.24 es de uso no comercial (licencia CC BY-NC 4.0).");
   }
-  std::vector<std::string> title = renglones(idioma::tr(deVideo ? "VÍDEO · GENERACIÓN DE CUADROS Y REESCALADO" : weft ? "GENERACIÓN DE CUADROS · WEFT" : "GENERACIÓN DE CUADROS · MAKO"), 11.0f, inner);
+  std::vector<std::string> title = renglones(idioma::tr(deVideo ? "VÍDEO · GENERACIÓN DE CUADROS Y REESCALADO" : "GENERACIÓN DE CUADROS"), 11.0f, inner);
   const std::vector<std::string> autoLines = renglonAuto ? renglones(renglon, tam, inner) : std::vector<std::string>();
   std::vector<std::string> lineasPie = renglones(pie, 11.5f, inner);
   float body = 14.0f + line * (float)title.size() + (g.exe.empty() ? 0.0f : line) + 10.0f;
-  for (const Fila &f : filas) body += labelH + (buttonH + gap) * (float)rowsOf(f) - gap + 6.0f + after;
+  for (const Fila &f : filas) body += tall(f);
+  if (tiles) body += tilesTall;
   if (botonInstalar) body += buttonH + after;
   if (renglonAuto) body += labelH + line * (float)autoLines.size() + after;
   /* on a small canvas the footer is what gives way: the buttons go first */
@@ -2384,17 +2433,29 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
      este elegante y a la misma altura»); below the pill if it would go under it */
   if (st_.menuFg && !fgWasOpen_) fgTop_ = 0.5f * ((float)vh - alto);
   if (st_.menuFg && st_.overlayOn && pillPanel_.w > 0.0f) fgTop_ = std::max(fgTop_, pillPanel_.y + pillPanel_.h + edge);
-  fgWasOpen_ = st_.menuFg;
   const float x0 = (float)vw - mw, y0 = std::max(edge, std::min(fgTop_, (float)vh - edge - alto));
   if (st_.menuFg) menuFg_ = {x0, y0, mw, alto};
+  /* (2.6.17) its ground grows and shrinks eased when a section replaces another (the buttons are already in their place) */
+  const float shownTall = fgWasOpen_ ? anima(clv(190), alto, 0.060f, 240.0f, alto) : anima(clv(190), alto, 0.001f, 240.0f, alto);
+  fgWasOpen_ = st_.menuFg;
   const size_t first = v_.size();
-  const float alpha = alfaGlobal_;
-  alfaGlobal_ = alpha * fgShown_ * launcherAway_;
+  const float alpha = alfaGlobal_, whole = alpha * fgShown_ * launcherAway_;
+  alfaGlobal_ = whole;
   /* (1.98) against the edge, like the pill, with its left corners round; its name calm, and each row a group of choices where the chosen
      one has its colour as an outline and a tint, as in the pill */
-  mask9({x0, y0, mw + 14.0f, alto}, 1, 14.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);
+  mask9({x0, y0, mw + 14.0f, shownTall}, 1, 14.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);
   float lit[3];
   for (int i = 0; i < 3; i++) lit[i] = accent[i] + (1.0f - accent[i]) * 0.38f;
+  /* (2.6.17) each thing's colour: the viewer's is the accent; the game's, warm (what waits for another launch is not the viewer's to give) */
+  const float warm[3] = {1.0f, 0.66f, 0.28f}, warmLit[3] = {1.0f, 0.80f, 0.52f};
+  const auto tintOf = [&](const Fila &f, size_t k, bool light) -> const float * {
+    const bool game = f.id == kFgWhere ? k == 1 : f.tone == 1;
+    return game ? (light ? warmLit : warm) : (light ? lit : accent);
+  };
+  /* the pointer on something: the mouse's, the gamepad's left stick's, or the gamepad's ring */
+  const auto over = [&](const Rect &r, int id, int code) {
+    return st_.menuFg && (r.inside(mx_, my_) || (st_.pad && !st_.padPointer && id >= 0 && st_.padHit == (int)HitFgOpcion0 + id * 8 + code));
+  };
   float y = y0 + 16.0f;
   icono({x0 + pad, y - 1.0f, 16.0f, 16.0f}, icoFg_, lit[0], lit[1], lit[2], 1.0f);
   for (size_t i = 0; i < title.size(); i++) {
@@ -2406,44 +2467,117 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     y += line;
   }
   y += 10.0f;
-  const std::string *hoverHelp = nullptr;   /* (2.6.17) the option under the pointer has something to say */
+  std::string hoverHelp;   /* (2.6.17) the option under the pointer has something to say */
   Rect hoverAt{};
   for (const Fila &f : filas) {
-    textoCabe(f.rot, x0 + pad, y, tam, inner, dim[0], dim[1], dim[2], dim[3]);
-    y += labelH;
-    const size_t n = std::min<size_t>(f.opc.size(), 8), cols = perRow(f.opc.size()), rows = rowsOf(f);
-    const float bw = std::floor((inner - 6.0f - gap * (float)(cols - 1)) / (float)cols);
-    /* the group's ground, with a little air around the choices */
-    mask9({x0 + pad, y, inner, (buttonH + gap) * (float)rows - gap + 6.0f}, 0, 10.0f, 1.0f, 1.0f, 1.0f, 0.045f);
-    for (size_t k = 0; k < n; k++) {
-      const Rect r{std::round(x0 + pad + 3.0f + (float)(k % cols) * (bw + gap)), y + 3.0f + (float)(k / cols) * (buttonH + gap), bw, buttonH};
-      const bool puede = vale && disponible(f.id, k);
-      if (st_.menuFg && puede && f.id >= 0 && f.id < 7) fgOpc_[f.id][k] = r;
-      const bool elegida = (int)k == f.elegida && puede, hov = st_.menuFg && puede && r.inside(mx_, my_);
-      /* also over one that cannot be chosen here: why not is what there is to say */
-      if (st_.menuFg && vale && r.inside(mx_, my_) && k < f.help.size() && !f.help[k].empty()) hoverHelp = &f.help[k], hoverAt = r;
-      if (elegida) {
-        mask9(r, 0, 8.0f, accent[0], accent[1], accent[2], 0.62f);
-        mask9({r.x + 1.3f, r.y + 1.3f, r.w - 2.6f, r.h - 2.6f}, 0, 6.7f, 0.10f + accent[0] * 0.30f, 0.10f + accent[1] * 0.30f, 0.11f + accent[2] * 0.30f, 0.96f);
-      } else if (hov) {
-        mask9(r, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.08f);
-      }
-      const float a = !puede ? 0.35f : (elegida || hov ? 1.0f : 0.72f);
-      textoCabe(f.opc[k], r.x + bw * 0.5f, r.y + 8.0f, 12.0f, bw - 10.0f, elegida ? lit[0] : ink[0], elegida ? lit[1] : ink[1], elegida ? lit[2] : ink[2], a, true);
+    /* a row that has just come (its section was chosen) fades in */
+    const float came = anima(clv(191, (uint64_t)(f.id + 1), (uint64_t)(weft ? 1 : 0)), 1.0f, 0.075f, 1.0f, st_.menuFg && fgShown_ > 0.9f ? 0.0f : 1.0f);
+    alfaGlobal_ = whole * came;
+    const float *rowTint = tintOf(f, f.id == kFgWhere ? 0 : 9, false), *rowLit = tintOf(f, f.id == kFgWhere ? 0 : 9, true);
+    if (f.id < 0) {   /* a section's name, under a hairline: whose rows follow, and when they hold */
+      mask9({x0 + pad, y + 2.0f, inner, 1.0f}, 0, 0.5f, 1.0f, 1.0f, 1.0f, 0.10f);
+      mask9({x0 + pad, y + 13.0f, 3.0f, 11.0f}, 0, 1.5f, rowTint[0], rowTint[1], rowTint[2], 0.95f);
+      const float tagW = f.tag.empty() ? 0.0f : textWidth(f.tag, 10.5f) + 8.0f;
+      textoCabe(f.rot, x0 + pad + 9.0f, y + 12.0f, 10.5f, inner - 9.0f - tagW, ink[0], ink[1], ink[2], 0.92f);
+      if (!f.tag.empty()) text(f.tag, x0 + pad + inner - tagW + 8.0f, y + 12.0f, 10.5f, rowLit[0], rowLit[1], rowLit[2], 0.95f);
+      y += sectionH;
+      continue;
     }
-    y += (buttonH + gap) * (float)rows - gap + 6.0f + after;
+    const bool rowDeferred = deferred && f.tone == 1;
+    {
+      const float tagW = f.tag.empty() ? 0.0f : std::min(inner * 0.62f, textWidth(f.tag, 10.5f)) + 8.0f;
+      textoCabe(f.rot, x0 + pad, y, tam, inner - tagW, dim[0], dim[1], dim[2], dim[3]);
+      if (!f.tag.empty()) {
+        const float *c = f.tone == 2 ? dim : rowLit;
+        textoCabe(f.tag, x0 + pad + inner - tagW + 8.0f, y + 1.0f, 10.5f, tagW - 8.0f, c[0], c[1], c[2], f.tone == 2 ? dim[3] : 0.90f);
+      }
+    }
+    y += labelH;
+    const size_t n = std::min<size_t>(f.opc.size(), 8), cols = perRow(f), rows = rowsOf(f);
+    const float bh = heightOf(f), bw = std::floor((inner - 6.0f - gap * (float)(cols - 1)) / (float)cols);
+    /* the group's ground, with a little air around the choices */
+    mask9({x0 + pad, y, inner, (bh + gap) * (float)rows - gap + 6.0f}, 0, 10.0f, 1.0f, 1.0f, 1.0f, 0.045f);
+    for (size_t k = 0; k < n; k++) {
+      const Rect r{std::round(x0 + pad + 3.0f + (float)(k % cols) * (bw + gap)), y + 3.0f + (float)(k / cols) * (bh + gap), bw, bh};
+      const int code = codeOf(f, k);
+      const bool puede = vale && disponible(f, k), said = k < f.help.size() && !f.help[k].empty();
+      /* one that cannot be chosen keeps its place for the pointer if it has something to say: why not is what there is to say */
+      if (st_.menuFg && f.id < kFgRows && code >= 0 && code < 8 && (puede || said)) fgOpc_[f.id][code] = r, fgCan_[f.id][code] = puede;
+      const bool hovered = over(r, f.id, code);
+      if (hovered && vale && said) hoverHelp = f.help[k], hoverAt = r;
+      const float *tint = tintOf(f, k, false), *tintLit = tintOf(f, k, true);
+      const uint64_t key = (uint64_t)(f.id * 8 + code);
+      const float hov = realce(clv(192, key), hovered && puede), sel = anima(clv(193, key), (int)k == f.elegida ? 1.0f : 0.0f, 0.050f);
+      /* the pointer's light, in the option's own colour: soft, a little beyond its edges */
+      if (hov > 0.003f) icono({r.x - 12.0f, r.y - 9.0f, r.w + 24.0f, r.h + 18.0f}, softDisc_, tint[0], tint[1], tint[2], 0.20f * hov);
+      /* chosen: its colour as an outline and a tint. One kept for the next launch, or one that cannot be: the same in grey */
+      const float strength = !puede ? 0.30f : rowDeferred ? 0.55f : 1.0f;
+      if (sel > 0.003f) {
+        mask9(r, 0, 8.0f, tint[0], tint[1], tint[2], 0.62f * sel * strength);
+        mask9({r.x + 1.3f, r.y + 1.3f, r.w - 2.6f, r.h - 2.6f}, 0, 6.7f, 0.10f + tint[0] * 0.30f * strength, 0.10f + tint[1] * 0.30f * strength, 0.11f + tint[2] * 0.30f * strength, 0.96f * sel);
+      }
+      if (hov > 0.003f) mask9(r, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.07f * hov * (1.0f - sel));
+      const float a = !puede ? 0.35f : rowDeferred ? mezcla(0.50f, 0.80f, std::max(sel, hov)) : mezcla(0.72f, 1.0f, std::max(sel, hov));
+      const float c[3] = {mezcla(ink[0], tintLit[0], sel), mezcla(ink[1], tintLit[1], sel), mezcla(ink[2], tintLit[2], sel)};
+      if (f.notes.empty()) {
+        textoCabe(f.opc[k], r.x + bw * 0.5f, r.y + 8.0f, 12.0f, bw - 10.0f, c[0], c[1], c[2], a, true);
+      } else {   /* its name and, below, when it holds */
+        textoCabe(f.opc[k], r.x + 12.0f, r.y + 7.0f, 12.5f, bw - 24.0f, c[0], c[1], c[2], a);
+        if (k < f.notes.size())
+          textoCabe(f.notes[k], r.x + 12.0f, r.y + 24.0f, 10.5f, bw - 24.0f, tintLit[0], tintLit[1], tintLit[2], !puede ? 0.40f : 0.78f);
+      }
+    }
+    y += (bh + gap) * (float)rows - gap + 6.0f + after;
   }
-  if (hoverHelp) {   /* its card, to the left of the menu and level with the option */
+  alfaGlobal_ = whole;
+  if (tiles) {   /* (2.6.17) «Ahora»: the frames that come, the ones Weft makes and what each costs; just in time, its margin */
+    const float came = anima(clv(194), 1.0f, 0.075f, 1.0f, st_.menuFg && fgShown_ > 0.9f ? 0.0f : 1.0f);
+    alfaGlobal_ = whole * came;
+    textoCabe(idioma::tr("Ahora"), x0 + pad, y, tam, inner, dim[0], dim[1], dim[2], dim[3]);
+    y += labelH;
+    const float live = anima(clv(195), g.weftLive ? 1.0f : 0.0f, 0.090f);
+    const float tw = std::floor((inner - 2.0f * gap) / 3.0f);
+    const float shown[3] = {anima(clv(196, 0), g.weftReal, 0.160f, 60.0f), anima(clv(196, 1), g.weftMade, 0.160f, 60.0f), anima(clv(196, 2), g.weftCost, 0.160f, 4.0f)};
+    const char *under[3] = {idioma::tr("de verdad / s"), idioma::tr("generados / s"), idioma::tr("ms por cuadro")};
+    for (int i = 0; i < 3; i++) {
+      const Rect r{std::round(x0 + pad + (float)i * (tw + gap)), y, tw, tileH};
+      mask9(r, 0, 9.0f, 1.0f, 1.0f, 1.0f, 0.045f);
+      if (i == 1 && live > 0.003f) mask9(r, 0, 9.0f, accent[0], accent[1], accent[2], 0.16f * live);
+      char figure[16];
+      /* whole figures as they are; a source of 37.5 frames (a CRT's 75 Hz, halved) and the milliseconds, with their decimal */
+      const float goal = i == 0 ? g.weftReal : i == 1 ? g.weftMade : g.weftCost;
+      std::snprintf(figure, sizeof figure, i == 2 || std::fabs(goal - std::round(goal)) > 0.05f ? "%.1f" : "%.0f", (double)shown[i]);
+      const bool there = g.weftLive && (i != 2 || g.weftCost > 0.0f);
+      const float *c = i == 1 ? lit : ink;
+      text(there ? figure : "—", r.x + tw * 0.5f, r.y + 6.0f, 17.0f, c[0], c[1], c[2], there ? 1.0f : 0.40f, true);
+      textoCabe(under[i], r.x + tw * 0.5f, r.y + 28.0f, 10.0f, tw - 8.0f, dim[0], dim[1], dim[2], dim[3], true);
+    }
+    y += tileH;
+    if (g.weftJit) {
+      char margin[16];
+      std::snprintf(margin, sizeof margin, "%.1f", (double)g.weftMargin);
+      y += 4.0f;
+      textoCabe(std::string(idioma::tr("Justo a tiempo")) + ": " + idioma::trf("margen {} ms, {} refrescos repetidos", {margin, std::to_string(g.weftMisses)}), x0 + pad, y, 11.0f, inner, lit[0], lit[1], lit[2],
+                g.weftLive ? 0.95f : 0.45f);
+      y += line - 2.0f;
+    }
+    y += after;
+    alfaGlobal_ = whole;
+  }
+  if (!hoverHelp.empty()) {   /* its card, to the left of the menu and level with the option */
     const float cardW = 252.0f, cardPad = 12.0f;
-    const std::vector<std::string> said = renglones(*hoverHelp, 11.5f, cardW - 2.0f * cardPad);
+    const std::vector<std::string> said = renglones(hoverHelp, 11.5f, cardW - 2.0f * cardPad);
     const float cardH = 2.0f * cardPad + line * (float)said.size() - 4.0f;
     const Rect card{x0 - cardW - 8.0f, std::max(edge, std::min(hoverAt.y + 0.5f * (hoverAt.h - cardH), (float)vh - edge - cardH)), cardW, cardH};
-    mask9(card, 0, 10.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);
+    const float in = anima(clv(197, clvTexto(hoverHelp)), 1.0f, 0.050f, 1.0f, 0.0f);   /* it comes eased, from the menu's side */
+    alfaGlobal_ = whole * in;
+    mask9({card.x + (1.0f - in) * 6.0f, card.y, card.w, card.h}, 0, 10.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);
     float at = card.y + cardPad;
     for (const std::string &l : said) {
-      text(l, card.x + cardPad, at, 11.5f, ink[0], ink[1], ink[2], 0.92f);
+      text(l, card.x + cardPad + (1.0f - in) * 6.0f, at, 11.5f, ink[0], ink[1], ink[2], 0.92f);
       at += line;
     }
+    alfaGlobal_ = whole;
   }
   if (botonInstalar) {
     const Rect r{x0 + pad, y, inner, buttonH};
@@ -2455,18 +2589,19 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       rotulo = idioma::trf("Bajando MAKO FG… {} de {} MB", {std::to_string((long)std::lround(a * (float)g.megas)), std::to_string(g.megas)});
       textoCabe(rotulo, r.x + r.w * 0.5f, r.y + 7.0f, 12.0f, r.w - 10.0f, ink[0], ink[1], ink[2], 1.0f, true);
     } else {
-      if (st_.menuFg) fgOpc_[5][0] = r;
-      const bool hov = st_.menuFg && r.inside(mx_, my_);
-      mask9(r, 0, 10.0f, accent[0], accent[1], accent[2], hov ? 0.85f : 0.62f);
-      mask9({r.x + 1.3f, r.y + 1.3f, r.w - 2.6f, r.h - 2.6f}, 0, 8.7f, 0.10f + accent[0] * (hov ? 0.40f : 0.30f), 0.10f + accent[1] * (hov ? 0.40f : 0.30f),
-            0.11f + accent[2] * (hov ? 0.40f : 0.30f), 0.96f);
+      if (st_.menuFg) fgOpc_[5][0] = r, fgCan_[5][0] = true;
+      const float hov = realce(clv(192, 5 * 8), over(r, 5, 0));
+      if (hov > 0.003f) icono({r.x - 12.0f, r.y - 9.0f, r.w + 24.0f, r.h + 18.0f}, softDisc_, accent[0], accent[1], accent[2], 0.20f * hov);
+      mask9(r, 0, 10.0f, accent[0], accent[1], accent[2], mezcla(0.62f, 0.85f, hov));
+      mask9({r.x + 1.3f, r.y + 1.3f, r.w - 2.6f, r.h - 2.6f}, 0, 8.7f, 0.10f + accent[0] * mezcla(0.30f, 0.40f, hov), 0.10f + accent[1] * mezcla(0.30f, 0.40f, hov),
+            0.11f + accent[2] * mezcla(0.30f, 0.40f, hov), 0.96f);
       rotulo = idioma::trf("Instalar MAKO FG · {} MB", {std::to_string(g.megas)});
       textoCabe(rotulo, r.x + r.w * 0.5f, r.y + 8.0f, 12.0f, r.w - 10.0f, lit[0], lit[1], lit[2], 1.0f, true);
     }
     y += buttonH + after;
   }
   if (renglonAuto) {   /* (v1.18) what was adjusted by itself, or how the test is going */
-    textoCabe(idioma::tr(deVideo ? "Resolución" : weft ? "Ahora" : "Automático"), x0 + pad, y, tam, inner, dim[0], dim[1], dim[2], dim[3]);
+    textoCabe(idioma::tr(deVideo ? "Resolución" : "Automático"), x0 + pad, y, tam, inner, dim[0], dim[1], dim[2], dim[3]);
     y += labelH - 2.0f;
     for (const std::string &l : autoLines) {
       text(l, x0 + pad, y, tam, lit[0], lit[1], lit[2], 1.0f);
@@ -6769,9 +6904,9 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
   }
   /* (v1.18) the frame generation menu (with the pill hidden too) */
   if (st_.menuFg && menuFg_.inside(mx, my)) {
-    for (int f = 0; f < 7; f++)
-      for (int k = 0; k < 8; k++)
-        if (fgOpc_[f][k].w > 0.0f && fgOpc_[f][k].inside(mx, my)) return (Hit)(HitFgOpcion0 + f * 8 + k);
+    for (int f = 0; f < kFgRows; f++)
+      for (int k = 0; k < 8; k++)   /* one in grey is there for its card, and a click on it is a click on the menu's ground */
+        if (fgOpc_[f][k].w > 0.0f && fgOpc_[f][k].inside(mx, my)) return fgCan_[f][k] ? (Hit)(HitFgOpcion0 + f * 8 + k) : HitFgFondo;
     return HitFgFondo;
   }
   if (!st_.overlayOn) return HitNone;
@@ -6982,7 +7117,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     add(askClose_, HitAskClose, 3);
   }
   if (st_.menuFg)
-    for (int f = 0; f < 7; f++)
+    for (int f = 0; f < kFgRows; f++)   /* the ones in grey too: the ring reaches them to read why (fgOptionEnabled says they do nothing) */
       for (int k = 0; k < 8; k++) add(fgOpc_[f][k], (Hit)(HitFgOpcion0 + f * 8 + k), 2);
   if (!st_.overlayOn) return v;
   add(sw3D_, Hit3D, 0);

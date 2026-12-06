@@ -4993,6 +4993,21 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (caso == 9) g.automatico = "probando Flujo 75 % · sin modo rendimiento (3 de 4)…";
     if (caso == 11) caso = 10, g.generador = false;   /* (1.98) 11 = over a video without MAKO FG: only the upscaling */
     if (caso == 10) g.video = true, g.videoPuesta = true, g.videoMult = 3, g.exe.clear(), g.lsfg = false, g.reescala = true, g.reescalaDicho = "1080p → 3840×2160 · FSR 1", g.reescalaFinal = 0;
+    /* (2.6.17) where the frames are generated. 12 = in the viewer: Weft on, just in time, at work (a game launched through
+       gamescope's WSI layer, without MAKO); 13 = the same on a CRT, filling to its refresh; 14 = in the game, kept for the next
+       launch (that game, with Neural Forge); 15 = Weft where MAKO is not installed; 16 = Weft off;
+       17 = Weft over a video. ODYSSEYVK_HUD_FG_CRT=1: the screen is a CRT, whatever its size */
+    g.blocked = g.enJuego ? 0 : 1;   /* as the viewer finds it: MAKO's layer is in the game, or it was launched without it */
+    if (caso >= 12 && caso <= 16) {
+      g.mako = caso != 15, g.generador = g.mako, g.lsfg = g.mako, g.enJuego = false, g.generadorJuego = true, g.instalando = false, g.automatico.clear();
+      g.blocked = 2, g.enGamescope = true, g.launchNeuralForge = caso == 14, g.hzPantalla = 165.0f;
+      g.modelo = caso == 14 ? 1 : 2, g.puesta = caso != 16, g.multiplicador = 2, g.jit = caso == 12, g.objetivo = 0;
+      g.weftLive = g.modelo == 2 && g.puesta, g.weftJit = g.jit, g.weftReal = 60.0f, g.weftMade = 60.0f, g.weftCost = 2.4f, g.weftMargin = 2.1f, g.weftMisses = 0;
+      if (caso == 13) g.fillRefresh = true, g.hzPantalla = 75.0f, g.weftReal = 37.5f, g.weftMade = 37.5f, g.weftCost = 1.1f;
+    }
+    if (caso == 17)
+      g.video = true, g.videoPuesta = true, g.videoMult = 2, g.videoModelo = 1, g.exe.clear(), g.reescala = false, g.weftLive = true, g.weftReal = 24.0f, g.weftMade = 24.0f, g.weftCost = 1.8f;
+    if (const char *crt = std::getenv("ODYSSEYVK_HUD_FG_CRT"); crt && crt[0] == '1') g.fillRefresh = true;
   }
   /* (v1.18) ODYSSEYVK_HUD_FG_CUENTA=reales,generados: what MAKO's counter gives in the FPS box */
   if (const char *fc = std::getenv("ODYSSEYVK_HUD_FG_CUENTA")) {

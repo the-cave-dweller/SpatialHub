@@ -24,6 +24,8 @@
 #include <string>
 #include <vector>
 
+#include "launch_decision.h"
+
 namespace ajenas {
 
 /* a piece of the image, from 0 to 1 (x to the right, y down) */
@@ -39,11 +41,15 @@ struct Estado {
   bool mako = false;       /* (v1.18) MAKO's layer (the frame generation) loaded in the game */
   std::string exe;         /* (v1.18) the game's executable («Raji-Win64-Shipping.exe»), for its MAKO profile */
   std::string fgHost;      /* (v1.18) its MAKO_FG_HOST (the MAKO generator it was given), or empty */
+  /* (2.6.17) what it was launched with, from its environment (launch_decision.h): inside gamescope or not, through gamescope's
+     WSI layer or its Xwayland, with MAKO or without, with Neural Forge. It holds until the game exits */
+  launchdecision::Launched launched;
   std::vector<Zona> planas;   /* what goes to the screen plane: everything with the menu; the corner of each HUD */
   bool hayFpsAjeno() const { return mangohud || fpsVkd; }
   bool operator==(const Estado &o) const {
     return menuVkd == o.menuVkd && hudVkd == o.hudVkd && fpsVkd == o.fpsVkd && mangohud == o.mangohud && mako == o.mako &&
-           exe == o.exe && fgHost == o.fgHost;
+           exe == o.exe && fgHost == o.fgHost && launched.known == o.launched.known && launched.insideGamescope == o.launched.insideGamescope &&
+           launched.path == o.launched.path && launched.makoOut == o.launched.makoOut && launched.neuralForge == o.launched.neuralForge;
   }
 };
 

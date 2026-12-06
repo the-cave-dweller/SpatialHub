@@ -631,6 +631,18 @@ public:
       /* (v1.27) how the game presents, from its layer: its swapchain's VkPresentModeKHR, or -1 if not known (2 and 3 are
          FIFO) */
       int modoPresenta = -1;
+      /* (2.6.17) what the running game was launched with (launch_decision.h, read from its environment): why MAKO's or Lossless
+         Scaling's generation cannot be turned on in it as it runs (launchdecision::Blocked: 0 = it can, 1 = it was launched
+         without MAKO's layer, 2 = it presents through gamescope's WSI layer, where MAKO never goes), and whether Neural Forge
+         is in it. Choosing «in the game» is then kept for the next launch */
+      int blocked = 0;
+      bool launchNeuralForge = false;
+      /* (2.6.17) Weft at work, for the menu's «Ahora»: the frames that come from the game or the video per second, the ones
+         Weft makes, what each one costs the card (milliseconds; 0 = not measured), and, presenting just in time, the margin it
+         keeps (milliseconds) and the refreshes it had to repeat. `weftLive`: it is generating now */
+      bool weftLive = false, weftJit = false;
+      float weftReal = 0.0f, weftMade = 0.0f, weftCost = 0.0f, weftMargin = 0.0f;
+      int weftMisses = 0;
     } fg;
     /* (v1.40) the viewer's own FPS box, read by the panel from `estado` for the preview: `on` = a session is showing it;
        without one, `mode` says which sample to draw (2 over a game, 3 over a video) */
@@ -737,10 +749,11 @@ public:
     HitMakoBox,
     HitFull3dHint,     /* (2.2) the card of the hint inviting to try Full 3D mode (State::full3dHint): a click closes it */
     /* (v1.18) the frame generation: the menu, and its options: row * 8 + the option, from HitFgOpcion0. Row 5 is the button that
-       installs MAKO FG. (v1.69) the FPS box is only looked at: the menu comes out of the right edge of the screen */
+       installs MAKO FG. (v1.69) the FPS box is only looked at: the menu comes out of the right edge of the screen.
+       (2.6.17) kFgRows rows: row 7 is where the frames are generated (0 = in the viewer, Weft; 1 = in the game, MAKO FG or LSFG) */
     HitFgFondo,
     HitFgOpcion0,
-    HitFgOpcionFin = HitFgOpcion0 + 55,
+    HitFgOpcionFin = HitFgOpcion0 + 63,
     HitEffectsEditor,
     HitFpsToggle,
     HitPoseCapture
@@ -810,6 +823,8 @@ public:
   bool onFgMenu(float mx, float my) const;
   /* it is out, or still on its way in */
   bool fgMenuShown() const { return st_.menuFg || fgShown_ > 0.0f; }
+  /* (2.6.17) whether that option of the frame generation menu does something (aplicarFg's row and option): one in grey does not */
+  bool fgOptionEnabled(int row, int option) const { return row >= 0 && row < kFgRows && option >= 0 && option < 8 && fgCan_[row][option]; }
 
   /* Square taken by the notice / the pill in the current layout, in the window's real pixels (the same the vertices carry).
      The Wayland overlay uses it to trim its window exactly to that corner. */
@@ -1190,9 +1205,11 @@ private:
   Rect btnAM_[2];    /* its menu: Auto and Manual */
   Rect reachTrack_, parallaxTrack_;  /* (v1.50) and its margin of reach and the head's parallax, over a video */
   Rect btnRelief_[3], strengthTrack_;   /* (v1.68) its presets and the strength */
-  /* (v1.18) the FPS box and the frame generation menu: 5 rows of up to 8 options */
+  /* (v1.18) the FPS box and the frame generation menu: kFgRows rows of up to 8 options */
+  static constexpr int kFgRows = 8, kFgWhere = 7;
   Rect cuadroFps_{-10.0f, -10.0f, 0.0f, 0.0f}, menuFg_{-10.0f, -10.0f, 0.0f, 0.0f};
-  Rect fgOpc_[7][8];
+  Rect fgOpc_[kFgRows][8];
+  bool fgCan_[kFgRows][8] = {};   /* (2.6.17) whether each one can be chosen: one in grey keeps its place for the pointer, to say why not */
   float fgShown_ = 0.0f, fgTop_ = -1.0f;   /* (v1.69) how much of it is out, from 0 to 1, and the height it opened at */
   bool fgWasOpen_ = false;
   void dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4], const float dim[4]);

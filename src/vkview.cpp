@@ -2100,6 +2100,34 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     return;
   }
   if (g.exe.empty()) return;
+  /* (2.6.17) row 7, where the frames are generated: in the viewer is choosing Weft as this game's model; in the game, going back
+     to the model MAKO's profile names, or to the one there is to generate with. Where the game was launched without MAKO or
+     through gamescope's WSI layer (g.blocked, launch_decision.h) it is the same choice, kept for the next launch: the launcher
+     reads it there */
+  if (fila == 7) {
+    if (k == 0) {
+      fila = 1, k = 2;
+    } else if (k == 1) {
+      if (!g.mako || g.modelo != 2) return;
+      const mako::Perfil theirs = mako::leer(g.exe);
+      const bool lossless = theirs.existe ? theirs.modelo == "lossless-scaling" : !g.generador;
+      fila = 1, k = lossless && g.lsfg ? 0 : g.generador ? 1 : g.lsfg ? 0 : -1;
+      if (k < 0) {   /* nothing to generate with yet: Weft is left, and the game's section offers to install MAKO FG */
+        weftprofile::Game w = weftprofile::of(g.exe);
+        w.selected = false;
+        if (!weftprofile::store(g.exe, w)) g.aviso = idioma::trf("no se pudo guardar: {}", {weftprofile::path()});
+        else g.aviso.clear();
+        std::printf("[weft] %s · frames are generated in the game again, with nothing to generate with there yet · %s\n", g.exe.c_str(), weftprofile::path().c_str());
+        std::fflush(stdout);
+        g_fgVideoMirarYa = true;
+        leerFg(g);
+        ui.inputChanged = true;
+        return;
+      }
+    } else {
+      return;
+    }
+  }
   /* (2.6.17) Weft as this game's model (weft_profile.h): choosing it, its own rows while it is the model, and leaving it.
      Choosing it turns MAKO's generation off in the game's profile and touches nothing else there; going back to LSFG or MAKO
      FG leaves MAKO's generation as Weft's was (on or off) and goes on below, where the model is written as always */
@@ -2277,7 +2305,8 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
   if (hit >= Hud::HitFgFondo && hit <= Hud::HitFgOpcionFin) ui.edge.moved = glfwGetTime();   /* (v1.69) a click is using it too */
   if (hit >= Hud::HitFgOpcion0 && hit <= Hud::HitFgOpcionFin) {
     const int n = (int)hit - (int)Hud::HitFgOpcion0;
-    aplicarFg(ui, n / 8, n % 8);
+    /* (2.6.17) one in grey is in the menu to say why it cannot be chosen (the gamepad's ring reaches it): it does nothing */
+    if (ui.hud.fgOptionEnabled(n / 8, n % 8)) aplicarFg(ui, n / 8, n % 8);
     return;
   }
   if (hit == Hud::HitFgFondo) return;
@@ -10065,6 +10094,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (fg.instalando && hsA.menuFg) ui.inputChanged = true;   /* the button's bar */
           fg.exe = e.exe;
           fg.enJuego = e.mako;
+          /* (2.6.17) what the game was launched with decides what can be turned on in it as it runs (launch_decision.h) */
+          if (const int blocked = (int)launchdecision::blocked(e.launched, launchdecision::Generator::MakoFg, e.mako);
+              blocked != fg.blocked || fg.launchNeuralForge != e.launched.neuralForge)
+            fg.blocked = blocked, fg.launchNeuralForge = e.launched.neuralForge, ui.inputChanged = true;
           fg.hzPantalla = (float)g_hzPanel, fg.enGamescope = pidVentana > 0 && ajenas::juegoDeLaVentana(pidVentana) != pidVentana;   /* (v1.27) */
           /* (v1.18) over a video, the menu is the videos' generation one */
           {
