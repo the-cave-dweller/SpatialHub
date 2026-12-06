@@ -4866,16 +4866,17 @@ static std::string neuralMegabytes(unsigned long long bytes) {
 /* «La red corre»: the edit cache's three options, which `model_interval` 1 to 3 are */
 template <class Fit> static void neuralIntervalRow(Hud::ItemPanel &row, Fit &&fit, int interval, bool viewer, long cached, double cacheMs, double dropped, int running) {
   row.tipo = Hud::ItemPanel::Opciones, row.rotulo = idioma::tr("La red corre");
-  row.opciones = {idioma::tr("En cada cuadro"), idioma::tr("Uno de cada dos"), idioma::tr("Uno de cada tres")};
-  row.ayudas = {idioma::tr("La red pasa por todos los cuadros: lo más fino y lo más caro."),
-                idioma::tr("La red corre en un cuadro de cada dos y su retoque viaja con el movimiento en los de en medio: cuesta más o menos la mitad."),
-                idioma::tr("La red corre en un cuadro de cada tres: todavía más barato, con más riesgo de estela donde algo se mueve.")};
+  /* (2.7.5) short options and short tags, as Rodolfo asked («the menu has very long items»): the three fit side by side and in the open
+     list in every language; what each one does is in the row's help */
+  row.opciones = {idioma::tr("Cada cuadro"), idioma::tr("1 de 2"), idioma::tr("1 de 3")};
+  const std::vector<std::string> tags = {idioma::tr("lo más fino"), idioma::tr("~1/2 de coste"), idioma::tr("~1/3 de coste")};
   row.elegido = interval >= 1 && interval <= 3 ? interval - 1 : -1;
-  fit(row, true, row.ayudas);   /* a drop-down whose own help is the chosen option's: the general one goes after it */
+  fit(row, true, tags);   /* a drop-down: each option with its tag */
+  row.ayuda = idioma::tr("Cada cuadro: la red pasa por todos los cuadros, lo más fino y lo más caro. 1 de 2: corre en un cuadro de cada dos y su retoque viaja con el movimiento en los de en medio, más o menos la mitad de coste. 1 de 3: todavía más barato, con más riesgo de estela donde algo se mueve.");
   if (viewer) {
-    row.ayuda = idioma::tr("El retoque viaja con el flujo óptico del visor entre una pasada de la red y la siguiente: hace falta el «Historial» con flujo. Un modelo de un solo fotograma corre en todos los cuadros.");
+    row.ayuda += "\n" + std::string(idioma::tr("El retoque viaja con el flujo óptico del visor entre una pasada de la red y la siguiente: hace falta el «Historial» con flujo. Un modelo de un solo fotograma corre en todos los cuadros."));
   } else {
-    row.ayuda = idioma::tr("El retoque viaja con los vectores de movimiento del juego entre una pasada de la red y la siguiente. Cuesta más o menos la mitad con «Uno de cada dos».");
+    row.ayuda += "\n" + std::string(idioma::tr("El retoque viaja con los vectores de movimiento del juego entre una pasada de la red y la siguiente."));
   }
   /* measured: what the carried frames cost and how much of the picture could not be carried */
   if (running > 1 && cached > 0)
@@ -4976,10 +4977,29 @@ template <class Pon> static void filasNeuralModelos(Pon &&pon) {
   for (const neuralmodels::Entry &e : s.index) {
     const std::string who = e.author + (e.licence.empty() ? std::string() : " · " + e.licence);
     if (e.fetchable) {
+      /* (2.7.5) a model derived from NVIDIA's weights that its author publishes: the first click shows its notice, the second fetches it
+         from the author's own address (SpatialHub never hosts it) */
+      const bool armed = e.notice && g_perfilBorrar == "neural|download|" + e.id && (long)std::time(nullptr) < g_perfilBorrarHasta;
+      std::string host = e.url;
+      if (const size_t p = host.find("://"); p != std::string::npos) host = host.substr(p + 3);
+      host = host.substr(0, host.find('/'));
       Hud::ItemPanel b;
-      b.tipo = Hud::ItemPanel::Boton, b.rotulo = e.name, b.nota = who, b.ayuda = e.note;
-      b.valorTexto = idioma::tr("Descargar"), b.valor = idle;
+      b.tipo = Hud::ItemPanel::Boton, b.rotulo = e.name, b.nota = e.author + (e.bytes ? " · " + neuralMegabytes(e.bytes) + " MB" : std::string());
+      b.ayuda = e.note + (e.licence.empty() ? std::string() : "\n" + std::string(idioma::tr("Licencia")) + ": " + e.licence);
+      if (e.notice) b.ayuda = idioma::trf("Modelo de terceros derivado de los pesos de DLSS de NVIDIA. SpatialHub no lo aloja: se descarga de la dirección de su autor ({}) y lo usas bajo tu propia responsabilidad.", {host}) + "\n" + b.ayuda;
+      b.valorTexto = armed ? idioma::tr("Acepto: descargar") : idioma::tr("Descargar"), b.valor = idle;
       pon(b, "efx:nf:model_download:" + e.id);
+      if (armed) {
+        Hud::ItemPanel n;   /* a box whose text is split in lines: the notice is read whole, in the column too */
+        n.tipo = Hud::ItemPanel::Linea;
+        n.valorTexto = idioma::trf("Modelo de terceros derivado de los pesos de DLSS de NVIDIA. SpatialHub no lo aloja: se descarga de la dirección de su autor ({}) y lo usas bajo tu propia responsabilidad.", {host});
+        pon(n, "");
+        if (!e.licence.empty()) {
+          Hud::ItemPanel l;
+          l.tipo = Hud::ItemPanel::Linea, l.valorTexto = std::string(idioma::tr("Condiciones de su autor")) + ": " + e.licence;
+          pon(l, "");
+        }
+      }
       continue;
     }
     manual = true;
@@ -6120,6 +6140,20 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       args = {"import", subject};
     } else if (name == "model_download") {
       args = {"download", subject};
+      /* (2.7.5) an entry with a notice (a third party's model derived from NVIDIA's weights): the first click shows the notice and its
+         author's terms under the row for thirty seconds, the second accepts them and fetches it */
+      for (const neuralmodels::Entry &e : neuralmodels::state().index)
+        if (e.id == subject && e.notice) {
+          const std::string mark = "neural|download|" + subject;
+          const long nowB = (long)std::time(nullptr);
+          if (g_perfilBorrar != mark || nowB >= g_perfilBorrarHasta) {
+            g_perfilBorrar = mark, g_perfilBorrarHasta = nowB + 30;
+            if (aviso) *aviso = idioma::tr("Lee el aviso y pulsa otra vez para aceptarlo y descargar");
+            return true;
+          }
+          g_perfilBorrar.clear(), g_perfilBorrarHasta = 0;
+          args.push_back("--accept");
+        }
     } else if (name == "model_remove") {
       /* two clicks, as a profile's cross: the first arms it for twelve seconds. The official extraction asks harder */
       const std::string mark = "neural|model|" + subject;

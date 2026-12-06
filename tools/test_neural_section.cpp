@@ -22,10 +22,12 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+// NEURAL_SECTION_KEEP_GOING=1: a failed check is told and the test goes on (for painting the column in other languages, where some checks
+// compare Spanish sentences)
 static void check(bool ok, const std::string &message) {
   if (!ok) {
     std::fprintf(stderr, "FAIL: %s\n", message.c_str());
-    std::exit(1);
+    if (!std::getenv("NEURAL_SECTION_KEEP_GOING")) std::exit(1);
   }
 }
 static std::string asked() {
@@ -1613,6 +1615,20 @@ nvidia_weights = yes
 download = manual
 note = A full fine-tune
 fetchable = 0
+
+entry = re-detailer
+name = neural-re-detailer
+author = bambushu
+page = https://civitai.com/models/2925631
+licence = Civitai: use, derivatives and commercial use allowed, no credit required; the author: «The weights carry the vendor's original terms, so don't redistribute them»
+kind = full
+nvidia_weights = yes
+download = notice
+url = https://huggingface.co/bambushu/neural-re-detailer/resolve/634a922e/dlssnr-ft-real-v2.safetensors
+bytes = 291576218
+note = A full fine-tune published by its author
+fetchable = 1
+notice = 1
 EOT
 ;;
 import) case "$2" in *dll) echo "error = a .dll is not read"; exit 1 ;; esac; echo "imported = $(basename "$2" .safetensors)" ;;
@@ -1730,6 +1746,28 @@ esac
     // download and the page's link
     check(apply("efx:nf:model_download:free-lora", 0, 0, true) && settle(false) == idioma::trf("modelo «{}» descargado", {"free-lora"}) && logged().find("download free-lora\n") != std::string::npos,
           "download of an entry that may be fetched");
+    // (2.7.5) a third party's model derived from NVIDIA's weights: the first click shows the notice and the author's terms, the second fetches it with --accept
+    {
+      const std::string before = logged();
+      check(has("efx:nf:model_download:re-detailer") && row("efx:nf:model_download:re-detailer").nota == "bambushu · 292 MB" &&
+                row("efx:nf:model_download:re-detailer").ayuda.find("huggingface.co") != std::string::npos,
+            "the notice entry has «Descargar», its size, and the notice in its help: " + row("efx:nf:model_download:re-detailer").nota);
+      check(apply("efx:nf:model_download:re-detailer", 0, 0, true) && error == idioma::tr("Lee el aviso y pulsa otra vez para aceptarlo y descargar") && logged() == before &&
+                row("efx:nf:model_download:re-detailer").valorTexto == idioma::tr("Acepto: descargar"),
+            "the first click only shows the notice: " + error);
+      const bool shown = std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) {
+        return r.tipo == Hud::ItemPanel::Linea && r.valorTexto.find("huggingface.co") != std::string::npos;
+      });
+      const bool terms = std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) {
+        return r.tipo == Hud::ItemPanel::Linea && r.valorTexto.find("redistribute") != std::string::npos;
+      });
+      check(shown && terms, "the notice and the author's terms are under the row");
+      paint("-models-notice-column", true, 2200.0f);
+      paint("-models-notice-hub", false, 0.0f);
+      check(apply("efx:nf:model_download:re-detailer", 0, 0, true) && settle(false) == idioma::trf("modelo «{}» descargado", {"re-detailer"}) &&
+                logged().find("download re-detailer --accept\n") != std::string::npos,
+            "the second click accepts it and fetches it: " + logged());
+    }
     // removal: two clicks
     const std::string before = logged();
     check(apply("efx:nf:model_remove:alpha", 0, 0, true) && error == idioma::trf("¿Borrar el modelo «{}»? Pica otra vez", {"alpha"}) && logged() == before &&
@@ -1783,6 +1821,15 @@ esac
       check(apply("efx:nf:own_interval:", 1, 0, true) && neuralown::read("").modelInterval == 2 && row("efx:nf:own_interval:").elegido == 1, "one in two");
       check(apply("efx:nf:own_interval:", 2, 0, true) && neuralown::read("").modelInterval == 3, "one in three");
       check(!apply("efx:nf:own_interval:", 3, 0, true) && neuralown::read("").modelInterval == 3, "there is no fourth option");
+      // (2.7.5) short options with short tags (Rodolfo: «the menu has very long items»), the explanation in the row's help
+      check(row("efx:nf:own_interval:").opciones == std::vector<std::string>({idioma::tr("Cada cuadro"), idioma::tr("1 de 2"), idioma::tr("1 de 3")}) &&
+                row("efx:nf:own_interval:").ayudas.size() == 3 && row("efx:nf:own_interval:").ayudas[1] == idioma::tr("~1/2 de coste") &&
+                row("efx:nf:own_interval:").ayuda.find(idioma::tr("Cada cuadro: la red pasa por todos los cuadros, lo más fino y lo más caro. 1 de 2: corre en un cuadro de cada dos y su retoque viaja con el movimiento en los de en medio, más o menos la mitad de coste. 1 de 3: todavía más barato, con más riesgo de estela donde algo se mueve.")) == 0,
+            "«La red corre»: three short options, short tags, the explanation in the help");
+      st.desplegado = (int)(std::find(ids.begin(), ids.end(), "efx:nf:own_interval:") - ids.begin());
+      for (float scroll : {500.0f, 800.0f, 1100.0f}) paint("-interval-open-column-" + std::to_string((int)scroll), true, scroll);
+      for (float scroll : {0.0f, 400.0f, 800.0f}) paint("-interval-open-hub-" + std::to_string((int)scroll), false, scroll);
+      st.desplegado = -1;
       // and a profile carries the model and the interval
       const neuralown::Lines look = neuralown::look(neuralown::read(""));
       const auto said = [&](const char *k) {
