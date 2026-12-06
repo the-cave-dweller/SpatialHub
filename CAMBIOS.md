@@ -3,6 +3,12 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.6.20 · Aviso cuando KWin compone en la otra tarjeta
+
+- SpatialHub pregunta ahora al propio compositor en qué tarjeta compone (el dispositivo principal de `zwp_linux_dmabuf_v1`) en vez de suponerlo por la tarjeta de arranque (`boot_vga`). KWin elige su tarjeta al entrar en la sesión (la de más monitores; si empatan, la primera por su dirección PCI) y no la cambia después, así que `boot_vga` se equivocaba en los empates y cuando el monitor 3D se encendía después de entrar. Sin esa respuesta (X11, un KWin viejo u otro escritorio) se sigue usando `boot_vga`.
+- Si KWin compone en una tarjeta y el monitor 3D está en otra, Ajustes lo avisa en «Tarjetas gráficas» (y la pestaña lo dice sin abrirla): el visor no puede importar los cuadros de la otra tarjeta y la captura va por memoria, mucho más lenta (medido: unos 37 cuadros por segundo y 39–49 ms en vez de 164 y 3,3 ms). Se arregla encendiendo el monitor 3D antes de entrar en la sesión o fijando la tarjeta de KWin con `KWIN_DRM_DEVICES`: en KDE el aviso trae la línea exacta para este equipo, con la tarjeta del monitor 3D primero y la otra detrás para que su monitor no se apague, y un botón para copiarla. SpatialHub no escribe ese archivo.
+- Cuando la captura pasa a memoria, el registro lo dice como aviso con el motivo y la tarjeta del compositor, y el mismo aviso de Ajustes añade que ahora mismo va por memoria.
+
 ## Versión 2.6.17 · Weft, y profundidad en los fondos y salvapantallas de vídeo
 
 - Nuevo modelo de generación de cuadros, **Weft (prueba)**, junto a LSFG y MAKO FG en el menú del borde derecho. Lo hace el propio visor con lo que captura: no necesita MAKO ni nada dentro del juego, así que también vale para los juegos y es el que podrá ir en Windows.
