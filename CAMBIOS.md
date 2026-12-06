@@ -3,6 +3,17 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.6.27 · La vista de depuración de profundidad, con su panel a la izquierda y sus colores
+
+- En el escritorio y en Full 3D, **«Vista de depuración»** ya no cierra el hub. El panel se queda en una columna a la izquierda, como con un vídeo, con la casilla arriba: al quitarla vuelve el menú entero. Antes el hub se cerraba al marcarla y también al desmarcarla, así que no había forma de volver al menú normal desde ahí.
+- Si la vista ya está puesta (con la rueda del mando, con `Ctrl+Mayús+9` o porque cerraste el hub con ella), el hub se abre en esa columna. Si la cierras por fuera (B en el mando, el atajo, un juego que toma la pantalla), el menú vuelve solo.
+- El lado del mapa vuelve a dejar ver la imagen, al 50 % de fábrica: las ventanas se leen y se ve si los cantos del mapa caen sobre los de la imagen. En el escritorio 2D el mapa era un gris opaco, casi blanco, que tapaba las ventanas; en Full 3D, en vídeos y en juegos era el mapa solo.
+- Vuelven sus colores, también en el escritorio: gris para la profundidad (blanco = cerca), **naranja** lo que queda por delante de la pantalla (una ventana adelantada, o lo que sale de un vídeo) y **cian** lo que queda en el plano de la pantalla. En vídeos y juegos el naranja sigue siendo la saliencia. En Full 3D el naranja ya no depende del vídeo que haya de fondo.
+- En la columna hay dos deslizadores: **«Divisor»** mueve la línea entre la imagen y el mapa y **«Ver la imagen»** dice cuánto se ve la imagen sobre el mapa (0 % deja el mapa solo). La línea se sigue arrastrando con el ratón, o con el stick izquierdo y A, y con LT y RT; B cierra la vista.
+- La cara de líneas que enseña la orientación de la cabeza sigue en su esquina, en el escritorio de un monitor 3D.
+- Para pruebas: `ODYSSEYVK_DEPTH_BLEND=0..100` fija la mezcla con que arranca el visor.
+- Probado sin pantalla: la regla del divisor, las órdenes y los colores (`tools/test_depth_diagnostics.cpp`, 43 comprobaciones), el hub y el servicio de verdad en un KWin virtual y aislado (clic en la casilla, columna, deslizadores, cierre por fuera y vuelta al menú) y el sombreador del visor en un compositor aparte, con un escritorio de prueba y con un cuadro de vídeo. **Sin probar en la pantalla**: Full 3D sobre el Odyssey con el hub en su columna, y el mando con la vista abierta.
+
 ## Versión 2.6.25 · Los modos de segunda tarjeta de Neural Forge, con Automática de fábrica
 
 - En **Integraciones › Tarjeta gráfica**, **«Neural Forge procesa en»** ya no es solo «la del juego o la segunda». Ofrece lo que Neural Forge tiene de verdad, por juego o para todos:

@@ -686,6 +686,17 @@ On the KDE desktop, press `Ctrl+Shift+9` on the active output. A regular 2D disp
 window and background depth even while Full 3D runs on another monitor. The tracking face
 appears only in a 3D monitor's desktop preview. Press again to close the map.
 
+A line splits the picture (left) from the map (right); drag it with the mouse, or with the left
+stick and A, or move it with LT and RT. The map side lets the picture show through, half by
+default, so the windows stay readable and the map's edges can be checked against the picture's.
+On the desktop there is no saliency: orange is what stands ahead of the screen plane (a window
+brought forward, or what comes out of a video) and cyan is what rests on it.
+
+From the hub, *Debug view* in the 3D tab turns the same view on and keeps the panel in a column on
+the left, with *Divider* and *Show image* (0 % leaves the map alone). Untick it to get the whole
+menu back. Opening the hub while the view is on opens that column, and closing the view elsewhere
+(B on the controller, the shortcut) brings the menu back by itself.
+
 During ShaderHub game or video capture the shortcut shows the viewer's depth on the capture
 display. Performance mode estimates it from height, sharpness, color and position using the
 3D image estimator. A depth effect or either depth preview starts the estimator on demand.

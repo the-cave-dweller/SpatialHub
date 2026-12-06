@@ -708,6 +708,17 @@ En el escritorio KDE, pulsa `Ctrl+Mayús+9` en la pantalla activa. Un monitor 2D
 profundidad de sus ventanas y del fondo aunque Full 3D esté abierto en otro monitor. La cara
 de seguimiento aparece solo en la vista del escritorio de un monitor 3D. Pulsa de nuevo para cerrar el mapa.
 
+Una línea separa la imagen (a la izquierda) del mapa (a la derecha): arrástrala con el ratón, o con
+el stick izquierdo y A, o muévela con LT y RT. El lado del mapa deja ver la imagen, a la mitad de
+fábrica: las ventanas se siguen leyendo y se ve si los cantos del mapa caen sobre los de la imagen.
+En el escritorio no hay saliencia: en naranja va lo que queda por delante de la pantalla (una
+ventana adelantada, o lo que sale de un vídeo) y en cian lo que queda en su plano.
+
+Desde el hub, *Vista de depuración* en la pestaña 3D pone esa misma vista y deja el panel en una
+columna a la izquierda, con *Divisor* y *Ver la imagen* (0 % deja el mapa solo). Al quitar la
+casilla vuelve el menú entero. Si abres el hub con la vista puesta, sale en esa columna; si la
+cierras por fuera (B en el mando, el atajo), el menú vuelve solo.
+
 Cuando ShaderHub captura un juego o un vídeo, el atajo muestra la profundidad del visor en la
 pantalla de la captura. Rendimiento la estima a partir de la altura, la nitidez, el color y la
 posición con el mismo cálculo que el modo 3D. Se activa cuando un efecto o alguna de las dos
