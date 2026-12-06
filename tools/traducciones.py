@@ -2366,6 +2366,7 @@ T = {
 "EFECTOS DE SHADER": ("SHADER EFFECTS", "EFFETS DE SHADER", "SHADER-EFFEKTE", "着色器效果", "シェーダー効果"),
 "ESCALADO (UPSCALING)": ("UPSCALING", "MISE À L'ÉCHELLE (UPSCALING)", "HOCHSKALIERUNG (UPSCALING)", "超分辨率 (UPSCALING)", "アップスケーリング"),
 "ESCRITORIO Y HERRAMIENTAS": ("DESKTOP AND TOOLS", "BUREAU ET OUTILS", "DESKTOP UND WERKZEUGE", "桌面与工具", "デスクトップとツール"),
+"Red modificada que publica su autor (bambushu); se baja de su página tras aceptar su aviso. No necesita el modelo oficial.": ("A modified network published by its author (bambushu); downloaded from their page after you accept its notice. It doesn't need the official model.", "Réseau modifié publié par son auteur (bambushu) ; téléchargé depuis sa page après acceptation de son avis. Il n'a pas besoin du modèle officiel.", "Ein verändertes Netz, das sein Autor (bambushu) veröffentlicht; wird nach Annahme seines Hinweises von dessen Seite geladen. Braucht das offizielle Modell nicht.", "由作者 (bambushu) 发布的修改版网络；接受其声明后从作者页面下载。不需要官方模型。", "作者 (bambushu) が公開している改変ネットワーク。注意事項に同意した後、作者のページからダウンロードします。公式モデルは不要です。"),
 }
 
 from traducciones_ru import RU

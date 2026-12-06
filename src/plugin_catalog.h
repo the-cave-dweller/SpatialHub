@@ -533,9 +533,10 @@ inline std::vector<Essential> essentials(bool neuralInstalled) {
   {
     Essential r;
     r.id = "neural-re-detailer", r.plugin = "neural", r.name = "Neural Re-Detailer";
-    r.description = "Modelo de renderizado neuronal de un tercero (bambushu) que se baja de su autor; el camino fácil para empezar.";
+    /* (2.8.2) a modified network its author publishes, fetched from the author's page after the notice is accepted; it does not need the
+       official extraction (the plugin brings its layout) */
+    r.description = "Red modificada que publica su autor (bambushu); se baja de su página tras aceptar su aviso. No necesita el modelo oficial.";
     r.downloadBytes = 291576218, r.diskBytes = 147683904;
-    r.licence = "Derivado de los pesos de NVIDIA: términos de su autor";
     r.page = "https://huggingface.co/bambushu/neural-re-detailer";
     r.downloadHow = "neural-models download neural-re-detailer --accept", r.notice = true;
     r.present = {neuralModels + "/neural-re-detailer/manifest.json"};

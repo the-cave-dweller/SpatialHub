@@ -11,6 +11,10 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - «Descargar lo elegido» arranca todo a la vez con su barra de progreso; puedes cerrar la ventana y las descargas siguen. Si eliges el Re-Detailer sin el complemento neuronal, se marca también el complemento y el modelo espera a que esté.
 - Sale una sola vez (si no hay `plugins.conf` ni la marca `first-run` en `~/.config/spatialhub`) y se puede saltar con «Ahora no»: todo lo que ofrece sigue en Ajustes › Complementos.
 
+### El Neural Re-Detailer, sin el modelo oficial
+
+- El Neural Re-Detailer ya no necesita la extracción oficial de DLSS. Los textos dicen ahora lo que es: una red modificada que publica su autor y que se baja de su página después de aceptar su aviso; SpatialHub no trae el modelo propio de NVIDIA.
+
 ### Las escenas de los salvapantallas, desde el repositorio de complementos
 
 - Las escenas que se descargan para los salvapantallas vienen ahora del repositorio de complementos (https://github.com/the-cave-dweller/spatialhub-plugins, `backgrounds/scenes`). `SPATIALHUB_SCENES_URL` y `scenes_url` en `plugins/backgrounds.conf` siguen sirviendo para cambiar la dirección.

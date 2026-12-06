@@ -5108,7 +5108,7 @@ template <class Pon> static void filasNeuralModelos(Pon &&pon) {
       if (e.notice && !installed) {
         Hud::ItemPanel n;   /* a box whose text is split in lines: the notice is read whole, in the column too */
         n.tipo = Hud::ItemPanel::Linea;
-        n.valorTexto = idioma::trf("Modelo de terceros derivado de los pesos de DLSS de NVIDIA. SpatialHub no lo aloja: se descarga de la dirección de su autor ({}) y lo usas bajo tu propia responsabilidad.", {host});
+        n.valorTexto = idioma::trf("Es una red modificada que publica su autor; SpatialHub no trae el modelo propio de NVIDIA. Se descarga de la página de su autor ({}) y la usas bajo sus condiciones.", {host});
         pon(n, "");
         if (!e.licence.empty()) {
           Hud::ItemPanel l;
@@ -8945,7 +8945,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
       host = host.substr(0, host.find('/'));
       Hud::ItemPanel n;
       n.tipo = Hud::ItemPanel::Linea;
-      n.valorTexto = idioma::trf("Modelo de terceros derivado de los pesos de DLSS de NVIDIA. SpatialHub no lo aloja: se descarga de la dirección de su autor ({}) y lo usas bajo tu propia responsabilidad.", {host});
+      n.valorTexto = idioma::trf("Es una red modificada que publica su autor; SpatialHub no trae el modelo propio de NVIDIA. Se descarga de la página de su autor ({}) y la usas bajo sus condiciones.", {host});
       pon(n, "");
       if (!e.licence.empty()) {
         Hud::ItemPanel l;
