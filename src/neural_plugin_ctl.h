@@ -195,7 +195,14 @@ inline std::vector<Section> sections(const std::string &text) {
     }
     const size_t eq = line.find('=');
     if (eq == std::string::npos) continue;
-    in(now).lines.push_back({trimmed(line.substr(0, eq)), trimmed(line.substr(eq + 1))});
+    /* (3.0) a comment after the value, as plugin 0.2.0's README wrote them («placement = both   # before | after | both») */
+    std::string value = line.substr(eq + 1);
+    for (size_t h = value.find('#'); h != std::string::npos; h = value.find('#', h + 1))
+      if (h == 0 || value[h - 1] == ' ' || value[h - 1] == '\t') {
+        value.erase(h);
+        break;
+      }
+    in(now).lines.push_back({trimmed(line.substr(0, eq)), trimmed(value)});
   }
   return out;
 }

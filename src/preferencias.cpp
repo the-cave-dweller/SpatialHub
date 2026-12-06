@@ -9397,9 +9397,16 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
       const plugins::Entry &en = it.entry;
       const std::string name = idioma::tr(en.name.c_str()), help = idioma::tr(en.description.c_str());
       const bool there = it.state != plugins::State::NotInstalled;
-      const std::string stateName = pluginStateName(it.state);
+      std::string stateName = pluginStateName(it.state);
+      /* (3.0) a tool in PATH (gamescope) says its version next to its state */
+      if (there && !en.versionOf.empty())
+        if (const std::string ver = plugins::programVersion(en.versionOf); !ver.empty()) stateName += " · " + ver;
       const std::string applies = idioma::tr("No aplica en este equipo");
-      if (there && it.applies()) {
+      if (there && en.fixed) {   /* (3.0) part of the core with no switch here (Weft) */
+        Hud::ItemPanel i;
+        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = stateName, i.ayuda = help;
+        pon(i, "");
+      } else if (there && it.applies()) {
         Hud::ItemPanel sw;
         sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = name, sw.valor = it.enabled, sw.pastilla = stateName, sw.ayuda = help;
         pon(sw, "plugin:toggle:" + en.id);
@@ -9422,16 +9429,24 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         Hud::ItemPanel b;
         b.tipo = Hud::ItemPanel::Boton, b.rotulo = name, b.ayuda = help;
         b.nota = run == pluginactions::Apart::Failed ? idioma::trf("No se pudo: mira {}", {pluginactions::installLog(en.id)}) : stateName;
-        b.valorTexto = idioma::tr(run == pluginactions::Apart::Running ? "Descargando…" : "Descargar");
+        b.valorTexto = idioma::tr(run == pluginactions::Apart::Running ? (en.systemPackage ? "Instalando…" : "Descargando…")
+                                                                     : (en.systemPackage ? "Instalar" : "Descargar"));
         b.valor = run != pluginactions::Apart::Running;
         pon(b, "plugin:install:" + en.id);
+        /* (3.0) a distribution package (gamescope): «Instalar» asks for the password through polkit; the same command, to copy */
+        if (en.systemPackage)
+          if (const std::string cmd = plugins::packageInstallCommand(distro, en.package); !cmd.empty()) {
+            note(idioma::tr("Lo instala el gestor de paquetes de tu distribución, que pide tu clave. O cópialo en una terminal:"));
+            copyLine(cmd, "install:" + en.id, "plugin:copyinstall:" + en.id);
+          }
+        if (!en.homepage.empty()) copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
       } else {
         Hud::ItemPanel i;
         i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.ayuda = help;
         i.nota = std::string(idioma::tr("Se instala con el paquete de tu distribución")) + (en.package.empty() ? std::string() : ": " + en.package);
         pon(i, "");
       }
-      if (!there) continue;
+      if (!there || en.fixed) continue;
       /* removing it */
       const plugins::Removal rm = plugins::removal(it, distro);
       const std::string remove = idioma::trf("Quitar {}", {name});
@@ -9537,11 +9552,13 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
     if (!g_pluginSettingsToo.erase(id)) g_pluginSettingsToo.insert(id);
     return true;
   }
-  if (action == "copyhome" || action == "copycmd") {
-    const std::string text = action == "copyhome" ? en.homepage : plugins::removal(*it, pluginactions::distroTag()).command;
+  if (action == "copyhome" || action == "copycmd" || action == "copyinstall") {
+    const std::string text = action == "copyhome"      ? en.homepage
+                             : action == "copyinstall" ? plugins::packageInstallCommand(pluginactions::distroTag(), en.package)
+                                                       : plugins::removal(*it, pluginactions::distroTag()).command;
     if (text.empty()) return false;
     if (copiarAlPortapapeles(text, &err)) {
-      g_pluginCopyKey = (action == "copyhome" ? "home:" : "cmd:") + id, g_pluginCopiedUntil = monotonicSeconds() + 2.5;
+      g_pluginCopyKey = (action == "copyhome" ? "home:" : action == "copyinstall" ? "install:" : "cmd:") + id, g_pluginCopiedUntil = monotonicSeconds() + 2.5;
       if (aviso) *aviso = idioma::trf("copiado: {}", {text});
     } else if (aviso) {
       *aviso = idioma::trf("no se pudo copiar ({}): escríbelo a mano", {err});
@@ -9677,7 +9694,7 @@ void pickerFill(Hud::State &st) {
       if (neuralOn && neuralmodels::needsOfficial(e.id) == 1 && !dlssimport::extractionThere())
         r.line = idioma::tr("Con tu versión del complemento neuronal necesita también el modelo oficial: actualízalo para usarlo solo.");
     }
-    else if (e.id == "neural-official") r.name = idioma::tr("Modelo oficial de DLSS"), r.line = idioma::tr("Lo pones tú: SpatialHub no trae el modelo propio de NVIDIA.");
+    else if (e.id == "neural-official") r.name = idioma::tr("Modelo oficial de DLSS (Deep Learning Super Sampling)"), r.line = idioma::tr("Lo pones tú: SpatialHub no trae el modelo propio de NVIDIA.");
     else r.line = idioma::tr(e.description.c_str());
     const bool downloadable = !e.downloadHow.empty() && (live.state == ES::Missing || (live.state == ES::NeedsPlugin && neuralCanCome));
     const bool failed = live.state == ES::Missing && g_modelOutcome.count(e.id) && !g_modelOutcome[e.id].empty();
@@ -9737,10 +9754,13 @@ void pickerFill(Hud::State &st) {
       r.name = idioma::tr(en.name.c_str()), r.line = idioma::tr(en.description.c_str());
       PickerRef ref{'p', en.id};
       const pluginactions::Apart run = demo && m.started.count(key) ? pluginactions::Apart::Running : pluginactions::apartState(en.id);
+      std::string version;   /* (3.0) a tool in PATH (gamescope) says its version */
+      if (it.state != plugins::State::NotInstalled && !en.versionOf.empty())
+        if (const std::string ver = plugins::programVersion(en.versionOf); !ver.empty()) version = " · " + ver;
       if (it.state == plugins::State::Integrated) {
         r.badge = idioma::tr("Integrado"), r.ok = true;
       } else if (it.state != plugins::State::NotInstalled) {
-        r.badge = pluginStateName(it.state == plugins::State::InstalledSystem ? plugins::State::InstalledUser : it.state), r.ok = true;
+        r.badge = pluginStateName(it.state == plugins::State::InstalledSystem ? plugins::State::InstalledUser : it.state) + version, r.ok = true;
       } else if (!it.applies()) {
         r.badge = idioma::tr("No aplica en este equipo");
       } else if (en.install == plugins::Install::DetectOnly) {
@@ -9751,7 +9771,9 @@ void pickerFill(Hud::State &st) {
         if (run == pluginactions::Apart::Running) {
           r.badge = idioma::tr("Descargando…"), r.percent = 101;
         } else {
-          r.mark = Row::Check, r.on = m.chosen.count(key) > 0, r.action = idioma::tr("Descargar");
+          r.mark = Row::Check, r.on = m.chosen.count(key) > 0, r.action = idioma::tr(en.systemPackage ? "Instalar" : "Descargar");
+          /* (3.0) a distribution package (gamescope): the line says how, the password comes through polkit */
+          if (en.systemPackage) r.line = idioma::tr("Con el gestor de paquetes de tu distribución; pide tu clave.");
           r.active = !m.started.count(key) || run == pluginactions::Apart::Failed;
           if (run == pluginactions::Apart::Failed) r.badge = idioma::tr("No se pudo"), r.warn = true;
           else if (run == pluginactions::Apart::Done) r.badge = idioma::tr("Hecho: se aplica al volver a abrir"), r.ok = true;

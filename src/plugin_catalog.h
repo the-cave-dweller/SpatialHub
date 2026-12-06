@@ -21,6 +21,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -319,6 +320,9 @@ struct Entry {
   std::vector<std::string> requires_;
   std::string serveConfKey;  /* a feature that was on serve.conf's switch before it was a plugin: that key stays its switch (on unless `no`) */
   std::vector<std::string> alsoIn;   /* (2.8.2) other categories the first-run picker lists it under too (MAKO also upscales) */
+  bool fixed = false;        /* (3.0) part of SpatialHub's core with no switch of its own (Weft): always on, never removed */
+  std::string versionOf;     /* (3.0) a program in PATH whose `--version` the rows show (gamescope) */
+  bool systemPackage = false;   /* (3.0) «Instalar» runs the distribution's package manager through pkexec (downloadHow) */
 };
 
 /* ours and the third-party tools SpatialHub works with. Plugin manifests installed that are not here are added by
@@ -340,6 +344,13 @@ inline std::vector<Entry> builtinEntries() {
   };
   ours("effects", "Efectos", "Efectos de shader de ReShade sobre juegos, vídeos y el escritorio.", SHP_CATEGORY_EFFECTS, Install::Integrated);
   {
+    /* (3.0) Rodolfo: our own frame generation is listed, so users know they already have one; its switches are in the viewer's pages */
+    Entry &w = ours("weft", "Weft (generación de cuadros de SpatialHub)",
+                    "La generación de cuadros propia del visor, de x2 a x6, en juegos, vídeos y el escritorio.", SHP_CATEGORY_FRAMEGEN,
+                    Install::Integrated);
+    w.fixed = true, w.homepage = "https://github.com/the-cave-dweller/SpatialHub";
+  }
+  {
     /* still built into SpatialHub (its extraction into the spatialhub-backgrounds package is under way); its switch is serve.conf's
        `fondos`, as it always was */
     Entry &b = ours("backgrounds", "Fondos", "Vídeos de fondo de pantalla, salvapantallas 3D y la pantalla de bloqueo.", SHP_CATEGORY_BACKGROUNDS,
@@ -351,7 +362,8 @@ inline std::vector<Entry> builtinEntries() {
     w.package = "spatialhub-workshop", w.detect.binaries = {"spatialhub-workshop"};
   }
   {
-    Entry &n = ours("neural", "Renderizado neuronal", "La red de NVIDIA dentro del juego y en el visor, antes o después de DLSS.",
+    Entry &n = ours("neural", "Renderizado neuronal",
+                    "La red de NVIDIA dentro del juego y en el visor, antes o después de DLSS (Deep Learning Super Sampling).",
                     SHP_CATEGORY_NEURAL, Install::Package);
     n.homepage = "https://github.com/the-cave-dweller/spatialhub-neural", n.package = "spatialhub-neural";
     n.requires_ = {"gpu:nvidia"}, n.enabledByDefault = false;
@@ -363,6 +375,20 @@ inline std::vector<Entry> builtinEntries() {
     m.downloadHow = "spatialhub mako install-layer";   /* tools/install-mako.sh: pinned release asset and SHA-256 */
     m.detect.layerEnv = {"ENABLE_MAKO"};
     m.alsoIn = {SHP_CATEGORY_UPSCALING};
+  }
+  {
+    /* (3.0) Rodolfo: gamescope in Escalado. Found in PATH with its version; when missing, «Instalar» runs the distribution's package
+       manager through pkexec (polkit asks for the password in a window, SpatialHub never runs sudo), and the rows also show the command */
+    Entry &g = theirs("gamescope", "gamescope", "El compositor de Valve: escala el juego y da HDR y la superposición de Steam.",
+                      SHP_CATEGORY_UPSCALING, Install::Download, "https://github.com/ValveSoftware/gamescope");
+    g.package = "gamescope", g.systemPackage = true, g.versionOf = "gamescope";
+    g.detect.binaries = {"gamescope"};
+    g.downloadHow = "sh -c 'if command -v pacman >/dev/null; then pkexec pacman -S --needed --noconfirm gamescope; "
+                    "elif command -v apt-get >/dev/null; then pkexec apt-get install -y gamescope; "
+                    "elif command -v dnf >/dev/null; then pkexec dnf install -y gamescope; "
+                    "elif command -v zypper >/dev/null; then pkexec zypper --non-interactive install gamescope; "
+                    "else echo \"no known package manager: install gamescope with your distribution\" >&2; exit 2; fi'";
+    g.uninstallHint = "Se quita con el paquete de tu distribución (gamescope).";
   }
   {
     Entry &f = theirs("neural-forge", "Neural Forge", "Renderizado neuronal y su propia generación de cuadros, de otro autor.", SHP_CATEGORY_NEURAL,
@@ -484,6 +510,11 @@ inline std::vector<Item> catalogue(const std::vector<Installed> &inst, const Fac
       out.push_back(std::move(it));
       continue;
     }
+    if (e.fixed) {   /* (3.0) no switch: always on */
+      it.enabled = true, it.hidden = c != chosen.end() && c->second.hidden;
+      out.push_back(std::move(it));
+      continue;
+    }
     const bool byDefault = it.installed ? it.installed->manifest.enabledByDefault && e.enabledByDefault : e.enabledByDefault;
     it.enabled = c != chosen.end() && c->second.enabled >= 0 ? c->second.enabled == 1 : byDefault;
     it.hidden = c != chosen.end() && c->second.hidden;
@@ -569,6 +600,34 @@ struct Removal {
   std::string hint;       /* ItsOwn / Not: what to tell the user */
   std::string settings;   /* the settings file, kept unless the user asks */
 };
+/* (3.0) the package manager's install command on this distribution (tools/distro-tag.sh's tag), shown next to «Instalar» */
+inline std::string packageInstallCommand(const std::string &distro, const std::string &package) {
+  if (distro == "arch") return "pkexec pacman -S --needed " + package;
+  if (distro.rfind("debian", 0) == 0 || distro.rfind("ubuntu", 0) == 0) return "pkexec apt-get install " + package;
+  if (distro.rfind("fedora", 0) == 0) return "pkexec dnf install " + package;
+  if (distro.rfind("opensuse", 0) == 0) return "pkexec zypper install " + package;
+  return {};
+}
+/* (3.0) the version a program in PATH says («gamescope version 3.17.0» → «3.17.0»), asked once per process; "" when it does not say */
+inline std::string programVersion(const std::string &program) {
+  static std::map<std::string, std::string> known;
+  const auto k = known.find(program);
+  if (k != known.end()) return k->second;
+  std::string v;
+  if (inPath(program))
+    if (FILE *f = ::popen(("timeout 3 " + program + " --version 2>&1").c_str(), "r")) {
+      char buf[512];
+      std::string all;
+      for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0 && all.size() < 8192;) all.append(buf, n);
+      ::pclose(f);
+      const size_t at = all.find("version ");
+      if (at != std::string::npos)
+        for (size_t i = at + 8; i < all.size() && (std::isdigit((unsigned char)all[i]) || all[i] == '.'); i++) v += all[i];
+      while (!v.empty() && v.back() == '.') v.pop_back();
+    }
+  known[program] = v;
+  return v;
+}
 /* the package manager's removal command on this distribution (tools/distro-tag.sh's tag) */
 inline std::string packageRemoveCommand(const std::string &distro, const std::string &package) {
   if (distro == "arch") return "pkexec pacman -R " + package;

@@ -129,6 +129,40 @@ int main() {
     CHECK(item("future").entry.origin == plugins::Origin::ThirdParty && item("future").entry.name == "Futuro");
     for (const plugins::Item &i : cat) CHECK(!i.entry.category.empty() && !i.entry.name.empty());
 
+    /* (3.0) Weft: ours, built in, with no switch (a stored «off» does not turn it off), its full name beside the short one */
+    CHECK(item("weft").state == plugins::State::Integrated && item("weft").entry.fixed && item("weft").enabled);
+    CHECK(item("weft").entry.category == SHP_CATEGORY_FRAMEGEN && item("weft").entry.name.find("Weft (") == 0);
+    CHECK(item("neural").entry.description.find("DLSS (Deep Learning Super Sampling)") != std::string::npos);
+    /* (3.0) gamescope in Escalado: not in this PATH, so offered through the distribution's package manager */
+    CHECK(item("gamescope").entry.category == SHP_CATEGORY_UPSCALING && item("gamescope").entry.systemPackage);
+    CHECK(item("gamescope").entry.downloadHow.find("pkexec pacman -S") != std::string::npos &&
+          item("gamescope").entry.downloadHow.find("sudo") == std::string::npos);
+    CHECK(item("gamescope").entry.homepage == "https://github.com/ValveSoftware/gamescope");
+    CHECK(plugins::packageInstallCommand("arch", "gamescope") == "pkexec pacman -S --needed gamescope");
+    CHECK(plugins::packageInstallCommand("ubuntu-24.04", "gamescope") == "pkexec apt-get install gamescope");
+    CHECK(plugins::packageInstallCommand("fedora-45", "gamescope") == "pkexec dnf install gamescope");
+    CHECK(plugins::packageInstallCommand("opensuse-tumbleweed", "gamescope") == "pkexec zypper install gamescope");
+    CHECK(plugins::packageInstallCommand("gentoo-2", "gamescope").empty());
+    {
+    /* (3.0) gamescope found in PATH, with the version it prints (as gamescope does, after a coloured log prefix) */
+    const std::string bin = root + "/bin";
+    std::filesystem::create_directories(bin);
+    write(bin + "/gamescope", "#!/bin/sh\nprintf '[gamescope] \\033[0;34mInfo\\033[0m  console: gamescope version 3.17.0 (gcc 16.2.1)\\n' >&2\n");
+    std::filesystem::permissions(bin + "/gamescope", std::filesystem::perms::owner_all);
+    const std::string savedPath = plugins::envOr("PATH", "/usr/bin:/bin");
+    ::setenv("PATH", (bin + ":/usr/bin:/bin").c_str(), 1);
+    plugins::Facts f;
+    f.desktop = "kde", f.nvidia = true;
+    const auto cat = plugins::catalogue(inst, f, plugins::choices());
+    bool found = false;
+    for (const plugins::Item &i : cat)
+      if (i.entry.id == "gamescope") found = i.state == plugins::State::Detected;
+    CHECK(found);
+    CHECK(plugins::programVersion("gamescope") == "3.17.0");
+    ::setenv("PATH", savedPath.c_str(), 1);
+    std::filesystem::remove(bin + "/gamescope");
+    }
+
     /* removals: the system package by the package manager; a detect-only tool never by us */
     const plugins::Removal rb = plugins::removal(item("backgrounds"), "arch");
     CHECK(rb.how == plugins::RemoveHow::PackageManager && rb.command == "pkexec pacman -R spatialhub-backgrounds");

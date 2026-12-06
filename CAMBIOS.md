@@ -3,7 +3,7 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 2.9.0 · Complementos, renderizado neuronal propio, Weft hasta x6 y `spatialhub play` por mpv
+## Versión 3.0 · Complementos, renderizado neuronal propio, Weft hasta x6 y `spatialhub play` por mpv
 
 Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no se publicaron). Para el renderizado neuronal pide el complemento SpatialHub Neural 0.5.0.
 
@@ -54,12 +54,26 @@ Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no 
 
 - Los paquetes de cada distribución dan el permiso de prioridad alta o de tiempo real (`cap_sys_nice` en `odysseyvk-priority`) al instalar y al actualizar, como ya hacía install.sh. Si falta, Ajustes › Fluidez lo dice y cómo darlo. Se comprueba con `getcap /usr/lib/odysseyvk/odysseyvk-priority`.
 
+### Complementos: gamescope y Weft
+
+- **gamescope** sale en Escalado: se detecta con su versión y, si falta, «Instalar» lo instala con el gestor de paquetes de tu distribución (pide la clave en una ventana; SpatialHub nunca usa sudo). También se muestra la orden para copiarla y su página.
+- **Weft (generación de cuadros de SpatialHub)** sale en Generación de cuadros como «Integrado», para que se vea que ya la tienes. Las siglas llevan su nombre completo: DLSS (Deep Learning Super Sampling).
+
 ### Instalación y otros
 
 - `serve.conf` respeta XDG_CONFIG_HOME, e `install.sh --deps-only` instala solo las dependencias.
 - El juego que se congela al mover el ratón en gamescope es el Xwayland de gamescope: el visor ahora lo dice.
 - El interruptor del renderizado neuronal de un juego llega al juego abierto, y Neural Forge se abre solo, en segundo plano, con los juegos que lo usan.
 - Paquetes nuevos: `libcap` (Arch) y `libcap2-bin` (Debian y Ubuntu) para el permiso de prioridad; `mpv` recomendado.
+- Los paquetes .deb y .rpm del Taller se llamaban `spatialhub` por dentro (un segundo paquete principal): ahora se llaman `spatialhub-workshop`, y el .deb toma `/usr/bin/spatialhub-workshop` del paquete principal de la 2.6.x sin chocar.
+- Un `neural.conf` con comentarios detrás de los valores (como los del README del complemento 0.2.0) se lee bien: `placement = both   # …` ya no se toma por «before».
+
+### Si vienes de la 2.6.x
+
+- Tus ajustes, efectos, carpetas de ReShade, escenas descargadas y opciones de lanzamiento se quedan como estaban. El enlace `odysseyvk` sigue en la 3.0 para las opciones de lanzamiento antiguas, y el servicio las reescribe a `spatialhub game`.
+- El actualizador de la 2.6.29 instala solo el paquete principal: si usabas el Taller, instala también `spatialhub-workshop` de la página de la versión (o con `get.sh`). Desde la 3.0 el actualizador trae los dos.
+- La primera vez que abras el panel sale la ventana de complementos; «Ahora no» la cierra para siempre.
+- Después de actualizar: `systemctl --user restart odysseyvk-serve`.
 
 ## Versión 2.6.29 · Órdenes solo en inglés, escenas que se actualizan solas y la rueda del mando con los sticks al revés
 
