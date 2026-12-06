@@ -6351,8 +6351,16 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
         const int w = o.width > 0 ? o.width : 3840, h = o.height > 0 ? o.height : 2160;
         /* a link of x4 or narrower on the way: said in the row, where it is seen without hovering */
         auto warned = [&](const offload::Card &slow) {
-          return idioma::trf("no recomendado: la {} está en un enlace x4 o más estrecho (leído ahora: {})", {slow.name, offload::measuredText(slow)});
+          return idioma::trf("No recomendado: la {} va por un enlace estrecho ({})", {slow.name, offload::measuredText(slow)});
         };
+        /* MEASURED on 5 Dec in the separate KWin bench: with the desktop already drawn on the card with the x4 link, a
+           3840x2160 frame took 18 to 20 ms to cross it, not the 5 ms of the link's own arithmetic. Said where a link is narrow */
+        if (o.second && display && (offload::narrow(*display) || offload::narrow(o.plan.card))) {
+          Hud::ItemPanel busy;
+          busy.tipo = Hud::ItemPanel::Nota;
+          busy.rotulo = idioma::tr("Tiempos con el enlace libre. Con el escritorio usándolo ya, un cuadro de 3840x2160 tardó de 18 a 20 ms en cruzar un enlace x4 (medido).");
+          pon(busy, "");
+        }
         if (o.second && display) {
           /* the card the games are drawn on: everybody's `tarjeta_render` (a game's own, in its Integraciones page) */
           Hud::ItemPanel tr;
@@ -6369,7 +6377,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
             tr.nota = idioma::trf("Cada cuadro del juego cruza una vez: {} MB, unos {} ms ({} y {}). Vale al volver a abrir el juego.",
                                   {megas(offload::pictureBytes(w, h)), ms(offload::pictureCrossingMs(w, h, *drawing, *display)), offload::linkText(*drawing),
                                    offload::linkText(*display)});
-            if (offload::narrow(*drawing) || offload::narrow(*display)) tr.nota += " · " + warned(offload::narrow(*drawing) ? *drawing : *display);
+            if (offload::narrow(*drawing) || offload::narrow(*display)) tr.nota = warned(offload::narrow(*drawing) ? *drawing : *display) + " · " + tr.nota;
           }
           pon(tr, "offload_render");
         }
@@ -6390,8 +6398,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
                                    {c.name, megas(offload::weftBytesOut(w, h)), megas(offload::weftBytesBack(w, h))});
             wf.nota = idioma::trf("{} · {} · cruces de unos {} ms por cuadro real", {c.name, offload::linkText(c), ms(offload::weftCrossingMs(w, h, *display, c))});
             const offload::Plan would = offload::plan(o.cards, o.drawingPci, o.displayPci, offload::Choice{false, true}, false);
-            if (would.warn) wf.nota += " · " + warned(would.slow);
-            if (!o.liveWeft.empty()) wf.nota += " · " + o.liveWeft;
+            if (would.warn) wf.nota = warned(would.slow) + " · " + wf.nota;   /* first: a long row is cut at its end */
+            if (!o.liveWeft.empty()) wf.nota = o.liveWeft + " · " + wf.nota;
           }
           pon(wf, "offload_weft");
         }
@@ -6413,8 +6421,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
                                    {c.name, megas(offload::pictureBytes(w, h)), crossing});
             bm.nota = idioma::trf("{} · {} · cada imagen cruza: unos {} ms · desde la siguiente sesión", {c.name, offload::linkText(c), crossing});
             const offload::Plan would = offload::plan(o.cards, o.drawingPci, o.displayPci, offload::Choice{true, false}, true);
-            if (would.warn) bm.nota += " · " + warned(would.slow);
-            if (!o.liveViewer.empty()) bm.nota += " · " + idioma::trf("Ahora: el visor corre en la {}", {o.liveViewer});
+            if (would.warn) bm.nota = warned(would.slow) + " · " + bm.nota;
+            if (!o.liveViewer.empty()) bm.nota = idioma::trf("Ahora: el visor corre en la {}", {o.liveViewer}) + " · " + bm.nota;
           }
           pon(bm, "offload_beam");
         }

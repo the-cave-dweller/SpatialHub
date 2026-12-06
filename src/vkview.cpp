@@ -4600,9 +4600,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (beamHere && chosen.beam)
       for (const char *app : {opts.desktop ? efectos::kDesktop : efectos::kVideos, opts.desktop ? efectos::kDesktop : ""})
         beamOn = beamOn || efectos::cargar(app).haz.forOutput(true, false).puesto;
-    /* what draws: the desktop is the compositor's; a window, the card that shows it (2.6.12: the game is sent there) */
-    const std::string compositor = pciPrincipal();
-    const offload::Plan plan = offload::plan(cards, opts.desktop && !compositor.empty() ? compositor : displayCard, displayCard, chosen, beamHere && beamOn);
+    /* what draws is taken to be the card that shows it: a game is sent there (2.6.12), and for the desktop the compositor's
+       card is not guessed here (the card that booted the computer is not always it: the other agent's KWin bench found the
+       two disagree) */
+    const offload::Plan plan = offload::plan(cards, displayCard, displayCard, chosen, beamHere && beamOn);
     if (chosen.beam && plan.second && !plan.already && !plan.viewerMoves)
       std::printf("[offload] ShaderBeam was chosen for this monitor, but %s: the viewer stays on the card of the monitor\n",
                   beamHere ? "ShaderBeam is off in its settings" : "ShaderBeam is not for this kind of screen");

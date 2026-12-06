@@ -381,9 +381,11 @@ bool FgVideo::remoteLive() {
   if (!remoteSaid_) {
     remoteSaid_ = true;
     std::printf("[offload] Weft's analysis on the %s: each real frame's luminance goes (%dx%d, %.1f MB) and its flow comes back once (%dx%d, %.1f MB); "
-                "the generated frames are composed, woven and presented on the display card\n",
+                "the generated frames are composed, woven and presented on the display card. %s\n",
                 remote_.cardName().c_str(), weft_.lumaWidth(), weft_.lumaHeight(), (double)weft_.lumaWidth() * weft_.lumaHeight() * 2.0 / 1e6,
-                weft_.flowWidth(), weft_.flowHeight(), (double)weft_.flowWidth() * weft_.flowHeight() * 8.0 / 1e6);
+                weft_.flowWidth(), weft_.flowHeight(), (double)weft_.flowWidth() * weft_.flowHeight() * 8.0 / 1e6,
+                remote_.sharesMemory() ? "Both cards take the same ordinary memory: nothing is copied between them"
+                                       : "The cards do not take the same ordinary memory: each crossing is copied once in between");
     std::fflush(stdout);
   }
   return true;

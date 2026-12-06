@@ -21,6 +21,9 @@
          second Vulkan device and its flow comes back. The frames FgVideo gives must be the ones it gives with the analysis on
          its own card, both when every flow is waited for and when none comes in time (it is then measured here). CARD2=name
          picks the second card; without it, a second device on the same card, which is how it runs on the CPU driver
+     weft_test share
+         (2.6.20) whether two cards can share memory without the processor's: device groups, a buffer of one as a DMA-BUF into
+         the other, and the same ordinary memory taken by both. It allocates 4 MB on each and draws nothing
      weft_test profile
          no card: what is kept of Weft in each game (src/weft_profile.h) is written and read back in the HOME given (a temporary
          one), and the launcher's question, whether MAKO stays out of a game, answers by the model alone
@@ -695,6 +698,181 @@ int pacing() {
 }
 
 /* ---- FgVideo with Weft, as the viewer drives it ---- */
+/* (2.6.20) `share`: can two cards share memory without going through the processor's? What each pair of dedicated cards says,
+   asked of the driver and not assumed: whether they are one device group (the only way Vulkan gives one image to two cards),
+   whether a buffer of one, exported as a DMA-BUF, is taken by the other, and whether both can use the same ordinary memory
+   (VK_EXT_external_memory_host: the crossing that is left when the first two fail, without the copy between two buffers) */
+int share() {
+  VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+  app.apiVersion = VK_API_VERSION_1_2;
+  VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+  ici.pApplicationInfo = &app;
+  VkInstance instance = VK_NULL_HANDLE;
+  VK(vkCreateInstance(&ici, nullptr, &instance));
+  uint32_t groups = 0;
+  vkEnumeratePhysicalDeviceGroups(instance, &groups, nullptr);
+  std::vector<VkPhysicalDeviceGroupProperties> group(groups, VkPhysicalDeviceGroupProperties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GROUP_PROPERTIES});
+  vkEnumeratePhysicalDeviceGroups(instance, &groups, group.data());
+  uint32_t largest = 0;
+  for (const VkPhysicalDeviceGroupProperties &g : group) largest = std::max(largest, g.physicalDeviceCount);
+  std::printf("device groups: %u, the largest of %u card(s)%s\n", groups, largest, largest > 1 ? "" : ": no two cards are one device, so no image is shared between them");
+  struct Card {
+    VkPhysicalDevice phys = VK_NULL_HANDLE;
+    VkDevice device = VK_NULL_HANDLE;
+    std::string name;
+    bool dmaBuf = false, hostPointer = false;
+    VkDeviceSize hostAlign = 0;
+  };
+  std::vector<Card> cards;
+  uint32_t n = 0;
+  vkEnumeratePhysicalDevices(instance, &n, nullptr);
+  std::vector<VkPhysicalDevice> all(n);
+  vkEnumeratePhysicalDevices(instance, &n, all.data());
+  for (VkPhysicalDevice p : all) {
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(p, &props);
+    if (props.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && all.size() > 1) continue;
+    Card c;
+    c.phys = p, c.name = props.deviceName;
+    uint32_t en = 0;
+    vkEnumerateDeviceExtensionProperties(p, nullptr, &en, nullptr);
+    std::vector<VkExtensionProperties> ex(en);
+    vkEnumerateDeviceExtensionProperties(p, nullptr, &en, ex.data());
+    auto has = [&](const char *name) {
+      for (const VkExtensionProperties &e : ex)
+        if (std::strcmp(e.extensionName, name) == 0) return true;
+      return false;
+    };
+    std::vector<const char *> names;
+    c.dmaBuf = has("VK_KHR_external_memory_fd") && has("VK_EXT_external_memory_dma_buf");
+    c.hostPointer = has("VK_EXT_external_memory_host");
+    if (c.dmaBuf) names.push_back("VK_KHR_external_memory_fd"), names.push_back("VK_EXT_external_memory_dma_buf");
+    if (c.hostPointer) {
+      names.push_back("VK_EXT_external_memory_host");
+      VkPhysicalDeviceExternalMemoryHostPropertiesEXT host{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
+      VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+      p2.pNext = &host;
+      vkGetPhysicalDeviceProperties2(p, &p2);
+      c.hostAlign = host.minImportedHostPointerAlignment;
+    }
+    const float priority = 1.0f;
+    VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    qci.queueFamilyIndex = 0, qci.queueCount = 1, qci.pQueuePriorities = &priority;
+    VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    dci.queueCreateInfoCount = 1, dci.pQueueCreateInfos = &qci;
+    dci.enabledExtensionCount = (uint32_t)names.size(), dci.ppEnabledExtensionNames = names.data();
+    if (vkCreateDevice(p, &dci, nullptr, &c.device) != VK_SUCCESS) continue;
+    std::printf("card: %s · DMA-BUF export and import %s · ordinary memory by its address %s", c.name.c_str(), c.dmaBuf ? "yes" : "no", c.hostPointer ? "yes" : "no");
+    if (c.hostPointer) std::printf(" (aligned to %llu bytes)", (unsigned long long)c.hostAlign);
+    std::printf("\n");
+    cards.push_back(c);
+  }
+  auto typeFor = [](VkPhysicalDevice phys, uint32_t bits, VkMemoryPropertyFlags wanted) {
+    VkPhysicalDeviceMemoryProperties mp;
+    vkGetPhysicalDeviceMemoryProperties(phys, &mp);
+    for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
+      if ((bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & wanted) == wanted) return i;
+    return UINT32_MAX;
+  };
+  const VkDeviceSize size = 4u << 20;
+  for (const Card &a : cards)
+    for (const Card &b : cards) {
+      if (&a == &b) continue;
+      /* a buffer of `a`, exported as a DMA-BUF, into `b` */
+      std::string said = "not tried (one of them has no DMA-BUF)";
+      if (a.dmaBuf && b.dmaBuf) {
+        VkExternalMemoryBufferCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+        ext.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.pNext = &ext, bi.size = size, bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        int fd = -1;
+        said = "the first card does not export it";
+        if (vkCreateBuffer(a.device, &bi, nullptr, &buffer) == VK_SUCCESS) {
+          VkMemoryRequirements mr;
+          vkGetBufferMemoryRequirements(a.device, buffer, &mr);
+          VkExportMemoryAllocateInfo exp{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+          exp.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+          VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+          ai.pNext = &exp, ai.allocationSize = mr.size, ai.memoryTypeIndex = typeFor(a.phys, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+          auto getFd = (PFN_vkGetMemoryFdKHR)vkGetDeviceProcAddr(a.device, "vkGetMemoryFdKHR");
+          VkMemoryGetFdInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR};
+          gi.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+          if (ai.memoryTypeIndex != UINT32_MAX && vkAllocateMemory(a.device, &ai, nullptr, &memory) == VK_SUCCESS && (gi.memory = memory, getFd) &&
+              getFd(a.device, &gi, &fd) == VK_SUCCESS && fd >= 0) {
+            auto fdProps = (PFN_vkGetMemoryFdPropertiesKHR)vkGetDeviceProcAddr(b.device, "vkGetMemoryFdPropertiesKHR");
+            VkMemoryFdPropertiesKHR fp{VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
+            const VkResult asked = fdProps ? fdProps(b.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd, &fp) : VK_ERROR_FEATURE_NOT_PRESENT;
+            VkImportMemoryFdInfoKHR imp{VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR};
+            imp.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, imp.fd = fd;
+            VkMemoryAllocateInfo bi2{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            bi2.pNext = &imp, bi2.allocationSize = mr.size;
+            VkDeviceMemory taken = VK_NULL_HANDLE;
+            VkResult r = VK_ERROR_FORMAT_NOT_SUPPORTED;
+            if (asked == VK_SUCCESS && fp.memoryTypeBits) {
+              for (uint32_t i = 0; i < 32 && taken == VK_NULL_HANDLE; i++) {
+                if (!(fp.memoryTypeBits & (1u << i))) continue;
+                bi2.memoryTypeIndex = i;
+                r = vkAllocateMemory(b.device, &bi2, nullptr, &taken);
+              }
+            }
+            if (taken != VK_NULL_HANDLE) {
+              said = "TAKEN: the second card has the first one's memory";
+              vkFreeMemory(b.device, taken, nullptr);   /* the import owns the fd */
+            } else {
+              said = asked != VK_SUCCESS ? "refused when asked about it (vkGetMemoryFdPropertiesKHR = " + std::to_string((int)asked) + ")"
+                     : !fp.memoryTypeBits ? "refused: no kind of memory of the second card takes it"
+                                          : "refused on import (vkAllocateMemory = " + std::to_string((int)r) + ")";
+              close(fd);
+            }
+          }
+        }
+        if (memory) vkFreeMemory(a.device, memory, nullptr);
+        if (buffer) vkDestroyBuffer(a.device, buffer, nullptr);
+      }
+      std::printf("%s → %s, a buffer as a DMA-BUF: %s\n", a.name.c_str(), b.name.c_str(), said.c_str());
+    }
+  /* the same pages of ordinary memory, taken by every card at once */
+  if (cards.size() >= 2) {
+    VkDeviceSize align = 4096;
+    bool every = true;
+    for (const Card &c : cards) every = every && c.hostPointer, align = std::max(align, c.hostAlign);
+    std::string said = "not every card has VK_EXT_external_memory_host";
+    if (every) {
+      void *pages = nullptr;
+      if (posix_memalign(&pages, (size_t)align, (size_t)size) != 0) die("no memory");
+      std::memset(pages, 0, (size_t)size);
+      size_t took = 0;
+      std::vector<VkDeviceMemory> held(cards.size(), VK_NULL_HANDLE);
+      for (size_t i = 0; i < cards.size(); i++) {
+        auto hostProps = (PFN_vkGetMemoryHostPointerPropertiesEXT)vkGetDeviceProcAddr(cards[i].device, "vkGetMemoryHostPointerPropertiesEXT");
+        VkMemoryHostPointerPropertiesEXT hp{VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
+        if (!hostProps || hostProps(cards[i].device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, pages, &hp) != VK_SUCCESS || !hp.memoryTypeBits) continue;
+        VkImportMemoryHostPointerInfoEXT imp{VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
+        imp.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, imp.pHostPointer = pages;
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.pNext = &imp, ai.allocationSize = size;
+        for (uint32_t t = 0; t < 32 && held[i] == VK_NULL_HANDLE; t++) {
+          if (!(hp.memoryTypeBits & (1u << t))) continue;
+          ai.memoryTypeIndex = t;
+          if (vkAllocateMemory(cards[i].device, &ai, nullptr, &held[i]) != VK_SUCCESS) held[i] = VK_NULL_HANDLE;
+        }
+        if (held[i]) took++;
+      }
+      said = took == cards.size() ? "TAKEN by every card at once: a read-back of one card can be the upload of the other, with no copy between them"
+                                  : "taken by " + std::to_string(took) + " of " + std::to_string(cards.size());
+      for (size_t i = 0; i < cards.size(); i++)
+        if (held[i]) vkFreeMemory(cards[i].device, held[i], nullptr);
+      std::free(pages);
+    }
+    std::printf("the same %llu MB of ordinary memory, by its address: %s\n", (unsigned long long)(size >> 20), said.c_str());
+  }
+  for (Card &c : cards) vkDestroyDevice(c.device, nullptr);
+  vkDestroyInstance(instance, nullptr);
+  return 0;
+}
+
 int viewer(int w, int h, double hz, double fps, bool offload = false) {
   VkDev dev;
   std::string err;
@@ -1094,6 +1272,7 @@ int main(int argc, char **argv) {
     std::printf("profile (%s): %s\n", weftprofile::path().c_str(), ok ? "ok" : "FAILED");
     return ok ? 0 : 1;
   }
+  if (mode == "share") return share();
   if ((mode == "viewer" || mode == "offload") && argc >= 4)
     return viewer(std::atoi(argv[2]), std::atoi(argv[3]), argc > 4 ? std::atof(argv[4]) : 75.0, argc > 5 ? std::atof(argv[5]) : 30.0, mode == "offload");
   if (mode == "png" && argc >= 5) {

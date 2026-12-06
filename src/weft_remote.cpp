@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace {
@@ -59,7 +60,70 @@ bool submitOnce(VkDevice device, VkQueue queue, VkCommandBuffer cb, VkFence fenc
 
 /* ordinary memory both the card and the processor reach: cached where there is such a kind, because a read-back is read
    from it and uncached memory is read very slowly */
+bool WeftRemote::takePages(VkDev &dev, void *pages, size_t pagesSize, VkDeviceSize size, VkBufferUsageFlags usage, Buffer &out) {
+  const VkDeviceSize align = dev.hostPointerAlign();
+  if (!align || !pages || (uintptr_t)pages % align != 0 || pagesSize % align != 0 || size > pagesSize) return false;
+  const VkDevice d = dev.device();
+  {   /* the card says whether a buffer used this way can sit on memory taken by its address: asked, not assumed */
+    VkPhysicalDeviceExternalBufferInfo what{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
+    what.usage = usage, what.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+    VkExternalBufferProperties can{VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
+    vkGetPhysicalDeviceExternalBufferProperties(dev.phys(), &what, &can);
+    if (!(can.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT) ||
+        !(can.externalMemoryProperties.compatibleHandleTypes & VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT))
+      return false;
+  }
+  auto asked = (PFN_vkGetMemoryHostPointerPropertiesEXT)vkGetDeviceProcAddr(d, "vkGetMemoryHostPointerPropertiesEXT");
+  VkMemoryHostPointerPropertiesEXT kinds{VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
+  if (!asked || asked(d, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, pages, &kinds) != VK_SUCCESS) return false;
+  VkExternalMemoryBufferCreateInfo external{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+  external.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+  VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bi.pNext = &external, bi.size = size, bi.usage = usage, bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  Buffer made;
+  if (vkCreateBuffer(d, &bi, nullptr, &made.buffer) != VK_SUCCESS) return false;
+  VkMemoryRequirements need{};
+  vkGetBufferMemoryRequirements(d, made.buffer, &need);
+  VkImportMemoryHostPointerInfoEXT import{VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
+  import.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, import.pHostPointer = pages;
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ai.pNext = &import, ai.allocationSize = pagesSize;
+  const uint32_t fit = need.size <= pagesSize ? (need.memoryTypeBits & kinds.memoryTypeBits) : 0;
+  for (uint32_t t = 0; t < 32 && made.memory == VK_NULL_HANDLE; t++) {
+    if (!(fit & (1u << t))) continue;
+    ai.memoryTypeIndex = t;
+    if (vkAllocateMemory(d, &ai, nullptr, &made.memory) != VK_SUCCESS) made.memory = VK_NULL_HANDLE;
+  }
+  if (made.memory == VK_NULL_HANDLE || vkBindBufferMemory(d, made.buffer, made.memory, 0) != VK_SUCCESS) {
+    if (made.memory) vkFreeMemory(d, made.memory, nullptr);
+    vkDestroyBuffer(d, made.buffer, nullptr);
+    return false;
+  }
+  made.mapped = made.pages = pages, made.pagesSize = pagesSize;
+  out = made;
+  return true;
+}
+
 bool WeftRemote::makeBuffer(VkDev &dev, VkDeviceSize size, VkBufferUsageFlags usage, Buffer &out, std::string *err) {
+  /* pages of our own, where the card takes them: the other card can then take the very same ones (takePages). A whole
+     number of the larger of the card's alignment and 64 KiB, so that another card's alignment divides it too */
+  /* ODYSSEYVK_OFFLOAD_SHARED=0: a buffer of each card's own and a copy between them, to measure one way against the other */
+  static const bool wanted = [] {
+    const char *e = std::getenv("ODYSSEYVK_OFFLOAD_SHARED");
+    return !(e && *e == '0');
+  }();
+  if (const VkDeviceSize align = dev.hostPointerAlign(); wanted && align > 0 && align <= 65536) {
+    const size_t unit = 65536, bytes = ((size_t)size + unit - 1) / unit * unit;
+    void *pages = nullptr;
+    if (posix_memalign(&pages, unit, bytes) == 0) {
+      std::memset(pages, 0, bytes);
+      if (takePages(dev, pages, bytes, size, usage, out)) {
+        out.owned = true;
+        return true;
+      }
+      std::free(pages);
+    }
+  }
   const VkMemoryPropertyFlags reachable = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
   if (!dev.createBuffer(size, usage, reachable | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, out.buffer, out.memory, nullptr) &&
       !dev.createBuffer(size, usage, reachable, out.buffer, out.memory, err))
@@ -73,6 +137,7 @@ bool WeftRemote::makeBuffer(VkDev &dev, VkDeviceSize size, VkBufferUsageFlags us
 void WeftRemote::dropBuffer(VkDevice device, Buffer &b) {
   if (b.buffer) vkDestroyBuffer(device, b.buffer, nullptr);
   if (b.memory) vkFreeMemory(device, b.memory, nullptr);   /* freeing it unmaps it */
+  if (b.owned) std::free(b.pages);   /* after the card let go of them */
   b = Buffer{};
 }
 
@@ -131,7 +196,12 @@ void WeftRemote::close(bool deviceAlive) {
     }
     if (poolHere_) vkDestroyCommandPool(d, poolHere_, nullptr);   /* its command buffers go with it */
   }
-  for (Job &job : jobs_) job = Job{};
+  for (Job &job : jobs_) {
+    /* with the device gone its handles went with it; the pages are still ours */
+    if (job.luma.owned) std::free(job.luma.pages);
+    if (job.flow.owned) std::free(job.flow.pages);
+    job = Job{};
+  }
   poolHere_ = VK_NULL_HANDLE, here_ = nullptr;
   queue_.clear();
   stop_ = false, up_ = false, failed_ = false, failureTold_ = false;
@@ -250,9 +320,18 @@ bool WeftRemote::openThere(std::string *err) {
     *err = "the two halves of Weft do not agree on their sizes";
     return false;
   }
-  if (!makeBuffer(there_, lumaBytes_, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, lumaThere_, err) ||
-      !makeBuffer(there_, flowBytes_, VK_BUFFER_USAGE_TRANSFER_DST_BIT, flowThere_, err))
-    return false;
+  /* each job's pages, taken by this card too: all of them or none (then a buffer of its own each way, and a copy) */
+  shared_ = true;
+  for (int i = 0; i < kJobs && shared_; i++)
+    shared_ = jobs_[i].luma.pages && jobs_[i].flow.pages &&
+              takePages(there_, jobs_[i].luma.pages, jobs_[i].luma.pagesSize, lumaBytes_, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, lumaShared_[i]) &&
+              takePages(there_, jobs_[i].flow.pages, jobs_[i].flow.pagesSize, flowBytes_, VK_BUFFER_USAGE_TRANSFER_DST_BIT, flowShared_[i]);
+  if (!shared_) {
+    for (int i = 0; i < kJobs; i++) dropBuffer(there_.device(), lumaShared_[i]), dropBuffer(there_.device(), flowShared_[i]);
+    if (!makeBuffer(there_, lumaBytes_, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, lumaThere_, err) ||
+        !makeBuffer(there_, flowBytes_, VK_BUFFER_USAGE_TRANSFER_DST_BIT, flowThere_, err))
+      return false;
+  }
   const VkDevice d = there_.device();
   VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, pci.queueFamilyIndex = there_.queueFamily();
@@ -272,11 +351,14 @@ void WeftRemote::closeThere() {
     vkDeviceWaitIdle(d);
     weftThere_.destroy();
     dropBuffer(d, lumaThere_), dropBuffer(d, flowThere_);
+    for (int i = 0; i < kJobs; i++) dropBuffer(d, lumaShared_[i]), dropBuffer(d, flowShared_[i]);   /* the pages are the jobs': not freed here */
     if (fenceThere_) vkDestroyFence(d, fenceThere_, nullptr);
     if (poolThere_) vkDestroyCommandPool(d, poolThere_, nullptr);
   }
   weftThere_.abandon();
   lumaThere_ = flowThere_ = Buffer{};
+  for (int i = 0; i < kJobs; i++) lumaShared_[i] = flowShared_[i] = Buffer{};
+  shared_ = false;
   fenceThere_ = VK_NULL_HANDLE, poolThere_ = VK_NULL_HANDLE, cbThere_ = VK_NULL_HANDLE;
   there_.destroy();
 }
@@ -299,20 +381,24 @@ bool WeftRemote::work(Job &job, bool good, double *hereMs, double *thereMs) {
   if (vkWaitForFences(here_->device(), 1, &job.sent, VK_TRUE, 1000000000ull) != VK_SUCCESS) return false;
   const double handed = seconds();
   *hereMs = (handed - job.began) * 1000.0;
-  std::memcpy(lumaThere_.mapped, job.luma.mapped, (size_t)lumaBytes_);
+  /* with the pages shared, the viewer's read-back IS this card's upload, and this card's read-back the viewer's upload */
+  const size_t index = (size_t)(&job - jobs_);
+  const VkBuffer lumaFrom = shared_ ? lumaShared_[index].buffer : lumaThere_.buffer;
+  const VkBuffer flowTo = shared_ ? flowShared_[index].buffer : flowThere_.buffer;
+  if (!shared_) std::memcpy(lumaThere_.mapped, job.luma.mapped, (size_t)lumaBytes_);
   const VkDevice d = there_.device();
   if (!beginOnce(cbThere_)) return false;
   weftThere_.recordFirst(cbThere_);
-  recordUpload(cbThere_, lumaThere_.buffer, weftThere_.lumaImage(job.slot), lumaW_, lumaH_);
+  recordUpload(cbThere_, lumaFrom, weftThere_.lumaImage(job.slot), lumaW_, lumaH_);
   weftThere_.lumaWritten(job.slot);
   if (good) {
     /* a frame before that only left its luminance (no flow was asked of it) has its pyramid built now, by Weft itself */
     weftThere_.recordFlow(cbThere_, job.slot);
-    recordReadBack(cbThere_, weftThere_.flowImage(), flowThere_.buffer, flowW_, flowH_);
+    recordReadBack(cbThere_, weftThere_.flowImage(), flowTo, flowW_, flowH_);
   }
   if (!submitOnce(d, there_.queue(), cbThere_, fenceThere_)) return false;
   if (vkWaitForFences(d, 1, &fenceThere_, VK_TRUE, 2000000000ull) != VK_SUCCESS) return false;
-  if (good) std::memcpy(job.flow.mapped, flowThere_.mapped, (size_t)flowBytes_);
+  if (good && !shared_) std::memcpy(job.flow.mapped, flowThere_.mapped, (size_t)flowBytes_);
   *thereMs = (seconds() - handed) * 1000.0;
   return true;
 }

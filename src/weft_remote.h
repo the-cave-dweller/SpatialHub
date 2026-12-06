@@ -30,11 +30,29 @@
      - in all of them the frames FgVideo gives are bit for bit the ones made with the analysis on its own card, with every
        flow waited for and with every flow late (two different cards measure the same flow), and with the viewer's own wait
        of 10 ms every flow of a batch came in time.
+     - with the two cards holding the same pages against a buffer each and a copy (ODYSSEYVK_OFFLOAD_SHARED=0), two rounds of
+       `offload 1280 720 75 60` (a bigger analysis: 1280x720): 4.2 to 5.3 ms against 5.0 to 5.8 ms. The pages spare 0.3 to
+       0.9 ms. That day the RTX 5080 was also drawing the desktop, which is most of what is left.
    So in batches the first generated frame of each real one comes out about 3.5 ms later than with the analysis on the
    display card; filling to the refresh, nothing later (the flow is there before it is needed). NOT MEASURED: any of it
    under the viewer with a game filling the display card, which is where its queue's wait would show.
+   EXPECTED, not measured, on the board Rodolfo is moving to (the RTX 5080 at PCIe 5.0 x8, the RTX 4090 at 4.0 x8): the
+   two crossings go from 1.0 to 0.6 ms by the links' arithmetic, so about 3 ms in all with the other card as busy as it
+   was; less with the desktop drawn on the display card, as the KWin bench recommends, because then the other card and
+   its link have nothing else to do.
+   What would take the rest away, and is not built: in batches the flow could be asked for before the turn that shows it
+   (the viewer peeks at the newest captured frame before its just-in-time sleep and sends its luminance then), which would
+   hide the whole wait behind that sleep as filling to the refresh already hides it; and the queue of the other card's device
+   could go first on it (a global priority), which needs the permission the viewer drops once its own device is made.
    The same path on the CPU driver, both devices on it, with the validation layer and its synchronization check: nothing
    reported.
+
+   Straight from one card to the other? No, asked of the driver on 5 Dec 2026 (`weft_test share`, NVIDIA 620.85.02): the two
+   cards are two device groups of one, and a buffer of either exported as a DMA-BUF is refused by the other («no kind of
+   memory takes it»), in both directions. What both do take is the same ordinary memory by its address
+   (VK_EXT_external_memory_host), at once: so each job's two buffers are pages of our own that both cards hold, and what one
+   reads back is what the other uploads. The data still goes through the computer's memory, which is the only road there is
+   between them, but nothing copies it there.
 
    How. `open` only makes what lives on the viewer's device and starts a thread; the thread opens the other card (a Vulkan
    instance and device of its own, which takes a moment the viewer's loop must not wait for), and from then on it is the only
@@ -107,6 +125,11 @@ private:
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
     void *mapped = nullptr;
+    /* pages of ordinary memory of our own that the card took by their address (VK_EXT_external_memory_host), and their size:
+       the other card can take the same ones (takePages), and then nothing is copied between the two */
+    void *pages = nullptr;
+    size_t pagesSize = 0;
+    bool owned = false;   /* the pages are this buffer's to free */
   };
   struct Job {
     /* on the viewer's device */
@@ -124,6 +147,8 @@ private:
   static constexpr int kJobs = 4;
 
   static bool makeBuffer(VkDev &dev, VkDeviceSize size, VkBufferUsageFlags usage, Buffer &out, std::string *err);
+  /* a buffer of `dev` over pages that are already somebody's (another card's buffer made by makeBuffer) */
+  static bool takePages(VkDev &dev, void *pages, size_t pagesSize, VkDeviceSize size, VkBufferUsageFlags usage, Buffer &out);
   static void dropBuffer(VkDevice device, Buffer &b);
   void run();
   bool openThere(std::string *err);
@@ -162,4 +187,11 @@ private:
   VkCommandPool poolThere_ = VK_NULL_HANDLE;
   VkCommandBuffer cbThere_ = VK_NULL_HANDLE;
   VkFence fenceThere_ = VK_NULL_HANDLE;
+  /* each job's two buffers of the viewer's device, taken here too by their pages: with them, no copy between the cards */
+  Buffer lumaShared_[kJobs], flowShared_[kJobs];
+  bool shared_ = false;
+
+public:
+  /* both cards take the same ordinary memory: what one reads back is what the other uploads (once it is up) */
+  bool sharesMemory() const { return up_.load() && shared_; }
 };

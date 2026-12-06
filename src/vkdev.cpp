@@ -242,6 +242,16 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
                        "VK_KHR_external_memory_fd", "VK_EXT_queue_family_foreign", "VK_KHR_external_semaphore_fd"};
   for (const char *o : opt)
     if (has(o)) names.push_back(o);
+  /* (2.6.20) VK_EXT_external_memory_host: ordinary memory taken by its address. Two cards share no image, but both can take
+     the same pages, so what one reads back the other uploads with no copy in between (weft_remote.h) */
+  if (has(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)) {
+    names.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
+    VkPhysicalDeviceExternalMemoryHostPropertiesEXT host{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
+    VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    p2.pNext = &host;
+    vkGetPhysicalDeviceProperties2(phys_, &p2);
+    hostPointerAlign_ = host.minImportedHostPointerAlignment;
+  }
   /* (2.6.17) VK_KHR_present_id and VK_KHR_present_wait: to know when a picture reached the screen, for Weft's just-in-time
      pace (fg_pacing.h, JustInTime). Only where the card has both */
   if (has(VK_KHR_PRESENT_ID_EXTENSION_NAME) && has(VK_KHR_PRESENT_WAIT_EXTENSION_NAME))

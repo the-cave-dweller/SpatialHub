@@ -57,6 +57,10 @@
    there. It saves only the analysis's part of those 0.65 ms.
    NOT MEASURED: the copy between the two cards itself (a Full 3D session was running, and no test goes on the cards then);
    the times above are the links' arithmetic, and Neural Forge's measured 4.6 to 14 ms there and back is of that order.
+   (2.6.20) BUILT, as an option that comes off (the Offload section: offload.h, weft_remote.h), in the shape that verdict
+   left open: the analysis on the other card and nothing but its flow handed to the display card. With the frame on the
+   display card (where the game is drawn since 2.6.12) the luminance goes out first, 1 MB. Measured since: the analysis is
+   0.49 of the 0.65 ms, and the flow is back 3 to 4 ms after the frame is taken.
    The depth network has its own choice of card already (depth.h, `tarjeta`).
 
    Where it runs, and what that spares it. Only in the viewer's process, on the viewer's own Vulkan device, and only on

@@ -40,6 +40,12 @@
             VKD3D_FILTER_DEVICE_NAME, MESA_VK_DEVICE_SELECT), so it holds from the next time the game is opened; nothing of
             the session or the system is touched, and choosing the monitor's card again takes it out of the lines.
 
+   The times this file gives are the links' own arithmetic, which is a link with nothing else on it. MEASURED on 5 Dec 2026 by
+   the KWin bench: the RTX 4090's link gives 1.3 ms for a 3840x2160 frame each way, as the arithmetic says, but the RTX 5080's
+   x4 link, with the desktop already drawn on that card and pushing 4 to 6 GB/s through it, took 18 to 20 ms for one (5 ms
+   free). So a busy link is several times slower than its figure, and the section says so where a link is narrow. Nothing
+   here leans on where the compositor draws: the luminance Weft sends is made on the card that shows the frame.
+
    Pure but for the file of what was chosen and the link read from /sys: tools/prueba_offload.cpp. */
 #pragma once
 
