@@ -3,13 +3,19 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 2.6.20 · Efectos dentro del juego
+## Versión 2.6.22 · Efectos dentro del juego, su profundidad a tiempo y Renderizado neuronal
 
 - En **Efectos** (el de todos los juegos y el icono de efectos de cada carátula) hay una fila nueva, **«Dónde corren»**: «En el visor (recomendado)», la de siempre y la de fábrica, o «Inyectar en el juego». Se recuerda por juego.
 - En el visor, los efectos van sobre cada cuadro capturado, con la profundidad de la red o de DLSS y después de generar cuadros, pero no se ven si compartes solo la ventana del juego (por ejemplo en Discord).
 - Inyectados, los aplica vkDaedalus (o vkBasalt si es el que tienes o el que ya usa ese juego) dentro del propio juego, con la misma lista, los mismos valores y la misma carpeta de efectos: así se ven al compartir la ventana del juego. Van sin profundidad (ni la de la red ni la de DLSS) y ShaderBeam sigue en el visor. El visor deja de aplicarlos en ese juego para que no salgan dos veces.
 - Se aplica al abrir el juego: si el juego está abierto con la otra forma, la fila dice que se aplica al volver a abrirlo. La línea de Steam se escribe como siempre al cerrar Steam; si la línea del juego ya lleva el lanzador de SpatialHub, vale en el siguiente arranque aunque Steam siga abierto.
 - vkDaedalus y vkBasalt nunca van juntos en el mismo juego (aplicarían los efectos dos veces). Sin ninguno de los dos instalado, la opción sale en gris y lo dice.
+- Los efectos que leen la profundidad (MXAO, la profundidad de campo, DisplayDepth) recibían la profundidad afinada del cuadro anterior, así que sus sombras iban un cuadro por detrás de lo que se mueve: 6 ms con 165 cuadros llegando por segundo, y de 17 a 42 ms con un juego a 60 o a 24. Con uno de esos efectos puesto, el afinado se hace ahora antes que los efectos y con el cuadro tal como llega. Sin efectos que lean la profundidad no cambia nada. `ODYSSEYVK_EFX_DEPTH_LATE=1` deja el orden de antes, para comparar.
+- Con la profundidad del juego (DLSS o Nativa), la profundidad sale del juego antes de que llegue la imagen de su cuadro, y con Neural Forge o con la generación de cuadros la diferencia crece. El visor solo emparejaba las dos cuando la imagen se movía mucho; el resto del tiempo tomaba la profundidad más nueva, que es de un cuadro posterior al que se ve. Ahora cada emparejado seguro mide ese adelanto y, durante dos segundos, los mapas en los que no se puede emparejar leen la profundidad que le corresponde a la imagen, hasta dos cuadros atrás. Con la imagen quieta sigue como antes. `ODYSSEYVK_DEPTH_HOLD=0` lo quita.
+- Para medirlo, `SHADERHUB_TRACE_DEPTH_PAIR=1` escribe en el registro cada cinco segundos una línea `[pair]`: las profundidades por segundo, cuántos mapas se emparejaron 0, 1 o 2 cuadros atrás, cuántos mantuvieron el adelanto medido y cuántos milisegundos va la profundidad por delante de su imagen.
+- Primer paso hacia un renderizado neuronal propio: `spatialhub neural status` dice si en el equipo hay un modelo que el usuario haya extraído de su propio `nvngx_dlssnr.dll` (por ejemplo con «Extract from DLL» de Neural Forge), dónde está, de qué versión salió y si está completo; con `--verify` comprueba además cada archivo. SpatialHub no trae la red de NVIDIA ni la descarga, y todavía nada la ejecuta: solo se busca y se comprueba. Se mira en `~/.local/share/odysseyvk/models/neural-rendering/full` y en la carpeta de Neural Forge, que se usa donde está.
+- Sin probar en la tarjeta ni en un juego: había una sesión Full 3D abierta. Pasa la prueba de CPU del emparejado (`tools/test_game_depth_alignment.cpp`, con los modos nuevos `nohold` y `trace`) y la del modelo (`tools/test_neural_model.cpp`).
+
 
 ## Versión 2.6.17 · Weft, y profundidad en los fondos y salvapantallas de vídeo
 
