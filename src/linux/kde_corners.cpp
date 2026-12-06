@@ -1,6 +1,7 @@
 /* kde_corners.cpp — (2.2) KDE's screen corners held while the hub is open: see src/kde_corners.h */
 #include "../kde_corners.h"
 #include "../util.h"
+#include "kde_config.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -11,27 +12,14 @@
 
 namespace kdecorners {
 namespace {
-std::string env(const char *k) {
-  const char *v = std::getenv(k);
-  return v ? v : "";
-}
-std::string readAll(const std::string &path) {
-  std::ifstream f(path, std::ios::binary);
-  std::stringstream s;
-  s << f.rdbuf();
-  return s.str();
-}
 std::string notePath() { return rutaEstadoOdyssey("corners"); }
-std::string kwinrc() { return (!env("XDG_CONFIG_HOME").empty() ? env("XDG_CONFIG_HOME") : env("HOME") + "/.config") + "/kwinrc"; }
+std::string kwinrc() { return (!envText("XDG_CONFIG_HOME").empty() ? envText("XDG_CONFIG_HOME") : envText("HOME") + "/.config") + "/kwinrc"; }
 bool quietly(const std::string &order) { return std::system((order + " >/dev/null 2>&1").c_str()) == 0; }
 /* KDE's: its desktop, and its tool to write the settings, looked for once in the PATH without a shell */
 bool kde() {
   static const bool there = [] {
-    if (env("XDG_CURRENT_DESKTOP").find("KDE") == std::string::npos) return false;
-    std::stringstream dirs(env("PATH").empty() ? std::string("/usr/bin") : env("PATH"));
-    for (std::string d; std::getline(dirs, d, ':');)
-      if (!d.empty() && ::access((d + "/kwriteconfig6").c_str(), X_OK) == 0) return true;
-    return false;
+    if (envText("XDG_CURRENT_DESKTOP").find("KDE") == std::string::npos) return false;
+    return !findInPath("kwriteconfig6").empty();
   }();
   return there;
 }
@@ -46,11 +34,10 @@ bool writeNote(const Held &h) {
 }
 void reconfigure() { quietly("dbus-send --session --type=method_call --dest=org.kde.KWin /KWin org.kde.KWin.reconfigure"); }
 bool writeKey(const char *key, long v) {   /* -1: the key removed */
-  const std::string base = std::string("kwriteconfig6 --file kwinrc --group Windows --key ") + key + " ";
-  return quietly(v < 0 ? base + "--delete" : base + std::to_string(v));
+  return v < 0 ? kdeconfig::remove("kwinrc", {"Windows"}, key) : kdeconfig::write("kwinrc", {"Windows"}, key, std::to_string(v));
 }
 void letGo(const Held &h, const char *why) {
-  const std::string text = readAll(kwinrc());
+  const std::string text = readFileText(kwinrc());
   const long to = restoreTo(h, delayIn(text)), push = pushbackBack(h, pushbackIn(text));
   if (to != -2) writeKey("ElectricBorderDelay", to);
   if (push != -2) writeKey("ElectricBorderPushbackPixels", push);
@@ -68,8 +55,8 @@ bool hold(std::string *err) {
     return false;
   }
   Held h;
-  const bool noted = heldOf(readAll(notePath()), h);
-  const std::string text = readAll(kwinrc());
+  const bool noted = heldOf(readFileText(notePath()), h);
+  const std::string text = readFileText(kwinrc());
   const long now = delayIn(text), pushNow = pushbackIn(text);
   if (noted && h.pid != (long)::getpid() && hubidentity::ownsProcess(h.pid)) {
     if (err) *err = "another hub holds them";
@@ -102,14 +89,14 @@ bool hold(std::string *err) {
 
 void release() {
   Held h;
-  if (!heldOf(readAll(notePath()), h)) return;
+  if (!heldOf(readFileText(notePath()), h)) return;
   if (h.pid != (long)::getpid() && hubidentity::ownsProcess(h.pid)) return;
   letGo(h, "the hub closed");
 }
 
 void releaseIfOrphan() {
   Held h;
-  if (!heldOf(readAll(notePath()), h) || hubidentity::ownsProcess(h.pid)) return;
+  if (!heldOf(readFileText(notePath()), h) || hubidentity::ownsProcess(h.pid)) return;
   letGo(h, "its hub is gone");
 }
 

@@ -112,26 +112,11 @@ std::string run(const std::string &cmd) {
   return out;
 }
 
-std::string quoted(const std::string &s) {
-  std::string q = "'";
-  for (char c : s) q += c == '\'' ? std::string("'\\''") : std::string(1, c);
-  return q + "'";
-}
 
-std::string readFile(const std::string &path) {
-  std::string have;
-  if (FILE *f = std::fopen(path.c_str(), "re")) {
-    char b[512];
-    size_t n;
-    while ((n = std::fread(b, 1, sizeof b, f)) > 0) have.append(b, n);
-    std::fclose(f);
-  }
-  return have;
-}
 
 void setInputMethod(const std::string &value) {
   if (value.empty()) run("kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod --delete 2>/dev/null");
-  else run("kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod " + quoted(value) + " 2>/dev/null");
+  else run("kwriteconfig6 --notify --file kwinrc --group Wayland --key InputMethod " + shellQuoted(value) + " 2>/dev/null");
 }
 
 }  // namespace
@@ -142,7 +127,7 @@ std::string keyboardRegister(bool on, bool replace) {
   if (!on) {
     if (was != 1) return "";
     /* the one there was before ours, if ours replaced it */
-    std::string before = readFile(kept);
+    std::string before = readFileText(kept);
     while (!before.empty() && (before.back() == '\n' || before.back() == '\r')) before.pop_back();
     setInputMethod(before);
     ::unlink(kept.c_str());
@@ -160,7 +145,7 @@ std::string keyboardRegister(bool on, bool replace) {
   const std::string want = "[Desktop Entry]\nType=Application\nName=SpatialHub\nComment=On-screen keyboard for the controller\nExec=" +
                            rutaProgramaPrincipal() + " keyboard --protocol=2\nIcon=input-keyboard-virtual\nNoDisplay=true\nX-KDE-Wayland-VirtualKeyboard=true\n";
   bool wrote = false;
-  if (readFile(mine) != want) {
+  if (readFileText(mine) != want) {
     ::mkdir(mine.substr(0, mine.rfind('/')).c_str(), 0755);
     if (FILE *f = std::fopen(mine.c_str(), "we")) std::fwrite(want.data(), 1, want.size(), f), std::fclose(f), wrote = true;
   }

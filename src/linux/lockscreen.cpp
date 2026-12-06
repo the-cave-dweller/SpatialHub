@@ -2,6 +2,7 @@
 
 #include "bususuario.h"
 #include "json_mini.h"
+#include "kde_config.h"
 #include "wallpaper.h"
 
 #include <algorithm>
@@ -12,7 +13,6 @@
 #include <fstream>
 #include <mutex>
 #include <optional>
-#include <spawn.h>
 #include <sstream>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -21,7 +21,6 @@
 #include <unistd.h>
 #include <vector>
 
-extern char **environ;
 
 namespace lockscreen {
 namespace {
@@ -54,20 +53,7 @@ fs::path configPath() {
   return home.is_absolute() ? home / ".config" / kConfig : fs::path();
 }
 
-bool executableInPath(const char *name) {
-  std::istringstream paths(directoryEnv("PATH", "/usr/bin:/bin"));
-  for (std::string directory; std::getline(paths, directory, ':');) {
-    const auto path = fs::path(directory.empty() ? "." : directory) / name;
-    std::error_code error;
-    if (fs::is_regular_file(path, error) && ::access(path.c_str(), X_OK) == 0) return true;
-  }
-  return false;
-}
-
-bool haveConfigTools() {
-  static const bool found = executableInPath("kreadconfig6") && executableInPath("kwriteconfig6");
-  return found;
-}
+bool haveConfigTools() { return kdeconfig::toolsThere(); }
 
 bool packageReady() {
   const fs::path home = env("HOME");
@@ -92,76 +78,26 @@ bool packageReady() {
   return false;
 }
 
-bool run(std::vector<std::string> args, std::string *output = nullptr) {
-  std::vector<char *> argv;
-  for (auto &arg : args) argv.push_back(arg.data());
-  argv.push_back(nullptr);
-  int pipe[2] = {-1, -1};
-  posix_spawn_file_actions_t actions;
-  auto *childActions = output ? &actions : nullptr;
-  if (output) {
-    if (::pipe2(pipe, O_CLOEXEC) != 0) return false;
-    const int initialized = ::posix_spawn_file_actions_init(&actions);
-    if (initialized != 0 || ::posix_spawn_file_actions_adddup2(&actions, pipe[1], STDOUT_FILENO) != 0) {
-      if (initialized == 0) ::posix_spawn_file_actions_destroy(&actions);
-      ::close(pipe[0]);
-      ::close(pipe[1]);
-      return false;
-    }
-  }
-
-  pid_t child;
-  const int launched = ::posix_spawnp(&child, argv[0], childActions, nullptr, argv.data(), environ);
-  if (output) {
-    ::posix_spawn_file_actions_destroy(&actions);
-    ::close(pipe[1]);
-    output->clear();
-    if (launched == 0) {
-      char buffer[4096];
-      for (;;) {
-        const ssize_t size = ::read(pipe[0], buffer, sizeof buffer);
-        if (size < 0 && errno == EINTR) continue;
-        if (size <= 0) break;
-        output->append(buffer, static_cast<size_t>(size));
-      }
-      if (!output->empty() && output->back() == '\n') output->pop_back();
-    }
-    ::close(pipe[0]);
-  }
-  if (launched != 0) return false;
-  int status;
-  pid_t waited;
-  do { waited = ::waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
-  return waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
-}
-
-std::vector<std::string> configArgs(const char *program, const std::string &file, const char *key) {
-  std::vector<std::string> args{program, "--file", file, "--group", "Greeter"};
-  if (std::string_view(key) == kStateKey)
-    args.insert(args.end(), {"--group", "Wallpaper", "--group", kPackage, "--group", "General"});
-  args.insert(args.end(), {"--key", key});
-  return args;
+/* Greeter, and the lock wallpaper's own state under it */
+std::vector<std::string> groupsOf(const char *key) {
+  if (std::string_view(key) == kStateKey) return {"Greeter", "Wallpaper", kPackage, "General"};
+  return {"Greeter"};
 }
 
 bool readKey(const std::string &file, const char *key, std::string &value) {
-  auto args = configArgs("kreadconfig6", file, key);
-  args.insert(args.end(), {"--default", kAbsent});
-  return run(std::move(args), &value);
+  return kdeconfig::read(file, groupsOf(key), key, value, kAbsent, false);
 }
 
 bool writeKey(const std::string &file, const char *key, const std::string &value) {
-  auto args = configArgs("kwriteconfig6", file, key);
-  args.insert(args.end(), {"--", value});
   std::string actual;
-  return run(std::move(args)) && readKey(file, key, actual) && actual == value;
+  return kdeconfig::write(file, groupsOf(key), key, value, false, false) && readKey(file, key, actual) && actual == value;
 }
 
 bool deleteLocalPlugin(const fs::path &file) {
   // An absolute filename bypasses cascading so deleting the override exposes vendor defaults.
-  auto args = configArgs("kwriteconfig6", file.string(), kPluginKey);
-  args.push_back("--delete");
   std::string local;
-  return run(std::move(args)) && readKey(file.string(), kPluginKey, local) && local == kAbsent;
+  return kdeconfig::remove(file.string(), groupsOf(kPluginKey), kPluginKey, false, false) && readKey(file.string(), kPluginKey, local) &&
+         local == kAbsent;
 }
 
 std::string fileUrl(const std::string &path) {

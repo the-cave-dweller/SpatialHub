@@ -3,7 +3,7 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 2.6.31 · Weft sin tirones con el análisis en la otra tarjeta, «Justo a tiempo» que se retira cuando no cabe y el interruptor de Neural Forge en el juego abierto
+## Versión 2.6.32 · Weft sin tirones con el análisis en la otra tarjeta, «Justo a tiempo» que se retira cuando no cabe y el interruptor de Neural Forge en el juego abierto, y limpieza interna
 
 ### Weft sobre un juego: ya no espera al flujo de la otra tarjeta
 
@@ -36,6 +36,23 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Un cambio posterior en la página de todos los juegos no se lleva ese valor a los demás juegos.
 - Si no se puede llegar al juego abierto, el pie del panel lo dice: «Guardado para este juego. El juego abierto lo toma al volver a abrirlo.»
 - El registro dice cada cambio con su valor y de quién es (`[neural-forge] enabled=0 as game 730390's own: saved, and put in the running game's channel alone`). Antes solo salía el nombre de la fila, que parecía un valor vacío.
+
+### Limpieza interna, `serve.conf` con XDG_CONFIG_HOME e `install.sh --deps-only`
+
+### Limpieza interna
+
+- Limpieza interna sin cambios a la vista: las piezas pequeñas que estaban copiadas en varios archivos (leer un archivo entero, buscar una orden en el `PATH`, poner comillas para la terminal, el reloj, el SHA-256 de las carátulas de Heroic) son ahora una sola; los ajustes de KDE (Full 3D, las esquinas de la pantalla y la pantalla de bloqueo) se leen y escriben con una sola ayuda que llama a `kreadconfig6` y `kwriteconfig6` sin terminal; las dos funciones que se llamaban igual para la tarjeta gráfica tienen ya nombres distintos (la de arranque y la de la pantalla de SpatialHub), y se quitaron funciones que nadie usaba.
+- El fondo de Plasma dice ahora el icono de SpatialHub y la licencia del proyecto (CC BY-NC-SA 4.0), como la pantalla de bloqueo.
+- Probado con un HOME aparte, comparando con el programa de la 2.6.29: las mismas descargas de escenas y de efectos desde GitHub (y los mismos errores sin conexión, con un 404 y con una suma que no cuadra), los mismos juegos y carátulas de Heroic, y los mismos cambios en copias de `kwinrc`, `kdeglobals` y `kscreenlockerrc`.
+
+### `serve.conf` con XDG_CONFIG_HOME
+
+- Con `XDG_CONFIG_HOME` puesto, el modo **Rendimiento** de ShaderHub, «Monitor 3D sin soporte» (`sin_3d`) y «Probar el 3D» (`probar_3d`) se leían de otro `serve.conf` que el que usan el servicio y el panel. Ahora todos leen el mismo, `~/.config/spatialhub/serve.conf`.
+- Esos interruptores solo se encienden con `si`, `on` o `1` y con la clave exacta, como los lee el servicio: antes valía cualquier valor que llevara esas letras dentro (`none`) o una clave que empezara igual (`sin_3d_algo`).
+
+### `install.sh --deps-only`
+
+- La opción que instala solo las dependencias se llama ahora `install.sh --deps-only` (antes `--solo-dependencias`, que ya no se acepta y lo dice).
 
 ## Versión 2.6.29 · Órdenes solo en inglés, escenas que se actualizan solas y la rueda del mando con los sticks al revés
 

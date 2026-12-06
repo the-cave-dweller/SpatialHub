@@ -25,30 +25,15 @@ namespace service {
 namespace {
 const char *const kUnit = "odysseyvk-serve.service";
 
-std::string env(const char *k) {
-  const char *v = std::getenv(k);
-  return v ? v : "";
-}
 bool exists(const std::string &p) {
   struct stat s;
   return ::stat(p.c_str(), &s) == 0;
 }
-std::string configHome() { return !env("XDG_CONFIG_HOME").empty() ? env("XDG_CONFIG_HOME") : env("HOME") + "/.config"; }
+std::string configHome() { return !envText("XDG_CONFIG_HOME").empty() ? envText("XDG_CONFIG_HOME") : envText("HOME") + "/.config"; }
 std::string unitPath() { return configHome() + "/systemd/user/" + kUnit; }
 std::string autostartPath() { return configHome() + "/autostart/odysseyvk-serve.desktop"; }
 std::string lockPath() { return rutaEstadoOdyssey("service.lock"); }
 std::string logPath() { return rutaEstadoOdyssey("serve.log"); }
-std::string quoted(const std::string &s) {
-  std::string o = "'";
-  for (char c : s) o += c == '\'' ? std::string("'\\''") : std::string(1, c);
-  return o + "'";
-}
-std::string readAll(const std::string &p) {
-  std::ifstream f(p, std::ios::binary);
-  std::stringstream s;
-  s << f.rdbuf();
-  return s.str();
-}
 bool writeAll(const std::string &p, const std::string &text, std::string *err) {
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::path(p).parent_path(), ec);
@@ -73,9 +58,9 @@ pid_t keeper() {
 
 /* can the compositor this session came up with still be reached? Without a session there is nothing to keep */
 bool sessionThere() {
-  const std::string display = env("WAYLAND_DISPLAY");
+  const std::string display = envText("WAYLAND_DISPLAY");
   if (display.empty()) return true;   /* not known: `serve` looks for it */
-  const std::string p = display[0] == '/' ? display : env("XDG_RUNTIME_DIR") + "/" + display;
+  const std::string p = display[0] == '/' ? display : envText("XDG_RUNTIME_DIR") + "/" + display;
   sockaddr_un a{};
   a.sun_family = AF_UNIX;
   if (p.size() >= sizeof a.sun_path) return true;
@@ -93,11 +78,11 @@ void onAgain(int) { g_again = 1; }
 }  // namespace
 
 Kind kind() {
-  return kindOf(exists("/run/systemd/system"), exists(env("XDG_RUNTIME_DIR") + "/systemd"), env("ODYSSEYVK_SERVICE"));
+  return kindOf(exists("/run/systemd/system"), exists(envText("XDG_RUNTIME_DIR") + "/systemd"), envText("ODYSSEYVK_SERVICE"));
 }
 
 std::string initNow() {
-  std::string comm = readAll("/proc/1/comm");
+  std::string comm = readFileText("/proc/1/comm");
   while (!comm.empty() && std::isspace((unsigned char)comm.back())) comm.pop_back();
   return initName(exists("/run/systemd/system"), exists("/run/openrc"), comm);
 }
@@ -106,7 +91,7 @@ bool active() { return kind() == Kind::Systemd ? systemctl(std::string("is-activ
 
 bool enabled() {
   if (kind() == Kind::Systemd) return systemctl(std::string("is-enabled --quiet ") + kUnit) == 0;
-  return exists(autostartPath()) && !isHidden(readAll(autostartPath()));
+  return exists(autostartPath()) && !isHidden(readFileText(autostartPath()));
 }
 
 bool apart(const std::vector<std::string> &args, const std::string &unitName, std::string *err) {
@@ -171,14 +156,14 @@ bool restart(std::string *err) {
 
 bool enable(bool on, std::string *err) {
   if (kind() == Kind::Systemd) return systemctl(std::string(on ? "enable " : "disable ") + kUnit) == 0;
-  std::string text = exists(autostartPath()) ? readAll(autostartPath()) : autostartText(rutaProgramaPrincipal());
+  std::string text = exists(autostartPath()) ? readFileText(autostartPath()) : autostartText(rutaProgramaPrincipal());
   return writeAll(autostartPath(), autostartHidden(text, !on), err);
 }
 
 bool install(const std::string &bindir, const std::string &unitFile, std::string *err) {
   std::error_code ec;
   if (kind() == Kind::Systemd) {
-    const std::string text = readAll(unitFile);
+    const std::string text = readFileText(unitFile);
     if (text.empty()) {
       if (err) *err = "could not read " + unitFile;
       return false;
@@ -189,7 +174,7 @@ bool install(const std::string &bindir, const std::string &unitFile, std::string
     return systemctl(std::string("enable ") + kUnit) == 0;
   }
   std::filesystem::remove(unitPath(), ec);
-  const bool off = exists(autostartPath()) && isHidden(readAll(autostartPath()));   /* turned off by hand: it stays so */
+  const bool off = exists(autostartPath()) && isHidden(readFileText(autostartPath()));   /* turned off by hand: it stays so */
   return writeAll(autostartPath(), autostartHidden(autostartText(hubidentity::mainProgramIn(bindir)), off), err);
 }
 
@@ -205,18 +190,18 @@ void removeFiles() {
 std::string logCommand(int lines, bool follow) {
   if (kind() == Kind::Systemd)
     return std::string("journalctl --user -u odysseyvk-serve ") + (follow ? "-f" : "-b --no-pager -o cat") + " -n " + std::to_string(lines) + " 2>/dev/null";
-  return std::string("tail ") + (follow ? "-F " : "") + "-n " + std::to_string(lines) + " " + quoted(logPath()) + " 2>/dev/null";
+  return std::string("tail ") + (follow ? "-F " : "") + "-n " + std::to_string(lines) + " " + shellQuoted(logPath()) + " 2>/dev/null";
 }
 
 std::vector<std::string> migrateLegacyCommands() {
   std::vector<std::string> said;
   const std::string program = rutaProgramaPrincipal();
-  const std::string data = !env("XDG_DATA_HOME").empty() ? env("XDG_DATA_HOME") : env("HOME") + "/.local/share";
+  const std::string data = !envText("XDG_DATA_HOME").empty() ? envText("XDG_DATA_HOME") : envText("HOME") + "/.local/share";
   bool unitChanged = false;
   for (const std::string &path : {unitPath(), autostartPath(), data + "/applications/odysseyvk.desktop",
                                   data + "/applications/odysseyvk-play.desktop", data + "/applications/spatialhub.desktop"}) {
     if (!exists(path)) continue;
-    const std::string before = readAll(path), after = modernCommandText(before, program);
+    const std::string before = readFileText(path), after = modernCommandText(before, program);
     if (after == before) continue;
     std::string err;
     if (!writeAll(path, after, &err)) {
@@ -245,7 +230,7 @@ std::string kernelSince(long seconds) {
   }
   take("dmesg 2>/dev/null");   /* it may need kernel.dmesg_restrict = 0: without it there is nothing to say */
   double uptime = 0.0;
-  if (std::sscanf(readAll("/proc/uptime").c_str(), "%lf", &uptime) != 1) return {};
+  if (std::sscanf(readFileText("/proc/uptime").c_str(), "%lf", &uptime) != 1) return {};
   std::string lines;
   for (const std::string &l : since(out, uptime, (double)seconds)) lines += l + "\n";
   return lines;

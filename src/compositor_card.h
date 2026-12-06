@@ -2,7 +2,7 @@
    card of the monitor SpatialHub shows on.
 
    KWin 6.8 picks its compositing card once, when it starts (KWIN_DRM_DEVICES first; else the card with most monitors; a tie
-   goes to the first card by PCI path) and only changes it if that card disappears. `boot_vga` (pciPrincipal) disagrees with
+   goes to the first card by PCI path) and only changes it if that card disappears. `boot_vga` (gpus::bootCard) disagrees with
    it on ties and when a monitor is plugged in after login. The compositor itself says which card it uses: the `main_device`
    of zwp_linux_dmabuf_v1's default feedback (version 4+), a dev_t that sysfs maps to a PCI address.
 

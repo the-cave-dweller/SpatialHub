@@ -1,5 +1,6 @@
 /* integraciones.cpp — see integraciones.h */
 #include "integraciones.h"
+#include "gpus.h"
 
 #include "anticheat.h"
 #include "game_command.h"
@@ -511,14 +512,6 @@ Ajustes efectivo(const Estado &e, const std::string &appid) {
 
 std::string sinCapa(const std::string &appid) { return appid.empty() ? std::string() : anticheat::deJuego(appid); }
 
-/* (v1.25) see integraciones.h and linea() */
-bool makoGenera(const Estado &e, const std::string &appid) {
-  if (appid.empty() || !mako::instalado()) return false;
-  const std::string exe = mako::exeDeJuego(appid, exeDe(e, appid));
-  if (exe.empty()) return false;
-  const mako::Perfil p = mako::leer(exe);
-  return p.existe && p.puesta;
-}
 launchdecision::Generator generatorOf(const Estado &e, const std::string &appid) {
   if (appid.empty()) return launchdecision::Generator::None;
   const std::string exe = mako::exeDeJuego(appid, exeDe(e, appid));
@@ -1708,9 +1701,7 @@ const std::map<std::string, std::string> &exesNeuralForge() {
     }
   }
   if (cli.empty() || cli == "-") return exes;
-  std::string orden = "timeout 15 '";
-  for (char ch : cli) orden += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
-  orden += "' games 2>/dev/null";
+  const std::string orden = "timeout 15 " + shellQuoted(cli) + " games 2>/dev/null";
   std::string sal;
   if (runCapture(orden, sal) != 0) return exes;
   /* «   appid  on   name  (library)  target executable», e.g.
@@ -1765,8 +1756,8 @@ int genDe(const std::string &velocidad) {
   const double gts = std::atof(velocidad.c_str());
   return gts >= 60 ? 6 : gts >= 30 ? 5 : gts >= 15 ? 4 : gts >= 7 ? 3 : gts >= 4 ? 2 : gts > 0 ? 1 : 0;
 }
-/* the PCI address of the 3D monitor's card (see secundariaNf) */
-std::string pciPrincipal() {
+/* the card that drives SpatialHub's display: gpus::displayCard3d (gpus.h) */
+std::string displayCard3d() {
   namespace fs = std::filesystem;
   std::string salida;
   for (const auto &m : {ajuste::leerServeConf(), ajuste::leerEstadoHub()}) {
@@ -1801,7 +1792,7 @@ const std::vector<Grafica> &graficas() {
   static const std::vector<Grafica> v = [] {
     namespace fs = std::filesystem;
     std::vector<Grafica> todas;
-    const std::string principal = pciPrincipal();
+    const std::string principal = displayCard3d();
     const std::vector<TarjetaAmd> amd = tarjetasAmd();
     long amdGrande = 0;
     for (const TarjetaAmd &a : amd) amdGrande = std::max(amdGrande, a.totalMiB);
@@ -1852,7 +1843,7 @@ long enlace(int gen, int ancho) { return (long)ancho << std::max(0, gen); }
 std::string pciMonitor3d() {
   for (const Grafica &g : graficas())
     if (g.delMonitor) return g.pci;
-  return pciPrincipal();
+  return displayCard3d();
 }
 
 bool secundariaNf(Secundaria &fuera, const std::string &pciJuego) {
@@ -2730,3 +2721,5 @@ std::vector<Detectado> detect(ownlist::Kind k, const Estado &e) {
 }
 
 }  // namespace integ
+
+std::string gpus::displayCard3d() { return integ::displayCard3d(); }

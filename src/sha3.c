@@ -1,4 +1,4 @@
-/* SHA3-256 + HMAC-SHA3-256 on OpenSSL libcrypto (EVP_MAC, without deprecated APIs).
+/* HMAC-SHA3-256 on OpenSSL libcrypto (EVP_MAC, without deprecated APIs).
    Used for the SR+AUTH challenge/response of Dimenco's lens control board. */
 #include "sha3.h"
 
@@ -6,11 +6,6 @@
 #include <openssl/evp.h>
 #include <openssl/params.h>
 #include <string.h>
-
-void sha3_256(const void *data, size_t len, uint8_t out[32]) {
-  unsigned int olen = 32;
-  EVP_Digest(data, len, out, &olen, EVP_sha3_256(), NULL);
-}
 
 void hmac_sha3_256(const void *key, size_t klen, const void *msg, size_t mlen, uint8_t out[32]) {
   EVP_MAC *mac = EVP_MAC_fetch(NULL, "HMAC", NULL);

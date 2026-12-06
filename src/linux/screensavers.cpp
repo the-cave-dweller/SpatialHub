@@ -35,19 +35,9 @@ extern char **environ;
 namespace screensavers {
 namespace fs = std::filesystem;
 namespace {
-std::string env(const char *k) {
-  const char *v = std::getenv(k);
-  return v ? v : "";
-}
-std::string readAll(const std::string &path) {
-  std::ifstream f(path, std::ios::binary);
-  std::stringstream s;
-  s << f.rdbuf();
-  return s.str();
-}
 std::string folderOf(int abi) {
-  const std::string x = env("XDG_DATA_HOME");
-  return (!x.empty() ? x : env("HOME") + "/.local/share") + "/odysseyvk/screensavers/" + std::to_string(abi);
+  const std::string x = envText("XDG_DATA_HOME");
+  return (!x.empty() ? x : envText("HOME") + "/.local/share") + "/odysseyvk/screensavers/" + std::to_string(abi);
 }
 std::string folder() { return folderOf(kAbi); }
 std::string fileOf(const std::string &id) { return folder() + "/" + id + ".spv"; }
@@ -79,7 +69,7 @@ std::string g_now, g_failed;   /* the one being brought; why the last one did no
 }  // namespace
 
 std::string base() {
-  const std::string t = env("ODYSSEYVK_SCREENSAVERS_RAW");   /* tests */
+  const std::string t = envText("ODYSSEYVK_SCREENSAVERS_RAW");   /* tests */
   return t.empty() ? "https://raw.githubusercontent.com/the-cave-dweller/SpatialHub/main/screensavers/" + std::to_string(kAbi) + "/" : t;
 }
 
@@ -88,7 +78,7 @@ std::string keptFile() { return rutaConfigOdyssey("screensaver"); }
 /* ---- (2.0) KDE's lock and screen, connected to the screen savers (screensavers.h) ---- */
 namespace {
 std::string movedPath() { return rutaEstadoOdyssey("kde-idle"); }   /* what was moved: «what original written», one per line */
-std::string configHome() { return !env("XDG_CONFIG_HOME").empty() ? env("XDG_CONFIG_HOME") : env("HOME") + "/.config"; }
+std::string configHome() { return !envText("XDG_CONFIG_HOME").empty() ? envText("XDG_CONFIG_HOME") : envText("HOME") + "/.config"; }
 std::string numberText(double v) {
   char b[32];
   std::snprintf(b, sizeof b, "%g", v);
@@ -121,7 +111,7 @@ struct Moved {
 };
 std::map<std::string, Moved> moved() {
   std::map<std::string, Moved> out;
-  std::stringstream f(readAll(movedPath()));
+  std::stringstream f(readFileText(movedPath()));
   std::string what;
   Moved m;
   while (f >> what >> m.original >> m.written) out[what] = m;
@@ -152,7 +142,7 @@ KdeIdle kdeIdle() {
   std::lock_guard<std::mutex> g(m);
   if (now != stamp) {
     stamp = now;
-    last = parseKdeIdle(readAll(files[2]), readAll(files[3]), parseKdeIdle(readAll(files[0]), readAll(files[1]), KdeIdle{}));
+    last = parseKdeIdle(readFileText(files[2]), readFileText(files[3]), parseKdeIdle(readFileText(files[0]), readFileText(files[1]), KdeIdle{}));
   }
   return last;
 }
@@ -203,7 +193,7 @@ bool setKdeIdle(const std::string &what, int minutes, int first, std::string *er
 }
 
 void giveKdeIdleBack() { syncKdeIdle(0, nullptr); }
-std::map<std::string, Choice> savedChoices() { return parse(readAll(keptFile())); }
+std::map<std::string, Choice> savedChoices() { return parse(readFileText(keptFile())); }
 Choice of(const std::string &key) {
   const auto kept = savedChoices();
   const auto it = kept.find(key);
@@ -239,7 +229,7 @@ bool drawing(const std::string &id, std::vector<uint32_t> &words, std::string *e
   std::string bytes;
   for (const Inside &i : kInside)
     if (id == i.id) bytes.assign((const char *)i.bytes, i.n);
-  if (bytes.empty() && find(id)) bytes = readAll(fileOf(id));
+  if (bytes.empty() && find(id)) bytes = readFileText(fileOf(id));
   if (!isDrawing(bytes)) {
     if (err) *err = id + " is not downloaded";
     return false;
@@ -249,15 +239,10 @@ bool drawing(const std::string &id, std::vector<uint32_t> &words, std::string *e
   return true;
 }
 
-std::string solids(const std::string &id) { return find(id) && hasSolids(id) ? readAll(solidsOf(id)) : std::string(); }
+std::string solids(const std::string &id) { return find(id) && hasSolids(id) ? readFileText(solidsOf(id)) : std::string(); }
 
 bool canFetch() {
-  static const bool there = [] {
-    std::stringstream p(env("PATH"));
-    for (std::string d; std::getline(p, d, ':');)
-      if (!d.empty() && ::access((d + "/curl").c_str(), X_OK) == 0) return true;
-    return false;
-  }();
+  static const bool there = !findInPath("curl").empty();
   return there;
 }
 std::string fetching() {
@@ -285,11 +270,11 @@ void lookForNew() {
   std::thread([] {
     const std::string index = folder() + "/.index-new";
     std::set<std::string> now;
-    const bool got = get(base() + "index", index) && interfaceOf(readAll(index)) == kAbi;   /* (2.6.29) not a list for another interface */
+    const bool got = get(base() + "index", index) && interfaceOf(readFileText(index)) == kAbi;   /* (2.6.29) not a list for another interface */
     if (got)
-      now = changedOf(readIndex(readAll(index)), [](const std::string &name) {
+      now = changedOf(readIndex(readFileText(index)), [](const std::string &name) {
         const std::string path = folder() + "/" + name;
-        return fs::exists(path) ? sha256Hex(readAll(path)) : std::string();
+        return fs::exists(path) ? sha256Hex(readFileText(path)) : std::string();
       });
     ::unlink(index.c_str());
     if (!now.empty()) {
@@ -311,7 +296,7 @@ namespace {
 std::vector<Entry> fetchIndex(const std::string &to, std::string &why) {
   std::vector<Entry> list;
   if (!get(base() + "index", to)) why = "there is no connection, or it is not there";
-  else if (const std::string text = readAll(to); interfaceOf(text) != kAbi)
+  else if (const std::string text = readFileText(to); interfaceOf(text) != kAbi)
     why = "GitHub's list is for interface " + std::to_string(interfaceOf(text)) + ", and this program takes " + std::to_string(kAbi);
   else list = readIndex(text);
   ::unlink(to.c_str());
@@ -333,7 +318,7 @@ std::string bring(const std::string &id, const std::vector<Entry> &list, const s
     if (e.name.empty()) why = "it is not in the list";
     else if (!get(base() + name + ending, part)) why = "it did not come whole";
     if (!why.empty()) break;
-    const std::string bytes = readAll(part);
+    const std::string bytes = readFileText(part);
     meshes::File m;
     if (bytes.size() != e.bytes || sha256Hex(bytes) != e.sha || !(ending.empty() ? meshes::read(bytes, m) : isDrawing(bytes))) why = "it is not what the list says";
     else if (::rename(part.c_str(), (folder() + "/" + name + ending).c_str()) != 0) why = std::strerror(errno);
@@ -411,7 +396,7 @@ bool refreshNow() {
     else if (stale(o.id)) downloaded.insert(o.id), anyStale = true;
   }
   const std::string stamp = folder() + "/program_version", version = programVersion();
-  if (downloaded.empty() || (!anyStale && trimmed(readAll(stamp)) == version) || !canFetch()) return true;
+  if (downloaded.empty() || (!anyStale && trimmed(readFileText(stamp)) == version) || !canFetch()) return true;
   std::error_code ec;
   fs::create_directories(folder(), ec);
   /* the service and the panel may both try: one at a time, and the other one finds it done */
@@ -426,7 +411,7 @@ bool refreshNow() {
   if (why.empty())
     for (const std::string &id : toRefresh(list, downloaded, [](const std::string &name) {
            const std::string path = folder() + "/" + name;
-           return fs::exists(path) ? sha256Hex(readAll(path)) : std::string();
+           return fs::exists(path) ? sha256Hex(readFileText(path)) : std::string();
          })) {
       const std::string w = bring(id, list, "refresh-");
       if (!w.empty()) {
