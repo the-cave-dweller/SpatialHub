@@ -1,0 +1,30 @@
+#version 450
+/* Weft, pass 4: 3x3 median of the flow, each component by itself (both directions at once).
+   Block matching picks a wrong vector here and there; the median removes the lone ones and keeps the edges between two
+   motions sharp, which an average would not. */
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D flow;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outFlow;
+layout(push_constant) uniform Push {
+  ivec2 size;
+  ivec2 unused;
+  vec4 f;
+} pc;
+
+#define ORDER(a, b) { const vec4 low = min(a, b); b = max(a, b); a = low; }
+
+void main() {
+  const ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+  if (at.x >= pc.size.x || at.y >= pc.size.y) return;
+  vec4 v[9];
+  for (int j = 0; j < 3; j++)
+    for (int i = 0; i < 3; i++) v[j * 3 + i] = texelFetch(flow, clamp(at + ivec2(i - 1, j - 1), ivec2(0), pc.size - 1), 0);
+  ORDER(v[1], v[2]) ORDER(v[4], v[5]) ORDER(v[7], v[8])
+  ORDER(v[0], v[1]) ORDER(v[3], v[4]) ORDER(v[6], v[7])
+  ORDER(v[1], v[2]) ORDER(v[4], v[5]) ORDER(v[7], v[8])
+  ORDER(v[0], v[3]) ORDER(v[5], v[8]) ORDER(v[4], v[7])
+  ORDER(v[3], v[6]) ORDER(v[1], v[4]) ORDER(v[2], v[5])
+  ORDER(v[4], v[7]) ORDER(v[4], v[2]) ORDER(v[6], v[4])
+  ORDER(v[4], v[2])
+  imageStore(outFlow, at, v[4]);
+}

@@ -142,6 +142,266 @@ bool FgVideo::crearAnillo(Img &im, std::string *err) {
   return true;
 }
 
+bool FgVideo::createOwn(Img &im, VkFormat format, VkImageUsageFlags usage, const char *what, std::string *err) {
+  const VkDevice d = dev_->device();
+  auto fail = [&](const char *step) {
+    if (err) *err = std::string(step) + " (" + what + ")";
+    return false;
+  };
+  VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  ci.imageType = VK_IMAGE_TYPE_2D, ci.format = format;
+  ci.extent = {(uint32_t)w_, (uint32_t)h_, 1}, ci.mipLevels = 1, ci.arrayLayers = 1, ci.samples = VK_SAMPLE_COUNT_1_BIT;
+  ci.usage = usage, ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  if (vkCreateImage(d, &ci, nullptr, &im.img) != VK_SUCCESS) return fail("vkCreateImage");
+  VkMemoryRequirements mr;
+  vkGetImageMemoryRequirements(d, im.img, &mr);
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ai.allocationSize = mr.size;
+  ai.memoryTypeIndex = tipoMemoria(dev_->phys(), mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(d, &ai, nullptr, &im.mem) != VK_SUCCESS ||
+      vkBindImageMemory(d, im.img, im.mem, 0) != VK_SUCCESS)
+    return fail("out of video memory");
+  VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  vi.image = im.img, vi.viewType = VK_IMAGE_VIEW_TYPE_2D, vi.format = format;
+  vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  if (vkCreateImageView(d, &vi, nullptr, &im.view) != VK_SUCCESS) return fail("vkCreateImageView");
+  return true;
+}
+
+/* Weft's side of preparar: two inputs and the ring, all ours, and the engine. The bytes of the frame go into RGBA8 images as
+   they are (a capture's are B, G, R, A: Weft is told, for its luminance) and come out the same way into the ring */
+bool FgVideo::openWeft(std::string *err) {
+  const VkDevice d = dev_->device();
+  if (!dev_->storageExtendedFormats()) {
+    if (err) *err = "this card cannot write R16F from a compute shader (shaderStorageImageExtendedFormats)";
+    return false;
+  }
+  fuente_.resize(2);
+  for (Img &i : fuente_)
+    if (!createOwn(i, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, "Weft input", err))
+      return false;
+  if (fill_ && !createOwn(waiting_, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                          "Weft waiting frame", err))
+    return false;
+  /* filling to the refresh, every refresh takes a ring image: what may be in flight, and room */
+  anillo_.resize(std::max<size_t>((size_t)n_ * 3 + 1, fill_ ? 6 : 0));
+  for (Img &i : anillo_)
+    if (!crearAnillo(i, err)) return false;
+  Weft::Options options;
+  options.bgr = formato_ == VK_FORMAT_B8G8R8A8_UNORM;
+  const VkImageView views[2] = {fuente_[0].view, fuente_[1].view};
+  if (!weft_.init(dev_->phys(), d, w_, h_, views, n_, options, err)) return false;
+  VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, pci.queueFamilyIndex = dev_->queueFamily();
+  if (vkCreateCommandPool(d, &pci, nullptr, &pool_) != VK_SUCCESS) return (err && (*err = "vkCreateCommandPool", true)), false;
+  cbs_.resize(8), vallas_.resize(8);
+  VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  cai.commandPool = pool_, cai.commandBufferCount = (uint32_t)cbs_.size();
+  if (vkAllocateCommandBuffers(d, &cai, cbs_.data()) != VK_SUCCESS) return (err && (*err = "vkAllocateCommandBuffers", true)), false;
+  VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+  for (VkFence &f : vallas_) vkCreateFence(d, &fci, nullptr, &f);
+  /* the inputs and the ring, to GENERAL once */
+  VkCommandBuffer cb = cbs_[0];
+  vkResetFences(d, 1, &vallas_[0]);
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  vkBeginCommandBuffer(cb, &bi);
+  std::vector<VkImageMemoryBarrier> bs;
+  std::vector<Img> waiting = {waiting_};
+  for (const std::vector<Img> *group : {&fuente_, &anillo_, &waiting})
+    for (const Img &i : *group) {
+      if (!i.img) continue;
+      VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+      b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+      b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, b.image = i.img;
+      b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+      b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+      bs.push_back(b);
+    }
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, (uint32_t)bs.size(),
+                       bs.data());
+  vkEndCommandBuffer(cb);
+  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  si.commandBufferCount = 1, si.pCommandBuffers = &cb;
+  if (vkQueueSubmit(dev_->queue(), 1, &si, vallas_[0]) != VK_SUCCESS) return (err && (*err = "vkQueueSubmit", true)), false;
+  if (fill_)
+    std::printf("[weft] open on the viewer's card: %dx%d, filling to the screen's refresh (a frame for each one), flow %dx%d in %d levels\n", w_, h_,
+                weft_.flowWidth(), weft_.flowHeight(), weft_.levels());
+  else
+    std::printf("[weft] open on the viewer's card: %dx%d, x%d, room for %u generated per real frame, flow %dx%d in %d levels\n", w_, h_, mult_, n_,
+                weft_.flowWidth(), weft_.flowHeight(), weft_.levels());
+  std::fflush(stdout);
+  return true;
+}
+
+/* Weft's side of nuevoReal: everything in one command buffer on the viewer's queue, so there is nothing to wait for and
+   nothing to bring later: what the viewer draws after this comes after it */
+bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times, frame_trace::Capture capture) {
+  const VkDevice d = dev_->device();
+  const size_t k = cbSig_;
+  cbSig_ = (cbSig_ + 1) % cbs_.size();
+  VkCommandBuffer cb = cbs_[k];
+  if (vkWaitForFences(d, 1, &vallas_[k], VK_TRUE, 1000000000ull) != VK_SUCCESS) {
+    if (err) *err = "Weft: the card did not finish in time";
+    return false;
+  }
+  vkResetFences(d, 1, &vallas_[k]);
+  vkResetCommandBuffer(cb, 0);
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  vkBeginCommandBuffer(cb, &bi);
+  const int newest = (int)(lote_ % 2);
+  const Img &in = fuente_[(size_t)newest];
+  const uint32_t same = VK_QUEUE_FAMILY_IGNORED;
+  const VkImageMemoryBarrier pre[2] = {barrera(in.img, same, same, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT),
+                                       barrera(src.img, same, same, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT)};
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, pre);
+  VkImageCopy c{};
+  c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  c.extent = {(uint32_t)w_, (uint32_t)h_, 1};
+  vkCmdCopyImage(cb, src.img, VK_IMAGE_LAYOUT_GENERAL, in.img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+  const VkImageMemoryBarrier post[2] = {barrera(in.img, same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT),
+                                        barrera(src.img, same, same, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT)};
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, post);
+  weft_.recordAnalysis(cb, newest);
+  /* the first one only starts the history; the others generate the N between the previous real one and this */
+  const uint32_t count = std::min(n_, times ? (uint32_t)times->size() : (uint32_t)std::max(0, mult_ - 1));
+  const bool generates = lote_ > 0 && count > 0;
+  const auto previous = traceInput_;
+  traceInput_ = capture;
+  plan_.clear(), pending_.clear(), batch_.clear();
+  if (generates) {
+    const uint64_t batch = capture.sequence ? ++traceBatch_ : 0;
+    std::vector<VkImageMemoryBarrier> take, give;
+    std::vector<size_t> ring;
+    for (uint32_t i = 0; i < count; i++) {
+      weft_.recordGenerate(cb, newest, times ? (*times)[i] : (float)(i + 1) / (float)(count + 1), i);
+      const size_t a = anilloSig_;
+      anilloSig_ = (anilloSig_ + 1) % anillo_.size();
+      ring.push_back(a);
+      take.push_back(barrera(anillo_[a].img, same, same, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT));
+      give.push_back(barrera(anillo_[a].img, same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT));
+      anillo_[a].identity = {batch, i, previous, capture};
+      batch_.push_back(anillo_[a].view);
+    }
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, (uint32_t)take.size(),
+                         take.data());
+    for (uint32_t i = 0; i < count; i++)
+      vkCmdCopyImage(cb, weft_.output(i), VK_IMAGE_LAYOUT_GENERAL, anillo_[ring[i]].img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, (uint32_t)give.size(),
+                         give.data());
+    plan_ = fgpacing::plan(ahora, intervalo_, (int)count, times);
+  }
+  vkEndCommandBuffer(cb);
+  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  si.commandBufferCount = 1, si.pCommandBuffers = &cb;
+  if (vkQueueSubmit(dev_->queue(), 1, &si, vallas_[k]) != VK_SUCCESS) {
+    if (err) *err = "Weft: vkQueueSubmit";
+    return false;
+  }
+  lote_++;
+  return true;
+}
+
+/* ---- Weft filling to the refresh (fg_pacing.h, Filler) ---- */
+VkCommandBuffer FgVideo::beginOwn(size_t *k, std::string *err) {
+  const VkDevice d = dev_->device();
+  *k = cbSig_;
+  cbSig_ = (cbSig_ + 1) % cbs_.size();
+  if (vkWaitForFences(d, 1, &vallas_[*k], VK_TRUE, 1000000000ull) != VK_SUCCESS) {
+    if (err) *err = "Weft: the card did not finish in time";
+    return VK_NULL_HANDLE;
+  }
+  vkResetFences(d, 1, &vallas_[*k]);
+  vkResetCommandBuffer(cbs_[*k], 0);
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  vkBeginCommandBuffer(cbs_[*k], &bi);
+  return cbs_[*k];
+}
+
+bool FgVideo::submitOwn(size_t k, std::string *err) {
+  vkEndCommandBuffer(cbs_[k]);
+  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  si.commandBufferCount = 1, si.pCommandBuffers = &cbs_[k];
+  if (vkQueueSubmit(dev_->queue(), 1, &si, vallas_[k]) == VK_SUCCESS) return true;
+  if (err) *err = "Weft: vkQueueSubmit";
+  return false;
+}
+
+/* a whole image to another of the same size, both in GENERAL and both left readable */
+void FgVideo::recordCopy(VkCommandBuffer cb, VkImage from, VkImage to) {
+  const uint32_t same = VK_QUEUE_FAMILY_IGNORED;
+  const VkImageMemoryBarrier pre[2] = {barrera(to, same, same, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT),
+                                       barrera(from, same, same, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT)};
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, pre);
+  VkImageCopy c{};
+  c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  c.extent = {(uint32_t)w_, (uint32_t)h_, 1};
+  vkCmdCopyImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+  const VkImageMemoryBarrier post[2] = {barrera(to, same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT),
+                                        barrera(from, same, same, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT)};
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, post);
+}
+
+void FgVideo::recordPromote(VkCommandBuffer cb) {
+  const int slot = (int)(lote_ % 2);
+  recordCopy(cb, waiting_.img, fuente_[(size_t)slot].img);
+  weft_.recordAnalysis(cb, slot);
+  lote_++;
+}
+
+/* a real frame, filling: the first two go straight to the engine; the others wait until the picture reaches the end of the
+   pair the engine holds (the Filler says when), because the frames between the two before it are still being made */
+bool FgVideo::newRealFill(const VkImg &src, double ahora, std::string *err) {
+  const fgpacing::Filler::Arrival a = filler_.arrived(ahora);
+  size_t k = 0;
+  VkCommandBuffer cb = beginOwn(&k, err);
+  if (!cb) return false;
+  if (a.promote) recordPromote(cb);
+  if (a.direct) {
+    const int slot = (int)(lote_ % 2);
+    recordCopy(cb, src.img, fuente_[(size_t)slot].img);
+    weft_.recordAnalysis(cb, slot);
+    lote_++;
+  } else {
+    recordCopy(cb, src.img, waiting_.img);
+  }
+  return submitOwn(k, err);
+}
+
+VkImageView FgVideo::vistaRefresh(double ahora, double refreshHz, bool *cambio, int every) {
+  if (cambio) *cambio = false;
+  if (!fill_ || !weft_.ready()) return VK_NULL_HANDLE;
+  if (!filler_.fills(refreshHz / (double)std::max(1, every))) {   /* nothing to fill: the real frames, as they come */
+    if (cambio) *cambio = ultimaVista_ != VK_NULL_HANDLE;
+    return ultimaVista_ = VK_NULL_HANDLE;
+  }
+  const fgpacing::Filler::Turn turn = filler_.turn(ahora, refreshHz, every);
+  if (!turn.fresh) return ultimaVista_;
+  std::string e;
+  size_t k = 0;
+  VkCommandBuffer cb = beginOwn(&k, &e);
+  if (!cb) return ultimaVista_;
+  if (turn.promote) recordPromote(cb);
+  const int newest = (int)((lote_ + 1) % 2);   /* the slot the engine's newest frame went to */
+  const size_t a = anilloSig_;
+  anilloSig_ = (anilloSig_ + 1) % anillo_.size();
+  if (turn.kind == fgpacing::Filler::Between) {
+    weft_.recordGenerate(cb, newest, turn.t, 0);
+    recordCopy(cb, weft_.output(0), anillo_[a].img);
+  } else {
+    recordCopy(cb, fuente_[(size_t)(turn.kind == fgpacing::Filler::Newer ? newest : 1 - newest)].img, anillo_[a].img);
+  }
+  if (!submitOwn(k, &e)) return ultimaVista_;
+  anillo_[a].identity = {};
+  if (turn.kind == fgpacing::Filler::Between) generadosVistos_++;
+  fillPlace_ = turn.place;
+  if (cambio) *cambio = true;
+  return ultimaVista_ = anillo_[a].view;
+}
+
 void FgVideo::destruir(Img &im) {
   if (!dev_) return;
   const VkDevice d = dev_->device();
@@ -166,6 +426,8 @@ void FgVideo::cerrar() {
      alive, and then forgotten (MEASURED: vkDeviceWaitIdle with the device destroyed aborted on closing) */
   if (dev_ && dev_->ok()) {
     vkDeviceWaitIdle(dev_->device());
+    weft_.destroy();
+    destruir(waiting_);
     for (Img &i : fuente_) destruir(i);
     for (Img &i : destino_) destruir(i);
     for (Img &i : anillo_) destruir(i);
@@ -173,7 +435,11 @@ void FgVideo::cerrar() {
     if (pool_) vkDestroyCommandPool(dev_->device(), pool_, nullptr);
     if (tl_) vkDestroySemaphore(dev_->device(), tl_, nullptr);
   }
-  fuente_.clear(), destino_.clear(), anillo_.clear(), cbs_.clear(), vallas_.clear(), plan_.clear(), pending_.clear();
+  weft_.abandon();   /* if the device was gone already, its handles went with it */
+  waiting_ = Img{};
+  filler_.reset();
+  fill_ = false;
+  fuente_.clear(), destino_.clear(), anillo_.clear(), cbs_.clear(), vallas_.clear(), plan_.clear(), pending_.clear(), batch_.clear();
   pool_ = VK_NULL_HANDLE, tl_ = VK_NULL_HANDLE, ultimaVista_ = VK_NULL_HANDLE;
   valor_ = 1, ultimoFin_ = 0, lote_ = 0, w_ = h_ = 0, n_ = 0, mult_ = 1;
   traceInput_ = {};
@@ -183,15 +449,23 @@ void FgVideo::cerrar() {
   dev_ = nullptr;
 }
 
-bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std::string *err, int most) {
+bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std::string *err, int most, Engine engine, bool fill) {
   mult = std::max(2, std::min(4, mult));
-  const uint32_t n = (uint32_t)std::max(mult - 1, std::min(most, (int)kMaxSalidas));
-  if (ctx_ >= 0 && dev_ == &dev && w == w_ && h == h_ && n <= n_ && formato == formato_) {
+  fill = fill && engine == Engine::Weft;
+  const uint32_t n = fill ? 1u : (uint32_t)std::max(mult - 1, std::min(most, (int)kMaxSalidas));
+  if (abierto() && engine == engine_ && fill == fill_ && dev_ == &dev && w == w_ && h == h_ && n <= n_ && formato == formato_) {
     mult_ = mult;
     return true;
   }
   cerrar();
-  dev_ = &dev, w_ = w, h_ = h, n_ = n, mult_ = mult, formato_ = formato;
+  dev_ = &dev, w_ = w, h_ = h, n_ = n, mult_ = mult, formato_ = formato, engine_ = engine, fill_ = fill;
+  if (engine == Engine::Weft) {
+    if (openWeft(err)) return true;
+    const std::string why = err ? *err : std::string();
+    cerrar();
+    if (err) *err = why;
+    return false;
+  }
   const std::string prog = programaHost();
   if (prog.empty()) {
     if (err) *err = "MAKO FG no esta instalado (pestana FG)";
@@ -366,7 +640,7 @@ bool FgVideo::enviar(size_t k, uint64_t espera, uint64_t senal, std::string *err
 
 bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times,
                        frame_trace::Capture capture) {
-  if (ctx_ < 0 || !src.valid()) return false;
+  if (!abierto() || !src.valid()) return false;
   if (src.w != w_ || src.h != h_) return true;   /* another size: whoever calls prepares again */
   const VkDevice d = dev_->device();
   /* the video's pace: the average of the intervals between real ones (between 1/60 and 1/12 s) */
@@ -376,6 +650,7 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const 
   }
   ultimoReal_ = ahora;
   reales_++;
+  if (engine_ == Engine::Weft) return fill_ ? newRealFill(src, ahora, err) : newRealWeft(src, ahora, err, times, capture);
   /* 1) the real one to input b%2, once the host has finished reading it (the end of the previous batch) */
   const size_t k = cbSig_;
   cbSig_ = (cbSig_ + 1) % cbs_.size();
@@ -424,7 +699,7 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const 
   lote_++;
   ultimoFin_ = genera ? v + count : v;
   valor_ = ultimoFin_ + 1;
-  plan_.clear(), pending_.clear();
+  plan_.clear(), pending_.clear(), batch_.clear();
   const auto previous = traceInput_;
   traceInput_ = capture;
   if (!genera) return true;
@@ -434,9 +709,9 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const 
       const size_t a = anilloSig_;
       anilloSig_ = (anilloSig_ + 1) % anillo_.size();
       pending_.push_back({i, a, v + 1 + i, false, {batch, i, previous, capture}});
-      plan_.push_back({ahora + intervalo_ * (double)((*times)[i] - (*times)[0]), anillo_[a].view});
+      batch_.push_back(anillo_[a].view);
     }
-    plan_.push_back({ahora + intervalo_ * (double)(1.0f - (*times)[0]), VK_NULL_HANDLE});
+    plan_ = fgpacing::plan(ahora, intervalo_, (int)count, times);
     return true;
   }
   /* 3) the generated ones to the ring, as soon as the host signals them; and the plan: one every interval/(N+1), then the
@@ -476,13 +751,12 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const 
      next real one has to be v+N+1). The next real one goes later on this same queue, so its signal arrives when this copy
      is done and the host can already write over its outputs */
   if (!enviar(k2, ultimoFin_, 0, err)) return false;
-  const double paso = intervalo_ / (double)(count + 1);
   for (uint32_t i = 0; i < count; i++) {
     auto &image = anillo_[destinos[i]];
     image.identity = {batch, i, previous, capture};
-    plan_.push_back({ahora + paso * (double)i, image.view});
+    batch_.push_back(image.view);
   }
-  plan_.push_back({ahora + paso * (double)count, VK_NULL_HANDLE});   /* and the real one */
+  plan_ = fgpacing::plan(ahora, intervalo_, (int)count);   /* one every interval / (N + 1), then the real one */
   return true;
 }
 
@@ -523,8 +797,8 @@ bool FgVideo::bring(size_t i, std::string *err) {
 }
 
 VkImageView FgVideo::vistaEn(size_t place, bool *cambio) {
-  VkImageView v = plan_.empty() ? VK_NULL_HANDLE : plan_[std::min(place, plan_.size() - 1)].second;
-  if (std::string e; v != VK_NULL_HANDLE && !bring(std::min(place, plan_.size() - 1), &e)) v = VK_NULL_HANDLE;   /* (v1.78) */
+  VkImageView v = plan_.empty() ? VK_NULL_HANDLE : viewOf(plan_[fgpacing::slotOfPlace(plan_, place)]);
+  if (std::string e; v != VK_NULL_HANDLE && !bring(fgpacing::slotOfPlace(plan_, place), &e)) v = VK_NULL_HANDLE;   /* (v1.78) */
   if (cambio) *cambio = v != ultimaVista_;
   if (v != ultimaVista_ && v != VK_NULL_HANDLE) generadosVistos_++;
   ultimaVista_ = v;
@@ -533,14 +807,12 @@ VkImageView FgVideo::vistaEn(size_t place, bool *cambio) {
 
 VkImageView FgVideo::vista(double ahora, bool *cambio) {
   VkImageView v = ultimaVista_;
-  size_t at = 0;
-  for (size_t i = 0; i < plan_.size(); i++)
-    if (plan_[i].first <= ahora) v = plan_[i].second, at = i;
   /* (v1.70) the turn that has just brought the batch: its first one. The batch is dated a moment after that turn's `ahora`, so until here the
      view was the last batch's, which is «the real one»: the real one just taken was shown first, then the generated ones that go before
-     it, then it again. Simulated with this code at 165 Hz: with 24 x2 the picture went back in 718 of 719 frames */
-  if (!plan_.empty() && ahora < plan_.front().first) v = plan_.front().second, at = 0;
-  if (std::string e; v != VK_NULL_HANDLE && !plan_.empty() && v == plan_[at].second && !bring(at, &e)) v = VK_NULL_HANDLE;   /* (v1.78) */
+     it, then it again. Simulated with this code at 165 Hz: with 24 x2 the picture went back in 718 of 719 frames (fgpacing::slotAt) */
+  const size_t at = plan_.empty() ? 0 : fgpacing::slotAt(plan_, ahora);
+  if (!plan_.empty()) v = viewOf(plan_[at]);
+  if (std::string e; v != VK_NULL_HANDLE && !plan_.empty() && !bring(at, &e)) v = VK_NULL_HANDLE;   /* (v1.78) */
   if (cambio) *cambio = v != ultimaVista_;
   if (v != ultimaVista_ && v != VK_NULL_HANDLE) generadosVistos_++;
   ultimaVista_ = v;

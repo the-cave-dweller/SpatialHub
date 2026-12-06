@@ -17,6 +17,7 @@
 
 #include "mako.h"
 #include "util.h"
+#include "weft_profile.h"
 
 namespace fgmem {
 
@@ -78,7 +79,8 @@ inline Applied apply(const std::string &exe) {
   Applied a;
   if (exe.empty() || !mako::instalado()) return a;
   a.choice = choiceOf(exe);
-  a.on = a.choice == 1;
+  /* (2.6.17) with Weft as this game's model (weft_profile.h) the frames are generated in the viewer: MAKO's stays off */
+  a.on = a.choice == 1 && !weftprofile::of(exe).selected;
   if (heldByBeam() == exe) return a;
   const mako::Perfil p = mako::leer(exe);
   if (!p.existe || p.puesta == a.on) return a;
@@ -94,7 +96,7 @@ inline bool provision(const std::string &exe, std::string *err = nullptr) {
   if (exe.empty() || !mako::instalado()) return false;
   const mako::Perfil p = mako::leer(exe);
   if (p.existe) return !p.provista && mako::fijar(exe, {{"frame_generation_provisioned", "true"}, {"frame_generation_enabled", p.puesta ? "true" : "false"}}, err);
-  return mako::fijar(exe, {{"frame_generation_enabled", choiceOf(exe) == 1 ? "true" : "false"}, {"multiplier", "2"}, {"flow_scale", "0.85"},
+  return mako::fijar(exe, {{"frame_generation_enabled", choiceOf(exe) == 1 && !weftprofile::of(exe).selected ? "true" : "false"}, {"multiplier", "2"}, {"flow_scale", "0.85"},
                            {"performance_mode", "false"}, {"adaptive", "true"}, {"adaptive_target_refresh_rate", "true"}, {"adaptive_max_multiplier", "2"},
                            {"frame_generation_model", mako::generadorInstalado() || mako::dllLossless().empty() ? "'mako-fg'" : "'lossless-scaling'"}}, err);
 }

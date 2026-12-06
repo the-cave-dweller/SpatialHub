@@ -287,6 +287,15 @@ public:
   void setTopeEscala(float f) { topeEscala_ = f < 1.0f ? 1.0f : (f > 4.0f ? 4.0f : f); }
   bool resize(int w, int h);   /* swapchain lost (window changed or out of date) */
   bool lost() const { return lost_; }
+  /* (2.6.17) how the swapchain presents: FIFO (the default: one picture per refresh, the present call waits) or Mailbox
+     (the newest picture replaces the one waiting and the call never waits), where the surface offers it. Changing it
+     marks the swapchain lost, so that the loop makes it again. With Mailbox the loop paces itself (fg_pacing.h) */
+  void setMailbox(bool on) {
+    if (on == wantMailbox_) return;
+    wantMailbox_ = on;
+    if (sc_) lost_ = true;
+  }
+  bool mailbox() const { return pm_ == VK_PRESENT_MODE_MAILBOX_KHR; }
   void waitIdle();
 
 private:
@@ -406,6 +415,7 @@ private:
   void destroyNativeOut();
   void drawNativeOut(VkCommandBuffer cb, uint32_t idx);
   VkPresentModeKHR pm_ = VK_PRESENT_MODE_FIFO_KHR;
+  bool wantMailbox_ = false;
   VkExtent2D ext_{};
   std::vector<VkImage> imgs_;
   std::vector<VkImageView> views_;

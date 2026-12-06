@@ -40,6 +40,8 @@ public:
                     int gpuIndex = -1, const std::string &pciPreferida = std::string());
   void destroy();
   bool ok() const { return device_ != VK_NULL_HANDLE; }
+  /* (2.6.17) shaderStorageImageExtendedFormats is on: compute shaders can write R16F (weft.h) */
+  bool storageExtendedFormats() const { return storageExtendedFormats_; }
 
   VkInstance instance() const { return inst_; }
   VkPhysicalDevice phys() const { return phys_; }
@@ -102,6 +104,7 @@ private:
   VkInstance inst_ = VK_NULL_HANDLE;
   VkPhysicalDevice phys_ = VK_NULL_HANDLE;
   VkDevice device_ = VK_NULL_HANDLE;
+  bool storageExtendedFormats_ = false;
   VkQueue queue_ = VK_NULL_HANDLE;
   uint32_t qFamily_ = 0;
   std::string prioridad_ = "normal", prioridadNota_;

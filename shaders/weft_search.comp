@@ -1,0 +1,115 @@
+#version 450
+/* Weft, pass 3: optical flow of one pyramid level, in both directions at once.
+   out.xy = where each texel of the previous frame went in the newest one; out.zw = where each texel of the newest one came
+   from in the previous one. Both in texels of this level.
+
+   Each direction: a few seed vectors (the nearest texels of the coarser level, not blended, so that two motions that
+   meet stay two, and zero for what does not move: subtitles, a game's HUD), the best one by the sum of absolute differences
+   over a 3x3 tap patch, then a small search around it and a parabola through the costs for the fraction of a texel.
+   The seeds are the 3x3 texels of the coarser level around this one (mode 3) or only the 2x2 nearest (mode 1): the wider
+   ring is what lets a small fast object, which the coarse levels only saw in one texel, be found again next to it. */
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D lumaPrev;
+layout(set = 0, binding = 1) uniform sampler2D lumaNew;
+layout(set = 0, binding = 2) uniform sampler2D seedFlow;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outFlow;
+layout(push_constant) uniform Push {
+  ivec2 size;
+  ivec2 seedSize;
+  vec4 f;   /* x: search step in texels · y: search radius in steps · z: 0 no seeds, 1 and 3 seeds from the coarser level (2x2, 3x3), 2 from this one · w: smoothness */
+} pc;
+
+const float kSpread = 2.0;
+const vec2 kTaps[9] = vec2[9](vec2(-1.0, -1.0), vec2(0.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 0.0), vec2(0.0, 0.0),
+                              vec2(1.0, 0.0), vec2(-1.0, 1.0), vec2(0.0, 1.0), vec2(1.0, 1.0));
+
+float patchCost(sampler2D other, vec2 p, vec2 v, in float ref[9], vec2 inv) {
+  float sum = 0.0;
+  for (int i = 0; i < 9; i++) sum += abs(ref[i] - textureLod(other, (p + kTaps[i] * kSpread + v) * inv, 0.0).r);
+  return sum * (1.0 / 9.0);
+}
+
+vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[10], int seedCount) {
+  float ref[9];
+  for (int i = 0; i < 9; i++) ref[i] = textureLod(from, (p + kTaps[i] * kSpread) * inv, 0.0).r;
+  vec2 mean = vec2(0.0);
+  for (int i = 0; i < seedCount; i++) mean += seeds[i];
+  mean /= float(max(seedCount, 1));
+  const float smoothness = pc.f.w;
+  vec2 best = seeds[0];
+  float bestCost = 1e9, bestRaw = 0.0;
+  for (int i = 0; i < seedCount; i++) {
+    const float raw = patchCost(to, p, seeds[i], ref, inv);
+    const float c = raw + smoothness * length(seeds[i] - mean);
+    if (c < bestCost) bestCost = c, bestRaw = raw, best = seeds[i];
+  }
+  const float stepLen = pc.f.x;
+  const int radius = int(pc.f.y);
+  if (radius < 1) return best;
+  const vec2 centre = best;
+  const float centreCost = bestRaw;
+  float xm = centreCost, xp = centreCost, ym = centreCost, yp = centreCost;
+  float least = centreCost;
+  for (int j = -radius; j <= radius; j++)
+    for (int i = -radius; i <= radius; i++) {
+      if (i == 0 && j == 0) continue;
+      const vec2 d = vec2(i, j) * stepLen;
+      const float raw = patchCost(to, p, centre + d, ref, inv);
+      if (j == 0 && i == -1) xm = raw;
+      if (j == 0 && i == 1) xp = raw;
+      if (i == 0 && j == -1) ym = raw;
+      if (i == 0 && j == 1) yp = raw;
+      const float c = raw + smoothness * 0.5 * length(d);
+      if (c < least) least = c, best = centre + d;
+    }
+  if (best == centre) {
+    /* the centre won: the fraction of a step, by the parabola through its two neighbours on each axis */
+    const float dx = xm + xp - 2.0 * centreCost, dy = ym + yp - 2.0 * centreCost;
+    vec2 frac = vec2(0.0);
+    if (dx > 1e-5) frac.x = clamp(0.5 * (xm - xp) / dx, -0.5, 0.5);
+    if (dy > 1e-5) frac.y = clamp(0.5 * (ym - yp) / dy, -0.5, 0.5);
+    best += frac * stepLen;
+  }
+  return best;
+}
+
+void main() {
+  const ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+  if (at.x >= pc.size.x || at.y >= pc.size.y) return;
+  const vec2 p = vec2(at) + 0.5;
+  const vec2 inv = 1.0 / vec2(pc.size);
+  const int mode = int(pc.f.z);
+  vec2 forward[10], backward[10];
+  int count = 1;
+  for (int i = 0; i < 10; i++) forward[i] = backward[i] = vec2(0.0);
+  if (mode == 3) {
+    const vec2 scale = vec2(pc.size) / vec2(pc.seedSize);
+    const ivec2 centre = ivec2(floor(p / scale));
+    for (int i = 0; i < 9; i++) {
+      const ivec2 q = clamp(centre + ivec2(i % 3 - 1, i / 3 - 1), ivec2(0), pc.seedSize - 1);
+      const vec4 s = texelFetch(seedFlow, q, 0);
+      forward[i] = s.xy * scale, backward[i] = s.zw * scale;
+    }
+    count = 10;   /* and zero, the last one */
+  } else if (mode == 1) {
+    const vec2 scale = vec2(pc.size) / vec2(pc.seedSize);
+    const ivec2 base = ivec2(floor(p / scale - 0.5));
+    for (int i = 0; i < 4; i++) {
+      const ivec2 q = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), pc.seedSize - 1);
+      const vec4 s = texelFetch(seedFlow, q, 0);
+      forward[i] = s.xy * scale, backward[i] = s.zw * scale;
+    }
+    forward[4] = backward[4] = vec2(0.0);
+    count = 5;
+  } else if (mode == 2) {
+    const ivec2 around[5] = ivec2[5](ivec2(0, 0), ivec2(-2, 0), ivec2(2, 0), ivec2(0, -2), ivec2(0, 2));
+    for (int i = 0; i < 5; i++) {
+      const vec4 s = texelFetch(seedFlow, clamp(at + around[i], ivec2(0), pc.size - 1), 0);
+      forward[i] = s.xy, backward[i] = s.zw;
+    }
+    count = 5;
+  }
+  const vec2 fw = estimate(lumaPrev, lumaNew, p, inv, forward, count);
+  const vec2 bw = estimate(lumaNew, lumaPrev, p, inv, backward, count);
+  imageStore(outFlow, at, vec4(fw, bw));
+}

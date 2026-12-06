@@ -1,0 +1,81 @@
+#version 450
+/* Weft, pass 6 (once per generated frame): the flow of the two real frames, seen from the moment t between them.
+   For each texel of the frame to generate, where to read the previous frame and where the newest one, and how much each
+   one counts.
+
+   The flow is known on the grids of the real frames, not on the one in between. Each direction gives one guess: «the point q
+   of the previous frame that, t of its way on, lands here» (found by a few rounds of q = here - t * flow(q)), and the same
+   from the newest frame backwards. A guess whose rounds do not settle has no source here: that part was hidden in its frame.
+   A guess whose flow is answered by the opposite flow of the other frame is seen in both frames; one that is not is seen in
+   one frame only (it is being covered or uncovered), and then only that frame is read.
+   Where neither holds, where following the flow explains the two frames worse than not moving at all, or where the two
+   frames are the same already, the trust goes to zero and the last pass falls back to a plain blend. */
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D flow;
+layout(set = 0, binding = 1) uniform sampler2D lumaPrev;
+layout(set = 0, binding = 2) uniform sampler2D lumaNew;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outOffsets;   /* xy: into the previous frame · zw: into the newest (in UV) */
+layout(set = 0, binding = 5, rgba8) uniform writeonly image2D outWeights;     /* r: previous · g: newest · b: trust in the flow */
+layout(push_constant) uniform Push {
+  ivec2 size;
+  ivec2 unused;
+  vec4 f;   /* x: t, 0 at the previous frame and 1 at the newest */
+} pc;
+
+vec4 flowAt(vec2 q, vec2 inv) { return textureLod(flow, q * inv, 0.0); }
+
+float patchDiff(vec2 a, vec2 b, vec2 inv) {
+  float sum = 0.0;
+  for (int j = -1; j <= 1; j++)
+    for (int i = -1; i <= 1; i++) {
+      const vec2 o = vec2(i, j) * 1.5;
+      sum += abs(textureLod(lumaPrev, (a + o) * inv, 0.0).r - textureLod(lumaNew, (b + o) * inv, 0.0).r);
+    }
+  return sum * (1.0 / 9.0);
+}
+
+void main() {
+  const ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+  if (at.x >= pc.size.x || at.y >= pc.size.y) return;
+  const vec2 p = vec2(at) + 0.5;
+  const vec2 inv = 1.0 / vec2(pc.size);
+  const float t = pc.f.x;
+
+  /* from the previous frame forwards */
+  vec2 q0 = p - t * flowAt(p, inv).xy;
+  for (int i = 0; i < 3; i++) q0 = p - t * flowAt(q0, inv).xy;
+  const vec2 v0 = flowAt(q0, inv).xy;
+  const float miss0 = length(q0 + t * v0 - p);
+  const float answered0 = length(flowAt(q0 + v0, inv).zw + v0);
+  /* from the newest frame backwards */
+  vec2 q1 = p - (1.0 - t) * flowAt(p, inv).zw;
+  for (int i = 0; i < 3; i++) q1 = p - (1.0 - t) * flowAt(q1, inv).zw;
+  const vec2 v1 = flowAt(q1, inv).zw;
+  const float miss1 = length(q1 + (1.0 - t) * v1 - p);
+  const float answered1 = length(flowAt(q1 + v1, inv).xy + v1);
+
+  const float found0 = 1.0 - smoothstep(0.35, 1.0, miss0), found1 = 1.0 - smoothstep(0.35, 1.0, miss1);
+  const float both0 = found0 * (1.0 - smoothstep(0.75, 2.0, answered0 - 0.05 * length(v0)));
+  const float both1 = found1 * (1.0 - smoothstep(0.75, 2.0, answered1 - 0.05 * length(v1)));
+
+  vec2 inPrev, inNew;
+  float wPrev, wNew, trust;
+  const float still = patchDiff(p, p, inv);
+  if (max(both0, both1) > 0.3) {
+    /* seen in both frames: the pair of the guess that holds best (or of both, which then agree) */
+    const float a = both0 * both0, b = both1 * both1;
+    inPrev = (a * q0 + b * (q1 + v1)) / (a + b);
+    inNew = (a * (q0 + v0) + b * q1) / (a + b);
+    wPrev = wNew = 1.0;
+    trust = 1.0 - smoothstep(0.02, 0.10, patchDiff(inPrev, inNew, inv) - still);
+  } else {
+    /* seen in one frame only: that one */
+    inPrev = q0, inNew = q1;
+    wPrev = found0, wNew = found1;
+    trust = max(found0, found1);
+  }
+  /* where the two frames already agree there is nothing to move: following the noise of a still picture only adds it */
+  trust *= smoothstep(0.003, 0.010, still);
+  imageStore(outOffsets, at, vec4((inPrev - p) * inv, (inNew - p) * inv));
+  imageStore(outWeights, at, vec4(wPrev, wNew, trust, 1.0));
+}

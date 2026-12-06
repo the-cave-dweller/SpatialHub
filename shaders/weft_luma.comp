@@ -1,0 +1,29 @@
+#version 450
+/* Weft, pass 1: the newest real frame to luminance at the analysis ("flow") resolution.
+   The frame is box filtered over the reduction factor with bilinear taps, so a 4K frame and a 1080p one are analysed at
+   about the same size and cost. The colour bytes arrive as they were captured: `bgr` says which end the red is on. */
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D frame;
+layout(set = 0, binding = 4, r16f) uniform writeonly image2D outLuma;
+layout(push_constant) uniform Push {
+  ivec2 size;      /* of the luminance image */
+  ivec2 srcSize;   /* of the frame */
+  vec4 f;          /* x: 1 = the frame's bytes are B, G, R · 2 = not a picture but a depth map: its first channel as it is */
+} pc;
+
+void main() {
+  const ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+  if (at.x >= pc.size.x || at.y >= pc.size.y) return;
+  const vec2 ratio = vec2(pc.srcSize) / vec2(pc.size);
+  const int taps = clamp(int(ceil(max(ratio.x, ratio.y) * 0.5)), 1, 4);
+  const vec2 inv = 1.0 / vec2(pc.srcSize);
+  vec3 sum = vec3(0.0);
+  for (int j = 0; j < taps; j++)
+    for (int i = 0; i < taps; i++) {
+      const vec2 inside = (vec2(i, j) + 0.5) / float(taps);
+      sum += textureLod(frame, (vec2(at) + inside) * ratio * inv, 0.0).rgb;
+    }
+  sum /= float(taps * taps);
+  const vec3 weights = pc.f.x > 1.5 ? vec3(1.0, 0.0, 0.0) : pc.f.x > 0.5 ? vec3(0.114, 0.587, 0.299) : vec3(0.299, 0.587, 0.114);
+  imageStore(outLuma, at, vec4(dot(sum, weights), 0.0, 0.0, 1.0));
+}

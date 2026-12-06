@@ -2217,7 +2217,18 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const State::Fg &g = st_.fg;
   /* (v1.18) over a video: the videos' generation, which is the viewer's and not MAKO's */
   const bool deVideo = g.video;
-  const bool vale = deVideo || (g.mako && !g.exe.empty());
+  /* (2.6.17) Weft (weft.h) generates in the viewer, with or without MAKO: a game's menu no longer needs MAKO to come out */
+  const bool weft = deVideo ? g.videoModelo == 1 : g.modelo == 2;
+  const std::string weftName = std::string("Weft (") + idioma::tr("prueba") + ")";
+  /* on a CRT Weft fills to the refresh, always: the multiplier and the way of presenting are not there to choose */
+  const int weftTarget = !weft || g.fillRefresh ? 0 : std::max(0, std::min(2, deVideo ? g.videoObjetivo : g.objetivo));
+  const bool weftFills = weft && (g.fillRefresh || weftTarget != 0);
+  /* the row to choose it on the screens that are not a CRT (a video's is row 5, which over a game is the install button) */
+  auto targetRow = [&](auto &rows) {
+    if (weft && !g.fillRefresh)
+      rows.push_back({deVideo ? 5 : 3, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2"}, weftTarget});
+  };
+  const bool vale = deVideo || !g.exe.empty();
   struct Fila {
     int id;                    /* its row in fgOpc_ (aplicarFg's): 0 generation, 1 model, 2 multiplier */
     std::string rot;
@@ -2231,12 +2242,17 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   std::vector<Fila> filas;
   /* (1.98) nothing that depends on MAKO without it (Rodolfo: «que no haya multiplicador sin mako, no tiene sentido, que nada que dependa de mako
      este sin mako, solo con el»): the videos' generation is MAKO FG's, and a game's, MAKO's with something to generate with */
-  const bool generates = deVideo ? g.generador : g.mako && (g.generador || g.lsfg);
+  const bool makoGenerates = deVideo ? g.generador : g.mako && (g.generador || g.lsfg);
+  const bool generates = weft || makoGenerates;
   if (deVideo) {
     if (generates) {
       filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.videoPuesta ? 1 : 0});
-      filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, g.videoMult - 2});
+      if (!weftFills) filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, g.videoMult - 2});
     }
+    /* (2.6.17) who generates: MAKO FG (its host) or Weft; and, with Weft, how the viewer presents */
+    filas.push_back({1, idioma::tr("Modelo"), {"MAKO FG", weftName}, g.videoModelo == 1 ? 1 : 0});
+    targetRow(filas);
+    if (weft && !weftFills) filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.videoMailbox ? 1 : 0});
     /* (v1.18) and its upscaling (reescala.h; Rodolfo: «si se puede que tambien se puedan reescalar los videos desde
        aqui») */
     filas.push_back({3, idioma::tr("Reescalado"), {idioma::tr("Apagado"), idioma::tr("Encendido")}, g.reescala ? 1 : 0});
@@ -2244,13 +2260,17 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
        aqui tambien en los videos»): the Reescalado tab's. In grey without the upscaling: (v1.69) always there, because a row that
        comes out would move what is under the mouse */
     filas.push_back({4, idioma::tr("Resolución final"), {idioma::tr("Pantalla"), "1080p", "1440p", "4K", "6K", "8K"}, g.reescalaFinal});
-  } else if (generates) {
-    filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0});
-    if (g.lsfg) filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, g.modelo});
-    filas.push_back({2, idioma::tr("Multiplicador"), {"x0", "x2", "x3", "x4"}, g.puesta ? g.multiplicador - 1 : 0});   /* (v1.53) x0 = off, with MAKO in the game */
+  } else if (vale) {
+    if (generates) filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0});
+    /* (2.6.17) always there now: Weft is one more model, and the one there is without MAKO */
+    filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG", weftName}, g.modelo});
+    if (generates && !weftFills) filas.push_back({2, idioma::tr("Multiplicador"), {"x0", "x2", "x3", "x4"}, g.puesta ? g.multiplicador - 1 : 0});   /* (v1.53) x0 = off, with MAKO in the game */
+    /* (2.6.17) Weft has no flow or performance mode to choose: only how the viewer presents its frames */
+    targetRow(filas);
+    if (weft && !weftFills) filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.mailbox ? 1 : 0});
     /* (v1.48) the flow and the performance mode by hand again: the test that chose them took too long (Rodolfo: «el test de
        framegen tarda mucho, trae de vuelta las opciones manuales») */
-    {
+    if (!weft && generates) {
       static const int kFlow[4] = {50, 75, 85, 100};   /* aplicarFg's */
       int flow = 0;
       for (int k = 1; k < 4; k++)
@@ -2267,7 +2287,10 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
        consideres para hacerlo mas simple»): what is turned on or chosen here is left adaptive, and a fixed profile from
        elsewhere is said in the footer */
   }
-  auto disponible = [&](int id, size_t k) { return deVideo ? id != 4 || g.reescala : id != 1 || (k == 0 ? g.lsfg : g.generador); };
+  auto disponible = [&](int id, size_t k) {
+    if (deVideo) return id == 1 ? k == 1 || g.generador : id != 4 || g.reescala;
+    return id != 1 || k == 2 || (g.mako && (k == 0 ? g.lsfg : g.generador));
+  };
   /* the line below the rows: with a game, what was adjusted by itself; with a video, what its upscaling does */
   const std::string renglon = deVideo ? (g.reescala ? g.reescalaDicho : std::string()) : g.automatico;
   const bool renglonAuto = vale && !renglon.empty();
@@ -2280,12 +2303,18 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
      it without root (see mako.h); while downloading, the same button is the progress bar */
   const bool botonInstalar = !deVideo && g.mako && (!g.generador || g.instalando);
   std::string pie = g.aviso;
+  if (pie.empty() && weftTarget != 0)
+    pie = idioma::tr("Ritmo «Refresco»: Weft hace un cuadro para cada refresco de la pantalla (o para uno de cada dos), en su instante exacto, sea cual sea el ritmo del juego o del vídeo. La sincronización adaptativa sigue apagada, como en todo el 3D.");
+  if (pie.empty() && weftFills)
+    pie = idioma::tr("En esta pantalla (un CRT) Weft rellena hasta su refresco: cada refresco tiene su cuadro, el de verdad si le toca y si no uno generado para ese instante. No hay multiplicador que elegir.");
+  if (pie.empty() && weft)
+    pie = idioma::tr("Weft genera los cuadros en el visor, a partir de lo capturado: no necesita MAKO ni nada dentro del juego. Es una prueba: puede fallar en los bordes que se tapan y en los movimientos muy rápidos.");
   if (pie.empty() && deVideo && !generates)
     pie = idioma::tr("Para generar cuadros en los vídeos hace falta MAKO FG: se instala en la pestaña FG del panel. El reescalado es por shader (FSR 1).");
   if (pie.empty() && deVideo)
     pie = idioma::tr("Los cuadros los genera el visor entre cuadro y cuadro del vídeo (con Movie Mode, ninguno). El reescalado es por shader (FSR 1): sus ajustes, en la pestaña Reescalado del panel.");
   if (pie.empty()) {
-    if (!g.mako) pie = idioma::tr("MAKO no está instalado: la generación de cuadros es su capa de Vulkan (mako-render).");
+    if (!g.mako) pie = idioma::tr("MAKO no está instalado: sin él, los cuadros los puede generar Weft, en el visor.");
     else if (g.instalando)
       pie = idioma::tr("Bajando MAKO FG V1.24 de Hugging Face: cada archivo se comprueba (SHA-256) antes de ponerlo. No pide root.");
     else if (g.exe.empty()) pie = idioma::tr("Sin un juego debajo: la generación de cuadros va en el juego, no en el vídeo.");
@@ -2308,7 +2337,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     if (botonInstalar && !g.instalando)
       pie += std::string(" ") + idioma::tr("MAKO FG V1.24 es de uso no comercial (licencia CC BY-NC 4.0).");
   }
-  std::vector<std::string> title = renglones(idioma::tr(deVideo ? "VÍDEO · GENERACIÓN DE CUADROS Y REESCALADO" : "GENERACIÓN DE CUADROS · MAKO"), 11.0f, inner);
+  std::vector<std::string> title = renglones(idioma::tr(deVideo ? "VÍDEO · GENERACIÓN DE CUADROS Y REESCALADO" : weft ? "GENERACIÓN DE CUADROS · WEFT" : "GENERACIÓN DE CUADROS · MAKO"), 11.0f, inner);
   const std::vector<std::string> autoLines = renglonAuto ? renglones(renglon, tam, inner) : std::vector<std::string>();
   std::vector<std::string> lineasPie = renglones(pie, 11.5f, inner);
   float body = 14.0f + line * (float)title.size() + (g.exe.empty() ? 0.0f : line) + 10.0f;

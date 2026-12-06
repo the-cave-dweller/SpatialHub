@@ -579,7 +579,9 @@ public:
       float avance = 0.0f;        /* 0 to 1 */
       long megas = 19;            /* what it downloads, for the button */
       bool lsfg = false;          /* and Lossless Scaling's (its Lossless.dll in Steam) */
-      int modelo = 0;             /* the profile's: 0 = LSFG (lossless-scaling), 1 = MAKO FG (mako-fg) */
+      /* the profile's: 0 = LSFG (lossless-scaling), 1 = MAKO FG (mako-fg); (2.6.17) 2 = Weft, the viewer's own (weft.h), which is
+         not in MAKO's profile but in weft_profile.h, with its own switch, multiplier and way of presenting */
+      int modelo = 0;
       bool enJuego = false;       /* and its layer, loaded in the game */
       std::string exe;            /* the game's executable; empty = the 3D is not over a game */
       bool puesta = false;
@@ -595,6 +597,16 @@ public:
          in serve.conf. Before, MAKO's whole one came out in grey with «Sin un juego debajo» */
       bool video = false, videoPuesta = false;
       int videoMult = 2;
+      /* (2.6.17) the videos' engine (`fg_video_modelo` of serve.conf): 0 = MAKO FG, 1 = Weft; and how the viewer presents Weft's
+         frames over a video (`fg_video_presentacion`): FIFO or Mailbox */
+      int videoModelo = 0;
+      bool videoMailbox = false;
+      /* (2.6.17) this screen is a CRT (under 100 Hz, or 4:3): Weft fills to its refresh, always, and there is no multiplier or way
+         of presenting to choose (fg_pacing.h) */
+      bool fillRefresh = false;
+      /* (2.6.17) on the other screens, what Weft's output keeps to, if chosen (off by default): 0 = the multiplier, 1 = a frame
+         for each refresh of the screen, 2 = for one refresh in two. Over a game (weft_profile.h) and over a video (`fg_video_objetivo`) */
+      int objetivo = 0, videoObjetivo = 0;
       /* (v1.18) and the videos' upscaling (reescala.h; Rodolfo, with the menu over a video: «si se puede que tambien
          se puedan reescalar los videos desde aqui»): on or off, and what it is doing («1080p → 2160p») */
       bool reescala = false;

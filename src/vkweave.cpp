@@ -277,6 +277,13 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
   for (VkPresentModeKHR m : modes)
     if (m == VK_PRESENT_MODE_FIFO_KHR) haveFifo = true;
   if (!haveFifo && np) pm_ = modes[0];
+  /* (2.6.17) Mailbox, asked for with Weft's frame generation (setMailbox): only if the surface has it; if not, FIFO stays */
+  if (wantMailbox_) {
+    for (VkPresentModeKHR m : modes)
+      if (m == VK_PRESENT_MODE_MAILBOX_KHR) pm_ = m;
+    std::printf("[weft] the viewer presents in %s\n", pm_ == VK_PRESENT_MODE_MAILBOX_KHR ? "Mailbox" : "FIFO (the surface offers no Mailbox)");
+    std::fflush(stdout);
+  }
   /* ODYSSEYVK_SIN_VSYNC=1 (workshop, v0.71): drawing without waiting for the refresh, ONLY to measure how many frames per
      second the program gives when the panel does not hold it back. It is no good for looking at: without the panel's pace
      the weave breaks. */
@@ -355,7 +362,7 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
     }
   }
   std::printf("[vulkan] intercambio %ux%u · %u imágenes · %s · %s\n", ext_.width, ext_.height, n,
-              VkDev::vkFormatName(fmt_), pm_ == VK_PRESENT_MODE_FIFO_KHR ? "fifo" : "otro modo");
+              VkDev::vkFormatName(fmt_), pm_ == VK_PRESENT_MODE_FIFO_KHR ? "fifo" : pm_ == VK_PRESENT_MODE_MAILBOX_KHR ? "mailbox" : "otro modo");
   return true;
 }
 

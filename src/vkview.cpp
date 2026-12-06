@@ -82,6 +82,7 @@
 #include "mako.h"   /* (v1.18) MAKO's frame generation, from its menu */
 #include "efectos.h"   /* (v1.18) each game's ReShade effects */
 #include "fgvideo.h"   /* (v1.18) and the videos' one, inside the viewer */
+#include "weft_profile.h"   /* (2.6.17) Weft, the viewer's own generator, in each game */
 #include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
 #include "vkui.h"
 #include "gamepad.h"   /* (1.98) the controller opens the hub with its central button */
@@ -1778,7 +1779,28 @@ static std::map<std::string, std::string> clavesAdaptativa(int mult, float hz) {
 
 /* (v1.18) what the game's MAKO profile says, in the menu's state (see mako.h) */
 static void leerFg(Hud::State::Fg &g) {
-  if (!g.mako || g.exe.empty()) return;
+  if (g.exe.empty()) return;
+  /* (2.6.17) with Weft as this game's model (weft_profile.h) the menu shows Weft's own switch, multiplier and way of presenting,
+     and MAKO's profile is left alone */
+  {
+    weftprofile::Game w = weftprofile::of(g.exe);
+    if (w.selected && g.mako) {
+      const mako::Perfil theirs = mako::leer(g.exe);
+      if (theirs.existe && theirs.puesta) {   /* turned on from elsewhere (the panel, MAKO's own window): that is choosing MAKO again */
+        w.selected = false;
+        weftprofile::store(g.exe, w);
+        std::printf("[weft] %s · MAKO's frame generation was turned on from elsewhere: MAKO is this game's model again\n", g.exe.c_str());
+        std::fflush(stdout);
+      }
+    }
+    if (w.selected) {
+      g.modelo = 2, g.puesta = w.on, g.multiplicador = w.multiplier, g.mailbox = w.mailbox, g.objetivo = w.target, g.adaptativa = true;
+      g.automatico.clear();
+      return;
+    }
+    if (g.modelo == 2) g.modelo = 1, g.puesta = false;
+  }
+  if (!g.mako) return;
   const mako::Perfil p = mako::leer(g.exe);
   g.puesta = p.existe && p.puesta;
   g.multiplicador = std::max(2, std::min(4, p.multiplicador));
@@ -2016,7 +2038,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
   Hud::State::Fg &g = ui.hud.state().fg;
   /* row 5: the button to install MAKO FG (a game is not needed). `odysseyvk mako instalar`, apart: the viewer does not
      wait */
-  if (fila == 5) {
+  if (fila == 5 && !g.video) {
     if (!g.mako || g.generador || g.instalando) return;
     std::string err;
     if (mako::lanzarInstalacion(&err)) {
@@ -2043,6 +2065,17 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     } else if (fila == 2 && k <= 2) {
       bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video", std::to_string(k + 2), &err);
       if (bien) g.videoMult = k + 2, g.aviso = idioma::trf("Generación x{}", {std::to_string(k + 2)});
+    } else if (fila == 1 && k <= 1) {   /* (2.6.17) who generates: MAKO FG's host or Weft, in the viewer */
+      if (k == 0 && !g.generador) return;
+      bien = ajuste::fijarEnServeConf("fg_video_modelo", k == 1 ? "weft" : "mako", &err);
+      if (bien) g.videoModelo = k, g.aviso = k == 1 ? "Weft" : "MAKO FG";
+    } else if (fila == 6 && k <= 1) {   /* (2.6.17) and how the viewer presents Weft's frames */
+      bien = ajuste::fijarEnServeConf("fg_video_presentacion", k == 1 ? "mailbox" : "fifo", &err);
+      if (bien) g.videoMailbox = k == 1, g.aviso = k == 1 ? "Mailbox" : "FIFO";
+    } else if (fila == 5 && k <= 2) {   /* (2.6.17) what Weft's output keeps to: the multiplier, the screen's refresh or half of it */
+      static const char *kTarget[3] = {"multiplicador", "refresco", "mitad"};
+      bien = ajuste::fijarEnServeConf("fg_video_objetivo", kTarget[k], &err);
+      if (bien) g.videoObjetivo = k, g.aviso = idioma::tr(k == 0 ? "Multiplicador" : "Refresco") + std::string(k == 2 ? " / 2" : "");
     } else if (fila == 3 && k <= 1) {   /* (v1.18) the videos' upscaling */
       bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kUpscale : "reescalado", k == 1 ? "si" : "no", &err);
       if (bien) g.reescala = k == 1, g.aviso = idioma::tr(k == 1 ? "Reescalado encendido" : "Reescalado apagado"), g_reescala.tAjustes = -10.0;
@@ -2057,6 +2090,8 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     }
     if (!bien) g.aviso = idioma::trf("no se pudo guardar: {}", {err});
     std::printf("[fg-video] menu: %s%s\n",
+                fila == 5 ? (k == 0 ? "Weft keeps to the multiplier" : k == 1 ? "Weft fills to the refresh" : "Weft fills to half the refresh") :
+                fila == 6 ? (k == 1 ? "Weft presents in Mailbox" : "Weft presents in FIFO") : fila == 1 ? (k == 1 ? "model Weft" : "model MAKO FG") :
                 fila == 4 ? "resolucion final del reescalado" : fila == 3 ? (k == 1 ? "reescalado encendido" : "reescalado apagado") : fila == 0 ? (k == 1 ? "encendida" : "apagada") : ("x" + std::to_string(k + 2)).c_str(),
                 bien ? "" : (" · no se pudo guardar: " + err).c_str());
     std::fflush(stdout);
@@ -2064,7 +2099,62 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     ui.inputChanged = true;
     return;
   }
-  if (!g.mako || g.exe.empty()) return;
+  if (g.exe.empty()) return;
+  /* (2.6.17) Weft as this game's model (weft_profile.h): choosing it, its own rows while it is the model, and leaving it.
+     Choosing it turns MAKO's generation off in the game's profile and touches nothing else there; going back to LSFG or MAKO
+     FG leaves MAKO's generation as Weft's was (on or off) and goes on below, where the model is written as always */
+  bool weftLeft = false, weftWasOn = false;
+  if ((fila == 1 && k == 2) || g.modelo == 2) {
+    weftprofile::Game w = weftprofile::of(g.exe);
+    std::string said, logged;
+    if (fila == 1 && k == 2) {
+      if (g.modelo == 2) return;
+      w.selected = true, w.on = g.puesta, w.multiplier = std::max(2, std::min(4, g.multiplicador));
+      said = "Weft", logged = "chosen as this game's model";
+    } else if (fila == 1 && k <= 1) {
+      if (!g.mako || (k == 0 ? !g.lsfg : !g.generador)) return;
+      w.selected = false, weftLeft = true, weftWasOn = w.on;
+    } else if (fila == 0 && k <= 1) {
+      w.on = k == 1;
+      said = idioma::tr(k == 1 ? "Generación encendida" : "Generación apagada"), logged = k == 1 ? "on" : "off";
+    } else if (fila == 2 && k == 0) {
+      w.on = false;
+      said = logged = "x0";
+    } else if (fila == 2 && k <= 3) {
+      w.multiplier = k + 1, w.on = true;
+      said = logged = "x" + std::to_string(k + 1);
+    } else if (fila == 6 && k <= 1) {
+      w.mailbox = k == 1;
+      said = logged = k == 1 ? "Mailbox" : "FIFO";
+    } else if (fila == 3 && k <= 2) {   /* what its output keeps to: the multiplier, the screen's refresh or half of it */
+      w.target = k;
+      said = idioma::tr(k == 0 ? "Multiplicador" : "Refresco") + std::string(k == 2 ? " / 2" : "");
+      logged = k == 0 ? "keeps to the multiplier" : k == 1 ? "fills to the refresh" : "fills to half the refresh";
+    } else {
+      return;
+    }
+    if (!weftprofile::store(g.exe, w)) {
+      g.aviso = idioma::trf("no se pudo guardar: {}", {weftprofile::path()});
+      ui.inputChanged = true;
+      return;
+    }
+    g_fgVideoMirarYa = true;
+    if (!weftLeft) {
+      std::string err;
+      if (fila == 1 && g.mako) {
+        const mako::Perfil theirs = mako::leer(g.exe);
+        if (theirs.existe && theirs.puesta) mako::fijar(g.exe, {{"frame_generation_enabled", "false"}}, &err);
+      }
+      g.aviso = idioma::trf("{}: lo hace Weft, en el visor", {said});
+      std::printf("[weft] %s · %s · %s%s\n", g.exe.c_str(), logged.c_str(), weftprofile::path().c_str(),
+                  err.empty() ? "" : (" · MAKO did not take its generation off: " + err).c_str());
+      std::fflush(stdout);
+      leerFg(g);
+      ui.inputChanged = true;
+      return;
+    }
+  }
+  if (!g.mako) return;
   static const int kFlujo[4] = {50, 75, 85, 100};
   const int multAntes = g.multiplicador;
   std::map<std::string, std::string> c;
@@ -2086,6 +2176,11 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     if (k == 0 ? !g.lsfg : !g.generador) return;
     c["frame_generation_model"] = k == 0 ? "'lossless-scaling'" : "'mako-fg'";
     que = dicho = k == 0 ? "LSFG" : "MAKO FG";
+    if (weftLeft) {   /* (2.6.17) coming back from Weft: MAKO generates if Weft was generating */
+      c["frame_generation_enabled"] = weftWasOn ? "true" : "false";
+      if (weftWasOn)
+        for (const auto &kv : clavesAdaptativa(g.multiplicador, g.hzPantalla)) c[kv.first] = kv.second;
+    }
   } else if (fila == 2 && k == 0) {   /* (v1.53) x0: off, and the multiplier it had stays */
     c["frame_generation_enabled"] = "false";
     que = dicho = "x0";
@@ -2124,6 +2219,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
   std::string err;
   if (mako::fijar(g.exe, c, &err)) {
     if (fila == 0 || fila == 2) fgmem::store(g.exe, fila == 0 ? k == 1 : k > 0);   /* (v1.49) this game remembers it */
+    if (weftLeft) fgmem::store(g.exe, weftWasOn);
     g.aviso = !g.enJuego ? idioma::trf("{}: guardado; se aplicará cuando MAKO esté en el juego", {dicho})
               : alReabrir ? idioma::trf("{}: guardado; vale al volver a abrir el juego", {dicho})
                           : idioma::trf("{}: guardado en el perfil de MAKO de {}", {dicho, g.exe});
@@ -4486,21 +4582,30 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   int fgVideoMult = 0;
   bool fgVideoRoto = false;
   double fgVideoMirado = -10.0;
-  /* a new real frame (the one that just entered the lattice), to MAKO FG */
+  /* (2.6.17) who generates: MAKO FG's host (videos only) or Weft (weft.h), which also goes over a game when it is that game's
+     model (weft_profile.h); and whether the viewer presents Weft's frames in Mailbox (fg_pacing.h) */
+  FgVideo::Engine fgEngine = FgVideo::Engine::Mako;
+  bool fgOverGame = false, fgMailbox = false;
+  /* (2.6.17) on a CRT (a screen under 100 Hz, or a 4:3 one) Weft fills to the refresh, always: a frame for each refresh, made
+     for its moment, and no multiplier (fg_pacing.h, Filler). Rodolfo: «eso siempre en CRT» */
+  bool fgFill = false;
+  int fgEvery = 1;   /* filling: a frame for each refresh, or for one in two (the target chosen on a screen that is not a CRT) */
+  /* a new real frame (the one that just entered the lattice), to MAKO FG or to Weft */
   auto fgVideoReal = [&](VkFormat formato, frame_trace::Capture capture = {}) {
-    if (fgVideoMult < 2 || fgVideoRoto || !seguroNoJuego(ui)) return;
+    if (fgVideoMult < 2 || fgVideoRoto || !(fgOverGame ? sobreJuego(ui) : seguroNoJuego(ui))) return;
     std::string efg;
     const VkImg *real = wv.fuenteReal();
     /* (v1.78) with ShaderBeam by itself, room for the ones made to measure (haz::madeTimes) */
     const bool byItself = wv.hazEncendido() && wv.hazAjustes().porSiSolo();
-    bool bien = real && fgVideo.preparar(dev, real->w, real->h, fgVideoMult, formato, &efg, byItself ? haz::kMostMade : 0);
+    bool bien = real && fgVideo.preparar(dev, real->w, real->h, fgVideoMult, formato, &efg, byItself ? haz::kMostMade : 0, fgEngine, fgFill);
     const std::vector<float> made = wv.hazPuesto() && byItself && wv.hazDrive().made ? haz::madeTimes(wv.hazDrive().into, wv.hazDrive().each) : std::vector<float>();
     if (bien) bien = fgVideo.nuevoReal(*real, glfwGetTime(), &efg, made.empty() ? nullptr : &made, capture);
     if (!bien) {
       fgVideoRoto = true;
       fgVideo.cerrar();
       wv.setFuenteGenerada(VK_NULL_HANDLE);
-      std::printf("[fg-video] apagada para esta sesion: %s\n", efg.c_str());
+      if (fgEngine == FgVideo::Engine::Weft) std::printf("[weft] off for this session: %s\n", efg.c_str());
+      else std::printf("[fg-video] off for this session: %s\n", efg.c_str());
       std::fflush(stdout);
     }
   };
@@ -8566,15 +8671,51 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (v1.18) with ShaderBeam on in the videos the generation goes on (Rodolfo: «si funciona la generacion en el video
            con shaderbeam que siga ahi, pero solo si funciona»): what is needed is that the generated frame, like the real
            one, only changes when a CRT refresh begins (below, where the view is chosen) */
-        const int quiere = activa && seguroNoJuego(ui) && !ui.peli ? m : 0;
-        if (quiere != fgVideoMult) {
-          std::printf("[fg-video] %s\n", quiere ? ("x" + std::to_string(quiere)).c_str() : "apagada");
-          std::fflush(stdout);
-          fgVideoMult = quiere;
-          fgVideoRoto = false;
-          if (!quiere) fgVideo.cerrar(), wv.setFuenteGenerada(VK_NULL_HANDLE);
+        int quiere = activa && seguroNoJuego(ui) && !ui.peli ? m : 0;
+        /* (2.6.17) the engine: over a video, `fg_video_modelo` (mako | weft) and `fg_video_presentacion` (fifo | mailbox) of
+           serve.conf; over a game, Weft if it is that game's model and is on there (weft_profile.h) */
+        const auto vm = sc.find("fg_video_modelo"), vp = sc.find("fg_video_presentacion");
+        FgVideo::Engine engine = vm != sc.end() && vm->second == "weft" ? FgVideo::Engine::Weft : FgVideo::Engine::Mako;
+        bool mailbox = vp != sc.end() && vp->second == "mailbox", overGame = false;
+        const auto vo = sc.find("fg_video_objetivo");
+        int target = vo == sc.end() ? 0 : vo->second == "refresco" ? 1 : vo->second == "mitad" ? 2 : 0;
+        {
+          Hud::State::Fg &fgV = ui.hud.state().fg;
+          const int model = engine == FgVideo::Engine::Weft ? 1 : 0;
+          if (fgV.videoModelo != model || fgV.videoMailbox != mailbox || fgV.videoObjetivo != target)
+            fgV.videoModelo = model, fgV.videoMailbox = mailbox, fgV.videoObjetivo = target, ui.inputChanged = true;
         }
+        if (sobreJuego(ui)) {
+          const weftprofile::Game w = weftprofile::of(ui.hud.state().fg.exe);
+          quiere = 0, target = 0;
+          if (w.selected && w.on) quiere = w.multiplier, engine = FgVideo::Engine::Weft, mailbox = w.mailbox, target = w.target, overGame = true;
+        }
+        /* (2.6.17) a CRT gets its frames filled to the refresh, whatever the multiplier chosen; ShaderBeam, which draws a CRT on
+           another kind of screen, keeps its own places */
+        const bool crt = fgpacing::fillsToRefresh(W, H, g_hzPanel);
+        /* (2.6.17) and on the other screens, if it was chosen as what the output keeps to: the refresh, or half of it */
+        const bool fill = engine == FgVideo::Engine::Weft && (crt || target != 0) && !wv.hazEncendido();
+        const int every = !crt && target == 2 ? 2 : 1;
+        if (Hud::State::Fg &fgV = ui.hud.state().fg; fgV.fillRefresh != fgpacing::fillsToRefresh(W, H, g_hzPanel))
+          fgV.fillRefresh = !fgV.fillRefresh, ui.inputChanged = true;
+        if (quiere != fgVideoMult || (quiere && (engine != fgEngine || overGame != fgOverGame || fill != fgFill || every != fgEvery))) {
+          if (engine == FgVideo::Engine::Weft && quiere && fill)
+            std::printf("[weft] filling to %s (%.2f Hz, %dx%d%s) over %s, presenting in FIFO\n", every == 2 ? "half the refresh" : "the refresh", g_hzPanel,
+                        W, H, crt ? ", a CRT: always" : "", overGame ? ("the game " + ui.hud.state().fg.exe).c_str() : "a video");
+          else if (engine == FgVideo::Engine::Weft && quiere)
+            std::printf("[weft] x%d over %s, presenting in %s\n", quiere, overGame ? ("the game " + ui.hud.state().fg.exe).c_str() : "a video",
+                        mailbox ? "Mailbox" : "FIFO");
+          else
+            std::printf("[fg-video] %s\n", quiere ? ("x" + std::to_string(quiere)).c_str() : "apagada");
+          std::fflush(stdout);
+          if (!quiere || engine != fgEngine || fill != fgFill) fgVideo.cerrar(), wv.setFuenteGenerada(VK_NULL_HANDLE);
+          fgVideoMult = quiere, fgEngine = engine, fgOverGame = overGame, fgFill = fill, fgEvery = every;
+          fgVideoRoto = false;
+        }
+        fgMailbox = quiere && engine == FgVideo::Engine::Weft && mailbox && !fill;   /* a CRT, in FIFO: a frame out of its refresh is judder */
       }
+      /* (2.6.17) Mailbox only while Weft is generating and without ShaderBeam, whose passes are counted by refresh: FIFO */
+      wv.setMailbox(fgMailbox && fgVideo.abierto() && fgVideo.engine() == FgVideo::Engine::Weft && !wv.hazEncendido());
       if (!fgVideo.abierto()) g_genVideoPorSeg = 0.0f;
       if (fgVideo.abierto()) {
         bool cambio = false;
@@ -8592,7 +8733,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (v1.78) made to measure: each CRT refresh since the frame was taken, its own; after the last, the real one */
         static double madeFrom = 0.0;
         if (wv.hazPuesto() && wv.hazTomaCuadro()) batch = newSource, madeFrom = wv.hazDrive().into;
-        if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && wv.hazDrive().made) {
+        if (fgVideo.fills()) {
+          /* (2.6.17) Weft on a CRT: this refresh's frame, made now for its moment */
+          vistaFg = fgVideo.vistaRefresh(now, g_hzPanel, &cambio, fgEvery);
+        } else if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && wv.hazDrive().made) {
           if (wv.hazNuevoCiclo()) vistaFg = batch ? fgVideo.vistaEn(haz::madePlace(wv.hazDrive().into, madeFrom, wv.hazDrive().each), &cambio) : VK_NULL_HANDLE;
         } else if (byPlace) {
           if (wv.hazNuevoCiclo()) vistaFg = batch ? fgVideo.vistaEn((size_t)(wv.hazBeam().place / std::max(1, g_haz.beat.flashes)), &cambio) : VK_NULL_HANDLE;
@@ -8600,7 +8744,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           /* (v1.71) as many frames as refreshes (60 by 2 at 119.88): the batch is dated a moment after this turn's `now`, and by that moment each
              one missed its refresh (simulated: 62 pictures a second of 120). Half a refresh ahead, each one has its own */
           const bool onePer = wv.hazEncendido() && wv.hazAjustes().porSiSolo() && g_haz.beat.needless && g_hzPanel > 30.0;
-          vistaFg = fgVideo.vista(now + (onePer ? 0.5 / g_hzPanel : 0.0), &cambio);
+          /* (2.6.17) Weft's frames, always to the refresh nearest to each (fg_pacing.h): the screen may be the 75 Hz one, where
+             the frames are not a divisor of the refreshes. MAKO FG's keep the pace they had */
+          vistaFg = fgVideo.vista(fgpacing::lookAt(wv.mailbox() ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo, now, g_hzPanel,
+                                                   onePer || fgVideo.engine() == FgVideo::Engine::Weft),
+                                  &cambio);
         }
         const VkImageView vg = vistaFg;
 #ifdef HAVE_CAPTURE
@@ -9892,7 +10040,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             {
               static std::string watched;
               static bool was = false;
-              if (fg.mako && !fg.exe.empty() && fg.exe == watched && fg.puesta != was && g_hazPedido != 1 && fgmem::heldByBeam().empty() &&
+              if (fg.mako && fg.modelo != 2 && !fg.exe.empty() && fg.exe == watched && fg.puesta != was && g_hazPedido != 1 && fgmem::heldByBeam().empty() &&
                   mako::leer(fg.exe).existe)
                 fgmem::store(fg.exe, fg.puesta);
               watched = fg.exe, was = fg.puesta;
@@ -9961,7 +10109,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               }
             };
             std::string errH;
-            if (g_hazPedido == 1 && fg.mako && !fg.exe.empty() && fg.puesta) {
+            if (g_hazPedido == 1 && fg.mako && fg.modelo != 2 && !fg.exe.empty() && fg.puesta) {
               if (mako::fijar(fg.exe, {{"frame_generation_enabled", "false"}}, &errH)) {
                 fg.puesta = false;
                 apunta(fg.exe);
@@ -11383,6 +11531,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       peliAntes = ui.peli;
       if (dibujar) ojoDibujado = ui.ojoBase, ultimoDibujo = now;
     }
+    /* (2.6.17) Mailbox (Weft's frames, fg_pacing.h): the present call does not wait for the refresh, so the loop keeps the pace:
+       one picture per refresh at most. A picture held back is owed, and drawn in the first turn that may */
+    static bool mailboxOwed = false;
+    if (mailboxOwed && wv.mailbox()) dibujar = true;
     // The compositor stays in view until the first captured image can cover the output.
     if ((opts.desktop || waitingForOptics) && !wv.fuenteReal()) dibujar = false;
 #ifdef HAVE_CAPTURE
@@ -11392,9 +11544,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (!desktopImageReady || !desktopMapReady || desk.misplaced(x, y, width, height)) dibujar = false;
     }
 #endif
+    if (!wv.mailbox()) mailboxOwed = false;
+    else if (dibujar && ultimoPresente > 0.0 && now < fgpacing::nextTurn(ultimoPresente, g_hzPanel)) mailboxOwed = true, dibujar = false;
+    else if (dibujar) mailboxOwed = false;
     if (!dibujar) {
       /* nothing new: a short turn without drawing (the video's frames, the mouse and the camera keep being looked at) */
-      std::this_thread::sleep_for(std::chrono::microseconds(1500));
+      std::this_thread::sleep_for(std::chrono::microseconds(mailboxOwed ? 400 : 1500));
       continue;
     }
     ultimoPresente = now;

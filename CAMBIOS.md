@@ -3,6 +3,16 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.6.17 · Weft, generación de cuadros propia (prueba)
+
+- Nuevo modelo de generación de cuadros, **Weft (prueba)**, junto a LSFG y MAKO FG en el menú del borde derecho. Lo hace el propio visor con lo que captura: no necesita MAKO ni nada dentro del juego, así que también vale para los juegos y es el que podrá ir en Windows.
+- Se elige por juego y se recuerda, con su interruptor, su multiplicador (x2 a x4) y su presentación (FIFO o Mailbox). Al elegirlo, la generación de MAKO de ese juego se apaga para que no generen los dos a la vez; al volver a LSFG o MAKO FG, MAKO queda como estaba Weft.
+- En los vídeos, la fila «Modelo» deja elegir entre MAKO FG y Weft. Con Weft los vídeos generan cuadros aunque MAKO FG no esté instalado.
+- En un CRT (una pantalla 4:3 o de menos de 100 Hz) Weft rellena siempre hasta el refresco: cada refresco tiene su cuadro, el de verdad si le toca y si no uno generado para ese instante, venga el juego a 30, 37,5, 45 o 60. Ahí no hay multiplicador que elegir y se presenta en FIFO.
+- En las demás pantallas, «Ritmo de salida» deja elegir lo mismo si se quiere: un cuadro para cada refresco, o para uno de cada dos. De fábrica sigue el multiplicador. La sincronización adaptativa sigue apagada durante el 3D.
+- ShaderBeam sigue colocando cada cuadro en su refresco, también con Weft.
+- Es una prueba: puede fallar en los bordes que se tapan y con objetos pequeños muy rápidos. Sus medidas están en `tools/weft_test.cpp` (calidad contra el cuadro de verdad, milisegundos por cuadro y el reparto de cuadros por refresco).
+
 ## Versión 2.6.15 · Lanzador circular y animaciones del mando
 
 - En el lanzador circular (botón central del mando), cada botón brilla por fuera a medida que acercas el stick derecho, y el elegido es el que más brilla. A medio camino entre dos botones brillan los dos.

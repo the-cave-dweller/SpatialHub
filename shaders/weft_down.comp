@@ -1,0 +1,23 @@
+#version 450
+/* Weft, pass 2: one level of the luminance pyramid, half the size of the one before.
+   Four bilinear taps half a texel apart: a small tent filter, smoother than a plain 2x2 box, which keeps the block
+   matching of the coarse levels from locking on aliasing. */
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D finer;
+layout(set = 0, binding = 4, r16f) uniform writeonly image2D outLuma;
+layout(push_constant) uniform Push {
+  ivec2 size;
+  ivec2 srcSize;
+  vec4 f;
+} pc;
+
+void main() {
+  const ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+  if (at.x >= pc.size.x || at.y >= pc.size.y) return;
+  const vec2 inv = 1.0 / vec2(pc.size);
+  const vec2 uv = (vec2(at) + 0.5) * inv;
+  const vec2 d = 0.25 * inv;
+  float sum = textureLod(finer, uv + vec2(-d.x, -d.y), 0.0).r + textureLod(finer, uv + vec2(d.x, -d.y), 0.0).r +
+              textureLod(finer, uv + vec2(-d.x, d.y), 0.0).r + textureLod(finer, uv + vec2(d.x, d.y), 0.0).r;
+  imageStore(outLuma, at, vec4(sum * 0.25, 0.0, 0.0, 1.0));
+}

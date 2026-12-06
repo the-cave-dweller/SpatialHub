@@ -264,6 +264,15 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     f12.timelineSemaphore = hay.timelineSemaphore;
   }
   f13.pNext = &f12;
+  /* (2.6.17) R16F written from a compute shader: Weft's luminance pyramid (weft.h). Every desktop card has it */
+  VkPhysicalDeviceFeatures2 core{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+  {
+    VkPhysicalDeviceFeatures have{};
+    vkGetPhysicalDeviceFeatures(phys_, &have);
+    core.features.shaderStorageImageExtendedFormats = have.shaderStorageImageExtendedFormats;
+    storageExtendedFormats_ = have.shaderStorageImageExtendedFormats == VK_TRUE;
+  }
+  f12.pNext = &core;
 
   /* Queue priority (experimental branch, stutters in Cyberpunk 26 Nov): with the game filling the card, our frames waited
      in line behind its own for 15-23 ms when presenting. With high priority the card puts the viewer's frame first, as

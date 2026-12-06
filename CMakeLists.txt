@@ -116,6 +116,14 @@ set(SP_FILES
   "card.vert|cardVertSpv"
   "card.frag|cardFragSpv"
   "efx_prof.frag|efxProfFragSpv"
+  # Weft, our own frame generation (src/weft.h): compute shaders
+  "weft_luma.comp|weftLumaCompSpv"
+  "weft_down.comp|weftDownCompSpv"
+  "weft_search.comp|weftSearchCompSpv"
+  "weft_median.comp|weftMedianCompSpv"
+  "weft_fill.comp|weftFillCompSpv"
+  "weft_project.comp|weftProjectCompSpv"
+  "weft_compose.comp|weftComposeCompSpv"
 )
 set(SP_GEN "")
 foreach(entry ${SP_FILES})
@@ -346,6 +354,7 @@ add_executable(odysseyvk
   src/mako.cpp
   src/mako_instalar.cpp
   src/fgvideo.cpp
+  src/weft.cpp
   src/integraciones.cpp
   src/stores.cpp
   src/accounts.cpp
@@ -615,3 +624,11 @@ install(FILES assets/screentest/bars.png assets/screentest/letters.png assets/sc
 if(EXISTS "${CMAKE_SOURCE_DIR}/modelos/face_detection_yunet_2023mar.onnx")
   install(FILES modelos/face_detection_yunet_2023mar.onnx DESTINATION share/odysseyvk/modelos)
 endif()
+
+# Weft's test without a window (tools/weft_test.cpp): built on request, `ninja weft_test`
+# it also drives FgVideo (src/fgvideo.h) as the viewer does, on a device made by VkDev with no surface
+add_executable(weft_test EXCLUDE_FROM_ALL tools/weft_test.cpp src/weft.cpp src/fgvideo.cpp src/vkdev.cpp src/mako.cpp src/util.cpp)
+set_target_properties(weft_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_dependencies(weft_test shaders)
+target_include_directories(weft_test PRIVATE src ${SP_DIR} ${VULKAN_INCLUDE_DIRS})
+target_link_libraries(weft_test PRIVATE ${VULKAN_LIBRARIES})

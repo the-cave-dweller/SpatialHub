@@ -19,9 +19,17 @@
 
    Independent of games: it only opens with 3D over something that is not a game; its mako-fg-host is not any game's;
    nothing goes to the Steam line or the layer. If anything fails, it is turned off for the session and 3D goes on with the
-   real frames. */
+   real frames.
+
+   (2.6.17) A second engine behind the same ring, plan and views: Weft (weft.h), our own interpolator, as compute shaders on
+   the viewer's own device and queue. No host, no exported memory and no semaphore: the real frame is copied to one of two
+   images of ours, the analysis and the generated frames are recorded in the same command buffer and copied to the ring,
+   and whatever is drawn later on the queue comes after them. With Weft it also runs over games (weft_profile.h), since it
+   needs nothing inside them. The moments each frame is shown at are in fg_pacing.h, for both engines. */
 #include "vkdev.h"
 #include "frame_trace.h"
+#include "fg_pacing.h"
+#include "weft.h"
 
 #include <string>
 #include <vector>
@@ -37,9 +45,21 @@ public:
   /* `formato`: the source's (B8G8R8A8 for the capture, R8G8B8A8 for the CPU upload): the ring has the same one, because the
      bytes go through the host's RGBA8 images as they are */
   /* `most`: (v1.78) room for so many generated per real one, whatever the multiplier (those made to measure for ShaderBeam, haz_clock.h) */
-  bool preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std::string *err, int most = 0);
+  enum class Engine { Mako, Weft };
+  /* `fill`: (2.6.17) Weft filling to the refresh, what a CRT gets (fg_pacing.h, Filler): no batches and no multiplier, a frame
+     for each refresh of the screen, asked for with vistaRefresh */
+  bool preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std::string *err, int most = 0, Engine engine = Engine::Mako,
+                bool fill = false);
+  bool fills() const { return fill_; }
+  /* filling: where in the source the last frame made stands, in source frames since this was opened (tools/weft_test.cpp) */
+  double fillPlace() const { return fillPlace_; }
+  /* filling to the refresh: the frame of the refresh the turn at `ahora` draws, made now for its exact moment (the real frame
+     as it is if it falls on the refresh). VK_NULL_HANDLE = the source is as fast as the screen, or not known yet: the real ones */
+  /* `every`: a frame for each refresh, or for one in so many (2 = half the screen's rate) */
+  VkImageView vistaRefresh(double ahora, double refreshHz, bool *cambio, int every = 1);
   void cerrar();
-  bool abierto() const { return ctx_ >= 0; }
+  bool abierto() const { return ctx_ >= 0 || weft_.ready(); }
+  Engine engine() const { return engine_; }
   int multiplicador() const { return mult_; }
   int room() const { return (int)n_; }   /* (v1.78) how many can be generated per real one */
 
@@ -78,6 +98,17 @@ private:
   };
   bool crearExportada(Img &im, VkImageUsageFlags uso, int *fd, std::string *err);
   bool crearAnillo(Img &im, std::string *err);
+  bool createOwn(Img &im, VkFormat format, VkImageUsageFlags usage, const char *what, std::string *err);
+  bool openWeft(std::string *err);
+  bool newRealWeft(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times, frame_trace::Capture capture);
+  bool newRealFill(const VkImg &src, double ahora, std::string *err);
+  VkCommandBuffer beginOwn(size_t *k, std::string *err);
+  bool submitOwn(size_t k, std::string *err);
+  void recordCopy(VkCommandBuffer cb, VkImage from, VkImage to);
+  void recordPromote(VkCommandBuffer cb);   /* the waiting frame to the engine: its input and its analysis */
+  VkImageView viewOf(const fgpacing::Slot &slot) const {
+    return slot.frame < 0 || (size_t)slot.frame >= batch_.size() ? VK_NULL_HANDLE : batch_[(size_t)slot.frame];
+  }
   void destruir(Img &im);
   bool bring(size_t i, std::string *err);   /* (v1.78) generated one number i of the batch, from the host to the ring, if it is not there yet */
   bool enviar(size_t k, uint64_t espera, uint64_t senal, std::string *err);   /* buffer k of cbs_, with its fence */
@@ -107,7 +138,14 @@ private:
   frame_trace::Capture traceInput_;
   size_t anilloSig_ = 0;
   /* the plan: when to show each generated one of the last batch, and then the real one */
-  std::vector<std::pair<double, VkImageView>> plan_;
+  std::vector<fgpacing::Slot> plan_;
+  std::vector<VkImageView> batch_;   /* the ring views of the last batch's generated ones, by their number */
+  Engine engine_ = Engine::Mako;
+  Weft weft_;
+  bool fill_ = false;
+  fgpacing::Filler filler_;
+  double fillPlace_ = 0.0;
+  Img waiting_;   /* filling: the real frame taken while the picture is still inside the pair before it */
   VkImageView ultimaVista_ = VK_NULL_HANDLE;
   double ultimoReal_ = -1.0, intervalo_ = 1.0 / 24.0;
   long reales_ = 0, generadosVistos_ = 0;

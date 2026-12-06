@@ -1,0 +1,807 @@
+/* Test of Weft (src/weft.h) without a window: it only computes on the card and reads the result back.
+   What it measures: the milliseconds each real frame's analysis and each generated frame take, and how close the generated
+   middle frame is to the real one that was left out (PSNR over R, G, B and SSIM over luminance), next to the plain blend of
+   the two neighbours, which is what there is without a flow.
+
+     weft_test synth WIDTH HEIGHT OUTDIR
+         a drawn scene: a textured background that pans, a textured disc and a small fast square crossing it the other way
+         (what they cover and uncover), and a still bar on top, like a game's HUD
+     weft_test clip RAWDIR FRAMES WIDTH HEIGHT OUTDIR [SAVE_FROM SAVE_COUNT]
+         RAWDIR/001.rgba, 002.rgba...: every even frame is left out and generated from its two neighbours
+     weft_test compare WIDTH HEIGHT A.rgba B.rgba
+         the two measures between two frames (to measure another generator's output with the same ruler)
+     weft_test png WIDTH HEIGHT FILE.rgba...
+         each raw frame as FILE.png next to it (another generator's output, to look at it)
+     weft_test viewer WIDTH HEIGHT [HZ FPS]
+         FgVideo with Weft as the viewer drives it (src/fgvideo.h), on a device made by VkDev with no window: first in batches
+         (x2: the frame halfway, against the true one), then filling to the refresh of a screen of HZ (75) from a source of FPS
+         (30): the frame FgVideo gives for every refresh, against the drawn scene at that very moment
+     weft_test pacing
+         no card: the moments each generated frame is shown at (src/fg_pacing.h, what FgVideo follows), against a simulated
+         screen presenting in FIFO and in Mailbox, for several sources, multipliers and refreshes. It fails if a picture
+         ever goes back in time or stalls
+   OUTDIR gets a, b, truth, own and blend of the saved frames (.rgba and .png) and flow.png, the flow Weft measured (the
+   colour is the direction, its strength the speed).
+   CARD=name picks the card (a part of its name; by default the first discrete one). WEFT_ROWS, WEFT_LEVEL, WEFT_POLISH,
+   WEFT_SEEDS=0 (the narrow seeds) and WEFT_FILL=0 (no filling) are Weft::Options. WEFT_DEPTH=1 gives Weft the drawn scene's
+   depth maps (synth only): the filling is then guided by depth, and the generated frame's depth map is measured against
+   the true one. */
+#include "../src/weft.h"
+#include "../src/fg_pacing.h"
+#include "../src/fgvideo.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <string>
+#include <vector>
+
+/* mako.cpp, which fgvideo.cpp needs for MAKO FG's host, words its errors through the interface's language: here, as they are */
+namespace idioma {
+const char *tr(const char *text) { return text; }
+}  // namespace idioma
+
+namespace {
+[[noreturn]] void die(const std::string &m) {
+  std::fprintf(stderr, "ERROR: %s\n", m.c_str());
+  std::exit(1);
+}
+#define VK(x)                                                                       \
+  do {                                                                              \
+    VkResult r_ = (x);                                                              \
+    if (r_ != VK_SUCCESS) die(std::string(#x) + " = " + std::to_string((int)r_)); \
+  } while (0)
+
+double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+using Frame = std::vector<uint8_t>;
+
+/* ---- the two measures ---- */
+double psnr(const Frame &a, const Frame &b) {
+  double sum = 0.0;
+  size_t n = 0;
+  for (size_t i = 0; i + 3 < a.size(); i += 4)
+    for (int c = 0; c < 3; c++) {
+      const double d = (double)a[i + c] - (double)b[i + c];
+      sum += d * d, n++;
+    }
+  const double mse = sum / (double)std::max<size_t>(n, 1);
+  return mse <= 1e-9 ? 99.0 : 10.0 * std::log10(255.0 * 255.0 / mse);
+}
+double ssim(const Frame &a, const Frame &b, int w, int h) {
+  std::vector<float> la((size_t)w * h), lb((size_t)w * h);
+  for (size_t i = 0; i < la.size(); i++) {
+    la[i] = 0.299f * a[i * 4] + 0.587f * a[i * 4 + 1] + 0.114f * a[i * 4 + 2];
+    lb[i] = 0.299f * b[i * 4] + 0.587f * b[i * 4 + 1] + 0.114f * b[i * 4 + 2];
+  }
+  const double c1 = 6.5025, c2 = 58.5225;
+  double total = 0.0;
+  long windows = 0;
+  for (int y = 0; y + 8 <= h; y += 4)
+    for (int x = 0; x + 8 <= w; x += 4) {
+      double ma = 0, mb = 0, saa = 0, sbb = 0, sab = 0;
+      for (int j = 0; j < 8; j++)
+        for (int i = 0; i < 8; i++) {
+          const double p = la[(size_t)(y + j) * w + x + i], q = lb[(size_t)(y + j) * w + x + i];
+          ma += p, mb += q, saa += p * p, sbb += q * q, sab += p * q;
+        }
+      ma /= 64, mb /= 64;
+      const double va = saa / 64 - ma * ma, vb = sbb / 64 - mb * mb, cov = sab / 64 - ma * mb;
+      total += ((2 * ma * mb + c1) * (2 * cov + c2)) / ((ma * ma + mb * mb + c1) * (va + vb + c2));
+      windows++;
+    }
+  return total / (double)std::max(windows, 1L);
+}
+
+Frame load(const std::string &path, int w, int h) {
+  Frame f((size_t)w * h * 4);
+  std::ifstream in(path, std::ios::binary);
+  if (!in || !in.read((char *)f.data(), (std::streamsize)f.size())) die("cannot read " + path);
+  return f;
+}
+void save(const std::string &path, const Frame &f) {
+  std::ofstream out(path, std::ios::binary);
+  out.write((const char *)f.data(), (std::streamsize)f.size());
+}
+/* a PNG with no compression (stored deflate blocks): nothing to link, and these are only looked at */
+void savePng(const std::string &path, const uint8_t *rgba, int w, int h) {
+  static uint32_t table[256];
+  if (!table[1])
+    for (uint32_t i = 0; i < 256; i++) {
+      uint32_t c = i;
+      for (int k = 0; k < 8; k++) c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
+      table[i] = c;
+    }
+  std::vector<uint8_t> raw;
+  raw.reserve((size_t)h * ((size_t)w * 3 + 1));
+  for (int y = 0; y < h; y++) {
+    raw.push_back(0);
+    for (int x = 0; x < w; x++) raw.insert(raw.end(), rgba + ((size_t)y * w + x) * 4, rgba + ((size_t)y * w + x) * 4 + 3);
+  }
+  std::vector<uint8_t> z = {0x78, 0x01};
+  uint32_t s1 = 1, s2 = 0;
+  for (size_t at = 0; at < raw.size();) {
+    const size_t n = std::min<size_t>(65535, raw.size() - at);
+    const uint8_t header[5] = {(uint8_t)(at + n == raw.size()), (uint8_t)n, (uint8_t)(n >> 8), (uint8_t)~n, (uint8_t)(~n >> 8)};
+    z.insert(z.end(), header, header + 5);
+    z.insert(z.end(), raw.begin() + (long)at, raw.begin() + (long)(at + n));
+    for (size_t i = at; i < at + n; i++) s1 = (s1 + raw[i]) % 65521, s2 = (s2 + s1) % 65521;
+    at += n;
+  }
+  const uint32_t adler = (s2 << 16) | s1;
+  for (int i = 3; i >= 0; i--) z.push_back((uint8_t)(adler >> (i * 8)));
+  std::ofstream out(path, std::ios::binary);
+  auto chunk = [&](const char *type, const std::vector<uint8_t> &data) {
+    std::vector<uint8_t> c(type, type + 4);
+    c.insert(c.end(), data.begin(), data.end());
+    uint32_t crc = 0xffffffffu;
+    for (uint8_t b : c) crc = table[(crc ^ b) & 0xff] ^ (crc >> 8);
+    crc = ~crc;
+    const uint32_t n = (uint32_t)data.size();
+    const uint8_t length[4] = {(uint8_t)(n >> 24), (uint8_t)(n >> 16), (uint8_t)(n >> 8), (uint8_t)n};
+    const uint8_t sum[4] = {(uint8_t)(crc >> 24), (uint8_t)(crc >> 16), (uint8_t)(crc >> 8), (uint8_t)crc};
+    out.write((const char *)length, 4), out.write((const char *)c.data(), (std::streamsize)c.size()), out.write((const char *)sum, 4);
+  };
+  out.write("\x89PNG\r\n\x1a\n", 8);
+  chunk("IHDR", {(uint8_t)(w >> 24), (uint8_t)(w >> 16), (uint8_t)(w >> 8), (uint8_t)w, (uint8_t)(h >> 24), (uint8_t)(h >> 16), (uint8_t)(h >> 8),
+                 (uint8_t)h, 8, 2, 0, 0, 0});
+  chunk("IDAT", z);
+  chunk("IEND", {});
+}
+/* a frame, raw and as a picture */
+void keep(const std::string &base, const Frame &f, int w, int h) {
+  save(base + ".rgba", f);
+  savePng(base + ".png", f.data(), w, h);
+}
+float halfToFloat(uint16_t v) {
+  const int e = (v >> 10) & 31, m = v & 1023;
+  const float f = e == 0 ? std::ldexp((float)m, -24) : e == 31 ? 0.0f : std::ldexp((float)(m + 1024), e - 25);
+  return v & 0x8000 ? -f : f;
+}
+Frame blend(const Frame &a, const Frame &b) {
+  Frame r(a.size());
+  for (size_t i = 0; i < a.size(); i++) r[i] = (uint8_t)(((int)a[i] + (int)b[i] + 1) / 2);
+  return r;
+}
+
+/* ---- the drawn scene ---- */
+float hash(int x, int y, int seed) {
+  uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u + (uint32_t)seed * 2246822519u;
+  h = (h ^ (h >> 13)) * 1274126177u;
+  return (float)((h ^ (h >> 16)) & 0xffffu) / 65535.0f;
+}
+float noise(float x, float y, int seed) {
+  const float fx = std::floor(x), fy = std::floor(y);
+  const int ix = (int)fx, iy = (int)fy;
+  float tx = x - fx, ty = y - fy;
+  tx = tx * tx * (3 - 2 * tx), ty = ty * ty * (3 - 2 * ty);
+  const float a = hash(ix, iy, seed), b = hash(ix + 1, iy, seed), c = hash(ix, iy + 1, seed), d = hash(ix + 1, iy + 1, seed);
+  return (a + (b - a) * tx) * (1 - ty) + (c + (d - c) * tx) * ty;
+}
+float texture(float x, float y, int seed) {
+  return 0.5f * noise(x / 64, y / 64, seed) + 0.3f * noise(x / 16, y / 16, seed + 1) + 0.2f * noise(x / 5, y / 5, seed + 2);
+}
+/* `time` in frames; the sizes and speeds follow the height, so 4K moves twice the pixels of 1080p.
+   `depth`: its depth map too, near = bright: the bar on the screen's plane, the square, the disc and the background far */
+Frame scene(int w, int h, float time, Frame *depth = nullptr) {
+  Frame f((size_t)w * h * 4);
+  if (depth) depth->assign((size_t)w * h * 4, 255);
+  const float s = (float)h / 1080.0f;
+  const float panX = 7.0f * s * time, panY = 2.0f * s * time;
+  const float discX = 0.30f * w + 26.0f * s * time, discY = 0.55f * h - 6.0f * s * time, discR = 0.17f * h;
+  const float boxX = 0.75f * w - 44.0f * s * time, boxY = 0.30f * h + 10.0f * s * time, boxR = 0.045f * h;
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      float r, g, b, z;
+      const float dx = x + 0.5f - discX, dy = y + 0.5f - discY;
+      const float bx = std::fabs(x + 0.5f - boxX), by = std::fabs(y + 0.5f - boxY);
+      if (y < (int)(0.06f * h)) {   /* the still bar */
+        const bool mark = ((int)(x / (24 * s)) % 3 == 0) && y > (int)(0.015f * h) && y < (int)(0.045f * h);
+        r = g = b = mark ? 0.92f : 0.12f, z = 1.0f;
+      } else if (bx < boxR && by < boxR) {
+        const float v = texture((x - boxX) / s * 2 + 500, (y - boxY) / s * 2 + 500, 31);
+        r = 0.9f * v + 0.1f, g = 0.25f + 0.3f * v, b = 0.15f, z = 0.8f;
+      } else if (dx * dx + dy * dy < discR * discR) {
+        const float v = texture(dx / s + 900, dy / s + 900, 17);
+        r = 0.15f + 0.3f * v, g = 0.35f + 0.6f * v, b = 0.95f * v + 0.05f, z = 0.6f;
+      } else {
+        z = 0.15f + 0.2f * (float)y / (float)h;
+        const float u = (x + panX) / s, v2 = (y + panY) / s;
+        const float v = texture(u, v2, 3);
+        const bool tile = (((int)std::floor(u / 96) + (int)std::floor(v2 / 96)) & 1) != 0;
+        r = v * (tile ? 0.95f : 0.6f), g = v * 0.8f, b = 0.25f + 0.5f * (1 - v);
+      }
+      uint8_t *p = &f[((size_t)y * w + x) * 4];
+      p[0] = (uint8_t)std::lround(std::min(1.0f, r) * 255), p[1] = (uint8_t)std::lround(std::min(1.0f, g) * 255);
+      p[2] = (uint8_t)std::lround(std::min(1.0f, b) * 255), p[3] = 255;
+      if (depth) {
+        uint8_t *d = &(*depth)[((size_t)y * w + x) * 4];
+        d[0] = d[1] = d[2] = (uint8_t)std::lround(z * 255);
+      }
+    }
+  return f;
+}
+
+/* ---- Vulkan, with no window ---- */
+struct Gpu {
+  VkInstance instance = VK_NULL_HANDLE;
+  VkPhysicalDevice phys = VK_NULL_HANDLE;
+  VkDevice device = VK_NULL_HANDLE;
+  uint32_t family = 0;
+  VkQueue queue = VK_NULL_HANDLE;
+  VkCommandPool pool = VK_NULL_HANDLE;
+  VkCommandBuffer cb = VK_NULL_HANDLE;
+  VkFence fence = VK_NULL_HANDLE;
+};
+uint32_t memoryType(Gpu &g, uint32_t bits, VkMemoryPropertyFlags wanted) {
+  VkPhysicalDeviceMemoryProperties mp;
+  vkGetPhysicalDeviceMemoryProperties(g.phys, &mp);
+  for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
+    if ((bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & wanted) == wanted) return i;
+  die("no memory type");
+}
+void open(Gpu &g) {
+  VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+  app.apiVersion = VK_API_VERSION_1_2;
+  VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+  ici.pApplicationInfo = &app;
+  VK(vkCreateInstance(&ici, nullptr, &g.instance));
+  uint32_t n = 0;
+  vkEnumeratePhysicalDevices(g.instance, &n, nullptr);
+  std::vector<VkPhysicalDevice> all(n);
+  vkEnumeratePhysicalDevices(g.instance, &n, all.data());
+  const char *wanted = std::getenv("CARD");
+  for (VkPhysicalDevice p : all) {
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(p, &props);
+    const bool match = wanted ? std::strstr(props.deviceName, wanted) != nullptr : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    if (match && !g.phys) {
+      g.phys = p;
+      std::printf("card: %s\n", props.deviceName);
+    }
+  }
+  if (!g.phys) die("the card is not there");
+  uint32_t nq = 0;
+  vkGetPhysicalDeviceQueueFamilyProperties(g.phys, &nq, nullptr);
+  std::vector<VkQueueFamilyProperties> qs(nq);
+  vkGetPhysicalDeviceQueueFamilyProperties(g.phys, &nq, qs.data());
+  for (uint32_t i = 0; i < nq; i++)
+    if (qs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) {
+      g.family = i;
+      break;
+    }
+  const float priority = 1.0f;
+  VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+  qci.queueFamilyIndex = g.family, qci.queueCount = 1, qci.pQueuePriorities = &priority;
+  VkPhysicalDeviceFeatures has{}, features{};
+  vkGetPhysicalDeviceFeatures(g.phys, &has);
+  features.shaderStorageImageExtendedFormats = has.shaderStorageImageExtendedFormats;
+  VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+  dci.queueCreateInfoCount = 1, dci.pQueueCreateInfos = &qci, dci.pEnabledFeatures = &features;
+  VK(vkCreateDevice(g.phys, &dci, nullptr, &g.device));
+  vkGetDeviceQueue(g.device, g.family, 0, &g.queue);
+  VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, pci.queueFamilyIndex = g.family;
+  VK(vkCreateCommandPool(g.device, &pci, nullptr, &g.pool));
+  VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  cai.commandPool = g.pool, cai.commandBufferCount = 1;
+  VK(vkAllocateCommandBuffers(g.device, &cai, &g.cb));
+  VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  VK(vkCreateFence(g.device, &fci, nullptr, &g.fence));
+}
+void begin(Gpu &g) {
+  VK(vkResetCommandBuffer(g.cb, 0));
+  VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  VK(vkBeginCommandBuffer(g.cb, &bi));
+}
+/* submits and waits; the seconds it took */
+double finish(Gpu &g) {
+  VK(vkEndCommandBuffer(g.cb));
+  VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  si.commandBufferCount = 1, si.pCommandBuffers = &g.cb;
+  const double t0 = now();
+  VK(vkQueueSubmit(g.queue, 1, &si, g.fence));
+  VK(vkWaitForFences(g.device, 1, &g.fence, VK_TRUE, 10000000000ull));
+  const double t1 = now();
+  VK(vkResetFences(g.device, 1, &g.fence));
+  return t1 - t0;
+}
+struct Image {
+  VkImage image;
+  VkDeviceMemory memory;
+  VkImageView view;
+};
+Image frameImage(Gpu &g, int w, int h) {
+  Image r{};
+  VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+  ci.imageType = VK_IMAGE_TYPE_2D, ci.format = VK_FORMAT_R8G8B8A8_UNORM, ci.extent = {(uint32_t)w, (uint32_t)h, 1};
+  ci.mipLevels = 1, ci.arrayLayers = 1, ci.samples = VK_SAMPLE_COUNT_1_BIT;
+  ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  VK(vkCreateImage(g.device, &ci, nullptr, &r.image));
+  VkMemoryRequirements mr;
+  vkGetImageMemoryRequirements(g.device, r.image, &mr);
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ai.allocationSize = mr.size, ai.memoryTypeIndex = memoryType(g, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+  VK(vkAllocateMemory(g.device, &ai, nullptr, &r.memory));
+  VK(vkBindImageMemory(g.device, r.image, r.memory, 0));
+  VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+  vi.image = r.image, vi.viewType = VK_IMAGE_VIEW_TYPE_2D, vi.format = ci.format, vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  VK(vkCreateImageView(g.device, &vi, nullptr, &r.view));
+  return r;
+}
+struct Staging {
+  VkBuffer buffer;
+  VkDeviceMemory memory;
+  void *bytes;
+};
+Staging staging(Gpu &g, VkDeviceSize size) {
+  Staging r{};
+  VkBufferCreateInfo ci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  ci.size = size, ci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  VK(vkCreateBuffer(g.device, &ci, nullptr, &r.buffer));
+  VkMemoryRequirements mr;
+  vkGetBufferMemoryRequirements(g.device, r.buffer, &mr);
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ai.allocationSize = mr.size;
+  ai.memoryTypeIndex = memoryType(g, mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+  VK(vkAllocateMemory(g.device, &ai, nullptr, &r.memory));
+  VK(vkBindBufferMemory(g.device, r.buffer, r.memory, 0));
+  VK(vkMapMemory(g.device, r.memory, 0, size, 0, &r.bytes));
+  return r;
+}
+VkImageMemoryBarrier barrier(VkImage image, VkImageLayout from, VkAccessFlags src, VkAccessFlags dst) {
+  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  b.srcAccessMask = src, b.dstAccessMask = dst, b.oldLayout = from, b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+  b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, b.image = image;
+  b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  return b;
+}
+
+struct Bench {
+  Gpu g;
+  int w = 0, h = 0;
+  Image in[2], depthIn[2];
+  Staging stage;
+  Weft fg;
+  bool first = true, guided = false;
+  std::vector<double> analysis, generate;
+
+  void start(int width, int height, bool withDepth = false) {
+    w = width, h = height, guided = withDepth;
+    open(g);
+    for (Image &i : in) i = frameImage(g, w, h);
+    if (guided)
+      for (Image &i : depthIn) i = frameImage(g, w, h);
+    stage = staging(g, (VkDeviceSize)w * h * 4);
+    Weft::Options o;
+    if (const char *e = std::getenv("WEFT_ROWS")) o.analysisRows = std::atoi(e);
+    if (const char *e = std::getenv("WEFT_LEVEL")) o.flowLevel = std::atoi(e);
+    if (const char *e = std::getenv("WEFT_POLISH")) o.polish = std::atoi(e);
+    if (const char *e = std::getenv("WEFT_SEEDS")) o.wideSeeds = std::atoi(e) != 0;
+    if (const char *e = std::getenv("WEFT_FILL")) o.fill = std::atoi(e) != 0;
+    const VkImageView views[2] = {in[0].view, in[1].view};
+    Weft::Depth depth;
+    depth.views[0] = depthIn[0].view, depth.views[1] = depthIn[1].view, depth.w = w, depth.h = h;
+    std::string err;
+    if (!fg.init(g.phys, g.device, w, h, views, 1, o, &err, guided ? &depth : nullptr)) die(err);
+    std::printf("frame %dx%d · flow %dx%d · %d pyramid levels · %d polish round(s) · %s seeds · %s\n", w, h, fg.flowWidth(), fg.flowHeight(),
+                fg.levels(), o.polish, o.wideSeeds ? "3x3" : "2x2", !o.fill ? "no filling" : guided ? "filling guided by depth" : "filling guided by luminance");
+  }
+  void upload(const Frame &f, int which, bool depth = false) {
+    const Image &to = depth ? depthIn[which] : in[which];
+    std::memcpy(stage.bytes, f.data(), f.size());
+    begin(g);
+    VkImageMemoryBarrier pre = barrier(to.image, first ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+    vkCmdCopyBufferToImage(g.cb, stage.buffer, to.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    VkImageMemoryBarrier post = barrier(to.image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
+    finish(g);
+  }
+  Frame download(VkImage image, int width, int height) {
+    begin(g);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)width, (uint32_t)height, 1};
+    vkCmdCopyImageToBuffer(g.cb, image, VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    finish(g);
+    Frame out((size_t)width * height * 4);
+    std::memcpy(out.data(), stage.bytes, out.size());
+    return out;
+  }
+  /* the flow of the last analysis as a picture: the colour is the direction, its strength the speed (full at 4 % of the width) */
+  void saveFlow(const std::string &path) {
+    const int fw = fg.flowWidth(), fh = fg.flowHeight();
+    begin(g);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)fw, (uint32_t)fh, 1};
+    vkCmdCopyImageToBuffer(g.cb, fg.flowImage(), VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    finish(g);
+    const uint16_t *half = (const uint16_t *)stage.bytes;
+    Frame picture((size_t)fw * fh * 4, 255);
+    for (int i = 0; i < fw * fh; i++) {
+      const float x = halfToFloat(half[i * 4]), y = halfToFloat(half[i * 4 + 1]);
+      const float speed = std::min(1.0f, std::sqrt(x * x + y * y) / (0.04f * (float)fw)), angle = std::atan2(y, x);
+      for (int k = 0; k < 3; k++)
+        picture[(size_t)i * 4 + k] = (uint8_t)std::lround(255.0f * (1.0f - speed + speed * (0.5f + 0.5f * std::cos(angle - 2.0944f * (float)k))));
+    }
+    savePng(path, picture.data(), fw, fh);
+  }
+  /* the frame halfway between a and b; `repeat` runs measure the time. With depth maps, the halfway one comes out in `depthOut` */
+  Frame middle(const Frame &a, const Frame &b, int repeat, const Frame *depthA = nullptr, const Frame *depthB = nullptr, Frame *depthOut = nullptr) {
+    upload(a, 0);
+    if (guided && depthA) upload(*depthA, 0, true);
+    if (first) {
+      upload(b, 1);
+      if (guided && depthB) upload(*depthB, 1, true);
+    }
+    first = false;
+    begin(g);
+    fg.recordAnalysis(g.cb, 0);   /* a's pyramid, as when it arrived */
+    finish(g);
+    upload(b, 1);
+    if (guided && depthB) upload(*depthB, 1, true);
+    for (int i = 0; i < repeat; i++) {
+      begin(g);
+      fg.recordAnalysis(g.cb, 1);
+      const double ta = finish(g);
+      begin(g);
+      fg.recordGenerate(g.cb, 1, 0.5f, 0);
+      const double tg = finish(g);
+      if (i > 0 || repeat == 1) analysis.push_back(ta * 1000), generate.push_back(tg * 1000);
+    }
+    if (depthOut && fg.hasDepth()) *depthOut = download(fg.depthOutput(0), w, h);
+    return download(fg.output(0), w, h);
+  }
+  void times() {
+    auto median = [](std::vector<double> v) {
+      std::sort(v.begin(), v.end());
+      return v.empty() ? 0.0 : v[v.size() / 2];
+    };
+    auto worst = [](std::vector<double> v) {
+      std::sort(v.begin(), v.end());
+      return v.empty() ? 0.0 : v[v.size() * 95 / 100];
+    };
+    std::printf("time per real frame (analysis): median %.2f ms, p95 %.2f · per generated frame: median %.2f ms, p95 %.2f · x2 total %.2f ms\n",
+                median(analysis), worst(analysis), median(generate), worst(generate), median(analysis) + median(generate));
+  }
+};
+
+/* ---- the pace, with no card: what the viewer's loop does with FgVideo's plan, against a screen ----
+   A source of `fps` frames, generated up to x`mult`, on a screen of `hz`. The loop turns as the way of presenting lets it:
+   in FIFO once per refresh (the present call waits), in Mailbox whenever it is done (a turn costs `cost`) but drawing at
+   most once per refresh (fgpacing::nextTurn), and the screen shows at each refresh the last picture drawn before it.
+   Each picture is known by its moment in the source (the real frame j is j / fps; the generated one i of its batch, the
+   fraction of the way from j - 1). Checked: that moment never goes back, it never falls more than the batch's delay plus
+   two refreshes behind, and with a screen fast enough every frame of every batch gets a refresh. */
+struct Paced {
+  long refreshes = 0, shown = 0, missed = 0, backwards = 0;
+  double worstLag = 0.0;
+};
+/* `byPlace`: ShaderBeam by itself, where the screen's refreshes come in groups of `mult` per real frame and each one
+   takes the slot of its place in the group (fgpacing::slotOfPlace), with no clock */
+Paced pace(fgpacing::Present present, double fps, int mult, double hz, double cost, double seconds, bool byPlace = false) {
+  Paced r;
+  const double interval = 1.0 / fps, refresh = 1.0 / hz;
+  std::vector<fgpacing::Slot> plan;
+  long batch = 0, taken = 0;   /* the real frame the plan belongs to, and how many arrived */
+  double drawn = -1.0, before = -1.0, turn = 0.0, lastDraw = -1.0;
+  std::vector<char> seen;
+  long seenBatch = -1;
+  size_t place = 0;
+  uint32_t noise = 12345;
+  /* the screen has a refresh for every frame, with room to spare, and the way of presenting drops none: then none may be lost.
+     Mailbox is «the newest wins»: a frame may go without its refresh there, and it is only counted */
+  const bool enough = (hz >= fps * (double)mult * 1.05 && present == fgpacing::Present::Fifo) || byPlace;
+  for (long tick = 1; (double)tick * refresh < seconds; tick++) {
+    const double vblank = (double)tick * refresh;
+    /* the loop's turns up to this refresh */
+    while (turn < vblank) {
+      const double now = turn;
+      /* a real frame arrived (with a little jitter in its arrival, as a capture has; by place, the source keeps the screen's beat) */
+      noise = noise * 1664525u + 1013904223u;
+      const double jitter = byPlace ? 0.0 : 0.0015 * (double)(noise >> 16) / 65535.0;
+      bool fresh = false;
+      while ((double)(taken + 1) * interval + jitter <= now + 1e-7) {
+        taken++, fresh = true;
+        if (taken > 1) plan = fgpacing::plan(now, interval, mult - 1), batch = taken;
+      }
+      place = fresh ? 0 : place + 1;
+      const bool may = present == fgpacing::Present::Fifo || lastDraw < 0.0 || now >= fgpacing::nextTurn(lastDraw, hz) - 1e-9;
+      if (!plan.empty() && may) {
+        const fgpacing::Slot &slot = plan[byPlace ? fgpacing::slotOfPlace(plan, place) : fgpacing::slotAt(plan, fgpacing::lookAt(present, now, hz, true))];
+        drawn = slot.frame < 0 ? (double)batch * interval : ((double)(batch - 1) + (double)(slot.frame + 1) / (double)mult) * interval;
+        lastDraw = now;
+        if (batch != seenBatch) {
+          if (seenBatch >= 0)
+            for (char c : seen) r.missed += c ? 0 : 1;
+          seen.assign((size_t)mult, 0), seenBatch = batch;
+        }
+        seen[(size_t)(slot.frame < 0 ? mult - 1 : slot.frame)] = 1;
+      }
+      /* FIFO: the present call returns at the next refresh. Mailbox: the turn's own cost, or a short nap when held back */
+      turn = present == fgpacing::Present::Fifo ? vblank + 1e-6 : now + (may ? cost : 0.0004);
+    }
+    if (drawn < 0.0) continue;
+    r.refreshes++;
+    if (drawn != before) r.shown++;
+    if (drawn < before - 1e-9) r.backwards++;
+    before = drawn;
+    if (vblank > 1.0) r.worstLag = std::max(r.worstLag, vblank - drawn);
+  }
+  if (!enough) r.missed = -r.missed;   /* some may go, and it is no failure */
+  return r;
+}
+int pacing() {
+  /* Rodolfo's two screens: the Odyssey at 165 Hz and the 4:3 CRT at 75 Hz (FIFO, and ShaderBeam by its refreshes); and the usual 60 and 120 */
+  const struct {
+    double fps;
+    int mult;
+    double hz;
+    bool byPlace;
+  } cases[] = {{37.5, 2, 75, false}, {37.5, 2, 75, true}, {25, 3, 75, false}, {25, 3, 75, true}, {30, 2, 75, false}, {24, 3, 75, false},
+               {45, 2, 75, false},   {60, 2, 75, false},  {82.5, 2, 165, false}, {82.5, 2, 165, true}, {60, 2, 165, false}, {55, 3, 165, true},
+               {48, 3, 165, false},  {30, 4, 165, false}, {24, 4, 165, false},  {60, 3, 165, false},  {24, 2, 60, false},  {30, 2, 60, false},
+               {48, 2, 120, false},  {60, 2, 120, false}};
+  bool bad = false;
+  std::printf("source x mult on screen  | way              | pictures/s | frames with no refresh | went back | worst delay (limit)\n");
+  for (const auto &c : cases)
+    for (int way = 0; way < (c.byPlace ? 1 : 2); way++) {
+      const fgpacing::Present present = way ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo;
+      const double seconds = 20.0;
+      const Paced r = pace(present, c.fps, c.mult, c.hz, 0.0021, seconds, c.byPlace);
+      /* the batch runs (mult - 1) / mult of an interval behind, a frame may wait a whole interval for the next one to be
+         generated against, and a picture drawn is seen up to two refreshes later */
+      const double limit = (1.0 + (double)(c.mult - 1) / (double)c.mult) / c.fps + 2.0 / c.hz + 0.002;
+      const bool failed = r.backwards > 0 || r.worstLag > limit || r.missed > 0;
+      bad = bad || failed;
+      char missed[48];
+      if (r.missed < 0) std::snprintf(missed, sizeof missed, "%ld (allowed)", -r.missed);
+      else std::snprintf(missed, sizeof missed, "%ld", r.missed);
+      std::printf("%5.1f x%d on %5.1f Hz    | %-16s | %10.1f | %22s | %9ld | %.1f ms (%.1f)%s\n", c.fps, c.mult, c.hz,
+                  c.byPlace ? "FIFO, by place" : way ? "Mailbox" : "FIFO", (double)r.shown / seconds, missed, r.backwards, r.worstLag * 1000.0,
+                  limit * 1000.0, failed ? "  FAILED" : "");
+    }
+  /* filling to the refresh, what a CRT gets: fgpacing::Filler as FgVideo drives it, against a FIFO screen. The loop turns once
+     per refresh (the turn starts a little after it, never at the same moment twice), takes the real frames that came, and asks
+     for the frame of its refresh. Checked after the first two seconds: every refresh got a frame of its own, no frame was
+     shown twice and none went back, and the picture advanced by the same step at every refresh */
+  const struct {
+    double fps, hz;
+    int every;   /* a frame for each refresh, or for one in so many (a target of half the screen's rate) */
+  } fills[] = {{30, 75, 1}, {37.5, 75, 1}, {45, 75, 1}, {60, 75, 1}, {24, 75, 1}, {50, 75, 1}, {37.4, 75, 1},
+               {30, 60, 1}, {48, 85, 1}, {60, 165, 1}, {90, 165, 1}, {48, 165, 2}, {60, 165, 2}};
+  std::printf("\nfilling to the refresh (FIFO) | real + generated per s | refreshes without a new frame | went back | uneven steps (worst) | delay\n");
+  for (const auto &c : fills) {
+    fgpacing::Filler filler;
+    const double interval = 1.0 / c.fps, refresh = 1.0 / c.hz, step = (double)c.every * refresh / interval, seconds = 20.0;
+    long taken = 0, stale = 0, backwards = 0, uneven = 0, reals = 0, made = 0, counted = 0, between = 0;
+    double before = -1e9, worstStep = 0.0, worstLag = 0.0;
+    uint32_t noise = 777;
+    for (long tick = 1; (double)tick * refresh < seconds; tick++) {
+      noise = noise * 1664525u + 1013904223u;
+      const double now = (double)tick * refresh + 0.0002 + 0.0006 * (double)(noise >> 16) / 65535.0;
+      noise = noise * 1664525u + 1013904223u;
+      const double jitter = 0.0015 * (double)(noise >> 16) / 65535.0;
+      while ((double)(taken + 1) * interval + jitter <= now) taken++, filler.arrived(now);
+      if (!filler.fills(c.hz / (double)c.every)) continue;
+      const fgpacing::Filler::Turn t = filler.turn(now, c.hz, c.every);
+      if (now < 2.0) {
+        before = t.fresh ? t.place : before;
+        continue;
+      }
+      counted++;
+      /* with a frame for one refresh in `every`, the others keep it: only its own refreshes are looked at */
+      if (c.every > 1 && !t.fresh) {
+        between++;
+        continue;
+      }
+      if (!t.fresh || t.place <= before + 1e-6) stale++;
+      if (t.fresh && t.place < before - 1e-6) backwards++;
+      if (t.fresh) {
+        const double off = std::fabs(t.place - before - step) / step;
+        worstStep = std::max(worstStep, off);
+        if (off > 0.12) uneven++;
+        (t.kind == fgpacing::Filler::Between ? made : reals)++;
+        /* frame n of the source is the one that arrived at (n + 1) * interval */
+        worstLag = std::max(worstLag, now - (t.place + 1.0) * interval);
+        before = t.place;
+      }
+    }
+    const bool failed = stale > 0 || backwards > 0 || uneven > 0 || counted < (long)((seconds - 2.1) * c.hz) || worstLag > 2.2 * interval + 2.0 * refresh ||
+                        (c.every > 1 && std::labs(between * (long)c.every - counted * (long)(c.every - 1)) > 2 * (long)c.every);
+    bad = bad || failed;
+    std::printf("%5.1f on %5.1f Hz %-4s        | %8.1f + %-11.1f | %29ld | %9ld | %7ld (%4.1f %%)    | %.1f ms%s\n", c.fps, c.hz, c.every > 1 ? "(/2)" : "",
+                (double)reals / (seconds - 2.0), (double)made / (seconds - 2.0), stale, backwards, uneven, worstStep * 100.0, worstLag * 1000.0,
+                failed ? "  FAILED" : "");
+  }
+  std::printf(bad ? "pacing: FAILED\n" : "pacing: ok (no picture went back or stalled, no frame lost its refresh in FIFO where the screen has one for each, and filling gave every refresh its own frame)\n");
+  return bad ? 1 : 0;
+}
+
+/* ---- FgVideo with Weft, as the viewer drives it ---- */
+int viewer(int w, int h, double hz, double fps) {
+  VkDev dev;
+  std::string err;
+  if (!dev.init({}, &err) || !dev.createDevice({}, VK_NULL_HANDLE, &err)) die("VkDev: " + err);
+  std::printf("card: %s\n", dev.deviceName().c_str());
+  Gpu g;   /* the helpers above, on VkDev's device and queue */
+  g.phys = dev.phys(), g.device = dev.device(), g.family = dev.queueFamily(), g.queue = dev.queue();
+  VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, pci.queueFamilyIndex = g.family;
+  VK(vkCreateCommandPool(g.device, &pci, nullptr, &g.pool));
+  VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  cai.commandPool = g.pool, cai.commandBufferCount = 1;
+  VK(vkAllocateCommandBuffers(g.device, &cai, &g.cb));
+  VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  VK(vkCreateFence(g.device, &fci, nullptr, &g.fence));
+  const Image source = frameImage(g, w, h);   /* what the capture would be: the real frame, in GENERAL */
+  Staging stage = staging(g, (VkDeviceSize)w * h * 4);
+  bool first = true;
+  auto put = [&](const Frame &f) {
+    std::memcpy(stage.bytes, f.data(), f.size());
+    begin(g);
+    VkImageMemoryBarrier pre = barrier(source.image, first ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+    vkCmdCopyBufferToImage(g.cb, stage.buffer, source.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    VkImageMemoryBarrier post = barrier(source.image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
+    finish(g);
+    first = false;
+  };
+  auto get = [&](VkImage image) {
+    begin(g);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+    vkCmdCopyImageToBuffer(g.cb, image, VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    finish(g);
+    Frame out((size_t)w * h * 4);
+    std::memcpy(out.data(), stage.bytes, out.size());
+    return out;
+  };
+  VkImg real;
+  real.img = source.image, real.view = source.view, real.w = w, real.h = h;
+  bool bad = false;
+  {   /* in batches, x2: each real frame is two steps of the scene on, and the generated one must be the step between */
+    FgVideo fg;
+    const double interval = 1.0 / 30.0;
+    double worst = 99.0;
+    for (int j = 0; j < 6; j++) {
+      const double now = 10.0 + j * interval;
+      put(scene(w, h, 2.0f * j));
+      if (!fg.preparar(dev, w, h, 2, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft) || !fg.nuevoReal(real, now, &err)) die("FgVideo: " + err);
+      bool changed = false;
+      const VkImageView first = fg.vista(now, &changed), then = fg.vista(now + 0.6 * interval, &changed);
+      if (j == 0) continue;
+      if (!first || then) die("FgVideo: the batch is not a generated frame and then the real one");
+      worst = std::min(worst, psnr(get(fg.imagenDe(first)), scene(w, h, 2.0f * j - 1.0f)));
+    }
+    std::printf("FgVideo + Weft in batches (x2): the generated frame against the true one, worst of 5: PSNR %.2f dB%s\n", worst, worst < 27.0 ? "  FAILED" : "");
+    bad = bad || worst < 27.0;   /* a plain blend of this scene is 25 to 26 dB: under 27 it is not the frame between */
+    fg.cerrar();
+  }
+  {   /* filling to the refresh: a turn per refresh, the real frames as they come, and each refresh's frame against the scene there */
+    FgVideo fg;
+    const double interval = 1.0 / fps, refresh = 1.0 / hz;
+    long taken = 0, frames = 0, generated = 0, stale = 0;
+    double worst = 99.0, sum = 0.0;
+    for (long tick = 1; tick < (long)(1.6 * hz); tick++) {
+      const double now = 20.0 + (double)tick * refresh + 0.0003;
+      while ((double)(taken + 1) * interval <= now - 20.0) {
+        put(scene(w, h, 2.0f * (float)taken));   /* frame n of the source is the scene at 2 n */
+        if (!fg.preparar(dev, w, h, 2, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft, true) || !fg.nuevoReal(real, now, &err)) die("FgVideo: " + err);
+        taken++;
+      }
+      if (!fg.abierto()) continue;
+      bool changed = false;
+      const VkImageView view = fg.vistaRefresh(now, hz, &changed);
+      if (now - 20.0 < 1.0) continue;   /* the two clocks, settling */
+      if (!view || !changed) {
+        stale++;
+        continue;
+      }
+      const double p = psnr(get(fg.imagenDe(view)), scene(w, h, 2.0f * (float)fg.fillPlace()));
+      frames++, sum += p, worst = std::min(worst, p);
+    }
+    generated = fg.generados();
+    const bool failed = stale > 0 || frames < (long)(0.55 * hz) || worst < 28.0;
+    std::printf("FgVideo + Weft filling %.1f fps to %.1f Hz: %ld refreshes, %ld without a frame of their own, %ld generated in all; each against the scene at "
+                "its moment: PSNR mean %.2f dB, worst %.2f%s\n",
+                fps, hz, frames, stale, generated, frames ? sum / (double)frames : 0.0, worst, failed ? "  FAILED" : "");
+    bad = bad || failed;
+    fg.cerrar();
+  }
+  vkDeviceWaitIdle(g.device);
+  vkUnmapMemory(g.device, stage.memory);
+  vkDestroyBuffer(g.device, stage.buffer, nullptr), vkFreeMemory(g.device, stage.memory, nullptr);
+  vkDestroyImageView(g.device, source.view, nullptr), vkDestroyImage(g.device, source.image, nullptr), vkFreeMemory(g.device, source.memory, nullptr);
+  vkDestroyFence(g.device, g.fence, nullptr), vkDestroyCommandPool(g.device, g.pool, nullptr);
+  std::printf(bad ? "viewer: FAILED\n" : "viewer: ok\n");
+  return bad ? 1 : 0;
+}
+}  // namespace
+
+int main(int argc, char **argv) {
+  const std::string mode = argc > 1 ? argv[1] : "";
+  if (mode == "pacing") return pacing();
+  if (mode == "viewer" && argc >= 4) return viewer(std::atoi(argv[2]), std::atoi(argv[3]), argc > 4 ? std::atof(argv[4]) : 75.0, argc > 5 ? std::atof(argv[5]) : 30.0);
+  if (mode == "png" && argc >= 5) {
+    const int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
+    for (int i = 4; i < argc; i++) {
+      const std::string path = argv[i];
+      const Frame f = load(path, w, h);
+      savePng((path.size() > 5 && path.substr(path.size() - 5) == ".rgba" ? path.substr(0, path.size() - 5) : path) + ".png", f.data(), w, h);
+    }
+    return 0;
+  }
+  if (mode == "compare" && argc >= 6) {
+    const int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
+    const Frame a = load(argv[4], w, h), b = load(argv[5], w, h);
+    std::printf("PSNR %.2f dB · SSIM %.4f\n", psnr(a, b), ssim(a, b, w, h));
+    return 0;
+  }
+  if (mode == "synth" && argc >= 5) {
+    const int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
+    const std::string out = argv[4];
+    const char *wantDepth = std::getenv("WEFT_DEPTH");
+    const bool guided = wantDepth && std::atoi(wantDepth) != 0;
+    Bench bench;
+    bench.start(w, h, guided);
+    Frame depthA, depthTruth, depthB, depthOwn;
+    const Frame a = scene(w, h, 0.0f, &depthA), truth = scene(w, h, 1.0f, &depthTruth), b = scene(w, h, 2.0f, &depthB);
+    const Frame own = bench.middle(a, b, 30, &depthA, &depthB, &depthOwn), plain = blend(a, b);
+    keep(out + "/a", a, w, h), keep(out + "/b", b, w, h), keep(out + "/truth", truth, w, h), keep(out + "/own", own, w, h), keep(out + "/blend", plain, w, h);
+    bench.saveFlow(out + "/flow.png");
+    std::printf("Weft: PSNR %.2f dB · SSIM %.4f\n", psnr(own, truth), ssim(own, truth, w, h));
+    std::printf("plain blend:   PSNR %.2f dB · SSIM %.4f\n", psnr(plain, truth), ssim(plain, truth, w, h));
+    if (!depthOwn.empty()) {
+      /* the generated frame's depth map: Weft's, against using the newest real frame's as it is (what a viewer without this does) */
+      keep(out + "/depth-own", depthOwn, w, h), keep(out + "/depth-truth", depthTruth, w, h);
+      std::printf("depth map of the generated frame: Weft's PSNR %.2f dB · the newest real frame's %.2f dB · the two blended %.2f dB\n",
+                  psnr(depthOwn, depthTruth), psnr(depthB, depthTruth), psnr(blend(depthA, depthB), depthTruth));
+    }
+    bench.times();
+    return 0;
+  }
+  if (mode == "clip" && argc >= 7) {
+    const std::string raw = argv[2], out = argv[6];
+    const int frames = std::atoi(argv[3]), w = std::atoi(argv[4]), h = std::atoi(argv[5]);
+    const int saveFrom = argc > 7 ? std::atoi(argv[7]) : 2, saveCount = argc > 8 ? std::atoi(argv[8]) : 1;
+    Bench bench;
+    bench.start(w, h);
+    auto path = [&](int i) {
+      char name[600];
+      std::snprintf(name, sizeof name, "%s/%03d.rgba", raw.c_str(), i);
+      return std::string(name);
+    };
+    double ownP = 0, ownS = 0, plainP = 0, plainS = 0;
+    int n = 0, saved = 0;
+    for (int i = 2; i + 1 <= frames; i += 2, n++) {
+      const Frame a = load(path(i - 1), w, h), truth = load(path(i), w, h), b = load(path(i + 1), w, h);
+      const Frame own = bench.middle(a, b, 4), plain = blend(a, b);
+      const double p = psnr(own, truth), s = ssim(own, truth, w, h), pp = psnr(plain, truth), ps = ssim(plain, truth, w, h);
+      std::printf("frame %03d: Weft %.2f dB %.4f · plain blend %.2f dB %.4f\n", i, p, s, pp, ps);
+      ownP += p, ownS += s, plainP += pp, plainS += ps;
+      if (i >= saveFrom && saved < saveCount) {
+        const std::string tag = out + "/" + std::to_string(i);
+        keep(tag + "-a", a, w, h), keep(tag + "-b", b, w, h), keep(tag + "-truth", truth, w, h), keep(tag + "-own", own, w, h), keep(tag + "-blend", plain, w, h);
+        bench.saveFlow(tag + "-flow.png");
+        saved++;
+      }
+    }
+    if (n == 0) die("not enough frames");
+    std::printf("mean of %d: Weft PSNR %.2f dB · SSIM %.4f | plain blend PSNR %.2f dB · SSIM %.4f\n", n, ownP / n, ownS / n, plainP / n, plainS / n);
+    bench.times();
+    return 0;
+  }
+  die("usage: weft_test synth W H OUTDIR | clip RAWDIR FRAMES W H OUTDIR [SAVE_FROM SAVE_COUNT] | compare W H A.rgba B.rgba | png W H FILE.rgba... | viewer W H [HZ FPS] | pacing");
+}

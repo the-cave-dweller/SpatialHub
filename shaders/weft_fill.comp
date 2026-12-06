@@ -1,0 +1,73 @@
+#version 450
+/* Weft, pass 5 (once per pyramid level, after the median): the flow where it cannot be measured.
+   What one frame shows and the other hides (the background a moving object is about to cover, or has just uncovered) has
+   no match to find, and block matching answers anything there. Such a texel is known by its flow not being answered by
+   the opposite flow of the other frame. It gets the flow of the texels that ARE answered and belong to the same surface:
+   its neighbours on this level, and the texels above it on the coarser level, whose holes were filled the same way (that
+   is what carries a filling across a band wider than the window). «The same surface» is told by the guide: the picture's
+   luminance or, when the caller has one, its depth map, which says it outright. */
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D flow;          /* this level's, after the median */
+layout(set = 0, binding = 1) uniform sampler2D guidePrev;
+layout(set = 0, binding = 2) uniform sampler2D guideNew;
+layout(set = 0, binding = 3) uniform sampler2D coarseFlow;    /* the coarser level's, already filled */
+layout(set = 0, binding = 6) uniform sampler2D coarsePrev;    /* and its guides */
+layout(set = 0, binding = 7) uniform sampler2D coarseNew;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outFlow;
+layout(push_constant) uniform Push {
+  ivec2 size;
+  ivec2 coarseSize;   /* 0 = there is no coarser level */
+  vec4 f;             /* x: how sharply the guide tells two surfaces apart; negative = no filling, the flow as it comes */
+} pc;
+
+bool answered(vec2 v, vec2 answer) { return length(v + answer) < 0.6 + 0.12 * length(v); }
+
+vec2 component(vec4 both, int direction) { return direction == 0 ? both.xy : both.zw; }
+
+vec2 filled(int direction, ivec2 at, vec2 own, sampler2D guide, sampler2D coarseGuide) {
+  const vec2 inv = 1.0 / vec2(pc.size);
+  const float here = texelFetch(guide, at, 0).r;
+  vec2 sum = vec2(0.0);
+  float total = 0.0;
+  for (int j = -2; j <= 2; j++)
+    for (int i = -2; i <= 2; i++) {
+      if (i == 0 && j == 0) continue;
+      const ivec2 n = clamp(at + ivec2(i, j), ivec2(0), pc.size - 1);
+      const vec4 theirs = texelFetch(flow, n, 0);
+      const vec2 v = component(theirs, direction);
+      const vec4 back = textureLod(flow, (vec2(n) + 0.5 + v) * inv, 0.0);
+      if (!answered(v, component(back, 1 - direction))) continue;
+      const float w = exp(-abs(texelFetch(guide, n, 0).r - here) * pc.f.x) / (1.0 + 0.25 * float(i * i + j * j));
+      sum += w * v, total += w;
+    }
+  if (pc.coarseSize.x > 0) {
+    const vec2 scale = vec2(pc.size) / vec2(pc.coarseSize);
+    const vec2 q = (vec2(at) + 0.5) / scale - 0.5;
+    const ivec2 base = ivec2(floor(q));
+    const vec2 part = q - vec2(base);
+    for (int k = 0; k < 4; k++) {
+      const ivec2 c = clamp(base + ivec2(k & 1, k >> 1), ivec2(0), pc.coarseSize - 1);
+      const float bilinear = ((k & 1) == 1 ? part.x : 1.0 - part.x) * ((k >> 1) == 1 ? part.y : 1.0 - part.y);
+      const float w = 0.6 * (0.1 + bilinear) * exp(-abs(texelFetch(coarseGuide, c, 0).r - here) * pc.f.x);
+      sum += w * component(texelFetch(coarseFlow, c, 0), direction) * scale, total += w;
+    }
+  }
+  return total > 1e-4 ? sum / total : own;
+}
+
+void main() {
+  const ivec2 at = ivec2(gl_GlobalInvocationID.xy);
+  if (at.x >= pc.size.x || at.y >= pc.size.y) return;
+  const vec2 inv = 1.0 / vec2(pc.size);
+  const vec2 p = vec2(at) + 0.5;
+  vec4 own = texelFetch(flow, at, 0);
+  if (pc.f.x < 0.0) {
+    imageStore(outFlow, at, own);
+    return;
+  }
+  const bool forwardHolds = answered(own.xy, textureLod(flow, (p + own.xy) * inv, 0.0).zw);
+  const bool backwardHolds = answered(own.zw, textureLod(flow, (p + own.zw) * inv, 0.0).xy);
+  if (!forwardHolds) own.xy = filled(0, at, own.xy, guidePrev, coarsePrev);
+  if (!backwardHolds) own.zw = filled(1, at, own.zw, guideNew, coarseNew);
+  imageStore(outFlow, at, own);
+}
