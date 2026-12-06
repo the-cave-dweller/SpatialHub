@@ -131,6 +131,16 @@ jobs:
               *.pkg.tar.zst) tar --zstd -tf "$package" > "$listing" ;;
               *) continue ;;
             esac
+            # (3.0) the name inside the package, not only the file's: the workshop once came out as a second `spatialhub`.
+            case "$package" in
+              *.deb) inside=$(dpkg-deb --field "$package" Package) ;;
+              *.rpm) inside=$(rpm -qp --queryformat '%{NAME}' "$package") ;;
+              *) inside=$(tar --zstd -xOf "$package" .PKGINFO | sed -n 's/^pkgname = //p') ;;
+            esac
+            case "${package##*/}" in
+              spatialhub-workshop-*) test "$inside" = spatialhub-workshop ;;
+              *) test "$inside" = spatialhub ;;
+            esac
             case "${package##*/}" in
               spatialhub-workshop-*)
                 # The Qt workshop package holds the workshop and nothing else under bin.

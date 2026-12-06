@@ -1,7 +1,15 @@
 # CPack wraps the files staged by package-native.sh and adds distribution-specific ELF dependencies.
-# package-native.sh runs it once per package with -D SPATIALHUB_PACKAGE=core|workshop.
+# package-native.sh runs it once per package with SPATIALHUB_PACKAGE=core|workshop and SPATIALHUB_VERSION in the environment.
+# (3.0) Not with -D: cpack sets -D variables after it has read this file, so the branch below never saw `workshop` and the
+# workshop deb and rpm came out named `spatialhub`, with an empty version in their dependency on the core.
+if(DEFINED ENV{SPATIALHUB_PACKAGE})
+  set(SPATIALHUB_PACKAGE "$ENV{SPATIALHUB_PACKAGE}")
+endif()
 if(NOT SPATIALHUB_PACKAGE)
   set(SPATIALHUB_PACKAGE core)
+endif()
+if(DEFINED ENV{SPATIALHUB_VERSION})
+  set(CPACK_PACKAGE_VERSION "$ENV{SPATIALHUB_VERSION}")
 endif()
 # Plugin packages the core recommends for one minor version, so an update does not silently drop their features.
 # Add `spatialhub-backgrounds` here (and in package-native.sh's recommended_plugins) when it is split out.
@@ -30,6 +38,10 @@ if(SPATIALHUB_PACKAGE STREQUAL workshop)
   set(CPACK_DEBIAN_PACKAGE_SECTION utils)
   # The libraries (Qt included) come from SHLIBDEPS and rpm's automatic requirements.
   set(CPACK_DEBIAN_PACKAGE_DEPENDS "spatialhub (= ${CPACK_PACKAGE_VERSION}-${CPACK_DEBIAN_PACKAGE_RELEASE})")
+  # (3.0) /usr/bin/spatialhub-workshop belonged to the core package up to 2.6.29: dpkg may unpack this package first, so it takes
+  # the file over from an older core instead of stopping on a file owned twice.
+  set(CPACK_DEBIAN_PACKAGE_BREAKS "spatialhub (<< ${CPACK_PACKAGE_VERSION})")
+  set(CPACK_DEBIAN_PACKAGE_REPLACES "spatialhub (<< ${CPACK_PACKAGE_VERSION})")
   set(CPACK_RPM_PACKAGE_REQUIRES "spatialhub = ${CPACK_PACKAGE_VERSION}-${CPACK_RPM_PACKAGE_RELEASE}")
 else()
   set(CPACK_DEBIAN_PACKAGE_DEPENDS "curl, ffmpeg, libcap2-bin, pkexec, udev, xdg-utils, zstd")

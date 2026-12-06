@@ -175,7 +175,7 @@ else
     if [[ "$1" == core ]]; then
       scripts=(-D "CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA=$work/control/postinst" -D "CPACK_RPM_POST_INSTALL_SCRIPT_FILE=$work/control/postinst")
     fi
-    cpack --config "$here/tools/native-package.cmake" -G "$generator" -B "$work/cpack-$1" \
+    SPATIALHUB_PACKAGE=$1 SPATIALHUB_VERSION=$version cpack --config "$here/tools/native-package.cmake" -G "$generator" -B "$work/cpack-$1" \
       -D "CPACK_INSTALLED_DIRECTORIES=$2;." -D "CPACK_PACKAGE_VERSION=$version" -D "CPACK_PACKAGE_FILE_NAME=$3" \
       -D "SPATIALHUB_PACKAGE=$1" "${scripts[@]}"
     mv "$work/cpack-$1/$3.$extension" "$work/"
