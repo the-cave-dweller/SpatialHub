@@ -81,6 +81,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include "notify.h"
+#include "shortcut_toggles.h"   /* (2.7.5) the Efectos and neural rendering shortcuts on the Full 3D desktop */
 #include "scaler.h"
 #include "session.h"
 #include "panel_handoff.h"
@@ -4028,6 +4029,7 @@ static int cmdAtajos(int argc, char **argv) {
     std::printf("no se pudieron registrar: %s\n", err.c_str());
     return 1;
   }
+  at.ponerJuego(true);   /* (2.7.5) and the frame generation ones, as with 3D over a game */
   std::printf("registrados: %s\n", at.resumen().c_str());
   int bien = 0;
   for (const std::string &n : AtajosGlobales::nombres()) {
@@ -9872,7 +9874,9 @@ static int cmdServe(int argc, char **argv) {
 
   DesktopBeamLayers desktopBeams;
   DesktopDepthPreview depthPreview;
-  constexpr std::array<const char *, 2> depthActions{"verprof", "depthcompact"};
+  /* (2.7.5) the shortcuts the service holds while no viewer of a game or a video has them: the debug view, and on the Full 3D
+     desktop the Efectos and neural rendering switches (shortcut_toggles.h) */
+  constexpr std::array<const char *, 3> depthActions{"verprof", "efectos", "neural"};
   std::array<AtajosGlobales, depthActions.size()> depthKeys;
   std::array<std::string, depthActions.size()> depthBindings;
   std::array<double, depthActions.size()> depthRetryAt{};
@@ -9896,7 +9900,7 @@ static int cmdServe(int argc, char **argv) {
     if (hayTarjeta) {
       /* two open Wayland connections: neither can block the other; (v1.75) nor does the shortcut wait for them */
       struct pollfd ojea[] = {{wm.fd(), POLLIN, 0}, {ov->fd(), POLLIN, 0}, {deskKey.fd(), POLLIN, 0},
-                             {depthKeys[0].fd(), POLLIN, 0}, {depthKeys[1].fd(), POLLIN, 0},
+                             {depthKeys[0].fd(), POLLIN, 0}, {depthKeys[1].fd(), POLLIN, 0}, {depthKeys[2].fd(), POLLIN, 0},
                              {viewerPanelChannel.get(), POLLIN, 0}, {padOutput.fd(), POLLIN, 0}, {padWindow.fd(), POLLIN, 0},
                              {padDesk.inputActivityFd, POLLIN, 0}, {depthPreview.fd(), POLLIN, 0}};
       ::poll(ojea, sizeof(ojea) / sizeof(ojea[0]), padWindow.pollTimeout(200));
@@ -10021,9 +10025,29 @@ static int cmdServe(int argc, char **argv) {
           }
         }
       }
+      static Notifier shortcutToast;
+      static double toastGoneAt = -1.0;
+      if (toastGoneAt > 0.0 && now >= toastGoneAt) toastGoneAt = -1.0, shortcutToast.remove("shortcut");
       for (size_t i = 0; i < depthKeys.size(); ++i) {
-        if (depthKeys[i].pulsados().size() % 2 == 0) continue;
-        const bool comparison = std::string_view(depthActions[i]) == "verprof";
+        if (depthKeys[i].pulsados().empty()) continue;
+        if (std::string_view(depthActions[i]) != "verprof") {
+          if (!(desk && hijo > 0)) {
+            std::printf("[shortcuts] %s: nothing in 3D on the desktop to switch\n", depthActions[i]);
+            std::fflush(stdout);
+            continue;
+          }
+          const auto r = std::string_view(depthActions[i]) == "efectos"
+                             ? shortcuttoggles::toggleEffects(shortcuttoggles::Content::Desktop, std::string())
+                             : shortcuttoggles::toggleNeural(shortcuttoggles::Content::Desktop, std::string());
+          std::printf("[shortcuts] %s on the Full 3D desktop: %s\n", depthActions[i], r.log.c_str());
+          std::fflush(stdout);
+          if (shortcutToast.available() || shortcutToast.open()) {
+            shortcutToast.send("shortcut", "SpatialHub", r.said, {});
+            toastGoneAt = now + 3.0;
+          }
+          continue;
+        }
+        const bool comparison = true;
         if (comparison) {
           if (depthPreview.visible()) {
             depthPreview.hide();

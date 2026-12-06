@@ -1370,7 +1370,7 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
     d.valor = dep;
     d.centrado = !dep;
     d.apagado = !abierta && !dep;
-    d.ayuda = idioma::tr(abierta ? "El mapa de profundidad en vivo (Ctrl+Mayús+9), con las dos listas a un lado: prueba las redes con el vídeo a la vista."
+    d.ayuda = idioma::tr(abierta ? "El mapa de profundidad en vivo (Meta+Mayús+V), con las dos listas a un lado: prueba las redes con el vídeo a la vista."
                                  : "Hace falta un vídeo o un juego en 3D abierto: enseña su mapa de profundidad, en vivo.");
     /* The comparison's two sliders, in the column: where its line goes and how much of the image shows through the map */
     auto comparisonSliders = [&](const std::string &dividerValue, const std::string &blendValue) {
@@ -8294,41 +8294,23 @@ static void shortcutRows(Hud::State &st, const Valores &v, std::vector<std::stri
   a.nota = idioma::tr("Los atajos valen aunque el teclado lo tenga el vídeo o el juego"), a.valor = v.atajos;
   pon(a, "atajos_globales");
   const std::map<std::string, std::string> puestos = atajos::combos();
-  /* (v1.38) those of the depth, in a drop-down of their own inside this one (Rodolfo: «que dentro del dropdown haya un
-     segundo dropdown que contenga profundidad y dentro todas las opciones que ahorita estan de profundidad») */
-  /* (v1.80) and the others by what they are for, so that the list is short (Rodolfo: «el listado es muy grande»): in sight, those of always */
-  struct Group {
-    const char *title, *key;
-    std::set<std::string> names;
-  };
-  static const std::vector<Group> kGroups = {{"Profundidad", "atajos-profundidad", {"prof-", "prof+", "relieve-", "relieve+", "verprof", "depthcompact", "modelo"}},
-                                             {"En los juegos", "atajos-juegos", {"capa3", "fg", "fg+", "fg-", "efectos"}},
-                                             {"Tamaño de la pastilla", "atajos-pastilla", {"pastilla-", "pastilla+"}}};
-  auto grouped = [&](const std::string &n) { return std::any_of(kGroups.begin(), kGroups.end(), [&](const Group &g) { return g.names.count(n) > 0; }); };
-  auto shortcut = [&](const atajos::Def &d) {
+  /* (2.7.5) one short list in one place: nine actions, Meta+Shift and a letter, and frame generation on End and Page Up/Down.
+     The groups of 1.38 and 1.80 (depth, games, pill size) are gone with the actions they held */
+  for (const atajos::Def &d : atajos::lista()) {
     const std::string &combo = puestos.at(d.nombre);
+    const std::string name = d.nombre;
     Hud::ItemPanel at;
     at.tipo = Hud::ItemPanel::Atajo, at.rotulo = idioma::tr(d.texto);
     at.valor = g_capturando == d.nombre;
     at.valorTexto = at.valor ? std::string(idioma::tr("Pulsa las teclas…")) : combo.empty() ? std::string(idioma::tr("Sin tecla")) : combo;
     at.apagado = combo.empty() && !at.valor;
     at.borrable = !combo.empty();   /* (v1.80) its cross leaves it without a key */
-    at.nested = grouped(d.nombre);
     at.quitar = combo != d.defecto;
     /* (v1.80) Rodolfo: «que sea más clara en las opciones, especificar que también se aplica para mostrar y no mostrar el hub en el escritorio» */
-    if (std::string(d.nombre) == "raton") at.nota = idioma::tr("En el escritorio lo abre y lo cierra. Con 3D, saca la pastilla y le lleva el ratón.");
+    if (name == "raton") at.nota = idioma::tr("En el escritorio lo abre y lo cierra. Con 3D, saca la pastilla y le lleva el ratón.");
+    else if (name == "fg" || name == "fg+" || name == "fg-") at.nota = idioma::tr("Solo con 3D sobre un juego o un vídeo");
+    else if (name == "efectos") at.nota = idioma::tr("Los de shader de lo que estás viendo; en el escritorio, ShaderBeam");
     pon(at, std::string("atajo:") + d.nombre);
-  };
-  for (const atajos::Def &d : atajos::lista())
-    if (!grouped(d.nombre)) shortcut(d);
-  for (const Group &g : kGroups) {
-    Hud::ItemPanel sub;
-    sub.tipo = Hud::ItemPanel::Seccion, sub.rotulo = idioma::tr(g.title), sub.plegable = sub.nested = true;
-    sub.valor = g.names.count(g_capturando) > 0 || seccionesAbiertas().count(g.key) > 0;
-    pon(sub, std::string("plegar:") + g.key);
-    if (sub.valor)
-      for (const atajos::Def &d : atajos::lista())
-        if (g.names.count(d.nombre)) shortcut(d);
   }
 }
 

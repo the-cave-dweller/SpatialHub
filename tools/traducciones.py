@@ -418,7 +418,7 @@ T = {
 "Las redes .onnx que dejes en {} salen aquí.": ("Any .onnx network you put in {} shows up here.", "Les réseaux .onnx que vous mettez dans {} apparaissent ici.", "Netze (.onnx), die du in {} ablegst, erscheinen hier.", "放进 {} 的 .onnx 网络会出现在这里。", "{} に置いた .onnx のネットワークがここに出ます。"),
 "bajando la red de vídeo (117 MB): al acabar queda puesta para los vídeos": ("downloading the video network (117 MB): it is set for videos when done", "téléchargement du réseau vidéo (117 Mo) : il sera activé pour les vidéos à la fin", "lade das Video-Netz (117 MB): danach ist es für Videos gesetzt", "正在下载视频网络（117 MB）：完成后将用于视频", "動画用ネットワーク（117 MB）をダウンロード中：終わると動画で使われます"),
 "Vista de depuración": ("Debug view", "Vue de débogage", "Debug-Ansicht", "调试视图", "デバッグ表示"),
-"El mapa de profundidad en vivo (Ctrl+Mayús+9), con las dos listas a un lado: prueba las redes con el vídeo a la vista.": ("The live depth map (Ctrl+Shift+9), with both lists on one side: try the networks with the video in view.", "La carte de profondeur en direct (Ctrl+Maj+9), avec les deux listes sur le côté : essayez les réseaux avec la vidéo à l'écran.", "Die Tiefenkarte live (Strg+Umschalt+9), mit beiden Listen an der Seite: Netze ausprobieren, während das Video zu sehen ist.", "实时深度图（Ctrl+Shift+9），两个列表移到一侧：边看视频边试用各个网络。", "ライブの深度マップ（Ctrl+Shift+9）。2 つのリストを横に寄せ、動画を見ながらネットワークを試せます。"),
+"El mapa de profundidad en vivo (Meta+Mayús+V), con las dos listas a un lado: prueba las redes con el vídeo a la vista.": ("The live depth map (Meta+Shift+V), with both lists on one side: try the networks with the video in view.", "La carte de profondeur en direct (Meta+Maj+V), avec les deux listes sur le côté : essayez les réseaux avec la vidéo à l'écran.", "Die Tiefenkarte live (Meta+Umschalt+V), mit beiden Listen an der Seite: Netze ausprobieren, während das Video zu sehen ist.", "实时深度图（Meta+Shift+V），两个列表移到一侧：边看视频边试用各个网络。", "ライブの深度マップ（Meta+Shift+V）。2 つのリストを横に寄せ、動画を見ながらネットワークを試せます。"),
 "Hace falta un vídeo o un juego en 3D abierto: enseña su mapa de profundidad, en vivo.": ("Needs a video or game open in 3D: it shows its depth map, live.", "Il faut une vidéo ou un jeu ouvert en 3D : elle montre sa carte de profondeur en direct.", "Braucht ein offenes Video oder Spiel in 3D: zeigt dessen Tiefenkarte live.", "需要先打开 3D 视频或游戏：实时显示它的深度图。", "3D で開いている動画かゲームが必要です：その深度マップをライブで表示します。"),
 "{} ms por mapa": ("{} ms per map", "{} ms par carte", "{} ms pro Karte", "每张图 {} 毫秒", "1 マップ {} ms"),
 "Sin red ahora: el vídeo dividido ya trae sus dos vistas.": ("No network right now: split video already has both views.", "Pas de réseau pour l'instant : la vidéo divisée a déjà ses deux vues.", "Gerade kein Netz: Das geteilte Video bringt beide Ansichten schon mit.", "当前未使用网络：分屏视频本身已带两个视图。", "今はネットワークなし：分割動画は最初から 2 つの視点を持っています。"),
@@ -2210,6 +2210,15 @@ T = {
 "modelo «{}» importado": ("model «{}» imported", "modèle « {} » importé", "Modell «{}» importiert", "已导入模型“{}”", "モデル「{}」をインポートしました"),
 "modelo «{}» descargado": ("model «{}» downloaded", "modèle « {} » téléchargé", "Modell «{}» heruntergeladen", "已下载模型“{}”", "モデル「{}」をダウンロードしました"),
 "modelo «{}» borrado": ("model «{}» deleted", "modèle « {} » supprimé", "Modell «{}» gelöscht", "已删除模型“{}”", "モデル「{}」を削除しました"),
+"Renderizado neuronal encendido o apagado": ("Neural rendering on or off", "Rendu neuronal activé ou désactivé", "Neuronales Rendering an oder aus", "神经渲染开启或关闭", "ニューラルレンダリングのオン／オフ"),
+"Renderizado neuronal encendido": ("Neural rendering on", "Rendu neuronal activé", "Neuronales Rendering an", "神经渲染已开启", "ニューラルレンダリング オン"),
+"Renderizado neuronal apagado": ("Neural rendering off", "Rendu neuronal désactivé", "Neuronales Rendering aus", "神经渲染已关闭", "ニューラルレンダリング オフ"),
+"Generación de cuadros encendida o apagada": ("Frame generation on or off", "Génération d'images activée ou désactivée", "Bildgenerierung an oder aus", "补帧开启或关闭", "フレーム生成のオン／オフ"),
+"Más cuadros generados": ("More generated frames", "Plus d'images générées", "Mehr generierte Bilder", "更多生成帧", "生成フレームを増やす"),
+"Menos cuadros generados": ("Fewer generated frames", "Moins d'images générées", "Weniger generierte Bilder", "更少生成帧", "生成フレームを減らす"),
+"Efectos encendidos o apagados": ("Effects on or off", "Effets activés ou désactivés", "Effekte an oder aus", "效果开启或关闭", "エフェクトのオン／オフ"),
+"Solo con 3D sobre un juego o un vídeo": ("Only with 3D over a game or a video", "Uniquement avec la 3D sur un jeu ou une vidéo", "Nur mit 3D über einem Spiel oder Video", "仅在游戏或视频的 3D 中", "ゲームや動画の 3D 中のみ"),
+"Los de shader de lo que estás viendo; en el escritorio, ShaderBeam": ("The shader ones of what you are watching; on the desktop, ShaderBeam", "Ceux de shader de ce que vous regardez ; sur le bureau, ShaderBeam", "Die Shader-Effekte dessen, was du siehst; auf dem Desktop ShaderBeam", "当前所看内容的着色器效果；桌面上为 ShaderBeam", "表示中の内容のシェーダー効果。デスクトップでは ShaderBeam"),
 }
 
 from traducciones_ru import RU

@@ -89,7 +89,8 @@
 #include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
 #include "vkui.h"
 #include "neural_where.h"   /* (2.7.3) where neural rendering acts, for the depth-source labels */
-#include "neural_stage.h"   /* (2.7.5) the neural plugin's pass in the viewer: the desktop, videos and any game */
+#include "neural_stage.h"
+#include "shortcut_toggles.h"   /* (2.7.5) the Efectos and neural rendering shortcuts */   /* (2.7.5) the neural plugin's pass in the viewer: the desktop, videos and any game */
 #include "gamepad.h"   /* (1.98) the controller opens the hub with its central button */
 #include "pad_profiles.h"
 #include "pad_guide.h"
@@ -2588,6 +2589,15 @@ void borrarEntregada() {
    of habit, hiding or showing the pill; since v1.09 they are changed in the panel). They arrive through two paths: the key,
    when the viewer has the keyboard, and the desktop's global shortcut (v0.75, atajos.h), when the video or the game has it.
    `accion` is its name in kglobalaccel ("3d", "prof+", ...). */
+/* (2.7.5) a shortcut's toast: the pill's info line for three seconds. With the pill hidden it comes out by itself, without
+   taking the mouse from the game, and hides again after its five seconds; Full 3D has no pill (the service tells the desktop) */
+static void avisoAtajo(VkUi &ui, const std::string &said) {
+  ui.extraInfo = said;
+  ui.extraHasta = glfwGetTime() + 3.0;
+  if (!(ui.opts && ui.opts->desktop) && !ui.hud.overlayVisible()) ui.hud.showOverlay();
+  ui.inputChanged = true;
+}
+
 static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
   const char *tag = nullptr;
   if (accion == "3d") { ui.hud.toggle3D(); tag = "3D/2D"; }
@@ -2656,7 +2666,7 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     ui.extraInfo = !hecho && !g.aviso.empty() ? g.aviso
                    : accion == "fg"           ? std::string(idioma::tr(g.puesta ? "Generación encendida" : "Generación apagada"))
                                               : idioma::trf("Generación x{}", {std::to_string(g.puesta ? g.multiplicador : 0)});
-    ui.extraHasta = glfwGetTime() + 3.0;
+    avisoAtajo(ui, ui.extraInfo);
     tag = "generacion";
   }
   // The panel and the flat viewer share the depth policy in serve.conf.
@@ -2672,26 +2682,23 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     std::fflush(stdout);
     return;
   }
-  /* (v1.18) Home: the general switch of the effects valid for the game (its own, or everyone's), like its tab's; the viewer
-     notices within half a second and the pill says so */
-  else if (accion == "efectos") {
+  /* (v1.18) the general switch of the effects valid for the game (its own, or everyone's), like its tab's; the viewer
+     notices within half a second and the pill says so. (2.7.5) Meta+Shift+E, and on the desktop too (shortcut_toggles.h) */
+  else if (accion == "efectos" || accion == "neural") {
+    const bool desktop = ui.opts && ui.opts->desktop;
     static const char *forzado = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");   /* the tests, as in the loop */
-    if (!forzado && ui.esJuego < 0) {
-      std::printf("[efectos] atajo: aun no se sabe que hay debajo (%s)\n", origen);
+    if (!desktop && !forzado && ui.esJuego < 0) {
+      std::printf("[efectos] shortcut %s: what is below is not known yet (%s)\n", accion.c_str(), origen);
       std::fflush(stdout);
       return;
     }
-    /* (v1.18) over a video, the videos' ones (efectos::kVideos) */
-    const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
-                                    : (ui.esJuego == 1 ? ui.appJuego : std::string(efectos::kVideos));
-    efectos::Ajustes a = efectos::cargar(app);
-    a.puestos = !a.puestos;
-    std::string err;
-    const bool ok = efectos::guardar(a.propio ? app : std::string(), a, &err);
-    ui.extraInfo = ok ? std::string(idioma::tr(a.puestos ? "Efectos encendidos" : "Efectos apagados")) : idioma::trf("no se pudo guardar: {}", {err});
-    ui.extraHasta = glfwGetTime() + 3.0;
-    std::printf("[efectos] %s con el atajo (%s, %s)%s\n", a.puestos ? "puestos" : "apagados", origen, a.propio ? "los del juego" : "los de todos",
-                ok ? "" : (" · no se pudo guardar: " + err).c_str());
+    const auto content = desktop ? shortcuttoggles::Content::Desktop
+                         : (forzado || ui.esJuego == 1) ? shortcuttoggles::Content::Game : shortcuttoggles::Content::Video;
+    const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado)) : ui.appJuego;
+    const shortcuttoggles::Result r = accion == "efectos" ? shortcuttoggles::toggleEffects(content, app)
+                                                          : shortcuttoggles::toggleNeural(content, app);
+    avisoAtajo(ui, r.said);
+    std::printf("[efectos] shortcut (%s): %s\n", origen, r.log.c_str());
     std::fflush(stdout);
     return;
   }
@@ -3241,7 +3248,6 @@ static void cargaAtajos(VkUi &ui) {
   ui.atajosPuestos.clear();
   for (const auto &par : atajos::combos())
     if (!par.second.empty()) ui.atajosPuestos[par.second] = par.first;   /* (v1.80) */
-  if (!ui.atajosPuestos.count("Ctrl+Shift+2") && !atajos::combos().at("capa").empty()) ui.atajosPuestos["Ctrl+Shift+2"] = "capa2";
   ui.hud.state().teclas = atajos::renglonPastilla(ui.hud.state().legado);
   ui.hud.state().teclasRendimiento = atajos::renglonPastilla(ui.hud.state().legado, true);
   {   /* (v1.39) for the FPS box; without the global shortcuts the key does not arrive from the game */
@@ -6397,7 +6403,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       static int juegoVisto = -1;
       if (ui.esJuego >= 0 && ui.esJuego != juegoVisto) {
         juegoVisto = ui.esJuego;
-        atajos.ponerJuego(ui.esJuego == 1);
+        atajos.ponerJuego(ui.esJuego >= 0);   /* (2.7.5) a video too: End and Page Up/Down are frame generation there as well */
         if (ui.esJuego == 1) std::printf("[atajos] las de un juego: %s\n", atajos.resumen().c_str());
       }
     }
@@ -7035,7 +7041,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               atajos.cerrar();
               std::string eA;
               if (atajos.abrir(&eA)) {
-                atajos.ponerJuego(ui.esJuego == 1);
+                atajos.ponerJuego(ui.esJuego >= 0);   /* (2.7.5) a video too: End and Page Up/Down are frame generation there as well */
                 std::printf("[atajos] de nuevo: %s\n", atajos.resumen().c_str());
               }
               else std::printf("[atajos] no se pudieron registrar otra vez: %s\n", eA.c_str());
