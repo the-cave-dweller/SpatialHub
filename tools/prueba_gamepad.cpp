@@ -70,6 +70,46 @@ int main() {
             "the glow grows as the stick is pushed out");
       check(padlauncher::proximity(pill, 2 * d, -2 * d) <= 1.0f, "a stick past its range does not overshoot");
     }
+    {
+      using padlauncher::Position;
+      const Position corner;
+      check(corner.x == 1.0f && corner.y == 1.0f, "the launcher starts in the bottom right corner");
+      const Position wild = padlauncher::clampPosition({-0.4f, 7.0f}), broken = padlauncher::clampPosition({std::nanf(""), 0.5f});
+      check(wild.x == 0.0f && wild.y == 1.0f && broken.x == 1.0f && broken.y == 0.5f, "a position off the screen or broken comes back inside it");
+      const Position still = padlauncher::movePosition({0.5f, 0.5f}, 0.15f, -0.1f, 0.016f, 1000.0f, 500.0f);
+      check(still.x == 0.5f && still.y == 0.5f && !padlauncher::moving(0.15f, -0.1f), "a resting left stick does not carry the launcher");
+      const Position slow = padlauncher::movePosition({0.5f, 0.5f}, -0.5f, 0.0f, 0.016f, 1000.0f, 500.0f);
+      const Position fast = padlauncher::movePosition({0.5f, 0.5f}, -1.0f, 0.0f, 0.016f, 1000.0f, 500.0f);
+      check(fast.x < slow.x && slow.x < 0.5f && fast.y == 0.5f, "the further the left stick is pushed, the faster the launcher goes");
+      check(std::fabs((0.5f - fast.x) * 1000.0f - padlauncher::kMoveSpeed * 0.016f) < 0.01f, "a full push carries it at its top speed");
+      const Position half = padlauncher::movePosition({0.5f, 0.5f}, -1.0f, 0.0f, 0.008f, 1000.0f, 500.0f);
+      const Position twice = padlauncher::movePosition(half, -1.0f, 0.0f, 0.008f, 1000.0f, 500.0f);
+      check(std::fabs(twice.x - fast.x) < 1e-5f, "the launcher goes as far in two short frames as in a long one");
+      Position edge{0.01f, 0.99f};
+      for (int i = 0; i < 200; i++) edge = padlauncher::movePosition(edge, -1.0f, 1.0f, 0.016f, 1000.0f, 500.0f);
+      check(edge.x == 0.0f && edge.y == 1.0f, "the launcher stops at the edges of the screen");
+      const Position narrow = padlauncher::movePosition({0.5f, 0.5f}, 1.0f, 1.0f, 0.016f, 0.0f, 500.0f);
+      check(narrow.x == 0.5f && narrow.y > 0.5f, "a screen with no room across only lets it move up and down");
+      const auto read = padlauncher::parsePositions("SAM-1-2 0.2500 0.5000\nbroken line\nDP-1 3 -1\n\nLG-9 nan 0.5\n");
+      check(read.size() == 2 && read.at("SAM-1-2").x == 0.25f && read.at("SAM-1-2").y == 0.5f && read.at("DP-1").x == 1.0f && read.at("DP-1").y == 0.0f,
+            "each monitor keeps its own position, and what does not parse is left out");
+      auto kept = read;
+      kept["with space"] = {0.1f, 0.1f};
+      const auto again = padlauncher::parsePositions(padlauncher::formatPositions(kept));
+      check(again.size() == 2 && again.at("SAM-1-2").x == 0.25f && again.at("DP-1").y == 0.0f, "the positions come back as they were written");
+      padlauncher::Area area{"DP-3", 0.25f, 0.5f, 0.1630f, 4242}, back;
+      check(padlauncher::parseArea(padlauncher::formatArea(area), &back) && back.output == "DP-3" && back.x == 0.25f && back.y == 0.5f &&
+            std::fabs(back.radius - 0.163f) < 1e-4f && back.pid == 4242, "the launcher's area comes back as it was told");
+      check(!padlauncher::parseArea("", &back) && !padlauncher::parseArea("DP-3 0.2 0.3 0 12", &back) && !padlauncher::parseArea("DP-3 0.2 0.3 0.1 0", &back),
+            "an empty or senseless area is no launcher");
+      check(padlauncher::cover(500, 500, 176, 900, 480, 100, 40) == 0.0f, "a box far from the launcher stays as it is");
+      check(padlauncher::cover(500, 500, 176, 600, 480, 100, 40) == 1.0f && padlauncher::cover(500, 500, 176, 676, 480, 100, 40) == 1.0f,
+            "a box under or touching the launcher fades away");
+      const float nearing = padlauncher::cover(500, 500, 176, 694, 480, 100, 40);
+      check(nearing > 0.0f && nearing < 1.0f && nearing > padlauncher::cover(500, 500, 176, 704, 480, 100, 40),
+            "a box fades little by little as the launcher comes near");
+      check(padlauncher::cover(500, 500, 176, 600, 480, 0, 0) == 0.0f, "an empty box is never covered");
+    }
     wheel.placementAvailable = true;
     check(wheel.aim(-1, 0) == Action::WindowPlacement, "ordinary desktop windows can be arranged from the wheel");
     check(wheel.aim(-1, -1) == Action::None, "the 2D toggle needs a desktop application");

@@ -1,6 +1,7 @@
 #include "util.h"
 
 #include "config_dir.h"
+#include "pad_launcher.h"
 
 #include <array>
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <fstream>
 #include <sstream>
 #include <unistd.h>
+#include <signal.h>
 #include <sys/wait.h>
 #include <ctime>
 #include <mutex>
@@ -674,6 +676,47 @@ void setPanelWidth(const std::string &monitor, float w) {
   if (FILE *f = writeConfig("panel-ancho")) {
     for (const auto &one : all) std::fprintf(f, "%s %.0f\n", one.first.c_str(), (double)one.second);
     std::fclose(f);
+  }
+}
+bool launcherPosition(const std::string &monitor, padlauncher::Position *position) {
+  std::string text;
+  readSmallFile(rutaConfigOdyssey("launcher-position"), text);
+  const auto all = padlauncher::parsePositions(text);
+  const auto it = all.find(monitor);
+  if (it == all.end()) return false;
+  *position = it->second;
+  return true;
+}
+void setLauncherPosition(const std::string &monitor, const padlauncher::Position &position) {
+  if (monitor.empty() || monitor.find_first_of(" \t\n") != std::string::npos) return;
+  std::string text;
+  readSmallFile(rutaConfigOdyssey("launcher-position"), text);
+  auto all = padlauncher::parsePositions(text);
+  all[monitor] = padlauncher::clampPosition(position);
+  if (FILE *f = writeConfig("launcher-position")) {
+    std::fputs(padlauncher::formatPositions(all).c_str(), f);
+    std::fclose(f);
+  }
+}
+bool launcherArea(padlauncher::Area *area) {
+  std::string text;
+  if (!readSmallFile(rutaEstadoOdyssey("launcher-area"), text) || !padlauncher::parseArea(text, area)) return false;
+  return ::kill((pid_t)area->pid, 0) == 0;   // a launcher that died without clearing it covers nothing
+}
+void setLauncherArea(const padlauncher::Area *area) {
+  const std::string path = rutaEstadoOdyssey("launcher-area");
+  if (!area) {
+    ::unlink(path.c_str());
+    return;
+  }
+  // Written aside and renamed, so a reader never sees half a line.
+  const std::string aside = path + ".new";
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+  if (FILE *f = std::fopen(aside.c_str(), "we")) {
+    std::fputs(padlauncher::formatArea(*area).c_str(), f);
+    std::fclose(f);
+    if (::rename(aside.c_str(), path.c_str()) != 0) ::unlink(aside.c_str());
   }
 }
 static std::map<std::string, std::string> gamesHalves() {

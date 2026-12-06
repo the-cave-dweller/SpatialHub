@@ -1261,6 +1261,25 @@ struct Overlay::Impl {
     regionCuadrada[2] = caja[2]; regionCuadrada[3] = caja[3];
   }
 
+  // A controller guide steps aside while the circular launcher of another process is carried over it: its area is looked
+  // up a few times a second and handed to the Hud, which fades what it covers.
+  double launcherCoverLooked = -1.0;
+  void launcherCoverTick() {
+    Hud::State &st = hud.state();
+    const bool guide = tarjetaPuesta && !st.padLauncher.visible && (st.padDeskHints || st.padGameGuide != pad::GameGuideView::Hidden);
+    if (!guide && !st.launcherCover.on) return;
+    const double now = ahoraSeg();
+    if (guide && now - launcherCoverLooked < 0.08) return;
+    launcherCoverLooked = now;
+    padlauncher::Area area;
+    Hud::State::LauncherCover cover;
+    if (guide && launcherArea(&area) && (area.output.empty() || !elegido || area.output == elegido->nombre))
+      cover = {true, area.x, area.y, area.radius};
+    if (cover == st.launcherCover) return;
+    st.launcherCover = cover;
+    sucio = true;
+  }
+
   bool canPaint() const {
     return surf && !cerrada && !conexionCaida && (!layer || hayConfigure) &&
            bufAncho > 0 && bufAlto > 0 && bufferWait == BufferWait::None;
@@ -1515,7 +1534,8 @@ struct Overlay::Impl {
     float ax = 0, ay = 0, aw = 0, ah = 0;
     const bool fullPanel = hud.state().panel && hud.state().marco && !hud.state().marcoVentana;
     // The desktop depth layer also uses screen coordinates when its divider moves.
-    if (fullPanel || hud.state().desktopDepthView) {
+    // The circular launcher can be carried anywhere and glows past its box: its canvas is the whole screen too.
+    if (fullPanel || hud.state().desktopDepthView || hud.state().padLauncher.visible) {
       aw = (float)anchoE;
       ah = (float)altoE;
     } else if (!hud.flotanteBounds(&ax, &ay, &aw, &ah)) {
@@ -2613,6 +2633,7 @@ int Overlay::waitAndDispatch(int ms) {
   if (!d->dpy) return -1;
   d->restTick();   /* (v1.72) */
   d->cursorTick();   /* (v1.58) */
+  d->launcherCoverTick();
   /* with the connection broken, `prepare_read` does not stop failing and neither does `dispatch_pending`: the earlier loop
      kept turning for ever (the panel did not close even with SIGTERM; seen in a separate KWin on remaking the layer with
      the canvas still attached) */

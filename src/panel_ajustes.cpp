@@ -210,6 +210,22 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   st.padLauncher.frameGenAvailable = frameGen;
   st.padLauncher.fpsOn = fpsOn;
   st.padLauncher.placementAvailable = placement && !game;
+  // Where it was left on this monitor. The arrows that say it can be moved stay up for its first moments.
+  std::string positionKey;
+  padlauncher::Position position, savedPosition;
+  const auto loadPosition = [&] {
+    const std::string connector = overlay.connector();
+    std::string key = pantallas::keyOf(connector);
+    if (key.empty()) key = connector.empty() ? "default" : connector;
+    if (key == positionKey) return;
+    positionKey = key;
+    position = {};
+    launcherPosition(positionKey, &position);
+    savedPosition = position = padlauncher::clampPosition(position);
+    st.padLauncher.posX = position.x, st.padLauncher.posY = position.y;
+  };
+  loadPosition();
+  st.padLauncher.moveHint = true;
   const auto pid = hubState.find("runtime_viewer_pid"), output3d = hubState.find("pantalla");
   const bool performance = settings.expSinRed == "si" || settings.expSinRed == "suelo" || settings.expSinRed == "imagen";
   st.controllerAccent = marca::accentForOutput(overlay.connector(), output3d == hubState.end() ? "" : output3d->second,
@@ -221,6 +237,17 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
     st.controllerAccent.reset();
     return Action::None;
   }
+  loadPosition();   // the layer may have landed on another monitor than the one it was on before
+  // The other surfaces on this screen are told what the launcher covers, so they fade while it is over them.
+  padlauncher::Area told;
+  const auto tellArea = [&] {
+    padlauncher::Area area{overlay.connector(), 0.0f, 0.0f, 0.0f, (long)::getpid()};
+    overlay.hud().padLauncherArea(&area.x, &area.y, &area.radius);
+    if (area.radius <= 0.0f || (std::fabs(area.x - told.x) < 0.002f && std::fabs(area.y - told.y) < 0.002f && area.output == told.output)) return;
+    setLauncherArea(&area);
+    told = area;
+  };
+  tellArea();
 
   Gamepads pads;
   pads.leftStickArrows(false);
@@ -229,13 +256,36 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   pad::GuideTap guide;
   Action action = Action::None, pressed = Action::None;
   bool centered = false, done = false;
+  double tick = clock(), movedAt = -1.0;
   while (!g_cierraPanel && !g_wakePanel && !done && overlay.askVisible() && !overlay.conexionCaida()) {
     overlay.waitAndDispatch(12);
     std::vector<pad::Event> events;
     pads.poll(clock(), events);
     if (pads.count() == 0 && clock() - opened > 0.5) break;
-    float x = 0.0f, y = 0.0f;
-    pads.leftStick(&x, &y);
+    // The right stick aims; the left one carries the launcher around the screen.
+    float x = 0.0f, y = 0.0f, moveX = 0.0f, moveY = 0.0f;
+    pads.rightStick(&x, &y);
+    pads.leftStick(&moveX, &moveY);
+    const double now = clock();
+    const float elapsed = (float)(now - tick);
+    tick = now;
+    if (padlauncher::moving(moveX, moveY)) {
+      float travelW = 0.0f, travelH = 0.0f;
+      overlay.hud().padLauncherTravel(&travelW, &travelH);
+      const auto next = padlauncher::movePosition(position, moveX, moveY, elapsed, travelW, travelH);
+      if (next.x != position.x || next.y != position.y) {
+        position = next;
+        st.padLauncher.posX = position.x, st.padLauncher.posY = position.y;
+        overlay.dirty();
+      }
+      movedAt = now;
+    }
+    tellArea();
+    const bool hint = now - opened < 1.8 || (movedAt >= 0.0 && now - movedAt < 0.6);
+    if (hint != st.padLauncher.moveHint) {
+      st.padLauncher.moveHint = hint;
+      overlay.dirty();
+    }
     if (std::hypot(x, y) < 0.22f) centered = true;
     const Action next = centered ? st.padLauncher.aim(x, y) : Action::None;
     if (next != st.padLauncher.selected) {
@@ -283,6 +333,8 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   }
   overlay.hideAsk();
   overlay.dispatchPending();
+  setLauncherArea(nullptr);
+  if (position.x != savedPosition.x || position.y != savedPosition.y) setLauncherPosition(positionKey, position);
   st.padLauncher = {};
   st.controllerAccent.reset();
   if (!g_cierraPanel) {
@@ -354,6 +406,39 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
         if (windows.waitAndDispatch(20) < 0) break;
       }
     }
+    // The same button opens and closes Steam's overlay. A mark left when it is opened tells the two apart: with the mark for
+    // this game window, this press closes it.
+    const std::string overlayMark = rutaEstadoOdyssey("steam-overlay-open");
+    std::string markedWindow;
+    readSmallFile(overlayMark, markedWindow);
+    const bool closes = sent && !steamWindow.uuid.empty() && markedWindow == steamWindow.uuid;
+    double noticeUntil = -1.0;
+    if (sent && closes) {
+      ::unlink(overlayMark.c_str());
+    } else if (sent) {
+      if (FILE *f = std::fopen(overlayMark.c_str(), "we")) {
+        std::fputs(steamWindow.uuid.c_str(), f);
+        std::fclose(f);
+      }
+      // Say how to leave it, in the middle of the screen, for a few seconds.
+      st.passiveNotice = idioma::tr("Para cerrar la superposición de Steam, pulsa el botón central y elige otra vez Superposición de Steam");
+      st.passiveNoticeCentered = true, st.passiveNoticeLeaving = false;
+      overlay.showAsk({}, {});
+      if (overlay.askVisible()) noticeUntil = clock() + 4.0;
+    }
+    const auto noticeStep = [&](double now) {
+      if (noticeUntil < 0.0) return;
+      if (now >= noticeUntil + 0.45) {
+        overlay.hideAsk();
+        st.passiveNotice.clear();
+        st.passiveNoticeCentered = st.passiveNoticeLeaving = false;
+        noticeUntil = -1.0;
+      } else if (now >= noticeUntil && !st.passiveNoticeLeaving) {
+        st.passiveNoticeLeaving = true;
+        overlay.dirty();
+      }
+      overlay.waitAndDispatch(0);
+    };
     if (sent) {
       // Keep the panel PID while Steam uses the controller. B is the physical east button even when the wheel swaps A/B.
       const bool hubGuide = settings.mando && !settings.guiaASteam && integ::guiaDeSteam() == 0;
@@ -366,6 +451,7 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
         const Focus active = focus();
         if (active == Focus::Missing) break;
         const double now = clock();
+        noticeStep(now);
         if (active == Focus::Game) lostFocusAt = -1.0;
         else if (lostFocusAt < 0.0) lostFocusAt = now;
         if (lostFocusAt >= 0.0 && now - lostFocusAt > 1.0) break;
@@ -379,7 +465,7 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
         for (const auto &event : events) {
           const auto exit = padlauncher::steamExit(dismiss, event, hubGuide);
           if (exit == padlauncher::SteamExit::Wait) continue;
-          if (exit == padlauncher::SteamExit::Toggle) toggleOverlay();
+          if (exit == padlauncher::SteamExit::Toggle && toggleOverlay()) ::unlink(overlayMark.c_str());
           return action;
         }
       }

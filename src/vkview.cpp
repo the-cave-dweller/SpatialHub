@@ -2952,6 +2952,17 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
   static bool panel = false;
   const bool wasPanel = panel;
   if (now - looked >= 0.25) looked = now, panel = settingsPanelOpen();
+  {
+    // While the circular launcher is open, the FPS box and the guide fade under its disc as it is carried over them.
+    static double coverLooked = -1.0;
+    if ((panel || st.launcherCover.on) && now - coverLooked >= 0.08) {
+      coverLooked = now;
+      padlauncher::Area area;
+      Hud::State::LauncherCover cover;
+      if (panel && launcherArea(&area)) cover = {true, area.x, area.y, area.radius};
+      if (!(cover == st.launcherCover)) st.launcherCover = cover, ui.inputChanged = true;
+    }
+  }
   if (panel && ui.padToPanel) ui.padPanelSeen = true;
   const bool starting = ui.padToPanel && !ui.padPanelSeen && now - ui.padToPanelAt < 3.0;
   const std::string backSource = std::exchange(ui.videoBackSource, {});

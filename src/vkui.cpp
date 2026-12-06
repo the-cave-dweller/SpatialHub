@@ -725,6 +725,10 @@ bool Hud::buildAtlas(std::string *err) {
            &icoChevronIzq_);
     dibujo([&](float x, float y) { return std::min(distSegmento(x, y, 24, 12, 42, 32), distSegmento(x, y, 42, 32, 24, 52)) - 3.6f; },
            &icoChevronDer_);
+    dibujo([&](float x, float y) { return std::min(distSegmento(x, y, 12, 40, 32, 22), distSegmento(x, y, 32, 22, 52, 40)) - 3.6f; },
+           &icoChevronUp_);
+    dibujo([&](float x, float y) { return std::min(distSegmento(x, y, 12, 24, 32, 42), distSegmento(x, y, 32, 42, 52, 24)) - 3.6f; },
+           &icoChevronDown_);
     /* (2.0) the desktop's arrow, filled, and the same one 3 points fatter for its dark edge: the cursor's choice in Ajustes */
     {
       static const float v[7][2] = {{16, 6}, {16, 50}, {26.5f, 40}, {34, 57}, {41, 54}, {33.5f, 37.5f}, {47, 37.5f}};
@@ -2461,6 +2465,13 @@ float Hud::anima(uint64_t clave, float objetivo, float tau, float rango, float d
   return a.v;
 }
 
+float Hud::clearOfLauncher(uint64_t id, const Rect &box) {
+  const auto &area = st_.launcherCover;
+  const float vw = (float)W_ / sc_, vh = (float)H_ / sc_;
+  const float covered = area.on ? padlauncher::cover(area.x * vw, area.y * vh, area.radius * vh, box.x, box.y, box.w, box.h) : 0.0f;
+  return anima(clv(178, id), 1.0f - covered, 0.070f);
+}
+
 bool Hud::ratonVivo(float mx, float my) const {
   if (!st_.panel) return false;
   int item = -1, sub = 0;
@@ -2819,9 +2830,16 @@ void Hud::begin(int w, int h, float altoLogico) {
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
   if (!st_.passiveNotice.empty()) {
     fuente_ = hayBarlow_ ? 2 : 0;
-    constexpr float margin = 20.0f, height = 44.0f, pad = 16.0f, size = 17.0f;
+    const bool centered = st_.passiveNoticeCentered;
+    constexpr float margin = 20.0f, pad = 16.0f;
+    const float height = centered ? 54.0f : 44.0f, size = centered ? 20.0f : 17.0f;
     const float width = std::min(textWidth(st_.passiveNotice, size) + 2.0f * pad, vw - 2.0f * margin);
     askPanel_ = {vw - margin - width, vh - margin - height, width, height};
+    if (centered) {
+      // In the middle of the screen, coming in and going out softly.
+      askPanel_.x = std::round((vw - width) * 0.5f), askPanel_.y = std::round((vh - height) * 0.5f);
+      alfaGlobal_ *= anima(clv(179), st_.passiveNoticeLeaving ? 0.0f : 1.0f, 0.085f, 1.0f, 0.0f);
+    }
     if (width > 2.0f * pad && vh >= height + margin) {
       mask9(askPanel_, 0, 9.0f, canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2), 0.96f);
       textoCabe(st_.passiveNotice, askPanel_.x + pad, askPanel_.y + (height - size) * 0.5f, size,
@@ -2886,7 +2904,11 @@ void Hud::begin(int w, int h, float altoLogico) {
   /* (v1.17) the pill hidden: the FPS box stays, in the corner */
   if (!st_.overlayOn && !st_.panel && cuadroFps()) {
     fuente_ = hayBarlow_ ? 1 : 0;
+    const float alpha = alfaGlobal_;
+    alfaGlobal_ *= clearOfLauncher(11, fpsBoxPainted_);   // its box as last painted: this frame's is not known yet
     dibujaCuadroFps((float)vw, st_.legado ? 76.0f : 56.0f, !st_.legado, true, accent, ink, dim);
+    fpsBoxPainted_ = cuadroFps_;
+    alfaGlobal_ = alpha;
   }
   drawCenterHint(vw, vh);
   /* (v1.18) the pill, on being shown again, becomes opaque little by little (what is no longer painted is forgotten: each
@@ -3795,7 +3817,14 @@ void Hud::drawPadLauncher(int vw, int vh) {
     askPanel_ = {};
     return;
   }
-  askPanel_ = {vw - margin - diameter, vh - margin - diameter, diameter, diameter};
+  // It sits where it was left: a fraction of the room between the margins, eased so the left stick carries it smoothly.
+  const float travelW = std::max(0.0f, (float)vw - 2.0f * margin - diameter), travelH = std::max(0.0f, (float)vh - 2.0f * margin - diameter);
+  padLauncherTravel_[0] = travelW, padLauncherTravel_[1] = travelH;
+  const padlauncher::Position goal = padlauncher::clampPosition({st_.padLauncher.posX, st_.padLauncher.posY});
+  const float placeX = anima(clv(177, 0), goal.x, 0.030f, 1.0f, goal.x), placeY = anima(clv(177, 1), goal.y, 0.030f, 1.0f, goal.y);
+  askPanel_ = {margin + placeX * travelW, margin + placeY * travelH, diameter, diameter};
+  padLauncherArea_[0] = (askPanel_.x + diameter * 0.5f) / (float)vw, padLauncherArea_[1] = (askPanel_.y + diameter * 0.5f) / (float)vh;
+  padLauncherArea_[2] = diameter * 0.5f / (float)vh;
   const bool closing = st_.padLauncher.closing;
   const float enter = anima(clv(170), closing ? 0.0f : 1.0f, closing ? 0.034f : 0.061f, 1.0f, 0.0f);
   const float size = diameter * (0.90f + 0.10f * enter), s = size / 352.0f;
@@ -3823,6 +3852,17 @@ void Hud::drawPadLauncher(int vw, int vh) {
   // The menu's own edge glows a little, more while it comes in; scaled by `enter` so the light under the still faint disc
   // does not show through it.
   halo(x, y, size * 0.5f, 21.0f * s, accent, (0.75f + 0.25f * (1.0f - enter)) * enter);
+  // Faint arrows around it say it can be moved: up on appearing and while it is carried, dimmer towards an edge it has reached.
+  if (const float hint = anima(clv(177, 2), st_.padLauncher.moveHint && !closing ? 1.0f : 0.0f, 0.130f, 1.0f, 0.0f); hint > 0.003f) {
+    const float reach = size * 0.5f + 12.0f * s, half = 10.0f * s, alpha = 0.58f * hint;
+    const auto arrow = [&](float dx, float dy, const Rect &mask, bool room) {
+      icono({x + dx * reach - half, y + dy * reach - half, 2.0f * half, 2.0f * half}, mask, 0.93f, 0.95f, 1.0f, room ? alpha : alpha * 0.30f);
+    };
+    arrow(-1.0f, 0.0f, icoChevronIzq_, goal.x > 0.001f && travelW > 1.0f);
+    arrow(1.0f, 0.0f, icoChevronDer_, goal.x < 0.999f && travelW > 1.0f);
+    arrow(0.0f, -1.0f, icoChevronUp_, goal.y > 0.001f && travelH > 1.0f);
+    arrow(0.0f, 1.0f, icoChevronDown_, goal.y < 0.999f && travelH > 1.0f);
+  }
   icono(disc, padLauncherDisc_, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.98f);
   std::string title;
   for (const auto &entry : padlauncher::entries) {
@@ -3878,7 +3918,7 @@ void Hud::drawPadLauncher(int vw, int vh) {
       icono({cx - 14.0f * g, cy - 14.0f * g, 28.0f * g, 28.0f * g}, icon, 0.94f, 0.95f, 0.98f, 0.80f + 0.20f * selected);
     }
   }
-  if (title.empty()) title = idioma::tr("Mueve el stick izquierdo");
+  if (title.empty()) title = idioma::tr("Mueve el stick derecho");
   textoCabe(title, x, y - 20.0f * s, 17.0f * s, 174.0f * s, 0.94f, 0.95f, 0.98f, 1.0f, true);
   const bool appChosen = st_.padLauncher.selected == Action::Exclude3D;
   if (appChosen) textoCabe(st_.desktop3DApp, x, y + 5.0f * s, 12.0f * s, 174.0f * s, 0.83f, 0.88f, 0.95f, 1.0f, true);
@@ -7446,7 +7486,7 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
   const float appear = anima(clv(174, which), 1.0f, 0.065f, 1.0f, 0.0f);
   const float fold = anima(clv(175, which), folded ? 1.0f : 0.0f, 0.060f);
   const float morph = smooth(0.18f, 0.90f, fold), rowsAlpha = 1.0f - smooth(0.0f, 0.30f, fold), chipAlpha = smooth(0.60f, 1.0f, fold);
-  const float guideAlpha = alfaGlobal_ * (0.15f + 0.85f * appear);
+  const float guideAlpha = alfaGlobal_ * (0.15f + 0.85f * appear) * clearOfLauncher(which, folded ? Rect{box.x + box.w - 110.0f * scale, center - 19.0f * scale, 110.0f * scale, 38.0f * scale} : box);
   const float glyph = 20.0f * scale, backWidth = padGlyph(back, 0.0f, 0.0f, glyph, false);
   const float chipW = backWidth + (game ? 62.0f : 41.0f) * scale, chipH = 38.0f * scale;
   const float slide = (1.0f - appear) * 14.0f * scale;
@@ -7540,6 +7580,11 @@ void Hud::drawPadKeyboard() {
   if (box.w <= 0.0f || box.h <= 0.0f) return;
   askPanel_ = box;
   fuente_ = hayBarlow_ ? 1 : 0;
+  // It rises from the foot as it comes in, and sinks back as it goes.
+  const float shown = anima(clv(101), st_.padKbClosing ? 0.0f : 1.0f, st_.padKbClosing ? 0.040f : 0.065f, 1.0f, 0.0f);
+  const float sunk = desplazY_;
+  alfaGlobal_ *= shown;
+  desplazY_ += (1.0f - shown) * 22.0f;
   mask9(box, 1, 18.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.95f);
   mask9(box, 2, 18.0f, accent[0], accent[1], accent[2], 0.35f);
 
@@ -7621,6 +7666,7 @@ void Hud::drawPadKeyboard() {
     mask9({r.x - 1.5f, r.y - 1.5f, r.w + 3.0f, r.h + 3.0f}, 2, rad + 1.5f, accent[0], accent[1], accent[2], 0.35f);
     mask9(r, 2, rad, c[0], c[1], c[2], 0.96f);
   }
+  desplazY_ = sunk;
   fuente_ = 0;
 }
 

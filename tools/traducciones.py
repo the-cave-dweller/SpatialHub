@@ -1739,6 +1739,8 @@ T = {
 "Neural Forge procesa en": ("Neural Forge runs on", "Neural Forge s'exécute sur", "Neural Forge läuft auf", "Neural Forge 运行于", "Neural Forge の処理先"),
 "La misma del juego: sin copias": ("The game's own card: no copies", "La carte du jeu : sans copies", "Die Karte des Spiels: ohne Kopien", "与游戏相同的显卡：无需复制", "ゲームと同じカード：コピーなし"),
 "El modelo en la {}: cada cuadro va y vuelve por PCIe {}.0 x{}": ("The model on the {}: each frame goes there and back over PCIe {}.0 x{}", "Le modèle sur la {} : chaque image fait l'aller-retour par PCIe {}.0 x{}", "Das Modell auf der {}: Jedes Bild geht hin und zurück über PCIe {}.0 x{}", "模型在 {} 上：每帧经由 PCIe {}.0 x{} 往返", "モデルは {} で実行：各フレームが PCIe {}.0 x{} を往復します"),
+"Mueve el stick derecho": ("Move the right stick", "Bougez le stick droit", "Rechten Stick bewegen", "移动右摇杆", "右スティックで選択"),
+"Para cerrar la superposición de Steam, pulsa el botón central y elige otra vez Superposición de Steam": ("To close the Steam overlay, press the central button and choose Steam overlay again", "Pour fermer l'overlay Steam, appuyez sur le bouton central et choisissez à nouveau Overlay Steam", "Um das Steam-Overlay zu schließen, die mittlere Taste drücken und erneut Steam-Overlay wählen", "要关闭 Steam 界面，请按中央按钮并再次选择 Steam 界面", "Steam オーバーレイを閉じるには、中央ボタンを押してもう一度 Steam オーバーレイを選びます"),
 }
 
 from traducciones_ru import RU

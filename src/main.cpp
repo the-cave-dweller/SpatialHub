@@ -4778,6 +4778,8 @@ static int cmdDeskCapture(int argc, char **argv) {
   return first < 0.0 ? 1 : 0;
 }
 
+// Moves the on-screen keyboard of `ctl hud` from the ODYSSEYVK_HUD_ANIMA steps (dx, dy, lit).
+static std::function<void(int, int, bool)> g_hudKeyboardStep;
 static int cmdHudSelfTest(int argc, char **argv) {
   ViewerOpts o{};
   if (!parseViewerFlags(argc, argv, o)) return 2;
@@ -4873,6 +4875,10 @@ static int cmdHudSelfTest(int argc, char **argv) {
       board.move(0, 1);
     }
     padkb::toHud(board, hud.state(), g, lit, -1, te[0] == '3', true, std::round((lw - g.w) * 0.5f), lh - g.h);
+    g_hudKeyboardStep = [&hud, g, lw, lh](int dx, int dy, bool press) {
+      if (dx || dy) board.move(dx, dy);
+      padkb::toHud(board, hud.state(), g, press ? board.focus() : -1, -1, false, true, std::round((lw - g.w) * 0.5f), lh - g.h);
+    };
   }
   /* (v1.16) ODYSSEYVK_HUD_ASK=0: without the question's card (the pill and its menus alone) */
   hud.state().ask = !(std::getenv("ODYSSEYVK_HUD_ASK") && std::getenv("ODYSSEYVK_HUD_ASK")[0] == '0');
@@ -4892,7 +4898,12 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().padLauncher.frameGenAvailable = video || game;
     hud.state().padLauncher.fpsOn = mode == "fps";
     hud.state().padLauncher.placementAvailable = mode == "placement";
-    /* ODYSSEYVK_HUD_PAD_STICK=x,y: the left stick there (-1..1), and what it chooses as the launcher does */
+    /* ODYSSEYVK_HUD_PAD_POS=x,y: where the launcher was left (0..1 of its room; 1,1 its corner);
+       ODYSSEYVK_HUD_PAD_ARROWS=1: with the arrows that say it can be moved */
+    if (const char *pos = std::getenv("ODYSSEYVK_HUD_PAD_POS"))
+      std::sscanf(pos, "%f,%f", &hud.state().padLauncher.posX, &hud.state().padLauncher.posY);
+    hud.state().padLauncher.moveHint = std::getenv("ODYSSEYVK_HUD_PAD_ARROWS") != nullptr;
+    /* ODYSSEYVK_HUD_PAD_STICK=x,y: the aiming stick there (-1..1), and what it chooses as the launcher does */
     if (const char *stick = std::getenv("ODYSSEYVK_HUD_PAD_STICK")) {
       auto &wheel = hud.state().padLauncher;
       if (std::sscanf(stick, "%f,%f", &wheel.stickX, &wheel.stickY) == 2) {
@@ -4900,6 +4911,17 @@ static int cmdHudSelfTest(int argc, char **argv) {
         wheel.selected = wheel.aim(wheel.stickX, wheel.stickY);
       }
     }
+  }
+  /* ODYSSEYVK_HUD_LAUNCHER_COVER=x,y,r: another surface's launcher there (fractions of the screen), over this one's guide
+     or FPS box; ODYSSEYVK_HUD_STEAM_NOTICE=1: the notice that says how to leave Steam's overlay */
+  if (const char *cover = std::getenv("ODYSSEYVK_HUD_LAUNCHER_COVER")) {
+    auto &area = hud.state().launcherCover;
+    area.on = std::sscanf(cover, "%f,%f,%f", &area.x, &area.y, &area.radius) == 3;
+  }
+  if (std::getenv("ODYSSEYVK_HUD_STEAM_NOTICE")) {
+    hud.state().overlayOn = hud.state().ask = false;
+    hud.state().passiveNotice = idioma::tr("Para cerrar la superposición de Steam, pulsa el botón central y elige otra vez Superposición de Steam");
+    hud.state().passiveNoticeCentered = true;
   }
   if (const char *mode = std::getenv("ODYSSEYVK_HUD_CONTROLLER_MODE")) {
     const std::string view = mode;
@@ -5386,11 +5408,14 @@ static int cmdHudSelfTest(int argc, char **argv) {
       auto &st = hud.state();
       const auto wheel = st.padLauncher;
       const auto gameGuide = st.padGameGuide;
-      const bool deskHints = st.padDeskHints;
-      if (wheel.visible || deskHints || gameGuide != pad::GameGuideView::Hidden) {
-        st.padLauncher = {}, st.padDeskHints = false, st.padGameGuide = pad::GameGuideView::Hidden;
+      const bool deskHints = st.padDeskHints, keyboard = st.padKeyboard, centered = st.passiveNoticeCentered;
+      const std::string notice = st.passiveNotice;
+      if (wheel.visible || deskHints || keyboard || centered || gameGuide != pad::GameGuideView::Hidden) {
+        st.padLauncher = {}, st.padDeskHints = st.padKeyboard = false, st.padGameGuide = pad::GameGuideView::Hidden;
+        if (centered) st.passiveNotice.clear();
         hud.begin(W, H);
-        st.padLauncher = wheel, st.padDeskHints = deskHints, st.padGameGuide = gameGuide;
+        st.padLauncher = wheel, st.padDeskHints = deskHints, st.padKeyboard = keyboard, st.padGameGuide = gameGuide;
+        st.passiveNotice = notice;
       }
     }
     float rx = -1.0f, ry = -1.0f;
@@ -5463,6 +5488,25 @@ static int cmdHudSelfTest(int argc, char **argv) {
       const float stickFromX = wheel.stickX, stickFromY = wheel.stickY;
       float stickToX = stickFromX, stickToY = stickFromY;
       const bool stickStep = que == "stick" && std::sscanf(arg.c_str(), "%f,%f", &stickToX, &stickToY) == 2;
+      /* `mueve x,y` carries the launcher there (0..1 of its room), `flechas` puts up or takes down its arrows, `tapa x,y,r`
+         takes another surface's launcher there over this one, `aviso` sends the centred notice away */
+      const float posFromX = wheel.posX, posFromY = wheel.posY;
+      float posToX = posFromX, posToY = posFromY;
+      const bool moveStep = que == "mueve" && std::sscanf(arg.c_str(), "%f,%f", &posToX, &posToY) == 2;
+      auto &area = hud.state().launcherCover;
+      const auto areaFrom = area;
+      auto areaTo = area;
+      const bool coverStep = que == "tapa" && std::sscanf(arg.c_str(), "%f,%f,%f", &areaTo.x, &areaTo.y, &areaTo.radius) == 3;
+      if (coverStep && !areaFrom.on) area = areaTo, area.on = true;
+      if (que == "flechas") wheel.moveHint = !wheel.moveHint;
+      /* the on-screen keyboard: `tecla dx,dy` moves its ring, `pulsa` lights the key under it, `suelta` lets it go,
+         `teclado` sends it away or brings it back */
+      int keyX = 0, keyY = 0;
+      if (g_hudKeyboardStep && que == "tecla" && std::sscanf(arg.c_str(), "%d,%d", &keyX, &keyY) == 2) g_hudKeyboardStep(keyX, keyY, false);
+      if (g_hudKeyboardStep && que == "pulsa") g_hudKeyboardStep(0, 0, true);
+      if (g_hudKeyboardStep && que == "suelta") g_hudKeyboardStep(0, 0, false);
+      if (que == "teclado") hud.state().padKbClosing = !hud.state().padKbClosing;
+      if (que == "aviso") hud.state().passiveNoticeLeaving = true;
       if (que == "cierra") {
         wheel.closing = true;
       } else if (que == "guia") {
@@ -5498,6 +5542,11 @@ static int cmdHudSelfTest(int argc, char **argv) {
       for (int k = 1; k <= n; k++) {
         const float f = (float)k / (float)n;
         rx = ax + (bx - ax) * f, ry = ay + (by - ay) * f;
+        if (moveStep) wheel.posX = posFromX + (posToX - posFromX) * f, wheel.posY = posFromY + (posToY - posFromY) * f;
+        if (coverStep && areaFrom.on) {
+          area.x = areaFrom.x + (areaTo.x - areaFrom.x) * f, area.y = areaFrom.y + (areaTo.y - areaFrom.y) * f;
+          area.radius = areaTo.radius;
+        }
         if (stickStep) {
           wheel.stickX = stickFromX + (stickToX - stickFromX) * f, wheel.stickY = stickFromY + (stickToY - stickFromY) * f;
           wheel.selected = wheel.aim(wheel.stickX, wheel.stickY);

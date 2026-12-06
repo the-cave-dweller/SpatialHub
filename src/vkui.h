@@ -402,6 +402,15 @@ public:
     } headPosePreview;
     std::string passiveNotice;
     padlauncher::State padLauncher;
+    /* the open launcher of another surface on this screen (padlauncher::Area): the guide, the FPS box and the on-screen
+       keyboard fade while its disc is over them */
+    struct LauncherCover {
+      bool on = false;
+      float x = 0.0f, y = 0.0f, radius = 0.0f;
+      bool operator==(const LauncherCover &o) const { return on == o.on && x == o.x && y == o.y && radius == o.radius; }
+    } launcherCover;
+    /* the passive notice in the middle of the screen instead of its corner, and on its way out */
+    bool passiveNoticeCentered = false, passiveNoticeLeaving = false;
     padframe::Layout padWindowFrame;
     float padWindowScale = 1.0f;
     std::string desktop3DApp;
@@ -425,6 +434,7 @@ public:
     std::vector<PadKey> padKeys;
     float padKbBox[4] = {0.0f, 0.0f, 0.0f, 0.0f}, padKbHide[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     bool padKbHideUnder = false;
+    bool padKbClosing = false;      /* on its way out: it fades and sinks before its surface goes */
     bool padKbSigns = false;        /* RB goes to the letters (it says ABC) instead of the numbers */
     bool padCarouselOk = false;
     std::string padCarouselLetter;   /* the letter of the one in front: the strip at the side marks it, larger (Rodolfo: «que sea mas marcado el scroll») */   /* and Y can bring it: not over a game that is running (Juegos shows only that one), and with 3 games or more */
@@ -913,10 +923,18 @@ public:
      are only animated if whoever shows the interface asks for it (`animaciones(true)`): it has to paint again while
      `animando()` says something is on its way. */
   void animaciones(bool si) { animar_ = si; }
+  /* everything starts again from where it is born: for a surface that goes away and comes back without painting in between */
+  void forgetAnimations() { anims_.clear(), animando_ = false; }
   bool conAnimaciones() const { return animar_; }
   bool animando() const { return animar_ && animando_; }
   /* the clock by hand, in seconds (the tests: `ctl hud` with ODYSSEYVK_HUD_ANIMA); negative, the real one */
   void relojDePrueba(double t) { relojPrueba_ = t; }
+  /* the room the circular launcher has to move in, in points, as last laid out (padlauncher::movePosition) */
+  void padLauncherTravel(float *w, float *h) const { *w = padLauncherTravel_[0], *h = padLauncherTravel_[1]; }
+  /* and what it covers: its centre and radius as fractions of the screen (padlauncher::Area) */
+  void padLauncherArea(float *x, float *y, float *radius) const {
+    *x = padLauncherArea_[0], *y = padLauncherArea_[1], *radius = padLauncherArea_[2];
+  }
   /* the mouse over something that follows it even if it does not change place (a cover, which tilts towards it): it has to
      be repainted */
   bool ratonVivo(float mx, float my) const;
@@ -1070,7 +1088,7 @@ private:
   Rect icoArrowUp_;   /* (2.2) the Full 3D hint's arrow: head and stem, filled */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
   Rect icoAdelante_;   /* (1.98) and → */
-  Rect icoShift_, icoBorrar_, icoIntro_, icoChevronIzq_, icoChevronDer_;   /* (2.0) the on-screen keyboard's keys */
+  Rect icoShift_, icoBorrar_, icoIntro_, icoChevronIzq_, icoChevronDer_, icoChevronUp_, icoChevronDown_;   /* (2.0) the on-screen keyboard's keys */
   Rect icoPuntero_, icoPunteroBorde_;   /* (2.0) the desktop's arrow and its edge, for the cursor's choice */
   Rect icoJoya_, icoJoyaLuz_, icoJoyaBorde_;   /* (2.0) and the hub's (cursor3d.h): the jewel, its lit facet and its edge */
   float padGlyph(const std::string &glyph, float x, float cy, float g, bool draw = true);   /* (2.0) a controller button (A, LB, menu...): its width */
@@ -1137,6 +1155,10 @@ private:
   void drawPadLauncher(int vw, int vh);
   void drawPadWindowFrame(const padframe::Layout &frame);
   Rect padLauncherDisc_;
+  float padLauncherTravel_[2] = {0.0f, 0.0f}, padLauncherArea_[3] = {0.0f, 0.0f, 0.0f};
+  /* 1 while another surface's launcher is away from that box, down to 0 with its disc over it; eased */
+  float clearOfLauncher(uint64_t id, const Rect &box);
+  Rect fpsBoxPainted_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect softDisc_;   /* a round light: full up to kSoftDiscCore of its radius, fading to nothing at its edge */
   static constexpr float kSoftDiscCore = 0.66f;
   void drawFpsToggle(Rect box, const float accent[3]);

@@ -2,6 +2,10 @@
 
 #include "gamepad.h"
 #include <cmath>
+#include <cstdio>
+#include <map>
+#include <sstream>
+#include <string>
 
 namespace padlauncher {
 
@@ -39,13 +43,99 @@ inline float proximity(const Entry &entry, float x, float y) {
   return aligned * push * push * (3.0f - 2.0f * push);
 }
 
+// Where the launcher sits on its screen, as a fraction of the room it has to move in: 0,0 is the top left corner and 1,1 the
+// bottom right one, where it has always been. A fraction survives a change of resolution or scale.
+struct Position {
+  float x = 1.0f, y = 1.0f;
+};
+
+inline Position clampPosition(Position p) {
+  const auto one = [](float v) { return std::isfinite(v) ? std::fmin(1.0f, std::fmax(0.0f, v)) : 1.0f; };
+  return {one(p.x), one(p.y)};
+}
+
+// The left stick carries the launcher: nothing inside the dead zone, then faster the further it is pushed (up to
+// kMoveSpeed points per second). `travelW` and `travelH` are the room it has, in points.
+inline constexpr float kMoveDeadZone = 0.20f, kMoveSpeed = 1100.0f;
+inline bool moving(float stickX, float stickY) { return std::hypot(stickX, stickY) > kMoveDeadZone; }
+inline Position movePosition(Position p, float stickX, float stickY, float seconds, float travelW, float travelH) {
+  const float length = std::hypot(stickX, stickY);
+  if (length <= kMoveDeadZone || seconds <= 0.0f) return clampPosition(p);
+  const float push = std::fmin(1.0f, (length - kMoveDeadZone) / (1.0f - kMoveDeadZone));
+  const float step = kMoveSpeed * push * (0.25f + 0.75f * push) * std::fmin(seconds, 0.1f) / length;
+  if (travelW > 1.0f) p.x += stickX * step / travelW;
+  if (travelH > 1.0f) p.y += stickY * step / travelH;
+  return clampPosition(p);
+}
+
+// The positions kept for each monitor: a line with its key and the two fractions.
+inline std::map<std::string, Position> parsePositions(const std::string &text) {
+  std::map<std::string, Position> out;
+  std::stringstream lines(text);
+  for (std::string line; std::getline(lines, line);) {
+    std::stringstream fields(line);
+    std::string key;
+    Position p;
+    if (fields >> key >> p.x >> p.y && std::isfinite(p.x) && std::isfinite(p.y)) out[key] = clampPosition(p);
+  }
+  return out;
+}
+
+inline std::string formatPositions(const std::map<std::string, Position> &all) {
+  std::string out;
+  char line[64];
+  for (const auto &one : all) {
+    if (one.first.empty() || one.first.find_first_of(" \t\n") != std::string::npos) continue;
+    std::snprintf(line, sizeof line, " %.4f %.4f\n", (double)one.second.x, (double)one.second.y);
+    out += one.first + line;
+  }
+  return out;
+}
+
+// What the open launcher covers, told to the other surfaces so they step aside: its screen, its centre and its radius as
+// fractions of the screen's width (x) and height (y and the radius), and the process that wrote it.
+struct Area {
+  std::string output;
+  float x = 0.0f, y = 0.0f, radius = 0.0f;
+  long pid = 0;
+};
+
+inline std::string formatArea(const Area &area) {
+  char numbers[96];
+  std::snprintf(numbers, sizeof numbers, " %.4f %.4f %.4f %ld\n", (double)area.x, (double)area.y, (double)area.radius, area.pid);
+  return (area.output.empty() ? std::string("-") : area.output) + numbers;
+}
+
+inline bool parseArea(const std::string &text, Area *area) {
+  std::stringstream fields(text);
+  Area read;
+  if (!(fields >> read.output >> read.x >> read.y >> read.radius >> read.pid)) return false;
+  if (!std::isfinite(read.x) || !std::isfinite(read.y) || !(read.radius > 0.0f) || read.radius > 2.0f || read.pid <= 1) return false;
+  if (read.output == "-") read.output.clear();
+  *area = read;
+  return true;
+}
+
+// How much of a box the launcher's disc covers, for fading that box: 0 while the disc is `soft` points or more away from it,
+// 1 once it touches it. Everything in the same points.
+inline float cover(float cx, float cy, float radius, float x, float y, float w, float h, float soft = 36.0f) {
+  if (w <= 0.0f || h <= 0.0f || radius <= 0.0f) return 0.0f;
+  const float dx = std::fmax(std::fmax(x - cx, 0.0f), cx - (x + w)), dy = std::fmax(std::fmax(y - cy, 0.0f), cy - (y + h));
+  const float gap = std::hypot(dx, dy) - radius;
+  const float k = std::fmin(1.0f, std::fmax(0.0f, 1.0f - gap / std::fmax(1.0f, soft)));
+  return k * k * (3.0f - 2.0f * k);
+}
+
 struct State {
   bool visible = false, media = false, steam = false;
   Action selected = Action::None;
   bool exclusionAvailable = false, excluded = false, videoFormatAvailable = false;
   bool frameGenAvailable = false, fpsOn = false, placementAvailable = false;
-  // The left stick as read, for the dot that follows it and the glow of the buttons it nears.
+  // The stick that aims (the right one) as read, for the dot that follows it and the glow of the buttons it nears.
   float stickX = 0.0f, stickY = 0.0f;
+  // Where it sits (see Position), and whether the arrows that say it can be moved are up.
+  float posX = 1.0f, posY = 1.0f;
+  bool moveHint = false;
   // The launcher is fading out before its surface goes.
   bool closing = false;
 

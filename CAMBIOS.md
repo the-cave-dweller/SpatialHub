@@ -5,11 +5,16 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 2.6.15 · Lanzador circular y animaciones del mando
 
-- En el lanzador circular (botón central del mando), cada botón brilla por fuera a medida que acercas el stick, y el elegido es el que más brilla. A medio camino entre dos botones brillan los dos.
+- En el lanzador circular (botón central del mando), cada botón brilla por fuera a medida que acercas el stick derecho, y el elegido es el que más brilla. A medio camino entre dos botones brillan los dos.
 - Un punto pequeño muestra dónde está el stick dentro del círculo. Sigue al stick con suavidad y se apaga al soltarlo.
 - El borde del lanzador tiene un brillo suave, y el botón «Volver al escritorio» es rojo, también su brillo.
 - El lanzador se desvanece al cerrarse en vez de desaparecer de golpe, y sus botones crecen un poco al elegirlos.
-- La guía del mando entra desde el borde y se pliega y despliega con transición. En el teclado en pantalla, las teclas pulsadas y las mayúsculas cambian de forma gradual.
+- El lanzador circular se apunta ahora con el stick derecho. El stick izquierdo lo mueve por la pantalla, sin dejar que se salga, y la posición se recuerda en cada monitor.
+- Al aparecer, el lanzador muestra unos segundos unas flechas tenues alrededor para indicar que se puede mover. Vuelven a salir mientras lo mueves.
+- Mientras mueves el lanzador, la guía del mando y el cuadro de FPS se desvanecen cuando pasa por encima y vuelven cuando se aleja.
+- Al abrir la superposición de Steam desde el lanzador, un aviso en el centro de la pantalla explica durante unos 4 segundos cómo cerrarla: pulsar el botón central y elegir otra vez «Superposición de Steam». Al cerrarla no sale.
+- La guía del mando entra desde el borde y se pliega y despliega con transición.
+- El teclado en pantalla sube desde el borde al aparecer y se desvanece al cerrarse. Su anillo se desliza de una tecla a otra, y las teclas pulsadas y las mayúsculas cambian de forma gradual.
 - Con «Animaciones de la interfaz» apagado en Ajustes, todo cambia al instante, como antes.
 
 ## Versión 2.6.13 · El juego entra en 3D sin esperar a la cámara

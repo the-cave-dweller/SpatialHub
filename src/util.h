@@ -142,6 +142,16 @@ int pestanaInicio();
 /* (v1.79) the panel: how wide its interface was left (0 = as it comes; v1.80, on each monitor: pantallas::keyOf) and the order its options were
    left in (their ids) */
 float panelWidth(const std::string &monitor);
+/* the controller's circular launcher: where it was left on each monitor (padlauncher::Position: fractions of the room it has;
+   false = never moved there), and what it covers while it is open, for the other surfaces (padlauncher::Area; false = closed) */
+namespace padlauncher {
+struct Position;
+struct Area;
+}
+bool launcherPosition(const std::string &monitor, padlauncher::Position *position);
+void setLauncherPosition(const std::string &monitor, const padlauncher::Position &position);
+bool launcherArea(padlauncher::Area *area);
+void setLauncherArea(const padlauncher::Area *area);
 /* (v1.89) on a wide screen, the half Juegos goes in on that monitor: izquierda, derecha or pestana; empty = not chosen (the left one) */
 std::string gamesHalf(const std::string &monitor);
 void setGamesHalf(const std::string &monitor, const std::string &which);

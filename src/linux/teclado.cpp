@@ -189,6 +189,7 @@ std::string keyboardRegister(bool on, bool replace) {
 #include "ajuste.h"
 #include "idioma.h"
 #include "pad_keyboard_hud.h"
+#include "preferencias.h"
 #include "vkui.h"
 #ifdef HAVE_SDBUS
 #include "bususuario.h"
@@ -299,6 +300,8 @@ struct Kb {
 
   /* timers (seconds of the steady clock; < 0, none) */
   double showAt = -1.0, hideAt = -1.0, litUntil = -1.0, repeatAt = -1.0;
+  /* hidden already, its surface stays until this moment so that it is seen going */
+  double removeAt = -1.0;
   /* (the tests) ODYSSEYVK_TECLADO_FOTO=DIR: a screenshot (spectacle) a moment after it comes out, to see where KWin put it */
   double photoAt = -1.0;
   int photos = 0;
@@ -415,6 +418,10 @@ struct Kb {
     /* KWin shows its panel at the foot only when allowed (a touch screen, or this), and Y with no field needs it to give a context (it types
        the keys); the one next to the field it shows by itself */
     if (!overlay || !ctx) forceActivate();
+    removeAt = -1.0;
+    hud.state().padKbClosing = false;
+    // The interface's transitions, as the panel has them set.
+    hud.animaciones(prefs::leer().animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
     if (!surf) {
       surf = wl_compositor_create_surface(comp);
       wl_surface_add_listener(surf, &kSurface, this);
@@ -455,13 +462,24 @@ struct Kb {
     accentReadAt = -10.0;
     if (surf) wl_surface_destroy(surf), surf = nullptr;
     on = nullptr;
+    removeAt = -1.0;
+    hud.state().padKbClosing = false;
+    hud.forgetAnimations();   // the next time it comes out it comes in again
   }
   void hide(const char *why, bool manual = false) {
     showAt = hideAt = -1.0;
     fieldClick.cancel();
     if (manual) manuallyHidden = true;
     heldKey = -1, heldBy = 0, repeatAt = -1.0;
-    remove();
+    lit = under = -1, litUntil = -1.0;
+    // It no longer takes input, but its surface stays a moment to be seen going.
+    if (shown && surf && board && hud.conAnimaciones()) {
+      hud.state().padKbClosing = true;
+      removeAt = nowSec() + 0.17;
+      dirty = true;
+    } else {
+      remove();
+    }
     if (shown) note("hidden (%s)", why);
     shown = false;
     tellService();
@@ -520,7 +538,7 @@ struct Kb {
       wl_surface_set_buffer_scale(surf, std::max(1, (int)std::lround(scale)));
     /* the input region: the keyboard (at the foot it is also the window's size for KWin, which places it with it) */
     wl_region *r = wl_compositor_create_region(comp);
-    wl_region_add(r, (int)offX, (int)offY, (int)geo.w, (int)geo.h);
+    if (!hud.state().padKbClosing) wl_region_add(r, (int)offX, (int)offY, (int)geo.w, (int)geo.h);
     wl_surface_set_input_region(surf, r);
     wl_region_destroy(r);
     if (compVersion >= 4) wl_surface_damage_buffer(surf, 0, 0, W, H);
@@ -669,7 +687,7 @@ struct Kb {
   /* ---- the timers ---- */
   double nextDeadline() const {
     double t = 1e18;
-    for (double d : {showAt, hideAt, fieldClick.deadline(), repeatAt, photoAt}) if (d >= 0.0) t = std::min(t, d);
+    for (double d : {showAt, hideAt, fieldClick.deadline(), repeatAt, photoAt, removeAt}) if (d >= 0.0) t = std::min(t, d);
     if (litUntil >= 0.0 && litUntil < 1e17) t = std::min(t, litUntil);
     if (heldKey >= 0 && repeatAt < 0.0 && !heldDone) t = std::min(t, heldAt + padkb::kHold);
     return t;
@@ -711,6 +729,7 @@ struct Kb {
       repeatAt = now + 0.06;
     }
     if (litUntil >= 0.0 && litUntil < 1e17 && now >= litUntil) lit = -1, litUntil = -1.0, dirty = true;
+    if (removeAt >= 0.0 && now >= removeAt) remove();
   }
 
   /* ---- Wayland's events ---- */
