@@ -8506,7 +8506,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
                  /* (v1.96) the wallpapers: only on the desktop and where Plasma takes them; (1.98) and once they are turned on in Ajustes. Rodolfo:
                     «que la pestaña de wallpapers solo aparezca al activarlos» */
                  st.onDesktop && !st.pantallas.empty() && v.fondos && desktopCan() ? std::string(idioma::tr("Fondos")) : std::string(),
-                 idioma::tr("Gamepad")};
+                 st.padTabShown ? std::string(idioma::tr("Gamepad")) : std::string()};   /* only after a controller opened or touched the panel */
   st.ordenPestanas = panellayout::tabOrder(tabsOrder());   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects»); (v1.86) as the user left them */
   /* (2.2) Efectos and Fondos are pages opened by a button beside a tab's title, not tabs (Hud::State::pageButtons): Efectos from Juegos, and
      over a video, where Juegos is in grey, from 3D and from Reescalado; Fondos, where it can be, from 3D and from Ajustes */
