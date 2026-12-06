@@ -2454,8 +2454,17 @@ int cmdAjustes(int argc, char **argv) {
            panel here left the view with no way back to the menu.) The order names the state, not a toggle: the hub
            file and the viewer's state take up to a second to follow */
         const bool show = desktopDebugColumn ? !st.depuracion : !st.items[(size_t)g.item].valor;
+        /* A service or a viewer still running from before this version (a package updated without restarting them) only
+           knows the toggle: they are told apart by the image blend, which only the new ones publish */
+        const auto hubNow = ajuste::leerEstadoHub();
+        const auto session = hubNow.find("sesion");
+        const auto viewerOutput = hubNow.find("runtime_output");
+        const bool viewerDraws = session != hubNow.end() && session->second == "full3d" &&
+                                 viewerOutput != hubNow.end() && viewerOutput->second == ov.connector();
+        const bool namesState = viewerDraws ? ajuste::leerEstado().count("depth_blend") != 0
+                                            : hubNow.count("desktop_depth_blend") != 0;
         std::string error;
-        if (ajuste::escribir({}, {}, {{"depth_comparison", (show ? "show:" : "hide:") + ov.connector()}}, &error)) {
+        if (ajuste::escribir({}, {}, {{"depth_comparison", (!namesState ? "panel:" : show ? "show:" : "hide:") + ov.connector()}}, &error)) {
           desktopDebugAt = reloj();
           st.items[(size_t)g.item].valor = show;
           if (desktopDebugColumn) {
