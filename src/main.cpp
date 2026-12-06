@@ -2564,9 +2564,16 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
      ENABLE_GAMESCOPE_WSI=1 for what it launches, so its being in the environment says nothing; the off variable rules over the
      on one (the layer's disable_environment), so going back to the layer means taking it out */
   if (gs) {
-    if (in.said != launchdecision::Said::Nothing) {
+    if (in.said != launchdecision::Said::Nothing && !d.ownXwaylandIgnored) {
       std::fprintf(stderr, "[spatialhub] Gamescope: keeping the WSI settings from the launch options\n");
     } else if (d.path == launchdecision::Path::Wsi) {
+      /* (2.6.32) the game's own way to Xwayland, overruled by Weft or Neural Forge (launch_decision.h): a Steam line written
+         before is mended here too. Gamescope sets ENABLE_GAMESCOPE_WSI=1 for what it launches: anything else was the game's */
+      if (d.ownXwaylandIgnored) {
+        std::fprintf(stderr, "[launch] Game %s: its own DISABLE_GAMESCOPE_WSI or ENABLE_GAMESCOPE_WSI is ignored: with %s it goes through gamescope's WSI layer, "
+                             "so that the mouse does not freeze its picture\n", appid.c_str(), in.generator == launchdecision::Generator::Weft ? "Weft" : "Neural Forge");
+        if (const char *on = std::getenv("ENABLE_GAMESCOPE_WSI"); on && std::strcmp(on, "1") != 0) ::setenv("ENABLE_GAMESCOPE_WSI", "1", 1);
+      }
       std::fprintf(stderr, "[spatialhub] Gamescope: the game presents through gamescope's WSI layer with __NV_DISABLE_EXPLICIT_SYNC=1 (%s)\n",
                    in.generator == launchdecision::Generator::Weft ? "Weft generates from the capture" : in.neuralForge ? "Neural Forge" : "gamescope's HDR");
       ::unsetenv("DISABLE_GAMESCOPE_WSI");

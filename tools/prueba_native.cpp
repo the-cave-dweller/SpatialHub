@@ -510,6 +510,37 @@ int main(int argc, char **argv) {
     ln = integ::linea(integ::paraLinea(w, "210"), "");
     check(integ::wsiSaid(integ::efectivo(w, "210")) == launchdecision::Said::Wsi && !has(ln, "ENABLE_MAKO") && !has(ln, "DISABLE_GAMESCOPE_WSI"),
           "the game's own ENABLE_GAMESCOPE_WSI=1 keeps the layer, and MAKO out of it", ln);
+    /* (2.6.32) a hand-written way to Xwayland: dropped from the line with Weft or Neural Forge, kept with MAKO or neither */
+    integ::fijar(w, "200", "otros", "DISABLE_GAMESCOPE_WSI=1 MANGOHUD=1");
+    integ::fijar(w, "210", "otros", "DISABLE_GAMESCOPE_WSI=1 MANGOHUD=1");
+    ln = integ::linea(integ::paraLinea(w, "200"), "");
+    check(!has(ln, "DISABLE_GAMESCOPE_WSI") && has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && has(ln, "MANGOHUD=1") && !has(ln, "ENABLE_MAKO") &&
+              w.juegos["200"].propios["otros"] == "DISABLE_GAMESCOPE_WSI=1 MANGOHUD=1" && !integ::ignoredXwaylandWords(integ::paraLinea(w, "200")).empty(),
+          "the game's own DISABLE_GAMESCOPE_WSI=1 with Weft: left out of the line, kept in its other parameters", ln);
+    check(integ::leerLinea("gamescope -- env __NV_DISABLE_EXPLICIT_SYNC=1 DISABLE_GAMESCOPE_WSI=1 spatialhub game %command%", r, Generator::Weft) && r.faltaWsi &&
+              has(r.ajustes["otros"], "DISABLE_GAMESCOPE_WSI=1"),
+          "a Weft line that still carries it is the user's, and is written again", r.ajustes["otros"]);
+    const auto mended = integ::porEscribir(w, {"200"}, {{"200", "gamescope -- env __NV_DISABLE_EXPLICIT_SYNC=1 DISABLE_GAMESCOPE_WSI=1 MANGOHUD=1 spatialhub game %command%"}});
+    check(mended.count("200") && mended.at("200") == ln, "so Steam's line from before is written again without it", mended.count("200") ? mended.at("200") : std::string());
+    check(integ::porEscribir(w, {"200"}, {{"200", ln}}).empty(), "and the new one is left alone");
+    ln = integ::linea(integ::paraLinea(w, "210"), "");
+    check(has(ln, "DISABLE_GAMESCOPE_WSI=1") && !has(ln, "__NV_DISABLE_EXPLICIT_SYNC") && integ::ignoredXwaylandWords(integ::paraLinea(w, "210")).empty(),
+          "without Weft or Neural Forge it is kept", ln);
+    integ::fijar(w, "210", "neural_forge", "1");
+    ln = integ::linea(integ::paraLinea(w, "210"), "");
+    check(!has(ln, "DISABLE_GAMESCOPE_WSI") && has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && has(ln, "MANGOHUD=1") && !has(ln, "ENABLE_MAKO"),
+          "with Neural Forge it is left out of the line", ln);
+    integ::fijar(w, "210", "otros", "ENABLE_GAMESCOPE_WSI=0");
+    ln = integ::linea(integ::paraLinea(w, "210"), "");
+    check(!has(ln, "GAMESCOPE_WSI") && has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1"), "and ENABLE_GAMESCOPE_WSI=0 the same", ln);
+    {
+      integ::Ajustes m = integ::efectivo(w, "210");
+      m[integ::kGeneratorKey] = "mako-fg", m["otros"] = "DISABLE_GAMESCOPE_WSI=1";
+      ln = integ::linea(m, "");
+      check(has(ln, "DISABLE_GAMESCOPE_WSI=1") && integ::ignoredXwaylandWords(m).empty(), "with Neural Forge and MAKO generating it is kept", ln);
+    }
+    integ::fijar(w, "210", "neural_forge", "0");
+    integ::fijar(w, "200", "otros", "");
     integ::fijar(w, "210", "otros", "");
     integ::fijar(w, "210", "gamescope", "0");
     integ::fijar(w, "200", "gamescope", "0");

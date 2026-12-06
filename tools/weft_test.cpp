@@ -1262,8 +1262,13 @@ int launch() {
           continue;
         }
         if (d.path == Path::Direct) fail(in, "no way of presenting inside gamescope");
-        if (said != Said::Nothing) {
-          if (d.path != (said == Said::Wsi ? Path::Wsi : Path::Xwayland) || d.sync != Sync::None) fail(in, "the game's own variables do not rule");
+        /* (2.6.32) the game's own way to Xwayland is overruled by Weft or Neural Forge, unless MAKO generates in it */
+        const Generator real = inGame(g) && !in.makoInstalled ? Generator::None : g;
+        const bool overruled = said == Said::Xwayland && !inGame(real) && (real == Generator::Weft || in.neuralForge);
+        if (d.ownXwaylandIgnored != overruled || ((d.notes & kOwnXwaylandIgnored) != 0) != overruled) fail(in, "the game's own Xwayland overruled where it should not be, or kept");
+        const Said ruling = overruled ? Said::Nothing : said;
+        if (ruling != Said::Nothing) {
+          if (d.path != (ruling == Said::Wsi ? Path::Wsi : Path::Xwayland) || d.sync != Sync::None) fail(in, "the game's own variables do not rule");
         } else {
           if (d.sync != (d.path == Path::Wsi ? Sync::NvDisableExplicitSync : Sync::DisableGamescopeWsi)) fail(in, "the variable is not its way's");
           if (gen && d.path != Path::Xwayland) fail(in, "MAKO or LSFG generating, and not through Xwayland");
@@ -1308,6 +1313,19 @@ int launch() {
   expect("the game's own ENABLE_GAMESCOPE_WSI=1 with MAKO FG: the layer rules, and MAKO stays out", d.path == Path::Wsi && d.sync == Sync::None && !d.makoLoaded && (d.notes & kMakoOutOnWsi));
   in = Input{}, in.generator = Generator::MakoFg, in.makoInstalled = false, in.insideGamescope = true, in.neuralForge = true, d = decide(in);
   expect("MAKO FG chosen and MAKO gone: as with nobody generating", d.path == Path::Wsi && !d.makoLoaded && !d.notes);
+  /* (2.6.32) a hand-written DISABLE_GAMESCOPE_WSI=1 (Raji, 6 Dec: no frame reached KWin while the mouse moved) */
+  in = Input{}, in.insideGamescope = true, in.said = Said::Xwayland, in.generator = Generator::Weft, d = decide(in);
+  expect("the game's own DISABLE_GAMESCOPE_WSI=1 with Weft: dropped, the WSI layer with __NV_DISABLE_EXPLICIT_SYNC",
+         d.ownXwaylandIgnored && d.path == Path::Wsi && d.sync == Sync::NvDisableExplicitSync && !d.makoLoaded && d.notes == kOwnXwaylandIgnored);
+  in.generator = Generator::None, in.neuralForge = true, d = decide(in);
+  expect("and with Neural Forge: dropped, the WSI layer, MAKO out", d.ownXwaylandIgnored && d.path == Path::Wsi && d.sync == Sync::NvDisableExplicitSync && !d.makoLoaded);
+  in.generator = Generator::MakoFg, d = decide(in);
+  expect("and with Neural Forge and MAKO FG: kept, Xwayland", !d.ownXwaylandIgnored && d.path == Path::Xwayland && d.sync == Sync::None && d.makoLoaded);
+  in.generator = Generator::None, in.neuralForge = false, d = decide(in);
+  expect("and with neither: kept, Xwayland", !d.ownXwaylandIgnored && d.path == Path::Xwayland && d.sync == Sync::None);
+  expect("forcesXwayland: DISABLE_GAMESCOPE_WSI whatever its value, ENABLE_GAMESCOPE_WSI other than 1",
+         forcesXwayland("DISABLE_GAMESCOPE_WSI", "1") && forcesXwayland("DISABLE_GAMESCOPE_WSI", "0") && forcesXwayland("ENABLE_GAMESCOPE_WSI", "0") &&
+             !forcesXwayland("ENABLE_GAMESCOPE_WSI", "1") && !forcesXwayland("__NV_DISABLE_EXPLICIT_SYNC", "1"));
   /* who generates, from what is kept of the game */
   expect("generatorOf: Weft's choice goes first; MAKO's model only where MAKO generates",
          generatorOf(true, true, true, false) == Generator::Weft && generatorOf(false, true, true, false) == Generator::MakoFg && generatorOf(false, true, true, true) == Generator::Lsfg &&

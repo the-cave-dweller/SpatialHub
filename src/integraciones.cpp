@@ -21,6 +21,8 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <iomanip>
+#include <mutex>
+#include <set>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -545,6 +547,46 @@ launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, la
   in.said = in.insideGamescope ? wsiSaid(a) : launchdecision::Said::Nothing;
   return in;
 }
+namespace {
+/* the assignment words of `text` that send the game through Xwayland (launchdecision::forcesXwayland), as written */
+std::vector<std::string> xwaylandWords(const std::string &text) {
+  std::vector<std::string> found;
+  std::vector<game_command::Word> words;
+  if (text.empty() || !game_command::split(text, words)) return found;
+  for (const auto &w : words) {
+    const size_t eq = w.value.find('=');
+    if (game_command::isAssignment(w.value) && launchdecision::forcesXwayland(w.value.substr(0, eq), w.value.substr(eq + 1)))
+      found.push_back(text.substr(w.begin, w.end - w.begin));
+  }
+  return found;
+}
+/* `text` without them, the other words as they were written */
+std::string withoutXwaylandWords(const std::string &text) {
+  std::vector<game_command::Word> words;
+  if (text.empty() || !game_command::split(text, words)) return text;
+  std::vector<std::string> kept;
+  bool dropped = false;
+  for (const auto &w : words) {
+    const size_t eq = w.value.find('=');
+    if (game_command::isAssignment(w.value) && launchdecision::forcesXwayland(w.value.substr(0, eq), w.value.substr(eq + 1))) dropped = true;
+    else kept.push_back(text.substr(w.begin, w.end - w.begin));
+  }
+  return dropped ? unir(kept) : text;
+}
+}  // namespace
+std::vector<std::string> ignoredXwaylandWords(const Ajustes &a) {
+  const auto on = [&](const char *k) { const auto it = a.find(k); return it != a.end() && it->second == "1"; };
+  if (!on("gamescope")) return {};
+  launchdecision::Input in;
+  in.generator = generatorIn(a), in.insideGamescope = true, in.hdrGamescope = on("hdr_gamescope"), in.neuralForge = on("neural_forge");
+  in.said = wsiSaid(a);
+  if (!launchdecision::decide(in).ownXwaylandIgnored) return {};
+  std::vector<std::string> found;
+  for (const char *key : {".steam_outer", "otros"})
+    if (const auto it = a.find(key); it != a.end())
+      for (std::string &w : xwaylandWords(it->second)) found.push_back(std::move(w));
+  return found;
+}
 launchdecision::NfInput nfInput(const Ajustes &a, bool secondPresent, int placement) {
   const auto is = [&](const char *k, const char *v) { const auto it = a.find(k); return it != a.end() && it->second == v; };
   launchdecision::NfInput in;
@@ -567,6 +609,15 @@ Ajustes paraLinea(const Estado &e, const std::string &appid) {
   a["mako"] = launchdecision::decide(launchInput(a, appid, generator)).makoLoaded ? "1" : "0";
   a[kGeneratorKey] = launchdecision::name(generator);
   addEffectsKeys(a, appid);
+  /* (2.6.32) what of the game's own is left out of its line (recipe), said once per game and process */
+  if (const std::vector<std::string> ignored = ignoredXwaylandWords(a); !ignored.empty()) {
+    static std::mutex m;
+    static std::set<std::string> told;
+    std::lock_guard<std::mutex> lock(m);
+    if (told.insert(appid).second)
+      std::fprintf(stderr, "[launch] Game %s: %s left out of its launch line: with %s it goes through gamescope's WSI layer, so that the mouse does not freeze its picture\n",
+                   appid.empty() ? "(everybody's)" : appid.c_str(), unir(ignored).c_str(), generator == launchdecision::Generator::Weft ? "Weft" : "Neural Forge");
+  }
   return a;
 }
 
@@ -837,8 +888,14 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
      and --hdr-enabled, 80 s without an error, with MAKO generating in HDR10 («gamescope_wsi=allowed; hdr_exposure=allowed»,
      «encoding=hdr10-pq-packed»), where without it it crashed after 13 s. The variable is the NVIDIA driver's: the others do
      not look at it */
-  const std::string otherVars = val("otros");
+  std::string otherVars = val("otros");
   const bool wsiGs = gs && gamescopeWsiPath(hdrGs, si("neural_forge"), generatorIn(a));
+  /* (2.6.32) with Weft or Neural Forge, the game's own way to Xwayland is left out of the line (launch_decision.h, decide):
+     there gamescope stops handing frames over while the mouse moves. What is kept in «Otros parámetros» is not touched */
+  if (gs && !ignoredXwaylandWords(a).empty()) {
+    otherVars = withoutXwaylandWords(otherVars);
+    r.steamOuter = withoutXwaylandWords(r.steamOuter);
+  }
   bool syncOverride = gs && outerSyncOverride(r.steamOuter, wsiGs);
   std::vector<game_command::Word> extra;
   if (game_command::split(otherVars, extra)) {
@@ -1180,6 +1237,13 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
   if (sinSync && !wsiGs) otrosVars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
   l.faltaWsi = enGamescope && !syncOverride && !outerSyncOverride(a[".steam_outer"], wsiGs);
   a["otros"] = unir(otrosVars);
+  /* (2.6.32) a line that still carries the game's own way to Xwayland where Weft or Neural Forge overrule it (ignoredXwaylandWords):
+     it is kept as the user's, and the line is written again without it */
+  if (enGamescope && !l.faltaWsi) {
+    Ajustes chk = a;
+    chk[kGeneratorKey] = launchdecision::name(generator);
+    if (!ignoredXwaylandWords(chk).empty()) l.faltaWsi = true;
+  }
   if (!enGamescope || explicitEnv || r == i) l.commandOffset = t[r].begin;
   const auto prefix = game_command::readPrefix(t, r, c);
   l.wrapped = !prefix.wrappers.empty();

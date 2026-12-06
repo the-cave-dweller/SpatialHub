@@ -112,6 +112,10 @@ inline constexpr const char *kGeneratorKey = ".generator";
 launchdecision::Generator generatorOf(const Estado &e, const std::string &appid);
 launchdecision::Said wsiSaid(const Ajustes &a);
 launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, launchdecision::Generator generator);
+/* (2.6.32) the game's own words that send it through gamescope's Xwayland (launchdecision::forcesXwayland) in «Otros parámetros»
+   and before gamescope, when Weft or Neural Forge overrule them (launchdecision::decide, ownXwaylandIgnored); empty otherwise.
+   The generator is the one in `kGeneratorKey` (paraLinea). They are left out of the line, never out of what is kept */
+std::vector<std::string> ignoredXwaylandWords(const Ajustes &a);
 /* (2.6.20) where a game's ReShade effects run, the `efectos_juego` key (0 the viewer, the default; 1 inside the game), and the
    layer that takes them there (launch_decision.h, effectsLayer):
      - `rutaCapaEfectos`: the config SpatialHub writes for the layer, ~/.config/spatialhub/effects/layer/APPID.conf;

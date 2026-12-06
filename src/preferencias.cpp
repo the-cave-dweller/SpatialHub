@@ -2630,6 +2630,16 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     if (!g_integDetectado) pon(bd, "integ:detectar");
   }
   ownRows(ownlist::kVariables, idioma::tr("Añadir un parámetro"), "VARIABLE=valor", idioma::tr("Va delante del juego. Escríbelo y pulsa Intro: queda encendido en la lista, con su casilla y su aspa. Puedes escribir varios."));
+  /* (2.6.32) the game's own way to Xwayland, left out of its line with Weft or Neural Forge (integ::ignoredXwaylandWords): what
+     is kept stays as the user wrote it, and here it is said that the line goes without it */
+  if (const std::vector<std::string> ignored = integ::ignoredXwaylandWords(integ::paraLinea(e, jid)); !ignored.empty()) {
+    std::string words;
+    for (const std::string &w : ignored) words += (words.empty() ? "" : " ") + w;
+    Hud::ItemPanel nx;
+    nx.tipo = Hud::ItemPanel::Nota;
+    nx.rotulo = idioma::trf("Se ignora {}: con Weft o Neural Forge el juego va por la capa de gamescope, para que el ratón no congele la imagen", {words});
+    pon(nx, "");
+  }
 
   /* (v1.18) vkDaedalus and vkBasalt, folded. With any on the section comes out open: what is on is not hidden */
   {

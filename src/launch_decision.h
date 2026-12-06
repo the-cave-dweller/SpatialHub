@@ -59,6 +59,11 @@ inline Said saidBy(Said sofar, const std::string &name, const std::string &value
   if (name == "ENABLE_GAMESCOPE_WSI" && sofar != Said::Xwayland) return value == "1" ? Said::Wsi : Said::Xwayland;
   return sofar;
 }
+/* (2.6.32) one of the game's own assignments that sends it through gamescope's Xwayland: DISABLE_GAMESCOPE_WSI, whatever its
+   value, and ENABLE_GAMESCOPE_WSI other than «1» (saidBy) */
+inline bool forcesXwayland(const std::string &name, const std::string &value) {
+  return name == "DISABLE_GAMESCOPE_WSI" || (name == "ENABLE_GAMESCOPE_WSI" && value != "1");
+}
 
 struct Input {
   Generator generator = Generator::None;
@@ -75,7 +80,8 @@ struct Input {
 enum Note : unsigned {
   kNeuralForgeStarvedOnXwayland = 1u,   /* Neural Forge through Xwayland: its capture was measured at 2-3 frames per second */
   kHdrLostOnXwayland = 2u,              /* gamescope's HDR needs the WSI layer: the game goes without it */
-  kMakoOutOnWsi = 4u                    /* MAKO stays out because of the WSI layer: generating in the game needs another launch */
+  kMakoOutOnWsi = 4u,                   /* MAKO stays out because of the WSI layer: generating in the game needs another launch */
+  kOwnXwaylandIgnored = 8u              /* the game's own variables asked for Xwayland, and Weft or Neural Forge overrule them */
 };
 
 struct Decision {
@@ -85,6 +91,7 @@ struct Decision {
   Sync sync = Sync::None;         /* the variable to set (None too when the game's own variables rule) */
   bool neuralForgeKept = false;   /* never taken out here: where it suffers, it is said (kNeuralForgeStarvedOnXwayland) */
   bool hdrKept = false;           /* gamescope's HDR reaches the game */
+  bool ownXwaylandIgnored = false; /* (2.6.32) the game's own Xwayland variables (forcesXwayland) are left out of its launch */
   unsigned notes = 0;
 };
 
@@ -99,11 +106,19 @@ inline Decision decide(const Input &in) {
     d.x0 = d.makoLoaded && g == Generator::None && asleep;
     return d;
   }
-  if (in.said != Said::Nothing) d.path = in.said == Said::Wsi ? Path::Wsi : Path::Xwayland;
+  /* (2.6.32) the game's own variables rule, except a hand-written way to Xwayland in a game that Weft or Neural Forge works on and
+     where MAKO does not generate. MEASURED on 6 Dec with Raji (Neural Forge, DISABLE_GAMESCOPE_WSI=1 in its other parameters):
+     while the mouse moved over the game gamescope did not hand KWin a single frame in 4 s (30-44 a second with the mouse still);
+     through gamescope's WSI layer, 37.75 a second while moving. Rodolfo: «Sí, quítalo solo». Those variables are then left out
+     of the launch (forcesXwayland) and the game goes as if it had said nothing; with MAKO generating, Xwayland as always */
+  d.ownXwaylandIgnored = in.said == Said::Xwayland && !inGame(g) && (g == Generator::Weft || in.neuralForge);
+  const Said said = d.ownXwaylandIgnored ? Said::Nothing : in.said;
+  if (d.ownXwaylandIgnored) d.notes |= kOwnXwaylandIgnored;
+  if (said != Said::Nothing) d.path = said == Said::Wsi ? Path::Wsi : Path::Xwayland;
   else if (inGame(g)) d.path = Path::Xwayland;                                    /* MAKO and the layer, never together */
   else if (g == Generator::Weft || in.neuralForge || in.hdrGamescope) d.path = Path::Wsi;
   else d.path = Path::Xwayland;                                                   /* the default since 1.18: no game has crashed with it */
-  if (in.said == Said::Nothing) d.sync = d.path == Path::Wsi ? Sync::NvDisableExplicitSync : Sync::DisableGamescopeWsi;
+  if (said == Said::Nothing) d.sync = d.path == Path::Wsi ? Sync::NvDisableExplicitSync : Sync::DisableGamescopeWsi;
   if (d.path == Path::Xwayland) {
     d.makoLoaded = in.makoInstalled && (inGame(g) || (g == Generator::None && asleep));
     d.x0 = d.makoLoaded && g == Generator::None;

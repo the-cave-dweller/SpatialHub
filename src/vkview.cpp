@@ -2009,6 +2009,7 @@ static bool g_effectsInGame = false;
 /* (2.6.31) the game under the viewer runs inside gamescope and presents through its Xwayland (launch_decision.h, Launched): where
    its picture was measured to stop while the mouse moves over it */
 static bool g_gameThroughXwayland = false;
+static bool g_gameMakoIn = false;   /* (2.6.32) and with MAKO's layer in it (launchdecision::Launched::makoOut) */
 
 /* (v1.18) what the layer's counter counts, below MAKO (capa/protocolo.h, OdvkFgCuenta): the region of the running game, and
    its real and generated frames per second, taken from the two counts each second. False if there is none */
@@ -8377,9 +8378,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             static double toldXwayland = -1e9;
             if (g_gameThroughXwayland && now - toldXwayland > 120.0) {
               toldXwayland = now;
-              std::printf("[captura] this game presents through gamescope's Xwayland (DISABLE_GAMESCOPE_WSI in its launch options or in its other "
-                          "parameters): its picture was measured to stop while the mouse moves over it, and not through gamescope's WSI layer\n");
-              ui.extraInfo = idioma::tr("El juego deja de mandar imagen al mover el ratón: presenta por el Xwayland de gamescope. Quita DISABLE_GAMESCOPE_WSI=1 de sus «Otros parámetros» en Integraciones y ábrelo de nuevo.");
+              /* (2.6.32) with Weft or Neural Forge the launch already leaves the game's own DISABLE_GAMESCOPE_WSI out
+                 (launch_decision.h): what is left to say is opening it again; with MAKO's layer in it, Xwayland is the rule */
+              std::printf("[captura] this game presents through gamescope's Xwayland (%s): its picture was measured to stop while the mouse moves "
+                          "over it, and not through gamescope's WSI layer\n",
+                          g_gameMakoIn ? "MAKO's layer is in it, and never goes with gamescope's WSI layer"
+                                       : "with Weft or Neural Forge the next launch goes through the WSI layer");
+              ui.extraInfo = g_gameMakoIn
+                                 ? idioma::tr("El juego deja de mandar imagen al mover el ratón: presenta por el Xwayland de gamescope porque lleva la capa de MAKO. Con Weft, que genera en el visor, va por la capa de gamescope.")
+                                 : idioma::tr("El juego deja de mandar imagen al mover el ratón: presenta por el Xwayland de gamescope. Con Weft o Neural Forge va por la capa de gamescope al abrirlo de nuevo.");
               ui.extraHasta = now + 12.0;
             }
             std::fflush(stdout);
@@ -10223,7 +10230,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         tAjenas = ahoraA;
         ajenas::Estado e;
         pid_t pidVentana = 0;   /* (v1.27) that of the game's window, for what is further below too */
-        g_effectsInGame = false, g_gameThroughXwayland = false;
+        g_effectsInGame = false, g_gameThroughXwayland = false, g_gameMakoIn = false;
         if (sobreJuego(ui)) {
           pid_t pid = 0;
 #ifdef HAVE_WAYLAND_WM
@@ -10235,6 +10242,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           pidVentana = pid;
           g_effectsInGame = e.launched.effectsInGame;
           g_gameThroughXwayland = e.launched.known && e.launched.insideGamescope && e.launched.path == launchdecision::Path::Xwayland;
+          g_gameMakoIn = e.launched.known && !e.launched.makoOut;
           /* (v1.18) MAKO's real and generated frames, from the layer's counter */
           Hud::State::Fg &fgC = ui.hud.state().fg;
           const long antes = std::lround(fgC.reales) * 100000 + std::lround(fgC.generados);
