@@ -29,8 +29,16 @@
             crossing per REFRESH of the full picture: 33 MB at 165 Hz is 5.5 GB/s, 82 % of a PCIe 4.0 x4 link. It is decided
             when the viewer starts, so it applies from the next session.
 
-   With the game drawn on another card than the monitor's (not offered since 2.6.12, but a line of Steam can still ask for
-   it), the viewer's card already is the opposite one: everything of the viewer runs there and nothing is moved.
+   And a third choice, which is the same for every monitor and lives with the games' other launch settings
+   (integraciones.conf, `tarjeta_render`; drawingCard, below):
+
+     render the card the games are DRAWN on. Empty, the one that shows them (since 2.6.12). Another one, and the viewer's
+            card already is the opposite one: the weave, ShaderBeam and Weft whole run there with nothing moved, each real
+            frame crosses once to it (the compositor's copy, or the capture in ordinary memory) and nothing goes back. It is
+            the arrangement with the fewest crossings of all, one per REAL frame, and the only one in which the game's card
+            does nothing but draw the game. It goes in each game's launch line (DXVK_FILTER_DEVICE_NAME,
+            VKD3D_FILTER_DEVICE_NAME, MESA_VK_DEVICE_SELECT), so it holds from the next time the game is opened; nothing of
+            the session or the system is touched, and choosing the monitor's card again takes it out of the lines.
 
    Pure but for the file of what was chosen and the link read from /sys: tools/prueba_offload.cpp. */
 #pragma once
@@ -168,6 +176,16 @@ inline const Card *byPci(const std::vector<Card> &cards, const std::string &pci)
   for (const Card &c : cards)
     if (c.pci == pci) return &c;
   return nullptr;
+}
+/* (2.6.20) «Tarjeta de render». Rodolfo: «añade un boton de rendering card para el offload». Which card draws the games: the
+   one chosen (`tarjeta_render` of integraciones.conf: everybody's from the Offload section, a game's own from its page),
+   when it names one of this computer's dedicated cards; if not (nothing chosen, a card that is no longer there, the
+   processor's), the card that shows the game, as since 2.6.12. With the games drawn on the card the monitor does NOT hang
+   from, the viewer's card is the opposite one as it is: the weave, ShaderBeam and Weft all run there, each real frame
+   crosses once to it and nothing goes back */
+inline std::string drawingCard(const std::vector<Card> &cards, const std::string &chosenPci, const std::string &displayPci) {
+  if (const Card *c = byPci(cards, chosenPci); c && c->dedicated) return c->pci;
+  return displayPci;
 }
 
 /* ---- what was chosen, a line per monitor: «SAM-7861-305a4634 beam=no weft=si» ---- */

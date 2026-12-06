@@ -97,6 +97,38 @@ int main() {
     check(!unknown.second && unknown.viewerPci == big.pci, "the drawing card not known: nothing is moved");
   }
 
+  /* ---- the card the games are drawn on («Tarjeta de render») ---- */
+  check(drawingCard(two, "", big.pci) == big.pci, "nothing chosen: the card that shows the game");
+  check(drawingCard(two, small.pci, big.pci) == small.pci, "the 5080 chosen with the monitor on the 4090: the games are drawn on the 5080");
+  check(drawingCard(two, "0000:99:00.0", big.pci) == big.pci, "a card that is no longer there: the one that shows the game");
+  check(drawingCard(two, own.pci, big.pci) == big.pci, "the processor's is not one to draw games on");
+  check(drawingCard(one, small.pci, big.pci) == big.pci, "chosen on another computer, with one card here: the one there is");
+  {
+    /* drawn on the 5080, shown on the 4090: the viewer is on the opposite card as it is, and nothing else is moved */
+    const Plan drawn = plan(two, drawingCard(two, small.pci, big.pci), big.pci, Choice{true, true}, true);
+    check(drawn.second && drawn.already && drawn.card.pci == big.pci && !drawn.viewerMoves && !drawn.weftRemote && drawn.viewerPci == big.pci,
+          "then the monitor's card is the opposite one: the weave, ShaderBeam and Weft are there without moving anything");
+    /* and back: the monitor's card chosen again is the same as nothing chosen */
+    const Plan back = plan(two, drawingCard(two, big.pci, big.pci), big.pci, Choice{false, true}, true);
+    check(!back.already && back.weftRemote, "the monitor's card chosen again: as before, with what was chosen below it");
+  }
+
+  /* ---- the board Rodolfo is moving to: the RTX 5080 at PCIe 5.0 x8 and the RTX 4090, a 4.0 card, at 4.0 x8 ---- */
+  {
+    const Card big8{"0000:01:00.0", "RTX 4090", 4, 8, 16.0, true}, small8{"0000:02:00.0", "RTX 5080", 5, 8, 32.0, true};
+    const std::vector<Card> next = {big8, small8};
+    check(!narrow(big8) && !narrow(small8), "neither link is narrow there");
+    check(near(crossingMs(pictureBytes(3840, 2160), big8), 2.48, 0.05) && near(crossingMs(pictureBytes(3840, 2160), small8), 1.24, 0.05),
+          "a 3840x2160 picture takes 2.5 ms on the 4.0 x8 link and 1.2 ms on the 5.0 x8 one");
+    check(near(pictureCrossingMs(3840, 2160, small8, big8), 3.72, 0.08), "so 3.7 ms from one card to the other, against 6.2 on today's links");
+    check(near(pictureLinkShare(3840, 2160, 165.0, small8, big8), 0.41, 0.02), "and a picture for each of 165 refreshes is 41 % of the 4.0 x8 link");
+    const double ms = weftCrossingMs(3840, 2160, big8, small8);
+    check(ms > 0.5 && ms < 0.65, "Weft's luminance and flow cross in about 0.6 ms there, against 1.0 on today's links");
+    const Plan weft = plan(next, big8.pci, big8.pci, Choice{true, true}, true);
+    check(weft.viewerMoves && !weft.warn, "and nothing is warned of");
+    check(opposite(next, big8.pci)->pci == small8.pci && opposite(next, small8.pci)->pci == big8.pci, "each one is the other's opposite, whatever their addresses become");
+  }
+
   /* ---- what is kept, for each monitor ---- */
   check(of("SAM-7861-305a4634") == Choice{}, "nothing kept: both off");
   check(tell("SAM-7861-305a4634", Choice{false, true}) && of("SAM-7861-305a4634") == (Choice{false, true}), "Weft on the Odyssey");

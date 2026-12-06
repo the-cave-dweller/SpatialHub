@@ -82,6 +82,7 @@
 #include "mako.h"   /* (v1.18) MAKO's frame generation, from its menu */
 #include "efectos.h"   /* (v1.18) each game's ReShade effects */
 #include "fgvideo.h"   /* (v1.18) and the videos' one, inside the viewer */
+#include "offload.h"   /* (2.6.20) what runs on the card opposite to the one that draws */
 #include "weft_profile.h"   /* (2.6.17) Weft, the viewer's own generator, in each game */
 #include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
 #include "vkui.h"
@@ -442,6 +443,9 @@ void printTuning(const VkUi &ui, const char *what) {
    the viewer itself when it is asked for the converter and there is no depth network to load. */
 static std::string g_pantallaVisor;   /* (v1.18) the viewer's output: the pill's veil and the panel go on the same one */
 static std::string g_beamDesktopVrr;
+/* (2.6.20) Offload (offload.h), for the state the panel reads: the card the viewer opened on instead of the monitor's (empty:
+   the monitor's), and Weft's analysis on another card as «name · ms a flow takes · flows that came · flows that did not» */
+static std::string g_offloadViewer, g_offloadWeft;
 static bool controllerFrameGenAvailable(const VkUi &ui) {
   const auto &framegen = ui.hud.state().fg;
   return framegen.video || (framegen.mako && (!framegen.exe.empty() || ui.esJuego == 1));
@@ -1168,6 +1172,8 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   if (!ui.confirmedRecenter.empty()) s += "full3d_recenter_done = " + ui.confirmedRecenter + "\n";
   s += "viewer_output = " + g_pantallaVisor + "\n";
   s += "beam_desktop_vrr = " + g_beamDesktopVrr + "\n";
+  if (!g_offloadViewer.empty()) s += "offload_viewer = " + g_offloadViewer + "\n";   /* (2.6.20) */
+  if (!g_offloadWeft.empty()) s += "offload_weft = " + g_offloadWeft + "\n";
   s += std::string("video_profile = ") + (ui.youtube ? "youtube" : "general") + "\n";
   {
     char num[64];
@@ -4575,6 +4581,42 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                   principal.c_str(), pciMonitor.empty() ? "?" : pciMonitor.c_str());
       pciMonitor = principal;
     }
+  /* (2.6.20) Offload, «ShaderBeam» (offload.h). Rodolfo: «que en ambos casos unicamente se corran en la tarjeta opuesta a la
+     que hace el render actual». The beam is the last step of the weave, on every refresh, so it only leaves the card that
+     draws together with the whole viewer: with it chosen for this monitor, and ShaderBeam on here, the viewer's device is
+     opened on the opposite card. Each real frame then crosses once to it and each finished picture once to the card the
+     monitor hangs from, which only shows it. Decided here, when the viewer starts: it cannot change cards later */
+  const std::string offloadOutput = opts.output.empty() ? rig.output : opts.output;
+  const std::string offloadKey = pantallas::keyOf(offloadOutput);
+  const std::string displayCard = pciMonitor;   /* the monitor's card (the compositor's, without 3D: see above) */
+  {
+    const std::vector<offload::Card> cards = integ::offloadCards();
+    const offload::Choice chosen = offload::of(offloadKey);
+    bool beamHere = false, beamOn = false;
+    for (const pantallas::Pantalla &p : pantallas::lista())
+      if (p.conector == offloadOutput) beamHere = pantallas::digitalFlatPanelForBeam(p);
+    /* on in what this session can show: the desktop's settings, or the videos' and the games' shared ones (a game's own
+       are not known yet: which game it is comes later) */
+    if (beamHere && chosen.beam)
+      for (const char *app : {opts.desktop ? efectos::kDesktop : efectos::kVideos, opts.desktop ? efectos::kDesktop : ""})
+        beamOn = beamOn || efectos::cargar(app).haz.forOutput(true, false).puesto;
+    /* what draws: the desktop is the compositor's; a window, the card that shows it (2.6.12: the game is sent there) */
+    const std::string compositor = pciPrincipal();
+    const offload::Plan plan = offload::plan(cards, opts.desktop && !compositor.empty() ? compositor : displayCard, displayCard, chosen, beamHere && beamOn);
+    if (chosen.beam && plan.second && !plan.already && !plan.viewerMoves)
+      std::printf("[offload] ShaderBeam was chosen for this monitor, but %s: the viewer stays on the card of the monitor\n",
+                  beamHere ? "ShaderBeam is off in its settings" : "ShaderBeam is not for this kind of screen");
+    if (plan.viewerMoves) {
+      std::printf("[offload] ShaderBeam: the viewer opens on the %s at %s (%s), the card opposite to the one that draws (%s). Each real frame crosses "
+                  "once to it and each finished picture once to the card of the monitor, which only shows it\n",
+                  plan.card.name.c_str(), plan.card.pci.c_str(), offload::linkText(plan.card).c_str(), displayCard.c_str());
+      if (plan.warn)
+        std::printf("[offload] warning: the %s is on a narrow link (%s; read now: %s). Not recommended: every picture crosses through it\n",
+                    plan.slow.name.c_str(), offload::linkText(plan.slow).c_str(), offload::measuredText(plan.slow).c_str());
+      pciMonitor = plan.card.pci;
+    }
+    std::fflush(stdout);
+  }
   if (!dev.createDevice({"VK_KHR_swapchain"}, surface, &err, -1, pciMonitor)) {
     std::fprintf(stderr, "[error] dispositivo Vulkan: %s\n", err.c_str());
     vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
@@ -4586,6 +4628,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   std::printf("[vulkan] %s · %s · cola de prioridad %s%s%s\n", dev.deviceName().c_str(),
               dev.hasDmaBufImport() ? "dma-buf disponible" : "sin dma-buf", dev.prioridad().c_str(),
               dev.prioridadNota().empty() ? "" : " · ", dev.prioridadNota().c_str());
+  if (pciMonitor != displayCard) {   /* (2.6.20) Offload: the opposite card was asked for */
+    if (dev.pci() == pciMonitor) {
+      g_offloadViewer = dev.deviceName();
+    } else {
+      /* a card that cannot present on this monitor's surface is not taken (VkDev::createDevice): the one it gave rules */
+      std::printf("[offload] the card at %s cannot present on this monitor: the viewer stays on %s\n", pciMonitor.c_str(),
+                  dev.pci().empty() ? dev.deviceName().c_str() : dev.pci().c_str());
+      pciMonitor = dev.pci().empty() ? displayCard : dev.pci();
+    }
+    std::fflush(stdout);
+  }
 #ifdef HAVE_CAPTURE
   // Start ShaderHub with the device's modifiers in the first request.
   if (offerCaptureModifiers) {
@@ -8780,6 +8833,57 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         const bool overGame = routed.overGame, fill = routed.fill, jit = routed.present == 2, mailbox = routed.present == 1;
         if (Hud::State::Fg &fgV = ui.hud.state().fg; fgV.fillRefresh != fgpacing::fillsToRefresh(W, H, g_hzPanel))
           fgV.fillRefresh = !fgV.fillRefresh, ui.inputChanged = true;
+        /* (2.6.20) Offload, «Weft» (offload.h): its analysis on the card opposite to the one that draws what is under the
+           viewer. Over a game that is the game's card, by what its own process says (its Steam line sent it to one) or, with
+           nothing said, the one games are sent to; over a video, the viewer's own. With the viewer already on the opposite
+           card (ShaderBeam's choice, or a game drawn on another card) Weft is there whole and nothing is sent */
+        {
+          static std::string told = "-";
+          static double figuresTold = 0.0;
+          const std::vector<offload::Card> cards = integ::offloadCards();
+          const std::string viewerCard = dev.pci().empty() ? pciMonitor : dev.pci();
+          std::string drawing = viewerCard;
+          if (asked.overGame) {
+            const std::string named = tarjetaDelJuego(ui), sent = integ::pciJuego();
+            for (const offload::Card &c : cards)
+              if (!named.empty() && !c.name.empty() && (c.name == named || named.find(c.name) != std::string::npos)) drawing = c.pci;
+            if (named.empty() && !sent.empty()) drawing = sent;
+          }
+          const offload::Plan plan = offload::plan(cards, drawing, viewerCard, offload::of(offloadKey), false);
+          const std::string target = plan.weftRemote && routed.weft && quiere ? plan.card.pci : std::string();
+          fgVideo.offloadTo(target);   /* the next real frame opens it again if this changed */
+          if (target != told) {
+            told = target;
+            if (target.empty()) {
+              std::printf("[offload] Weft: its analysis on the viewer's own card\n");
+            } else {
+              std::printf("[offload] Weft: its analysis goes to the %s at %s (%s), the card opposite to the one that draws (%s); the viewer stays on %s\n",
+                          plan.card.name.c_str(), plan.card.pci.c_str(), offload::linkText(plan.card).c_str(), drawing.c_str(), viewerCard.c_str());
+              if (plan.warn)
+                std::printf("[offload] warning: the %s is on a narrow link (%s; read now: %s). Not recommended: about %.1f ms of crossings for each real frame, by "
+                            "the links' arithmetic, before the other card's own work\n",
+                            plan.slow.name.c_str(), offload::linkText(plan.slow).c_str(), offload::measuredText(plan.slow).c_str(),
+                            offload::byPci(cards, viewerCard) ? offload::weftCrossingMs(W, H, *offload::byPci(cards, viewerCard), plan.card) : 0.0);
+            }
+            std::fflush(stdout);
+          }
+          /* how it goes, for the panel (the viewer's state) and, every 30 s, for the log */
+          if (fgVideo.offloadWorking()) {
+            const WeftRemote::Figures f = fgVideo.offloadFigures();
+            char figures[160];
+            std::snprintf(figures, sizeof figures, "%s · %.1f · %ld · %ld", fgVideo.offloadCard().c_str(), f.total, fgVideo.offloadUsed(), fgVideo.offloadLate());
+            g_offloadWeft = figures;
+            if (now - figuresTold > 30.0 && f.done > 0) {
+              figuresTold = now;
+              std::printf("[offload] Weft: a flow is back from the %s %.1f ms after its frame is taken (%.1f on the viewer's card, %.1f there); %ld came in time and "
+                          "%ld were measured here instead\n",
+                          fgVideo.offloadCard().c_str(), f.total, f.here, f.there, fgVideo.offloadUsed(), fgVideo.offloadLate());
+              std::fflush(stdout);
+            }
+          } else {
+            g_offloadWeft.clear();
+          }
+        }
         if (quiere != fgVideoMult || (quiere && (engine != fgEngine || overGame != fgOverGame || fill != fgFill || every != fgEvery))) {
           if (engine == FgVideo::Engine::Weft && quiere && fill)
             std::printf("[weft] filling to %s (%.2f Hz, %dx%d%s) over %s, presenting in FIFO\n", every == 2 ? "half the refresh" : "the refresh", g_hzPanel,
