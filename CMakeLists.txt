@@ -439,7 +439,7 @@ if(FREETYPE_FOUND)
 endif()
 
 if(OPENCV_FOUND)
-  target_sources(odysseyvk PRIVATE src/track.cpp src/trackfeed.cpp)
+  target_sources(odysseyvk PRIVATE src/track.cpp src/trackfeed.cpp src/face_watch.cpp)   # (2.7.9) face_watch: «Caras con detalle»
   target_include_directories(odysseyvk SYSTEM PRIVATE ${OPENCV_INCLUDE_DIRS})   # (v1.17) its warnings are not ours
   target_link_directories(odysseyvk PRIVATE ${OPENCV_LIBRARY_DIRS})
   target_link_libraries(odysseyvk PRIVATE opencv_objdetect opencv_dnn ${OPENCV_3D} opencv_imgcodecs opencv_imgproc opencv_photo opencv_core)

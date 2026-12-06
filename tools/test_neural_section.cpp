@@ -3,6 +3,7 @@
 // neural-forge-cli and Neural Forge's two settings files. NEURAL_SECTION_RENDER=/path.png also writes the column.
 #include "glutil.h"
 #include "idioma.h"
+#include "neural_fovea.h"
 #include "neural_forge_ctl.h"
 #include "neural_models.h"
 #include "neural_plugin_ctl.h"
@@ -698,6 +699,49 @@ int main() {
             "another plugin's module without that folder: none listed, none loaded");
       check(save(kOurs, kEveryone, "Cine", cine) && neuralown::writeWhole(settingsBefore) && system(("rm -rf '" + plugin + "'").c_str()) == 0, "as it was");
       fill();
+    }
+    // (2.7.9) «Detalle donde miras» and «Caras con detalle» in it: the switch, the follow option's name, and where it lands:
+    // the panel's screen's own section of foveated.conf and every game's lines on that monitor ([default@KEY]; [default]
+    // where the screen has no key)
+    {
+      if (!has("efx:nf:fov_on:")) apply("plegar:efx-fovea", 0, 0, true);
+      check(has("efx:nf:fov_on:"), "the group opens");
+      if (!row("efx:nf:fov_on:").valor) apply("efx:nf:fov_on:", 0, 0, true);
+      check(row("efx:nf:fov_on:").valor && has("efx:nf:fov_faces:") && !row("efx:nf:fov_faces:").valor, "«Caras con detalle» is there, off");
+      apply("efx:nf:fov_faces:", 0, 0, true);
+      check(row("efx:nf:fov_faces:").valor, "«Caras con detalle» on");
+      const Hud::ItemPanel &follow = has("efx:nf:fov_follow3:") ? row("efx:nf:fov_follow3:") : row("efx:nf:fov_follow2:");
+      check(std::find(follow.opciones.begin(), follow.opciones.end(), std::string(idioma::tr("Movimiento y caras"))) != follow.opciones.end(),
+            "the follow option says «Movimiento y caras»");
+      std::string own, text;
+      neuralown::readFile(neuralfovea::path(), &own);
+      neuralown::readFile(neuralown::configPath(), &text);
+      std::string monitor;
+      for (const neuralown::Section &sec : neuralown::sections(own))
+        for (const auto &[k, v] : sec.lines)
+          if (k == "faces" && v == "1") monitor = sec.name;
+      bool faces = false;
+      const std::string games = monitor.rfind("monitor:", 0) == 0 ? "default@" + monitor.substr(8) : "default";
+      for (const auto &[k, v] : neuralfovea::sectionLines(text, games)) faces = faces || (k == "foveated_faces" && v == "1");
+      check(!monitor.empty() && faces, "kept in [" + monitor + "] and every game's [" + games + "] says foveated_faces = 1");
+      if (monitor.rfind("monitor:", 0) == 0) check(!neuralfovea::read("ANOTHER-MONITOR").faces, "another monitor keeps its own");
+      if (const char *png = std::getenv("NEURAL_SECTION_RENDER"))
+        for (float scroll : {900.0f, 1300.0f}) {
+          st.corrida = scroll;
+          hud.begin(1920, 1080);
+          std::vector<float> pixels;
+          hud.pintarCpu(0, 0, 1920, 1080, pixels);
+          std::vector<uint8_t> rgba(pixels.size());
+          for (size_t i = 0; i < pixels.size(); ++i) {
+            const float a = pixels[(i / 4) * 4 + 3];
+            const float value = (i % 4 == 3 || a < .0001f) ? pixels[i] : pixels[i] / a;
+            rgba[i] = static_cast<uint8_t>(std::lround(255 * std::clamp(value, 0.0f, 1.0f)));
+          }
+          std::string path = png;
+          path.insert(path.rfind('.'), "-fovea-faces-" + std::to_string((int)scroll));
+          check(glPngSave(path.c_str(), 1920, 1080, rgba.data()), "save CPU render of «Detalle donde miras» with faces");
+        }
+      st.corrida = 0.0f;
     }
     if (const char *png = std::getenv("NEURAL_SECTION_RENDER")) {
       const int width = 1920, height = 1080;

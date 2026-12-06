@@ -220,9 +220,15 @@ bool neuralReadFile(const std::string &path, std::string *out, size_t most = 64u
   std::fclose(f);
   return true;
 }
-/* `key = value` lines; with `section`, those before any `[section]` or under [default], and then those under [section] */
+/* `key = value` lines; with `section`, those before any `[section]` or under [default], and then those under [section].
+   (2.7.9) With SPATIALHUB_SCREEN (the launcher's: the monitor the game went to, by its EDID key), [default@KEY] after
+   [default] and [section@KEY] after [section]: a monitor's own foveation, and a game's own on that monitor */
 std::vector<std::pair<std::string, std::string>> neuralLines(const std::string &text, const std::string &section) {
-  std::vector<std::pair<std::string, std::string>> common, own;
+  static const std::string screen = [] {
+    const char *e = std::getenv("SPATIALHUB_SCREEN");
+    return std::string(e ? e : "");
+  }();
+  std::vector<std::pair<std::string, std::string>> common, commonHere, own, ownHere;
   std::string in = "default";
   size_t at = 0;
   while (at < text.size()) {
@@ -239,9 +245,13 @@ std::vector<std::pair<std::string, std::string>> neuralLines(const std::string &
     if (eq == std::string::npos) continue;
     const std::pair<std::string, std::string> kv{neuralTrim(line.substr(0, eq)), neuralTrim(line.substr(eq + 1))};
     if (in == "default") common.push_back(kv);
+    else if (!screen.empty() && in == "default@" + screen) commonHere.push_back(kv);
     else if (!section.empty() && in == section) own.push_back(kv);
+    else if (!section.empty() && !screen.empty() && in == section + "@" + screen) ownHere.push_back(kv);
   }
+  common.insert(common.end(), commonHere.begin(), commonHere.end());
   common.insert(common.end(), own.begin(), own.end());
+  common.insert(common.end(), ownHere.begin(), ownHere.end());
   return common;
 }
 /* the plugin's module: SPATIALHUB_NEURAL_PLUGIN names it outright; else the first plugin folder whose manifest says it is

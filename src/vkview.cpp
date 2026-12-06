@@ -8,6 +8,7 @@
 #include "headshare.h"   /* (2.0) the head, shared with the rest of the runtime */
 #include "headlook.h"    /* (2.7.9) where the head points, for the foveated neural rendering */
 #include "neural_fovea.h"
+#include "face_watch.h"   /* (2.7.9) «Caras con detalle»: faces in what the viewer shows */
 #include "gaze.h"
 
 #ifdef HAVE_CAPTURE
@@ -9839,7 +9840,29 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       std::string error;
       readingFormat = wv.pedirChico(&error, nullptr, true);
     }
-    if (!readingFormat && convActivo && redHaceFalta && red.ready() && wv.converterReady()) {
+    /* (2.7.9) «Caras con detalle»: faces in what is shown, on the same small copy as the depth's (face_watch.h). While the
+       depth reads it, the depth's own copies are looked at too (below); else one is asked for here, ten times a second */
+    const bool depthCopies = !readingFormat && convActivo && redHaceFalta && red.ready() && wv.converterReady();
+    const int faceContent = opts.desktop ? 0 : ui.esJuego == 1 ? 2 : 1;
+    const double faceAspect = wv.fuenteAlto() > 0 ? (double)wv.fuenteAncho() / wv.fuenteAlto() : 16.0 / 9.0;
+    {
+      static bool facesAsked = false;
+      static std::vector<uint8_t> faceCopy;
+      if (depthCopies || readingFormat) {
+        facesAsked = false;   /* the depth's request is the one in the air: never taken from it */
+      } else if (facesAsked) {
+        if (wv.tomarChico(faceCopy)) {
+          facesAsked = false;
+          facewatch::offer(faceCopy.data(), wv.converterSize(), wv.converterSize(), faceAspect, faceContent, faceContent == 2 ? ui.appJuego : std::string(), now);
+        } else if (!wv.chicoPendiente()) {
+          facesAsked = false;
+        }
+      } else if (wv.hasSource() && facewatch::due(now)) {
+        std::string ferr;
+        if ((wv.converterReady() || wv.prepareConverter(518, &ferr)) && wv.pedirChico(&ferr)) facesAsked = true;
+      }
+    }
+    if (depthCopies) {
       if (std::getenv("ODYSSEY_CONV")) {
         static long long dep = 0;
         if (++dep % 200 == 0)
@@ -9953,6 +9976,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         std::string cerr;
         const bool leido = chico.size() == (size_t)wv.converterSize() * (size_t)wv.converterSize() * 4u;
         if (leido) {
+          if (facewatch::due(now))   /* (2.7.9) the depth's copy, for the faces too */
+            facewatch::offer(chico.data(), wv.converterSize(), wv.converterSize(), faceAspect, faceContent, faceContent == 2 ? ui.appJuego : std::string(), now);
           if (watchFormat && videoFormat.format == 0 && !wv.mediaFuente())
             checkVideoFormat(chico, wv.converterSize());
           /* The two planes' hardness can be raised or lowered with `g`/`v` in the middle of the film: it is passed to the

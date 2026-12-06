@@ -60,6 +60,7 @@
 #include "headshare.h"    /* (2.7.9) the head for the foveated neural rendering (headstream --share) */
 #include "headlook.h"
 #include "neural_fovea.h"
+#include "face_watch.h"         /* (2.7.9) «Caras con detalle»: the viewer looks for faces */
 #include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
 #include "wallpaper.h"   /* (v1.96) */
 #include "lockscreen.h"
@@ -2096,6 +2097,9 @@ static bool parseViewerFlags(int argc, char **argv, ViewerOpts &o) {
     else { std::fprintf(stderr, "solo se admite un archivo; ignorando %s\n", a.c_str()); }
   }
   if (o.track && o.trackModel.empty()) o.trackModel = defaultModelPath();
+#ifdef HAVE_OPENCV
+  facewatch::setModel(o.trackModel.empty() ? defaultModelPath() : o.trackModel);   /* (2.7.9) «Caras con detalle» */
+#endif
   /* `--model` and `--alt-model` turn the converter on by themselves (it is what whoever writes them by hand expects). The
      service passes them with split video too, so that the pill's normal video button opens serve.conf's network, and there
      the converter has to wait off. */
@@ -2641,15 +2645,38 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     /* (2.7.9) «Detalle donde miras» following the head: somebody must measure it while the game runs. A 3D session's viewer does
        (it writes the headshare); else `headstream --share`, which lets the camera go as soon as a viewer wants it, and ends with this
        launcher. The 3D monitor's camera where there is one, else the webcam the user allowed (the panel writes `head` only then) */
-    if ((d.on || d.both) && neuralfovea::wantsHead(appid)) {
+    /* (2.7.9) the monitor the game goes to, for its own foveation (neural_fovea.h): the one the panel noted when launching it,
+       else the monitor chosen for games, else the 3D monitor. SpatialHub's layer reads [default@KEY] and [<appid>@KEY] by it */
+    std::string screenKey;
+    if (d.on || d.both) {
+      const std::vector<pantallas::Pantalla> displays = pantallas::lista();
+      std::string connector;
+      if (const auto target = handover::launchTarget(); target && target.game == appid)
+        connector = target.outputIdentity.empty() ? target.output : pantallas::resolveGameDisplay(target.output, target.outputIdentity, displays);
+      if (connector.empty()) connector = integ::gameDisplayConnector();
+      if (!connector.empty()) screenKey = pantallas::keyOf(connector, displays);
+      if (!screenKey.empty()) {
+        std::string fallback = screenKey;
+        for (const pantallas::Pantalla &p : displays)
+          if (p.clase == pantallas::Con3D) {
+            fallback = pantallas::keyOf(p.conector, displays);
+            break;
+          }
+        neuralfovea::migrate(fallback);
+        ::setenv("SPATIALHUB_SCREEN", screenKey.c_str(), 1);
+        std::fprintf(stderr, "[spatialhub] Game %s: goes to monitor %s (%s): its foveation is that monitor's\n", appid.c_str(), connector.c_str(), screenKey.c_str());
+      }
+    }
+    if ((d.on || d.both) && neuralfovea::wantsHead(appid, screenKey)) {
       std::string panel;
       {
         std::string text;
         neuralown::readFile(neuralown::configPath(), &text);
-        for (const neuralown::Section &sec : neuralown::sections(text))
-          if (sec.name == "default" || sec.name == appid)
-            for (const auto &[k, v] : sec.lines)
-              if (k == "foveated_panel_cm") panel = v;
+        for (const std::string &name : {std::string("default"), neuralfovea::onMonitor("default", screenKey), appid, neuralfovea::onMonitor(appid, screenKey)})
+          for (const neuralown::Section &sec : neuralown::sections(text))
+            if (sec.name == name)
+              for (const auto &[k, v] : sec.lines)
+                if (k == "foveated_panel_cm") panel = v;
       }
       const bool webcam = !pantallas::hay3D(pantallas::lista());
       const pid_t head = ::fork();

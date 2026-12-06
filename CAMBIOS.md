@@ -5,7 +5,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 2.7.9 · Detalle donde miras: la red completa donde miras y más ligera hacia los lados
 
-Pide el complemento SpatialHub Neural 0.4.0.
+Pide el complemento SpatialHub Neural 0.4.1.
 
 ### Detalle donde miras (Efectos › Renderizado neuronal)
 
@@ -17,6 +17,8 @@ Pide el complemento SpatialHub Neural 0.4.0.
 - Con el juego o el visor en marcha, «Medido» dice en qué parte de los píxeles corre la red y lo que tarda.
 - Medido en Raji después de DLSS, a 4K en la RTX 4090: la red pasa de 30,6 ms a 15,5 (Intenso), 19,5 (Moderado) o 25,0 ms (Ligero), y el juego de 24 a 37, 33 o 27 cuadros por segundo (Intenso, Moderado, Ligero). En el visor a 4K, de 8,1 ms a 4,1, 5,0 o 6,1.
 - El área se mueve solo con un giro claro de la cabeza, y al moverse no se pierde lo que la red ya tenía hecho (sin parpadeo de más).
+- «Caras con detalle», en el mismo grupo: cada cara que se vea (hasta tres) lleva detalle completo aunque esté lejos del área, con el borde suave, siguiéndola sin saltos y apagándose poco a poco cuando se va. Funciona con cámara y sin ella; con la opción puesta, «Movimiento» se llama «Movimiento y caras». Las caras las busca el visor en lo que muestra (en un juego, mientras el visor lo enseña). Medido a 4K en la RTX 5080: 0,3 ms más en el visor y 2,5 ms con la red completa; buscar las caras, unos 3 ms de procesador diez veces por segundo. Lo que la red ya tenía hecho en el área no se pierde cuando aparece, se mueve o se va una cara.
+- Cada monitor tiene sus propios valores: encendido, ahorro, tamaño del área, lo que sigue, «Caras con detalle» y lo de «Avanzado». Un ultrawide guarda los suyos aparte del Odyssey o de una pantalla 16:9, y cada juego recuerda lo suyo dentro de cada monitor. Un monitor que nunca tocaste empieza según su tamaño y su forma: en un ultrawide, el área más ancha y su webcam. Lo que ya tenías puesto pasa al monitor donde lo pusiste.
 
 ### La cabeza, para todo el programa
 
