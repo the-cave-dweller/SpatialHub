@@ -2331,25 +2331,37 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       if (fgpacing::capped(g.weftReal, m, g.hzPantalla, false)) fillsAt = m;
   const std::string multTag = fillsAt >= 2 && fillsAt < fgpacing::kWeftMost ? idioma::trf("x{} ya llena la pantalla", {std::to_string(fillsAt)}) : std::string();
   const std::string weftMultHelp = idioma::tr("x2 genera un cuadro entre cada dos de verdad; x3, dos; y así hasta x6, cinco. Si los cuadros pasan del refresco de la pantalla, Weft hace uno para cada refresco, en su instante exacto: más no se verían.");
-  std::vector<std::string> multNames, multHelps, noMultHelps;
-  std::vector<int> multCodes;
+  /* (2.7.5) x0 first (Rodolfo: «y no está el x0»; Weft's default since fc67edf): no frame generated, the multiplier kept. Every row of
+     multipliers sends aplicarFg's codes, the video's too: 0 off, m - 1 for xm (before, the video's sent its place from x2, and the
+     YouTube profile only took 2 to 4, so x5 and x6 did not stay chosen) */
+  const std::string zeroName = idioma::tr("x0 · sin generar");
+  std::vector<std::string> multNames{zeroName}, multHelps{offHelp}, noMultHelps{noMultHelp};
+  std::vector<int> multCodes{0};
   for (int m = 2; m <= fgpacing::kWeftMost; m++)
     multNames.push_back("x" + std::to_string(m)), multHelps.push_back(weftMultHelp), noMultHelps.push_back(noMultHelp), multCodes.push_back(m - 1);
   std::vector<std::string> weftPaceHelp = paceHelp;
   weftPaceHelp[0] = idioma::tr("Tantos cuadros por cada cuadro de verdad (x2 a x6), repartidos en su intervalo.");
-  auto weftRows = [&](int paceRow, int present, int mult) {
+  auto weftRows = [&](int paceRow, int present, int mult, bool on) {
     filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, beamFifo && present == 1 ? 0 : present, weftPresentHelp, {}, {}, presentTag, 2});
     filas.push_back({paceRow, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2"}, weftTarget,
                      g.fillRefresh ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp} : weftPaceHelp, {}, {}, g.fillRefresh ? idioma::tr("fijo en un CRT") : "", 2});
-    filas.push_back({2, idioma::tr("Multiplicador"), multNames, weftFills ? -1 : mult - 2, weftFills ? noMultHelps : multHelps, deVideo ? std::vector<int>{} : multCodes, {},
+    filas.push_back({2, idioma::tr("Multiplicador"), multNames, weftFills ? -1 : on ? mult - 1 : 0, weftFills ? noMultHelps : multHelps, multCodes, {},
                      weftFills ? notApplied : multTag, 2});
+  };
+  /* MAKO's (in the game, and MAKO FG's host for videos): up to x4; x5 and x6 are there in grey, with why */
+  const std::string makoTop = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
+  auto makoMult = [&](bool on, int mult, int tone) {
+    std::vector<std::string> helps(multNames.size(), multHelp);
+    helps[0] = offHelp;
+    for (size_t k = 4; k < helps.size(); k++) helps[k] = makoTop;
+    filas.push_back({2, idioma::tr("Multiplicador"), multNames, on ? std::max(1, std::min(3, mult - 1)) : 0, helps, multCodes, {}, "", tone});
   };
   if (deVideo) {
     if (generates) filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.videoPuesta ? 1 : 0});
     /* (2.6.17) who generates: MAKO FG (its host) or Weft; and, with Weft, how the viewer presents */
     filas.push_back({1, idioma::tr("Modelo"), {"MAKO FG", weftName}, g.videoModelo == 1 ? 1 : 0, {makoHelp, weftHelp}});
-    if (weft) weftRows(5, g.videoJit ? 2 : g.videoMailbox && !weftFills ? 1 : 0, g.videoMult);
-    else if (generates) filas.push_back({2, idioma::tr("Multiplicador"), {"x2", "x3", "x4"}, g.videoMult - 2, {multHelp, multHelp, multHelp}});
+    if (weft) weftRows(5, g.videoJit ? 2 : g.videoMailbox && !weftFills ? 1 : 0, g.videoMult, g.videoPuesta);
+    else if (generates) makoMult(g.videoPuesta, g.videoMult, 0);
     /* (v1.18) and its upscaling (reescala.h; Rodolfo: «si se puede que tambien se puedan reescalar los videos desde
        aqui») */
     filas.push_back({3, idioma::tr("Reescalado"), {idioma::tr("Apagado"), idioma::tr("Encendido")}, g.reescala ? 1 : 0});
@@ -2369,7 +2381,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     if (weft) {
       filas.push_back({-1, std::string(idioma::tr("EN EL VISOR")) + " · WEFT", {}, -1, {}, {}, {}, idioma::tr("en vivo"), 0});
       filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0, {offHelp, weftOnHelp}});
-      weftRows(3, g.jit ? 2 : g.mailbox && !weftFills ? 1 : 0, g.multiplicador);
+      weftRows(3, g.jit ? 2 : g.mailbox && !weftFills ? 1 : 0, g.multiplicador, g.puesta);
     } else if (g.mako) {
       /* the section's name says when its rows hold; live, only the two MAKO takes at launch say it */
       const std::string when = deferred ? std::string() : whenRelaunch;
@@ -2377,7 +2389,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, g.modelo == 0 ? 0 : 1, {lsfgHelp, makoHelp}, {}, {}, when, 1});
       if (generates) {
         filas.push_back({0, idioma::tr("Generación"), {idioma::tr("Apagada"), idioma::tr("Encendida")}, g.puesta ? 1 : 0, {}, {}, {}, "", 1});
-        filas.push_back({2, idioma::tr("Multiplicador"), {"x0", "x2", "x3", "x4"}, g.puesta ? g.multiplicador - 1 : 0, {offHelp, multHelp, multHelp, multHelp}, {}, {}, "", 1});   /* (v1.53) x0 = off, with MAKO in the game */
+        makoMult(g.puesta, g.multiplicador, 1);   /* (v1.53) x0 = off, with MAKO in the game */
         /* (v1.48) the flow and the performance mode by hand again: the test that chose them took too long (Rodolfo: «el test de
            framegen tarda mucho, trae de vuelta las opciones manuales») */
         static const int kFlow[4] = {50, 75, 85, 100};   /* aplicarFg's */
@@ -2402,6 +2414,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     const int id = f.id, code = codeOf(f, k);
     if (id == kFgWhere) return code == 0 || g.mako;
     if (weft && id == 2) return !weftFills;                               /* «no aplica» */
+    if (!weft && id == 2) return code <= 3;                               /* (2.7.5) MAKO: up to x4 */
     if (weft && id == (deVideo ? 5 : 3)) return !g.fillRefresh || code == 1;   /* a CRT: its refresh, always */
     if (id == 6 && code == 1 && weftFills) return false;   /* (2.6.17) a CRT, and filling to the refresh: FIFO, plain or just in time */
     if (id == 6 && code == 1 && beamFifo) return false;    /* (2.7.x) ShaderBeam over several refreshes per CRT frame: FIFO */

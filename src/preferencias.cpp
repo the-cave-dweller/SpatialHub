@@ -3963,7 +3963,7 @@ static void filasReescalado(Hud::State &st, std::vector<std::string> &ids) {
 }
 static const std::vector<std::string> youtubeStrengths{"", "60", "80", "100", "120", "150"};
 static const std::vector<std::string> youtubeUpscale{"", "no", "si"};
-static const std::vector<std::string> youtubeFrames{"", "0", "2", "3", "4"};
+static const std::vector<std::string> youtubeFrames{"", "0", "2", "3", "4", "5", "6"};   /* (2.7.5) x5 and x6: Weft's */
 
 static void youtubeRows(Hud::State &st, std::vector<std::string> &ids) {
   const auto config = ajuste::leerServeConf();
@@ -3993,7 +3993,11 @@ static void youtubeRows(Hud::State &st, std::vector<std::string> &ids) {
     pick(videoprofile::kStrength, idioma::tr("Fuerza del relieve"), youtubeStrengths,
          {"60 %", "80 %", "100 %", "120 %", "150 %"}, idioma::tr("Para vídeos en el visor con el enfoque automático activo."));
   pick(videoprofile::kUpscale, idioma::tr("Reescalado"), youtubeUpscale, {idioma::tr("Apagado"), idioma::tr("Encendido")});
-  pick(videoprofile::kFrames, idioma::tr("Generación de cuadros"), youtubeFrames, {idioma::tr("Apagado"), "×2", "×3", "×4"});
+  pick(videoprofile::kFrames, idioma::tr("Generación de cuadros"), youtubeFrames, {idioma::tr("x0 · sin generar"), "×2", "×3", "×4", "×5", "×6"});
+  if (fgVideoMasAlto() < 6) {   /* MAKO FG's host stops at x4: x5 and x6 in grey, with why */
+    st.items.back().estadosOpc = {0, 0, 0, 0, 0, 2, 2};
+    st.items.back().ayuda = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
+  }
 }
 
 static bool aplicarReescalado(const std::string &que, int sub, float frac, std::string *aviso) {
@@ -9778,6 +9782,10 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == videoprofile::kStrength) youtubeValues = &youtubeStrengths;
   else if (id == videoprofile::kUpscale) youtubeValues = &youtubeUpscale;
   else if (id == videoprofile::kFrames) youtubeValues = &youtubeFrames;
+  if (youtubeValues && youtubeValues == &youtubeFrames && sub >= 5 && fgVideoMasAlto() < 6) {
+    if (aviso) *aviso = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
+    return false;
+  }
   if (youtubeValues)
     return sub >= 0 && static_cast<size_t>(sub) < youtubeValues->size() && fija(id, (*youtubeValues)[sub]);
   if (id.rfind("reesc:", 0) == 0) return aplicarReescalado(id.substr(6), sub, frac, aviso);   /* (v1.18) the videos' upscaling */

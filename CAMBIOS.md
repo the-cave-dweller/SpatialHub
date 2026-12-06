@@ -42,6 +42,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Solo una pantalla a la vez: si lo enciendes en una, se apaga en la otra y el hub avisa con «Renderizado neuronal: ahora en …». Cada pasada cuesta de 4 a 28 ms por cuadro 4K.
 - En otra pantalla empieza a un tamaño que cabe en su refresco (en el CRT de 1600×1200, dos tercios: unos 0,85 Mpx).
 
+### Multiplicador: x0, x5 y x6 donde tocan
+
+- En YouTube, x5 y x6 no se quedaban marcados: su perfil solo aceptaba x2 a x4. Ahora acepta hasta x6, y el desplegable de YouTube del hub los ofrece.
+- Todas las filas de multiplicador (juego y vídeo, con Weft o MAKO) empiezan por **x0 · sin generar**, que apaga la generación sin olvidar el multiplicador.
+- Con MAKO, x5 y x6 salen en gris con el motivo: MAKO llega a x4.
+- LB/RB del mando suben hasta x6 también con Weft en un juego sin MAKO.
+
 ### La pestaña Gamepad solo con el mando
 
 - La pestaña Gamepad del hub sale solo si lo abriste con el mando (o cuando lo usas con el hub abierto), y tiene su propio icono como las demás.

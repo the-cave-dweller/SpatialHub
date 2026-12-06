@@ -2098,9 +2098,13 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
       bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video_activo",
                                        ui.youtube ? (k == 1 ? std::to_string(g.videoMult) : "0") : (k == 1 ? "si" : "no"), &err);
       if (bien) g.videoPuesta = k == 1, g.aviso = idioma::tr(k == 1 ? "Generación encendida" : "Generación apagada");
-    } else if (fila == 2 && k <= (g.videoModelo == 1 ? fgpacing::kWeftMost - 2 : 2)) {   /* (2.7.5) x5 and x6 with Weft */
-      bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video", std::to_string(k + 2), &err);
-      if (bien) g.videoMult = k + 2, g.aviso = idioma::trf("Generación x{}", {std::to_string(k + 2)});
+    } else if (fila == 2 && k == 0) {   /* (2.7.5) x0: off, the multiplier kept (codes as the games': 0 off, m - 1 for xm) */
+      bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video_activo", ui.youtube ? "0" : "no", &err);
+      if (bien) g.videoPuesta = false, g.aviso = idioma::tr("Generación apagada");
+    } else if (fila == 2 && k >= 1 && k <= (g.videoModelo == 1 ? fgpacing::kWeftMost - 1 : 3)) {   /* (2.7.5) x5 and x6 with Weft */
+      bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video", std::to_string(k + 1), &err);
+      if (bien && !ui.youtube && !g.videoPuesta) bien = ajuste::fijarEnServeConf("fg_video_activo", "si", &err);
+      if (bien) g.videoMult = k + 1, g.videoPuesta = true, g.aviso = idioma::trf("Generación x{}", {std::to_string(k + 1)});
     } else if (fila == 1 && k <= 1) {   /* (2.6.17) who generates: MAKO FG's host or Weft, in the viewer */
       if (k == 0 && !g.generador) return;
       bien = ajuste::fijarEnServeConf("fg_video_modelo", k == 1 ? "weft" : "mako", &err);
@@ -2649,8 +2653,8 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     return;
   } else if (accion == "fg" || accion == "fg+" || accion == "fg-") {
     Hud::State::Fg &g = ui.hud.state().fg;
-    if (!g.mako || g.exe.empty()) {
-      std::printf("[fg] %s: sin MAKO o sin juego debajo (%s)\n", accion.c_str(), origen);
+    if ((!g.mako && g.modelo != 2) || g.exe.empty()) {   /* (2.7.5) Weft, the viewer's own, needs no MAKO */
+      std::printf("[fg] %s: neither MAKO nor Weft, or no game below (%s)\n", accion.c_str(), origen);
       std::fflush(stdout);
       return;
     }
@@ -2984,9 +2988,9 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
         else if (st.fg.videoPuesta && st.fg.videoMult == 2 && direction < 0) aplicarFg(ui, 0, 0);
         else if (st.fg.videoPuesta) {
           const int next = std::clamp(st.fg.videoMult + direction, 2, st.fg.videoModelo == 1 ? fgpacing::kWeftMost : 4);
-          if (next != st.fg.videoMult) aplicarFg(ui, 2, next - 2);
+          if (next != st.fg.videoMult) aplicarFg(ui, 2, next - 1);
         }
-      } else if (st.fg.mako && !st.fg.exe.empty()) {
+      } else if ((st.fg.mako || st.fg.modelo == 2) && !st.fg.exe.empty()) {   /* (2.7.5) and with Weft: up to x6 */
         atajoHub(ui, direction > 0 ? "fg+" : "fg-", "gamepad");
       } else {
         ui.hud.padGroup(direction);

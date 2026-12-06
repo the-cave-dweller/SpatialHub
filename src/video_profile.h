@@ -101,7 +101,7 @@ inline void applyYoutube(std::map<std::string, std::string> &config) {
   if (const auto frames = config.find(kFrames); frames != config.end()) {
     const std::string &value = frames->second;
     if (value == "0") config["fg_video_activo"] = "no";
-    else if (value == "2" || value == "3" || value == "4") {
+    else if (value == "2" || value == "3" || value == "4" || value == "5" || value == "6") {   /* (2.7.5) x5 and x6 are Weft's */
       config["fg_video_activo"] = "si";
       config["fg_video"] = value;
     }
