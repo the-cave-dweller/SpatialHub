@@ -292,8 +292,9 @@ Choice of(const std::string &key);
 Choice of(const DisplayKeys &keys);
 /* keeps it and, if it is on (or it was), puts it on the screen of that connector; false with why */
 bool choose(const std::string &connector, const DisplayKeys &keys, Choice c, std::string *err);
-/* (2.0) Full 3D mode came in on that screen, or left it */
-void depth(const std::string &connector, bool on);
+/* (2.0) Full 3D mode came in on that screen, or left it. `hasStereoDecoder`: the viewer can play two-image videos itself
+   (WallVideo::available(), libmpv loaded on demand since 2.8.5); without it the wallpaper keeps playing them flat. */
+void depth(const std::string &connector, bool on, bool hasStereoDecoder = false);
 /* where the choices are kept, to notice a change */
 std::string keptFile();
 std::string folder();   /* the desktop's videos folder, and Wallpapers in it */

@@ -337,7 +337,7 @@ workspace.sendClientToScreen(w, target);''')
 def inside():
     assert all(not Path("/dev", dev).exists() for dev in ("dri", "input", "snd"))
     subprocess.run(["c++", "-std=c++17", "-DHAVE_MPV", "wallvideo.cpp", "test_wallvideo_player.cpp",
-                    "-lmpv", "-pthread", "-o", "test-player"], check=True)
+                    "-ldl", "-pthread", "-o", "test-player"], check=True)
     subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
                     "testsrc2=size=160x96:rate=20", "-f", "lavfi", "-i", "sine=frequency=660",
                     "-t", "4", "-c:v", "libx264", "-threads", "1",

@@ -12,12 +12,11 @@ overlay's pill is left only with what is used there.
 
 ---
 
-## 1. Four ways of setting it and taking it off
+## 1. Three ways of setting it and taking it off
 
 | where | how |
 |---|---|
 | settings window | **General** sheet → *App mode* group → **“legacy mode”** checkbox |
-| the viewer's command line | `spatialhub play --legacy …` |
 | a live order | `spatialhub ctl legacy on \| off \| toggle \| status` |
 | for the next session | `legado = si` / `legado = no` in `~/.config/spatialhub/serve.conf` |
 

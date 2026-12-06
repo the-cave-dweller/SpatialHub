@@ -39,7 +39,7 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initi
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GLFW REQUIRED glfw3)
 pkg_check_modules(CRYPTO REQUIRED libcrypto)
-pkg_check_modules(MPV mpv)          # optional: SBS video playback
+pkg_check_modules(MPV mpv)          # optional: wallpaper and screen saver videos (headers only: libmpv is loaded at run time)
 pkg_check_modules(PNG libpng)      # optional: the panel's correction maps
 pkg_check_modules(FREETYPE freetype2)  # optional: font atlas for the interface
 pkg_check_modules(WAYLAND_CLIENT wayland-client)   # window watching / capture
@@ -347,7 +347,6 @@ add_executable(odysseyvk
   src/pngsave.cpp
   src/weave.cpp
   src/testsrc.cpp
-  src/mpvsrc.cpp
   src/wallvideo.cpp
   src/glimport.cpp
   src/viewer.cpp
@@ -434,9 +433,11 @@ if(XKBCOMMON_FOUND)
   target_compile_definitions(odysseyvk PRIVATE HAVE_XKBCOMMON=1)
 endif()
 
+# (2.8.5) Not linked: src/wallvideo.cpp opens libmpv with dlopen on the first wallpaper or screen saver video, so the core
+# starts without it and its libraries, and `spatialhub play` runs the mpv player. mpv is an optional package.
 if(MPV_FOUND)
   target_include_directories(odysseyvk PRIVATE ${MPV_INCLUDE_DIRS})
-  target_link_libraries(odysseyvk PRIVATE ${MPV_LIBRARIES})
+  target_link_libraries(odysseyvk PRIVATE ${CMAKE_DL_LIBS})
   target_compile_definitions(odysseyvk PRIVATE HAVE_MPV=1)
 endif()
 if(FREETYPE_FOUND)

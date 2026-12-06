@@ -4165,13 +4165,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   else
     std::printf("[sesion] Wayland %s\n", sock.c_str());
 
-  if (kind == SourceKind::Mpv) {
-    std::fprintf(stderr,
-                 "[error] The direct mpv player uses OpenGL. For Vulkan, run mpv --fullscreen FILE and let the service offer 3D.\n"
-                 "        To use OpenGL directly, run spatialhub play FILE.\n");
-    return 2;
-  }
-
   ::setenv("GLFW_APPLICATION_ID", hubidentity::kAppId, 1);
   glfwSetErrorCallback(vkGlfwError);
   if (!glfwInit()) {
@@ -4311,9 +4304,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       return (int)desk3d::kPlain;
     }
     const wallpaper::Choice &c = deskWallpaper;
-#ifdef HAVE_MPV
-    deskVideo = c.on && c.mode == wallpaper::kVideo && wallpaper::isStereo(c) ? c.file : std::string();
-#endif
+    deskVideo = c.on && c.mode == wallpaper::kVideo && wallpaper::isStereo(c) && WallVideo::available() ? c.file : std::string();
     deskLoop = c.loop;
     const int b = desk3d::backdropOf(c.on, c.mode);
     return b == desk3d::kMoving && !deskVideo.empty() ? (int)desk3d::kStereo : b;   /* the network has nothing to do with it */

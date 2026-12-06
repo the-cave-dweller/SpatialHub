@@ -145,7 +145,7 @@ inline std::vector<Funcion> evalua(const Visto &v) {
     } else if (v.x11DisplaySet) {
       state = AMedias;
       detail = "DISPLAY is set. The viewer requires a reachable X server and GLFW with X11 support. "
-               "File playback needs libmpv and OpenGL. The default test pattern needs Vulkan presentation on that display.";
+               "spatialhub play hands files to the mpv player and the service. The default test pattern needs Vulkan presentation on that display.";
     } else {
       detail = "The viewer needs Wayland with wl_compositor and xdg_wm_base, or a working X11 display.";
     }
