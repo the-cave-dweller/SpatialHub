@@ -892,10 +892,21 @@ detrás y opciones de gamescope, cada una con su casilla, su aspa y un campo par
 `~/.config/spatialhub/integraciones-propias`, `-comandos`, `-opciones` y `-gamescope`. En *Resolución*, plegada, va todo lo del tamaño: la del juego y la final por abreviatura (la final, solo con más de una pantalla a elegir), estirar o con barras si no cuadran, y el reescalado: se elige con qué («Reescalar con»: nada; *Gamescope nativo*, que abre el juego en gamescope a la resolución del monitor al que va, sin reescalar y con la línea sin `-w -h -W -H` —`spatialhub game` se la da al arrancar—; gamescope con FSR o NIS, que enciende gamescope, o MAKO, que lo hace dentro del juego sin gamescope y va en el perfil de MAKO de ese juego: método MAKO o LS1 —en gris sin Lossless Scaling— y nitidez; el factor sale de las resoluciones) y solo salen los ajustes del elegido; la sección de gamescope queda plegada mientras no se use. Dentro de gamescope los juegos van con `DISABLE_GAMESCOPE_WSI=1` (sin ella gamescope se cae con MAKO y con algunos programas; `ENABLE_GAMESCOPE_WSI=1` en tus parámetros la quita). Y el HDR: un botón que enciende el que toque —el de gamescope (`--hdr-enabled`, con su capa WSI y `__NV_DISABLE_EXPLICIT_SYNC=1` en el juego en vez de `DISABLE_GAMESCOPE_WSI=1`; vale con cualquier filtro y con MAKO) si el juego va dentro de gamescope, y el del juego (`PROTON_ENABLE_HDR=1 DXVK_HDR=1`, y fuera de gamescope `PROTON_ENABLE_WAYLAND=1`: por X11 no hay HDR)— y los dos sueltos debajo. Hace falta que la pantalla donde se abre el juego tenga el HDR encendido en el sistema; y por Wayland la ventana del juego no se llama `steam_app_N`, así que el 3D no lo reconoce como juego de Steam. Lo que se
 pone en la pestaña vale para todos los juegos instalados; el engranaje de una carátula (pestaña Juegos) abre
 lo propio de ese juego, marcado con un punto. Con Neural Forge puesto, el `NEURAL_FORGE_TARGET_EXE` del juego
-se toma del propio Neural Forge (si el juego no está en su lista, lo dice: se añade en su pestaña Setup), y un
-interruptor debajo pone el modelo de Neural Forge en la segunda tarjeta (`NEURAL_FORGE_OFFLOAD_GPU`, con los
-números PCI y la dirección de esa tarjeta), con su enlace PCIe: con x4 o x8, cada cuadro que va y vuelve puede
-hacer el juego más lento que con el modelo en la tarjeta del juego. Con dos tarjetas dedicadas, *Tarjeta del
+se toma del propio Neural Forge (si el juego no está en su lista, lo dice: se añade en su pestaña Setup). Con
+una segunda tarjeta NVIDIA, *Neural Forge procesa en* (en *Tarjeta gráfica*) elige dónde va su modelo, por juego
+o para todos: **Automática**, lo que tiene un juego si no se eligió nada (`NEURAL_FORGE_OFFLOAD_GPU` con los
+números PCI y la dirección de esa tarjeta, y la prueba del propio Neural Forge encendida: prueba el modelo en
+las dos tarjetas y lo deja en la más rápida hasta cerrar el juego); la **tarjeta del juego** (no se manda
+nada); la segunda tarjeta con **ida y vuelta** (la misma variable y `NEURAL_FORGE_OFFLOAD_TRIAL=off`, para que el
+modelo se quede allí: antes o después de DLSS solo vuelve su retoque, que se aplica un cuadro tarde, y en el
+fotograma terminado el cuadro entero va y vuelve y se muestra un cuadro más tarde); o que la segunda tarjeta **lo
+muestre ella** (el ajuste `second_gpu_present` de Neural Forge, enviado por su línea de órdenes: un solo cruce y
+nada vuelve, con *Dónde actúa* en *Fotograma terminado* y solo en la tarjeta donde el escritorio dibuja la
+ventana del juego; en otro caso Neural Forge sigue con ida y vuelta). La fila de debajo dice qué pasará con el
+sitio elegido en Efectos › Renderizado neuronal. Lo que el Neural Forge instalado no sabe hacer sale en gris: la
+prueba y el modo en que la segunda tarjeta muestra el cuadro llegan con su 4.7.0, y sin la prueba Automática
+deja el modelo en la tarjeta del juego. Un `nf_offload = 0` o `1` guardado significa lo de siempre. Con dos
+tarjetas dedicadas, *Tarjeta del
 juego* manda el juego a una (`DXVK_FILTER_DEVICE_NAME`, `VKD3D_FILTER_DEVICE_NAME`, `MESA_VK_DEVICE_SELECT`);
 si no es la del monitor 3D, dice por qué enlace cruza cada cuadro. El 3D va siempre en la tarjeta del monitor 3D.
 

@@ -865,9 +865,19 @@ and gamescope's options, each with its checkbox, its cross and a field to add on
 and upscaling (you choose what does it ("Upscale with": nothing; *Native gamescope*, which opens the game in gamescope at the resolution of the monitor it goes to, without upscaling and with no `-w -h -W -H` in the line —`spatialhub game` gives it that at launch—; gamescope with FSR or NIS, which turns gamescope on, or MAKO, which does it inside the game without gamescope and lives in that game's MAKO profile: MAKO or LS1 method —greyed out without Lossless Scaling— and sharpness; the factor comes from the resolutions), and only the chosen one's settings show; the gamescope section stays folded while unused). Inside gamescope games run with `DISABLE_GAMESCOPE_WSI=1` (without it gamescope crashes with MAKO and with some programs; `ENABLE_GAMESCOPE_WSI=1` in your parameters removes it). And HDR: one button turns on whichever applies — gamescope's (`--hdr-enabled`, with its WSI layer and `__NV_DISABLE_EXPLICIT_SYNC=1` on the game instead of `DISABLE_GAMESCOPE_WSI=1`; works with any filter and with MAKO) when the game runs inside gamescope, and the game's (`PROTON_ENABLE_HDR=1 DXVK_HDR=1`, plus `PROTON_ENABLE_WAYLAND=1` outside gamescope: there is no HDR through X11) — with both as separate switches below it. The screen the game opens on must have HDR enabled in the system; and through Wayland the game's window is not called `steam_app_N`, so the 3D does not recognise it as a Steam game. What you set on the tab applies to every installed
 game; the gear on a cover (Games tab) opens that game's own settings, marked with a dot. With Neural Forge
 on, the game's `NEURAL_FORGE_TARGET_EXE` is taken from Neural Forge itself (a game missing from Neural Forge's list
-says so: add it in its Setup tab), and a switch below it puts Neural Forge's model on the second card
-(`NEURAL_FORGE_OFFLOAD_GPU`, written with that card's PCI IDs and address), with the card's PCIe link: at x4 or
-x8 every frame crossing to it and back can make the game slower than keeping the model on the game's card. With
+says so: add it in its Setup tab). With a second NVIDIA card, *Neural Forge runs on* (under *Graphics card*)
+chooses where its model goes, per game or for all: **Automatic**, what a game gets when nothing was chosen
+(`NEURAL_FORGE_OFFLOAD_GPU` with that card's PCI IDs and address, and Neural Forge's own trial left on: it tries
+the model on both cards and the faster one keeps it until the game closes); the **game's card** (nothing is
+sent); the second card with a **round trip** (the same variable and `NEURAL_FORGE_OFFLOAD_TRIAL=off`, so the model
+stays there: before or after DLSS only its edit comes back and is applied one frame late, and on the finished
+frame the whole frame goes and comes back and is shown one frame later); or the second card **shows the frame
+itself** (Neural Forge's `second_gpu_present` setting, sent through its command line: one crossing and nothing
+back, with *Where it acts* on *Finished frame* and only on the card the desktop draws the game's window on;
+anywhere else Neural Forge keeps the round trip). The row under it says what will happen with the placement
+chosen in Effects › Neural rendering. What the installed Neural Forge cannot do is shown in grey: the trial and
+the second card's own present come with its 4.7.0, and without the trial Automatic keeps the model on the game's
+card. A saved `nf_offload = 0` or `1` means what it always did. With
 two dedicated cards, *Game's card* sends the game to one of them (`DXVK_FILTER_DEVICE_NAME`,
 `VKD3D_FILTER_DEVICE_NAME`, `MESA_VK_DEVICE_SELECT`); when that is not the card the 3D monitor is plugged into, it
 says which link every frame crosses. The 3D view always runs on the 3D monitor's card.

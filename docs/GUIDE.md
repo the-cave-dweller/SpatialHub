@@ -205,6 +205,19 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   real PCIe link (the lower of the card and its slot: an RTX 5080 that can do 5.0 x16 in a 4.0 x4 slot shows
   `PCIe 4.0 x4`), warning at x4 or x8. Turning it on turns Neural Forge on; turning Neural Forge off turns it off. A
   value already in the game's line (`=1`, `same`) is kept. `spatialhub integrations line TEXT` shows the card found.
+- Since 2.6.25, `nf_offload` also takes `auto`, which is what it comes as: the second card is named only where the
+  installed Neural Forge compares the two cards by itself (its trial, in the layer of its 4.7.0), and otherwise the
+  model stays on the game's card. `0` and `1` in a saved file mean what they did (`1` names the card whatever the
+  layer). `nf_trial = off` adds `NEURAL_FORGE_OFFLOAD_TRIAL=off` next to the card, so the model stays on it. That the
+  second card shows the frame itself is Neural Forge's own `second_gpu_present`, set through `neural-forge-cli`
+  (`shmctl set` for all games, `game-settings set APPID` for one): the line is the same. What the layer can do is read
+  from its file (the `library_path` of the manifest that `NEURAL_FORGE_ENABLE` turns on; `ODYSSEYVK_NEURAL_FORGE_LAYER`
+  names another, `-` none), not from a version number. The rule is `launchdecision::nfSecondCard`
+  (`src/launch_decision.h`), tested by `tools/test_nf_offload.cpp` and `tools/prueba_native.cpp`.
+- Since 2.6.25, Effects › Neural rendering shows what the game that runs is really doing: «Now» and the note under
+  «Where it acts» come from `neural-forge-cli shmctl status` (`preupscale_state` and the channel's own Placement), and a
+  game counts as running only while its `layer_frames` moves between two looks, as a closed game leaves its values in
+  the channel. `tools/test_neural_forge_real.sh` checks it against the installed command line in a temporary home.
 - Since 1.18, `ENABLE_MAKO` (MAKO's frame generation layer) is one of the layer switches; since 1.69, touching
   the right edge of the screen in the 3D brings out its menu for the game underneath (see below).
 - Since 1.18, *Game's card* (`juego_tarjeta`, with two or more dedicated cards): sends the game to one card with
