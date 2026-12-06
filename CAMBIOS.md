@@ -3,6 +3,13 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.7.13 · La cabeza, compartida entre el paralaje y «Detalle donde miras»
+
+- Con «Tu cabeza» puesto, el paralaje y el mirar alrededor ya no se quedan sin cabeza. Hay un solo rastreo, el del visor (vídeos, escritorio Full 3D y juegos en el visor), y todo lo demás lee lo que él comparte: el área de detalle del juego y del visor, las carátulas del hub y el mando. Encender o apagar «Tu cabeza» no cambia el paralaje en ningún sitio.
+- Lo que abre la cámara para un juego sin visor 3D ya no se la quita al visor: la suelta en un cuarto de segundo cuando hay una sesión 3D o el visor la pide, y no la vuelve a abrir hasta que nadie la ha tenido durante 3 segundos. Antes podía quedársela al empezar el juego o en el instante entre dos sesiones, y el visor se quedaba sin rastreo.
+- El visor dice hacia dónde apunta la cabeza mientras «Tu cabeza» esté puesto en cualquier página, también si lo pones con el visor ya abierto.
+- Con las carátulas del hub fuera, la cabeza que ven también la lee el área de detalle.
+
 ## Versión 2.7.9 · Detalle donde miras: la red completa donde miras y más ligera hacia los lados
 
 Pide el complemento SpatialHub Neural 0.4.1.

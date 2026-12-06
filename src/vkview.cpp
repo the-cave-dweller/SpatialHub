@@ -11678,7 +11678,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_OPENCV
 #ifdef HAVE_CAPTURE
     const bool angularMotion = opts.desktop && deskOptions.angularMotion;
-    const bool headAnglesNeeded = angularMotion || ui.hud.state().headPosePreview.visible;
+    /* (2.7.13) and while «Detalle donde miras» follows the head on any page: this tracker is the one the parallax and the foveation
+       share (headshare.h), so it measures where the head points for the plugin instead of anyone opening the camera again. The
+       angles only add to the sample: the head's place, and so the parallax, is the same with them or without. Before, the start
+       asked for them and this line took them away on the first frame, and a change in the panel never reached a running viewer */
+    static bool foveaHead = false;
+    static double foveaLookedAt = -10.0;
+    if (now - foveaLookedAt >= 1.0) foveaLookedAt = now, foveaHead = neuralfovea::wantsHead("*");
+    const bool headAnglesNeeded = angularMotion || ui.hud.state().headPosePreview.visible || foveaHead;
     if (fo.set.sampleHeadAngles != headAnglesNeeded) {
       fo.set.sampleHeadAngles = headAnglesNeeded;
       feed.sampleHeadAngles(headAnglesNeeded);
