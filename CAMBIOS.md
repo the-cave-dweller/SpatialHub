@@ -3,6 +3,31 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.8.0 · Complementos: un núcleo más ligero y lo demás aparte
+
+Primer paso para separar SpatialHub en un núcleo y complementos que se instalan o se quitan cuando quieras.
+
+### Ajustes › Complementos
+
+- Nueva sección plegable al final de Ajustes con todos los complementos: los de SpatialHub (Efectos, Fondos, Taller, Renderizado neuronal) y los de otros autores que el programa conoce (MAKO, Neural Forge, Lossless Scaling, vkBasalt, vkDaedalus), cada uno con lo que hace y su estado: integrado, instalado, detectado o no instalado.
+- Se encienden y se apagan desde ahí. El interruptor de Fondos es el mismo de siempre («Fondos y salvapantallas»): tus ajustes siguen donde estaban.
+- Lo que se puede bajar de forma fiable desde su autor tiene «Descargar». Lo que no (por ejemplo Neural Forge) no se descarga nunca: se detecta solo si está instalado y lleva el enlace a la página de su desarrollador.
+- Cualquier complemento se puede quitar en cualquier momento, con confirmación: lo instalado en tu carpeta se borra (sus ajustes se quedan salvo que marques «Borrar también sus ajustes»); lo de un paquete de la distribución muestra la orden para quitarlo con su gestor; de lo de otros autores solo se muestra cómo quitarlo, sin tocar sus archivos.
+- «Lo esencial», arriba de la lista: la red de profundidad (para el 3D, 50 MB) y los modelos de renderizado neuronal (el Neural Re-Detailer de su autor, o el oficial de tu propio nvngx_dlssnr.dll), con su tamaño y su estado, y todo se puede saltar.
+
+### El modelo de DLSS desde Descargas
+
+- Si dejas tu propio nvngx_dlssnr.dll en tu carpeta de Descargas, SpatialHub lo comprueba y extrae el modelo una sola vez (con la línea de órdenes de Neural Forge) y te avisa: «Extrajimos el modelo de DLSS de tu carpeta de Descargas; ya puedes borrar el archivo, SpatialHub conserva la extracción». Tu archivo no se mueve ni se borra, y si no es el de DLSS lo dice.
+
+### Por dentro
+
+- Las pestañas del menú salen de un registro de páginas; los complementos pueden añadir las suyas.
+- El servicio vigila sus procesos hijos desde un registro (los salvapantallas y los servicios de los complementos), con o sin systemd.
+- Los dos motores de salvapantallas (2D y escritorio 3D) comparten la misma lógica de escena.
+- Las escenas de los salvapantallas se pueden bajar de otra dirección (`scenes_url` en `~/.config/spatialhub/plugins/backgrounds.conf`).
+- El Taller (Qt) va en su propio paquete, `spatialhub-workshop`, que el paquete principal recomienda: Qt ya no es obligatorio. Las actualizaciones lo traen junto al principal.
+- `spatialhub plugin list|enable|disable|remove|essentials|path` para manejar los complementos desde la terminal.
+
 ## Versión 2.7.7 · Pases del modelo en vídeos, escritorio y juegos en el visor, descargar modelos con un solo clic y ayudas que no tapan la imagen
 
 Reúne lo de la 2.7.5 (abajo, que no llegó a publicarse) con lo que sigue. Pide el complemento SpatialHub Neural 0.3.1 para los pases en el visor; con el 0.3.2 el escritorio deja de tener puntitos en los bordes.
