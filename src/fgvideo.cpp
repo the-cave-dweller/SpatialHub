@@ -195,6 +195,7 @@ bool FgVideo::openWeft(std::string *err) {
      opened by a thread, and until it answers the flow is measured on this one */
   remotePci_ = remoteWantPci_, remoteIndex_ = remoteWantIndex_;
   remoteSaid_ = false, flowTicket_ = aheadTicket_ = 0, aheadSent_ = false, flowHere_ = true, remoteUsed_ = remoteLate_ = 0, lateRow_ = 0;
+  heldReady_ = false, heldFrom_ = -1.0, bringWaitMs_ = -1.0, heldTurns_ = heldBatches_ = 0;
   owed_ = Owed{};
   if (!remotePci_.empty() || remoteIndex_ >= 0) {
     /* how long a flow is waited for before it is measured here: in batches the first generated frame is due at once, and is
@@ -203,6 +204,11 @@ bool FgVideo::openWeft(std::string *err) {
     remoteWaitMs_ = byHand && *byHand ? std::max(0.0, std::atof(byHand)) : 10.0;
     remoteFillWaitMs_ = byHand && *byHand ? remoteWaitMs_ : 3.0;
     std::string why;
+    /* (2.6.31) in batches, the picture shown while a flow is on its way: without it the flow is waited for, as before */
+    if (!fill_ && !crearAnillo(held_, &why)) {
+      std::printf("[offload] Weft: no image for the frame held while a flow comes (%s): each flow is waited for\n", why.c_str());
+      destruir(held_), held_ = Img{};
+    }
     if (fill_ && !weft_.addAhead(waiting_.view, &why)) {
       std::printf("[offload] Weft's analysis stays on the display card: %s\n", why.c_str());
     } else if (!remote_.open(*dev_, weft_, remotePci_, w_, h_, options, &why, remoteIndex_)) {
@@ -246,7 +252,7 @@ bool FgVideo::openWeft(std::string *err) {
   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
   vkBeginCommandBuffer(cb, &bi);
   std::vector<VkImageMemoryBarrier> bs;
-  std::vector<Img> waiting = {waiting_};
+  std::vector<Img> waiting = {waiting_, held_};
   for (const std::vector<Img> *group : {&fuente_, &anillo_, &waiting})
     for (const Img &i : *group) {
       if (!i.img) continue;
@@ -329,10 +335,16 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
       anillo_[a].identity = {batch, i, previous, capture};
       batch_.push_back(anillo_[a].view);
     }
-    if (away) owed_.any = true, owed_.newest = newest, owed_.moments = moments, owed_.ring = ring;
-    else recordBatch(cb, newest, moments, ring);
+    if (away) {
+      owed_.any = true, owed_.newest = newest, owed_.moments = moments, owed_.ring = ring;
+      /* (2.6.31) what the turns show until the flow is in: the real frame before this one, which the other input still holds */
+      if (held_.img) recordCopy(cb, fuente_[(size_t)(1 - newest)].img, held_.img), heldReady_ = true;
+    } else {
+      recordBatch(cb, newest, moments, ring);
+    }
     plan_ = fgpacing::plan(ahora, intervalo_, (int)count, times);
   }
+  heldFrom_ = -1.0;
   stampClose(cb, k, generates && !away ? (int)count : 0);
   vkEndCommandBuffer(cb);
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -433,9 +445,18 @@ bool FgVideo::bringWeft(std::string *err) {
   size_t k = 0;
   VkCommandBuffer cb = beginOwn(&k, err);
   if (!cb) return false;
-  flowIn(cb, owed_.newest, remoteWaitMs_);
+  flowIn(cb, owed_.newest, bringWaitMs_ >= 0.0 ? bringWaitMs_ : remoteWaitMs_);
+  bringWaitMs_ = -1.0;
   recordBatch(cb, owed_.newest, owed_.moments, owed_.ring);
   return submitOwn(k, err, (int)owed_.ring.size());
+}
+
+/* (2.6.31) the batch owed is still waiting for its flow from the other card, and the wait it is given is not over: the turn
+   goes on with the frame before (vista). Looking does not wait */
+bool FgVideo::flowPending(double ahora) {
+  if (!owed_.any || flowHere_ || !flowTicket_ || !heldReady_ || !held_.view) return false;
+  if (remote_.wait(flowTicket_, 0.0) != WeftRemote::State::Late) return false;
+  return (ahora - heldFrom_) * 1000.0 < remoteWaitMs_;
 }
 
 /* ---- Weft filling to the refresh (fg_pacing.h, Filler) ---- */
@@ -616,6 +637,7 @@ void FgVideo::cerrar() {
     vkDeviceWaitIdle(dev_->device());
     weft_.destroy();
     destruir(waiting_);
+    destruir(held_);
     for (Img &i : fuente_) destruir(i);
     for (Img &i : destino_) destruir(i);
     for (Img &i : anillo_) destruir(i);
@@ -626,7 +648,8 @@ void FgVideo::cerrar() {
   }
   stamps_ = VK_NULL_HANDLE, stamped_.clear(), costMs_ = 0.0;
   weft_.abandon();   /* if the device was gone already, its handles went with it */
-  waiting_ = Img{};
+  waiting_ = held_ = Img{};
+  heldReady_ = false, heldFrom_ = -1.0, bringWaitMs_ = -1.0;
   filler_.reset();
   fill_ = false;
   fuente_.clear(), destino_.clear(), anillo_.clear(), cbs_.clear(), vallas_.clear(), plan_.clear(), pending_.clear(), batch_.clear();
@@ -1003,6 +1026,21 @@ VkImageView FgVideo::vista(double ahora, bool *cambio) {
   /* (v1.70) the turn that has just brought the batch: its first one. The batch is dated a moment after that turn's `ahora`, so until here the
      view was the last batch's, which is «the real one»: the real one just taken was shown first, then the generated ones that go before
      it, then it again. Simulated with this code at 165 Hz: with 24 x2 the picture went back in 718 of 719 frames (fgpacing::slotAt) */
+  /* (2.6.31) a batch whose flow is on its way from the other card: this turn does not wait for it. It shows the real frame
+     from before, and the batch starts at the turn that finds the flow in (or its wait over), with its frames as far apart as
+     they were planned */
+  if (engine_ == Engine::Weft && owed_.any && !plan_.empty()) {
+    if (heldFrom_ < 0.0) heldFrom_ = ahora, heldBatches_ += flowPending(ahora) ? 1 : 0;
+    if (flowPending(ahora)) {
+      heldTurns_++;
+      if (cambio) *cambio = held_.view != ultimaVista_;
+      ultimaVista_ = held_.view;
+      return held_.view;
+    }
+    if (const double late = ahora - heldFrom_; late > 0.0)
+      for (fgpacing::Slot &slot : plan_) slot.due += late;
+    if (held_.view) bringWaitMs_ = 0.0;   /* in, lost or over its wait: nothing more to wait for */
+  }
   const size_t at = plan_.empty() ? 0 : fgpacing::slotAt(plan_, ahora);
   if (!plan_.empty()) v = viewOf(plan_[at]);
   if (std::string e; v != VK_NULL_HANDLE && !plan_.empty() && !bring(at, &e)) v = VK_NULL_HANDLE;   /* (v1.78) */

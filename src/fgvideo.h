@@ -32,7 +32,20 @@
    frames are then made when the first of them is shown (bring), waiting a little for the flow like MAKO FG's are waited
    for; filling to the refresh, a frame's luminance goes when it ARRIVES, while it waits its turn, so its flow is here
    before its pair is the engine's and nothing is waited for. A flow that does not come in time is measured here instead,
-   in the same command buffer: the picture is the same, only this card's work is not spared that time. */
+   in the same command buffer: the picture is the same, only this card's work is not spared that time.
+
+   (2.6.31) In batches the turn no longer WAITS for that flow. Rodolfo: «no solo just in time iba lento, el FIFO daba
+   tironcitos». MEASURED in his log of 6 Dec 2026 (Weft over a game at 35 frames on a 165 Hz screen, its analysis on the RTX
+   5080, which also runs the depth network): «a flow is back 7.8 to 9.3 ms after its frame is taken (0.7 to 2.1 on the
+   viewer's card, 7.1 to 7.7 there)», against the 3.6 ms measured with that card idle, and the turn that showed a batch's
+   first frame stood waiting for it: «a turn of 8.5 ms: 8.4 of them in taking the frame and the generated ones», 39 of them
+   in 20 s where there had been one. A refresh lasts 6.06 ms, so every real frame cost a refresh that repeated its picture:
+   the hitches in FIFO, and what just in time could not fit either (fg_pacing.h).
+   Now the turns go on while the flow is on its way and show the real frame from BEFORE the one just taken (held_: the
+   batch's frames go between the two, so the new one cannot be shown yet); when the flow is in, or its wait is over (it is
+   measured here then, as before), the batch is made and its frames keep the distances they were planned with, counted
+   from that turn. The picture is as late as it was (the flow takes what it takes) and no turn stands still for it. By
+   place (ShaderBeam by itself, vistaEn), where each refresh of the group has its frame, it is waited for as before. */
 #include "vkdev.h"
 #include "frame_trace.h"
 #include "fg_pacing.h"
@@ -68,6 +81,10 @@ public:
   /* the flows that came from the other card, and the ones measured here because its own did not come in time */
   long offloadUsed() const { return remoteUsed_; }
   long offloadLate() const { return remoteLate_; }
+  /* (2.6.31) the turns that went on showing the frame before while a batch's flow was on its way, and for how many batches */
+  bool holding() const { return ultimaVista_ != VK_NULL_HANDLE && ultimaVista_ == held_.view; }   /* the last picture given was that frame */
+  long offloadHeldTurns() const { return heldTurns_; }
+  long offloadHeldBatches() const { return heldBatches_; }
   bool fills() const { return fill_; }
   /* filling: where in the source the last frame made stands, in source frames since this was opened (tools/weft_test.cpp) */
   double fillPlace() const { return fillPlace_; }
@@ -94,6 +111,7 @@ public:
   VkImageView vistaEn(size_t place, bool *cambio);
   /* (v1.18) that view's image (in GENERAL) and its size: ReShade's effects go over the generated ones too */
   VkImage imagenDe(VkImageView v, frame_trace::Generated *identity = nullptr) const {
+    if (v != VK_NULL_HANDLE && v == held_.view) return held_.img;   /* (2.6.31) the real frame held while a batch's flow comes */
     for (const Img &im : anillo_)
       if (im.view == v && v != VK_NULL_HANDLE) {
         if (identity) *identity = im.identity;
@@ -138,6 +156,7 @@ private:
   void flowIn(VkCommandBuffer cb, int newest, double waitMs);
   void dropFlow(uint64_t &ticket);
   bool bringWeft(std::string *err);
+  bool flowPending(double ahora);   /* (2.6.31) the batch's flow is still on its way from the other card, within its wait */
   void recordBatch(VkCommandBuffer cb, int newest, const std::vector<float> &moments, const std::vector<size_t> &ring);
   VkImageView viewOf(const fgpacing::Slot &slot) const {
     return slot.frame < 0 || (size_t)slot.frame >= batch_.size() ? VK_NULL_HANDLE : batch_[(size_t)slot.frame];
@@ -192,6 +211,12 @@ private:
     std::vector<float> moments;
     std::vector<size_t> ring;
   } owed_;
+  /* (2.6.31) while that flow comes: the real frame before the one just taken, as a picture to show (the ring's format), when
+     the first turn asked for the batch (vista's own clock; -1 = not yet), and how long bringWeft may wait (-1 = remoteWaitMs_) */
+  Img held_;
+  bool heldReady_ = false;
+  double heldFrom_ = -1.0, bringWaitMs_ = -1.0;
+  long heldTurns_ = 0, heldBatches_ = 0;   /* the turns that went on with the held frame, and the batches they were for */
   VkQueryPool stamps_ = VK_NULL_HANDLE;   /* two per buffer of cbs_; none on a queue without timestamps */
   double stampNs_ = 0.0;                  /* nanoseconds per tick of the card's clock */
   uint64_t stampMask_ = 0;                /* the bits of it that count */
