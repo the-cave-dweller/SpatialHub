@@ -87,6 +87,9 @@ def isolated(args, missing):
                    ODYSSEYVK_PLASMA_DIR="/src/plasma", ODYSSEYVK_IDIOMA=args.language, LANG="C.UTF-8", PYTHONDONTWRITEBYTECODE="1")
         if args.render and not missing:
             env["BACKGROUND_UI_RENDER"] = "/fixture/column.png"
+        if args.render_dir and not missing:
+            (work / "tabs").mkdir()
+            env["BACKGROUND_UI_RENDER_DIR"] = "/fixture/tabs"
         command = ["bwrap", "--unshare-all", "--die-with-parent", "--ro-bind", "/usr", "/usr",
                    "--ro-bind", "/etc", "/etc", "--dev", "/dev", "--dir", "/sys", "--proc", "/proc", "--tmpfs", "/tmp", "--tmpfs", "/run"]
         for name in ("/bin", "/lib", "/lib64"):
@@ -104,6 +107,10 @@ def isolated(args, missing):
         subprocess.run(command + (["missing"] if missing else []), env=env, check=True)
         if args.render and not missing:
             shutil.copyfile(work / "column.png", args.render)
+        if args.render_dir and not missing:
+            args.render_dir.mkdir(parents=True, exist_ok=True)
+            for picture in sorted((work / "tabs").glob("*.png")):
+                shutil.copyfile(picture, args.render_dir / picture.name)
 
 
 if __name__ == "__main__":
@@ -114,6 +121,7 @@ if __name__ == "__main__":
         parser.add_argument("binary", type=Path, help="the test linked in place of panel_main.cpp")
         parser.add_argument("--clip", type=Path, help="use a real local RGB video as the second clip")
         parser.add_argument("--render", type=Path, help="write the integrated CPU-rendered column")
+        parser.add_argument("--render-dir", type=Path, help="write a CPU-rendered picture of each tab into this folder")
         parser.add_argument("--language", default="es")
         args = parser.parse_args()
         isolated(args, False)

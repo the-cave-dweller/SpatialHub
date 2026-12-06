@@ -1,6 +1,7 @@
 // Link in place of panel_main.cpp, then run: python3 tools/test_background_settings.py /path/to/test
 // The runner generates /fixture/first.mp4 and /fixture/sample.mp4 in a private two-output KWin.
 // Pass --clip /path/to/video.mp4 to supply the second clip and --render /path/to/column.png for the HUD image.
+// Pass --render-dir /path/to/folder for a picture of each tab as the checks go through it, painted on the CPU.
 #include "glutil.h"
 #include "idioma.h"
 #include "lockscreen.h"
@@ -167,6 +168,53 @@ int main(int argc, char **argv) {
     st.pad = true;
     draw();
   };
+  // BACKGROUND_UI_RENDER_DIR: a picture of the tab in sight, once the previews of its videos have arrived. With `over`, the pointer rests on
+  // that row so that its help is in the picture: on its option `option`, or (kBetween) halfway along the row, where a grey option is.
+  constexpr int kBetween = -2;
+  auto shot = [&](const char *name, const char *over = nullptr, int option = -1) {
+    const char *dir = std::getenv("BACKGROUND_UI_RENDER_DIR");
+    if (!dir) return;
+    const bool pad = st.pad;
+    st.corrida = 0;
+    constexpr int width = 1920, height = 1080;
+    float mouseX = -1, mouseY = -1;
+    if (over) {
+      st.pad = true;
+      hud.begin(width, height);
+      float first = -1, last = -1;
+      for (const auto &target : hud.padTargets()) {
+        if (target.item != index(over)) continue;
+        const float x = (target.x + target.w / 2) * hud.scale();
+        mouseY = (target.y + target.h / 2) * hud.scale();
+        if (first < 0) first = x;
+        last = x;
+        if (option >= 0 && target.sub == option) mouseX = x;
+      }
+      if (option < 0) mouseX = option == kBetween ? (first + last) / 2 : first;
+      check(mouseX >= 0 && mouseY >= 0, std::string("a place for the pointer over ") + over);
+    }
+    st.pad = false;
+    hud.begin(width, height);
+    if (over) hud.setMouse(mouseX, mouseY);
+    hud.begin(width, height);
+    int updates = 0;
+    for (const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3); std::chrono::steady_clock::now() < deadline && updates < 2;) {
+      if (hud.videoPreviewsChanged()) hud.begin(width, height), ++updates;
+      std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    }
+    std::vector<float> pixels;
+    hud.pintarCpu(0, 0, width, height, pixels);
+    std::vector<uint8_t> rgba(pixels.size());
+    for (size_t i = 0; i < pixels.size(); ++i) {
+      const float alpha = pixels[(i / 4) * 4 + 3];
+      const float value = (i % 4 == 3 || alpha < .0001f) ? pixels[i] : pixels[i] / alpha;
+      rgba[i] = static_cast<uint8_t>(std::lround(255 * std::clamp(value, 0.0f, 1.0f)));
+    }
+    check(glPngSave(std::string(dir) + "/" + name + ".png", width, height, rgba.data()), std::string("save the picture of ") + name);
+    if (over) hud.setMouse(-1, -1);
+    st.pad = pad;
+    draw();
+  };
   const auto lockerConfig = std::filesystem::path(home) / "kscreenlockerrc";
   std::ofstream(lockerConfig) << "[Greeter]\nWallpaperPlugin=fixture.original\n";
 
@@ -245,6 +293,23 @@ int main(int argc, char **argv) {
             "the video in use is the right-hand option; on the 3D screen relief is grey until there is a depth network");
       check(what.ayudas[2].find(idioma::tr("un vídeo normal lleva relieve")) != std::string::npos && st.items[index("wall:video")].ayuda == what.ayudas[2],
             "on the 3D screen the video's help says it has relief as wallpaper and as screen saver, and is flat on the lock");
+      // The grey place is drawn in the row but takes neither the controller nor a click; the other two take both.
+      const int row = index("wall:what");
+      std::vector<int> reached;
+      float left = 0, right = 0, y = 0;
+      for (const auto &target : hud.padTargets()) {
+        if (target.item != row) continue;
+        reached.push_back(target.sub);
+        (target.sub == wallpaper::kWhatScreen ? left : right) = target.x + target.w / 2;
+        y = target.y + target.h / 2;
+        int hit = -1, sub = -1;
+        check(hud.hitDetalle((target.x + target.w / 2) * hud.scale(), y * hud.scale(), &hit, &sub, nullptr) == Hud::HitPanelItem && hit == row && sub == target.sub,
+              "an option that can be chosen takes the click where the controller's ring is");
+      }
+      check(reached == std::vector<int>{wallpaper::kWhatScreen, wallpaper::kWhatVideo} && left < right, "the controller reaches the screen's own on the left and the video on the right");
+      int hit = -1, sub = -1;
+      check(hud.hitDetalle((left + right) / 2 * hud.scale(), y * hud.scale(), &hit, &sub, nullptr) != Hud::HitPanelItem,
+            "the grey middle place, halfway between them, takes no click");
       if (column) {
         prefs::elegirPantalla(1);
         fill();
@@ -253,10 +318,22 @@ int main(int argc, char **argv) {
               flat.ayudas[1] == idioma::tr("Solo en el monitor 3D, con el Full 3D mode"),
               "a screen without 3D keeps the three places, relief in grey saying why");
         check(flat.ayudas[2].empty() && st.items[index("wall:video")].ayuda.empty(), "and nothing about relief where there is none");
+        shot("fondo-monitor-2d", "wall:what", kBetween);
         bool close = false;
         std::string said;
         check(!prefs::aplicar("wall:what", 3, 0, true, {}, &said, &close) && wallpaper::of(b).on, "a place that is not an option changes nothing");
         prefs::elegirPantalla(0);
+        fill();
+        shot("fondo-sin-red", "wall:what", kBetween);
+        // With a depth network in its folder, relief can be chosen there. An empty file stands for it: nothing here opens it.
+        const std::string network = std::string(home) + "/.local/share/odysseyvk/models/depth_anything_v2_small.onnx";
+        std::filesystem::create_directories(std::filesystem::path(network).parent_path());
+        std::ofstream(network) << "";
+        fill();
+        check(st.items[index("wall:what")].estadosOpc == std::vector<int>{0, 0, 0} &&
+              st.items[index("wall:what")].ayudas[1].find("Full 3D mode") != std::string::npos, "with a depth network, relief can be chosen on the 3D screen");
+        shot("fondo", "wall:what", wallpaper::kWhatVideo);
+        std::filesystem::remove(network);
         fill();
       }
     }
@@ -300,6 +377,7 @@ int main(int argc, char **argv) {
           "the wallpaper, a video, is named as such, and as the screen saver its help says it keeps its relief");
     const auto own = screensavers::mediaOf(screensavers::of(a), wallpaper::of(a));
     check(own.own == path && own.backdrop.empty() && own.relief(), "what plays is the wallpaper's own video, with relief");
+    shot("salvapantallas-video", "wall:saver_pick");
   }
   check(!absent("wall:saver_lock") && !absent("wall:saver_off"), "KDE's times, under their own heading");
   select("wall:saver_sound", 0);
@@ -332,6 +410,7 @@ int main(int argc, char **argv) {
     check(screensavers::of(a).behind == screensavers::kSystem && st.items[index("wall:saver_behind")].elegido == third && behind.backdrop == path &&
           behind.own.empty() && behind.relief() && behind.loop == wallpaper::of(a).loop,
           "chosen, the scene has the wallpaper's video behind it, played as the wallpaper plays it and with its relief");
+    shot("salvapantallas", "wall:saver_behind", screensavers::kSystem - screensavers::kWindows);
   }
   select("wall:saver_pick", scenes + 2);
   check(screensavers::of(a).sound && screensavers::of(a).volume == 100, "back on the video, its sound is as it was left");
@@ -348,6 +427,7 @@ int main(int argc, char **argv) {
         "list and preview refer to the lock's video");
   check(st.items[index("wall:lock_what")].ayudas[1] == idioma::tr("El bloqueo lo dibuja Plasma, no el visor 3D: ahí el vídeo se ve plano, sin relieve") &&
         st.items[index("wall:lock_video")].ayuda == st.items[index("wall:lock_what")].ayudas[1], "the lock's video says it is flat: Plasma draws it");
+  shot("bloqueo", "wall:lock_what", 1);
   select("wall:lock_sound", 0);
   frontVolume("wall:lock_volume");
   reachable("wall:lock_sound");
