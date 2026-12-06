@@ -454,6 +454,78 @@ int main() {
     check(!apply("efx:nf:own_intensity:", 0, 0.2f, false) && std::fabs(neuralown::read("").intensity - 1.30f) < 0.011f, "a slider waits for the release");
     check(apply("efx:nf:own_intensity:", 0, 0.2f, true) && std::fabs(neuralown::read("").intensity - 0.4f) < 0.011f && neuralown::read("").preset == 3,
           "the intensity alone, over the preset's");
+    // (2.7.5) every value of the look on the page: the local tone and structure beside the intensity, as Neural Forge's page has them;
+    // «Fuerza» marks a preset only while its four values are there, and sets them back; TONO Y COLOR comes folded. The file as it was after
+    {
+      const std::string settingsBefore = nfctl::fileText(neuralown::configPath());
+      check(has("efx:nf:own_local_tone:") && has("efx:nf:own_local_structure:") && row("efx:nf:own_local_tone:").rotulo == idioma::tr("Tono local") &&
+                row("efx:nf:own_local_structure:").rotulo == idioma::tr("Estructura local") &&
+                row("efx:nf:own_local_tone:").ayuda == idioma::tr("Cuánto cambia el modelo la luz y el contraste de cada zona.") &&
+                row("efx:nf:own_local_structure:").ayuda == idioma::tr("Cuánto detalle y relieve añade el modelo.") &&
+                row("efx:nf:own_intensity:").ayuda == idioma::tr("Cuánto del cambio del modelo llega a la imagen. Por encima de 1 lo exagera.") &&
+                row("efx:nf:own_local_tone:").tipo == Hud::ItemPanel::Deslizador && std::fabs(row("efx:nf:own_local_tone:").frac - 1.25f / 2.0f) < 1e-4f &&
+                row("efx:nf:own_local_tone:").fracDefecto == 0.5f,
+            "the local tone and structure, with Neural Forge's names and help, at Overdrive's values");
+      const auto rowAt = [&](const std::string &id) { return std::find(ids.begin(), ids.end(), id) - ids.begin(); };
+      check(rowAt("efx:nf:own_intensity:") + 1 == rowAt("efx:nf:own_local_tone:") && rowAt("efx:nf:own_local_tone:") + 1 == rowAt("efx:nf:own_local_structure:") &&
+                rowAt("efx:nf:own_local_structure:") + 1 == rowAt("efx:nf:own_style:") && rowAt("efx:nf:own_style:") + 1 == rowAt("plegar:efx-own-grade"),
+            "after the intensity, before the style; the grade between the style and COSTE");
+      check(row("efx:nf:own_preset:").elegido == -1, "the intensity moved on its own: no preset is marked");
+      check(!apply("efx:nf:own_local_tone:", 0, 0.3f, false) && std::fabs(neuralown::read("").tone - 1.25f) < 1e-4f, "a slider waits for the release");
+      check(apply("efx:nf:own_local_tone:", 0, 0.3f, true) && std::fabs(neuralown::read("").tone - 0.6f) < 1e-4f && neuralown::read("").preset == 3 &&
+                nfctl::fileText(neuralown::configPath()).find("local_tone = 0.60\n") != std::string::npos,
+            "the local tone written, and the preset as it was: " + nfctl::fileText(neuralown::configPath()));
+      check(apply("efx:nf:own_local_structure:", 0, 0.8f, true) && std::fabs(neuralown::read("").structure - 1.6f) < 1e-4f && neuralown::read("").preset == 3 &&
+                std::fabs(row("efx:nf:own_local_structure:").frac - 0.8f) < 1e-4f && row("efx:nf:own_local_structure:").valorTexto == "1.6",
+            "the local structure written: " + row("efx:nf:own_local_structure:").valorTexto);
+      check(apply("efx:nf:own_preset:", 4, 0, true) && neuralown::read("").preset == 4 && neuralown::read("").intensity == 1.0f &&
+                std::fabs(neuralown::read("").tone - 0.30f) < 1e-4f && std::fabs(neuralown::read("").structure - 0.70f) < 1e-4f &&
+                std::fabs(neuralown::read("").skin - 0.50f) < 1e-4f && row("efx:nf:own_preset:").elegido == 4,
+            "«Fuerza» sets the intensity, the tone, the structure and the skin back to Remix's, and marks it");
+      check(apply("efx:nf:own_preset:", 2, 0, true) && neuralown::read("").skin == -1.0f && row("efx:nf:own_preset:").elegido == 2 &&
+                nfctl::fileText(neuralown::configPath()).find("skin_structure = -1\n") != std::string::npos,
+            "Reference: the skin follows the structure again");
+      // TONO Y COLOR, folded until asked for
+      check(row("plegar:efx-own-grade").plegable && !row("plegar:efx-own-grade").valor && row("plegar:efx-own-grade").nota == "0 / 5" &&
+                row("plegar:efx-own-grade").rotulo == idioma::tr("TONO Y COLOR") && !has("efx:nf:own_grade_shadows:"),
+            "TONO Y COLOR comes folded, none of the five moved");
+      check(apply("plegar:efx-own-grade", 0, 0, true) && row("plegar:efx-own-grade").valor && has("efx:nf:own_grade_shadows:") && has("efx:nf:own_grade_contrast:") &&
+                has("efx:nf:own_grade_saturation:") && has("efx:nf:own_grade_warmth:") && rowAt("efx:nf:own_grade_warmth:") + 1 == rowAt("efx:nf:own_color_strength:") &&
+                rowAt("efx:nf:own_color_strength:") < rowAt("efx:nf:own_resolution:"),
+            "opened, its four grade sliders and the model's colour after them, before COSTE");
+      check(row("efx:nf:own_color_strength:").rotulo == idioma::tr("Color del modelo") && row("efx:nf:own_color_strength:").tipo == Hud::ItemPanel::Deslizador &&
+                row("efx:nf:own_color_strength:").ayuda == idioma::tr("Cuánto del color que pone el modelo llega a la imagen. En 0 queda el color del juego y solo cambia la luz.") &&
+                row("efx:nf:own_color_strength:").frac == 1.0f && row("efx:nf:own_color_strength:").fracDefecto == 1.0f && row("efx:nf:own_color_strength:").valorTexto == "1",
+            "the model's colour, all of it by default: " + row("efx:nf:own_color_strength:").valorTexto);
+      check(row("efx:nf:own_grade_shadows:").rotulo == idioma::tr("Sombras") && row("efx:nf:own_grade_warmth:").rotulo == idioma::tr("Calidez") &&
+                row("efx:nf:own_grade_saturation:").ayuda == idioma::tr("Más o menos color en la imagen que deja el modelo.") &&
+                row("efx:nf:own_grade_shadows:").frac == 0.5f && row("efx:nf:own_grade_shadows:").fracDefecto == 0.5f && row("efx:nf:own_grade_shadows:").valorTexto == "0",
+            "at their centre, which is their default: " + row("efx:nf:own_grade_shadows:").valorTexto);
+      check(!apply("efx:nf:own_grade_contrast:", 0, 0.675f, false) && neuralown::read("").gradeContrast == 0.0f, "a grade waits for the release");
+      check(apply("efx:nf:own_grade_contrast:", 0, 0.675f, true) && std::fabs(neuralown::read("").gradeContrast - 0.35f) < 1e-4f &&
+                row("efx:nf:own_grade_contrast:").valorTexto == "+0.35" && row("plegar:efx-own-grade").nota == "1 / 5" &&
+                nfctl::fileText(neuralown::configPath()).find("grade_contrast = 0.35\n") != std::string::npos && neuralown::read("").preset == 2,
+            "the contrast written, with its sign, and counted in the header: " + row("efx:nf:own_grade_contrast:").valorTexto);
+      check(apply("efx:nf:own_grade_warmth:", 0, 0.4f, true) && std::fabs(neuralown::read("").gradeWarmth + 0.2f) < 1e-4f &&
+                row("efx:nf:own_grade_warmth:").valorTexto == "-0.20" && row("plegar:efx-own-grade").nota == "2 / 5",
+            "a cooler picture: " + row("efx:nf:own_grade_warmth:").valorTexto);
+      check(!apply("efx:nf:own_color_strength:", 0, 0.4f, false) && neuralown::read("").colorStrength == 1.0f, "the model's colour waits for the release");
+      check(apply("efx:nf:own_color_strength:", 0, 0.42f, true) && std::fabs(neuralown::read("").colorStrength - 0.4f) < 1e-4f &&
+                nfctl::fileText(neuralown::configPath()).find("color_strength = 0.40\n") != std::string::npos &&
+                row("efx:nf:own_color_strength:").valorTexto == "0.4" && row("plegar:efx-own-grade").nota == "3 / 5",
+            "less of the model's colour written, in steps of 0.05, and counted in the header: " + row("efx:nf:own_color_strength:").valorTexto);
+      check(apply("efx:nf:own_grade_contrast:", 0, 0.49f, true) && neuralown::read("").gradeContrast == 0.0f &&
+                nfctl::fileText(neuralown::configPath()).find("grade_contrast = 0.00\n") != std::string::npos && row("plegar:efx-own-grade").nota == "2 / 5",
+            "back to the centre, written as 0.00");
+      check(apply("efx:nf:own_color_strength:", 0, 1.0f, true) && neuralown::read("").colorStrength == 1.0f && row("plegar:efx-own-grade").nota == "1 / 5",
+            "all of the model's colour again: not counted");
+      check(apply("plegar:efx-own-grade", 0, 0, true) && !has("efx:nf:own_grade_warmth:") && !has("efx:nf:own_color_strength:") &&
+                row("plegar:efx-own-grade").nota == "1 / 5",
+            "folded again, the count stays");
+      check(neuralown::writeWhole(settingsBefore), "the settings as they were");
+      fill();
+      check(row("efx:nf:own_preset:").elegido == -1 && std::fabs(neuralown::read("").intensity - 0.4f) < 0.011f, "and the page with them");
+    }
     check(apply("efx:nf:own_style:", 2, 0, true) && neuralown::read("").style == 2 && !apply("efx:nf:own_style:", 3, 0, true), "cinematic");
     check(!apply("efx:nf:own_compare:", 1, 0, true) && !apply("efx:nf:own_split:", 0, 0.25f, true) && !neuralown::read("").compare,
           "a compare or a divider of its own is not taken from outside");
@@ -532,6 +604,95 @@ int main() {
                 std::fabs(neuralown::read("").intensity - 0.4f) < 0.011f && neuralown::read("").enabled,
             "loaded: its look is back, and it is still on");
     }
+    // (2.7.5) the profiles the plugin comes with, in `profiles` beside its module (neural_profiles.h, builtins): after the user's general
+    // ones, hidden by one of the user's of the same name, loaded as the others, and never deleted from here. A profile is worn over the
+    // defaults: the user's «SpatialHub» after one with a grade leaves no grade
+    {
+      using namespace neuralprofiles;
+      const std::string settingsBefore = nfctl::fileText(neuralown::configPath());
+      Values cine;
+      check(load(kOurs, kEveryone, "Cine", &cine), "the user's general profile");
+      const std::string plugin = std::string(std::getenv("XDG_RUNTIME_DIR")) + "/neural plugin", module = plugin + "/layer.so";
+      check(system(("mkdir -p '" + plugin + "/profiles'").c_str()) == 0, "the stand-in plugin's folder");
+      std::ofstream(module, std::ios::binary) << "";
+      std::ofstream(plugin + "/profiles/Fiel.conf", std::ios::binary)
+          << "# comes with the plugin\norder = 10\npreset = reference\nlocal_tone = 0.85\nstyle = natural\ngrade_contrast = 0.40\ngrade_warmth = -0.25\n";
+      std::ofstream(plugin + "/profiles/SpatialHub.conf", std::ios::binary) << "order = 20\npreset = overdrive\nstyle = cinematic\n";
+      setenv("SPATIALHUB_NEURAL_PLUGIN", module.c_str(), 1);
+      fill();
+      check(neuralown::installedLibrary() == module && neuralown::profilesDir() == plugin + "/profiles", "the plugin's own folder: " + neuralown::profilesDir());
+      const auto header = [&](const char *label) -> const Hud::ItemPanel * {
+        for (const Hud::ItemPanel &r : st.items)
+          if (r.tipo == Hud::ItemPanel::Seccion && r.rotulo == idioma::tr(label)) return &r;
+        return nullptr;
+      };
+      const auto rowAt = [&](const std::string &id) { return std::find(ids.begin(), ids.end(), id) - ids.begin(); };
+      const std::string fiel = "efx:nf:perfil||builtin|Fiel", shipped = "efx:nf:perfil||builtin|SpatialHub", mine = "efx:nf:perfil||default|SpatialHub";
+      check(has(fiel) && has(shipped) && has("efx:nf:perfil||default|Cine") && rowAt("efx:nf:perfil||default|Cine") < rowAt(fiel) && rowAt(fiel) < rowAt(shipped) &&
+                rowAt(shipped) < rowAt("integ:perfil_neural:"),
+            "the plugin's after the user's general one, in their order, and the field to save one after them");
+      check(row(fiel).tipo == Hud::ItemPanel::Boton && row(fiel).rotulo == idioma::tr("Fiel") && row(shipped).rotulo == "SpatialHub" &&
+                row(fiel).nota == idioma::tr("Incluido con el complemento") && !row(fiel).borrable && row("efx:nf:perfil||default|Cine").borrable,
+            "named in the interface's language, said to come with the plugin, without a cross");
+      check(header("Perfiles generales") && header("Perfiles generales")->nota == "3", "the general profiles count the rows listed");
+      // a built-in loads, as any other
+      check(apply(fiel, 0, 0, true) && error == idioma::trf("perfil «{}» puesto", {idioma::tr("Fiel")}), "the plugin's «Fiel» loaded: " + error);
+      check(neuralown::read("").enabled && neuralown::read("").preset == 2 && std::fabs(neuralown::read("").tone - 0.85f) < 1e-4f && neuralown::read("").style == 1 &&
+                std::fabs(neuralown::read("").gradeContrast - 0.40f) < 1e-4f && std::fabs(neuralown::read("").gradeWarmth + 0.25f) < 1e-4f &&
+                nfctl::fileText(neuralown::configPath()).find("grade_warmth = -0.25\n") != std::string::npos &&
+                nfctl::fileText(neuralown::configPath()).find("order") == std::string::npos && row("efx:nf:own_preset:").elegido == -1,
+            "its values in the file, without its `order`, and still on: " + nfctl::fileText(neuralown::configPath()));
+      // and is not the panel's to delete
+      check(!apply(fiel, 3, 0, true) && !apply(fiel, 3, 0, true) && ::access((plugin + "/profiles/Fiel.conf").c_str(), F_OK) == 0 && has(fiel),
+            "the cross does nothing to it, twice");
+      check(!apply("efx:nf:perfil||builtin|Nada", 0, 0, true) && !apply("efx:nf:perfil||builtin|../Fiel", 0, 0, true), "a name it does not come with is not loaded");
+      // the user's «SpatialHub», as it is kept on Rodolfo's machine, hides the plugin's of that name
+      const Values liked = {{"placement", "before"}, {"preset", "remix"}, {"intensity", "1.00"}, {"style", "natural"}, {"compare", "off"},
+                            {"compare_split", "0.50"}, {"debug", "tint"}, {"model_resolution", "1"}, {"passes", "1"}, {"history", "1"}, {"exposure", "1.00"}};
+      check(save(kOurs, kEveryone, "SpatialHub", liked), "the user's «SpatialHub»");
+      fill();
+      check(has(mine) && !has(shipped) && has(fiel) && rowAt(mine) < rowAt(fiel) && header("Perfiles generales")->nota == "3", "the user's hides the plugin's of the same name");
+      // loaded after one with a grade: every grade back at 0
+      check(apply(mine, 0, 0, true) && error == idioma::trf("perfil «{}» puesto", {"SpatialHub"}), "the user's «SpatialHub» loaded: " + error);
+      {
+        neuralown::Lines lines;
+        for (const auto &sec : neuralown::sections(nfctl::fileText(neuralown::configPath())))
+          if (sec.name == "default") lines = sec.lines;
+        const auto said = [&](const std::string &key) {
+          for (const auto &[k, v] : lines)
+            if (k == key) return v;
+          return std::string("(none)");
+        };
+        check(said("grade_shadows") == "0.00" && said("grade_contrast") == "0.00" && said("grade_saturation") == "0.00" && said("grade_warmth") == "0.00" &&
+                  said("local_tone") == "0.30" && said("local_structure") == "0.70" && said("skin_structure") == "0.50" && said("style") == "natural" &&
+                  said("exposure") == "1.00" && said("auto_mask") == "1" && said("placement") == "before" && said("enabled") == "1",
+              "the grade at 0 and Remix's values, as when it is loaded first: " + nfctl::fileText(neuralown::configPath()));
+        const neuralown::Settings afterFiel = neuralown::read("");
+        check(neuralown::writeWhole("[default]\nenabled = 1\n") && apply(mine, 0, 0, true) && neuralown::look(neuralown::read("")) == neuralown::look(afterFiel),
+              "the same look whatever was loaded before");
+      }
+      // a game's page lists them too, under «Perfiles generales», even when the user has saved none
+      check(remove(kOurs, kEveryone, "SpatialHub") && remove(kOurs, kEveryone, "Cine") && list(kOurs, kEveryone).empty(), "the user's general profiles out");
+      fill();
+      check(header("Perfiles generales") && header("Perfiles generales")->nota == "2" && has(fiel) && has(shipped), "all games' page: the plugin's alone");
+      prefs::efectosDe("730390");
+      fill();
+      check(header("Perfiles de este juego") && header("Perfiles generales") && header("Perfiles generales")->nota == "2" &&
+                has("efx:nf:perfil|730390|builtin|Fiel") && has("efx:nf:perfil|730390|builtin|SpatialHub") && !row("efx:nf:perfil|730390|builtin|Fiel").borrable &&
+                rowAt("integ:perfil_neural:730390") < rowAt("efx:nf:perfil|730390|builtin|Fiel"),
+            "a game's page: its own field, then the general header with the plugin's alone");
+      check(!apply("efx:nf:perfil|730390|builtin|Fiel", 3, 0, true) && apply("efx:nf:perfil|730390|builtin|Fiel", 0, 0, true) && neuralown::read("730390").own &&
+                std::fabs(neuralown::read("730390").gradeContrast - 0.40f) < 1e-4f && neuralown::read("").gradeContrast == 0.0f,
+            "loaded there, into the game's own section");
+      prefs::efectosDe("*");
+      // without a plugin, none
+      setenv("SPATIALHUB_NEURAL_PLUGIN", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);
+      fill();
+      check(!has(fiel) && !has(shipped) && neuralown::profilesDir().find("/profiles") != std::string::npos && !apply(fiel, 0, 0, true),
+            "another plugin's module without that folder: none listed, none loaded");
+      check(save(kOurs, kEveryone, "Cine", cine) && neuralown::writeWhole(settingsBefore) && system(("rm -rf '" + plugin + "'").c_str()) == 0, "as it was");
+      fill();
+    }
     if (const char *png = std::getenv("NEURAL_SECTION_RENDER")) {
       const int width = 1920, height = 1080;
       st.corrida = 0.0f;
@@ -554,9 +715,27 @@ int main() {
       game.placement = 1;
       check(neuralown::write("730390", game) && neuralown::read("730390").own && neuralown::read("730390").placement == 1 && neuralown::read("").placement == 2,
             "a game's own section");
+      // (2.7.5) and its rows of the look are the game's: the grade and the local tone write its section, marked as its own
+      prefs::efectosDe("730390");
+      check(apply("plegar:efx-own-grade", 0, 0, true) && has("efx:nf:own_grade_warmth:730390") && has("efx:nf:own_local_tone:730390") &&
+                has("efx:nf:own_color_strength:730390") && row("efx:nf:own_grade_warmth:730390").propio && row("efx:nf:own_local_tone:730390").propio &&
+                row("efx:nf:own_color_strength:730390").propio,
+            "a game's page: the grade and the tone, as its own");
+      check(apply("efx:nf:own_grade_warmth:730390", 0, 0.75f, true) && std::fabs(neuralown::read("730390").gradeWarmth - 0.5f) < 1e-4f &&
+                neuralown::read("").gradeWarmth == 0.0f && apply("efx:nf:own_local_tone:730390", 0, 0.25f, true) &&
+                std::fabs(neuralown::read("730390").tone - 0.5f) < 1e-4f && std::fabs(neuralown::read("").tone - 1.25f) < 1e-4f,
+            "written in the game's section, the default one alone");
+      prefs::efectosDe("*");
+      fill();
     }
     check(apply("efx:nf:donde:", 0, 0, true) && !neuralown::read("").enabled && has("efx:nf:placement:") && !has("efx:nf:own_placement:"),
           "back to Neural Forge: its rows return");
+    // (2.7.5) Neural Forge's page keeps its own rows: none of ours, TONO Y COLOR open or not
+    check(!has("efx:nf:own_local_tone:") && !has("efx:nf:own_local_structure:") && !has("plegar:efx-own-grade") && !has("efx:nf:own_grade_shadows:") &&
+              !has("efx:nf:own_color_strength:") &&
+              has("efx:nf:local_tone:") && has("plegar:efx-nf-masks"),
+          "Neural Forge's page has none of the new rows of ours, with that section open");
+    check(apply("plegar:efx-own-grade", 0, 0, true) && !has("plegar:efx-own-grade"), "and folded again");
     check(neuralown::read("").placement == 2, "and what was set for ours is kept");
     unsetenv("SPATIALHUB_NEURAL_PLUGIN");
     fill();

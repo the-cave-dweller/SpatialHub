@@ -4580,6 +4580,15 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
    the viewer, and what it would cost is in its help */
 static std::string neuralFraction2(float f) { return nfctl::decimal(std::round(f * 2.0f * 20.0f) / 20.0f); }   /* 0..2 in steps of 0.05 */
 static std::string neuralFraction1(float f) { return nfctl::decimal(std::round(f * 20.0f) / 20.0f); }          /* 0..1 */
+/* (2.7.5) -1..1 in steps of 0.05, its centre being 0, with the sign said for the rest («+0.35», «-0.20») */
+static float neuralSigned(float f) { return std::round((std::max(0.0f, std::min(1.0f, f)) * 2.0f - 1.0f) * 20.0f) / 20.0f + 0.0f; }   /* + 0: never -0 */
+static std::string neuralFractionSigned(float f) {
+  const float v = neuralSigned(f);
+  if (std::fabs(v) < 0.025f) return "0";
+  char b[16];
+  std::snprintf(b, sizeof b, "%+.2f", (double)v);
+  return b;
+}
 /* (2.7.0) `neural_compare_line` in serve.conf: the preview's line divides the model too (the header of neural_plugin_ctl.h and
    of neural_forge_ctl.h). On unless it says no */
 static bool neuralLineChosen() {
@@ -4904,16 +4913,22 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     fz.tipo = Hud::ItemPanel::Opciones, fz.rotulo = idioma::tr("Fuerza");
     fz.opciones = {idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"), idioma::tr("Intensa"), "Remix"};
     fz.ayuda = idioma::tr("Fija juntas la intensidad, el tono local, la estructura local y la de la piel. Referencia son los valores de NVIDIA.");
-    fz.elegido = std::max(0, std::min(4, own.preset));
+    fz.elegido = neuralown::presetOf(own);   /* (2.7.5) none marked once one of its four values was moved on its own */
     ownMine(fz);
     fit(fz);
     pon(fz, "efx:nf:own_preset" + tail);
-    Hud::ItemPanel d;
-    d.tipo = Hud::ItemPanel::Deslizador, d.rotulo = idioma::tr("Intensidad");
-    d.frac = std::max(0.0f, std::min(1.0f, own.intensity / 2.0f)), d.textoFraccion = neuralFraction2, d.valorTexto = neuralFraction2(d.frac);
-    d.fracDefecto = 0.5f;
-    ownMine(d);
-    pon(d, "efx:nf:own_intensity" + tail);
+    /* (2.7.5) the network's values the preset sets, as Neural Forge's page has them: moved on their own, the preset stays as it was */
+    const auto ownSlider2 = [&](const char *label, const char *name, float v, const char *help) {
+      Hud::ItemPanel d;
+      d.tipo = Hud::ItemPanel::Deslizador, d.rotulo = label;
+      d.frac = std::max(0.0f, std::min(1.0f, v / 2.0f)), d.textoFraccion = neuralFraction2, d.valorTexto = neuralFraction2(d.frac);
+      d.fracDefecto = 0.5f, d.ayuda = help;
+      ownMine(d);
+      pon(d, std::string("efx:nf:own_") + name + tail);
+    };
+    ownSlider2(idioma::tr("Intensidad"), "intensity", own.intensity, idioma::tr("Cuánto del cambio del modelo llega a la imagen. Por encima de 1 lo exagera."));
+    ownSlider2(idioma::tr("Tono local"), "local_tone", own.tone, idioma::tr("Cuánto cambia el modelo la luz y el contraste de cada zona."));
+    ownSlider2(idioma::tr("Estructura local"), "local_structure", own.structure, idioma::tr("Cuánto detalle y relieve añade el modelo."));
     Hud::ItemPanel sty;
     sty.tipo = Hud::ItemPanel::Opciones, sty.rotulo = idioma::tr("Estilo");
     sty.opciones = {idioma::tr("Predeterminado"), idioma::tr("Natural"), idioma::tr("Cinematográfico")};
@@ -4921,6 +4936,38 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     ownMine(sty);
     fit(sty);
     pon(sty, "efx:nf:own_style" + tail);
+    /* (2.7.5) TONO Y COLOR: a grade over the picture the model leaves, four sliders around 0, and how much of the model's colour reaches
+       the picture (1 by default): set once, folded until asked for as Neural Forge's masks are, and the header says how many are moved */
+    {
+      const float grades[4] = {own.gradeShadows, own.gradeContrast, own.gradeSaturation, own.gradeWarmth};
+      int moved = std::fabs(own.colorStrength - 1.0f) >= 0.005f ? 1 : 0;
+      for (float g : grades) moved += std::fabs(g) >= 0.005f ? 1 : 0;
+      Hud::ItemPanel sg;
+      sg.tipo = Hud::ItemPanel::Seccion, sg.rotulo = idioma::tr("TONO Y COLOR"), sg.plegable = true;
+      sg.valor = seccionesAbiertas().count("efx-own-grade") > 0;
+      sg.nota = std::to_string(moved) + " / 5";
+      pon(sg, "plegar:efx-own-grade");
+      const auto grade = [&](const char *label, const char *name, float v, const char *help) {
+        Hud::ItemPanel g;
+        g.tipo = Hud::ItemPanel::Deslizador, g.rotulo = label;
+        g.frac = std::max(0.0f, std::min(1.0f, (v + 1.0f) / 2.0f)), g.textoFraccion = neuralFractionSigned, g.valorTexto = neuralFractionSigned(g.frac);
+        g.fracDefecto = 0.5f, g.ayuda = help;
+        ownMine(g);
+        pon(g, std::string("efx:nf:own_") + name + tail);
+      };
+      if (sg.valor) {
+        grade(idioma::tr("Sombras"), "grade_shadows", own.gradeShadows, idioma::tr("Levanta las sombras o las hunde, sin mover el negro ni las luces."));
+        grade(idioma::tr("Contraste"), "grade_contrast", own.gradeContrast, idioma::tr("Más o menos contraste en la imagen que deja el modelo."));
+        grade(idioma::tr("Saturación"), "grade_saturation", own.gradeSaturation, idioma::tr("Más o menos color en la imagen que deja el modelo."));
+        grade(idioma::tr("Calidez"), "grade_warmth", own.gradeWarmth, idioma::tr("Hacia tonos cálidos o fríos, con la misma luminosidad."));
+        Hud::ItemPanel cs;
+        cs.tipo = Hud::ItemPanel::Deslizador, cs.rotulo = idioma::tr("Color del modelo");
+        cs.frac = std::max(0.0f, std::min(1.0f, own.colorStrength)), cs.textoFraccion = neuralFraction1, cs.valorTexto = neuralFraction1(cs.frac);
+        cs.fracDefecto = 1.0f, cs.ayuda = idioma::tr("Cuánto del color que pone el modelo llega a la imagen. En 0 queda el color del juego y solo cambia la luz.");
+        ownMine(cs);
+        pon(cs, "efx:nf:own_color_strength" + tail);
+      }
+    }
 
     /* (2.7.3) COSTE: what the network works on and how many times, and what that costs on the card, measured in the game that runs.
        The names are Neural Forge's where they are the same thing (kResolutions are its scales). The time of each pass is what the
@@ -5198,11 +5245,18 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     const std::string scope = specificGame ? app : std::string();
     const auto rows = [&](const std::string &owner, bool own) {
       const std::vector<std::string> names = neuralprofiles::list(backend, owner);
-      if (!own && names.empty()) return;
+      /* (2.7.5) and, among the general ones of ours, after the user's, the ones the plugin comes with (neural_profiles.h): one of the
+         user's of the same name hides it */
+      std::vector<neuralprofiles::Builtin> shipped;
+      if (ours && owner == neuralprofiles::kEveryone)
+        for (neuralprofiles::Builtin &b : neuralprofiles::builtins(neuralown::profilesDir()))
+          if (std::find(names.begin(), names.end(), b.name) == names.end()) shipped.push_back(std::move(b));
+      const size_t listed = names.size() + shipped.size();
+      if (!own && listed == 0) return;
       Hud::ItemPanel sp;
       sp.tipo = Hud::ItemPanel::Seccion, sp.talCual = true;
       sp.rotulo = idioma::tr(owner == neuralprofiles::kEveryone ? "Perfiles generales" : "Perfiles de este juego");
-      sp.nota = names.empty() ? std::string(idioma::tr("ninguno guardado")) : std::to_string(names.size());
+      sp.nota = listed == 0 ? std::string(idioma::tr("ninguno guardado")) : std::to_string(listed);
       pon(sp, "");
       for (const std::string &n : names) {
         Hud::ItemPanel b;
@@ -5213,6 +5267,14 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
         if (g_perfilBorrar == std::string("neural|") + backend + "|" + owner + "|" + n && (long)std::time(nullptr) < g_perfilBorrarHasta)
           b.valorTexto = idioma::tr("¿Borrar? Pica el aspa otra vez");
         pon(b, "efx:nf:perfil|" + scope + "|" + owner + "|" + n);
+      }
+      for (const neuralprofiles::Builtin &shippedOne : shipped) {
+        Hud::ItemPanel b;
+        b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr(shippedOne.name.c_str());   /* some are in the table; another comes as it is */
+        b.nota = idioma::tr("Incluido con el complemento");
+        b.valorTexto = idioma::tr("Cargar"), b.valor = true;
+        b.borrable = false;
+        pon(b, "efx:nf:perfil|" + scope + "|" + neuralprofiles::kBuiltin + "|" + shippedOne.name);
       }
       if (!own) return;
       const std::string field = "integ:perfil_neural:" + scope;
@@ -5262,10 +5324,22 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
    within a second. Neural Forge's: one change per setting that differs, through its command line, live in the game that
    runs as any other change of the section (nfctl::change) */
 static bool loadNeuralProfile(const std::string &game, const std::string &owner, const std::string &name, std::string *aviso) {
-  const bool ours = neuralPageIsOurs(game);
+  const bool ours = neuralPageIsOurs(game), shipped = owner == neuralprofiles::kBuiltin;
   neuralprofiles::Values profile;
-  if (!neuralprofiles::load(ours ? neuralprofiles::kOurs : neuralprofiles::kForge, owner, name, &profile)) {
-    if (aviso) *aviso = idioma::trf("no se pudo: {}", {name});
+  bool found = false;
+  if (shipped) {   /* (2.7.5) one the plugin comes with, from its own folder: ours only */
+    if (ours)
+      for (const neuralprofiles::Builtin &b : neuralprofiles::builtins(neuralown::profilesDir()))
+        if (b.name == name) {
+          profile = b.values, found = true;
+          break;
+        }
+  } else {
+    found = neuralprofiles::load(ours ? neuralprofiles::kOurs : neuralprofiles::kForge, owner, name, &profile);
+  }
+  const std::string shown = shipped ? std::string(idioma::tr(name.c_str())) : name;
+  if (!found) {
+    if (aviso) *aviso = idioma::trf("no se pudo: {}", {shown});
     return false;
   }
   if (ours) {
@@ -5293,7 +5367,7 @@ static bool loadNeuralProfile(const std::string &game, const std::string &owner,
       }
     }
   }
-  if (aviso) *aviso = idioma::trf("perfil «{}» puesto", {name});
+  if (aviso) *aviso = idioma::trf("perfil «{}» puesto", {shown});
   return true;
 }
 
@@ -5375,6 +5449,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     if (b == std::string::npos) return false;
     const std::string game = que.substr(7, a - 7), owner = que.substr(a + 1, b - a - 1), n = que.substr(b + 1);
     if (sub == 3) {
+      if (owner == neuralprofiles::kBuiltin) return false;        /* (2.7.5) the plugin's own are not the panel's to delete */
       if (owner != neuralprofiles::ownerOf(game)) return false;   /* the ones for all games are deleted on their own page */
       const char *backend = neuralPageIsOurs(game) ? neuralprofiles::kOurs : neuralprofiles::kForge;
       const std::string mark = std::string("neural|") + backend + "|" + owner + "|" + n;
@@ -5466,15 +5541,24 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     } else if (name == "own_placement") {
       if (sub < 0 || sub > 3) return false;
       own.placement = ownPlacementOfShown(sub);
-    } else if (name == "own_preset") {
+    } else if (name == "own_preset") {   /* (2.7.5) the four values together, as the plugin takes a `preset` line */
       if (sub < 0 || sub > 4) return false;
-      own.preset = sub, own.intensity = neuralown::kPresets[sub].intensity;
+      const neuralown::Preset &p = neuralown::kPresets[sub];
+      own.preset = sub, own.intensity = p.intensity, own.tone = p.tone, own.structure = p.structure, own.skin = p.skin;
     } else if (name == "own_style") {
       if (sub < 0 || sub > 2) return false;
       own.style = sub;
-    } else if (name == "own_intensity") {
+    } else if (name == "own_intensity" || name == "own_local_tone" || name == "own_local_structure") {   /* (2.7.5) the preset stays as it was */
       if (!soltado) return false;
-      own.intensity = std::round(std::max(0.0f, std::min(1.0f, frac)) * 2.0f * 20.0f) / 20.0f;
+      (name == "own_intensity" ? own.intensity : name == "own_local_tone" ? own.tone : own.structure) =
+          std::round(std::max(0.0f, std::min(1.0f, frac)) * 2.0f * 20.0f) / 20.0f;
+    } else if (name == "own_grade_shadows" || name == "own_grade_contrast" || name == "own_grade_saturation" || name == "own_grade_warmth") {
+      if (!soltado) return false;   /* (2.7.5) TONO Y COLOR, -1..1 around its centre */
+      (name == "own_grade_shadows" ? own.gradeShadows : name == "own_grade_contrast" ? own.gradeContrast
+                                                      : name == "own_grade_saturation" ? own.gradeSaturation : own.gradeWarmth) = neuralSigned(frac);
+    } else if (name == "own_color_strength") {   /* (2.7.5) 0..1, 1 being all of the model's colour */
+      if (!soltado) return false;
+      own.colorStrength = std::round(std::max(0.0f, std::min(1.0f, frac)) * 20.0f) / 20.0f;
     } else {
       return false;
     }

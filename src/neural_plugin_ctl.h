@@ -8,10 +8,12 @@
        ~/.local/share/spatialhub/plugins/neural/      the plugin's folder (the user's own; or /usr/lib/…, /usr/local/lib/…)
            plugin.conf                                its manifest: id = neural, abi = 1, version, layer = <the module>
            layer.so                                   the module the layer opens
+           profiles/<name>.conf                       (2.7.5) the looks it comes with (profilesDir; neural_profiles.h, builtins)
        ~/.config/spatialhub/plugins/neural.conf       its settings, which the layer reads once a second while a game runs
 
    The settings are lines of `key = value` under `[default]` and under `[<appid>]` for a game's own, which rule over the
-   default ones. The layer reads `enabled` and `placement`; the plugin, the rest:
+   default ones. The layer reads `enabled` and `placement`; the plugin, the rest, line by line from the top: a `preset` sets the
+   four values of the network's strength, and a line after it changes one of them (2.7.5: withSection writes them after it):
        enabled = 0 | 1
        placement = auto | before | after | both
                                               auto: before DLSS where the game allows it, after it by itself where it does not
@@ -22,7 +24,15 @@
                                               structure together, with Neural Forge's names and numbers so that the two
                                               can be compared side by side (kPresets below; «overkill» reads as overdrive)
        intensity = 0..2                       how much of the model's change reaches the picture; over the preset's own
+       local_tone = 0..2                      (2.7.5) how much the model changes the light and contrast of each zone; over the preset's
+       local_structure = 0..2                 (2.7.5) how much detail and relief the model adds; over the preset's
+       skin_structure = -1 | 0..2             (2.7.5) the structure on skin; -1 follows local_structure
        style = default | natural | cinematic  the model's style, as NVIDIA's network takes it
+       auto_mask = 1 | 0                      (2.7.5) the model decides where to act less, as NVIDIA's program does
+       exposure = 0.05..20                    (2.7.5) the exposure handed to the network, 1 by default
+       color_strength = 0..1                  (2.7.5) how much of the model's change of colour is kept, 1 by default
+       grade_shadows, grade_contrast, grade_saturation, grade_warmth = -1..1
+                                              (2.7.5) a grade over the picture the model leaves; 0 is none
        compare = off | split                  split: the edit only on one side of the line
        compare_split = 0..1
        compare_side = left | right            (2.7.0) the side of the line the edit is on; left when the line is missing
@@ -32,6 +42,7 @@
        pass2_scale, pass3_scale = 0..1        the resolution of the second and the third pass; 0 is «as the first»
        pass2_intensity, pass3_intensity = 0..2   the strength of the second and the third pass, 1 by default
        history = 1 | 0                        keeps what the network adds steady while the picture moves
+       neural_forge = 1 | 0                   (2.7.2) Neural Forge acts in this game instead (neural_switch.h); not read by the plugin
 
    Changes reach a running game within a second, except choosing it at all («Dónde corre»), which is part of the game's
    launch (launch_decision.h, ownNeural). No process is started and nothing is downloaded.
@@ -49,7 +60,12 @@
    place a permanent split. A `compare = split` that 2.7.0 left in a section would split the picture of that game for good with
    nothing in the menu to turn it off, so the panel reads `compare` as off (it never sets it) and rewrites every such line as
    `compare = off` (settlePermanentCompare, when its page is opened; and a section it writes says `off`). The layer's own
-   reading of these keys is not touched: it still hands the plugin `compare = split` from the line, while the panel is open. */
+   reading of these keys is not touched: it still hands the plugin `compare = split` from the line, while the panel is open.
+
+   (2.7.5) EVERY VALUE OF THE LOOK. The panel keeps all the keys of the look the plugin reads, so that its page shows them and a profile
+   (look) carries them. A profile is worn over the defaults (wear): what it does not say is the default, not what the profile loaded
+   before it left. The plugin comes with looks of its own in `profiles/` beside its module (profilesDir), listed after the user's general
+   profiles (neural_profiles.h). */
 #pragma once
 
 #include <algorithm>
@@ -94,7 +110,13 @@ struct Settings {
   int placement = 3;          /* 0 before DLSS · 1 after · 2 both · 3 auto (2.7.3: what a section that never was written has) */
   int preset = 2;             /* an index into kPresets */
   float intensity = 1.0f;     /* 0..2 */
+  float tone = 1.0f, structure = 1.0f;   /* (2.7.5) local tone and local structure, 0..2: Reference's, as `preset` */
+  float skin = -1.0f;         /* (2.7.5) the skin's structure, 0..2; -1 follows the local structure */
   int style = 0;              /* an index into kStyles */
+  bool autoMask = true;       /* (2.7.5) */
+  float exposure = 1.0f;      /* (2.7.5) 0.05..20 */
+  float colorStrength = 1.0f; /* (2.7.5) 0..1 */
+  float gradeShadows = 0.0f, gradeContrast = 0.0f, gradeSaturation = 0.0f, gradeWarmth = 0.0f;   /* (2.7.5) -1..1 each, 0 is no grade */
   bool compare = false;       /* what the file says; the panel reads it as off and never sets it (2.7.1, see the header) */
   float split = 0.5f;
   bool editRight = false;     /* (2.7.0) the edit right of the line, the picture as it was on the left */
@@ -161,12 +183,27 @@ inline std::vector<Section> sections(const std::string &text) {
 }
 inline void take(Settings &s, const Lines &lines) {
   for (const auto &[k, v] : lines) {
-    const auto unit = [&] { return std::max(0.0f, std::min(1.0f, (float)std::atof(v.c_str()))); };
-    if (k == "enabled") s.enabled = !(v == "0" || v == "no" || v == "off" || v.empty());
+    const auto within = [&](float low, float high) { return std::max(low, std::min(high, (float)std::atof(v.c_str()))); };
+    const auto unit = [&] { return within(0.0f, 1.0f); };
+    const bool yes = !(v == "0" || v == "no" || v == "off" || v.empty());
+    if (k == "enabled") s.enabled = yes;
     else if (k == "placement") s.placement = v == "after" ? 1 : v == "both" ? 2 : v == "auto" ? 3 : 0;
-    else if (k == "preset" && presetNamed(v) >= 0) s.preset = presetNamed(v), s.intensity = kPresets[s.preset].intensity;
-    else if (k == "intensity") s.intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if (k == "preset" && presetNamed(v) >= 0) {   /* (2.7.5) the four values together, as the plugin takes it */
+      s.preset = presetNamed(v);
+      const Preset &p = kPresets[s.preset];
+      s.intensity = p.intensity, s.tone = p.tone, s.structure = p.structure, s.skin = p.skin;
+    } else if (k == "intensity") s.intensity = within(0.0f, 2.0f);
+    else if (k == "local_tone") s.tone = within(0.0f, 2.0f);
+    else if (k == "local_structure") s.structure = within(0.0f, 2.0f);
+    else if (k == "skin_structure") s.skin = std::atof(v.c_str()) < 0.0 ? -1.0f : within(0.0f, 2.0f);
     else if (k == "style") s.style = v == "natural" ? 1 : v == "cinematic" ? 2 : 0;
+    else if (k == "auto_mask") s.autoMask = yes;
+    else if (k == "exposure") s.exposure = within(0.05f, 20.0f);
+    else if (k == "color_strength") s.colorStrength = unit();
+    else if (k == "grade_shadows") s.gradeShadows = within(-1.0f, 1.0f);
+    else if (k == "grade_contrast") s.gradeContrast = within(-1.0f, 1.0f);
+    else if (k == "grade_saturation") s.gradeSaturation = within(-1.0f, 1.0f);
+    else if (k == "grade_warmth") s.gradeWarmth = within(-1.0f, 1.0f);
     else if (k == "compare") s.compare = v == "split";
     else if (k == "compare_split") s.split = unit();
     else if (k == "compare_side") s.editRight = v == "right";
@@ -177,7 +214,7 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "pass3_scale") s.pass3Scale = unit();
     else if (k == "pass2_intensity") s.pass2Intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
     else if (k == "pass3_intensity") s.pass3Intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
-    else if (k == "history") s.history = !(v == "0" || v == "no" || v == "off" || v.empty());
+    else if (k == "history") s.history = yes;
     else if (k == "debug" && (v == "tint" || v == "insets" || v == "identity")) s.debug = v;
   }
 }
@@ -192,16 +229,37 @@ inline std::string shortNumber(float v) {
 }
 inline std::string twoDecimals(float v) {
   char b[32];
-  std::snprintf(b, sizeof b, "%.2f", (double)v);
+  std::snprintf(b, sizeof b, "%.2f", std::fabs(v) < 0.005f ? 0.0 : (double)v);   /* (2.7.5) a grade just under 0 is «0.00», not «-0.00» */
   return b;
 }
+/* (2.7.5) the skin's structure: -1 (it follows the local structure) as the plugin's own word for it */
+inline std::string skinWord(float skin) { return skin < 0.0f ? std::string("-1") : twoDecimals(skin); }
+/* (2.7.5) the preset whose four values a page has, or -1 when one of them was moved on its own (as nfctl::strengthOf) */
+inline int presetOf(const Settings &s) {
+  const auto near = [](float a, float b) { return std::fabs(a - b) < 0.006f; };
+  for (int i = 0; i < 5; i++)
+    if (near(s.intensity, kPresets[i].intensity) && near(s.tone, kPresets[i].tone) && near(s.structure, kPresets[i].structure) && near(s.skin, kPresets[i].skin))
+      return i;
+  return -1;
+}
 /* a page's look as a named profile carries it (neural_profiles.h): everything but whether it is on. (2.7.3) With the network's
-   own settings: the resolution, the passes and their scales and strengths, and the history */
+   own settings: the resolution, the passes and their scales and strengths, and the history. (2.7.5) And every value of the look:
+   the network's four after the preset, the mask, the exposure, the colour and the grade */
 inline Lines look(const Settings &s) {
   return {{"placement", placementWord(s.placement)},
           {"preset", kPresets[std::max(0, std::min(4, s.preset))].name},
           {"intensity", twoDecimals(s.intensity)},
+          {"local_tone", twoDecimals(s.tone)},
+          {"local_structure", twoDecimals(s.structure)},
+          {"skin_structure", skinWord(s.skin)},
           {"style", kStyles[std::max(0, std::min(2, s.style))]},
+          {"auto_mask", s.autoMask ? "1" : "0"},
+          {"exposure", twoDecimals(s.exposure)},
+          {"color_strength", twoDecimals(s.colorStrength)},
+          {"grade_shadows", twoDecimals(s.gradeShadows)},
+          {"grade_contrast", twoDecimals(s.gradeContrast)},
+          {"grade_saturation", twoDecimals(s.gradeSaturation)},
+          {"grade_warmth", twoDecimals(s.gradeWarmth)},
           {"compare", s.compare ? "split" : "off"},
           {"compare_split", twoDecimals(s.split)},
           {"debug", s.debug},
@@ -213,11 +271,17 @@ inline Lines look(const Settings &s) {
           {"pass3_intensity", twoDecimals(s.pass3Intensity)},
           {"history", s.history ? "1" : "0"}};
 }
-/* and put back over what a page has: a profile never switches it on or off */
+/* and put back over what a page has: a profile never switches it on or off. (2.7.5) Over the defaults, not over the page: a key the
+   profile does not say takes its default. Without this a profile saved before the grade existed, such as Rodolfo's «SpatialHub», would
+   keep the grade of the profile loaded before it. Only what is not the look comes from the page: the switches, where it acts, and the
+   compare */
 inline void wear(Settings &s, const Lines &profile) {
-  const bool enabled = s.enabled;
-  take(s, profile);
-  s.enabled = enabled;
+  Settings worn;
+  worn.enabled = s.enabled, worn.own = s.own, worn.forge = s.forge, worn.placement = s.placement;
+  worn.compare = s.compare, worn.split = s.split, worn.editRight = s.editRight, worn.debug = s.debug;
+  take(worn, profile);
+  worn.enabled = s.enabled;
+  s = worn;
 }
 
 /* a game's settings: the default lines and then its own. `app` empty: the default ones */
@@ -242,6 +306,17 @@ inline std::string withSection(const std::string &text, const std::string &app, 
     all.push_back({name, {}});
     mine = &all.back();
   }
+  /* (2.7.5) the plugin reads the section from the top, and its `preset` sets the network's four values: one of them above it (a file
+     edited by hand, or a section without a `preset` yet, which `put` adds at its end) would be undone by it. Those lines go, and are
+     written again below it */
+  {
+    Lines &l = mine->lines;
+    const auto preset = std::find_if(l.begin(), l.end(), [](const auto &kv) { return kv.first == "preset"; });
+    const auto network = [](const auto &kv) {
+      return kv.first == "intensity" || kv.first == "local_tone" || kv.first == "local_structure" || kv.first == "skin_structure";
+    };
+    l.erase(std::remove_if(l.begin(), preset, network), preset);
+  }
   char num[32];
   const auto put = [&](const char *k, const std::string &v) {
     for (auto &kv : mine->lines)
@@ -256,7 +331,17 @@ inline std::string withSection(const std::string &text, const std::string &app, 
   put("preset", kPresets[std::max(0, std::min(4, s.preset))].name);   /* before `intensity`: a preset sets it, and the line after may change it */
   std::snprintf(num, sizeof num, "%.2f", (double)s.intensity);
   put("intensity", num);
+  put("local_tone", twoDecimals(s.tone));   /* (2.7.5) the rest of the look, as `look` carries it */
+  put("local_structure", twoDecimals(s.structure));
+  put("skin_structure", skinWord(s.skin));
   put("style", kStyles[std::max(0, std::min(2, s.style))]);
+  put("auto_mask", s.autoMask ? "1" : "0");
+  put("exposure", twoDecimals(s.exposure));
+  put("color_strength", twoDecimals(s.colorStrength));
+  put("grade_shadows", twoDecimals(s.gradeShadows));
+  put("grade_contrast", twoDecimals(s.gradeContrast));
+  put("grade_saturation", twoDecimals(s.gradeSaturation));
+  put("grade_warmth", twoDecimals(s.gradeWarmth));
   put("compare", s.compare ? "split" : "off");
   std::snprintf(num, sizeof num, "%.2f", (double)s.split);
   put("compare_split", num);
@@ -330,6 +415,13 @@ inline std::string installedLibrary() {
     if (!module.empty() && ::access((root + "/" + module).c_str(), R_OK) == 0) return root + "/" + module;
   }
   return {};
+}
+/* (2.7.5) the folder of the looks the plugin comes with, `profiles` beside its module; empty when no plugin is installed */
+inline std::string profilesDir() {
+  const std::string module = installedLibrary();
+  if (module.empty()) return {};
+  const size_t slash = module.rfind('/');
+  return (slash == std::string::npos ? std::string(".") : module.substr(0, slash)) + "/profiles";
 }
 
 /* (2.7.0) how to get the plugin, for the menu's row while it is not installed. (2.7.5) its public repository's one-line installer:

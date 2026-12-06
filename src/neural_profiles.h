@@ -13,7 +13,16 @@
    the profiles every game can load. A file is lines of `key = value`.
 
    A profile is a look, not a switch: it does not carry whether the model is on, nor where it runs. No process is started
-   here: applying a Neural Forge profile is the caller's (nfctl::change), which this header only tells what to send. */
+   here: applying a Neural Forge profile is the caller's (nfctl::change), which this header only tells what to send.
+
+   (2.7.5) THE PLUGIN'S OWN. SpatialHub's plugin comes with looks of its own, in its folder beside its module (neuralown::profilesDir):
+
+       <plugin folder>/profiles/<name>.conf       lines of `key = value`, and `order = N` to sort them by (it is not a value)
+
+   They are listed after the user's general profiles of our renderer, on every page of ours, with «builtin» (kBuiltin) as their owner
+   in a row's id. They belong to the plugin: nothing here writes in that folder, so the panel can neither delete nor overwrite them. A
+   general profile of the user's with the same name hides the plugin's; saving one under that name is allowed, being the user's own
+   file. */
 #pragma once
 
 #include <algorithm>
@@ -38,6 +47,7 @@ using Values = std::vector<std::pair<std::string, std::string>>;
 constexpr const char *kOurs = "spatialhub";
 constexpr const char *kForge = "neural-forge";
 constexpr const char *kEveryone = "default";
+constexpr const char *kBuiltin = "builtin";   /* (2.7.5) the owner in a row's id for the profiles the plugin comes with */
 
 inline std::string trimmed(const std::string &s) {
   const size_t a = s.find_first_not_of(" \t\r\n");
@@ -149,6 +159,46 @@ inline bool rename(const std::string &backend, const std::string &owner, const s
   if (!validOwner(owner) || cleanName(from) != from || cleanName(to) != to || from == to) return false;
   if (::access(path(backend, owner, to).c_str(), F_OK) == 0) return false;
   return std::rename(path(backend, owner, from).c_str(), path(backend, owner, to).c_str()) == 0;
+}
+
+/* (2.7.5) the profiles the plugin comes with, read from its folder (the header says where): every `<name>.conf` whose name will do as
+   it is, sorted by its `order` (100 without one) and then by name. An empty or missing folder has none */
+struct Builtin {
+  std::string name;
+  int order = 100;
+  Values values;   /* without `order` */
+};
+inline std::vector<Builtin> builtins(const std::string &folder) {
+  std::vector<Builtin> out;
+  if (folder.empty()) return out;
+  DIR *d = ::opendir(folder.c_str());
+  if (!d) return out;
+  while (const dirent *e = ::readdir(d)) {
+    const std::string f = e->d_name;
+    if (f.size() <= 5 || f.compare(f.size() - 5, 5, ".conf") != 0) continue;
+    const std::string name = f.substr(0, f.size() - 5), file = folder + "/" + f;
+    struct stat sb {};
+    if (cleanName(name) != name || ::stat(file.c_str(), &sb) != 0 || !S_ISREG(sb.st_mode)) continue;
+    std::ifstream in(file, std::ios::binary);
+    if (!in) continue;
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    Builtin b;
+    b.name = name;
+    for (auto &kv : parse(ss.str())) {
+      if (kv.first != "order") {
+        b.values.push_back(std::move(kv));
+        continue;
+      }
+      char *end = nullptr;
+      const long n = std::strtol(kv.second.c_str(), &end, 10);
+      if (end != kv.second.c_str() && *end == '\0' && n > -100000 && n < 100000) b.order = (int)n;   /* a number, or it stays 100 */
+    }
+    out.push_back(std::move(b));
+  }
+  ::closedir(d);
+  std::sort(out.begin(), out.end(), [](const Builtin &a, const Builtin &b) { return a.order != b.order ? a.order < b.order : a.name < b.name; });
+  return out;
 }
 
 /* Neural Forge: the settings a profile carries, which are the ones the section edits (the model's switch is not one) */

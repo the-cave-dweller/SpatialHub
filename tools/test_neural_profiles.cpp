@@ -84,6 +84,36 @@ int main() {
               "and puts a page's look back without turning it on");
     }
 
+    // (2.7.5) the profiles the plugin comes with, in its own folder: sorted by their `order`, then by name; a name that will not do is
+    // left out, `order` is not a value, and a missing or empty folder has none
+    {
+      const std::string folder = home + "/plugin/profiles";
+      require(builtins("").empty() && builtins(folder).empty(), "no folder, no built-ins");
+      require(system(("mkdir -p '" + folder + "/Carpeta.conf'").c_str()) == 0, "mkdir");
+      require(builtins(folder).empty(), "an empty folder (a folder named like a profile is not one)");
+      const auto put = [&](const std::string &file, const std::string &text) { std::ofstream(folder + "/" + file, std::ios::binary | std::ios::trunc) << text; };
+      put("Fiel.conf", "# faithful\norder = 10\npreset = reference\nstyle = natural\n");
+      put("Luz cálida.conf", "order = 20\npreset = remix\ngrade_warmth = 0.30\n");
+      put("Detalle.conf", "order = 20\nlocal_structure = 1.40\n");
+      put("Sin orden.conf", "preset = light\n");
+      put("Mal orden.conf", "order = pronto\npreset = moderate\n");
+      put("a.b.conf", "preset = overdrive\n");
+      put("notas.txt", "not a profile\n");
+      put(".conf", "preset = overdrive\n");
+      const std::vector<Builtin> got = builtins(folder);
+      std::vector<std::string> names;
+      for (const Builtin &b : got) names.push_back(b.name);
+      require(names == std::vector<std::string>({"Fiel", "Detalle", "Luz cálida", "Mal orden", "Sin orden"}),
+              "sorted by order then name, the bad names and other files left out");
+      require(got[0].order == 10 && got[0].values == Values({{"preset", "reference"}, {"style", "natural"}}) && got[1].order == 20 &&
+                  got[1].values == Values({{"local_structure", "1.40"}}) && got[2].values == Values({{"preset", "remix"}, {"grade_warmth", "0.30"}}) &&
+                  got[3].order == 100 && got[3].values == Values({{"preset", "moderate"}}) && got[4].order == 100,
+              "`order` sorts them and is not one of their values; without a number it is 100");
+      require(list(kOurs, kEveryone) == std::vector<std::string>({"Para todos", "SpatialHub"}) && root().find(folder) == std::string::npos,
+              "they are not the user's: listing the user's general profiles does not see them");
+      require(system(("rm -rf '" + home + "/plugin'").c_str()) == 0 && builtins(folder).empty(), "the folder gone, none");
+    }
+
     // Neural Forge: what a page shows, and what to send to put a profile back
     std::map<std::string, std::string> saved = {{"placement", "1"}, {"intensity", "1"}, {"local_tone", "0.3"}, {"style", "0"}, {"enabled", "1"}, {"mask_sky", "1"}};
     const auto now = [&](const std::string &k) { return saved.count(k) ? saved[k] : std::string(); };

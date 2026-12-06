@@ -119,10 +119,10 @@ int main() {
       // a section written by 2.7.2, with none of the new lines: its own placement stays, and what is not there takes the plugin's defaults
       const Settings old = parse("[730390]\nenabled = 1\nplacement = before\nstyle = natural\nunknown = 3\n", "730390");
       require(old.placement == 0 && old.passes == 1 && old.history && old.modelResolution == 1.0f, "a section from before keeps its «before»");
-      const std::string kept = withSection("[730390]\nenabled = 1\nplacement = after\nunknown = 3\nexposure = 1.40\n", "730390", old);
-      require(kept.find("unknown = 3") != std::string::npos && kept.find("exposure = 1.40") != std::string::npos && kept.find("history = 1") != std::string::npos,
+      const std::string kept = withSection("[730390]\nenabled = 1\nplacement = after\nunknown = 3\ntone_curve = 1.40\n", "730390", old);
+      require(kept.find("unknown = 3") != std::string::npos && kept.find("tone_curve = 1.40") != std::string::npos && kept.find("history = 1") != std::string::npos,
               "the lines of a later version stay, and the new ones are written");
-      // the general profile Rodolfo likes, as it is kept on his machine (neural_profiles.h): it loads with the new keys, and `exposure` is not ours
+      // the general profile Rodolfo likes, as it is kept on his machine (neural_profiles.h): it loads with the new keys (2.7.5: `exposure` is ours now)
       const Lines liked = {{"placement", "before"}, {"preset", "remix"}, {"intensity", "1.00"}, {"style", "natural"}, {"compare", "off"},
                            {"compare_split", "0.50"}, {"debug", "tint"}, {"model_resolution", "1"}, {"passes", "1"}, {"history", "1"}, {"exposure", "1.00"}};
       Settings page;
@@ -131,6 +131,111 @@ int main() {
       require(page.enabled && page.placement == 0 && page.preset == 4 && page.style == 1 && std::fabs(page.intensity - 1.0f) < 1e-4f && page.modelResolution == 1.0f &&
                   page.passes == 1 && page.history,
               "«SpatialHub», the liked general profile, puts its look back, and leaves the page on");
+    }
+
+    // (2.7.5) every value of the look: the network's four with the preset, the mask, the exposure, the colour and the grade
+    {
+      using namespace neuralown;
+      const Settings fresh = parse("", "");
+      require(fresh.tone == 1.0f && fresh.structure == 1.0f && fresh.skin == -1.0f && fresh.autoMask && fresh.exposure == 1.0f && fresh.colorStrength == 1.0f &&
+                  fresh.gradeShadows == 0.0f && fresh.gradeContrast == 0.0f && fresh.gradeSaturation == 0.0f && fresh.gradeWarmth == 0.0f,
+              "the defaults: Reference's network values, the mask on, exposure and colour at 1, no grade");
+      // a preset sets the four values together, and a line after it changes one
+      const Settings remix = parse("preset = remix\n", ""), moved = parse("preset = light\nlocal_tone = 0.9\nskin_structure = -0.3\n", "");
+      require(remix.preset == 4 && remix.intensity == 1.0f && std::fabs(remix.tone - 0.30f) < 1e-4f && std::fabs(remix.structure - 0.70f) < 1e-4f &&
+                  std::fabs(remix.skin - 0.50f) < 1e-4f,
+              "Remix: 1, 0.30, 0.70, 0.50");
+      require(moved.preset == 0 && std::fabs(moved.intensity - 0.45f) < 1e-4f && std::fabs(moved.tone - 0.9f) < 1e-4f && std::fabs(moved.structure - 0.25f) < 1e-4f &&
+                  moved.skin == -1.0f,
+              "Light, its tone moved after it, and a skin below 0 follows the structure");
+      // the rest of the keys, held to what the plugin takes; nonsense does not break anything
+      const Settings n = parse("auto_mask = 0\nexposure = 2.5\ncolor_strength = 0.4\ngrade_shadows = 0.35\ngrade_contrast = -0.2\ngrade_saturation = 0.5\n"
+                               "grade_warmth = -1\nlocal_structure = 1.6\nskin_structure = 0.8\n",
+                               "");
+      require(!n.autoMask && std::fabs(n.exposure - 2.5f) < 1e-4f && std::fabs(n.colorStrength - 0.4f) < 1e-4f && std::fabs(n.gradeShadows - 0.35f) < 1e-4f &&
+                  std::fabs(n.gradeContrast + 0.2f) < 1e-4f && std::fabs(n.gradeSaturation - 0.5f) < 1e-4f && n.gradeWarmth == -1.0f &&
+                  std::fabs(n.structure - 1.6f) < 1e-4f && std::fabs(n.skin - 0.8f) < 1e-4f,
+              "the new keys are read");
+      const Settings wild = parse("local_tone = 9\nlocal_structure = -3\nskin_structure = 7\nexposure = 0\ncolor_strength = 4\ngrade_shadows = 5\ngrade_contrast = -5\n"
+                                  "auto_mask = no\n",
+                                  ""),
+                     wilder = parse("exposure = 500\nlocal_tone = abc\ngrade_warmth = nan\nskin_structure = x\ngrade_saturation = \nauto_mask = yes\npreset = \n", "");
+      require(wild.tone == 2.0f && wild.structure == 0.0f && wild.skin == 2.0f && std::fabs(wild.exposure - 0.05f) < 1e-6f && wild.colorStrength == 1.0f &&
+                  wild.gradeShadows == 1.0f && wild.gradeContrast == -1.0f && !wild.autoMask,
+              "values out of range are held");
+      require(wilder.exposure == 20.0f && wilder.tone == 0.0f && wilder.gradeWarmth >= -1.0f && wilder.gradeWarmth <= 1.0f && wilder.skin == 0.0f &&
+                  wilder.gradeSaturation == 0.0f && wilder.autoMask && wilder.preset == 2,
+              "and garbage reads as a number in range, or changes nothing");
+      // the preset a page's values are, if any
+      require(presetOf(fresh) == 2 && presetOf(remix) == 4 && presetOf(parse("preset = overkill\n", "")) == 3 && presetOf(moved) == -1 &&
+                  presetOf(parse("preset = moderate\nintensity = 0.703\n", "")) == 1 && presetOf(parse("preset = moderate\nintensity = 0.71\n", "")) == -1,
+              "presetOf: the one whose four values match, within 0.006, or none");
+      // written and read back, with the network's values after the preset and the grade's sign kept
+      Settings w = moved;
+      w.enabled = true, w.autoMask = false, w.exposure = 1.5f, w.colorStrength = 0.75f, w.gradeShadows = 0.35f, w.gradeContrast = -0.2f, w.gradeSaturation = -0.004f,
+      w.gradeWarmth = 0.1f;
+      const std::string text = withSection("", "", w);
+      const Settings back = parse(text, "");
+      require(back.preset == 0 && std::fabs(back.tone - 0.9f) < 1e-4f && std::fabs(back.structure - 0.25f) < 1e-4f && back.skin == -1.0f && !back.autoMask &&
+                  std::fabs(back.exposure - 1.5f) < 1e-4f && std::fabs(back.colorStrength - 0.75f) < 1e-4f && std::fabs(back.gradeShadows - 0.35f) < 1e-4f &&
+                  std::fabs(back.gradeContrast + 0.2f) < 1e-4f && back.gradeSaturation == 0.0f && std::fabs(back.gradeWarmth - 0.1f) < 1e-4f,
+              "written and read back: " + text);
+      require(text.find("skin_structure = -1\n") != std::string::npos && text.find("grade_contrast = -0.20\n") != std::string::npos &&
+                  text.find("grade_saturation = 0.00\n") != std::string::npos && text.find("auto_mask = 0\n") != std::string::npos && text.find("-0.00") == std::string::npos &&
+                  text.find("preset = light") < text.find("intensity = ") && text.find("preset = light") < text.find("local_tone = 0.90"),
+              "as the plugin reads them, the four after the preset: " + text);
+      // a look carries them in the same order, after the preset, and the grade after the style
+      const Lines carried = look(w);
+      const auto at = [&](const char *key) {
+        for (size_t i = 0; i < carried.size(); i++)
+          if (carried[i].first == key) return (int)i;
+        return -1;
+      };
+      require(at("preset") == 1 && at("intensity") == 2 && at("local_tone") == 3 && at("local_structure") == 4 && at("skin_structure") == 5 && at("style") == 6 &&
+                  at("auto_mask") == 7 && at("exposure") == 8 && at("color_strength") == 9 && at("grade_shadows") == 10 && at("grade_warmth") == 13 &&
+                  at("compare") == 14 && at("history") == (int)carried.size() - 1 && carried[(size_t)at("skin_structure")].second == "-1",
+              "a look: the network's values after the preset, the rest after the style");
+      // a section edited by hand with the network's values above its preset: written, they go below it, and they still count
+      const std::string hand = "[730390]\nlocal_tone = 0.40\nintensity = 0.60\nunknown = 3\npreset = overdrive\nstyle = natural\n";
+      const Settings read = parse(hand, "730390");
+      require(read.preset == 3 && std::fabs(read.tone - 1.25f) < 1e-4f, "as the plugin reads it, the preset undoes the lines above it");
+      Settings mine = read;
+      mine.tone = 0.40f;
+      const std::string fixed = withSection(hand, "730390", mine);
+      const Settings again = parse(fixed, "730390");
+      require(std::fabs(again.tone - 0.40f) < 1e-4f && again.preset == 3 && std::fabs(again.intensity - 1.30f) < 1e-4f && fixed.find("unknown = 3") != std::string::npos &&
+                  fixed.find("preset = overdrive") < fixed.find("local_tone = 0.40") && fixed.find("preset = overdrive") < fixed.find("intensity = 1.30") &&
+                  fixed.find("intensity = 0.60") == std::string::npos,
+              "the tone written is the tone read, below the preset: " + fixed);
+      // and a section with no preset yet: the values above where it goes are written after it
+      const std::string bare = withSection("[default]\nintensity = 0.4\n", "", parse("[default]\nintensity = 0.4\n", ""));
+      require(std::fabs(parse(bare, "").intensity - 0.4f) < 1e-4f && bare.find("preset = reference") < bare.find("intensity = 0.40"),
+              "an intensity without a preset keeps its value once the preset is written: " + bare);
+      // a file from before 2.7.5, with only the preset, the intensity and the style: as it read before
+      const Settings old = parse("[default]\nenabled = 1\npreset = moderate\nintensity = 0.9\nstyle = cinematic\n", "");
+      require(old.enabled && old.preset == 1 && std::fabs(old.intensity - 0.9f) < 1e-4f && old.style == 2 && std::fabs(old.tone - 0.80f) < 1e-4f &&
+                  std::fabs(old.structure - 0.55f) < 1e-4f && std::fabs(old.skin - 0.40f) < 1e-4f && old.autoMask && old.exposure == 1.0f && old.gradeShadows == 0.0f &&
+                  presetOf(old) == -1,
+              "an older file: its preset, intensity and style, the rest the preset's or the default");
+      // a profile is worn over the defaults: the liked «SpatialHub» gives the same look whatever was loaded before
+      const Lines liked = {{"placement", "before"}, {"preset", "remix"}, {"intensity", "1.00"}, {"style", "natural"}, {"compare", "off"},
+                           {"compare_split", "0.50"}, {"debug", "tint"}, {"model_resolution", "1"}, {"passes", "1"}, {"history", "1"}, {"exposure", "1.00"}};
+      Settings page;
+      page.enabled = true, page.forge = true, page.own = true, page.tone = 1.7f, page.structure = 0.1f, page.skin = 1.9f, page.autoMask = false;
+      page.exposure = 3.0f, page.colorStrength = 0.2f, page.gradeShadows = 0.5f, page.gradeContrast = -0.6f, page.gradeSaturation = 0.7f, page.gradeWarmth = -0.8f;
+      page.style = 2, page.passes = 3;
+      Settings first;
+      wear(page, liked), wear(first, liked);
+      require(page.enabled && page.forge && page.own && page.placement == 0 && page.preset == 4 && std::fabs(page.tone - 0.30f) < 1e-4f &&
+                  std::fabs(page.structure - 0.70f) < 1e-4f && std::fabs(page.skin - 0.50f) < 1e-4f && page.style == 1 && page.exposure == 1.0f && page.autoMask &&
+                  page.colorStrength == 1.0f && page.gradeShadows == 0.0f && page.gradeContrast == 0.0f && page.gradeSaturation == 0.0f && page.gradeWarmth == 0.0f &&
+                  page.passes == 1,
+              "«SpatialHub» over a page with a grade and its own tone: Remix's values, natural, no grade, the mask on; the page stays on and keeps its switch");
+      require(look(page) == look(first) && !first.enabled, "the same look as when it is the first one loaded");
+      Settings kept;
+      kept.placement = 2, kept.debug = "insets";
+      wear(kept, {{"style", "cinematic"}});
+      require(kept.placement == 2 && kept.debug == "insets" && kept.style == 2 && kept.preset == 2, "what a profile does not say of where it acts stays the page's");
     }
 
     // writing one section leaves the others, and the lines it does not know
