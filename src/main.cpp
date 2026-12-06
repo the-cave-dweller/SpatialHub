@@ -137,6 +137,10 @@
 #include <unistd.h>
 #include <vector>
 
+#include "dlss_import.h"        /* (2.8.0) */
+#include "plugin_catalog.h"     /* (2.8.0) */
+#include "service_children.h"   /* (2.8.0) */
+
 static const char *rotW(int r) {
   const char *w = Panel::rotationWord(r);
   return w ? w : "desconocida";
@@ -8982,6 +8986,59 @@ struct PadDeskHints {
   }
 };
 
+/* (2.8.0) the services of the installed plugins that are on (plugin.conf's `service`), as children of serve (service_children.h).
+   `service_when`: always, desktop (a graphical session: what serve itself needs) or session3d (while a viewer runs) */
+static void addPluginServices(svcchildren::Registry &children, std::function<bool()> session3d) {
+  plugins::Facts facts;
+  facts.desktop = std::string(plugins::envOr("XDG_CURRENT_DESKTOP", "")).find("KDE") != std::string::npos ? "kde" : "";
+  facts.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
+  facts.layer = plugins::layerWithEnv("ODYSSEYVK");
+  facts.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
+  facts.monitor3d = true;   /* the hub decides the 3D-only sections; a service runs where its plugin is on */
+  const std::vector<plugins::Installed> inst = plugins::installed();
+  for (const plugins::Item &item : plugins::catalogue(inst, facts, plugins::choices())) {
+    if (!item.installed || !item.shown() || !item.installed->abiOk || item.installed->manifest.service.empty()) continue;
+    const plugins::Manifest &m = item.installed->manifest;
+    const std::string exe = item.installed->module(m.service);
+    if (exe.empty() || ::access(exe.c_str(), X_OK) != 0) {
+      std::fprintf(stderr, "[serve] plugin %s: its service %s is not there\n", m.id.c_str(), m.service.c_str());
+      continue;
+    }
+    svcchildren::Process p;
+    p.id = "plugin:" + m.id, p.argv = {exe};
+    p.env = {{"SPATIALHUB_PLUGIN_ID", m.id}, {"SPATIALHUB_PLUGIN_DIR", item.installed->dir}, {"SPATIALHUB_CONFIG", plugins::settingsPath(m.id)},
+             {"SPATIALHUB_STATE", plugins::stateDir(m.id)}};
+    if (m.serviceWhen == "session3d") p.wanted = session3d;
+    children.addProcess(std::move(p));
+    std::fprintf(stderr, "[serve] plugin %s: service %s (%s)\n", m.id.c_str(), exe.c_str(), m.serviceWhen.c_str());
+  }
+}
+
+/* (2.8.0) the user's own nvngx_dlssnr.dll left in Downloads: checked and extracted once, apart (dlss_import.h). Only with the neural
+   plugin installed; what was extracted before is not extracted nor announced again */
+static void importDlssFromDownloads() {
+  if (!plugins::find(plugins::installed(), "neural")) return;
+  std::thread([] {
+    const dlssimport::Result found = dlssimport::scan();
+    if (found.verdict == dlssimport::Verdict::Missing || found.outcome == dlssimport::Outcome::AlreadyDone) return;
+    if (found.outcome == dlssimport::Outcome::WrongFile) {
+      std::printf("[neural] %s is not NVIDIA's DLSS library (check %d of dlss_import.h failed): left as it is\n", found.path.c_str(), (int)found.verdict);
+      return;
+    }
+    const dlssimport::Result r = dlssimport::extract(found);
+    if (r.outcome == dlssimport::Outcome::Extracted) {
+      std::printf("[neural] extracted %s into %s\n", r.path.c_str(), dlssimport::extractionDir().c_str());
+      avisoEscritorio(idioma::tr("Renderizado neuronal"),
+                      idioma::tr("Extrajimos el modelo de DLSS de tu carpeta de Descargas; ya puedes borrar el archivo, SpatialHub conserva la extracción."));
+    } else if (r.outcome == dlssimport::Outcome::NeedsExtractor) {
+      std::printf("[neural] %s is there, but extracting it needs Neural Forge's command line (neural-forge-cli)\n", r.path.c_str());
+    } else if (r.outcome == dlssimport::Outcome::Failed) {
+      std::printf("[neural] extracting %s with %s failed\n", r.path.c_str(), r.detail.c_str());
+      avisoEscritorio(idioma::tr("Renderizado neuronal"), idioma::tr("No se pudo extraer el modelo de DLSS de tu carpeta de Descargas."));
+    }
+  }).detach();
+}
+
 static int cmdServe(int argc, char **argv) {
 #ifndef HAVE_WAYLAND_WM
   (void)argc; (void)argv;
@@ -9920,6 +9977,79 @@ static int cmdServe(int argc, char **argv) {
   double wallpaperCheckedAt = -2.0;
   if (!dry) wm.setOnChange([&] { saverActivityChanged = true; }, true);
   wm.setOnGeometryChange([&padWindow](const WindowInfo &window) { padWindow.followMotion(window); });
+  /* (2.8.0) what serve keeps running besides the viewer (service_children.h). (1.98) the screen savers (saver.h), in a thread of
+     their own: built in, with the code it had in the loop */
+  svcchildren::Registry children;
+  if (!dry)
+    children.addBuiltin("backgrounds", [&](double now) {
+      static std::mutex ownLock;
+      static std::string own;
+      static std::set<std::string> busyOutputs;
+      static std::string viewerOutput;
+      static bool gamePlaying = false;
+      static SaverKeeper keeper;
+      static int keeping = 0;   /* 0 not yet, 1 yes, -1 it cannot be done here */
+      if ((saverActivityChanged && now - wallpaperCheckedAt >= 0.1) || now - wallpaperCheckedAt >= 2.0) {
+        // KWin can send the PID, output placement or app identity after the window appears.
+        saverActivityChanged = false;
+        wallpaperCheckedAt = now;
+        std::set<std::string> fullscreenOutputs;
+        bool visibleGame = false;
+        std::set<std::string> present;
+        for (const auto &window : wm.windows()) {
+          if (!window.mapped || window.minimized() || window.uuid.empty() || window.w <= 1 || window.h <= 1 ||
+              ignoredApp(window, {})) continue;
+          present.insert(window.uuid);
+          if (wallpaperGameWindows[window.uuid].matches(window)) visibleGame = true;
+          if (window.fullscreen()) {
+            const auto output = outputOf(window);
+            if (!output.empty()) fullscreenOutputs.insert(output);
+          }
+        }
+        for (auto it = wallpaperGameWindows.begin(); it != wallpaperGameWindows.end();) {
+          if (!present.count(it->first)) it = wallpaperGameWindows.erase(it);
+          else ++it;
+        }
+        gameActivity.set(visibleGame);
+        std::lock_guard<std::mutex> lock(ownLock);
+        busyOutputs.swap(fullscreenOutputs);
+        gamePlaying = visibleGame;
+      }
+      {
+        std::lock_guard<std::mutex> g(ownLock);
+        own = desk && hijo > 0 ? deskScreen : std::string();
+        viewerOutput = hijo > 0 && !desk ? sesionSalida : std::string();
+      }
+      if (keeping == 0) {
+        std::string why;
+        keeping = keeper.start(
+                      [] {
+                        std::vector<SaverKeeper::Screen> out;
+                        const auto conf = ajuste::leerServeConf();   /* only with «Fondos y salvapantallas» on */
+                        const auto on = conf.find("fondos");   /* (2.2) on unless it was turned off */
+                        if (on != conf.end() && on->second == "no") return out;
+                        const auto displays = pantallas::lista();
+                        std::string activeOutput;
+                        {
+                          std::lock_guard<std::mutex> g(ownLock);
+                          activeOutput = own;
+                        }
+                        out.reserve(displays.size());
+                        for (const auto &display : displays)
+                          out.push_back({display.conector, pantallas::keyOf(display.conector, displays), display.conector == activeOutput});
+                        return out;
+                      },
+                      [](const std::string &output) {
+                        std::lock_guard<std::mutex> lock(ownLock);
+                        return gamePlaying || viewerOutput == output || busyOutputs.count(output) != 0;
+                      }, &why)
+                      ? 1
+                      : -1;
+        if (keeping < 0) std::printf("[screensaver] %s\n", why.c_str()), std::fflush(stdout);
+      }
+        });
+  if (!dry) addPluginServices(children, [&] { return hijo > 0; });
+  if (!dry) importDlssFromDownloads();   /* (2.8.0) the user's nvngx_dlssnr.dll in Downloads, extracted once (dlss_import.h) */
   while (!g_stopServe) {
     if (hayTarjeta) {
       /* two open Wayland connections: neither can block the other; (v1.75) nor does the shortcut wait for them */
@@ -10652,74 +10782,7 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
-    /* (1.98) the screen savers (saver.h), in a thread of their own */
-    if (!dry) {
-      static std::mutex ownLock;
-      static std::string own;
-      static std::set<std::string> busyOutputs;
-      static std::string viewerOutput;
-      static bool gamePlaying = false;
-      static SaverKeeper keeper;
-      static int keeping = 0;   /* 0 not yet, 1 yes, -1 it cannot be done here */
-      if ((saverActivityChanged && now - wallpaperCheckedAt >= 0.1) || now - wallpaperCheckedAt >= 2.0) {
-        // KWin can send the PID, output placement or app identity after the window appears.
-        saverActivityChanged = false;
-        wallpaperCheckedAt = now;
-        std::set<std::string> fullscreenOutputs;
-        bool visibleGame = false;
-        std::set<std::string> present;
-        for (const auto &window : wm.windows()) {
-          if (!window.mapped || window.minimized() || window.uuid.empty() || window.w <= 1 || window.h <= 1 ||
-              ignoredApp(window, {})) continue;
-          present.insert(window.uuid);
-          if (wallpaperGameWindows[window.uuid].matches(window)) visibleGame = true;
-          if (window.fullscreen()) {
-            const auto output = outputOf(window);
-            if (!output.empty()) fullscreenOutputs.insert(output);
-          }
-        }
-        for (auto it = wallpaperGameWindows.begin(); it != wallpaperGameWindows.end();) {
-          if (!present.count(it->first)) it = wallpaperGameWindows.erase(it);
-          else ++it;
-        }
-        gameActivity.set(visibleGame);
-        std::lock_guard<std::mutex> lock(ownLock);
-        busyOutputs.swap(fullscreenOutputs);
-        gamePlaying = visibleGame;
-      }
-      {
-        std::lock_guard<std::mutex> g(ownLock);
-        own = desk && hijo > 0 ? deskScreen : std::string();
-        viewerOutput = hijo > 0 && !desk ? sesionSalida : std::string();
-      }
-      if (keeping == 0) {
-        std::string why;
-        keeping = keeper.start(
-                      [] {
-                        std::vector<SaverKeeper::Screen> out;
-                        const auto conf = ajuste::leerServeConf();   /* only with «Fondos y salvapantallas» on */
-                        const auto on = conf.find("fondos");   /* (2.2) on unless it was turned off */
-                        if (on != conf.end() && on->second == "no") return out;
-                        const auto displays = pantallas::lista();
-                        std::string activeOutput;
-                        {
-                          std::lock_guard<std::mutex> g(ownLock);
-                          activeOutput = own;
-                        }
-                        out.reserve(displays.size());
-                        for (const auto &display : displays)
-                          out.push_back({display.conector, pantallas::keyOf(display.conector, displays), display.conector == activeOutput});
-                        return out;
-                      },
-                      [](const std::string &output) {
-                        std::lock_guard<std::mutex> lock(ownLock);
-                        return gamePlaying || viewerOutput == output || busyOutputs.count(output) != 0;
-                      }, &why)
-                      ? 1
-                      : -1;
-        if (keeping < 0) std::printf("[screensaver] %s\n", why.c_str()), std::fflush(stdout);
-      }
-    }
+    children.tick(now);   /* (2.8.0) the screen savers' keeper and plugins' services (service_children.h) */
 
     /* (2.0) KDE's side of Full 3D mode (full3d_kde.h): «Slide back» and the animation speed while it is on, given back when it is turned off
        (not when it steps aside for a game) */
@@ -12369,6 +12432,7 @@ static int cmdServe(int argc, char **argv) {
   wm.setOnGeometryChange({});
   if (!avisoId.empty()) nt.remove(avisoId);
   if (hayTarjeta) ov->hideAsk();
+  children.stopAll();   /* (2.8.0) plugins' services */
   if (hijo > 0) {
     ::kill(hijo, SIGTERM);
     int st = 0;

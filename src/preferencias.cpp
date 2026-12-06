@@ -9581,7 +9581,10 @@ static hubpages::Registry<HubCtx> &hubPages() {
             [](const HubCtx &) { return notaFg(); },   /* (v1.18) the running game's multiplier (X2, X3, X4) or Apagada */
             nullptr, [](HubCtx &c) { filasFg(c.st, c.ids); }, ""});
     r.add(P{5, panellayout::tabName(5), title("Efectos"),
-            [](const HubCtx &) { return std::string(idioma::tr(efectos::cargar("").algoQueAplicar() ? "Encendidos" : "Apagados")); }, nullptr,
+            [](const HubCtx &) {
+              const bool any = efectos::cargar("").algoQueAplicar();
+              return std::string(idioma::tr(any ? "Encendidos" : "Apagados"));
+            }, nullptr,
             [](HubCtx &c) { filasEfectos(c.st, c.ids, c.juegos); }, ""});
     /* 6: (v1.96) the wallpapers: only on the desktop and where Plasma takes them; (1.98) and once they are turned on in Ajustes. Rodolfo:
        «que la pestaña de wallpapers solo aparezca al activarlos» */
