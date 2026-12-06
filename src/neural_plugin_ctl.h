@@ -20,12 +20,21 @@
                                               can be compared side by side (kPresets below; «overkill» reads as overdrive)
        intensity = 0..2                       how much of the model's change reaches the picture; over the preset's own
        style = default | natural | cinematic  the model's style, as NVIDIA's network takes it
-       compare = off | split                  split: the edit only left of the line
+       compare = off | split                  split: the edit only on one side of the line
        compare_split = 0..1
+       compare_side = left | right            (2.7.0) the side of the line the edit is on; left when the line is missing
        debug = tint | insets | identity       the plugin's test pass, while it has no network
 
    Changes reach a running game within a second, except choosing it at all («Dónde corre»), which is part of the game's
-   launch (launch_decision.h, ownNeural). No process is started and nothing is downloaded. */
+   launch (launch_decision.h, ownNeural). No process is started and nothing is downloaded.
+
+   (2.7.0) THE PANEL'S LINE. Rodolfo: «el modo de pantalla dividida con los gatillos sirve bien para los efectos del
+   programa, pero para Neural Forge o nuestro modelo no funciona». One line divides everything: with the panel over the game,
+   the viewer shows the picture without effects left of its preview line, and the plugin leaves the model out there too.
+   While the line is in sight the panel writes where it is to linePath(), when it moves and once a second; the layer in the
+   game looks every tenth of a second and hands the plugin `compare = split`, `compare_split` and `compare_side = right` over
+   the game's own lines. Not written again for kLineLasts seconds (the panel closed, or died) it stops counting and the game's
+   own settings rule again. The settings file is never written for it. */
 #pragma once
 
 #include <algorithm>
@@ -72,6 +81,7 @@ struct Settings {
   int style = 0;              /* an index into kStyles */
   bool compare = false;
   float split = 0.5f;
+  bool editRight = false;     /* (2.7.0) the edit right of the line, the picture as it was on the left */
   std::string debug = "tint";
   bool own = false;           /* the game has a section of its own */
 };
@@ -125,6 +135,7 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "style") s.style = v == "natural" ? 1 : v == "cinematic" ? 2 : 0;
     else if (k == "compare") s.compare = v == "split";
     else if (k == "compare_split") s.split = unit();
+    else if (k == "compare_side") s.editRight = v == "right";
     else if (k == "debug" && (v == "tint" || v == "insets" || v == "identity")) s.debug = v;
   }
 }
@@ -188,6 +199,10 @@ inline std::string withSection(const std::string &text, const std::string &app, 
   put("compare", s.compare ? "split" : "off");
   std::snprintf(num, sizeof num, "%.2f", (double)s.split);
   put("compare_split", num);
+  if (s.editRight) put("compare_side", "right");
+  else
+    for (auto &kv : mine->lines)
+      if (kv.first == "compare_side") kv.second = "left";
   put("debug", s.debug);
   std::string out = "# SpatialHub · plugin «neural»: own neural rendering inside the game (Efectos › Renderizado neuronal).\n"
                     "# [default] holds for every game; [appid] is a game's own. Read by the layer once a second.\n";
@@ -243,6 +258,45 @@ inline std::string installedLibrary() {
   }
   return {};
 }
+
+/* (2.7.0) how to get the plugin, for the menu's row while it is not installed: built from its own project and copied to the
+   user's plugin folder by its own script. For one user; no root, nothing of the system is touched */
+inline constexpr const char *kInstallCommand =
+    "git clone https://github.com/the-cave-dweller/spatialhub-neural; cd spatialhub-neural && cmake -S . -B build -G Ninja && ninja -C build && "
+    "tools/install-user.sh";
+
+/* ---- (2.7.0) the panel's preview line over the running game (the header says how it goes) ---- */
+inline constexpr double kLineLasts = 2.5;   /* seconds a written line counts for; the panel writes it again every second */
+/* in the layer's own folder under /tmp, which Steam's container shares with the desktop (its runtime folder is not shared) */
+inline std::string linePath() {
+  if (const char *e = std::getenv("SPATIALHUB_NEURAL_LINE"); e && e[0]) return e;   /* another file, for the tests: no running game reads it */
+  return "/tmp/odysseyvk-capa-" + std::to_string((long)::getuid()) + "/neural-line";
+}
+/* what the file says: where the line is, in parts of the picture's width */
+inline std::string lineText(float split) {
+  char b[32];
+  std::snprintf(b, sizeof b, "%.4f\n", (double)std::max(0.0f, std::min(1.0f, split)));
+  return b;
+}
+inline bool parseLine(const std::string &text, float *split) {
+  char *end = nullptr;
+  const float v = std::strtof(text.c_str(), &end);
+  if (end == text.c_str() || !(v >= 0.0f && v <= 1.0f)) return false;
+  *split = v;
+  return true;
+}
+/* written whole and renamed into place: the layer never reads half of it */
+inline bool writeLine(float split) {
+  const std::string path = linePath(), dir = path.substr(0, path.rfind('/')), tmp = path + ".tmp";
+  ::mkdir(dir.c_str(), 0700);
+  {
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    f << lineText(split);
+    if (!f) return false;
+  }
+  return std::rename(tmp.c_str(), path.c_str()) == 0;
+}
+inline void dropLine() { ::unlink(linePath().c_str()); }
 
 /* a game's settings (`app` empty: the default ones); off without a file */
 inline Settings read(const std::string &app) {

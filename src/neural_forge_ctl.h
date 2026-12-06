@@ -25,7 +25,25 @@
    command line 4.7.0 in a home of the test's: that changes the one value in the channel and nothing else of it, even with
    older values left in that folder. `shmctl set` saves the WHOLE channel, though, so a later change for all games would
    carry that value into config.ini (measured too): what was put in the channel alone is remembered (Override) and taken
-   off it around such a change. */
+   off it around such a change.
+
+   (2.7.0) NEURAL FORGE'S COMPARE, AND THE PANEL'S PREVIEW LINE. Rodolfo: «Neural Forge tiene una opción de preview lado a
+   lado, pero al parecer no funciona para nada en nuestro programa. Revisa que funcione y que esté enlazada con los gatillos».
+   MEASURED on 6 Dec 2026 in Raji (730390, inside gamescope, Neural Forge 4.7.0, the game's picture read from gamescope, mean
+   difference of 255 between two pictures): with the model holding before DLSS, and holding after it, `compare_mode` 1 and 2
+   reach the channel (`shmctl status` shows them) and change nothing: the picture with the wipe on differs from the one with
+   the model by 0.2-0.5 in both halves, the noise between two frames, and from the one without the model by 0.9-1.6 in both
+   halves. Neural Forge paints its compare where it pastes its edit over the presented frame (`layer_composition_up`): its
+   finished-frame placement. In a hold it writes the edit into DLSS's own input or output, and no picture without the model
+   is left to show. And in that game the finished frame does not run either: gamescope gives the game a 10-bit SDR swapchain
+   (A2B10G10R10, sRGB), which Neural Forge presents untouched (its layer: «is neither SDR 8-bit nor HDR10; it presents
+   untouched»; server_eval_ms 0, the game at the same 52-55 frames a second as with the model off). The menu sent the right
+   names and values to the right channel; nothing sent from outside makes Neural Forge compare in a hold.
+   What line() does: while the panel shows its preview line over a game that runs with Neural Forge, the wipe goes into the
+   channel ALONE at the line's place (compare_mode 2, compare_split, compare_swap 0), remembered as the other live-only values
+   are so that a change for all games does not save it, and what is saved goes back when the line goes. Where Neural Forge
+   composes, one line then divides its model and the viewer's effects; where it does not, the menu says so (comparePaints).
+   NOT MEASURED: which side `compare_swap` 0 leaves without the model, as no game here composed (kLineSwap). */
 #pragma once
 
 #include <array>
@@ -149,6 +167,7 @@ struct Now {
   int placement = -1;       /* the Placement that game runs with, 0 to 3; -1 = the status does not say */
   std::string words;        /* Neural Forge's own sentence: why it does not hold, which card runs the model */
   std::string secondCard;   /* and its sentence about the second card showing the frames */
+  int composing = -1;       /* (2.7.0) `layer_composition_up`: 1 it pastes its edit over the presented frame, 0 it does not, -1 not said */
 };
 inline float number(const std::string &text, float fallback);
 inline int placementOf(const std::string &value);
@@ -162,6 +181,7 @@ inline Now nowOf(const Status &s) {
   if (s.settings.count("placement")) n.placement = placementOf(of(s.settings, "placement"));
   n.words = !of(s.live, "layer_reason").empty() ? of(s.live, "layer_reason") : of(s.live, "preupscale_reason");
   n.secondCard = of(s.live, "second_gpu_present_line");
+  if (s.live.count("layer_composition_up")) n.composing = number(of(s.live, "layer_composition_up"), 0.0f) >= 0.5f ? 1 : 0;
   const int state = (int)number(word(of(s.live, "preupscale_state")), 0.0f);
   const bool enabled = !s.settings.count("enabled") || number(of(s.settings, "enabled"), 1.0f) >= 0.5f;
   n.acting = !enabled ? Acting::Off
@@ -526,6 +546,59 @@ inline Done change(const std::string &game, const std::string &name, const std::
   }
   keepOverrides(kept);
   return d;
+}
+
+/* ---- (2.7.0) the panel's preview line (the header says what was measured) ---- */
+
+/* Neural Forge can paint its compare now: only while it pastes its edit over the presented frame. Where the status does not
+   say whether it composes, the finished frame is taken to */
+inline bool comparePaints(const Now &n) { return n.acting == Acting::FinishedFrame && n.composing != 0; }
+/* the value of compare_swap that is taken to leave the picture WITHOUT the model left of the line, as the viewer shows it
+   without effects there: Neural Forge's own default. Not measured (see the header): the one constant to turn if a game shows
+   the model on the left */
+inline constexpr const char *kLineSwap = "0";
+/* the line's place as it is sent: in half hundredths, so that a line that barely moves is not sent again */
+inline std::string linePlace(float split) { return decimal(std::round(std::max(0.0f, std::min(1.0f, split)) * 200.0f) / 200.0f); }
+/* what is in the channel for the line now: empty = nothing of ours. Kept in a file too: a panel that dies leaves its wipe in the
+   channel, and the next one takes it back */
+inline std::string &lineSent() {
+  static std::string place = trimmed(fileText(liveDir() + "/line"));
+  return place;
+}
+inline void keepLine(const std::string &place) {
+  const std::string path = liveDir() + "/line";
+  if (place.empty()) ::unlink(path.c_str());
+  else std::ofstream(path, std::ios::trunc) << place << '\n';
+  lineSent() = place;
+}
+/* The line at `split` (0..1 of the picture's width) over the game that runs, `game`, or gone (`on` false): what is saved for
+   that game goes back. True when something was sent. Each value is one run of Neural Forge's command line: the caller does
+   not call this for every pixel the line moves (preferencias.cpp) */
+inline bool line(const std::string &game, bool on, float split) {
+  std::string &sent = lineSent();
+  const std::string place = on ? linePlace(split) : std::string();
+  if (place == sent) return false;
+  Overrides kept = overrides();
+  const Values all = parseSaved(fileText(configDir() + "/config.ini")), own = parseGame(fileText(configDir() + "/games.ini"), game);
+  bool any = false;
+  if (on) {
+    const std::pair<const char *, std::string> values[3] = {{"compare_mode", "2"}, {"compare_split", place}, {"compare_swap", kLineSwap}};
+    for (const auto &[name, value] : values) {
+      if (!sent.empty() && std::string(name) != "compare_split") continue;   /* already there: only the line moved */
+      if (!setLive(name, value)) continue;
+      kept[name] = {effective(all, {}, name), value, game};
+      any = true;
+    }
+    if (any) keepLine(place);
+  } else {
+    for (const char *name : {"compare_mode", "compare_split", "compare_swap"}) {
+      any = setLive(name, effective(all, own, name)) || any;
+      kept.erase(name);
+    }
+    keepLine(std::string());
+  }
+  keepOverrides(kept);
+  return any;
 }
 
 } // namespace nfctl

@@ -67,6 +67,23 @@ int main() {
       return s;
     };
     using nfctl::Acting;
+    // (2.7.0) Neural Forge paints its compare only where it pastes its edit over the presented frame (measured in Raji: the header)
+    {
+      const auto composing = [](const char *state, const char *up) {
+        nfctl::Status s = nfctl::parseStatus(std::string("# live status\nlayer_frames=5120\npreupscale_state=") + state + "\n" + up + "# settings\nenabled=1\nplacement=3\n");
+        s.alive = true;
+        return nfctl::nowOf(s);
+      };
+      require(!nfctl::comparePaints(composing("2 (holding before the upscaler)", "layer_composition_up=0\n")) &&
+                  !nfctl::comparePaints(composing("3 (holding after DLSS)", "layer_composition_up=0\n")),
+              "a hold before or after DLSS: no compare to see");
+      require(nfctl::comparePaints(composing("0 (off)", "layer_composition_up=1\n")) && nfctl::comparePaints(composing("0 (off)", "")),
+              "the finished frame, composing (or a status that does not say): its compare is painted");
+      require(!nfctl::comparePaints(composing("5 (DLSS input identified, not holding)", "layer_composition_up=0\n")) && !nfctl::comparePaints(nfctl::Now()),
+              "the finished frame chosen where the layer does not compose (a 10-bit SDR swapchain), or no game: nothing painted");
+      require(nfctl::linePlace(0.4f) == "0.4" && nfctl::linePlace(0.6251f) == "0.625" && nfctl::linePlace(7.0f) == "1" && nfctl::linePlace(-1.0f) == "0",
+              "the line's place as it is sent, in half hundredths");
+    }
     require(nfctl::nowOf(told("2 (holding before the upscaler)", "", "enabled=1\nplacement=1\n", false)).acting == Acting::NoGame &&
                 nfctl::nowOf(nfctl::Status()).acting == Acting::NoGame, "a closed game's values are not «now»");
     require(nfctl::nowOf(told("2 (holding before the upscaler)", "", "enabled=1\nplacement=0\n")).acting == Acting::BeforeDlss &&

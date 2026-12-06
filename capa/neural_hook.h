@@ -159,6 +159,9 @@ struct NeuralDevice {
   std::vector<const char *> extensionPointers;
   long long configStamp = -2;       /* its mtime in ns; -1 = there is none */
   double configLooked = -10.0;
+  /* (2.7.0) the lines the game's settings give, and the ones the panel's preview line puts over them while it is in sight */
+  std::string configLines, lineLines;
+  double lineLooked = -10.0;
   bool enabled = true;
   uint32_t stages = SHN_STAGE_BEFORE_UPSCALER;
   /* with mx */
@@ -308,30 +311,67 @@ PFN_vkVoidFunction neuralInstanceProc(void *context, const char *name) {
 }
 
 /* ---------- the settings file ---------- */
-/* with n->mx. Looked at once a second: the file's time says whether to read it */
-void neuralSettings(NeuralDevice *n, double t) {
-  if (t - n->configLooked < 1.0) return;
-  n->configLooked = t;
+/* (2.7.0) the panel's preview line (src/neural_plugin_ctl.h, linePath). Rodolfo: «el modo de pantalla dividida con los
+   gatillos sirve bien para los efectos del programa, pero para … nuestro modelo no funciona». While the panel over the game
+   shows its line it writes where it is, when it moves and once a second, in this layer's own folder under /tmp (Steam's
+   container shares it; the desktop's runtime folder it does not). The plugin then gets a compare at that place with the
+   edit on the RIGHT, over the game's own settings: the picture without the model left of the line, where the viewer shows
+   it without effects. A file not written again for 2.5 s (the panel closed, or died) no longer counts. The lines to add,
+   or none */
+std::string neuralLine(const NeuralDevice *n) {
+  const std::string path = n->stateDir + "/neural-line";
   struct stat st {};
-  const long long stamp = ::stat(n->configPath.c_str(), &st) == 0 ? (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec : -1;
-  if (stamp == n->configStamp) return;
-  n->configStamp = stamp;
-  std::string text, mine;
-  if (stamp >= 0) neuralReadFile(n->configPath, &text);
-  /* what holds for this game: the default lines and then its own, which the plugin gets as they are */
-  bool enabled = true;
-  uint32_t stages = SHN_STAGE_BEFORE_UPSCALER;
-  for (const auto &[k, v] : neuralLines(text, n->appId)) {
-    mine += k + " = " + v + "\n";
-    if (k == "enabled") enabled = !(v == "0" || v == "no" || v == "off");
-    else if (k == "placement")
-      stages = v == "after" ? SHN_STAGE_AFTER_UPSCALER : v == "both" ? (SHN_STAGE_BEFORE_UPSCALER | SHN_STAGE_AFTER_UPSCALER) : SHN_STAGE_BEFORE_UPSCALER;
+  if (::stat(path.c_str(), &st) != 0) return {};
+  struct timespec now {};
+  clock_gettime(CLOCK_REALTIME, &now);
+  const double age = (double)(now.tv_sec - st.st_mtim.tv_sec) + (double)(now.tv_nsec - st.st_mtim.tv_nsec) * 1e-9;
+  if (age > 2.5 || age < -2.5) return {};
+  std::string text;
+  if (!neuralReadFile(path, &text, 64)) return {};
+  char *end = nullptr;
+  const float split = std::strtof(text.c_str(), &end);
+  if (end == text.c_str() || !(split >= 0.0f && split <= 1.0f)) return {};
+  char lines[96];
+  std::snprintf(lines, sizeof lines, "compare = split\ncompare_split = %.4f\ncompare_side = right\n", (double)split);
+  return lines;
+}
+/* with n->mx. The file is looked at once a second (its time says whether to read it), and the panel's line ten times a
+   second, as it is dragged. The plugin is told again when either changes: the game's lines first, the line's after them */
+void neuralSettings(NeuralDevice *n, double t) {
+  bool tell = false;
+  if (t - n->lineLooked >= 0.1) {
+    n->lineLooked = t;
+    std::string line = neuralLine(n);
+    if (line != n->lineLines) {
+      if (line.empty() != n->lineLines.empty()) anota("[neural-plugin] the panel's preview line %s", line.empty() ? "is gone: the game's own compare again" : "divides the model too");
+      n->lineLines = std::move(line), tell = n->configStamp != -2;
+    }
   }
-  if (enabled != n->enabled || stages != n->stages || stamp == -1)
-    anota("[neural-plugin] settings (%s): %s, %s the upscaler", stamp >= 0 ? n->configPath.c_str() : "no file, the defaults", enabled ? "on" : "off",
-          stages == 3 ? "before and after" : stages == SHN_STAGE_AFTER_UPSCALER ? "after" : "before");
-  n->enabled = enabled, n->stages = stages;
-  if (n->self && n->api->configure) n->api->configure(n->self, mine.c_str());
+  if (t - n->configLooked >= 1.0) {
+    n->configLooked = t;
+    struct stat st {};
+    const long long stamp = ::stat(n->configPath.c_str(), &st) == 0 ? (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec : -1;
+    if (stamp != n->configStamp) {
+      n->configStamp = stamp;
+      std::string text, mine;
+      if (stamp >= 0) neuralReadFile(n->configPath, &text);
+      /* what holds for this game: the default lines and then its own, which the plugin gets as they are */
+      bool enabled = true;
+      uint32_t stages = SHN_STAGE_BEFORE_UPSCALER;
+      for (const auto &[k, v] : neuralLines(text, n->appId)) {
+        mine += k + " = " + v + "\n";
+        if (k == "enabled") enabled = !(v == "0" || v == "no" || v == "off");
+        else if (k == "placement")
+          stages = v == "after" ? SHN_STAGE_AFTER_UPSCALER : v == "both" ? (SHN_STAGE_BEFORE_UPSCALER | SHN_STAGE_AFTER_UPSCALER) : SHN_STAGE_BEFORE_UPSCALER;
+      }
+      if (enabled != n->enabled || stages != n->stages || stamp == -1)
+        anota("[neural-plugin] settings (%s): %s, %s the upscaler", stamp >= 0 ? n->configPath.c_str() : "no file, the defaults", enabled ? "on" : "off",
+              stages == 3 ? "before and after" : stages == SHN_STAGE_AFTER_UPSCALER ? "after" : "before");
+      n->enabled = enabled, n->stages = stages;
+      n->configLines = std::move(mine), tell = true;
+    }
+  }
+  if (tell && n->self && n->api->configure) n->api->configure(n->self, (n->configLines + n->lineLines).c_str());
 }
 
 /* ---------- the device ---------- */

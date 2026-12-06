@@ -111,6 +111,33 @@ int main() {
     setenv("SPATIALHUB_NEURAL_PLUGIN", (folder + "/layer.so").c_str(), 1);
     require(neuralown::installedLibrary() == folder + "/layer.so", "a module named outright");
 
+    // (2.7.0) which side of the compare line carries the edit, and the panel's preview line for the layer in the game
+    {
+      using namespace neuralown;
+      require(!parse("[default]\ncompare = split\n", "").editRight && parse("[default]\ncompare_side = right\n", "").editRight &&
+                  !parse("[default]\ncompare_side = left\n", "").editRight, "the edit is left of the line unless the file says right");
+      Settings s = parse("", "");
+      s.editRight = true;
+      const std::string right = withSection("", "", s);
+      require(right.find("compare_side = right") != std::string::npos && parse(right, "").editRight, "written when it is the right side");
+      s.editRight = false;
+      require(withSection("", "", s).find("compare_side") == std::string::npos && withSection(right, "", s).find("compare_side = left") != std::string::npos,
+              "not written for the left side, unless the line is there to be put back");
+      float at = -1.0f;
+      require(lineText(0.4375f) == "0.4375\n" && parseLine(lineText(0.4375f), &at) && std::fabs(at - 0.4375f) < 1e-6f, "the line's place, as the layer reads it");
+      require(lineText(7.0f) == "1.0000\n" && !parseLine("", &at) && !parseLine("nonsense", &at) && !parseLine("1.5", &at), "kept within the picture, and nonsense refused");
+      setenv("SPATIALHUB_NEURAL_LINE", (root + "/neural-line").c_str(), 1);
+      require(linePath() == root + "/neural-line" && writeLine(0.25f), "the line's file");
+      std::string text;
+      require(readFile(linePath(), &text) && parseLine(text, &at) && std::fabs(at - 0.25f) < 1e-6f, "written whole");
+      dropLine();
+      require(!readFile(linePath(), &text), "and gone with the line");
+      unsetenv("SPATIALHUB_NEURAL_LINE");
+      require(linePath().rfind("/tmp/odysseyvk-capa-", 0) == 0, "by default in the layer's own folder, which Steam's container shares");
+      require(std::string(kInstallCommand).find("tools/install-user.sh") != std::string::npos && std::string(kInstallCommand).find("sudo") == std::string::npos,
+              "how to install it: its own script, for one user");
+    }
+
     require(system(("rm -rf '" + root + "'").c_str()) == 0, "cleanup");
     std::puts("test_neural_plugin: passed");
     return 0;
