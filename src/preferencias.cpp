@@ -7960,7 +7960,11 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "rastreo" || id == "atajos_globales") {
     const bool ahora = id == "rastreo" ? v.rastreo : v.atajos;
     if (!fija(id, ahora ? "no" : "si")) return false;
-    if (aviso) *aviso = idioma::tr("se aplica desde el siguiente vídeo");
+    /* Full 3D mode's viewer is relaunched by the service with the new head setting (serve: g_viewerTracks) */
+    const auto hub = ajuste::leerEstadoHub();
+    const auto session = hub.find("sesion");
+    const bool full3dNow = id == "rastreo" && session != hub.end() && session->second == "full3d";
+    if (aviso) *aviso = idioma::tr(full3dNow ? "el modo 3D completo se reinicia para aplicarlo" : "se aplica desde el siguiente vídeo");
     return true;
   }
   if (id == "filtro") {

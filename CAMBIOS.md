@@ -5,6 +5,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 2.6.32 · Weft sin tirones con el análisis en la otra tarjeta, «Justo a tiempo» que se retira cuando no cabe y el interruptor de Neural Forge en el juego abierto, y limpieza interna
 
+### La cabeza se aplica al momento en el modo 3D completo
+
+- Encender o apagar **Cabeza** con el modo 3D completo abierto decía «se aplica desde el siguiente vídeo», y en el escritorio no hay siguiente vídeo: el visor seguía sin cámara, así que **Centrar postura** no hacía nada y las carátulas no seguían la cara. Medido el 6 de diciembre: el visor del escritorio había arrancado sin rastreo y no se reinició al encenderlo.
+- Ahora el servicio reinicia el visor del modo 3D completo con el nuevo ajuste, y el panel lo dice: «el modo 3D completo se reinicia para aplicarlo».
+
 ### Weft sobre un juego: ya no espera al flujo de la otra tarjeta
 
 - Con **Offload › Weft: su análisis en la otra tarjeta** encendido, cada cuadro de verdad dejaba al visor parado esperando el flujo de la otra tarjeta, hasta 10 ms. Medido el 6 de diciembre con Raji a 35 cuadros en la pantalla de 165 Hz, y la RTX 5080 haciendo además la red de profundidad: el flujo volvía entre 7,8 y 9,3 ms después de tomar el cuadro (con esa tarjeta libre son 3,6 ms), así que cada cuadro de verdad costaba una vuelta de 8,5 ms en un refresco de 6,06 ms: un refresco repetido 35 veces por segundo. Eran los tironcitos en FIFO.
