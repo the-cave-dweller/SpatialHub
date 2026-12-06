@@ -4351,14 +4351,16 @@ bool g_efectosDesdeJuegos = false;     /* it was opened from a cover: Volver lea
 int g_efectosPagina = 0;   /* (2.7.0) both inside the shader effects' tab: g_efectosTab, above, says which of the two kinds is in sight */
 bool g_debugOnlyInColumn = false;     /* (v1.69) see debugOnlyInColumn() in preferencias.h */
 bool g_hazALaVista = false;            /* (v1.25) see hazALaVista() in preferencias.h: filasEfectos notes it */
-/* (v1.18) the effect just removed from the list with its cross (Rodolfo: «que la lista de shaders deje borrarlos con un
-   tachesito y confirme luego del mismo tache si desea borrar el archivo»): a line with the cross in red stays in its place,
-   and clicking it again sends its file to the effects' bin. It lasts 20 s and is not valid before 0.6 (a double click
-   deletes nothing) */
+/* (v1.18) the effect just removed from the list with its cross: a line stays in its place for a while. (2.7.5) It no longer
+   deletes anything with a second click of the same cross: Rodolfo lost his LUT-RA.fx that way («me desapareció mi LUT-RA… no
+   tiene sentido»; it was in the bin since 3 Dec). Now that line undoes the removal, and sending the file to the effects' bin
+   is a separate, labelled button that asks twice (`borrarArmado`, not before 0.8 s), with the bin listed below to get it back */
 struct EfxQuitado {
   std::string app, nombre, ruta;
+  efectos::Efecto efecto;   /* as it was in the list, with its values: «Deshacer» puts it back */
   size_t puesto = 0;
   double cuando = 0.0;
+  double borrarArmado = 0.0;   /* when «Borrar el archivo» was clicked once (0: not armed) */
 } g_efxQuitado;
 double relojEfx() {
   struct timespec ts{};
@@ -4366,7 +4368,7 @@ double relojEfx() {
   return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
 }
 bool hayQuitado(const std::string &app) {
-  return !g_efxQuitado.nombre.empty() && g_efxQuitado.app == app && relojEfx() - g_efxQuitado.cuando < 20.0;
+  return !g_efxQuitado.nombre.empty() && g_efxQuitado.app == app && relojEfx() - g_efxQuitado.cuando < 60.0;
 }
 std::string g_juegoDelPanel;           /* the game the panel was opened over (a button to its effects) */
 bool g_sobreVideo = false;             /* (v1.18) the panel is over a video: tab 2 is the upscaling one */
@@ -6778,15 +6780,22 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     pon(oc, "");
   }
   const std::set<std::string> &abiertas = seccionesAbiertas();
-  /* (v1.18) the one just removed: its line in grey with the cross armed, where it was */
-  const bool quitado = hayQuitado(app) && fileExists(g_efxQuitado.ruta);
+  /* (v1.18) the one just removed: its line where it was. (2.7.5) «Deshacer», and no cross there: removing from a list never touches
+     its file. Below it, apart and with its own words, sending the file to the bin (two clicks) */
+  const bool quitado = hayQuitado(app);
   auto ponQuitado = [&] {
     Hud::ItemPanel q;
-    q.tipo = Hud::ItemPanel::Interruptor, q.pildora = true, q.valor = false, q.apagado = true;
-    q.rotulo = idioma::trf("{} quitado de la lista", {g_efxQuitado.nombre});
-    q.nota = idioma::tr("Pica otra vez el aspa para borrar también su archivo");
-    q.borrable = true, q.peligro = true;
-    pon(q, "efx:borrar:" + g_efxQuitado.nombre);
+    q.tipo = Hud::ItemPanel::Boton, q.rotulo = idioma::trf("{} quitado de la lista", {g_efxQuitado.nombre});
+    q.nota = idioma::tr("Su archivo sigue en la carpeta");
+    q.valorTexto = idioma::tr("Deshacer"), q.valor = true;
+    pon(q, "efx:deshacer:" + g_efxQuitado.nombre);
+    if (!fileExists(g_efxQuitado.ruta)) return;
+    const bool armado = g_efxQuitado.borrarArmado > 0.0 && relojEfx() - g_efxQuitado.borrarArmado < 12.0;
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::trf("Borrar el archivo de {}", {g_efxQuitado.nombre});
+    b.nota = idioma::tr("Lo quita de la carpeta y de todas las listas; queda en la papelera de los efectos, abajo, para recuperarlo");
+    b.valorTexto = idioma::tr(armado ? "¿Seguro? Pulsa otra vez" : "Borrar archivo"), b.valor = true, b.peligro = armado;
+    pon(b, "efx:borrar:" + g_efxQuitado.nombre);
   };
   for (size_t i = 0; i <= a.lista.size(); i++) {
     if (quitado && i == std::min(g_efxQuitado.puesto, a.lista.size())) ponQuitado();
@@ -6888,6 +6897,20 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     /* (v1.18) without the first sentence, which repeated the switch's note and did not fit the line */
     n2.rotulo = idioma::tr("Cada juego puede tener los suyos: el icono de efectos de su carátula, en Juegos.");
     pon(n2, "");
+  }
+  /* (2.7.5) the effects' bin: what was deleted from the folder, to get it back with one click */
+  if (const std::vector<std::string> bin = efectos::enPapelera(); !bin.empty()) {
+    Hud::ItemPanel sp;
+    sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("PAPELERA DE LOS EFECTOS"), sp.plegable = true;
+    sp.nota = std::to_string(bin.size()), sp.valor = seccionesAbiertas().count("efx-papelera") > 0;
+    pon(sp, "plegar:efx-papelera");
+    if (sp.valor)
+      for (const std::string &f : bin) {
+        Hud::ItemPanel b;
+        b.tipo = Hud::ItemPanel::Boton, b.rotulo = f, b.nota = idioma::tr("Borrado de la carpeta de los efectos");
+        b.valorTexto = idioma::tr("Recuperar"), b.valor = true;
+        pon(b, "efx:recuperar:" + f);
+      }
   }
   plegadas();
   /* (v1.18) the public sources (efectos.h): in the one for all the games, with their button to download only what is
@@ -7095,13 +7118,36 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
     g_efectosPagina = sub == 1 ? 1 : 0;
     return true;
   }
-  if (que.rfind("borrar:", 0) == 0) {
-    /* (v1.18) the cross's second click: the file of the effect just removed, to the effects' bin */
+  if (que.rfind("deshacer:", 0) == 0) {   /* (2.7.5) the effect just removed, back in its place with its values */
     const std::string appB = g_efectosDe == "*" ? std::string() : g_efectosDe;
-    if (sub != 3 || !hayQuitado(appB) || g_efxQuitado.nombre != que.substr(7)) return false;
-    /* a double click does not delete (ODYSSEYVK_PRUEBA_SIN_ESPERA: the tests, which give both hits in a row) */
+    if (!hayQuitado(appB) || g_efxQuitado.nombre != que.substr(9)) return false;
+    efectos::Ajustes a = efectos::cargar(appB);
+    if (!a.buscar(g_efxQuitado.nombre)) a.lista.insert(a.lista.begin() + (ptrdiff_t)std::min(g_efxQuitado.puesto, a.lista.size()), g_efxQuitado.efecto);
+    std::string err;
+    const bool hecho = efectos::guardar(appB, a, &err);
+    if (aviso) *aviso = hecho ? idioma::trf("{} vuelve a la lista", {g_efxQuitado.nombre}) : idioma::trf("no se pudo guardar: {}", {err});
+    if (hecho) g_efxQuitado = EfxQuitado{};
+    return hecho;
+  }
+  if (que.rfind("recuperar:", 0) == 0) {   /* (2.7.5) a file of the effects' bin, back in the folder */
+    std::string donde, err;
+    const bool hecho = efectos::sacarDePapelera(que.substr(10), &donde, &err);
+    if (aviso) *aviso = hecho ? idioma::trf("{} vuelve a la carpeta: añádelo a la lista para usarlo", {que.substr(10)}) : idioma::trf("no se pudo: {}", {err});
+    return hecho;
+  }
+  if (que.rfind("borrar:", 0) == 0) {
+    /* (v1.18) the file of the effect just removed, to the effects' bin. (2.7.5) Only from its own button («Borrar archivo»), never
+       the list's cross; the first click arms it for 12 s and the second, not before 0.8 s, does it (a double click deletes nothing) */
+    const std::string appB = g_efectosDe == "*" ? std::string() : g_efectosDe;
+    if (sub == 3 || !hayQuitado(appB) || g_efxQuitado.nombre != que.substr(7)) return false;
     static const bool sinEspera = std::getenv("ODYSSEYVK_PRUEBA_SIN_ESPERA") != nullptr;
-    if (!sinEspera && relojEfx() - g_efxQuitado.cuando < 0.6) return false;
+    const double ahora = relojEfx(), armado = g_efxQuitado.borrarArmado;
+    if (armado <= 0.0 || ahora - armado >= 12.0) {
+      g_efxQuitado.borrarArmado = ahora;
+      if (aviso) *aviso = idioma::tr("¿seguro? pica otra vez en los próximos 12 segundos");
+      return true;
+    }
+    if (!sinEspera && ahora - armado < 0.8) return false;
     std::string donde, err;
     const bool hecho = efectos::aLaPapelera(g_efxQuitado.ruta, &donde, &err);
     if (aviso) *aviso = hecho ? idioma::trf("{} a la papelera de los efectos", {donde.substr(donde.rfind('/') + 1)}) : idioma::trf("no se pudo: {}", {err});
@@ -7159,11 +7205,11 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
       const auto dispQ = efectos::disponibles();
       const auto itQ = dispQ.find(n);
       g_efxQuitado = EfxQuitado{};
-      if (itQ != dispQ.end()) {
-        g_efxQuitado.app = app, g_efxQuitado.nombre = n, g_efxQuitado.ruta = itQ->second, g_efxQuitado.cuando = relojEfx();
-        for (size_t k = 0; k < a.lista.size(); k++)
-          if (a.lista[k].nombre == n) g_efxQuitado.puesto = k;
-      }
+      /* (2.7.5) noted also when its file is not in the folder (LUT-RA was not): «Deshacer» still puts it back in the list */
+      g_efxQuitado.app = app, g_efxQuitado.nombre = n, g_efxQuitado.cuando = relojEfx();
+      if (itQ != dispQ.end()) g_efxQuitado.ruta = itQ->second;
+      for (size_t k = 0; k < a.lista.size(); k++)
+        if (a.lista[k].nombre == n) g_efxQuitado.puesto = k, g_efxQuitado.efecto = a.lista[k];
     }
     quitar(que.substr(3));
     dicho = idioma::trf("{} quitado de la lista", {que.substr(3)});

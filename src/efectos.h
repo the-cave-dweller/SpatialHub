@@ -40,6 +40,10 @@ std::string carpeta();
    it stops appearing in the list; it is recovered from there by hand). The public sources count what is in the bin as «you
    already have it» and do not download it again. Leaves in *destino where it ended up */
 bool aLaPapelera(const std::string &ruta, std::string *destino, std::string *err);
+/* (2.7.5) and back: the file names in the bin (newest first), and one of them moved back to where it was taken from (noted in
+   Papelera/.origins by aLaPapelera; Shaders/ for those binned before that). Rodolfo: «me desapareció mi LUT-RA» */
+std::vector<std::string> enPapelera();
+bool sacarDePapelera(const std::string &nombre, std::string *destino, std::string *err);
 std::string carpetaPropia();   /* (v1.18) ~/.config/spatialhub/reshade */
 /* its shader and texture folders (Shaders/ and Textures/ with all their subfolders) */
 std::vector<std::string> carpetasSombreadores();

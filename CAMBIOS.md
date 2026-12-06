@@ -31,6 +31,11 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Efectos ya se abre desde el menú principal: su botón junto al título de 3D y de Juegos, y «Escritorio · Efectos» en el 3D completo. En el escritorio estaba en gris y solo lo abría la rueda del mando.
 - El botón que en la página del escritorio decía «Volver» y llevaba a los efectos de todos los juegos ahora dice «Todos los juegos».
 
+### Quitar un efecto de la lista ya no borra su archivo
+
+- Al quitar un efecto con su aspa, un segundo clic en la misma aspa mandaba su archivo .fx a la papelera de los efectos: así desapareció LUT-RA. Ahora esa fila solo ofrece **Deshacer** (vuelve a su sitio con sus valores) y quitar de una lista nunca toca archivos.
+- Borrar el archivo es un botón aparte, «Borrar archivo», que pide confirmación. Lo borrado queda en la nueva sección **Papelera de los efectos**, con **Recuperar**, que lo devuelve a su carpeta.
+
 ### La pestaña Gamepad solo con el mando
 
 - La pestaña Gamepad del hub sale solo si lo abriste con el mando (o cuando lo usas con el hub abierto), y tiene su propio icono como las demás.
