@@ -4,6 +4,7 @@
 #include "../src/launch_decision.h"
 #include "../src/neural_in_game.h"
 #include "../src/neural_plugin_ctl.h"
+#include "../src/neural_where.h"
 
 #include <cmath>
 #include <cstdio>
@@ -253,6 +254,27 @@ int main() {
       require(!loadedFrom("", came, true).known && !loadedFrom("", came, true).forge, "an environment that could not be read says nothing");
       require(!variableIs(env("XNEURAL_FORGE_ENABLE=1\nNEURAL_FORGE_ENABLE=10\n"), "NEURAL_FORGE_ENABLE", "1"), "whole names and values only");
       require(layerLogPath(603964) == "/tmp/odysseyvk-capa-" + std::to_string((long)::getuid()) + "/capa-603964.log", "the layer's log of a game");
+    }
+    // (2.7.3) where neural rendering acts, for the labels of the depth source (neural_where.h): SpatialHub's plugin when it holds the
+    // game's frames, else Neural Forge's own status, and nothing on the finished frame or when nobody works
+    {
+      using neuralwhere::At;
+      neuralswitch::Plugin none, before, after, idle;
+      before.found = before.holding = true, before.placementNow = "before";
+      after.found = after.holding = true, after.placementNow = "after";
+      idle.found = true, idle.holding = false, idle.placementNow = "before";   /* in the game, holding nothing: paused, or Neural Forge acts */
+      nfctl::Now nobody, forgeBefore, forgeAfter, forgeBoth, forgeFinished, forgePaused, forgeOff;
+      forgeBefore.acting = nfctl::Acting::BeforeDlss, forgeAfter.acting = nfctl::Acting::AfterDlss, forgeBoth.acting = nfctl::Acting::BeforeAndAfter;
+      forgeFinished.acting = nfctl::Acting::FinishedFrame, forgePaused.acting = nfctl::Acting::Paused, forgeOff.acting = nfctl::Acting::Off;
+      require(neuralwhere::decide(before, nobody) == At::Before && neuralwhere::decide(after, nobody) == At::After,
+              "SpatialHub's plugin, holding: where its status says it acts (Auto's choice and the fall to after DLSS are in that word)");
+      require(neuralwhere::decide(none, forgeBefore) == At::Before && neuralwhere::decide(none, forgeAfter) == At::After && neuralwhere::decide(none, forgeBoth) == At::Both,
+              "Neural Forge: before the upscaler, after DLSS, both");
+      require(neuralwhere::decide(none, forgeFinished) == At::Off && neuralwhere::decide(none, forgePaused) == At::Off && neuralwhere::decide(none, forgeOff) == At::Off &&
+                  neuralwhere::decide(none, nobody) == At::Off,
+              "the finished frame, a pause, the model off, nobody: the labels stay as they were");
+      require(neuralwhere::decide(idle, forgeAfter) == At::After && neuralwhere::decide(idle, nobody) == At::Off && neuralwhere::decide(before, forgeAfter) == At::Before,
+              "a plugin that holds nothing leaves it to Neural Forge; one that holds is the one that works");
     }
     require(system(("rm -rf '" + root + "'").c_str()) == 0, "cleanup");
     std::puts("test_neural_plugin: passed");

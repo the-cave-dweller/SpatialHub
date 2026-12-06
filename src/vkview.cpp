@@ -88,6 +88,7 @@
 #include "weft_profile.h"   /* (2.6.17) Weft, the viewer's own generator, in each game */
 #include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
 #include "vkui.h"
+#include "neural_where.h"   /* (2.7.3) where neural rendering acts, for the depth-source labels */
 #include "gamepad.h"   /* (1.98) the controller opens the hub with its central button */
 #include "pad_profiles.h"
 #include "pad_guide.h"
@@ -10578,8 +10579,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         hs.oemBase = red.sinRed() ? 5 : !ui.oemBaseWanted ? 2 : ui.oemBaseSource == 1 ? 1 : 3;
         if (hs.oemAsk && !layer) hs.oemAsk = false;   /* the game left with the notice up */
         const bool live = dlss && src == 1;
-        if (src != hs.depthSource || live != hs.dlssLive) ui.inputChanged = true;
-        hs.depthSource = src, hs.dlssLive = live;
+        /* (2.7.3) where neural rendering acts in this game, for the labels «DLSS» and «Nativa»: read from what a thread of its own saw
+           (neural_where.h), which looks once a second; the game's process is asked for in the block above that runs once a second too */
+        static long gamePid = 0;
+        if (ahoraT == tLayer) gamePid = layer ? depthmem::layerPid() : 0;
+        const int shownSrc = src == (int)depthmem::kOem ? hs.oemBase : src;   /* the capsule says the base's while the OEM mode is on */
+        const int neuralAt = layer && (shownSrc == 1 || shownSrc == 3) ? (int)neuralwhere::now(ui.gameKey, gamePid) : 0;
+        if (src != hs.depthSource || live != hs.dlssLive || neuralAt != hs.neuralAt) ui.inputChanged = true;
+        hs.depthSource = src, hs.dlssLive = live, hs.neuralAt = neuralAt;
         /* the keys of the pill in the middle of the screen, on opening: in (0.35 s), 3.5 s in sight, and out (1.5 s) */
         static double tOpen = -1.0;
         /* (1.98) over a video too, the edges' (where the frame generation and the hub come out); but only the first video ever (Rodolfo:

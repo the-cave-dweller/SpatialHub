@@ -1561,6 +1561,14 @@ void Hud::drawPillTool(Rect box, const Rect &icon, const char *label, const floa
   textoCabe(label, center, box.y + 27.0f, 10.5f, box.w - 6.0f, color[0], color[1], color[2], 0.95f, true);
 }
 
+/* (2.7.3) the name of the depth source, which also says where neural rendering acts when it does (State::neuralAt): for DLSS's depth
+   «Antes de DLSS · NR» or «Después de DLSS · NR», and for the game's own «Nativa · NR antes de DLSS». Unchanged when it is not at work */
+static std::string neuralSourceLabel(bool native, int at) {
+  if (at <= 0) return native ? std::string(idioma::tr("Nativa")) : std::string("DLSS");
+  if (native) return idioma::tr(at == 1 ? "Nativa · NR antes de DLSS" : at == 2 ? "Nativa · NR después de DLSS" : "Nativa · NR antes y después de DLSS");
+  return idioma::tr(at == 1 ? "Antes de DLSS · NR" : at == 2 ? "Después de DLSS · NR" : "Antes y después de DLSS · NR");
+}
+
 /* (v1.39) under the FPS box. (v1.45) while the depth is DLSS's, «DLSS», in NVIDIA's green and bold (Rodolfo: «que la solapita de
    fps muestre cuando corre el DLSS, en texto verde NVIDIA en negritas»). (v1.69) the word alone and centred: the arrow that opened
    the frame generation menu was next to it (Rodolfo: «quita la flechita, en el de juegos, deja la palabra DLSS solo centrala») */
@@ -1569,7 +1577,7 @@ void Hud::drawFpsHint(bool edge) {
   if (c.w <= 0.0f || !st_.dlssLive || st_.fpsModo == 3) return;
   const int font = fuente_;
   fuente_ = hayBarlow_ ? 2 : 0;
-  const std::string label = "DLSS";
+  const std::string label = neuralSourceLabel(false, st_.neuralAt);
   const float size = 9.0f, tw = textWidth(label, size), w = tw + 14.0f;
   const float x = c.x + 0.5f * (c.w - (edge ? 8.0f : 0.0f) - w), y = c.y + c.h - 3.0f;   /* 8 of the box are off the screen */
   mask9({x, y, w, 14.0f}, 1, 6.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
@@ -1996,7 +2004,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     }
   if (filas.empty()) return;
   /* (v1.18) «Nativa»: the game's own depth (its buffer, or the one it gives DLSS). Before, it said «DLSS» */
-  const std::string titulo = dlss ? std::string(idioma::tr("Nativa"))
+  const std::string titulo = dlss ? neuralSourceLabel(true, st_.neuralAt)
                              : (st_.fpsModo == 0 && cuenta ? std::string("MAKO")
                                                            : st_.fpsModo == 2 && st_.pastilla2D
                                                                  ? std::string("ShaderHub")   /* (v1.27) there is no model there */
@@ -3250,9 +3258,11 @@ void Hud::begin(int w, int h, float altoLogico) {
     /* (v1.45) over a game with the layer, the capsule says where the depth comes from */
     const bool oemMode = st_.depthSource == depthmem::kOem;   /* (v1.48) on: the capsule says what it goes back to */
     const int shownSource = oemMode ? st_.oemBase : st_.depthSource;
-    const char *nFuente = shownSource == 1 ? "DLSS" : shownSource == 3 ? idioma::tr("Nativa") : shownSource == 5 ? nRendModo : nNeural;
+    /* (2.7.3) and, where neural rendering is at work in the game, where it acts */
+    const std::string nFuente = shownSource == 1 ? neuralSourceLabel(false, st_.neuralAt) : shownSource == 3 ? neuralSourceLabel(true, st_.neuralAt)
+                                : shownSource == 5 ? std::string(nRendModo) : std::string(nNeural);
     const float wModo = std::max({28.0f, textWidth(nNeural, 13.0f), textWidth(nRendModo, 13.0f),
-                                  st_.depthSource > 0 ? std::max(textWidth(idioma::tr("Nativa"), 13.0f), textWidth("DLSS", 13.0f)) : 0.0f});
+                                  st_.depthSource > 0 ? std::max({textWidth(idioma::tr("Nativa"), 13.0f), textWidth("DLSS", 13.0f), textWidth(nFuente, 13.0f)}) : 0.0f});
     const float anchoModo = hubConv ? 4.0f + 26.0f + 10.0f + wModo + 14.0f : 0.0f;
     const bool conOem = hubConv && st_.oemPill;
     const float anchoOem = conOem ? textWidth("OEM", 13.0f) + 30.0f : 0.0f;
@@ -3348,7 +3358,7 @@ void Hud::begin(int w, int h, float altoLogico) {
       const Rect bolaM{pillModo_.x + 4.0f + pm * (pillModo_.w - 8.0f - 26.0f), pillModo_.y + 3.0f, 26.0f, 26.0f};
       mask9(bolaM, 0, 4.0f, 0.97f, 0.97f, 0.99f, 1.0f);
       icono({bolaM.x + 4.0f, bolaM.y + 4.0f, 18.0f, 18.0f}, rend ? icoRayo_ : icoChip_, c[0] * 0.85f, c[1] * 0.85f, c[2] * 0.85f, 1.0f);
-      const char *nombreModo = rend ? nRendModo : nFuente;
+      const std::string nombreModo = rend ? std::string(nRendModo) : nFuente;
       const float huecoM = wModo - textWidth(nombreModo, 13.0f);
       const float xtM = (rend ? pillModo_.x + 14.0f : pillModo_.x + 4.0f + 26.0f + 10.0f) + 0.5f * huecoM;
       text(nombreModo, xtM, pillModo_.y + 8.0f, 13.0f, 0.08f, 0.09f, 0.11f, 1.0f);

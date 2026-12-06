@@ -516,6 +516,9 @@ public:
     };
     MakoOffer makoOffer;
     bool dlssLive = false;
+    /* (2.7.3) where neural rendering acts in the game: the depth-source labels («DLSS», «Nativa») say it when it does. 0 it is not at
+       work (or it is on the finished frame) · 1 before DLSS · 2 after DLSS · 3 on both sides (neural_where.h) */
+    int neuralAt = 0;
     int preajuste = -1;
     bool menuRendimiento = false;
     /* the normal mode's automatic Focus (experimental branch): the «AI» chip's button on the pill. `focoVisible` shows it

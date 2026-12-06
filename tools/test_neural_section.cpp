@@ -1085,6 +1085,60 @@ int main() {
     check(apply("efx:tab", 1, 0, true) && st.subPage == 1, "the page as it was");
   }
 
+  // (2.7.3) THE DEPTH SOURCE'S LABELS say where neural rendering acts when it does (vkui.cpp, neuralSourceLabel; neural_where.h finds out):
+  // the pill's capsule («DLSS», «Nativa») and the FPS box's title and the word under it. The pill grows to hold the label and stays on
+  // the screen; with it off, today's words
+  {
+    Hud shell;
+    check(shell.buildAtlas(&error), error);
+    shell.animaciones(false);
+    const int width = 1920, height = 1080;
+    const auto look = [&](Hud &h, const std::string &suffix) {
+      const char *png = std::getenv("NEURAL_SECTION_RENDER");
+      if (!png) return;
+      h.begin(width, height);
+      std::vector<float> pixels;
+      h.pintarCpu(0, 0, width, height, pixels);
+      std::vector<uint8_t> rgba(pixels.size());
+      for (size_t i = 0; i < pixels.size(); ++i) {
+        const float a = pixels[(i / 4) * 4 + 3];
+        const float value = (i % 4 == 3 || a < .0001f) ? pixels[i] : pixels[i] / a;
+        rgba[i] = static_cast<uint8_t>(std::lround(255 * std::clamp(value, 0.0f, 1.0f)));
+      }
+      std::string path = png;
+      path.insert(path.rfind('.'), suffix);
+      check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render " + suffix);
+    };
+    auto &ss = shell.state();
+    ss.overlayOn = true, ss.weaveOn = true, ss.depthSource = 1, ss.dlssLive = true;
+    const auto pillWidth = [&](int source, int at) {
+      ss.depthSource = source, ss.neuralAt = at;
+      shell.begin(width, height);
+      return shell.panelW();
+    };
+    for (const int source : {1, 3}) {
+      const float plain = pillWidth(source, 0);
+      check(plain > 300.0f, "the pill is drawn: " + std::to_string(plain));
+      for (const int at : {1, 2, 3}) {
+        const float wide = pillWidth(source, at);
+        check(wide > plain && wide <= (float)width - 48.0f, std::string("the pill holds the label of ") + (source == 1 ? "DLSS" : "the native depth") + " with neural rendering " +
+                                                                  std::to_string(at) + ": " + std::to_string(plain) + " → " + std::to_string(wide));
+      }
+    }
+    check(pillWidth(1, 0) == pillWidth(1, 0) && pillWidth(2, 1) == pillWidth(2, 0), "off, or the depth of the network, nothing changes: Neural | Rendimiento's own words");
+    // the capsule, in the four cases that are the ones asked for
+    ss.depthSource = 1, ss.neuralAt = 1, look(shell, "-label-pill-dlss-before");
+    ss.depthSource = 1, ss.neuralAt = 2, look(shell, "-label-pill-dlss-after");
+    ss.depthSource = 3, ss.neuralAt = 1, look(shell, "-label-pill-native-before");
+    ss.depthSource = 3, ss.neuralAt = 2, look(shell, "-label-pill-native-after");
+    ss.depthSource = 1, ss.neuralAt = 0, look(shell, "-label-pill-dlss-plain");
+    // the FPS box, with the pill hidden: its title and the word under it
+    ss.overlayOn = false, ss.fpsModo = 1, ss.fpsJuego = 118.0f, ss.fpsCapa = 59.0f, ss.dlssLive = true, ss.depthSource = 1;
+    ss.neuralAt = 0, look(shell, "-label-fps-plain");
+    ss.neuralAt = 1, look(shell, "-label-fps-before");
+    ss.neuralAt = 2, look(shell, "-label-fps-after");
+  }
+
   // (2.7.1) the column over a running game, each place to run in it: the rows, and the preview's line with its handle
   if (const char *png = std::getenv("NEURAL_SECTION_RENDER")) {
     const int width = 1920, height = 1080;
