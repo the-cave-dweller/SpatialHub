@@ -135,6 +135,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
   int best = -1;
   int bestScore = -1;
   std::string why;
+  std::vector<std::string> addresses(n);   /* (2.6.20) each one's PCI address, to say which was taken (pci()) */
   for (uint32_t i = 0; i < n; i++) {
     VkPhysicalDeviceProperties p{};
     vkGetPhysicalDeviceProperties(devs[i], &p);
@@ -175,6 +176,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
       std::snprintf(b, sizeof b, "%04x:%02x:%02x.%x", bus.pciDomain, bus.pciBus, bus.pciDevice, bus.pciFunction);
       pci = b;
     }
+    addresses[i] = pci;
     const bool delMonitor = !pciPreferida.empty() && pci == pciPreferida;
     if (delMonitor) score += 16;
     if (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) score += 4;
@@ -196,6 +198,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     return false;
   }
   phys_ = devs[best];
+  pci_ = addresses[(size_t)best];
   VkPhysicalDeviceProperties pp{};
   vkGetPhysicalDeviceProperties(phys_, &pp);
   devName_ = pp.deviceName;

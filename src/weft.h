@@ -122,9 +122,12 @@ public:
      1 (and the pyramid down to the level the flow stops at, which is what recordGenerate reads): the card that holds the
      frames does it, and its lumaImage(newest) is what crosses. recordFlow is the rest (passes 2 to 5), from the luminance of
      both frames to flowImage. On the card with the frames it is also what is done when the other card's flow does not come:
-     `olderToo` then rebuilds the previous frame's pyramid, which was left at its luminance alone */
+     the previous frame's pyramid, left at its luminance when its flow came from the other card, is then built too (deep_
+     says which are) */
   void recordLuma(VkCommandBuffer cb, int newest);
-  void recordFlow(VkCommandBuffer cb, int newest, bool olderToo = false);
+  void recordFlow(VkCommandBuffer cb, int newest);
+  /* a frame's luminance was written from outside (an upload into lumaImage): its pyramid is to be built again */
+  void lumaWritten(int k) { deep_[k & 1] = false; }
   /* gives its images their layout, the first time: for a caller that writes to one of them (an upload) before recording
      anything else. recordLuma and recordFlow do it by themselves */
   void recordFirst(VkCommandBuffer cb);
@@ -180,6 +183,7 @@ private:
   int w_ = 0, h_ = 0, flowW_ = 0, flowH_ = 0, depthW_ = 0, depthH_ = 0;
   bool fresh_ = true;   /* its images have not been given their layout yet */
   bool built_ = false;  /* init went through */
+  bool deep_[2] = {false, false};   /* each frame's pyramid is built below what recordLuma leaves (recordFlow did it) */
   Texture ahead_;       /* the waiting frame's luminance (addAhead) */
   VkDescriptorSet aheadSet_ = VK_NULL_HANDLE;
   std::vector<VkExtent2D> sizes_;           /* of each pyramid level */

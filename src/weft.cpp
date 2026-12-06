@@ -262,7 +262,7 @@ void Weft::destroy() {
   }
   for (int i = 0; i < kPasses; i++) pipelines_[i] = VK_NULL_HANDLE, modules_[i] = VK_NULL_HANDLE;
   offsets_ = weights_ = ahead_ = Texture{};
-  aheadSet_ = VK_NULL_HANDLE, built_ = false;
+  aheadSet_ = VK_NULL_HANDLE, built_ = false, deep_[0] = deep_[1] = false;
   flowLast_ = VK_NULL_HANDLE;
   pool_ = VK_NULL_HANDLE, pipelineLayout_ = VK_NULL_HANDLE, layout_ = VK_NULL_HANDLE, sampler_ = VK_NULL_HANDLE;
   device_ = VK_NULL_HANDLE, phys_ = VK_NULL_HANDLE;
@@ -323,6 +323,7 @@ void Weft::recordLuma(VkCommandBuffer cb, int newest) {
   }
   /* down to the level the flow stops at: recordGenerate reads both frames there */
   for (int l = 1; l <= last; l++) recordDown(cb, k, l);
+  deep_[k] = false;
 }
 
 void Weft::recordAheadLuma(VkCommandBuffer cb) {
@@ -334,7 +335,7 @@ void Weft::recordAheadLuma(VkCommandBuffer cb) {
   run(cb, kLuma, aheadSet_, p);
 }
 
-void Weft::recordFlow(VkCommandBuffer cb, int newest, bool olderToo) {
+void Weft::recordFlow(VkCommandBuffer cb, int newest) {
   if (!ready()) return;
   const int k = newest & 1;
   recordFirst(cb);
@@ -347,10 +348,14 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest, bool olderToo) {
     return p;
   };
   /* the rest of the newest frame's pyramid: recordLuma left it at the level the flow stops at; on the card without the
-     frames, where the luminance came by upload, all of it. And the older frame's, when it was left at its luminance */
-  for (int l = options_.analysisOnly ? 1 : last + 1; l < count; l++) recordDown(cb, k, l);
-  if (olderToo)
-    for (int l = options_.analysisOnly ? 1 : last + 1; l < count; l++) recordDown(cb, 1 - k, l);
+     frames, where the luminance came by upload, all of it. And the older frame's, if no flow was measured here when it
+     was the newest (the other card's came, or none was asked for): it was left at its luminance */
+  for (int side = 0; side < 2; side++) {
+    const int which = side == 0 ? k : 1 - k;
+    if (side == 1 && deep_[which]) continue;
+    for (int l = options_.analysisOnly ? 1 : last + 1; l < count; l++) recordDown(cb, which, l);
+    deep_[which] = true;
+  }
   const float smoothness = 0.004f;
   /* the median and then the filling of one level: the level's flow, for the next level, the polish or the generated frames */
   auto settle = [&](int l) {

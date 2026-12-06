@@ -1,0 +1,149 @@
+#pragma once
+/* weft_remote.h — (2.6.20) Weft's analysis on another card: the «Weft» option of the Offload section (offload.h).
+   Rodolfo: «que en ambos casos unicamente se corran en la tarjeta opuesta a la que hace el render actual, asi se puede tener
+   el juego corriendo a full frame sin cortarlo a la mitad», with his rule: only the card the monitor hangs from presents, the
+   other one only computes and hands its result over once, and nothing goes back.
+
+   What crosses, and why this and not the frames. Two cards share no image (an opaque handle needs the same device), so a
+   crossing is a read-back into ordinary memory on one card's link and an upload on the other's. A whole 3840x2160 frame is
+   33.2 MB: 5 ms on a PCIe 4.0 x4 link, and the upload of every generated frame would cost the display card about what
+   composing it there does. So no frame crosses, in either direction:
+
+       display card (the viewer's device)                        the other card (a second device, this class's)
+       real frame → luminance, 960x540 R16F  ──── 1.0 MB ────→   pyramid, block matching, medians, filling (Weft::recordFlow)
+       project + compose + weave + present   ←─── 4.1 MB ─────   the flow, 960x540 RGBA16F, once
+
+   The display card keeps pass 1 (it has the frame) and passes 6 and 7 (the generated frame, from the two real frames it
+   already holds); the search, which is where Weft's time goes, is the other card's. By the links' arithmetic the two
+   crossings add about 1 ms to a real frame between a PCIe 4.0 x16 card and a 4.0 x4 one (offload::weftCrossingMs), against
+   6.2 ms for one frame; the other card's own work and the two waits are on top. NOT MEASURED on the cards: it was written
+   with a Full 3D session running, when no test goes on them. What was run is this very path on the CPU driver, with the
+   second device on the same one (tools/weft_test.cpp, `offload`): the flow that comes back gives the same pictures.
+
+   How. `open` only makes what lives on the viewer's device and starts a thread; the thread opens the other card (a Vulkan
+   instance and device of its own, which takes a moment the viewer's loop must not wait for), and from then on it is the only
+   one that touches it. Until it is up, and whenever its flow does not come, the viewer's own Weft measures the flow itself
+   (it is a whole Weft: it only skips the search while the other card answers), so nothing here can stop the picture.
+     send      the luminance of a real frame, read back on the viewer's queue (a small submission of its own, after the one
+               that made it) and handed to the thread: 0 if no flow will come of it (the first frame, a gap, no room)
+     wait      whether that frame's flow is in ordinary memory yet, waiting for it up to a limit
+     receive   its upload into the viewer's flow image, on the viewer's queue, before whatever generates from it
+   The other card keeps each frame's luminance in turn, like the viewer's Weft: a flow is only good if the frame before it
+   went there too, which is checked here before a flow is promised. */
+#include "vkdev.h"
+#include "weft.h"
+
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <mutex>
+#include <string>
+#include <thread>
+
+class WeftRemote {
+public:
+  enum class State { Ready, Late, Lost };
+  /* smoothed, in milliseconds: the whole way from `send` to the flow in ordinary memory, and its two parts */
+  struct Figures {
+    double total = 0.0;   /* what a real frame's flow takes to be back */
+    double here = 0.0;    /* the display card's part: its queue and the luminance's read-back */
+    double there = 0.0;   /* the other card's: the upload, the analysis and the flow's read-back */
+    long done = 0, lost = 0;
+  };
+
+  WeftRemote() = default;
+  ~WeftRemote() { close(false); }
+  WeftRemote(const WeftRemote &) = delete;
+  WeftRemote &operator=(const WeftRemote &) = delete;
+
+  /* `here`: the viewer's device. `local`: its Weft, already made (the sizes are its). `pciThere`: the other card.
+     `index` >= 0 (the test): that Vulkan device by its number, whatever its address */
+  bool open(VkDev &here, const Weft &local, const std::string &pciThere, int w, int h, const Weft::Options &options, std::string *err,
+            int index = -1);
+  /* `deviceAlive`: the viewer's device is still there (its side is destroyed; if not, only forgotten) */
+  void close(bool deviceAlive = true);
+  bool opened() const { return here_ != nullptr; }
+  /* the other card is up. False while it is still being opened and once it has failed: the analysis stays on the viewer's */
+  bool working() const { return up_.load(); }
+  /* it could not be opened or it stopped: true once, with the reason */
+  bool failed(std::string *why);
+  /* the other card's name, once it is up */
+  std::string cardName() const;
+
+  /* ---- the viewer's thread ---- */
+  /* a real frame's luminance (`luma`, in GENERAL, made by a command buffer already submitted) into slot `slot` of the other
+     card. The ticket of its flow, or 0 when none will come: whoever calls measures that flow itself */
+  uint64_t send(VkImage luma, int slot);
+  State wait(uint64_t ticket, double waitMs);
+  /* the flow of a ticket that is Ready into `flow` (in GENERAL); submitted on the viewer's queue. The ticket is spent */
+  bool receive(uint64_t ticket, VkImage flow);
+  /* that flow is not wanted any more */
+  void forget(uint64_t ticket);
+  /* a real frame that is not sent (its flow is measured on the viewer's card): it counts all the same, so that the next one
+     that goes knows the other card missed one */
+  void skip() { sequence_++; }
+  Figures figures() const;
+
+private:
+  enum class Stage { Free, Queued, Working, Ready, Lost };
+  struct Buffer {
+    VkBuffer buffer = VK_NULL_HANDLE;
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    void *mapped = nullptr;
+  };
+  struct Job {
+    /* on the viewer's device */
+    Buffer luma, flow;   /* the luminance read back, and the flow to upload */
+    VkCommandBuffer sendCb = VK_NULL_HANDLE, receiveCb = VK_NULL_HANDLE;
+    VkFence sent = VK_NULL_HANDLE, received = VK_NULL_HANDLE;
+    /* under mutex_ */
+    Stage stage = Stage::Free;
+    uint64_t ticket = 0, sequence = 0;
+    int slot = 0;
+    bool good = false;     /* the frame before it went too: a flow can be measured (decided when it is sent) */
+    bool wanted = false;   /* and somebody still waits for that flow */
+    double began = 0.0;
+  };
+  static constexpr int kJobs = 4;
+
+  static bool makeBuffer(VkDev &dev, VkDeviceSize size, VkBufferUsageFlags usage, Buffer &out, std::string *err);
+  static void dropBuffer(VkDevice device, Buffer &b);
+  void run();
+  bool openThere(std::string *err);
+  void closeThere();
+  bool work(Job &job, bool good, double *hereMs, double *thereMs);
+  void broke(const std::string &why);
+  Job *byTicket(uint64_t ticket);
+
+  VkDev *here_ = nullptr;
+  std::string pciThere_;
+  int index_ = -1, w_ = 0, h_ = 0;
+  Weft::Options options_;
+  int lumaW_ = 0, lumaH_ = 0, flowW_ = 0, flowH_ = 0;
+  VkDeviceSize lumaBytes_ = 0, flowBytes_ = 0;
+  VkCommandPool poolHere_ = VK_NULL_HANDLE;
+  Job jobs_[kJobs];
+  /* the viewer's thread only */
+  uint64_t sequence_ = 0, tickets_ = 0;
+  uint64_t lastQueued_ = 0;   /* the sequence of the last frame that went (0 = none yet) */
+  int lastSlot_ = -1;
+
+  std::thread thread_;
+  mutable std::mutex mutex_;
+  std::condition_variable wake_, done_;
+  std::deque<int> queue_;
+  bool stop_ = false;
+  std::atomic<bool> up_{false};
+  bool failed_ = false, failureTold_ = false;
+  std::string failure_, cardName_;
+  Figures figures_;
+
+  /* the thread's own: the other card */
+  VkDev there_;
+  Weft weftThere_;
+  Buffer lumaThere_, flowThere_;
+  VkCommandPool poolThere_ = VK_NULL_HANDLE;
+  VkCommandBuffer cbThere_ = VK_NULL_HANDLE;
+  VkFence fenceThere_ = VK_NULL_HANDLE;
+};

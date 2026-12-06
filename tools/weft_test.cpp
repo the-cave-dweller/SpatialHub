@@ -16,6 +16,11 @@
          FgVideo with Weft as the viewer drives it (src/fgvideo.h), on a device made by VkDev with no window: first in batches
          (x2: the frame halfway, against the true one), then filling to the refresh of a screen of HZ (75) from a source of FPS
          (30): the frame FgVideo gives for every refresh, against the drawn scene at that very moment
+     weft_test offload WIDTH HEIGHT [HZ FPS]
+         (2.6.20) the same drive with Weft's analysis on another card (src/weft_remote.h): each real frame's luminance goes to a
+         second Vulkan device and its flow comes back. The frames FgVideo gives must be the ones it gives with the analysis on
+         its own card, both when every flow is waited for and when none comes in time (it is then measured here). CARD2=name
+         picks the second card; without it, a second device on the same card, which is how it runs on the CPU driver
      weft_test profile
          no card: what is kept of Weft in each game (src/weft_profile.h) is written and read back in the HOME given (a temporary
          one), and the launcher's question, whether MAKO stays out of a game, answers by the model alone
@@ -42,6 +47,9 @@
 #include "../src/fgvideo.h"
 #include "../src/weft_profile.h"
 #include "../src/launch_decision.h"
+#include "../src/offload.h"
+
+#include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
@@ -687,7 +695,7 @@ int pacing() {
 }
 
 /* ---- FgVideo with Weft, as the viewer drives it ---- */
-int viewer(int w, int h, double hz, double fps) {
+int viewer(int w, int h, double hz, double fps, bool offload = false) {
   VkDev dev;
   std::string err;
   if (!dev.init({}, &err) || !dev.createDevice({}, VK_NULL_HANDLE, &err)) die("VkDev: " + err);
@@ -720,9 +728,15 @@ int viewer(int w, int h, double hz, double fps) {
   };
   auto get = [&](VkImage image) {
     begin(g);
+    /* after whatever FgVideo's buffers wrote to it, and readable again for them (the validation layer's synchronization
+       check, run on the CPU driver, flagged this copy without it) */
+    VkImageMemoryBarrier pre = barrier(image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
     VkBufferImageCopy c{};
     c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
     vkCmdCopyImageToBuffer(g.cb, image, VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    VkImageMemoryBarrier post = barrier(image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
     finish(g);
     Frame out((size_t)w * h * 4);
     std::memcpy(out.data(), stage.bytes, out.size());
@@ -731,8 +745,23 @@ int viewer(int w, int h, double hz, double fps) {
   VkImg real;
   real.img = source.image, real.view = source.view, real.w = w, real.h = h;
   bool bad = false;
-  {   /* in batches, x2: each real frame is two steps of the scene on, and the generated one must be the step between */
+  /* `other` >= 0: Weft's analysis on that Vulkan device (FgVideo::offloadTo), which is waited for before the first frame so
+     that every pair's flow is the other card's. `kept`: every frame FgVideo gave, to compare two runs */
+  struct Sent {
+    long used = 0, late = 0;
+    WeftRemote::Figures figures;
+  };
+  auto ready = [&](FgVideo &fg, int other, bool fill) {
+    if (other < 0) return;
+    fg.offloadTo(std::string(), other);
+    if (!fg.preparar(dev, w, h, 2, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft, fill)) die("FgVideo: " + err);
+    for (int i = 0; i < 3000 && !fg.offloadWorking(); i++) usleep(10000);
+    if (!fg.offloadWorking()) die("the other card did not come up in 30 s");
+  };
+  auto batches = [&](int other, std::vector<Frame> *kept, Sent *sent) {
+    /* in batches, x2: each real frame is two steps of the scene on, and the generated one must be the step between */
     FgVideo fg;
+    ready(fg, other, false);
     const double interval = 1.0 / 30.0;
     double worst = 99.0;
     for (int j = 0; j < 6; j++) {
@@ -743,17 +772,25 @@ int viewer(int w, int h, double hz, double fps) {
       const VkImageView first = fg.vista(now, &changed), then = fg.vista(now + 0.6 * interval, &changed);
       if (j == 0) continue;
       if (!first || then) die("FgVideo: the batch is not a generated frame and then the real one");
-      worst = std::min(worst, psnr(get(fg.imagenDe(first)), scene(w, h, 2.0f * j - 1.0f)));
+      const Frame made = get(fg.imagenDe(first));
+      worst = std::min(worst, psnr(made, scene(w, h, 2.0f * j - 1.0f)));
+      if (kept) kept->push_back(made);
     }
-    std::printf("FgVideo + Weft in batches (x2): the generated frame against the true one, worst of 5: PSNR %.2f dB%s\n", worst, worst < 27.0 ? "  FAILED" : "");
-    bad = bad || worst < 27.0;   /* a plain blend of this scene is 25 to 26 dB: under 27 it is not the frame between */
+    if (sent) sent->used = fg.offloadUsed(), sent->late = fg.offloadLate(), sent->figures = fg.offloadFigures();
     fg.cerrar();
-  }
-  {   /* filling to the refresh: a turn per refresh, the real frames as they come, and each refresh's frame against the scene there */
+    return worst;
+  };
+  struct Filled {
+    long frames = 0, stale = 0, generated = 0;
+    double worst = 99.0, sum = 0.0, cost = 0.0;
+  };
+  auto filling = [&](int other, std::vector<Frame> *kept, Sent *sent) {
+    /* filling to the refresh: a turn per refresh, the real frames as they come, and each refresh's frame against the scene there */
     FgVideo fg;
+    ready(fg, other, true);
     const double interval = 1.0 / fps, refresh = 1.0 / hz;
-    long taken = 0, frames = 0, generated = 0, stale = 0;
-    double worst = 99.0, sum = 0.0;
+    long taken = 0;
+    Filled r;
     for (long tick = 1; tick < (long)(1.6 * hz); tick++) {
       const double now = 20.0 + (double)tick * refresh + 0.0003;
       while ((double)(taken + 1) * interval <= now - 20.0) {
@@ -766,28 +803,100 @@ int viewer(int w, int h, double hz, double fps) {
       const VkImageView view = fg.vistaRefresh(now, hz, &changed);
       if (now - 20.0 < 1.0) continue;   /* the two clocks, settling */
       if (!view || !changed) {
-        stale++;
+        r.stale++;
         continue;
       }
-      const double p = psnr(get(fg.imagenDe(view)), scene(w, h, 2.0f * (float)fg.fillPlace()));
-      frames++, sum += p, worst = std::min(worst, p);
+      const Frame made = get(fg.imagenDe(view));
+      const double p = psnr(made, scene(w, h, 2.0f * (float)fg.fillPlace()));
+      r.frames++, r.sum += p, r.worst = std::min(r.worst, p);
+      if (kept) kept->push_back(made);
     }
-    generated = fg.generados();
-    const bool failed = stale > 0 || frames < (long)(0.55 * hz) || worst < 28.0;
+    r.generated = fg.generados(), r.cost = fg.costMs();
+    if (sent) sent->used = fg.offloadUsed(), sent->late = fg.offloadLate(), sent->figures = fg.offloadFigures();
+    fg.cerrar();
+    return r;
+  };
+  if (!offload) {
+    const double worst = batches(-1, nullptr, nullptr);
+    std::printf("FgVideo + Weft in batches (x2): the generated frame against the true one, worst of 5: PSNR %.2f dB%s\n", worst, worst < 27.0 ? "  FAILED" : "");
+    bad = bad || worst < 27.0;   /* a plain blend of this scene is 25 to 26 dB: under 27 it is not the frame between */
+    const Filled r = filling(-1, nullptr, nullptr);
+    const bool failed = r.stale > 0 || r.frames < (long)(0.55 * hz) || r.worst < 28.0;
     std::printf("FgVideo + Weft filling %.1f fps to %.1f Hz: %ld refreshes, %ld without a frame of their own, %ld generated in all; each against the scene at "
                 "its moment: PSNR mean %.2f dB, worst %.2f%s\n",
-                fps, hz, frames, stale, generated, frames ? sum / (double)frames : 0.0, worst, failed ? "  FAILED" : "");
+                fps, hz, r.frames, r.stale, r.generated, r.frames ? r.sum / (double)r.frames : 0.0, r.worst, failed ? "  FAILED" : "");
     /* what the menu's «Ahora» says each generated frame costs, by the card's own clock */
-    std::printf("FgVideo + Weft: the card takes %.2f ms per generated frame (FgVideo::costMs; 0 = this queue gives no timestamps)\n", fg.costMs());
+    std::printf("FgVideo + Weft: the card takes %.2f ms per generated frame (FgVideo::costMs; 0 = this queue gives no timestamps)\n", r.cost);
     bad = bad || failed;
-    fg.cerrar();
+  } else {
+    /* (2.6.20) the same two drives three times: with the analysis here; with it on the other device and every flow waited for
+       (ODYSSEYVK_OFFLOAD_WAIT_MS, long); and with no wait at all, so that every flow comes late and is measured here instead.
+       The frames must be the same ones each time: a flow that crossed is the flow, and a late one costs work, not the picture */
+    uint32_t count = 0;
+    vkEnumeratePhysicalDevices(dev.instance(), &count, nullptr);
+    std::vector<VkPhysicalDevice> cards(count);
+    vkEnumeratePhysicalDevices(dev.instance(), &count, cards.data());
+    int other = -1;
+    const char *wanted = std::getenv("CARD2");
+    for (uint32_t i = 0; i < count; i++) {
+      VkPhysicalDeviceProperties p{};
+      vkGetPhysicalDeviceProperties(cards[i], &p);
+      if (wanted && *wanted ? std::strstr(p.deviceName, wanted) != nullptr : cards[i] == dev.phys()) other = (int)i;
+    }
+    if (other < 0) die("CARD2: no card with that in its name");
+    {
+      VkPhysicalDeviceProperties p{};
+      vkGetPhysicalDeviceProperties(cards[(size_t)other], &p);
+      std::printf("the analysis goes to: %s%s\n", p.deviceName, cards[(size_t)other] == dev.phys() ? " (the same card, through a second device: CARD2=name picks another)" : "");
+    }
+    int aw = 0, ah = 0;
+    offload::analysisSize(w, h, &aw, &ah);
+    auto alike = [&](const std::vector<Frame> &a, const std::vector<Frame> &b, const char *what) {
+      double least = 99.0;
+      for (size_t i = 0; i < a.size() && i < b.size(); i++) least = std::min(least, psnr(a[i], b[i]));
+      const bool failed = a.size() != b.size() || a.empty() || least < 50.0;
+      std::printf("  %s: %zu frames against %zu, the least alike at %.2f dB%s\n", what, b.size(), a.size(), least, failed ? "  FAILED" : "");
+      bad = bad || failed;
+    };
+    std::vector<Frame> here, there, late;
+    Sent sent, none;
+    const double worstHere = batches(-1, &here, nullptr);
+    setenv("ODYSSEYVK_OFFLOAD_WAIT_MS", "60000", 1);
+    const double worstThere = batches(other, &there, &sent);
+    setenv("ODYSSEYVK_OFFLOAD_WAIT_MS", "0", 1);
+    batches(other, &late, &none);
+    std::printf("in batches (x2): %.2f dB with the analysis here, %.2f dB with it there; %ld flows came from there and %ld did not (of 5)%s\n", worstHere,
+                worstThere, sent.used, sent.late, sent.used != 5 || sent.late != 0 || worstThere < 27.0 ? "  FAILED" : "");
+    std::printf("  a flow takes %.1f ms to be back: %.1f on this card and %.1f there (on the CPU driver these are not the cards' times)\n", sent.figures.total,
+                sent.figures.here, sent.figures.there);
+    bad = bad || sent.used != 5 || sent.late != 0 || worstThere < 27.0;
+    alike(here, there, "with the analysis there");
+    alike(here, late, "with every flow late (measured here instead)");
+    if (none.used != 0 || none.late < 1) std::printf("  with no wait, %ld flows still came and %ld were late  FAILED\n", none.used, none.late), bad = true;
+
+    here.clear(), there.clear(), late.clear();
+    sent = Sent{}, none = Sent{};
+    const Filled fillHere = filling(-1, &here, nullptr);
+    setenv("ODYSSEYVK_OFFLOAD_WAIT_MS", "60000", 1);
+    const Filled fillThere = filling(other, &there, &sent);
+    setenv("ODYSSEYVK_OFFLOAD_WAIT_MS", "0", 1);
+    filling(other, &late, &none);
+    unsetenv("ODYSSEYVK_OFFLOAD_WAIT_MS");
+    const bool fillFailed = fillThere.stale > 0 || fillThere.worst < 28.0 || sent.used < 1 || sent.late != 0;
+    std::printf("filling %.1f fps to %.1f Hz: worst %.2f dB here, %.2f dB there; %ld flows came from there and %ld did not%s\n", fps, hz, fillHere.worst,
+                fillThere.worst, sent.used, sent.late, fillFailed ? "  FAILED" : "");
+    bad = bad || fillFailed;
+    alike(here, there, "with the analysis there");
+    alike(here, late, "with every flow late (measured here instead)");
+    std::printf("what crosses for a %dx%d frame: %.2f MB of luminance out and %.2f MB of flow back (%dx%d), against %.2f MB for the frame\n", w, h,
+                offload::weftBytesOut(w, h) / 1e6, offload::weftBytesBack(w, h) / 1e6, aw, ah, offload::pictureBytes(w, h) / 1e6);
   }
   vkDeviceWaitIdle(g.device);
   vkUnmapMemory(g.device, stage.memory);
   vkDestroyBuffer(g.device, stage.buffer, nullptr), vkFreeMemory(g.device, stage.memory, nullptr);
   vkDestroyImageView(g.device, source.view, nullptr), vkDestroyImage(g.device, source.image, nullptr), vkFreeMemory(g.device, source.memory, nullptr);
   vkDestroyFence(g.device, g.fence, nullptr), vkDestroyCommandPool(g.device, g.pool, nullptr);
-  std::printf(bad ? "viewer: FAILED\n" : "viewer: ok\n");
+  std::printf(bad ? "%s: FAILED\n" : "%s: ok\n", offload ? "offload" : "viewer");
   return bad ? 1 : 0;
 }
 /* what the viewer's generation does over what is under it (fgpacing::route). Its input has no depth source in it: the cases
@@ -959,7 +1068,8 @@ int main(int argc, char **argv) {
     std::printf("profile (%s): %s\n", weftprofile::path().c_str(), ok ? "ok" : "FAILED");
     return ok ? 0 : 1;
   }
-  if (mode == "viewer" && argc >= 4) return viewer(std::atoi(argv[2]), std::atoi(argv[3]), argc > 4 ? std::atof(argv[4]) : 75.0, argc > 5 ? std::atof(argv[5]) : 30.0);
+  if ((mode == "viewer" || mode == "offload") && argc >= 4)
+    return viewer(std::atoi(argv[2]), std::atoi(argv[3]), argc > 4 ? std::atof(argv[4]) : 75.0, argc > 5 ? std::atof(argv[5]) : 30.0, mode == "offload");
   if (mode == "png" && argc >= 5) {
     const int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
     for (int i = 4; i < argc; i++) {

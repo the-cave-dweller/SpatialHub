@@ -25,11 +25,19 @@
    the viewer's own device and queue. No host, no exported memory and no semaphore: the real frame is copied to one of two
    images of ours, the analysis and the generated frames are recorded in the same command buffer and copied to the ring,
    and whatever is drawn later on the queue comes after them. With Weft it also runs over games (weft_profile.h), since it
-   needs nothing inside them. The moments each frame is shown at are in fg_pacing.h, for both engines. */
+   needs nothing inside them. The moments each frame is shown at are in fg_pacing.h, for both engines.
+
+   (2.6.20) Weft's analysis on another card (offloadTo; weft_remote.h, offload.h): the real frame's luminance goes there when
+   the frame is taken and the flow comes back once, and this card only projects it and composes. In batches the generated
+   frames are then made when the first of them is shown (bring), waiting a little for the flow like MAKO FG's are waited
+   for; filling to the refresh, a frame's luminance goes when it ARRIVES, while it waits its turn, so its flow is here
+   before its pair is the engine's and nothing is waited for. A flow that does not come in time is measured here instead,
+   in the same command buffer: the picture is the same, only this card's work is not spared that time. */
 #include "vkdev.h"
 #include "frame_trace.h"
 #include "fg_pacing.h"
 #include "weft.h"
+#include "weft_remote.h"
 
 #include <string>
 #include <vector>
@@ -50,6 +58,16 @@ public:
      for each refresh of the screen, asked for with vistaRefresh */
   bool preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std::string *err, int most = 0, Engine engine = Engine::Mako,
                 bool fill = false);
+  /* (2.6.20) Weft's analysis on the card at this PCI address (empty = on this one, as always). Looked at by the next
+     preparar, which opens again if it changed. `index` >= 0 (the test): that Vulkan device by its number */
+  void offloadTo(const std::string &pci, int index = -1) { remoteWantPci_ = pci, remoteWantIndex_ = index; }
+  /* the other card is measuring the flow now (false while it is being opened, and if it failed) */
+  bool offloadWorking() const { return remote_.opened() && remote_.working(); }
+  std::string offloadCard() const { return remote_.cardName(); }
+  WeftRemote::Figures offloadFigures() const { return remote_.figures(); }
+  /* the flows that came from the other card, and the ones measured here because its own did not come in time */
+  long offloadUsed() const { return remoteUsed_; }
+  long offloadLate() const { return remoteLate_; }
   bool fills() const { return fill_; }
   /* filling: where in the source the last frame made stands, in source frames since this was opened (tools/weft_test.cpp) */
   double fillPlace() const { return fillPlace_; }
@@ -114,6 +132,13 @@ private:
   void stampClose(VkCommandBuffer cb, size_t k, int made);
   void recordCopy(VkCommandBuffer cb, VkImage from, VkImage to);
   void recordPromote(VkCommandBuffer cb);   /* the waiting frame to the engine: its input and its analysis */
+  /* (2.6.20) the other card: whether it measures the flow now, the flow of the engine's pair where recordGenerate reads it
+     (brought, or measured here in `cb`), a flow that is no longer wanted, and the batch's frames once its flow is in */
+  bool remoteLive();
+  void flowIn(VkCommandBuffer cb, int newest, double waitMs);
+  void dropFlow(uint64_t &ticket);
+  bool bringWeft(std::string *err);
+  void recordBatch(VkCommandBuffer cb, int newest, const std::vector<float> &moments, const std::vector<size_t> &ring);
   VkImageView viewOf(const fgpacing::Slot &slot) const {
     return slot.frame < 0 || (size_t)slot.frame >= batch_.size() ? VK_NULL_HANDLE : batch_[(size_t)slot.frame];
   }
@@ -150,6 +175,23 @@ private:
   std::vector<VkImageView> batch_;   /* the ring views of the last batch's generated ones, by their number */
   Engine engine_ = Engine::Mako;
   Weft weft_;
+  WeftRemote remote_;
+  std::string remoteWantPci_, remotePci_;
+  int remoteWantIndex_ = -1, remoteIndex_ = -1;
+  bool remoteSaid_ = false;       /* that the other card is up has been logged */
+  uint64_t flowTicket_ = 0;       /* the other card's flow for the engine's pair, not brought yet (0 = none is coming) */
+  uint64_t aheadTicket_ = 0;      /* the same for the waiting frame, whose pair is not the engine's yet */
+  bool aheadSent_ = false;        /* the waiting frame's luminance went to the other card when it arrived */
+  bool flowHere_ = true;          /* the engine's pair has its flow on this card */
+  long remoteUsed_ = 0, remoteLate_ = 0;
+  int lateRow_ = 0;
+  double remoteWaitMs_ = 0.0, remoteFillWaitMs_ = 0.0;
+  struct Owed {                   /* in batches: the generated frames of the last real one, to make when its flow is in */
+    bool any = false;
+    int newest = 0;
+    std::vector<float> moments;
+    std::vector<size_t> ring;
+  } owed_;
   VkQueryPool stamps_ = VK_NULL_HANDLE;   /* two per buffer of cbs_; none on a queue without timestamps */
   double stampNs_ = 0.0;                  /* nanoseconds per tick of the card's clock */
   uint64_t stampMask_ = 0;                /* the bits of it that count */

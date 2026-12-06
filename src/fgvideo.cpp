@@ -191,6 +191,27 @@ bool FgVideo::openWeft(std::string *err) {
   options.bgr = formato_ == VK_FORMAT_B8G8R8A8_UNORM;
   const VkImageView views[2] = {fuente_[0].view, fuente_[1].view};
   if (!weft_.init(dev_->phys(), d, w_, h_, views, n_, options, err)) return false;
+  /* (2.6.20) its analysis on another card, if one was asked for (offloadTo). Nothing here waits for it: the other card is
+     opened by a thread, and until it answers the flow is measured on this one */
+  remotePci_ = remoteWantPci_, remoteIndex_ = remoteWantIndex_;
+  remoteSaid_ = false, flowTicket_ = aheadTicket_ = 0, aheadSent_ = false, flowHere_ = true, remoteUsed_ = remoteLate_ = 0, lateRow_ = 0;
+  owed_ = Owed{};
+  if (!remotePci_.empty() || remoteIndex_ >= 0) {
+    /* how long a flow is waited for before it is measured here: in batches the first generated frame is due at once, and is
+       waited for as MAKO FG's is; filling to the refresh the flow has had a while to come, and the refresh does not wait */
+    const char *byHand = std::getenv("ODYSSEYVK_OFFLOAD_WAIT_MS");
+    remoteWaitMs_ = byHand && *byHand ? std::max(0.0, std::atof(byHand)) : 10.0;
+    remoteFillWaitMs_ = byHand && *byHand ? remoteWaitMs_ : 3.0;
+    std::string why;
+    if (fill_ && !weft_.addAhead(waiting_.view, &why)) {
+      std::printf("[offload] Weft's analysis stays on the display card: %s\n", why.c_str());
+    } else if (!remote_.open(*dev_, weft_, remotePci_, w_, h_, options, &why, remoteIndex_)) {
+      std::printf("[offload] Weft's analysis stays on the display card: %s\n", why.c_str());
+    } else {
+      std::printf("[offload] Weft: opening the card at %s for its analysis (until it answers, the flow is measured on the display card)\n",
+                  remotePci_.empty() ? "the number given" : remotePci_.c_str());
+    }
+  }
   VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, pci.queueFamilyIndex = dev_->queueFamily();
   if (vkCreateCommandPool(d, &pci, nullptr, &pool_) != VK_SUCCESS) return (err && (*err = "vkCreateCommandPool", true)), false;
@@ -283,36 +304,36 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
   const VkImageMemoryBarrier post[2] = {barrera(in.img, same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT),
                                         barrera(src.img, same, same, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT)};
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, post);
-  weft_.recordAnalysis(cb, newest);
+  /* (2.6.20) with the other card measuring the flow, only the luminance is made here; the flow comes later (bringWeft) */
+  const bool away = remoteLive();
+  if (away) weft_.recordLuma(cb, newest);
+  else weft_.recordAnalysis(cb, newest);
   /* the first one only starts the history; the others generate the N between the previous real one and this */
   const uint32_t count = std::min(n_, times ? (uint32_t)times->size() : (uint32_t)std::max(0, mult_ - 1));
   const bool generates = lote_ > 0 && count > 0;
   const auto previous = traceInput_;
   traceInput_ = capture;
   plan_.clear(), pending_.clear(), batch_.clear();
+  dropFlow(flowTicket_);   /* the batch before never came to be shown: its flow is not wanted */
+  owed_ = Owed{};
+  flowHere_ = !away;
   if (generates) {
     const uint64_t batch = capture.sequence ? ++traceBatch_ : 0;
-    std::vector<VkImageMemoryBarrier> take, give;
+    std::vector<float> moments;
     std::vector<size_t> ring;
     for (uint32_t i = 0; i < count; i++) {
-      weft_.recordGenerate(cb, newest, times ? (*times)[i] : (float)(i + 1) / (float)(count + 1), i);
+      moments.push_back(times ? (*times)[i] : (float)(i + 1) / (float)(count + 1));
       const size_t a = anilloSig_;
       anilloSig_ = (anilloSig_ + 1) % anillo_.size();
       ring.push_back(a);
-      take.push_back(barrera(anillo_[a].img, same, same, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT));
-      give.push_back(barrera(anillo_[a].img, same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT));
       anillo_[a].identity = {batch, i, previous, capture};
       batch_.push_back(anillo_[a].view);
     }
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, (uint32_t)take.size(),
-                         take.data());
-    for (uint32_t i = 0; i < count; i++)
-      vkCmdCopyImage(cb, weft_.output(i), VK_IMAGE_LAYOUT_GENERAL, anillo_[ring[i]].img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, (uint32_t)give.size(),
-                         give.data());
+    if (away) owed_.any = true, owed_.newest = newest, owed_.moments = moments, owed_.ring = ring;
+    else recordBatch(cb, newest, moments, ring);
     plan_ = fgpacing::plan(ahora, intervalo_, (int)count, times);
   }
-  stampClose(cb, k, generates ? (int)count : 0);
+  stampClose(cb, k, generates && !away ? (int)count : 0);
   vkEndCommandBuffer(cb);
   VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   si.commandBufferCount = 1, si.pCommandBuffers = &cb;
@@ -320,8 +341,99 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     if (err) *err = "Weft: vkQueueSubmit";
     return false;
   }
+  /* after the buffer that made it: the luminance's read-back, and the other card's turn */
+  if (away) flowTicket_ = remote_.send(weft_.lumaImage(newest), newest);
+  else if (remote_.opened()) remote_.skip();
   lote_++;
   return true;
+}
+
+/* the generated frames of a batch, each at its moment, and their copies to the ring images kept for them */
+void FgVideo::recordBatch(VkCommandBuffer cb, int newest, const std::vector<float> &moments, const std::vector<size_t> &ring) {
+  const uint32_t same = VK_QUEUE_FAMILY_IGNORED;
+  std::vector<VkImageMemoryBarrier> take, give;
+  for (size_t i = 0; i < ring.size(); i++) {
+    weft_.recordGenerate(cb, newest, moments[i], (uint32_t)i);
+    take.push_back(barrera(anillo_[ring[i]].img, same, same, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT));
+    give.push_back(barrera(anillo_[ring[i]].img, same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT));
+  }
+  if (ring.empty()) return;
+  VkImageCopy c{};
+  c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  c.extent = {(uint32_t)w_, (uint32_t)h_, 1};
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, (uint32_t)take.size(),
+                       take.data());
+  for (size_t i = 0; i < ring.size(); i++)
+    vkCmdCopyImage(cb, weft_.output((uint32_t)i), VK_IMAGE_LAYOUT_GENERAL, anillo_[ring[i]].img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, (uint32_t)give.size(),
+                       give.data());
+}
+
+/* ---- (2.6.20) Weft's analysis on another card (weft_remote.h) ---- */
+/* whether the other card measures the flow now. It also says, once each, that it came up or why it will not */
+bool FgVideo::remoteLive() {
+  if (!remote_.opened()) return false;
+  if (std::string why; remote_.failed(&why)) {
+    std::printf("[offload] Weft's analysis stays on the display card: %s\n", why.c_str());
+    std::fflush(stdout);
+  }
+  if (!remote_.working()) return false;
+  if (!remoteSaid_) {
+    remoteSaid_ = true;
+    std::printf("[offload] Weft's analysis on the %s: each real frame's luminance goes (%dx%d, %.1f MB) and its flow comes back once (%dx%d, %.1f MB); "
+                "the generated frames are composed, woven and presented on the display card\n",
+                remote_.cardName().c_str(), weft_.lumaWidth(), weft_.lumaHeight(), (double)weft_.lumaWidth() * weft_.lumaHeight() * 2.0 / 1e6,
+                weft_.flowWidth(), weft_.flowHeight(), (double)weft_.flowWidth() * weft_.flowHeight() * 8.0 / 1e6);
+    std::fflush(stdout);
+  }
+  return true;
+}
+
+void FgVideo::dropFlow(uint64_t &ticket) {
+  if (ticket) remote_.forget(ticket);
+  ticket = 0;
+}
+
+/* The flow of the engine's pair, where recordGenerate reads it. The other card's is waited for up to `waitMs` and uploaded
+   (a submission of its own, ahead of `cb` on the queue); if it does not come, or none was promised, it is measured here in
+   `cb`, from the luminance this card made of both frames */
+void FgVideo::flowIn(VkCommandBuffer cb, int newest, double waitMs) {
+  if (flowHere_) return;
+  flowHere_ = true;
+  if (flowTicket_) {
+    const bool came = remote_.wait(flowTicket_, waitMs) == WeftRemote::State::Ready && remote_.receive(flowTicket_, weft_.flowImage());
+    if (!came) remote_.forget(flowTicket_);
+    flowTicket_ = 0;
+    if (came) {
+      remoteUsed_++, lateRow_ = 0;
+      return;
+    }
+    remoteLate_++, lateRow_++;
+    /* it never comes in time: the other card (or its link) cannot keep up with these frames, and sending them is only
+       work. Said once, and the analysis stays here for as long as this is open */
+    if (lateRow_ == 120) {
+      const WeftRemote::Figures f = remote_.figures();
+      std::printf("[offload] Weft's analysis goes back to the display card: the flow of the last 120 real frames did not come in time from the %s "
+                  "(%.1f ms each: %.1f on the display card, %.1f there and back)\n",
+                  remote_.cardName().c_str(), f.total, f.here, f.there);
+      std::fflush(stdout);
+      aheadTicket_ = 0, aheadSent_ = false;
+      remote_.close(true);
+    }
+  }
+  weft_.recordFlow(cb, newest);
+}
+
+/* in batches, with the other card: the generated frames of the last real one, now that one of them is to be shown */
+bool FgVideo::bringWeft(std::string *err) {
+  if (!owed_.any) return true;
+  owed_.any = false;
+  size_t k = 0;
+  VkCommandBuffer cb = beginOwn(&k, err);
+  if (!cb) return false;
+  flowIn(cb, owed_.newest, remoteWaitMs_);
+  recordBatch(cb, owed_.newest, owed_.moments, owed_.ring);
+  return submitOwn(k, err, (int)owed_.ring.size());
 }
 
 /* ---- Weft filling to the refresh (fg_pacing.h, Filler) ---- */
@@ -395,7 +507,16 @@ void FgVideo::recordCopy(VkCommandBuffer cb, VkImage from, VkImage to) {
 void FgVideo::recordPromote(VkCommandBuffer cb) {
   const int slot = (int)(lote_ % 2);
   recordCopy(cb, waiting_.img, fuente_[(size_t)slot].img);
-  weft_.recordAnalysis(cb, slot);
+  dropFlow(flowTicket_);   /* the pair before is over; a flow of its own that was never needed is not wanted */
+  if (aheadSent_) {
+    /* (2.6.20) its luminance went to the other card when it arrived: its flow is on its way or here already (flowIn) */
+    weft_.recordLuma(cb, slot);
+    flowTicket_ = aheadTicket_, flowHere_ = false;
+    aheadTicket_ = 0, aheadSent_ = false;
+  } else {
+    weft_.recordAnalysis(cb, slot);
+    flowHere_ = true;
+  }
   lote_++;
 }
 
@@ -403,19 +524,31 @@ void FgVideo::recordPromote(VkCommandBuffer cb) {
    pair the engine holds (the Filler says when), because the frames between the two before it are still being made */
 bool FgVideo::newRealFill(const VkImg &src, double ahora, std::string *err) {
   const fgpacing::Filler::Arrival a = filler_.arrived(ahora);
+  const bool away = remoteLive();   /* (2.6.20) the other card measures the flow */
   size_t k = 0;
   VkCommandBuffer cb = beginOwn(&k, err);
   if (!cb) return false;
   if (a.promote) recordPromote(cb);
+  const int slot = (int)(lote_ % 2);   /* the one this frame takes: now, or when its turn comes */
   if (a.direct) {
-    const int slot = (int)(lote_ % 2);
     recordCopy(cb, src.img, fuente_[(size_t)slot].img);
-    weft_.recordAnalysis(cb, slot);
+    dropFlow(flowTicket_);
+    if (away) weft_.recordLuma(cb, slot);
+    else weft_.recordAnalysis(cb, slot);
+    flowHere_ = !away;
     lote_++;
   } else {
     recordCopy(cb, src.img, waiting_.img);
+    /* it waits its turn, and its flow is measured meanwhile: its luminance goes to the other card now */
+    dropFlow(aheadTicket_);
+    aheadSent_ = away;
+    if (away) weft_.recordAheadLuma(cb);
   }
-  return submitOwn(k, err);
+  if (!submitOwn(k, err)) return false;
+  if (away && a.direct) flowTicket_ = remote_.send(weft_.lumaImage(slot), slot);
+  else if (away) aheadTicket_ = remote_.send(weft_.aheadLumaImage(), slot);
+  else if (remote_.opened()) remote_.skip();
+  return true;
 }
 
 VkImageView FgVideo::vistaRefresh(double ahora, double refreshHz, bool *cambio, int every) {
@@ -436,6 +569,7 @@ VkImageView FgVideo::vistaRefresh(double ahora, double refreshHz, bool *cambio, 
   const size_t a = anilloSig_;
   anilloSig_ = (anilloSig_ + 1) % anillo_.size();
   if (turn.kind == fgpacing::Filler::Between) {
+    flowIn(cb, newest, remoteFillWaitMs_);   /* (2.6.20) the other card's flow for this pair, if it is the one measuring */
     weft_.recordGenerate(cb, newest, turn.t, 0);
     recordCopy(cb, weft_.output(0), anillo_[a].img);
   } else {
@@ -471,6 +605,11 @@ void FgVideo::cerrar() {
   if (control_ >= 0) close(control_), control_ = -1;
   /* the destructor closes again on leaving the viewer, when the device is no longer there: it is only touched if still
      alive, and then forgotten (MEASURED: vkDeviceWaitIdle with the device destroyed aborted on closing) */
+  /* (2.6.20) the other card first: its thread is stopped before anything of this device is destroyed */
+  remote_.close(dev_ && dev_->ok());
+  flowTicket_ = aheadTicket_ = 0, aheadSent_ = false, flowHere_ = true, remoteSaid_ = false, lateRow_ = 0;
+  owed_ = Owed{};
+  remotePci_.clear(), remoteIndex_ = -1;
   if (dev_ && dev_->ok()) {
     vkDeviceWaitIdle(dev_->device());
     weft_.destroy();
@@ -502,7 +641,9 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
   mult = std::max(2, std::min(4, mult));
   fill = fill && engine == Engine::Weft;
   const uint32_t n = fill ? 1u : (uint32_t)std::max(mult - 1, std::min(most, (int)kMaxSalidas));
-  if (abierto() && engine == engine_ && fill == fill_ && dev_ == &dev && w == w_ && h == h_ && n <= n_ && formato == formato_) {
+  /* (2.6.20) and with Weft's analysis where it was asked to be (offloadTo): another card, or none, is opening again */
+  const bool sameCard = engine != Engine::Weft || (remoteWantPci_ == remotePci_ && remoteWantIndex_ == remoteIndex_);
+  if (abierto() && engine == engine_ && fill == fill_ && dev_ == &dev && w == w_ && h == h_ && n <= n_ && formato == formato_ && sameCard) {
     mult_ = mult;
     return true;
   }
@@ -810,6 +951,7 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const 
 }
 
 bool FgVideo::bring(size_t i, std::string *err) {
+  if (engine_ == Engine::Weft) return bringWeft(err);   /* (2.6.20) the whole batch, once its flow is in */
   if (i >= pending_.size() || pending_[i].here) return true;
   Pending &p = pending_[i];
   const VkDevice d = dev_->device();
