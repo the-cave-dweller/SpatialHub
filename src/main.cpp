@@ -2366,6 +2366,7 @@ void quitarNeuralForge() {
   ::unsetenv("NEURAL_FORGE_ENABLE");
   ::unsetenv("NEURAL_FORGE_TARGET_EXE");
   ::unsetenv("NEURAL_FORGE_OFFLOAD_GPU");
+  ::unsetenv("NEURAL_FORGE_OFFLOAD_TRIAL");   /* (2.6.25) goes with the card */
   ::setenv("NEURAL_FORGE_DISABLE", "1", 1);   /* its layer's disable_environment */
 }
 /* the names (comm, 15 letters as the kernel gives them) of this game's processes: those that carry its SteamAppId */

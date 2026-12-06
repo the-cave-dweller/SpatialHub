@@ -558,6 +558,163 @@ int main(int argc, char **argv) {
           other.count("301") ? other.at("301") : std::string());
   }
 
+  /* (2.6.25) Neural Forge's second card: Automatic as it comes, what each choice leaves in the line, a game's own, what a file
+     from before says, and a line read for the first time. The layer is a file of this test's, named by its manifest */
+  {
+    using launchdecision::NfApplied;
+    using launchdecision::NfMode;
+    const std::string gpu = "10de:ffff@0000:7f:00.0";   /* a card no machine has: the line carries what it is given */
+    const std::string card = "NEURAL_FORGE_OFFLOAD_GPU=" + gpu;
+    const std::string layers = home + "/.local/share/vulkan/implicit_layer.d", lib = home + "/nf/libneural_forge_layer.so";
+    std::filesystem::create_directories(layers);
+    std::filesystem::create_directories(home + "/nf");
+    const auto layerIs = [&](const std::string &bytes) { std::ofstream(lib, std::ios::binary | std::ios::trunc) << bytes; };
+    const std::string before47 = "NEURAL_FORGE_ENABLE NEURAL_FORGE_TARGET_EXE NEURAL_FORGE_OFFLOAD_GPU the second GPU covers only before DLSS";
+    const std::string with47 = "NEURAL_FORGE_ENABLE NEURAL_FORGE_TARGET_EXE NEURAL_FORGE_OFFLOAD_GPU NEURAL_FORGE_OFFLOAD_TRIAL NEURAL_FORGE_OFFLOAD_PACING "
+                               "second_gpu_present before and after DLSS, its edits applied one frame later";
+    check(integ::neuralForgeLayerPath().empty() && !integ::neuralForgeLayer().known, "no layer of Neural Forge's in this home");
+    Estado n;
+    n.todos = integ::deFabrica();
+    check(n.todos["nf_offload"] == "auto" && n.todos["nf_trial"] == "auto", "as it comes: Automatic");
+    integ::fijar(n, "", "neural_forge", "1");
+    std::string ln = integ::linea(integ::efectivo(n, ""), "", gpu);
+    check(has(ln, "NEURAL_FORGE_ENABLE=1") && !has(ln, "NEURAL_FORGE_OFFLOAD"), "Automatic without knowing the layer: the game's card, nothing in the line", ln);
+    check(integ::nfInput(integ::efectivo(n, "")).mode == NfMode::Auto &&
+              launchdecision::nfSecondCard(integ::nfInput(integ::efectivo(n, ""))).notes == launchdecision::kNfNoTrial, "and the decision says why");
+
+    layerIs(before47);
+    std::ofstream(layers + "/neural_forge_layer.json") << "{ \"layer\": { \"library_path\": \"" << lib << "\", \"enable_environment\": { \"NEURAL_FORGE_ENABLE\": \"1\" } } }";
+    check(integ::neuralForgeLayerPath() == lib, "the layer's library, from the manifest NEURAL_FORGE_ENABLE turns on", integ::neuralForgeLayerPath());
+    launchdecision::NfLayer layer = integ::neuralForgeLayer();
+    check(layer.known && layer.offload && !layer.trial && !layer.secondPresent && !layer.afterDlss, "a layer from before 4.7.0: a second card, no trial");
+    ln = integ::linea(integ::efectivo(n, ""), "", gpu);
+    check(!has(ln, "NEURAL_FORGE_OFFLOAD"), "Automatic with a layer that cannot compare the cards: still the game's card", ln);
+
+    layerIs(with47);
+    layer = integ::neuralForgeLayer();
+    check(layer.known && layer.trial && layer.secondPresent && layer.afterDlss && layer.pacing, "the layer changed: read again, 4.7.0");
+    const std::string automatic = integ::linea(integ::efectivo(n, ""), "", gpu);
+    check(has(automatic, ("NEURAL_FORGE_ENABLE=1 " + card + " ").c_str()) && !has(automatic, "NEURAL_FORGE_OFFLOAD_TRIAL"),
+          "Automatic where Neural Forge compares: the card named and its trial left on", automatic);
+    check(integ::linea(integ::efectivo(n, "40"), "", gpu) == automatic, "a game that says nothing gets Automatic too");
+    Estado off = n;
+    integ::fijar(off, "", "neural_forge", "0");
+    check(off.todos["nf_offload"] == "auto" && !has(integ::linea(integ::efectivo(off, ""), "", gpu), "NEURAL_FORGE"),
+          "without Neural Forge nothing of it goes in, and Automatic stays chosen");
+
+    /* the choices of the row */
+    integ::fijar(n, "", "nf_offload", "0");
+    check(!has(integ::linea(integ::efectivo(n, ""), "", gpu), "NEURAL_FORGE_OFFLOAD"), "the game's card: nothing of the second one");
+    integ::fijar(n, "", "nf_offload", "1");
+    check(integ::linea(integ::efectivo(n, ""), "", gpu) == automatic, "the second card by hand with its trial on: the line `nf_offload = 1` always wrote");
+    integ::fijar(n, "", "nf_trial", "off");
+    const std::string kept = integ::linea(integ::efectivo(n, ""), "", gpu);
+    check(has(kept, (card + " NEURAL_FORGE_OFFLOAD_TRIAL=off ").c_str()), "round trip, kept there: the trial off, right after the card", kept);
+    const launchdecision::NfDecision shows = launchdecision::nfSecondCard(integ::nfInput(integ::efectivo(n, ""), true, 3));
+    integ::fijar(n, "", "nf_trial", "auto");
+    check(shows.offloadGpu && shows.secondPresent && !shows.trialOff && shows.applied == NfApplied::SecondShows &&
+              integ::linea(integ::efectivo(n, ""), "", gpu) == automatic,
+          "the second card showing the frame is Neural Forge's own setting: the line only names the card");
+    integ::fijar(n, "", "nf_trial", "off");
+    integ::fijar(n, "", "nf_offload", "auto");
+    check(integ::linea(integ::efectivo(n, ""), "", gpu) == automatic, "back to Automatic: its trial is on whatever was left in nf_trial");
+    integ::fijar(n, "", "nf_trial", "auto");
+
+    /* read back */
+    integ::Leida r;
+    check(integ::leerLinea(kept, r) && r.ajustes["nf_offload"] == "1" && r.ajustes["nf_trial"] == "off" && r.nfGpu == gpu && r.ajustes["otros"].empty(),
+          "read back: the card, and the trial off as ours", r.ajustes["otros"]);
+    integ::Ajustes again = integ::deFabrica();
+    for (const auto &[k, v] : r.ajustes) again[k] = v;
+    check(integ::linea(again, r.nfExe, r.nfGpu) == kept, "and it makes the same line again", integ::linea(again, r.nfExe, r.nfGpu));
+    check(integ::leerLinea(automatic, r) && r.ajustes["nf_offload"] == "1" && r.ajustes["nf_trial"] == "auto" && r.ajustes["otros"].empty(), "the card alone: the trial as Neural Forge has it");
+    check(integ::leerLinea("NEURAL_FORGE_ENABLE=1 NEURAL_FORGE_OFFLOAD_TRIAL=off %command%", r) && r.ajustes["nf_offload"] == "0" && !r.ajustes.count("nf_trial") &&
+              r.ajustes["otros"] == "NEURAL_FORGE_OFFLOAD_TRIAL=off", "the trial's variable without the card is the user's", r.ajustes["otros"]);
+    check(integ::leerLinea("NEURAL_FORGE_ENABLE=1 NEURAL_FORGE_OFFLOAD_GPU=1 NEURAL_FORGE_OFFLOAD_TRIAL=on %command%", r) && r.ajustes["nf_trial"] == "auto" &&
+              r.nfGpu == "1" && r.ajustes["otros"] == "NEURAL_FORGE_OFFLOAD_TRIAL=on", "a test's «on» stays with the user's variables", r.ajustes["otros"]);
+    check(integ::leerLinea("NEURAL_FORGE_ENABLE=1 NEURAL_FORGE_OFFLOAD_GPU=same NEURAL_FORGE_OFFLOAD_TRIAL=0 %command%", r) && r.ajustes["nf_trial"] == "off" && r.nfGpu == "same",
+          "«0» turns the trial off like «off»");
+
+    /* a game's own, over everybody's */
+    Estado g;
+    g.todos = integ::deFabrica();
+    integ::fijar(g, "", "neural_forge", "1");
+    for (const char *id : {"400", "410", "420", "430"}) g.juegos[id].nfGpu = gpu;
+    integ::fijar(g, "410", "nf_offload", "0");
+    integ::fijar(g, "420", "nf_offload", "1");
+    integ::fijar(g, "420", "nf_trial", "off");
+    const auto gameLine = [&](const char *id) { return integ::linea(integ::paraLinea(g, id), integ::exeDe(g, id), integ::gpuDe(g, id)); };
+    check(has(gameLine("400"), card.c_str()) && !has(gameLine("400"), "OFFLOAD_TRIAL"), "everybody's Automatic reaches a game that says nothing", gameLine("400"));
+    check(!has(gameLine("410"), "NEURAL_FORGE_OFFLOAD") && g.juegos["410"].propios.count("nf_offload"), "a game on its own card, as its own", gameLine("410"));
+    check(has(gameLine("420"), (card + " NEURAL_FORGE_OFFLOAD_TRIAL=off").c_str()) && g.juegos["420"].propios.count("nf_trial"), "a game kept on the second card", gameLine("420"));
+    integ::fijar(g, "420", "nf_offload", "auto");
+    integ::fijar(g, "420", "nf_trial", "auto");
+    check(!g.juegos["420"].propios.count("nf_offload") && !g.juegos["420"].propios.count("nf_trial") && gameLine("420") == gameLine("400"),
+          "back to Automatic it is everybody's again");
+    integ::fijar(g, "430", "nf_offload", "1");
+    integ::fijar(g, "430", "neural_forge", "0");
+    check(g.juegos["430"].propios["nf_offload"] == "0" && !has(gameLine("430"), "NEURAL_FORGE"), "a card named by hand leaves with Neural Forge, as since 1.18");
+    layerIs(before47);
+    check(!has(gameLine("400"), "NEURAL_FORGE_OFFLOAD"), "the layer goes back to one without the trial: Automatic takes the card out of the line", gameLine("400"));
+    integ::fijar(g, "420", "nf_offload", "1");
+    check(has(gameLine("420"), card.c_str()), "and a card named by hand stays in it, whatever the layer", gameLine("420"));
+    layerIs(with47);
+
+    /* what a version before this one saved: 0 and 1 mean what they meant, and Automatic is only for what says nothing */
+    {
+      const std::string conf = integ::rutaConf();
+      std::filesystem::create_directories(std::filesystem::path(conf).parent_path());
+      std::ofstream(conf) << "[todos]\nneural_forge = 1\nnf_offload = 1\n\n[500]\nnf_offload = 0\n.nf_gpu = " << gpu << "\n\n[510]\n.nf_gpu = " << gpu << "\n";
+      Estado was = integ::cargar();
+      check(was.todos["nf_offload"] == "1" && was.todos["nf_trial"] == "auto" && integ::nfInput(integ::efectivo(was, "510")).mode == NfMode::RoundTrip,
+            "a saved `nf_offload = 1` is still the second card named by hand");
+      check(integ::linea(integ::paraLinea(was, "510"), "", integ::gpuDe(was, "510")) == integ::linea(integ::paraLinea(g, "400"), "", gpu),
+            "and writes the line it always wrote: the card, nothing else", integ::linea(integ::paraLinea(was, "510"), "", integ::gpuDe(was, "510")));
+      check(!has(integ::linea(integ::paraLinea(was, "500"), "", integ::gpuDe(was, "500")), "NEURAL_FORGE_OFFLOAD"), "a game saved with 0 stays on its own card");
+      layerIs(before47);
+      check(has(integ::linea(integ::paraLinea(was, "510"), "", integ::gpuDe(was, "510")), card.c_str()), "with an older layer too: a saved 1 never depended on the trial");
+      layerIs(with47);
+      const std::string old = integ::linea(integ::paraLinea(was, "510"), integ::exeDe(was, "510"), integ::gpuDe(was, "510"));
+      check(integ::porEscribir(was, {"510"}, {{"510", old}}).empty(), "the line an earlier version wrote for it is up to date");
+      std::ofstream(conf) << "[todos]\nneural_forge = 1\nnf_offload = 0\n\n[520]\nnf_offload = 1\n";
+      was = integ::cargar();
+      check(was.todos["nf_offload"] == "0" && integ::nfInput(integ::efectivo(was, "")).mode == NfMode::GameCard &&
+                integ::nfInput(integ::efectivo(was, "520")).mode == NfMode::RoundTrip, "a saved 0 for everybody is still the game's card, and a game's 1 its own");
+      std::ofstream(conf) << "[todos]\nneural_forge = 1\n";
+      was = integ::cargar();
+      check(was.todos["nf_offload"] == "auto" && integ::nfInput(integ::efectivo(was, "530")).mode == NfMode::Auto, "a file that says nothing: Automatic");
+      std::string err;
+      check(integ::guardar(was, &err) && integ::cargar().todos["nf_offload"] == "auto", "and it is saved as that", err);
+    }
+
+    /* Steam's line, seen for the first time or changed from outside, with Automatic */
+    {
+      Estado sy;
+      sy.todos = integ::deFabrica();
+      integ::fijar(sy, "", "neural_forge", "1");
+      const std::string plain = "NEURAL_FORGE_ENABLE=1 odysseyvk juego %command%", named = "NEURAL_FORGE_ENABLE=1 NEURAL_FORGE_OFFLOAD_GPU=same odysseyvk juego %command%";
+      integ::sincronizar(sy, {"600", "610"}, {{"600", plain}, {"610", named}});
+      check(!sy.juegos["600"].propios.count("nf_offload") && integ::nfInput(integ::efectivo(sy, "600")).mode == NfMode::Auto,
+            "a line seen for the first time without the card chose nothing: the game stays on Automatic");
+      check(!sy.juegos["610"].propios.count("nf_offload") && sy.juegos["610"].nfGpu == "same" && has(integ::linea(integ::paraLinea(sy, "610"), "", integ::gpuDe(sy, "610")), "NEURAL_FORGE_OFFLOAD_GPU=same"),
+            "one that names a card where Automatic names one too: still Automatic, with the card its line brought");
+      integ::sincronizar(sy, {"610"}, {{"610", plain}});
+      check(sy.juegos["610"].propios.count("nf_offload") && sy.juegos["610"].propios["nf_offload"] == "0", "the card taken out of the line by hand: the game's card, as its own");
+      layerIs(before47);
+      integ::sincronizar(sy, {"620", "630"}, {{"620", named}, {"630", plain}});
+      check(sy.juegos["620"].propios.count("nf_offload") && sy.juegos["620"].propios["nf_offload"] == "1" && !sy.juegos["630"].propios.count("nf_offload"),
+            "a card Automatic would not name is the game's own choice, and is kept");
+      layerIs(with47);
+    }
+
+    /* the library named by hand, and not at all */
+    ::setenv("ODYSSEYVK_NEURAL_FORGE_LAYER", "-", 1);
+    check(integ::neuralForgeLayerPath().empty() && !integ::neuralForgeLayer().known, "ODYSSEYVK_NEURAL_FORGE_LAYER=-: no layer");
+    ::setenv("ODYSSEYVK_NEURAL_FORGE_LAYER", lib.c_str(), 1);
+    check(integ::neuralForgeLayer().trial, "and a path: that file");
+    ::unsetenv("ODYSSEYVK_NEURAL_FORGE_LAYER");
+  }
+
   std::filesystem::remove_all(home);
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all right");
   return failures ? 1 : 0;

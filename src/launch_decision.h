@@ -179,6 +179,136 @@ inline bool isEffectsLayerConfig(const std::string &path) {
          path.find('/', at + dir.size()) == std::string::npos;
 }
 
+/* ---- (2.6.25) Neural Forge's model on a second card ----
+   Rodolfo: «¿Y consideraste que neuralforge tiene dos modos de offload?, uno a segunda tarjeta y uno yendo y volviendo».
+   What Neural Forge has, READ on 5 Dec 2026 from its user guide («The model on a second GPU»), its
+   docs/SECOND_GPU_PRESENT_DESIGN.md and the layer and command line installed here (4.7.0, its `gpu2-next` branch). Nothing of
+   it was run in a game for this: the latencies below are Neural Forge's own words, not measurements of ours.
+     - NEURAL_FORGE_OFFLOAD_GPU in the game's environment puts the model on that card. What crosses then follows from where the
+       model acts (its Placement setting, «Dónde actúa» in Efectos › Renderizado neuronal):
+         before or after DLSS   the frame goes and only its EDIT comes back, applied to the next frame along the game's motion
+                                vectors: nothing is shown later and the edit is one frame old. The game waits up to a tenth of a
+                                second for it, so a slow second card sets the frame rate. After DLSS only since 4.7.0: an older
+                                layer keeps the model on the game's card there;
+         finished frame         the ROUND TRIP: the whole frame goes and comes back through system memory and is shown one frame
+                                later than on one card.
+     - Its setting `second_gpu_present` (a setting of its own, in its config.ini or the game's own in games.ini; not a
+       variable), with every pass on the finished frame, makes the second card SHOW the frame itself, on a swapchain of its own:
+       each frame crosses once, nothing comes back and the game never waits; frames that card cannot carry are skipped. Only the
+       card the desktop draws the game's window on can do it (an X11 window through Xwayland belongs to the compositor's card,
+       whichever card the monitor hangs from). Anywhere else Neural Forge says so and goes on with the round trip. The game's
+       V-Sync no longer holds the game back and Reflex does nothing. It is read when the game makes its window's swapchain.
+     - By itself it also tries the model on the game's card and the faster of the two keeps it until the game closes (its
+       «trial», about a second without the model at each switch). NEURAL_FORGE_OFFLOAD_TRIAL=off keeps it on the second card.
+   Which layer has which of these is asked of the layer's own file (nfctl::layerIn): version numbers do not say it, as the
+   branch that brought the trial and the second card's own present counts its releases apart from the main one (main's 4.6.0
+   has neither).
+
+   Rodolfo, on seeing the choices: «que la automática sea la default». AUTOMATIC is Neural Forge's trial: the second card is
+   named and Neural Forge keeps the model on whichever of the two gives more frames. It is what a game gets when nothing was
+   chosen for it. A layer without the trial has nothing automatic: there the model would stay on the second card whatever it
+   cost, so Automatic leaves it on the game's card (no crossing, no edit a frame late, nothing to wait for) and says so.
+   A layer whose file was not found is treated the same: nothing is sent to a second card on a guess.
+
+   Pure, like the rest of this file: tools/test_nf_offload.cpp walks it. */
+enum class NfMode {
+  Auto,         /* the second card named and Neural Forge's trial on: the faster of the two keeps the model */
+  GameCard,     /* the model on the card that draws the game */
+  RoundTrip,    /* on the second card, and what it makes comes back to the game's card, which shows the frame */
+  SecondShows   /* on the second card, which also shows the frame: nothing comes back */
+};
+/* where the model acts in the frame: Neural Forge's `placement`, 0 to 3 */
+enum class NfPlacement { Auto, BeforeDlss, AfterDlss, FinishedFrame };
+inline NfPlacement nfPlacement(int n) {
+  return n == 1 ? NfPlacement::BeforeDlss : n == 2 ? NfPlacement::AfterDlss : n == 3 ? NfPlacement::FinishedFrame : NfPlacement::Auto;
+}
+/* what the installed layer can do with a second card. `known` false: its file was not found, and nothing is ruled out */
+struct NfLayer {
+  bool known = false;
+  bool offload = false;         /* NEURAL_FORGE_OFFLOAD_GPU */
+  bool afterDlss = false;       /* the second card after DLSS too */
+  bool trial = false;           /* tries the game's card by itself; NEURAL_FORGE_OFFLOAD_TRIAL */
+  bool pacing = false;          /* NEURAL_FORGE_OFFLOAD_PACING (cpu, relay, gpu): who waits in the round trip */
+  bool secondPresent = false;   /* the setting second_gpu_present */
+};
+enum class Tri { Unknown, No, Yes };
+struct NfInput {
+  NfMode mode = NfMode::Auto;
+  bool keepOnSecond = false;            /* RoundTrip with the trial off: the model stays there whatever its frame rate */
+  NfPlacement placement = NfPlacement::Auto;
+  NfLayer layer;
+  Tri desktopOnSecond = Tri::Unknown;   /* the desktop draws its windows on the second card (compositor_card.h) */
+  bool insideGamescope = false;
+};
+/* what the second card ends up doing with those */
+enum class NfApplied {
+  GameCard,      /* the model on the game's card: nothing crosses */
+  ByGame,        /* Placement on Auto: the edit one frame late in a game with DLSS, the round trip in one without */
+  EditLate,      /* before or after DLSS: the edit is one frame old, nothing is shown later */
+  RoundTrip,     /* the finished frame goes and comes back: shown one frame later */
+  SecondShows    /* the second card shows the frame itself: one crossing, nothing back, frames skipped when it cannot keep up */
+};
+enum NfNote : unsigned {
+  kNfNotInLayer = 1u,           /* the installed layer has no second card, or not that way of using it */
+  kNfNeedsFinishedFrame = 2u,   /* «shows it itself» with the model somewhere else than the finished frame: not engaged */
+  kNfDesktopOnOtherCard = 4u,   /* «shows it itself» and the desktop draws on another card: Neural Forge keeps the round trip */
+  kNfAfterDlssStays = 8u,       /* a layer from before 4.7.0 with the model after DLSS: it stays on the game's card */
+  kNfTrialMayReturn = 16u,      /* the trial is on: Neural Forge may leave the model on the game's card, if that is faster */
+  kNfGamescopeUnmeasured = 32u, /* «shows it itself» inside gamescope: its window is gamescope's, and nobody has measured it */
+  kNfNoTrial = 64u              /* Automatic with a layer that cannot compare the cards (or that was not found): the game's card */
+};
+struct NfDecision {
+  bool offloadGpu = false;      /* NEURAL_FORGE_OFFLOAD_GPU goes in the game's line */
+  bool trialOff = false;        /* and NEURAL_FORGE_OFFLOAD_TRIAL=off with it */
+  bool secondPresent = false;   /* what Neural Forge's `second_gpu_present` has to say for this choice */
+  NfApplied applied = NfApplied::GameCard;
+  unsigned notes = 0;
+};
+inline NfDecision nfSecondCard(const NfInput &in) {
+  NfDecision d;
+  if (in.mode == NfMode::GameCard) return d;
+  if (in.mode == NfMode::Auto && !(in.layer.known && in.layer.trial)) {
+    d.notes |= kNfNoTrial;   /* nothing would bring the model back from a slow second card: it is not sent there */
+    return d;
+  }
+  d.offloadGpu = true;
+  /* a layer without the trial does not read it: there the model stays on the second card anyway */
+  d.trialOff = in.mode == NfMode::RoundTrip && in.keepOnSecond;
+  d.secondPresent = in.mode == NfMode::SecondShows;
+  if (in.layer.known && !in.layer.offload) {
+    d.notes |= kNfNotInLayer;
+    return d;
+  }
+  switch (in.placement) {
+    case NfPlacement::Auto: d.applied = NfApplied::ByGame; break;
+    case NfPlacement::BeforeDlss: d.applied = NfApplied::EditLate; break;
+    case NfPlacement::AfterDlss:
+      if (in.layer.known && !in.layer.afterDlss) d.notes |= kNfAfterDlssStays;
+      else d.applied = NfApplied::EditLate;
+      break;
+    case NfPlacement::FinishedFrame: d.applied = NfApplied::RoundTrip; break;
+  }
+  if (in.mode == NfMode::SecondShows) {
+    if (in.layer.known && !in.layer.secondPresent) d.notes |= kNfNotInLayer;
+    else if (in.placement != NfPlacement::FinishedFrame) d.notes |= kNfNeedsFinishedFrame;
+    else if (in.desktopOnSecond == Tri::No) d.notes |= kNfDesktopOnOtherCard;
+    else {
+      d.applied = NfApplied::SecondShows;
+      if (in.insideGamescope) d.notes |= kNfGamescopeUnmeasured;
+    }
+  }
+  /* the trial counts frames that wait for the second card or come back from it: with that card showing them there are none */
+  const bool crosses = d.applied == NfApplied::ByGame || d.applied == NfApplied::EditLate || d.applied == NfApplied::RoundTrip;
+  if (crosses && !d.trialOff && (!in.layer.known || in.layer.trial)) d.notes |= kNfTrialMayReturn;
+  return d;
+}
+/* the trial's variable, as a line carries it: only «off» (or 0, false) says something Neural Forge would not do by itself */
+inline bool nfTrialOff(const std::string &value) {
+  std::string v;
+  for (char c : value) v += (char)(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
+  return v == "off" || v == "0" || v == "false";
+}
+
 /* ---- the running game, as the viewer finds it ---- */
 struct Launched {
   bool known = false;             /* its environment could be read */

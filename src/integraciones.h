@@ -32,6 +32,9 @@ using Ajustes = std::map<std::string, std::string>;
      mako                                                 (v1.18) ENABLE_MAKO: MAKO's frame generation
      nf_offload                                           (v1.18) Neural Forge's model on the second card:
                                                           NEURAL_FORGE_OFFLOAD_GPU (see secundariaNf)
+     nf_trial                                             (2.6.25) with it, Neural Forge's own trial of the game's card:
+                                                          auto (its default: the faster card keeps the model) or off
+                                                          (NEURAL_FORGE_OFFLOAD_TRIAL=off: it stays on the second card)
      juego_tarjeta                                        (v1.18) the game's card if it is not the 3D monitor's: its PCI
                                                           address, or empty (see tarjetasParaJuego). Not applied since
                                                           2.6.12; kept so that what was saved then is still read
@@ -291,6 +294,17 @@ std::string gameDisplayConnector();
 bool gamescopePlacementRule(const std::string &output, int x, int y, std::string *said = nullptr);
 /* a game's own NEURAL_FORGE_OFFLOAD_GPU (the one its line brought), or empty: secundariaNf's */
 std::string gpuDe(const Estado &e, const std::string &appid);
+/* (2.6.25) Neural Forge's second card, as launch_decision.h (nfSecondCard) is asked about it. Rodolfo: «¿Y consideraste que
+   neuralforge tiene dos modos de offload?, uno a segunda tarjeta y uno yendo y volviendo».
+     - `nfInput`: from a game's settings (`nf_offload`, `nf_trial`, gamescope). Whether the second card also shows the frame
+       (`secondPresent`) and where the model acts (`placement`, 0 to 3) are settings Neural Forge keeps itself
+       (neural_forge_ctl.h): the line needs neither, the panel passes both. The layer and the desktop's card are the caller's;
+     - `neuralForgeLayerPath`: the installed layer's library (ODYSSEYVK_NEURAL_FORGE_LAYER, else the `library_path` of the
+       manifest that NEURAL_FORGE_ENABLE turns on, else its folder in the home); empty when it is not found;
+     - `neuralForgeLayer`: what that layer can do with a second card (nfctl::layerIn), read again only when the file changes */
+launchdecision::NfInput nfInput(const Ajustes &a, bool secondPresent = false, int placement = 0);
+std::string neuralForgeLayerPath();
+launchdecision::NfLayer neuralForgeLayer();
 
 /* ---- bringing up to date and writing ---- */
 /* takes what was changed in Steam from outside since last time (the new becomes the game's own); true if the state changed */

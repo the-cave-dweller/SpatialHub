@@ -5,6 +5,7 @@
 #include "game_command.h"
 #include "paramspropios.h"
 #include "mako.h"   /* (v1.18) MAKO_FG_HOST, the MAKO generator SpatialHub installs */
+#include "neural_forge_ctl.h"   /* (2.6.25) what Neural Forge's installed layer can do with a second card */
 #include "weft_profile.h"   /* (2.6.17) whether Weft is a game's generator */
 #include "stores.h"   /* (1.98) the other stores' games */
 
@@ -314,7 +315,7 @@ std::string rutaMarca() { return rutaEstadoOdyssey("integraciones-pendiente"); }
 /* ------------------------------------------------------------------------------------------------ */
 
 const std::vector<std::string> &claves() {
-  static const std::vector<std::string> k = {"odysseyvk", "mangohud",   "vkdaedalus", "neural_forge", "nf_offload", "juego_tarjeta", "tarjeta_render", "vkbasalt", "mako",
+  static const std::vector<std::string> k = {"odysseyvk", "mangohud",   "vkdaedalus", "neural_forge", "nf_offload", "nf_trial", "juego_tarjeta", "tarjeta_render", "vkbasalt", "mako",
                                              "otros",     "vkdaedalus_run", "comando", "gamescope",  "reescalado",
                                              "filtro",    "render",     "salida",     "escala",       "pantalla_completa",
                                              "cursor",    "gs_otros",   "opciones",   "hdr_gamescope", "hdr_juego",
@@ -327,7 +328,13 @@ const Ajustes &deFabrica() {
   /* (v1.16) ODYSSEYVK=1 was always on and then became an option again (Rodolfo: «stop putting the odyssey
      parameter by yourself, return it as an option»): by default, off */
   static const Ajustes a = {{"odysseyvk", "0"},       {"mangohud", "0"},        {"vkdaedalus", "0"},
-                            {"neural_forge", "0"},    {"nf_offload", "0"},      {"juego_tarjeta", ""},    {"tarjeta_render", ""},   {"vkbasalt", "0"},        {"mako", "0"},        {"otros", ""},
+                            /* (2.6.25) `nf_offload` comes as «auto» (Rodolfo: «que la automática sea la default»): the second
+                               card named only where Neural Forge can compare the two (nfInput). A file that says 0 or 1 keeps
+                               what it said */
+                            {"neural_forge", "0"},    {"nf_offload", "auto"},   {"juego_tarjeta", ""},    {"tarjeta_render", ""},   {"vkbasalt", "0"},        {"mako", "0"},        {"otros", ""},
+                            /* (2.6.25) with the second card named by hand (nf_offload = 1), Neural Forge's own trial of the
+                               game's card: auto (its default) or off */
+                            {"nf_trial", "auto"},
                             {"vkdaedalus_run", "0"},  {"comando", ""},          {"gamescope", "0"},
                             {"reescalado", "0"},      {"filtro", "fsr"},        {"render", "2048x1536"},
                             {"salida", "3840x2160"},  {"escala", "stretch"},    {"pantalla_completa", "1"},
@@ -545,6 +552,20 @@ launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, la
   in.said = in.insideGamescope ? wsiSaid(a) : launchdecision::Said::Nothing;
   return in;
 }
+launchdecision::NfInput nfInput(const Ajustes &a, bool secondPresent, int placement) {
+  const auto is = [&](const char *k, const char *v) { const auto it = a.find(k); return it != a.end() && it->second == v; };
+  launchdecision::NfInput in;
+  /* `nf_offload`: 0 and 1 are what they always were (the game's card; the second one named, whatever the layer). Anything
+     else, «auto» and a file that says nothing among them, is Automatic */
+  in.mode = !is("neural_forge", "1") || is("nf_offload", "0") ? launchdecision::NfMode::GameCard
+            : !is("nf_offload", "1") ? launchdecision::NfMode::Auto
+            : secondPresent ? launchdecision::NfMode::SecondShows : launchdecision::NfMode::RoundTrip;
+  in.keepOnSecond = is("nf_trial", "off");
+  in.placement = launchdecision::nfPlacement(placement);
+  in.layer = neuralForgeLayer();
+  in.insideGamescope = is("gamescope", "1");
+  return in;
+}
 /* (2.6.17) ENABLE_MAKO as launch_decision.h says: without gamescope, set, unless Weft generates this game's frames; with
    gamescope, generating or asleep in x0 only where the game goes through Xwayland, and never with the WSI layer */
 Ajustes paraLinea(const Estado &e, const std::string &appid) {
@@ -614,7 +635,8 @@ void fijar(Estado &e, const std::string &appid, const std::string &clave, const 
   if ((clave == "gamescope" || clave == "reescalado") && valor == "1") pon("superposicion", "1");
   if (clave == "gamescope" && valor == "0") pon("reescalado", "0"), pon("native", "0");
   if (clave == "nf_offload" && valor == "1") pon("neural_forge", "1");   /* (v1.18) the offloading is Neural Forge's */
-  if (clave == "neural_forge" && valor == "0") pon("nf_offload", "0");
+  /* (2.6.25) a second card named by hand leaves with Neural Forge, as since 1.18. Automatic is nothing to undo: it stays */
+  if (clave == "neural_forge" && valor == "0" && efectivo(e, appid)["nf_offload"] == "1") pon("nf_offload", "0");
 }
 
 void comoTodos(Estado &e, const std::string &appid) {
@@ -652,6 +674,17 @@ static std::string customCommands(const std::string &line, const std::vector<gam
     if (it->first >= first) game_command::eraseWords(custom, words, *it, offset);
   return strTrim(custom);
 }
+
+namespace {
+/* (2.6.25) the card a line with those settings names for Neural Forge's model (the one its line brought, else secundariaNf's),
+   or empty: the model stays on the game's card (launch_decision.h, nfSecondCard) */
+std::string secondCardFor(const Ajustes &a, const std::string &nfGpu) {
+  if (!launchdecision::nfSecondCard(nfInput(a)).offloadGpu) return {};
+  if (!strTrim(nfGpu).empty()) return strTrim(nfGpu);
+  Secundaria s;
+  return secundariaNf(s, renderCard(a)) ? s.valor() : std::string();
+}
+}  // namespace
 
 Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu, bool makoEscala) {
   auto si = [&](const char *k) {
@@ -769,10 +802,11 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
     if (std::strcmp(v.clave, "mako") == 0 && val("otros").find("DISABLE_LSFGVK=") == std::string::npos && mako::lsfgVkInstalado())
       vars.push_back("DISABLE_LSFGVK=1");
     /* (v1.18) Neural Forge's model on the second card: the one its line brought or secundariaNf's */
-    if (std::strcmp(v.clave, "neural_forge") == 0 && si("nf_offload")) {
-      Secundaria s;
-      const std::string g = !strTrim(nfGpu).empty() ? strTrim(nfGpu) : (secundariaNf(s, renderCard(a)) ? s.valor() : std::string());
-      if (!g.empty()) vars.push_back("NEURAL_FORGE_OFFLOAD_GPU=" + citar(g));
+    /* (2.6.25) and, with it, its trial of the game's card off when the model is to stay there (launch_decision.h,
+       nfSecondCard). Whether that card also shows the frame is a setting of Neural Forge's own, not of the line */
+    if (const std::string g = std::strcmp(v.clave, "neural_forge") == 0 ? secondCardFor(a, nfGpu) : std::string(); !g.empty()) {
+      vars.push_back("NEURAL_FORGE_OFFLOAD_GPU=" + citar(g));
+      if (launchdecision::nfSecondCard(nfInput(a)).trialOff) vars.push_back("NEURAL_FORGE_OFFLOAD_TRIAL=off");
     }
   }
   /* vkdaedalus-run turns vkDaedalus on by itself: only its config goes */
@@ -1012,6 +1046,7 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
   }
   std::vector<std::string> otrosVars;
   std::string exe, gpu, host;
+  std::string trialOff;   /* (2.6.25) NEURAL_FORGE_OFFLOAD_TRIAL=off as the line wrote it */
   bool contar = false, sinWsi = false, sinLsfgVk = false;
   launchdecision::EffectsLayer effectsIn = launchdecision::EffectsLayer::None;   /* (2.6.20) our config, for that layer */
   bool hdrVar = false, dxvkHdr = false, wayland = false;   /* (v1.18) those of the game's HDR: shared out at the end */
@@ -1046,6 +1081,11 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
     }
     if (!nuestra && nombre == "NEURAL_FORGE_OFFLOAD_GPU" && gpu.empty() && !valor.empty()) {   /* (v1.18) */
       gpu = valor;
+      nuestra = true;
+    }
+    /* (2.6.25) its trial, off: ours when it goes with the card (below). «on» is a test's, and stays with the others */
+    if (!nuestra && nombre == "NEURAL_FORGE_OFFLOAD_TRIAL" && trialOff.empty() && launchdecision::nfTrialOff(valor)) {
+      trialOff = crudoDe(t[r]);
       nuestra = true;
     }
     if (!nuestra && nombre == "ODYSSEYVK_FPS" && std::atoi(valor.c_str()) >= 10) {   /* (v1.27) */
@@ -1112,6 +1152,10 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
     a["nf_offload"] = "1";
     Secundaria s;
     if (!(secundariaNf(s, a["juego_tarjeta"]) && strLower(gpu) == strLower(s.valor()))) l.nfGpu = gpu;
+    /* (2.6.25) with the card, the line also says whether Neural Forge may try the game's own; without it, nothing */
+    a["nf_trial"] = trialOff.empty() ? "auto" : "off";
+  } else if (!trialOff.empty()) {
+    otrosVars.push_back(trialOff);
   }
   /* (v1.18) MAKO_FG_HOST is ours only if it leads to our generator and goes with ENABLE_MAKO=1 (it comes from there:
      linea() sets it while installed). Another one set by hand stays with the others and is not stepped on */
@@ -2116,10 +2160,17 @@ bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::m
     }
     Leida vieja;
     const bool hayVieja = j.visto && !j.propia && leerLinea(j.lineaSteam, vieja, generator);
+    /* (2.6.25) Automatic is a choice a line cannot say: it only carries the card or not. With Automatic, what the line
+       carries is taken as the game's own only when somebody changed it against what Automatic puts there: a card it would not
+       name, or the card taken out of a line that had it. A line seen for the first time without the card chose nothing */
+    const Ajustes asWas = efectivo(e, id);
+    const bool automatic = asWas.at("nf_offload") != "0" && asWas.at("nf_offload") != "1";
+    const bool carries = automatic && !secondCardFor(asWas, j.nfGpu).empty();
     for (const auto &[k, v] : nueva.ajustes) {
       /* only what changed from outside: the rest stays as it was (everybody's, or what is pending to be written) */
       if (hayVieja)
         if (const auto it = vieja.ajustes.find(k); it != vieja.ajustes.end() && it->second == v) continue;
+      if (k == "nf_offload" && automatic && ((v == "1") == carries || (v == "0" && !hayVieja))) continue;
       const auto t = e.todos.find(k);
       if ((t != e.todos.end() ? t->second : deFabrica().at(k)) == v) j.propios.erase(k);
       else j.propios[k] = v;
@@ -2500,6 +2551,59 @@ bool instalado(const std::string &clave) {
   }
   const auto it = hay.find(clave);
   return it == hay.end() || it->second;
+}
+
+namespace {
+std::string findNeuralForgeLayer();
+}
+std::string neuralForgeLayerPath() {
+  if (const char *c = std::getenv("ODYSSEYVK_NEURAL_FORGE_LAYER")) return std::string(c) == "-" ? std::string() : std::string(c);
+  /* asked for each line that is made: the manifests are only read again when their folders change */
+  static std::string stamp = "\x01", kept;
+  if (const std::string now = sellosCarpetas(); now != stamp) stamp = now, kept = findNeuralForgeLayer();
+  return kept;
+}
+namespace {
+std::string findNeuralForgeLayer() {
+  /* the manifest the Vulkan loader turns on with NEURAL_FORGE_ENABLE says where its library is */
+  for (const std::string &d : carpetasCapas()) {
+    std::error_code ec;
+    for (const auto &f : std::filesystem::directory_iterator(d, ec)) {
+      if (f.path().extension() != ".json") continue;
+      std::string t;
+      if (!readSmallFile(f.path().string(), t) || t.find("\"NEURAL_FORGE_ENABLE\"") == std::string::npos) continue;
+      const size_t key = t.find("\"library_path\"");
+      const size_t open = key == std::string::npos ? key : t.find('"', t.find(':', key));
+      const size_t close = open == std::string::npos ? open : t.find('"', open + 1);
+      if (close == std::string::npos) continue;
+      const std::filesystem::path lib = t.substr(open + 1, close - open - 1);
+      /* a bare name is looked up by the loader in the system's library folders: not followed here */
+      if (lib.is_absolute()) return lib.string();
+      if (lib.has_parent_path()) return (f.path().parent_path() / lib).lexically_normal().string();
+    }
+  }
+  if (const char *home = std::getenv("HOME")) {
+    const std::string own = std::string(home) + "/.local/share/neural-forge/lib/neural-forge/libneural_forge_layer.so";
+    if (fileExists(own)) return own;
+  }
+  return {};
+}
+}  // namespace
+
+launchdecision::NfLayer neuralForgeLayer() {
+  /* about 10 MB, read whole: only again when the file is another one (its path, size or date) */
+  static std::string stamp = "\x01";
+  static launchdecision::NfLayer kept;
+  const std::string path = neuralForgeLayerPath();
+  const std::string now = path + "|" + (path.empty() ? std::string() : sello(path));
+  if (now == stamp) return kept;
+  stamp = now, kept = launchdecision::NfLayer{};
+  std::ifstream f(path, std::ios::binary);
+  if (path.empty() || !f) return kept;
+  std::stringstream bytes;
+  bytes << f.rdbuf();
+  kept = nfctl::layerIn(bytes.str());
+  return kept;
 }
 
 const char *excluyente(const std::string &clave) {

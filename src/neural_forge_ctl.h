@@ -24,6 +24,7 @@
 
 #include <unistd.h>
 
+#include "launch_decision.h"
 #include "util.h"
 
 namespace nfctl {
@@ -96,7 +97,8 @@ inline const char *defaultOf(const std::string &name) {
       {"local_tone", "1"},     {"local_structure", "1"}, {"skin_structure", "-1"}, {"auto_mask", "1"},     {"mask_sky", "1"},
       {"mask_dark", "0"},      {"mask_motion", "0"},     {"hud_detect", "1"},     {"model_interval", "1"}, {"passes", "1"},
       {"working_scale", "1"},  {"preupscale_scale", "1"}, {"sharpen_cas", "0"},   {"clarity_strength", "0"}, {"ghost_guard", "1"},
-      {"hold_frame", "0"},     {"compare_mode", "0"},    {"compare_split", "0.5"}, {"compare_swap", "0"},  {"compare_zoom", "1"}};
+      {"hold_frame", "0"},     {"compare_mode", "0"},    {"compare_split", "0.5"}, {"compare_swap", "0"},  {"compare_zoom", "1"},
+      {"second_gpu_present", "0"}};
   const auto it = k.find(name);
   return it == k.end() ? "" : it->second;
 }
@@ -133,6 +135,26 @@ inline int placementOf(const std::string &value) {
   const int n = (int)number(value, 0.0f);
   return n < 0 || n > 3 ? 0 : n;
 }
+
+/* ---- (2.6.25) the second card ---- what the installed layer can do with one (launch_decision.h, NfLayer), from the bytes of
+   the layer's own file: the names of its variables and of its settings are in it as text, and so are the sentences of its
+   Status tab. Asked of the file and not of a version number, as Neural Forge's `gpu2-next` branch (4.7.0, the one with the
+   trial and the second card's own present) numbers its releases apart from its main one, whose 4.6.0 has neither.
+   READ on 5 Dec 2026: main's 4.6.0 says «the second GPU covers only before DLSS» where the model acts after DLSS, and 4.7.0
+   says «before and after DLSS, its edits applied one frame later». A layer with neither sentence is taken for a newer one */
+inline launchdecision::NfLayer layerIn(const std::string &bytes) {
+  const auto has = [&](const char *text) { return bytes.find(text) != std::string::npos; };
+  launchdecision::NfLayer l;
+  l.offload = has("NEURAL_FORGE_OFFLOAD_GPU");
+  l.known = l.offload || has("NEURAL_FORGE_TARGET_EXE") || has("NEURAL_FORGE_SHM");   /* it is Neural Forge's layer at all */
+  l.afterDlss = l.offload && (has("before and after DLSS, its edits") || !has("the second GPU covers only before DLSS"));
+  l.trial = has("NEURAL_FORGE_OFFLOAD_TRIAL");
+  l.pacing = has("NEURAL_FORGE_OFFLOAD_PACING");
+  l.secondPresent = has("second_gpu_present");
+  return l;
+}
+/* its «Second GPU shows the frame» setting, as status and files say it (0 or 1) */
+inline bool secondPresentOn(const std::string &value) { return number(value, 0.0f) >= 0.5f; }
 
 /* the strength presets of its Model tab: intensity, local tone, local structure, skin structure (-1 = follows structure) */
 struct Strength {
