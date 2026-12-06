@@ -274,12 +274,29 @@ std::string notaDePantalla(int clase, bool ahora = false);
 std::string conectorDePantalla(int cual);   /* the connector (DP-4) of the card `cual`, or empty */
 /* (v1.18) open the effects page: "*" = those of all the games, or an appid (the HUD test) */
 void efectosDe(const std::string &que);
+/* (2.7.5) the effects page shows the desktop's (Full 3D mode's) settings */
+bool desktopEffectsPage();
 /* (v1.15) what, if it changes, requires remaking the Integraciones tab (integ::firma and the button's «Copiado») */
 std::string firmaIntegraciones();
 /* (v1.18) let the effects tab look at the public sources on GitHub by itself (only the real panel; the HUD test does not) */
 void fuentesSolas(bool si);
 /* (v1.18) that of the public sources of effects (what is checked or downloaded apart) */
 std::string firmaEfectos();
+/* (2.7.0) the effects preview's line, each time the panel looks: `shown`, it is in sight over a game, at `split` (0..1 of the
+   game's picture, from its left). The line then divides the neural rendering inside the game too, at the same place and with
+   the same sides: SpatialHub's own renderer, or Neural Forge where it composes. With `shown` false, what was put for it is
+   taken back. The panel calls it once more as it closes */
+void neuralPreviewLine(bool shown, float split);
+/* (2.7.3) A game that runs with Neural Forge and SpatialHub's renderer both loaded has one of them acting, and the other takes over without
+   closing the game. The hand-over takes 0.2 to 0.7 s and runs on a thread of its own: `neuralSwitching` says it is on, and
+   `takeNeuralNotice` gives, once, the sentence for the panel's footer when it ends. `neuralToggle` (the panel's F9 and the controller's X)
+   starts it from the one acting to the other, and returns false when there is no such game under the panel (the key is not for it) */
+bool neuralToggle(std::string *notice);
+bool neuralSwitching();
+bool takeNeuralNotice(std::string *notice);
+/* (2.7.5) the plugin's own models (neural_models.h): once per loop of the panel. `onNeuralTab`: Efectos' neural tab is in sight. It starts nothing while
+   «MODELOS» is folded; true when the rows should be filled again, and `notice` the end of an import, a download or a removal when one ended */
+bool neuralModelsTick(bool onNeuralTab, std::string *notice);
 /* (v1.25) the Efectos tab is on «Otros efectos» with ShaderBeam and its debug view on (according to what was last filled):
    the panel goes to its column and leaves the viewer with the line and the bars in sight */
 bool hazALaVista();
@@ -289,6 +306,19 @@ bool debugOnlyInColumn();
 std::string hazAutoFirma(const Hud::State &st);
 /* for ctl hud: as if `texto` were being typed in the field `clave` */
 void probarEdicion(const std::string &clave, const std::string &texto);
+/* (2.8.2) the plugin picker of the first start (State::picker). `pickerDue`: it has not been shown (no plugins.conf and no `first-run` mark in
+   ~/.config/spatialhub; SPATIALHUB_PLUGIN_PICKER=1 brings it out anyway, =0 never). `pickerMarkShown` writes the mark once it is in sight.
+   `pickerStart` puts it up; `pickerAnswer` takes a click or A on it (HitPickerRow with its row, HitPickerMain, HitPickerSkip) and returns
+   true when it closed; `pickerTick`, a few times per second, starts what waited and says whether it must be painted again. `pickerDemo`
+   (ctl hud) paints it in a phase (choose, chosen, notice, working) without starting anything */
+bool pickerDue();
+std::string pickerMarkPath();
+void pickerMarkShown();
+void pickerStart(Hud::State &st);
+void pickerFill(Hud::State &st);
+bool pickerAnswer(Hud::State &st, int hit, int row, std::string *notice);
+bool pickerTick(Hud::State &st);
+void pickerDemo(Hud::State &st, const std::string &phase);
 
 }  /* namespace prefs */
 

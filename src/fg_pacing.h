@@ -10,8 +10,10 @@
                refresh and each turn draws the slot due by the clock (or, with ShaderBeam by itself, the slot of its place
                in the group of refreshes: FgVideo::vistaEn). Nothing is dropped by the swapchain.
      Mailbox   the present call never waits and the newest picture replaces the one still waiting, so the loop paces
-               itself (nextTurn) and draws the slot due by the clock; a turn that comes late skips to the newest slot
-               instead of queueing the old ones.
+               itself and draws the slot due by the clock; a turn that comes late skips to the newest slot instead of
+               queueing the old ones. (2.7.21) Each slot of a batch is presented when it comes due (mailboxMay), past the
+               refresh where the multiplier asks for it: real frames x N a second. Anything else (the head, the mouse)
+               is drawn once per refresh at most (nextTurn).
    In both the slot only moves forwards: a batch replaces the one before whole, and inside a batch the latest slot due wins.
 
    Filling to the refresh (Filler, below) is another thing, and what a CRT gets, always: no batch and no multiplier. A CRT
@@ -41,15 +43,21 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 namespace fgpacing {
+
+/* (2.7.5) Weft's highest multiplier (x5 and x6 since 2.7.5; MAKO FG's host stays at x4) */
+inline constexpr int kWeftMost = 6;
 
 enum class Present { Fifo, Mailbox };
 
 struct Slot {
   double due = 0.0;   /* from when it is the one to show */
   int frame = -1;     /* which generated one of the batch (0 = the first); -1 = the real frame that closed the batch */
+  bool before = false;   /* (2.7.21) of the batch before, carried until this one starts (carry) */
 };
 
 /* The batch of a real frame taken at `now`, with `count` generated ones. Without `times`, evenly: one every
@@ -87,9 +95,14 @@ inline size_t slotAt(const std::vector<Slot> &slots, double at) {
    ahead instead, which rounds each frame to the refresh nearest to it: every frame lands on a whole refresh of its own
    whenever the screen has enough of them. Only in FIFO, where the turn that takes a real frame is also the one that draws,
    so the batch and the turns keep step. In Mailbox the loop takes the frame when it comes and draws when its refresh is up,
-   out of step with it: there the bare clock is right, and half a refresh ahead would jump over a batch's first frame */
+   out of step with it: there the bare clock is right, and half a refresh ahead would jump over a batch's first frame.
+   (2.7.5) A little more than half: 0.6. With x6 at 25 real frames on 165 Hz each frame is 1.1 refreshes from the one before,
+   so the real one closing a batch falls at 5.5 refreshes, on the tie between two; half a refresh rounded it to the later
+   one, which is the next batch's first turn whenever the real frames' arrival is taken a turn late, and it was never shown.
+   SIMULATED (weft_test pacing): 19 real frames lost in 20 s with half a refresh, none with 0.6, and every other case the
+   same picture for picture */
 inline double lookAt(Present present, double now, double refreshHz, bool nearest) {
-  return present == Present::Fifo && nearest && refreshHz > 30.0 ? now + 0.5 / refreshHz : now;
+  return present == Present::Fifo && nearest && refreshHz > 30.0 ? now + 0.6 / refreshHz : now;
 }
 
 /* ShaderBeam by itself (FgVideo::vistaEn): no clock, each refresh of the group of a real frame has its slot by its place.
@@ -99,6 +112,23 @@ inline size_t slotOfPlace(const std::vector<Slot> &slots, size_t place) { return
 /* Mailbox: when the loop should turn again after drawing at `drawn`. Never before a refresh has passed (a picture drawn
    sooner would only replace one nobody saw), and never after the next slot is due plus that refresh */
 inline double nextTurn(double drawn, double refreshHz) { return drawn + 1.0 / std::max(30.0, refreshHz); }
+
+/* (2.7.21) Mailbox: whether a turn at `now` may present. Rodolfo: «Mailbox no debería ser sobre la cantidad normal de cuadros
+   sin framegen?», «justo, creo que lo toparon». It was capped: nextTurn held every turn to one picture per refresh, so x6 at
+   60 real frames presented 165 pictures a second on the Odyssey, not 360, and which slots made it depended on when each
+   refresh fell. Mailbox is Weft's real frames times the multiplier, whatever the refresh: a slot of the batch that has just
+   come due (`newFrame`) is presented at once, and the swapchain keeps the newest for the screen. Anything else waits for a
+   refresh since the last picture, as before */
+inline bool mailboxMay(double now, double drawn, double refreshHz, bool newFrame) {
+  return drawn <= 0.0 || newFrame || now >= nextTurn(drawn, refreshHz);
+}
+/* (2.7.21) the next slot to come due after `at` (-1 = none): how long a Mailbox turn that drew nothing may nap, so that each
+   slot is presented on its moment and the pictures keep their even spacing */
+inline double nextDue(const std::vector<Slot> &slots, double at) {
+  for (const Slot &slot : slots)
+    if (slot.due > at) return slot.due;
+  return -1.0;
+}
 
 /* ---- filling to the refresh ---- */
 
@@ -226,24 +256,74 @@ private:
    the slot. The work of a turn is measured from `begin` to `end` (taking the frame, Weft, the weave and the present call):
    the budget is the larger of its running mean and the 95th percentile of the last 64 turns. A picture aimed at a refresh
    that shows up later than it missed it: the screen repeated the one before, and the margin grows by half; while nothing
-   is missed it comes down very slowly to its floor. A margin given by hand stays where it was put. */
+   is missed it comes down very slowly to its floor. A margin given by hand stays where it was put.
+
+   (2.6.31) When the work does not fit. Rodolfo: «el generador de cuadros nativo al tomar foco perdía el rendimiento», «no
+   solo just in time iba lento». MEASURED in his log of 6 Dec 2026 (Weft x2 over a game at 35 frames, 165 Hz): the turns that
+   took a real frame lasted 8 to 12 ms, more than the 6.06 ms of a refresh, so the budget (their 95th percentile) was 8.6 ms
+   and the margin, grown by the misses, stood at its cap of one refresh. With that lead of 14.7 ms the turn aimed three
+   refreshes ahead and slept towards it, EVERY turn, the light ones too: the viewer showed 40 pictures a second on a
+   165 Hz screen, 5406 of 8297 of them counted as late, and each one was logged.
+   A turn is only worth holding back while its work fits in one refresh. So now:
+     - the refresh aimed at is the first one the WORK can reach, and the margin only moves the start earlier, down to «at
+       once». Before, a margin that did not fit before that refresh sent the turn to the one after: a single long turn
+       (the margin grows by half) left a 165 Hz screen at 82 pictures a second for some ten seconds, until it came down;
+     - when the work alone takes the refresh, the turn goes at once and aims at nothing. If that lasts (kOver turns in a
+       row), or the pictures are late even when started at once, it has stood down, said once (changed): the caller then
+       stops waiting for each picture to be on screen before the next turn, which is plain FIFO (pictures queue in the
+       swapchain, so a slow picture does not hold the turn after it), and gives `end` the turn's work without the present
+       call, which waits for room there. That wait was the worst of it: with the card full, a picture took over a refresh
+       to get to the screen after the turn ended, each turn waited for it, and by then every turn had a real frame to
+       take: one picture every FOUR refreshes (24.2 ms between the log's lines), all of them late.
+       It comes back when the work has taken less than kBack of a refresh for `hold` seconds, with the margin it starts
+       with, and `hold` doubles each time it has to stand down again soon after.
+
+   (2.7.x) The compositor's own refresh. Rodolfo: «no noto diferencia alguna presionando entre Mailbox, FIFO, las 3 opciones».
+   MEASURED on 6 Dec 2026 (Raji, Weft x2 to x4, 165 Hz, KWin): just in time stood down within a second, every time, «its
+   pictures reach the screen a refresh late even when the turn starts at once», 51 of 53 refreshes counted as missed. Under a
+   compositor VK_KHR_present_wait says a picture is on screen a whole refresh after the one it was latched for (KWin composes
+   it at one refresh and scans it out at the next), always. That is not a miss: no refresh is repeated. So the delay the
+   screen always adds is learned (`lag`, in whole refreshes: what three in four of the last kLagSeen pictures came within;
+   MEASURED, mostly two refreshes with some at one, and the least of them flapped between both and stood it down), a picture
+   is missed only when it comes later than that, and the caller waits for the picture `lag` presents back (behind()) instead
+   of the last one, which held every turn a refresh more and gave one picture every two refreshes. Each picture's aim is
+   kept by its present number (end), so the one waited for is judged against its own. */
 struct JustInTime {
   static constexpr int kTurns = 64;
   static constexpr double kFloor = 0.0008;   /* the least margin, in seconds */
+  static constexpr int kOver = 16;           /* so many turns in a row that do not fit: it stands down */
+  static constexpr double kBack = 0.7;       /* it comes back when the work takes less than this of a refresh */
+  static constexpr double kHold = 2.0;       /* for this long, in seconds; doubled (up to kHoldMost) when it stands down again within kSoon */
+  static constexpr double kHoldMost = 64.0, kSoon = 30.0;
 
   void reset() { *this = JustInTime(); }
   /* a margin by hand, in seconds (negative = by itself again) */
   void force(double seconds) { forced = seconds; }
 
-  /* the last picture presented reached the screen at `at`, on a screen of this period. True = it missed the refresh it was aimed at */
-  bool shown(double at, double period) {
+  /* the picture with present number `id` reached the screen at `at`, on a screen of this period. True = it missed the refresh it
+     was aimed at (later than the delay this screen always adds). Without an id (0), the last turn's aim */
+  bool shown(double at, double period, uint64_t id = 0) {
     unknowns = 0;
     bool missed = false;
-    if (target > 0.0 && at > target + 0.5 * period) {
+    if (id != 0) {
+      const Aim &a = aims[id % kAims];
+      target = a.id == id ? a.target : 0.0;
+    }
+    if (target > 0.0) {   /* the whole refreshes it came after its aim; what most of the last ones came by is the screen's own delay */
+      const int late = (int)std::max(0.0, std::floor((at - target) / period + 0.5));
+      seen[seenHead] = std::min(late, kMostLag), seenHead = (seenHead + 1) % kLagSeen, seenCount = std::min(seenCount + 1, kLagSeen);
+      int sorted[kLagSeen] = {};   /* zeroed: GCC cannot see seenCount >= 1 here */
+      std::copy(seen, seen + seenCount, sorted);
+      std::sort(sorted, sorted + seenCount);
+      lag = sorted[seenCount / 4];
+    }
+    if (target > 0.0 && at > target + lag * period + 0.5 * period) {
       missed = true, misses++;
       if (forced < 0.0) margin = std::min(period, margin * 1.5 + 0.0003);
-    } else if (target > 0.0 && forced < 0.0) {
-      margin = std::max(kFloor, margin - 0.0005 * (margin - kFloor));
+      lateRow = lastWait <= 0.0 ? lateRow + 1 : 0;   /* (2.6.31) late without having been held back: no margin can mend that */
+    } else if (target > 0.0) {
+      if (forced < 0.0) margin = std::max(kFloor, margin - 0.0005 * (margin - kFloor));
+      lateRow = 0;
     }
     /* the refreshes: `origin` plus whole periods. The moment comes a little late and never early, so it is followed gently */
     if (!phased || std::fabs(period - lastPeriod) > 1e-9) origin = at, phased = true, lastPeriod = period;
@@ -261,22 +341,69 @@ struct JustInTime {
 
   /* how long to sleep now, at the top of the turn, before its work */
   double wait(double now, double period) {
-    if (margin <= 0.0) margin = std::max(0.0025, 0.3 * period);
+    if (margin <= 0.0) margin = startMargin(period);
     target = 0.0;
     if (!phased || count < 8) return lastWait = 0.0;   /* nothing is held back until the screen's beat and the turn's work are known */
-    const double lead = budget() + (forced >= 0.0 ? forced : margin);
-    const double refresh = origin + std::ceil((now + lead - origin) / period) * period;   /* the first one this turn can make */
+    const double work = budget();
+    if (down) {
+      if (work + kFloor >= kBack * period) calmSince = now;
+      if (now - calmSince < hold) return lastWait = 0.0;
+      /* back: this turn still goes at once, and the screen's beat is taken again from the next picture shown */
+      down = false, change = -1, over = 0, lateRow = 0, upSince = now, phased = false;
+      if (forced < 0.0) margin = startMargin(period);
+      return lastWait = 0.0;
+    }
+    if (work + kFloor >= period || lateRow >= kOver) {
+      /* the work alone takes the refresh (or its pictures are late even started at once): this turn goes now and aims at
+         nothing. If it goes on, it has stood down */
+      if (++over >= kOver || lateRow >= kOver) {
+        hold = now - upSince < kSoon ? std::min(kHoldMost, hold * 2.0) : kHold;
+        down = true, change = +1, calmSince = now, stoodDown++, late = lateRow >= kOver;
+      }
+      return lastWait = 0.0;
+    }
+    over = 0;
+    /* the first refresh this turn's work can reach, and the latest start that still leaves the margin before it. A margin
+       that does not fit there is a turn that starts at once: it never lets a refresh go by to have its margin */
+    const double refresh = origin + std::ceil((now + work + kFloor - origin) / period) * period;
     target = refresh;
-    lastWait = std::max(0.0, std::min(period, refresh - lead - now));
+    lastWait = std::max(0.0, std::min(period, refresh - work - (forced >= 0.0 ? forced : margin) - now));
     return lastWait;
   }
+  /* (2.6.31) the work does not fit in a refresh and the turns go as in plain FIFO, until it fits again */
+  bool standingDown() const { return down; }
+  /* once per turn: +1 it has just stood down · -1 it is back · 0 neither */
+  int changed() {
+    const int c = change;
+    change = 0;
+    return c;
+  }
+  double holdNow() const { return hold; }
+  /* why it stood down: its pictures were late though the work fitted (the way to the screen takes the refresh), or the work did not fit */
+  bool downForLate() const { return late; }
   void begin(double now) { started = now; }
-  void end(double now) {
+  /* `id`: the present number of the picture this turn presented (0 = none), whose aim is kept for when it is shown. (2.7.5)
+     `real`: the turn took a real frame, to say apart what those turns take (highOf) */
+  void end(double now, uint64_t id = 0, bool real = false) {
+    if (id != 0 && id != lastAim) aims[id % kAims] = {id, target}, lastAim = id;   /* a turn that presented nothing keeps the aim before */
     if (started <= 0.0) return;
     const double took = std::max(0.0, now - started);
     started = 0.0;
     mean = count == 0 ? took : mean + 0.1 * (took - mean);
     recent[head] = took, head = (head + 1) % kTurns, count = std::min(count + 1, kTurns);
+    Kind &k = kinds[real ? 1 : 0];
+    k.recent[k.head] = took, k.head = (k.head + 1) % kTurns, k.count = std::min(k.count + 1, kTurns);
+  }
+  /* (2.7.5) the 95th percentile of the last turns that took a real frame (true) or did not. MEASURED over a video on 6 Dec 2026
+     (Weft x4, neural pass and effects, 165 Hz): it stood down with a turn of 5.3 to 9.1 ms, and came back with 1.2 to 2.2 ms;
+     a real frame comes in one turn of four to seven, so the 95th percentile of all of them is those turns' */
+  double highOf(bool real) const {
+    const Kind &k = kinds[real ? 1 : 0];
+    if (k.count == 0) return 0.0;
+    double sorted[kTurns];
+    std::copy(k.recent, k.recent + k.count, sorted);
+    std::sort(sorted, sorted + k.count);
+    return sorted[std::min(k.count - 1, (k.count * 95) / 100)];
   }
   double high() const {   /* the 95th percentile of the turns remembered */
     if (count == 0) return 0.0;
@@ -286,17 +413,188 @@ struct JustInTime {
     return sorted[std::min(count - 1, (count * 95) / 100)];
   }
   double budget() const { return std::max(mean, high()); }
+  /* how many presents back the caller waits for: the screen's own delay, in whole refreshes */
+  int behind() const { return lag; }
   double marginNow() const { return forced >= 0.0 ? forced : margin; }
 
   double mean = 0.0, margin = 0.0, forced = -1.0, lastWait = 0.0;
-  long misses = 0, aimed = 0;
+  long misses = 0, aimed = 0, stoodDown = 0;
 
 private:
+  static double startMargin(double period) { return std::max(0.0025, 0.3 * period); }
+  static constexpr int kLagSeen = 32, kMostLag = 3, kAims = 8;
+  struct Aim {
+    uint64_t id = 0;
+    double target = 0.0;
+  };
+  Aim aims[kAims] = {};
+  uint64_t lastAim = 0;
+  int seen[kLagSeen] = {}, seenHead = 0, seenCount = 0, lag = 0;   /* the delays seen, in refreshes, and the screen's own */
   double recent[kTurns] = {};
-  int head = 0, count = 0, unknowns = 0;
-  bool phased = false;
+  int head = 0, count = 0, unknowns = 0, over = 0, lateRow = 0, change = 0;
+  struct Kind {
+    double recent[kTurns] = {};
+    int head = 0, count = 0;
+  } kinds[2];
+  bool phased = false, down = false, late = false;
   double origin = 0.0, lastPeriod = 0.0, target = 0.0, started = 0.0;
+  double hold = kHold, calmSince = 0.0, upSince = -1e9;
 };
+
+/* ---- (2.6.31) the pictures shown, for the FPS box's «En pantalla» ----
+   Rodolfo: «32+32 no suman 96 fps, está mal el counter». A picture is counted when what is given to draw is another one than
+   before: a generated frame, or the real one that closes its batch (no view, with a new source). The frame HELD while a
+   batch's flow comes from the other card (fgvideo.h) is not another picture: it is the real frame already on screen, given
+   again, and counting it made three of every real frame's two (96 for 32 real and 32 generated).
+   (2.7.x) But only when that real frame WAS on screen. Rodolfo: «el cuadro de arriba otra vez anda mal, es como la mitad de lo
+   que debía». MEASURED in Raji on 6 Dec 2026 (72 real frames, Weft x3 with its flow on the RTX 5080, 5.1 ms away): each batch
+   waits for its flow, the turns meanwhile show the held frame, and the next real frame comes before the batch reaches its own
+   real one at the end. So the held frame is the ONLY time each real frame is seen, and not counting it left «llegan 86–89»
+   where 72 real and some 76 generated reached the screen. The held frame is the real one before: it is counted as that
+   real frame, once, when what was on screen before it was a generated one */
+struct ShownCount {
+  long shown = 0;
+  long generated = 0;   /* (2.7.x) of them, the generated ones */
+  /* one turn's picture: `view` what is drawn (null = the real frame), `newSource` a real frame was taken in this turn, `held`
+     the view is the held frame (the real frame before, given again while a flow comes) */
+  void turn(const void *view, bool newSource, bool held) {
+    const void *picture = held ? nullptr : view;
+    if (picture != before || (newSource && !picture && !held)) shown++, generated += picture != nullptr;
+    before = picture;
+  }
+
+private:
+  const void *before = nullptr;
+};
+
+/* ---- (2.7.5) over a video, a real frame that is the same picture as the one before ----
+   Rodolfo: «just in time frames sometimes have slight cuts; it's also being miscalculated». MEASURED in his log of 6 Dec 2026
+   (a YouTube video at 3840x2160 in the browser, Weft x4, 165 Hz, just in time): the capture takes as new every buffer with
+   damage, and those came at 24 to 131 a second from a video whose 5 s counts in batches sat on 24.0 (the browser, the cursor
+   and the player's controls draw over the same picture). So x4 at «39 real frames» was 156 pictures and was capped to fill the
+   refresh, the next look found 24 and went back to batches: in 25 minutes Weft was closed and opened again 161 times for it,
+   each time a turn of 35 to 65 ms («[vuelta] a turn of 41.3 ms: 41.2 of them in taking the frame and the generated ones»), and
+   just in time measured those turns and stood down. A repeated picture taken as real is also a stretch (a batch, or a pair to
+   fill between) where nothing moves, and then one that moves twice as far: uneven steps.
+   So over a video FgVideo reads back a sample of each frame's rows and compares them with the frame before (samePicture); a
+   frame that is the same picture is not a real frame: not counted, not given to Weft. It is the same when almost none of the
+   sampled pixels changed: the cursor crossing a sampled row changes a few dozen of them, a video frame where only a mouth
+   moves changes hundreds. `tolerance` is per channel, out of 255; `share` the part of the pixels that may change */
+inline bool samePicture(const uint8_t *a, const uint8_t *b, size_t pixels, int tolerance = 3, double share = 1.0 / 2000.0) {
+  if (!a || !b || pixels == 0) return false;
+  const size_t most = (size_t)((double)pixels * share);
+  size_t changed = 0;
+  for (size_t i = 0; i < pixels; i++, a += 4, b += 4)
+    if (std::abs((int)a[0] - (int)b[0]) > tolerance || std::abs((int)a[1] - (int)b[1]) > tolerance || std::abs((int)a[2] - (int)b[2]) > tolerance)
+      if (++changed > most) return false;
+  return true;
+}
+
+/* ---- (2.7.21) the source's pace, and when each batch starts ----
+   (2.7.5) took the MEDIAN of the last nine intervals between distinct frames, so that a picture that stood still did not
+   stretch the batches. Rodolfo's log of 6 Dec 2026 (a 24 fps YouTube video in Firefox, captured as a window, Weft x6 on
+   165 Hz): «25.8 real frames came (of 35.4 that arrived; 9.8 were the same picture again)». The window's buffers come at
+   about 35 a second, so each of the video's frames is seen 1 or 2 buffers after the one before: 28.6 ms or 57.1 ms, and
+   more than half of them are the short one. The median was 1/35 s, the batches were planned for 28.6 ms, and each real
+   frame then stood still until the next came: judder, not ghosting. And even with the right interval, a batch that starts
+   when its frame is TAKEN starts up to one buffer (28.6 ms, four of x6's steps) early or late, so the batch before is cut
+   short or its real frame held.
+   Now, over the distinct frames:
+     - the interval is the slope of the last kN frames' moments against their numbers (least squares, a second or so),
+       which is the source's own rate however its frames fall on the capture's buffers; a pause (kPause) starts it again,
+       and when the last kRecent alone give a slope kChange away from it the rate changed, and only they are kept (a video
+       that goes from 24 to 60, a game that drops to 40);
+     - each batch starts on a beat of that interval (`taken` returns when): the batch before plus one interval, pulled a
+       little (kPull) towards the frame's arrival so the delay does not grow, never before the frame is taken and never more
+       than kLead of an interval after it. A frame that comes later than its beat starts its batch at once, and the beat
+       goes on from there. So the batches follow one another an interval apart and their frames are evenly spaced, the
+       capture's beat is taken out, and the picture runs as far behind as the latest buffers;
+     - a frame that comes more than half an interval past its beat, once the beat is steady, is a frame the source dropped
+       (or several): it is numbered as so many frames later, so a drop does not stretch the estimate.
+   `smooth` off (a game, ShaderBeam's moments): the beat is not used and each batch starts when its frame is taken, as
+   before; the interval is measured the same */
+struct Cadence {
+  bool smooth = true;
+
+  /* a distinct frame taken at `now`: learnt from, and the moment its batch starts (`now` or later) */
+  double taken(double now) {
+    if (count == 0 || now - at[(head + kN - 1) % kN] >= kPause || now <= at[(head + kN - 1) % kN]) {
+      count = 0, steady = 0, beat = now, index = 0.0;
+      push(now);
+      return now;
+    }
+    const double before = interval(0.0);
+    int frames = 1;
+    if (before > 0.0 && steady >= kSteady && now - (beat + before) > 0.5 * before)
+      frames = (int)std::max(1L, std::min((long)kMostMissed, std::lround((now - beat) / before)));
+    missed += frames - 1, index += (double)frames;
+    push(now);
+    if (count > kRecent + 2) {   /* the rate changed: only the latest are kept */
+      const double recent = slope(kRecent), all = slope(count);
+      if (recent > 0.0 && all > 0.0 && std::fabs(recent - all) > kChange * all) count = kRecent, changes++;
+    }
+    const double interval = this->interval(0.0);
+    if (!smooth || interval <= 0.0 || now < beat) {   /* not known yet, or the batch before had not even started: from now */
+      steady = 0, beat = now;
+      return now;
+    }
+    const double due = beat + (double)frames * interval;
+    if (now >= due) beat = now, steady = frames > 1 ? 0 : steady + 1;
+    else beat = std::min(due - kPull * (due - now), now + kLead * interval), steady++;
+    return beat;
+  }
+  double interval(double fallback) const {
+    const double s = count >= kLock ? slope(count) : 0.0;
+    return s > 0.0 ? s : fallback;
+  }
+  void reset() {
+    const bool keep = smooth;
+    *this = Cadence();
+    smooth = keep;
+  }
+  long missed = 0, changes = 0;   /* frames the source dropped, and changes of rate (for the test) */
+
+  static constexpr int kN = 32, kRecent = 8, kLock = 3, kSteady = 4, kMostMissed = 6;
+  static constexpr double kPause = 0.25, kPull = 0.05, kLead = 0.75, kChange = 0.15;
+
+private:
+  void push(double now) { at[head] = now, number[head] = index, head = (head + 1) % kN, count = std::min(count + 1, kN); }
+  /* the least-squares interval over the last `n` frames: their moments against their numbers. The ends' own jitter weighs
+     less than in (last - first) / n, and a dropped frame keeps its number */
+  double slope(int n) const {
+    n = std::min(n, count);
+    if (n < 2) return 0.0;
+    double sx = 0.0, sy = 0.0;
+    for (int i = 0; i < n; i++) {
+      const int k = (head + kN - 1 - i) % kN;
+      sx += number[k], sy += at[k] - at[(head + kN - 1) % kN];
+    }
+    const double mx = sx / n, my = sy / n;
+    double sxy = 0.0, sxx = 0.0;
+    for (int i = 0; i < n; i++) {
+      const int k = (head + kN - 1 - i) % kN;
+      const double dx = number[k] - mx;
+      sxy += dx * (at[k] - at[(head + kN - 1) % kN] - my), sxx += dx * dx;
+    }
+    return sxx > 0.0 ? sxy / sxx : 0.0;
+  }
+  double at[kN] = {}, number[kN] = {};
+  int head = 0, count = 0, steady = 0;
+  double index = 0.0, beat = -1.0;
+};
+
+/* (2.7.21) The new batch starts at `start`, later than `now`: until then the batch before goes on. Its slots from the one on
+   screen at `now` to `start` are kept in front of the new ones, marked `before` (FgVideo shows them from the batch before's
+   images: its generated frames, still in the ring, and its real frame, copied aside). Slots that were already the batch
+   before's are not carried twice */
+inline std::vector<Slot> carry(const std::vector<Slot> &old, double now, double start, std::vector<Slot> fresh) {
+  if (start <= now || old.empty() || fresh.empty()) return fresh;
+  std::vector<Slot> kept;
+  for (size_t i = slotAt(old, now); i < old.size(); i++)
+    if (!old[i].before && old[i].due < start) kept.push_back(old[i]), kept.back().before = true;
+  kept.insert(kept.end(), fresh.begin(), fresh.end());
+  return kept;
+}
 
 /* ---- (2.6.17) what the viewer's own generation does over what is under it: the one decision the viewer follows every 2 s ----
    Over a video, the videos' settings (serve.conf: `fg_video_activo`, `fg_video`, `fg_video_modelo`, `fg_video_presentacion`,
@@ -319,6 +617,10 @@ struct RouteInput {
   bool crt = false;         /* fillsToRefresh() */
   bool beam = false;        /* ShaderBeam is on */
   RouteChoice video, game;
+  /* (2.7.5) what Weft is given and what the screen takes: the real frames per second that reach it (0 = not measured yet),
+     the screen's refresh, and whether the last route was already capped at it (capped(), below) */
+  double realFps = 0.0, hz = 0.0;
+  bool capped = false;
 };
 struct Route {
   int multiplier = 0;       /* 0 = nothing is generated */
@@ -326,7 +628,45 @@ struct Route {
   bool fill = false;        /* a frame for each refresh (or for one in `every`) instead of so many per real one */
   int every = 1;
   int present = 0;          /* how the viewer presents Weft's frames: 0 FIFO · 1 Mailbox · 2 FIFO just in time */
+  bool capped = false;      /* (2.7.5) the multiplier reaches the refresh: filling to it instead (capped) */
 };
+
+/* (2.7.5) THE MULTIPLIER CAPPED AT THE REFRESH. Rodolfo: «put effort to try getting framegen x6 on Weft». x5 and x6 are for a
+   low source on a fast screen (27 to 33 real frames on the Odyssey's 165 Hz); the same x6 over a game at 72 asks for 432
+   pictures a second of a screen that takes 165. In batches that was not only wasted work: a screen with fewer refreshes than
+   frames drops some of every batch, unevenly. SIMULATED (weft_test pacing, 20 s, FIFO; judder = the root mean square of
+   how far each refresh's step is from one refresh of the source, 0 = even):
+       30 x6 on 165 Hz   164.3 pictures/s, 299 frames that never got a refresh, judder 0.26
+       72 x6 on 165 Hz   164.7 pictures/s, 5329 frames that never got a refresh, judder 0.35
+       25 x6 on 165 Hz   148.4 pictures/s, 19 frames lost with refreshes to spare (the real one at a batch's end, rounded onto
+                         the next batch's first refresh), judder 0.34
+   Filling to the refresh (Filler) gives every refresh its own frame at its exact moment, whatever the source's rate, and
+   generates no more than the screen takes. Rodolfo, asked whether to go past the 165: «si debes exceder los 165 cuadros
+   para que tenga fluidez, hazlo». Measured both ways in the same terms (weft_test pacing: judder as above, and the mean delay
+   of the picture on screen behind the source's arrival):
+                         batches, FIFO      batches, Mailbox    filling to the refresh
+       30 x6 on 165 Hz   0.47 · 38.4 ms     0.29 · 34.8 ms      0.01 · 50.0 ms
+       72 x6 on 165 Hz   0.27 · 18.8 ms     0.20 · 16.8 ms      0.02 · 26.9 ms
+   Going past the refresh only adds frames the screen drops, unevenly; the even picture is the one made for each refresh's
+   moment. It costs 10 to 15 ms more on average, which is the Filler's place. Then Rodolfo: one frame per refresh is only
+   the CRT's rule, and past the refresh is welcome where it measures better, more so with Weft on the other card. By the
+   figures above it does in one thing, the delay, and Mailbox is what is chosen for the delay: so in Mailbox Weft goes past
+   the refresh (x6 at 30 real frames, 180 a second, each refresh the newest due: 0.29 and 34.8 ms; (2.7.21) and since then
+   all 180 are presented, mailboxMay: the loop had kept them to one per refresh), and in FIFO and just in
+   time, chosen for the even pace, it is capped (0.01 and 50 ms). On the other card (Offload) only the analysis goes there:
+   the generated frames are composed on the display card either way (weft_remote.h), so it does not change this.
+   ODYSSEYVK_WEFT_NO_CAP=1 keeps the batches in FIFO too, to compare on the screen. A CRT fills to its refresh as always.
+   So, in FIFO and just in time, once the multiplier's frames come near the refresh (93 % of it, where a batch
+   already repeats one refresh in fourteen, and until they fall under 86 %, so that a rate on the edge does not open and
+   close the generation every two seconds) Weft fills to the refresh instead: x6 at 30 real frames gives 165 even pictures, and x3 to x6 at 72 give the same 165 at the cost of 93
+   generated. The price is the Filler's place, half a source frame further behind than a batch's last generated one.
+   Not on a CRT or with a target chosen (they fill already), not with ShaderBeam (it keeps its places) and not for MAKO FG's
+   host, which only makes batches */
+inline bool capped(double realFps, int multiplier, double hz, bool wasCapped) {
+  if (hz <= 1.0 || multiplier < 2) return false;
+  if (realFps <= 1.0) return wasCapped;   /* not measured (the generation is opening again, to fill): as it was */
+  return realFps * (double)multiplier >= (wasCapped ? 0.86 : 0.93) * hz;
+}
 inline Route route(const RouteInput &in) {
   Route r;
   bool mailbox = in.video.mailbox, justInTime = in.video.justInTime;
@@ -340,6 +680,9 @@ inline Route route(const RouteInput &in) {
   }
   r.fill = r.weft && (in.crt || target != 0) && !in.beam;
   r.every = !in.crt && target == 2 ? 2 : 1;
+  /* (2.7.5) capped at the refresh in FIFO and just in time; Mailbox, chosen for the latency, goes past it (capped(), above) */
+  const bool wantsMailbox = mailbox && !justInTime;
+  if (r.weft && r.multiplier && !r.fill && !in.beam && !wantsMailbox && capped(in.realFps, r.multiplier, in.hz, in.capped)) r.fill = r.capped = true, r.every = 1;
   /* a CRT and ShaderBeam, in FIFO (a frame out of its refresh is judder), plain or just in time: Mailbox is not for them */
   r.present = !r.multiplier || !r.weft ? 0 : justInTime ? 2 : mailbox && !r.fill ? 1 : 0;
   return r;

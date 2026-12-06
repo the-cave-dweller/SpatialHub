@@ -36,56 +36,55 @@ struct Accion {
      anybody (the browser, the player). They are registered with AtajosGlobales::ponerJuego */
   bool juego = false;
 };
-/* the order is that of the usual keys (1..8 and F1): the viewer and `ctl shortcuts` use it like that */
+/* (2.7.5) One family: Meta+Shift and a letter that says what it does. Rodolfo: «los atajos de teclado son un desastre; si
+   ocupas quitar algunos, tipo profundidad, hazlo». Up to 2.7.4 there were seventeen: Ctrl+Shift and the number keys (which
+   KWin sees as the symbol the layout gives with Shift, so each was registered three times and Ctrl+/ or Ctrl+( were taken
+   from every application), Ctrl+Alt+F9 (a virtual terminal switch) and single keys in games (Insert, Delete, Home). Games
+   hardly ever use Meta, and KDE's own Meta+Shift ones are the arrows, A and Esc. The frame generation ones stay on End and
+   Page Up/Down (Rodolfo's choice) and are only taken while 3D is on a game or a video. The removed actions (depth, pop-out,
+   pill size, compact depth view, DLSS or the chosen model, the old pill keys) are still in the hub. */
 const Accion kAcciones[] = {
     {"3d", "3D encendido o apagado"},
-    {"capa2", "Ocultar o mostrar la pastilla (tecla de siempre)"},
-    {"prof-", "Bajar el plano de apoyo (3D Profundidad)"},
-    {"prof+", "Subir el plano de apoyo (3D Profundidad)"},
-    {"relieve-", "Bajar el relieve (3D Salida)"},
-    {"relieve+", "Subir el relieve (3D Salida)"},
-    {"pastilla-", "Achicar la pastilla"},
-    {"pastilla+", "Agrandar la pastilla"},
     {"capa", "Ocultar o mostrar la pastilla"},
-    {"depthcompact", "Vista compacta de profundidad"},
+    {"efectos", "Efectos encendidos o apagados"},
+    {"neural", "Renderizado neuronal encendido o apagado"},
     {"verprof", "Ver la profundidad y la saliencia (depuración)"},   /* v1.12 */
-    /* (v1.18) Rodolfo: «INS will be the on and off one [...] the overlay, del changes the model between dlss and the stock
-       one you selected, end turns on and off the framegen, pg up increases the frames and down decreases them» */
-    {"capa3", "Ocultar o mostrar la pastilla (en un juego)", true},
-    {"modelo", "Profundidad: la de DLSS o el modelo elegido (en un juego)", true},
-    {"fg", "Generación de cuadros encendida o apagada (en un juego)", true},
-    {"fg+", "Más cuadros generados (en un juego)", true},
-    {"fg-", "Menos cuadros generados (en un juego)", true},
-    /* (v1.18) Rodolfo: «pon en los atajos los efectos y asignalo a tecla»: Home, the one left free next to the others */
-    {"efectos", "Efectos encendidos o apagados (en un juego)", true},
     {"raton", "Mostrar u ocultar el hub"},   /* (v1.38; v1.80 its name says what it does on the desktop too) */
+    /* (v1.18) a game's (2.7.5: and a video's): only taken while 3D is over one */
+    {"fg", "Generación de cuadros encendida o apagada", true},
+    {"fg+", "Más cuadros generados", true},
+    {"fg-", "Menos cuadros generados", true},
 };
 
-/* the ones that can be changed in the panel (v1.09). `capa2` (Ctrl+Shift+2) cannot: it is the old one for hiding the pill
-   and stays fixed, unless another action takes that combination. */
-const std::vector<atajos::Def> kDefs = {
-    /* (v1.38) Rodolfo: «quiero recuperar el focus al hub con ctrl+shift+space», «del puro mouse al overlay» */
-    {"raton", "raton", "Mostrar u ocultar el hub", "Ctrl+Shift+Space"},
-    {"3d", "3d", "3D encendido o apagado", "Ctrl+Shift+1"},
-    {"prof-", "profundidad_menos", "Menos profundidad", ""},
-    {"prof+", "profundidad_mas", "Más profundidad", ""},
-    {"relieve-", "salida_menos", "Menos salida", ""},
-    {"relieve+", "salida_mas", "Más salida", ""},
-    {"pastilla-", "pastilla_menos", "Pastilla más chica", "Ctrl+Shift+7"},
-    {"pastilla+", "pastilla_mas", "Pastilla más grande", "Ctrl+Shift+8"},
-    {"capa", "pastilla", "Ocultar o mostrar la pastilla", "Ctrl+Shift+F1"},
-    /* v1.12: the debug view (weave.frag): the depth in grey, the saliency in orange and the screen plane in cyan */
-    {"verprof", "ver_profundidad", "Ver la profundidad (depuración)", "Ctrl+Shift+9"},
-    {"depthcompact", "profundidad_compacta", "Vista compacta de profundidad", "Ctrl+Alt+F9"},
-    /* (v1.18) a game's: they are only there while the 3D is on a game */
-    {"capa3", "pastilla_juego", "Ocultar o mostrar la pastilla (en un juego)", "Insert"},
-    {"modelo", "modelo_profundidad", "DLSS o el modelo elegido (en un juego)", "Delete"},
-    {"fg", "generacion", "Generación de cuadros (en un juego)", "End"},
-    {"fg+", "generacion_mas", "Más cuadros generados (en un juego)", "PgUp"},
-    {"fg-", "generacion_menos", "Menos cuadros generados (en un juego)", "PgDown"},
-    {"efectos", "efectos", "Efectos encendidos o apagados (en un juego)", "Home"},
+/* (2.7.5) the actions 2.7.4 and before registered: taken out of KDE's list once, so that their keys go back to the
+   applications and System Settings does not show them */
+const char *const kRemovidas[] = {"capa2", "capa3", "prof-", "prof+", "relieve-", "relieve+", "pastilla-", "pastilla+",
+                                  "depthcompact", "modelo"};
+
+/* the ones that can be changed in the panel (v1.09), in its order. `antes`: the default up to 2.7.4; a serve.conf line
+   holding exactly that is the old default written down, not a choice, and takes the new one */
+struct DefAntes {
+  atajos::Def def;
+  const char *antes;
 };
-const char *kCapa2 = "Ctrl+Shift+2";
+const std::vector<DefAntes> kDefsAntes = {
+    /* (v1.38) Rodolfo: «quiero recuperar el focus al hub con ctrl+shift+space», «del puro mouse al overlay» */
+    {{"raton", "raton", "Mostrar u ocultar el hub", "Meta+Shift+H"}, "Ctrl+Shift+Space"},
+    {{"3d", "3d", "3D encendido o apagado", "Meta+Shift+D"}, "Ctrl+Shift+1"},
+    {{"capa", "pastilla", "Ocultar o mostrar la pastilla", "Meta+Shift+P"}, "Ctrl+Shift+F1"},
+    {{"efectos", "efectos", "Efectos encendidos o apagados", "Meta+Shift+E"}, "Home"},
+    {{"neural", "neural", "Renderizado neuronal encendido o apagado", "Meta+Shift+N"}, ""},
+    /* v1.12: the debug view (weave.frag): the depth in grey, the saliency in orange and the screen plane in cyan */
+    {{"verprof", "ver_profundidad", "Ver la profundidad (depuración)", "Meta+Shift+V"}, "Ctrl+Shift+9"},
+    {{"fg", "generacion", "Generación de cuadros encendida o apagada", "End"}, "End"},
+    {{"fg+", "generacion_mas", "Más cuadros generados", "PgUp"}, "PgUp"},
+    {{"fg-", "generacion_menos", "Menos cuadros generados", "PgDown"}, "PgDown"},
+};
+const std::vector<atajos::Def> kDefs = [] {
+  std::vector<atajos::Def> v;
+  for (const DefAntes &d : kDefsAntes) v.push_back(d.def);
+  return v;
+}();
 
 struct Nombrada {
   const char *nombre;
@@ -290,13 +289,6 @@ std::vector<int32_t> teclasDe(const std::string &combo) {
 
 /* the combination each kglobalaccel action has right now */
 std::string comboDeAccion(const std::map<std::string, std::string> &c, const Accion &a) {
-  if (std::string(a.nombre) == "capa2") {
-    const auto pill = c.find("capa");
-    if (pill != c.end() && pill->second.empty()) return "";   /* (v1.80) its key was taken away: the old one goes with it */
-    for (const auto &par : c)
-      if (par.second == kCapa2) return "";   /* another action took Ctrl+Shift+2 */
-    return kCapa2;
-  }
   const auto it = c.find(a.nombre);
   return it == c.end() ? std::string() : it->second;
 }
@@ -316,6 +308,8 @@ std::string nombreTecla(int32_t t) {
   if (k >= kF1 && k < kF1 + 12) s += "F" + std::to_string(k - kF1 + 1);
   else if (k >= 0x21 && k < 0x7f) s += (char)k;
   else if (k == 0xb7) s += "·";
+  else if (const auto it = std::find_if(std::begin(kEspeciales), std::end(kEspeciales), [&](const Nombrada &n) { return n.qt == k; });
+           it != std::end(kEspeciales)) s += it->nombre;   /* (2.7.5) «Pause», not «0x1000008» */
   else { char b[16]; std::snprintf(b, sizeof b, "0x%x", (unsigned)k); s += b; }
   return s;
 }
@@ -367,8 +361,8 @@ int alPulsar(sd_bus_message *m, void *dato, sd_bus_error *) {
   int64_t reloj = 0;
   if (sd_bus_message_read(m, "ssx", &comp, &nombre, &reloj) < 0 || !comp || !nombre || std::strcmp(comp, kComponente) != 0)
     return 0;
-  const bool depthToggle = std::strcmp(nombre, "depthcompact") == 0 || std::strcmp(nombre, "verprof") == 0;
-  if (!depthToggle || sd_bus_message_is_signal(m, "org.kde.kglobalaccel.Component", "globalShortcutPressed") > 0)
+  /* (2.7.5) every action left is a switch or a step: held down, the key repeating must not switch it back and forth */
+  if (sd_bus_message_is_signal(m, "org.kde.kglobalaccel.Component", "globalShortcutPressed") > 0)
     static_cast<AtajosGlobales *>(dato)->anotar(nombre);
   return 0;
 }
@@ -405,6 +399,17 @@ bool AtajosGlobales::abrir(std::string *err, const char *only) {
   resumen_.clear();
   only_ = only ? only : "";
   int hechas = 0;
+  {   /* (2.7.5) the actions that are gone, once per process */
+    static bool quitadas = false;
+    if (!quitadas) {
+      quitadas = true;
+      for (const char *nombre : kRemovidas) {
+        sd_bus_error e = SD_BUS_ERROR_NULL;
+        sd_bus_call_method(bus_, kServicio, kRuta, kIface, "unregister", &e, nullptr, "ss", kComponente, nombre);
+        sd_bus_error_free(&e);
+      }
+    }
+  }
   const std::map<std::string, std::string> puestas = atajos::combos();
   std::map<std::string, std::string> fabrica;
   for (const atajos::Def &d : kDefs) fabrica[d.nombre] = d.defecto;
@@ -416,18 +421,8 @@ bool AtajosGlobales::abrir(std::string *err, const char *only) {
       continue;
     }
     const std::string binding = comboDeAccion(puestas, a);
-    std::vector<int32_t> teclas = teclasDe(binding);
-    std::vector<int32_t> deFabrica = teclasDe(comboDeAccion(fabrica, a));
-    // KWin can consume Ctrl+Alt+Fn as virtual terminal switches before global shortcuts see them.
-    if (std::strcmp(a.nombre, "depthcompact") == 0 && binding == "Ctrl+Alt+F9") {
-      const std::string alternative = "Ctrl+Shift+F9";
-      const bool occupied = std::any_of(puestas.begin(), puestas.end(), [&](const auto &key) { return key.second == alternative; });
-      if (!occupied) {
-        const auto extra = teclasDe(alternative);
-        teclas.insert(teclas.end(), extra.begin(), extra.end());
-        deFabrica.insert(deFabrica.end(), extra.begin(), extra.end());
-      }
-    }
+    const std::vector<int32_t> teclas = teclasDe(binding);
+    const std::vector<int32_t> deFabrica = teclasDe(comboDeAccion(fabrica, a));
     std::vector<int32_t> quedaron;
     if (llamar(bus_, "doRegister", a, nullptr, 0, nullptr) < 0) continue;
     /* 8 = they are the defaults. Then the set ones, with 2 (the action is present) and 4 (NoAutoloading): since v1.09 the
@@ -592,10 +587,12 @@ bool tieneModificador(const std::string &combo) {
 std::map<std::string, std::string> combos() {
   std::map<std::string, std::string> c;
   const std::map<std::string, std::string> conf = ajuste::leerServeConf();
-  for (const Def &d : kDefs) {
+  for (const DefAntes &da : kDefsAntes) {
+    const Def &d = da.def;
     std::string v;
     const auto it = conf.find(std::string("atajo_") + d.clave);
     if (it != conf.end()) v = normaliza(it->second);
+    if (!v.empty() && *da.antes && v == normaliza(da.antes)) v.clear();   /* (2.7.5) the old default, written down */
     c[d.nombre] = it != conf.end() && it->second == "no" ? std::string() : v.empty() ? d.defecto : v;   /* (v1.80) */
   }
   return c;
@@ -610,19 +607,8 @@ std::string renglonPastilla(bool legado, bool rendimiento) {
   /* (v1.80) those without a key are not named */
   auto de = [&](const char *n) { return c.at(n); };
   auto one = [&](const std::string &keys, const std::string &what) { return keys.empty() ? std::string() : keys + " " + what + " · "; };
-  /* a pair with the same modifiers is written together: «Ctrl+Shift+3/4» */
-  auto par = [&](const char *a, const char *b) {
-    const std::string x = de(a), y = de(b);
-    if (x.empty() || y.empty()) return x + y;
-    const size_t px = x.rfind('+'), py = y.rfind('+');
-    if (px != std::string::npos && py != std::string::npos && x.compare(0, px + 1, y, 0, py + 1) == 0)
-      return x + "/" + y.substr(py + 1);
-    return x + " / " + y;
-  };
-  std::string line = one(de("3d"), "3D");
-  if (!rendimiento)
-    line += one(par("prof-", "prof+"), idioma::tr(legado ? "plano" : "profundidad")) + one(par("relieve-", "relieve+"), idioma::tr("salida"));
-  return line + one(de("capa"), idioma::tr("oculta")) + "Esc " + idioma::tr("sale");
+  (void)legado, (void)rendimiento;   /* (2.7.5) Depth and Pop-out have no keys any more: the line is the same everywhere */
+  return one(de("3d"), "3D") + one(de("capa"), idioma::tr("oculta")) + one(de("efectos"), idioma::tr("Efectos")) + "Esc " + idioma::tr("sale");
 }
 
 }  // namespace atajos

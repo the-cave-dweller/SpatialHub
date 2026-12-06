@@ -792,7 +792,8 @@ bool HeadTracker::processMono(const uint8_t *gray, int w, int h, TrackSample &ou
   int caras = 0;
   std::string porQue;
   cv::Rect caja;
-  if (!detectEyes(gray, w, h, set_, ojos, puntaje, caras, porQue, &caja)) {
+  headpose::Landmarks landmarks{};
+  if (!detectEyes(gray, w, h, set_, ojos, puntaje, caras, porQue, &caja, nullptr, set_.sampleHeadAngles ? &landmarks : nullptr)) {
     out.detected = false;
     out.faces = caras;
     out.reason = porQue;
@@ -820,7 +821,28 @@ bool HeadTracker::processMono(const uint8_t *gray, int w, int h, TrackSample &ou
   /* Without calibration the step to the screen is direct: the webcam sits at the monitor's top edge, more or less centred,
      and the panel measures in centimetres. `y` upwards, which is how the viewer expects it. */
   const double cm[3] = {x * 0.1, y * 0.1, z * 0.1};
-  return publish(cm, out);
+  const bool published = publish(cm, out);
+  /* (2.7.9) where the head points, for the foveated neural rendering: the same face model as the stereo path, on a pinhole
+     camera made of the assumed field, and the camera's frame taken as the panel's the way the position above is (x as the
+     image's, y up, z the distance) */
+  if (published && set_.sampleHeadAngles && out.accepted && !out.predicted) {
+    CameraCalibration pinhole;
+    pinhole.leftIntrinsics[0] = pinhole.leftIntrinsics[1] = focal;
+    pinhole.leftIntrinsics[2] = 0.5 * (double)w, pinhole.leftIntrinsics[3] = 0.5 * (double)h;
+    pinhole.valid = true;
+    cv::Matx33d rotation;
+    if (headpose::orientation(landmarks, pinhole, rotation)) {
+      const double forwardX = -rotation(0, 2), forwardY = -rotation(1, 2), forwardZ = rotation(2, 2);
+      if (forwardZ > 0.42) {
+        constexpr double degrees = 57.29577951308232;
+        out.yawDegrees = std::atan2(forwardX, forwardZ) * degrees;
+        out.pitchDegrees = std::atan2(forwardY, std::hypot(forwardX, forwardZ)) * degrees;
+        out.rollDegrees = 0.0;
+        out.headAnglesValid = true;
+      }
+    }
+  }
+  return published;
 }
 
 void HeadTracker::monoSimular(double hFovDegrees, int anchoPx, double caraMm, double distanciaMm,

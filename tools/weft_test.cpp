@@ -6,8 +6,22 @@
      weft_test synth WIDTH HEIGHT OUTDIR
          a drawn scene: a textured background that pans, a textured disc and a small fast square crossing it the other way
          (what they cover and uncover), and a still bar on top, like a game's HUD
+     weft_test multi WIDTH HEIGHT OUTDIR [SPAN]
+         (2.7.5) the same scene for the multipliers x2 to x6: a and b SPAN scene frames apart (2 by default, what synth leaves
+         between them; 4 is a 30 fps source with the motion of a 15 fps one), each generated frame at k/x against the scene
+         drawn at that moment and against the plain blend, and the time of each batch. OUTDIR gets the frames of x6
+     weft_test ribs WIDTH HEIGHT OUTDIR [PERIOD PAIRS]
+         (2.7.15) a ribbed knit drifting slowly (ribs PERIOD px apart at 1080 rows, 26 by default) and a fast hand with
+         flexing fingers over it, 24 fps: x2, x4 and x6 over PAIRS pairs (8), measured apart over the hand and over the
+         ribs, and the share of the ribs' flow that took the wrong rib. OUTDIR gets crops of a, the truth, Weft, the blend, b
      weft_test clip RAWDIR FRAMES WIDTH HEIGHT OUTDIR [SAVE_FROM SAVE_COUNT]
          RAWDIR/001.rgba, 002.rgba...: every even frame is left out and generated from its two neighbours
+     weft_test carry RAWDIR FRAMES WIDTH HEIGHT
+         (2.7.5) the flow as the motion of a HISTORY (the neural pass in the viewer, src/neural_stage.h, which hands the network's
+         previous answer on along it): for each frame and the one before, the flow's last two channels say where each texel
+         came from; the frame before is read there and compared with the new one. Printed per pair: the mean difference
+         with that carry and without it (0 to 255), and how many texels the carry leaves worse than not moving at all.
+         The frames are given at the size the stage analyses them at (about 540 rows)
      weft_test compare WIDTH HEIGHT A.rgba B.rgba
          the two measures between two frames (to measure another generator's output with the same ruler)
      weft_test png WIDTH HEIGHT FILE.rgba...
@@ -39,6 +53,13 @@
          no card: the moments each generated frame is shown at (src/fg_pacing.h, what FgVideo follows), against a simulated
          screen presenting in FIFO and in Mailbox, for several sources, multipliers and refreshes. It fails if a picture
          ever goes back in time or stalls
+     weft_test cadence
+         (2.7.21) no card: the source's pace over its distinct frames and the beat each batch starts on (fgpacing::Cadence),
+         for videos seen through a capture of 30 to 120 buffers a second, games, dropped frames and changes of rate, against
+         2.7.5's median: the pace estimated, how evenly the pictures move, and how soon a new rate is followed
+     weft_test mailbox
+         (2.7.21) no card: the pictures presented a second in Mailbox (fgpacing::mailboxMay), real frames x N past the
+         refresh, against 2.7.5's one per refresh
    OUTDIR gets a, b, truth, own and blend of the saved frames (.rgba and .png) and flow.png, the flow Weft measured (the
    colour is the direction, its strength the speed).
    CARD=name picks the card (a part of its name; by default the first discrete one). WEFT_ROWS, WEFT_LEVEL, WEFT_POLISH,
@@ -190,6 +211,12 @@ float halfToFloat(uint16_t v) {
 Frame blend(const Frame &a, const Frame &b) {
   Frame r(a.size());
   for (size_t i = 0; i < a.size(); i++) r[i] = (uint8_t)(((int)a[i] + (int)b[i] + 1) / 2);
+  return r;
+}
+/* (2.7.5) the plain blend at t (what compose falls back to there) */
+Frame blendAt(const Frame &a, const Frame &b, float t) {
+  Frame r(a.size());
+  for (size_t i = 0; i < a.size(); i++) r[i] = (uint8_t)std::lround((1.0f - t) * a[i] + t * b[i]);
   return r;
 }
 
@@ -396,13 +423,13 @@ struct Bench {
   bool first = true, guided = false;
   std::vector<double> analysis, generate;
 
-  void start(int width, int height, bool withDepth = false) {
+  void start(int width, int height, bool withDepth = false, uint32_t outputs = 1) {
     w = width, h = height, guided = withDepth;
     open(g);
     for (Image &i : in) i = frameImage(g, w, h);
     if (guided)
       for (Image &i : depthIn) i = frameImage(g, w, h);
-    stage = staging(g, (VkDeviceSize)w * h * 4);
+    stage = staging(g, (VkDeviceSize)w * h * 8);   /* a frame, or the flow in halves (carry) */
     Weft::Options o;
     if (const char *e = std::getenv("WEFT_ROWS")) o.analysisRows = std::atoi(e);
     if (const char *e = std::getenv("WEFT_LEVEL")) o.flowLevel = std::atoi(e);
@@ -413,7 +440,7 @@ struct Bench {
     Weft::Depth depth;
     depth.views[0] = depthIn[0].view, depth.views[1] = depthIn[1].view, depth.w = w, depth.h = h;
     std::string err;
-    if (!fg.init(g.phys, g.device, w, h, views, 1, o, &err, guided ? &depth : nullptr)) die(err);
+    if (!fg.init(g.phys, g.device, w, h, views, outputs, o, &err, guided ? &depth : nullptr)) die(err);
     std::printf("frame %dx%d · flow %dx%d · %d pyramid levels · %d polish round(s) · %s seeds · %s\n", w, h, fg.flowWidth(), fg.flowHeight(),
                 fg.levels(), o.polish, o.wideSeeds ? "3x3" : "2x2", !o.fill ? "no filling" : guided ? "filling guided by depth" : "filling guided by luminance");
   }
@@ -484,6 +511,55 @@ struct Bench {
     if (depthOut && fg.hasDepth()) *depthOut = download(fg.depthOutput(0), w, h);
     return download(fg.output(0), w, h);
   }
+  /* (2.7.5) the frames of a multiplier between a and b: generated `mult - 1`, at 1/mult, 2/mult... as FgVideo's batch does,
+     all in one command buffer like the viewer's. `repeat` runs measure the time of the analysis and of the whole batch */
+  std::vector<Frame> batch(const Frame &a, const Frame &b, int mult, int repeat, double *batchMs) {
+    upload(a, 0);
+    if (first) upload(b, 1);
+    first = false;
+    begin(g);
+    fg.recordAnalysis(g.cb, 0);
+    finish(g);
+    upload(b, 1);
+    std::vector<double> took;
+    for (int i = 0; i < repeat; i++) {
+      begin(g);
+      fg.recordAnalysis(g.cb, 1);
+      const double ta = finish(g);
+      begin(g);
+      for (int k = 1; k < mult; k++) fg.recordGenerate(g.cb, 1, (float)k / (float)mult, (uint32_t)(k - 1));
+      const double tg = finish(g);
+      if (i > 0 || repeat == 1) analysis.push_back(ta * 1000), took.push_back(tg * 1000);
+    }
+    std::sort(took.begin(), took.end());
+    if (batchMs) *batchMs = took.empty() ? 0.0 : took[took.size() / 2];
+    std::vector<Frame> out;
+    for (int k = 1; k < mult; k++) out.push_back(download(fg.output((uint32_t)(k - 1)), w, h));
+    return out;
+  }
+  /* (2.7.5) the flow from `a` to `b` as Weft leaves it (RGBA16F, flowWidth x flowHeight): b's analysis against a */
+  std::vector<float> flowBetween(const Frame &a, const Frame &b) {
+    upload(a, 0);
+    if (first) upload(b, 1);
+    first = false;
+    begin(g);
+    fg.recordAnalysis(g.cb, 0);
+    finish(g);
+    upload(b, 1);
+    begin(g);
+    fg.recordAnalysis(g.cb, 1);
+    analysis.push_back(finish(g) * 1000);
+    const int fw = fg.flowWidth(), fh = fg.flowHeight();
+    begin(g);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)fw, (uint32_t)fh, 1};
+    vkCmdCopyImageToBuffer(g.cb, fg.flowImage(), VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    finish(g);
+    const uint16_t *half = (const uint16_t *)stage.bytes;
+    std::vector<float> flow((size_t)fw * fh * 4);
+    for (size_t i = 0; i < flow.size(); i++) flow[i] = halfToFloat(half[i]);
+    return flow;
+  }
   void times() {
     auto median = [](std::vector<double> v) {
       std::sort(v.begin(), v.end());
@@ -508,6 +584,11 @@ struct Bench {
 struct Paced {
   long refreshes = 0, shown = 0, missed = 0, backwards = 0;
   double worstLag = 0.0;
+  /* (2.7.5) how unevenly the picture moves: at each refresh it should advance by one refresh of the source's time. The root
+     mean square of what it advances by less that, over the refresh (0 = as even as the screen allows; a picture held for
+     two refreshes is 1 there and 1 at the next one) */
+  double judder = 0.0;
+  double meanLag = 0.0;   /* (2.7.5) how far behind the source the picture on screen is, on average (its moment against the refresh) */
 };
 /* `byPlace`: ShaderBeam by itself, where the screen's refreshes come in groups of `mult` per real frame and each one
    takes the slot of its place in the group (fgpacing::slotOfPlace), with no clock */
@@ -520,6 +601,7 @@ Paced pace(fgpacing::Present present, double fps, int mult, double hz, double co
   std::vector<char> seen;
   long seenBatch = -1;
   size_t place = 0;
+  long steps = 0, lags = 0;
   uint32_t noise = 12345;
   /* the screen has a refresh for every frame, with room to spare, and the way of presenting drops none: then none may be lost.
      Mailbox is «the newest wins»: a frame may go without its refresh there, and it is only counted */
@@ -557,12 +639,20 @@ Paced pace(fgpacing::Present present, double fps, int mult, double hz, double co
     r.refreshes++;
     if (drawn != before) r.shown++;
     if (drawn < before - 1e-9) r.backwards++;
+    if (vblank > 1.0 && before >= 0.0) {
+      const double off = (drawn - before - refresh) / refresh;
+      r.judder += off * off, steps++;
+    }
     before = drawn;
-    if (vblank > 1.0) r.worstLag = std::max(r.worstLag, vblank - drawn);
+    if (vblank > 1.0) r.worstLag = std::max(r.worstLag, vblank - drawn), r.meanLag += vblank - drawn, lags++;
   }
   if (!enough) r.missed = -r.missed;   /* some may go, and it is no failure */
+  r.judder = steps ? std::sqrt(r.judder / (double)steps) : 0.0;
+  r.meanLag = lags ? r.meanLag / (double)lags : 0.0;
   return r;
 }
+int repeats();
+
 int pacing() {
   /* Rodolfo's two screens: the Odyssey at 165 Hz and the 4:3 CRT at 75 Hz (FIFO, and ShaderBeam by its refreshes); and the usual 60 and 120 */
   const struct {
@@ -573,9 +663,11 @@ int pacing() {
   } cases[] = {{37.5, 2, 75, false}, {37.5, 2, 75, true}, {25, 3, 75, false}, {25, 3, 75, true}, {30, 2, 75, false}, {24, 3, 75, false},
                {45, 2, 75, false},   {60, 2, 75, false},  {82.5, 2, 165, false}, {82.5, 2, 165, true}, {60, 2, 165, false}, {55, 3, 165, true},
                {48, 3, 165, false},  {30, 4, 165, false}, {24, 4, 165, false},  {60, 3, 165, false},  {24, 2, 60, false},  {30, 2, 60, false},
-               {48, 2, 120, false},  {60, 2, 120, false}};
+               {48, 2, 120, false},  {60, 2, 120, false},
+               /* (2.7.5) x5 and x6: a low source on the Odyssey's 165 Hz, and a fast one the screen caps */
+               {27.5, 6, 165, false}, {25, 6, 165, false}, {30, 6, 165, false}, {33, 5, 165, false}, {30, 5, 165, false}, {72, 6, 165, false}, {22, 6, 165, false}};
   bool bad = false;
-  std::printf("source x mult on screen  | way              | pictures/s | frames with no refresh | went back | worst delay (limit)\n");
+  std::printf("source x mult on screen  | way              | pictures/s | frames with no refresh | went back | judder | mean delay | worst delay (limit)\n");
   for (const auto &c : cases)
     for (int way = 0; way < (c.byPlace ? 1 : 2); way++) {
       const fgpacing::Present present = way ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo;
@@ -589,8 +681,8 @@ int pacing() {
       char missed[48];
       if (r.missed < 0) std::snprintf(missed, sizeof missed, "%ld (allowed)", -r.missed);
       else std::snprintf(missed, sizeof missed, "%ld", r.missed);
-      std::printf("%5.1f x%d on %5.1f Hz    | %-16s | %10.1f | %22s | %9ld | %.1f ms (%.1f)%s\n", c.fps, c.mult, c.hz,
-                  c.byPlace ? "FIFO, by place" : way ? "Mailbox" : "FIFO", (double)r.shown / seconds, missed, r.backwards, r.worstLag * 1000.0,
+      std::printf("%5.1f x%d on %5.1f Hz    | %-16s | %10.1f | %22s | %9ld | %6.2f | %7.1f ms | %.1f ms (%.1f)%s\n", c.fps, c.mult, c.hz,
+                  c.byPlace ? "FIFO, by place" : way ? "Mailbox" : "FIFO", (double)r.shown / seconds, missed, r.backwards, r.judder, r.meanLag * 1000.0, r.worstLag * 1000.0,
                   limit * 1000.0, failed ? "  FAILED" : "");
     }
   /* filling to the refresh, what a CRT gets: fgpacing::Filler as FgVideo drives it, against a FIFO screen. The loop turns once
@@ -601,13 +693,16 @@ int pacing() {
     double fps, hz;
     int every;   /* a frame for each refresh, or for one in so many (a target of half the screen's rate) */
   } fills[] = {{30, 75, 1}, {37.5, 75, 1}, {45, 75, 1}, {60, 75, 1}, {24, 75, 1}, {50, 75, 1}, {37.4, 75, 1},
-               {30, 60, 1}, {48, 85, 1}, {60, 165, 1}, {90, 165, 1}, {48, 165, 2}, {60, 165, 2}};
-  std::printf("\nfilling to the refresh (FIFO) | real + generated per s | refreshes without a new frame | went back | uneven steps (worst) | delay\n");
+               {30, 60, 1}, {48, 85, 1}, {60, 165, 1}, {90, 165, 1}, {48, 165, 2}, {60, 165, 2},
+               /* (2.7.5) where x5 and x6 are capped at the refresh (fgpacing::capped): what replaces their batches above */
+               {30, 165, 1}, {33, 165, 1}, {27.5, 165, 1}, {72, 165, 1}};
+  std::printf("\nfilling to the refresh (FIFO) | real + generated per s | refreshes without a new frame | went back | uneven steps (worst) | judder | mean delay | delay\n");
   for (const auto &c : fills) {
     fgpacing::Filler filler;
     const double interval = 1.0 / c.fps, refresh = 1.0 / c.hz, step = (double)c.every * refresh / interval, seconds = 20.0;
     long taken = 0, stale = 0, backwards = 0, uneven = 0, reals = 0, made = 0, counted = 0, between = 0;
-    double before = -1e9, worstStep = 0.0, worstLag = 0.0;
+    double before = -1e9, worstStep = 0.0, worstLag = 0.0, judder = 0.0, lagSum = 0.0, shownPlace = -1.0;
+    long judged = 0;
     uint32_t noise = 777;
     for (long tick = 1; (double)tick * refresh < seconds; tick++) {
       noise = noise * 1664525u + 1013904223u;
@@ -628,6 +723,14 @@ int pacing() {
         continue;
       }
       if (!t.fresh || t.place <= before + 1e-6) stale++;
+      {   /* (2.7.5) the same judder and delay as the batches above: the picture is on screen at the next refresh */
+        const double place = t.fresh ? t.place : shownPlace;
+        if (shownPlace >= 0.0) {
+          const double off = ((place - shownPlace) * interval - refresh) / refresh;
+          judder += off * off, lagSum += std::ceil(now / refresh) * refresh - (place + 1.0) * interval, judged++;
+        }
+        shownPlace = place;
+      }
       if (t.fresh && t.place < before - 1e-6) backwards++;
       if (t.fresh) {
         const double off = std::fabs(t.place - before - step) / step;
@@ -642,8 +745,9 @@ int pacing() {
     const bool failed = stale > 0 || backwards > 0 || uneven > 0 || counted < (long)((seconds - 2.1) * c.hz) || worstLag > 2.2 * interval + 2.0 * refresh ||
                         (c.every > 1 && std::labs(between * (long)c.every - counted * (long)(c.every - 1)) > 2 * (long)c.every);
     bad = bad || failed;
-    std::printf("%5.1f on %5.1f Hz %-4s        | %8.1f + %-11.1f | %29ld | %9ld | %7ld (%4.1f %%)    | %.1f ms%s\n", c.fps, c.hz, c.every > 1 ? "(/2)" : "",
-                (double)reals / (seconds - 2.0), (double)made / (seconds - 2.0), stale, backwards, uneven, worstStep * 100.0, worstLag * 1000.0,
+    std::printf("%5.1f on %5.1f Hz %-4s        | %8.1f + %-11.1f | %29ld | %9ld | %7ld (%4.1f %%)    | %6.2f | %7.1f ms | %.1f ms%s\n", c.fps, c.hz, c.every > 1 ? "(/2)" : "",
+                (double)reals / (seconds - 2.0), (double)made / (seconds - 2.0), stale, backwards, uneven, worstStep * 100.0,
+                judged ? std::sqrt(judder / (double)judged) : 0.0, judged ? lagSum / (double)judged * 1000.0 : 0.0, worstLag * 1000.0,
                 failed ? "  FAILED" : "");
   }
   /* just in time over FIFO (fgpacing::JustInTime), against a simulated screen: refreshes at whole periods, and a desktop that
@@ -651,51 +755,293 @@ int pacing() {
      works for a while that trembles (and, once, for far too long) and presents; its picture is on screen at the first refresh
      whose latch comes after the work ended. Measured: how old the turn's inputs are when they reach the screen, against plain
      FIFO (a turn that starts as soon as the refresh before has passed). Checked: the long turn is seen as a miss and the margin
-     grows with it, misses stay rare afterwards, the margin comes down again, and the inputs are fresher than in plain FIFO */
-  std::printf("\njust in time over FIFO      | age of the inputs on screen (plain FIFO) | misses | margin: start, after the late turn, end | budget\n");
-  for (const double hz : {165.0, 75.0}) {
+     grows with it, misses stay rare afterwards, the margin comes down again, and the inputs are fresher than in plain FIFO.
+     (2.6.31) And what Rodolfo's log of 6 Dec 2026 showed it did not do: after the one long turn the screen keeps getting a
+     picture for each refresh (before, a margin that had grown sent every turn two refreshes ahead); and through six seconds
+     in which one turn in five takes 1.45 refreshes (a real frame that waits for its flow: 8.6 ms on 6.06) it stands down,
+     once, the turns go as fast as plain FIFO would take them (before: one picture every three refreshes), and it comes back
+     by itself when the turns are short again */
+  std::printf("\njust in time over FIFO      | age of the inputs on screen (plain FIFO) | misses | margin: start, after the late turn, end | budget  | pictures after the late turn | with long turns (plain FIFO) | stood down, back\n");
+  /* (2.7.x) and under a compositor: each picture is said to be on screen `reportLag` refreshes after the one it was latched for
+     (KWin, measured in Raji on 6 Dec 2026). Before, every picture was taken as late and it stood down within a second */
+  const struct {
+    double hz;
+    double reportLag;   /* in refreshes */
+  } jitCases[] = {{165.0, 0.0}, {75.0, 0.0}, {165.0, 1.0}, {75.0, 1.0}, {165.0, 2.0}};
+  for (const auto &jc : jitCases) {
+    const double hz = jc.hz;
     fgpacing::JustInTime jit;
+    std::vector<double> reportedAt(1, 0.0);   /* by present number, from 1 */
     const double period = 1.0 / hz, latch = 0.0012, work = 0.0022;
+    const double heavyFrom = 20.0, heavyTo = 26.0, longTurn = 1.45 * period, share = 0.21;
     uint32_t noise = 4242;
     auto roll = [&]() {
       noise = noise * 1664525u + 1013904223u;
       return (double)(noise >> 16) / 65535.0;
     };
-    double now = 0.0, shownAt = -1.0, age = 0.0, plainAge = 0.0, marginStart = 0.0, marginAfter = 0.0;
-    long turns = 0, missesBefore = 0, missesAtSpike = 0, lateMisses = 0;
-    const long total = (long)(40.0 * hz), spike = (long)(10.0 * hz);
-    for (long i = 0; i < total; i++) {
-      if (shownAt >= 0.0) {   /* the wait for the last picture: it comes back a moment after its refresh */
-        now = std::max(now, shownAt + 0.0001 + 0.0003 * roll());
-        const bool missed = jit.shown(now, period);
-        if (missed && i > spike + 2 && i > (long)(12.0 * hz)) lateMisses++;
+    double now = 0.0, shownAt = -1.0, age = 0.0, plainAge = 0.0, marginStart = 0.0, marginAfter = 0.0, spikeAt = -1.0, downAt = -1.0, backAt = -1.0;
+    long turns = 0, missesBefore = 0, missesAtSpike = 0, lateMisses = 0, afterSpike = 0, heavyTurns = 0, heldWhileDown = 0, downs = 0, backs = 0;
+    const long spike = (long)(10.0 * hz);
+    for (long i = 0; now < 40.0; i++) {
+      if (shownAt >= 0.0 && jit.standingDown()) {
+        /* stood down, the viewer is in plain FIFO: the present call waits for room in the swapchain (a picture ahead), not
+           for the picture to be seen */
+        now = std::max(now, shownAt - period);
+      } else if (shownAt >= 0.0 && (long)reportedAt.size() - 1 > jit.behind()) {   /* the wait for the picture `behind` presents back */
+        const uint64_t id = (uint64_t)(reportedAt.size() - 1 - (size_t)jit.behind());
+        now = std::max(now, reportedAt[id] + 0.0001 + 0.0003 * roll());
+        const bool missed = jit.shown(now, period, id);
+        /* late ones are counted where the turns are short: after the one long turn, and before and well after the six seconds */
+        if (missed && i > spike + 2 && now > 12.0 && (now < heavyFrom || now > heavyTo + 6.0)) lateMisses++;
       }
-      if (i == spike) missesBefore = jit.misses, marginStart = jit.marginNow();
+      if (i == spike) missesBefore = jit.misses, marginStart = jit.marginNow(), spikeAt = now;
       if (i == spike + 3) missesAtSpike = jit.misses - missesBefore, marginAfter = jit.marginNow();
-      now += jit.wait(now, period);
+      const double slept = jit.wait(now, period);
+      if (const int change = jit.changed(); change > 0) downs++, downAt = now;
+      else if (change < 0) backs++, backAt = now;
+      if (jit.standingDown() && slept > 0.0) heldWhileDown++;
+      now += slept;
       const double started = now;
+      const bool longOnes = started >= heavyFrom && started < heavyTo;
       jit.begin(now);
       now += work * (0.85 + 0.3 * roll()) + (roll() > 0.97 ? 0.0006 : 0.0) + (i == spike ? 1.4 * period : 0.0);
-      jit.end(now);
+      if (longOnes && roll() < share) now = started + longTurn * (0.95 + 0.1 * roll());
       /* on screen at the first refresh whose latch is after the present, and never before the picture before it */
       const double first = std::ceil((now + latch) / period) * period;
       shownAt = std::max(first, shownAt + period);
-      if (i > (long)(12.0 * hz)) {
+      reportedAt.push_back(shownAt + jc.reportLag * period);
+      jit.end(now, (uint64_t)(reportedAt.size() - 1));
+      if (i > spike && started < spikeAt + 2.0) afterSpike++;
+      if (longOnes) heavyTurns++;
+      if (started > 32.0) {
         turns++, age += shownAt - started;
         /* plain FIFO: the turn starts when the refresh before has passed and its picture waits for the next one */
         plainAge += period - 0.0003;
       }
     }
+    /* plain FIFO through those six seconds: a short turn is a refresh, a long one two */
+    const double plainHeavy = (heavyTo - heavyFrom) * hz / (1.0 + share);
     const double meanAge = age / (double)std::max(1L, turns), meanPlain = plainAge / (double)std::max(1L, turns);
-    const bool failed = missesAtSpike < 1 || marginAfter <= marginStart || lateMisses > turns / 200 || jit.marginNow() >= marginAfter || meanAge >= meanPlain;
+    const bool failed = missesAtSpike < 1 || marginAfter <= marginStart || lateMisses > turns / 200 || jit.marginNow() >= marginAfter || meanAge >= meanPlain ||
+                        (double)afterSpike < 0.97 * 2.0 * hz || (double)heavyTurns < 0.97 * plainHeavy || downs != 1 || backs != 1 || heldWhileDown > 0 ||
+                        downAt < heavyFrom || downAt > heavyFrom + 1.0 || backAt < heavyTo || backAt > heavyTo + fgpacing::JustInTime::kHold + 1.5;
     bad = bad || failed;
-    std::printf("%5.1f Hz, turns of %.1f ms   | %.2f ms (%.2f ms)                       | %6ld | %.2f, %.2f, %.2f ms                     | %.2f ms%s\n", hz,
-                work * 1000.0, meanAge * 1000.0, meanPlain * 1000.0, jit.misses, marginStart * 1000.0, marginAfter * 1000.0, jit.marginNow() * 1000.0,
-                jit.budget() * 1000.0, failed ? "  FAILED" : "");
+    std::printf("%5.1f Hz%s, turns of %.1f ms   | %.2f ms (%.2f ms)                       | %6ld | %.2f, %.2f, %.2f ms                     | %.2f ms | %ld in 2 s (%.0f refreshes)   | %ld (%.0f)                 | %ld at %.2f s, %ld at %.2f s%s\n",
+                hz, jc.reportLag == 0.0 ? "     " : jc.reportLag == 1.0 ? " +1  " : " +2  ", work * 1000.0, meanAge * 1000.0, meanPlain * 1000.0, jit.misses, marginStart * 1000.0, marginAfter * 1000.0, jit.marginNow() * 1000.0,
+                jit.budget() * 1000.0, afterSpike, 2.0 * hz, heavyTurns, plainHeavy, downs, downAt, backs, backAt, failed ? "  FAILED" : "");
   }
+  /* (2.6.31) «En pantalla» in the FPS box (fgpacing::ShownCount): what the viewer is given to draw, turn by turn, for 32 real
+     frames a second on a 165 Hz screen, x2 and x3, with and without the frame held while a flow comes from the other card.
+     Rodolfo: «32+32 no suman 96 fps, está mal el counter»: the held frame was counted as a third picture */
+  std::printf("\npictures counted as shown   | x2: real + generated | counted, no hold | counted, with the held frame | x3, with the held frame\n");
+  {
+    const int reals = 32;
+    const auto count = [&](int multiplier, bool hold) {
+      fgpacing::ShownCount pictures;
+      int views[4] = {0, 0, 0, 0};   /* stand-ins for the views: [0] the held frame, the others each generated one */
+      for (int frame = 0; frame < reals; frame++) {
+        /* the turn that takes the real frame: with the other card measuring, the held frame; otherwise the first generated one */
+        if (hold) {
+          pictures.turn(&views[0], true, true);
+          for (int idle = 0; idle < 2; idle++) pictures.turn(&views[0], false, true);   /* turns that go on while the flow comes */
+          pictures.turn(&views[1], false, false);
+        } else {
+          pictures.turn(&views[1], true, false);
+        }
+        pictures.turn(&views[1], false, false);                                         /* the same picture, a refresh later: not another */
+        for (int k = 2; k < multiplier; k++) pictures.turn(&views[k], false, false);    /* the other generated ones */
+        pictures.turn(nullptr, false, false);                                           /* and the real frame that closes the batch */
+        pictures.turn(nullptr, false, false);
+      }
+      return pictures.generated == pictures.shown - reals ? pictures.shown : -1;   /* (2.7.x) and of them, the generated ones */
+    };
+    fgpacing::ShownCount plain;   /* nothing generated: each real frame is a picture */
+    for (int frame = 0; frame < reals; frame++) plain.turn(nullptr, true, false), plain.turn(nullptr, false, false);
+    const long x2 = count(2, false), x2held = count(2, true), x3held = count(3, true);
+    /* (2.7.x) the next real frame comes before a batch reaches its own real one (the flow took a third of the interval, Raji
+       on 6 Dec 2026): the held frame is the only time each real frame is seen, and it counts */
+    fgpacing::ShownCount cut;
+    int stand[3] = {0, 0, 0};
+    cut.turn(&stand[2], false, false);    /* a generated one of the batch before on screen */
+    for (int frame = 0; frame < reals; frame++) {
+      cut.turn(&stand[0], true, true);    /* the held frame: the real one before, never seen otherwise */
+      cut.turn(&stand[1], false, false);  /* one generated one, and the next real frame comes */
+    }
+    const bool cutOk = cut.shown == 2 * reals + 1 && cut.generated == reals + 1;
+    const bool failed = x2 != 2 * reals || x2held != 2 * reals || x3held != 3 * reals || plain.shown != reals || plain.generated != 0 || !cutOk;
+    bad = bad || failed;
+    std::printf("%d real frames a second     | %d + %d              | %ld               | %ld                           | %ld%s\n", reals, reals, reals, x2, x2held,
+                x3held, failed ? "  FAILED" : "");
+  }
+  bad = repeats() != 0 || bad;
   std::printf(bad ? "pacing: FAILED\n" : "pacing: ok (no picture went back or stalled, no frame lost its refresh in FIFO where the screen has one for each, and filling gave every refresh its own frame)\n");
   return bad ? 1 : 0;
 }
+
+/* (2.7.5) A VIDEO WHOSE CAPTURE BRINGS REPEATS. Rodolfo: «just in time frames sometimes have slight cuts; it's also being
+   miscalculated». A video of 24 frames in the browser, on the 165 Hz screen, Weft x4 just in time: the compositor brings a
+   buffer whenever something drew, and in his log of 6 Dec 2026 that was 24 to 131 a second. Here: the video's own 24, and
+   for stretches (4-8 s and 20-24 s at 60 a second, 12-14 s at every refresh, with the cursor moving over the picture)
+   buffers of the same picture between them. Every other frame of the video changes only a mouth's worth of it (75 pixels
+   wide on three of the 48 rows read back, at 1920 wide), the hardest change to tell from a repeat.
+   Two ways, against the same buffers: as before (every buffer a real frame, taken in its turn) and as now (FgVideo: each one
+   compared with the one before by its rows, fgpacing::samePicture, and taken the turn after or let go). Checked as now: 24
+   real frames a second counted, the multiplier never capped at the refresh nor back (fgpacing::route every 2 s, as the
+   viewer looks), and in batches and filling to the refresh no picture goes back and the steps are as even as 24 x4 on 165
+   Hz allows (the batches' 0.85 of pacing above; filling, 0.01) */
+static int repeatsOn(double hz, int mult) {
+  const double refresh = 1.0 / hz, fps = 24.0, seconds = 30.0;
+  const int w = 1920, rows = 48;
+  struct Buffer {
+    double at;
+    long content;
+    int cursor;   /* where the cursor crosses row 10; -1 = not there */
+  };
+  /* the compositor's buffers, on its refreshes: the video's frames, and with `busy` the ones of the same picture between them */
+  const auto make = [&](bool busy) {
+    std::vector<Buffer> buffers;
+    const auto extra = [&](double t) { return !busy ? 0.0 : t >= 4.0 && t < 8.0 ? 60.0 : t >= 12.0 && t < 14.0 ? hz : t >= 20.0 && t < 24.0 ? 60.0 : 0.0; };
+    long last = -1;
+    double nextExtra = 0.0;
+    for (long k = 1; (double)k * refresh < seconds; k++) {
+      const double t = (double)k * refresh;
+      const long c = (long)std::floor(t * fps);
+      bool comes = c != last;
+      if (const double rate = extra(t); rate > 0.0 && t >= nextExtra - 1e-9) comes = true, nextExtra = t + 1.0 / rate;
+      if (!comes) continue;
+      buffers.push_back({t + 0.0005, c, busy && t >= 12.0 && t < 14.0 ? (int)((k * 37) % (w - 16)) : -1});
+      last = c;
+    }
+    return buffers;
+  };
+  const std::vector<Buffer> buffers = make(true), clean = make(false);
+  /* the rows read back of a buffer: a picture that changes whole every other frame and only in a mouth (rows 20 to 22, x 900
+     to 975) in between, and the cursor 16 pixels wide on row 10 */
+  const auto rowsOf = [&](const Buffer &b) {
+    std::vector<uint8_t> px((size_t)w * rows * 4);
+    for (int y = 0; y < rows; y++)
+      for (int x = 0; x < w; x++) {
+        const bool mouth = y >= 20 && y <= 22 && x >= 900 && x < 975;
+        const uint32_t v = (uint32_t)(hash(x, y, mouth ? (int)b.content * 2 + 1 : (int)(b.content / 2) * 2) * 255.0f);
+        uint8_t *p = &px[((size_t)y * w + x) * 4];
+        p[0] = (uint8_t)v, p[1] = (uint8_t)(v * 3), p[2] = (uint8_t)(v * 7), p[3] = 255;
+        if (y == 10 && b.cursor >= 0 && x >= b.cursor && x < b.cursor + 16) p[0] = p[1] = p[2] = 255;
+      }
+    return px;
+  };
+  /* what FgVideo's comparison says of each buffer against the one before */
+  std::vector<char> same(buffers.size(), 0);
+  long wrong = 0;
+  {
+    std::vector<uint8_t> before;
+    for (size_t i = 0; i < buffers.size(); i++) {
+      std::vector<uint8_t> now = rowsOf(buffers[i]);
+      same[i] = i > 0 && fgpacing::samePicture(now.data(), before.data(), (size_t)w * rows);
+      /* a video frame that moved only its mouth is not a repeat; the cursor alone does not make one new */
+      const bool truth = i > 0 && buffers[i].content == buffers[i - 1].content;
+      if (i > 0 && (bool)same[i] != truth) wrong++;
+      before.swap(now);
+    }
+  }
+  bool bad = wrong > 0;
+  std::printf("\na 24 fps video, x%d on %.0f Hz                 | buffers/s | real frames/s | capped and back | batches: judder, went back | filling: judder, went back\n", mult, hz);
+  double cleanJudder = 0.0, cleanFill = 0.0;   /* the same video without repeats, as it always went: what «as now» is held to */
+  for (int way : {2, 0, 1}) {
+    const bool now = way == 1;
+    const std::vector<Buffer> &source = way == 2 ? clean : buffers;
+    size_t next = 0;
+    long a = -1, b = -1, newest = -1, taken = 0, windowTaken = 0, flips = 0, backwards = 0, fillBack = 0, steps = 0, fillSteps = 0;
+    std::vector<fgpacing::Slot> plan;
+    double interval = 1.0 / 24.0, last = -1.0, before = -1.0, fillBefore = -1.0, judder = 0.0, fillJudder = 0.0, window = 0.0;
+    fgpacing::Cadence cadence;
+    cadence.smooth = false;   /* each batch from when its frame is taken: what this measures is the repeats */
+    fgpacing::Filler filler;
+    std::vector<long> contents;   /* the Filler's frames by number */
+    bool trial = false, capped = false;
+    size_t trialAt = 0;
+    int looks = 0;
+    const auto take = [&](const Buffer &buf, double at) {
+      taken++, windowTaken++;
+      if (last > 0.0) {
+        const double dt = at - last;
+        if (now) cadence.taken(at), interval = cadence.interval(interval);
+        else if (dt > 1.0 / 90.0 && dt < 0.2) interval = interval * 0.8 + dt * 0.2;
+      }
+      last = at;
+      a = b, b = buf.content;
+      if (a >= 0) plan = fgpacing::plan(at, interval, mult - 1);
+      filler.arrived(at), contents.push_back(buf.content);
+    };
+    for (long tick = 1; (double)tick * refresh < seconds; tick++) {
+      const double turn = (double)tick * refresh + 0.0003;
+      if (trial) {   /* the turn after: taken, or let go */
+        trial = false;
+        if (!same[trialAt]) take(buffers[trialAt], turn);
+      }
+      while (next < source.size() && source[next].at <= turn) {
+        newest = source[next].content;
+        if (!now) take(source[next], turn);
+        else {
+          if (trial && !same[trialAt]) take(buffers[trialAt], turn);
+          trial = true, trialAt = next;
+        }
+        next++;
+      }
+      /* every 2 s the viewer looks at the route, with the real frames of the last stretch */
+      if (turn - window >= 2.0) {
+        fgpacing::RouteInput in;
+        in.notGame = true, in.video.on = true, in.video.weft = true, in.video.multiplier = mult, in.video.justInTime = true, in.hz = hz;
+        in.realFps = (double)windowTaken / (turn - window), in.capped = capped;
+        fgpacing::Route r = fgpacing::route(in);
+        if (now && r.capped != capped && ++looks < 2) in.realFps = 0.0, r = fgpacing::route(in);   /* two looks in a row */
+        else looks = 0;
+        if (r.capped != capped && turn > 2.5) flips++;
+        capped = r.capped, window = turn, windowTaken = 0;
+      }
+      /* batches: the source moment on screen at the next refresh */
+      double moment = (double)std::max(0L, newest) / fps;
+      if (!plan.empty()) {
+        const fgpacing::Slot &slot = plan[fgpacing::slotAt(plan, fgpacing::lookAt(fgpacing::Present::Fifo, turn, hz, true))];
+        moment = slot.frame < 0 ? (double)(now && trial ? b : newest) / fps : ((double)a + (double)(slot.frame + 1) / mult * (double)(b - a)) / fps;
+      }
+      if (turn > 1.0 && before >= 0.0) {
+        const double off = (moment - before - refresh) / refresh;
+        judder += off * off, steps++;
+        if (moment < before - 1e-9) backwards++;
+      }
+      before = moment;
+      /* filling to the refresh, from the same real frames */
+      if (filler.fills(hz)) {
+        const fgpacing::Filler::Turn t = filler.turn(turn, hz);
+        if (t.fresh) {
+          const long i0 = (long)std::floor(t.place);
+          const double frac = t.place - (double)i0;
+          const double m = i0 + 1 < (long)contents.size() ? ((double)contents[(size_t)i0] + frac * (double)(contents[(size_t)i0 + 1] - contents[(size_t)i0])) / fps
+                                                         : (double)contents[(size_t)std::min<long>(i0, (long)contents.size() - 1)] / fps;
+          if (turn > 2.0 && fillBefore >= 0.0) {
+            const double off = (m - fillBefore - refresh) / refresh;
+            fillJudder += off * off, fillSteps++;
+            if (m < fillBefore - 1e-9) fillBack++;
+          }
+          fillBefore = m;
+        }
+      }
+    }
+    judder = steps ? std::sqrt(judder / (double)steps) : 0.0, fillJudder = fillSteps ? std::sqrt(fillJudder / (double)fillSteps) : 0.0;
+    const double perSecond = (double)taken / seconds;
+    if (way == 2) cleanJudder = judder, cleanFill = fillJudder;
+    const bool failed = now && (perSecond < 23.5 || perSecond > 24.5 || flips > 0 || backwards > 0 || fillBack > 0 || judder > cleanJudder + 0.05 ||
+                                fillJudder > cleanFill + 0.02);
+    bad = bad || failed;
+    std::printf("%-46s | %9.1f | %13.1f | %15ld | %6.2f, %ld %13s | %6.2f, %ld%s\n",
+                way == 2 ? "without repeats (the reference)" : now ? "as now: repeats let go, a turn later" : "as before: every buffer a real frame",
+                (double)source.size() / seconds, perSecond, flips, judder, backwards, "", fillJudder, fillBack, failed ? "  FAILED" : "");
+  }
+  if (wrong) std::printf("the comparison of rows was wrong for %ld buffers  FAILED\n", wrong);
+  return bad ? 1 : 0;
+}
+/* the Odyssey's 165 Hz with x4 (batches), and the 75 Hz CRT, which always fills to its refresh */
+int repeats() { return repeatsOn(165.0, 4) | repeatsOn(75.0, 2); }
 
 /* ---- FgVideo with Weft, as the viewer drives it ---- */
 /* (2.6.20) `share`: can two cards share memory without going through the processor's? What each pair of dedicated cards says,
@@ -941,6 +1287,8 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
      that every pair's flow is the other card's. `kept`: every frame FgVideo gave, to compare two runs */
   struct Sent {
     long used = 0, late = 0;
+    long heldBatches = 0, longestMs = 0;   /* (2.6.31) the batches the turns went on for with the frame before, and the longest call */
+    double heldWorst = 99.0;                               /* the frame they showed, against the real frame before */
     WeftRemote::Figures figures;
   };
   auto ready = [&](FgVideo &fg, int other, bool fill) {
@@ -961,14 +1309,34 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
       put(scene(w, h, 2.0f * j));
       if (!fg.preparar(dev, w, h, 2, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft) || !fg.nuevoReal(real, now, &err)) die("FgVideo: " + err);
       bool changed = false;
-      const VkImageView first = fg.vista(now, &changed), then = fg.vista(now + 0.6 * interval, &changed);
+      /* (2.6.31) with the analysis on another card a turn does not wait for the flow: it is given the real frame from before
+         (which is checked to be it) and goes on, a refresh later each time, until the batch is made. No call may stand still */
+      double at = now, longest = 0.0, heldWorst = 99.0;
+      const auto turn = [&](double when) {
+        const auto began = std::chrono::steady_clock::now();
+        const VkImageView view = fg.vista(when, &changed);
+        longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+        return view;
+      };
+      VkImageView first = turn(at);
+      for (int held = 0; fg.holding(); held++) {
+        if (held == 0 && j > 0) heldWorst = psnr(get(fg.imagenDe(first)), scene(w, h, 2.0f * (j - 1)));
+        if (held > 200000) die("FgVideo: the batch never came out of its hold");
+        usleep(300);
+        first = turn(at += 1.0 / 165.0);
+      }
+      /* (2.7.21) three quarters of an interval on: until FgVideo has measured the source (three frames), its batches are
+         planned for 1/24 s, and the real one closing the second batch is due 20.8 ms on (0.6 of 1/30 s was 20 ms: failed) */
+      const VkImageView then = turn(at + 0.75 * interval);
+      if (sent) sent->longestMs = std::max(sent->longestMs, (long)std::lround(longest)), sent->heldWorst = std::min(sent->heldWorst, heldWorst);
       if (j == 0) continue;
       if (!first || then) die("FgVideo: the batch is not a generated frame and then the real one");
       const Frame made = get(fg.imagenDe(first));
       worst = std::min(worst, psnr(made, scene(w, h, 2.0f * j - 1.0f)));
       if (kept) kept->push_back(made);
     }
-    if (sent) sent->used = fg.offloadUsed(), sent->late = fg.offloadLate(), sent->figures = fg.offloadFigures();
+    if (sent)
+      sent->used = fg.offloadUsed(), sent->late = fg.offloadLate(), sent->figures = fg.offloadFigures(), sent->heldBatches = fg.offloadHeldBatches();
     fg.cerrar();
     return worst;
   };
@@ -1008,6 +1376,100 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
     fg.cerrar();
     return r;
   };
+  /* (2.7.21) over a video, as the viewer drives it (FgVideo::watchRepeats): a 24 fps source seen in 35 buffers a second (the
+     window capture of Rodolfo's log, so some buffers are the same picture again), turns of a 165 Hz screen in FIFO, x`mult`.
+     Each turn's picture is known by its source moment: a generated frame by its identity (its batch's two real frames and
+     its place), the real frames by their bytes (the one closing the batch on screen, the batch before's, carried until this
+     batch's beat, and the new one). Checked: every real frame is the one it should be, no picture goes back, every picture
+     the turns are given exists, and the phases are as even as fgpacing's simulation (weft_test cadence) says */
+  struct VideoRun {
+    long turns = 0, back = 0, wrongReal = 0, missing = 0, carried = 0;
+    double phase = 0.0, hold = 0.0, pace = 0.0, delay = 0.0;
+  };
+  auto video = [&](int mult) {
+    FgVideo fg;
+    VideoRun r;
+    const double fps = 24.0, arrive = 35.0, hzv = 165.0, refresh = 1.0 / hzv, t0 = 30.0, seconds = 4.0;
+    fg.watchRepeats(true);
+    if (!fg.preparar(dev, w, h, mult, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft)) die("FgVideo: " + err);
+    std::vector<Frame> frames;   /* the source's frames, by number */
+    const auto frameOf = [&](long n) -> const Frame & {
+      while ((long)frames.size() <= n) frames.push_back(scene(w, h, 2.0f * (float)frames.size()));
+      return frames[(size_t)n];
+    };
+    long buffer = 0, newest = -1;
+    std::vector<long> takenFrames;   /* the distinct ones fed, in order */
+    double before = -1.0, holdStart = -1.0;
+    std::vector<double> lags, holds;
+    for (long tick = 1; (double)tick * refresh < seconds; tick++) {
+      const double now = t0 + (double)tick * refresh + 0.0003;
+      if (std::string e; !fg.settleTrial(now, &e)) die("FgVideo: " + e);
+      while (t0 + (0.37 + (double)buffer) / arrive <= now) {
+        const long n = (long)std::floor((0.37 + (double)buffer) / arrive * fps);
+        put(frameOf(n));
+        frame_trace::Capture capture;
+        capture.sequence = (uint64_t)n + 1;
+        if (!fg.preparar(dev, w, h, mult, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft) || !fg.nuevoReal(real, now, &err, nullptr, capture))
+          die("FgVideo: " + err);
+        if (n != newest) takenFrames.push_back(n);
+        newest = n, buffer++;
+      }
+      usleep(1500);   /* the card's work, done by the next turn as on a screen */
+      bool changed = false;
+      const VkImageView view = fg.vista(fgpacing::lookAt(fgpacing::Present::Fifo, now, hzv, true), &changed);
+      if (takenFrames.size() < 3) continue;
+      double moment = -1.0;
+      if (view == VK_NULL_HANDLE) {
+        moment = (double)newest;   /* the weave's own source: the newest buffer */
+      } else {
+        frame_trace::Generated id;
+        const VkImage image = fg.imagenDe(view, &id);
+        if (!image) {
+          r.missing++;
+          continue;
+        }
+        if (fg.holding()) {   /* a real frame, copied aside: which one, by its bytes */
+          const Frame got = get(image);
+          for (size_t k = takenFrames.size(); k-- > 0 && k + 4 > takenFrames.size();)
+            if (psnr(got, frameOf(takenFrames[k])) > 60.0) moment = (double)takenFrames[k];
+          if (moment < 0.0) r.wrongReal++, moment = before;
+          r.carried++;
+        } else {
+          const double a = (double)id.previous.sequence - 1.0, b = (double)id.current.sequence - 1.0;
+          moment = a + (double)(id.position + 1) / (double)mult * (b - a);
+        }
+      }
+      const double vblank = (double)(tick + 1) * refresh, m = moment / fps;
+      if (vblank > 1.0) {
+        lags.push_back(vblank - m);
+        if (before >= 0.0 && m < before - 1e-9) r.back++;
+        if (before >= 0.0 && m != before) {
+          if (holdStart >= 0.0) holds.push_back(vblank - holdStart);
+          holdStart = vblank;
+        }
+        r.turns++;
+      }
+      before = m;
+    }
+    const long half = std::lround(0.25 * hzv), n = (long)lags.size();
+    double q = 0.0, sum = 0.0;
+    long k = 0;
+    for (double l : lags) sum += l;
+    for (long i = half; i + half < n; i++, k++) {
+      double mean = 0.0;
+      for (long j = i - half; j <= i + half; j++) mean += lags[(size_t)j];
+      mean /= (double)(2 * half + 1);
+      q += (lags[(size_t)i] - mean) * (lags[(size_t)i] - mean);
+    }
+    r.phase = k ? std::sqrt(q / (double)k) : 0.0, r.delay = n ? sum / (double)n : 0.0;
+    double hs = 0.0, hq = 0.0;
+    for (double x : holds) hs += x, hq += x * x;
+    const double hn = (double)std::max<size_t>(1, holds.size());
+    r.hold = std::sqrt(std::max(0.0, hq / hn - (hs / hn) * (hs / hn)));
+    r.pace = (double)fg.reales() / seconds;
+    fg.cerrar();
+    return r;
+  };
   if (!offload) {
     const double worst = batches(-1, nullptr, nullptr);
     std::printf("FgVideo + Weft in batches (x2): the generated frame against the true one, worst of 5: PSNR %.2f dB%s\n", worst, worst < 27.0 ? "  FAILED" : "");
@@ -1020,6 +1482,15 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
     /* what the menu's «Ahora» says each generated frame costs, by the card's own clock */
     std::printf("FgVideo + Weft: the card takes %.2f ms per generated frame (FgVideo::costMs; 0 = this queue gives no timestamps)\n", r.cost);
     bad = bad || failed;
+    for (int mult : {2, 6}) {
+      const VideoRun v = video(mult);
+      /* the simulation's figures (weft_test cadence: x2 6.3 and 3.2 ms, x6 2.7 and 2.2), with half a millisecond to spare */
+      const bool wrong = v.back > 0 || v.wrongReal > 0 || v.missing > 0 || v.phase > (mult == 2 ? 0.0068 : 0.0032) || v.hold > (mult == 2 ? 0.0037 : 0.0027);
+      std::printf("FgVideo + Weft over a 24 fps video in 35 buffers a second, x%d on 165 Hz: %ld turns, %.1f real frames a second, %ld pictures of the "
+                  "real frames kept aside (%ld not the right one), %ld missing, %ld went back; phase sd %.1f ms, hold sd %.1f ms, delay %.1f ms%s\n",
+                  mult, v.turns, v.pace, v.carried, v.wrongReal, v.missing, v.back, v.phase * 1000.0, v.hold * 1000.0, v.delay * 1000.0, wrong ? "  FAILED" : "");
+      bad = bad || wrong;
+    }
   } else {
     /* (2.6.20) the same two drives three times: with the analysis here; with it on the other device and every flow waited for
        (ODYSSEYVK_OFFLOAD_WAIT_MS, long); and with no wait at all, so that every flow comes late and is measured here instead.
@@ -1062,6 +1533,14 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
     std::printf("  a flow takes %.1f ms to be back: %.1f on this card and %.1f there (on the CPU driver these are not the cards' times)\n", sent.figures.total,
                 sent.figures.here, sent.figures.there);
     bad = bad || sent.used != 5 || sent.late != 0 || worstThere < 27.0;
+    {   /* (2.6.31) no turn stood waiting for a flow: the ones that came before it went on with the real frame from before */
+      const bool failed = sent.longestMs > 4 || (sent.heldBatches > 0 && sent.heldWorst < 50.0);
+      std::printf("  while a flow came the turns went on with the frame before for %ld of the batches (%s); the longest call for a picture took %ld ms%s\n",
+                  sent.heldBatches,
+                  sent.heldBatches == 0 ? "every flow was in already" : sent.heldWorst >= 50.0 ? "it is the real frame before, bit for bit or nearly" : "NOT the real frame before",
+                  sent.longestMs, failed ? "  FAILED" : "");
+      bad = bad || failed;
+    }
     alike(here, there, "with the analysis there");
     alike(here, late, "with every flow late (measured here instead)");
     if (none.used != 0 || none.late < 1) std::printf("  with no wait, %ld flows still came and %ld were late  FAILED\n", none.used, none.late), bad = true;
@@ -1144,6 +1623,38 @@ int route() {
   expect("MAKO FG over a video: no filling and nothing of Weft's presenting", r.multiplier == 4 && !r.weft && !r.fill && r.present == 0);
   video.notGame = false, r = route(video);
   expect("not yet known whether it is a game: the videos' generation waits", r.multiplier == 0);
+  /* (2.7.5) x5 and x6, and the multiplier capped at the refresh (fgpacing::capped) */
+  RouteInput low;
+  low.overGame = true, low.game.weft = true, low.game.on = true, low.game.multiplier = 6, low.game.mailbox = true, low.hz = 165.0;
+  r = route(low);
+  expect("x6 with the source not measured yet: batches of six", r.multiplier == 6 && !r.fill && !r.capped && r.present == 1);
+  low.realFps = 30.0, r = route(low);
+  expect("x6 at 30 on 165 Hz in Mailbox (chosen for the delay): past the refresh, batches of six", r.multiplier == 6 && !r.fill && !r.capped && r.present == 1);
+  low.game.mailbox = false, low.realFps = 25.0, r = route(low);
+  expect("x6 at 25 real frames on 165 Hz (150 pictures), FIFO: batches", r.multiplier == 6 && !r.fill && !r.capped && r.present == 0);
+  low.realFps = 30.0, r = route(low);
+  expect("x6 at 30 on 165 Hz (180 pictures), FIFO: capped, filling to the refresh", r.multiplier == 6 && r.fill && r.capped && r.every == 1 && r.present == 0);
+  low.game.justInTime = true, r = route(low);
+  expect("and just in time: capped too", r.capped && r.fill && r.present == 2);
+  low.game.justInTime = false;
+  low.capped = true, low.realFps = 26.0, r = route(low);
+  expect("capped at 30 and the source falls to 26 (156 pictures): it stays capped", r.capped && r.fill);
+  low.realFps = 0.0, r = route(low);
+  expect("capped, and the source not measured while the generation opens again to fill: still capped", r.capped && r.fill);
+  low.realFps = 23.0, r = route(low);
+  expect("and under 86 % of the refresh (138 pictures): batches again", !r.capped && !r.fill);
+  low.capped = false, low.game.multiplier = 2, low.realFps = 72.0, r = route(low);
+  expect("x2 at 72 on 165 Hz (144 pictures): batches", !r.capped && r.multiplier == 2);
+  low.game.multiplier = 3, r = route(low);
+  expect("x3 at 72 on 165 Hz: capped", r.capped && r.fill);
+  low.beam = true, r = route(low);
+  expect("ShaderBeam: never capped, it keeps its places", !r.capped && !r.fill);
+  low.beam = false, low.game.target = 2, r = route(low);
+  expect("half the refresh chosen: its own filling, not the cap", r.fill && r.every == 2 && !r.capped);
+  RouteInput makoVideo;
+  makoVideo.notGame = true, makoVideo.video.on = true, makoVideo.video.multiplier = 4, makoVideo.realFps = 60.0, makoVideo.hz = 165.0;
+  r = route(makoVideo);
+  expect("MAKO FG's host over a video: never capped (it only makes batches)", !r.capped && !r.fill && r.multiplier == 4);
   std::printf("route: %s\n", bad ? "FAILED" : "ok (and nothing in it asks where the depth comes from)");
   return bad ? 1 : 0;
 }
@@ -1178,8 +1689,13 @@ int launch() {
           continue;
         }
         if (d.path == Path::Direct) fail(in, "no way of presenting inside gamescope");
-        if (said != Said::Nothing) {
-          if (d.path != (said == Said::Wsi ? Path::Wsi : Path::Xwayland) || d.sync != Sync::None) fail(in, "the game's own variables do not rule");
+        /* (2.6.32) the game's own way to Xwayland is overruled by Weft or Neural Forge, unless MAKO generates in it */
+        const Generator real = inGame(g) && !in.makoInstalled ? Generator::None : g;
+        const bool overruled = said == Said::Xwayland && !inGame(real) && (real == Generator::Weft || in.neuralForge);
+        if (d.ownXwaylandIgnored != overruled || ((d.notes & kOwnXwaylandIgnored) != 0) != overruled) fail(in, "the game's own Xwayland overruled where it should not be, or kept");
+        const Said ruling = overruled ? Said::Nothing : said;
+        if (ruling != Said::Nothing) {
+          if (d.path != (ruling == Said::Wsi ? Path::Wsi : Path::Xwayland) || d.sync != Sync::None) fail(in, "the game's own variables do not rule");
         } else {
           if (d.sync != (d.path == Path::Wsi ? Sync::NvDisableExplicitSync : Sync::DisableGamescopeWsi)) fail(in, "the variable is not its way's");
           if (gen && d.path != Path::Xwayland) fail(in, "MAKO or LSFG generating, and not through Xwayland");
@@ -1224,6 +1740,19 @@ int launch() {
   expect("the game's own ENABLE_GAMESCOPE_WSI=1 with MAKO FG: the layer rules, and MAKO stays out", d.path == Path::Wsi && d.sync == Sync::None && !d.makoLoaded && (d.notes & kMakoOutOnWsi));
   in = Input{}, in.generator = Generator::MakoFg, in.makoInstalled = false, in.insideGamescope = true, in.neuralForge = true, d = decide(in);
   expect("MAKO FG chosen and MAKO gone: as with nobody generating", d.path == Path::Wsi && !d.makoLoaded && !d.notes);
+  /* (2.6.32) a hand-written DISABLE_GAMESCOPE_WSI=1 (Raji, 6 Dec: no frame reached KWin while the mouse moved) */
+  in = Input{}, in.insideGamescope = true, in.said = Said::Xwayland, in.generator = Generator::Weft, d = decide(in);
+  expect("the game's own DISABLE_GAMESCOPE_WSI=1 with Weft: dropped, the WSI layer with __NV_DISABLE_EXPLICIT_SYNC",
+         d.ownXwaylandIgnored && d.path == Path::Wsi && d.sync == Sync::NvDisableExplicitSync && !d.makoLoaded && d.notes == kOwnXwaylandIgnored);
+  in.generator = Generator::None, in.neuralForge = true, d = decide(in);
+  expect("and with Neural Forge: dropped, the WSI layer, MAKO out", d.ownXwaylandIgnored && d.path == Path::Wsi && d.sync == Sync::NvDisableExplicitSync && !d.makoLoaded);
+  in.generator = Generator::MakoFg, d = decide(in);
+  expect("and with Neural Forge and MAKO FG: kept, Xwayland", !d.ownXwaylandIgnored && d.path == Path::Xwayland && d.sync == Sync::None && d.makoLoaded);
+  in.generator = Generator::None, in.neuralForge = false, d = decide(in);
+  expect("and with neither: kept, Xwayland", !d.ownXwaylandIgnored && d.path == Path::Xwayland && d.sync == Sync::None);
+  expect("forcesXwayland: DISABLE_GAMESCOPE_WSI whatever its value, ENABLE_GAMESCOPE_WSI other than 1",
+         forcesXwayland("DISABLE_GAMESCOPE_WSI", "1") && forcesXwayland("DISABLE_GAMESCOPE_WSI", "0") && forcesXwayland("ENABLE_GAMESCOPE_WSI", "0") &&
+             !forcesXwayland("ENABLE_GAMESCOPE_WSI", "1") && !forcesXwayland("__NV_DISABLE_EXPLICIT_SYNC", "1"));
   /* who generates, from what is kept of the game */
   expect("generatorOf: Weft's choice goes first; MAKO's model only where MAKO generates",
          generatorOf(true, true, true, false) == Generator::Weft && generatorOf(false, true, true, false) == Generator::MakoFg && generatorOf(false, true, true, true) == Generator::Lsfg &&
@@ -1285,11 +1814,580 @@ int launch() {
   std::printf("launch: %d combinations, %s\n", seen, bad ? "FAILED" : "ok");
   return bad ? 1 : 0;
 }
+
+/* ---- (2.7.15) a ribbed sweater and a fast hand: what ghosted in Rodolfo's video at x2 and up ----
+   A knit of fine vertical ribs that drifts slowly (the body breathing), and over it a hand whose palm crosses fast and
+   whose four fingers flex on their own (non-rigid). `time` in source frames (24 fps); sizes follow the height. `mask`, if
+   given, gets 1 where the hand is. `period`: the ribs' spacing in pixels at 1080 rows */
+Frame ribScene(int w, int h, float time, float period, std::vector<uint8_t> *mask = nullptr) {
+  Frame f((size_t)w * h * 4);
+  if (mask) mask->assign((size_t)w * h, 0);
+  const float s = (float)h / 1080.0f, pi = 3.14159265f;
+  const float panX = 1.6f * s * time + 3.0f * s * std::sin(2 * pi * time / 31.0f), panY = 0.6f * s * time;
+  const float cx = 0.5f * w + 0.12f * w * std::sin(2 * pi * time / 20.0f), cy = 0.62f * h + 0.05f * h * std::sin(2 * pi * time / 13.0f);
+  const float rx = 0.09f * h, ry = 0.065f * h, len = 0.11f * h, half = 0.017f * h;
+  float bx[4], by[4], dx[4], dy[4];
+  const float base = -0.3f + 0.35f * std::sin(2 * pi * time / 9.0f);
+  for (int i = 0; i < 4; i++) {
+    const float a = base + ((float)i - 1.5f) * 0.32f, phi = a + 0.45f * std::sin(2 * pi * time / 7.0f + (float)i * 1.3f);
+    bx[i] = cx + 0.8f * rx * std::cos(a), by[i] = cy + 0.8f * ry * std::sin(a);
+    dx[i] = std::cos(phi), dy[i] = std::sin(phi);
+  }
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      const float px = x + 0.5f, py = y + 0.5f;
+      bool hand = ((px - cx) * (px - cx)) / (rx * rx) + ((py - cy) * (py - cy)) / (ry * ry) < 1.0f;
+      float shade = 1.0f;
+      for (int i = 0; i < 4 && !hand; i++) {
+        const float qx = px - bx[i], qy = py - by[i];
+        const float along = std::max(0.0f, std::min(len, qx * dx[i] + qy * dy[i]));
+        const float ex = qx - along * dx[i], ey = qy - along * dy[i];
+        const float d2 = ex * ex + ey * ey;
+        if (d2 < half * half) hand = true, shade = 0.8f + 0.2f * std::sqrt(1.0f - d2 / (half * half));
+      }
+      float r, g, b;
+      if (hand) {
+        /* skin, in the hand's own frame (it moves with the palm) */
+        const float v = texture((px - cx) / s * 2 + 300, (py - cy) / s * 2 + 300, 41);
+        r = (0.80f + 0.15f * v) * shade, g = (0.58f + 0.12f * v) * shade, b = (0.52f + 0.10f * v) * shade;
+      } else {
+        const float u = (px + panX) / s, v2 = (py + panY) / s;
+        const float rib = 0.5f + 0.5f * std::cos(2 * pi * u / period);
+        const float knit = 0.8f + 0.4f * noise(u / 2.5f, v2 / 2.5f, 7) * (0.5f + 0.5f * noise(u / 9.0f, v2 / 40.0f, 9));
+        const float l = (0.25f + 0.65f * std::pow(rib, 0.8f)) * knit;
+        r = 0.30f * l + 0.05f, g = 0.42f * l + 0.06f, b = 0.95f * l + 0.08f;
+      }
+      uint8_t *p = &f[((size_t)y * w + x) * 4];
+      p[0] = (uint8_t)std::lround(std::min(1.0f, r) * 255), p[1] = (uint8_t)std::lround(std::min(1.0f, g) * 255);
+      p[2] = (uint8_t)std::lround(std::min(1.0f, b) * 255), p[3] = 255;
+      if (mask && hand) (*mask)[(size_t)y * w + x] = 1;
+    }
+  return f;
+}
+/* the mask grown by `r` pixels (a square), cheaply: rows then columns */
+std::vector<uint8_t> grown(const std::vector<uint8_t> &m, int w, int h, int r) {
+  std::vector<uint8_t> a(m.size(), 0), b(m.size(), 0);
+  for (int y = 0; y < h; y++) {
+    int last = -1000000;
+    for (int x = 0; x < w; x++) if (m[(size_t)y * w + x]) last = x; else if (x - last <= r) a[(size_t)y * w + x] = 1;
+    last = 1000000;
+    for (int x = w - 1; x >= 0; x--) { if (m[(size_t)y * w + x]) { last = x; a[(size_t)y * w + x] = 1; } else if (last - x <= r) a[(size_t)y * w + x] = 1; }
+  }
+  for (int x = 0; x < w; x++) {
+    int last = -1000000;
+    for (int y = 0; y < h; y++) if (a[(size_t)y * w + x]) last = y, b[(size_t)y * w + x] = 1; else if (y - last <= r) b[(size_t)y * w + x] = 1;
+    last = 1000000;
+    for (int y = h - 1; y >= 0; y--) if (a[(size_t)y * w + x]) last = y; else if (last - y <= r) b[(size_t)y * w + x] = 1;
+  }
+  return b;
+}
+/* PSNR and the share of pixels off by more than 40 (of 255, any channel) where `m` is `want` */
+struct Region {
+  double psnr = 0.0, off = 0.0;
+};
+Region region(const Frame &a, const Frame &b, const std::vector<uint8_t> &m, uint8_t want) {
+  double sum = 0.0;
+  size_t n = 0, bad = 0;
+  for (size_t i = 0; i < m.size(); i++) {
+    if (m[i] != want) continue;
+    int worst = 0;
+    for (int c = 0; c < 3; c++) {
+      const int d = (int)a[i * 4 + c] - (int)b[i * 4 + c];
+      sum += (double)d * d, worst = std::max(worst, std::abs(d));
+    }
+    n++, bad += worst > 40;
+  }
+  Region r;
+  const double mse = sum / (double)std::max<size_t>(n * 3, 1);
+  r.psnr = mse <= 1e-9 ? 99.0 : 10.0 * std::log10(255.0 * 255.0 / mse);
+  r.off = n ? (double)bad / (double)n : 0.0;
+  return r;
+}
+/* a crop of several frames side by side, as one PNG */
+void crops(const std::string &path, const std::vector<const Frame *> &frames, int w, int x0, int y0, int cw, int ch) {
+  Frame out((size_t)cw * frames.size() * ch * 4);
+  for (size_t k = 0; k < frames.size(); k++)
+    for (int y = 0; y < ch; y++)
+      std::memcpy(&out[(((size_t)y * cw * frames.size()) + k * cw) * 4], &(*frames[k])[(((size_t)(y0 + y) * w) + x0) * 4], (size_t)cw * 4);
+  savePng(path, out.data(), cw * (int)frames.size(), ch);
+}
+
+/* weft_test ribs WIDTH HEIGHT OUTDIR [PERIOD PAIRS]: x2, x4 and x6 between consecutive source frames of ribScene, each
+   generated frame against the scene drawn at its moment, apart over the hand (grown by 16 px over the hand in the two real
+   frames and the true one) and over the ribs (the rest). Next to it the plain blend and the nearest real frame (what the
+   screen shows with no generation). And the flow over the ribs: the share of texels whose horizontal motion is off by more
+   than a third of a rib from the true drift (a vector that took the wrong rib) */
+int ribs(int w, int h, const std::string &out, float period, int pairs) {
+  Bench bench;
+  bench.start(w, h, false, 5);
+  const float s = (float)h / 1080.0f;
+  const int mults[3] = {2, 4, 6};
+  for (int mi = 0; mi < 3; mi++) {
+    const int mult = mults[mi];
+    double hand = 0, handOff = 0, rib = 0, ribOff = 0, handBlend = 0, handBlendOff = 0, handNear = 0, ribBlend = 0, ms = 0;
+    int n = 0;
+    for (int j = 0; j < pairs; j++) {
+      std::vector<uint8_t> ma, mb;
+      const Frame a = ribScene(w, h, (float)j, period, &ma), b = ribScene(w, h, (float)j + 1, period, &mb);
+      double took = 0.0;
+      const std::vector<Frame> made = bench.batch(a, b, mult, mi == 0 && j == 0 ? 12 : 1, &took);
+      ms += took;
+      for (int k = 1; k < mult; k++) {
+        const float t = (float)k / (float)mult;
+        std::vector<uint8_t> mt;
+        const Frame truth = ribScene(w, h, (float)j + t, period, &mt);
+        for (size_t i = 0; i < mt.size(); i++) mt[i] = mt[i] | ma[i] | mb[i];
+        const std::vector<uint8_t> m = grown(mt, w, h, (int)(16 * s));
+        const Frame plain = blendAt(a, b, t);
+        const Region gh = region(made[(size_t)k - 1], truth, m, 1), gr = region(made[(size_t)k - 1], truth, m, 0);
+        const Region bh = region(plain, truth, m, 1), br = region(plain, truth, m, 0);
+        const Region nh = region(t < 0.5f ? a : b, truth, m, 1);
+        hand += gh.psnr, handOff += gh.off, rib += gr.psnr, ribOff += gr.off, handBlend += bh.psnr, handBlendOff += bh.off, ribBlend += br.psnr, handNear += nh.psnr;
+        n++;
+        if ((mult == 2 && (j == 0 || j == pairs / 2)) || (j == pairs / 2 && k == 1)) {
+          char name[96];
+          std::snprintf(name, sizeof name, "/x%d-t%d-of-%d-pair%d.png", mult, k, mult, j);
+          const int cw = (int)(0.42f * h), ch = (int)(0.36f * h);
+          const float cx = 0.5f * w + 0.12f * w * std::sin(2 * 3.14159265f * ((float)j + t) / 20.0f);
+          const int x0 = std::max(0, std::min(w - cw, (int)cx - cw / 2)), y0 = std::max(0, std::min(h - ch, (int)(0.62f * h) - ch / 2));
+          crops(out + name, {&a, &truth, &made[(size_t)k - 1], &plain, &b}, w, x0, y0, cw, ch);
+        }
+      }
+    }
+    std::printf("x%d over %d pairs (%d generated): batch %.3f ms · hand %.2f dB, %.1f %% off (blend %.2f dB, %.1f %% off; nearest real %.2f dB) · ribs %.2f dB, %.2f %% off (blend %.2f dB)\n",
+                mult, pairs, n, ms / pairs, hand / n, 100 * handOff / n, handBlend / n, 100 * handBlendOff / n, handNear / n, rib / n, 100 * ribOff / n, ribBlend / n);
+  }
+  /* the flow over the ribs */
+  double wrong = 0.0, total = 0.0;
+  std::vector<float> found;
+  float firstTruth = 0.0f;
+  for (int j = 0; j < pairs; j++) {
+    std::vector<uint8_t> ma, mb;
+    const Frame a = ribScene(w, h, (float)j, period, &ma), b = ribScene(w, h, (float)j + 1, period, &mb);
+    const std::vector<float> flow = bench.flowBetween(a, b);
+    const int fw = bench.fg.flowWidth(), fh = bench.fg.flowHeight();
+    const float pi = 3.14159265f;
+    auto pan = [&](float t) { return 1.6f * s * t + 3.0f * s * std::sin(2 * pi * t / 31.0f); };
+    /* the ribs drift left by pan's growth: a texel of a goes to x - dpan in b */
+    const float truthX = -(pan((float)j + 1) - pan((float)j)) * (float)fw / (float)w;
+    const float ribTexels = period * s * (float)fw / (float)w;
+    if (j == 0) firstTruth = truthX;
+    const std::vector<uint8_t> m = grown(ma, w, h, (int)(40 * s)), m2 = grown(mb, w, h, (int)(40 * s));
+    for (int y = 0; y < fh; y++)
+      for (int x = 0; x < fw; x++) {
+        const size_t at = (size_t)((y + 0.5f) * h / fh) * w + (size_t)((x + 0.5f) * w / fw);
+        if (m[at] || m2[at]) continue;
+        total++;
+        const float fx = flow[((size_t)y * fw + x) * 4];
+        if (std::fabs(fx - truthX) > ribTexels / 3.0f) wrong++;
+        if (j == 0) found.push_back(fx);
+      }
+  }
+  std::sort(found.begin(), found.end());
+  if (!found.empty())
+    std::printf("first pair, horizontal flow over the ribs: true %.2f texels, measured 10th/50th/90th percentile %.2f / %.2f / %.2f\n", firstTruth,
+                found[found.size() / 10], found[found.size() / 2], found[found.size() * 9 / 10]);
+  std::printf("flow over the ribs: %.2f %% of texels off by more than a third of a rib (a rib is %.1f texels at the analysis size)\n",
+              100.0 * wrong / std::max(1.0, total), period * s * (float)bench.fg.flowWidth() / (float)w);
+  bench.saveFlow(out + "/flow.png");
+  bench.times();
+  return 0;
+}
 }  // namespace
+
+/* ---- (2.7.21) the source's pace over distinct frames (fgpacing::Cadence), with no card ----
+   A video of `fps` frames seen through a capture that delivers `arrive` buffers a second (each one the video's frame of its
+   moment, so some are the same picture again), or a game's frames as they come (`arrive` 0: each one new, its frame time
+   off by up to `wobble` of an interval). Some of the source's frames may be dropped (`drop`, a share). The viewer at `hz`
+   in FIFO, as FgVideo drives it over a video: each buffer waits a turn (its rows compared), the repeats are let go, and the
+   distinct frames are taken a turn after they came; over a game, taken at once. Measured after the first two seconds:
+     pace       the source's rate as estimated, mean [lowest, highest]
+     phase      how much the picture's delay behind the source wanders from one moment to the next: the standard deviation of
+                (refresh - the source's moment of the picture on screen) against its own mean over the half second around it
+                (a delay that drifts over seconds is not judder). Even phases keep it near what the refresh's own grain gives
+     hold       the standard deviation of how long each new picture stays on screen
+     step       how far each new picture moves the source on, against an even step (interval / multiplier): root mean square
+     back       pictures that went back in time
+   `old`: as 2.7.5 did it (the median of the last nine intervals, each batch from when its frame is taken). `ideal`: the same
+   source taken with no beat from the capture at all (each distinct frame a fixed time after its own moment), and the true
+   interval: the floor the screen's refreshes leave */
+static double t_rate(double fps, double fps2, double changeAt, double at) { return fps2 > 0.0 && at >= changeAt ? fps2 : fps; }
+struct OldCadence {   /* 2.7.5's, kept here to measure against */
+  void add(double dt) {
+    if (dt <= 1.0 / 240.0 || dt >= 0.25) return;
+    ring[head] = dt, head = (head + 1) % 9, count = std::min(count + 1, 9);
+  }
+  double interval(double fallback) const {
+    if (count < 3) return fallback;
+    std::vector<double> v(ring, ring + count);
+    std::sort(v.begin(), v.end());
+    return v[(size_t)count / 2];
+  }
+  double ring[9] = {};
+  int head = 0, count = 0;
+};
+struct CadenceRun {
+  double paceMean = 0.0, paceLow = 1e9, paceHigh = 0.0, phase = 0.0, hold = 0.0, step = 0.0, meanLag = 0.0;
+  long back = 0, takenFrames = 0, missed = 0;
+  double lockAt = -1.0;   /* after a change of rate at `changeAt`: when the estimate came within 2 % of the new rate and stayed */
+};
+enum class CadenceWay { Old, New, Ideal };
+static CadenceRun cadenceRun(CadenceWay way, double fps, double arrive, double hz, int mult, double drop, double wobble, double seconds,
+                             double fps2 = 0.0, double changeAt = 1e9) {
+  CadenceRun r;
+  const double refresh = 1.0 / hz;
+  const bool game = arrive <= 0.0;
+  uint32_t noise = 2024u + (uint32_t)(fps * 1000.0) + (uint32_t)arrive;
+  const auto rnd = [&] {
+    noise = noise * 1664525u + 1013904223u;
+    return (double)(noise >> 8) / 16777216.0;
+  };
+  /* the source's frames: their moments, and whether each was dropped (never shown by the source) */
+  std::vector<double> moment;
+  {
+    double t = 0.0;
+    while (t < seconds + 1.0) {
+      moment.push_back(t);
+      const double f = t >= changeAt && fps2 > 0.0 ? fps2 : fps;
+      t += (1.0 / f) * (game ? 1.0 + wobble * (2.0 * rnd() - 1.0) : 1.0);
+    }
+  }
+  std::vector<char> dropped(moment.size(), 0);
+  for (size_t i = 1; i < moment.size(); i++) dropped[i] = drop > 0.0 && rnd() < drop;
+  /* what reaches the viewer: (when, which frame) */
+  struct Buf {
+    double at;
+    long frame;
+  };
+  std::vector<Buf> bufs;
+  if (game || way == CadenceWay::Ideal) {
+    for (size_t i = 0; i < moment.size(); i++)
+      if (!dropped[i]) bufs.push_back({moment[i] + (game ? 0.0005 : 0.030), (long)i});
+  } else {
+    const double phase0 = 0.37 / arrive;
+    size_t shown = 0;
+    for (long k = 0;; k++) {
+      const double t = phase0 + (double)k / arrive + 0.0008 * (rnd() - 0.5);
+      if (t > seconds + 0.5) break;
+      while (shown + 1 < moment.size() && moment[shown + 1] <= t) {
+        shown++;
+        if (dropped[shown]) continue;
+      }
+      size_t f = shown;
+      while (f > 0 && dropped[f]) f--;
+      bufs.push_back({t, (long)f});
+    }
+  }
+  const bool trialTurn = !game && way != CadenceWay::Ideal;
+  OldCadence old;
+  fgpacing::Cadence cad;
+  cad.smooth = !game;   /* as FgVideo: the beat only over a video */
+  std::vector<fgpacing::Slot> plan;
+  long a = -1, b = -1, pa = -1, pb = -1, lastFrame = -1;
+  double interval = 1.0 / 24.0, last = -1.0;
+  bool trial = false;
+  long trialFrame = -1;
+  const auto take = [&](long frame, double at) {
+    r.takenFrames += at > 2.0;
+    double start = at;
+    if (way == CadenceWay::New) start = cad.taken(at), interval = cad.interval(interval);
+    else if (way == CadenceWay::Old) {
+      if (last > 0.0) old.add(at - last), interval = old.interval(interval);
+    } else {
+      interval = frame > 0 && b >= 0 ? (moment[(size_t)frame] - moment[(size_t)b]) / (double)(frame - b) : interval;
+    }
+    last = at;
+    pa = a, pb = b, a = b, b = frame;
+    if (a >= 0) {
+      std::vector<fgpacing::Slot> fresh = fgpacing::plan(start, interval, mult - 1);
+      plan = way == CadenceWay::New ? fgpacing::carry(plan, at, start, fresh) : fresh;
+    }
+    if (at > 2.0) {
+      const double est = 1.0 / interval;
+      r.paceMean += est, r.paceLow = std::min(r.paceLow, est), r.paceHigh = std::max(r.paceHigh, est);
+    }
+    if (at > changeAt && fps2 > 0.0) {
+      const bool near = std::fabs(1.0 / interval - fps2) < (game ? 0.05 : 0.02) * fps2;
+      if (!near) r.lockAt = -1.0;
+      else if (r.lockAt < 0.0) r.lockAt = at - changeAt;
+    }
+  };
+  size_t next = 0;
+  double before = -1.0, holdStart = -1.0, lagSum = 0.0;
+  std::vector<double> holds, steps, lagAt;
+  long lags = 0;
+  for (long tick = 1; (double)tick * refresh < seconds; tick++) {
+    const double turn = (double)tick * refresh + 0.0003, vblank = (double)(tick + 1) * refresh;
+    if (trial) {
+      trial = false;
+      if (trialFrame != lastFrame) take(trialFrame, turn), lastFrame = trialFrame;
+    }
+    while (next < bufs.size() && bufs[next].at <= turn) {
+      const long f = bufs[next++].frame;
+      if (!trialTurn) {
+        if (f != lastFrame) take(f, turn), lastFrame = f;
+        continue;
+      }
+      if (trial && trialFrame != lastFrame) take(trialFrame, turn), lastFrame = trialFrame;
+      trial = true, trialFrame = f;
+    }
+    if (plan.empty()) continue;
+    const fgpacing::Slot &slot = plan[fgpacing::slotAt(plan, fgpacing::lookAt(fgpacing::Present::Fifo, turn, hz, true))];
+    const long x = slot.before ? pa : a, y = slot.before ? pb : b;
+    if (x < 0 || y < 0) continue;
+    const double m = slot.frame < 0 ? moment[(size_t)y] : moment[(size_t)x] + (double)(slot.frame + 1) / (double)mult * (moment[(size_t)y] - moment[(size_t)x]);
+    if (vblank > 2.0) {
+      const double lag = vblank - m;
+      lagSum += lag, lags++, lagAt.push_back(lag);
+      if (before >= 0.0 && m < before - 1e-9) r.back++;
+      if (before >= 0.0 && m != before) {
+        if (holdStart >= 0.0) holds.push_back(vblank - holdStart);
+        const double f = t_rate(fps, fps2, changeAt, m);
+        steps.push_back((m - before) * f * (double)mult - 1.0);
+        holdStart = vblank;
+      }
+    }
+    before = m;
+  }
+  const double n = (double)std::max(1L, r.takenFrames);
+  r.paceMean /= n;
+  r.meanLag = lags ? lagSum / (double)lags : 0.0;
+  {
+    const long half = std::lround(0.25 * hz), n = (long)lagAt.size();
+    double q = 0.0;
+    long k = 0;
+    for (long i = half; i + half < n; i++, k++) {
+      double m = 0.0;
+      for (long j = i - half; j <= i + half; j++) m += lagAt[(size_t)j];
+      m /= (double)(2 * half + 1);
+      q += (lagAt[(size_t)i] - m) * (lagAt[(size_t)i] - m);
+    }
+    r.phase = k ? std::sqrt(q / (double)k) : 0.0;
+  }
+  const auto sd = [](const std::vector<double> &v) {
+    double s = 0.0, q = 0.0;
+    for (double x : v) s += x, q += x * x;
+    const double k = (double)std::max<size_t>(1, v.size()), mean = s / k;
+    return std::sqrt(std::max(0.0, q / k - mean * mean));
+  };
+  const auto rms = [](const std::vector<double> &v) {
+    double q = 0.0;
+    for (double x : v) q += x * x;
+    return std::sqrt(q / (double)std::max<size_t>(1, v.size()));
+  };
+  r.hold = sd(holds), r.step = rms(steps), r.missed = cad.missed;
+  return r;
+}
+
+int cadence() {
+  const double hz = 165.0, seconds = 30.0;
+  const struct {
+    double fps, arrive, drop, wobble;
+    const char *what;
+  } cases[] = {{24, 35, 0, 0, "video"},       {24, 30, 0, 0, "video"},      {24, 60, 0, 0, "video"},      {23.976, 35, 0, 0, "video"},
+               {23.976, 60, 0, 0, "video"},   {25, 35, 0, 0, "video"},      {25, 60, 0, 0, "video"},      {29.97, 35, 0, 0, "video"},
+               {29.97, 60, 0, 0, "video"},    {30, 35, 0, 0, "video"},      {30, 60, 0, 0, "video"},      {50, 60, 0, 0, "video"},
+               {50, 120, 0, 0, "video"},      {60, 60, 0, 0, "video"},      {60, 120, 0, 0, "video"},     {24, 35, 0.02, 0, "video, 2 % dropped"},
+               {30, 60, 0.02, 0, "video, 2 % dropped"}, {30, 0, 0, 0.15, "game"}, {40, 0, 0, 0.15, "game"}, {45, 0, 0, 0.15, "game"},
+               {48, 0, 0, 0.15, "game"},      {55, 0, 0, 0.15, "game"},     {60, 0, 0, 0.15, "game"},     {72, 0, 0, 0.15, "game"},
+               {24, 0, 0, 0.0, "game (even)"}};
+  bool bad = false;
+  std::printf("source                                  | x  | way     | pace (fps) [low, high]   | phase sd | hold sd | step rms | back | delay\n");
+  for (const auto &c : cases)
+    for (int mult : {2, 6}) {
+      if (fgpacing::capped(c.fps, mult, hz, false)) continue;   /* the viewer fills to the refresh there: no batches */
+      CadenceRun runs[3];
+      for (int w = 0; w < 3; w++) runs[w] = cadenceRun(w == 0 ? CadenceWay::Old : w == 1 ? CadenceWay::New : CadenceWay::Ideal, c.fps, c.arrive, hz, mult, c.drop, c.wobble, seconds);
+      for (int w = 0; w < 3; w++) {
+        const CadenceRun &r = runs[w];
+        char source[64];
+        if (c.arrive > 0.0) std::snprintf(source, sizeof source, "%6.3f fps in %3.0f/s, %s", c.fps, c.arrive, c.what);
+        else std::snprintf(source, sizeof source, "%6.3f fps, %s", c.fps, c.what);
+        /* as now: the pace within 1 % of the source's (3 % with frames dropped or a game's uneven ones), no picture back,
+           and the phases and holds no worse than with no capture beat by more than 1 ms */
+        const double within = c.drop > 0.0 || c.arrive <= 0.0 ? 0.03 : 0.01;
+        const bool failed = w == 1 && (std::fabs(r.paceMean - c.fps) > within * c.fps || r.back > 0 || r.phase > runs[2].phase + 0.001 ||
+                                       r.hold > runs[2].hold + 0.001);
+        bad = bad || failed;
+        std::printf("%-39s | x%d | %-5s | %6.2f [%6.2f, %6.2f] | %5.1f ms | %4.1f ms | %7.1f%% | %4ld | %5.1f ms%s\n", source, mult,
+                    w == 0 ? "2.7.5" : w == 1 ? "now" : "no beat", r.paceMean, r.paceLow, r.paceHigh, r.phase * 1000.0, r.hold * 1000.0,
+                    r.step * 100.0, r.back, r.meanLag * 1000.0, failed ? "  FAILED" : "");
+      }
+    }
+  /* a change of rate: how long until the estimate is within 2 % of the new one and stays */
+  std::printf("\nchange of rate (at 10 s; within 2 %%, a game's 5 %%) | way   | locked after\n");
+  const struct {
+    double a, b, arrive;
+  } changes[] = {{24, 60, 60}, {60, 24, 60}, {24, 30, 35}, {60, 40, 0}, {40, 60, 0}};
+  for (const auto &c : changes)
+    for (int w = 0; w < 2; w++) {
+      const CadenceRun r = cadenceRun(w ? CadenceWay::New : CadenceWay::Old, c.a, c.arrive, hz, 2, 0.0, c.arrive > 0.0 ? 0.0 : 0.15, 20.0, c.b, 10.0);
+      const bool failed = w == 1 && (r.lockAt < 0.0 || r.lockAt > 1.0);
+      bad = bad || failed;
+      char what[48];
+      std::snprintf(what, sizeof what, "%2.0f to %2.0f fps %s", c.a, c.b, c.arrive > 0.0 ? "(video in 60/s)" : "(game)");
+      if (c.arrive > 0.0 && c.arrive != 60.0) std::snprintf(what, sizeof what, "%2.0f to %2.0f fps (video in %.0f/s)", c.a, c.b, c.arrive);
+      if (r.lockAt < 0.0) std::printf("%-52s | %-5s | never%s\n", what, w ? "now" : "2.7.5", failed ? "  FAILED" : "");
+      else std::printf("%-52s | %-5s | %.2f s%s\n", what, w ? "now" : "2.7.5", r.lockAt, failed ? "  FAILED" : "");
+    }
+  std::printf(bad ? "cadence: FAILED\n" : "cadence: ok\n");
+  return bad ? 1 : 0;
+}
+
+
+/* ---- (2.7.21) Mailbox, past the refresh: how many distinct pictures the loop presents a second ----
+   The viewer's loop in Mailbox as vkview.cpp drives it: a turn draws when the slot due by the clock changed, a turn costs
+   `cost` when it draws and naps when it does not (2.7.5: 0.4 ms when a picture is owed, 1.5 ms when nothing is new; now
+   until the next slot is due), and the screen shows at each refresh the newest picture presented before it. `now`: as
+   2.7.21 does it (each slot presented when it comes due, fgpacing::mailboxMay; the pace over the distinct frames and, over a
+   video, the beat); otherwise as 2.7.5 (one picture per refresh, fgpacing::nextTurn, and the median of nine intervals).
+   A video: `fps` in 60 buffers a second, each a turn in trial; a game: its frames as they come, 10 % uneven */
+struct MailboxRun {
+  double presented = 0.0, screen = 0.0, spacing = 0.0, step = 0.0;
+};
+static MailboxRun mailboxRun(bool now, bool video, double fps, int mult, double hz, double seconds = 20.0) {
+  MailboxRun r;
+  const double refresh = 1.0 / hz, cost = 0.0021, arrive = 60.0;
+  uint32_t noise = 77u + (uint32_t)(fps * 100.0) + (uint32_t)mult;
+  const auto rnd = [&] {
+    noise = noise * 1664525u + 1013904223u;
+    return (double)(noise >> 8) / 16777216.0;
+  };
+  std::vector<double> moment;
+  for (double t = 0.0; t < seconds + 1.0;) moment.push_back(t), t += (1.0 / fps) * (video ? 1.0 : 1.0 + 0.1 * (2.0 * rnd() - 1.0));
+  struct Buf {
+    double at;
+    long frame;
+  };
+  std::vector<Buf> bufs;
+  if (!video) {
+    for (size_t i = 0; i < moment.size(); i++) bufs.push_back({moment[i] + 0.0005, (long)i});
+  } else {
+    size_t shown = 0;
+    for (long k = 0;; k++) {
+      const double t = 0.37 / arrive + (double)k / arrive + 0.0008 * (rnd() - 0.5);
+      if (t > seconds + 0.5) break;
+      while (shown + 1 < moment.size() && moment[shown + 1] <= t) shown++;
+      bufs.push_back({t, (long)shown});
+    }
+  }
+  OldCadence old;
+  fgpacing::Cadence cad;
+  cad.smooth = video;
+  std::vector<fgpacing::Slot> plan;
+  long a = -1, b = -1, pa = -1, pb = -1, lastFrame = -1, trialFrame = -1;
+  bool trial = false;
+  double interval = 1.0 / fps, last = -1.0;
+  const auto take = [&](long frame, double at) {
+    double start = at;
+    if (now) start = cad.taken(at), interval = cad.interval(interval);
+    else if (last > 0.0) old.add(at - last), interval = old.interval(interval);
+    last = at;
+    pa = a, pb = b, a = b, b = frame;
+    if (a >= 0) {
+      std::vector<fgpacing::Slot> fresh = fgpacing::plan(start, interval, mult - 1);
+      plan = now ? fgpacing::carry(plan, at, start, fresh) : fresh;
+    }
+  };
+  size_t next = 0;
+  double t = 0.0, drawn = -1.0, shownPicture = -1.0, presentedPicture = -1.0, lastPresentAt = -1.0, screenBefore = -1.0;
+  bool owed = false;
+  long presents = 0, screens = 0;
+  std::vector<std::pair<double, double>> queue;   /* (lands at, picture): what the swapchain has, newest wins */
+  std::vector<double> gaps, steps;
+  double nextVblank = refresh;
+  while (t < seconds) {
+    if (trial) {
+      trial = false;
+      if (trialFrame != lastFrame) take(trialFrame, t), lastFrame = trialFrame;
+    }
+    while (next < bufs.size() && bufs[next].at <= t) {
+      const long f = bufs[next++].frame;
+      if (!video) {
+        if (f != lastFrame) take(f, t), lastFrame = f;
+        continue;
+      }
+      if (trial && trialFrame != lastFrame) take(trialFrame, t), lastFrame = trialFrame;
+      trial = true, trialFrame = f;
+    }
+    double nap = 0.0015;
+    if (!plan.empty()) {
+      const fgpacing::Slot &slot = plan[fgpacing::slotAt(plan, t)];
+      const long x = slot.before ? pa : a, y = slot.before ? pb : b;
+      const double m = x < 0 || y < 0 ? -1.0
+                       : slot.frame < 0 ? moment[(size_t)y]
+                                        : moment[(size_t)x] + (double)(slot.frame + 1) / (double)mult * (moment[(size_t)y] - moment[(size_t)x]);
+      const bool changed = m >= 0.0 && m != shownPicture;
+      if (changed) shownPicture = m;   /* FgVideo's own `cambio`: once per new slot */
+      bool draw = changed || owed;
+      if (draw) {
+        const bool may = now ? fgpacing::mailboxMay(t, drawn, hz, changed) : drawn <= 0.0 || t >= fgpacing::nextTurn(drawn, hz);
+        if (!may) owed = true, draw = false, nap = 0.0004;
+      }
+      if (draw) {
+        owed = false, drawn = t;
+        queue.push_back({t + cost, shownPicture});
+        if (shownPicture != presentedPicture) {
+          if (t > 2.0) {
+            presents++;
+            if (lastPresentAt >= 0.0) gaps.push_back(t - lastPresentAt);
+            if (presentedPicture >= 0.0) steps.push_back((shownPicture - presentedPicture) * fps * (double)mult - 1.0);
+          }
+          presentedPicture = shownPicture, lastPresentAt = t;
+        }
+        t += cost;
+        nap = 0.0;
+      } else if (now && !owed) {
+        const double due = fgpacing::nextDue(plan, t);
+        if (due > t) nap = std::max(0.0001, std::min(0.0015, due - t));
+      }
+    }
+    t += nap;
+    while (nextVblank <= t) {   /* the screen: the newest picture landed before this refresh */
+      double pic = -1.0;
+      for (const auto &q : queue)
+        if (q.first <= nextVblank) pic = q.second;
+      while (queue.size() > 1 && queue[1].first <= nextVblank) queue.erase(queue.begin());
+      if (pic >= 0.0 && pic != screenBefore && nextVblank > 2.0) screens++;
+      if (pic >= 0.0) screenBefore = pic;
+      nextVblank += refresh;
+    }
+  }
+  const double span = seconds - 2.0;
+  r.presented = (double)presents / span, r.screen = (double)screens / span;
+  double gs = 0.0, gq = 0.0, sq = 0.0;
+  for (double g : gaps) gs += g, gq += g * g;
+  for (double x : steps) sq += x * x;
+  const double gn = (double)std::max<size_t>(1, gaps.size());
+  r.spacing = std::sqrt(std::max(0.0, gq / gn - (gs / gn) * (gs / gn)));
+  r.step = std::sqrt(sq / (double)std::max<size_t>(1, steps.size()));
+  return r;
+}
+int mailbox() {
+  const double hz = 165.0;
+  bool bad = false;
+  std::printf("Mailbox on %.0f Hz            | real x N | 2.7.5: presented/s, on screen/s, spacing sd, step rms | now: presented/s, on screen/s, spacing sd, step rms\n", hz);
+  for (int video = 0; video < 2; video++)
+    for (double fps : {24.0, 30.0, 60.0})
+      for (int mult : {2, 4, 6}) {
+        const MailboxRun before = mailboxRun(false, video, fps, mult, hz), after = mailboxRun(true, video, fps, mult, hz);
+        const double want = fps * (double)mult;
+        /* now: every slot presented (within 1.5 %), and the screen still shows a new picture at (nearly) every refresh it can */
+        const bool failed = std::fabs(after.presented - want) > 0.015 * want || after.screen < 0.9 * std::min(want, hz);
+        bad = bad || failed;
+        std::printf("%-5s %2.0f fps x%d           | %8.0f | %8.1f, %8.1f, %5.2f ms, %5.1f%%               | %8.1f, %8.1f, %5.2f ms, %5.1f%%%s\n",
+                    video ? "video" : "game", fps, mult, want, before.presented, before.screen, before.spacing * 1000.0, before.step * 100.0,
+                    after.presented, after.screen, after.spacing * 1000.0, after.step * 100.0, failed ? "  FAILED" : "");
+      }
+  std::printf(bad ? "mailbox: FAILED\n" : "mailbox: ok (real frames x N presented a second, past the refresh where the multiplier asks for it)\n");
+  return bad ? 1 : 0;
+}
 
 int main(int argc, char **argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   if (mode == "pacing") return pacing();
+  if (mode == "cadence") return cadence();
+  if (mode == "mailbox") return mailbox();
   if (mode == "launch") return launch();
   if (mode == "route") return route();
   if (mode == "profile") {
@@ -1298,9 +2396,12 @@ int main(int argc, char **argv) {
     bool ok = weftprofile::store("Game-Win64-Shipping.exe", g) && weftprofile::store("Other.exe", weftprofile::Game{});
     const weftprofile::Game back = weftprofile::of("Game-Win64-Shipping.exe");
     ok = ok && back.selected && !back.on && back.multiplier == 3 && back.justInTime && !back.mailbox && back.target == 2;
-    /* MAKO stays out of a game whose model is Weft, on or off; it does not of one that went back to MAKO's, or was never seen */
-    ok = ok && weftprofile::makoStaysOut("Game-Win64-Shipping.exe") && !weftprofile::makoStaysOut("Other.exe") && !weftprofile::makoStaysOut("Unseen.exe") &&
-         !weftprofile::makoStaysOut("");
+    /* MAKO stays out of a game whose model is Weft, on or off; it does not of one that went back to MAKO's. (2.7.5) A game never
+       seen gets Weft in x0, unless MAKO already generates in it; a written line rules over MAKO's profile */
+    const weftprofile::Game unseen = weftprofile::of("Unseen.exe");
+    ok = ok && weftprofile::makoStaysOut("Game-Win64-Shipping.exe") && !weftprofile::makoStaysOut("Other.exe") && weftprofile::makoStaysOut("Unseen.exe") &&
+         weftprofile::makoStaysOut("") && unseen.selected && !unseen.on && !unseen.stored && back.stored && !weftprofile::makoStaysOut("Unseen.exe", true) &&
+         weftprofile::makoStaysOut("Game-Win64-Shipping.exe", true);
     g.selected = false, g.on = true;
     ok = ok && weftprofile::store("Game-Win64-Shipping.exe", g) && !weftprofile::makoStaysOut("Game-Win64-Shipping.exe") &&
          weftprofile::of("Game-Win64-Shipping.exe").multiplier == 3;
@@ -1345,6 +2446,91 @@ int main(int argc, char **argv) {
       std::printf("depth map of the generated frame: Weft's PSNR %.2f dB · the newest real frame's %.2f dB · the two blended %.2f dB\n",
                   psnr(depthOwn, depthTruth), psnr(depthB, depthTruth), psnr(blend(depthA, depthB), depthTruth));
     }
+    bench.times();
+    return 0;
+  }
+  if (mode == "ribs" && argc >= 5)
+    return ribs(std::atoi(argv[2]), std::atoi(argv[3]), argv[4], argc > 5 ? (float)std::atof(argv[5]) : 26.0f, argc > 6 ? std::atoi(argv[6]) : 8);
+  if (mode == "multi" && argc >= 5) {
+    const int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
+    const std::string out = argv[4];
+    const float span = argc > 5 ? (float)std::atof(argv[5]) : 2.0f;
+    Bench bench;
+    bench.start(w, h, false, 5);
+    const Frame a = scene(w, h, 0.0f), b = scene(w, h, span);
+    double worstOwn = 99.0, sumOwn = 0.0, sumBlend = 0.0;
+    int frames = 0;
+    for (int mult = 2; mult <= 6; mult++) {
+      double ms = 0.0;
+      const std::vector<Frame> made = bench.batch(a, b, mult, 12, &ms);
+      std::printf("x%d: batch of %d generated %.2f ms (%.3f each) ·", mult, mult - 1, ms, ms / (mult - 1));
+      for (int k = 1; k < mult; k++) {
+        const Frame truth = scene(w, h, span * (float)k / (float)mult);
+        const Frame plain = blendAt(a, b, (float)k / (float)mult);
+        const double own = psnr(made[(size_t)k - 1], truth), flat = psnr(plain, truth);
+        std::printf(" t=%d/%d %.2f dB (SSIM %.4f, blend %.2f)", k, mult, own, ssim(made[(size_t)k - 1], truth, w, h), flat);
+        worstOwn = std::min(worstOwn, own), sumOwn += own, sumBlend += flat, frames++;
+        if (mult == 6) {
+          char name[64];
+          std::snprintf(name, sizeof name, "/x6-%d", k);
+          keep(out + name, made[(size_t)k - 1], w, h), keep(out + name + "-truth", truth, w, h);
+        }
+      }
+      std::printf("\n");
+    }
+    std::printf("mean over %d generated frames: Weft %.2f dB, plain blend %.2f dB · the worst %.2f dB\n", frames, sumOwn / frames, sumBlend / frames, worstOwn);
+    bench.saveFlow(out + "/flow.png");
+    bench.times();
+    return 0;
+  }
+  if (mode == "carry" && argc >= 6) {
+    const std::string raw = argv[2];
+    const int frames = std::atoi(argv[3]), w = std::atoi(argv[4]), h = std::atoi(argv[5]);
+    Bench bench;
+    bench.start(w, h);
+    const int fw = bench.fg.flowWidth(), fh = bench.fg.flowHeight();
+    auto path = [&](int i) {
+      char name[600];
+      std::snprintf(name, sizeof name, "%s/%03d.rgba", raw.c_str(), i);
+      return std::string(name);
+    };
+    double sumCarried = 0, sumStill = 0, sumWorse = 0, sumSpeed = 0;
+    int n = 0;
+    Frame before = load(path(1), w, h);
+    for (int i = 2; i <= frames; i++, n++) {
+      const Frame now = load(path(i), w, h);
+      const std::vector<float> flow = bench.flowBetween(before, now);
+      double carried = 0, still = 0, speed = 0;
+      long worse = 0;
+      for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+          /* this texel's flow (the nearest of the flow's own grid), in parts of the picture, as the pass uses it */
+          const int fx = std::min(fw - 1, x * fw / w), fy = std::min(fh - 1, y * fh / h);
+          const float *f = &flow[((size_t)fy * fw + fx) * 4];
+          const float px = (float)x + f[2] * (float)w / (float)fw, py = (float)y + f[3] * (float)h / (float)fh;
+          speed += std::sqrt(f[2] * f[2] + f[3] * f[3]) * (double)w / fw;
+          const float cx = std::min((float)w - 1.001f, std::max(0.0f, px)), cy = std::min((float)h - 1.001f, std::max(0.0f, py));
+          const int x0 = (int)cx, y0 = (int)cy;
+          const float ax = cx - (float)x0, ay = cy - (float)y0;
+          double dc = 0, ds = 0;
+          for (int k = 0; k < 3; k++) {
+            const auto at = [&](int xx, int yy) { return (float)before[((size_t)yy * w + xx) * 4 + (size_t)k]; };
+            const float was = (at(x0, y0) * (1 - ax) + at(x0 + 1, y0) * ax) * (1 - ay) + (at(x0, y0 + 1) * (1 - ax) + at(x0 + 1, y0 + 1) * ax) * ay;
+            const float is = (float)now[((size_t)y * w + x) * 4 + (size_t)k];
+            dc += std::fabs(was - is), ds += std::fabs((float)before[((size_t)y * w + x) * 4 + (size_t)k] - is);
+          }
+          carried += dc / 3, still += ds / 3;
+          if (dc > ds + 3.0) worse++;
+        }
+      const double pixels = (double)w * h;
+      std::printf("frames %03d-%03d: carried along the flow %.3f · not carried %.3f (of 255) · worse than still on %.2f %% of the texels · mean speed %.2f texels\n", i - 1, i,
+                  carried / pixels, still / pixels, 100.0 * (double)worse / pixels, speed / pixels);
+      sumCarried += carried / pixels, sumStill += still / pixels, sumWorse += 100.0 * (double)worse / pixels, sumSpeed += speed / pixels;
+      before = now;
+    }
+    if (n == 0) die("not enough frames");
+    std::printf("mean of %d pairs: carried along the flow %.3f · not carried %.3f (of 255) · worse than still on %.2f %% of the texels · mean speed %.2f texels\n", n,
+                sumCarried / n, sumStill / n, sumWorse / n, sumSpeed / n);
     bench.times();
     return 0;
   }

@@ -1,6 +1,7 @@
 #include "util.h"
 
 #include "config_dir.h"
+#include "gpus.h"
 #include "pad_launcher.h"
 
 #include <array>
@@ -13,6 +14,7 @@
 #include <sstream>
 #include <unistd.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <ctime>
 #include <mutex>
@@ -78,6 +80,45 @@ bool readSmallFile(const std::string &path, std::string &out) {
   ss << f.rdbuf();
   out = ss.str();
   return true;
+}
+
+std::string readFileText(const std::string &path) {
+  std::string out;
+  return readSmallFile(path, out) ? out : std::string();
+}
+
+std::string envText(const char *name) {
+  const char *v = std::getenv(name);
+  return v ? v : "";
+}
+
+std::string shellQuoted(const std::string &s) {
+  std::string o = "'";
+  for (char c : s) o += c == '\'' ? std::string("'\\''") : std::string(1, c);
+  return o + "'";
+}
+
+std::string findInPath(const char *cmd) {
+  const char *path = std::getenv("PATH");
+  const std::string all = path && *path ? path : "/usr/local/bin:/usr/bin:/bin";
+  size_t p = 0;
+  while (p <= all.size()) {
+    size_t q = all.find(':', p);
+    if (q == std::string::npos) q = all.size();
+    const std::string dir = all.substr(p, q - p);
+    p = q + 1;
+    if (dir.empty()) continue;
+    const std::string f = dir + "/" + cmd;
+    struct stat sb;
+    if (::stat(f.c_str(), &sb) == 0 && S_ISREG(sb.st_mode) && ::access(f.c_str(), X_OK) == 0) return f;
+  }
+  return "";
+}
+
+double monotonicSeconds() {
+  timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (double)t.tv_sec + 1e-9 * (double)t.tv_nsec;
 }
 
 /* ------ from the old name (odyssey3d) to the new one (odysseyvk) ------ */
@@ -354,7 +395,7 @@ std::string pciDeConector(const std::string &conector) {
   return {};
 }
 
-std::string pciPrincipal() {
+std::string gpus::bootCard() {
   namespace fs = std::filesystem;
   std::error_code ec;
   for (const fs::directory_entry &c : fs::directory_iterator("/sys/class/drm", ec)) {
@@ -472,13 +513,6 @@ std::string rutaRedNuestra() {
 int slotRed(const std::string &ruta) {
   const std::string s = strLower(ruta);
   return (s.find("mde_") != std::string::npos || s.find("disp_") != std::string::npos) ? 1 : 2;
-}
-
-int leerRedPreferida() {
-  std::string txt;
-  if (!readSmallFile(rutaConfigOdyssey("red-elegida"), txt)) return 0;
-  txt = strTrim(txt);
-  return txt == "1" ? 1 : (txt == "2" ? 2 : 0);
 }
 
 void grabarRedPreferida(int red) {

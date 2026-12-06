@@ -23,11 +23,7 @@
 namespace ajenas {
 namespace {
 
-double ahora() {
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
-}
+double ahora() { return monotonicSeconds(); }
 
 /* a process's start time (field 22 of /proc/<pid>/stat), as vkDaedalus counts it (prefix_holder.hpp) */
 bool arranque(long pid, uint64_t &ticks) {

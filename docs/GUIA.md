@@ -125,7 +125,7 @@ Debe listar lente (`/dev/ttyACM0`), scaler (`/dev/sgN` con vendor `GCREADER`), c
 ```sh
 spatialhub doctor                       # diagnóstico de hardware, permisos y panel
 spatialhub test                         # patrón de calibración a pantalla completa
-spatialhub play pelicula_sbs.mkv        # reproduce un vídeo estéreo
+spatialhub play pelicula.mkv            # mpv a pantalla completa en el monitor 3D; el servicio lo pone en 3D
 spatialhub ctl lens auth                # sólo autenticar la lente
 spatialhub ctl scaler off               # sólo apagar el modo 3D del scaler
 spatialhub ctl panel status             # ver modos del panel (kscreen-doctor)
@@ -154,11 +154,17 @@ y la siguiente arrancada avisa; se recupera con `spatialhub ctl panel restore`. 
 
 ### Formatos de vídeo
 
-Se reproduce **cualquier cosa que reproduzca mpv** con la vista izquierda y la derecha en el
-mismo fotograma:
+`spatialhub play ARCHIVO` le pasa el archivo al reproductor **mpv** (un paquete opcional: sin él la
+orden dice cómo instalarlo), a pantalla completa y sin bordes en el monitor 3D, y el servicio pone esa
+ventana en 3D en el acto, como cualquier vídeo: sin tarjeta, con la profundidad, el relieve y Weft de
+Vídeos. Si el servicio no está en marcha, la orden lo arranca (con systemd o por su cuenta). La orden
+vuelve cuando se cierra mpv; también es la entrada «Abrir con» del gestor de archivos
+(`odysseyvk-play.desktop`). Se reproduce **cualquier cosa que reproduzca mpv**:
 
-* `side-by-side` (por defecto) o `--tb` para arriba/abajo.
-* Con decodificación por GPU (`hwdec=auto`, NVDEC en NVIDIA). *Excepción conocida:* VP9 de
+* El visor mira los primeros segundos y decide: vídeo normal, side-by-side o arriba/abajo. `--sbs` o
+  `--tb` fijan el formato. `--output SALIDA` elige otro monitor.
+* El HDR pasa al compositor donde mpv puede (0.40 o posterior: `--vo=gpu-next --target-colorspace-hint=auto`).
+* Con decodificación por GPU (`--hwdec auto-safe` por defecto, NVDEC en NVIDIA). *Excepción conocida:* VP9 de
   10 bits con NVDEC produce cuelgues en algunos controladores; transcodifica a HEVC:
 
   ```sh
@@ -345,12 +351,11 @@ panel y la red metan ruido.
 | Configurable en Ajustes | bajan / suben **3D Salida** (−50…+50) |
 | `Ctrl+Shift+7` `8` | achican / agrandan la pastilla (0,5× … 3×, útil al pasar del escritorio al modo 3D) |
 | `--ui-scale X` | arrancar la pastilla ya con ese tamaño (`1` pequeña, `2` grande; por defecto 2 en 4K) |
-| `espacio`, `-`, `=`, `[`, `]` | pausa, ±5 s, cuadro a cuadro (en `play`) |
 
 Las teclas son **por posición**, con los nombres del teclado de EE. UU. (así las da GLFW): en un
 teclado latinoamericano `[` `]` son las dos de la derecha de la `P` y `;` `'` las dos de la derecha de
-la `L` (la `ñ` y la de al lado). `spatialhub play` va por OpenGL y ahí no hay ni paso fino ni `b`: para
-calibrar se usa `spatialhub test` o una sesión del vigilante, que van por Vulkan.
+la `L` (la `ñ` y la de al lado). En `spatialhub play` las teclas del vídeo (espacio, saltos, cuadro a
+cuadro) son las de mpv; las de la trama son las del visor, como en cualquier sesión del vigilante.
 
 Cada cambio imprime una línea con los valores actuales; puedes arrancar desde ellos con
 `--align`, `--pitch` y `--eye-x/--eye-y/--eye-z`, o dejarlos escritos en `serve.conf`
@@ -523,8 +528,9 @@ El modo de legado se entiende entero en `docs/metodo-legado.md`. En corto: la tr
 profundidad ni conversor 2D→3D, la cara se mide siempre con las dos vistas de la cámara del monitor
 (error de reproyección admitido 40 px, como en la referencia), y si la cámara deja de ver la cara se
 suelta la trama a los 0,5 s y se apaga la lente a los 0,75 s. La pastilla se recorta a lo justo (ver
-*La interfaz*). Se pone también con `spatialhub play --legacy`, con `ctl legacy` o con `legado = si` en
-`serve.conf`. **En la ruta `--gl` no está implementado** (se acepta la bandera y no hace nada).
+*La interfaz*). Se pone también con `ctl legacy` o con `legado = si` en
+`serve.conf`. **En la ruta `--gl` no está implementado.** (`play --legacy` iba por esa ruta y no hacía
+nada; desde la 2.8.5 `play` lo rechaza y dice dónde poner el modo.)
 
 La casilla de la ventana y `ctl legacy` mandan la orden viva al visor abierto **y** escriben `legado` en
 `serve.conf` (lo de antes queda en `serve.conf.auterior`). Desde v0.57 el vigilante vuelve a leer esa
@@ -1267,9 +1273,8 @@ cuántos fotogramas manda el compositor cada segundo (un vídeo normal da 24-25)
 * Capturar **otra aplicación** sólo es posible por el portal de captura de KDE
   (`zkde_screencast_unstable_v1` + PipeWire), que es inestable entre versiones de Plasma: si
   KWin cambia el interfaz, `serve` deja de ver los fotogramas (lo avisa
-  `journalctl --user -u odysseyvk-serve`). El reproductor interno (`play`, basado en libmpv) sigue
-  siendo la ruta más directa; mpv por ahora se dibuja con OpenGL aunque su fotograma se trama en
-  Vulkan.
+  `journalctl --user -u odysseyvk-serve`). `spatialhub play` va por la misma captura desde la 2.8.5:
+  abre mpv y el servicio captura su ventana.
 * El **seguimiento de mirada está activo** si en `serve.conf` pone `rastreo = si` (el hub lo avisa al
   arrancar: `rastreo activo (la camara IR sigue los ojos)`).
   La pastilla del overlay lo dice desde v0.54 sin ofrecer nada a pulsar: la palabra `Facetracking` y al lado
@@ -1370,8 +1375,8 @@ spatialhub ctl pill status             # pastilla puesta u oculta; `ctl 3d statu
 spatialhub ctl capture-gl --out p.png  # captura real de la ventana, para ver la interfaz sin mirar la pantalla
 spatialhub-workshop --test            # la ventana sin pantalla: redes con su marca, estado, vigilante, camaras y su vista
 spatialhub ctl vkprobe                 # importa el fotograma de KWin y lo dibuja tal cual en Vulkan
-spatialhub play clip.mp4 --windowed --no-panel --no-lens --no-scaler --dump chk
-                                      # guarda chk-trama.png y chk-origen.png y sale
+spatialhub test --windowed --no-panel --no-lens --no-scaler --dump chk
+                                      # guarda chk-trama.png y chk-origen.png del patrón y sale
 ```
 
 `--dump` es útil para ver el entrelazado sin el hardware: `chk-trama.png` es literalmente lo que
@@ -1499,7 +1504,7 @@ del navegador:
   es el que hay que dejar.
 - **Chrome o Chromium**: arrancarlos con `--disable-gpu-vsync` (sin probar en esta máquina).
 - **mpv, VLC, haruna, toc**: no necesitan tocar nada. Recomendado para ver en 3D:
-  `spatialhub play archivo.mp4` usa mpv y el flujo se mantiene (60-63 f/s con el hardware en marcha).
+  `spatialhub play archivo.mp4` abre mpv y el flujo se mantiene (60-63 f/s con el hardware en marcha).
 
 Lo segundo que hace el navegador es **pausar el vídeo él solo** al cambiar el modo del monitor o al quedar
 tapado: el flujo de KWin sigue llegando (se midieron 51 f/s) pero la imagen no avanza. Para no depender de
@@ -1574,7 +1579,6 @@ src/ircam.*    UVC extension unit: illuminador IR (unit 3, selector 2)
 src/panel.*    modo/escala/rotación del panel vía kscreen-doctor (guardado y restaurado)
 src/weave.*    shader de entrelazado + modelo analítico del oráculo Dimenco
 src/testsrc.*  patrón SBS de calibración (disparidades, marcas, barras RGB)
-src/mpvsrc.*   reproducción con la render API de libmpv
 src/session.*  secuencia de arranque/apagado del panel+lente+scaler, teclas comunes, patron SBS
 src/viewer.*   ventana GLFW/Wayland y dibujado por **OpenGL** (`--gl`, ruta de reserva)
 src/vkview.*   ventana GLFW/Wayland y dibujado por **Vulkan** (la ruta normal)

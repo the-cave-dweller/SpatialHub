@@ -1,5 +1,8 @@
 # XScreenSaver's screen savers that look good in 3D
 
+(2.8.2) The scenes (`screensavers/` below) now live in the plugins repository, in `backgrounds/scenes` of
+https://github.com/the-cave-dweller/spatialhub-plugins; the tools find it through `tools/scenes_dir.py`.
+
 Rodolfo, 2026-12-02: «make a list for the original ones listed after the download and check which would look fine for 3d, then
 do what you did with the flying toasters, convert them, with an option to dodge windows as default», «non good looking ones like
 random screens or low res 3d models need to be ignored», «ve guardando los 45 para ir trabajando con el tiempo en todos».

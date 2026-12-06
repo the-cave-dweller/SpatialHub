@@ -80,13 +80,14 @@ python3 tools/verify-native-release.py --run-id "$RUN_ID" --sha "$COMMIT" ./nati
 The second command works offline with the saved REST run metadata (`run.json`) and the
 original `native-0` through `native-6` directories. Keep these together as one trusted
 download. The expected version comes from `VERSION` at the full commit. Each artifact
-must contain one x86-64 package and its matching checksum. The Fedora rolling slot uses
+must contain the x86-64 `spatialhub` package and, since 2.9.0, the `spatialhub-workshop`
+package built with it, each with its matching checksum. The Fedora rolling slot uses
 the version in its filename and must be distinct from Fedora 44. The manifest lists the
 tag, intended release URL, artifact directories, package names and SHA-256 digests.
 
 For an approved release candidate, use the draft for the manifest's tag, creating it
 explicitly if necessary. Confirm the repository's tag points to the manifest commit.
-Attach the seven listed packages to that draft. To compare GitHub's uploaded asset digests
+Attach every listed package (fourteen with the workshop) and its checksum to that draft. To compare GitHub's uploaded asset digests
 with the local files, use a checkout containing the repository tag and save the draft's
 REST metadata by its numeric release ID (requires read access to the draft).
 

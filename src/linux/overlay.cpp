@@ -2242,6 +2242,7 @@ struct Overlay::Impl {
         h == Hud::HitPanelCopiar ||   /* (v1.16) the Copiar of Juegos' footer: since 1.14 it did not arrive */
         h == Hud::HitPanelVolver ||   /* (v1.16) the arrow back to the pill */
         h == Hud::HitMakoInstall || h == Hud::HitMakoSkip ||   /* (1.98) the MAKO FG offer's buttons */
+        h == Hud::HitPickerRow || h == Hud::HitPickerMain || h == Hud::HitPickerSkip ||   /* (2.8.2) the first-run plugin picker */
         h == Hud::HitFull3dHint ||   /* (2.2) the Full 3D hint's card */
         (hud.state().menuIdioma && (h == Hud::HitPanel || h == Hud::HitPanelTitulo)) ||
         ((hud.state().desplegado >= 0 || hud.state().teselaMenu >= 0) && h == Hud::HitPanel))   /* (v1.16) a click beside it closes the networks' drop-down */

@@ -48,6 +48,12 @@ struct WindowInfo {
   bool active() const { return (states & Active) != 0; }
   bool minimized() const { return (states & Minimized) != 0; }
   bool usable() const { return mapped && fullscreen() && !minimized(); }
+  /* Whether the two frames share any point. A window that only straddles another one's output (its centre on the next
+     monitor) still overlaps it. */
+  bool overlaps(const WindowInfo &o) const {
+    return w && h && o.w && o.h && (int64_t)x < (int64_t)o.x + o.w && (int64_t)o.x < (int64_t)x + w &&
+           (int64_t)y < (int64_t)o.y + o.h && (int64_t)o.y < (int64_t)y + h;
+  }
   static const char *stateName(uint32_t s);
   /* Readable list of the active states, for `ctl windows`. */
   static std::string stateList(uint32_t s);

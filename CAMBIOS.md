@@ -3,6 +3,64 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 2.9.0 · Complementos, renderizado neuronal propio, Weft hasta x6 y `spatialhub play` por mpv
+
+Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no se publicaron). Para el renderizado neuronal pide el complemento SpatialHub Neural 0.5.0.
+
+### Complementos: un núcleo más ligero y lo demás aparte
+
+- **Ventana de primer inicio.** La primera vez que abres el panel en el escritorio sale una ventana para elegir qué instalar. Arriba, «Lo esencial» con su tamaño y su estado: la red de profundidad (50 MB, ya marcada), el Neural Re-Detailer (de la página de su autor, después de aceptar su aviso) y el modelo oficial de DLSS, que pones tú. Debajo, los complementos por grupos (renderizado neuronal, efectos de shader, escalado, generación de cuadros, escritorio y herramientas). Se maneja con el mando, descarga todo a la vez con su barra y se puede saltar con «Ahora no».
+- **Ajustes › Complementos**: todos los complementos de SpatialHub (Efectos, Fondos, Taller, Renderizado neuronal) y los de otros autores que el programa conoce (MAKO, Neural Forge, Lossless Scaling, vkBasalt, vkDaedalus), con lo que hace cada uno y su estado. Se encienden, se apagan y se quitan desde ahí, con confirmación; lo que no se puede bajar de forma fiable (Neural Forge) solo se detecta y lleva el enlace a su desarrollador.
+- **El modelo de DLSS desde Descargas.** Deja tu nvngx_dlssnr.dll en la carpeta de Descargas: al siguiente inicio el complemento neuronal (0.4.3 o posterior, con su propio extractor) lo comprueba, extrae el modelo y te avisa de que ya puedes borrar el archivo. Sin Neural Forge.
+- El Neural Re-Detailer ya no necesita la extracción oficial, y si no hay modelo oficial el renderizado neuronal lo usa en su lugar.
+- `spatialhub plugin list|enable|disable|remove|essentials|path` para la terminal.
+- El Taller (Qt) va en su propio paquete, `spatialhub-workshop`, recomendado por el principal: Qt ya no es obligatorio. Las actualizaciones traen los dos.
+- Las escenas de los salvapantallas se descargan ahora del repositorio de complementos (`spatialhub-plugins`, `backgrounds/scenes`); las instalaciones antiguas siguen encontrando las suyas. `scenes_url` en `plugins/backgrounds.conf` o `SPATIALHUB_SCENES_URL` cambian la dirección.
+- Por dentro: las pestañas del panel salen de un registro de páginas, el servicio vigila a sus hijos desde un registro (con o sin systemd) y los dos motores de salvapantallas comparten la lógica de escena.
+
+### Renderizado neuronal propio (Efectos › Renderizado neuronal)
+
+- **Efectos en dos pestañas**: los de shader y el renderizado neuronal, con aspectos con nombre y todos sus valores, y **una sola raya** para comparar efectos y modelo, que llega casi a cada borde y aparta la columna del hub.
+- La red corre de verdad **antes de DLSS** dentro del juego, y también **en el visor**: escritorio 3D completo, vídeos y cualquier juego. Cambia en vivo entre Neural Forge y SpatialHub.
+- **Pases del modelo** (1, 2 o 3) en el juego y en el visor, cada uno en su línea con «Editar»: resolución, aspecto, fuerza y, con «Detalle donde miras», si cubre el área o la imagen entera. Los pases posteriores trabajan completos donde trabaja el primero y se desvanecen hasta el borde: el área ya no se nota como una caja (salto de fuerza en el borde 0,53 → 0,18 a 4K con tres pases).
+- **Detalle donde miras**: la red entera donde miras y más ligera hacia los lados, siguiendo tu cabeza, el movimiento o el centro; «Ahorro» Ligero, Moderado o Intenso. En Raji a 4K (RTX 4090) la red pasa de 30,6 ms a 15,5 con Intenso y el juego de 24 a 37 cuadros por segundo. Todo por monitor y por juego.
+- **Caras con detalle**: hasta tres caras con detalle completo aunque estén lejos del área. La vista de depuración dibuja las zonas («Ver las zonas»).
+- **Comparar con**: al otro lado de la raya, la imagen original, otro modelo instalado o uno de tus aspectos, y «Cambiar de lado». Cada modelo corre solo en su lado: dos cuestan poco más que uno.
+- **Una pantalla a la vez**: un juego o un vídeo se quedan el renderizado neuronal mientras duran y luego vuelve solo a donde estaba; nunca se enciende solo. Meta+Mayús+N actúa en la pantalla donde lo pulsas.
+- Modelos propios: importar, descargar en un solo clic (con el aviso de su autor a la vista), comparar y la caché del retoque. «Completa» en 4K funciona en el visor, y un fallo ya no congela el vídeo.
+
+### Generación de cuadros (Weft)
+
+- **Hasta x6**, con FIFO, Mailbox y «Justo a tiempo», y el botón de encendido y los multiplicadores en una sola fila (x5 y x6 donde tocan). Weft queda encendido en x0 en todos los juegos, listo para subirlo en vivo.
+- **Sin fantasmas en tejidos de rayas**: un jersey de canalé o una rejilla ya no se tuercen en los cuadros generados (19,6 → 46,5 dB en la escena de prueba, 0 % de raya equivocada), y lo que tapa una mano rápida se rellena con el fondo.
+- **Vídeos de 24 y 25 cuadros sin tirones**: el ritmo se mide sobre los cuadros distintos de verdad y cada tanda empieza al compás del vídeo (con x6, la duración de cada imagen varía 1,8 ms en vez de 7,9). El registro dice «paced at 25.00».
+- **Mailbox sin tope**: x6 con 60 cuadros reales son 360 imágenes por segundo; FIFO, «Justo a tiempo» y el CRT siguen topados en el refresco.
+- Sobre un juego, Weft ya no espera al flujo de la otra tarjeta, y «Justo a tiempo» se retira solo cuando no cabe en un refresco.
+
+### Vídeo: `spatialhub play` por mpv
+
+- `spatialhub play ARCHIVO` (y «Abrir con SpatialHub») abre **mpv** a pantalla completa en el monitor 3D, con decodificación por GPU y HDR donde mpv lo admite, y el servicio lo pone en 3D al momento, como cualquier vídeo. Arranca el servicio si hace falta. `--sbs`/`--tb` fijan el formato y `--output` elige el monitor.
+- mpv pasa a ser opcional o recomendado en todas las distribuciones. El núcleo ya no enlaza libmpv: al arrancar se cargan 123 bibliotecas en vez de 288 y una orden empieza en ~14 ms en vez de ~52.
+- En un vídeo en 3D, cualquier ventana que lo toque (como la de Neural Forge a caballo entre dos monitores) pasa detrás del visor: los controles de la esquina de YouTube vuelven a responder.
+
+### Escritorio, cabeza y visores
+
+- **Efectos de ReShade en el escritorio 3D completo**, con vista previa y Efectos en el menú principal. Quitar un efecto de la lista ya no borra su archivo.
+- **La cabeza, compartida**: un solo rastreo (el del visor) para el paralaje, el área de detalle, las carátulas del hub y el mando; lo que abre la cámara para un juego sin visor ya no se la quita al visor.
+- Los visores siguen al HDR de la pantalla sin reiniciarse, y el 3D completo ya no se queda a 29 imágenes por segundo después de un rato con la tarjeta ocupada. Vuelve a ceder la pantalla a juegos y vídeos.
+- Atajos de teclado pocos y claros, sin chocar con los juegos. La pestaña Gamepad sale solo con el mando. Profundidad más rápida solo con CPU.
+
+### Prioridad del visor con los paquetes
+
+- Los paquetes de cada distribución dan el permiso de prioridad alta o de tiempo real (`cap_sys_nice` en `odysseyvk-priority`) al instalar y al actualizar, como ya hacía install.sh. Si falta, Ajustes › Fluidez lo dice y cómo darlo. Se comprueba con `getcap /usr/lib/odysseyvk/odysseyvk-priority`.
+
+### Instalación y otros
+
+- `serve.conf` respeta XDG_CONFIG_HOME, e `install.sh --deps-only` instala solo las dependencias.
+- El juego que se congela al mover el ratón en gamescope es el Xwayland de gamescope: el visor ahora lo dice.
+- El interruptor del renderizado neuronal de un juego llega al juego abierto, y Neural Forge se abre solo, en segundo plano, con los juegos que lo usan.
+- Paquetes nuevos: `libcap` (Arch) y `libcap2-bin` (Debian y Ubuntu) para el permiso de prioridad; `mpv` recomendado.
+
 ## Versión 2.6.29 · Órdenes solo en inglés, escenas que se actualizan solas y la rueda del mando con los sticks al revés
 
 ### La rueda del mando: el stick izquierdo elige, el derecho la mueve

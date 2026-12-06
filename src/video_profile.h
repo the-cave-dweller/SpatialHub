@@ -13,6 +13,8 @@ namespace videoprofile {
 inline constexpr const char *kStrength = "youtube_relieve_fuerza";
 inline constexpr const char *kUpscale = "youtube_reescalado";
 inline constexpr const char *kFrames = "youtube_fg_video";
+// The multiplier kept while YouTube's generation is off ("0" in kFrames), restored by the power button.
+inline constexpr const char *kFramesLast = "youtube_fg_video_last";
 
 // Browser titles put the site after the page title and, optionally, before the browser name.
 inline bool youtubeTitle(std::string_view title) {
@@ -100,8 +102,14 @@ inline void applyYoutube(std::map<std::string, std::string> &config) {
   }
   if (const auto frames = config.find(kFrames); frames != config.end()) {
     const std::string &value = frames->second;
-    if (value == "0") config["fg_video_activo"] = "no";
-    else if (value == "2" || value == "3" || value == "4") {
+    if (value == "0") {
+      config["fg_video_activo"] = "no";
+      if (const auto last = config.find(kFramesLast); last != config.end()) {
+        const std::string &kept = last->second;
+        if (kept == "2" || kept == "3" || kept == "4" || kept == "5" || kept == "6") config["fg_video"] = kept;
+      }
+    }
+    else if (value == "2" || value == "3" || value == "4" || value == "5" || value == "6") {   /* (2.7.5) x5 and x6 are Weft's */
       config["fg_video_activo"] = "si";
       config["fg_video"] = value;
     }

@@ -131,6 +131,9 @@ public:
     int fondo = 0;
     bool centrado = false;
     std::vector<int> estadosOpc;   /* Desplegable; (v1.86) and Opciones: 2 = in grey, it cannot be chosen (its help says why) */
+    /* (2.7.5) an Opciones of frame generation: its first option is a power button (red off, the accent on) and the rest the
+       multipliers; `valor` = on, `elegido` = the multiplier kept (lit only while on) */
+    bool power = false;
     /* (v1.18) the ReShade effects (Rodolfo: «the shaders must have a toggle pill»): `pildora`, an Interruptor with the
        lozenge switch on the right instead of the checkbox; `talCual`, a Seccion with its label as it comes (CRT, not
        Crt) */
@@ -268,6 +271,11 @@ public:
        column in the full-screen panel (panel_ajustes.cpp sets this on going in), and the viewer paints when there is a session */
     bool vistaEfectos = false;
     bool vistaEnVivo = false;
+    /* (2.7.0) the effects preview's line divides the neural rendering inside the game too (preferencias.cpp, neuralPreviewLine):
+       its signs say «sin modelo ni efectos» and «con modelo y efectos» */
+    bool vistaNeural = false;
+    /* (2.7.5) the preview is the desktop's, on the Full 3D viewer: its signs say what the neural pass does there */
+    bool desktopPreview = false;
     /* (v1.18) in ShaderHub, Efectos' «Vista de profundidad» checkbox: the panel in its column (with `vistaEfectos`) and, on
        the screen, the depth map instead of the game with its effects */
     bool vistaProfundidad = false;
@@ -282,6 +290,13 @@ public:
        its column and, elsewhere, the viewer as it is with the line, the bars and its box (Rodolfo: «dentro del menu la que
        abre tampoco es muy funcional»: the panel covered it, and the effects preview does not carry the beam) */
     float vistaRaya[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+    /* (2.7.5) over the effects', depth and upscaling previews the line goes over the whole screen (from 0 to 1 of its width), almost to
+       either edge (Rodolfo: «la línea central debe poder moverse casi hasta el borde opuesto»); near the column, the column slides out of
+       its way and comes back when the line leaves. ShaderBeam's keeps the part the column leaves visible. And above the line's signs, what
+       it costs (Rodolfo: «que se vean los FPS en la vista previa»): `vistaMedida`, written by the panel; empty, nothing */
+    std::string vistaMedida;
+    /* (2.7.11) with two models or two looks on the line (neural_compare.h), each side's name for its sign; empty: the usual signs */
+    std::string vistaIzq, vistaDer;
     bool vistaHaz = false;
     bool arrastrandoRaya = false;
     /* (v1.82) the HDR test (hdr_eyes.h): the panel in its column, with the question, and the test's picture on the rest of the screen */
@@ -412,6 +427,17 @@ public:
       float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
       bool captureAvailable = false, capturing = false;
     } headPosePreview;
+    /* (2.7.9) «Detalle donde miras» over the debug view: the neural pass's zones as its module says them now (neural_viewer_host.h,
+       Status), in parts of the picture. Rodolfo: «que el debug visor muestre el área de foveat, no se ve» */
+    struct FoveaZones {
+      bool visible = false;
+      float full[4] = {0.5f, 0.5f, 0.0f, 0.0f};    /* the full-detail area: centre and half size */
+      float outer[4] = {0.5f, 0.5f, 0.0f, 0.0f};   /* where the faded edge ends (no network past it) */
+      float point[2] = {0.5f, 0.5f};               /* what the area follows now */
+      std::string follows;                         /* its name, shown by the point */
+      int faces = 0;
+      float face[3][5] = {};                       /* each face's box: centre, half size, how much shows */
+    } foveaZones;
     std::string passiveNotice;
     padlauncher::State padLauncher;
     /* the open launcher of another surface on this screen (padlauncher::Area): the guide, the FPS box and the on-screen
@@ -427,6 +453,7 @@ public:
     float padWindowScale = 1.0f;
     std::string desktop3DApp;
     bool padGuideCollapsed = false;
+    bool padTabShown = false;   /* the Gamepad tab exists only once the panel has been opened or used with a controller; it stays after that */
     bool padDeskVideo = false;
     bool padDeskYoutube = false;
     bool padDeskKeyboard = false;   /* and Y brings the keyboard (when ours is the desktop's virtual keyboard) */
@@ -512,7 +539,35 @@ public:
       std::string error;       /* Failed: why, in the interface language */
     };
     MakoOffer makoOffer;
+    /* (2.8.2) the plugin picker of the first start (preferencias.cpp, «pickerStart»): a card over the panel with «Lo esencial» and the
+       catalogue by groups. Its rows are only what is painted; what each one does is the panel's (prefs::pickerAnswer). HitPickerRow
+       (sub = the row), HitPickerMain, HitPickerSkip */
+    struct PluginPicker {
+      struct Row {
+        enum Kind { Heading, Item, Note };
+        enum Mark { NoMark, Check, Link };
+        Kind kind = Item;
+        Mark mark = NoMark;
+        std::string name, line;   /* the name and one short line under it (dim) */
+        std::string badge;        /* the pill on the right: «Integrado», «Instalado», «50 MB»… */
+        std::string action;       /* the words next to the mark: «Descargar», «Descárgalo del desarrollador» */
+        bool on = false;          /* the mark is ticked */
+        bool active = false;      /* it takes the focus and A */
+        bool ok = false, warn = false;   /* the badge in green (installed) or amber (failed, a notice) */
+        int percent = -1;         /* a download: -1 none, 0..100 its bar, 101 running without a known size */
+        std::vector<std::string> notice;   /* paragraphs under the row (a third party's terms while they are being accepted) */
+      };
+      bool on = false;
+      std::vector<Row> rows;
+      std::string title, intro;   /* the card's title and the line under it */
+      std::string main, skip;     /* the buttons' words; empty: that button is not there */
+      std::string foot;           /* the dim line above the buttons */
+    };
+    PluginPicker picker;
     bool dlssLive = false;
+    /* (2.7.3) where neural rendering acts in the game: the depth-source labels («DLSS», «Nativa») say it when it does. 0 it is not at
+       work (or it is on the finished frame) · 1 before DLSS · 2 after DLSS · 3 on both sides (neural_where.h) */
+    int neuralAt = 0;
     int preajuste = -1;
     bool menuRendimiento = false;
     /* the normal mode's automatic Focus (experimental branch): the «AI» chip's button on the pill. `focoVisible` shows it
@@ -654,6 +709,11 @@ public:
          keeps (milliseconds) and the refreshes it had to repeat. `weftLive`: it is generating now */
       bool weftLive = false, weftJit = false;
       float weftReal = 0.0f, weftMade = 0.0f, weftCost = 0.0f, weftMargin = 0.0f;
+      /* (2.7.x) what makes a choice do nothing now, said in the menu: ShaderBeam paints a CRT frame over several refreshes and
+         keeps FIFO (Mailbox is not used); just in time has stood down and goes as plain FIFO; and the distinct pictures
+         presented per second (real and generated), which the screen's refresh caps */
+      bool beamHoldsFifo = false, weftJitDown = false;
+      float weftShown = 0.0f;
       int weftMisses = 0;
     } fg;
     /* (v1.40) the viewer's own FPS box, read by the panel from `estado` for the preview: `on` = a session is showing it;
@@ -759,6 +819,10 @@ public:
     HitMakoInstall,    /* (1.98) the MAKO FG offer (State::MakoOffer): its main button, the other one and the rest of the screen */
     HitMakoSkip,
     HitMakoBox,
+    HitPickerRow,      /* (2.8.2) the first start's plugin picker (State::PluginPicker): a row (sub), its two buttons and the rest */
+    HitPickerMain,
+    HitPickerSkip,
+    HitPickerBox,
     HitFull3dHint,     /* (2.2) the card of the hint inviting to try Full 3D mode (State::full3dHint): a click closes it */
     /* (v1.18) the frame generation: the menu, and its options: row * 8 + the option, from HitFgOpcion0. Row 5 is the button that
        installs MAKO FG. (v1.69) the FPS box is only looked at: the menu comes out of the right edge of the screen.
@@ -1113,6 +1177,7 @@ private:
   std::string sideFile_, sidePrev_, sideTitle_;
   double sideSwap_ = -10.0;
   float columnAlpha_ = 1.0f;   /* how much of itself the column is (it steps aside with the mouse out of it) */
+  bool columnDodging_ = false; /* (2.7.5) slid out of the preview line's way */
   Rect padGuideBox_{0.0f, 0.0f, 0.0f, 0.0f};   /* the controller's guide as it was last drawn in the panel (no width: none) */
   std::vector<std::shared_ptr<const media::PreviewClip>> videoPreviewPixels_;
   std::vector<VideoPreviewRequest> videoPreviews_, previousVideoPreviews_;
@@ -1129,6 +1194,8 @@ private:
   /* a text split in lines of up to `maxAncho` (words without spaces, like Chinese or Japanese, are split by letters): the
      help boxes use it */
   std::vector<std::string> renglones(const std::string &s, float size, float maxAncho) const;
+  /* (2.7.7) a hover help's lines: each paragraph («\n») on lines of its own, at most `most` lines, the last one cut with «…» */
+  std::vector<std::string> helpLines(const std::string &s, float size, float maxWidth, size_t most) const;
   /* the help box with its text already split, with the top left corner at (x, y) */
   void cajaAyuda(const std::vector<std::string> &lineas, float x, float y, float size);
 
@@ -1142,7 +1209,7 @@ private:
   /* (v1.16) those of the vkDaedalus-style tiles: the 3D's cube, Juegos' gamepad, Integraciones' plug, Ajustes' sliders, the
      tracking's head, the FPS bars and the HUD's layers */
   std::vector<Rect> panelStores_;   /* (1.98) the stores' icons next to Juegos' title */
-  Rect icoFondos_, icoCubo_, icoMando_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
+  Rect icoFondos_, icoCubo_, icoMando_, icoGamepadTab_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
       icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_, icoBack_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
   Rect icoArrowUp_;   /* (2.2) the Full 3D hint's arrow: head and stem, filled */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
@@ -1255,6 +1322,7 @@ private:
   void drawDepthThumbnail(int vw, int vh);
   void drawDepthDivider();
   void drawHeadPosePreview(int vw, int vh);
+  void drawFoveaZones(int vw, int vh);   /* (2.7.9) */
   size_t poseStrokeBegin_ = 0, poseStrokeEnd_ = 0;
   Rect poseCaptureBox_{};
   std::vector<uint8_t> depthThumbnail_;
@@ -1322,6 +1390,12 @@ private:
       oemNo_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.45) the keys that take the mouse to the pill, in the middle, on opening */
   void drawMakoOffer(int vw, int vh);   /* (1.98) State::MakoOffer, over the panel */
   Rect makoBox_{-10.0f, -10.0f, 0.0f, 0.0f}, makoMain_{-10.0f, -10.0f, 0.0f, 0.0f}, makoSkip_{-10.0f, -10.0f, 0.0f, 0.0f};
+  void drawPluginPicker(int vw, int vh);   /* (2.8.2) State::PluginPicker, over the panel */
+  Rect pickerBox_{-10.0f, -10.0f, 0.0f, 0.0f}, pickerMain_{-10.0f, -10.0f, 0.0f, 0.0f}, pickerSkip_{-10.0f, -10.0f, 0.0f, 0.0f};
+  Rect pickerList_{-10.0f, -10.0f, 0.0f, 0.0f};   /* the part that scrolls */
+  std::vector<Rect> pickerRows_;                   /* by row; w = 0 out of sight or not clickable */
+  float pickerScroll_ = 0.0f, pickerMaxScroll_ = 0.0f;
+  int pickerFocusSeen_ = -1;                       /* the row the focus was on last frame: when it moves, it comes into view */
   void drawFpsPreview(const Rect &menu);   /* (v1.38) */
   void pillAccent(float out[3]) const;     /* (v1.40) */
 public:

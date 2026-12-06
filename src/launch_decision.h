@@ -59,6 +59,11 @@ inline Said saidBy(Said sofar, const std::string &name, const std::string &value
   if (name == "ENABLE_GAMESCOPE_WSI" && sofar != Said::Xwayland) return value == "1" ? Said::Wsi : Said::Xwayland;
   return sofar;
 }
+/* (2.6.32) one of the game's own assignments that sends it through gamescope's Xwayland: DISABLE_GAMESCOPE_WSI, whatever its
+   value, and ENABLE_GAMESCOPE_WSI other than «1» (saidBy) */
+inline bool forcesXwayland(const std::string &name, const std::string &value) {
+  return name == "DISABLE_GAMESCOPE_WSI" || (name == "ENABLE_GAMESCOPE_WSI" && value != "1");
+}
 
 struct Input {
   Generator generator = Generator::None;
@@ -75,7 +80,8 @@ struct Input {
 enum Note : unsigned {
   kNeuralForgeStarvedOnXwayland = 1u,   /* Neural Forge through Xwayland: its capture was measured at 2-3 frames per second */
   kHdrLostOnXwayland = 2u,              /* gamescope's HDR needs the WSI layer: the game goes without it */
-  kMakoOutOnWsi = 4u                    /* MAKO stays out because of the WSI layer: generating in the game needs another launch */
+  kMakoOutOnWsi = 4u,                   /* MAKO stays out because of the WSI layer: generating in the game needs another launch */
+  kOwnXwaylandIgnored = 8u              /* the game's own variables asked for Xwayland, and Weft or Neural Forge overrule them */
 };
 
 struct Decision {
@@ -85,6 +91,7 @@ struct Decision {
   Sync sync = Sync::None;         /* the variable to set (None too when the game's own variables rule) */
   bool neuralForgeKept = false;   /* never taken out here: where it suffers, it is said (kNeuralForgeStarvedOnXwayland) */
   bool hdrKept = false;           /* gamescope's HDR reaches the game */
+  bool ownXwaylandIgnored = false; /* (2.6.32) the game's own Xwayland variables (forcesXwayland) are left out of its launch */
   unsigned notes = 0;
 };
 
@@ -99,11 +106,19 @@ inline Decision decide(const Input &in) {
     d.x0 = d.makoLoaded && g == Generator::None && asleep;
     return d;
   }
-  if (in.said != Said::Nothing) d.path = in.said == Said::Wsi ? Path::Wsi : Path::Xwayland;
+  /* (2.6.32) the game's own variables rule, except a hand-written way to Xwayland in a game that Weft or Neural Forge works on and
+     where MAKO does not generate. MEASURED on 6 Dec with Raji (Neural Forge, DISABLE_GAMESCOPE_WSI=1 in its other parameters):
+     while the mouse moved over the game gamescope did not hand KWin a single frame in 4 s (30-44 a second with the mouse still);
+     through gamescope's WSI layer, 37.75 a second while moving. Rodolfo: «Sí, quítalo solo». Those variables are then left out
+     of the launch (forcesXwayland) and the game goes as if it had said nothing; with MAKO generating, Xwayland as always */
+  d.ownXwaylandIgnored = in.said == Said::Xwayland && !inGame(g) && (g == Generator::Weft || in.neuralForge);
+  const Said said = d.ownXwaylandIgnored ? Said::Nothing : in.said;
+  if (d.ownXwaylandIgnored) d.notes |= kOwnXwaylandIgnored;
+  if (said != Said::Nothing) d.path = said == Said::Wsi ? Path::Wsi : Path::Xwayland;
   else if (inGame(g)) d.path = Path::Xwayland;                                    /* MAKO and the layer, never together */
   else if (g == Generator::Weft || in.neuralForge || in.hdrGamescope) d.path = Path::Wsi;
   else d.path = Path::Xwayland;                                                   /* the default since 1.18: no game has crashed with it */
-  if (in.said == Said::Nothing) d.sync = d.path == Path::Wsi ? Sync::NvDisableExplicitSync : Sync::DisableGamescopeWsi;
+  if (said == Said::Nothing) d.sync = d.path == Path::Wsi ? Sync::NvDisableExplicitSync : Sync::DisableGamescopeWsi;
   if (d.path == Path::Xwayland) {
     d.makoLoaded = in.makoInstalled && (inGame(g) || (g == Generator::None && asleep));
     d.x0 = d.makoLoaded && g == Generator::None;
@@ -353,5 +368,66 @@ inline Blocked blocked(const Launched &l, Generator wanted, bool makoInGame) {
   if (l.known && l.insideGamescope && l.path == Path::Wsi) return Blocked::WsiPath;
   return makoInGame ? Blocked::No : Blocked::MakoNotLoaded;
 }
+
+/* ---- (2.6.31) SpatialHub's own neural rendering inside the game ----
+   Rodolfo: «No veo por qué no podrías tener un modo before DLSS … si obtienes la profundidad DLSS directamente del juego».
+   An optional plugin (its own project; SpatialHub's plugin «neural») that SpatialHub's layer loads inside the game and calls at
+   DLSS's evaluate (capa/neural_plugin.h, capa/neural_hook.h). Neural Forge does the same thing from its own layer, on the same
+   image at the same point: the two NEVER go in the same game. Where ours is chosen and can run, Neural Forge is taken out of
+   that game's launch, whatever its switch in Integraciones says; where ours cannot run (the plugin is not installed, or the
+   game has an anticheat and our layer stays inert in it), Neural Forge is left as it was. The layer keeps the same rule on
+   its side: with NEURAL_FORGE_ENABLE=1 in the game it does not load the plugin. */
+struct OwnNeuralInput {
+  bool pluginInstalled = false;   /* the plugin's library is where the layer looks for it */
+  bool chosen = false;            /* the menu has ours on for this game (neural_plugin_ctl.h) */
+  bool anticheat = false;         /* our layer is inert in this game */
+  bool neuralForge = false;       /* Neural Forge would go in this game (its switch, or the game's own line) */
+  /* (2.7.2) for switching between the two while the game runs (neural_switch.h) */
+  bool forgeInstalled = false;    /* Neural Forge's layer and command line are on this computer */
+  bool forgeBlocked = false;      /* SpatialHub took Neural Forge out of this game after a crash of the card */
+  bool liveSwitch = true;         /* `neural_live_switch` in serve.conf is not «no» */
+};
+struct OwnNeuralDecision {
+  bool on = false;               /* SPATIALHUB_NEURAL=1 goes in the game */
+  bool armed = false;            /* (2.7.5) and only armed: in, with its model off until it is chosen (on without `chosen`) */
+  bool neuralForgeOut = false;   /* NEURAL_FORGE_ENABLE is taken out of it */
+  /* (2.7.2) BOTH go in, and one acts at a time: NEURAL_FORGE_ENABLE=1 and SPATIALHUB_NEURAL_SWITCH=1 next to ours. Ours
+     waits in the game for the switch file; `startsOurs` says which one the launcher hands the game to */
+  bool both = false;
+  bool startsOurs = false;
+};
+/* (2.7.2) Rodolfo: «sería genial si se pudiera cambiar entre los 2 activamente». Where a game uses either renderer and both
+   are installed, both go in, unless the user said no, the game has an anticheat, or Neural Forge was taken out of it after
+   a crash. MEASURED in Raji that this is safe with one acting (the header of neural_switch.h). Otherwise the rule of
+   2.6.31 holds: never both */
+/* (2.7.5) ARMED BY DEFAULT. Rodolfo: «el render solo si se pide, pero que cualquier flag necesario se integre en vivo». Where ours
+   can run, every game is opened with it in and its model off (its settings say `enabled = 0` unless it was chosen): turning it
+   on later is a line of its settings, which the layer reads once a second, and needs no new launch. MEASURED on 6 Dec 2026 in
+   Raji's menu (DLSS on, about 20 kernel launches a frame, Mailbox, 65-70 frames a second on the RTX 4090 with the Full 3D
+   viewer running, so far from the 165 Hz refresh; the layer's frame counter read once a second, seconds 25 to 110 of each
+   run): without the plugin 66.3 and 66.9; armed and off 65.0 and 67.7; the game's CPU 147 % against 144 and 149 %. Nothing
+   that rises above the run-to-run spread (about 2 frames a second). The one game where it stays out without being chosen is
+   one that Neural Forge goes in alone (no live switch there): never both without the switch file between them.
+   Neural Forge is NOT put in a game that did not ask for it (its switch, its own line, or ours chosen with the live switch).
+   Its layer loaded with its model off cost nothing measurable in the same menu (68.5 and 66.2 frames a second; CPU 158 and
+   146 %), but that is one game, and in every game it would set the device up for its network, open its app and arm the
+   launcher's guard that relaunches a game after a card crash (Xid) without it: a third-party layer in every game is a risk
+   to stability that one menu does not rule out. So choosing Neural Forge in a game opened without it still counts at the
+   next launch, and the menu says so */
+inline OwnNeuralDecision ownNeural(const OwnNeuralInput &in) {
+  OwnNeuralDecision d;
+  const bool ours = in.pluginInstalled && !in.anticheat;
+  d.both = ours && in.liveSwitch && in.forgeInstalled && !in.forgeBlocked && (in.chosen || in.neuralForge);
+  if (d.both) {
+    d.on = true, d.startsOurs = in.chosen, d.armed = !in.chosen;
+    return d;
+  }
+  d.on = ours && (in.chosen || !in.neuralForge);
+  d.armed = d.on && !in.chosen;
+  d.neuralForgeOut = d.on && in.chosen && in.neuralForge;
+  return d;
+}
+inline const char *ownNeuralVariable() { return "SPATIALHUB_NEURAL"; }
+inline const char *ownNeuralSwitchVariable() { return "SPATIALHUB_NEURAL_SWITCH"; }
 
 }  // namespace launchdecision

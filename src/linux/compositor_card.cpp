@@ -1,6 +1,7 @@
 /* compositor_card.cpp — (2.6.20) the compositor's card from zwp_linux_dmabuf_v1's default feedback (see compositor_card.h) */
 #include "../compositor_card.h"
 
+#include "../gpus.h"
 #include "../util.h"
 
 #include <chrono>
@@ -146,7 +147,7 @@ Card compositorCard() {
   if (!c.pci.empty()) {
     c.source = Source::Wayland;
     g_node = node;
-  } else if (!(c.pci = pciPrincipal()).empty()) {
+  } else if (!(c.pci = gpus::bootCard()).empty()) {
     c.source = Source::BootVga;
   }
   if (c.pci != before.pci || c.source != before.source) {

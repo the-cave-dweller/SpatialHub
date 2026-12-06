@@ -133,6 +133,64 @@ bool aLaPapelera(const std::string &ruta, std::string *destino, std::string *err
     return false;
   }
   if (destino) *destino = dst.string();
+  /* where it came from, so that it can go back there (a tab: neither name has one) */
+  if (FILE *f = std::fopen((pap / ".origins").c_str(), "ae")) {
+    std::fprintf(f, "%s\t%s\n", dst.filename().c_str(), origen.c_str());
+    std::fclose(f);
+  }
+  return true;
+}
+
+std::vector<std::string> enPapelera() {
+  std::vector<std::pair<fs::file_time_type, std::string>> found;
+  const std::string c = carpeta();
+  std::error_code ec;
+  if (c.empty()) return {};
+  for (const fs::directory_entry &e : fs::directory_iterator(fs::path(c) / "Papelera", ec)) {
+    const std::string n = e.path().filename().string();
+    if (n.empty() || n[0] == '.' || !e.is_regular_file(ec)) continue;
+    found.push_back({e.last_write_time(ec), n});
+  }
+  std::sort(found.begin(), found.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+  std::vector<std::string> out;
+  for (auto &f : found) out.push_back(std::move(f.second));
+  return out;
+}
+
+bool sacarDePapelera(const std::string &nombre, std::string *destino, std::string *err) {
+  const std::string c = carpeta();
+  std::error_code ec;
+  if (c.empty() || nombre.empty() || nombre.find('/') != std::string::npos || nombre[0] == '.') {
+    if (err) *err = "no es un archivo de la papelera";
+    return false;
+  }
+  const fs::path pap = fs::path(c) / "Papelera", src = pap / nombre;
+  if (!fs::is_regular_file(src, ec)) {
+    if (err) *err = "ya no está en la papelera";
+    return false;
+  }
+  /* the last place it was taken from; otherwise Shaders/ with its name */
+  fs::path dst = fs::path(c) / "Shaders" / nombre;
+  if (std::ifstream f(pap / ".origins"); f) {
+    std::string line;
+    while (std::getline(f, line)) {
+      const size_t tab = line.find('\t');
+      if (tab != std::string::npos && line.substr(0, tab) == nombre) dst = line.substr(tab + 1);
+    }
+  }
+  const std::string dentro = c + "/Shaders/";
+  if (dst.string().compare(0, dentro.size(), dentro) != 0 || dst.string().find("/../") != std::string::npos) dst = fs::path(c) / "Shaders" / nombre;
+  if (fs::exists(dst, ec)) {
+    if (err) *err = "ya hay un efecto con ese nombre en la carpeta";
+    return false;
+  }
+  fs::create_directories(dst.parent_path(), ec);
+  fs::rename(src, dst, ec);
+  if (ec) {
+    if (err) *err = ec.message();
+    return false;
+  }
+  if (destino) *destino = dst.string();
   return true;
 }
 

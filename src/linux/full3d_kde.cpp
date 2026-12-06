@@ -3,6 +3,7 @@
 #include "full3d_kde.h"
 
 #include "bususuario.h"
+#include "kde_config.h"
 #include "util.h"
 
 #include <cmath>
@@ -41,8 +42,7 @@ bool valid(const Setting &setting, const std::string &value) {
 bool readCurrent(Values &values) {
   for (const Setting &setting : settings) {
     std::string out;
-    const std::string what = std::string("kreadconfig6 --file ") + setting.file + " --group " + setting.group + " --key " + setting.key;
-    if (runCapture(what + " 2>/dev/null", out) != 0) return false;
+    if (!kdeconfig::read(setting.file, {setting.group}, setting.key, out)) return false;
     const std::string value = trimmed(out);
     if (!valid(setting, value)) return false;
     values[setting.id] = value;
@@ -52,10 +52,8 @@ bool readCurrent(Values &values) {
 /* "" deletes it */
 bool writeKey(const Setting &setting, const std::string &value) {
   if (!valid(setting, value)) return false;
-  std::string out;
-  const std::string head = std::string("kwriteconfig6 ") + (setting.notify ? "--notify " : "") +
-      "--file " + setting.file + " --group " + setting.group + " --key " + setting.key;
-  return runCapture(value.empty() ? head + " --delete 2>&1" : head + " '" + value + "' 2>&1", out) == 0;
+  return value.empty() ? kdeconfig::remove(setting.file, {setting.group}, setting.key, setting.notify)
+                       : kdeconfig::write(setting.file, {setting.group}, setting.key, value, setting.notify);
 }
 bool slideBackCall(const char *method, bool readResult, bool shortTimeout) {
 #ifdef HAVE_SDBUS

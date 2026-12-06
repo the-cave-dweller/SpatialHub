@@ -18,7 +18,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -127,20 +126,7 @@ inline const Monitor &standard() { return all().front(); }
    it is set, rules */
 inline bool confSwitch(const char *key, const char *env) {
   if (const char *e = std::getenv(env)) return e[0] == '1';
-  const std::string k = key;
-  std::ifstream f(confdir::ofXdg() + "/serve.conf");
-  std::string l;
-  bool on = false;
-  while (std::getline(f, l)) {
-    const size_t a = l.find_first_not_of(" \t");
-    if (a == std::string::npos || l.compare(a, k.size(), k) != 0) continue;
-    const size_t eq = l.find('=', a);
-    if (eq == std::string::npos) continue;
-    std::string v = lower(l.substr(eq + 1));
-    v = v.substr(0, v.find('#'));
-    on = v.find("si") != std::string::npos || v.find('1') != std::string::npos || v.find("on") != std::string::npos;
-  }
-  return on;
+  return confdir::switchIn(confdir::serveConfText(), key);
 }
 
 /* the user asked to try the 3D of a monitor that is not confirmed */

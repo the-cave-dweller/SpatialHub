@@ -130,9 +130,7 @@ std::string citar(const std::string &s) {
 
 /* `mako-cli validate -c`: true if it validates or if mako-cli is not there (then it cannot be checked) */
 bool valida(const std::string &ruta, std::string *err) {
-  std::string orden = "timeout 15 mako-cli validate -c '";
-  for (char c : ruta) orden += c == '\'' ? std::string("'\\''") : std::string(1, c);
-  orden += "' 2>&1";
+  const std::string orden = "timeout 15 mako-cli validate -c " + shellQuoted(ruta) + " 2>&1";
   std::string sal;
   const int rc = runCapture(orden, sal);
   if (rc == 127 || sal.find("not found") != std::string::npos) return true;   /* without mako-cli */

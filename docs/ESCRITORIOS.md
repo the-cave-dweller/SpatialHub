@@ -23,7 +23,8 @@ instead. It only looks: it changes nothing. If you run it on a desktop other tha
 | Putting the panel in its native mode on entering 3D | `kscreen-doctor` | KDE only |
 | The system tray | StatusNotifierItem | KDE and others; on GNOME, with the AppIndicator extension |
 | Copy and paste in the panel | Klipper or `wl-copy` | any with `wl-clipboard` |
-| The manual 3D viewer (`spatialhub play`, `spatialhub test`) | GLFW on Wayland or X11 and the graphics driver required by the command | Video on OpenGL and a Vulkan test pattern exercised on Xvfb |
+| Playing a file (`spatialhub play`) | the mpv player, then the service's window capture | KWin for 3D; elsewhere mpv plays it in 2D |
+| The manual 3D viewer (`spatialhub test`) | GLFW on Wayland or X11 and the graphics driver required by the command | A Vulkan test pattern exercised on Xvfb |
 | The lens, the scaler and the camera | the Linux kernel | they do not depend on the desktop |
 
 ## Paths by desktop
@@ -62,7 +63,8 @@ for overlays.
 
 ## What was measured
 
-The commands in these test notes use the executable name from those releases.
+The commands in these test notes use the executable name from those releases. The libmpv clips below were
+played by the in-process player that `play` used until 2.8.5; it now hands files to mpv and the service captures them.
 
 With the packaged viewer on Xvfb, a local clip played through OpenGL and libmpv.
 The Vulkan test pattern rendered through a software driver and the Qt Workshop

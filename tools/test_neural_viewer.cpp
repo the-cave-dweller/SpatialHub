@@ -1,0 +1,258 @@
+// CPU-only check of the viewer's own neural pass (src/neural_viewer_host.h): its sections of the plugin's settings, which
+// are the desktop's, the videos' and the viewer's games' and never a game's in-game ones; the module named by the plugin's
+// manifest; what the module's status file says; and the rule that keeps the pass out of a picture a renderer inside the
+// game already edits. Everything it writes goes to a temporary folder named in the environment it sets.
+//   c++ -std=c++17 -O2 tools/test_neural_viewer.cpp -o /tmp/test_neural_viewer && /tmp/test_neural_viewer
+#include "../src/neural_viewer_host.h"
+
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+
+/* Neural Forge's command line is never run here (no game is named): the header only has to link */
+int runCapture(const std::string &, std::string &) { return 1; }
+
+namespace {
+void require(bool ok, const std::string &message) {
+  if (!ok) throw std::runtime_error(message);
+}
+void put(const std::string &path, const std::string &text) { std::ofstream(path, std::ios::binary | std::ios::trunc) << text; }
+}  // namespace
+
+int main() {
+  try {
+    char dir[] = "/tmp/test-neural-viewer.XXXXXX";
+    require(mkdtemp(dir) != nullptr, "no temporary folder");
+    const std::string root = dir;
+    setenv("HOME", root.c_str(), 1), setenv("XDG_CONFIG_HOME", (root + "/config").c_str(), 1), setenv("XDG_DATA_HOME", (root + "/data").c_str(), 1);
+    setenv("SPATIALHUB_NEURAL_STATE", (root + "/state").c_str(), 1);
+    unsetenv("SPATIALHUB_NEURAL_VIEWER"), unsetenv("SPATIALHUB_NEURAL_PLUGIN"), unsetenv("SPATIALHUB_NEURAL_VIEWER_ASIDE");
+    using namespace neuralviewer;
+
+    /* the sections: the desktop's, the videos', the viewer's games' and a game's own over those */
+    require(sectionOf(Desktop) == "desktop" && sectionOf(Video) == "video" && sectionOf(Game) == "viewer" && sectionOf(Game, "730390") == "viewer:730390",
+            "the sections' names");
+    const std::string file = "[default]\nenabled = 1\npreset = overdrive\nmodel_resolution = 0.333\n\n[730390]\nenabled = 1\nstyle = cinematic\n\n"
+                             "[desktop]\nenabled = 1\npreset = light\nhistory = still\nfar_mask = 0.25\n\n[viewer]\nenabled = 1\nmodel_resolution = 0.5\n\n"
+                             "[viewer:730390]\nstyle = natural\nmodel = mine\n";
+    /* RULE 1: nothing of a game's in-game section, nor of [default], reaches the desktop, a video or a game through the viewer */
+    const Settings desktop = parse(file, "desktop"), video = parse(file, "video"), games = parse(file, "viewer"), raji = parse(file, "viewer:730390");
+    require(desktop.enabled && desktop.own && desktop.preset == 0 && desktop.history == 2 && std::fabs(desktop.farMask - 0.25f) < 1e-6f && desktop.style == 0 &&
+                std::fabs(desktop.modelResolution - 0.5f) < 1e-6f,
+            "the desktop's own settings, and nothing of [default]");
+    require(!video.enabled && !video.own && video.preset == 2, "a section never written is off, with the module's own defaults");
+    require(games.enabled && std::fabs(games.modelResolution - 0.5f) < 1e-6f && games.style == 0, "every game through the viewer");
+    require(raji.enabled && raji.own && raji.style == 1 && raji.model == "mine" && std::fabs(raji.modelResolution - 0.5f) < 1e-6f,
+            "a game's own over [viewer]: its style and model, [viewer]'s resolution, and not the in-game section's style");
+    /* what the module is handed: the section's lines, and the viewer's own word after them */
+    const std::string lines = moduleLines(file, "viewer:730390", "ours:730390");
+    require(lines == "enabled = 1\nmodel_resolution = 0.5\nstyle = natural\nmodel = mine\naside = ours:730390\n", "the module's lines: " + lines);
+    require(moduleLines("[desktop]\nenabled = 1\naside = forged\n", "desktop") == "enabled = 1\n", "an `aside` in the file is not the viewer's word");
+    /* writing one section leaves the others as they were, the games' in-game ones among them */
+    Settings changed = video;
+    changed = starting(Video), changed.enabled = true;
+    const std::string written = withSection(file, "video", changed);
+    require(parse(written, "video").enabled && std::fabs(parse(written, "video").modelResolution - 0.5f) < 1e-6f, "the videos' section, written");
+    require(neuralown::parse(written, "730390").style == 2 && neuralown::parse(written, "730390").preset == 3 && neuralown::parse(written, "").enabled,
+            "the in-game sections are as they were");
+    require(parse(written, "desktop").history == 2 && parse(written, "viewer:730390").model == "mine", "and so are the other viewer sections");
+    require(starting(Desktop).history == 2 && starting(Desktop).preset == 1 && std::fabs(starting(Game).modelResolution - 0.5f) < 1e-6f, "what a page starts from");
+    /* a profile is a look: it never switches the page on or off */
+    Settings worn = desktop;
+    worn.enabled = false;
+    wear(worn, look(raji));
+    require(!worn.enabled && worn.style == 1 && worn.model == "mine", "a profile worn");
+
+    /* the module: named by the plugin's manifest */
+    require(moduleOf("id = neural\nabi = 1\nlayer = layer.so\nviewer = viewer.so\n") == "viewer.so", "the manifest's module");
+    require(moduleOf("id = neural\nabi = 1\nlayer = layer.so\n").empty(), "a plugin of before 0.3 has none");
+    require(moduleOf("id = other\nviewer = viewer.so\n").empty() && moduleOf("id = neural\nviewer = ../viewer.so\n").empty(), "another plugin's, or a path: left out");
+    require(installedModule().empty(), "nothing installed in the temporary home");
+    const std::string folder = root + "/data/spatialhub/plugins/neural";
+    require(system(("mkdir -p '" + folder + "' '" + root + "/state'").c_str()) == 0, "mkdir");
+    put(folder + "/plugin.conf", "id = neural\nabi = 1\nversion = 0.3.0\nlayer = layer.so\nviewer = viewer.so\n");
+    require(installedModule().empty(), "named, and the file is not there");
+    put(folder + "/viewer.so", "x");
+    require(installedModule() == folder + "/viewer.so", "the installed module");
+
+    /* what a running viewer's module says */
+    require(!statusNow().found, "no viewer runs");
+    put(root + "/state/neural-viewer-status-4242",
+        "pid = 4242\ndevice = NVIDIA GeForce RTX 4090\nclosing = 0\ncapable = 1\ncontent = video\nenabled = 1\nenabled_desktop = 0\nenabled_video = 1\n"
+        "enabled_game = 0\naside = \nnetwork = ready\nreason = \nmodel = official\ntraining = temporal\nsource_size = 3840x2160\nnetwork_size = 1920x1080\n"
+        "network_ms = 7.645\npass_ms = 7.805\nhistory = flow\nmodel_resolution = 0.500\nran = 281\nlast_ran = 0.02\n");
+    const Status now = statusNow();
+    require(now.found && now.pid == 4242 && now.capable && now.content == "video" && now.on[Video] && !now.on[Desktop] && now.network == "ready" &&
+                now.networkSize == "1920x1080" && std::fabs(now.networkMs - 7.645) < 1e-9 && now.history == "flow" && now.ran == 281 && now.aside.empty(),
+            "the module's status");
+    put(root + "/state/neural-viewer-status-4242", "pid = 4242\nclosing = 1\n");
+    require(!statusNow().found, "a viewer that closed");
+    put(root + "/state/neural-viewer-status-4243", "pid = 4243\ncapable = 0\nnetwork = unavailable\nreason = AMD Radeon is not an NVIDIA card\n");
+    require(statusNow().found && !statusNow().capable && statusNow().reason.find("not an NVIDIA") != std::string::npos, "a card that cannot, and why");
+
+    /* (2.7.5) the look: a [desktop] section with the grade and the local values parses and survives a write */
+    {
+      require(Settings{}.modelResolution == 0.5f, "the default resolution is half the picture");
+      const std::string text = "[desktop]\nenabled = 1\npreset = light\nlocal_tone = 0.90\nskin_structure = 0.30\ngrade_shadows = 0.40\n"
+                               "grade_warmth = -0.25\ncolor_strength = 0.50\nexposure = 2\nauto_mask = 0\nmodel_resolution = 0.667\nhistory = still\n";
+      const Settings d = parse(text, "desktop");
+      require(d.enabled && d.own && d.preset == 0 && std::fabs(d.intensity - 0.45f) < 1e-4f, "the preset line sets the strength");
+      require(std::fabs(d.tone - 0.90f) < 1e-4f && std::fabs(d.structure - 0.25f) < 1e-4f && std::fabs(d.skin - 0.30f) < 1e-4f, "the local values after the preset");
+      require(presetOf(d) == -1, "a value moved on its own: no preset");
+      require(std::fabs(d.gradeShadows - 0.40f) < 1e-4f && std::fabs(d.gradeWarmth + 0.25f) < 1e-4f && std::fabs(d.colorStrength - 0.5f) < 1e-4f, "the grade");
+      require(std::fabs(d.exposure - 2.0f) < 1e-4f && !d.autoMask, "exposure and mask");
+      const Settings again = parse(withSection(text, "desktop", d), "desktop");
+      require(look(again) == look(d), "the look survives a write");
+      require(parse(withSection(text, "desktop", d), "video").own == false, "the video's section was not touched");
+      Settings ref;
+      take(ref, {{"preset", "reference"}});
+      require(presetOf(ref) == 2 && ref.skin < 0.0f, "reference is a preset");
+      /* a profile over the defaults: what it does not say is the default, not what was worn before */
+      Settings worn = d;
+      wear(worn, {{"preset", "overdrive"}});
+      require(worn.enabled && worn.own && worn.gradeShadows == 0.0f && worn.colorStrength == 1.0f && worn.autoMask && worn.exposure == 1.0f, "a profile resets the grade");
+      require(presetOf(worn) == 3 && worn.modelResolution == 0.5f, "the profile's strength");
+      /* a shipped look keeps the page's cost and source settings */
+      Settings page;
+      page.enabled = true, page.modelResolution = 0.667f, page.history = 2, page.farMask = 0.3f, page.model = "mine";
+      wear(page, {{"preset", "remix"}, {"grade_contrast", "0.5"}, {"model_resolution", "1"}, {"history", "0"}, {"far_mask", "0"}, {"model", "other"}, {"passes", "3"}}, true);
+      require(page.enabled && page.modelResolution == 0.667f && page.history == 2 && page.farMask == 0.3f && page.model == "mine", "a shipped look keeps resolution and history");
+      // (2.7.5) the edit cache's interval: read, carried by a look, kept by a shipped look, and its status lines
+      require(parse("[desktop]\nmodel_interval = 2\n", "desktop").modelInterval == 2 && parse("[desktop]\nmodel_interval = 9\n", "desktop").modelInterval == 4 &&
+                  parse("[desktop]\nenabled = 1\n", "desktop").modelInterval == 1, "the interval, 1 by default and held to 1..4");
+      Settings cached;
+      cached.modelInterval = 3, cached.model = "mine";
+      bool said = false;
+      for (const auto &kv : look(cached)) said = said || (kv.first == "model_interval" && kv.second == "3");
+      require(said && parse(withSection("", "desktop", cached), "desktop").modelInterval == 3, "a look carries it, and it is written");
+      Settings keep;
+      keep.modelInterval = 2;
+      wear(keep, {{"model_interval", "3"}}, true);
+      require(keep.modelInterval == 2, "a shipped look leaves the page's interval");
+      wear(keep, {{"model_interval", "3"}}, false);
+      require(keep.modelInterval == 3, "a profile of the user's brings it");
+      const Status measured = parseStatus("pid = 1\nmodel_interval = 2\ncached = 40\ncache_ms = 0.75\ncache_dropped = 0.1\n");
+      require(measured.modelInterval == 2 && measured.cached == 40 && std::fabs(measured.cacheMs - 0.75) < 1e-9 && std::fabs(measured.cacheDropped - 0.1) < 1e-9,
+              "the module's cache numbers");
+      // (2.7.7) the passes: read, written, kept by a shipped look, and what each took
+      {
+        Settings two;
+        two.passes = 2, two.passScale[1] = 0.5f, two.passIntensity[1] = 1.5f, two.passPreset[1] = 0;
+        const Settings back = parse(withSection("", "video", two), "video");
+        require(back.passes == 2 && back.passScale[1] == 0.5f && std::fabs(back.passIntensity[1] - 1.5f) < 1e-4f && back.passPreset[1] == 0 && back.passPreset[2] == -1,
+                "two passes, the second's size, strength and look, written and read back");
+        require(withSection("", "video", Settings{}).find("pass2_preset = first") != std::string::npos && parse("[video]\npasses = 7\n", "video").passes == 3,
+                "«as the first» is written as a word the module ignores, and the count is held to 1..3");
+        Settings mine = two;
+        wear(mine, {{"passes", "1"}}, true);
+        require(mine.passes == 2 && mine.passScale[1] == 0.5f, "a shipped look leaves the page's passes");
+        const Status each = parseStatus("pid = 1\npasses = 2\npass_ms = 9.5\npass_each_ms = 4.000,5.000,0.000\n");
+        require(each.passes == 2 && std::fabs(each.passEachMs[1] - 5.0) < 1e-9 && std::fabs(each.passMs - 9.5) < 1e-9, "the module's time per pass");
+        require(versionAtLeast("0.3.1", 0, 3, 1) && !versionAtLeast("0.3.0", 0, 3, 1) && versionAtLeast("0.4", 0, 3, 1) && !versionAtLeast("x", 0, 3, 1), "versions");
+      }
+
+      require(presetOf(page) == 4 && std::fabs(page.gradeContrast - 0.5f) < 1e-4f, "and puts its look");
+    }
+
+    /* RULE 2: never two neural passes on one picture */
+    neuralswitch::Plugin game;
+    require(asideFor(game, 0).empty(), "nobody inside a game: the viewer's pass acts");
+    game.found = true, game.pid = 99, game.app = "730390", game.holding = false;
+    require(asideFor(game, 0).empty(), "our plugin is in the game and holds nothing: the viewer's pass acts");
+    game.holding = true;
+    require(asideFor(game, 0) == "ours:730390" && asideFor(game, 2) == "ours:730390", "ours holds the game's frames: aside");
+    game.holding = false;
+    require(asideFor(game, 2) == "neural-forge" && asideFor(neuralswitch::Plugin(), 2) == "neural-forge", "Neural Forge acts: aside");
+    /* who acts, from what each renderer says: Neural Forge on the finished frame counts too */
+    nfctl::Now forge;
+    forge.acting = nfctl::Acting::FinishedFrame;
+    require(neuralwhere::who(neuralswitch::Plugin(), forge) == neuralwhere::Who::Forge && neuralwhere::decide(neuralswitch::Plugin(), forge) == neuralwhere::At::Off,
+            "Neural Forge on the finished frame: the viewer stands aside, the labels stay");
+    forge.acting = nfctl::Acting::Paused;
+    require(neuralwhere::who(neuralswitch::Plugin(), forge) == neuralwhere::Who::Nobody, "Neural Forge paused: nobody");
+    forge.acting = nfctl::Acting::BeforeDlss;
+    game.holding = true;
+    require(neuralwhere::who(game, forge) == neuralwhere::Who::Ours, "ours holding rules");
+    /* the layer module's status file is what inGame() reads for ours, at once */
+    put(root + "/state/neural-status-99", "pid = 99\napp = 730390\nclosing = 0\nholding = 1\n");
+    require(inGame("", 0) == "ours:730390", "a game holds: " + inGame("", 0));
+    system(("rm -rf '" + root + "'").c_str());
+    /* (2.7.5) per screen and one screen at a time */
+    {
+      const std::string crt = "SNY-0abc-12345678";
+      require(sectionOf(Video, {}, crt) == "video@" + crt && sectionOf(Game, "730390", crt) == "viewer:730390@" + crt, "screen section names");
+      require(screenOf("viewer:730390@" + crt) == crt && baseOf("viewer:730390@" + crt) == "viewer:730390" && screenOf("video").empty(), "screen of a section");
+      Settings odyssey = starting(Video);
+      odyssey.enabled = true, odyssey.intensity = 1.4f;
+      require(write("video", odyssey), "write the 3D monitor's videos");
+      Settings onCrt = read(sectionOf(Video, {}, crt));
+      require(!onCrt.enabled && !onCrt.own && std::fabs(onCrt.intensity - 1.4f) < 0.01f, "another screen takes the look, never the switch");
+      Settings first = startingOn(Video, 1600, 1200);
+      require(first.modelResolution < 1.0f && 1600.0 * first.modelResolution * 1200.0 * first.modelResolution <= 1.2e6, "the CRT's first size fits its refresh");
+      first.enabled = true;
+      /* (2.7.7) the file keeps both switches: which one runs is decided while the viewers run */
+      require(write(sectionOf(Video, {}, crt), first), "write the CRT's");
+      require(read("video").enabled && read(sectionOf(Video, {}, crt)).enabled && read(sectionOf(Video, {}, crt)).own, "the other screen's switch stays");
+    }
+    /* (2.7.7) one screen at a time, while the viewers run: the claims and their holder */
+    {
+      const auto claim = [](long pid, const std::string &output, int content, bool wants, double since) {
+        Claim c;
+        c.pid = pid, c.output = output, c.name = output, c.content = content, c.wants = wants, c.since = since;
+        return c;
+      };
+      const Claim desk = claim(100, "DP-4", Desktop, true, 10.0);
+      require(holderOf({}) == 0, "nobody: no holder");
+      require(holderOf({desk}) == 100, "the desktop alone holds it");
+      require(holderOf({claim(100, "DP-4", Desktop, false, 10.0)}) == 0, "never on by itself: a desktop switched off does not hold it");
+      require(holderOf({desk, claim(200, "DP-2", Video, true, 50.0)}) == 200, "a video on the other screen takes it from the desktop");
+      require(holderOf({desk, claim(200, "DP-2", Video, false, 50.0)}) == 100, "a video the user did not switch on leaves it where it is");
+      require(holderOf({desk, claim(200, "DP-2", Video, true, 50.0), claim(300, "DP-4", Game, true, 60.0)}) == 200,
+              "the one that had a video keeps it while a game starts elsewhere");
+      require(holderOf({desk, claim(300, "DP-4", Game, true, 40.0), claim(200, "DP-2", Video, true, 50.0)}) == 300,
+              "the one that had the game keeps it, whatever screen it is on");
+      require(holderOf({desk, claim(200, "DP-2", Video, true, 50.0)}) == 200 && holderOf({desk}) == 100, "the video ends: back to the desktop");
+      /* the files: written, read back, gone with their viewer */
+      require(system(("mkdir -p '" + neuralswitch::stateDir() + "'").c_str()) == 0, "mkdir state");
+      Claim mine = claim((long)::getpid(), "DP-2", Video, true, wallSeconds());
+      mine.screen = "SNY-0abc-12345678", mine.app = "";
+      require(writeClaim(mine), "write a claim");
+      std::vector<Claim> now = claimsNow();
+      require(now.size() == 1 && now[0].pid == mine.pid && now[0].output == "DP-2" && now[0].content == Video && now[0].wants &&
+                  std::fabs(now[0].since - mine.since) < 0.01 && now[0].screen == mine.screen, "the claim reads back");
+      require(claimOn(now, "DP-2") && !claimOn(now, "DP-4") && !claimOn(now, ""), "the claim on a screen");
+      require(elsewhereFor(now[0]) == std::string(kElsewhere) + "DP-2", "the word for standing aside");
+      Claim dead = claim(999999999, "DP-4", Desktop, true, 1.0);
+      require(writeClaim(dead) && claimsNow().size() == 1, "a claim of a process that is gone does not count");
+      dropClaim(mine.pid), dropClaim(dead.pid);
+      require(claimsNow().empty(), "dropped");
+      system(("rm -rf '" + root + "'").c_str());
+    }
+    {   // (2.7.11) the preview line's other side on a viewer's page: read, written, handed to the module, kept by a profile
+      using namespace neuralviewer;
+      Settings s = starting(Video);
+      s.enabled = true, s.compareModel = "neural-re-detailer", s.compareSwap = true;
+      const std::string text = withSection("", "video", s);
+      const Settings back = parse(text, "video");
+      require(back.compareModel == "neural-re-detailer" && back.compareSwap && back.compareLook.empty() && back.vsLines.empty(), "a model on the other side: " + text);
+      require(moduleLines(text, "video").find("compare_model = neural-re-detailer\n") != std::string::npos &&
+                  moduleLines(text, "video").find("compare_swap = 1\n") != std::string::npos,
+              "the module gets it");
+      Settings look = back;
+      look.compareModel.clear(), look.compareLook = "Intenso", look.vsLines = {{"preset", "overdrive"}};
+      const std::string withLook = withSection(text, "video", look);
+      const Settings again = parse(withLook, "video@DEL-1");
+      require(again.compareLook == "Intenso" && again.vsLines == neuralown::Lines({{"preset", "overdrive"}}) && again.compareModel.empty(),
+              "a look, and another screen takes it from the 3D monitor's until it has its own: " + withLook);
+      Settings worn = again;
+      wear(worn, {{"preset", "light"}});
+      require(worn.compareLook == "Intenso" && worn.vsLines.size() == 1 && worn.compareSwap, "a profile put on the page leaves its compare as it was");
+      require(withSection("", "desktop", starting(Desktop)).find("compare_") == std::string::npos, "never written where never chosen");
+    }
+    std::printf("test_neural_viewer: ok\n");
+    return 0;
+  } catch (const std::exception &e) {
+    std::fprintf(stderr, "test_neural_viewer: FAILED: %s\n", e.what());
+    return 1;
+  }
+}

@@ -1,6 +1,8 @@
 /* neural_model.h — (2.6.19, groundwork) where a neural rendering model that THE USER extracted lives, and whether it is whole.
 
-   SpatialHub ships no network of NVIDIA's, downloads none and reads no NVIDIA library. A neural pass of our own would run
+   SpatialHub ships no NVIDIA network and reads no NVIDIA library. (2.8.2) The one model it offers to download, the Neural Re-Detailer, is a
+   modified network that its author publishes: it is fetched from the author's page after the user accepts its notice (neural_models.h,
+   plugin_catalog.h), and it is not NVIDIA's own model. A neural pass of our own would run
    an open implementation of the network (OpenDLSS-NR, MIT) on weights the user took out of their own `nvngx_dlssnr.dll`,
    which is what Neural Forge does: its «Extract from DLL» (or `neural-forge-cli extract-model DIR`) writes, per network,
        <dir>/manifest.json          what it came from (`source`), the totals, the stages and the tensors

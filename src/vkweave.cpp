@@ -10,6 +10,7 @@
 #include "hud_vert_sp.h"
 #include "weave_frag_sp.h"
 #include "native_out_frag_sp.h"
+#include "vista_colour_frag_sp.h"
 #include "weave_vert_sp.h"
 
 #include <algorithm>
@@ -247,7 +248,7 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
      wrong), to check it without a screen in HDR. 3 = 1 with each fifth of the width in three parts: the colours mixed after the weave,
      as the desktop does with an sRGB window; converted before it; and not converted. ODYSSEYVK_HDR10_COLOUR: how much, 0 to 1 */
   /* (v1.82) 4 = the test's two sides (hdr_eyes.h): as the desktop does it, and converted before; 42, the same over an ordinary surface */
-  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && e[0] >= '1' && e[0] <= '4' && !nativeOff_) {
+  if (const char *e = entornoOdyssey("ODYSSEYVK_HDR10"); e && e[0] >= '1' && e[0] <= '4' && !nativeOff_ && (screenHdr_ || e[0] == '2' || e[1] == '2')) {
     nativeParts_ = e[0] == '3' ? 1.0f : e[0] == '4' ? 1.0f + (float)hdreyes::kSplit : 0.0f;
     nativeColour_ = 1.0f;
     if (const char *c = entornoOdyssey("ODYSSEYVK_HDR10_COLOUR")) nativeColour_ = std::max(0.0f, std::min(1.0f, (float)std::atof(c)));
@@ -489,6 +490,7 @@ void VkWeave::drawNativeOut(VkCommandBuffer cb, uint32_t idx) {
 void VkWeave::destroySwapchain() {
   if (!dev_) return;
   destroyNativeOut();
+  destroyVistaColour();
   for (VkImageView v : views_)
     if (v) vkDestroyImageView(dev_->device(), v, nullptr);
   views_.clear();
@@ -922,11 +924,14 @@ void VkWeave::destroy() {
   efectos_.destruir();   /* (v1.18) */
   dev_->destroyImg(blanco_);
   destroyFrames();
-  for (Keep &k : keep_) dev_->destroyImg(k.img);
+  for (Keep &k : keep_)
+    if (!k.pooled) dev_->destroyImg(k.img);
   keep_.clear();
-  dev_->destroyImg(next_);
+  if (!nextPooled_) dev_->destroyImg(next_);
+  next_ = {};
   nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
   nextCapture_ = {};
+  neuralDropAll();   /* (2.7.5) the neural pass's pictures and the frames it kept */
   dev_->destroyImg(black_);
   dev_->destroyImg(corrA_);
   dev_->destroyImg(corrB_);
@@ -996,11 +1001,14 @@ bool VkWeave::resize(int w, int h) {
   if (!dev_) return false;
   waitIdle();
   destroyFrames();
-  for (Keep &k : keep_) dev_->destroyImg(k.img);
+  for (Keep &k : keep_)
+    if (!k.pooled) dev_->destroyImg(k.img);
   keep_.clear();
-  dev_->destroyImg(next_);
+  if (!nextPooled_) dev_->destroyImg(next_);
+  next_ = {};
   nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
   nextCapture_ = {};
+  neuralDropAll();   /* (2.7.5) the neural pass's pictures and the frames it kept */
   /* the refining's image goes with the swapchain's format: it is remade when needed */
   dev_->destroyImg(fino_);
   fino_ = VkImg{};
@@ -1255,7 +1263,8 @@ bool VkWeave::prepareMemoryUpload(MemoryUploadSlot &slot, VkDeviceSize size, std
 }
 
 void VkWeave::replaceSource(VkImg img, VkFormat memoryFormat) {
-  if (next_.img != img.img) {
+  /* (2.7.5) a picture of the neural pass that never came in goes back to its pool by itself: nothing to destroy */
+  if (next_.img != img.img && !nextPooled_) {
     // A source replaced before presentation can already be queued for upload or frame generation.
     if (nextMemoryFormat_ != VK_FORMAT_UNDEFINED) waitIdle();
     destroyDescriptorImage(next_);
@@ -1263,6 +1272,184 @@ void VkWeave::replaceSource(VkImg img, VkFormat memoryFormat) {
   next_ = img;
   nextMemoryFormat_ = memoryFormat;
   nextCapture_ = {};
+  nextPooled_ = false, neuralShown_ = false;   /* a frame as it came, until the pass has made its picture of it */
+}
+
+/* ---------------- (2.7.5) the neural plugin's pass (vkweave.h, neuralSource) ---------------- */
+/* where the preview's line cuts the source, in parts of its width: the arithmetic of pintarVista. Below 0: no line in sight */
+float VkWeave::neuralLine(int w, int h) const {
+  if (!(vista_[2] > 0.0f && vista_[3] > 0.0f && vista_[4] > 0.0f) || vistaSoloIzq_ || w <= 0 || h <= 0) return -1.0f;
+  const float W = (float)ext_.width, H = (float)ext_.height;
+  int rx = (int)std::lround(vista_[0] * W), ry = (int)std::lround(vista_[1] * H);
+  int rw = (int)std::lround(vista_[2] * W), rh = (int)std::lround(vista_[3] * H);
+  rx = std::max(0, std::min(rx, (int)W - 2)), ry = std::max(0, std::min(ry, (int)H - 2));
+  rw = std::max(2, std::min(rw, (int)W - rx)), rh = std::max(2, std::min(rh, (int)H - ry));
+  const float prop = (float)w / (float)h;
+  int iw = rw, ih = (int)std::lround(rw / prop);
+  if (ih > rh) ih = rh, iw = (int)std::lround(rh * prop);
+  iw &= ~1;
+  const int ix = rx + (rw - iw) / 2;
+  const int md = std::max(ix + 2, std::min(ix + iw - 2, (int)std::lround(vista_[4] * W)));
+  return std::max(0.0f, std::min(1.0f, (float)(md - ix) / (float)std::max(1, iw)));
+}
+
+/* the depth map the weave holds (how near in its first channel; the left eye's, so off by that eye's parallax at an edge) */
+NeuralStage::Depth VkWeave::neuralDepth() const {
+  NeuralStage::Depth d;
+  if (depthUsable_ && depth_.valid() && depthW_ > 1 && depthH_ > 1)
+    d.image = depth_.img, d.format = depthCanales_ == 4 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_R8G8_UNORM, d.w = depthW_, d.h = depthH_;
+  return d;
+}
+
+/* a picture to write to: one of the pool that no slot shows and that is not waiting to come in, or a new one */
+VkWeave::NeuralOut *VkWeave::neuralTarget(int w, int h, VkFormat format) {
+  if (format != neuralPoolFormat_ || w != neuralPoolW_ || h != neuralPoolH_) {
+    for (NeuralOut &o : neuralPool_) o.retired = true;   /* another size: they go as they stop being shown (neuralRelease) */
+    neuralPoolFormat_ = format, neuralPoolW_ = w, neuralPoolH_ = h;
+  }
+  const auto inUse = [&](const VkImg &img) {
+    if (next_.img == img.img) return true;
+    for (const Keep &k : keep_)
+      if (k.img.img == img.img) return true;
+    return false;
+  };
+  size_t live = 0;
+  for (NeuralOut &o : neuralPool_) {
+    if (o.retired) continue;
+    live++;
+    if (!inUse(o.img)) return &o;
+  }
+  if (live >= 8) return nullptr;
+  NeuralOut made;
+  std::string err;
+  if (!dev_->createImage(w, h, format, VK_IMAGE_USAGE_SAMPLED_BIT, made.img, &err)) {
+    dev_->destroyImg(made.img);
+    return nullptr;
+  }
+  neuralPool_.push_back(made);
+  return &neuralPool_.back();
+}
+
+/* the frames kept whose run the card has finished go (a memory frame back to the spare, to be uploaded into again); the last
+   one stays while its picture may have to be made again. And the pool's pictures of another size, once nothing shows them */
+void VkWeave::neuralRelease(bool keepLast) {
+  for (size_t i = 0; i < neuralRaws_.size();) {
+    const bool last = i + 1 == neuralRaws_.size();
+    /* one that came in before the pass could take it is still what some slot shows: not while it is */
+    bool shown = next_.img == neuralRaws_[i].img.img;
+    for (const Keep &k : keep_) shown = shown || k.img.img == neuralRaws_[i].img.img;
+    if ((last && keepLast) || shown || (neural_ && !neural_->finished(neuralRaws_[i].run))) {
+      i++;
+      continue;
+    }
+    NeuralRaw &raw = neuralRaws_[i];
+    if (raw.memoryFormat != VK_FORMAT_UNDEFINED) {
+      destroyDescriptorImage(spareMemorySource_);
+      spareMemorySource_ = raw.img, spareMemoryFormat_ = raw.memoryFormat;
+    } else {
+      destroyDescriptorImage(raw.img);
+    }
+    neuralRaws_.erase(neuralRaws_.begin() + (long)i);
+  }
+  for (size_t i = 0; i < neuralPool_.size();) {
+    NeuralOut &o = neuralPool_[i];
+    bool shown = next_.img == o.img.img;
+    for (const Keep &k : keep_) shown = shown || k.img.img == o.img.img;
+    /* the card may still be writing it: only once every run is over */
+    if (o.retired && !shown && (!neural_ || neural_->finished(neural_->lastRun()))) {
+      destroyDescriptorImage(o.img);
+      neuralPool_.erase(neuralPool_.begin() + (long)i);
+    } else {
+      i++;
+    }
+  }
+}
+
+/* everything of the pass's, with the device idle (destroy, resize) */
+void VkWeave::neuralDropAll() {
+  for (NeuralRaw &raw : neuralRaws_) dev_->destroyImg(raw.img);
+  neuralRaws_.clear();
+  for (NeuralOut &o : neuralPool_) dev_->destroyImg(o.img);
+  neuralPool_.clear();
+  nextPooled_ = neuralShown_ = false;
+}
+
+bool VkWeave::neuralSource(int content, VkFormat format, bool cut) {
+  if (!neural_ || !neural_->running()) return false;
+  neuralContent_ = content;
+  if (!next_.valid() || nextPooled_) return false;
+  /* this frame as it came, in case the pass cannot take it now (the network still loading, the pass switched on later) and
+     nothing else arrives: a desktop that stands still. neuralRefresh takes it then */
+  neuralCame_ = next_.img, neuralCameFormat_ = format;
+  if (!neural_->wants(content)) {
+    neuralRelease(false);   /* this frame goes as it came: no picture of the pass is the one shown any more */
+    return false;
+  }
+  neuralRelease(true);
+  NeuralOut *target = neuralTarget(next_.w, next_.h, format);
+  if (!target) return false;
+  const float split = neuralLine(next_.w, next_.h);
+  if (!neural_->run(next_, format, target->img, target->fresh, content, split, cut, neuralDepth())) return false;
+  target->fresh = false;
+  neuralRaws_.push_back({next_, nextMemoryFormat_, format, neural_->lastRun(), nextCapture_});
+  next_ = target->img, nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextPooled_ = true, neuralShown_ = true;   /* the capture's identity stays with it */
+  neuralSplit_ = split, neuralSerial_ = neural_->settingsSerial(), neuralRuns_++;
+  return true;
+}
+
+/* at every frame drawn: the picture the pass made of the last frame, made again if the preview's line moved or the settings
+   changed while the source stood still (a paused game, a still desktop); or the frame as it came back in its place when the
+   pass went off or stands aside. One run at a time */
+void VkWeave::neuralRefresh() {
+  if (!neural_ || !neural_->running() || neuralContent_ < 0) return;
+  if (!neuralShown_) {
+    /* THE FRAME SHOWN CAME IN AS IT ARRIVED (the network was not ready, or the pass was off) and it is still the newest one:
+       the pass on it now, if it may. Asked ten times a second at most */
+    if (!neural_->wants(neuralContent_) || neuralCame_ == VK_NULL_HANDLE) return;
+    const bool waiting = next_.valid();
+    if (!waiting && keep_.empty()) return;
+    const VkImg current = waiting ? next_ : keep_.back().img;
+    if (current.img != neuralCame_ || (waiting ? nextPooled_ : keep_.back().pooled)) return;
+    const auto t = std::chrono::steady_clock::now();
+    if (t - neuralTried_ < std::chrono::milliseconds(100)) return;
+    neuralTried_ = t;
+    NeuralOut *target = neuralTarget(current.w, current.h, neuralCameFormat_);
+    const float split = neuralLine(current.w, current.h);
+    if (!target || !neural_->run(current, neuralCameFormat_, target->img, target->fresh, neuralContent_, split, true, neuralDepth())) return;
+    target->fresh = false;
+    /* the frame as it came is the pass's to keep from now on: a slot may still show it, and its run reads it */
+    if (waiting) {
+      neuralRaws_.push_back({next_, nextMemoryFormat_, neuralCameFormat_, neural_->lastRun(), nextCapture_});
+    } else {
+      neuralRaws_.push_back({keep_.back().img, keep_.back().memoryFormat, neuralCameFormat_, neural_->lastRun(), keep_.back().capture});
+      keep_.back().pooled = true;
+      nextCapture_ = keep_.back().capture;
+    }
+    next_ = target->img, nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextPooled_ = true, neuralShown_ = true;
+    neuralSplit_ = split, neuralSerial_ = neural_->settingsSerial(), neuralRuns_++;
+    return;
+  }
+  if (neuralRaws_.empty()) return;
+  static const bool kEvery = std::getenv("SPATIALHUB_NEURAL_VIEWER_EVERY_FRAME") != nullptr;   /* to measure: a run with every frame drawn */
+  const NeuralRaw last = neuralRaws_.back();
+  const float split = neuralLine(last.img.w, last.img.h);
+  const bool wants = neural_->wants(neuralContent_);
+  if (wants && !kEvery && std::fabs(split - neuralSplit_) < 0.0015f && neuralSerial_ == neural_->settingsSerial()) return;
+  if (!neural_->finished(last.run)) return;
+  if (!wants) {
+    neuralRaws_.pop_back();
+    replaceSource(last.img, last.memoryFormat);
+    nextCapture_ = last.capture;
+    neuralCame_ = last.img.img, neuralCameFormat_ = last.format;   /* and it is taken again if the pass comes back while it stands */
+    return;
+  }
+  neuralSerial_ = neural_->settingsSerial(), neuralSplit_ = split;   /* whether it runs or not: not asked again for the same reason */
+  NeuralOut *target = neuralTarget(last.img.w, last.img.h, last.format);
+  if (!target || !neural_->run(last.img, last.format, target->img, target->fresh, neuralContent_, split, false, neuralDepth())) return;
+  target->fresh = false;
+  neuralRaws_.back().run = neural_->lastRun();
+  next_ = target->img, nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextCapture_ = last.capture, nextPooled_ = true;
+  neuralRuns_++;
 }
 
 VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err) {
@@ -1673,7 +1860,104 @@ void VkWeave::fillUbo(uint8_t *dst) {
 /* (v1.18) the effects view: in the hole (in pixels of the swapchain image) the whole game at its proportion, black in what
    is left over, the left half from the source and the right one from the effects' output (or from the source, without
    them), and a white line in the middle. All copies on the card */
-void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo, const VkImg &fuente, VkImage conEfectos) {
+/* (2.7.5) the weave's colour terms on the flat preview (shaders/vista_colour.frag), under the same conditions the weave puts them on what it
+   draws: toPanel whenever the window is in HDR10 (the weave converts every picture, woven or flat, the same way), and the contrast only
+   where it weaves (tun2.z: in 2D, with the CRT or with 3D off it does not, and then neither does the preview). Nothing to do: the copy
+   goes straight to the screen, as before */
+bool VkWeave::vistaColourWanted() const {
+  const bool panel = nativeOut_ && nativeColour_ > 0.0f;
+  const bool contrast = tune_.weave && !vistaSoloIzq_ && tune_.contrast != 1.0f;
+  /* ODYSSEYVK_VISTA_COLOR=1 (tests): the pass even with nothing to change, to see that it leaves the picture as it was */
+  static const bool forced = entornoOdyssey("ODYSSEYVK_VISTA_COLOR") != nullptr;
+  return !vistaColourFailed_ && (panel || contrast || forced);
+}
+
+void VkWeave::destroyVistaColour() {
+  if (!dev_) return;
+  if (vistaTmp_.valid()) dev_->destroyImg(vistaTmp_);
+  vistaTmp_ = VkImg{};
+  if (vistaPipe_) vkDestroyPipeline(dev_->device(), vistaPipe_, nullptr);
+  if (vistaLay_) vkDestroyPipelineLayout(dev_->device(), vistaLay_, nullptr);
+  if (vistaPool_) vkDestroyDescriptorPool(dev_->device(), vistaPool_, nullptr);
+  if (vistaSetLay_) vkDestroyDescriptorSetLayout(dev_->device(), vistaSetLay_, nullptr);
+  vistaPipe_ = VK_NULL_HANDLE, vistaLay_ = VK_NULL_HANDLE, vistaPool_ = VK_NULL_HANDLE, vistaSetLay_ = VK_NULL_HANDLE, vistaSet_ = VK_NULL_HANDLE;
+}
+
+bool VkWeave::prepareVistaColour(VkExtent2D size) {
+  if (vistaTmp_.valid() && vistaPipe_ && vistaTmp_.w == (int)size.width && vistaTmp_.h == (int)size.height) return true;
+  const VkDevice device = dev_->device();
+  std::string e;
+  const auto fail = [&](const std::string &what) {
+    std::fprintf(stderr, "[efectos] the preview's colour as the weave's cannot be made (%s): the preview goes as it came\n", what.c_str());
+    destroyVistaColour();
+    vistaColourFailed_ = true;
+    return false;
+  };
+  if (vistaTmp_.valid()) dev_->destroyImg(vistaTmp_), vistaTmp_ = VkImg{};
+  if (!dev_->createImage((int)size.width, (int)size.height, fmt_, VK_IMAGE_USAGE_SAMPLED_BIT, vistaTmp_, &e)) return fail("its image: " + e);
+  if (!vistaPipe_) {
+    VkDescriptorSetLayoutBinding b{};
+    b.binding = 0, b.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, b.descriptorCount = 1, b.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutCreateInfo li{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    li.bindingCount = 1, li.pBindings = &b;
+    VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
+    VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    pi.maxSets = 1, pi.poolSizeCount = 1, pi.pPoolSizes = &ps;
+    VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48};
+    VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    if (vkCreateDescriptorSetLayout(device, &li, nullptr, &vistaSetLay_) != VK_SUCCESS || vkCreateDescriptorPool(device, &pi, nullptr, &vistaPool_) != VK_SUCCESS)
+      return fail("descriptors");
+    pli.setLayoutCount = 1, pli.pSetLayouts = &vistaSetLay_, pli.pushConstantRangeCount = 1, pli.pPushConstantRanges = &pc;
+    ai.descriptorPool = vistaPool_, ai.descriptorSetCount = 1, ai.pSetLayouts = &vistaSetLay_;
+    if (vkCreatePipelineLayout(device, &pli, nullptr, &vistaLay_) != VK_SUCCESS || vkAllocateDescriptorSets(device, &ai, &vistaSet_) != VK_SUCCESS) return fail("layout");
+    VkShaderModule vs = makeModule(device, weaveVertSpv, weaveVertSpv_len, &e);
+    VkShaderModule fs = makeModule(device, vistaColourFragSpv, vistaColourFragSpv_len, &e);
+    VkPipelineShaderStageCreateInfo st[2]{};
+    st[0].sType = st[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    st[0].stage = VK_SHADER_STAGE_VERTEX_BIT, st[0].module = vs, st[0].pName = "main";
+    st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT, st[1].module = fs, st[1].pName = "main";
+    VkPipelineRenderingCreateInfo ri{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+    ri.colorAttachmentCount = 1, ri.pColorAttachmentFormats = &fmt_;
+    VkPipelineVertexInputStateCreateInfo vin{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    VkPipelineInputAssemblyStateCreateInfo ia{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+    vp.viewportCount = vp.scissorCount = 1;
+    VkPipelineRasterizationStateCreateInfo rs{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+    rs.polygonMode = VK_POLYGON_MODE_FILL, rs.cullMode = VK_CULL_MODE_NONE, rs.lineWidth = 1.0f;
+    VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
+    VkPipelineDepthStencilStateCreateInfo ds{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+    VkPipelineColorBlendAttachmentState cba{};
+    cba.colorWriteMask = 0xF;
+    VkPipelineColorBlendStateCreateInfo cbs{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+    cbs.attachmentCount = 1, cbs.pAttachments = &cba;
+    VkDynamicState dyn[2] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+    VkPipelineDynamicStateCreateInfo dsi{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+    dsi.dynamicStateCount = 2, dsi.pDynamicStates = dyn;
+    VkGraphicsPipelineCreateInfo gpi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+    gpi.pNext = &ri, gpi.stageCount = 2, gpi.pStages = st, gpi.pVertexInputState = &vin, gpi.pInputAssemblyState = &ia, gpi.pViewportState = &vp;
+    gpi.pRasterizationState = &rs, gpi.pMultisampleState = &ms, gpi.pDepthStencilState = &ds, gpi.pColorBlendState = &cbs, gpi.pDynamicState = &dsi,
+    gpi.layout = vistaLay_;
+    const VkResult r = vs && fs ? vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &gpi, nullptr, &vistaPipe_) : VK_ERROR_UNKNOWN;
+    if (vs) vkDestroyShaderModule(device, vs, nullptr);
+    if (fs) vkDestroyShaderModule(device, fs, nullptr);
+    if (r != VK_SUCCESS) return fail(std::string("pipeline: ") + vkResultName(r));
+  }
+  VkDescriptorImageInfo ii{dev_->sampler(), vistaTmp_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+  VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+  w.dstSet = vistaSet_, w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, w.pImageInfo = &ii;
+  vkUpdateDescriptorSets(device, 1, &w, 0, nullptr);
+  std::printf("[efectos] the preview gets the weave's colour (%s%s)\n", nativeOut_ && nativeColour_ > 0.0f ? "the panel's in HDR10" : "",
+              tune_.weave && tune_.contrast != 1.0f ? ", the contrast" : "");
+  return true;
+}
+
+void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destinoFinal, VkImageView destinoView, VkExtent2D lienzo, const VkImg &fuente, VkImage conEfectos) {
+  /* (2.7.5) with the weave's colour terms on, the copies go to vistaTmp_ and from it to the screen through vista_colour.frag */
+  const bool colour = destinoView != VK_NULL_HANDLE && vistaColourWanted() && prepareVistaColour(lienzo);
+  const VkImage destino = colour ? vistaTmp_.img : destinoFinal;
   const float W = (float)lienzo.width, H = (float)lienzo.height;
   int rx = (int)std::lround(vista_[0] * W), ry = (int)std::lround(vista_[1] * H);
   int rw = (int)std::lround(vista_[2] * W), rh = (int)std::lround(vista_[3] * H);
@@ -1689,8 +1973,36 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
      place */
   const int md = std::max(ix + 2, std::min(ix + iw - 2, (int)std::lround(vista_[4] * W)));
   const int mf = std::max(1, std::min(fuente.w - 1, (int)std::lround((double)(md - ix) * fuente.w / std::max(1, iw))));
-  barrier(cb, destino, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-          VK_ACCESS_TRANSFER_WRITE_BIT);
+  if (colour) barrier(cb, destino, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+  else barrier(cb, destino, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+               VK_ACCESS_TRANSFER_WRITE_BIT);
+  /* from the copies in vistaTmp_ to the screen, in the rectangle they cover, with the weave's colour terms */
+  auto colourPass = [&](int x0, int y0, int x1, int y1) {
+    barrier(cb, destino, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    att.imageView = destinoView, att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD, att.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+    ri.renderArea = {{0, 0}, lienzo}, ri.layerCount = 1, ri.colorAttachmentCount = 1, ri.pColorAttachments = &att;
+    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
+    vkCmdBeginRendering(cb, &ri);
+    const VkViewport vpc{0.0f, 0.0f, (float)lienzo.width, (float)lienzo.height, 0.0f, 1.0f};
+    const VkRect2D box{{x0, y0}, {(uint32_t)std::max(0, x1 - x0), (uint32_t)std::max(0, y1 - y0)}}, whole{{0, 0}, lienzo};
+    vkCmdSetViewport(cb, 0, 1, &vpc);
+    vkCmdSetScissor(cb, 0, 1, &box);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vistaPipe_);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vistaLay_, 0, 1, &vistaSet_, 0, nullptr);
+    float push[12];
+    const float k = nativeOut_ ? nativeColour_ : 0.0f;
+    for (int r = 0; r < 3; r++) push[r * 4] = colourM_[r * 3], push[r * 4 + 1] = colourM_[r * 3 + 1], push[r * 4 + 2] = colourM_[r * 3 + 2];
+    push[3] = k, push[7] = nativeOut_ ? nativeParts_ : 0.0f, push[11] = tune_.weave && !vistaSoloIzq_ ? tune_.contrast : 1.0f;
+    vkCmdPushConstants(cb, vistaLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
+    vkCmdDraw(cb, 3, 1, 0, 0);
+    vkCmdSetScissor(cb, 0, 1, &whole);
+    vkCmdEndRendering(cb);
+  };
   auto copia = [&](VkImage desde, int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1, VkFilter filtro) {
     VkImageBlit bl{};
     bl.srcSubresource = bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -1702,6 +2014,7 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
     /* (v1.23) the depth view with its line: on the left the source, on the right what the weave already painted */
     copia(fuente.img, 0, 0, mf, fuente.h, ix, iy, md, iy + ih, VK_FILTER_LINEAR);
     if (blanco_.valid()) copia(blanco_.img, 0, 0, 1, 1, md - 1, iy, md + 1, iy + ih, VK_FILTER_NEAREST);
+    if (colour) return colourPass(ix, iy, md + 1, iy + ih);
     barrier(cb, destino, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
     return;
@@ -1718,16 +2031,18 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destino, VkExtent2D lienzo
     copia(conEfectos ? conEfectos : fuente.img, me, 0, ew, eh, md, iy, ix + iw, iy + ih, VK_FILTER_LINEAR);
     if (blanco_.valid()) copia(blanco_.img, 0, 0, 1, 1, md - 1, iy, md + 1, iy + ih, VK_FILTER_NEAREST);
   }
+  if (colour) return colourPass(rx, ry, rx + rw, ry + rh);
   barrier(cb, destino, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
           VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 }
 
-int VkWeave::waitPresented() {
-  if (!presentIds_ || !sc_ || lost_ || presentId_ == waitedId_) return 0;
-  waitedId_ = presentId_;
+int VkWeave::waitPresented(int behind) {
+  const uint64_t id = presentId_ > (uint64_t)std::max(0, behind) ? presentId_ - (uint64_t)std::max(0, behind) : 0;
+  if (!presentIds_ || !sc_ || lost_ || id == 0 || id <= waitedId_) return 0;
+  waitedId_ = id;
   /* by its address: the loader here does not export it */
   if (!waitForPresent_) waitForPresent_ = (PFN_vkWaitForPresentKHR)vkGetDeviceProcAddr(dev_->device(), "vkWaitForPresentKHR");
-  return waitForPresent_ && waitForPresent_(dev_->device(), sc_, presentId_, 40000000ull) == VK_SUCCESS ? 1 : -1;
+  return waitForPresent_ && waitForPresent_(dev_->device(), sc_, id, 40000000ull) == VK_SUCCESS ? 1 : -1;
 }
 
 // When FIFO is holding the desktop back, wait before sampling its windows and pose.
@@ -1830,11 +2145,13 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   vkResetFences(dev_->device(), 1, &s.fence);
 
   /* the new source comes in; the previous one is released only if no other slot is using it */
+  neuralRefresh();   /* (2.7.5) the neural pass's picture of a source that stands still, when it has to be made again */
   if (next_.valid()) {
-    keep_.push_back({next_, (int)(gen_++), nextMemoryFormat_, nextCapture_});
+    keep_.push_back({next_, (int)(gen_++), nextMemoryFormat_, nextCapture_, nextPooled_});
     next_ = {};
     nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
     nextCapture_ = {};
+    nextPooled_ = false;
   }
   int prevGen = s.gen;
   int useGen = keep_.empty() ? -1 : keep_.back().gen;
@@ -1846,7 +2163,9 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     if (!otros) {
       for (size_t i = 0; i < keep_.size(); i++)
         if (keep_[i].gen == prevGen) {
-          if (keep_[i].memoryFormat != VK_FORMAT_UNDEFINED) {
+          if (keep_[i].pooled) {
+            /* (2.7.5) the neural pass's: its pool has it, free for another frame from now on */
+          } else if (keep_[i].memoryFormat != VK_FORMAT_UNDEFINED) {
             destroyDescriptorImage(spareMemorySource_);
             spareMemorySource_ = keep_[i].img;
             spareMemoryFormat_ = keep_[i].memoryFormat;
@@ -2067,7 +2386,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   if (conVista) {
     VkImg generado;   /* the generated frame, as the view's source: its image and its size */
     generado.img = fuenteGeneradaImg_, generado.w = fuenteGeneradaW_, generado.h = fuenteGeneradaH_;
-    pintarVista(cb, nativeOut_ ? present_.img : imgs_[idx], ext_, genConImg ? generado : *fuenteImg, efectos_.vistaSalida() ? efectos_.imagenSalida() : VK_NULL_HANDLE);
+    pintarVista(cb, nativeOut_ ? present_.img : imgs_[idx], nativeOut_ ? present_.view : views_[idx], ext_, genConImg ? generado : *fuenteImg, efectos_.vistaSalida() ? efectos_.imagenSalida() : VK_NULL_HANDLE);
   }
 
   /* pass 2: the interface on top, keeping what was drawn */
@@ -2435,7 +2754,7 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
 
     /* (v1.18) the effects view comes out in the capture too, as on the screen */
     if (!copiaPura && vista_[2] > 0.0f && vista_[3] > 0.0f && !fuenteGenerada_ && !keep_.empty() && keep_.back().img.valid())
-      pintarVista(cb, tgt.img, ext, keep_.back().img,
+      pintarVista(cb, tgt.img, tgt.view, ext, keep_.back().img,
                   keep_.back().gen == efectosGen_ && efectos_.vistaSalida() ? efectos_.imagenSalida() : VK_NULL_HANDLE);
 
     if (!hud_.empty() && atlas_.valid()) {

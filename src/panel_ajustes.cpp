@@ -40,6 +40,7 @@
 #include "bandeja.h"
 #include "filasmonitor.h"
 #include "idioma.h"
+#include "neural_viewer_host.h"
 #include "wm.h"
 #ifdef HAVE_WAYLAND_WM
 #include "kde_corners.h"
@@ -653,6 +654,7 @@ int cmdAjustes(int argc, char **argv) {
   prefs::fuentesSolas(true);   /* (v1.18) the effects tab looks at the public sources by itself every 12 h */
   /* (v1.18) on the desktop, the pin's tab (by default, Juegos); with an open session, as always: the 3D one */
   st.pestanaInicio = pestanaInicio();
+  st.padTabShown = fromPad || pestanaPedida == panellayout::kGamepadTab;   /* the Gamepad tab: only with a controller (or asked for by number) */
   /* (v1.79) the interface as wide as it was left; (v1.80) on this monitor */
   std::string widthOn, widthKey;
   auto widthHere = [&] {
@@ -671,7 +673,7 @@ int cmdAjustes(int argc, char **argv) {
     std::string t;
     float r[4] = {0.5f, 0.5f, 0.5f, 0.5f};   /* (v1.25) and ShaderBeam's (the earlier file brings three) */
     if (readSmallFile(rutaAjusteOdyssey("panel-raya"), t) && std::sscanf(t.c_str(), "%f %f %f %f", &r[0], &r[1], &r[2], &r[3]) >= 3)
-      for (int k = 0; k < 4; k++) st.vistaRaya[k] = std::max(0.04f, std::min(0.96f, r[k]));
+      for (int k = 0; k < 4; k++) st.vistaRaya[k] = std::max(0.02f, std::min(0.98f, r[k]));
   }
   /* (2.2) a pin left on Efectos or Fondos, from when they were tabs, is not followed: they are pages now */
   st.pestana = effectsPage ? 5 : pestanaPedida >= 0 ? pestanaPedida : enJuegos ? 1 : (haySesion || Hud::isPage(st.pestanaInicio) ? 0 : st.pestanaInicio);
@@ -778,13 +780,13 @@ int cmdAjustes(int argc, char **argv) {
           else st.items[k].ayudas[0].clear(), st.items[k].ayudas.resize(2);   /* (v1.74) nor is it hidden from inside a game */
         }
     } else {
-      /* (v1.21) on the desktop (neither a game in front nor a session), Efectos and FG grey: they are for what is being
-         watched, a game or a video (Rodolfo: «que efectos y fg esten grises en el escritorio, no toques su modo juego o
-         video»). And the covers, without the icon that leads to that game's effects: they are adjusted with the game in
-         front */
-      for (size_t p : {(size_t)4, (size_t)5})
-        if (!(p == 5 && desktopEffectsAsked) && st.pestanaGris.size() > p) st.pestanaGris[p] = true;
-      if (st.pestana == 4 || (st.pestana == 5 && !desktopEffectsAsked)) st.pestana = st.halves ? 3 : 1;
+      /* (v1.21) on the desktop (neither a game in front nor a session), FG grey: it is for what is being watched, a game or a
+         video (Rodolfo: «que efectos y fg esten grises en el escritorio, no toques su modo juego o video»). And the covers,
+         without the icon that leads to that game's effects: they are adjusted with the game in front. (2.7.5) Efectos no longer:
+         the desktop has its own (the Full 3D viewer runs them), and with it grey its page buttons and «Escritorio · Efectos» in
+         Full 3D led nowhere, only the controller's wheel opened it (Rodolfo: «no es accesible en el menú principal») */
+      if (st.pestanaGris.size() > 4) st.pestanaGris[4] = true;
+      if (st.pestana == 4) st.pestana = st.halves ? 3 : 1;
       for (std::vector<Hud::ItemPanel> *list : {&st.items, &st.games})
         for (Hud::ItemPanel &it : *list)
           if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas[1].clear();   /* (v1.74) the eye stays */
@@ -838,10 +840,11 @@ int cmdAjustes(int argc, char **argv) {
       juegoUuid = source.uuid, juegoApp = source.appId;
   }
   prefs::juegoDelPanel(juegoActual);
-  prefs::efectosDe(effectsProfile);
+  prefs::efectosDe(effectsProfile.empty() ? std::string(efectos::kDesktop) : effectsProfile);   /* (2.7.5) nothing in front: the desktop's */
   prefs::sobreVideo(sobreVideoPanel);
   st.videoEffects = sobreVideoPanel;
-  st.vistaEnVivo = haySesion || (effectsPage && (!padWheel || wheelMedia));
+  const bool viewerUnderPanel = haySesion || (effectsPage && (!padWheel || wheelMedia));
+  st.vistaEnVivo = viewerUnderPanel;
   sinIntegraciones = haySesion || gameProfile || effectsPage;
   rellenar();
   paso("filas");
@@ -882,7 +885,11 @@ int cmdAjustes(int argc, char **argv) {
   const prefs::Valores &blurSettings = panelPreferences.read();
   ov.desenfoque(blurSettings.desenfoque && !overFull3d && ((juegoUuid.empty() && !haySesion) || blurSettings.desenfoqueSiempre));
   /* (1.98) the first time the interface opens, the offer of MAKO FG (mako_offer.h): on the desktop, with nothing in front */
-  const bool makoOffered = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && makooffer::due();
+  /* (2.8.2) the very first start: the plugin picker (prefs::pickerStart) goes first; the MAKO FG offer waits for another opening */
+  const bool pickerShown = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && prefs::pickerDue();
+  if (pickerShown) prefs::pickerStart(st);
+  double pickerLooked = 0.0;
+  const bool makoOffered = !pickerShown && st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && makooffer::due();
   if (makoOffered) makooffer::start(st.makoOffer);
   /* (2.2) the hint inviting to try Full 3D mode (full3d_hint.h), on the desktop too: it waits for the MAKO FG offer, if that one is up */
   bool full3dHintDue = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && full3dhint::due();
@@ -961,6 +968,11 @@ int cmdAjustes(int argc, char **argv) {
     notice->showAsk({}, {});
     if (notice->askVisible()) destinationNotice = std::move(notice);
   };
+  if (pickerShown) {   /* (2.8.2) the same: in sight, so it is not shown again */
+    prefs::pickerMarkShown();
+    std::printf("[plugins] first-run picker shown; noted in %s\n", prefs::pickerMarkPath().c_str());
+    std::fflush(stdout);
+  }
   if (makoOffered) {   /* it is in sight: whatever is answered, it is not shown again */
     makooffer::markShown();
     std::printf("[ajustes] MAKO FG offer shown (MAKO's layer %s); noted in %s\n", st.makoOffer.layer ? "installed" : "missing", makooffer::markPath().c_str());
@@ -1323,7 +1335,7 @@ int cmdAjustes(int argc, char **argv) {
         restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, st.pestana == 1 || ov.hud().overGames()) : 0.0;   /* (v1.89) with the mouse on Juegos' half, its time */
         if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
       }
-      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !ov.hud().enColumna() && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 && !st.makoOffer.on &&
+      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !ov.hud().enColumna() && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 && !st.makoOffer.on && !st.picker.on &&
                         !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
                         !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
       const double quiet = now - ov.lastTouch();
@@ -1336,7 +1348,8 @@ int cmdAjustes(int argc, char **argv) {
       const bool restShown = ov.restShown();
       const bool padMayTrack = padHere && st.pad && !st.sin3D && st.pestana == 1;
       const bool headIsActive = headPid > 0 || headAt >= 0.0;
-      const bool viewerHead = (restShown || padMayTrack || headIsActive) && headshare::read(shared);
+      /* (2.7.13) not the panel's own headstream, which now writes the headshare too: that one is read through its pipe */
+      const bool viewerHead = (restShown || padMayTrack || headIsActive) && headshare::read(shared) && shared.pid != (int)headPid;
       /* (2.0) a session or Full 3D mode that starts while the covers are out wants the camera: headstream gives it back at once, the
          viewer takes it (it asks again every second when it finds it busy, trackfeed.cpp) and the covers then read what it shares.
          The session is looked at again every second: what was read when the panel opened says nothing of one started since. Rodolfo:
@@ -1589,6 +1602,12 @@ int cmdAjustes(int argc, char **argv) {
           if (!padHere) pads->grab(false);
           waitForTestRelease = false;
         }
+      }
+      /* the controller is in use: its tab appears from now on, and stays even if the mouse takes over again */
+      if (padHere && (st.pad || st.padPointer) && !st.padTabShown) {
+        st.padTabShown = true;
+        rellenar();
+        repintar = true;
       }
       /* the mouse or the keyboard were used: the ring (and the stick's pointer) step aside until the controller is touched again */
       if (padHere && (st.pad || st.padPointer) && ov.lastTouch() > padTouched + 0.001) {
@@ -1910,6 +1929,18 @@ int cmdAjustes(int argc, char **argv) {
             }
             break;
           }
+          case pad::X:
+            /* (2.7.3) Efectos over a game with both neural renderers loaded: X alternates the one that acts (its row says so) */
+            if (!again && st.pestana == 5) {
+              std::string notice;
+              if (prefs::neuralToggle(&notice)) {
+                if (!notice.empty()) st.pie = notice;
+                std::printf("[mando] X: neural renderer switched\n");
+                std::fflush(stdout);
+                rellenar();
+              }
+            }
+            break;
           case pad::A:
             if (again || !has || t.slider) break;
             /* a cover starts its game: the controller is the game's from now on (not one still to install: that one installs) */
@@ -1921,6 +1952,10 @@ int cmdAjustes(int argc, char **argv) {
             break;
           case pad::B: {
             if (again) break;
+            if (st.picker.on) {   /* (2.8.2) the plugin picker: B is «Ahora no» (or «Cerrar») */
+              gg.tipo = (int)Hud::HitPickerSkip, golpesGuion.push_back(gg);
+              break;
+            }
             if (st.desplegado >= 0 || st.menuIdioma || st.teselaMenu >= 0) {   /* an open list closes */
               st.desplegado = -1, st.menuIdioma = false, st.teselaMenu = -1;
               break;
@@ -1940,17 +1975,19 @@ int cmdAjustes(int argc, char **argv) {
           case pad::RB: {
             /* (2.6.17) inside Fondos, its own tabs (Fondo, Salvapantallas, Bloqueo), going round: before, LB and RB left the page, and its
                three parts were a list to open. The hub's tabs are one B away, as from any page */
-            if (st.pestana == 6 && !ids.empty() && ids[0] == "wall:page") {
+            /* (2.7.0) and inside Efectos, its two: the shader effects and neural rendering */
+            const bool effectsTabs = st.pestana == 5 && !ids.empty() && ids[0] == "efx:tab";
+            if ((st.pestana == 6 && !ids.empty() && ids[0] == "wall:page") || effectsTabs) {
               if (!again) {
                 std::string notice;
                 bool close = false;
-                prefs::aplicar("wall:page_step", e.button == pad::RB ? 1 : -1, 0.0f, true, juegos, &notice, &close);
+                prefs::aplicar(effectsTabs ? "efx:tab_step" : "wall:page_step", e.button == pad::RB ? 1 : -1, 0.0f, true, juegos, &notice, &close);
                 st.desplegado = -1;
                 rellenar();
                 /* the ring goes with the tab that is now set, and the rows start from the top */
                 st.padHit = (int)Hud::HitPanelItem, st.padItem = 0, st.padSub = st.items.empty() ? 0 : std::max(0, st.items[0].elegido);
                 st.corrida = 0.0f;
-                std::printf("[mando] wallpapers: tab %d\n", st.padSub);
+                std::printf("[mando] %s: tab %d\n", effectsTabs ? "effects" : "wallpapers", st.padSub);
                 std::fflush(stdout);
                 repintar = true;
               }
@@ -1993,6 +2030,14 @@ int cmdAjustes(int argc, char **argv) {
         break;
       }
       /* (1.98) the MAKO FG offer's buttons (mako_offer.h); while it is up, nothing else is clicked (Hud::hitDetalle) */
+      /* (2.8.2) the first-run plugin picker: its rows and buttons; while it is up, nothing else is clicked (Hud::hitDetalle) */
+      if (g.tipo == (int)Hud::HitPickerRow || g.tipo == (int)Hud::HitPickerMain || g.tipo == (int)Hud::HitPickerSkip) {
+        std::string told;
+        if (prefs::pickerAnswer(st, g.tipo, g.sub, &told)) rellenar();
+        pickerLooked = 0.0;
+        repintar = true;
+        continue;
+      }
       if (g.tipo == (int)Hud::HitMakoInstall || g.tipo == (int)Hud::HitMakoSkip) {
         if (st.makoOffer.on && makooffer::answer(st.makoOffer, g.tipo == (int)Hud::HitMakoInstall, &makoAsked)) makoLooked = 0.0, rellenar();
         repintar = true;
@@ -2209,7 +2254,7 @@ int cmdAjustes(int argc, char **argv) {
         if ((size_t)b.page < st.pestanaGris.size() && st.pestanaGris[(size_t)b.page]) {
           st.pie = idioma::tr("Los efectos se ajustan con un juego o un vídeo delante");
         } else {
-          if (b.page == 5 && !effectsProfile.empty()) prefs::efectosDe(effectsProfile);
+          if (b.page == 5) prefs::efectosDe(effectsProfile.empty() ? std::string(efectos::kDesktop) : effectsProfile);
           st.pageFrom = b.tab;
           openTab(b.page);
           st.desplegado = -1;
@@ -2614,7 +2659,7 @@ int cmdAjustes(int argc, char **argv) {
         }
         if (!aviso.empty()) st.pie = aviso;
         if (cambio) {
-          if (id == "wall:page") st.corrida = 0.0f;
+          if (id == "wall:page" || id == "efx:tab") st.corrida = 0.0f;   /* (2.7.0) Efectos' two tabs too: each from its top */
           if (id == "mando" || id == "mando_confirmar") padLooked = -2.0;
           std::printf("[ajustes] %s%s%s\n", id.c_str(), aviso.empty() ? "" : " · ", aviso.c_str());
           std::fflush(stdout);
@@ -2659,8 +2704,19 @@ int cmdAjustes(int argc, char **argv) {
             rellenar();
             repintar = true;
           }
+        } else if (combo == "F9" && st.pestana == 5) {
+          /* (2.7.3) Efectos over a game that has Neural Forge and SpatialHub's renderer both loaded: F9 alternates the one that acts */
+          std::string notice;
+          if (prefs::neuralToggle(&notice)) {
+            if (!notice.empty()) st.pie = notice;
+            rellenar();
+            repintar = true;
+          }
         } else if (combo == "Escape") {
-          if (st.makoOffer.on) {   /* (1.98) the MAKO FG offer's card, as its second button: the panel stays */
+          if (st.picker.on) {   /* (2.8.2) the plugin picker, as «Ahora no»: the panel stays */
+            prefs::pickerAnswer(st, (int)Hud::HitPickerSkip, -1, nullptr);
+            repintar = true;
+          } else if (st.makoOffer.on) {   /* (1.98) the MAKO FG offer's card, as its second button: the panel stays */
             makooffer::answer(st.makoOffer, false, &makoAsked);
             repintar = true;
           } else if (st.menuIdioma || st.desplegado >= 0 || st.teselaMenu >= 0) {
@@ -2750,6 +2806,12 @@ int cmdAjustes(int argc, char **argv) {
       std::printf("[ajustes] Full 3D hint: put away (%s)\n", st.full3dOn ? "Full 3D mode is on" : "its switch is out under the chip");
       std::fflush(stdout);
     }
+    /* (2.8.2) the plugin picker, four times per second: its downloads' bars and ends, and a model that waited for the neural plugin.
+       It goes on after the card closes, while something waits */
+    if (reloj() - pickerLooked >= 0.25) {
+      pickerLooked = reloj();
+      if (prefs::pickerTick(st)) repintar = true;
+    }
     /* (1.98) the MAKO FG offer while its installation runs: its bar and how it ended, four times per second */
     if (st.makoOffer.on && st.makoOffer.phase == Hud::State::MakoOffer::Downloading && reloj() - makoLooked >= 0.25) {
       makoLooked = reloj();
@@ -2796,6 +2858,29 @@ int cmdAjustes(int argc, char **argv) {
         }
       }
     }
+    /* (2.7.5) the desktop's page with Full 3D mode on this screen: the Full 3D viewer is underneath and paints the preview
+       with its line, as a game's viewer does (Rodolfo: «que haya un menú de efectos con preview ya funcionando en el
+       escritorio, por lo mismo de que ya corre el neural»). Its left side is the desktop as it is captured and its right
+       side has the neural pass; the triggers and the mouse move the line. The hub file is read once a second */
+    {
+      static double full3dLooked = -10.0;
+      static bool full3dHere = false;
+      if (reloj() - full3dLooked >= 1.0) {
+        full3dLooked = reloj();
+        const auto hubNow = ajuste::leerEstadoHub();
+        const auto session = hubNow.find("sesion");
+        const auto output = hubNow.find("runtime_output");
+        full3dHere = session != hubNow.end() && session->second == "full3d" && output != hubNow.end() && output->second == ov.connector();
+      }
+      const bool live = viewerUnderPanel || (prefs::desktopEffectsPage() && full3dHere);
+      if (live != st.vistaEnVivo) {
+        st.vistaEnVivo = live;
+        std::printf("[settings] desktop effects preview %s\n", live ? "on the Full 3D viewer" : "off");
+        std::fflush(stdout);
+        rellenar();
+        repintar = true;
+      }
+    }
     /* (v1.25) ShaderBeam's debug view, from the panel (Rodolfo: «dentro del menu la que abre tampoco es muy funcional»: the
        whole panel covered it, and with the effects preview it was not seen either, as that one does not carry the beam). In
        «Otros efectos», with ShaderBeam and its debug view on and a session underneath, the panel goes to its column (only
@@ -2827,6 +2912,37 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       }
     }
+    /* (2.7.5) above the preview line's signs, what it costs now (Rodolfo: «que se vean los FPS en la vista previa»): the frames per second
+       the viewer takes from the game or the video (its `cuadro_fps` in `estado`) and, when the viewer's neural pass acts on them, its time
+       on the card. Twice a second, only while the line is up */
+    {
+      static double looked = -10.0;
+      const bool lineUp = st.vistaEfectos && st.vistaEnVivo && !st.vistaHaz;
+      if (!lineUp && !st.vistaMedida.empty()) st.vistaMedida.clear(), repintar = true;
+      if (lineUp && reloj() - looked >= 0.5) {
+        looked = reloj();
+        std::string said;
+        const auto viewer = ajuste::leerEstado();
+        int mode = 0, measured = 0;
+        float game = 0.0f, layer = 0.0f, real = 0.0f;
+        if (const auto it = viewer.find("cuadro_fps");
+            it != viewer.end() && std::sscanf(it->second.c_str(), "%d %f %f %d %f", &mode, &game, &layer, &measured, &real) == 5) {
+          const float fps = mode > 0 && game > 0.5f ? game : real;
+          if (fps > 0.5f) said = idioma::trf("{} cuadros/s", {std::to_string((int)std::lround(fps))});
+        }
+        const neuralviewer::Status nv = neuralviewer::statusNow();
+        if (nv.found && nv.enabled && nv.network == "ready" && nv.networkMs > 0.0 && nv.lastRan >= 0.0 && nv.lastRan < 2.0) {
+          char ms[32];
+          std::snprintf(ms, sizeof ms, "%.1f", nv.networkMs);
+          for (char &c : ms)
+            if (c == '.') c = idioma::decimal();
+          said += (said.empty() ? "" : " · ") + idioma::trf("modelo {} ms", {std::string(ms)});
+        } else if (nv.found && nv.enabled && (nv.network == "failed" || nv.network == "unavailable")) {
+          said += (said.empty() ? "" : " · ") + std::string(idioma::tr("Renderizado neuronal apagado"));
+        }
+        if (said != st.vistaMedida) st.vistaMedida = said, repintar = true;
+      }
+    }
     /* (v1.18) the effects preview: what the last drawing left (where the game goes and the line), to the viewer, on
        changing and every second; unticked, it is released and the viewer runs nothing for it */
     {
@@ -2850,6 +2966,9 @@ int cmdAjustes(int argc, char **argv) {
         else if (!publicado.empty()) efectos::soltarVista();
         publicado = b, cuando = reloj();
       }
+      /* (2.7.0) and the same line to the neural rendering inside the game (prefs::neuralPreviewLine): where it is in the game's
+         picture, which the viewer paints over that whole rectangle (a game as wide as its screen) */
+      prefs::neuralPreviewLine(hay && modoV == 0 && st.pestana == 5 && w > 0.0f, w > 0.0f ? std::clamp((c - x) / w, 0.0f, 1.0f) : 0.5f);
     }
     /* (2.2) Efectos and Fondos live in the column on the left, with their preview always on in the rest of the screen (Rodolfo: «find a way for
        the preview to be on by default there and integrated to the other options, like the options being moved to the left side and a back
@@ -2886,6 +3005,24 @@ int cmdAjustes(int argc, char **argv) {
       repintar = true;
     }
     prefs::saverPreview(st.vistaFondos);
+    /* (2.7.3) the hand-over between Neural Forge and SpatialHub's renderer ended (it runs on a thread of its own): its result, and the rows again */
+    {
+      std::string handed;
+      if (prefs::takeNeuralNotice(&handed)) {
+        st.pie = handed;
+        rellenar();
+        repintar = true;
+      }
+    }
+    /* (2.7.5) the neural models program: an import, a download or a removal that ended, and the list read while «MODELOS» is open */
+    {
+      std::string told;
+      if (prefs::neuralModelsTick(st.pestana == 5, &told)) {
+        if (!told.empty()) st.pie = told;
+        rellenar();
+        repintar = true;
+      }
+    }
     /* (v1.18) Efectos, every second: that of the public sources being checked or downloaded apart */
     if (st.pestana == 5 && reloj() - miradaRend >= 1.0) {
       static std::string firmaEfx;
@@ -3019,6 +3156,7 @@ int cmdAjustes(int argc, char **argv) {
   const double t0Cierre = reloj();
   if (padHere) foldGuide();
   if (previewMoved) savePreviewSplit();
+  prefs::neuralPreviewLine(false, 0.5f);   /* (2.7.0) what the preview's line put in the game goes with the panel */
   if (backToContent || st.vistaProfundidad) {
     std::map<std::string, std::string> orders;
     if (backToContent) orders["capa"] = "ocultar";

@@ -102,7 +102,40 @@ fi
     def test_duplicate(self):
         path = self.paths[0]
         shutil.copy(path, path.with_name("duplicate.pkg.tar.zst"))
-        self.verify(error="one package")
+        self.verify(error="expected the package")
+
+    def add_workshop(self, index):
+        package = self.paths[index]
+        path = package.with_name(package.name.replace("spatialhub-", "spatialhub-workshop-", 1))
+        path.write_bytes(path.name.encode())
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        path.with_name(path.name + ".sha256").write_text(f"{digest}  {path.name}\n")
+        return path
+
+    def test_workshop_packages(self):
+        workshops = [self.add_workshop(0), self.add_workshop(3)]
+        manifest = self.verify()
+        names = [p["name"] for p in manifest["packages"]]
+        self.assertEqual(len(names), len(NAMES) + 2)
+        for path in workshops:
+            self.assertIn(path.name, names)
+        self.assertEqual({p["package"] for p in manifest["packages"]}, {"spatialhub", "spatialhub-workshop"})
+
+    def test_workshop_without_core(self):
+        self.add_workshop(5)
+        self.paths[5].unlink()
+        self.paths[5].with_name(self.paths[5].name + ".sha256").unlink()
+        self.verify(error="spatialhub package is missing")
+
+    def test_workshop_of_another_distribution(self):
+        workshop = self.add_workshop(4)
+        other = workshop.with_name(workshop.name.replace("ubuntu-26.04", "ubuntu-24.04"))
+        workshop.rename(other)
+        checksum = workshop.with_name(workshop.name + ".sha256")
+        digest = hashlib.sha256(other.read_bytes()).hexdigest()
+        checksum.unlink()
+        other.with_name(other.name + ".sha256").write_text(f"{digest}  {other.name}\n")
+        self.verify(error="unexpected package name")
 
     def test_wrong_full_sha_with_same_prefix(self):
         self.run_info["head_sha"] = self.sha[:12] + "0" * 28
@@ -116,7 +149,7 @@ fi
 
     def test_missing_package(self):
         self.paths[0].unlink()
-        self.verify(error="one package")
+        self.verify(error="expected the package")
 
     def test_wrong_checksum_filename(self):
         checksum = self.paths[2].with_name(self.paths[2].name + ".sha256")

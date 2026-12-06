@@ -15,6 +15,17 @@ std::string toHexUpper(const std::vector<uint8_t> &v);
 
 /* Reads a small file (sysfs, config) into a string. False if it does not exist. */
 bool readSmallFile(const std::string &path, std::string &out);
+/* The whole file as text; empty if it is missing or cannot be read. */
+std::string readFileText(const std::string &path);
+/* An environment variable's value; empty if it is not set. */
+std::string envText(const char *name);
+/* `s` in single quotes for /bin/sh, with any single quote inside escaped. */
+std::string shellQuoted(const std::string &s);
+/* The full path of an executable regular file called `cmd` in $PATH (/usr/local/bin:/usr/bin:/bin without one); empty if
+   there is none. Empty $PATH entries are skipped. */
+std::string findInPath(const char *cmd);
+/* CLOCK_MONOTONIC in seconds. */
+double monotonicSeconds();
 
 namespace hubidentity {
 inline constexpr char kProductName[] = "SpatialHub";
@@ -72,9 +83,6 @@ int migrarDatosDeViejoNombre();
    (ODYSSEY3D_...), for the usual shortcuts and scripts. */
 const char *entornoOdyssey(const char *nombre);
 
-/* Preference of the 2D to 3D converter's network, saved in ~/.config/spatialhub/red-elegida:
-   1 = Samsung's network (mde_*.onnx), 2 = the native one (depth_anything_v2_small.onnx).
-   leerRedPreferida() returns 0 if none has been chosen yet. */
 std::string rutaConfigOdyssey(const char *nombre);
 /* A path inside ~/.local/state/odysseyvk: what is happening right now (the panel's snapshot, the signal that we hand the
    screen over on purpose), what was measured or downloaded, logs and locks. Never something the user chose: the uninstaller
@@ -89,7 +97,8 @@ std::string rutaAjusteOdyssey(const char *nombre);
 const std::vector<const char *> &settingsOnceInState();
 /* takes all of them over at once, for whoever is about to delete the state folder; returns the ones that are still only there */
 std::vector<std::string> moveSettingsToConfig();
-int leerRedPreferida();
+/* Preference of the 2D to 3D converter's network, saved in ~/.config/spatialhub/red-elegida:
+   1 = Samsung's network (mde_*.onnx), 2 = the native one (depth_anything_v2_small.onnx). Nothing reads it back any more. */
 void grabarRedPreferida(int red);
 /* Path by convention of the native network (the one tools/descargar-modelo.sh downloads). */
 /* Which button (1 or 2) an .onnx belongs to by its name: the networks Samsung's program brought are mde_... or Disp_...;
@@ -119,10 +128,7 @@ std::string nombrePciIds(const std::string &fabricante, const std::string &model
 /* (v1.18) the PCI address of the card that gives a DRM output («DP-4» → «0000:01:00.0»). In sysfs the connector's `device`
    (card2-DP-4/device) is the DRM card, not the PCI one: the PCI one is card2/device's. Empty if it is not there */
 std::string pciDeConector(const std::string &conector);
-/* (v1.18) the computer's boot card (`boot_vga`), by its PCI address; empty if not known. (2.6.20) It is NOT always the
-   compositor's card: KWin breaks ties by PCI path and keeps the card it started on. For that, compositorcard::compositorCard()
-   (compositor_card.h), which asks the compositor and only falls back to this */
-std::string pciPrincipal();
+/* the boot card and the 3D display's card: gpus.h */
 /* (v1.18) the connected output whose EDID carries `texto` («G90XF»: the 3D monitor), or empty */
 std::string conectorConEdid(const std::string &texto);
 /* (v1.16) a video network (Video Depth Anything): it carries «video» in the file's name. It looks at 32 frames at a time,

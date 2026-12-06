@@ -11,13 +11,14 @@ import sys
 
 from PIL import Image
 
-ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # also under python3 -I
+from scenes_dir import scenes_dir   # (2.8.2) the plugins repository's backgrounds/scenes
 PARTS = ["toaster", "toaster_base", "toaster_handle", "toaster_handle2", "toaster_jet", "toaster_knob", "toaster_slots", "toaster_wing", "toast", "toast2"]
 
 
 def main():
     here = sys.argv[1]
-    notice = open(os.path.join(ROOT, "screensavers", "COPYING.toasters"), encoding="utf-8").read()
+    notice = open(os.path.join(scenes_dir(), "COPYING.toasters"), encoding="utf-8").read()
     parts, verts = [], []
     for name in PARTS:
         text = open(os.path.join(here, name + ".c"), encoding="utf-8").read()
@@ -37,7 +38,7 @@ def main():
     out += struct.pack("<I", len(pictures))
     for p in pictures:
         out += struct.pack("<II", *p.size) + p.tobytes()
-    path = os.path.join(ROOT, "screensavers", "2", "toast.mesh")
+    path = os.path.join(scenes_dir(), "2", "toast.mesh")
     open(path, "wb").write(out)
     print(path, len(out), "bytes")
 

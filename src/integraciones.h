@@ -100,9 +100,8 @@ bool guardar(const Estado &e, std::string *err = nullptr);
 Ajustes efectivo(const Estado &e, const std::string &appid);
 /* (v1.25) the same, with ENABLE_MAKO decided here and not by its switch, which is no longer seen in the panel (see
    linea()): without gamescope, set (with MAKO installed); with gamescope, only if that game has its frame generation on
-   (`makoGenera`: its MAKO profile). It is what goes to linea() */
+   (its MAKO profile). It is what goes to linea() */
 Ajustes paraLinea(const Estado &e, const std::string &appid);
-bool makoGenera(const Estado &e, const std::string &appid);
 /* (2.6.17) what launch_decision.h is asked with, for the line and for the launcher alike:
      - `generatorOf`: who generates that game's frames, from what is kept of it (Weft's choice, MAKO's profile);
      - `wsiSaid`: what the game's own variables («Otros parámetros», and what its Steam line carries before gamescope) say
@@ -113,6 +112,10 @@ inline constexpr const char *kGeneratorKey = ".generator";
 launchdecision::Generator generatorOf(const Estado &e, const std::string &appid);
 launchdecision::Said wsiSaid(const Ajustes &a);
 launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, launchdecision::Generator generator);
+/* (2.6.32) the game's own words that send it through gamescope's Xwayland (launchdecision::forcesXwayland) in «Otros parámetros»
+   and before gamescope, when Weft or Neural Forge overrule them (launchdecision::decide, ownXwaylandIgnored); empty otherwise.
+   The generator is the one in `kGeneratorKey` (paraLinea). They are left out of the line, never out of what is kept */
+std::vector<std::string> ignoredXwaylandWords(const Ajustes &a);
 /* (2.6.20) where a game's ReShade effects run, the `efectos_juego` key (0 the viewer, the default; 1 inside the game), and the
    layer that takes them there (launch_decision.h, effectsLayer):
      - `rutaCapaEfectos`: the config SpatialHub writes for the layer, ~/.config/spatialhub/effects/layer/APPID.conf;
@@ -277,7 +280,7 @@ struct TarjetaJuego {
 /* the discrete ones (NVIDIA and AMD without the processor's), the 3D monitor's first. `juego_tarjeta` empty = the default
    one; the variables are only written for another */
 const std::vector<TarjetaJuego> &tarjetasParaJuego();
-/* (2.6.12) the game's card: always the one that shows the image, the current monitor's (pciPrincipal: SpatialHub's display,
+/* (2.6.12) the game's card: always the one that shows the image, the current monitor's (gpus::displayCard3d: SpatialHub's display,
    else the 3D monitor by its EDID, else the boot card), whatever `juego_tarjeta` says. Empty when none is known */
 std::string pciJuego();
 /* (2.6.20) the computer's cards as the Offload section counts them (offload.h): each one's link (the lesser of the card and

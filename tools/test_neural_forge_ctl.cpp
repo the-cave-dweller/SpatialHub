@@ -67,6 +67,23 @@ int main() {
       return s;
     };
     using nfctl::Acting;
+    // (2.7.0) Neural Forge paints its compare only where it pastes its edit over the presented frame (measured in Raji: the header)
+    {
+      const auto composing = [](const char *state, const char *up) {
+        nfctl::Status s = nfctl::parseStatus(std::string("# live status\nlayer_frames=5120\npreupscale_state=") + state + "\n" + up + "# settings\nenabled=1\nplacement=3\n");
+        s.alive = true;
+        return nfctl::nowOf(s);
+      };
+      require(!nfctl::comparePaints(composing("2 (holding before the upscaler)", "layer_composition_up=0\n")) &&
+                  !nfctl::comparePaints(composing("3 (holding after DLSS)", "layer_composition_up=0\n")),
+              "a hold before or after DLSS: no compare to see");
+      require(nfctl::comparePaints(composing("0 (off)", "layer_composition_up=1\n")) && nfctl::comparePaints(composing("0 (off)", "")),
+              "the finished frame, composing (or a status that does not say): its compare is painted");
+      require(!nfctl::comparePaints(composing("5 (DLSS input identified, not holding)", "layer_composition_up=0\n")) && !nfctl::comparePaints(nfctl::Now()),
+              "the finished frame chosen where the layer does not compose (a 10-bit SDR swapchain), or no game: nothing painted");
+      require(nfctl::linePlace(0.4f) == "0.4" && nfctl::linePlace(0.6251f) == "0.625" && nfctl::linePlace(7.0f) == "1" && nfctl::linePlace(-1.0f) == "0",
+              "the line's place as it is sent, in half hundredths");
+    }
     require(nfctl::nowOf(told("2 (holding before the upscaler)", "", "enabled=1\nplacement=1\n", false)).acting == Acting::NoGame &&
                 nfctl::nowOf(nfctl::Status()).acting == Acting::NoGame, "a closed game's values are not «now»");
     require(nfctl::nowOf(told("2 (holding before the upscaler)", "", "enabled=1\nplacement=0\n")).acting == Acting::BeforeDlss &&
@@ -139,8 +156,79 @@ int main() {
       require(!now.alive && nfctl::nowOf(now).acting == nfctl::Acting::NoGame, "one look does not say a game is there");
       const nfctl::Status next = nfctl::status(0.0);
       require(next.alive && nfctl::nowOf(next).acting == nfctl::Acting::BeforeDlss && nfctl::nowOf(next).placement == 1, "a second one does: a game, before DLSS");
+      // (2.6.31) the switch and the Placement, for all games and as a game's own, and the game that runs
+      const std::string log = std::getenv("NFCTL_FIXTURE"), scope = std::getenv("NFCTL_SCOPE");
+      const auto sent = [&] {
+        const std::string all = nfctl::fileText(log);
+        std::ofstream(log, std::ios::trunc);
+        return all;
+      };
+      const auto channel = [&](const char *name) {
+        const nfctl::Status s = nfctl::status(0.0);
+        const auto it = s.settings.find(name);
+        return it == s.settings.end() ? std::string() : it->second;
+      };
+      sent();
+      nfctl::Done done = nfctl::change("", "enabled", "0", false);
+      require(done.ok && !done.live && !done.liveOnly && sent() == "shmctl set enabled 0\n" && nfctl::saved("").value("enabled") == "0" && channel("enabled") == "0",
+              "the switch off for all games: one order, saved and in the channel");
+      done = nfctl::change("", "enabled", "1", true);
+      require(done.ok && done.live && sent() == "shmctl set enabled 1\n" && nfctl::saved("").value("enabled") == "1", "and on again, with a game running: live");
+      done = nfctl::change("", "placement", "upscaled", true);
+      require(done.ok && nfctl::placementOf(nfctl::saved("").value("placement")) == 2 && nfctl::placementOf(channel("placement")) == 2 &&
+                  sent() == "shmctl set placement upscaled\n", "the Placement for all games: there and back");
+      require(nfctl::change("", "placement", "auto", true).ok && nfctl::saved("").value("placement") == "0" && sent() == "shmctl set placement auto\n",
+              "and back to Auto");
+      // an empty value never reaches the command line, and an empty game is «all games», not an empty argument
+      done = nfctl::change("", "placement", "", true);
+      require(!done.ok && !done.why.empty() && sent().empty() && !nfctl::change("730390", "enabled", "", true).ok && sent().empty() &&
+                  !nfctl::change("", "", "1", true).ok && sent().empty(), "nothing is sent with an empty name or value");
+      // a game opened without settings of its own runs on everybody's channel: its own change is saved, Neural Forge leaves the
+      // channel alone, and the value goes to the channel by itself, without config.ini (which is everybody's)
+      done = nfctl::change("730390", "enabled", "0", true);
+      require(done.ok && done.live && done.liveOnly && sent() == "game-settings set 730390 enabled 0\nalone: shmctl set enabled 0\n",
+              "a game's own switch, with that game running: saved, then the channel alone");
+      require(nfctl::saved("730390").own("enabled") && nfctl::saved("730390").value("enabled") == "0" && nfctl::saved("").value("enabled") == "1" &&
+                  channel("enabled") == "0", "the game's own is off, everybody's still on, and the game that runs has it off");
+      require(nfctl::overrides().count("enabled") == 1 && nfctl::overrides().at("enabled").all == "1" && nfctl::overrides().at("enabled").live == "0" &&
+                  nfctl::overrides().at("enabled").game == "730390", "what was put in the channel alone is remembered");
+      // a change for all games saves the whole channel: the game's value comes off first and goes back afterwards
+      done = nfctl::change("", "placement", "before", true);
+      // (first Neural Forge is given the game's own value once more: its answer says whether the channel is that game's own)
+      require(done.ok && sent() == "game-settings set 730390 enabled 0\nshmctl set enabled 1\nshmctl set placement before\nalone: shmctl set enabled 0\n",
+              "around a change for all games the game's value is off the channel");
+      require(nfctl::saved("").value("enabled") == "1" && nfctl::saved("").value("placement") == "1" && channel("enabled") == "0" && channel("placement") == "1",
+              "everybody's switch is still on in config.ini, and the game that runs keeps its own");
+      // the same page without that game running: only saved, and said so
+      done = nfctl::change("1091500", "enabled", "0", false);
+      require(done.ok && !done.live && sent() == "game-settings set 1091500 enabled 0\n", "another game's own switch: saved for its next start");
+      // back on in the game's page: equal to everybody's, so Neural Forge removes the game's own, and the channel follows
+      done = nfctl::change("730390", "enabled", "1", true);
+      require(done.ok && done.live && !nfctl::saved("730390").own("enabled") && channel("enabled") == "1" && nfctl::overrides().empty() &&
+                  sent() == "game-settings set 730390 enabled 1\nalone: shmctl set enabled 1\n", "the game's switch back on: nothing of its own left, nothing to remember");
+      // the game closed with its value still in the channel: a change for all games takes it off, and it does not go back
+      require(nfctl::change("730390", "enabled", "0", true).liveOnly && !sent().empty(), "off again in the game's page");
+      done = nfctl::change("", "style", "2", false);
+      require(done.ok && sent() == "game-settings set 730390 enabled 0\nshmctl set enabled 1\nshmctl set style 2\n" && channel("enabled") == "1" && nfctl::saved("").value("enabled") == "1" &&
+                  nfctl::overrides().empty(), "with no game running the channel goes back to everybody's");
+      // the game opened again with that setting as its own: the channel holds the game's settings, Neural Forge applies its
+      // own changes itself, and what is there is not ours to take off
+      require(nfctl::change("730390", "enabled", "0", true).liveOnly && nfctl::overrides().count("enabled") == 1 && !sent().empty(), "remembered once more");
+      std::ofstream(scope) << "730390";
+      done = nfctl::change("", "style", "1", true);
+      require(done.ok && sent() == "game-settings set 730390 enabled 0\nshmctl set style 1\n" && channel("enabled") == "0" && nfctl::overrides().empty(),
+              "a channel that is the game's own: asked of Neural Forge, and left as it is");
+      done = nfctl::change("730390", "hold_frame", "1", true);
+      require(done.ok && done.live && !done.liveOnly && sent() == "game-settings set 730390 hold_frame 1\n" && channel("hold_frame") == "1",
+              "and there a game's own change is live by Neural Forge itself: nothing else is sent");
+      std::remove(scope.c_str());
+      require(nfctl::channelOf("binaries=\n shm = /run/user/1000/nf.bin \nset_x=1\n").empty() && nfctl::channelOf("shm=/tmp/a b/shm.bin\n") == "/tmp/a b/shm.bin" &&
+                  nfctl::channelOf("shm=\n").empty(), "the channel the user's config.ini names");
+      require(nfctl::sameValue("placement", "1", "before") && !nfctl::sameValue("placement", "2", "before") && nfctl::sameValue("intensity", "1.30", "1.3") &&
+                  !nfctl::sameValue("enabled", "0", "1") && nfctl::sameValue("pass2_placement", "3", "present") && nfctl::valueWord("placement", "2") == "upscaled" &&
+                  nfctl::valueWord("enabled", "0") == "0", "values as the files, the status and `set` say them");
       require(setenv("ODYSSEYVK_NEURAL_FORGE_CLI", "-", 1) == 0 && nfctl::cli().empty() && !nfctl::set("", "enabled", "1", &why) &&
-                  !nfctl::status(0.0).channel, "not installed: nothing runs");
+                  !nfctl::status(0.0).channel && !nfctl::change("", "enabled", "1", true).ok, "not installed: nothing runs");
     }
     // Neural Forge's own command line, in a home and a channel of this test's (tools/test_neural_forge_real.sh): what the menu
     // sends is taken, what it writes is read back, and its status has the fields nowOf() reads. No game runs: nothing is «now»
@@ -168,6 +256,37 @@ int main() {
               "the channel holds everybody's Placement, and nothing is held");
       const nfctl::Against vs = nfctl::against(1, nfctl::nowOf(second));
       require(!vs.otherSettings && !vs.moved && !vs.resolved, "and without a game nothing is said against the page's choice");
+      // (2.6.31) the switch and the Placement there and back, as the menu sends them (nfctl::change)
+      const auto channel = [&](const char *name) {
+        const nfctl::Status s = nfctl::status(0.0);
+        const auto it = s.settings.find(name);
+        return it == s.settings.end() ? std::string() : it->second;
+      };
+      const std::string everybody = nfctl::configDir() + "/config.ini";
+      nfctl::Done done = nfctl::change("", "enabled", "0", false);
+      require(done.ok && nfctl::saved("").value("enabled") == "0" && channel("enabled") == "0", "the switch off for all games, saved and in the channel: " + done.why);
+      done = nfctl::change("", "enabled", "1", false);
+      require(done.ok && nfctl::saved("").value("enabled") == "1" && channel("enabled") == "1", "and on again: " + done.why);
+      require(nfctl::change("", "placement", "before", false).ok && nfctl::saved("").value("placement") == "1" && channel("placement") == "1",
+              "the Placement before DLSS for all games");
+      require(nfctl::change("", "placement", "auto", false).ok && nfctl::saved("").value("placement") == "0" && channel("placement") == "0", "and Auto again");
+      const std::string before = nfctl::fileText(everybody);
+      done = nfctl::change("", "placement", "", false);
+      require(!done.ok && nfctl::fileText(everybody) == before && channel("placement") == "0", "an empty value is not sent, and nothing changes");
+      // a game's own switch with the channel holding everybody's settings (no game put its own there): Neural Forge saves it
+      // and leaves the channel alone, so it goes to the channel by itself, and config.ini is not written
+      done = nfctl::change("730390", "enabled", "0", true);
+      require(done.ok && done.live && done.liveOnly, "a game's own switch, that game taken as running: " + done.why);
+      require(nfctl::saved("730390").own("enabled") && nfctl::saved("730390").value("enabled") == "0", "games.ini has it as the game's own");
+      require(channel("enabled") == "0", "the channel has it: the game that runs would take it now");
+      require(nfctl::fileText(everybody) == before && nfctl::saved("").value("enabled") == "1", "and everybody's config.ini was not written");
+      // a change for all games afterwards does not carry the game's value into config.ini; with no game running it leaves the channel
+      done = nfctl::change("", "placement", "upscaled", false);
+      require(done.ok && nfctl::saved("").value("enabled") == "1" && nfctl::saved("").value("placement") == "2" && channel("enabled") == "1" &&
+                  channel("placement") == "2" && nfctl::overrides().empty(), "everybody's switch stays on after a change for all games");
+      require(nfctl::saved("730390").value("enabled") == "0", "and the game keeps its own for its next start");
+      done = nfctl::change("730390", "enabled", "1", false);
+      require(done.ok && !nfctl::saved("730390").own("enabled"), "on again in the game's page: equal to everybody's, so nothing of its own is left");
       if (const char *layer = std::getenv("NFCTL_REAL_LAYER")) {
         const launchdecision::NfLayer l = nfctl::layerIn(nfctl::fileText(layer));
         require(l.known && l.offload, std::string("the installed layer is Neural Forge's and has a second card: ") + layer);

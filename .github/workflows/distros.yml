@@ -38,9 +38,9 @@ jobs:
 
       - uses: actions/checkout@v7
 
-      - name: Dependencies (install.sh --solo-dependencias)
+      - name: Dependencies (install.sh --deps-only)
         shell: bash
-        run: ODYSSEYVK_SUDO= bash install.sh --solo-dependencias
+        run: ODYSSEYVK_SUDO= bash install.sh --deps-only
 
       - name: Configure
         shell: bash
@@ -131,10 +131,18 @@ jobs:
               *.pkg.tar.zst) tar --zstd -tf "$package" > "$listing" ;;
               *) continue ;;
             esac
-            for command in spatialhub spatialhub-panel spatialhub-workshop odysseyvk; do
+            case "${package##*/}" in
+              spatialhub-workshop-*)
+                # The Qt workshop package holds the workshop and nothing else under bin.
+                grep -Eq "^(\./|/)?usr/bin/spatialhub-workshop$" "$listing"
+                ! grep -Eq "^(\./|/)?usr/bin/spatialhub$" "$listing"
+                continue ;;
+            esac
+            for command in spatialhub spatialhub-panel odysseyvk; do
               grep -Eq "^(\./|/)?usr/bin/$command$" "$listing"
             done
-            for command in odysseyvk-panel odysseyvk-ajustes; do
+            # The core must not carry the workshop, or qt6-base would be a dependency again.
+            for command in spatialhub-workshop odysseyvk-panel odysseyvk-ajustes; do
               ! grep -Eq "^(\./|/)?usr/bin/$command$" "$listing"
             done
             for entry in spatialhub odysseyvk; do
@@ -142,6 +150,7 @@ jobs:
             done
             grep -Eq '^(\./|/)?usr/share/icons/hicolor/256x256/apps/spatialhub\.png$' "$listing"
           done
+          test -n "$(ls native-packages/spatialhub-workshop-* 2>/dev/null)"
 
       - uses: actions/upload-artifact@v7
         with:

@@ -1,5 +1,6 @@
 /* integraciones.cpp — see integraciones.h */
 #include "integraciones.h"
+#include "gpus.h"
 
 #include "anticheat.h"
 #include "game_command.h"
@@ -20,6 +21,8 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <iomanip>
+#include <mutex>
+#include <set>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -511,21 +514,17 @@ Ajustes efectivo(const Estado &e, const std::string &appid) {
 
 std::string sinCapa(const std::string &appid) { return appid.empty() ? std::string() : anticheat::deJuego(appid); }
 
-/* (v1.25) see integraciones.h and linea() */
-bool makoGenera(const Estado &e, const std::string &appid) {
-  if (appid.empty() || !mako::instalado()) return false;
-  const std::string exe = mako::exeDeJuego(appid, exeDe(e, appid));
-  if (exe.empty()) return false;
-  const mako::Perfil p = mako::leer(exe);
-  return p.existe && p.puesta;
-}
 launchdecision::Generator generatorOf(const Estado &e, const std::string &appid) {
   if (appid.empty()) return launchdecision::Generator::None;
+  /* (2.7.5) a game with an executable and no Weft line of its own: Weft in x0, unless MAKO generates in it (weft_profile.h, rules).
+     One never seen running has no executable yet: its line is written as before, and the launcher, which finds the executable
+     in the command, decides the game's environment at its first launch all the same */
   const std::string exe = mako::exeDeJuego(appid, exeDe(e, appid));
   if (exe.empty()) return launchdecision::Generator::None;
   const bool installed = mako::instalado();
   const mako::Perfil p = installed ? mako::leer(exe) : mako::Perfil{};
-  return launchdecision::generatorOf(weftprofile::of(exe).selected, installed, p.existe && p.puesta, p.modelo == "lossless-scaling");
+  const bool makoGenerates = installed && p.existe && p.puesta;
+  return launchdecision::generatorOf(weftprofile::rules(weftprofile::of(exe), makoGenerates), installed, makoGenerates, p.modelo == "lossless-scaling");
 }
 launchdecision::Said wsiSaid(const Ajustes &a) {
   launchdecision::Said said = launchdecision::Said::Nothing;
@@ -552,6 +551,46 @@ launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, la
   in.said = in.insideGamescope ? wsiSaid(a) : launchdecision::Said::Nothing;
   return in;
 }
+namespace {
+/* the assignment words of `text` that send the game through Xwayland (launchdecision::forcesXwayland), as written */
+std::vector<std::string> xwaylandWords(const std::string &text) {
+  std::vector<std::string> found;
+  std::vector<game_command::Word> words;
+  if (text.empty() || !game_command::split(text, words)) return found;
+  for (const auto &w : words) {
+    const size_t eq = w.value.find('=');
+    if (game_command::isAssignment(w.value) && launchdecision::forcesXwayland(w.value.substr(0, eq), w.value.substr(eq + 1)))
+      found.push_back(text.substr(w.begin, w.end - w.begin));
+  }
+  return found;
+}
+/* `text` without them, the other words as they were written */
+std::string withoutXwaylandWords(const std::string &text) {
+  std::vector<game_command::Word> words;
+  if (text.empty() || !game_command::split(text, words)) return text;
+  std::vector<std::string> kept;
+  bool dropped = false;
+  for (const auto &w : words) {
+    const size_t eq = w.value.find('=');
+    if (game_command::isAssignment(w.value) && launchdecision::forcesXwayland(w.value.substr(0, eq), w.value.substr(eq + 1))) dropped = true;
+    else kept.push_back(text.substr(w.begin, w.end - w.begin));
+  }
+  return dropped ? unir(kept) : text;
+}
+}  // namespace
+std::vector<std::string> ignoredXwaylandWords(const Ajustes &a) {
+  const auto on = [&](const char *k) { const auto it = a.find(k); return it != a.end() && it->second == "1"; };
+  if (!on("gamescope")) return {};
+  launchdecision::Input in;
+  in.generator = generatorIn(a), in.insideGamescope = true, in.hdrGamescope = on("hdr_gamescope"), in.neuralForge = on("neural_forge");
+  in.said = wsiSaid(a);
+  if (!launchdecision::decide(in).ownXwaylandIgnored) return {};
+  std::vector<std::string> found;
+  for (const char *key : {".steam_outer", "otros"})
+    if (const auto it = a.find(key); it != a.end())
+      for (std::string &w : xwaylandWords(it->second)) found.push_back(std::move(w));
+  return found;
+}
 launchdecision::NfInput nfInput(const Ajustes &a, bool secondPresent, int placement) {
   const auto is = [&](const char *k, const char *v) { const auto it = a.find(k); return it != a.end() && it->second == v; };
   launchdecision::NfInput in;
@@ -574,6 +613,15 @@ Ajustes paraLinea(const Estado &e, const std::string &appid) {
   a["mako"] = launchdecision::decide(launchInput(a, appid, generator)).makoLoaded ? "1" : "0";
   a[kGeneratorKey] = launchdecision::name(generator);
   addEffectsKeys(a, appid);
+  /* (2.6.32) what of the game's own is left out of its line (recipe), said once per game and process */
+  if (const std::vector<std::string> ignored = ignoredXwaylandWords(a); !ignored.empty()) {
+    static std::mutex m;
+    static std::set<std::string> told;
+    std::lock_guard<std::mutex> lock(m);
+    if (told.insert(appid).second)
+      std::fprintf(stderr, "[launch] Game %s: %s left out of its launch line: with %s it goes through gamescope's WSI layer, so that the mouse does not freeze its picture\n",
+                   appid.empty() ? "(everybody's)" : appid.c_str(), unir(ignored).c_str(), generator == launchdecision::Generator::Weft ? "Weft" : "Neural Forge");
+  }
   return a;
 }
 
@@ -844,8 +892,14 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
      and --hdr-enabled, 80 s without an error, with MAKO generating in HDR10 («gamescope_wsi=allowed; hdr_exposure=allowed»,
      «encoding=hdr10-pq-packed»), where without it it crashed after 13 s. The variable is the NVIDIA driver's: the others do
      not look at it */
-  const std::string otherVars = val("otros");
+  std::string otherVars = val("otros");
   const bool wsiGs = gs && gamescopeWsiPath(hdrGs, si("neural_forge"), generatorIn(a));
+  /* (2.6.32) with Weft or Neural Forge, the game's own way to Xwayland is left out of the line (launch_decision.h, decide):
+     there gamescope stops handing frames over while the mouse moves. What is kept in «Otros parámetros» is not touched */
+  if (gs && !ignoredXwaylandWords(a).empty()) {
+    otherVars = withoutXwaylandWords(otherVars);
+    r.steamOuter = withoutXwaylandWords(r.steamOuter);
+  }
   bool syncOverride = gs && outerSyncOverride(r.steamOuter, wsiGs);
   std::vector<game_command::Word> extra;
   if (game_command::split(otherVars, extra)) {
@@ -1187,6 +1241,13 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
   if (sinSync && !wsiGs) otrosVars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
   l.faltaWsi = enGamescope && !syncOverride && !outerSyncOverride(a[".steam_outer"], wsiGs);
   a["otros"] = unir(otrosVars);
+  /* (2.6.32) a line that still carries the game's own way to Xwayland where Weft or Neural Forge overrule it (ignoredXwaylandWords):
+     it is kept as the user's, and the line is written again without it */
+  if (enGamescope && !l.faltaWsi) {
+    Ajustes chk = a;
+    chk[kGeneratorKey] = launchdecision::name(generator);
+    if (!ignoredXwaylandWords(chk).empty()) l.faltaWsi = true;
+  }
   if (!enGamescope || explicitEnv || r == i) l.commandOffset = t[r].begin;
   const auto prefix = game_command::readPrefix(t, r, c);
   l.wrapped = !prefix.wrappers.empty();
@@ -1708,9 +1769,7 @@ const std::map<std::string, std::string> &exesNeuralForge() {
     }
   }
   if (cli.empty() || cli == "-") return exes;
-  std::string orden = "timeout 15 '";
-  for (char ch : cli) orden += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
-  orden += "' games 2>/dev/null";
+  const std::string orden = "timeout 15 " + shellQuoted(cli) + " games 2>/dev/null";
   std::string sal;
   if (runCapture(orden, sal) != 0) return exes;
   /* «   appid  on   name  (library)  target executable», e.g.
@@ -1765,8 +1824,8 @@ int genDe(const std::string &velocidad) {
   const double gts = std::atof(velocidad.c_str());
   return gts >= 60 ? 6 : gts >= 30 ? 5 : gts >= 15 ? 4 : gts >= 7 ? 3 : gts >= 4 ? 2 : gts > 0 ? 1 : 0;
 }
-/* the PCI address of the 3D monitor's card (see secundariaNf) */
-std::string pciPrincipal() {
+/* the card that drives SpatialHub's display: gpus::displayCard3d (gpus.h) */
+std::string displayCard3d() {
   namespace fs = std::filesystem;
   std::string salida;
   for (const auto &m : {ajuste::leerServeConf(), ajuste::leerEstadoHub()}) {
@@ -1801,7 +1860,7 @@ const std::vector<Grafica> &graficas() {
   static const std::vector<Grafica> v = [] {
     namespace fs = std::filesystem;
     std::vector<Grafica> todas;
-    const std::string principal = pciPrincipal();
+    const std::string principal = displayCard3d();
     const std::vector<TarjetaAmd> amd = tarjetasAmd();
     long amdGrande = 0;
     for (const TarjetaAmd &a : amd) amdGrande = std::max(amdGrande, a.totalMiB);
@@ -1852,7 +1911,7 @@ long enlace(int gen, int ancho) { return (long)ancho << std::max(0, gen); }
 std::string pciMonitor3d() {
   for (const Grafica &g : graficas())
     if (g.delMonitor) return g.pci;
-  return pciPrincipal();
+  return displayCard3d();
 }
 
 bool secundariaNf(Secundaria &fuera, const std::string &pciJuego) {
@@ -2730,3 +2789,5 @@ std::vector<Detectado> detect(ownlist::Kind k, const Estado &e) {
 }
 
 }  // namespace integ
+
+std::string gpus::displayCard3d() { return integ::displayCard3d(); }

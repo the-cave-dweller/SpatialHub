@@ -39,7 +39,7 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initi
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GLFW REQUIRED glfw3)
 pkg_check_modules(CRYPTO REQUIRED libcrypto)
-pkg_check_modules(MPV mpv)          # optional: SBS video playback
+pkg_check_modules(MPV mpv)          # optional: wallpaper and screen saver videos (headers only: libmpv is loaded at run time)
 pkg_check_modules(PNG libpng)      # optional: the panel's correction maps
 pkg_check_modules(FREETYPE freetype2)  # optional: font atlas for the interface
 pkg_check_modules(WAYLAND_CLIENT wayland-client)   # window watching / capture
@@ -111,6 +111,7 @@ set(SP_FILES
   "hud.frag|hudFragSpv"
   "cursor.frag|cursorFragSpv"
   "native_out.frag|nativeOutFragSpv"
+  "vista_colour.frag|vistaColourFragSpv"
   "mesh.vert|meshVertSpv"
   "mesh.frag|meshFragSpv"
   "card.vert|cardVertSpv"
@@ -143,13 +144,20 @@ foreach(entry ${SP_FILES})
     COMMENT "compilando shaders/${archivo} a SPIR-V")
   list(APPEND SP_GEN "${hdr}")
 endforeach()
-# (1.98) the screen savers that go inside the program: already compiled (tools/screensavers.py)
+# (2.8.0) where the screen savers' scenes are downloaded from: the folder that holds their ABI folders (<abi>/index). Empty: the plugins
+# repository's backgrounds/scenes (src/linux/screensavers.cpp, base())
+set(SPATIALHUB_SCENES_URL "" CACHE STRING "base URL of the downloadable screen-saver scenes")
+if(SPATIALHUB_SCENES_URL)
+  add_compile_definitions(SPATIALHUB_SCENES_URL="${SPATIALHUB_SCENES_URL}")
+endif()
+# (1.98) the screen savers that go inside the program: already compiled (tools/screensavers.py). (2.8.2) Their sources and the downloadable
+# scenes live in the plugins repository (backgrounds/scenes); only these six compiled ones stay here, in assets/scenes
 foreach(n bubbles snow stars lights ball recorded)
   set(hdr "${SP_DIR}/${n}_spv.h")
   add_custom_command(
     OUTPUT "${hdr}"
-    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/screensavers/2/${n}.spv -DNAME=${n}Spv -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
-    DEPENDS "${CMAKE_SOURCE_DIR}/screensavers/2/${n}.spv" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake")
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/assets/scenes/${n}.spv -DNAME=${n}Spv -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+    DEPENDS "${CMAKE_SOURCE_DIR}/assets/scenes/${n}.spv" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake")
   list(APPEND SP_GEN "${hdr}")
 endforeach()
 add_custom_target(shaders ALL DEPENDS ${SP_GEN})
@@ -339,13 +347,13 @@ add_executable(odysseyvk
   src/pngsave.cpp
   src/weave.cpp
   src/testsrc.cpp
-  src/mpvsrc.cpp
   src/wallvideo.cpp
   src/glimport.cpp
   src/viewer.cpp
   src/vkdev.cpp
   src/vkprobe.cpp
   src/vkweave.cpp
+  src/neural_stage.cpp
   src/scene_pass.cpp
   src/vkui.cpp
   src/video_previews.cpp
@@ -425,9 +433,11 @@ if(XKBCOMMON_FOUND)
   target_compile_definitions(odysseyvk PRIVATE HAVE_XKBCOMMON=1)
 endif()
 
+# (2.8.5) Not linked: src/wallvideo.cpp opens libmpv with dlopen on the first wallpaper or screen saver video, so the core
+# starts without it and its libraries, and `spatialhub play` runs the mpv player. mpv is an optional package.
 if(MPV_FOUND)
   target_include_directories(odysseyvk PRIVATE ${MPV_INCLUDE_DIRS})
-  target_link_libraries(odysseyvk PRIVATE ${MPV_LIBRARIES})
+  target_link_libraries(odysseyvk PRIVATE ${CMAKE_DL_LIBS})
   target_compile_definitions(odysseyvk PRIVATE HAVE_MPV=1)
 endif()
 if(FREETYPE_FOUND)
@@ -437,7 +447,7 @@ if(FREETYPE_FOUND)
 endif()
 
 if(OPENCV_FOUND)
-  target_sources(odysseyvk PRIVATE src/track.cpp src/trackfeed.cpp)
+  target_sources(odysseyvk PRIVATE src/track.cpp src/trackfeed.cpp src/face_watch.cpp)   # (2.7.9) face_watch: «Caras con detalle»
   target_include_directories(odysseyvk SYSTEM PRIVATE ${OPENCV_INCLUDE_DIRS})   # (v1.17) its warnings are not ours
   target_link_directories(odysseyvk PRIVATE ${OPENCV_LIBRARY_DIRS})
   target_link_libraries(odysseyvk PRIVATE opencv_objdetect opencv_dnn ${OPENCV_3D} opencv_imgcodecs opencv_imgproc opencv_photo opencv_core)
@@ -500,6 +510,8 @@ target_compile_options(VkLayer_odysseyvk_capa PRIVATE -Wno-missing-field-initial
 # ODYSSEYVK_COMPARTIR=0. Stack variables start at zero, so that none is ever read uninitialised
 target_compile_options(VkLayer_odysseyvk_capa PRIVATE -O2 -ftrivial-auto-var-init=zero)
 target_link_options(VkLayer_odysseyvk_capa PRIVATE -static-libstdc++ -static-libgcc -Wl,--no-undefined)
+# (2.6.31) the optional neural rendering plugin is a library the layer opens itself (capa/neural_hook.h): dlopen is in libdl before glibc 2.34
+target_link_libraries(VkLayer_odysseyvk_capa PRIVATE ${CMAKE_DL_LIBS})
 set(CAPA_RUTA ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa.so)
 configure_file(capa/VkLayer_odysseyvk_capa.json.in ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa.json @ONLY)
 # (v1.18) the counter of MAKO's frame generation (same library) and the meta-layer that puts it below MAKO

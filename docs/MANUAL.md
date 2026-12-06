@@ -113,7 +113,7 @@ output with its 4K mode.
 ```sh
 spatialhub doctor                       # diagnosis of hardware, permissions and panel
 spatialhub test                         # calibration pattern, fullscreen
-spatialhub play film_sbs.mkv            # plays a stereo video
+spatialhub play film.mkv                # mpv full screen on the 3D monitor; the service puts it in 3D
 spatialhub ctl lens auth                # only authenticate the lens
 spatialhub ctl scaler off               # only turn the scaler's 3D mode off
 spatialhub ctl panel status             # see the panel's modes (kscreen-doctor)
@@ -142,10 +142,16 @@ the screen.
 
 ### Video formats
 
-**Anything mpv plays** is played, with the left and the right view in the same frame:
+`spatialhub play FILE` hands the file to the **mpv** player (an optional package: without it the command says how to install it),
+full screen and without borders on the 3D monitor, and the service shows that window in 3D at once, as any video: no card, with the
+depth, relief and Weft settings of Videos. If the service is not running, the command starts it (with systemd or on its own). The
+command returns when mpv closes; it is also the «Open with» entry of the file manager (`odysseyvk-play.desktop`). **Anything mpv
+plays** is played:
 
-* `side-by-side` (by default) or `--tb` for top/bottom.
-* With GPU decoding (`hwdec=auto`, NVDEC on NVIDIA). *Known exception:* 10-bit VP9 with NVDEC hangs on some drivers; transcode to HEVC:
+* The viewer looks at the first seconds and decides: ordinary video, side-by-side or top/bottom. `--sbs` or `--tb` fix the format.
+  `--output OUTPUT` chooses another monitor.
+* HDR goes through to the compositor where mpv can (0.40 or later: `--vo=gpu-next --target-colorspace-hint=auto`).
+* With GPU decoding (`--hwdec auto-safe` by default, NVDEC on NVIDIA). *Known exception:* 10-bit VP9 with NVDEC hangs on some drivers; transcode to HEVC:
 
   ```sh
   ffmpeg -i input.webm -c:v hevc_nvenc -preset p5 -rc vbr -cq 21 -pix_fmt p010le -c:a copy output.mkv
@@ -309,11 +315,10 @@ putting noise in.
 | Configurable in Settings | lower / raise **3D Output** (−50…+50) |
 | `Ctrl+Shift+7` `8` | shrink / enlarge the pill (0.5× … 3×, useful when going from the desktop to 3D mode) |
 | `--ui-scale X` | start with the pill already at that size (`1` small, `2` large; by default 2 in 4K) |
-| `space`, `-`, `=`, `[`, `]` | pause, ±5 s, frame by frame (in `play`) |
 
 The keys go **by position**, with the names of the US keyboard (that is how GLFW gives them): on a Latin American keyboard `[` `]` are the
-two to the right of `P` and `;` `'` the two to the right of `L` (`ñ` and the one next to it). `spatialhub play` goes through OpenGL and there
-there is neither the fine step nor `b`: to calibrate, use `spatialhub test` or a session of the watcher's, which go through Vulkan.
+two to the right of `P` and `;` `'` the two to the right of `L` (`ñ` and the one next to it). In `spatialhub play` the video's
+keys (space, seek, frame by frame) are mpv's own; the weave's keys are the viewer's, as in any session of the watcher's.
 
 Each change prints a line with the current values; you can start from them with `--align`, `--pitch` and `--eye-x/--eye-y/--eye-z`, or leave
 them written in `serve.conf` (`fase`, `paso`, `filtro`; below, in “A service that starts with the session”).
@@ -458,8 +463,9 @@ Facetracking checkbox. The two buttons are disabled if there is no open viewer.
 The legacy mode is fully explained in `docs/metodo-legado.md`. In short: the weave is left with its **factory numbers** (only *3D Output* and *Rest
 plane* can be moved), no depth network nor 2D→3D converter is opened, the face is always measured with the two views of the monitor's camera
 (admitted reprojection error 40 px, as in the reference), and if the camera stops seeing the face the weave is dropped at 0.5 s and the lens turned
-off at 0.75 s. The pill is trimmed to what is needed (see *The interface*). It is also set with `spatialhub play --legacy`, with `ctl legacy` or with
-`legado = si` in `serve.conf`. **On the `--gl` path it is not implemented** (the flag is accepted and does nothing).
+off at 0.75 s. The pill is trimmed to what is needed (see *The interface*). It is also set with `ctl legacy` or with
+`legado = si` in `serve.conf`. **On the `--gl` path it is not implemented.** (`play --legacy` went to that path and did nothing; since 2.8.5
+`play` refuses it and says where to set the mode.)
 
 The window's checkbox and `ctl legacy` send the live order to the open viewer **and** write `legado` in `serve.conf` (what there was is left in
 `serve.conf.auterior`). Since v0.57 the watcher reads that line again right before launching a viewer, so the new mode is noticed in the next session
@@ -950,8 +956,7 @@ To look at the stream without opening anything on top: `spatialhub ctl capture-r
 ## Limitations and differences with macdissey-3d
 
 * Capturing **another application** is only possible through KDE's capture portal (`zkde_screencast_unstable_v1` + PipeWire), which is unstable between Plasma versions: if KWin changes the interface, `serve`
-  stops seeing the frames (`journalctl --user -u odysseyvk-serve` says so). The internal player (`play`, based on libmpv) is still the most direct path; for now mpv is drawn with OpenGL although its frame is
-  woven in Vulkan.
+  stops seeing the frames (`journalctl --user -u odysseyvk-serve` says so). `spatialhub play` goes through the same capture since 2.8.5: it opens mpv and the service captures its window.
 * The **eye tracking is active** if `serve.conf` says `rastreo = si` (the hub says so on starting: `rastreo activo (la camara IR sigue los ojos)`). The overlay's pill has said it since v0.54 without offering
   anything to click: the word `Facetracking` and next to it the two little pills `3D Studio` and `fallback`; the one feeding the tracking is tinted and with a dot, the other in grey. `3D Studio` is the
   monitor's built-in camera (USB `04e8:20d7`, “3D Stereo WebCam”: two views in a 1280x480 MJPG frame @ 60, the distance comes from the two views); `fallback` is the separate webcam, which measures the distance
@@ -1010,8 +1015,8 @@ spatialhub ctl pill status             # pill set or hidden; `ctl 3d status`, th
 spatialhub ctl capture-gl --out p.png  # a real capture of the window, to see the interface without looking at the screen
 spatialhub-workshop --test            # the window without a screen: networks with their mark, state, watcher, cameras and their view
 spatialhub ctl vkprobe                 # imports KWin's frame and draws it as it is in Vulkan
-spatialhub play clip.mp4 --windowed --no-panel --no-lens --no-scaler --dump chk
-                                      # keeps chk-trama.png and chk-origen.png and leaves
+spatialhub test --windowed --no-panel --no-lens --no-scaler --dump chk
+                                      # keeps chk-trama.png and chk-origen.png of the pattern and leaves
 ```
 
 `--dump` is useful to see the interlacing without the hardware: `chk-trama.png` is literally what is sent to the panel; seen up close the diagonal stripes have to be noticed (pitch 1.8 px with the nominal slant of 0.29).
@@ -1107,7 +1112,7 @@ If it shows 0 frames/s with the video playing, the one that stopped painting is 
 - **Do not use `widget.wayland.vsync.enabled = false`**: tried on this machine, it makes things worse (with the panel in 3D mode the browser itself went down to 0.4 f/s, with a layer or without it). The default value, `true`, is
   the one to leave.
 - **Chrome or Chromium**: start them with `--disable-gpu-vsync` (not tested on this machine).
-- **mpv, VLC, haruna, toc**: nothing has to be touched. Recommended to watch in 3D: `spatialhub play file.mp4` uses mpv and the stream holds (60-63 f/s with the hardware running).
+- **mpv, VLC, haruna, toc**: nothing has to be touched. Recommended to watch in 3D: `spatialhub play file.mp4` opens mpv and the stream holds (60-63 f/s with the hardware running).
 
 The second thing the browser does is **pause the video by itself** on changing the monitor's mode or on being covered: KWin's stream goes on arriving (51 f/s were measured) but the image does not advance. So as not to depend on
 hitting the player's pause button with the viewer on top, the viewer does it over MPRIS (Zen, Firefox and Chrome publish a player in the session):
@@ -1166,7 +1171,6 @@ src/ircam.*    UVC extension unit: IR illuminator (unit 3, selector 2)
 src/panel.*    the panel's mode/scale/rotation through kscreen-doctor (kept and restored)
 src/weave.*    interlacing shader + Dimenco oracle's analytical model
 src/testsrc.*  SBS calibration pattern (disparities, marks, RGB bars)
-src/mpvsrc.*   playing with libmpv's render API
 src/session.*  start/stop sequence of panel+lens+scaler, common keys, SBS pattern
 src/viewer.*   GLFW/Wayland window and drawing with **OpenGL** (`--gl`, the fallback path)
 src/vkview.*   GLFW/Wayland window and drawing with **Vulkan** (the normal path)

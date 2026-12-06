@@ -71,27 +71,36 @@ def make_manifest(directory, run_id, sha, version):
         if artifact.is_symlink() or not artifact.is_dir():
             raise ValueError(f"expected a directory for {artifact.name}")
         files = list(artifact.iterdir())
-        packages_only = [p for p in files if not p.name.endswith(".sha256")]
-        if len(packages_only) != 1 or len(files) != 2:
-            raise ValueError(f"{artifact.name}: expected one package and its checksum")
-        package = packages_only[0]
-        checksum = artifact / (package.name + ".sha256")
-        if any(p.is_symlink() or not p.is_file() for p in (package, checksum)):
-            raise ValueError(f"{artifact.name}: missing or invalid package/checksum")
-        pattern = (re.escape(f"spatialhub-{version}-{sha[:12]}-") + f"({distro_pattern})"
-                   + re.escape(f"-x86_64.{extension}"))
-        match = re.fullmatch(pattern, package.name)
-        if not match:
-            raise ValueError(f"{artifact.name}: unexpected package name {package.name}")
-        distro = match.group(1)
+        packages_only = sorted(p for p in files if not p.name.endswith(".sha256"))
+        # Since 2.9.0 each artifact also holds the Qt workshop package, built from the same payload.
+        if len(packages_only) not in (1, 2) or len(files) != 2 * len(packages_only):
+            raise ValueError(f"{artifact.name}: expected the package, optionally the workshop package, and their checksums")
+        distro = None
+        kinds = set()
+        for package in packages_only:
+            checksum = artifact / (package.name + ".sha256")
+            if any(p.is_symlink() or not p.is_file() for p in (package, checksum)):
+                raise ValueError(f"{artifact.name}: missing or invalid package/checksum")
+            pattern = (r"(spatialhub|spatialhub-workshop)" + re.escape(f"-{version}-{sha[:12]}-")
+                       + f"({distro_pattern})" + re.escape(f"-x86_64.{extension}"))
+            match = re.fullmatch(pattern, package.name)
+            if not match:
+                raise ValueError(f"{artifact.name}: unexpected package name {package.name}")
+            kind, package_distro = match.group(1), match.group(2)
+            if kind in kinds or (distro is not None and package_distro != distro):
+                raise ValueError(f"{artifact.name}: unexpected package name {package.name}")
+            kinds.add(kind)
+            distro = package_distro
+            digest = package_digest(package)
+            if checksum.read_bytes() != f"{digest}  {package.name}\n".encode("ascii"):
+                raise ValueError(f"{artifact.name}: checksum mismatch for {package.name}")
+            packages.append({"artifact": artifact.name, "distribution": package_distro, "package": kind,
+                             "name": package.name, "digest": f"sha256:{digest}"})
+        if "spatialhub" not in kinds:
+            raise ValueError(f"{artifact.name}: the spatialhub package is missing")
         if distro in seen:
             raise ValueError(f"duplicate distribution {distro}")
         seen.add(distro)
-        digest = package_digest(package)
-        if checksum.read_bytes() != f"{digest}  {package.name}\n".encode("ascii"):
-            raise ValueError(f"{artifact.name}: checksum mismatch for {package.name}")
-        packages.append({"artifact": artifact.name, "distribution": distro,
-                         "name": package.name, "digest": f"sha256:{digest}"})
     tag = f"v{version}"
     return {"tag": tag, "release_url": f"https://github.com/{REPO}/releases/tag/{tag}",
             "run_id": run_id, "commit": sha, "packages": packages}

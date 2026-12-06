@@ -3,11 +3,17 @@
    ~/.config/spatialhub/weft-games,
        Stray-Win64-Shipping.exe = weft on x2 fifo multiplier
    «weft | other»: whether Weft is this game's frame generation model (other = MAKO's, as its profile says); «on | off», the
-   multiplier (x2 to x4), how the viewer presents its frames (fifo | mailbox | just-in-time) and what its output keeps to (multiplier: so
+   multiplier (x2 to x6; x5 and x6 since 2.7.5), how the viewer presents its frames (fifo | mailbox | just-in-time) and what its output keeps to (multiplier: so
    many frames per real one · refresh: a frame for each refresh of the screen · half-refresh: for one in two, fg_pacing.h)
    are Weft's own and stay when another model is chosen, for when Weft comes back.
    MAKO's profile of the game is not Weft's to keep: choosing Weft only turns MAKO's generation off in it (two generators
-   one over the other would double the frames), and fg_memory.h does not turn it on again while Weft is the model. */
+   one over the other would double the frames), and fg_memory.h does not turn it on again while Weft is the model.
+
+   (2.7.5) WEFT IN x0 BY DEFAULT. Rodolfo: «Weft sí, pero en x0». A game with no line of its own has Weft as its model and
+   generating nothing (`stored` false): the viewer runs no flow and presents nothing extra for it (fgpacing::route gives
+   multiplier 0), and raising it to x2-x4 from the FG menu works at once, as Weft needs nothing inside the game. A game whose
+   line was written keeps what it says. The one exception is a game without a line where MAKO already generates (turned on
+   in it before 2.7.5): MAKO stays its model (`rules`), as it was. */
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -22,10 +28,11 @@ namespace weftprofile {
 struct Game {
   bool selected = false;   /* Weft is this game's model */
   bool on = false;
-  int multiplier = 2;      /* 2 to 4 */
+  int multiplier = 2;      /* 2 to 6 */
   bool mailbox = false;    /* the viewer presents its frames in Mailbox; if not, FIFO */
   bool justInTime = false; /* or in FIFO just in time (fg_pacing.h, JustInTime), which goes first if both are said */
   int target = 0;          /* 0 = the multiplier · 1 = filling to the screen's refresh · 2 = to half of it */
+  bool stored = false;     /* (2.7.5) the game has a line of its own; false: the default, Weft in x0 (`of`) */
 };
 
 inline std::string path() { return rutaConfigOdyssey("weft-games"); }
@@ -40,6 +47,7 @@ inline std::map<std::string, Game> load() {
     const std::string exe = strTrim(line.substr(0, eq));
     if (exe.empty()) continue;
     Game g;
+    g.stored = true;
     std::istringstream words(line.substr(eq + 1));
     std::string w;
     while (words >> w) {
@@ -49,24 +57,35 @@ inline std::map<std::string, Game> load() {
       else if (w == "just-in-time") g.justInTime = true;
       else if (w == "refresh") g.target = 1;
       else if (w == "half-refresh") g.target = 2;
-      else if (w.size() == 2 && w[0] == 'x' && w[1] >= '2' && w[1] <= '4') g.multiplier = w[1] - '0';
+      else if (w.size() == 2 && w[0] == 'x' && w[1] >= '2' && w[1] <= '6') g.multiplier = w[1] - '0';
     }
     out[exe] = g;
   }
   return out;
 }
 
+/* (2.7.5) what a game without a line gets: Weft as its model, in x0 */
+inline Game byDefault() {
+  Game g;
+  g.selected = true;
+  return g;
+}
+
 inline Game of(const std::string &exe) {
-  if (exe.empty()) return Game{};
+  if (exe.empty()) return byDefault();
   const auto all = load();
   const auto it = all.find(exe);
-  return it == all.end() ? Game{} : it->second;
+  return it == all.end() ? byDefault() : it->second;
 }
+
+/* (2.7.5) whether Weft is the game's model, once MAKO's own profile is heard: a written line says it; without one, Weft unless
+   MAKO already generates in that game (`makoGenerates`: its profile has generation on, or the game was left with it on) */
+inline bool rules(const Game &g, bool makoGenerates) { return g.selected && (g.stored || !makoGenerates); }
 
 /* The launcher's question (main.cpp, arreglarEntornoDelJuego): with Weft as a game's model, MAKO's layer is kept out of that game
    altogether (DISABLE_MAKO=1, no x0 profile made for it), whether Weft is on or off there: turning Weft on later needs nothing
    in the game, and MAKO asleep inside it would still be MAKO inside it */
-inline bool makoStaysOut(const std::string &exe) { return of(exe).selected; }
+inline bool makoStaysOut(const std::string &exe, bool makoGenerates = false) { return rules(of(exe), makoGenerates); }
 
 /* true if it was written */
 inline bool store(const std::string &exe, const Game &game) {
@@ -78,7 +97,7 @@ inline bool store(const std::string &exe, const Game &game) {
   std::filesystem::create_directories(std::filesystem::path(to).parent_path(), ignored);   /* a new home has no folder yet */
   std::ofstream f(tmp, std::ios::trunc);
   if (!f) return false;
-  f << "# Weft, the viewer's own frame generation, in each game by its executable: weft | other (the model), on | off, x2 to x4, fifo | mailbox | just-in-time, "
+  f << "# Weft, the viewer's own frame generation, in each game by its executable: weft | other (the model), on | off, x2 to x6, fifo | mailbox | just-in-time, "
        "multiplier | refresh | half-refresh\n";
   for (const auto &kv : all)
     f << kv.first << " = " << (kv.second.selected ? "weft" : "other") << (kv.second.on ? " on" : " off") << " x" << kv.second.multiplier

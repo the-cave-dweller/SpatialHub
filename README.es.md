@@ -17,65 +17,162 @@ desde cero en C++ y Vulkan.
 
 <p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/es/thanks.svg" height="34" alt="♥ Dar las gracias: paypal.me/thecavedweller (opcional)"></a></p>
 
-## Lo nuevo
+## Lo nuevo de la 2.9.0
 
-- **Weft: generación de cuadros propia.** El visor hace los cuadros intermedios con lo que captura: sin MAKO y sin nada
-  dentro del juego. De x2 a x4, FIFO, Mailbox o **Justo a tiempo** para menos latencia. En un CRT rellena cada
-  refresco, vaya el juego a 30, a 45 o a 60. Funciona con la red, con la profundidad del juego y en el modo Rendimiento.
-  *(En prueba.)*
-- **Offload: dos tarjetas gráficas, cada una con lo suyo.** Una sección nueva en Ajustes, solo con dos tarjetas
-  dedicadas: dibuja tus juegos en una mientras el visor trabaja en la otra, manda a la otra el análisis de movimiento de
-  Weft, o lleva allí el visor entero para ShaderBeam. Cada fila dice el enlace PCIe y lo que cuesta el cruce.
-- **Los efectos, donde los quieras.** *Dónde corren*: en el visor, con profundidad, o **inyectados en el juego** con
-  vkDaedalus o vkBasalt, para que se vean al compartir la ventana del juego en Discord.
-- **Renderizado neuronal, desde Efectos.** Maneja Neural Forge en vivo sin abrir su ventana: el modelo, dónde actúa
-  (antes o después de DLSS, o en el fotograma terminado), la fuerza, el estilo, las máscaras y más, con una
-  **comparación lado a lado o en cortina** que se arrastra.
-- **Neural Forge en una segunda tarjeta, en Automática de fábrica.** Prueba el modelo en las dos y se queda con la que
-  da más cuadros. O elige la tarjeta del juego, ida y vuelta por la segunda, o que la segunda muestre el cuadro ella misma.
-- **Un aviso cuando KWin compone en la otra tarjeta.** La captura pasaría a ir por memoria (medido: unos 37 cuadros por
-  segundo en vez de 164). Ajustes lo dice, con la línea exacta para arreglarlo y un botón para copiarla.
-- **Fondos, rehecho.** Tres pestañas (Fondo, Salvapantallas y Bloqueo) que se cambian con LB y RB; tus vídeos con
-  miniatura y una vista previa grande sin sonido. Un vídeo de fondo conserva su **relieve en Full 3D, también detrás de
-  las figuras del salvapantallas**.
-- **Los juegos entran en 3D en uno o dos segundos**, en vez de unos 26: el seguimiento de la cabeza se suma en cuanto
-  responde la cámara.
-- **El mando, con movimiento.** El lanzador circular brilla al apuntar con el stick izquierdo y se mueve con el derecho;
-  la guía, el teclado en pantalla y las tarjetas de ayuda entran y se desvanecen con suavidad.
-- **Vuelve la vista de depuración de profundidad**, con su panel en una columna a la izquierda, la imagen que se ve a
-  través del mapa y sus colores: gris para la profundidad, **naranja** lo que queda delante de la pantalla y **cian** lo
-  que queda en su plano.
-- **Los esqueletos bailando se asoman solo por los bordes** o desde detrás de una ventana de verdad, a su medida.
+<table>
+<tr>
+<td width="50%" valign="top">
 
-<p align="center"><img src="docs/img/readme/es/neural-rendering.png" width="960" alt="Efectos en el hub: dónde corren, en el visor o inyectados en el juego, y la sección Renderizado neuronal manejando Neural Forge: dónde corre, modelo encendido, dónde actúa, red, fuerza y deslizadores"></p>
-<p align="center"><sub>Efectos: dónde corren, y Neural Forge manejado desde el hub.</sub></p>
+**🧩 Complementos, elegidos al empezar.** Un núcleo pequeño y lo demás como complementos que instalas, apagas o quitas
+cuando quieras: **Ajustes › Complementos**, una ventana de primer inicio con lo esencial y `spatialhub plugin` en la
+terminal. El Taller de Qt va ahora en su propio paquete: Qt ya no es obligatorio.
+
+**🧠 Renderizado neuronal propio.** El complemento
+[SpatialHub Neural](https://github.com/the-cave-dweller/spatialhub-neural) corre la red antes de DLSS dentro del juego
+y sobre la imagen terminada en el visor: escritorio, vídeos y cualquier juego. **Detalle donde miras** deja el detalle
+completo donde miras, **Caras con detalle** sigue hasta tres caras, **Comparar con** pone dos modelos a cada lado de la
+raya y cada **pase** dice si cubre el área o la imagen entera.
+
+**📥 El modelo de DLSS desde Descargas.** Deja tu propio `nvngx_dlssnr.dll` en Descargas: al siguiente inicio el
+complemento extrae el modelo solo y te avisa de que ya puedes borrar el archivo. Sin Neural Forge.
+
+</td>
+<td width="50%" valign="top">
+
+**🎞️ Weft hasta x6, parejo en los vídeos.** Nuestra generación de cuadros va ahora de x2 a x6 sin fantasmas en los
+tejidos de rayas, lleva los vídeos de 24 y 25 cuadros a su propio compás (el vaivén de cada imagen baja de 7,9 a 1,8 ms
+en x6) y con **Mailbox** presenta todos los cuadros generados: 60 cuadros en x6 son 360 imágenes por segundo.
+
+**▶️ `spatialhub play` por mpv.** Los archivos se abren en mpv, a pantalla completa en el monitor 3D, con decodificación
+por GPU y HDR donde mpv lo admite, y el servicio pone la ventana en 3D al momento. El núcleo ya no enlaza libmpv: las
+órdenes arrancan en unos 14 ms en vez de 52.
+
+**⚡ Prioridad en tiempo real con los paquetes.** Todos los paquetes nativos dan ahora el permiso de prioridad del
+visor al instalar y al actualizar. Se comprueba con `getcap /usr/lib/odysseyvk/odysseyvk-priority`.
+
+**🖥️ Y más:** efectos de ReShade en el escritorio Full 3D, un solo rastreo de la cabeza para el paralaje y el área de
+detalle, visores que siguen al HDR de la pantalla y ventanas que ya no tapan la esquina de un vídeo en 3D.
+
+</td>
+</tr>
+</table>
+
+<p align="center"><img src="docs/img/readme/detail-where-you-look.jpg" width="960" alt="Un escritorio con ventanas teñido por la vista de depuración: el área de detalle completo en verde, su caída suave en amarillo y el recuadro propio de cada cara en cian"></p>
+<p align="center"><sub>Detalle donde miras, con caras: la vista de depuración tiñe el área completa (verde), su caída (amarillo) y cada cara (cian).</sub></p>
 
 [Todos los cambios, en CAMBIOS.md](CAMBIOS.md) · [Todo lo de la 2.0](docs/REFERENCIA.md#lo-nuevo-de-la-20)
 
+## Complementos
+
+<img align="right" src="docs/img/readme/es/first-run-picker.png" width="400" alt="La ventana de primer inicio para elegir complementos: lo esencial (red de profundidad, Neural Re-Detailer, modelo oficial de DLSS) y los complementos por grupos, cada uno con su tamaño y su estado">
+
+La primera vez que abres el hub en el escritorio, una ventana pregunta qué instalar. Primero **lo esencial**, con su
+tamaño y su estado: la red de profundidad para el 3D (50 MB, ya marcada), el **Neural Re-Detailer** (de la página de su
+autor, después de aceptar su aviso) y el modelo oficial de DLSS, que pones tú desde tu propio `nvngx_dlssnr.dll`.
+Debajo, los complementos por grupos: renderizado neuronal, efectos de shader, escalado, generación de cuadros, y
+escritorio y herramientas.
+
+- **Los nuestros** dicen *Integrado* o tienen su casilla de **Descargar**.
+- **Los de otros autores** que no se pueden bajar de forma fiable (Neural Forge, lsfg-vk, vkBasalt) solo se
+  **detectan**, con el enlace a la página de su desarrollador.
+- Se maneja con el mando, descarga todo a la vez con su barra de progreso y **Ahora no** la salta. Todo sigue en
+  **Ajustes › Complementos**, donde cualquier complemento se apaga o se quita.
+
+```bash
+spatialhub plugin list                 # todos los complementos y su estado
+spatialhub plugin enable neural        # o disable, remove
+spatialhub plugin essentials           # la red de profundidad y los modelos
+```
+
+**Nuestros complementos tienen su propio repositorio:**
+
+| | |
+| --- | --- |
+| [**spatialhub-neural**](https://github.com/the-cave-dweller/spatialhub-neural) | Renderizado neuronal dentro del juego y en el visor, con foveación, caras, comparación de modelos y nuestro propio extractor del modelo de DLSS. |
+| [**spatialhub-plugins**](https://github.com/the-cave-dweller/spatialhub-plugins) | La interfaz de complementos (`include/spatialhub/plugin.h`), un complemento de ejemplo y el complemento **Fondos** con las escenas de los salvapantallas. |
+
+<br clear="right">
+
 ## Instalar
 
-**[Descarga la última versión](https://github.com/the-cave-dweller/SpatialHub/releases/latest)** para **Linux x86-64**. Elige el paquete que lleva el nombre de tu distribución y ábrelo con tu instalador de paquetes.
+SpatialHub corre en **Linux x86-64** con **KDE Plasma en Wayland** y una tarjeta gráfica con Vulkan 1.3.
 
-| Distribución | Paquete |
-| --- | --- |
-| Arch Linux y CachyOS | `.pkg.tar.zst` |
-| Debian 13, Ubuntu 24.04 y 26.04 | `.deb` |
-| Fedora (elige tu versión) y openSUSE Tumbleweed | `.rpm` |
+### En una línea
 
-La primera vez que instales un paquete nativo, inicia el servicio desde tu sesión **KDE Plasma con Wayland**. Después abre **SpatialHub** en el menú de aplicaciones.
+```bash
+curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/SpatialHub/main/get.sh | sh
+```
+
+Busca tu distribución, baja el paquete nativo de la
+**[última versión](https://github.com/the-cave-dweller/SpatialHub/releases/latest)** (y el Taller de Qt, opcional, que va
+al lado), comprueba los dos con sus archivos `.sha256` y los instala con tu gestor de paquetes, que te pide la clave.
+`--dry` muestra lo que haría y `--no-workshop` deja fuera el Taller.
+
+### Por distribución
+
+Descarga los dos paquetes de tu distribución de la
+**[última versión](https://github.com/the-cave-dweller/SpatialHub/releases/latest)**: `spatialhub-…` y, si quieres la
+ventana del Taller de Qt, `spatialhub-workshop-…`. Después, en la carpeta donde están:
+
+| Distribución | Paquete | Se instala con |
+| --- | --- | --- |
+| **Arch Linux**, CachyOS, EndeavourOS, Manjaro | `…-arch-x86_64.pkg.tar.zst` | `sudo pacman -U spatialhub-*-arch-x86_64.pkg.tar.zst` |
+| **Debian 13** | `…-debian-13-x86_64.deb` | `sudo apt install ./spatialhub-*-debian-13-x86_64.deb` |
+| **Ubuntu 26.04** | `…-ubuntu-26.04-x86_64.deb` | `sudo apt install ./spatialhub-*-ubuntu-26.04-x86_64.deb` |
+| **Ubuntu 24.04**, Linux Mint 22, Pop!_OS 24.04 | `…-ubuntu-24.04-x86_64.deb` | `sudo apt install ./spatialhub-*-ubuntu-24.04-x86_64.deb` |
+| **Fedora 45** | `…-fedora-45-x86_64.rpm` | `sudo dnf install ./spatialhub-*-fedora-45-x86_64.rpm` |
+| **Fedora 44** | `…-fedora-44-x86_64.rpm` | `sudo dnf install ./spatialhub-*-fedora-44-x86_64.rpm` |
+| **openSUSE Tumbleweed** | `…-opensuse-tumbleweed-x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./spatialhub-*-opensuse-tumbleweed-x86_64.rpm` |
+
+Comprueba una descarga con `sha256sum -c ARCHIVO.sha256`. El gestor de paquetes trae las bibliotecas; `mpv` es
+recomendado (para `spatialhub play` y los fondos de vídeo) y el Taller es opcional. Cada paquete pone el permiso de
+prioridad del visor al instalarse.
+
+### Primer inicio
+
+Desde tu sesión **KDE Plasma con Wayland**, inicia el servicio una vez y abre **SpatialHub** en el menú de
+aplicaciones:
 
 ```bash
 spatialhub service enable && spatialhub service start
 ```
 
-**¿Ya lo tienes?** Abre **Versión** en el hub. El actualizador verifica el paquete de tu distribución y lo instala con su gestor. Si instalaste desde el código, busca un archivo precompilado compatible. En terminal, el comando actual es `spatialhub update`.
+### Desde el código
 
-<details>
-<summary>Instalar desde el código o desde un paquete descargado</summary>
+En cualquier otra distribución, o para compilarlo tú:
 
-Desde una copia del repositorio, ejecuta `./install.sh` para compilar e instalar. Si ya bajaste un paquete, `./install.sh --native RUTA_DEL_PAQUETE` lo abre con el gestor de tu distribución. [Requisitos y compilación](docs/GUIA.md#compilar-e-instalar)
+```bash
+git clone https://github.com/the-cave-dweller/SpatialHub.git
+cd SpatialHub
+./install.sh               # instala las dependencias con tu gestor de paquetes, compila e instala
+```
 
-</details>
+`./install.sh --deps-only` instala solo las dependencias, y `./install.sh --native PAQUETE` abre un paquete que ya
+bajaste con las herramientas de tu distribución. [Requisitos y compilación](docs/GUIA.md#compilar-e-instalar)
+
+### Actualizar
+
+Abre **Versión** en el hub o ejecuta `spatialhub update`. Una sola orden, el camino que toca según cómo instalaste:
+
+- **Paquete nativo:** el actualizador baja el paquete de tu distribución de la nueva versión, comprueba su suma y lo
+  instala con tu gestor de paquetes (pacman, apt, dnf o zypper). El Taller se actualiza con él.
+- **Desde el código:** usa el archivo precompilado para tu distribución de la versión continua
+  [`paquetes`](https://github.com/the-cave-dweller/SpatialHub/releases/tag/paquetes) cuando lo hay, instala las
+  bibliotecas que falten y solo compila si no hay archivo para tu sistema.
+
+Después de actualizar, reinicia el servicio: `systemctl --user restart odysseyvk-serve`. `spatialhub rollback` vuelve a
+la versión anterior.
+
+### Desinstalar
+
+```bash
+spatialhub uninstall          # quita el paquete (o la instalación desde el código) y limpia las opciones de lanzamiento de Steam
+spatialhub uninstall all      # también MAKO y los efectos descargados; --dry solo dice lo que haría
+```
+
+Con Steam cerrado, para que se puedan limpiar sus opciones de lanzamiento. También sirve tu gestor de paquetes, por
+ejemplo `sudo pacman -R spatialhub-workshop spatialhub`, `sudo apt remove spatialhub-workshop spatialhub` o
+`sudo dnf remove spatialhub-workshop spatialhub`.
 
 ## Cómo funciona
 
@@ -169,6 +266,29 @@ modelo, dónde actúa (Auto, antes de DLSS, después de DLSS o el fotograma term
 fuerza, el estilo, la resolución, las máscaras, la nitidez y la claridad. **Comparar** enseña la diferencia lado a lado
 o en cortina, y en 3D los dos ojos ven las mismas mitades. *Ahora* dice lo que hace de verdad el juego abierto. El
 modelo es el que extrajiste de tu propio `nvngx_dlssnr.dll`; SpatialHub no lo trae ni lo descarga.
+
+**El renderizado neuronal propio de SpatialHub** es el complemento
+[SpatialHub Neural](https://github.com/the-cave-dweller/spatialhub-neural): elígelo en la ventana de primer inicio o en
+**Ajustes › Complementos**, o instálalo para tu usuario, sin root:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh
+```
+
+Corre la red antes de DLSS dentro del juego (*En el juego · SpatialHub* en *Dónde corre*) y sobre la imagen terminada en
+el visor, para el escritorio, los vídeos y cualquier juego, y cambia en vivo con Neural Forge con el juego abierto. Con
+él, Efectos › Renderizado neuronal gana:
+
+- **Detalle donde miras**: detalle completo hacia donde apunta tu cabeza, el movimiento o el centro, y más ligero hacia
+  los lados. En Raji a 4K en una RTX 4090 la red baja de 30,6 ms a 15,5 con *Intenso*, y el juego de 24 a 37 cuadros
+  por segundo. **Caras con detalle** da detalle completo a hasta tres caras, estén donde estén.
+- **Pases del modelo** (1 a 3), cada uno en su línea con *Editar*: resolución, aspecto, fuerza y, con el área encendida,
+  si cubre el área o la imagen entera. Los pases posteriores se desvanecen hasta el borde de la pantalla: el área nunca
+  se nota como una caja.
+- **Comparar con**: la original, otro modelo instalado o uno de tus aspectos al otro lado de la raya, y *Cambiar de
+  lado*. Cada modelo corre solo en su lado.
+- **Modelos**: el complemento extrae él mismo tu `nvngx_dlssnr.dll` dejado en Descargas; el Neural Re-Detailer se baja
+  de la página de su autor y no necesita la extracción oficial.
 
 ## Dos tarjetas gráficas
 

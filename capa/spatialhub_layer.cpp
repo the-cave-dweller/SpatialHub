@@ -53,6 +53,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 #endif
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/mman.h>
@@ -73,12 +74,14 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 #include "anticheat.h"
+#include "neural_plugin.h"
 #include "protocolo.h"
 
 #define EXPORTA extern "C" __attribute__((visibility("default")))
@@ -224,7 +227,11 @@ struct CbSonda {
   Ambito actual;
 };
 
+/* (2.6.31) the optional neural rendering plugin: see neural_hook.h. nullptr unless SPATIALHUB_NEURAL=1 and the plugin loads */
+struct NeuralDevice;
+
 struct Dispositivo {
+  NeuralDevice *neural = nullptr;
   VkDevice dev = VK_NULL_HANDLE;
   VkPhysicalDevice fisico = VK_NULL_HANDLE;
   Instancia *inst = nullptr;
@@ -705,6 +712,8 @@ bool aplazarTodo() {
   }();
   return t;
 }
+
+#include "neural_hook.h"
 
 bool grabarCopiaImagen(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im, bool color, uint32_t descriptores,
                        const char *tipo = nullptr, const std::string &extra = std::string()) {
@@ -1714,6 +1723,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyImage(VkDevice device, VkImage img, const VkAl
     if (d->runImage == img) d->runImage = VK_NULL_HANDLE;
     if (d->profElegida == img) d->profElegida = VK_NULL_HANDLE;
     d->profAnunciadas.erase(img);
+    neuralForget(d, img);
     /* (v1.13) we read it just now: it is set aside (see kAplazar) */
     auto l = d->leidaEn.find(img);
     const bool aplazar = aplazarTodo() || (l != d->leidaEn.end() && d->presentes - l->second < kAplazar);
@@ -1827,6 +1837,7 @@ void apuntarNumero(Dispositivo *d, const VkImageViewHandleInfoNVX *info, uint64_
   d->pedidos++;
   d->numeros[n] = info->imageView;
   d->numeros32.insert((uint32_t)n);
+  neuralNoteHandle(d, info, n);
   {
     auto v = d->vistas.find(info->imageView);
     if (v != d->vistas.end()) {
@@ -1926,6 +1937,7 @@ VkImage elegirProfundidad(Dispositivo *d, Imagen *im) {
 
 VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLaunchInfoNVX *li) {
   Dispositivo *d;
+  NeuralLaunch neural;   /* (2.6.31) only filled with the plugin in: see neural_hook.h */
   {
     std::lock_guard<std::mutex> g(g_mx);
     d = dispositivo(cb);
@@ -2001,6 +2013,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
    MEASURED in Cyberpunk's menu, DLSS launches kernels on each frame (frame generation) without asking
        for any depth image («0 pedidas»), and counting launches the one by use never came in there */
     if (elegida != VK_NULL_HANDLE) d->tLanzamiento = ahora();
+    if (d->neural) neuralGather(d, li, elegida, imElegida, &neural);
     if (elegida != VK_NULL_HANDLE && dlssComparte(d)) {
       compartir(d, cb, elegida, imElegida);
       if (d->shm) ((volatile OdvkProfCabecera *)d->shm)->origen = 0;
@@ -2023,7 +2036,11 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
             d->hudCapasCuadro, d->aplazadosTotal, d->aplazados.size());
     }
   }
+  /* (2.6.31) the plugin's work goes right before the first kernel that reads the colour input, and right after the one
+     that writes the output: recorded here, in the game's own command buffer, like the depth's copy above */
+  if (neural.wanted) neuralBeforeLaunch(d, cb, neural);
   d->cuLaunch(cb, li);
+  if (neural.wanted) neuralAfterLaunch(d, cb, neural);
 }
 
 /* ---------- phase 3 (probe): the presented frame, with the HUD ---------- */
@@ -2345,6 +2362,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
     capturar = d->capturarPresente && pi && pi->swapchainCount >= 1;
   }
   if (!soltar.empty()) soltarAplazados(d, soltar);
+  if (d->neural) neuralPresent(d, d->presentes);
   if (capturar) return presentarCapturando(d, q, pi);   /* outside g_mx: it waits for the queue */
   return d->present(q, pi);
 }
@@ -2708,6 +2726,7 @@ void acabarAmbito(Dispositivo *d, VkCommandBuffer cb) {
 }
 
 VKAPI_ATTR void VKAPI_CALL CmdBeginRendering(VkCommandBuffer cb, const VkRenderingInfo *ri) {
+  neuralPass(cb, true);
   Dispositivo *d;
   {
     std::lock_guard<std::mutex> g(g_mx);
@@ -2719,6 +2738,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBeginRendering(VkCommandBuffer cb, const VkRenderi
   d->beginRendering(cb, ri);
 }
 VKAPI_ATTR void VKAPI_CALL CmdBeginRenderingKHR(VkCommandBuffer cb, const VkRenderingInfo *ri) {
+  neuralPass(cb, true);
   Dispositivo *d;
   {
     std::lock_guard<std::mutex> g(g_mx);
@@ -2730,6 +2750,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBeginRenderingKHR(VkCommandBuffer cb, const VkRend
   d->beginRenderingKHR(cb, ri);
 }
 VKAPI_ATTR void VKAPI_CALL CmdEndRendering(VkCommandBuffer cb) {
+  neuralPass(cb, false);
   Dispositivo *d;
   {
     std::lock_guard<std::mutex> g(g_mx);
@@ -2740,6 +2761,7 @@ VKAPI_ATTR void VKAPI_CALL CmdEndRendering(VkCommandBuffer cb) {
   acabarAmbito(d, cb);
 }
 VKAPI_ATTR void VKAPI_CALL CmdEndRenderingKHR(VkCommandBuffer cb) {
+  neuralPass(cb, false);
   Dispositivo *d;
   {
     std::lock_guard<std::mutex> g(g_mx);
@@ -2869,6 +2891,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
           d->lanzamientos, d->conProfundidad);
   }
   if (!d->aplazados.empty()) d->devWaitIdle(d->dev);
+  neuralDestroy(d);       /* (2.6.31) the plugin releases what it made on this device */
   cerrarCompartidas(d);   /* it waits for the card (here, outside g_mx, it can) and releases everything */
   liberarHud(d);
   if (!d->aplazados.empty()) {
@@ -2910,7 +2933,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
    device has it and the game did not ask for it already */
   VkDeviceCreateInfo c2 = *ci;
   std::vector<const char *> exts(ci->ppEnabledExtensionNames, ci->ppEnabledExtensionNames + ci->enabledExtensionCount);
-  bool conHost = false;
+  bool conHost = false, neuralFeatures = false, neuralAsked = false, creado = false;
+  VkResult r = VK_ERROR_INITIALIZATION_FAILED;
   if (!inerte()) {   /* (v1.18) with anticheat, the device exactly as the game asked for it */
     uint32_t n = 0;
     std::vector<VkExtensionProperties> todas;
@@ -2925,12 +2949,34 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
       if (!std::strcmp(e, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)) pedida = true;
     if (hay && !pedida) exts.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
     conHost = hay;
+    /* (2.6.31) what the neural plugin wants turned on in the device, if it is in (neural_hook.h) */
+    if (neuralWanted()) {
+      const size_t sin = exts.size();
+      const void *cadena = c2.pNext;
+      neuralRequest(inst, fisico, todas, exts, c2, &neuralFeatures);
+      neuralAsked = exts.size() != sin || c2.pNext != cadena;
+      if (neuralAsked) {
+        c2.enabledExtensionCount = (uint32_t)exts.size();
+        c2.ppEnabledExtensionNames = exts.data();
+        r = crear(fisico, &c2, a, device);
+        if (r != VK_SUCCESS) {   /* not with what the plugin asked for: as before, and the plugin is told */
+          anota("[neural-plugin] the device was not created with what the plugin asked for (%d): created without it", (int)r);
+          exts.resize(sin);
+          c2.pNext = cadena;
+          neuralFeatures = false;
+          neuralAsked = false;
+        } else {
+          creado = true;
+        }
+      }
+    }
   }
   c2.enabledExtensionCount = (uint32_t)exts.size();
   c2.ppEnabledExtensionNames = exts.data();
-  VkResult r = crear(fisico, &c2, a, device);
-  if (r != VK_SUCCESS && conHost) {
+  if (!creado) r = crear(fisico, &c2, a, device);
+  if (r != VK_SUCCESS && conHost && !creado) {
     conHost = false;   /* just in case: without the extension, as the game asked for it */
+    c2 = *ci;
     r = crear(fisico, ci, a, device);
   }
   if (r != VK_SUCCESS) return r;
@@ -3016,6 +3062,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   std::string ext;
   for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
     if (std::strstr(ci->ppEnabledExtensionNames[i], "NVX")) ext += std::string(" ") + ci->ppEnabledExtensionNames[i];
+  if (neuralWanted()) neuralCreate(d, c2, neuralFeatures, pp.deviceName, pp.vendorID, pp.deviceID);
   {
     std::lock_guard<std::mutex> g(g_mx);
     g_dev[llave(*device)] = d;
@@ -3082,6 +3129,9 @@ PFN_vkVoidFunction gancho(const char *n) {
     G("vkDestroyDevice", DestroyDevice);
     return nullptr;
   }
+  /* (2.6.31) the neural plugin's own hooks, only with it in: the game's compute state and where its command buffers are */
+  if (neuralWanted())
+    if (PFN_vkVoidFunction f = neuralHook(n)) return f;
   G("vkCreateImage", CreateImage);
   G("vkDestroyImage", DestroyImage);
   G("vkCreateImageView", CreateImageView);
@@ -3093,7 +3143,7 @@ PFN_vkVoidFunction gancho(const char *n) {
   if (modoPrueba()) G("vkCmdEndRenderPass", CmdEndRenderPass);
   /* phase 3c: the swapchain (its size) and the render targets, for the HUD; and since 26 Nov, to choose the depth that is
    copied (elegirProfundidad): whenever it is shared */
-  if (sonda() || hudActivo() || compartirActivo()) {
+  if (sonda() || hudActivo() || compartirActivo() || neuralWanted()) {
     /* (v1.13) so as not to release what we read (see kAplazar) */
     G("vkBindImageMemory", BindImageMemory);
     G("vkBindImageMemory2", BindImageMemory2);
@@ -3106,7 +3156,7 @@ PFN_vkVoidFunction gancho(const char *n) {
     G("vkCmdEndRendering", CmdEndRendering);
     G("vkCmdEndRenderingKHR", CmdEndRenderingKHR);
   }
-  if (sonda() || hudActivo() || compartirActivo() || nombresActivo() || limiteActivo() || fifoForzado())
+  if (sonda() || hudActivo() || compartirActivo() || nombresActivo() || limiteActivo() || fifoForzado() || neuralWanted())
     G("vkQueuePresentKHR", QueuePresentKHR);   /* the frames */
   if (fifoForzado()) G("vkCreateSwapchainKHR", CreateSwapchainKHR);   /* (v1.27) */
   if (nombresActivo()) {   /* (v1.18) the names probe: see SetDebugUtilsObjectNameEXT */

@@ -72,6 +72,33 @@
    same captured picture. And when Weft is a game's model the launcher keeps MAKO out of that game altogether
    (weftprofile::makoStaysOut), so MAKO's side of that clash does not come along either.
 
+   (2.7.5) x5 and x6 (fgvideo.h, fg_pacing.h). Each generated frame is passes 6 and 7 at its own t, so a sixth of the way
+   costs and looks like a half: MEASURED in weft_test multi (RTX 4090, 3840x2160, the card busy with a Full 3D session),
+   about 0.11 ms more per generated frame in a batch, and 35.8 dB over the 15 frames of x2 to x6 (37.0 at t = 1/6, 35.3 at
+   1/2; the plain blend 27.0), 32.5 with twice the motion. What it misses at x6 it misses at x2: the drawn scene's small
+   square, which moves more than its own size between real frames and has the luminance of the ground, is found at no
+   level of the pyramid, and both of its places show. TRIED for it, and left out because none moved the mean by 0.2 dB: a
+   search radius of 2 to 8 texels at the middle levels, a step of 2 texels there, no median at the coarse levels, a share of
+   red against blue in the luminance (worse: 32.5 to 29.8 dB with twice the motion), six rounds instead of three in pass 6,
+   and a blend that leans to the nearer frame where the flow is not trusted.
+
+   (2.7.15) A ribbed sweater ghosted at x2 and up (Rodolfo's video, a close-up of a knit and fast hands). MEASURED in
+   weft_test ribs (vertical ribs drifting 1.6 px a frame, a hand crossing at up to 72 px with fingers flexing, 24 fps):
+   the flow over the ribs took the wrong rib in 23 % of the texels (ribs 13 texels apart at the analysis size) and in 98 %
+   (7 texels apart), the generated ribs were 19.6 and 11.7 dB against the true ones where the plain blend is 38.7 and 34.6,
+   and all around the hand they were read half a rib off. Three causes, three changes, each measured on its own:
+     - the pyramid (pass 2) was a 2x2 box, not the tent its comment said: the fine ribs reached the coarse levels as a
+       moire with a motion of its own, and every finer level started from it. Now a [1 3 3 1] tent;
+     - a repeating pattern matches itself one period away about as well as in place (pass 3): among the seeds that cost
+       about as little as the best, the smallest motion is taken;
+     - what one frame hides was filled with an average of the hand's motion and the ground's (pass 5): across a motion
+       boundary only the slower surface fills it.
+   Together: the ribs 46.5 and 48.8 dB, none of their texels on the wrong rib; the hand 17.5 dB (16.9 before, the blend
+   16.6), its pixels off by more than 40 down from 23 to 20 %. The drawn scene of weft_test multi loses 1.1 dB (35.5 to 34.3;
+   its textured ground moves faster than its flat parts can tell). Cost, MEASURED on the RTX 5080 at 3840x2160 (weft_test
+   multi, three rounds each): the analysis of each real frame 0.59 to 0.75 ms (the tent nothing, the seeds 0.06, the
+   filling 0.10); the generated frames the same as before. At 25 real frames a second, 4 ms more of that card each second.
+
    The class owns no queue and submits nothing: it records into the caller's command buffer. The two real frames live in two
    images of the caller (`init` takes their views, sampled in GENERAL), written in turn; the generated ones come out in images
    of its own, in GENERAL, for the caller to copy. That is all a backend needs to share with it, on any system. */
