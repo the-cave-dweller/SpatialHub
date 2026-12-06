@@ -8737,31 +8737,37 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (v1.18) with ShaderBeam on in the videos the generation goes on (Rodolfo: «si funciona la generacion en el video
            con shaderbeam que siga ahi, pero solo si funciona»): what is needed is that the generated frame, like the real
            one, only changes when a CRT refresh begins (below, where the view is chosen) */
-        int quiere = activa && seguroNoJuego(ui) && !ui.peli ? m : 0;
         /* (2.6.17) the engine: over a video, `fg_video_modelo` (mako | weft) and `fg_video_presentacion` (fifo | mailbox) of
-           serve.conf; over a game, Weft if it is that game's model and is on there (weft_profile.h) */
+           serve.conf; over a game, Weft if it is that game's model and is on there (weft_profile.h). What comes of it is
+           fgpacing::route's (fg_pacing.h), which asks nothing about where the depth comes from: Weft generates the same with the
+           network, with the game's depth and in performance mode */
         const auto vm = sc.find("fg_video_modelo"), vp = sc.find("fg_video_presentacion");
-        FgVideo::Engine engine = vm != sc.end() && vm->second == "weft" ? FgVideo::Engine::Weft : FgVideo::Engine::Mako;
-        bool mailbox = vp != sc.end() && vp->second == "mailbox", jit = vp != sc.end() && vp->second == "justo", overGame = false;
         const auto vo = sc.find("fg_video_objetivo");
-        int target = vo == sc.end() ? 0 : vo->second == "refresco" ? 1 : vo->second == "mitad" ? 2 : 0;
+        fgpacing::RouteInput asked;
+        asked.video.on = activa, asked.video.multiplier = m, asked.video.weft = vm != sc.end() && vm->second == "weft";
+        asked.video.mailbox = vp != sc.end() && vp->second == "mailbox", asked.video.justInTime = vp != sc.end() && vp->second == "justo";
+        asked.video.target = vo == sc.end() ? 0 : vo->second == "refresco" ? 1 : vo->second == "mitad" ? 2 : 0;
+        asked.notGame = seguroNoJuego(ui), asked.movie = ui.peli;
         {
           Hud::State::Fg &fgV = ui.hud.state().fg;
-          const int model = engine == FgVideo::Engine::Weft ? 1 : 0;
-          if (fgV.videoModelo != model || fgV.videoMailbox != mailbox || fgV.videoJit != jit || fgV.videoObjetivo != target)
-            fgV.videoModelo = model, fgV.videoMailbox = mailbox, fgV.videoJit = jit, fgV.videoObjetivo = target, ui.inputChanged = true;
+          const int model = asked.video.weft ? 1 : 0;
+          if (fgV.videoModelo != model || fgV.videoMailbox != asked.video.mailbox || fgV.videoJit != asked.video.justInTime || fgV.videoObjetivo != asked.video.target)
+            fgV.videoModelo = model, fgV.videoMailbox = asked.video.mailbox, fgV.videoJit = asked.video.justInTime, fgV.videoObjetivo = asked.video.target, ui.inputChanged = true;
         }
-        if (sobreJuego(ui)) {
+        if ((asked.overGame = sobreJuego(ui))) {
           const weftprofile::Game w = weftprofile::of(ui.hud.state().fg.exe);
-          quiere = 0, target = 0;
-          if (w.selected && w.on) quiere = w.multiplier, engine = FgVideo::Engine::Weft, mailbox = w.mailbox, jit = w.justInTime, target = w.target, overGame = true;
+          asked.game.weft = w.selected, asked.game.on = w.on, asked.game.multiplier = w.multiplier, asked.game.mailbox = w.mailbox, asked.game.justInTime = w.justInTime,
+          asked.game.target = w.target;
         }
         /* (2.6.17) a CRT gets its frames filled to the refresh, whatever the multiplier chosen; ShaderBeam, which draws a CRT on
-           another kind of screen, keeps its own places */
-        const bool crt = fgpacing::fillsToRefresh(W, H, g_hzPanel);
-        /* (2.6.17) and on the other screens, if it was chosen as what the output keeps to: the refresh, or half of it */
-        const bool fill = engine == FgVideo::Engine::Weft && (crt || target != 0) && !wv.hazEncendido();
-        const int every = !crt && target == 2 ? 2 : 1;
+           another kind of screen, keeps its own places. And on the other screens, if it was chosen as what the output keeps to:
+           the refresh, or half of it */
+        const bool crt = asked.crt = fgpacing::fillsToRefresh(W, H, g_hzPanel);
+        asked.beam = wv.hazEncendido();
+        const fgpacing::Route routed = fgpacing::route(asked);
+        const int quiere = routed.multiplier, every = routed.every;
+        const FgVideo::Engine engine = routed.weft ? FgVideo::Engine::Weft : FgVideo::Engine::Mako;
+        const bool overGame = routed.overGame, fill = routed.fill, jit = routed.present == 2, mailbox = routed.present == 1;
         if (Hud::State::Fg &fgV = ui.hud.state().fg; fgV.fillRefresh != fgpacing::fillsToRefresh(W, H, g_hzPanel))
           fgV.fillRefresh = !fgV.fillRefresh, ui.inputChanged = true;
         if (quiere != fgVideoMult || (quiere && (engine != fgEngine || overGame != fgOverGame || fill != fgFill || every != fgEvery))) {
@@ -8778,8 +8784,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           fgVideoMult = quiere, fgEngine = engine, fgOverGame = overGame, fgFill = fill, fgEvery = every;
           fgVideoRoto = false;
         }
-        /* a CRT and ShaderBeam, in FIFO (a frame out of its refresh is judder), plain or just in time: Mailbox is not for them */
-        const int present = !quiere || engine != FgVideo::Engine::Weft ? 0 : jit ? 2 : mailbox && !fill ? 1 : 0;
+        const int present = routed.present;
         if (present == 2 && fgPresent != 2) {
           fgJit.reset(), fgJitBroken = false;
           static const char *byHand = entornoOdyssey("ODYSSEYVK_WEFT_JIT_MARGIN_MS");
@@ -10037,9 +10042,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             if (gamePid != seenPid) seenPid = gamePid, seen = false;
             const bool generating = fgC.enJuego && fgC.puesta;
             if (hay && r > 0.5f) seen = true;
-            const bool measured = hay && seen && (conSalida || generating);
+            /* (2.6.17) Weft generating over this game: the box reads its frames as it reads MAKO's from the counter, however the
+               viewer presents them (FIFO, Mailbox, just in time, filling a CRT's refresh). The real ones are those the viewer
+               is given (the capture's, which is what Weft works from) and the generated ones those that were shown, not the
+               ones asked for; what is on screen is said apart (fg.enPantalla), as filling shows only some of the real ones */
+            const bool weft = fgOverGame && fgVideoMult >= 2 && fgVideo.abierto() && fgVideo.engine() == FgVideo::Engine::Weft;
+            if (weft) r = g_realPerSec, g = g_genVideoPorSeg;
+            const bool measured = weft || (hay && seen && (conSalida || generating));
             if (measured != fgC.medida) fgC.medida = measured, ui.inputChanged = true;
-            fgC.reales = hay ? r : 0.0f, fgC.generados = hay ? g : 0.0f;
+            fgC.reales = hay || weft ? r : 0.0f, fgC.generados = hay || weft ? g : 0.0f;
           }
           if (antes != std::lround(fgC.reales) * 100000 + std::lround(fgC.generados)) ui.inputChanged = true;
         } else if (ui.hud.state().fg.reales > 0.0f || ui.hud.state().fg.modoPresenta >= 0) {
@@ -10360,7 +10371,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (edges != hs.edgeHint) hs.edgeHint = edges, ui.inputChanged = true;
       }
       if (hs.fpsEstilo != g_fpsEstilo) hs.fpsEstilo = g_fpsEstilo, ui.inputChanged = true;
-      hs.fg.enPantalla = deVideo && g_genVideoPorSeg > 0.5f ? g_shownPerSec : fuenteFps;   /* (v1.18) with the frame generation, those that arrive (the generated ones too) */
+      /* (v1.18) with the frame generation, those that arrive (the generated ones too). (2.6.17) With Weft over a game too: the
+         pictures that reach the screen, real and generated */
+      hs.fg.enPantalla = (deVideo || (fgOverGame && fgVideo.abierto())) && g_genVideoPorSeg > 0.5f ? g_shownPerSec : fuenteFps;
       g_fpsJuego = fj, g_fpsCapa = fc, g_hudJuego = red.hudFrac();
       g_profJuego = red.descJuego();
       /* (v1.18) ShaderBeam's debug view (haz.h): the beam's arithmetic and whether it is working, twice per second. The
@@ -11905,12 +11918,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             std::printf("[cuadrito] DLSS · juego %.0f fps · capa %.0f fps · llegan %.0f%s\n", hsF.fpsJuego, hsF.fpsCapa, hsF.fg.enPantalla,
                         hsF.fpsCuadro ? "" : " (oculto en los ajustes)");
           else if (hsF.fpsModo == 2)
-            std::printf("[cuadrito] %s · llegan %.0f fps%s%s\n", hsF.pastilla2D ? "ShaderHub" : "modelo de serie", hsF.fpsJuego,
+            std::printf("[cuadrito] %s · %.0f fps arrive%s%s\n", hsF.pastilla2D ? "ShaderHub" : "stock model", hsF.fpsJuego,
                         hsF.fg.reales > 0.5f
-                            ? (" · " + std::to_string((int)std::lround(hsF.fg.reales)) + " reales + " +
-                               std::to_string((int)std::lround(hsF.fg.generados)) + " generados (contados en el juego)").c_str()
-                            : (hsF.fg.enJuego && hsF.fg.puesta ? " · generando, sin la cuenta del juego (se reparte con el multiplicador)" : ""),
-                        hsF.fpsCuadro ? "" : " (oculto en los ajustes)");
+                            ? (" · " + std::to_string((int)std::lround(hsF.fg.reales)) + " real + " + std::to_string((int)std::lround(hsF.fg.generados)) +
+                               (hsF.fg.weftLive ? " generated by Weft in the viewer · " + std::to_string((int)std::lround(hsF.fg.enPantalla)) + " on screen"
+                                                : std::string(" generated (counted in the game)")))
+                                  .c_str()
+                            : (hsF.fg.enJuego && hsF.fg.puesta ? " · generating, without the game's count (split by the multiplier)" : ""),
+                        hsF.fpsCuadro ? "" : " (hidden in the settings)");
           else if (hsF.fpsModo == 3)
             std::printf("[cuadrito] video · %.0f real and %.0f generated frames/s\n", hsF.fpsJuego, hsF.fpsCapa);
         }

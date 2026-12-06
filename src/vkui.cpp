@@ -1864,10 +1864,13 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
      both in front: «los preview de los estilos no hacen match, arregla los modos»). Without what is watched, as before */
   const int estilo = st_.fpsEstilo;
   const bool generando = cuenta && cGenerados > 0.5f;
+  /* (2.6.17) what is on screen: with MAKO, its real and generated ones together; with Weft, the pictures the viewer showed, as
+     filling to the refresh shows only some of the real ones (a game at 30 on a CRT at 75: 30 real, 60 generated, 75 on screen) */
+  const float onScreen = st_.fg.weftLive && !deVideo && st_.fg.enPantalla > 0.5f ? st_.fg.enPantalla : cReales + cGenerados;
   if (estilo >= 1 && estilo <= 3) {
     if (st_.fpsModo == 0 && !cuenta) return;
     char nP[16], nR[16], nG[16];
-    std::snprintf(nP, sizeof nP, "%d", (int)std::lround(deVideo && generando ? st_.fg.enPantalla : cuenta ? cReales + cGenerados : st_.fpsJuego));
+    std::snprintf(nP, sizeof nP, "%d", (int)std::lround(deVideo && generando ? st_.fg.enPantalla : cuenta ? onScreen : st_.fpsJuego));
     std::snprintf(nR, sizeof nR, "%d", (int)std::lround(cReales));
     std::snprintf(nG, sizeof nG, "%d", (int)std::lround(cGenerados));
     const float fr = Hud::canal(pal_.barra, 0), fg = Hud::canal(pal_.barra, 1), fb = Hud::canal(pal_.barra, 2);
@@ -1974,7 +1977,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     /* and the sum, what comes out of MAKO (Rodolfo: «no me da la cuenta»): with x3, each real one is three on screen, one
        real and two generated */
     char nt[16];
-    std::snprintf(nt, sizeof nt, "%d", (int)std::lround(cReales + cGenerados));
+    std::snprintf(nt, sizeof nt, "%d", (int)std::lround(onScreen));
     filas.push_back({idioma::tr("En pantalla"), {{nt, "fps"}}});
   }
   if (!basico && !deVideo)

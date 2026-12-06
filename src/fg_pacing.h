@@ -298,4 +298,51 @@ private:
   double origin = 0.0, lastPeriod = 0.0, target = 0.0, started = 0.0;
 };
 
+/* ---- (2.6.17) what the viewer's own generation does over what is under it: the one decision the viewer follows every 2 s ----
+   Over a video, the videos' settings (serve.conf: `fg_video_activo`, `fg_video`, `fg_video_modelo`, `fg_video_presentacion`,
+   `fg_video_objetivo`), unless Movie Mode is on; over a game, only Weft, and only if it is that game's model and is on there
+   (weft_profile.h). A CRT is filled to its refresh whatever was chosen; ShaderBeam keeps its own places for each frame.
+   NOTHING here asks where the depth comes from: the network, the game's own buffer or the image estimator of performance mode
+   (`exp_sin_red`). Weft works on the captured colour alone, and its frames are drawn with the depth map the weave holds, the
+   last real frame's, whatever made it: the same in every depth mode */
+struct RouteChoice {
+  bool on = false;
+  int multiplier = 2;
+  bool weft = false;        /* the engine: Weft, or MAKO FG's host (videos only) */
+  bool mailbox = false, justInTime = false;
+  int target = 0;           /* 0 the multiplier · 1 the screen's refresh · 2 half of it */
+};
+struct RouteInput {
+  bool overGame = false;    /* a game is under the viewer */
+  bool notGame = false;     /* and what is under it is known not to be one (the videos' generation waits for that) */
+  bool movie = false;       /* Movie Mode: the video at its own pace, nothing generated */
+  bool crt = false;         /* fillsToRefresh() */
+  bool beam = false;        /* ShaderBeam is on */
+  RouteChoice video, game;
+};
+struct Route {
+  int multiplier = 0;       /* 0 = nothing is generated */
+  bool weft = false, overGame = false;
+  bool fill = false;        /* a frame for each refresh (or for one in `every`) instead of so many per real one */
+  int every = 1;
+  int present = 0;          /* how the viewer presents Weft's frames: 0 FIFO · 1 Mailbox · 2 FIFO just in time */
+};
+inline Route route(const RouteInput &in) {
+  Route r;
+  bool mailbox = in.video.mailbox, justInTime = in.video.justInTime;
+  int target = in.video.target;
+  r.weft = in.video.weft;
+  r.multiplier = in.video.on && in.notGame && !in.movie ? in.video.multiplier : 0;
+  if (in.overGame) {
+    r.multiplier = 0, target = 0;
+    if (in.game.weft && in.game.on)
+      r.multiplier = in.game.multiplier, r.weft = true, mailbox = in.game.mailbox, justInTime = in.game.justInTime, target = in.game.target, r.overGame = true;
+  }
+  r.fill = r.weft && (in.crt || target != 0) && !in.beam;
+  r.every = !in.crt && target == 2 ? 2 : 1;
+  /* a CRT and ShaderBeam, in FIFO (a frame out of its refresh is judder), plain or just in time: Mailbox is not for them */
+  r.present = !r.multiplier || !r.weft ? 0 : justInTime ? 2 : mailbox && !r.fill ? 1 : 0;
+  return r;
+}
+
 }  // namespace fgpacing

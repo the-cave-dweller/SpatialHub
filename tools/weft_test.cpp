@@ -19,6 +19,10 @@
      weft_test profile
          no card: what is kept of Weft in each game (src/weft_profile.h) is written and read back in the HOME given (a temporary
          one), and the launcher's question, whether MAKO stays out of a game, answers by the model alone
+     weft_test route
+         no card: what the viewer's generation does over a video and over a game (fgpacing::route, the decision the viewer
+         follows): the engine, the multiplier, filling to the refresh and the way of presenting. Nothing in it depends on where
+         the depth comes from, so Weft goes the same with the network, with the game's depth and in performance mode
      weft_test launch
          no card: how a game is launched (src/launch_decision.h), for every combination of who generates its frames, gamescope,
          its HDR, Neural Forge, an anticheat, MAKO installed or not, x0 allowed or not and what the game's own variables say
@@ -786,6 +790,51 @@ int viewer(int w, int h, double hz, double fps) {
   std::printf(bad ? "viewer: FAILED\n" : "viewer: ok\n");
   return bad ? 1 : 0;
 }
+/* what the viewer's generation does over what is under it (fgpacing::route). Its input has no depth source in it: the cases
+   below are the whole of what decides, and they hold in every depth mode (the network, the game's buffer, performance mode) */
+int route() {
+  using namespace fgpacing;
+  int bad = 0;
+  const auto expect = [&](const char *what, bool ok) {
+    if (!ok) bad++;
+    std::printf("%s  %s\n", ok ? "ok   " : "FAIL ", what);
+  };
+  RouteInput game;
+  game.overGame = true, game.game.weft = true, game.game.on = true, game.game.multiplier = 3;
+  Route r = route(game);
+  expect("Weft on over a game: Weft, its multiplier, FIFO", r.multiplier == 3 && r.weft && r.overGame && !r.fill && r.every == 1 && r.present == 0);
+  game.game.justInTime = true, game.game.mailbox = true, r = route(game);
+  expect("just in time goes before Mailbox", r.present == 2);
+  game.game.justInTime = false, r = route(game);
+  expect("Mailbox over a game", r.present == 1 && !r.fill);
+  game.crt = true, r = route(game);
+  expect("a CRT: filled to its refresh, in FIFO, whatever was chosen", r.fill && r.every == 1 && r.present == 0 && r.multiplier == 3);
+  game.game.justInTime = true, r = route(game);
+  expect("a CRT, just in time: still filled, FIFO just in time", r.fill && r.present == 2);
+  game.beam = true, r = route(game);
+  expect("ShaderBeam keeps its own places: no filling", !r.fill);
+  game = RouteInput{}, game.overGame = true, game.game.weft = true, game.game.on = true, game.game.target = 2, r = route(game);
+  expect("half the refresh, chosen on a screen that is not a CRT", r.fill && r.every == 2);
+  game.game.on = false, r = route(game);
+  expect("Weft off in the game: nothing generated", r.multiplier == 0 && !r.overGame && r.present == 0);
+  game.game.on = true, game.game.weft = false, r = route(game);
+  expect("another model in the game (MAKO's, inside it): the viewer generates nothing", r.multiplier == 0);
+  game.video.on = true, game.video.weft = true, game.video.multiplier = 4, game.notGame = false, r = route(game);
+  expect("the videos' generation never goes over a game", r.multiplier == 0);
+  RouteInput video;
+  video.notGame = true, video.video.on = true, video.video.multiplier = 4, video.video.weft = true, video.video.mailbox = true;
+  r = route(video);
+  expect("Weft over a video: its multiplier, Mailbox", r.multiplier == 4 && r.weft && !r.overGame && r.present == 1);
+  video.movie = true, r = route(video);
+  expect("Movie Mode: nothing generated", r.multiplier == 0 && r.present == 0);
+  video.movie = false, video.video.weft = false, r = route(video);
+  expect("MAKO FG over a video: no filling and nothing of Weft's presenting", r.multiplier == 4 && !r.weft && !r.fill && r.present == 0);
+  video.notGame = false, r = route(video);
+  expect("not yet known whether it is a game: the videos' generation waits", r.multiplier == 0);
+  std::printf("route: %s\n", bad ? "FAILED" : "ok (and nothing in it asks where the depth comes from)");
+  return bad ? 1 : 0;
+}
+
 /* how a game is launched (launch_decision.h): every combination against the rules, and the cases that were measured by name */
 int launch() {
   using namespace launchdecision;
@@ -894,6 +943,7 @@ int main(int argc, char **argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   if (mode == "pacing") return pacing();
   if (mode == "launch") return launch();
+  if (mode == "route") return route();
   if (mode == "profile") {
     weftprofile::Game g;
     g.selected = true, g.on = false, g.multiplier = 3, g.justInTime = true, g.target = 2;

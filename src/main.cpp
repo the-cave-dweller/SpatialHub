@@ -5004,6 +5004,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
       g.modelo = caso == 14 ? 1 : 2, g.puesta = caso != 16, g.multiplicador = 2, g.jit = caso == 12, g.objetivo = 0;
       g.weftLive = g.modelo == 2 && g.puesta, g.weftJit = g.jit, g.weftReal = 60.0f, g.weftMade = 60.0f, g.weftCost = 2.4f, g.weftMargin = 2.1f, g.weftMisses = 0;
       if (caso == 13) g.fillRefresh = true, g.hzPantalla = 75.0f, g.weftReal = 37.5f, g.weftMade = 37.5f, g.weftCost = 1.1f;
+      /* and what the FPS box reads of it (ODYSSEYVK_HUD_FPS=2): the real ones, Weft's and what is on screen */
+      if (g.weftLive) g.reales = g.weftReal, g.generados = g.weftMade, g.medida = true, g.enPantalla = g.weftReal + g.weftMade;
     }
     if (caso == 17)
       g.video = true, g.videoPuesta = true, g.videoMult = 2, g.videoModelo = 1, g.exe.clear(), g.reescala = false, g.weftLive = true, g.weftReal = 24.0f, g.weftMade = 24.0f, g.weftCost = 1.8f;
