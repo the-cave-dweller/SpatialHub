@@ -5,6 +5,10 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 2.7.5 · El renderizado neuronal propio ya corre la red, cambia en vivo con Neural Forge y se coloca solo
 
+### Profundidad más rápida solo con CPU
+
+- Cuando la red de profundidad corre solo por el procesador (sin tarjeta que la pueda usar), usa el modelo FP32 y una entrada reducida de 252 (la FP16 va muy lenta en CPU): unos 41 ms por mapa en lugar de 186, medido con ONNX Runtime 1.29. Con tarjeta no cambia nada, y `ODYSSEYVK_RED_ENTRADA` sigue mandando si la fijas.
+
 ### La red de verdad, antes de DLSS
 
 - El complemento «neural» (0.2.0) ya no es una vista previa: corre la red de renderizado neuronal de DLSS 5 (OpenDLSS-NR, MIT) dentro del juego, sobre la imagen que DLSS está a punto de leer, con el modelo que extrajiste tú. Medido el 6 de diciembre en Raji (RTX 4090, entrada de 1920×1080, antes de DLSS): 9,6 ms de red por cuadro y 41 cuadros por segundo, contra 10,8 ms y 36 de Neural Forge con los mismos ajustes, y 74–78 sin modelo.
