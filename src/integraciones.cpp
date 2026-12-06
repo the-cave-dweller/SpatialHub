@@ -318,7 +318,8 @@ const std::vector<std::string> &claves() {
                                              "otros",     "vkdaedalus_run", "comando", "gamescope",  "reescalado",
                                              "filtro",    "render",     "salida",     "escala",       "pantalla_completa",
                                              "cursor",    "gs_otros",   "opciones",   "hdr_gamescope", "hdr_juego",
-                                             "fps",       "vrr",        "superposicion", "native"};   /* (v1.27) gamescope's FPS limit and adaptive sync */
+                                             "fps",       "vrr",        "superposicion", "native",
+                                             "efectos_juego"};   /* (v1.27) gamescope's FPS limit and adaptive sync; (2.6.20) where the effects run */
   return k;
 }
 
@@ -334,7 +335,9 @@ const Ajustes &deFabrica() {
                             {"hdr_gamescope", "0"},   {"hdr_juego", "0"},   /* (v1.18) HDR: see linea() */
                             {"fps", "auto"},          {"vrr", "0"},
                             /* (v1.36) Steam's overlay, with gamescope: on by default (see superposicionApagada) */
-                            {"superposicion", "1"},   {"native", "0"}, {".steam_outer", ""}, {".steam_env", ""}};
+                            {"superposicion", "1"},   {"native", "0"}, {".steam_outer", ""}, {".steam_env", ""},
+                            /* (2.6.20) the ReShade effects: 0 in the viewer (the default), 1 inside the game (see effectsOf) */
+                            {"efectos_juego", "0"}};
   return a;
 }
 
@@ -549,7 +552,34 @@ Ajustes paraLinea(const Estado &e, const std::string &appid) {
   const launchdecision::Generator generator = generatorOf(e, appid);
   a["mako"] = launchdecision::decide(launchInput(a, appid, generator)).makoLoaded ? "1" : "0";
   a[kGeneratorKey] = launchdecision::name(generator);
+  addEffectsKeys(a, appid);
   return a;
+}
+
+std::string rutaCapaEfectos(const std::string &appid) {
+  return rutaConfigOdyssey("effects") + "/layer/" + (appid.empty() ? std::string("all") : appid) + ".conf";
+}
+launchdecision::EffectsDecision effectsOf(const Ajustes &a) {
+  const auto on = [&](const char *k) { const auto it = a.find(k); return it != a.end() && it->second == "1"; };
+  launchdecision::EffectsInput in;
+  in.inGame = on("efectos_juego");
+  in.daedalusInstalled = instalado("vkdaedalus");
+  in.basaltInstalled = instalado("vkbasalt");
+  in.daedalusOn = on("vkdaedalus");
+  in.daedalusRun = on("vkdaedalus_run");
+  in.basaltOn = on("vkbasalt");
+  if (const auto it = a.find(kEffectsLayerKey); it != a.end()) {   /* decided already (paraLinea, or a test) */
+    const launchdecision::EffectsLayer chosen = launchdecision::effectsLayerNamed(it->second);
+    in.daedalusInstalled = chosen == launchdecision::EffectsLayer::VkDaedalus;
+    in.basaltInstalled = chosen == launchdecision::EffectsLayer::VkBasalt;
+    if (chosen == launchdecision::EffectsLayer::VkDaedalus) in.basaltOn = false;
+  }
+  return launchdecision::effectsLayer(in);
+}
+void addEffectsKeys(Ajustes &a, const std::string &appid) {
+  a.erase(kEffectsLayerKey);
+  a[kEffectsLayerKey] = launchdecision::name(effectsOf(a).layer);
+  a[kEffectsConfigKey] = rutaCapaEfectos(appid);
 }
 
 void fijar(Estado &e, const std::string &appid, const std::string &clave, const std::string &valor) {
@@ -589,7 +619,11 @@ void fijar(Estado &e, const std::string &appid, const std::string &clave, const 
 
 void comoTodos(Estado &e, const std::string &appid) {
   Juego &j = e.juegos[appid];
+  /* (2.6.20) where its effects run is chosen in the Efectos menu, not in Integraciones: it stays */
+  const auto effects = j.propios.find("efectos_juego");
+  const std::string kept = effects == j.propios.end() ? std::string() : effects->second;
   j.propios.clear();
+  if (!kept.empty()) j.propios["efectos_juego"] = kept;
   j.propia = false;
 }
 
@@ -703,9 +737,18 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
   }
   std::vector<std::string> &vars = r.vars;
   if (ataMako) vars.push_back("ODYSSEYVK_RENDER=" + val("render"));
+  /* (2.6.20) the effects inside the game: their layer, turned on where its switch is (or here, if nothing else turns it on), with
+     SpatialHub's config next to it (launch_decision.h, effectsLayer). Without either layer installed, nothing goes in */
+  const launchdecision::EffectsDecision effects = effectsOf(a);
+  const std::string effectsConfig = val(kEffectsConfigKey).empty() ? rutaCapaEfectos(std::string()) : val(kEffectsConfigKey);
+  const char *effectsKey = effects.layer == launchdecision::EffectsLayer::VkDaedalus ? "vkdaedalus"
+                         : effects.layer == launchdecision::EffectsLayer::VkBasalt ? "vkbasalt" : "";
+  bool effectsPut = false;
   for (const Variable &v : kVariables) {
-    if (!si(v.clave)) continue;
+    const bool forEffects = effectsKey[0] && std::strcmp(v.clave, effectsKey) == 0;
+    if (!si(v.clave) && !(forEffects && effects.addEnable)) continue;
     vars.push_back(std::string(v.nombre) + "=1");
+    if (forEffects) vars.push_back(std::string(launchdecision::configVariable(effects.layer)) + "=" + citar(effectsConfig)), effectsPut = true;
     if (std::strcmp(v.clave, "neural_forge") == 0 && !strTrim(nfExe).empty())
       vars.push_back("NEURAL_FORGE_TARGET_EXE=" + citar(strTrim(nfExe)));
     /* (v1.18) the MAKO generator SpatialHub installed (MAKO only looks for its own next to its library: see mako.h), unless
@@ -732,6 +775,9 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
       if (!g.empty()) vars.push_back("NEURAL_FORGE_OFFLOAD_GPU=" + citar(g));
     }
   }
+  /* vkdaedalus-run turns vkDaedalus on by itself: only its config goes */
+  if (effects.layer != launchdecision::EffectsLayer::None && !effectsPut)
+    vars.push_back(std::string(launchdecision::configVariable(effects.layer)) + "=" + citar(effectsConfig));
   /* (v1.27) the game's FPS limit: SpatialHub's layer applies it inside the game, on top of MAKO and gamescope (limitarFps in
      capa/spatialhub_layer.cpp), so it only comes out with ODYSSEYVK=1 */
   /* «pantalla»: synchronised with the screen it runs on (ODYSSEYVK_FIFO=1: the layer forces FIFO presentation, which is one
@@ -801,7 +847,10 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
      off in its menu, and this line is only written with Steam closed) */
   /* (2.6.17) and with Weft, whose game is launched without MAKO and through gamescope's layer whatever this line said when
      it was written */
-  r.gameWrapper = si("neural_forge") || mako::instalado() || native || generatorIn(a) == launchdecision::Generator::Weft;
+  /* (2.6.20) and with the effects in the game: the wrapper writes their config at each launch and follows a choice made after the
+     line was written */
+  r.gameWrapper = si("neural_forge") || mako::instalado() || native || generatorIn(a) == launchdecision::Generator::Weft ||
+                  effects.layer != launchdecision::EffectsLayer::None;
   if (r.gameWrapper) delante.push_back(game_command::kSavedInvocation);
   if (si("vkdaedalus_run")) delante.push_back("vkdaedalus-run");
   std::string custom = val("comando");
@@ -850,6 +899,7 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
   a["otros"] = "", a["vkdaedalus_run"] = "0", a["comando"] = "", a["gamescope"] = "0", a["opciones"] = "";
   a[".steam_outer"] = "", a[".steam_env"] = "";
   a["hdr_juego"] = "0";   /* (v1.18) not gamescope's: outside gamescope the line says nothing about it */
+  a["efectos_juego"] = "0";   /* (2.6.20) */
   if (t.empty()) return true;
   auto crudoDe = [&](const game_command::Word &p) { return lin.substr(p.begin, p.end - p.begin); };
   auto crudo = [&](size_t de, size_t a0) {
@@ -960,6 +1010,7 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
   std::vector<std::string> otrosVars;
   std::string exe, gpu, host;
   bool contar = false, sinWsi = false, sinLsfgVk = false;
+  launchdecision::EffectsLayer effectsIn = launchdecision::EffectsLayer::None;   /* (2.6.20) our config, for that layer */
   bool hdrVar = false, dxvkHdr = false, wayland = false;   /* (v1.18) those of the game's HDR: shared out at the end */
   bool sinSync = false;   /* (v1.18) __NV_DISABLE_EXPLICIT_SYNC=1: with gamescope's HDR or Neural Forge (2.6.12) */
   /* which sync variables the line names: which one rules is known at the end, with Neural Forge (gamescopeWsiPath) */
@@ -982,6 +1033,10 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
         nuestra = true;
         break;
       }
+    for (const launchdecision::EffectsLayer layer : {launchdecision::EffectsLayer::VkDaedalus, launchdecision::EffectsLayer::VkBasalt})
+      if (!nuestra && effectsIn == launchdecision::EffectsLayer::None && nombre == launchdecision::configVariable(layer) &&
+          launchdecision::isEffectsLayerConfig(valor))
+        effectsIn = layer, nuestra = true;
     if (!nuestra && nombre == "NEURAL_FORGE_TARGET_EXE" && exe.empty()) {
       exe = valor;
       nuestra = true;
@@ -1037,6 +1092,12 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
     l.makoRender = true;
     otrosVars.erase(otrosVars.begin() + (long)k);
     break;
+  }
+  /* (2.6.20) SpatialHub's effects config: the effects go in the game. Its layer's enable variable goes with it, so it is not
+     taken for that layer's own switch (with the switch on as well, the line is the same) */
+  if (effectsIn != launchdecision::EffectsLayer::None) {
+    a["efectos_juego"] = "1";
+    a[effectsIn == launchdecision::EffectsLayer::VkDaedalus ? "vkdaedalus" : "vkbasalt"] = "0";
   }
   /* NEURAL_FORGE_TARGET_EXE without NEURAL_FORGE_ENABLE=1 is not ours: it stays with the others */
   if (!exe.empty() && a["neural_forge"] != "1") otrosVars.push_back("NEURAL_FORGE_TARGET_EXE=" + citar(exe)), exe.clear();
@@ -1218,6 +1279,37 @@ bool steamAbiertoSeguro() {
   return steamAbierto() || recorrerProc(nullptr);
 }
 }  // namespace
+
+int runningEffectsInGame(const std::string &appid) {
+  if (!esAppid(appid)) return -1;
+  DIR *d = ::opendir("/proc");
+  if (!d) return -1;
+  int found = -1;
+  const std::string tag = "SteamAppId=" + appid;
+  while (dirent *de = ::readdir(d)) {
+    if (!std::isdigit((unsigned char)de->d_name[0])) continue;
+    const std::string base = std::string("/proc/") + de->d_name;
+    struct stat sb {};
+    if (::stat(base.c_str(), &sb) != 0 || sb.st_uid != ::getuid()) continue;
+    std::string comm, env;
+    if (!readSmallFile(base + "/comm", comm)) continue;
+    comm = strTrim(comm);
+    if (comm == "odysseyvk" || comm == "spatialhub") continue;   /* the wrapper keeps the line's environment, not the game's */
+    if (!readSmallFile(base + "/environ", env) || env.find(tag + '\0') == std::string::npos) continue;
+    std::map<std::string, std::string> vars;
+    for (size_t i = 0; i < env.size();) {
+      const size_t f = std::min(env.find('\0', i), env.size());
+      const size_t eq = env.find('=', i);
+      if (eq < f) vars[env.substr(i, eq - i)] = env.substr(eq + 1, f - eq - 1);
+      i = f + 1;
+    }
+    if (vars["SteamAppId"] != appid) continue;
+    found = launchdecision::launched(vars).effectsInGame ? 1 : 0;
+    if (found == 1) break;
+  }
+  ::closedir(d);
+  return found;
+}
 
 bool steamAbierto() {
   if (const char *f = std::getenv("ODYSSEYVK_STEAM_ABIERTO")) return f[0] == '1';   /* for the tests */
@@ -2067,6 +2159,7 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
     Ajustes comoEsta = efectivo(e, "");
     for (const auto &[k, v] : l.ajustes) comoEsta[k] = v;
     comoEsta[kGeneratorKey] = launchdecision::name(generator);
+    addEffectsKeys(comoEsta, id);
     /* (v1.18) except the one that carries gamescope without DISABLE_GAMESCOPE_WSI=1: it says the same as the wanted one,
        but it is the one that brings gamescope down, and it has to be written with the variable */
     if (!l.faltaWsi && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) {

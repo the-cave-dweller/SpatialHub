@@ -934,6 +934,41 @@ int launch() {
          blocked(a, Generator::MakoFg, false) == Blocked::WsiPath && blocked(a, Generator::Lsfg, true) == Blocked::WsiPath);
   expect("blocked: nor where MAKO's layer is not in the game", blocked(b, Generator::MakoFg, false) == Blocked::MakoNotLoaded && blocked(none, Generator::Lsfg, false) == Blocked::MakoNotLoaded);
   expect("blocked: allowed through Xwayland, or outside gamescope, with MAKO in the game", blocked(b, Generator::MakoFg, true) == Blocked::No && blocked(c, Generator::Lsfg, true) == Blocked::No);
+  /* (2.6.20) where the effects run: one layer, never vkDaedalus and vkBasalt together (they would apply them twice) */
+  {
+    for (int bits = 0; bits < 64; bits++) {
+      EffectsInput fx;
+      fx.inGame = bits & 1, fx.daedalusInstalled = bits & 2, fx.basaltInstalled = bits & 4, fx.daedalusOn = bits & 8, fx.daedalusRun = bits & 16,
+      fx.basaltOn = bits & 32;
+      const EffectsDecision e = effectsLayer(fx);
+      seen++;
+      const bool none = e.layer == EffectsLayer::None;
+      expect("effects: in the viewer (the default) nothing goes in the game", fx.inGame || (none && !e.addEnable));
+      expect("effects: only an installed layer", none || (e.layer == EffectsLayer::VkDaedalus ? fx.daedalusInstalled : fx.basaltInstalled));
+      expect("effects: in the game whenever a layer is installed", !fx.inGame || !none || (!fx.daedalusInstalled && !fx.basaltInstalled));
+      expect("effects: never vkDaedalus where the game already turns vkBasalt on", !(e.layer == EffectsLayer::VkDaedalus && fx.basaltOn && fx.basaltInstalled));
+      expect("effects: the enable variable only where nothing else turns the layer on",
+             !e.addEnable || (e.layer == EffectsLayer::VkDaedalus ? !fx.daedalusOn && !fx.daedalusRun : !fx.basaltOn));
+    }
+    EffectsInput fx;
+    fx.inGame = true, fx.daedalusInstalled = true, fx.basaltInstalled = true;
+    expect("effects: with both installed, vkDaedalus", effectsLayer(fx).layer == EffectsLayer::VkDaedalus && effectsLayer(fx).addEnable);
+    fx.daedalusRun = true;
+    expect("effects: with vkdaedalus-run, only its config", effectsLayer(fx).layer == EffectsLayer::VkDaedalus && !effectsLayer(fx).addEnable);
+    fx.daedalusRun = false, fx.basaltOn = true;
+    expect("effects: the game's own ENABLE_VKBASALT keeps vkBasalt, without a second enable", effectsLayer(fx).layer == EffectsLayer::VkBasalt && !effectsLayer(fx).addEnable);
+    expect("effects: our config path is recognised, others are not",
+           isEffectsLayerConfig("/home/a/.config/spatialhub/effects/layer/1091500.conf") && !isEffectsLayerConfig("/home/a/.config/vkBasalt/vkBasalt.conf") &&
+               !isEffectsLayerConfig("/home/a/.config/spatialhub/effects/layer/sub/x.conf") && !isEffectsLayerConfig("/home/a/.config/spatialhub/effects/layer/.conf"));
+    const std::string cfg = "/home/a/.config/spatialhub/effects/layer/1091500.conf";
+    expect("launched: effects in vkDaedalus", launched({{"ENABLE_VKDAEDALUS", "1"}, {"VKDAEDALUS_CONFIG_FILE", cfg}}).effectsInGame);
+    expect("launched: effects in vkBasalt", launched({{"ENABLE_VKBASALT", "1"}, {"VKBASALT_CONFIG_FILE", cfg}}).effectsInGame);
+    expect("launched: vkdaedalus-run turns it on by itself", launched({{"VKDAEDALUS_RUN", "1"}, {"VKDAEDALUS_CONFIG_FILE", cfg}}).effectsInGame);
+    expect("launched: not with the layer off, nor without our config, nor with the config alone",
+           !launched({{"ENABLE_VKDAEDALUS", "1"}, {"DISABLE_VKDAEDALUS", "1"}, {"VKDAEDALUS_CONFIG_FILE", cfg}}).effectsInGame &&
+               !launched({{"ENABLE_VKDAEDALUS", "1"}, {"VKDAEDALUS_CONFIG_FILE", "/home/a/.config/vkdaedalus/vkdaedalus.conf"}}).effectsInGame &&
+               !launched({{"VKBASALT_CONFIG_FILE", cfg}}).effectsInGame && !a.effectsInGame);
+  }
   std::printf("launch: %d combinations, %s\n", seen, bad ? "FAILED" : "ok");
   return bad ? 1 : 0;
 }

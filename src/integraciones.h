@@ -106,6 +106,19 @@ inline constexpr const char *kGeneratorKey = ".generator";
 launchdecision::Generator generatorOf(const Estado &e, const std::string &appid);
 launchdecision::Said wsiSaid(const Ajustes &a);
 launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, launchdecision::Generator generator);
+/* (2.6.20) where a game's ReShade effects run, the `efectos_juego` key (0 the viewer, the default; 1 inside the game), and the
+   layer that takes them there (launch_decision.h, effectsLayer):
+     - `rutaCapaEfectos`: the config SpatialHub writes for the layer, ~/.config/spatialhub/effects/layer/APPID.conf;
+     - `effectsOf`: the layer for those settings (with what is installed, unless kEffectsLayerKey already says it);
+     - `addEffectsKeys`: leaves the layer and the config path in the hidden keys recipe() reads (paraLinea does it) */
+/* where the effects of that game, running now, were launched to run: 1 inside it, 0 in the viewer, -1 not running (its processes
+   are found by SteamAppId in /proc). The panel says with it that a change waits for the next launch */
+int runningEffectsInGame(const std::string &appid);
+inline constexpr const char *kEffectsLayerKey = ".effects_layer";
+inline constexpr const char *kEffectsConfigKey = ".effects_config";
+std::string rutaCapaEfectos(const std::string &appid);
+launchdecision::EffectsDecision effectsOf(const Ajustes &a);
+void addEffectsKeys(Ajustes &a, const std::string &appid);
 /* (v1.18) the anticheat because of which that game goes without SpatialHub's layer («EasyAntiCheat», «VAC»...), or empty
    (anticheat.h) */
 std::string sinCapa(const std::string &appid);

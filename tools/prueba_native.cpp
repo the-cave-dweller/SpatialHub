@@ -476,6 +476,61 @@ int main(int argc, char **argv) {
     check(has(integ::linea(a, ""), "DISABLE_GAMESCOPE_WSI=1"), "and LSFG the same");
   }
 
+  /* (2.6.20) where the effects run: the viewer by default, the game's layer when chosen for it, kept per game */
+  {
+    Estado fx;
+    fx.todos = integ::deFabrica();
+    const std::string cfg = integ::rutaCapaEfectos("300");
+    check(cfg == home + "/.config/spatialhub/effects/layer/300.conf" && launchdecision::isEffectsLayerConfig(cfg), "the layer config lives in the effects folder", cfg);
+    check(integ::efectivo(fx, "300")["efectos_juego"] == "0", "by default the effects run in the viewer");
+    std::string ln = integ::linea(integ::paraLinea(fx, "300"), "");
+    check(!has(ln, "CONFIG_FILE") && !has(ln, "ENABLE_VKDAEDALUS") && !has(ln, "ENABLE_VKBASALT"), "and the line carries no effects layer", ln);
+    integ::fijar(fx, "300", "efectos_juego", "1");
+    std::string err;
+    check(integ::guardar(fx, &err), "saved", err);
+    const Estado back = integ::cargar();
+    check(integ::efectivo(back, "300")["efectos_juego"] == "1" && integ::efectivo(back, "301")["efectos_juego"] == "0" && integ::efectivo(back, "")["efectos_juego"] == "0",
+          "the choice is kept for that game alone");
+    Estado reset = back;
+    integ::comoTodos(reset, "300");
+    check(integ::efectivo(reset, "300")["efectos_juego"] == "1", "Integraciones' «like all» keeps where its effects run");
+    /* the line, for each layer (named as paraLinea leaves it, so that it does not depend on what this machine has) */
+    integ::Ajustes a = integ::efectivo(back, "300");
+    a[integ::kEffectsConfigKey] = cfg;
+    a[integ::kEffectsLayerKey] = "vkdaedalus";
+    ln = integ::linea(a, "");
+    check(has(ln, ("ENABLE_VKDAEDALUS=1 VKDAEDALUS_CONFIG_FILE=" + cfg).c_str()) && !has(ln, "VKBASALT") && has(ln, "odysseyvk juego"),
+          "in the game with vkDaedalus: its layer, our config and the launcher, which writes it at launch", ln);
+    integ::Leida r;
+    check(integ::leerLinea(ln, r) && r.ajustes["efectos_juego"] == "1" && r.ajustes["vkdaedalus"] == "0" && r.ajustes["otros"].empty(),
+          "read back: the effects go in the game, and the layer is not taken for its own switch", r.ajustes["otros"]);
+    integ::Ajustes again = integ::efectivo(fx, "");
+    for (const auto &[k, v] : r.ajustes) again[k] = v;
+    again[integ::kEffectsConfigKey] = cfg, again[integ::kEffectsLayerKey] = "vkdaedalus";
+    check(integ::linea(again, "") == ln, "and it makes the same line again", integ::linea(again, ""));
+    a["vkdaedalus"] = "1";
+    check(integ::linea(a, "") == ln, "with vkDaedalus's own switch on too, the same line (one ENABLE_VKDAEDALUS)", integ::linea(a, ""));
+    a["vkdaedalus"] = "0", a["vkdaedalus_run"] = "1";
+    ln = integ::linea(a, "");
+    check(has(ln, ("VKDAEDALUS_CONFIG_FILE=" + cfg).c_str()) && !has(ln, "ENABLE_VKDAEDALUS") && has(ln, "vkdaedalus-run"), "with vkdaedalus-run, only its config", ln);
+    check(integ::leerLinea(ln, r) && r.ajustes["efectos_juego"] == "1" && r.ajustes["vkdaedalus_run"] == "1", "and read back the same");
+    a["vkdaedalus_run"] = "0", a["vkbasalt"] = "1", a[integ::kEffectsLayerKey] = "vkbasalt";
+    ln = integ::linea(a, "");
+    check(has(ln, ("ENABLE_VKBASALT=1 VKBASALT_CONFIG_FILE=" + cfg).c_str()) && !has(ln, "VKDAEDALUS") && ln.find("ENABLE_VKBASALT") == ln.rfind("ENABLE_VKBASALT"),
+          "the game's own vkBasalt: our config in it, once, and never vkDaedalus as well", ln);
+    a["vkbasalt"] = "0", a[integ::kEffectsLayerKey] = "";
+    ln = integ::linea(a, "");
+    check(!has(ln, "CONFIG_FILE") && !has(ln, "ENABLE_VKDAEDALUS") && !has(ln, "ENABLE_VKBASALT"), "without either layer installed, nothing goes in and the viewer keeps them", ln);
+    /* what this machine has: the line Steam would get, and that it is up to date once written */
+    const bool any = integ::instalado("vkdaedalus") || integ::instalado("vkbasalt");
+    ln = integ::linea(integ::paraLinea(back, "300"), "");
+    check(has(ln, ("_CONFIG_FILE=" + cfg).c_str()) == any, any ? "this machine has a layer: the line carries the effects" : "this machine has no layer: the line carries none", ln);
+    check(integ::porEscribir(back, {"300"}, {{"300", ln}}).empty(), "and once written it is up to date");
+    const auto other = integ::porEscribir(back, {"301"}, {{"301", ln}});
+    check(!any || (other.count("301") && !has(other.at("301"), "CONFIG_FILE")), "the same line in a game left in the viewer is written again without the layer",
+          other.count("301") ? other.at("301") : std::string());
+  }
+
   std::filesystem::remove_all(home);
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all right");
   return failures ? 1 : 0;

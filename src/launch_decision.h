@@ -127,6 +127,58 @@ inline Generator generatorOf(bool weftSelected, bool makoInstalled, bool makoGen
   return Generator::None;
 }
 
+/* ---- (2.6.20) where a game's ReShade effects run ----
+   Rodolfo: «opcionalmente en efectos pon la opcion de inyectar shader al juego, o correr en el visor (recomendado), que el visor
+   sea la primera y sea default, y que cambiarlo se recuerde por juego».
+     - in the viewer (the default): over each captured frame, with the network's or DLSS's depth, after frame generation; a
+       capture of only the game's window (Discord) does not carry them;
+     - in the game: the same list and values (efectos::textoCapa) go to vkDaedalus's or vkBasalt's layer through its config
+       variable, so the game's own window carries them, and the viewer then applies none (no double application).
+   The clash that is known: vkDaedalus and vkBasalt in the same game apply the effects twice (vkDaedalus says so itself: «leave
+   ENABLE_VKBASALT out of the game's launch options»). So one layer only: vkBasalt if the game already turns it on, otherwise
+   vkDaedalus if it is installed, otherwise vkBasalt. vkdaedalus-run turns vkDaedalus on by itself: then only its config variable
+   goes in. Nothing was measured against gamescope's WSI layer, MAKO, Neural Forge or Weft: MAKO's chain was measured as game →
+   SpatialHub → MAKO → vkDaedalus → driver (mako.h), so the layer also sees MAKO's generated frames */
+enum class EffectsLayer { None, VkDaedalus, VkBasalt };
+struct EffectsInput {
+  bool inGame = false;              /* the user chose «in the game» for it */
+  bool daedalusInstalled = false, basaltInstalled = false;
+  bool daedalusOn = false;          /* ENABLE_VKDAEDALUS=1 is already set for the game (its switch in Integraciones) */
+  bool daedalusRun = false;         /* vkdaedalus-run goes in front of the game */
+  bool basaltOn = false;            /* ENABLE_VKBASALT=1 is already set for the game */
+};
+struct EffectsDecision {
+  EffectsLayer layer = EffectsLayer::None;
+  bool addEnable = false;           /* the layer's enable variable has to be added (nothing else turns it on) */
+};
+inline EffectsDecision effectsLayer(const EffectsInput &in) {
+  EffectsDecision d;
+  if (!in.inGame) return d;
+  if (in.basaltOn && in.basaltInstalled) d.layer = EffectsLayer::VkBasalt;   /* never both layers: the effects would run twice */
+  else if (in.daedalusInstalled) d.layer = EffectsLayer::VkDaedalus;
+  else if (in.basaltInstalled) d.layer = EffectsLayer::VkBasalt;
+  if (d.layer == EffectsLayer::VkDaedalus) d.addEnable = !in.daedalusOn && !in.daedalusRun;
+  if (d.layer == EffectsLayer::VkBasalt) d.addEnable = !in.basaltOn;
+  return d;
+}
+inline const char *name(EffectsLayer l) { return l == EffectsLayer::VkDaedalus ? "vkdaedalus" : l == EffectsLayer::VkBasalt ? "vkbasalt" : ""; }
+inline EffectsLayer effectsLayerNamed(const std::string &s) {
+  return s == "vkdaedalus" ? EffectsLayer::VkDaedalus : s == "vkbasalt" ? EffectsLayer::VkBasalt : EffectsLayer::None;
+}
+inline const char *enableVariable(EffectsLayer l) {
+  return l == EffectsLayer::VkDaedalus ? "ENABLE_VKDAEDALUS" : l == EffectsLayer::VkBasalt ? "ENABLE_VKBASALT" : "";
+}
+inline const char *configVariable(EffectsLayer l) {
+  return l == EffectsLayer::VkDaedalus ? "VKDAEDALUS_CONFIG_FILE" : l == EffectsLayer::VkBasalt ? "VKBASALT_CONFIG_FILE" : "";
+}
+/* the config files SpatialHub writes for the layer live in the effects folder: ~/.config/spatialhub/effects/layer/APPID.conf */
+inline bool isEffectsLayerConfig(const std::string &path) {
+  const std::string dir = "/effects/layer/";
+  const size_t at = path.rfind(dir);
+  return at != std::string::npos && path.size() > at + dir.size() + 5 && path.compare(path.size() - 5, 5, ".conf") == 0 &&
+         path.find('/', at + dir.size()) == std::string::npos;
+}
+
 /* ---- the running game, as the viewer finds it ---- */
 struct Launched {
   bool known = false;             /* its environment could be read */
@@ -134,6 +186,7 @@ struct Launched {
   Path path = Path::Direct;
   bool makoOut = false;           /* DISABLE_MAKO, or no ENABLE_MAKO=1 */
   bool neuralForge = false;
+  bool effectsInGame = false;     /* (2.6.20) launched with SpatialHub's effects in vkDaedalus's or vkBasalt's layer */
 };
 /* from the game's environment (/proc/PID/environ, name → value). The layer's manifest: on with ENABLE_GAMESCOPE_WSI=1 (gamescope
    sets it for what it launches), off with DISABLE_GAMESCOPE_WSI=1, and off rules */
@@ -146,6 +199,14 @@ inline Launched launched(const std::map<std::string, std::string> &env) {
   if (l.insideGamescope) l.path = has("DISABLE_GAMESCOPE_WSI") || !is("ENABLE_GAMESCOPE_WSI", "1") ? Path::Xwayland : Path::Wsi;
   l.makoOut = has("DISABLE_MAKO") || !is("ENABLE_MAKO", "1");
   l.neuralForge = is("NEURAL_FORGE_ENABLE", "1");
+  /* (2.6.20) our config variable, with its layer on (vkdaedalus-run turns vkDaedalus on by itself) and not turned off */
+  for (const EffectsLayer layer : {EffectsLayer::VkDaedalus, EffectsLayer::VkBasalt}) {
+    const auto it = env.find(configVariable(layer));
+    if (it == env.end() || !isEffectsLayerConfig(it->second)) continue;
+    const bool off = has(layer == EffectsLayer::VkDaedalus ? "DISABLE_VKDAEDALUS" : "DISABLE_VKBASALT");
+    const bool on = is(enableVariable(layer), "1") || (layer == EffectsLayer::VkDaedalus && has("VKDAEDALUS_RUN"));
+    if (on && !off) l.effectsInGame = true;
+  }
   return l;
 }
 
