@@ -52,7 +52,13 @@ struct Settings {
   int preset = 2;                 /* an index into neuralown::kPresets */
   float intensity = 1.0f;         /* 0..2 */
   int style = 0;                  /* an index into neuralown::kStyles */
-  float modelResolution = 1.0f;   /* the part of the picture the network works on */
+  float tone = 1.0f, structure = 1.0f;   /* (2.7.5) local tone and local structure, 0..2: Reference's, as `preset` */
+  float skin = -1.0f;             /* (2.7.5) the skin's structure, 0..2; -1 follows the local structure */
+  bool autoMask = true;           /* (2.7.5) */
+  float exposure = 1.0f;          /* (2.7.5) 0.05..20 */
+  float colorStrength = 1.0f;     /* (2.7.5) 0..1 */
+  float gradeShadows = 0.0f, gradeContrast = 0.0f, gradeSaturation = 0.0f, gradeWarmth = 0.0f;   /* (2.7.5) -1..1 each, 0 is no grade */
+  float modelResolution = 0.5f;   /* the part of the picture the network works on (2.7.5: half by default, a 4K frame at full size costs ~28 ms) */
   int history = 1;                /* 0 off · 1 along the viewer's flow · 2 that, or in place where there is no flow */
   float farMask = 0.0f;           /* 0 off; else what the depth map says is farther than this stays as it came */
   std::string model = "official";
@@ -65,7 +71,10 @@ inline constexpr const char *kHistory[3] = {"0", "1", "still"};
 inline Settings starting(int content) {
   Settings s;
   s.modelResolution = 0.5f;
-  if (content == Desktop) s.history = 2, s.preset = 1, s.intensity = neuralown::kPresets[1].intensity;
+  if (content == Desktop) {
+    const neuralown::Preset &p = neuralown::kPresets[1];   /* Moderate: the four values together, as a `preset` line sets them */
+    s.history = 2, s.preset = 1, s.intensity = p.intensity, s.tone = p.tone, s.structure = p.structure, s.skin = p.skin;
+  }
   return s;
 }
 
@@ -73,8 +82,21 @@ inline void take(Settings &s, const neuralown::Lines &lines) {
   for (const auto &[k, v] : lines) {
     const auto yes = [&] { return !(v == "0" || v == "no" || v == "off" || v.empty()); };
     if (k == "enabled") s.enabled = yes();
-    else if (k == "preset" && neuralown::presetNamed(v) >= 0) s.preset = neuralown::presetNamed(v), s.intensity = neuralown::kPresets[s.preset].intensity;
-    else if (k == "intensity") s.intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if (k == "preset" && neuralown::presetNamed(v) >= 0) {   /* (2.7.5) the four values together, as the plugin takes it */
+      s.preset = neuralown::presetNamed(v);
+      const neuralown::Preset &p = neuralown::kPresets[s.preset];
+      s.intensity = p.intensity, s.tone = p.tone, s.structure = p.structure, s.skin = p.skin;
+    } else if (k == "intensity") s.intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if (k == "local_tone") s.tone = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if (k == "local_structure") s.structure = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if (k == "skin_structure") s.skin = std::atof(v.c_str()) < 0.0 ? -1.0f : std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if (k == "auto_mask") s.autoMask = yes();
+    else if (k == "exposure") s.exposure = std::max(0.05f, std::min(20.0f, (float)std::atof(v.c_str())));
+    else if (k == "color_strength") s.colorStrength = std::max(0.0f, std::min(1.0f, (float)std::atof(v.c_str())));
+    else if (k == "grade_shadows") s.gradeShadows = std::max(-1.0f, std::min(1.0f, (float)std::atof(v.c_str())));
+    else if (k == "grade_contrast") s.gradeContrast = std::max(-1.0f, std::min(1.0f, (float)std::atof(v.c_str())));
+    else if (k == "grade_saturation") s.gradeSaturation = std::max(-1.0f, std::min(1.0f, (float)std::atof(v.c_str())));
+    else if (k == "grade_warmth") s.gradeWarmth = std::max(-1.0f, std::min(1.0f, (float)std::atof(v.c_str())));
     else if (k == "style") s.style = v == "natural" ? 1 : v == "cinematic" ? 2 : 0;
     else if (k == "model_resolution") s.modelResolution = std::max(0.25f, std::min(1.0f, (float)std::atof(v.c_str())));
     else if (k == "history") s.history = v == "still" ? 2 : yes() ? 1 : 0;
@@ -114,16 +136,41 @@ inline std::string moduleLines(const std::string &text, const std::string &secti
 inline neuralown::Lines look(const Settings &s) {
   return {{"preset", neuralown::kPresets[std::max(0, std::min(4, s.preset))].name},
           {"intensity", neuralown::twoDecimals(s.intensity)},
+          {"local_tone", neuralown::twoDecimals(s.tone)},
+          {"local_structure", neuralown::twoDecimals(s.structure)},
+          {"skin_structure", neuralown::skinWord(s.skin)},
           {"style", neuralown::kStyles[std::max(0, std::min(2, s.style))]},
+          {"auto_mask", s.autoMask ? "1" : "0"},
+          {"exposure", neuralown::twoDecimals(s.exposure)},
+          {"color_strength", neuralown::twoDecimals(s.colorStrength)},
+          {"grade_shadows", neuralown::twoDecimals(s.gradeShadows)},
+          {"grade_contrast", neuralown::twoDecimals(s.gradeContrast)},
+          {"grade_saturation", neuralown::twoDecimals(s.gradeSaturation)},
+          {"grade_warmth", neuralown::twoDecimals(s.gradeWarmth)},
           {"model_resolution", neuralown::shortNumber(s.modelResolution)},
           {"history", kHistory[std::max(0, std::min(2, s.history))]},
           {"far_mask", neuralown::twoDecimals(s.farMask)},
           {"model", s.model}};
 }
-inline void wear(Settings &s, const neuralown::Lines &profile) {
-  const bool enabled = s.enabled;
-  take(s, profile);
-  s.enabled = enabled;
+/* (2.7.5) the preset whose four values a page has, or -1 when one of them was moved on its own (as neuralown::presetOf) */
+inline int presetOf(const Settings &s) {
+  const auto near = [](float a, float b) { return std::fabs(a - b) < 0.006f; };
+  for (int i = 0; i < 5; i++) {
+    const neuralown::Preset &p = neuralown::kPresets[i];
+    if (near(s.intensity, p.intensity) && near(s.tone, p.tone) && near(s.structure, p.structure) && near(s.skin, p.skin)) return i;
+  }
+  return -1;
+}
+/* A profile put over the page, over the DEFAULT look: a key the profile does not say takes its default, so a profile saved before
+   the grade existed does not keep the grade of the one worn before it. Whether the page is on and whether it has a section stay.
+   `lookOnly` (the plugin's shipped looks): the page's own cost and source settings stay as well: the resolution, the history, the
+   far mask and the model */
+inline void wear(Settings &s, const neuralown::Lines &profile, bool lookOnly = false) {
+  Settings worn;
+  worn.enabled = s.enabled, worn.own = s.own;
+  take(worn, profile);
+  if (lookOnly) worn.modelResolution = s.modelResolution, worn.history = s.history, worn.farMask = s.farMask, worn.model = s.model;
+  s = worn;
 }
 /* the file with `s` as that section. The other sections stay as they are (the games' in-game ones among them), and so do the
    lines of this one that this program does not know */

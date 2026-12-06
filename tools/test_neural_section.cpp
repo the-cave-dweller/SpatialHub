@@ -1504,6 +1504,46 @@ int main() {
           "the videos' own page, off, without the desktop's profiles");
     check(apply("efx:nf:nv_enabled:video", 0, 0, true) && neuralviewer::read("video").enabled && neuralviewer::read("video").history == 1, "the videos' own, on: " + error);
     check(apply("efx:nf:nv_enabled:video", 0, 0, true) && !neuralviewer::read("video").enabled && neuralviewer::read("desktop").enabled, "and off again, alone");
+    // (2.7.5) the look on the viewer's pages: local values, TONO Y COLOR folded, the plugin's shipped looks in the profiles
+    {
+      const std::string plugin = std::string(std::getenv("XDG_RUNTIME_DIR")) + "/nv plugin", module = plugin + "/layer.so";
+      check(system(("mkdir -p '" + plugin + "/profiles'").c_str()) == 0, "the stand-in plugin's folder");
+      std::ofstream(module, std::ios::binary) << "";
+      std::ofstream(plugin + "/profiles/Fiel.conf", std::ios::binary)
+          << "order = 10\npreset = remix\nstyle = natural\ngrade_contrast = 0.40\nmodel_resolution = 1\nhistory = 0\npasses = 3\n";
+      setenv("SPATIALHUB_NEURAL_PLUGIN", module.c_str(), 1);
+      check(apply("efx:abrir:desktop", 0, 0, true) && has("efx:nf:nv_local_tone:desktop") && has("efx:nf:nv_local_structure:desktop") &&
+                !has("efx:nf:nv_grade_shadows:desktop") && row("plegar:efx-nv-grade").plegable && row("plegar:efx-nv-grade").nota == "0 / 5",
+            "the desktop's local values and its folded TONO Y COLOR");
+      check(apply("plegar:efx-nv-grade", 0, 0, true) && has("efx:nf:nv_grade_shadows:desktop") && has("efx:nf:nv_grade_warmth:desktop") &&
+                has("efx:nf:nv_color_strength:desktop") && !has("efx:nf:own_grade_shadows:desktop"),
+            "opened");
+      check(apply("efx:nf:nv_grade_warmth:desktop", 0, 0.75f, true) && std::fabs(neuralviewer::read("desktop").gradeWarmth - 0.5f) < 1e-4f &&
+                apply("efx:nf:nv_local_tone:desktop", 0, 0.25f, true) && std::fabs(neuralviewer::read("desktop").tone - 0.5f) < 1e-4f &&
+                apply("efx:nf:nv_color_strength:desktop", 0, 0.5f, true) && std::fabs(neuralviewer::read("desktop").colorStrength - 0.5f) < 1e-4f &&
+                row("plegar:efx-nv-grade").nota == "2 / 5" && row("efx:nf:nv_preset:desktop").elegido == -1,
+            "the sliders write the desktop's section, and the strength is no preset any more: " + error);
+      check(apply("efx:nf:nv_preset:desktop", 3, 0, true) && neuralviewer::presetOf(neuralviewer::read("desktop")) == 3 && row("efx:nf:nv_preset:desktop").elegido == 3,
+            "a preset sets the four values");
+      check(neuralown::read("").gradeWarmth == 0.0f && neuralviewer::read("video").gradeWarmth == 0.0f, "the games' and the videos' sections did not move");
+      const std::string shipped = "efx:nf:perfil|@desktop|builtin|Fiel";
+      check(has(shipped) && !row(shipped).borrable && row(shipped).nota == idioma::tr("Incluido con el complemento") &&
+                row(shipped).ayuda == idioma::tr("Pone su aspecto; la resolución y el historial de esta página se quedan como están."),
+            "the plugin's look on the desktop's page");
+      check(apply("efx:nf:nv_resolution:desktop", 2, 0, true) && apply("efx:nf:nv_history:desktop", 2, 0, true), "a resolution and a history of the page's own");
+      const float resolution = neuralviewer::read("desktop").modelResolution;
+      check(apply(shipped, 0, 0, true) && neuralviewer::read("desktop").preset == 4 && std::fabs(neuralviewer::read("desktop").gradeContrast - 0.40f) < 1e-4f &&
+                neuralviewer::read("desktop").gradeWarmth == 0.0f && neuralviewer::read("desktop").modelResolution == resolution &&
+                neuralviewer::read("desktop").history == 2 && neuralviewer::read("desktop").enabled,
+            "worn over the defaults, the page keeps its resolution and history: " + error);
+      check(!apply("efx:nf:perfil|@desktop|builtin|Fiel", 3, 0, true), "and it is not deleted from here");
+      check(apply("efx:abrir:video", 0, 0, true) && has("efx:nf:perfil|@video|builtin|Fiel"), "the videos' page lists it too");
+      check(apply("efx:abrir:730390", 0, 0, true) && apply("efx:nf:donde:730390", 2, 0, true) && has("efx:nf:perfil|@viewer:730390|builtin|Fiel") &&
+                !has("efx:nf:perfil|@viewer:730390|730390|Fiel"),
+            "a game's page through the viewer, under the general ones");
+      apply("efx:nf:donde:730390", 0, 0, true);
+      unsetenv("SPATIALHUB_NEURAL_PLUGIN");
+    }
     apply("efx:abrir:*", 0, 0, true);
     unsetenv("SPATIALHUB_NEURAL_VIEWER");
     fill();

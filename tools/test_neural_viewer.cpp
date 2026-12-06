@@ -37,7 +37,7 @@ int main() {
     /* RULE 1: nothing of a game's in-game section, nor of [default], reaches the desktop, a video or a game through the viewer */
     const Settings desktop = parse(file, "desktop"), video = parse(file, "video"), games = parse(file, "viewer"), raji = parse(file, "viewer:730390");
     require(desktop.enabled && desktop.own && desktop.preset == 0 && desktop.history == 2 && std::fabs(desktop.farMask - 0.25f) < 1e-6f && desktop.style == 0 &&
-                std::fabs(desktop.modelResolution - 1.0f) < 1e-6f,
+                std::fabs(desktop.modelResolution - 0.5f) < 1e-6f,
             "the desktop's own settings, and nothing of [default]");
     require(!video.enabled && !video.own && video.preset == 2, "a section never written is off, with the module's own defaults");
     require(games.enabled && std::fabs(games.modelResolution - 0.5f) < 1e-6f && games.style == 0, "every game through the viewer");
@@ -88,6 +88,36 @@ int main() {
     require(!statusNow().found, "a viewer that closed");
     put(root + "/state/neural-viewer-status-4243", "pid = 4243\ncapable = 0\nnetwork = unavailable\nreason = AMD Radeon is not an NVIDIA card\n");
     require(statusNow().found && !statusNow().capable && statusNow().reason.find("not an NVIDIA") != std::string::npos, "a card that cannot, and why");
+
+    /* (2.7.5) the look: a [desktop] section with the grade and the local values parses and survives a write */
+    {
+      require(Settings{}.modelResolution == 0.5f, "the default resolution is half the picture");
+      const std::string text = "[desktop]\nenabled = 1\npreset = light\nlocal_tone = 0.90\nskin_structure = 0.30\ngrade_shadows = 0.40\n"
+                               "grade_warmth = -0.25\ncolor_strength = 0.50\nexposure = 2\nauto_mask = 0\nmodel_resolution = 0.667\nhistory = still\n";
+      const Settings d = parse(text, "desktop");
+      require(d.enabled && d.own && d.preset == 0 && std::fabs(d.intensity - 0.45f) < 1e-4f, "the preset line sets the strength");
+      require(std::fabs(d.tone - 0.90f) < 1e-4f && std::fabs(d.structure - 0.25f) < 1e-4f && std::fabs(d.skin - 0.30f) < 1e-4f, "the local values after the preset");
+      require(presetOf(d) == -1, "a value moved on its own: no preset");
+      require(std::fabs(d.gradeShadows - 0.40f) < 1e-4f && std::fabs(d.gradeWarmth + 0.25f) < 1e-4f && std::fabs(d.colorStrength - 0.5f) < 1e-4f, "the grade");
+      require(std::fabs(d.exposure - 2.0f) < 1e-4f && !d.autoMask, "exposure and mask");
+      const Settings again = parse(withSection(text, "desktop", d), "desktop");
+      require(look(again) == look(d), "the look survives a write");
+      require(parse(withSection(text, "desktop", d), "video").own == false, "the video's section was not touched");
+      Settings ref;
+      take(ref, {{"preset", "reference"}});
+      require(presetOf(ref) == 2 && ref.skin < 0.0f, "reference is a preset");
+      /* a profile over the defaults: what it does not say is the default, not what was worn before */
+      Settings worn = d;
+      wear(worn, {{"preset", "overdrive"}});
+      require(worn.enabled && worn.own && worn.gradeShadows == 0.0f && worn.colorStrength == 1.0f && worn.autoMask && worn.exposure == 1.0f, "a profile resets the grade");
+      require(presetOf(worn) == 3 && worn.modelResolution == 0.5f, "the profile's strength");
+      /* a shipped look keeps the page's cost and source settings */
+      Settings page;
+      page.enabled = true, page.modelResolution = 0.667f, page.history = 2, page.farMask = 0.3f, page.model = "mine";
+      wear(page, {{"preset", "remix"}, {"grade_contrast", "0.5"}, {"model_resolution", "1"}, {"history", "0"}, {"far_mask", "0"}, {"model", "other"}, {"passes", "3"}}, true);
+      require(page.enabled && page.modelResolution == 0.667f && page.history == 2 && page.farMask == 0.3f && page.model == "mine", "a shipped look keeps resolution and history");
+      require(presetOf(page) == 4 && std::fabs(page.gradeContrast - 0.5f) < 1e-4f, "and puts its look");
+    }
 
     /* RULE 2: never two neural passes on one picture */
     neuralswitch::Plugin game;
