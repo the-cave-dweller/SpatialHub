@@ -19,6 +19,7 @@ export XDG_RUNTIME_DIR="$scratch/run" ODYSSEYVK_NEURAL_FORGE_CLI="$scratch/fake 
 export NFCTL_USER_CONFIG="$XDG_CONFIG_HOME"
 export SPATIALHUB_NEURAL_LINE="$scratch/neural-line"   # the preview line's file: not the one a running game looks at
 export ODYSSEYVK_NEURAL_FORGE_POLL=0 ODYSSEYVK_NEURAL_FORGE_LAYER=-   # each fill looks at Neural Forge again; no layer of this machine's
+export ODYSSEYVK_PROFUNDIDAD_SHM="/spatialhub-test-no-game-$$"   # (2.7.1) no game of this machine is the game under the panel (neural_in_game.h)
 mkdir -p "$XDG_CONFIG_HOME/neural-forge" "$XDG_STATE_HOME" "$XDG_DATA_HOME" "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 printf 'set_placement=1\nset_intensity=1.3\nset_local_tone=1.25\nset_local_structure=1.45\nset_skin_structure=1.2\n' > "$XDG_CONFIG_HOME/neural-forge/config.ini"

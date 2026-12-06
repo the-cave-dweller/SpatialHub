@@ -2,6 +2,7 @@
 // (src/launch_decision.h, ownNeural). Everything it writes goes to a temporary folder named in the environment it sets.
 //   c++ -std=c++17 -O2 tools/test_neural_plugin.cpp -o /tmp/test_neural_plugin && /tmp/test_neural_plugin
 #include "../src/launch_decision.h"
+#include "../src/neural_in_game.h"
 #include "../src/neural_plugin_ctl.h"
 
 #include <cmath>
@@ -138,6 +139,59 @@ int main() {
               "how to install it: its own script, for one user");
     }
 
+    // (2.7.1) no permanent compare any more: the panel reads it as off, and takes it off the file wherever a section holds it
+    {
+      using namespace neuralown;
+      const std::string left = "# mine\n[default]\nenabled = 1\ncompare = off\n\n[730390]\n  compare=split \ncompare_split = 0.25\nunknown = 3\n[42]\ncompare = split\n";
+      require(holdsPermanentCompare(left) && !holdsPermanentCompare("[default]\ncompare = off\ncompare_split = 0.5\n") && !holdsPermanentCompare(""),
+              "a section that asks for a permanent compare is found, wherever it is");
+      const std::string off = withoutPermanentCompare(left);
+      require(!holdsPermanentCompare(off) && off.find("# mine") == 0 && off.find("unknown = 3") != std::string::npos && off.find("compare_split = 0.25") != std::string::npos &&
+                  parse(off, "730390").split == 0.25f && !parse(off, "730390").compare && !parse(off, "42").compare && parse(off, "").enabled,
+              "every one becomes off, and the rest of the file is as it was: " + off);
+      require(withoutPermanentCompare("[default]\ncompare = off\n") == "[default]\ncompare = off\n", "a file without one is the same file");
+      require(!settlePermanentCompare(), "no file, nothing to settle");
+      require(writeWhole(left) && settlePermanentCompare() && !holdsPermanentCompare([&] { std::string t; readFile(configPath(), &t); return t; }()),
+              "settled in the file");
+      struct stat before {}, after {};
+      require(::stat(configPath().c_str(), &before) == 0, "the file is there");
+      usleep(20000);
+      require(!settlePermanentCompare() && ::stat(configPath().c_str(), &after) == 0 && before.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
+                  before.st_mtim.tv_sec == after.st_mtim.tv_sec, "and not written again when there is nothing to take off");
+      // the section the panel writes says off, as it reads compare as off
+      Settings mine = read("730390");
+      mine.compare = false;
+      require(write("730390", mine) && parse([&] { std::string t; readFile(configPath(), &t); return t; }(), "730390").compare == false, "a written section says off");
+    }
+
+    // (2.7.1) what a running game has loaded, from its environment and the layer's log (neural_in_game.h)
+    {
+      using namespace neuralingame;
+      const auto env = [](std::string text) {
+        for (char &c : text)
+          if (c == '\n') c = '\0';
+        return text;
+      };
+      const std::string came = "[neural-plugin] SpatialHub Neural 0.1.0 loaded from /home/u/.local/share/spatialhub/plugins/neural/layer.so (interface 1)\n",
+                        notInstalled = "[neural-plugin] SPATIALHUB_NEURAL=1 but no «neural» plugin is installed (/x): the game runs as without it\n";
+      // Raji as it ran on 6 Dec 2026: only ours
+      Loaded raji = loadedFrom(env("SteamAppId=730390\nODYSSEYVK=1\nSPATIALHUB_NEURAL=1\n"), came, true);
+      require(raji.known && raji.ours && !raji.forge, "a game opened with only ours: ours is in, Neural Forge is not");
+      Loaded forge = loadedFrom(env("SteamAppId=730390\nODYSSEYVK=1\nNEURAL_FORGE_ENABLE=1\n"), "", false);
+      require(forge.known && forge.forge && !forge.ours, "a game opened with Neural Forge: its layer is in");
+      Loaded both = loadedFrom(env("ODYSSEYVK=1\nNEURAL_FORGE_ENABLE=1\nSPATIALHUB_NEURAL=1\n"), came, true);
+      require(both.forge && !both.ours, "never both: with Neural Forge in, ours stays out");
+      require(!loadedFrom(env("NEURAL_FORGE_ENABLE=1\nNEURAL_FORGE_DISABLE=1\n"), "", false).forge, "Neural Forge switched off for the game");
+      Loaded plain = loadedFrom(env("SteamAppId=730390\nODYSSEYVK=1\n"), came, true);
+      require(plain.known && !plain.forge && !plain.ours, "a game opened with neither: nothing is in");
+      require(!loadedFrom(env("ODYSSEYVK=1\nSPATIALHUB_NEURAL=1\n"), notInstalled, true).ours, "asked for, and the layer says its plugin was not there");
+      require(loadedFrom(env("ODYSSEYVK=1\nSPATIALHUB_NEURAL=1\n"), "", false).ours, "a log that cannot be read leaves the environment to say");
+      require(!loadedFrom(env("SPATIALHUB_NEURAL=1\n"), came, true).ours && !loadedFrom(env("ODYSSEYVK=1\nODYSSEYVK_DISABLE=1\nSPATIALHUB_NEURAL=1\n"), came, true).ours,
+              "without SpatialHub's layer in the game there is no plugin either");
+      require(!loadedFrom("", came, true).known && !loadedFrom("", came, true).forge, "an environment that could not be read says nothing");
+      require(!variableIs(env("XNEURAL_FORGE_ENABLE=1\nNEURAL_FORGE_ENABLE=10\n"), "NEURAL_FORGE_ENABLE", "1"), "whole names and values only");
+      require(layerLogPath(603964) == "/tmp/odysseyvk-capa-" + std::to_string((long)::getuid()) + "/capa-603964.log", "the layer's log of a game");
+    }
     require(system(("rm -rf '" + root + "'").c_str()) == 0, "cleanup");
     std::puts("test_neural_plugin: passed");
     return 0;

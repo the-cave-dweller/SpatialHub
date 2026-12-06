@@ -16,6 +16,7 @@
 #include <fstream>
 #include <sstream>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 static void check(bool ok, const std::string &message) {
@@ -103,8 +104,7 @@ int main() {
   for (const char *id : {"efx:nf:donde:", "efx:nf:enabled:", "efx:nf:placement:", "efx:nf:network:", "efx:nf:strength:", "efx:nf:intensity:",
                          "efx:nf:local_tone:", "efx:nf:local_structure:", "efx:nf:style:", "efx:nf:scale:", "efx:nf:passes:",
                          "efx:nf:model_interval:", "efx:nf:auto_mask:", "efx:nf:mask_sky:", "efx:nf:mask_dark:", "efx:nf:mask_motion:",
-                         "efx:nf:hud_detect:", "efx:nf:ghost_guard:", "efx:nf:hold_frame:", "efx:nf:sharpen_cas:", "efx:nf:clarity_strength:",
-                         "efx:nf:compare_mode:"})
+                         "efx:nf:hud_detect:", "efx:nf:ghost_guard:", "efx:nf:hold_frame:", "efx:nf:sharpen_cas:", "efx:nf:clarity_strength:"})
     check(has(id), std::string("row: ") + id);
   // (2.7.0) Rodolfo: «no veo ninguna opción que no sea Neural Forge, no veo nuestro modelo». SpatialHub's own renderer is always
   // among the places: in grey while its plugin is not installed, with how to install it under the row
@@ -125,7 +125,9 @@ int main() {
         "four placements with their help, the saved one chosen");
   check(row("efx:nf:strength:").elegido == 3 && row("efx:nf:enabled:").valor && row("efx:nf:network:").estadosOpc == std::vector<int>({0, 2}),
         "Overdrive recognised, the model on, no small network extracted");
-  check(!has("efx:nf:compare_split:") && !has("efx:nf:compare_swap:"), "no divider while nothing is compared");
+  // (2.7.1) Rodolfo: «no debe haber un slider aparte … ni para neural forge ni para nuestro plugin»: the only compare is the preview's line
+  check(!has("efx:nf:compare_mode:") && !has("efx:nf:compare_split:") && !has("efx:nf:compare_swap:") && has("efx:nf:line:"),
+        "no compare, divider or swap of its own: the preview's line is the only one");
 
   check(apply("efx:nf:placement:", 2, 0, true) && asked() == "shmctl set placement upscaled\n", "after DLSS: " + asked());
   check(row("efx:nf:placement:").elegido == 2, "and the row follows what Neural Forge saved");
@@ -150,17 +152,18 @@ int main() {
         "a game with a Placement of its own: the page keeps its choice and says what that game uses: " + row("efx:nf:placement:").nota);
   unsetenv("NFCTL_GAME_PLACEMENT");
   check(apply("efx:nf:placement:", 2, 0, true) && row("efx:nf:placement:").nota.empty(), "back after DLSS");
-  check(apply("efx:nf:compare_mode:", 2, 0, true) && has("efx:nf:compare_split:") && has("efx:nf:compare_swap:"), "a wipe brings its divider");
-  check(!apply("efx:nf:compare_split:", 0, 0.25f, false), "the divider waits for the release");
-  check(apply("efx:nf:compare_split:", 0, 0.25f, true) && std::fabs(row("efx:nf:compare_split:").frac - 0.25f) < 1e-4f, "divider at a quarter");
-  check(apply("efx:nf:compare_swap:", 0, 0, true) && row("efx:nf:compare_swap:").valor, "sides swapped");
+  {
+    const std::string before = asked();
+    check(!apply("efx:nf:compare_mode:", 2, 0, true) && !apply("efx:nf:compare_split:", 0, 0.25f, true) && !apply("efx:nf:compare_swap:", 0, 0, true) && asked() == before,
+          "what is gone is not taken from outside either, and nothing is sent to Neural Forge");
+  }
   check(apply("efx:nf:strength:", 0, 0, true) && row("efx:nf:strength:").elegido == 0 &&
             std::fabs(row("efx:nf:intensity:").frac - 0.225f) < 1e-4f, "Light sets the four numbers");
   check(apply("efx:nf:scale:", 3, 0, true) && row("efx:nf:scale:").elegido == 3, "model resolution: performance");
   check(apply("efx:nf:enabled:", 0, 0, true) && !row("efx:nf:enabled:").valor &&
             header().nota == std::string("Neural Forge · ") + idioma::tr("apagado"), "the model off, and the header says so: " + header().nota);
   const std::string sent = asked();
-  for (const char *line : {"shmctl set compare_mode 2\n", "shmctl set compare_split 0.25\n", "shmctl set compare_swap 1\n", "shmctl set intensity 0.45\n",
+  for (const char *line : {"shmctl set intensity 0.45\n",
                            "shmctl set local_tone 0.55\n", "shmctl set local_structure 0.25\n", "shmctl set skin_structure 0.15\n",
                            "shmctl set preupscale_scale 0.5\n", "shmctl set working_scale 0.5\n", "shmctl set enabled 0\n"})
     check(sent.find(line) != std::string::npos, std::string("sent to Neural Forge: ") + line + " in\n" + sent);
@@ -330,8 +333,9 @@ int main() {
     prefs::juegoDelPanel("730390");
     st.vistaEfectos = true;
     fill();
-    check(has("efx:nf:donde:730390") && has("efx:nf:compare_mode:730390") && has("integ:perfil_neural:730390") && has("efx:nf:perfil|730390|default|Suave"),
-          "over a game: the same rows, its compare and its profiles");
+    check(has("efx:nf:donde:730390") && !has("efx:nf:compare_mode:730390") && has("efx:nf:line:730390") && has("integ:perfil_neural:730390") &&
+              has("efx:nf:perfil|730390|default|Suave"),
+          "over a game: the same rows and its profiles, and the preview's line as its only compare");
     // (2.7.0) in the column a row of many options did not fit beside its label: a drop-down that says what is chosen
     check(ids[0] == "efx:tab" && row("efx:nf:placement:730390").tipo == Hud::ItemPanel::Desplegable && row("efx:nf:donde:730390").tipo == Hud::ItemPanel::Desplegable &&
               row("efx:nf:placement:730390").valorTexto.rfind(std::string(idioma::tr("Dónde actúa")) + ": ", 0) == 0 &&
@@ -352,6 +356,9 @@ int main() {
   {
     const auto lines = [](const std::string &text) { return std::count(text.begin(), text.end(), '\n'); };
     check(has("efx:nf:line:") && row("efx:nf:line:").valor, "the preview's line divides the model too, unless switched off");
+    // what 2.7.0's menu may have left saved for all games, a wipe with its divider: the line must not save its own over it
+    check(nfctl::set("", "compare_mode", "2") && nfctl::set("", "compare_split", "0.25"), "a wipe saved for all games, as 2.7.0 could leave it");
+    std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
     prefs::neuralPreviewLine(true, 0.4f);
     check(asked().empty(), "without a game under the panel the line asks nothing of Neural Forge: " + asked());
     prefs::juegoDelPanel("730390");
@@ -403,9 +410,9 @@ int main() {
     check(asked() == before, "nothing is asked of Neural Forge");
     check(neuralown::read("").enabled && neuralown::read("730390").enabled && !neuralown::read("730390").own, "saved for every game");
     check(row("efx:nf:donde:").elegido == 1 && has("efx:nf:own_placement:") && has("efx:nf:own_preset:") && has("efx:nf:own_intensity:") &&
-              has("efx:nf:own_style:") && has("efx:nf:own_compare:") &&
-              !has("efx:nf:own_split:") && !has("efx:nf:placement:") && !has("efx:nf:enabled:"),
-          "its own rows, and none of Neural Forge's");
+              has("efx:nf:own_style:") && !has("efx:nf:own_compare:") &&
+              !has("efx:nf:own_split:") && !has("efx:nf:compare_mode:") && !has("efx:nf:placement:") && !has("efx:nf:enabled:"),
+          "its own rows, and none of Neural Forge's, and no compare of its own either");
     check(row("efx:nf:own_placement:").opciones.size() == 3 && row("efx:nf:own_placement:").elegido == 0, "before DLSS by default");
     check(apply("efx:nf:own_placement:", 2, 0, true) && neuralown::read("").placement == 2, "before and after");
     check(header().nota == std::string("SpatialHub · ") + idioma::tr("Antes y después de DLSS"), "the header says so: " + header().nota);
@@ -420,8 +427,48 @@ int main() {
     check(apply("efx:nf:own_intensity:", 0, 0.2f, true) && std::fabs(neuralown::read("").intensity - 0.4f) < 0.011f && neuralown::read("").preset == 3,
           "the intensity alone, over the preset's");
     check(apply("efx:nf:own_style:", 2, 0, true) && neuralown::read("").style == 2 && !apply("efx:nf:own_style:", 3, 0, true), "cinematic");
-    check(apply("efx:nf:own_compare:", 1, 0, true) && neuralown::read("").compare && has("efx:nf:own_split:"), "the wipe brings its divider");
-    check(apply("efx:nf:own_split:", 0, 0.25f, true) && std::fabs(neuralown::read("").split - 0.25f) < 0.011f, "divider");
+    check(!apply("efx:nf:own_compare:", 1, 0, true) && !apply("efx:nf:own_split:", 0, 0.25f, true) && !neuralown::read("").compare,
+          "a compare or a divider of its own is not taken from outside");
+    // (2.7.1) a compare that 2.7.0 left in a section would split that game for good, with no row left to turn it off: the panel
+    // reads it as off, a section it writes says off, and opening the page takes it off the whole file
+    {
+      const std::string mine = nfctl::fileText(neuralown::configPath());
+      const auto sectionOf = [&](const std::string &app) {
+        for (const auto &sec : neuralown::sections(nfctl::fileText(neuralown::configPath())))
+          if (sec.name == (app.empty() ? "default" : app)) return sec.lines;
+        return neuralown::Lines();
+      };
+      const auto said = [&](const neuralown::Lines &lines, const std::string &key) {
+        for (const auto &[k, v] : lines)
+          if (k == key) return v;
+        return std::string("(none)");
+      };
+      check(neuralown::writeWhole("[default]\nenabled = 1\nplacement = both\ncompare = split\n\n[730390]\nenabled = 1\ncompare = split\ncompare_split = 0.25\nunknown = 3\n") &&
+                neuralown::read("730390").compare,
+            "a game's section with the compare 2.7.0 could leave");
+      bool close = false;
+      check(prefs::aplicar("efx:nf:own_style:730390", 1, 0, true, {}, &error, &close) && said(sectionOf("730390"), "compare") == "off" &&
+                said(sectionOf("730390"), "style") == "natural" && said(sectionOf("730390"), "unknown") == "3" && said(sectionOf(""), "compare") == "split",
+            "the section a change writes says off, and keeps what the panel does not know; the other is not touched yet");
+      fill();   // the page is opened
+      const std::string opened = nfctl::fileText(neuralown::configPath());
+      check(!neuralown::holdsPermanentCompare(opened) && said(sectionOf(""), "compare") == "off" && said(sectionOf("730390"), "unknown") == "3" &&
+                !neuralown::read("").compare && !neuralown::read("730390").compare,
+            "opening the page takes it off every section");
+      struct stat before {}, after {};
+      check(::stat(neuralown::configPath().c_str(), &before) == 0, "the file");
+      usleep(20000);
+      fill();
+      check(::stat(neuralown::configPath().c_str(), &after) == 0 && before.st_mtim.tv_nsec == after.st_mtim.tv_nsec && before.st_mtim.tv_sec == after.st_mtim.tv_sec,
+            "and the page does not write the file again when there is nothing to take off");
+      // a profile saved with it does not bring it back
+      neuralprofiles::Values legacy = {{"style", "cinematic"}, {"compare", "split"}, {"compare_split", "0.3"}};
+      check(neuralprofiles::save(neuralprofiles::kOurs, "default", "Con raya", legacy) && apply("efx:nf:perfil||default|Con raya", 0, 0, true) &&
+                !neuralown::read("").compare && neuralown::read("").style == 2,
+            "a profile that carries a compare keeps its look and does not bring the split back: " + error);
+      check(neuralprofiles::remove(neuralprofiles::kOurs, "default", "Con raya") && neuralown::writeWhole(mine), "back as it was");
+      fill();
+    }
     check(!apply("efx:nf:own_placement:", 3, 0, true) && !apply("efx:nf:own_nothing:", 0, 0, true), "what is not there is refused");
     // (2.7.0) the preview's line over a game that runs with ours: where it is goes to the file the layer in the game looks at, and
     // nothing to Neural Forge nor to the settings file; the line gone, so is the file
@@ -541,6 +588,235 @@ int main() {
       path.insert(path.rfind('.'), "-cards");
       check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render of the cards' rows");
     }
+  }
+  // (2.7.1) Rodolfo turned Neural Forge on from the column in a game opened with only SpatialHub's renderer: nothing happened, and
+  // nothing said why. What the game's own process has loaded (neural_in_game.h) decides: a choice of a place it does not have
+  // is saved, and the page says it counts when the game is opened again. A folder stands in for the process
+  {
+    const std::string proc = std::string(std::getenv("XDG_RUNTIME_DIR")) + "/game-proc";
+    ::mkdir(proc.c_str(), 0700);
+    const std::string came = "[neural-plugin] SpatialHub Neural 0.1.0 loaded from /x/layer.so (interface 1)\n";
+    const auto game = [&](std::string environment, const char *log) {   // `\n` stands for the NUL between variables
+      for (char &c : environment)
+        if (c == '\n') c = '\0';
+      std::ofstream(proc + "/environ", std::ios::binary | std::ios::trunc) << environment;
+      if (log) std::ofstream(proc + "/log", std::ios::trunc) << log;
+      else ::unlink((proc + "/log").c_str());
+    };
+    const std::string reopen = idioma::tr("Se aplica al volver a abrir el juego");
+    const auto note = [&](const std::string &title) {   // the row under «Dónde corre»: Info with that title
+      return std::any_of(st.items.begin(), st.items.end(), [&](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == title && r.nota == reopen; });
+    };
+    const std::string withoutForge = idioma::tr("Este juego se abrió sin Neural Forge"), withoutOurs = idioma::tr("Este juego se abrió sin el complemento de SpatialHub");
+    setenv("SPATIALHUB_NEURAL_GAME_PROC", proc.c_str(), 1);
+    setenv("SPATIALHUB_NEURAL_PLUGIN", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);
+    const std::string configBefore = nfctl::fileText(neuralown::configPath());
+    check(neuralown::writeWhole("[default]\nenabled = 0\n"), "a settings file with no section of the game's own");
+    prefs::juegoDelPanel("730390");
+    prefs::efectosDe("*");
+    st.vistaEfectos = st.vistaEnVivo = true;
+    apply("efx:nf:donde:", 0, 0, true);
+
+    // as Raji ran: only ours in the game. Neural Forge chosen on the page: said, and not presented as live
+    game("SteamAppId=730390\nODYSSEYVK=1\nSPATIALHUB_NEURAL=1\n", came.c_str());
+    fill();
+    check(note(withoutForge) && !note(withoutOurs) && row("efx:nf:enabled:").nota == reopen && ids[0] == "efx:tab",
+          "Neural Forge chosen, the game opened with only ours: the row under «Dónde corre» and the switch say it counts at the next opening");
+    {
+      const auto where = std::find(ids.begin(), ids.end(), "efx:nf:donde:") - ids.begin();
+      const auto said = std::find_if(st.items.begin(), st.items.end(), [&](const Hud::ItemPanel &r) { return r.rotulo == withoutForge; }) - st.items.begin();
+      check(where + 1 == said, "right under «Dónde corre»");
+    }
+    std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
+    const bool on = row("efx:nf:enabled:").valor;
+    check(apply("efx:nf:enabled:", 0, 0, true) && row("efx:nf:enabled:").valor != on && error == reopen && asked() == std::string("shmctl set enabled ") + (on ? "0" : "1") + "\n",
+          "the switch is saved for the next opening, and the notice says so: " + error + " / " + asked());
+    // a game's own page: saved as the game's own, and nothing is put in the running game's channel (there is no Neural Forge in it)
+    apply("efx:abrir:730390", 0, 0, true);
+    std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
+    check(note(withoutForge) && apply("efx:nf:hold_frame:730390", 0, 0, true) && error == reopen && asked().find("game-settings set 730390 hold_frame") != std::string::npos &&
+              asked().find("alone:") == std::string::npos,
+          "a game's page: saved as its own, nothing in the channel alone: " + asked());
+    // another game's page, from the hub: it says nothing of this game
+    apply("efx:abrir:1091500", 0, 0, true);
+    check(!note(withoutForge), "a page that is not this game's has no such row");
+    apply("efx:abrir:*", 0, 0, true);
+    // the same game opened with Neural Forge: it takes the change live, and there is nothing to say
+    game("SteamAppId=730390\nODYSSEYVK=1\nNEURAL_FORGE_ENABLE=1\n", nullptr);
+    apply("efx:abrir:730390", 0, 0, true);
+    std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
+    check(!note(withoutForge) && row("efx:nf:hold_frame:730390").nota.empty() && apply("efx:nf:hold_frame:730390", 0, 0, true) && error.empty() &&
+              asked().find("alone: shmctl set hold_frame") != std::string::npos,
+          "opened with Neural Forge: nothing to say, and the change goes live in its channel: " + asked());
+    apply("efx:abrir:*", 0, 0, true);
+    // ours chosen, and the game opened with Neural Forge only: the other way round
+    check(apply("efx:nf:donde:", 1, 0, true) && error == reopen && note(withoutOurs) && !note(withoutForge) && row("efx:nf:donde:").elegido == 1,
+          "ours chosen, the game opened with Neural Forge only: saved, said, and the notice says when: " + error);
+    check(apply("efx:nf:own_style:", 1, 0, true) && error == reopen && neuralown::read("").style == 1, "and its own rows are saved for the next opening too");
+    // the plugin was asked for and did not come in (its folder was not there, or the game has an anticheat)
+    game("SteamAppId=730390\nODYSSEYVK=1\nSPATIALHUB_NEURAL=1\n", "[neural-plugin] SPATIALHUB_NEURAL=1 but no «neural» plugin is installed (/x): the game runs as without it\n");
+    fill();
+    check(note(withoutOurs), "asked for and not loaded: the layer's log says so");
+    // ours in the game: nothing to say, and nothing in the notice
+    game("SteamAppId=730390\nODYSSEYVK=1\nSPATIALHUB_NEURAL=1\n", came.c_str());
+    check(apply("efx:nf:own_style:", 2, 0, true) && error.empty() && !note(withoutOurs) && !note(withoutForge), "ours chosen and in the game: live, nothing to say");
+    // the process cannot be read, or it is another game's: nothing is claimed
+    ::unlink((proc + "/environ").c_str());
+    fill();
+    check(!note(withoutOurs) && !note(withoutForge), "a game whose process says nothing: nothing is claimed");
+    // a game of its own for ours (its section): everybody's page does not speak for it
+    game("SteamAppId=730390\nODYSSEYVK=1\nNEURAL_FORGE_ENABLE=1\n", nullptr);
+    {
+      neuralown::Settings mine = neuralown::read("");
+      check(neuralown::write("730390", mine) && neuralown::read("730390").own, "the game has a section of its own for ours");
+      fill();
+      check(!note(withoutOurs), "everybody's page does not speak for a game that has its own: no row on it");
+      check(apply("efx:abrir:730390", 0, 0, true) && note(withoutOurs), "its own page does");
+      apply("efx:abrir:*", 0, 0, true);
+    }
+    check(apply("efx:nf:donde:", 0, 0, true) && neuralown::writeWhole(configBefore), "back to Neural Forge, the file as it was");
+
+    // the preview's line: where ours is chosen and is not in the game, it is not ours it divides
+    {
+      const std::string path = neuralown::linePath();
+      check(apply("efx:nf:donde:", 1, 0, true), "ours chosen again");
+      setenv("NFCTL_STILL", "1", 1);   // no Neural Forge running either
+      game("SteamAppId=730390\nODYSSEYVK=1\nNEURAL_FORGE_ENABLE=1\n", nullptr);
+      fill();
+      fill();
+      prefs::neuralPreviewLine(true, 0.3f);
+      check(!st.vistaNeural && ::access(path.c_str(), F_OK) != 0, "ours chosen, not in the game: the line does not write ours, and the signs are the effects' alone");
+      game("SteamAppId=730390\nODYSSEYVK=1\nSPATIALHUB_NEURAL=1\n", came.c_str());
+      fill();
+      prefs::neuralPreviewLine(true, 0.3f);
+      check(st.vistaNeural && ::access(path.c_str(), F_OK) == 0, "in the game: it writes it, and the signs say so");
+      prefs::neuralPreviewLine(false, 0.5f);
+      unsetenv("NFCTL_STILL");
+      check(apply("efx:nf:donde:", 0, 0, true) && neuralown::writeWhole(configBefore), "back to Neural Forge, the file as it was");
+    }
+    unsetenv("SPATIALHUB_NEURAL_GAME_PROC");
+    unsetenv("SPATIALHUB_NEURAL_PLUGIN");
+    ::unlink((proc + "/environ").c_str()), ::unlink((proc + "/log").c_str()), ::rmdir(proc.c_str());
+    st.vistaEfectos = st.vistaEnVivo = false;
+    prefs::juegoDelPanel("");
+    prefs::efectosDe("*");
+    fill();
+  }
+
+  // (2.7.1) ONE LINE ONLY. Rodolfo: «no debe haber un slider aparte … moverla con los gatillos, y con el mouse con la misma pastilla».
+  // With the neural tab in sight in the column over a game, the effects preview's line is there: it is the Hud's, and it does not
+  // depend on the tab. Its handle is grabbed with the mouse (Hud::hit… HitPanelRaya, then arrastraRaya), the triggers move it
+  // (movePreviewSplit), and where it is goes to the model through prefs::neuralPreviewLine, as the panel's loop does it
+  {
+    prefs::juegoDelPanel("730390");
+    prefs::efectosDe("*");
+    st.vistaEfectos = st.vistaEnVivo = true;
+    check(st.pestana == 5 && apply("efx:tab", 1, 0, true) && st.subPage == 1 && has("efx:nf:donde:"), "the neural tab, in the column over a game");
+    const auto lay = [&] {   // the line is laid out by the drawing
+      st.corrida = 0.0f;
+      hud.begin(1920, 1080);
+      std::vector<float> pixels;
+      hud.pintarCpu(0, 0, 1920, 1080, pixels);
+    };
+    lay();
+    float x = 0, y = 0, w = 0, h = 0, cut = 0, bx = 0, by = 0, bw = 0, bh = 0;
+    check(hud.vistaClase() == 0 && hud.vistaPantalla(&x, &y, &w, &h, &cut) && w > 0.0f && hud.rayaBounds(&bx, &by, &bw, &bh),
+          "the effects preview is on with the neural tab in sight: its line and its handle are there");
+    const auto place = [&] {
+      check(hud.vistaPantalla(&x, &y, &w, &h, &cut), "the preview's rectangle");
+      return std::clamp((cut - x) / w, 0.0f, 1.0f);   // what panel_ajustes.cpp hands neuralPreviewLine
+    };
+    const float rest = place();
+    check(std::fabs(rest - (bx + bw * 0.5f) / 1920.0f) < 0.01f && rest > 0.3f && rest < 0.9f, "the line at rest, where its handle is, in the game's picture: " + std::to_string(rest));
+    // the triggers (panel_ajustes.cpp: pestana 5 and vistaClase() >= 0, then movePreviewSplit)
+    check(hud.movePreviewSplit(0.2f), "the triggers move the line");
+    lay();
+    check(place() > rest + 0.1f, "to the right");
+    check(hud.movePreviewSplit(-0.4f), "and back");
+    lay();
+    check(place() < rest - 0.1f, "to the left");
+    // the mouse (overlay.cpp: the click on the handle hits HitPanelRaya, then arrastraRaya follows the pointer)
+    hud.begin(1920, 1080);
+    check(hud.rayaBounds(&bx, &by, &bw, &bh), "the handle's place");
+    int item = -1, sub = 0;
+    float fr = 0.0f;
+    check(hud.hitDetalle(bx + bw * 0.5f, by + bh * 0.5f, &item, &sub, &fr) == Hud::HitPanelRaya, "the pointer on the handle grabs the line");
+    st.arrastrandoRaya = true;
+    hud.arrastraRaya(1500.0f);
+    st.arrastrandoRaya = false;
+    lay();
+    check(place() > 0.7f, "dragged with the mouse, the line follows it");
+    // and where it is goes to the model: ours writes the file the layer in the game looks at
+    {
+      const std::string path = neuralown::linePath();
+      setenv("SPATIALHUB_NEURAL_PLUGIN", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);
+      check(apply("efx:nf:donde:", 1, 0, true), "ours chosen");
+      const float at = place();
+      prefs::neuralPreviewLine(true, at);
+      float written = -1.0f;
+      check(neuralown::parseLine(nfctl::fileText(path), &written) && std::fabs(written - at) < 1e-3f, "the line's place reaches the plugin: " + nfctl::fileText(path));
+      prefs::neuralPreviewLine(false, 0.5f);
+      check(apply("efx:nf:donde:", 0, 0, true), "back to Neural Forge");
+      unsetenv("SPATIALHUB_NEURAL_PLUGIN");
+    }
+    st.vistaEfectos = st.vistaEnVivo = false;
+    prefs::juegoDelPanel("");
+    check(apply("efx:tab", 1, 0, true) && st.subPage == 1, "the page as it was");
+  }
+
+  // (2.7.1) the column over a running game, each place to run in it: the rows, and the preview's line with its handle
+  if (const char *png = std::getenv("NEURAL_SECTION_RENDER")) {
+    const int width = 1920, height = 1080;
+    const auto paint = [&](const std::string &suffix, float scroll) {
+      st.corrida = scroll;
+      hud.begin(width, height);
+      std::vector<float> pixels;
+      hud.pintarCpu(0, 0, width, height, pixels);
+      std::vector<uint8_t> rgba(pixels.size());
+      for (size_t i = 0; i < pixels.size(); ++i) {
+        const float a = pixels[(i / 4) * 4 + 3];
+        const float value = (i % 4 == 3 || a < .0001f) ? pixels[i] : pixels[i] / a;
+        rgba[i] = static_cast<uint8_t>(std::lround(255 * std::clamp(value, 0.0f, 1.0f)));
+      }
+      std::string path = png;
+      path.insert(path.rfind('.'), suffix);
+      check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render of the column");
+    };
+    prefs::juegoDelPanel("730390");
+    prefs::efectosDe("*");
+    st.vistaEfectos = st.vistaEnVivo = true;
+    st.vistaRaya[0] = 0.5f;   // the line in the middle, as it opens
+    st.corrida = 0.0f;
+    unsetenv("SPATIALHUB_NEURAL_PLUGIN");
+    apply("efx:nf:donde:", 0, 0, true);
+    for (float scroll : {0.0f, 700.0f, 1400.0f}) paint("-column-forge-" + std::to_string((int)scroll), scroll);
+    setenv("SPATIALHUB_NEURAL_PLUGIN", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);
+    apply("efx:nf:donde:", 1, 0, true);
+    for (float scroll : {0.0f, 700.0f, 1400.0f}) paint("-column-own-" + std::to_string((int)scroll), scroll);
+    // and a choice that the game under the panel does not have loaded (neural_in_game.h): the row under «Dónde corre» says it counts at the next opening
+    {
+      const std::string proc = std::string(std::getenv("XDG_RUNTIME_DIR")) + "/game-proc";
+      ::mkdir(proc.c_str(), 0700);
+      check(neuralown::writeWhole("[default]\nenabled = 0\n"), "a settings file with no section of the game's own");
+      const auto game = [&](std::string environment) {
+        for (char &c : environment)
+          if (c == '\n') c = '\0';
+        std::ofstream(proc + "/environ", std::ios::binary | std::ios::trunc) << environment;
+      };
+      setenv("SPATIALHUB_NEURAL_GAME_PROC", proc.c_str(), 1);
+      game("SteamAppId=730390\nODYSSEYVK=1\nNEURAL_FORGE_ENABLE=1\n");
+      apply("efx:nf:donde:", 1, 0, true);   // ours chosen, the game opened with Neural Forge
+      paint("-column-own-reopen", 0.0f);
+      game("SteamAppId=730390\nODYSSEYVK=1\nSPATIALHUB_NEURAL=1\n");
+      apply("efx:nf:donde:", 0, 0, true);   // Neural Forge chosen, the game opened with only ours: Rodolfo's case in Raji
+      paint("-column-forge-reopen", 0.0f);
+      unsetenv("SPATIALHUB_NEURAL_GAME_PROC");
+      ::unlink((proc + "/environ").c_str()), ::rmdir(proc.c_str());
+    }
+    apply("efx:nf:donde:", 0, 0, true);
+    unsetenv("SPATIALHUB_NEURAL_PLUGIN");
+    st.vistaEfectos = st.vistaEnVivo = false;
+    prefs::juegoDelPanel("");
   }
   std::puts("PASS neural rendering section");
   return 0;

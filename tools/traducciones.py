@@ -2030,6 +2030,9 @@ T = {
 "sin modelo ni efectos": ("no model, no effects", "sans modèle ni effets", "ohne Modell und Effekte", "无模型无效果", "モデル・効果なし"),
 "con modelo y efectos": ("with model and effects", "avec modèle et effets", "mit Modell und Effekten", "有模型和效果", "モデル・効果あり"),
 "con modelo, efectos apagados": ("with model, effects off", "avec modèle, effets désactivés", "mit Modell, Effekte aus", "有模型，效果已关闭", "モデルあり、効果オフ"),
+"Este juego se abrió sin Neural Forge": ("This game was opened without Neural Forge", "Ce jeu a été ouvert sans Neural Forge", "Dieses Spiel wurde ohne Neural Forge geöffnet", "此游戏打开时没有 Neural Forge", "このゲームは Neural Forge なしで起動されました"),
+"Este juego se abrió sin el complemento de SpatialHub": ("This game was opened without SpatialHub's plugin", "Ce jeu a été ouvert sans le module de SpatialHub", "Dieses Spiel wurde ohne das SpatialHub-Plugin geöffnet", "此游戏打开时没有 SpatialHub 插件", "このゲームは SpatialHub のプラグインなしで起動されました"),
+"Lo que corre dentro de un juego se decide al abrirlo. Lo que elijas se guarda, pero este juego no lo toma hasta que lo cierres y lo abras otra vez.": ("What runs inside a game is decided when it is opened. What you choose is saved, but this game does not take it until you close it and open it again.", "Ce qui tourne dans un jeu se décide à son ouverture. Votre choix est enregistré, mais ce jeu ne le prend en compte qu'après l'avoir fermé et rouvert.", "Was in einem Spiel läuft, wird beim Öffnen festgelegt. Deine Auswahl wird gespeichert, aber dieses Spiel übernimmt sie erst, wenn du es schließt und erneut öffnest.", "游戏内运行什么在打开游戏时就已决定。你的选择会被保存，但这个游戏要关闭后重新打开才会采用。", "ゲーム内で動くものはゲームを開くときに決まります。選んだ内容は保存されますが、このゲームは一度閉じて開き直すまで反映しません。"),
 }
 
 from traducciones_ru import RU

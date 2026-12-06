@@ -34,7 +34,14 @@
    While the line is in sight the panel writes where it is to linePath(), when it moves and once a second; the layer in the
    game looks every tenth of a second and hands the plugin `compare = split`, `compare_split` and `compare_side = right` over
    the game's own lines. Not written again for kLineLasts seconds (the panel closed, or died) it stops counting and the game's
-   own settings rule again. The settings file is never written for it. */
+   own settings rule again. The settings file is never written for it.
+
+   (2.7.1) THE PREVIEW'S LINE IS THE ONLY COMPARE. Rodolfo, after installing 2.7.0: «no debe haber un slider aparte … para
+   neural forge o para nuestro plugin»: the «Comparar» row and its divider are gone from the menu, and with them any way to
+   place a permanent split. A `compare = split` that 2.7.0 left in a section would split the picture of that game for good with
+   nothing in the menu to turn it off, so the panel reads `compare` as off (it never sets it) and rewrites every such line as
+   `compare = off` (settlePermanentCompare, when its page is opened; and a section it writes says `off`). The layer's own
+   reading of these keys is not touched: it still hands the plugin `compare = split` from the line, while the panel is open. */
 #pragma once
 
 #include <algorithm>
@@ -79,7 +86,7 @@ struct Settings {
   int preset = 2;             /* an index into kPresets */
   float intensity = 1.0f;     /* 0..2 */
   int style = 0;              /* an index into kStyles */
-  bool compare = false;
+  bool compare = false;       /* what the file says; the panel reads it as off and never sets it (2.7.1, see the header) */
   float split = 0.5f;
   bool editRight = false;     /* (2.7.0) the edit right of the line, the picture as it was on the left */
   std::string debug = "tint";
@@ -303,16 +310,14 @@ inline Settings read(const std::string &app) {
   std::string t;
   return readFile(configPath(), &t) ? parse(t, app) : Settings{};
 }
-/* written whole and renamed into place: the layer never reads half a file */
-inline bool write(const std::string &app, const Settings &s, std::string *err = nullptr) {
+/* the file as `text`, written whole and renamed into place: the layer never reads half a file */
+inline bool writeWhole(const std::string &text, std::string *err = nullptr) {
   const std::string path = configPath(), tmp = path + ".tmp", dir = path.substr(0, path.rfind('/'));
   for (size_t i = 1; i <= dir.size(); i++)
     if (i == dir.size() || dir[i] == '/') ::mkdir(dir.substr(0, i).c_str(), 0755);
-  std::string before;
-  readFile(path, &before);
   {
     std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    f << withSection(before, app, s);
+    f << text;
     if (!f) {
       if (err) *err = "could not write " + tmp;
       return false;
@@ -323,6 +328,40 @@ inline bool write(const std::string &app, const Settings &s, std::string *err = 
     return false;
   }
   return true;
+}
+inline bool write(const std::string &app, const Settings &s, std::string *err = nullptr) {
+  std::string before;
+  readFile(configPath(), &before);
+  return writeWhole(withSection(before, app, s), err);
+}
+
+/* (2.7.1) does any section of the file ask for a permanent compare (`compare = split`)? See the header */
+inline bool holdsPermanentCompare(const std::string &text) {
+  for (const Section &sec : sections(text))
+    for (const auto &[k, v] : sec.lines)
+      if (k == "compare" && v == "split") return true;
+  return false;
+}
+/* the file with every `compare = split` line as `compare = off`; everything else, comments and spacing included, as it was */
+inline std::string withoutPermanentCompare(const std::string &text) {
+  std::string out;
+  std::istringstream f(text);
+  std::string line;
+  while (std::getline(f, line)) {
+    const std::string t = trimmed(line);
+    const size_t eq = t.find('=');
+    const bool permanent = !t.empty() && t[0] != '#' && eq != std::string::npos && trimmed(t.substr(0, eq)) == "compare" && trimmed(t.substr(eq + 1)) == "split";
+    out += permanent ? std::string("compare = off") : line;
+    out += '\n';
+  }
+  return out;
+}
+/* The panel takes the permanent compare off the settings file, whatever section holds it: true when the file was rewritten.
+   Not a write at all when there is nothing to take off */
+inline bool settlePermanentCompare(std::string *err = nullptr) {
+  std::string text;
+  if (!readFile(configPath(), &text) || !holdsPermanentCompare(text)) return false;
+  return writeWhole(withoutPermanentCompare(text), err);
 }
 
 }  // namespace neuralown

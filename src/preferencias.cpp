@@ -62,6 +62,7 @@ extern char **environ;
 #include "games_order.h"   /* (v1.74) */
 #include "efectos.h"   /* (v1.18) the ReShade effects: General and each cover's icon */
 #include "neural_forge_ctl.h"   /* (2.6.22) Efectos → Renderizado neuronal: Neural Forge's settings */
+#include "neural_in_game.h"    /* (2.7.1) and what the running game has loaded of either */
 #include "neural_model.h"       /* (2.6.22) and the model the user extracted */
 #include "neural_plugin_ctl.h"  /* (2.6.31) SpatialHub's own neural rendering inside the game */
 #include "neural_profiles.h"    /* (2.7.0) and the section's named profiles */
@@ -3474,6 +3475,13 @@ std::string sharedEffectProfiles(const std::string &target) {
   return target == efectos::kVideos || target == efectos::kDesktop ? target : std::string{};
 }
 }
+/* (2.7.1) the settings of SpatialHub's own renderer for a page, as the panel works with them: it has no permanent compare any
+   more (neural_plugin_ctl.h), so what the file says about one is not carried into what the panel writes back */
+static neuralown::Settings neuralOwnSettings(const std::string &game) {
+  neuralown::Settings s = neuralown::read(game);
+  s.compare = false;
+  return s;
+}
 /* (2.7.0) Efectos › Renderizado neuronal: is SpatialHub's own renderer the one a page edits (neural_plugin_ctl.h)? Else it
    is Neural Forge's settings the page shows */
 static bool neuralPageIsOurs(const std::string &game) {
@@ -3482,7 +3490,7 @@ static bool neuralPageIsOurs(const std::string &game) {
 /* what a page shows now, kept under a name (neural_profiles.h): the game's own profile, or one for all games */
 static bool saveNeuralProfile(const std::string &game, const std::string &name, std::string *err) {
   const std::string owner = neuralprofiles::ownerOf(game);
-  if (neuralPageIsOurs(game)) return neuralprofiles::save(neuralprofiles::kOurs, owner, name, neuralown::look(neuralown::read(game)), err);
+  if (neuralPageIsOurs(game)) return neuralprofiles::save(neuralprofiles::kOurs, owner, name, neuralown::look(neuralOwnSettings(game)), err);
   const nfctl::Saved saved = nfctl::saved(game);
   return neuralprofiles::save(neuralprofiles::kForge, owner, name, neuralprofiles::forgeSnapshot([&](const std::string &k) { return saved.value(k); }), err);
 }
@@ -4493,10 +4501,12 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
 /* ---- (2.6.22) Efectos → RENDERIZADO NEURONAL ---- Rodolfo: «que tenga su seccion de neural rendering en efectos, igual con
    side by side», «que se asegure de que tambien tenga los modos de neural forge, before dlss y mas». Neural Forge's own
    settings, changed through its command line (neural_forge_ctl.h): where the model acts (its four placements), its
-   network, strength, style, resolution, passes, masks, sharpening and the comparison it paints in the game's picture
-   (side by side or a wipe: in 3D both eyes get the same halves, as the split is in the image the 3D is made from).
+   network, strength, style, resolution, passes, masks and sharpening.
    For all the games, or a game's own. The model row says whether the user's own extraction is there (neural_model.h), and
    the last row what using it means.
+   (2.7.1) One compare only: the effects preview's line (neuralPreviewLine). The rows that placed a permanent compare of
+   their own (a wipe or side by side, and its divider and swap) are gone, for Neural Forge and for ours: «COMPARAR» keeps the
+   switch that links the line to the model, and says where Neural Forge cannot paint it.
    (2.7.0) Its own tab of Efectos, apart from the shaders'. Rodolfo: «me mezclaste todo en el panel de efectos y es
    demasiado», «no son lo mismo los efectos de shader que los efectos neurales». In groups (who renders and where, the look,
    the cost, the masks, comparing, the profiles, the model); in the hub's page the first three on the left and the rest on
@@ -4506,7 +4516,6 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
    the viewer, and what it would cost is in its help */
 static std::string neuralFraction2(float f) { return nfctl::decimal(std::round(f * 2.0f * 20.0f) / 20.0f); }   /* 0..2 in steps of 0.05 */
 static std::string neuralFraction1(float f) { return nfctl::decimal(std::round(f * 20.0f) / 20.0f); }          /* 0..1 */
-static std::string neuralPercent(float f) { return std::to_string((int)std::lround(f * 100.0f)) + " %"; }
 /* (2.7.0) `neural_compare_line` in serve.conf: the preview's line divides the model too (the header of neural_plugin_ctl.h and
    of neural_forge_ctl.h). On unless it says no */
 static bool neuralLineChosen() {
@@ -4514,6 +4523,64 @@ static bool neuralLineChosen() {
   const auto it = conf.find("neural_compare_line");
   return it == conf.end() || it->second != "no";
 }
+/* (2.7.1) WHAT IS LOADED IN THE GAME UNDER THE PANEL. Where the model runs is decided when the game is opened (neural_in_game.h):
+   a choice made now for a game that opened without that place is saved, and counts at its next opening. Asked of the game's own
+   process: the one that writes the depth, when it is the game under the panel. SPATIALHUB_NEURAL_GAME_PROC names a folder with
+   `environ` and `log` in place of that process (the tests). Looked at once a second */
+static neuralingame::Loaded neuralLoadedInGame() {
+  static neuralingame::Loaded kept;
+  static std::string keptFor = "\x01";
+  static double at = -10.0;
+  const double now = monotonicSeconds();
+  double every = 1.0;
+  if (const char *asked = std::getenv("ODYSSEYVK_NEURAL_FORGE_POLL")) every = std::atof(asked);   /* the tests look at once, as for Neural Forge's status */
+  if (keptFor == g_juegoDelPanel && now - at < every && now >= at) return kept;
+  keptFor = g_juegoDelPanel, at = now, kept = neuralingame::Loaded();
+  if (g_juegoDelPanel.empty() || g_sobreVideo) return kept;
+  std::string environment, log;
+  bool logRead = false;
+  const auto head = [](const std::string &path, std::string *into) {   /* the log's start: what it says about the plugin comes first */
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    char buffer[16384];
+    f.read(buffer, sizeof buffer);
+    into->assign(buffer, (size_t)f.gcount());
+    return true;
+  };
+  if (const char *stand = std::getenv("SPATIALHUB_NEURAL_GAME_PROC"); stand && stand[0]) {
+    readSmallFile(std::string(stand) + "/environ", environment);
+    logRead = head(std::string(stand) + "/log", &log);
+  } else {
+    const long pid = depthmem::layerPid();
+    if (pid <= 0 || depthmem::keyOf(pid) != g_juegoDelPanel) return kept;   /* not the game under the panel: nothing is known of it */
+    readSmallFile("/proc/" + std::to_string(pid) + "/environ", environment);
+    logRead = head(neuralingame::layerLogPath(pid), &log);
+  }
+  kept = neuralingame::loadedFrom(environment, log, logRead);
+  return kept;
+}
+enum class NeuralNeeds {
+  Nothing,   /* it counts at once, or there is nothing to say about it */
+  Reopen     /* it is saved, and the game under the panel takes it when it is opened again */
+};
+/* THE ONE PLACE that says what a choice of where the model runs needs: `page` is the game whose page is shown (empty: all games),
+   `ours` the place it chooses. The game under the panel is loaded with that place or it is not: when the game can switch live
+   between the two, this is the function that says «switch live» instead. Only a page that speaks for the game under the panel
+   (its own, or everybody's when the game has no section of its own for ours) can need anything, and only when what the game
+   has loaded is known */
+static NeuralNeeds neuralChoiceNeeds(const std::string &page, bool ours) {
+  if (g_juegoDelPanel.empty() || g_sobreVideo) return NeuralNeeds::Nothing;
+  if (page.empty() ? neuralown::read(g_juegoDelPanel).own : page != g_juegoDelPanel) return NeuralNeeds::Nothing;
+  const neuralingame::Loaded loaded = neuralLoadedInGame();
+  if (!loaded.known) return NeuralNeeds::Nothing;
+  return (ours ? loaded.ours : loaded.forge) ? NeuralNeeds::Nothing : NeuralNeeds::Reopen;
+}
+/* a change of Neural Forge's own settings, made on the page of `game` (empty: all games): there is no Neural Forge in the game
+   under the panel to take it live, because that game was opened without it. Saved all the same, for its next opening */
+static bool neuralForgeNotInRunningGame(const std::string &game) {
+  return neuralChoiceNeeds(game.empty() ? g_juegoDelPanel : game, false) == NeuralNeeds::Reopen;
+}
+
 /* (2.7.0) what the tab's header says: who renders, where, and whether it is on */
 static std::string neuralSaid(const std::string &app, bool specificGame) {
   const nfctl::Saved saved = nfctl::saved(specificGame ? app : std::string());
@@ -4529,6 +4596,15 @@ static std::string neuralSaid(const std::string &app, bool specificGame) {
 }
 /* `narrow`: in the column over a game. `side(1)` and `side(2)`: the hub's page puts what follows on its left or right half */
 template <class Pon, class Side> static void filasNeural(const std::string &app, bool specificGame, bool narrow, Pon &&pon, Side &&side) {
+  /* (2.7.1) a permanent compare that 2.7.0 left in the settings would split a game for good, and no row turns it off any more:
+     opening the page takes it off, in every section (neural_plugin_ctl.h) */
+  if (!neuralown::installedLibrary().empty()) {
+    std::string why;
+    if (neuralown::settlePermanentCompare(&why))
+      std::printf("[neural-plugin] a permanent compare left in the settings is switched off: the preview's line is the only compare\n"), std::fflush(stdout);
+    else if (!why.empty())
+      std::printf("[neural-plugin] could not switch off a permanent compare: %s\n", why.c_str()), std::fflush(stdout);
+  }
   const std::string cli = nfctl::cli();
   const nfctl::Saved saved = nfctl::saved(specificGame ? app : std::string());
   const auto value = [&](const char *name) { return saved.value(name); };
@@ -4578,6 +4654,17 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     w.propio = specificGame && own.own;
     fit(w, false, {std::string(), ownLibrary.empty() ? std::string(idioma::tr("sin instalar")) : std::string(), idioma::tr("aún no")});
     pon(w, "efx:nf:donde" + tail);
+  }
+  /* (2.7.1) the place chosen here is not loaded in the game that runs under the panel: saved, and it counts when the game is opened
+     again. Rodolfo turned Neural Forge on from the column in a game opened with only ours, and nothing said why nothing happened */
+  const bool reopen = neuralChoiceNeeds(specificGame ? app : std::string(), ours) == NeuralNeeds::Reopen;
+  if (reopen) {
+    Hud::ItemPanel i;
+    i.tipo = Hud::ItemPanel::Info;
+    i.rotulo = idioma::tr(ours ? "Este juego se abrió sin el complemento de SpatialHub" : "Este juego se abrió sin Neural Forge");
+    i.nota = idioma::tr("Se aplica al volver a abrir el juego");
+    i.ayuda = idioma::tr("Lo que corre dentro de un juego se decide al abrirlo. Lo que elijas se guarda, pero este juego no lo toma hasta que lo cierres y lo abras otra vez.");
+    pon(i, "");
   }
   if (ownLibrary.empty()) {
     /* (2.7.0) Rodolfo: «no veo ninguna opción que no sea Neural Forge, no veo nuestro modelo». It is a plugin of its own:
@@ -4664,6 +4751,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     Hud::ItemPanel sw;
     sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Modelo encendido"), sw.valor = on("enabled");
     sw.ayuda = idioma::tr("Enciende y apaga el modelo en vivo, como F11 en Neural Forge.");
+    if (neuralForgeNotInRunningGame(specificGame ? app : std::string())) sw.nota = idioma::tr("Se aplica al volver a abrir el juego");   /* saved, not live: there is no Neural Forge in that game */
     mine(sw, "enabled");
     pon(sw, "efx:nf:enabled" + tail);
 
@@ -4803,26 +4891,9 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     ln.tipo = Hud::ItemPanel::Interruptor, ln.rotulo = idioma::tr("La raya de la vista previa parte también el modelo"), ln.valor = neuralLineChosen();
     ln.ayuda = idioma::tr("Con el panel sobre el juego, la raya que mueven los gatillos deja a su izquierda la imagen sin modelo ni efectos y a su derecha con todo. Al cerrar el panel se quita sola.");
     pon(ln, "efx:nf:line" + tail);
-    if (ours) {
-      const auto ownMine = [&](Hud::ItemPanel &it) { it.propio = specificGame && own.own; };
-      Hud::ItemPanel cmp;
-      cmp.tipo = Hud::ItemPanel::Opciones, cmp.rotulo = idioma::tr("Comparar");
-      cmp.opciones = {idioma::tr("Apagado"), idioma::tr("Cortina")};
-      cmp.ayudas = {idioma::tr("La imagen entera con el modelo."),
-                    idioma::tr("Siempre, también con el panel cerrado: la imagen partida por el divisor, a un lado sin el modelo y al otro con él. En 3D los dos ojos ven el mismo corte.")};
-      cmp.elegido = own.compare ? 1 : 0;
-      ownMine(cmp);
-      pon(cmp, "efx:nf:own_compare" + tail);
-      if (own.compare) {
-        Hud::ItemPanel dv;
-        dv.tipo = Hud::ItemPanel::Deslizador, dv.rotulo = idioma::tr("Divisor");
-        dv.frac = std::max(0.0f, std::min(1.0f, own.split)), dv.textoFraccion = neuralPercent, dv.valorTexto = neuralPercent(dv.frac), dv.fracDefecto = 0.5f;
-        ownMine(dv);
-        pon(dv, "efx:nf:own_split" + tail);
-      }
-    } else {
+    if (!ours) {
       /* (2.7.0) MEASURED in Raji (neural_forge_ctl.h): Neural Forge paints its compare only where it pastes its edit over the
-         presented frame. Said here, as the rows below reach its channel and nothing is seen in a hold */
+         presented frame. Said here, as the line reaches its channel and nothing is seen in a hold */
       const bool finished = doing.acting == nfctl::Acting::NoGame ? placement == 3 : doing.acting == nfctl::Acting::FinishedFrame;
       const bool paints = doing.acting == nfctl::Acting::NoGame ? finished : nfctl::comparePaints(doing);
       if (!paints) {
@@ -4832,24 +4903,6 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
                            : idioma::tr("Antes o después de DLSS escribe dentro de DLSS: no queda imagen sin modelo.");
         no.ayuda = idioma::tr("Medido en Raji: con el modelo antes o después de DLSS, su comparación llega a Neural Forge y la imagen no cambia. Elige «Dónde actúa: Fotograma terminado» para verla, o usa el renderizado de SpatialHub, que sí parte la imagen antes y después de DLSS.");
         pon(no, "");
-      }
-      Hud::ItemPanel cmp;
-      cmp.tipo = Hud::ItemPanel::Opciones, cmp.rotulo = idioma::tr("Comparar");
-      cmp.opciones = {idioma::tr("Apagado"), idioma::tr("Lado a lado"), idioma::tr("Cortina")};
-      cmp.ayudas = {idioma::tr("La imagen entera con el modelo."),
-                    idioma::tr("El mismo trozo de la imagen dos veces: sin el modelo y con él. Lo pinta Neural Forge en la imagen del juego, así que en 3D los dos ojos ven las mismas mitades."),
-                    idioma::tr("La imagen partida por el divisor: a un lado sin el modelo y al otro con él. En 3D los dos ojos ven el mismo corte.")};
-      cmp.elegido = std::max(0, std::min(2, (int)nfctl::number(value("compare_mode"), 0.0f)));
-      mine(cmp, "compare_mode");
-      fit(cmp);
-      pon(cmp, "efx:nf:compare_mode" + tail);
-      if (cmp.elegido != 0) {
-        Hud::ItemPanel dv;
-        dv.tipo = Hud::ItemPanel::Deslizador, dv.rotulo = idioma::tr("Divisor");
-        dv.frac = std::max(0.0f, std::min(1.0f, nfctl::number(value("compare_split"), 0.5f)));
-        dv.textoFraccion = neuralPercent, dv.valorTexto = neuralPercent(dv.frac), dv.fracDefecto = 0.5f;
-        pon(dv, "efx:nf:compare_split" + tail);
-        toggle(idioma::tr("Intercambiar los lados"), "compare_swap", nullptr);
       }
     }
   }
@@ -4932,8 +4985,9 @@ static bool loadNeuralProfile(const std::string &game, const std::string &owner,
     return false;
   }
   if (ours) {
-    neuralown::Settings s = neuralown::read(game);
+    neuralown::Settings s = neuralOwnSettings(game);
     neuralown::wear(s, profile);
+    s.compare = false;   /* (2.7.1) a profile saved with 2.7.0's compare does not bring a permanent split back */
     std::string why;
     if (!neuralown::write(game, s, &why)) {
       if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
@@ -4941,7 +4995,8 @@ static bool loadNeuralProfile(const std::string &game, const std::string &owner,
     }
   } else {
     const nfctl::Saved saved = nfctl::saved(game);
-    const bool running = game.empty() ? !g_juegoDelPanel.empty() || nfctl::status().alive : game == g_juegoDelPanel;
+    /* (2.7.1) a game opened without Neural Forge has none to take it live */
+    const bool running = !neuralForgeNotInRunningGame(game) && (game.empty() ? !g_juegoDelPanel.empty() || nfctl::status().alive : game == g_juegoDelPanel);
     for (const auto &[k, v] : neuralprofiles::forgeChanges(profile, [&](const std::string &key) { return saved.value(key); })) {
       /* its files keep the placement as a number and its command line takes it as a word */
       const std::string value = k == "placement" ? std::string(nfctl::placementWord(nfctl::placementOf(v))) : v;
@@ -5008,7 +5063,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
      where it runs counts at the game's next launch; the rest reaches a running game within a second */
   if (name == "donde" || name.rfind("own_", 0) == 0) {
     const bool installed = !neuralown::installedLibrary().empty();
-    neuralown::Settings own = neuralown::read(game);
+    neuralown::Settings own = neuralOwnSettings(game);
     if (name == "donde") {
       if (sub < 0 || sub > 1) return false;   /* «En el visor» is not there yet */
       if (sub == 1 && !installed) {           /* (2.7.0) in grey until its plugin is installed: the row under it says how */
@@ -5020,9 +5075,6 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     } else if (name == "own_placement") {
       if (sub < 0 || sub > 2) return false;
       own.placement = sub;
-    } else if (name == "own_compare") {
-      if (sub < 0 || sub > 1) return false;
-      own.compare = sub == 1;
     } else if (name == "own_preset") {
       if (sub < 0 || sub > 4) return false;
       own.preset = sub, own.intensity = neuralown::kPresets[sub].intensity;
@@ -5032,14 +5084,15 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     } else if (name == "own_intensity") {
       if (!soltado) return false;
       own.intensity = std::round(std::max(0.0f, std::min(1.0f, frac)) * 2.0f * 20.0f) / 20.0f;
-    } else if (name == "own_split") {
-      if (!soltado) return false;
-      own.split = std::round(std::max(0.0f, std::min(1.0f, frac)) * 100.0f) / 100.0f;
     } else {
       return false;
     }
     std::string why;
-    if (neuralown::write(game, own, &why)) return true;
+    if (neuralown::write(game, own, &why)) {
+      /* (2.7.1) saved, and the game that runs under the panel has not got ours in: it counts when the game is opened again */
+      if (aviso && neuralChoiceNeeds(game, own.enabled) == NeuralNeeds::Reopen) *aviso = idioma::tr("Se aplica al volver a abrir el juego");
+      return true;
+    }
     if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
     return false;
   }
@@ -5049,7 +5102,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   if (name == "placement") {
     if (sub < 0 || sub > 3) return false;
     changes.push_back({"placement", nfctl::placementWord(sub)});
-  } else if (name == "network" || name == "style" || name == "compare_mode") {
+  } else if (name == "network" || name == "style") {
     if (sub < 0 || sub > (name == "network" ? 1 : 2)) return false;
     changes.push_back({name, std::to_string(sub)});
   } else if (name == "passes" || name == "model_interval") {
@@ -5069,11 +5122,8 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   } else if (name == "sharpen_cas") {
     if (!soltado) return false;
     changes.push_back({name, neuralFraction1(std::max(0.0f, std::min(1.0f, frac)))});
-  } else if (name == "compare_split") {
-    if (!soltado) return false;
-    changes.push_back({name, nfctl::decimal(std::round(std::max(0.0f, std::min(1.0f, frac)) * 100.0f) / 100.0f)});
   } else if (name == "enabled" || name == "auto_mask" || name == "mask_sky" || name == "mask_dark" || name == "mask_motion" ||
-             name == "hud_detect" || name == "ghost_guard" || name == "hold_frame" || name == "compare_swap") {
+             name == "hud_detect" || name == "ghost_guard" || name == "hold_frame") {
     flip(name);
   } else {
     return false;
@@ -5081,7 +5131,10 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   /* (2.6.31) the game that runs has to take it too (neural_forge_ctl.h, change): in a game's page, when the panel is open
      over that game; in everybody's, when any game runs. And what was sent is logged with its value and whose it is: the
      row's name alone («efx:nf:placement:») read as if nothing had been sent */
-  const bool running = game.empty() ? !g_juegoDelPanel.empty() || nfctl::status().alive : game == g_juegoDelPanel;
+  /* (2.7.1) except in a game that was opened without Neural Forge: there is none in it to take it, so it is saved and counts at its
+     next opening, and the log does not say «live» */
+  const bool notThere = neuralForgeNotInRunningGame(game);
+  const bool running = !notThere && (game.empty() ? !g_juegoDelPanel.empty() || nfctl::status().alive : game == g_juegoDelPanel);
   bool later = false;
   for (const auto &[n, v] : changes) {
     const nfctl::Done done = nfctl::change(game, n, v, running);
@@ -5098,7 +5151,8 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     }
     later = later || (running && !game.empty() && !done.live);
   }
-  if (later && aviso) *aviso = idioma::tr("Guardado para este juego. El juego abierto lo toma al volver a abrirlo.");
+  if (notThere && aviso) *aviso = idioma::tr("Se aplica al volver a abrir el juego");
+  else if (later && aviso) *aviso = idioma::tr("Guardado para este juego. El juego abierto lo toma al volver a abrirlo.");
   return true;
 }
 
@@ -5112,7 +5166,9 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
    Who renders in the game under the panel, as far as the line goes: 0 nobody, 1 ours, 2 Neural Forge */
 static int neuralLineWho() {
   if (g_juegoDelPanel.empty() || g_sobreVideo) return 0;
-  if (!neuralown::installedLibrary().empty() && neuralown::read(g_juegoDelPanel).enabled) return 1;
+  /* (2.7.1) ours: chosen for the game, and in it. For a game opened without the plugin the choice only counts next time, and
+     what divides the picture now is Neural Forge, if it runs there */
+  if (!neuralown::installedLibrary().empty() && neuralown::read(g_juegoDelPanel).enabled && neuralChoiceNeeds(g_juegoDelPanel, true) == NeuralNeeds::Nothing) return 1;
   return !nfctl::cli().empty() && nfctl::status().alive ? 2 : 0;
 }
 /* the line would divide the model now, and something of it would be seen */
