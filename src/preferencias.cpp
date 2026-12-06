@@ -69,6 +69,8 @@ extern char **environ;
 #include "neural_forge_ctl.h"   /* (2.6.22) Efectos → Renderizado neuronal: Neural Forge's settings */
 #include "neural_in_game.h"    /* (2.7.1) and what the running game has loaded of either */
 #include "neural_model.h"       /* (2.6.22) and the model the user extracted */
+#include "dlss_import.h"        /* (2.8.0) the user's nvngx_dlssnr.dll in Downloads */
+#include "plugin_actions.h"     /* (2.8.0) Ajustes › Complementos: the distribution, commands run apart */
 #include "neural_models.h"      /* (2.7.5) the plugin's own models: the list, importing, downloading, removing */
 #include "neural_plugin_ctl.h"  /* (2.6.31) SpatialHub's own neural rendering inside the game */
 #include "neural_profiles.h"    /* (2.7.0) and the section's named profiles */
@@ -8785,6 +8787,353 @@ static void gamepadRows(Hud::State &st, const Valores &v, std::vector<std::strin
 
 /* (2.8.0) the pages that were written inside llenarFilas, as functions of their own for the page registry (hub_pages.h) */
 /* Ajustes (tab 3) */
+/* ---- (2.8.0) AJUSTES › COMPLEMENTOS (plugin_catalog.h) ------------------------------------------------------------------
+   Every plugin of the catalogue, ours and other people's, with its state and what can be done with it, after «LO ESENCIAL»: the
+   models a new user needs. Rodolfo's rules: nothing forces anything (each essential is skippable); «Descargar» runs apart and never
+   blocks the panel; a plugin in the user's folder is removed after a second click, and its settings stay unless asked; a package's
+   removal is only shown (it needs root: the command is copied, never run from here); a tool that is not ours is never touched. */
+static plugins::Facts pluginFacts(const Hud::State &st);
+static std::string g_pluginCopyKey;              /* what was just copied («home:<id>», «cmd:<id>»), until g_pluginCopiedUntil */
+static double g_pluginCopiedUntil = 0.0;
+static std::string g_pluginRemoveArmed;          /* the plugin whose «Quitar» was clicked once */
+static long g_pluginRemoveUntil = 0;
+static std::set<std::string> g_pluginSettingsToo;   /* «Borrar también sus ajustes», by plugin: off by default */
+static std::string g_essentialArmed;             /* the essential whose third-party terms were shown by a first click */
+static long g_essentialArmedUntil = 0;
+/* the user's nvngx_dlssnr.dll in Downloads: looked at once per opening of the panel, away from its thread (the file is read whole) */
+static struct DlssWatch {
+  std::atomic<int> phase{0};   /* 0 not started · 1 working · 2 done */
+  std::mutex lock;
+  dlssimport::Result result;
+  bool extractedNow = false;
+} g_dlss;
+static void startDlssWatch() {
+  int expected = 0;
+  if (!g_dlss.phase.compare_exchange_strong(expected, 1)) return;
+  const bool extractToo = plugins::find(plugins::installed(), "neural") != nullptr;   /* as the service does (main.cpp) */
+  std::thread([extractToo] {
+    dlssimport::Result r = dlssimport::scan();
+    bool extracted = false;
+    if (extractToo && r.verdict == dlssimport::Verdict::Ok && r.outcome == dlssimport::Outcome::Nothing) {
+      r = dlssimport::extract(r);
+      extracted = r.outcome == dlssimport::Outcome::Extracted;
+    }
+    {
+      std::lock_guard<std::mutex> g(g_dlss.lock);
+      g_dlss.result = r, g_dlss.extractedNow = extracted;
+    }
+    g_dlss.phase.store(2);
+  }).detach();
+}
+static std::string pluginCategoryName(const std::string &c) {
+  if (c == SHP_CATEGORY_NEURAL) return idioma::tr("RENDERIZADO NEURONAL");
+  if (c == SHP_CATEGORY_EFFECTS) return idioma::tr("EFECTOS");
+  if (c == SHP_CATEGORY_UPSCALING) return idioma::tr("ESCALADO");
+  if (c == SHP_CATEGORY_FRAMEGEN) return idioma::tr("GENERACIÓN DE CUADROS");
+  if (c == SHP_CATEGORY_BACKGROUNDS) return idioma::tr("FONDOS");
+  if (c == SHP_CATEGORY_STORES) return idioma::tr("TIENDAS");
+  return idioma::tr("HERRAMIENTAS");
+}
+static std::string pluginStateName(plugins::State s) {
+  switch (s) {
+  case plugins::State::Integrated: return idioma::tr("Integrado");
+  case plugins::State::InstalledUser: return idioma::tr("Instalado");
+  case plugins::State::InstalledSystem: return idioma::tr("Instalado (paquete del sistema)");
+  case plugins::State::Detected: return idioma::tr("Detectado");
+  case plugins::State::NotInstalled: break;
+  }
+  return idioma::tr("No instalado");
+}
+static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
+  auto pon = [&](Hud::ItemPanel it, const std::string &id) {
+    st.items.push_back(std::move(it));
+    ids.push_back(id);
+  };
+  startDlssWatch();
+  Hud::ItemPanel sp;
+  sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("COMPLEMENTOS"), sp.plegable = true;
+  sp.valor = seccionesAbiertas().count("complementos") > 0;
+  pon(sp, "plegar:complementos");
+  if (!sp.valor) return;
+  const std::vector<plugins::Installed> inst = plugins::installed();
+  const std::vector<plugins::Item> items = plugins::catalogue(inst, pluginFacts(st), plugins::choices());
+  const std::string &distro = pluginactions::distroTag();
+  const bool neuralOn = !neuralown::installedLibrary().empty();
+  const bool copiedNow = monotonicSeconds() < g_pluginCopiedUntil;
+  auto note = [&](const std::string &text, const std::string &help = std::string()) {
+    Hud::ItemPanel n;
+    n.tipo = Hud::ItemPanel::Nota, n.rotulo = text, n.ayuda = help;
+    pon(n, "");
+  };
+  /* a line in a box with a button to copy it */
+  auto copyLine = [&](const std::string &text, const std::string &key, const std::string &id) {
+    Hud::ItemPanel l;
+    l.tipo = Hud::ItemPanel::Linea, l.valorTexto = text;
+    l.valor = copiedNow && g_pluginCopyKey == key;
+    l.nota = idioma::tr(l.valor ? "Copiado" : "Copiar");
+    pon(l, id);
+  };
+  /* ---- LO ESENCIAL */
+  Hud::ItemPanel head;
+  head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("LO ESENCIAL");
+  pon(head, "");
+  dlssimport::Result dlss;
+  bool dlssDone = false, dlssExtractedNow = false;
+  if (g_dlss.phase.load() == 2) {
+    std::lock_guard<std::mutex> g(g_dlss.lock);
+    dlss = g_dlss.result, dlssExtractedNow = g_dlss.extractedNow, dlssDone = true;
+  }
+  for (const plugins::Essential &e : plugins::essentials(neuralOn)) {
+    using ES = plugins::EssentialState;
+    ES state = e.state;
+    int percent = -1;
+    std::string progress;   /* what a download in progress says */
+    if (state == ES::Missing && e.id == "depth" && descargaEnMarcha()) state = ES::Downloading, progress = textoDescarga();
+    if (state == ES::Missing && neuralmodels::busy() && neuralmodels::state().job.what == "download" && neuralmodels::state().job.subject == e.id) {
+      state = ES::Downloading;
+      struct stat sb {};
+      const std::string part = neuralmodels::modelsDir() + "/.downloads/" + e.id + ".safetensors.part";
+      if (e.downloadBytes > 0 && ::stat(part.c_str(), &sb) == 0 && sb.st_size > 0)
+        percent = (int)std::min<unsigned long long>(100, (unsigned long long)sb.st_size * 100 / e.downloadBytes);
+    }
+    std::string text;
+    switch (state) {
+    case ES::Installed: text = idioma::tr("Instalado"); break;
+    case ES::Missing: text = idioma::tr("Falta"); break;
+    case ES::Downloading:
+      text = !progress.empty() ? progress : percent >= 0 ? idioma::trf("Descargando… {} %", {std::to_string(percent)}) : std::string(idioma::tr("Descargando…"));
+      break;
+    case ES::NeedsPlugin: text = idioma::tr("Necesita el complemento de renderizado neuronal"); break;
+    case ES::NeedsOwnFile: text = idioma::tr("Se detecta de tu propio nvngx_dlssnr.dll"); break;
+    }
+    if (e.downloadBytes > 0) text += " · " + neuralMegabytes(e.downloadBytes) + " MB";
+    if (state == ES::Missing) {
+      const auto out = g_modelOutcome.find(e.id);
+      if (out != g_modelOutcome.end() && !out->second.empty()) text = idioma::trf("No se pudo: {}", {out->second});
+    }
+    Hud::ItemPanel r;
+    r.rotulo = idioma::tr(e.name.c_str()), r.nota = text, r.ayuda = idioma::tr(e.description.c_str());
+    const bool canDownload = !e.downloadHow.empty() && (state == ES::Missing || state == ES::Downloading);
+    if (canDownload) {
+      const bool armed = g_essentialArmed == e.id && g_essentialArmedUntil > (long)::time(nullptr);
+      r.tipo = Hud::ItemPanel::Boton;
+      r.valorTexto = idioma::tr(state == ES::Downloading ? "Descargando…" : (e.notice && armed ? "Acepto: descargar" : "Descargar"));
+      r.valor = state == ES::Missing;
+      pon(r, "plugin:essential:" + e.id);
+    } else {
+      r.tipo = Hud::ItemPanel::Info;
+      pon(r, "");
+    }
+    if (e.notice && state == ES::Missing) {   /* a third party's terms, read before the second click */
+      std::string host = e.page;
+      if (const size_t p = host.find("://"); p != std::string::npos) host = host.substr(p + 3);
+      host = host.substr(0, host.find('/'));
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Linea;
+      n.valorTexto = idioma::trf("Modelo de terceros derivado de los pesos de DLSS de NVIDIA. SpatialHub no lo aloja: se descarga de la dirección de su autor ({}) y lo usas bajo tu propia responsabilidad.", {host});
+      pon(n, "");
+      if (!e.licence.empty()) {
+        Hud::ItemPanel l;
+        l.tipo = Hud::ItemPanel::Linea, l.valorTexto = std::string(idioma::tr("Condiciones de su autor")) + ": " + e.licence;
+        pon(l, "");
+      }
+    }
+    if (e.id == "neural-official") {
+      if (state != ES::Installed) note(idioma::tr("Descarga tú mismo nvngx_dlssnr.dll y déjalo en tu carpeta de Descargas: SpatialHub lo extrae una vez y no lo toca."));
+      if (dlssDone && dlss.outcome == dlssimport::Outcome::WrongFile) note(idioma::tr(dlssimport::describe(dlss.verdict)));
+      if (dlssDone && dlss.outcome == dlssimport::Outcome::NeedsExtractor) note(idioma::tr("Para extraerlo hace falta Neural Forge instalado"));
+      if (dlssDone && dlssExtractedNow)
+        note(idioma::tr("Extrajimos el modelo de DLSS de tu carpeta de Descargas; ya puedes borrar el archivo, SpatialHub conserva la extracción."));
+    }
+  }
+  /* ---- the plugins, by category */
+  static const char *const kOrder[] = {SHP_CATEGORY_NEURAL, SHP_CATEGORY_EFFECTS, SHP_CATEGORY_UPSCALING, SHP_CATEGORY_FRAMEGEN,
+                                       SHP_CATEGORY_BACKGROUNDS, SHP_CATEGORY_STORES, SHP_CATEGORY_TOOLS};
+  std::vector<std::string> categories(std::begin(kOrder), std::end(kOrder));
+  for (const plugins::Item &it : items)
+    if (std::find(categories.begin(), categories.end(), it.entry.category) == categories.end()) categories.push_back(it.entry.category);
+  for (const std::string &category : categories) {
+    bool titled = false;
+    for (const plugins::Item &it : items) {
+      if (it.entry.category != category) continue;
+      if (!titled) {
+        Hud::ItemPanel h;
+        h.tipo = Hud::ItemPanel::Seccion, h.rotulo = pluginCategoryName(category);
+        pon(h, "");
+        titled = true;
+      }
+      const plugins::Entry &en = it.entry;
+      const std::string name = idioma::tr(en.name.c_str()), help = idioma::tr(en.description.c_str());
+      const bool there = it.state != plugins::State::NotInstalled;
+      const std::string stateName = pluginStateName(it.state);
+      const std::string applies = idioma::tr("No aplica en este equipo");
+      if (there && it.applies()) {
+        Hud::ItemPanel sw;
+        sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = name, sw.valor = it.enabled, sw.pastilla = stateName, sw.ayuda = help;
+        pon(sw, "plugin:toggle:" + en.id);
+      } else if (there) {
+        Hud::ItemPanel i;
+        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = applies + " · " + stateName, i.ayuda = help;
+        pon(i, "");
+      } else if (!it.applies()) {
+        Hud::ItemPanel i;
+        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = applies, i.ayuda = help;
+        pon(i, "");
+      } else if (en.install == plugins::Install::DetectOnly) {
+        Hud::ItemPanel i;
+        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = idioma::tr("Se detecta solo si está instalado"), i.ayuda = help;
+        pon(i, "");
+        note(idioma::tr("Descárgalo del desarrollador"));
+        copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
+      } else if (!en.downloadHow.empty()) {
+        const pluginactions::Apart run = pluginactions::apartState(en.id);
+        Hud::ItemPanel b;
+        b.tipo = Hud::ItemPanel::Boton, b.rotulo = name, b.ayuda = help;
+        b.nota = run == pluginactions::Apart::Failed ? idioma::trf("No se pudo: mira {}", {pluginactions::installLog(en.id)}) : stateName;
+        b.valorTexto = idioma::tr(run == pluginactions::Apart::Running ? "Descargando…" : "Descargar");
+        b.valor = run != pluginactions::Apart::Running;
+        pon(b, "plugin:install:" + en.id);
+      } else {
+        Hud::ItemPanel i;
+        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.ayuda = help;
+        i.nota = std::string(idioma::tr("Se instala con el paquete de tu distribución")) + (en.package.empty() ? std::string() : ": " + en.package);
+        pon(i, "");
+      }
+      if (!there) continue;
+      /* removing it */
+      const plugins::Removal rm = plugins::removal(it, distro);
+      const std::string remove = idioma::trf("Quitar {}", {name});
+      if (rm.how == plugins::RemoveHow::Folder) {
+        Hud::ItemPanel both;
+        both.tipo = Hud::ItemPanel::Interruptor, both.rotulo = idioma::tr("Borrar también sus ajustes"), both.valor = g_pluginSettingsToo.count(en.id) > 0;
+        pon(both, "plugin:settings:" + en.id);
+        const bool armed = g_pluginRemoveArmed == en.id && g_pluginRemoveUntil > (long)::time(nullptr);
+        Hud::ItemPanel b;
+        b.tipo = Hud::ItemPanel::Boton, b.rotulo = remove, b.nota = rm.folder;
+        b.valorTexto = idioma::tr(armed ? "¿Seguro? Pica otra vez" : "Quitar"), b.valor = true, b.peligro = true;
+        pon(b, "plugin:remove:" + en.id);
+      } else if (rm.how == plugins::RemoveHow::PackageManager) {
+        note(remove + ": " + std::string(idioma::tr("Necesita tu clave: cópiala en una terminal")));
+        copyLine(rm.command, "cmd:" + en.id, "plugin:copycmd:" + en.id);
+      } else if (rm.how == plugins::RemoveHow::ItsOwn) {
+        const std::string hint = it.state == plugins::State::InstalledSystem
+                                     ? idioma::trf("Se quita con el gestor de paquetes de tu distribución: {}", {en.package.empty() ? "spatialhub-" + en.id : en.package})
+                                     : std::string(idioma::tr(rm.hint.empty() ? "Se quita como se instaló: mira la página de su autor" : rm.hint.c_str()));
+        note(remove + ": " + hint);
+        if (!en.homepage.empty()) copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
+      } else {
+        note(idioma::tr(rm.hint.c_str()));
+      }
+    }
+  }
+}
+/* what a click on one of the rows above does («plugin:<action>:<id>», the prefix cut). Returns true when it was handled */
+static bool aplicarComplemento(const std::string &what, std::string *aviso) {
+  const size_t colon = what.find(':');
+  if (colon == std::string::npos) return false;
+  const std::string action = what.substr(0, colon), id = what.substr(colon + 1);
+  const std::vector<plugins::Installed> inst = plugins::installed();
+  const std::vector<plugins::Item> items = plugins::catalogue(inst, plugins::Facts{}, plugins::choices());
+  const plugins::Item *it = nullptr;
+  for (const plugins::Item &x : items)
+    if (x.entry.id == id) it = &x;
+  const long now = (long)::time(nullptr);
+  std::string err;
+  if (action == "essential") {
+    for (const plugins::Essential &e : plugins::essentials(!neuralown::installedLibrary().empty())) {
+      if (e.id != id || e.downloadHow.empty()) continue;
+      if (e.id == "depth") {   /* the same download as the network's own button («red_bajar:0») */
+        if (descargaEnMarcha()) {
+          if (aviso) *aviso = idioma::tr("ya se está bajando una red: espera a que acabe");
+          return true;
+        }
+        if (!descargar(0, &err)) {
+          if (aviso) *aviso = err;
+          return false;
+        }
+        if (aviso) *aviso = idioma::tr("bajando la FP16 (50 MB): al acabar queda puesta");
+        return true;
+      }
+      if (neuralmodels::busy()) {
+        if (aviso) *aviso = idioma::tr("Ya hay un modelo en marcha: espera un momento");
+        return false;
+      }
+      if (e.notice && !(g_essentialArmed == e.id && g_essentialArmedUntil > now)) {   /* the terms were shown: the second click accepts them */
+        g_essentialArmed = e.id, g_essentialArmedUntil = now + 12;
+        if (aviso) *aviso = idioma::tr("Lee las condiciones de su autor y pica otra vez en los próximos 12 segundos para aceptarlas y descargar");
+        return true;
+      }
+      g_essentialArmed.clear(), g_modelOutcome.erase(e.id);
+      std::vector<std::string> args = {"download", e.id};
+      if (e.notice) args.push_back("--accept");
+      if (!neuralmodels::startJob("download", e.id, args, &err)) {
+        if (aviso) *aviso = idioma::trf("no se pudo: {}", {err});
+        return false;
+      }
+      if (aviso) *aviso = idioma::tr("Descargando…");
+      return true;
+    }
+    return false;
+  }
+  if (!it) return false;
+  const plugins::Entry &en = it->entry;
+  if (action == "toggle") {
+    plugins::Choice c = plugins::choices()[id];
+    c.enabled = it->enabled ? 0 : 1;
+    if (!plugins::setChoice(id, c)) {
+      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {plugins::choicesPath()});
+      return false;
+    }
+    if (aviso) *aviso = idioma::tr("Se aplica al volver a abrir el panel");
+    return true;
+  }
+  if (action == "install") {
+    if (en.downloadHow.empty()) return false;
+    if (pluginactions::apartState(id) == pluginactions::Apart::Running) {
+      if (aviso) *aviso = idioma::tr("ya se está descargando");
+      return true;
+    }
+    if (!pluginactions::runApart(id, en.downloadHow, &err)) {
+      if (aviso) *aviso = idioma::trf("no se pudo: {}", {err});
+      return false;
+    }
+    if (aviso) *aviso = idioma::trf("descargando {}: el registro queda en {}", {idioma::tr(en.name.c_str()), pluginactions::installLog(id)});
+    return true;
+  }
+  if (action == "settings") {
+    if (!g_pluginSettingsToo.erase(id)) g_pluginSettingsToo.insert(id);
+    return true;
+  }
+  if (action == "copyhome" || action == "copycmd") {
+    const std::string text = action == "copyhome" ? en.homepage : plugins::removal(*it, pluginactions::distroTag()).command;
+    if (text.empty()) return false;
+    if (copiarAlPortapapeles(text, &err)) {
+      g_pluginCopyKey = (action == "copyhome" ? "home:" : "cmd:") + id, g_pluginCopiedUntil = monotonicSeconds() + 2.5;
+      if (aviso) *aviso = idioma::trf("copiado: {}", {text});
+    } else if (aviso) {
+      *aviso = idioma::trf("no se pudo copiar ({}): escríbelo a mano", {err});
+    }
+    return true;
+  }
+  if (action == "remove") {
+    const plugins::Removal rm = plugins::removal(*it, pluginactions::distroTag());
+    if (rm.how != plugins::RemoveHow::Folder) return false;
+    if (g_pluginRemoveArmed != id || g_pluginRemoveUntil <= now) {   /* asks first: valid for five seconds */
+      g_pluginRemoveArmed = id, g_pluginRemoveUntil = now + 5;
+      if (aviso) *aviso = idioma::trf("¿Seguro? Pica otra vez en 5 segundos para quitar {}", {idioma::tr(en.name.c_str())});
+      return true;
+    }
+    g_pluginRemoveArmed.clear(), g_pluginRemoveUntil = 0;
+    if (!plugins::removeUserPlugin(rm, g_pluginSettingsToo.count(id) > 0, &err)) {
+      if (aviso) *aviso = idioma::trf("no se pudo quitar: {}", {err});
+      return false;
+    }
+    g_pluginSettingsToo.erase(id);
+    if (aviso) *aviso = idioma::trf("{} quitado: se aplica al volver a abrir el panel", {idioma::tr(en.name.c_str())});
+    return true;
+  }
+  return false;
+}
 static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   const Actualizacion act = estadoActualizacion();   /* what llenarFilas read: a file, read again */
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
@@ -9162,7 +9511,10 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("DESINSTALAR"), sp.plegable = true;
   sp.valor = seccionesAbiertas().count("desinstalar") > 0;
   pon(sp, "plegar:desinstalar");
-  if (!sp.valor) return;
+  if (!sp.valor) {
+    complementosRows(st, ids);   /* (2.8.0) after everything else: no other row moves */
+    return;
+  }
   Hud::ItemPanel d;
   d.tipo = Hud::ItemPanel::Boton, d.rotulo = idioma::trf("Desinstalar {}", {st.productName()});
   d.nota = idioma::tr("Quita el programa, el servicio y la red de profundidad (pide tu clave); tu configuración se queda.");
@@ -9178,6 +9530,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   all.ayuda = idioma::tr("El programa y todo lo que el hub instaló o maneja. Las opciones de lanzamiento de Steam se limpian: los efectos que pusiste o cambiaste tú no se tocan.");
   all.valorTexto = idioma::tr(g_confirmAll > ::time(nullptr) ? "¿Seguro? Pica otra vez" : "Desinstalar todo");
   pon(all, "desinstalar_todo");
+  complementosRows(st, ids);
   return;
 }
 
@@ -9966,6 +10319,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return false;
   };
   if (id.rfind("plg:", 0) == 0) return pluginpanel::apply(id, sub, frac, soltado, aviso);   /* (2.8.0) a plugin's row */
+  if (id.rfind("plugin:", 0) == 0) return aplicarComplemento(id.substr(7), aviso);   /* (2.8.0) Ajustes › Complementos */
   if (id.rfind("informe:", 0) == 0) return aplicarInforme(id.substr(8), aviso);   /* (v1.18) the bug report */
   /* fold or unfold a section of Ajustes: it is noted and the panel is filled in again */
   if (id.rfind("plegar:", 0) == 0) {
