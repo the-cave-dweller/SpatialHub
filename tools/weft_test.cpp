@@ -1449,9 +1449,12 @@ int main(int argc, char **argv) {
     bool ok = weftprofile::store("Game-Win64-Shipping.exe", g) && weftprofile::store("Other.exe", weftprofile::Game{});
     const weftprofile::Game back = weftprofile::of("Game-Win64-Shipping.exe");
     ok = ok && back.selected && !back.on && back.multiplier == 3 && back.justInTime && !back.mailbox && back.target == 2;
-    /* MAKO stays out of a game whose model is Weft, on or off; it does not of one that went back to MAKO's, or was never seen */
-    ok = ok && weftprofile::makoStaysOut("Game-Win64-Shipping.exe") && !weftprofile::makoStaysOut("Other.exe") && !weftprofile::makoStaysOut("Unseen.exe") &&
-         !weftprofile::makoStaysOut("");
+    /* MAKO stays out of a game whose model is Weft, on or off; it does not of one that went back to MAKO's. (2.7.5) A game never
+       seen gets Weft in x0, unless MAKO already generates in it; a written line rules over MAKO's profile */
+    const weftprofile::Game unseen = weftprofile::of("Unseen.exe");
+    ok = ok && weftprofile::makoStaysOut("Game-Win64-Shipping.exe") && !weftprofile::makoStaysOut("Other.exe") && weftprofile::makoStaysOut("Unseen.exe") &&
+         weftprofile::makoStaysOut("") && unseen.selected && !unseen.on && !unseen.stored && back.stored && !weftprofile::makoStaysOut("Unseen.exe", true) &&
+         weftprofile::makoStaysOut("Game-Win64-Shipping.exe", true);
     g.selected = false, g.on = true;
     ok = ok && weftprofile::store("Game-Win64-Shipping.exe", g) && !weftprofile::makoStaysOut("Game-Win64-Shipping.exe") &&
          weftprofile::of("Game-Win64-Shipping.exe").multiplier == 3;

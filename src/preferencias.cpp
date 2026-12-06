@@ -4674,7 +4674,8 @@ static NeuralGameNow neuralGameNow() {
   kept.loaded = neuralLoadedInGame();
   /* the switch file only exists for a game that has both: in one opened with ours alone, ours is what acts, and Neural Forge's channel is
      the one an earlier game left. Where the environment cannot be read, the status files say */
-  kept.acting = kept.loaded.known && !kept.loaded.both ? (kept.loaded.ours ? neuralswitch::Who::Ours : neuralswitch::Who::Nobody)
+  /* (2.7.5) ours is in every game now, armed with its model off until it is chosen: it acts only when its status says it is on */
+  kept.acting = kept.loaded.known && !kept.loaded.both ? (kept.loaded.ours && kept.plugin.enabled ? neuralswitch::Who::Ours : neuralswitch::Who::Nobody)
                                                         : neuralswitch::acting(kept.plugin, 2.0);
   return kept;
 }

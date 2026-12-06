@@ -2525,7 +2525,8 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   /* (2.6.17) with Weft as this game's model (weft_profile.h) the frames are generated in the viewer, and MAKO does not go into
      the game at all, not even asleep in x0: what MAKO's layer does to a game's swapchain under gamescope (its clash with
      gamescope's WSI layer and with explicit sync) cannot happen where it is not loaded */
-  const bool weftGame = weftprofile::makoStaysOut(exeFg);
+  /* (2.7.5) a game with no Weft line of its own gets Weft in x0, unless MAKO was left generating in it (weft_profile.h, rules) */
+  const bool weftGame = weftprofile::makoStaysOut(exeFg, mako::instalado() && !appid.empty() && fgmem::choiceOf(exeFg) == 1);
   /* (2.6.17) ONE decision for everything below (launch_decision.h, the one the Steam line is made with): whether MAKO goes in,
      generating or asleep, and which way the game presents inside gamescope. With what is in effect NOW, as the line is only
      written with Steam closed: who generates this game's frames as it was left (Weft's choice; MAKO's, fg_memory.h, which is
@@ -2567,8 +2568,9 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     } else if (d.on) {
       ::setenv(launchdecision::ownNeuralVariable(), "1", 1);
       if (d.neuralForgeOut) ::unsetenv("NEURAL_FORGE_ENABLE");
-      std::fprintf(stderr, "[spatialhub] Game %s: SpatialHub's own neural rendering goes in (%s; settings %s)%s\n", appid.c_str(), library.c_str(),
-                   neuralown::configPath().c_str(), d.neuralForgeOut ? "; Neural Forge stays out of this game, never both" : "");
+      std::fprintf(stderr, "[spatialhub] Game %s: SpatialHub's own neural rendering goes in%s (%s; settings %s)%s\n", appid.c_str(),
+                   d.armed ? ", armed with its model off (turned on live from Efectos)" : "", library.c_str(), neuralown::configPath().c_str(),
+                   d.neuralForgeOut ? "; Neural Forge stays out of this game, never both" : "");
     } else if (own.chosen) {
       std::fprintf(stderr, "[spatialhub] Game %s: SpatialHub's own neural rendering is chosen but does not go in: %s\n", appid.c_str(),
                    own.anticheat ? "the game has an anticheat" : library.empty() ? "its plugin is not installed" : "SpatialHub's layer is off for this game");

@@ -516,11 +516,15 @@ std::string sinCapa(const std::string &appid) { return appid.empty() ? std::stri
 
 launchdecision::Generator generatorOf(const Estado &e, const std::string &appid) {
   if (appid.empty()) return launchdecision::Generator::None;
+  /* (2.7.5) a game with an executable and no Weft line of its own: Weft in x0, unless MAKO generates in it (weft_profile.h, rules).
+     One never seen running has no executable yet: its line is written as before, and the launcher, which finds the executable
+     in the command, decides the game's environment at its first launch all the same */
   const std::string exe = mako::exeDeJuego(appid, exeDe(e, appid));
   if (exe.empty()) return launchdecision::Generator::None;
   const bool installed = mako::instalado();
   const mako::Perfil p = installed ? mako::leer(exe) : mako::Perfil{};
-  return launchdecision::generatorOf(weftprofile::of(exe).selected, installed, p.existe && p.puesta, p.modelo == "lossless-scaling");
+  const bool makoGenerates = installed && p.existe && p.puesta;
+  return launchdecision::generatorOf(weftprofile::rules(weftprofile::of(exe), makoGenerates), installed, makoGenerates, p.modelo == "lossless-scaling");
 }
 launchdecision::Said wsiSaid(const Ajustes &a) {
   launchdecision::Said said = launchdecision::Said::Nothing;
