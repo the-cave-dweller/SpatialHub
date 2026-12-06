@@ -88,6 +88,18 @@ inline std::vector<std::string> words(const std::string &s) {
   return out;
 }
 
+/* ---------------------------------------------------------------- settings per monitor */
+/* the sections of a plugin's settings that hold for `game` (may be "") on the monitor `screen` (its per-monitor key, may be ""),
+   weakest first: a later one rules (include/spatialhub/plugin.h, «settings that depend on the screen»). Per-game memory sits
+   inside each monitor: [<game>@<screen>] is the strongest */
+inline std::vector<std::string> sectionsFor(const std::string &game, const std::string &screen) {
+  std::vector<std::string> s = {"default"};
+  if (!game.empty()) s.push_back(game);
+  if (!screen.empty()) s.push_back("@" + screen);
+  if (!game.empty() && !screen.empty()) s.push_back(game + "@" + screen);
+  return s;
+}
+
 /* ---------------------------------------------------------------- the manifest */
 struct Manifest {
   std::string id, version, name, description, category, homepage;

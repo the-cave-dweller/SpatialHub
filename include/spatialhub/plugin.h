@@ -17,6 +17,12 @@
        ~/.config/spatialhub/plugins/<id>.conf       the plugin's own settings, `key = value` lines, sections allowed
        ~/.config/spatialhub/plugins.conf            what the user chose about plugins: `[<id>]` with `enabled = 0|1`,
                                                     `hidden = 0|1` (the catalogue, the first-run picker and «Complementos»)
+   SETTINGS THAT DEPEND ON THE SCREEN (an area's size, levels, a follow mode…) are kept per monitor, never shared between an
+   ultrawide, the Odyssey and a 16:9 one: in the plugin's file, under `[@<screen key>]` for every game on that monitor and
+   `[<game>@<screen key>]` for one game on it, which rule over `[default]` and `[<game>]` (the neural plugin's viewer sections
+   already work this way). The screen key is SpatialHub's per-monitor key (from the EDID: pantallas.h), handed to modules in
+   ShpPlace::screen_key; a value never written there starts from the screen's size and aspect (ShpPlace), and an option that does
+   not apply to that monitor is not shown on it.
    Runtime state goes to ~/.local/state/spatialhub/plugins/<id>/ and caches to ~/.cache/spatialhub/plugins/<id>/, never
    to the plugin's folder. A feature that moves into a plugin keeps reading the files and keys it had before.
 
@@ -137,6 +143,9 @@ typedef struct ShpPlace {
   uint32_t over_game, over_video;
   const char *desktop;            /* "kde", "gnome", … ("" unknown) */
   const char *language;           /* "es", "en", … */
+  const char *screen_key;         /* the panel's monitor, SpatialHub's per-monitor key (EDID); "" unknown */
+  uint32_t screen_width, screen_height;   /* its mode, pixels */
+  uint32_t screen_mm_width, screen_mm_height;   /* its size, millimetres (0 unknown) */
   uint32_t reserved[8];
 } ShpPlace;
 
