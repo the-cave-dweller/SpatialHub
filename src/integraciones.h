@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "launch_decision.h"
+#include "offload.h"
 #include "ownlist.h"
 
 namespace integ {
@@ -32,7 +33,10 @@ using Ajustes = std::map<std::string, std::string>;
      nf_offload                                           (v1.18) Neural Forge's model on the second card:
                                                           NEURAL_FORGE_OFFLOAD_GPU (see secundariaNf)
      juego_tarjeta                                        (v1.18) the game's card if it is not the 3D monitor's: its PCI
-                                                          address, or empty (see tarjetasParaJuego)
+                                                          address, or empty (see tarjetasParaJuego). Not applied since
+                                                          2.6.12; kept so that what was saved then is still read
+     tarjeta_render                                       (2.6.20) the card the game is drawn on, by its PCI address; empty
+                                                          = the one that shows it (renderCard, offload.h)
      otros                                                other variables, as they are: «DXVK_HUD=fps PROTON_LOG=1»
      vkdaedalus_run comando                               in front of the game: vkdaedalus-run and one by hand
      gamescope reescalado filtro render salida escala     gamescope: filter fsr|nis (-F), render and output «AxB»
@@ -273,6 +277,12 @@ const std::vector<TarjetaJuego> &tarjetasParaJuego();
 /* (2.6.12) the game's card: always the one that shows the image, the current monitor's (pciPrincipal: SpatialHub's display,
    else the 3D monitor by its EDID, else the boot card), whatever `juego_tarjeta` says. Empty when none is known */
 std::string pciJuego();
+/* (2.6.20) the computer's cards as the Offload section counts them (offload.h): each one's link (the lesser of the card and
+   its slot, like Secundaria's) and the speed it runs at as read now; the processor's own is among them, marked */
+std::vector<offload::Card> offloadCards();
+/* (2.6.20) the card a game with those settings is DRAWN on: its `tarjeta_render` if it names a dedicated card of this
+   computer, and if not the card that shows it (pciJuego). Empty when neither is known */
+std::string renderCard(const Ajustes &a);
 /* (2.6.12) the connector of the monitor chosen for games (`pantalla_hub` with `game_display_identity`, else the 3D monitor
    by its EDID); empty when none is connected */
 std::string gameDisplayConnector();

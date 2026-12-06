@@ -52,6 +52,11 @@ public:
   VkQueue queue() const { return queue_; }
   uint32_t queueFamily() const { return qFamily_; }
   const std::string &deviceName() const { return devName_; }
+  /* (2.6.20) VK_EXT_external_memory_host is on: the alignment an address and a size must have to be taken as this card's
+     memory; 0 = the card does not take ordinary memory by its address */
+  VkDeviceSize hostPointerAlign() const { return hostPointerAlign_; }
+  /* (2.6.20) the PCI address of the card taken («0000:01:00.0»); empty where the driver does not say it */
+  const std::string &pci() const { return pci_; }
   bool hasDmaBufImport() const { return dmaBufExt_; }
   /* the priority the driver gave our queue (experimental branch): "normal", "alta" or "tiempo real". Requested with
      ODYSSEYVK_PRIORIDAD=alta|tiempo_real (real time that is not granted is asked for as high); if not granted, normal. */
@@ -107,6 +112,7 @@ private:
   VkPhysicalDevice phys_ = VK_NULL_HANDLE;
   VkDevice device_ = VK_NULL_HANDLE;
   bool storageExtendedFormats_ = false, presentWait_ = false;
+  VkDeviceSize hostPointerAlign_ = 0;
   VkQueue queue_ = VK_NULL_HANDLE;
   uint32_t qFamily_ = 0;
   std::string prioridad_ = "normal", prioridadNota_;
@@ -114,7 +120,7 @@ private:
   VkSampler sampler_ = VK_NULL_HANDLE;
   VkDescriptorPool descPool_ = VK_NULL_HANDLE;
   VkPhysicalDeviceMemoryProperties memProps_{};
-  std::string devName_;
+  std::string devName_, pci_;
   mutable std::string err_;
   bool hdrMetadata_ = false;   /* (v1.66) VK_EXT_hdr_metadata is on */
   bool dmaBufExt_ = false;

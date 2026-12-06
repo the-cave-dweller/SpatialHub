@@ -314,7 +314,7 @@ std::string rutaMarca() { return rutaEstadoOdyssey("integraciones-pendiente"); }
 /* ------------------------------------------------------------------------------------------------ */
 
 const std::vector<std::string> &claves() {
-  static const std::vector<std::string> k = {"odysseyvk", "mangohud",   "vkdaedalus", "neural_forge", "nf_offload", "juego_tarjeta", "vkbasalt", "mako",
+  static const std::vector<std::string> k = {"odysseyvk", "mangohud",   "vkdaedalus", "neural_forge", "nf_offload", "juego_tarjeta", "tarjeta_render", "vkbasalt", "mako",
                                              "otros",     "vkdaedalus_run", "comando", "gamescope",  "reescalado",
                                              "filtro",    "render",     "salida",     "escala",       "pantalla_completa",
                                              "cursor",    "gs_otros",   "opciones",   "hdr_gamescope", "hdr_juego",
@@ -327,7 +327,7 @@ const Ajustes &deFabrica() {
   /* (v1.16) ODYSSEYVK=1 was always on and then became an option again (Rodolfo: «stop putting the odyssey
      parameter by yourself, return it as an option»): by default, off */
   static const Ajustes a = {{"odysseyvk", "0"},       {"mangohud", "0"},        {"vkdaedalus", "0"},
-                            {"neural_forge", "0"},    {"nf_offload", "0"},      {"juego_tarjeta", ""},    {"vkbasalt", "0"},        {"mako", "0"},        {"otros", ""},
+                            {"neural_forge", "0"},    {"nf_offload", "0"},      {"juego_tarjeta", ""},    {"tarjeta_render", ""},   {"vkbasalt", "0"},        {"mako", "0"},        {"otros", ""},
                             {"vkdaedalus_run", "0"},  {"comando", ""},          {"gamescope", "0"},
                             {"reescalado", "0"},      {"filtro", "fsr"},        {"render", "2048x1536"},
                             {"salida", "3840x2160"},  {"escala", "stretch"},    {"pantalla_completa", "1"},
@@ -771,7 +771,7 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
     /* (v1.18) Neural Forge's model on the second card: the one its line brought or secundariaNf's */
     if (std::strcmp(v.clave, "neural_forge") == 0 && si("nf_offload")) {
       Secundaria s;
-      const std::string g = !strTrim(nfGpu).empty() ? strTrim(nfGpu) : (secundariaNf(s, pciJuego()) ? s.valor() : std::string());
+      const std::string g = !strTrim(nfGpu).empty() ? strTrim(nfGpu) : (secundariaNf(s, renderCard(a)) ? s.valor() : std::string());
       if (!g.empty()) vars.push_back("NEURAL_FORGE_OFFLOAD_GPU=" + citar(g));
     }
   }
@@ -831,7 +831,10 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
   }
   /* (2.6.12) the game always on the card that shows the image, the current monitor's (pciJuego): only when that is not
      the default one does the line say so (Rodolfo: «si el actual si sale a la segunda gpu, entonces si ofrece la opcion»). A saved `juego_tarjeta` with another card is no longer applied */
-  if (const std::string pj = pciJuego(); !pj.empty())
+  /* (2.6.20) unless a card to draw on was chosen (`tarjeta_render`, the Offload section's «Tarjeta de render» or the game's
+     own): then that one, and the card that shows the game is left for the viewer (renderCard). The `juego_tarjeta` of
+     before 2.6.12 stays unapplied: nothing kept from then moves a game by itself */
+  if (const std::string pj = renderCard(a); !pj.empty())
     for (const TarjetaJuego &tj : tarjetasParaJuego())
       if (tj.pci == pj && !tj.predeterminada) {
         if (!tj.filtro.empty()) {
@@ -1824,6 +1827,22 @@ bool secundariaNf(Secundaria &fuera, const std::string &pciJuego) {
   fuera.gen = mejor->gen, fuera.ancho = mejor->ancho, fuera.anchoTarjeta = mejor->anchoTarjeta;
   fuera.delMonitor = mejor->delMonitor;
   return true;
+}
+
+std::string renderCard(const Ajustes &a) {
+  const auto it = a.find("tarjeta_render");
+  return offload::drawingCard(offloadCards(), it == a.end() ? std::string() : strTrim(it->second), pciJuego());
+}
+
+std::vector<offload::Card> offloadCards() {
+  std::vector<offload::Card> cards;
+  for (const Grafica &g : graficas()) {
+    offload::Card c;
+    c.pci = g.pci, c.name = g.nombre, c.gen = g.gen, c.width = g.ancho, c.dedicated = g.dedicada;
+    c.nowGts = offload::readLink(g.pci).gts;   /* graficas() is read once; the speed, each time: it drops at rest */
+    cards.push_back(c);
+  }
+  return cards;
 }
 
 std::string pciJuego() {

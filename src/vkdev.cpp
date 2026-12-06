@@ -135,6 +135,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
   int best = -1;
   int bestScore = -1;
   std::string why;
+  std::vector<std::string> addresses(n);   /* (2.6.20) each one's PCI address, to say which was taken (pci()) */
   for (uint32_t i = 0; i < n; i++) {
     VkPhysicalDeviceProperties p{};
     vkGetPhysicalDeviceProperties(devs[i], &p);
@@ -175,6 +176,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
       std::snprintf(b, sizeof b, "%04x:%02x:%02x.%x", bus.pciDomain, bus.pciBus, bus.pciDevice, bus.pciFunction);
       pci = b;
     }
+    addresses[i] = pci;
     const bool delMonitor = !pciPreferida.empty() && pci == pciPreferida;
     if (delMonitor) score += 16;
     if (p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) score += 4;
@@ -196,6 +198,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     return false;
   }
   phys_ = devs[best];
+  pci_ = addresses[(size_t)best];
   VkPhysicalDeviceProperties pp{};
   vkGetPhysicalDeviceProperties(phys_, &pp);
   devName_ = pp.deviceName;
@@ -239,6 +242,16 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
                        "VK_KHR_external_memory_fd", "VK_EXT_queue_family_foreign", "VK_KHR_external_semaphore_fd"};
   for (const char *o : opt)
     if (has(o)) names.push_back(o);
+  /* (2.6.20) VK_EXT_external_memory_host: ordinary memory taken by its address. Two cards share no image, but both can take
+     the same pages, so what one reads back the other uploads with no copy in between (weft_remote.h) */
+  if (has(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)) {
+    names.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
+    VkPhysicalDeviceExternalMemoryHostPropertiesEXT host{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
+    VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    p2.pNext = &host;
+    vkGetPhysicalDeviceProperties2(phys_, &p2);
+    hostPointerAlign_ = host.minImportedHostPointerAlignment;
+  }
   /* (2.6.17) VK_KHR_present_id and VK_KHR_present_wait: to know when a picture reached the screen, for Weft's just-in-time
      pace (fg_pacing.h, JustInTime). Only where the card has both */
   if (has(VK_KHR_PRESENT_ID_EXTENSION_NAME) && has(VK_KHR_PRESENT_WAIT_EXTENSION_NAME))

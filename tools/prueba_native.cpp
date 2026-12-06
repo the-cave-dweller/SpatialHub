@@ -423,6 +423,33 @@ int main(int argc, char **argv) {
     check(!has(ln, "DXVK_FILTER_DEVICE_NAME=") && !has(ln, "MESA_VK_DEVICE_SELECT="),
           "a saved card other than the 3D monitor's does not move the game", ln);
   }
+  /* (2.6.20) a card chosen to DRAW on (`tarjeta_render`, the Offload section's «Tarjeta de render») does move it: the line
+     says so unless it is where the game goes by itself. Chosen for everybody, a game takes it; a game's own rules over it,
+     the card that shows it included; and a card that is not in the computer is the same as none */
+  for (const integ::TarjetaJuego &tj : integ::tarjetasParaJuego()) {
+    integ::Ajustes a = integ::deFabrica();
+    a["tarjeta_render"] = tj.pci;
+    const std::string ln = integ::linea(a, "");
+    check(integ::renderCard(a) == tj.pci, "the card chosen to draw on is the one the game goes to", integ::renderCard(a));
+    check(tj.predeterminada ? !has(ln, "MESA_VK_DEVICE_SELECT=") : has(ln, ("MESA_VK_DEVICE_SELECT=" + tj.ids).c_str()),
+          "and the line says it, unless it is where the game goes with nothing said", ln);
+    Estado all;
+    all.todos = integ::deFabrica();
+    integ::fijar(all, "", "tarjeta_render", tj.pci);
+    check(integ::renderCard(integ::efectivo(all, "150")) == tj.pci, "chosen for everybody, every game takes it");
+    integ::fijar(all, "150", "tarjeta_render", "");
+    check(integ::renderCard(integ::efectivo(all, "150")) == integ::pciJuego() && all.juegos["150"].propios.count("tarjeta_render") == (tj.pci.empty() ? 0u : 1u),
+          "a game's own choice of the card that shows it rules over everybody's");
+    check(integ::renderCard(integ::efectivo(all, "151")) == tj.pci, "and the other games are not touched by it");
+  }
+  {
+    integ::Ajustes a = integ::deFabrica();
+    check(integ::renderCard(a) == integ::pciJuego(), "nothing chosen: the card that shows the game, as since 2.6.12");
+    a["tarjeta_render"] = "0000:ff:1f.7";
+    check(integ::renderCard(a) == integ::pciJuego(), "a card that is not in this computer is the same as none");
+    const std::string ln = integ::linea(a, ""), plain = integ::linea(integ::deFabrica(), "");
+    check(ln == plain, "and it leaves the line as it was", ln);
+  }
 
   /* (2.6.17) one decision for the line (launch_decision.h): who generates a game's frames decides MAKO and gamescope's way */
   {

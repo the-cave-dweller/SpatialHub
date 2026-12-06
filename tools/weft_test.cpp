@@ -16,6 +16,14 @@
          FgVideo with Weft as the viewer drives it (src/fgvideo.h), on a device made by VkDev with no window: first in batches
          (x2: the frame halfway, against the true one), then filling to the refresh of a screen of HZ (75) from a source of FPS
          (30): the frame FgVideo gives for every refresh, against the drawn scene at that very moment
+     weft_test offload WIDTH HEIGHT [HZ FPS]
+         (2.6.20) the same drive with Weft's analysis on another card (src/weft_remote.h): each real frame's luminance goes to a
+         second Vulkan device and its flow comes back. The frames FgVideo gives must be the ones it gives with the analysis on
+         its own card, both when every flow is waited for and when none comes in time (it is then measured here). CARD2=name
+         picks the second card; without it, a second device on the same card, which is how it runs on the CPU driver
+     weft_test share
+         (2.6.20) whether two cards can share memory without the processor's: device groups, a buffer of one as a DMA-BUF into
+         the other, and the same ordinary memory taken by both. It allocates 4 MB on each and draws nothing
      weft_test profile
          no card: what is kept of Weft in each game (src/weft_profile.h) is written and read back in the HOME given (a temporary
          one), and the launcher's question, whether MAKO stays out of a game, answers by the model alone
@@ -42,6 +50,9 @@
 #include "../src/fgvideo.h"
 #include "../src/weft_profile.h"
 #include "../src/launch_decision.h"
+#include "../src/offload.h"
+
+#include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
@@ -687,11 +698,200 @@ int pacing() {
 }
 
 /* ---- FgVideo with Weft, as the viewer drives it ---- */
-int viewer(int w, int h, double hz, double fps) {
+/* (2.6.20) `share`: can two cards share memory without going through the processor's? What each pair of dedicated cards says,
+   asked of the driver and not assumed: whether they are one device group (the only way Vulkan gives one image to two cards),
+   whether a buffer of one, exported as a DMA-BUF, is taken by the other, and whether both can use the same ordinary memory
+   (VK_EXT_external_memory_host: the crossing that is left when the first two fail, without the copy between two buffers) */
+int share() {
+  VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+  app.apiVersion = VK_API_VERSION_1_2;
+  VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+  ici.pApplicationInfo = &app;
+  VkInstance instance = VK_NULL_HANDLE;
+  VK(vkCreateInstance(&ici, nullptr, &instance));
+  uint32_t groups = 0;
+  vkEnumeratePhysicalDeviceGroups(instance, &groups, nullptr);
+  std::vector<VkPhysicalDeviceGroupProperties> group(groups, VkPhysicalDeviceGroupProperties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GROUP_PROPERTIES});
+  vkEnumeratePhysicalDeviceGroups(instance, &groups, group.data());
+  uint32_t largest = 0;
+  for (const VkPhysicalDeviceGroupProperties &g : group) largest = std::max(largest, g.physicalDeviceCount);
+  std::printf("device groups: %u, the largest of %u card(s)%s\n", groups, largest, largest > 1 ? "" : ": no two cards are one device, so no image is shared between them");
+  struct Card {
+    VkPhysicalDevice phys = VK_NULL_HANDLE;
+    VkDevice device = VK_NULL_HANDLE;
+    std::string name;
+    bool dmaBuf = false, hostPointer = false;
+    VkDeviceSize hostAlign = 0;
+  };
+  std::vector<Card> cards;
+  uint32_t n = 0;
+  vkEnumeratePhysicalDevices(instance, &n, nullptr);
+  std::vector<VkPhysicalDevice> all(n);
+  vkEnumeratePhysicalDevices(instance, &n, all.data());
+  for (VkPhysicalDevice p : all) {
+    VkPhysicalDeviceProperties props;
+    vkGetPhysicalDeviceProperties(p, &props);
+    if (props.deviceType != VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && all.size() > 1) continue;
+    Card c;
+    c.phys = p, c.name = props.deviceName;
+    uint32_t en = 0;
+    vkEnumerateDeviceExtensionProperties(p, nullptr, &en, nullptr);
+    std::vector<VkExtensionProperties> ex(en);
+    vkEnumerateDeviceExtensionProperties(p, nullptr, &en, ex.data());
+    auto has = [&](const char *name) {
+      for (const VkExtensionProperties &e : ex)
+        if (std::strcmp(e.extensionName, name) == 0) return true;
+      return false;
+    };
+    std::vector<const char *> names;
+    c.dmaBuf = has("VK_KHR_external_memory_fd") && has("VK_EXT_external_memory_dma_buf");
+    c.hostPointer = has("VK_EXT_external_memory_host");
+    if (c.dmaBuf) names.push_back("VK_KHR_external_memory_fd"), names.push_back("VK_EXT_external_memory_dma_buf");
+    if (c.hostPointer) {
+      names.push_back("VK_EXT_external_memory_host");
+      VkPhysicalDeviceExternalMemoryHostPropertiesEXT host{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_MEMORY_HOST_PROPERTIES_EXT};
+      VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+      p2.pNext = &host;
+      vkGetPhysicalDeviceProperties2(p, &p2);
+      c.hostAlign = host.minImportedHostPointerAlignment;
+    }
+    const float priority = 1.0f;
+    VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+    qci.queueFamilyIndex = 0, qci.queueCount = 1, qci.pQueuePriorities = &priority;
+    VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+    dci.queueCreateInfoCount = 1, dci.pQueueCreateInfos = &qci;
+    dci.enabledExtensionCount = (uint32_t)names.size(), dci.ppEnabledExtensionNames = names.data();
+    if (vkCreateDevice(p, &dci, nullptr, &c.device) != VK_SUCCESS) continue;
+    std::printf("card: %s · DMA-BUF export and import %s · ordinary memory by its address %s", c.name.c_str(), c.dmaBuf ? "yes" : "no", c.hostPointer ? "yes" : "no");
+    if (c.hostPointer) std::printf(" (aligned to %llu bytes)", (unsigned long long)c.hostAlign);
+    std::printf("\n");
+    cards.push_back(c);
+  }
+  auto typeFor = [](VkPhysicalDevice phys, uint32_t bits, VkMemoryPropertyFlags wanted) {
+    VkPhysicalDeviceMemoryProperties mp;
+    vkGetPhysicalDeviceMemoryProperties(phys, &mp);
+    for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
+      if ((bits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & wanted) == wanted) return i;
+    return UINT32_MAX;
+  };
+  const VkDeviceSize size = 4u << 20;
+  for (const Card &a : cards)
+    for (const Card &b : cards) {
+      if (&a == &b) continue;
+      /* a buffer of `a`, exported as a DMA-BUF, into `b` */
+      std::string said = "not tried (one of them has no DMA-BUF)";
+      if (a.dmaBuf && b.dmaBuf) {
+        VkExternalMemoryBufferCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+        ext.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.pNext = &ext, bi.size = size, bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        int fd = -1;
+        said = "the first card does not export it";
+        if (vkCreateBuffer(a.device, &bi, nullptr, &buffer) == VK_SUCCESS) {
+          VkMemoryRequirements mr;
+          vkGetBufferMemoryRequirements(a.device, buffer, &mr);
+          VkExportMemoryAllocateInfo exp{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
+          exp.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+          VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+          ai.pNext = &exp, ai.allocationSize = mr.size, ai.memoryTypeIndex = typeFor(a.phys, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+          auto getFd = (PFN_vkGetMemoryFdKHR)vkGetDeviceProcAddr(a.device, "vkGetMemoryFdKHR");
+          VkMemoryGetFdInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR};
+          gi.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+          if (ai.memoryTypeIndex != UINT32_MAX && vkAllocateMemory(a.device, &ai, nullptr, &memory) == VK_SUCCESS && (gi.memory = memory, getFd) &&
+              getFd(a.device, &gi, &fd) == VK_SUCCESS && fd >= 0) {
+            auto fdProps = (PFN_vkGetMemoryFdPropertiesKHR)vkGetDeviceProcAddr(b.device, "vkGetMemoryFdPropertiesKHR");
+            VkMemoryFdPropertiesKHR fp{VK_STRUCTURE_TYPE_MEMORY_FD_PROPERTIES_KHR};
+            const VkResult asked = fdProps ? fdProps(b.device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, fd, &fp) : VK_ERROR_FEATURE_NOT_PRESENT;
+            VkImportMemoryFdInfoKHR imp{VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR};
+            imp.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT, imp.fd = fd;
+            VkMemoryAllocateInfo bi2{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            bi2.pNext = &imp, bi2.allocationSize = mr.size;
+            VkDeviceMemory taken = VK_NULL_HANDLE;
+            VkResult r = VK_ERROR_FORMAT_NOT_SUPPORTED;
+            if (asked == VK_SUCCESS && fp.memoryTypeBits) {
+              for (uint32_t i = 0; i < 32 && taken == VK_NULL_HANDLE; i++) {
+                if (!(fp.memoryTypeBits & (1u << i))) continue;
+                bi2.memoryTypeIndex = i;
+                r = vkAllocateMemory(b.device, &bi2, nullptr, &taken);
+              }
+            }
+            if (taken != VK_NULL_HANDLE) {
+              said = "TAKEN: the second card has the first one's memory";
+              vkFreeMemory(b.device, taken, nullptr);   /* the import owns the fd */
+            } else {
+              said = asked != VK_SUCCESS ? "refused when asked about it (vkGetMemoryFdPropertiesKHR = " + std::to_string((int)asked) + ")"
+                     : !fp.memoryTypeBits ? "refused: no kind of memory of the second card takes it"
+                                          : "refused on import (vkAllocateMemory = " + std::to_string((int)r) + ")";
+              close(fd);
+            }
+          }
+        }
+        if (memory) vkFreeMemory(a.device, memory, nullptr);
+        if (buffer) vkDestroyBuffer(a.device, buffer, nullptr);
+      }
+      std::printf("%s → %s, a buffer as a DMA-BUF: %s\n", a.name.c_str(), b.name.c_str(), said.c_str());
+    }
+  /* the same pages of ordinary memory, taken by every card at once */
+  if (cards.size() >= 2) {
+    VkDeviceSize align = 4096;
+    bool every = true;
+    for (const Card &c : cards) every = every && c.hostPointer, align = std::max(align, c.hostAlign);
+    std::string said = "not every card has VK_EXT_external_memory_host";
+    if (every) {
+      void *pages = nullptr;
+      if (posix_memalign(&pages, (size_t)align, (size_t)size) != 0) die("no memory");
+      std::memset(pages, 0, (size_t)size);
+      size_t took = 0;
+      std::vector<VkDeviceMemory> held(cards.size(), VK_NULL_HANDLE);
+      for (size_t i = 0; i < cards.size(); i++) {
+        auto hostProps = (PFN_vkGetMemoryHostPointerPropertiesEXT)vkGetDeviceProcAddr(cards[i].device, "vkGetMemoryHostPointerPropertiesEXT");
+        VkMemoryHostPointerPropertiesEXT hp{VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
+        if (!hostProps || hostProps(cards[i].device, VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, pages, &hp) != VK_SUCCESS || !hp.memoryTypeBits) continue;
+        VkImportMemoryHostPointerInfoEXT imp{VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
+        imp.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, imp.pHostPointer = pages;
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.pNext = &imp, ai.allocationSize = size;
+        for (uint32_t t = 0; t < 32 && held[i] == VK_NULL_HANDLE; t++) {
+          if (!(hp.memoryTypeBits & (1u << t))) continue;
+          ai.memoryTypeIndex = t;
+          if (vkAllocateMemory(cards[i].device, &ai, nullptr, &held[i]) != VK_SUCCESS) held[i] = VK_NULL_HANDLE;
+        }
+        if (held[i]) took++;
+      }
+      said = took == cards.size() ? "TAKEN by every card at once: a read-back of one card can be the upload of the other, with no copy between them"
+                                  : "taken by " + std::to_string(took) + " of " + std::to_string(cards.size());
+      for (size_t i = 0; i < cards.size(); i++)
+        if (held[i]) vkFreeMemory(cards[i].device, held[i], nullptr);
+      std::free(pages);
+    }
+    std::printf("the same %llu MB of ordinary memory, by its address: %s\n", (unsigned long long)(size >> 20), said.c_str());
+  }
+  for (Card &c : cards) vkDestroyDevice(c.device, nullptr);
+  vkDestroyInstance(instance, nullptr);
+  return 0;
+}
+
+int viewer(int w, int h, double hz, double fps, bool offload = false) {
   VkDev dev;
   std::string err;
-  if (!dev.init({}, &err) || !dev.createDevice({}, VK_NULL_HANDLE, &err)) die("VkDev: " + err);
-  std::printf("card: %s\n", dev.deviceName().c_str());
+  if (!dev.init({}, &err)) die("VkDev: " + err);
+  int card = -1;   /* CARD=name here too: which card is the viewer's (without it, the one VkDev takes by itself) */
+  if (const char *wanted = std::getenv("CARD"); wanted && *wanted) {
+    uint32_t count = 0;
+    vkEnumeratePhysicalDevices(dev.instance(), &count, nullptr);
+    std::vector<VkPhysicalDevice> cards(count);
+    vkEnumeratePhysicalDevices(dev.instance(), &count, cards.data());
+    for (uint32_t i = 0; i < count && card < 0; i++) {
+      VkPhysicalDeviceProperties p{};
+      vkGetPhysicalDeviceProperties(cards[i], &p);
+      if (std::strstr(p.deviceName, wanted)) card = (int)i;
+    }
+    if (card < 0) die("CARD: no card with that in its name");
+  }
+  if (!dev.createDevice({}, VK_NULL_HANDLE, &err, card)) die("VkDev: " + err);
+  std::printf("card: %s%s%s\n", dev.deviceName().c_str(), dev.pci().empty() ? "" : " at ", dev.pci().c_str());
   Gpu g;   /* the helpers above, on VkDev's device and queue */
   g.phys = dev.phys(), g.device = dev.device(), g.family = dev.queueFamily(), g.queue = dev.queue();
   VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -720,9 +920,15 @@ int viewer(int w, int h, double hz, double fps) {
   };
   auto get = [&](VkImage image) {
     begin(g);
+    /* after whatever FgVideo's buffers wrote to it, and readable again for them (the validation layer's synchronization
+       check, run on the CPU driver, flagged this copy without it) */
+    VkImageMemoryBarrier pre = barrier(image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
     VkBufferImageCopy c{};
     c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
     vkCmdCopyImageToBuffer(g.cb, image, VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    VkImageMemoryBarrier post = barrier(image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
     finish(g);
     Frame out((size_t)w * h * 4);
     std::memcpy(out.data(), stage.bytes, out.size());
@@ -731,8 +937,23 @@ int viewer(int w, int h, double hz, double fps) {
   VkImg real;
   real.img = source.image, real.view = source.view, real.w = w, real.h = h;
   bool bad = false;
-  {   /* in batches, x2: each real frame is two steps of the scene on, and the generated one must be the step between */
+  /* `other` >= 0: Weft's analysis on that Vulkan device (FgVideo::offloadTo), which is waited for before the first frame so
+     that every pair's flow is the other card's. `kept`: every frame FgVideo gave, to compare two runs */
+  struct Sent {
+    long used = 0, late = 0;
+    WeftRemote::Figures figures;
+  };
+  auto ready = [&](FgVideo &fg, int other, bool fill) {
+    if (other < 0) return;
+    fg.offloadTo(std::string(), other);
+    if (!fg.preparar(dev, w, h, 2, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft, fill)) die("FgVideo: " + err);
+    for (int i = 0; i < 3000 && !fg.offloadWorking(); i++) usleep(10000);
+    if (!fg.offloadWorking()) die("the other card did not come up in 30 s");
+  };
+  auto batches = [&](int other, std::vector<Frame> *kept, Sent *sent) {
+    /* in batches, x2: each real frame is two steps of the scene on, and the generated one must be the step between */
     FgVideo fg;
+    ready(fg, other, false);
     const double interval = 1.0 / 30.0;
     double worst = 99.0;
     for (int j = 0; j < 6; j++) {
@@ -743,17 +964,25 @@ int viewer(int w, int h, double hz, double fps) {
       const VkImageView first = fg.vista(now, &changed), then = fg.vista(now + 0.6 * interval, &changed);
       if (j == 0) continue;
       if (!first || then) die("FgVideo: the batch is not a generated frame and then the real one");
-      worst = std::min(worst, psnr(get(fg.imagenDe(first)), scene(w, h, 2.0f * j - 1.0f)));
+      const Frame made = get(fg.imagenDe(first));
+      worst = std::min(worst, psnr(made, scene(w, h, 2.0f * j - 1.0f)));
+      if (kept) kept->push_back(made);
     }
-    std::printf("FgVideo + Weft in batches (x2): the generated frame against the true one, worst of 5: PSNR %.2f dB%s\n", worst, worst < 27.0 ? "  FAILED" : "");
-    bad = bad || worst < 27.0;   /* a plain blend of this scene is 25 to 26 dB: under 27 it is not the frame between */
+    if (sent) sent->used = fg.offloadUsed(), sent->late = fg.offloadLate(), sent->figures = fg.offloadFigures();
     fg.cerrar();
-  }
-  {   /* filling to the refresh: a turn per refresh, the real frames as they come, and each refresh's frame against the scene there */
+    return worst;
+  };
+  struct Filled {
+    long frames = 0, stale = 0, generated = 0;
+    double worst = 99.0, sum = 0.0, cost = 0.0;
+  };
+  auto filling = [&](int other, std::vector<Frame> *kept, Sent *sent) {
+    /* filling to the refresh: a turn per refresh, the real frames as they come, and each refresh's frame against the scene there */
     FgVideo fg;
+    ready(fg, other, true);
     const double interval = 1.0 / fps, refresh = 1.0 / hz;
-    long taken = 0, frames = 0, generated = 0, stale = 0;
-    double worst = 99.0, sum = 0.0;
+    long taken = 0;
+    Filled r;
     for (long tick = 1; tick < (long)(1.6 * hz); tick++) {
       const double now = 20.0 + (double)tick * refresh + 0.0003;
       while ((double)(taken + 1) * interval <= now - 20.0) {
@@ -766,28 +995,112 @@ int viewer(int w, int h, double hz, double fps) {
       const VkImageView view = fg.vistaRefresh(now, hz, &changed);
       if (now - 20.0 < 1.0) continue;   /* the two clocks, settling */
       if (!view || !changed) {
-        stale++;
+        r.stale++;
         continue;
       }
-      const double p = psnr(get(fg.imagenDe(view)), scene(w, h, 2.0f * (float)fg.fillPlace()));
-      frames++, sum += p, worst = std::min(worst, p);
+      const Frame made = get(fg.imagenDe(view));
+      const double p = psnr(made, scene(w, h, 2.0f * (float)fg.fillPlace()));
+      r.frames++, r.sum += p, r.worst = std::min(r.worst, p);
+      if (kept) kept->push_back(made);
     }
-    generated = fg.generados();
-    const bool failed = stale > 0 || frames < (long)(0.55 * hz) || worst < 28.0;
+    r.generated = fg.generados(), r.cost = fg.costMs();
+    if (sent) sent->used = fg.offloadUsed(), sent->late = fg.offloadLate(), sent->figures = fg.offloadFigures();
+    fg.cerrar();
+    return r;
+  };
+  if (!offload) {
+    const double worst = batches(-1, nullptr, nullptr);
+    std::printf("FgVideo + Weft in batches (x2): the generated frame against the true one, worst of 5: PSNR %.2f dB%s\n", worst, worst < 27.0 ? "  FAILED" : "");
+    bad = bad || worst < 27.0;   /* a plain blend of this scene is 25 to 26 dB: under 27 it is not the frame between */
+    const Filled r = filling(-1, nullptr, nullptr);
+    const bool failed = r.stale > 0 || r.frames < (long)(0.55 * hz) || r.worst < 28.0;
     std::printf("FgVideo + Weft filling %.1f fps to %.1f Hz: %ld refreshes, %ld without a frame of their own, %ld generated in all; each against the scene at "
                 "its moment: PSNR mean %.2f dB, worst %.2f%s\n",
-                fps, hz, frames, stale, generated, frames ? sum / (double)frames : 0.0, worst, failed ? "  FAILED" : "");
+                fps, hz, r.frames, r.stale, r.generated, r.frames ? r.sum / (double)r.frames : 0.0, r.worst, failed ? "  FAILED" : "");
     /* what the menu's «Ahora» says each generated frame costs, by the card's own clock */
-    std::printf("FgVideo + Weft: the card takes %.2f ms per generated frame (FgVideo::costMs; 0 = this queue gives no timestamps)\n", fg.costMs());
+    std::printf("FgVideo + Weft: the card takes %.2f ms per generated frame (FgVideo::costMs; 0 = this queue gives no timestamps)\n", r.cost);
     bad = bad || failed;
-    fg.cerrar();
+  } else {
+    /* (2.6.20) the same two drives three times: with the analysis here; with it on the other device and every flow waited for
+       (ODYSSEYVK_OFFLOAD_WAIT_MS, long); and with no wait at all, so that every flow comes late and is measured here instead.
+       The frames must be the same ones each time: a flow that crossed is the flow, and a late one costs work, not the picture */
+    uint32_t count = 0;
+    vkEnumeratePhysicalDevices(dev.instance(), &count, nullptr);
+    std::vector<VkPhysicalDevice> cards(count);
+    vkEnumeratePhysicalDevices(dev.instance(), &count, cards.data());
+    int other = -1;
+    const char *wanted = std::getenv("CARD2");
+    for (uint32_t i = 0; i < count; i++) {
+      VkPhysicalDeviceProperties p{};
+      vkGetPhysicalDeviceProperties(cards[i], &p);
+      if (wanted && *wanted ? std::strstr(p.deviceName, wanted) != nullptr : cards[i] == dev.phys()) other = (int)i;
+    }
+    if (other < 0) die("CARD2: no card with that in its name");
+    {
+      VkPhysicalDeviceProperties p{};
+      vkGetPhysicalDeviceProperties(cards[(size_t)other], &p);
+      std::printf("the analysis goes to: %s%s\n", p.deviceName, cards[(size_t)other] == dev.phys() ? " (the same card, through a second device: CARD2=name picks another)" : "");
+    }
+    int aw = 0, ah = 0;
+    offload::analysisSize(w, h, &aw, &ah);
+    auto alike = [&](const std::vector<Frame> &a, const std::vector<Frame> &b, const char *what) {
+      double least = 99.0;
+      for (size_t i = 0; i < a.size() && i < b.size(); i++) least = std::min(least, psnr(a[i], b[i]));
+      const bool failed = a.size() != b.size() || a.empty() || least < 50.0;
+      std::printf("  %s: %zu frames against %zu, the least alike at %.2f dB%s\n", what, b.size(), a.size(), least, failed ? "  FAILED" : "");
+      bad = bad || failed;
+    };
+    std::vector<Frame> here, there, late;
+    Sent sent, none;
+    const double worstHere = batches(-1, &here, nullptr);
+    setenv("ODYSSEYVK_OFFLOAD_WAIT_MS", "60000", 1);
+    const double worstThere = batches(other, &there, &sent);
+    setenv("ODYSSEYVK_OFFLOAD_WAIT_MS", "0", 1);
+    batches(other, &late, &none);
+    std::printf("in batches (x2): %.2f dB with the analysis here, %.2f dB with it there; %ld flows came from there and %ld did not (of 5)%s\n", worstHere,
+                worstThere, sent.used, sent.late, sent.used != 5 || sent.late != 0 || worstThere < 27.0 ? "  FAILED" : "");
+    std::printf("  a flow takes %.1f ms to be back: %.1f on this card and %.1f there (on the CPU driver these are not the cards' times)\n", sent.figures.total,
+                sent.figures.here, sent.figures.there);
+    bad = bad || sent.used != 5 || sent.late != 0 || worstThere < 27.0;
+    alike(here, there, "with the analysis there");
+    alike(here, late, "with every flow late (measured here instead)");
+    if (none.used != 0 || none.late < 1) std::printf("  with no wait, %ld flows still came and %ld were late  FAILED\n", none.used, none.late), bad = true;
+    {   /* and with the wait the viewer uses, which says whether the other card answers in time (on the CPU driver it does not) */
+      unsetenv("ODYSSEYVK_OFFLOAD_WAIT_MS");
+      Sent usual;
+      batches(other, nullptr, &usual);
+      std::printf("  with the viewer's own wait (10 ms): %ld flows came in time and %ld did not\n", usual.used, usual.late);
+    }
+
+    here.clear(), there.clear(), late.clear();
+    sent = Sent{}, none = Sent{};
+    const Filled fillHere = filling(-1, &here, nullptr);
+    setenv("ODYSSEYVK_OFFLOAD_WAIT_MS", "60000", 1);
+    const Filled fillThere = filling(other, &there, &sent);
+    setenv("ODYSSEYVK_OFFLOAD_WAIT_MS", "0", 1);
+    filling(other, &late, &none);
+    unsetenv("ODYSSEYVK_OFFLOAD_WAIT_MS");
+    const bool fillFailed = fillThere.stale > 0 || fillThere.worst < 28.0 || sent.used < 1 || sent.late != 0;
+    std::printf("filling %.1f fps to %.1f Hz: worst %.2f dB here, %.2f dB there; %ld flows came from there and %ld did not%s\n", fps, hz, fillHere.worst,
+                fillThere.worst, sent.used, sent.late, fillFailed ? "  FAILED" : "");
+    bad = bad || fillFailed;
+    alike(here, there, "with the analysis there");
+    alike(here, late, "with every flow late (measured here instead)");
+    std::printf("  a flow takes %.1f ms to be back: %.1f on this card and %.1f there\n", sent.figures.total, sent.figures.here, sent.figures.there);
+    {   /* this loop does not run at the screen's pace, so a flow is asked for sooner here than the viewer would ask for it */
+      Sent usual;
+      filling(other, nullptr, &usual);
+      std::printf("  with the viewer's own wait (3 ms) and no time between turns: %ld flows came in time and %ld did not\n", usual.used, usual.late);
+    }
+    std::printf("what crosses for a %dx%d frame: %.2f MB of luminance out and %.2f MB of flow back (%dx%d), against %.2f MB for the frame\n", w, h,
+                offload::weftBytesOut(w, h) / 1e6, offload::weftBytesBack(w, h) / 1e6, aw, ah, offload::pictureBytes(w, h) / 1e6);
   }
   vkDeviceWaitIdle(g.device);
   vkUnmapMemory(g.device, stage.memory);
   vkDestroyBuffer(g.device, stage.buffer, nullptr), vkFreeMemory(g.device, stage.memory, nullptr);
   vkDestroyImageView(g.device, source.view, nullptr), vkDestroyImage(g.device, source.image, nullptr), vkFreeMemory(g.device, source.memory, nullptr);
   vkDestroyFence(g.device, g.fence, nullptr), vkDestroyCommandPool(g.device, g.pool, nullptr);
-  std::printf(bad ? "viewer: FAILED\n" : "viewer: ok\n");
+  std::printf(bad ? "%s: FAILED\n" : "%s: ok\n", offload ? "offload" : "viewer");
   return bad ? 1 : 0;
 }
 /* what the viewer's generation does over what is under it (fgpacing::route). Its input has no depth source in it: the cases
@@ -994,7 +1307,9 @@ int main(int argc, char **argv) {
     std::printf("profile (%s): %s\n", weftprofile::path().c_str(), ok ? "ok" : "FAILED");
     return ok ? 0 : 1;
   }
-  if (mode == "viewer" && argc >= 4) return viewer(std::atoi(argv[2]), std::atoi(argv[3]), argc > 4 ? std::atof(argv[4]) : 75.0, argc > 5 ? std::atof(argv[5]) : 30.0);
+  if (mode == "share") return share();
+  if ((mode == "viewer" || mode == "offload") && argc >= 4)
+    return viewer(std::atoi(argv[2]), std::atoi(argv[3]), argc > 4 ? std::atof(argv[4]) : 75.0, argc > 5 ? std::atof(argv[5]) : 30.0, mode == "offload");
   if (mode == "png" && argc >= 5) {
     const int w = std::atoi(argv[2]), h = std::atoi(argv[3]);
     for (int i = 4; i < argc; i++) {

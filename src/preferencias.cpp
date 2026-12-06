@@ -2460,12 +2460,24 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     for (const integ::TarjetaJuego &x : tjs)
       if ((pj.empty() && x.predeterminada) || x.pci == pj) juego = &x;
     if (juego) {
+      /* (2.6.20) and again a card to DRAW on can be chosen, here for what is being looked at (a game's own rules over
+         everybody's, which is also the Offload section's «Tarjeta de render»): `tarjeta_render`. The first one is always the
+         card that shows the game; with another, the viewer's card is the one opposite to the game's (offload.h) */
+      const std::string drawn = offload::drawingCard(integ::offloadCards(), strTrim(val("tarjeta_render")), juego->pci);
+      const integ::TarjetaJuego *draws = juego;
       Hud::ItemPanel tj;
-      tj.tipo = Hud::ItemPanel::Opciones, tj.rotulo = idioma::tr("Tarjeta del juego"), tj.elegido = 0;
-      tj.opciones.push_back(juego->nombre);
+      tj.tipo = Hud::ItemPanel::Opciones, tj.rotulo = idioma::tr("Tarjeta del juego"), tj.elegido = 0, tj.propio = propio("tarjeta_render");
+      tj.opciones.push_back(!pj.empty() ? idioma::trf("La del monitor · {}", {juego->nombre}) : juego->nombre);
       tj.ayudas.push_back(!pj.empty() ? std::string(idioma::tr("La que da el monitor actual: el juego se dibuja donde se muestra, sin copias"))
                                       : std::string(idioma::tr("La predeterminada: no se sabe qué tarjeta da el monitor actual")));
-      pon(tj, "integ:juego_tarjeta");
+      for (const integ::TarjetaJuego &x : tjs) {
+        if (&x == juego || pj.empty()) continue;   /* without knowing which card shows the game there is nothing to choose against */
+        if (x.pci == drawn) tj.elegido = (int)tj.opciones.size(), draws = &x;
+        tj.opciones.push_back(x.nombre);
+        tj.ayudas.push_back(idioma::trf("Se dibuja en la {}; la {} lo muestra y lleva el visor. Cada cuadro cruza una vez. Vale al volver a abrir el juego.", {x.nombre, juego->nombre}));
+      }
+      pon(tj, "integ:tarjeta_render");
+      juego = draws;   /* below, where Neural Forge's model runs: against the card that draws */
       integ::Secundaria s;
       if (val("neural_forge") == "1" && integ::secundariaNf(s, juego->pci)) {
         Hud::ItemPanel nf;
@@ -2473,8 +2485,10 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
         nf.opciones = {juego->nombre, s.nombre};
         nf.elegido = val("nf_offload") == "1" ? 1 : 0;
         nf.ayudas.push_back(idioma::tr("La misma del juego: sin copias"));
+        /* (2.6.20) and what was measured of it on 4 Dec with NINJA GAIDEN 2 Black: its edit comes a frame late */
         nf.ayudas.push_back(idioma::trf("El modelo en la {}: cada cuadro va y vuelve por PCIe {}.0 x{}",
-                                        {s.nombre, std::to_string(s.gen), std::to_string(s.ancho)}));
+                                        {s.nombre, std::to_string(s.gen), std::to_string(s.ancho)}) +
+                            ". " + idioma::tr("Con su offloading, Neural Forge aplica su retoque un cuadro tarde: sus luces y sombras pueden ir por detrás de lo que se mueve."));
         pon(nf, "integ:nf_tarjeta");
       }
     }
@@ -3129,6 +3143,14 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
       if (aviso) *aviso = idioma::trf("MAKO sube ×{}: el juego lo toma al abrirse", {conDecimal(integ::factorMako(two), 2)});
       return true;
     }
+  } else if (que == "tarjeta_render") {   /* (2.6.20) the card to draw on: the row's first one is the card that shows the game (empty) */
+    const std::vector<integ::TarjetaJuego> &tjs = integ::tarjetasParaJuego();
+    const std::string shows = integ::pciJuego();
+    std::vector<std::string> row = {std::string()};
+    for (const integ::TarjetaJuego &x : tjs)
+      if (!shows.empty() && x.pci != shows) row.push_back(x.pci);
+    if (sub < 0 || (size_t)sub >= row.size()) return false;
+    nuevo = row[(size_t)sub];
   } else if (que == "juego_tarjeta") {   /* (v1.18) the default (where Proton puts it) is empty */
     const std::vector<integ::TarjetaJuego> &tjs = integ::tarjetasParaJuego();
     if (sub < 0 || (size_t)sub >= tjs.size()) return false;
@@ -5235,6 +5257,65 @@ std::string conectorDePantalla(int cual) {
   return cual >= 0 && (size_t)cual < g_pantallasVistas.size() ? g_pantallasVistas[(size_t)cual].conector : std::string();
 }
 std::string keyOfScreen(int which) { return pantallas::keyOf(conectorDePantalla(which), g_pantallasVistas); }
+
+/* (2.6.20) what the Offload section shows for a monitor, and what its rows are answered with (offload.h) */
+struct OffloadView {
+  std::vector<offload::Card> cards;     /* the computer's */
+  std::vector<offload::Card> render;    /* «Tarjeta de render», in the row's order: the monitor's first, then the other dedicated ones */
+  std::string displayPci, drawingPci;   /* the card this monitor hangs from, and the one the games are drawn on */
+  offload::Choice choice;               /* what is kept for this monitor */
+  offload::Plan plan;                   /* what comes of it */
+  bool second = false;                  /* there is a card opposite to the monitor's */
+  bool beamApplies = false;             /* ShaderBeam is for this kind of screen */
+  int width = 0, height = 0;            /* the monitor's own resolution, for the figures */
+  std::string liveWeft, liveViewer;     /* what the viewer on this monitor says it is doing now, if one is open */
+};
+static OffloadView offloadView(const std::string &connector, const std::string &key) {
+  OffloadView o;
+  o.cards = integ::offloadCards();
+  o.displayPci = pciDeConector(connector);
+  o.choice = offload::of(key);
+  for (const pantallas::Pantalla &p : g_pantallasVistas)
+    if (p.conector == connector) o.beamApplies = pantallas::digitalFlatPanelForBeam(p), o.width = p.ancho, o.height = p.alto;
+  const offload::Card *display = offload::byPci(o.cards, o.displayPci);
+  o.second = display && offload::opposite(o.cards, o.displayPci) != nullptr;
+  if (display) o.render.push_back(*display);
+  for (const offload::Card &c : o.cards)
+    if (c.dedicated && c.pci != o.displayPci && display) o.render.push_back(c);
+  /* everybody's card to draw on; integraciones.conf is read again only when it changes */
+  static std::filesystem::file_time_type stamp{};
+  static std::string chosen;
+  std::error_code ec;
+  if (const auto now = std::filesystem::last_write_time(integ::rutaConf(), ec); ec || now != stamp) {
+    stamp = ec ? std::filesystem::file_time_type{} : now;
+    const integ::Estado e = integ::cargar();
+    const auto it = e.todos.find("tarjeta_render");
+    chosen = it == e.todos.end() ? std::string() : strTrim(it->second);
+  }
+  o.drawingPci = offload::drawingCard(o.cards, chosen, o.displayPci);
+  o.plan = offload::plan(o.cards, o.drawingPci, o.displayPci, o.choice, o.beamApplies);
+  /* the viewer's own word, if it is open on this monitor and its state is fresh (written every half second) */
+  struct stat state {};
+  if (::stat(ajuste::rutaEstado().c_str(), &state) == 0 && std::time(nullptr) - state.st_mtime <= 3) {
+    const auto told = ajuste::leerEstado();
+    const auto out = told.find("viewer_output");
+    if (out != told.end() && out->second == connector) {
+      if (const auto v = told.find("offload_viewer"); v != told.end()) o.liveViewer = v->second;
+      if (const auto f = told.find("offload_weft"); f != told.end()) {
+        /* «name · ms · came · measured here» */
+        std::vector<std::string> part;
+        for (std::string rest = f->second; !rest.empty();) {
+          const size_t cut = rest.find(" · ");
+          part.push_back(strTrim(rest.substr(0, cut)));
+          rest = cut == std::string::npos ? std::string() : rest.substr(cut + std::strlen(" · "));
+        }
+        if (part.size() == 4)
+          o.liveWeft = idioma::trf("Ahora: el flujo vuelve en {} ms · {} de la otra tarjeta, {} medidos aquí", {conDecimal(std::atof(part[1].c_str()), 1), part[2], part[3]});
+      }
+    }
+  }
+  return o;
+}
 static bool g_pantallasViejas = false;   /* read them again now (`sin_3d` was changed) */
 void pantallaDeAhora(const std::string &conector) {
   if (g_viewerDisplay.connector == conector) return;
@@ -6550,6 +6631,112 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
       tc.textoFraccion = textoTopeCapa;
       if (con3D) pon(tc, "capa_fps_tope");
     }
+    /* (2.6.20) OFFLOAD. Rodolfo: «que haya un offload section en ajustes, y esa tenga opciones para el offload de crt beam y
+       este [Weft], y que en ambos casos unicamente se corran en la tarjeta opuesta a la que hace el render actual, asi se puede
+       tener el juego corriendo a full frame sin cortarlo a la mitad», and «añade un boton de rendering card para el offload».
+       What each row moves and what it costs is in offload.h. It goes right under FLUIDEZ, whose rows say who goes first on
+       the game's card: these say what leaves it. Only with a second dedicated card (or with something left on from when
+       there was one, to turn it off): without one there is nothing to choose */
+    {
+      const OffloadView o = offloadView(conectorDePantalla(st.pantalla), keyOfScreen(st.pantalla));
+      const bool left = o.choice.weft || o.choice.beam;
+      if (o.second || left) {
+        Hud::ItemPanel so;
+        so.tipo = Hud::ItemPanel::Seccion, so.rotulo = "OFFLOAD", so.talCual = true;
+        so.nota = idioma::tr("Lo que el visor hace en la tarjeta que no dibuja el juego, para que el juego tenga la suya entera");
+        pon(so, "");
+        auto megas = [](double bytes) { return conDecimal(bytes / 1e6, 1); };
+        auto ms = [](double v) { return conDecimal(v, 1); };
+        const offload::Card *display = offload::byPci(o.cards, o.displayPci);
+        const int w = o.width > 0 ? o.width : 3840, h = o.height > 0 ? o.height : 2160;
+        /* a link of x4 or narrower on the way: said in the row, where it is seen without hovering */
+        auto warned = [&](const offload::Card &slow) {
+          return idioma::trf("No recomendado: la {} va por un enlace estrecho ({})", {slow.name, offload::measuredText(slow)});
+        };
+        /* MEASURED on 5 Dec in the separate KWin bench: with the desktop already drawn on the card with the x4 link, a
+           3840x2160 frame took 18 to 20 ms to cross it, not the 5 ms of the link's own arithmetic. Said where a link is narrow */
+        if (o.second && display && (offload::narrow(*display) || offload::narrow(o.plan.card))) {
+          Hud::ItemPanel busy;
+          busy.tipo = Hud::ItemPanel::Nota;
+          busy.rotulo = idioma::tr("Tiempos con el enlace libre. Con el escritorio usándolo ya, un cuadro de 3840x2160 tardó de 18 a 20 ms en cruzar un enlace x4 (medido).");
+          pon(busy, "");
+        }
+        if (o.second && display) {
+          /* the card the games are drawn on: everybody's `tarjeta_render` (a game's own, in its Integraciones page) */
+          Hud::ItemPanel tr;
+          tr.tipo = Hud::ItemPanel::Opciones, tr.rotulo = idioma::tr("Tarjeta de render"), tr.elegido = 0;
+          for (size_t k = 0; k < o.render.size(); k++) {
+            const offload::Card &c = o.render[k];
+            if (c.pci == o.drawingPci) tr.elegido = (int)k;
+            tr.opciones.push_back(k == 0 ? idioma::trf("La del monitor · {}", {c.name}) : c.name);
+            tr.ayudas.push_back(k == 0 ? std::string(idioma::tr("Los juegos se dibujan en la tarjeta que los muestra, sin copias entre tarjetas. Lo que elijas debajo decide qué se lleva a la otra."))
+                                       : idioma::trf("Los juegos se dibujan en la {} y el visor entero (la trama, ShaderBeam y Weft) corre en la {}, la del monitor: cada cuadro del juego cruza una vez hasta ella y nada vuelve. Es el reparto con menos cruces. Vale desde que se vuelve a abrir cada juego, y al elegir otra vez la del monitor se deshace. Algunos juegos fallan si no los dibuja la tarjeta que los muestra: a ese se le deja la del monitor en su página de Integraciones.",
+                                                     {c.name, display->name}));
+          }
+          if (const offload::Card *drawing = offload::byPci(o.cards, o.drawingPci); drawing && drawing->pci != display->pci) {
+            tr.nota = idioma::trf("Cada cuadro del juego cruza una vez: {} MB, unos {} ms ({} y {}). Vale al volver a abrir el juego.",
+                                  {megas(offload::pictureBytes(w, h)), ms(offload::pictureCrossingMs(w, h, *drawing, *display)), offload::linkText(*drawing),
+                                   offload::linkText(*display)});
+            if (offload::narrow(*drawing) || offload::narrow(*display)) tr.nota = warned(offload::narrow(*drawing) ? *drawing : *display) + " · " + tr.nota;
+          }
+          pon(tr, "offload_render");
+        }
+        /* Weft's analysis on the opposite card */
+        if (o.second || o.choice.weft) {
+          Hud::ItemPanel wf;
+          wf.tipo = Hud::ItemPanel::Interruptor, wf.rotulo = idioma::tr("Weft: su análisis en la otra tarjeta");
+          wf.valor = o.choice.weft && o.second && !o.plan.already;
+          if (!o.second) {
+            wf.valor = true, wf.apagado = true, wf.pastilla = idioma::tr("Sin segunda tarjeta");
+          } else if (o.plan.already && display) {
+            wf.apagado = true, wf.pastilla = idioma::tr("Ya corre allí");
+            wf.ayuda = idioma::trf("Los juegos se dibujan en la {}: el visor, con Weft entero, ya corre en la tarjeta opuesta ({}) sin mover nada.",
+                                   {offload::byPci(o.cards, o.drawingPci) ? offload::byPci(o.cards, o.drawingPci)->name : std::string("?"), display->name});
+          } else if (display) {
+            const offload::Card &c = o.plan.card;
+            wf.ayuda = idioma::trf("La {} mide el movimiento entre cuadros (lo que más cuesta de Weft) y la del monitor solo compone el cuadro generado, lo trama y lo presenta. No cruza ningún cuadro: va la luminancia ({} MB) y vuelve el flujo ({} MB), una vez por cuadro real. Medido con una RTX 4090 y una RTX 5080 en PCIe 4.0 x4: el flujo vuelve unos 3,5 ms después; con multiplicador, el primer cuadro generado sale ese tiempo más tarde, y rellenando hasta el refresco (un CRT) no se nota, porque el flujo llega antes de hacer falta. Si no llega a tiempo lo mide la tarjeta del monitor y la imagen es la misma. No se recomienda con una tarjeta en un enlace PCIe x4.",
+                                   {c.name, megas(offload::weftBytesOut(w, h)), megas(offload::weftBytesBack(w, h))});
+            wf.nota = idioma::trf("{} · {} · cruces de unos {} ms por cuadro real", {c.name, offload::linkText(c), ms(offload::weftCrossingMs(w, h, *display, c))});
+            const offload::Plan would = offload::plan(o.cards, o.drawingPci, o.displayPci, offload::Choice{false, true}, false);
+            if (would.warn) wf.nota = warned(would.slow) + " · " + wf.nota;   /* first: a long row is cut at its end */
+            if (!o.liveWeft.empty()) wf.nota = o.liveWeft + " · " + wf.nota;
+          }
+          pon(wf, "offload_weft");
+        }
+        /* ShaderBeam: the viewer whole on the opposite card. Only where ShaderBeam is for the screen (a real CRT has its beam) */
+        if ((o.second && o.beamApplies) || o.choice.beam) {
+          Hud::ItemPanel bm;
+          bm.tipo = Hud::ItemPanel::Interruptor, bm.rotulo = idioma::tr("ShaderBeam: el visor en la otra tarjeta");
+          bm.valor = o.choice.beam && o.second && o.beamApplies && !o.plan.already;
+          if (!o.second) {
+            bm.valor = true, bm.apagado = true, bm.pastilla = idioma::tr("Sin segunda tarjeta");
+          } else if (o.plan.already && display) {
+            bm.apagado = true, bm.pastilla = idioma::tr("Ya corre allí");
+            bm.ayuda = idioma::trf("Los juegos se dibujan en la {}: el visor, con Weft entero, ya corre en la tarjeta opuesta ({}) sin mover nada.",
+                                   {offload::byPci(o.cards, o.drawingPci) ? offload::byPci(o.cards, o.drawingPci)->name : std::string("?"), display->name});
+          } else if (display) {
+            const offload::Card &c = o.plan.card;
+            const std::string crossing = ms(offload::pictureCrossingMs(w, h, c, *display));
+            bm.ayuda = idioma::trf("ShaderBeam es el último paso de la trama y va en cada refresco, así que no puede salir solo de la tarjeta que trama: con esto el visor entero (la trama, ShaderBeam, los efectos y Weft) se abre en la {}. Cada cuadro del juego cruza una vez hasta ella y cada imagen terminada cruza una vez a la tarjeta del monitor, que solo la muestra: {} MB y unos {} ms por imagen, en cada refresco. Le quita a la tarjeta del juego todo lo del visor, pero añade ese tiempo a cada imagen. Vale desde la siguiente sesión, y solo con ShaderBeam encendido. No se recomienda con una tarjeta en un enlace PCIe x4.",
+                                   {c.name, megas(offload::pictureBytes(w, h)), crossing});
+            bm.nota = idioma::trf("{} · {} · cada imagen cruza: unos {} ms · desde la siguiente sesión", {c.name, offload::linkText(c), crossing});
+            const offload::Plan would = offload::plan(o.cards, o.drawingPci, o.displayPci, offload::Choice{true, false}, true);
+            if (would.warn) bm.nota = warned(would.slow) + " · " + bm.nota;
+            if (!o.liveViewer.empty()) bm.nota = idioma::trf("Ahora: el visor corre en la {}", {o.liveViewer}) + " · " + bm.nota;
+          }
+          pon(bm, "offload_beam");
+        }
+        /* Neural Forge's own offloading stays where it is: it is a launch parameter of each game, not something of the viewer */
+        if (o.second && integ::instalado("neural_forge")) {
+          Hud::ItemPanel nf;
+          nf.tipo = Hud::ItemPanel::Nota;
+          nf.rotulo = idioma::tr("Neural Forge tiene el suyo en cada juego: Integraciones › TARJETA GRÁFICA › «Neural Forge procesa en»");
+          /* MEASURED on 4 Dec with NINJA GAIDEN 2 Black: on the second card Neural Forge applies its edit a frame late */
+          nf.ayuda = idioma::tr("Con su offloading, Neural Forge aplica su retoque un cuadro tarde: sus luces y sombras pueden ir por detrás de lo que se mueve.");
+          pon(nf, "");
+        }
+      }
+    }
     /* HEAD TRACKING (26 Nov, «manda anticipar la cabeza a Ajustes»): it came out of Experimental */
     {
       Hud::ItemPanel sc;
@@ -7589,6 +7776,43 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "hdr_sin_mezcla") {
     if (!fija("hdr_sin_mezcla", v.hdrNoMix ? "no" : "si")) return false;
     if (aviso) *aviso = idioma::tr("se aplica desde el siguiente vídeo");
+    return true;
+  }
+  /* (2.6.20) the Offload section (offload.h). The two switches are this monitor's and live in ~/.config/spatialhub/offload;
+     the card to draw on is everybody's `tarjeta_render` of integraciones.conf, with the games' other launch settings */
+  if (id == "offload_weft" || id == "offload_beam") {
+    const std::string key = keyOfScreen(g_pantallaElegida);
+    const OffloadView o = offloadView(conectorDePantalla(g_pantallaElegida), key);
+    offload::Choice c = o.choice;
+    if (!o.second) c.weft = id == "offload_weft" ? false : c.weft, c.beam = id == "offload_beam" ? false : c.beam;   /* left on from before: only off */
+    else if (o.plan.already) return false;
+    else if (id == "offload_weft") c.weft = !c.weft;
+    else c.beam = !c.beam;
+    if (c == o.choice) return false;
+    if (!offload::tell(key, c)) {
+      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {offload::path()});
+      return false;
+    }
+    if (aviso) *aviso = id == "offload_weft" ? idioma::tr("Weft: el análisis cambia de tarjeta en un par de segundos") : idioma::tr("Vale desde la siguiente sesión del visor");
+    return true;
+  }
+  if (id == "offload_render") {
+    const OffloadView o = offloadView(conectorDePantalla(g_pantallaElegida), keyOfScreen(g_pantallaElegida));
+    if (sub < 0 || (size_t)sub >= o.render.size()) return false;
+    const std::string wanted = sub == 0 ? std::string() : o.render[(size_t)sub].pci;
+    const std::vector<std::string> ids = idsDe(juegos);
+    integ::Estado ie = integ::cargar();
+    std::map<std::string, std::string> steam;
+    if (integ::leerSteam(steam, nullptr)) integ::sincronizar(ie, ids, steam);   /* what was changed from outside, first */
+    if (ie.todos.count("tarjeta_render") && strTrim(ie.todos.at("tarjeta_render")) == wanted) return false;
+    integ::fijar(ie, std::string(), "tarjeta_render", wanted);
+    std::string err;
+    if (!integ::guardar(ie, &err)) {
+      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});
+      return true;
+    }
+    const std::string said = dichoDe(integ::aplicar(ids, true));   /* the games' lines, now or when Steam is closed */
+    if (aviso) *aviso = std::string(idioma::tr("Tarjeta de render: vale desde que se vuelve a abrir cada juego")) + (said.empty() ? "" : " · " + said);
     return true;
   }
   if (id == "vrr_en_3d") {
