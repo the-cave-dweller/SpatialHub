@@ -2,8 +2,8 @@
    or a video in its 3D) and the service (the Full 3D desktop, where the service holds the shortcuts).
 
    Efectos (Meta+Shift+E): the shader effects of what is in sight. A game or a video: the general switch of its ReShade
-   effects (the game's own file, or the one shared by every game; the videos' own). The desktop has no ReShade chain: its
-   «Efectos de shader» is ShaderBeam, so there the shortcut turns ShaderBeam on or off for the desktop.
+   effects (the game's own file, or the one shared by every game; the videos' own; the Full 3D desktop's own, effects/desktop.conf,
+   whose chain the Full 3D viewer runs on the whole desktop since 2.7.5). ShaderBeam is not touched: it has its own switch.
    Renderizado neuronal (Meta+Shift+N): the neural pass of what is in sight. A game: the plugin inside the game (its own
    section of neural.conf, which the layer reads every second); a video or the desktop: the viewer's pass ([video],
    [desktop]). They are two keys because the two cost very different amounts and are compared separately.
@@ -36,13 +36,10 @@ inline Result toggleEffects(Content content, const std::string &app) {
   std::string err;
   if (content == Content::Desktop) {
     efectos::Ajustes a = efectos::cargar(efectos::kDesktop);
-    /* without a choice saved ShaderBeam follows the monitor's default, which on the 3D monitor is on */
-    const bool now = a.haz.enabledChoice ? a.haz.puesto : true;
-    a.haz.enabledChoice = true;
-    a.haz.puesto = !now;
-    r.on = a.haz.puesto;
+    a.puestos = !a.puestos;
+    r.on = a.puestos;
     r.ok = efectos::guardar(efectos::kDesktop, a, &err);
-    r.log = std::string("desktop ShaderBeam ") + (r.on ? "on" : "off");
+    r.log = std::string("the desktop's effects ") + (r.on ? "on" : "off");
   } else {
     const std::string owner = content == Content::Video ? std::string(efectos::kVideos) : app;
     efectos::Ajustes a = efectos::cargar(owner);

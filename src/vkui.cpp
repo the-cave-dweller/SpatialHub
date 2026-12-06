@@ -4525,8 +4525,9 @@ void Hud::dibujaPanel(int vw, int vh) {
         const bool neural = clase == 0 && st_.vistaNeural;
         const bool desktop = clase == 0 && st_.desktopPreview;
         const std::string ti = idioma::tr(clase == 2 || desktop ? "como llega" : clase == 1 ? "imagen" : neural ? "sin modelo ni efectos" : "sin efectos");
+        /* (2.7.5) the desktop's right side carries its ReShade chain too, and its neural pass when that is on */
         const std::string td = idioma::tr(clase == 2 ? "reescalado" : clase == 1 ? "profundidad"
-                                          : desktop ? (st_.vistaNeural ? "con modelo" : "renderizado neuronal apagado")
+                                          : desktop && !neural ? (st_.efectosPuestos ? "con efectos" : "Efectos apagados")
                                           : neural ? (st_.efectosPuestos ? "con modelo y efectos" : "con modelo, efectos apagados")
                                           : !st_.efectosPuestos ? "Efectos apagados" : "con efectos");
         const float tam = 13.0f * s, alto = 28.0f * s, wi = textWidth(ti, tam) + 24.0f * s, wd = textWidth(td, tam) + 24.0f * s;

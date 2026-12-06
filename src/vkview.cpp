@@ -6543,9 +6543,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
         mediaEffectsAllowed = !opts.desktop && (forzado || (allowCaptureEffects && ui.esJuego >= 0));
         const bool esVideoEf = mediaEffectsAllowed && !forzado && ui.esJuego == 0;
+        /* (2.7.5) the Full 3D desktop runs its own ReShade chain (effects/desktop.conf) on the whole composed frame it captures,
+           before the weave and with the desktop's depth, like a game's in the viewer. Rodolfo: «sirve bien DLSS pero no los
+           efectos de ReShade» (the desktop's page listed them and the viewer never loaded them) */
+        const bool desktopEf = opts.desktop && !forzado;
         const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
+                                : desktopEf ? std::string(efectos::kDesktop)
                                         : (esVideoEf ? std::string(efectos::kVideos) : ui.appJuego);
-        const long long f = mediaEffectsAllowed ? efectos::firma(app) : 0;
+        const long long f = mediaEffectsAllowed || desktopEf ? efectos::firma(app) : 0;
         /* (v1.18) the videos' upscaling (reescala.h): its settings, the measurement of how many pixels each texel of the
            video takes and, if anything changes, the chain again. Only over a video */
         {
@@ -6660,10 +6665,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static int rendEf = -1;
         static bool inGameEf = false;
         const bool rendAhora = esShaderHub && shaderhub::rendimiento();
-        const bool inGameNow = g_effectsInGame && !forzado && !esVideoEf;
-        if ((int)mediaEffectsAllowed != juegoEf || f != firmaEf || app != appEf || (rendAhora ? 1 : 0) != rendEf || g_reescala.firma != firmaRsEf ||
+        const bool inGameNow = g_effectsInGame && !forzado && !esVideoEf && !desktopEf;
+        const int effectsSource = mediaEffectsAllowed ? 1 : desktopEf ? 2 : 0;
+        if (effectsSource != juegoEf || f != firmaEf || app != appEf || (rendAhora ? 1 : 0) != rendEf || g_reescala.firma != firmaRsEf ||
             inGameNow != inGameEf) {
-          juegoEf = (int)mediaEffectsAllowed, firmaEf = f, appEf = app, rendEf = rendAhora ? 1 : 0, firmaRsEf = g_reescala.firma, inGameEf = inGameNow;
+          juegoEf = effectsSource, firmaEf = f, appEf = app, rendEf = rendAhora ? 1 : 0, firmaRsEf = g_reescala.firma, inGameEf = inGameNow;
 #ifdef HAVE_ORT
           if (shRend != rendAhora) {
             hiloRed.esperar();
@@ -6679,13 +6685,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
           shRend = rendAhora;
           ui.hud.state().p2dRendimiento = rendAhora;
-          efectos::Ajustes aj = mediaEffectsAllowed ? efectos::cargar(app) : efectos::Ajustes{};
+          efectos::Ajustes aj = mediaEffectsAllowed || desktopEf ? efectos::cargar(app) : efectos::Ajustes{};
           if (esShaderHub && !shaderhub::kDepthConverter) efectos::apagarLosDeProfundidad(aj);
           if (inGameNow) {
             aj.puestos = false, aj.lista.clear();
             std::printf("[efectos] the game runs its effects inside it (its layer): none here\n");
           }
-          ui.hud.state().efectosPuestos = mediaEffectsAllowed && aj.puestos;
+          ui.hud.state().efectosPuestos = (mediaEffectsAllowed || desktopEf) && aj.puestos;
           /* (v1.18) the videos' upscaling (if it has to be upscaled: with a signature), the first of the chain and apart
              from the effects' switch: with them off it runs alone */
           if (!g_reescala.firma.empty() && esVideoEf) {
@@ -6714,12 +6720,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
           wv.efectos().ajustar(aj);
           ui.inputChanged = true;
-          if (mediaEffectsAllowed) {
+          if (mediaEffectsAllowed || desktopEf) {
             std::string lista;
             for (const efectos::Efecto &e : aj.lista)
               if (e.activo) lista += (lista.empty() ? "" : ", ") + e.nombre;
-            std::printf("[efectos] %s (%s): %s\n", aj.puestos ? "puestos" : "apagados", esVideoEf ? "los de los videos" : aj.propio ? "los del juego" : "los de todos",
-                        lista.empty() ? "ninguno" : lista.c_str());
+            std::printf("[efectos] %s (%s): %s\n", aj.puestos ? "on" : "off", desktopEf ? "the desktop's" : esVideoEf ? "the videos'" : aj.propio ? "the game's" : "everyone's",
+                        lista.empty() ? "none" : lista.c_str());
             std::fflush(stdout);
           }
         }

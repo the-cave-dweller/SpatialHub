@@ -10,7 +10,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - De diecisiete atajos quedan nueve, todos con Meta+Mayús y una letra que dice lo que hace: **Meta+Mayús+H** el hub, **D** el 3D, **P** la pastilla, **E** los efectos, **N** el renderizado neuronal y **V** la vista de profundidad (depuración). La generación de cuadros sigue en **Fin** (encender o apagar) y **RePág/AvPág** (más o menos cuadros, de x0 a x6 con Weft y hasta x4 con MAKO), solo con el 3D sobre un juego o un vídeo.
 - Antes se usaban Ctrl+Mayús y los números: KDE los ve como el signo de cada número (en el teclado español Ctrl+/ o Ctrl+( quedaban robados a todas las aplicaciones), Ctrl+Alt+F9 cambia de terminal, e Insert, Supr e Inicio se los quitaban a los juegos. Se quitaron los de profundidad y salida, el tamaño de la pastilla, la vista compacta de profundidad, DLSS o el modelo elegido y las teclas viejas de la pastilla; todo eso sigue en el hub.
 - Los que cambiaste en el hub se conservan; los que tenían la tecla de antes por defecto pasan a la nueva. KDE deja de listar las acciones quitadas.
-- **Efectos (Meta+Mayús+E)** enciende o apaga los efectos de shader de lo que estás viendo: los del juego, los de los vídeos y, en el escritorio 3D completo, ShaderBeam. **Renderizado neuronal (Meta+Mayús+N)** hace lo mismo con el modelo: el del juego, o el paso del visor en vídeos y en el escritorio. Van separados porque cuestan muy distinto y se comparan por separado. Al pulsarlos la pastilla dice «Efectos encendidos/apagados» o «Renderizado neuronal encendido/apagado» unos segundos sin quitarle el ratón al juego; en el escritorio 3D completo lo dice una notificación.
+- **Efectos (Meta+Mayús+E)** enciende o apaga los efectos de shader de lo que estás viendo: los del juego, los de los vídeos y los del escritorio 3D completo. **Renderizado neuronal (Meta+Mayús+N)** hace lo mismo con el modelo: el del juego, o el paso del visor en vídeos y en el escritorio. Van separados porque cuestan muy distinto y se comparan por separado. Al pulsarlos la pastilla dice «Efectos encendidos/apagados» o «Renderizado neuronal encendido/apagado» unos segundos sin quitarle el ratón al juego; en el escritorio 3D completo lo dice una notificación.
 - Mantener pulsada una tecla ya no enciende y apaga varias veces seguidas.
 - La lista completa está en un solo sitio: Ajustes › Atajos de teclado.
 
@@ -22,6 +22,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 ### Efectos del escritorio con vista previa
 
 - En el 3D completo, la página de Efectos del escritorio tiene la raya de vista previa como en juegos y vídeos (ratón o gatillos): a un lado el escritorio tal como llega y al otro con el renderizado neuronal, en vivo.
+
+### Efectos de ReShade en el escritorio 3D completo, y Efectos en el menú principal
+
+- Los efectos de ReShade del escritorio ya se aplican: el visor del 3D completo los pasa a todo el escritorio antes del 3D, con su profundidad, igual que en un juego. Antes la página los dejaba elegir pero el visor nunca los cargaba.
+- La página de Efectos del escritorio tiene su lista de ReShade (con «Otros efectos» para ShaderBeam), su interruptor general y la raya de vista previa: a la izquierda el escritorio tal como llega, a la derecha con efectos y modelo. Si el interruptor «Efectos» está apagado, la página lo dice bajo él.
+- **Meta+Mayús+E** en el escritorio enciende y apaga esos efectos (antes apagaba ShaderBeam).
+- Efectos ya se abre desde el menú principal: su botón junto al título de 3D y de Juegos, y «Escritorio · Efectos» en el 3D completo. En el escritorio estaba en gris y solo lo abría la rueda del mando.
+- El botón que en la página del escritorio decía «Volver» y llevaba a los efectos de todos los juegos ahora dice «Todos los juegos».
 
 ### La pestaña Gamepad solo con el mando
 

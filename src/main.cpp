@@ -5436,10 +5436,10 @@ static int cmdHudSelfTest(int argc, char **argv) {
           hud.state().items[k].gris = !jA || ids[k] != std::string("juego:") + jA;
         }
     }
-    /* (2.2) on the desktop, as the panel does: Efectos in grey (its button beside Juegos' title too); it is for a game or a video in front */
+    /* (2.2) on the desktop, as the panel does: FG in grey; (2.7.5) Efectos no longer, it opens the desktop's own */
     if (!std::getenv("ODYSSEYVK_HUD_SESION") && !std::getenv("ODYSSEYVK_HUD_JUEGO_PANEL") && hud.state().pestanas.size() > 5) {
       hud.state().pestanaGris.resize(hud.state().pestanas.size(), false);
-      hud.state().pestanaGris[5] = true;
+      hud.state().pestanaGris[4] = true;
     }
     /* (2.0) Fondos is seen at once: there it says nothing (Rodolfo: «si los muestra en tiempo real no aplica el mensaje de se aplica en el sig video») */
     hud.state().pie = !pieCaptura.empty() ? pieCaptura : hud.state().pestana == 6 || hud.state().pestana == panellayout::kGamepadTab ?

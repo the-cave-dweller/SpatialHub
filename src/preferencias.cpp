@@ -4402,6 +4402,7 @@ float fabricaDe(const std::string &efecto, const efectos::Control &c, int comp) 
 }
 std::string nombreDeJuego(const std::vector<Juego> &juegos, const std::string &app) {
   if (app == efectos::kVideos) return idioma::tr("Vídeos");   /* (v1.18) the videos' effects, apart */
+  if (app == efectos::kDesktop) return idioma::tr("Escritorio");   /* (2.7.5) and the Full 3D desktop's */
   for (const Juego &j : juegos)
     if (j.id == app) return j.nombre;
   return app;
@@ -6483,38 +6484,30 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       pon(tx, field);
     }
   };
-  if (app == efectos::kDesktop) {
-    callar = false;
-    lado = 1;
-    updateBeamDisplay(st);
-    const haz::Ajustes beam = efectos::cargar(efectos::kDesktop).haz.forOutput(g_beamDisplay.defaultOn(), g_beamDisplay.variable());
-    st.efectosPuestos = beam.puesto;
-    g_hazALaVista = false;
-    g_debugOnlyInColumn = false;
-    /* (2.7.5) the Full 3D viewer's preview: its line divides the neural pass (ShaderBeam goes over the whole output) */
+  /* (2.7.5) the desktop's page: its neural tab has its own layout; its shader tab is a ReShade list like the videos' (the Full 3D
+     viewer runs it on the whole desktop, before the weave), with ShaderBeam in «Otros efectos». Before, that tab was ShaderBeam alone
+     and «Escritorio · Volver» led to every game's list, which the desktop never runs (Rodolfo toggled NightVision and ASCII there) */
+  const bool desktopPage = app == efectos::kDesktop;
+  if (desktopPage) {
     st.desktopPreview = true;
     st.vistaNeural = viewerPage && neuralviewer::read(neuralViewerSection(app)).enabled;
-    if (viewerPage) {   /* (2.7.5) its two tabs, as the games' pages have them */
-      Hud::ItemPanel tabs;
-      tabs.tipo = Hud::ItemPanel::Opciones, tabs.tabs = true;
-      tabs.opciones = {idioma::tr("Efectos de shader"), idioma::tr("Renderizado neuronal")};
-      tabs.elegido = tab;
-      pon(tabs, "efx:tab");
-    }
-    Hud::ItemPanel back;
-    back.tipo = Hud::ItemPanel::Boton, back.rotulo = idioma::tr("Escritorio");
-    back.valorTexto = idioma::tr("Volver"), back.valor = true;
-    pon(back, "efx:volver");
-    if (viewerPage && tab == 1) {
-      Hud::ItemPanel head;
-      head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("RENDERIZADO NEURONAL · ESCRITORIO");
-      head.nota = idioma::tr(neuralviewer::read(neuralViewerSection(app)).enabled ? "SpatialHub · En el visor" : "apagado");
-      pon(head, "");
-      filasNeuralVisor(neuralViewerSection(app), previa || !st.marco, true, pon, [&](int half) { lado = half ? half : 1; });
-      return;
-    }
-    filasHaz(beam, false, pon);
-    profileRows(efectos::kDesktop, false);
+  }
+  if (desktopPage && viewerPage && tab == 1) {
+    callar = false;
+    lado = 1;
+    st.efectosPuestos = efectos::cargar(efectos::kDesktop).puestos;
+    g_hazALaVista = false;
+    g_debugOnlyInColumn = false;
+    Hud::ItemPanel tabs;
+    tabs.tipo = Hud::ItemPanel::Opciones, tabs.tabs = true;
+    tabs.opciones = {idioma::tr("Efectos de shader"), idioma::tr("Renderizado neuronal")};
+    tabs.elegido = tab;
+    pon(tabs, "efx:tab");
+    Hud::ItemPanel head;
+    head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("RENDERIZADO NEURONAL · ESCRITORIO");
+    head.nota = idioma::tr(neuralviewer::read(neuralViewerSection(app)).enabled ? "SpatialHub · En el visor" : "apagado");
+    pon(head, "");
+    filasNeuralVisor(neuralViewerSection(app), previa || !st.marco, true, pon, [&](int half) { lado = half ? half : 1; });
     return;
   }
   /* (2.7.0) its two tabs, first of all: the controller changes them with LB and RB, as Fondos' (panel_ajustes.cpp looks for this
@@ -6527,7 +6520,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     pon(tabs, "efx:tab");
   }
   /* with the panel over a game, whether its preview line divides the model too: the signs at the line's foot say so */
-  st.vistaNeural = kinds && neuralLineActs();
+  if (!desktopPage) st.vistaNeural = kinds && neuralLineActs();
   if (tab == 1) {
     /* neural rendering: whose it is, the way to the other's, and its rows (filasNeural). Nothing of the shaders' */
     st.efectosPuestos = efectos::cargar(app).puestos;   /* the preview goes on painting them, and says whether they are off */
@@ -6588,7 +6581,8 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   if (previa && !st.vistaEnVivo) {
     Hud::ItemPanel n;
     n.tipo = Hud::ItemPanel::Nota;
-    n.rotulo = idioma::tr("La vista previa sale con un juego o un vídeo en 3D abierto; lo que cambies se guarda igual.");
+    n.rotulo = idioma::tr(desktopPage ? "La vista previa sale con el escritorio Full 3D en esta pantalla; lo que cambies se guarda igual."
+                                      : "La vista previa sale con un juego o un vídeo en 3D abierto; lo que cambies se guarda igual.");
     pon(n, "");
   }
   if (st.marco) {
@@ -6614,7 +6608,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     a.haz = a.haz.forOutput(g_beamDisplay.defaultOn(), g_beamDisplay.variable());
   }
   st.efectosPuestos = a.puestos;   /* (v1.18) the preview says whether they are off */
-  g_hazALaVista = g_efectosPagina == 1 && a.haz.puesto && a.haz.depura;   /* (v1.25) */
+  g_hazALaVista = !desktopPage && g_efectosPagina == 1 && a.haz.puesto && a.haz.depura;   /* (v1.25) the desktop has no beam debug view */
   g_debugOnlyInColumn = g_efectosPagina == 1 && st.marco && app == efectos::kVideos;   /* (v1.69) */
   const auto disp = efectos::disponibles();
   const std::string carpeta = efectos::carpeta();
@@ -6626,6 +6620,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     Hud::ItemPanel b;
     b.tipo = Hud::ItemPanel::Boton, b.rotulo = nombre;
     if (app == efectos::kVideos) b.nota = idioma::tr("Los vídeos llevan los suyos, aparte de los juegos");
+    if (desktopPage) b.nota = idioma::tr("El escritorio lleva los suyos, aparte de los juegos y los vídeos");
     if (specificGame) b.nota = idioma::tr(a.propio ? "Este juego tiene los suyos" : "Como todos los juegos: lo que cambies aquí será solo de este");
     b.valorTexto = idioma::tr("Todos los juegos"), b.valor = true;   /* (v1.86) the same words as in Integraciones */
     pon(b, "efx:volver");
@@ -6743,7 +6738,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     lado = 1;
     /* (v1.69) Rodolfo: «en los videos quita la vista de depuracion de shaderbeam en su menu, solo deja la de la barra lateral»: in the
        videos', only in the column on the left («Vista previa», over the video); the earlier panel has no column */
-    filasHaz(a.haz, previa || !g_debugOnlyInColumn, pon);
+    filasHaz(a.haz, !desktopPage && (previa || !g_debugOnlyInColumn), pon);
     if (!(previa && st.vistaHaz)) plegadas();   /* with ShaderBeam's debug view in sight, only its part */
     if (previa) return;
     lado = 2;
@@ -6761,6 +6756,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   Hud::ItemPanel m;
   m.tipo = Hud::ItemPanel::Interruptor, m.rotulo = idioma::tr("Efectos"), m.valor = a.puestos;
   m.nota = app == efectos::kVideos ? idioma::tr("Se aplican a cada cuadro del vídeo en el visor")
+           : desktopPage ? idioma::tr("Corren en el visor Full 3D sobre todo el escritorio, antes del 3D, con su profundidad")
            : effectsInGame ? idioma::tr("Corren dentro del juego, sin profundidad")
            : st.sin3D ? idioma::tr("Corren en el visor sobre cada cuadro del juego")
                     : idioma::tr("Corren en el visor 3D sobre cada cuadro del juego, antes del 3D, con su profundidad");
@@ -6769,6 +6765,13 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   m.pildora = true;
   m.sitioAspa = true;   /* (v1.18) aligned with the effects', which carry their cross */
   pon(m, "efx:puestos");
+  /* (2.7.5) with the general switch off, the list's lozenges do nothing: said right under it, where it is seen */
+  if (!a.puestos && std::any_of(a.lista.begin(), a.lista.end(), [](const efectos::Efecto &e) { return e.activo; })) {
+    Hud::ItemPanel off;
+    off.tipo = Hud::ItemPanel::Info, off.rotulo = idioma::tr("«Efectos» está apagado: los de la lista no se aplican");
+    off.nota = idioma::tr("Enciéndelo arriba o con Meta+Mayús+E");
+    pon(off, "");
+  }
   if (sinProf && !deProf.empty()) {
     Hud::ItemPanel oc;
     oc.tipo = Hud::ItemPanel::Info, oc.rotulo = idioma::tr("Esta compilación no incluye el conversor de profundidad.");
@@ -7010,7 +7013,6 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
       return true;
     }
     g_efectosDe = que.substr(6), g_efectosDesdeJuegos = false;
-    if (g_efectosDe == efectos::kDesktop) g_efectosPagina = 1;
     g_pestanaPedida = 5;
     return true;
   }
@@ -8322,7 +8324,7 @@ static void shortcutRows(Hud::State &st, const Valores &v, std::vector<std::stri
     /* (v1.80) Rodolfo: «que sea más clara en las opciones, especificar que también se aplica para mostrar y no mostrar el hub en el escritorio» */
     if (name == "raton") at.nota = idioma::tr("En el escritorio lo abre y lo cierra. Con 3D, saca la pastilla y le lleva el ratón.");
     else if (name == "fg" || name == "fg+" || name == "fg-") at.nota = idioma::tr("Solo con 3D sobre un juego o un vídeo");
-    else if (name == "efectos") at.nota = idioma::tr("Los de shader de lo que estás viendo; en el escritorio, ShaderBeam");
+    else if (name == "efectos") at.nota = idioma::tr("Los de shader de lo que estás viendo: un juego, un vídeo o el escritorio Full 3D");
     pon(at, std::string("atajo:") + d.nombre);
   }
 }
@@ -8508,6 +8510,9 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   st.pageButtons.clear();
   if (g_sobreVideo) st.pageButtons.push_back({0, 5}), st.pageButtons.push_back({2, 5});
   else st.pageButtons.push_back({1, 5});
+  /* (2.7.5) on the desktop (no game nor video in front) also from 3D, the main tab: it opens the desktop's own (Rodolfo: «el menú de Efectos no
+     es accesible en el menú principal, solo en la rueda del gamepad») */
+  if (!g_sobreVideo && g_juegoDelPanel.empty()) st.pageButtons.insert(st.pageButtons.begin(), {0, 5});
   if (!st.pestanas[6].empty()) st.pageButtons.push_back({0, 6}), st.pageButtons.push_back({3, 6});
   st.sinRedPanel = v.expSinRed == "si" || v.expSinRed == "suelo" || v.expSinRed == "imagen";
   /* (v1.59) over a game left in the OEM mode, its purple */

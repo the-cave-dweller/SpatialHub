@@ -779,13 +779,13 @@ int cmdAjustes(int argc, char **argv) {
           else st.items[k].ayudas[0].clear(), st.items[k].ayudas.resize(2);   /* (v1.74) nor is it hidden from inside a game */
         }
     } else {
-      /* (v1.21) on the desktop (neither a game in front nor a session), Efectos and FG grey: they are for what is being
-         watched, a game or a video (Rodolfo: «que efectos y fg esten grises en el escritorio, no toques su modo juego o
-         video»). And the covers, without the icon that leads to that game's effects: they are adjusted with the game in
-         front */
-      for (size_t p : {(size_t)4, (size_t)5})
-        if (!(p == 5 && desktopEffectsAsked) && st.pestanaGris.size() > p) st.pestanaGris[p] = true;
-      if (st.pestana == 4 || (st.pestana == 5 && !desktopEffectsAsked)) st.pestana = st.halves ? 3 : 1;
+      /* (v1.21) on the desktop (neither a game in front nor a session), FG grey: it is for what is being watched, a game or a
+         video (Rodolfo: «que efectos y fg esten grises en el escritorio, no toques su modo juego o video»). And the covers,
+         without the icon that leads to that game's effects: they are adjusted with the game in front. (2.7.5) Efectos no longer:
+         the desktop has its own (the Full 3D viewer runs them), and with it grey its page buttons and «Escritorio · Efectos» in
+         Full 3D led nowhere, only the controller's wheel opened it (Rodolfo: «no es accesible en el menú principal») */
+      if (st.pestanaGris.size() > 4) st.pestanaGris[4] = true;
+      if (st.pestana == 4) st.pestana = st.halves ? 3 : 1;
       for (std::vector<Hud::ItemPanel> *list : {&st.items, &st.games})
         for (Hud::ItemPanel &it : *list)
           if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas[1].clear();   /* (v1.74) the eye stays */
@@ -839,7 +839,7 @@ int cmdAjustes(int argc, char **argv) {
       juegoUuid = source.uuid, juegoApp = source.appId;
   }
   prefs::juegoDelPanel(juegoActual);
-  prefs::efectosDe(effectsProfile);
+  prefs::efectosDe(effectsProfile.empty() ? std::string(efectos::kDesktop) : effectsProfile);   /* (2.7.5) nothing in front: the desktop's */
   prefs::sobreVideo(sobreVideoPanel);
   st.videoEffects = sobreVideoPanel;
   const bool viewerUnderPanel = haySesion || (effectsPage && (!padWheel || wheelMedia));
@@ -2231,7 +2231,7 @@ int cmdAjustes(int argc, char **argv) {
         if ((size_t)b.page < st.pestanaGris.size() && st.pestanaGris[(size_t)b.page]) {
           st.pie = idioma::tr("Los efectos se ajustan con un juego o un vídeo delante");
         } else {
-          if (b.page == 5 && !effectsProfile.empty()) prefs::efectosDe(effectsProfile);
+          if (b.page == 5) prefs::efectosDe(effectsProfile.empty() ? std::string(efectos::kDesktop) : effectsProfile);
           st.pageFrom = b.tab;
           openTab(b.page);
           st.desplegado = -1;
