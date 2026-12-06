@@ -2,7 +2,7 @@
    what may be had, what in the downloads folder can be imported, and the plugin's `neural-models` program that does the work.
 
    The plugin ships `neural-models` next to its module (neuralown::installedLibrary()), and the commands this file runs are its own
-   (list | index | import PATH | remove NAME [--yes] | download ID), every answer being `key = value` lines, the models of a list
+   (list | index | import PATH | remove NAME [--yes] | download ID [--accept]), every answer being `key = value` lines, the models of a list
    separated by a blank line, exit status 0 when it went well and, when not, one line `error = <English sentence>`. Nothing of the
    network is read here and no Vulkan: the panel and the tests share this file.
 
@@ -46,8 +46,10 @@ struct Model {
   bool removable = false; /* the official one only when it is the plugin's own copy */
 };
 struct Entry {
-  std::string id, name, author, page, licence, kind, nvidiaWeights, download, note;
+  std::string id, name, author, page, licence, kind, nvidiaWeights, download, note, url;
+  unsigned long long bytes = 0;
   bool fetchable = false;
+  bool notice = false;   /* a third party's model derived from NVIDIA's weights: fetched only after its notice (`download ID --accept`) */
 };
 struct Candidate {
   enum Kind { File, Folder, Dll } kind = File;
@@ -104,7 +106,8 @@ inline std::vector<Entry> parseIndex(const std::string &text) {
     Entry e;
     e.id = get(b, "entry"), e.name = get(b, "name"), e.author = get(b, "author"), e.page = get(b, "page"), e.licence = get(b, "licence");
     e.kind = get(b, "kind"), e.nvidiaWeights = get(b, "nvidia_weights"), e.download = get(b, "download"), e.note = get(b, "note");
-    e.fetchable = get(b, "fetchable") == "1";
+    e.fetchable = get(b, "fetchable") == "1", e.notice = e.fetchable && get(b, "notice") == "1";
+    e.url = get(b, "url"), e.bytes = std::strtoull(get(b, "bytes").c_str(), nullptr, 10);
     if (e.name.empty()) e.name = e.id;
     out.push_back(std::move(e));
   }
