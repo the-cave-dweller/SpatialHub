@@ -6078,8 +6078,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (2.6.31) what is said: when it stands down and comes back, once each, and the refreshes missed together, not one line
            for each (MEASURED on 6 Dec 2026: 5420 lines in three and a half minutes) */
         if (const int change = fgJit.changed(); change > 0) {
-          std::printf("[weft] just in time: stood down: a turn takes %.2f ms and a refresh lasts %.2f ms, so the turns go as in plain FIFO "
-                      "(looked at again once the work has fitted for %.0f s)\n", fgJit.budget() * 1000.0, period * 1000.0, fgJit.holdNow());
+          std::printf("[weft] just in time: stood down: %s (a turn takes %.2f ms, a refresh lasts %.2f ms), so the turns go as in plain FIFO "
+                      "(looked at again once the work has fitted for %.0f s)\n",
+                      fgJit.downForLate() ? "its pictures reach the screen a refresh late even when the turn starts at once" : "a turn's work does not fit in a refresh",
+                      fgJit.budget() * 1000.0, period * 1000.0, fgJit.holdNow());
           std::fflush(stdout);
         } else if (change < 0) {
           std::printf("[weft] just in time: back: a turn takes %.2f ms of the %.2f ms of a refresh\n", fgJit.budget() * 1000.0, period * 1000.0);
@@ -8337,30 +8339,23 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static uint64_t seqSeen = 0, framesAtNudge = 0;
         static double seqAt = -10.0, seqLook = 0.0, &stoppedAt = g_hazStopped, nudgeAt = 0.0, aloneFrom = -1.0;
         static int nudges = 0, nudgeAttempts = 0;
-        /* (2.6.31) Rodolfo: «el generador de cuadros nativo al tomar foco perdía el rendimiento», «se ponía especialmente lento
-           en el menú de preview». MEASURED in his log of 6 Dec 2026 (Raji under gamescope, drawing 36 to 47 frames the whole
-           time by Neural Forge's own count): the window's stream stopped four times in six minutes, and for as long as it was
-           stopped the viewer got 2.8 frames a second, which are these nudges, one every 0.35 s since 2 Dec («79 nudges» in
-           28.3 s). Two of the stops began as Plasma or the viewer's own menu took the pointer, and with a menu or the panel
-           open nothing else is tried (the stream is not asked for again while the cursor is taken from the game), so they
-           lasted as long as the menu was open: 31 s and 28 s. Each nudge does bring one frame of now. So, after the first two
-           (which give a stream that only hiccuped its time), a frame is PULLED for each frame the game draws (`gameFrame`: its
-           depth layer counts them), no closer than kPullGap; and every so often the pulling stops for kListen to hear whether
-           the stream is back by itself, which pulled frames would hide. ODYSSEYVK_CAPTURE_PULL=0: the spaced nudges of before */
-        static const bool kPull = [] {
-          const char *e = std::getenv("ODYSSEYVK_CAPTURE_PULL");
-          return !(e && e[0] == '0');
-        }();
-        constexpr double kPullGap = 0.012, kListen = 0.12;
-        static bool gameFrame = false;
-        static double listenFrom = -1.0, listenNext = 0.0;
-        static uint64_t framesAtListen = 0;
-        if (kNudge && now - seqLook >= (kPull && stoppedAt >= 0.0 ? 0.004 : 0.02)) {
+        /* (2.6.31) Rodolfo: «el generador de cuadros nativo al tomar foco perdía el rendimiento», «se alenta más al mover el
+           cursor», «en cuanto dejo de mover el mouse, si sigo moviendo un poquito el control, vuelve la imagen». MEASURED on
+           6 Dec 2026 with Raji under gamescope 3.17 (its launch options keep DISABLE_GAMESCOPE_WSI=1, so it presents through
+           gamescope's Xwayland, with Neural Forge in it): while the mouse moves over the game, gamescope's window is not
+           damaged ONCE in KWin (a KWin script counting `damaged`: 30 to 44 a second with the mouse still, 0 in 4 s with it
+           moving), with the viewer over it and with no viewer at all, while Neural Forge goes on counting 31 to 36 presents
+           of the game. A fresh window stream of another program gets 1 frame in 6 s then, against 28 a second. So these
+           stops are not KWin's stream nor the viewer: there is no new picture to capture, and each nudge only brings the
+           same one again (a frame «pulled» for every frame the game draws was tried: 33 copies a second of a still picture).
+           gamescope's composite_force, cursor_composite and paint_cursor_plane change nothing of it, and a plain vkcube in
+           gamescope does not do it, through Xwayland or through its layer. launch_decision.h already has Neural Forge
+           through Xwayland as «2-3 new frames per second», which is this very stop seen through the nudges, 0.35 s apart */
+        if (kNudge && now - seqLook >= 0.02) {
           seqLook = now;
           if (const uint64_t sequence = sobreJuego(ui) ? gameDepthSeq() : 0; sequence != seqSeen) {
             seqSeen = sequence;
             seqAt = sequence != 0 ? now : -10.0;
-            gameFrame = sequence != 0;
           }
         }
         const bool gameDraws = kNudge && now - seqAt < 0.10;
@@ -8373,7 +8368,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             nudgeAt = stoppedAt;
             nudges = nudgeAttempts = 0;
             aloneFrom = -1.0;
-            listenFrom = -1.0, listenNext = now + 1.0;
             std::printf("[captura] the image stopped with the game drawing (%s%s%s): the stream is nudged\n", cap.stateText().substr(0, 12).c_str(),
                         ui.robando ? ", the mouse is the pill's" : "", ui.hud.state().fg.puesta ? ", frame generation on" : ", frame generation off");
             std::fflush(stdout);
@@ -8389,10 +8383,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           return !(e && e[0] == '0');
         }();
 #ifdef HAVE_WAYLAND_WM
-        /* (2.6.31) only while nothing comes at all. MEASURED on 6 Dec 2026: three tries in six minutes, each said «staying with
-           the window: the monitor view is unavailable or obscured» (the viewer covers the game there) after 3.3 s in which
-           not even the nudges' frames were taken; with a frame pulled for each one the game draws there is a picture to keep */
-        if (live && stoppedAt >= 0.0 && gameDraws && now - stoppedAt >= 0.35 && (!kPull || now - std::max(ultimoNuevo, lastArrival) > 0.5) &&
+        if (live && stoppedAt >= 0.0 && gameDraws && now - stoppedAt >= 0.35 &&
             now >= nextGameMonitorRecovery && !opts.desktop && !opts.no3d) {
           // The monitor stream still has to pass the fullscreen, stacking and capture-exclusion checks.
           gameCaptureRecovery = true;
@@ -8413,31 +8404,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (stoppedAt >= 0.0) {
           // Give PipeWire time to resume instead of toggling it dozens of times per second.
           const double retryDelay = nudgeAttempts < 2 ? 0.10 : 0.35;
-          const bool pulling = kPull && nudgeAttempts >= 2;
-          if (pulling && listenFrom < 0.0 && now >= listenNext) listenFrom = now, framesAtListen = cap.frameCount();
-          if (pulling && listenFrom >= 0.0) {
-            /* listening: nothing is pulled. Two frames in that while came by themselves; none, and the pulling goes on (and
-               the next listen comes later: a second apart at first, three once the stop is five seconds old) */
-            if (cap.frameCount() >= framesAtListen + 2) {
-              if (aloneFrom < 0.0) aloneFrom = now - 0.6;   /* it is back: said just below */
-            } else if (now - listenFrom >= kListen) {
-              listenFrom = -1.0, listenNext = now + (now - stoppedAt < 5.0 ? 1.0 : 3.0);
-              gameFrame = true;   /* and a frame is pulled at once */
-            }
-          } else if (pulling) {
-            if (gameDraws && gameFrame && now - nudgeAt >= kPullGap) {
-              gameFrame = false;
-              ++nudgeAttempts;
-              nudgeAt = now;
-              if (cap.nudge()) nudges++;
-            }
-          } else if (gameDraws && now - std::max(ultimoNuevo, lastArrival) > 0.034 && now - nudgeAt >= retryDelay) {
+          if (gameDraws && now - std::max(ultimoNuevo, lastArrival) > 0.034 && now - nudgeAt >= retryDelay) {
             ++nudgeAttempts;
             nudgeAt = now;
             aloneFrom = -1.0;
             if (cap.nudge()) nudges++;
             framesAtNudge = cap.frameCount();
-            if (nudgeAttempts >= 2) listenNext = now + 1.0, gameFrame = true;
           } else if (newSource && cap.frameCount() > framesAtNudge + 1) {   /* more than the nudge's own: it is coming by itself */
             if (aloneFrom < 0.0) aloneFrom = now;
           }
@@ -8998,11 +8970,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             g_offloadWeft = figures;
             if (now - figuresTold > 30.0 && f.done > 0) {
               figuresTold = now;
-              /* (2.6.31) and the turns that went on with the frame before while a flow came, where each used to stand waiting */
+              /* (2.6.31) and the batches the turns went on for while their flow came, where a turn used to stand waiting */
               std::printf("[offload] Weft: a flow is back from the %s %.1f ms after its frame is taken (%.1f on the viewer's card, %.1f there); %ld came in time and "
-                          "%ld were measured here instead; %ld turns went on while one came, for %ld batches\n",
-                          fgVideo.offloadCard().c_str(), f.total, f.here, f.there, fgVideo.offloadUsed(), fgVideo.offloadLate(), fgVideo.offloadHeldTurns(),
-                          fgVideo.offloadHeldBatches());
+                          "%ld were measured here instead; the turns went on while it came for %ld batches\n",
+                          fgVideo.offloadCard().c_str(), f.total, f.here, f.there, fgVideo.offloadUsed(), fgVideo.offloadLate(), fgVideo.offloadHeldBatches());
               std::fflush(stdout);
             }
           } else {
@@ -9100,9 +9071,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (cambio) algoNuevo = true;
         {   /* (v1.18) for the videos' monitor: the generated ones shown, each second */
           static double tGen = 0.0;
-          static long gen0 = 0, shown = 0, shown0 = 0, real0 = 0;
-          static VkImageView before = VK_NULL_HANDLE;
-          if (vg != before || (newSource && vg == VK_NULL_HANDLE)) shown++, before = vg;
+          static long gen0 = 0, shown0 = 0, real0 = 0;
+          /* (2.6.31) the frame held while a flow comes is the picture already on screen: not another one (fg_pacing.h) */
+          static fgpacing::ShownCount pictures;
+          pictures.turn((const void *)vg, newSource, fgVideo.holding());
+          const long shown = pictures.shown;
           if (tGen <= 0.0 || now - tGen > 5.0) tGen = now, gen0 = fgVideo.generados(), shown0 = shown, real0 = fgVideo.reales();
           else if (now - tGen >= 1.0) {
             g_genVideoPorSeg = (float)((double)(fgVideo.generados() - gen0) / (now - tGen)), g_shownPerSec = (float)((double)(shown - shown0) / (now - tGen));

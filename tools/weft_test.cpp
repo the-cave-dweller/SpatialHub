@@ -716,6 +716,39 @@ int pacing() {
                 hz, work * 1000.0, meanAge * 1000.0, meanPlain * 1000.0, jit.misses, marginStart * 1000.0, marginAfter * 1000.0, jit.marginNow() * 1000.0,
                 jit.budget() * 1000.0, afterSpike, 2.0 * hz, heavyTurns, plainHeavy, downs, downAt, backs, backAt, failed ? "  FAILED" : "");
   }
+  /* (2.6.31) «En pantalla» in the FPS box (fgpacing::ShownCount): what the viewer is given to draw, turn by turn, for 32 real
+     frames a second on a 165 Hz screen, x2 and x3, with and without the frame held while a flow comes from the other card.
+     Rodolfo: «32+32 no suman 96 fps, está mal el counter»: the held frame was counted as a third picture */
+  std::printf("\npictures counted as shown   | x2: real + generated | counted, no hold | counted, with the held frame | x3, with the held frame\n");
+  {
+    const int reals = 32;
+    const auto count = [&](int multiplier, bool hold) {
+      fgpacing::ShownCount pictures;
+      int views[4] = {0, 0, 0, 0};   /* stand-ins for the views: [0] the held frame, the others each generated one */
+      for (int frame = 0; frame < reals; frame++) {
+        /* the turn that takes the real frame: with the other card measuring, the held frame; otherwise the first generated one */
+        if (hold) {
+          pictures.turn(&views[0], true, true);
+          for (int idle = 0; idle < 2; idle++) pictures.turn(&views[0], false, true);   /* turns that go on while the flow comes */
+          pictures.turn(&views[1], false, false);
+        } else {
+          pictures.turn(&views[1], true, false);
+        }
+        pictures.turn(&views[1], false, false);                                         /* the same picture, a refresh later: not another */
+        for (int k = 2; k < multiplier; k++) pictures.turn(&views[k], false, false);    /* the other generated ones */
+        pictures.turn(nullptr, false, false);                                           /* and the real frame that closes the batch */
+        pictures.turn(nullptr, false, false);
+      }
+      return pictures.shown;
+    };
+    fgpacing::ShownCount plain;   /* nothing generated: each real frame is a picture */
+    for (int frame = 0; frame < reals; frame++) plain.turn(nullptr, true, false), plain.turn(nullptr, false, false);
+    const long x2 = count(2, false), x2held = count(2, true), x3held = count(3, true);
+    const bool failed = x2 != 2 * reals || x2held != 2 * reals || x3held != 3 * reals || plain.shown != reals;
+    bad = bad || failed;
+    std::printf("%d real frames a second     | %d + %d              | %ld               | %ld                           | %ld%s\n", reals, reals, reals, x2, x2held,
+                x3held, failed ? "  FAILED" : "");
+  }
   std::printf(bad ? "pacing: FAILED\n" : "pacing: ok (no picture went back or stalled, no frame lost its refresh in FIFO where the screen has one for each, and filling gave every refresh its own frame)\n");
   return bad ? 1 : 0;
 }
@@ -964,7 +997,7 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
      that every pair's flow is the other card's. `kept`: every frame FgVideo gave, to compare two runs */
   struct Sent {
     long used = 0, late = 0;
-    long heldTurns = 0, heldBatches = 0, longestMs = 0;   /* (2.6.31) the turns that went on with the frame before, and the longest call */
+    long heldBatches = 0, longestMs = 0;   /* (2.6.31) the batches the turns went on for with the frame before, and the longest call */
     double heldWorst = 99.0;                               /* the frame they showed, against the real frame before */
     WeftRemote::Figures figures;
   };
@@ -1011,8 +1044,7 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
       if (kept) kept->push_back(made);
     }
     if (sent)
-      sent->used = fg.offloadUsed(), sent->late = fg.offloadLate(), sent->figures = fg.offloadFigures(), sent->heldTurns = fg.offloadHeldTurns(),
-      sent->heldBatches = fg.offloadHeldBatches();
+      sent->used = fg.offloadUsed(), sent->late = fg.offloadLate(), sent->figures = fg.offloadFigures(), sent->heldBatches = fg.offloadHeldBatches();
     fg.cerrar();
     return worst;
   };
@@ -1107,9 +1139,9 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
                 sent.figures.here, sent.figures.there);
     bad = bad || sent.used != 5 || sent.late != 0 || worstThere < 27.0;
     {   /* (2.6.31) no turn stood waiting for a flow: the ones that came before it went on with the real frame from before */
-      const bool failed = sent.longestMs > 4 || (sent.heldBatches > 0 && sent.heldWorst < 50.0) || (sent.heldTurns > 0) != (sent.heldBatches > 0);
-      std::printf("  while a flow came, %ld turns went on with the frame before (for %ld of the batches: %s); the longest call for a picture took %ld ms%s\n",
-                  sent.heldTurns, sent.heldBatches,
+      const bool failed = sent.longestMs > 4 || (sent.heldBatches > 0 && sent.heldWorst < 50.0);
+      std::printf("  while a flow came the turns went on with the frame before for %ld of the batches (%s); the longest call for a picture took %ld ms%s\n",
+                  sent.heldBatches,
                   sent.heldBatches == 0 ? "every flow was in already" : sent.heldWorst >= 50.0 ? "it is the real frame before, bit for bit or nearly" : "NOT the real frame before",
                   sent.longestMs, failed ? "  FAILED" : "");
       bad = bad || failed;

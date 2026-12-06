@@ -195,7 +195,7 @@ bool FgVideo::openWeft(std::string *err) {
      opened by a thread, and until it answers the flow is measured on this one */
   remotePci_ = remoteWantPci_, remoteIndex_ = remoteWantIndex_;
   remoteSaid_ = false, flowTicket_ = aheadTicket_ = 0, aheadSent_ = false, flowHere_ = true, remoteUsed_ = remoteLate_ = 0, lateRow_ = 0;
-  heldReady_ = false, heldFrom_ = -1.0, bringWaitMs_ = -1.0, heldTurns_ = heldBatches_ = 0;
+  heldReady_ = false, heldFrom_ = -1.0, bringWaitMs_ = -1.0, heldBatches_ = 0;
   owed_ = Owed{};
   if (!remotePci_.empty() || remoteIndex_ >= 0) {
     /* how long a flow is waited for before it is measured here: in batches the first generated frame is due at once, and is
@@ -1032,7 +1032,6 @@ VkImageView FgVideo::vista(double ahora, bool *cambio) {
   if (engine_ == Engine::Weft && owed_.any && !plan_.empty()) {
     if (heldFrom_ < 0.0) heldFrom_ = ahora, heldBatches_ += flowPending(ahora) ? 1 : 0;
     if (flowPending(ahora)) {
-      heldTurns_++;
       if (cambio) *cambio = held_.view != ultimaVista_;
       ultimaVista_ = held_.view;
       return held_.view;

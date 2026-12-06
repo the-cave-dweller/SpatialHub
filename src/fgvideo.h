@@ -81,9 +81,8 @@ public:
   /* the flows that came from the other card, and the ones measured here because its own did not come in time */
   long offloadUsed() const { return remoteUsed_; }
   long offloadLate() const { return remoteLate_; }
-  /* (2.6.31) the turns that went on showing the frame before while a batch's flow was on its way, and for how many batches */
+  /* (2.6.31) the batches whose flow was still on its way when a turn first asked for them: the turns went on with the frame before */
   bool holding() const { return ultimaVista_ != VK_NULL_HANDLE && ultimaVista_ == held_.view; }   /* the last picture given was that frame */
-  long offloadHeldTurns() const { return heldTurns_; }
   long offloadHeldBatches() const { return heldBatches_; }
   bool fills() const { return fill_; }
   /* filling: where in the source the last frame made stands, in source frames since this was opened (tools/weft_test.cpp) */
@@ -216,7 +215,7 @@ private:
   Img held_;
   bool heldReady_ = false;
   double heldFrom_ = -1.0, bringWaitMs_ = -1.0;
-  long heldTurns_ = 0, heldBatches_ = 0;   /* the turns that went on with the held frame, and the batches they were for */
+  long heldBatches_ = 0;   /* the batches the turns went on with the held frame for */
   VkQueryPool stamps_ = VK_NULL_HANDLE;   /* two per buffer of cbs_; none on a queue without timestamps */
   double stampNs_ = 0.0;                  /* nanoseconds per tick of the card's clock */
   uint64_t stampMask_ = 0;                /* the bits of it that count */

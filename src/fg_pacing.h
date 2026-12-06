@@ -304,7 +304,7 @@ struct JustInTime {
          nothing. If it goes on, it has stood down */
       if (++over >= kOver || lateRow >= kOver) {
         hold = now - upSince < kSoon ? std::min(kHoldMost, hold * 2.0) : kHold;
-        down = true, change = +1, calmSince = now, stoodDown++;
+        down = true, change = +1, calmSince = now, stoodDown++, late = lateRow >= kOver;
       }
       return lastWait = 0.0;
     }
@@ -325,6 +325,8 @@ struct JustInTime {
     return c;
   }
   double holdNow() const { return hold; }
+  /* why it stood down: its pictures were late though the work fitted (the way to the screen takes the refresh), or the work did not fit */
+  bool downForLate() const { return late; }
   void begin(double now) { started = now; }
   void end(double now) {
     if (started <= 0.0) return;
@@ -350,9 +352,27 @@ private:
   static double startMargin(double period) { return std::max(0.0025, 0.3 * period); }
   double recent[kTurns] = {};
   int head = 0, count = 0, unknowns = 0, over = 0, lateRow = 0, change = 0;
-  bool phased = false, down = false;
+  bool phased = false, down = false, late = false;
   double origin = 0.0, lastPeriod = 0.0, target = 0.0, started = 0.0;
   double hold = kHold, calmSince = 0.0, upSince = -1e9;
+};
+
+/* ---- (2.6.31) the pictures shown, for the FPS box's «En pantalla» ----
+   Rodolfo: «32+32 no suman 96 fps, está mal el counter». A picture is counted when what is given to draw is another one than
+   before: a generated frame, or the real one that closes its batch (no view, with a new source). The frame HELD while a
+   batch's flow comes from the other card (fgvideo.h) is not another picture: it is the real frame already on screen, given
+   again, and counting it made three of every real frame's two (96 for 32 real and 32 generated). */
+struct ShownCount {
+  long shown = 0;
+  /* one turn's picture: `view` what is drawn (null = the real frame), `newSource` a real frame was taken in this turn, `held`
+     the view is the held frame */
+  void turn(const void *view, bool newSource, bool held) {
+    if (!held && (view != before || (newSource && !view))) shown++;
+    before = view;
+  }
+
+private:
+  const void *before = nullptr;
 };
 
 /* ---- (2.6.17) what the viewer's own generation does over what is under it: the one decision the viewer follows every 2 s ----
