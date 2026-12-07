@@ -798,7 +798,7 @@ void setPinnedTabs(const std::vector<std::string> &keys) {
   if (keys.empty()) ::unlink(rutaConfigOdyssey("pestanas-fijadas").c_str());   /* the factory ones */
   else setWordsOf("pestanas-fijadas", keys);
 }
-/* (3.0.58) per monitor (panel_window.h parseModes): the old single word stays as what a monitor with no line of its own gets */
+/* (3.1) per monitor (panel_window.h parseModes): the old single word stays as what a monitor with no line of its own gets */
 bool panelInWindow(const std::string &monitor) {
   std::string text;
   readSmallFile(rutaConfigOdyssey("panel-modo"), text);

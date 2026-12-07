@@ -14,7 +14,7 @@
 #include "depth_preview.h"
 #include "supported_monitors.h"
 #include "wm.h"
-#include "panel_window.h"   /* (3.0.58) the hub in a window of its own */
+#include "panel_window.h"   /* (3.1) the hub in a window of its own */
 #include "pinned_tabs.h"
 #include "pantallas.h"
 
@@ -345,7 +345,7 @@ struct Overlay::Impl {
   bool warpPending = false;   /* (v1.59) */
   bool bigShown = true;
   int styleShown = 1;   /* (2.0) the hub's or the controller's (Overlay::cursorStyle) */
-  std::string cursorLogged;   /* (3.0.58) the last shape said in the log */
+  std::string cursorLogged;   /* (3.1) the last shape said in the log */
   bool cursorOculto = false, pointerIn = false, colourSet = false, pulsePending = false;
   float colour[3] = {0.40f, 0.72f, 1.0f}, colourShown[3] = {-1.0f, -1.0f, -1.0f};
   double pulseFrom = -1.0, cursorAt = -1.0;
@@ -477,16 +477,16 @@ struct Overlay::Impl {
   }
   static const struct wl_callback_listener cuadroMovListener;
   double agarreX = 0.0, agarreY = 0.0, supX = 0.0, supY = 0.0;
-  /* (3.0.58) the window taken by its edges: which (panelwindow::Edge bits), the window then and where the pointer was on the screen */
+  /* (3.1) the window taken by its edges: which (panelwindow::Edge bits), the window then and where the pointer was on the screen */
   int resizeEdges = 0, cursorEdges = 0;
   panelwindow::Box resizeFrom;
   double resizeFromX = 0.0, resizeFromY = 0.0;
-  /* (3.0.58) the tab row managed by dragging: a category's tile pressed (its row; it is a click if let go without moving) and the row's ground */
+  /* (3.1) the tab row managed by dragging: a category's tile pressed (its row; it is a click if let go without moving) and the row's ground */
   int cardPressed = -1;
   bool rowPressed = false;
   double pressX = 0.0, pressY = 0.0;
   int margenIzq = 0, margenArr = 0, logAncho = 0, logAlto = 0;
-  int panelMode = -1;   /* (3.0.58) the panel's last placing: 1 the whole screen, 0 its window */
+  int panelMode = -1;   /* (3.1) the panel's last placing: 1 the whole screen, 0 its window */
   long firmaVista = -1;
   std::vector<Overlay::Golpe> golpes;
   double ratonX = -1.0, ratonY = -1.0;
@@ -912,7 +912,7 @@ struct Overlay::Impl {
     double sc = elegido && elegido->anchoLog > 0 && elegido->anchoFis > 0 ? (double)elegido->anchoFis / elegido->anchoLog : escala;
     if (elegido && (elegido->transformacion & 1u) && elegido->altoLog > 0) sc = (double)elegido->anchoFis / elegido->altoLog;
     sc = std::max(1.0, std::min(4.0, sc));
-    /* (3.0.58) the controller's pointer over an edge that resizes (or the scroll bar, the interface's width): the same double arrow as the
+    /* (3.1) the controller's pointer over an edge that resizes (or the scroll bar, the interface's width): the same double arrow as the
        mouse's theme cursor there (panel_window.h arrowFor), drawn in its style */
     const int arrow = panelwindow::arrowForName(cursorName());
     const int style = effectiveCursorStyle();
@@ -995,7 +995,7 @@ struct Overlay::Impl {
       return;
     }
     styleShown = effectiveCursorStyle(), bigShown = styleShown != 0;
-    {   /* (3.0.58) each change of shape in the log: which cursor the pointer was given, the theme's or the drawn one */
+    {   /* (3.1) each change of shape in the log: which cursor the pointer was given, the theme's or the drawn one */
       const std::string now = std::string(forma ? forma : "default") + "/" + std::to_string(styleShown);
       if (now != cursorLogged) {
         cursorLogged = now;
@@ -1005,7 +1005,7 @@ struct Overlay::Impl {
         std::fflush(stdout);
       }
     }
-    /* (3.0.58) the hub's own cursors (the jewel and the controller's dot) on an edge that resizes: their own double arrow, in their style */
+    /* (3.1) the hub's own cursors (the jewel and the controller's dot) on an edge that resizes: their own double arrow, in their style */
     if ((!forma || styleShown == 2 || panelwindow::arrowForName(forma) != panelwindow::NoArrow) && bigShown && putJewel(serial)) return;
 #ifdef HAVE_FRACTIONAL_SCALE
     if (cursorViewport) wp_viewport_set_destination(cursorViewport, -1, -1);
@@ -1023,7 +1023,7 @@ struct Overlay::Impl {
       }
       if (!temaCursor) return nullptr;
       wl_cursor *c = forma ? wl_cursor_theme_get_cursor(temaCursor, forma) : nullptr;
-      if (!c && forma) {   /* (3.0.58) a theme with the old X names only */
+      if (!c && forma) {   /* (3.1) a theme with the old X names only */
         static const char *const names[][2] = {{"w-resize", "left_side"}, {"e-resize", "right_side"}, {"n-resize", "top_side"}, {"s-resize", "bottom_side"},
                                                {"nw-resize", "top_left_corner"}, {"ne-resize", "top_right_corner"}, {"sw-resize", "bottom_left_corner"},
                                                {"se-resize", "bottom_right_corner"}};
@@ -1054,7 +1054,7 @@ struct Overlay::Impl {
     (void)serial, (void)forma;
 #endif
   }
-  /* (3.0.58) the panel's window, for next time on this monitor (panel_window.h, util.cpp: ~/.config/spatialhub/panel-ventana, a line per
+  /* (3.1) the panel's window, for next time on this monitor (panel_window.h, util.cpp: ~/.config/spatialhub/panel-ventana, a line per
      monitor by its EDID key, in fractions of that screen). Its place is the layer's margins; its size the hud's box, in logical points */
   std::string windowKey() const {
     const std::string connector = elegido ? elegido->nombre : std::string();
@@ -1409,7 +1409,7 @@ struct Overlay::Impl {
       ajustaGeometria();
     } else if (!windowFrame && tarjetaPuesta && hud.state().panel && panelMode >= 0 &&
                (hud.state().marco && !hud.state().marcoVentana ? 1 : 0) != panelMode) {
-      /* (3.0.58) the panel changed between the full card and its window while open (the title bar's pill, or the controller taking over):
+      /* (3.1) the panel changed between the full card and its window while open (the title bar's pill, or the controller taking over):
          its canvas and place are laid out again. Before, only the drawing changed: the window sat in the middle of a canvas as big as the
          screen, which could only move as far as that canvas let it (and its edges were not its own) */
       std::printf("[capa] panel %s: canvas laid out again\n", hud.state().marcoVentana ? "to its window" : "to the full card");
@@ -1688,12 +1688,12 @@ struct Overlay::Impl {
       if (viewport) wp_viewport_set_destination(viewport, supAncho, supAlto);
 #endif
     }
-    /* (3.0.58) the panel from the whole screen to its window or back, from the title bar's pill: the window where it was left (or centred),
+    /* (3.1) the panel from the whole screen to its window or back, from the title bar's pill: the window where it was left (or centred),
        the whole screen from the corner */
     const int mode = !esPanel ? -1 : fullPanel ? 1 : 0;
     if (layer && mode >= 0 && panelMode >= 0 && mode != panelMode) {
       panelMode = mode;
-      if (mode == 0) {   /* (3.0.58) the size first (the hud's box), then the place this monitor remembers */
+      if (mode == 0) {   /* (3.1) the size first (the hud's box), then the place this monitor remembers */
         const panelwindow::Box b = leeVentana();
         hud.begin(anchoE, altoE, altoLogico());
         ajustaGeometria();
@@ -2090,7 +2090,7 @@ struct Overlay::Impl {
     }
     s->ratonEnVelo = false;
     s->ratonDentro = true;
-    s->supX = wl_fixed_to_double(sx), s->supY = wl_fixed_to_double(sy);   /* (3.0.58) a press right after entering takes the window from here */
+    s->supX = wl_fixed_to_double(sx), s->supY = wl_fixed_to_double(sy);   /* (3.1) a press right after entering takes the window from here */
     s->ratonX = s->ox + wl_fixed_to_double(sx) * s->escala;
     s->ratonY = s->oy + wl_fixed_to_double(sy) * s->escala;
     s->hud.setMouse((float)s->ratonX, (float)s->ratonY);
@@ -2127,7 +2127,7 @@ struct Overlay::Impl {
     /* resizing: the layer does not move (its margins stay), so the mouse is always measured against the same top left
        corner; the panel grows to the right and downwards */
     if (redimensionando && layer && resizeEdges != panelwindow::None) {
-      /* (3.0.58) the window by any edge or corner: measured on the screen (the margins plus the pointer inside the surface), since pulling the
+      /* (3.1) the window by any edge or corner: measured on the screen (the margins plus the pointer inside the surface), since pulling the
          left or top edge moves the surface under the pointer. The opposite edges stay; the size goes to the hud, the place to the margins, in
          the same commit */
       struct timespec ts;
@@ -2184,7 +2184,7 @@ struct Overlay::Impl {
       esperaMov = true;
       tMov = ahora;
       if (wl_callback *cb = wl_surface_frame(surf)) wl_callback_add_listener(cb, &cuadroMovListener, this);
-      /* (3.0.58) anywhere on the screen, as long as its title bar stays in reach (panel_window.h). Before, the window kept to the screen with
+      /* (3.1) anywhere on the screen, as long as its title bar stays in reach (panel_window.h). Before, the window kept to the screen with
          margins never under 0 and, being nearly as big as the screen, could hardly move left or up (Rodolfo: «no lo puedo arrastrar a la
          izquierda de la pantalla», «ni arriba») */
       panelwindow::Box b = windowNow();
@@ -2212,7 +2212,7 @@ struct Overlay::Impl {
       if (hud.state().movingTile >= 0) sucio = true;
       return;
     }
-    if (cardPressed >= 0) {   /* (3.0.58) */
+    if (cardPressed >= 0) {   /* (3.1) */
       if (hud.state().movingCard < 0 && std::hypot(ratonX - pressX, ratonY - pressY) > 10.0 * hud.scale()) hud.grabCard(cardPressed, (float)ratonX, (float)ratonY);
       if (hud.state().movingCard >= 0) sucio = true;
       return;
@@ -2223,7 +2223,7 @@ struct Overlay::Impl {
       return;
     }
     if (tabPressed >= 0) {
-      /* (3.0.58) any way: along the row, out of it, or to another edge */
+      /* (3.1) any way: along the row, out of it, or to another edge */
       if (hud.state().movingTab < 0 && std::hypot(ratonX - tabX, ratonY - pressY) > 9.0 * hud.scale()) hud.grabTab(tabPressed, (float)tabX);
       if (hud.state().movingTab >= 0) {
         sucio = true;
@@ -2290,7 +2290,7 @@ struct Overlay::Impl {
         golpes.push_back({(int)Hud::HitPanelWidth, -1, 0, 0.0f, true});
         sucio = true;
       }
-      /* (3.0.58) the tab row managed by dragging (pinned_tabs.h): what the drop does, as the hud last drew it */
+      /* (3.1) the tab row managed by dragging (pinned_tabs.h): what the drop does, as the hud last drew it */
       const auto drop = (pinnedtabs::Drop)hud.tabDrop();
       auto sideDrop = [&] {
         if (drop != pinnedtabs::Drop::ToTop && drop != pinnedtabs::Drop::ToBottom && drop != pinnedtabs::Drop::ToLeft && drop != pinnedtabs::Drop::ToRight) return false;
@@ -2376,19 +2376,19 @@ struct Overlay::Impl {
     tabPressed = h == Hud::HitPanelPestana || h == Hud::HitPanel ? hud.tabAt((float)ratonX, (float)ratonY) : -1;
     if (hud.state().menuIdioma || hud.state().desplegado >= 0 || hud.state().teselaMenu >= 0) tabPressed = -1;
     tabX = ratonX, pressX = ratonX, pressY = ratonY;
-    if (h == Hud::HitPanelResize && sub != 0 && hud.state().marcoVentana) {   /* (3.0.58) the window by an edge or a corner */
+    if (h == Hud::HitPanelResize && sub != 0 && hud.state().marcoVentana) {   /* (3.1) the window by an edge or a corner */
       redimensionando = true;
       resizeEdges = sub;
       resizeFrom = windowNow();
       resizeFromX = margenIzq + supX, resizeFromY = margenArr + supY;
       return;
     }
-    /* (3.0.58) the row's empty ground: taken to another edge it carries the row there */
+    /* (3.1) the row's empty ground: taken to another edge it carries the row there */
     if (tabPressed < 0 && h == Hud::HitPanel && hud.onTabRow((float)ratonX, (float)ratonY) && !hud.state().menuIdioma) {
       rowPressed = true;
       return;
     }
-    /* (3.0.58) a category's tile that can go in the row: a click if let go where it was, dragged onto the row it is pinned there */
+    /* (3.1) a category's tile that can go in the row: a click if let go where it was, dragged onto the row it is pinned there */
     if (h == Hud::HitPanelItem && sub == 0 && item >= 0 && (size_t)item < hud.state().items.size() && hud.state().items[(size_t)item].tipo == Hud::ItemPanel::Mosaico &&
         !hud.state().items[(size_t)item].pinKey.empty() && hud.state().items[(size_t)item].pin != 2) {
       cardPressed = item;
@@ -2398,7 +2398,7 @@ struct Overlay::Impl {
       tilePressed = sub, tileX = ratonX;
       return;
     }
-    if (h == Hud::HitPanelEdge || h == Hud::HitPanelBack || h == Hud::HitPanelPage || h == Hud::HitPanelDebugView) {   /* (v1.76, v1.77; 2.2 the pages' buttons; 3.0.58 the 3D page's debug view) */
+    if (h == Hud::HitPanelEdge || h == Hud::HitPanelBack || h == Hud::HitPanelPage || h == Hud::HitPanelDebugView) {   /* (v1.76, v1.77; 2.2 the pages' buttons; 3.1 the 3D page's debug view) */
       golpes.push_back({(int)h, -1, sub, 0.0f, true});
       sucio = true;
       return;
@@ -2452,8 +2452,8 @@ struct Overlay::Impl {
     if (h == Hud::HitPanelCerrar || h == Hud::HitPanelPestana || h == Hud::HitPanelItem || h == Hud::HitPanelIdioma ||
         h == Hud::HitPanelIdiomaOpcion || h == Hud::HitPanelActualizar || h == Hud::HitPanelFijar || h == Hud::HitPanelPinPestana || h == Hud::HitPanelError || h == Hud::HitPanelPantalla || h == Hud::HitPanelFull3d || h == Hud::HitPanelPuerto3D ||
         h == Hud::HitPanelModoRed || h == Hud::HitPanelTesela ||   /* (v1.16) the new panel's small tiles */
-        h == Hud::HitPanel2D || h == Hud::HitPanelUnpin || h == Hud::HitPanelWindowMode ||   /* (3.0.58) the 2D mode's switch under the monitor's chip; a tab's ✕ */
-        (h == Hud::HitPanelEspera && sub < 2) ||   /* (3.0.58) the covers' wait: its arrows */
+        h == Hud::HitPanel2D || h == Hud::HitPanelUnpin || h == Hud::HitPanelWindowMode ||   /* (3.1) the 2D mode's switch under the monitor's chip; a tab's ✕ */
+        (h == Hud::HitPanelEspera && sub < 2) ||   /* (3.1) the covers' wait: its arrows */
         h == Hud::HitPanelCopiar ||   /* (v1.16) the Copiar of Juegos' footer: since 1.14 it did not arrive */
         h == Hud::HitPanelVolver ||   /* (v1.16) the arrow back to the pill */
         h == Hud::HitMakoInstall || h == Hud::HitMakoSkip ||   /* (1.98) the MAKO FG offer's buttons */
@@ -2515,7 +2515,7 @@ struct Overlay::Impl {
       int hItem = -1, hSub = 0;
       float hFr = 0.0f;
       const Hud::Hit h = s->hud.hitDetalle((float)s->ratonX, (float)s->ratonY, &hItem, &hSub, &hFr);
-      /* (3.0.58) the window's edges and corners: each its arrows, also while it is pulled */
+      /* (3.1) the window's edges and corners: each its arrows, also while it is pulled */
       const int edges = s->resizeEdges != 0 ? s->resizeEdges : h == Hud::HitPanelResize ? hSub : 0;
       const bool esquina = edges == 0 && (s->redimensionando || h == Hud::HitPanelRedimensionar);
       /* (v1.61) the bar on the right: the up and down cursor, also while it is dragged */
@@ -2613,7 +2613,7 @@ struct Overlay::Impl {
       return;
     }
     if (!s->tarjetaPuesta || !s->hud.state().panel || eje != 0 || s->ratonEnVelo) return;
-    {   /* (3.0.58) the wheel over the covers' wait (Juegos' footer) changes it instead of scrolling the list: up, more */
+    {   /* (3.1) the wheel over the covers' wait (Juegos' footer) changes it instead of scrolling the list: up, more */
       int item = -1, sub = 0;
       float fr = 0.0f;
       if (s->hud.hitDetalle((float)s->ratonX, (float)s->ratonY, &item, &sub, &fr) == Hud::HitPanelEspera) {
@@ -3427,7 +3427,7 @@ void Overlay::showPanel(bool grande, bool velo) {
   if (grande) s.hud.setScale(escalaGrande());   /* with the monitor already chosen */
   s.logAncho = (s.elegido && s.elegido->anchoLog > 0) ? s.elegido->anchoLog : (int)(s.anchoE / std::max(0.25, s.escala));
   s.logAlto = (s.elegido && s.elegido->altoLog > 0) ? s.elegido->altoLog : (int)(s.altoE / std::max(0.25, s.escala));
-  /* (3.0.58) the window this monitor remembers (its size to the hud now, its place below), or the one it comes with */
+  /* (3.1) the window this monitor remembers (its size to the hud now, its place below), or the one it comes with */
   panelwindow::Box remembered{-1.0f, -1.0f, 0.0f, 0.0f};
   const bool inWindow = s.hud.state().marco && s.hud.state().marcoVentana;
   if (!s.panelMontado && inWindow) remembered = s.leeVentana();
@@ -3462,7 +3462,7 @@ void Overlay::showPanel(bool grande, bool velo) {
   s.logAlto = (s.elegido && s.elegido->altoLog > 0) ? s.elegido->altoLog : (int)(s.altoE / std::max(0.25, s.escala));
   /* already set up (its layer is remade on top of the veil when the pin is removed): it stays where it was */
   if (!s.panelMontado) {
-    if (inWindow && remembered.w > 0.0f) {   /* (3.0.58) where it was left on this monitor */
+    if (inWindow && remembered.w > 0.0f) {   /* (3.1) where it was left on this monitor */
       s.margenIzq = (int)std::lround(remembered.x), s.margenArr = (int)std::lround(remembered.y);
     } else if (s.hud.state().marco && !inWindow) {
       s.margenIzq = s.margenArr = 0;

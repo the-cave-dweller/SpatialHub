@@ -5,8 +5,8 @@
 #include "linux/kde_shortcuts.h"   /* (3.0.42) the wheel's KDE actions */
 #include "attract.h"   /* (v1.72) the panel at rest */
 #include "gamepad.h"   /* (1.98) the controller */
-#include "pad_text_keyboard.h"   /* (3.0.58) a field opened with the controller brings the on-screen keyboard */
-#include "pinned_tabs.h"   /* (3.0.58) the old 3D tab is «Pantalla y 3D» pinned */
+#include "pad_text_keyboard.h"   /* (3.1) a field opened with the controller brings the on-screen keyboard */
+#include "pinned_tabs.h"   /* (3.1) the old 3D tab is «Pantalla y 3D» pinned */
 #include "teclado.h"
 #include "headshare.h"   /* (2.0) the head, from a viewer that has the camera */
 #include "head_calibration.h"   /* (3.0.44) the posture and the calibration */
@@ -53,7 +53,7 @@
 #ifdef HAVE_WAYLAND_WM
 #include "kde_corners.h"
 #include "overlay.h"
-#include "panel_window.h"   /* (3.0.58) the hub in a window, and when */
+#include "panel_window.h"   /* (3.1) the hub in a window, and when */
 #endif
 #include "capture.h"
 #include "glimport.h"
@@ -596,7 +596,7 @@ int cmdAjustes(int argc, char **argv) {
     }
     else if (a == "--dump" && i + 1 < argc) volcado = argv[++i];
     else if (a == "--output" && i + 1 < argc) pista = argv[++i];
-    else if (a == "--tab" && i + 1 < argc) pestanaPedida = std::clamp(std::atoi(argv[++i]), 0, 127);   /* (3.0.58) a pinned section is 64 + its number */
+    else if (a == "--tab" && i + 1 < argc) pestanaPedida = std::clamp(std::atoi(argv[++i]), 0, 127);   /* (3.1) a pinned section is 64 + its number */
     else if (a == "--from" && i + 1 < argc) pageFromAsked = std::atoi(argv[++i]);   /* (2.2) and the tab that page was opened from */
   }
   if (effectsProfile.find('/') != std::string::npos) effectsProfile.clear();
@@ -793,7 +793,7 @@ int cmdAjustes(int argc, char **argv) {
      menu. The panel in a window (ODYSSEYVK_PANEL_VENTANA) already leaves the desktop in sight */
   const bool desktopDebugColumn = st.marco && !haySesion && !effectsPage && !entornoOdyssey("ODYSSEYVK_PANEL_VENTANA");
   double desktopDebugAt = -10.0, desktopDebugLooked = 0.0;   // when its switch was clicked here, and when its state was last read
-  /* (3.0.58) the desktop flat or in Full 3D (no video or game open): the debug view is the desktop's depth view then, as filasDeLaRed says */
+  /* (3.1) the desktop flat or in Full 3D (no video or game open): the debug view is the desktop's depth view then, as filasDeLaRed says */
   auto desktopSessionNow = [] {
     const auto hubNow = ajuste::leerEstadoHub();
     const auto ses = hubNow.find("sesion");
@@ -814,7 +814,7 @@ int cmdAjustes(int argc, char **argv) {
   bool wideFilled = false;   /* (v1.89) the rows were put for a wide screen */
   bool waitForTestRelease = false;
   auto gamepadProfiles = padprofiles::load();
-  float passListAt = 0.0f;   /* (3.0.58) where the neural tab's list was when a later pass's page opened */
+  float passListAt = 0.0f;   /* (3.1) where the neural tab's list was when a later pass's page opened */
   auto rellenar = [&] {
     if (st.pestana == panellayout::kGamepadTab) st.gamepadBindings = gamepadProfiles[st.gamepadProfile];
     else if (st.gamepadTesting) {
@@ -989,10 +989,10 @@ int cmdAjustes(int argc, char **argv) {
   };
   /* (v1.16) full screen on the desktop too (Rodolfo: «make the desktop version fullscreen again by
      default»); ODYSSEYVK_PANEL_VENTANA=1 leaves it in the window that moves by its bar */
-  /* (3.0.58) and as the user chose in the title bar's pill, over the desktop, a game or a video alike; never with the controller (Rodolfo:
+  /* (3.1) and as the user chose in the title bar's pill, over the desktop, a game or a video alike; never with the controller (Rodolfo:
      «pero no cuando se use con el mando»): opened by it, or once it takes over, the full card (panel_window.h) */
   (void)haySesion;
-  /* (3.0.58) the mode is this monitor's (Rodolfo: per monitor, as the window's place and size); the key as the overlay keeps the window by */
+  /* (3.1) the mode is this monitor's (Rodolfo: per monitor, as the window's place and size); the key as the overlay keeps the window by */
   const std::string modeKey = [&] {
     const std::string on = ov.connector(), key = pantallas::keyOf(on);
     return key.empty() ? (on.empty() ? std::string("default") : on) : key;
@@ -1153,7 +1153,7 @@ int cmdAjustes(int argc, char **argv) {
   double copiadoHasta = -1.0;   /* (v1.14) until when the footer's Copiar button says «Copiado» */
   /* (v1.15) ODYSSEYVK_PANEL_GUION, to test in a separate KWin (without mouse or keyboard): steps «SECONDS ACTION ARG»
      separated by «;». `golpe ID [SUB]` clicks the row of that id; `pestana N`; `escribe TEXT` and `tecla COMBO` are key
-     presses; `volcado PATH.png`; `fin` closes the panel; (3.0.58) `ventana 1|0` the window or the full card, as the pill */
+     presses; `volcado PATH.png`; `fin` closes the panel; (3.1) `ventana 1|0` the window or the full card, as the pill */
   struct PasoGuion {
     double t;
     std::string accion, arg;
@@ -1176,7 +1176,7 @@ int cmdAjustes(int argc, char **argv) {
     }
   }
   std::deque<Overlay::Golpe> golpesGuion;
-  /* (3.0.58) the controller's on-screen keyboard for the text fields: its own link (not the service's), what was asked of it, the field it was
+  /* (3.1) the controller's on-screen keyboard for the text fields: its own link (not the service's), what was asked of it, the field it was
      asked for, and whether the click being handled came from the controller */
   KeyboardLink padKb(true);
   padtextkb::Route padKbRoute;
@@ -1788,7 +1788,7 @@ int cmdAjustes(int argc, char **argv) {
   };
   /* (v1.16) the appearance: the interface comes out of the pill and becomes opaque (see below) */
   double t0Aparicion = reloj();
-  /* (3.0.58) A held on a tab or a tile (when, and what), and the one being carried with the D-pad (the pointer it moves, and where it began) */
+  /* (3.1) A held on a tab or a tile (when, and what), and the one being carried with the D-pad (the pointer it moves, and where it began) */
   struct {
     double at = -1.0;
     Hud::PadTarget t;
@@ -1842,7 +1842,7 @@ int cmdAjustes(int argc, char **argv) {
         restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, true) : 0.0;   /* (v1.89) with the mouse on Juegos' half, its time */
         if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
       }
-      const bool gamesPage = st.pestana == 1 || ov.hud().overGames();   /* (3.0.58) the covers only come over Juegos */
+      const bool gamesPage = st.pestana == 1 || ov.hud().overGames();   /* (3.1) the covers only come over Juegos */
       const bool free = gamesPage && st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !ov.hud().enColumna() && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 && !st.makoOffer.on && !st.picker.on &&
                         !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
                         !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
@@ -2023,7 +2023,7 @@ int cmdAjustes(int argc, char **argv) {
         if (makoButton) gg.tipo = (int)(id == "full3d:hint" ? Hud::HitFull3dHint : id == "mako:install" ? Hud::HitMakoInstall : Hud::HitMakoSkip);
         if (gg.item < 0 && !makoButton) std::printf("[ajustes] guion: there is no row «%s»\n", id.c_str());
         else golpesGuion.push_back(gg);
-      } else if (p.accion == "ventana") {   /* (3.0.58) the title bar's pill: `ventana 1` the window, `ventana 0` the full card */
+      } else if (p.accion == "ventana") {   /* (3.1) the title bar's pill: `ventana 1` the window, `ventana 0` the full card */
         Overlay::Golpe gg;
         gg.tipo = (int)Hud::HitPanelWindowMode, gg.sub = std::atoi(p.arg.c_str()) ? 0 : 1;
         golpesGuion.push_back(gg);
@@ -2149,9 +2149,9 @@ int cmdAjustes(int argc, char **argv) {
         st.pad = st.padPointer = false, st.padHead = false, padPointer = false, repintar = true, ov.cursorHidden(false);
       }
       if (padGiveIdle && pads->idle()) padGiveIdle = false, padEngage(false, "a game starts");
-      /* (3.0.58) the controller takes over a panel in its window: the full card, coming in as on opening; with the mouse back it stays the
+      /* (3.1) the controller takes over a panel in its window: the full card, coming in as on opening; with the mouse back it stays the
          full card for this opening (panel_window.h says why), the pill back in sight to choose the window again */
-      if (padHold.at >= 0.0 && reloj() - padHold.at >= 0.45) {   /* (3.0.58) A held long enough: picked up */
+      if (padHold.at >= 0.0 && reloj() - padHold.at >= 0.45) {   /* (3.1) A held long enough: picked up */
         const Hud::PadTarget &t = padHold.t;
         padHold.at = -1.0;
         padCarry.on = true;
@@ -2345,7 +2345,7 @@ int cmdAjustes(int argc, char **argv) {
         }
       }
       if (cal.mode) evs.clear();
-      /* (3.0.58) the keyboard is up for the field being typed in: the buttons are its own (Guide and Effects stay the panel's) */
+      /* (3.1) the keyboard is up for the field being typed in: the buttons are its own (Guide and Effects stay the panel's) */
       padKb.step(reloj());
       if (padKbRoute.state(padKb.shown(), prefs::editandoTexto())) padKbClosed = true;
       if (padKbRoute.forwards(reloj(), prefs::editandoTexto())) {
@@ -2398,7 +2398,7 @@ int cmdAjustes(int argc, char **argv) {
           padEngage(true, "effects editor input");
         if (!padGiveIdle && st.pestana == 5 && e.button == pad::B && e.kind == pad::Event::Press &&
             (controllerEffects || padHere || effectsPage)) {
-          if (prefs::closeNeuralPassPage()) {   /* (3.0.58) a pass's page first: back to the neural tab */
+          if (prefs::closeNeuralPassPage()) {   /* (3.1) a pass's page first: back to the neural tab */
             st.corrida = passListAt;
             rellenar();
             repintar = true;
@@ -2407,7 +2407,7 @@ int cmdAjustes(int argc, char **argv) {
           backToPlayback();
           break;
         }
-        /* (3.0.58) the tab row with the controller, which cannot drag: A held on a tab or a category's tile picks it up (as the mouse would
+        /* (3.1) the tab row with the controller, which cannot drag: A held on a tab or a category's tile picks it up (as the mouse would
            press it), the D-pad carries it (along the row, out of it, onto it), A lets it go there and B puts it back. A let go soon is the
            usual click */
         if (padHere && e.button == pad::A && e.kind == pad::Event::Release && padHold.at >= 0.0) {
@@ -2461,7 +2461,7 @@ int cmdAjustes(int argc, char **argv) {
             if (padPointerDown) ov.ratonPrueba(-1, st.padPointerX, st.padPointerY), padPointerDown = false;
             st.pad = true, st.padPointer = false, padPointer = false;
             ov.cursorHidden(true);
-            /* (3.0.58) but LB and RB act at once: the first press woke the ring and did nothing, so a tab took two (Rodolfo: «de
+            /* (3.1) but LB and RB act at once: the first press woke the ring and did nothing, so a tab took two (Rodolfo: «de
                Integraciones, RB necesita dos pulsaciones») */
             if (!pad::isDirection(e.button) && e.button != pad::LB && e.button != pad::RB) continue;
           }
@@ -2535,7 +2535,7 @@ int cmdAjustes(int argc, char **argv) {
           case pad::Right: {
             const int dx = e.button == pad::Left ? -1 : e.button == pad::Right ? 1 : 0, dy = e.button == pad::Up ? -1 : e.button == pad::Down ? 1 : 0;
             float frac = 0.0f;
-            if (dx != 0 && has && t.hit == Hud::HitPanelEspera) {   /* (3.0.58) the covers' wait: a step that way */
+            if (dx != 0 && has && t.hit == Hud::HitPanelEspera) {   /* (3.1) the covers' wait: a step that way */
               gg.tipo = (int)Hud::HitPanelEspera, gg.sub = dx > 0 ? 1 : 0, golpesGuion.push_back(gg);
             } else if (dx != 0 && has && t.slider) {   /* a slider: its click a step that way */
               if (h.padSlide(dx, &frac)) gg.tipo = (int)Hud::HitPanelItem, gg.item = t.item, gg.sub = 0, gg.frac = frac, golpesGuion.push_back(gg);
@@ -2558,7 +2558,7 @@ int cmdAjustes(int argc, char **argv) {
             break;
           case pad::A:
             if (again || !has || t.slider) break;
-            if (ov.hud().carriable(t)) {   /* (3.0.58) held, it is picked up; let go soon, the click (above) */
+            if (ov.hud().carriable(t)) {   /* (3.1) held, it is picked up; let go soon, the click (above) */
               padHold.at = reloj(), padHold.t = t;
               break;
             }
@@ -2579,7 +2579,7 @@ int cmdAjustes(int argc, char **argv) {
               st.desplegado = -1, st.menuIdioma = false, st.teselaMenu = -1;
               break;
             }
-            if (st.pestana == 5 && prefs::closeNeuralPassPage()) {   /* (3.0.58) a pass's page: back to the neural tab */
+            if (st.pestana == 5 && prefs::closeNeuralPassPage()) {   /* (3.1) a pass's page: back to the neural tab */
               st.corrida = passListAt;
               rellenar();
               break;
@@ -2659,7 +2659,7 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
     for (bool primero = true; (primero && g.tipo == (int)Hud::HitPanelFijar) || tomaGolpe(g); primero = false) {
-      /* (3.0.58) «Vista de depuración», the first row of «Pantalla y 3D» (the old 3D page's): the debug view, on the desktop its depth view */
+      /* (3.1) «Vista de depuración», the first row of «Pantalla y 3D» (the old 3D page's): the debug view, on the desktop its depth view */
       if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "debug_view") {
         if (!g.soltado) continue;
         g.tipo = (int)Hud::HitPanelDebugView;
@@ -2746,7 +2746,7 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
         continue;
       }
-      /* (3.0.58) the title bar's buttons no longer open on hovering: a click on one with a menu (Monitor de FPS) opens its menu */
+      /* (3.1) the title bar's buttons no longer open on hovering: a click on one with a menu (Monitor de FPS) opens its menu */
       if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 0 && (size_t)g.sub < st.teselas.size() && st.teselas[(size_t)g.sub].menu) g.sub += 1000;
       if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 1000) {
         const int k = g.sub - 1000;
@@ -2824,7 +2824,7 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] portar el 3D: %s\n", aviso.c_str());
         std::fflush(stdout);
         repintar = true;
-      } else if (g.tipo == (int)Hud::HitPanel2D) {   /* (3.0.58) the lens monitor to 2D (ShaderHub) and back */
+      } else if (g.tipo == (int)Hud::HitPanel2D) {   /* (3.1) the lens monitor to 2D (ShaderHub) and back */
         std::string notice;
         bool closeIt = false;
         prefs::aplicar("sin_3d", 0, 0.0f, true, juegos, &notice, &closeIt);
@@ -2954,7 +2954,7 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] interface width on %s: %.0f\n", widthOn.c_str(), (double)st.contentW);
         std::fflush(stdout);
         repintar = true;
-      } else if (g.tipo == (int)Hud::HitPanelTabMoved) {   /* (v1.86) a tab was let go in another place; (3.0.58) the pinned row's order */
+      } else if (g.tipo == (int)Hud::HitPanelTabMoved) {   /* (v1.86) a tab was let go in another place; (3.1) the pinned row's order */
         const std::vector<int> &seen = ov.hud().tabsSeen();
         st.movingTab = -1;
         if (g.sub >= 0 && g.sub < (int)seen.size() && seen[(size_t)g.sub] != g.item) {
@@ -2965,7 +2965,7 @@ int cmdAjustes(int argc, char **argv) {
           std::fflush(stdout);
         }
         repintar = true;
-      } else if (g.tipo == (int)Hud::HitPanelWindowMode) {   /* (3.0.58) the panel in a window, or over the whole screen */
+      } else if (g.tipo == (int)Hud::HitPanelWindowMode) {   /* (3.1) the panel in a window, or over the whole screen */
         const bool window = g.sub == 0;
         winMode = panelwindow::choose(winMode, window);
         if (st.windowCan && window != panelInWindow(modeKey)) setPanelInWindow(modeKey, window);   /* the mouse's choice; the controller never writes it */
@@ -2977,7 +2977,7 @@ int cmdAjustes(int argc, char **argv) {
           std::fflush(stdout);
         }
         repintar = true;
-      } else if (g.tipo == (int)Hud::HitPanelTileDrop) {   /* (3.0.58) a category's tile let go on the tab row: pinned there */
+      } else if (g.tipo == (int)Hud::HitPanelTileDrop) {   /* (3.1) a category's tile let go on the tab row: pinned there */
         std::string notice;
         if (g.sub == -2) {
           notice = idioma::tr("No caben más pestañas: quita una antes");
@@ -2988,7 +2988,7 @@ int cmdAjustes(int argc, char **argv) {
         }
         st.pie = notice;
         repintar = true;
-      } else if (g.tipo == (int)Hud::HitPanelTabsSide) {   /* (3.0.58) the tab row taken to another edge of the panel */
+      } else if (g.tipo == (int)Hud::HitPanelTabsSide) {   /* (3.1) the tab row taken to another edge of the panel */
         setTabsSide(g.sub);
         st.tabsSide = tabsSide();
         rellenar();
@@ -2996,7 +2996,7 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] tab row to side %d\n", st.tabsSide);
         std::fflush(stdout);
         repintar = true;
-      } else if (g.tipo == (int)Hud::HitPanelUnpin) {   /* (3.0.58) a pinned tab dragged out of the row: out of it, still in Ajustes */
+      } else if (g.tipo == (int)Hud::HitPanelUnpin) {   /* (3.1) a pinned tab dragged out of the row: out of it, still in Ajustes */
         std::string notice;
         prefs::unpinTab(g.sub, &notice);
         if (st.pestana == g.sub) st.pestana = 3, prefs::settingsSection("");
@@ -3078,7 +3078,7 @@ int cmdAjustes(int argc, char **argv) {
         if (prefs::aplicar("idioma", g.sub, 0.0f, true, juegos, &aviso, &cerrar)) st.pie = aviso;
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelEspera) {
-        /* (3.0.58) Juegos' footer: the wait before the covers come to the front, a step down (0) or up (1) */
+        /* (3.1) Juegos' footer: the wait before the covers come to the front, a step down (0) or up (1) */
         std::string aviso;
         bool cerrarAqui = false;
         if (prefs::aplicar("caratulas_reposo", g.sub == 1 ? 1 : 0, 0.0f, true, juegos, &aviso, &cerrarAqui)) st.pie = aviso;
@@ -3200,7 +3200,7 @@ int cmdAjustes(int argc, char **argv) {
         }
       } else if ((g.tipo == (int)Hud::HitPanelDebugView && desktopSessionNow()) ||
                  (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "desktop-depth-preview")) {
-        /* (3.0.58) also the 3D page's «Vista de depuración», on the desktop (flat or Full 3D) */
+        /* (3.1) also the 3D page's «Vista de depuración», on the desktop (flat or Full 3D) */
         if (!g.soltado) continue;
         const bool fromRow = g.tipo == (int)Hud::HitPanelItem;
         /* The desktop's depth view is drawn beneath this layer, by the service or by the Full 3D viewer. The panel steps
@@ -3371,7 +3371,7 @@ int cmdAjustes(int argc, char **argv) {
         if (cambio) {
           if (id == "wall:page" || id == "efx:tab") st.corrida = 0.0f;   /* (2.7.0) Efectos' two tabs too: each from its top */
           if (const size_t at = id.find("pass_page"); id.rfind("efx:nf:", 0) == 0 && at != std::string::npos && at + 9 < id.size()) {
-            /* (3.0.58) a later pass's page from its top, and «Atrás» back where the neural tab's list was */
+            /* (3.1) a later pass's page from its top, and «Atrás» back where the neural tab's list was */
             if (id[at + 9] != '0') passListAt = st.corrida, st.corrida = 0.0f;
             else st.corrida = passListAt;
           }
@@ -3449,7 +3449,7 @@ int cmdAjustes(int argc, char **argv) {
           } else if (st.pestana == 3 && st.reportPage) {   /* (3.0.56) the report's page: back to Ajustes */
             reportBack();
             repintar = true;
-          } else if (st.pestana == 5 && prefs::closeNeuralPassPage()) {   /* (3.0.58) a pass's page: back to the neural tab */
+          } else if (st.pestana == 5 && prefs::closeNeuralPassPage()) {   /* (3.1) a pass's page: back to the neural tab */
             st.corrida = passListAt;
             rellenar();
             repintar = true;
@@ -3573,7 +3573,7 @@ int cmdAjustes(int argc, char **argv) {
     }
     /* The desktop's depth view also opens and closes outside the panel (B on the controller, Ctrl+Shift+9, a game taking
        the screen): the column follows it. After a click here the published state needs a moment to catch up */
-    if (st.onDesktop && (st.pestana == pinnedtabs::kSectionTab + settingssections::Display || st.depuracion) && reloj() - desktopDebugLooked >= 0.5 &&
+    if (st.onDesktop && (st.pestana == 3 || st.depuracion) && reloj() - desktopDebugLooked >= 0.5 &&
         reloj() - desktopDebugAt >= 2.5) {
       desktopDebugLooked = reloj();
       const auto row = std::find(ids.begin(), ids.end(), "desktop-depth-preview");
@@ -3803,7 +3803,7 @@ int cmdAjustes(int argc, char **argv) {
         }
       }
     }
-    /* (3.0.58) a field started or ended being typed in: the keyboard of the controller is asked for or let go, and if it was closed with its own
+    /* (3.1) a field started or ended being typed in: the keyboard of the controller is asked for or let go, and if it was closed with its own
        buttons the typing ends there (the field keeps the focus ring) */
     {
       const std::string editing = prefs::editandoTexto() ? prefs::idEditando() : std::string();
@@ -3955,7 +3955,7 @@ int cmdAjustes(int argc, char **argv) {
   hdrStop();    /* (v1.82) and the HDR test */
   const int cuadrosCierre = 0;
   const double tFinAnim = reloj();
-  if (padKbRoute.ended() == padtextkb::Ask::Hide) padKb.hide();   /* (3.0.58) the keyboard we brought goes with the panel */
+  if (padKbRoute.ended() == padtextkb::Ask::Hide) padKb.hide();   /* (3.1) the keyboard we brought goes with the panel */
   /* (v1.15) it closes half way through typing in an Integraciones field: what was typed is saved */
   if (prefs::editandoTexto()) {
     std::string aviso;

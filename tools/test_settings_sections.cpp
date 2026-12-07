@@ -60,7 +60,7 @@ int main() {
   check(focusBack, "a click on an icon puts that section in focus, the short ones at the end too");
   check(I::seen(0.0f, 0) == 1.0f && I::seen(0.0f, 2) == I::kFaint && I::seen(0.0f, 2, true) == I::kFaintNotice, "the others almost vanish; their notices a bit less");
   check(I::seen(0.5f, 0) == I::seen(0.5f, 1), "crossing over: both the same");
-  // (3.0.58) centred: a section that fits comes to the middle of the view, a taller one with its heading a little under the top
+  // (3.1) centred: a section that fits comes to the middle of the view, a taller one with its heading a little under the top
   {
     const std::vector<float> c = {300.0f, 600.0f, 1000.0f, 2600.0f, 2800.0f};   // with the list's room above (300) and under
     const float view = 800.0f, end = 3300.0f, cMost = end - view;

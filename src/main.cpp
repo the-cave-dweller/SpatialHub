@@ -6607,7 +6607,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
   hud.state().videoEffects = std::getenv("ODYSSEYVK_HUD_VIDEO_EFFECTS") != nullptr;
   hud.state().effectsButton = hud.state().videoEffects || std::getenv("ODYSSEYVK_HUD_GAME_EFFECTS") != nullptr;
   hud.state().effectsFromViewer = hud.state().effectsButton && std::getenv("ODYSSEYVK_HUD_PANEL") != nullptr;
-  /* (v1.16) full screen; in its window with ODYSSEYVK_PANEL_VENTANA=1. (3.0.58) Over a game or a video too (panel_window.h); never with the
+  /* (v1.16) full screen; in its window with ODYSSEYVK_PANEL_VENTANA=1. (3.1) Over a game or a video too (panel_window.h); never with the
      controller (ODYSSEYVK_HUD_MANDO): then the full card and no pill. ODYSSEYVK_HUD_VENTANA=W,H: the window that size, in virtual points */
   hud.state().windowCan = hud.state().marco;
   hud.state().marcoVentana = hud.state().marco && std::getenv("ODYSSEYVK_PANEL_VENTANA") && !std::getenv("ODYSSEYVK_HUD_MANDO");
@@ -6617,7 +6617,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (const char *pn = std::getenv("ODYSSEYVK_HUD_PANEL")) {
     hud.state().ask = false;
     hud.state().panel = true;
-    hud.state().pestana = std::clamp(std::atoi(pn), 0, 127);   /* (2.8.0) plugins' tabs come after the Gamepad one; (3.0.58) pinned sections at 64 + their number */
+    hud.state().pestana = std::clamp(std::atoi(pn), 0, 127);   /* (2.8.0) plugins' tabs come after the Gamepad one; (3.1) pinned sections at 64 + their number */
     hud.state().padTabShown = hud.state().pestana == panellayout::kGamepadTab || std::getenv("ODYSSEYVK_HUD_PAD_TAB");   /* the tab only exists once a controller is in use */
     if (hud.state().pestana == panellayout::kGamepadTab) {
       hud.state().gamepadProfile = padprofiles::Video;
@@ -6972,7 +6972,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (std::sscanf(raton, "%f,%f", &rx, &ry) == 2) {
       hud.begin(W, H);   /* the scale comes out of the first layout */
       hud.setMouse(rx, ry);
-      hud.stripSide();   /* (3.0.58) as the overlay does on each motion: the strip and its gutter go to the side the pointer is near */
+      hud.stripSide();   /* (3.1) as the overlay does on each motion: the strip and its gutter go to the side the pointer is near */
     }
   }
   hud.begin(W, H);
@@ -7264,7 +7264,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (prefijo) std::printf("  anima: %d cuadros en %s*.png\n", guardados, prefijo);
     hud.relojDePrueba(-1.0);
   }
-  /* (3.0.58) ODYSSEYVK_HUD_TOMA=tab:N | tile:ROW | row: the tab N, the tile of that row of the list, or the tab row's ground in the hand,
+  /* (3.1) ODYSSEYVK_HUD_TOMA=tab:N | tile:ROW | row: the tab N, the tile of that row of the list, or the tab row's ground in the hand,
      with the mouse at ODYSSEYVK_HUD_RATON; it says what letting go there would do (pinned_tabs.h's Drop) and where it falls. And
      ODYSSEYVK_HUD_RESIZE=x,y: which of the window's edges are under that point and their cursor */
   if (const char *tk = std::getenv("ODYSSEYVK_HUD_TOMA")) {
@@ -7394,7 +7394,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
         float fr = 0.0f;
         const Hud::Hit g = hud.hitDetalle((float)x, (float)y, &item, &sub, &fr);
         if (g == Hud::HitNone || g == Hud::HitPanel) continue;   /* outside the panel, or in a gap */
-        if (g == Hud::HitPanelError) errorCeldas++;   /* (v1.18) «Informar de un error»; (3.0.58) in the title bar */
+        if (g == Hud::HitPanelError) errorCeldas++;   /* (v1.18) «Informar de un error»; (3.1) in the title bar */
         if (g == Hud::HitPanelCerrar) cerrar++;
         else if (g == Hud::HitPanelPestana) pestanas[sub & 7]++;
         else if (g == Hud::HitPanelItem && item >= 0 && (size_t)item < porFila.size()) {

@@ -1,4 +1,4 @@
-/* panel_window.h — (3.0.58) the hub in a window of its own: where it is, how it is resized and moved, what each monitor remembers,
+/* panel_window.h — (3.1) the hub in a window of its own: where it is, how it is resized and moved, what each monitor remembers,
    and when it is a window at all. Rodolfo: «que sea una ventana libre», «no lo puedo arrastrar a la izquierda de la pantalla», «ni
    arriba»; and over a game or a video too, but never with the controller in the hand: the controller always gets the full card.
 
@@ -26,7 +26,7 @@ constexpr float kLeastW = 640.0f, kLeastH = 440.0f;
 constexpr float kFirstW = 0.62f, kFirstH = 0.78f;
 /* what has to stay on the screen while it is moved: this much of the title bar, so it can always be taken back */
 constexpr float kKeepW = 160.0f, kKeepH = 48.0f;
-/* the band along each edge that resizes, inside the window, and the corner's square. (3.0.58) A little wider than a border, so the edge
+/* the band along each edge that resizes, inside the window, and the corner's square. (3.1) A little wider than a border, so the edge
    is easy to take (Rodolfo: «que haya ícono al borde para la redimensión en todas las direcciones») */
 constexpr float kGrip = 9.0f, kCorner = 22.0f;
 
@@ -130,7 +130,7 @@ inline Box resized(const Box &from, int e, float dx, float dy, float screenW, fl
 
 /* ---- what each monitor remembers ----
    A line per monitor (its EDID key, as the controller wheel's place): where it was and its size, as fractions of that screen, so a change
-   of resolution or scale keeps it in the same part of the screen. Before 3.0.58 the file held one line of four points: it is ignored */
+   of resolution or scale keeps it in the same part of the screen. Before 3.1 the file held one line of four points: it is ignored */
 struct Kept {
   float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;   /* fractions of the screen */
 };
@@ -169,7 +169,7 @@ inline std::string format(const std::map<std::string, Kept> &all) {
   return out;
 }
 
-/* ---- (3.0.58) the mode each monitor remembers ----
+/* ---- (3.1) the mode each monitor remembers ----
    Rodolfo: the window or the full card, chosen with the pill, is remembered per monitor (its EDID key), as the window's place and size. A
    line per monitor, «KEY ventana» or «KEY pantalla». The file before held one word for all («ventana»): it is read as «*», what a monitor
    with no line of its own gets, and kept when a monitor's line is written */

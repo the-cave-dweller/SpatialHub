@@ -146,7 +146,7 @@ int main() {
         Settings mine = two;
         wear(mine, {{"passes", "1"}}, true);
         require(mine.passes == 2 && mine.passScale[1] == 0.5f, "a shipped look leaves the page's passes");
-        // (3.0.58) a later pass's own style, tone and structure, after its preset; following the first, the first's own values
+        // (3.1) a later pass's own style, tone and structure, after its preset; following the first, the first's own values
         Settings own3 = two;
         neuralown::Later l = neuralown::laterOwnFrom(firstOf(own3));
         l.preset = 4, l.style = 1, l.tone = -1.0f, l.structure = 1.25f;

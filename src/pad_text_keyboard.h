@@ -1,4 +1,4 @@
-/* pad_text_keyboard.h — (3.0.58) a text field of the hub's panel opened with the controller brings the controller's on-screen keyboard
+/* pad_text_keyboard.h — (3.1) a text field of the hub's panel opened with the controller brings the controller's on-screen keyboard
    (teclado.h), and what is typed goes into that field. Rodolfo: «las casillas de integraciones no abren el teclado del gamepad
    automáticamente».
 

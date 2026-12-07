@@ -117,7 +117,7 @@ namespace settingsindex {
 
 constexpr float kStep = 36.0f;   /* at most this far apart on the strip: icons, larger than letters */
 
-/* each section's anchor, from where its heading starts (`starts`, growing) and the most the list scrolls (`most`). (3.0.58) With the view's
+/* each section's anchor, from where its heading starts (`starts`, growing) and the most the list scrolls (`most`). (3.1) With the view's
    height (`view`) and where the list ends (`end`): the scroll that centres the section in the view (Rodolfo: «que la categoría al scrollear
    quede centrada, no que se vaya al tope o fondo»); one taller than the view, its heading a little under the top. Those that cannot get
    there share what is left evenly, so each one still has its own place */

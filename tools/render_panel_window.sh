@@ -1,5 +1,5 @@
 #!/bin/sh
-# render_panel_window.sh — (3.0.58) the hub in its window and its tab row, painted on the CPU (`spatialhub ctl hud`) in a throwaway HOME:
+# render_panel_window.sh — (3.1) the hub in its window and its tab row, painted on the CPU (`spatialhub ctl hud`) in a throwaway HOME:
 # the window small and large, its edges' cursors (listed), over a game with the mouse, the controller (always the full card, no pill),
 # the row on each edge (the factory column on the left), Ajustes' list with its index in the card's gutter, and drags in progress (a tab
 # leaving the row, a tile onto it, the row to another edge).

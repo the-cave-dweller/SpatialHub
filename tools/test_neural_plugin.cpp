@@ -125,7 +125,7 @@ int main() {
       require(carried.placement == 3 && carried.modelResolution == 0.5f && carried.passes == 3 && std::fabs(carried.pass2Scale - 0.667f) < 1e-3f &&
                   std::fabs(carried.pass3Scale - 0.333f) < 1e-3f && std::fabs(carried.pass2Intensity - 0.6f) < 1e-2f && !carried.history && !carried.enabled,
               "a look carries all of them, and never switches the page on");
-      // (3.0.58) the later passes: following the first by default, or their own size, look, style, strength, tone and structure
+      // (3.1) the later passes: following the first by default, or their own size, look, style, strength, tone and structure
       {
         const Settings plain = parse("", "");
         require(!laterOwn(laterOf(plain, 1)) && !laterOwn(laterOf(plain, 2)) && plain.passStyle[1] == -1 && plain.passTone[1] < 0.0f &&
@@ -173,7 +173,7 @@ int main() {
         Settings worn;
         wear(worn, look(mine));
         require(laterOf(worn, 2).preset == 3 && std::fabs(laterOf(worn, 2).tone - 1.5f) < 1e-4f && worn.passStyle[2] == 0, "a look carries a pass's own look");
-        // a pass with its own size from before 3.0.58 (no look of its own): still its own, its look the first's
+        // a pass with its own size from before 3.1 (no look of its own): still its own, its look the first's
         const Later legacy = laterOf(parse("pass2_scale = 0.5\npass2_preset = first\n", ""), 1);
         require(laterOwn(legacy) && legacy.preset == -1 && laterScale(legacy, firstOf(plain)) == 0.5f && laterLook(legacy, firstOf(plain)) == plain.preset,
                 "a size of its own from before: its own pass, with the first's look");

@@ -34,11 +34,11 @@ inline void coverGlow(const uint8_t *rgba, int w, int h, float out[3]) {
 }
 
 constexpr double kEnter = 1.10, kLeave = 0.40;   /* seconds it takes to come and to go */
-constexpr int kWaitMin = 5, kWaitMax = 300, kWaitStep = 5;   /* (3.0.58) the idle wait's range, in seconds, and its step; 0 = never */
+constexpr int kWaitMin = 5, kWaitMax = 300, kWaitStep = 5;   /* (3.1) the idle wait's range, in seconds, and its step; 0 = never */
 constexpr double kStill = 6.0;                   /* what the mouse has to move to wake it, in points: a nudge of the table is not */
 constexpr int kLeast = 3, kMost = 24;            /* with fewer covers there is no ring; more are memory for nothing */
 
-/* how long without touching it: `chosen` is the setting (seconds, 0 = never). (3.0.58) The covers only come while Juegos is the page in
+/* how long without touching it: `chosen` is the setting (seconds, 0 = never). (3.1) The covers only come while Juegos is the page in
    sight (Rodolfo: «que las portadas flotantes sólo se abran en la sección de juegos»): on any other page the wait is never */
 inline double waitFor(double chosen, bool gamesPage) { return chosen <= 0.0 || !gamesPage ? 0.0 : chosen; }
 

@@ -1,4 +1,4 @@
-// (3.0.58) the hub's window (src/panel_window.h): its size and place on the screen, the edges that resize it, what each monitor
+// (3.1) the hub's window (src/panel_window.h): its size and place on the screen, the edges that resize it, what each monitor
 // remembers, when it is a window at all; and the tab row's drops (src/pinned_tabs.h).
 //   c++ -std=c++20 -Isrc tools/test_panel_window.cpp -o /tmp/t && /tmp/t
 #include <cmath>
@@ -61,7 +61,7 @@ int main() {
   check(!std::strcmp(W::cursorFor(W::Left), "w-resize") && !std::strcmp(W::cursorFor(W::Top | W::Right), "ne-resize") &&
             !std::strcmp(W::cursorFor(W::Bottom | W::Right), "se-resize") && W::cursorFor(W::None) == nullptr,
         "each edge its cursor");
-  // (3.0.58) the same zones for both pointers: the mouse's theme cursor and the arrow SpatialHub draws for the controller's
+  // (3.1) the same zones for both pointers: the mouse's theme cursor and the arrow SpatialHub draws for the controller's
   {
     struct Zone {
       float x, y;
@@ -134,7 +134,7 @@ int main() {
   check(W::parse("400 120 1197 672\n").empty(), "the old line of four numbers: ignored");
   check(W::parse("KEY nan 0 0.5 0.5\nKEY2 0.1 0.1 0 0.5\n").empty(), "nonsense: ignored");
 
-  // ---- (3.0.58) the mode, per monitor (Rodolfo: as the window's place and size) ----
+  // ---- (3.1) the mode, per monitor (Rodolfo: as the window's place and size) ----
   {
     auto modes = W::parseModes("ventana\n");   // the old file: one word for every monitor
     check(W::modeFor(modes, "SAM-G90XF") && W::modeFor(modes, "CRT-75"), "the old global window: every monitor's default");
@@ -215,7 +215,7 @@ int main() {
   check(P::drop(P::Drag::Tile, top, "ajustes:offload", row) == P::Drop::Pin, "a tile onto the row: pinned");
   check(P::drop(P::Drag::Tile, top, "juegos", row) == P::Drop::None, "a tile already in the row: nothing");
   V many = row;
-  for (const char *k : {"ajustes:smoke", "ajustes:smoothness", "ajustes:offload"}) P::toggle(many, k);
+  for (const char *k : {"ajustes:smoke", "ajustes:smoothness", "ajustes:offload", "ajustes:plugins", "ajustes:interface"}) P::toggle(many, k);
   check(P::drop(P::Drag::Tile, top, "ajustes:camera", many) == P::Drop::Full, "a tile onto a full row: refused, with the reason");
   top.y = 600.0f;
   check(P::drop(P::Drag::Tile, top, "ajustes:offload", row) == P::Drop::None, "a tile let go away from the row: nothing");

@@ -175,9 +175,10 @@ public:
        the same one), to paint where it would fall */
     bool arrastrable = false;
     bool borrable = false;
-    int icon = -1;   /* (3.0.30) a Mosaico's section (settingssections::Section), for its icon; (3.0.58) 100 + a hub tab, that tab's */
-    int pin = 0;     /* (3.0.58) a Mosaico as a tab (pinned_tabs.h): 1 it can be dragged onto the row, 2 it is there, 3 the row is full */
+    int icon = -1;   /* (3.0.30) a Mosaico's section (settingssections::Section), for its icon; (3.1) 100 + a hub tab, that tab's */
+    int pin = 0;     /* (3.1) a Mosaico as a tab (pinned_tabs.h): 1 it can be dragged onto the row, 2 it is there, 3 the row is full */
     std::string pinKey;   /* its key in the row */
+    bool ownPage = false;   /* (3.1) a Mosaico that opens a page of its own (not a place in Ajustes' list): its corner says so */
     float dot[2] = {-1.0f, -1.0f};   /* (3.0.30) a Portada's point */
     bool nested = false;   /* (v1.80) a section inside the one above (it does not go to the other column by itself), or a row of it */
     bool sitioAspa = false;   /* without a cross but with its gap: the general switch, aligned with the effects' */
@@ -278,7 +279,7 @@ public:
     /* (v1.16) on the desktop the frame goes in a window that moves by its bar (Rodolfo: «en la vista de escritorio
        hazlo movible, y con boton de cierre»); over a game or the 3D, full screen */
     bool marcoVentana = false;
-    bool windowCan = false;   /* (3.0.58) the panel may go in a window here (the desktop): the title bar's «Ventana | Pantalla completa» */
+    bool windowCan = false;   /* (3.1) the panel may go in a window here (the desktop): the title bar's «Ventana | Pantalla completa» */
     /* (v1.16) opened from the pill (its gear): next to the cross, the arrow back to it (Rodolfo: «beside the
        closing button after accessing the overlay from the pill add a back button to just return to the pill») */
     bool desdePastilla = false;
@@ -286,7 +287,7 @@ public:
     /* (v1.16) the tabs that are seen but cannot be opened (Integraciones inside a game): in grey */
     std::vector<bool> pestanaGris;
     int pestanaInicio = -1;   /* (v1.18) the tab the panel opens with: it carries the pin lit */
-    int tabsSide = 2;   /* (3.0.58) the panel's edge the tab row goes on (pinnedtabs::Side): dragged there; the factory one, a column on the left */
+    int tabsSide = 2;   /* (3.1) the panel's edge the tab row goes on (pinnedtabs::Side): dragged there; the factory one, a column on the left */
     std::vector<int> ordenPestanas;   /* (v1.18) in which order they are seen (empty: that of their numbers) */
     /* (v1.18) the effects preview (Rodolfo: «show a preview square for the game with the effect applied on the half of the
        screen shown», «can you find a way to make the preview fast?, maybe not cpu based», «distribuyelo como en la vista de
@@ -383,7 +384,7 @@ public:
     struct PantallaVista {
       std::string rotulo;
       int clase = 0;
-      bool lens = false;   /* (3.0.58) a monitor with a lens (3D, or treated as a normal one now): it has the 2D mode's switch */
+      bool lens = false;   /* (3.1) a monitor with a lens (3D, or treated as a normal one now): it has the 2D mode's switch */
     };
     std::vector<PantallaVista> pantallas;
     int pantalla = -1;
@@ -391,11 +392,11 @@ public:
     const char *productName() const;
     /* (2.0) Full 3D mode's switch, in the top bar next to the screens: the chosen one is 3D and this desktop can do it */
     bool full3dCan = false, full3dOn = false;
-    bool forced2D = false;   /* (3.0.58) `sin_3d`: the lens monitors used as normal screens (ShaderHub, 2D) */
+    bool forced2D = false;   /* (3.1) `sin_3d`: the lens monitors used as normal screens (ShaderHub, 2D) */
     /* (2.2) the one-time hint inviting to try it (full3d_hint.h): an arrow at the first 3D monitor's chip and a small card under
        it, while Full 3D can be used and is off. HitFull3dHint = a click on the card, which closes it */
     bool full3dHint = false;
-    /* (v1.18) «Portar el 3D de este monitor», next to «Informar de un error» (3.0.58: both icons in the title bar): it comes out with a 3D monitor not supported
+    /* (v1.18) «Portar el 3D de este monitor», next to «Informar de un error» (3.1: both icons in the title bar): it comes out with a 3D monitor not supported
        yet connected (puerto3d.h); armed, it asks for the second click */
     bool puerto3d = false, puerto3dArmado = false;
     std::vector<Tesela> teselas;
@@ -405,7 +406,7 @@ public:
     float cardScale = 1.0f;   /* (3.0.34) the monitor's scale, for how many cards go in a row (panellayout::cardColumns) */
     bool resizingWidth = false;
     int resizingSide = 1, movingTile = -1, movingTab = -1;   /* (v1.86) the tab in the hand, by its number */
-    /* (3.0.58) the tab row managed by dragging: a category's tile in the hand (its row in `items`), and the row's own ground in the hand */
+    /* (3.1) the tab row managed by dragging: a category's tile in the hand (its row in `items`), and the row's own ground in the hand */
     int movingCard = -1;
     bool movingRow = false;
     float aparicion = 1.0f;
@@ -797,7 +798,7 @@ public:
        either per game or globally for DLSS depth, show it only after hovering, place the option there for the global
        setting») */
     bool pieInterruptor = false, pieValor = false;
-    /* (3.0.58) also in Juegos' footer: an icon and a number with its two arrows, the wait without touching anything before the covers
+    /* (3.1) also in Juegos' footer: an icon and a number with its two arrows, the wait without touching anything before the covers
        float to the front (seconds, 0 = never; `pieEsperaTexto` is what it says, «Nunca» or «30 s»). The arrows, the wheel over it and
        the controller's left and right take a step: HitPanelEspera, `sub` 0 down, 1 up */
     bool pieEsperaOn = false;
@@ -854,7 +855,7 @@ public:
     HitPanelRaya,         /* (v1.23) la raya de una vista previa: se arrastra */
     HitPanelBack,         /* (v1.77) the way back to Juegos, before the card's title */
     HitPanelPage,         /* (2.2) a button beside a tab's title that opens Efectos or Fondos: `sub` = its place in State::pageButtons */
-    HitPanelDebugView,    /* (3.0.58) «Vista de depuración» at the right of the 3D page's title */
+    HitPanelDebugView,    /* (3.1) «Vista de depuración» at the right of the 3D page's title */
     HitPanelWidth,        /* (v1.79) an edge of the interface, to make it wider or narrower: `sub` = 0 left, 1 right */
     HitPanelTabMoved,     /* (v1.86) a tab was let go in another place: `item` = its number, `sub` = the place among those seen */
     HitPanelTileMoved,    /* (v1.79) an option was let go in another place: `item` = which one, `sub` = where */
@@ -883,7 +884,7 @@ public:
     HitPanelTitulo,    /* la cabecera: arrastrandola se mueve el panel (v0.86) */
     HitPanelItem,      /* `item` = que fila; `sub` = que opcion (o 1 = el aspa de quitar); `frac` = deslizador */
     HitPanelCopiar,    /* (v1.14) el boton Copiar del pie de la pestana Juegos: el parametro de Steam */
-    HitPanelEspera,    /* (3.0.58) the covers' wait in Juegos' footer: `sub` 0 = down, 1 = up, 2 = the number (the controller's target) */
+    HitPanelEspera,    /* (3.1) the covers' wait in Juegos' footer: `sub` 0 = down, 1 = up, 2 = the number (the controller's target) */
     HitPanelTesela,    /* (v1.16) una tesela chica de los lados: `sub` = cual (State::teselas) */
     HitPanelVolver,    /* (v1.16) la flecha de volver a la pastilla, junto al aspa */
     HitPanelStore,     /* (1.98) a store's icon next to Juegos' title: `sub` = its place in State::stores */
@@ -905,12 +906,12 @@ public:
     HitFpsToggle,
     HitPoseCapture,
     HitSettingsFaded,   /* (3.0.56) a row of a section out of focus in Ajustes' list: `sub` = the section (its place in the index) */
-    HitPanel2D,         /* (3.0.58) the 2D mode's switch, under a lens monitor's chip with Full 3D's */
-    HitPanelUnpin,      /* (3.0.58) a pinned tab's ✕: `sub` = the tab */
-    HitPanelWindowMode, /* (3.0.58) the title bar's pill: `sub` 0 the window, 1 the whole screen */
-    HitPanelResize,     /* (3.0.58) the window's edges and corners: `sub` = panelwindow::Edge bits */
-    HitPanelTileDrop,   /* (3.0.58) a category's tile let go on the tab row: `item` = its row, `sub` = the tab it goes before (-1: the end) */
-    HitPanelTabsSide,   /* (3.0.58) the tab row taken to another edge: `sub` = pinnedtabs::Side */
+    HitPanel2D,         /* (3.1) the 2D mode's switch, under a lens monitor's chip with Full 3D's */
+    HitPanelUnpin,      /* (3.1) a pinned tab's ✕: `sub` = the tab */
+    HitPanelWindowMode, /* (3.1) the title bar's pill: `sub` 0 the window, 1 the whole screen */
+    HitPanelResize,     /* (3.1) the window's edges and corners: `sub` = panelwindow::Edge bits */
+    HitPanelTileDrop,   /* (3.1) a category's tile let go on the tab row: `item` = its row, `sub` = the tab it goes before (-1: the end) */
+    HitPanelTabsSide,   /* (3.1) the tab row taken to another edge: `sub` = pinnedtabs::Side */
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1039,8 +1040,8 @@ public:
   /* (v1.86) the tab at that point (its number, also in grey; -1 = none), taking it, and the place it would fall in */
   int tabAt(float mx, float my) const;
   void grabTab(int i, float mx);
-  int tabSlot() const { return tabFall_; }   /* (3.0.58) where the tab in the hand falls among the others, as last drawn */
-  /* (3.0.58) the tab row managed by dragging (pinned_tabs.h): what letting go now would do (a pinnedtabs::Drop), the tab a tile brought onto
+  int tabSlot() const { return tabFall_; }   /* (3.1) where the tab in the hand falls among the others, as last drawn */
+  /* (3.1) the tab row managed by dragging (pinned_tabs.h): what letting go now would do (a pinnedtabs::Drop), the tab a tile brought onto
      the row goes before (-1: the end), the row's edge, whether a point is on the row's ground, and taking a tile or the row */
   int tabDrop() const { return dropNow_; }
   int dropBefore() const { return dropBefore_; }
@@ -1091,7 +1092,7 @@ public:
   std::vector<PadTarget> padTargets() const;
   /* the one with the focus in the last `begin` (false if there is nothing to go to) */
   bool padCurrent(PadTarget *t) const;
-  /* (3.0.58) with the controller: whether A held on that target picks it up (a tab in the row, a tile that can go in it), and the step of the
+  /* (3.1) with the controller: whether A held on that target picks it up (a tab in the row, a tile that can go in it), and the step of the
      pointer that carries it, for a D-pad press (dx, dy; 0, 0 a nudge past the drag's threshold), in virtual points */
   bool carriable(const PadTarget &t) const;
   void carryStep(int dx, int dy, float *x, float *y) const;
@@ -1227,7 +1228,7 @@ private:
   bool settingsIndex() const;   /* (3.0.56) the strip is Ajustes' index of sections (icons), not Juegos' letters */
   std::vector<float> rowFocus_;   /* (3.0.56) each row's share of the focus in Ajustes' list (1 elsewhere): below one half, out of reach */
   std::vector<int> rowSection_;   /* (3.0.56) and the section (its place in letters_) each row is in */
-  float snapFrom_ = -1.0f;   /* (3.0.58) Ajustes' list: the scroll last seen, and since when it stays still (the snap to the middle) */
+  float snapFrom_ = -1.0f;   /* (3.1) Ajustes' list: the scroll last seen, and since when it stays still (the snap to the middle) */
   double snapSince_ = 0.0;
   float settingsAt_ = -1.0f;    /* (3.0.56) where the reader is in the index: section k plus how far towards the next (-1: none) */
   int padJumpRow_ = -1, padJumpEnd_ = -1;   /* (3.0.56) after LB/RB, the ring goes to the first control of rows [row, end) once the list stops */
@@ -1244,7 +1245,7 @@ private:
   Rect settingsIcons_[16];                        /* (3.0.30) each section's icon (settingssections::Section) in the atlas */
   std::vector<Rect> panelPages_;                  /* (2.2) State::pageButtons', where they are (out of sight: w 0) */
   bool stripLeft_ = false;                       /* (v1.77) the strip, on the left */
-  float titleEnd_ = 0.0f;   /* (3.0.58) where the monitors' chips end in the title bar: the buttons on the right go after it, or hide */
+  float titleEnd_ = 0.0f;   /* (3.1) where the monitors' chips end in the title bar: the buttons on the right go after it, or hide */
   float chipsLeft_ = -1.0f;   /* (3.0.56) where the title bar's options start (points): the pill's keys hint stays away from them */
   bool lettersOwn_ = true;                       /* (3.0.56) the strip pressed is this list's, not that of Juegos' half */
   bool onCoverButton(float x, float y) const;   /* (v1.77) over a cover's gear, what comes out of it or its 2D | 3D switch */
@@ -1477,16 +1478,16 @@ private:
      the list may scroll */
   Rect panelScrollCaja_{-10.0f, -10.0f, 0.0f, 0.0f}, panelScrollPulgar_{-10.0f, -10.0f, 0.0f, 0.0f};
   float panelScrollTope_ = 0.0f;
-  Rect panelWinMode_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.0.58) the pill's halves */
+  Rect panelWinMode_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.1) the pill's halves */
   Rect winModeBox_{-10.0f, -10.0f, 0.0f, 0.0f};
-  Rect titlePages_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.0.58) Efectos and Fondos out of the row: chips at its end */   /* and the whole pill, last frame's: whether the mouse is on it */
-  std::vector<Rect> panelUnpin_;        /* (3.0.58) each pinned tab's ✕, while the mouse is on it */
+  Rect titlePages_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.1) Efectos and Fondos out of the row: chips at its end */   /* and the whole pill, last frame's: whether the mouse is on it */
+  std::vector<Rect> panelUnpin_;        /* (3.1) each pinned tab's ✕, while the mouse is on it */
   int unpinHov_ = -1;
   std::vector<Rect> panelPinPestana_;   /* (v1.18) el pin de cada pestana (solo el de la de entrada y el de la que tiene el raton) */
   int pinPestanaHov_ = -1;
-  Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error»; (3.0.58) an icon in the title bar */
+  Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error»; (3.1) an icon in the title bar */
   Rect panelFull3d_{0.0f, 0.0f, 0.0f, 0.0f};      /* (2.0) Full 3D mode's switch, under the 3D monitor's chip while it is pointed at */
-  Rect panel2d_{0.0f, 0.0f, 0.0f, 0.0f};          /* (3.0.58) and the 2D mode's, under it (or alone, on a lens monitor in 2D) */
+  Rect panel2d_{0.0f, 0.0f, 0.0f, 0.0f};          /* (3.1) and the 2D mode's, under it (or alone, on a lens monitor in 2D) */
   Rect full3dDrop_{0.0f, 0.0f, 0.0f, 0.0f};       /* (2.0) the same, to draw it over everything at the end; and the scale it had */
   float full3dS_ = 1.0f;
   Rect full3dHintChip_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (2.2) the first 3D monitor's chip, where the hint's arrow points; its card, as painted */
@@ -1507,12 +1508,14 @@ public:
 private:
   std::vector<Rect> panelPantallas_;              /* (v1.18) the screens of the top bar */
   Rect panelPuerto_{-10.0f, -10.0f, 0.0f, 0.0f};  /* (v1.18) «Portar el 3D de este monitor» */
-  Rect panelEspera_{-10.0f, -10.0f, 0.0f, 0.0f}, panelEsperaFlecha_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.0.58) the covers' wait, and its down and up arrows */
-  Rect icoTemporizador_;   /* (3.0.58) its icon: a stopwatch */
-  Rect icoBug_;   /* (3.0.58) «Informar de un error», in the title bar */
-  Rect icoResize_[4];   /* (3.0.58) the controller's pointer on the window's edges: ↔ ↕ ⤡ ⤢ (panelwindow::Arrow - 1) */
-  Rect panelDebugView_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (3.0.58) «Vista de depuración», at the right of the 3D page's title */
-  int litEdges_ = 0;   /* (3.0.58) the window's edges last lit under the pointer (panel_window.h Edge), while their light fades */
+  Rect panelEspera_{-10.0f, -10.0f, 0.0f, 0.0f}, panelEsperaFlecha_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.1) the covers' wait, and its down and up arrows */
+  Rect icoTemporizador_;   /* (3.1) its icon: a stopwatch */
+  Rect icoBug_;   /* (3.1) «Informar de un error», in the title bar */
+  Rect icoResize_[4];   /* (3.1) the controller's pointer on the window's edges: ↔ ↕ ⤡ ⤢ (panelwindow::Arrow - 1) */
+  Rect panelDebugView_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (3.1) «Vista de depuración», at the right of the 3D page's title */
+  int litEdges_ = 0;
+  bool gutterLeft_ = false;   /* (3.1) the side the index's gutter is shown on now; it follows stripLeft_ by fading out and in */
+  float gutterFade_ = 1.0f;   /* and how much of it is in sight while it changes side */   /* (3.1) the window's edges last lit under the pointer (panel_window.h Edge), while their light fades */
   Rect panelCopiar_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.14) the footer's Copiar button (Juegos tab) */
   Rect panelLogo_;   /* the logo and the name: the first tab (experimental branch) */
   Rect panelEsquina_; /* the corner to resize */
@@ -1575,11 +1578,11 @@ private:
   float contentW_ = 1160.0f, contentX_ = 0.0f, contentS_ = 1.0f, canvasW_ = 1280.0f;
   float totalW_ = 1160.0f;   /* (v1.89) the whole interface's: the same, or both halves' */
   float widthFrom_ = 1160.0f, widthAt_ = 0.0f, movingGrab_ = 0.0f, movingGrabY_ = 0.0f;
-  /* (3.0.58) the tab row as last drawn (its box, its edge as pinnedtabs::Side), its scale, and what a drag in the hand would do let go now:
+  /* (3.1) the tab row as last drawn (its box, its edge as pinnedtabs::Side), its scale, and what a drag in the hand would do let go now:
      a pinnedtabs::Drop, where a held tab falls among the others and the tab a tile would go before (-1: the end) */
   Rect tabRow_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect gutter_{-10.0f, -10.0f, 0.0f, 0.0f};
-  /* (3.0.58) the tab row's drag in progress, drawn last: the chip in the hand (a tile, or a tab out of the row), the edge the row would go to
+  /* (3.1) the tab row's drag in progress, drawn last: the chip in the hand (a tile, or a tab out of the row), the edge the row would go to
      and what letting go would do */
   struct DragGhost {
     bool chip = false, warn = false;
@@ -1588,7 +1591,7 @@ private:
     Rect edge{-10.0f, -10.0f, 0.0f, 0.0f}, frame{0.0f, 0.0f, 0.0f, 0.0f};
     float s = 1.0f;
   } ghost_;
-  void drawDragGhost();   /* (3.0.58) the strip's gutter inside the card */
+  void drawDragGhost();   /* (3.1) the strip's gutter inside the card */
   int tabSide_ = 2, dropNow_ = 0, tabFall_ = -1, dropBefore_ = -1;
   float tabScale_ = 1.0f;
   std::vector<int> tabsSeen_;   /* (v1.86) the tabs' numbers as they are seen */

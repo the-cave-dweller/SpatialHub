@@ -1115,7 +1115,7 @@ int main() {
     }
     check(apply("efx:nf:own_resolution:", 0, 0, true) && neuralown::read("").modelResolution == 1.0f, "back to the whole picture");
     plugin(ready);
-    // the passes. (3.0.58) Rodolfo: «pase 2 y 3 no dejan editar, dicen como el primero». A later pass's line has an «Editar» that can
+    // the passes. (3.1) Rodolfo: «pase 2 y 3 no dejan editar, dicen como el primero». A later pass's line has an «Editar» that can
     // be clicked (a Boton without `valor` is grey and its hit test ignores it) and opens the pass's own page in place of the tab's rows
     const auto configText = [] {
       std::string text;
@@ -1195,7 +1195,7 @@ int main() {
               !apply("efx:nf:own_pass2_follow:", 2, 0, true) && !apply("efx:nf:own_resolution:", 5, 0, true) && !apply("efx:nf:own_pass_page4:", 0, 0, true),
           "nothing outside the options is written");
     // (2.7.23, plugin 0.4.7) with «Detalle donde miras» on, each pass says whether it covers the area or the whole picture, the first too;
-    // kept with the area (per monitor and game), and only with a plugin that knows it. (3.0.58) A later pass's on its page
+    // kept with the area (per monitor and game), and only with a plugin that knows it. (3.1) A later pass's on its page
     if (!has("efx:nf:fov_on:")) apply("plegar:efx-fovea", 0, 0, true);
     const bool fovWasOn = row("efx:nf:fov_on:").valor;
     if (!fovWasOn) apply("efx:nf:fov_on:", 0, 0, true);

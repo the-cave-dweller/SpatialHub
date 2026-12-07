@@ -134,7 +134,7 @@ inline Image drawDot(int size, const float rgb[3], float pulse = -1.0f) {
   return im;
 }
 
-/* (3.0.58) the controller's pointer over an edge that resizes (panel_window.h arrowFor): a white double arrow with a dark rim and the
+/* (3.1) the controller's pointer over an edge that resizes (panel_window.h arrowFor): a white double arrow with a dark rim and the
    same soft shadow as drawDot, the colour's dot in its middle, the point in its middle. Rodolfo: «que haya ícono al borde para la
    redimensión en todas las direcciones, tanto para cursor de control como el otro». `axis`: 1 left-right, 2 up-down, 3 top-left to
    bottom-right, 4 top-right to bottom-left (panelwindow::Arrow); `size` as drawDot's. `accentBody`: the hub's own cursor (draw's jewel):
