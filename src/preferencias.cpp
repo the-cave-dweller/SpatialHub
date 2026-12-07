@@ -1546,6 +1546,24 @@ void filasDeLaRed(Hud::State &st, const Valores &v, std::vector<std::string> &id
     pon(n, "");
   }
 }
+/* (3.0.44) the 3D tab without the networks' lists (Rodolfo: «quita el modelo para vídeos y su sección, el de depth»): the program uses
+   the depth network there is (Depth Anything V2 small, or one already chosen, which keeps working), and while there is none, one
+   button that downloads it, the same as Complementos › Lo esencial. The lists stay in the debug view */
+void depthNetworkRows(Hud::State &st, std::vector<std::string> &ids) {
+  auto pon = [&](Hud::ItemPanel it, const std::string &id) {
+    st.items.push_back(std::move(it));
+    ids.push_back(id);
+  };
+  Hud::ItemPanel s;
+  s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("FALTA LA RED DE PROFUNDIDAD");
+  pon(s, "");
+  Hud::ItemPanel b;
+  b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Red de profundidad");
+  const bool busy = descargaEnMarcha();
+  b.nota = idioma::tr("Sin ella el vídeo normal no se puede pasar a 3D (el dividido sí) · unos 50 MB");
+  b.valorTexto = idioma::tr(busy ? "Descargando…" : "Descargar"), b.valor = !busy;
+  pon(b, "plugin:essential:depth");
+}
 /* Performance (v0.86): what the viewer tells in its `estado` (twice per second) and what nvidia-smi says of the cards.
    Since the experimental branch it goes inside Programa (Rodolfo: «mete la info de rendimiento en la casilla de programa»);
    it is filled in every second while in sight. */
@@ -10521,6 +10539,7 @@ static EssentialLive essentialLive(const plugins::Essential &e) {
   }
   return l;
 }
+static void fillTrace(const char *what);
 static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
@@ -10545,6 +10564,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
   if (g_settingsSection == settingssections::info(settingssections::Plugins).key) sp.plegable = false, sp.valor = true;
   pon(sp, sp.plegable ? "plegar:complementos" : "");
   if (!sp.valor) return;
+  fillTrace("plugins: start");
   const std::vector<plugins::Installed> inst = plugins::installed();
   const std::vector<plugins::Item> items = plugins::catalogue(inst, pluginFacts(st), plugins::choices());
   const std::string &distro = pluginactions::distroTag();
@@ -10708,6 +10728,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         note(idioma::tr("Extrajimos el modelo de DLSS de tu carpeta de Descargas; ya puedes borrar el archivo, SpatialHub conserva la extracción."));
     }
   }
+  fillTrace("plugins: essentials");
   /* ---- the plugins, by category */
   static const char *const kOrder[] = {SHP_CATEGORY_NEURAL, SHP_CATEGORY_EFFECTS, SHP_CATEGORY_UPSCALING, SHP_CATEGORY_FRAMEGEN,
                                        SHP_CATEGORY_BACKGROUNDS, SHP_CATEGORY_STORES, SHP_CATEGORY_TOOLS};
@@ -11372,6 +11393,15 @@ void pickerDemo(Hud::State &st, const std::string &phase) {
   pickerFill(st);
 }
 
+/* (3.0.44) SPATIALHUB_FILL_TRACE=1: how long each part of Ajustes takes to fill, on stderr */
+static void fillTrace(const char *what) {
+  static const bool on = std::getenv("SPATIALHUB_FILL_TRACE") != nullptr;
+  if (!on) return;
+  static auto last = std::chrono::steady_clock::now();
+  const auto now = std::chrono::steady_clock::now();
+  std::fprintf(stderr, "[fill] %-22s %7.1f ms\n", what, std::chrono::duration<double, std::milli>(now - last).count());
+  last = now;
+}
 static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   const Actualizacion act = estadoActualizacion();   /* what llenarFilas read: a file, read again */
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
@@ -11380,7 +11410,12 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   };
   /* Ajustes (formerly Programa, v0.95): at the top the performance (the 3D viewer, the network and the cards), then the
      version, the update, others and the uninstaller */
-  filasRendimiento(st, v, ids);
+  /* (3.0.44) only the rows of what is in sight: the home of tiles needs none of these (Rodolfo: «settings tab now delays to open»;
+     with Complementos built, a fill took 260–340 ms, and Ajustes fills again every second) */
+  const std::string &open = g_settingsSection;
+  const bool homeOnly = open.empty();
+  if (!homeOnly && (open == "display" || open == "offload" || open == "plugins")) filasRendimiento(st, v, ids);
+  fillTrace("cards (nvidia-smi)");
   /* (v1.18) Rodolfo: «quita del modo 2d los ajustes 3d». On a screen without 3D those only valid for the 3D do not come
      out: DLSS's depth and the HUD on the plane, VRR during the 3D, the drag limit, the layer's limit and the head
      tracking (nor, in filasRendimiento, the 3D viewer's part). The FPS box and the viewer's priority stay, as they are
@@ -11630,6 +11665,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
       }
     }
   }
+  fillTrace("offload");
   /* HEAD TRACKING (26 Nov, «manda anticipar la cabeza a Ajustes»): it came out of Experimental */
   {
     markSection(st, settingssections::Camera);
@@ -11856,6 +11892,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     pon(fo, "fondos");
   }
   markSection(st, settingssections::Interface);
+  fillTrace("monitor..interface");
   shortcutRows(st, v, ids);
   markSection(st, settingssections::Program);
   /* uninstalling goes folded, with its arrow (experimental branch): it is not one loose click away */
@@ -11867,7 +11904,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   pon(sp, "plegar:desinstalar");
   if (!sp.valor) {
     markSection(st, settingssections::Plugins);
-    complementosRows(st, ids);   /* (2.8.0) after everything else: no other row moves */
+    if (open == "plugins") complementosRows(st, ids);   /* (2.8.0) after everything else: no other row moves; (3.0.44) on its page only */
     return;
   }
   Hud::ItemPanel d;
@@ -11886,7 +11923,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   all.valorTexto = idioma::tr(g_confirmAll > ::time(nullptr) ? "¿Seguro? Pica otra vez" : "Desinstalar todo");
   pon(all, "desinstalar_todo");
   markSection(st, settingssections::Plugins);
-  complementosRows(st, ids);
+  if (open == "plugins") complementosRows(st, ids);
   return;
 }
 
@@ -11988,7 +12025,7 @@ static void threeDRows(Hud::State &st, const Valores &v, const std::vector<Juego
     app.valorTexto = idioma::tr(excluded ? "Restaurar 3D habitual" : "Mantener en 2D");
     pon(app, "full3d_app:" + st.desktop3DApp);
   }
-  if (sinRed) filasDeLaRed(st, v, ids);
+  if (sinRed) depthNetworkRows(st, ids);
   Hud::ItemPanel s;
   s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("VÍDEO");
   pon(s, "");
@@ -12042,7 +12079,6 @@ static void threeDRows(Hud::State &st, const Valores &v, const std::vector<Juego
     pon(n, "");
   }
 
-  if (!sinRed) filasDeLaRed(st, v, ids);
   auto plegable = [&](const char *rotulo, const std::string &clave, bool forzada) {
     Hud::ItemPanel sp;
     sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr(rotulo), sp.plegable = true;
@@ -12354,7 +12390,7 @@ static bool neuralHere() { return neuralViewerInstalled() || !neuralown::install
 /* whether a section's tile is shown here: «solo donde aplica». A page of its own needs rows; the others, what they open */
 static bool sectionShown(int s, const bool *hasRows) {
   /* (3.0.40) Complementos always: folded, its page has only its header, and 3.0.36 left it without a tile */
-  if (s == S::Plugins) return true;
+  if (s == S::Plugins || s == S::Offload) return true;   /* (3.0.44) their rows are only built on their pages */
   if (S::ownPage(s)) return hasRows[s];
   if (s == S::Games) return !g_sobreVideo;
   if (s == S::Neural) return plugins::neuralCardHere();
@@ -12478,7 +12514,7 @@ static void firstStepsRows(Hud::State &st, const Valores &v, const std::vector<J
   pon(head, "");
   if (!st.sin3D) {
     if (redPuesta(v).empty())
-      step(idioma::tr("Descarga la red de profundidad"), idioma::tr("Hace falta para ver en 3D los vídeos y el escritorio (unos 50 MB)."), idioma::tr("Ir a 3D"), "ajustes:ir:0");
+      step(idioma::tr("Descarga la red de profundidad"), idioma::tr("Hace falta para ver en 3D los vídeos y el escritorio (unos 50 MB)."), idioma::tr("Descargar"), "plugin:essential:depth");
     if (juegos.empty()) step(idioma::tr("Aún no hay juegos"), idioma::tr("Los de Steam y otras tiendas salen solos en Juegos."), idioma::tr("Ir a Juegos"), "ajustes:ir:1");
     step(idioma::tr("Abre un vídeo o un juego a pantalla completa"), idioma::tr("El 3D se enciende solo; el borde derecho de la pantalla abre su menú."), "", "");
   } else {
@@ -12503,8 +12539,11 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   const size_t base = st.items.size();
   g_settingsMarks = SettingsMarks{};
   g_settingsMarks.on = true;
+  fillTrace("start");
   settingsRowsAll(st, v, juegos, ids);
+  fillTrace("all rows");
   smokeRows(st, juegos, ids);
+  fillTrace("smoke");
   g_settingsMarks.on = false;
   const size_t n = st.items.size();
   std::vector<int> of(n - base, -1);
@@ -12532,7 +12571,9 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   int open = S::byKey(g_settingsSection);
   if (open >= 0 && (!S::ownPage(open) || std::find(shown.begin(), shown.end(), open) == shown.end())) g_settingsSection.clear(), open = -1;
   const Actualizacion act = estadoActualizacion();
+  fillTrace("sections");
   g_settingsNotices = settingsNotices(st, juegos, act);
+  fillTrace("notices");
   st.settingsSection = g_settingsSection;
   /* (3.0.40) on a 2D screen «Pantalla y 3D» is only «Pantalla» */
   auto sectionName = [&](int sec) { return std::string(idioma::tr(sec == S::Display && st.sin3D ? "Pantalla" : S::info(sec).name)); };
@@ -12557,6 +12598,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
       ids.push_back("ajustes:avisos");
     }
     firstStepsRows(st, v, juegos, ids);
+    fillTrace("first steps");
     for (int sec : shown) {
       Hud::ItemPanel t;
       t.tipo = Hud::ItemPanel::Mosaico, t.icon = sec;
@@ -12577,6 +12619,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
       st.items.push_back(std::move(t));
       ids.push_back(std::string("ajustes:abrir:") + S::info(sec).key);
     }
+    fillTrace("tiles");
     return;
   }
   /* a section: its rows, then the advanced ones folded */
@@ -12827,13 +12870,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
         {"hud_plano", idioma::tr("HUD"), idioma::tr(v.hudPlano ? "En el plano" : "Con relieve"), v.hudPlano, 2},
         {"rastreo", idioma::tr("Cabeza"), onOff(v.rastreo), v.rastreo, 3},
         {"fps_juego", idioma::tr("Monitor de FPS"), onOff(v.fpsJuego), v.fpsJuego, 4},
-        /* (v1.16) with a new version, like the button there was next to the cross (Rodolfo, with a photo of it and of the
-           tile: «haz que esto ocurra aqui»): «Actualizar a 1.17», and the current version in the title */
-        {"buscar_actualizacion",
-         st.actualizacion.empty() ? std::string(idioma::tr("Versión")) : idioma::trf("Versión {}", {ODYSSEYVK_VERSION}),
-         st.actualizacion.empty() ? std::string(ODYSSEYVK_VERSION) + (st.alDia ? std::string(" · ") + idioma::tr("al día") : std::string())
-                                  : idioma::trf("Actualizar a {}", {st.actualizacion}),
-         false, 5},
+        /* (3.0.44) no «Versión» tile any more (Rodolfo: «the bottom update button should not be necessary»): the version and the
+           update live in Ajustes › Programa, and a new one comes up in Ajustes' notice strip */
         {"menu_idioma", idioma::tr("Idioma"), idioma::nombre(idioma::actual()), false, 6}};
     /* (v1.18) on a screen without 3D, the 3D ones do not come out (Rodolfo: «quita del modo 2d los ajustes 3d»; before,
        they went off) and in their place goes ShaderHub's performance mode's (shaderhub.h): four are left, two on each
@@ -13019,7 +13057,7 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
 static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   llenarFilas(st, v, juegos, ids);
   if (!st.marco || st.teselas.empty()) return;
-  static const char *kEnTesela[] = {"profundidad_dlss", "fuente_profundidad", "hud_plano", "fps_juego", "rastreo", "idioma", "actualizar", "buscar_actualizacion"};
+  static const char *kEnTesela[] = {"profundidad_dlss", "fuente_profundidad", "hud_plano", "fps_juego", "rastreo", "idioma"};   /* (3.0.44) the update's row is Programa's again */
   std::vector<Hud::ItemPanel> items;
   std::vector<std::string> nids;
   for (size_t k = 0; k < st.items.size() && k < ids.size(); k++) {

@@ -306,7 +306,31 @@ inline std::string pathOf(const std::string &program) {
   return {};
 }
 /* the distribution package that owns a file: its name and upstream version, or false */
+/* (3.0.44) the package manager is asked about the same files again on every fill of Complementos (pacman -Qo/-Si took 30–130 ms each,
+   and the page took 260 ms): its answers are kept for two minutes, unless SPATIALHUB_TEST_STANDINS (tests change them on purpose) */
+inline bool askedRecently(const std::string &key, std::vector<std::string> *values, size_t n, bool store = false) {
+  static std::map<std::string, std::pair<long, std::vector<std::string>>> kept;
+  if (std::getenv("SPATIALHUB_TEST_STANDINS")) return false;
+  const long now = (long)::time(nullptr);
+  if (store) {
+    kept[key] = {now, *values};
+    return true;
+  }
+  const auto it = kept.find(key);
+  if (it == kept.end() || now - it->second.first > 120 || it->second.second.size() != n) return false;
+  *values = it->second.second;
+  return true;
+}
+inline bool packageOwnerAsked(const std::string &file, std::string *name, std::string *version);
 inline bool packageOwner(const std::string &file, std::string *name, std::string *version) {
+  std::vector<std::string> v;
+  if (askedRecently("owner " + file, &v, 3)) return *name = v[0], *version = v[1], v[2] == "1";
+  const bool ok = packageOwnerAsked(file, name, version);
+  v = {*name, *version, ok ? "1" : "0"};
+  askedRecently("owner " + file, &v, 3, true);
+  return ok;
+}
+inline bool packageOwnerAsked(const std::string &file, std::string *name, std::string *version) {
   std::string out;
   if (!pathOf("pacman").empty() && capture("LC_ALL=C pacman -Qo -- " + quote(file) + " ", &out) == 0) {
     const std::vector<std::string> w = plugins::words(out);   /* «FILE is owned by NAME VERSION» */
@@ -327,7 +351,18 @@ inline bool packageOwner(const std::string &file, std::string *name, std::string
 }
 /* (3.0.8) where the distribution's package `name` comes from: «repo» with the version its repositories have now (from the package
    manager's own lists, never the network), «foreign» (installed but in no repository: the AUR or built by hand), "" unknown */
+inline void packageSourceAsked(const std::string &name, std::string *source, std::string *repoVersion);
 inline void packageSourceOf(const std::string &name, std::string *source, std::string *repoVersion) {
+  std::vector<std::string> v;
+  if (askedRecently("source " + name, &v, 2)) {
+    *source = v[0], *repoVersion = v[1];
+    return;
+  }
+  packageSourceAsked(name, source, repoVersion);
+  v = {*source, *repoVersion};
+  askedRecently("source " + name, &v, 2, true);
+}
+inline void packageSourceAsked(const std::string &name, std::string *source, std::string *repoVersion) {
   source->clear(), repoVersion->clear();
   std::string out;
   if (!pathOf("pacman").empty()) {
@@ -405,7 +440,15 @@ inline std::string flatpakProgram() {
   return !p.empty() && (dir.empty() || p.rfind(dir + "/", 0) == 0) ? p : std::string();
 }
 /* the Flatpak `id`'s version when it is installed, else "" */
+inline std::string flatpakVersionAsked(const std::string &id);
 inline std::string flatpakVersion(const std::string &id) {
+  std::vector<std::string> v;
+  if (askedRecently("flatpak " + id, &v, 1)) return v[0];
+  v = {flatpakVersionAsked(id)};
+  askedRecently("flatpak " + id, &v, 1, true);
+  return v[0];
+}
+inline std::string flatpakVersionAsked(const std::string &id) {
   const std::string fp = flatpakProgram();
   std::string out;
   if (fp.empty() || capture(quote(fp) + " info " + quote(id) + " 2>/dev/null", &out) != 0) return {};

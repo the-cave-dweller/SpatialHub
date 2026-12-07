@@ -6448,7 +6448,15 @@ static int cmdHudSelfTest(int argc, char **argv) {
     }
     /* (3.0.30) SPATIALHUB_HUD_SETTINGS=display: that section of Ajustes open (empty or unset: its tiles) */
     if (const char *se = std::getenv("SPATIALHUB_HUD_SETTINGS")) prefs::settingsSection(se);
-    prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
+    {   /* (3.0.44) how long filling the open tab takes, and again warm (the panel fills Ajustes again every second) */
+      const auto t0 = std::chrono::steady_clock::now();
+      prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
+      const auto t1 = std::chrono::steady_clock::now();
+      prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
+      const auto t2 = std::chrono::steady_clock::now();
+      std::printf("  fill: %.1f ms, again %.1f ms\n", std::chrono::duration<double, std::milli>(t1 - t0).count(),
+                  std::chrono::duration<double, std::milli>(t2 - t1).count());
+    }
     /* (3.0.40) a plugin's tab that is not there (no plugin installed in this HOME): the first one, said, instead of a crash */
     if ((size_t)hud.state().pestana >= hud.state().pestanas.size() ||
         (hud.state().pestana > 0 && hud.state().pestanas[(size_t)hud.state().pestana].empty())) {
