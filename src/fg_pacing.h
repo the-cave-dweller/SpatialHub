@@ -596,6 +596,193 @@ inline std::vector<Slot> carry(const std::vector<Slot> &old, double now, double 
   return kept;
 }
 
+/* ---- (3.0.12) ADAPTIVE: the multiplier picked per moment to reach a target rate ----
+   Rodolfo asked to learn from lsfg-vk-experimental's adaptive scheduler (eugeniosegala/lsfg-vk-experimental, commit 93323a4,
+   «refactor: extract deterministic adaptive scheduler»). Only its ideas were taken (it is GPL-3.0): docs/WEFT-ADAPTIVE.md says
+   which and why. The «Adaptativo» output target: the user's multiplier is the ceiling, the target is the screen's refresh (or
+   a rate given), and each real frame's batch gets as many generated frames as that moment needs. A pure policy: every moment
+   comes in through taken(), nothing reads a clock, so a recorded trace replays the same decisions (weft_test adaptive).
+     - Warm-up: after opening and after a long discontinuity (kPause: a menu, a focus change, a loading screen) the first
+       kWarm real frames are shown as they are. Weft keeps analysing them, so its history is whole again before anything is
+       generated from it, and the rate is learnt anew (the old one belongs to another scene). After a discontinuity the
+       multiplier starts again from real frames and ramps up: the conservative recovery.
+     - The rate: the mean of the last kN intervals that look like the source's own. An interval under kBurst of it is a
+       fast-present burst (frames the game had queued, a capture catching up): not a rate, and nothing is generated between
+       two frames a millisecond apart. One over kHitch of it and under kPause is a hitch: the frame after it is shown real
+       (generating across 150 ms of motion makes mostly wrong pictures), the multiplier is kept and the next frame resumes
+       it: the short recovery. kRelearn such intervals in a row are not hitches but a new rate, which is learnt again.
+     - The multiplier: real frames only when the source already reaches the target (with a hysteresis band); in FIFO and just
+       in time, when the refresh is near a whole multiple of the source (kSmooth), that multiple («smooth cadence»: every
+       frame its own refresh, the real ones shown as real); otherwise the least that reaches the target, never more pictures
+       than the refresh holds and never over the ceiling. In Mailbox (real × N, uncapped) the least that reaches the target.
+       A new choice is validated over kValidateUp (going up, one step at a time: a ramp) or kValidateDown frames.
+     - Load probes: a step up costs GPU time, and on the game's own card it can take real frames away from it. If within
+       kProbe seconds of a step up the source fell by more than kProbeDrop, the step is undone and no step up is tried for
+       kCooldown seconds. */
+struct Adaptive {
+  static constexpr int kN = 16, kWarm = 3, kRelearn = 4, kValidateUp = 8, kValidateDown = 4, kShare = 1024;
+  static constexpr double kPause = 0.25, kHitch = 2.5, kBurst = 0.35, kAbove = 0.97, kBelow = 0.92, kSmooth = 0.06;
+  static constexpr double kProbe = 1.0, kProbeDrop = 0.08, kCooldown = 10.0, kShareSeconds = 2.0;
+
+  /* everything learnt is forgotten; what configure() said stays */
+  void reset() {
+    const double t = target, r = refresh;
+    const int c = ceiling;
+    const Present p = present;
+    *this = Adaptive();
+    target = t, refresh = r, ceiling = c, present = p;
+  }
+  /* the target rate (the refresh if 0), the user's multiplier as the ceiling, how the viewer presents, the screen's refresh */
+  void configure(double targetHz, int ceilingMult, Present how, double refreshHz) {
+    refresh = refreshHz > 1.0 ? refreshHz : 60.0;
+    target = targetHz > 1.0 ? targetHz : refresh;
+    ceiling = std::max(1, std::min(kWeftMost, ceilingMult));
+    present = how;
+    if (validated > ceiling) validated = ceiling;
+  }
+
+  /* a distinct real frame at `now`: how many frames to generate in the batch it closes (0 = shown real) */
+  int taken(double now) {
+    const int n = std::max(0, std::min(ceiling - 1, decide(now)));
+    shares[shareHead] = {now, n}, shareHead = (shareHead + 1) % kShare, shareCount = std::min(shareCount + 1, kShare);
+    return n;
+  }
+  /* the generated frames' share of what was decided over the last kShareSeconds (0..1) */
+  double share() const {
+    if (shareCount == 0) return 0.0;
+    const double newest = shares[(shareHead + kShare - 1) % kShare].at;
+    long made = 0, real = 0;
+    for (int i = 0; i < shareCount; i++) {
+      const Decision &d = shares[(shareHead + kShare - 1 - i) % kShare];
+      if (newest - d.at > kShareSeconds) break;
+      made += d.count, real++;
+    }
+    return made + real > 0 ? (double)made / (double)(made + real) : 0.0;
+  }
+  int multiplier() const { return validated; }
+  double nativeRate() const { return estimate > 0.0 ? 1.0 / estimate : 0.0; }
+  const char *why() const { return reason; }
+
+  long switches = 0, hitches = 0, warmups = 0, rejectedProbes = 0, bursts = 0;
+
+private:
+  struct Decision {
+    double at = 0.0;
+    int count = 0;
+  };
+  int decide(double now) {
+    const double dt = last >= 0.0 ? now - last : -1.0;
+    last = now;
+    if (dt < 0.0 || dt >= kPause) {   /* opened, or a long discontinuity: warm up again and learn the rate anew */
+      count = head = 0, estimate = 0.0, warm = kWarm - 1, odd = oddKind = cand = candFrames = 0, probeUntil = -1.0, count2 = head2 = 0, checking = false;
+      validated = 1;
+      warmups++;
+      reason = dt < 0.0 ? "warm-up (opened)" : "warm-up (after a pause)";
+      return 0;
+    }
+    /* a hitch or a burst, against the rate known */
+    if (estimate > 0.0 && (dt > kHitch * estimate || dt < kBurst * estimate)) {
+      const int kind = dt > kHitch * estimate ? 1 : 2;
+      odd = kind == oddKind ? odd + 1 : 1, oddKind = kind;
+      if (odd < kRelearn) {
+        if (kind == 1) hitches++, reason = "hitch: shown real, multiplier kept";
+        else bursts++, reason = "fast-present burst: shown real, not a rate";
+        return 0;
+      }
+      count = head = 0, estimate = 0.0, odd = oddKind = 0;   /* not odd any more: the source changed its rate */
+    } else {
+      odd = oddKind = 0;
+    }
+    push(dt);
+    if (warm > 0) {
+      warm--;
+      reason = "warm-up";
+      return 0;
+    }
+    if (count < 2) {
+      reason = "learning the rate";
+      return validated > 1 ? validated - 1 : 0;
+    }
+    const double native = 1.0 / estimate;
+    /* a step up being probed: did it cost the source its frames? */
+    if (probeUntil > 0.0 && !checking) {
+      if (count2 >= 6 && recentRate() < probeRate * (1.0 - kProbeDrop)) {
+        validated = probeFrom, rejectedProbes++, switches++, cooldownUntil = now + kCooldown, cand = candFrames = 0;
+        checking = true, probeUntil = now + kProbe, head2 = count2 = 0;
+        reason = "load probe rejected: the source lost frames to the step up";
+        return validated - 1;
+      }
+      if (now >= probeUntil) probeUntil = -1.0;
+    } else if (probeUntil > 0.0) {
+      /* back on the step before: if the source does not come back up there, it was the scene that slowed, not the step, and the
+         cool-down is lifted (a game whose rate falls by itself must not be held under its target for kCooldown seconds) */
+      if (count2 >= 6) {
+        if (recentRate() < probeRate * (1.0 - 0.5 * kProbeDrop)) cooldownUntil = -1.0, rejectedProbes--, reason = "probe cleared: the scene slowed, not the step";
+        probeUntil = -1.0, checking = false;
+      } else if (now >= probeUntil) {
+        probeUntil = -1.0, checking = false;
+      }
+    }
+    const int want = wanted(native);
+    if (want == validated) {
+      cand = candFrames = 0;
+      reason = validated == 1 ? "real only: the source reaches the target" : "steady";
+      return validated - 1;
+    }
+    candFrames = want == cand ? candFrames + 1 : 1, cand = want;
+    const bool up = want > validated;
+    if (up && now < cooldownUntil) {
+      reason = "step up held: cooling down after a rejected probe";
+      return validated - 1;
+    }
+    if (candFrames < (up ? kValidateUp : kValidateDown)) {
+      reason = up ? "validating a step up" : "validating a step down";
+      return validated - 1;
+    }
+    const int from = validated;
+    validated = up ? validated + 1 : want;   /* up one step at a time: a ramp */
+    switches++, cand = candFrames = 0;
+    if (up) probeFrom = from, probeRate = native, probeUntil = now + kProbe, head2 = count2 = 0;
+    reason = up ? "stepped up" : "stepped down";
+    return validated - 1;
+  }
+  /* the multiplier this rate asks for, with the hysteresis of the one now */
+  int wanted(double native) const {
+    if (native >= target * (validated == 1 ? kBelow : kAbove)) return 1;
+    const bool fifo = present == Present::Fifo;
+    if (fifo) {   /* smooth cadence: a whole multiple of the source on the refresh */
+      const double ratio = refresh / native;
+      const int k = (int)std::lround(ratio);
+      if (k >= 2 && k <= ceiling && std::fabs(ratio - (double)k) <= kSmooth * (double)k) return k;
+    }
+    int m = (int)std::ceil(target / native - 0.02);
+    return std::max(1, std::min(ceiling, m));
+  }
+  void push(double dt) {
+    ring[head] = dt, head = (head + 1) % kN, count = std::min(count + 1, kN);
+    double sum = 0.0;
+    for (int i = 0; i < count; i++) sum += ring[i];
+    estimate = sum / (double)count;
+    if (probeUntil > 0.0) recent[head2] = dt, head2 = (head2 + 1) % 8, count2 = std::min(count2 + 1, 8);
+  }
+  /* the rate over the intervals since the step up being probed */
+  double recentRate() const {
+    double sum = 0.0;
+    for (int i = 0; i < count2; i++) sum += recent[i];
+    return sum > 0.0 ? (double)count2 / sum : probeRate;
+  }
+  double target = 60.0, refresh = 60.0;
+  int ceiling = 2;
+  Present present = Present::Fifo;
+  double ring[kN] = {}, recent[8] = {};
+  int head = 0, count = 0, head2 = 0, count2 = 0, warm = 0, odd = 0, oddKind = 0, cand = 0, candFrames = 0, validated = 1, probeFrom = 1;
+  bool checking = false;   /* a probe was undone and the source is being watched on the step before */
+  double last = -1.0, estimate = 0.0, probeRate = 0.0, probeUntil = -1.0, cooldownUntil = -1.0;
+  Decision shares[kShare] = {};
+  int shareHead = 0, shareCount = 0;
+  const char *reason = "not started";
+};
+
 /* ---- (2.6.17) what the viewer's own generation does over what is under it: the one decision the viewer follows every 2 s ----
    Over a video, the videos' settings (serve.conf: `fg_video_activo`, `fg_video`, `fg_video_modelo`, `fg_video_presentacion`,
    `fg_video_objetivo`), unless Movie Mode is on; over a game, only Weft, and only if it is that game's model and is on there
@@ -608,7 +795,10 @@ struct RouteChoice {
   int multiplier = 2;
   bool weft = false;        /* the engine: Weft, or MAKO FG's host (videos only) */
   bool mailbox = false, justInTime = false;
-  int target = 0;           /* 0 the multiplier · 1 the screen's refresh · 2 half of it */
+  int target = 0;           /* 0 the multiplier · 1 the screen's refresh · 2 half of it · 3 (3.0.12) adaptive (Adaptive) */
+  /* (3.0.12) the way of presenting came from the defaults (just in time, the first time: fg_defaults.h), not from a choice. Where
+     just in time does not apply by default (a CRT, filled to its refresh, and ShaderBeam, with its own rule) it is plain FIFO */
+  bool presentByDefault = false;
 };
 struct RouteInput {
   bool overGame = false;    /* a game is under the viewer */
@@ -629,6 +819,7 @@ struct Route {
   int every = 1;
   int present = 0;          /* how the viewer presents Weft's frames: 0 FIFO · 1 Mailbox · 2 FIFO just in time */
   bool capped = false;      /* (2.7.5) the multiplier reaches the refresh: filling to it instead (capped) */
+  bool adaptive = false;    /* (3.0.12) the multiplier is the ceiling, and each batch's count is Adaptive's */
 };
 
 /* (2.7.5) THE MULTIPLIER CAPPED AT THE REFRESH. Rodolfo: «put effort to try getting framegen x6 on Weft». x5 and x6 are for a
@@ -678,11 +869,14 @@ inline Route route(const RouteInput &in) {
     if (in.game.weft && in.game.on)
       r.multiplier = in.game.multiplier, r.weft = true, mailbox = in.game.mailbox, justInTime = in.game.justInTime, target = in.game.target, r.overGame = true;
   }
-  r.fill = r.weft && (in.crt || target != 0) && !in.beam;
+  /* (3.0.12) adaptive: batches whose count Adaptive picks; on a CRT it fills to the refresh like any other target */
+  r.adaptive = r.weft && r.multiplier && target == 3 && !in.crt && !in.beam;
+  r.fill = r.weft && (in.crt || (target != 0 && target != 3)) && !in.beam;
   r.every = !in.crt && target == 2 ? 2 : 1;
+  if ((in.overGame ? in.game.presentByDefault : in.video.presentByDefault) && (in.crt || in.beam)) justInTime = false, mailbox = false;
   /* (2.7.5) capped at the refresh in FIFO and just in time; Mailbox, chosen for the latency, goes past it (capped(), above) */
   const bool wantsMailbox = mailbox && !justInTime;
-  if (r.weft && r.multiplier && !r.fill && !in.beam && !wantsMailbox && capped(in.realFps, r.multiplier, in.hz, in.capped)) r.fill = r.capped = true, r.every = 1;
+  if (r.weft && r.multiplier && !r.fill && !r.adaptive && !in.beam && !wantsMailbox && capped(in.realFps, r.multiplier, in.hz, in.capped)) r.fill = r.capped = true, r.every = 1;
   /* a CRT and ShaderBeam, in FIFO (a frame out of its refresh is judder), plain or just in time: Mailbox is not for them */
   r.present = !r.multiplier || !r.weft ? 0 : justInTime ? 2 : mailbox && !r.fill ? 1 : 0;
   return r;

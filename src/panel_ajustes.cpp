@@ -11,6 +11,7 @@
 #include "marca.h"
 #include "mako_offer.h"   /* (1.98) the offer of MAKO FG the first time */
 #include "full3d_hint.h"  /* (2.2) and the hint inviting to try Full 3D mode */
+#include "bug_tab_hint.h"  /* (3.0.14) and the line saying where the tucked bug report button went */
 
 #include "ircam.h"
 #include "lens.h"
@@ -43,6 +44,7 @@
 #include "idioma.h"
 #include "neural_viewer_host.h"
 #include "wm.h"
+#include "weft_migration.h"
 #ifdef HAVE_WAYLAND_WM
 #include "kde_corners.h"
 #include "overlay.h"
@@ -897,6 +899,8 @@ int cmdAjustes(int argc, char **argv) {
   /* (2.2) the hint inviting to try Full 3D mode (full3d_hint.h), on the desktop too: it waits for the MAKO FG offer, if that one is up */
   bool full3dHintDue = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && full3dhint::due();
   bool full3dHintMarked = false;
+  st.errorTabHint = st.marco && bugtabhint::due();   /* (3.0.14) */
+  bool errorTabHintMarked = false;
   long makoAsked = 0;        /* when its button started the installation */
   double sessionLooked = -10.0;   /* (2.0) when the session was last looked at, and whether one wants the camera (Full 3D mode too) */
   bool viewerComing = false;
@@ -2797,6 +2801,13 @@ int cmdAjustes(int argc, char **argv) {
       st.full3dHint = true;
       repintar = true;
     }
+    /* (3.0.14) the tucked bug report button's line: seen = painted, then noted and not shown again (it fades by itself) */
+    if (st.errorTabHint && !errorTabHintMarked && ov.hud().errorTabHintShown()) {
+      errorTabHintMarked = true;
+      bugtabhint::markShown();
+      std::printf("[ajustes] bug report tab hint shown; noted in %s\n", bugtabhint::markPath().c_str());
+      std::fflush(stdout);
+    }
     if (st.full3dHint && !full3dHintMarked && ov.hud().full3dHintShown()) {
       full3dHintMarked = true;
       full3dhint::markShown();
@@ -3129,6 +3140,8 @@ int cmdAjustes(int argc, char **argv) {
     const double displayCheck = reloj();
     if (prefs::updateRecenterNotice(st.pie, displayCheck)) repintar = true;
     if (prefs::conflictNotice(st.pie)) repintar = true;   /* (3.0.6) once, for a file with options that break each other */
+    /* (3.0.12) once, after every game was moved to Weft (weft_migration.h) */
+    if (weftmigration::notice()) st.pie = idioma::tr("Todos los juegos usan ahora Weft para generar cuadros"), repintar = true;
     if (displayCheck - displayModesCheckedAt >= 0.5) {
       displayModesCheckedAt = displayCheck;
       if (ov.modes() != st.modes) rellenar(), repintar = true;

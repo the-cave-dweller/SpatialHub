@@ -148,6 +148,8 @@ struct Perfil {
 };
 /* a game's profile by its executable («Raji-Win64-Shipping.exe»): the first one whose active_in names it */
 Perfil leer(const std::string &exe);
+/* (3.0.12) every executable a profile names (its active_in), each once: for the one-time move of every game to Weft */
+std::vector<std::string> juegosConPerfil();
 /* sets those keys (MAKO key → its value already in TOML: «true», «3», «0.85», «'NVIDIA GeForce RTX 5080'») in the game's
    profile, or in a new one «OdysseyVK · exe»; an empty value removes the key (empty `gpu`: the game's card). False (and
    `err`) if it could not or it does not validate */

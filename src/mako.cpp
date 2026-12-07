@@ -580,6 +580,15 @@ Perfil leer(const std::string &exe) {
   return p;
 }
 
+std::vector<std::string> juegosConPerfil() {
+  std::vector<std::string> out, lineas;
+  if (!leerLineas(lineas)) return out;
+  for (const Bloque &b : bloques(lineas))
+    for (const std::string &j : b.juegos)
+      if (!j.empty() && std::find(out.begin(), out.end(), j) == out.end()) out.push_back(j);
+  return out;
+}
+
 bool fijar(const std::string &exe, const std::map<std::string, std::string> &claves, std::string *err) {
   if (exe.empty()) {
     if (err) *err = "no se sabe el ejecutable del juego";

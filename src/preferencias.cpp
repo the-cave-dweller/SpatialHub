@@ -41,6 +41,7 @@
 #include "fg_memory.h"
 #include "option_conflicts_state.h"   /* (3.0.6) options that break each other */
 #include "fg_pacing.h"
+#include "fg_defaults.h"   /* (3.0.12) the frame generation by default */
 #include "handover.h"
 #include "aspect.h"      /* (v1.57) the shape on a 4:3 monitor */
 
@@ -53,6 +54,8 @@ extern char **environ;
 #include "screensavers.h" /* (1.98) */
 #include "service.h"   /* (v1.95) the service under any init system */
 #include "informe.h"   /* (v1.18) the bug report for GitHub */
+#include "report_capture.h"   /* (3.0.14) and its game capture */
+#include "wheel_pulse.h"   /* (3.0.14) the controller wheel's pulse, its switch in Ajustes */
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
 #include "entorno.h"     /* (2.0) where Full 3D mode can be done */
 #include "pantallas.h"   /* (v1.18) the connected screens and which one does 3D */
@@ -2046,6 +2049,12 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
 /* (3.0.6) `loaded` and `now`: the game's pairs (option_conflicts.h); without them, those of the executable's frame generation */
 void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const std::string &deJuego,
                      const optconflict::State *loaded = nullptr, const optconflict::State *now = nullptr);
+/* (3.0.12) a game's frame-generation model (its own or the games' default) and, with Weft, Weft's rows */
+static void filasModeloJuego(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const optconflict::State *loaded,
+                             const optconflict::State *now);
+static bool aplicarFgJuego(const std::string &what, int sub, const std::vector<Juego> &juegos, std::string *aviso);
+static std::string fgScreenKey();
+static std::string fgModelName(fgdefaults::Model m, bool full);
 /* (2.6.25) see preferencias.h. A second card named by hand with Neural Forge's trial left on (what `nf_offload = 1` always
    wrote) is Automatic where the layer has the trial, as it does the same there; without the trial it is the round trip */
 int nfSecondCardOption(const launchdecision::NfInput &in) {
@@ -2262,6 +2271,10 @@ bool g_integDetectado = false;   /* «Detectar» was already clicked: the list o
 bool g_informe = false;
 informe::Datos g_informeDatos;
 std::string g_informeDiag;
+/* (3.0.14) the game capture (report_capture.h): run apart by `spatialhub report capture --out PATH` (it waits a second on the game and
+   a few on eu-stack: not in the panel's thread); its file once written, and when it was asked for */
+std::string g_captureAsked, g_captureFile;
+long g_captureSince = 0;
 /* (v1.18) going back to an earlier version from that page: two clicks in a row, like the uninstaller */
 int g_volverCual = 0;
 long g_volverHasta = 0;
@@ -3017,7 +3030,9 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
 
   /* (v1.18) THIS game's frame generation: its MAKO profile, by its executable (the one the viewer noted on seeing it, or
      the one in Neural Forge's list) */
-  if (!jid.empty() && mako::instalado()) {
+  /* (3.0.12) with or without MAKO: Weft needs nothing in the game. Its model first (the games' default, Weft, MAKO FG or LSFG),
+     then the chosen one's rows */
+  if (!jid.empty()) {
     Hud::ItemPanel sfg;
     sfg.tipo = Hud::ItemPanel::Seccion, sfg.rotulo = idioma::tr("GENERACIÓN DE CUADROS");
     pon(sfg, "");
@@ -3025,13 +3040,14 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     Hud::ItemPanel ne;
     ne.tipo = Hud::ItemPanel::Nota;
     if (exe.empty()) {
-      ne.rotulo = idioma::tr("Ábrelo una vez con el 3D para saber su ejecutable (el perfil de MAKO va por él).");
+      ne.rotulo = idioma::tr("Ábrelo una vez con el 3D para saber su ejecutable (su generación de cuadros va por él).");
       pon(ne, "");
     } else {
       /* (v1.25) with gamescope MAKO only comes in with the generation on: it is said */
-      ne.rotulo = exe + (val("gamescope") != "1" ? std::string() : " · " + std::string(idioma::tr("con gamescope, MAKO solo entra en el juego con la generación encendida")));
+      ne.rotulo = exe + (val("gamescope") != "1" || !mako::instalado() ? std::string() : " · " + std::string(idioma::tr("con gamescope, MAKO solo entra en el juego con la generación encendida")));
       pon(ne, "");
-      filasPerfilMako(st, ids, exe, jid, &confLoaded, &confNow);
+      filasModeloJuego(st, ids, exe, &confLoaded, &confNow);
+      if (mako::instalado() && !weftprofile::rules(weftprofile::of(exe, fgScreenKey()))) filasPerfilMako(st, ids, exe, jid, &confLoaded, &confNow);
     }
   }
   /* (v1.18) the game's card, with the 3D monitor on another one (Rodolfo: «haz una opcion de offload con el monitor
@@ -4151,7 +4167,7 @@ JuegoFg juegoFg() {
 int fgVideoMasAlto() {
   const auto sc = ajuste::leerServeConf();
   const auto vm = sc.find("fg_video_modelo");
-  return vm != sc.end() && vm->second == "weft" ? fgpacing::kWeftMost : 4;
+  return vm == sc.end() || vm->second != "mako" ? fgpacing::kWeftMost : 4;   /* (3.0.12) «Automático» or nothing said: Weft */
 }
 int fgVideoMultiplicador() {
   const auto sc = ajuste::leerServeConf();
@@ -4177,6 +4193,120 @@ std::string notaFg() {
   const mako::Perfil p = mako::leer(j.exe);
   if (!p.existe || !p.puesta) return idioma::tr("Apagada");
   return "X" + std::to_string(p.multiplicador);
+}
+
+/* (3.0.12) a game's frame-generation model on its page: «Por defecto» (it follows «Juegos (por defecto)»: no line of its own),
+   Weft, MAKO FG or LSFG, by their full names; with Weft, its power and multiplier, presentation and target, as the right edge's
+   menu has them. A choice of its own says «propio»; «Por defecto» is going back to the default */
+static void filasModeloJuego(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const optconflict::State *loaded,
+                             const optconflict::State *now) {
+  (void)loaded;
+  auto pon = [&](Hud::ItemPanel it, const std::string &id) {
+    st.items.push_back(std::move(it));
+    ids.push_back(id);
+  };
+  const std::string screen = fgScreenKey();
+  const weftprofile::Game w = weftprofile::of(exe, screen);
+  const fgdefaults::Scope d = fgdefaults::of(false, screen);
+  const mako::Perfil p = mako::instalado() ? mako::leer(exe) : mako::Perfil{};
+  Hud::ItemPanel model;
+  model.tipo = Hud::ItemPanel::Desplegable, model.rotulo = idioma::tr("Modelo");
+  model.opciones = {idioma::trf("Por defecto · {}", {fgModelName(d.model, false)}), fgModelName(fgdefaults::Model::Weft, true),
+                    fgModelName(fgdefaults::Model::Mako, true), fgModelName(fgdefaults::Model::Lsfg, true)};
+  model.elegido = !w.stored ? 0 : w.selected ? 1 : p.modelo == "lossless-scaling" ? 3 : 2;
+  model.valorTexto = model.opciones[(size_t)model.elegido];
+  model.nota = w.stored ? idioma::tr("propio · «Por defecto» vuelve a lo de todos los juegos") : idioma::tr("sigue a «Juegos (por defecto)»");
+  model.ayuda = idioma::tr("Weft (generación de cuadros de SpatialHub) es el recomendado: genera en el visor, en vivo, sin tocar el juego. MAKO FG y LSFG generan dentro del juego con la capa de MAKO y valen al volver a abrirlo.");
+  model.estadosOpc = {0, 0, 0, 0};
+  optconflict::State other = now ? *now : optconflict::State();
+  other.set(optconflict::kWeftModel, false);
+  model.ayudas.assign(4, "");
+  if (!(mako::instalado() && mako::generadorInstalado())) model.estadosOpc[2] = 2, model.ayudas[2] = idioma::tr("hace falta MAKO FG, que no está instalado");
+  else if (const std::string why = conflictWhy(other, optconflict::kMakoFg); !why.empty()) model.estadosOpc[2] = 2, model.ayudas[2] = why;
+  if (!(mako::instalado() && !mako::dllLossless().empty())) model.estadosOpc[3] = 2, model.ayudas[3] = idioma::tr("hace falta Lossless Scaling en Steam y MAKO");
+  else if (const std::string why = conflictWhy(other, optconflict::kLsfg); !why.empty()) model.estadosOpc[3] = 2, model.ayudas[3] = why;
+  pon(model, "fgw:model:" + exe);
+  if (!weftprofile::rules(w)) return;
+  Hud::ItemPanel o;
+  o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Generación de cuadros"), o.power = true;
+  o.opciones = {"", "x2", "x3", "x4", "x5", "x6"};
+  o.valor = w.on, o.elegido = std::clamp(w.multiplier - 1, 1, fgpacing::kWeftMost - 1);
+  o.ayudas = {idioma::tr("Enciende o apaga la generación sin perder el multiplicador elegido. Elegir un multiplicador también la enciende.")};
+  pon(o, "fgw:mult:" + exe);
+  Hud::ItemPanel pr;
+  pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = idioma::tr("Presentación"), pr.opciones = {"FIFO", idioma::tr("Justo a tiempo"), "Mailbox"};
+  pr.elegido = w.justInTime ? 1 : w.mailbox ? 2 : 0;
+  if (const std::string why = conflictWhy(now ? *now : optconflict::State(), optconflict::kWeftMailbox); !why.empty() && !w.mailbox)
+    pr.estadosOpc = {0, 0, 2}, pr.ayudas = {"", "", why};
+  pon(pr, "fgw:present:" + exe);
+  Hud::ItemPanel tg;
+  tg.tipo = Hud::ItemPanel::Opciones, tg.rotulo = idioma::tr("Ritmo de salida");
+  tg.opciones = {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2", idioma::tr("Adaptativo")};
+  tg.elegido = w.target;
+  pon(tg, "fgw:target:" + exe);
+}
+
+/* (3.0.12) «fgw:model|mult|present|target:exe» */
+static bool aplicarFgJuego(const std::string &what, int sub, const std::vector<Juego> &juegos, std::string *aviso) {
+  const size_t colon = what.find(':');
+  if (colon == std::string::npos) return false;
+  const std::string que = what.substr(0, colon), exe = what.substr(colon + 1);
+  if (exe.empty()) return false;
+  weftprofile::Game w = weftprofile::of(exe, fgScreenKey());
+  std::string said;
+  bool lines = false;
+  if (que == "model") {
+    if (sub == 0) {
+      if (!weftprofile::forget(exe)) return aviso && (*aviso = idioma::trf("no se pudo guardar: {}", {weftprofile::path()}), true);
+      if (aviso) *aviso = idioma::tr("Este juego sigue ahora a «Juegos (por defecto)»");
+      integ::aplicar(idsDe(juegos), true);
+      return true;
+    }
+    if (sub == 1) {
+      w.selected = true;
+      std::string err;
+      if (const mako::Perfil p = mako::instalado() ? mako::leer(exe) : mako::Perfil{}; p.existe && p.puesta) mako::fijar(exe, {{"frame_generation_enabled", "false"}}, &err);
+      said = "Weft";
+    } else if (sub == 2 || sub == 3) {
+      if (!mako::instalado() || (sub == 2 ? !mako::generadorInstalado() : mako::dllLossless().empty())) return false;
+      w.selected = false;
+      std::string err;
+      if (!mako::fijar(exe, {{"frame_generation_model", sub == 3 ? "'lossless-scaling'" : "'mako-fg'"}}, &err)) {
+        if (aviso) *aviso = err;
+        return true;
+      }
+      said = sub == 3 ? "LSFG" : "MAKO FG";
+    } else {
+      return false;
+    }
+    lines = true;
+  } else if (que == "mult") {
+    if (sub == 0) w.on = !w.on;
+    else if (sub >= 1 && sub <= fgpacing::kWeftMost - 1) w.on = true, w.multiplier = sub + 1;
+    else return false;
+    said = w.on ? "x" + std::to_string(w.multiplier) : std::string("x0");
+  } else if (que == "present") {
+    if (sub < 0 || sub > 2) return false;
+    if (sub == 2 && !w.mailbox) {
+      const integ::Estado e = integ::cargar();
+      optconflict::State s = g_integJuego.empty() ? optconflict::State() : optconflict::gameState(e, g_integJuego);
+      if (const std::string why = conflictWhy(s, optconflict::kWeftMailbox); !why.empty()) return aviso && (*aviso = why, true);
+    }
+    w.justInTime = sub == 1, w.mailbox = sub == 2, w.presentDefault = false;
+    said = sub == 1 ? idioma::tr("Justo a tiempo") : sub == 2 ? "Mailbox" : "FIFO";
+  } else if (que == "target") {
+    if (sub < 0 || sub > 3) return false;
+    w.target = sub;
+    said = sub == 3 ? idioma::tr("Adaptativo") : idioma::tr(sub == 0 ? "Multiplicador" : "Refresco") + std::string(sub == 2 ? " / 2" : "");
+  } else {
+    return false;
+  }
+  if (!weftprofile::store(exe, w)) return aviso && (*aviso = idioma::trf("no se pudo guardar: {}", {weftprofile::path()}), true);
+  std::printf("[weft] %s · from the panel: %s (its own line, %s)\n", exe.c_str(), que.c_str(), weftprofile::path().c_str());
+  std::fflush(stdout);
+  if (lines) integ::aplicar(idsDe(juegos), true);   /* MAKO in or out of the game's launch line */
+  if (aviso) *aviso = idioma::trf("{}: propio de este juego", {said});
+  return true;
 }
 
 /* (v1.18) the rows of a game's MAKO profile (by its executable): those of the FG tab (the running one, ids «fg:what») and
@@ -4521,11 +4651,170 @@ static void filasFg(Hud::State &st, std::vector<std::string> &ids) {
   appendMakoRemovalButtons(st, ids, hayMako, hayPropio);
 }
 
+/* (3.0.12) the models by their full names: the short one where room is tight, the full one in lists and help lines */
+static std::string fgModelName(fgdefaults::Model m, bool full) {
+  switch (m) {
+    case fgdefaults::Model::Auto: return std::string(idioma::tr("Automático")) + " (Weft)";
+    case fgdefaults::Model::Weft: return full ? std::string("Weft (") + idioma::tr("generación de cuadros de SpatialHub") + ")" : std::string("Weft");
+    case fgdefaults::Model::Mako: return full ? std::string("MAKO FG (") + idioma::tr("generación de cuadros de MAKO Renderer") + ")" : std::string("MAKO FG");
+    case fgdefaults::Model::Lsfg: return full ? std::string("LSFG (Lossless Scaling Frame Generation)") : std::string("LSFG");
+  }
+  return {};
+}
+static std::string fgScreenKey();
+static std::string fgScreenName();
+
+/* (3.0.12) «Juegos (por defecto)» and «Vídeos (por defecto)» (fg_defaults.h): what a game or a video with no choice of its own
+   follows, live. Rodolfo: «que FG deje editarse para seleccionar el por defecto o preferencias default de juego o video» */
+static void filasFgPorDefecto(Hud::State &st, std::vector<std::string> &ids) {
+  auto pon = [&](Hud::ItemPanel it, const std::string &id) {
+    st.items.push_back(std::move(it));
+    ids.push_back(id);
+  };
+  const std::string screen = fgScreenKey();
+  const bool makoFg = mako::instalado() && mako::generadorInstalado(), lsfg = mako::instalado() && !mako::dllLossless().empty();
+  Hud::ItemPanel sec;
+  sec.tipo = Hud::ItemPanel::Seccion, sec.rotulo = idioma::tr("GENERACIÓN DE CUADROS · POR DEFECTO");
+  pon(sec, "");
+  Hud::ItemPanel intro;
+  intro.tipo = Hud::ItemPanel::Nota;
+  intro.rotulo = idioma::trf("Lo que siguen en vivo los juegos y los vídeos sin elección propia. La presentación y el ritmo son de esta pantalla ({}).", {fgScreenName()});
+  pon(intro, "");
+  auto scopeRows = [&](bool videos) {
+    Hud::ItemPanel head;
+    head.tipo = Hud::ItemPanel::Nota, head.rotulo = idioma::tr(videos ? "Vídeos (por defecto)" : "Juegos (por defecto)");
+    pon(head, "");
+    const std::string pre = videos ? "fgdef:videos:" : "fgdef:games:";
+    fgdefaults::Scope d = fgdefaults::of(videos, screen);
+    const auto sc = ajuste::leerServeConf();
+    if (videos) {   /* the videos' model, power and multiplier are serve.conf's, as the right edge's menu writes them */
+      const auto vm = sc.find("fg_video_modelo");
+      d.model = vm == sc.end() || vm->second == "auto" ? fgdefaults::Model::Auto : vm->second == "weft" ? fgdefaults::Model::Weft : fgdefaults::Model::Mako;
+      if (!d.screenOwn) {
+        const auto vp = sc.find("fg_video_presentacion"), vo = sc.find("fg_video_objetivo");
+        d.present = vp == sc.end() ? 2 : vp->second == "justo" ? 2 : vp->second == "mailbox" ? 1 : 0;
+        d.target = vo == sc.end() ? 0 : vo->second == "refresco" ? 1 : vo->second == "mitad" ? 2 : vo->second == "adaptativo" ? 3 : 0;
+      }
+    }
+    Hud::ItemPanel model;
+    model.tipo = Hud::ItemPanel::Desplegable, model.rotulo = idioma::tr("Modelo");
+    for (fgdefaults::Model m : {fgdefaults::Model::Auto, fgdefaults::Model::Weft, fgdefaults::Model::Mako, fgdefaults::Model::Lsfg})
+      if (!(videos && m == fgdefaults::Model::Lsfg)) model.opciones.push_back(fgModelName(m, true));
+    model.elegido = (int)d.model, model.valorTexto = model.opciones[(size_t)model.elegido];
+    model.ayuda = idioma::tr("Automático elige el generador por ti: hoy es Weft (generación de cuadros de SpatialHub), el recomendado. MAKO FG y LSFG van dentro del juego, con la capa de MAKO, y valen al volver a abrirlo.");
+    model.estadosOpc.assign(model.opciones.size(), 0);
+    if (!makoFg) model.estadosOpc[2] = 2;
+    if (!videos && !lsfg) model.estadosOpc[3] = 2;
+    pon(model, pre + "model");
+    const bool weft = fgdefaults::weftModel(d.model);
+    if (videos) {   /* the videos' power and multiplier: «Activar en vídeos», as before */
+      Hud::ItemPanel o;
+      o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Activar en vídeos"), o.power = true;
+      o.opciones = {"", "x2", "x3", "x4", "x5", "x6"};
+      o.valor = fgVideoPuesta() > 0, o.elegido = fgVideoMultiplicador() - 1;
+      o.ayudas = {idioma::tr("Enciende o apaga la generación sin perder el multiplicador elegido. Elegir un multiplicador también la enciende.")};
+      if (fgVideoMasAlto() < 6) o.estadosOpc = {0, 0, 0, 0, 2, 2}, o.ayudas.resize(6), o.ayudas[4] = o.ayudas[5] = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
+      pon(o, "fg:video");
+    } else {
+      Hud::ItemPanel o;
+      o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Generación de cuadros"), o.power = true;
+      o.opciones = {"", "x2", "x3", "x4", "x5", "x6"};
+      o.valor = d.on, o.elegido = std::clamp(d.multiplier - 1, 1, weft ? 5 : 3);
+      o.ayudas = {idioma::tr("Enciende o apaga la generación sin perder el multiplicador elegido. Elegir un multiplicador también la enciende.")};
+      if (!weft) o.estadosOpc = {0, 0, 0, 0, 2, 2}, o.ayudas.resize(6), o.ayudas[4] = o.ayudas[5] = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
+      pon(o, pre + "mult");
+    }
+    if (!weft) return;
+    Hud::ItemPanel pr;
+    pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = idioma::tr("Presentación"), pr.opciones = {"FIFO", idioma::tr("Justo a tiempo"), "Mailbox"};
+    pr.elegido = d.present == 2 ? 1 : d.present == 1 ? 2 : 0;
+    pr.ayudas = {idioma::tr("Un cuadro por refresco, en orden: lo más fluido."), idioma::tr("FIFO con el cuadro más reciente justo antes de cada refresco: menos latencia."),
+                 idioma::tr("Sin esperar al refresco: cuadros de verdad por el multiplicador, la menor latencia.")};
+    pon(pr, pre + "present");
+    Hud::ItemPanel tg;
+    tg.tipo = Hud::ItemPanel::Opciones, tg.rotulo = idioma::tr("Ritmo de salida");
+    tg.opciones = {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2", idioma::tr("Adaptativo")};
+    tg.elegido = d.target;
+    tg.ayudas = {idioma::tr("Tantos cuadros por cada cuadro de verdad (x2 a x6), repartidos en su intervalo."),
+                 idioma::tr("Un cuadro para cada refresco de la pantalla, hecho para ese instante, venga el juego al ritmo que venga. Va algo más de un cuadro del juego por detrás."),
+                 idioma::tr("Lo mismo para uno de cada dos refrescos: la mitad del ritmo de la pantalla."),
+                 idioma::tr("Adaptativo: el multiplicador se elige en cada momento para llegar al refresco de la pantalla, como mucho el elegido. Si el juego ya pasa del refresco, solo cuadros de verdad; tras un tirón o un menú vuelve con calma.")};
+    pon(tg, pre + "target");
+    if (!videos && integ::offloadCards().size() > 1) {   /* Weft's analysis on the other card: this monitor's, as in Ajustes › Offload */
+      Hud::ItemPanel wf;
+      wf.tipo = Hud::ItemPanel::Interruptor, wf.rotulo = idioma::tr("Weft: su análisis en la otra tarjeta"), wf.valor = offload::of(screen).weft;
+      wf.ayuda = idioma::tr("El mismo ajuste que en Ajustes › Offload, para esta pantalla: la otra tarjeta mide el movimiento entre cuadros y la del monitor solo compone.");
+      pon(wf, "offload_weft");
+    }
+  };
+  scopeRows(false);
+  scopeRows(true);
+}
+
+/* (3.0.12) the defaults' rows: «fgdef:games|videos:model|mult|present|target» */
+static bool aplicarFgPorDefecto(const std::string &what, int sub, const std::vector<Juego> &juegos, std::string *aviso) {
+  const bool videos = what.rfind("videos:", 0) == 0;
+  const std::string que = what.substr(videos ? 7 : 6);
+  const std::string screen = fgScreenKey();
+  fgdefaults::Scope d = fgdefaults::of(videos, screen);
+  std::string said, e;
+  if (videos) {
+    const auto sc = ajuste::leerServeConf();
+    if (!d.screenOwn) {
+      const auto vp = sc.find("fg_video_presentacion"), vo = sc.find("fg_video_objetivo");
+      d.present = vp == sc.end() ? 2 : vp->second == "justo" ? 2 : vp->second == "mailbox" ? 1 : 0;
+      d.target = vo == sc.end() ? 0 : vo->second == "refresco" ? 1 : vo->second == "mitad" ? 2 : vo->second == "adaptativo" ? 3 : 0;
+    }
+    if (que == "model") {
+      if (sub < 0 || sub > 2 || (sub == 2 && !mako::generadorInstalado())) return false;
+      if (!ajuste::fijarEnServeConf("fg_video_modelo", sub == 0 ? "auto" : sub == 1 ? "weft" : "mako", &e)) {
+        if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
+        return true;
+      }
+      if (aviso) *aviso = idioma::trf("Vídeos (por defecto): {}", {fgModelName((fgdefaults::Model)sub, false)});
+      return true;
+    }
+  }
+  if (que == "model") {
+    if (sub < 0 || sub > 3) return false;
+    if ((sub == 2 && !(mako::instalado() && mako::generadorInstalado())) || (sub == 3 && !(mako::instalado() && !mako::dllLossless().empty()))) return false;
+    d.model = (fgdefaults::Model)sub, said = fgModelName(d.model, false);
+  } else if (que == "mult") {
+    const bool weft = fgdefaults::weftModel(d.model);
+    if (sub == 0) d.on = !d.on;
+    else if (sub >= 1 && sub <= (weft ? 5 : 3)) d.on = true, d.multiplier = sub + 1;
+    else return false;
+    said = d.on ? "x" + std::to_string(d.multiplier) : std::string("x0");
+  } else if (que == "present") {
+    if (sub < 0 || sub > 2) return false;
+    d.present = sub == 1 ? 2 : sub == 2 ? 1 : 0;
+    said = sub == 1 ? idioma::tr("Justo a tiempo") : sub == 2 ? "Mailbox" : "FIFO";
+  } else if (que == "target") {
+    if (sub < 0 || sub > 3) return false;
+    d.target = sub;
+    said = sub == 3 ? idioma::tr("Adaptativo") : idioma::tr(sub == 0 ? "Multiplicador" : "Refresco") + std::string(sub == 2 ? " / 2" : "");
+  } else {
+    return false;
+  }
+  if (!fgdefaults::store(videos, screen, d)) {
+    if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {fgdefaults::path()});
+    return true;
+  }
+  std::printf("[fg] %s' default · model %s, %s x%d, %s, %s (this monitor: %s)\n", videos ? "videos" : "games", fgdefaults::word(d.model), d.on ? "on" : "off",
+              d.multiplier, fgdefaults::presentWord(d.present), fgdefaults::targetWord(d.target), screen.c_str());
+  std::fflush(stdout);
+  /* a model that lives inside the game (MAKO, LSFG) as the default changes the launch lines of the games without a choice */
+  if (!videos && que == "model") integ::aplicar(idsDe(juegos), true);
+  if (aviso) *aviso = idioma::trf(videos ? "Vídeos (por defecto): {}" : "Juegos (por defecto): {}", {said});
+  return true;
+}
+
 static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
     ids.push_back(id);
   };
+  filasFgPorDefecto(st, ids);   /* (3.0.12) first: Weft, the recommended one, and what every game and video follows */
   Hud::ItemPanel sec;
   sec.tipo = Hud::ItemPanel::Seccion, sec.rotulo = "MAKO";
   pon(sec, "");
@@ -4609,7 +4898,7 @@ static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
       o.ayudas.resize(6), o.ayudas[4] = o.ayudas[5] = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
     }
     /* (v1.86) without MAKO FG there is nothing to turn on (the note says what is missing); (2.7.5) unless Weft generates them */
-    if (hay || o.valor || fgVideoMasAlto() > 4) pon(o, "fg:video");
+    (void)o;   /* (3.0.12) the row went up, to «Vídeos (por defecto)» */
     /* (v1.18) the videos' basic monitor, with its switch (apart from the games') */
     {
       Hud::ItemPanel fv;
@@ -4622,7 +4911,7 @@ static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
     }
     Hud::ItemPanel n;
     n.tipo = Hud::ItemPanel::Nota;
-    n.rotulo = hay ? idioma::tr("Vale en un par de segundos con el 3D abierto sobre un vídeo; con un juego debajo no hace nada.")
+    n.rotulo = hay || fgVideoMasAlto() > 4 ? idioma::tr("Vale en un par de segundos con el 3D abierto sobre un vídeo; con un juego debajo no hace nada.")
                    : idioma::tr("Hace falta MAKO FG: instálalo arriba.");
     pon(n, "");
   }
@@ -8692,6 +8981,11 @@ static void dropDownWithFigures(Hud::ItemPanel &r, Hud::ItemPanel &figures) {
   r.nota.clear();
 }
 static std::string neuralScreenKey() { return keyOfScreen(g_pantallaElegida); }
+static std::string fgScreenKey() { return keyOfScreen(g_pantallaElegida); }   /* (3.0.12) fg_defaults.h */
+static std::string fgScreenName() {
+  const std::string c = conectorDePantalla(g_pantallaElegida);
+  return c.empty() ? std::string(idioma::tr("la pantalla del 3D")) : c;
+}
 /* (3.0.6) the pairs of SpatialHub's neural rendering in a game (`app` empty: everybody's) on the screen the hub shows
    (option_conflicts.h): our layer and the anticheat for «En el juego · SpatialHub», and the round trip with what it does not carry.
    As the files say them, and with the inactive side off; the clashes are noted once */
@@ -9531,6 +9825,58 @@ static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
   c.nota = idioma::tr("Para pegarlo donde quieras");
   c.valorTexto = idioma::tr("Copiar"), c.valor = true;
   pon(c, "informe:copiar");
+  /* (3.0.14) the game capture: what the real cases needed (a frozen game's threads, its layer's log, the plugin's status, its launch
+     environment, the kernel's GPU lines, nvidia-smi, MAKO, Steam's launches, the plugins). Every section and its size in sight, and
+     the file is attached by hand */
+  {
+    static long seenAt = 0, seenPid = 0;
+    static std::string seenName;
+    const long now = (long)::time(nullptr);
+    if (now - seenAt >= 2) {   /* the processes, every two seconds at most */
+      seenAt = now;
+      const std::vector<reportcapture::Proc> all = reportcapture::processes();
+      seenPid = reportcapture::findGame(all), seenName.clear();
+      for (const reportcapture::Proc &p : all)
+        if (p.pid == seenPid) seenName = p.name;
+    }
+    if (!g_captureAsked.empty() && fileExists(g_captureAsked)) g_captureFile = g_captureAsked, g_captureAsked.clear();
+    const bool running = !g_captureAsked.empty() && now - g_captureSince < 60;
+    Hud::ItemPanel sc;
+    sc.tipo = Hud::ItemPanel::Seccion, sc.rotulo = idioma::tr("CAPTURA DEL JUEGO");
+    pon(sc, "");
+    Hud::ItemPanel cb;
+    cb.tipo = Hud::ItemPanel::Boton;
+    cb.rotulo = seenPid > 0 ? idioma::trf("Capturar {} (congelado, lento o roto)", {seenName}) : std::string(idioma::tr("Capturar el sistema (no hay ningún juego abierto)"));
+    cb.nota = idioma::tr("Hilos, registros de la capa y del complemento, entorno de arranque, fallos de la tarjeta, nvidia-smi, MAKO y Steam. Solo lee: no se manda nada.");
+    cb.valorTexto = idioma::tr(running ? "Capturando…" : "Capturar"), cb.valor = !running;
+    pon(cb, "informe:capturar");
+    std::string file;
+    if (!g_captureFile.empty()) readSmallFile(g_captureFile, file);
+    if (!file.empty()) {
+      const std::string name = g_captureFile.substr(g_captureFile.rfind('/') + 1);
+      Hud::ItemPanel in;
+      in.tipo = Hud::ItemPanel::Info;
+      in.rotulo = idioma::trf("{} · {} KB: arrástralo al informe de GitHub", {name, std::to_string((file.size() + 1023) / 1024)});
+      in.nota = idioma::tr("Va sin tu usuario, tu carpeta, el nombre del equipo, IDs de Steam, claves, correos ni títulos de ventanas del navegador. Míralo antes.");
+      pon(in, "");
+      for (const auto &[section, size] : reportcapture::sectionSizes(file)) {
+        Hud::ItemPanel n;
+        char kb[32];
+        std::snprintf(kb, sizeof kb, "%.1f KB", (double)size / 1024.0);
+        n.tipo = Hud::ItemPanel::Nota, n.rotulo = section + " · " + kb;
+        pon(n, "");
+      }
+      Hud::ItemPanel ver;
+      ver.tipo = Hud::ItemPanel::Boton, ver.rotulo = idioma::tr("Ver la captura");
+      ver.nota = idioma::tr("Se abre en tu editor de texto: es exactamente lo que adjuntarías");
+      ver.valorTexto = idioma::tr("Ver"), ver.valor = true;
+      pon(ver, "informe:ver-captura");
+      Hud::ItemPanel q;
+      q.tipo = Hud::ItemPanel::Boton, q.rotulo = idioma::tr("No adjuntar la captura");
+      q.valorTexto = idioma::tr("Quitar"), q.valor = true;
+      pon(q, "informe:quitar-captura");
+    }
+  }
   /* (v1.18) if the new version is the one that fails: going back to one of the two kept on installing (versiones.h) */
   {
     const std::vector<versiones::Guardada> gs = versiones::lista();
@@ -9557,7 +9903,7 @@ static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
   s2.tipo = Hud::ItemPanel::Seccion, s2.rotulo = idioma::tr("LO QUE SE ADJUNTA");
   pon(s2, "");
   Hud::ItemPanel in;
-  in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("Solo esto: la versión, el sistema, las tarjetas, el monitor y lo importante del registro");
+  in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("Solo esto: la versión, el sistema, las tarjetas, el monitor, los complementos, los fallos de la tarjeta y lo importante del registro");
   in.nota = idioma::tr("Sin tu usuario, tu carpeta ni el nombre del equipo. No van ajustes, líneas de Steam ni capturas.");
   pon(in, "");
   size_t i = 0;
@@ -9577,7 +9923,7 @@ static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
 static bool aplicarInforme(const std::string &que, std::string *aviso) {
   if (que == "abrir") {
     g_informe = true;
-    g_informeDiag = informe::diagnostico();
+    g_informeDiag = informe::diagnostico() + reportcapture::briefLines();   /* (3.0.14) with the plugins and the kernel's GPU failures */
     g_pestanaPedida = 3;
     if (aviso) *aviso = idioma::tr("escribe qué pasó y abre el informe en GitHub");
     return true;
@@ -9588,7 +9934,58 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     return true;
   }
   if (que == "leer") {
-    g_informeDiag = informe::diagnostico();
+    g_informeDiag = informe::diagnostico() + reportcapture::briefLines();   /* (3.0.14) with the plugins and the kernel's GPU failures */
+    return true;
+  }
+  /* (3.0.14) the game capture, apart: the page shows «Capturando…» until its file is there */
+  if (que == "capturar") {
+    const std::string dir = rutaEstadoOdyssey("informes");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    char when[32];
+    const time_t now = ::time(nullptr);
+    std::strftime(when, sizeof when, "%Y%m%d-%H%M%S", std::localtime(&now));
+    g_captureAsked = dir + "/capture-" + when + ".txt", g_captureSince = (long)now, g_captureFile.clear();
+    if (std::getenv("ODYSSEYVK_PRUEBA_SIN_NAVEGADOR")) {   /* the tests (ctl hud): at once, here, so the painted page has it */
+      g_captureFile = reportcapture::save(reportcapture::collect({}).text, g_captureAsked), g_captureAsked.clear();
+      return !g_captureFile.empty();
+    }
+    const std::string exe = rutaProgramaPrincipal();
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+      ::setsid();
+      if (::fork() != 0) ::_exit(0);
+      const int nulo = ::open("/dev/null", O_RDWR);
+      if (nulo >= 0) ::dup2(nulo, 0), ::dup2(nulo, 1), ::dup2(nulo, 2);
+      ::execl(exe.c_str(), exe.c_str(), "report", "capture", "--out", g_captureAsked.c_str(), (char *)nullptr);
+      ::_exit(127);
+    }
+    if (pid > 0) {
+      int stt = 0;
+      ::waitpid(pid, &stt, 0);
+    }
+    if (aviso) *aviso = idioma::tr(pid > 0 ? "capturando: unos segundos" : "no se pudo capturar");
+    return pid > 0;
+  }
+  if (que == "ver-captura" && !g_captureFile.empty()) {
+    if (std::getenv("ODYSSEYVK_PRUEBA_SIN_NAVEGADOR")) return true;
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+      ::setsid();
+      if (::fork() != 0) ::_exit(0);
+      const int nulo = ::open("/dev/null", O_RDWR);
+      if (nulo >= 0) ::dup2(nulo, 0), ::dup2(nulo, 1), ::dup2(nulo, 2);
+      ::execlp("xdg-open", "xdg-open", g_captureFile.c_str(), (char *)nullptr);
+      ::_exit(127);
+    }
+    if (pid > 0) {
+      int stt = 0;
+      ::waitpid(pid, &stt, 0);
+    }
+    return pid > 0;
+  }
+  if (que == "quitar-captura") {
+    g_captureFile.clear(), g_captureAsked.clear();
     return true;
   }
   if (que.rfind("version:", 0) == 0) {   /* (v1.18) going back to that kept one: the second click launches `spatialhub rollback N` */
@@ -9621,7 +10018,16 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     if (aviso) *aviso = idioma::tr("escribe primero qué pasó");
     return false;
   }
-  const std::string texto = informe::cuerpo(g_informeDatos, g_informeDiag);
+  /* (3.0.14) with a capture: its summary in the text and the file's name, to attach by hand */
+  std::string diag = g_informeDiag;
+  if (!g_captureFile.empty()) {
+    std::string file;
+    readSmallFile(g_captureFile, file);
+    if (!file.empty())
+      diag += "Captura del juego (" + g_captureFile.substr(g_captureFile.rfind('/') + 1) + ", " + std::to_string((file.size() + 1023) / 1024) +
+              " KB, para adjuntar):\n" + reportcapture::summaryOf(file);
+  }
+  const std::string texto = informe::cuerpo(g_informeDatos, diag);
   std::string err;
   const bool copiado = prueba || copiarAlPortapapeles(texto, &err);
   if (que == "copiar") {
@@ -9630,7 +10036,7 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
   }
   informe::guardar(texto);
   /* ODYSSEYVK_PRUEBA_SIN_NAVEGADOR: the tests, which open nothing (the address stays in the log) */
-  const std::string u = informe::url(kRepoGitHub, g_informeDatos, g_informeDiag);
+  const std::string u = informe::url(kRepoGitHub, g_informeDatos, diag);
   if (prueba) {
     std::printf("[informe] %zu letras de direccion: %.90s...\n", u.size(), u.c_str());
     g_browser = true;
@@ -9650,7 +10056,9 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     ::waitpid(pid, &stt, 0);
   }
   g_browser = pid > 0;
-  if (aviso) *aviso = pid > 0 ? std::string(idioma::tr("abierto en el navegador: revísalo y pulsa «Submit new issue»"))
+  if (aviso && pid > 0 && !g_captureFile.empty())
+    *aviso = idioma::trf("abierto en el navegador: arrastra {} al informe, revísalo y pulsa «Submit new issue»", {g_captureFile.substr(g_captureFile.rfind('/') + 1)});
+  else if (aviso) *aviso = pid > 0 ? std::string(idioma::tr("abierto en el navegador: revísalo y pulsa «Submit new issue»"))
                               : std::string(idioma::tr("no se pudo abrir el navegador: el informe está en el portapapeles"));
   return pid > 0;
 }
@@ -10066,6 +10474,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
     case ES::NeedsPlugin: text = idioma::tr("Necesita el complemento de renderizado neuronal"); break;
     case ES::NeedsOwnFile: text = idioma::tr("Se detecta de tu propio nvngx_dlssnr.dll"); break;
     }
+    if (e.recommended && state != ES::Installed) text = std::string(idioma::tr("Recomendado")) + " · " + text;   /* (3.0.12) */
     if (e.downloadBytes > 0) text += " · " + neuralMegabytes(e.downloadBytes) + " MB";
     if (state == ES::Missing) {
       const auto out = g_modelOutcome.find(e.id);
@@ -10104,7 +10513,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         note(idioma::tr("Con tu versión del complemento neuronal necesita también el modelo oficial: actualízalo para usarlo solo."));
     }
     if (e.id == "neural-official") {
-      if (state != ES::Installed) note(idioma::tr("Descarga tú mismo nvngx_dlssnr.dll y déjalo en tu carpeta de Descargas: SpatialHub lo extrae una vez y no lo toca."));
+      if (state != ES::Installed) note(idioma::tr("Viene con los juegos que traen el renderizado neuronal de DLSS 5. Copia tu nvngx_dlssnr.dll a tu carpeta de Descargas: al siguiente inicio SpatialHub lo extrae, te avisa y después puedes borrarlo. SpatialHub nunca lo descarga."));
       if (dlssDone && dlss.outcome == dlssimport::Outcome::WrongFile) note(idioma::tr(dlssimport::describe(dlss.verdict)));
       if (dlssDone && dlss.outcome == dlssimport::Outcome::NeedsExtractor) note(idioma::tr("Para extraerlo hace falta el complemento de renderizado neuronal al día (0.4.3 o posterior)"));
       if (dlssDone && dlssExtractedNow)
@@ -10140,10 +10549,10 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         if (it.installed && !it.installed->manifest.version.empty()) stateName += " · " + it.installed->manifest.version;
         if (pluginUpdateBadge(us)) stateName = idioma::trf("Actualización {}", {us.latest});
       }
-      const std::string applies = idioma::tr("No aplica en este equipo");
+      const std::string applies = it.unmet == "gpu:rtx40" ? idioma::tr("Necesita una tarjeta NVIDIA RTX 40 o más nueva") : idioma::tr("No aplica en este equipo");
       if (there && en.fixed) {   /* (3.0) part of the core with no switch here (Weft) */
         Hud::ItemPanel i;
-        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = stateName, i.ayuda = help;
+        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = en.id == "weft" ? stateName + " · " + idioma::tr("recomendado") : stateName, i.ayuda = help;
         pon(i, "");
       } else if (there && it.applies()) {
         Hud::ItemPanel sw;
@@ -10479,12 +10888,13 @@ void pickerFill(Hud::State &st) {
     const std::string size = e.downloadBytes > 0 ? neuralMegabytes(e.downloadBytes) + " MB" : std::string();
     if (e.id == "depth") r.line = idioma::tr("Convierte en 3D cualquier imagen plana. Hace falta para el 3D de vídeos y escritorio.");
     else if (e.id == "neural-re-detailer") {
-      r.line = idioma::tr("Red modificada que publica su autor (bambushu). Se baja de su página tras aceptar su aviso.");
+      r.line = idioma::tr("Alternativa modificada que publica su autor (bambushu). Se baja de su página tras aceptar su aviso.");
       if (neuralOn) neuralmodels::wantIndex();   /* (2.8.2) an older plugin needs the official extraction to run it */
       if (neuralOn && neuralmodels::needsOfficial(e.id) == 1 && !dlssimport::extractionThere())
         r.line = idioma::tr("Con tu versión del complemento neuronal necesita también el modelo oficial: actualízalo para usarlo solo.");
     }
-    else if (e.id == "neural-official") r.name = idioma::tr("Modelo oficial de DLSS (Deep Learning Super Sampling)"), r.line = idioma::tr("Lo pones tú: SpatialHub no trae el modelo propio de NVIDIA.");
+    else if (e.id == "neural-official")   /* (3.0.12) the recommendation, while it is missing */
+      r.name = idioma::tr("DLSS de NVIDIA (modelo oficial)"), r.line = idioma::tr("El modelo para el que está hecho el renderizado neuronal; el Re-Detailer es una alternativa modificada.");
     else r.line = idioma::tr(e.description.c_str());
     const bool downloadable = !e.downloadHow.empty() && (live.state == ES::Missing || (live.state == ES::NeedsPlugin && neuralCanCome));
     const bool failed = live.state == ES::Missing && g_modelOutcome.count(e.id) && !g_modelOutcome[e.id].empty();
@@ -10498,6 +10908,7 @@ void pickerFill(Hud::State &st) {
     case ES::NeedsPlugin: r.badge = size; break;
     case ES::NeedsOwnFile: r.badge = idioma::tr("Lo pones tú"); break;
     }
+    if (e.recommended && live.state != ES::Installed && live.state != ES::Downloading) r.badge = idioma::tr("Recomendado"), r.warn = true;   /* (3.0.12) */
     if (failed) r.badge = idioma::tr("No se pudo"), r.warn = true;
     if (live.state == ES::NeedsPlugin && !neuralCanCome) r.badge = idioma::tr("Necesita el complemento neuronal");
     if (downloadable && live.state != ES::Downloading) {
@@ -10514,8 +10925,7 @@ void pickerFill(Hud::State &st) {
     if (m.queued.count(e.id) && live.state != ES::Downloading && live.state != ES::Installed) r.badge = idioma::tr("En cola"), r.percent = -1;
     add(r, {'e', e.id});
     if (e.id == "neural-official" && live.state != ES::Installed) {
-      noteRow(idioma::tr("Descarga tú mismo nvngx_dlssnr.dll y déjalo en tu carpeta de Descargas. Al siguiente inicio SpatialHub lo extrae y te avisa; "
-                         "después puedes borrar el archivo, porque la extracción se queda en el programa."));
+      noteRow(idioma::tr("Viene con los juegos que traen el renderizado neuronal de DLSS 5. Copia tu nvngx_dlssnr.dll a tu carpeta de Descargas: al siguiente inicio SpatialHub lo extrae, te avisa y después puedes borrarlo. SpatialHub nunca lo descarga."));
       if (dlssDone && dlss.outcome == dlssimport::Outcome::WrongFile) noteRow(idioma::tr(dlssimport::describe(dlss.verdict)));
       if (dlssDone && dlss.outcome == dlssimport::Outcome::NeedsExtractor) noteRow(idioma::tr("Para extraerlo hace falta el complemento de renderizado neuronal al día (0.4.3 o posterior)"));
     }
@@ -10548,7 +10958,7 @@ void pickerFill(Hud::State &st) {
       if (it.state != plugins::State::NotInstalled && !en.versionOf.empty())
         if (const std::string ver = plugins::programVersion(en.versionOf); !ver.empty()) version = " · " + ver;
       if (it.state == plugins::State::Integrated) {
-        r.badge = idioma::tr("Integrado"), r.ok = true;
+        r.badge = en.id == "weft" ? idioma::tr("Integrado · recomendado") : idioma::tr("Integrado"), r.ok = true;   /* (3.0.12) */
       } else if (it.state != plugins::State::NotInstalled) {
         r.badge = pluginStateName(it.state == plugins::State::InstalledSystem ? plugins::State::InstalledUser : it.state) + version, r.ok = true;
         /* (3.0.2) a newer version found (plugin_updates.h): the badge says it */
@@ -10558,7 +10968,8 @@ void pickerFill(Hud::State &st) {
             r.badge = idioma::trf("Actualización {}", {us.latest}), r.ok = false, r.warn = true;
         }
       } else if (!it.applies()) {
-        r.badge = idioma::tr("No aplica en este equipo");
+        /* (3.0.12) the neural plugin on a machine with no RTX 40 or newer: why, in one line */
+        r.badge = it.unmet == "gpu:rtx40" ? idioma::tr("Necesita una tarjeta NVIDIA RTX 40 o más nueva") : idioma::tr("No aplica en este equipo");
       } else if (en.install == plugins::Install::DetectOnly) {
         r.mark = Row::Link, r.active = true;
         r.line = idioma::tr("Se detecta solo si está instalado");
@@ -11128,6 +11539,13 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   an.ayuda = idioma::tr("Transiciones suaves al pasar el ratón, cambiar de pestaña o mover un interruptor, y las carátulas que se inclinan hacia el ratón");
   an.valor = v.animaciones;
   pon(an, "animaciones");
+  /* (3.0.14) the controller wheel's pulse at the first game starts (wheel_pulse.h): on while it has starts left; turning it on gives it
+     its three again */
+  Hud::ItemPanel wp;
+  wp.tipo = Hud::ItemPanel::Interruptor, wp.rotulo = idioma::tr("Recordar el menú del mando al abrir un juego");
+  wp.ayuda = idioma::tr("Un pulso donde se abre el círculo del mando, las tres primeras veces que abres un juego con un mando conectado");
+  wp.valor = wheelpulse::shown() < wheelpulse::kTimes;
+  pon(wp, "wheel_pulse");
   /* (v1.72) the panel at rest (attract.h) */
   Hud::ItemPanel cr;
   cr.tipo = Hud::ItemPanel::Opciones, cr.rotulo = idioma::tr("Carátulas al frente sin tocar nada");
@@ -11648,6 +12066,7 @@ static plugins::Facts pluginFacts(const Hud::State &st) {
   f.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
   f.layer = plugins::layerWithEnv("ODYSSEYVK");
   f.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
+  f.rtx40 = plugins::neuralCardHere();   /* (3.0.12) the neural plugin's cards */
   return f;
 }
 /* the installed plugins' pages, into the registry once, after the built-in ones; their tab numbers follow in the order */
@@ -12084,6 +12503,8 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id.rfind("fg:", 0) == 0) return aplicarFg(id.substr(3), sub, aviso);   /* (v1.18) the FG tab */
+  if (id.rfind("fgdef:", 0) == 0) return aplicarFgPorDefecto(id.substr(6), sub, juegos, aviso);   /* (3.0.12) the defaults */
+  if (id.rfind("fgw:", 0) == 0) return aplicarFgJuego(id.substr(4), sub, juegos, aviso);   /* (3.0.12) a game's model and Weft's rows */
   if (id.rfind("fgj:", 0) == 0) {   /* (v1.18) a game's MAKO profile, from its Integraciones: «fgj:what:exe» */
     const size_t dos = id.find(':', 4);
     if (dos == std::string::npos) return false;
@@ -12680,6 +13101,12 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "mando_confirmar") {
     if (sub < 0 || sub > 1 || !fija("mando_confirmar", sub == 1 ? "derecha" : "abajo")) return false;
     if (aviso) *aviso = idioma::tr(sub == 1 ? "B elige y A vuelve atrás" : "A elige y B vuelve atrás");
+    return true;
+  }
+  if (id == "wheel_pulse") {   /* (3.0.14) */
+    const bool on = wheelpulse::shown() < wheelpulse::kTimes;
+    wheelpulse::setShown(on ? wheelpulse::kTimes : 0);
+    if (aviso) *aviso = idioma::tr(on ? "sin el pulso del menú del mando" : "el pulso del menú del mando sale en los tres próximos juegos");
     return true;
   }
   if (id == "animaciones") {

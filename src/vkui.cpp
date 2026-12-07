@@ -1,5 +1,6 @@
 /* vkui.cpp — atlas (fonts + masks), interface layout and mouse handling. */
 #include "vkui.h"
+#include "wheel_pulse.h"   /* (3.0.14) */
 #include "cursor3d.h"   /* (2.0) the hub cursor's outline, for its picture in Ajustes */
 #include "edge_scroll.h"
 #include "games_order.h"
@@ -2151,7 +2152,11 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     struct Tesela { std::string num, rot; bool acento; };
     std::vector<Tesela> ts;
     ts.push_back({nP, "fps", true});
-    if (generando) ts.push_back({nR, idioma::tr(deVideo ? "Vídeo" : "Reales"), false}), ts.push_back({nG, idioma::tr("Generados"), false});
+    /* (3.0.12) and the generated frames' share of what is shown (lsfg-vk-experimental's policy matrix reports it: the more of them,
+       the more any artifact is on screen) */
+    const int shareNow = (int)std::lround(100.0f * cGenerados / std::max(1.0f, cReales + cGenerados));
+    if (generando)
+      ts.push_back({nR, idioma::tr(deVideo ? "Vídeo" : "Reales"), false}), ts.push_back({nG, idioma::trf("Generados · {} %", {std::to_string(shareNow)}), false});
     else if (dlss) ts.push_back({nc, idioma::tr("Capa"), false});
     const float tamN2 = 15.0f, tamR2 = 11.0f, tAlto = 32.0f, margen = 12.0f, entre = 8.0f;
     std::vector<float> anchos;
@@ -2463,18 +2468,28 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const bool closed = !fgMenuShown();   /* (1.98) its size is worked out the same: the edge's notice is as tall as it */
   const int font = fuente_;
   fuente_ = hayBarlow_ ? 1 : 0;
-  const State::Fg &g = st_.fg;
+  /* (3.0.12) with «Juegos (por defecto)» chosen as the scope, the rows show and edit the games' default (fg_defaults.h) */
+  State::Fg g = st_.fg;
+  const bool defaultsScope = !g.video && !g.exe.empty() && g.scope == 1;
+  if (defaultsScope) {
+    g.modelo = g.defModel <= 1 ? 2 : g.defModel == 3 ? 0 : 1, g.puesta = g.defOn, g.multiplicador = g.defMult, g.mailbox = g.defPresent == 1, g.jit = g.defPresent == 2,
+    g.objetivo = g.defTarget, g.blocked = 0, g.weftLive = false, g.weftJit = false;
+  }
   /* (v1.18) over a video: the videos' generation, which is the viewer's and not MAKO's */
   const bool deVideo = g.video;
   /* (2.6.17) Weft (weft.h) generates in the viewer, with or without MAKO: a game's menu no longer needs MAKO to come out */
-  const bool weft = deVideo ? g.videoModelo == 1 : g.modelo == 2;
-  const std::string weftName = std::string("Weft (") + idioma::tr("prueba") + ")";
+  const bool weft = deVideo ? g.videoModelo != 0 : g.modelo == 2;
+  /* (3.0.12) the models by their full names (Rodolfo: «dales también el nombre completo entre paréntesis»): the short one on the
+     button, the full one on its second line and in its help */
+  const std::string weftName = "Weft", weftFull = idioma::tr("generación de cuadros de SpatialHub");
+  const std::string makoFull = idioma::tr("generación de cuadros de MAKO Renderer"), lsfgFull = "Lossless Scaling Frame Generation";
   /* on a CRT Weft fills to the refresh, always: the multiplier does not apply and Mailbox is not for it */
   /* (3.0.6) with ShaderBeam on Weft does not fill at all, CRT or not (fgpacing::route: `fill ... && !in.beam`): the multiplier
      is what it uses, and the menu says so instead of «fijo en un CRT» */
   const bool crtFills = g.fillRefresh && !g.beamOn;
-  const int weftTarget = !weft ? 0 : crtFills ? 1 : std::max(0, std::min(2, deVideo ? g.videoObjetivo : g.objetivo));
-  const bool weftFills = weft && !g.beamOn && (crtFills || weftTarget != 0);
+  /* (3.0.12) 3: «Adaptativo» (fg_pacing.h, Adaptive), which keeps the batches: it does not fill */
+  const int weftTarget = !weft ? 0 : crtFills ? 1 : std::max(0, std::min(3, deVideo ? g.videoObjetivo : g.objetivo));
+  const bool weftFills = weft && !g.beamOn && (crtFills || weftTarget == 1 || weftTarget == 2);
   const bool vale = deVideo || !g.exe.empty();
   /* MAKO's or Lossless Scaling's generation cannot be turned on in this game as it runs (it was launched without MAKO, or
      through gamescope's WSI layer): what is chosen in its section is kept for the next launch */
@@ -2499,14 +2514,16 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
                 : idioma::tr("El visor no espera al refresco y enseña siempre el cuadro más reciente: menos latencia, pero puede saltarse un cuadro generado si dos llegan juntos. Si la pantalla no lo ofrece, se usa FIFO."),
       idioma::tr("FIFO, pero el visor espera hasta el último momento seguro antes de cada refresco para tomar el cuadro más reciente y la posición de la cabeza: un cuadro por refresco con menos latencia. Si el margen se queda corto se repite un refresco, y entonces lo amplía solo.")};
   /* (2.6.17) and the rest of what there is to choose, said too */
-  const std::string lsfgHelp = idioma::tr("Lossless Scaling, dentro del juego con la capa de MAKO: hace falta tenerlo en Steam. Solo en Linux.");
-  const std::string makoHelp = idioma::tr("El modelo de MAKO, dentro del juego con su capa; en los vídeos, con su programa aparte. Solo en Linux.");
-  const std::string weftHelp = idioma::tr("El generador propio del visor: trabaja con lo capturado, sin meter nada en el juego, y es el que podrá ir en Windows. En prueba.");
+  const std::string lsfgHelp = idioma::tr("LSFG (Lossless Scaling Frame Generation), dentro del juego con la capa de MAKO: hace falta tener Lossless Scaling en Steam. Solo en Linux.");
+  const std::string makoHelp = idioma::tr("MAKO FG (generación de cuadros de MAKO Renderer), dentro del juego con su capa; en los vídeos, con su programa aparte. Solo en Linux.");
+  const std::string weftHelp = idioma::tr("Weft (generación de cuadros de SpatialHub), la recomendada: el generador propio del visor. Trabaja con lo capturado, sin meter nada en el juego, y es el que podrá ir en Windows.");
+  const std::string autoHelp = idioma::tr("Automático elige el generador por ti: hoy es Weft (generación de cuadros de SpatialHub). Es lo predeterminado.");
   const std::string multHelp = idioma::tr("x2 genera un cuadro entre cada dos de verdad; x3, dos; x4, tres. Más multiplicador, más cuadros inventados entre los de verdad.");
   const std::vector<std::string> paceHelp = {
       idioma::tr("Tantos cuadros por cada cuadro de verdad (x2 a x4), repartidos en su intervalo."),
       idioma::tr("Un cuadro para cada refresco de la pantalla, hecho para ese instante, venga el juego al ritmo que venga. Va algo más de un cuadro del juego por detrás."),
-      idioma::tr("Lo mismo para uno de cada dos refrescos: la mitad del ritmo de la pantalla.")};
+      idioma::tr("Lo mismo para uno de cada dos refrescos: la mitad del ritmo de la pantalla."),
+      idioma::tr("Adaptativo: el multiplicador se elige en cada momento para llegar al refresco de la pantalla, como mucho el elegido. Si el juego ya pasa del refresco, solo cuadros de verdad; tras un tirón o un menú vuelve con calma.")};
   const std::vector<std::string> makoPresentHelp = {
       idioma::tr("MAKO presenta en orden, un cuadro por refresco, pida lo que pida el juego: lo más fluido. Vale al volver a abrir el juego."),
       idioma::tr("MAKO presenta el cuadro más reciente sin esperar al refresco: menos latencia, y puede saltarse cuadros. Vale al volver a abrir el juego.")};
@@ -2518,6 +2535,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       crtFills ? idioma::tr("No aplica en esta pantalla (un CRT): Weft rellena siempre hasta su refresco, y cada refresco tiene su cuadro venga el juego al ritmo que venga.")
                     : idioma::tr("No aplica con el ritmo «Refresco»: Weft hace un cuadro para cada refresco (o para uno de cada dos), no tantos por cada cuadro de verdad.");
   const std::string crtPaceHelp = idioma::tr("En un CRT el ritmo es siempre su refresco: un refresco sin cuadro nuevo se ve como un tirón.");
+  const std::string scopeHelp = idioma::tr("Este juego: lo elegido aquí vale solo para él («propio»). Juegos (por defecto): lo que siguen los juegos sin elección propia, en vivo.");
   const std::string weftOnHelp = idioma::tr("Weft genera en el visor desde ya: no hace falta volver a abrir el juego ni nada dentro de él.");
   const std::string whenRelaunch = idioma::tr("al volver a abrir el juego"), notApplied = idioma::tr("no aplica");
   /* (v1.18) without a card row: MAKO does not generate on one other than the game's («Cross-GPU Frame Generation is
@@ -2541,7 +2559,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
      refresh then, so the ones above it look the same and cost the same */
   int fillsAt = 0;   /* the least multiplier whose frames already reach the refresh; the ones above it look the same */
   const bool weftMailbox = !beamFifo && (deVideo ? g.videoMailbox && !g.videoJit : g.mailbox && !g.jit);   /* it goes past the refresh there */
-  if (weft && !weftFills && !weftMailbox && g.weftLive && g.weftReal > 1.0f && g.hzPantalla > 1.0f)
+  if (weft && !weftFills && !weftMailbox && weftTarget != 3 && g.weftLive && g.weftReal > 1.0f && g.hzPantalla > 1.0f)   /* (3.0.12) adaptive is never capped */
     for (int m = 2; m <= fgpacing::kWeftMost && !fillsAt; m++)
       if (fgpacing::capped(g.weftReal, m, g.hzPantalla, false)) fillsAt = m;
   const std::string multTag = fillsAt >= 2 && fillsAt < fgpacing::kWeftMost ? idioma::trf("x{} ya llena la pantalla", {std::to_string(fillsAt)}) : std::string();
@@ -2565,8 +2583,8 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     row.power = true, row.on = on;
     filas.push_back(row);   /* first: on or off, then how it presents and keeps time */
     filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, beamFifo && present == 1 ? 0 : present, weftPresentHelp, {}, {}, presentTag, 2});
-    filas.push_back({paceRow, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2"}, weftTarget,
-                     crtFills ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp} : weftPaceHelp, {}, {},
+    filas.push_back({paceRow, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2", idioma::tr("Adaptativo")}, weftTarget,
+                     crtFills ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp, crtPaceHelp} : weftPaceHelp, {}, {},
                      crtFills ? idioma::tr("fijo en un CRT") : g.beamOn ? idioma::tr("no aplica con ShaderBeam") : "", 2});   /* (3.0.6) as fgpacing::route */
   };
   /* MAKO's (in the game, and MAKO FG's host for videos): up to x4; x5 and x6 are there in grey, with why */
@@ -2581,7 +2599,10 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   };
   if (deVideo) {
     /* (2.6.17) who generates: MAKO FG (its host) or Weft; and, with Weft, how the viewer presents */
-    filas.push_back({1, idioma::tr("Modelo"), {"MAKO FG", weftName}, g.videoModelo == 1 ? 1 : 0, {makoHelp, weftHelp}});
+    /* (3.0.12) Automático (Weft) first and the default, then Weft, then MAKO FG's host; the codes stay aplicarFg's (0 MAKO, 1 Weft, 2 auto) */
+    filas.push_back({-1, idioma::tr("VÍDEOS (POR DEFECTO)"), {}, -1, {}, {}, {}, idioma::tr("todos los vídeos"), 0});
+    filas.push_back({1, idioma::tr("Modelo"), {std::string(idioma::tr("Automático")) + " (Weft)", weftName, "MAKO FG"}, g.videoModelo == 2 ? 0 : g.videoModelo == 1 ? 1 : 2,
+                     {autoHelp, weftHelp, makoHelp}, {2, 1, 0}, {idioma::tr("recomendado"), weftFull, makoFull}});
     if (weft) weftRows(5, g.videoJit ? 2 : g.videoMailbox && !weftFills ? 1 : 0, g.videoMult, g.videoPuesta, {});
     else if (generates) makoMult(g.videoPuesta, g.videoMult, 0);
     /* (v1.18) and its upscaling (reescala.h; Rodolfo: «si se puede que tambien se puedan reescalar los videos desde
@@ -2591,14 +2612,25 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
        aqui tambien en los videos»): the Reescalado tab's. In grey without the upscaling: (v1.69) always there, because a row that
        comes out would move what is under the mouse */
     filas.push_back({4, idioma::tr("Resolución final"), {idioma::tr("Pantalla"), "1080p", "1440p", "4K", "6K", "8K"}, g.reescalaFinal});
+  } else if (vale && defaultsScope) {
+    /* (3.0.12) the games' default (fg_defaults.h): its model, and the chosen one's rows, as the game's below */
+    filas.push_back({kFgScope, idioma::tr("Ajustes de"), {idioma::tr("Este juego"), idioma::tr("Juegos (por defecto)")}, 1, {scopeHelp, scopeHelp}, {}, {}, "", 2});
+    filas.push_back({kFgDefaultModel, idioma::tr("Modelo por defecto"), {std::string(idioma::tr("Automático")) + " (Weft)", weftName, "MAKO FG", "LSFG"}, g.defModel,
+                     {autoHelp, weftHelp, makoHelp, lsfgHelp}, {}, {idioma::tr("recomendado"), weftFull, makoFull, lsfgFull}, idioma::tr("en vivo"), 2});
+    if (weft) weftRows(3, g.jit ? 2 : g.mailbox && !weftFills ? 1 : 0, g.multiplicador, g.puesta, {});
+    else makoMult(g.puesta, g.multiplicador, 1);
   } else if (vale) {
+    /* (3.0.12) whose settings these are: this game's, or the games' default */
+    filas.push_back({kFgScope, idioma::tr("Ajustes de"), {idioma::tr("Este juego"), idioma::tr("Juegos (por defecto)")}, 0, {scopeHelp, scopeHelp}, {}, {},
+                     g.propio ? idioma::tr("propio") : idioma::tr("sigue al por defecto"), 2});
+    if (g.propio) filas.push_back({kFgBackToDefault, "", {idioma::tr("Volver al por defecto")}, -1, {idioma::tr("Este juego deja lo suyo y sigue a «Juegos (por defecto)».")}, {}, {}, "", 2});
     /* (2.6.17) where: the viewer, live; or the game, as the launch allows */
     filas.push_back({kFgWhere, idioma::tr("Dónde se generan los cuadros"), {std::string(idioma::tr("En el visor")) + " · Weft", std::string(idioma::tr("En el juego")) + " · MAKO FG / LSFG"}, weft ? 0 : g.mako ? 1 : -1,
                      {weftHelp + " " + idioma::tr("Se enciende y se apaga en vivo, se haya abierto el juego como se haya abierto."),
                       std::string(idioma::tr("MAKO FG o Lossless Scaling generan dentro del juego, con la capa de MAKO. MAKO solo entra al abrir el juego y nunca va con la capa de gamescope: dentro de gamescope, el juego presenta entonces por Xwayland.")) +
                           (g.mako && g.blocked != 0 ? " " + relaunchHelp : std::string())},
                      {},
-                     {idioma::tr("en vivo, sin tocar el juego"),
+                     {idioma::tr("recomendado · en vivo, sin tocar el juego"),
                       !g.mako ? idioma::tr("hace falta MAKO, que no está instalado") : g.blocked != 0 ? idioma::tr("se aplica al volver a abrir el juego") : idioma::tr("en vivo: MAKO ya está en este juego")}});
     if (weft) {
       filas.push_back({-1, std::string(idioma::tr("EN EL VISOR")) + " · WEFT", {}, -1, {}, {}, {}, idioma::tr("en vivo"), 0});
@@ -2633,6 +2665,8 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   auto disponible = [&](const Fila &f, size_t k) {
     const int id = f.id, code = codeOf(f, k);
     if (id == kFgWhere) return code == 0 || g.mako;
+    if (id == kFgScope || id == kFgBackToDefault) return true;   /* (3.0.12) */
+    if (id == kFgDefaultModel) return code <= 1 || (g.mako && (code == 2 ? g.generador : g.lsfg));
     if (id == 2 && code == 0) return true;                                /* (2.7.5) the power button, always */
     if (weft && id == 2) return !weftFills;                               /* «no aplica» */
     if (!weft && id == 2) return code <= 3;                               /* (2.7.5) MAKO: up to x4 */
@@ -2640,7 +2674,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     if (id == 6 && code == 1 && weftFills) return false;   /* (2.6.17) a CRT, and filling to the refresh: FIFO, plain or just in time */
     /* (2.7.x) ShaderBeam over several refreshes per CRT frame: FIFO. (3.0.6) The pair is option_conflicts.h's */
     if (id == 6 && code == 1 && !optconflict::check(optconflict::State().set(optconflict::kBeamMultiRefresh, beamFifo), optconflict::kWeftMailbox).allowed) return false;
-    if (deVideo) return id == 1 ? code == 1 || g.generador : id != 4 || g.reescala;
+    if (deVideo) return id == 1 ? code != 0 || g.generador : id != 4 || g.reescala;
     return id != 1 || (g.mako && (code == 0 ? g.lsfg : g.generador));
   };
   /* the line below the rows: with a game, what was adjusted by itself; with a video, what its upscaling does */
@@ -2654,16 +2688,18 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   auto heightOf = [&](const Fila &f) { return f.notes.empty() ? buttonH : tallH; };
   auto tall = [&](const Fila &f) { return f.id < 0 ? sectionH : labelH + (heightOf(f) + gap) * (float)rowsOf(f) - gap + 6.0f + after; };
   /* (2.6.17) Weft at work, in three figures: what comes, what it makes and what each one costs */
-  const bool tiles = weft && vale;
-  const float tileH = 46.0f, tilesTall = labelH + tileH + (g.weftJit ? line + 2.0f : 0.0f) + after;
+  const bool tiles = weft && vale && !defaultsScope;   /* (3.0.12) the default has no figures of its own */
+  const float tileH = 46.0f, tilesTall = labelH + tileH + (g.weftJit ? line + 2.0f : 0.0f) + (g.weftLive && g.weftShare >= 0.0f ? line + 2.0f : 0.0f) + after;
   /* (v1.18) without MAKO FG, its button below the options (Rodolfo: «offer an install button»): it downloads and installs
      it without root (see mako.h); while downloading, the same button is the progress bar */
   const bool botonInstalar = !deVideo && !weft && g.mako && (!g.generador || g.instalando);
   std::string pie = g.aviso;
+  if (pie.empty() && defaultsScope) pie = scopeHelp;   /* (3.0.12) */
   if (pie.empty() && !deVideo && vale && !weft && g.mako && g.launchNeuralForge && g.enGamescope)
     pie = idioma::tr("Con Neural Forge, generar en el juego obliga a presentar por Xwayland, donde su captura se midió a 2–3 cuadros por segundo en un juego. Weft genera en el visor y deja al juego en la capa de gamescope.");
   if (pie.empty() && deferred) pie = relaunchHelp;
-  if (pie.empty() && weft && !g.fillRefresh && !g.beamOn && weftTarget != 0)
+  if (pie.empty() && weft && !g.fillRefresh && !g.beamOn && weftTarget == 3) pie = paceHelp[3];   /* (3.0.12) */
+  if (pie.empty() && weft && !g.fillRefresh && !g.beamOn && weftTarget != 0 && weftTarget != 3)
     pie = idioma::tr("Ritmo «Refresco»: Weft hace un cuadro para cada refresco de la pantalla (o para uno de cada dos), en su instante exacto, sea cual sea el ritmo del juego o del vídeo. La sincronización adaptativa sigue apagada, como en todo el 3D.");
   if (pie.empty() && weftFills)
     pie = std::string(idioma::tr("En esta pantalla (un CRT) Weft rellena hasta su refresco: cada refresco tiene su cuadro, el de verdad si le toca y si no uno generado para ese instante. No hay multiplicador que elegir.")) + " " +
@@ -2878,6 +2914,14 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       y += 4.0f;
       textoCabe(std::string(idioma::tr("Justo a tiempo")) + ": " + idioma::trf("margen {} ms, {} refrescos repetidos", {margin, std::to_string(g.weftMisses)}), x0 + pad, y, 11.0f, inner, lit[0], lit[1], lit[2],
                 g.weftLive ? 0.95f : 0.45f);
+      y += line - 2.0f;
+    }
+    if (g.weftLive && g.weftShare >= 0.0f) {   /* (3.0.12) how much of what is shown is generated, and the adaptive target's multiplier */
+      y += 4.0f;
+      std::string said = idioma::trf("{} % de lo mostrado es generado", {std::to_string((int)std::lround(g.weftShare * 100.0f))});
+      if (g.weftAdaptiveMult > 0)
+        said += " · " + (g.weftAdaptiveMult <= 1 ? std::string(idioma::tr("adaptativo: solo de verdad")) : idioma::trf("adaptativo: x{}", {std::to_string(g.weftAdaptiveMult)}));
+      textoCabe(said, x0 + pad, y, 11.0f, inner, lit[0], lit[1], lit[2], 0.95f);
       y += line - 2.0f;
     }
     y += after;
@@ -4448,6 +4492,53 @@ void Hud::cajaAyuda(const std::vector<std::string> &lineas, float x, float y, fl
   text(lineas[k], x + 12.0f, y + 8.0f + 19.0f * (float)k, tam, ink[0], ink[1], ink[2], 0.95f);
 }
 
+/* (3.0.14) the controller wheel's pulse (wheel_pulse.h): at the launcher's centre a small disc with the central button, three soft rings
+   of dots going out of it in the wheel's accent with a glow under them, and one line below. Nothing is clicked here: its layer is passive */
+void Hud::drawWheelPulse(float cx, float cy) {
+  const float t = st_.padLauncher.pulseT, a = wheelpulse::fade(t);
+  const wheelpulse::Box box = wheelpulse::pulseBox({cx - 176.0f, cy - 176.0f, 352.0f});
+  askPanel_ = {box.x, box.y, box.d, box.d + 24.0f};
+  if (a <= 0.003f) return;
+  float accent[3];
+  pillAccent(accent);
+  const float s = 1.0f, core = 30.0f * s, outer = 112.0f * s;
+  const float breathe = 0.5f + 0.5f * std::sin(t * 6.2831853f);
+  /* the glow under the rings, breathing with them */
+  const float glow = core + 26.0f * s + 10.0f * s * breathe;
+  icono({cx - glow, cy - glow, 2.0f * glow, 2.0f * glow}, softDisc_, accent[0], accent[1], accent[2], (0.30f + 0.15f * breathe) * a);
+  for (int k = 0; k < 3; k++) {
+    const wheelpulse::Ring r = wheelpulse::ring(k, t);
+    if (r.alpha <= 0.003f) continue;
+    const float radius = core + (outer - core) * r.reach, dot = (2.4f - 0.9f * r.reach) * s;
+    const int n = 72;
+    for (int i = 0; i < n; i++) {
+      const float ang = 6.2831853f * (float)i / (float)n;
+      mask9({cx + std::cos(ang) * radius - dot, cy + std::sin(ang) * radius - dot, 2.0f * dot, 2.0f * dot}, 0, dot, accent[0], accent[1], accent[2],
+            r.alpha * a);
+    }
+    /* and a faint light just inside it */
+    const float l = radius + 6.0f * s;
+    icono({cx - l, cy - l, 2.0f * l, 2.0f * l}, softDisc_, accent[0], accent[1], accent[2], 0.10f * r.alpha * a);
+  }
+  /* the central button: the launcher's dark disc with an accent rim, a ring and its dot */
+  mask9({cx - core - 2.0f * s, cy - core - 2.0f * s, 2.0f * core + 4.0f * s, 2.0f * core + 4.0f * s}, 0, core + 2.0f * s, accent[0], accent[1], accent[2], 0.85f * a);
+  mask9({cx - core, cy - core, 2.0f * core, 2.0f * core}, 0, core, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.96f * a);
+  icono({cx - 15.0f * s, cy - 15.0f * s, 30.0f * s, 30.0f * s}, icoAnillo_, 0.95f, 0.96f, 0.99f, 0.92f * a);
+  const float dotR = (4.5f + 1.0f * breathe) * s;
+  mask9({cx - dotR, cy - dotR, 2.0f * dotR, 2.0f * dotR}, 0, dotR, accent[0], accent[1], accent[2], a);
+  /* the line below, in a small dark pill */
+  const int font = fuente_;
+  fuente_ = hayBarlow_ ? 1 : 0;
+  const std::string line = idioma::tr("Pulsa el botón central para el menú del mando");
+  const float size = 13.5f * s, w = textWidth(line, size) + 28.0f * s, h = 28.0f * s;
+  const Rect pill{std::floor(cx - w * 0.5f), cy + core + 26.0f * s, w, h};
+  mask9(pill, 1, h * 0.5f, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.88f * a);
+  text(line, cx, pill.y + (h - size) * 0.5f - s, size, 0.93f, 0.95f, 0.98f, a, true);
+  fuente_ = font;
+  askPanel_.x = std::min(askPanel_.x, pill.x - 4.0f), askPanel_.w = std::max(askPanel_.x + askPanel_.w, pill.x + pill.w + 4.0f) - askPanel_.x;
+  askPanel_.h = std::max(askPanel_.h, pill.y + pill.h + 4.0f - askPanel_.y);
+}
+
 void Hud::drawPadLauncher(int vw, int vh) {
   using padlauncher::Action;
   constexpr float margin = 22.0f;
@@ -4464,6 +4555,10 @@ void Hud::drawPadLauncher(int vw, int vh) {
   askPanel_ = {margin + placeX * travelW, margin + placeY * travelH, diameter, diameter};
   padLauncherArea_[0] = (askPanel_.x + diameter * 0.5f) / (float)vw, padLauncherArea_[1] = (askPanel_.y + diameter * 0.5f) / (float)vh;
   padLauncherArea_[2] = diameter * 0.5f / (float)vh;
+  if (st_.padLauncher.pulse) {   /* (3.0.14) the pulse where it opens, when a game starts (wheel_pulse.h) */
+    drawWheelPulse(askPanel_.x + diameter * 0.5f, askPanel_.y + diameter * 0.5f);
+    return;
+  }
   const bool closing = st_.padLauncher.closing;
   const float enter = anima(clv(170), closing ? 0.0f : 1.0f, closing ? 0.034f : 0.061f, 1.0f, 0.0f);
   const float size = diameter * (0.90f + 0.10f * enter), s = size / 352.0f;
@@ -4654,6 +4749,25 @@ void Hud::dibujaPanel(int vw, int vh) {
   if (marco)
     for (int k = 0; k < 3; k++) accent[k] = hex(pal_.acento, k), ink[k] = hex(0xE9ECEFu, k), dim[k] = hex(0xA3ACB6u, k);
   const bool acentoClaro = 0.299f * accent[0] + 0.587f * accent[1] + 0.114f * accent[2] > 0.62f;
+  /* (3.0.14) «Informar de un error» and, beside it, «Portar el 3D de este monitor» (with an unsupported 3D monitor): drawn where
+     they stay, or over the options when opened from their tab on the bottom edge (`alpha`, how open) */
+  auto drawErrorPill = [&](const Rect &pill, const Rect &port, const std::string &label, const std::string &portLabel, float s, float alpha) {
+    const float tam = 11.5f * s, alto = pill.h;
+    const float re = realce(clv(42), pill.inside(mx_, my_) || (st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelError));
+    mask9(pill, 1, 6.0f * s, hex(pal_.control, 0), hex(pal_.control, 1), hex(pal_.control, 2), (0.55f + 0.45f * re) * alpha);
+    const Rect an{pill.x + 10.0f * s, pill.y + (alto - 14.0f * s) * 0.5f, 14.0f * s, 14.0f * s};
+    icono(an, icoAnillo_, 0.95f, 0.62f, 0.30f, 0.95f * alpha);
+    text("!", an.x + an.w * 0.5f, an.y + 1.5f * s, 9.5f * s, 0.95f, 0.62f, 0.30f, 0.95f * alpha, true);
+    text(label, an.x + an.w + 7.0f * s, pill.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], (0.80f + 0.20f * re) * alpha);
+    if (portLabel.empty() || port.w <= 0.0f) return;
+    const bool hp = port.inside(mx_, my_) || (st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelPuerto3D);
+    const float rpu = realce(clv(43), hp || st_.puerto3dArmado);
+    const uint32_t portColour = st_.puerto3dArmado ? pal_.fuerte : pal_.control;
+    mask9(port, 1, 6.0f * s, hex(portColour, 0), hex(portColour, 1), hex(portColour, 2), (0.55f + 0.45f * rpu) * alpha);
+    icono({port.x + 10.0f * s, port.y + (alto - 14.0f * s) * 0.5f, 14.0f * s, 14.0f * s}, icoCubo_, accent[0], accent[1], accent[2], 0.95f * alpha);
+    text(portLabel, port.x + 10.0f * s + 14.0f * s + 7.0f * s, port.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], (hp ? 1.0f : 0.80f) * alpha);
+  };
+  errorOverlay_ = errorHintBox_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* only the frame's bottom edge opens it, below */
   const float tinta[3] = {acentoClaro ? 0.08f : ink[0], acentoClaro ? 0.09f : ink[1], acentoClaro ? 0.11f : ink[2]};
   fuente_ = marco && hayBarlow_ ? 1 : 0;
   /* (v1.16) the corners: vkDaedalus's are 4 points; the earlier panel's, pill-shaped */
@@ -4779,7 +4893,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         sideBox_ = {x, m, std::min(right - x, 904.0f), (float)vh - 2.0f * m};
         sideRoom_ = sideBox_.w >= 420.0f && sideBox_.h >= 320.0f;
       }
-      panelCerrar_ = panelVolver_ = panelActualizar_ = panelError_ = panelPuerto_ = fuera;
+      panelCerrar_ = panelVolver_ = panelActualizar_ = panelError_ = panelPuerto_ = errorOverlay_ = errorHintBox_ = fuera;
       panelPantallas_.clear();
       panelFull3d_ = {-1e6f, -1e6f, 0.0f, 0.0f};
       panelPestanas_.assign(st_.pestanas.size(), fuera);
@@ -4941,31 +5055,72 @@ void Hud::dibujaPanel(int vw, int vh) {
       tile does it, with its label on hovering and the arrow in amber if there is a new version */
     panelActualizar_ = fuera;
     /* (v1.18) at the bottom left of the frame: reporting a bug (Rodolfo: «añade un boton de bug al fondo a la izquierda
-       de la pantalla»). It opens the report's page (preferencias.cpp, informe.h) */
+       de la pantalla»). It opens the report's page (preferencias.cpp, informe.h).
+       (3.0.14) Rodolfo: «informar de un error come mucho espacio en pantalla, que su pill se oculte abajo al extender hacia la
+       izquierda la interfaz». It is a smaller pill (26 points high), and when the interface reaches it, it no longer takes a line
+       from the card: it tucks into a small tab on the frame's bottom edge (in the 16-point margin under the options) that opens
+       into the pill, drawn over the options, only with the mouse on it or the controller's focus on it. MEASURED painting with
+       ODYSSEYVK_HUD_ANCHO at 1920x1080 and 1366x768: tools/render_bug_report_pill.sh */
     {
       const std::string rot = idioma::tr("Informar de un error");
-      const float tam = 12.5f * s, alto = 30.0f * s, ancho = 14.0f * s + 16.0f * s + 8.0f * s + textWidth(rot, tam) + 14.0f * s;
-      panelError_ = {F.x + 16.0f * s, F.y + F.h - 16.0f * s - alto, ancho, alto};
-      const bool he = panelError_.inside(mx_, my_);
-      const float re = realce(clv(42), he);   /* (v1.18) */
-      relleno(panelError_, 6.0f * s, pal_.control, 0.55f + 0.45f * re);
-      const Rect an{panelError_.x + 14.0f * s, panelError_.y + (alto - 16.0f * s) * 0.5f, 16.0f * s, 16.0f * s};
-      icono(an, icoAnillo_, 0.95f, 0.62f, 0.30f, 0.95f);
-      text("!", an.x + an.w * 0.5f, an.y + 2.0f * s, 11.0f * s, 0.95f, 0.62f, 0.30f, 0.95f, true);
-      text(rot, an.x + an.w + 8.0f * s, panelError_.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], 0.80f + 0.20f * re);
-      /* (v1.18) to its right, with an unsupported 3D monitor connected: asking for its 3D to be ported (puerto3d.h) */
-      panelPuerto_ = fuera;
-      if (st_.puerto3d) {
-        const std::string rp = idioma::tr(st_.puerto3dArmado ? "¿Seguro? Pica otra vez" : "Portar el 3D de este monitor");
-        const float ap = 14.0f * s + 16.0f * s + 8.0f * s + textWidth(rp, tam) + 14.0f * s;
-        panelPuerto_ = {panelError_.x + panelError_.w + 8.0f * s, panelError_.y, ap, alto};
-        const bool hp = panelPuerto_.inside(mx_, my_);
-        const float rpu = realce(clv(43), hp || st_.puerto3dArmado);   /* (v1.18) */
-        relleno(panelPuerto_, 6.0f * s, st_.puerto3dArmado ? pal_.fuerte : pal_.control, 0.55f + 0.45f * rpu);
-        icono({panelPuerto_.x + 14.0f * s, panelPuerto_.y + (alto - 16.0f * s) * 0.5f, 16.0f * s, 16.0f * s}, icoCubo_, accent[0], accent[1],
-              accent[2], 0.95f);
-        text(rp, panelPuerto_.x + 14.0f * s + 16.0f * s + 8.0f * s, panelPuerto_.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2],
-             hp ? 1.0f : 0.80f);
+      const float tam = 11.5f * s, alto = 26.0f * s, ancho = 10.0f * s + 14.0f * s + 7.0f * s + textWidth(rot, tam) + 11.0f * s;
+      const std::string rp = st_.puerto3d ? idioma::tr(st_.puerto3dArmado ? "¿Seguro? Pica otra vez" : "Portar el 3D de este monitor") : std::string();
+      const float ap = st_.puerto3d ? 10.0f * s + 14.0f * s + 7.0f * s + textWidth(rp, tam) + 11.0f * s : 0.0f;
+      const Rect pill{F.x + 16.0f * s, F.y + F.h - 14.0f * s - alto, ancho, alto};
+      const Rect port{pill.x + pill.w + 6.0f * s, pill.y, ap, alto};
+      const float buttonsEnd = st_.puerto3d ? port.x + port.w : pill.x + pill.w;
+      /* the interface's left edge, as the tabs and the card put it below */
+      const float contentLeft = F.x + std::floor((F.w - total * s) * 0.5f);
+      errorTucked_ = contentLeft < buttonsEnd + 12.0f * s;
+      errorOverlay_ = errorHintBox_ = fuera, errorS_ = s;
+      const bool padOn = st_.pad && !st_.padPointer && (st_.padHit == (int)HitPanelError || st_.padHit == (int)HitPanelPuerto3D);
+      if (!errorTucked_) {
+        anima(clv(200), 1.0f, 0.001f), errorOpen_ = 0.0f;
+        panelError_ = pill, panelPuerto_ = st_.puerto3d ? port : fuera;
+        drawErrorPill(pill, port, rot, rp, s, 1.0f);
+      } else {
+        /* the tab: as wide as the pill's icon and a little more, 8 points high, against the bottom edge. Never invisible
+           (Rodolfo: «si no se ve el pill pon algo para que la primera vez se sepa que está»): its fill, an amber top edge and
+           the amber mark stay while the pill is closed */
+        const Rect tab{pill.x, F.y + F.h - 8.0f * s, 44.0f * s, 8.0f * s};
+        const Rect tabZone{tab.x - 6.0f * s, F.y + F.h - 16.0f * s, tab.w + 12.0f * s, 16.0f * s};   /* the whole margin above it */
+        const Rect openZone{pill.x - 6.0f * s, pill.y - 6.0f * s, buttonsEnd - pill.x + 12.0f * s, F.y + F.h - pill.y + 6.0f * s};
+        const bool wasOpen = errorOpen_ > 0.5f;   /* last frame's */
+        const bool hover = tabZone.inside(mx_, my_) || (wasOpen && openZone.inside(mx_, my_));
+        /* coming from the untucked pill, this starts at 1: the pill slides down into the tab */
+        const float open = anima(clv(200), hover || padOn || forceErrorOpen_ ? 1.0f : 0.0f, 0.050f);
+        errorOpen_ = open;
+        const float closed = 1.0f - open, lit = realce(clv(201), hover);
+        mask9({tab.x, tab.y, tab.w, tab.h + 6.0f * s}, 1, 4.0f * s, hex(pal_.control, 0), hex(pal_.control, 1), hex(pal_.control, 2),
+              (0.85f + 0.15f * lit) * std::max(0.35f, closed));
+        solid(tab.x + 3.0f * s, tab.y, tab.w - 6.0f * s, 1.5f * s, 0.95f, 0.62f, 0.30f, (0.55f + 0.45f * lit) * std::max(0.35f, closed));
+        mask9({tab.x + tab.w * 0.5f - 1.0f * s, tab.y + 2.5f * s, 2.0f * s, 3.5f * s}, 0, 1.0f * s, 0.95f, 0.62f, 0.30f, std::max(0.35f, closed));
+        if (open > 0.02f) {   /* drawn over the options at the end, sliding out of the tab */
+          const float drop = closed * (F.y + F.h - pill.y);
+          errorOverlay_ = {pill.x, pill.y + drop, buttonsEnd - pill.x, alto};
+          errorPillText_ = rot, errorPortText_ = rp, errorPort_ = {port.x, port.y + drop, port.w, port.h};
+        }
+        if (open > 0.5f) {
+          panelError_ = pill, panelPuerto_ = st_.puerto3d ? port : fuera;
+        } else {
+          panelError_ = tabZone, panelPuerto_ = fuera;   /* a click on the tab opens the report too */
+        }
+        /* the first time it tucks away, a line beside the tab for a few seconds says where it went; with a controller, how to get
+           there. State::errorTabHint (bug_tab_hint.h): once per user, noted when painted */
+        errorHintBox_ = fuera;
+        if (st_.errorTabHint && open < 0.5f) {
+          const float life = forceErrorHint_ ? 0.0f : anima(clv(202), 1.0f, 1.6f, 1.0f, 0.0f);
+          if (life < 0.97f) {
+            const float fade = std::min(1.0f, std::min(life * 12.0f + (forceErrorHint_ ? 1.0f : 0.0f), (0.97f - life) * 8.0f));
+            const std::string l1 = idioma::tr("Informar de un error está aquí abajo");
+            const std::string l2 = st_.pad ? idioma::tr("Con el mando: baja hasta aquí y pulsa A") : std::string();
+            const float t1 = 12.0f * s, t2 = 11.0f * s;
+            const float w = std::max(textWidth(l1, t1), l2.empty() ? 0.0f : textWidth(l2, t2)) + 28.0f * s;
+            const float h = l2.empty() ? 26.0f * s : 42.0f * s;
+            errorHintBox_ = {tab.x + tab.w + 10.0f * s, F.y + F.h - 4.0f * s - h, w, h};
+            errorHintText_ = l1, errorHintPad_ = l2, errorHintAlpha_ = fade;
+          }
+        }
       }
     }
     rotuloActualizar = !st_.actualizacion.empty()
@@ -5097,8 +5252,8 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (v1.18) on a low or narrow screen (Rodolfo: «considera que pantallas de otros modelos o diseños pueden variar en
        tamaño») the card reached the bottom and covered «Informar de un error», which falls on its left: if it does not fit
        beside it, the card leaves it its line. MEASURED by painting at 1366x768 and 1280x720 */
-    const float finBotones = panelPuerto_.w > 0.0f ? panelPuerto_.x + panelPuerto_.w : panelError_.x + panelError_.w;
-    const float sitioError = (panelError_.w > 0.0f && leftAll < finBotones + 12.0f * s) ? panelError_.h + 12.0f * s : 0.0f;
+    /* (3.0.14) no longer: with the interface over it, the button tucks into the bottom edge instead (above) */
+    const float sitioError = 0.0f;
     const int nO = (int)st_.teselas.size();
     const float optionsH = nO > 0 ? (panellayout::kOptions + panellayout::kGap) * s : 0.0f;
     const Rect tarjeta{izqC, F.y + arribaC * s, anchoC * s, std::max(160.0f, std::min(900.0f * s, F.h - arribaC * s - 16.0f * s - sitioError - optionsH))};
@@ -6926,6 +7081,26 @@ void Hud::dibujaPanel(int vw, int vh) {
     text(rotuloActualizar, r.x + 12.0f, r.y + 8.0f, 12.5f, ink[0], ink[1], ink[2], 0.95f);
   }
   drawFull3dHint(vw);   /* (2.2) the hint inviting to try it, while the switch is not out */
+  /* (3.0.14) the bug report's pill, opened from its tab on the bottom edge, over the options */
+  if (errorOverlay_.w > 0.0f) {
+    const float s = errorS_, alto = errorOverlay_.h;
+    const float pillW = errorPort_.w > 0.0f ? errorPort_.x - 6.0f * s - errorOverlay_.x : errorOverlay_.w;
+    mask9({errorOverlay_.x - 2.0f * s, errorOverlay_.y - 2.0f * s, errorOverlay_.w + 4.0f * s, alto + 4.0f * s}, 1, 8.0f * s, 0.0f, 0.0f, 0.0f, 0.55f * errorOpen_);
+    drawErrorPill({errorOverlay_.x, errorOverlay_.y, pillW, alto}, errorPort_, errorPillText_, errorPortText_, s, errorOpen_);
+  }
+  if (errorHintBox_.w > 0.0f) {   /* (3.0.14) where the tucked button went, the first time */
+    const float s = errorS_, a = errorHintAlpha_;
+    const Rect &b = errorHintBox_;
+    mask9({b.x - s, b.y - s, b.w + 2.0f * s, b.h + 2.0f * s}, 1, 7.0f * s, 0.95f, 0.62f, 0.30f, 0.85f * a);
+    mask9(b, 1, 6.0f * s, hex(pal_.tarjeta, 0), hex(pal_.tarjeta, 1), hex(pal_.tarjeta, 2), 0.98f * a);
+    /* a small arrow pointing left, at the tab */
+    for (int k = 0; k < 4; k++) solid(b.x - (5.0f - (float)k) * s, b.y + b.h - 13.0f * s + (float)k * s, s, (8.0f - 2.0f * (float)k) * s, 0.95f, 0.62f, 0.30f, 0.85f * a);
+    const int font = fuente_;
+    fuente_ = hayBarlow_ ? 1 : 0;
+    text(errorHintText_, b.x + 14.0f * s, b.y + 6.0f * s, 12.0f * s, ink[0], ink[1], ink[2], a);
+    if (!errorHintPad_.empty()) text(errorHintPad_, b.x + 14.0f * s, b.y + 23.0f * s, 11.0f * s, dim[0], dim[1], dim[2], a);
+    fuente_ = font;
+  }
   /* (2.0) Full 3D mode's switch under the 3D monitor's chip (placed with the top bar), over everything */
   if (full3dDrop_.w > 0.0f) {
     const float s = full3dS_, tam = 12.5f * s;
