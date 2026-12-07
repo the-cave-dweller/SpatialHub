@@ -3,6 +3,12 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.38 · Pautas de runtime e interfaz
+
+- **Pautas para quien cambia el programa.** Rodolfo: «then create the runtime guidelines». `docs/RUNTIME-UI.md` reúne, cada regla con su porqué y el código que la cumple: el sistema visual (Barlow, el acento, las tarjetas y su cuadrícula, los iconos, la densidad, los mosaicos de Ajustes), el mando, los avisos y las pistas de una vez, las reglas de contenido (nombres completos, opciones solo donde aplican, conflictos en gris, nada de botones muertos), dónde se guarda cada cosa, la seguridad (Smoke, una copia del juego, nada sobre un `.so` cargado, la cámara del monitor, sin sudo) y cómo se publica una versión.
+- `docs/RUNTIME-PERFORMANCE.md` empieza con sus reglas: no frenar la cola del juego, la profundidad por la memoria de la tarjeta, el offload de ida, medir antes y después y `tools/smoke_games.py` antes de publicar.
+- Enlazadas desde `CONTRIBUTING.md` y los dos README. Solo documentación: el programa no cambia.
+
 ## Versión 3.0.36 · Ajustes en mosaicos: secciones con su página
 
 - **Ajustes empieza con un mosaico por sección.** Rodolfo: «siento muy atascados los ajustes, ¿conviene que metas todo en íconos que abran secciones? Algo más elegante». Once secciones: Pantalla y 3D, Fluidez (FG), Efectos, Renderizado neuronal, Offload, Cámara y seguimiento, Juegos e integraciones, Complementos, Smoke, Interfaz y Programa (versión, actualizaciones y desinstalar). Cada mosaico lleva su icono, su nombre y una línea con lo que hay puesto ahora («Weft x0 · Justo a tiempo», «Otra tarjeta: RTX 5080», «Hay la 3.0.38»). Solo salen los que aplican aquí: sin RTX 40 no hay renderizado neuronal, sobre un vídeo no hay Juegos.

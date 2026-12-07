@@ -65,8 +65,9 @@ the trade-off and update this file in the same change.
 
 ### Ajustes as tiles (in progress)
 
-The tile-based Ajustes is being built on branch `claude/settings-tiles` and is the direction for
-pages with many groups. That branch will refine this section when it lands.
+Ajustes became a home of section tiles in 3.0.36 (branch `claude/settings-tiles`), and this is the
+direction for pages with many groups. The pattern is still being refined; that work amends this
+section. [settings_sections.h](../src/settings_sections.h)
 
 - **Home of tiles**: one per section, with an icon, a short name, one line of live state
   («Weft x0 · Justo a tiempo») and a badge with a count when something needs action. Only the
@@ -75,7 +76,8 @@ pages with many groups. That branch will refine this section when it lands.
   the main action. Warnings tied to an option stay on that option's row.
 - **Section pages**: a back button («‹ Ajustes»), the section's icon and name as the title, and the
   strip of sibling sections. The bumpers move between sections.
-- Tiles use the same column rule as the cards (`cardColumns`), with a smaller minimum width.
+- Tiles use the same column rule and gap as the cards, from the width in the hub's points, and
+  take the free height at about 1.9:1. *Why:* one grid rule for the whole panel.
 
 ## Interaction
 
@@ -199,8 +201,9 @@ pages with many groups. That branch will refine this section when it lands.
 
 - **Render UI changes off-screen before merging**: `spatialhub ctl hud --w W --h H` with
   `ODYSSEYVK_HUD_PNG`, at 1366x768, 2560x1440 and 3840x2160, the last at scale 1.5
-  (`ODYSSEYVK_MONITOR_SCALE=1.5`; `SPATIALHUB_HUD_SCALE` on the settings-tiles branch), in Spanish
-  and English, in a throwaway HOME. Other knobs: `ODYSSEYVK_HUD_PANEL`, `ODYSSEYVK_HUD_ANIMA`,
+  (`SPATIALHUB_HUD_SCALE=1.5`, and `ODYSSEYVK_MONITOR_SCALE=1.5` for the card columns), in Spanish
+  and English, in a throwaway HOME. Other knobs: `SPATIALHUB_HUD_SETTINGS=KEY` (one Ajustes
+  section), `ODYSSEYVK_HUD_PANEL`, `ODYSSEYVK_HUD_ANIMA`,
   `ODYSSEYVK_HUD_CARDS_OPEN`, `ODYSSEYVK_HUD_ERROR_HINT`. *Why:* layout bugs show up at the extremes,
   and `ctl hud` renders are allowed during an active 3D session.
   [render_plugin_updates.sh](../tools/render_plugin_updates.sh)
