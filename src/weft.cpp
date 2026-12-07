@@ -8,12 +8,15 @@
 #include "weft_fill_comp_sp.h"
 #include "weft_project_comp_sp.h"
 #include "weft_compose_comp_sp.h"
+#include "weft_scene_comp_sp.h"
 
 #include <algorithm>
 #include <cstring>
 
 namespace {
 /* bindings 0 to 3 sampled, 4 and 5 written, 6 and 7 sampled again (the pass that needs more than four to read) */
+/* (3.0.18) where pass 5b calls the two real frames two scenes (weft_scene.comp) */
+constexpr float kSceneAgreeLow = 0.62f, kSceneAgreeHigh = 0.68f, kSceneRestLow = 0.09f, kSceneRestHigh = 0.13f;
 constexpr uint32_t kSampledBindings = 4, kStoredBindings = 2, kMoreBindings = 2, kBindings = 8;
 
 uint32_t memoryType(VkPhysicalDevice phys, uint32_t bits, VkMemoryPropertyFlags wanted) {
@@ -136,7 +139,7 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
     unsigned size;
   } sources[kPasses] = {{weftLumaCompSpv, weftLumaCompSpv_len},     {weftDownCompSpv, weftDownCompSpv_len}, {weftSearchCompSpv, weftSearchCompSpv_len},
                         {weftMedianCompSpv, weftMedianCompSpv_len}, {weftFillCompSpv, weftFillCompSpv_len}, {weftProjectCompSpv, weftProjectCompSpv_len},
-                        {weftComposeCompSpv, weftComposeCompSpv_len}};
+                        {weftComposeCompSpv, weftComposeCompSpv_len}, {weftSceneCompSpv, weftSceneCompSpv_len}};
   for (int i = 0; i < kPasses; i++) {
     std::vector<uint32_t> words((sources[i].size + 3) / 4);
     std::memcpy(words.data(), sources[i].code, sources[i].size);
@@ -179,7 +182,8 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
   }
   flowLast_ = flow_[(size_t)last].image;
   if (whole && (!makeTexture(offsets_, VK_FORMAT_R16G16B16A16_SFLOAT, flowW_, flowH_, 0, err) ||
-                !makeTexture(weights_, VK_FORMAT_R8G8B8A8_UNORM, flowW_, flowH_, 0, err)))
+                !makeTexture(weights_, VK_FORMAT_R8G8B8A8_UNORM, flowW_, flowH_, 0, err) ||
+                !makeTexture(scene_, VK_FORMAT_R16G16B16A16_SFLOAT, 1, 1, 0, err)))
     return broken("");
   outputs_.resize(outputs), depthOutputs_.resize(guided ? outputs : 0);
   for (Texture &o : outputs_)
@@ -218,8 +222,9 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
       allSets = allSets && searchSet_[k][(size_t)l] && polishSet_[k][(size_t)l] && fillSet_[k][(size_t)l];
     }
     if (!whole) continue;
-    projectSet_[k] = makeSet({flow_[(size_t)last].view, older[(size_t)last].view, newer[(size_t)last].view}, {offsets_.view, weights_.view});
-    allSets = allSets && projectSet_[k];
+    projectSet_[k] = makeSet({flow_[(size_t)last].view, older[(size_t)last].view, newer[(size_t)last].view, scene_.view}, {offsets_.view, weights_.view});
+    sceneSet_[k] = makeSet({flow_[(size_t)last].view, older[(size_t)last].view, newer[(size_t)last].view}, {scene_.view});
+    allSets = allSets && projectSet_[k] && sceneSet_[k];
     composeSet_[k].resize(outputs), depthComposeSet_[k].resize(guided ? outputs : 0);
     for (uint32_t i = 0; i < outputs; i++) {
       allSets = (composeSet_[k][i] = makeSet({frames[1 - k], frames[k], offsets_.view, weights_.view}, {outputs_[i].view})) && allSets;
@@ -261,7 +266,8 @@ void Weft::destroy() {
     fillSet_[k].clear(), composeSet_[k].clear(), depthComposeSet_[k].clear();
   }
   for (int i = 0; i < kPasses; i++) pipelines_[i] = VK_NULL_HANDLE, modules_[i] = VK_NULL_HANDLE;
-  offsets_ = weights_ = ahead_ = Texture{};
+  offsets_ = weights_ = ahead_ = scene_ = Texture{};
+  sceneSet_[0] = sceneSet_[1] = VK_NULL_HANDLE;
   aheadSet_ = VK_NULL_HANDLE, built_ = false, deep_[0] = deep_[1] = false;
   flowLast_ = VK_NULL_HANDLE;
   pool_ = VK_NULL_HANDLE, pipelineLayout_ = VK_NULL_HANDLE, layout_ = VK_NULL_HANDLE, sampler_ = VK_NULL_HANDLE;
@@ -389,6 +395,12 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
 void Weft::recordGenerate(VkCommandBuffer cb, int newest, float t, uint32_t index) {
   if (!ready() || index >= outputs_.size() || fresh_) return;
   const int k = newest & 1;
+  /* (3.0.18) one scene or two: once per generated frame, since the flow may have come from the other card since the last one.
+     One group over a coarse grid of the flow, a few microseconds */
+  Push s{};
+  s.size[0] = s.size[1] = 1, s.other[0] = flowW_, s.other[1] = flowH_;
+  s.f[0] = kSceneAgreeLow, s.f[1] = kSceneAgreeHigh, s.f[2] = kSceneRestLow, s.f[3] = kSceneRestHigh;
+  run(cb, kScene, sceneSet_[k], s);
   Push p{};
   p.size[0] = flowW_, p.size[1] = flowH_, p.f[0] = std::max(0.0f, std::min(1.0f, t));
   run(cb, kProject, projectSet_[k], p);

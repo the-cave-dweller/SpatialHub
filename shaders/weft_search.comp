@@ -25,15 +25,30 @@ const float kAmbiguity = 0.004, kAmbiguityShare = 0.2;
 const vec2 kTaps[9] = vec2[9](vec2(-1.0, -1.0), vec2(0.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 0.0), vec2(0.0, 0.0),
                               vec2(1.0, 0.0), vec2(-1.0, 1.0), vec2(0.0, 1.0), vec2(1.0, 1.0));
 
-float patchCost(sampler2D other, vec2 p, vec2 v, in float ref[9], vec2 inv) {
+/* (3.0.18) the patch's own mean luminance is taken out of both before comparing, and of how far apart the two means are, the
+   first hundredth counts whole and the rest a quarter. A fade or a flash changes every texel's luminance between the two
+   frames, and the plain sum of differences then cost the right vector as much as any wrong one: in NINJA GAIDEN 2's intro
+   the logos fading out were matched at random and came out up to 14 dB under a plain blend (weft_test replay). Counting the
+   whole difference of the means up to the knee keeps a flat object told apart from a flat ground of nearly its luminance
+   (weft_test multi: 0.5 dB, where taking it all out lost 0.7) */
+const float kOffsetKnee = 0.01, kOffsetShare = 0.25;
+float patchCost(sampler2D other, vec2 p, vec2 v, in float ref[9], float refMean, vec2 inv) {
+  float taps[9];
+  float mean = 0.0;
+  for (int i = 0; i < 9; i++) taps[i] = textureLod(other, (p + kTaps[i] * kSpread + v) * inv, 0.0).r, mean += taps[i];
+  mean *= 1.0 / 9.0;
+  const float offset = refMean - mean;
   float sum = 0.0;
-  for (int i = 0; i < 9; i++) sum += abs(ref[i] - textureLod(other, (p + kTaps[i] * kSpread + v) * inv, 0.0).r);
-  return sum * (1.0 / 9.0);
+  for (int i = 0; i < 9; i++) sum += abs(ref[i] - taps[i] - offset);
+  const float apart = abs(offset);
+  return sum * (1.0 / 9.0) + min(apart, kOffsetKnee + kOffsetShare * (apart - kOffsetKnee));
 }
 
 vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[10], int seedCount) {
   float ref[9];
-  for (int i = 0; i < 9; i++) ref[i] = textureLod(from, (p + kTaps[i] * kSpread) * inv, 0.0).r;
+  float refMean = 0.0;
+  for (int i = 0; i < 9; i++) ref[i] = textureLod(from, (p + kTaps[i] * kSpread) * inv, 0.0).r, refMean += ref[i];
+  refMean *= 1.0 / 9.0;
   vec2 mean = vec2(0.0);
   for (int i = 0; i < seedCount; i++) mean += seeds[i];
   mean /= float(max(seedCount, 1));
@@ -42,7 +57,7 @@ vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[10],
   float bestCost = 1e9, bestRaw = 0.0;
   float raws[10];
   for (int i = 0; i < seedCount; i++) {
-    const float raw = patchCost(to, p, seeds[i], ref, inv);
+    const float raw = patchCost(to, p, seeds[i], ref, refMean, inv);
     raws[i] = raw;
     const float c = raw + smoothness * length(seeds[i] - mean);
     if (c < bestCost) bestCost = c, bestRaw = raw, best = seeds[i];
@@ -66,7 +81,7 @@ vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[10],
     for (int i = -radius; i <= radius; i++) {
       if (i == 0 && j == 0) continue;
       const vec2 d = vec2(i, j) * stepLen;
-      const float raw = patchCost(to, p, centre + d, ref, inv);
+      const float raw = patchCost(to, p, centre + d, ref, refMean, inv);
       if (j == 0 && i == -1) xm = raw;
       if (j == 0 && i == 1) xp = raw;
       if (i == 0 && j == -1) ym = raw;

@@ -16,6 +16,8 @@
        5. weft_fill     where the two directions do not answer each other (what one frame hides), the flow of the answered
                         texels of the same surface, around it and on the level before
      once per generated frame, for its moment t
+       5b. weft_scene   (3.0.18) one group over a coarse grid of the flow: are the two real frames one scene? Across a cut
+                        or a flash the flow is not followed and the nearer real frame is shown as it is
        6. weft_project  the flow seen from t: where to read each real frame and how much each one counts (what is hidden in
                         one frame is read from the other; where the flow is not to be trusted, nothing)
        7. weft_compose  the frame, at full size: both real frames read through those offsets and mixed, or a plain blend
@@ -188,6 +190,8 @@ public:
   int flowWidth() const { return flowW_; }
   int flowHeight() const { return flowH_; }
   int levels() const { return (int)sizes_.size(); }
+  /* (3.0.18) pass 5b's verdict on the last generated frame's pair (RGBA16F, 1 x 1, in GENERAL; weft_scene.comp says what is in it) */
+  VkImage sceneImage() const { return scene_.image; }
 
 private:
   struct Texture {
@@ -200,7 +204,7 @@ private:
     int32_t other[2];
     float f[4];
   };
-  enum Pass { kLuma, kDown, kSearch, kMedian, kFill, kProject, kCompose, kPasses };
+  enum Pass { kLuma, kDown, kSearch, kMedian, kFill, kProject, kCompose, kScene, kPasses };
 
   bool makeTexture(Texture &t, VkFormat format, int w, int h, VkImageUsageFlags extra, std::string *err);
   VkDescriptorSet makeSet(const std::vector<VkImageView> &sampled, const std::vector<VkImageView> &stored,
@@ -223,6 +227,7 @@ private:
   std::vector<Texture> guide_[2];           /* with depth maps: their pyramid, what pass 5 tells surfaces apart by */
   std::vector<Texture> rough_, median_, flow_;   /* each level's flow: as searched, after its median and filled */
   Texture offsets_, weights_;
+  Texture scene_;   /* (3.0.18) 1 x 1: whether the two real frames are one scene (pass 5b, weft_scene) */
   std::vector<Texture> outputs_, depthOutputs_;
   VkImage flowLast_ = VK_NULL_HANDLE;
   VkSampler sampler_ = VK_NULL_HANDLE;
@@ -234,6 +239,6 @@ private:
   /* the descriptor sets, by which of the two frames is the newest */
   VkDescriptorSet lumaSet_[2] = {}, guideLumaSet_[2] = {};
   std::vector<VkDescriptorSet> downSet_[2], guideDownSet_[2], searchSet_[2], polishSet_[2], fillSet_[2], medianSet_;
-  VkDescriptorSet projectSet_[2] = {};
+  VkDescriptorSet projectSet_[2] = {}, sceneSet_[2] = {};
   std::vector<VkDescriptorSet> composeSet_[2], depthComposeSet_[2];
 };

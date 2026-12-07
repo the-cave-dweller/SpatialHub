@@ -1,0 +1,57 @@
+#version 450
+/* Weft, pass 5b (once per generated frame, a single group of 64): is the newest frame the same scene as the one before?
+   (3.0.18) A cut, a lightning flash or a white frame leaves nothing for the flow to find: block matching still answers
+   something everywhere, and the frame made from it was a mosaic of blocks read from anywhere (NINJA GAIDEN 2's intro, its
+   storm: 12 dB against the true frame, with every texel off). What tells it is the whole picture at once, not one texel: how
+   much of it the two directions of the flow agree on, and how much is left between the two frames once each texel is followed
+   along its flow (and once the change of brightness of the whole picture, a fade, is taken out). A coarse grid of the flow is
+   enough for both. Out: x the share of agreeing texels, y the mean change of luminance, z what is left besides it, w how much
+   the flow is to be followed at all (1 the same scene, 0 another one), what pass 6 multiplies its trust by. */
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D flow;
+layout(set = 0, binding = 1) uniform sampler2D lumaPrev;
+layout(set = 0, binding = 2) uniform sampler2D lumaNew;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outScene;
+layout(push_constant) uniform Push {
+  ivec2 size;       /* 1 x 1 */
+  ivec2 flowSize;
+  vec4 f;
+} pc;
+
+const int kGrid = 48;   /* samples on the long side */
+shared vec4 partial[64];
+
+void main() {
+  const uint me = gl_LocalInvocationIndex;
+  const vec2 inv = 1.0 / vec2(pc.flowSize);
+  const ivec2 grid = pc.flowSize.x >= pc.flowSize.y ? ivec2(kGrid, max(1, kGrid * pc.flowSize.y / pc.flowSize.x))
+                                                    : ivec2(max(1, kGrid * pc.flowSize.x / pc.flowSize.y), kGrid);
+  const int count = grid.x * grid.y;
+  vec4 sum = vec4(0.0);   /* agreeing, d, d², samples */
+  for (int s = int(me); s < count; s += 64) {
+    const vec2 p = (vec2(s % grid.x, s / grid.x) + 0.5) / vec2(grid) * vec2(pc.flowSize);
+    const vec2 v = textureLod(flow, p * inv, 0.0).xy;
+    const vec2 back = textureLod(flow, (p + v) * inv, 0.0).zw;
+    const float agree = length(v + back) < 0.6 + 0.12 * length(v) ? 1.0 : 0.0;
+    const float d = textureLod(lumaNew, (p + v) * inv, 0.0).r - textureLod(lumaPrev, p * inv, 0.0).r;
+    sum += vec4(agree, d, d * d, 1.0);
+  }
+  partial[me] = sum;
+  barrier();
+  for (uint half_ = 32u; half_ > 0u; half_ >>= 1) {
+    if (me < half_) partial[me] += partial[me + half_];
+    barrier();
+  }
+  if (me != 0u) return;
+  const vec4 total = partial[0];
+  const float n = max(total.w, 1.0);
+  const float agreeing = total.x / n, mean = total.y / n;
+  const float rest = sqrt(max(total.z / n - mean * mean, 0.0));
+  /* another scene: much is left between the frames along the flow (a flash, a white frame: the flow may well agree with
+     itself there, the luminance does not follow it), or less is left but most of the flow does not agree with itself (a cut
+     to a picture of about the same brightness). MEASURED on NINJA GAIDEN 2's intro and a fight (weft_test replay): what is
+     left is under 0.075 in every frame of one scene but one (0.10, a sunburst), and 0.11 to 0.20 in the flashes; the share
+     that agrees is 0.70 to 0.96 in one scene and 0.60 in the cut from the logo to the sea */
+  const float other = max(smoothstep(pc.f.z, pc.f.w, rest), (1.0 - smoothstep(pc.f.x, pc.f.y, agreeing)) * smoothstep(0.06, 0.08, rest));
+  imageStore(outScene, ivec2(0), vec4(agreeing, mean, rest, 1.0 - other));
+}
