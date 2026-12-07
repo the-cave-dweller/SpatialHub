@@ -27,8 +27,9 @@
 
 int cmdTeclado(int argc, char **argv);
 
-/* the socket where the keyboard listens to the service: $XDG_RUNTIME_DIR/odysseyvk-teclado.sock (empty without XDG_RUNTIME_DIR) */
-std::string keyboardSocketPath();
+/* the socket where the keyboard listens to the service: $XDG_RUNTIME_DIR/odysseyvk-teclado.sock (empty without XDG_RUNTIME_DIR); the hub's
+   panel has its own beside it (-panel), so that its link does not take the service's place */
+std::string keyboardSocketPath(bool panel = false);
 
 /* (2.0) the keyboard in KWin: on = ours is KWin's input method (its .desktop in ~/.local/share/applications, pointing at this binary, and
    kwinrc's [Wayland] InputMethod at it); off = out of kwinrc, if it is ours. Another input method (Maliit, fcitx...) is not replaced unless
@@ -58,6 +59,7 @@ inline int keyboardRegistered() {
 class KeyboardLink {
 public:
   KeyboardLink() = default;
+  explicit KeyboardLink(bool panel) : panel_(panel) {}
   ~KeyboardLink();
   KeyboardLink(const KeyboardLink &) = delete;
   KeyboardLink &operator=(const KeyboardLink &) = delete;
@@ -74,12 +76,14 @@ public:
   void fieldPress() { send("field-press"); }
   void fieldClick() { send("field-click"); }
   void show() { send("show"); }   /* ⊙ + Y: anywhere, also over a game */
+  void showIfLead();   /* a field opened with the mouse: the keyboard comes only if the controller is the one in use on the desktop */
   void hide() { send("hide"); }
 
 private:
   void send(const std::string &m);
   void drop();
   int fd_ = -1;
+  bool panel_ = false;
   double tried_ = -10.0;
   bool shown_ = false, field_ = false;
   int lead_ = -1;
