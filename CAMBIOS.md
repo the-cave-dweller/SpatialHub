@@ -71,7 +71,7 @@ Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no 
 ### Si vienes de la 2.6.x
 
 - Tus ajustes, efectos, carpetas de ReShade, escenas descargadas y opciones de lanzamiento se quedan como estaban. El enlace `odysseyvk` sigue en la 3.0 para las opciones de lanzamiento antiguas, y el servicio las reescribe a `spatialhub game`.
-- El actualizador de la 2.6.29 instala solo el paquete principal: si usabas el Taller, instala también `spatialhub-workshop` de la página de la versión (o con `get.sh`). Desde la 3.0 el actualizador trae los dos.
+- El actualizador de la 2.6.29 instala solo el paquete principal, así que el Taller se queda fuera. Si lo usabas (o venías de un paquete de la 2.6), arriba en Ajustes sale «El Taller ahora es un paquete aparte» con «Instalar», que lo baja de esta versión y lo instala con tu gestor de paquetes (pide la clave), y la orden para copiarla: `spatialhub plugin install-workshop`. El Taller también sale en Complementos, en Escritorio y herramientas. Desde la 3.0 el actualizador trae el Taller junto al paquete principal si lo tenías.
 - La primera vez que abras el panel sale la ventana de complementos; «Ahora no» la cierra para siempre.
 - Después de actualizar: `systemctl --user restart odysseyvk-serve`.
 

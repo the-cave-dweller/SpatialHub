@@ -1685,11 +1685,47 @@ void kwinCardRows(const std::function<void(Hud::ItemPanel, const std::string &)>
   }
 }
 
+/* (3.0) Rodolfo: the workshop is its own package since 3.0, and 2.6.29's updater installs only the core one, so whoever used it
+   lost it on update. On a native install without it and with signs it was used (plugins::workshopUsedBefore), one notice at the
+   top of Ajustes with «Instalar» (the package manager asks for the password through pkexec) and the command to copy, until it
+   is installed or put aside with «Ahora no» */
+static double g_workshopCmdCopiedUntil = 0;
+static bool workshopNoticeDue() {
+  static const bool candidate = isNativePackage() && plugins::workshopUsedBefore();
+  return candidate && !plugins::inPath("spatialhub-workshop") && !fileExists(rutaAjusteOdyssey("workshop-notice-dismissed"));
+}
+void workshopNoticeRows(const std::function<void(Hud::ItemPanel, const std::string &)> &pon) {
+  if (!workshopNoticeDue()) return;
+  const pluginactions::Apart run = pluginactions::apartState("workshop");
+  Hud::ItemPanel w;
+  w.tipo = Hud::ItemPanel::Info;
+  w.rotulo = idioma::tr("El Taller ahora es un paquete aparte");
+  w.nota = run == pluginactions::Apart::Failed
+               ? idioma::trf("No se pudo: mira {}", {pluginactions::installLog("workshop")})
+               : std::string(idioma::tr("Venía dentro de SpatialHub y la actualización desde la 2.6 lo dejó fuera. Instálalo para volver a tenerlo; el gestor de paquetes pide tu clave."));
+  w.ayuda = idioma::tr("La ventana de ajustes finos de la trama, los perfiles y la cámara (Qt).");
+  pon(w, "");
+  Hud::ItemPanel b;
+  b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Taller");
+  b.valorTexto = idioma::tr(run == pluginactions::Apart::Running ? "Instalando…" : "Instalar");
+  b.valor = run != pluginactions::Apart::Running;
+  pon(b, "plugin:install:workshop");
+  Hud::ItemPanel l;
+  l.tipo = Hud::ItemPanel::Linea, l.valorTexto = "spatialhub plugin install-workshop";
+  l.valor = monotonicSeconds() < g_workshopCmdCopiedUntil;
+  l.nota = idioma::tr(l.valor ? "Copiado" : "Copiar");
+  pon(l, "workshop_notice:copy");
+  Hud::ItemPanel n;
+  n.tipo = Hud::ItemPanel::Boton, n.rotulo = idioma::tr("No volver a avisar"), n.valorTexto = idioma::tr("Ahora no"), n.valor = true;
+  pon(n, "workshop_notice:dismiss");
+}
+
 void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
     ids.push_back(id);
   };
+  workshopNoticeRows(pon);   /* (3.0) the workshop left out by an update from 2.6.x, first in Ajustes */
   /* Performance (v0.86): what the viewer tells in its `estado` (twice per second) and what nvidia-smi says of the cards. It
      is filled in again every second while in sight. */
   auto fila = [&](const std::string &que, const std::string &cuanto) {
@@ -9424,7 +9460,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         pon(i, "");
         note(idioma::tr("Descárgalo del desarrollador"));
         copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
-      } else if (!en.downloadHow.empty()) {
+      } else if (!en.downloadHow.empty() && (!en.nativeOnly || isNativePackage())) {
         const pluginactions::Apart run = pluginactions::apartState(en.id);
         Hud::ItemPanel b;
         b.tipo = Hud::ItemPanel::Boton, b.rotulo = name, b.ayuda = help;
@@ -9435,7 +9471,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         pon(b, "plugin:install:" + en.id);
         /* (3.0) a distribution package (gamescope): «Instalar» asks for the password through polkit; the same command, to copy */
         if (en.systemPackage)
-          if (const std::string cmd = plugins::packageInstallCommand(distro, en.package); !cmd.empty()) {
+          if (const std::string cmd = en.installCommand.empty() ? plugins::packageInstallCommand(distro, en.package) : en.installCommand; !cmd.empty()) {
             note(idioma::tr("Lo instala el gestor de paquetes de tu distribución, que pide tu clave. O cópialo en una terminal:"));
             copyLine(cmd, "install:" + en.id, "plugin:copyinstall:" + en.id);
           }
@@ -9554,7 +9590,8 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
   }
   if (action == "copyhome" || action == "copycmd" || action == "copyinstall") {
     const std::string text = action == "copyhome"      ? en.homepage
-                             : action == "copyinstall" ? plugins::packageInstallCommand(pluginactions::distroTag(), en.package)
+                             : action == "copyinstall" ? (en.installCommand.empty() ? plugins::packageInstallCommand(pluginactions::distroTag(), en.package)
+                                                                                    : en.installCommand)
                                                        : plugins::removal(*it, pluginactions::distroTag()).command;
     if (text.empty()) return false;
     if (copiarAlPortapapeles(text, &err)) {
@@ -9767,7 +9804,7 @@ void pickerFill(Hud::State &st) {
         r.mark = Row::Link, r.active = true;
         r.line = idioma::tr("Se detecta solo si está instalado");
         r.action = idioma::tr("Descárgalo del desarrollador");
-      } else if (!en.downloadHow.empty()) {
+      } else if (!en.downloadHow.empty() && (!en.nativeOnly || isNativePackage())) {
         if (run == pluginactions::Apart::Running) {
           r.badge = idioma::tr("Descargando…"), r.percent = 101;
         } else {
@@ -11205,6 +11242,20 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id.rfind("integ:", 0) == 0) return aplicarIntegracion(id.substr(6), sub, juegos, aviso);
+  if (id == "workshop_notice:copy") {   /* (3.0) the workshop's install command */
+    std::string err;
+    if (copiarAlPortapapeles("spatialhub plugin install-workshop", &err)) {
+      g_workshopCmdCopiedUntil = monotonicSeconds() + 2.5;
+      if (aviso) *aviso = idioma::tr("copiado: pégalo en una terminal");
+    } else if (aviso) {
+      *aviso = idioma::trf("no se pudo copiar ({}): escríbelo a mano", {err});
+    }
+    return true;
+  }
+  if (id == "workshop_notice:dismiss") {   /* (3.0) the notice put aside for good; the workshop stays in Complementos */
+    if (FILE *f = std::fopen(rutaAjusteOdyssey("workshop-notice-dismissed").c_str(), "we")) std::fclose(f);
+    return true;
+  }
   if (id == "kwin_card:copy") {   /* (2.6.20) the KWIN_DRM_DEVICES line: copied, never written by SpatialHub */
     const std::string line = kwinCardNotice().line;
     std::string err;

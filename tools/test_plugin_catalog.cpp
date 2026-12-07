@@ -143,6 +143,17 @@ int main() {
     CHECK(plugins::packageInstallCommand("fedora-45", "gamescope") == "pkexec dnf install gamescope");
     CHECK(plugins::packageInstallCommand("opensuse-tumbleweed", "gamescope") == "pkexec zypper install gamescope");
     CHECK(plugins::packageInstallCommand("gentoo-2", "gamescope").empty());
+    /* (3.0) the workshop: «Instalar» fetches this version's package from the release, only on a native install */
+    CHECK(item("workshop").entry.downloadHow == "spatialhub plugin install-workshop" && item("workshop").entry.nativeOnly &&
+          item("workshop").entry.installCommand == item("workshop").entry.downloadHow);
+    {
+      /* a change the viewer took from the workshop's window, in its settings history, is a sign it was used */
+      const std::string state = root + "/state";
+      ::setenv("XDG_STATE_HOME", state.c_str(), 1);
+      write(state + "/odysseyvk/preferencias.log",
+            "2026-11-01 10:00:00  relieve        50           -> 23            red x.onnx  por la ventana de ajustes\n");
+      CHECK(plugins::workshopUsedBeforeNow());
+    }
     {
     /* (3.0) gamescope found in PATH, with the version it prints (as gamescope does, after a coloured log prefix) */
     const std::string bin = root + "/bin";

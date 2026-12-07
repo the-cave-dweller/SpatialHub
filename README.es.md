@@ -189,9 +189,9 @@ Después reinicia el servicio: `systemctl --user restart odysseyvk-serve`. `spat
 - Tus ajustes, efectos, carpetas de ReShade, escenas descargadas y opciones de lanzamiento se quedan como estaban. El
   enlace oculto `odysseyvk` sigue en la 3.0: las líneas antiguas de Steam, Heroic, Lutris y Faugus siguen abriendo los
   juegos, y el servicio las reescribe a `spatialhub game`.
-- El actualizador de la 2.6.29 instala solo el paquete principal. Si usas el Taller de Qt, instala también
-  `spatialhub-workshop` de la página de la versión (o con la instalación en una línea). Desde la 3.0 el actualizador
-  trae los dos.
+- El actualizador de la 2.6.29 instala solo el paquete principal, así que el Taller de Qt se queda fuera. Si lo usabas,
+  Ajustes empieza con «El Taller ahora es un paquete aparte» y un botón **Instalar** (tu gestor de paquetes pide la
+  clave), o ejecuta `spatialhub plugin install-workshop`. Desde la 3.0 el actualizador lo trae si lo tienes.
 - La ventana de complementos sale una vez al empezar; **Ahora no** la cierra para siempre.
 - Un SpatialHub Neural 0.2.0 instalado sigue funcionando en los juegos; actualízalo a la 0.5.0 para el pase del visor,
   las caras, comparar modelos y el DLL desde Descargas.

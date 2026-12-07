@@ -188,8 +188,9 @@ Then restart the service: `systemctl --user restart odysseyvk-serve`. `spatialhu
 - Your settings, effects, ReShade folders, downloaded scenes and launch options stay as they are. The hidden
   `odysseyvk` link is still in 3.0, so old Steam, Heroic, Lutris and Faugus lines keep starting games, and the service
   rewrites them to `spatialhub game`.
-- The 2.6.29 updater installs only the main package. If you use the Qt workshop, also install `spatialhub-workshop`
-  from the release page (or run the one-line installer). From 3.0 on, the updater brings both.
+- The 2.6.29 updater installs only the main package, so the Qt workshop goes missing. If you used it, Settings opens
+  with «The workshop is now a separate package» and an **Install** button (your package manager asks for the
+  password), or run `spatialhub plugin install-workshop`. From 3.0 on, the updater brings it along when you have it.
 - The plugin picker opens once on the first start; **Not now** closes it for good.
 - An installed SpatialHub Neural 0.2.0 keeps working in games; update it to 0.5.0 for the viewer pass, faces,
   comparing models and the DLL from Downloads.
