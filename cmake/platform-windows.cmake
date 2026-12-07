@@ -51,7 +51,8 @@ add_library(reshadefx STATIC
   third_party/reshadefx/effect_symbol_table.cpp)
 set_target_properties(reshadefx PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 target_include_directories(reshadefx PUBLIC third_party/reshadefx PRIVATE ${SPIRV_HEADERS_DIR})
-target_compile_options(reshadefx PRIVATE /w)
+# /Zc:char8_t-: on Windows the vendored preprocessor takes path::u8string() as std::string, as upstream ReShade builds it
+target_compile_options(reshadefx PRIVATE /w /Zc:char8_t-)
 
 # --- the portable common code ------------------------------------------------------------------------------------
 # A file belongs here when it includes nothing of POSIX, Wayland, D-Bus or OpenGL, directly or through its headers.
