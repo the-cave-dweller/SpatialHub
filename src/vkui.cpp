@@ -1,4 +1,5 @@
 /* vkui.cpp — atlas (fonts + masks), interface layout and mouse handling. */
+#include "attract.h"   /* (3.0.58) the covers' wait range */
 #include "vkui.h"
 #include "wheel_pulse.h"   /* (3.0.14) */
 #include "cursor3d.h"   /* (2.0) the hub cursor's outline, for its picture in Ajustes */
@@ -584,6 +585,15 @@ bool Hud::buildAtlas(std::string *err) {
       d = std::min(d, distSegmento(x, y, 32, 32, 54, 19.5f));
       return d - 2.4f;
     }, &icoCubo_);
+    /* (3.0.58) the covers' wait in Juegos' footer: a stopwatch */
+    dibujo([&](float x, float y) {
+      float d = std::fabs(std::hypot(x - 32.0f, y - 36.0f) - 21.0f);
+      d = std::min(d, distSegmento(x, y, 25.0f, 7.0f, 39.0f, 7.0f));
+      d = std::min(d, distSegmento(x, y, 32.0f, 7.0f, 32.0f, 15.0f));
+      d = std::min(d, distSegmento(x, y, 32.0f, 36.0f, 32.0f, 23.0f));
+      d = std::min(d, distSegmento(x, y, 32.0f, 36.0f, 41.0f, 42.0f));
+      return d - 2.4f;
+    }, &icoTemporizador_);
     /* (3.0.30) Ajustes' sections (settings_sections.h), in the same thin round strokes: their tiles, their titles and the strip LB and RB
        walk; the twelfth, the notices' bell */
     {
@@ -7528,6 +7538,40 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (hb && !st_.pieAyuda.empty()) ayudaRaton = st_.pieAyuda;
     pieMax = std::min(pieMax, gx - (pieCaja.x + 28.0f) - 16.0f);
   }
+  /* (3.0.58) the covers' wait, in Juegos' footer, at the left of the checkbox: an icon, the number and its two little arrows (the wheel over
+     it and the controller's left and right too). Under the footer's sentence, which gives it room */
+  panelEspera_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+  panelEsperaFlecha_[0] = panelEsperaFlecha_[1] = panelEspera_;
+  if (st_.pieEsperaOn && !st_.pieEsperaTexto.empty()) {
+    const Rect &footE = gamesHalf_.on ? gamesHalf_.foot : pieCaja;
+    const float tam = 13.0f, ty = footE.y + 14.0f;
+    const float campoW = std::max(textWidth(st_.pieEsperaTexto, tam), textWidth("300 s", tam)) + 16.0f;
+    const float total = 22.0f + campoW + 4.0f + 16.0f;   /* icon, field, arrows */
+    float rightEdge = footE.x + footE.w - 28.0f;
+    if (panelCopiar_.w > 0.0f) rightEdge = panelCopiar_.x - 18.0f;
+    else if (gamesHalf_.on || st_.pieParametro.empty() || !st_.pieInterruptor) rightEdge = footE.x + footE.w - 28.0f - (gamesHalf_.on || st_.version.empty() ? 0.0f : versionWidth + 20.0f);
+    const float ex = rightEdge - total;
+    panelEspera_ = {ex - 6.0f, ty - 8.0f, total + 12.0f, 30.0f};
+    const bool he = panelEspera_.inside(mx_, my_);
+    const bool pad = st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelEspera;
+    if (he || pad) mask9(panelEspera_, 0, R(4.0f), 1.0f, 1.0f, 1.0f, 0.06f);
+    icono({ex, ty - 1.0f, 16.0f, 16.0f}, icoTemporizador_, ink[0], ink[1], ink[2], he || pad ? 0.95f : 0.70f);
+    const Rect campo{ex + 22.0f, ty - 5.0f, campoW, 24.0f};
+    mask9(campo, 1, 7.0f, Hud::canal(pal_.filoCasilla, 0), Hud::canal(pal_.filoCasilla, 1), Hud::canal(pal_.filoCasilla, 2), 1.0f);
+    mask9({campo.x + 1.0f, campo.y + 1.0f, campo.w - 2.0f, campo.h - 2.0f}, 1, 6.0f, Hud::canal(pal_.pozo, 0), Hud::canal(pal_.pozo, 1), Hud::canal(pal_.pozo, 2), 1.0f);
+    text(st_.pieEsperaTexto, campo.x + campo.w * 0.5f, ty - 0.5f + 0.5f, tam, ink[0], ink[1], ink[2], st_.pieEspera <= 0 ? 0.65f : 1.0f, true);
+    /* the arrows, one on top of the other, next to the field: up gives more wait, down less */
+    for (int k = 0; k < 2; k++) {   /* 0 = down (lower half), 1 = up (upper half) */
+      const Rect a{campo.x + campo.w + 4.0f, k == 1 ? campo.y - 1.0f : campo.y + campo.h * 0.5f, 16.0f, campo.h * 0.5f + 1.0f};
+      panelEsperaFlecha_[k] = a;
+      const bool off = k == 1 ? st_.pieEspera >= attract::kWaitMax : st_.pieEspera <= 0;
+      const bool ha = a.inside(mx_, my_);
+      if (ha && !off) mask9(a, 0, R(3.0f), 1.0f, 1.0f, 1.0f, 0.12f);
+      icono({a.x + 2.0f, a.y + (a.h - 12.0f) * 0.5f, 12.0f, 12.0f}, k == 1 ? icoChevronUp_ : icoChevronDown_, ink[0], ink[1], ink[2], off ? 0.25f : ha ? 1.0f : 0.75f);
+    }
+    if (he && !st_.pieEsperaAyuda.empty()) ayudaRaton = st_.pieEsperaAyuda;
+    pieMax = std::min(pieMax, panelEspera_.x - (pieCaja.x + 28.0f) - 16.0f);
+  }
   if (!st_.pie.empty() && pieMax > 40.0f)
     textoCabe(st_.pie, pieCaja.x + 28.0f, pieCaja.y + 14.0f, 12.5f, pieMax, ink[0], ink[1], ink[2], 0.88f);
   if (!st_.version.empty() && (st_.pieParametro.empty() || !st_.pieInterruptor || gamesHalf_.on))
@@ -8343,6 +8387,10 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
      (Rodolfo: «no me deja arrastrar la pestaña de idioma») */
   if (panelActualizar_.inside(mx, my)) return HitPanelActualizar;
   if (panelCopiar_.inside(mx, my)) return HitPanelCopiar;
+  if (panelEspera_.w > 0.0f && panelEspera_.inside(mx, my)) {   /* (3.0.58) */
+    if (sub) *sub = panelEsperaFlecha_[0].inside(mx, my) ? 0 : panelEsperaFlecha_[1].inside(mx, my) ? 1 : 2;
+    return HitPanelEspera;
+  }
   for (int k = 0; k < 2; k++)   /* (3.0.58) the window's pill */
     if (st_.marco && panelWinMode_[k].w > 0.0f && panelWinMode_[k].inside(mx, my)) {
       if (sub) *sub = k;
@@ -8938,6 +8986,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
       }
     }
     add(panelCopiar_, HitPanelCopiar, 14);
+    add(panelEspera_, HitPanelEspera, 14, -1, 2, true);   /* (3.0.58) left and right change it */
     if (st_.marco) add(panelError_, HitPanelError, 14), add(panelPuerto_, HitPanelPuerto3D, 14);
     return v;
   }
