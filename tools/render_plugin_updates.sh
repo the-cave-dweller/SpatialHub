@@ -3,6 +3,8 @@
 # in a throwaway HOME, from update.conf files as `spatialhub plugin updates` leaves them: «Preguntar» with a newer neural plugin
 # (the line at the top of Ajustes, the badge and «Actualizar», gamescope's newer version from the distribution), «Aplicar solas»
 # after it installed one («Volver a la anterior»), one that needs a newer SpatialHub, the first-run picker's badge and the card.
+# (3.0.8) And every state of «Actualizar»: held by the viewer, «Actualizando…», held by a game, failed with «Reintentar», and the tools
+# from a distribution package (repositories behind, «Actualizar» through pkexec, password not given, the AUR), and the 3D screen's notice.
 #   tools/render_plugin_updates.sh BUILD OUT_DIR
 set -eu
 bin=$(cd "$1" && pwd)/spatialhub
@@ -50,3 +52,28 @@ paint deferred-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${CORRID
 
 # the card once one is installed
 paint notice-card ODYSSEYVK_HUD_AVISO=plugin
+
+# (3.0.8) «Actualizar» never dead: who holds it, the service relaunching the viewer, a failure with its reason
+installed 0.5.2; mode auto
+printf 'checked = %s\ninstalled = 0.5.2\nlatest = 0.5.3\nstatus = deferred\nin_use = spatialhub (4242)\nin_use_kind = viewer\nstaged = /nonexistent\n' "$now" > "$st/neural/update.conf"
+paint held-by-viewer-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${CORRIDA:-840}
+printf 'checked = %s\ninstalled = 0.5.2\nlatest = 0.5.3\nstatus = deferred\nin_use = spatialhub (4242)\nin_use_kind = viewer\nstaged = /nonexistent\napplying_at = %s\n' "$now" "$now" > "$st/neural/update.conf"
+paint updating-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${CORRIDA:-840}
+printf 'checked = %s\ninstalled = 0.5.2\nlatest = 0.5.3\nstatus = deferred\nin_use = Cyberpunk2077.exe (777)\nin_use_kind = game\npending = 1\nstaged = /nonexistent\n' "$now" > "$st/neural/update.conf"
+paint held-by-game-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${CORRIDA:-840}
+printf 'checked = %s\ninstalled = 0.5.2\nlatest = 0.5.3\nstatus = bad-checksum\n' "$now" > "$st/neural/update.conf"
+paint failed-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${CORRIDA:-840}
+paint updating-notice ODYSSEYVK_HUD_AVISO=plugin-updating
+rm -f "$st/neural/update.conf"
+# the tools from a distribution package (this machine's gamescope and MAKO, if any; their rows come from these files)
+mkdir -p "$st/mako"
+pk() { printf 'checked = %s\ninstalled = 3.17.0\nlatest = 3.17.1\nstatus = newer\nvia = package:gamescope\n%b' "$now" "$1" > "$st/gamescope/update.conf"; }
+printf 'checked = %s\ninstalled = 5.0.0\nlatest = 5.5.0\nstatus = newer\nvia = package:mako-render\npkg_source = foreign\n' "$now" > "$st/mako/update.conf"
+pk 'pkg_source = repo\nrepo_version = 3.17.0\n'
+paint package-repo-behind-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${PKG_CORRIDA:-1800}
+pk 'pkg_source = repo\nrepo_version = 3.17.1\n'
+paint package-update-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${PKG_CORRIDA:-1800}
+pk "pkg_source = repo\nrepo_version = 3.17.1\nresult = cancelled\nresult_at = $now\n"
+paint package-cancelled-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${PKG_CORRIDA:-1800}
+printf 'checked = %s\ninstalled = 3.17.1\nlatest = 3.17.1\nstatus = applied\napplied = 3.17.1\napplied_from = 3.17.0\napplied_at = %s\nvia = package:gamescope\nresult = ok\nresult_at = %s\n' "$now" "$now" "$now" > "$st/gamescope/update.conf"
+paint package-updated-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${PKG_CORRIDA:-1800}

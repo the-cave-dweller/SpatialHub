@@ -102,11 +102,13 @@ and desktop and tools.
   with a link to their developer's page.
 - It works with the controller, downloads everything at once with a progress bar, and **Not now** skips it.
   Everything stays in **Settings › Plugins**, where any plugin can be switched off or removed.
-- **Updates** (3.0.2): once a day and when the panel opens, SpatialHub looks for new plugin versions. **Apply
-  automatically** (the default) installs one when no game or viewer is using the plugin (if one is, right before the next
-  viewer or game starts; the Full 3D viewer restarts by itself while the desktop is idle) and keeps the previous one for
-  **Go back**; **Ask** offers it with **Update**; **Don't check** never looks. Tools from other authors only say that a
-  newer version exists, with their page or the package manager to get it.
+- **Updates** (3.0.2, 3.0.8): once a day and when the panel opens, SpatialHub looks for new plugin versions. **Apply
+  automatically** (the default) installs one right away and keeps the previous one for **Go back**; **Ask** offers it with
+  **Update**; **Don't check** never looks. If the Full 3D viewer is using the plugin, SpatialHub closes it, installs the
+  update and opens it again at once, showing **Updating…**; if a game is using it, it is installed when the game closes.
+  Tools from a distribution package (gamescope, MAKO's `mako-render`) get **Update** too: it runs the package manager
+  through pkexec, which asks for your password. Packages from the AUR show the helper's command (`yay -S mako-render`)
+  instead, and a version your distribution does not ship yet is only mentioned.
 
 ```bash
 spatialhub plugin list                 # every plugin and its state

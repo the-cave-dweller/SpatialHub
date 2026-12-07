@@ -103,11 +103,13 @@ escritorio y herramientas.
   **detectan**, con el enlace a la página de su desarrollador.
 - Se maneja con el mando, descarga todo a la vez con su barra de progreso y **Ahora no** la salta. Todo sigue en
   **Ajustes › Complementos**, donde cualquier complemento se apaga o se quita.
-- **Actualizaciones** (3.0.2): una vez al día y al abrir el panel, SpatialHub mira si hay versiones nuevas de los
-  complementos. **Aplicar solas** (lo predeterminado) instala la nueva cuando ningún juego ni el visor usa el complemento
-  (si lo usan, justo antes del siguiente visor o juego; el visor del 3D completo se reinicia solo con el escritorio sin
-  usar) y guarda la anterior para **Volver**; **Preguntar** la ofrece con **Actualizar**; **No buscar** no mira nunca. De las
-  herramientas de otros autores solo avisa de que hay versión nueva, con su página o el gestor de paquetes para traerla.
+- **Actualizaciones** (3.0.2, 3.0.8): una vez al día y al abrir el panel, SpatialHub mira si hay versiones nuevas de los
+  complementos. **Aplicar solas** (lo predeterminado) instala la nueva enseguida y guarda la anterior para **Volver**;
+  **Preguntar** la ofrece con **Actualizar**; **No buscar** no mira nunca. Si el visor del 3D completo usa el complemento,
+  SpatialHub lo cierra, instala la nueva y lo vuelve a abrir al momento, con **Actualizando…**; si lo usa un juego, se
+  instala al cerrar el juego. Las herramientas que vienen de un paquete de tu distribución (gamescope, `mako-render` de
+  MAKO) también tienen **Actualizar**: abre el gestor de paquetes con pkexec, que pide tu clave. Las de AUR muestran la orden
+  de tu ayudante (`yay -S mako-render`) y, si tu distribución aún no tiene la versión nueva, solo se dice.
 
 ```bash
 spatialhub plugin list                 # todos los complementos y su estado

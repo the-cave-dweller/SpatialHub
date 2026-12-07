@@ -3,6 +3,18 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.8 · «Actualizar» en Complementos siempre hace algo
+
+- **El botón de actualizar un complemento ya no se queda muerto.** Con la 3.0.6 el renderizado neuronal decía «Actualización 0.5.2» en rojo, pero al pulsar «Actualizar» no pasaba nada visible: la versión nueva ya estaba bajada y comprobada, y esperaba porque el visor del 3D completo tenía cargado su `viewer.so`. Ahora SpatialHub lo hace todo solo:
+  - Si solo lo usa el visor (escritorio o vídeo en 3D completo), el servicio cierra el visor, instala la versión nueva con el mismo cambio de carpeta de siempre y lo vuelve a abrir al momento. Mientras tanto la fila dice «Actualizando…» y la pantalla 3D avisa «Actualizando neural…: el visor 3D se cierra y vuelve en un momento». Al terminar sale «Actualizado a 0.5.2».
+  - «Aplicar solas» hace lo mismo sin pulsar nada, en cuanto la versión nueva está lista (antes esperaba a diez minutos con el escritorio sin usar).
+  - Si lo usa un juego, el juego no se cierra: la fila dice «Se actualizará al cerrar el juego» y se instala en cuanto el juego se cierra.
+  - Si algo falla, la fila dice por qué («La descarga no coincide con su suma SHA-256», el error de la descarga…) y ofrece «Reintentar».
+- **gamescope y MAKO, que vienen de paquetes de la distribución, también se actualizan desde el panel.** «Actualizar» abre el gestor de paquetes con pkexec, que pide tu clave en una ventana (como «Instalar» de gamescope y del Taller), dice «Actualizando…» y luego el resultado. Si no se da la clave o falta pkexec, lo dice y deja la orden para copiarla en una terminal.
+  - Un paquete de AUR (el `mako-render` de MAKO) no se puede instalar con pkexec: la fila muestra la orden de tu ayudante (`yay -S mako-render`) para copiarla, o la página de AUR si no tienes ninguno.
+  - Si los repositorios de tu distribución todavía no tienen la versión nueva (gamescope 3.17.1 cuando CachyOS aún trae la 3.17.0), la fila lo dice y ya no hay marca roja de «Actualización» por algo que no se puede hacer.
+- `spatialhub plugin update ID` hace lo mismo desde la terminal: con el visor usándolo pide al servicio que lo reinicie y espera el resultado; con un paquete de la distribución abre pkexec. Sale con 0 si quedó actualizado, 3 si espera a que se cierre un juego, 4 si es de AUR, 5 si la distribución aún no tiene la versión y 7 si no se dio la clave.
+
 ## Versión 3.0.6 · Opciones que chocan
 
 - **Lo que rompe otra opción ya no se puede elegir.** Si encender algo estropea otra opción que está puesta, sale en gris con una línea que dice por qué y qué apagar primero. Nada cambia la otra opción a escondidas. Los choques que hay:
