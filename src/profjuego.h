@@ -105,7 +105,7 @@ private:
   uint64_t inodo_ = 0;
   uint64_t ultimoSeq_ = 0;
   bool porUso_ = false, flat_ = false;
-  bool flatCapped_ = false;   /* (3.0.22) the layer was last asked for the probe rate (kFlatProbeFps) */
+  bool flatCapped_ = false;   /* (3.0.24) the layer was last asked for the probe rate (kFlatProbeFps) */
   static constexpr unsigned kFlatProbeFps = 4;
   bool engine_ = false, engineCut_ = false;   /* (v1.48) */
   float engineBehind_ = 0.96f;

@@ -131,13 +131,13 @@ int main() {
   const std::string capped = render(many, r);
   CHECK(capped.size() <= kTotalBudget + 4096 && has(capped, "left out: the file reached 256 KB"), "the whole file stays under 256 KB");
 
-  /* (3.0.22) Smoke's section: this game's decisions first, the others after, and the [smoke] lines of its log */
+  /* (3.0.24) Smoke's section: this game's decisions first, the others after, and the [smoke] lines of its log */
   {
     const std::string store = "/tmp/report-capture-guard-" + std::to_string((long)::getpid());
     const std::string log = store + ".log";
     ::setenv("SPATIALHUB_SMOKE_FILE", store.c_str(), 1);
-    fguard::remember(store, {"996580", "depth-copy", "3.0.22", "93.9 ms per frame with it, 14.9 ms without it", 1765000000});
-    fguard::remember(store, {"1580790", "hud-mask", "3.0.22", "x", 1765000001});
+    fguard::remember(store, {"996580", "depth-copy", "3.0.24", "93.9 ms per frame with it, 14.9 ms without it", 1765000000});
+    fguard::remember(store, {"1580790", "hud-mask", "3.0.24", "x", 1765000001});
     if (FILE *f = std::fopen(log.c_str(), "w")) {
       std::fputs("[uso] algo\n[smoke] depth-copy SWITCHED OFF in this game\n", f);
       std::fclose(f);

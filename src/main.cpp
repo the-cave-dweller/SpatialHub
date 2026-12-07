@@ -42,7 +42,7 @@
 #include "weft_migration.h"
 #include "game_copies.h"
 #include "report_capture.h"   /* (3.0.14) the game capture of a bug report */
-#include "../capa/feature_guard.h"   /* (3.0.22) Smoke: its per-game memory */
+#include "../capa/feature_guard.h"   /* (3.0.24) Smoke: its per-game memory */
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
@@ -3202,7 +3202,7 @@ static int cmdJuego(int argc, char **argv) {
     double ultima = -10.0;
     int st = 0;
     bool handed = !g_neuralStartsOurs;
-    /* (3.0.22) Smoke, the layer's crash monitor (capa/feature_guard.h) writes what it switches off in this game; one notice for each */
+    /* (3.0.24) Smoke, the layer's crash monitor (capa/feature_guard.h) writes what it switches off in this game; one notice for each */
     const long guardSince = (long)::time(nullptr) - 5;
     std::set<std::string> guardTold;
     double guardLook = 0.0;
@@ -3236,7 +3236,7 @@ static int cmdJuego(int argc, char **argv) {
           const std::string what = r.feature == "depth-copy" ? idioma::tr("la profundidad del juego")
                                    : r.feature == "hud-mask" ? idioma::tr("la máscara del HUD")
                                                              : idioma::tr("el renderizado neuronal");
-          /* (3.0.22) the depth says which step the 3D is at: reduced (fewer copies of the game's) or estimated (the network) */
+          /* (3.0.24) the depth says which step the 3D is at: reduced (fewer copies of the game's) or estimated (the network) */
           const std::string title = r.feature == "depth-copy"
                                         ? (reduced ? idioma::tr("Smoke (monitor anticrasheo) usa profundidad reducida en este juego porque la completa lo frenaba")
                                                    : idioma::tr("Smoke (monitor anticrasheo) usa profundidad estimada en este juego porque la del juego lo frenaba"))
@@ -5226,7 +5226,7 @@ static const char *pluginInstallName(plugins::Install i) {
 /* (3.0.14) `spatialhub report capture [--pid PID] [--out FILE]`: what a frozen or broken game looks like, into one text file for a bug
    report (report_capture.h). It reads only and sends nothing: it prints where the file is and the size of each section. A desktop
    shortcut can run it while a game is frozen */
-/* (3.0.22) `spatialhub smoke`: what Smoke, the layer's crash monitor (capa/feature_guard.h) switched off in each game, and turning it back on */
+/* (3.0.24) `spatialhub smoke`: what Smoke, the layer's crash monitor (capa/feature_guard.h) switched off in each game, and turning it back on */
 static int cmdGuard(int argc, char **argv) {
   const std::string what = argc > 0 ? argv[0] : "list";
   const std::string path = fguard::storePath();
@@ -13898,7 +13898,7 @@ int main(int argc, char **argv) {
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
   if (cmd == "plugin") return cmdPlugin(argc - 2, argv + 2);   /* (2.8.0) */
   if (cmd == "report") return cmdReport(argc - 2, argv + 2);   /* (3.0.14) */
-  if (cmd == "smoke") return cmdGuard(argc - 2, argv + 2);     /* (3.0.22) Smoke, the layer's crash monitor */
+  if (cmd == "smoke") return cmdGuard(argc - 2, argv + 2);     /* (3.0.24) Smoke, the layer's crash monitor */
   if (cmd == "effects") return cmdEfectos(argc - 2, argv + 2);
   if (cmd == "neural") return cmdNeural(argc - 2, argv + 2);   /* (2.6.19) */
   if (cmd == "depth-planes")

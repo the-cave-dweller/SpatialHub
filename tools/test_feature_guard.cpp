@@ -140,19 +140,19 @@ int main() {
     const std::string path = "/tmp/test_feature_guard-" + std::to_string((long)::getpid());
     std::remove(path.c_str());
     CHECK(fguard::readStore(path).empty(), "empty store");
-    CHECK(fguard::remember(path, {"996580", "depth-copy", "3.0.22", "120.0 ms per frame with it, 4.0 ms without it", 1765000000}), "remember");
-    fguard::Record red{"996580", "hud-mask", "3.0.22", "x", 1765000001};
+    CHECK(fguard::remember(path, {"996580", "depth-copy", "3.0.24", "120.0 ms per frame with it, 4.0 ms without it", 1765000000}), "remember");
+    fguard::Record red{"996580", "hud-mask", "3.0.24", "x", 1765000001};
     red.level = "reduced";
     CHECK(fguard::remember(path, red), "remember 2");
-    CHECK(fguard::remember(path, {"1580790", "depth-copy", "3.0.22", "device lost", 1765000002}), "remember 3");
-    CHECK(fguard::remember(path, {"996580", "depth-copy", "3.0.22", "again", 1765000003}), "replace");
+    CHECK(fguard::remember(path, {"1580790", "depth-copy", "3.0.24", "device lost", 1765000002}), "remember 3");
+    CHECK(fguard::remember(path, {"996580", "depth-copy", "3.0.24", "again", 1765000003}), "replace");
     std::vector<fguard::Record> recs = fguard::readStore(path);
     CHECK(recs.size() == 3, "%zu records", recs.size());
     bool seen = false;
     for (const fguard::Record &r : recs)
       if (r.app == "996580" && r.feature == "depth-copy") {
         seen = true;
-        CHECK(r.why == "again" && r.when == 1765000003 && r.version == "3.0.22", "replaced: %s", r.why.c_str());
+        CHECK(r.why == "again" && r.when == 1765000003 && r.version == "3.0.24", "replaced: %s", r.why.c_str());
       }
     CHECK(seen, "replaced record missing");
     for (const fguard::Record &r : recs)

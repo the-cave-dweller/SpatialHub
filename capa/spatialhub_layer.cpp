@@ -413,10 +413,10 @@ struct Dispositivo {
     std::thread hilo;
   };
   Espejo *espejo = nullptr;
-  /* (3.0.22) Smoke over this device's own features (feature_guard.h): the depth copy, the HUD mask, the neural hook */
+  /* (3.0.24) Smoke over this device's own features (feature_guard.h): the depth copy, the HUD mask, the neural hook */
   fguard::Guard guard;
   std::vector<int> guardTold;   /* features already noted as off from the per-game memory */
-  /* (3.0.22) the depth's stop in the card's own memory (see grabarCompartida): one slot per shared slot, the same size as
+  /* (3.0.24) the depth's stop in the card's own memory (see grabarCompartida): one slot per shared slot, the same size as
      its data. VK_NULL_HANDLE while not made; `stageFailed` = it could not be made, the copy goes straight to the shared
      memory as before */
   VkBuffer stageBuf = VK_NULL_HANDLE;
@@ -1181,7 +1181,7 @@ bool hayLector(Dispositivo *d) {
   return latido > 0 && t >= latido && t - latido < 2000000000ull;
 }
 
-/* ---------- (3.0.22) Smoke (feature_guard.h) ---------- */
+/* ---------- (3.0.24) Smoke (feature_guard.h) ---------- */
 #ifndef SPATIALHUB_LAYER_VERSION
 #define SPATIALHUB_LAYER_VERSION "dev"
 #endif
@@ -1307,7 +1307,7 @@ void guardRemember(const std::vector<fguard::Record> &recs) {
     if (!fguard::remember(fguard::storePath(), r)) anota("[smoke] could not write %s: %s", fguard::storePath().c_str(), std::strerror(errno));
 }
 
-/* (3.0.22) THE STOP IN THE CARD'S MEMORY. MEASURED on 7 Dec 2026 with Spyro Reignited Trilogy (2560x1440 D24_UNORM_S8_UINT,
+/* (3.0.24) THE STOP IN THE CARD'S MEMORY. MEASURED on 7 Dec 2026 with Spyro Reignited Trilogy (2560x1440 D24_UNORM_S8_UINT,
    the depth by use) on the RTX 4090: 422 FPS on the plain desktop, 294 in the 3D session with ODYSSEYVK_COMPARTIR=0 and 8
    with the copy on, the card at 99 % and only 110-160 W. The same 8 through the mirror (ODYSSEYVK_CAPA_ESPEJO=1): the cost is
    the image-to-buffer copy whose destination is in the computer's memory, not the import. A depth image goes to a buffer
@@ -1480,7 +1480,7 @@ void compartir(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im
     d->topeVisto = tope;
   }
   if (t - d->ultimaCopia < 0.004) return;
-  if (guardActive() && d->guard.hold(fguard::kDepthCopy)) return;   /* (3.0.22) measured, or switched off by Smoke */
+  if (guardActive() && d->guard.hold(fguard::kDepthCopy)) return;   /* (3.0.24) measured, or switched off by Smoke */
   const uint32_t reducedCap = guardActive() && d->guard.reduced(fguard::kDepthCopy) ? fguard::kReducedPerSecond : 0;
   const uint32_t cap = reducedCap && (!tope || reducedCap < tope) ? reducedCap : tope;   /* Smoke's reduced way */
   if (cap > 0 && !tocaPorTope(d->siguienteCopia, t, cap)) return;
@@ -2217,7 +2217,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
        for any depth image («0 pedidas»), and counting launches the one by use never came in there */
     if (elegida != VK_NULL_HANDLE) d->tLanzamiento = ahora();
     if (d->neural) neuralGather(d, li, elegida, imElegida, &neural);
-    if (neural.wanted && guardActive()) {   /* (3.0.22) Smoke may hold the plugin's hook (feature_guard.h) */
+    if (neural.wanted && guardActive()) {   /* (3.0.24) Smoke may hold the plugin's hook (feature_guard.h) */
       if (d->guard.hold(fguard::kNeuralHook)) neural.wanted = false;
       else d->guard.worked(fguard::kNeuralHook);
     }
@@ -2526,7 +2526,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
   Dispositivo *d;
   bool capturar;
   std::vector<Dispositivo::Aplazado> soltar;
-  std::vector<fguard::Record> remember;   /* (3.0.22) what Smoke switched off, written outside g_mx */
+  std::vector<fguard::Record> remember;   /* (3.0.24) what Smoke switched off, written outside g_mx */
   int slowMs = 0;
   if (nombresActivo()) {   /* (v1.18) the names probe: its summary */
     Dispositivo *dn;
@@ -2542,7 +2542,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
     d->presentes++;
     if (modoUso() != 0) elegirPorUso(d);   /* (v1.18) the depth by use */
     contarReal();   /* (v1.18) for MAKO's frame generation: see the counter, below */
-    /* (3.0.22) Smoke measures this frame (feature_guard.h); the synthetic slow path, for its test */
+    /* (3.0.24) Smoke measures this frame (feature_guard.h); the synthetic slow path, for its test */
     if (guardActive()) {
       const SlowPath &s = slowPath();
       if (s.feature >= 0 && d->guard.workedNow(s.feature)) slowMs = s.ms;
@@ -2870,7 +2870,7 @@ void mirarHud(Dispositivo *d, VkCommandBuffer cb, const Ambito &a) {
    layers of one frame (the HUD and the menu) go together */
   if (nuevo) {
     uint32_t tope = ((volatile OdvkProfCabecera *)d->shm)->lectorTopeFps;
-    if (guardActive() && d->guard.reduced(fguard::kHudMask) && (!tope || tope > fguard::kReducedPerSecond)) tope = fguard::kReducedPerSecond;   /* (3.0.22) */
+    if (guardActive() && d->guard.reduced(fguard::kHudMask) && (!tope || tope > fguard::kReducedPerSecond)) tope = fguard::kReducedPerSecond;   /* (3.0.24) */
     if (tope > 0 && !tocaPorTope(d->hudSiguiente, t, tope)) return;
   }
   const int k = nuevo ? 0 : d->hudCapa + 1;
@@ -2882,7 +2882,7 @@ void mirarHud(Dispositivo *d, VkCommandBuffer cb, const Ambito &a) {
     d->hudCapasMaxVistas = d->hudCapasCuadro;
     anota("[hud] %d capas en un mismo cuadro: la mascara es su union", d->hudCapasMaxVistas);
   }
-  if (guardActive() && d->guard.hold(fguard::kHudMask)) return;   /* (3.0.22) measured, or switched off by Smoke */
+  if (guardActive() && d->guard.hold(fguard::kHudMask)) return;   /* (3.0.24) measured, or switched off by Smoke */
   grabarHud(d, cb, img, *im, (uint32_t)k);
   d->guard.worked(fguard::kHudMask);
   if (++d->hudCopias == 1) anota("[hud] primera mascara del HUD al visor (%ux%u)", ODVK_HUD_ANCHO, ODVK_HUD_ALTO);
@@ -3287,7 +3287,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
     if (std::strstr(ci->ppEnabledExtensionNames[i], "NVX")) ext += std::string(" ") + ci->ppEnabledExtensionNames[i];
   if (neuralWanted()) neuralCreate(d, c2, neuralFeatures, pp.deviceName, pp.vendorID, pp.deviceID);
-  guardRecall(d);   /* (3.0.22) what Smoke switched off in this game before */
+  guardRecall(d);   /* (3.0.24) what Smoke switched off in this game before */
   {
     std::lock_guard<std::mutex> g(g_mx);
     g_dev[llave(*device)] = d;

@@ -31,7 +31,7 @@
    The parts that do not read the computer are tested in tools/test_report_capture.cpp. */
 #pragma once
 
-#include "../capa/feature_guard.h"   /* (3.0.22) what Smoke switched off */
+#include "../capa/feature_guard.h"   /* (3.0.24) what Smoke switched off */
 #include "informe.h"
 #include "util.h"
 
@@ -964,7 +964,7 @@ inline long secondsSinceWritten(const std::string &path) {
   return (long)(std::time(nullptr) - st.st_mtime);
 }
 
-/* (3.0.22) Smoke, the layer's crash monitor (capa/feature_guard.h): what it switched off, this game's first, and its lines in the layer log */
+/* (3.0.24) Smoke, the layer's crash monitor (capa/feature_guard.h): what it switched off, this game's first, and its lines in the layer log */
 inline std::string guardSection(const std::string &appid, const std::string &layerLog, std::string *summaryLine) {
   std::string mine, others;
   for (const fguard::Record &r : fguard::readStore(fguard::storePath())) {

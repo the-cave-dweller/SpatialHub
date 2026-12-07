@@ -1,4 +1,4 @@
-/* feature_guard.h — Smoke, the layer's crash monitor: its own features must not slow or break a game (3.0.22). Rodolfo named
+/* feature_guard.h — Smoke, the layer's crash monitor: its own features must not slow or break a game (3.0.24). Rodolfo named
    it «Smoke»; in the Spanish interface, «Smoke (monitor anticrasheo)». Its log lines start with [smoke].
 
    Rodolfo, 7 Dec 2026, after Spyro Reignited Trilogy ran at 8 FPS in the 3D session: «que busque que esto no pase en futuros
@@ -54,7 +54,7 @@ namespace fguard {
 
 enum Feature : int { kDepthCopy = 0, kHudMask, kNeuralHook, kCount };
 inline const char *const kKeys[kCount] = {"depth-copy", "hud-mask", "neural-hook"};
-/* (3.0.22) Features with a cheaper way of working. Rodolfo: «que si puede hallar forma de mantener el 3D mejor». A guilty one
+/* (3.0.24) Features with a cheaper way of working. Rodolfo: «que si puede hallar forma de mantener el 3D mejor». A guilty one
    goes first to REDUCED (the layer does it fewer times per second: kReducedPerSecond; the viewer keeps the last map in
    between) and is measured again; only if it still slows the game is it switched off. For the depth copy, off means the
    viewer's depth network takes over (the 3D stays, estimated, and costs the game nothing) */

@@ -3,7 +3,7 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 3.0.22 · Spyro a 8 FPS en la sesión 3D: la copia de la profundidad, arreglada, y Smoke (monitor anticrasheo) para que no vuelva a pasar
+## Versión 3.0.24 · Spyro a 8 FPS en la sesión 3D: la copia de la profundidad, arreglada, y Smoke (monitor anticrasheo) para que no vuelva a pasar
 
 - **Spyro Reignited Trilogy iba a 8 FPS en la sesión 3D.** Medido el 7 de diciembre en la RTX 4090 (menú del juego, 2560x1440): 435 FPS en el escritorio sin la capa, 422 con la capa y el neural armado; en la sesión 3D, 246 sin la capa y **8** con ella. Con `ODYSSEYVK_COMPARTIR=0` (sin copiar la profundidad) volvía a 294; sin la máscara del HUD o sin el neural armado seguía en 8. La culpa era de la copia de la profundidad del juego.
   - La profundidad de Spyro es D24_UNORM_S8_UINT (la «nativa», su búfer más usado). Copiar esa imagen a un búfer convierte el formato (4 bytes por punto sin el byte del stencil), y con el destino en la memoria del ordenador esas escrituras sueltas cruzaban el PCIe una a una: la tarjeta al 99 % y solo 110-160 W, esperando. Por el espejo (`ODYSSEYVK_CAPA_ESPEJO=1`) igual: no era la importación.
@@ -21,8 +21,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   - Un juego lento por sí mismo se mide de vez en cuando (cada vez más espaciado) y no pierde nada. En Raji midió el neural y lo dejó encendido.
 - **`tools/smoke_games.py`**, comprobación local antes de publicar (CONTRIBUTING.md): abre cada juego instalado por Steam, comprueba que arranca una sola copia, que sale la ventana, los FPS contados por la capa, que no se atasca y que Smoke no redujo ni apagó nada, y lo cierra por sus PID. Nunca pulsa carátulas ni botones.
 - **Probado**: `tools/test_feature_guard.cpp` (un camino lento sintético reducido y otro que no cabe ni reducido, apagado a los 4,6 s; nada apagado en un juego rápido, en uno lento por sí mismo, con pantallas de carga, con ruido ni con el precio del neural), `tools/test_report_capture.cpp` (con la sección de Smoke), `check_english`, `traducciones revisar` (0), y las cifras de arriba con Spyro, Raji y NINJA GAIDEN 2 en vivo.
-- Lleva todo lo de la 3.0.18 y la 3.0.20.
+- Lleva todo lo de la 3.0.18, la 3.0.20 y la 3.0.22.
 
+## Versión 3.0.22 · Weft ya no se deshace con fundidos, relámpagos ni cortes
+
+- **Los fundidos a negro y los cambios de luz ya no tiemblan con la generación de cuadros de Weft.** Medido con la introducción de NINJA GAIDEN 2 Black grabada y repetida fuera de línea: al fundirse el logo de Team Ninja, cada cuadro generado quedaba 13 o 14 dB por debajo de una simple mezcla de los dos reales, con manchas que se movían por la imagen. Weft ahora compara la forma de cada trozo y no solo su brillo, así que un fundido o un destello ya no le confunde: ese tramo pasa de 34-35 dB a 45-48 dB, el cielo con el sol tras la montaña sube 2,5 dB y la tormenta 0,5 dB.
+- **En un corte de escena o un relámpago ya no sale un mosaico de bloques.** Cuando los dos cuadros reales son de escenas distintas (un corte, un fogonazo blanco), Weft lo nota en toda la imagen y muestra el cuadro real más cercano tal cual, en vez de bloques sacados de cualquier sitio.
+- El combate, el marcador (barra de vida y orbes) y el texto de la pantalla de capítulo quedan como estaban: el marcador no se deformaba ya antes.
+- El coste no cambia: medido en 4K con la RTX 5080, el análisis de cada cuadro real sigue en 0,75 ms y cada par de cuadros reales añade una pasada de 0,014 ms; un lote de x6 tarda lo mismo (1,23 ms).
 ## Versión 3.0.20 · Actualizador de MAKO y nada ajeno se instala solo
 
 - **MAKO Renderer se actualiza desde Complementos.** SpatialHub busca la última versión en las publicaciones oficiales de MAKO en GitHub y, al pulsar «Actualizar», la instala como se instaló la que tienes:

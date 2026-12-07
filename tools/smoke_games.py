@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """smoke_games.py — a local pre-release check: launch installed Steam games one at a time, as a player would, and check that
-SpatialHub does not break or slow them (3.0.22; from the launch test of 7 Dec 2026, after Spyro Reignited Trilogy ran at 8 FPS
+SpatialHub does not break or slow them (3.0.24; from the launch test of 7 Dec 2026, after Spyro Reignited Trilogy ran at 8 FPS
 in the 3D session and nothing said so).
 
 For each game:
