@@ -167,6 +167,11 @@ std::vector<std::string> optionsOrder();
 /* (v1.86) and the tabs', by their names (panellayout::kTabNames) */
 std::vector<std::string> tabsOrder();
 void setTabsOrder(const std::vector<std::string> &names);
+/* (3.0.58) the pinned tabs (pinned_tabs.h), in their order; empty: the factory ones. And whether the row goes at the bottom */
+std::vector<std::string> pinnedTabsSaved();
+void setPinnedTabs(const std::vector<std::string> &keys);
+bool tabsAtBottom();
+void setTabsAtBottom(bool bottom);
 void setOptionsOrder(const std::vector<std::string> &ids);
 void fijarPestanaInicio(int cual);
 void fijarPanel(bool si);

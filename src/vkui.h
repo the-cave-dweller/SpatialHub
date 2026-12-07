@@ -175,7 +175,8 @@ public:
        the same one), to paint where it would fall */
     bool arrastrable = false;
     bool borrable = false;
-    int icon = -1;   /* (3.0.30) a Mosaico's section (settingssections::Section), for its icon */
+    int icon = -1;   /* (3.0.30) a Mosaico's section (settingssections::Section), for its icon; (3.0.58) 100 + a hub tab, that tab's */
+    int pin = 0;     /* (3.0.58) a Mosaico's ↑ (pinned_tabs.h): 1 it can be pinned as a tab, 2 it is (↓ takes it out), 3 the row is full (grey) */
     float dot[2] = {-1.0f, -1.0f};   /* (3.0.30) a Portada's point */
     bool nested = false;   /* (v1.80) a section inside the one above (it does not go to the other column by itself), or a row of it */
     bool sitioAspa = false;   /* without a cross but with its gap: the general switch, aligned with the effects' */
@@ -283,6 +284,7 @@ public:
     /* (v1.16) the tabs that are seen but cannot be opened (Integraciones inside a game): in grey */
     std::vector<bool> pestanaGris;
     int pestanaInicio = -1;   /* (v1.18) the tab the panel opens with: it carries the pin lit */
+    bool tabsBottom = false;   /* (3.0.58) the tab row under the card instead of over it (Ajustes › Interfaz) */
     std::vector<int> ordenPestanas;   /* (v1.18) in which order they are seen (empty: that of their numbers) */
     /* (v1.18) the effects preview (Rodolfo: «show a preview square for the game with the effect applied on the half of the
        screen shown», «can you find a way to make the preview fast?, maybe not cpu based», «distribuyelo como en la vista de
@@ -894,6 +896,7 @@ public:
     HitPoseCapture,
     HitSettingsFaded,   /* (3.0.56) a row of a section out of focus in Ajustes' list: `sub` = the section (its place in the index) */
     HitPanel2D,         /* (3.0.58) the 2D mode's switch, under a lens monitor's chip with Full 3D's */
+    HitPanelUnpin,      /* (3.0.58) a pinned tab's ✕: `sub` = the tab */
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1194,6 +1197,8 @@ private:
   bool settingsIndex() const;   /* (3.0.56) the strip is Ajustes' index of sections (icons), not Juegos' letters */
   std::vector<float> rowFocus_;   /* (3.0.56) each row's share of the focus in Ajustes' list (1 elsewhere): below one half, out of reach */
   std::vector<int> rowSection_;   /* (3.0.56) and the section (its place in letters_) each row is in */
+  float snapFrom_ = -1.0f;   /* (3.0.58) Ajustes' list: the scroll last seen, and since when it stays still (the snap to the middle) */
+  double snapSince_ = 0.0;
   float settingsAt_ = -1.0f;    /* (3.0.56) where the reader is in the index: section k plus how far towards the next (-1: none) */
   int padJumpRow_ = -1, padJumpEnd_ = -1;   /* (3.0.56) after LB/RB, the ring goes to the first control of rows [row, end) once the list stops */
   std::vector<Letter> letters_;
@@ -1441,6 +1446,8 @@ private:
      the list may scroll */
   Rect panelScrollCaja_{-10.0f, -10.0f, 0.0f, 0.0f}, panelScrollPulgar_{-10.0f, -10.0f, 0.0f, 0.0f};
   float panelScrollTope_ = 0.0f;
+  std::vector<Rect> panelUnpin_;        /* (3.0.58) each pinned tab's ✕, while the mouse is on it */
+  int unpinHov_ = -1;
   std::vector<Rect> panelPinPestana_;   /* (v1.18) el pin de cada pestana (solo el de la de entrada y el de la que tiene el raton) */
   int pinPestanaHov_ = -1;
   Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error», at the bottom left of the frame */

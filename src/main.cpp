@@ -6616,7 +6616,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (const char *pn = std::getenv("ODYSSEYVK_HUD_PANEL")) {
     hud.state().ask = false;
     hud.state().panel = true;
-    hud.state().pestana = std::clamp(std::atoi(pn), 0, 63);   /* (2.8.0) plugins' tabs come after the Gamepad one */
+    hud.state().pestana = std::clamp(std::atoi(pn), 0, 127);   /* (2.8.0) plugins' tabs come after the Gamepad one; (3.0.58) pinned sections at 64 + their number */
     hud.state().padTabShown = hud.state().pestana == panellayout::kGamepadTab || std::getenv("ODYSSEYVK_HUD_PAD_TAB");   /* the tab only exists once a controller is in use */
     if (hud.state().pestana == panellayout::kGamepadTab) {
       hud.state().gamepadProfile = padprofiles::Video;

@@ -1,0 +1,39 @@
+// (3.0.58) the pinned tabs (src/pinned_tabs.h): keys and tab numbers, the factory row, pinning, unpinning and moving.
+//   c++ -std=c++20 -Isrc tools/test_pinned_tabs.cpp -o /tmp/t && /tmp/t
+#include <cstdio>
+#include <vector>
+
+#include "pinned_tabs.h"
+
+static int failures = 0;
+static void check(bool ok, const char *what) {
+  std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+  if (!ok) failures++;
+}
+
+int main() {
+  namespace P = pinnedtabs;
+  namespace S = settingssections;
+  for (const char *k : {"3d", "juegos", "integraciones", "ajustes", "efectos", "fondos", "ajustes:offload", "ajustes:smoke"})
+    check(P::keyOf(P::tabOf(k)) == k, k);
+  check(P::tabOf("ajustes:offload") == P::kSectionTab + S::Offload, "a section's tab number");
+  check(P::tabOf("ajustes:effects") < 0 && P::tabOf("fg") < 0 && P::tabOf("nope") < 0, "no tab for a page of its own, the old FG or a stranger");
+  using V = std::vector<std::string>;
+  check(P::defaults(true) == V{"3d", "juegos", "integraciones", "ajustes"}, "factory: 3D, Juegos, Integraciones, Ajustes");
+  check(P::defaults(false) == V{"juegos", "integraciones", "ajustes"}, "without a lens monitor, no 3D");
+  check(P::defaults(true, {"juegos", "efectos", "3d", "ajustes", "integraciones"}) == V{"juegos", "3d", "ajustes", "integraciones"},
+        "factory, in the order the old tabs were left");
+  check(P::normal({"juegos", "juegos", "fg", "fondos"}) == V{"juegos", "fondos", "ajustes"}, "a saved list: once each, known, Ajustes always");
+  V v = P::defaults(true);
+  check(P::toggle(v, "ajustes:offload") && v.back() == "ajustes:offload", "pinning goes at the end");
+  check(P::toggle(v, "juegos") && !P::pinned(v, "juegos"), "unpinning");
+  check(!P::toggle(v, "ajustes") && P::pinned(v, "ajustes"), "Ajustes is never taken out");
+  check(!P::toggle(v, "ajustes:effects"), "nothing for a key with no tab");
+  P::move(v, 0, 2);
+  check(v == V{"integraciones", "ajustes", "3d", "ajustes:offload"}, "moving within the row");
+  V many = P::defaults(true);
+  for (const char *k : {"efectos", "fondos", "ajustes:display", "ajustes:smoothness", "ajustes:offload", "ajustes:camera"}) P::toggle(many, k);
+  check(P::full(many) && (int)many.size() == P::kMost && !P::toggle(many, "ajustes:smoke"), "the row full: no more");
+  std::printf("%s\n", failures ? "FAILED" : "all right");
+  return failures ? 1 : 0;
+}

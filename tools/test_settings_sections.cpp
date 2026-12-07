@@ -1,5 +1,6 @@
 // (3.0.30) Ajustes by sections (src/settings_sections.h): the keys, the stepping LB and RB do, and the tiles' grid by width.
 //   c++ -std=c++20 -Isrc tools/test_settings_sections.cpp -o /tmp/t && /tmp/t
+#include <cmath>
 #include <cstdio>
 #include <vector>
 
@@ -59,6 +60,24 @@ int main() {
   check(focusBack, "a click on an icon puts that section in focus, the short ones at the end too");
   check(I::seen(0.0f, 0) == 1.0f && I::seen(0.0f, 2) == I::kFaint && I::seen(0.0f, 2, true) == I::kFaintNotice, "the others almost vanish; their notices a bit less");
   check(I::seen(0.5f, 0) == I::seen(0.5f, 1), "crossing over: both the same");
+  // (3.0.58) centred: a section that fits comes to the middle of the view, a taller one with its heading a little under the top
+  {
+    const std::vector<float> c = {300.0f, 600.0f, 1000.0f, 2600.0f, 2800.0f};   // with the list's room above (300) and under
+    const float view = 800.0f, end = 3300.0f, cMost = end - view;
+    const std::vector<float> ca = I::anchors(c, cMost, view, end);
+    check(std::fabs(ca[0] - (300.0f + 150.0f - 400.0f)) < 0.5f, "a short first section, centred thanks to the room above");
+    check(std::fabs(ca[2] - (1000.0f - I::kTallMargin)) < 0.5f, "one taller than the view: its heading a little under the top");
+    bool up = true;
+    for (size_t k = 1; k < ca.size(); k++) up = up && ca[k] > ca[k - 1];
+    check(up && ca.back() <= cMost, "centred anchors still grow and stay in the list");
+    check(I::fits(c, 1, view, end) && !I::fits(c, 2, view, end), "the snap only for one that fits");
+    bool centredBack = true;
+    for (int k = 0; k < (int)c.size(); k++)
+      centredBack = centredBack && I::here(I::focus(c, I::scrollFor(c, (float)k, cMost, view, end), cMost, view, end)) == k;
+    check(centredBack, "a jump to a section, centred, puts it in focus");
+    const float midway = 0.5f * (ca[0] + ca[1]);
+    check(std::fabs(I::focus(c, midway, cMost, view, end) - 0.5f) < 0.01f, "focus crosses over half way: the section nearest the middle");
+  }
   // the strip's place, not rounded (games_order.h)
   const float h = 600.0f;
   check(games::stripPlace(games::stripY(3, 6, h, I::kStep), 6, h, I::kStep) == 3.0f, "an icon's middle is its place on the strip");

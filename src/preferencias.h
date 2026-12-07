@@ -262,6 +262,9 @@ void headCalibrationTarget(std::string *key, std::string *model, std::string *ca
 /* (3.0.56) answers asked apart came: the package manager's for Complementos' cards, or nvidia-smi's first figures. Fill Ajustes'
    list again; true once per arrival */
 bool answersCame();
+/* (3.0.58) a pinned tab out of the row (its ✕), and one moved to another's place in it (pinned_tabs.h) */
+void unpinTab(int tab, std::string *aviso);
+void movePinnedTab(int fromTab, int toTab);
 void settingsSection(const std::string &key);
 const std::string &settingsSection();
 /* (v1.88) whether something was just opened in the browser (a report, the request for a monitor's 3D): the hub leaves, as it would cover it.

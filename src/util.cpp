@@ -791,6 +791,19 @@ std::vector<std::string> optionsOrder() { return wordsOf("panel-opciones"); }
 void setOptionsOrder(const std::vector<std::string> &ids) { setWordsOf("panel-opciones", ids); }
 std::vector<std::string> tabsOrder() { return wordsOf("panel-pestanas"); }
 void setTabsOrder(const std::vector<std::string> &names) { setWordsOf("panel-pestanas", names); }
+std::vector<std::string> pinnedTabsSaved() { return wordsOf("pestanas-fijadas"); }
+void setPinnedTabs(const std::vector<std::string> &keys) {
+  if (keys.empty()) ::unlink(rutaConfigOdyssey("pestanas-fijadas").c_str());   /* the factory ones */
+  else setWordsOf("pestanas-fijadas", keys);
+}
+bool tabsAtBottom() {
+  const std::vector<std::string> w = wordsOf("pestanas-sitio");
+  return !w.empty() && w[0] == "abajo";
+}
+void setTabsAtBottom(bool bottom) {
+  if (!bottom) ::unlink(rutaConfigOdyssey("pestanas-sitio").c_str());
+  else setWordsOf("pestanas-sitio", {"abajo"});
+}
 void fijarPanel(bool si) {
   if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-fijado").c_str(), "we")) {
     std::fputs(si ? "si\n" : "no\n", f);

@@ -593,7 +593,7 @@ int cmdAjustes(int argc, char **argv) {
     }
     else if (a == "--dump" && i + 1 < argc) volcado = argv[++i];
     else if (a == "--output" && i + 1 < argc) pista = argv[++i];
-    else if (a == "--tab" && i + 1 < argc) pestanaPedida = std::clamp(std::atoi(argv[++i]), 0, panellayout::kGamepadTab);
+    else if (a == "--tab" && i + 1 < argc) pestanaPedida = std::clamp(std::atoi(argv[++i]), 0, 127);   /* (3.0.58) a pinned section is 64 + its number */
     else if (a == "--from" && i + 1 < argc) pageFromAsked = std::atoi(argv[++i]);   /* (2.2) and the tab that page was opened from */
   }
   if (effectsProfile.find('/') != std::string::npos) effectsProfile.clear();
@@ -2820,22 +2820,25 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] interface width on %s: %.0f\n", widthOn.c_str(), (double)st.contentW);
         std::fflush(stdout);
         repintar = true;
-      } else if (g.tipo == (int)Hud::HitPanelTabMoved) {   /* (v1.86) a tab was let go in another place */
-        std::vector<std::string> all, seen;
-        for (int i : panellayout::tabOrder(tabsOrder())) all.push_back(panellayout::tabName(i));
-        int from = -1;
-        for (int i : ov.hud().tabsSeen()) {
-          if (i == g.item) from = (int)seen.size();
-          seen.push_back(panellayout::tabName(i));
-        }
+      } else if (g.tipo == (int)Hud::HitPanelTabMoved) {   /* (v1.86) a tab was let go in another place; (3.0.58) the pinned row's order */
+        const std::vector<int> &seen = ov.hud().tabsSeen();
         st.movingTab = -1;
-        if (from >= 0 && g.sub >= 0 && g.sub < (int)seen.size() && from != g.sub) {
-          setTabsOrder(panellayout::moved(all, seen, from, g.sub));
+        if (g.sub >= 0 && g.sub < (int)seen.size() && seen[(size_t)g.sub] != g.item) {
+          prefs::movePinnedTab(g.item, seen[(size_t)g.sub]);
           rellenar();
           st.pie = idioma::tr("el orden de las pestañas queda así");
-          std::printf("[ajustes] tab %s: from %d to %d\n", panellayout::tabName(g.item), from, g.sub);
+          std::printf("[ajustes] tab %d: to where %d was\n", g.item, seen[(size_t)g.sub]);
           std::fflush(stdout);
         }
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelUnpin) {   /* (3.0.58) a pinned tab's ✕: out of the row, still in Ajustes */
+        std::string notice;
+        prefs::unpinTab(g.sub, &notice);
+        if (st.pestana == g.sub) st.pestana = 3, prefs::settingsSection("");
+        rellenar();
+        st.pie = notice;
+        std::printf("[ajustes] tab %d unpinned\n", g.sub);
+        std::fflush(stdout);
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelTileMoved) {   /* (v1.79) an option was let go in another place */
         std::vector<std::string> seen;
