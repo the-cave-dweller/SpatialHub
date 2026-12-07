@@ -662,6 +662,18 @@ if(WAYLAND_CLIENT_FOUND AND PIPEWIRE_FOUND)
   target_link_libraries(weft_record PRIVATE ${WAYLAND_CLIENT_LIBRARIES} ${PIPEWIRE_LIBRARIES} pthread)
 endif()
 
+# (3.0.52) the toasters behind «Tus ventanas» in Full 3D, as the left eye sees them: built on request, `ninja test_saver_toasters_behind`
+add_executable(test_saver_toasters_behind EXCLUDE_FROM_ALL tools/test_saver_toasters_behind.cpp src/scene_pass.cpp src/vkdev.cpp src/mako.cpp src/idioma.cpp src/util.cpp src/pngsave.cpp)
+set_target_properties(test_saver_toasters_behind PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+add_dependencies(test_saver_toasters_behind shaders)
+target_include_directories(test_saver_toasters_behind PRIVATE src ${SP_DIR} ${VULKAN_INCLUDE_DIRS})
+target_link_libraries(test_saver_toasters_behind PRIVATE ${VULKAN_LIBRARIES})
+if(PNG_FOUND)
+  target_include_directories(test_saver_toasters_behind PRIVATE ${PNG_INCLUDE_DIRS})
+  target_link_libraries(test_saver_toasters_behind PRIVATE ${PNG_LIBRARIES})
+  target_compile_definitions(test_saver_toasters_behind PRIVATE HAVE_PNG=1)
+endif()
+
 # (2.6.27) a scene with the wallpaper's video behind it, as each eye sees it, without a window (tools/test_saver_backdrop.sh): built on
 # request, `ninja test_saver_backdrop`. The screen saver's own pass on a device made by VkDev with no surface
 add_executable(test_saver_backdrop EXCLUDE_FROM_ALL tools/test_saver_backdrop.cpp src/scene_pass.cpp src/vkdev.cpp src/mako.cpp src/idioma.cpp src/util.cpp src/pngsave.cpp)
