@@ -63,6 +63,33 @@ int main() {
   const std::array<cv::Vec3d, 4> inconsistent{{{-30, 0, 700}, {30, 0, 700}, {-4, 2, 700}, {4, 2, 700}}};
   check(headpose::stereoHeight(inconsistent) == 0.0, "an implausible mouth measurement leaves the default fit available");
 
+  {   /* (3.0.56) a webcam (one view, a pinhole of 65°, 1280 wide) and a usual face: 62 mm from eyes to mouth corners, the nose 20 mm
+         out, 71 cm away and 7 cm to one side, turned 18° down towards the panel's middle. With the model's 45 mm it does not fit
+         (the reprojection error is over the limit: on Rodolfo's HP 320 nine poses in ten had no angles); fitted, it does */
+    CameraCalibration webcam;
+    webcam.valid = true;
+    const double f = 640.0 / std::tan(32.5 * CV_PI / 180.0);
+    webcam.leftIntrinsics[0] = webcam.leftIntrinsics[1] = f, webcam.leftIntrinsics[2] = 640.0, webcam.leftIntrinsics[3] = 360.0;
+    const std::vector<cv::Point3d> face = {{-31.5, 0, 0}, {31.5, 0, 0}, {0, 31, -20}, {-25, 62, -6}, {25, 62, -6}};
+    const double down = 18.0 * CV_PI / 180.0;
+    const cv::Matx33d tilt(1, 0, 0, 0, std::cos(down), std::sin(down), 0, -std::sin(down), std::cos(down));
+    cv::Vec3d tiltVector;
+    cv::Rodrigues(tilt, tiltVector);
+    std::vector<cv::Point2d> image;
+    cv::projectPoints(face, tiltVector, cv::Vec3d(-70, -26, 710), cv::Matx33d(f, 0, 640, 0, f, 360, 0, 0, 1), cv::noArray(), image);
+    headpose::Landmarks seen;
+    for (int k = 0; k < 5; ++k) seen[k] = image[k];
+    cv::Matx33d rotation;
+    double rms = -1.0;
+    check(!headpose::orientation(seen, webcam, rotation, headpose::kDefaultHeight, &rms) && rms > 4.0,
+          "a usual face does not fit the 45 mm model on a webcam");
+    bool passes = false;
+    const double height = headpose::bestHeight(seen, webcam, rotation, &passes);
+    check(passes && height >= 55.0 && height <= 65.0, "the fitted height is near the face's own");
+    const double yaw = std::atan2(rotation(0, 2), rotation(2, 2)) * 180.0 / CV_PI;
+    check(std::fabs(yaw) < 3.0, "and the head looking ahead has no sideways bias");
+  }
+
   gaze::HeadDirection direction;
   const gaze::Angles resting{4.0, -6.0, 7.0};
   for (size_t i = 0; i < gaze::HeadDirection::kNeutralSamples; ++i)

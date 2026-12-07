@@ -910,7 +910,7 @@ static int headShare(int argc, char **argv) {
         headCalibrationMonitor(connector, now, &key, &model);
         double mapped[2] = {at[0], at[1]};
         if (cal.step(key, model, st.mono, mapped, now)) look.forget(), std::fprintf(stderr, "[head-share] centred again: the neutral is taken anew\n");
-        cal.settled(look.ready());   /* (3.0.56) the panel waits for it */
+        cal.settled(look.ready(), look.withoutAngles(headlook::monotonicSeconds()));   /* (3.0.56) the panel waits for it */
         look.drift(!cal.measuring());
         if (kind == 2) at[0] = mapped[0], at[1] = mapped[1];
       }

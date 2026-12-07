@@ -260,6 +260,9 @@ private:
   size_t modelHeightCount_ = 0;
   int modelHeightAttempts_ = 0;
   double modelHeight_ = 0.0;
+  /* (3.0.56) the webcam's face height: the best of each of the first frames, then their median for the session */
+  std::vector<double> monoHeights_;
+  bool monoHeightFitted_ = false;
   std::vector<double> history_[3];
   std::string err_;
 };

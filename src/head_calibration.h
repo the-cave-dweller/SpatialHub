@@ -12,9 +12,11 @@
 
    While the panel calibrates it says so in ~/.local/state/odysseyvk/head-calibrating (refreshed every second): the trackers then publish
    the point without the mapping, which is what is measured. A recentre is asked for in head-recenter (a ticket): the trackers forget
-   their neutral and take it again, and say so in head-recentered (the same ticket) once the new one is complete. Pure, apart from the files; tools/test_head_calibration.cpp */
+   their neutral and take it again, and say so in head-recentered (the same ticket) once the new one is complete.
+   Pure, apart from the files; tools/test_head_calibration.cpp */
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -89,6 +91,66 @@ inline int grade(const Mapping &m, double panelWidthCm) {
   const double k = std::fmax(1.0, panelWidthCm) / 70.0, e = m.rms / k;
   return e < 1.5 ? 0 : e < 3.0 ? 1 : e < 6.0 ? 2 : 3;
 }
+
+/* (3.0.56) when a target counts. Rodolfo: «se mueve de forma imprecisa por todos los puntos de la calibración y como no tienen tiempo
+   de espera para validar cada uno se ponen verde mal calibrados». One target at a time; it counts only after the point stays ON it
+   and STILL for `seconds` (the ring fills meanwhile, and empties if the point leaves or wanders); what is kept is the median of that
+   window, not the moment it arrived. Passing over a target never counts.
+   Units: fractions of the panel's WIDTH from the centre, x right and y down, the same on both axes. On it: within `nearRadius` of
+   the target, or in its direction (within ~20°) and at least `minOut` of the way: before the calibration the point may fall short
+   of the edges, and that shortfall is what is measured. `anywhere` (the centre): wherever the head rests. Still: every sample
+   within `stillRadius` of the window's mean */
+class Hold {
+ public:
+  double seconds = 1.5, stillRadius = 0.03, nearRadius = 0.16, minOut = 0.35, minCos = 0.94;
+  bool anywhere = false;
+
+  void reset() { window_.clear(), done_ = false; }
+  /* one look at the point (`judged` as above; `raw`, what is measured, any units); the progress 0..1 */
+  double step(double t, const double judged[2], const double raw[2], const double target[2]) {
+    if (done_) return 1.0;
+    if (!on(judged, target)) {
+      window_.clear();
+      return 0.0;
+    }
+    if (!window_.empty()) {
+      double mx = 0.0, my = 0.0;
+      for (const P &p : window_) mx += p.j[0], my += p.j[1];
+      mx /= (double)window_.size(), my /= (double)window_.size();
+      if (std::hypot(judged[0] - mx, judged[1] - my) > stillRadius) window_.clear();
+    }
+    window_.push_back({t, {judged[0], judged[1]}, {raw[0], raw[1]}});
+    const double held = t - window_.front().t;
+    if (held >= seconds && window_.size() >= 6) {
+      for (int a = 0; a < 2; a++) {
+        std::vector<double> v;
+        for (const P &p : window_) v.push_back(p.r[a]);
+        std::nth_element(v.begin(), v.begin() + (long)v.size() / 2, v.end());
+        median_[a] = v[v.size() / 2];
+      }
+      done_ = true;
+      return 1.0;
+    }
+    return std::min(1.0, held / seconds);
+  }
+  bool done() const { return done_; }
+  const double *median() const { return median_; }
+
+ private:
+  bool on(const double j[2], const double t[2]) const {
+    if (anywhere) return true;
+    const double d = std::hypot(j[0] - t[0], j[1] - t[1]), lt = std::hypot(t[0], t[1]), lj = std::hypot(j[0], j[1]);
+    if (d <= nearRadius) return true;
+    if (lt < 1e-6 || lj < minOut * lt) return false;
+    return (j[0] * t[0] + j[1] * t[1]) / (lj * lt) >= minCos;
+  }
+  struct P {
+    double t, j[2], r[2];
+  };
+  std::vector<P> window_;
+  bool done_ = false;
+  double median_[2] = {0.0, 0.0};
+};
 
 /* ---- the files ---- */
 inline std::string configPath() {
@@ -216,17 +278,20 @@ inline void askRecenter(const std::string &ticket) {
 /* (3.0.56) the tracker's answer: the ticket whose neutral it has taken, once the new neutral is complete. The panel waits for it
    before it shows where the head points: until then the point counts from the old neutral (or is the head's place while the new
    one is gathered), and the dot sat to one side while the user looked at the middle. No answer at all: the tracker is older than
-   the panel (a session opened before an update) */
-inline std::string recenteredTicket() {
+   the panel (a session opened before an update). «TICKET ok» once the neutral is complete, or «TICKET noangles» while the face model has given no angles for
+   a while after the recentre (a face too dark, turned, half out): the panel says so instead of waiting in silence */
+inline std::string recenteredTicket(std::string *state = nullptr) {
   std::ifstream f(statePath("head-recentered"));
-  std::string t;
-  std::getline(f, t);
+  std::string t, s;
+  f >> t >> s;
+  if (state) *state = s.empty() ? "ok" : s;
   return t;
 }
-inline void markRecentered(const std::string &ticket) {
-  if (FILE *f = std::fopen(statePath("head-recentered").c_str(), "we")) {
-    std::fprintf(f, "%s\n", ticket.c_str());
-    std::fclose(f);
+inline void markRecentered(const std::string &ticket, const char *state = "ok") {
+  const std::string path = statePath("head-recentered"), tmp = path + ".tmp";
+  if (FILE *f = std::fopen(tmp.c_str(), "we")) {
+    std::fprintf(f, "%s %s\n", ticket.c_str(), state);
+    if (std::fclose(f) == 0) std::rename(tmp.c_str(), path.c_str());
   }
 }
 
@@ -245,7 +310,7 @@ class Tracker {
       calibrating_ = calibrating();
       const std::string t = recenterTicket();
       if (!seenTicket_) seenTicket_ = true, ticket_ = t;
-      else if (t != ticket_) ticket_ = t, recenter_ = true, pendingAck_ = t;
+      else if (t != ticket_) ticket_ = t, recenter_ = true, pendingAck_ = t, toldNoAngles_ = false;
     }
     if (!calibrating_) apply(mapping_, point);
     const bool r = recenter_;
@@ -254,15 +319,21 @@ class Tracker {
   }
   /* the panel is measuring: the neutral should not drift meanwhile (headlook.h) */
   bool measuring() const { return calibrating_; }
-  /* after the point: whether the neutral is complete again; the first time it is after a recentre, the panel is told */
-  void settled(bool neutralReady) {
-    if (neutralReady && !pendingAck_.empty()) markRecentered(pendingAck_), pendingAck_.clear();
+  /* after the point: whether the neutral is complete again; the first time it is after a recentre, the panel is told. Before
+     that, `withoutAngles` seconds with no angles at all (1.5 s or more) tell it the face is not seen well (once; «ok» follows) */
+  void settled(bool neutralReady, double withoutAngles = 0.0) {
+    if (pendingAck_.empty()) return;
+    if (neutralReady) {
+      markRecentered(pendingAck_, "ok"), pendingAck_.clear(), toldNoAngles_ = false;
+    } else if (withoutAngles >= 1.5 && !toldNoAngles_) {
+      markRecentered(pendingAck_, "noangles"), toldNoAngles_ = true;
+    }
   }
 
  private:
   double lookedAt_ = -10.0, polledAt_ = -10.0;
   std::string key_, ticket_, pendingAck_;
-  bool webcam_ = false, calibrating_ = false, seenTicket_ = false, recenter_ = false;
+  bool webcam_ = false, calibrating_ = false, seenTicket_ = false, recenter_ = false, toldNoAngles_ = false;
   Mapping mapping_;
 };
 

@@ -176,8 +176,10 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
 - **One calibration that centres first** (Cámara y seguimiento, «Calibrar la cabeza»): the centre dot
   is up alone while the tracker takes its straight-ahead reference again, and where the head points is
   not drawn until the tracker answers that it has it (`head-recentered`); once the head holds still the
-  centre turns green and the rest counts from it. Then the eight edge and corner dots, in any order,
-  each green once held; it ends with each target's error and a grade. It reads the pose the tracker
+  centre turns green and the rest counts from it. Then one edge or corner dot at a time, in a fixed
+  order, each counted only after the cross stays on it and still for 1.5 s (`headcal::Hold`, the
+  median of that window is kept; passing over never counts); it ends with each target's error and a
+  grade. It reads the pose the tracker
   shares and never opens a camera. *Why:* one step for the user, and no cross drawn from a stale
   reference.
 - **User choices live in `~/.config/spatialhub`**, never in the state folder. *Why:* they must

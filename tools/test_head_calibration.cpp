@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <random>
 
 #include "head_calibration.h"
 #include "headlook.h"
@@ -93,7 +94,71 @@ int main() {
   const double yaw0 = look.neutralYaw();
   for (int k = 0; k < 60; k++) frame(56.0, 18.0);   // four seconds at an edge
   check(std::fabs(look.neutralYaw() - yaw0) < 1e-9, "while calibrating, the neutral does not drift towards the edge");
+  // (3.0.56) no angles after a recentre: the answer says so, and «ok» follows once they come
+  headcal::askRecenter("third");
+  forgot = false;
+  for (int k = 0; k < 6 && !forgot; k++) forgot = frame(36.0, 18.0);
+  for (int k = 0; k < 30; k++) {   // two seconds of poses without angles
+    look.point(head, false, 0.0, 0.0, at, panel, now);
+    double mapped[2] = {at[0], at[1]};
+    cal.step("SAM-123-456", "Odyssey G90XF", true, mapped, now);
+    cal.settled(look.ready(), look.withoutAngles(now));
+    now += 1.0 / 15.0;
+  }
+  std::string state;
+  check(forgot && headcal::recenteredTicket(&state) == "third" && state == "noangles", "no angles for a while: the answer is «noangles»");
+  for (int k = 0; k < headlook::Look::kNeutral; k++) frame(36.0, 18.0);
+  check(headcal::recenteredTicket(&state) == "third" && state == "ok", "angles again: the answer becomes «ok»");
+  // (3.0.56) a quick neutral: seven poses, or three once a second went by
+  headlook::Look quick;
+  double t0 = 0.0;
+  int k = 0;
+  for (; k < 40 && !quick.ready(); k++, t0 += 1.0 / 15.0) quick.point(head, true, 31.0 + 0.01 * (k % 2), 18.0, at, panel, t0);
+  check(k == headlook::Look::kNeutral, "the neutral from the first seven poses (half a second)");
+  quick.point(head, true, 31.0, 18.01, at, panel, t0);
+  check(std::fabs(at[0]) < 0.5 && std::fabs(at[1]) < 0.5, "the first point after it sits on the middle");
+  headlook::Look sparse;
+  t0 = 0.0;
+  for (k = 0; k < 40 && !sparse.ready(); k++, t0 += 0.4) sparse.point(head, true, 31.0 + 0.01 * k, 18.0, at, panel, t0);
+  check(sparse.ready() && k <= 4, "angles seldom: three poses over a second are enough");
   headcal::markCalibrating(false);
+  // (3.0.56) when a target counts (width fractions from the centre, y down): the right edge
+  const double edge[2] = {0.46, 0.0};
+  auto run = [&](headcal::Hold &h, double seconds, auto where) {
+    double t = 0.0, best = 0.0;
+    for (; t < seconds && !h.done(); t += 1.0 / 30.0) {
+      double j[2];
+      where(t, j);
+      const double raw[2] = {j[0] * 70.0, -j[1] * 70.0};
+      best = std::max(best, h.step(t, j, raw, edge));
+    }
+    return best;
+  };
+  std::mt19937 rng(7);
+  std::normal_distribution<double> small(0.0, 0.004), big(0.0, 0.05);
+  {   // a sweep from the left edge to the right one and back, over the target, in two seconds
+    headcal::Hold h;
+    run(h, 4.0, [&](double t, double j[2]) { j[0] = -0.46 + 0.92 * std::fabs(std::sin(t * 1.6)), j[1] = small(rng); });
+    check(!h.done(), "a sweep across the target never counts");
+  }
+  {   // a steady hold on the target, the point falling a little short (0.40 of 0.46)
+    headcal::Hold h;
+    double held = 0.0;
+    run(h, 3.0, [&](double t, double j[2]) { held = t, j[0] = 0.40 + small(rng), j[1] = 0.01 + small(rng); });
+    check(h.done() && held >= 1.45 && held < 1.7, "a steady hold counts after a second and a half");
+    check(std::fabs(h.median()[0] - 0.40 * 70.0) < 0.3 && std::fabs(h.median()[1] + 0.01 * 70.0) < 0.3, "what is kept is the window's median");
+  }
+  {   // a noisy hold on the target
+    headcal::Hold h;
+    run(h, 5.0, [&](double, double j[2]) { j[0] = 0.40 + big(rng), j[1] = big(rng); });
+    check(!h.done(), "a noisy hold does not count");
+  }
+  {   // arriving, then resting elsewhere half way: the timer starts again
+    headcal::Hold h;
+    double held = 0.0;
+    run(h, 4.0, [&](double t, double j[2]) { held = t, j[0] = t < 1.0 ? 0.40 : t < 1.3 ? 0.0 : 0.40, j[1] = small(rng); });
+    check(h.done() && held >= 2.75, "leaving the target resets the timer");
+  }
   std::filesystem::remove_all(dir);
   std::printf("%s\n", failures ? "FAILED" : "all right");
   return failures ? 1 : 0;

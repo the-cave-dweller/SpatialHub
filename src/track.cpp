@@ -179,6 +179,8 @@ bool HeadTracker::init(const CameraCalibration &calib, const TrackerTransform &x
   modelHeightCount_ = 0;
   modelHeightAttempts_ = 0;
   modelHeight_ = headpose::kDefaultHeight;
+  monoHeights_.clear();
+  monoHeightFitted_ = false;
   if (set_.model.empty()) {
     if (err) *err = "falta el modelo de cara (--track-model)";
     return false;
@@ -834,8 +836,27 @@ bool HeadTracker::processMono(const uint8_t *gray, int w, int h, TrackSample &ou
     pinhole.leftIntrinsics[0] = pinhole.leftIntrinsics[1] = focal;
     pinhole.leftIntrinsics[2] = 0.5 * (double)w, pinhole.leftIntrinsics[3] = 0.5 * (double)h;
     pinhole.valid = true;
+    /* (3.0.56) the face model's height (eyes to mouth) fitted to this face, as the stereo path does from its two views. With
+       the default 45 mm, a usual face (55–65 mm) did not fit the model: the reprojection error came out near 6 px, over the
+       limit, and some nine poses in ten had no angles (Rodolfo's HP 320: «valid 0» for 20 s in a row); the few that passed
+       carried a bias of tens of degrees. Until it is fitted, each frame takes its own best height, so the angles are there
+       from the first frame */
     cv::Matx33d rotation;
-    if (headpose::orientation(landmarks, pinhole, rotation)) {
+    bool solved = false;
+    if (monoHeightFitted_) {
+      solved = headpose::orientation(landmarks, pinhole, rotation, modelHeight_);
+    } else {
+      const double bestHeight = headpose::bestHeight(landmarks, pinhole, rotation, &solved);
+      if (bestHeight > 0.0) monoHeights_.push_back(bestHeight);
+      if (monoHeights_.size() >= 15) {
+        std::vector<double> h = monoHeights_;
+        std::nth_element(h.begin(), h.begin() + (long)h.size() / 2, h.end());
+        modelHeight_ = h[h.size() / 2], monoHeightFitted_ = true;
+        std::printf("[head angle] fitted the webcam's face height: %.1f mm from eyes to mouth\n", modelHeight_);
+        std::fflush(stdout);
+      }
+    }
+    if (solved) {
       const double forwardX = rotation(0, 2), forwardY = -rotation(1, 2), forwardZ = rotation(2, 2);
       if (forwardZ > 0.42) {
         constexpr double degrees = 57.29577951308232;
