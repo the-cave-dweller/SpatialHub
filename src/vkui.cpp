@@ -1634,8 +1634,9 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
   const std::string tEfx = idioma::tr("Efectos");
   /* whole points: the corners of the 9-slice and its middle would leave a hairline between them */
   const float wEfx = std::round(12.0f + 18.0f + 8.0f + textWidth(tEfx, tam) + 14.0f);
-  const std::string tRend = idioma::tr("Rendimiento");
-  const std::string tRend2 = idioma::tr(shaderhub::kDepthConverter ? "Profundidad de la imagen" : "sin profundidad");
+  /* (3.0.40) said as a mode, with what it saves */
+  const std::string tRend = idioma::tr("Modo rendimiento");
+  const std::string tRend2 = idioma::tr(shaderhub::kDepthConverter ? "menos carga: sin profundidad" : "sin profundidad");
   const float tam2 = 9.5f;
   const float wRend = std::round(12.0f + 18.0f + 8.0f + std::max(textWidth(tRend, tam), textWidth(tRend2, tam2)) + 14.0f);
   const bool effectsEditor = st_.engranaje && st_.effectsButton;
@@ -5310,7 +5311,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     panelPestanas_.assign(st_.pestanas.size(), fuera);
     panelPinPestana_.assign(st_.pestanas.size(), fuera), pinPestanaHov_ = -1;
     const Rect *iconoPest[panellayout::kTabsThereAre] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_, &icoFondos_, &icoGamepadTab_};
-    auto nombrePest = [&](int i) { return i == 0 ? std::string(idioma::tr("3D")) : st_.pestanas[(size_t)i]; };
+    auto nombrePest = [&](int i) { return i == 0 ? std::string(idioma::tr("3D")) : (size_t)i < st_.pestanas.size() ? st_.pestanas[(size_t)i] : std::string(); };
     Rect rayaPuesta{-10.0f, -10.0f, 0.0f, 0.0f};
     auto tab = [&](int k) {
       const int i = vistas[(size_t)k];
@@ -5595,14 +5596,26 @@ void Hud::dibujaPanel(int vw, int vh) {
       const float box = 34.0f * s, gap = 4.0f * s, y = tarjeta.y + 10.0f * s;
       const bool bumpers = st_.pad || st_.padTabShown;
       float x = tarjeta.x + tarjeta.w - 14.0f * s;
-      auto bumper = [&](const char *word) {
-        const float w = 34.0f * s;
+      /* (3.0.40) with the controller, each bumper says where it goes: «LB · Fluidez (FG)», «Offload · RB» */
+      int at = -1;
+      for (size_t k = 0; k < st_.settingsStrip.size(); k++)
+        if (st_.settingsStrip[k].key == st_.settingsSection) at = (int)k;
+      const int count = (int)st_.settingsStrip.size();
+      auto neighbour = [&](int dir) {
+        if (count < 2 || at < 0) return std::string();
+        return st_.settingsStrip[(size_t)((at + dir + count) % count)].name;
+      };
+      auto bumper = [&](const char *word, const std::string &to, bool right) {
+        fuente_ = hayBarlow_ ? 1 : 0;
+        const std::string label = to.empty() ? std::string(word) : right ? to + " · " + word : std::string(word) + " · " + to;
+        const float w = textWidth(label, 12.0f * s) + 16.0f * s;
         x -= w;
         mask9({x, y + 6.0f * s, w, 22.0f * s}, 0, R(6.0f * s), 1.0f, 1.0f, 1.0f, 0.08f);
-        text(word, x + w * 0.5f, y + 10.0f * s, 12.0f * s, dim[0], dim[1], dim[2], 0.95f, true);
+        text(label, x + w * 0.5f, y + 10.0f * s, 12.0f * s, dim[0], dim[1], dim[2], 0.95f, true);
         x -= gap * 2.0f;
+        fuente_ = hayBarlow_ ? 2 : 0;
       };
-      if (bumpers) bumper("RB");
+      if (bumpers) bumper("RB", neighbour(1), true);
       for (size_t k = st_.settingsStrip.size(); k-- > 0;) {
         const State::SettingsStop &stop = st_.settingsStrip[k];
         x -= box;
@@ -5620,7 +5633,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (stop.notice) mask9({r.x + r.w - 9.0f * s, r.y + 3.0f * s, 6.0f * s, 6.0f * s}, 0, 3.0f * s, 0.96f, 0.71f, 0.30f, 1.0f);
         x -= gap;
       }
-      if (bumpers) x -= gap, bumper("LB");
+      if (bumpers) x -= gap, bumper("LB", neighbour(-1), false);
       fuente_ = hayBarlow_ ? 1 : 0;
     } else if (!(halves && st_.pestana == 1)) {
       drawPages(st_.pestana, tarjeta.x + tarjeta.w - 14.0f * s, tarjeta.y + 10.0f * s);

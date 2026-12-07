@@ -63,21 +63,35 @@ the trade-off and update this file in the same change.
 - **Two columns from 1400 pt** of panel width, one below it. *Why:* wide screens otherwise leave
   half the panel empty. [kTwoColumns](../src/panel_layout.h)
 
-### Ajustes as tiles (in progress)
+### Ajustes as tiles
 
-Ajustes became a home of section tiles in 3.0.36 (branch `claude/settings-tiles`), and this is the
-direction for pages with many groups. The pattern is still being refined; that work amends this
-section. [settings_sections.h](../src/settings_sections.h)
+Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many groups.
+[settings_sections.h](../src/settings_sections.h)
 
-- **Home of tiles**: one per section, with an icon, a short name, one line of live state
-  («Weft x0 · Justo a tiempo») and a badge with a count when something needs action. Only the
-  sections that apply on this machine appear.
-- **Notice strip** above the tiles: one chip per notice that opens its section, and one button for
-  the main action. Warnings tied to an option stay on that option's row.
-- **Section pages**: a back button («‹ Ajustes»), the section's icon and name as the title, and the
-  strip of sibling sections. The bumpers move between sections.
-- Tiles use the same column rule and gap as the cards, from the width in the hub's points, and
-  take the free height at about 1.9:1. *Why:* one grid rule for the whole panel.
+- **Home**: «Primeros pasos» (until hidden), the notice strip, then one tile per section:
+  Complementos first, then Pantalla y 3D, Fluidez (FG), Efectos, Renderizado neuronal, Offload,
+  Cámara y seguimiento, Juegos e integraciones, Smoke, Interfaz and Programa. A tile has an icon,
+  a short name, one line of live state («Weft x0 · Justo a tiempo») and a badge with a count, or
+  «!» in red, when its section has a notice. Only the sections that apply on this machine appear.
+- **Tile sizes**: the card rule with its own bounds, `cardColumns(width, scale, 250, 6)`, so at least
+  250 pt times the scale and up to 6 a row; height 112–210 pt from the free room, picking the column
+  count nearest 1.9:1. From 140 pt the icon sits above the name, below that beside it. In practice
+  4 a row at 1366x768, 2560x1440 and 3840x2160 at scale 1.5. [settingsgrid](../src/settings_sections.h)
+- **Section pages**: «‹ Ajustes» (B, Esc), the section's icon and name as the title, and the strip
+  of sibling sections at the right; with a controller, LB and RB show where they lead
+  («LB · Fluidez (FG)»). Efectos, Renderizado neuronal and Juegos e integraciones open their own
+  pages, whose way back returns to Ajustes.
+- **Each section ends with its «Avanzado» fold** for options most people never change (per-stage
+  Offload rows, MAKO's installers, viewer priorities). A fold never hides the warning of a visible
+  option.
+- **Every row is still made by the same code**, tagged with its section as it is made
+  (`markSection`); only where it is shown changes. *Why:* clicks, ids, conflicts and scopes stay
+  exactly as before.
+- **Danger zone**: uninstalling lives last in Programa, folded, under «Zona de peligro». *Why:* a
+  destructive button must not sit between everyday ones.
+- **Renders**: `spatialhub ctl hud` with `SPATIALHUB_HUD_SETTINGS=KEY` opens a section and
+  `SPATIALHUB_HUD_SCALE=1.5` sets the scale. Screenshots of 3.0.36 at the three sizes are in the
+  release notes.
 
 ## Interaction
 
@@ -109,6 +123,20 @@ section. [settings_sections.h](../src/settings_sections.h)
 - **Abbreviations get their full name in parentheses**: «Weft (generación de cuadros de
   SpatialHub)», «MAKO FG (generación de cuadros de MAKO Renderer)», «LSFG (Lossless Scaling Frame
   Generation)», and likewise DLSS and VRR. *Why:* not every user knows the acronyms.
+- **Plain names over environment variables**: a launch parameter is shown by what it does
+  («Profundidad real del juego (capa de SpatialHub)», «Contador de MangoHud») with the variable in
+  small grey letters under it. *Why:* `NEURAL_FORGE_ENABLE` means nothing to a newcomer.
+- **One line under a choice says what the chosen option does**, as «Adaptativo» in the FG menu
+  already does; the technical term goes in parentheses. *Why:* Weft, FIFO, Mailbox and «Ritmo de
+  salida» are jargon.
+- **«Primeros pasos» says where to start**, adapted to the screen: on a 3D monitor the depth network,
+  the games and «open a video full screen»; on a 2D one what ShaderHub does there (Weft, effects,
+  neural rendering, a second card). Each step only while it applies, with one button; hidden for good
+  with «Ocultar primeros pasos». *Why:* a new user did not know where to begin.
+- **On a 2D screen, say ShaderHub, not «visor» or «trama»**, keep the FG tab open on the desktop
+  (it edits «Juegos (por defecto)»), offer the depth network as optional in the first-run picker,
+  and show the 3D monitor switch only where there is a 3D monitor («Usar este monitor 3D como
+  pantalla normal (2D)»); while it is on, a notice says so and leads back to it.
 - **Interface strings are Spanish** through `idioma::tr` / `idioma::trf`; new ones go at the end of
   `tools/traducciones.py` and `tools/traducciones_ru.py`. Code, logs and commits are English.
   *Why:* one source language for the UI, one for the code. [CONTRIBUTING](../CONTRIBUTING.md#language)
@@ -116,6 +144,11 @@ section. [settings_sections.h](../src/settings_sections.h)
   an NVIDIA RTX 40 or newer, no 3D-camera options without the camera. When it cannot be known,
   offer a visual yes/no test right there. *Why:* an option that does nothing erodes trust in the
   rest. [neural_stage.h](../src/neural_stage.h)
+- **Hide 3D-only items without 3D**: on a plain 2D monitor, or with the 3D monitor in 2D mode,
+  hide weave, lens, calibration, Full 3D, depth and relief, parallax, 3D camera items and the
+  «¿Ver en 3D?» prompts. What works in 2D stays: Weft, effects, neural, offload, plugins, Smoke and
+  games. *Why:* part of «solo donde aplica»; a 2D user should only see what can act on their screen.
+  [preferencias.cpp](../src/preferencias.cpp) (`sin3D`)
 - **An option that breaks another is greyed with the reason**, and the CLI and `ctl` refuse it with
   the same line. The other option is never changed silently. *Why:* the user decides what to turn
   off. [option_conflicts.h](../src/option_conflicts.h)
@@ -159,8 +192,11 @@ section. [settings_sections.h](../src/settings_sections.h)
   persist per game. *Why:* in 3.0.24 the depth copy took Spyro from 246 to 8 FPS and nothing said so.
   [feature_guard.h](../capa/feature_guard.h)
 - **The neural plugin's hook is watched too**: Smoke switches it off for that game (it has no
-  reduced step), and the plugin goes back to a barrier between launches if a chained network wait
-  times out. *Why:* a model must never freeze the game. [feature_guard.h](../capa/feature_guard.h)
+  reduced step). Inside the plugin, since spatialhub-neural 0.5.4, a watchdog steps aside when the
+  card has run none of the plugin's holds for 1.5 s: frames pass untouched, it retries after 2 s and
+  doubles the wait up to 60 s, logs it and reports it in its status file (`watchdog`,
+  `watchdog_times`…). *Why:* a model must never freeze the game.
+  [feature_guard.h](../capa/feature_guard.h) · [spatialhub-neural](https://github.com/the-cave-dweller/spatialhub-neural)
 - **One game copy per launch.** `spatialhub game` marks the launch and stops a later copy of the same
   executable and command line while the first one runs. *Why:* Cyberpunk's launcher started four
   copies from one Steam launch. [game_copies.h](../src/game_copies.h)

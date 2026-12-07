@@ -2915,15 +2915,16 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
   /* PARAMETERS: each layer's variables; off, without the =1 (Rodolfo: «les quitas el =1 si no lo activan») */
   sec.rotulo = idioma::tr("PARÁMETROS");
   pon(sec, "");
+  /* (3.0.40) each by a plain name, the variable it writes in small letters under it */
   struct Var {
-    const char *clave, *nombre, *ayuda;
+    const char *clave, *nombre, *ayuda, *claro;
   };
   /* (v1.16) ODYSSEYVK with its switch again, like the others (Rodolfo: «return it as an option») */
-  const Var vars[] = {{"odysseyvk", "ODYSSEYVK", "La capa de SpatialHub: el 3D usa la profundidad nativa del juego"},
-                      {"mangohud", "MANGOHUD", "El contador de MangoHud encima del juego"},
-                      {"vkdaedalus", "ENABLE_VKDAEDALUS", "La capa de vkDaedalus"},
-                      {"neural_forge", "NEURAL_FORGE_ENABLE", "La capa de Neural Forge; su ejecutable (NEURAL_FORGE_TARGET_EXE) se toma de Neural Forge"},
-                      {"vkbasalt", "ENABLE_VKBASALT", "Los filtros de vkBasalt"}};
+  const Var vars[] = {{"odysseyvk", "ODYSSEYVK", "La capa de SpatialHub: el 3D usa la profundidad nativa del juego", "Profundidad real del juego (capa de SpatialHub)"},
+                      {"mangohud", "MANGOHUD", "El contador de MangoHud encima del juego", "Contador de MangoHud"},
+                      {"vkdaedalus", "ENABLE_VKDAEDALUS", "La capa de vkDaedalus", "Capa de vkDaedalus"},
+                      {"neural_forge", "NEURAL_FORGE_ENABLE", "La capa de Neural Forge; su ejecutable (NEURAL_FORGE_TARGET_EXE) se toma de Neural Forge", "Neural Forge"},
+                      {"vkbasalt", "ENABLE_VKBASALT", "Los filtros de vkBasalt", "Filtros de vkBasalt"}};
   /* (v1.25) ENABLE_MAKO no longer comes out here (Rodolfo: «el parametro, de hecho escondelo», «el toggle debe depender del
      que incluye gamescope o sin escalar»): it is set by itself (integ::paraLinea). Without gamescope it is on; with
      gamescope, only in the game with frame generation on, and its upscaling never goes with gamescope («Reescalar con»,
@@ -2936,7 +2937,8 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
   for (const Var &v : vars) {
     if (esAjena(v.clave)) continue;
     const bool puesto = val(v.clave) == "1";
-    const size_t k = interruptor(v.clave, std::string(v.nombre) + (puesto ? "=1" : ""), idioma::tr(v.ayuda));
+    const size_t k = interruptor(v.clave, idioma::tr(v.claro), idioma::tr(v.ayuda));
+    if (st.items[k].nota.empty()) st.items[k].nota = std::string(v.nombre) + (puesto ? "=1" : "");
     /* (v1.18) turned off here because the game crashed with it (spatialhub game): it comes out off, with the time */
     if (!jid.empty() && puesto && std::strcmp(v.clave, "neural_forge") == 0 &&
         fileExists(rutaEstadoOdyssey(("nf-apagado-" + jid).c_str()))) {
@@ -3032,7 +3034,10 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     pon(sp, "plegar:integ-ajenas");
     if (sp.valor) {
       for (const Var &v : vars)
-        if (esAjena(v.clave)) interruptor(v.clave, std::string(v.nombre) + (val(v.clave) == "1" ? "=1" : ""), idioma::tr(v.ayuda));
+        if (esAjena(v.clave)) {
+          const size_t k = interruptor(v.clave, idioma::tr(v.claro), idioma::tr(v.ayuda));
+          if (st.items[k].nota.empty()) st.items[k].nota = std::string(v.nombre) + (val(v.clave) == "1" ? "=1" : "");
+        }
       interruptor("vkdaedalus_run", "vkdaedalus-run", idioma::tr("Arranca el juego a través de vkdaedalus-run"));
     }
   }
@@ -8044,7 +8049,8 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     Hud::ItemPanel n;
     n.tipo = Hud::ItemPanel::Nota;
     n.rotulo = idioma::tr(desktopPage ? "La vista previa sale con el escritorio Full 3D en esta pantalla; lo que cambies se guarda igual."
-                                      : "La vista previa sale con un juego o un vídeo en 3D abierto; lo que cambies se guarda igual.");
+                                      : st.sin3D ? "La vista previa sale con un juego o un vídeo abierto; lo que cambies se guarda igual."
+                                                 : "La vista previa sale con un juego o un vídeo en 3D abierto; lo que cambies se guarda igual.");
     pon(n, "");
   }
   if (st.marco) {
@@ -11064,6 +11070,9 @@ void pickerFill(Hud::State &st) {
   const bool neuralCanCome = neural && neural->applies() && !neural->entry.downloadHow.empty();
   p.title = idioma::tr("Elige qué complementos instalar");
   p.intro = idioma::tr("Marca lo que quieras y pulsa «Descargar lo elegido». Nada es obligatorio.");
+  /* (3.0.40) on a normal monitor: what SpatialHub does there, and the 3D left for when a 3D monitor comes */
+  if (st.sin3D)
+    p.intro = idioma::tr("Con tu monitor puedes usar Weft (generación de cuadros, ya incluida), efectos ReShade, renderizado neuronal (NVIDIA) y una segunda tarjeta. Nada es obligatorio. ¿Tienes un Odyssey 3D? Conéctalo y SpatialHub activará el 3D.");
 
   /* ---- LO ESENCIAL */
   heading("LO ESENCIAL");
@@ -11083,7 +11092,9 @@ void pickerFill(Hud::State &st) {
     Row r;
     r.name = idioma::tr(e.name.c_str());
     const std::string size = e.downloadBytes > 0 ? neuralMegabytes(e.downloadBytes) + " MB" : std::string();
-    if (e.id == "depth") r.line = idioma::tr("Convierte en 3D cualquier imagen plana. Hace falta para el 3D de vídeos y escritorio.");
+    if (e.id == "depth")
+      r.line = idioma::tr(st.sin3D ? "Opcional en este monitor: profundidad para los efectos que la usan."
+                                   : "Convierte en 3D cualquier imagen plana. Hace falta para el 3D de vídeos y escritorio.");
     else if (e.id == "neural-re-detailer") {
       r.line = idioma::tr("Alternativa modificada que publica su autor (bambushu). Se baja de su página tras aceptar su aviso.");
       if (neuralOn) neuralmodels::wantIndex();   /* (2.8.2) an older plugin needs the official extraction to run it */
@@ -11214,7 +11225,7 @@ void pickerStart(Hud::State &st) {
   startDlssWatch();
   /* the depth network comes ticked for a new user (the 3D of videos and the desktop needs it); nothing else does */
   for (const plugins::Essential &e : plugins::essentials(!neuralown::installedLibrary().empty()))
-    if (e.id == "depth" && e.state == plugins::EssentialState::Missing && !descargaEnMarcha()) g_picker.chosen.insert("e:depth");
+    if (e.id == "depth" && e.state == plugins::EssentialState::Missing && !descargaEnMarcha() && !st.sin3D) g_picker.chosen.insert("e:depth");   /* (3.0.40) on a 3D monitor */
   st.picker.on = true;
   pickerFill(st);
 }
@@ -11432,8 +11443,9 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
                  std::string(" ") + idioma::tr("La primera vez, vuelve a instalar (spatialhub update): el permiso se da con la clave.");
       pon(pr, key);
     };
-    priorityRow(idioma::tr("Prioridad del visor en los vídeos"), v.priorityVideo, "prioridad_video");
-    priorityRow(idioma::tr("Prioridad del visor en los juegos"), v.priorityGame, "prioridad_juego");
+    /* (3.0.40) on a 2D screen there is no «visor» to speak of: ShaderHub */
+    priorityRow(idioma::tr(con3D ? "Prioridad del visor en los vídeos" : "Prioridad de ShaderHub en los vídeos"), v.priorityVideo, "prioridad_video");
+    priorityRow(idioma::tr(con3D ? "Prioridad del visor en los juegos" : "Prioridad de ShaderHub en los juegos"), v.priorityGame, "prioridad_juego");
     /* (2.7.15) NVIDIA's driver grants neither high nor real time without CAP_SYS_NICE, which odysseyvk-priority carries
        (src/linux/priority.cpp). The native packages installed it without it until 2.7.15, so every viewer fell back to
        normal and said so only in its log: one line here says it, and how to give it */
@@ -11462,8 +11474,8 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     /* (3.0.30) and the frame generation's defaults, which the FG tab also has: the same rows */
     markSection(st, settingssections::Smoothness);
     if (g_settingsSection == settingssections::info(settingssections::Smoothness).key) filasFgPorDefecto(st, ids);
-    /* (3.0.30) MAKO's installers go with Fluidez, under their own name */
-    markSection(st, settingssections::Smoothness);
+    /* (3.0.30) MAKO's installers go with Fluidez, under their own name; (3.0.40) optional, in its «Avanzado»: Weft is the default */
+    markSection(st, settingssections::Smoothness, true);
     if (!mako::instalado() || !mako::generadorInstalado()) {
       Hud::ItemPanel mh;
       mh.tipo = Hud::ItemPanel::Seccion, mh.rotulo = "MAKO", mh.talCual = true;
@@ -11566,7 +11578,8 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
                                 {std::to_string(o.load.w), std::to_string(o.load.h), conDecimal(o.load.hz, 0), conDecimal(o.load.fps, 0), std::to_string(o.load.mult)});
         pon(now, "");
       }
-      /* (3.0.28) every stage, on the output card or the other one */
+      /* (3.0.28) every stage, on the output card or the other one; (3.0.40) in Offload's «Avanzado»: Automático picks for each */
+      markSection(st, settingssections::Offload, true);
       if (o.second || o.choice.any(offload::kOther)) {
         const optconflict::State cs = offloadConflicts(o);
         for (int k = 0; k < offload::kStages; k++) {
@@ -11596,6 +11609,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
         if (!figures.nota.empty()) pon(figures, "");
       }
       /* (3.0) where the games draw now: «Tarjeta de render», or without one the card the monitor hangs from */
+      markSection(st, settingssections::Offload);
       if (o.second && display) {
         Hud::ItemPanel dw;
         dw.tipo = Hud::ItemPanel::Info, dw.rotulo = idioma::tr("Los juegos se dibujan en");
@@ -11691,11 +11705,16 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   /* (v1.18) Rodolfo: «also add an unsupported 3d monitor button that fallbacks everything to be Shaderhub 2d in those
      monitors», «that button in settings». `sin_3d = si` in serve.conf: the 3D screen is treated as a normal one
      (pantallas.h) and the service gives it ShaderHub's session instead of the 3D */
+  /* (3.0.40) only where there is a 3D monitor (treated as a normal one or not), and named by what it does; while it is on it is the
+     way back to 3D, so not folded */
+  markSection(st, settingssections::Display, !pantallas::forzado2D() && con3D);
+  bool any3D = false;
+  for (const pantallas::Pantalla &p : g_pantallasVistas) any3D = any3D || p.clase != pantallas::Normal || p.forzada;
   Hud::ItemPanel s3;
-  s3.tipo = Hud::ItemPanel::Interruptor, s3.rotulo = idioma::tr("Monitor 3D sin soporte: usar ShaderHub");
+  s3.tipo = Hud::ItemPanel::Interruptor, s3.rotulo = idioma::tr("Usar este monitor 3D como pantalla normal (2D)");
   s3.ayuda = idioma::tr("Si el 3D de tu monitor no funciona o aún no está soportado: todo pasa a ShaderHub (2D), sin lente ni trama");
   s3.valor = pantallas::forzado2D();
-  pon(s3, "sin_3d");
+  if (any3D || s3.valor) pon(s3, "sin_3d");
   /* a candidate of the table (supported_monitors.h): its 3D is only used if the user asks here (`probar_3d = si`). With the
      Odyssey, or with any other display, the row does not come out */
   markSection(st, settingssections::Display, true);
@@ -11841,7 +11860,9 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   markSection(st, settingssections::Program);
   /* uninstalling goes folded, with its arrow (experimental branch): it is not one loose click away */
   Hud::ItemPanel sp;
-  sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("DESINSTALAR"), sp.plegable = true;
+  /* (3.0.40) a danger zone, last of Programa, with its own name */
+  sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("Zona de peligro"), sp.plegable = true, sp.talCual = true;
+  sp.nota = idioma::tr("desinstalar");
   sp.valor = seccionesAbiertas().count("desinstalar") > 0;
   pon(sp, "plegar:desinstalar");
   if (!sp.valor) {
@@ -12225,7 +12246,8 @@ static void gamesRows(Hud::State &st, const Valores &v, const std::vector<Juego>
           distintos++;
     st.pieInterruptor = true;
     st.pieValor = todos;
-    st.pieParametro = std::string(idioma::tr("ODYSSEYVK=1 en todos los juegos")) +
+    /* (3.0.40) by what it gives, not by the variable (it stays in its help) */
+    st.pieParametro = std::string(idioma::tr(st.sin3D ? "Profundidad del juego para los efectos, en todos" : "Profundidad real del juego, en todos")) +
                       (distintos == 0 ? std::string()
                                       : " · " + idioma::trf(todos ? "{} sin ella" : "{} con ella", {std::to_string(distintos)}));
     st.pieAyuda = std::string(idioma::tr("Para la profundidad nativa, el juego necesita ODYSSEYVK=1 en sus opciones de lanzamiento de Steam.")) +
@@ -12256,7 +12278,7 @@ static void smokeRows(Hud::State &st, const std::vector<Juego> &juegos, std::vec
     Hud::ItemPanel card;
     card.tipo = Hud::ItemPanel::Portada, card.icon = S::Smoke;
     card.rotulo = idioma::tr("Vigilando");
-    card.nota = idioma::tr("Lo que la capa apagó en un juego porque lo frenaba o lo rompía");
+    card.nota = idioma::tr("Vigila que los juegos no se frenen ni se cuelguen por algo de SpatialHub");
     card.opciones = {std::to_string(games.size()), std::to_string(recs.size())};
     card.captions = {idioma::tr("juegos con algo apagado"), idioma::tr("acciones")};
     if (!recs.empty()) {
@@ -12296,7 +12318,13 @@ static void smokeRows(Hud::State &st, const std::vector<Juego> &juegos, std::vec
     char when[32] = "";
     const time_t t = (time_t)r.when;
     std::strftime(when, sizeof when, "%d/%m %H:%M", std::localtime(&t));
-    b.nota = std::string(when) + " · " + (r.why.empty() ? level : level + " · " + r.why);
+    /* (3.0.40) the layer's reason, said in the interface's language: «remembered: » goes, the measure is read */
+    std::string why = r.why;
+    if (why.rfind("remembered: ", 0) == 0) why = why.substr(12);
+    double with = 0.0, without = 0.0;
+    if (std::sscanf(why.c_str(), "%lf ms per frame with it, %lf ms without it", &with, &without) == 2)
+      why = idioma::trf("{} ms por cuadro con ella, {} ms sin ella", {conDecimal(with, 1), conDecimal(without, 1)});
+    b.nota = std::string(when) + " · " + (why.empty() ? level : level + " · " + why);
     b.valorTexto = idioma::tr(kept ? "Vigilar otra vez" : "Volver a intentar");
     b.valor = true;
     b.ayuda = idioma::tr("Se vuelve a probar la próxima vez que abras el juego; si vuelve a fallar, Smoke la apaga otra vez.");
@@ -12325,6 +12353,8 @@ static bool neuralHere() { return neuralViewerInstalled() || !neuralown::install
 
 /* whether a section's tile is shown here: «solo donde aplica». A page of its own needs rows; the others, what they open */
 static bool sectionShown(int s, const bool *hasRows) {
+  /* (3.0.40) Complementos always: folded, its page has only its header, and 3.0.36 left it without a tile */
+  if (s == S::Plugins) return true;
   if (S::ownPage(s)) return hasRows[s];
   if (s == S::Games) return !g_sobreVideo;
   if (s == S::Neural) return plugins::neuralCardHere();
@@ -12340,7 +12370,13 @@ std::vector<SettingsNotice> g_settingsNotices;   /* those on the strip, in its o
 
 static std::vector<SettingsNotice> settingsNotices(const Hud::State &st, const std::vector<Juego> &juegos, const Actualizacion &act) {
   std::vector<SettingsNotice> out;
-  if (act.pendiente) out.push_back({idioma::trf("Hay la {}", {act.remota}), S::Program, false});
+  if (act.pendiente) out.push_back({idioma::trf("Versión nueva: {}", {act.remota}), S::Program, false});
+  /* (3.0.40) the Odyssey (or another 3D monitor) used as a normal one: the way back to 3D is in Pantalla y 3D */
+  for (const pantallas::Pantalla &p : g_pantallasVistas)
+    if (p.forzada) {
+      out.push_back({idioma::trf("Tu {} está en modo 2D (ShaderHub)", {p.nombre.empty() ? p.conector : p.nombre}), S::Display, false});
+      break;
+    }
   if (workshopNoticeDue()) out.push_back({idioma::tr("El Taller ahora es un paquete aparte"), S::Plugins, false});
   if (kwinCardNotice().otherCard) out.push_back({idioma::tr("KWin compone en la otra tarjeta: la captura va más lenta"), S::Offload, false});
   int updates = 0;
@@ -12416,11 +12452,48 @@ static std::string sectionState(int s, const Hud::State &st, const Valores &v, c
     }
     case S::Program:
       if (comprobacionEnMarcha()) return idioma::tr("comprobando…");
-      if (act.pendiente) return idioma::trf("Hay la {}", {act.remota});
+      if (act.pendiente) return idioma::trf("Versión nueva: {}", {act.remota});
       return std::string(ODYSSEYVK_VERSION) + " · " + (act.remota.empty() ? idioma::tr("sin comprobar todavía") : idioma::tr("al día"));
     default:
       return std::string();
   }
+}
+
+/* (3.0.40) «Primeros pasos»: where to start, over the tiles, until it is hidden. On a 3D monitor the depth network and the games; on a
+   normal one what ShaderHub does there (Weft, effects, neural rendering, a second card). Each step only while it applies */
+static std::string firstStepsHiddenPath() { return rutaAjusteOdyssey("primeros-pasos-oculto"); }
+static void firstStepsRows(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
+  if (::access(firstStepsHiddenPath().c_str(), F_OK) == 0) return;
+  auto pon = [&](Hud::ItemPanel it, const std::string &id) {
+    st.items.push_back(std::move(it));
+    ids.push_back(id);
+  };
+  auto step = [&](const std::string &name, const std::string &line, const std::string &button, const std::string &id) {
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton, b.rotulo = name, b.nota = line, b.valorTexto = button, b.valor = !button.empty();
+    pon(b, id);
+  };
+  Hud::ItemPanel head;
+  head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("Primeros pasos"), head.talCual = true;
+  pon(head, "");
+  if (!st.sin3D) {
+    if (redPuesta(v).empty())
+      step(idioma::tr("Descarga la red de profundidad"), idioma::tr("Hace falta para ver en 3D los vídeos y el escritorio (unos 50 MB)."), idioma::tr("Ir a 3D"), "ajustes:ir:0");
+    if (juegos.empty()) step(idioma::tr("Aún no hay juegos"), idioma::tr("Los de Steam y otras tiendas salen solos en Juegos."), idioma::tr("Ir a Juegos"), "ajustes:ir:1");
+    step(idioma::tr("Abre un vídeo o un juego a pantalla completa"), idioma::tr("El 3D se enciende solo; el borde derecho de la pantalla abre su menú."), "", "");
+  } else {
+    const fgdefaults::Scope d = fgdefaults::of(false, fgScreenKey());
+    step(idioma::tr("Weft genera cuadros en tus juegos"),
+         d.on ? idioma::trf("Encendido en x{}", {std::to_string(d.multiplier)}) : std::string(idioma::tr("Listo en x0: se enciende desde el menú del borde derecho")),
+         idioma::tr("Cambiar"), "ajustes:abrir:smoothness");
+    step(idioma::tr("Efectos para tus juegos"), idioma::tr("Filtros ReShade sobre la imagen del juego."), idioma::tr("Elegir"), "ajustes:abrir:effects");
+    if (plugins::neuralCardHere() && !neuralHere())
+      step(idioma::tr("Renderizado neuronal (NVIDIA)"), idioma::tr("Mejora el detalle de la imagen del juego con tu tarjeta RTX."), idioma::tr("Instalar"), "ajustes:abrir:plugins");
+    if (offloadView(conectorDePantalla(st.pantalla), keyOfScreen(st.pantalla)).second)
+      step(idioma::tr("Usa tu segunda tarjeta"), idioma::tr("Lleva trabajo de ShaderHub a la otra tarjeta y deja la del juego entera."), idioma::tr("Ver"), "ajustes:abrir:offload");
+    step(idioma::tr("Abre un juego a pantalla completa"), idioma::tr("Verás el menú en el borde derecho de la pantalla."), "", "");
+  }
+  step(idioma::tr("¿Ya lo tienes?"), "", idioma::tr("Ocultar primeros pasos"), "ajustes:pasos_ocultar");
 }
 
 /* Ajustes: the rows of every section (settingsRowsAll and Smoke), each tagged with its section as it is made; then the home's tiles, or the
@@ -12451,20 +12524,24 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   bool hasRows[S::kCount] = {};
   for (size_t k = 0; k < all.size(); k++)
     if (of[k] >= 0 && all[k].tipo != Hud::ItemPanel::Seccion) hasRows[of[k] & 0xFF] = true;
+  /* (3.0.40) Complementos first: the first start sends people there */
   std::vector<int> shown;
+  if (sectionShown(S::Plugins, hasRows)) shown.push_back(S::Plugins);
   for (int sec = 0; sec < S::kCount; sec++)
-    if (sectionShown(sec, hasRows)) shown.push_back(sec);
+    if (sec != S::Plugins && sectionShown(sec, hasRows)) shown.push_back(sec);
   int open = S::byKey(g_settingsSection);
   if (open >= 0 && (!S::ownPage(open) || std::find(shown.begin(), shown.end(), open) == shown.end())) g_settingsSection.clear(), open = -1;
   const Actualizacion act = estadoActualizacion();
   g_settingsNotices = settingsNotices(st, juegos, act);
   st.settingsSection = g_settingsSection;
-  st.settingsTitle = open >= 0 ? std::string(idioma::tr(S::info(open).name)) : std::string();
+  /* (3.0.40) on a 2D screen «Pantalla y 3D» is only «Pantalla» */
+  auto sectionName = [&](int sec) { return std::string(idioma::tr(sec == S::Display && st.sin3D ? "Pantalla" : S::info(sec).name)); };
+  st.settingsTitle = open >= 0 ? sectionName(open) : std::string();
   st.settingsStrip.clear();
   for (int sec : shown) {
     if (!S::ownPage(sec)) continue;
     Hud::State::SettingsStop stop;
-    stop.key = S::info(sec).key, stop.icon = sec;
+    stop.key = S::info(sec).key, stop.icon = sec, stop.name = sectionName(sec);
     for (const SettingsNotice &nt : g_settingsNotices) stop.notice = stop.notice || nt.section == sec;
     st.settingsStrip.push_back(stop);
   }
@@ -12475,14 +12552,15 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
       strip.tipo = Hud::ItemPanel::Avisos;
       strip.rotulo = g_settingsNotices.size() == 1 ? std::string(idioma::tr("1 aviso")) : idioma::trf("{} avisos", {std::to_string(g_settingsNotices.size())});
       for (const SettingsNotice &nt : g_settingsNotices) strip.opciones.push_back(nt.text), strip.estadosOpc.push_back(nt.danger ? 2 : 1);
-      if (act.pendiente && !comprobacionEnMarcha()) strip.valorTexto = idioma::tr("Actualizar");
+      if (act.pendiente && !comprobacionEnMarcha()) strip.valorTexto = idioma::trf("Actualizar a {}", {act.remota});
       st.items.push_back(std::move(strip));
       ids.push_back("ajustes:avisos");
     }
+    firstStepsRows(st, v, juegos, ids);
     for (int sec : shown) {
       Hud::ItemPanel t;
       t.tipo = Hud::ItemPanel::Mosaico, t.icon = sec;
-      t.rotulo = idioma::tr(S::info(sec).name);
+      t.rotulo = sectionName(sec);
       t.nota = sectionState(sec, st, v, juegos, act);
       int count = 0;
       bool danger = false;
@@ -12558,6 +12636,14 @@ const std::string &settingsSection() { return g_settingsSection; }
 static bool aplicarAjustes(const std::string &que, int sub, const std::vector<Juego> &juegos, std::string *aviso, bool *cerrar) {
   if (que.rfind("abrir:", 0) == 0) return settingsOpenSection(S::byKey(que.substr(6)));
   if (que == "inicio") return settingsOpenSection(-1);
+  if (que.rfind("ir:", 0) == 0) {   /* (3.0.40) a first step: to that tab */
+    g_pestanaPedida = std::atoi(que.c_str() + 3);
+    return true;
+  }
+  if (que == "pasos_ocultar") {   /* (3.0.40) «Primeros pasos» put away for good */
+    if (FILE *f = std::fopen(firstStepsHiddenPath().c_str(), "we")) std::fclose(f);
+    return true;
+  }
   if (que == "avisos") {
     if (sub == 100) return aplicar("actualizar", 0, 0.0f, true, juegos, aviso, cerrar);
     if (sub >= 0 && (size_t)sub < g_settingsNotices.size()) return settingsOpenSection(g_settingsNotices[(size_t)sub].section);

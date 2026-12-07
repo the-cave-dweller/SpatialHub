@@ -242,7 +242,7 @@ public:
        sections LB and RB walk, at the right of its title (each one's icon and whether it has a notice) */
     std::string settingsSection, settingsTitle;
     struct SettingsStop {
-      std::string key;
+      std::string key, name;   /* (3.0.40) its name, beside LB and RB for the ones before and after */
       int icon = 0;
       bool notice = false;
     };

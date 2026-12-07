@@ -6184,6 +6184,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
   }
   /* (v1.16) ODYSSEYVK_HUD_ASK=0: without the question's card (the pill and its menus alone) */
   hud.state().ask = !(std::getenv("ODYSSEYVK_HUD_ASK") && std::getenv("ODYSSEYVK_HUD_ASK")[0] == '0');
+  /* (3.0.40) on a 2D screen (--2d, or the 3D monitor used as a plain one) the viewer never asks about 3D, as the service starts it */
+  if (o.no3d || pantallas::forzado2D()) hud.state().ask = false;
   /* (v1.16) ODYSSEYVK_HUD_PASTILLA=0: without the pill (as in the service, which only puts up the card) */
   if (const char *pa = std::getenv("ODYSSEYVK_HUD_PASTILLA")) hud.state().overlayOn = pa[0] != '0';
   if (std::getenv("ODYSSEYVK_HUD_GAME_DESTINATION")) {
@@ -6445,6 +6447,13 @@ static int cmdHudSelfTest(int argc, char **argv) {
     /* (3.0.30) SPATIALHUB_HUD_SETTINGS=display: that section of Ajustes open (empty or unset: its tiles) */
     if (const char *se = std::getenv("SPATIALHUB_HUD_SETTINGS")) prefs::settingsSection(se);
     prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
+    /* (3.0.40) a plugin's tab that is not there (no plugin installed in this HOME): the first one, said, instead of a crash */
+    if ((size_t)hud.state().pestana >= hud.state().pestanas.size() ||
+        (hud.state().pestana > 0 && hud.state().pestanas[(size_t)hud.state().pestana].empty())) {
+      std::printf("  tab %d does not exist here (%zu tabs): painting tab 0\n", hud.state().pestana, hud.state().pestanas.size());
+      hud.state().pestana = 0;
+      prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
+    }
     /* (1.98) ODYSSEYVK_HUD_MAKO=offer|downloading|done|failed: the MAKO FG offer of the first opening (mako_offer.h) in that
        phase, with MAKO's layer on the machine; «-nomako» after it, without it */
     if (const char *mo = std::getenv("ODYSSEYVK_HUD_MAKO")) {
@@ -6520,7 +6529,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
         }
     }
     /* (2.2) on the desktop, as the panel does: FG in grey; (2.7.5) Efectos no longer, it opens the desktop's own */
-    if (!std::getenv("ODYSSEYVK_HUD_SESION") && !std::getenv("ODYSSEYVK_HUD_JUEGO_PANEL") && hud.state().pestanas.size() > 5) {
+    if (!std::getenv("ODYSSEYVK_HUD_SESION") && !std::getenv("ODYSSEYVK_HUD_JUEGO_PANEL") && hud.state().pestanas.size() > 5 && !hud.state().sin3D) {
       hud.state().pestanaGris.resize(hud.state().pestanas.size(), false);
       hud.state().pestanaGris[4] = true;
     }
