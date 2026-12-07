@@ -208,6 +208,8 @@ std::string rutaLocalconfig();   /* that of the account last logged in with (rea
 /* Steam is open: as steam.sh itself looks at it, the process of ~/.steam/steam.pid alive (and called steam); without that
    file (Flatpak's Steam), a `steam` or a `steamwebhelper` of this user in /proc */
 bool steamAbierto();
+/* (3.0.4) no Steam process of this user left at all (the whole /proc, not only steam.pid): before writing after closing it */
+bool steamCerradoDeVerdad();
 /* what, if it changes, changes what the tab shows: the dates of localconfig.vdf, integraciones.conf and the mark, whether
    Steam is open and the folders of what is installed. The panel looks at it every two seconds and only remakes the tab if
    it is another one (before, it remade it whole: reading and parsing the ~100 KB of localconfig.vdf and walking /proc) */

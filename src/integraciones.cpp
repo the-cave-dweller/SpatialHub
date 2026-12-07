@@ -1427,6 +1427,8 @@ bool steamAbiertoSeguro() {
 }
 }  // namespace
 
+bool steamCerradoDeVerdad() { return !steamAbiertoSeguro(); }
+
 int runningEffectsInGame(const std::string &appid) {
   if (!esAppid(appid)) return -1;
   DIR *d = ::opendir("/proc");

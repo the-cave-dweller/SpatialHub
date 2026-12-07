@@ -61,6 +61,7 @@ extern char **environ;
 #include "shaderhub.h"    /* (v1.18) ShaderHub's performance mode */
 #include "reescala.h"     /* (v1.18) the videos' upscaling */
 #include "integraciones.h"
+#include "close_and_apply.h"   /* (3.0.4) «Cerrar y aplicar» */
 #include "ownlist.h"   /* (v1.18, v1.86) what the user adds in Integraciones: parameters, commands and options */
 #include "mako.h"   /* (v1.18) MAKO FG: its install button, next to ENABLE_MAKO */
 #include "attract.h"   /* (v1.72) the covers' colour */
@@ -3062,6 +3063,22 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       }
     }
     pon(b, "integ:escribir");
+    /* (3.0.4) Rodolfo: «siempre que haya parámetros pendientes ofrece cerrar y aplicar los nuevos» (close_and_apply.h): Steam is
+       closed, the lines written and Steam opened again. With a game running, it is said, and the first press only asks */
+    if (haySteam && n > 0 && abierto) {
+      Hud::ItemPanel c;
+      c.tipo = Hud::ItemPanel::Boton;
+      c.rotulo = idioma::tr("Cerrar Steam y aplicar ya");
+      const std::vector<closeapply::RunningGame> running = closeapply::runningSteamGames();
+      std::string gameName;
+      for (const Juego &j : juegos)
+        if (!running.empty() && j.id == running.front().appid) gameName = j.nombre;
+      if (!running.empty() && gameName.empty()) gameName = running.front().appid;
+      c.nota = running.empty() ? std::string(idioma::tr("Steam se cierra, se escriben las líneas y se vuelve a abrir"))
+                               : idioma::trf("{} está abierto: se cierra también y se vuelve a abrir. Lo que no tengas guardado se pierde", {gameName});
+      c.valorTexto = idioma::tr("Cerrar y aplicar"), c.valor = true;
+      pon(c, "integ:cerrar_aplicar");
+    }
   }
   /* (1.98) everybody's also goes to the other stores' games, each one in its store's file: how each store is */
   if (jid.empty()) {
@@ -3223,6 +3240,19 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     } else if (aviso) {
       *aviso = idioma::trf("no se pudo copiar ({}): escríbelo a mano", {err});
     }
+    return true;
+  }
+  /* (3.0.4) «Cerrar y aplicar» (close_and_apply.h), apart: the panel does not wait for Steam. With a game running, the first press
+     arms it and the second one closes the game too */
+  if (que == "cerrar_aplicar") {
+    const bool gameRunning = !closeapply::runningSteamGames().empty();
+    if (gameRunning && !armReset("cerrar_aplicar", aviso)) {
+      if (aviso) *aviso = idioma::tr("se cerrará también el juego abierto: pica otra vez en los próximos 12 segundos");
+      return true;
+    }
+    if (aviso)
+      *aviso = closeapply::spawnApply(gameRunning) ? std::string(idioma::tr("cerrando Steam para aplicar las líneas; se vuelve a abrir solo"))
+                                                     : std::string(idioma::tr("no se pudo cerrar Steam: ciérralo tú y se escriben solas"));
     return true;
   }
   if (que == "escribir") {

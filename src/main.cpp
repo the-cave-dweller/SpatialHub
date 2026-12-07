@@ -35,6 +35,7 @@
 #include "preferencias.h"
 #include "json_mini.h"
 #include "integraciones.h"
+#include "close_and_apply.h"   /* (3.0.4) «Cerrar y aplicar» */
 #include "stores.h"   /* (1.98) `spatialhub stores` */
 #include "accounts.h"
 #include "fg_memory.h"
@@ -2543,6 +2544,25 @@ std::string xidDelJuego(time_t desde, const std::set<std::string> &nombres) {
 }
 }  // namespace
 
+/* (3.0.4) the hub's panel is open (its own process): it shows «Cerrar y aplicar» itself */
+static bool hubPanelOpen() {
+  DIR *d = ::opendir("/proc");
+  if (!d) return false;
+  bool open = false;
+  while (dirent *de = ::readdir(d)) {
+    if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+    std::string comm;
+    if (!readSmallFile(std::string("/proc/") + de->d_name + "/comm", comm)) continue;
+    comm = strTrim(comm);
+    if (comm == "spatialhub-pane" || comm == "odysseyvk-panel") {
+      open = true;
+      break;
+    }
+  }
+  ::closedir(d);
+  return open;
+}
+
 /* (v1.25) does this process run inside gamescope? Its environment says so (GAMESCOPE_WAYLAND_DISPLAY) or, if not, one of
    its parents being gamescope (`gamescope ... -- env ... spatialhub game %command%`) */
 static bool dentroDeGamescope() {
@@ -2842,6 +2862,34 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
                            "Weft generates in the viewer and keeps the WSI layer\n");
     if (d.notes & launchdecision::kHdrLostOnXwayland)
       std::fprintf(stderr, "[spatialhub] Gamescope: its HDR needs the WSI layer, so this game goes without it while frames are generated in the game\n");
+  }
+  /* (3.0.4) the game on the card that shows it, said even when it is the default one, if the computer has another GPU that
+     SpatialHub does not offer for games (the processor's). MEASURED on 6 Dec 2026 with NINJA GAIDEN 2 Black (Unreal Engine 5.4,
+     D3D12 through vkd3d-proton) outside gamescope: with nothing in its line it tried the RTX 4090, the RTX 5080 and the
+     Radeon 610M of the Ryzen 9950X3D and kept the Radeon (SpatialHub's layer log: its last device), drew a white window at
+     0 fps and, after about 80 s, amdgpu reset that GPU («ring gfx_0.0.0 timeout ... Process GameThread») and the game
+     reported a GPU crash. Raji (Unreal Engine 4) keeps the RTX 4090 with the same three. What the line or the game's own
+     variables already say about the card rules */
+  if (!std::getenv("DXVK_FILTER_DEVICE_NAME") && !std::getenv("VKD3D_FILTER_DEVICE_NAME") && !std::getenv("MESA_VK_DEVICE_SELECT")) {
+    const std::string card = !integ::renderCard(settings).empty() ? integ::renderCard(settings) : integ::pciJuego();
+    size_t gpus = 0;
+    if (DIR *d = ::opendir("/sys/bus/pci/devices")) {
+      while (dirent *de = ::readdir(d)) {
+        std::string cls;
+        if (de->d_name[0] != '.' && readSmallFile(std::string("/sys/bus/pci/devices/") + de->d_name + "/class", cls) && cls.rfind("0x03", 0) == 0) gpus++;
+      }
+      ::closedir(d);
+    }
+    const auto &cards = integ::tarjetasParaJuego();
+    if (!card.empty() && gpus > cards.size())
+      for (const integ::TarjetaJuego &tj : cards)
+        if (tj.pci == card) {
+          if (!tj.filtro.empty()) ::setenv("DXVK_FILTER_DEVICE_NAME", tj.filtro.c_str(), 1), ::setenv("VKD3D_FILTER_DEVICE_NAME", tj.filtro.c_str(), 1);
+          ::setenv("MESA_VK_DEVICE_SELECT", tj.ids.c_str(), 1);
+          std::fprintf(stderr, "[launch] Game %s: on the %s (%s), said outright: this computer has %zu GPUs and a game may take one SpatialHub does not offer\n",
+                       appid.c_str(), tj.nombre.c_str(), tj.pci.c_str(), gpus);
+          break;
+        }
   }
   /* (v1.57) to a 4:3 monitor: the shape that is due inside gamescope (aspect.h), before the game starts, so that it already sees it.
      And, on any, the monitor's resolution if the line says none (integ::isNative) */
@@ -5371,6 +5419,22 @@ static int cmdIntegraciones(int argc, char **argv) {
     }
     return 0;
   }
+  /* (3.0.4) «Cerrar y aplicar» (close_and_apply.h): closes Steam (and the running game, with --close-game), writes the pending
+     launch options and opens Steam again */
+  if (que == "apply-now") {
+    const bool closeGame = hasFlag(argc, argv, "--close-game");
+    std::fprintf(stderr, "[apply] closing Steam to write the pending launch options%s\n", closeGame ? " (and the running game)" : "");
+    const closeapply::Result r = closeapply::run(ids, closeGame);
+    if (!r.error.empty()) std::fprintf(stderr, "[apply] stopped: %s\n", r.error.c_str());
+    if (r.ok)
+      avisoEscritorio(idioma::tr("Opciones de lanzamiento aplicadas"),
+                      (r.written == 1 ? std::string(idioma::tr("Un juego de Steam lleva ya lo de Integraciones."))
+                                      : idioma::trf("{} juegos de Steam llevan ya lo de Integraciones.", {std::to_string(r.written)})) + "\n" +
+                          (r.closedGame.empty() ? idioma::tr("Steam se cerró y se vuelve a abrir.") : idioma::tr("Steam y el juego se cerraron y se vuelven a abrir.")));
+    else
+      avisoEscritorio(idioma::tr("No se aplicaron las opciones de lanzamiento"), r.error);
+    return r.ok ? 0 : 1;
+  }
   if (que == "wait") {
     /* what the service does, here and with the log in sight: every two seconds, until it writes or 30 s */
     integ::Vigia v;
@@ -6215,6 +6279,17 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.state().askAviso = idioma::trf("Complemento {} actualizado a {}", {"neural", "0.5.2"});
       hud.state().askAvisoLineas.clear();
       hud.state().askAvisoCuenta = 8;
+    }
+    /* (3.0.4) ODYSSEYVK_HUD_AVISO=aplicar: lines waiting for Steam to close, with «Cerrar y aplicar» (=aplicar-juego: a game open) */
+    if (!std::strncmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "aplicar", 7)) {
+      const bool withGame = !std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "aplicar-juego");
+      hud.state().askAviso = idioma::tr("Hay opciones de lanzamiento por aplicar");
+      hud.state().askAvisoLineas = {idioma::trf("{} juegos de Steam esperan a que Steam se cierre.", {"8"}),
+                                    withGame ? std::string(idioma::tr("Se cierran Steam y el juego abierto, y se vuelven a abrir."))
+                                             : std::string(idioma::tr("Se cierra Steam, se escriben y se vuelve a abrir."))};
+      hud.state().askAvisoReabrir = true;
+      hud.state().askAvisoSi = idioma::tr("Cerrar y aplicar");
+      hud.state().askAvisoNo = idioma::tr("Luego");
     }
     if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "tapa")) {
       hud.state().askAviso = idioma::tr("El juego tapa el 3D");
@@ -10117,6 +10192,7 @@ static int cmdServe(int argc, char **argv) {
     ov->hud().state().askAvisoLineas.clear();
     ov->hud().state().askAvisoCuenta = 0;
     ov->hud().state().askAvisoReabrir = ov->hud().state().askAvisoDejar = false;
+    ov->hud().state().askAvisoSi.clear(), ov->hud().state().askAvisoNo.clear();
     avisoCuenta = 0.0;
     tarjetaAviso = false;
     if (noticeAnswer) ov->quitarVelo(), ov->setPantalla(cfg.pantalla);   /* it came out where the game is */
@@ -12463,6 +12539,43 @@ static int cmdServe(int argc, char **argv) {
             std::fprintf(stderr, "[serve] controller: could not sync Steam Guide settings: %s\n", error.c_str());
           else if (!backup.empty())
             std::printf("[serve] controller: updated Steam Guide settings (backup: %s)\n", backup.c_str());
+        }
+        /* (3.0.4) Rodolfo: «siempre que haya parámetros pendientes ofrece cerrar y aplicar los nuevos». Lines waiting for Steam
+           to close (the mark): the card offers to close it now (close_and_apply.h), once per mark, unless the hub is open (it
+           has its own button) or another card is up. With a game running, the card says it closes too: the click is the yes */
+        {
+          static long offered = 0;
+          struct stat ms {};
+          if (integ::hayMarca() && ::stat(rutaEstadoOdyssey("integraciones-pendiente").c_str(), &ms) == 0 && (long)ms.st_mtime != offered &&
+              hayTarjeta && ov && !ov->askVisible() && integ::steamAbierto() && !hubPanelOpen()) {
+            offered = (long)ms.st_mtime;
+            integ::Estado est = integ::cargar();
+            std::map<std::string, std::string> steam;
+            size_t pending = 0;
+            if (integ::leerSteam(steam, nullptr)) {
+              integ::sincronizar(est, idsJuegosSteam(), steam);
+              pending = integ::porEscribir(est, idsJuegosSteam(), steam).size();
+            }
+            if (pending > 0) {
+              const std::vector<closeapply::RunningGame> running = closeapply::runningSteamGames();
+              const bool withGame = !running.empty();
+              ov->hud().state().askAvisoReabrir = true;
+              ov->hud().state().askAvisoSi = idioma::tr("Cerrar y aplicar");
+              ov->hud().state().askAvisoNo = idioma::tr("Luego");
+              mostrarAviso([pending, withGame](std::string &t, std::vector<std::string> &l) {
+                t = idioma::tr("Hay opciones de lanzamiento por aplicar");
+                l = {pending == 1 ? std::string(idioma::tr("Un juego de Steam espera a que Steam se cierre."))
+                                  : idioma::trf("{} juegos de Steam esperan a que Steam se cierre.", {std::to_string(pending)}),
+                     withGame ? std::string(idioma::tr("Se cierran Steam y el juego abierto, y se vuelven a abrir."))
+                              : std::string(idioma::tr("Se cierra Steam, se escriben y se vuelve a abrir."))};
+              }, now);
+              noticeAnswer = [withGame](bool yes) {
+                std::printf("[serve] integraciones: %s\n", yes ? (closeapply::spawnApply(withGame) ? "cerrar y aplicar, arrancado aparte" : "cerrar y aplicar: no se pudo arrancar")
+                                                                : "cerrar y aplicar: luego");
+                std::fflush(stdout);
+              };
+            }
+          }
         }
         integ::Resultado r;
         if (integ::vigilar(vigia, idsJuegosSteam, r)) {
