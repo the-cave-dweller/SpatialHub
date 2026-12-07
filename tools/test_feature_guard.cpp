@@ -23,7 +23,7 @@ static int fails = 0;
 struct Run {
   double offAt[fguard::kCount] = {-1, -1, -1};
   double reducedAt[fguard::kCount] = {-1, -1, -1};
-  int probes = 0;
+  int probes = 0, neuralProbes = 0;
 };
 static Run play(double seconds, std::function<double(double)> base, const double cost[fguard::kCount], uint32_t working,
                 fguard::Guard &g) {
@@ -44,7 +44,7 @@ static Run play(double seconds, std::function<double(double)> base, const double
     g.present(t);
     fguard::Event e;
     while (g.pop(&e)) {
-      if (e.kind == fguard::kProbe) r.probes++;
+      if (e.kind == fguard::kProbe) r.probes++, r.neuralProbes += e.feature == fguard::kNeuralHook;
       if (e.kind == fguard::kOff && r.offAt[e.feature] < 0) r.offAt[e.feature] = t;
       if (e.kind == fguard::kReduced && r.reducedAt[e.feature] < 0) r.reducedAt[e.feature] = t;
     }
@@ -128,6 +128,30 @@ int main() {
     const double cost[] = {0.0003, 0.0002, 0.0047};
     const Run r = play(90.0, [](double t) { return t > 20.0 ? 0.0058 : 0.0030; }, cost, all, g);   /* a heavier scene from 20 s */
     for (int f = 0; f < fguard::kCount; f++) CHECK(r.offAt[f] < 0, "%s off for a feature's own price", fguard::key(f));
+  }
+  {  /* Raji, 7 Dec 2026 (later): the neural network at 1080p costs ~14 ms on a game that runs 3.9 ms by itself (256 -> 55 FPS).
+        3.0.24's effect rule (2.5x and 8 ms) switched it off for good; the user chose it, the game is fine: kept */
+    fguard::Guard g;
+    const double cost[] = {0.0003, 0.0002, 0.0};
+    /* a menu first (the network's 3 ms on a 2 ms frame), then the level: what set off 3.0.24's «frames slower than before» */
+    const Run r = play(120.0, [&g](double t) {
+      const bool hook = !g.hold(fguard::kNeuralHook);
+      if (hook) g.worked(fguard::kNeuralHook);
+      return t < 10.0 ? 0.002 + (hook ? 0.003 : 0.0) : 0.0039 + (hook ? 0.0142 : 0.0);
+    }, cost, all & ~(1u << fguard::kNeuralHook), g);
+    CHECK(r.offAt[fguard::kNeuralHook] < 0, "the neural hook went off for its own price (%.1f s)", r.offAt[fguard::kNeuralHook]);
+    CHECK(r.neuralProbes == 0, "the neural hook was held off %d times to measure it (each time the effect leaves the screen)", r.neuralProbes);
+    std::printf("neural hook at 14 ms on a 3.9 ms game (256 -> 55 FPS): kept, %d probes of it in 120 s\n", r.neuralProbes);
+  }
+  {  /* but an effect that sinks the game (60 FPS to 12) still goes */
+    fguard::Guard g;
+    const double cost[] = {0.0, 0.0, 0.0};
+    const Run r = play(60.0, [&g](double) {
+      const bool hook = !g.hold(fguard::kNeuralHook);
+      if (hook) g.worked(fguard::kNeuralHook);
+      return 0.012 + (hook ? 0.070 : 0.0);
+    }, cost, 0, g);
+    CHECK(r.offAt[fguard::kNeuralHook] > 0 && r.offAt[fguard::kNeuralHook] < 15.0, "a neural hook sinking the game off at %.2f s", r.offAt[fguard::kNeuralHook]);
   }
   {  /* forceOff (the per-game memory, a device error) */
     fguard::Guard g;

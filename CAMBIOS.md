@@ -3,6 +3,12 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.54 · Smoke ya no apaga el renderizado neuronal por lo que cuesta
+
+- **El complemento neuronal sigue encendido en Raji.** Rodolfo: «ya no se carga nada» al probar el foveado en Raji. Medido en el registro de la capa: no era el foveado. Smoke (el monitor anticrasheo de la 3.0.24) midió la red a 1080p en la RTX 4090, 18,1 ms por cuadro con ella y 3,9 sin ella (55 FPS frente a 256), y la apagó para siempre en ese juego con la regla de los efectos (2,5 veces y 8 ms más). Desde ese momento el complemento no recibía ningún cuadro: el estado del foveado se quedaba en «waiting» y el tiempo de la red congelado. Ahora un efecto elegido, como el gancho neuronal, solo se apaga si hunde el juego (por debajo de 30 FPS cuando sin él pasa de 45) o pierde el dispositivo; la regla de «cuántas veces más lento» queda para las copias (profundidad y máscara del HUD), que deben costar casi nada. Tampoco se aparta el efecto para medirlo solo porque los cuadros vayan más lentos que en un menú: cada medición lo quitaba de la pantalla casi un segundo.
+- Quien ya lo tenga apagado en un juego por esto lo recupera solo al actualizar (una versión nueva lo prueba otra vez) o con `spatialhub smoke on APPID neural-hook`.
+- `tools/test_feature_guard.cpp` tiene el caso de Raji (un menú ligero y luego 14 ms de red sobre 3,9 ms de juego: la 3.0.52 lo apagaba a los 16 s) y el de un efecto que sí hunde el juego (60 → 12 FPS: se apaga).
+
 ## Versión 3.0.52 · Las tostadoras quedan detrás de tus ventanas
 
 - **Ninguna tostadora delante de una ventana con «Detrás: Tus ventanas».** Rodolfo: «background toasters still showing in front, just transparent», en Full 3D con las tostadoras retro. Las retro de las capas cercanas se dibujaban a propósito entre las ventanas y delante de ellas, y en Full 3D el corte por profundidad las dejaba medio tapadas, como transparentes. Ahora, con tus ventanas detrás, ninguna figura de las tostadoras (las retro y las 3D, también las más cercanas y las tostadas) pasa por encima de una ventana: el programa le da a la escena dónde está cada ventana también en Full 3D, en el sitio donde la ve cada ojo, y ahí no se dibujan. Fuera de las ventanas siguen como antes. En el modo 2D igual. Las escenas se actualizan solas (interfaz 2, sin cambio para los programas anteriores).
