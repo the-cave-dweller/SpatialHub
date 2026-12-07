@@ -199,6 +199,27 @@ out=$(runp update mako); rc=$?
 check "MAKO from the AUR: yay in a terminal window, the version read back (exit 0)" '[ $rc -eq 0 ] && echo "$out" | grep -q "mako updated from 5.0.0 to 5.5.0 (aur)" && grep -q "^applied = 5.5.0" "$T/state/spatialhub/plugins/mako/update.conf"'
 check "the helper is asked nothing for the user, and never through pkexec or sudo" 'grep -qx "yay -S mako-render" "$T/pkg/calls" && ! grep -q "noconfirm.*mako\|pkexec.*mako\|sudo" "$T/pkg/calls"'
 check "the terminal's script is the helper's command and waits for Enter" 'grep -q "( $T/bin/yay -S mako-render )" "$T/state/spatialhub/plugins/mako/terminal/run.sh" && grep -q "read -r" "$T/state/spatialhub/plugins/mako/terminal/run.sh"'
+# (3.0.34) «al dar Actualizar se dé foco a la terminal de atrás»: the window carries a title the compositor side finds it by; with no
+# compositor (or under the tests' guard) the raise is skipped and the update goes on
+check "the terminal's window gets a title to be found by and brought to the front" 'grep -q "SpatialHub · actualizar MAKO (MAKO Renderer)" "$T/state/spatialhub/plugins/mako/terminal/run.sh"'
+check "under the tests' guard the compositor is never asked, and the update still ends" '! echo "$out" | grep -q "is in front" && echo "$out" | grep -q "mako updated from 5.0.0 to 5.5.0"'
+# (3.0.34) «si les vas a decir que no puedes, no lo ofrezcas»: Quitar for a tool only where SpatialHub can do it (stand-ins only)
+mkdir -p "$T/home/.local/share/neural-forge/bin"
+printf '#!/bin/sh\n' > "$T/home/.local/share/neural-forge/bin/neural-forge"
+mv "$T/bin/pacman" "$T/pacman.away"   # (the stand-in says every file belongs to gamescope)
+out=$(runp remove neural-forge 2>&1); rc=$?
+check "a detected tool with no package, Flatpak or uninstaller of its own is not removable (exit 1, no command run)" '[ $rc -eq 1 ] && echo "$out" | grep -q "cannot be removed from here" && [ ! -e "$T/pkg/flatpak-calls" ]'
+printf '#!/bin/sh\necho "flatpak $*" >> %s/pkg/flatpak-calls\n[ "$1" = info ] && printf "     Version: 4.5.0\\n"\nexit 0\n' "$T" > "$T/bin/flatpak"
+chmod +x "$T/bin/flatpak"
+out=$(runp remove neural-forge 2>&1); rc=$?
+check "with its Flatpak (a stand-in): flatpak uninstall is what runs" '[ $rc -eq 0 ] && grep -q "flatpak uninstall -y io.github.labj1987.NeuralForge" "$T/pkg/flatpak-calls"'
+rm -f "$T/bin/flatpak"
+printf '#!/bin/sh\necho own-uninstall >> %s/pkg/flatpak-calls\n' "$T" > "$T/home/.local/share/neural-forge/bin/neural-forge-cli"; chmod +x "$T/home/.local/share/neural-forge/bin/neural-forge-cli"
+out=$(runp remove neural-forge 2>&1); rc=$?
+check "its own uninstaller is never run by a test: the guard refuses a program that is not a stand-in" '[ $rc -eq 1 ] && ! grep -q own-uninstall "$T/pkg/flatpak-calls" && echo "$out" | grep -q "refused by the tests"'
+mv "$T/pacman.away" "$T/bin/pacman"
+out=$(runp remove neural-forge 2>&1); rc=$?
+check "owned by a package (the stand-in pacman says so): pkexec and the package manager, unattended, are what is asked" 'grep -q "pkexec pacman -R --noconfirm gamescope" "$T/pkg/calls"'
 out=$(run update effects 2>&1); rc=$?
 check "update of a plugin SpatialHub does not install says so" '[ $rc -eq 1 ] && echo "$out" | grep -q "not installed by SpatialHub"'
 [ $fail -eq 0 ] && echo "plugin cli: all passed"

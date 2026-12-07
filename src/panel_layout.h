@@ -145,4 +145,56 @@ inline int onTheLeft(const std::vector<float> &heights) {
   return where;
 }
 
+/* ---- a grid of cards (3.0.34) ----
+   Rodolfo: «abarca mucho espacio la sección de plugins, … dos plugins o más por ancho, dependiendo de la escala del monitor» and «todo el menú
+   debería aprovechar esa parte de la escala cuando puede». A section of small cards instead of one row each. Three pure functions, so any
+   tab can use them (Hud::ItemPanel::Tarjeta is the first one that does):
+
+     cols = cardColumns(width, scale)             how many cards fit in a row of `width` points of the design
+     cells = cardGrid(x, y, width, cols, heights, &total)   where each card goes; a row is as tall as its tallest card
+     next = gridMove(count, cols, from, dx, dy)   the D-pad on that grid: which card the focus goes to (-1: out of the grid, the caller scrolls)
+
+   `scale` is the monitor's (KDE's) scale, 1 when there is none: at a bigger one the cards are asked more room, so a screen that magnifies
+   (1.5 on a 4K) shows fewer, bigger cards, as a smaller one does. Alone: tools/prueba_panel_layout.cpp */
+constexpr float kCardLeast = 420.0f;   /* the narrowest a card may be, at scale 1 */
+constexpr float kCardGap = 12.0f;
+constexpr int kCardColumnsMost = 4;
+inline int cardColumns(float width, float scale = 1.0f) {
+  const float least = kCardLeast * std::max(1.0f, std::min(2.0f, scale));
+  return std::max(1, std::min(kCardColumnsMost, (int)std::floor((width + kCardGap) / (least + kCardGap))));
+}
+struct Cell {
+  float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+};
+/* cards of `heights`, left to right and then down, `cols` per row in a space `width` wide that starts at (x, y). `total` (if given) is the
+   height they take, gaps included. Every card of a row is as tall as the tallest of that row, so the rows stay aligned */
+inline std::vector<Cell> cardGrid(float x, float y, float width, int cols, const std::vector<float> &heights, float *total = nullptr) {
+  cols = std::max(1, cols);
+  const float w = (width - kCardGap * (float)(cols - 1)) / (float)cols;
+  std::vector<Cell> out(heights.size());
+  float at = y;
+  for (size_t row = 0; row < heights.size(); row += (size_t)cols) {
+    float h = 0.0f;
+    for (size_t k = row; k < std::min(heights.size(), row + (size_t)cols); k++) h = std::max(h, heights[k]);
+    for (size_t k = row; k < std::min(heights.size(), row + (size_t)cols); k++) out[k] = {x + (float)(k - row) * (w + kCardGap), at, w, h};
+    at += h + kCardGap;
+  }
+  if (total) *total = heights.empty() ? 0.0f : at - kCardGap - y;
+  return out;
+}
+/* the D-pad on `count` cards in rows of `cols`: left and right along the row (not past its ends: -1), up and down along the column; down from
+   a column the last, shorter row does not have goes to that row's last card. -1 when there is nowhere to go that way */
+inline int gridMove(int count, int cols, int from, int dx, int dy) {
+  if (count <= 0 || cols < 1 || from < 0 || from >= count) return -1;
+  const int row = from / cols, col = from % cols;
+  if (dx != 0) {
+    const int c = col + (dx > 0 ? 1 : -1);
+    return c < 0 || c >= cols || row * cols + c >= count ? -1 : row * cols + c;
+  }
+  if (dy == 0) return -1;
+  const int r = row + (dy > 0 ? 1 : -1);
+  if (r < 0 || r * cols >= count) return -1;
+  return std::min(r * cols + col, count - 1);
+}
+
 }  // namespace panellayout

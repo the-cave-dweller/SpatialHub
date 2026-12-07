@@ -10428,6 +10428,8 @@ static double g_pluginCopiedUntil = 0.0;
 static std::string g_pluginRemoveArmed;          /* the plugin whose «Quitar» was clicked once */
 static long g_pluginRemoveUntil = 0;
 static std::set<std::string> g_pluginSettingsToo;   /* «Borrar también sus ajustes», by plugin: off by default */
+static std::set<std::string> g_pluginOpen;          /* (3.0.34) the cards whose «Más» is open */
+static std::map<std::string, std::vector<std::string>> g_cardActions;   /* (3.0.34) what each button of a plugin's card does, by button, as last built */
 static std::string g_essentialArmed;             /* the essential whose third-party terms were shown by a first click */
 static long g_essentialArmedUntil = 0;
 /* the user's nvngx_dlssnr.dll in Downloads: looked at once per opening of the panel, away from its thread (the file is read whole) */
@@ -10502,6 +10504,17 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
     ids.push_back(id);
   };
   startDlssWatch();
+  /* ODYSSEYVK_HUD_CARDS_OPEN=id,id: those cards' «Más» open (`ctl hud`, to look at them) */
+  static const bool openedByEnv = [] {
+    if (const char *e = std::getenv("ODYSSEYVK_HUD_CARDS_OPEN"))
+      for (std::string list = e, id; !list.empty();) {
+        const size_t comma = list.find(',');
+        id = list.substr(0, comma), list = comma == std::string::npos ? std::string() : list.substr(comma + 1);
+        if (!id.empty()) g_pluginOpen.insert(id);
+      }
+    return true;
+  }();
+  (void)openedByEnv;
   Hud::ItemPanel sp;
   sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("COMPLEMENTOS"), sp.plegable = true;
   sp.valor = seccionesAbiertas().count("complementos") > 0;
@@ -10689,87 +10702,90 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
       const plugins::Entry &en = it.entry;
       const std::string name = idioma::tr(en.name.c_str()), help = idioma::tr(en.description.c_str());
       const bool there = it.state != plugins::State::NotInstalled;
-      std::string stateName = pluginStateName(it.state);
-      /* (3.0) a tool in PATH (gamescope) says its version next to its state */
+      /* (3.0.34) Rodolfo: «abarca mucho espacio la sección de plugins, hazla más sencilla y compacta». One small card per plugin in a grid
+         (Hud::ItemPanel::Tarjeta, panel_layout.h): its name and state, one line, and buttons for what can really be done. The rest («Más») is the
+         rows that were here: the full description, its updates, its settings. «No dead buttons» (Rodolfo: «si les vas a decir que no puedes, no lo
+         ofrezcas»): each button is there only when SpatialHub can do it */
+      std::string stateName = there ? (it.state == plugins::State::InstalledSystem ? std::string(idioma::tr("Instalado")) : pluginStateName(it.state))
+                                    : std::string(idioma::tr("No instalado"));
+      const pluginupdates::Source src = pluginupdates::sourceOf(it);
+      const pluginupdates::State us = pluginupdates::readState(en.id);
+      const pluginupdates::Mode umode = pluginupdates::modeFor(chosen, en.id);
+      /* (3.0) a tool in PATH (gamescope) says its version next to its state; (3.0.2) a plugin with releases too, and a newer one is its badge */
       if (there && !en.versionOf.empty())
         if (const std::string ver = plugins::programVersion(en.versionOf); !ver.empty()) stateName += " · " + ver;
-      /* (3.0.2) a plugin with releases says its version, and a newer one is its badge */
-      if (there && !pluginupdates::sourceOf(it).repo.empty() && pluginupdates::modeFor(chosen, en.id) != pluginupdates::Mode::Off) {
-        const pluginupdates::State us = pluginupdates::readState(en.id);
+      if (there && !src.repo.empty() && umode != pluginupdates::Mode::Off) {
         if (it.installed && !it.installed->manifest.version.empty()) stateName += " · " + it.installed->manifest.version;
+        else if (en.versionOf.empty() && !us.installed.empty()) stateName += " · " + us.installed;   /* (3.0.34) the version read from its AppImage, Flatpak or package */
         if (pluginUpdateBadge(us)) stateName = idioma::trf("Actualización {}", {us.latest});
       }
       const std::string applies = it.unmet == "gpu:rtx40" ? idioma::tr("Necesita una tarjeta NVIDIA RTX 40 o más nueva") : idioma::tr("No aplica en este equipo");
+      const bool open = g_pluginOpen.count(en.id) > 0;
+      const bool working = src.installable ? (pluginactions::apartState(en.id) == pluginactions::Apart::Running || pluginUpdateApplying(us, nowSeconds))
+                                           : toolJobRunning(en.id, us);
+      const plugins::Removal rm = there && !en.fixed ? pluginupdates::removalOf(it, distro) : plugins::Removal{};
+      const bool canRemove = rm.how == plugins::RemoveHow::Folder || rm.how == plugins::RemoveHow::PackageManager || rm.how == plugins::RemoveHow::Command;
+      const bool armed = g_pluginRemoveArmed == en.id && g_pluginRemoveUntil > (long)::time(nullptr);
+      Hud::ItemPanel card;
+      card.tipo = Hud::ItemPanel::Tarjeta, card.rotulo = name, card.nota = help, card.ayuda = help, card.valor = open;
+      std::vector<std::string> acts;
+      auto button = [&](const std::string &label, int kind, const char *act) {
+        card.opciones.push_back(label), card.estadosOpc.push_back(kind), acts.push_back(act);
+      };
       if (there && en.fixed) {   /* (3.0) part of the core with no switch here (Weft) */
-        Hud::ItemPanel i;
-        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = en.id == "weft" ? stateName + " · " + idioma::tr("recomendado") : stateName, i.ayuda = help;
-        pon(i, "");
+        card.valorTexto = en.id == "weft" ? stateName + " · " + idioma::tr("recomendado") : stateName;
       } else if (there && it.applies()) {
-        Hud::ItemPanel sw;
-        sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = name, sw.valor = it.enabled, sw.pastilla = stateName, sw.ayuda = help;
-        pon(sw, "plugin:toggle:" + en.id);
+        card.valorTexto = stateName;
+        button(idioma::tr(it.enabled ? "Activo" : "Apagado"), it.enabled ? 1 : 0, "toggle");
       } else if (there) {
-        Hud::ItemPanel i;
-        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = applies + " · " + stateName, i.ayuda = help;
-        pon(i, "");
+        card.valorTexto = applies + " · " + stateName;
       } else if (!it.applies()) {
-        Hud::ItemPanel i;
-        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = applies, i.ayuda = help;
-        pon(i, "");
+        card.valorTexto = applies;
       } else if (en.install == plugins::Install::DetectOnly) {
-        Hud::ItemPanel i;
-        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = idioma::tr("Se detecta solo si está instalado"), i.ayuda = help;
-        pon(i, "");
-        note(idioma::tr("Descárgalo del desarrollador"));
-        copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
+        card.valorTexto = idioma::tr("Se detecta solo si está instalado");
       } else if (!en.downloadHow.empty() && (!en.nativeOnly || isNativePackage())) {
         const pluginactions::Apart run = pluginactions::apartState(en.id);
-        Hud::ItemPanel b;
-        b.tipo = Hud::ItemPanel::Boton, b.rotulo = name, b.ayuda = help;
-        b.nota = run == pluginactions::Apart::Failed ? idioma::trf("No se pudo: mira {}", {pluginactions::installLog(en.id)}) : stateName;
-        b.valorTexto = idioma::tr(run == pluginactions::Apart::Running ? (en.systemPackage ? "Instalando…" : "Descargando…")
-                                                                     : (en.systemPackage ? "Instalar" : "Descargar"));
-        b.valor = run != pluginactions::Apart::Running;
-        pon(b, "plugin:install:" + en.id);
-        /* (3.0) a distribution package (gamescope): «Instalar» asks for the password through polkit; the same command, to copy */
-        if (en.systemPackage)
-          if (const std::string cmd = en.installCommand.empty() ? plugins::packageInstallCommand(distro, en.package) : en.installCommand; !cmd.empty()) {
-            note(idioma::tr("Lo instala el gestor de paquetes de tu distribución, que pide tu clave. O cópialo en una terminal:"));
-            copyLine(cmd, "install:" + en.id, "plugin:copyinstall:" + en.id);
-          }
-        if (!en.homepage.empty()) copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
+        card.valorTexto = run == pluginactions::Apart::Failed ? std::string(idioma::tr("No se pudo")) : stateName;
+        button(idioma::tr(run == pluginactions::Apart::Running ? (en.systemPackage ? "Instalando…" : "Descargando…") : (en.systemPackage ? "Instalar" : "Descargar")),
+               run == pluginactions::Apart::Running ? 2 : 1, "install");
       } else {
-        Hud::ItemPanel i;
-        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.ayuda = help;
-        i.nota = std::string(idioma::tr("Se instala con el paquete de tu distribución")) + (en.package.empty() ? std::string() : ": " + en.package);
-        pon(i, "");
+        card.valorTexto = stateName;
       }
+      /* an update the panel can do now: the way it was installed (nothing is offered for a tool that came from somewhere SpatialHub cannot update) */
+      if (there && umode != pluginupdates::Mode::Off && it.applies() && !en.fixed) {
+        const std::string kind = pluginupdates::toolKind(us);
+        const bool ours = src.installable && pluginupdates::canUpdate(us) && !us.latest.empty();
+        const bool tool = !src.installable && !src.repo.empty() && us.status == "newer" && !us.latest.empty() && !kind.empty() && kind != "decky" &&
+                          !(kind == "repo" && pluginUpdateWaitsForDistro(us)) && !(kind == "aur" && pluginupdates::aurCommand(us.via.substr(8)).empty());
+        if (ours || tool) button(idioma::tr(working ? "Actualizando…" : "Actualizar"), working ? 2 : 1, "update");
+      }
+      if (canRemove) button(idioma::tr(armed ? "¿Seguro?" : "Quitar"), 3, "remove");
+      const bool copiedHere = copiedNow && g_pluginCopyKey == "home:" + en.id;
+      if (!en.homepage.empty()) button(idioma::tr(copiedHere ? "Copiado" : "Enlace"), 0, "copyhome");
+      button(idioma::tr(open ? "Menos" : "Más"), 0, "more");
+      g_cardActions[en.id] = acts;
+      pon(card, "plugin:card:" + en.id);
+      if (!open) continue;
+      /* ---- «Más»: what the rows said before, under its card */
+      note(help);
+      if (!there && !it.applies()) note(applies);
+      if (!there && en.install != plugins::Install::DetectOnly && (en.downloadHow.empty() || (en.nativeOnly && !isNativePackage())))
+        note(std::string(idioma::tr("Se instala con el paquete de tu distribución")) + (en.package.empty() ? std::string() : ": " + en.package));
+      if (!there && en.downloadHow.size() && pluginactions::apartState(en.id) == pluginactions::Apart::Failed)
+        note(idioma::trf("No se pudo: mira {}", {pluginactions::installLog(en.id)}));
+      /* (3.0) a distribution package (gamescope): «Instalar» asks for the password through polkit; the same command, to copy */
+      if (!there && en.systemPackage && !en.downloadHow.empty())
+        if (const std::string cmd = en.installCommand.empty() ? plugins::packageInstallCommand(distro, en.package) : en.installCommand; !cmd.empty()) {
+          note(idioma::tr("Lo instala el gestor de paquetes de tu distribución, que pide tu clave. O cópialo en una terminal:"));
+          copyLine(cmd, "install:" + en.id, "plugin:copyinstall:" + en.id);
+        }
       linkShown = false;
       if (there) updateRows(it);   /* (3.0.2) */
       if (!there || en.fixed) continue;
-      /* removing it */
-      const plugins::Removal rm = plugins::removal(it, distro);
-      const std::string remove = idioma::trf("Quitar {}", {name});
       if (rm.how == plugins::RemoveHow::Folder) {
         Hud::ItemPanel both;
         both.tipo = Hud::ItemPanel::Interruptor, both.rotulo = idioma::tr("Borrar también sus ajustes"), both.valor = g_pluginSettingsToo.count(en.id) > 0;
         pon(both, "plugin:settings:" + en.id);
-        const bool armed = g_pluginRemoveArmed == en.id && g_pluginRemoveUntil > (long)::time(nullptr);
-        Hud::ItemPanel b;
-        b.tipo = Hud::ItemPanel::Boton, b.rotulo = remove, b.nota = rm.folder;
-        b.valorTexto = idioma::tr(armed ? "¿Seguro? Pica otra vez" : "Quitar"), b.valor = true, b.peligro = true;
-        pon(b, "plugin:remove:" + en.id);
-      } else if (rm.how == plugins::RemoveHow::PackageManager) {
-        note(remove + ": " + std::string(idioma::tr("Necesita tu clave: cópiala en una terminal")));
-        copyLine(rm.command, "cmd:" + en.id, "plugin:copycmd:" + en.id);
-      } else if (rm.how == plugins::RemoveHow::ItsOwn) {
-        const std::string hint = it.state == plugins::State::InstalledSystem
-                                     ? idioma::trf("Se quita con el gestor de paquetes de tu distribución: {}", {en.package.empty() ? "spatialhub-" + en.id : en.package})
-                                     : std::string(idioma::tr(rm.hint.empty() ? "Se quita como se instaló: mira la página de su autor" : rm.hint.c_str()));
-        note(remove + ": " + hint);
-        if (!en.homepage.empty() && !linkShown) copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
-      } else {
-        note(idioma::tr(rm.hint.c_str()));
       }
     }
   }
@@ -10903,7 +10919,7 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
                              : action == "copyhome"    ? en.homepage
                              : action == "copyinstall" ? (en.installCommand.empty() ? plugins::packageInstallCommand(pluginactions::distroTag(), en.package)
                                                                                     : en.installCommand)
-                                                       : plugins::removal(*it, pluginactions::distroTag()).command;
+                                                       : pluginupdates::removalOf(*it, pluginactions::distroTag()).command;
     if (text.empty()) return false;
     if (copiarAlPortapapeles(text, &err)) {
       g_pluginCopyKey = (action == "copyhome" ? "home:" : action == "copyinstall" ? "install:" : action == "copyaur" ? "aur:" : action == "copyupgrade" ? "upgrade:" : "cmd:") + id,
@@ -10915,14 +10931,26 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
     return true;
   }
   if (action == "remove") {
-    const plugins::Removal rm = plugins::removal(*it, pluginactions::distroTag());
-    if (rm.how != plugins::RemoveHow::Folder) return false;
+    const plugins::Removal rm = pluginupdates::removalOf(*it, pluginactions::distroTag());
+    if (rm.how != plugins::RemoveHow::Folder && rm.how != plugins::RemoveHow::PackageManager && rm.how != plugins::RemoveHow::Command) return false;
     if (g_pluginRemoveArmed != id || g_pluginRemoveUntil <= now) {   /* asks first: valid for five seconds */
       g_pluginRemoveArmed = id, g_pluginRemoveUntil = now + 5;
       if (aviso) *aviso = idioma::trf("¿Seguro? Pica otra vez en 5 segundos para quitar {}", {idioma::tr(en.name.c_str())});
       return true;
     }
     g_pluginRemoveArmed.clear(), g_pluginRemoveUntil = 0;
+    if (rm.how != plugins::RemoveHow::Folder) {   /* (3.0.34) a package (pkexec asks for the password in its window), a Flatpak or its own uninstaller: `plugin remove` apart */
+      if (pluginactions::apartState(id) == pluginactions::Apart::Running) {
+        if (aviso) *aviso = idioma::tr("ya está en marcha");
+        return true;
+      }
+      if (!pluginactions::runApart(id, pluginupdates::quote(rutaProgramaPrincipal()) + " plugin remove " + pluginupdates::quote(id), &err)) {
+        if (aviso) *aviso = idioma::trf("no se pudo: {}", {err});
+        return false;
+      }
+      if (aviso) *aviso = idioma::trf("Quitando {}…", {idioma::tr(en.name.c_str())});
+      return true;
+    }
     if (!plugins::removeUserPlugin(rm, g_pluginSettingsToo.count(id) > 0, &err)) {
       if (aviso) *aviso = idioma::trf("no se pudo quitar: {}", {err});
       return false;
@@ -12596,6 +12624,16 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "plugin:toggle:backgrounds") return aplicar("fondos", sub, frac, soltado, juegos, aviso, cerrar);
   if (id.rfind("plugin:updmode:", 0) == 0) return aplicarModoActualizacion(id.substr(15), sub, aviso);   /* (3.0.2) */
   if (id.rfind("plugin:updmode3:", 0) == 0) return aplicarModoActualizacion(id.substr(16), sub == 0 ? 2 : sub == 1 ? 3 : -1, aviso);   /* (3.0.20) Avisar | No buscar */
+  if (id.rfind("plugin:card:", 0) == 0) {   /* (3.0.34) a button of a plugin's card: `sub` is its place, g_cardActions says what it does */
+    const std::string who = id.substr(12);
+    const auto acts = g_cardActions.find(who);
+    if (acts == g_cardActions.end() || sub < 0 || (size_t)sub >= acts->second.size()) return false;
+    if (acts->second[(size_t)sub] == "more") {
+      if (!g_pluginOpen.erase(who)) g_pluginOpen.insert(who);
+      return true;
+    }
+    return aplicarComplemento(acts->second[(size_t)sub] + ":" + who, aviso);
+  }
   if (id.rfind("plugin:", 0) == 0) return aplicarComplemento(id.substr(7), aviso);
   if (id.rfind("informe:", 0) == 0) return aplicarInforme(id.substr(8), aviso);   /* (v1.18) the bug report */
   /* fold or unfold a section of Ajustes: it is noted and the panel is filled in again */

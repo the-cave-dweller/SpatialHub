@@ -388,20 +388,73 @@ inline std::string aurCommand(const std::string &name) {
 }
 inline std::string aurPage(const std::string &name) { return "https://aur.archlinux.org/packages/" + name; }
 
-inline Found makoFound();
-inline Found installedVersionOf(const plugins::Entry &e) {
-  if (e.id == "mako") return makoFound();   /* (3.0.20) its per-user install has no package (makoInstall) */
-  Found f;
+/* the files that say a tool is here: its layer's manifest, its programs, its paths */
+inline std::vector<std::string> detectedFiles(const plugins::Entry &e) {
   std::vector<std::string> files;
   for (const std::string &v : e.detect.layerEnv)
     if (std::string p = layerFileWithEnv(v); !p.empty()) files.push_back(p);
   for (const std::string &b : e.detect.binaries)
     if (std::string p = pathOf(b); !p.empty()) files.push_back(p);
   for (const std::string &p : e.detect.paths) files.push_back(p.front() == '/' ? p : plugins::home() + "/" + p);
-  for (const std::string &file : files) {
+  return files;
+}
+/* (3.0.34) flatpak, when it may be asked: "" when there is none (or the tests' guard has not a stand-in for it: silently, a query is no update) */
+inline std::string flatpakProgram() {
+  const std::string p = pathOf("flatpak");
+  const std::string dir = plugins::envOr("SPATIALHUB_TEST_STANDINS", "");
+  return !p.empty() && (dir.empty() || p.rfind(dir + "/", 0) == 0) ? p : std::string();
+}
+/* the Flatpak `id`'s version when it is installed, else "" */
+inline std::string flatpakVersion(const std::string &id) {
+  const std::string fp = flatpakProgram();
+  std::string out;
+  if (fp.empty() || capture(quote(fp) + " info " + quote(id) + " 2>/dev/null", &out) != 0) return {};
+  std::istringstream in(out);
+  for (std::string line; std::getline(in, line);) {
+    const std::string t = plugins::trim(line);
+    if (t.rfind("Version:", 0) == 0) return versioncmp::upstreamOf(plugins::trim(t.substr(8)));
+  }
+  return "0";   /* installed, but it does not say */
+}
+/* (3.0.34) the version of an AppImage «<prefix>-<version>-…AppImage»: from the launcher its integrator wrote (Exec=) and from ~/Applications;
+   the newest when there are several, "" none */
+inline std::string appImageVersion(const std::string &prefix) {
+  std::string best;
+  auto consider = [&](const std::string &path) {
+    const std::string base = std::filesystem::path(path).filename().string();
+    if (base.rfind(prefix + "-", 0) != 0) return;
+    std::string v;
+    for (size_t i = prefix.size() + 1; i < base.size() && (std::isdigit((unsigned char)base[i]) || base[i] == '.'); i++) v += base[i];
+    while (!v.empty() && v.back() == '.') v.pop_back();
+    if (!v.empty() && (best.empty() || versioncmp::newer(v, best))) best = v;
+  };
+  std::error_code ec;
+  const std::string data = plugins::envOr("XDG_DATA_HOME", plugins::home() + "/.local/share");
+  for (const auto &f : std::filesystem::directory_iterator(data + "/applications", ec)) {
+    std::string t;
+    if (f.path().extension() != ".desktop" || !plugins::readText(f.path().string(), &t)) continue;
+    std::istringstream in(t);
+    for (std::string line; std::getline(in, line);)
+      if (line.rfind("Exec=", 0) == 0 && ::access(plugins::words(line.substr(5)).empty() ? "/" : plugins::words(line.substr(5))[0].c_str(), F_OK) == 0)
+        consider(plugins::words(line.substr(5))[0]);
+  }
+  for (const auto &f : std::filesystem::directory_iterator(plugins::home() + "/Applications", ec))
+    if (f.path().extension() == ".AppImage") consider(f.path().string());
+  return best;
+}
+
+inline Found makoFound();
+inline Found installedVersionOf(const plugins::Entry &e) {
+  if (e.id == "mako") return makoFound();   /* (3.0.20) its per-user install has no package (makoInstall) */
+  Found f;
+  for (const std::string &file : detectedFiles(e)) {
     std::string name, version;
     if (::access(file.c_str(), F_OK) == 0 && packageOwner(file, &name, &version)) return {version, "package:" + name};
   }
+  if (!e.flatpakId.empty())
+    if (std::string v = flatpakVersion(e.flatpakId); !v.empty()) return {v, "flatpak:" + e.flatpakId};
+  if (!e.appImage.empty())
+    if (std::string v = appImageVersion(e.appImage); !v.empty()) return {v, "appimage"};
   if (!e.versionOf.empty())
     if (std::string v = plugins::programVersion(e.versionOf); !v.empty()) return {versioncmp::upstreamOf(v), "program"};
   return f;
@@ -1032,6 +1085,7 @@ inline Found makoFound() {
 inline std::string toolKind(const State &st) {
   if (st.via == "mako:standalone") return "standalone";
   if (st.via == "mako:decky") return "decky";
+  if (st.via.rfind("flatpak:", 0) == 0) return "flatpak";   /* (3.0.34) `flatpak update` */
   if (st.via.rfind("package:", 0) != 0) return {};
   if (st.pkgSource != "foreign") return "repo";   /* its repositories, or unknown: the package manager says */
   return st.via == "package:mako-renderer-bin" ? "official-pkg" : "aur";
@@ -1227,7 +1281,16 @@ inline std::string aurUpdateCommand(const std::string &name) {
 struct TerminalTexts {
   std::string title;   /* the first line in the window */
   std::string close;   /* after the command: press Enter to close */
+  std::string windowTitle;   /* (3.0.34) the window's own title, set by the script: how the window is found to be brought to the front */
 };
+/* (3.0.34) Rodolfo: «al dar Actualizar se dé foco a la terminal de atrás». The terminal opened for an AUR helper came up BEHIND the
+   panel. The one that knows the compositor (main.cpp, with wm.h) sets this: it is called about twice a second while the window is
+   awaited, with the window's title, and says true once the window was found and activated (or when there is nothing to do), so it
+   is not called again. Unset (tests, a build without the window manager): the window is left where the desktop puts it */
+inline std::function<bool(const std::string &windowTitle)> &terminalRaiser() {
+  static std::function<bool(const std::string &)> raiser;
+  return raiser;
+}
 /* runs `command` in a terminal window and waits for it: its exit status, -2 when the window was closed before it ended, -3 when no
    terminal could be opened */
 inline int runInTerminal(const std::string &id, const std::string &command, const TerminalTexts &tx) {
@@ -1244,8 +1307,9 @@ inline int runInTerminal(const std::string &id, const std::string &command, cons
        Killed by a signal, Konsole said «Program 'sh' crashed» */
     f << "#!/bin/sh\n# SpatialHub: an update the user answers in this window (plugin_updates.h runInTerminal)\n"
       << "trap 'echo' INT\n"
-      << "echo $$ > " << quote(pidFile) << "\n"
-      << "printf '%s\\n\\n$ %s\\n\\n' " << quote(tx.title) << " " << quote(command) << "\n"
+      << "echo $$ > " << quote(pidFile) << "\n";
+    if (!tx.windowTitle.empty()) f << "printf '\\033]0;%s\\007' " << quote(tx.windowTitle) << "\n";
+    f << "printf '%s\\n\\n$ %s\\n\\n' " << quote(tx.title) << " " << quote(command) << "\n"
       << "( " << command << " )\nrc=$?\n"
       << "echo \"$rc\" > " << quote(result + ".tmp") << " && mv " << quote(result + ".tmp") << " " << quote(result) << "\n"
       << "trap 'exit 0' INT\n"
@@ -1269,10 +1333,16 @@ inline int runInTerminal(const std::string &id, const std::string &command, cons
     ::_exit(127);
   }
   const auto start = std::chrono::steady_clock::now();
-  bool termGone = false;
+  bool termGone = false, raised = !terminalRaiser() || tx.windowTitle.empty();
   int termStatus = 0;
+  auto lastTry = start - std::chrono::seconds(1);
   for (;;) {
     std::string t;
+    /* the window comes up behind the panel: found by its title, activated and kept above, for up to 30 s */
+    if (!raised && std::chrono::steady_clock::now() - lastTry >= std::chrono::milliseconds(500)) {
+      lastTry = std::chrono::steady_clock::now();
+      raised = terminalRaiser()(tx.windowTitle) || lastTry - start > std::chrono::seconds(30);
+    }
     if (plugins::readText(result, &t)) return std::atoi(plugins::trim(t).c_str());
     if (!termGone && ::waitpid(p, &termStatus, WNOHANG) == p) termGone = true;
     if (plugins::readText(pidFile, &t)) {
@@ -1333,6 +1403,18 @@ inline int updateTool(const plugins::Item &it, const Source &src, const std::str
       std::this_thread::sleep_for(std::chrono::seconds(2));
     }
     st->inUse.clear(), st->inUseKind.clear();
+  }
+  if (kind == "flatpak") {
+    const std::string fp = runnable("flatpak");
+    if (fp.empty()) return done("failed", "flatpak is not available", 1);
+    step("install");
+    const std::string cmd = quote(fp) + " update -y " + quote(st->via.substr(8));
+    std::printf("[plugins] %s: %s\n", id.c_str(), cmd.c_str());
+    std::fflush(stdout);
+    const int status = std::system(cmd.c_str());
+    const int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (rc != 0) return done("failed", "flatpak ended with " + std::to_string(rc), 1);
+    return readBack("flatpak");
   }
   if (kind == "repo") {
     st->jobPid = (long)::getpid(), st->jobStep = "install";
@@ -1427,6 +1509,56 @@ inline bool startLook(const std::string &exe, long maxAge) {
   int st = 0;
   ::waitpid(pid, &st, 0);
   return true;
+}
+
+/* ---------------------------------------------------------------- removing a tool, only the ways SpatialHub can really do
+   (3.0.34) Rodolfo: «si les vas a decir que no puedes, no lo ofrezcas». For a tool SpatialHub only detects, «Quitar» exists when:
+     - its Flatpak is installed: `flatpak uninstall -y ID`;
+     - a distribution package owns its file: pkexec and the package manager, unattended (polkit asks for the password in its window;
+       an AUR package is removed the same way, pacman owns it);
+     - it has its own uninstaller (Entry::ownUninstaller) and that file is there.
+   Otherwise `how` is Not with no hint: the panel shows the developer's link, or nothing. Ours go as plugins::removal says */
+inline plugins::Removal removalOf(const plugins::Item &it, const std::string &distro) {
+  plugins::Removal r = plugins::removal(it, distro);
+  if (it.state == plugins::State::InstalledSystem) {   /* ours, from a package: pkexec and the package manager, unattended; unknown manager: nothing to offer */
+    const std::string pkg = it.entry.package.empty() ? "spatialhub-" + it.entry.id : it.entry.package;
+    r.command = plugins::packageRemoveCommand(distro, quote(pkg), true);
+    r.how = r.command.empty() ? plugins::RemoveHow::Not : plugins::RemoveHow::PackageManager, r.hint.clear();
+    return r;
+  }
+  if (it.state != plugins::State::Detected) return r;
+  r.how = plugins::RemoveHow::Not, r.hint.clear(), r.command.clear();
+  const plugins::Entry &e = it.entry;
+  if (!e.flatpakId.empty() && !flatpakVersion(e.flatpakId).empty()) {
+    r.how = plugins::RemoveHow::Command, r.command = quote(flatpakProgram()) + " uninstall -y " + quote(e.flatpakId);
+    return r;
+  }
+  for (const std::string &file : detectedFiles(e)) {
+    std::string name, version;
+    if (::access(file.c_str(), F_OK) != 0 || !packageOwner(file, &name, &version)) continue;
+    if (const std::string cmd = plugins::packageRemoveCommand(distro, quote(name), true); !cmd.empty())
+      r.how = plugins::RemoveHow::PackageManager, r.command = cmd;
+    return r;
+  }
+  if (!e.ownUninstaller.empty()) {
+    const size_t space = e.ownUninstaller.find(' ');
+    const std::string program = e.ownUninstaller.substr(0, space);
+    const std::string path = program.front() == '/' ? program : plugins::home() + "/" + program;
+    if (::access(path.c_str(), X_OK) == 0)
+      r.how = plugins::RemoveHow::Command, r.command = quote(path) + (space == std::string::npos ? std::string() : e.ownUninstaller.substr(space));
+  }
+  return r;
+}
+/* runs a PackageManager or Command removal and waits: 0 removed, 7 the password was not given, 126 refused by the tests' guard, 1 failed */
+inline int runRemoval(const plugins::Removal &r) {
+  if (r.command.empty() || (r.how != plugins::RemoveHow::PackageManager && r.how != plugins::RemoveHow::Command)) return 1;
+  const std::string first = r.command[0] == '\'' ? r.command.substr(1, r.command.find('\'', 1) - 1) : r.command.substr(0, r.command.find(' '));
+  if (runnable(first).empty()) return 126;
+  std::printf("[plugins] remove: %s\n", r.command.c_str());
+  std::fflush(stdout);
+  const int status = std::system(r.command.c_str());
+  const int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  return rc == 0 ? 0 : rc == 126 || rc == 127 ? 7 : 1;
 }
 
 }  // namespace pluginupdates

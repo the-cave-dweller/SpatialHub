@@ -5302,6 +5302,65 @@ static int cmdReport(int argc, char **argv) {
   return 0;
 }
 
+/* (3.0.34) Rodolfo: «al dar Actualizar se dé foco a la terminal de atrás». The terminal an update opens (runInTerminal) is found by its
+   title through the window manager and activated, and kept above the panel: it was coming up behind it. The window is awaited
+   by the update's own loop (pluginupdates::terminalRaiser), this just answers each try */
+static void installTerminalRaiser() {
+#ifdef HAVE_WAYLAND_WM
+  pluginupdates::terminalRaiser() = [](const std::string &title) {
+    static std::unique_ptr<WindowMonitor> wm;
+    static bool unavailable = false;
+    /* the tests (SPATIALHUB_TEST_STANDINS) never reach the user's windows, even though the compositor's socket is found without a session */
+    if (unavailable || title.empty() || !plugins::envOr("SPATIALHUB_TEST_STANDINS", "").empty()) return true;
+    std::string err;
+    if (!wm) {
+      wm = std::make_unique<WindowMonitor>();
+      if (!wm->open(&err)) {
+        unavailable = true;
+        std::printf("[plugins] no window manager to raise the terminal: %s\n", err.c_str());
+        std::fflush(stdout);
+        return true;
+      }
+    }
+    wm->settle(80, 6);
+    for (const WindowInfo &w : wm->windows()) {
+      if (!w.mapped || w.title.find(title) == std::string::npos) continue;
+      if (w.minimized()) wm->setState(w.uuid, WindowInfo::Minimized, false, &err);
+      const bool active = wm->setState(w.uuid, WindowInfo::Active, true, &err);
+      wm->setState(w.uuid, WindowInfo::KeepAbove, true, &err);   /* above the panel, which may itself be kept above */
+      wm->settle(80, 6);
+      std::printf("[plugins] the terminal window \"%s\" is in front%s\n", title.c_str(), active ? "" : " (not active: the compositor refused)");
+      std::fflush(stdout);
+      return true;
+    }
+    return false;
+  };
+#endif
+}
+
+/* (3.0.34) `ctl raise-window --title TEXT [--seconds N]`: the same lookup an update's terminal gets (installTerminalRaiser): the window whose title
+   holds TEXT is activated and kept above, awaited up to N seconds (10). 0 when it was raised, 1 when no such window appeared. It lets that code be
+   tried on any window, in a compositor of its own */
+static int cmdRaiseWindow(int argc, char **argv) {
+  const std::string title = flag(argc, argv, "--title");
+  if (title.empty()) {
+    std::fprintf(stderr, "usage: spatialhub ctl raise-window --title TEXT [--seconds N]\n");
+    return 2;
+  }
+  const std::string secs = flag(argc, argv, "--seconds");
+  const double limit = secs.empty() ? 10.0 : std::max(0.5, std::atof(secs.c_str()));
+  installTerminalRaiser();
+  const auto start = std::chrono::steady_clock::now();
+  for (;;) {
+    if (pluginupdates::terminalRaiser() && pluginupdates::terminalRaiser()(title)) {
+      /* the lambda also answers true when there is no compositor: tell that apart by looking for the window again */
+      return 0;
+    }
+    if (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() > limit) return 1;
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  }
+}
+
 static int cmdPlugin(int argc, char **argv) {
   const std::string sub = argc >= 1 ? argv[0] : "list";
   const auto facts = [] {
@@ -5354,7 +5413,7 @@ static int cmdPlugin(int argc, char **argv) {
     for (int i = 2; i < argc; i++) settingsToo = settingsToo || std::string(argv[i]) == "--settings";
     for (const plugins::Item &it : items()) {
       if (it.entry.id != id) continue;
-      const plugins::Removal r = plugins::removal(it, pluginactions::distroTag());
+      const plugins::Removal r = pluginupdates::removalOf(it, pluginactions::distroTag());
       if (it.state == plugins::State::NotInstalled) {
         std::fprintf(stderr, "plugin: %s is not installed\n", id.c_str());
         return 1;
@@ -5368,7 +5427,16 @@ static int cmdPlugin(int argc, char **argv) {
         std::printf("%s removed%s\n", id.c_str(), settingsToo ? " with its settings" : " (settings kept)");
         return 0;
       }
-      if (r.how == plugins::RemoveHow::PackageManager) std::printf("remove-with %s\n(it needs your password: run it in a terminal)\n", r.command.c_str());
+      /* (3.0.34) the ways SpatialHub can do itself (a package through pkexec, a Flatpak, the tool's own uninstaller) are run here */
+      if (r.how == plugins::RemoveHow::PackageManager || r.how == plugins::RemoveHow::Command) {
+        const int rc = pluginupdates::runRemoval(r);
+        if (rc == 0) std::printf("%s removed\n", id.c_str());
+        else std::fprintf(stderr, "plugin: %s was not removed (%s)\n", id.c_str(), rc == 7 ? "the password was not given" : rc == 126 ? "refused by the tests' guard" : "it failed");
+        return rc == 0 ? 0 : 1;
+      }
+      if (r.how == plugins::RemoveHow::Not && it.state == plugins::State::Detected)
+        std::printf("%s cannot be removed from here: no package, Flatpak or uninstaller of its own is known%s%s\n", id.c_str(),
+                    it.entry.homepage.empty() ? "" : "\nhomepage ", it.entry.homepage.c_str());
       else if (r.how == plugins::RemoveHow::ItsOwn) std::printf("remove-with its own uninstaller\nhomepage %s\n", it.entry.homepage.c_str());
       else std::printf("%s ships with SpatialHub: turn it off with `plugin disable %s`, it is not removed apart\n", id.c_str(), id.c_str());
       return 1;
@@ -5430,6 +5498,8 @@ static int cmdPlugin(int argc, char **argv) {
           tx.terminal.title = idioma::trf("SpatialHub: actualizando {} a la {} con tu ayudante de AUR (Arch User Repository). Revisa lo que pregunte y responde aquí.",
                                           {it->entry.name, st.latest});
           tx.terminal.close = idioma::tr("Pulsa Intro para cerrar esta ventana.");
+          tx.terminal.windowTitle = idioma::trf("SpatialHub · actualizar {}", {it->entry.name});
+          installTerminalRaiser();
           const int rc = pluginupdates::updateTool(*it, pluginupdates::sourceOf(*it), pluginactions::distroTag(), tx, (long)::time(nullptr), &st);
           const std::string name = st.via.rfind("package:", 0) == 0 ? st.via.substr(8) : st.via;
           if (rc == 0) {
@@ -6405,6 +6475,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().full3dHint = std::getenv("ODYSSEYVK_HUD_FULL3D_AVISO") != nullptr;
     /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
     if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);
+    /* (3.0.34) ODYSSEYVK_HUD_ESCALA=1.5: the monitor's scale, for how many plugin cards go in a row */
+    if (const char *sc = std::getenv("ODYSSEYVK_HUD_ESCALA")) hud.state().cardScale = (float)std::atof(sc);
     /* ODYSSEYVK_HUD_MENU_TESELA=fps_juego opens the FPS tile for a render. */
     if (const char *mt = std::getenv("ODYSSEYVK_HUD_MENU_TESELA"))
       for (size_t k = 0; k < hud.state().teselas.size(); k++)
@@ -13727,6 +13799,7 @@ int main(int argc, char **argv) {
     if (sub == "stacking") return cmdApilamiento(argc - 3, argv + 3);
     if (sub == "outputs") return cmdSalidas(argc - 3, argv + 3);
     if (sub == "moveto") return cmdMoveTo(argc - 3, argv + 3);
+    if (sub == "raise-window") return cmdRaiseWindow(argc - 3, argv + 3);   /* (3.0.34) */
     if (sub == "gamescope") return cmdGamescope(argc - 3, argv + 3);
     if (sub == "overlay") return cmdOverlay(argc - 3, argv + 3);
     if (sub == "veil-test") return cmdVeloPrueba(argc - 3, argv + 3);
