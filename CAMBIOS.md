@@ -5,7 +5,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 3.0 · Complementos, renderizado neuronal propio, Weft hasta x6 y `spatialhub play` por mpv
 
-Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no se publicaron). Para el renderizado neuronal pide el complemento SpatialHub Neural 0.5.0.
+Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no se publicaron). Para el renderizado neuronal pide el complemento SpatialHub Neural 0.5.1.
 
 ### Complementos: un núcleo más ligero y lo demás aparte
 
@@ -28,6 +28,14 @@ Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no 
 - **Comparar con**: al otro lado de la raya, la imagen original, otro modelo instalado o uno de tus aspectos, y «Cambiar de lado». Cada modelo corre solo en su lado: dos cuestan poco más que uno.
 - **Una pantalla a la vez**: un juego o un vídeo se quedan el renderizado neuronal mientras duran y luego vuelve solo a donde estaba; nunca se enciende solo. Meta+Mayús+N actúa en la pantalla donde lo pulsas.
 - Modelos propios: importar, descargar en un solo clic (con el aviso de su autor a la vista), comparar y la caché del retoque. «Completa» en 4K funciona en el visor, y un fallo ya no congela el vídeo.
+
+### Renderizado neuronal en la otra tarjeta (complemento 0.5.1)
+
+- Nuestro renderizado neuronal (DLSS 5 NR) puede correr en la segunda tarjeta, con los cuatro modos de Neural Forge: «Automática» (de fábrica), «La del juego», «ida y vuelta» y «la muestra ella». Se elige por pantalla en Ajustes › Offload, junto a Weft y ShaderBeam, y cada juego puede tener la suya en su página («Tarjeta»). En Efectos › Renderizado neuronal queda solo una línea que lleva a Offload.
+- «Ida y vuelta» no manda la imagen: solo lo que el modelo necesita, a su resolución (12 bytes por punto de ida y 4 de vuelta). El retoque llega uno o dos cuadros tarde y se lleva con el movimiento del juego; el juego nunca espera a la otra tarjeta. Medido en Raji (red a 1920x1080 antes de DLSS, RTX 4090 con la sesión Full 3D abierta, RTX 5080 en PCIe 4.0 x4): 47,8 cuadros por segundo con el modelo en la 4090, 67,6 con la ida y vuelta (80,3 sin modelo). A la 4090 le cuesta unos 2,6 ms por cuadro; la respuesta vuelve en 13 ms.
+- «Automática» mide primero el modelo en la tarjeta del juego, estima la ida y vuelta con el enlace PCIe de cada tarjeta y la prueba unos segundos si sale a cuenta: en Raji eligió la ida y vuelta (69,4 frente a 47,3 cuadros por segundo). Si el juego se dibuja en una tarjeta y la pantalla cuelga de la otra («Tarjeta de render»), elige «la muestra ella»: el modelo corre en el visor de esa tarjeta, sobre el cuadro terminado.
+- Ajustes › Offload muestra lo que cruzaría el enlace a la resolución del modelo en esa pantalla, con el enlace de hoy y con x8, avisa con x4 y dice en qué tarjeta se dibujarán los juegos. Con dos tarjetas NVIDIA el cuadro siempre cruza por la memoria del equipo (medido: no comparten imágenes ni se copian entre ellas directamente) y la fila de «Tarjeta de render» lo dice.
+- Con «Tarjeta de render» y gamescope, gamescope va en la misma tarjeta que el juego (`--prefer-vk-device`), sin una copia más por cuadro.
 
 ### Generación de cuadros (Weft)
 

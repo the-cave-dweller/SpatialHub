@@ -2701,6 +2701,17 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
         ::setenv("SPATIALHUB_SCREEN", screenKey.c_str(), 1);
         std::fprintf(stderr, "[spatialhub] Game %s: goes to monitor %s (%s): its foveation is that monitor's\n", appid.c_str(), connector.c_str(), screenKey.c_str());
       }
+      /* (3.0) the card that monitor hangs from (neural_offload.h): with the game drawn on another one («Tarjeta de render»), the
+         plugin's Automatic leaves the network to the viewer on this card, where the frame arrives anyway. Only where the viewer
+         has the plugin's module to take it */
+      if (const std::string display = pciDeConector(connector); !display.empty() && !neuralviewer::installedModule().empty()) {
+        ::setenv("SPATIALHUB_DISPLAY_PCI", display.c_str(), 1);
+        const integ::Estado e = integ::cargar();
+        const std::string drawn = integ::renderCard(integ::efectivo(e, appid));
+        if (!drawn.empty() && drawn != display)
+          std::fprintf(stderr, "[spatialhub] Game %s: drawn on %s and shown by %s: its neural rendering on Automatic goes to the viewer there\n", appid.c_str(),
+                       drawn.c_str(), display.c_str());
+      }
     }
     if ((d.on || d.both) && neuralfovea::wantsHead(appid, screenKey)) {
       std::string panel;
