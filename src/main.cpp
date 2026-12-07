@@ -95,6 +95,7 @@
 #include "config_dir.h"
 #include "panel_layout.h"
 #include "desk3d.h"
+#include "option_conflicts_state.h"   /* (3.0.6) options that break each other */
 #include "desk_session.h"
 #include "video_profile.h"
 #include "full3d_kde.h"
@@ -2661,6 +2662,15 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   const bool installed = mako::instalado();
   const integ::Ajustes settings = integ::efectivo(e, appid);
   const auto setting = [&](const char *k) { const auto it = settings.find(k); return it == settings.end() ? std::string() : it->second; };
+  /* (3.0.6) options of this game that break each other (option_conflicts.h): what this launch keeps is the side the runtime always
+     kept; said here, as the hub greys the other one */
+  {
+    optconflict::State s = optconflict::gameState(e, appid);
+    for (const optconflict::Clash &c : optconflict::resolve(s))
+      if (c.rule->kind == optconflict::kExcludes)
+        std::fprintf(stderr, "[conflicts] Game %s: %s and %s break each other (%s); %s is kept and %s is inactive\n", appid.c_str(),
+                     optconflict::nameOf(c.kept), optconflict::nameOf(c.inactive), c.rule->id, optconflict::nameOf(c.kept), optconflict::nameOf(c.inactive));
+  }
   /* (2.6.31) SpatialHub's own neural rendering in this game (launch_decision.h, ownNeural), as Efectos › Renderizado neuronal
      says NOW (the line is only written with Steam closed): its variables go in and Neural Forge's switch comes out, never
      both in one game. It needs our layer in the game (ODYSSEYVK=1) and the plugin installed; where it cannot run, the launch
@@ -4383,6 +4393,18 @@ static int cmdAjuste(int argc, char **argv) {
       continue;
     }
     if (ajuste::esPalabra(k) && !ajuste::esOrden(k)) {
+      /* (3.0.6) Full 3D's head motion needs the head followed (option_conflicts.h): refused with the reason, as the hub greys it */
+      if (desk3d::Options o; k == "full3d_vista" && desk3d::readOrder(valor, o) && o.head > 0) {
+        const auto conf = ajuste::leerServeConf();
+        const auto it = conf.find("rastreo");
+        const std::string r = it == conf.end() ? std::string() : strLower(strTrim(it->second));
+        const bool tracking = !r.empty() && !(r == "no" || r == "0" || r == "off" || r == "apagado" || r == "quitado" || r == "false");   /* as the hub reads it */
+        const optconflict::Verdict v = optconflict::check(optconflict::State().set(optconflict::kHeadTracking, tracking), optconflict::kHeadMotion);
+        if (!v.allowed) {
+          std::fprintf(stderr, "%s: %s\n", k.c_str(), idioma::tr(v.reason));
+          return 1;
+        }
+      }
       /* a word order for the viewer (`dividido_suavizado=no`, `capa=ocultar`...) */
       palabras[k] = valor;
       dicho += "  " + k + " = " + valor + "\n";

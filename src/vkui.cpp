@@ -4,6 +4,7 @@
 #include "edge_scroll.h"
 #include "games_order.h"
 #include "panel_layout.h"
+#include "option_conflicts.h"   /* (3.0.6) options that break each other */
 #include "depth_memory.h"
 #include "edge_menu.h"
 #include "fg_pacing.h"
@@ -2633,7 +2634,8 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     if (!weft && id == 2) return code <= 3;                               /* (2.7.5) MAKO: up to x4 */
     if (weft && id == (deVideo ? 5 : 3)) return !g.fillRefresh || code == 1;   /* a CRT: its refresh, always */
     if (id == 6 && code == 1 && weftFills) return false;   /* (2.6.17) a CRT, and filling to the refresh: FIFO, plain or just in time */
-    if (id == 6 && code == 1 && beamFifo) return false;    /* (2.7.x) ShaderBeam over several refreshes per CRT frame: FIFO */
+    /* (2.7.x) ShaderBeam over several refreshes per CRT frame: FIFO. (3.0.6) The pair is option_conflicts.h's */
+    if (id == 6 && code == 1 && !optconflict::check(optconflict::State().set(optconflict::kBeamMultiRefresh, beamFifo), optconflict::kWeftMailbox).allowed) return false;
     if (deVideo) return id == 1 ? code == 1 || g.generador : id != 4 || g.reescala;
     return id != 1 || (g.mako && (code == 0 ? g.lsfg : g.generador));
   };
@@ -2664,6 +2666,9 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
           idioma::tr("Va algo más de un cuadro del juego por detrás: es lo que cuesta que ningún refresco se quede sin el suyo. «Justo a tiempo» recorta la espera de cada refresco.");
   if (pie.empty() && beamFifo && (deVideo ? g.videoMailbox && !g.videoJit : g.mailbox && !g.jit))
     pie = idioma::tr("Mailbox no se usa ahora: ShaderBeam reparte cada cuadro del CRT en varios refrescos, y un cuadro reemplazado le quitaría un trozo de su barrido. Se presenta en FIFO. Con el CRT automático (al refresco de la pantalla) Mailbox sí se usa.");
+  /* (3.0.6) Mailbox in grey without being chosen: the reason, in one line (option_conflicts.h) */
+  if (pie.empty() && beamFifo && !(deVideo ? g.videoMailbox && !g.videoJit : g.mailbox && !g.jit))
+    pie = idioma::tr(optconflict::check(optconflict::State().set(optconflict::kBeamMultiRefresh), optconflict::kWeftMailbox).reason);
   if (pie.empty() && g.weftJitDown)
     pie = idioma::tr("«Justo a tiempo» se ha parado y ahora va como FIFO: sus cuadros no llegaban a su refresco. Vuelve solo cuando las vueltas caben de nuevo.");
   std::string above = multNames.back();   /* the multipliers above the one that fills: «x6», or «x3 a x6» */

@@ -39,6 +39,7 @@
 #include "teclado.h"     /* (2.0) the controller's on-screen keyboard, KWin's input method */
 #include "depth_memory.h"
 #include "fg_memory.h"
+#include "option_conflicts_state.h"   /* (3.0.6) options that break each other */
 #include "fg_pacing.h"
 #include "handover.h"
 #include "aspect.h"      /* (v1.57) the shape on a 4:3 monitor */
@@ -1868,7 +1869,9 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
 }  // namespace
 
 /* ---- the Integraciones tab (v1.15) ------------------------------------------------------------------------- */
-void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const std::string &deJuego);
+/* (3.0.6) `loaded` and `now`: the game's pairs (option_conflicts.h); without them, those of the executable's frame generation */
+void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const std::string &deJuego,
+                     const optconflict::State *loaded = nullptr, const optconflict::State *now = nullptr);
 /* (2.6.25) see preferencias.h. A second card named by hand with Neural Forge's trial left on (what `nf_offload = 1` always
    wrote) is Automatic where the layer has the trial, as it does the same there; without the trial it is the round trip */
 int nfSecondCardOption(const launchdecision::NfInput &in) {
@@ -1957,6 +1960,52 @@ struct Edicion {
   size_t cursor = 0;
   bool todo = false;          /* all marked */
 } g_edit;
+
+/* (3.0.6) options that break each other (option_conflicts.h). Rodolfo: «si una opción rompe otra no permitas su selección». The
+   reason a value cannot be chosen now, translated (empty: it can) */
+std::string conflictWhy(const optconflict::State &s, optconflict::Opt o) {
+  const optconflict::Verdict v = optconflict::check(s, o);
+  return v.allowed ? std::string() : std::string(idioma::tr(v.reason));
+}
+/* why `o` is inactive in a file that had it on together with what breaks it (resolve kept the other side) */
+std::string conflictInactive(const optconflict::State &loaded, const optconflict::State &resolved, optconflict::Opt o) {
+  if (!loaded[o] || resolved[o]) return std::string();
+  return idioma::trf("Inactiva: {}", {conflictWhy(resolved, o)});
+}
+/* the notice of a file's clashing pairs: once per scope and pair (a line «scope id» in the state directory), in the footer */
+std::string g_conflictNotice;
+void noteClashes(const std::string &scope, const std::vector<optconflict::Clash> &clashes, const optconflict::State &resolved) {
+  std::vector<const optconflict::Clash *> fresh;
+  for (const optconflict::Clash &c : clashes)
+    if (c.rule->kind == optconflict::kExcludes) fresh.push_back(&c);   /* a need is said on its row: no notice */
+  if (fresh.empty()) return;
+  const std::string path = rutaEstadoOdyssey("option-conflicts");
+  std::string seen;
+  readSmallFile(path, seen);
+  std::string add;
+  for (const optconflict::Clash *c : fresh) {
+    const std::string line = scope + " " + c->rule->id + "\n";
+    if (("\n" + seen).find("\n" + line) != std::string::npos || add.find(line) != std::string::npos) continue;
+    add += line;
+    g_conflictNotice = idioma::trf("Opción inactiva: {}. {}", {idioma::tr(optconflict::labelOf(c->inactive)), conflictWhy(resolved, c->inactive)});
+    std::printf("[conflicts] %s: %s inactive, %s kept (%s)\n", scope.c_str(), optconflict::nameOf(c->inactive), optconflict::nameOf(c->kept), c->rule->id);
+  }
+  if (add.empty()) return;
+  std::fflush(stdout);
+  if (FILE *f = std::fopen(path.c_str(), "ae")) {
+    std::fputs(add.c_str(), f);
+    std::fclose(f);
+  }
+}
+/* a game's pairs as its files say them and as they stay (the inactive side off), noting the clashes once */
+std::pair<optconflict::State, optconflict::State> gameConflicts(const integ::Estado &e, const std::string &app) {
+  optconflict::State loaded = optconflict::gameState(e, app), resolved = loaded;
+  if (!app.empty()) {
+    const std::vector<optconflict::Clash> clashes = optconflict::resolve(resolved);
+    noteClashes("game:" + app, clashes, resolved);
+  }
+  return {loaded, resolved};
+}
 
 double ahoraSeg() {
   struct timespec ts;
@@ -2350,6 +2399,9 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
   /* (v1.18) Rodolfo: «los juegos con dlss que tienen anticheat deberían usar una alternativa para la profundidad y que no
      se detecte»: this game's anticheat, if it carries one (anticheat.h) */
   const std::string anticheatJuego = jid.empty() ? std::string() : integ::sinCapa(jid);
+  /* (3.0.6) what in this game breaks what (option_conflicts.h): as its files say it, and with the inactive side off */
+  const std::pair<optconflict::State, optconflict::State> conf = gameConflicts(e, jid);
+  const optconflict::State &confLoaded = conf.first, &confNow = conf.second;
   auto interruptor = [&](const char *clave, const std::string &rotulo, const std::string &ayuda) {
     Hud::ItemPanel it;
     it.tipo = Hud::ItemPanel::Interruptor, it.rotulo = rotulo, it.valor = val(clave) == "1", it.ayuda = ayuda;
@@ -2367,6 +2419,13 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     } else if (otra[0] && !it.valor && val(otra) == "1") {
       it.apagado = true;
       it.nota = idioma::trf("Es una u otra: está puesto {}", {std::strcmp(otra, "vkdaedalus") == 0 ? "ENABLE_VKDAEDALUS" : "vkdaedalus-run"});
+    } else if (const optconflict::Opt o = std::strcmp(clave, "hdr_gamescope") == 0  ? optconflict::kHdrGamescope
+                                         : std::strcmp(clave, "neural_forge") == 0 ? optconflict::kNeuralForge
+                                                                                   : optconflict::kCount;
+               o != optconflict::kCount) {
+      /* (3.0.6) in grey while what it breaks is on, saying why; on together in the file, shown off and inactive */
+      if (const std::string off = conflictInactive(confLoaded, confNow, o); !off.empty()) it.valor = false, it.apagado = true, it.nota = off;
+      else if (const std::string why = it.valor ? std::string() : conflictWhy(confNow, o); !why.empty()) it.apagado = true, it.nota = why;
     }
     pon(it, std::string("integ:") + clave);
     return st.items.size() - 1;
@@ -2677,7 +2736,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       continue;
     }
     /* a game's: the executable that goes with Neural Forge (it is not asked for: it is taken from Neural Forge) */
-    if (!jid.empty() && puesto && std::strcmp(v.clave, "neural_forge") == 0) {
+    if (!jid.empty() && puesto && std::strcmp(v.clave, "neural_forge") == 0 && !st.items[k].apagado) {   /* (3.0.6) an inactive one says why */
       const std::string exe = integ::exeDe(e, jid);
       if (!exe.empty()) st.items[k].nota = "NEURAL_FORGE_TARGET_EXE=" + exe;
       /* (v1.18) without the executable, Neural Forge does not know which of the game's processes to go into (Rodolfo:
@@ -2784,7 +2843,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       /* (v1.25) with gamescope MAKO only comes in with the generation on: it is said */
       ne.rotulo = exe + (val("gamescope") != "1" ? std::string() : " · " + std::string(idioma::tr("con gamescope, MAKO solo entra en el juego con la generación encendida")));
       pon(ne, "");
-      filasPerfilMako(st, ids, exe, jid);
+      filasPerfilMako(st, ids, exe, jid, &confLoaded, &confNow);
     }
   }
   /* (v1.18) the game's card, with the 3D monitor on another one (Rodolfo: «haz una opcion de offload con el monitor
@@ -2858,7 +2917,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
   {
     const bool gsOn = val("gamescope") == "1";
     const bool hg = val("hdr_gamescope") == "1", hj = val("hdr_juego") == "1";
-    const bool aplGs = gsOn && hg;
+    const bool aplGs = gsOn && hg && confNow[optconflict::kHdrGamescope];   /* (3.0.6) an inactive one is not applied */
     Hud::ItemPanel m;
     const bool abierto = seccionesAbiertas().count("integ-hdr") > 0;
     m.tipo = Hud::ItemPanel::Interruptor, m.rotulo = "HDR", m.valor = hg || hj;
@@ -2877,7 +2936,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       if (gsOn) {   /* (v1.86) only where it applies */
         const size_t kg = interruptor("hdr_gamescope", idioma::tr("HDR de gamescope"), "--hdr-enabled");
         st.items[kg].bloque = 0;
-        if (hg) st.items[kg].nota = idioma::tr("Va con la capa WSI de gamescope y __NV_DISABLE_EXPLICIT_SYNC=1 en el juego, para que gamescope no se caiga");
+        if (hg && !st.items[kg].apagado) st.items[kg].nota = idioma::tr("Va con la capa WSI de gamescope y __NV_DISABLE_EXPLICIT_SYNC=1 en el juego, para que gamescope no se caiga");
       }
       const size_t kj = interruptor("hdr_juego", idioma::tr("HDR del juego"),
                                     gsOn ? "PROTON_ENABLE_HDR=1 DXVK_HDR=1" : "PROTON_ENABLE_WAYLAND=1 PROTON_ENABLE_HDR=1 DXVK_HDR=1");
@@ -2914,7 +2973,17 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
                                           : ay);
     }
     if (lf.elegido < 0) lf.elegido = 8, lf.opciones.push_back(std::to_string(puesto)), lf.ayudas.push_back(ay);
+    /* (3.0.6) «Pantalla» forces FIFO, which LSFG does not take (option_conflicts.h): in grey with LSFG on, and said */
+    lf.estadosOpc.assign(lf.opciones.size(), 0);
+    std::string fpsWhy = conflictInactive(confLoaded, confNow, optconflict::kFpsDisplay);
+    if (fpsWhy.empty() && puesto != -1) fpsWhy = conflictWhy(confNow, optconflict::kFpsDisplay);
+    if (!fpsWhy.empty()) lf.estadosOpc[1] = 2, lf.ayudas[1] = fpsWhy;
     pon(lf, "integ:fps");
+    if (!fpsWhy.empty()) {   /* a row of options this wide has no room for a note under its name: the reason goes under it */
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota, n.rotulo = fpsWhy;
+      pon(n, "");
+    }
   }
 
   /* GAMESCOPE, folded while not used (the same: «que ese se esconda») */
@@ -3136,6 +3205,24 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
 
 /* a hit on an Integraciones row ("integ:<what>") */
 bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego> &juegos, std::string *aviso) {
+  /* (3.0.6) turning on what breaks another option of this game is refused with the reason (option_conflicts.h); turning off,
+     never */
+  if (const optconflict::Opt o = que == "hdr_gamescope" ? optconflict::kHdrGamescope
+                                 : que == "neural_forge" ? optconflict::kNeuralForge
+                                 : que == "fps" && sub == 1 ? optconflict::kFpsDisplay
+                                                            : optconflict::kCount;
+      o != optconflict::kCount && !g_integJuego.empty()) {
+    const integ::Estado e = integ::cargar();
+    optconflict::State s = optconflict::gameState(e, g_integJuego);
+    if (!s[o] || o == optconflict::kFpsDisplay) {
+      s.set(o, false);
+      optconflict::resolve(s);
+      if (const std::string why = conflictWhy(s, o); !why.empty()) {
+        if (aviso) *aviso = why;
+        return false;
+      }
+    }
+  }
   if (que == "nf_app_fondo") {   /* (2.7.0) every game's: serve.conf */
     const std::map<std::string, std::string> conf = ajuste::leerServeConf();
     const auto it = conf.find(nfapp::kSetting);
@@ -3877,7 +3964,8 @@ std::string notaFg() {
 /* (v1.18) the rows of a game's MAKO profile (by its executable): those of the FG tab (the running one, ids «fg:what») and
    those of each game's Integraciones (Rodolfo: «remember generation preferences per game and include them in their
    parameter list»; ids «fgj:what:exe»). The profile is MAKO's (its conf.toml), so it is remembered per game by itself */
-void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const std::string &deJuego) {
+void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const std::string &deJuego,
+                     const optconflict::State *loaded, const optconflict::State *now) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
     ids.push_back(id);
@@ -3902,19 +3990,41 @@ void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::s
     o.tipo = Hud::ItemPanel::Interruptor, o.rotulo = label, o.valor = on;
     pon(o, idDe(what));
   };
+  /* (3.0.6) what MAKO's generation breaks in this game (option_conflicts.h): Weft as its model, or gamescope's HDR or Neural
+     Forge inside gamescope. Off, it cannot be turned on while those are; on together in the files, it shows off and inactive */
+  optconflict::State exeLoaded, exeNow;
+  if (!loaded || !now) {
+    optconflict::addFrameGeneration(exeLoaded, exe);
+    exeNow = exeLoaded;
+    optconflict::resolve(exeNow);
+    loaded = &exeLoaded, now = &exeNow;
+  }
+  const std::string makoOff = conflictInactive(*loaded, *now, optconflict::kMakoFg);
+  const std::string makoWhy = makoOff.empty() && !(p.existe && p.puesta) ? conflictWhy(*now, optconflict::kMakoFg) : std::string();
   /* (2.7.5) one row: the power button where x0 would be, then x2 to x6 (MAKO goes up to x4: x5 and x6 in grey, with why) */
   {
     Hud::ItemPanel o;
     o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Generación de cuadros"), o.power = true;
     o.opciones = {"", "x2", "x3", "x4", "x5", "x6"};
-    o.valor = p.existe && p.puesta, o.elegido = std::max(1, std::min(3, p.multiplicador - 1));
+    o.valor = p.existe && p.puesta && makoOff.empty(), o.elegido = std::max(1, std::min(3, p.multiplicador - 1));
     o.estadosOpc = {0, 0, 0, 0, 2, 2};
     o.ayudas = {idioma::tr("Enciende o apaga la generación sin perder el multiplicador elegido. Elegir un multiplicador también la enciende."), "", "", "",
                 idioma::tr("MAKO llega a x4: x5 y x6 son de Weft"), idioma::tr("MAKO llega a x4: x5 y x6 son de Weft")};
+    const std::string why = makoOff.empty() ? makoWhy : makoOff;
+    if (!why.empty()) {
+      o.estadosOpc.assign(o.opciones.size(), 2);
+      for (size_t k = 0; k < 4; k++) o.ayudas[k] = why;
+    }
     pon(o, idDe("multiplicador"));
+    if (!why.empty()) {   /* the power row has no note under its name: the reason, in a line of its own */
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota, n.rotulo = why;
+      pon(n, "");
+    }
   }
   /* (v1.18) the rest belongs to the generation: off, it is not seen (the profile keeps it and it comes back on turning it
      on) */
+  if (!makoOff.empty()) return;
   if (!(p.existe && p.puesta)) {
     Hud::ItemPanel n;   /* (v1.49) fg_memory.h */
     n.tipo = Hud::ItemPanel::Nota;
@@ -3924,7 +4034,19 @@ void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::s
   }
   /* (v1.18) the model only if there is something to choose: with Lossless Scaling in Steam (Rodolfo: «que no se muestre
      lsfg salvo que este instalado»); without it, MAKO FG */
-  if (lsfg) opciones(idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, modelo, "modelo");
+  if (lsfg) {
+    Hud::ItemPanel o;
+    o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Modelo"), o.opciones = {"LSFG", "MAKO FG"}, o.elegido = modelo;
+    /* (3.0.6) LSFG does not take the forced FIFO of «Límite de FPS: Pantalla» (option_conflicts.h) */
+    const std::string why = modelo == 0 ? std::string() : conflictWhy(*now, optconflict::kLsfg);
+    if (!why.empty()) o.estadosOpc = {2, 0}, o.ayudas = {why, ""};
+    pon(o, idDe("modelo"));
+    if (!why.empty()) {
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota, n.rotulo = why;
+      pon(n, "");
+    }
+  }
   /* (v1.49) the flow and the performance mode, by hand as in the FPS box's menu since 1.48 (Rodolfo: «el test de framegen tarda
      mucho, trae de vuelta las opciones manuales»); here the note of the automatic test had stayed */
   opciones(idioma::tr("Flujo"), {"50 %", "75 %", "85 %", "100 %"}, flujo, "flujo");
@@ -4388,11 +4510,32 @@ static bool aplicarFg(const std::string &que, int sub, std::string *aviso) {
   return aplicarPerfilMako(j.exe, que, sub, aviso);
 }
 
+/* (3.0.6) the reason a change to `exe`'s MAKO profile cannot be made: it would turn on what breaks another option of the game
+   (option_conflicts.h). The game of the Integraciones page when it is that executable's, else the executable's own pairs */
+static std::string makoConflict(const std::string &exe, const std::string &que, int sub, const mako::Perfil &before) {
+  const bool on = before.existe && before.puesta;
+  optconflict::Opt o = optconflict::kCount;
+  if (!on && (que == "puesta" || que == "multiplicador")) o = optconflict::kMakoFg;
+  else if (on && que == "modelo" && sub == 0 && before.modelo != "lossless-scaling") o = optconflict::kLsfg;
+  if (o == optconflict::kCount) return std::string();
+  const integ::Estado e = integ::cargar();
+  optconflict::State s;
+  if (!g_integJuego.empty() && optconflict::exeOfGame(e, g_integJuego) == exe) s = optconflict::gameState(e, g_integJuego);
+  else optconflict::addFrameGeneration(s, exe);
+  s.set(o, false);
+  optconflict::resolve(s);
+  return conflictWhy(s, o);
+}
+
 static bool aplicarPerfilMako(const std::string &exe, const std::string &que, int sub, std::string *aviso) {
   if (exe.empty() || !mako::instalado()) return false;
   static const int kFlujo[4] = {50, 75, 85, 100};
   std::map<std::string, std::string> c;
   const mako::Perfil before = mako::leer(exe);
+  if (const std::string why = makoConflict(exe, que, sub, before); !why.empty()) {
+    if (aviso) *aviso = why;
+    return false;
+  }
   bool on = que == "puesta" ? !(before.existe && before.puesta) : true;   /* (v1.86) a switch: the other way round */
   if (que == "puesta") c["frame_generation_enabled"] = on ? "true" : "false";
   else if (que == "modelo") {
@@ -5082,7 +5225,8 @@ static void neuralCompareSigns(const std::string &model, const std::string &comp
    `tail` the page's */
 template <class Pon, class Fit>
 static void neuralCompareRows(Pon &&pon, Fit &&fit, bool lineOn, const std::string &pageModel, const std::string &model, const std::string &look, bool swap,
-                              const char *backend, const std::vector<std::string> &owners, const std::string &id, const std::string &tail, bool own) {
+                              const char *backend, const std::vector<std::string> &owners, const std::string &id, const std::string &tail, bool own,
+                              const std::string &modelsBlocked = std::string()) {
   if (!lineOn || neuralModelChoices(std::string()).size() < 2) return;
   const std::vector<NeuralCompareChoice> all = neuralCompareChoices(pageModel, backend, owners);
   Hud::ItemPanel cw;
@@ -5095,9 +5239,21 @@ static void neuralCompareRows(Pon &&pon, Fit &&fit, bool lineOn, const std::stri
   cw.elegido = neuralCompareIndex(all, model, look);
   fit(cw, true, tags);
   for (size_t i = 0; i < all.size() && i < cw.estadosOpc.size(); i++) cw.estadosOpc[i] = all[i].usable ? 0 : 2;
+  /* (3.0.6) another model on the line's other side, in grey while something it breaks is chosen (option_conflicts.h): the others stay */
+  bool modelsGrey = false;
+  if (!modelsBlocked.empty()) {
+    bool &any = modelsGrey;
+    for (size_t i = 0; i < all.size() && i < cw.estadosOpc.size(); i++)
+      if (!all[i].model.empty() && (int)i != cw.elegido) cw.estadosOpc[i] = 2, any = true;
+  }
   cw.ayuda = idioma::tr("Qué se ve al otro lado de la raya: la imagen sin modelo, otro modelo instalado o uno de tus aspectos. Cada uno corre solo en su lado, así que dos cuestan poco más que uno.");
   cw.propio = own;
   pon(cw, id + "_with" + tail);
+  if (modelsGrey) {
+    Hud::ItemPanel n;
+    n.tipo = Hud::ItemPanel::Nota, n.rotulo = modelsBlocked;
+    pon(n, "");
+  }
   Hud::ItemPanel sw;
   sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Cambiar de lado"), sw.valor = swap;
   sw.ayuda = idioma::tr("Cada lado de la raya pasa al de enfrente: el modelo de esta página a la izquierda y lo elegido a la derecha. Los efectos siguen a la derecha.");
@@ -5177,7 +5333,9 @@ template <class Pon, class Fit> static void filaCobertura(Pon &&pon, Fit &&fit, 
    «que sea sencilla de entender»: the switch, what the area follows, its size with what each one saves and the way back to the
    recommended one; the rest under «Avanzado», right there. `on`, `ms`, `share`: what the game's or the viewer's pass measures now
    (`on` empty: nothing runs) */
-template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scope, const std::string &on, double ms, double share) {
+/* (3.0.6) `facesBlocked`: why «Caras con detalle» cannot be turned on now (option_conflicts.h); empty: it can */
+template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scope, const std::string &on, double ms, double share,
+                                              const std::string &facesBlocked = std::string()) {
   const neuralfovea::Settings f = foveaSettings(scope);
   const bool camera = foveaCamera(f);
   double cm[2];
@@ -5218,6 +5376,7 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
   Hud::ItemPanel fc;
   fc.tipo = Hud::ItemPanel::Interruptor, fc.rotulo = idioma::tr("Caras con detalle"), fc.valor = f.faces;
   fc.ayuda = idioma::tr("Cada cara que se vea lleva detalle completo, aunque esté lejos del área. Cuesta 0,3 ms en el visor y 2,5 ms en el juego, a 4K.");
+  if (!f.faces && !facesBlocked.empty()) fc.apagado = true, fc.nota = facesBlocked;
   pon(fc, "efx:nf:fov_faces:" + scope);
   /* (2.7.9) three strengths, Rodolfo: «Ligero», «Moderado», «Intenso»: the area large, medium or small around the size
      recommended for this screen, each with what it saves here and, on hovering, what it measured (Raji after DLSS at 4K on
@@ -5801,6 +5960,14 @@ static std::string neuralSaid(const std::string &app, bool specificGame) {
    section's code, which it shares */
 static bool neuralCardRow(const std::string &app, Hud::ItemPanel *row, Hud::ItemPanel *figures);
 static std::string neuralScreenKey();
+static std::pair<optconflict::State, optconflict::State> neuralConflicts(const std::string &app);
+/* (3.0.6) why turning `o` on in the neural section is refused (option_conflicts.h); empty: it is not */
+static std::string neuralRefusal(const std::string &app, optconflict::Opt o) {
+  optconflict::State s = neuralConflicts(app).first;
+  if (s[o]) return std::string();   /* already on: nothing new is turned on */
+  optconflict::resolve(s);
+  return conflictWhy(s, o);
+}
 template <class Pon, class Side> static void filasNeural(const std::string &app, bool specificGame, bool narrow, Pon &&pon, Side &&side) {
   /* (2.7.1) a permanent compare that 2.7.0 left in the settings would split a game for good, and no row turns it off any more:
      opening the page takes it off, in every section (neural_plugin_ctl.h) */
@@ -5823,6 +5990,14 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
   const std::string ownLibrary = neuralown::installedLibrary();
   const neuralown::Settings own = neuralown::read(specificGame ? app : std::string());
   const bool ours = !ownLibrary.empty() && own.enabled;
+  /* (3.0.6) what in SpatialHub's neural rendering breaks what, here (option_conflicts.h) */
+  const std::pair<optconflict::State, optconflict::State> nconf = neuralConflicts(specificGame ? app : std::string());
+  const auto reasonRow = [&](const std::string &why) {
+    if (why.empty()) return;
+    Hud::ItemPanel n;
+    n.tipo = Hud::ItemPanel::Nota, n.rotulo = why;
+    pon(n, "");
+  };
   const char *const ownPlacements[4] = {placements[0], placements[1], placements[2], idioma::tr("Antes y después de DLSS")};
   const std::string tail = ":" + (specificGame ? app : std::string());
   const auto mine = [&](Hud::ItemPanel &it, const char *name) { it.propio = specificGame && saved.own(name); };
@@ -5866,6 +6041,10 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     const std::string viewerCannot = neuralViewerCannot();
     const bool inViewer = neuralViewerChosen(specificGame ? app : std::string());
     w.estadosOpc = {0, ownLibrary.empty() ? 2 : 0, viewerCannot.empty() ? 0 : 2};
+    /* (3.0.6) ours inside the game needs our layer there and no anticheat (option_conflicts.h) */
+    const std::string oursOff = ownLibrary.empty() ? std::string() : conflictInactive(nconf.first, nconf.second, optconflict::kNeuralOurs);
+    const std::string oursWhy = ownLibrary.empty() || ours ? std::string() : conflictWhy(nconf.second, optconflict::kNeuralOurs);
+    if (!oursWhy.empty()) w.estadosOpc[1] = 2;
     w.elegido = inViewer ? 2 : ours ? 1 : 0;
     w.propio = specificGame && own.own;
     /* (2.7.3) in a game that has both loaded the row says who acts NOW, not only what is saved, and while the hand-over runs, where it goes */
@@ -5878,6 +6057,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     /* a drop-down shows no note under it: while the hand-over runs, the state goes with what is chosen */
     if (w.tipo == Hud::ItemPanel::Desplegable && !w.nota.empty()) w.valorTexto += " · " + w.nota;
     pon(w, "efx:nf:donde" + tail);
+    reasonRow(oursOff.empty() ? oursWhy : oursOff);
   }
   /* (2.7.5) in the viewer: its own rows, from its own section of the settings, and nothing of the in-game ones */
   if (neuralViewerChosen(specificGame ? app : std::string())) {
@@ -5888,7 +6068,12 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
   if (ours && !ownLibrary.empty()) {
     Hud::ItemPanel t, figures;
     if (neuralCardRow(specificGame ? app : std::string(), &t, &figures)) {
+      /* (3.0.6) the round trip carries one pass, one model and no faces (option_conflicts.h) */
+      const std::string off = conflictInactive(nconf.first, nconf.second, optconflict::kRoundTrip);
+      const std::string why = off.empty() && !nconf.first[optconflict::kRoundTrip] ? conflictWhy(nconf.second, optconflict::kRoundTrip) : std::string();
+      if ((!off.empty() || !why.empty()) && t.estadosOpc.size() > 2) t.estadosOpc[2] = 2;
       pon(t, "efx:nf:tarjeta" + tail);
+      reasonRow(off.empty() ? why : off);
       if (!figures.nota.empty()) pon(figures, "");
     } else {
       pon(t, "");
@@ -6089,7 +6274,11 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     pa.ayuda = idioma::tr("Cuántas veces seguidas pasa la red por cada fotograma. Cada pase tiene su línea: «Editar» abre su resolución, su aspecto y, con «Detalle donde miras», si cubre el área o toda la imagen.");
     pa.elegido = passes - 1;
     ownMine(pa);
+    /* (3.0.6) the round trip carries one pass (option_conflicts.h) */
+    const std::string passesWhy = passes > 1 ? std::string() : conflictWhy(nconf.second, optconflict::kExtraPasses);
+    if (!passesWhy.empty()) pa.estadosOpc = {0, 2, 2};
     pon(pa, "efx:nf:own_passes" + tail);
+    reasonRow(passesWhy);
     /* (2.7.23) one line a pass with «Editar» (filaPase), as the viewer's pages have them. Where each runs only while the area is on
        for this screen (plugin 0.4.7) */
     const std::string fovScope = specificGame && !app.empty() ? "app:" + app : std::string();
@@ -6163,7 +6352,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
       neuralIntervalDetail(pon, false);
     }
     filasFoveado(pon, specificGame && !app.empty() ? "app:" + app : std::string(), gameNow.found && pg.network == "ready" ? pg.foveated : std::string(), pg.networkMs,
-                 pg.foveatedShare);   /* (2.7.9) a game's own page (and the column over it) keeps its own */
+                 pg.foveatedShare, conflictWhy(nconf.second, optconflict::kFaces));   /* (2.7.9) a game's own page (and the column over it) keeps its own */
     /* what it costs, measured in the game that runs */
     if (gameNow.found && pg.network == "ready") {
       Hud::ItemPanel each;
@@ -6355,7 +6544,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
       std::vector<std::string> owners = {neuralprofiles::kEveryone};
       if (specificGame) owners.insert(owners.begin(), neuralprofiles::ownerOf(app));
       neuralCompareRows(pon, fit, neuralLineChosen(), own.model, own.compareModel, own.compareLook, own.compareSwap, neuralprofiles::kOurs, owners, "efx:nf:own_compare", tail,
-                        specificGame && own.own);
+                        specificGame && own.own, conflictWhy(nconf.second, optconflict::kCompareModel));
     }
     if (!ours) {
       /* (2.7.0) MEASURED in Raji (neural_forge_ctl.h): Neural Forge paints its compare only where it pastes its edit over the
@@ -6766,7 +6955,15 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       if (!soltado) return false;
       f.contour = std::round((0.25f + 0.65f * std::max(0.0f, std::min(1.0f, frac))) * 20.0f) / 20.0f;
     } else if (name == "fov_overlay") f.overlay = !f.overlay;
-    else if (name == "fov_faces") f.faces = !f.faces;
+    else if (name == "fov_faces") {
+      /* (3.0.6) a game's faces and the round trip (option_conflicts.h) */
+      const std::string why = !f.faces && (scope.empty() || scope.rfind("app:", 0) == 0) ? neuralRefusal(scope.empty() ? scope : scope.substr(4), optconflict::kFaces) : std::string();
+      if (!why.empty()) {
+        if (aviso) *aviso = why;
+        return false;
+      }
+      f.faces = !f.faces;
+    }
     else if (name.size() == 10 && name.rfind("fov_cover", 0) == 0 && name[9] >= '1' && name[9] <= '3') {   /* (2.7.23) area or whole */
       if (sub < 0 || sub > 1) return false;
       f.passArea[name[9] - '1'] = sub == 0;
@@ -6881,6 +7078,10 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   if (name == "tarjeta") {
     static const char *kWords[] = {"auto", "game", "roundtrip", "second"};
     if (sub < 0 || sub > 3) return false;
+    if (const std::string why = sub == 2 ? neuralRefusal(game, optconflict::kRoundTrip) : std::string(); !why.empty()) {
+      if (aviso) *aviso = why;
+      return false;
+    }
     const std::string monitor = neuralScreenKey();
     const std::string word = kWords[sub], general = offload::of(monitor).neural;
     std::string err;
@@ -6896,6 +7097,10 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     neuralown::Settings own = neuralOwnSettings(game);
     if (name == "donde") {
       if (sub < 0 || sub > 2) return false;
+      if (const std::string why = sub == 1 && installed ? neuralRefusal(game, optconflict::kNeuralOurs) : std::string(); !why.empty()) {
+        if (aviso) *aviso = why;   /* (3.0.6) our layer and the anticheat (option_conflicts.h) */
+        return false;
+      }
       /* (2.7.5) «En el visor»: this page's games through the viewer's own pass, with its own section; ours inside the game goes off
          for the page, so that the two are never both chosen. One of the places inside the game takes the viewer's off the same way */
       const std::string viewerSection = neuralViewerSection(game);
@@ -6942,6 +7147,10 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       own.modelResolution = neuralown::kResolutions[sub];
     } else if (name == "own_passes") {
       if (sub < 0 || sub > 2) return false;
+      if (const std::string why = sub > 0 && own.passes == 1 ? neuralRefusal(game, optconflict::kExtraPasses) : std::string(); !why.empty()) {
+        if (aviso) *aviso = why;   /* (3.0.6) the round trip carries one pass */
+        return false;
+      }
       own.passes = sub + 1;
     } else if (name == "own_pass2_scale" || name == "own_pass3_scale") {   /* 0 is «as the first», then Neural Forge's five */
       if (sub < 0 || sub > 5) return false;
@@ -6958,9 +7167,16 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       std::vector<std::string> owners = {neuralprofiles::kEveryone};
       if (!game.empty()) owners.insert(owners.begin(), neuralprofiles::ownerOf(game));
       std::string why;
+      const std::string modelBefore = own.compareModel;
       if (!neuralCompareOf(sub, neuralCompareChoices(own.model, neuralprofiles::kOurs, owners), &own.compareModel, &own.compareLook, &own.vsLines, &why)) {
         if (aviso && !why.empty()) *aviso = idioma::trf("No se puede usar: {}", {why});
         return false;
+      }
+      if (modelBefore.empty() && !own.compareModel.empty() && neuralLineChosen()) {   /* (3.0.6) another model and the round trip */
+        if (const std::string refused = neuralRefusal(game, optconflict::kCompareModel); !refused.empty()) {
+          if (aviso) *aviso = refused;
+          return false;
+        }
       }
     } else if (name == "own_compare_swap") {
       own.compareSwap = !own.compareSwap;
@@ -8219,6 +8435,32 @@ static void dropDownWithFigures(Hud::ItemPanel &r, Hud::ItemPanel &figures) {
   r.nota.clear();
 }
 static std::string neuralScreenKey() { return keyOfScreen(g_pantallaElegida); }
+/* (3.0.6) the pairs of SpatialHub's neural rendering in a game (`app` empty: everybody's) on the screen the hub shows
+   (option_conflicts.h): our layer and the anticheat for «En el juego · SpatialHub», and the round trip with what it does not carry.
+   As the files say them, and with the inactive side off; the clashes are noted once */
+static std::pair<optconflict::State, optconflict::State> neuralConflicts(const std::string &app) {
+  optconflict::State s;
+  const integ::Estado e = integ::cargar();
+  if (!app.empty()) {
+    const optconflict::State game = optconflict::gameState(e, app);
+    s.set(optconflict::kOwnLayer, game[optconflict::kOwnLayer]).set(optconflict::kAnticheat, game[optconflict::kAnticheat]);
+  } else {
+    s.set(optconflict::kOwnLayer);   /* everybody's page: each game has its own layer switch, said on its page */
+  }
+  const neuralown::Settings own = neuralOwnSettings(app);
+  s.set(optconflict::kNeuralOurs, !neuralown::installedLibrary().empty() && own.enabled);
+  const std::string key = keyOfScreen(g_pantallaElegida);
+  const OffloadView view = offloadView(conectorDePantalla(g_pantallaElegida), key);
+  s.set(optconflict::kRoundTrip, view.second && neuraloffload::modeOf(neuraloffload::read(app, key)) == neuraloffload::RoundTrip);
+  s.set(optconflict::kExtraPasses, own.passes > 1);
+  s.set(optconflict::kCompareModel, neuralLineChosen() && !own.compareModel.empty());
+  const neuralfovea::Settings fv = foveaSettings(app.empty() ? std::string() : "app:" + app);
+  s.set(optconflict::kFaces, fv.on && fv.faces);
+  optconflict::State now = s;
+  const std::vector<optconflict::Clash> clashes = optconflict::resolve(now);
+  noteClashes("neural:" + (app.empty() ? std::string("all") : app) + "@" + key, clashes, now);
+  return {s, now};
+}
 static bool neuralCardRow(const std::string &app, Hud::ItemPanel *row, Hud::ItemPanel *figures) {
   const OffloadView view = offloadView(conectorDePantalla(g_pantallaElegida), keyOfScreen(g_pantallaElegida));
   if (!app.empty() && view.second) {
@@ -10446,7 +10688,17 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
       if (o.second && !neuralown::installedLibrary().empty()) {
         Hud::ItemPanel nr = neuralOffloadRow(o, o.choice.neural, false, std::string()), figures;
         dropDownWithFigures(nr, figures);
+        /* (3.0.6) everybody's round trip and what it does not carry (option_conflicts.h) */
+        const std::pair<optconflict::State, optconflict::State> nconf = neuralConflicts(std::string());
+        const std::string off = conflictInactive(nconf.first, nconf.second, optconflict::kRoundTrip);
+        const std::string why = off.empty() && !nconf.first[optconflict::kRoundTrip] ? conflictWhy(nconf.second, optconflict::kRoundTrip) : std::string();
+        if ((!off.empty() || !why.empty()) && nr.estadosOpc.size() > 2) nr.estadosOpc[2] = 2;
         pon(nr, "offload_neural");
+        if (!off.empty() || !why.empty()) {
+          Hud::ItemPanel n;
+          n.tipo = Hud::ItemPanel::Nota, n.rotulo = off.empty() ? why : off;
+          pon(n, "");
+        }
         if (!figures.nota.empty()) pon(figures, "");
       }
       /* (3.0) where the games draw now: «Tarjeta de render», or without one the card the monitor hangs from */
@@ -10708,7 +10960,16 @@ static void threeDRows(Hud::State &st, const Valores &v, const std::vector<Juego
                                     : "Hace falta «Seguir la cabeza» (en Ajustes): sin ella no se sabe dónde estás");
     hd.opciones = {idioma::tr("Apagado"), idioma::tr("Ligero"), idioma::tr("Medio"), idioma::tr("Fuerte")};
     hd.elegido = desk3d::headLevel(o.head);
+    /* (3.0.6) it needs the head followed (option_conflicts.h): without it, «Apagado» is what happens, the others in grey with why;
+       the level kept comes back when the head is followed again */
+    if (const std::string why = conflictWhy(optconflict::State().set(optconflict::kHeadTracking, v.rastreo), optconflict::kHeadMotion); !why.empty())
+      hd.estadosOpc = {0, 2, 2, 2}, hd.elegido = 0, hd.nota = why;
     pon(hd, "full3d_cabeza");
+    if (!hd.nota.empty()) {   /* the reason in a line of its own, in the same column */
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota, n.lado = hd.lado, n.rotulo = hd.nota;
+      pon(n, "");
+    }
     if (v.rastreo) {
       Hud::ItemPanel angular;
       angular.tipo = Hud::ItemPanel::Interruptor, angular.lado = 2;
@@ -11442,6 +11703,12 @@ bool teclaCapturada(const std::string &combo0, std::string *aviso) {
   return true;
 }
 
+bool conflictNotice(std::string &footer) {
+  if (g_conflictNotice.empty()) return false;
+  footer = g_conflictNotice;
+  g_conflictNotice.clear();
+  return true;
+}
 bool updateRecenterNotice(std::string &footer, double now) {
   auto &r = recenterFeedback;
   if (r.notice.empty()) return false;
@@ -11830,6 +12097,11 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     desk3d::Options o = v.full3dOptions;
     if (id == "full3d_cabeza") {
       if (sub < 0 || (size_t)sub >= std::size(desk3d::kHeadLevels)) return false;
+      if (const std::string why = sub == 0 ? std::string() : conflictWhy(optconflict::State().set(optconflict::kHeadTracking, v.rastreo), optconflict::kHeadMotion);
+          !why.empty()) {
+        if (aviso) *aviso = why;   /* (3.0.6) option_conflicts.h */
+        return false;
+      }
       o.head = desk3d::kHeadLevels[sub];
       if (!fija(id, std::to_string(o.head))) return false;
       avisarVisor({}, {{"full3d_vista", desk3d::order(o)}});
@@ -11900,6 +12172,10 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "offload_neural") {   /* (3.0) neural_offload.h */
     static const char *kWords[] = {"auto", "game", "roundtrip", "second"};
     if (sub < 0 || sub > 3) return false;
+    if (const std::string why = sub == 2 ? neuralRefusal(std::string(), optconflict::kRoundTrip) : std::string(); !why.empty()) {
+      if (aviso) *aviso = why;   /* (3.0.6) what the round trip does not carry (option_conflicts.h) */
+      return false;
+    }
     std::string err;
     if (!neuraloffload::write(std::string(), keyOfScreen(g_pantallaElegida), kWords[sub], &err)) {
       if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});

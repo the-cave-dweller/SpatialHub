@@ -3,6 +3,19 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.6 · Opciones que chocan
+
+- **Lo que rompe otra opción ya no se puede elegir.** Si encender algo estropea otra opción que está puesta, sale en gris con una línea que dice por qué y qué apagar primero. Nada cambia la otra opción a escondidas. Los choques que hay:
+  - Weft como generador de un juego y la generación de cuadros de MAKO en ese mismo juego (antes la de MAKO se apagaba sola al lanzarlo).
+  - Dentro de gamescope, la generación de MAKO con el HDR de gamescope (MAKO lleva el juego por Xwayland, sin HDR) o con Neural Forge (por Xwayland le llegan 2 o 3 cuadros por segundo).
+  - Límite de FPS «Pantalla» con LSFG, que no admite FIFO.
+  - «En el juego · SpatialHub» en un juego sin la capa de SpatialHub (ODYSSEYVK=1) o con anticheat.
+  - La ida y vuelta de «Renderizado neuronal: tarjeta» con dos o tres pases, con comparar con otro modelo o con «Caras con detalle»: la ida y vuelta solo lleva un pase, un modelo y nada de caras.
+  - Mailbox en Weft con ShaderBeam repartiendo cada cuadro en varios refrescos.
+  - El movimiento con la cabeza de Full 3D sin «Seguir la cabeza con la cámara».
+- **Ajustes que ya chocaban.** Si tus archivos tenían dos opciones que chocan, se queda la que de verdad funcionaba hasta ahora y la otra sale apagada como «Inactiva», con su motivo. El panel lo avisa una vez abajo. Tus archivos no se tocan: al apagar la que manda, la otra vuelve sola.
+- El mando se salta las opciones en gris, y `spatialhub ctl tuning full3d_vista` rechaza el movimiento con la cabeza sin seguimiento. Al lanzar un juego con opciones que chocan, `spatialhub game` deja una línea `[conflicts]` en el registro.
+
 ## Versión 3.0.2 · Actualizaciones de complementos
 
 - **Los complementos se actualizan.** Una vez al día y al abrir el panel, SpatialHub mira si el complemento neural (y cualquier complemento cuyo manifiesto nombre su repositorio de GitHub) tiene versión nueva. Antes de ofrecerla la descarga, comprueba su suma SHA-256 y lee su manifiesto: si es para otra interfaz de complementos o necesita un SpatialHub más nuevo no se instala y lo dice («La versión 0.6.0 necesita SpatialHub 3.1»). Sin red, o con «No buscar», no mira nada.

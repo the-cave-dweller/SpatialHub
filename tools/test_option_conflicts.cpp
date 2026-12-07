@@ -1,0 +1,122 @@
+// The table of options that break each other (src/option_conflicts.h).
+// g++ -std=c++20 -O1 -o /tmp/test_option_conflicts tools/test_option_conflicts.cpp && /tmp/test_option_conflicts
+//
+// Each pair blocks both ways with its own reason, context rules only count with their context, "needs" rules block only the
+// dependent side, the anticheat and gamescope are never blocked, and a file with a conflicting pair keeps the side the runtime
+// honoured and marks the other inactive.
+#include "../src/option_conflicts.h"
+
+#include <cstdio>
+#include <cstring>
+#include <set>
+#include <string>
+
+using namespace optconflict;
+
+static int failures = 0;
+static void check(bool ok, const std::string &what) {
+  std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+  if (!ok) failures++;
+}
+static State with(std::initializer_list<Opt> on) {
+  State s;
+  for (Opt o : on) s.set(o);
+  return s;
+}
+static bool blocked(const State &s, Opt o, Opt by) {
+  const Verdict v = check(s, o);
+  return !v.allowed && v.by == by && v.reason && v.reason[0];
+}
+
+int main() {
+  // nothing on: everything allowed
+  for (int k = 0; k < kCount; k++) check(check(State(), (Opt)k).allowed || (Opt)k == kHeadMotion || (Opt)k == kNeuralOurs,
+                                         std::string("empty state allows ") + nameOf((Opt)k));
+  // the table itself: unique ids, a reason on every blocked side, names that go back and forth
+  std::set<std::string> ids;
+  for (const Rule &r : rules()) {
+    check(ids.insert(r.id).second, std::string("unique id ") + r.id);
+    check(r.whyA && r.whyA[0], std::string(r.id) + " has a reason for its first side");
+    if (r.kind == kExcludes && r.b != kAnticheat) check(r.whyB && r.whyB[0], std::string(r.id) + " has a reason for its second side");
+  }
+  for (int k = 0; k < kCount; k++) check(named(nameOf((Opt)k)) == (Opt)k && labelOf((Opt)k)[0], std::string("name and label of ") + nameOf((Opt)k));
+
+  // Weft and MAKO in one game, both ways
+  check(blocked(with({kWeftModel}), kMakoFg, kWeftModel), "Weft blocks MAKO");
+  check(blocked(with({kMakoFg}), kWeftModel, kMakoFg), "MAKO blocks Weft");
+  check(std::strstr(check(with({kWeftModel}), kMakoFg).reason, "Weft") != nullptr, "MAKO's reason names Weft");
+
+  // gamescope's HDR and MAKO: only inside gamescope
+  check(check(with({kHdrGamescope}), kMakoFg).allowed, "HDR without gamescope does not block MAKO");
+  check(blocked(with({kHdrGamescope, kGamescope}), kMakoFg, kHdrGamescope), "HDR inside gamescope blocks MAKO");
+  check(blocked(with({kMakoFg, kGamescope}), kHdrGamescope, kMakoFg), "MAKO inside gamescope blocks HDR");
+  check(blocked(with({kMakoFg, kGamescope}), kNeuralForge, kMakoFg), "MAKO inside gamescope blocks Neural Forge");
+  check(check(with({kMakoFg}), kNeuralForge).allowed, "MAKO outside gamescope leaves Neural Forge alone");
+  check(check(with({kMakoFg, kGamescope}), kGamescope).allowed, "gamescope itself is never blocked");
+
+  // FIFO by «Pantalla» and LSFG
+  check(blocked(with({kLsfg, kMakoFg}), kFpsDisplay, kLsfg), "LSFG blocks «Pantalla»");
+  check(blocked(with({kFpsDisplay}), kLsfg, kFpsDisplay), "«Pantalla» blocks LSFG");
+  check(check(with({kFpsDisplay}), kMakoFg).allowed, "«Pantalla» leaves MAKO FG alone");
+
+  // our neural rendering: the layer, and never with an anticheat (which is said first)
+  check(blocked(State(), kNeuralOurs, kAnticheat) == false && blocked(State(), kNeuralOurs, kOwnLayer), "ours needs the layer");
+  check(check(with({kOwnLayer}), kNeuralOurs).allowed, "ours with the layer");
+  check(blocked(with({kOwnLayer, kAnticheat}), kNeuralOurs, kAnticheat), "anticheat blocks ours");
+  check(blocked(with({kAnticheat}), kNeuralOurs, kAnticheat), "anticheat is said before the layer");
+  check(check(with({kNeuralOurs}), kAnticheat).allowed && check(with({kNeuralOurs}), kOwnLayer).allowed, "neither the anticheat nor the layer switch is held");
+
+  // the round trip and what it does not carry
+  for (Opt o : {kExtraPasses, kCompareModel, kFaces}) {
+    check(blocked(with({o}), kRoundTrip, o), std::string(nameOf(o)) + " blocks the round trip");
+    check(blocked(with({kRoundTrip}), o, kRoundTrip), std::string("the round trip blocks ") + nameOf(o));
+  }
+
+  // ShaderBeam and Mailbox
+  check(blocked(with({kBeamMultiRefresh}), kWeftMailbox, kBeamMultiRefresh), "beam blocks Mailbox");
+  check(blocked(with({kWeftMailbox}), kBeamMultiRefresh, kWeftMailbox), "Mailbox blocks the beam");
+
+  // Full 3D head motion needs tracking, and tracking can always be turned off
+  check(blocked(State(), kHeadMotion, kHeadTracking), "head motion needs tracking");
+  check(check(with({kHeadTracking}), kHeadMotion).allowed, "head motion with tracking");
+  check(check(with({kHeadMotion}), kHeadTracking).allowed, "tracking is never held");
+
+  // a file with conflicting pairs
+  {
+    State s = with({kWeftModel, kMakoFg, kLsfg, kFpsDisplay, kGamescope, kHdrGamescope});
+    const std::vector<Clash> c = resolve(s);
+    check(c.size() == 1 && c[0].kept == kWeftModel && c[0].inactive == kMakoFg, "Weft and MAKO in a file: Weft stays, MAKO inactive");
+    check(!s[kMakoFg] && !s[kLsfg] && s[kFpsDisplay] && s[kHdrGamescope], "MAKO inactive takes LSFG with it, so «Pantalla» and HDR stay");
+  }
+  {
+    State s = with({kMakoFg, kLsfg, kFpsDisplay, kGamescope, kHdrGamescope, kNeuralForge});
+    const std::vector<Clash> c = resolve(s);
+    check(c.size() == 3 && s[kMakoFg] && !s[kHdrGamescope] && !s[kNeuralForge] && !s[kFpsDisplay], "MAKO in gamescope stays; HDR, Neural Forge and «Pantalla» inactive");
+  }
+  {
+    State s = with({kRoundTrip, kExtraPasses, kFaces});
+    const std::vector<Clash> c = resolve(s);
+    check(c.size() == 1 && c[0].inactive == kRoundTrip && s[kExtraPasses] && s[kFaces], "round trip with passes in a file: the round trip is inactive");
+  }
+  {
+    State s = with({kNeuralOurs, kAnticheat});
+    const std::vector<Clash> c = resolve(s);
+    check(c.size() == 1 && c[0].inactive == kNeuralOurs && s[kAnticheat], "anticheat never goes inactive");
+  }
+  {
+    State s = with({kHeadMotion});
+    const std::vector<Clash> c = resolve(s);
+    check(c.size() == 1 && c[0].rule->kind == kNeeds && !s[kHeadMotion], "head motion without tracking: inactive (a need, no notice)");
+  }
+  {
+    State s = with({kBeamMultiRefresh, kWeftMailbox});
+    resolve(s);
+    check(s[kBeamMultiRefresh] && !s[kWeftMailbox], "beam and Mailbox in a file: the beam stays, as the viewer did");
+  }
+  {
+    State s = with({kWeftModel, kHdrGamescope, kGamescope, kOwnLayer, kNeuralOurs, kHeadTracking, kHeadMotion});
+    check(resolve(s).empty(), "a clean file has no clashes");
+  }
+  std::printf("%s\n", failures ? "FAILED" : "all right");
+  return failures ? 1 : 0;
+}

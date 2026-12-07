@@ -146,7 +146,16 @@ int main() {
   prefs::efectosDe("730390");
   fill();
   check(apply("efx:tab", 1), "the neural rendering tab");
-  if (has("efx:nf:donde:730390")) apply("efx:nf:donde:730390", 1);   // SpatialHub's renderer in the game, for Raji
+  // (3.0.6) SpatialHub's renderer needs our layer in the game (option_conflicts.h): refused without it, then the layer on
+  if (has("efx:nf:donde:730390")) {
+    check(!apply("efx:nf:donde:730390", 1) && error == idioma::tr("SpatialHub en el juego necesita su capa: enciende ODYSSEYVK=1 en las Integraciones de este juego"),
+          "without our layer it is refused: " + error);
+    integ::Estado e = integ::cargar();
+    integ::fijar(e, "730390", "odysseyvk", "1");
+    check(integ::guardar(e), "Raji's layer on");
+    fill();
+    apply("efx:nf:donde:730390", 1);   // SpatialHub's renderer in the game, for Raji
+  }
   if (!has("efx:nf:tarjeta:730390")) {
     std::printf("test_neural_offload: the game page shows its card only with SpatialHub's renderer chosen for the game: not checked here\n");
     return 0;
@@ -158,6 +167,40 @@ int main() {
     std::string path = png;
     path.insert(path.rfind('.'), "-game");
     paint(path);
+  }
+  // (3.0.6) the round trip carries one pass, one model and no faces (option_conflicts.h): with it chosen, the second and third passes in
+  // grey with the reason under them; with two passes, the round trip refused
+  check(apply("efx:nf:tarjeta:730390", 2), "the round trip for Raji");
+  {
+    const std::string why = idioma::tr("Dos o tres pases no funcionan con la ida y vuelta, que lleva uno solo: elige otra tarjeta");
+    const auto at = std::find(ids.begin(), ids.end(), "efx:nf:own_passes:730390");
+    check(at != ids.end() && row("efx:nf:own_passes:730390").estadosOpc == std::vector<int>({0, 2, 2}) && size_t(at - ids.begin()) + 1 < st.items.size() &&
+              st.items[size_t(at - ids.begin()) + 1].rotulo == why,
+          "two and three passes in grey, with why");
+    check(!apply("efx:nf:own_passes:730390", 1) && error == why, "and refused: " + error);
+    if (const char *png = std::getenv("NEURAL_OFFLOAD_RENDER")) {
+      std::vector<float> pixels;
+      hud.begin(1920, 1080);
+      hud.pintarCpu(0, 0, 1920, 1080, pixels);
+      hud.padFocusRow(int(at - ids.begin()));
+      std::string path = png;
+      path.insert(path.rfind('.'), "-roundtrip-passes");
+      paint(path);
+    }
+    check(apply("efx:nf:tarjeta:730390", 1) && apply("efx:nf:own_passes:730390", 1), "the game's card, and two passes");
+    const std::string one = idioma::tr("La ida y vuelta lleva un solo pase: deja «Pases del modelo» en 1");
+    check(row("efx:nf:tarjeta:730390").estadosOpc.size() == 4 && row("efx:nf:tarjeta:730390").estadosOpc[2] == 2, "now the round trip is in grey");
+    check(!apply("efx:nf:tarjeta:730390", 2) && error == one, "and refused: " + error);
+    if (const char *png = std::getenv("NEURAL_OFFLOAD_RENDER")) {
+      std::vector<float> pixels;
+      hud.begin(1920, 1080);
+      hud.pintarCpu(0, 0, 1920, 1080, pixels);
+      hud.padFocusRow(int(std::find(ids.begin(), ids.end(), "efx:nf:tarjeta:730390") - ids.begin()));
+      std::string path = png;
+      path.insert(path.rfind('.'), "-passes-roundtrip");
+      paint(path);
+    }
+    check(apply("efx:nf:own_passes:730390", 0), "one pass again");
   }
   check(apply("efx:nf:tarjeta:730390", 0), "Automatic again, as the monitor's");
   check(fileText(neuralown::configPath()).find("offload = second") == std::string::npos, "its own line goes");
