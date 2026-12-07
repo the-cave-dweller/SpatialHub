@@ -125,6 +125,7 @@ set(SP_FILES
   "weft_fill.comp|weftFillCompSpv"
   "weft_project.comp|weftProjectCompSpv"
   "weft_compose.comp|weftComposeCompSpv"
+  "weft_scene.comp|weftSceneCompSpv"
 )
 set(SP_GEN "")
 foreach(entry ${SP_FILES})
@@ -650,6 +651,14 @@ set_target_properties(weft_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED
 add_dependencies(weft_test shaders)
 target_include_directories(weft_test PRIVATE src ${SP_DIR} ${VULKAN_INCLUDE_DIRS})
 target_link_libraries(weft_test PRIVATE ${VULKAN_LIBRARIES})
+
+# a window's frames as KWin gives them, to raw RGBA files for `weft_test clip` (tools/weft_record.cpp): built on request
+if(WAYLAND_CLIENT_FOUND AND PIPEWIRE_FOUND)
+  add_executable(weft_record EXCLUDE_FROM_ALL tools/weft_record.cpp ${PLAT}/capture.cpp src/util.cpp ${PROTO_DIR}/zkde-screencast-unstable-v1-protocol.c)
+  set_target_properties(weft_record PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+  target_include_directories(weft_record PRIVATE src ${PROTO_DIR} ${WAYLAND_CLIENT_INCLUDE_DIRS} ${PIPEWIRE_INCLUDE_DIRS} ${SPA_INCLUDE_DIRS})
+  target_link_libraries(weft_record PRIVATE ${WAYLAND_CLIENT_LIBRARIES} ${PIPEWIRE_LIBRARIES} pthread)
+endif()
 
 # (2.6.27) a scene with the wallpaper's video behind it, as each eye sees it, without a window (tools/test_saver_backdrop.sh): built on
 # request, `ninja test_saver_backdrop`. The screen saver's own pass on a device made by VkDev with no surface

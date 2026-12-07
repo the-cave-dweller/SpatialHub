@@ -1,7 +1,8 @@
 #version 450
 /* Weft, pass 7 (once per generated frame, the only one at the frame's full size): the generated frame.
    Each real frame is read where the pass before says its part of the picture is, and the two are mixed by how near in time
-   each one is and by whether it sees that part at all. Where the flow is not trusted, a plain blend of the two frames. */
+   each one is and by whether it sees that part at all. Where the flow is not trusted, a plain blend of the two frames; across
+   a cut, the nearer of them. */
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D framePrev;
 layout(set = 0, binding = 1) uniform sampler2D frameNew;
@@ -20,14 +21,16 @@ void main() {
   const vec2 uv = (vec2(at) + 0.5) / vec2(pc.size);
   const float t = pc.f.x;
   const vec4 o = textureLod(offsets, uv, 0.0);
-  const vec3 w = textureLod(weights, uv, 0.0).rgb;
+  const vec4 w = textureLod(weights, uv, 0.0);
   const float a = (1.0 - t) * w.r, b = t * w.g;
   vec4 colour = vec4(0.0);
   const float trust = (a + b) > 1e-3 ? w.b : 0.0;
   if (trust > 0.004)
     colour = (a * textureLod(framePrev, uv + o.xy, 0.0) + b * textureLod(frameNew, uv + o.zw, 0.0)) / (a + b);
   if (trust < 0.996) {
-    const vec4 plain = mix(textureLod(framePrev, uv, 0.0), textureLod(frameNew, uv, 0.0), t);
+    /* (3.0.22) across a cut or a flash (pass 5b), the nearer real frame as it is: a blend of two scenes is a frame neither has */
+    const vec4 prev = textureLod(framePrev, uv, 0.0), next = textureLod(frameNew, uv, 0.0);
+    const vec4 plain = mix(mix(prev, next, t), t < 0.5 ? prev : next, 1.0 - w.a);
     colour = mix(plain, colour, trust);
   }
   imageStore(outFrame, at, colour);
