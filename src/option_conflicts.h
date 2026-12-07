@@ -38,7 +38,12 @@
        DISABLE_LSFGVK in the game's own variables): lsfg-vk never ran next to MAKO, only the line said nothing.
      `juego_tarjeta` ⟂ «Tarjeta de render»: since 2.6.12 integ::linea writes only the card of renderCard; an old value stays in
        the file, unapplied (shown as inactive, with a notice).
-     Legacy mode over the weave's fine numbers: while it is on, the viewer's aplicarAjuste moves only relief and support. */
+     Legacy mode over the weave's fine numbers: while it is on, the viewer's aplicarAjuste moves only relief and support.
+     (3.0.22) Ajustes › Offload (offload.h), each stage on the other card: none without a card besides the monitor's; Weft whole
+       there ⟂ ShaderBeam with more than one refresh per frame (vistaEn asks for each refresh's frame at that moment, and from the
+       other card it is a crossing away); the effects there need the viewer there (they draw on the viewer's picture and depth);
+       ShaderBeam kept on the output card ⟂ the viewer on the other one (ShaderBeam is the weave's last step: it runs where the
+       viewer weaves). */
 #pragma once
 
 #include <cstddef>
@@ -76,6 +81,13 @@ enum Opt : int {
   kOwnLsfgVk,         /* (3.0.6) lsfg-vk turned on by the game's own variables (ENABLE_LSFG=1, LSFG_PROCESS) and installed: not a choice here */
   kLegacyCard,        /* (3.0.6) a `juego_tarjeta` of before 2.6.12 in the game's settings: never applied since */
   kRenderCard,        /* (3.0.6) «Tarjeta de render»: always in force, it is what rules the game's card (integ::renderCard) */
+  kSecondCard,        /* (3.0.22) a card besides the monitor's: not a choice */
+  kOffViewer,         /* (3.0.22) Offload: the viewer whole on the other card */
+  kOffAnalysis,       /* (3.0.22) Offload: Weft's analysis on the other card */
+  kOffCompose,        /* (3.0.22) Offload: Weft whole (analysis and composition) on the other card */
+  kOffEffects,        /* (3.0.22) Offload: the effects on the other card */
+  kOffBeam,           /* (3.0.22) Offload: ShaderBeam on the other card */
+  kBeamOutput,        /* (3.0.22) Offload: ShaderBeam kept on the output card */
   kCount
 };
 
@@ -84,7 +96,8 @@ inline const char *nameOf(Opt o) {
   static const char *const kNames[kCount] = {"weft",           "mako-fg",      "lsfg",       "gamescope",   "hdr-gamescope", "neural-forge",
                                              "fps-display",    "layer",        "anticheat",  "neural-ours", "round-trip",    "extra-passes",
                                              "compare-model",  "faces",        "beam-multi", "weft-mailbox", "head-tracking", "head-motion",
-                                             "legacy",         "weave-tuning", "own-wsi",     "mako-loaded", "own-lsfgvk",  "legacy-card",   "render-card"};
+                                             "legacy",         "weave-tuning", "own-wsi",     "mako-loaded", "own-lsfgvk",  "legacy-card",   "render-card",
+                                             "second-card",    "off-viewer",   "off-analysis", "off-compose", "off-effects", "off-beam",     "beam-output"};
   return o >= 0 && o < kCount ? kNames[o] : "?";
 }
 
@@ -152,6 +165,23 @@ inline const std::vector<Rule> &rules() {
       /* (3.0.6, the coordinator's decision) legacy wins while on: vkview.cpp aplicarAjuste moves no number but relief and support */
       {"legacy-tuning", kOverrides, kWeaveTuning, kLegacy, kCount, false,
        OC_TR("El modo heredado está encendido: solo usa relieve y apoyo"), nullptr},
+      /* (3.0.22) Ajustes › Offload: nothing goes to another card without one */
+      {"offload-viewer-card", kNeeds, kOffViewer, kSecondCard, kCount, false, OC_TR("Una sola tarjeta: no hay otra a la que llevarlo"), nullptr},
+      {"offload-analysis-card", kNeeds, kOffAnalysis, kSecondCard, kCount, false, OC_TR("Una sola tarjeta: no hay otra a la que llevarlo"), nullptr},
+      {"offload-compose-card", kNeeds, kOffCompose, kSecondCard, kCount, false, OC_TR("Una sola tarjeta: no hay otra a la que llevarlo"), nullptr},
+      {"offload-effects-card", kNeeds, kOffEffects, kSecondCard, kCount, false, OC_TR("Una sola tarjeta: no hay otra a la que llevarlo"), nullptr},
+      {"offload-beam-card", kNeeds, kOffBeam, kSecondCard, kCount, false, OC_TR("Una sola tarjeta: no hay otra a la que llevarlo"), nullptr},
+      /* (3.0.22) vistaEn asks for each refresh's frame at its moment; from the other card it is a crossing away. The beam stays */
+      {"compose-beam", kExcludes, kOffCompose, kBeamMultiRefresh, kCount, false,
+       OC_TR("Weft entero en la otra tarjeta no funciona con ShaderBeam de varios refrescos: cada refresco necesita su cuadro al momento"),
+       OC_TR("Necesita Weft en la tarjeta de salida: con ShaderBeam, cada refresco necesita su cuadro al momento")},
+      /* (3.0.22) the effects draw on the viewer's picture with its depth map: they go where the viewer is */
+      {"effects-viewer", kNeeds, kOffEffects, kOffViewer, kCount, false,
+       OC_TR("Los efectos van donde se trama: elige antes «Visor completo» en la otra tarjeta"), nullptr},
+      /* (3.0.22) ShaderBeam is the weave's last step: it runs where the viewer weaves. The viewer's choice stays */
+      {"beam-output-viewer", kExcludes, kBeamOutput, kOffViewer, kCount, false,
+       OC_TR("ShaderBeam va donde se trama: con el visor en la otra tarjeta, va con él"),
+       OC_TR("Necesita ShaderBeam en «Automático» o en la otra tarjeta: ShaderBeam va donde se trama")},
   };
   return kRules;
 }
@@ -177,7 +207,7 @@ inline bool counts(const Rule &r, const State &s) { return r.context == kCount |
 /* can `want` be turned on (or chosen) now, with `s` as it is? Its own state in `s` does not matter */
 inline Verdict check(const State &s, Opt want) {
   Verdict v;
-  if (want == kAnticheat || want == kGamescope || want == kOwnWsi || want == kOwnLsfgVk || want == kRenderCard) return v;   /* not chosen here, or context only */
+  if (want == kAnticheat || want == kGamescope || want == kOwnWsi || want == kOwnLsfgVk || want == kRenderCard || want == kSecondCard) return v;   /* not chosen here, or context only */
   for (const Rule &r : rules()) {
     if (!counts(r, s)) continue;
     if (r.kind == kNeeds) {
@@ -213,7 +243,7 @@ inline std::vector<Clash> resolve(State &s) {
     }
     if (!s[r.a] || !s[r.b]) continue;
     const Opt kept = r.keepA ? r.a : r.b, gone = r.keepA ? r.b : r.a;
-    if (gone == kAnticheat || gone == kGamescope || gone == kRenderCard) continue;   /* never made inactive: they are not choices */
+    if (gone == kAnticheat || gone == kGamescope || gone == kRenderCard || gone == kSecondCard) continue;   /* never made inactive: they are not choices */
     out.push_back({&r, kept, gone});
     s.on[gone] = false;
     if (gone == kMakoFg) s.on[kLsfg] = false;   /* LSFG is MAKO's generation with another model */
@@ -232,7 +262,10 @@ inline const char *labelOf(Opt o) {
       OC_TR("Mailbox en Weft"),              OC_TR("Seguir la cabeza con la cámara"), OC_TR("El movimiento con la cabeza"),
       OC_TR("El modo heredado"),             OC_TR("Los números finos de la trama"),
       OC_TR("ENABLE_GAMESCOPE_WSI=1 del juego"), OC_TR("MAKO en el juego"),           OC_TR("lsfg-vk"),
-      OC_TR("La tarjeta guardada de antes"),  OC_TR("«Tarjeta de render»")};
+      OC_TR("La tarjeta guardada de antes"),  OC_TR("«Tarjeta de render»"),
+      OC_TR("Otra tarjeta"),                 OC_TR("El visor completo en la otra tarjeta"), OC_TR("El análisis de Weft en la otra tarjeta"),
+      OC_TR("Weft entero en la otra tarjeta"), OC_TR("Los efectos en la otra tarjeta"), OC_TR("ShaderBeam en la otra tarjeta"),
+      OC_TR("ShaderBeam en la tarjeta de salida")};
   return o >= 0 && o < kCount ? kLabels[o] : "";
 }
 

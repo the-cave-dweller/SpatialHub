@@ -66,6 +66,9 @@ public:
   bool hdrMetadata() const { return hdrMetadata_; }
   VkQueue queue() const { return queue_; }
   uint32_t queueFamily() const { return qFamily_; }
+  /* (3.0.22) a queue that only copies (the card's copy engines), and its family: VK_NULL_HANDLE and UINT32_MAX without one */
+  VkQueue copyQueue() const { return copyQueue_; }
+  uint32_t copyFamily() const { return copyFamily_; }
   const std::string &deviceName() const { return devName_; }
   /* (2.6.20) VK_EXT_external_memory_host is on: the alignment an address and a size must have to be taken as this card's
      memory; 0 = the card does not take ordinary memory by its address */
@@ -133,6 +136,8 @@ private:
   VkDeviceSize hostPointerAlign_ = 0;
   VkQueue queue_ = VK_NULL_HANDLE;
   uint32_t qFamily_ = 0;
+  VkQueue copyQueue_ = VK_NULL_HANDLE;
+  uint32_t copyFamily_ = UINT32_MAX;
   std::string prioridad_ = "normal", prioridadNota_;
   VkCommandPool cmdPool_ = VK_NULL_HANDLE;
   VkSampler sampler_ = VK_NULL_HANDLE;

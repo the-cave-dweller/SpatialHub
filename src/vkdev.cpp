@@ -261,10 +261,26 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
   if (std::getenv("ODYSSEYVK_HDR10") && has("VK_EXT_hdr_metadata")) names.push_back("VK_EXT_hdr_metadata"), hdrMetadata_ = true;
 
   float prio = 1.0f;
-  VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+  VkDeviceQueueCreateInfo qcis[2] = {{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}, {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}};
+  VkDeviceQueueCreateInfo &qci = qcis[0];
   qci.queueFamilyIndex = qFamily_;
   qci.queueCount = 1;
   qci.pQueuePriorities = &prio;
+  /* (3.0.22) a queue of a family that only copies, where the card has one: its copy engines, which run beside the drawing.
+     Frames crossing to another card go through it (weft_compose.h) so that their read-back and upload do not take turns with
+     the drawing on the card's main engine. Without one, everything stays on the main queue */
+  copyFamily_ = UINT32_MAX;
+  {
+    uint32_t nf = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(phys_, &nf, nullptr);
+    std::vector<VkQueueFamilyProperties> fam(nf);
+    vkGetPhysicalDeviceQueueFamilyProperties(phys_, &nf, fam.data());
+    for (uint32_t i = 0; i < nf && copyFamily_ == UINT32_MAX; i++)
+      if (i != qFamily_ && (fam[i].queueFlags & VK_QUEUE_TRANSFER_BIT) && !(fam[i].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) &&
+          fam[i].queueCount > 0)
+        copyFamily_ = i;
+  }
+  qcis[1].queueFamilyIndex = copyFamily_, qcis[1].queueCount = 1, qcis[1].pQueuePriorities = &prio;
 
   /* Dynamic rendering is needed (drawing without a render pass), which in Vulkan 1.3 is an optional feature that has to be
      requested explicitly. */
@@ -370,8 +386,8 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
                         : (has("VK_EXT_global_priority") ? "VK_EXT_global_priority" : nullptr);
   VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
   di.pNext = &f13;
-  di.queueCreateInfoCount = 1;
-  di.pQueueCreateInfos = &qci;
+  di.queueCreateInfoCount = copyFamily_ == UINT32_MAX ? 1 : 2;
+  di.pQueueCreateInfos = qcis;
   VkResult rDev = VK_ERROR_INITIALIZATION_FAILED;
   if ((quiereAlta || quiereTR) && extPrio) {
     std::vector<const char *> conPrio = names;
@@ -434,6 +450,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     return false;
   }
   vkGetDeviceQueue(device_, qFamily_, 0, &queue_);
+  if (copyFamily_ != UINT32_MAX) vkGetDeviceQueue(device_, copyFamily_, 0, &copyQueue_);
 
   VkCommandPoolCreateInfo cpi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   cpi.queueFamilyIndex = qFamily_;
@@ -473,7 +490,7 @@ void VkDev::destroy() {
   device_ = VK_NULL_HANDLE;
   inst_ = VK_NULL_HANDLE;
   phys_ = VK_NULL_HANDLE;
-  queue_ = VK_NULL_HANDLE;
+  queue_ = VK_NULL_HANDLE, copyQueue_ = VK_NULL_HANDLE, copyFamily_ = UINT32_MAX;
   sampler_ = VK_NULL_HANDLE;
   descPool_ = VK_NULL_HANDLE;
   cmdPool_ = VK_NULL_HANDLE;

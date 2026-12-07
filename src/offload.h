@@ -10,7 +10,8 @@
    Since 2.6.12 the game is always sent to the card that shows it, so the first two are normally the same card and the
    opposite one is the card with nothing to do. Without one there is nothing to choose, and nothing is shown.
 
-   The two options, each kept for its monitor (pantallas::keyOf) in ~/.config/spatialhub/offload, both off as they come:
+   (3.0.22: each stage has a row of its own now, see «every stage, on either card» below; what follows is how the two first
+   options came to be.) The two options, each kept for its monitor (pantallas::keyOf) in ~/.config/spatialhub/offload, both off as they came:
 
      weft   Weft's ANALYSIS on the opposite card (weft_remote.h). The display card makes the newest frame's luminance at the
             analysis size (it has the frame; about 1 MB at any frame size), which crosses once; the opposite card builds the
@@ -70,6 +71,7 @@ struct Card {
   int width = 0;          /* the lanes negotiated (current_link_width, at most the slot's); 0 = not known */
   double nowGts = 0.0;    /* current_link_speed as read now, in GT/s (it drops at rest); 0 = not read */
   bool dedicated = true;  /* not the processor's */
+  int busy = -1;          /* (3.0.22) how busy it is now, in %, where the driver says it (NVML, amdgpu); -1 = not known */
 };
 
 /* ---- the link ---- */
@@ -194,13 +196,72 @@ inline std::string drawingCard(const std::vector<Card> &cards, const std::string
   return displayPci;
 }
 
-/* ---- what was chosen, a line per monitor: «SAM-7861-305a4634 beam=no weft=si» ---- */
+/* ---- (3.0.22) every stage, on either card ----
+   Rodolfo, 7 Dec 2026: «debe haber una opción para la otra tarjeta por si conectamos el monitor a la misma, en todo offload»,
+   and then «o sea, si esta es render card y la otra tiene el output» and «así no regresa los frames». Each stage of the viewer
+   has its own row, and each row three choices, named by the card's ROLE so that they mean the same whichever card the monitor
+   hangs from:
+     auto     «Automático»: what this file decides (decide, below), shown with its reason;
+     output   «Tarjeta de salida»: the card the monitor hangs from, which presents;
+     other    the card that is NOT the output one: «Tarjeta de render» when the games are drawn there (render ≠ output), «Otra
+              tarjeta» when the monitor hangs from the render card (Rodolfo's computer today: the Odyssey and the games on the
+              RTX 4090, the RTX 5080 idle).
+   The stages:
+     viewer    the viewer's whole Vulkan device (the weave, ShaderBeam, the effects and Weft whole with it). On the other card,
+               each real frame crosses there and each finished picture crosses back once per REFRESH. Before 3.0.22 only
+               ShaderBeam's switch moved it; now it is a row of its own;
+     analysis  Weft's analysis (weft_remote.h): luminance out, flow back, once per real frame;
+     compose   Weft whole (weft_compose.h): the real frame goes, the analysis and the generated frames are made there, and only
+               the generated frames that will be PRESENTED come back, at most one per refresh (in Mailbox the newest; the
+               ones Mailbox would drop are never made nor carried). It carries the analysis with it;
+     effects   the ReShade chain. It runs where the weave is (the depth map and the picture it draws on are the viewer's), so
+               on the other card it goes with the viewer;
+     beam      ShaderBeam, the last step of the weave on every refresh: it is the picture itself, so it runs where the viewer
+               runs, and choosing it on the other card moves the viewer there (what «ShaderBeam: el visor en la otra
+               tarjeta» did since 2.6.20).
+   Automatic, render ≠ output: ONE WAY. The game draws on the render card, each real frame crosses once to the output card,
+   and everything else (the viewer, Weft whole, the effects, ShaderBeam, the neural rendering «la muestra ella») runs there:
+   nothing ever comes back. It is the recommended arrangement. Any «Tarjeta de render» choice sends frames back to the card
+   that drew them and is marked as costlier, with its figures.
+   Automatic, render = output (one card draws and shows): the viewer stays (moving it costs a picture per refresh across the
+   link); Weft's analysis goes to the other card when its link is not narrow and that card is not busy; Weft whole goes when the
+   frames it carries fit in the links, the card that draws is saturated and the other one is not. Otherwise each stays.
+   Pure: tools/prueba_offload.cpp. */
+enum Where { kAuto = 0, kOutput = 1, kOther = 2 };
+enum Stage { kViewer = 0, kAnalysis, kCompose, kEffects, kBeam, kStages };
+inline const char *stageWord(int s) {
+  static const char *const k[kStages] = {"viewer", "analysis", "compose", "effects", "beam"};
+  return s >= 0 && s < kStages ? k[s] : "?";
+}
+inline const char *whereWord(Where w) { return w == kOutput ? "output" : w == kOther ? "other" : "auto"; }
+/* «si» and «no» are the words of before 3.0.22 (weft=si, beam=si): on the other card, or as it comes */
+inline Where whereOf(const std::string &v) {
+  if (v == "other" || v == "si") return kOther;
+  if (v == "output") return kOutput;
+  return kAuto;
+}
+
+/* ---- what was chosen, a line per monitor: «SAM-7861-305a4634 viewer=auto analysis=other compose=auto effects=auto beam=auto» ---- */
 struct Choice {
-  bool beam = false, weft = false;
+  Where at[kStages] = {kAuto, kAuto, kAuto, kAuto, kAuto};
   /* (3.0) our neural rendering's card (neural_offload.h): auto · game · roundtrip · second, «auto» when the line says nothing */
   std::string neural = "auto";
-  bool operator==(const Choice &o) const { return beam == o.beam && weft == o.weft && neural == o.neural; }
+  Where operator[](Stage s) const { return at[s]; }
+  Choice &set(Stage s, Where w) {
+    at[s] = w;
+    return *this;
+  }
+  bool operator==(const Choice &o) const {
+    for (int s = 0; s < kStages; s++)
+      if (at[s] != o.at[s]) return false;
+    return neural == o.neural;
+  }
   bool operator!=(const Choice &o) const { return !(*this == o); }
+  bool any(Where w) const {
+    for (Where x : at)
+      if (x == w) return true;
+    return false;
+  }
 };
 inline std::string path() { return rutaConfigOdyssey("offload"); }
 inline std::map<std::string, Choice> told() {
@@ -213,9 +274,14 @@ inline std::map<std::string, Choice> told() {
     if (!(in >> key)) continue;
     Choice c;
     while (in >> word) {
-      if (word == "beam=si") c.beam = true;
-      else if (word == "weft=si") c.weft = true;
-      else if (word.rfind("neural=", 0) == 0) c.neural = word.substr(7);
+      const size_t eq = word.find('=');
+      if (eq == std::string::npos) continue;
+      const std::string k = word.substr(0, eq), v = word.substr(eq + 1);
+      if (k == "neural") c.neural = v;
+      else if (k == "weft") c.at[kAnalysis] = whereOf(v);   /* before 3.0.22: Weft's analysis */
+      else
+        for (int s = 0; s < kStages; s++)
+          if (k == stageWord(s)) c.at[s] = whereOf(v);
     }
     out[key] = c;
   }
@@ -235,12 +301,15 @@ inline bool tell(const std::string &key, const Choice &choice) {
   std::filesystem::create_directories(std::filesystem::path(file).parent_path(), ec);
   {
     std::ofstream f(fresh, std::ios::trunc);
-    f << "# Offload (Ajustes): what the viewer does on the card opposite to the one that draws, for each monitor.\n"
-         "# beam: the viewer whole (the weave and ShaderBeam) there · weft: Weft's analysis there. si | no\n"
+    f << "# Offload (Ajustes): which card runs each stage of the viewer, for each monitor. auto | output | other\n"
+         "# output: the card the monitor hangs from · other: the one that is not (the render card when the games are drawn there)\n"
+         "# viewer: the viewer whole · analysis: Weft's analysis · compose: Weft whole · effects: ReShade · beam: ShaderBeam\n"
          "# neural: which card runs SpatialHub's own neural rendering. auto | game | roundtrip | second\n";
-    for (const auto &one : all)
-      f << one.first << " beam=" << (one.second.beam ? "si" : "no") << " weft=" << (one.second.weft ? "si" : "no")
-        << (one.second.neural == "auto" || one.second.neural.empty() ? std::string() : " neural=" + one.second.neural) << "\n";
+    for (const auto &one : all) {
+      f << one.first;
+      for (int s = 0; s < kStages; s++) f << " " << stageWord(s) << "=" << whereWord(one.second.at[s]);
+      f << (one.second.neural == "auto" || one.second.neural.empty() ? std::string() : " neural=" + one.second.neural) << "\n";
+    }
     f.flush();
     if (!f) return false;
   }
@@ -248,39 +317,245 @@ inline bool tell(const std::string &key, const Choice &choice) {
   return !ec;
 }
 
-/* ---- what comes of it ---- */
+/* ---- the cards' roles ---- */
+struct Layout {
+  bool known = false;    /* the monitor's card is known */
+  bool second = false;   /* there is a card besides the output one */
+  bool split = false;    /* the games are drawn on a card that is not the output one */
+  Card output, render, other;   /* `other`: the card that is not the output one (the render card when split) */
+};
+inline Layout layoutOf(const std::vector<Card> &cards, const std::string &renderPci, const std::string &outputPci) {
+  Layout l;
+  const Card *out = byPci(cards, outputPci);
+  if (!out) return l;
+  l.known = true, l.output = *out;
+  const Card *ren = byPci(cards, renderPci);
+  l.render = ren && ren->dedicated ? *ren : *out;
+  l.split = l.render.pci != l.output.pci;
+  const Card *o = l.split ? &l.render : opposite(cards, outputPci);
+  if (o) l.second = true, l.other = *o;
+  return l;
+}
+
+/* ---- what is being shown: the figures are worked out for it ---- */
+struct Load {
+  int w = 3840, h = 2160;
+  double hz = 165.0;      /* the panel's refresh */
+  double fps = 60.0;      /* real frames a second */
+  int mult = 2;           /* Weft's multiplier: so many frames shown for each real one */
+  bool mailbox = false;   /* Weft presents in Mailbox */
+  bool weft = true, effects = false, beam = false;   /* on for this monitor */
+  bool beamApplies = false;   /* ShaderBeam is for this kind of screen */
+};
+/* frames shown a second, and of them the generated ones (what Weft whole sends back: the real ones are here already) */
+inline double presentedPerSecond(const Load &l) {
+  const double made = l.weft ? l.fps * std::max(1, l.mult) : l.fps;
+  return std::max(0.0, std::min(l.hz, made));
+}
+inline double generatedBackPerSecond(const Load &l) {
+  if (!l.weft || l.mult < 2) return 0.0;
+  return presentedPerSecond(l) * (double)(l.mult - 1) / (double)l.mult;
+}
+/* the generated frames Weft composes a second where it composes them all: in Mailbox every one of the batch, shown or not */
+inline double composedPerSecond(const Load &l) { return l.weft && l.mult > 1 ? l.fps * (double)(l.mult - 1) : 0.0; }
+
+/* ---- what Automatic and the choices come to ---- */
+enum Reason {
+  kNoReason = 0,
+  kChosen,            /* chosen in its row */
+  kOneCard,           /* there is no other card */
+  kOneWay,            /* render ≠ output: everything on the output card, nothing comes back */
+  kPicturePerRefresh, /* the viewer stays: elsewhere a picture per refresh would cross */
+  kNarrowLink,        /* a link on the way is x4 or narrower */
+  kLinkFull,          /* what it carries would take too much of a link */
+  kRenderIdle,        /* the card that draws is not saturated: nothing to win */
+  kOtherBusy,         /* the other card is busy itself */
+  kFits,              /* it fits: it goes */
+  kWithViewer,        /* it goes where the viewer is */
+  kNeedsViewer,       /* it can only go with the viewer, which stays */
+  kWithCompose,       /* Weft's analysis goes with its composition */
+  kOff                /* the thing is off for this monitor */
+};
+struct Decision {
+  Where at[kStages] = {kOutput, kOutput, kOutput, kOutput, kOutput};   /* never kAuto */
+  bool automatic[kStages] = {true, true, true, true, true};
+  Reason why[kStages] = {};
+  bool roundTrip = false;   /* something goes back to the card that drew it */
+  Where operator[](Stage s) const { return at[s]; }
+};
+
+/* bytes a second a card's link takes one way, as measured with the plugin's tests/offload_bench (neural_offload.h): 84 % of the
+   raw rate down (to the card) and 81 % up. `lanes` > 0: that many lanes instead of the card's own */
+inline double rawRate(int gen, int width) {
+  static const double kGts[] = {0.0, 2.5, 5.0, 8.0, 16.0, 32.0, 64.0};
+  if (gen < 1 || gen > 6 || width < 1) return 0.0;
+  const double code = gen <= 2 ? 0.8 : 128.0 / 130.0;
+  return kGts[gen] * 1e9 * (double)width * code / 8.0;
+}
+inline double downRate(const Card &c, int lanes = 0) { return rawRate(c.gen, lanes > 0 ? lanes : c.width) * 0.84; }
+inline double upRate(const Card &c, int lanes = 0) { return rawRate(c.gen, lanes > 0 ? lanes : c.width) * 0.81; }
+
+/* what crosses, in bytes and whole frames a second, from the output card to the other one and back */
+struct Traffic {
+  double toOther = 0.0, toOutput = 0.0;           /* bytes a second */
+  double framesToOther = 0.0, framesToOutput = 0.0;   /* whole frames a second (the luminance and the flow are not frames) */
+  double outputShare = 0.0, otherShare = 0.0;     /* of each card's link, the busier way (1 = all of it); 0 = not known */
+  double outputShare8 = 0.0, otherShare8 = 0.0;   /* the same with both cards at x8 */
+  double pictureMs = 0.0;   /* one whole frame from one card to the other (its read-back and its upload) */
+  bool any() const { return toOther > 0.0 || toOutput > 0.0; }
+};
+inline Traffic trafficOf(const Layout &l, const Decision &d, const Load &load) {
+  Traffic t;
+  if (!l.second) return t;
+  const double frame = (double)load.w * (double)load.h * 4.0;
+  const bool viewerAway = d[kViewer] == kOther;
+  if (l.split) t.framesToOutput += load.fps;   /* the game's frame, from the card that draws to the one that shows: always */
+  if (viewerAway) {
+    t.framesToOther += load.fps;                 /* the capture, to the viewer */
+    t.framesToOutput += load.hz;                   /* a picture each refresh: the output card presents every one */
+  } else if (d[kCompose] == kOther && load.weft) {
+    t.framesToOther += load.fps;
+    t.framesToOutput += generatedBackPerSecond(load);
+  } else if (d[kAnalysis] == kOther && load.weft) {
+    t.toOther += load.fps * weftBytesOut(load.w, load.h);
+    t.toOutput += load.fps * weftBytesBack(load.w, load.h);
+  }
+  t.toOther += t.framesToOther * frame, t.toOutput += t.framesToOutput * frame;
+  const auto share = [&](const Card &c, double down, double up, int lanes) {
+    const double dr = downRate(c, lanes), ur = upRate(c, lanes);
+    if (dr <= 0.0 || ur <= 0.0) return 0.0;
+    return std::max(down / dr, up / ur);
+  };
+  t.outputShare = share(l.output, t.toOutput, t.toOther, 0), t.otherShare = share(l.other, t.toOther, t.toOutput, 0);
+  t.outputShare8 = share(l.output, t.toOutput, t.toOther, 8), t.otherShare8 = share(l.other, t.toOther, t.toOutput, 8);
+  const double a = upRate(l.other) > 0.0 && downRate(l.output) > 0.0 ? frame / upRate(l.other) + frame / downRate(l.output) : 0.0;
+  t.pictureMs = a * 1000.0;
+  return t;
+}
+
+/* Which card runs each stage. ShaderBeam chosen on the other card moves the viewer there only while it is on and for this screen
+   (load.beam, load.beamApplies), as since 2.6.20 */
+inline Decision decide(const Layout &l, const Choice &c, const Load &load) {
+  Decision d;
+  for (int s = 0; s < kStages; s++) d.automatic[s] = c.at[s] == kAuto, d.why[s] = kNoReason;
+  if (!l.second) {
+    for (int s = 0; s < kStages; s++) d.at[s] = kOutput, d.why[s] = kOneCard;
+    return d;
+  }
+  /* the viewer: chosen, or moved by ShaderBeam chosen there while it is on; Automatic keeps it on the output card */
+  const bool beamMoves = c[kBeam] == kOther && load.beam && load.beamApplies;
+  if (c[kViewer] == kOther || beamMoves) d.at[kViewer] = kOther, d.why[kViewer] = kChosen;
+  else d.at[kViewer] = kOutput, d.why[kViewer] = c[kViewer] == kOutput ? kChosen : l.split ? kOneWay : kPicturePerRefresh;
+  if (d[kViewer] == kOther) {
+    for (int s = kAnalysis; s < kStages; s++) d.at[s] = kOther, d.why[s] = kWithViewer;
+    d.roundTrip = true;
+    return d;
+  }
+  /* the viewer on the output card: ShaderBeam and the effects are with it */
+  d.at[kBeam] = kOutput, d.why[kBeam] = c[kBeam] == kOther ? (load.beam && load.beamApplies ? kWithViewer : kOff) : c[kBeam] == kOutput ? kChosen : kWithViewer;
+  d.at[kEffects] = kOutput, d.why[kEffects] = c[kEffects] == kOther ? kNeedsViewer : c[kEffects] == kOutput ? kChosen : kWithViewer;
+  /* Weft whole, and its analysis */
+  const Traffic whole = [&] {
+    Decision w = d;
+    w.at[kCompose] = w.at[kAnalysis] = kOther;
+    return trafficOf(l, w, load);
+  }();
+  const double refreshMs = load.hz > 0.0 ? 1000.0 / load.hz : 16.7;
+  if (c[kCompose] == kOther) {
+    d.at[kCompose] = kOther, d.why[kCompose] = kChosen;
+  } else if (c[kCompose] == kOutput) {
+    d.at[kCompose] = kOutput, d.why[kCompose] = kChosen;
+  } else if (l.split) {
+    d.at[kCompose] = kOutput, d.why[kCompose] = kOneWay;
+  } else if (!load.weft) {
+    d.at[kCompose] = kOutput, d.why[kCompose] = kOff;
+  } else if (narrow(l.other) || narrow(l.output)) {
+    d.at[kCompose] = kOutput, d.why[kCompose] = kNarrowLink;
+  } else if (whole.outputShare > 0.6 || whole.otherShare > 0.6 || whole.outputShare == 0.0 || whole.pictureMs > refreshMs * 0.5) {
+    d.at[kCompose] = kOutput, d.why[kCompose] = kLinkFull;
+  } else if (l.other.busy >= 60) {
+    d.at[kCompose] = kOutput, d.why[kCompose] = kOtherBusy;
+  } else if (l.output.busy < 85) {   /* not known (-1) counts as not saturated: nothing is sent on a guess */
+    d.at[kCompose] = kOutput, d.why[kCompose] = kRenderIdle;
+  } else {
+    d.at[kCompose] = kOther, d.why[kCompose] = kFits;
+  }
+  if (d[kCompose] == kOther) {
+    d.at[kAnalysis] = kOther, d.why[kAnalysis] = kWithCompose;
+  } else if (c[kAnalysis] != kAuto) {
+    d.at[kAnalysis] = c[kAnalysis], d.why[kAnalysis] = kChosen;
+  } else if (l.split) {
+    d.at[kAnalysis] = kOutput, d.why[kAnalysis] = kOneWay;
+  } else if (!load.weft) {
+    d.at[kAnalysis] = kOutput, d.why[kAnalysis] = kOff;
+  } else if (narrow(l.other) || narrow(l.output)) {
+    d.at[kAnalysis] = kOutput, d.why[kAnalysis] = kNarrowLink;
+  } else if (l.other.busy >= 60) {
+    d.at[kAnalysis] = kOutput, d.why[kAnalysis] = kOtherBusy;
+  } else if (l.output.busy >= 0 && l.output.busy < 70) {
+    d.at[kAnalysis] = kOutput, d.why[kAnalysis] = kRenderIdle;
+  } else {
+    d.at[kAnalysis] = kOther, d.why[kAnalysis] = kFits;
+  }
+  d.roundTrip = d[kAnalysis] == kOther || d[kCompose] == kOther;
+  return d;
+}
+/* the figures of one row on the other card, everything else on the output card: what that row alone would add */
+inline Traffic rowTraffic(const Layout &l, Stage s, const Load &load) {
+  Decision d;
+  d.at[s] = kOther;
+  if (s == kCompose) d.at[kAnalysis] = kOther;
+  if (s == kEffects || s == kBeam) d.at[kViewer] = kOther;   /* they go with the viewer */
+  if (d[kViewer] == kOther)
+    for (int k = kAnalysis; k < kStages; k++) d.at[k] = kOther;
+  return trafficOf(l, d, load);
+}
+/* the arrangement with nothing on the other card: in a split layout, the one-way crossing that is there anyway */
+inline Traffic baseTraffic(const Layout &l, const Load &load) { return trafficOf(l, Decision{}, load); }
+
+/* (3.0.22) Which generated frames of a batch will be SHOWN, so that Weft whole on the other card composes and carries back only
+   those. `dues`: when each slot of the batch is due (fgpacing::plan: the generated ones, then the real one that closes it).
+   The first generated one is shown at once; after it, the next one due at least a refresh later, and so on: at most one per
+   refresh. Where the refreshes fall is not known here, so this is what Mailbox shows on average (the newest of each
+   refresh) and what FIFO or just in time present. 0 refresh: all of them */
+inline std::vector<int> keptSlots(const std::vector<double> &dues, double refreshSeconds) {
+  std::vector<int> kept;
+  if (dues.size() < 2) return kept;
+  for (int i = 0; i + 1 < (int)dues.size(); i++)
+    if (kept.empty() || refreshSeconds <= 0.0 || dues[(size_t)i] - dues[(size_t)kept.back()] >= refreshSeconds * 0.95) kept.push_back(i);
+  return kept;
+}
+
+/* ---- what the viewer does with it (vkview.cpp) ---- */
 struct Plan {
-  bool second = false;        /* there is a card opposite to the one that draws */
+  bool second = false;        /* there is a card besides the output one */
   Card card;                  /* that card */
-  bool already = false;       /* the monitor hangs from it: the viewer is there without moving anything */
-  bool viewerMoves = false;   /* beam: the viewer opens its device there (looked at when the viewer starts) */
-  bool weftRemote = false;    /* weft: its analysis there, through a second device of the viewer's */
-  /* something goes there and a link on its way is x4 or narrower: the opposite card's or the display card's own (what
-     crosses goes through both). `slow` is the card with that link */
+  bool already = false;       /* the games are drawn on the other card: the viewer is on the output one, as it is */
+  bool viewerMoves = false;   /* the viewer opens its device on the other card (looked at when the viewer starts) */
+  bool weftRemote = false;    /* Weft's analysis there, through a second device of the viewer's */
+  bool weftCompose = false;   /* (3.0.22) Weft whole there: the generated frames come back */
+  /* something goes there and a link on its way is x4 or narrower: `slow` is the card with that link */
   bool warn = false;
   Card slow;
-  /* the card the viewer's device goes on */
-  std::string viewerPci;
+  std::string viewerPci;      /* the card the viewer's device goes on */
+  Decision decision;
 };
-/* `drawingPci`: the card that draws what is under the viewer · `displayPci`: the one this monitor hangs from · `beamApplies`:
-   ShaderBeam is for this monitor (a real CRT has its own beam) */
+/* `drawingPci`: the card that draws what is under the viewer · `displayPci`: the one this monitor hangs from */
 inline Plan plan(const std::vector<Card> &cards, const std::string &drawingPci, const std::string &displayPci, const Choice &choice,
-                 bool beamApplies) {
+                 const Load &load) {
   Plan p;
   p.viewerPci = displayPci;
-  const Card *other = opposite(cards, drawingPci);
-  if (!other) return p;
-  p.second = true, p.card = *other;
-  p.already = !displayPci.empty() && other->pci == displayPci;
-  if (p.already) return p;   /* everything of the viewer is on the opposite card as it is */
-  p.viewerMoves = choice.beam && beamApplies;
-  if (p.viewerMoves) p.viewerPci = other->pci;
-  /* with the viewer there, Weft is there whole: nothing of it is left to send */
-  p.weftRemote = choice.weft && !p.viewerMoves;
-  if (p.viewerMoves || p.weftRemote) {
-    const Card *display = byPci(cards, displayPci);
-    if (narrow(*other)) p.warn = true, p.slow = *other;
-    else if (display && narrow(*display)) p.warn = true, p.slow = *display;
+  const Layout l = layoutOf(cards, drawingPci, displayPci);
+  if (!l.second) return p;
+  p.second = true, p.card = l.other, p.already = l.split;
+  p.decision = decide(l, choice, load);
+  p.viewerMoves = p.decision[kViewer] == kOther;
+  if (p.viewerMoves) p.viewerPci = l.other.pci;
+  p.weftCompose = !p.viewerMoves && p.decision[kCompose] == kOther;
+  p.weftRemote = !p.viewerMoves && !p.weftCompose && p.decision[kAnalysis] == kOther;
+  if (p.viewerMoves || p.weftRemote || p.weftCompose) {
+    if (narrow(l.other)) p.warn = true, p.slow = l.other;
+    else if (narrow(l.output)) p.warn = true, p.slow = l.output;
   }
   return p;
 }
