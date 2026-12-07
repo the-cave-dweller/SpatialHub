@@ -42,6 +42,7 @@
 #include "weft_migration.h"
 #include "game_copies.h"
 #include "report_capture.h"   /* (3.0.14) the game capture of a bug report */
+#include "../capa/feature_guard.h"   /* (3.0.24) Smoke: its per-game memory */
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
@@ -182,6 +183,9 @@ Usage: spatialhub COMMAND [OPTIONS]
                                   is built in and is every game's default ("Automatic")
   plugin [list|enable ID|disable ID|remove ID [--settings]|essentials|path]
                                   List and manage plugins and the models a new user needs
+  smoke [list|on APPID [FEATURE]|keep APPID [FEATURE]]
+                                  List what Smoke reduced or switched off in a game because
+                                  it slowed it, hand it back, or keep it whole in that game
 
 Display and viewer diagnostics:
 
@@ -3198,6 +3202,10 @@ static int cmdJuego(int argc, char **argv) {
     double ultima = -10.0;
     int st = 0;
     bool handed = !g_neuralStartsOurs;
+    /* (3.0.24) Smoke, the layer's crash monitor (capa/feature_guard.h) writes what it switches off in this game; one notice for each */
+    const long guardSince = (long)::time(nullptr) - 5;
+    std::set<std::string> guardTold;
+    double guardLook = 0.0;
     for (;;) {
       const pid_t r = ::waitpid(p, &st, WNOHANG);
       if (r == p || (r < 0 && errno != EINTR)) break;
@@ -3218,6 +3226,25 @@ static int cmdJuego(int argc, char **argv) {
                      appid.c_str(), copiesExe.c_str(), copy);
       if (conNf && t - ultima >= 2.0) ultima = t, nombresDelJuego(appid, nombres);
       reportcapture::answerThreadRequest((long)::getpid());   /* (3.0.14) a bug report asks where the game's threads wait */
+      if (!appid.empty() && t - guardLook >= 2.0) {
+        guardLook = t;
+        for (const fguard::Record &r : fguard::readStore(fguard::storePath())) {
+          if (r.app != appid || r.level == "kept" || r.when < guardSince || !guardTold.insert(r.feature + " " + r.level).second) continue;
+          const bool reduced = r.level == "reduced";
+          std::fprintf(stderr, "[spatialhub] Game %s: Smoke %s %s because it slowed the game (%s); `spatialhub smoke on %s %s` gives it back\n",
+                       appid.c_str(), reduced ? "reduced" : "switched off", r.feature.c_str(), r.why.c_str(), appid.c_str(), r.feature.c_str());
+          const std::string what = r.feature == "depth-copy" ? idioma::tr("la profundidad del juego")
+                                   : r.feature == "hud-mask" ? idioma::tr("la máscara del HUD")
+                                                             : idioma::tr("el renderizado neuronal");
+          /* (3.0.24) the depth says which step the 3D is at: reduced (fewer copies of the game's) or estimated (the network) */
+          const std::string title = r.feature == "depth-copy"
+                                        ? (reduced ? idioma::tr("Smoke (monitor anticrasheo) usa profundidad reducida en este juego porque la completa lo frenaba")
+                                                   : idioma::tr("Smoke (monitor anticrasheo) usa profundidad estimada en este juego porque la del juego lo frenaba"))
+                                        : (reduced ? idioma::trf("Smoke (monitor anticrasheo) redujo {} en este juego porque lo frenaba", {what})
+                                                   : idioma::trf("Smoke (monitor anticrasheo) apagó {} en este juego porque lo frenaba", {what}));
+          avisoPropio(title, {idioma::trf("Se puede volver a encender con «spatialhub smoke on {} {}».", {appid, r.feature})}, 12);
+        }
+      }
       if (nfRule > 0.0 && monotonicSeconds() - nfRule >= nfapp::kRuleSeconds) dropNfRule();
       ::usleep(500000);
     }
@@ -5199,6 +5226,54 @@ static const char *pluginInstallName(plugins::Install i) {
 /* (3.0.14) `spatialhub report capture [--pid PID] [--out FILE]`: what a frozen or broken game looks like, into one text file for a bug
    report (report_capture.h). It reads only and sends nothing: it prints where the file is and the size of each section. A desktop
    shortcut can run it while a game is frozen */
+/* (3.0.24) `spatialhub smoke`: what Smoke, the layer's crash monitor (capa/feature_guard.h) switched off in each game, and turning it back on */
+static int cmdGuard(int argc, char **argv) {
+  const std::string what = argc > 0 ? argv[0] : "list";
+  const std::string path = fguard::storePath();
+  if (what == "list") {
+    const std::vector<fguard::Record> recs = fguard::readStore(path);
+    if (recs.empty()) {
+      std::printf("Smoke has reduced or switched nothing off (%s)\n", path.c_str());
+      return 0;
+    }
+    for (const fguard::Record &r : recs) {
+      char when[32] = "?";
+      const time_t w = (time_t)r.when;
+      std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", std::localtime(&w));
+      std::printf("%-10s %-12s %s since %s (SpatialHub %s): %s\n", r.app.c_str(), r.feature.c_str(), r.level.c_str(), when, r.version.c_str(),
+                  r.why.c_str());
+    }
+    std::printf("`spatialhub smoke on APPID [FEATURE]` hands it back, `spatialhub smoke keep APPID [FEATURE]` keeps it whole (features: depth-copy, hud-mask, neural-hook)\n");
+    return 0;
+  }
+  if (what == "keep" && argc >= 2) {   /* the user's override: full feature in that game whatever it costs */
+    const std::string feature = argc >= 3 ? argv[2] : "depth-copy";
+    if (fguard::featureOf(feature) < 0) {
+      std::fprintf(stderr, "unknown feature %s (depth-copy, hud-mask, neural-hook)\n", feature.c_str());
+      return 2;
+    }
+    fguard::Record r{argv[1], feature, ODYSSEYVK_VERSION, "kept whole by the user", (long)::time(nullptr)};
+    r.level = "kept";
+    if (!fguard::remember(path, r)) return 1;
+    std::printf("Game %s: Smoke leaves %s whole from its next start, even if it slows the game (`spatialhub smoke on %s %s` hands it back to Smoke)\n",
+                argv[1], feature.c_str(), argv[1], feature.c_str());
+    return 0;
+  }
+  if (what == "on" && argc >= 2) {
+    const std::string feature = argc >= 3 ? argv[2] : "";
+    if (!feature.empty() && fguard::featureOf(feature) < 0) {
+      std::fprintf(stderr, "unknown feature %s (depth-copy, hud-mask, neural-hook)\n", feature.c_str());
+      return 2;
+    }
+    const int n = fguard::forget(path, argv[1], feature);
+    std::printf(n ? "Turned back on in game %s: %s (from its next start)\n" : "Nothing was off in game %s%s\n", argv[1],
+                n ? (feature.empty() ? "everything Smoke had reduced or switched off" : feature.c_str()) : "");
+    return 0;
+  }
+  std::fputs("usage: spatialhub smoke [list|on APPID [FEATURE]|keep APPID [FEATURE]]  (FEATURE: depth-copy, hud-mask, neural-hook)\n", stderr);
+  return 2;
+}
+
 static int cmdReport(int argc, char **argv) {
   const std::string sub = argc >= 1 ? argv[0] : "";
   if (sub != "capture") {
@@ -13823,6 +13898,7 @@ int main(int argc, char **argv) {
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
   if (cmd == "plugin") return cmdPlugin(argc - 2, argv + 2);   /* (2.8.0) */
   if (cmd == "report") return cmdReport(argc - 2, argv + 2);   /* (3.0.14) */
+  if (cmd == "smoke") return cmdGuard(argc - 2, argv + 2);     /* (3.0.24) Smoke, the layer's crash monitor */
   if (cmd == "effects") return cmdEfectos(argc - 2, argv + 2);
   if (cmd == "neural") return cmdNeural(argc - 2, argv + 2);   /* (2.6.19) */
   if (cmd == "depth-planes")

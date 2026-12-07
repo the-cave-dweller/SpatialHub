@@ -510,6 +510,7 @@ target_compile_options(VkLayer_odysseyvk_capa PRIVATE -Wno-missing-field-initial
 # What in -O3 sets it off is not known: every present returns VK_SUCCESS through this layer, and it also happens with
 # ODYSSEYVK_COMPARTIR=0. Stack variables start at zero, so that none is ever read uninitialised
 target_compile_options(VkLayer_odysseyvk_capa PRIVATE -O2 -ftrivial-auto-var-init=zero)
+target_compile_definitions(VkLayer_odysseyvk_capa PRIVATE SPATIALHUB_LAYER_VERSION="${ODYSSEYVK_VERSION_STRING}")   # (3.0.24) Smoke's per-game memory (feature_guard.h)
 target_link_options(VkLayer_odysseyvk_capa PRIVATE -static-libstdc++ -static-libgcc -Wl,--no-undefined)
 # (2.6.31) the optional neural rendering plugin is a library the layer opens itself (capa/neural_hook.h): dlopen is in libdl before glibc 2.34
 target_link_libraries(VkLayer_odysseyvk_capa PRIVATE ${CMAKE_DL_LIBS})
