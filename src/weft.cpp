@@ -268,7 +268,7 @@ void Weft::destroy() {
   for (int i = 0; i < kPasses; i++) pipelines_[i] = VK_NULL_HANDLE, modules_[i] = VK_NULL_HANDLE;
   offsets_ = weights_ = ahead_ = scene_ = Texture{};
   sceneSet_[0] = sceneSet_[1] = VK_NULL_HANDLE;
-  aheadSet_ = VK_NULL_HANDLE, built_ = false, deep_[0] = deep_[1] = false;
+  aheadSet_ = VK_NULL_HANDLE, built_ = false, deep_[0] = deep_[1] = false, sceneStale_ = true;
   flowLast_ = VK_NULL_HANDLE;
   pool_ = VK_NULL_HANDLE, pipelineLayout_ = VK_NULL_HANDLE, layout_ = VK_NULL_HANDLE, sampler_ = VK_NULL_HANDLE;
   device_ = VK_NULL_HANDLE, phys_ = VK_NULL_HANDLE;
@@ -330,6 +330,7 @@ void Weft::recordLuma(VkCommandBuffer cb, int newest) {
   /* down to the level the flow stops at: recordGenerate reads both frames there */
   for (int l = 1; l <= last; l++) recordDown(cb, k, l);
   deep_[k] = false;
+  sceneStale_ = true;
 }
 
 void Weft::recordAheadLuma(VkCommandBuffer cb) {
@@ -343,6 +344,7 @@ void Weft::recordAheadLuma(VkCommandBuffer cb) {
 
 void Weft::recordFlow(VkCommandBuffer cb, int newest) {
   if (!ready()) return;
+  sceneStale_ = true;
   const int k = newest & 1;
   recordFirst(cb);
   const int count = (int)sizes_.size();
@@ -395,12 +397,15 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
 void Weft::recordGenerate(VkCommandBuffer cb, int newest, float t, uint32_t index) {
   if (!ready() || index >= outputs_.size() || fresh_) return;
   const int k = newest & 1;
-  /* (3.0.22) one scene or two: once per generated frame, since the flow may have come from the other card since the last one.
-     One group over a coarse grid of the flow, a few microseconds */
-  Push s{};
-  s.size[0] = s.size[1] = 1, s.other[0] = flowW_, s.other[1] = flowH_;
-  s.f[0] = kSceneAgreeLow, s.f[1] = kSceneAgreeHigh, s.f[2] = kSceneRestLow, s.f[3] = kSceneRestHigh;
-  run(cb, kScene, sceneSet_[k], s);
+  /* (3.0.22) one scene or two: once for each pair of real frames, before its first generated frame (by then the flow is
+     in place, the other card's too). One group over a coarse grid of the flow: about 14 microseconds on the RTX 5080 at 3840x2160 */
+  if (sceneStale_) {
+    Push s{};
+    s.size[0] = s.size[1] = 1, s.other[0] = flowW_, s.other[1] = flowH_;
+    s.f[0] = kSceneAgreeLow, s.f[1] = kSceneAgreeHigh, s.f[2] = kSceneRestLow, s.f[3] = kSceneRestHigh;
+    run(cb, kScene, sceneSet_[k], s);
+    sceneStale_ = false;
+  }
   Push p{};
   p.size[0] = flowW_, p.size[1] = flowH_, p.f[0] = std::max(0.0f, std::min(1.0f, t));
   run(cb, kProject, projectSet_[k], p);

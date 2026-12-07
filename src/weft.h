@@ -16,7 +16,8 @@
        5. weft_fill     where the two directions do not answer each other (what one frame hides), the flow of the answered
                         texels of the same surface, around it and on the level before
      once per generated frame, for its moment t
-       5b. weft_scene   (3.0.22) one group over a coarse grid of the flow: are the two real frames one scene? Across a cut
+       5b. weft_scene   (3.0.22, before the pair's first generated frame) one group over a coarse grid of the flow: are
+                        the two real frames one scene? Across a cut
                         or a flash the flow is not followed and the nearer real frame is shown as it is
        6. weft_project  the flow seen from t: where to read each real frame and how much each one counts (what is hidden in
                         one frame is read from the other; where the flow is not to be trusted, nothing)
@@ -115,6 +116,9 @@
    Over all 1850 held-out frames 40.29 to 40.48 dB (SSIM 0.9601 to 0.9623); at x3 to x6 over the intro +0.6 dB, over the
    fight +0.03. The drawn scene of weft_test multi loses 0.5 dB (34.3 to 33.9) and 0.8 with twice the motion (its flat
    square on a ground of nearly its luminance); the ribs gain 0.1 to 0.2.
+   Cost, MEASURED at 3840x2160 under the bench lock (weft_test multi, three rounds each): RTX 5080, the analysis of each real
+   frame 0.75 ms as before, a batch of x6 1.22 to 1.23 ms, one generated frame of x2 0.167 to 0.181 ms (pass 5b runs once per
+   pair); the Ryzen's Radeon, the analysis 27.7 to 27.9 ms (the means of pass 3), a batch of x6 25.0 to 25.2 ms.
    The class owns no queue and submits nothing: it records into the caller's command buffer. The two real frames live in two
    images of the caller (`init` takes their views, sampled in GENERAL), written in turn; the generated ones come out in images
    of its own, in GENERAL, for the caller to copy. That is all a backend needs to share with it, on any system. */
@@ -174,7 +178,7 @@ public:
   void recordLuma(VkCommandBuffer cb, int newest);
   void recordFlow(VkCommandBuffer cb, int newest);
   /* a frame's luminance was written from outside (an upload into lumaImage): its pyramid is to be built again */
-  void lumaWritten(int k) { deep_[k & 1] = false; }
+  void lumaWritten(int k) { deep_[k & 1] = false, sceneStale_ = true; }
   /* gives its images their layout, the first time: for a caller that writes to one of them (an upload) before recording
      anything else. recordLuma and recordFlow do it by themselves */
   void recordFirst(VkCommandBuffer cb);
@@ -232,6 +236,7 @@ private:
   int w_ = 0, h_ = 0, flowW_ = 0, flowH_ = 0, depthW_ = 0, depthH_ = 0;
   bool fresh_ = true;   /* its images have not been given their layout yet */
   bool built_ = false;  /* init went through */
+  bool sceneStale_ = true;   /* (3.0.22) pass 5b is to run before the next generated frame */
   bool deep_[2] = {false, false};   /* each frame's pyramid is built below what recordLuma leaves (recordFlow did it) */
   Texture ahead_;       /* the waiting frame's luminance (addAhead) */
   VkDescriptorSet aheadSet_ = VK_NULL_HANDLE;

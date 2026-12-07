@@ -1,5 +1,6 @@
 #version 450
-/* Weft, pass 5b (once per generated frame, a single group of 64): is the newest frame the same scene as the one before?
+/* Weft, pass 5b (once per pair of real frames, before its first generated frame; a single group of 64): is the newest
+   frame the same scene as the one before?
    (3.0.22) A cut, a lightning flash or a white frame leaves nothing for the flow to find: block matching still answers
    something everywhere, and the frame made from it was a mosaic of blocks read from anywhere (NINJA GAIDEN 2's intro, its
    storm: 12 dB against the true frame, with every texel off). What tells it is the whole picture at once, not one texel: how

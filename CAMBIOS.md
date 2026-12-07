@@ -8,7 +8,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - **Los fundidos a negro y los cambios de luz ya no tiemblan con la generación de cuadros de Weft.** Medido con la introducción de NINJA GAIDEN 2 Black grabada y repetida fuera de línea: al fundirse el logo de Team Ninja, cada cuadro generado quedaba 13 o 14 dB por debajo de una simple mezcla de los dos reales, con manchas que se movían por la imagen. Weft ahora compara la forma de cada trozo y no solo su brillo, así que un fundido o un destello ya no le confunde: ese tramo pasa de 34-35 dB a 45-48 dB, el cielo con el sol tras la montaña sube 2,5 dB y la tormenta 0,5 dB.
 - **En un corte de escena o un relámpago ya no sale un mosaico de bloques.** Cuando los dos cuadros reales son de escenas distintas (un corte, un fogonazo blanco), Weft lo nota en toda la imagen y muestra el cuadro real más cercano tal cual, en vez de bloques sacados de cualquier sitio.
 - El combate, el marcador (barra de vida y orbes) y el texto de la pantalla de capítulo quedan como estaban: el marcador no se deformaba ya antes.
-- El coste no cambia: el análisis de cada cuadro real es el mismo y cada cuadro generado añade una pasada mínima.
+- El coste no cambia: medido en 4K con la RTX 5080, el análisis de cada cuadro real sigue en 0,75 ms y cada par de cuadros reales añade una pasada de 0,014 ms; un lote de x6 tarda lo mismo (1,23 ms).
 ## Versión 3.0.20 · Actualizador de MAKO y nada ajeno se instala solo
 
 - **MAKO Renderer se actualiza desde Complementos.** SpatialHub busca la última versión en las publicaciones oficiales de MAKO en GitHub y, al pulsar «Actualizar», la instala como se instaló la que tienes:
