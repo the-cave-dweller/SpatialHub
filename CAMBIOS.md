@@ -3,6 +3,14 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.52 · Las tostadoras quedan detrás de tus ventanas
+
+- **Ninguna tostadora delante de una ventana con «Detrás: Tus ventanas».** Rodolfo: «background toasters still showing in front, just transparent», en Full 3D con las tostadoras retro. Las retro de las capas cercanas se dibujaban a propósito entre las ventanas y delante de ellas, y en Full 3D el corte por profundidad las dejaba medio tapadas, como transparentes. Ahora, con tus ventanas detrás, ninguna figura de las tostadoras (las retro y las 3D, también las más cercanas y las tostadas) pasa por encima de una ventana: el programa le da a la escena dónde está cada ventana también en Full 3D, en el sitio donde la ve cada ojo, y ahí no se dibujan. Fuera de las ventanas siguen como antes. En el modo 2D igual. Las escenas se actualizan solas (interfaz 2, sin cambio para los programas anteriores).
+
+  ![Antes, tostadoras retro](docs/img/retro-toasters-windows-before.png) ![Después, tostadoras retro](docs/img/retro-toasters-windows-after.png)
+
+  ![Antes, tostadoras 3D](docs/img/toasters-windows-before.png) ![Después, tostadoras 3D](docs/img/toasters-windows-after.png)
+
 ## Versión 3.0.50 · El círculo del mando sin retraso en el escritorio Full 3D
 
 - **El arrastre del círculo ya no se retrasa en Full 3D.** Rodolfo: «the delay in the circle dragging for gamepad is still there, but only on the 3D desktop». Medido en vivo en su escritorio Full 3D con un mando virtual que mueve el stick derecho (`SPATIALHUB_PAINT_TRACE`): el propio círculo se pintaba igual de rápido que en el monitor normal (unas 200 veces por segundo, la respuesta del compositor en 5 ms), pero la orden de la 3.0.42 que lo deja fuera de la captura llegaba antes de que KWin creara su ventana. Un script de KWin durante el arrastre lo confirmó: la ventana del círculo seguía con `excludeFromCapture = false`, y el visor mostraba la copia capturada un momento tarde debajo del real. Ahora se pide otra vez cuando la ventana ya existe (a los 0,25 s y a 1 s; el panel, tres veces): durante el arrastre la ventana sale excluida y una captura de la pantalla ya no muestra ninguna copia en la imagen del visor.

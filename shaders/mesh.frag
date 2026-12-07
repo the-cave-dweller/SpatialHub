@@ -20,18 +20,43 @@ layout(location = 3) in float vNear;
 layout(location = 0) out vec4 oColour;
 layout(location = 1) out vec4 oNear;
 
+/* how much what is that near shifts: the same as mesh.vert's (and head.glsl's) */
+float shiftOf(float d)
+{
+    if (P.how.w == 0.0) return 0.0;
+    float s = (d - P.shift.y) * P.shift.x * (d < P.shift.y ? P.shift.z : P.shift.w);
+    if (P.limits.z != 0.0 || P.limits.w != 0.0)
+        s += mix(P.limits.z, P.limits.w, 0.5 + 0.5 * smoothstep(-1.5, 1.5, s * P.res.x)) / P.res.x;
+    if (P.limits.x > 0.0 || P.limits.y > 0.0) {
+        float up = P.limits.x > 0.0 ? P.limits.x / P.res.x : 1.0, down = P.limits.y > 0.0 ? P.limits.y / P.res.x : 1.0;
+        float mostF = max(0.0, 1.0 - P.shift.y) * P.shift.x * P.shift.w, mostB = max(0.0, P.shift.y) * P.shift.x * P.shift.z;
+        if (P.mode.w > 0.5) {
+            if (s > 0.0) s = s / (1.0 + s * (mostF > up ? 1.0 / up - 1.0 / mostF : 0.0));
+            else s = s / (1.0 - s * (mostB > down ? 1.0 / down - 1.0 / mostB : 0.0));
+        }
+        s = clamp(s, -down, up);
+    }
+    return s;
+}
+
 void main()
 {
     bool covered = P.mode.y > 0.5;
-    if (!covered) {                                                /* the windows hide it, without 3D; with it, the weave does it */
+    if (!covered) {
         if (P.how.z < 0.5 && vNear > 0.5) discard;
-        vec2 q = vec2(gl_FragCoord.x / P.res.x, gl_FragCoord.y / P.res.y * P.res.z);
-        float here = 0.0;
-        for (int k = 0; k < int(P.mode.x + 0.5); k++) {
+        /* (3.0.52) with «Tus ventanas» behind, the windows hide every solid, the nearest too: none flies in front of a window. Rodolfo:
+           «background toasters still showing in front, just transparent». Without 3D the boxes are counted in mode.x; in 3D (mode.x -1 or
+           -2, the eye, each drawn in its half) they go until an empty one, and each is where this eye sees it, moved as far as it is near */
+        bool stereo = P.mode.x < -0.5;
+        float eyeX = stereo ? (P.mode.x < -1.5 ? P.res.x : 0.0) : 0.0;
+        vec2 q = vec2((gl_FragCoord.x - eyeX) / P.res.x, gl_FragCoord.y / P.res.y * P.res.z);
+        int n = stereo ? 32 : int(P.mode.x + 0.5);
+        for (int k = 0; k < n; k++) {
             vec4 b = P.box[k];
-            if (q.x >= b.x && q.y >= b.y && q.x < b.x + b.z && q.y < b.y + b.w) here = P.near[k / 4][k % 4];
+            if (b.z <= 0.0) break;
+            float x = q.x + (stereo ? P.how.w * shiftOf(P.near[k / 4][k % 4]) : 0.0);
+            if (x >= b.x && q.y >= b.y && x < b.x + b.z && q.y < b.y + b.w) discard;
         }
-        if (here > vNear) discard;
     }
     vec3 n = normalize(vNormal), eye = normalize(-vPlace);
     if (dot(n, eye) < 0.0) n = -n;

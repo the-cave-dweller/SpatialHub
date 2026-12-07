@@ -9133,6 +9133,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           b.mode[1] = behind == screensavers::kWindows ? 0.0f : behind == screensavers::kSystem && !picture.empty() && wallFrameReady ? (behindRelief ? 2.25f : 2.0f) :
                       behind == screensavers::kBlack ? 3.0f : 1.0f;
           saverscene::putFolk(b, desk.folk());
+          /* (3.0.52) with «Tus ventanas» behind, where they are, so that the solids stay behind them (mesh.frag): the ones on top, then an
+             empty one */
+          std::fill(std::begin(b.box), std::end(b.box), 0.0f), std::fill(std::begin(b.near), std::end(b.near), 0.0f);
+          if (behind == screensavers::kWindows) {
+            const std::vector<desk3d::Session::Seen> ws = desk.windows();
+            const size_t from = ws.size() > 31 ? ws.size() - 31 : 0;
+            for (size_t k = from; k < ws.size(); k++) {
+              float *q = &b.box[(k - from) * 4];
+              q[0] = ws[k].x, q[1] = ws[k].y, q[2] = ws[k].w, q[3] = ws[k].h;
+              b.near[k - from] = ws[k].near;
+            }
+          }
         }
         const bool needsWallpaperFrame = shown == 9 || (shown == 13 && deskSaver.mode == screensavers::kWallpaper);
         const bool ordinaryVideoWallpaper = visibleScene == 0 && deskBackdrop == desk3d::kMoving && !deskWallpaper.file.empty();
