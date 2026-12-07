@@ -271,3 +271,58 @@ Sobre un juego, una pastilla pequeña te da los interruptores sin quitarle el fo
 
 Además: un panel en 7 idiomas, ajustes por juego, las opciones de lanzamiento de Steam escritas por ti y
 actualizaciones desde este repositorio.
+
+## Complementos
+
+<img align="right" src="img/readme/es/first-run-picker.png" width="400" alt="La ventana de primer inicio para elegir complementos: lo esencial (red de profundidad, Neural Re-Detailer, modelo oficial de DLSS) y los complementos por grupos, cada uno con su tamaño y su estado">
+
+La primera vez que abres el hub en el escritorio, una ventana pregunta qué instalar. Primero **lo esencial**, con su
+tamaño y su estado: la red de profundidad para el 3D (50 MB, ya marcada), el **Neural Re-Detailer** (de la página de su
+autor, después de aceptar su aviso) y el modelo oficial de DLSS, que pones tú desde tu propio `nvngx_dlssnr.dll`.
+Debajo, los complementos por grupos: renderizado neuronal, efectos de shader, escalado, generación de cuadros, y
+escritorio y herramientas.
+
+- **Los nuestros** dicen *Integrado* o tienen su casilla de **Descargar**.
+- **gamescope** (escalado, HDR y la superposición de Steam) se detecta con su versión; si falta, **Instalar** usa el
+  gestor de paquetes de tu distribución, que te pide la clave, y la orden exacta está ahí para copiarla.
+- **Weft**, la generación de cuadros propia de SpatialHub, sale como *Integrado*: ya la tienes.
+- **Los de otros autores** que no se pueden bajar de forma fiable (Neural Forge, lsfg-vk, vkBasalt) solo se
+  **detectan**, con el enlace a la página de su desarrollador.
+- Se maneja con el mando, descarga todo a la vez con su barra de progreso y **Ahora no** la salta. Todo sigue en
+  **Ajustes › Complementos**, donde cualquier complemento se apaga o se quita.
+- **Actualizaciones** (3.0.2, 3.0.8): una vez al día y al abrir el panel, SpatialHub mira si hay versiones nuevas de los
+  complementos. **Aplicar solas** (lo predeterminado) instala la nueva enseguida y guarda la anterior para **Volver**;
+  **Preguntar** la ofrece con **Actualizar**; **No buscar** no mira nunca. Si el visor del 3D completo usa el complemento,
+  SpatialHub lo cierra, instala la nueva y lo vuelve a abrir al momento, con **Actualizando…**; si lo usa un juego, se
+  instala al cerrar el juego. Las herramientas que vienen de un paquete de tu distribución (gamescope, `mako-render` de
+  MAKO) también tienen **Actualizar**: abre el gestor de paquetes con pkexec, que pide tu clave. Las de AUR muestran la orden
+  de tu ayudante (`yay -S mako-render`) y, si tu distribución aún no tiene la versión nueva, solo se dice.
+
+```bash
+spatialhub plugin list                 # todos los complementos y su estado
+spatialhub plugin enable neural        # o disable, remove
+spatialhub plugin essentials           # la red de profundidad y los modelos
+spatialhub plugin updates              # busca versiones nuevas y las lista
+spatialhub plugin update neural        # o --all; `plugin rollback neural` vuelve atrás
+```
+
+**Nuestros complementos tienen su propio repositorio:**
+
+| | |
+| --- | --- |
+| [**spatialhub-neural**](https://github.com/the-cave-dweller/spatialhub-neural) | Renderizado neuronal dentro del juego y en el visor, con foveación, caras, comparación de modelos y nuestro propio extractor del modelo de DLSS. |
+| [**spatialhub-plugins**](https://github.com/the-cave-dweller/spatialhub-plugins) | La interfaz de complementos (`include/spatialhub/plugin.h`), un complemento de ejemplo y el complemento **Fondos** con las escenas de los salvapantallas. |
+
+<br clear="right">
+
+## Si vienes de la 2.6.x
+
+- Tus ajustes, efectos, carpetas de ReShade, escenas descargadas y opciones de lanzamiento se quedan como estaban. El
+  enlace oculto `odysseyvk` sigue en la 3.0: las líneas antiguas de Steam, Heroic, Lutris y Faugus siguen abriendo los
+  juegos, y el servicio las reescribe a `spatialhub game`.
+- El actualizador de la 2.6.29 instala solo el paquete principal, así que el Taller de Qt se queda fuera. Si lo usabas,
+  Ajustes empieza con «El Taller ahora es un paquete aparte» y un botón **Instalar** (tu gestor de paquetes pide la
+  clave), o ejecuta `spatialhub plugin install-workshop`. Desde la 3.0 el actualizador lo trae si lo tienes.
+- La ventana de complementos sale una vez al empezar; **Ahora no** la cierra para siempre.
+- Un SpatialHub Neural 0.2.0 instalado sigue funcionando en los juegos; actualízalo a la 0.5.2 para el pase del visor,
+  las caras, comparar modelos y el DLL desde Descargas.

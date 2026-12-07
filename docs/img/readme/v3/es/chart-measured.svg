@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 660" width="880" height="660" font-family="'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
+<rect width="880" height="660" rx="16" fill="#0d1016"/>
+<text x="32" y="44" font-size="24" fill="#e8ebf0" font-weight="700" text-anchor="start">Medido, antes → después</text>
+<text x="32" y="70" font-size="14" fill="#9aa3b2" font-weight="400" text-anchor="start">cada cifra sale de CAMBIOS.md, con su equipo y sus condiciones</text>
+<rect x="670" y="31" width="14" height="14" rx="3" fill="#F2666E" opacity="0.6"/>
+<text x="690" y="43" font-size="13" fill="#e8ebf0" font-weight="400" text-anchor="start">antes</text>
+<rect x="770" y="31" width="14" height="14" rx="3" fill="#7ED6A5" opacity="0.85"/>
+<text x="790" y="43" font-size="13" fill="#e8ebf0" font-weight="400" text-anchor="start">después</text>
+<text x="32" y="118" font-size="16" fill="#e8ebf0" font-weight="700" text-anchor="start">Weft en tejidos de rayas</text>
+<text x="32" y="138" font-size="12" fill="#9aa3b2" font-weight="400" text-anchor="start">calidad de imagen, dB (más es mejor)</text>
+<text x="310" y="174" font-size="11" fill="#9aa3b2" font-weight="400" text-anchor="start">escena de prueba, x2 · 3.0</text>
+<rect x="310" y="106" width="188.2" height="20" rx="4" fill="#F2666E" opacity="0.6"/>
+<text x="506.15999999999997" y="121" font-size="14" fill="#e8ebf0" font-weight="400" text-anchor="start">19,6 dB</text>
+<rect x="310" y="132" width="446.4" height="20" rx="4" fill="#7ED6A5" opacity="0.85"/>
+<text x="764.4" y="147" font-size="14" fill="#e8ebf0" font-weight="700" text-anchor="start">46,5 dB</text>
+<line x1="32" y1="184" x2="848" y2="184" stroke="#263042" stroke-width="1"/>
+<text x="32" y="210" font-size="16" fill="#e8ebf0" font-weight="700" text-anchor="start">Pasos parejos en Mailbox</text>
+<text x="32" y="230" font-size="12" fill="#9aa3b2" font-weight="400" text-anchor="start">irregularidad, 0 = perfecto (menos es mejor)</text>
+<text x="310" y="266" font-size="11" fill="#9aa3b2" font-weight="400" text-anchor="start">NINJA GAIDEN 2, x6, 165 Hz · 3.0.26</text>
+<rect x="310" y="198" width="464.0" height="20" rx="4" fill="#F2666E" opacity="0.6"/>
+<text x="782.0" y="213" font-size="14" fill="#e8ebf0" font-weight="400" text-anchor="start">0,58</text>
+<rect x="310" y="224" width="288.0" height="20" rx="4" fill="#7ED6A5" opacity="0.85"/>
+<text x="606.0" y="239" font-size="14" fill="#e8ebf0" font-weight="700" text-anchor="start">0,36</text>
+<line x1="32" y1="276" x2="848" y2="276" stroke="#263042" stroke-width="1"/>
+<text x="32" y="302" font-size="16" fill="#e8ebf0" font-weight="700" text-anchor="start">Vídeo de 24/25 a x6</text>
+<text x="32" y="322" font-size="12" fill="#9aa3b2" font-weight="400" text-anchor="start">variación de cada imagen, ms (menos es mejor)</text>
+<text x="310" y="358" font-size="11" fill="#9aa3b2" font-weight="400" text-anchor="start">3.0</text>
+<rect x="310" y="290" width="474.0" height="20" rx="4" fill="#F2666E" opacity="0.6"/>
+<text x="792.0" y="305" font-size="14" fill="#e8ebf0" font-weight="400" text-anchor="start">7,9 ms</text>
+<rect x="310" y="316" width="108.0" height="20" rx="4" fill="#7ED6A5" opacity="0.85"/>
+<text x="426.0" y="331" font-size="14" fill="#e8ebf0" font-weight="700" text-anchor="start">1,8 ms</text>
+<line x1="32" y1="368" x2="848" y2="368" stroke="#263042" stroke-width="1"/>
+<text x="32" y="394" font-size="16" fill="#e8ebf0" font-weight="700" text-anchor="start">Spyro en la sesión 3D</text>
+<text x="32" y="414" font-size="12" fill="#9aa3b2" font-weight="400" text-anchor="start">cuadros por segundo (más es mejor)</text>
+<text x="310" y="450" font-size="11" fill="#9aa3b2" font-weight="400" text-anchor="start">RTX 4090, 2560x1440, copia de profundidad · 3.0.24</text>
+<rect x="310" y="382" width="17.5" height="20" rx="4" fill="#F2666E" opacity="0.6"/>
+<text x="335.45454545454544" y="397" font-size="14" fill="#e8ebf0" font-weight="400" text-anchor="start">8 fps</text>
+<rect x="310" y="408" width="449.5" height="20" rx="4" fill="#7ED6A5" opacity="0.85"/>
+<text x="767.4545454545455" y="423" font-size="14" fill="#e8ebf0" font-weight="700" text-anchor="start">206 fps</text>
+<line x1="32" y1="460" x2="848" y2="460" stroke="#263042" stroke-width="1"/>
+<text x="32" y="486" font-size="16" fill="#e8ebf0" font-weight="700" text-anchor="start">Neuronal en la otra tarjeta</text>
+<text x="32" y="506" font-size="12" fill="#9aa3b2" font-weight="400" text-anchor="start">Raji, cuadros por segundo (más es mejor)</text>
+<text x="310" y="542" font-size="11" fill="#9aa3b2" font-weight="400" text-anchor="start">RTX 4090 + RTX 5080 en PCIe 4.0 x4; 80,3 sin modelo · 3.0</text>
+<rect x="310" y="474" width="285.7" height="20" rx="4" fill="#F2666E" opacity="0.6"/>
+<text x="603.7285180572852" y="489" font-size="14" fill="#e8ebf0" font-weight="400" text-anchor="start">47,8 fps</text>
+<rect x="310" y="500" width="404.1" height="20" rx="4" fill="#7ED6A5" opacity="0.85"/>
+<text x="722.0846824408468" y="515" font-size="14" fill="#e8ebf0" font-weight="700" text-anchor="start">67,6 fps</text>
+<line x1="32" y1="552" x2="848" y2="552" stroke="#263042" stroke-width="1"/>
+<text x="32" y="578" font-size="16" fill="#e8ebf0" font-weight="700" text-anchor="start">Detalle donde miras</text>
+<text x="32" y="598" font-size="12" fill="#9aa3b2" font-weight="400" text-anchor="start">tiempo de la red, ms (menos es mejor)</text>
+<text x="310" y="634" font-size="11" fill="#9aa3b2" font-weight="400" text-anchor="start">Raji a 4K, RTX 4090, Intenso: juego 24 → 37 fps · 3.0</text>
+<rect x="310" y="566" width="459.0" height="20" rx="4" fill="#F2666E" opacity="0.6"/>
+<text x="777.0" y="581" font-size="14" fill="#e8ebf0" font-weight="400" text-anchor="start">30,6 ms</text>
+<rect x="310" y="592" width="232.5" height="20" rx="4" fill="#7ED6A5" opacity="0.85"/>
+<text x="550.5" y="607" font-size="14" fill="#e8ebf0" font-weight="700" text-anchor="start">15,5 ms</text>
+</svg>
