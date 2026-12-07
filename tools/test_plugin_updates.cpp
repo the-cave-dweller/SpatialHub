@@ -554,6 +554,74 @@ int main() {
   }
   std::filesystem::remove(root + "/bin/pacman"), std::filesystem::remove(root + "/bin/pkexec");
 
+  /* (3.0.32) the terminal comes to the front: its title is set by the script, and the compositor's side (a stand-in here) is asked every half
+     second until it says the window was found; with no title, or no compositor, nothing is asked */
+  {
+    ::setenv("SPATIALHUB_TERMINAL", "fake-term", 1);
+    int asked = 0;
+    std::string askedTitle;
+    pluginupdates::terminalRaiser() = [&](const std::string &title) {
+      askedTitle = title;
+      return ++asked >= 3;
+    };
+    CHECK(pluginupdates::runInTerminal("mako", "sleep 2", pluginupdates::TerminalTexts{"t", "c", "SpatialHub · actualizar MAKO"}) == 0);
+    CHECK(asked == 3 && askedTitle == "SpatialHub · actualizar MAKO");
+    const std::string script = read(plugins::stateDir("mako") + "/terminal/run.sh");
+    CHECK(script.find("\\033]0;%s\\007' 'SpatialHub · actualizar MAKO'") != std::string::npos);
+    asked = 0;
+    CHECK(pluginupdates::runInTerminal("mako", "true", pluginupdates::TerminalTexts{"t", "c"}) == 0 && asked == 0);   /* no title: nothing to find */
+    pluginupdates::terminalRaiser() = nullptr;
+    CHECK(pluginupdates::runInTerminal("mako", "true", pluginupdates::TerminalTexts{"t", "c", "x"}) == 0);   /* no compositor: the window stays where the desktop puts it */
+    ::unsetenv("SPATIALHUB_TERMINAL");
+  }
+
+  /* (3.0.32) Neural Forge: its version from the AppImage's launcher, its own uninstaller, and its Flatpak when it is one; vkDaedalus has no source */
+  {
+    const std::string home = root + "/home";
+    write(home + "/.local/share/neural-forge/bin/neural-forge", "#!/bin/sh\n");
+    write(home + "/.local/share/applications/appimagekit_x-Neural_Forge.desktop",
+          "[Desktop Entry]\nName=Neural Forge (4.7.0)\nExec=" + home + "/Applications/neural-forge-4.7.0-x86_64_abcdef.AppImage\nX-AppImage-Version=4.7.0\n");
+    write(home + "/Applications/neural-forge-4.7.0-x86_64_abcdef.AppImage", "x");
+    write(home + "/Applications/neural-forge-4.6.0-x86_64.AppImage", "x");
+    CHECK(pluginupdates::appImageVersion("neural-forge") == "4.7.0" && pluginupdates::appImageVersion("other").empty());
+    std::vector<plugins::Item> all = items();
+    auto get = [&](const char *id) -> const plugins::Item * {
+      for (const plugins::Item &x : all)
+        if (x.entry.id == id) return &x;
+      return nullptr;
+    };
+    const plugins::Item *nf = get("neural-forge");
+    CHECK(nf && nf->state == plugins::State::Detected);
+    if (nf) {
+      CHECK(pluginupdates::sourceOf(*nf).repo == "labj1987/neural-forge" && pluginupdates::sourceOf(*nf).tagPrefix == "v" && !pluginupdates::sourceOf(*nf).installable);
+      const pluginupdates::Found f = pluginupdates::installedVersionOf(nf->entry);
+      CHECK(f.version == "4.7.0" && f.via == "appimage" && pluginupdates::toolKind([&] { pluginupdates::State t; t.via = f.via; return t; }()).empty());
+      /* no uninstaller yet and no Flatpak: «Quitar» is not offered */
+      CHECK(pluginupdates::removalOf(*nf, "arch").how == plugins::RemoveHow::Not && pluginupdates::removalOf(*nf, "arch").hint.empty());
+      write(home + "/.local/share/neural-forge/bin/neural-forge-cli", "#!/bin/sh\n");
+      std::filesystem::permissions(home + "/.local/share/neural-forge/bin/neural-forge-cli", std::filesystem::perms::owner_all);
+      const plugins::Removal own = pluginupdates::removalOf(*nf, "arch");
+      CHECK(own.how == plugins::RemoveHow::Command && own.command.find("neural-forge-cli' uninstall") != std::string::npos);
+      CHECK(pluginupdates::runRemoval(own) == 126);   /* the tests' guard: not a stand-in, never run */
+      /* its Flatpak, as a stand-in: version, update and removal */
+      write(root + "/bin/flatpak", "#!/bin/sh\necho \"flatpak $*\" >> " + root + "/pkg/flatpak-calls\n[ \"$1\" = info ] && printf 'Neural Forge - x\\n\\n          ID: io.github.labj1987.NeuralForge\\n     Version: 4.5.0\\n' && exit 0\nexit 0\n");
+      std::filesystem::permissions(root + "/bin/flatpak", std::filesystem::perms::owner_all);
+      CHECK(pluginupdates::flatpakVersion("io.github.labj1987.NeuralForge") == "4.5.0");
+      CHECK(pluginupdates::installedVersionOf(nf->entry).via == "flatpak:io.github.labj1987.NeuralForge");
+      const plugins::Removal fl = pluginupdates::removalOf(*nf, "arch");
+      CHECK(fl.how == plugins::RemoveHow::Command && fl.command.find("flatpak' uninstall -y 'io.github.labj1987.NeuralForge'") != std::string::npos);
+      CHECK(pluginupdates::runRemoval(fl) == 0 && read(root + "/pkg/flatpak-calls").find("flatpak uninstall -y io.github.labj1987.NeuralForge") != std::string::npos);
+      pluginupdates::State st;
+      st.via = "flatpak:io.github.labj1987.NeuralForge", st.installed = "4.5.0", st.latest = "4.6.0", st.status = "newer";
+      CHECK(pluginupdates::toolKind(st) == "flatpak");
+      std::filesystem::remove(root + "/bin/flatpak");
+    }
+    /* vkDaedalus: no page that answers, no version source; it is removable only through a package that owns its file */
+    const plugins::Item *vd = get("vkdaedalus");
+    CHECK(vd && vd->entry.homepage.empty() && vd->entry.releaseRepo.empty());
+    CHECK(get("lsfg") && get("lsfg")->entry.releaseRepo == "PancakeTAS/lsfg-vk" && get("vkbasalt") && get("vkbasalt")->entry.releaseRepo == "DadSchoorse/vkBasalt");
+  }
+
   std::filesystem::remove_all(root);
   std::printf(failures ? "test_plugin_updates: %d failures\n" : "test_plugin_updates: all passed\n", failures);
   return failures ? 1 : 0;

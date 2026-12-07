@@ -351,6 +351,11 @@ struct Entry {
   std::vector<std::string> alsoIn;   /* (2.8.2) other categories the first-run picker lists it under too (MAKO also upscales) */
   bool fixed = false;        /* (3.0) part of SpatialHub's core with no switch of its own (Weft): always on, never removed */
   std::string versionOf;     /* (3.0) a program in PATH whose `--version` the rows show (gamescope) */
+  /* (3.0.32) how a tool that is no distribution package is updated and removed, when SpatialHub can tell. `appImage`: the file name
+     before its version («neural-forge» for neural-forge-4.7.0-x86_64.AppImage), read from the launcher the AppImage's integrator wrote
+     (Exec, X-AppImage-Version) and from ~/Applications; `flatpakId`: its Flatpak, when it is one; `ownUninstaller`: its own
+     removal command, a path in the home folder (+ arguments) that must exist. None of them: «Quitar» is not offered */
+  std::string appImage, flatpakId, ownUninstaller;
   bool systemPackage = false;   /* (3.0) «Instalar» runs the distribution's package manager through pkexec (downloadHow) */
   std::string installCommand;   /* (3.0) the command shown to copy beside «Instalar», when it is not the distribution's own */
   bool nativeOnly = false;      /* (3.0) «Instalar» only on a native package install (a source install builds it itself) */
@@ -431,12 +436,16 @@ inline std::vector<Entry> builtinEntries() {
     g.uninstallHint = "Se quita con el paquete de tu distribución (gamescope).";
   }
   {
+    /* (3.0.32) its project is labj1987/neural-forge on GitHub (releases v4.x with the AppImage; its test builds are pre-releases, which the
+       look skips). The installed version is in the AppImage's launcher; «Quitar» is its own `neural-forge-cli uninstall` */
     Entry &f = theirs("neural-forge", "Neural Forge", "Renderizado neuronal y su propia generación de cuadros, de otro autor.", SHP_CATEGORY_NEURAL,
-                      Install::DetectOnly, "https://neuralforge.dev");
+                      Install::DetectOnly, "https://github.com/labj1987/neural-forge");
     f.detect.layerEnv = {"NEURAL_FORGE_ENABLE"};
     f.detect.binaries = {"neural-forge"};
     f.detect.paths = {".local/share/neural-forge/bin/neural-forge"};
-    f.uninstallHint = "Se quita con su propio desinstalador o borrando su AppImage.";
+    f.releaseRepo = "labj1987/neural-forge", f.tagPrefix = "v";
+    f.appImage = "neural-forge", f.flatpakId = "io.github.labj1987.NeuralForge";
+    f.ownUninstaller = ".local/share/neural-forge/bin/neural-forge-cli uninstall";
   }
   {
     Entry &l = theirs("lsfg", "LSFG (Lossless Scaling Frame Generation) · lsfg-vk", "La generación de cuadros de Lossless Scaling en Linux; necesita el juego de Steam.",
@@ -453,11 +462,11 @@ inline std::vector<Entry> builtinEntries() {
     v.uninstallHint = "Se quita con el paquete de tu distribución (vkbasalt).";
   }
   {
-    Entry &d = theirs("vkdaedalus", "vkDaedalus", "Capa de Vulkan con menú de efectos dentro del juego.", SHP_CATEGORY_EFFECTS, Install::DetectOnly,
-                      "https://github.com/vkdaedalus/vkdaedalus");
+    /* (3.0.32) no project page that answers (github.com/vkdaedalus/vkdaedalus is a 404): no link, no version source, and «Quitar» only
+       when a distribution package owns its file */
+    Entry &d = theirs("vkdaedalus", "vkDaedalus", "Capa de Vulkan con menú de efectos dentro del juego.", SHP_CATEGORY_EFFECTS, Install::DetectOnly, "");
     d.detect.layerEnv = {"ENABLE_VKDAEDALUS"};
     d.detect.binaries = {"vkdaedalus-run"};
-    d.uninstallHint = "Se quita con el paquete de tu distribución o con su propio desinstalador.";
   }
   return e;
 }
@@ -641,7 +650,7 @@ inline std::vector<Essential> essentials(bool neuralInstalled) {
 }
 
 /* ---------------------------------------------------------------- removing one */
-enum class RemoveHow { Folder, PackageManager, ItsOwn, Not };
+enum class RemoveHow { Folder, PackageManager, ItsOwn, Command, Not };   /* (3.0.32) Command: its own uninstaller or `flatpak uninstall`, run by SpatialHub */
 struct Removal {
   RemoveHow how = RemoveHow::Not;
   std::string folder;     /* Folder: what is deleted */
@@ -714,11 +723,11 @@ inline bool workshopUsedBefore() {
   return used;
 }
 /* the package manager's removal command on this distribution (tools/distro-tag.sh's tag) */
-inline std::string packageRemoveCommand(const std::string &distro, const std::string &package) {
-  if (distro == "arch") return "pkexec pacman -R " + package;
-  if (distro.rfind("debian", 0) == 0 || distro.rfind("ubuntu", 0) == 0) return "pkexec apt-get remove " + package;
-  if (distro.rfind("fedora", 0) == 0) return "pkexec dnf remove " + package;
-  if (distro.rfind("opensuse", 0) == 0) return "pkexec zypper remove " + package;
+inline std::string packageRemoveCommand(const std::string &distro, const std::string &package, bool unattended = false) {
+  if (distro == "arch") return std::string("pkexec pacman -R ") + (unattended ? "--noconfirm " : "") + package;
+  if (distro.rfind("debian", 0) == 0 || distro.rfind("ubuntu", 0) == 0) return std::string("pkexec apt-get remove ") + (unattended ? "-y " : "") + package;
+  if (distro.rfind("fedora", 0) == 0) return std::string("pkexec dnf remove ") + (unattended ? "-y " : "") + package;
+  if (distro.rfind("opensuse", 0) == 0) return std::string("pkexec zypper ") + (unattended ? "--non-interactive " : "") + "remove " + package;
   return {};
 }
 inline Removal removal(const Item &it, const std::string &distro) {

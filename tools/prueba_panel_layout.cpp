@@ -108,6 +108,21 @@ int main() {
   } else {
     check(false, "create a temporary runtime directory for hub presence");
   }
+  /* (3.0.32) a grid of cards */
+  check(cardColumns(860) == 2 && cardColumns(850) == 1 && cardColumns(1130) == 2 && cardColumns(1300) == 3 && cardColumns(1700) == 3 && cardColumns(3000) == kCardColumnsMost && cardColumns(10) == 1,
+        "cards per row follow the width, one at least, four at most");
+  check(cardColumns(1700, 1.5f) == 2 && cardColumns(1300, 2.0f) == 1 && cardColumns(1700, 9.0f) == 2 && cardColumns(1700, 0.2f) == 3, "and a bigger monitor scale asks the cards more room");
+  {
+    float total = 0.0f;
+    const auto g = cardGrid(10.0f, 20.0f, 1000.0f, 3, {90, 96, 90, 100, 90}, &total);
+    check(g.size() == 5 && g[0].x == 10.0f && std::fabs(g[0].w - (1000.0f - 2 * kCardGap) / 3.0f) < 0.01f && g[0].h == 96.0f && g[2].h == 96.0f, "a row's cards are as tall as its tallest");
+    check(g[3].y == 20.0f + 96.0f + kCardGap && g[3].x == 10.0f && g[4].x > g[3].x && g[4].h == 100.0f && std::fabs(total - (96.0f + kCardGap + 100.0f)) < 0.01f, "the next row goes below, and the total counts the gaps once");
+    check(std::fabs(g[2].x + g[2].w - 1010.0f) < 0.01f && cardGrid(0, 0, 500, 2, {}).empty(), "the row ends at the right edge; no cards, no grid");
+  }
+  check(gridMove(5, 3, 0, 1, 0) == 1 && gridMove(5, 3, 2, 1, 0) == -1 && gridMove(5, 3, 3, -1, 0) == -1 && gridMove(5, 3, 4, 1, 0) == -1, "left and right stay in the row");
+  check(gridMove(5, 3, 0, 0, 1) == 3 && gridMove(5, 3, 2, 0, 1) == 4 && gridMove(5, 3, 4, 0, -1) == 1 && gridMove(5, 3, 0, 0, -1) == -1 && gridMove(5, 3, 4, 0, 1) == -1,
+        "up and down keep the column; under a missing card, the row's last one");
+  check(gridMove(0, 3, 0, 1, 0) == -1 && gridMove(4, 1, 1, 0, 1) == 2 && gridMove(4, 1, 3, 0, 1) == -1 && gridMove(4, 3, 9, 0, 1) == -1, "one column is a list; nothing is out of range");
   std::printf("%s\n", bad ? "THERE ARE FAILURES" : "all right");
   return bad != 0;
 }

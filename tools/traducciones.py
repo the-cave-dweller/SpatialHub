@@ -2764,6 +2764,13 @@ T = {
 "Smoke (monitor anticrasheo) usa profundidad reducida en este juego porque la completa lo frenaba": ("Smoke (crash monitor) uses reduced depth in this game because full depth slowed it down", "Smoke (moniteur anti-plantage) utilise une profondeur réduite dans ce jeu parce que la profondeur complète le ralentissait", "Smoke (Absturzwächter) nutzt in diesem Spiel reduzierte Tiefe, weil die volle Tiefe es bremste", "Smoke（防崩溃监视器）在此游戏中使用降低的深度，因为完整深度拖慢了游戏", "完全な深度がゲームを遅くしていたため、Smoke（クラッシュ監視）はこのゲームで削減した深度を使っています"),
 "Smoke (monitor anticrasheo) usa profundidad estimada en este juego porque la del juego lo frenaba": ("Smoke (crash monitor) uses estimated depth in this game because the game's own depth slowed it down", "Smoke (moniteur anti-plantage) utilise une profondeur estimée dans ce jeu parce que celle du jeu le ralentissait", "Smoke (Absturzwächter) nutzt in diesem Spiel geschätzte Tiefe, weil die Tiefe des Spiels es bremste", "Smoke（防崩溃监视器）在此游戏中使用估算的深度，因为游戏自身的深度拖慢了游戏", "ゲーム自身の深度がゲームを遅くしていたため、Smoke（クラッシュ監視）はこのゲームで推定した深度を使っています"),
 "Smoke (monitor anticrasheo) redujo {} en este juego porque lo frenaba": ("Smoke (crash monitor) reduced {} in this game because it slowed it down", "Smoke (moniteur anti-plantage) a réduit {} dans ce jeu parce qu'il le ralentissait", "Smoke (Absturzwächter) hat {} in diesem Spiel reduziert, weil es das Spiel bremste", "Smoke（防崩溃监视器）已在此游戏中降低{}，因为它拖慢了游戏", "Smoke（クラッシュ監視）はこのゲームで{}を減らしました。ゲームを遅くしていたためです"),
+"SpatialHub · actualizar {}": ("SpatialHub · update {}", "SpatialHub · mise à jour de {}", "SpatialHub · {} aktualisieren", "SpatialHub · 更新 {}", "SpatialHub · {} を更新"),
+"Activo": ("On", "Actif", "An", "已开启", "オン"),
+"¿Seguro?": ("Sure?", "Sûr ?", "Sicher?", "确定吗？", "よろしいですか？"),
+"Enlace": ("Link", "Lien", "Link", "链接", "リンク"),
+"Menos": ("Less", "Moins", "Weniger", "收起", "閉じる"),
+"Más": ("More", "Plus", "Mehr", "更多", "詳細"),
+"Quitando {}…": ("Removing {}…", "Suppression de {}…", "{} wird entfernt…", "正在移除 {}…", "{} を削除しています…"),
 }
 
 from traducciones_ru import RU
