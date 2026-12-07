@@ -1,4 +1,4 @@
-// The layer's guard (capa/feature_guard.h) on made-up games: a synthetic slow path must be switched off within seconds, and
+// Smoke, the layer's crash monitor (capa/feature_guard.h), on made-up games: a synthetic slow path must be switched off within seconds, and
 // nothing else may be.
 // g++ -std=c++20 -O1 -Wall -o /tmp/test_feature_guard tools/test_feature_guard.cpp && /tmp/test_feature_guard
 #include "../capa/feature_guard.h"
@@ -22,16 +22,21 @@ static int fails = 0;
    features work on every frame unless the guard holds them. Returns the time at which `f` went off (or -1) */
 struct Run {
   double offAt[fguard::kCount] = {-1, -1, -1};
+  double reducedAt[fguard::kCount] = {-1, -1, -1};
   int probes = 0;
 };
 static Run play(double seconds, std::function<double(double)> base, const double cost[fguard::kCount], uint32_t working,
                 fguard::Guard &g) {
   Run r;
-  double t = 0.0;
+  double t = 0.0, next[fguard::kCount] = {};
   while (t < seconds) {
     double frame = base(t);
     for (int f = 0; f < fguard::kCount; f++)
       if ((working & (1u << f)) && !g.hold(f)) {
+        if (g.reduced(f)) {   /* the layer's reduced way: at most kReducedPerSecond times per second */
+          if (t < next[f]) continue;
+          next[f] = t + 1.0 / fguard::kReducedPerSecond;
+        }
         g.worked(f);
         frame += cost[f];
       }
@@ -41,6 +46,7 @@ static Run play(double seconds, std::function<double(double)> base, const double
     while (g.pop(&e)) {
       if (e.kind == fguard::kProbe) r.probes++;
       if (e.kind == fguard::kOff && r.offAt[e.feature] < 0) r.offAt[e.feature] = t;
+      if (e.kind == fguard::kReduced && r.reducedAt[e.feature] < 0) r.reducedAt[e.feature] = t;
     }
   }
   return r;
@@ -56,7 +62,18 @@ int main() {
     CHECK(r.offAt[fguard::kHudMask] < 0, "the HUD mask went off too");
     CHECK(r.offAt[fguard::kNeuralHook] < 0, "the neural hook went off too");
     CHECK(g.off(fguard::kDepthCopy) && g.hold(fguard::kDepthCopy), "depth copy not held");
-    std::printf("synthetic 120 ms depth copy: switched off after %.2f s of play, %d probes\n", r.offAt[fguard::kDepthCopy], r.probes);
+    CHECK(r.reducedAt[fguard::kDepthCopy] < 0, "a copy too costly even reduced went through the reduced step");
+    std::printf("synthetic 120 ms depth copy (too costly even at %u per second): switched off (estimated depth) after %.2f s, %d probes\n",
+                fguard::kReducedPerSecond, r.offAt[fguard::kDepthCopy], r.probes);
+  }
+  {  /* a copy costing 20 ms on a 4 ms game: reduced to 10 per second is enough, and it stays reduced (the 3D keeps the game's depth) */
+    fguard::Guard g;
+    const double cost[] = {0.020, 0.0, 0.0};
+    const Run r = play(60.0, [](double) { return 0.004; }, cost, 1u << fguard::kDepthCopy, g);
+    CHECK(r.reducedAt[fguard::kDepthCopy] > 0 && r.reducedAt[fguard::kDepthCopy] < 8.0, "moderate copy reduced at %.2f s", r.reducedAt[fguard::kDepthCopy]);
+    CHECK(r.offAt[fguard::kDepthCopy] < 0, "a copy that is fine reduced went off");
+    CHECK(g.reduced(fguard::kDepthCopy) && !g.hold(fguard::kDepthCopy), "reduced, not held");
+    std::printf("synthetic 20 ms depth copy: reduced after %.2f s and kept reduced\n", r.reducedAt[fguard::kDepthCopy]);
   }
   {  /* the guilty one is the second feature: the first is probed, comes out clear, then the second */
     fguard::Guard g;
@@ -69,7 +86,7 @@ int main() {
     fguard::Guard g;
     const double cost[] = {0.0008, 0.0002, 0.0001};
     const Run r = play(60.0, [](double) { return 0.004; }, cost, all, g);
-    CHECK(r.probes == 0, "%d probes in a fast game", r.probes);
+    CHECK(r.probes <= 2, "%d probes in a fast game (only the copies' first checks)", r.probes);
     for (int f = 0; f < fguard::kCount; f++) CHECK(r.offAt[f] < 0, "%s off in a fast game", fguard::key(f));
   }
   {  /* a game slow by itself (20 FPS) with cheap features: probed now and then, never switched off */
@@ -124,7 +141,9 @@ int main() {
     std::remove(path.c_str());
     CHECK(fguard::readStore(path).empty(), "empty store");
     CHECK(fguard::remember(path, {"996580", "depth-copy", "3.0.22", "120.0 ms per frame with it, 4.0 ms without it", 1765000000}), "remember");
-    CHECK(fguard::remember(path, {"996580", "hud-mask", "3.0.22", "x", 1765000001}), "remember 2");
+    fguard::Record red{"996580", "hud-mask", "3.0.22", "x", 1765000001};
+    red.level = "reduced";
+    CHECK(fguard::remember(path, red), "remember 2");
     CHECK(fguard::remember(path, {"1580790", "depth-copy", "3.0.22", "device lost", 1765000002}), "remember 3");
     CHECK(fguard::remember(path, {"996580", "depth-copy", "3.0.22", "again", 1765000003}), "replace");
     std::vector<fguard::Record> recs = fguard::readStore(path);
@@ -136,6 +155,8 @@ int main() {
         CHECK(r.why == "again" && r.when == 1765000003 && r.version == "3.0.22", "replaced: %s", r.why.c_str());
       }
     CHECK(seen, "replaced record missing");
+    for (const fguard::Record &r : recs)
+      if (r.feature == "hud-mask") CHECK(r.level == "reduced", "level kept: %s", r.level.c_str());
     CHECK(fguard::forget(path, "996580", "hud-mask") == 1, "forget one");
     CHECK(fguard::forget(path, "1580790", "") == 1, "forget all of a game");
     CHECK(fguard::readStore(path).size() == 1, "one left");

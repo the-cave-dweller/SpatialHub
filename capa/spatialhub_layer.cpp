@@ -413,7 +413,7 @@ struct Dispositivo {
     std::thread hilo;
   };
   Espejo *espejo = nullptr;
-  /* (3.0.22) the guard over this device's own features (feature_guard.h): the depth copy, the HUD mask, the neural hook */
+  /* (3.0.22) Smoke over this device's own features (feature_guard.h): the depth copy, the HUD mask, the neural hook */
   fguard::Guard guard;
   std::vector<int> guardTold;   /* features already noted as off from the per-game memory */
   /* (3.0.22) the depth's stop in the card's own memory (see grabarCompartida): one slot per shared slot, the same size as
@@ -1181,7 +1181,7 @@ bool hayLector(Dispositivo *d) {
   return latido > 0 && t >= latido && t - latido < 2000000000ull;
 }
 
-/* ---------- (3.0.22) the guard (feature_guard.h) ---------- */
+/* ---------- (3.0.22) Smoke (feature_guard.h) ---------- */
 #ifndef SPATIALHUB_LAYER_VERSION
 #define SPATIALHUB_LAYER_VERSION "dev"
 #endif
@@ -1190,15 +1190,15 @@ std::string guardApp() {
   if (!a || !*a) a = std::getenv("ODYSSEYVK_GAME_ID");
   return a && *a ? a : "";
 }
-/* SPATIALHUB_LAYER_GUARD=0 turns the guard off (it still logs nothing then); the per-game memory is not read either */
+/* SPATIALHUB_SMOKE=0 turns Smoke off (it still logs nothing then); the per-game memory is not read either */
 bool guardActive() {
   static const bool s = [] {
-    const char *e = std::getenv("SPATIALHUB_LAYER_GUARD");
+    const char *e = std::getenv("SPATIALHUB_SMOKE");
     return !(e && e[0] == '0');
   }();
   return s;
 }
-/* THE SYNTHETIC SLOW PATH, for the guard's live test: SPATIALHUB_GUARD_SLOW=<feature>:<ms> stops the game's present that long
+/* THE SYNTHETIC SLOW PATH, for Smoke's live test: SPATIALHUB_SMOKE_SLOW=<feature>:<ms> stops the game's present that long
    on each frame in which that feature worked (tools/smoke_games.py --slow uses it) */
 struct SlowPath {
   int feature = -1;
@@ -1207,7 +1207,7 @@ struct SlowPath {
 const SlowPath &slowPath() {
   static const SlowPath s = [] {
     SlowPath r;
-    const char *e = std::getenv("SPATIALHUB_GUARD_SLOW");
+    const char *e = std::getenv("SPATIALHUB_SMOKE_SLOW");
     if (!e || !*e) return r;
     const std::string v = e;
     const size_t c = v.find(':');
@@ -1218,7 +1218,7 @@ const SlowPath &slowPath() {
   }();
   return s;
 }
-/* at device creation: the features the guard switched off in this game with this same version stay off */
+/* at device creation: the features Smoke switched off in this game with this same version stay off */
 void guardRecall(Dispositivo *d) {
   if (!guardActive()) return;
   const std::string app = guardApp();
@@ -1227,33 +1227,54 @@ void guardRecall(Dispositivo *d) {
     if (r.app != app) continue;
     const int f = fguard::featureOf(r.feature);
     if (f < 0) continue;
+    if (r.level == "kept") {   /* the user's choice holds across versions */
+      d->guard.exempt(f);
+      anota("[smoke] %s is left whole in this game by the user's choice (`spatialhub smoke keep`)", r.feature.c_str());
+      continue;
+    }
     if (r.version != SPATIALHUB_LAYER_VERSION) {
-      anota("[guard] %s was switched off in this game by SpatialHub %s (%s): this version (%s) tries it again", r.feature.c_str(),
+      anota("[smoke] %s was switched off in this game by SpatialHub %s (%s): this version (%s) tries it again", r.feature.c_str(),
             r.version.c_str(), r.why.c_str(), SPATIALHUB_LAYER_VERSION);
       continue;
     }
-    d->guard.forceOff(f, "remembered: " + r.why);
+    if (r.level == "reduced") d->guard.forceReduced(f, "remembered: " + r.why);
+    else d->guard.forceOff(f, "remembered: " + r.why);
     d->guardTold.push_back(f);
   }
 }
-/* with g_mx: what the guard decided since the last present goes to the log; the switched-off ones, to `remember` (written
+/* with g_mx: what Smoke decided since the last present goes to the log; the switched-off ones, to `remember` (written
    outside g_mx by the caller) */
 void guardEvents(Dispositivo *d, std::vector<fguard::Record> &remember) {
   fguard::Event e;
   while (d->guard.pop(&e)) {
     const char *k = fguard::key(e.feature);
     switch (e.kind) {
-      case fguard::kProbe: anota("[guard] %s held off for a moment to measure it (%s: %.1f ms per frame)", k, e.why.c_str(), e.onMs); break;
-      case fguard::kClear: anota("[guard] %s is not what slows the game (%s): it stays on", k, e.why.c_str()); break;
-      case fguard::kSuspect: anota("[guard] %s slows the game (%s): measured once more before switching it off", k, e.why.c_str()); break;
-      case fguard::kOff: {
+      case fguard::kProbe: anota("[smoke] %s held off for a moment to measure it (%s: %.1f ms per frame)", k, e.why.c_str(), e.onMs); break;
+      case fguard::kClear: anota("[smoke] %s is not what slows the game (%s): it stays on", k, e.why.c_str()); break;
+      case fguard::kSuspect: anota("[smoke] %s slows the game (%s): measured once more before acting", k, e.why.c_str()); break;
+      case fguard::kReduced: {
         if (std::find(d->guardTold.begin(), d->guardTold.end(), e.feature) != d->guardTold.end()) {
-          anota("[guard] %s stays off in this game (%s); `spatialhub guard on %s %s` turns it back on", k, e.why.c_str(),
+          anota("[smoke] %s stays reduced in this game (%s); `spatialhub smoke on %s %s` gives it back whole", k, e.why.c_str(),
                 guardApp().c_str(), k);
           break;
         }
-        anota("[guard] %s SWITCHED OFF in this game: it slowed or broke it (%s). `spatialhub guard on %s %s` turns it back on", k,
-              e.why.c_str(), guardApp().empty() ? "APPID" : guardApp().c_str(), k);
+        anota("[smoke] %s REDUCED in this game: at most %u times per second, measured again (%s)", k, fguard::kReducedPerSecond, e.why.c_str());
+        if (!guardApp().empty()) {
+          fguard::Record r{guardApp(), k, SPATIALHUB_LAYER_VERSION, e.why, (long)std::time(nullptr)};
+          r.level = "reduced";
+          remember.push_back(r);
+        }
+        break;
+      }
+      case fguard::kOff: {
+        if (std::find(d->guardTold.begin(), d->guardTold.end(), e.feature) != d->guardTold.end()) {
+          anota("[smoke] %s stays off in this game (%s); `spatialhub smoke on %s %s` turns it back on", k, e.why.c_str(),
+                guardApp().c_str(), k);
+          break;
+        }
+        anota("[smoke] %s SWITCHED OFF in this game: it slowed or broke it (%s)%s. `spatialhub smoke on %s %s` turns it back on", k,
+              e.why.c_str(), e.feature == fguard::kDepthCopy ? "; the viewer's depth network takes over (estimated depth)" : "",
+              guardApp().empty() ? "APPID" : guardApp().c_str(), k);
         if (!guardApp().empty()) remember.push_back({guardApp(), k, SPATIALHUB_LAYER_VERSION, e.why, (long)std::time(nullptr)});
         break;
       }
@@ -1275,7 +1296,7 @@ void guardDeviceLost(Dispositivo *d) {
 }
 void guardRemember(const std::vector<fguard::Record> &recs) {
   for (const fguard::Record &r : recs)
-    if (!fguard::remember(fguard::storePath(), r)) anota("[guard] could not write %s: %s", fguard::storePath().c_str(), std::strerror(errno));
+    if (!fguard::remember(fguard::storePath(), r)) anota("[smoke] could not write %s: %s", fguard::storePath().c_str(), std::strerror(errno));
 }
 
 /* (3.0.22) THE STOP IN THE CARD'S MEMORY. MEASURED on 7 Dec 2026 with Spyro Reignited Trilogy (2560x1440 D24_UNORM_S8_UINT,
@@ -1451,8 +1472,10 @@ void compartir(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im
     d->topeVisto = tope;
   }
   if (t - d->ultimaCopia < 0.004) return;
-  if (guardActive() && d->guard.hold(fguard::kDepthCopy)) return;   /* (3.0.22) measured, or switched off by the guard */
-  if (tope > 0 && !tocaPorTope(d->siguienteCopia, t, tope)) return;
+  if (guardActive() && d->guard.hold(fguard::kDepthCopy)) return;   /* (3.0.22) measured, or switched off by Smoke */
+  const uint32_t reducedCap = guardActive() && d->guard.reduced(fguard::kDepthCopy) ? fguard::kReducedPerSecond : 0;
+  const uint32_t cap = reducedCap && (!tope || reducedCap < tope) ? reducedCap : tope;   /* Smoke's reduced way */
+  if (cap > 0 && !tocaPorTope(d->siguienteCopia, t, cap)) return;
   d->ultimaCopia = t;
   grabarCompartida(d, cb, img, im, desde);
   d->guard.worked(fguard::kDepthCopy);
@@ -2186,7 +2209,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
        for any depth image («0 pedidas»), and counting launches the one by use never came in there */
     if (elegida != VK_NULL_HANDLE) d->tLanzamiento = ahora();
     if (d->neural) neuralGather(d, li, elegida, imElegida, &neural);
-    if (neural.wanted && guardActive()) {   /* (3.0.22) the guard may hold the plugin's hook (feature_guard.h) */
+    if (neural.wanted && guardActive()) {   /* (3.0.22) Smoke may hold the plugin's hook (feature_guard.h) */
       if (d->guard.hold(fguard::kNeuralHook)) neural.wanted = false;
       else d->guard.worked(fguard::kNeuralHook);
     }
@@ -2495,7 +2518,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
   Dispositivo *d;
   bool capturar;
   std::vector<Dispositivo::Aplazado> soltar;
-  std::vector<fguard::Record> remember;   /* (3.0.22) what the guard switched off, written outside g_mx */
+  std::vector<fguard::Record> remember;   /* (3.0.22) what Smoke switched off, written outside g_mx */
   int slowMs = 0;
   if (nombresActivo()) {   /* (v1.18) the names probe: its summary */
     Dispositivo *dn;
@@ -2511,7 +2534,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
     d->presentes++;
     if (modoUso() != 0) elegirPorUso(d);   /* (v1.18) the depth by use */
     contarReal();   /* (v1.18) for MAKO's frame generation: see the counter, below */
-    /* (3.0.22) the guard measures this frame (feature_guard.h); the synthetic slow path, for its test */
+    /* (3.0.22) Smoke measures this frame (feature_guard.h); the synthetic slow path, for its test */
     if (guardActive()) {
       const SlowPath &s = slowPath();
       if (s.feature >= 0 && d->guard.workedNow(s.feature)) slowMs = s.ms;
@@ -2838,7 +2861,8 @@ void mirarHud(Dispositivo *d, VkCommandBuffer cb, const Ambito &a) {
   /* (protocol v6) the layer's FPS limit for the mask too: a new frame only if 1/limit has gone by since the last one; the
    layers of one frame (the HUD and the menu) go together */
   if (nuevo) {
-    const uint32_t tope = ((volatile OdvkProfCabecera *)d->shm)->lectorTopeFps;
+    uint32_t tope = ((volatile OdvkProfCabecera *)d->shm)->lectorTopeFps;
+    if (guardActive() && d->guard.reduced(fguard::kHudMask) && (!tope || tope > fguard::kReducedPerSecond)) tope = fguard::kReducedPerSecond;   /* (3.0.22) */
     if (tope > 0 && !tocaPorTope(d->hudSiguiente, t, tope)) return;
   }
   const int k = nuevo ? 0 : d->hudCapa + 1;
@@ -2850,7 +2874,7 @@ void mirarHud(Dispositivo *d, VkCommandBuffer cb, const Ambito &a) {
     d->hudCapasMaxVistas = d->hudCapasCuadro;
     anota("[hud] %d capas en un mismo cuadro: la mascara es su union", d->hudCapasMaxVistas);
   }
-  if (guardActive() && d->guard.hold(fguard::kHudMask)) return;   /* (3.0.22) measured, or switched off by the guard */
+  if (guardActive() && d->guard.hold(fguard::kHudMask)) return;   /* (3.0.22) measured, or switched off by Smoke */
   grabarHud(d, cb, img, *im, (uint32_t)k);
   d->guard.worked(fguard::kHudMask);
   if (++d->hudCopias == 1) anota("[hud] primera mascara del HUD al visor (%ux%u)", ODVK_HUD_ANCHO, ODVK_HUD_ALTO);
@@ -3255,7 +3279,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
     if (std::strstr(ci->ppEnabledExtensionNames[i], "NVX")) ext += std::string(" ") + ci->ppEnabledExtensionNames[i];
   if (neuralWanted()) neuralCreate(d, c2, neuralFeatures, pp.deviceName, pp.vendorID, pp.deviceID);
-  guardRecall(d);   /* (3.0.22) what the guard switched off in this game before */
+  guardRecall(d);   /* (3.0.22) what Smoke switched off in this game before */
   {
     std::lock_guard<std::mutex> g(g_mx);
     g_dev[llave(*device)] = d;

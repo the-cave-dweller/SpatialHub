@@ -72,16 +72,18 @@ python3 tools/smoke_games.py --all            # or the app IDs to check
 
 It launches each game through Steam the way a player does and checks that one copy started,
 the window came up, the FPS counted by SpatialHub's layer stays above `--floor` (30), the frame
-count never stood still for longer than `--stall` seconds (2), and the layer guard
-(`capa/feature_guard.h`) switched nothing off. It closes each game by the PIDs it started and
+count never stood still for longer than `--stall` seconds (2), and Smoke
+(`capa/feature_guard.h`) reduced or switched nothing off. It closes each game by the PIDs it started and
 waits for SpatialHub's session to return to its previous state. It never clicks covers or
 launcher buttons, never edits Steam's launch options, and holds
 `/var/tmp/spatialhub-bench.lock` only while a game runs. The results go to
 `/var/tmp/spatialhub-smoke-<time>/` (`results.json` and one log per game).
 
-The layer guard's decisions are kept in `~/.config/spatialhub/layer-guard`; `spatialhub guard
-list` shows them and `spatialhub guard on APPID [FEATURE]` turns a feature back on. The unit
-test for the guard is `tools/test_feature_guard.cpp`.
+Smoke's decisions (Smoke is the layer's crash monitor) are kept in `~/.config/spatialhub/smoke`;
+`spatialhub smoke list` shows them, `spatialhub smoke on APPID [FEATURE]` hands a feature back
+and `spatialhub smoke keep APPID [FEATURE]` keeps it whole in that game. Its unit test is
+`tools/test_feature_guard.cpp`; `SPATIALHUB_SMOKE_SLOW=depth-copy:20` in a game's launch options
+adds a synthetic slow path to watch it act live.
 
 ## Prebuilt packages
 

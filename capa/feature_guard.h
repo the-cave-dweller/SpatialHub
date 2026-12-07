@@ -1,4 +1,5 @@
-/* feature_guard.h — the layer's guard against its own features slowing or breaking a game (3.0.22).
+/* feature_guard.h — Smoke, the layer's crash monitor: its own features must not slow or break a game (3.0.22). Rodolfo named
+   it «Smoke»; in the Spanish interface, «Smoke (monitor anticrasheo)». Its log lines start with [smoke].
 
    Rodolfo, 7 Dec 2026, after Spyro Reignited Trilogy ran at 8 FPS in the 3D session: «que busque que esto no pase en futuros
    juegos» and «para prevenir bugs». MEASURED that day: the depth copy (2560x1440 D24_UNORM_S8_UINT straight into the
@@ -7,17 +8,28 @@
 
    Every per-game feature of the layer that does work inside the game's frames registers here (Feature, below): the depth
    copy, the HUD mask, the neural plugin's hook. A new one adds its name to kKeys and calls worked()/hold() like the others.
-   The layer tells the guard, on each present, which features recorded work in that frame. The guard watches the game's
+   The layer tells Smoke, on each present, which features recorded work in that frame. Smoke watches the game's
    frame intervals while they work:
-     - TRIGGER: the median interval over the last second is slow (under 30 FPS), or one frame took longer than half a second
-       (a stall), or the median is far worse than the best one seen with the same features working;
+     - TRIGGER: the frame time over the last second (frameTimeOf) is slow (under 30 FPS), or one frame took longer than half a
+       second (a stall), or it is far worse than the best one seen with the same features working. A copy is also measured
+       once on its own after Params::firstProbe seconds (no baseline otherwise);
      - PROBE: then ONE active feature is held off for a moment (Params::probe seconds) and the game's intervals without it
        are measured. Probes go in the order of kKeys; a feature that came out clear waits Params::gap seconds before it is
        probed again, twice as long after each clear one;
      - VERDICT: if with the feature the frames are more than Params::ratio times and Params::minExtraMs longer, or it alone takes
-       the game under 30 FPS from over 45, twice in a row, the feature is switched OFF for this game: the layer logs why, writes it in ~/.config/spatialhub/layer-guard (the
-       launcher shows one notice and the bug report capture lists it) and from then on it starts off in that game.
-       `spatialhub guard on APPID [FEATURE]` turns it back on; a newer SpatialHub tries it once again by itself.
+       the game under 30 FPS from over 45, twice in a row, the feature goes to its REDUCED way if it has one (kCanReduce: the
+       depth copy and the HUD mask, kReducedPerSecond times per second, unless that would still take more than
+       Params::reducedBudget of each second) and is measured again; still guilty, it is switched
+       OFF for this game (for the depth copy the viewer's depth network takes over: the 3D stays, estimated). The layer logs
+       why, writes it in ~/.config/spatialhub/smoke (the launcher shows one notice, «profundidad reducida» or
+       «profundidad estimada», and the bug report capture lists it) and from then on it starts that way in that game.
+       `spatialhub smoke on APPID [FEATURE]` turns it back on; a newer SpatialHub tries it once again by itself;
+       `spatialhub smoke keep APPID [FEATURE]` keeps it whole in that game whatever it costs.
+   NO MODES. Rodolfo asked for «Estricto / Flexible / Apagado» in Ajustes «si no suena a mala idea». Measured in the test: a
+   strict mode (no reduced step, one confirmation) acts on a hopeless copy in 1.7 s instead of 4.6 and loses the game's depth
+   where reduced would keep it; with the budget rule above the hopeless case already skips the reduced step, so the only
+   difference left is under three seconds once per game, against losing the game's depth. One behaviour fits everybody;
+   SPATIALHUB_SMOKE=0 turns it off for debugging.
    A device error (VK_ERROR_DEVICE_LOST) while a feature had worked in the last two seconds switches it off the same way,
    without a probe (there is no game left to measure).
    A game that is slow by itself is probed now and then and never loses anything: without the feature it is as slow. A
@@ -42,6 +54,12 @@ namespace fguard {
 
 enum Feature : int { kDepthCopy = 0, kHudMask, kNeuralHook, kCount };
 inline const char *const kKeys[kCount] = {"depth-copy", "hud-mask", "neural-hook"};
+/* (3.0.22) Features with a cheaper way of working. Rodolfo: «que si puede hallar forma de mantener el 3D mejor». A guilty one
+   goes first to REDUCED (the layer does it fewer times per second: kReducedPerSecond; the viewer keeps the last map in
+   between) and is measured again; only if it still slows the game is it switched off. For the depth copy, off means the
+   viewer's depth network takes over (the 3D stays, estimated, and costs the game nothing) */
+inline const bool kCanReduce[kCount] = {true, true, false};
+constexpr unsigned kReducedPerSecond = 10;
 inline const char *key(int f) { return f >= 0 && f < kCount ? kKeys[f] : "?"; }
 inline int featureOf(const std::string &k) {
   for (int f = 0; f < kCount; f++)
@@ -56,10 +74,14 @@ struct Params {
   double stall = 0.5;
   double degrade = 2.0;       /* x the best median seen with the same features */
   double probe = 0.8, probeSkip = 0.15, probeMax = 2.5;
-  /* guilty: far slower with it (ratio and minExtraMs), or it alone takes the game under 30 FPS from over 45. MEASURED on
-     7 Dec 2026 in Raji with the neural model ON (chosen by the user): 10.4 ms per frame with the hook, 5.7-6.3 without it.
-     That is the feature's own price, not a fault: it must not be switched off */
-  double ratio = 2.5, minExtraMs = 8.0;
+  /* guilty: far slower with it (ratio and minExtraMs), or it alone takes the game under 30 FPS from over 45. The copies
+     (depth, HUD) are plumbing that should cost nearly nothing: 1.5x and 3 ms. A chosen effect has its own price: MEASURED on
+     7 Dec 2026 in Raji with the neural model ON, 10.4 ms per frame with the hook and 5.7-6.3 without it, which must not
+     switch it off: 2.5x and 8 ms */
+  double ratio = 1.5, minExtraMs = 3.0;
+  double effectRatio = 2.5, effectMinExtraMs = 8.0;
+  double firstProbe = 3.0;
+  double reducedBudget = 0.3;   /* the reduced way must leave the game at least 70 % of each second */    /* a copy that has worked this long is measured once, even if nothing looks slow */
   double underFps = 30.0, overFps = 45.0;
   int confirm = 2;
   double gap = 20.0, recheck = 1.0;
@@ -67,17 +89,22 @@ struct Params {
   double recentWork = 0.5;    /* a feature counts as working if it worked in the last half second */
 };
 
-enum Kind : int { kProbe = 1, kClear, kSuspect, kOff };
+enum Kind : int { kProbe = 1, kClear, kSuspect, kOff, kReduced };
 struct Event {
   int feature = -1, kind = 0;
   double onMs = 0.0, offMs = 0.0;
   std::string why;
 };
 
-inline double medianOf(std::vector<double> v) {
+/* the frame time a window stands for: the mean without its single longest frame. The mean, not the median: a copy that costs
+   60 ms ten times a second leaves the median untouched and the game hitching (measured in the test). Without the longest
+   one: a loading screen's single long frame does not count */
+inline double frameTimeOf(std::vector<double> v) {
   if (v.empty()) return 0.0;
-  std::nth_element(v.begin(), v.begin() + (long)(v.size() / 2), v.end());
-  return v[v.size() / 2];
+  if (v.size() >= 4) v.erase(std::max_element(v.begin(), v.end()));
+  double s = 0.0;
+  for (double x : v) s += x;
+  return s / (double)v.size();
 }
 
 class Guard {
@@ -91,6 +118,18 @@ public:
   /* the layer must not do f now: probing it, or switched off */
   bool hold(int f) const { return f >= 0 && f < kCount && (off_[f] || probing_ == f); }
   bool off(int f) const { return f >= 0 && f < kCount && off_[f]; }
+  /* the layer does f at most kReducedPerSecond times per second */
+  bool reduced(int f) const { return f >= 0 && f < kCount && reduced_[f] && !off_[f]; }
+  /* the user said «leave it whole in this game» (`spatialhub smoke keep`): never measured, reduced or switched off, except by
+     a device loss */
+  void exempt(int f) {
+    if (f >= 0 && f < kCount) exempt_[f] = true;
+  }
+  void forceReduced(int f, const std::string &why) {
+    if (f < 0 || f >= kCount || !kCanReduce[f] || reduced_[f] || off_[f]) return;
+    reduced_[f] = true;
+    events_.push_back({f, kReduced, 0.0, 0.0, why});
+  }
   bool workedNow(int f) const { return f >= 0 && f < kCount && (worked_ & (1u << f)); }
   bool recentlyWorked(int f, double t, double within) const { return f >= 0 && f < kCount && lastWork_[f] > 0.0 && t - lastWork_[f] <= within; }
   int probing() const { return probing_; }
@@ -108,7 +147,10 @@ public:
     const uint32_t w = worked_;
     worked_ = 0;
     for (int f = 0; f < kCount; f++)
-      if (w & (1u << f)) lastWork_[f] = t;
+      if (w & (1u << f)) {
+        if (firstWork_[f] <= 0.0) firstWork_[f] = t;
+        lastWork_[f] = t;
+      }
     if (last_ < 0.0) {
       last_ = t;
       return;
@@ -123,7 +165,7 @@ public:
     }
     uint32_t active = 0;
     for (int f = 0; f < kCount; f++)
-      if (!off_[f] && recentlyWorked(f, t, p_.recentWork)) active |= 1u << f;
+      if (!off_[f] && !exempt_[f] && recentlyWorked(f, t, p_.recentWork)) active |= 1u << f;
     if (active != activeMask_) {   /* another set of features: another "best" and another window */
       activeMask_ = active, best_ = 0.0;
       window_.clear(), windowSince_ = t;
@@ -134,16 +176,21 @@ public:
     if (window_.size() < 3 || t - windowSince_ < p_.minWindow) return;
     std::vector<double> v;
     for (const Sample &s : window_) v.push_back(s.dt);
-    const double on = medianOf(v);
+    const double on = frameTimeOf(v);
     const bool slow = on > p_.slowFrame, stall = dt > p_.stall;
     const bool worse = best_ > 0.0 && on > p_.degrade * best_ && (on - best_) * 1e3 > p_.minExtraMs;
     if (best_ <= 0.0 || on < best_) best_ = on;
-    if (!slow && !stall && !worse) return;
+    const bool trigger = slow || stall || worse;
     for (int f = 0; f < kCount; f++) {
       if (!(active & (1u << f)) || t < nextProbe_[f] || probes_[f] >= p_.maxProbes) continue;
+      /* (a copy is also measured once on its own: without a baseline a game at 250 FPS taken to 40 looks fine) */
+      const bool first = !trigger && kCanReduce[f] && probes_[f] == 0 && firstWork_[f] > 0.0 && t - firstWork_[f] >= p_.firstProbe;
+      const bool again = recheck_[f];   /* a verdict half way (suspected, or just reduced) is finished even if nothing looks slow now */
+      if (!trigger && !first && !again) continue;
+      recheck_[f] = false, firstCheck_ = first;
       probing_ = f, probeAt_ = t, onMs_ = on * 1e3, offSamples_.clear();
       probes_[f]++;
-      events_.push_back({f, kProbe, onMs_, 0.0, stall ? "a stalled frame" : slow ? "slow frames" : "frames slower than before"});
+      events_.push_back({f, kProbe, onMs_, 0.0, first ? "its first check" : stall ? "a stalled frame" : slow ? "slow frames" : "frames slower than before"});
       return;
     }
   }
@@ -163,23 +210,33 @@ private:
     const int f = probing_;
     probing_ = -1;
     window_.clear(), windowSince_ = t;
-    const double offMs = medianOf(offSamples_) * 1e3;
-    const bool far = onMs_ > p_.ratio * offMs && onMs_ - offMs > p_.minExtraMs;
+    const double offMs = frameTimeOf(offSamples_) * 1e3;
+    const double ratio = kCanReduce[f] ? p_.ratio : p_.effectRatio, extra = kCanReduce[f] ? p_.minExtraMs : p_.effectMinExtraMs;
+    const bool far = onMs_ > ratio * offMs && onMs_ - offMs > extra;
     const bool sinks = onMs_ > 1000.0 / p_.underFps && offMs < 1000.0 / p_.overFps;
     const bool guilty = offSamples_.size() >= 3 && (far || sinks);
     char why[160];
     std::snprintf(why, sizeof why, "%.1f ms per frame with it, %.1f ms without it", onMs_, offMs);
     if (!guilty) {
-      confirmed_[f] = 0, nextProbe_[f] = t + p_.gap * (double)(1 << std::min(clears_[f]++, 4));   /* 20, 40, 80... s */
+      /* a first check that came out clear does not delay a real trigger */
+      confirmed_[f] = 0, nextProbe_[f] = firstCheck_ ? t + p_.recheck : t + p_.gap * (double)(1 << std::min(clears_[f]++, 4));   /* 20, 40, 80... s */
       events_.push_back({f, kClear, onMs_, offMs, why});
       return;
     }
     if (++confirmed_[f] >= p_.confirm) {
+      /* first the cheaper way, measured again after a moment; unless even kReducedPerSecond copies would take more than
+         kReducedBudget of each second (MEASURED, Spyro's old copy: ~90 ms each, 0.9 s per second): then straight off */
+      const double perSecondReduced = (onMs_ - offMs) * 1e-3 * kReducedPerSecond;
+      if (kCanReduce[f] && !reduced_[f] && perSecondReduced <= p_.reducedBudget) {
+        reduced_[f] = true, confirmed_[f] = 0, nextProbe_[f] = t + 2.0 * p_.recheck, recheck_[f] = true;
+        events_.push_back({f, kReduced, onMs_, offMs, why});
+        return;
+      }
       off_[f] = true;
       events_.push_back({f, kOff, onMs_, offMs, why});
       return;
     }
-    nextProbe_[f] = t + p_.recheck;
+    nextProbe_[f] = t + p_.recheck, recheck_[f] = true;
     events_.push_back({f, kSuspect, onMs_, offMs, why});
   }
 
@@ -190,26 +247,28 @@ private:
   int probing_ = -1;
   double probeAt_ = 0.0, onMs_ = 0.0;
   std::vector<double> offSamples_;
-  bool off_[kCount] = {};
-  double lastWork_[kCount] = {}, nextProbe_[kCount] = {};
+  bool off_[kCount] = {}, reduced_[kCount] = {}, recheck_[kCount] = {}, exempt_[kCount] = {};
+  bool firstCheck_ = false;
+  double lastWork_[kCount] = {}, firstWork_[kCount] = {}, nextProbe_[kCount] = {};
   int probes_[kCount] = {}, confirmed_[kCount] = {}, clears_[kCount] = {};
   std::vector<Event> events_;
 };
 
-/* ---- the per-game memory: ~/.config/spatialhub/layer-guard ----
-   One line per game and feature:  <appid> <feature> = off <unix time> <SpatialHub version> <why>
-   Written by the layer (inside the game), read by the layer, the launcher (its notice), `spatialhub guard` and the bug
+/* ---- the per-game memory: ~/.config/spatialhub/smoke ----
+   One line per game and feature:  <appid> <feature> = off|reduced|kept <unix time> <SpatialHub version> <why>
+   Written by the layer (inside the game), read by the layer, the launcher (its notice), `spatialhub smoke` and the bug
    report capture. A line from another SpatialHub version is not applied: a newer version tries the feature again */
 struct Record {
   std::string app, feature, version, why;
   long when = 0;
+  std::string level = "off";   /* off | reduced | kept (the user's: Smoke leaves it alone in that game) */
 };
 
 inline std::string storePath() {
-  if (const char *o = std::getenv("SPATIALHUB_LAYER_GUARD_FILE"); o && *o) return o;   /* tests */
+  if (const char *o = std::getenv("SPATIALHUB_SMOKE_FILE"); o && *o) return o;   /* tests */
   const char *x = std::getenv("XDG_CONFIG_HOME");
   std::string base = x && *x ? x : std::string(std::getenv("HOME") ? std::getenv("HOME") : "/tmp") + "/.config";
-  return base + "/spatialhub/layer-guard";
+  return base + "/spatialhub/smoke";
 }
 
 inline std::vector<Record> readStore(const std::string &path) {
@@ -222,8 +281,10 @@ inline std::vector<Record> readStore(const std::string &path) {
     char app[64] = {}, feat[64] = {}, ver[64] = {};
     long when = 0;
     int n = 0;
-    if (std::sscanf(line, "%63s %63s = off %ld %63s %n", app, feat, &when, ver, &n) < 4) continue;
+    char level[16] = {};
+    if (std::sscanf(line, "%63s %63s = %15s %ld %63s %n", app, feat, level, &when, ver, &n) < 5) continue;
     Record r;
+    r.level = level;
     r.app = app, r.feature = feat, r.when = when, r.version = ver;
     if (n > 0) {
       r.why = line + n;
@@ -242,9 +303,10 @@ inline bool writeStore(const std::string &path, const std::vector<Record> &recs)
   FILE *f = std::fopen(tmp.c_str(), "we");
   if (!f) return false;
   std::fprintf(f, "# SpatialHub: layer features switched off in a game because they slowed or broke it (feature_guard.h).\n"
-                  "# `spatialhub guard on APPID [FEATURE]` turns one back on; a newer SpatialHub version tries it again by itself.\n");
+                  "# `spatialhub smoke on APPID [FEATURE]` turns one back on; a newer SpatialHub version tries it again by itself.\n");
   for (const Record &r : recs)
-    std::fprintf(f, "%s %s = off %ld %s %s\n", r.app.c_str(), r.feature.c_str(), r.when, r.version.empty() ? "-" : r.version.c_str(), r.why.c_str());
+    std::fprintf(f, "%s %s = %s %ld %s %s\n", r.app.c_str(), r.feature.c_str(), r.level.c_str(), r.when, r.version.empty() ? "-" : r.version.c_str(),
+                 r.why.c_str());
   const bool ok = std::fclose(f) == 0;
   return ok && std::rename(tmp.c_str(), path.c_str()) == 0;
 }

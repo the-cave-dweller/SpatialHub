@@ -8,7 +8,7 @@ For each game:
   - its window comes up (`spatialhub ctl windows`);
   - its FPS, counted by SpatialHub's layer (/dev/shm/odysseyvk-fg-<pid>), stays above --floor once the window is up;
   - no stall: the count never stops for longer than --stall seconds while the window is up;
-  - the layer guard's lines ([guard], capa/feature_guard.h) in the layer log are listed: a feature switched off is a failure
+  - Smoke's lines ([smoke], capa/feature_guard.h) in the layer log are listed: a feature switched off is a failure
     of this run even if the FPS recovered (it means something in the layer slowed that game).
 Then it closes the game by the exact PIDs it started (never anything else) and waits for SpatialHub's session to go back to
 how it was.
@@ -85,16 +85,25 @@ def procs(appid, instdir):
             c = open(f"/proc/{d}/cmdline", "rb").read().replace(b"\0", b" ").decode(errors="replace").strip()
         except OSError:
             continue
-        if c and "smoke_games.py" not in c and (f"AppId={appid} " in c + " " or f"compatdata/{appid}/" in c or instdir in c):
+        if not c or "smoke_games.py" in c or "steamwebhelper" in c:
+            continue
+        mine = f"AppId={appid} " in c + " " or f"compatdata/{appid}/" in c or instdir in c
+        if not mine:   # Proton's processes name the game with a Windows path: Steam marks them with SteamAppId
+            try:
+                mine = f"\0SteamAppId={appid}\0".encode() in b"\0" + open(f"/proc/{d}/environ", "rb").read()
+            except OSError:
+                pass
+        if mine:
             out[int(d)] = c
     return out
 
 
 def windows():
+    """the desktop's windows, without Steam's own (its «Launching...» box comes up before any game window)"""
     found = {}
     for line in sh("spatialhub ctl windows").splitlines()[1:]:
         p = line.split()
-        if p and p[0].startswith("{"):
+        if p and p[0].startswith("{") and not (len(p) > 1 and p[1].lower() in ("steam", "steamwebhelper")):
             found[p[0]] = line
     return found
 
@@ -111,7 +120,9 @@ def counter(pid):
 def close(appid, instdir, say):
     """SIGTERM to the game's own executables, then what is left of this app id (never Steam itself), SIGKILL at the end"""
     def exes():
-        return [p for p, c in procs(appid, instdir).items() if re.search(r"\.exe\b", c, re.I) and instdir in c and "reaper" not in c]
+        game = os.path.basename(instdir.rstrip("/")).lower()
+        return [p for p, c in procs(appid, instdir).items()
+                if re.search(r"\.exe\b", c, re.I) and (instdir in c or game in c.replace("\\", "/").lower()) and "reaper" not in c]
     for p in exes():
         say("SIGTERM", p)
         try: os.kill(p, signal.SIGTERM)
@@ -173,7 +184,7 @@ def run_one(appid, name, instdir, a, out):
                 n = counter(game_pid)
                 if n is not None:
                     samples.append((time.time(), n))
-            if win_at is not None and time.time() - t0 - win_at >= a.stable:
+            if win_at is not None and time.time() - t0 - win_at >= a.stable and (game_pid is not None or time.time() - t0 - win_at >= 2 * a.stable):
                 break
             if not pr and time.time() - t0 > 60:
                 say("no process of the game after 60 s")
@@ -205,12 +216,12 @@ def run_one(appid, name, instdir, a, out):
         else:
             r["fps"] = "not measured (window up too briefly)"
         if game_pid is not None:
-            guard = [l.strip() for l in open(f"{CAPA}/capa-{game_pid}.log", errors="replace") if l.startswith("[guard]")]
-            r["guard"] = guard
+            guard = [l.strip() for l in open(f"{CAPA}/capa-{game_pid}.log", errors="replace") if l.startswith("[smoke]")]
+            r["smoke"] = guard
             for l in guard:
                 say(l[:200])
-            if any("SWITCHED OFF" in l or "stays off" in l for l in guard):
-                r["problems"].append("SpatialHub's layer guard switched a feature off: something in the layer slowed this game")
+            if any(w in l for w in ("SWITCHED OFF", "stays off", "REDUCED", "stays reduced") for l in guard):
+                r["problems"].append("Smoke reduced or switched a feature off: something in the layer slowed this game")
         if a.screenshot and win_at is not None:
             sh(f"spectacle -b -n -o {out}/{appid}.png", 30)
         if not close(appid, instdir, say):

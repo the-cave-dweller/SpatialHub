@@ -31,7 +31,7 @@
    The parts that do not read the computer are tested in tools/test_report_capture.cpp. */
 #pragma once
 
-#include "../capa/feature_guard.h"   /* (3.0.22) what the layer's guard switched off */
+#include "../capa/feature_guard.h"   /* (3.0.22) what Smoke switched off */
 #include "informe.h"
 #include "util.h"
 
@@ -964,14 +964,14 @@ inline long secondsSinceWritten(const std::string &path) {
   return (long)(std::time(nullptr) - st.st_mtime);
 }
 
-/* (3.0.22) the layer's guard (capa/feature_guard.h): what it switched off, this game's first, and its lines in the layer log */
+/* (3.0.22) Smoke, the layer's crash monitor (capa/feature_guard.h): what it switched off, this game's first, and its lines in the layer log */
 inline std::string guardSection(const std::string &appid, const std::string &layerLog, std::string *summaryLine) {
   std::string mine, others;
   for (const fguard::Record &r : fguard::readStore(fguard::storePath())) {
     char when[32] = "?";
     const time_t w = (time_t)r.when;
     std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", std::localtime(&w));
-    const std::string line = r.app + " " + r.feature + " off since " + when + " (SpatialHub " + r.version + "): " + r.why + "\n";
+    const std::string line = r.app + " " + r.feature + " " + r.level + " since " + when + " (SpatialHub " + r.version + "): " + r.why + "\n";
     if (!appid.empty() && r.app == appid) {
       mine += "  " + line;
       if (summaryLine) *summaryLine += (summaryLine->empty() ? "" : ", ") + r.feature;
@@ -984,8 +984,8 @@ inline std::string guardSection(const std::string &appid, const std::string &lay
   std::string guardLines;
   if (!layerLog.empty())
     for (const std::string &l : lines(readTail(layerLog, 256 * 1024)))
-      if (l.rfind("[guard]", 0) == 0) guardLines += "  " + cut(l, 300) + "\n";
-  t += "the guard in the layer log:\n" + (guardLines.empty() ? std::string("  (no decision in this run)\n") : tail(guardLines, 30));
+      if (l.rfind("[smoke]", 0) == 0) guardLines += "  " + cut(l, 300) + "\n";
+  t += "Smoke in the layer log:\n" + (guardLines.empty() ? std::string("  (no decision in this run)\n") : tail(guardLines, 30));
   return t;
 }
 
@@ -1073,8 +1073,8 @@ inline Result collect(const Options &o) {
     s.push_back({"neural plugin status", readFile(status, 8192), 8 * 1024});
     {
       std::string off;
-      s.push_back({"layer guard", guardSection(appid, layerLog, &off), 6 * 1024});
-      if (!off.empty()) summary += "layer guard: " + off + " switched off in this game (it slowed or broke it)\n";
+      s.push_back({"Smoke", guardSection(appid, layerLog, &off), 6 * 1024});
+      if (!off.empty()) summary += "Smoke: " + off + " switched off in this game (it slowed or broke it)\n";
     }
     int omitted = 0;
     const std::string env = filterEnvironment(environ, red, &omitted);
