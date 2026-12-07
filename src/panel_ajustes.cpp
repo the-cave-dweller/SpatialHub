@@ -533,6 +533,14 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
 
 int cmdAjustes(int argc, char **argv) {
   const std::string rutaPid = ajuste::rutaPanel();
+  /* (3.0.5x) --crash ID [--crash-yes]: the service, after the user answered Smoke's question about a game that died. It opens the
+     report's page on that crash even when a panel is open (that one closes; this one goes on) */
+  std::string crashId;
+  bool crashYes = false;
+  for (int i = 0; i < argc; i++) {
+    if (std::strcmp(argv[i], "--crash") == 0 && i + 1 < argc) crashId = argv[i + 1];
+    if (std::strcmp(argv[i], "--crash-yes") == 0) crashYes = true;
+  }
   {
     /* one is already open: it is asked to close (the gear and the icon act as a switch) */
     FILE *f = std::fopen(rutaPid.c_str(), "re");
@@ -542,8 +550,10 @@ int cmdAjustes(int argc, char **argv) {
       std::fclose(f);
     }
     /* (v1.25) unless it is this same process, started again to move to another screen (below) */
-    if (viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo) && ::kill((pid_t)viejo, SIGTERM) == 0)
-      return 0;
+    if (viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo) && ::kill((pid_t)viejo, SIGTERM) == 0) {
+      if (crashId.empty()) return 0;
+      for (int k = 0; k < 40 && ::kill((pid_t)viejo, 0) == 0; k++) ::usleep(50000);   /* it closes; this one opens on the crash */
+    }
   }
   bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
   bool videoEffectsPage = false, gameEffectsPage = false;
@@ -933,6 +943,18 @@ int cmdAjustes(int argc, char **argv) {
   /* (v1.18) if the pin's tab does not exist here (one this version does not have, or hidden), the first one */
   if (st.pestana < 0 || (size_t)st.pestana >= st.pestanas.size() || (st.pestana > 0 && st.pestanas[(size_t)st.pestana].empty())) {
     st.pestana = 0;
+    rellenar();
+  }
+  /* (3.0.5x) opened on a game Smoke saw die: the report's page with it, and its draft when the user already said yes */
+  if (!crashId.empty()) {
+    std::string aviso;
+    bool cerrarP = false;
+    prefs::aplicar("informe:abrir", 0, 0.0f, false, juegos, &aviso, &cerrarP);
+    prefs::aplicar(std::string("informe:crash:") + (crashYes ? "yes:" : "show:") + crashId, 0, 0.0f, false, juegos, &aviso, &cerrarP);
+    if (const int p = prefs::tomarPestana(); p >= 0) st.pestana = p, st.corrida = 0.0f;
+    st.pie = aviso;
+    std::printf("[ajustes] opened on the crash %s%s\n", crashId.c_str(), crashYes ? " (report prepared)" : "");
+    std::fflush(stdout);
     rellenar();
   }
   if (st.pestana == 0 && st.sin3D) {

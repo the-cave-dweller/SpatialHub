@@ -42,6 +42,8 @@
 #include "weft_migration.h"
 #include "game_copies.h"
 #include "report_capture.h"   /* (3.0.14) the game capture of a bug report */
+#include "anticheat.h"
+#include "crash_report.h"     /* (3.0.5x) Smoke when a game dies: what killed it, and a report the user files */
 #include "../capa/feature_guard.h"   /* (3.0.24) Smoke: its per-game memory */
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
@@ -186,6 +188,8 @@ Usage: spatialhub COMMAND [OPTIONS]
   smoke [list|on APPID [FEATURE]|keep APPID [FEATURE]]
                                   List what Smoke reduced or switched off in a game because
                                   it slowed it, hand it back, or keep it whole in that game
+  crash [list|show ID|report ID|dismiss ID]
+                                  The games Smoke saw die: why, and a GitHub report to review
 
 Display and viewer diagnostics:
 
@@ -3188,6 +3192,114 @@ static double openNeuralForgeApp() {
   return rule ? monotonicSeconds() : 0.0;
 }
 
+/* (3.0.5x) Smoke's watch over a running game (crash_report.h): the launch and the game's options in its timeline, the 3D session
+   changing mode, the picture standing still; and at the end, whether it died, and asking about it */
+struct CrashWatch {
+  crashreport::Run run;
+  bool on = false;
+  std::string sessionMode;
+  double lookedHub = 0.0, lookedBeat = 0.0;
+  std::map<long, double> stalledSince;   /* game pid -> when its picture stopped (wall time of its last frame) */
+
+  void start(const std::string &appid, char **orden, const std::string &exe) {
+    const char *off = std::getenv("SPATIALHUB_SMOKE");
+    if (appid.empty() || (off && off[0] == '0')) return;
+    on = true;
+    run.appid = appid, run.session = std::to_string((long)::getpid()), run.launchedAt = crashline::wallNow();
+    std::string folder = anticheat::carpetaDeJuego(appid);
+    run.game = !folder.empty() ? folder.substr(folder.rfind('/') + 1) : exe.substr(exe.rfind('/') == std::string::npos ? 0 : exe.rfind('/') + 1);
+    std::remove(crashline::timelinePath(run.session).c_str());
+    crashline::note(run.session, "launch", (run.game.empty() ? std::string("the game") : run.game) + " (app " + appid + ")");
+    /* what is on for it: its settings (option_conflicts_state.h) and what its environment brings */
+    const integ::Estado integState = integ::cargar();
+    optconflict::State st = optconflict::gameState(integState, appid);
+    if (optconflict::exeOfGame(integState, appid).empty()) optconflict::addFrameGeneration(st, exe);   /* the launcher's own exe */
+    std::string opts;
+    for (int k = 0; k < optconflict::kCount; k++)
+      if (st[(optconflict::Opt)k] && k != optconflict::kRenderCard) opts += std::string(opts.empty() ? "" : ", ") + optconflict::nameOf((optconflict::Opt)k);
+    auto envOn = [](const char *v) {
+      const char *e = std::getenv(v);
+      return e && *e && std::strcmp(e, "0") != 0;
+    };
+    if (envOn("ENABLE_MAKO") && opts.find("mako") == std::string::npos) opts += std::string(opts.empty() ? "" : ", ") + "mako";
+    if (envOn("ENABLE_GAMESCOPE_WSI") && opts.find("gamescope-wsi") == std::string::npos) opts += std::string(opts.empty() ? "" : ", ") + "gamescope-wsi";
+    for (char **a = orden; *a; a++)
+      if (std::strstr(*a, "gamescope") && opts.find("gamescope") == std::string::npos) opts += std::string(opts.empty() ? "" : ", ") + "gamescope";
+    if (!opts.empty()) crashline::note(run.session, "options", opts);
+    sessionMode = ajuste::leerEstadoHub()["sesion"];
+  }
+  /* once the game is starting (the kernel's log read while the game loads, not before it) */
+  void started() {
+    if (on) run.kernelAtLaunch = crashreport::kernelGpuNow();
+  }
+  void step(double now) {
+    if (!on) return;
+    if (now - lookedHub >= 2.0) {
+      lookedHub = now;
+      const std::string m = ajuste::leerEstadoHub()["sesion"];
+      if (m != sessionMode) crashline::note(run.session, "session", (sessionMode.empty() ? "none" : sessionMode) + " -> " + (m.empty() ? "none" : m)), sessionMode = m;
+    }
+    if (now - lookedBeat < 1.0) return;
+    lookedBeat = now;
+    const std::string prefix = crashline::heartbeatPrefix(run.session);
+    DIR *d = ::opendir(crashline::dir().c_str());
+    if (!d) return;
+    const double wall = crashline::wallNow();
+    while (const dirent *e = ::readdir(d)) {
+      const std::string n = e->d_name;
+      if (n.rfind(prefix, 0) != 0) continue;
+      const long pid = std::atol(n.c_str() + prefix.size());
+      if (pid <= 1 || ::kill((pid_t)pid, 0) != 0) continue;   /* gone: its last state stays */
+      const double beat = crashline::readHeartbeat(crashline::dir() + "/" + n);
+      if (beat <= 0.0) continue;
+      const double age = wall - beat;
+      auto it = stalledSince.find(pid);
+      char t[32];
+      if (age >= crashreport::kStallSeconds && it == stalledSince.end()) {
+        stalledSince[pid] = beat;
+        std::snprintf(t, sizeof t, "%.0f s", age);
+        crashline::noteAt(crashline::timelinePath(run.session), wall, pid, "stall", t);
+        std::fprintf(stderr, "[smoke] Game %s: no frame for %.0f s while the game (pid %ld) runs\n", run.appid.c_str(), age, pid);
+      } else if (age < 2.0 && it != stalledSince.end()) {
+        std::snprintf(t, sizeof t, "%.0f s", beat - it->second);
+        crashline::noteAt(crashline::timelinePath(run.session), wall, pid, "resume", t);
+        stalledSince.erase(it);
+      }
+    }
+    ::closedir(d);
+  }
+  void end(int st, double seconds) {
+    if (!on) return;
+    const double wall = crashline::wallNow();
+    for (const auto &[pid, since] : stalledSince) {   /* still frozen at the end: how long in all */
+      char t[32];
+      std::snprintf(t, sizeof t, "%.0f s", wall - since);
+      crashline::noteAt(crashline::timelinePath(run.session), wall, pid, "frozen", t);
+    }
+    crashreport::Exit x;
+    x.signaled = WIFSIGNALED(st), x.signal = WIFSIGNALED(st) ? WTERMSIG(st) : 0, x.code = WIFEXITED(st) ? WEXITSTATUS(st) : 0, x.seconds = seconds;
+    std::string why;
+    const std::string id = crashreport::onGameEnd(run, x, &why);
+    std::fprintf(stderr, "[smoke] Game %s %s%s\n", run.appid.c_str(), why.c_str(), id.empty() ? "" : (" (kept as " + crashreport::recordPath(id) + ")").c_str());
+    /* the timeline and the heartbeats were copied into the session log: gone from /tmp */
+    std::remove(crashline::timelinePath(run.session).c_str());
+    if (DIR *d = ::opendir(crashline::dir().c_str())) {
+      const std::string prefix = crashline::heartbeatPrefix(run.session);
+      while (const dirent *e = ::readdir(d))
+        if (std::string(e->d_name).rfind(prefix, 0) == 0) std::remove((crashline::dir() + "/" + e->d_name).c_str());
+      ::closedir(d);
+    }
+    if (id.empty()) return;
+    /* ASK FIRST (Rodolfo: «sólo que primero pregunta»): the service asks with Sí / Ver detalles / No. Without the service, one plain
+       notice that says where to look; nothing is opened */
+    if (!service::active()) {
+      const std::string game = run.game.empty() ? run.appid : run.game;
+      avisoEscritorio(idioma::trf("{} se cerró por un fallo", {game}),
+                      idioma::tr("Smoke (monitor anticrasheo) guardó qué pasó. Míralo en Ajustes › Informar de un error: ahí puedes preparar un reporte para GitHub."));
+    }
+  }
+};
+
 static int cmdJuego(int argc, char **argv) {
   int i0 = argc > 0 && std::strcmp(argv[0], "--") == 0 ? 1 : 0;
   if (argc - i0 <= 0) {
@@ -3237,6 +3349,9 @@ static int cmdJuego(int argc, char **argv) {
     double ultima = -10.0;
     int st = 0;
     bool handed = !g_neuralStartsOurs;
+    CrashWatch crash;   /* (3.0.5x) Smoke when the game dies */
+    crash.start(appid, orden.data(), copiesExe);
+    crash.started();
     /* (3.0.24) Smoke, the layer's crash monitor (capa/feature_guard.h) writes what it switches off in this game; one notice for each */
     const long guardSince = (long)::time(nullptr) - 5;
     std::set<std::string> guardTold;
@@ -3279,9 +3394,11 @@ static int cmdJuego(int argc, char **argv) {
         }
       }
       if (nfRule > 0.0 && monotonicSeconds() - nfRule >= nfapp::kRuleSeconds) dropNfRule();
+      crash.step(t);
       ::usleep(500000);
     }
     dropNfRule();
+    crash.end(st, (double)(::time(nullptr) - desde));
     rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
     if (!conNf || vez == 1) break;
     const std::string xid = xidDelJuego(desde, nombres);
@@ -5259,6 +5376,58 @@ static const char *pluginInstallName(plugins::Install i) {
 /* (3.0.14) `spatialhub report capture [--pid PID] [--out FILE]`: what a frozen or broken game looks like, into one text file for a bug
    report (report_capture.h). It reads only and sends nothing: it prints where the file is and the size of each section. A desktop
    shortcut can run it while a game is frozen */
+/* (3.0.5x) `spatialhub crash`: the games Smoke saw die (crash_report.h). `report ID` is the user's yes from a terminal: it prepares
+   the report and prints it with where it is; it opens nothing (the panel's page opens the browser) */
+static int cmdCrash(int argc, char **argv) {
+  const std::string what = argc > 0 ? argv[0] : "list";
+  if (what == "list") {
+    const std::vector<crashreport::Record> all = crashreport::records();
+    if (all.empty()) std::printf("No game died under Smoke's watch (%s)\n", crashreport::crashDir().c_str());
+    for (const crashreport::Record &r : all) {
+      char when[32];
+      const time_t w = (time_t)r.when;
+      std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", std::localtime(&w));
+      std::printf("%s  %s  %-9s %s (app %s): %s%s\n", r.id.c_str(), when, r.state.c_str(), r.game.c_str(), r.appid.c_str(), r.cause.c_str(),
+                  r.suspectWhat.empty() ? "" : ("; suspect: " + r.suspectWhat).c_str());
+    }
+    return 0;
+  }
+  if (argc < 2 || !crashreport::validId(argv[1])) {
+    std::fputs("usage: spatialhub crash [list|show ID|report ID|dismiss ID]\n", stderr);
+    return 2;
+  }
+  crashreport::Record r;
+  if (!crashreport::loadRecord(argv[1], &r)) {
+    std::fprintf(stderr, "No crash %s in %s\n", argv[1], crashreport::crashDir().c_str());
+    return 1;
+  }
+  if (what == "show") {
+    std::string log;
+    readSmallFile(crashreport::sessionLogPath(r.id), log);
+    std::printf("%s (app %s): %s\nkind %s, confidence %d of 3, state %s\n%s%s", r.game.c_str(), r.appid.c_str(), r.cause.c_str(), r.kind.c_str(),
+                r.confidence, r.state.c_str(), r.suspectWhat.empty() ? "" : ("suspect: " + r.suspectWhat + "\n").c_str(),
+                r.action == "smoke-off" ? "the report's page in the panel can switch it off for this game\n" : "");
+    std::printf("\n%s\nsession log: %s\n", crashreport::sectionOf(log, "steps").c_str(), crashreport::sessionLogPath(r.id).c_str());
+    return 0;
+  }
+  if (what == "dismiss") return crashreport::setState(r.id, "dismissed") ? 0 : 1;
+  if (what == "report") {
+    std::string log;
+    readSmallFile(crashreport::sessionLogPath(r.id), log);
+    const crashreport::Draft d = crashreport::draftOf(r, log);
+    const std::string text = "# " + crashreport::title(d) + "\n\n" + crashreport::body(d, r.id + "-session.log");
+    if (!crashreport::writeFile(crashreport::draftPath(r.id), text)) return 1;
+    crashreport::setState(r.id, "accepted");
+    bool whole = true;
+    const std::string u = crashreport::url("https://github.com/the-cave-dweller/SpatialHub", d, r.id + "-session.log", &whole);
+    std::printf("%s\n---\nreport: %s\nsession log to attach: %s\naddress: %zu letters (%s)\n", text.c_str(), crashreport::draftPath(r.id).c_str(),
+                crashreport::sessionLogPath(r.id).c_str(), u.size(), whole ? "the whole report fits" : "too long: paste the report from the file");
+    return 0;
+  }
+  std::fputs("usage: spatialhub crash [list|show ID|report ID|dismiss ID]\n", stderr);
+  return 2;
+}
+
 /* (3.0.24) `spatialhub smoke`: what Smoke, the layer's crash monitor (capa/feature_guard.h) switched off in each game, and turning it back on */
 static int cmdGuard(int argc, char **argv) {
   const std::string what = argc > 0 ? argv[0] : "list";
@@ -12954,6 +13123,69 @@ static int cmdServe(int argc, char **argv) {
         if (ajuste::tomarAviso(t, l, cuenta))
           mostrarAviso([t, l](std::string &tt, std::vector<std::string> &ll) { tt = t, ll = l; }, now, (double)cuenta);
       }
+      /* (3.0.5x) a game Smoke saw die (crash_report.h, written by `spatialhub game`): ask ONCE, first. Rodolfo: «sólo que primero
+         pregunta, y ya luego abres el navegador». «Sí» opens the report's page with the report prepared, «Ver detalles» the page with
+         the cause and the question, «No» is remembered for that crash. Nothing else is opened or written here */
+      {
+        static Notifier crashAsk;
+        static bool crashAskTried = false, crashAskOpen = false;
+        static std::string crashAnswerId, crashAnswer;
+        static double crashLook = 0.0;
+        if (crashAskOpen) crashAsk.process();
+        if (!crashAnswer.empty()) {
+          const std::string id = crashAnswerId, answer = crashAnswer;
+          crashAnswer.clear();
+          std::printf("[smoke] the user answered %s about the crash %s\n", answer.c_str(), id.c_str());
+          std::fflush(stdout);
+          if (answer == "no") crashreport::setState(id, "dismissed");
+          else if (answer == "yes" || answer == "details") {
+            if (answer == "yes") crashreport::setState(id, "accepted");
+            const pid_t p = ::fork();
+            if (p == 0) {
+              ::setsid();
+              std::vector<std::string> args = {"--crash", id};
+              if (answer == "yes") args.push_back("--crash-yes");
+              execPanelDeAjustes(args);
+              ::_exit(127);
+            }
+            if (p > 0) g_panelsOpened.push_back(p);
+          }
+        }
+        if (now - crashLook >= 3.0) {
+          crashLook = now;
+          const long wall = (long)::time(nullptr);
+          for (const crashreport::Record &r : crashreport::records()) {
+            if (r.state != "new" || wall - r.when > 3600) continue;
+            if (!crashAskTried) {
+              crashAskTried = true;
+              crashAskOpen = crashAsk.open(nullptr);
+              crashAsk.setOnAction([](const std::string &nid, const std::string &action) {
+                static const std::string kPre = "spatialhub-crash-";
+                if (nid.rfind(kPre, 0) != 0 || (action != "yes" && action != "details" && action != "no")) return;
+                crashAnswerId = nid.substr(kPre.size()), crashAnswer = action;
+              });
+            }
+            const std::string game = r.game.empty() ? r.appid : r.game;
+            const std::string title = idioma::trf("{} se cerró por un fallo", {game});
+            const std::string body = r.suspect.empty() ? idioma::tr("Smoke (monitor anticrasheo) guardó qué pasó. ¿Preparar un reporte para GitHub?")
+                                                       : idioma::tr("Smoke (monitor anticrasheo) cree saber qué fue. ¿Preparar un reporte para GitHub?");
+            bool asked = crashAskOpen && crashAsk.send("spatialhub-crash-" + r.id, title, body,
+                                                       {{"yes", idioma::tr("Sí")}, {"details", idioma::tr("Ver detalles")}, {"no", idioma::tr("No")}}, nullptr);
+            if (!asked && hayTarjeta && ov && !ov->askVisible()) {   /* without the portal: the card, which says where to answer */
+              mostrarAviso([title](std::string &tt, std::vector<std::string> &ll) {
+                tt = title, ll = {idioma::tr("Smoke (monitor anticrasheo) guardó qué pasó. Míralo en Ajustes › Informar de un error: ahí puedes preparar un reporte para GitHub.")};
+              }, now, 12.0);
+              asked = true;
+            }
+            if (asked) {
+              crashreport::setState(r.id, "asked");
+              std::printf("[smoke] asked about the crash %s (%s)\n", r.id.c_str(), r.kind.c_str());
+              std::fflush(stdout);
+            }
+            break;
+          }
+        }
+      }
       /* (v1.16) the service no longer writes the lines on its own (Rodolfo: «stop putting the odyssey parameter by
          yourself»): only what was left pending from a change made with Steam open, when it closes (below) */
       if (now - miradaInteg >= 2.0) {
@@ -14027,7 +14259,8 @@ int main(int argc, char **argv) {
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
   if (cmd == "plugin") return cmdPlugin(argc - 2, argv + 2);   /* (2.8.0) */
   if (cmd == "report") return cmdReport(argc - 2, argv + 2);   /* (3.0.14) */
-  if (cmd == "smoke") return cmdGuard(argc - 2, argv + 2);     /* (3.0.24) Smoke, the layer's crash monitor */
+  if (cmd == "smoke") return cmdGuard(argc - 2, argv + 2);
+  if (cmd == "crash") return cmdCrash(argc - 2, argv + 2);    /* (3.0.5x) the games Smoke saw die */     /* (3.0.24) Smoke, the layer's crash monitor */
   if (cmd == "effects") return cmdEfectos(argc - 2, argv + 2);
   if (cmd == "neural") return cmdNeural(argc - 2, argv + 2);   /* (2.6.19) */
   if (cmd == "depth-planes")
