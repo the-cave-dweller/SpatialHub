@@ -7,7 +7,12 @@
    (spatialhub_layer.cpp, «the stop in the card's memory»); this is the net for the next thing nobody has measured yet.
 
    Every per-game feature of the layer that does work inside the game's frames registers here (Feature, below): the depth
-   copy, the HUD mask, the neural plugin's hook. A new one adds its name to kKeys and calls worked()/hold() like the others.
+   copy and the HUD mask. A new one adds its name to kKeys and calls worked()/hold() like the others.
+   NOT THE NEURAL PLUGIN'S HOOK (3.0.54). Rodolfo: «Smoke no debe considerar el neural para hacer eso, debe excluirlo». Smoke
+   watched it from 3.0.24 to 3.0.52 and, in Raji, switched it off for good for its own price (18.1 ms a frame with it, 3.9
+   without it): the plugin got no frame and its foveation read «waiting». The plugin has its own safety (spatialhub-neural
+   0.5.4: a watchdog steps aside when the card runs none of its holds), so Smoke never watches, holds, measures or switches
+   it off, and an old `neural-hook` line in the per-game memory is dropped when read (kRetired).
    The layer tells Smoke, on each present, which features recorded work in that frame. Smoke watches the game's
    frame intervals while they work:
      - TRIGGER: the frame time over the last second (frameTimeOf) is slow (under 30 FPS), or one frame took longer than half a
@@ -17,7 +22,7 @@
        are measured. Probes go in the order of kKeys; a feature that came out clear waits Params::gap seconds before it is
        probed again, twice as long after each clear one;
      - VERDICT: if with the feature the frames are more than Params::ratio times and Params::minExtraMs longer (only for the
-       copies: a chosen effect such as the neural hook is never judged by that, 3.0.54), or it alone takes the game under
+       copies: a chosen effect would never be judged by that, 3.0.54), or it alone takes the game under
        30 FPS from over 45, twice in a row, the feature goes to its REDUCED way if it has one (kCanReduce: the
        depth copy and the HUD mask, kReducedPerSecond times per second, unless that would still take more than
        Params::reducedBudget of each second) and is measured again; still guilty, it is switched
@@ -53,15 +58,23 @@
 
 namespace fguard {
 
-enum Feature : int { kDepthCopy = 0, kHudMask, kNeuralHook, kCount };
-inline const char *const kKeys[kCount] = {"depth-copy", "hud-mask", "neural-hook"};
+enum Feature : int { kDepthCopy = 0, kHudMask, kCount };
+inline const char *const kKeys[kCount] = {"depth-copy", "hud-mask"};
+/* (3.0.54) features Smoke no longer guards: their lines in the per-game memory are not applied and go at the next write */
+inline const char *const kRetired[] = {"neural-hook"};
+inline bool retired(const std::string &k) {
+  for (const char *r : kRetired)
+    if (k == r) return true;
+  return false;
+}
 /* (3.0.24) Features with a cheaper way of working. Rodolfo: «que si puede hallar forma de mantener el 3D mejor». A guilty one
    goes first to REDUCED (the layer does it fewer times per second: kReducedPerSecond; the viewer keeps the last map in
    between) and is measured again; only if it still slows the game is it switched off. For the depth copy, off means the
    viewer's depth network takes over (the 3D stays, estimated, and costs the game nothing) */
-inline const bool kCanReduce[kCount] = {true, true, false};
-/* (3.0.54) plumbing (copies that should cost nearly nothing) against a chosen effect, which has its own price (Params) */
-inline const bool kIsPlumbing[kCount] = {true, true, false};
+inline const bool kCanReduce[kCount] = {true, true};
+/* (3.0.54) plumbing (copies that should cost nearly nothing) against a chosen effect, which has its own price (Params): a
+   chosen effect added here is only switched off when it sinks the game, never for being slower than without it */
+inline const bool kIsPlumbing[kCount] = {true, true};
 constexpr unsigned kReducedPerSecond = 10;
 inline const char *key(int f) { return f >= 0 && f < kCount ? kKeys[f] : "?"; }
 inline int featureOf(const std::string &k) {
@@ -78,8 +91,8 @@ struct Params {
   double degrade = 2.0;       /* x the best median seen with the same features */
   double probe = 0.8, probeSkip = 0.15, probeMax = 2.5;
   /* guilty: far slower with it (ratio and minExtraMs), or it alone takes the game under 30 FPS from over 45. The copies
-     (depth, HUD) are plumbing that should cost nearly nothing: 1.5x and 3 ms. A chosen effect (the neural hook) has its own
-     price and is never judged by a ratio, only by sinking the game: MEASURED on 7 Dec 2026 in Raji with the neural model ON,
+     (depth, HUD) are plumbing that should cost nearly nothing: 1.5x and 3 ms. A chosen effect has its own price and is never
+     judged by a ratio, only by sinking the game. What taught it, when Smoke still watched the neural hook: MEASURED on 7 Dec 2026 in Raji with the neural model ON,
      10.4 ms per frame with the hook and 5.7-6.3 without it; later that day, 18.1 ms with it and 3.9 without it (55 FPS
      against 256, the network's 14 ms at 1080p on an RTX 4090). The 2.5x-and-8-ms rule of 3.0.24 switched it off for good in
      Raji, the plugin's foveation then read «waiting» for the rest of the run and Rodolfo saw the effect gone («ya no se carga
@@ -291,6 +304,7 @@ inline std::vector<Record> readStore(const std::string &path) {
     int n = 0;
     char level[16] = {};
     if (std::sscanf(line, "%63s %63s = %15s %ld %63s %n", app, feat, level, &when, ver, &n) < 5) continue;
+    if (retired(feat)) continue;   /* (3.0.54) e.g. an old `neural-hook = off`: never applied, gone at the next write */
     Record r;
     r.level = level;
     r.app = app, r.feature = feat, r.when = when, r.version = ver;

@@ -2217,10 +2217,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
        for any depth image («0 pedidas»), and counting launches the one by use never came in there */
     if (elegida != VK_NULL_HANDLE) d->tLanzamiento = ahora();
     if (d->neural) neuralGather(d, li, elegida, imElegida, &neural);
-    if (neural.wanted && guardActive()) {   /* (3.0.24) Smoke may hold the plugin's hook (feature_guard.h) */
-      if (d->guard.hold(fguard::kNeuralHook)) neural.wanted = false;
-      else d->guard.worked(fguard::kNeuralHook);
-    }
+    /* (3.0.54) Smoke leaves the plugin's hook alone (feature_guard.h, «debe excluirlo»): the plugin has its own watchdog */
     if (elegida != VK_NULL_HANDLE && dlssComparte(d)) {
       compartir(d, cb, elegida, imElegida);
       if (d->shm) ((volatile OdvkProfCabecera *)d->shm)->origen = 0;

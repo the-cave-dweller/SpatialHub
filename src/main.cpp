@@ -3268,9 +3268,7 @@ static int cmdJuego(int argc, char **argv) {
           const bool reduced = r.level == "reduced";
           std::fprintf(stderr, "[spatialhub] Game %s: Smoke %s %s because it slowed the game (%s); `spatialhub smoke on %s %s` gives it back\n",
                        appid.c_str(), reduced ? "reduced" : "switched off", r.feature.c_str(), r.why.c_str(), appid.c_str(), r.feature.c_str());
-          const std::string what = r.feature == "depth-copy" ? idioma::tr("la profundidad del juego")
-                                   : r.feature == "hud-mask" ? idioma::tr("la máscara del HUD")
-                                                             : idioma::tr("el renderizado neuronal");
+          const std::string what = r.feature == "depth-copy" ? idioma::tr("la profundidad del juego") : idioma::tr("la máscara del HUD");
           /* (3.0.24) the depth says which step the 3D is at: reduced (fewer copies of the game's) or estimated (the network) */
           const std::string title = r.feature == "depth-copy"
                                         ? (reduced ? idioma::tr("Smoke (monitor anticrasheo) usa profundidad reducida en este juego porque la completa lo frenaba")
@@ -5278,13 +5276,13 @@ static int cmdGuard(int argc, char **argv) {
       std::printf("%-10s %-12s %s since %s (SpatialHub %s): %s\n", r.app.c_str(), r.feature.c_str(), r.level.c_str(), when, r.version.c_str(),
                   r.why.c_str());
     }
-    std::printf("`spatialhub smoke on APPID [FEATURE]` hands it back, `spatialhub smoke keep APPID [FEATURE]` keeps it whole (features: depth-copy, hud-mask, neural-hook)\n");
+    std::printf("`spatialhub smoke on APPID [FEATURE]` hands it back, `spatialhub smoke keep APPID [FEATURE]` keeps it whole (features: depth-copy, hud-mask)\n");
     return 0;
   }
   if (what == "keep" && argc >= 2) {   /* the user's override: full feature in that game whatever it costs */
     const std::string feature = argc >= 3 ? argv[2] : "depth-copy";
     if (fguard::featureOf(feature) < 0) {
-      std::fprintf(stderr, "unknown feature %s (depth-copy, hud-mask, neural-hook)\n", feature.c_str());
+      std::fprintf(stderr, "unknown feature %s (depth-copy, hud-mask)\n", feature.c_str());
       return 2;
     }
     fguard::Record r{argv[1], feature, ODYSSEYVK_VERSION, "kept whole by the user", (long)::time(nullptr)};
@@ -5297,7 +5295,7 @@ static int cmdGuard(int argc, char **argv) {
   if (what == "on" && argc >= 2) {
     const std::string feature = argc >= 3 ? argv[2] : "";
     if (!feature.empty() && fguard::featureOf(feature) < 0) {
-      std::fprintf(stderr, "unknown feature %s (depth-copy, hud-mask, neural-hook)\n", feature.c_str());
+      std::fprintf(stderr, "unknown feature %s (depth-copy, hud-mask)\n", feature.c_str());
       return 2;
     }
     const int n = fguard::forget(path, argv[1], feature);
@@ -5305,7 +5303,7 @@ static int cmdGuard(int argc, char **argv) {
                 n ? (feature.empty() ? "everything Smoke had reduced or switched off" : feature.c_str()) : "");
     return 0;
   }
-  std::fputs("usage: spatialhub smoke [list|on APPID [FEATURE]|keep APPID [FEATURE]]  (FEATURE: depth-copy, hud-mask, neural-hook)\n", stderr);
+  std::fputs("usage: spatialhub smoke [list|on APPID [FEATURE]|keep APPID [FEATURE]]  (FEATURE: depth-copy, hud-mask)\n", stderr);
   return 2;
 }
 

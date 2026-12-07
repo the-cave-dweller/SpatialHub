@@ -201,11 +201,16 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
   per second), then off; with the depth copy off, the viewer's depth network keeps the 3D. Decisions
   persist per game. *Why:* in 3.0.24 the depth copy took Spyro from 246 to 8 FPS and nothing said so.
   [feature_guard.h](../capa/feature_guard.h)
-- **The neural plugin's hook is watched too**: Smoke switches it off for that game (it has no
-  reduced step). Inside the plugin, since spatialhub-neural 0.5.4, a watchdog steps aside when the
-  card has run none of the plugin's holds for 1.5 s: frames pass untouched, it retries after 2 s and
-  doubles the wait up to 60 s, logs it and reports it in its status file (`watchdog`,
-  `watchdog_times`…). *Why:* a model must never freeze the game.
+- **Smoke leaves the neural plugin's hook alone** (3.0.54): it never watches, holds, measures or
+  switches it off, and an old `neural-hook` line in `~/.config/spatialhub/smoke` is dropped. The
+  plugin guards itself: since spatialhub-neural 0.5.4 a watchdog steps aside when the card has run
+  none of the plugin's holds for 1.5 s (frames pass untouched, it retries after 2 s and doubles the
+  wait up to 60 s, logs it and reports it in its status file: `watchdog`, `watchdog_times`…).
+  *Why:* the network's cost is the user's choice; in Raji Smoke switched it off for its own price
+  (18.1 ms with it, 3.9 without) and the effect was gone. Rodolfo: «debe excluirlo». A model must
+  still never freeze the game, which is the watchdog's job.
+- **A chosen effect is never judged by how much slower it makes the game**, only by sinking it
+  (under 30 FPS from over 45). The «times slower» rule is for plumbing such as the copies.
   [feature_guard.h](../capa/feature_guard.h) · [spatialhub-neural](https://github.com/the-cave-dweller/spatialhub-neural)
 - **One game copy per launch.** `spatialhub game` marks the launch and stops a later copy of the same
   executable and command line while the first one runs. *Why:* Cyberpunk's launcher started four

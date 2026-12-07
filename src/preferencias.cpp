@@ -12411,7 +12411,6 @@ static void smokeRows(Hud::State &st, const std::vector<Juego> &juegos, std::vec
     std::string what = r.feature;
     if (r.feature == "depth-copy") what = idioma::tr("Copia de la profundidad");
     else if (r.feature == "hud-mask") what = idioma::tr("Máscara del HUD");
-    else if (r.feature == "neural-hook") what = idioma::tr("Enganche neural");
     Hud::ItemPanel b;
     b.tipo = Hud::ItemPanel::Boton;
     b.rotulo = game + " · " + what;
