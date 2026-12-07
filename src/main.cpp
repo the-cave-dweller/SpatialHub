@@ -5983,6 +5983,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     return 1;
   }
   const int W = o.w > 0 ? o.w : 1920, H = o.h > 0 ? o.h : 1080;
+  /* SPATIALHUB_HUD_SCALE=1.5: the interface at that scale, as the hub's card on a desktop scaled by KDE (3840x2160 at 1.5) */
+  if (const char *sc = std::getenv("SPATIALHUB_HUD_SCALE")) hud.setScale((float)std::atof(sc));
   /* (2.0) ODYSSEYVK_HUD_FULL3D_MENU=1: Full 3D mode's switch out under the 3D monitor's chip, as when the mouse is on it */
   hud.forceFull3dDrop_ = std::getenv("ODYSSEYVK_HUD_FULL3D_MENU") != nullptr;
   hud.forceErrorOpen_ = std::getenv("ODYSSEYVK_HUD_ERROR_OPEN") != nullptr;   /* (3.0.14) the tucked bug report button, opened */
