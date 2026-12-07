@@ -38,6 +38,7 @@
 #include "stores.h"   /* (1.98) `spatialhub stores` */
 #include "accounts.h"
 #include "fg_memory.h"
+#include "game_copies.h"
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
@@ -2700,6 +2701,17 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
         ::setenv("SPATIALHUB_SCREEN", screenKey.c_str(), 1);
         std::fprintf(stderr, "[spatialhub] Game %s: goes to monitor %s (%s): its foveation is that monitor's\n", appid.c_str(), connector.c_str(), screenKey.c_str());
       }
+      /* (3.0) the card that monitor hangs from (neural_offload.h): with the game drawn on another one («Tarjeta de render»), the
+         plugin's Automatic leaves the network to the viewer on this card, where the frame arrives anyway. Only where the viewer
+         has the plugin's module to take it */
+      if (const std::string display = pciDeConector(connector); !display.empty() && !neuralviewer::installedModule().empty()) {
+        ::setenv("SPATIALHUB_DISPLAY_PCI", display.c_str(), 1);
+        const integ::Estado e = integ::cargar();
+        const std::string drawn = integ::renderCard(integ::efectivo(e, appid));
+        if (!drawn.empty() && drawn != display)
+          std::fprintf(stderr, "[spatialhub] Game %s: drawn on %s and shown by %s: its neural rendering on Automatic goes to the viewer there\n", appid.c_str(),
+                       drawn.c_str(), display.c_str());
+      }
     }
     if ((d.on || d.both) && neuralfovea::wantsHead(appid, screenKey)) {
       std::string panel;
@@ -2998,6 +3010,14 @@ static int cmdJuego(int argc, char **argv) {
   if (!ap || !*ap) ap = std::getenv("ODYSSEYVK_GAME_ID");
   const std::string appid = ap ? ap : "";
   arreglarEntornoDelJuego(appid, orden.data());   /* (v1.25) gamescope and MAKO */
+  /* (3.0) one game per launch: a launcher that starts the game again while it runs (game_copies.h) */
+  std::string copiesExe;
+  if (!appid.empty()) {
+    copiesExe = mako::exeDeJuego(appid, integ::exeDe(integ::cargar(), appid));
+    if (copiesExe.empty()) copiesExe = fgmem::exeOfCommand(orden.data());
+    ::setenv(gamecopies::kSessionVar, std::to_string(::getpid()).c_str(), 1);
+  }
+  gamecopies::Guard copies(copiesExe, appid.empty() ? std::string() : std::to_string(::getpid()));
   if (!appid.empty() && fileExists(marcaNfApagado(appid))) {
     quitarNeuralForge();
     std::fprintf(stderr, "[spatialhub] Neural Forge is disabled for game %s after an earlier crash (%s)\n", appid.c_str(),
@@ -3039,6 +3059,9 @@ static int cmdJuego(int argc, char **argv) {
           else std::fprintf(stderr, "[spatialhub] Game %s: not handed to SpatialHub's own neural rendering yet: %s\n", appid.c_str(), done.why.c_str());
         }
       }
+      for (const long copy : copies.step())
+        std::fprintf(stderr, "[spatialhub] Game %s: a second %s (pid %ld) started while the first one runs, most likely from its launcher; stopped it\n",
+                     appid.c_str(), copiesExe.c_str(), copy);
       if (conNf && t - ultima >= 2.0) ultima = t, nombresDelJuego(appid, nombres);
       if (nfRule > 0.0 && monotonicSeconds() - nfRule >= nfapp::kRuleSeconds) dropNfRule();
       ::usleep(500000);
@@ -3439,8 +3462,10 @@ static int updateNativePackage(bool downloadOnly, const std::string &log) {
   /* (2.8.0) the Qt workshop is a package of its own, which depends on this exact version: it is fetched next to the core and
      install-native.sh installs both in one transaction (an installed workshop would otherwise block the update) */
   const std::string workshopStart = "spatialhub-workshop-" + version + "-" + name.substr(start.size(), 12) + end;
+  /* (3.0) only for whoever has it, or had it: every native package up to 2.6.29 carried it, and 2.6.29's updater left it out */
+  const bool workshopWanted = std::filesystem::exists(prefix / "bin/spatialhub-workshop") || plugins::workshopUsedBefore();
   for (const auto &asset : assets->items) {
-    if (asset.text("name") != workshopStart) continue;
+    if (!workshopWanted || asset.text("name") != workshopStart) continue;
     const std::string wdigest = asset.text("digest"), wpath = std::string(temporary) + "/" + workshopStart;
     if (wdigest.compare(0, 7, "sha256:") != 0 || !hex(wdigest.substr(7), 64)) return fail("The workshop package has no valid SHA-256 digest");
     const std::string wurl = std::string(prefs::kRepoGitHub) + "/releases/download/v" + version + "/" + workshopStart;
@@ -3463,6 +3488,74 @@ static int updateNativePackage(bool downloadOnly, const std::string &log) {
   if (result != 0) return fail("The distribution package manager did not install the update");
   avisoPropio(idioma::trf("OdysseyVK {} instalado", {version}), {}, 10);
   if (!restarted) return fail("The update was installed, but the service did not restart");
+  return 0;
+}
+
+/* (3.0) `spatialhub plugin install-workshop`: the Qt workshop of this very version, from its GitHub release, installed by the
+   distribution's package manager (install-native.sh asks for the password through pkexec; SpatialHub never runs sudo). Up to
+   2.6.29 it was inside the core package, and 2.6.29's updater installs only the core, so whoever updated from it lost it */
+static int installWorkshopPackage() {
+  const auto prefix = std::filesystem::path(selfPath()).parent_path().parent_path();
+  if (std::filesystem::exists(prefix / "bin/spatialhub-workshop")) {
+    std::printf("[workshop] already installed\n");
+    return 0;
+  }
+  if (!isNativePackage()) {
+    std::fprintf(stderr, "[workshop] not a native install: a source install builds the workshop when Qt 6 is there (./install.sh)\n");
+    return 2;
+  }
+  auto hex = [](const std::string &value, size_t size) {
+    return value.size() == size && value.find_first_not_of("0123456789abcdef") == std::string::npos;
+  };
+  const std::string installer = "sh " + comilla((prefix / "lib/odysseyvk/install-native.sh").string());
+  std::string info, distro, extension;
+  struct utsname host {};
+  if (::uname(&host) != 0 || runCapture(installer + " --info", info) != 0 ||
+      !(std::istringstream(info) >> distro >> extension) || !packageName(distro) || !packageName(extension)) {
+    std::fprintf(stderr, "[workshop] no native package format for this distribution\n");
+    return 1;
+  }
+  const std::string version = ODYSSEYVK_VERSION;
+  const std::string curl = "curl -q -fsSL --proto =https --proto-redir =https";
+  const std::string api = "https://api.github.com/repos/the-cave-dweller/SpatialHub/releases/tags/v" + version;
+  std::string response;
+  json::Value release;
+  if (runCapture(curl + " --max-time 30 " + comilla(api), response) != 0 || !json::parse(response, release) || !release.get("assets")) {
+    std::fprintf(stderr, "[workshop] could not read the release v%s on GitHub\n", version.c_str());
+    return 1;
+  }
+  const std::string start = "spatialhub-workshop-" + version + "-", end = "-" + distro + "-" + host.machine + "." + extension;
+  std::string name, digest;
+  for (const auto &asset : release.get("assets")->items) {
+    const std::string candidate = asset.text("name");
+    if (candidate.size() != start.size() + 12 + end.size() || candidate.compare(0, start.size(), start) != 0 ||
+        !hex(candidate.substr(start.size(), 12), 12) || candidate.compare(start.size() + 12, end.size(), end) != 0) continue;
+    name = candidate, digest = asset.text("digest");
+  }
+  if (name.empty() || digest.compare(0, 7, "sha256:") != 0 || !hex(digest.substr(7), 64)) {
+    std::fprintf(stderr, "[workshop] the release v%s has no workshop package for %s\n", version.c_str(), distro.c_str());
+    return 1;
+  }
+  char temporary[] = "/tmp/spatialhub-workshop.XXXXXX";
+  if (!::mkdtemp(temporary)) return 1;
+  struct Cleanup {
+    const char *path;
+    ~Cleanup() { std::error_code err; std::filesystem::remove_all(path, err); }
+  } cleanup{temporary};
+  const std::string path = std::string(temporary) + "/" + name;
+  const std::string url = std::string(prefs::kRepoGitHub) + "/releases/download/v" + version + "/" + name;
+  std::string sum;
+  if (std::system((curl + " --max-time 300 -o " + comilla(path) + " " + comilla(url)).c_str()) != 0 ||
+      runCapture("sha256sum -- " + comilla(path), sum) != 0 || sum.substr(0, 64) != digest.substr(7)) {
+    std::fprintf(stderr, "[workshop] could not download or verify %s\n", name.c_str());
+    return 1;
+  }
+  std::printf("[workshop] verified %s; the package manager asks for the password\n", name.c_str());
+  if (std::system((installer + " " + comilla(path)).c_str()) != 0) {
+    std::fprintf(stderr, "[workshop] the package manager did not install %s\n", name.c_str());
+    return 1;
+  }
+  std::printf("[workshop] installed\n");
   return 0;
 }
 
@@ -5006,6 +5099,7 @@ static int cmdPlugin(int argc, char **argv) {
     std::fprintf(stderr, "plugin: unknown plugin %s\n", id.c_str());
     return 1;
   }
+  if (sub == "install-workshop") return installWorkshopPackage();   /* (3.0) */
   if (sub == "essentials") {
     for (const plugins::Essential &e : plugins::essentials(plugins::find(plugins::installed(), "neural") != nullptr)) {
       const char *state = e.state == plugins::EssentialState::Installed ? "installed" : e.state == plugins::EssentialState::Missing ? "missing"

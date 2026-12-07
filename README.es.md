@@ -33,6 +33,11 @@ y sobre la imagen terminada en el visor: escritorio, vídeos y cualquier juego. 
 completo donde miras, **Caras con detalle** sigue hasta tres caras, **Comparar con** pone dos modelos a cada lado de la
 raya y cada **pase** dice si cubre el área o la imagen entera.
 
+**🔀 Renderizado neuronal en tu segunda tarjeta.** Con dos tarjetas gráficas, Ajustes › Offload lleva la red a la
+otra. La ida y vuelta solo lleva lo que la red necesita, y *Automática* la elige cuando sale a cuenta: Raji pasó de 47,8
+a 67,6 cuadros por segundo (80,3 sin modelo). El enlace PCIe cuenta: Offload dice lo que cruza con el enlace de hoy y
+con x8, y avisa con x4.
+
 **📥 El modelo de DLSS desde Descargas.** Deja tu propio `nvngx_dlssnr.dll` en Descargas: al siguiente inicio el
 complemento extrae el modelo solo y te avisa de que ya puedes borrar el archivo. Sin Neural Forge.
 
@@ -189,11 +194,11 @@ Después reinicia el servicio: `systemctl --user restart odysseyvk-serve`. `spat
 - Tus ajustes, efectos, carpetas de ReShade, escenas descargadas y opciones de lanzamiento se quedan como estaban. El
   enlace oculto `odysseyvk` sigue en la 3.0: las líneas antiguas de Steam, Heroic, Lutris y Faugus siguen abriendo los
   juegos, y el servicio las reescribe a `spatialhub game`.
-- El actualizador de la 2.6.29 instala solo el paquete principal. Si usas el Taller de Qt, instala también
-  `spatialhub-workshop` de la página de la versión (o con la instalación en una línea). Desde la 3.0 el actualizador
-  trae los dos.
+- El actualizador de la 2.6.29 instala solo el paquete principal, así que el Taller de Qt se queda fuera. Si lo usabas,
+  Ajustes empieza con «El Taller ahora es un paquete aparte» y un botón **Instalar** (tu gestor de paquetes pide la
+  clave), o ejecuta `spatialhub plugin install-workshop`. Desde la 3.0 el actualizador lo trae si lo tienes.
 - La ventana de complementos sale una vez al empezar; **Ahora no** la cierra para siempre.
-- Un SpatialHub Neural 0.2.0 instalado sigue funcionando en los juegos; actualízalo a la 0.5.0 para el pase del visor,
+- Un SpatialHub Neural 0.2.0 instalado sigue funcionando en los juegos; actualízalo a la 0.5.1 para el pase del visor,
   las caras, comparar modelos y el DLL desde Descargas.
 
 ### Desinstalar

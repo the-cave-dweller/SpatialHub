@@ -1,0 +1,166 @@
+// CPU-only panel test of (3.0) «Renderizado neuronal: tarjeta» (neural_offload.h): the arithmetic of the estimate, the Offload
+// section's row (Ajustes, this machine's cards as /sys gives them), what choosing it writes, and the game page's own choice.
+// Run through tools/test_neural_offload.sh, which gives it a temporary home. NEURAL_OFFLOAD_RENDER=/path.png also paints Ajustes
+// (path-1.png, path-2.png… one per screenful) and the game page's row.
+#include "glutil.h"
+#include "idioma.h"
+#include "integraciones.h"
+#include "neural_offload.h"
+#include "neural_plugin_ctl.h"
+#include "preferencias.h"
+#include "vkui.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+
+static void check(bool ok, const std::string &message) {
+  if (!ok) {
+    std::fprintf(stderr, "FAIL: %s\n", message.c_str());
+    std::exit(1);
+  }
+}
+static std::string fileText(const std::string &path) {
+  std::ifstream f(path);
+  std::stringstream text;
+  text << f.rdbuf();
+  return text.str();
+}
+
+int main() {
+  // ---- the arithmetic: the plugin's own (its src/offload.h), at the field sizes Rodolfo plays at ----
+  {
+    offload::Card g4090, g5080;
+    g4090.gen = 4, g4090.width = 16, g5080.gen = 4, g5080.width = 4;
+    const double px1080 = 1920.0 * 1080.0;
+    const neuraloffload::Estimate e = neuraloffload::estimate(px1080, g4090, g5080, 7.4, 60.0);
+    check(e.known && std::fabs(e.outMb - 24.88) < 0.05 && std::fabs(e.backMb - 8.29) < 0.05, "12 and 4 bytes a pixel of the field");
+    // the RTX 4090 writes 24.9 MB at 26.5 GB/s and reads 8.3 at 25.5: about 1.9 ms with the carry
+    check(e.gameMs > 1.5 && e.gameMs < 2.3, "the game's card's part at 1080p on x16: " + std::to_string(e.gameMs));
+    // the RTX 5080 on 4.0 x4: 24.9 MB in at 6.4 GB/s, the network, 8.3 MB out at 6.8
+    check(e.latencyMs > 13.0 && e.latencyMs < 15.5 && e.lagFrames == 1, "answers within a frame at 60: " + std::to_string(e.latencyMs));
+    const neuraloffload::Estimate x8 = neuraloffload::estimate(px1080, g4090, g5080, 7.4, 60.0, 8);
+    check(x8.latencyMs < e.latencyMs && x8.gameMs > e.gameMs, "x8 for both: the 5080 faster, the 4090 slower");
+    const neuraloffload::Estimate fast = neuraloffload::estimate(3840.0 * 2160.0, g4090, g5080, 28.0, 120.0);
+    check(!fast.fits && fast.lagFrames > 2, "4K at 120 does not fit an x4 link");
+    check(neuraloffload::automaticIn("0000:01:00.0", "0000:05:00.0") == neuraloffload::SecondShows &&
+              neuraloffload::automaticIn("0000:01:00.0", "0000:01:00.0") == neuraloffload::Auto,
+          "Automatic: drawn on one card and shown by the other, the other shows it");
+    const neuraloffload::Now n = neuraloffload::parseNow("offload = auto\noffload_now = roundtrip\noffload_reason = tried\n"
+                                                         "offload_measured = 0.6 1.6 3.9 7.3 1.2 14.5\noffload_landed = 0.98 20 970 10 0 0 0\n");
+    check(n.found && n.now == "roundtrip" && std::fabs(n.netMs - 7.3) < 1e-9 && n.lag[1] == 970, "the plugin's status lines");
+  }
+
+  // ---- gamescope on the game's card when «Tarjeta de render» is another card than the monitor's ----
+  {
+    const std::string display = integ::pciJuego();
+    for (const offload::Card &c : integ::offloadCards()) {
+      if (!c.dedicated || c.pci == display || display.empty()) continue;
+      integ::Ajustes a;
+      a["gamescope"] = "1", a["tarjeta_render"] = c.pci;
+      const std::string line = integ::linea(a, std::string());
+      check(line.find("--prefer-vk-device") != std::string::npos, "gamescope on the render card: " + line);
+      integ::Leida back;
+      check(integ::leerLinea(line, back) && back.ajustes["gs_otros"].find("--prefer-vk-device") == std::string::npos,
+            "read back, it is not kept as one of gamescope's own options");
+      a["tarjeta_render"] = display;
+      check(integ::linea(a, std::string()).find("--prefer-vk-device") == std::string::npos, "on the monitor's card: nothing added");
+      std::printf("test_neural_offload: %s\n", line.c_str());
+      break;
+    }
+  }
+
+  // ---- the panel ----
+  std::string error;
+  idioma::cargar();
+  Hud hud;
+  check(hud.buildAtlas(&error), error);
+  hud.animaciones(false);
+  auto &st = hud.state();
+  st.panel = st.marco = true;
+  st.ask = false;
+  st.pestana = 3;   // Ajustes
+  std::vector<std::string> ids;
+  auto fill = [&] {
+    prefs::llenar(st, prefs::leer(), {}, ids);
+    hud.begin(1920, 1080);
+  };
+  auto has = [&](const std::string &id) { return std::count(ids.begin(), ids.end(), id) == 1; };
+  auto row = [&](const std::string &id) -> Hud::ItemPanel & {
+    check(has(id), "expected one row: " + id);
+    return st.items[size_t(std::find(ids.begin(), ids.end(), id) - ids.begin())];
+  };
+  auto apply = [&](const std::string &id, int option) {
+    bool close = false;
+    error.clear();
+    const bool changed = prefs::aplicar(id, option, 0.0f, true, {}, &error, &close);
+    fill();
+    return changed;
+  };
+  const auto paint = [&](const std::string &path) {
+    const int width = 1920, height = 1080;
+    hud.begin(width, height);
+    std::vector<float> pixels;
+    hud.pintarCpu(0, 0, width, height, pixels);
+    std::vector<uint8_t> rgba(pixels.size());
+    for (size_t i = 0; i < pixels.size(); ++i) {
+      const float a = pixels[(i / 4) * 4 + 3];
+      const float value = (i % 4 == 3 || a < .0001f) ? pixels[i] : pixels[i] / a;
+      rgba[i] = static_cast<uint8_t>(std::lround(255 * std::clamp(value, 0.0f, 1.0f)));
+    }
+    check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render " + path);
+  };
+  fill();
+  if (!has("offload_neural")) {
+    std::printf("test_neural_offload: this machine shows no Offload section with the plugin (one card, or the plugin not found): arithmetic only\n");
+    return 0;
+  }
+  Hud::ItemPanel &r = row("offload_neural");
+  check(r.opciones.size() == 4 && r.ayudas.size() == 4, "four ways, each with its help");
+  check(r.elegido == 0, "Automatic by default");
+  std::printf("test_neural_offload: %s\n", r.valorTexto.c_str());
+  check(apply("offload_neural", 2), "the round trip chosen");
+  check(row("offload_neural").elegido == 2, "it shows");
+  const std::string kept = fileText(offload::path()), plugin = fileText(neuralown::configPath());
+  check(kept.find("neural=roundtrip") != std::string::npos, "kept in offload's line of the monitor:\n" + kept);
+  check(plugin.find("offload = roundtrip") != std::string::npos && plugin.find("[default@") != std::string::npos,
+        "and in the plugin's [default@KEY]:\n" + plugin);
+  if (const char *png = std::getenv("NEURAL_OFFLOAD_RENDER")) {
+    // every screenful of Ajustes, for the Offload section's
+    for (int page = 0; page < 7; page++) {
+      st.corrida = page * 40.0f;
+      std::string path = png;
+      path.insert(path.rfind('.'), "-" + std::to_string(page + 1));
+      paint(path);
+    }
+    st.corrida = 0.0f;
+  }
+  check(apply("offload_neural", 0), "back to Automatic");
+  check(fileText(offload::path()).find("neural=") == std::string::npos, "Automatic is not written");
+
+  // the game page: its own choice, and back to the monitor's by choosing the same
+  st.pestana = 5;
+  prefs::efectosDe("730390");
+  fill();
+  check(apply("efx:tab", 1), "the neural rendering tab");
+  if (has("efx:nf:donde:730390")) apply("efx:nf:donde:730390", 1);   // SpatialHub's renderer in the game, for Raji
+  if (!has("efx:nf:tarjeta:730390")) {
+    std::printf("test_neural_offload: the game page shows its card only with SpatialHub's renderer chosen for the game: not checked here\n");
+    return 0;
+  }
+  check(apply("efx:nf:tarjeta:730390", 3), "«la muestra ella» for Raji");
+  check(fileText(neuralown::configPath()).find("offload = second") != std::string::npos, "in Raji's own section on this monitor");
+  check(row("efx:nf:tarjeta:730390").propio, "marked as its own");
+  if (const char *png = std::getenv("NEURAL_OFFLOAD_RENDER")) {
+    std::string path = png;
+    path.insert(path.rfind('.'), "-game");
+    paint(path);
+  }
+  check(apply("efx:nf:tarjeta:730390", 0), "Automatic again, as the monitor's");
+  check(fileText(neuralown::configPath()).find("offload = second") == std::string::npos, "its own line goes");
+  std::printf("test_neural_offload: passed\n");
+  return 0;
+}

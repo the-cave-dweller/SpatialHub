@@ -79,6 +79,7 @@ extern char **environ;
 #include "neural_viewer_host.h" /* (2.7.5) the plugin's pass in the viewer: the desktop, videos and any game, with settings of their own */
 #include "neural_fovea.h"       /* (2.7.9) «Detalle donde miras»: the plugin's foveation, steered by the head or the motion */
 #include "neural_compare.h"     /* (2.7.11) «Comparar con»: two models or two looks on the preview's line */
+#include "neural_offload.h"     /* (3.0) which card runs our neural rendering */
 #include "util.h"
 #include "compositor_card.h"   /* (2.6.20) the card KWin composites on */
 #include "json_mini.h"
@@ -1685,11 +1686,47 @@ void kwinCardRows(const std::function<void(Hud::ItemPanel, const std::string &)>
   }
 }
 
+/* (3.0) Rodolfo: the workshop is its own package since 3.0, and 2.6.29's updater installs only the core one, so whoever used it
+   lost it on update. On a native install without it and with signs it was used (plugins::workshopUsedBefore), one notice at the
+   top of Ajustes with «Instalar» (the package manager asks for the password through pkexec) and the command to copy, until it
+   is installed or put aside with «Ahora no» */
+static double g_workshopCmdCopiedUntil = 0;
+static bool workshopNoticeDue() {
+  static const bool candidate = isNativePackage() && plugins::workshopUsedBefore();
+  return candidate && !plugins::inPath("spatialhub-workshop") && !fileExists(rutaAjusteOdyssey("workshop-notice-dismissed"));
+}
+void workshopNoticeRows(const std::function<void(Hud::ItemPanel, const std::string &)> &pon) {
+  if (!workshopNoticeDue()) return;
+  const pluginactions::Apart run = pluginactions::apartState("workshop");
+  Hud::ItemPanel w;
+  w.tipo = Hud::ItemPanel::Info;
+  w.rotulo = idioma::tr("El Taller ahora es un paquete aparte");
+  w.nota = run == pluginactions::Apart::Failed
+               ? idioma::trf("No se pudo: mira {}", {pluginactions::installLog("workshop")})
+               : std::string(idioma::tr("Venía dentro de SpatialHub y la actualización desde la 2.6 lo dejó fuera. Instálalo para volver a tenerlo; el gestor de paquetes pide tu clave."));
+  w.ayuda = idioma::tr("La ventana de ajustes finos de la trama, los perfiles y la cámara (Qt).");
+  pon(w, "");
+  Hud::ItemPanel b;
+  b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Taller");
+  b.valorTexto = idioma::tr(run == pluginactions::Apart::Running ? "Instalando…" : "Instalar");
+  b.valor = run != pluginactions::Apart::Running;
+  pon(b, "plugin:install:workshop");
+  Hud::ItemPanel l;
+  l.tipo = Hud::ItemPanel::Linea, l.valorTexto = "spatialhub plugin install-workshop";
+  l.valor = monotonicSeconds() < g_workshopCmdCopiedUntil;
+  l.nota = idioma::tr(l.valor ? "Copiado" : "Copiar");
+  pon(l, "workshop_notice:copy");
+  Hud::ItemPanel n;
+  n.tipo = Hud::ItemPanel::Boton, n.rotulo = idioma::tr("No volver a avisar"), n.valorTexto = idioma::tr("Ahora no"), n.valor = true;
+  pon(n, "workshop_notice:dismiss");
+}
+
 void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
     ids.push_back(id);
   };
+  workshopNoticeRows(pon);   /* (3.0) the workshop left out by an update from 2.6.x, first in Ajustes */
   /* Performance (v0.86): what the viewer tells in its `estado` (twice per second) and what nvidia-smi says of the cards. It
      is filled in again every second while in sight. */
   auto fila = [&](const std::string &que, const std::string &cuanto) {
@@ -5753,6 +5790,10 @@ static std::string neuralSaid(const std::string &app, bool specificGame) {
          (nfctl::number(saved.value("enabled"), 0.0f) >= 0.5f ? placements[nfctl::placementOf(saved.value("placement"))] : idioma::tr("apagado"));
 }
 /* `narrow`: in the column over a game. `side(1)` and `side(2)`: the hub's page puts what follows on its left or right half */
+/* (3.0) the neural section's «Tarjeta»: a game's own choice (true), or a pointer to Ajustes › Offload (false). After the Offload
+   section's code, which it shares */
+static bool neuralCardRow(const std::string &app, Hud::ItemPanel *row, Hud::ItemPanel *figures);
+static std::string neuralScreenKey();
 template <class Pon, class Side> static void filasNeural(const std::string &app, bool specificGame, bool narrow, Pon &&pon, Side &&side) {
   /* (2.7.1) a permanent compare that 2.7.0 left in the settings would split a game for good, and no row turns it off any more:
      opening the page takes it off, in every section (neural_plugin_ctl.h) */
@@ -5835,6 +5876,16 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
   if (neuralViewerChosen(specificGame ? app : std::string())) {
     filasNeuralVisor(neuralViewerSection(specificGame ? app : std::string()), narrow, false, pon, side);
     return;
+  }
+  /* (3.0) which card runs ours: a game's own here; everybody's is the monitor's, in Ajustes › Offload (neural_offload.h) */
+  if (ours && !ownLibrary.empty()) {
+    Hud::ItemPanel t, figures;
+    if (neuralCardRow(specificGame ? app : std::string(), &t, &figures)) {
+      pon(t, "efx:nf:tarjeta" + tail);
+      if (!figures.nota.empty()) pon(figures, "");
+    } else {
+      pon(t, "");
+    }
   }
   if (live && !busy && gameNow.acting == neuralswitch::Who::Nobody) {
     Hud::ItemPanel none;
@@ -6819,6 +6870,20 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   /* (2.6.31) SpatialHub's own renderer inside the game: its settings file, read by the layer (neural_plugin_ctl.h). Choosing
      where it runs counts at the game's next launch, or at once in a game that has both loaded (2.7.3); the rest reaches a running
      game within a second */
+  /* (3.0) a game's own card for our network on this monitor (neural_offload.h); the same as the monitor's: none of its own */
+  if (name == "tarjeta") {
+    static const char *kWords[] = {"auto", "game", "roundtrip", "second"};
+    if (sub < 0 || sub > 3) return false;
+    const std::string monitor = neuralScreenKey();
+    const std::string word = kWords[sub], general = offload::of(monitor).neural;
+    std::string err;
+    if (!neuraloffload::write(game, monitor, game.empty() || word != general ? word : std::string(), &err)) {
+      if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {err});
+      return false;
+    }
+    if (aviso) *aviso = idioma::tr("El juego lo toma en un segundo");
+    return true;
+  }
   if (name == "donde" || name.rfind("own_", 0) == 0) {
     const bool installed = !neuralown::installedLibrary().empty();
     neuralown::Settings own = neuralOwnSettings(game);
@@ -8076,6 +8141,95 @@ static OffloadView offloadView(const std::string &connector, const std::string &
     }
   }
   return o;
+}
+
+/* (3.0) «Renderizado neuronal: tarjeta» (neural_offload.h): which card runs our own network, with Neural Forge's four ways and
+   their help, the figures of the round trip at the network's size on this screen (now, and with both cards at x8), and what
+   the plugin in a running game says it does. In the Offload section for the monitor; on a game's page as its own choice */
+static Hud::ItemPanel neuralOffloadRow(const OffloadView &o, const std::string &chosen, bool own, const std::string &app) {
+  Hud::ItemPanel r;
+  r.tipo = Hud::ItemPanel::Opciones, r.rotulo = idioma::tr("Renderizado neuronal: tarjeta"), r.propio = own;
+  const offload::Card *game = offload::byPci(o.cards, o.drawingPci);
+  const offload::Card *other = offload::opposite(o.cards, o.drawingPci);
+  const offload::Card *display = offload::byPci(o.cards, o.displayPci);
+  const std::string gameName = game ? game->name : std::string(idioma::tr("la del juego")), otherName = other ? other->name : std::string("—");
+  r.opciones = {idioma::tr("Automática"), idioma::trf("La del juego · {}", {gameName}), idioma::trf("{} · ida y vuelta", {otherName}),
+                idioma::trf("{} · la muestra ella", {otherName})};
+  r.elegido = neuraloffload::modeOf(chosen);
+  const bool split = game && display && game->pci != display->pci;   /* drawn on one card, shown by the other */
+  r.ayudas.push_back(split ? idioma::trf("Los juegos se dibujan en la {} y la pantalla cuelga de la {}: el cuadro cruza a ella de todos modos, así que el modelo corre allí, en el visor, sobre el cuadro terminado («la muestra ella»).",
+                                         {gameName, display->name})
+                           : idioma::trf("Empieza en la {}, mide cuánto tarda el modelo y cuánto costaría la ida y vuelta por el enlace PCIe, y la prueba unos segundos si sale a cuenta; se queda con la que dé más cuadros. Cada cambio son un par de segundos sin modelo.",
+                                         {gameName}));
+  r.ayudas.push_back(idioma::tr("Todo en la tarjeta que dibuja el juego: sin cruces ni retraso. El modelo le quita tiempo de cuadro al juego."));
+  r.ayudas.push_back(idioma::trf("El modelo corre en la {}. Solo cruza lo que el modelo necesita, a su resolución (nunca la imagen entera): de ida la imagen reducida y el retoque anterior, de vuelta el retoque nuevo. El retoque llega uno o dos cuadros tarde y se lleva con el movimiento del juego; nada se muestra más tarde y el juego no espera a la otra tarjeta. Pide vectores de movimiento y un solo pase.",
+                                 {otherName}));
+  r.ayudas.push_back(idioma::trf("La {} corre el modelo en el visor, sobre el cuadro terminado, y lo muestra: el juego no hace nada. Sirve cuando la pantalla cuelga de ella (o con «ShaderBeam: el visor en la otra tarjeta»): el cuadro ya cruza una vez y no vuelve.",
+                                 {otherName}));
+  r.estadosOpc = {0, 0, other ? 0 : 2, other ? 0 : 2};
+  if (!other) {
+    r.nota = idioma::tr("Una sola tarjeta: corre en la del juego");
+    return r;
+  }
+  /* the figures: the network at DLSS Quality's input on this screen, at the frame rate of its refresh up to 120 */
+  const int sw = o.width > 0 ? o.width : 3840, sh = o.height > 0 ? o.height : 2160;
+  const int fw = sw * 2 / 3, fh = sh * 2 / 3;
+  const neuraloffload::Estimate now = neuraloffload::estimate((double)fw * fh, *game, *other, 0.0, 60.0);
+  const neuraloffload::Estimate x8 = neuraloffload::estimate((double)fw * fh, *game, *other, 0.0, 60.0, 8);
+  std::string note;
+  if (now.known)
+    note = idioma::trf("{}x{}: {} + {} MB · {} ms en la del juego · respuesta en {} ms · con x8: {} y {} ms",
+                       {std::to_string(fw), std::to_string(fh), conDecimal(now.outMb, 1), conDecimal(now.backMb, 1), conDecimal(now.gameMs, 1),
+                        conDecimal(now.latencyMs, 1), conDecimal(x8.gameMs, 1), conDecimal(x8.latencyMs, 1)});
+  if (offload::narrow(*other) || offload::narrow(*game)) note = idioma::tr("enlace x4: no recomendado") + std::string(" · ") + note;
+  /* what the plugin in a running game says */
+  const neuraloffload::Now live = neuraloffload::nowOf(app);
+  if (live.found) {
+    std::string said;
+    if (live.now == "roundtrip")
+      said = idioma::trf("ida y vuelta: {} ms en la del juego, modelo {} ms allí, respuesta en {} ms", {conDecimal(live.gameMs + live.sendMs, 1),
+                                                                                                        conDecimal(live.netMs, 1), conDecimal(live.latencyMs, 1)});
+    else if (live.now == "second") said = idioma::tr("la otra tarjeta lo corre en el visor");
+    else if (live.now == "game") said = idioma::tr("en la tarjeta del juego");
+    else said = live.now;
+    if (!live.reason.empty() && live.now != "roundtrip") said += " (" + live.reason + ")";
+    note = idioma::trf("Ahora: {}", {said}) + (note.empty() ? "" : " · " + note);
+  }
+  r.nota = note;
+  return r;
+}
+/* the row as a drop-down (four long choices do not fit beside its name) and its figures in a row of their own under it */
+static void dropDownWithFigures(Hud::ItemPanel &r, Hud::ItemPanel &figures) {
+  figures = Hud::ItemPanel{};
+  figures.tipo = Hud::ItemPanel::Info, figures.rotulo = idioma::tr("Ida y vuelta, estimado"), figures.nota = r.nota;
+  figures.ayuda = idioma::tr("Lo que cruzaría el enlace PCIe con la ida y vuelta, a la resolución a la que corre el modelo con DLSS en Calidad en esta pantalla: de ida la imagen reducida y el retoque anterior (12 bytes por punto), de vuelta el retoque (4). «en la del juego» es lo que le cuesta a la tarjeta del juego cada cuadro; «respuesta», cuándo vuelve el retoque. Con x8: las dos tarjetas en enlaces de ocho carriles. Medido con un juego abierto, sale el tiempo real.");
+  const bool chosen = r.elegido >= 0 && (size_t)r.elegido < r.opciones.size();
+  r.tipo = Hud::ItemPanel::Desplegable;
+  r.valorTexto = r.rotulo + ": " + (chosen ? r.opciones[(size_t)r.elegido] : std::string("…"));
+  if (chosen && (size_t)r.elegido < r.ayudas.size()) r.ayuda = r.ayudas[(size_t)r.elegido];
+  r.ayudas.assign(r.opciones.size(), std::string());
+  r.estadosOpc.resize(r.opciones.size(), 0);
+  r.nota.clear();
+}
+static std::string neuralScreenKey() { return keyOfScreen(g_pantallaElegida); }
+static bool neuralCardRow(const std::string &app, Hud::ItemPanel *row, Hud::ItemPanel *figures) {
+  const OffloadView view = offloadView(conectorDePantalla(g_pantallaElegida), keyOfScreen(g_pantallaElegida));
+  if (!app.empty() && view.second) {
+    const std::string key = keyOfScreen(g_pantallaElegida);
+    *row = neuralOffloadRow(view, neuraloffload::read(app, key), neuraloffload::own(app, key), app);
+    row->rotulo = idioma::tr("Tarjeta");
+    dropDownWithFigures(*row, *figures);
+    return true;
+  }
+  Hud::ItemPanel &t = *row;
+  t = Hud::ItemPanel{};
+  t.tipo = Hud::ItemPanel::Info, t.rotulo = idioma::tr("Tarjeta");
+  static const char *kNames[] = {"Automática", "La del juego", "Ida y vuelta", "La muestra ella"};
+  t.nota = view.second ? idioma::trf("{} · se elige en Ajustes › Offload", {idioma::tr(kNames[neuraloffload::modeOf(view.choice.neural)])})
+                       : std::string(idioma::tr("Una sola tarjeta: la del juego"));
+  t.ayuda = idioma::tr("Qué tarjeta corre el modelo (la del juego, la otra con ida y vuelta, o la otra mostrando el cuadro) se elige por pantalla en Ajustes › Offload, junto a Weft y ShaderBeam; cada juego puede tener la suya en su página.");
+  t.apagado = !view.second;
+  return false;
 }
 static bool g_pantallasViejas = false;   /* read them again now (`sin_3d` was changed) */
 void pantallaDeAhora(const std::string &conector) {
@@ -9424,7 +9578,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         pon(i, "");
         note(idioma::tr("Descárgalo del desarrollador"));
         copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
-      } else if (!en.downloadHow.empty()) {
+      } else if (!en.downloadHow.empty() && (!en.nativeOnly || isNativePackage())) {
         const pluginactions::Apart run = pluginactions::apartState(en.id);
         Hud::ItemPanel b;
         b.tipo = Hud::ItemPanel::Boton, b.rotulo = name, b.ayuda = help;
@@ -9435,7 +9589,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         pon(b, "plugin:install:" + en.id);
         /* (3.0) a distribution package (gamescope): «Instalar» asks for the password through polkit; the same command, to copy */
         if (en.systemPackage)
-          if (const std::string cmd = plugins::packageInstallCommand(distro, en.package); !cmd.empty()) {
+          if (const std::string cmd = en.installCommand.empty() ? plugins::packageInstallCommand(distro, en.package) : en.installCommand; !cmd.empty()) {
             note(idioma::tr("Lo instala el gestor de paquetes de tu distribución, que pide tu clave. O cópialo en una terminal:"));
             copyLine(cmd, "install:" + en.id, "plugin:copyinstall:" + en.id);
           }
@@ -9554,7 +9708,8 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
   }
   if (action == "copyhome" || action == "copycmd" || action == "copyinstall") {
     const std::string text = action == "copyhome"      ? en.homepage
-                             : action == "copyinstall" ? plugins::packageInstallCommand(pluginactions::distroTag(), en.package)
+                             : action == "copyinstall" ? (en.installCommand.empty() ? plugins::packageInstallCommand(pluginactions::distroTag(), en.package)
+                                                                                    : en.installCommand)
                                                        : plugins::removal(*it, pluginactions::distroTag()).command;
     if (text.empty()) return false;
     if (copiarAlPortapapeles(text, &err)) {
@@ -9767,7 +9922,7 @@ void pickerFill(Hud::State &st) {
         r.mark = Row::Link, r.active = true;
         r.line = idioma::tr("Se detecta solo si está instalado");
         r.action = idioma::tr("Descárgalo del desarrollador");
-      } else if (!en.downloadHow.empty()) {
+      } else if (!en.downloadHow.empty() && (!en.nativeOnly || isNativePackage())) {
         if (run == pluginactions::Apart::Running) {
           r.badge = idioma::tr("Descargando…"), r.percent = 101;
         } else {
@@ -10117,9 +10272,13 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
                                                    {c.name, display->name}));
         }
         if (const offload::Card *drawing = offload::byPci(o.cards, o.drawingPci); drawing && drawing->pci != display->pci) {
-          tr.nota = idioma::trf("Cada cuadro del juego cruza una vez: {} MB, unos {} ms ({} y {}). Vale al volver a abrir el juego.",
+          /* (3.0) MEASURED (the plugin's tests/offload_bench, 6 Dec 2026): two NVIDIA cards share no memory, not even a dma-buf
+             of one imported into the other, so the frame goes through the computer's memory. With both cards at x8, for comparison */
+          offload::Card d8 = *drawing, s8 = *display;
+          d8.width = s8.width = 8;
+          tr.nota = idioma::trf("Cada cuadro del juego cruza una vez por la memoria del equipo (dos NVIDIA no comparten imágenes): {} MB, unos {} ms ({} y {}); con x8, unos {} ms. Vale al volver a abrir el juego.",
                                 {megas(offload::pictureBytes(w, h)), ms(offload::pictureCrossingMs(w, h, *drawing, *display)), offload::linkText(*drawing),
-                                 offload::linkText(*display)});
+                                 offload::linkText(*display), ms(offload::pictureCrossingMs(w, h, d8, s8))});
           if (offload::narrow(*drawing) || offload::narrow(*display)) tr.nota = warned(offload::narrow(*drawing) ? *drawing : *display) + " · " + tr.nota;
         }
         pon(tr, "offload_render");
@@ -10168,6 +10327,22 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
           if (!o.liveViewer.empty()) bm.nota = idioma::trf("Ahora: el visor corre en la {}", {o.liveViewer}) + " · " + bm.nota;
         }
         pon(bm, "offload_beam");
+      }
+      /* (3.0) our own neural rendering, this monitor's choice (a game's own is on its page) */
+      if (o.second && !neuralown::installedLibrary().empty()) {
+        Hud::ItemPanel nr = neuralOffloadRow(o, o.choice.neural, false, std::string()), figures;
+        dropDownWithFigures(nr, figures);
+        pon(nr, "offload_neural");
+        if (!figures.nota.empty()) pon(figures, "");
+      }
+      /* (3.0) where the games draw now: «Tarjeta de render», or without one the card the monitor hangs from */
+      if (o.second && display) {
+        Hud::ItemPanel dw;
+        dw.tipo = Hud::ItemPanel::Info, dw.rotulo = idioma::tr("Los juegos se dibujan en");
+        const offload::Card *drawing = offload::byPci(o.cards, o.drawingPci);
+        dw.nota = drawing ? drawing->name + " · " + offload::linkText(*drawing) : std::string("?");
+        dw.ayuda = idioma::tr("La tarjeta en la que se abrirá cada juego, según «Tarjeta de render» (o la que muestra la pantalla, si no se eligió otra). Un juego con una tarjeta propia en su página de Integraciones va a esa.");
+        pon(dw, "");
       }
       /* Neural Forge's own offloading stays where it is: it is a launch parameter of each game, not something of the viewer */
       if (o.second && integ::instalado("neural_forge")) {
@@ -11205,6 +11380,20 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id.rfind("integ:", 0) == 0) return aplicarIntegracion(id.substr(6), sub, juegos, aviso);
+  if (id == "workshop_notice:copy") {   /* (3.0) the workshop's install command */
+    std::string err;
+    if (copiarAlPortapapeles("spatialhub plugin install-workshop", &err)) {
+      g_workshopCmdCopiedUntil = monotonicSeconds() + 2.5;
+      if (aviso) *aviso = idioma::tr("copiado: pégalo en una terminal");
+    } else if (aviso) {
+      *aviso = idioma::trf("no se pudo copiar ({}): escríbelo a mano", {err});
+    }
+    return true;
+  }
+  if (id == "workshop_notice:dismiss") {   /* (3.0) the notice put aside for good; the workshop stays in Complementos */
+    if (FILE *f = std::fopen(rutaAjusteOdyssey("workshop-notice-dismissed").c_str(), "we")) std::fclose(f);
+    return true;
+  }
   if (id == "kwin_card:copy") {   /* (2.6.20) the KWIN_DRM_DEVICES line: copied, never written by SpatialHub */
     const std::string line = kwinCardNotice().line;
     std::string err;
@@ -11591,6 +11780,17 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       return false;
     }
     if (aviso) *aviso = id == "offload_weft" ? idioma::tr("Weft: el análisis cambia de tarjeta en un par de segundos") : idioma::tr("Vale desde la siguiente sesión del visor");
+    return true;
+  }
+  if (id == "offload_neural") {   /* (3.0) neural_offload.h */
+    static const char *kWords[] = {"auto", "game", "roundtrip", "second"};
+    if (sub < 0 || sub > 3) return false;
+    std::string err;
+    if (!neuraloffload::write(std::string(), keyOfScreen(g_pantallaElegida), kWords[sub], &err)) {
+      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});
+      return false;
+    }
+    if (aviso) *aviso = idioma::tr("El juego lo toma en un segundo; «la muestra ella» con el juego abierto pasa el modelo al visor");
     return true;
   }
   if (id == "offload_render") {

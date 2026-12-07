@@ -24,6 +24,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -323,6 +324,8 @@ struct Entry {
   bool fixed = false;        /* (3.0) part of SpatialHub's core with no switch of its own (Weft): always on, never removed */
   std::string versionOf;     /* (3.0) a program in PATH whose `--version` the rows show (gamescope) */
   bool systemPackage = false;   /* (3.0) «Instalar» runs the distribution's package manager through pkexec (downloadHow) */
+  std::string installCommand;   /* (3.0) the command shown to copy beside «Instalar», when it is not the distribution's own */
+  bool nativeOnly = false;      /* (3.0) «Instalar» only on a native package install (a source install builds it itself) */
 };
 
 /* ours and the third-party tools SpatialHub works with. Plugin manifests installed that are not here are added by
@@ -360,6 +363,9 @@ inline std::vector<Entry> builtinEntries() {
   {
     Entry &w = ours("workshop", "Taller", "La ventana de ajustes finos de la trama, los perfiles y la cámara (Qt).", SHP_CATEGORY_TOOLS, Install::Package);
     w.package = "spatialhub-workshop", w.detect.binaries = {"spatialhub-workshop"};
+    /* (3.0) its package of this version, from SpatialHub's release, through the package manager (src/main.cpp, installWorkshopPackage) */
+    w.downloadHow = w.installCommand = "spatialhub plugin install-workshop";
+    w.systemPackage = true, w.nativeOnly = true;
   }
   {
     Entry &n = ours("neural", "Renderizado neuronal",
@@ -627,6 +633,42 @@ inline std::string programVersion(const std::string &program) {
     }
   known[program] = v;
   return v;
+}
+/* (3.0) whether this user had the Qt workshop before 3.0 split it out: every native package up to 2.6.29 carried it, and 2.6.29's
+   updater installs only the core package, so it went missing on update. Signs: the viewer's settings history says a change
+   came from the workshop («por la ventana de ajustes», ajuste::registrar), or the package manager's log shows a SpatialHub
+   older than 3.0 installed here */
+inline bool workshopUsedBeforeNow() {
+  const std::string state = envOr("XDG_STATE_HOME", home() + "/.local/state") + "/odysseyvk/";
+  std::string text;
+  for (const char *f : {"preferencias.log", "preferencias.log.anterior"})
+    if (readText(state + f, &text) && text.find("por la ventana de ajustes") != std::string::npos) return true;
+  /* pacman, dpkg, dnf and zypper: a line naming the core package with a 1.x or 2.x version */
+  struct Log {
+    const char *path, *before, *after;
+  };
+  static const Log kLogs[] = {{"/var/log/pacman.log", "spatialhub (", ""},
+                              {"/var/log/dpkg.log", "spatialhub:", " "},
+                              {"/var/log/dnf.rpm.log", "spatialhub-", ""},
+                              {"/var/log/zypp/history", "|spatialhub|", ""}};
+  for (const Log &l : kLogs) {
+    if (!readText(l.path, &text)) continue;
+    for (size_t at = text.find(l.before); at != std::string::npos; at = text.find(l.before, at + 1)) {
+      size_t v = at + std::strlen(l.before);
+      if (*l.after) {   /* dpkg: «spatialhub:amd64 2.6.29-1» */
+        v = text.find(l.after, v);
+        if (v == std::string::npos) break;
+        v++;
+      }
+      if (v + 2 < text.size() && (text[v] == '1' || text[v] == '2') && text[v + 1] == '.') return true;
+    }
+  }
+  return false;
+}
+/* the same, looked at once per process (the panel asks every second) */
+inline bool workshopUsedBefore() {
+  static const bool used = workshopUsedBeforeNow();
+  return used;
 }
 /* the package manager's removal command on this distribution (tools/distro-tag.sh's tag) */
 inline std::string packageRemoveCommand(const std::string &distro, const std::string &package) {

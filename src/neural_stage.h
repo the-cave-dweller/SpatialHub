@@ -117,6 +117,8 @@ private:
   long configStamp_ = -1;
   uint64_t settingsSerial_ = 0;
   bool configured_ = false;
+  /* (3.0) the game's plugin handed its network to this viewer (neural_offload.h, «la muestra ella»): the game's own look runs here */
+  bool handed_ = false;
   std::string screen_;   /* (2.7.5) see setScreen */
   /* (2.7.7) one screen at a time: this viewer's claim, written once a second, and who holds the pass (neural_viewer_host.h) */
   std::string output_, outputName_, elsewhere_;

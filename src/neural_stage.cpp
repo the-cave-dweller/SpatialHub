@@ -1,5 +1,6 @@
 /* neural_stage.cpp — see neural_stage.h. */
 #include "neural_stage.h"
+#include "neural_switch.h"
 
 #include <dlfcn.h>
 #include <sys/stat.h>
@@ -147,14 +148,29 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
       configText_.clear();
       neuralown::readFile(neuralown::configPath(), &configText_);
     }
+    /* (3.0) the plugin in the game under this viewer says it stands aside for this card («la muestra ella», chosen or
+       Automatic with the game drawn on the other card): its network runs here, with the game's own look */
+    bool handed = false;
+    if (content == neuralviewer::Game && !gameKey.empty()) {
+      const neuralswitch::Plugin p = neuralswitch::pluginOf(gameKey, 3.0);
+      handed = p.found && p.raw.find("\noffload_now = second\n") != std::string::npos;
+    }
+    if (handed != handed_) {
+      handed_ = handed, changed = true;
+      std::printf("[neural-viewer] %s\n", handed ? "the game's plugin hands its network to this viewer: it runs here, on the finished frame, with the game's look"
+                                                 : "the game's plugin runs its network itself again");
+      std::fflush(stdout);
+    }
   }
   /* who acts inside a game, at every frame offered (it looks at most ten times a second by itself): a pass of our own in the
      game, or Neural Forge's, and this one stands aside. On the desktop the game is one more window of the picture. Asked only
      while some content has the pass on: with all of it off nothing is looked at */
-  if (changed)   /* what is on, as the file says now (the module is told below) */
+  if (changed) {   /* what is on, as the file says now (the module is told below) */
     for (int c = 0; c < 3; c++)
       enabled_[c] = neuralviewer::parse(configText_, neuralviewer::sectionOf(c, c == neuralviewer::Game ? gameKey : std::string(),
                                                                           c == neuralviewer::Desktop ? std::string() : screen_)).enabled;
+    if (handed_) enabled_[neuralviewer::Game] = true;
+  }
   const bool any = enabled_[0] || enabled_[1] || enabled_[2];
   /* (2.7.7) one screen at a time: once a second (and when what it shows or its switch changes) this viewer says what it shows
      and whether its user wants the pass on it, and reads what the others say. Not the holder: it stands aside */
@@ -195,6 +211,20 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
     const std::string section = neuralviewer::sectionOf(c, c == neuralviewer::Game ? gameKey : std::string(), c == neuralviewer::Desktop ? std::string() : screen_);
     const neuralviewer::Settings s = neuralviewer::parse(configText_, section);
     enabled_[c] = s.enabled, history_[c] = s.history != 0;
+    if (c == neuralviewer::Game && handed_ && !s.enabled) {
+      /* the game's look, as its plugin reads it ([default], [default@KEY], [<appid>], [<appid>@KEY]), without what is the game's
+         hold's alone; and on, with the history along the viewer's flow */
+      std::string lines = "enabled = 1\nhistory = flow\n";
+      for (const std::string &name : {std::string("default"), "default@" + screen_, gameKey, gameKey + "@" + screen_})
+        for (const neuralown::Section &sec : neuralown::sections(configText_))
+          if (sec.name == name)
+            for (const auto &[k, v] : sec.lines)
+              if (k != "enabled" && k != "placement" && k != "history" && k.rfind("offload", 0) != 0 && k.rfind("motion_", 0) != 0) lines += k + " = " + v + "\n";
+      if (!aside.empty()) lines += "aside = " + aside + "\n";
+      enabled_[c] = true, history_[c] = true;
+      plugin_->configure(self_, (uint32_t)c, lines.c_str());
+      continue;
+    }
     plugin_->configure(self_, (uint32_t)c, neuralviewer::moduleLines(configText_, section, aside).c_str());
   }
 }

@@ -66,9 +66,11 @@ struct Plugin {
      its area is (0..1) and what steers it (head direction or position, motion, middle) */
   std::string foveated = "off", foveatedHead;
   double foveatedShare = 1.0, foveatedCenter[2] = {0.5, 0.5};
+  std::string raw;   /* (3.0) the whole file, for what is read of it elsewhere (neural_offload.h) */
 };
 inline Plugin parsePlugin(const std::string &text) {
   Plugin p;
+  p.raw = text;
   for (const neuralown::Section &sec : neuralown::sections(text))
     for (const auto &[k, v] : sec.lines) {
       if (k == "pid") p.pid = std::atol(v.c_str()), p.found = p.pid > 0;
