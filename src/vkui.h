@@ -367,6 +367,9 @@ public:
     /* (2.2) the one-time hint inviting to try it (full3d_hint.h): an arrow at the first 3D monitor's chip and a small card under
        it, while Full 3D can be used and is off. HitFull3dHint = a click on the card, which closes it */
     bool full3dHint = false;
+    /* (3.0.14) the bug report button tucked into the bottom edge has not been pointed out yet: the first time it tucks, a line beside
+       its tab says where it went (bug_tab_hint.h) */
+    bool errorTabHint = false;
     /* (v1.18) «Portar el 3D de este monitor», next to «Informar de un error»: it comes out with a 3D monitor not supported
        yet connected (puerto3d.h); armed, it asks for the second click */
     bool puerto3d = false, puerto3dArmado = false;
@@ -852,6 +855,8 @@ public:
   bool buildAtlas(std::string *err);
   const std::vector<uint8_t> &atlasPixels() const { return atlas_; }
   int atlasW() const { return aw_; }
+  int canvasW() const { return W_; }   /* (3.0.14) the last frame's canvas, in pixels */
+  int canvasH() const { return H_; }
   int atlasH() const { return ah_; }
   bool hasText() const { return hasText_; }
 
@@ -1367,18 +1372,37 @@ private:
   std::vector<Rect> panelPinPestana_;   /* (v1.18) el pin de cada pestana (solo el de la de entrada y el de la que tiene el raton) */
   int pinPestanaHov_ = -1;
   Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error», at the bottom left of the frame */
+  /* (3.0.14) with the interface over it, the button is a tab on the bottom edge; opened, its pill goes over the options at the end
+     (`errorOverlay_`, with the scale, how open and its labels) */
+  bool errorTucked_ = false;
+  float errorOpen_ = 0.0f, errorS_ = 1.0f;
+  Rect errorOverlay_{-10.0f, -10.0f, 0.0f, 0.0f}, errorPort_{-10.0f, -10.0f, 0.0f, 0.0f};
+  std::string errorPillText_, errorPortText_;
+  Rect errorHintBox_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (3.0.14) the one-time line beside the tab, its text and how faded */
+  std::string errorHintText_, errorHintPad_;
+  float errorHintAlpha_ = 0.0f;
   Rect panelFull3d_{0.0f, 0.0f, 0.0f, 0.0f};      /* (2.0) Full 3D mode's switch, under the 3D monitor's chip while it is pointed at */
   Rect full3dDrop_{0.0f, 0.0f, 0.0f, 0.0f};       /* (2.0) the same, to draw it over everything at the end; and the scale it had */
   float full3dS_ = 1.0f;
   Rect full3dHintChip_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (2.2) the first 3D monitor's chip, where the hint's arrow points; its card, as painted */
   Rect full3dHintBox_{-10.0f, -10.0f, 0.0f, 0.0f};
   float full3dHintS_ = 1.0f;
-  void drawFull3dHint(int vw);   /* (2.2) State::full3dHint, over the panel */
+  void drawFull3dHint(int vw);
+  void drawWheelPulse(float cx, float cy);   /* (3.0.14) wheel_pulse.h */   /* (2.2) State::full3dHint, over the panel */
 public:
   /* (2.2) the hint was painted in the last frame (so it has been seen), and Full 3D's switch is out under the chip (it was found) */
   bool full3dHintShown() const { return full3dHintBox_.w > 0.0f; }
   bool full3dDropShown() const { return full3dDrop_.w > 0.0f; }
   bool forceFull3dDrop_ = false;   /* (2.0) `ctl hud` (ODYSSEYVK_HUD_FULL3D_MENU=1): shown without pointing at it */
+  bool fpsBoxBounds(float *x, float *y, float *w, float *h) const {   /* (3.0.14) where the FPS box was painted, in pixels */
+    if (fpsBoxPainted_.w <= 0.0f) return false;
+    *x = fpsBoxPainted_.x * sc_, *y = fpsBoxPainted_.y * sc_, *w = fpsBoxPainted_.w * sc_, *h = fpsBoxPainted_.h * sc_;
+    return true;
+  }
+  bool forceErrorOpen_ = false;   /* (3.0.14) `ctl hud` (ODYSSEYVK_HUD_ERROR_OPEN=1): the tucked bug report button, opened */
+  bool errorTucked() const { return errorTucked_; }
+  bool forceErrorHint_ = false;   /* (3.0.14) `ctl hud` (ODYSSEYVK_HUD_ERROR_HINT=1): the one-time hint, held */
+  bool errorTabHintShown() const { return errorHintBox_.w > 0.0f; }
 private:
   std::vector<Rect> panelPantallas_;              /* (v1.18) the screens of the top bar */
   Rect panelPuerto_{-10.0f, -10.0f, 0.0f, 0.0f};  /* (v1.18) «Portar el 3D de este monitor» */
