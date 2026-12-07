@@ -3,6 +3,24 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.40 · Primeros pasos, Complementos primero y el modo 2D más claro
+
+- **«Primeros pasos» en Ajustes.** Arriba de los mosaicos, hasta que lo ocultes: en un monitor 3D, la red de profundidad si falta, los juegos si no hay y «abre un vídeo o un juego a pantalla completa»; en un monitor normal, lo que ShaderHub hace ahí (Weft, efectos, renderizado neuronal con NVIDIA, la segunda tarjeta si la hay), cada paso con su botón.
+- **Complementos, el primer mosaico**: el selector de la primera vez manda ahí. En la 3.0.36 su mosaico no salía (solo se llegaba por la tira de secciones).
+- **Menos ruido arriba.** Los instaladores de MAKO pasan al «Avanzado» de Fluidez (Weft es lo de fábrica), las filas de cada etapa de Offload al «Avanzado» de Offload (Automático elige por cada una) y desinstalar a una «Zona de peligro» al final de Programa.
+- **Avisos más claros**: «Versión nueva: X» y el botón «Actualizar a X»; con el mando, LB y RB dicen a qué sección llevan.
+- **Smoke** dice el motivo en tu idioma («31,0 ms por cuadro con ella, 4,2 ms sin ella») y el nombre del juego.
+- **Parámetros con nombre claro** en Integraciones: «Profundidad real del juego (capa de SpatialHub)», «Contador de MangoHud», «Neural Forge»… con la variable en pequeño debajo. El pie de Juegos dice «Profundidad real del juego, en todos».
+- **Modo 2D** (un monitor normal, o el Odyssey usado como pantalla normal):
+  - FG ya no sale en gris en el escritorio: edita «Juegos (por defecto)».
+  - El selector de la primera vez explica qué puedes usar en tu monitor y deja la red de profundidad como opcional, sin marcar.
+  - «Monitor 3D sin soporte: usar ShaderHub» solo sale si hay un monitor 3D y se llama «Usar este monitor 3D como pantalla normal (2D)»; mientras está puesto, un aviso arriba de Ajustes lleva a él para volver al 3D.
+  - «Prioridad de ShaderHub» en vez de «del visor», y la vista previa de efectos ya no pide «3D».
+  - La pastilla dice «Modo rendimiento · menos carga: sin profundidad».
+- **El círculo del mando guarda su sitio en cuanto se queda quieto**, por pantalla (según su EDID) y para todos los modos, no solo al cerrarse.
+- `spatialhub ctl hud`: sin la pregunta del 3D en una pantalla 2D (como hace el servicio), y una pestaña de complemento que no existe pinta la primera en vez de cerrarse con error.
+- **Guía de la interfaz** (`docs/RUNTIME-UI.md`): el patrón de mosaicos con sus medidas reales, nombres claros en vez de variables, una línea que explica cada elección, «Primeros pasos», la zona de peligro, el modo 2D y el vigilante del complemento neuronal (desde spatialhub-neural 0.5.4).
+
 ## Versión 3.0.38 · Pautas de runtime e interfaz
 
 - **Pautas para quien cambia el programa.** Rodolfo: «then create the runtime guidelines». `docs/RUNTIME-UI.md` reúne, cada regla con su porqué y el código que la cumple: el sistema visual (Barlow, el acento, las tarjetas y su cuadrícula, los iconos, la densidad, los mosaicos de Ajustes), el mando, los avisos y las pistas de una vez, las reglas de contenido (nombres completos, opciones solo donde aplican, conflictos en gris, nada de botones muertos), dónde se guarda cada cosa, la seguridad (Smoke, una copia del juego, nada sobre un `.so` cargado, la cámara del monitor, sin sudo) y cómo se publica una versión.

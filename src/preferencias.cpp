@@ -12353,6 +12353,8 @@ static bool neuralHere() { return neuralViewerInstalled() || !neuralown::install
 
 /* whether a section's tile is shown here: «solo donde aplica». A page of its own needs rows; the others, what they open */
 static bool sectionShown(int s, const bool *hasRows) {
+  /* (3.0.40) Complementos always: folded, its page has only its header, and 3.0.36 left it without a tile */
+  if (s == S::Plugins) return true;
   if (S::ownPage(s)) return hasRows[s];
   if (s == S::Games) return !g_sobreVideo;
   if (s == S::Neural) return plugins::neuralCardHere();
@@ -12532,12 +12534,14 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   const Actualizacion act = estadoActualizacion();
   g_settingsNotices = settingsNotices(st, juegos, act);
   st.settingsSection = g_settingsSection;
-  st.settingsTitle = open >= 0 ? std::string(idioma::tr(S::info(open).name)) : std::string();
+  /* (3.0.40) on a 2D screen «Pantalla y 3D» is only «Pantalla» */
+  auto sectionName = [&](int sec) { return std::string(idioma::tr(sec == S::Display && st.sin3D ? "Pantalla" : S::info(sec).name)); };
+  st.settingsTitle = open >= 0 ? sectionName(open) : std::string();
   st.settingsStrip.clear();
   for (int sec : shown) {
     if (!S::ownPage(sec)) continue;
     Hud::State::SettingsStop stop;
-    stop.key = S::info(sec).key, stop.icon = sec, stop.name = idioma::tr(S::info(sec).name);
+    stop.key = S::info(sec).key, stop.icon = sec, stop.name = sectionName(sec);
     for (const SettingsNotice &nt : g_settingsNotices) stop.notice = stop.notice || nt.section == sec;
     st.settingsStrip.push_back(stop);
   }
@@ -12556,7 +12560,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     for (int sec : shown) {
       Hud::ItemPanel t;
       t.tipo = Hud::ItemPanel::Mosaico, t.icon = sec;
-      t.rotulo = idioma::tr(S::info(sec).name);
+      t.rotulo = sectionName(sec);
       t.nota = sectionState(sec, st, v, juegos, act);
       int count = 0;
       bool danger = false;
