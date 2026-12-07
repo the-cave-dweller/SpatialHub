@@ -42,6 +42,7 @@
 #include "weft_migration.h"
 #include "game_copies.h"
 #include "report_capture.h"   /* (3.0.14) the game capture of a bug report */
+#include "../capa/feature_guard.h"   /* (3.0.22) the layer's guard: its per-game memory */
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
@@ -182,6 +183,8 @@ Usage: spatialhub COMMAND [OPTIONS]
                                   is built in and is every game's default ("Automatic")
   plugin [list|enable ID|disable ID|remove ID [--settings]|essentials|path]
                                   List and manage plugins and the models a new user needs
+  guard [list|on APPID [FEATURE]]  List what the layer's guard switched off in a game because it
+                                  slowed or broke it, or turn it back on
 
 Display and viewer diagnostics:
 
@@ -3198,6 +3201,10 @@ static int cmdJuego(int argc, char **argv) {
     double ultima = -10.0;
     int st = 0;
     bool handed = !g_neuralStartsOurs;
+    /* (3.0.22) the layer's guard (capa/feature_guard.h) writes what it switches off in this game; one notice for each */
+    const long guardSince = (long)::time(nullptr) - 5;
+    std::set<std::string> guardTold;
+    double guardLook = 0.0;
     for (;;) {
       const pid_t r = ::waitpid(p, &st, WNOHANG);
       if (r == p || (r < 0 && errno != EINTR)) break;
@@ -3218,6 +3225,19 @@ static int cmdJuego(int argc, char **argv) {
                      appid.c_str(), copiesExe.c_str(), copy);
       if (conNf && t - ultima >= 2.0) ultima = t, nombresDelJuego(appid, nombres);
       reportcapture::answerThreadRequest((long)::getpid());   /* (3.0.14) a bug report asks where the game's threads wait */
+      if (!appid.empty() && t - guardLook >= 2.0) {
+        guardLook = t;
+        for (const fguard::Record &r : fguard::readStore(fguard::storePath())) {
+          if (r.app != appid || r.when < guardSince || !guardTold.insert(r.feature).second) continue;
+          std::fprintf(stderr, "[spatialhub] Game %s: the layer's guard switched %s off because it slowed the game (%s); `spatialhub guard on %s %s` turns it back on\n",
+                       appid.c_str(), r.feature.c_str(), r.why.c_str(), appid.c_str(), r.feature.c_str());
+          const std::string what = r.feature == "depth-copy" ? idioma::tr("la profundidad del juego")
+                                   : r.feature == "hud-mask" ? idioma::tr("la máscara del HUD")
+                                                             : idioma::tr("el renderizado neuronal");
+          avisoPropio(idioma::trf("SpatialHub apagó {} en este juego porque lo frenaba", {what}),
+                      {idioma::trf("Se puede volver a encender con «spatialhub guard on {} {}».", {appid, r.feature})}, 12);
+        }
+      }
       if (nfRule > 0.0 && monotonicSeconds() - nfRule >= nfapp::kRuleSeconds) dropNfRule();
       ::usleep(500000);
     }
@@ -5199,6 +5219,40 @@ static const char *pluginInstallName(plugins::Install i) {
 /* (3.0.14) `spatialhub report capture [--pid PID] [--out FILE]`: what a frozen or broken game looks like, into one text file for a bug
    report (report_capture.h). It reads only and sends nothing: it prints where the file is and the size of each section. A desktop
    shortcut can run it while a game is frozen */
+/* (3.0.22) `spatialhub guard`: what the layer's guard (capa/feature_guard.h) switched off in each game, and turning it back on */
+static int cmdGuard(int argc, char **argv) {
+  const std::string what = argc > 0 ? argv[0] : "list";
+  const std::string path = fguard::storePath();
+  if (what == "list") {
+    const std::vector<fguard::Record> recs = fguard::readStore(path);
+    if (recs.empty()) {
+      std::printf("The layer's guard has switched nothing off (%s)\n", path.c_str());
+      return 0;
+    }
+    for (const fguard::Record &r : recs) {
+      char when[32] = "?";
+      const time_t w = (time_t)r.when;
+      std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", std::localtime(&w));
+      std::printf("%-10s %-12s off since %s (SpatialHub %s): %s\n", r.app.c_str(), r.feature.c_str(), when, r.version.c_str(), r.why.c_str());
+    }
+    std::printf("`spatialhub guard on APPID [FEATURE]` turns it back on (features: depth-copy, hud-mask, neural-hook)\n");
+    return 0;
+  }
+  if (what == "on" && argc >= 2) {
+    const std::string feature = argc >= 3 ? argv[2] : "";
+    if (!feature.empty() && fguard::featureOf(feature) < 0) {
+      std::fprintf(stderr, "unknown feature %s (depth-copy, hud-mask, neural-hook)\n", feature.c_str());
+      return 2;
+    }
+    const int n = fguard::forget(path, argv[1], feature);
+    std::printf(n ? "Turned back on in game %s: %s (from its next start)\n" : "Nothing was off in game %s%s\n", argv[1],
+                n ? (feature.empty() ? "everything the guard had switched off" : feature.c_str()) : "");
+    return 0;
+  }
+  std::fputs("usage: spatialhub guard [list|on APPID [depth-copy|hud-mask|neural-hook]]\n", stderr);
+  return 2;
+}
+
 static int cmdReport(int argc, char **argv) {
   const std::string sub = argc >= 1 ? argv[0] : "";
   if (sub != "capture") {
@@ -13799,6 +13853,7 @@ int main(int argc, char **argv) {
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
   if (cmd == "plugin") return cmdPlugin(argc - 2, argv + 2);   /* (2.8.0) */
   if (cmd == "report") return cmdReport(argc - 2, argv + 2);   /* (3.0.14) */
+  if (cmd == "guard") return cmdGuard(argc - 2, argv + 2);     /* (3.0.22) */
   if (cmd == "effects") return cmdEfectos(argc - 2, argv + 2);
   if (cmd == "neural") return cmdNeural(argc - 2, argv + 2);   /* (2.6.19) */
   if (cmd == "depth-planes")

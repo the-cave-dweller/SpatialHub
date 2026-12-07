@@ -81,6 +81,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 #include <vector>
 
 #include "anticheat.h"
+#include "feature_guard.h"
 #include "neural_plugin.h"
 #include "protocolo.h"
 
@@ -258,6 +259,7 @@ struct Dispositivo {
   PFN_vkUnmapMemory unmap = nullptr;
   PFN_vkCmdPipelineBarrier barrier = nullptr;
   PFN_vkCmdCopyImageToBuffer copyImgBuf = nullptr;
+  PFN_vkCmdCopyBuffer copyBuf = nullptr;
   PFN_vkCmdUpdateBuffer updateBuf = nullptr;
   PFN_vkCmdEndRenderPass endRenderPass = nullptr;
   VkImage ultimaCreada = VK_NULL_HANDLE;   /* only for ODYSSEYVK_CAPA_PRUEBA */
@@ -411,6 +413,16 @@ struct Dispositivo {
     std::thread hilo;
   };
   Espejo *espejo = nullptr;
+  /* (3.0.22) the guard over this device's own features (feature_guard.h): the depth copy, the HUD mask, the neural hook */
+  fguard::Guard guard;
+  std::vector<int> guardTold;   /* features already noted as off from the per-game memory */
+  /* (3.0.22) the depth's stop in the card's own memory (see grabarCompartida): one slot per shared slot, the same size as
+     its data. VK_NULL_HANDLE while not made; `stageFailed` = it could not be made, the copy goes straight to the shared
+     memory as before */
+  VkBuffer stageBuf = VK_NULL_HANDLE;
+  VkDeviceMemory stageMem = VK_NULL_HANDLE;
+  uint64_t stageSlot = 0;
+  bool stageFailed = false;
   std::vector<Retirada> retiradas;
   double shmCreada = 0.0;
   /* (v1.13) what the game's card reads for us (the depth, the HUD layer, the probe) is not released until kAplazar presents
@@ -954,6 +966,9 @@ void pararEspejo(Dispositivo *d) {
 
 void liberarCompartida(Dispositivo *d, bool borrar) {
   pararEspejo(d);
+  if (d->stageBuf) d->destroyBuffer(d->dev, d->stageBuf, nullptr);
+  if (d->stageMem) d->free(d->dev, d->stageMem, nullptr);
+  d->stageBuf = VK_NULL_HANDLE, d->stageMem = VK_NULL_HANDLE, d->stageSlot = 0, d->stageFailed = false;
   if (d->shmBuf) d->destroyBuffer(d->dev, d->shmBuf, nullptr);
   if (d->shmMem) d->free(d->dev, d->shmMem, nullptr);
   d->shmBuf = VK_NULL_HANDLE;
@@ -973,6 +988,8 @@ void retirarCompartida(Dispositivo *d) {
   pararEspejo(d);   /* the old region's is no longer needed: the card may go on writing in its buffer, which is still alive */
   d->retiradas.push_back({d->shmFd, d->shm, d->shmTam, d->shmBuf, d->shmMem});
   d->shmFd = -1, d->shm = nullptr, d->shmTam = 0, d->shmBuf = VK_NULL_HANDLE, d->shmMem = VK_NULL_HANDLE;
+  if (d->stageBuf || d->stageMem) d->retiradas.push_back({-1, nullptr, 0, d->stageBuf, d->stageMem});   /* the card may still copy through it */
+  d->stageBuf = VK_NULL_HANDLE, d->stageMem = VK_NULL_HANDLE, d->stageSlot = 0, d->stageFailed = false;
   shm_unlink(nombreShm().c_str());
   anota("[compartir] la region vieja se aparta (%zu apartadas): se suelta al cerrar el dispositivo", d->retiradas.size());
 }
@@ -1164,6 +1181,149 @@ bool hayLector(Dispositivo *d) {
   return latido > 0 && t >= latido && t - latido < 2000000000ull;
 }
 
+/* ---------- (3.0.22) the guard (feature_guard.h) ---------- */
+#ifndef SPATIALHUB_LAYER_VERSION
+#define SPATIALHUB_LAYER_VERSION "dev"
+#endif
+std::string guardApp() {
+  const char *a = std::getenv("SteamAppId");
+  if (!a || !*a) a = std::getenv("ODYSSEYVK_GAME_ID");
+  return a && *a ? a : "";
+}
+/* SPATIALHUB_LAYER_GUARD=0 turns the guard off (it still logs nothing then); the per-game memory is not read either */
+bool guardActive() {
+  static const bool s = [] {
+    const char *e = std::getenv("SPATIALHUB_LAYER_GUARD");
+    return !(e && e[0] == '0');
+  }();
+  return s;
+}
+/* THE SYNTHETIC SLOW PATH, for the guard's live test: SPATIALHUB_GUARD_SLOW=<feature>:<ms> stops the game's present that long
+   on each frame in which that feature worked (tools/smoke_games.py --slow uses it) */
+struct SlowPath {
+  int feature = -1;
+  int ms = 0;
+};
+const SlowPath &slowPath() {
+  static const SlowPath s = [] {
+    SlowPath r;
+    const char *e = std::getenv("SPATIALHUB_GUARD_SLOW");
+    if (!e || !*e) return r;
+    const std::string v = e;
+    const size_t c = v.find(':');
+    r.feature = fguard::featureOf(v.substr(0, c));
+    r.ms = c == std::string::npos ? 50 : std::atoi(v.c_str() + c + 1);
+    if (r.ms < 0 || r.ms > 2000) r.ms = 50;
+    return r;
+  }();
+  return s;
+}
+/* at device creation: the features the guard switched off in this game with this same version stay off */
+void guardRecall(Dispositivo *d) {
+  if (!guardActive()) return;
+  const std::string app = guardApp();
+  if (app.empty()) return;
+  for (const fguard::Record &r : fguard::readStore(fguard::storePath())) {
+    if (r.app != app) continue;
+    const int f = fguard::featureOf(r.feature);
+    if (f < 0) continue;
+    if (r.version != SPATIALHUB_LAYER_VERSION) {
+      anota("[guard] %s was switched off in this game by SpatialHub %s (%s): this version (%s) tries it again", r.feature.c_str(),
+            r.version.c_str(), r.why.c_str(), SPATIALHUB_LAYER_VERSION);
+      continue;
+    }
+    d->guard.forceOff(f, "remembered: " + r.why);
+    d->guardTold.push_back(f);
+  }
+}
+/* with g_mx: what the guard decided since the last present goes to the log; the switched-off ones, to `remember` (written
+   outside g_mx by the caller) */
+void guardEvents(Dispositivo *d, std::vector<fguard::Record> &remember) {
+  fguard::Event e;
+  while (d->guard.pop(&e)) {
+    const char *k = fguard::key(e.feature);
+    switch (e.kind) {
+      case fguard::kProbe: anota("[guard] %s held off for a moment to measure it (%s: %.1f ms per frame)", k, e.why.c_str(), e.onMs); break;
+      case fguard::kClear: anota("[guard] %s is not what slows the game (%s): it stays on", k, e.why.c_str()); break;
+      case fguard::kSuspect: anota("[guard] %s slows the game (%s): measured once more before switching it off", k, e.why.c_str()); break;
+      case fguard::kOff: {
+        if (std::find(d->guardTold.begin(), d->guardTold.end(), e.feature) != d->guardTold.end()) {
+          anota("[guard] %s stays off in this game (%s); `spatialhub guard on %s %s` turns it back on", k, e.why.c_str(),
+                guardApp().c_str(), k);
+          break;
+        }
+        anota("[guard] %s SWITCHED OFF in this game: it slowed or broke it (%s). `spatialhub guard on %s %s` turns it back on", k,
+              e.why.c_str(), guardApp().empty() ? "APPID" : guardApp().c_str(), k);
+        if (!guardApp().empty()) remember.push_back({guardApp(), k, SPATIALHUB_LAYER_VERSION, e.why, (long)std::time(nullptr)});
+        break;
+      }
+    }
+  }
+}
+/* without g_mx: the card was lost; what worked in the last two seconds goes off for this game (nothing is left to measure) */
+void guardRemember(const std::vector<fguard::Record> &recs);
+void guardDeviceLost(Dispositivo *d) {
+  std::vector<fguard::Record> remember;
+  {
+    std::lock_guard<std::mutex> g(g_mx);
+    const double t = ahora();
+    for (int f = 0; f < fguard::kCount; f++)
+      if (d->guard.recentlyWorked(f, t, 2.0)) d->guard.forceOff(f, "the card was lost (VK_ERROR_DEVICE_LOST) while it worked");
+    guardEvents(d, remember);
+  }
+  guardRemember(remember);
+}
+void guardRemember(const std::vector<fguard::Record> &recs) {
+  for (const fguard::Record &r : recs)
+    if (!fguard::remember(fguard::storePath(), r)) anota("[guard] could not write %s: %s", fguard::storePath().c_str(), std::strerror(errno));
+}
+
+/* (3.0.22) THE STOP IN THE CARD'S MEMORY. MEASURED on 7 Dec 2026 with Spyro Reignited Trilogy (2560x1440 D24_UNORM_S8_UINT,
+   the depth by use) on the RTX 4090: 422 FPS on the plain desktop, 294 in the 3D session with ODYSSEYVK_COMPARTIR=0 and 8
+   with the copy on, the card at 99 % and only 110-160 W. The same 8 through the mirror (ODYSSEYVK_CAPA_ESPEJO=1): the cost is
+   the image-to-buffer copy whose destination is in the computer's memory, not the import. A depth image goes to a buffer
+   through a format conversion (D24 gives 4 bytes per point with its stencil byte left out), and with the destination across
+   PCIe that conversion's scattered small writes cross the bus one by one. Now the image is copied into a buffer in the
+   card's own memory and that buffer, whole and linear, to the shared memory (vkCmdCopyBuffer: one plain transfer). Raji's
+   D32 was not hit as hard, but it takes the same path. If the card's buffer cannot be made, the copy goes straight as before.
+   ODYSSEYVK_CAPA_DIRECTA=1 forces the old way (to compare) */
+bool copiaDirecta() {
+  static const bool s = [] {
+    const char *e = std::getenv("ODYSSEYVK_CAPA_DIRECTA");
+    return e && e[0] == '1';
+  }();
+  return s;
+}
+uint64_t stageSlotSize(const Imagen &im, uint64_t bpp) { return ((uint64_t)im.w * im.h * bpp + 255) / 256 * 256; }
+bool hacerEtapa(Dispositivo *d, const Imagen &im, uint64_t bpp) {
+  if (d->stageBuf) return true;
+  if (d->stageFailed || copiaDirecta() || !d->copyBuf) return false;
+  d->stageSlot = stageSlotSize(im, bpp);
+  VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bi.size = d->stageSlot * ODVK_PROF_HUECOS;
+  bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+  VkMemoryRequirements mr{};
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  bool ok = d->createBuffer(d->dev, &bi, nullptr, &d->stageBuf) == VK_SUCCESS;
+  if (ok) {
+    d->bufReqs(d->dev, d->stageBuf, &mr);
+    ai.allocationSize = mr.size;
+    ai.memoryTypeIndex = tipoMemoria(d, mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    ok = ai.memoryTypeIndex != UINT32_MAX && d->alloc(d->dev, &ai, nullptr, &d->stageMem) == VK_SUCCESS &&
+         d->bind(d->dev, d->stageBuf, d->stageMem, 0) == VK_SUCCESS;
+  }
+  if (!ok) {
+    if (d->stageMem) d->free(d->dev, d->stageMem, nullptr);
+    if (d->stageBuf) d->destroyBuffer(d->dev, d->stageBuf, nullptr);
+    d->stageBuf = VK_NULL_HANDLE, d->stageMem = VK_NULL_HANDLE, d->stageFailed = true;
+    anota("[compartir] no room in the card's memory for the depth's stop: it is copied straight to the shared memory");
+    return false;
+  }
+  anota("[compartir] the depth goes through the card's memory (%u slots of %.1f MB) and from there, whole, to the shared memory",
+        ODVK_PROF_HUECOS, d->stageSlot / 1048576.0);
+  return true;
+}
+
 /* the card's four writes (see protocolo.h), in DLSS's command buffer */
 /* `desde`: the layout the image is in if known (test mode, at the end of a render pass: compressed in
    DEPTH_STENCIL_ATTACHMENT_OPTIMAL); UNDEFINED = not known and it is copied as GENERAL, which is what is valid in the DLSS
@@ -1182,8 +1342,10 @@ void grabarCompartida(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Ima
   paso(VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_WRITE_BIT);
   d->updateBuf(cb, d->shmBuf, hueco, 8, &seq);
   paso(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+  const uint64_t bpp = c->bytesPunto;
+  const bool etapa = hacerEtapa(d, im, bpp);
   VkBufferImageCopy reg{};
-  reg.bufferOffset = hueco + ODVK_PROF_DATOS;
+  reg.bufferOffset = etapa ? (seq % ODVK_PROF_HUECOS) * d->stageSlot : hueco + ODVK_PROF_DATOS;
   reg.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
   reg.imageExtent = {im.w, im.h, 1};
   const bool conStencil = im.formato == VK_FORMAT_D16_UNORM_S8_UINT || im.formato == VK_FORMAT_D24_UNORM_S8_UINT ||
@@ -1202,12 +1364,20 @@ void grabarCompartida(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Ima
     d->barrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
   }
   d->copyImgBuf(cb, img, desde != VK_IMAGE_LAYOUT_UNDEFINED ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL,
-                d->shmBuf, 1, &reg);
+                etapa ? d->stageBuf : d->shmBuf, 1, &reg);
   if (desde != VK_IMAGE_LAYOUT_UNDEFINED) {
     ib.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, ib.newLayout = desde;
     ib.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
     ib.dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_SHADER_READ_BIT;
     d->barrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &ib);
+  }
+  if (etapa) {   /* the card's buffer, whole, to the shared slot */
+    paso(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    VkBufferCopy bc{};
+    bc.srcOffset = reg.bufferOffset;
+    bc.dstOffset = hueco + ODVK_PROF_DATOS;
+    bc.size = (uint64_t)im.w * im.h * bpp;
+    d->copyBuf(cb, d->stageBuf, d->shmBuf, 1, &bc);
   }
   paso(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
   d->updateBuf(cb, d->shmBuf, hueco + odvkSeqDespues(c), 8, &seq);
@@ -1281,9 +1451,11 @@ void compartir(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im
     d->topeVisto = tope;
   }
   if (t - d->ultimaCopia < 0.004) return;
+  if (guardActive() && d->guard.hold(fguard::kDepthCopy)) return;   /* (3.0.22) measured, or switched off by the guard */
   if (tope > 0 && !tocaPorTope(d->siguienteCopia, t, tope)) return;
   d->ultimaCopia = t;
   grabarCompartida(d, cb, img, im, desde);
+  d->guard.worked(fguard::kDepthCopy);
 }
 
 /* ---------- (v1.18) the depth by use: without DLSS, and with any card ---------- Rodolfo: «tambien quiero esto para que
@@ -2014,6 +2186,10 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
        for any depth image («0 pedidas»), and counting launches the one by use never came in there */
     if (elegida != VK_NULL_HANDLE) d->tLanzamiento = ahora();
     if (d->neural) neuralGather(d, li, elegida, imElegida, &neural);
+    if (neural.wanted && guardActive()) {   /* (3.0.22) the guard may hold the plugin's hook (feature_guard.h) */
+      if (d->guard.hold(fguard::kNeuralHook)) neural.wanted = false;
+      else d->guard.worked(fguard::kNeuralHook);
+    }
     if (elegida != VK_NULL_HANDLE && dlssComparte(d)) {
       compartir(d, cb, elegida, imElegida);
       if (d->shm) ((volatile OdvkProfCabecera *)d->shm)->origen = 0;
@@ -2319,6 +2495,8 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
   Dispositivo *d;
   bool capturar;
   std::vector<Dispositivo::Aplazado> soltar;
+  std::vector<fguard::Record> remember;   /* (3.0.22) what the guard switched off, written outside g_mx */
+  int slowMs = 0;
   if (nombresActivo()) {   /* (v1.18) the names probe: its summary */
     Dispositivo *dn;
     {
@@ -2333,6 +2511,13 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
     d->presentes++;
     if (modoUso() != 0) elegirPorUso(d);   /* (v1.18) the depth by use */
     contarReal();   /* (v1.18) for MAKO's frame generation: see the counter, below */
+    /* (3.0.22) the guard measures this frame (feature_guard.h); the synthetic slow path, for its test */
+    if (guardActive()) {
+      const SlowPath &s = slowPath();
+      if (s.feature >= 0 && d->guard.workedNow(s.feature)) slowMs = s.ms;
+      d->guard.present(ahora());
+      guardEvents(d, remember);
+    }
     /* (v1.13) what was set aside and has completed its kAplazar presents */
     if (!d->aplazados.empty()) {
       std::vector<Dispositivo::Aplazado> quedan;
@@ -2362,9 +2547,13 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
     capturar = d->capturarPresente && pi && pi->swapchainCount >= 1;
   }
   if (!soltar.empty()) soltarAplazados(d, soltar);
+  if (!remember.empty()) guardRemember(remember);
+  if (slowMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slowMs));
   if (d->neural) neuralPresent(d, d->presentes);
   if (capturar) return presentarCapturando(d, q, pi);   /* outside g_mx: it waits for the queue */
-  return d->present(q, pi);
+  const VkResult r = d->present(q, pi);
+  if (r == VK_ERROR_DEVICE_LOST && guardActive()) guardDeviceLost(d);
+  return r;
 }
 
 /* ---------- phase 3b (probe): the render targets ---------- */
@@ -2661,7 +2850,9 @@ void mirarHud(Dispositivo *d, VkCommandBuffer cb, const Ambito &a) {
     d->hudCapasMaxVistas = d->hudCapasCuadro;
     anota("[hud] %d capas en un mismo cuadro: la mascara es su union", d->hudCapasMaxVistas);
   }
+  if (guardActive() && d->guard.hold(fguard::kHudMask)) return;   /* (3.0.22) measured, or switched off by the guard */
   grabarHud(d, cb, img, *im, (uint32_t)k);
+  d->guard.worked(fguard::kHudMask);
   if (++d->hudCopias == 1) anota("[hud] primera mascara del HUD al visor (%ux%u)", ODVK_HUD_ANCHO, ODVK_HUD_ALTO);
 }
 
@@ -3009,6 +3200,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   CARGA(unmap, "vkUnmapMemory");
   CARGA(barrier, "vkCmdPipelineBarrier");
   CARGA(copyImgBuf, "vkCmdCopyImageToBuffer");
+  CARGA(copyBuf, "vkCmdCopyBuffer");
   CARGA(updateBuf, "vkCmdUpdateBuffer");
   CARGA(endRenderPass, "vkCmdEndRenderPass");
   CARGA(createSwapchain, "vkCreateSwapchainKHR");
@@ -3063,6 +3255,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
     if (std::strstr(ci->ppEnabledExtensionNames[i], "NVX")) ext += std::string(" ") + ci->ppEnabledExtensionNames[i];
   if (neuralWanted()) neuralCreate(d, c2, neuralFeatures, pp.deviceName, pp.vendorID, pp.deviceID);
+  guardRecall(d);   /* (3.0.22) what the guard switched off in this game before */
   {
     std::lock_guard<std::mutex> g(g_mx);
     g_dev[llave(*device)] = d;

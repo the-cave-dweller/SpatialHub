@@ -131,6 +131,28 @@ int main() {
   const std::string capped = render(many, r);
   CHECK(capped.size() <= kTotalBudget + 4096 && has(capped, "left out: the file reached 256 KB"), "the whole file stays under 256 KB");
 
+  /* (3.0.22) the layer guard's section: this game's decisions first, the others after, and the [guard] lines of its log */
+  {
+    const std::string store = "/tmp/report-capture-guard-" + std::to_string((long)::getpid());
+    const std::string log = store + ".log";
+    ::setenv("SPATIALHUB_LAYER_GUARD_FILE", store.c_str(), 1);
+    fguard::remember(store, {"996580", "depth-copy", "3.0.22", "93.9 ms per frame with it, 14.9 ms without it", 1765000000});
+    fguard::remember(store, {"1580790", "hud-mask", "3.0.22", "x", 1765000001});
+    if (FILE *f = std::fopen(log.c_str(), "w")) {
+      std::fputs("[uso] algo\n[guard] depth-copy SWITCHED OFF in this game\n", f);
+      std::fclose(f);
+    }
+    std::string off;
+    const std::string g = guardSection("996580", log, &off);
+    CHECK(off == "depth-copy" && has(g, "switched off in this game:\n  996580 depth-copy off since") && has(g, "in other games:\n  1580790 hud-mask") &&
+              has(g, "[guard] depth-copy SWITCHED OFF") && !has(g, "[uso]"),
+          "the layer guard's section");
+    std::string none;
+    CHECK(has(guardSection("42", "", &none), "  (nothing)") && none.empty(), "a game the guard never touched");
+    std::remove(store.c_str()), std::remove(log.c_str());
+    ::unsetenv("SPATIALHUB_LAYER_GUARD_FILE");
+  }
+
   std::printf("\n%s (%d failures)\n", failures ? "FAILED" : "all passed", failures);
   return failures ? 1 : 0;
 }

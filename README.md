@@ -228,6 +228,7 @@ Close Steam first, so its launch options can be cleaned. Your package manager wo
 | **Desktop** | KDE Plasma on Wayland: everything. On others, `spatialhub environment` tells you what works. [Details](docs/ESCRITORIOS.md) |
 | **Graphics card** | Vulkan 1.3. Built and tested on NVIDIA. On AMD, reading the game's depth is tested with AMD's driver on a test scene, not yet with real games |
 | **3D monitor** | Samsung Odyssey 3D G90XF; connect its USB-B cable for the camera and the lens, and `spatialhub doctor` says what it finds. For another glasses-free 3D monitor, the panel has a button to request it |
+| **If a game slows down** | SpatialHub watches its own work inside each game. If the depth copy, the HUD mask or the neural hook slows a game badly, it turns that part off for that game, says so once, and remembers it. `spatialhub guard list` shows what it turned off; `spatialhub guard on APPID` turns it back on |
 | **Windows and macOS** | Not yet. The code is being prepared: [Windows](docs/PORT-WINDOWS.md), [macOS](docs/PORT-MAC.md) · [how the variants are managed](docs/PLATFORMS.md) |
 
 The figures above were measured on an RTX 4090 and an RTX 5080. How they were measured is in [CAMBIOS.md](CAMBIOS.md).

@@ -294,7 +294,21 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
   /* (protocol v5) and whether I want the HUD mask: `hud_plano = no` in the settings (ODYSSEYVK_HUD_PLANO=0) turns it off in
      the game too (the layer does not even touch its HUD image) */
   c->lectorQuiereHud = hudPlano() ? 1u : 0u;
-  c->lectorTopeFps = g_topeCapa.load();   /* (protocol v6) */
+  /* (protocol v6) the layer's cap. (3.0.22) While the game's depth has no scene (flat_: a menu or a loading screen, and the
+     viewer is on the network), the layer only copies a few per second, enough to see the scene come back: MEASURED on 7 Dec
+     2026, Spyro Reignited Trilogy's menu gave «sin escena» while the layer went on copying 2560x1440 on every frame */
+  {
+    const unsigned cap = g_topeCapa.load();
+    const unsigned wanted = flat_ ? (cap && cap < kFlatProbeFps ? cap : kFlatProbeFps) : cap;
+    if (flat_ != flatCapped_) {
+      std::printf(flat_ ? "[depth] no scene in the game's depth: the layer copies %u per second until it comes back\n"
+                        : "[depth] the game's depth has a scene again: the layer copies at its usual rate (cap %u)\n",
+                  wanted);
+      std::fflush(stdout);
+      flatCapped_ = flat_;
+    }
+    c->lectorTopeFps = wanted;
+  }
   /* (v1.45) DLSS's or the most used buffer, as the button says. What is already in the memory may still be from the other
      one: it is not taken */
   const int source = g_depthSource.load();

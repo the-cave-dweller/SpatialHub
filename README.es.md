@@ -229,6 +229,7 @@ Cierra Steam antes, para que se puedan limpiar sus opciones de lanzamiento. Tamb
 | **Escritorio** | KDE Plasma con Wayland: todo. En los demás, `spatialhub environment` dice qué funciona. [Detalles](docs/ESCRITORIOS.md) (en inglés) |
 | **Tarjeta gráfica** | Vulkan 1.3. Hecho y probado en NVIDIA. En AMD, la lectura de la profundidad del juego está probada con el controlador de AMD en una escena de prueba, aún no con juegos de verdad |
 | **Monitor 3D** | Samsung Odyssey 3D G90XF; conecta su cable USB-B para la cámara y la lente, y `spatialhub doctor` dice lo que encuentra. Para otro monitor 3D sin gafas, el panel tiene un botón para pedirlo |
+| **Si un juego va lento** | SpatialHub vigila su propio trabajo dentro de cada juego. Si la copia de la profundidad, la máscara del HUD o el enganche neuronal frenan mucho un juego, apaga esa parte en ese juego, lo avisa una vez y lo recuerda. `spatialhub guard list` dice qué apagó; `spatialhub guard on APPID` lo vuelve a encender |
 | **Windows y macOS** | Todavía no. El código se está preparando: [Windows](docs/PORT-WINDOWS.md), [macOS](docs/PORT-MAC.md), en inglés · [cómo se gestionan las variantes](docs/PLATFORMS.md) |
 
 Las cifras de arriba se midieron en una RTX 4090 y una RTX 5080. Cómo se midieron está en [CAMBIOS.md](CAMBIOS.md).
