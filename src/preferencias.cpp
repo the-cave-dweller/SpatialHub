@@ -66,6 +66,9 @@ extern char **environ;
 #include "reescala.h"     /* (v1.18) the videos' upscaling */
 #include "integraciones.h"
 #include "close_and_apply.h"   /* (3.0.4) «Cerrar y aplicar» */
+#include "settings_sections.h"   /* (3.0.30) Ajustes by sections */
+#include "headshare.h"   /* (3.0.30) Cámara y seguimiento's card: the head as the tracker shares it */
+#include "../capa/feature_guard.h"   /* (3.0.30) Smoke's section: its per-game memory */
 #include "ownlist.h"   /* (v1.18, v1.86) what the user adds in Integraciones: parameters, commands and options */
 #include "mako.h"   /* (v1.18) MAKO FG: its install button, next to ENABLE_MAKO */
 #include "attract.h"   /* (v1.72) the covers' colour */
@@ -1145,6 +1148,17 @@ std::set<std::string> &seccionesAbiertas() {
   }();
   return abiertas;
 }
+/* (3.0.30) Ajustes by sections (settings_sections.h): the one open (empty: the tiles), and while Ajustes' rows are being made, where each
+   section starts (the row it starts at, and the section, plus 0x100 for the advanced ones that go in its «Avanzado» fold) */
+std::string g_settingsSection;
+struct SettingsMarks {
+  bool on = false;
+  std::vector<std::pair<size_t, int>> at;
+} g_settingsMarks;
+constexpr int kAdvanced = 0x100;
+void markSection(const Hud::State &st, int section, bool advanced = false) {
+  if (g_settingsMarks.on) g_settingsMarks.at.push_back({st.items.size(), section | (advanced ? kAdvanced : 0)});
+}
 long g_confirmarDesinstalar = 0;   /* the uninstaller asks for two clicks in a row: until when the first one holds */
 long g_confirmAll = 0;   /* (v1.93) «Desinstalar todo»: until when its second click is valid */
 long g_confirmarMako = 0, g_confirmarMakoFg = 0;   /* (v1.18) MAKO's, the same */
@@ -1910,8 +1924,10 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
     st.items.push_back(std::move(it));
     ids.push_back(id);
   };
+  markSection(st, settingssections::Plugins);   /* (3.0.30) the notices of plugins go with Complementos */
   workshopNoticeRows(pon);   /* (3.0) the workshop left out by an update from 2.6.x, first in Ajustes */
   pluginUpdateNoticeRows(pon);   /* (3.0.2) a plugin update to accept («Preguntar») */
+  markSection(st, settingssections::Display);
   /* Performance (v0.86): what the viewer tells in its `estado` (twice per second) and what nvidia-smi says of the cards. It
      is filled in again every second while in sight. */
   auto fila = [&](const std::string &que, const std::string &cuanto) {
@@ -1989,6 +2005,7 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
                                                                                                    : std::string(idioma::tr("sin abrir")));
   }
   /* (v1.16) the depth network is no longer repeated here: it goes in the 3D tab, with its checkboxes */
+  markSection(st, settingssections::Offload);   /* (3.0.30) the cards, with what Offload moves between them */
   s.rotulo = idioma::tr("TARJETAS GRÁFICAS");
   pon(s, "");
   kwinCardRows(pon);   /* (2.6.20) KWin on the other card: only when it is */
@@ -10518,7 +10535,9 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
   Hud::ItemPanel sp;
   sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("COMPLEMENTOS"), sp.plegable = true;
   sp.valor = seccionesAbiertas().count("complementos") > 0;
-  pon(sp, "plegar:complementos");
+  /* (3.0.30) on its own page it does not fold: the page is it */
+  if (g_settingsSection == settingssections::info(settingssections::Plugins).key) sp.plegable = false, sp.valor = true;
+  pon(sp, sp.plegable ? "plegar:complementos" : "");
   if (!sp.valor) return;
   const std::vector<plugins::Installed> inst = plugins::installed();
   const std::vector<plugins::Item> items = plugins::catalogue(inst, pluginFacts(st), plugins::choices());
@@ -11342,7 +11361,7 @@ void pickerDemo(Hud::State &st, const std::string &phase) {
   pickerFill(st);
 }
 
-static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
+static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   const Actualizacion act = estadoActualizacion();   /* what llenarFilas read: a file, read again */
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
@@ -11359,6 +11378,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   /* (v1.13) GAMES WITH DLSS: the game's depth, its HUD on the plane and the FPS box («que en los
      settings se puedan desactivar», Rodolfo) */
   {
+    markSection(st, settingssections::Display);
     Hud::ItemPanel sd;
     sd.tipo = Hud::ItemPanel::Seccion, sd.rotulo = idioma::tr("EN LOS JUEGOS");
     pon(sd, "");
@@ -11378,32 +11398,12 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     fj.valor = v.fpsJuego;
     fj.ayuda = idioma::tr("Los FPS del juego y, con la profundidad nativa, los de su capa, mientras haya 3D sobre el juego.");
     pon(fj, "fps_juego");
-    if (!mako::instalado()) appendMakoInstaller(st, ids);
-    /* (1.98) MAKO FG while it is missing: where the offer of the first opening says it stays (mako_offer.h). The FG tab
-       has the same button, but on the desktop it is grey. The same `fg:instalar`, and its progress like there */
-    if (!mako::generadorInstalado()) {
-      const mako::Instalacion in = mako::leerInstalacion();
-      const long megas = (mako::bytesGenerador() + 999999) / 1000000;
-      Hud::ItemPanel mk;
-      if (in.enMarcha) {
-        mk.tipo = Hud::ItemPanel::Nota;
-        mk.rotulo = idioma::trf("Bajando MAKO FG… {} de {} MB", {std::to_string(in.hecho / 1000000), std::to_string(megas)});
-        pon(mk, "");
-      } else {
-        mk.tipo = Hud::ItemPanel::Boton, mk.rotulo = "MAKO FG";
-        mk.nota = !in.error.empty() ? idioma::trf("No se pudo instalar MAKO FG: {}", {in.error})
-                                    : idioma::trf("El modelo propio de MAKO ({} MB, no pide root; uso no comercial, CC BY-NC 4.0)", {std::to_string(megas)});
-        mk.ayuda = idioma::tr(mako::instalado() ? "La generación de cuadros de MAKO en los juegos, y en los vídeos dentro del visor. Se baja de Hugging Face y se comprueba."
-                                                : "La generación de cuadros en los vídeos, dentro del visor; en los juegos hace falta además MAKO (su paquete). Se baja de Hugging Face y se comprueba.");
-        mk.valorTexto = idioma::tr(in.error.empty() ? "Instalar" : "Reintentar"), mk.valor = true;
-        pon(mk, "fg:instalar");
-      }
-    }
   }
   /* SMOOTHNESS (experimental branch): what came out of Experimental. VRR is only chosen with the network: in Rendimiento
      the 3D leaves the desktop's */
   {
     const bool sinRedPuesto = v.expSinRed == "si" || v.expSinRed == "suelo" || v.expSinRed == "imagen";
+    markSection(st, settingssections::Smoothness);
     Hud::ItemPanel fl;
     fl.tipo = Hud::ItemPanel::Seccion, fl.rotulo = idioma::tr("FLUIDEZ");
     pon(fl, "");
@@ -11415,6 +11415,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
                  idioma::tr("Con ella la pantalla sigue el ritmo del juego. En Cyberpunk, por debajo de 100 cuadros daba tirones (25 % de los cuadros tarde); sin ella, 165 Hz fijos.");
       pon(vr, "vrr_en_3d");
     }
+    markSection(st, settingssections::Smoothness, true);   /* (3.0.30) the rest of FLUIDEZ, in its «Avanzado» */
     Hud::ItemPanel t;
     t.tipo = Hud::ItemPanel::Interruptor, t.rotulo = idioma::tr("Tope de arrastre");
     t.ayuda = idioma::tr("Donde la imagen se mueve, ningún punto se queda más de 1/16 de la escala por detrás del mapa nuevo: lo que se mueve no deja estela");
@@ -11458,6 +11459,37 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     tc.valorTexto = v.capaTope > 0 ? std::to_string(v.capaTope) + " fps" : std::string(idioma::tr("sin tope"));
     tc.textoFraccion = textoTopeCapa;
     if (con3D) pon(tc, "capa_fps_tope");
+    /* (3.0.30) and the frame generation's defaults, which the FG tab also has: the same rows */
+    markSection(st, settingssections::Smoothness);
+    if (g_settingsSection == settingssections::info(settingssections::Smoothness).key) filasFgPorDefecto(st, ids);
+    /* (3.0.30) MAKO's installers go with Fluidez, under their own name */
+    markSection(st, settingssections::Smoothness);
+    if (!mako::instalado() || !mako::generadorInstalado()) {
+      Hud::ItemPanel mh;
+      mh.tipo = Hud::ItemPanel::Seccion, mh.rotulo = "MAKO", mh.talCual = true;
+      pon(mh, "");
+    }
+    if (!mako::instalado()) appendMakoInstaller(st, ids);
+    /* (1.98) MAKO FG while it is missing: where the offer of the first opening says it stays (mako_offer.h). The FG tab
+       has the same button, but on the desktop it is grey. The same `fg:instalar`, and its progress like there */
+    if (!mako::generadorInstalado()) {
+      const mako::Instalacion in = mako::leerInstalacion();
+      const long megas = (mako::bytesGenerador() + 999999) / 1000000;
+      Hud::ItemPanel mk;
+      if (in.enMarcha) {
+        mk.tipo = Hud::ItemPanel::Nota;
+        mk.rotulo = idioma::trf("Bajando MAKO FG… {} de {} MB", {std::to_string(in.hecho / 1000000), std::to_string(megas)});
+        pon(mk, "");
+      } else {
+        mk.tipo = Hud::ItemPanel::Boton, mk.rotulo = "MAKO FG";
+        mk.nota = !in.error.empty() ? idioma::trf("No se pudo instalar MAKO FG: {}", {in.error})
+                                    : idioma::trf("El modelo propio de MAKO ({} MB, no pide root; uso no comercial, CC BY-NC 4.0)", {std::to_string(megas)});
+        mk.ayuda = idioma::tr(mako::instalado() ? "La generación de cuadros de MAKO en los juegos, y en los vídeos dentro del visor. Se baja de Hugging Face y se comprueba."
+                                                : "La generación de cuadros en los vídeos, dentro del visor; en los juegos hace falta además MAKO (su paquete). Se baja de Hugging Face y se comprueba.");
+        mk.valorTexto = idioma::tr(in.error.empty() ? "Instalar" : "Reintentar"), mk.valor = true;
+        pon(mk, "fg:instalar");
+      }
+    }
   }
   /* (2.6.20) OFFLOAD. Rodolfo: «que haya un offload section en ajustes, y esa tenga opciones para el offload de crt beam y
      este [Weft], y que en ambos casos unicamente se corran en la tarjeta opuesta a la que hace el render actual, asi se puede
@@ -11466,6 +11498,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
      the game's card: these say what leaves it. Only with a second dedicated card (or with something left on from when
      there was one, to turn it off): without one there is nothing to choose */
   {
+    markSection(st, settingssections::Offload);
     const OffloadView o = offloadView(conectorDePantalla(st.pantalla), keyOfScreen(st.pantalla));
     const bool left = o.choice.any(offload::kOther);
     if (o.second || left) {
@@ -11585,6 +11618,25 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   }
   /* HEAD TRACKING (26 Nov, «manda anticipar la cabeza a Ajustes»): it came out of Experimental */
   {
+    markSection(st, settingssections::Camera);
+    /* (3.0.30) its card: what the tracker sees now, read from what it shares (headshare.h); nothing here opens a camera */
+    if (con3D) {
+      Hud::ItemPanel card;
+      card.tipo = Hud::ItemPanel::Portada, card.icon = settingssections::Camera;
+      headshare::Pose pose;
+      const bool live = headshare::read(pose, 1.0);
+      card.rotulo = idioma::tr(!live ? "La cámara no está abierta" : pose.seen ? "Siguiendo tu cabeza" : "Sin cara a la vista");
+      const auto viewer = ajuste::leerEstado();
+      const auto note = viewer.find("camara_nota");
+      card.nota = note != viewer.end() && note->second != "-" && !note->second.empty() ? note->second
+                  : std::string(idioma::tr(v.rastreo ? "Se abre con el 3D de un vídeo o un juego" : "Seguir la cabeza está apagado"));
+      if (live) {
+        card.opciones = {conDecimal(pose.cm[2], 0) + " cm", conDecimal(std::max(0.0, (headshare::detail::now() - pose.at) * 1000.0), 0) + " ms"};
+        card.captions = {idioma::tr("distancia"), idioma::tr("retraso")};
+        if (pose.seen) card.dot[0] = (float)std::clamp(0.5 + pose.cm[0] / 60.0, 0.0, 1.0), card.dot[1] = (float)std::clamp(0.5 - pose.cm[1] / 40.0, 0.0, 1.0);
+      }
+      pon(card, "");
+    }
     Hud::ItemPanel sc;
     sc.tipo = Hud::ItemPanel::Seccion, sc.rotulo = idioma::tr("SEGUIMIENTO DE LA CABEZA");
     if (con3D) pon(sc, "");
@@ -11592,6 +11644,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     c.tipo = Hud::ItemPanel::Interruptor, c.rotulo = idioma::tr("Seguir la cabeza con la cámara");
     c.ayuda = idioma::tr("Desde el siguiente vídeo"), c.valor = v.rastreo;
     if (con3D) pon(c, "rastreo");
+    markSection(st, settingssections::Camera, true);
     Hud::ItemPanel a;
     a.tipo = Hud::ItemPanel::Deslizador, a.rotulo = idioma::tr("Anticipar la cabeza en vídeos y juegos");
     a.ayuda = idioma::tr("La trama apunta a donde estarán los ojos dentro de estos milisegundos · 0 = apagado") + std::string(". ") + idioma::tr("Al mover la cabeza, la cámara y la trama llegan tarde unos milisegundos; con esto la trama se calcula para donde estarán los ojos, siguiendo su velocidad. Any2Odyssey usa 25 ms; de más, la trama se pasa al frenar.");
@@ -11607,6 +11660,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
      help on hovering */
   /* (v1.65) MONITOR: EdgeSync, the lights under the screen following the picture. The monitor does it; here it is only turned on and off, and
      the service sends it over DDC/CI (ddc.h) */
+  markSection(st, settingssections::Display);
   Hud::ItemPanel sm;
   sm.tipo = Hud::ItemPanel::Seccion, sm.rotulo = idioma::tr("MONITOR");
   pon(sm, "");
@@ -11627,6 +11681,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
       q.valorTexto = idioma::tr("Probar"), q.valor = true;
       pon(q, "hdr_test");
     }
+    markSection(st, settingssections::Display, true);   /* (3.0.30) the HDR test and what follows, in «Avanzado» */
     Hud::ItemPanel hm;
     hm.tipo = Hud::ItemPanel::Interruptor, hm.rotulo = idioma::tr("HDR sin mezclar los ojos");
     hm.ayuda = idioma::tr("Con el HDR de la pantalla encendido, el escritorio mezcla los colores después de la trama: lo negro de un ojo se ve rojizo donde el otro tiene luz. Con esto el visor convierte los colores de cada ojo antes. Con el HDR apagado no cambia nada.");
@@ -11643,6 +11698,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   pon(s3, "sin_3d");
   /* a candidate of the table (supported_monitors.h): its 3D is only used if the user asks here (`probar_3d = si`). With the
      Odyssey, or with any other display, the row does not come out */
+  markSection(st, settingssections::Display, true);
   if (pantallas::candidateOf(g_pantallasVistas)) {
     Hud::ItemPanel trial;
     trial.tipo = Hud::ItemPanel::Interruptor, trial.rotulo = idioma::tr("Probar el 3D de este monitor (sin confirmar)");
@@ -11656,7 +11712,28 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   sr.ayuda = idioma::tr(shaderhub::kDepthConverter ? "Calcula la profundidad a partir de la imagen cuando la necesita un efecto o la vista previa."
                                                    : "Esta compilación no incluye el conversor de profundidad.");
   sr.valor = shaderhub::rendimiento();
+  markSection(st, settingssections::Display);
   if (st.sin3D) pon(sr, "shaderhub_rendimiento");   /* (v1.86) only where ShaderHub runs: on a screen without 3D */
+  markSection(st, settingssections::Program);
+  /* (3.0.30) its card: the version large, whether it is up to date, and how it was installed */
+  {
+    Hud::ItemPanel card;
+    card.tipo = Hud::ItemPanel::Portada, card.icon = settingssections::Program;
+    card.rotulo = std::string(st.productName()) + " " + ODYSSEYVK_VERSION;
+    if (comprobacionEnMarcha()) card.nota = idioma::tr("comprobando…");
+    else if (act.pendiente) card.nota = idioma::trf("Hay la {}", {act.remota});
+    else if (act.remota.empty()) card.nota = idioma::tr("sin comprobar todavía");
+    else card.nota = idioma::tr("al día");
+    card.opciones.push_back(idioma::tr(isNativePackage() ? "Paquete" : "Código"));
+    card.captions.push_back(idioma::tr("instalado como"));
+    if (act.hora > 0) {
+      char when[32] = "";
+      const time_t t = (time_t)act.hora;
+      std::strftime(when, sizeof when, "%H:%M", std::localtime(&t));
+      card.opciones.push_back(when), card.captions.push_back(idioma::tr("visto en GitHub"));
+    }
+    pon(card, "");
+  }
   s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("PROGRAMA");
   pon(s, "");
   const bool nativePackage = isNativePackage();
@@ -11689,15 +11766,16 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   au.ayuda = idioma::tr("En cuanto haya una versión nueva se instala sola (igual pide tu clave para instalar)");
   au.valor = v.actualizarAuto;
   if (v.avisarActualizaciones) pon(au, "actualizar_auto");
-  /* the language (v1.07) */
+  /* (v1.86) the interface apart: it was all inside PROGRAMA, eleven rows in a row */
+  markSection(st, settingssections::Interface);
+  s.rotulo = idioma::tr("INTERFAZ");
+  pon(s, "");
+  /* the language (v1.07); (3.0.30) first in Interfaz */
   Hud::ItemPanel li;
   li.tipo = Hud::ItemPanel::Opciones, li.rotulo = idioma::tr("Idioma");
   for (int k = 0; k < idioma::kLenguas; k++) li.opciones.push_back(idioma::nombre(k));
   li.elegido = idioma::actual();
   pon(li, "idioma");
-  /* (v1.86) the interface apart: it was all inside PROGRAMA, eleven rows in a row */
-  s.rotulo = idioma::tr("INTERFAZ");
-  pon(s, "");
   /* (v1.18) the interface's animations (vkui.h): whoever prefers them still turns them off here */
   Hud::ItemPanel an;
   an.tipo = Hud::ItemPanel::Interruptor, an.rotulo = idioma::tr("Animaciones de la interfaz");
@@ -11708,10 +11786,12 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
      its three again */
   Hud::ItemPanel wp;
   wp.tipo = Hud::ItemPanel::Interruptor, wp.rotulo = idioma::tr("Recordar el menú del mando al abrir un juego");
+  markSection(st, settingssections::Interface, true);
   wp.ayuda = idioma::tr("Un pulso donde se abre el círculo del mando, las tres primeras veces que abres un juego con un mando conectado");
   wp.valor = wheelpulse::shown() < wheelpulse::kTimes;
   pon(wp, "wheel_pulse");
   /* (v1.72) the panel at rest (attract.h) */
+  markSection(st, settingssections::Interface);
   Hud::ItemPanel cr;
   cr.tipo = Hud::ItemPanel::Opciones, cr.rotulo = idioma::tr("Carátulas al frente sin tocar nada");
   /* (v1.85) 8 s by default (Rodolfo: «baja el tiempo para que se muestre, 8 segundos los sientes bien?»); 12 stays for whoever has it */
@@ -11730,12 +11810,14 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   cr.ayuda = idioma::tr("Al rato sin tocar el panel, la interfaz se esconde y las carátulas de tus juegos pasan al frente; al mover el ratón vuelven a su sitio. Ese es el tiempo en Juegos; en las otras pestañas, nunca antes de un minuto.");
   if (v.animaciones) pon(cr, "caratulas_reposo");
   /* Rodolfo: «ofrece el tint with head en shaderhub igual pero con una camara regular, la que haya en el sistema». Off: it turns a camera on */
+  markSection(st, settingssections::Camera);   /* (3.0.30) a camera: with the others */
   Hud::ItemPanel cc;
   cc.tipo = Hud::ItemPanel::Interruptor, cc.rotulo = idioma::tr("Las carátulas se inclinan con tu cabeza (cámara)");
   cc.ayuda = idioma::tr("Mientras están al frente enciende la cámara que haya en el equipo y la suelta al volver; la imagen no se guarda ni sale de aquí. En el monitor 3D va con «Seguir la cabeza».");
   cc.valor = v.caratulasCamara;
   if (v.animaciones && v.caratulasReposo > 0 && st.sin3D) pon(cc, "caratulas_camara");
   /* (v1.02) whether the 3D viewer's window comes out in the panel's task bar and in Alt+Tab */
+  markSection(st, settingssections::Interface, true);
   Hud::ItemPanel bt;
   bt.tipo = Hud::ItemPanel::Interruptor, bt.rotulo = idioma::trf("Mostrar {} en la barra de tareas", {st.productName()});
   bt.ayuda = idioma::tr("En el gestor de tareas del panel de abajo: el visor 3D y estos ajustes mientras están abiertos");
@@ -11746,6 +11828,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   sw.ayuda = idioma::tr("El icono junto al reloj y las notificaciones: clic abre estos ajustes, clic central los juegos");
   sw.valor = v.enBandeja;
   pon(sw, "bandeja");
+  markSection(st, settingssections::Display);   /* (3.0.30) the wallpapers, with the screen */
   if (desktopCan()) {   /* (1.98) */
     Hud::ItemPanel fo;
     fo.tipo = Hud::ItemPanel::Interruptor, fo.rotulo = idioma::tr("Fondos y salvapantallas");
@@ -11753,13 +11836,16 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     fo.valor = v.fondos;
     pon(fo, "fondos");
   }
+  markSection(st, settingssections::Interface);
   shortcutRows(st, v, ids);
+  markSection(st, settingssections::Program);
   /* uninstalling goes folded, with its arrow (experimental branch): it is not one loose click away */
   Hud::ItemPanel sp;
   sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("DESINSTALAR"), sp.plegable = true;
   sp.valor = seccionesAbiertas().count("desinstalar") > 0;
   pon(sp, "plegar:desinstalar");
   if (!sp.valor) {
+    markSection(st, settingssections::Plugins);
     complementosRows(st, ids);   /* (2.8.0) after everything else: no other row moves */
     return;
   }
@@ -11778,6 +11864,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   all.ayuda = idioma::tr("El programa y todo lo que el hub instaló o maneja. Las opciones de lanzamiento de Steam se limpian: los efectos que pusiste o cambiaste tú no se tocan.");
   all.valorTexto = idioma::tr(g_confirmAll > ::time(nullptr) ? "¿Seguro? Pica otra vez" : "Desinstalar todo");
   pon(all, "desinstalar_todo");
+  markSection(st, settingssections::Plugins);
   complementosRows(st, ids);
   return;
 }
@@ -12149,6 +12236,336 @@ static void gamesRows(Hud::State &st, const Valores &v, const std::vector<Juego>
 
 /* (2.8.0) the hub's pages (hub_pages.h): what each tab is called, the note under its name and what fills its rows, in the order and
    with the conditions the chain of `if (st.pestana == N)` had. Plugins' pages are added after these (plugin_panel.h) */
+/* ---- (3.0.30) Ajustes by sections ----------------------------------------------------------------------------------------------- */
+namespace S = settingssections;
+
+/* Smoke (capa/feature_guard.h): what the layer switched off in a game, each with the way to try it again (`spatialhub smoke on`) */
+static void smokeRows(Hud::State &st, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
+  auto pon = [&](Hud::ItemPanel it, const std::string &id) {
+    st.items.push_back(std::move(it));
+    ids.push_back(id);
+  };
+  markSection(st, S::Smoke);
+  std::vector<fguard::Record> recs = fguard::readStore(fguard::storePath());
+  std::sort(recs.begin(), recs.end(), [](const fguard::Record &a, const fguard::Record &b) { return a.when > b.when; });
+  /* its card: what it does now, and its figures */
+  {
+    std::set<std::string> games;
+    for (const fguard::Record &r : recs)
+      if (r.level != "kept") games.insert(r.app);
+    Hud::ItemPanel card;
+    card.tipo = Hud::ItemPanel::Portada, card.icon = S::Smoke;
+    card.rotulo = idioma::tr("Vigilando");
+    card.nota = idioma::tr("Lo que la capa apagó en un juego porque lo frenaba o lo rompía");
+    card.opciones = {std::to_string(games.size()), std::to_string(recs.size())};
+    card.captions = {idioma::tr("juegos con algo apagado"), idioma::tr("acciones")};
+    if (!recs.empty()) {
+      char when[32] = "";
+      const time_t t = (time_t)recs.front().when;
+      std::strftime(when, sizeof when, "%d/%m", std::localtime(&t));
+      card.opciones.push_back(when), card.captions.push_back(idioma::tr("la última"));
+    }
+    pon(card, "");
+  }
+  if (!recs.empty()) {
+    Hud::ItemPanel head;
+    head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("Dónde actuó");
+    head.talCual = true;
+    pon(head, "");
+  }
+  if (recs.empty()) {
+    Hud::ItemPanel n;
+    n.tipo = Hud::ItemPanel::Nota;
+    n.rotulo = idioma::tr("Ningún juego tiene nada apagado. Si algo de la capa frena o rompe un juego, Smoke lo apaga solo en ese juego y lo dice aquí.");
+    pon(n, "");
+    return;
+  }
+  for (const fguard::Record &r : recs) {
+    std::string game = r.app;
+    for (const Juego &j : juegos)
+      if (j.id == r.app) game = j.nombre;
+    std::string what = r.feature;
+    if (r.feature == "depth-copy") what = idioma::tr("Copia de la profundidad");
+    else if (r.feature == "hud-mask") what = idioma::tr("Máscara del HUD");
+    else if (r.feature == "neural-hook") what = idioma::tr("Enganche neural");
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton;
+    b.rotulo = game + " · " + what;
+    const bool reduced = r.level == "reduced", kept = r.level == "kept";
+    const std::string level = idioma::tr(reduced ? "reducida" : kept ? "se deja encendida" : "apagada");
+    char when[32] = "";
+    const time_t t = (time_t)r.when;
+    std::strftime(when, sizeof when, "%d/%m %H:%M", std::localtime(&t));
+    b.nota = std::string(when) + " · " + (r.why.empty() ? level : level + " · " + r.why);
+    b.valorTexto = idioma::tr(kept ? "Vigilar otra vez" : "Volver a intentar");
+    b.valor = true;
+    b.ayuda = idioma::tr("Se vuelve a probar la próxima vez que abras el juego; si vuelve a fallar, Smoke la apaga otra vez.");
+    pon(b, "smoke:on:" + r.app + ":" + r.feature);
+  }
+}
+
+/* how many games have a Steam line still to write; looked at every 15 s at most (it reads Steam's configuration) */
+static int steamLinesPending(const std::vector<Juego> &juegos) {
+  static double at = -1e9;
+  static int n = 0;
+  if (ahoraSeg() - at < 15.0) return n;
+  at = ahoraSeg();
+  n = 0;
+  integ::Estado e = integ::cargar();
+  std::map<std::string, std::string> steam;
+  if (integ::leerSteam(steam, nullptr)) {
+    const std::vector<std::string> appids = idsDe(juegos);
+    integ::sincronizar(e, appids, steam);
+    n = (int)integ::porEscribir(e, appids, steam).size();
+  }
+  return n;
+}
+
+static bool neuralHere() { return neuralViewerInstalled() || !neuralown::installedLibrary().empty(); }
+
+/* whether a section's tile is shown here: «solo donde aplica». A page of its own needs rows; the others, what they open */
+static bool sectionShown(int s, const bool *hasRows) {
+  if (S::ownPage(s)) return hasRows[s];
+  if (s == S::Games) return !g_sobreVideo;
+  if (s == S::Neural) return plugins::neuralCardHere();
+  return true;   /* Efectos: the desktop's, a video's or a game's */
+}
+
+struct SettingsNotice {
+  std::string text;
+  int section = -1;
+  bool danger = false;
+};
+std::vector<SettingsNotice> g_settingsNotices;   /* those on the strip, in its order: a chip's place says which */
+
+static std::vector<SettingsNotice> settingsNotices(const Hud::State &st, const std::vector<Juego> &juegos, const Actualizacion &act) {
+  std::vector<SettingsNotice> out;
+  if (act.pendiente) out.push_back({idioma::trf("Hay la {}", {act.remota}), S::Program, false});
+  if (workshopNoticeDue()) out.push_back({idioma::tr("El Taller ahora es un paquete aparte"), S::Plugins, false});
+  if (kwinCardNotice().otherCard) out.push_back({idioma::tr("KWin compone en la otra tarjeta: la captura va más lenta"), S::Offload, false});
+  int updates = 0;
+  pluginUpdateNoticeRows([&](Hud::ItemPanel, const std::string &) { updates++; });
+  if (updates > 0)
+    out.push_back({updates == 1 ? std::string(idioma::tr("Complementos: 1 actualización")) : idioma::trf("Complementos: {} actualizaciones", {std::to_string(updates)}),
+                   S::Plugins, false});
+  if (!g_sobreVideo)
+    if (const int n = steamLinesPending(juegos); n > 0)
+      out.push_back({n == 1 ? std::string(idioma::tr("1 juego con la línea por escribir")) : idioma::trf("{} juegos con la línea por escribir", {std::to_string(n)}),
+                     S::Games, false});
+  (void)st;
+  return out;
+}
+
+/* the one line under a tile's name: what is set there now */
+static std::string sectionState(int s, const Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, const Actualizacion &act) {
+  switch (s) {
+    case S::Display: {
+      if (st.sin3D) return "ShaderHub · 2D";
+      std::string t = idioma::trf("Relieve x{}", {conDecimal(v.relieve, 2)});
+      if (v.edgeSync) t += " · EdgeSync";
+      return t;
+    }
+    case S::Smoothness: {
+      const fgdefaults::Scope d = fgdefaults::of(false, fgScreenKey());
+      std::string t = fgModelName(fgdefaults::effective(d.model), false) + " x" + (d.on ? std::to_string(d.multiplier) : std::string("0"));
+      t += " · ";
+      t += d.present == 2 ? std::string(idioma::tr("Justo a tiempo")) : std::string(d.present == 1 ? "Mailbox" : "FIFO");
+      return t;
+    }
+    case S::Effects: return idioma::tr(efectos::cargar(g_sobreVideo ? std::string(efectos::kVideos) : std::string(efectos::kDesktop)).algoQueAplicar() ? "Encendidos" : "Apagados");
+    case S::Neural:
+      if (!neuralHere()) return idioma::tr("Sin instalar");
+      return idioma::tr(neuralviewer::read(neuralViewerSection(efectos::kDesktop)).enabled ? "Encendido en el escritorio" : "Apagado en el escritorio");
+    case S::Offload: {
+      const OffloadView o = offloadView(conectorDePantalla(st.pantalla), keyOfScreen(st.pantalla));
+      if (!o.second) return idioma::tr("Una sola tarjeta");
+      return idioma::trf("Otra tarjeta: {}", {o.plan.card.name});
+    }
+    case S::Camera:
+      if (st.sin3D) return idioma::tr(v.caratulasCamara ? "Las carátulas siguen tu cabeza" : "Apagado");
+      if (!v.rastreo) return idioma::tr("Apagado");
+      return v.expAnticipacion > 0 ? idioma::trf("Sigue la cabeza · {} ms", {std::to_string(v.expAnticipacion)}) : std::string(idioma::tr("Sigue la cabeza"));
+    case S::Games: {
+      const integ::Estado ie = integ::cargar();
+      int own = 0;
+      for (const Juego &j : juegos) {
+        const auto it = ie.juegos.find(j.id);
+        if (it != ie.juegos.end() && (!it->second.propios.empty() || it->second.propia)) own++;
+      }
+      const std::string n = juegos.size() == 1 ? std::string(idioma::tr("1 juego")) : idioma::trf("{} juegos", {std::to_string(juegos.size())});
+      return n + " · " + (own == 0 ? std::string(idioma::tr("Todos igual")) : idioma::trf("{} con lo suyo", {std::to_string(own)}));
+    }
+    case S::Plugins: {
+      int n = 0;
+      for (const plugins::Installed &in : plugins::installed())
+        if (in.user) n++;
+      return n == 1 ? std::string(idioma::tr("1 instalado")) : idioma::trf("{} instalados", {std::to_string(n)});
+    }
+    case S::Smoke: {
+      std::set<std::string> games;
+      for (const fguard::Record &r : fguard::readStore(fguard::storePath()))
+        if (r.level != "kept") games.insert(r.app);
+      return games.empty() ? std::string(idioma::tr("Vigilando · nada apagado"))
+                           : games.size() == 1 ? std::string(idioma::tr("1 juego con algo apagado"))
+                                               : idioma::trf("{} juegos con algo apagado", {std::to_string(games.size())});
+    }
+    case S::Interface: {
+      std::string t = idioma::nombre(idioma::actual());
+      if (v.animaciones) t += std::string(" · ") + idioma::tr("animaciones");
+      return t;
+    }
+    case S::Program:
+      if (comprobacionEnMarcha()) return idioma::tr("comprobando…");
+      if (act.pendiente) return idioma::trf("Hay la {}", {act.remota});
+      return std::string(ODYSSEYVK_VERSION) + " · " + (act.remota.empty() ? idioma::tr("sin comprobar todavía") : idioma::tr("al día"));
+    default:
+      return std::string();
+  }
+}
+
+/* Ajustes: the rows of every section (settingsRowsAll and Smoke), each tagged with its section as it is made; then the home's tiles, or the
+   rows of the section open, those marked advanced at its end in an «Avanzado» fold. The rows, their ids and what a click does are those of
+   before: only where they are seen changes */
+static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
+  const size_t base = st.items.size();
+  g_settingsMarks = SettingsMarks{};
+  g_settingsMarks.on = true;
+  settingsRowsAll(st, v, juegos, ids);
+  smokeRows(st, juegos, ids);
+  g_settingsMarks.on = false;
+  const size_t n = st.items.size();
+  std::vector<int> of(n - base, -1);
+  {
+    int cur = -1;
+    size_t m = 0;
+    const auto &marks = g_settingsMarks.at;
+    for (size_t i = base; i < n; i++) {
+      while (m < marks.size() && marks[m].first <= i) cur = marks[m++].second;
+      of[i - base] = cur;
+    }
+  }
+  std::vector<Hud::ItemPanel> all(std::make_move_iterator(st.items.begin() + (long)base), std::make_move_iterator(st.items.end()));
+  std::vector<std::string> allIds(ids.begin() + (long)base, ids.end());
+  st.items.resize(base);
+  ids.resize(base);
+  bool hasRows[S::kCount] = {};
+  for (size_t k = 0; k < all.size(); k++)
+    if (of[k] >= 0 && all[k].tipo != Hud::ItemPanel::Seccion) hasRows[of[k] & 0xFF] = true;
+  std::vector<int> shown;
+  for (int sec = 0; sec < S::kCount; sec++)
+    if (sectionShown(sec, hasRows)) shown.push_back(sec);
+  int open = S::byKey(g_settingsSection);
+  if (open >= 0 && (!S::ownPage(open) || std::find(shown.begin(), shown.end(), open) == shown.end())) g_settingsSection.clear(), open = -1;
+  const Actualizacion act = estadoActualizacion();
+  g_settingsNotices = settingsNotices(st, juegos, act);
+  st.settingsSection = g_settingsSection;
+  st.settingsTitle = open >= 0 ? std::string(idioma::tr(S::info(open).name)) : std::string();
+  st.settingsStrip.clear();
+  for (int sec : shown) {
+    if (!S::ownPage(sec)) continue;
+    Hud::State::SettingsStop stop;
+    stop.key = S::info(sec).key, stop.icon = sec;
+    for (const SettingsNotice &nt : g_settingsNotices) stop.notice = stop.notice || nt.section == sec;
+    st.settingsStrip.push_back(stop);
+  }
+  if (open < 0) {
+    /* the home: the notices in one strip, then a tile per section */
+    if (!g_settingsNotices.empty()) {
+      Hud::ItemPanel strip;
+      strip.tipo = Hud::ItemPanel::Avisos;
+      strip.rotulo = g_settingsNotices.size() == 1 ? std::string(idioma::tr("1 aviso")) : idioma::trf("{} avisos", {std::to_string(g_settingsNotices.size())});
+      for (const SettingsNotice &nt : g_settingsNotices) strip.opciones.push_back(nt.text), strip.estadosOpc.push_back(nt.danger ? 2 : 1);
+      if (act.pendiente && !comprobacionEnMarcha()) strip.valorTexto = idioma::tr("Actualizar");
+      st.items.push_back(std::move(strip));
+      ids.push_back("ajustes:avisos");
+    }
+    for (int sec : shown) {
+      Hud::ItemPanel t;
+      t.tipo = Hud::ItemPanel::Mosaico, t.icon = sec;
+      t.rotulo = idioma::tr(S::info(sec).name);
+      t.nota = sectionState(sec, st, v, juegos, act);
+      int count = 0;
+      bool danger = false;
+      for (const SettingsNotice &nt : g_settingsNotices)
+        if (nt.section == sec) count++, danger = danger || nt.danger;
+      if (count > 0) {
+        t.pastilla = danger ? "!" : std::to_string(count), t.peligro = danger;
+        for (const SettingsNotice &nt : g_settingsNotices)
+          if (nt.section == sec) {
+            t.nota = nt.text;
+            break;
+          }
+      }
+      st.items.push_back(std::move(t));
+      ids.push_back(std::string("ajustes:abrir:") + S::info(sec).key);
+    }
+    return;
+  }
+  /* a section: its rows, then the advanced ones folded */
+  std::vector<size_t> advanced;
+  for (size_t k = 0; k < all.size(); k++) {
+    if (of[k] < 0 || (of[k] & 0xFF) != open) continue;
+    if (of[k] & kAdvanced) {
+      advanced.push_back(k);
+      continue;
+    }
+    st.items.push_back(std::move(all[k]));
+    ids.push_back(allIds[k]);
+  }
+  int counted = 0;
+  for (size_t k : advanced)
+    if (all[k].tipo != Hud::ItemPanel::Nota && all[k].tipo != Hud::ItemPanel::Seccion) counted++;
+  if (counted == 0) return;
+  const std::string fold = std::string("adv-") + S::info(open).key;
+  Hud::ItemPanel f;
+  f.tipo = Hud::ItemPanel::Seccion, f.rotulo = idioma::tr("Avanzado"), f.talCual = true, f.plegable = true;
+  f.nota = counted == 1 ? std::string(idioma::tr("1 opción")) : idioma::trf("{} opciones", {std::to_string(counted)});
+  f.valor = seccionesAbiertas().count(fold) > 0;
+  st.items.push_back(f);
+  ids.push_back("plegar:" + fold);
+  if (!f.valor) return;
+  for (size_t k : advanced) {
+    st.items.push_back(std::move(all[k]));
+    ids.push_back(allIds[k]);
+  }
+}
+
+/* a tile, a chip of the strip or an icon of the title's strip: its section. Efectos, neural rendering and Juegos e integraciones open
+   their own pages (the way back of Efectos says «Ajustes»); neural rendering not installed opens Complementos, where it is installed */
+static bool settingsOpenSection(int sec) {
+  if (sec < 0) {
+    g_settingsSection.clear();
+    return true;
+  }
+  if (sec == S::Neural && !neuralHere()) sec = S::Plugins;
+  if (S::ownPage(sec)) {
+    g_settingsSection = S::info(sec).key;
+    return true;
+  }
+  if (sec == S::Games) {
+    g_pestanaPedida = 2;
+    return true;
+  }
+  efectosDe(g_sobreVideo ? std::string(efectos::kVideos) : !g_juegoDelPanel.empty() ? g_juegoDelPanel : std::string(efectos::kDesktop));
+  g_efectosTab = sec == S::Neural ? 1 : 0;
+  g_pestanaPedida = 5;
+  return true;
+}
+
+void settingsSection(const std::string &key) { g_settingsSection = key; }
+const std::string &settingsSection() { return g_settingsSection; }
+
+static bool aplicarAjustes(const std::string &que, int sub, const std::vector<Juego> &juegos, std::string *aviso, bool *cerrar) {
+  if (que.rfind("abrir:", 0) == 0) return settingsOpenSection(S::byKey(que.substr(6)));
+  if (que == "inicio") return settingsOpenSection(-1);
+  if (que == "avisos") {
+    if (sub == 100) return aplicar("actualizar", 0, 0.0f, true, juegos, aviso, cerrar);
+    if (sub >= 0 && (size_t)sub < g_settingsNotices.size()) return settingsOpenSection(g_settingsNotices[(size_t)sub].section);
+    return false;
+  }
+  return false;
+}
+
 struct HubCtx {
   Hud::State &st;
   const Valores &v;
@@ -12636,6 +13053,15 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   }
   if (id.rfind("plugin:", 0) == 0) return aplicarComplemento(id.substr(7), aviso);
   if (id.rfind("informe:", 0) == 0) return aplicarInforme(id.substr(8), aviso);   /* (v1.18) the bug report */
+  if (id.rfind("ajustes:", 0) == 0) return aplicarAjustes(id.substr(8), sub, juegos, aviso, cerrar);   /* (3.0.30) Ajustes' tiles */
+  if (id.rfind("smoke:on:", 0) == 0) {   /* (3.0.30) Smoke's section: that game's feature, tried again (as `spatialhub smoke on`) */
+    const std::string rest = id.substr(9);
+    const size_t colon = rest.find(':');
+    if (colon == std::string::npos) return false;
+    const int gone = fguard::forget(fguard::storePath(), rest.substr(0, colon), rest.substr(colon + 1));
+    if (aviso) *aviso = idioma::tr(gone > 0 ? "se vuelve a probar la próxima vez que abras el juego" : "ya no estaba apagada");
+    return true;
+  }
   /* fold or unfold a section of Ajustes: it is noted and the panel is filled in again */
   if (id.rfind("plegar:", 0) == 0) {
     std::set<std::string> &ab = seccionesAbiertas();
