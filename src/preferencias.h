@@ -257,6 +257,9 @@ int takeHeadCalibration();
 void headCalibrationTarget(std::string *key, std::string *model, std::string *camera);
 /* (3.0.30) Ajustes by sections (settings_sections.h): the one open, by its key («display», «smoothness»…); empty, the home of tiles.
    What `ctl hud` and the tests open; the panel goes through aplicar («ajustes:abrir:KEY», «ajustes:inicio») */
+/* (3.0.5x) answers asked apart came: the package manager's for Complementos' cards, or nvidia-smi's first figures. Fill Ajustes'
+   list again; true once per arrival */
+bool answersCame();
 void settingsSection(const std::string &key);
 const std::string &settingsSection();
 /* (v1.88) whether something was just opened in the browser (a report, the request for a monitor's 3D): the hub leaves, as it would cover it.

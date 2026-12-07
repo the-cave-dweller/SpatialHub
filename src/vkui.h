@@ -239,15 +239,11 @@ public:
     };
     std::vector<PageButton> pageButtons;
     int pageFrom = -1;
-    /* (3.0.30) Ajustes by sections (settings_sections.h): the one open (empty: the home of tiles), its title, and the strip of the
-       sections LB and RB walk, at the right of its title (each one's icon and whether it has a notice) */
-    std::string settingsSection, settingsTitle;
-    struct SettingsStop {
-      std::string key, name;   /* (3.0.40) its name, beside LB and RB for the ones before and after */
-      int icon = 0;
-      bool notice = false;
-    };
-    std::vector<SettingsStop> settingsStrip;
+    /* (3.0.30) Ajustes by sections (settings_sections.h): empty, the home of tiles (one per section). (3.0.5x) Otherwise one list with every
+       section after another, each under its heading, and the strip of icons outside its edge is its index, like Juegos' letters; the way
+       back to the tiles stays fixed by the title. `settingsJump`: a section to bring to the top (its key; the Hud does it once the rows are
+       laid out, and empties it). `settingsHere`: the section in sight, which the Hud writes as it paints */
+    std::string settingsSection, settingsJump, settingsHere;
     bool edgeScroll = true;   /* (v1.76) the lists run with the mouse near their edges (`correr_borde`) */
     int pestana = 0;
     bool gamepadTesting = false;
@@ -893,7 +889,6 @@ public:
     HitEffectsEditor,
     HitFpsToggle,
     HitPoseCapture,
-    HitSettingsStrip      /* (3.0.30) a section's icon in the strip beside its title: `sub` = its place in State::settingsStrip */
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1024,8 +1019,13 @@ public:
   void grabTab(int i, float mx);
   int tabSlot() const;
   const std::vector<int> &tabsSeen() const { return tabsSeen_; }
-  /* (v1.74) the strip of letters: the list goes to the one at that height (window pixels) */
-  void toLetter(float my);
+  /* (v1.74) the strip of letters: the list goes to the one at that height (window pixels). (3.0.5x) `mx` on pressing (window pixels): which
+     strip it was, with Juegos in its half; while dragging, the same one. Ajustes' index follows the pointer between its sections too */
+  void toLetter(float my, float mx = -1.0f);
+  /* (3.0.5x) LB and RB in Ajustes: the section before or after the one in sight comes to the top (going round), and the ring to its first
+     control; false when Ajustes has no index */
+  bool settingsStep(int dir);
+  void padIntoSection(const std::string &key);
   double edgeAt_ = -1.0;   /* (v1.73) when it last ran */
   /* How much a label measures with the interface's font: to check that a button's text fits its box without looking at the
      screen (with the letters badly measured the labels left their frame). */
@@ -1177,7 +1177,16 @@ private:
   Rect recorte_;
   bool hayRecorte_ = false;
   std::vector<std::pair<int, Rect>> coverBoxes_;   /* (v1.72) */
-  struct Letter { std::string text; float y = 0.0f; };   /* y: where its section starts, from the list's top */
+  struct Letter {
+    std::string text;
+    float y = 0.0f;   /* where its section starts, from the list's top */
+    int icon = -1;    /* (3.0.5x) Ajustes' index: the section's icon (settingssections::Section), its name for the hover and its notices */
+    std::string name;
+    int notice = 0;   /* 1 amber, 2 red */
+  };
+  bool settingsIndex() const;   /* (3.0.5x) the strip is Ajustes' index of sections (icons), not Juegos' letters */
+  float settingsAt_ = -1.0f;    /* (3.0.5x) where the reader is in the index: section k plus how far towards the next (-1: none) */
+  int padJumpRow_ = -1, padJumpEnd_ = -1;   /* (3.0.5x) after LB/RB, the ring goes to the first control of rows [row, end) once the list stops */
   std::vector<Letter> letters_;
   Hit stripHit(float mx, float my) const;
   Hit rowsHit(float mx, float my, int *item, int *sub, float *frac) const;
@@ -1188,10 +1197,10 @@ private:
     int first = 0, count = 0, columns = 1;   /* (3.0.36) a run of tiles or cards laid out in a grid: the pad walks it with gridMove */
   };
   std::vector<GridRun> gridRuns_;
-  std::vector<Rect> settingsStrip_;               /* (3.0.30) State::settingsStrip's icons, where they are */
   Rect settingsIcons_[16];                        /* (3.0.30) each section's icon (settingssections::Section) in the atlas */
   std::vector<Rect> panelPages_;                  /* (2.2) State::pageButtons', where they are (out of sight: w 0) */
   bool stripLeft_ = false;                       /* (v1.77) the strip, on the left */
+  bool lettersOwn_ = true;                       /* (3.0.5x) the strip pressed is this list's, not that of Juegos' half */
   bool onCoverButton(float x, float y) const;   /* (v1.77) over a cover's gear, what comes out of it or its 2D | 3D switch */
   bool edgeHold_ = false;                       /* (v1.77) the mouse went to one of those: Juegos' list does not run away from it */
   double edgeIn_ = -1.0;                       /* (v1.76) since when the mouse is in the zone (the other tabs) */
