@@ -54,6 +54,14 @@ public:
   static std::string monitorDevice(const std::string &preferred);
   static std::string webcamDevice(const std::string &preferred);
   static std::string deviceName(const std::string &device);
+  /* (3.0.22) the webcams plugged in, by sysfs alone: nothing is opened, and the monitor's camera (by its name or USB id) is
+     never among them. `name` is what the driver calls it, the key the panel keeps per monitor */
+  struct Webcam {
+    std::string device, name;
+  };
+  static std::vector<Webcam> webcams();
+  /* the node of the webcam called `name`; empty `name` or none by that name: the first webcam; none: empty */
+  static std::string webcamByName(const std::string &name);
 
   /* True if the node is the monitor's stereo camera (04e8:20d7 in the Odyssey): it delivers a single frame with the two views side by
      side and is factory calibrated. Any other webcam is ONE single view, and there the tracking cannot triangulate: it has

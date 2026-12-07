@@ -536,3 +536,21 @@ std::string Camera::webcamDevice(const std::string &preferred) {
     if (usableWebcam(device)) return device;
   return {};
 }
+
+std::vector<Camera::Webcam> Camera::webcams() {
+  std::vector<Webcam> out;
+  for (const auto &device : cameraNodes()) {
+    if (!primaryVideoNode(device) || knownMonitor(device) || knownTrialMonitor(device)) continue;
+    std::string name = deviceName(device);
+    while (!name.empty() && isspace((unsigned char)name.back())) name.pop_back();
+    if (!name.empty()) out.push_back({device, name});
+  }
+  return out;
+}
+
+std::string Camera::webcamByName(const std::string &name) {
+  const std::vector<Webcam> all = webcams();
+  for (const Webcam &w : all)
+    if (!name.empty() && w.name == name) return w.device;
+  return all.empty() ? std::string() : all.front().device;
+}

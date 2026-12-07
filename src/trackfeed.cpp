@@ -74,8 +74,11 @@ bool TrackFeed::open(Attempt attempt, std::string *err) {
       if (err) *err = monitorError.empty() ? webcamError : monitorError + "; webcam: " + webcamError;
       return false;
     }
-    if (!monitorError.empty())
+    if (!monitorError.empty()) {
       std::fprintf(stderr, "[rastreo] using the webcam after stereo startup failed: %s\n", monitorError.c_str());
+      std::lock_guard<std::mutex> guard(mu_);
+      st_.standInFor = monitorError;
+    }
   }
   if (stop_) {   /* the viewer closed while the camera was opening: release it at once */
     cam_.close();
@@ -230,6 +233,10 @@ bool TrackFeed::readCamera() {
     }
     const char *why = "the stereo camera stopped delivering frames; using the webcam";
     restarted(why);
+    {
+      std::lock_guard<std::mutex> guard(mu_);
+      st_.standInFor = "the stereo camera stopped delivering frames";
+    }
     std::fprintf(stderr, "[rastreo] %s\n", why);
     return true;
   };

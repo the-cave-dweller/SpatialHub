@@ -819,12 +819,16 @@ bool HeadTracker::processMono(const uint8_t *gray, int w, int h, TrackSample &ou
   out.eyeMillimetres[2] = z;
   out.latencyMs = (nowSeconds() - t0) * 1000.0;
   /* Without calibration the step to the screen is direct: the webcam sits at the monitor's top edge, more or less centred,
-     and the panel measures in centimetres. `y` upwards, which is how the viewer expects it. */
-  const double cm[3] = {x * 0.1, y * 0.1, z * 0.1};
+     and the panel measures in centimetres. `y` upwards, which is how the viewer expects it. The camera looks at the viewer,
+     so the image's right is the viewer's left: `x` turns over, as the stereo path's panelTransform turns it (its 180° about z).
+     A webcam's picture is not mirrored (checked on an HP 320 FHD: printed text reads the right way round); this path used
+     to keep the image's x, so a head moving right was measured moving left */
+  const double cm[3] = {-x * 0.1, y * 0.1, z * 0.1};
   const bool published = publish(cm, out);
   /* (2.7.9) where the head points, for the foveated neural rendering: the same face model as the stereo path, on a pinhole
-     camera made of the assumed field, and the camera's frame taken as the panel's the way the position above is (x as the
-     image's, y up, z the distance) */
+     camera made of the assumed field, and the camera's frame taken as the panel's the way the position above is: x turned
+     over (the image's right is the viewer's left), y up, z the distance. Yaw grows to the viewer's right and pitch downwards,
+     as the stereo path's headAngles */
   if (published && set_.sampleHeadAngles && out.accepted && !out.predicted) {
     CameraCalibration pinhole;
     pinhole.leftIntrinsics[0] = pinhole.leftIntrinsics[1] = focal;
@@ -832,7 +836,7 @@ bool HeadTracker::processMono(const uint8_t *gray, int w, int h, TrackSample &ou
     pinhole.valid = true;
     cv::Matx33d rotation;
     if (headpose::orientation(landmarks, pinhole, rotation)) {
-      const double forwardX = -rotation(0, 2), forwardY = -rotation(1, 2), forwardZ = rotation(2, 2);
+      const double forwardX = rotation(0, 2), forwardY = -rotation(1, 2), forwardZ = rotation(2, 2);
       if (forwardZ > 0.42) {
         constexpr double degrees = 57.29577951308232;
         out.yawDegrees = std::atan2(forwardX, forwardZ) * degrees;
