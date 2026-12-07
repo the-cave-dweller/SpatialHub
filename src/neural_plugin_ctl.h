@@ -42,6 +42,9 @@
        pass2_scale, pass3_scale = 0..1        the resolution of the second and the third pass; 0 is «as the first»
        pass2_intensity, pass3_intensity = 0..2   the strength of the second and the third pass, 1 by default
        pass2_preset, pass3_preset = first|light|…   (2.7.23) the second and the third pass's own look; `first`: the first's
+       pass2_style, pass3_style = first|default|natural|cinematic   (3.0.58) a later pass's own style (Later, below)
+       pass2_local_tone, pass2_local_structure, pass3_… = 0..2      (3.0.58) over its preset's; a pass that follows the first
+                                              carries the first's own values here (the plugin has no word for «not said»)
        history = 1 | 0                        keeps what the network adds steady while the picture moves
        model = official | <name>              (2.7.5) the network's model: the official extraction, or a folder of the user's own under
                                               models/ (neural_models.h); live, a name that cannot run leaves the frames untouched
@@ -116,6 +119,82 @@ inline int presetNamed(const std::string &v) {
     if (v == kPresets[i].name) return i;
   return -1;
 }
+inline int styleNamed(const std::string &v) {
+  for (int i = 0; i < 3; i++)
+    if (v == kStyles[i]) return i;
+  return -1;
+}
+
+/* (3.0.58) A LATER PASS, the second or the third (Rodolfo: «pase 2 y 3 no dejan editar, dicen como el primero»). It either follows
+   the first («Igual que el pase 1»: no size, look or strength of its own) or has its own: size, look (a preset), style, strength
+   (a multiplier over its look's), local tone and local structure. The plugin (its src/plugin.cpp and viewer.cpp) reads passN_scale,
+   passN_intensity, passN_preset (which sets its four values), then passN_style, passN_local_tone and passN_local_structure over
+   what the preset set; what a pass does not say is the first's. The tone and the structure have no word for «not said» there
+   («first» would read 0), so a pass that follows the first carries the first's own values: a section read under another
+   ([default] under a game's, the 3D monitor's under another screen's) never leaks that one's pass into it. Everything else of the
+   picture (the grade, the colour, the history, the area) stays the page's: one place per setting */
+struct Later {
+  float scale = 0.0f;       /* 0..1; 0: the first's */
+  float intensity = 1.0f;   /* 0..2, a multiplier over its look's */
+  int preset = -1;          /* one of kPresets; -1: the first's */
+  int style = -1;           /* one of kStyles; -1: the first's */
+  float tone = -1.0f, structure = -1.0f;   /* 0..2; -1: its preset's (or the first's) */
+};
+/* what the first pass is: the page's own values */
+struct First {
+  int preset = 2;
+  float intensity = 1.0f, tone = 1.0f, structure = 1.0f;
+  int style = 0;
+  float scale = 1.0f;
+};
+/* whether it has settings of its own. Its size, its look and its strength say so; the rest only counts with them */
+inline bool laterOwn(const Later &l) { return l.preset >= 0 || l.scale > 0.0f || std::fabs(l.intensity - 1.0f) >= 0.005f; }
+inline float laterScale(const Later &l, const First &f) { return l.scale > 0.0f ? l.scale : f.scale; }
+inline int laterStyle(const Later &l, const First &f) { return l.style >= 0 && l.style < 3 ? l.style : f.style; }
+inline float laterTone(const Later &l, const First &f) { return l.tone >= 0.0f ? l.tone : l.preset >= 0 && l.preset < 5 ? kPresets[l.preset].tone : f.tone; }
+inline float laterStructure(const Later &l, const First &f) {
+  return l.structure >= 0.0f ? l.structure : l.preset >= 0 && l.preset < 5 ? kPresets[l.preset].structure : f.structure;
+}
+/* its look as one of the five, or -1 once its tone or its structure was moved away from that one's (as presetOf) */
+inline int laterLook(const Later &l, const First &f) {
+  const int p = l.preset >= 0 && l.preset < 5 ? l.preset : f.preset;
+  if (p < 0 || p > 4) return -1;
+  const auto near = [](float a, float b) { return std::fabs(a - b) < 0.006f; };
+  return near(laterTone(l, f), kPresets[p].tone) && near(laterStructure(l, f), kPresets[p].structure) ? p : -1;
+}
+/* «Propios» chosen: a pass of its own that starts as a copy of the first, so that nothing changes on the screen until one of its
+   values is moved. Its strength is the multiplier that gives the first's intensity over its preset's */
+inline Later laterOwnFrom(const First &f) {
+  Later l;
+  l.preset = f.preset >= 0 && f.preset < 5 ? f.preset : 2;
+  l.scale = f.scale > 0.0f ? f.scale : 1.0f;
+  l.style = f.style >= 0 && f.style < 3 ? f.style : 0;
+  l.tone = f.tone, l.structure = f.structure;
+  const float base = kPresets[l.preset].intensity;
+  l.intensity = base > 0.0f ? std::round(std::max(0.0f, std::min(2.0f, f.intensity / base)) * 20.0f) / 20.0f : 1.0f;
+  return l;
+}
+/* a later pass's keys that only laterLines writes after its preset (scale, intensity and preset are older and keep their place) */
+inline bool laterExtraKey(const std::string &k) {
+  if (k.size() < 7 || k.compare(0, 4, "pass") != 0 || (k[4] != '2' && k[4] != '3') || k[5] != '_') return false;
+  const std::string what = k.substr(6);
+  return what == "style" || what == "local_tone" || what == "local_structure";
+}
+/* one line of a later pass read over `l` (the three passes, the first unused); false: not one of its keys */
+inline bool laterTake(Later l[3], const std::string &k, const std::string &v) {
+  if (k.size() < 7 || k.compare(0, 4, "pass") != 0 || (k[4] != '2' && k[4] != '3') || k[5] != '_') return false;
+  Later &p = l[k[4] - '1'];
+  const std::string what = k.substr(6);
+  const auto within = [&](float lo, float hi) { return std::max(lo, std::min(hi, (float)std::atof(v.c_str()))); };
+  if (what == "scale") p.scale = within(0.0f, 1.0f);
+  else if (what == "intensity") p.intensity = within(0.0f, 2.0f);
+  else if (what == "preset") p.preset = presetNamed(v);   /* «first»: -1 */
+  else if (what == "style") p.style = styleNamed(v);       /* «first»: -1 */
+  else if (what == "local_tone") p.tone = within(0.0f, 2.0f);
+  else if (what == "local_structure") p.structure = within(0.0f, 2.0f);
+  else return false;
+  return true;
+}
 
 struct Settings {
   bool enabled = false;
@@ -139,6 +218,9 @@ struct Settings {
   float pass2Scale = 0.0f, pass3Scale = 0.0f;   /* 0 = as the first pass; else 0..1 */
   float pass2Intensity = 1.0f, pass3Intensity = 1.0f;   /* 0..2 */
   int pass2Preset = -1, pass3Preset = -1;       /* (2.7.23) a later pass's own look, one of kPresets; -1 = as the first */
+  /* (3.0.58) the rest of a later pass's own look (Later, above), by the pass's index (the first's unused): -1 = not said */
+  int passStyle[3] = {-1, -1, -1};
+  float passTone[3] = {-1.0f, -1.0f, -1.0f}, passStructure[3] = {-1.0f, -1.0f, -1.0f};
   bool history = true;
   std::string model = "official";   /* (2.7.5) `official`, or the folder name of one of the user's own models */
   std::string compareModel;         /* (2.7.5) the model whose edit is on the line's other side; empty: the untouched picture */
@@ -240,6 +322,9 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "pass3_intensity") s.pass3Intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
     else if (k == "pass2_preset") s.pass2Preset = presetNamed(v);   /* «first»: -1 */
     else if (k == "pass3_preset") s.pass3Preset = presetNamed(v);
+    else if (k == "pass2_style" || k == "pass3_style") s.passStyle[k[4] - '1'] = styleNamed(v);   /* (3.0.58) «first»: -1 */
+    else if (k == "pass2_local_tone" || k == "pass3_local_tone") s.passTone[k[4] - '1'] = within(0.0f, 2.0f);
+    else if (k == "pass2_local_structure" || k == "pass3_local_structure") s.passStructure[k[4] - '1'] = within(0.0f, 2.0f);
     else if (k == "history") s.history = yes;
     else if (k == "model" && !v.empty()) s.model = v;
     else if (k == "compare_model") s.compareModel = v;
@@ -264,6 +349,21 @@ inline std::string twoDecimals(float v) {
 }
 /* (2.7.5) the skin's structure: -1 (it follows the local structure) as the plugin's own word for it */
 inline std::string skinWord(float skin) { return skin < 0.0f ? std::string("-1") : twoDecimals(skin); }
+/* (3.0.58) the lines of later pass `n` (2 or 3), in the order the plugin needs them: its preset before the values that change
+   what the preset set. Following the first: `first` where the plugin has the word, the first's values where it has not */
+inline Lines laterLines(int n, const Later &l, const First &f) {
+  const std::string p = "pass" + std::to_string(n) + "_";
+  if (!laterOwn(l))
+    return {{p + "scale", "0"}, {p + "intensity", twoDecimals(1.0f)}, {p + "preset", "first"}, {p + "style", "first"},
+            {p + "local_tone", twoDecimals(f.tone)}, {p + "local_structure", twoDecimals(f.structure)}};
+  const int preset = l.preset >= 0 && l.preset < 5 ? l.preset : -1;
+  return {{p + "scale", shortNumber(laterScale(l, f))},
+          {p + "intensity", twoDecimals(std::max(0.0f, std::min(2.0f, l.intensity)))},
+          {p + "preset", preset >= 0 ? kPresets[preset].name : "first"},
+          {p + "style", kStyles[std::max(0, std::min(2, laterStyle(l, f)))]},
+          {p + "local_tone", twoDecimals(laterTone(l, f))},
+          {p + "local_structure", twoDecimals(laterStructure(l, f))}};
+}
 /* (2.7.5) the preset whose four values a page has, or -1 when one of them was moved on its own (as nfctl::strengthOf) */
 inline int presetOf(const Settings &s) {
   const auto near = [](float a, float b) { return std::fabs(a - b) < 0.006f; };
@@ -271,6 +371,25 @@ inline int presetOf(const Settings &s) {
     if (near(s.intensity, kPresets[i].intensity) && near(s.tone, kPresets[i].tone) && near(s.structure, kPresets[i].structure) && near(s.skin, kPresets[i].skin))
       return i;
   return -1;
+}
+/* (3.0.58) a page's first pass and its later ones as Later sees them */
+inline First firstOf(const Settings &s) {
+  First f;
+  f.preset = s.preset, f.intensity = s.intensity, f.tone = s.tone, f.structure = s.structure, f.style = s.style, f.scale = s.modelResolution;
+  return f;
+}
+inline Later laterOf(const Settings &s, int k) {
+  Later l;
+  if (k < 1 || k > 2) return l;
+  l.scale = k == 1 ? s.pass2Scale : s.pass3Scale, l.intensity = k == 1 ? s.pass2Intensity : s.pass3Intensity;
+  l.preset = k == 1 ? s.pass2Preset : s.pass3Preset, l.style = s.passStyle[k], l.tone = s.passTone[k], l.structure = s.passStructure[k];
+  return l;
+}
+inline void setLater(Settings &s, int k, const Later &l) {
+  if (k < 1 || k > 2) return;
+  (k == 1 ? s.pass2Scale : s.pass3Scale) = l.scale, (k == 1 ? s.pass2Intensity : s.pass3Intensity) = l.intensity;
+  (k == 1 ? s.pass2Preset : s.pass3Preset) = l.preset;
+  s.passStyle[k] = l.style, s.passTone[k] = l.tone, s.passStructure[k] = l.structure;
 }
 /* a page's look as a named profile carries it (neural_profiles.h): everything but whether it is on. (2.7.3) With the network's
    own settings: the resolution, the passes and their scales and strengths, and the history. (2.7.5) And every value of the look:
@@ -295,15 +414,11 @@ inline Lines look(const Settings &s) {
           {"debug", s.debug},
           {"model_resolution", shortNumber(s.modelResolution)},
           {"passes", std::to_string(std::max(1, std::min(3, s.passes)))},
-          {"pass2_scale", shortNumber(s.pass2Scale)},
-          {"pass3_scale", shortNumber(s.pass3Scale)},
-          {"pass2_intensity", twoDecimals(s.pass2Intensity)},
-          {"pass3_intensity", twoDecimals(s.pass3Intensity)},
-          {"pass2_preset", s.pass2Preset >= 0 && s.pass2Preset < 5 ? kPresets[s.pass2Preset].name : "first"},
-          {"pass3_preset", s.pass3Preset >= 0 && s.pass3Preset < 5 ? kPresets[s.pass3Preset].name : "first"},
           {"history", s.history ? "1" : "0"},
           {"model", s.model},
           {"model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval)))}};
+  for (int k = 1; k <= 2; k++)   /* (3.0.58) the later passes, each in its plugin order */
+    for (auto &line : laterLines(k + 1, laterOf(s, k), firstOf(s))) out.push_back(std::move(line));
   if (!s.compareModel.empty()) out.push_back({"compare_model", s.compareModel});   /* (2.7.5) only when there is one: an empty value is no line */
   return out;
 }
@@ -391,12 +506,13 @@ inline std::string withSection(const std::string &text, const std::string &app, 
   /* (2.7.3) the network's own settings */
   put("model_resolution", shortNumber(s.modelResolution));
   put("passes", std::to_string(std::max(1, std::min(3, s.passes))));
-  put("pass2_scale", shortNumber(s.pass2Scale));
-  put("pass3_scale", shortNumber(s.pass3Scale));
-  put("pass2_intensity", twoDecimals(s.pass2Intensity));
-  put("pass3_intensity", twoDecimals(s.pass3Intensity));
-  put("pass2_preset", s.pass2Preset >= 0 && s.pass2Preset < 5 ? kPresets[s.pass2Preset].name : "first");   /* (2.7.23) */
-  put("pass3_preset", s.pass3Preset >= 0 && s.pass3Preset < 5 ? kPresets[s.pass3Preset].name : "first");
+  /* (3.0.58) the later passes (Later): the lines that change what a pass's preset set go, and come again after it */
+  {
+    Lines &l = mine->lines;
+    l.erase(std::remove_if(l.begin(), l.end(), [](const auto &kv) { return laterExtraKey(kv.first); }), l.end());
+    for (int k = 1; k <= 2; k++)
+      for (const auto &[key, value] : laterLines(k + 1, laterOf(s, k), firstOf(s))) put(key.c_str(), value);
+  }
   put("history", s.history ? "1" : "0");
   /* (2.7.5) the model, and the edit cache; the compare model only where it was ever chosen */
   put("model", s.model.empty() ? "official" : s.model);

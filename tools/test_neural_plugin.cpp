@@ -125,6 +125,59 @@ int main() {
       require(carried.placement == 3 && carried.modelResolution == 0.5f && carried.passes == 3 && std::fabs(carried.pass2Scale - 0.667f) < 1e-3f &&
                   std::fabs(carried.pass3Scale - 0.333f) < 1e-3f && std::fabs(carried.pass2Intensity - 0.6f) < 1e-2f && !carried.history && !carried.enabled,
               "a look carries all of them, and never switches the page on");
+      // (3.0.58) the later passes: following the first by default, or their own size, look, style, strength, tone and structure
+      {
+        const Settings plain = parse("", "");
+        require(!laterOwn(laterOf(plain, 1)) && !laterOwn(laterOf(plain, 2)) && plain.passStyle[1] == -1 && plain.passTone[1] < 0.0f &&
+                    plain.passStructure[2] < 0.0f,
+                "a fresh page: the second and the third pass follow the first");
+        const std::string following = withSection("", "", plain);
+        require(following.find("pass2_preset = first") != std::string::npos && following.find("pass2_style = first") != std::string::npos &&
+                    following.find("pass2_local_tone = 1.00") != std::string::npos && following.find("pass3_local_structure = 1.00") != std::string::npos &&
+                    following.find("pass2_scale = 0\n") != std::string::npos && following.find("pass2_intensity = 1.00") != std::string::npos,
+                "following the first: «first» where the plugin has the word, the first's tone and structure where it has not: " + following);
+        Settings first = plain;   /* a first pass of Moderate, cinematic, at half the picture */
+        first.preset = 1, first.intensity = kPresets[1].intensity, first.tone = kPresets[1].tone, first.structure = kPresets[1].structure, first.skin = kPresets[1].skin;
+        first.style = 2, first.modelResolution = 0.5f;
+        const Later copy = laterOwnFrom(firstOf(first));
+        require(laterOwn(copy) && copy.preset == 1 && copy.style == 2 && copy.scale == 0.5f && copy.intensity == 1.0f && laterLook(copy, firstOf(first)) == 1,
+                "«Propios» starts as a copy of the first");
+        Settings mine = first;
+        Later own = copy;
+        own.preset = 3, own.tone = 1.5f, own.structure = -1.0f, own.style = 0, own.scale = 0.333f, own.intensity = 0.8f;   /* as the page does: a preset resets them */
+        setLater(mine, 2, own);
+        const std::string text2 = withSection("", "730390", mine);
+        const size_t preset = text2.find("pass3_preset = overdrive"), tone = text2.find("pass3_local_tone = 1.50"),
+                     structure = text2.find("pass3_local_structure = " + twoDecimals(kPresets[3].structure)), style = text2.find("pass3_style = default");
+        require(preset != std::string::npos && tone != std::string::npos && structure != std::string::npos && style != std::string::npos && preset < tone &&
+                    preset < structure && text2.find("pass3_scale = 0.333") != std::string::npos && text2.find("pass3_intensity = 0.80") != std::string::npos,
+                "a pass of its own: its preset first, then what changes it: " + text2);
+        const Settings read2 = parse(text2, "730390");
+        const Later l3 = laterOf(read2, 2);
+        require(laterOwn(l3) && l3.preset == 3 && l3.style == 0 && std::fabs(l3.tone - 1.5f) < 1e-4f && std::fabs(l3.scale - 0.333f) < 1e-4f &&
+                    std::fabs(l3.intensity - 0.8f) < 1e-4f && laterLook(l3, firstOf(read2)) == -1 && !laterOwn(laterOf(read2, 1)),
+                "and read back, its tone moved off its look; the second still the first's");
+        // rewritten over a file whose tone line came before its preset (by hand): the tone goes after the preset again
+        const std::string swapped = withSection("[730390]\npass3_local_tone = 0.20\npass3_preset = light\n", "730390", read2);
+        require(swapped.find("pass3_preset = overdrive") < swapped.find("pass3_local_tone = 1.50") && swapped.find("0.20") == std::string::npos,
+                "the plugin's order is kept: " + swapped);
+        // a game's section that follows the first under a [default] whose pass is its own: nothing of the default's pass leaks in
+        const std::string both = withSection(withSection("", "", mine), "730390", plain);
+        std::string merged;
+        for (const Section &sec : sections(both))
+          if (sec.name == "default" || sec.name == "730390")
+            for (const auto &[k, v] : sec.lines)
+              if (k.rfind("pass3_", 0) == 0) merged += k + "=" + v + ";";
+        require(merged.rfind("pass3_local_tone=1.00;") != std::string::npos && merged.rfind("pass3_preset=first;") > merged.find("pass3_preset=overdrive;"),
+                "the game's own lines come after the default's and undo its pass: " + merged);
+        Settings worn;
+        wear(worn, look(mine));
+        require(laterOf(worn, 2).preset == 3 && std::fabs(laterOf(worn, 2).tone - 1.5f) < 1e-4f && worn.passStyle[2] == 0, "a look carries a pass's own look");
+        // a pass with its own size from before 3.0.58 (no look of its own): still its own, its look the first's
+        const Later legacy = laterOf(parse("pass2_scale = 0.5\npass2_preset = first\n", ""), 1);
+        require(laterOwn(legacy) && legacy.preset == -1 && laterScale(legacy, firstOf(plain)) == 0.5f && laterLook(legacy, firstOf(plain)) == plain.preset,
+                "a size of its own from before: its own pass, with the first's look");
+      }
       // a section written by 2.7.2, with none of the new lines: its own placement stays, and what is not there takes the plugin's defaults
       const Settings old = parse("[730390]\nenabled = 1\nplacement = before\nstyle = natural\nunknown = 3\n", "730390");
       require(old.placement == 0 && old.passes == 1 && old.history && old.modelResolution == 1.0f, "a section from before keeps its «before»");
