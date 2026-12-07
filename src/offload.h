@@ -471,7 +471,11 @@ inline Decision decide(const Layout &l, const Choice &c, const Load &load) {
     d.at[kCompose] = kOutput, d.why[kCompose] = kOff;
   } else if (narrow(l.other) || narrow(l.output)) {
     d.at[kCompose] = kOutput, d.why[kCompose] = kNarrowLink;
-  } else if (whole.outputShare > 0.6 || whole.otherShare > 0.6 || whole.outputShare == 0.0 || whole.pictureMs > refreshMs * 0.5) {
+  } else if (whole.outputShare > 0.6 || whole.otherShare > 0.6 || whole.outputShare == 0.0 || whole.pictureMs > refreshMs * 0.5 ||
+             2.0 * whole.pictureMs + 3.0 > 900.0 / std::max(1.0, load.fps)) {
+    /* the link would be too full, a picture would take half a refresh, or a batch's first picture (the frame there and a picture
+       back, and the work: MEASURED 11 ms at 2560x1440 on today's x4 link) would not be back within the real frame's interval,
+       which is as late as FgVideo can show a batch (fg_pacing.h carry keeps one batch before) */
     d.at[kCompose] = kOutput, d.why[kCompose] = kLinkFull;
   } else if (l.other.busy >= 60) {
     d.at[kCompose] = kOutput, d.why[kCompose] = kOtherBusy;
@@ -515,14 +519,14 @@ inline Traffic baseTraffic(const Layout &l, const Load &load) { return trafficOf
 
 /* (3.0.22) Which generated frames of a batch will be SHOWN, so that Weft whole on the other card composes and carries back only
    those. `dues`: when each slot of the batch is due (fgpacing::plan: the generated ones, then the real one that closes it).
-   The first generated one is shown at once; after it, the next one due at least a refresh later, and so on: at most one per
-   refresh. Where the refreshes fall is not known here, so this is what Mailbox shows on average (the newest of each
+   The first generated one is shown at once; after it, the next one due at least 85 % of a refresh later, and so on: at most
+   one per refresh (FIFO with x3 at 60 on 165 Hz shows both of its, 5.6 ms apart: MEASURED, with 95 % only one came back). Where the refreshes fall is not known here, so this is what Mailbox shows on average (the newest of each
    refresh) and what FIFO or just in time present. 0 refresh: all of them */
 inline std::vector<int> keptSlots(const std::vector<double> &dues, double refreshSeconds) {
   std::vector<int> kept;
   if (dues.size() < 2) return kept;
   for (int i = 0; i + 1 < (int)dues.size(); i++)
-    if (kept.empty() || refreshSeconds <= 0.0 || dues[(size_t)i] - dues[(size_t)kept.back()] >= refreshSeconds * 0.95) kept.push_back(i);
+    if (kept.empty() || refreshSeconds <= 0.0 || dues[(size_t)i] - dues[(size_t)kept.back()] >= refreshSeconds * 0.85) kept.push_back(i);
   return kept;
 }
 

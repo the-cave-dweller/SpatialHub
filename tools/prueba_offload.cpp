@@ -188,6 +188,7 @@ int main() {
     const std::vector<int> k6 = keptSlots({0.0, 1 / 600.0, 2 / 600.0, 3 / 600.0, 4 / 600.0, 5 / 600.0}, r);
     check(k6 == std::vector<int>({0, 4}), "x6 at 100 on 165 Hz: two of five, a refresh apart");
     check(keptSlots({0.0, 0.001, 0.002}, 0.0).size() == 2, "no refresh known: all of them");
+    check(keptSlots({0.0, 1.0 / 180.0, 2.0 / 180.0}, r) == std::vector<int>({0, 1}), "x3 at 60: both generated frames, 5.6 ms apart, have a refresh each");
     check(keptSlots({0.0}, r).empty() && keptSlots({}, r).empty(), "a batch without generated frames: none");
   }
 

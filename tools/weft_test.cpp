@@ -1315,11 +1315,21 @@ int composeBench(int w, int h, double hz, double fps, int mult, bool mailbox, do
       for (int j = 0; j < 6; j++) {
         const double t = 10.0 + j * interval;
         put(scene(w, h, 2.0f * j));
-        if (!fg.preparar(dev, w, h, 2, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft) || !fg.nuevoReal(real, t, &err)) die("FgVideo: " + err);
+        frame_trace::Capture capture;
+        capture.sequence = (uint64_t)j + 1;
+        if (!fg.preparar(dev, w, h, 2, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft) || !fg.nuevoReal(real, t, &err, nullptr, capture))
+          die("FgVideo: " + err);
         bool changed = false;
         double at = t;
         VkImageView v = fg.vista(at, &changed);
-        for (int k = 0; k < 4000 && (fg.holding() || v == VK_NULL_HANDLE) && j > 1; k++) usleep(250), v = fg.vista(at, &changed);
+        const auto ours = [&](VkImageView view) {
+          frame_trace::Generated id;
+          return view != VK_NULL_HANDLE && fg.imagenDe(view, &id) != VK_NULL_HANDLE && id.current.sequence == capture.sequence;
+        };
+        /* with Weft whole there the batch is shown a little later (FgVideo::composeDelayMs_): the turns go on, a millisecond
+           apart, until the batch's generated frame is the picture */
+        if (pass == 1 && j > 1)
+          for (int k = 0; k < 4000 && !ours(v); k++) usleep(250), at += 0.00025, v = fg.vista(at, &changed);
         if (j < 2) continue;   /* the first pair: nothing goes there before the frame before went too */
         if (!v) die("FgVideo: no generated frame");
         (pass ? madeThere : madeHere).push_back(get(fg.imagenDe(v)));
@@ -1384,6 +1394,31 @@ int composeBench(int w, int h, double hz, double fps, int mult, bool mailbox, do
   usleep(500000);
   const double alone = gameRate(3.0);
   std::printf("the game's stand-in alone on the display card: %.0f loops a second\n", alone);
+  /* the source's frames, made once and kept on the card: a real frame is a copy from one of them, so the loop runs at the
+     screen's pace (making a 3840x2160 scene on the processor takes longer than a refresh) */
+  std::vector<Image> cached;
+  for (int k = 0; k < 12; k++) {
+    cached.push_back(frameImage(g, w, h));
+    put(scene(w, h, 2.0f * (float)k));
+    begin(g);
+    VkImageMemoryBarrier pre = barrier(cached.back().image, VK_IMAGE_LAYOUT_UNDEFINED, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+    VkImageCopy c{};
+    c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.extent = {(uint32_t)w, (uint32_t)h, 1};
+    vkCmdCopyImage(g.cb, source.image, VK_IMAGE_LAYOUT_GENERAL, cached.back().image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    finish(g);
+  }
+  auto putCached = [&](long n) {
+    begin(g);
+    VkImageCopy c{};
+    c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.extent = {(uint32_t)w, (uint32_t)h, 1};
+    VkImageMemoryBarrier pre = barrier(source.image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+    vkCmdCopyImage(g.cb, cached[(size_t)(n % 12)].image, VK_IMAGE_LAYOUT_GENERAL, source.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    VkImageMemoryBarrier post = barrier(source.image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
+    finish(g);
+  };
 
   /* ---- in real time: the viewer composing here, then there ---- */
   struct Run {
@@ -1405,7 +1440,7 @@ int composeBench(int w, int h, double hz, double fps, int mult, bool mailbox, do
     while (clock() < seconds) {
       const double t = clock();
       if ((double)taken * interval <= t) {
-        put(scene(w, h, 2.0f * (float)taken));
+        putCached(taken);
         if (!fg.preparar(dev, w, h, mult, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft) || !fg.nuevoReal(real, t + 100.0, &err)) die("FgVideo: " + err);
         taken++;
       }
@@ -1420,14 +1455,23 @@ int composeBench(int w, int h, double hz, double fps, int mult, bool mailbox, do
       while (clock() < next) usleep(200);
     }
     r.game = (double)(gameLoops.load() - before) / seconds;
+    std::printf("  (%ld real frames in %.0f s)\n", taken, seconds);
     r.cost = fg.costMs(), r.f = fg.composeFigures();
     fg.cerrar();
     return r;
   };
-  const Run local = run(false), remote = run(true);
+  Run local = run(false), remote = run(true);
+  {   /* the display card also has Rodolfo's desktop on it: a second round of each, and the mean */
+    const Run l2 = run(false), r2 = run(true);
+    std::printf("  the game's stand-in, first round %.0f here and %.0f there; second round %.0f and %.0f\n", local.game, remote.game, l2.game, r2.game);
+    local.game = (local.game + l2.game) / 2.0, remote.game = (remote.game + r2.game) / 2.0;
+  }
+  const double aloneAfter = gameRate(3.0);
+  std::printf("the game's stand-in alone again: %.0f loops a second\n", aloneAfter);
+  const double alone2 = (alone + aloneAfter) / 2.0;
   const auto said = [&](const char *what, const Run &r) {
     std::printf("%s: game %.0f loops a second (%.1f %% of alone); %ld turns, %.0f pictures a second changed, %.0f of them generated\n", what, r.game,
-                r.game / alone * 100.0, r.turns, (double)r.shown / seconds, (double)r.generatedShown / seconds);
+                r.game / alone2 * 100.0, r.turns, (double)r.shown / seconds, (double)r.generatedShown / seconds);
   };
   said("Weft composing here", local);
   std::printf("  Weft's own cost on the display card: %.2f ms a generated frame, %.0f generated a second\n", local.cost, fps * (mult - 1));
@@ -1442,6 +1486,7 @@ int composeBench(int w, int h, double hz, double fps, int mult, bool mailbox, do
   bad = bad || failed;
   gameStop = true;
   game.join();
+  for (const Image &im : cached) vkDestroyImageView(g.device, im.view, nullptr), vkDestroyImage(g.device, im.image, nullptr), vkFreeMemory(g.device, im.memory, nullptr);
   vkDeviceWaitIdle(g.device);
   vkDestroyBuffer(g.device, stage.buffer, nullptr), vkFreeMemory(g.device, stage.memory, nullptr);
   vkDestroyImageView(g.device, source.view, nullptr), vkDestroyImage(g.device, source.image, nullptr), vkFreeMemory(g.device, source.memory, nullptr);

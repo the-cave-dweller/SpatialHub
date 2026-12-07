@@ -255,9 +255,11 @@ private:
   WeftRemote remote_;
   WeftCompose compose_;   /* (3.0.22) Weft whole on the other card */
   bool remoteWantWhole_ = false, remoteWhole_ = false, shareCopies_ = false;
-  double refreshHz_ = 0.0, composeWaitMs_ = 25.0;
+  double refreshHz_ = 0.0;
   uint64_t composeTicket_ = 0, composeBefore_ = 0;   /* the last batch's pictures, and the batch before's (carried) */
-  bool composeSaid_ = false, composeShownNow_ = false;
+  bool composeSaid_ = false;
+  uint64_t composeShownLast_ = 0;   /* the newest batch with a picture shown */
+  double composeDelayMs_ = 15.0;    /* how much later a batch is shown: its first picture's way back, measured */
   int composeRow_ = 0;   /* batches in a row with none of their pictures shown */
   uint64_t composeLateKey_ = 0;   /* the last picture counted late (its batch and place) */
   std::string remoteWantPci_, remotePci_;
@@ -272,7 +274,6 @@ private:
   double remoteWaitMs_ = 0.0, remoteFillWaitMs_ = 0.0;
   struct Owed {                   /* in batches: the generated frames of the last real one, to make when its flow is in */
     bool any = false;
-    bool compose = false;         /* (3.0.22) made on the other card: only waited for (its first picture) */
     int newest = 0;
     std::vector<float> moments;
     std::vector<size_t> ring;

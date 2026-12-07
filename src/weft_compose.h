@@ -22,7 +22,8 @@
    copy engines that run beside the drawing, so that the game's card spends no drawing time on them; the frames it shares with
    that queue are made VK_SHARING_MODE_CONCURRENT by FgVideo.
 
-   The display card polls: a picture is shown once its upload's fence has signalled, and until then the turn shows what it
+   A picture's upload to the display card is started by the thread as soon as it is back in ordinary memory (the display
+   card's queue is shared under the lock). The display card polls: a picture is shown once its upload's fence has signalled, and until then the turn shows what it
    showed (FgVideo::vista). Nothing waits on the viewer's thread. A picture that is not back by its turn is not shown late: the
    turn after shows the next one. If the other card stops, or 120 real frames in a row have none of their pictures back in
    time, FgVideo goes back to composing on its own card (it keeps each real frame's luminance there for that).
@@ -81,6 +82,11 @@ public:
   bool reserve(VkSemaphore *signal);
   uint64_t send(VkImage frame, int slot, const std::vector<float> &moments, const std::vector<VkImage> &rings);
   bool here(uint64_t ticket, size_t i);
+  /* the pictures back from the other card go up to their ring images now (once a turn, whatever is shown) */
+  void pump() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    pumpLocked();
+  }
   /* the picture was shown (for the figures) */
   void shown() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -142,7 +148,7 @@ private:
   uint32_t most_ = 0;
   Weft::Options options_;
   VkDeviceSize frameBytes_ = 0;
-  VkCommandPool poolHere_ = VK_NULL_HANDLE;
+  VkCommandPool poolHere_ = VK_NULL_HANDLE, poolUploads_ = VK_NULL_HANDLE;
   Job jobs_[kJobs];
   Picture pictures_[kMaxPictures];
   int reserved_ = -1;

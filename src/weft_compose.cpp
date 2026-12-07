@@ -70,11 +70,16 @@ bool WeftCompose::open(VkDev &here, const std::string &pciThere, int w, int h, c
   VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
   pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
   pci.queueFamilyIndex = here.copyQueue() != VK_NULL_HANDLE ? here.copyFamily() : here.queueFamily();
-  if (vkCreateCommandPool(d, &pci, nullptr, &poolHere_) != VK_SUCCESS) return fail("Weft whole on another card: vkCreateCommandPool");
+  /* two pools: the frames' read-backs are recorded by the viewer's thread, the pictures' uploads under the lock by either
+     thread, and a pool is not to be used by two threads at once */
+  if (vkCreateCommandPool(d, &pci, nullptr, &poolHere_) != VK_SUCCESS || vkCreateCommandPool(d, &pci, nullptr, &poolUploads_) != VK_SUCCESS)
+    return fail("Weft whole on another card: vkCreateCommandPool");
   std::vector<VkCommandBuffer> cbs(kJobs + kMaxPictures);
   VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-  cai.commandPool = poolHere_, cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, cai.commandBufferCount = (uint32_t)cbs.size();
+  cai.commandPool = poolHere_, cai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, cai.commandBufferCount = kJobs;
   if (vkAllocateCommandBuffers(d, &cai, cbs.data()) != VK_SUCCESS) return fail("Weft whole on another card: vkAllocateCommandBuffers");
+  cai.commandPool = poolUploads_, cai.commandBufferCount = kMaxPictures;
+  if (vkAllocateCommandBuffers(d, &cai, cbs.data() + kJobs) != VK_SUCCESS) return fail("Weft whole on another card: vkAllocateCommandBuffers");
   VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
   fci.flags = VK_FENCE_CREATE_SIGNALED_BIT;
   VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
@@ -118,6 +123,7 @@ void WeftCompose::close(bool deviceAlive) {
       if (p.uploaded) vkDestroyFence(d, p.uploaded, nullptr);
     }
     if (poolHere_) vkDestroyCommandPool(d, poolHere_, nullptr);
+    if (poolUploads_) vkDestroyCommandPool(d, poolUploads_, nullptr);
   }
   for (Job &job : jobs_) {
     if (job.frame.owned) std::free(job.frame.pages);
@@ -127,7 +133,7 @@ void WeftCompose::close(bool deviceAlive) {
     if (p.host.owned) std::free(p.host.pages);
     p = Picture{};
   }
-  poolHere_ = VK_NULL_HANDLE, here_ = nullptr;
+  poolHere_ = poolUploads_ = VK_NULL_HANDLE, here_ = nullptr;
   queue_.clear();
   stop_ = false, up_ = false, failed_ = false, failureTold_ = false, shared_ = false;
   failure_.clear(), cardName_.clear();
@@ -183,6 +189,7 @@ uint64_t WeftCompose::send(VkImage frame, int slot, const std::vector<float> &mo
     const VkBufferImageCopy region = whole(w_, h_);
     vkCmdCopyImageToBuffer(job.sendCb, frame, VK_IMAGE_LAYOUT_GENERAL, job.frame.buffer, 1, &region);
     toHost(job.sendCb, job.frame.buffer);
+    std::lock_guard<std::mutex> lock(mutex_);   /* the display card's queue is also the thread's, for the uploads */
     ok = submit(d, hereQueue(), job.sendCb, job.sent, job.ready);
   }
   const bool good = lastQueued_ != 0 && lastQueued_ + 1 == sequence && lastSlot_ == 1 - slot;
@@ -430,6 +437,7 @@ bool WeftCompose::work(Job &job, double *upMs) {
     std::lock_guard<std::mutex> lock(mutex_);
     p.readyAt = seconds();
     p.state = p.wanted ? Pic::Ready : Pic::Free;
+    if (here_->copyQueue() != VK_NULL_HANDLE) pumpLocked();   /* its upload starts now, not at the viewer's next turn (only on a queue of ours alone) */
   }
   if (vkWaitForFences(d, 1, &fencesThere_[0], VK_TRUE, 2000000000ull) != VK_SUCCESS) return false;
   std::lock_guard<std::mutex> lock(mutex_);

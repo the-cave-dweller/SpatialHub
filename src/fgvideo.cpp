@@ -211,17 +211,11 @@ bool FgVideo::openWeft(std::string *err) {
   remotePci_ = remoteWantPci_, remoteIndex_ = remoteWantIndex_, remoteWhole_ = remoteWantWhole_;
   remoteSaid_ = false, flowTicket_ = aheadTicket_ = 0, aheadSent_ = false, flowHere_ = true, remoteUsed_ = remoteLate_ = 0, lateRow_ = 0;
   heldReady_ = false, heldFrom_ = -1.0, bringWaitMs_ = -1.0, heldBatches_ = 0;
-  composeTicket_ = composeBefore_ = 0, composeSaid_ = false, composeRow_ = 0, composeShownNow_ = false;
+  composeTicket_ = composeBefore_ = 0, composeSaid_ = false, composeRow_ = 0, composeShownLast_ = 0, composeDelayMs_ = 15.0;
   owed_ = Owed{};
   if ((!remotePci_.empty() || remoteIndex_ >= 0) && remoteWhole_) {
     /* (3.0.22) Weft whole there: the real frame goes, and only the generated frames that will be shown come back */
-    const char *byHand = std::getenv("ODYSSEYVK_OFFLOAD_WAIT_MS");
-    composeWaitMs_ = byHand && *byHand ? std::max(0.0, std::atof(byHand)) : 25.0;
     std::string why;
-    if (!crearAnillo(held_, &why)) {
-      std::printf("[offload] Weft whole: no image for the frame held while the first picture comes (%s)\n", why.c_str());
-      destruir(held_), held_ = Img{};
-    }
     if (!compose_.open(*dev_, remotePci_, w_, h_, options, n_, &why, remoteIndex_))
       std::printf("[offload] Weft stays whole on the display card: %s\n", why.c_str());
     else
@@ -369,14 +363,23 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
   dropFlow(flowTicket_);   /* the batch before never came to be shown: its flow is not wanted */
   owed_ = Owed{};
   flowHere_ = !away;
-  /* (3.0.22) the batch before's pictures stay while it is carried; the one before that is over */
-  if (composeTicket_ && !composeShownNow_) composeRow_++;
-  else if (composeTicket_) composeRow_ = 0;
+  /* (3.0.22) Weft whole there. The batch before's pictures stay while it is carried; the one before that is over, and it
+     counts as missed if none of its pictures was shown. Each batch is shown a little later than it would be here: by what
+     its first picture takes to come up (measured, and a few milliseconds more), so that the batch before goes on meanwhile
+     (fgpacing::carry) and no turn waits */
+  if (composeBefore_ && composeShownLast_ < composeBefore_) composeRow_++;
+  else if (composeBefore_) composeRow_ = 0;
   compose_.forget(composeBefore_);
-  composeBefore_ = composeTicket_, composeTicket_ = 0, composeShownNow_ = false;
+  composeBefore_ = composeTicket_, composeTicket_ = 0;
+  if (whole) {
+    const double first = compose_.figures().first;
+    /* never a whole interval: the batch before must still be on when this one starts (fgpacing::carry keeps one batch) */
+    if (first > 0.0) composeDelayMs_ = std::max(4.0, std::min(first + 2.0, 0.9 * intervalo_ * 1000.0));
+  }
+  const double composeStart = std::max(ahora + composeDelayMs_ / 1000.0, batchStart_);
   std::vector<int> kept;   /* (3.0.22) with Weft whole there, the generated frames that will be shown: the only ones composed */
   if (generates && whole) {
-    const double start = std::max(ahora, batchStart_);
+    const double start = composeStart;
     std::vector<double> dues;
     for (const fgpacing::Slot &slot : fgpacing::plan(start, intervalo_, (int)count)) dues.push_back(slot.due);
     kept = offload::keptSlots(dues, refreshHz_ > 0.0 ? 1.0 / refreshHz_ : 0.0);
@@ -399,8 +402,6 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     if (whole) {
       for (size_t a : ring) composeRings.push_back(anillo_[a].img);
       composeMoments = moments;
-      owed_.any = true, owed_.compose = true, owed_.newest = newest;
-      if (held_.img) recordCopy(cb, fuente_[(size_t)(1 - newest)].img, held_.img), heldReady_ = true;
     } else if (away) {
       owed_.any = true, owed_.newest = newest, owed_.moments = moments, owed_.ring = ring;
       /* (2.6.31) what the turns show until the flow is in: the real frame before this one, which the other input still holds */
@@ -408,7 +409,7 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     } else {
       recordBatch(cb, newest, moments, ring);
     }
-    const double start = times ? ahora : std::max(ahora, batchStart_);
+    const double start = times ? ahora : whole ? composeStart : std::max(ahora, batchStart_);
     std::vector<fgpacing::Slot> fresh = fgpacing::plan(start, intervalo_, (int)count, times);
     if (whole) {   /* only the kept ones, numbered as they are in the batch's ring */
       std::vector<fgpacing::Slot> only;
@@ -455,11 +456,10 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
   else if (remote_.opened()) remote_.skip();
   if (whole) {
     composeTicket_ = compose_.send(fuente_[(size_t)newest].img, newest, composeMoments, composeRings);
-    if (!composeTicket_ && owed_.compose) {
+    if (!composeTicket_ && generates) {
       /* nothing will come of this batch (the frame before did not go there): the real frame alone, on its beat */
-      owed_ = Owed{}, batch_.clear();
-      const double start = std::max(ahora, batchStart_);
-      plan_ = fgpacing::carry(planBefore, ahora, start, {fgpacing::Slot{start, -1, false}});
+      batch_.clear();
+      plan_ = fgpacing::carry(planBefore, ahora, composeStart, {fgpacing::Slot{composeStart, -1, false}});
     }
   }
   lote_++;
@@ -580,7 +580,6 @@ void FgVideo::flowIn(VkCommandBuffer cb, int newest, double waitMs) {
 bool FgVideo::bringWeft(std::string *err) {
   if (!owed_.any) return true;
   owed_.any = false;
-  if (owed_.compose) return true;   /* (3.0.22) composed on the other card: its pictures come up by themselves (vista) */
   size_t k = 0;
   VkCommandBuffer cb = beginOwn(&k, err);
   if (!cb) return false;
@@ -593,9 +592,6 @@ bool FgVideo::bringWeft(std::string *err) {
 /* (2.6.31) the batch owed is still waiting for its flow from the other card, and the wait it is given is not over: the turn
    goes on with the frame before (vista). Looking does not wait */
 bool FgVideo::flowPending(double ahora) {
-  /* (3.0.22) Weft whole there: the batch's first picture is not up yet */
-  if (owed_.any && owed_.compose)
-    return composeTicket_ && heldReady_ && held_.view && !compose_.here(composeTicket_, 0) && (ahora - heldFrom_) * 1000.0 < composeWaitMs_;
   if (!owed_.any || flowHere_ || !flowTicket_ || !heldReady_ || !held_.view) return false;
   if (remote_.wait(flowTicket_, 0.0) != WeftRemote::State::Late) return false;
   return (ahora - heldFrom_) * 1000.0 < remoteWaitMs_;
@@ -775,7 +771,7 @@ void FgVideo::cerrar() {
   /* (2.6.20) the other card first: its thread is stopped before anything of this device is destroyed */
   remote_.close(dev_ && dev_->ok());
   compose_.close(dev_ && dev_->ok());   /* (3.0.22) */
-  composeTicket_ = composeBefore_ = 0, composeSaid_ = false, composeRow_ = 0, composeShownNow_ = false, shareCopies_ = false, remoteWhole_ = false;
+  composeTicket_ = composeBefore_ = 0, composeSaid_ = false, composeRow_ = 0, composeShownLast_ = 0, composeDelayMs_ = 15.0, shareCopies_ = false, remoteWhole_ = false;
   flowTicket_ = aheadTicket_ = 0, aheadSent_ = false, flowHere_ = true, remoteSaid_ = false, lateRow_ = 0;
   owed_ = Owed{};
   remotePci_.clear(), remoteIndex_ = -1;
@@ -1319,12 +1315,24 @@ VkImageView FgVideo::vistaEn(size_t place, bool *cambio) {
 }
 
 VkImageView FgVideo::vista(double ahora, bool *cambio) {
+  if (compose_.opened()) compose_.pump();   /* (3.0.22) the pictures back from the other card start up at once */
   VkImageView v = ultimaVista_;
   /* (2.7.21) the batch before, carried until this batch's beat: its frames are all made, and nothing of this one is wanted yet */
   if (!plan_.empty()) {
     if (const fgpacing::Slot &slot = plan_[fgpacing::slotAt(plan_, ahora)]; slot.before) {
       v = viewOf(slot);
       if (v == VK_NULL_HANDLE) v = ultimaVista_;
+      /* (3.0.22) Weft whole there: the batch before's picture, once it is up (until then what was shown stays) */
+      if (composeBefore_ && slot.frame >= 0 && v != ultimaVista_) {
+        if (!compose_.here(composeBefore_, (size_t)slot.frame)) {
+          const uint64_t key = composeBefore_ * 64 + (uint64_t)slot.frame;
+          if (key != composeLateKey_) composeLateKey_ = key, compose_.late();
+          v = ultimaVista_;
+        } else {
+          compose_.shown();
+          composeShownLast_ = std::max(composeShownLast_, composeBefore_);
+        }
+      }
       if (cambio) *cambio = v != ultimaVista_;
       if (v != ultimaVista_ && v != VK_NULL_HANDLE && v != beforeReal_.view) generadosVistos_++;
       ultimaVista_ = v;
@@ -1363,7 +1371,7 @@ VkImageView FgVideo::vista(double ahora, bool *cambio) {
       v = ultimaVista_;
     } else {
       compose_.shown();
-      if (!plan_[at].before) composeShownNow_ = true;
+      composeShownLast_ = std::max(composeShownLast_, ticket);
     }
   }
   if (cambio) *cambio = v != ultimaVista_;
