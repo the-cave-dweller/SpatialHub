@@ -1150,6 +1150,7 @@ struct Overlay::Impl {
      measures 1440 high: the card is measured there, otherwise it comes out 50 % larger than any normal window. */
   int regionCuadrada[4] = {-1, -1, -1, -1};  /* the last input box sent to the layer */
   int regionRaya[4] = {0, 0, 0, 0};          /* (v1.23) and the strip of the preview's line */
+  int regionDicha = -1;                      /* (3.0.10) what the log last said: 1 the card, 0 none */
   /* (v1.18) the blur of what is behind: `desenfoqueQuerido` (serve.conf's `desenfoque` setting) and whether the last region
      sent carried it */
   bool desenfoqueQuerido = true;
@@ -1252,11 +1253,14 @@ struct Overlay::Impl {
     }
 #endif
     wl_region_destroy(r);
-    if (!desktopDepth) {
-      std::printf("[capa] region de entrada: %s\n",
-                  (caja[2] > 0 && caja[3] > 0) ? "solo la tarjeta" : "ninguna (el aviso no esta puesto)");
+    /* (3.0.10) said when it changes, not on every send: while the preview's line moves, the strip is sent again each frame
+       (MEASURED: 121 lines in 3 s with the Effects page open over a game) */
+    const int dicha = (caja[2] > 0 && caja[3] > 0) ? 1 : 0;
+    if (!desktopDepth && dicha != regionDicha) {
+      std::printf("[capa] input region: %s\n", dicha ? "the card only" : "none (the notice is not up)");
       std::fflush(stdout);
     }
+    regionDicha = dicha;
     regionCuadrada[0] = caja[0]; regionCuadrada[1] = caja[1];
     regionCuadrada[2] = caja[2]; regionCuadrada[3] = caja[3];
   }

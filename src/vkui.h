@@ -668,7 +668,7 @@ public:
       int videoMult = 2;
       /* (2.6.17) the videos' engine (`fg_video_modelo` of serve.conf): 0 = MAKO FG, 1 = Weft; and how the viewer presents Weft's
          frames over a video (`fg_video_presentacion`): FIFO or Mailbox */
-      int videoModelo = 0;
+      int videoModelo = 0;   /* (3.0.12) 2 = «Automático» (Weft), the default */
       bool videoMailbox = false;
       /* (2.6.17) Weft's third way of presenting, FIFO just in time (fg_pacing.h, JustInTime): over a game and over a video. It goes
          before `mailbox` and `videoMailbox` when both are set */
@@ -718,6 +718,16 @@ public:
       bool beamOn = false;   /* (3.0.6) ShaderBeam on at all: Weft does not fill to the refresh then (fgpacing::route) */
       float weftShown = 0.0f;
       int weftMisses = 0;
+      /* (3.0.12) the defaults (fg_defaults.h): the game has a line of its own (`propio`), which scope the menu edits (0 this game,
+         1 «Juegos (por defecto)»), and the games' default on this monitor: its model (0 Automático, 1 Weft, 2 MAKO FG, 3 LSFG), power,
+         multiplier, presentation (0 FIFO, 1 Mailbox, 2 just in time) and target (0 to 3). And the adaptive target at work: the
+         generated share and the multiplier it is at */
+      bool propio = false;
+      int scope = 0;
+      int defModel = 0, defMult = 2, defPresent = 0, defTarget = 0;
+      bool defOn = false;
+      float weftShare = -1.0f;
+      int weftAdaptiveMult = 0;
     } fg;
     /* (v1.40) the viewer's own FPS box, read by the panel from `estado` for the preview: `on` = a session is showing it;
        without one, `mode` says which sample to draw (2 over a game, 3 over a video) */
@@ -832,7 +842,7 @@ public:
        (2.6.17) kFgRows rows: row 7 is where the frames are generated (0 = in the viewer, Weft; 1 = in the game, MAKO FG or LSFG) */
     HitFgFondo,
     HitFgOpcion0,
-    HitFgOpcionFin = HitFgOpcion0 + 63,
+    HitFgOpcionFin = HitFgOpcion0 + 87,   /* (3.0.12) 11 rows (kFgRows) of 8 */
     HitEffectsEditor,
     HitFpsToggle,
     HitPoseCapture
@@ -1305,7 +1315,7 @@ private:
   Rect reachTrack_, parallaxTrack_;  /* (v1.50) and its margin of reach and the head's parallax, over a video */
   Rect btnRelief_[3], strengthTrack_;   /* (v1.68) its presets and the strength */
   /* (v1.18) the FPS box and the frame generation menu: kFgRows rows of up to 8 options */
-  static constexpr int kFgRows = 8, kFgWhere = 7;
+  static constexpr int kFgRows = 11, kFgWhere = 7, kFgScope = 8, kFgDefaultModel = 9, kFgBackToDefault = 10;
   Rect cuadroFps_{-10.0f, -10.0f, 0.0f, 0.0f}, menuFg_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect fgOpc_[kFgRows][8];
   Rect fgHelp_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (2.6.17) the card of the option under the pointer, while there is one: the gamepad's guide steps aside for it */

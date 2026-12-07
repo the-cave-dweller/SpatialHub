@@ -36,12 +36,16 @@ inline std::map<std::string, bool> load() {
   return out;
 }
 
-/* what was chosen in a game: 1 on, 0 off, -1 nothing yet (off) */
+/* what was chosen in a game: 1 on, 0 off, -1 nothing yet (off). (3.0.12) A game with no line here and none in weft-games follows
+   the games' default (fg_defaults.h): on when MAKO or LSFG is the default model and generation is on there */
 inline int choiceOf(const std::string &exe) {
   if (exe.empty()) return -1;
   const auto all = load();
   const auto it = all.find(exe);
-  return it == all.end() ? -1 : it->second ? 1 : 0;
+  if (it != all.end()) return it->second ? 1 : 0;
+  if (weftprofile::load().count(exe)) return -1;
+  const fgdefaults::Scope d = fgdefaults::of(false);
+  return !fgdefaults::weftModel(d.model) && d.on ? 1 : -1;
 }
 
 /* true if it was written (or was already so) */
@@ -80,7 +84,7 @@ inline Applied apply(const std::string &exe) {
   if (exe.empty() || !mako::instalado()) return a;
   a.choice = choiceOf(exe);
   /* (2.6.17) with Weft as this game's model (weft_profile.h) the frames are generated in the viewer: MAKO's stays off */
-  a.on = a.choice == 1 && !weftprofile::rules(weftprofile::of(exe), true);
+  a.on = a.choice == 1 && !weftprofile::rules(weftprofile::of(exe));
   if (heldByBeam() == exe) return a;
   const mako::Perfil p = mako::leer(exe);
   if (!p.existe || p.puesta == a.on) return a;
@@ -96,9 +100,14 @@ inline bool provision(const std::string &exe, std::string *err = nullptr) {
   if (exe.empty() || !mako::instalado()) return false;
   const mako::Perfil p = mako::leer(exe);
   if (p.existe) return !p.provista && mako::fijar(exe, {{"frame_generation_provisioned", "true"}, {"frame_generation_enabled", p.puesta ? "true" : "false"}}, err);
-  return mako::fijar(exe, {{"frame_generation_enabled", choiceOf(exe) == 1 && !weftprofile::rules(weftprofile::of(exe), true) ? "true" : "false"}, {"multiplier", "2"}, {"flow_scale", "0.85"},
-                           {"performance_mode", "false"}, {"adaptive", "true"}, {"adaptive_target_refresh_rate", "true"}, {"adaptive_max_multiplier", "2"},
-                           {"frame_generation_model", mako::generadorInstalado() || mako::dllLossless().empty() ? "'mako-fg'" : "'lossless-scaling'"}}, err);
+  /* (3.0.12) with MAKO or LSFG as the games' default model (fg_defaults.h), its multiplier and model */
+  const fgdefaults::Scope d = fgdefaults::of(false);
+  const bool byDefault = !fgdefaults::weftModel(d.model);
+  const std::string mult = std::to_string(byDefault ? std::max(2, std::min(4, d.multiplier)) : 2);
+  const bool lossless = byDefault && d.model == fgdefaults::Model::Lsfg ? !mako::dllLossless().empty() : !(mako::generadorInstalado() || mako::dllLossless().empty());
+  return mako::fijar(exe, {{"frame_generation_enabled", choiceOf(exe) == 1 && !weftprofile::rules(weftprofile::of(exe)) ? "true" : "false"}, {"multiplier", mult}, {"flow_scale", "0.85"},
+                           {"performance_mode", "false"}, {"adaptive", "true"}, {"adaptive_target_refresh_rate", "true"}, {"adaptive_max_multiplier", mult},
+                           {"frame_generation_model", lossless ? "'lossless-scaling'" : "'mako-fg'"}}, err);
 }
 /* the executable of a command, for a game that was never seen running: an Unreal game's «-Win64-Shipping.exe» next to or below the
    .exe it starts, or that .exe; a Linux game, its program */

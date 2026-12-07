@@ -88,6 +88,7 @@
 #include "efectos.h"   /* (v1.18) each game's ReShade effects */
 #include "fgvideo.h"   /* (v1.18) and the videos' one, inside the viewer */
 #include "offload.h"   /* (2.6.20) what runs on the card opposite to the one that draws */
+#include "fg_defaults.h"   /* (3.0.12) the frame generation by default */
 #include "weft_profile.h"   /* (2.6.17) Weft, the viewer's own generator, in each game */
 #include "option_conflicts.h"   /* (3.0.6) options that break each other */
 #include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
@@ -823,6 +824,7 @@ static bool g_fpsVideo = [] {
   const char *e = std::getenv("ODYSSEYVK_FPS_VIDEO");
   return e && e[0] == '1';
 }();
+static std::string g_screenKey;   /* (3.0.12) this monitor's key (pantallas::keyOf), for fg_defaults.h */
 static float g_realPerSec = 0.0f;   /* (2.6.17) the real frames the viewer's generation is given per second: the menu's «Ahora» */
 /* (2.7.x) the pictures presented (fg_pacing.h, ShownCount), and what the turn being drawn carries: counted after its present */
 static fgpacing::ShownCount g_pictures;
@@ -1818,20 +1820,26 @@ static std::map<std::string, std::string> clavesAdaptativa(int mult, float hz) {
   return c;
 }
 
+/* (3.0.12) the games' default on this monitor (fg_defaults.h), for the menu's «Juegos (por defecto)» */
+static void leerFgDefaults(Hud::State::Fg &g) {
+  const fgdefaults::Scope d = fgdefaults::of(false, g_screenKey);
+  g.defModel = (int)d.model, g.defOn = d.on, g.defMult = d.multiplier, g.defPresent = d.present, g.defTarget = d.target;
+}
+
 /* (v1.18) what the game's MAKO profile says, in the menu's state (see mako.h) */
 static void leerFg(Hud::State::Fg &g) {
+  leerFgDefaults(g);
   if (g.exe.empty()) return;
   /* (2.6.17) with Weft as this game's model (weft_profile.h) the menu shows Weft's own switch, multiplier and way of presenting,
      and MAKO's profile is left alone */
   {
-    weftprofile::Game w = weftprofile::of(g.exe);
+    weftprofile::Game w = weftprofile::of(g.exe, g_screenKey);
+    g.propio = w.stored;   /* (3.0.12) a line of its own; otherwise it follows the games' default (fg_defaults.h) */
     if (w.selected && g.mako) {
       const mako::Perfil theirs = mako::leer(g.exe);
-      if (theirs.existe && theirs.puesta && !w.stored) {
-        /* Weft only by default (x0, no line of its own): MAKO generating rules there (weftprofile::rules), nothing clashes */
-        w.selected = false;
-        weftprofile::store(g.exe, w);
-      } else if (theirs.existe && theirs.puesta) {
+      /* (3.0.12) MAKO's profile generating no longer makes MAKO the model of a game without a line (weftprofile::rules): only
+         choosing it in «Dónde se generan los cuadros» does. So a game with no line comes here too */
+      if (theirs.existe && theirs.puesta) {
         /* (3.0.6) turned on from elsewhere (MAKO's own window; the hub no longer lets it, option_conflicts.h): Weft stays this game's
            model and MAKO's generation is the inactive side, said once in the menu's footer. Before, this switched the model to MAKO
            without a word. Where MAKO's layer is in the running game it would generate over Weft's frames, so there its profile goes
@@ -2116,6 +2124,53 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     ui.inputChanged = true;
     return;
   }
+  /* (3.0.12) the menu's scope (row 8: this game or «Juegos (por defecto)»), «Volver al por defecto» (row 10) and, with the
+     default as the scope, the default's own rows (9 its model; 2, 6 and 3 as the game's) to fg_defaults.h */
+  if (!g.video && fila == 8 && k <= 1) {
+    g.scope = k, g.aviso.clear();
+    leerFgDefaults(g);
+    ui.inputChanged = true;
+    return;
+  }
+  if (!g.video && fila == 10 && k == 0 && !g.exe.empty()) {
+    const bool ok = weftprofile::forget(g.exe);
+    g.aviso = ok ? idioma::tr("Este juego sigue ahora a «Juegos (por defecto)»") : idioma::trf("no se pudo guardar: {}", {weftprofile::path()});
+    std::printf("[weft] %s · back to the games' default%s\n", g.exe.c_str(), ok ? "" : " · could not write the file");
+    std::fflush(stdout);
+    g_fgVideoMirarYa = true;
+    leerFg(g);
+    ui.inputChanged = true;
+    return;
+  }
+  if (!g.video && (fila == 9 || (g.scope == 1 && (fila == 2 || fila == 6 || fila == 3)))) {
+    fgdefaults::Scope d = fgdefaults::of(false, g_screenKey);
+    const bool weftDefault = fgdefaults::weftModel(d.model);
+    std::string said;
+    if (fila == 9 && k <= 3) {
+      if ((k == 2 && !(g.mako && g.generador)) || (k == 3 && !(g.mako && g.lsfg))) return;
+      d.model = (fgdefaults::Model)k;
+      said = k == 0 ? std::string(idioma::tr("Automático")) + " (Weft)" : k == 1 ? std::string("Weft") : k == 2 ? std::string("MAKO FG") : std::string("LSFG");
+    } else if (fila == 2 && k == 0) {
+      d.on = false, said = "x0";
+    } else if (fila == 2 && k <= (weftDefault ? fgpacing::kWeftMost - 1 : 3)) {
+      d.on = true, d.multiplier = k + 1, said = "x" + std::to_string(k + 1);
+    } else if (fila == 6 && k <= 2 && weftDefault) {
+      d.present = k, said = k == 2 ? idioma::tr("Justo a tiempo") : k == 1 ? "Mailbox" : "FIFO";
+    } else if (fila == 3 && k <= 3 && weftDefault) {
+      d.target = k, said = k == 3 ? idioma::tr("Adaptativo") : idioma::tr(k == 0 ? "Multiplicador" : "Refresco") + std::string(k == 2 ? " / 2" : "");
+    } else {
+      return;
+    }
+    const bool ok = fgdefaults::store(false, g_screenKey, d);
+    g.aviso = ok ? idioma::trf("Juegos (por defecto): {}", {said}) : idioma::trf("no se pudo guardar: {}", {fgdefaults::path()});
+    std::printf("[fg] games' default · model %s, %s x%d, %s, %s (this monitor: %s) · %s\n", fgdefaults::word(d.model), d.on ? "on" : "off", d.multiplier,
+                fgdefaults::presentWord(d.present), fgdefaults::targetWord(d.target), g_screenKey.c_str(), fgdefaults::path().c_str());
+    std::fflush(stdout);
+    g_fgVideoMirarYa = true;
+    leerFg(g);
+    ui.inputChanged = true;
+    return;
+  }
   /* (v1.18) over a video: the videos' generation, in serve.conf (like «Activar en vídeos» of the FG tab) */
   if (g.video) {
     std::string err;
@@ -2128,22 +2183,30 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     } else if (fila == 2 && k == 0) {   /* (2.7.5) x0: off, the multiplier kept (codes as the games': 0 off, m - 1 for xm) */
       bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video_activo", ui.youtube ? "0" : "no", &err);
       if (bien) g.videoPuesta = false, g.aviso = idioma::tr("Generación apagada");
-    } else if (fila == 2 && k >= 1 && k <= (g.videoModelo == 1 ? fgpacing::kWeftMost - 1 : 3)) {   /* (2.7.5) x5 and x6 with Weft */
+    } else if (fila == 2 && k >= 1 && k <= (g.videoModelo != 0 ? fgpacing::kWeftMost - 1 : 3)) {   /* (2.7.5) x5 and x6 with Weft */
       bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video", std::to_string(k + 1), &err);
       if (bien && !ui.youtube && !g.videoPuesta) bien = ajuste::fijarEnServeConf("fg_video_activo", "si", &err);
       if (bien && ui.youtube) bien = ajuste::fijarEnServeConf(videoprofile::kFramesLast, std::to_string(k + 1), &err);
       if (bien) g.videoMult = k + 1, g.videoPuesta = true, g.aviso = idioma::trf("Generación x{}", {std::to_string(k + 1)});
-    } else if (fila == 1 && k <= 1) {   /* (2.6.17) who generates: MAKO FG's host or Weft, in the viewer */
+    } else if (fila == 1 && k <= 2) {   /* (2.6.17) who generates: MAKO FG's host or Weft, in the viewer; (3.0.12) 2 «Automático» (Weft) */
       if (k == 0 && !g.generador) return;
-      bien = ajuste::fijarEnServeConf("fg_video_modelo", k == 1 ? "weft" : "mako", &err);
-      if (bien) g.videoModelo = k, g.aviso = k == 1 ? "Weft" : "MAKO FG";
-    } else if (fila == 6 && k <= 2) {   /* (2.6.17) and how the viewer presents Weft's frames */
-      bien = ajuste::fijarEnServeConf("fg_video_presentacion", k == 2 ? "justo" : k == 1 ? "mailbox" : "fifo", &err);
+      bien = ajuste::fijarEnServeConf("fg_video_modelo", k == 2 ? "auto" : k == 1 ? "weft" : "mako", &err);
+      if (bien) g.videoModelo = k, g.aviso = k == 2 ? std::string(idioma::tr("Automático")) + " (Weft)" : k == 1 ? "Weft" : "MAKO FG";
+    } else if (fila == 6 && k <= 2) {   /* (2.6.17) and how the viewer presents Weft's frames; (3.0.12) for this monitor (fg_defaults.h) */
+      fgdefaults::Scope vd = fgdefaults::of(true, g_screenKey);
+      if (!vd.screenOwn) vd.present = g.videoJit ? 2 : g.videoMailbox ? 1 : 0, vd.target = g.videoObjetivo;
+      vd.present = k;
+      bien = fgdefaults::store(true, g_screenKey, vd);
+      if (!bien) err = fgdefaults::path();
       if (bien) g.videoMailbox = k == 1, g.videoJit = k == 2, g.aviso = k == 2 ? idioma::tr("Justo a tiempo") : k == 1 ? "Mailbox" : "FIFO";
-    } else if (fila == 5 && k <= 2) {   /* (2.6.17) what Weft's output keeps to: the multiplier, the screen's refresh or half of it */
-      static const char *kTarget[3] = {"multiplicador", "refresco", "mitad"};
-      bien = ajuste::fijarEnServeConf("fg_video_objetivo", kTarget[k], &err);
-      if (bien) g.videoObjetivo = k, g.aviso = idioma::tr(k == 0 ? "Multiplicador" : "Refresco") + std::string(k == 2 ? " / 2" : "");
+    } else if (fila == 5 && k <= 3) {   /* (2.6.17) what Weft's output keeps to: the multiplier, the screen's refresh or half of it; (3.0.12)
+                                           adaptive, and for this monitor (fg_defaults.h) */
+      fgdefaults::Scope vd = fgdefaults::of(true, g_screenKey);
+      if (!vd.screenOwn) vd.present = g.videoJit ? 2 : g.videoMailbox ? 1 : 0, vd.target = g.videoObjetivo;
+      vd.target = k;
+      bien = fgdefaults::store(true, g_screenKey, vd);
+      if (!bien) err = fgdefaults::path();
+      if (bien) g.videoObjetivo = k, g.aviso = k == 3 ? idioma::tr("Adaptativo") : idioma::tr(k == 0 ? "Multiplicador" : "Refresco") + std::string(k == 2 ? " / 2" : "");
     } else if (fila == 3 && k <= 1) {   /* (v1.18) the videos' upscaling */
       bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kUpscale : "reescalado", k == 1 ? "si" : "no", &err);
       if (bien) g.reescala = k == 1, g.aviso = idioma::tr(k == 1 ? "Reescalado encendido" : "Reescalado apagado"), g_reescala.tAjustes = -10.0;
@@ -2158,8 +2221,8 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     }
     if (!bien) g.aviso = idioma::trf("no se pudo guardar: {}", {err});
     std::printf("[fg-video] menu: %s%s\n",
-                fila == 5 ? (k == 0 ? "Weft keeps to the multiplier" : k == 1 ? "Weft fills to the refresh" : "Weft fills to half the refresh") :
-                fila == 6 ? (k == 2 ? "Weft presents in FIFO, just in time" : k == 1 ? "Weft presents in Mailbox" : "Weft presents in FIFO") : fila == 1 ? (k == 1 ? "model Weft" : "model MAKO FG") :
+                fila == 5 ? (k == 0 ? "Weft keeps to the multiplier" : k == 1 ? "Weft fills to the refresh" : k == 3 ? "Weft adapts its multiplier to the refresh" : "Weft fills to half the refresh") :
+                fila == 6 ? (k == 2 ? "Weft presents in FIFO, just in time" : k == 1 ? "Weft presents in Mailbox" : "Weft presents in FIFO") : fila == 1 ? (k == 2 ? "model Automatic (Weft)" : k == 1 ? "model Weft" : "model MAKO FG") :
                 fila == 4 ? "resolucion final del reescalado" : fila == 3 ? (k == 1 ? "reescalado encendido" : "reescalado apagado") : fila == 0 ? (k == 1 ? "encendida" : "apagada") : (k == 0 ? std::string("x0") : "x" + std::to_string(k + 1)).c_str(),
                 bien ? "" : (" · no se pudo guardar: " + err).c_str());
     std::fflush(stdout);
@@ -2181,7 +2244,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
       const bool lossless = theirs.existe ? theirs.modelo == "lossless-scaling" : !g.generador;
       fila = 1, k = lossless && g.lsfg ? 0 : g.generador ? 1 : g.lsfg ? 0 : -1;
       if (k < 0) {   /* nothing to generate with yet: Weft is left, and the game's section offers to install MAKO FG */
-        weftprofile::Game w = weftprofile::of(g.exe);
+        weftprofile::Game w = weftprofile::of(g.exe, g_screenKey);
         w.selected = false;
         if (!weftprofile::store(g.exe, w)) g.aviso = idioma::trf("no se pudo guardar: {}", {weftprofile::path()});
         else g.aviso.clear();
@@ -2201,7 +2264,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
      FG leaves MAKO's generation as Weft's was (on or off) and goes on below, where the model is written as always */
   bool weftLeft = false, weftWasOn = false;
   if ((fila == 1 && k == 2) || g.modelo == 2) {
-    weftprofile::Game w = weftprofile::of(g.exe);
+    weftprofile::Game w = weftprofile::of(g.exe, g_screenKey);
     std::string said, logged;
     if (fila == 1 && k == 2) {
       if (g.modelo == 2) return;
@@ -2220,13 +2283,13 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
       w.multiplier = k + 1, w.on = true;
       said = logged = "x" + std::to_string(k + 1);
     } else if (fila == 6 && k <= 2) {
-      w.mailbox = k == 1, w.justInTime = k == 2;
+      w.mailbox = k == 1, w.justInTime = k == 2, w.presentDefault = false;   /* (3.0.12) a choice now */
       said = k == 2 ? idioma::tr("Justo a tiempo") : k == 1 ? "Mailbox" : "FIFO";
       logged = k == 2 ? "FIFO, just in time" : k == 1 ? "Mailbox" : "FIFO";
-    } else if (fila == 3 && k <= 2) {   /* what its output keeps to: the multiplier, the screen's refresh or half of it */
+    } else if (fila == 3 && k <= 3) {   /* what its output keeps to: the multiplier, the screen's refresh or half of it; (3.0.12) adaptive */
       w.target = k;
-      said = idioma::tr(k == 0 ? "Multiplicador" : "Refresco") + std::string(k == 2 ? " / 2" : "");
-      logged = k == 0 ? "keeps to the multiplier" : k == 1 ? "fills to the refresh" : "fills to half the refresh";
+      said = k == 3 ? idioma::tr("Adaptativo") : idioma::tr(k == 0 ? "Multiplicador" : "Refresco") + std::string(k == 2 ? " / 2" : "");
+      logged = k == 0 ? "keeps to the multiplier" : k == 1 ? "fills to the refresh" : k == 3 ? "adapts its multiplier to the refresh" : "fills to half the refresh";
     } else {
       return;
     }
@@ -3026,7 +3089,7 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
       if (again) break;
       const int direction = e.button == pad::RB ? 1 : -1;
       if (st.fg.video) {   /* (2.7.5) as PgUp/PgDn: x2 to x6 (x4 with MAKO FG); off, on at the multiplier kept */
-        const int most = st.fg.videoModelo == 1 ? fgpacing::kWeftMost : 4;
+        const int most = st.fg.videoModelo != 0 ? fgpacing::kWeftMost : 4;
         const int next = st.fg.videoPuesta ? std::clamp(st.fg.videoMult + direction, 2, most) : std::clamp(st.fg.videoMult, 2, most);
         if (next != st.fg.videoMult || !st.fg.videoPuesta) aplicarFg(ui, 2, next - 1);
       } else if ((st.fg.mako || st.fg.modelo == 2) && !st.fg.exe.empty()) {   /* (2.7.5) and with Weft: up to x6 */
@@ -4669,6 +4732,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      monitor hangs from, which only shows it. Decided here, when the viewer starts: it cannot change cards later */
   const std::string offloadOutput = opts.output.empty() ? rig.output : opts.output;
   const std::string offloadKey = pantallas::keyOf(offloadOutput);
+  g_screenKey = offloadKey;   /* (3.0.12) the frame generation's defaults of this monitor (fg_defaults.h) */
   const std::string displayCard = pciMonitor;   /* the monitor's card (the compositor's, without 3D: see above) */
   {
     const std::vector<offload::Card> cards = integ::offloadCards();
@@ -4761,6 +4825,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   /* (2.6.17) on a CRT (a screen under 100 Hz, or a 4:3 one) Weft fills to the refresh, always: a frame for each refresh, made
      for its moment, and no multiplier (fg_pacing.h, Filler). Rodolfo: «eso siempre en CRT» */
   bool fgFill = false;
+  bool fgAdaptive = false;   /* (3.0.12) Weft's «Adaptativo» target (fg_pacing.h, Adaptive), and how it presents for it */
+  int fgAdaptivePresent = 0;
   int fgEvery = 1;   /* filling: a frame for each refresh, or for one in two (the target chosen on a screen that is not a CRT) */
   /* a new real frame (the one that just entered the lattice), to MAKO FG or to Weft */
   /* (2.7.5) THE NEURAL PASS (neural_stage.h), first of all on a frame that has just arrived: what it makes takes the source's
@@ -4817,6 +4883,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     const std::vector<float> made = wv.hazPuesto() && byItself && wv.hazDrive().made ? haz::madeTimes(wv.hazDrive().into, wv.hazDrive().each) : std::vector<float>();
     /* (2.7.5) over a video, a frame that is the same picture as the one before is not a real frame (fgvideo.h) */
     fgVideo.watchRepeats(!fgOverGame && !wv.hazEncendido());
+    /* (3.0.12) the adaptive target: the multiplier is its ceiling, the screen's refresh its target. Just in time is FIFO's pace */
+    if (bien && fgEngine == FgVideo::Engine::Weft)
+      fgVideo.adaptive(fgAdaptive && !fgFill, g_hzPanel, g_hzPanel, fgAdaptivePresent == 1 ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo);
     if (bien) bien = fgVideo.nuevoReal(*real, glfwGetTime(), &efg, made.empty() ? nullptr : &made, capture);
     if (!bien) {
       fgVideoRoto = true;
@@ -9032,20 +9101,25 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         const auto vm = sc.find("fg_video_modelo"), vp = sc.find("fg_video_presentacion");
         const auto vo = sc.find("fg_video_objetivo");
         fgpacing::RouteInput asked;
-        asked.video.on = activa, asked.video.multiplier = m, asked.video.weft = vm != sc.end() && vm->second == "weft";
-        asked.video.mailbox = vp != sc.end() && vp->second == "mailbox", asked.video.justInTime = vp != sc.end() && vp->second == "justo";
-        asked.video.target = vo == sc.end() ? 0 : vo->second == "refresco" ? 1 : vo->second == "mitad" ? 2 : 0;
+        /* (3.0.12) «Automático» (or nothing said) is Weft; MAKO FG's host only when chosen. How it presents and what its output
+           keeps to are the videos' default of this monitor (fg_defaults.h), or serve.conf's of before 3.0.12 */
+        asked.video.on = activa, asked.video.multiplier = m, asked.video.weft = vm == sc.end() || vm->second != "mako";
+        asked.video.mailbox = vp != sc.end() && vp->second == "mailbox", asked.video.justInTime = vp == sc.end() || vp->second == "justo";
+        asked.video.presentByDefault = vp == sc.end();   /* (3.0.12) nothing said: just in time, the first time's (fg_defaults.h) */
+        asked.video.target = vo == sc.end() ? 0 : vo->second == "refresco" ? 1 : vo->second == "mitad" ? 2 : vo->second == "adaptativo" ? 3 : 0;
+        if (const fgdefaults::Scope vd = fgdefaults::of(true, g_screenKey); vd.screenOwn)
+          asked.video.mailbox = vd.present == 1, asked.video.justInTime = vd.present == 2, asked.video.target = vd.target, asked.video.presentByDefault = false;
         asked.notGame = seguroNoJuego(ui), asked.movie = ui.peli;
         {
           Hud::State::Fg &fgV = ui.hud.state().fg;
-          const int model = asked.video.weft ? 1 : 0;
+          const int model = !asked.video.weft ? 0 : vm == sc.end() || vm->second == "auto" ? 2 : 1;
           if (fgV.videoModelo != model || fgV.videoMailbox != asked.video.mailbox || fgV.videoJit != asked.video.justInTime || fgV.videoObjetivo != asked.video.target)
             fgV.videoModelo = model, fgV.videoMailbox = asked.video.mailbox, fgV.videoJit = asked.video.justInTime, fgV.videoObjetivo = asked.video.target, ui.inputChanged = true;
         }
         if ((asked.overGame = sobreJuego(ui))) {
-          const weftprofile::Game w = weftprofile::of(ui.hud.state().fg.exe);
+          const weftprofile::Game w = weftprofile::of(ui.hud.state().fg.exe, g_screenKey);
           asked.game.weft = w.selected, asked.game.on = w.on, asked.game.multiplier = w.multiplier, asked.game.mailbox = w.mailbox, asked.game.justInTime = w.justInTime,
-          asked.game.target = w.target;
+          asked.game.target = w.target, asked.game.presentByDefault = w.presentDefault;
         }
         /* (2.6.17) a CRT gets its frames filled to the refresh, whatever the multiplier chosen; ShaderBeam, which draws a CRT on
            another kind of screen, keeps its own places. And on the other screens, if it was chosen as what the output keeps to:
@@ -9076,6 +9150,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         const int quiere = routed.multiplier, every = routed.every;
         const FgVideo::Engine engine = routed.weft ? FgVideo::Engine::Weft : FgVideo::Engine::Mako;
         const bool overGame = routed.overGame, fill = routed.fill, jit = routed.present == 2, mailbox = routed.present == 1;
+        if (routed.adaptive != fgAdaptive) {
+          std::printf("[weft] %s\n", routed.adaptive ? ("adaptive: the multiplier picked per moment to reach " + std::to_string((int)std::lround(g_hzPanel)) + " Hz, up to x" +
+                                                          std::to_string(routed.multiplier)).c_str()
+                                                     : "adaptive: off, the multiplier chosen");
+          std::fflush(stdout);
+        }
+        fgAdaptive = routed.adaptive, fgAdaptivePresent = routed.present;
         if (Hud::State::Fg &fgV = ui.hud.state().fg; fgV.fillRefresh != fgpacing::fillsToRefresh(W, H, g_hzPanel))
           fgV.fillRefresh = !fgV.fillRefresh, ui.inputChanged = true;
         /* (2.6.20) Offload, «Weft» (offload.h): its analysis on the card opposite to the one that draws what is under the
@@ -9167,7 +9248,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const int misses = inTime ? (int)fgJit.misses : 0;
           const bool moved = live != fgV.weftLive || inTime != fgV.weftJit || std::fabs(real - fgV.weftReal) > 0.4f || std::fabs(made - fgV.weftMade) > 0.4f ||
                              std::fabs(cost - fgV.weftCost) > 0.04f || std::fabs(margin - fgV.weftMargin) > 0.04f || misses != fgV.weftMisses;
-          if (moved) {
+          /* (3.0.12) the generated frames' share, and the adaptive target's multiplier now */
+          const float share = live ? (float)fgVideo.generatedShare() : -1.0f;
+          const int adaptiveMult = live && fgVideo.adaptiveOn() ? fgVideo.adaptiveMultiplier() : 0;
+          const bool movedShare = std::fabs(share - fgV.weftShare) > 0.02f || adaptiveMult != fgV.weftAdaptiveMult;
+          fgV.weftShare = share, fgV.weftAdaptiveMult = adaptiveMult;
+          if (moved || movedShare) {
             fgV.weftLive = live, fgV.weftJit = inTime, fgV.weftReal = real, fgV.weftMade = made, fgV.weftCost = cost, fgV.weftMargin = margin, fgV.weftMisses = misses;
             if (fgV.modelo == 2 || fgV.video) ui.inputChanged = ui.inputChanged || ui.hud.state().menuFg;
           }
