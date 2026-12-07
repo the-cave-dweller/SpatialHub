@@ -2152,7 +2152,11 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     struct Tesela { std::string num, rot; bool acento; };
     std::vector<Tesela> ts;
     ts.push_back({nP, "fps", true});
-    if (generando) ts.push_back({nR, idioma::tr(deVideo ? "Vídeo" : "Reales"), false}), ts.push_back({nG, idioma::tr("Generados"), false});
+    /* (3.0.12) and the generated frames' share of what is shown (lsfg-vk-experimental's policy matrix reports it: the more of them,
+       the more any artifact is on screen) */
+    const int shareNow = (int)std::lround(100.0f * cGenerados / std::max(1.0f, cReales + cGenerados));
+    if (generando)
+      ts.push_back({nR, idioma::tr(deVideo ? "Vídeo" : "Reales"), false}), ts.push_back({nG, idioma::trf("Generados · {} %", {std::to_string(shareNow)}), false});
     else if (dlss) ts.push_back({nc, idioma::tr("Capa"), false});
     const float tamN2 = 15.0f, tamR2 = 11.0f, tAlto = 32.0f, margen = 12.0f, entre = 8.0f;
     std::vector<float> anchos;
@@ -2464,18 +2468,28 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const bool closed = !fgMenuShown();   /* (1.98) its size is worked out the same: the edge's notice is as tall as it */
   const int font = fuente_;
   fuente_ = hayBarlow_ ? 1 : 0;
-  const State::Fg &g = st_.fg;
+  /* (3.0.12) with «Juegos (por defecto)» chosen as the scope, the rows show and edit the games' default (fg_defaults.h) */
+  State::Fg g = st_.fg;
+  const bool defaultsScope = !g.video && !g.exe.empty() && g.scope == 1;
+  if (defaultsScope) {
+    g.modelo = g.defModel <= 1 ? 2 : g.defModel == 3 ? 0 : 1, g.puesta = g.defOn, g.multiplicador = g.defMult, g.mailbox = g.defPresent == 1, g.jit = g.defPresent == 2,
+    g.objetivo = g.defTarget, g.blocked = 0, g.weftLive = false, g.weftJit = false;
+  }
   /* (v1.18) over a video: the videos' generation, which is the viewer's and not MAKO's */
   const bool deVideo = g.video;
   /* (2.6.17) Weft (weft.h) generates in the viewer, with or without MAKO: a game's menu no longer needs MAKO to come out */
-  const bool weft = deVideo ? g.videoModelo == 1 : g.modelo == 2;
-  const std::string weftName = std::string("Weft (") + idioma::tr("prueba") + ")";
+  const bool weft = deVideo ? g.videoModelo != 0 : g.modelo == 2;
+  /* (3.0.12) the models by their full names (Rodolfo: «dales también el nombre completo entre paréntesis»): the short one on the
+     button, the full one on its second line and in its help */
+  const std::string weftName = "Weft", weftFull = idioma::tr("generación de cuadros de SpatialHub");
+  const std::string makoFull = idioma::tr("generación de cuadros de MAKO Renderer"), lsfgFull = "Lossless Scaling Frame Generation";
   /* on a CRT Weft fills to the refresh, always: the multiplier does not apply and Mailbox is not for it */
   /* (3.0.6) with ShaderBeam on Weft does not fill at all, CRT or not (fgpacing::route: `fill ... && !in.beam`): the multiplier
      is what it uses, and the menu says so instead of «fijo en un CRT» */
   const bool crtFills = g.fillRefresh && !g.beamOn;
-  const int weftTarget = !weft ? 0 : crtFills ? 1 : std::max(0, std::min(2, deVideo ? g.videoObjetivo : g.objetivo));
-  const bool weftFills = weft && !g.beamOn && (crtFills || weftTarget != 0);
+  /* (3.0.12) 3: «Adaptativo» (fg_pacing.h, Adaptive), which keeps the batches: it does not fill */
+  const int weftTarget = !weft ? 0 : crtFills ? 1 : std::max(0, std::min(3, deVideo ? g.videoObjetivo : g.objetivo));
+  const bool weftFills = weft && !g.beamOn && (crtFills || weftTarget == 1 || weftTarget == 2);
   const bool vale = deVideo || !g.exe.empty();
   /* MAKO's or Lossless Scaling's generation cannot be turned on in this game as it runs (it was launched without MAKO, or
      through gamescope's WSI layer): what is chosen in its section is kept for the next launch */
@@ -2500,14 +2514,16 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
                 : idioma::tr("El visor no espera al refresco y enseña siempre el cuadro más reciente: menos latencia, pero puede saltarse un cuadro generado si dos llegan juntos. Si la pantalla no lo ofrece, se usa FIFO."),
       idioma::tr("FIFO, pero el visor espera hasta el último momento seguro antes de cada refresco para tomar el cuadro más reciente y la posición de la cabeza: un cuadro por refresco con menos latencia. Si el margen se queda corto se repite un refresco, y entonces lo amplía solo.")};
   /* (2.6.17) and the rest of what there is to choose, said too */
-  const std::string lsfgHelp = idioma::tr("Lossless Scaling, dentro del juego con la capa de MAKO: hace falta tenerlo en Steam. Solo en Linux.");
-  const std::string makoHelp = idioma::tr("El modelo de MAKO, dentro del juego con su capa; en los vídeos, con su programa aparte. Solo en Linux.");
-  const std::string weftHelp = idioma::tr("El generador propio del visor: trabaja con lo capturado, sin meter nada en el juego, y es el que podrá ir en Windows. En prueba.");
+  const std::string lsfgHelp = idioma::tr("LSFG (Lossless Scaling Frame Generation), dentro del juego con la capa de MAKO: hace falta tener Lossless Scaling en Steam. Solo en Linux.");
+  const std::string makoHelp = idioma::tr("MAKO FG (generación de cuadros de MAKO Renderer), dentro del juego con su capa; en los vídeos, con su programa aparte. Solo en Linux.");
+  const std::string weftHelp = idioma::tr("Weft (generación de cuadros de SpatialHub), la recomendada: el generador propio del visor. Trabaja con lo capturado, sin meter nada en el juego, y es el que podrá ir en Windows.");
+  const std::string autoHelp = idioma::tr("Automático elige el generador por ti: hoy es Weft (generación de cuadros de SpatialHub). Es lo predeterminado.");
   const std::string multHelp = idioma::tr("x2 genera un cuadro entre cada dos de verdad; x3, dos; x4, tres. Más multiplicador, más cuadros inventados entre los de verdad.");
   const std::vector<std::string> paceHelp = {
       idioma::tr("Tantos cuadros por cada cuadro de verdad (x2 a x4), repartidos en su intervalo."),
       idioma::tr("Un cuadro para cada refresco de la pantalla, hecho para ese instante, venga el juego al ritmo que venga. Va algo más de un cuadro del juego por detrás."),
-      idioma::tr("Lo mismo para uno de cada dos refrescos: la mitad del ritmo de la pantalla.")};
+      idioma::tr("Lo mismo para uno de cada dos refrescos: la mitad del ritmo de la pantalla."),
+      idioma::tr("Adaptativo: el multiplicador se elige en cada momento para llegar al refresco de la pantalla, como mucho el elegido. Si el juego ya pasa del refresco, solo cuadros de verdad; tras un tirón o un menú vuelve con calma.")};
   const std::vector<std::string> makoPresentHelp = {
       idioma::tr("MAKO presenta en orden, un cuadro por refresco, pida lo que pida el juego: lo más fluido. Vale al volver a abrir el juego."),
       idioma::tr("MAKO presenta el cuadro más reciente sin esperar al refresco: menos latencia, y puede saltarse cuadros. Vale al volver a abrir el juego.")};
@@ -2519,6 +2535,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       crtFills ? idioma::tr("No aplica en esta pantalla (un CRT): Weft rellena siempre hasta su refresco, y cada refresco tiene su cuadro venga el juego al ritmo que venga.")
                     : idioma::tr("No aplica con el ritmo «Refresco»: Weft hace un cuadro para cada refresco (o para uno de cada dos), no tantos por cada cuadro de verdad.");
   const std::string crtPaceHelp = idioma::tr("En un CRT el ritmo es siempre su refresco: un refresco sin cuadro nuevo se ve como un tirón.");
+  const std::string scopeHelp = idioma::tr("Este juego: lo elegido aquí vale solo para él («propio»). Juegos (por defecto): lo que siguen los juegos sin elección propia, en vivo.");
   const std::string weftOnHelp = idioma::tr("Weft genera en el visor desde ya: no hace falta volver a abrir el juego ni nada dentro de él.");
   const std::string whenRelaunch = idioma::tr("al volver a abrir el juego"), notApplied = idioma::tr("no aplica");
   /* (v1.18) without a card row: MAKO does not generate on one other than the game's («Cross-GPU Frame Generation is
@@ -2542,7 +2559,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
      refresh then, so the ones above it look the same and cost the same */
   int fillsAt = 0;   /* the least multiplier whose frames already reach the refresh; the ones above it look the same */
   const bool weftMailbox = !beamFifo && (deVideo ? g.videoMailbox && !g.videoJit : g.mailbox && !g.jit);   /* it goes past the refresh there */
-  if (weft && !weftFills && !weftMailbox && g.weftLive && g.weftReal > 1.0f && g.hzPantalla > 1.0f)
+  if (weft && !weftFills && !weftMailbox && weftTarget != 3 && g.weftLive && g.weftReal > 1.0f && g.hzPantalla > 1.0f)   /* (3.0.12) adaptive is never capped */
     for (int m = 2; m <= fgpacing::kWeftMost && !fillsAt; m++)
       if (fgpacing::capped(g.weftReal, m, g.hzPantalla, false)) fillsAt = m;
   const std::string multTag = fillsAt >= 2 && fillsAt < fgpacing::kWeftMost ? idioma::trf("x{} ya llena la pantalla", {std::to_string(fillsAt)}) : std::string();
@@ -2566,8 +2583,8 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     row.power = true, row.on = on;
     filas.push_back(row);   /* first: on or off, then how it presents and keeps time */
     filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, beamFifo && present == 1 ? 0 : present, weftPresentHelp, {}, {}, presentTag, 2});
-    filas.push_back({paceRow, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2"}, weftTarget,
-                     crtFills ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp} : weftPaceHelp, {}, {},
+    filas.push_back({paceRow, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2", idioma::tr("Adaptativo")}, weftTarget,
+                     crtFills ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp, crtPaceHelp} : weftPaceHelp, {}, {},
                      crtFills ? idioma::tr("fijo en un CRT") : g.beamOn ? idioma::tr("no aplica con ShaderBeam") : "", 2});   /* (3.0.6) as fgpacing::route */
   };
   /* MAKO's (in the game, and MAKO FG's host for videos): up to x4; x5 and x6 are there in grey, with why */
@@ -2582,7 +2599,10 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   };
   if (deVideo) {
     /* (2.6.17) who generates: MAKO FG (its host) or Weft; and, with Weft, how the viewer presents */
-    filas.push_back({1, idioma::tr("Modelo"), {"MAKO FG", weftName}, g.videoModelo == 1 ? 1 : 0, {makoHelp, weftHelp}});
+    /* (3.0.12) Automático (Weft) first and the default, then Weft, then MAKO FG's host; the codes stay aplicarFg's (0 MAKO, 1 Weft, 2 auto) */
+    filas.push_back({-1, idioma::tr("VÍDEOS (POR DEFECTO)"), {}, -1, {}, {}, {}, idioma::tr("todos los vídeos"), 0});
+    filas.push_back({1, idioma::tr("Modelo"), {std::string(idioma::tr("Automático")) + " (Weft)", weftName, "MAKO FG"}, g.videoModelo == 2 ? 0 : g.videoModelo == 1 ? 1 : 2,
+                     {autoHelp, weftHelp, makoHelp}, {2, 1, 0}, {idioma::tr("recomendado"), weftFull, makoFull}});
     if (weft) weftRows(5, g.videoJit ? 2 : g.videoMailbox && !weftFills ? 1 : 0, g.videoMult, g.videoPuesta, {});
     else if (generates) makoMult(g.videoPuesta, g.videoMult, 0);
     /* (v1.18) and its upscaling (reescala.h; Rodolfo: «si se puede que tambien se puedan reescalar los videos desde
@@ -2592,14 +2612,25 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
        aqui tambien en los videos»): the Reescalado tab's. In grey without the upscaling: (v1.69) always there, because a row that
        comes out would move what is under the mouse */
     filas.push_back({4, idioma::tr("Resolución final"), {idioma::tr("Pantalla"), "1080p", "1440p", "4K", "6K", "8K"}, g.reescalaFinal});
+  } else if (vale && defaultsScope) {
+    /* (3.0.12) the games' default (fg_defaults.h): its model, and the chosen one's rows, as the game's below */
+    filas.push_back({kFgScope, idioma::tr("Ajustes de"), {idioma::tr("Este juego"), idioma::tr("Juegos (por defecto)")}, 1, {scopeHelp, scopeHelp}, {}, {}, "", 2});
+    filas.push_back({kFgDefaultModel, idioma::tr("Modelo por defecto"), {std::string(idioma::tr("Automático")) + " (Weft)", weftName, "MAKO FG", "LSFG"}, g.defModel,
+                     {autoHelp, weftHelp, makoHelp, lsfgHelp}, {}, {idioma::tr("recomendado"), weftFull, makoFull, lsfgFull}, idioma::tr("en vivo"), 2});
+    if (weft) weftRows(3, g.jit ? 2 : g.mailbox && !weftFills ? 1 : 0, g.multiplicador, g.puesta, {});
+    else makoMult(g.puesta, g.multiplicador, 1);
   } else if (vale) {
+    /* (3.0.12) whose settings these are: this game's, or the games' default */
+    filas.push_back({kFgScope, idioma::tr("Ajustes de"), {idioma::tr("Este juego"), idioma::tr("Juegos (por defecto)")}, 0, {scopeHelp, scopeHelp}, {}, {},
+                     g.propio ? idioma::tr("propio") : idioma::tr("sigue al por defecto"), 2});
+    if (g.propio) filas.push_back({kFgBackToDefault, "", {idioma::tr("Volver al por defecto")}, -1, {idioma::tr("Este juego deja lo suyo y sigue a «Juegos (por defecto)».")}, {}, {}, "", 2});
     /* (2.6.17) where: the viewer, live; or the game, as the launch allows */
     filas.push_back({kFgWhere, idioma::tr("Dónde se generan los cuadros"), {std::string(idioma::tr("En el visor")) + " · Weft", std::string(idioma::tr("En el juego")) + " · MAKO FG / LSFG"}, weft ? 0 : g.mako ? 1 : -1,
                      {weftHelp + " " + idioma::tr("Se enciende y se apaga en vivo, se haya abierto el juego como se haya abierto."),
                       std::string(idioma::tr("MAKO FG o Lossless Scaling generan dentro del juego, con la capa de MAKO. MAKO solo entra al abrir el juego y nunca va con la capa de gamescope: dentro de gamescope, el juego presenta entonces por Xwayland.")) +
                           (g.mako && g.blocked != 0 ? " " + relaunchHelp : std::string())},
                      {},
-                     {idioma::tr("en vivo, sin tocar el juego"),
+                     {idioma::tr("recomendado · en vivo, sin tocar el juego"),
                       !g.mako ? idioma::tr("hace falta MAKO, que no está instalado") : g.blocked != 0 ? idioma::tr("se aplica al volver a abrir el juego") : idioma::tr("en vivo: MAKO ya está en este juego")}});
     if (weft) {
       filas.push_back({-1, std::string(idioma::tr("EN EL VISOR")) + " · WEFT", {}, -1, {}, {}, {}, idioma::tr("en vivo"), 0});
@@ -2634,6 +2665,8 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   auto disponible = [&](const Fila &f, size_t k) {
     const int id = f.id, code = codeOf(f, k);
     if (id == kFgWhere) return code == 0 || g.mako;
+    if (id == kFgScope || id == kFgBackToDefault) return true;   /* (3.0.12) */
+    if (id == kFgDefaultModel) return code <= 1 || (g.mako && (code == 2 ? g.generador : g.lsfg));
     if (id == 2 && code == 0) return true;                                /* (2.7.5) the power button, always */
     if (weft && id == 2) return !weftFills;                               /* «no aplica» */
     if (!weft && id == 2) return code <= 3;                               /* (2.7.5) MAKO: up to x4 */
@@ -2641,7 +2674,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     if (id == 6 && code == 1 && weftFills) return false;   /* (2.6.17) a CRT, and filling to the refresh: FIFO, plain or just in time */
     /* (2.7.x) ShaderBeam over several refreshes per CRT frame: FIFO. (3.0.6) The pair is option_conflicts.h's */
     if (id == 6 && code == 1 && !optconflict::check(optconflict::State().set(optconflict::kBeamMultiRefresh, beamFifo), optconflict::kWeftMailbox).allowed) return false;
-    if (deVideo) return id == 1 ? code == 1 || g.generador : id != 4 || g.reescala;
+    if (deVideo) return id == 1 ? code != 0 || g.generador : id != 4 || g.reescala;
     return id != 1 || (g.mako && (code == 0 ? g.lsfg : g.generador));
   };
   /* the line below the rows: with a game, what was adjusted by itself; with a video, what its upscaling does */
@@ -2655,16 +2688,18 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   auto heightOf = [&](const Fila &f) { return f.notes.empty() ? buttonH : tallH; };
   auto tall = [&](const Fila &f) { return f.id < 0 ? sectionH : labelH + (heightOf(f) + gap) * (float)rowsOf(f) - gap + 6.0f + after; };
   /* (2.6.17) Weft at work, in three figures: what comes, what it makes and what each one costs */
-  const bool tiles = weft && vale;
-  const float tileH = 46.0f, tilesTall = labelH + tileH + (g.weftJit ? line + 2.0f : 0.0f) + after;
+  const bool tiles = weft && vale && !defaultsScope;   /* (3.0.12) the default has no figures of its own */
+  const float tileH = 46.0f, tilesTall = labelH + tileH + (g.weftJit ? line + 2.0f : 0.0f) + (g.weftLive && g.weftShare >= 0.0f ? line + 2.0f : 0.0f) + after;
   /* (v1.18) without MAKO FG, its button below the options (Rodolfo: «offer an install button»): it downloads and installs
      it without root (see mako.h); while downloading, the same button is the progress bar */
   const bool botonInstalar = !deVideo && !weft && g.mako && (!g.generador || g.instalando);
   std::string pie = g.aviso;
+  if (pie.empty() && defaultsScope) pie = scopeHelp;   /* (3.0.12) */
   if (pie.empty() && !deVideo && vale && !weft && g.mako && g.launchNeuralForge && g.enGamescope)
     pie = idioma::tr("Con Neural Forge, generar en el juego obliga a presentar por Xwayland, donde su captura se midió a 2–3 cuadros por segundo en un juego. Weft genera en el visor y deja al juego en la capa de gamescope.");
   if (pie.empty() && deferred) pie = relaunchHelp;
-  if (pie.empty() && weft && !g.fillRefresh && !g.beamOn && weftTarget != 0)
+  if (pie.empty() && weft && !g.fillRefresh && !g.beamOn && weftTarget == 3) pie = paceHelp[3];   /* (3.0.12) */
+  if (pie.empty() && weft && !g.fillRefresh && !g.beamOn && weftTarget != 0 && weftTarget != 3)
     pie = idioma::tr("Ritmo «Refresco»: Weft hace un cuadro para cada refresco de la pantalla (o para uno de cada dos), en su instante exacto, sea cual sea el ritmo del juego o del vídeo. La sincronización adaptativa sigue apagada, como en todo el 3D.");
   if (pie.empty() && weftFills)
     pie = std::string(idioma::tr("En esta pantalla (un CRT) Weft rellena hasta su refresco: cada refresco tiene su cuadro, el de verdad si le toca y si no uno generado para ese instante. No hay multiplicador que elegir.")) + " " +
@@ -2879,6 +2914,14 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       y += 4.0f;
       textoCabe(std::string(idioma::tr("Justo a tiempo")) + ": " + idioma::trf("margen {} ms, {} refrescos repetidos", {margin, std::to_string(g.weftMisses)}), x0 + pad, y, 11.0f, inner, lit[0], lit[1], lit[2],
                 g.weftLive ? 0.95f : 0.45f);
+      y += line - 2.0f;
+    }
+    if (g.weftLive && g.weftShare >= 0.0f) {   /* (3.0.12) how much of what is shown is generated, and the adaptive target's multiplier */
+      y += 4.0f;
+      std::string said = idioma::trf("{} % de lo mostrado es generado", {std::to_string((int)std::lround(g.weftShare * 100.0f))});
+      if (g.weftAdaptiveMult > 0)
+        said += " · " + (g.weftAdaptiveMult <= 1 ? std::string(idioma::tr("adaptativo: solo de verdad")) : idioma::trf("adaptativo: x{}", {std::to_string(g.weftAdaptiveMult)}));
+      textoCabe(said, x0 + pad, y, 11.0f, inner, lit[0], lit[1], lit[2], 0.95f);
       y += line - 2.0f;
     }
     y += after;

@@ -13,12 +13,12 @@
 
 namespace optconflict {
 
-/* the frame generation of the game with this executable: Weft as its model (only a written line: without one MAKO already
-   rules where it generates, weftprofile::rules) and MAKO's profile */
+/* the frame generation of the game with this executable: Weft as its model ((3.0.12) a written line, or the games' default when it
+   has none: weftprofile::rules) and MAKO's profile */
 inline void addFrameGeneration(State &s, const std::string &exe) {
   if (exe.empty()) return;
   const weftprofile::Game w = weftprofile::of(exe);
-  const bool weft = w.stored && w.selected;
+  const bool weft = weftprofile::rules(w);
   s.set(kWeftModel, weft);
   s.set(kWeftMailbox, weft && w.mailbox && !w.justInTime);
   if (!mako::instalado()) return;

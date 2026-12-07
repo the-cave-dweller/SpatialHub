@@ -39,6 +39,7 @@
 #include "stores.h"   /* (1.98) `spatialhub stores` */
 #include "accounts.h"
 #include "fg_memory.h"
+#include "weft_migration.h"
 #include "game_copies.h"
 #include "report_capture.h"   /* (3.0.14) the game capture of a bug report */
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
@@ -175,7 +176,10 @@ Usage: spatialhub COMMAND [OPTIONS]
   rollback [N]                   List saved versions or restore version N
   uninstall                       Remove the program and keep user settings
   mako [status|install-layer|install|remove|uninstall]
-                                  Manage MAKO frame generation; uninstall removes MAKO itself
+                                  Manage MAKO FG (MAKO Renderer's frame generation) and LSFG
+                                  (Lossless Scaling Frame Generation) through MAKO; uninstall
+                                  removes MAKO itself. Weft (SpatialHub's own frame generation)
+                                  is built in and is every game's default ("Automatic")
   plugin [list|enable ID|disable ID|remove ID [--settings]|essentials|path]
                                   List and manage plugins and the models a new user needs
 
@@ -2719,8 +2723,8 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   /* (2.6.17) with Weft as this game's model (weft_profile.h) the frames are generated in the viewer, and MAKO does not go into
      the game at all, not even asleep in x0: what MAKO's layer does to a game's swapchain under gamescope (its clash with
      gamescope's WSI layer and with explicit sync) cannot happen where it is not loaded */
-  /* (2.7.5) a game with no Weft line of its own gets Weft in x0, unless MAKO was left generating in it (weft_profile.h, rules) */
-  const bool weftGame = weftprofile::makoStaysOut(exeFg, mako::instalado() && !appid.empty() && fgmem::choiceOf(exeFg) == 1);
+  /* (2.7.5) a game with no Weft line of its own gets Weft in x0; (3.0.12) or the games' default model (fg_defaults.h) */
+  const bool weftGame = weftprofile::makoStaysOut(exeFg);
   /* (2.6.17) ONE decision for everything below (launch_decision.h, the one the Steam line is made with): whether MAKO goes in,
      generating or asleep, and which way the game presents inside gamescope. With what is in effect NOW, as the line is only
      written with Steam closed: who generates this game's frames as it was left (Weft's choice; MAKO's, fg_memory.h, which is
@@ -6126,6 +6130,17 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (caso == 17 || caso == 18)   /* (2.7.5) 18 = the same, generation off (its power button in red, x4 kept) */
       g.video = true, g.videoPuesta = true, g.videoMult = 2, g.videoModelo = 1, g.exe.clear(), g.reescala = false, g.weftLive = true, g.weftReal = 24.0f, g.weftMade = 24.0f, g.weftCost = 1.8f;
     if (caso == 18) g.videoPuesta = false, g.videoMult = 4, g.weftLive = false;
+    /* (3.0.12) 19 = Weft over a game with a line of its own, x4 «Adaptativo» at work (61 % generated, at x3 now); 20 = the same menu
+       on «Juegos (por defecto)»: Automático (Weft), x0, just in time; 21 = over a video, the videos' default «Automático (Weft)» */
+    if (caso >= 19 && caso <= 21) {
+      g.mako = g.generador = g.lsfg = true, g.enJuego = false, g.blocked = 2, g.automatico.clear(), g.instalando = false, g.hzPantalla = 165.0f;
+      g.modelo = 2, g.puesta = true, g.multiplicador = 4, g.jit = true, g.objetivo = 3, g.propio = true;
+      g.weftLive = true, g.weftJit = true, g.weftReal = 55.0f, g.weftMade = 105.0f, g.weftCost = 2.2f, g.weftMargin = 1.9f, g.weftShare = 0.61f, g.weftAdaptiveMult = 3;
+      g.reales = 55.0f, g.generados = 105.0f, g.medida = true, g.enPantalla = 160.0f;
+      g.defModel = 0, g.defOn = false, g.defMult = 2, g.defPresent = 2, g.defTarget = 0;
+      if (caso == 20) g.scope = 1;
+      if (caso == 21) g.video = true, g.exe.clear(), g.videoPuesta = true, g.videoMult = 3, g.videoModelo = 2, g.videoJit = true, g.videoObjetivo = 3, g.reescala = false;
+    }
     if (const char *crt = std::getenv("ODYSSEYVK_HUD_FG_CRT"); crt && crt[0] == '1') g.fillRefresh = true;
   }
   /* (v1.18) ODYSSEYVK_HUD_FG_CUENTA=reales,generados: what MAKO's counter gives in the FPS box */
@@ -10011,6 +10026,22 @@ static int cmdServe(int argc, char **argv) {
       const integ::Resultado r = integ::aplicar(stale, true);
       std::printf("[migrate] launch options with gamescope WSI variables that no longer apply: %d rewritten, %d waiting for Steam to close%s%s\n",
                   r.escritos, r.steamAbierto ? r.pendientes : 0, r.error.empty() ? "" : " · ", r.error.c_str());
+    }
+    /* (3.0.12) every game to Weft, once (weft_migration.h): then their launch lines, which no longer let MAKO in */
+    if (weftmigration::due()) {
+      const weftmigration::Report m = weftmigration::run();
+      std::printf("[migrate] frame generation: %d games moved to Weft (%d of them on at the multiplier MAKO or LSFG had), MAKO's generation "
+                  "off in %d profiles%s; backups in %s%s%s\n",
+                  m.games, m.kept, m.makoOff, m.videos ? ", the videos' engine to Automatic (Weft)" : "", weftmigration::backupDir().c_str(),
+                  m.error.empty() ? "" : " · ", m.error.c_str());
+      for (const std::string &exe : m.exes) std::printf("[migrate]   %s → Weft\n", exe.c_str());
+      if (m.games > 0 || m.makoOff > 0) {
+        std::vector<std::string> ids = idsJuegosSteam();
+        for (const stores::Game &game : stores::games()) ids.push_back(game.id);
+        const integ::Resultado r = integ::aplicar(ids, true);
+        std::printf("[migrate] launch options for Weft: %d rewritten, %d waiting for Steam to close, %d store files written, %d waiting%s%s\n",
+                    r.escritos, r.steamAbierto ? r.pendientes : 0, r.storesWritten, r.storesPending, r.error.empty() ? "" : " · ", r.error.c_str());
+      }
     }
     std::fflush(stdout);
   }
