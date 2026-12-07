@@ -49,6 +49,7 @@
 #include "session.h"
 #include "panel_handoff.h"
 #include "pantallas.h"
+#include "wheel_pulse.h"   /* (3.0.14) the controller wheel's pulse at a game start */
 #include "ajuste.h"
 #include "barra.h"
 #include "mpris.h"
@@ -387,7 +388,10 @@ struct VkUi {
   pad::GameGuide gameGuide;
 #ifdef HAVE_WAYLAND_WM
   GameGuideOverlay gameGuideLayer;
+  WheelPulseOverlay wheelPulse;   /* (3.0.14) wheel_pulse.h */
 #endif
+  double wheelPulseArmed = -1.0;   /* (3.0.14) since when a game is in front, and whether this game start already had its pulse */
+  bool wheelPulseDone = false;
   bool gameGuideInViewer = false;
   bool suavizado = true;     /* the split button sets it smoothed (the program's settings remove it) */
   bool suavizadoAuto = false; /* ...or the separation's meter decides it by itself (v0.88) */
@@ -3175,6 +3179,40 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
       if (!(cover == st.launcherCover)) st.launcherCover = cover, ui.inputChanged = true;
     }
   }
+#ifdef HAVE_WAYLAND_WM
+  /* (3.0.14) the wheel's pulse, once per game start, a moment after the game is in front (wheel_pulse.h): only with a controller, with the
+     central button ours (not Steam's) and nothing of ours open; it goes at the first controller input, and it is not shown over the pill
+     or the FPS box */
+  if (!sobreJuego(ui)) ui.wheelPulseArmed = -1.0, ui.wheelPulseDone = false;
+  else if (ui.wheelPulseArmed < 0.0) ui.wheelPulseArmed = now;
+  if (ui.wheelPulse.playing() && (!evs.empty() || st.pad || panel || !sobreJuego(ui))) ui.wheelPulse.stop();
+  if (!ui.wheelPulseDone && connected && sobreJuego(ui) && !ui.steamGuide && !st.pad && !panel && !diagnostics && !st.compactDepthCard &&
+      now - ui.wheelPulseArmed >= wheelpulse::kDelay) {
+    ui.wheelPulseDone = true;
+    if (wheelpulse::due()) {
+      std::string key = pantallas::keyOf(g_pantallaVisor);
+      if (key.empty()) key = g_pantallaVisor.empty() ? "default" : g_pantallaVisor;
+      padlauncher::Position where;
+      launcherPosition(key, &where);
+      const float k = std::max(0.25f, ui.hud.scale()), W = (float)ui.hud.canvasW(), H = (float)ui.hud.canvasH();
+      const wheelpulse::Box box = wheelpulse::pulseBox(wheelpulse::launcherBox(where.x, where.y, W / k, H / k));
+      float px = 0, py = 0, pw = 0, ph = 0, fx = 0, fy = 0, fw = 0, fh = 0;
+      const bool pill = ui.hud.pillBounds(&px, &py, &pw, &ph), fps = ui.hud.fpsBoxBounds(&fx, &fy, &fw, &fh);
+      const float bx = box.x * k, by = box.y * k, bd = box.d * k;
+      if (box.d > 0.0f && !(pill && wheelpulse::overlaps(bx, by, bd, bd, px, py, pw, ph)) && !(fps && wheelpulse::overlaps(bx, by, bd, bd, fx, fy, fw, fh))) {
+        std::array<float, 3> tone{};
+        ui.hud.cursorAccent(tone.data());
+        ui.wheelPulse.play(g_pantallaVisor, tone, where.x, where.y);
+        if (!entornoOdyssey("ODYSSEYVK_WHEEL_PULSE")) wheelpulse::setShown(wheelpulse::shown() + 1);
+        std::printf("[mando] the wheel's pulse at %.2f,%.2f on %s (game start %d of %d)\n", (double)where.x, (double)where.y, key.c_str(),
+                    wheelpulse::shown(), wheelpulse::kTimes);
+      } else {
+        std::printf("[mando] the wheel's pulse would cover the pill or the FPS box: not shown\n");
+      }
+      std::fflush(stdout);
+    }
+  }
+#endif
   if (panel && ui.padToPanel) ui.padPanelSeen = true;
   const bool starting = ui.padToPanel && !ui.padPanelSeen && now - ui.padToPanelAt < 3.0;
   const std::string backSource = std::exchange(ui.videoBackSource, {});

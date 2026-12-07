@@ -21,6 +21,8 @@
 #include <condition_variable>
 #include <mutex>
 #include <thread>
+#include <atomic>
+#include "wheel_pulse.h"   /* (3.0.14) */
 
 #include "glutil.h"
 #include "vkui.h"
@@ -2928,6 +2930,48 @@ struct GameGuideOverlay::Impl {
     }
   }
 };
+
+struct WheelPulseOverlay::Impl {
+  std::thread worker;
+  std::atomic<bool> stop{false}, running{false};
+  ~Impl() {
+    stop = true;
+    if (worker.joinable()) worker.join();
+  }
+  void run(std::string output, std::array<float, 3> accent, float posX, float posY) {
+    Overlay overlay;
+    overlay.setPantalla(output);
+    if (overlay.open()) {
+      Hud::State &st = overlay.hud().state();
+      st.controllerAccent = accent;
+      st.padLauncher = {};
+      st.padLauncher.visible = true, st.padLauncher.pulse = true, st.padLauncher.posX = posX, st.padLauncher.posY = posY;
+      const auto start = std::chrono::steady_clock::now();
+      overlay.showAsk({}, {});
+      while (!stop && overlay.askVisible()) {
+        const float t = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+        if (t >= wheelpulse::kSeconds) break;
+        st.padLauncher.pulseT = t;
+        overlay.dirty();
+        if (overlay.waitAndDispatch(16) < 0) break;
+      }
+    }
+    running = false;
+  }
+};
+
+WheelPulseOverlay::WheelPulseOverlay() = default;
+WheelPulseOverlay::~WheelPulseOverlay() = default;
+void WheelPulseOverlay::play(const std::string &output, const std::array<float, 3> &accent, float posX, float posY) {
+  if (playing()) return;
+  d = std::make_unique<Impl>();   /* the last one, finished, is joined here */
+  d->running = true;
+  d->worker = std::thread([impl = d.get(), output, accent, posX, posY] { impl->run(output, accent, posX, posY); });
+}
+void WheelPulseOverlay::stop() {
+  if (d) d->stop = true;
+}
+bool WheelPulseOverlay::playing() const { return d && d->running; }
 
 GameGuideOverlay::GameGuideOverlay() = default;
 GameGuideOverlay::~GameGuideOverlay() = default;

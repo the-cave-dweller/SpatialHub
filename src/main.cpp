@@ -6029,6 +6029,9 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (const char *pos = std::getenv("ODYSSEYVK_HUD_PAD_POS"))
       std::sscanf(pos, "%f,%f", &hud.state().padLauncher.posX, &hud.state().padLauncher.posY);
     hud.state().padLauncher.moveHint = std::getenv("ODYSSEYVK_HUD_PAD_ARROWS") != nullptr;
+    /* (3.0.14) ODYSSEYVK_HUD_WHEEL_PULSE=T: not the launcher but its pulse at a game's start, T seconds in (wheel_pulse.h) */
+    if (const char *pulse = std::getenv("ODYSSEYVK_HUD_WHEEL_PULSE"))
+      hud.state().padLauncher.pulse = true, hud.state().padLauncher.pulseT = (float)std::atof(pulse);
     /* ODYSSEYVK_HUD_PAD_STICK=x,y: the aiming stick there (-1..1), and what it chooses as the launcher does */
     if (const char *stick = std::getenv("ODYSSEYVK_HUD_PAD_STICK")) {
       auto &wheel = hud.state().padLauncher;

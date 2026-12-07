@@ -54,6 +54,7 @@ extern char **environ;
 #include "service.h"   /* (v1.95) the service under any init system */
 #include "informe.h"   /* (v1.18) the bug report for GitHub */
 #include "report_capture.h"   /* (3.0.14) and its game capture */
+#include "wheel_pulse.h"   /* (3.0.14) the controller wheel's pulse, its switch in Ajustes */
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
 #include "entorno.h"     /* (2.0) where Full 3D mode can be done */
 #include "pantallas.h"   /* (v1.18) the connected screens and which one does 3D */
@@ -11128,6 +11129,13 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   an.ayuda = idioma::tr("Transiciones suaves al pasar el ratón, cambiar de pestaña o mover un interruptor, y las carátulas que se inclinan hacia el ratón");
   an.valor = v.animaciones;
   pon(an, "animaciones");
+  /* (3.0.14) the controller wheel's pulse at the first game starts (wheel_pulse.h): on while it has starts left; turning it on gives it
+     its three again */
+  Hud::ItemPanel wp;
+  wp.tipo = Hud::ItemPanel::Interruptor, wp.rotulo = idioma::tr("Recordar el menú del mando al abrir un juego");
+  wp.ayuda = idioma::tr("Un pulso donde se abre el círculo del mando, las tres primeras veces que abres un juego con un mando conectado");
+  wp.valor = wheelpulse::shown() < wheelpulse::kTimes;
+  pon(wp, "wheel_pulse");
   /* (v1.72) the panel at rest (attract.h) */
   Hud::ItemPanel cr;
   cr.tipo = Hud::ItemPanel::Opciones, cr.rotulo = idioma::tr("Carátulas al frente sin tocar nada");
@@ -12679,6 +12687,12 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "mando_confirmar") {
     if (sub < 0 || sub > 1 || !fija("mando_confirmar", sub == 1 ? "derecha" : "abajo")) return false;
     if (aviso) *aviso = idioma::tr(sub == 1 ? "B elige y A vuelve atrás" : "A elige y B vuelve atrás");
+    return true;
+  }
+  if (id == "wheel_pulse") {   /* (3.0.14) */
+    const bool on = wheelpulse::shown() < wheelpulse::kTimes;
+    wheelpulse::setShown(on ? wheelpulse::kTimes : 0);
+    if (aviso) *aviso = idioma::tr(on ? "sin el pulso del menú del mando" : "el pulso del menú del mando sale en los tres próximos juegos");
     return true;
   }
   if (id == "animaciones") {

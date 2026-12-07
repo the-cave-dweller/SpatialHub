@@ -1,5 +1,6 @@
 /* vkui.cpp — atlas (fonts + masks), interface layout and mouse handling. */
 #include "vkui.h"
+#include "wheel_pulse.h"   /* (3.0.14) */
 #include "cursor3d.h"   /* (2.0) the hub cursor's outline, for its picture in Ajustes */
 #include "edge_scroll.h"
 #include "games_order.h"
@@ -4448,6 +4449,53 @@ void Hud::cajaAyuda(const std::vector<std::string> &lineas, float x, float y, fl
   text(lineas[k], x + 12.0f, y + 8.0f + 19.0f * (float)k, tam, ink[0], ink[1], ink[2], 0.95f);
 }
 
+/* (3.0.14) the controller wheel's pulse (wheel_pulse.h): at the launcher's centre a small disc with the central button, three soft rings
+   of dots going out of it in the wheel's accent with a glow under them, and one line below. Nothing is clicked here: its layer is passive */
+void Hud::drawWheelPulse(float cx, float cy) {
+  const float t = st_.padLauncher.pulseT, a = wheelpulse::fade(t);
+  const wheelpulse::Box box = wheelpulse::pulseBox({cx - 176.0f, cy - 176.0f, 352.0f});
+  askPanel_ = {box.x, box.y, box.d, box.d + 24.0f};
+  if (a <= 0.003f) return;
+  float accent[3];
+  pillAccent(accent);
+  const float s = 1.0f, core = 30.0f * s, outer = 112.0f * s;
+  const float breathe = 0.5f + 0.5f * std::sin(t * 6.2831853f);
+  /* the glow under the rings, breathing with them */
+  const float glow = core + 26.0f * s + 10.0f * s * breathe;
+  icono({cx - glow, cy - glow, 2.0f * glow, 2.0f * glow}, softDisc_, accent[0], accent[1], accent[2], (0.30f + 0.15f * breathe) * a);
+  for (int k = 0; k < 3; k++) {
+    const wheelpulse::Ring r = wheelpulse::ring(k, t);
+    if (r.alpha <= 0.003f) continue;
+    const float radius = core + (outer - core) * r.reach, dot = (2.4f - 0.9f * r.reach) * s;
+    const int n = 72;
+    for (int i = 0; i < n; i++) {
+      const float ang = 6.2831853f * (float)i / (float)n;
+      mask9({cx + std::cos(ang) * radius - dot, cy + std::sin(ang) * radius - dot, 2.0f * dot, 2.0f * dot}, 0, dot, accent[0], accent[1], accent[2],
+            r.alpha * a);
+    }
+    /* and a faint light just inside it */
+    const float l = radius + 6.0f * s;
+    icono({cx - l, cy - l, 2.0f * l, 2.0f * l}, softDisc_, accent[0], accent[1], accent[2], 0.10f * r.alpha * a);
+  }
+  /* the central button: the launcher's dark disc with an accent rim, a ring and its dot */
+  mask9({cx - core - 2.0f * s, cy - core - 2.0f * s, 2.0f * core + 4.0f * s, 2.0f * core + 4.0f * s}, 0, core + 2.0f * s, accent[0], accent[1], accent[2], 0.85f * a);
+  mask9({cx - core, cy - core, 2.0f * core, 2.0f * core}, 0, core, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.96f * a);
+  icono({cx - 15.0f * s, cy - 15.0f * s, 30.0f * s, 30.0f * s}, icoAnillo_, 0.95f, 0.96f, 0.99f, 0.92f * a);
+  const float dotR = (4.5f + 1.0f * breathe) * s;
+  mask9({cx - dotR, cy - dotR, 2.0f * dotR, 2.0f * dotR}, 0, dotR, accent[0], accent[1], accent[2], a);
+  /* the line below, in a small dark pill */
+  const int font = fuente_;
+  fuente_ = hayBarlow_ ? 1 : 0;
+  const std::string line = idioma::tr("Pulsa el botón central para el menú del mando");
+  const float size = 13.5f * s, w = textWidth(line, size) + 28.0f * s, h = 28.0f * s;
+  const Rect pill{std::floor(cx - w * 0.5f), cy + core + 26.0f * s, w, h};
+  mask9(pill, 1, h * 0.5f, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.88f * a);
+  text(line, cx, pill.y + (h - size) * 0.5f - s, size, 0.93f, 0.95f, 0.98f, a, true);
+  fuente_ = font;
+  askPanel_.x = std::min(askPanel_.x, pill.x - 4.0f), askPanel_.w = std::max(askPanel_.x + askPanel_.w, pill.x + pill.w + 4.0f) - askPanel_.x;
+  askPanel_.h = std::max(askPanel_.h, pill.y + pill.h + 4.0f - askPanel_.y);
+}
+
 void Hud::drawPadLauncher(int vw, int vh) {
   using padlauncher::Action;
   constexpr float margin = 22.0f;
@@ -4464,6 +4512,10 @@ void Hud::drawPadLauncher(int vw, int vh) {
   askPanel_ = {margin + placeX * travelW, margin + placeY * travelH, diameter, diameter};
   padLauncherArea_[0] = (askPanel_.x + diameter * 0.5f) / (float)vw, padLauncherArea_[1] = (askPanel_.y + diameter * 0.5f) / (float)vh;
   padLauncherArea_[2] = diameter * 0.5f / (float)vh;
+  if (st_.padLauncher.pulse) {   /* (3.0.14) the pulse where it opens, when a game starts (wheel_pulse.h) */
+    drawWheelPulse(askPanel_.x + diameter * 0.5f, askPanel_.y + diameter * 0.5f);
+    return;
+  }
   const bool closing = st_.padLauncher.closing;
   const float enter = anima(clv(170), closing ? 0.0f : 1.0f, closing ? 0.034f : 0.061f, 1.0f, 0.0f);
   const float size = diameter * (0.90f + 0.10f * enter), s = size / 352.0f;
