@@ -2462,6 +2462,26 @@ static void avisoPropio(const std::string &titulo, const std::vector<std::string
   for (const std::string &l : lineas) cuerpo += (cuerpo.empty() ? "" : " ") + l;
   avisoEscritorio(titulo, cuerpo);
 }
+/* (3.0.2) a plugin update that waited because the viewer or a game was using the plugin (plugin_updates.h), installed right
+   before the service starts a viewer or `spatialhub game` starts a game: at that moment nothing of theirs maps its folder. No
+   network, and nothing when a look is running (it installs it itself) */
+static void applyDuePluginUpdates(const char *before) {
+  const int held = pluginupdates::lock(false);
+  if (held < 0) return;
+  for (const pluginupdates::Report &r : pluginupdates::applyDue(ODYSSEYVK_VERSION)) {
+    const pluginupdates::State &st = r.state;
+    if (r.appliedNow) {
+      std::printf("[plugins] %s updated from %s to %s before %s (the previous one is kept: `spatialhub plugin rollback %s`)\n",
+                  r.id.c_str(), st.appliedFrom.c_str(), st.applied.c_str(), before, r.id.c_str());
+      avisoPropio(idioma::trf("Complemento {} actualizado a {}", {r.id, st.applied}), {}, 8);
+    } else if (st.status != "deferred") {
+      std::printf("[plugins] %s: the update to %s did not go in before %s: %s %s\n", r.id.c_str(), st.latest.c_str(), before,
+                  st.status.c_str(), st.detail.c_str());
+    }
+  }
+  std::fflush(stdout);
+  ::close(held);
+}
 /* ---- (v1.18) `spatialhub game -- COMANDO`: the game, with Neural Forge watched ---- Rodolfo: «If a game crashes and
    neural forge is enabled disable it and reslaunch the game». The Integraciones put it in the Steam line of the games with
    Neural Forge (`spatialhub game %command%`): it runs the game and waits for it. If while it ran the card gave an Xid in
@@ -3019,6 +3039,7 @@ static int cmdJuego(int argc, char **argv) {
     ::setenv(gamecopies::kSessionVar, std::to_string(::getpid()).c_str(), 1);
   }
   gamecopies::Guard copies(copiesExe, appid.empty() ? std::string() : std::to_string(::getpid()));
+  applyDuePluginUpdates("the game");   /* (3.0.2) before its layer loads */
   if (!appid.empty() && fileExists(marcaNfApagado(appid))) {
     quitarNeuralForge();
     std::fprintf(stderr, "[spatialhub] Neural Forge is disabled for game %s after an earlier crash (%s)\n", appid.c_str(),
@@ -7294,6 +7315,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
      window is the one that comes out on screen. Only this value is refreshed; the others go on with the starting ones (and
      with the command line's flags), which is what the README says: those numbers ask for restarting the service. */
   /* `detectar` (experimental branch): it starts as normal video and the viewer decides in the first seconds */
+  applyDuePluginUpdates("the viewer");   /* (3.0.2) before it loads viewer.so */
   const bool detectar = modoPedido == "detectar";
   g_modoVisor = detectar ? std::string("conv") : modoPedido;
   if (pila) {
@@ -9671,6 +9693,35 @@ static void importDlssFromDownloads() {
   }).detach();
 }
 
+/* (3.0.2) Full 3D mode's viewer stays open for days with a plugin's viewer.so mapped, so an update «Aplicar solas» allows would
+   wait for ever. When that viewer is the only thing holding one, no game is on screen and the desktop has gone unused for ten
+   minutes (as the compositor counts it: a video playing or anything else that keeps the screen awake is use), the service
+   relaunches it and the update goes in right before the new one starts (applyDuePluginUpdates). Nobody is looking at the
+   moment, so there is no setting and no button: the one choice is the plugin's «Aplicar solas» (or «Actualizar» pressed
+   while it was in use). Without the compositor's idle protocol it waits for the next relaunch */
+class PluginUpdateRestart {
+public:
+  static constexpr int kQuietMs = 10 * 60 * 1000;
+  bool due(double now, pid_t viewer) {
+    if (!tried_) {
+      tried_ = true;
+      ok_ = idle_.open(nullptr);
+      if (ok_) idle_.watch({kQuietMs});
+    }
+    if (!ok_) return false;
+    idle_.step(0);
+    if (now - lookedAt_ < 60.0 || now - restartedAt_ < 1800.0) return false;   /* at most one relaunch every half hour */
+    lookedAt_ = now;
+    if (!idle_.idle(kQuietMs) || !pluginupdates::dueOnlyFor((long)viewer)) return false;
+    restartedAt_ = now;
+    return true;
+  }
+
+private:
+  IdleWatch idle_;
+  bool tried_ = false, ok_ = false;
+  double lookedAt_ = -1e9, restartedAt_ = -1e9;
+};
 static int cmdServe(int argc, char **argv) {
 #ifndef HAVE_WAYLAND_WM
   (void)argc; (void)argv;
@@ -10609,6 +10660,8 @@ static int cmdServe(int argc, char **argv) {
   double placementUntil = 0.0;
   bool saverActivityChanged = true;
   wallpaper::Activity gameActivity;
+  std::atomic<bool> gameOnScreen{false};   /* (3.0.2) for PluginUpdateRestart, from the backgrounds' look at the windows */
+  PluginUpdateRestart pluginRestart;
   std::map<std::string, PadGameFocus> wallpaperGameWindows;
   double wallpaperCheckedAt = -2.0;
   if (!dry) wm.setOnChange([&] { saverActivityChanged = true; }, true);
@@ -10647,6 +10700,7 @@ static int cmdServe(int argc, char **argv) {
           else ++it;
         }
         gameActivity.set(visibleGame);
+        gameOnScreen = visibleGame;
         std::lock_guard<std::mutex> lock(ownLock);
         busyOutputs.swap(fullscreenOutputs);
         gamePlaying = visibleGame;
@@ -11474,6 +11528,12 @@ static int cmdServe(int argc, char **argv) {
       if (trackingChanged) {
         deskEnding = true, deskEndingAt = now;
         std::printf("[full3d] head tracking turned %s: relaunching the viewer\n", cfg.rastreo ? "on" : "off");
+        std::fflush(stdout);
+        ::kill(hijo, SIGTERM);
+        hijoDesde = now - 60.0;   /* it is not one that fell */
+      } else if (desk && hijo > 0 && !deskEnding && wanted && !desktopMoved && !gameOnScreen && pluginRestart.due(now, hijo)) {
+        deskEnding = true, deskEndingAt = now;
+        std::printf("[full3d] a plugin update waits for the viewer and the desktop is idle: relaunching the viewer\n");
         std::fflush(stdout);
         ::kill(hijo, SIGTERM);
         hijoDesde = now - 60.0;   /* it is not one that fell */

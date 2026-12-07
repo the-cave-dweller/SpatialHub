@@ -1,7 +1,8 @@
 /* test_plugin_updates.cpp — src/plugin_updates.h against a file:// copy of GitHub's API (SPATIALHUB_PLUGIN_RELEASES), in folders
    of its own (never the user's): a newer release, the same, an older one, another plugin ABI, one that needs a newer SpatialHub,
    a bad checksum, the plugin in use (deferred, then applied once free), «Preguntar» and «No buscar», no network, the user's
-   models carried over, «Volver a la anterior» and a detect-only tool with a newer version.
+   models carried over, «Volver a la anterior», the update applied right before the viewer starts (applyDue, dueOnlyFor) and a
+   detect-only tool with a newer version.
    g++ -std=c++17 -O1 -Isrc tools/test_plugin_updates.cpp src/json_mini.cpp -o /tmp/test_plugin_updates && /tmp/test_plugin_updates */
 #include "plugin_updates.h"
 
@@ -238,6 +239,49 @@ int main() {
   publish("0.5.3");
   r = look(autoLook(false));
   CHECK(r.state.status == "applied" || r.state.status == "current");
+
+  /* (3.0.2) the Full 3D viewer keeps viewer.so mapped for days: the update waits for it alone (dueOnlyFor: the service may relaunch
+     it), and applyDue, right before the next viewer starts, installs it without asking GitHub */
+  forget();
+  installOld("0.5.1");
+  publish("0.5.4");
+  {
+    const int vfd = ::open((pluginDir() + "/viewer.so").c_str(), O_RDONLY);
+    void *vmap = ::mmap(nullptr, 4096, PROT_READ, MAP_PRIVATE, vfd, 0);
+    CHECK(vmap != MAP_FAILED);
+    r = look(autoLook());
+    CHECK(r.looked && r.state.status == "deferred" && !r.appliedNow);
+    CHECK(pluginupdates::dueOnlyFor(::getpid()) && !pluginupdates::dueOnlyFor(1));
+    std::vector<pluginupdates::Report> due = pluginupdates::applyDue("3.0.2");
+    CHECK(due.size() == 1 && !due[0].appliedNow && !due[0].looked && due[0].state.status == "deferred" && read(pluginDir() + "/viewer.so") == "old viewer 0.5.1");
+    ::munmap(vmap, 4096), ::close(vfd);
+    /* the viewer gone: installed before the next one starts, with GitHub out of reach */
+    ::setenv("SPATIALHUB_PLUGIN_RELEASES", ("file://" + root + "/nowhere").c_str(), 1);
+    due = pluginupdates::applyDue("3.0.2");
+    CHECK(due.size() == 1 && due[0].appliedNow && !due[0].looked && due[0].state.applied == "0.5.4");
+    CHECK(read(pluginDir() + "/viewer.so") == "new viewer 0.5.4" && read(pluginDir() + "/models/my-model/manifest.json") == "{\"mine\":1}");
+    CHECK(pluginupdates::applyDue("3.0.2").empty() && !pluginupdates::dueOnlyFor(::getpid()));
+    ::setenv("SPATIALHUB_PLUGIN_RELEASES", ("file://" + root + "/api").c_str(), 1);
+  }
+  /* «Preguntar»: nothing is due, nothing relaunched; «Actualizar» pressed while the viewer holds it makes it due */
+  forget();
+  installOld("0.5.1");
+  pluginupdates::setMode("neural", "ask");
+  r = look(autoLook());
+  CHECK(r.state.status == "available" && pluginupdates::applyDue("3.0.2").empty());
+  {
+    const int vfd = ::open((pluginDir() + "/viewer.so").c_str(), O_RDONLY);
+    void *vmap = ::mmap(nullptr, 4096, PROT_READ, MAP_PRIVATE, vfd, 0);
+    CHECK(!pluginupdates::dueOnlyFor(::getpid()));
+    pluginupdates::Options o;
+    o.apply = "neural";
+    r = look(o);
+    CHECK(r.state.status == "deferred" && r.state.pending && pluginupdates::dueOnlyFor(::getpid()));
+    ::munmap(vmap, 4096), ::close(vfd);
+    const std::vector<pluginupdates::Report> due = pluginupdates::applyDue("3.0.2");
+    CHECK(due.size() == 1 && due[0].appliedNow && read(pluginDir() + "/viewer.so") == "new viewer 0.5.4");
+  }
+  pluginupdates::setMode("neural", "");
 
   /* a detect-only tool: gamescope in PATH with its version, its tags on «GitHub» */
   write(root + "/bin/gamescope", "#!/bin/sh\necho 'gamescope version 3.16.1 (gcc)'\n");

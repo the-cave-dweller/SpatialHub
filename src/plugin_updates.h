@@ -460,9 +460,9 @@ inline bool stage(const std::string &id, const Release &r, const std::string &ho
 }
 
 /* ---------------------------------------------------------------- is it in use? */
-/* «comm (pid)» of every process that maps a file of `dir` (a game with its layer, the viewer with viewer.so) */
-inline std::vector<std::string> usersOf(const std::string &dir) {
-  std::vector<std::string> who;
+/* the pid and «comm (pid)» of every process that maps a file of `dir` (a game with its layer, the viewer with viewer.so) */
+inline std::vector<std::pair<long, std::string>> processesUsing(const std::string &dir) {
+  std::vector<std::pair<long, std::string>> who;
   const std::string needle = dir + "/";
   DIR *d = ::opendir("/proc");
   if (!d) return who;
@@ -475,9 +475,14 @@ inline std::vector<std::string> usersOf(const std::string &dir) {
     if (!uses) continue;
     std::string comm;
     plugins::readText(base + "/comm", &comm);
-    who.push_back(plugins::trim(comm) + " (" + e->d_name + ")");
+    who.push_back({std::atol(e->d_name), plugins::trim(comm) + " (" + e->d_name + ")"});
   }
   ::closedir(d);
+  return who;
+}
+inline std::vector<std::string> usersOf(const std::string &dir) {
+  std::vector<std::string> who;
+  for (const auto &p : processesUsing(dir)) who.push_back(p.second);
   return who;
 }
 
@@ -608,6 +613,7 @@ struct Options {
   bool autoApply = false;    /* install what «Aplicar solas» allows (and what `plugin update` left pending) */
   std::string apply;         /* `plugin update`: this id now, whatever the mode ("*" all) */
   bool force = false;        /* ask GitHub now */
+  bool look = true;          /* (3.0.2) false: never ask GitHub, only install what was already fetched */
   long now = 0;
 };
 struct Report {
@@ -622,7 +628,7 @@ inline std::vector<Report> run(const std::vector<plugins::Item> &items, const Op
   std::vector<Report> out;
   const auto chosen = plugins::choices();
   const long now = o.now ? o.now : (long)::time(nullptr);
-  const bool net = online();
+  const bool net = o.look && online();
   for (const plugins::Item &it : items) {
     Report rp;
     rp.id = it.entry.id, rp.name = it.entry.name, rp.source = sourceOf(it), rp.mode = modeFor(chosen, rp.id);
@@ -700,6 +706,40 @@ inline std::vector<Report> run(const std::vector<plugins::Item> &items, const Op
   }
   return out;
 }
+/* ---------------------------------------------------------------- (3.0.2) installing what waits, when nothing uses it */
+/* an update fetched and checked that may go in without asking: «Aplicar solas», or asked for with `plugin update` while in use */
+inline bool due(const State &st, Mode mode) {
+  return offered(st) && !st.staged.empty() && (st.pending || (mode == Mode::Auto && st.latest != st.skip));
+}
+/* the plugins in the user's folder with an update due, with `inst` holding what their items point into */
+inline std::vector<plugins::Item> withDue(std::vector<plugins::Installed> *inst) {
+  *inst = plugins::installed();
+  const auto chosen = plugins::choices();
+  std::vector<plugins::Item> out;
+  for (const plugins::Item &it : plugins::catalogue(*inst, plugins::Facts{}, chosen))
+    if (sourceOf(it).installable && due(readState(it.entry.id), modeFor(chosen, it.entry.id))) out.push_back(it);
+  return out;
+}
+/* installs every update that is due and free, without asking GitHub: the service calls it right before it starts the viewer and
+   `spatialhub game` before the game, the moment nothing of theirs maps the plugin's folder. The caller holds lock() */
+inline std::vector<Report> applyDue(const std::string &host, long now = 0) {
+  std::vector<plugins::Installed> inst;
+  const std::vector<plugins::Item> items = withDue(&inst);
+  if (items.empty()) return {};
+  Options o;
+  o.host = host, o.autoApply = true, o.look = false, o.now = now;
+  return run(items, o);
+}
+/* whether an update that is due waits only for process `pid` (the Full 3D viewer with viewer.so): relaunching it lets it in */
+inline bool dueOnlyFor(long pid) {
+  std::vector<plugins::Installed> inst;
+  for (const plugins::Item &it : withDue(&inst)) {
+    const auto users = processesUsing(it.installed->dir);
+    if (!users.empty() && std::all_of(users.begin(), users.end(), [&](const auto &u) { return u.first == pid; })) return true;
+  }
+  return false;
+}
+
 /* `plugin rollback`: back to the kept version; the version gone back from is not applied alone again (a newer one is) */
 inline bool rollbackPlugin(const plugins::Item &it, std::string *err, std::string *to) {
   if (it.state != plugins::State::InstalledUser || !it.installed) return *err = "only a plugin in the user's folder can go back", false;

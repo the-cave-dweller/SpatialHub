@@ -103,7 +103,8 @@ and desktop and tools.
 - It works with the controller, downloads everything at once with a progress bar, and **Not now** skips it.
   Everything stays in **Settings › Plugins**, where any plugin can be switched off or removed.
 - **Updates** (3.0.2): once a day and when the panel opens, SpatialHub looks for new plugin versions. **Apply
-  automatically** (the default) installs one when no game or viewer is using the plugin and keeps the previous one for
+  automatically** (the default) installs one when no game or viewer is using the plugin (if one is, right before the next
+  viewer or game starts; the Full 3D viewer restarts by itself while the desktop is idle) and keeps the previous one for
   **Go back**; **Ask** offers it with **Update**; **Don't check** never looks. Tools from other authors only say that a
   newer version exists, with their page or the package manager to get it.
 
@@ -146,15 +147,15 @@ names carry the version and the commit, so pick them from the **[latest release 
 
 | Distribution | Files on the release page | Install, in the download folder |
 | --- | --- | --- |
-| **Arch Linux**, CachyOS, EndeavourOS, Manjaro | `spatialhub-3.0-<commit>-arch-x86_64.pkg.tar.zst` | `sudo pacman -U spatialhub*-arch-x86_64.pkg.tar.zst` |
-| **Debian 13** | `spatialhub-3.0-<commit>-debian-13-x86_64.deb` | `sudo apt install ./spatialhub*-debian-13-x86_64.deb` |
-| **Ubuntu 26.04** | `spatialhub-3.0-<commit>-ubuntu-26.04-x86_64.deb` | `sudo apt install ./spatialhub*-ubuntu-26.04-x86_64.deb` |
-| **Ubuntu 24.04**, Linux Mint 22, Pop!_OS 24.04 | `spatialhub-3.0-<commit>-ubuntu-24.04-x86_64.deb` | `sudo apt install ./spatialhub*-ubuntu-24.04-x86_64.deb` |
-| **Fedora 45** | `spatialhub-3.0-<commit>-fedora-45-x86_64.rpm` | `sudo dnf install ./spatialhub*-fedora-45-x86_64.rpm` |
-| **Fedora 44** | `spatialhub-3.0-<commit>-fedora-44-x86_64.rpm` | `sudo dnf install ./spatialhub*-fedora-44-x86_64.rpm` |
-| **openSUSE Tumbleweed** | `spatialhub-3.0-<commit>-opensuse-tumbleweed-x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./spatialhub*-opensuse-tumbleweed-x86_64.rpm` |
+| **Arch Linux**, CachyOS, EndeavourOS, Manjaro | `spatialhub-3.0.2-<commit>-arch-x86_64.pkg.tar.zst` | `sudo pacman -U spatialhub*-arch-x86_64.pkg.tar.zst` |
+| **Debian 13** | `spatialhub-3.0.2-<commit>-debian-13-x86_64.deb` | `sudo apt install ./spatialhub*-debian-13-x86_64.deb` |
+| **Ubuntu 26.04** | `spatialhub-3.0.2-<commit>-ubuntu-26.04-x86_64.deb` | `sudo apt install ./spatialhub*-ubuntu-26.04-x86_64.deb` |
+| **Ubuntu 24.04**, Linux Mint 22, Pop!_OS 24.04 | `spatialhub-3.0.2-<commit>-ubuntu-24.04-x86_64.deb` | `sudo apt install ./spatialhub*-ubuntu-24.04-x86_64.deb` |
+| **Fedora 45** | `spatialhub-3.0.2-<commit>-fedora-45-x86_64.rpm` | `sudo dnf install ./spatialhub*-fedora-45-x86_64.rpm` |
+| **Fedora 44** | `spatialhub-3.0.2-<commit>-fedora-44-x86_64.rpm` | `sudo dnf install ./spatialhub*-fedora-44-x86_64.rpm` |
+| **openSUSE Tumbleweed** | `spatialhub-3.0.2-<commit>-opensuse-tumbleweed-x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./spatialhub*-opensuse-tumbleweed-x86_64.rpm` |
 
-Next to each one: `spatialhub-workshop-3.0-<commit>-<distribution>-x86_64.<ext>` (the optional Qt workshop) and a
+Next to each one: `spatialhub-workshop-3.0.2-<commit>-<distribution>-x86_64.<ext>` (the optional Qt workshop) and a
 `.sha256` for both. Check a download with `sha256sum -c FILE.sha256`. The `spatialhub*` patterns above install both.
 
 - **Source installs and the updater** use the prebuilt archives of the rolling
@@ -163,6 +164,7 @@ Next to each one: `spatialhub-workshop-3.0-<commit>-<distribution>-x86_64.<ext>`
   [its releases](https://github.com/the-cave-dweller/spatialhub-neural/releases/latest)
   (`spatialhub-neural-<version>-x86_64.tar.zst`), or
   `curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh`.
+  Once installed, SpatialHub 3.0.2 keeps it up to date by itself (**Settings › Plugins › Updates**).
 
 ### First start
 
@@ -203,7 +205,7 @@ Then restart the service: `systemctl --user restart odysseyvk-serve`. `spatialhu
   with «The workshop is now a separate package» and an **Install** button (your package manager asks for the
   password), or run `spatialhub plugin install-workshop`. From 3.0 on, the updater brings it along when you have it.
 - The plugin picker opens once on the first start; **Not now** closes it for good.
-- An installed SpatialHub Neural 0.2.0 keeps working in games; update it to 0.5.1 for the viewer pass, faces,
+- An installed SpatialHub Neural 0.2.0 keeps working in games; update it to 0.5.2 for the viewer pass, faces,
   comparing models and the DLL from Downloads.
 
 ### Uninstall

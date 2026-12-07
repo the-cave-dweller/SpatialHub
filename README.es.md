@@ -105,7 +105,8 @@ escritorio y herramientas.
   **Ajustes › Complementos**, donde cualquier complemento se apaga o se quita.
 - **Actualizaciones** (3.0.2): una vez al día y al abrir el panel, SpatialHub mira si hay versiones nuevas de los
   complementos. **Aplicar solas** (lo predeterminado) instala la nueva cuando ningún juego ni el visor usa el complemento
-  y guarda la anterior para **Volver**; **Preguntar** la ofrece con **Actualizar**; **No buscar** no mira nunca. De las
+  (si lo usan, justo antes del siguiente visor o juego; el visor del 3D completo se reinicia solo con el escritorio sin
+  usar) y guarda la anterior para **Volver**; **Preguntar** la ofrece con **Actualizar**; **No buscar** no mira nunca. De las
   herramientas de otros autores solo avisa de que hay versión nueva, con su página o el gestor de paquetes para traerla.
 
 ```bash
@@ -146,15 +147,15 @@ nombres llevan la versión y el commit, así que tómalos de la **[página de la
 
 | Distribución | Archivos en la página de la versión | Instalar, en la carpeta de descarga |
 | --- | --- | --- |
-| **Arch Linux**, CachyOS, EndeavourOS, Manjaro | `spatialhub-3.0-<commit>-arch-x86_64.pkg.tar.zst` | `sudo pacman -U spatialhub*-arch-x86_64.pkg.tar.zst` |
-| **Debian 13** | `spatialhub-3.0-<commit>-debian-13-x86_64.deb` | `sudo apt install ./spatialhub*-debian-13-x86_64.deb` |
-| **Ubuntu 26.04** | `spatialhub-3.0-<commit>-ubuntu-26.04-x86_64.deb` | `sudo apt install ./spatialhub*-ubuntu-26.04-x86_64.deb` |
-| **Ubuntu 24.04**, Linux Mint 22, Pop!_OS 24.04 | `spatialhub-3.0-<commit>-ubuntu-24.04-x86_64.deb` | `sudo apt install ./spatialhub*-ubuntu-24.04-x86_64.deb` |
-| **Fedora 45** | `spatialhub-3.0-<commit>-fedora-45-x86_64.rpm` | `sudo dnf install ./spatialhub*-fedora-45-x86_64.rpm` |
-| **Fedora 44** | `spatialhub-3.0-<commit>-fedora-44-x86_64.rpm` | `sudo dnf install ./spatialhub*-fedora-44-x86_64.rpm` |
-| **openSUSE Tumbleweed** | `spatialhub-3.0-<commit>-opensuse-tumbleweed-x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./spatialhub*-opensuse-tumbleweed-x86_64.rpm` |
+| **Arch Linux**, CachyOS, EndeavourOS, Manjaro | `spatialhub-3.0.2-<commit>-arch-x86_64.pkg.tar.zst` | `sudo pacman -U spatialhub*-arch-x86_64.pkg.tar.zst` |
+| **Debian 13** | `spatialhub-3.0.2-<commit>-debian-13-x86_64.deb` | `sudo apt install ./spatialhub*-debian-13-x86_64.deb` |
+| **Ubuntu 26.04** | `spatialhub-3.0.2-<commit>-ubuntu-26.04-x86_64.deb` | `sudo apt install ./spatialhub*-ubuntu-26.04-x86_64.deb` |
+| **Ubuntu 24.04**, Linux Mint 22, Pop!_OS 24.04 | `spatialhub-3.0.2-<commit>-ubuntu-24.04-x86_64.deb` | `sudo apt install ./spatialhub*-ubuntu-24.04-x86_64.deb` |
+| **Fedora 45** | `spatialhub-3.0.2-<commit>-fedora-45-x86_64.rpm` | `sudo dnf install ./spatialhub*-fedora-45-x86_64.rpm` |
+| **Fedora 44** | `spatialhub-3.0.2-<commit>-fedora-44-x86_64.rpm` | `sudo dnf install ./spatialhub*-fedora-44-x86_64.rpm` |
+| **openSUSE Tumbleweed** | `spatialhub-3.0.2-<commit>-opensuse-tumbleweed-x86_64.rpm` | `sudo zypper install --allow-unsigned-rpm ./spatialhub*-opensuse-tumbleweed-x86_64.rpm` |
 
-Al lado de cada uno: `spatialhub-workshop-3.0-<commit>-<distribución>-x86_64.<ext>` (el Taller de Qt, opcional) y un
+Al lado de cada uno: `spatialhub-workshop-3.0.2-<commit>-<distribución>-x86_64.<ext>` (el Taller de Qt, opcional) y un
 `.sha256` para los dos. Comprueba una descarga con `sha256sum -c ARCHIVO.sha256`. Los patrones `spatialhub*` de arriba
 instalan los dos.
 
@@ -164,6 +165,7 @@ instalan los dos.
   [sus versiones](https://github.com/the-cave-dweller/spatialhub-neural/releases/latest)
   (`spatialhub-neural-<versión>-x86_64.tar.zst`), o
   `curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh`.
+  Una vez instalado, SpatialHub 3.0.2 lo mantiene al día solo (**Ajustes › Complementos › Actualizaciones**).
 
 ### Primer inicio
 
@@ -204,7 +206,7 @@ Después reinicia el servicio: `systemctl --user restart odysseyvk-serve`. `spat
   Ajustes empieza con «El Taller ahora es un paquete aparte» y un botón **Instalar** (tu gestor de paquetes pide la
   clave), o ejecuta `spatialhub plugin install-workshop`. Desde la 3.0 el actualizador lo trae si lo tienes.
 - La ventana de complementos sale una vez al empezar; **Ahora no** la cierra para siempre.
-- Un SpatialHub Neural 0.2.0 instalado sigue funcionando en los juegos; actualízalo a la 0.5.1 para el pase del visor,
+- Un SpatialHub Neural 0.2.0 instalado sigue funcionando en los juegos; actualízalo a la 0.5.2 para el pase del visor,
   las caras, comparar modelos y el DLL desde Descargas.
 
 ### Desinstalar

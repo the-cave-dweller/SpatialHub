@@ -1,7 +1,7 @@
 #!/bin/sh
 # test_plugin_cli.sh — `spatialhub plugin` with a throwaway HOME and a fake plugin (plugin.conf only) in SPATIALHUB_PLUGIN_PATH's
 # folder and in the user's folder: list, enable, disable, remove. (3.0.2) And plugin updates against a file:// copy of GitHub's API:
-# `updates`, «Preguntar», `update`, the notice, in use (deferred), `rollback`. Usage: tools/test_plugin_cli.sh [path/to/spatialhub]
+# `updates`, «Preguntar», `update`, the notice, in use (deferred), `rollback`, and the waiting one installed when a game starts. Usage: tools/test_plugin_cli.sh [path/to/spatialhub]
 BIN=${1:-build/spatialhub}
 T=$(mktemp -d /tmp/plgcli-XXXXXX) || exit 1
 trap 'rm -rf "$T"' EXIT
@@ -83,6 +83,17 @@ check "a version gone back from is not installed alone again" 'grep -q "old laye
 publish 0.5.3
 run updates --auto --force --quiet >/dev/null
 check "«Aplicar solas» installs a newer one" 'grep -q "new layer 0.5.3" "$N/layer.so"'
+# (3.0.2) left waiting by the viewer (here a process mapping the layer): `spatialhub game` installs it before the game, offline
+publish 0.5.4
+python3 -c 'import mmap,sys,time; f=open(sys.argv[1],"rb"); m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ); time.sleep(20)' "$N/layer.so" &
+holder=$!; sleep 0.5
+run updates --auto --force --quiet >/dev/null
+check "in use by the viewer: «Aplicar solas» waits" 'grep -q "new layer 0.5.3" "$N/layer.so" && grep -q "^status = deferred" "$T/state/spatialhub/plugins/neural/update.conf"'
+kill $holder; wait $holder 2>/dev/null
+out=$(env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" \
+  XDG_CACHE_HOME="$T/cache" SPATIALHUB_PLUGIN_RELEASES="file://$T/nowhere" ODYSSEYVK_IDIOMA=es SPATIALHUB_PLUGIN_PATH="$T/extra" \
+  "$BIN" game true 2>&1)
+check "a game starting installs the waiting update first, without GitHub" 'grep -q "new layer 0.5.4" "$N/layer.so" && echo "$out" | grep -q "neural updated from 0.5.3 to 0.5.4 before the game"'
 out=$(run update effects 2>&1); rc=$?
 check "update of a plugin SpatialHub does not install says so" '[ $rc -eq 1 ] && echo "$out" | grep -q "not installed by SpatialHub"'
 [ $fail -eq 0 ] && echo "plugin cli: all passed"
