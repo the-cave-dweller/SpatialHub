@@ -119,8 +119,7 @@ public:
   void skip() { sequence_++; }
   Figures figures() const;
 
-private:
-  enum class Stage { Free, Queued, Working, Ready, Lost };
+  /* (3.0.28) ordinary memory both cards can take, shared with WeftCompose (weft_compose.h) */
   struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -131,6 +130,13 @@ private:
     size_t pagesSize = 0;
     bool owned = false;   /* the pages are this buffer's to free */
   };
+  static bool makeBuffer(VkDev &dev, VkDeviceSize size, VkBufferUsageFlags usage, Buffer &out, std::string *err);
+  /* a buffer of `dev` over pages that are already somebody's (another card's buffer made by makeBuffer) */
+  static bool takePages(VkDev &dev, void *pages, size_t pagesSize, VkDeviceSize size, VkBufferUsageFlags usage, Buffer &out);
+  static void dropBuffer(VkDevice device, Buffer &b);
+
+private:
+  enum class Stage { Free, Queued, Working, Ready, Lost };
   struct Job {
     /* on the viewer's device */
     Buffer luma, flow;   /* the luminance read back, and the flow to upload */
@@ -146,10 +152,6 @@ private:
   };
   static constexpr int kJobs = 4;
 
-  static bool makeBuffer(VkDev &dev, VkDeviceSize size, VkBufferUsageFlags usage, Buffer &out, std::string *err);
-  /* a buffer of `dev` over pages that are already somebody's (another card's buffer made by makeBuffer) */
-  static bool takePages(VkDev &dev, void *pages, size_t pagesSize, VkDeviceSize size, VkBufferUsageFlags usage, Buffer &out);
-  static void dropBuffer(VkDevice device, Buffer &b);
   void run();
   bool openThere(std::string *err);
   void closeThere();

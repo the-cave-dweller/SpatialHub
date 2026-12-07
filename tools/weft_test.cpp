@@ -95,6 +95,8 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#include <thread>
+#include <atomic>
 
 /* mako.cpp, which fgvideo.cpp needs for MAKO FG's host, words its errors through the interface's language: here, as they are */
 namespace idioma {
@@ -1238,6 +1240,275 @@ int share() {
   for (Card &c : cards) vkDestroyDevice(c.device, nullptr);
   vkDestroyInstance(instance, nullptr);
   return 0;
+}
+
+/* (3.0.28) `compose W H HZ FPS MULT [mailbox|fifo] [SECONDS]`: Weft WHOLE on another card (weft_compose.h), as FgVideo drives it.
+   CARD=name is the viewer's card (the display card), CARD2=name the other one. Three things:
+     - the picture: x2 at 30 fps, every generated frame made there against the one made here (the same Weft: the same bytes);
+     - a stand-in for the game: Weft's own analysis and six generated frames at W x H, in a loop on a device of its own on the
+       display card, as fast as that card lets it ("game loops a second"); alone, beside the viewer composing here, and beside
+       the viewer with Weft whole on the other card. That is what the game's own frame rate loses to the composing;
+     - in real time, SECONDS at HZ with FPS real frames and xMULT: the pictures that came back a second, the ones shown, the
+       late ones, and how long each step took */
+int composeBench(int w, int h, double hz, double fps, int mult, bool mailbox, double seconds) {
+  VkDev dev;
+  std::string err;
+  if (!dev.init({}, &err)) die("VkDev: " + err);
+  uint32_t count = 0;
+  vkEnumeratePhysicalDevices(dev.instance(), &count, nullptr);
+  std::vector<VkPhysicalDevice> cards(count);
+  vkEnumeratePhysicalDevices(dev.instance(), &count, cards.data());
+  int here = -1, other = -1;
+  const char *a = std::getenv("CARD"), *b = std::getenv("CARD2");
+  for (uint32_t i = 0; i < count; i++) {
+    VkPhysicalDeviceProperties p{};
+    vkGetPhysicalDeviceProperties(cards[i], &p);
+    if (a && *a && std::strstr(p.deviceName, a) && here < 0) here = (int)i;
+    if (b && *b && std::strstr(p.deviceName, b) && other < 0) other = (int)i;
+  }
+  if (here < 0 || other < 0) die("CARD=name (the display card) and CARD2=name (the other one), please");
+  if (!dev.createDevice({}, VK_NULL_HANDLE, &err, here)) die("VkDev: " + err);
+  std::printf("display card: %s at %s, %s; the other card: device %d\n", dev.deviceName().c_str(), dev.pci().c_str(),
+              dev.copyQueue() != VK_NULL_HANDLE ? "with a copy queue" : "WITHOUT a copy queue", other);
+  Gpu g;
+  g.phys = dev.phys(), g.device = dev.device(), g.family = dev.queueFamily(), g.queue = dev.queue();
+  VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, pci.queueFamilyIndex = g.family;
+  VK(vkCreateCommandPool(g.device, &pci, nullptr, &g.pool));
+  VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  cai.commandPool = g.pool, cai.commandBufferCount = 1;
+  VK(vkAllocateCommandBuffers(g.device, &cai, &g.cb));
+  VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  VK(vkCreateFence(g.device, &fci, nullptr, &g.fence));
+  const Image source = frameImage(g, w, h);
+  Staging stage = staging(g, (VkDeviceSize)w * h * 4);
+  bool first = true;
+  auto put = [&](const Frame &f) {
+    std::memcpy(stage.bytes, f.data(), f.size());
+    begin(g);
+    VkImageMemoryBarrier pre = barrier(source.image, first ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+    vkCmdCopyBufferToImage(g.cb, stage.buffer, source.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    VkImageMemoryBarrier post = barrier(source.image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
+    finish(g);
+    first = false;
+  };
+  auto get = [&](VkImage image) {
+    begin(g);
+    VkImageMemoryBarrier pre = barrier(image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+    vkCmdCopyImageToBuffer(g.cb, image, VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    VkImageMemoryBarrier post = barrier(image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
+    finish(g);
+    Frame out((size_t)w * h * 4);
+    std::memcpy(out.data(), stage.bytes, out.size());
+    return out;
+  };
+  VkImg real;
+  real.img = source.image, real.view = source.view, real.w = w, real.h = h;
+  bool bad = false;
+  auto openRemote = [&](FgVideo &fg, int m) {
+    fg.offloadTo(std::string(), other, true);
+    fg.refreshRate(hz);
+    if (!fg.preparar(dev, w, h, m, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft)) die("FgVideo: " + err);
+    for (int i = 0; i < 3000 && !fg.composeWorking(); i++) usleep(10000);
+    if (!fg.composeWorking()) die("the other card did not come up in 30 s");
+  };
+
+  /* ---- the picture: x2 at 30 fps, here and there ---- */
+  {
+    std::vector<Frame> madeHere, madeThere;
+    for (int pass = 0; pass < 2; pass++) {
+      FgVideo fg;
+      if (pass == 1) openRemote(fg, 2);
+      const double interval = 1.0 / 30.0;
+      for (int j = 0; j < 6; j++) {
+        const double t = 10.0 + j * interval;
+        put(scene(w, h, 2.0f * j));
+        frame_trace::Capture capture;
+        capture.sequence = (uint64_t)j + 1;
+        if (!fg.preparar(dev, w, h, 2, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft) || !fg.nuevoReal(real, t, &err, nullptr, capture))
+          die("FgVideo: " + err);
+        bool changed = false;
+        double at = t;
+        VkImageView v = fg.vista(at, &changed);
+        const auto ours = [&](VkImageView view) {
+          frame_trace::Generated id;
+          return view != VK_NULL_HANDLE && fg.imagenDe(view, &id) != VK_NULL_HANDLE && id.current.sequence == capture.sequence;
+        };
+        /* with Weft whole there the batch is shown a little later (FgVideo::composeDelayMs_): the turns go on, a millisecond
+           apart, until the batch's generated frame is the picture */
+        if (pass == 1 && j > 1)
+          for (int k = 0; k < 4000 && !ours(v); k++) usleep(250), at += 0.00025, v = fg.vista(at, &changed);
+        if (j < 2) continue;   /* the first pair: nothing goes there before the frame before went too */
+        if (!v) die("FgVideo: no generated frame");
+        (pass ? madeThere : madeHere).push_back(get(fg.imagenDe(v)));
+      }
+      fg.cerrar();
+    }
+    double least = 99.0, truth = 99.0;
+    for (size_t i = 0; i < madeHere.size() && i < madeThere.size(); i++)
+      least = std::min(least, psnr(madeHere[i], madeThere[i])), truth = std::min(truth, psnr(madeThere[i], scene(w, h, 2.0f * (float)(i + 2) - 1.0f)));
+    const bool failed = madeThere.size() != 4 || least < 50.0 || truth < 27.0;
+    std::printf("the picture: %zu generated frames made there, the least alike to the ones made here at %.2f dB, the worst against the true one %.2f dB%s\n",
+                madeThere.size(), least, truth, failed ? "  FAILED" : "");
+    bad = bad || failed;
+  }
+
+  /* ---- the game's stand-in on the display card ---- */
+  std::atomic<bool> gameStop{false};
+  std::atomic<long> gameLoops{0};
+  std::thread game([&] {
+    VkDev gd;
+    std::string e;
+    if (!gd.init({}, &e) || !gd.createDevice({}, VK_NULL_HANDLE, &e, here)) die("the game's stand-in: " + e);
+    Gpu gg;
+    gg.phys = gd.phys(), gg.device = gd.device(), gg.family = gd.queueFamily(), gg.queue = gd.queue();
+    VkCommandPoolCreateInfo p{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+    p.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, p.queueFamilyIndex = gg.family;
+    VK(vkCreateCommandPool(gg.device, &p, nullptr, &gg.pool));
+    VkCommandBufferAllocateInfo c{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    c.commandPool = gg.pool, c.commandBufferCount = 1;
+    VK(vkAllocateCommandBuffers(gg.device, &c, &gg.cb));
+    VkFenceCreateInfo f{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    VK(vkCreateFence(gg.device, &f, nullptr, &gg.fence));
+    const Image fa = frameImage(gg, w, h), fb = frameImage(gg, w, h);
+    begin(gg);
+    for (VkImage im : {fa.image, fb.image}) {
+      VkImageMemoryBarrier bb = barrier(im, VK_IMAGE_LAYOUT_UNDEFINED, 0, VK_ACCESS_SHADER_READ_BIT);
+      vkCmdPipelineBarrier(gg.cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &bb);
+    }
+    finish(gg);
+    Weft weft;
+    const VkImageView views[2] = {fa.view, fb.view};
+    if (!weft.init(gg.phys, gg.device, w, h, views, 6, Weft::Options{}, &e)) die("the game's stand-in: " + e);
+    for (long k = 0; !gameStop.load(); k++) {
+      begin(gg);
+      for (int r = 0; r < 4; r++) {
+        weft.recordAnalysis(gg.cb, (int)((k * 4 + r) & 1));
+        for (uint32_t i = 0; i < 6; i++) weft.recordGenerate(gg.cb, (int)((k * 4 + r) & 1), (float)(i + 1) / 7.0f, i);
+      }
+      finish(gg);
+      gameLoops += 4;
+    }
+    vkDeviceWaitIdle(gg.device);
+    weft.destroy();
+    for (const Image &im : {fa, fb}) vkDestroyImageView(gg.device, im.view, nullptr), vkDestroyImage(gg.device, im.image, nullptr), vkFreeMemory(gg.device, im.memory, nullptr);
+    vkDestroyFence(gg.device, gg.fence, nullptr), vkDestroyCommandPool(gg.device, gg.pool, nullptr);
+  });
+  const auto gameRate = [&](double s) {
+    const long before = gameLoops.load();
+    usleep((useconds_t)(s * 1e6));
+    return (double)(gameLoops.load() - before) / s;
+  };
+  usleep(500000);
+  const double alone = gameRate(3.0);
+  std::printf("the game's stand-in alone on the display card: %.0f loops a second\n", alone);
+  /* the source's frames, made once and kept on the card: a real frame is a copy from one of them, so the loop runs at the
+     screen's pace (making a 3840x2160 scene on the processor takes longer than a refresh) */
+  std::vector<Image> cached;
+  for (int k = 0; k < 12; k++) {
+    cached.push_back(frameImage(g, w, h));
+    put(scene(w, h, 2.0f * (float)k));
+    begin(g);
+    VkImageMemoryBarrier pre = barrier(cached.back().image, VK_IMAGE_LAYOUT_UNDEFINED, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+    VkImageCopy c{};
+    c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.extent = {(uint32_t)w, (uint32_t)h, 1};
+    vkCmdCopyImage(g.cb, source.image, VK_IMAGE_LAYOUT_GENERAL, cached.back().image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    finish(g);
+  }
+  auto putCached = [&](long n) {
+    begin(g);
+    VkImageCopy c{};
+    c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.extent = {(uint32_t)w, (uint32_t)h, 1};
+    VkImageMemoryBarrier pre = barrier(source.image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+    vkCmdCopyImage(g.cb, cached[(size_t)(n % 12)].image, VK_IMAGE_LAYOUT_GENERAL, source.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    VkImageMemoryBarrier post = barrier(source.image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
+    finish(g);
+  };
+
+  /* ---- in real time: the viewer composing here, then there ---- */
+  struct Run {
+    double game = 0.0;
+    long shown = 0, generatedShown = 0, turns = 0;
+    double cost = 0.0;
+    WeftCompose::Figures f;
+  };
+  const auto run = [&](bool there) {
+    Run r;
+    FgVideo fg;
+    if (there) openRemote(fg, mult);
+    const double refresh = 1.0 / hz, interval = 1.0 / fps;
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto clock = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+    long taken = 0, tick = 0;
+    VkImageView last = VK_NULL_HANDLE;
+    const long before = gameLoops.load();
+    while (clock() < seconds) {
+      const double t = clock();
+      if ((double)taken * interval <= t) {
+        putCached(taken);
+        if (!fg.preparar(dev, w, h, mult, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft) || !fg.nuevoReal(real, t + 100.0, &err)) die("FgVideo: " + err);
+        taken++;
+      }
+      bool changed = false;
+      const VkImageView v = fg.vista(t + 100.0, &changed);
+      r.turns++;
+      if (v != last) r.shown++, r.generatedShown += v != VK_NULL_HANDLE && !fg.holding() ? 1 : 0;
+      last = v;
+      /* the next refresh; in Mailbox the turns go as fast as the work allows, a quarter of a refresh apart here */
+      tick++;
+      const double next = mailbox ? t + refresh * 0.25 : (double)tick * refresh;
+      while (clock() < next) usleep(200);
+    }
+    r.game = (double)(gameLoops.load() - before) / seconds;
+    std::printf("  (%ld real frames in %.0f s)\n", taken, seconds);
+    r.cost = fg.costMs(), r.f = fg.composeFigures();
+    fg.cerrar();
+    return r;
+  };
+  Run local = run(false), remote = run(true);
+  {   /* the display card also has Rodolfo's desktop on it: a second round of each, and the mean */
+    const Run l2 = run(false), r2 = run(true);
+    std::printf("  the game's stand-in, first round %.0f here and %.0f there; second round %.0f and %.0f\n", local.game, remote.game, l2.game, r2.game);
+    local.game = (local.game + l2.game) / 2.0, remote.game = (remote.game + r2.game) / 2.0;
+  }
+  const double aloneAfter = gameRate(3.0);
+  std::printf("the game's stand-in alone again: %.0f loops a second\n", aloneAfter);
+  const double alone2 = (alone + aloneAfter) / 2.0;
+  const auto said = [&](const char *what, const Run &r) {
+    std::printf("%s: game %.0f loops a second (%.1f %% of alone); %ld turns, %.0f pictures a second changed, %.0f of them generated\n", what, r.game,
+                r.game / alone2 * 100.0, r.turns, (double)r.shown / seconds, (double)r.generatedShown / seconds);
+  };
+  said("Weft composing here", local);
+  std::printf("  Weft's own cost on the display card: %.2f ms a generated frame, %.0f generated a second\n", local.cost, fps * (mult - 1));
+  said("Weft whole there", remote);
+  const WeftCompose::Figures &f = remote.f;
+  std::printf("  %ld batches, %ld pictures back (%.0f a second), %ld shown, %ld late, %ld not made; frame up %.2f ms, there %.2f ms, a picture back %.2f ms, "
+              "the first picture %.2f ms after its real frame\n",
+              f.batches, f.pictures, (double)f.pictures / seconds, f.shown, f.late, f.skipped, f.up, f.there, f.pictureMs, f.first);
+  std::printf("  by the links' arithmetic: %.1f MB a frame, %.0f MB/s to the other card and %.0f MB/s back\n", offload::pictureBytes(w, h) / 1e6,
+              fps * offload::pictureBytes(w, h) / 1e6, (double)f.pictures / seconds * offload::pictureBytes(w, h) / 1e6);
+  const bool failed = f.pictures == 0 || f.batches == 0;
+  bad = bad || failed;
+  gameStop = true;
+  game.join();
+  for (const Image &im : cached) vkDestroyImageView(g.device, im.view, nullptr), vkDestroyImage(g.device, im.image, nullptr), vkFreeMemory(g.device, im.memory, nullptr);
+  vkDeviceWaitIdle(g.device);
+  vkDestroyBuffer(g.device, stage.buffer, nullptr), vkFreeMemory(g.device, stage.memory, nullptr);
+  vkDestroyImageView(g.device, source.view, nullptr), vkDestroyImage(g.device, source.image, nullptr), vkFreeMemory(g.device, source.memory, nullptr);
+  vkDestroyFence(g.device, g.fence, nullptr), vkDestroyCommandPool(g.device, g.pool, nullptr);
+  std::printf(bad ? "compose: FAILED\n" : "compose: ok\n");
+  return bad ? 1 : 0;
 }
 
 int viewer(int w, int h, double hz, double fps, bool offload = false) {
@@ -3116,6 +3387,9 @@ int main(int argc, char **argv) {
     return ok ? 0 : 1;
   }
   if (mode == "share") return share();
+  if (mode == "compose" && argc >= 7)
+    return composeBench(std::atoi(argv[2]), std::atoi(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atoi(argv[6]),
+                        argc > 7 && std::string(argv[7]) == "mailbox", argc > 8 ? std::atof(argv[8]) : 6.0);
   if ((mode == "viewer" || mode == "offload") && argc >= 4)
     return viewer(std::atoi(argv[2]), std::atoi(argv[3]), argc > 4 ? std::atof(argv[4]) : 75.0, argc > 5 ? std::atof(argv[5]) : 30.0, mode == "offload");
   if (mode == "png" && argc >= 5) {

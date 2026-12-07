@@ -70,31 +70,126 @@ int main() {
   }
 
   /* ---- what each option moves ---- */
+  Load beamOn;
+  beamOn.beam = beamOn.beamApplies = true;
+  const Choice weftThere = Choice().set(kAnalysis, kOther), beamThere = Choice().set(kBeam, kOther);
+  const Choice both = Choice().set(kAnalysis, kOther).set(kBeam, kOther);
   {
-    const Plan nothing = plan(two, big.pci, big.pci, Choice{}, true);
+    const Plan nothing = plan(two, big.pci, big.pci, Choice{}, beamOn);
     check(nothing.second && nothing.card.pci == small.pci && !nothing.viewerMoves && !nothing.weftRemote && !nothing.warn && nothing.viewerPci == big.pci,
-          "nothing chosen: a second card is there, and nothing moves");
-    const Plan weft = plan(two, big.pci, big.pci, Choice{false, true}, true);
+          "nothing chosen: a second card is there, and nothing moves (its x4 link keeps Automatic home)");
+    const Plan weft = plan(two, big.pci, big.pci, weftThere, beamOn);
     check(weft.weftRemote && !weft.viewerMoves && weft.viewerPci == big.pci && weft.warn && weft.slow.pci == small.pci,
           "Weft: its analysis on the 5080, the viewer stays, and the 5080's x4 link is warned of");
-    const Plan beam = plan(two, big.pci, big.pci, Choice{true, false}, true);
+    const Plan beam = plan(two, big.pci, big.pci, beamThere, beamOn);
     check(beam.viewerMoves && beam.viewerPci == small.pci && !beam.weftRemote && beam.warn, "ShaderBeam: the viewer whole on the 5080, warned of too");
-    const Plan both = plan(two, big.pci, big.pci, Choice{true, true}, true);
-    check(both.viewerMoves && !both.weftRemote, "both: with the viewer there Weft is there whole, nothing of it is sent");
-    const Plan crt = plan(two, small.pci, small.pci, Choice{true, true}, false);
+    const Plan bothPlan = plan(two, big.pci, big.pci, both, beamOn);
+    check(bothPlan.viewerMoves && !bothPlan.weftRemote, "both: with the viewer there Weft is there whole, nothing of it is sent");
+    const Plan crt = plan(two, small.pci, small.pci, both, Load{});
     check(!crt.viewerMoves && crt.weftRemote && crt.card.pci == big.pci && crt.viewerPci == small.pci,
           "on the CRT (the 5080): ShaderBeam is not for it, and Weft's analysis goes to the 4090");
     check(crt.warn && crt.slow.pci == small.pci, "and it is warned of all the same: what crosses goes through the display card's own x4 link too");
     const Card wide{"0000:05:00.0", "RTX 5080", 5, 8, 32.0, true};
-    const Plan fine = plan({big, wide}, big.pci, big.pci, Choice{true, true}, true);
+    const Plan fine = plan({big, wide}, big.pci, big.pci, both, beamOn);
     check(fine.viewerMoves && !fine.warn && fine.slow.pci.empty(), "with both links at x8 or more there is no warning");
-    const Plan single = plan(one, big.pci, big.pci, Choice{true, true}, true);
+    const Plan single = plan(one, big.pci, big.pci, both, beamOn);
     check(!single.second && !single.viewerMoves && !single.weftRemote && !single.warn && single.viewerPci == big.pci, "one card: nothing to choose, whatever was kept");
-    const Plan across = plan(two, small.pci, big.pci, Choice{true, true}, true);
-    check(across.second && across.already && !across.viewerMoves && !across.weftRemote && !across.warn && across.viewerPci == big.pci,
-          "the game drawn on the other card: the viewer is on the opposite one already and nothing is moved");
-    const Plan unknown = plan(two, "", big.pci, Choice{true, true}, true);
-    check(!unknown.second && unknown.viewerPci == big.pci, "the drawing card not known: nothing is moved");
+    const Plan across = plan(two, small.pci, big.pci, Choice{}, beamOn);
+    check(across.second && across.already && !across.viewerMoves && !across.weftRemote && !across.weftCompose && !across.warn && across.viewerPci == big.pci,
+          "the game drawn on the other card: Automatic leaves everything on the output card");
+    const Plan unknown = plan(two, "", "", both, beamOn);
+    check(!unknown.second && unknown.viewerPci.empty(), "the monitor's card not known: nothing is moved");
+    /* (3.0.28) ShaderBeam chosen there while it is off moves nothing; the viewer's own row does */
+    check(!plan(two, big.pci, big.pci, beamThere, Load{}).viewerMoves, "ShaderBeam chosen there but off: the viewer stays");
+    check(plan(two, big.pci, big.pci, Choice().set(kViewer, kOther), Load{}).viewerMoves, "«Visor completo» moves it without ShaderBeam");
+    const Plan whole = plan(two, big.pci, big.pci, Choice().set(kCompose, kOther), Load{});
+    check(whole.weftCompose && !whole.weftRemote && !whole.viewerMoves && whole.decision[kAnalysis] == kOther && whole.decision.why[kAnalysis] == kWithCompose,
+          "Weft whole on the 5080 carries its analysis with it");
+  }
+
+  /* ---- (3.0.28) the roles and Automatic ---- */
+  {
+    const Layout same = layoutOf(two, big.pci, big.pci), split = layoutOf(two, big.pci, small.pci);
+    check(same.known && same.second && !same.split && same.output.pci == big.pci && same.other.pci == small.pci, "monitor on the render card: the other is the 5080");
+    check(split.split && split.output.pci == small.pci && split.render.pci == big.pci && split.other.pci == big.pci,
+          "monitor on the 5080, games on the 4090: the other card is the render card");
+    check(!layoutOf(one, big.pci, big.pci).second && !layoutOf(two, big.pci, "").known, "one card, or the monitor's not known");
+    Load l;   /* 3840x2160, 165 Hz, 60 real frames, x2 */
+    const Decision one_way = decide(split, Choice{}, l);
+    bool all = true;
+    for (int s = 0; s < kStages; s++) all = all && one_way.at[s] == kOutput && one_way.automatic[s];
+    check(all && !one_way.roundTrip && one_way.why[kViewer] == kOneWay && one_way.why[kCompose] == kOneWay, "render ≠ output: Automatic is one way, all on the output card");
+    const Traffic base = trafficOf(split, one_way, l);
+    check(near(base.framesToOutput, 60.0, 1e-9) && base.framesToOther == 0.0 && near(base.toOutput, 60.0 * pictureBytes(3840, 2160), 1.0),
+          "and only the 60 real frames cross, once, to it: 2.0 GB/s");
+    check(near(base.otherShare, 2.0e9 / upRate(big), 0.01) && base.otherShare < 0.1, "a small part of the 4090's x16 link going up");
+    check(base.outputShare > 0.25 && base.outputShare < 0.32, "and about 29 % of the 5080's x4 link coming down");
+    const Decision rt = decide(split, Choice().set(kCompose, kOther), l);
+    check(rt.roundTrip && rt[kCompose] == kOther && !rt.automatic[kCompose], "a stage on the render card is a round trip");
+    const Traffic rtT = trafficOf(split, rt, l);
+    check(near(rtT.framesToOther, 60.0, 1e-9) && near(rtT.framesToOutput, 60.0 + 60.0, 1e-9), "Weft whole there: the frame goes back and the generated ones come again");
+
+    /* monitor on the render card (today), the 5080 on x4: Automatic keeps it all home and says why */
+    const Decision today = decide(same, Choice{}, l);
+    check(today[kAnalysis] == kOutput && today.why[kAnalysis] == kNarrowLink && today[kCompose] == kOutput && today.why[kCompose] == kNarrowLink,
+          "today: the 5080's x4 link keeps Weft on the 4090");
+    check(today[kViewer] == kOutput && today.why[kViewer] == kPicturePerRefresh, "and the viewer stays: a picture per refresh would cross");
+    /* the x8 board, the game's card saturated and the other idle */
+    const Card big8{"0000:01:00.0", "RTX 4090", 4, 8, 16.0, true, 98}, small8{"0000:02:00.0", "RTX 5080", 5, 8, 32.0, true, 5};
+    const Layout next = layoutOf({big8, small8}, big8.pci, big8.pci);
+    Load q;
+    q.w = 2560, q.h = 1440, q.fps = 60.0, q.mult = 4, q.mailbox = true;
+    const Decision busy = decide(next, Choice{}, q);
+    check(busy[kCompose] == kOther && busy.why[kCompose] == kFits && busy[kAnalysis] == kOther, "x8, the 4090 saturated, 1440p: Weft whole goes to the 5080");
+    const Traffic wt = trafficOf(next, busy, q);
+    check(near(wt.framesToOutput, 165.0 * 3.0 / 4.0, 1e-6) && near(wt.framesToOther, 60.0, 1e-9),
+          "Mailbox x4: at most a frame per refresh comes back, the generated ones of it (124 a second), not the 180 composed");
+    check(near(composedPerSecond(q), 180.0, 1e-9), "where the 4090 would compose 180 a second");
+    Card idle4090 = big8;
+    idle4090.busy = 40;
+    check(decide(layoutOf({idle4090, small8}, big8.pci, big8.pci), Choice{}, q).why[kCompose] == kRenderIdle, "the 4090 not saturated: nothing to win");
+    Card busy5080 = small8;
+    busy5080.busy = 90;
+    check(decide(layoutOf({big8, busy5080}, big8.pci, big8.pci), Choice{}, q).why[kCompose] == kOtherBusy, "the 5080 busy itself: it stays");
+    Load k4 = q;
+    k4.w = 3840, k4.h = 2160;
+    check(decide(next, Choice{}, k4).why[kCompose] == kLinkFull, "4K at 165 Hz is too much for the 4.0 x8 link: it stays");
+    check(decide(next, Choice{}, k4)[kAnalysis] == kOther, "but the analysis alone goes");
+    /* the effects only go with the viewer, and ShaderBeam is where the viewer is */
+    const Decision fx = decide(same, Choice().set(kEffects, kOther), l);
+    check(fx[kEffects] == kOutput && fx.why[kEffects] == kNeedsViewer, "the effects chosen there without the viewer: they stay, saying why");
+    const Decision viewer = decide(same, Choice().set(kViewer, kOther).set(kBeam, kOutput), l);
+    bool with = true;
+    for (int s = kAnalysis; s < kStages; s++) with = with && viewer.at[s] == kOther && viewer.why[s] == kWithViewer;
+    check(with && viewer.roundTrip, "the viewer there takes every stage with it");
+    const Traffic vt = trafficOf(same, viewer, l);
+    check(near(vt.framesToOutput, 165.0, 1e-9) && near(vt.framesToOther, 60.0, 1e-9), "and a picture crosses back each refresh: 165 a second");
+    check(vt.otherShare > 0.8, "which is more than 80 % of the 5080's x4 link");
+    check(vt.otherShare8 < vt.otherShare * 0.55, "and about half with x8");
+    const Traffic row = rowTraffic(same, kAnalysis, l);
+    check(near(row.toOther, 60.0 * weftBytesOut(3840, 2160), 1.0) && near(row.toOutput, 60.0 * weftBytesBack(3840, 2160), 1.0) && row.framesToOther == 0.0,
+          "the analysis row alone: luminance out and flow back, no frame");
+    check(near(rowTraffic(same, kEffects, l).framesToOutput, 165.0, 1e-9), "the effects row: what the viewer costs, since they go with it");
+    check(!trafficOf(layoutOf(one, big.pci, big.pci), viewer, l).any(), "one card: nothing crosses");
+    check(near(generatedBackPerSecond(Load{}), 60.0, 1e-9) && generatedBackPerSecond([] { Load z; z.weft = false; return z; }()) == 0.0,
+          "x2 at 60 sends back the 60 generated ones; without Weft, none");
+  }
+
+  /* ---- (3.0.28) which generated frames come back: one per refresh at most ---- */
+  {
+    const double r = 1.0 / 165.0;
+    /* 60 real frames, x4: a slot every 4.17 ms, the real one at 12.5 ms. A 6.06 ms refresh takes one of each two */
+    const std::vector<double> x4 = {0.0, 0.25 / 60.0, 0.5 / 60.0, 0.75 / 60.0};
+    const std::vector<int> k4 = keptSlots(x4, r);
+    check(k4 == std::vector<int>({0, 2}), "x4 at 60 on 165 Hz: of three generated frames, two come back, a refresh apart");
+    /* x2: 8.3 ms apart, every one is shown */
+    check(keptSlots({0.0, 0.5 / 60.0}, r) == std::vector<int>({0}), "x2 at 60: the generated frame is shown");
+    /* x6 at 100: 1.67 ms apart, a refresh holds three of them */
+    const std::vector<int> k6 = keptSlots({0.0, 1 / 600.0, 2 / 600.0, 3 / 600.0, 4 / 600.0, 5 / 600.0}, r);
+    check(k6 == std::vector<int>({0, 4}), "x6 at 100 on 165 Hz: two of five, a refresh apart");
+    check(keptSlots({0.0, 0.001, 0.002}, 0.0).size() == 2, "no refresh known: all of them");
+    check(keptSlots({0.0, 1.0 / 180.0, 2.0 / 180.0}, r) == std::vector<int>({0, 1}), "x3 at 60: both generated frames, 5.6 ms apart, have a refresh each");
+    check(keptSlots({0.0}, r).empty() && keptSlots({}, r).empty(), "a batch without generated frames: none");
   }
 
   /* ---- the card the games are drawn on («Tarjeta de render») ---- */
@@ -105,11 +200,11 @@ int main() {
   check(drawingCard(one, small.pci, big.pci) == big.pci, "chosen on another computer, with one card here: the one there is");
   {
     /* drawn on the 5080, shown on the 4090: the viewer is on the opposite card as it is, and nothing else is moved */
-    const Plan drawn = plan(two, drawingCard(two, small.pci, big.pci), big.pci, Choice{true, true}, true);
-    check(drawn.second && drawn.already && drawn.card.pci == big.pci && !drawn.viewerMoves && !drawn.weftRemote && drawn.viewerPci == big.pci,
-          "then the monitor's card is the opposite one: the weave, ShaderBeam and Weft are there without moving anything");
+    const Plan drawn = plan(two, drawingCard(two, small.pci, big.pci), big.pci, Choice{}, beamOn);
+    check(drawn.second && drawn.already && drawn.card.pci == small.pci && !drawn.viewerMoves && !drawn.weftRemote && drawn.viewerPci == big.pci,
+          "then the monitor's card does it all with nothing moved, and the other is the render card");
     /* and back: the monitor's card chosen again is the same as nothing chosen */
-    const Plan back = plan(two, drawingCard(two, big.pci, big.pci), big.pci, Choice{false, true}, true);
+    const Plan back = plan(two, drawingCard(two, big.pci, big.pci), big.pci, weftThere, beamOn);
     check(!back.already && back.weftRemote, "the monitor's card chosen again: as before, with what was chosen below it");
   }
 
@@ -124,19 +219,27 @@ int main() {
     check(near(pictureLinkShare(3840, 2160, 165.0, small8, big8), 0.41, 0.02), "and a picture for each of 165 refreshes is 41 % of the 4.0 x8 link");
     const double ms = weftCrossingMs(3840, 2160, big8, small8);
     check(ms > 0.5 && ms < 0.65, "Weft's luminance and flow cross in about 0.6 ms there, against 1.0 on today's links");
-    const Plan weft = plan(next, big8.pci, big8.pci, Choice{true, true}, true);
+    const Plan weft = plan(next, big8.pci, big8.pci, both, beamOn);
     check(weft.viewerMoves && !weft.warn, "and nothing is warned of");
     check(opposite(next, big8.pci)->pci == small8.pci && opposite(next, small8.pci)->pci == big8.pci, "each one is the other's opposite, whatever their addresses become");
   }
 
   /* ---- what is kept, for each monitor ---- */
-  check(of("SAM-7861-305a4634") == Choice{}, "nothing kept: both off");
-  check(tell("SAM-7861-305a4634", Choice{false, true}) && of("SAM-7861-305a4634") == (Choice{false, true}), "Weft on the Odyssey");
+  check(of("SAM-7861-305a4634") == Choice{}, "nothing kept: all automatic");
+  check(tell("SAM-7861-305a4634", weftThere) && of("SAM-7861-305a4634") == weftThere, "Weft's analysis on the Odyssey");
   check(of("CRT-0001-00000001-DP-7") == Choice{}, "and the CRT is not touched by it");
-  check(tell("CRT-0001-00000001-DP-7", Choice{true, false}) && told().size() == 2 && of("SAM-7861-305a4634") == (Choice{false, true}), "each monitor its own line");
+  check(tell("CRT-0001-00000001-DP-7", beamThere) && told().size() == 2 && of("SAM-7861-305a4634") == weftThere, "each monitor its own line");
   check(tell("SAM-7861-305a4634", Choice{}) && of("SAM-7861-305a4634") == Choice{} && told().size() == 2, "changed, not added");
-  check(!tell("", Choice{true, true}) && !tell("a b", Choice{true, true}) && !tell("#x", Choice{true, true}) && told().size() == 2, "a key that is not one is not kept");
+  check(!tell("", both) && !tell("a b", both) && !tell("#x", both) && told().size() == 2, "a key that is not one is not kept");
   check(path().find("/.config/spatialhub/offload") != std::string::npos, "in the user's settings, not in the state");
+  {
+    Choice all;
+    all.set(kViewer, kOutput).set(kAnalysis, kOther).set(kCompose, kOther).set(kEffects, kOutput).set(kBeam, kAuto), all.neural = "second";
+    check(tell("SAM-7861-305a4634", all) && of("SAM-7861-305a4634") == all, "every row and the neural one, back as written");
+    std::ofstream(path(), std::ios::app) << "OLD-0001-00000001 beam=si weft=no\nOLD-0002-00000002 beam=no weft=si neural=roundtrip\n";
+    check(of("OLD-0001-00000001")[kBeam] == kOther && of("OLD-0001-00000001")[kAnalysis] == kAuto, "a line of before 3.0.28: beam=si is ShaderBeam on the other card");
+    check(of("OLD-0002-00000002")[kAnalysis] == kOther && of("OLD-0002-00000002").neural == "roundtrip", "and weft=si its analysis there");
+  }
 
   /* ---- the link as /sys gives it ---- */
   {

@@ -30,7 +30,10 @@ static bool blocked(const State &s, Opt o, Opt by) {
 
 int main() {
   // nothing on: everything allowed
-  for (int k = 0; k < kCount; k++) check(check(State(), (Opt)k).allowed || (Opt)k == kHeadMotion || (Opt)k == kNeuralOurs,
+  const auto needsSomething = [](Opt o) {
+    return o == kHeadMotion || o == kNeuralOurs || o == kOffViewer || o == kOffAnalysis || o == kOffCompose || o == kOffEffects || o == kOffBeam;
+  };
+  for (int k = 0; k < kCount; k++) check(check(State(), (Opt)k).allowed || needsSomething((Opt)k),
                                          std::string("empty state allows ") + nameOf((Opt)k));
   // the table itself: unique ids, a reason on every blocked side, names that go back and forth
   std::set<std::string> ids;
@@ -151,6 +154,28 @@ int main() {
   {
     State s = with({kWeftModel, kHdrGamescope, kGamescope, kOwnLayer, kNeuralOurs, kHeadTracking, kHeadMotion});
     check(resolve(s).empty(), "a clean file has no clashes");
+  }
+
+  // (3.0.28) Ajustes › Offload
+  for (Opt o : {kOffViewer, kOffAnalysis, kOffCompose, kOffEffects, kOffBeam})
+    check(blocked(State(), o, kSecondCard) && check(with({kSecondCard, kOffViewer}), o).allowed,
+          std::string(nameOf(o)) + " needs a second card, and only that (with the viewer there)");
+  check(check(with({kOffViewer}), kSecondCard).allowed, "the second card is never held");
+  check(blocked(with({kSecondCard, kBeamMultiRefresh}), kOffCompose, kBeamMultiRefresh), "ShaderBeam's refreshes block Weft whole on the other card");
+  check(blocked(with({kSecondCard, kOffCompose}), kBeamMultiRefresh, kOffCompose), "and Weft whole there blocks them");
+  check(check(with({kSecondCard, kBeamMultiRefresh}), kOffAnalysis).allowed, "Weft's analysis alone there goes with ShaderBeam (it waits as it did)");
+  check(blocked(with({kSecondCard}), kOffEffects, kOffViewer), "the effects there need the viewer there");
+  check(blocked(with({kSecondCard, kOffViewer}), kBeamOutput, kOffViewer), "ShaderBeam kept on the output card is blocked with the viewer away");
+  check(blocked(with({kSecondCard, kBeamOutput}), kOffViewer, kBeamOutput), "and the viewer cannot go while ShaderBeam is kept here");
+  {
+    State s = with({kOffCompose, kOffEffects, kOffViewer});   /* a file from another computer, with one card here */
+    const std::vector<Clash> c = resolve(s);
+    check(!s[kOffCompose] && !s[kOffEffects] && !s[kOffViewer] && c.size() == 3, "one card: every stage on the other card is inactive");
+  }
+  {
+    State s = with({kSecondCard, kOffViewer, kBeamOutput});
+    resolve(s);
+    check(s[kOffViewer] && !s[kBeamOutput], "the viewer away and ShaderBeam kept here in a file: the viewer's choice stays");
   }
   std::printf("%s\n", failures ? "FAILED" : "all right");
   return failures ? 1 : 0;

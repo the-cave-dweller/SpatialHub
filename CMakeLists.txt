@@ -373,6 +373,7 @@ add_executable(odysseyvk
   src/fgvideo.cpp
   src/weft.cpp
   src/weft_remote.cpp
+  src/weft_compose.cpp
   src/integraciones.cpp
   src/stores.cpp
   src/accounts.cpp
@@ -647,7 +648,7 @@ endif()
 
 # Weft's test without a window (tools/weft_test.cpp): built on request, `ninja weft_test`
 # it also drives FgVideo (src/fgvideo.h) as the viewer does, on a device made by VkDev with no surface
-add_executable(weft_test EXCLUDE_FROM_ALL tools/weft_test.cpp src/weft.cpp src/weft_remote.cpp src/fgvideo.cpp src/vkdev.cpp src/mako.cpp src/util.cpp)
+add_executable(weft_test EXCLUDE_FROM_ALL tools/weft_test.cpp src/weft.cpp src/weft_remote.cpp src/weft_compose.cpp src/fgvideo.cpp src/vkdev.cpp src/mako.cpp src/util.cpp)
 set_target_properties(weft_test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 add_dependencies(weft_test shaders)
 target_include_directories(weft_test PRIVATE src ${SP_DIR} ${VULKAN_INCLUDE_DIRS})
