@@ -3,6 +3,7 @@
 // neural-forge-cli and Neural Forge's two settings files. NEURAL_SECTION_RENDER=/path.png also writes the column.
 #include "glutil.h"
 #include "idioma.h"
+#include "integraciones.h"
 #include "neural_fovea.h"
 #include "neural_forge_ctl.h"
 #include "neural_models.h"
@@ -2039,6 +2040,31 @@ esac
     }
     apply("efx:abrir:*", 0, 0, true);
     unsetenv("SPATIALHUB_NEURAL_MODELS_BIN"), unsetenv("SPATIALHUB_NEURAL_PLUGIN"), unsetenv("SPATIALHUB_NEURAL_VIEWER");
+    fill();
+  }
+  // (3.0.6) options that break each other (option_conflicts.h): «En el juego · SpatialHub» needs our layer in the game. In a game
+  // without it: in grey with the reason in a line under the row, and refused with that reason; with the layer on, free again
+  {
+    setenv("SPATIALHUB_NEURAL_PLUGIN", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);
+    apply("efx:abrir:*", 0, 0, true);
+    apply("efx:nf:donde:", 0, 0, true);   // everybody's: Neural Forge
+    integ::Estado e = integ::cargar();
+    integ::fijar(e, "4100", "odysseyvk", "0");
+    check(integ::guardar(e), "a game without our layer");
+    check(apply("efx:abrir:4100", 0, 0, true) && has("efx:nf:donde:4100"), "its page");
+    const std::string why = idioma::tr("SpatialHub en el juego necesita su capa: enciende ODYSSEYVK=1 en las Integraciones de este juego");
+    const size_t at = size_t(std::find(ids.begin(), ids.end(), "efx:nf:donde:4100") - ids.begin());
+    check(row("efx:nf:donde:4100").estadosOpc.size() == 3 && row("efx:nf:donde:4100").estadosOpc[1] == 2 && at + 1 < st.items.size() &&
+              st.items[at + 1].tipo == Hud::ItemPanel::Nota && st.items[at + 1].rotulo == why,
+          "SpatialHub's renderer in grey, with why under it");
+    check(!apply("efx:nf:donde:4100", 1, 0, true) && error == why && !neuralown::read("4100").enabled, "and refused with the reason: " + error);
+    integ::fijar(e, "4100", "odysseyvk", "1");
+    integ::guardar(e);
+    fill();
+    check(row("efx:nf:donde:4100").estadosOpc[1] == 0 && apply("efx:nf:donde:4100", 1, 0, true) && neuralown::read("4100").enabled, "with the layer on it can be chosen");
+    apply("efx:nf:donde:4100", 0, 0, true);
+    apply("efx:abrir:*", 0, 0, true);
+    unsetenv("SPATIALHUB_NEURAL_PLUGIN");
     fill();
   }
   std::puts("PASS neural rendering section");

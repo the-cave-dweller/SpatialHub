@@ -715,6 +715,7 @@ public:
          keeps FIFO (Mailbox is not used); just in time has stood down and goes as plain FIFO; and the distinct pictures
          presented per second (real and generated), which the screen's refresh caps */
       bool beamHoldsFifo = false, weftJitDown = false;
+      bool beamOn = false;   /* (3.0.6) ShaderBeam on at all: Weft does not fill to the refresh then (fgpacing::route) */
       float weftShown = 0.0f;
       int weftMisses = 0;
     } fg;

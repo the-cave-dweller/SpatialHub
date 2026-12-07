@@ -4,6 +4,7 @@
 #include "edge_scroll.h"
 #include "games_order.h"
 #include "panel_layout.h"
+#include "option_conflicts.h"   /* (3.0.6) options that break each other */
 #include "depth_memory.h"
 #include "edge_menu.h"
 #include "fg_pacing.h"
@@ -2469,8 +2470,11 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const bool weft = deVideo ? g.videoModelo == 1 : g.modelo == 2;
   const std::string weftName = std::string("Weft (") + idioma::tr("prueba") + ")";
   /* on a CRT Weft fills to the refresh, always: the multiplier does not apply and Mailbox is not for it */
-  const int weftTarget = !weft ? 0 : g.fillRefresh ? 1 : std::max(0, std::min(2, deVideo ? g.videoObjetivo : g.objetivo));
-  const bool weftFills = weft && (g.fillRefresh || weftTarget != 0);
+  /* (3.0.6) with ShaderBeam on Weft does not fill at all, CRT or not (fgpacing::route: `fill ... && !in.beam`): the multiplier
+     is what it uses, and the menu says so instead of «fijo en un CRT» */
+  const bool crtFills = g.fillRefresh && !g.beamOn;
+  const int weftTarget = !weft ? 0 : crtFills ? 1 : std::max(0, std::min(2, deVideo ? g.videoObjetivo : g.objetivo));
+  const bool weftFills = weft && !g.beamOn && (crtFills || weftTarget != 0);
   const bool vale = deVideo || !g.exe.empty();
   /* MAKO's or Lossless Scaling's generation cannot be turned on in this game as it runs (it was launched without MAKO, or
      through gamescope's WSI layer): what is chosen in its section is kept for the next launch */
@@ -2511,7 +2515,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       g.blocked == 2 ? idioma::tr("Este juego se abrió por la capa de gamescope (así van Weft, Neural Forge y el HDR de gamescope), y MAKO nunca va con ella. Lo que elijas aquí se guarda y vale al volver a abrir el juego.")
                      : idioma::tr("Este juego se abrió sin MAKO, y MAKO solo entra al abrir el juego. Lo que elijas aquí se guarda y vale al volver a abrir el juego.");
   const std::string noMultHelp =
-      g.fillRefresh ? idioma::tr("No aplica en esta pantalla (un CRT): Weft rellena siempre hasta su refresco, y cada refresco tiene su cuadro venga el juego al ritmo que venga.")
+      crtFills ? idioma::tr("No aplica en esta pantalla (un CRT): Weft rellena siempre hasta su refresco, y cada refresco tiene su cuadro venga el juego al ritmo que venga.")
                     : idioma::tr("No aplica con el ritmo «Refresco»: Weft hace un cuadro para cada refresco (o para uno de cada dos), no tantos por cada cuadro de verdad.");
   const std::string crtPaceHelp = idioma::tr("En un CRT el ritmo es siempre su refresco: un refresco sin cuadro nuevo se ve como un tirón.");
   const std::string weftOnHelp = idioma::tr("Weft genera en el visor desde ya: no hace falta volver a abrir el juego ni nada dentro de él.");
@@ -2562,7 +2566,8 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     filas.push_back(row);   /* first: on or off, then how it presents and keeps time */
     filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, beamFifo && present == 1 ? 0 : present, weftPresentHelp, {}, {}, presentTag, 2});
     filas.push_back({paceRow, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2"}, weftTarget,
-                     g.fillRefresh ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp} : weftPaceHelp, {}, {}, g.fillRefresh ? idioma::tr("fijo en un CRT") : "", 2});
+                     crtFills ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp} : weftPaceHelp, {}, {},
+                     crtFills ? idioma::tr("fijo en un CRT") : g.beamOn ? idioma::tr("no aplica con ShaderBeam") : "", 2});   /* (3.0.6) as fgpacing::route */
   };
   /* MAKO's (in the game, and MAKO FG's host for videos): up to x4; x5 and x6 are there in grey, with why */
   const std::string makoTop = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
@@ -2631,9 +2636,10 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     if (id == 2 && code == 0) return true;                                /* (2.7.5) the power button, always */
     if (weft && id == 2) return !weftFills;                               /* «no aplica» */
     if (!weft && id == 2) return code <= 3;                               /* (2.7.5) MAKO: up to x4 */
-    if (weft && id == (deVideo ? 5 : 3)) return !g.fillRefresh || code == 1;   /* a CRT: its refresh, always */
+    if (weft && id == (deVideo ? 5 : 3)) return !crtFills || code == 1;   /* a CRT: its refresh, always (not with ShaderBeam, 3.0.6) */
     if (id == 6 && code == 1 && weftFills) return false;   /* (2.6.17) a CRT, and filling to the refresh: FIFO, plain or just in time */
-    if (id == 6 && code == 1 && beamFifo) return false;    /* (2.7.x) ShaderBeam over several refreshes per CRT frame: FIFO */
+    /* (2.7.x) ShaderBeam over several refreshes per CRT frame: FIFO. (3.0.6) The pair is option_conflicts.h's */
+    if (id == 6 && code == 1 && !optconflict::check(optconflict::State().set(optconflict::kBeamMultiRefresh, beamFifo), optconflict::kWeftMailbox).allowed) return false;
     if (deVideo) return id == 1 ? code == 1 || g.generador : id != 4 || g.reescala;
     return id != 1 || (g.mako && (code == 0 ? g.lsfg : g.generador));
   };
@@ -2657,13 +2663,16 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   if (pie.empty() && !deVideo && vale && !weft && g.mako && g.launchNeuralForge && g.enGamescope)
     pie = idioma::tr("Con Neural Forge, generar en el juego obliga a presentar por Xwayland, donde su captura se midió a 2–3 cuadros por segundo en un juego. Weft genera en el visor y deja al juego en la capa de gamescope.");
   if (pie.empty() && deferred) pie = relaunchHelp;
-  if (pie.empty() && weft && !g.fillRefresh && weftTarget != 0)
+  if (pie.empty() && weft && !g.fillRefresh && !g.beamOn && weftTarget != 0)
     pie = idioma::tr("Ritmo «Refresco»: Weft hace un cuadro para cada refresco de la pantalla (o para uno de cada dos), en su instante exacto, sea cual sea el ritmo del juego o del vídeo. La sincronización adaptativa sigue apagada, como en todo el 3D.");
   if (pie.empty() && weftFills)
     pie = std::string(idioma::tr("En esta pantalla (un CRT) Weft rellena hasta su refresco: cada refresco tiene su cuadro, el de verdad si le toca y si no uno generado para ese instante. No hay multiplicador que elegir.")) + " " +
           idioma::tr("Va algo más de un cuadro del juego por detrás: es lo que cuesta que ningún refresco se quede sin el suyo. «Justo a tiempo» recorta la espera de cada refresco.");
   if (pie.empty() && beamFifo && (deVideo ? g.videoMailbox && !g.videoJit : g.mailbox && !g.jit))
     pie = idioma::tr("Mailbox no se usa ahora: ShaderBeam reparte cada cuadro del CRT en varios refrescos, y un cuadro reemplazado le quitaría un trozo de su barrido. Se presenta en FIFO. Con el CRT automático (al refresco de la pantalla) Mailbox sí se usa.");
+  /* (3.0.6) Mailbox in grey without being chosen: the reason, in one line (option_conflicts.h) */
+  if (pie.empty() && beamFifo && !(deVideo ? g.videoMailbox && !g.videoJit : g.mailbox && !g.jit))
+    pie = idioma::tr(optconflict::check(optconflict::State().set(optconflict::kBeamMultiRefresh), optconflict::kWeftMailbox).reason);
   if (pie.empty() && g.weftJitDown)
     pie = idioma::tr("«Justo a tiempo» se ha parado y ahora va como FIFO: sus cuadros no llegaban a su refresco. Vuelve solo cuando las vueltas caben de nuevo.");
   std::string above = multNames.back();   /* the multipliers above the one that fills: «x6», or «x3 a x6» */
@@ -5617,7 +5626,9 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (v1.18) the highlight of the row under the mouse turns on and off little by little */
     const uint64_t kf = filaClv[i];
     alfaGlobal_ = alfaFilas * revela[i];
-    if (it.tipo != ItemPanel::Juego && (picable || it.tipo == ItemPanel::Fila || it.tipo == ItemPanel::Opciones || it.tipo == ItemPanel::Deslizador) &&
+    const bool sliderOff = it.tipo == ItemPanel::Deslizador && it.apagado;   /* (3.0.6) a slider in grey: dimmed, no highlight */
+    if (sliderOff) alfaGlobal_ *= 0.45f;
+    if (it.tipo != ItemPanel::Juego && !sliderOff && (picable || it.tipo == ItemPanel::Fila || it.tipo == ItemPanel::Opciones || it.tipo == ItemPanel::Deslizador) &&
         !(it.tipo == ItemPanel::Interruptor && it.apagado && !it.valor && !it.descargable)) {
       const float rf = realce(clv(10, kf), hov);
       if (rf > 0.004f) mask9({z.caja.x, y + 2.0f, z.caja.w, h - 4.0f}, 1, 10.0f, 1.0f, 1.0f, 1.0f, (picable ? 0.07f : 0.035f) * rf);
@@ -7273,6 +7284,7 @@ Hud::Hit Hud::rowsHit(float mx, float my, int *item, int *sub, float *frac) cons
       case ItemPanel::Desplegable:   /* (v1.16) its box: opening or closing the list (the options go above, before) */
         return HitPanelItem;
       case ItemPanel::Deslizador: {
+        if (it.apagado) return HitPanel;   /* (3.0.6) in grey: another option makes it do nothing (option_conflicts.h) */
         if (it.fracDefecto >= 0.0f && !z.subs.empty() && z.subs[0].inside(mx, my)) {   /* (v1.16, PR #1) its arrow */
           if (sub) *sub = 1;
           if (frac) *frac = it.fracDefecto;
@@ -7702,7 +7714,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
             if (!(k < it.estadosOpc.size() && it.estadosOpc[k] == 2)) add(z.subs[k], HitPanelItem, 11, n, (int)k);
           break;
         case ItemPanel::Deslizador:
-          add(z.caja, HitPanelItem, 11, n, 0, true);
+          if (!it.apagado) add(z.caja, HitPanelItem, 11, n, 0, true);   /* (3.0.6) in grey: the ring skips it */
           break;
         case ItemPanel::Fila:
           if (!z.subs.empty()) add(z.subs[0], HitPanelItem, 11, n, 1);
@@ -7852,10 +7864,12 @@ static int padNextRow(const std::vector<Hud::ItemPanel> &items, int from, int di
       case Hud::ItemPanel::Juego:
         if (!it.gris) return i;
         break;
+      case Hud::ItemPanel::Deslizador:
+        if (!it.apagado) return i;   /* (3.0.6) in grey: skipped */
+        break;
       case Hud::ItemPanel::Texto:
       case Hud::ItemPanel::Desplegable:
       case Hud::ItemPanel::Opciones:
-      case Hud::ItemPanel::Deslizador:
       case Hud::ItemPanel::Fila:
         return i;
       default:

@@ -237,6 +237,8 @@ void cancelarCaptura();
 bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std::vector<Juego> &juegos,
              std::string *aviso, bool *cerrar);
 bool updateRecenterNotice(std::string &footer, double monotonicSeconds);
+/* (3.0.6) a settings file had two options that break each other (option_conflicts.h): the sentence for the footer, once */
+bool conflictNotice(std::string &footer);
 
 /* ---- the Integraciones tab (v1.15, number 2): Steam's launch options (see integraciones.h) ---- The text field being
    typed in (`idEditando`, empty = none) and what reaches it from the keyboard: `teclaTexto` returns true if it has to be

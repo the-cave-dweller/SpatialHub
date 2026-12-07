@@ -96,6 +96,7 @@
 #include "config_dir.h"
 #include "panel_layout.h"
 #include "desk3d.h"
+#include "option_conflicts_state.h"   /* (3.0.6) options that break each other */
 #include "desk_session.h"
 #include "video_profile.h"
 #include "full3d_kde.h"
@@ -2681,6 +2682,15 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   const bool installed = mako::instalado();
   const integ::Ajustes settings = integ::efectivo(e, appid);
   const auto setting = [&](const char *k) { const auto it = settings.find(k); return it == settings.end() ? std::string() : it->second; };
+  /* (3.0.6) options of this game that break each other (option_conflicts.h): what this launch keeps is the side the runtime always
+     kept; said here, as the hub greys the other one */
+  {
+    optconflict::State s = optconflict::gameState(e, appid);
+    for (const optconflict::Clash &c : optconflict::resolve(s))
+      if (c.rule->kind == optconflict::kExcludes || c.inactive == optconflict::kLegacyCard)
+        std::fprintf(stderr, "[conflicts] Game %s: %s and %s break each other (%s); %s is kept and %s is inactive\n", appid.c_str(),
+                     optconflict::nameOf(c.kept), optconflict::nameOf(c.inactive), c.rule->id, optconflict::nameOf(c.kept), optconflict::nameOf(c.inactive));
+  }
   /* (2.6.31) SpatialHub's own neural rendering in this game (launch_decision.h, ownNeural), as Efectos › Renderizado neuronal
      says NOW (the line is only written with Steam closed): its variables go in and Neural Forge's switch comes out, never
      both in one game. It needs our layer in the game (ODYSSEYVK=1) and the plugin installed; where it cannot run, the launch
@@ -2754,7 +2764,14 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
                        drawn.c_str(), display.c_str());
       }
     }
-    if ((d.on || d.both) && neuralfovea::wantsHead(appid, screenKey)) {
+    /* (3.0.6) «Tu cabeza» only where a camera can follow it, as the hub shows it (foveaCamera: the 3D monitor's own, or a webcam the
+       user allowed for this screen). Without one the area follows the motion (neuralfovea::followOf) and no headstream is started:
+       before, a stored «Tu cabeza» started one that found no camera */
+    const bool headCamera = pantallas::hay3D(pantallas::lista()) || neuralfovea::readScope("app:" + appid, screenKey).webcam;
+    if ((d.on || d.both) && neuralfovea::wantsHead(appid, screenKey) && !headCamera)
+      std::fprintf(stderr, "[spatialhub] Game %s: «Detalle donde miras» follows the motion: no 3D monitor and no webcam allowed, so no headstream\n",
+                   appid.c_str());
+    if ((d.on || d.both) && headCamera && neuralfovea::wantsHead(appid, screenKey)) {
       std::string panel;
       {
         std::string text;
@@ -4447,6 +4464,18 @@ static int cmdAjuste(int argc, char **argv) {
       continue;
     }
     if (ajuste::esPalabra(k) && !ajuste::esOrden(k)) {
+      /* (3.0.6) Full 3D's head motion needs the head followed (option_conflicts.h): refused with the reason, as the hub greys it */
+      if (desk3d::Options o; k == "full3d_vista" && desk3d::readOrder(valor, o) && o.head > 0) {
+        const auto conf = ajuste::leerServeConf();
+        const auto it = conf.find("rastreo");
+        const std::string r = it == conf.end() ? std::string() : strLower(strTrim(it->second));
+        const bool tracking = !r.empty() && !(r == "no" || r == "0" || r == "off" || r == "apagado" || r == "quitado" || r == "false");   /* as the hub reads it */
+        const optconflict::Verdict v = optconflict::check(optconflict::State().set(optconflict::kHeadTracking, tracking), optconflict::kHeadMotion);
+        if (!v.allowed) {
+          std::fprintf(stderr, "%s: %s\n", k.c_str(), idioma::tr(v.reason));
+          return 1;
+        }
+      }
       /* a word order for the viewer (`dividido_suavizado=no`, `capa=ocultar`...) */
       palabras[k] = valor;
       dicho += "  " + k + " = " + valor + "\n";
@@ -4666,6 +4695,9 @@ static int cmdLegado(int argc, char **argv) {
     std::printf("(`toggle` does not write serve.conf: use on or off to keep it for the next sessions)\n");
   }
   std::printf("orden enviada al visor: legado %s\n", valor.c_str());
+  /* (3.0.6) legacy wins while it is on (option_conflicts.h): the same line the hub puts under the weave's numbers */
+  if (valor == "encender")
+    std::printf("%s\n", idioma::tr(optconflict::check(optconflict::State().set(optconflict::kLegacy), optconflict::kWeaveTuning).reason));
   return 0;
 }
 
