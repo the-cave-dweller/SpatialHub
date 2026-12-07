@@ -4654,6 +4654,25 @@ void Hud::dibujaPanel(int vw, int vh) {
   if (marco)
     for (int k = 0; k < 3; k++) accent[k] = hex(pal_.acento, k), ink[k] = hex(0xE9ECEFu, k), dim[k] = hex(0xA3ACB6u, k);
   const bool acentoClaro = 0.299f * accent[0] + 0.587f * accent[1] + 0.114f * accent[2] > 0.62f;
+  /* (3.0.14) «Informar de un error» and, beside it, «Portar el 3D de este monitor» (with an unsupported 3D monitor): drawn where
+     they stay, or over the options when opened from their tab on the bottom edge (`alpha`, how open) */
+  auto drawErrorPill = [&](const Rect &pill, const Rect &port, const std::string &label, const std::string &portLabel, float s, float alpha) {
+    const float tam = 11.5f * s, alto = pill.h;
+    const float re = realce(clv(42), pill.inside(mx_, my_) || (st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelError));
+    mask9(pill, 1, 6.0f * s, hex(pal_.control, 0), hex(pal_.control, 1), hex(pal_.control, 2), (0.55f + 0.45f * re) * alpha);
+    const Rect an{pill.x + 10.0f * s, pill.y + (alto - 14.0f * s) * 0.5f, 14.0f * s, 14.0f * s};
+    icono(an, icoAnillo_, 0.95f, 0.62f, 0.30f, 0.95f * alpha);
+    text("!", an.x + an.w * 0.5f, an.y + 1.5f * s, 9.5f * s, 0.95f, 0.62f, 0.30f, 0.95f * alpha, true);
+    text(label, an.x + an.w + 7.0f * s, pill.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], (0.80f + 0.20f * re) * alpha);
+    if (portLabel.empty() || port.w <= 0.0f) return;
+    const bool hp = port.inside(mx_, my_) || (st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelPuerto3D);
+    const float rpu = realce(clv(43), hp || st_.puerto3dArmado);
+    const uint32_t portColour = st_.puerto3dArmado ? pal_.fuerte : pal_.control;
+    mask9(port, 1, 6.0f * s, hex(portColour, 0), hex(portColour, 1), hex(portColour, 2), (0.55f + 0.45f * rpu) * alpha);
+    icono({port.x + 10.0f * s, port.y + (alto - 14.0f * s) * 0.5f, 14.0f * s, 14.0f * s}, icoCubo_, accent[0], accent[1], accent[2], 0.95f * alpha);
+    text(portLabel, port.x + 10.0f * s + 14.0f * s + 7.0f * s, port.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], (hp ? 1.0f : 0.80f) * alpha);
+  };
+  errorOverlay_ = errorHintBox_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* only the frame's bottom edge opens it, below */
   const float tinta[3] = {acentoClaro ? 0.08f : ink[0], acentoClaro ? 0.09f : ink[1], acentoClaro ? 0.11f : ink[2]};
   fuente_ = marco && hayBarlow_ ? 1 : 0;
   /* (v1.16) the corners: vkDaedalus's are 4 points; the earlier panel's, pill-shaped */
@@ -4779,7 +4798,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         sideBox_ = {x, m, std::min(right - x, 904.0f), (float)vh - 2.0f * m};
         sideRoom_ = sideBox_.w >= 420.0f && sideBox_.h >= 320.0f;
       }
-      panelCerrar_ = panelVolver_ = panelActualizar_ = panelError_ = panelPuerto_ = fuera;
+      panelCerrar_ = panelVolver_ = panelActualizar_ = panelError_ = panelPuerto_ = errorOverlay_ = errorHintBox_ = fuera;
       panelPantallas_.clear();
       panelFull3d_ = {-1e6f, -1e6f, 0.0f, 0.0f};
       panelPestanas_.assign(st_.pestanas.size(), fuera);
@@ -4941,31 +4960,72 @@ void Hud::dibujaPanel(int vw, int vh) {
       tile does it, with its label on hovering and the arrow in amber if there is a new version */
     panelActualizar_ = fuera;
     /* (v1.18) at the bottom left of the frame: reporting a bug (Rodolfo: «añade un boton de bug al fondo a la izquierda
-       de la pantalla»). It opens the report's page (preferencias.cpp, informe.h) */
+       de la pantalla»). It opens the report's page (preferencias.cpp, informe.h).
+       (3.0.14) Rodolfo: «informar de un error come mucho espacio en pantalla, que su pill se oculte abajo al extender hacia la
+       izquierda la interfaz». It is a smaller pill (26 points high), and when the interface reaches it, it no longer takes a line
+       from the card: it tucks into a small tab on the frame's bottom edge (in the 16-point margin under the options) that opens
+       into the pill, drawn over the options, only with the mouse on it or the controller's focus on it. MEASURED painting with
+       ODYSSEYVK_HUD_ANCHO at 1920x1080 and 1366x768: tools/render_bug_report_pill.sh */
     {
       const std::string rot = idioma::tr("Informar de un error");
-      const float tam = 12.5f * s, alto = 30.0f * s, ancho = 14.0f * s + 16.0f * s + 8.0f * s + textWidth(rot, tam) + 14.0f * s;
-      panelError_ = {F.x + 16.0f * s, F.y + F.h - 16.0f * s - alto, ancho, alto};
-      const bool he = panelError_.inside(mx_, my_);
-      const float re = realce(clv(42), he);   /* (v1.18) */
-      relleno(panelError_, 6.0f * s, pal_.control, 0.55f + 0.45f * re);
-      const Rect an{panelError_.x + 14.0f * s, panelError_.y + (alto - 16.0f * s) * 0.5f, 16.0f * s, 16.0f * s};
-      icono(an, icoAnillo_, 0.95f, 0.62f, 0.30f, 0.95f);
-      text("!", an.x + an.w * 0.5f, an.y + 2.0f * s, 11.0f * s, 0.95f, 0.62f, 0.30f, 0.95f, true);
-      text(rot, an.x + an.w + 8.0f * s, panelError_.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], 0.80f + 0.20f * re);
-      /* (v1.18) to its right, with an unsupported 3D monitor connected: asking for its 3D to be ported (puerto3d.h) */
-      panelPuerto_ = fuera;
-      if (st_.puerto3d) {
-        const std::string rp = idioma::tr(st_.puerto3dArmado ? "¿Seguro? Pica otra vez" : "Portar el 3D de este monitor");
-        const float ap = 14.0f * s + 16.0f * s + 8.0f * s + textWidth(rp, tam) + 14.0f * s;
-        panelPuerto_ = {panelError_.x + panelError_.w + 8.0f * s, panelError_.y, ap, alto};
-        const bool hp = panelPuerto_.inside(mx_, my_);
-        const float rpu = realce(clv(43), hp || st_.puerto3dArmado);   /* (v1.18) */
-        relleno(panelPuerto_, 6.0f * s, st_.puerto3dArmado ? pal_.fuerte : pal_.control, 0.55f + 0.45f * rpu);
-        icono({panelPuerto_.x + 14.0f * s, panelPuerto_.y + (alto - 16.0f * s) * 0.5f, 16.0f * s, 16.0f * s}, icoCubo_, accent[0], accent[1],
-              accent[2], 0.95f);
-        text(rp, panelPuerto_.x + 14.0f * s + 16.0f * s + 8.0f * s, panelPuerto_.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2],
-             hp ? 1.0f : 0.80f);
+      const float tam = 11.5f * s, alto = 26.0f * s, ancho = 10.0f * s + 14.0f * s + 7.0f * s + textWidth(rot, tam) + 11.0f * s;
+      const std::string rp = st_.puerto3d ? idioma::tr(st_.puerto3dArmado ? "¿Seguro? Pica otra vez" : "Portar el 3D de este monitor") : std::string();
+      const float ap = st_.puerto3d ? 10.0f * s + 14.0f * s + 7.0f * s + textWidth(rp, tam) + 11.0f * s : 0.0f;
+      const Rect pill{F.x + 16.0f * s, F.y + F.h - 14.0f * s - alto, ancho, alto};
+      const Rect port{pill.x + pill.w + 6.0f * s, pill.y, ap, alto};
+      const float buttonsEnd = st_.puerto3d ? port.x + port.w : pill.x + pill.w;
+      /* the interface's left edge, as the tabs and the card put it below */
+      const float contentLeft = F.x + std::floor((F.w - total * s) * 0.5f);
+      errorTucked_ = contentLeft < buttonsEnd + 12.0f * s;
+      errorOverlay_ = errorHintBox_ = fuera, errorS_ = s;
+      const bool padOn = st_.pad && !st_.padPointer && (st_.padHit == (int)HitPanelError || st_.padHit == (int)HitPanelPuerto3D);
+      if (!errorTucked_) {
+        anima(clv(200), 1.0f, 0.001f), errorOpen_ = 0.0f;
+        panelError_ = pill, panelPuerto_ = st_.puerto3d ? port : fuera;
+        drawErrorPill(pill, port, rot, rp, s, 1.0f);
+      } else {
+        /* the tab: as wide as the pill's icon and a little more, 8 points high, against the bottom edge. Never invisible
+           (Rodolfo: «si no se ve el pill pon algo para que la primera vez se sepa que está»): its fill, an amber top edge and
+           the amber mark stay while the pill is closed */
+        const Rect tab{pill.x, F.y + F.h - 8.0f * s, 44.0f * s, 8.0f * s};
+        const Rect tabZone{tab.x - 6.0f * s, F.y + F.h - 16.0f * s, tab.w + 12.0f * s, 16.0f * s};   /* the whole margin above it */
+        const Rect openZone{pill.x - 6.0f * s, pill.y - 6.0f * s, buttonsEnd - pill.x + 12.0f * s, F.y + F.h - pill.y + 6.0f * s};
+        const bool wasOpen = errorOpen_ > 0.5f;   /* last frame's */
+        const bool hover = tabZone.inside(mx_, my_) || (wasOpen && openZone.inside(mx_, my_));
+        /* coming from the untucked pill, this starts at 1: the pill slides down into the tab */
+        const float open = anima(clv(200), hover || padOn || forceErrorOpen_ ? 1.0f : 0.0f, 0.050f);
+        errorOpen_ = open;
+        const float closed = 1.0f - open, lit = realce(clv(201), hover);
+        mask9({tab.x, tab.y, tab.w, tab.h + 6.0f * s}, 1, 4.0f * s, hex(pal_.control, 0), hex(pal_.control, 1), hex(pal_.control, 2),
+              (0.85f + 0.15f * lit) * std::max(0.35f, closed));
+        solid(tab.x + 3.0f * s, tab.y, tab.w - 6.0f * s, 1.5f * s, 0.95f, 0.62f, 0.30f, (0.55f + 0.45f * lit) * std::max(0.35f, closed));
+        mask9({tab.x + tab.w * 0.5f - 1.0f * s, tab.y + 2.5f * s, 2.0f * s, 3.5f * s}, 0, 1.0f * s, 0.95f, 0.62f, 0.30f, std::max(0.35f, closed));
+        if (open > 0.02f) {   /* drawn over the options at the end, sliding out of the tab */
+          const float drop = closed * (F.y + F.h - pill.y);
+          errorOverlay_ = {pill.x, pill.y + drop, buttonsEnd - pill.x, alto};
+          errorPillText_ = rot, errorPortText_ = rp, errorPort_ = {port.x, port.y + drop, port.w, port.h};
+        }
+        if (open > 0.5f) {
+          panelError_ = pill, panelPuerto_ = st_.puerto3d ? port : fuera;
+        } else {
+          panelError_ = tabZone, panelPuerto_ = fuera;   /* a click on the tab opens the report too */
+        }
+        /* the first time it tucks away, a line beside the tab for a few seconds says where it went; with a controller, how to get
+           there. State::errorTabHint (bug_tab_hint.h): once per user, noted when painted */
+        errorHintBox_ = fuera;
+        if (st_.errorTabHint && open < 0.5f) {
+          const float life = forceErrorHint_ ? 0.0f : anima(clv(202), 1.0f, 1.6f, 1.0f, 0.0f);
+          if (life < 0.97f) {
+            const float fade = std::min(1.0f, std::min(life * 12.0f + (forceErrorHint_ ? 1.0f : 0.0f), (0.97f - life) * 8.0f));
+            const std::string l1 = idioma::tr("Informar de un error está aquí abajo");
+            const std::string l2 = st_.pad ? idioma::tr("Con el mando: baja hasta aquí y pulsa A") : std::string();
+            const float t1 = 12.0f * s, t2 = 11.0f * s;
+            const float w = std::max(textWidth(l1, t1), l2.empty() ? 0.0f : textWidth(l2, t2)) + 28.0f * s;
+            const float h = l2.empty() ? 26.0f * s : 42.0f * s;
+            errorHintBox_ = {tab.x + tab.w + 10.0f * s, F.y + F.h - 4.0f * s - h, w, h};
+            errorHintText_ = l1, errorHintPad_ = l2, errorHintAlpha_ = fade;
+          }
+        }
       }
     }
     rotuloActualizar = !st_.actualizacion.empty()
@@ -5097,8 +5157,8 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (v1.18) on a low or narrow screen (Rodolfo: «considera que pantallas de otros modelos o diseños pueden variar en
        tamaño») the card reached the bottom and covered «Informar de un error», which falls on its left: if it does not fit
        beside it, the card leaves it its line. MEASURED by painting at 1366x768 and 1280x720 */
-    const float finBotones = panelPuerto_.w > 0.0f ? panelPuerto_.x + panelPuerto_.w : panelError_.x + panelError_.w;
-    const float sitioError = (panelError_.w > 0.0f && leftAll < finBotones + 12.0f * s) ? panelError_.h + 12.0f * s : 0.0f;
+    /* (3.0.14) no longer: with the interface over it, the button tucks into the bottom edge instead (above) */
+    const float sitioError = 0.0f;
     const int nO = (int)st_.teselas.size();
     const float optionsH = nO > 0 ? (panellayout::kOptions + panellayout::kGap) * s : 0.0f;
     const Rect tarjeta{izqC, F.y + arribaC * s, anchoC * s, std::max(160.0f, std::min(900.0f * s, F.h - arribaC * s - 16.0f * s - sitioError - optionsH))};
@@ -6926,6 +6986,26 @@ void Hud::dibujaPanel(int vw, int vh) {
     text(rotuloActualizar, r.x + 12.0f, r.y + 8.0f, 12.5f, ink[0], ink[1], ink[2], 0.95f);
   }
   drawFull3dHint(vw);   /* (2.2) the hint inviting to try it, while the switch is not out */
+  /* (3.0.14) the bug report's pill, opened from its tab on the bottom edge, over the options */
+  if (errorOverlay_.w > 0.0f) {
+    const float s = errorS_, alto = errorOverlay_.h;
+    const float pillW = errorPort_.w > 0.0f ? errorPort_.x - 6.0f * s - errorOverlay_.x : errorOverlay_.w;
+    mask9({errorOverlay_.x - 2.0f * s, errorOverlay_.y - 2.0f * s, errorOverlay_.w + 4.0f * s, alto + 4.0f * s}, 1, 8.0f * s, 0.0f, 0.0f, 0.0f, 0.55f * errorOpen_);
+    drawErrorPill({errorOverlay_.x, errorOverlay_.y, pillW, alto}, errorPort_, errorPillText_, errorPortText_, s, errorOpen_);
+  }
+  if (errorHintBox_.w > 0.0f) {   /* (3.0.14) where the tucked button went, the first time */
+    const float s = errorS_, a = errorHintAlpha_;
+    const Rect &b = errorHintBox_;
+    mask9({b.x - s, b.y - s, b.w + 2.0f * s, b.h + 2.0f * s}, 1, 7.0f * s, 0.95f, 0.62f, 0.30f, 0.85f * a);
+    mask9(b, 1, 6.0f * s, hex(pal_.tarjeta, 0), hex(pal_.tarjeta, 1), hex(pal_.tarjeta, 2), 0.98f * a);
+    /* a small arrow pointing left, at the tab */
+    for (int k = 0; k < 4; k++) solid(b.x - (5.0f - (float)k) * s, b.y + b.h - 13.0f * s + (float)k * s, s, (8.0f - 2.0f * (float)k) * s, 0.95f, 0.62f, 0.30f, 0.85f * a);
+    const int font = fuente_;
+    fuente_ = hayBarlow_ ? 1 : 0;
+    text(errorHintText_, b.x + 14.0f * s, b.y + 6.0f * s, 12.0f * s, ink[0], ink[1], ink[2], a);
+    if (!errorHintPad_.empty()) text(errorHintPad_, b.x + 14.0f * s, b.y + 23.0f * s, 11.0f * s, dim[0], dim[1], dim[2], a);
+    fuente_ = font;
+  }
   /* (2.0) Full 3D mode's switch under the 3D monitor's chip (placed with the top bar), over everything */
   if (full3dDrop_.w > 0.0f) {
     const float s = full3dS_, tam = 12.5f * s;

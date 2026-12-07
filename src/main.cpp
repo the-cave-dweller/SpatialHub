@@ -5848,6 +5848,9 @@ static int cmdHudSelfTest(int argc, char **argv) {
   const int W = o.w > 0 ? o.w : 1920, H = o.h > 0 ? o.h : 1080;
   /* (2.0) ODYSSEYVK_HUD_FULL3D_MENU=1: Full 3D mode's switch out under the 3D monitor's chip, as when the mouse is on it */
   hud.forceFull3dDrop_ = std::getenv("ODYSSEYVK_HUD_FULL3D_MENU") != nullptr;
+  hud.forceErrorOpen_ = std::getenv("ODYSSEYVK_HUD_ERROR_OPEN") != nullptr;   /* (3.0.14) the tucked bug report button, opened */
+  hud.forceErrorHint_ = std::getenv("ODYSSEYVK_HUD_ERROR_HINT") != nullptr;   /* (3.0.14) and its one-time hint */
+  hud.state().errorTabHint = hud.forceErrorHint_;
   if (const char *frameMode = std::getenv("ODYSSEYVK_HUD_PAD_WINDOW_FRAME")) {
     const padframe::Rect window = frameMode[0] == '2' ? padframe::Rect{20, 8, W - 40, H / 2}
                                                     : padframe::Rect{W / 4, H / 4, W / 2, H / 2};
@@ -6824,7 +6827,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
           c.fmin = std::min(c.fmin, fr), c.fmax = std::max(c.fmax, fr);
         }
       }
-    std::printf("  informar de un error: %d celdas\n", errorCeldas);
+    std::printf("  informar de un error: %d celdas%s\n", errorCeldas, hud.errorTucked() ? " (tucked into the bottom edge)" : "");
     float bx = 0, by = 0, bw = 0, bh = 0;
     hud.panelBounds(&bx, &by, &bw, &bh);
     std::printf("  panel de ajustes: %.0f x %.0f px en %.0f,%.0f (escala %.2f) · aspa %d celdas · pestanas %d / %d / %d / %d / %d\n",
