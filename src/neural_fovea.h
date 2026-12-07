@@ -49,6 +49,7 @@ struct Settings {
   float contour = 0.5f;     /* the ring's quality: the network's density there, 0.25..0.9 */
   bool overlay = false;     /* the zones drawn over the picture, to tune them */
   bool webcam = false;      /* on a screen without the 3D monitor's camera: a webcam may be opened to follow the head */
+  std::string webcamName;   /* (3.0.22) which one, by what its driver calls it; empty: the first one found */
   bool faces = false;       /* «Caras con detalle»: a full-detail box on every face SpatialHub's viewer sees (plugin 0.4.1) */
   float scale = 1.0f;       /* the area's size, times the recommended one: 0.5..2 */
   float panelCm[2] = {0, 0};
@@ -80,6 +81,7 @@ inline void takeOwn(Settings &s, const neuralown::Lines &lines) {
     else if (k == "contour") s.contour = std::max(0.25f, std::min(0.9f, n));
     else if (k == "overlay") s.overlay = yes;
     else if (k == "webcam") s.webcam = yes;
+    else if (k == "webcam_name") s.webcamName = v;
     else if (k == "faces") s.faces = yes;
     else if (k == "scale") s.scale = std::max(0.5f, std::min(2.0f, n));
     else if (k == "panel_cm") std::sscanf(v.c_str(), "%f %f", &s.panelCm[0], &s.panelCm[1]);
@@ -199,6 +201,7 @@ inline bool write(const Settings &s, const std::string &monitor, std::string *er
   putLine(m, "contour", neuralown::twoDecimals(s.contour));
   putLine(m, "overlay", s.overlay ? "1" : "0");
   putLine(m, "webcam", s.webcam ? "1" : "0");
+  if (!s.webcamName.empty()) putLine(m, "webcam_name", s.webcamName);
   putLine(m, "faces", s.faces ? "1" : "0");
   putLine(m, "scale", neuralown::twoDecimals(s.scale));
   for (int k = 0; k < 3; k++) putLine(m, "pass" + std::to_string(k + 1) + "_coverage", s.passArea[k] ? "area" : "whole");
@@ -280,7 +283,7 @@ inline Settings readScope(const std::string &scope, const std::string &monitor, 
     take(s, sectionLines(text, onMonitor(scope.substr(4), monitor)));
   } else if (scope.rfind("sec:", 0) == 0) {
     Settings page;
-    page.webcam = s.webcam, page.scale = s.scale, page.panelCm[0] = s.panelCm[0], page.panelCm[1] = s.panelCm[1];
+    page.webcam = s.webcam, page.webcamName = s.webcamName, page.scale = s.scale, page.panelCm[0] = s.panelCm[0], page.panelCm[1] = s.panelCm[1];
     take(page, neuralviewer::linesOf(text, scope.substr(4)));
     return page;
   }
@@ -291,7 +294,7 @@ inline Settings readScope(const std::string &scope, const std::string &monitor, 
 inline bool writeScope(const std::string &scope, const Settings &s, bool camera, const std::string &monitor, std::string *err = nullptr) {
   /* the general page's settings are this monitor's; another page changes in them only the webcam, which is the monitor's */
   Settings general = scope.empty() ? s : read(monitor);
-  general.webcam = s.webcam;
+  general.webcam = s.webcam, general.webcamName = s.webcamName;
   if (!write(general, monitor, err)) return false;
   std::string text;
   neuralown::readFile(neuralown::configPath(), &text);

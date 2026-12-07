@@ -59,6 +59,8 @@ extern char **environ;
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
 #include "entorno.h"     /* (2.0) where Full 3D mode can be done */
 #include "pantallas.h"   /* (v1.18) the connected screens and which one does 3D */
+#include "camera.h"      /* (3.0.22) the webcams, for «Detalle donde miras» */
+#include "headshare.h"   /* (3.0.22) which camera follows the head now */
 #include "panel.h"
 #include "puerto3d.h"    /* (v1.18) the request to port a monitor's 3D */
 #include "plataforma.h"  /* (v1.18) what is asked of the system, through its interface */
@@ -1905,6 +1907,16 @@ static void pluginUpdateNoticeRows(const std::function<void(Hud::ItemPanel, cons
   }
 }
 
+/* (3.0.22) a camera's name as its driver says it, «HP 320 FHD Webcam: HP 320 FHD W»: the part before the colon when the
+   rest repeats it */
+static std::string headCameraName(const std::string &driver) {
+  const size_t colon = driver.find(':');
+  if (colon == std::string::npos) return driver;
+  std::string first = driver.substr(0, colon), rest = driver.substr(colon + 1);
+  while (!rest.empty() && rest.front() == ' ') rest.erase(0, 1);
+  return !rest.empty() && first.compare(0, rest.size(), rest) == 0 ? first : driver;
+}
+
 void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
@@ -1985,8 +1997,14 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
       fila(idioma::tr("HUD del juego"), hud != "-" ? idioma::trf("en el plano de la pantalla · {} % de la imagen", {coma(hud)})
                                                    : std::string(idioma::tr("no se encontró su capa")));
     }
-    fila(idioma::tr("Cámara"), de("facetracking") == "abierto" || de("camara_sin_calibrar") == "si" ? de("camara_nota")
-                                                                                                   : std::string(idioma::tr("sin abrir")));
+    /* (3.0.22) which camera, and when a webcam stands in for the monitor's because that one does not answer, said */
+    const bool trackingOpen = de("facetracking") == "abierto";
+    const std::string cameraName = de("camara");
+    fila(idioma::tr("Cámara"), trackingOpen || de("camara_sin_calibrar") == "si"
+                                   ? (trackingOpen && cameraName != "-" && !cameraName.empty() ? headCameraName(cameraName) + " · " : std::string()) + de("camara_nota")
+                                   : std::string(idioma::tr("sin abrir")));
+    if (trackingOpen && de("camara_respaldo") != "-" && !de("camara_respaldo").empty())
+      fila(idioma::tr("Cámara del monitor"), idioma::trf("No responde: la webcam «{}» sigue tu cabeza en su lugar", {headCameraName(cameraName)}));
   }
   /* (v1.16) the depth network is no longer repeated here: it goes in the 3D tab, with its checkboxes */
   s.rotulo = idioma::tr("TARJETAS GRÁFICAS");
@@ -5917,6 +5935,30 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
   }
   fo.ayuda = fo.ayudas[(size_t)fo.elegido];
   pon(fo, std::string(camera ? "efx:nf:fov_follow3:" : "efx:nf:fov_follow2:") + scope);
+  /* (3.0.22) Rodolfo: «y la webcam». Following the head: which camera does it now, how fast, and when a webcam stands in
+     for the monitor's camera because that one does not answer, said so */
+  if (camera && follow == neuralfovea::Head) {
+    Hud::ItemPanel cm;
+    cm.tipo = Hud::ItemPanel::Info, cm.nested = true, cm.rotulo = idioma::tr("Cámara");
+    headshare::Source src;
+    if (headshare::readSource(src) && src.kind != headshare::Source::None) {
+      const std::string name = headCameraName(src.camera);
+      std::string speed = idioma::trf("{} poses por segundo", {std::to_string((int)std::lround(src.posesPerSecond))});
+      if (src.latencyMs >= 0.0) speed += " · " + idioma::trf("{} ms", {std::to_string((int)std::lround(src.latencyMs))});
+      cm.nota = (name.empty() ? std::string(idioma::tr(src.kind == headshare::Source::Monitor ? "La del monitor 3D" : "Una webcam")) : name) + " · " + speed;
+      if (src.kind == headshare::Source::WebcamStandIn)
+        cm.ayuda = idioma::trf("La cámara del monitor no responde: la webcam «{}» sigue tu cabeza en su lugar.", {name});
+    } else {
+      cm.nota = idioma::tr("Se abre con un juego en marcha o con una sesión 3D");
+    }
+    pon(cm, "");
+    if (src.kind == headshare::Source::WebcamStandIn) {
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota, n.nested = true;
+      n.rotulo = idioma::trf("La cámara del monitor no responde: la webcam «{}» sigue tu cabeza en su lugar.", {headCameraName(src.camera)});
+      pon(n, "");
+    }
+  }
   /* (2.7.9, plugin 0.4.1) «Caras con detalle»: a full-detail box on every face the viewer sees, besides the area. Measured
      at 4K on the RTX 5080 (docs/DESIGN.md 18 in the plugin): the network's tiles, and the viewer's detector on the CPU */
   Hud::ItemPanel fc;
@@ -5946,9 +5988,10 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
   Hud::ItemPanel sc;
   sc.tipo = Hud::ItemPanel::Deslizador, sc.rotulo = idioma::tr("Tamaño del área");
   sc.frac = (std::max(0.5f, std::min(2.0f, f.scale)) - 0.5f) / 1.5f, sc.fracDefecto = 1.0f / 3.0f;
-  sc.textoFraccion = [](float fr) {
+  /* the number follows this page's own settings: a game's page says what that game saves, not the general one */
+  sc.textoFraccion = [scope](float fr) {
     const float k = 0.5f + 1.5f * std::max(0.0f, std::min(1.0f, fr));
-    const neuralfovea::Settings g = foveaSettings();
+    const neuralfovea::Settings g = foveaSettings(scope);
     double c[2];
     foveaPanelCm(c, g);
     return std::to_string((int)std::lround(k * 100.0f)) + " % · " +
@@ -5985,6 +6028,25 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
     wc.tipo = Hud::ItemPanel::Interruptor, wc.nested = true, wc.rotulo = idioma::tr("Usar una webcam"), wc.valor = f.webcam;
     wc.ayuda = idioma::tr("Para que el área siga tu cabeza en una pantalla sin la cámara del monitor 3D. Solo se abre con un juego en marcha y esta opción puesta.");
     pon(wc, "efx:nf:fov_webcam:" + scope);
+    /* (3.0.22) which one, kept for this monitor: a choice only with more than one, else its name */
+    if (f.webcam) {
+      const std::vector<Camera::Webcam> cams = Camera::webcams();
+      Hud::ItemPanel wn;
+      wn.nested = true, wn.rotulo = idioma::tr("Webcam");
+      if (cams.size() > 1) {
+        wn.tipo = Hud::ItemPanel::Opciones, wn.elegido = 0;
+        for (size_t i = 0; i < cams.size(); i++) {
+          wn.opciones.push_back(headCameraName(cams[i].name));
+          if (cams[i].name == f.webcamName) wn.elegido = (int)i;
+        }
+        wn.ayuda = idioma::tr("La webcam que sigue tu cabeza en esta pantalla. Se guarda para este monitor.");
+        pon(wn, "efx:nf:fov_webcam_name:" + scope);
+      } else {
+        wn.tipo = Hud::ItemPanel::Info;
+        wn.nota = cams.empty() ? std::string(idioma::tr("No hay ninguna webcam conectada")) : headCameraName(cams[0].name);
+        pon(wn, "");
+      }
+    }
   }
   Hud::ItemPanel q;
   q.tipo = Hud::ItemPanel::Deslizador, q.nested = true, q.rotulo = idioma::tr("Calidad de los lados");
@@ -7497,7 +7559,11 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       f.scale = std::round((0.5f + 1.5f * std::max(0.0f, std::min(1.0f, frac))) * 20.0f) / 20.0f;
     } else if (name == "fov_recommended") f.scale = 1.0f;
     else if (name == "fov_webcam") f.webcam = !f.webcam;
-    else if (name == "fov_contour") {
+    else if (name == "fov_webcam_name") {   /* (3.0.22) which webcam, on this monitor */
+      const std::vector<Camera::Webcam> cams = Camera::webcams();
+      if (sub < 0 || sub >= (int)cams.size()) return false;
+      f.webcamName = cams[(size_t)sub].name;
+    } else if (name == "fov_contour") {
       if (!soltado) return false;
       f.contour = std::round((0.25f + 0.65f * std::max(0.0f, std::min(1.0f, frac))) * 20.0f) / 20.0f;
     } else if (name == "fov_overlay") f.overlay = !f.overlay;
