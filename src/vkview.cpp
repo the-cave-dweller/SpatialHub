@@ -12047,6 +12047,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           headCalibrationMonitor(g_pantallaVisor, now, &key, &model);
           double mapped[2] = {at[0], at[1]};
           if (cal.step(key, model, fs.mono, mapped, now)) look.forget(), std::printf("[head] centred again: the neutral is taken anew\n"), std::fflush(stdout);
+          cal.settled(look.ready());   /* (3.0.56) the panel waits for it */
+          look.drift(!cal.measuring());
           if (kind == 2) at[0] = mapped[0], at[1] = mapped[1];
         }
         headshare::publish(fresco, head, kind, at, panel);

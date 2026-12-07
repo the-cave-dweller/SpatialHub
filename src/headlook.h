@@ -90,6 +90,11 @@ class Look {
     count_ = 0, direction_ = false, answered_ = false, neutralAt_ = -1.0;
     fx_.reset(), fy_.reset();
   }
+  /* (3.0.56) the neutral is complete: the point counts from it (before, it is the head's place) */
+  bool ready() const { return count_ >= kNeutral; }
+  /* (3.0.56) whether the neutral follows the head slowly (below); off while the panel calibrates, so holding a look at an edge does
+     not pull the neutral that way */
+  void drift(bool on) { drift_ = on; }
   /* the face model's bias now (degrees), for the tests and the log */
   double neutralYaw() const { return yaw0_; }
   double neutralPitch() const { return pitch0_; }
@@ -136,7 +141,7 @@ class Look {
     /* the bias drifts towards what it would be if the head looked at the middle now, so that on the whole the point sits
        where the head usually points: the panel's middle. Only while it is on the panel (a long look at another screen does
        not move it) */
-    if (onPanel && neutralAt_ >= 0.0) {
+    if (drift_ && onPanel && neutralAt_ >= 0.0) {
       const double k = 1.0 - std::exp(-std::min(0.5, std::max(0.0, now - neutralAt_)) / kNeutralSeconds);
       yaw0_ += (yawDegrees - middleYaw - yaw0_) * k, pitch0_ += (pitchDegrees - middleDown - pitch0_) * k;
     }
@@ -154,7 +159,7 @@ class Look {
   std::array<double, kNeutral> yaw_{}, pitch_{};
   int count_ = 0;
   double yaw0_ = 0.0, pitch0_ = 0.0, neutralAt_ = -1.0;
-  bool direction_ = false;
+  bool direction_ = false, drift_ = true;
   double offset_[2] = {0.0, 0.0};
   /* measured on a webcam's recorded poses: 0.5 Hz at rest takes the jitter down, and the speed term lets a turn through in
      about a tenth of a second */

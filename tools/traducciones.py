@@ -2937,6 +2937,10 @@ T = {
 "vuelve la calibración de fábrica": ("the factory calibration is back", "le calibrage d'usine revient", "die Werkskalibrierung gilt wieder", "已恢复出厂校准", "工場出荷時のキャリブレーションに戻りました"),
 "no había una calibración tuya": ("there was no calibration of yours", "il n'y avait pas de calibrage à vous", "es gab keine eigene Kalibrierung", "没有你的校准", "あなたのキャリブレーションはありませんでした"),
 "{} de {}": ("{} of {}", "{} sur {}", "{} von {}", "{}/{}", "{} / {}"),
+"Calibrar la cabeza": ("Calibrate the head", "Calibrer la tête", "Kopf kalibrieren", "校准头部", "頭のキャリブレーション"),
+"Primero se centra sola mientras miras el punto del centro; luego los ocho puntos de los bordes y las esquinas, en el orden que quieras": ("It centres itself first while you look at the centre dot; then the eight dots at the edges and corners, in any order", "Elle se centre d'abord seule pendant que vous regardez le point du centre ; puis les huit points des bords et des coins, dans l'ordre que vous voulez", "Zuerst zentriert sie sich selbst, während Sie den Punkt in der Mitte ansehen; dann die acht Punkte an Rändern und Ecken, in beliebiger Reihenfolge", "先注视中心点，它会自动居中；然后是边缘和角落的八个点，顺序随意", "まず中央の点を見ている間に自動で中央を合わせ、次に端と角の8つの点を好きな順に"),
+"Mira al punto del centro": ("Look at the centre dot", "Regardez le point du centre", "Sehen Sie auf den Punkt in der Mitte", "注视中心点", "中央の点を見てください"),
+"El seguimiento no responde: cierra y vuelve a abrir el vídeo, el juego o la sesión 3D": ("Tracking is not answering: close and reopen the video, the game or the 3D session", "Le suivi ne répond pas : fermez et rouvrez la vidéo, le jeu ou la session 3D", "Die Verfolgung antwortet nicht: Video, Spiel oder 3D-Sitzung schließen und wieder öffnen", "跟踪没有响应：请关闭并重新打开视频、游戏或 3D 会话", "トラッキングが応答しません：動画、ゲーム、または3Dセッションを閉じて開き直してください"),
 }
 
 from traducciones_ru import RU

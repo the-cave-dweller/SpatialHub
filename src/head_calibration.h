@@ -12,7 +12,7 @@
 
    While the panel calibrates it says so in ~/.local/state/odysseyvk/head-calibrating (refreshed every second): the trackers then publish
    the point without the mapping, which is what is measured. A recentre is asked for in head-recenter (a ticket): the trackers forget
-   their neutral and take it again. Pure, apart from the files; tools/test_head_calibration.cpp */
+   their neutral and take it again, and say so in head-recentered (the same ticket) once the new one is complete. Pure, apart from the files; tools/test_head_calibration.cpp */
 #pragma once
 
 #include <cmath>
@@ -141,7 +141,7 @@ inline bool write(const std::string &path, const std::map<std::string, Mapping> 
   const std::string tmp = path + ".tmp";
   FILE *f = std::fopen(tmp.c_str(), "we");
   if (!f) return false;
-  std::fprintf(f, "# SpatialHub: where your head points on each monitor and camera (head_calibration.h), from «Calibrar mirando los bordes».\n"
+  std::fprintf(f, "# SpatialHub: where your head points on each monitor and camera (head_calibration.h), from «Calibrar la cabeza».\n"
                   "# monitor camera gainX offsetX(cm) gainY offsetY(cm) error(cm)\n");
   for (const auto &[k, m] : all) std::fprintf(f, "%s %.4f %.3f %.4f %.3f %.2f\n", k.c_str(), m.gain[0], m.offset[0], m.gain[1], m.offset[1], m.rms);
   const bool ok = std::fclose(f) == 0;
@@ -213,8 +213,25 @@ inline void askRecenter(const std::string &ticket) {
   }
 }
 
+/* (3.0.56) the tracker's answer: the ticket whose neutral it has taken, once the new neutral is complete. The panel waits for it
+   before it shows where the head points: until then the point counts from the old neutral (or is the head's place while the new
+   one is gathered), and the dot sat to one side while the user looked at the middle. No answer at all: the tracker is older than
+   the panel (a session opened before an update) */
+inline std::string recenteredTicket() {
+  std::ifstream f(statePath("head-recentered"));
+  std::string t;
+  std::getline(f, t);
+  return t;
+}
+inline void markRecentered(const std::string &ticket) {
+  if (FILE *f = std::fopen(statePath("head-recentered").c_str(), "we")) {
+    std::fprintf(f, "%s\n", ticket.c_str());
+    std::fclose(f);
+  }
+}
+
 /* what a tracker keeps: the mapping for its monitor and camera, read again when the files change (at most every 2 s), and the
-   recentre it last did */
+   recentre it last did. (3.0.56) The recentre ticket and «calibrating» are looked at every quarter of a second, not every 2 s */
 class Tracker {
  public:
   /* the point after the mapping (or raw while the panel calibrates); true when the neutral has to be taken again now */
@@ -222,20 +239,29 @@ class Tracker {
     if (now - lookedAt_ >= 2.0 || monitorKey != key_ || webcam != webcam_) {
       lookedAt_ = now, key_ = monitorKey, webcam_ = webcam;
       mapping_ = lookup(monitorKey, model, webcam ? "webcam" : "monitor");
+    }
+    if (now - polledAt_ >= 0.25) {
+      polledAt_ = now;
       calibrating_ = calibrating();
       const std::string t = recenterTicket();
       if (!seenTicket_) seenTicket_ = true, ticket_ = t;
-      else if (t != ticket_) ticket_ = t, recenter_ = true;
+      else if (t != ticket_) ticket_ = t, recenter_ = true, pendingAck_ = t;
     }
     if (!calibrating_) apply(mapping_, point);
     const bool r = recenter_;
     recenter_ = false;
     return r;
   }
+  /* the panel is measuring: the neutral should not drift meanwhile (headlook.h) */
+  bool measuring() const { return calibrating_; }
+  /* after the point: whether the neutral is complete again; the first time it is after a recentre, the panel is told */
+  void settled(bool neutralReady) {
+    if (neutralReady && !pendingAck_.empty()) markRecentered(pendingAck_), pendingAck_.clear();
+  }
 
  private:
-  double lookedAt_ = -10.0;
-  std::string key_, ticket_;
+  double lookedAt_ = -10.0, polledAt_ = -10.0;
+  std::string key_, ticket_, pendingAck_;
   bool webcam_ = false, calibrating_ = false, seenTicket_ = false, recenter_ = false;
   Mapping mapping_;
 };

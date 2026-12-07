@@ -3,5 +3,5 @@
 # model camera gainX offsetX(cm) gainY offsetY(cm) error(cm)
 # Only the mapping goes here: nothing that says who measured it.
 #
-# Odyssey_G90XF monitor  (to come: Rodolfo's unit, measured with «Calibrar mirando los bordes»)
+# Odyssey_G90XF monitor  (to come: Rodolfo's unit, measured with «Calibrar la cabeza»)
 # Odyssey_G90XF webcam   (to come)

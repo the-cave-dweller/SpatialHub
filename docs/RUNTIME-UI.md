@@ -173,11 +173,13 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
   «Volver a la calibración de fábrica» only deletes the user's line. Only the mapping is packaged,
   never anything that identifies who measured it. *Why:* a good start for everyone, and nobody's
   own setup is ever overwritten. [head_calibration.h](../src/head_calibration.h)
-- **Posture first, then calibration**, in one place (Cámara y seguimiento): «Centrar la postura»
-  takes the straight-ahead reference with a centre dot that turns green when held; «Calibrar
-  mirando los bordes» always starts with it, then shows the eight edge and corner dots to complete
-  in any order, each green once held, and ends with each target's error and a grade. Both read the
-  pose the tracker shares and never open a camera. *Why:* one home per option, visual feedback.
+- **One calibration that centres first** (Cámara y seguimiento, «Calibrar la cabeza»): the centre dot
+  is up alone while the tracker takes its straight-ahead reference again, and where the head points is
+  not drawn until the tracker answers that it has it (`head-recentered`); once the head holds still the
+  centre turns green and the rest counts from it. Then the eight edge and corner dots, in any order,
+  each green once held; it ends with each target's error and a grade. It reads the pose the tracker
+  shares and never opens a camera. *Why:* one step for the user, and no cross drawn from a stale
+  reference.
 - **User choices live in `~/.config/spatialhub`**, never in the state folder. *Why:* they must
   survive state cleanups, and the user can back them up. [config_dir.h](../src/config_dir.h)
 - **Per monitor by EDID** (`pantallas::keyOf`) for anything that depends on the screen, and **per

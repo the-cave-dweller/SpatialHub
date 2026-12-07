@@ -11796,14 +11796,10 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
       Hud::ItemPanel h;
       h.tipo = Hud::ItemPanel::Seccion, h.rotulo = idioma::tr("Postura y calibración"), h.talCual = true;
       pon(h, "");
-      Hud::ItemPanel ce;
-      ce.tipo = Hud::ItemPanel::Boton, ce.rotulo = idioma::tr("Centrar la postura");
-      ce.nota = idioma::tr("Mira al punto del centro y quédate quieto: se pone verde cuando queda");
-      ce.valorTexto = idioma::tr("Centrar"), ce.valor = true;
-      pon(ce, "head:center");
+      /* (3.0.56) one button (Rodolfo: «debe autocentrarse primero, no en 2 pasos»): it centres first, then the edges */
       Hud::ItemPanel ca;
-      ca.tipo = Hud::ItemPanel::Boton, ca.rotulo = idioma::tr("Calibrar mirando los bordes");
-      ca.nota = idioma::tr("Primero el centro, luego los ocho puntos de los bordes y las esquinas, en el orden que quieras");
+      ca.tipo = Hud::ItemPanel::Boton, ca.rotulo = idioma::tr("Calibrar la cabeza");
+      ca.nota = idioma::tr("Primero se centra sola mientras miras el punto del centro; luego los ocho puntos de los bordes y las esquinas, en el orden que quieras");
       ca.valorTexto = idioma::tr("Calibrar"), ca.valor = true;
       pon(ca, "head:calibrate");
       std::string key, model, camera;
@@ -13312,7 +13308,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id.rfind("ajustes:", 0) == 0) return aplicarAjustes(id.substr(8), sub, juegos, aviso, cerrar);   /* (3.0.30) Ajustes' tiles */
   /* (3.0.44) the posture and the calibration: the panel runs them (takeHeadCalibration) */
   if (id == "head:center" || id == "head:calibrate") {
-    g_headCalibrationAsked = id == "head:center" ? 1 : 2;
+    g_headCalibrationAsked = 2;   /* (3.0.56) one flow: the centre comes first in it */
     return true;
   }
   if (id == "head:factory") {

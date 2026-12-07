@@ -458,7 +458,7 @@ public:
       float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
       bool captureAvailable = false, capturing = false;
     } headPosePreview;
-    /* (3.0.44) «Centrar la postura» and «Calibrar mirando los bordes» (head_calibration.h), over the whole screen: the target where to
+    /* (3.0.44) «Centrar la postura» and «Calibrar la cabeza» (head_calibration.h), over the whole screen: the target where to
        look (fractions of the screen), where the head points now (-1: not known), how long it has been held there (0..1), green once it
        counts, one line to read and one under it; `face` turns headPosePreview's face beside the target. With `result`, the lines of
        each target's error and the grade */

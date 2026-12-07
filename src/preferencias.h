@@ -251,7 +251,7 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso);
 void cancelarTexto();
 /* the tab requested by the last thing clicked (a cover's gear opens its game's Integraciones), only once; -1 = none */
 int tomarPestana();
-/* (3.0.44) «Centrar la postura» (1) or «Calibrar mirando los bordes» (2) asked for by the last click, once; 0 none */
+/* (3.0.44) «Centrar la postura» (1) or «Calibrar la cabeza» (2) asked for by the last click, once; 0 none. (3.0.56) Only 2 is asked for now */
 int takeHeadCalibration();
 /* the monitor (EDID key, model) and camera (`monitor` or `webcam`) the head is calibrated for here */
 void headCalibrationTarget(std::string *key, std::string *model, std::string *camera);

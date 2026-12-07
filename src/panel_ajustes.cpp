@@ -1263,10 +1263,14 @@ int cmdAjustes(int argc, char **argv) {
     std::fflush(stdout);
   };
   if (fromPad) padEngage(true, "opened from the controller");
-  /* (3.0.44) «Centrar la postura» (mode 1) and «Calibrar mirando los bordes» (mode 2) over the whole screen (head_calibration.h). The
-     centre first, always: the trackers take their neutral again while the user looks at it, and its dot turns green once the head points
-     there and holds still. Then the edges: a dot at each, the mean of where the head points once it holds still, and the centre again;
-     a least squares fit per axis, saved for this monitor and camera. It reads the head the tracker shares (headshare.h), never a camera */
+  /* (3.0.44) «Centrar la postura» (mode 1) and «Calibrar la cabeza» (mode 2) over the whole screen (head_calibration.h). The centre
+     first, always: the trackers take their neutral again while the user looks at it, and its dot turns green once the head points there
+     and holds still. Then the edges: a dot at each, the mean of where the head points once it holds still; a least squares fit per
+     axis, saved for this monitor and camera. It reads the head the tracker shares (headshare.h), never a camera.
+     (3.0.56) One flow (Rodolfo: «debe autocentrarse primero, no en 2 pasos»): the centre dot is up alone and where the head points is
+     not drawn until the tracker says its new neutral is complete (head-recentered); before, the panel drew the point from the old
+     neutral, or the head's place while the new one was gathered, and the white cross sat to one side while he looked at the middle.
+     After the centre turns green, the ring and the cross count from the centre just measured */
   auto oneDecimal = [](double v) {   /* «1,2» or «1.2», as the language writes it */
     char b[32];
     std::snprintf(b, sizeof b, "%.1f", v);
@@ -1291,6 +1295,10 @@ int cmdAjustes(int argc, char **argv) {
        [verdes] cuando el usuario las cumpla») */
     bool ring = false;
     int candidate = -1;
+    /* (3.0.56) the recentre asked for, whether the tracker answered, and the centre measured (raw centimetres) */
+    std::string ticket;
+    bool centred = false, warnedOld = false;
+    double centre[2] = {0.0, 0.0}, markedAt = -10.0;
   } cal;
   auto calStart = [&](int mode) {
     cal = HeadCalRun{};
@@ -1309,7 +1317,7 @@ int cmdAjustes(int argc, char **argv) {
     st.headCal = {};
     st.headCal.on = true;
     st.headPosePreview.valid = false;
-    std::printf("[head] %s on %s (%s)\n", mode == 1 ? "centring" : "calibrating at the edges", cal.key.c_str(), cal.camera.c_str());
+    std::printf("[head] %s on %s (%s)\n", mode == 1 ? "centring" : "calibrating: centre first, then the edges", cal.key.c_str(), cal.camera.c_str());
     std::fflush(stdout);
   };
   auto calStop = [&](const char *why) {
@@ -1326,9 +1334,12 @@ int cmdAjustes(int argc, char **argv) {
     Hud::State::HeadCalibration &c = st.headCal;
     c.steps = (int)cal.targets.size(), c.step = (int)cal.step + 1;
     if (cal.step >= cal.targets.size()) return true;   /* the result is up: it waits for A or B */
-    if (cal.mode == 2) {
-      static double markedAt = -10.0;
-      if (now - markedAt >= 1.0) markedAt = now, headcal::markCalibrating(true);
+    if (cal.mode == 2 && now - cal.markedAt >= 1.0) cal.markedAt = now, headcal::markCalibrating(true);
+    /* the centre: the neutral asked for anew at once, in the same tick as «calibrating» (the trackers look at both together) */
+    if (cal.step == 0 && cal.recenterAt < 0.0) {
+      cal.recenterAt = now;
+      cal.ticket = std::to_string((long)::getpid()) + "-" + std::to_string((long long)(now * 1000.0));
+      headcal::askRecenter(cal.ticket);
     }
     c.target[0] = cal.targets[cal.step][0], c.target[1] = cal.targets[cal.step][1];
     headshare::Pose pose;
@@ -1341,7 +1352,19 @@ int cmdAjustes(int argc, char **argv) {
       return true;
     }
     cal.panel[0] = pose.panelCm[0], cal.panel[1] = pose.panelCm[1];
-    const float fx = (float)(0.5 + pose.look[0] / pose.panelCm[0]), fy = (float)(0.5 - pose.look[1] / pose.panelCm[1]);
+    /* (3.0.56) until the tracker has its new neutral, the centre alone and no cross: what it shares still counts from the old one */
+    if (cal.step == 0 && !cal.centred && headcal::recenteredTicket() != cal.ticket) {
+      c.look[0] = c.look[1] = -1.0f, c.hold = 0.0f, cal.holdSince = -1.0, cal.count = 0;
+      c.line = idioma::tr("Mira al punto del centro");
+      const bool old = now - cal.recenterAt > 8.0;
+      c.sub = idioma::tr(old ? "El seguimiento no responde: cierra y vuelve a abrir el vídeo, el juego o la sesión 3D" : "tomando la referencia…");
+      if (old && !cal.warnedOld) cal.warnedOld = true, std::printf("[head] the tracker did not answer the recentre (a session older than this panel?)\n"), std::fflush(stdout);
+      st.headPosePreview.valid = false;
+      return true;
+    }
+    /* after the centre, everything counts from it: the cross sits on the middle while the head points where it did then */
+    const double rel[2] = {pose.look[0] - (cal.centred ? cal.centre[0] : 0.0), pose.look[1] - (cal.centred ? cal.centre[1] : 0.0)};
+    const float fx = (float)(0.5 + rel[0] / pose.panelCm[0]), fy = (float)(0.5 - rel[1] / pose.panelCm[1]);
     c.look[0] = fx, c.look[1] = fy;
     /* the face turned as the head: from where it is to where it points */
     st.headPosePreview.valid = true;
@@ -1387,7 +1410,7 @@ int cmdAjustes(int argc, char **argv) {
     }
     if (cal.ring) {
       /* the dot the head goes towards (from the middle, within ~25 degrees), held still for 0.7 s */
-      const double lx = pose.look[0] / pose.panelCm[0], ly = -pose.look[1] / pose.panelCm[1];   /* screen's way: y down */
+      const double lx = rel[0] / pose.panelCm[0], ly = -rel[1] / pose.panelCm[1];   /* screen's way: y down, from the centre */
       const double len = std::hypot(lx, ly);
       int best = -1;
       double bestCos = 0.9;
@@ -1433,24 +1456,17 @@ int cmdAjustes(int argc, char **argv) {
       return true;
     }
     const bool centre = cal.step == 0;
-    /* the centre: the neutral asked for anew once, and a moment for the trackers to take it (they look every 2 s, 31 poses) */
-    if (centre && cal.recenterAt < 0.0) {
-      cal.recenterAt = now;
-      headcal::askRecenter(std::to_string((long)::getpid()) + "-" + std::to_string((long long)(now * 1000.0)));
-    }
-    const bool settling = centre && now - cal.recenterAt < 3.5;
     const bool shown = now - cal.stepAt >= (centre ? 0.0 : 0.8);
-    /* held: on the centre, near it; on an edge, still (where it lands is what is measured) */
-    const float dx = fx - c.target[0], dy = fy - c.target[1];
+    /* held: still (where it lands is what is measured). (3.0.56) The centre takes wherever the head rests while the user looks at its
+       dot, near or not: that is the auto-centring, and from then on the cross counts from it */
     const double meanX = cal.count ? cal.sum[0] / cal.count : pose.look[0], meanY = cal.count ? cal.sum[1] / cal.count : pose.look[1];
     const bool still = std::hypot((pose.look[0] - meanX) / pose.panelCm[0], (pose.look[1] - meanY) / pose.panelCm[1]) < 0.035;
-    const bool near = std::hypot(dx, dy * (float)(pose.panelCm[1] / pose.panelCm[0])) < 0.07f;
     /* an edge counts once the head went that way (not while it still rests on the middle); the last centre, once it came back */
     const float tx = c.target[0] - 0.5f, ty = c.target[1] - 0.5f, lx = fx - 0.5f, ly = fy - 0.5f;
     const bool towards = std::fabs(tx) > 0.1f ? (lx * tx > 0.0f && std::fabs(lx) > 0.08f)
                          : std::fabs(ty) > 0.1f ? (ly * ty > 0.0f && std::fabs(ly) > 0.08f)
                                                 : (std::fabs(lx) < 0.15f && std::fabs(ly) < 0.15f);
-    const bool holding = shown && !settling && still && (centre ? near : towards);
+    const bool holding = shown && still && (centre || towards);
     if (!holding) {
       cal.holdSince = -1.0, cal.sum[0] = pose.look[0], cal.sum[1] = pose.look[1], cal.count = 1;
     } else {
@@ -1460,7 +1476,7 @@ int cmdAjustes(int argc, char **argv) {
     const double need = centre ? 0.8 : 1.0;
     c.hold = cal.holdSince < 0.0 ? 0.0f : (float)std::min(1.0, (now - cal.holdSince) / need);
     c.line = idioma::tr(centre ? "Mira al punto y quédate quieto" : "Mira al punto del borde y quédate quieto");
-    c.sub = settling ? std::string(idioma::tr("tomando la referencia…")) : std::string(idioma::tr(cal.names[cal.step]));
+    c.sub = idioma::tr(cal.names[cal.step]);
     if (c.hold >= 1.0f) {
       headcal::Sample smp;
       smp.target[0] = (c.target[0] - 0.5) * pose.panelCm[0], smp.target[1] = (0.5 - c.target[1]) * pose.panelCm[1];
@@ -1468,6 +1484,11 @@ int cmdAjustes(int argc, char **argv) {
       smp.axis[0] = c.target[1] == 0.5f, smp.axis[1] = c.target[0] == 0.5f;
       if (cal.mode == 2) cal.samples.push_back(smp), cal.sampleNames.push_back(cal.names[0]);
       c.green = true, cal.greenAt = now, c.greenFor = 0.0f;
+      if (centre && !cal.centred) {   /* (3.0.56) the ring and its cross count from here */
+        cal.centred = true, cal.centre[0] = smp.measured[0], cal.centre[1] = smp.measured[1];
+        std::printf("[head] centre taken: %+.1f %+.1f cm from the new neutral\n", cal.centre[0], cal.centre[1]);
+        std::fflush(stdout);
+      }
       if (centre) {   /* and the Full 3D desktop's own centre (its look-around), the same moment */
         std::string notice;
         bool close = false;
