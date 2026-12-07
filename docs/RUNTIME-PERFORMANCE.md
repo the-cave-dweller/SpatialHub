@@ -1,5 +1,46 @@
 # Runtime performance
 
+Rules first, then the measurements behind them. Interface and safety rules are in the
+[runtime and UI guidelines](RUNTIME-UI.md).
+
+## Rules
+
+- **Never stall the game's queue.** Work the layer adds inside a game's frame must not wait on the
+  CPU, the bus or the viewer; a feature that slows the game goes behind Smoke, which reduces it or
+  switches it off for that game. *Why:* the game's frame rate is the product; the 3D is extra.
+  [feature_guard.h](../capa/feature_guard.h)
+- **Copy depth through device memory.** Copy the depth image into a buffer in the card's own
+  memory, then that buffer whole to shared memory in one linear transfer; never image-to-host
+  directly. *Why:* the format conversion's scattered writes crossed PCIe one by one and held Spyro
+  at 8 FPS in the 3D session; with the device-memory stop it ran at 206 (3.0.24).
+  [spatialhub_layer.cpp](../capa/spatialhub_layer.cpp) («the stop in the card's memory»)
+- **Ask for less when nothing changes.** With the game's depth showing no scene (a menu or a loading
+  screen), the viewer asks the layer for 4 copies a second. *Why:* the same result at a fraction of
+  the cost.
+- **Offload one way when render ≠ output.** With the monitor on one card and games on the other,
+  Automático keeps the viewer, Weft, effects, ShaderBeam and neural display on the output card, so
+  each frame crosses once and none comes back. A round trip is marked «ida y vuelta, más caro» with
+  its figures, and an x4 link «no recomendado». *Why:* measured PCIe x4 traffic leaves little room
+  for frames going back. [offload.h](../src/offload.h)
+- **Use the output card's copy engine for crossings** when it has a copy-only queue. *Why:* the copy
+  then takes no drawing time from the card. [vkdev.h](../src/vkdev.h) · [fgvideo.cpp](../src/fgvideo.cpp)
+- **Keep blocking I/O and library scans out of the frame loop**, reuse buffers once their consumers
+  release them, and treat a compositor buffer as busy until its release event. *Why:* a frame loop
+  that waits on a file or a scan shows as a slow frame.
+- **CPU or Vulkan per surface by measurement.** A small desktop guide can repaint changed regions on
+  the CPU; the viewer's HUD composites on its existing Vulkan output. For a large animated panel,
+  compare both paths at the same resolution and refresh, including upload and synchronization costs
+  and the game's slow frames. *Why:* neither path wins everywhere.
+- **Measure before and after**, on the same display, settings and content, and report slow frames as
+  well as the median. Keep the old path behind a switch for the comparison (for example
+  `ODYSSEYVK_CAPA_DIRECTA=1`, `ODYSSEYVK_WEFT_MAILBOX_LOCK=0`). *Why:* guesses about frame time are
+  usually wrong.
+- **Run `tools/smoke_games.py` before a release** that touches the layer, the launcher or the game
+  path. *Why:* it launches real games and fails on low FPS, stalls or a Smoke decision.
+  [Local game smoke check](../CONTRIBUTING.md#local-game-smoke-check-before-a-release)
+
+## Reference measurements
+
 The reference for this branch is `9e9957e43fd4`. It includes the desktop controller frame,
 window placement, session-scoped guide visibility and settings fixes. Keep the same
 display configuration, application settings and controller behavior in comparisons.

@@ -1,61 +1,238 @@
 # Runtime and UI guidelines
 
-Trace the user's action through the current implementation. When an interaction, compositor
-capability or measured workload calls for a different choice, explain the trade-off and
-update any guidance that depended on the old behavior.
+How SpatialHub's interface looks and behaves, what it may do on the user's machine, and how a
+change gets shipped. Each rule has a one-line *why* and, where one exists, a link to the code
+that implements it. Performance rules are in [Runtime performance](RUNTIME-PERFORMANCE.md#rules);
+language and command rules are in [CONTRIBUTING](../CONTRIBUTING.md).
 
-## Session handoffs and profiles
+Trace the user's action through the current implementation before changing a rule. When an
+interaction, compositor capability or measured workload calls for a different choice, explain
+the trade-off and update this file in the same change.
 
-For managed desktop, video and game sessions, let the service coordinate which viewer owns
-capture, presentation and optics on each output. When YouTube leaves fullscreen, a compatible
-viewer can present the first Full 3D desktop frame on the same surface with the optics active.
-Retire the video controls and restore desktop effects and overlays. If another viewer takes over,
-use the existing handoff and restore the prior display state if it fails.
-[Session state](../src/session.h) · [Viewer handoff](../src/panel_handoff.h)
+- [Visual system](#visual-system)
+- [Interaction](#interaction)
+- [Content rules](#content-rules)
+- [Settings and data](#settings-and-data)
+- [Runtime safety](#runtime-safety)
+- [Sessions, targeting and input](#sessions-targeting-and-input)
+- [Validation](#validation)
+- [Process](#process)
 
-Share the editor across modes. Keep effects, named presets and controller mappings scoped to
-desktop, video or game. A title can inherit the game defaults or save its own overrides. Preserve
-existing profiles and launch arguments on upgrade. Use the user's per-unit calibration ahead of
-compatible packaged defaults. Honor the tracking preference and the desktop's capture consent
-flow, including cancellation. [Settings ownership](../CONTRIBUTING.md#settings-ownership) · [Calibration](PLATFORMS.md#the-calibration)
+## Visual system
 
-## Targeting and input
+### The hub look
 
-Match the Steam app ID or other store's qualified ID to the running game, then target its
-compositor window (a UUID on KWin). Resolve the selected display to its current connector. If a
-launcher still has focus, wait for the matching game window before moving it. When focus moves
-to another monitor during video playback, check whether the original window still shows the video.
-[Store identities](../src/stores.h) · [Display selection](../src/pantallas.h)
+- **Barlow for all hub text**, embedded in the program (Regular, SemiBold for titles and names).
+  *Why:* the same lettering on every distribution, with no system font to depend on.
+  [vkui.cpp](../src/vkui.cpp) · [licence](../assets/fuentes/OFL-Barlow.txt)
+- **Colours come from the palette and the mode accent**, never hard-coded per widget. A card's
+  frame glows in the accent unless it carries its own colour. Amber marks something to look at,
+  red something broken or destructive. *Why:* one place decides the colours for each mode and output.
+  [Hud::paleta](../src/vkui.cpp) · [mode palettes](../src/marca.h)
+- **Mode accents follow the output showing the UI.** ShaderHub stays red on a regular display,
+  including in Performance mode. On a 3D output the palette prefers OEM purple, then Performance
+  amber, live DLSS green and finally SpatialHub blue. Detached guides can use the active viewer's
+  accent for that output. *Why:* the accent tells the user which mode owns that screen. [marca.h](../src/marca.h)
+- **Icons are thin round strokes drawn as signed-distance shapes** in the HUD's atlas (distance to
+  segments on a 64-unit box), never an icon font. *Why:* they stay sharp at any scale and need no
+  extra assets. [Hud::buildAtlas](../src/vkui.cpp)
 
-Opening Effects with a controller can leave keyboard focus with the game. Request keyboard input
-while editing text or recording a shortcut. Let clicks and scrolling pass through passive overlays.
-Use the active mode's bindings for actions and hints, and release the controller on exit.
-[Panel input handling](../src/panel_ajustes.cpp)
+### Cards and the responsive grid
 
-## Navigation and appearance
+- **Lay out cards with the shared grid helpers**, not per-tab arithmetic:
+  `cardColumns(width, scale)`, `cardGrid(x, y, width, cols, heights)` and
+  `gridMove(count, cols, from, dx, dy)`. *Why:* every grid then resizes and navigates the same way.
+  [panel_layout.h](../src/panel_layout.h)
+- **A card is at least 420 pt wide times the monitor scale** (scale clamped to 1–2), with 1 to 4
+  columns. A row is as tall as its tallest card. *Why:* a magnified 4K screen shows fewer, larger
+  cards, like a smaller screen does (2 per row at 1366 px, 3 at 1440p, 2 at 4K with scale 1.5).
+- **The monitor scale is KDE's**, read from `kwinoutputconfig.json` for the output's connector;
+  `ODYSSEYVK_MONITOR_SCALE` overrides it for renders and tests. *Why:* the panel matches the size
+  KDE gives everything else. [kwinOutputScale](../src/panel_ajustes.cpp)
+- **Complementos is a grid of cards**: full name, state, one line of description and small buttons
+  (switch, Actualizar, Quitar, developer link, «Más»). «Más» opens the card to full width.
+  *Why:* one row per plugin took too much room. [Tarjeta](../src/vkui.h)
 
-Reuse the panel rows and HUD controls. Click and controller confirm should invoke the same action
-from the same hit area. Back should unwind the open menu or return to the originating page or pill,
-with focus and scroll position restored where possible. Keep frequent actions on the pill and
-detailed adjustments in the editor. The FPS preview reuses the HUD widget with live readings or
-sample values when idle. [HUD controls and previews](../src/vkui.cpp)
+### Density
 
-Resolve mode accents for the output showing the UI. ShaderHub stays red on a regular display,
-including in Performance mode. On a 3D output the palette gives priority to OEM purple, then
-Performance amber, live DLSS green and finally SpatialHub blue. Detached guides can use the
-active viewer's accent for that output. [Mode palettes](../src/marca.h)
+- **Dense sections stay compact**: one line of help with the rest on hover, folds for groups, and
+  rarely used options at the end. *Why:* a long page of rows is hard to scan with a controller.
+- **Sparse sections are made visual**: a status card with a large icon and the state in big
+  letters, figure tiles, and a timeline of what happened. *Why:* Rodolfo asked for short, dull menus
+  such as Smoke to be «más gráficos y grandes».
+- **Two columns from 1400 pt** of panel width, one below it. *Why:* wide screens otherwise leave
+  half the panel empty. [kTwoColumns](../src/panel_layout.h)
 
-## Frame cost and validation
+### Ajustes as tiles (in progress)
 
-A small desktop guide can repaint changed regions on the CPU. Composite the viewer's HUD on
-its existing Vulkan output. For a large animated panel, compare both paths at the same resolution
-and refresh. Include upload and synchronization costs, gaps between fresh frames and the game's
-slow frames. Preserve direct capture paths, keep blocking I/O and library scans outside the frame
-loop, and reuse buffers once their consumers release them.
-[Runtime measurements](RUNTIME-PERFORMANCE.md)
+Ajustes became a home of section tiles in 3.0.36 (branch `claude/settings-tiles`), and this is the
+direction for pages with many groups. The pattern is still being refined; that work amends this
+section. [settings_sections.h](../src/settings_sections.h)
 
-Exercise the affected route end to end, such as launching from Games, opening Effects with the
-controller and returning to play. Report the environment and what you observed. An offscreen
-render can confirm layout and a virtual compositor can confirm window placement. For optical
-flicker or game frame pacing, report what you observed on the physical panel or in the game,
-or identify the check that remains open.
+- **Home of tiles**: one per section, with an icon, a short name, one line of live state
+  («Weft x0 · Justo a tiempo») and a badge with a count when something needs action. Only the
+  sections that apply on this machine appear.
+- **Notice strip** above the tiles: one chip per notice that opens its section, and one button for
+  the main action. Warnings tied to an option stay on that option's row.
+- **Section pages**: a back button («‹ Ajustes»), the section's icon and name as the title, and the
+  strip of sibling sections. The bumpers move between sections.
+- Tiles use the same column rule and gap as the cards, from the width in the hub's points, and
+  take the free height at about 1.9:1. *Why:* one grid rule for the whole panel.
+
+## Interaction
+
+- **Gamepad parity.** Everything the mouse can do, the controller can do from the same hit box:
+  the D-pad and left stick move the focus to the nearest box in that direction (over a grid,
+  `gridMove`), A opens or confirms, B goes back, LB and RB switch sections or tabs. *Why:* the hub is
+  used from the couch, mid-game. [pad_focus.h](../src/pad_focus.h) · [gamepad.h](../src/gamepad.h)
+- **The focus ring is always visible** while the controller drives the panel. *Why:* without it the
+  user cannot tell what A will press. [vkui.cpp](../src/vkui.cpp)
+- **Back unwinds one level**: the open menu, then the page, then the tab or pill that opened it,
+  restoring focus and scroll where possible. *Why:* B must never throw the user out of a deep page.
+- **One-time hints stop by themselves.** The bug report tab hint shows once (a mark in the state
+  folder); the controller wheel's pulse shows on the first 3 game starts, and Ajustes › Interfaz
+  turns it back on. Any controller input dismisses the pulse. *Why:* a reminder, not a habit.
+  [bug_tab_hint.h](../src/bug_tab_hint.h) · [wheel_pulse.h](../src/wheel_pulse.h)
+- **Notices and badges** say what needs attention where the user will look: a line at the top of
+  Ajustes, a badge on the section or card, and the action button beside it. *Why:* updates and
+  pending work should be found without hunting.
+- **A button that starts work says so on itself** («Actualizando…», then the result or
+  «Reintentar»). *Why:* a click with no visible effect gets clicked again. [preferencias.cpp](../src/preferencias.cpp)
+- **«Cerrar y aplicar» for pending launch parameters.** Steam rewrites launch options when it exits,
+  so pending lines are written only with Steam closed. The button closes Steam, writes them and
+  reopens it; a running game is closed only after asking, and nothing is ever killed by force.
+  *Why:* the user should not have to know about Steam's file handling.
+  [close_and_apply.h](../src/close_and_apply.h)
+
+## Content rules
+
+- **Abbreviations get their full name in parentheses**: «Weft (generación de cuadros de
+  SpatialHub)», «MAKO FG (generación de cuadros de MAKO Renderer)», «LSFG (Lossless Scaling Frame
+  Generation)», and likewise DLSS and VRR. *Why:* not every user knows the acronyms.
+- **Interface strings are Spanish** through `idioma::tr` / `idioma::trf`; new ones go at the end of
+  `tools/traducciones.py` and `tools/traducciones_ru.py`. Code, logs and commits are English.
+  *Why:* one source language for the UI, one for the code. [CONTRIBUTING](../CONTRIBUTING.md#language)
+- **Show an option only where it applies**: per monitor, per GPU vendor, neural rendering only on
+  an NVIDIA RTX 40 or newer, no 3D-camera options without the camera. When it cannot be known,
+  offer a visual yes/no test right there. *Why:* an option that does nothing erodes trust in the
+  rest. [neural_stage.h](../src/neural_stage.h)
+- **An option that breaks another is greyed with the reason**, and the CLI and `ctl` refuse it with
+  the same line. The other option is never changed silently. *Why:* the user decides what to turn
+  off. [option_conflicts.h](../src/option_conflicts.h)
+- **No dead buttons.** «Quitar» or «Actualizar» appear only when SpatialHub has a way to do it
+  (distribution package via pkexec, Flatpak, the tool's own uninstaller, its user folder); otherwise
+  only the developer's link, or nothing. *Why:* «si les vas a decir que no puedes, no lo ofrezcas».
+  [plugin_updates.h](../src/plugin_updates.h)
+- **Keep warnings for disabled or unavailable options visible** on their row: VRR during 3D, the
+  KWin compositor on the other card, a PCIe x4 link («enlace x4: no recomendado»), HDR, a camera
+  that does not respond. Never hide them in a fold while the option is visible. *Why:* the user
+  needs to know why something is off. [compositor_card.h](../src/compositor_card.h) · [offload.h](../src/offload.h)
+- **Third-party tools only notify; only SpatialHub's own plugins auto-apply updates.** MAKO,
+  gamescope, lsfg-vk, vkBasalt, Neural Forge and other authors' plugins offer «Avisar» or «No
+  buscar». *Why:* we do not install other people's software behind the user's back.
+  [plugin_updates.h](../src/plugin_updates.h)
+
+## Settings and data
+
+- **User choices live in `~/.config/spatialhub`**, never in the state folder. *Why:* they must
+  survive state cleanups, and the user can back them up. [config_dir.h](../src/config_dir.h)
+- **Per monitor by EDID** (`pantallas::keyOf`) for anything that depends on the screen, and **per
+  game** where a game can override the defaults. *Why:* a 4:3 CRT at 75 Hz and the Odyssey at 165 Hz
+  need different values. [pantallas.h](../src/pantallas.h) · [fg_defaults.h](../src/fg_defaults.h)
+- **Runtime state lives in `~/.local/state`** (`odysseyvk`, and `spatialhub/plugins/<id>` for
+  plugins): live commands, snapshots, logs and one-time marks. Cross-process UI state goes in the
+  runtime directory. *Why:* it can be deleted without losing a choice.
+  [Settings ownership](../CONTRIBUTING.md#settings-ownership)
+- **Plugin settings live in `~/.config/spatialhub/plugins/<id>.conf`**; which plugins are on, in
+  `plugins.conf`. *Why:* each plugin owns its file and updates never touch it.
+  [plugin_catalog.h](../src/plugin_catalog.h)
+- **Defaults**: Weft on at x0 in every game (no generated frames until raised), presentation
+  «Justo a tiempo» the first time, neural rendering off but armed so it can be turned on live.
+  *Why:* raising frame generation or enabling neural rendering never needs a game restart, and costs
+  nothing until used. [weft_profile.h](../src/weft_profile.h) · [fg_defaults.h](../src/fg_defaults.h) · [neural_hook.h](../capa/neural_hook.h)
+
+## Runtime safety
+
+- **Every in-game feature of the layer registers with Smoke** (the crash monitor), which probes a
+  feature when the game turns slow or stalls. The keep-3D ladder: full, then reduced (fewer times
+  per second), then off; with the depth copy off, the viewer's depth network keeps the 3D. Decisions
+  persist per game. *Why:* in 3.0.24 the depth copy took Spyro from 246 to 8 FPS and nothing said so.
+  [feature_guard.h](../capa/feature_guard.h)
+- **The neural plugin's hook is watched too**: Smoke switches it off for that game (it has no
+  reduced step), and the plugin goes back to a barrier between launches if a chained network wait
+  times out. *Why:* a model must never freeze the game. [feature_guard.h](../capa/feature_guard.h)
+- **One game copy per launch.** `spatialhub game` marks the launch and stops a later copy of the same
+  executable and command line while the first one runs. *Why:* Cyberpunk's launcher started four
+  copies from one Steam launch. [game_copies.h](../src/game_copies.h)
+- **Never overwrite a loaded `.so` in place.** Build the new folder next to the old one and swap
+  them with one rename, only when no process maps them; otherwise defer. *Why:* a `cp` over
+  `viewer.so` closed the Full 3D viewer. [plugin_updates.h](../src/plugin_updates.h)
+- **Nothing opens the Odyssey camera (USB `04e8:20d7`) except the tracker.** Other code reads the
+  shared head pose; listing cameras reads names from sysfs and never opens the node. *Why:* the camera
+  admits one process, and a second one leaves it silent until the monitor is turned off.
+  [camera.h](../src/camera.h) · [headshare.h](../src/headshare.h) · [ajuste.h](../src/ajuste.h)
+- **No sudo from the app.** System changes go through pkexec, or the panel shows the command for
+  the user to run. *Why:* the user decides when to grant root. [plugin_updates.h](../src/plugin_updates.h)
+- **Stand-ins only in tests.** With `SPATIALHUB_TEST_STANDINS=DIR`, update and window commands run
+  only programs in that folder and never reach the user's windows. *Why:* a test must not run a real
+  `yay`, terminal or pkexec. [plugin_updates.h](../src/plugin_updates.h)
+
+## Sessions, targeting and input
+
+- **Let the service coordinate** which viewer owns capture, presentation and optics on each output.
+  When YouTube leaves fullscreen, a compatible viewer presents the first Full 3D desktop frame on the
+  same surface with the optics active; if another viewer takes over, use the handoff and restore the
+  prior display state if it fails. *Why:* one owner per output avoids flashes and double presenters.
+  [session.h](../src/session.h) · [panel_handoff.h](../src/panel_handoff.h)
+- **Share the editor across modes; scope effects, presets and controller mappings** to desktop,
+  video or game. Preserve profiles and launch arguments on upgrade, and prefer per-unit calibration.
+  *Why:* a game's look must not leak into the desktop. [Calibration](PLATFORMS.md#the-calibration)
+- **Target the game by store ID**, then its compositor window (a UUID on KWin), and resolve the
+  saved display to its current connector. Wait for the game window while a launcher has focus.
+  *Why:* launchers and connector renames otherwise move the wrong window.
+  [stores.h](../src/stores.h) · [pantallas.h](../src/pantallas.h)
+- **Request keyboard input only while editing text or recording a shortcut**; let clicks pass through
+  passive overlays, and release the controller on exit. *Why:* the game keeps its input otherwise.
+  [panel_ajustes.cpp](../src/panel_ajustes.cpp)
+- **Frequent actions on the pill, detailed ones in the editor**; the FPS preview reuses the HUD
+  widget with live or sample values. *Why:* one widget, one look. [vkui.cpp](../src/vkui.cpp)
+
+## Validation
+
+- **Render UI changes off-screen before merging**: `spatialhub ctl hud --w W --h H` with
+  `ODYSSEYVK_HUD_PNG`, at 1366x768, 2560x1440 and 3840x2160, the last at scale 1.5
+  (`SPATIALHUB_HUD_SCALE=1.5`, and `ODYSSEYVK_MONITOR_SCALE=1.5` for the card columns), in Spanish
+  and English, in a throwaway HOME. Other knobs: `SPATIALHUB_HUD_SETTINGS=KEY` (one Ajustes
+  section), `ODYSSEYVK_HUD_PANEL`, `ODYSSEYVK_HUD_ANIMA`,
+  `ODYSSEYVK_HUD_CARDS_OPEN`, `ODYSSEYVK_HUD_ERROR_HINT`. *Why:* layout bugs show up at the extremes,
+  and `ctl hud` renders are allowed during an active 3D session.
+  [render_plugin_updates.sh](../tools/render_plugin_updates.sh)
+- **Exercise the affected route end to end** (launch from Juegos, open Efectos with the controller,
+  return to play) and report the environment and what you saw. For optical flicker or frame pacing,
+  report what the physical panel or the game showed, or name the check that is still open. *Why:* an
+  off-screen render confirms layout, not timing.
+- **Never click game covers in panel tests**; use `golpe juego:ID 1`. *Why:* a click launches Steam
+  and downloads its client.
+
+## Process
+
+- **VERSION is main + 0.0.2 per change**, checked again against main right before tagging, with a
+  Spanish entry in `CAMBIOS.md`. *Why:* parallel branches otherwise ship the same number.
+- **Releases go out as drafts**: merge with `--no-ff`, push, tag, wait for CI, run
+  `tools/verify-native-release.py`, attach the native packages and checksums, and leave the draft for
+  the coordinator to verify and publish. *Why:* a second check before users get it.
+  [Release assets](../CONTRIBUTING.md#prepare-native-release-assets)
+- **GitHub texts are English**: release titles, notes and announcements. READMEs stay concise, with
+  install steps per distribution, links to the packages, and images of a scene over a desktop with
+  windows, painted on the CPU (`ctl hud`), never a bare panel. *Why:* the release page is the
+  project's front door.
+- **Live tests take the bench lock** (`flock /var/tmp/spatialhub-bench.lock`), stay out of an active
+  3D session, restore whatever they change and stop their own processes by PID. *Why:* several agents
+  share one machine and Rodolfo's session must stay usable.
+- **Before a release that touches the layer, the launcher or the game path**, run
+  `tools/smoke_games.py`. *Why:* no unit test catches a game that slows down.
+  [Local game smoke check](../CONTRIBUTING.md#local-game-smoke-check-before-a-release)
+- **Licence**: SpatialHub is under the [PolyForm Noncommercial License 1.0.0](../LICENSE) since
+  3.0.30; the author keeps all rights, including commercial use. Third-party code keeps its own
+  licence. *Why:* anyone may use and change it for non-commercial purposes; commercial use needs the
+  author's permission.

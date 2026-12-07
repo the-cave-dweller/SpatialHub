@@ -1,6 +1,8 @@
 # Contributing
 
-For session handoffs, input and rendering decisions, see the [runtime and UI guidelines](docs/RUNTIME-UI.md).
+Before changing the interface or the runtime, read the [runtime and UI guidelines](docs/RUNTIME-UI.md) (visual system,
+interaction, content rules, settings, runtime safety, release process) and the
+[performance rules](docs/RUNTIME-PERFORMANCE.md#rules).
 
 ## Language
 
