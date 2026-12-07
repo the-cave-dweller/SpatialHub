@@ -10364,6 +10364,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
     case ES::NeedsPlugin: text = idioma::tr("Necesita el complemento de renderizado neuronal"); break;
     case ES::NeedsOwnFile: text = idioma::tr("Se detecta de tu propio nvngx_dlssnr.dll"); break;
     }
+    if (e.recommended && state != ES::Installed) text = std::string(idioma::tr("Recomendado")) + " · " + text;   /* (3.0.12) */
     if (e.downloadBytes > 0) text += " · " + neuralMegabytes(e.downloadBytes) + " MB";
     if (state == ES::Missing) {
       const auto out = g_modelOutcome.find(e.id);
@@ -10402,7 +10403,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         note(idioma::tr("Con tu versión del complemento neuronal necesita también el modelo oficial: actualízalo para usarlo solo."));
     }
     if (e.id == "neural-official") {
-      if (state != ES::Installed) note(idioma::tr("Descarga tú mismo nvngx_dlssnr.dll y déjalo en tu carpeta de Descargas: SpatialHub lo extrae una vez y no lo toca."));
+      if (state != ES::Installed) note(idioma::tr("Viene con los juegos que traen el renderizado neuronal de DLSS 5. Copia tu nvngx_dlssnr.dll a tu carpeta de Descargas: al siguiente inicio SpatialHub lo extrae, te avisa y después puedes borrarlo. SpatialHub nunca lo descarga."));
       if (dlssDone && dlss.outcome == dlssimport::Outcome::WrongFile) note(idioma::tr(dlssimport::describe(dlss.verdict)));
       if (dlssDone && dlss.outcome == dlssimport::Outcome::NeedsExtractor) note(idioma::tr("Para extraerlo hace falta el complemento de renderizado neuronal al día (0.4.3 o posterior)"));
       if (dlssDone && dlssExtractedNow)
@@ -10438,7 +10439,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         if (it.installed && !it.installed->manifest.version.empty()) stateName += " · " + it.installed->manifest.version;
         if (pluginUpdateBadge(us)) stateName = idioma::trf("Actualización {}", {us.latest});
       }
-      const std::string applies = idioma::tr("No aplica en este equipo");
+      const std::string applies = it.unmet == "gpu:rtx40" ? idioma::tr("Necesita una tarjeta NVIDIA RTX 40 o más nueva") : idioma::tr("No aplica en este equipo");
       if (there && en.fixed) {   /* (3.0) part of the core with no switch here (Weft) */
         Hud::ItemPanel i;
         i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = en.id == "weft" ? stateName + " · " + idioma::tr("recomendado") : stateName, i.ayuda = help;
@@ -10768,12 +10769,13 @@ void pickerFill(Hud::State &st) {
     const std::string size = e.downloadBytes > 0 ? neuralMegabytes(e.downloadBytes) + " MB" : std::string();
     if (e.id == "depth") r.line = idioma::tr("Convierte en 3D cualquier imagen plana. Hace falta para el 3D de vídeos y escritorio.");
     else if (e.id == "neural-re-detailer") {
-      r.line = idioma::tr("Red modificada que publica su autor (bambushu). Se baja de su página tras aceptar su aviso.");
+      r.line = idioma::tr("Alternativa modificada que publica su autor (bambushu). Se baja de su página tras aceptar su aviso.");
       if (neuralOn) neuralmodels::wantIndex();   /* (2.8.2) an older plugin needs the official extraction to run it */
       if (neuralOn && neuralmodels::needsOfficial(e.id) == 1 && !dlssimport::extractionThere())
         r.line = idioma::tr("Con tu versión del complemento neuronal necesita también el modelo oficial: actualízalo para usarlo solo.");
     }
-    else if (e.id == "neural-official") r.name = idioma::tr("Modelo oficial de DLSS (Deep Learning Super Sampling)"), r.line = idioma::tr("Lo pones tú: SpatialHub no trae el modelo propio de NVIDIA.");
+    else if (e.id == "neural-official")   /* (3.0.12) the recommendation, while it is missing */
+      r.name = idioma::tr("DLSS de NVIDIA (modelo oficial)"), r.line = idioma::tr("El modelo para el que está hecho el renderizado neuronal; el Re-Detailer es una alternativa modificada.");
     else r.line = idioma::tr(e.description.c_str());
     const bool downloadable = !e.downloadHow.empty() && (live.state == ES::Missing || (live.state == ES::NeedsPlugin && neuralCanCome));
     const bool failed = live.state == ES::Missing && g_modelOutcome.count(e.id) && !g_modelOutcome[e.id].empty();
@@ -10787,6 +10789,7 @@ void pickerFill(Hud::State &st) {
     case ES::NeedsPlugin: r.badge = size; break;
     case ES::NeedsOwnFile: r.badge = idioma::tr("Lo pones tú"); break;
     }
+    if (e.recommended && live.state != ES::Installed && live.state != ES::Downloading) r.badge = idioma::tr("Recomendado"), r.warn = true;   /* (3.0.12) */
     if (failed) r.badge = idioma::tr("No se pudo"), r.warn = true;
     if (live.state == ES::NeedsPlugin && !neuralCanCome) r.badge = idioma::tr("Necesita el complemento neuronal");
     if (downloadable && live.state != ES::Downloading) {
@@ -10803,8 +10806,7 @@ void pickerFill(Hud::State &st) {
     if (m.queued.count(e.id) && live.state != ES::Downloading && live.state != ES::Installed) r.badge = idioma::tr("En cola"), r.percent = -1;
     add(r, {'e', e.id});
     if (e.id == "neural-official" && live.state != ES::Installed) {
-      noteRow(idioma::tr("Descarga tú mismo nvngx_dlssnr.dll y déjalo en tu carpeta de Descargas. Al siguiente inicio SpatialHub lo extrae y te avisa; "
-                         "después puedes borrar el archivo, porque la extracción se queda en el programa."));
+      noteRow(idioma::tr("Viene con los juegos que traen el renderizado neuronal de DLSS 5. Copia tu nvngx_dlssnr.dll a tu carpeta de Descargas: al siguiente inicio SpatialHub lo extrae, te avisa y después puedes borrarlo. SpatialHub nunca lo descarga."));
       if (dlssDone && dlss.outcome == dlssimport::Outcome::WrongFile) noteRow(idioma::tr(dlssimport::describe(dlss.verdict)));
       if (dlssDone && dlss.outcome == dlssimport::Outcome::NeedsExtractor) noteRow(idioma::tr("Para extraerlo hace falta el complemento de renderizado neuronal al día (0.4.3 o posterior)"));
     }
@@ -10847,7 +10849,8 @@ void pickerFill(Hud::State &st) {
             r.badge = idioma::trf("Actualización {}", {us.latest}), r.ok = false, r.warn = true;
         }
       } else if (!it.applies()) {
-        r.badge = idioma::tr("No aplica en este equipo");
+        /* (3.0.12) the neural plugin on a machine with no RTX 40 or newer: why, in one line */
+        r.badge = it.unmet == "gpu:rtx40" ? idioma::tr("Necesita una tarjeta NVIDIA RTX 40 o más nueva") : idioma::tr("No aplica en este equipo");
       } else if (en.install == plugins::Install::DetectOnly) {
         r.mark = Row::Link, r.active = true;
         r.line = idioma::tr("Se detecta solo si está instalado");
@@ -11944,6 +11947,7 @@ static plugins::Facts pluginFacts(const Hud::State &st) {
   f.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
   f.layer = plugins::layerWithEnv("ODYSSEYVK");
   f.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
+  f.rtx40 = plugins::neuralCardHere();   /* (3.0.12) the neural plugin's cards */
   return f;
 }
 /* the installed plugins' pages, into the registry once, after the built-in ones; their tab numbers follow in the order */

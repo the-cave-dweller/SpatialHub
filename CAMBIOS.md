@@ -3,6 +3,12 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.16 · El modelo oficial de DLSS recomendado, y el renderizado neuronal solo con una RTX 40
+
+- **El modelo oficial de DLSS, recomendado.** En «Lo esencial» del primer inicio y en Ajustes › Complementos, «DLSS de NVIDIA (modelo oficial)» va primero entre los modelos neuronales y dice «Recomendado» mientras falta: es el modelo para el que está hecho el renderizado neuronal; el Re-Detailer es una alternativa modificada. Viene con los juegos que traen el renderizado neuronal de DLSS 5: copia tu `nvngx_dlssnr.dll` a Descargas y SpatialHub lo extrae al siguiente inicio. SpatialHub nunca lo descarga, y no hay botón de descarga porque NVIDIA no lo publica en una página propia (su SDK de DLSS y Streamline no lo traen).
+- **El renderizado neuronal, solo donde funciona.** Necesita una NVIDIA RTX 40 o más nueva (VK_NV_cuda_kernel_launch). En un equipo solo con AMD o Intel no se ofrecen sus modelos ni la recomendación, y el complemento sale en gris con «Necesita una tarjeta NVIDIA RTX 40 o más nueva». Con varias tarjetas basta una que valga: la Radeon del procesador no cuenta en contra. Lo mismo en `spatialhub plugin essentials` y `plugin list`.
+- Lleva todo lo de la 3.0.12 (Weft en todos los juegos, generación por defecto, ritmo «Adaptativo») y la 3.0.14.
+
 ## Versión 3.0.14 · «Informar de un error» más pequeño, captura del juego y el pulso del mando
 
 - **«Informar de un error» ocupa menos.** Rodolfo: «informar de un error come mucho espacio en pantalla, que su pill se oculte abajo al extender hacia la izquierda la interfaz».

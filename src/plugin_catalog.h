@@ -263,6 +263,31 @@ struct Facts {
   bool viewer = true;            /* this build has the Vulkan viewer */
   bool nvidia = false, rtx40 = false;
 };
+/* (3.0.12) a card the neural plugin runs on: NVIDIA, Ada (RTX 40) or newer, which have VK_NV_cuda_kernel_launch. Rodolfo: «recuerda que
+   esto no a usuarios AMD». Told by the PCI device ID: Ada's start at 0x2680 (AD102: RTX 4090 is 0x2684) and Blackwell's follow
+   (0x2b00 on: RTX 5080 is 0x2c02); Hopper (0x23xx) has no display and Ampere and older are under it. Any card that qualifies is
+   enough: an AMD or Intel card beside it (a Ryzen's own) is not held against the machine. SPATIALHUB_PCI_SYSFS replaces
+   /sys/bus/pci/devices (the tests) */
+inline bool neuralCardId(const std::string &vendor, const std::string &device) {
+  if (vendor != "0x10de" && vendor != "0x10DE") return false;
+  const unsigned long id = std::strtoul(device.c_str(), nullptr, 16);
+  return id >= 0x2680 && id < 0x10000;
+}
+inline bool neuralCardHere() {
+  static int cached = -1;
+  const char *over = std::getenv("SPATIALHUB_PCI_SYSFS");
+  if (cached >= 0 && !over) return cached == 1;
+  bool found = false;
+  std::error_code ec;
+  for (const auto &d : std::filesystem::directory_iterator(over && *over ? over : "/sys/bus/pci/devices", ec)) {
+    std::string vendor, device, cls;
+    readText(d.path().string() + "/vendor", &vendor), readText(d.path().string() + "/device", &device), readText(d.path().string() + "/class", &cls);
+    if (trim(cls).rfind("0x03", 0) == 0 && neuralCardId(trim(vendor), trim(device))) found = true;
+  }
+  if (!over) cached = found ? 1 : 0;
+  return found;
+}
+
 /* the first requirement that is not met, or "" (all are) */
 inline std::string unmet(const Manifest &m, const Facts &f) {
   if (m.display == "3d" && !f.monitor3d) return "display:3d";
@@ -378,7 +403,7 @@ inline std::vector<Entry> builtinEntries() {
                     "La red de NVIDIA dentro del juego y en el visor, antes o después de DLSS (Deep Learning Super Sampling).",
                     SHP_CATEGORY_NEURAL, Install::Package);
     n.homepage = "https://github.com/the-cave-dweller/spatialhub-neural", n.package = "spatialhub-neural";
-    n.requires_ = {"gpu:nvidia"}, n.enabledByDefault = false;
+    n.requires_ = {"gpu:rtx40"}, n.enabledByDefault = false;   /* (3.0.12) RTX 40 or newer (neuralCardHere), not only NVIDIA */
     n.releaseRepo = "the-cave-dweller/spatialhub-neural";
     n.downloadHow = "curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh";   /* neuralown::kInstallCommand */
   }
@@ -555,6 +580,7 @@ struct Essential {
   std::string downloadHow;           /* the command «Descargar» runs; empty: not downloadable (the user's own file) */
   bool notice = false;               /* a third party's terms are shown and accepted first (`--accept`) */
   bool neededFor3d = false;
+  bool recommended = false;          /* (3.0.12) «Recomendado» while it is missing (the official DLSS model) */
   std::vector<std::string> present;  /* any of these existing (relative to $HOME when not absolute) is «installed» */
   EssentialState state = EssentialState::Missing;
   int percent = -1;                  /* while downloading, when known */
@@ -578,27 +604,33 @@ inline std::vector<Essential> essentials(bool neuralInstalled) {
     d.present = {".local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx", ".local/share/odysseyvk/models/depth_anything_v2_small.onnx"};
     e.push_back(d);
   }
-  {
-    Essential r;
-    r.id = "neural-re-detailer", r.plugin = "neural", r.name = "Neural Re-Detailer";
-    /* (2.8.2) a modified network its author publishes, fetched from the author's page after the notice is accepted; it does not need the
-       official extraction (the plugin brings its layout) */
-    r.description = "Red modificada que publica su autor (bambushu); se baja de su página tras aceptar su aviso. No necesita el modelo oficial.";
-    r.downloadBytes = 291576218, r.diskBytes = 147683904;
-    r.page = "https://huggingface.co/bambushu/neural-re-detailer";
-    r.downloadHow = "neural-models download neural-re-detailer --accept", r.notice = true;
-    r.present = {neuralModels + "/neural-re-detailer/manifest.json"};
-    e.push_back(r);
-  }
-  {
+  /* (3.0.12) the neural models only where the plugin runs (neuralCardHere). The official one first and recommended (Rodolfo: «recomienda
+     también en el menú de plugins en la primera apertura conseguir el DLSS de NVIDIA original»): it is the model the neural rendering is
+     built for; the Re-Detailer is a modified alternative. The user downloads NVIDIA's file; SpatialHub never does */
+  if (neuralCardHere()) {
     Essential o;
-    o.id = "neural-official", o.plugin = "neural", o.name = "Modelo oficial (de tu nvngx_dlssnr.dll)";
-    o.description = "El modelo de NVIDIA sacado de tu propio nvngx_dlssnr.dll: déjalo en Descargas y el complemento neuronal lo extrae una vez.";
+    o.id = "neural-official", o.plugin = "neural", o.name = "DLSS de NVIDIA (modelo oficial)", o.recommended = true;
+    /* No download button: NVIDIA publishes no page of its own that ships nvngx_dlssnr.dll (checked 7 Dec 2026: the DLSS SDK on
+       github.com/NVIDIA/DLSS, Streamline and developer.nvidia.com/rtx/dlss carry nvngx_dlss, _dlssd and _dlssg, not _dlssnr), and the
+       copies elsewhere are third parties'. The file comes with the games that bring DLSS 5's neural rendering */
+    o.description = "El modelo para el que está hecho el renderizado neuronal; el Re-Detailer es una alternativa modificada. Viene con los "
+                    "juegos que traen el renderizado neuronal de DLSS 5: copia tu nvngx_dlssnr.dll a Descargas y SpatialHub lo extrae al "
+                    "siguiente inicio y te dice cuándo puedes borrarlo.";
     /* (2.8.2) the plugin's own extraction (extract.so) first, then Neural Forge's and the old place */
     o.present = {envOr("XDG_DATA_HOME", home() + "/.local/share") + "/spatialhub/plugins/neural/model/full/manifest.json",
                  envOr("XDG_DATA_HOME", home() + "/.local/share") + "/neural-forge/model/full/manifest.json",
                  envOr("XDG_DATA_HOME", home() + "/.local/share") + "/odysseyvk/models/neural-rendering/full/manifest.json"};
     e.push_back(o);
+    Essential r;
+    r.id = "neural-re-detailer", r.plugin = "neural", r.name = "Neural Re-Detailer";
+    /* (2.8.2) a modified network its author publishes, fetched from the author's page after the notice is accepted; it does not need the
+       official extraction (the plugin brings its layout) */
+    r.description = "Alternativa modificada que publica su autor (bambushu); se baja de su página tras aceptar su aviso. No necesita el modelo oficial.";
+    r.downloadBytes = 291576218, r.diskBytes = 147683904;
+    r.page = "https://huggingface.co/bambushu/neural-re-detailer";
+    r.downloadHow = "neural-models download neural-re-detailer --accept", r.notice = true;
+    r.present = {neuralModels + "/neural-re-detailer/manifest.json"};
+    e.push_back(r);
   }
   for (Essential &x : e) {
     if (anyExists(x.present)) x.state = EssentialState::Installed;

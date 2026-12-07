@@ -23,3 +23,14 @@ paint menu-game-own-adaptive ODYSSEYVK_HUD_MENU_FG=19 ODYSSEYVK_HUD_FPS=2
 paint menu-games-default ODYSSEYVK_HUD_MENU_FG=20
 paint menu-video-default ODYSSEYVK_HUD_MENU_FG=21
 ODYSSEYVK_IDIOMA=en paint menu-game-own-adaptive-en ODYSSEYVK_HUD_MENU_FG=19 ODYSSEYVK_HUD_FPS=2
+
+# (3.0.12) the first-run picker and Ajustes › Complementos with the official DLSS model recommended (an RTX 4090 beside a Ryzen's own
+# Radeon), and on an AMD-only machine, where the neural models are not offered and the plugin says why
+card() { mkdir -p "$T/pci-$1/0000:0$2:00.0"; printf '%s\n' "$3" > "$T/pci-$1/0000:0$2:00.0/vendor"; printf '%s\n' "$4" > "$T/pci-$1/0000:0$2:00.0/device"
+  printf '0x030000\n' > "$T/pci-$1/0000:0$2:00.0/class"; }
+card mixed 3 0x1002 0x164e; card mixed 4 0x10de 0x2684; card amd 3 0x1002 0x744c
+echo complementos > "$T/home/.config/spatialhub/panel-secciones"
+for m in mixed amd; do
+  paint picker-$m ODYSSEYVK_HUD_PANEL=0 ODYSSEYVK_HUD_PICKER=choose SPATIALHUB_PCI_SYSFS="$T/pci-$m"
+  paint complementos-$m ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${CORRIDA:-840} SPATIALHUB_PCI_SYSFS="$T/pci-$m"
+done
