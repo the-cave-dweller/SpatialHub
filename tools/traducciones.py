@@ -2955,6 +2955,10 @@ T = {
 "Mira al borde derecho": ("Look at the right edge", "Regardez le bord droit", "Sehen Sie zum rechten Rand", "看向右边缘", "右の端を見てください"),
 "Mira al centro otra vez": ("Look at the centre again", "Regardez à nouveau le centre", "Sehen Sie wieder zur Mitte", "再次看向中心", "もう一度中央を見てください"),
 "{} s": ("{} s", "{} s", "{} s", "{} 秒", "{} 秒"),
+"Solo la del monitor 3D: la webcam sirve solo para monitores sin lente": ("Only the 3D monitor's own: a webcam only serves monitors without a lens", "Uniquement celle du moniteur 3D : la webcam ne sert qu'aux moniteurs sans lentille", "Nur die des 3D-Monitors: die Webcam dient nur Monitoren ohne Linse", "仅使用 3D 显示器自带的摄像头：网络摄像头只用于没有透镜的显示器", "3Dモニター自身のカメラのみ：ウェブカメラはレンズのないモニター専用です"),
+"La cámara del monitor no responde: apágalo y enciéndelo para recuperarla. Mientras tanto la trama usa la posición de fábrica de los ojos.": ("The monitor's camera is not answering: turn the monitor off and on to bring it back. Meanwhile the weave uses the factory eye position.", "La caméra du moniteur ne répond pas : éteignez et rallumez le moniteur pour la récupérer. En attendant, la trame utilise la position des yeux d'usine.", "Die Kamera des Monitors antwortet nicht: schalten Sie den Monitor aus und wieder ein. Bis dahin nutzt das Raster die Werks-Augenposition.", "显示器的摄像头没有响应：请关闭再打开显示器来恢复。在此期间，光栅使用出厂的眼睛位置。", "モニターのカメラが応答しません：モニターの電源を切って入れ直すと戻ります。それまでは工場出荷時の目の位置を使います。"),
+"La cámara del monitor no responde: apágalo y enciéndelo para recuperarla": ("The monitor's camera is not answering: turn the monitor off and on to bring it back", "La caméra du moniteur ne répond pas : éteignez et rallumez le moniteur pour la récupérer", "Die Kamera des Monitors antwortet nicht: schalten Sie den Monitor aus und wieder ein", "显示器的摄像头没有响应：请关闭再打开显示器来恢复", "モニターのカメラが応答しません：モニターの電源を切って入れ直してください"),
+"Buscando la cámara del monitor…": ("Looking for the monitor's camera…", "Recherche de la caméra du moniteur…", "Kamera des Monitors wird gesucht…", "正在寻找显示器的摄像头…", "モニターのカメラを探しています…"),
 }
 
 from traducciones_ru import RU

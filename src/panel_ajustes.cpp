@@ -7,6 +7,7 @@
 #include "gamepad.h"   /* (1.98) the controller */
 #include "headshare.h"   /* (2.0) the head, from a viewer that has the camera */
 #include "head_calibration.h"   /* (3.0.44) the posture and the calibration */
+#include "camera_hang.h"   /* (3.0.56) the monitor camera that hung */
 #include "games_order.h"   /* (1.98) the carousel goes in the grid's order and by its letters */
 #include "panel_ajustes.h"
 #include "hub_visibility.h"
@@ -1463,6 +1464,18 @@ int cmdAjustes(int argc, char **argv) {
          only once the camera is ready */
       const std::string camera = headcal::cameraState();
       cal.waitFrom = now;
+      if (camhang::hungNow()) {   /* (3.0.56) a lens monitor's camera that hung: no webcam takes its place */
+        c.line = idioma::tr("La cámara del monitor no responde: apágalo y enciéndelo para recuperarla");
+        c.sub = idioma::tr("B para salir");
+        st.headPosePreview.valid = false;
+        return true;
+      }
+      if (camera == "searching") {   /* (3.0.56) a lens monitor's camera, looked for until it comes */
+        c.line = idioma::tr("Buscando la cámara del monitor…");
+        c.sub = idioma::tr("B para salir");
+        st.headPosePreview.valid = false;
+        return true;
+      }
       if (camera == "opening") {
         if (cal.openingSince < 0.0) cal.openingSince = now;
         c.line = idioma::tr("Abriendo la cámara…");

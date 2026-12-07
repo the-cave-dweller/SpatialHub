@@ -4,8 +4,9 @@
    monitor off and on brings it back. TrackFeed tried its five stereo formats one after another, each failing after the driver's own
    wait, and the webcam got its turn 25.8 s after the camera was asked for (Rodolfo's 2026-12-07 13:41:47 → 13:42:13). Now the first
    EIO ends the stereo attempts, and the hang is remembered here with the camera's USB address: while the same device is there, the
-   next start goes straight to the webcam. Turning the monitor off and on enumerates the camera again with a new USB address
-   (devnum), and the stereo camera is tried again; when it works, the note goes.
+   next start does not wait on it (on a monitor with a lens no webcam takes its place: no tracking, and the panel says to power-cycle
+   the monitor). Turning the monitor off and on enumerates the camera again with a new USB address (devnum), and the stereo camera is
+   tried again; when it works, the note goes.
 
    It reads sysfs only, never the camera. `sysRoot` is for the tests (tools/test_camera_hang.cpp) */
 #pragma once
@@ -71,5 +72,32 @@ inline void remember(const std::string &device, const std::string &sysRoot = "/s
   }
 }
 inline void forget() { std::remove(notePath().c_str()); }
+
+/* the monitor camera remembered as hung is still the same device (the panel's warning: «apágalo y enciéndelo») */
+inline bool hungNow(const std::string &sysRoot = "/sys") {
+  std::ifstream f(notePath());
+  std::string node;
+  if (!(f >> node)) return false;
+  return remembered("/dev/" + node, sysRoot);
+}
+
+/* (3.0.56) seconds before the next look for the camera: 2, then 3, 5, and 8 at most (a monitor turned off and on is picked up
+   within that, without restarting the session) */
+inline double searchDelay(int attempts) { return attempts < 3 ? 2.0 : attempts < 6 ? 3.0 : attempts < 10 ? 5.0 : 8.0; }
+
+/* (3.0.56) which camera may follow the head. Rodolfo: «nunca debe usar la webcam, solo cuando no hay lente en el monitor». On a
+   monitor with a lens only its own stereo camera, never a webcam, not even when the stereo camera hangs (then no tracking, the
+   nominal eye position, and the panel says to power-cycle the monitor); a webcam only for monitors without a lens. `asked`: the
+   viewer's --track-mono (-1 auto, 0 the monitor's, 1 a webcam), which a lens overrides */
+struct Choice {
+  bool monitorOnly = false, webcamOnly = false;
+};
+inline Choice choose(bool lens, int asked) {
+  Choice c;
+  if (lens) c.monitorOnly = true;
+  else if (asked == 0) c.monitorOnly = true;
+  else c.webcamOnly = true;
+  return c;
+}
 
 }  // namespace camhang

@@ -8,6 +8,7 @@
 #include "headshare.h"   /* (2.0) the head, shared with the rest of the runtime */
 #include "headlook.h"    /* (2.7.9) where the head points, for the foveated neural rendering */
 #include "head_calibration.h"   /* (3.0.44) and calibrated, per user, monitor and camera */
+#include "camera_hang.h"        /* (3.0.56) which camera, and a hung one */
 #include "neural_fovea.h"
 #include "face_watch.h"   /* (2.7.9) «Caras con detalle»: faces in what the viewer shows */
 #include "gaze.h"
@@ -5839,8 +5840,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                     : "de antes (rastreo_fino = no): los ojos de YuNet en cada vista, restados");
     fo.set.hFovDegrees = opts.trackCampo;
     fo.set.faceWidthMillimetres = opts.trackCara;
-    fo.webcamOnly = opts.trackMono == 1;
-    fo.monitorOnly = opts.trackMono == 0;
+    /* (3.0.56) on a monitor with a lens only its own camera, never a webcam (camera_hang.h, camhang::choose) */
+    bool lens = true;
+    for (const pantallas::Pantalla &p : pantallas::lista())
+      if (p.conector == g_pantallaVisor) lens = p.clase != pantallas::Normal;
+    const camhang::Choice choice = camhang::choose(lens, opts.trackMono);
+    fo.webcamOnly = choice.webcamOnly;
+    fo.monitorOnly = choice.monitorOnly;
+    std::printf("[rastreo] %s\n", lens ? "a monitor with a lens: only its own camera follows the head, never a webcam"
+                                        : "a monitor without a lens: a webcam follows the head");
     if (opts.legado) {
       /* in legacy mode the face is always measured with the two views of the monitor's camera and with the wide margin of
          reprojection error (40 px instead of 10): that way the pose is still of use even if the face comes out moved or
@@ -12013,20 +12021,27 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         std::fflush(stdout);
       } else if (opening == TrackFeed::Opening::Failed) {
         ultimoIntentoCamara = now;
-        headcal::markCamera(intentosCamara >= maxCameraRetries ? "failed" : "opening");
+        /* (3.0.56) on a monitor with a lens its camera is looked for until it comes (Rodolfo: «debe rebuscarse si no lo detecta»):
+           by its USB ids each time, a hung one skipped until the monitor is turned off and on */
+        headcal::markCamera(fo.monitorOnly && !opts.legado ? "searching" : intentosCamara >= maxCameraRetries ? "failed" : "opening");
         if (intentosCamara == 0)
           std::fprintf(stderr, "[rastreo] no arranco: %s\n", trk.c_str());
         else if (intentosCamara == maxCameraRetries && !feed.state().uncalibrated)
           std::fprintf(stderr, "[rastreo] tracking could not start after %d retries: %s\n", intentosCamara, trk.c_str());
         std::fflush(stderr);
-      } else if (opening == TrackFeed::Opening::Idle && intentosCamara < maxCameraRetries &&
-                 now - ultimoIntentoCamara >= 2.0) {
+      } else if (opening == TrackFeed::Opening::Idle && (intentosCamara < maxCameraRetries || (fo.monitorOnly && !opts.legado)) &&
+                 now - ultimoIntentoCamara >= camhang::searchDelay(intentosCamara)) {
         intentosCamara++;
-        const bool finalAttempt = intentosCamara == maxCameraRetries;
+        const bool finalAttempt = intentosCamara == maxCameraRetries && !(fo.monitorOnly && !opts.legado);
         feed.startInBackground(fo, finalAttempt ? TrackFeed::Attempt::Final : TrackFeed::Attempt::CanRetry);
       }
     }
     if (rastreoVivo) {
+      {   /* (3.0.56) the open camera stopped giving frames (the monitor turned off, its camera hung): said to the panel */
+        static int said = -1;
+        const int now3 = feed.searching() ? 1 : 0;
+        if (now3 != said) said = now3, headcal::markCamera(now3 ? "searching" : "ready");
+      }
       const TrackFeedState fs = feed.state();
       const double altoCm = (double)fbH * wv.field().pxPcm;
       const bool dentro = fs.sample.panelCentimetres[1] >= -50.0 && fs.sample.panelCentimetres[1] <= 50.0 &&

@@ -840,9 +840,10 @@ static int headShare(int argc, char **argv) {
   TrackFeed feed;
   TrackFeedOptions fo;
   fo.model = fo.set.model = defaultModelPath();
-  /* (3.0.22) on the 3D monitor its camera, and a webcam when it does not answer (as the viewer does); `--webcam`: a webcam
-     only, never the monitor's camera. `--dev`: which webcam */
+  /* (3.0.22) on the 3D monitor its camera; `--webcam`: a webcam only, never the monitor's camera. `--dev`: which webcam.
+     (3.0.56) No webcam stands in for the monitor's camera any more */
   fo.webcamOnly = webcam;
+  fo.monitorOnly = !webcam;   /* (3.0.56) the 3D monitor's own camera only, never a webcam in its place (camhang::choose) */
   fo.device = flag(argc, argv, "--dev");
   fo.set.sampleHeadAngles = true;
   headlook::Look look;
@@ -854,7 +855,7 @@ static int headShare(int argc, char **argv) {
   double lookedAt = -10.0, startedAt = -10.0, freeSince = -1.0;
   bool yield = true;
   std::fprintf(stderr, "[head-share] the head for the foveated neural rendering, from %s%s\n",
-               webcam ? "a webcam" : "the monitor's camera (a webcam if it does not answer)", fo.device.empty() ? "" : (" " + fo.device).c_str());
+               webcam ? "a webcam" : "the monitor's camera (never a webcam in its place)", fo.device.empty() ? "" : (" " + fo.device).c_str());
   while (!g_headStop) {
     timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -966,6 +967,7 @@ static int cmdHeadStream(int argc, char **argv) {
     TrackFeedOptions fo;
     fo.model = fo.set.model = defaultModelPath();
     fo.webcamOnly = hasFlag(argc, argv, "--webcam");
+    fo.monitorOnly = !fo.webcamOnly;   /* (3.0.56) on the 3D monitor its own camera only */
     std::string e;
     if (!feed.start(fo, &e)) {
       std::fprintf(stderr, "[rastreo] %s\n", e.c_str());

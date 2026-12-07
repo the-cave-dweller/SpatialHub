@@ -67,6 +67,8 @@ public:
   bool opening() const { return opener_.joinable(); }
   void stop();
   bool running() const { return running_.load(); }
+  /* (3.0.56) the open camera has given no frame for 3 s (the monitor turned off, or its camera hung): it is being looked for */
+  bool searching() const { return searching_.load(); }
   void sampleGaze(bool on) { gazeRequested_ = on; }
   void sampleHeadAngles(bool on) { headAnglesRequested_ = on; }
 
@@ -99,6 +101,7 @@ private:
   std::atomic<bool> gazeRequested_{false};
   std::atomic<bool> headAnglesRequested_{false};
   std::atomic<bool> running_{false};
+  std::atomic<bool> searching_{false};
   std::thread opener_;
   std::atomic<bool> openerDone_{false};
   bool openerOk_ = false;      /* written by the opener before openerDone_, read after it */

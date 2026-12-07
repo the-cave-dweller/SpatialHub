@@ -62,6 +62,7 @@ extern char **environ;
 #include "camera.h"      /* (3.0.22) the webcams, for «Detalle donde miras» */
 #include "headshare.h"
 #include "head_calibration.h"   /* (3.0.44) the head's calibration */
+#include "camera_hang.h"        /* (3.0.56) the monitor camera that hung */
 #include "panel.h"
 #include "puerto3d.h"    /* (v1.18) the request to port a monitor's 3D */
 #include "plataforma.h"  /* (v1.18) what is asked of the system, through its interface */
@@ -2043,6 +2044,8 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
                                    : std::string(idioma::tr("sin abrir")));
     if (trackingOpen && de("camara_respaldo") != "-" && !de("camara_respaldo").empty())
       fila(idioma::tr("Cámara del monitor"), idioma::trf("No responde: la webcam «{}» sigue tu cabeza en su lugar", {headCameraName(cameraName)}));
+    if (camhang::hungNow())   /* (3.0.56) no webcam takes its place on a monitor with a lens */
+      fila(idioma::tr("Cámara del monitor"), idioma::tr("La cámara del monitor no responde: apágalo y enciéndelo para recuperarla"));
   }
   /* (v1.16) the depth network is no longer repeated here: it goes in the 3D tab, with its checkboxes */
   markSection(st, settingssections::Offload);   /* (3.0.30) the cards, with what Offload moves between them */
@@ -11787,6 +11790,27 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     c.tipo = Hud::ItemPanel::Interruptor, c.rotulo = idioma::tr("Seguir la cabeza con la cámara");
     c.ayuda = idioma::tr("Desde el siguiente vídeo"), c.valor = v.rastreo;
     if (con3D) pon(c, "rastreo");
+    /* (3.0.56) Rodolfo: «nunca debe usar la webcam, solo cuando no hay lente en el monitor», «y debe decirlo el panel en esa
+       sección». On a monitor with a lens only its own camera follows the head (camhang::choose); when that camera hung, said here
+       with what brings it back */
+    if (con3D) {
+      Hud::ItemPanel only;
+      only.tipo = Hud::ItemPanel::Info, only.rotulo = idioma::tr("Cámara");
+      only.nota = idioma::tr("Solo la del monitor 3D: la webcam sirve solo para monitores sin lente");
+      pon(only, "");
+      if (!camhang::hungNow() && headcal::cameraState() == "searching") {
+        Hud::ItemPanel look;
+        look.tipo = Hud::ItemPanel::Nota;
+        look.rotulo = idioma::tr("Buscando la cámara del monitor…");
+        pon(look, "");
+      }
+      if (camhang::hungNow()) {
+        Hud::ItemPanel hung;
+        hung.tipo = Hud::ItemPanel::Nota;
+        hung.rotulo = idioma::tr("La cámara del monitor no responde: apágalo y enciéndelo para recuperarla. Mientras tanto la trama usa la posición de fábrica de los ojos.");
+        pon(hung, "");
+      }
+    }
     /* (3.0.44) the posture and the calibration, here and only here (Rodolfo: «si se mueve lo de postura a esa sección, quítalo del menú
        de 3D»): centre first, then the edges (head_calibration.h). The overlay is the panel's, over the whole screen; it reads the head
        the tracker shares and never opens a camera. On a 2D screen too while a webcam follows the head for «Detalle donde miras» */
