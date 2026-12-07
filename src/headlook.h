@@ -89,7 +89,7 @@ class Look {
   }
   void forget() {
     count_ = 0, neutralDone_ = false, direction_ = false, answered_ = false, neutralAt_ = -1.0, forgotAt_ = -2.0, lastAngles_ = -1.0;   /* -2: stamped by the next point() */
-    fx_.reset(), fy_.reset();
+    fx_.reset(), fy_.reset(), hn_ = 0;
   }
   /* (3.0.56) the neutral is complete: the point counts from it (before, it is the head's place) */
   bool ready() const { return neutralDone_; }
@@ -160,6 +160,18 @@ class Look {
     const bool onPanel = !panel || !(panel[0] > 0.0 && panel[1] > 0.0) ||
                          (std::fabs(raw[0]) <= 0.5 * panel[0] && std::fabs(raw[1]) <= 0.5 * panel[1]);
     hold(raw, panel);
+    /* (3.0.56) a running median first, of 3 poses across and 5 up and down: the webcam's pitch jumped 4–5° from one pose to the
+       next (Rodolfo's probe, 14:06: 10° to 20° in 0.3 s looking at the middle), and a single wild pose no longer drags the point.
+       The height also goes through a slower filter */
+    hx_[(size_t)(hn_ % 5)] = raw[0], hy_[(size_t)(hn_ % 5)] = raw[1], hn_++;
+    const int have = (int)std::min<long>(hn_, 5);
+    auto medianOf = [&](const std::array<double, 5> &h, int n) {
+      std::array<double, 5> v{};
+      for (int k = 0; k < n; k++) v[(size_t)k] = h[(size_t)((hn_ - 1 - k + 5) % 5)];
+      std::nth_element(v.begin(), v.begin() + n / 2, v.begin() + n);
+      return v[(size_t)n / 2];
+    };
+    raw[0] = medianOf(hx_, std::min(have, 3)), raw[1] = medianOf(hy_, have);
     out[0] = fx_(raw[0], now), out[1] = fy_(raw[1], now);
     /* the bias drifts towards what it would be if the head looked at the middle now, so that on the whole the point sits
        where the head usually points: the panel's middle. Only while it is on the panel (a long look at another screen does
@@ -191,7 +203,9 @@ class Look {
   double offset_[2] = {0.0, 0.0};
   /* measured on a webcam's recorded poses: 0.5 Hz at rest takes the jitter down, and the speed term lets a turn through in
      about a tenth of a second */
-  OneEuro fx_{0.5, 0.05}, fy_{0.5, 0.05};
+  OneEuro fx_{0.5, 0.05}, fy_{0.35, 0.03};
+  std::array<double, 5> hx_{}, hy_{};
+  long hn_ = 0;
   bool answered_ = false, lastValid_ = false;
   double lastYaw_ = 0.0, lastPitch_ = 0.0, lastHead_[3] = {0.0, 0.0, 0.0}, lastOut_[2] = {0.0, 0.0};
   int lastKind_ = 1;

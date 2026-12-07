@@ -8948,7 +8948,7 @@ void Hud::drawHeadCalibration(int vw, int vh) {
   float accent[3];
   pillAccent(accent);
   const float green[3] = {0.36f, 0.86f, 0.46f};
-  solid(0.0f, 0.0f, (float)vw, (float)vh, 0.02f, 0.03f, 0.05f, 0.92f);
+  solid(0.0f, 0.0f, (float)vw, (float)vh, 0.02f, 0.03f, 0.05f, c.big ? 1.0f : 0.92f);   /* (3.0.56) the probe: nothing of the panel shows */
   fuente_ = hayBarlow_ ? 1 : 0;
   if (c.result) {   /* the end: each target's error and the grade, in the middle */
     const float w = std::min(640.0f, (float)vw - 40.0f), x = ((float)vw - w) * 0.5f;

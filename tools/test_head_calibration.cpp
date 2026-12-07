@@ -18,47 +18,78 @@ static void check(bool ok, const char *what) {
 }
 
 int main() {
-  // a head whose point falls short of the edges (gain 0.6) and sits 2 cm left and 1 cm high
+  // (3.0.56) Rodolfo's webcam, as the probe saw it: the point goes 35 cm left but 23 right, the height follows the yaw on the left
+  // (12 cm up for 35 cm left), top and bottom only some 4 cm apart, and the centre 2 cm right and 3 down
   const double W = 70.0, H = 40.0;
+  auto measure = [](double tx, double ty, double out[2]) {   // where this head's point lands looking at a target (cm)
+    const double fx = tx < 0 ? 35.0 / 32.2 : 23.0 / 32.2, dx = tx * fx;
+    const double gy = ty > 0 ? 4.0 / 17.6 : 2.0 / 17.6;
+    out[0] = 2.0 + dx, out[1] = -3.0 + ty * gy + (dx < 0 ? -0.34 * dx : 0.0);
+  };
   std::vector<headcal::Sample> s;
-  const double t[9][2] = {{0, 0}, {-0.46, 0}, {0.46, 0}, {0, 0.44}, {0, -0.44}, {-0.46, 0.44}, {0.46, 0.44}, {-0.46, -0.44}, {0.46, -0.44}};
+  const double t[9][2] = {{0, 0}, {-0.46, 0}, {0.46, 0}, {0, 0.44}, {0, -0.44}, {-0.46, 0.44}, {0.46, 0.44}, {0.46, -0.44}, {-0.46, -0.44}};
   for (const auto &p : t) {
     headcal::Sample x;
     x.target[0] = p[0] * W, x.target[1] = p[1] * H;
-    x.measured[0] = 0.6 * x.target[0] - 2.0 + (p[0] > 0 ? 0.3 : -0.2), x.measured[1] = 0.6 * x.target[1] + 1.0;
-    x.axis[0] = p[0] != 0.0 || (p[0] == 0.0 && p[1] == 0.0), x.axis[1] = p[1] != 0.0 || (p[0] == 0.0 && p[1] == 0.0);
+    measure(x.target[0], x.target[1], x.measured);
     s.push_back(x);
   }
   std::vector<double> r;
   const headcal::Mapping m = headcal::fit(s, &r);
   check(m.valid, "the fit holds");
-  check(std::fabs(m.gain[0] - 1.0 / 0.6) < 0.05 && std::fabs(m.gain[1] - 1.0 / 0.6) < 0.01, "the gains undo the shortfall");
-  double p[2] = {-2.0, 1.0};
-  headcal::apply(m, p);
-  check(std::fabs(p[0]) < 0.5 && std::fabs(p[1]) < 0.1, "the middle lands on the middle");
-  check(r.size() == 9 && m.rms < 0.6 && headcal::grade(m, W) == 0, "small errors: very good");
+  check(std::fabs(m.centre[0] - 2.0) < 1e-6 && std::fabs(m.centre[1] + 3.0) < 1e-6, "the centre is where the head rested");
+  check(m.gainX[0] < m.gainX[1] && m.gainY[1] < m.gainY[0], "each side has its own gain");
+  check(std::fabs(m.slopeY[0] + 0.34) < 0.01 && std::fabs(m.slopeY[1]) < 0.01, "the height's pull from the yaw is learnt per side");
+  check(r.size() == 9 && m.rms < 0.05 && headcal::grade(m, W) == 0, "every target lands on itself");
+  double seen[2];
+  measure(-20.0, 10.0, seen);
+  headcal::apply(m, seen);
+  check(std::fabs(seen[0] + 20.0) < 0.05 && std::fabs(seen[1] - 10.0) < 0.05, "a point between the targets lands where it is looked at");
+  measure(-30.0, 0.0, seen);
+  headcal::apply(m, seen);
+  check(std::fabs(seen[1]) < 0.05, "turning to the left no longer lifts the point");
   // backwards: looking right moves the point left
   std::vector<headcal::Sample> b = s;
-  for (auto &x : b) x.measured[0] = -x.measured[0];
+  for (auto &x : b) x.measured[0] = 4.0 - x.measured[0];
   const headcal::Mapping back = headcal::fit(b);
-  check(back.valid && back.gain[0] < -1.0 && back.gain[1] > 1.0, "(3.0.56) a turned-over axis is learned turned over");
+  check(back.valid && back.gainX[0] < 0.0 && back.gainX[1] < 0.0, "(3.0.56) a turned-over axis is learned turned over");
   std::vector<headcal::Sample> flat = s;
-  for (auto &x : flat) x.measured[1] = 0.01 * x.measured[1];
+  for (auto &x : flat) x.measured[1] = -3.0 + 0.001 * x.target[1];
   check(!headcal::fit(flat).valid, "an axis that hardly moved is refused");
+  {   // the probe's numbers (14:06): the bottom edge measured above a centre taken high; one line through the two edges then
+    std::vector<headcal::Sample> probe = s;
+    for (auto &x : probe) {
+      if (std::fabs(x.target[0]) < 0.5 && std::fabs(x.target[1]) < 0.5) x.measured[0] = 1.9, x.measured[1] = -2.8;
+      if (std::fabs(x.target[0]) < 0.5 && x.target[1] > 0.5) x.measured[0] = -0.6, x.measured[1] = 6.7;
+      if (std::fabs(x.target[0]) < 0.5 && x.target[1] < -0.5) x.measured[0] = -0.6, x.measured[1] = 1.9;
+    }
+    headcal::Mapping pm = headcal::fit(probe);
+    double top[2] = {-0.6, 6.7}, bottom[2] = {-0.6, 1.9};
+    headcal::apply(pm, top), headcal::apply(pm, bottom);
+    check(pm.valid && pm.gainY[0] == pm.gainY[1] && std::fabs(top[1] - 0.44 * H) < 0.5 && std::fabs(bottom[1] + 0.44 * H) < 0.5,
+          "both vertical edges on one side of the centre: one line through them");
+  }
+  std::vector<headcal::Sample> noTop;
+  for (const auto &x : s)
+    if (x.target[1] <= 0.0) noTop.push_back(x);
+  check(!headcal::fit(noTop).valid, "without a target above, no fit");
   // the files
   const std::string dir = std::filesystem::temp_directory_path() / ("headcal-" + std::to_string(::getpid()));
   std::filesystem::create_directories(dir + "/config/spatialhub");
   ::setenv("XDG_CONFIG_HOME", (dir + "/config").c_str(), 1);
   ::setenv("SPATIALHUB_HEAD_DEFAULTS", (dir + "/defaults").c_str(), 1);
-  std::ofstream(dir + "/defaults") << "# comment\nOdyssey_G90XF monitor 1.2000 0.500 1.1000 -0.300 1.10\n";
+  std::ofstream(dir + "/defaults") << "# comment\nOdyssey_G90XF monitor 1.2000 0.600 1.1000 -0.330 1.10\n";
   headcal::From from;
   headcal::Mapping got = headcal::lookup("SAM-123-456", "Odyssey G90XF", "monitor", &from);
-  check(from == headcal::From::Default && std::fabs(got.gain[0] - 1.2) < 1e-6, "no calibration of yours: the packaged one for the model");
+  check(from == headcal::From::Default && std::fabs(got.gainX[0] - 1.2) < 1e-6, "no calibration of yours: the packaged one for the model");
+  double plain[2] = {1.0, 2.0};
+  headcal::apply(got, plain);
+  check(std::fabs(plain[0] - (1.2 * 1.0 + 0.6)) < 1e-9 && std::fabs(plain[1] - (1.1 * 2.0 - 0.33)) < 1e-9, "a line of before maps as it did");
   got = headcal::lookup("SAM-123-456", "Odyssey G90XF", "webcam", &from);
   check(from == headcal::From::None && !got.valid, "another camera: none");
   check(headcal::save("SAM-123-456", "monitor", m), "yours saved");
   got = headcal::lookup("SAM-123-456", "Odyssey G90XF", "monitor", &from);
-  check(from == headcal::From::User && std::fabs(got.gain[0] - m.gain[0]) < 1e-3, "yours first");
+  check(from == headcal::From::User && std::fabs(got.gainX[0] - m.gainX[0]) < 1e-3 && std::fabs(got.slopeY[0] - m.slopeY[0]) < 1e-3, "yours first, saved whole");
   check(headcal::forget("SAM-123-456", "monitor"), "back to the factory one");
   headcal::lookup("SAM-123-456", "Odyssey G90XF", "monitor", &from);
   check(from == headcal::From::Default, "and the packaged one again");
@@ -223,6 +254,17 @@ int main() {
     tt = 0.0;
     for (k = 0; k < 120 && !wobbly.ready(); k++, tt += 1.0 / 15.0) wobbly.point(head, true, (k % 2) ? 10.0 : -10.0, 13.5, o, panel, tt);
     check(wobbly.ready() && tt <= 4.2, "never steady: after four seconds, whatever there is");
+  }
+  {   // the bottom edge measured above the centre, but below the top edge: counted from the top edge, it counts
+    const double bottom[2] = {0.0, 0.25};
+    headcal::Hold fromTop;
+    fromTop.from[1] = -0.10;   // where the top edge was held
+    double t = 0.0;
+    for (; t < 3.0 && !fromTop.done(); t += 1.0 / 30.0) {
+      const double j[2] = {small(rng), -0.06 + small(rng)}, raw[2] = {0.0, 0.0};
+      fromTop.step(t, j, raw, bottom);
+    }
+    check(fromTop.done(), "the second edge of an axis counts from the first");
   }
   {   // arriving, then resting elsewhere half way: the timer starts again
     headcal::Hold h;

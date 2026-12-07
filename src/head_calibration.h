@@ -4,7 +4,8 @@
    headlook.h gives the point on the panel the head points at (centimetres from the panel's middle, x right, y up) from the face model's
    angles, less a neutral taken looking at the middle. Faces and cameras differ: on one user the point overshoots the edges, on another it
    falls short. The calibration looks at the middle first (the neutral, taken again: «Centrar la postura»), then at the left, right, top
-   and bottom edges and the middle again, and fits on each axis   panel = gain · point + offset   by least squares.
+   and bottom edges and the middle again, and fits on each axis   panel = gain · point + offset   by least squares. (3.0.56) Per side, with the
+   height's dependence on the yaw taken out: see Mapping.
 
    Where it is kept: the user's in ~/.config/spatialhub/head-calibration, one line per monitor (its EDID key) and camera (`monitor`, the
    3D monitor's own, or `webcam`). Packaged defaults, by monitor model and camera, in <prefix>/share/odysseyvk/head-calibration-defaults
@@ -34,43 +35,89 @@
 
 namespace headcal {
 
+/* (3.0.56) the mapping, around the centre the user looked at and per side. Rodolfo's probe (14:06, HP 320 webcam above the panel):
+   the point went 35 cm left but 23 cm right for the edges, and its height followed the yaw (left +12 cm, right 0) while the top and
+   bottom edges were only some 3° of pitch apart. So, from the centre `centre`:
+     dx = x - cx                      X = dx · gainX[dx < 0 ? 0 : 1]                       (left, right)
+     dy = y - cy - dx · slopeY[side]  Y = dy · gainY[dy < 0 ? 0 : 1]                       (down, up; y up)
+   slopeY takes out what turning sideways does to the height. A gain may be negative (an axis that came out turned over).
+   A plain line per axis (the files of before: gain, offset) is the same with both gains equal, no slope and cx = -offset/gain */
 struct Mapping {
-  double gain[2] = {1.0, 1.0}, offset[2] = {0.0, 0.0};   /* x, y */
-  double rms = 0.0;                                     /* centimetres, of the fit */
+  double centre[2] = {0.0, 0.0};   /* centimetres, x right, y up */
+  double gainX[2] = {1.0, 1.0}, gainY[2] = {1.0, 1.0}, slopeY[2] = {0.0, 0.0};
+  double rms = 0.0;                /* centimetres, of the fit */
   bool valid = false;
 };
 
 inline void apply(const Mapping &m, double point[2]) {
   if (!m.valid) return;
-  for (int a = 0; a < 2; a++) point[a] = m.gain[a] * point[a] + m.offset[a];
+  const double dx = point[0] - m.centre[0];
+  const int side = dx < 0.0 ? 0 : 1;
+  const double dy = point[1] - m.centre[1] - dx * m.slopeY[side];
+  point[0] = dx * m.gainX[side];
+  point[1] = dy * m.gainY[dy < 0.0 ? 0 : 1];
 }
 
-/* one target: where it was on the panel and the mean point measured looking at it (centimetres) */
+/* one target: where it was on the panel and the median point measured looking at it (centimetres, x right, y up) */
 struct Sample {
   double target[2] = {0.0, 0.0}, measured[2] = {0.0, 0.0};
-  bool axis[2] = {true, true};   /* which axes it informs: an edge on the left says nothing of y */
+  bool axis[2] = {true, true};   /* (before 3.0.56) which axes it informed; the piecewise fit reads the target instead */
 };
 
-/* the least squares line on each axis; `residuals` (if given) the distance left at each target. A fit needs two different points per
-   axis and a gain of some size. (3.0.56) A negative gain is taken: an axis that came out turned over (the panel learns it from the
-   first target on that axis, see Hold::sign) is turned over by the mapping */
+/* the fit: the centre from the centre target, the height's slope on each side from the edge level with the centre, and each side's
+   gain from its edge (the corners only measure how good it came out). If both edges of an axis landed on the same side of the centre
+   (Rodolfo's probe: the bottom edge measured above a centre taken high), one line through the two edges instead, its middle moved to
+   where the two say. `residuals` (if given): the distance left at each target. It needs the centre and the four edges, and gains of
+   some size and the same sign */
 inline Mapping fit(const std::vector<Sample> &samples, std::vector<double> *residuals = nullptr) {
   Mapping m;
+  constexpr double kNear = 0.5;   /* centimetres: «on the middle line» */
   bool ok = true;
-  for (int a = 0; a < 2; a++) {
-    double n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+  int nc = 0;
+  for (const Sample &s : samples)
+    if (std::fabs(s.target[0]) < kNear && std::fabs(s.target[1]) < kNear) m.centre[0] += s.measured[0], m.centre[1] += s.measured[1], nc++;
+  if (nc) m.centre[0] /= nc, m.centre[1] /= nc;
+  else ok = false;
+  /* the mean of the edges on one side of one axis: target and measured, from the centre (y after the slope) */
+  auto edge = [&](int axis, bool positive, double *target, double *moved) {
+    double t = 0, d = 0;
+    int n = 0;
     for (const Sample &s : samples) {
-      if (!s.axis[a]) continue;
-      n += 1, sx += s.measured[a], sy += s.target[a], sxx += s.measured[a] * s.measured[a], sxy += s.measured[a] * s.target[a];
+      if (std::fabs(s.target[1 - axis]) >= kNear || std::fabs(s.target[axis]) < kNear || (s.target[axis] > 0) != positive) continue;
+      const double dx = s.measured[0] - m.centre[0];
+      t += s.target[axis], d += axis == 0 ? dx : s.measured[1] - m.centre[1] - dx * m.slopeY[dx < 0.0 ? 0 : 1], n++;
     }
-    const double den = n * sxx - sx * sx;
-    if (n < 2 || std::fabs(den) < 1e-6) {
-      ok = false;
-      continue;
+    if (n) *target = t / n, *moved = d / n;
+    return n > 0;
+  };
+  auto axisFit = [&](int axis, double gain[2]) {
+    double tn = 0, dn = 0, tp = 0, dp = 0;
+    if (!edge(axis, false, &tn, &dn) || !edge(axis, true, &tp, &dp)) return false;
+    if ((dn < 0.0) != (dp < 0.0) && std::fabs(dn) > 1e-6 && std::fabs(dp) > 1e-6) {   /* the two sides apart: a gain each */
+      gain[dn < 0.0 ? 0 : 1] = tn / dn, gain[dp < 0.0 ? 0 : 1] = tp / dp;
+      return true;
     }
-    m.gain[a] = (n * sxy - sx * sy) / den;
-    m.offset[a] = (sy - m.gain[a] * sx) / n;
-    if (!(std::fabs(m.gain[a]) > 0.05) || std::fabs(m.gain[a]) > 20.0) ok = false;
+    if (std::fabs(dp - dn) < 1e-6) return false;   /* one line through both edges */
+    const double g = (tp - tn) / (dp - dn);
+    m.centre[axis] += dp - tp / g;
+    gain[0] = gain[1] = g;
+    return true;
+  };
+  if (ok) {   /* the slope of the height on each side, from the edges level with the centre */
+    for (int side = 0; side < 2; side++) {
+      double num = 0, den = 0;
+      for (const Sample &s : samples) {
+        const double dx = s.measured[0] - m.centre[0];
+        if (std::fabs(s.target[1]) >= kNear || std::fabs(s.target[0]) < kNear || (dx >= 0.0) != (side == 1)) continue;
+        num += dx * (s.measured[1] - m.centre[1]), den += dx * dx;
+      }
+      m.slopeY[side] = den > 1e-6 ? num / den : 0.0;
+    }
+    ok = axisFit(0, m.gainX) && axisFit(1, m.gainY);
+  }
+  for (int a = 0; a < 2 && ok; a++) {
+    const double g = a == 0 ? m.gainX[0] : m.gainY[0], h = a == 0 ? m.gainX[1] : m.gainY[1];
+    if (!(std::fabs(g) > 0.05 && std::fabs(g) < 20.0 && std::fabs(h) > 0.05 && std::fabs(h) < 20.0) || g * h < 0.0) ok = false;
   }
   m.valid = ok;
   double sum = 0.0;
@@ -79,8 +126,7 @@ inline Mapping fit(const std::vector<Sample> &samples, std::vector<double> *resi
   for (const Sample &s : samples) {
     double p[2] = {s.measured[0], s.measured[1]};
     if (ok) apply(m, p);
-    const double dx = s.axis[0] ? p[0] - s.target[0] : 0.0, dy = s.axis[1] ? p[1] - s.target[1] : 0.0;
-    const double r = std::hypot(dx, dy);
+    const double r = std::hypot(p[0] - s.target[0], p[1] - s.target[1]);
     if (residuals) residuals->push_back(r);
     sum += r * r, count++;
   }
@@ -113,6 +159,10 @@ class Hold {
   /* (3.0.56) per axis: 1, the point moves the way the target is drawn; 0, either way (the first target on that axis, while it is
      not known whether the face model's axis comes out turned over: the panel learns it from medianJudged()) */
   int sign[2] = {1, 1};
+  /* where the moves count from, per axis (default the centre). The panel sets the opposite edge's point for the second edge of an
+     axis, and the middle of the two edges for the corners: a weak vertical axis whose centre came out high (the probe's bottom edge
+     sat above it) still tells top from bottom */
+  double from[2] = {0.0, 0.0};
   bool anywhere = false;
 
   void reset() { window_.clear(), done_ = false; }
@@ -158,12 +208,13 @@ class Hold {
     double least = 1e9;
     for (int a = 0; a < 2; a++) {
       if (!along[a]) continue;
-      const double towards = sign[a] == 0 ? std::fabs(j[a]) : t[a] > 0.0 ? j[a] : -j[a];
+      const double moved = j[a] - from[a];
+      const double towards = sign[a] == 0 ? std::fabs(moved) : t[a] > 0.0 ? moved : -moved;
       if (towards < minMove[a]) return false;
       least = std::min(least, towards);
     }
     for (int a = 0; a < 2; a++)
-      if (!along[a] && std::fabs(j[a]) >= least) return false;
+      if (!along[a] && std::fabs(j[a] - from[a]) >= least) return false;
     return true;
   }
   struct P {
@@ -202,18 +253,26 @@ inline std::string modelKey(std::string model) {
   return model.empty() ? std::string("-") : model;
 }
 
-/* lines «KEY CAMERA gainX offsetX gainY offsetY rms»; '#' comments */
+/* lines «KEY CAMERA v2 cx cy gainLeft gainRight gainDown gainUp slopeLeft slopeRight rms» (3.0.56), or the plain line of before,
+   «KEY CAMERA gainX offsetX gainY offsetY rms»; '#' comments */
 inline std::map<std::string, Mapping> read(const std::string &path) {
   std::map<std::string, Mapping> out;
   std::ifstream f(path);
   for (std::string line; std::getline(f, line);) {
     if (line.empty() || line[0] == '#') continue;
     std::istringstream w(line);
-    std::string key, camera;
+    std::string key, camera, first;
     Mapping m;
-    if (!(w >> key >> camera >> m.gain[0] >> m.offset[0] >> m.gain[1] >> m.offset[1])) continue;
+    if (!(w >> key >> camera >> first)) continue;
+    if (first == "v2") {
+      if (!(w >> m.centre[0] >> m.centre[1] >> m.gainX[0] >> m.gainX[1] >> m.gainY[0] >> m.gainY[1] >> m.slopeY[0] >> m.slopeY[1])) continue;
+    } else {
+      double gx = std::atof(first.c_str()), ox = 0, gy = 0, oy = 0;
+      if (!(w >> ox >> gy >> oy) || std::fabs(gx) < 0.01 || std::fabs(gy) < 0.01) continue;
+      m.gainX[0] = m.gainX[1] = gx, m.gainY[0] = m.gainY[1] = gy, m.centre[0] = -ox / gx, m.centre[1] = -oy / gy;
+    }
     w >> m.rms;
-    m.valid = std::fabs(m.gain[0]) > 0.01 && std::fabs(m.gain[1]) > 0.01;
+    m.valid = std::fabs(m.gainX[0]) > 0.01 && std::fabs(m.gainX[1]) > 0.01 && std::fabs(m.gainY[0]) > 0.01 && std::fabs(m.gainY[1]) > 0.01;
     if (m.valid) out[key + " " + camera] = m;
   }
   return out;
@@ -226,8 +285,10 @@ inline bool write(const std::string &path, const std::map<std::string, Mapping> 
   FILE *f = std::fopen(tmp.c_str(), "we");
   if (!f) return false;
   std::fprintf(f, "# SpatialHub: where your head points on each monitor and camera (head_calibration.h), from «Calibrar la cabeza».\n"
-                  "# monitor camera gainX offsetX(cm) gainY offsetY(cm) error(cm)\n");
-  for (const auto &[k, m] : all) std::fprintf(f, "%s %.4f %.3f %.4f %.3f %.2f\n", k.c_str(), m.gain[0], m.offset[0], m.gain[1], m.offset[1], m.rms);
+                  "# monitor camera v2 centreX centreY(cm) gainLeft gainRight gainDown gainUp slopeLeft slopeRight error(cm)\n");
+  for (const auto &[k, m] : all)
+    std::fprintf(f, "%s v2 %.3f %.3f %.4f %.4f %.4f %.4f %.4f %.4f %.2f\n", k.c_str(), m.centre[0], m.centre[1], m.gainX[0], m.gainX[1],
+                 m.gainY[0], m.gainY[1], m.slopeY[0], m.slopeY[1], m.rms);
   const bool ok = std::fclose(f) == 0;
   return ok && std::rename(tmp.c_str(), path.c_str()) == 0;
 }

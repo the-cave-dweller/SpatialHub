@@ -564,7 +564,8 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--pad") fromPad = true;   /* (1.98) opened from the controller: it has it from the start */
     else if (a == "--guide-window" && i + 1 < argc) guideWindow = argv[++i];
     else if (a == "--guide-video") videoGuide = true;
-    else if (a == "--head-probe") headProbe = true;   /* (3.0.56) the guided test of where the head points, then the panel closes */
+    else if (a == "--head-probe") headProbe = true, pestanaPedida = 3;   /* (3.0.56) the guided test of where the head points, then the panel
+                                                                           closes; under it Ajustes' tiles, not Juegos' moving covers */
     else if (a == "--pad-wheel") padWheel = fromPad = true;
     else if (a == "--circular-multimedia") wheelMedia = true;
     else if (a == "--circular-game") wheelGame = true;
@@ -1302,6 +1303,9 @@ int cmdAjustes(int argc, char **argv) {
        either way) and whether that is known yet: the cross is drawn and judged turned back */
     double flip[2] = {1.0, 1.0};
     bool known[2] = {false, false};
+    /* the judged point kept at each edge: [axis][0 negative side (left, top), 1 positive], and whether it is there */
+    double edgeAt[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
+    bool edgeDone[2][2] = {{false, false}, {false, false}};
   } cal;
   auto calStart = [&](int mode) {
     cal = HeadCalRun{};
@@ -1546,7 +1550,8 @@ int cmdAjustes(int argc, char **argv) {
       static const char *const kGrade[] = {"Muy buena", "Buena", "Regular", "Mala"};
       if (m.valid && headcal::save(cal.key, cal.camera, m)) {
         c.line = idioma::trf("Calibración {} · error {} cm", {idioma::tr(kGrade[headcal::grade(m, cal.panel[0])]), oneDecimal(m.rms)});
-        std::printf("[head] calibrated %s %s: x %.3f%+.2f, y %.3f%+.2f, error %.2f cm\n", cal.key.c_str(), cal.camera.c_str(), m.gain[0], m.offset[0], m.gain[1], m.offset[1], m.rms);
+        std::printf("[head] calibrated %s %s: centre %+.1f %+.1f cm · x gains %.2f / %.2f · y gains %.2f / %.2f · height per x %.3f / %.3f · error %.2f cm\n",
+                    cal.key.c_str(), cal.camera.c_str(), m.centre[0], m.centre[1], m.gainX[0], m.gainX[1], m.gainY[0], m.gainY[1], m.slopeY[0], m.slopeY[1], m.rms);
       } else {
         c.line = idioma::tr("No se pudo calibrar: la cabeza no siguió a los puntos");
         std::printf("[head] calibration failed: no usable fit\n");
@@ -1562,7 +1567,16 @@ int cmdAjustes(int argc, char **argv) {
       const double w = pose.panelCm[0];
       const double judged[2] = {rel[0] / w, -rel[1] / w};
       const double target[2] = {c.target[0] - 0.5, (c.target[1] - 0.5) * pose.panelCm[1] / w};
-      for (int a = 0; a < 2; a++) cal.hold.sign[a] = cal.known[a] ? 1 : 0;
+      for (int a = 0; a < 2; a++) {
+        cal.hold.sign[a] = cal.known[a] ? 1 : 0;
+        /* the moves count from the centre for the first edge of an axis, from the opposite edge for the second, and from the
+           middle of both for the corners */
+        const bool positive = target[a] > 0.0;
+        const bool cornerish = std::fabs(target[1 - a]) > 0.05;
+        cal.hold.from[a] = cal.edgeDone[a][0] && cal.edgeDone[a][1] ? 0.5 * (cal.edgeAt[a][0] + cal.edgeAt[a][1])
+                           : !cornerish && cal.edgeDone[a][positive ? 0 : 1] ? cal.edgeAt[a][positive ? 0 : 1]
+                                                                            : 0.0;
+      }
       c.hold = (float)cal.hold.step(now, judged, pose.look, target);
     }
     c.line = idioma::tr(centre ? "Mira al punto y quédate quieto" : "Mira al punto del borde y quédate quieto");
@@ -1578,13 +1592,18 @@ int cmdAjustes(int argc, char **argv) {
       std::printf("[head] %s: %+.1f %+.1f cm\n", cal.names[cal.step], mid[0], mid[1]);
       std::fflush(stdout);
       if (centre) cal.centred = true, cal.centre[0] = mid[0], cal.centre[1] = mid[1];   /* the targets and the cross count from here */
+      /* an edge's point, for the moves of the targets after it */
+      for (int a = 0; a < 2 && !centre; a++) {
+        const double t = a == 0 ? c.target[0] - 0.5 : c.target[1] - 0.5, other = a == 0 ? c.target[1] - 0.5 : c.target[0] - 0.5;
+        if (std::fabs(t) >= 0.1 && std::fabs(other) < 0.1) cal.edgeAt[a][t > 0 ? 1 : 0] = cal.hold.medianJudged()[a], cal.edgeDone[a][t > 0 ? 1 : 0] = true;
+      }
       /* the first target on an axis: which way the point went there is that axis's way (screen's y down in `judged`) */
       for (int a = 0; a < 2 && !centre; a++) {
         const double t = a == 0 ? c.target[0] - 0.5 : c.target[1] - 0.5;
         if (cal.known[a] || std::fabs(t) < 0.1) continue;
         cal.known[a] = true;
         if (cal.hold.medianJudged()[a] * t < 0.0) {
-          cal.flip[a] = -cal.flip[a];
+          cal.flip[a] = -cal.flip[a], cal.edgeAt[a][0] = -cal.edgeAt[a][0], cal.edgeAt[a][1] = -cal.edgeAt[a][1];
           std::printf("[head] the %s axis came out turned over: the cross and the mapping turn it back\n", a == 0 ? "horizontal" : "vertical");
           std::fflush(stdout);
         }

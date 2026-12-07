@@ -1,6 +1,6 @@
 # SpatialHub: the packaged head calibration (src/head_calibration.h), from the author's measured unit. A user's own calibration
 # (~/.config/spatialhub/head-calibration) always comes first; «Volver a la calibración de fábrica» comes back to these lines.
-# model camera gainX offsetX(cm) gainY offsetY(cm) error(cm)
+# model camera v2 centreX centreY(cm) gainLeft gainRight gainDown gainUp slopeLeft slopeRight error(cm) (or, as before: gainX offsetX gainY offsetY error)
 # Only the mapping goes here: nothing that says who measured it.
 #
 # Odyssey_G90XF monitor  (to come: Rodolfo's unit, measured with «Calibrar la cabeza»)
