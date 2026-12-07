@@ -5964,6 +5964,21 @@ void Hud::dibujaPanel(int vw, int vh) {
   }
   const float corr = anima(clv(5, (uint64_t)st_.pestana), st_.corrida, 0.055f, 320.0f);
   const bool running = listRuns_ = (running_ != 0.0f || std::fabs(corr - st_.corrida) > 3.0f);
+  /* (3.0.56) Ajustes' list: the section in focus (settingsindex::focus) for the index's light and the title, and how much each row is
+     seen: the others' rows almost vanish, crossing over as the list goes from one section to the next */
+  rowFocus_.assign(st_.items.size(), 1.0f);
+  rowSection_.assign(st_.items.size(), -1);
+  settingsAt_ = -1.0f;
+  if (settingsIndex()) {
+    std::vector<float> starts(letters_.size());
+    for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
+    settingsAt_ = settingsindex::focus(starts, corr, tope);
+    int sec = 0, heads = -1;
+    for (size_t i = 0; i < st_.items.size(); i++) {
+      if (!st_.items[i].letter.empty() && st_.items[i].icon >= 0) sec = ++heads;
+      rowSection_[i] = sec, rowFocus_[i] = settingsindex::weight(settingsAt_, sec);
+    }
+  }
   /* and on changing tabs the contents come in: they rise ten points and become opaque. The clipping comes down with them,
      so that what is seen is still the body's box */
   /* (not when the panel opens: it already appears whole, and the contents coming in would force repainting it every
@@ -6021,12 +6036,13 @@ void Hud::dibujaPanel(int vw, int vh) {
       z.caja = {-10.0f, -10.0f, 0.0f, 0.0f};
       continue;
     }
-    const bool hov = dentro && z.caja.inside(mx_, my_), hovFila = hov;
+    const bool faded = rowFocus_[i] < 0.5f;   /* (3.0.56) a section out of focus: no hover, a click brings it into focus */
+    const bool hov = dentro && !faded && z.caja.inside(mx_, my_), hovFila = hov;
     const bool picable = (it.tipo == ItemPanel::Interruptor && !(it.apagado && !it.valor && !it.descargable)) || it.tipo == ItemPanel::Juego ||
                          it.tipo == ItemPanel::Atajo || (it.tipo == ItemPanel::Seccion && it.plegable);
     /* (v1.18) the highlight of the row under the mouse turns on and off little by little */
     const uint64_t kf = filaClv[i];
-    alfaGlobal_ = alfaFilas * revela[i];
+    alfaGlobal_ = alfaFilas * revela[i] * (rowSection_[i] >= 0 ? settingsindex::seen(settingsAt_, rowSection_[i]) : 1.0f);
     const bool sliderOff = it.tipo == ItemPanel::Deslizador && it.apagado;   /* (3.0.6) a slider in grey: dimmed, no highlight */
     if (sliderOff) alfaGlobal_ *= 0.45f;
     if (it.tipo != ItemPanel::Juego && !sliderOff && (picable || it.tipo == ItemPanel::Fila || it.tipo == ItemPanel::Opciones || it.tipo == ItemPanel::Deslizador) &&
@@ -6184,6 +6200,10 @@ void Hud::dibujaPanel(int vw, int vh) {
           fuente_ = hayBarlow_ ? 1 : 0;
           float after = nx + nw + 14.0f;
           const float warn[3] = {0.96f, 0.71f, 0.30f}, danger[3] = {0.93f, 0.40f, 0.36f};
+          /* (3.0.56) a section out of focus keeps its notices faintly readable */
+          const float rowSeen = alfaGlobal_;
+          if (!it.pastilla.empty() && rowSection_[i] >= 0)
+            alfaGlobal_ = std::max(rowSeen, alfaFilas * revela[i] * settingsindex::seen(settingsAt_, rowSection_[i], true));
           if (!it.pastilla.empty()) {
             const float *pc = it.peligro ? danger : warn, bw = std::max(22.0f, textWidth(it.pastilla, 12.5f) + 12.0f);
             mask9({after, cy - 11.0f, bw, 22.0f}, 0, 11.0f, pc[0], pc[1], pc[2], 1.0f);
@@ -6194,6 +6214,7 @@ void Hud::dibujaPanel(int vw, int vh) {
           }
           const float *nc = it.pastilla.empty() ? dim : it.peligro ? danger : warn;
           if (!it.nota.empty()) textoCabe(it.nota, after, cy - 9.0f, 14.0f, der - after, nc[0], nc[1], nc[2], 0.92f);
+          alfaGlobal_ = rowSeen;
           break;
         }
         if (marco) {   /* (v1.16) like vkDaedalus's groups: in sentence case, semibold and light */
@@ -6985,7 +7006,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     for (size_t i = 0; i < st_.items.size() && i < zonas_.size(); i++) {
       const ItemPanel &it = st_.items[i];
       const ZonaItem &z = zonas_[i];
-      if (z.caja.w <= 0.0f || !z.caja.inside(mx_, my_)) continue;
+      if (z.caja.w <= 0.0f || !z.caja.inside(mx_, my_) || (i < rowFocus_.size() && rowFocus_[i] < 0.5f)) continue;   /* (3.0.56) not a faded one's */
       if (it.tipo == ItemPanel::Opciones && !it.ayudas.empty())
         for (size_t k = 0; k < z.subs.size() && k < it.ayudas.size(); k++)
           if (z.subs[k].inside(mx_, my_)) ayudaRaton = it.ayudas[k];
@@ -7038,15 +7059,11 @@ void Hud::dibujaPanel(int vw, int vh) {
     int here = 0;
     for (int k = 0; k < n; k++)
       if (letters_[(size_t)k].y <= corr + 40.0f) here = k;
-    /* (3.0.56) Ajustes' index: where the reader is, between one section and the next (settingsindex::at), the light sliding with it */
+    /* (3.0.56) Ajustes' index: the section in focus (settingsAt_, worked out before the rows), the light going to the next one as its rows
+       come into focus */
     if (index) {
-      std::vector<float> starts(letters_.size());
-      for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
-      settingsAt_ = settingsindex::at(starts, corr, tope);
       here = std::max(0, std::min(n - 1, settingsindex::here(settingsAt_)));
       st_.settingsHere = letters_[(size_t)here].text;
-    } else {
-      settingsAt_ = -1.0f;
     }
     /* (1.98) with the controller's carousel, the letter of the one in front, and marked: larger, in the accent, on a light that slides to it */
     const bool carousel = (st_.padCarousel && !st_.padCarouselLetter.empty()) || index;
@@ -7733,6 +7750,15 @@ bool Hud::settingsStep(int dir) {
   return true;
 }
 
+/* (3.0.56) */
+void Hud::settingsFocus(int k) {
+  if (!settingsIndex() || k < 0 || (size_t)k >= letters_.size()) return;
+  const float most = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
+  std::vector<float> starts(letters_.size());
+  for (size_t j = 0; j < letters_.size(); j++) starts[j] = letters_[j].y;
+  st_.corrida = std::min(most, settingsindex::scrollFor(starts, (float)k, most));
+}
+
 /* (3.0.56) the ring, to a section's first control once the list stops there: from its heading's row up to the next heading */
 void Hud::padIntoSection(const std::string &key) {
   padJumpRow_ = padJumpEnd_ = -1;
@@ -7925,6 +7951,10 @@ Hud::Hit Hud::rowsHit(float mx, float my, int *item, int *sub, float *frac) cons
   for (size_t i = 0; i < zonas_.size() && i < st_.items.size(); i++) {
     const ZonaItem &z = zonas_[i];
     if (z.caja.w <= 0.0f || !z.caja.inside(mx, my)) continue;
+    if (i < rowFocus_.size() && rowFocus_[i] < 0.5f) {   /* (3.0.56) a faded section's row: first its section comes into focus */
+      if (sub) *sub = rowSection_[i];
+      return HitSettingsFaded;
+    }
     const ItemPanel &it = st_.items[i];
     if (item) *item = (int)i;
     switch (it.tipo) {
@@ -8396,7 +8426,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     for (size_t i = 0; i < zonas_.size() && i < st_.items.size(); i++) {
       const ZonaItem &z = zonas_[i];
       const ItemPanel &it = st_.items[i];
-      if (z.caja.w <= 0.0f) continue;
+      if (z.caja.w <= 0.0f || (i < rowFocus_.size() && rowFocus_[i] < 0.5f)) continue;   /* (3.0.56) the ring stays in the section in focus */
       const int n = (int)i;
       switch (it.tipo) {
         case ItemPanel::Interruptor:

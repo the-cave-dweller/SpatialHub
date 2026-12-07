@@ -890,6 +890,7 @@ public:
     HitEffectsEditor,
     HitFpsToggle,
     HitPoseCapture,
+    HitSettingsFaded,   /* (3.0.56) a row of a section out of focus in Ajustes' list: `sub` = the section (its place in the index) */
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1026,6 +1027,8 @@ public:
   /* (3.0.56) LB and RB in Ajustes: the section before or after the one in sight comes to the top (going round), and the ring to its first
      control; false when Ajustes has no index */
   bool settingsStep(int dir);
+  /* (3.0.56) section k (its place in the index) to the top, as a click on its icon: a click on a faded row of it */
+  void settingsFocus(int k);
   void padIntoSection(const std::string &key);
   double edgeAt_ = -1.0;   /* (v1.73) when it last ran */
   /* How much a label measures with the interface's font: to check that a button's text fits its box without looking at the
@@ -1186,6 +1189,8 @@ private:
     int notice = 0;   /* 1 amber, 2 red */
   };
   bool settingsIndex() const;   /* (3.0.56) the strip is Ajustes' index of sections (icons), not Juegos' letters */
+  std::vector<float> rowFocus_;   /* (3.0.56) each row's share of the focus in Ajustes' list (1 elsewhere): below one half, out of reach */
+  std::vector<int> rowSection_;   /* (3.0.56) and the section (its place in letters_) each row is in */
   float settingsAt_ = -1.0f;    /* (3.0.56) where the reader is in the index: section k plus how far towards the next (-1: none) */
   int padJumpRow_ = -1, padJumpEnd_ = -1;   /* (3.0.56) after LB/RB, the ring goes to the first control of rows [row, end) once the list stops */
   std::vector<Letter> letters_;

@@ -6838,7 +6838,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().pie = !pieCaptura.empty() ? pieCaptura : hud.state().pestana == 6 || hud.state().pestana == panellayout::kGamepadTab ?
         std::string() : std::string(idioma::tr("se aplica desde el siguiente vídeo"));
     hud.state().version = std::string(hubidentity::kProductName) + " " + ODYSSEYVK_VERSION;
-    if (const char *co = std::getenv("ODYSSEYVK_HUD_CORRIDA")) hud.state().corrida = (float)std::atof(co);
+    if (const char *co = std::getenv("ODYSSEYVK_HUD_CORRIDA")) hud.state().corrida = (float)std::atof(co), hud.state().settingsJump.clear();   /* (3.0.56) that scroll, not the section's */
     /* ODYSSEYVK_HUD_COPIADO=1 (v1.14): the Copiar button of Juegos' footer just clicked («Copiado») */
     if (std::getenv("ODYSSEYVK_HUD_COPIADO")) hud.state().pieCopiado = true;
     /* ODYSSEYVK_HUD_MENU_IDIOMA=1 (v1.07): with the languages' list open */

@@ -42,14 +42,23 @@ int main() {
   check(rising && a.back() == most, "anchors grow and the last one is the end of the list");
   check(a[0] == 120.0f && a[2] == 1500.0f, "a section that reaches the top: its heading at the top");
   bool back = true;
-  for (int k = 0; k < (int)starts.size(); k++) back = back && I::here(I::at(starts, I::scrollFor(starts, (float)k, most), most)) == k;
+  for (int k = 0; k < (int)starts.size(); k++) back = back && I::here(I::focus(starts, I::scrollFor(starts, (float)k, most), most)) == k;
   check(back, "clicking a section's icon shows that one, in the title and the index (the short ones at the end too)");
-  check(I::at(starts, 0.0f, most) == 0.0f, "above the first heading (notices, first steps): the first section");
-  check(I::here(I::at(starts, 1200.0f, most)) == 1 && I::at(starts, 1200.0f, most) > 1.4f, "half way through a section, the light half way to the next");
+  check(I::focus(starts, 0.0f, most) == 0.0f, "above the first heading: the first section");
+  check(I::focus(starts, 1200.0f, most) == 1.0f, "half way through a section: that one, the light on its icon");
   check(I::scrollFor(starts, 1.5f, most) > I::scrollFor(starts, 1.0f, most) && I::scrollFor(starts, 1.5f, most) < I::scrollFor(starts, 2.0f, most),
         "dragging between two icons scrolls between their sections");
-  check(I::at({}, 10.0f, most) == -1.0f, "no sections: no index");
-  check(I::here(I::at(starts, most, most)) == (int)starts.size() - 1, "at the end of the list: the last section");
+  check(I::focus({}, 10.0f, most) == -1.0f, "no sections: no index");
+  check(I::here(I::focus(starts, most, most)) == (int)starts.size() - 1, "at the end of the list: the last section");
+  // (3.0.56) the section in focus: whole while its rows are read, crossing over only near the next one
+  check(I::focus(starts, 400.0f, most) == 0.0f, "reading a section: it alone in focus");
+  check(I::focus(starts, 900.0f - 70.0f, most) > 0.4f && I::focus(starts, 900.0f - 70.0f, most) < 0.6f, "half way through the crossing: half and half");
+  check(I::focus(starts, 900.0f, most) == 1.0f, "at the next heading: the next one");
+  bool focusBack = true;
+  for (int k = 0; k < (int)starts.size(); k++) focusBack = focusBack && I::focus(starts, I::scrollFor(starts, (float)k, most), most) == (float)k;
+  check(focusBack, "a click on an icon puts that section in focus, the short ones at the end too");
+  check(I::seen(0.0f, 0) == 1.0f && I::seen(0.0f, 2) == I::kFaint && I::seen(0.0f, 2, true) == I::kFaintNotice, "the others almost vanish; their notices a bit less");
+  check(I::seen(0.5f, 0) == I::seen(0.5f, 1), "crossing over: both the same");
   // the strip's place, not rounded (games_order.h)
   const float h = 600.0f;
   check(games::stripPlace(games::stripY(3, 6, h, I::kStep), 6, h, I::kStep) == 3.0f, "an icon's middle is its place on the strip");
