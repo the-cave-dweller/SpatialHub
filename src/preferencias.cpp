@@ -762,7 +762,7 @@ Valores leer() {
   v.caratulasCamara = si(de("caratulas_camara"), false);
   {   /* (v1.72) */
     const std::string cr = strLower(de("caratulas_reposo"));
-    v.caratulasReposo = cr.empty() ? 8 : cr == "no" ? 0 : std::max(0, std::min(3600, std::atoi(cr.c_str())));
+    v.caratulasReposo = cr.empty() ? 8 : cr == "no" ? 0 : attract::clampWait(std::atoi(cr.c_str()));
   }
   v.desenfoqueSiempre = de("desenfoque") == "siempre";
   v.desenfoque = v.desenfoqueSiempre || si(de("desenfoque"), true);
@@ -12191,11 +12191,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   pon(wp, "wheel_pulse");
   /* (v1.72) the panel at rest (attract.h) */
   markSection(st, settingssections::Interface);
-  Hud::ItemPanel cr;
-  cr.tipo = Hud::ItemPanel::Opciones, cr.rotulo = idioma::tr("Carátulas al frente sin tocar nada");
-  /* (v1.85) 8 s by default (Rodolfo: «baja el tiempo para que se muestre, 8 segundos los sientes bien?»); 12 stays for whoever has it */
-  cr.opciones = {idioma::tr("No"), "8 s", "12 s", "30 s", "60 s"};
-  cr.elegido = v.caratulasReposo <= 0 ? 0 : v.caratulasReposo <= 9 ? 1 : v.caratulasReposo <= 20 ? 2 : v.caratulasReposo <= 45 ? 3 : 4;
+  /* (3.0.58) the wait before the covers come to the front is no longer here: it is at the bottom of Juegos (a number with its arrows) */
   /* (v1.89) Rodolfo: «que en un display ultrawide la pestaña de juegos vaya fija en una de las mitades». Only there */
   if (st.ultrawide && st.onDesktop && st.marco && !st.marcoVentana) {
     const std::string half = gamesHalf(st.monitorKey);
@@ -12206,8 +12202,6 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     gh.ayuda = idioma::tr("Tus juegos, siempre a la vista en una mitad, y las demás pestañas en la otra. Cada monitor recuerda la suya.");
     pon(gh, "juegos_mitad");
   }
-  cr.ayuda = idioma::tr("Al rato sin tocar el panel, la interfaz se esconde y las carátulas de tus juegos pasan al frente; al mover el ratón vuelven a su sitio. Ese es el tiempo en Juegos; en las otras pestañas, nunca antes de un minuto.");
-  if (v.animaciones) pon(cr, "caratulas_reposo");
   /* (3.0.58) the tab row: where it goes, and back to the factory one (3D, Juegos, Integraciones, Ajustes; at the top) */
   if (st.marco) {
     Hud::ItemPanel tp;
@@ -12643,6 +12637,11 @@ static void gamesRows(Hud::State &st, const Valores &v, const std::vector<Juego>
     st.pieInterruptor = true;
     st.pieValor = todos;
     /* (3.0.40) by what it gives, not by the variable (it stays in its help) */
+    /* (3.0.58) at the left of it, the wait before the covers come to the front (animations off: no covers, no field) */
+    st.pieEsperaOn = v.animaciones;
+    st.pieEspera = v.caratulasReposo;
+    st.pieEsperaTexto = v.caratulasReposo <= 0 ? std::string(idioma::tr("Nunca")) : std::to_string(v.caratulasReposo) + " s";
+    st.pieEsperaAyuda = std::string(idioma::tr("Tiempo sin tocar nada para que las carátulas floten al frente. Solo salen en Juegos. Con las flechas, la rueda del ratón o izquierda y derecha del mando, de 5 en 5 s; en el mínimo, «Nunca».")) ;
     st.pieParametro = std::string(idioma::tr(st.sin3D ? "Profundidad del juego para los efectos, en todos" : "Profundidad real del juego, en todos")) +
                       (distintos == 0 ? std::string()
                                       : " · " + idioma::trf(todos ? "{} sin ella" : "{} con ella", {std::to_string(distintos)}));
@@ -13332,6 +13331,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   pluginPages(st);
   st.reportPage = st.pestana == 3 && g_informe;   /* (3.0.56) the report's page: its own way back, over Ajustes' list */
   st.pieParametro.clear(), st.pieInterruptor = false;   /* (v1.14) the footer's Steam parameter: only in the Juegos tab */
+  st.pieEsperaOn = false;   /* (3.0.58) and the covers' wait */
   st.pieCopiado = false;
   /* experimental branch: the first one (0) is not a lozenge, the logo and the program's name open it; the Rendimiento one
      (2) is no longer shown (its rows go in 3); 3, formerly «Programa», is called «Ajustes». With an empty name the others
@@ -14371,10 +14371,11 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (aviso) *aviso = idioma::tr(v.caratulasCamara ? "las carátulas, sin cámara" : "las carátulas se inclinan con la cabeza, con la cámara");
     return true;
   }
-  if (id == "caratulas_reposo") {
-    static const char *const kChoice[] = {"no", "8", "12", "30", "60"};
-    if (sub < 0 || sub > 4 || !fija("caratulas_reposo", kChoice[sub])) return false;
-    if (aviso) *aviso = sub == 0 ? std::string(idioma::tr("las carátulas no salen al frente")) : idioma::trf("las carátulas salen al frente a los {} s", {kChoice[sub]});
+  if (id == "caratulas_reposo") {   /* (3.0.58) `sub`: 0 = a step down, 1 = a step up (the spinner at the bottom of Juegos) */
+    const int now = attract::stepWait(v.caratulasReposo, sub == 1 ? 1 : -1);
+    if (now == v.caratulasReposo) return false;
+    if (!fija("caratulas_reposo", now <= 0 ? "no" : std::to_string(now))) return false;
+    if (aviso) *aviso = now <= 0 ? std::string(idioma::tr("las carátulas no salen al frente")) : idioma::trf("las carátulas salen al frente a los {} s", {std::to_string(now)});
     return true;
   }
   if (id == "mando") {

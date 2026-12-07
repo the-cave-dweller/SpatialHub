@@ -796,6 +796,12 @@ public:
        either per game or globally for DLSS depth, show it only after hovering, place the option there for the global
        setting») */
     bool pieInterruptor = false, pieValor = false;
+    /* (3.0.58) also in Juegos' footer: an icon and a number with its two arrows, the wait without touching anything before the covers
+       float to the front (seconds, 0 = never; `pieEsperaTexto` is what it says, «Nunca» or «30 s»). The arrows, the wheel over it and
+       the controller's left and right take a step: HitPanelEspera, `sub` 0 down, 1 up */
+    bool pieEsperaOn = false;
+    int pieEspera = 0;
+    std::string pieEsperaTexto, pieEsperaAyuda;
   };
 
   enum Hit {
@@ -875,6 +881,7 @@ public:
     HitPanelTitulo,    /* la cabecera: arrastrandola se mueve el panel (v0.86) */
     HitPanelItem,      /* `item` = que fila; `sub` = que opcion (o 1 = el aspa de quitar); `frac` = deslizador */
     HitPanelCopiar,    /* (v1.14) el boton Copiar del pie de la pestana Juegos: el parametro de Steam */
+    HitPanelEspera,    /* (3.0.58) the covers' wait in Juegos' footer: `sub` 0 = down, 1 = up, 2 = the number (the controller's target) */
     HitPanelTesela,    /* (v1.16) una tesela chica de los lados: `sub` = cual (State::teselas) */
     HitPanelVolver,    /* (v1.16) la flecha de volver a la pastilla, junto al aspa */
     HitPanelStore,     /* (1.98) a store's icon next to Juegos' title: `sub` = its place in State::stores */
@@ -1490,6 +1497,8 @@ public:
 private:
   std::vector<Rect> panelPantallas_;              /* (v1.18) the screens of the top bar */
   Rect panelPuerto_{-10.0f, -10.0f, 0.0f, 0.0f};  /* (v1.18) «Portar el 3D de este monitor» */
+  Rect panelEspera_{-10.0f, -10.0f, 0.0f, 0.0f}, panelEsperaFlecha_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.0.58) the covers' wait, and its down and up arrows */
+  Rect icoTemporizador_;   /* (3.0.58) its icon: a stopwatch */
   Rect panelCopiar_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.14) the footer's Copiar button (Juegos tab) */
   Rect panelLogo_;   /* the logo and the name: the first tab (experimental branch) */
   Rect panelEsquina_; /* the corner to resize */

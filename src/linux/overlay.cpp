@@ -2300,6 +2300,7 @@ struct Overlay::Impl {
         h == Hud::HitPanelIdiomaOpcion || h == Hud::HitPanelActualizar || h == Hud::HitPanelFijar || h == Hud::HitPanelPinPestana || h == Hud::HitPanelError || h == Hud::HitPanelPantalla || h == Hud::HitPanelFull3d || h == Hud::HitPanelPuerto3D ||
         h == Hud::HitPanelModoRed || h == Hud::HitPanelTesela ||   /* (v1.16) the new panel's small tiles */
         h == Hud::HitPanel2D || h == Hud::HitPanelUnpin || h == Hud::HitPanelWindowMode ||   /* (3.0.58) the 2D mode's switch under the monitor's chip; a tab's ✕ */
+        (h == Hud::HitPanelEspera && sub < 2) ||   /* (3.0.58) the covers' wait: its arrows */
         h == Hud::HitPanelCopiar ||   /* (v1.16) the Copiar of Juegos' footer: since 1.14 it did not arrive */
         h == Hud::HitPanelVolver ||   /* (v1.16) the arrow back to the pill */
         h == Hud::HitMakoInstall || h == Hud::HitMakoSkip ||   /* (1.98) the MAKO FG offer's buttons */
@@ -2454,6 +2455,15 @@ struct Overlay::Impl {
       return;
     }
     if (!s->tarjetaPuesta || !s->hud.state().panel || eje != 0 || s->ratonEnVelo) return;
+    {   /* (3.0.58) the wheel over the covers' wait (Juegos' footer) changes it instead of scrolling the list: up, more */
+      int item = -1, sub = 0;
+      float fr = 0.0f;
+      if (s->hud.hitDetalle((float)s->ratonX, (float)s->ratonY, &item, &sub, &fr) == Hud::HitPanelEspera) {
+        const double w = wl_fixed_to_double(v);
+        if (w != 0.0) s->golpes.push_back({(int)Hud::HitPanelEspera, -1, w < 0.0 ? 1 : 0, 0.0f, true});
+        return;
+      }
+    }
     s->hud.correr((float)wl_fixed_to_double(v) * 2.5f);
     s->firmaVista = -1;
     s->sucio = true;

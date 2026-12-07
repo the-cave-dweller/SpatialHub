@@ -14,7 +14,16 @@ static void check(bool ok, const char *what) {
 int main() {
   using namespace attract;
   char t[200], t2[200];
-  check(waitFor(15, true) == 15 && waitFor(15, false) == 60 && waitFor(0, true) == 0 && waitFor(0, false) == 0 && waitFor(90, false) == 90, "15 s in Juegos, a minute at least in the others, 0 is never");
+  check(waitFor(15, true) == 15 && waitFor(15, false) == 0 && waitFor(0, true) == 0 && waitFor(0, false) == 0 && waitFor(90, false) == 0, "15 s in Juegos, never on any other page, 0 is never");
+  check(clampWait(-3) == 0 && clampWait(0) == 0 && clampWait(1) == kWaitMin && clampWait(8) == 8 && clampWait(1000) == kWaitMax, "the wait is 0 or between 5 and 300 s");
+  check(stepWait(8, 1) == 10 && stepWait(10, 1) == 15 && stepWait(8, -1) == 5 && stepWait(10, -1) == 5 && stepWait(5, -1) == 0 && stepWait(0, -1) == 0 && stepWait(0, 1) == kWaitMin && stepWait(300, 1) == 300 && stepWait(298, 1) == 300 && stepWait(300, -1) == 295, "the spinner goes by 5 s, never at the bottom, 300 at the top");
+  {   /* the whole walk is reachable and stays inside */
+    int x = 0, n = 0;
+    for (; n < 100 && stepWait(x, 1) != x; n++) x = stepWait(x, 1);
+    check(x == kWaitMax && n == kWaitMax / kWaitStep, "up from never reaches 300 s in 60 steps");
+    for (n = 0; x > 0 && n < 100; n++) x = stepWait(x, -1);
+    check(x == 0 && n == kWaitMax / kWaitStep, "and down reaches never");
+  }
   {   /* it comes after the wait, not before, and goes when it is woken */
     Rest r;
     double came = -1.0;

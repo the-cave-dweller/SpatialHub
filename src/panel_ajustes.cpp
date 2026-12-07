@@ -842,6 +842,7 @@ int cmdAjustes(int argc, char **argv) {
       if (juegoActual.empty() && st.pestanaGris.size() > 1) st.pestanaGris[1] = true;
       if (juegoActual.empty() && st.pestana == 1) st.pestana = 0;
       st.pieParametro.clear(), st.pieInterruptor = false;   /* (v1.16) the ODYSSEYVK checkbox belongs to Integraciones: on the desktop */
+      st.pieEsperaOn = false;
       for (size_t k = 0; k < st.items.size() && k < ids.size(); k++)
         if (st.items[k].tipo == Hud::ItemPanel::Juego) {
           st.items[k].gris = ids[k] != "juego:" + juegoActual || juegoActual.empty();
@@ -1807,10 +1808,11 @@ int cmdAjustes(int argc, char **argv) {
       if (now - restLooked >= 2.0) {
         restLooked = now;
         const prefs::Valores &v = panelPreferences.read();
-        restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, st.pestana == 1 || ov.hud().overGames()) : 0.0;   /* (v1.89) with the mouse on Juegos' half, its time */
+        restWait = v.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES") ? attract::waitFor((double)v.caratulasReposo, true) : 0.0;   /* (v1.89) with the mouse on Juegos' half, its time */
         if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
       }
-      const bool free = st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !ov.hud().enColumna() && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 && !st.makoOffer.on && !st.picker.on &&
+      const bool gamesPage = st.pestana == 1 || ov.hud().overGames();   /* (3.0.58) the covers only come over Juegos */
+      const bool free = gamesPage && st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !ov.hud().enColumna() && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 && !st.makoOffer.on && !st.picker.on &&
                         !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
                         !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
       const double quiet = now - ov.lastTouch();
@@ -2426,7 +2428,9 @@ int cmdAjustes(int argc, char **argv) {
           case pad::Right: {
             const int dx = e.button == pad::Left ? -1 : e.button == pad::Right ? 1 : 0, dy = e.button == pad::Up ? -1 : e.button == pad::Down ? 1 : 0;
             float frac = 0.0f;
-            if (dx != 0 && has && t.slider) {   /* a slider: its click a step that way */
+            if (dx != 0 && has && t.hit == Hud::HitPanelEspera) {   /* (3.0.58) the covers' wait: a step that way */
+              gg.tipo = (int)Hud::HitPanelEspera, gg.sub = dx > 0 ? 1 : 0, golpesGuion.push_back(gg);
+            } else if (dx != 0 && has && t.slider) {   /* a slider: its click a step that way */
               if (h.padSlide(dx, &frac)) gg.tipo = (int)Hud::HitPanelItem, gg.item = t.item, gg.sub = 0, gg.frac = frac, golpesGuion.push_back(gg);
             } else {
               h.padMove(dx, dy);
@@ -2923,6 +2927,16 @@ int cmdAjustes(int argc, char **argv) {
         std::string aviso;
         bool cerrar = false;
         if (prefs::aplicar("idioma", g.sub, 0.0f, true, juegos, &aviso, &cerrar)) st.pie = aviso;
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelEspera) {
+        /* (3.0.58) Juegos' footer: the wait before the covers come to the front, a step down (0) or up (1) */
+        std::string aviso;
+        bool cerrarAqui = false;
+        if (prefs::aplicar("caratulas_reposo", g.sub == 1 ? 1 : 0, 0.0f, true, juegos, &aviso, &cerrarAqui)) st.pie = aviso;
+        std::printf("[ajustes] the covers' wait: %s\n", aviso.empty() ? "unchanged" : aviso.c_str());
+        std::fflush(stdout);
+        restLooked = -10.0;   /* read again at once */
+        rellenar();
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelCopiar && st.pieInterruptor) {
         /* (v1.16) the checkbox at the foot of Juegos: ODYSSEYVK=1 for all (each game's own stays) */
