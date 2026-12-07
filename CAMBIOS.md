@@ -5,6 +5,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 3.0.58 (pendiente)
 
+- **Cada ajuste sale una sola vez.** Rodolfo: «que se pueda remover ya el duplicado, que cualquier sección que tenga cosas duplicadas ya nada más va a aparecer una vez». Repasadas todas las filas del panel (las de cada pestaña, la lista de Ajustes con sus «Avanzado» abiertos, Efectos, Mando y los botones de la barra de título):
+  - **Descargar la red de profundidad** estaba en la pestaña 3D y en Ajustes › Complementos › Lo esencial: se queda en Complementos; en 3D sigue el aviso «Falta la red de profundidad» con un botón «En Ajustes › Complementos» que lleva ahí.
+  - **«Weft: su análisis en la otra tarjeta»** (Fluidez) era el mismo ajuste que «Weft: análisis» de Offload: se queda en Offload; en Fluidez, una línea con dónde está ahora y el botón «En Ajustes › Offload».
+  - **El perfil de MAKO del juego** que había bajado de la pestaña FG a Fluidez era el de la página de ese juego: en Fluidez queda solo «La generación de cuadros de …» con «Abrir», que lleva a su página.
+  - **«Usar este monitor 3D como pantalla normal (2D)»** deja Ajustes › Pantalla: es el interruptor «Modo 2D» bajo el nombre del monitor, arriba (ver abajo).
+  - No son duplicados y se quedan: los valores por defecto de juegos y de vídeos (cada uno lo suyo), lo propio de YouTube en 3D (se aparta del general), «Monitor de FPS en vídeos» frente al de la barra (vídeos y juegos), el interruptor de cada complemento en Complementos frente a «Efectos» o «Gamescope» en sus páginas (uno enciende la función, el otro la usa), y los primeros pasos del inicio de Ajustes, que son una guía.
+- **«Modo 2D» bajo el monitor, como Full 3D.** Rodolfo: «que el modo 2D en monitor 3D se ponga en un botón hover como ya está el Full 3D». Al pasar el puntero (o el anillo del mando) por el nombre de un monitor con lente, debajo sale su interruptor «Modo 2D» junto al de Full 3D, con una ayuda de lo que hace; con el monitor ya en 2D sale solo, como el camino de vuelta. Solo en monitores con lente.
 - **Los botones de la barra de título se vuelven a ordenar arrastrándolos** de lado entre los demás, y la ayuda de teclas de la pastilla («Ctrl+Shift+… · F1 oculta · Esc sale») ya no sale debajo de su nombre.
 
 ## Versión 3.0.56 · Calibrar la cabeza en un solo paso, Ajustes en una sola lista con su índice, y Smoke avisa cuando un juego muere

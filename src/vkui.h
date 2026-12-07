@@ -379,6 +379,7 @@ public:
     struct PantallaVista {
       std::string rotulo;
       int clase = 0;
+      bool lens = false;   /* (3.0.58) a monitor with a lens (3D, or treated as a normal one now): it has the 2D mode's switch */
     };
     std::vector<PantallaVista> pantallas;
     int pantalla = -1;
@@ -386,6 +387,7 @@ public:
     const char *productName() const;
     /* (2.0) Full 3D mode's switch, in the top bar next to the screens: the chosen one is 3D and this desktop can do it */
     bool full3dCan = false, full3dOn = false;
+    bool forced2D = false;   /* (3.0.58) `sin_3d`: the lens monitors used as normal screens (ShaderHub, 2D) */
     /* (2.2) the one-time hint inviting to try it (full3d_hint.h): an arrow at the first 3D monitor's chip and a small card under
        it, while Full 3D can be used and is off. HitFull3dHint = a click on the card, which closes it */
     bool full3dHint = false;
@@ -891,6 +893,7 @@ public:
     HitFpsToggle,
     HitPoseCapture,
     HitSettingsFaded,   /* (3.0.56) a row of a section out of focus in Ajustes' list: `sub` = the section (its place in the index) */
+    HitPanel2D,         /* (3.0.58) the 2D mode's switch, under a lens monitor's chip with Full 3D's */
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1451,6 +1454,7 @@ private:
   std::string errorHintText_, errorHintPad_;
   float errorHintAlpha_ = 0.0f;
   Rect panelFull3d_{0.0f, 0.0f, 0.0f, 0.0f};      /* (2.0) Full 3D mode's switch, under the 3D monitor's chip while it is pointed at */
+  Rect panel2d_{0.0f, 0.0f, 0.0f, 0.0f};          /* (3.0.58) and the 2D mode's, under it (or alone, on a lens monitor in 2D) */
   Rect full3dDrop_{0.0f, 0.0f, 0.0f, 0.0f};       /* (2.0) the same, to draw it over everything at the end; and the scale it had */
   float full3dS_ = 1.0f;
   Rect full3dHintChip_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (2.2) the first 3D monitor's chip, where the hint's arrow points; its card, as painted */

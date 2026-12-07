@@ -5195,15 +5195,25 @@ void Hud::dibujaPanel(int vw, int vh) {
       /* (2.0) Full 3D mode's switch: not in the middle of the bar («full 3d pill stays in the middle and looks bad there») nor in the 3D tab,
          but under the 3D monitor's own chip, while the mouse (or the controller's focus) is on either: «que la pestaña de full3d salga al pasar
          el mouse por la del display 3d, asi no metes el menu estorbando en otros». It is drawn at the end, over the card */
-      panelFull3d_ = fuera, full3dDrop_ = fuera, full3dHintChip_ = fuera;
+      /* (3.0.58) and under it the 2D mode's switch, on a monitor with a lens (Rodolfo: «que el modo 2D en monitor 3D se ponga en un botón hover
+         como ya está el Full 3D»); on one already in 2D, it alone, as the way back */
+      panelFull3d_ = fuera, full3dDrop_ = fuera, full3dHintChip_ = fuera, panel2d_ = fuera;
       for (size_t k = 0; k < st_.pantallas.size() && k < panelPantallas_.size(); k++) {
         const Rect &chip = panelPantallas_[k];
-        if (!st_.full3dCan || (int)k != st_.pantalla || st_.pantallas[k].clase != 1 || chip.w <= 0.0f) continue;
-        full3dHintChip_ = chip, full3dHintS_ = s;   /* (2.2) where the hint's arrow points */
-        const float w = std::max(chip.w, 12.0f * s + 16.0f * s + 8.0f * s + textWidth("Full 3D", tam) + 14.0f * s + 32.0f * s + 10.0f * s);
-        const Rect drop{chip.x, chip.y + chip.h - 1.0f, w, alto + 12.0f * s};
-        const bool padOn = st_.pad && ((st_.padHit == (int)HitPanelPantalla && st_.padSub == (int)k) || st_.padHit == (int)HitPanelFull3d);
-        if (chip.inside(mx_, my_) || drop.inside(mx_, my_) || padOn || forceFull3dDrop_) panelFull3d_ = drop, full3dDrop_ = drop, full3dS_ = s;
+        if ((int)k != st_.pantalla || !st_.pantallas[k].lens || chip.w <= 0.0f) continue;
+        const bool full3d = st_.full3dCan && st_.pantallas[k].clase == 1 && !st_.forced2D;
+        if (full3d) full3dHintChip_ = chip, full3dHintS_ = s;   /* (2.2) where the hint's arrow points */
+        const float label = std::max(textWidth("Full 3D", tam), textWidth(idioma::tr("Modo 2D"), tam));
+        const float w = std::max(chip.w, 12.0f * s + 16.0f * s + 8.0f * s + label + 14.0f * s + 32.0f * s + 10.0f * s);
+        const float row = alto + 8.0f * s;
+        const Rect drop{chip.x, chip.y + chip.h - 1.0f, w, (full3d ? 2.0f : 1.0f) * row + 4.0f * s};
+        const bool padOn = st_.pad && ((st_.padHit == (int)HitPanelPantalla && st_.padSub == (int)k) || st_.padHit == (int)HitPanelFull3d ||
+                                       st_.padHit == (int)HitPanel2D);
+        if (chip.inside(mx_, my_) || drop.inside(mx_, my_) || padOn || forceFull3dDrop_) {
+          full3dDrop_ = drop, full3dS_ = s;
+          if (full3d) panelFull3d_ = {drop.x, drop.y, drop.w, row + 4.0f * s};
+          panel2d_ = {drop.x, drop.y + (full3d ? row : 0.0f), drop.w, row + 4.0f * s};
+        }
         break;
       }
     }
@@ -7596,22 +7606,34 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* (2.0) Full 3D mode's switch under the 3D monitor's chip (placed with the top bar), over everything */
   if (full3dDrop_.w > 0.0f) {
     const float s = full3dS_, tam = 12.5f * s;
-    const Rect r{full3dDrop_.x, full3dDrop_.y + 4.0f * s, full3dDrop_.w, full3dDrop_.h - 4.0f * s};
-    /* (2.2) keys of their own: clv(44) and clv(45) are the first tab's (clv(44, 0), clv(45, 0)), and both pulled the same number towards
-       different targets each frame, so the knob stayed halfway («y el pill sigue a la mitad») */
-    const float on = anima(clv(110), st_.full3dOn ? 1.0f : 0.0f, 0.070f), lit = realce(clv(111), full3dDrop_.inside(mx_, my_));
     auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
-    mask9({r.x - s, r.y - s, r.w + 2.0f * s, r.h + 2.0f * s}, 0, 7.0f * s, mix(0.22f, accent[0], on), mix(0.23f, accent[1], on), mix(0.27f, accent[2], on), 0.9f);
-    mask9(r, 0, 6.0f * s, Hud::canal(pal_.elevado, 0), Hud::canal(pal_.elevado, 1), Hud::canal(pal_.elevado, 2), 1.0f);
-    if (lit > 0.004f) mask9(r, 0, 6.0f * s, 1.0f, 1.0f, 1.0f, 0.06f * lit);
-    const float alto = r.h;
-    icono({r.x + 12.0f * s, r.y + (alto - 16.0f * s) * 0.5f, 16.0f * s, 16.0f * s}, icoCapas_, mix(dim[0], accent[0], on), mix(dim[1], accent[1], on),
-          mix(dim[2], accent[2], on), 0.95f);
-    fuente_ = hayBarlow_ ? 1 : 0;
-    text("Full 3D", r.x + 36.0f * s, r.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], 0.85f + 0.15f * std::max(on, lit));
-    const Rect sw{r.x + r.w - 10.0f * s - 32.0f * s, r.y + (alto - 18.0f * s) * 0.5f, 32.0f * s, 18.0f * s};
-    mask9(sw, 0, 9.0f * s, mix(0.28f, accent[0], on), mix(0.29f, accent[1], on), mix(0.33f, accent[2], on), 1.0f);
-    mask9({sw.x + 2.0f * s + on * 14.0f * s, sw.y + 2.0f * s, 14.0f * s, 14.0f * s}, 0, 7.0f * s, 0.97f, 0.97f, 0.99f, 1.0f);
+    const Rect all{full3dDrop_.x, full3dDrop_.y + 4.0f * s, full3dDrop_.w, full3dDrop_.h - 4.0f * s};
+    const bool anyOn = st_.full3dOn || st_.forced2D;
+    mask9({all.x - s, all.y - s, all.w + 2.0f * s, all.h + 2.0f * s}, 0, 7.0f * s, anyOn ? accent[0] : 0.22f, anyOn ? accent[1] : 0.23f, anyOn ? accent[2] : 0.27f, 0.9f);
+    mask9(all, 0, 6.0f * s, Hud::canal(pal_.elevado, 0), Hud::canal(pal_.elevado, 1), Hud::canal(pal_.elevado, 2), 1.0f);
+    /* one switch: its icon, its name and its knob. (2.2) keys of their own: clv(44) and clv(45) are the first tab's, and both pulled the
+       same number towards different targets each frame, so the knob stayed halfway («y el pill sigue a la mitad») */
+    auto row = [&](const Rect &box, const Rect &icon, const std::string &name, bool isOn, uint64_t key) {
+      if (box.w <= 0.0f) return;
+      const Rect r{box.x, box.y + 4.0f * s, box.w, box.h - 4.0f * s};
+      const float on = anima(clv(110, key), isOn ? 1.0f : 0.0f, 0.070f), lit = realce(clv(111, key), box.inside(mx_, my_));
+      if (lit > 0.004f) mask9(r, 0, 6.0f * s, 1.0f, 1.0f, 1.0f, 0.06f * lit);
+      const float alto = r.h;
+      icono({r.x + 12.0f * s, r.y + (alto - 16.0f * s) * 0.5f, 16.0f * s, 16.0f * s}, icon, mix(dim[0], accent[0], on), mix(dim[1], accent[1], on),
+            mix(dim[2], accent[2], on), 0.95f);
+      fuente_ = hayBarlow_ ? 1 : 0;
+      text(name, r.x + 36.0f * s, r.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], 0.85f + 0.15f * std::max(on, lit));
+      const Rect sw{r.x + r.w - 10.0f * s - 32.0f * s, r.y + (alto - 18.0f * s) * 0.5f, 32.0f * s, 18.0f * s};
+      mask9(sw, 0, 9.0f * s, mix(0.28f, accent[0], on), mix(0.29f, accent[1], on), mix(0.33f, accent[2], on), 1.0f);
+      mask9({sw.x + 2.0f * s + on * 14.0f * s, sw.y + 2.0f * s, 14.0f * s, 14.0f * s}, 0, 7.0f * s, 0.97f, 0.97f, 0.99f, 1.0f);
+    };
+    row(panelFull3d_, icoCapas_, "Full 3D", st_.full3dOn, 0);
+    row(panel2d_, settingsIcons_[settingssections::Display], idioma::tr("Modo 2D"), st_.forced2D, 1);
+    if (panel2d_.inside(mx_, my_))   /* what it does, said once */
+      cajaAyuda(renglones(idioma::tr(st_.forced2D ? "Este monitor está en 2D (ShaderHub), sin lente ni trama. Apágalo para volver al 3D."
+                                                   : "Usa este monitor 3D como pantalla normal: todo pasa a ShaderHub (2D), sin lente ni trama. Para cuando su 3D no funciona o aún no está soportado."),
+                          12.5f, 360.0f),
+                panel2d_.x, full3dDrop_.y + full3dDrop_.h + 6.0f * s, 12.5f);
   }
   fuente_ = 0;   /* (v1.16) the rest (the pill, the card) with the usual letter, still and opaque */
   alfaGlobal_ = 1.0f;
@@ -7874,6 +7896,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   if (st_.marco && panelError_.inside(mx, my)) return HitPanelError;   /* (v1.18) in the frame, outside the card */
   if (st_.marco && panelPuerto_.inside(mx, my)) return HitPanelPuerto3D;
   if (st_.marco && panelFull3d_.inside(mx, my)) return HitPanelFull3d;   /* (2.0) */
+  if (st_.marco && panel2d_.inside(mx, my)) return HitPanel2D;   /* (3.0.58) */
   if (st_.marco)   /* (v1.18) the top bar's screens */
     for (size_t k = 0; k < panelPantallas_.size(); k++)
       if (panelPantallas_[k].inside(mx, my)) {
@@ -8430,6 +8453,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     if (st_.marco)
       for (size_t k = 0; k < panelPantallas_.size(); k++) add(panelPantallas_[k], HitPanelPantalla, 10, -1, (int)k);
     if (st_.marco) add(panelFull3d_, HitPanelFull3d, 10);   /* (2.0) Full 3D mode's switch, in the top bar */
+    if (st_.marco) add(panel2d_, HitPanel2D, 10);   /* (3.0.58) and the 2D mode's */
     if (st_.marco && st_.full3dHint) add(full3dHintBox_, HitFull3dHint, 10);   /* (2.2) and the hint under it, which closes */
     if (st_.marco)
       for (size_t k = 0; k < panelTeselas_.size() && k < st_.teselas.size(); k++)

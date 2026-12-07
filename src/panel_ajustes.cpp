@@ -2690,6 +2690,15 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] portar el 3D: %s\n", aviso.c_str());
         std::fflush(stdout);
         repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanel2D) {   /* (3.0.58) the lens monitor to 2D (ShaderHub) and back */
+        std::string notice;
+        bool closeIt = false;
+        prefs::aplicar("sin_3d", 0, 0.0f, true, juegos, &notice, &closeIt);
+        rellenar();
+        st.pie = notice;
+        std::printf("[ajustes] 2D mode: %s\n", notice.c_str());
+        std::fflush(stdout);
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelFull3d) {   /* (2.0) the service turns it on and off; what there is to choose comes out in the 3D tab */
         std::string notice;
         bool closeIt = false;

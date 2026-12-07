@@ -6755,6 +6755,13 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.state().pestana = 0;
       prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
     }
+    /* (3.0.56) SPATIALHUB_HUD_DUMP_ROWS=1: each row of the tab as filled (its id, type and label) and the title bar's options, for the
+       audit that keeps every setting in one place (tools/rows_once.py) */
+    if (std::getenv("SPATIALHUB_HUD_DUMP_ROWS")) {
+      for (size_t k = 0; k < hud.state().items.size() && k < ids.size(); k++)
+        std::printf("  row\t%d\t%s\t%d\t%s\n", hud.state().pestana, ids[k].c_str(), (int)hud.state().items[k].tipo, hud.state().items[k].rotulo.c_str());
+      for (const Hud::State::Tesela &t : hud.state().teselas) std::printf("  option\t%s\t%s\n", t.id.c_str(), t.titulo.c_str());
+    }
     /* (1.98) ODYSSEYVK_HUD_MAKO=offer|downloading|done|failed: the MAKO FG offer of the first opening (mako_offer.h) in that
        phase, with MAKO's layer on the machine; «-nomako» after it, without it */
     if (const char *mo = std::getenv("ODYSSEYVK_HUD_MAKO")) {

@@ -1566,12 +1566,13 @@ void depthNetworkRows(Hud::State &st, std::vector<std::string> &ids) {
   Hud::ItemPanel s;
   s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("FALTA LA RED DE PROFUNDIDAD");
   pon(s, "");
+  /* (3.0.58) its download is Complementos › Lo esencial's (one place): the warning stays here, with the way there */
   Hud::ItemPanel b;
   b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Red de profundidad");
   const bool busy = descargaEnMarcha();
-  b.nota = idioma::tr("Sin ella el vídeo normal no se puede pasar a 3D (el dividido sí) · unos 50 MB");
-  b.valorTexto = idioma::tr(busy ? "Descargando…" : "Descargar"), b.valor = !busy;
-  pon(b, "plugin:essential:depth");
+  b.nota = idioma::tr(busy ? "Descargando…" : "Sin ella el vídeo normal no se puede pasar a 3D (el dividido sí) · unos 50 MB");
+  b.valorTexto = idioma::trf("En Ajustes › {}", {idioma::tr("Complementos")}), b.valor = true;
+  pon(b, "ajustes:abrir:plugins");
 }
 /* Performance (v0.86): what the viewer tells in its `estado` (twice per second) and what nvidia-smi says of the cards.
    Since the experimental branch it goes inside Programa (Rodolfo: «mete la info de rendimiento en la casilla de programa»);
@@ -4838,11 +4839,14 @@ static void filasFgPorDefecto(Hud::State &st, std::vector<std::string> &ids) {
                  idioma::tr("Lo mismo para uno de cada dos refrescos: la mitad del ritmo de la pantalla."),
                  idioma::tr("Adaptativo: el multiplicador se elige en cada momento para llegar al refresco de la pantalla, como mucho el elegido. Si el juego ya pasa del refresco, solo cuadros de verdad; tras un tirón o un menú vuelve con calma.")};
     pon(tg, pre + "target");
-    if (!videos && integ::offloadCards().size() > 1) {   /* Weft's analysis on the other card: this monitor's, as in Ajustes › Offload */
+    if (!videos && integ::offloadCards().size() > 1) {
+      /* (3.0.58) Weft's analysis on the other card is Offload's «Weft: análisis» (one setting, one place: Rodolfo, «cualquier sección que
+         tenga cosas duplicadas ya nada más va a aparecer una vez»): here only the way there */
       Hud::ItemPanel wf;
-      wf.tipo = Hud::ItemPanel::Interruptor, wf.rotulo = idioma::tr("Weft: su análisis en la otra tarjeta"), wf.valor = offload::of(screen)[offload::kAnalysis] == offload::kOther;
-      wf.ayuda = idioma::tr("El mismo ajuste que en Ajustes › Offload, para esta pantalla: la otra tarjeta mide el movimiento entre cuadros y la del monitor solo compone.");
-      pon(wf, "offload_weft");
+      wf.tipo = Hud::ItemPanel::Boton, wf.rotulo = idioma::tr("Weft: su análisis en la otra tarjeta");
+      wf.nota = idioma::tr(offload::of(screen)[offload::kAnalysis] == offload::kOther ? "En la otra tarjeta" : "En la del monitor");
+      wf.valorTexto = idioma::trf("En Ajustes › {}", {"Offload"}), wf.valor = true;
+      pon(wf, "ajustes:abrir:offload");
     }
   };
   scopeRows(false);
@@ -4908,7 +4912,8 @@ static bool aplicarFgPorDefecto(const std::string &what, int sub, const std::vec
 }
 
 /* (3.0.56) the FG tab went into Ajustes › Fluidez (Rodolfo: «si vas a poner fluidez ahí pues ya quita la pestaña de FG»); what it had that
-   the section did not, here, in two parts. In sight: the videos' FPS monitor and the running game's MAKO profile */
+   the section did not, here, in two parts. In sight: the videos' FPS monitor. (3.0.58) The running game's MAKO profile is its page's
+   (Juegos › its gear): Fluidez only leads there (settingsRowsAll) */
 static void filasFgVideosYJuego(Hud::State &st, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
@@ -4927,22 +4932,6 @@ static void filasFgVideosYJuego(Hud::State &st, std::vector<std::string> &ids) {
     fv.ayuda = idioma::tr("Un cuadrito sobre los vídeos, con el estilo del FPS monitor: los cuadros del vídeo y, con la generación puesta, los generados. Se enciende aparte del de los juegos.");
     pon(fv, "fg:fps_video");
   }
-  if (!mako::instalado()) return;
-  /* the running game's profile: only with a game under the panel */
-  const JuegoFg j = juegoFg();
-  if (j.exe.empty()) return;
-  Hud::ItemPanel sj;
-  sj.tipo = Hud::ItemPanel::Seccion, sj.rotulo = idioma::tr("EL JUEGO");
-  pon(sj, "");
-  Hud::ItemPanel ne;   /* the name as it is: headers change the capitals */
-  ne.tipo = Hud::ItemPanel::Nota, ne.rotulo = j.exe;
-  pon(ne, "");
-  filasPerfilMako(st, ids, j.exe, "");
-  Hud::ItemPanel n;
-  n.tipo = Hud::ItemPanel::Nota;
-  n.rotulo = !j.enJuego ? idioma::tr("MAKO no está cargado en este juego: hay que volver a abrirlo. Lo que elijas se guarda para cuando lo esté.")
-                        : idioma::tr("Se guarda en el perfil de MAKO de este juego y vale en marcha; cambiar de modelo, al volver a abrir el juego.");
-  pon(n, "");
 }
 /* and in its «Avanzado»: which MAKO FG is there, and Lossless Scaling's notes (MAKO's installers and uninstallers are already in
    Fluidez and in Programa › Zona de peligro) */
@@ -9331,7 +9320,8 @@ static void pantallasAlPanel(Hud::State &st) {
     g_pantallaElegida = pantallas::selectedIndex(v, resolveSelectedGameDisplay(v, g_panelDisplaySettings).connector);
   }
   st.pantallas.clear();
-  for (const pantallas::Pantalla &p : v) st.pantallas.push_back({p.rotulo(), (int)p.clase});
+  for (const pantallas::Pantalla &p : v) st.pantallas.push_back({p.rotulo(), (int)p.clase, p.clase != pantallas::Normal || p.forzada});
+  st.forced2D = pantallas::forzado2D();
   st.pantalla = g_pantallaElegida;
   /* (v1.18) with an unsupported 3D monitor connected, the button to ask for it to be ported */
   auto canBePorted = [](const pantallas::Pantalla &p) { return p.clase == pantallas::Candidata || p.trial; };
@@ -11782,6 +11772,16 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
        profile */
     markSection(st, settingssections::Smoothness);
     if (!homeOnly) filasFgPorDefecto(st, ids), filasFgVideosYJuego(st, ids);
+    if (!homeOnly && !g_juegoDelPanel.empty()) {   /* (3.0.58) the game under the panel: its own generation is on its page, not again here */
+      std::string name = g_juegoDelPanel;
+      for (const Juego &j : juegos)
+        if (j.id == g_juegoDelPanel) name = j.nombre;
+      Hud::ItemPanel gj;
+      gj.tipo = Hud::ItemPanel::Boton, gj.rotulo = idioma::trf("La generación de cuadros de {}", {name});
+      gj.nota = idioma::tr("La suya propia, y su perfil de MAKO, están en su página");
+      gj.valorTexto = idioma::tr("Abrir"), gj.valor = true;
+      pon(gj, "ajustes:juego");
+    }
     /* (3.0.30) MAKO's installers go with Fluidez, under their own name; (3.0.40) optional, in its «Avanzado»: Weft is the default */
     markSection(st, settingssections::Smoothness, true);
     if (!mako::instalado() || !mako::generadorInstalado()) {
@@ -12079,7 +12079,8 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   s3.tipo = Hud::ItemPanel::Interruptor, s3.rotulo = idioma::tr("Usar este monitor 3D como pantalla normal (2D)");
   s3.ayuda = idioma::tr("Si el 3D de tu monitor no funciona o aún no está soportado: todo pasa a ShaderHub (2D), sin lente ni trama");
   s3.valor = pantallas::forzado2D();
-  if (any3D || s3.valor) pon(s3, "sin_3d");
+  /* (3.0.58) in the hub's frame it is the switch under the monitor's chip, with Full 3D's (one place): the row only in the floating panel */
+  if ((any3D || s3.valor) && !st.marco) pon(s3, "sin_3d");
   /* a candidate of the table (supported_monitors.h): its 3D is only used if the user asks here (`probar_3d = si`). With the
      Odyssey, or with any other display, the row does not come out */
   markSection(st, settingssections::Display, true);
@@ -13052,6 +13053,12 @@ static bool aplicarAjustes(const std::string &que, int sub, const std::vector<Ju
   if (que == "inicio") return settingsOpenSection(-1);
   if (que.rfind("ir:", 0) == 0) {   /* (3.0.40) a first step: to that tab */
     g_pestanaPedida = std::atoi(que.c_str() + 3);
+    return true;
+  }
+  if (que == "juego") {   /* (3.0.58) the game under the panel: its page, in Integraciones */
+    if (g_juegoDelPanel.empty()) return false;
+    integracionesDe(g_juegoDelPanel);
+    g_pestanaPedida = 2;
     return true;
   }
   if (que == "pasos_ocultar") {   /* (3.0.40) «Primeros pasos» put away for good */
