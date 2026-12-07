@@ -540,6 +540,8 @@ static double g_fpsVisto = 0.0, g_mapaMs = 0.0;   /* for the `estado`: the perfo
    took more than one and a half refreshes (each one is a lost refresh: a flash with the beam) and how long the viewer's
    frame takes on the card (the average of the last 5 s) */
 static double g_hzPanel = 0.0, g_tarjetaMs = 0.0;
+/* (3.0.22) what a turn that presents takes in Mailbox, smoothed (ms): the lock's grid never has points closer than that */
+static double g_mailboxDrawMs = 0.0;
 /* (v1.31) THE MAP, TO A FILE. Rodolfo, with Stray and 1.30: «igual» (the squares next to the posts). Three supposed causes
    (resolution, delay, the cut's threshold) do not reproduce them with a scene of exact depth: the real map is needed. On
    setting the debug view (Ctrl+Shift+9) the network's thread stores once, in ~/.local/state/odysseyvk/foto-mapa/: crudo.pgm
@@ -4918,7 +4920,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     const VkImg *real = wv.fuenteReal();
     /* (v1.78) with ShaderBeam by itself, room for the ones made to measure (haz::madeTimes) */
     const bool byItself = wv.hazEncendido() && wv.hazAjustes().porSiSolo();
-    bool bien = real && fgVideo.preparar(dev, real->w, real->h, fgVideoMult, formato, &efg, byItself ? haz::kMostMade : 0, fgEngine, fgFill);
+    /* (3.0.22) in Mailbox, room for the multiplier's whole count: locked to the refresh, a batch's points are all generated
+       (fg_pacing.h, locked) */
+    bool bien = real && fgVideo.preparar(dev, real->w, real->h, fgVideoMult, formato, &efg, byItself ? haz::kMostMade : fgPresent == 1 ? fgVideoMult : 0, fgEngine,
+                                         fgFill);
     const std::vector<float> made = wv.hazPuesto() && byItself && wv.hazDrive().made ? haz::madeTimes(wv.hazDrive().into, wv.hazDrive().each) : std::vector<float>();
     /* (2.7.5) over a video, a frame that is the same picture as the one before is not a real frame (fgvideo.h) */
     fgVideo.watchRepeats(!fgOverGame && !wv.hazEncendido());
@@ -6320,7 +6325,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* (2.6.17) Weft presenting just in time (fg_pacing.h, JustInTime): the last picture is waited for until it is on screen, which
        says when the refreshes are, and the turn sleeps so that its work ends a margin before the next one. Everything below (the
        real frame, the head, the frame generated for this refresh, the weave) is taken after that sleep: as late as it can be */
-    if (wv.presentIds() && g_hzPanel > 30.0) {
+    if (wv.presentIds() && fgPresent == 2 && !wv.mailbox() && g_hzPanel > 30.0) {
       const double period = 1.0 / g_hzPanel;
       /* (2.6.31) stood down (the turn's work does not fit in a refresh): plain FIFO, whose turns do not wait for the picture
          before them to be on screen */
@@ -9359,7 +9364,21 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (fgV.modelo == 2 || fgV.video) ui.inputChanged = ui.inputChanged || ui.hud.state().menuFg;
         }
       }
-      wv.setPresentIds(fgPresent == 2 && weftOpen && !fgJitBroken);
+      /* (3.0.22) Mailbox locked to the refresh (fg_pacing.h, locked): on with Weft's batches in Mailbox, unless
+         ODYSSEYVK_WEFT_MAILBOX_LOCK=0 (the batches as before, to compare). Its present numbers say which grid class the
+         compositor latches (LockWatch), looked at without waiting each turn (below). ODYSSEYVK_WEFT_STEPS=1 numbers the
+         presents in every way of presenting, to measure the steps on screen */
+      static const bool lockOff = [] {
+        const char *e = entornoOdyssey("ODYSSEYVK_WEFT_MAILBOX_LOCK");
+        return e && (e[0] == '0' || e[0] == 'n');
+      }();
+      static const bool stepsLog = [] {
+        const char *e = entornoOdyssey("ODYSSEYVK_WEFT_STEPS");
+        return e && e[0] == '1';
+      }();
+      const bool locking = wv.mailbox() && weftOpen && !lockOff && !fgFill;
+      fgVideo.lockMailbox(locking, g_hzPanel, g_mailboxDrawMs);
+      wv.setPresentIds(((fgPresent == 2 && !fgJitBroken) || locking || stepsLog) && weftOpen);
       if (!fgVideo.abierto()) g_genVideoPorSeg = g_realPerSec = 0.0f, g_turnFg = false;
       if (fgVideo.abierto()) {
         bool cambio = false;
@@ -12289,6 +12308,66 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       peliAntes = ui.peli;
       if (dibujar) ojoDibujado = ui.ojoBase, ultimoDibujo = now;
     }
+    /* (3.0.22) the pictures done since the last look (VK_KHR_present_wait, without waiting): for Mailbox's lock (LockWatch), and
+       with ODYSSEYVK_WEFT_STEPS=1 the steps between the pictures on screen, every 5 s. Looked at every turn, so what is done
+       between two looks less than half a refresh apart is one refresh's: its newest picture is the one shown */
+    if (wv.presentIds() && fgVideo.abierto() && g_hzPanel > 30.0) {
+      static uint64_t looked = 0;
+      static double lookedAt = -1.0;
+      const double period = 1.0 / g_hzPanel;
+      const uint64_t newest = wv.presentCount();
+      if (newest < looked || newest - looked > 64) looked = newest > 1 ? newest - 1 : 0;
+      uint64_t done = 0;
+      for (uint64_t id = looked + 1; id <= newest; id++) {
+        if (!wv.presentDone(id)) break;
+        done = id;
+      }
+      const double gap = lookedAt >= 0.0 ? now - lookedAt : 0.0;
+      if (done > looked) {
+        if (fgVideo.lockDone(done, gap)) {
+          const fgpacing::LockWatch &lw = fgVideo.lockWatch();
+          std::printf("[weft] Mailbox locked: the grid's points straddled the compositor's latch; moved to %.3f of a pitch (move %ld)\n", lw.offset(), lw.moves);
+          std::fflush(stdout);
+        }
+        static struct {
+          double moment = -1.0, at = 0.0, since = -1.0, sq = 0.0, delay = 0.0;
+          bool one = false;   /* the group before was one refresh's */
+          long steps = 0, repeats = 0, off = 0, groups = 0;
+        } st;
+        const double m = fgVideo.momentOf(done);
+        const bool one = gap > 0.0 && gap < 0.5 * period && m >= 0.0;
+        /* two groups that were each one refresh's: the refreshes between them (more than one = the screen repeated a picture) */
+        if (one && st.one && st.moment >= 0.0 && m >= st.moment && m - st.moment < 0.25) {
+          const long n = std::max(1L, std::lround((now - st.at) / period));
+          const double e = (m - st.moment) / period - 1.0;
+          st.sq += e * e + (double)(n - 1), st.steps += n, st.repeats += n - 1, st.off += (std::fabs(e) > 0.25 ? 1 : 0) + (n - 1);
+          st.delay += now - m, st.groups++;
+        }
+        st.moment = m, st.at = now, st.one = one;
+        if (st.since < 0.0) st.since = now;
+        static const bool stepsLog = [] {
+          const char *e = entornoOdyssey("ODYSSEYVK_WEFT_STEPS");
+          return e && e[0] == '1';
+        }();
+        if (now - st.since >= 5.0) {
+          const fgpacing::LockWatch &lw = fgVideo.lockWatch();
+          if (stepsLog && st.steps > 0)
+            std::printf("[weft] steps on screen (%s%s): %ld refreshes, judder %.3f, repeated %.1f%%, a quarter off or more %.1f%%, %.1f ms from a picture's moment "
+                        "to when the compositor says it is shown\n",
+                        wv.mailbox() ? (fgVideo.lockClasses() > 0 ? "Mailbox locked" : "Mailbox") : fgPresent == 2 ? "FIFO just in time" : "FIFO",
+                        fgVideo.lockClasses() > 0 ? (", " + std::to_string(fgVideo.lockClasses()) + " points a refresh, class " + std::to_string(lw.keep()) +
+                                                     (lw.known() ? " learnt" : " not learnt yet"))
+                                                        .c_str()
+                                                  : "",
+                        st.steps, std::sqrt(st.sq / (double)st.steps), 100.0 * (double)st.repeats / (double)st.steps, 100.0 * (double)st.off / (double)st.steps,
+                        1000.0 * st.delay / (double)std::max(1L, st.groups));
+          std::fflush(stdout);
+          st.sq = st.delay = 0.0, st.steps = st.repeats = st.off = st.groups = 0, st.since = now;
+        }
+        looked = done;
+      }
+      lookedAt = now;
+    }
     /* (2.6.17) Mailbox (Weft's frames, fg_pacing.h): the present call does not wait for the refresh, so the loop keeps the pace:
        one picture per refresh at most. A picture held back is owed, and drawn in the first turn that may */
     static bool mailboxOwed = false;
@@ -12346,7 +12425,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (traceFrames && frameBien) frameTrace.present(presented);
     /* (2.6.17) the turn's work, from its sleep to here; (2.6.31) stood down, to the present call, which in plain FIFO waits for
        room in the swapchain: that wait is not work */
-    if (wv.presentIds()) fgJit.end(fgJit.standingDown() ? tirPresenta0 : glfwGetTime(), frameBien ? wv.presentCount() : 0, newSource);
+    if (wv.presentIds() && fgPresent == 2 && !wv.mailbox()) fgJit.end(fgJit.standingDown() ? tirPresenta0 : glfwGetTime(), frameBien ? wv.presentCount() : 0, newSource);
+    /* (3.0.22) what was presented, by its number: Mailbox's lock learns from it, and the steps on screen are measured with it */
+    if (frameBien && wv.presentIds() && fgVideo.abierto() && g_turnFg) fgVideo.presented(wv.presentCount());
+    if (frameBien && wv.mailbox()) {
+      const double took = (glfwGetTime() - now) * 1000.0;
+      g_mailboxDrawMs = g_mailboxDrawMs <= 0.0 ? took : g_mailboxDrawMs + 0.05 * (took - g_mailboxDrawMs);
+    }
 #else
     const bool frameBien = wv.frame(&err);
 #endif

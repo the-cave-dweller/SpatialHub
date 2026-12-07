@@ -13,7 +13,8 @@
                itself and draws the slot due by the clock; a turn that comes late skips to the newest slot instead of
                queueing the old ones. (2.7.21) Each slot of a batch is presented when it comes due (mailboxMay), past the
                refresh where the multiplier asks for it: real frames x N a second. Anything else (the head, the mouse)
-               is drawn once per refresh at most (nextTurn).
+               is drawn once per refresh at most (nextTurn). (3.0.22) Over the refresh, the batch's frames go on the
+               refresh's own grid (locked, below), so that the one the screen takes is always as old as its refresh.
    In both the slot only moves forwards: a batch replaces the one before whole, and inside a batch the latest slot due wins.
 
    Filling to the refresh (Filler, below) is another thing, and what a CRT gets, always: no batch and no multiplier. A CRT
@@ -58,6 +59,8 @@ struct Slot {
   double due = 0.0;   /* from when it is the one to show */
   int frame = -1;     /* which generated one of the batch (0 = the first); -1 = the real frame that closed the batch */
   bool before = false;   /* (2.7.21) of the batch before, carried until this one starts (carry) */
+  float at = -1.0f;      /* (3.0.22) a locked plan's (locked()): the moment to generate, 0 to 1 between the real frames */
+  long point = -1;       /* (3.0.22) and its point on the refresh's grid (gridIndex) */
 };
 
 /* The batch of a real frame taken at `now`, with `count` generated ones. Without `times`, evenly: one every
@@ -129,6 +132,177 @@ inline double nextDue(const std::vector<Slot> &slots, double at) {
     if (slot.due > at) return slot.due;
   return -1.0;
 }
+
+/* ---- (3.0.22) Mailbox locked to the refresh ----
+   Rodolfo: «en Mailbox se siente menos fluidez al mover cámara en NINJA GAIDEN que en FIFO», «en las columnas». FIFO and just in
+   time fill to the refresh there (60 real frames x6 is over the 165 Hz: capped()), so each refresh shows a frame made for its own
+   moment. Mailbox presented the batch's frames on their own grid, interval / N apart (60 x6: every 2.78 ms), and the screen
+   took the newest at each of ITS refreshes (every 6.06 ms): the frame on screen was 0 to 2.78 ms older than its refresh, by an
+   amount that changed from one refresh to the next, so the steps between the pictures shown were 2 or 3 of the batch's (5.6 or
+   8.3 ms of motion) where the refresh is 6.06. Columns sweeping across the screen show it as uneven steps.
+   SIMULATED (weft_test smooth: bars panning at constant speed, the compositor latching the newest picture 2 ms before each
+   refresh, the worst of eight phases): 60 x6 judder 0.20 and a step's deviation of 1.8 px at 9.1 px a refresh, against 0.03
+   and 0.25 px filling in FIFO. The figures of each case are in the test's table.
+   Locked: the batch's frames are put on a grid of the REFRESH, `classes` points to each refresh (pitch = refresh / classes),
+   each generated for the moment of its own point. The grid has the refresh's period, so the point the compositor latches is of
+   the same class at every refresh (the last class to land before its latch): the picture on screen is always the same time
+   older than its refresh and the steps are all one refresh long, wherever the latch is. And it is still Mailbox: nothing waits
+   for the screen and the newest picture replaces the one waiting. Real × N stays: `classes` is what the multiplier asks for
+   rounded UP (60 x6 on 165 Hz: 2.18 → 3, a point every 2.02 ms), every point of the latched class is presented, and of the
+   others as many as the batch has room for (N a real frame), so 360 pictures a second still go out. The latched class is
+   learnt (LockWatch) from VK_KHR_present_wait; until then, and on a card that cannot say, the class kept is 0, which is right
+   one time in `classes`, and the batches are still as even as the old ones at worst.
+   The price is the frame at the end of the batch: a point does not fall on the real frame, so the picture runs a whole interval
+   behind its real frame instead of interval × (N − 1) / N, and each batch starts on the source's beat (Cadence, smooth), which
+   is what keeps the points' moments even when the game's frames are taken a turn late. SIMULATED: some 4 ms more than the old
+   Mailbox at 60 x6, and still 5 ms under just in time and 8 under FIFO (filling runs 1.28 intervals behind, and FIFO queues). */
+/* how many classes of points a refresh gets for `realFps` x `most` on a screen of `refreshHz` (0 = do not lock: real × N is
+   under the refresh, a batch has fewer frames than refreshes, and there is nothing to keep even). `before`, the last answer: a
+   rate near a whole number of refreshes keeps it, so that a source going round 82.5 x2 does not switch every batch. `drawMs`:
+   what a picture takes the loop (0 = not known): points closer than that would be drawn late, one after another, and the kept
+   one with them (SIMULATED: 3.5 ms a present with three points a refresh, judder 0.48, worse than no lock), so there are never
+   more classes than fit, even if real × N is then not reached (it was not before either: the loop cannot present faster) */
+inline int lockedClasses(double realFps, int most, double refreshHz, int before = 0, double drawMs = 0.0) {
+  if (realFps <= 1.0 || refreshHz <= 1.0 || most < 2) return 0;
+  const double asked = realFps * (double)most / refreshHz;   /* pictures per refresh the multiplier asks for */
+  if (asked < (before > 0 ? 1.0 : 1.03)) return 0;
+  int classes = std::max(1, (int)std::ceil(asked - 0.05));
+  if (before > 0 && std::abs(before - classes) == 1 && std::fabs(asked - std::round(asked)) < 0.1) classes = before;
+  if (drawMs > 0.0) classes = std::min(classes, std::max(1, (int)std::floor(1000.0 / refreshHz / drawMs)));
+  return std::min(classes, kWeftMost);
+}
+/* the point's number on the grid (origin + k × pitch) and its class (k mod classes) */
+inline long gridIndex(double due, double pitch, double origin) { return std::lround((due - origin) / pitch); }
+inline int gridClass(long index, int classes) { return classes > 0 ? (int)(((index % classes) + classes) % classes) : 0; }
+
+/* The batch of a real frame taken at `start`, its source `interval` apart, on the grid origin + k × pitch: the points from `start`
+   to `start + interval`, each with the moment it stands for, (point − start) / interval (0 = the real frame before, 1 = this
+   one). A point within `snap` of 1 is the real frame itself, and the batch ends there. Every point of class `keep` is kept; of
+   the others, as many as `room` (the pictures a batch may hold: the multiplier) allows, spread over the batch, the ones just
+   before a kept point last (the loop would still be drawing them when the kept one is due). Generated frames are numbered in
+   order; the real frame is -1 */
+inline std::vector<Slot> locked(double start, double interval, int room, double pitch, double origin = 0.0, int classes = 1, int keep = 0,
+                                double snap = 0.06) {
+  std::vector<Slot> all;
+  if (interval <= 0.0 || pitch <= 0.0 || room < 1) return all;
+  classes = std::max(1, classes);
+  std::vector<bool> must;
+  for (long k = (long)std::ceil((start - origin) / pitch - 1e-9);; k++) {
+    const double g = origin + (double)k * pitch;
+    if (g > start + interval + 1e-9) break;
+    const double at = std::max(0.0, (g - start) / interval);
+    const bool real = at >= 1.0 - snap;
+    all.push_back({g, real ? -1 : 0, false, real ? 1.0f : (float)at, k});
+    must.push_back(gridClass(k, classes) == keep);
+    if (real) break;
+  }
+  /* the others by priority: the class right after the kept one first, the one right before it last */
+  std::vector<bool> chosen = must;
+  int count = 0;
+  for (bool m : must) count += m ? 1 : 0;
+  for (int rank = 1; rank < classes && count < room; rank++) {
+    std::vector<size_t> these;
+    for (size_t i = 0; i < all.size(); i++)
+      if (!chosen[i] && gridClass(all[i].point, classes) == (keep + rank) % classes) these.push_back(i);
+    const int take = std::min((int)these.size(), room - count);
+    /* spread: `take` of `these`, evenly */
+    for (int j = 0; j < take; j++) chosen[these[(size_t)((double)(j + 0.5) * (double)these.size() / (double)take)]] = true;
+    count += take;
+  }
+  std::vector<Slot> slots;
+  for (size_t i = 0; i < all.size(); i++)
+    if (chosen[i]) slots.push_back(all[i]);
+  /* more kept points than room (a source slower than the rate it was locked for): the earliest go */
+  while ((int)slots.size() > room) slots.erase(slots.begin());
+  int i = 0;
+  for (Slot &slot : slots)
+    if (slot.frame >= 0) slot.frame = i++;
+  return slots;
+}
+/* A locked plan starts at its first point, not at the real frame's beat: until then the batch before goes on (carry(old, now,
+   lockedStart(...), plan)). Showing the first point at once, as slotAt does before a batch's first slot, would present it off
+   the grid */
+inline double lockedStart(const std::vector<Slot> &slots, double start) { return slots.empty() ? start : std::max(start, slots.front().due); }
+
+/* Which class the compositor latches, and whether the grid sits clear of the latch. VK_KHR_present_wait says which pictures are
+   done (shown, or replaced by a later one); looked at more often than twice a refresh, what is done between two looks is one
+   refresh's pictures, and the newest of them is the one shown. The latched class is the one that is shown EVERY time it was
+   presented in the refresh (a later class shows only when it was presented and the latched one was not). When even that one
+   is shown less than kSure of the times, its points land on the latch itself (they make it at some refreshes and miss it at
+   others, as the present's own time wanders by a fraction of a millisecond: SIMULATED, one phase in eight of the screen
+   against the loop's clock gave judder 0.7, worse than no lock), and the grid is moved half a pitch (then a quarter, three
+   quarters...), which puts the latch between two points */
+struct LockWatch {
+  static constexpr int kIds = 256, kSeen = 48;
+  static constexpr double kSure = 0.92, kKeep = 0.97;
+
+  /* the grid's place, as a fraction of the pitch: origin = offset × pitch */
+  double offset() const { return kOffsets[step % 8]; }
+  /* the class kept in every batch: the latched one once it is known, 0 before */
+  int keep() const { return latched; }
+  bool known() const { return sure; }
+  /* a picture was presented with this number; `index`: its point on the grid (-1: a redraw for the head or the menu) */
+  void presented(uint64_t id, long index) {
+    if (id != 0) ids[id % kIds] = {id, index};
+  }
+  /* a look found every picture up to `id` done, `gap` seconds after the look before, with the grid in `classes` classes.
+     True: the grid moved (the next batches go on the new one) */
+  bool done(uint64_t id, double gap, double period, int classes) {
+    if (classes != lastClasses) restart(), lastClasses = classes;
+    if (id <= last) return false;
+    const bool counted = last != 0 && classes > 0 && gap > 0.0 && gap < 0.5 * period && id - last < (uint64_t)kIds;
+    int in[kWeftMost] = {};
+    long newest = -1;
+    for (uint64_t i = last + 1; i <= id && counted; i++) {
+      const Id &x = ids[i % kIds];
+      if (x.id != i || x.index < 0) continue;
+      in[gridClass(x.index, classes)]++, newest = x.index;
+    }
+    last = id;
+    if (newest < 0) return false;
+    const int shown = gridClass(newest, classes);
+    for (int c = 0; c < classes; c++) {
+      had[c] *= kKeep, won[c] *= kKeep;
+      if (in[c]) had[c] += 1.0, won[c] += c == shown ? 1.0 : 0.0;
+    }
+    /* the kept class is presented at every refresh: one of its points to each refresh, or they straddle the latch (two in one
+       refresh, then none). None alone is a point the batch had no room for, or a late frame: not the grid's fault. And once the
+       latched class is known, a later class shown over it is the next class straddling the latch */
+    edge[head] = in[latched] >= 2 || (sure && in[latched] == 1 && shown != latched), head = (head + 1) % kSeen;
+    if (++groups < kSeen) return false;
+    int bad = 0;
+    for (int i = 0; i < kSeen; i++) bad += edge[i] ? 1 : 0;
+    if ((double)bad > (1.0 - kSure) * (double)kSeen) {
+      step++, moves++, restart();
+      return true;
+    }
+    int best = latched;
+    for (int c = 0; c < classes; c++)
+      if (share(c) > share(best) + 0.02) best = c;
+    if (best != latched) latched = best, groups = 0;   /* the edge is judged again for the new class */
+    sure = share(latched) >= kSure;
+    return false;
+  }
+  double share(int c) const { return had[c] >= 3.0 ? won[c] / had[c] : 0.0; }
+  long moves = 0;
+
+private:
+  void restart() {
+    for (int c = 0; c < kWeftMost; c++) had[c] = won[c] = 0.0;
+    for (bool &e : edge) e = false;
+    groups = 0, head = 0, sure = false, latched = 0;
+  }
+  static constexpr double kOffsets[8] = {0.0, 0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875};
+  struct Id {
+    uint64_t id = 0;
+    long index = -1;
+  } ids[kIds] = {};
+  uint64_t last = 0;
+  double had[kWeftMost] = {}, won[kWeftMost] = {};
+  bool edge[kSeen] = {};
+  int groups = 0, head = 0, step = 0, latched = 0, lastClasses = 0;
+  bool sure = false;
+};
 
 /* ---- filling to the refresh ---- */
 

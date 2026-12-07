@@ -2045,6 +2045,12 @@ int VkWeave::waitPresented(int behind) {
   return waitForPresent_ && waitForPresent_(dev_->device(), sc_, id, 40000000ull) == VK_SUCCESS ? 1 : -1;
 }
 
+bool VkWeave::presentDone(uint64_t id) {
+  if (!presentIds_ || !sc_ || lost_ || id == 0 || id > presentId_) return false;
+  if (!waitForPresent_) waitForPresent_ = (PFN_vkWaitForPresentKHR)vkGetDeviceProcAddr(dev_->device(), "vkWaitForPresentKHR");
+  return waitForPresent_ && waitForPresent_(dev_->device(), sc_, id, 0) == VK_SUCCESS;
+}
+
 // When FIFO is holding the desktop back, wait before sampling its windows and pose.
 // Keep the normal semaphore path for games, video and healthy desktop cadence.
 void VkWeave::acquireDesktopImage() {
