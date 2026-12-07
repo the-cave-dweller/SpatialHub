@@ -798,13 +798,22 @@ void setPinnedTabs(const std::vector<std::string> &keys) {
   if (keys.empty()) ::unlink(rutaConfigOdyssey("pestanas-fijadas").c_str());   /* the factory ones */
   else setWordsOf("pestanas-fijadas", keys);
 }
-bool panelInWindow() {
-  const std::vector<std::string> w = wordsOf("panel-modo");
-  return !w.empty() && w[0] == "ventana";
+/* (3.0.58) per monitor (panel_window.h parseModes): the old single word stays as what a monitor with no line of its own gets */
+bool panelInWindow(const std::string &monitor) {
+  std::string text;
+  readSmallFile(rutaConfigOdyssey("panel-modo"), text);
+  return panelwindow::modeFor(panelwindow::parseModes(text), monitor);
 }
-void setPanelInWindow(bool window) {
-  if (!window) ::unlink(rutaConfigOdyssey("panel-modo").c_str());
-  else setWordsOf("panel-modo", {"ventana"});
+void setPanelInWindow(const std::string &monitor, bool window) {
+  if (monitor.empty() || monitor.find_first_of(" \t\n") != std::string::npos) return;
+  std::string text;
+  readSmallFile(rutaConfigOdyssey("panel-modo"), text);
+  auto all = panelwindow::parseModes(text);
+  all[monitor] = window;
+  if (FILE *f = writeConfig("panel-modo")) {
+    std::fputs(panelwindow::formatModes(all).c_str(), f);
+    std::fclose(f);
+  }
 }
 int tabsSide() {
   const std::vector<std::string> w = wordsOf("pestanas-sitio");

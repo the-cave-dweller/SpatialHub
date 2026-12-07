@@ -6,6 +6,7 @@
 #include "attract.h"   /* (v1.72) the panel at rest */
 #include "gamepad.h"   /* (1.98) the controller */
 #include "pad_text_keyboard.h"   /* (3.0.58) a field opened with the controller brings the on-screen keyboard */
+#include "pinned_tabs.h"   /* (3.0.58) the old 3D tab is «Pantalla y 3D» pinned */
 #include "teclado.h"
 #include "headshare.h"   /* (2.0) the head, from a viewer that has the camera */
 #include "head_calibration.h"   /* (3.0.44) the posture and the calibration */
@@ -16,7 +17,6 @@
 #include "marca.h"
 #include "mako_offer.h"   /* (1.98) the offer of MAKO FG the first time */
 #include "full3d_hint.h"  /* (2.2) and the hint inviting to try Full 3D mode */
-#include "bug_tab_hint.h"  /* (3.0.14) and the line saying where the tucked bug report button went */
 
 #include "ircam.h"
 #include "lens.h"
@@ -793,6 +793,12 @@ int cmdAjustes(int argc, char **argv) {
      menu. The panel in a window (ODYSSEYVK_PANEL_VENTANA) already leaves the desktop in sight */
   const bool desktopDebugColumn = st.marco && !haySesion && !effectsPage && !entornoOdyssey("ODYSSEYVK_PANEL_VENTANA");
   double desktopDebugAt = -10.0, desktopDebugLooked = 0.0;   // when its switch was clicked here, and when its state was last read
+  /* (3.0.58) the desktop flat or in Full 3D (no video or game open): the debug view is the desktop's depth view then, as filasDeLaRed says */
+  auto desktopSessionNow = [] {
+    const auto hubNow = ajuste::leerEstadoHub();
+    const auto ses = hubNow.find("sesion");
+    return ses == hubNow.end() || ses->second.empty() || ses->second == "ninguna" || ses->second == "full3d";
+  };
   if (desktopDebugColumn && prefs::desktopDepthVisible(hub, ov.connector())) {
     st.depuracion = true;
     st.pestana = 0;
@@ -986,7 +992,12 @@ int cmdAjustes(int argc, char **argv) {
   /* (3.0.58) and as the user chose in the title bar's pill, over the desktop, a game or a video alike; never with the controller (Rodolfo:
      «pero no cuando se use con el mando»): opened by it, or once it takes over, the full card (panel_window.h) */
   (void)haySesion;
-  panelwindow::Mode winMode{st.marco && !effectsPage, entornoOdyssey("ODYSSEYVK_PANEL_VENTANA") != nullptr || panelInWindow(), false, fromPad};
+  /* (3.0.58) the mode is this monitor's (Rodolfo: per monitor, as the window's place and size); the key as the overlay keeps the window by */
+  const std::string modeKey = [&] {
+    const std::string on = ov.connector(), key = pantallas::keyOf(on);
+    return key.empty() ? (on.empty() ? std::string("default") : on) : key;
+  }();
+  panelwindow::Mode winMode{st.marco && !effectsPage, entornoOdyssey("ODYSSEYVK_PANEL_VENTANA") != nullptr || panelInWindow(modeKey), false, fromPad};
   st.windowCan = winMode.allowed;
   st.marcoVentana = panelwindow::inWindow(winMode);
   /* and the panel's accent, KDE's highlight colour */
@@ -1014,8 +1025,6 @@ int cmdAjustes(int argc, char **argv) {
   /* (2.2) the hint inviting to try Full 3D mode (full3d_hint.h), on the desktop too: it waits for the MAKO FG offer, if that one is up */
   bool full3dHintDue = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && full3dhint::due();
   bool full3dHintMarked = false;
-  st.errorTabHint = st.marco && bugtabhint::due();   /* (3.0.14) */
-  bool errorTabHintMarked = false;
   long makoAsked = 0;        /* when its button started the installation */
   double sessionLooked = -10.0;   /* (2.0) when the session was last looked at, and whether one wants the camera (Full 3D mode too) */
   bool viewerComing = false;
@@ -2650,6 +2659,11 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
     for (bool primero = true; (primero && g.tipo == (int)Hud::HitPanelFijar) || tomaGolpe(g); primero = false) {
+      /* (3.0.58) «Vista de depuración», the first row of «Pantalla y 3D» (the old 3D page's): the debug view, on the desktop its depth view */
+      if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "debug_view") {
+        if (!g.soltado) continue;
+        g.tipo = (int)Hud::HitPanelDebugView;
+      }
       /* a click on the veil, outside the panel: the panel closes and the game gets control back */
       if (g.tipo == Overlay::kClicFuera) {
         std::printf("[ajustes] clic fuera del panel: se cierra y el juego recupera el control\n");
@@ -2954,7 +2968,7 @@ int cmdAjustes(int argc, char **argv) {
       } else if (g.tipo == (int)Hud::HitPanelWindowMode) {   /* (3.0.58) the panel in a window, or over the whole screen */
         const bool window = g.sub == 0;
         winMode = panelwindow::choose(winMode, window);
-        if (st.windowCan && window != panelInWindow()) setPanelInWindow(window);
+        if (st.windowCan && window != panelInWindow(modeKey)) setPanelInWindow(modeKey, window);   /* the mouse's choice; the controller never writes it */
         if (panelwindow::inWindow(winMode) != st.marcoVentana) {
           st.marcoVentana = panelwindow::inWindow(winMode);
           ov.dirty();
@@ -3184,13 +3198,16 @@ int cmdAjustes(int argc, char **argv) {
           rellenar();
           repintar = true;
         }
-      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "desktop-depth-preview") {
+      } else if ((g.tipo == (int)Hud::HitPanelDebugView && desktopSessionNow()) ||
+                 (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "desktop-depth-preview")) {
+        /* (3.0.58) also the 3D page's «Vista de depuración», on the desktop (flat or Full 3D) */
         if (!g.soltado) continue;
+        const bool fromRow = g.tipo == (int)Hud::HitPanelItem;
         /* The desktop's depth view is drawn beneath this layer, by the service or by the Full 3D viewer. The panel steps
            aside into its column on the left, as with a video's, and unticking brings the whole menu back. (Closing the
            panel here left the view with no way back to the menu.) The order names the state, not a toggle: the hub
            file and the viewer's state take up to a second to follow */
-        const bool show = desktopDebugColumn ? !st.depuracion : !st.items[(size_t)g.item].valor;
+        const bool show = desktopDebugColumn ? !st.depuracion : fromRow ? !st.items[(size_t)g.item].valor : !prefs::desktopDepthVisible(ajuste::leerEstadoHub(), ov.connector());
         /* A service or a viewer still running from before this version (a package updated without restarting them) only
            knows the toggle: they are told apart by the image blend, which only the new ones publish */
         const auto hubNow = ajuste::leerEstadoHub();
@@ -3203,7 +3220,7 @@ int cmdAjustes(int argc, char **argv) {
         std::string error;
         if (ajuste::escribir({}, {}, {{"depth_comparison", (!namesState ? "panel:" : show ? "show:" : "hide:") + ov.connector()}}, &error)) {
           desktopDebugAt = reloj();
-          st.items[(size_t)g.item].valor = show;
+          if (fromRow) st.items[(size_t)g.item].valor = show;
           if (desktopDebugColumn) {
             st.depuracion = show;
             st.desplegado = -1;
@@ -3221,7 +3238,8 @@ int cmdAjustes(int argc, char **argv) {
           st.pie = idioma::trf("no se pudo guardar: {}", {error});
         }
         repintar = true;
-      } else if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "depuracion") {
+      } else if (g.tipo == (int)Hud::HitPanelDebugView ||
+                 (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "depuracion")) {
         /* (v1.16) the debug view: the viewer shows its depth map (the order `ver_profundidad`, what Ctrl+Shift+9 does) and
            the panel leaves only the two network lists in a column on the left, without a veil and with the keyboard on
            demand, to try them with the video in sight. Removed, everything comes back */
@@ -3508,13 +3526,6 @@ int cmdAjustes(int argc, char **argv) {
       st.full3dHint = true;
       repintar = true;
     }
-    /* (3.0.14) the tucked bug report button's line: seen = painted, then noted and not shown again (it fades by itself) */
-    if (st.errorTabHint && !errorTabHintMarked && ov.hud().errorTabHintShown()) {
-      errorTabHintMarked = true;
-      bugtabhint::markShown();
-      std::printf("[ajustes] bug report tab hint shown; noted in %s\n", bugtabhint::markPath().c_str());
-      std::fflush(stdout);
-    }
     if (st.full3dHint && !full3dHintMarked && ov.hud().full3dHintShown()) {
       full3dHintMarked = true;
       full3dhint::markShown();
@@ -3562,7 +3573,7 @@ int cmdAjustes(int argc, char **argv) {
     }
     /* The desktop's depth view also opens and closes outside the panel (B on the controller, Ctrl+Shift+9, a game taking
        the screen): the column follows it. After a click here the published state needs a moment to catch up */
-    if (st.onDesktop && (st.pestana == 0 || st.depuracion) && reloj() - desktopDebugLooked >= 0.5 &&
+    if (st.onDesktop && (st.pestana == pinnedtabs::kSectionTab + settingssections::Display || st.depuracion) && reloj() - desktopDebugLooked >= 0.5 &&
         reloj() - desktopDebugAt >= 2.5) {
       desktopDebugLooked = reloj();
       const auto row = std::find(ids.begin(), ids.end(), "desktop-depth-preview");

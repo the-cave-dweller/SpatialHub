@@ -1,9 +1,9 @@
 /* pinned_tabs.h — (3.0.58) the tab row, chosen by each user. Rodolfo: pinned tabs managed as independent menus, and with that no element
    repeated across menus: a pinned section is the same section, not a copy.
 
-   A tab is a key: the hub's own pages ("3d", "juegos", "integraciones", "efectos", "fondos"), Ajustes ("ajustes", always there and never
+   A tab is a key: the hub's own pages ("juegos", "integraciones", "efectos", "fondos"), Ajustes ("ajustes", always there and never
    taken out) and each of Ajustes' own sections ("ajustes:display", "ajustes:smoothness"…). The list is the row, in its order. Factory:
-   3D (only with a lens monitor), Juegos, Integraciones and Ajustes, in the order the user had left the old tabs in. Saved per user in
+   «3D» (Pantalla y 3D, only with a lens monitor), Juegos, Integraciones and Ajustes, in the order the user had left the old tabs in. Saved per user in
    ~/.config/spatialhub/pestanas-fijadas (util.cpp). Header-only and pure; tools/test_pinned_tabs.cpp */
 #pragma once
 
@@ -19,9 +19,15 @@ constexpr int kMost = 9;              /* never more in the row: past it, a tile 
 constexpr int kSectionTab = 64;       /* an Ajustes section's tab number: kSectionTab + its settingssections::Section */
 constexpr const char *kSettings = "ajustes";
 
+/* (3.0.58) the 3D page is Ajustes' «Pantalla y 3D» now (Rodolfo: «integra 3D a la de Pantalla y 3D»): its old key, saved in rows from
+   before, is that section's */
+inline constexpr const char *kDisplayKey = "ajustes:display";
+inline std::string current(const std::string &key) { return key == "3d" ? std::string(kDisplayKey) : key; }
+
 /* the hub's tab number for a key; -1 unknown */
-inline int tabOf(const std::string &key) {
-  static const char *const own[] = {"3d", "juegos", "integraciones", "ajustes", "", "efectos", "fondos"};
+inline int tabOf(const std::string &keyAsSaved) {
+  static const char *const own[] = {"", "juegos", "integraciones", "ajustes", "", "efectos", "fondos"};
+  const std::string key = current(keyAsSaved);
   for (int i = 0; i < 7; i++)
     if (*own[i] && key == own[i]) return i;
   if (key.rfind("ajustes:", 0) == 0) {
@@ -32,7 +38,7 @@ inline int tabOf(const std::string &key) {
 }
 /* and back */
 inline std::string keyOf(int tab) {
-  static const char *const own[] = {"3d", "juegos", "integraciones", "ajustes", "", "efectos", "fondos"};
+  static const char *const own[] = {kDisplayKey, "juegos", "integraciones", "ajustes", "", "efectos", "fondos"};   /* 0, the old 3D page */
   if (tab >= 0 && tab < 7) return own[tab];
   if (tab >= kSectionTab && tab < kSectionTab + settingssections::kCount && settingssections::ownPage(tab - kSectionTab))
     return std::string("ajustes:") + settingssections::info(tab - kSectionTab).key;
@@ -42,8 +48,10 @@ inline std::string keyOf(int tab) {
 /* a list as it may be: known keys, each once, Ajustes in it */
 inline std::vector<std::string> normal(const std::vector<std::string> &v) {
   std::vector<std::string> out;
-  for (const std::string &k : v)
+  for (const std::string &saved : v) {
+    const std::string k = current(saved);
     if (tabOf(k) >= 0 && std::find(out.begin(), out.end(), k) == out.end() && (int)out.size() < kMost) out.push_back(k);
+  }
   if (std::find(out.begin(), out.end(), kSettings) == out.end()) {
     if ((int)out.size() >= kMost) out.pop_back();
     out.push_back(kSettings);
@@ -56,11 +64,13 @@ inline std::vector<std::string> normal(const std::vector<std::string> &v) {
    lugar visible»: in the row from the factory, and out of it they go to the title bar (vkui.cpp), never only to Categorías */
 inline std::vector<std::string> defaults(bool lens, const std::vector<std::string> &oldOrder = {}) {
   std::vector<std::string> base;
-  if (lens) base.push_back("3d");
+  if (lens) base.push_back(kDisplayKey);   /* (3.0.58) «3D»: Ajustes' «Pantalla y 3D», pinned */
   for (const char *k : {"juegos", "integraciones", "fondos", "efectos"}) base.push_back(k);
   std::vector<std::string> out;
-  for (const std::string &k : oldOrder)
+  for (const std::string &saved : oldOrder) {
+    const std::string k = current(saved);
     if (std::find(base.begin(), base.end(), k) != base.end() && std::find(out.begin(), out.end(), k) == out.end()) out.push_back(k);
+  }
   for (const std::string &k : base)
     if (std::find(out.begin(), out.end(), k) == out.end()) out.push_back(k);
   out.push_back(kSettings);

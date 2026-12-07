@@ -116,10 +116,9 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
   user cannot tell what A will press. [vkui.cpp](../src/vkui.cpp)
 - **Back unwinds one level**: the open menu, then the page, then the tab or pill that opened it,
   restoring focus and scroll where possible. *Why:* B must never throw the user out of a deep page.
-- **One-time hints stop by themselves.** The bug report tab hint shows once (a mark in the state
-  folder); the controller wheel's pulse shows on the first 3 game starts, and Ajustes › Interfaz
-  turns it back on. Any controller input dismisses the pulse. *Why:* a reminder, not a habit.
-  [bug_tab_hint.h](../src/bug_tab_hint.h) · [wheel_pulse.h](../src/wheel_pulse.h)
+- **One-time hints stop by themselves.** The controller wheel's pulse shows on the first 3 game
+  starts, and Ajustes › Interfaz turns it back on. Any controller input dismisses the pulse.
+  *Why:* a reminder, not a habit. [wheel_pulse.h](../src/wheel_pulse.h)
 - **Notices and badges** say what needs attention where the user will look: a line at the top of
   Ajustes, a badge on the section or card, and the action button beside it. *Why:* updates and
   pending work should be found without hunting.

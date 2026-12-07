@@ -345,6 +345,7 @@ struct Overlay::Impl {
   bool warpPending = false;   /* (v1.59) */
   bool bigShown = true;
   int styleShown = 1;   /* (2.0) the hub's or the controller's (Overlay::cursorStyle) */
+  std::string cursorLogged;   /* (3.0.58) the last shape said in the log */
   bool cursorOculto = false, pointerIn = false, colourSet = false, pulsePending = false;
   float colour[3] = {0.40f, 0.72f, 1.0f}, colourShown[3] = {-1.0f, -1.0f, -1.0f};
   double pulseFrom = -1.0, cursorAt = -1.0;
@@ -911,8 +912,13 @@ struct Overlay::Impl {
     double sc = elegido && elegido->anchoLog > 0 && elegido->anchoFis > 0 ? (double)elegido->anchoFis / elegido->anchoLog : escala;
     if (elegido && (elegido->transformacion & 1u) && elegido->altoLog > 0) sc = (double)elegido->anchoFis / elegido->altoLog;
     sc = std::max(1.0, std::min(4.0, sc));
-    const cursor3d::Image im = effectiveCursorStyle() == 2 ? cursor3d::drawDot(cursor3d::sizeFor(tall), rgb, (float)pulse)
-                                                         : cursor3d::draw(cursor3d::sizeFor(tall), rgb, (float)pulse);
+    /* (3.0.58) the controller's pointer over an edge that resizes (or the scroll bar, the interface's width): the same double arrow as the
+       mouse's theme cursor there (panel_window.h arrowFor), drawn in its style */
+    const int arrow = panelwindow::arrowForName(cursorName());
+    const int style = effectiveCursorStyle();
+    const cursor3d::Image im = arrow != panelwindow::NoArrow ? cursor3d::drawResize(cursor3d::sizeFor(tall), rgb, arrow, style != 2)
+                               : style == 2 ? cursor3d::drawDot(cursor3d::sizeFor(tall), rgb, (float)pulse)
+                                            : cursor3d::draw(cursor3d::sizeFor(tall), rgb, (float)pulse);
     Bloque *b = nullptr;
     for (Bloque *k : cursorBlocks)
       if (k->libre && k->ancho == im.w && k->alto == im.h) b = k;
@@ -989,7 +995,18 @@ struct Overlay::Impl {
       return;
     }
     styleShown = effectiveCursorStyle(), bigShown = styleShown != 0;
-    if ((!forma || styleShown == 2) && bigShown && putJewel(serial)) return;
+    {   /* (3.0.58) each change of shape in the log: which cursor the pointer was given, the theme's or the drawn one */
+      const std::string now = std::string(forma ? forma : "default") + "/" + std::to_string(styleShown);
+      if (now != cursorLogged) {
+        cursorLogged = now;
+        std::printf("[cursor] %s (%s)\n", forma ? forma : "default",
+                    styleShown != 0 && panelwindow::arrowForName(forma) != panelwindow::NoArrow ? (styleShown == 2 ? "the controller's, drawn as a resize arrow" : "the hub's, drawn as a resize arrow")
+                    : styleShown == 2 ? "the controller's dot" : forma ? "the theme's" : styleShown == 1 ? "the hub's" : "the theme's");
+        std::fflush(stdout);
+      }
+    }
+    /* (3.0.58) the hub's own cursors (the jewel and the controller's dot) on an edge that resizes: their own double arrow, in their style */
+    if ((!forma || styleShown == 2 || panelwindow::arrowForName(forma) != panelwindow::NoArrow) && bigShown && putJewel(serial)) return;
 #ifdef HAVE_FRACTIONAL_SCALE
     if (cursorViewport) wp_viewport_set_destination(cursorViewport, -1, -1);
 #endif
@@ -2381,7 +2398,7 @@ struct Overlay::Impl {
       tilePressed = sub, tileX = ratonX;
       return;
     }
-    if (h == Hud::HitPanelEdge || h == Hud::HitPanelBack || h == Hud::HitPanelPage) {   /* (v1.76, v1.77; 2.2 the pages' buttons) */
+    if (h == Hud::HitPanelEdge || h == Hud::HitPanelBack || h == Hud::HitPanelPage || h == Hud::HitPanelDebugView) {   /* (v1.76, v1.77; 2.2 the pages' buttons; 3.0.58 the 3D page's debug view) */
       golpes.push_back({(int)h, -1, sub, 0.0f, true});
       sucio = true;
       return;

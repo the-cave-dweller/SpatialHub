@@ -175,8 +175,8 @@ int tabsSide();
 void setTabsSide(int side);
 /* (3.0.58) the panel in a window (true) or as the full card, as the user chose in the title bar's pill (panel_window.h: never a window
    with the controller); and where the window was on each monitor (by its EDID key), as fractions of that screen */
-bool panelInWindow();
-void setPanelInWindow(bool window);
+bool panelInWindow(const std::string &monitor);   /* (3.0.58) the pill's choice, per monitor (its EDID key) */
+void setPanelInWindow(const std::string &monitor, bool window);
 namespace panelwindow {
 struct Kept;
 }

@@ -395,10 +395,7 @@ public:
     /* (2.2) the one-time hint inviting to try it (full3d_hint.h): an arrow at the first 3D monitor's chip and a small card under
        it, while Full 3D can be used and is off. HitFull3dHint = a click on the card, which closes it */
     bool full3dHint = false;
-    /* (3.0.14) the bug report button tucked into the bottom edge has not been pointed out yet: the first time it tucks, a line beside
-       its tab says where it went (bug_tab_hint.h) */
-    bool errorTabHint = false;
-    /* (v1.18) «Portar el 3D de este monitor», next to «Informar de un error»: it comes out with a 3D monitor not supported
+    /* (v1.18) «Portar el 3D de este monitor», next to «Informar de un error» (3.0.58: both icons in the title bar): it comes out with a 3D monitor not supported
        yet connected (puerto3d.h); armed, it asks for the second click */
     bool puerto3d = false, puerto3dArmado = false;
     std::vector<Tesela> teselas;
@@ -857,6 +854,7 @@ public:
     HitPanelRaya,         /* (v1.23) la raya de una vista previa: se arrastra */
     HitPanelBack,         /* (v1.77) the way back to Juegos, before the card's title */
     HitPanelPage,         /* (2.2) a button beside a tab's title that opens Efectos or Fondos: `sub` = its place in State::pageButtons */
+    HitPanelDebugView,    /* (3.0.58) «Vista de depuración» at the right of the 3D page's title */
     HitPanelWidth,        /* (v1.79) an edge of the interface, to make it wider or narrower: `sub` = 0 left, 1 right */
     HitPanelTabMoved,     /* (v1.86) a tab was let go in another place: `item` = its number, `sub` = the place among those seen */
     HitPanelTileMoved,    /* (v1.79) an option was let go in another place: `item` = which one, `sub` = where */
@@ -1481,21 +1479,12 @@ private:
   float panelScrollTope_ = 0.0f;
   Rect panelWinMode_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.0.58) the pill's halves */
   Rect winModeBox_{-10.0f, -10.0f, 0.0f, 0.0f};
-  Rect titlePages_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.0.58) Efectos and Fondos out of the row, in the title bar */   /* and the whole pill, last frame's: whether the mouse is on it */
+  Rect titlePages_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.0.58) Efectos and Fondos out of the row: chips at its end */   /* and the whole pill, last frame's: whether the mouse is on it */
   std::vector<Rect> panelUnpin_;        /* (3.0.58) each pinned tab's ✕, while the mouse is on it */
   int unpinHov_ = -1;
   std::vector<Rect> panelPinPestana_;   /* (v1.18) el pin de cada pestana (solo el de la de entrada y el de la que tiene el raton) */
   int pinPestanaHov_ = -1;
-  Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error», at the bottom left of the frame */
-  /* (3.0.14) with the interface over it, the button is a tab on the bottom edge; opened, its pill goes over the options at the end
-     (`errorOverlay_`, with the scale, how open and its labels) */
-  bool errorTucked_ = false;
-  float errorOpen_ = 0.0f, errorS_ = 1.0f;
-  Rect errorOverlay_{-10.0f, -10.0f, 0.0f, 0.0f}, errorPort_{-10.0f, -10.0f, 0.0f, 0.0f};
-  std::string errorPillText_, errorPortText_;
-  Rect errorHintBox_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (3.0.14) the one-time line beside the tab, its text and how faded */
-  std::string errorHintText_, errorHintPad_;
-  float errorHintAlpha_ = 0.0f;
+  Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error»; (3.0.58) an icon in the title bar */
   Rect panelFull3d_{0.0f, 0.0f, 0.0f, 0.0f};      /* (2.0) Full 3D mode's switch, under the 3D monitor's chip while it is pointed at */
   Rect panel2d_{0.0f, 0.0f, 0.0f, 0.0f};          /* (3.0.58) and the 2D mode's, under it (or alone, on a lens monitor in 2D) */
   Rect full3dDrop_{0.0f, 0.0f, 0.0f, 0.0f};       /* (2.0) the same, to draw it over everything at the end; and the scale it had */
@@ -1515,15 +1504,15 @@ public:
     *x = fpsBoxPainted_.x * sc_, *y = fpsBoxPainted_.y * sc_, *w = fpsBoxPainted_.w * sc_, *h = fpsBoxPainted_.h * sc_;
     return true;
   }
-  bool forceErrorOpen_ = false;   /* (3.0.14) `ctl hud` (ODYSSEYVK_HUD_ERROR_OPEN=1): the tucked bug report button, opened */
-  bool errorTucked() const { return errorTucked_; }
-  bool forceErrorHint_ = false;   /* (3.0.14) `ctl hud` (ODYSSEYVK_HUD_ERROR_HINT=1): the one-time hint, held */
-  bool errorTabHintShown() const { return errorHintBox_.w > 0.0f; }
 private:
   std::vector<Rect> panelPantallas_;              /* (v1.18) the screens of the top bar */
   Rect panelPuerto_{-10.0f, -10.0f, 0.0f, 0.0f};  /* (v1.18) «Portar el 3D de este monitor» */
   Rect panelEspera_{-10.0f, -10.0f, 0.0f, 0.0f}, panelEsperaFlecha_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.0.58) the covers' wait, and its down and up arrows */
   Rect icoTemporizador_;   /* (3.0.58) its icon: a stopwatch */
+  Rect icoBug_;   /* (3.0.58) «Informar de un error», in the title bar */
+  Rect icoResize_[4];   /* (3.0.58) the controller's pointer on the window's edges: ↔ ↕ ⤡ ⤢ (panelwindow::Arrow - 1) */
+  Rect panelDebugView_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (3.0.58) «Vista de depuración», at the right of the 3D page's title */
+  int litEdges_ = 0;   /* (3.0.58) the window's edges last lit under the pointer (panel_window.h Edge), while their light fades */
   Rect panelCopiar_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.14) the footer's Copiar button (Juegos tab) */
   Rect panelLogo_;   /* the logo and the name: the first tab (experimental branch) */
   Rect panelEsquina_; /* the corner to resize */

@@ -11813,6 +11813,7 @@ static void fillTrace(const char *what) {
   std::fprintf(stderr, "[fill] %-22s %7.1f ms\n", what, std::chrono::duration<double, std::milli>(now - last).count());
   last = now;
 }
+static void threeDRows(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids);
 static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   const Actualizacion act = estadoActualizacion();   /* what llenarFilas read: a file, read again */
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
@@ -11824,6 +11825,16 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   /* (3.0.44) only the rows of what is in sight: the home of tiles needs none of these (Rodolfo: «settings tab now delays to open»;
      with Complementos built, a fill took 260–340 ms, and Ajustes fills again every second). (3.0.56) Its list carries every section */
   const bool homeOnly = g_settingsSection.empty() && g_onlySection < 0;
+  /* (3.0.58) the old 3D page heads «Pantalla y 3D» (Rodolfo: «integra 3D a la de Pantalla y 3D, pon la última al fondo»): its rows first,
+     with «Vista de depuración» at their top, and the section's own after them. One 3D place: its tab («3D») is this section pinned */
+  if (!homeOnly && !st.sin3D) {
+    markSection(st, settingssections::Display);
+    Hud::ItemPanel dbg;
+    dbg.tipo = Hud::ItemPanel::Boton, dbg.rotulo = idioma::tr("Vista de depuración"), dbg.valorTexto = idioma::tr("Abrir"), dbg.valor = true;
+    dbg.nota = idioma::tr("El mapa de profundidad en vivo, junto a las redes; en el escritorio, su vista de profundidad.");
+    pon(dbg, "debug_view");
+    threeDRows(st, v, juegos, ids);
+  }
   if (!homeOnly) filasRendimiento(st, v, ids);
   fillTrace("cards (nvidia-smi)");
   /* (v1.18) Rodolfo: «quita del modo 2d los ajustes 3d». On a screen without 3D those only valid for the 3D do not come
@@ -13121,7 +13132,6 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
       st.items.push_back(std::move(t));
       ids.push_back(std::string("ajustes:tab:") + key);
     };
-    if (!st.sin3D) pageTile("3d", 0, idioma::tr("3D"));
     pageTile("juegos", 1, idioma::tr("Juegos"));
     if (st.pestanas.size() > 6 && !st.pestanas[6].empty()) pageTile("fondos", 6, idioma::tr("Fondos"));
     fillTrace("tiles");
@@ -13356,6 +13366,7 @@ static hubpages::Registry<HubCtx> &hubPages() {
     using P = hubpages::Page<HubCtx>;
     auto title = [](const char *t) { return [t](const HubCtx &) { return std::string(idioma::tr(t)); }; };
     /* 0: the main one, which the logo and the program's name open (no title of its own) */
+    /* (3.0.58) no longer a tab of its own: its rows head Ajustes' «Pantalla y 3D», whose tab says «3D» */
     r.add(P{0, panellayout::tabName(0), [](const HubCtx &) { return std::string(); },
             [](const HubCtx &c) { return idioma::trf("Relieve x{}", {conDecimal(c.v.relieve, 2)}); }, nullptr,
             [](HubCtx &c) { threeDRows(c.st, c.v, c.juegos, c.ids); }, ""});
@@ -13416,7 +13427,9 @@ static hubpages::Registry<HubCtx> &hubPages() {
     for (int sec = 0; sec < S::kCount; sec++)
       if (S::ownPage(sec))
         r.add(P{pinnedtabs::kSectionTab + sec, std::string("ajustes:") + S::info(sec).key,
-                [sec](const HubCtx &c) { return std::string(idioma::tr(sec == S::Display && c.st.sin3D ? "Pantalla" : S::info(sec).name)); }, nullptr, nullptr,
+                [sec](const HubCtx &c) {
+                  return std::string(idioma::tr(sec != S::Display ? S::info(sec).name : c.st.sin3D ? "Pantalla" : "3D"));   /* (3.0.58) the old 3D tab */
+                }, nullptr, nullptr,
                 [sec](HubCtx &c) {
                   g_onlySection = sec;
                   settingsRows(c.st, c.v, c.juegos, c.ids);
@@ -13466,6 +13479,12 @@ static void pluginPages(const Hud::State &st) {
 
 static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   pluginPages(st);
+  /* (3.0.58) the old 3D tab (0), asked for by a link, `--tab 0` or the place the panel opens on, is «Pantalla y 3D»: its tab when pinned,
+     else that section in Ajustes */
+  if (st.pestana == 0) {
+    if (pinnedtabs::pinned(pinnedNow(st), pinnedtabs::kDisplayKey)) st.pestana = pinnedtabs::kSectionTab + S::Display;
+    else st.pestana = 3, g_settingsSection = S::info(S::Display).key;
+  }
   st.reportPage = st.pestana == 3 && g_informe;   /* (3.0.56) the report's page: its own way back, over Ajustes' list */
   st.pieParametro.clear(), st.pieInterruptor = false;   /* (v1.14) the footer's Steam parameter: only in the Juegos tab */
   st.pieEsperaOn = false;   /* (3.0.58) and the covers' wait */

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "cursor3d.h"
 #include "panel_window.h"
 #include "pinned_tabs.h"
 
@@ -60,6 +61,49 @@ int main() {
   check(!std::strcmp(W::cursorFor(W::Left), "w-resize") && !std::strcmp(W::cursorFor(W::Top | W::Right), "ne-resize") &&
             !std::strcmp(W::cursorFor(W::Bottom | W::Right), "se-resize") && W::cursorFor(W::None) == nullptr,
         "each edge its cursor");
+  // (3.0.58) the same zones for both pointers: the mouse's theme cursor and the arrow SpatialHub draws for the controller's
+  {
+    struct Zone {
+      float x, y;
+      int edges;
+      const char *cursor;
+      W::Arrow arrow;
+    } zones[] = {{102, 400, W::Left, "w-resize", W::ArrowWE},           {898, 400, W::Right, "e-resize", W::ArrowWE},
+                 {500, 102, W::Top, "n-resize", W::ArrowNS},            {500, 698, W::Bottom, "s-resize", W::ArrowNS},
+                 {102, 110, W::Top | W::Left, "nw-resize", W::ArrowNWSE}, {890, 698, W::Bottom | W::Right, "se-resize", W::ArrowNWSE},
+                 {898, 112, W::Top | W::Right, "ne-resize", W::ArrowNESW}, {104, 690, W::Bottom | W::Left, "sw-resize", W::ArrowNESW}};
+    bool all = true;
+    for (const Zone &z : zones) {
+      const int e = W::edgesAt(w, z.x, z.y);
+      const char *c = W::cursorFor(e);
+      const bool ok = e == z.edges && c && !std::strcmp(c, z.cursor) && W::arrowFor(e) == z.arrow && W::arrowForName(c) == z.arrow;
+      if (!ok) std::printf("     zone %.0f,%.0f: edges %d, cursor %s, arrow %d\n", (double)z.x, (double)z.y, e, c ? c : "-", (int)W::arrowFor(e));
+      all = all && ok;
+    }
+    check(all, "the 8 zones: the mouse's cursor and the controller's drawn arrow agree");
+    check(W::arrowFor(W::None) == W::NoArrow && W::arrowForName(nullptr) == W::NoArrow && W::arrowForName("grabbing") == W::NoArrow,
+          "no zone: the usual pointer for both");
+    check(W::arrowForName("ew-resize") == W::ArrowWE && W::arrowForName("ns-resize") == W::ArrowNS, "the width's and the scroll bar's cursors too");
+    check(W::edgesAt(w, 100.0f + W::kGrip - 1.0f, 400.0f) == W::Left && W::edgesAt(w, 100.0f + W::kGrip + 1.0f, 400.0f) == W::None,
+          "the grab band: kGrip wide inside the edge");
+    check(W::edgesAt(w, 100.0f - W::kGrip + 1.0f, 400.0f) == W::Left, "and as far just outside it");
+    // the drawn arrows: one image per axis, the point in the middle, each one the shape of its axis
+    const float rgb[3] = {0.3f, 0.6f, 1.0f};
+    auto alphaAt = [](const cursor3d::Image &im, int dx, int dy) { return im.bgra[((size_t)(im.hotY + dy) * (size_t)im.w + (size_t)(im.hotX + dx)) * 4 + 3]; };
+    bool shapes = true;
+    for (int a = W::ArrowWE; a <= W::ArrowNESW; a++) {
+      const cursor3d::Image im = cursor3d::drawResize(72, rgb, a);
+      const int r = (int)(72 * 0.30f) - 3;   /* just inside a tip */
+      const int ux = a == W::ArrowNS ? 0 : 1, uy = a == W::ArrowWE ? 0 : a == W::ArrowNESW ? -1 : 1;
+      const int fx = a == W::ArrowWE || a == W::ArrowNS ? r : (int)(r * 0.7071f), fy = fx;
+      const bool along = alphaAt(im, ux * fx, uy * fy) > 200 && alphaAt(im, -ux * fx, -uy * fy) > 200;
+      const bool across = alphaAt(im, -uy * fx, ux * fy) < 140;   /* across the axis, as far: shadow at most */
+      const bool middle = im.w > 0 && im.hotX == im.w / 2 && im.hotY == im.h / 2 && alphaAt(im, 0, 0) > 240;
+      if (!(along && across && middle)) std::printf("     arrow %d: along %d across %d middle %d\n", a, along, across, middle);
+      shapes = shapes && along && across && middle;
+    }
+    check(shapes, "the controller's arrows: both tips along their axis, nothing across it, the point in the middle");
+  }
 
   // ---- resizing ----
   W::Box r = W::resized(w, W::Left, -50.0f, 0.0f, sw, sh);
@@ -89,6 +133,25 @@ int main() {
   check(near(bigger.x, 450.0f) && near(bigger.w, 1800.0f), "another resolution: the same part of the screen");
   check(W::parse("400 120 1197 672\n").empty(), "the old line of four numbers: ignored");
   check(W::parse("KEY nan 0 0.5 0.5\nKEY2 0.1 0.1 0 0.5\n").empty(), "nonsense: ignored");
+
+  // ---- (3.0.58) the mode, per monitor (Rodolfo: as the window's place and size) ----
+  {
+    auto modes = W::parseModes("ventana\n");   // the old file: one word for every monitor
+    check(W::modeFor(modes, "SAM-G90XF") && W::modeFor(modes, "CRT-75"), "the old global window: every monitor's default");
+    modes["CRT-75"] = false;   // the pill on the CRT: the full card there
+    const auto again = W::parseModes(W::formatModes(modes));
+    check(!W::modeFor(again, "CRT-75") && W::modeFor(again, "SAM-G90XF") && again.count(W::kAnyMonitor) == 1,
+          "one monitor's choice kept; the others keep the old default, written and read back");
+    auto fresh = W::parseModes("");
+    check(!W::modeFor(fresh, "SAM-G90XF"), "nothing saved: the full card");
+    fresh["SAM-G90XF"] = true;
+    const auto f2 = W::parseModes(W::formatModes(fresh));
+    check(W::modeFor(f2, "SAM-G90XF") && !W::modeFor(f2, "CRT-75"), "a window on one monitor only");
+    check(W::parseModes("bad line here\nX\nSAM ventana extra\n").size() == 1, "lines that are not a monitor and its mode are skipped");
+    // the controller wins on opening, and does not change what is saved: the mode is chosen only by the pill
+    W::Mode pad{true, W::modeFor(f2, "SAM-G90XF"), false, true};
+    check(!W::inWindow(pad) && pad.chosen, "opened by the controller on a window monitor: the full card, the saved window untouched");
+  }
 
   // ---- when it is a window (Rodolfo: over games and videos too, never with the controller) ----
   W::Mode m{true, true, false, false};
@@ -152,7 +215,7 @@ int main() {
   check(P::drop(P::Drag::Tile, top, "ajustes:offload", row) == P::Drop::Pin, "a tile onto the row: pinned");
   check(P::drop(P::Drag::Tile, top, "juegos", row) == P::Drop::None, "a tile already in the row: nothing");
   V many = row;
-  for (const char *k : {"ajustes:display", "ajustes:smoothness", "ajustes:offload"}) P::toggle(many, k);
+  for (const char *k : {"ajustes:smoke", "ajustes:smoothness", "ajustes:offload"}) P::toggle(many, k);
   check(P::drop(P::Drag::Tile, top, "ajustes:camera", many) == P::Drop::Full, "a tile onto a full row: refused, with the reason");
   top.y = 600.0f;
   check(P::drop(P::Drag::Tile, top, "ajustes:offload", row) == P::Drop::None, "a tile let go away from the row: nothing");

@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <sstream>
 #include <string>
@@ -25,8 +26,9 @@ constexpr float kLeastW = 640.0f, kLeastH = 440.0f;
 constexpr float kFirstW = 0.62f, kFirstH = 0.78f;
 /* what has to stay on the screen while it is moved: this much of the title bar, so it can always be taken back */
 constexpr float kKeepW = 160.0f, kKeepH = 48.0f;
-/* the band along each edge that resizes, inside the window, and the corner's square */
-constexpr float kGrip = 7.0f, kCorner = 18.0f;
+/* the band along each edge that resizes, inside the window, and the corner's square. (3.0.58) A little wider than a border, so the edge
+   is easy to take (Rodolfo: «que haya ícono al borde para la redimensión en todas las direcciones») */
+constexpr float kGrip = 9.0f, kCorner = 22.0f;
 
 inline Box least(float screenW, float screenH) { return {0.0f, 0.0f, std::min(kLeastW, screenW), std::min(kLeastH, screenH)}; }
 
@@ -85,6 +87,35 @@ inline const char *cursorFor(int e) {
   }
 }
 
+/* the same arrows for the pointer SpatialHub draws itself (the controller's, `cursor_3d = mando` or the controller leading the desktop):
+   the axis of the double arrow cursor3d::drawResize paints. The mouse's theme cursor (cursorFor) and this one always agree */
+enum Arrow { NoArrow = 0, ArrowWE, ArrowNS, ArrowNWSE, ArrowNESW };
+inline Arrow arrowFor(int e) {
+  switch (e) {
+    case Left:
+    case Right: return ArrowWE;
+    case Top:
+    case Bottom: return ArrowNS;
+    case Top | Left:
+    case Bottom | Right: return ArrowNWSE;
+    case Top | Right:
+    case Bottom | Left: return ArrowNESW;
+    default: return NoArrow;
+  }
+}
+/* and the arrow of a theme cursor's name (the ones the panel uses: its edges, the scroll bar's, the interface's width) */
+inline Arrow arrowForName(const char *name) {
+  if (!name) return NoArrow;
+  static const struct {
+    const char *name;
+    Arrow arrow;
+  } kNames[] = {{"w-resize", ArrowWE},     {"e-resize", ArrowWE},     {"ew-resize", ArrowWE},    {"n-resize", ArrowNS},   {"s-resize", ArrowNS},
+                {"ns-resize", ArrowNS},    {"nw-resize", ArrowNWSE},  {"se-resize", ArrowNWSE},  {"ne-resize", ArrowNESW}, {"sw-resize", ArrowNESW}};
+  for (const auto &n : kNames)
+    if (!std::strcmp(n.name, name)) return n.arrow;
+  return NoArrow;
+}
+
 /* `from` taken by edges `e` and pulled (dx, dy): the opposite edges stay where they were, the size never under the least, and the window
    never past the screen's edges on the sides being pulled */
 inline Box resized(const Box &from, int e, float dx, float dy, float screenW, float screenH) {
@@ -136,6 +167,39 @@ inline std::string format(const std::map<std::string, Kept> &all) {
     out += one.first + line;
   }
   return out;
+}
+
+/* ---- (3.0.58) the mode each monitor remembers ----
+   Rodolfo: the window or the full card, chosen with the pill, is remembered per monitor (its EDID key), as the window's place and size. A
+   line per monitor, «KEY ventana» or «KEY pantalla». The file before held one word for all («ventana»): it is read as «*», what a monitor
+   with no line of its own gets, and kept when a monitor's line is written */
+constexpr const char *kAnyMonitor = "*";
+inline std::map<std::string, bool> parseModes(const std::string &text) {
+  std::map<std::string, bool> out;
+  std::stringstream lines(text);
+  for (std::string line; std::getline(lines, line);) {
+    std::stringstream fields(line);
+    std::string a, b;
+    if (!(fields >> a)) continue;
+    if (!(fields >> b)) {   /* the old file: one word for every monitor */
+      if (a == "ventana" || a == "pantalla") out[kAnyMonitor] = a == "ventana";
+      continue;
+    }
+    if (b == "ventana" || b == "pantalla") out[a] = b == "ventana";
+  }
+  return out;
+}
+inline std::string formatModes(const std::map<std::string, bool> &all) {
+  std::string out;
+  for (const auto &one : all)
+    if (!one.first.empty() && one.first.find_first_of(" \t\n") == std::string::npos) out += one.first + (one.second ? " ventana\n" : " pantalla\n");
+  return out;
+}
+/* a monitor's: its own line, else what was chosen for all before, else the full card */
+inline bool modeFor(const std::map<std::string, bool> &all, const std::string &monitor) {
+  auto it = all.find(monitor);
+  if (it == all.end()) it = all.find(kAnyMonitor);
+  return it != all.end() && it->second;
 }
 
 /* ---- when it is a window ----
