@@ -146,6 +146,30 @@ int main() {
         Settings mine = two;
         wear(mine, {{"passes", "1"}}, true);
         require(mine.passes == 2 && mine.passScale[1] == 0.5f, "a shipped look leaves the page's passes");
+        // (3.1) a later pass's own style, tone and structure, after its preset; following the first, the first's own values
+        Settings own3 = two;
+        neuralown::Later l = neuralown::laterOwnFrom(firstOf(own3));
+        l.preset = 4, l.style = 1, l.tone = -1.0f, l.structure = 1.25f;
+        setLater(own3, 2, l);
+        const std::string text3 = withSection("[video]\npass3_local_structure = 0.10\n", "video", own3);
+        require(text3.find("pass3_preset = remix") < text3.find("pass3_local_structure = 1.25") && text3.find("pass3_style = natural") != std::string::npos &&
+                    text3.find("pass3_local_tone = " + neuralown::twoDecimals(neuralown::kPresets[4].tone)) != std::string::npos && text3.find("0.10") == std::string::npos,
+                "the third pass's own look, in the module's order: " + text3);
+        const Settings back3 = parse(text3, "video");
+        require(back3.passStyle[2] == 1 && std::fabs(back3.passStructure[2] - 1.25f) < 1e-4f && back3.passPreset[2] == 4 &&
+                    !neuralown::laterOwn(laterOf(Settings{}, 1)),
+                "read back; a page never set follows the first");
+        Settings keep3 = back3;
+        wear(keep3, {{"pass3_style", "cinematic"}}, true);
+        require(keep3.passStyle[2] == 1, "a shipped look leaves the page's pass looks too");
+        // another screen's section under the 3D monitor's: its second pass follows its own first, never the monitor's own pass
+        Settings monitor = two;
+        neuralown::Later m = neuralown::laterOwnFrom(firstOf(monitor));
+        m.tone = 1.9f;
+        setLater(monitor, 1, m);
+        const std::string screens = withSection(withSection("", "video", monitor), "video@DP-2", Settings{});
+        require(parse(screens, "video@DP-2").passTone[1] == 1.0f && !neuralown::laterOwn(laterOf(parse(screens, "video@DP-2"), 1)),
+                "another screen that follows the first does not take the monitor's pass");
         const Status each = parseStatus("pid = 1\npasses = 2\npass_ms = 9.5\npass_each_ms = 4.000,5.000,0.000\n");
         require(each.passes == 2 && std::fabs(each.passEachMs[1] - 5.0) < 1e-9 && std::fabs(each.passMs - 9.5) < 1e-9, "the module's time per pass");
         require(versionAtLeast("0.3.1", 0, 3, 1) && !versionAtLeast("0.3.0", 0, 3, 1) && versionAtLeast("0.4", 0, 3, 1) && !versionAtLeast("x", 0, 3, 1), "versions");

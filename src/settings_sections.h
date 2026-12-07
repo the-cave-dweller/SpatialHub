@@ -117,36 +117,57 @@ namespace settingsindex {
 
 constexpr float kStep = 36.0f;   /* at most this far apart on the strip: icons, larger than letters */
 
-/* each section's anchor, from where its heading starts (`starts`, growing) and the most the list scrolls (`most`) */
-inline std::vector<float> anchors(const std::vector<float> &starts, float most) {
-  std::vector<float> a(starts.size());
+/* each section's anchor, from where its heading starts (`starts`, growing) and the most the list scrolls (`most`). (3.1) With the view's
+   height (`view`) and where the list ends (`end`): the scroll that centres the section in the view (Rodolfo: «que la categoría al scrollear
+   quede centrada, no que se vaya al tope o fondo»); one taller than the view, its heading a little under the top. Those that cannot get
+   there share what is left evenly, so each one still has its own place */
+constexpr float kTallMargin = 28.0f;   /* above the heading of a section taller than the view */
+inline std::vector<float> anchors(const std::vector<float> &starts, float most, float view = 0.0f, float end = 0.0f) {
+  std::vector<float> want(starts.size());
   most = std::max(0.0f, most);
-  size_t m = 0;   /* the first that cannot come to the top */
-  while (m < starts.size() && starts[m] < most) a[m] = std::max(0.0f, starts[m]), m++;
+  for (size_t k = 0; k < starts.size(); k++) {
+    if (view <= 0.0f) {
+      want[k] = starts[k];
+      continue;
+    }
+    const float h = (k + 1 < starts.size() ? starts[k + 1] : std::max(end, starts[k])) - starts[k];
+    want[k] = h > view * 0.9f ? starts[k] - kTallMargin : starts[k] + 0.5f * h - 0.5f * view;
+  }
+  std::vector<float> a(starts.size());
+  size_t m = 0;   /* the first that cannot get where it wants */
+  float last = -1.0f;
+  while (m < want.size() && want[m] < most && std::max(0.0f, want[m]) > last) a[m] = last = std::max(0.0f, want[m]), m++;
   const float from = m > 0 ? a[m - 1] : 0.0f;
-  const size_t rest = starts.size() - m;
+  const size_t rest = want.size() - m;
   for (size_t j = 0; j < rest; j++) a[m + j] = from + (most - from) * (float)(j + 1) / (float)rest;
   return a;
+}
+/* whether section k fits in the view, so centring it hides nothing (the gentle snap once the list stops) */
+inline bool fits(const std::vector<float> &starts, int k, float view, float end) {
+  if (k < 0 || (size_t)k >= starts.size() || view <= 0.0f) return false;
+  const float h = ((size_t)k + 1 < starts.size() ? starts[(size_t)k + 1] : std::max(end, starts[(size_t)k])) - starts[(size_t)k];
+  return h <= view * 0.9f;
 }
 
 /* the section the reader is in: the nearer one (focus() crosses over only near the next heading, so the title changes half way through
    the fading, as the next section becomes the clearer one) */
 inline int here(float place) { return place < 0.0f ? -1 : (int)std::lround(place); }
 
-/* (3.0.56) the section in focus, for the fading and the index's icon: k while its rows are read, and k plus a part only over the last kFade
-   points of scroll before the next one's anchor (or the whole way, when they are closer). Rodolfo: «que los elementos de la sección no
+/* (3.0.56) the section in focus, for the fading and the index's icon: k around its anchor, and k plus a part over kFade points of scroll
+   half way to the next one's (the section nearest the view's middle, with centred anchors). Rodolfo: «que los elementos de la sección no
    enfocada se pierdan casi por completo a la vista, que se pongan transparentes» */
 constexpr float kFade = 140.0f;
 constexpr float kFaint = 0.12f, kFaintNotice = 0.30f;   /* how much is seen of a section out of focus, and of its notices */
-inline float focus(const std::vector<float> &starts, float scroll, float most) {
-  const std::vector<float> a = anchors(starts, most);
+inline float focus(const std::vector<float> &starts, float scroll, float most, float view = 0.0f, float end = 0.0f) {
+  const std::vector<float> a = anchors(starts, most, view, end);
   if (a.empty()) return -1.0f;
   size_t cur = 0;
   for (size_t k = 0; k < a.size(); k++)
     if (a[k] <= scroll) cur = k;
   if (cur + 1 >= a.size()) return (float)cur;
   const float gap = a[cur + 1] - a[cur], span = std::min(kFade, gap);
-  const float t = span > 0.0f ? std::clamp(1.0f - (a[cur + 1] - scroll) / span, 0.0f, 1.0f) : 0.0f;
+  const float mid = view > 0.0f ? a[cur] + 0.5f * gap : a[cur + 1] - 0.5f * span;   /* without a view, as in 3.0.56: just before the next */
+  const float t = span > 0.0f ? std::clamp((scroll - (mid - 0.5f * span)) / span, 0.0f, 1.0f) : 0.0f;
   return (float)cur + t;
 }
 /* how much of section k is in focus at `place` (focus()): 1 in it, 0 two sections away, crossing over between two */
@@ -158,8 +179,8 @@ inline float seen(float place, int k, bool notice = false) {
 }
 
 /* the scroll for a place on the strip (k plus a part): the way back of at() */
-inline float scrollFor(const std::vector<float> &starts, float place, float most) {
-  const std::vector<float> a = anchors(starts, most);
+inline float scrollFor(const std::vector<float> &starts, float place, float most, float view = 0.0f, float end = 0.0f) {
+  const std::vector<float> a = anchors(starts, most, view, end);
   if (a.empty()) return 0.0f;
   place = std::max(0.0f, std::min((float)(a.size() - 1), place));
   const size_t k = (size_t)std::floor(place);

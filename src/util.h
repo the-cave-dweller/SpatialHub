@@ -167,6 +167,21 @@ std::vector<std::string> optionsOrder();
 /* (v1.86) and the tabs', by their names (panellayout::kTabNames) */
 std::vector<std::string> tabsOrder();
 void setTabsOrder(const std::vector<std::string> &names);
+/* (3.1) the pinned tabs (pinned_tabs.h), in their order; empty: the factory ones. And the panel's edge the row goes on
+   (pinnedtabs::Side as a number: 0 top, 1 bottom, 2 left, the factory column, 3 right) */
+std::vector<std::string> pinnedTabsSaved();
+void setPinnedTabs(const std::vector<std::string> &keys);
+int tabsSide();
+void setTabsSide(int side);
+/* (3.1) the panel in a window (true) or as the full card, as the user chose in the title bar's pill (panel_window.h: never a window
+   with the controller); and where the window was on each monitor (by its EDID key), as fractions of that screen */
+bool panelInWindow(const std::string &monitor);   /* (3.1) the pill's choice, per monitor (its EDID key) */
+void setPanelInWindow(const std::string &monitor, bool window);
+namespace panelwindow {
+struct Kept;
+}
+bool panelWindowKept(const std::string &monitor, panelwindow::Kept *kept);
+void setPanelWindowKept(const std::string &monitor, const panelwindow::Kept &kept);
 void setOptionsOrder(const std::vector<std::string> &ids);
 void fijarPestanaInicio(int cual);
 void fijarPanel(bool si);

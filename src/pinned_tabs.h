@@ -1,0 +1,191 @@
+/* pinned_tabs.h — (3.1) the tab row, chosen by each user. Rodolfo: pinned tabs managed as independent menus, and with that no element
+   repeated across menus: a pinned section is the same section, not a copy.
+
+   A tab is a key: the hub's own pages ("juegos", "integraciones", "efectos", "fondos"), Ajustes ("ajustes", always there and never
+   taken out) and each of Ajustes' own sections ("ajustes:display", "ajustes:smoothness"…). The list is the row, in its order. Factory:
+   «3D» (Pantalla y 3D, only with a lens monitor), Juegos, Integraciones and Ajustes, in the order the user had left the old tabs in. Saved per user in
+   ~/.config/spatialhub/pestanas-fijadas (util.cpp). Header-only and pure; tools/test_pinned_tabs.cpp */
+#pragma once
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+#include "settings_sections.h"
+
+namespace pinnedtabs {
+
+constexpr int kMost = 9;              /* never more in the row: past it, a tile brought to the row says why */
+constexpr int kSectionTab = 64;       /* an Ajustes section's tab number: kSectionTab + its settingssections::Section */
+constexpr const char *kSettings = "ajustes";
+
+/* (3.1) the 3D page is Ajustes' «Pantalla y 3D» now (Rodolfo: «integra 3D a la de Pantalla y 3D»): its old key, saved in rows from
+   before, is that section's */
+inline constexpr const char *kDisplayKey = "ajustes:display";
+inline std::string current(const std::string &key) { return key == "3d" ? std::string(kDisplayKey) : key; }
+
+/* (3.1) Fondos and Efectos are never tabs: always their chips at the end of the row (Rodolfo: «no metas Efectos ya a pestañas, ni Fondos»).
+   Their keys still name their pages (links), but they are not pinned, and a saved row that has them drops them */
+inline bool pinnable(const std::string &key) { return key != "efectos" && key != "fondos"; }
+
+/* the hub's tab number for a key; -1 unknown */
+inline int tabOf(const std::string &keyAsSaved) {
+  static const char *const own[] = {"", "juegos", "integraciones", "ajustes", "", "efectos", "fondos"};
+  const std::string key = current(keyAsSaved);
+  for (int i = 0; i < 7; i++)
+    if (*own[i] && key == own[i]) return i;
+  if (key.rfind("ajustes:", 0) == 0) {
+    const int s = settingssections::byKey(key.substr(8));
+    if (settingssections::ownPage(s)) return kSectionTab + s;
+  }
+  return -1;
+}
+/* and back */
+inline std::string keyOf(int tab) {
+  static const char *const own[] = {kDisplayKey, "juegos", "integraciones", "ajustes", "", "efectos", "fondos"};   /* 0, the old 3D page */
+  if (tab >= 0 && tab < 7) return own[tab];
+  if (tab >= kSectionTab && tab < kSectionTab + settingssections::kCount && settingssections::ownPage(tab - kSectionTab))
+    return std::string("ajustes:") + settingssections::info(tab - kSectionTab).key;
+  return {};
+}
+
+/* a list as it may be: known keys, each once, Ajustes in it */
+inline std::vector<std::string> normal(const std::vector<std::string> &v) {
+  std::vector<std::string> out;
+  for (const std::string &saved : v) {
+    const std::string k = current(saved);
+    if (tabOf(k) >= 0 && pinnable(k) && std::find(out.begin(), out.end(), k) == out.end() && (int)out.size() < kMost) out.push_back(k);
+  }
+  if (std::find(out.begin(), out.end(), kSettings) == out.end()) {
+    if ((int)out.size() >= kMost) out.pop_back();
+    out.push_back(kSettings);
+  }
+  return out;
+}
+
+/* the factory row: 3D with a lens monitor, Juegos, Integraciones, Fondos, Efectos and Ajustes, in the order of `oldOrder` (the old tabs'
+   names, util.cpp's panel-pestanas) where it has them, Ajustes always the last. (3.1) Rodolfo: «que fondos y efectos estén siempre en un
+   lugar visible»: in the row from the factory, and out of it they go to the title bar (vkui.cpp), never only to Categorías */
+inline std::vector<std::string> defaults(bool lens, const std::vector<std::string> &oldOrder = {}) {
+  std::vector<std::string> base;
+  if (lens) base.push_back(kDisplayKey);   /* (3.1) «3D»: Ajustes' «Pantalla y 3D», pinned */
+  for (const char *k : {"juegos", "integraciones"}) base.push_back(k);   /* (3.1) Fondos and Efectos: chips, not tabs */
+  std::vector<std::string> out;
+  for (const std::string &saved : oldOrder) {
+    const std::string k = current(saved);
+    if (std::find(base.begin(), base.end(), k) != base.end() && std::find(out.begin(), out.end(), k) == out.end()) out.push_back(k);
+  }
+  for (const std::string &k : base)
+    if (std::find(out.begin(), out.end(), k) == out.end()) out.push_back(k);
+  out.push_back(kSettings);
+  return out;
+}
+/* the pages that are never only in Categorías: always a chip at the row's end (3.1: never tabs) */
+inline bool alwaysInSight(const std::string &key) { return !pinnable(key); }
+
+inline bool pinned(const std::vector<std::string> &v, const std::string &key) { return std::find(v.begin(), v.end(), key) != v.end(); }
+inline bool full(const std::vector<std::string> &v) { return (int)v.size() >= kMost; }
+
+/* pins it at the end (before Ajustes when that is the last), or takes it out; false when nothing changes (Ajustes, an unknown key, or the row full) */
+inline bool toggle(std::vector<std::string> &v, const std::string &key) {
+  if (key == kSettings || tabOf(key) < 0) return false;
+  if (!pinnable(key) && !pinned(v, key)) return false;   /* (3.1) Fondos and Efectos are not pinned; one left in a row can still go */
+  const auto at = std::find(v.begin(), v.end(), key);
+  if (at != v.end()) {
+    v.erase(at);
+    return true;
+  }
+  if (full(v)) return false;
+  v.insert(!v.empty() && v.back() == kSettings ? v.end() - 1 : v.end(), key);   /* (3.1) Ajustes stays the last */
+  return true;
+}
+
+/* the one at `from` to `to` (places in the list) */
+inline void move(std::vector<std::string> &v, int from, int to) {
+  if (from < 0 || from >= (int)v.size() || to < 0 || to >= (int)v.size() || from == to) return;
+  const std::string k = v[(size_t)from];
+  v.erase(v.begin() + from);
+  v.insert(v.begin() + to, k);
+}
+
+/* the key pinned at place `at` of the row (0 = first; past the end, the last place) */
+inline bool pinAt(std::vector<std::string> &v, const std::string &key, int at) {
+  if (key == kSettings || tabOf(key) < 0 || !pinnable(key) || pinned(v, key) || full(v)) return false;
+  const int last = !v.empty() && v.back() == kSettings ? (int)v.size() - 1 : (int)v.size();   /* Ajustes stays the last */
+  v.insert(v.begin() + std::clamp(at, 0, last), key);
+  return true;
+}
+
+/* ---- (3.1) the row managed by dragging alone ----
+   Rodolfo: «que para las pestañas sea todo de arrastrar, no de un botón, igual para ponerlas abajo», and then: the row goes to any of the
+   panel's four edges, a column on the left or the right (the factory one: the left). What a drag would do if it were let go where the
+   pointer is, all in the frame's points. A tab dragged along its row moves in it; pulled away into the content it leaves the row; a
+   category's tile brought onto the row is pinned where it falls; a tab or the row's empty ground taken to another edge of the frame carries
+   the whole row there */
+enum class Side { Top = 0, Bottom = 1, Left = 2, Right = 3 };
+constexpr Side kFactorySide = Side::Left;
+inline bool upright(Side s) { return s == Side::Left || s == Side::Right; }
+enum class Drag { Tab, Tile, Row };
+enum class Drop { None, Reorder, Unpin, Pin, Full, ToTop, ToBottom, ToLeft, ToRight, KeepSettings };
+struct DragPlace {
+  float x = 0.0f, y = 0.0f;                                    /* the pointer */
+  float rowX = 0.0f, rowY = 0.0f, rowW = 0.0f, rowH = 0.0f;    /* the row (or column) as it is */
+  float left = 0.0f, top = 0.0f, right = 0.0f, bottom = 0.0f;  /* the frame's edges */
+  Side side = kFactorySide;
+};
+constexpr float kEdgeBand = 72.0f;   /* this near another edge of the frame the row goes there */
+constexpr float kRowReach = 0.9f;    /* times the row's thickness around it: still on the row */
+inline bool onRow(const DragPlace &p) {
+  const float reach = kRowReach * (upright(p.side) ? p.rowW : p.rowH);
+  return p.x >= p.rowX - reach && p.x <= p.rowX + p.rowW + reach && p.y >= p.rowY - reach && p.y <= p.rowY + p.rowH + reach;
+}
+/* the edge of the frame the pointer is near, other than the row's own; -1 none. With two near (a corner) the nearer one */
+inline int edgeNear(const DragPlace &p) {
+  const float d[4] = {p.y - p.top, p.bottom - p.y, p.x - p.left, p.right - p.x};
+  int best = -1;
+  for (int k = 0; k < 4; k++)
+    if (k != (int)p.side && d[k] <= kEdgeBand && (best < 0 || d[k] < d[best])) best = k;
+  return best;
+}
+inline Drop toEdge(int k) { return k == 0 ? Drop::ToTop : k == 1 ? Drop::ToBottom : k == 2 ? Drop::ToLeft : Drop::ToRight; }
+inline Drop drop(Drag what, const DragPlace &p, const std::string &key, const std::vector<std::string> &row) {
+  if (what != Drag::Tile && !onRow(p))
+    if (const int e = edgeNear(p); e >= 0) return toEdge(e);
+  if (what == Drag::Row) return Drop::None;
+  if (what == Drag::Tile) {
+    if (!onRow(p) || key.empty() || tabOf(key) < 0 || !pinnable(key) || pinned(row, key)) return Drop::None;
+    return full(row) ? Drop::Full : Drop::Pin;
+  }
+  if (onRow(p)) return Drop::Reorder;
+  return key == kSettings ? Drop::KeepSettings : Drop::Unpin;
+}
+inline Side sideOf(Drop d, Side was) {
+  return d == Drop::ToTop ? Side::Top : d == Drop::ToBottom ? Side::Bottom : d == Drop::ToLeft ? Side::Left : d == Drop::ToRight ? Side::Right : was;
+}
+/* the saved word for a side, and back (~/.config/spatialhub/pestanas-sitio; nothing saved = the factory one) */
+inline const char *sideWord(Side s) { return s == Side::Top ? "arriba" : s == Side::Bottom ? "abajo" : s == Side::Right ? "derecha" : "izquierda"; }
+inline Side sideNamed(const std::string &w) {
+  return w == "arriba" ? Side::Top : w == "abajo" ? Side::Bottom : w == "derecha" ? Side::Right : w == "izquierda" ? Side::Left : kFactorySide;
+}
+/* LB / RB: the tab after (dir > 0) or before `current` among those seen, in the row's order, skipping those that do not open (grey); round
+   past the ends. One press is always one tab: from a page not in the row, the first (RB) or the last (LB). -1 with none that opens */
+inline int cycle(const std::vector<int> &seen, const std::vector<bool> &opens, int current, int dir) {
+  std::vector<int> open;
+  for (size_t k = 0; k < seen.size(); k++)
+    if (k >= opens.size() || opens[k]) open.push_back(seen[k]);
+  if (open.empty()) return -1;
+  const auto at = std::find(open.begin(), open.end(), current);
+  if (at == open.end()) return dir > 0 ? open.front() : open.back();
+  const long n = (long)open.size(), k = ((at - open.begin()) + (dir > 0 ? 1 : -1) + n) % n;
+  return open[(size_t)k];
+}
+
+/* where something let go at `x` falls among tabs whose middles are `middles` along the row (left to right, or top to bottom in a column): the
+   number of them before it */
+inline int slotAt(float x, const std::vector<float> &middles) {
+  int n = 0;
+  for (float m : middles) n += x > m ? 1 : 0;
+  return n;
+}
+
+}  // namespace pinnedtabs

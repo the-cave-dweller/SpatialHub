@@ -1,10 +1,13 @@
 /* vkui.cpp — atlas (fonts + masks), interface layout and mouse handling. */
+#include "attract.h"   /* (3.1) the covers' wait range */
 #include "vkui.h"
 #include "wheel_pulse.h"   /* (3.0.14) */
 #include "cursor3d.h"   /* (2.0) the hub cursor's outline, for its picture in Ajustes */
 #include "edge_scroll.h"
 #include "games_order.h"
 #include "panel_layout.h"
+#include "pinned_tabs.h"   /* (3.1) the tab row, chosen by each user */
+#include "panel_window.h"   /* (3.1) the hub in a window of its own */
 #include "settings_sections.h"   /* (3.0.30) Ajustes by sections: the tiles' grid */
 #include "option_conflicts.h"   /* (3.0.6) options that break each other */
 #include "depth_memory.h"
@@ -582,6 +585,43 @@ bool Hud::buildAtlas(std::string *err) {
       d = std::min(d, distSegmento(x, y, 32, 32, 54, 19.5f));
       return d - 2.4f;
     }, &icoCubo_);
+    /* (3.1) the covers' wait in Juegos' footer: a stopwatch */
+    dibujo([&](float x, float y) {
+      float d = std::fabs(std::hypot(x - 32.0f, y - 36.0f) - 21.0f);
+      d = std::min(d, distSegmento(x, y, 25.0f, 7.0f, 39.0f, 7.0f));
+      d = std::min(d, distSegmento(x, y, 32.0f, 7.0f, 32.0f, 15.0f));
+      d = std::min(d, distSegmento(x, y, 32.0f, 36.0f, 32.0f, 23.0f));
+      d = std::min(d, distSegmento(x, y, 32.0f, 36.0f, 41.0f, 42.0f));
+      return d - 2.4f;
+    }, &icoTemporizador_);
+    /* (3.1) «Informar de un error» in the title bar: a bug, in the same thin round strokes */
+    dibujo([&](float x, float y) {
+      const float ex = (x - 32.0f) / 12.0f, ey = (y - 38.0f) / 16.0f;
+      float d = std::fabs(std::sqrt(ex * ex + ey * ey) - 1.0f) * 12.0f;   /* the body, close enough to its outline's distance */
+      d = std::min(d, std::fabs(std::hypot(x - 32.0f, y - 17.0f) - 6.5f));   /* the head */
+      d = std::min(d, distSegmento(x, y, 32.0f, 24.0f, 32.0f, 53.0f));   /* the wings' line */
+      d = std::min(d, distSegmento(x, y, 28.0f, 12.0f, 23.0f, 5.0f));   /* the antennae */
+      d = std::min(d, distSegmento(x, y, 36.0f, 12.0f, 41.0f, 5.0f));
+      for (int k = 0; k < 3; k++) {   /* three legs each side */
+        const float ly = 30.0f + 9.0f * (float)k, lx = k == 1 ? 12.5f : 11.0f;
+        d = std::min(d, distSegmento(x, y, 32.0f - lx, ly, 32.0f - lx - 8.0f, ly + (float)(k - 1) * 5.0f));
+        d = std::min(d, distSegmento(x, y, 32.0f + lx, ly, 32.0f + lx + 8.0f, ly + (float)(k - 1) * 5.0f));
+      }
+      return d - 2.4f;
+    }, &icoBug_);
+    /* (3.1) the controller's pointer over the window's edges: the double arrows, one per axis (panelwindow::Arrow), as cursor3d::drawResize */
+    for (int a = 0; a < 4; a++)
+      dibujo([&](float x, float y) {
+        float ux = 1.0f, uy = 0.0f;
+        if (a == 1) ux = 0.0f, uy = 1.0f;
+        else if (a == 2) ux = uy = 0.70710678f;
+        else if (a == 3) ux = 0.70710678f, uy = -0.70710678f;
+        const float px = x - 32.0f, py = y - 32.0f, along = std::fabs(px * ux + py * uy), across = std::fabs(-px * uy + py * ux);
+        const float len = 26.0f, head = 12.0f, k = 11.0f / head, kn = std::sqrt(1.0f + k * k);
+        const float dShaft = std::max(along - (len - head), across - 3.4f);
+        const float dHead = std::max(std::max((len - head) - along, along - len), (across - (len - along) * k) / kn);
+        return std::min(dShaft, dHead);
+      }, &icoResize_[a]);
     /* (3.0.30) Ajustes' sections (settings_sections.h), in the same thin round strokes: their tiles, their titles and the strip LB and RB
        walk; the twelfth, the notices' bell */
     {
@@ -4030,7 +4070,10 @@ void Hud::begin(int w, int h, float altoLogico) {
     /* (v1.16) with the moment's notice hanging below the pill («vídeo normal» on clicking its button), the help goes below
        it and not on top (Rodolfo, with a photo of the two overlapping: «correct this overlap») */
     const float bajoAviso = !info_.empty() && st_.overlayOn ? 30.0f : 0.0f;
-    if (compacta && pillPanel_.inside(mx_, my_) && !st_.menuNormal && !st_.menuRendimiento &&
+    /* (3.0.56) not over the panel's title bar options, nor with their menu open: their own name and help go there */
+    const bool onChips = st_.panel && st_.marco && chipsLeft_ >= 0.0f &&
+                         (st_.teselaMenu >= 0 || (mx_ >= chipsLeft_ - 8.0f && my_ <= panelCerrar_.y + panelCerrar_.h + 8.0f));
+    if (compacta && pillPanel_.inside(mx_, my_) && !st_.menuNormal && !st_.menuRendimiento && !onChips &&
         !(pillModo_.w > 0.0f && pillModo_.inside(mx_, my_)) && !btnOem_.inside(mx_, my_)) {
       const std::vector<std::string> lineas = {teclas};
       const float wT = textWidth(teclas, 12.5f) + 24.0f;
@@ -4912,25 +4955,6 @@ void Hud::dibujaPanel(int vw, int vh) {
   if (marco)
     for (int k = 0; k < 3; k++) accent[k] = hex(pal_.acento, k), ink[k] = hex(0xE9ECEFu, k), dim[k] = hex(0xA3ACB6u, k);
   const bool acentoClaro = 0.299f * accent[0] + 0.587f * accent[1] + 0.114f * accent[2] > 0.62f;
-  /* (3.0.14) «Informar de un error» and, beside it, «Portar el 3D de este monitor» (with an unsupported 3D monitor): drawn where
-     they stay, or over the options when opened from their tab on the bottom edge (`alpha`, how open) */
-  auto drawErrorPill = [&](const Rect &pill, const Rect &port, const std::string &label, const std::string &portLabel, float s, float alpha) {
-    const float tam = 11.5f * s, alto = pill.h;
-    const float re = realce(clv(42), pill.inside(mx_, my_) || (st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelError));
-    mask9(pill, 1, 6.0f * s, hex(pal_.control, 0), hex(pal_.control, 1), hex(pal_.control, 2), (0.55f + 0.45f * re) * alpha);
-    const Rect an{pill.x + 10.0f * s, pill.y + (alto - 14.0f * s) * 0.5f, 14.0f * s, 14.0f * s};
-    icono(an, icoAnillo_, 0.95f, 0.62f, 0.30f, 0.95f * alpha);
-    text("!", an.x + an.w * 0.5f, an.y + 1.5f * s, 9.5f * s, 0.95f, 0.62f, 0.30f, 0.95f * alpha, true);
-    text(label, an.x + an.w + 7.0f * s, pill.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], (0.80f + 0.20f * re) * alpha);
-    if (portLabel.empty() || port.w <= 0.0f) return;
-    const bool hp = port.inside(mx_, my_) || (st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelPuerto3D);
-    const float rpu = realce(clv(43), hp || st_.puerto3dArmado);
-    const uint32_t portColour = st_.puerto3dArmado ? pal_.fuerte : pal_.control;
-    mask9(port, 1, 6.0f * s, hex(portColour, 0), hex(portColour, 1), hex(portColour, 2), (0.55f + 0.45f * rpu) * alpha);
-    icono({port.x + 10.0f * s, port.y + (alto - 14.0f * s) * 0.5f, 14.0f * s, 14.0f * s}, icoCubo_, accent[0], accent[1], accent[2], 0.95f * alpha);
-    text(portLabel, port.x + 10.0f * s + 14.0f * s + 7.0f * s, port.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], (hp ? 1.0f : 0.80f) * alpha);
-  };
-  errorOverlay_ = errorHintBox_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* only the frame's bottom edge opens it, below */
   const float tinta[3] = {acentoClaro ? 0.08f : ink[0], acentoClaro ? 0.09f : ink[1], acentoClaro ? 0.11f : ink[2]};
   fuente_ = marco && hayBarlow_ ? 1 : 0;
   /* (v1.16) the corners: vkDaedalus's are 4 points; the earlier panel's, pill-shaped */
@@ -4969,19 +4993,30 @@ void Hud::dibujaPanel(int vw, int vh) {
     st_.ultrawide = !ventana && panellayout::ultrawide((float)vw, (float)vh);
     const bool halves = st_.halves && st_.ultrawide && !enColumna();
     gamesHalf_.on = halves;
-    const float total = halves ? panellayout::halvesWidth(st_.contentW, (float)vw / s) : ventana ? panellayout::kWidth : panellayout::width(st_.contentW, (float)vw / s);
+    /* (3.1) the window as big as it was left (the overlay gives its size in these points, from what the monitor remembers), or a part of
+       the screen; the interface takes its whole width (Rodolfo: «que sea una ventana libre») */
+    const float winW = std::clamp(st_.panelAncho > 0.0f ? st_.panelAncho : std::round((float)vw * panelwindow::kFirstW), std::min(400.0f, (float)vw), (float)vw);
+    const float winH = std::clamp(st_.panelAlto > 0.0f ? st_.panelAlto : std::round((float)vh * panelwindow::kFirstH), std::min(280.0f, (float)vh), (float)vh);
+    const float total = halves ? panellayout::halvesWidth(st_.contentW, (float)vw / s) : ventana ? winW - 32.0f : panellayout::width(st_.contentW, (float)vw / s);
     const float anchoC = halves ? panellayout::half(total) : total;
     contentW_ = anchoC, contentS_ = s, canvasW_ = (float)vw / s, totalW_ = total;
     Rect F{0.0f, 0.0f, (float)vw, (float)vh};
     float arribaT = 88.0f;
     if (ventana) {
-      const float fw = std::min(anchoC + 32.0f, (float)vw - 24.0f), fh = std::min(880.0f, (float)vh - 48.0f);
-      F = {std::floor(((float)vw - fw) * 0.5f), std::floor(((float)vh - fh) * 0.5f), fw, fh};
+      F = {std::floor(((float)vw - winW) * 0.5f), std::floor(((float)vh - winH) * 0.5f), winW, winH};
       arribaT = 72.0f;
       px = F.x, py = F.y, pw = F.w, ph = F.h;
       panelCaja_ = F;
     }
-    const float arribaC = arribaT + panellayout::kTabs + panellayout::kGap;   /* (v1.79) the tabs, low, over the card */
+    /* (v1.79) the tabs, low, over the card; (3.1) or under it (Ajustes › Interfaz › Pestañas: Abajo) */
+    /* (3.1) the row on any of the panel's four edges, dragged there (pinned_tabs.h); in halves (a wide screen) at the top */
+    const pinnedtabs::Side tabSide = halves ? pinnedtabs::Side::Top : (pinnedtabs::Side)std::clamp(st_.tabsSide, 0, 3);
+    const bool tabsBelow = tabSide == pinnedtabs::Side::Bottom, tabsColumn = pinnedtabs::upright(tabSide);
+    /* (3.1) the tabs grow and shrink with the interface: its width and its height (Rodolfo: «las pestañas son muy compactas, debe depender
+       de la escala de la ventana»); a big full card on the 4K monitor carries them bigger, a small window smaller, down to icons alone */
+    const float ts = std::clamp(std::min(anchoC / 1100.0f, F.h / s / 720.0f), 0.82f, 1.35f);
+    tabScale_ = ts;
+    const float arribaC = tabsBelow || tabsColumn ? arribaT : arribaT + panellayout::kTabs * ts + panellayout::kGap;
     /* the veil: it does not move, it only darkens on opening (vkDaedalus's is 5,7,10); in the window, its background and
        its edge */
     /* (v1.18) the effects' preview goes in the column, like the debug one */
@@ -5057,11 +5092,12 @@ void Hud::dibujaPanel(int vw, int vh) {
         sideBox_ = {x, m, std::min(right - x, 904.0f), (float)vh - 2.0f * m};
         sideRoom_ = sideBox_.w >= 420.0f && sideBox_.h >= 320.0f;
       }
-      panelCerrar_ = panelVolver_ = panelActualizar_ = panelError_ = panelPuerto_ = errorOverlay_ = errorHintBox_ = fuera;
+      panelCerrar_ = panelVolver_ = panelActualizar_ = panelError_ = panelPuerto_ = fuera;
       panelPantallas_.clear();
       panelFull3d_ = {-1e6f, -1e6f, 0.0f, 0.0f};
       panelPestanas_.assign(st_.pestanas.size(), fuera);
       panelPinPestana_.assign(st_.pestanas.size(), fuera), pinPestanaHov_ = -1;
+      panelUnpin_.assign(st_.pestanas.size(), fuera), unpinHov_ = -1;   /* (3.1) */
       panelTeselas_.assign(st_.teselas.size(), fuera);
       panelTeselaFlecha_.assign(st_.teselas.size(), fuera);
       panelMenuAncla_ = panelGrip_[0] = panelGrip_[1] = fuera;
@@ -5161,7 +5197,9 @@ void Hud::dibujaPanel(int vw, int vh) {
       panelPantallas_.assign(st_.pantallas.size(), fuera);
       panelFull3d_ = fuera;
       float px = finTitulo + 28.0f * s;
-      const float tope = F.x + F.w - 64.0f * s, alto = 30.0f * s, tam = 12.5f * s, tamC = 10.5f * s;
+      /* (3.1) up to the title bar's buttons on the right (last frame's left end of them): in a narrow window the chips shrink, never under them */
+      /* (3.1) the monitors' chips first, up to the pill and the cross (they always stay); the buttons there take what is left after them */
+      const float tope = std::max(px + 60.0f * s, F.x + F.w - (ventana ? 150.0f : 230.0f) * s), alto = 30.0f * s, tam = 12.5f * s, tamC = 10.5f * s;
       const float gap = 8.0f * s;
       const float count = (float)std::max<size_t>(1, st_.pantallas.size());
       const float maxWidth = (tope - px - gap * (count - 1.0f)) / count;
@@ -5189,18 +5227,29 @@ void Hud::dibujaPanel(int vw, int vh) {
         textoCabe(label, r.x + labelStart, r.y + (alto - tam) * 0.5f - s, tam, r.w - padding, ink[0], ink[1], ink[2], elegida ? 1.0f : 0.72f);
         px += ancho + gap;
       }
+      titleEnd_ = px;
       /* (2.0) Full 3D mode's switch: not in the middle of the bar («full 3d pill stays in the middle and looks bad there») nor in the 3D tab,
          but under the 3D monitor's own chip, while the mouse (or the controller's focus) is on either: «que la pestaña de full3d salga al pasar
          el mouse por la del display 3d, asi no metes el menu estorbando en otros». It is drawn at the end, over the card */
-      panelFull3d_ = fuera, full3dDrop_ = fuera, full3dHintChip_ = fuera;
+      /* (3.1) and under it the 2D mode's switch, on a monitor with a lens (Rodolfo: «que el modo 2D en monitor 3D se ponga en un botón hover
+         como ya está el Full 3D»); on one already in 2D, it alone, as the way back */
+      panelFull3d_ = fuera, full3dDrop_ = fuera, full3dHintChip_ = fuera, panel2d_ = fuera;
       for (size_t k = 0; k < st_.pantallas.size() && k < panelPantallas_.size(); k++) {
         const Rect &chip = panelPantallas_[k];
-        if (!st_.full3dCan || (int)k != st_.pantalla || st_.pantallas[k].clase != 1 || chip.w <= 0.0f) continue;
-        full3dHintChip_ = chip, full3dHintS_ = s;   /* (2.2) where the hint's arrow points */
-        const float w = std::max(chip.w, 12.0f * s + 16.0f * s + 8.0f * s + textWidth("Full 3D", tam) + 14.0f * s + 32.0f * s + 10.0f * s);
-        const Rect drop{chip.x, chip.y + chip.h - 1.0f, w, alto + 12.0f * s};
-        const bool padOn = st_.pad && ((st_.padHit == (int)HitPanelPantalla && st_.padSub == (int)k) || st_.padHit == (int)HitPanelFull3d);
-        if (chip.inside(mx_, my_) || drop.inside(mx_, my_) || padOn || forceFull3dDrop_) panelFull3d_ = drop, full3dDrop_ = drop, full3dS_ = s;
+        if ((int)k != st_.pantalla || !st_.pantallas[k].lens || chip.w <= 0.0f) continue;
+        const bool full3d = st_.full3dCan && st_.pantallas[k].clase == 1 && !st_.forced2D;
+        if (full3d) full3dHintChip_ = chip, full3dHintS_ = s;   /* (2.2) where the hint's arrow points */
+        const float label = std::max(textWidth("Full 3D", tam), textWidth(idioma::tr("Modo 2D"), tam));
+        const float w = std::max(chip.w, 12.0f * s + 16.0f * s + 8.0f * s + label + 14.0f * s + 32.0f * s + 10.0f * s);
+        const float row = alto + 8.0f * s;
+        const Rect drop{chip.x, chip.y + chip.h - 1.0f, w, (full3d ? 2.0f : 1.0f) * row + 4.0f * s};
+        const bool padOn = st_.pad && ((st_.padHit == (int)HitPanelPantalla && st_.padSub == (int)k) || st_.padHit == (int)HitPanelFull3d ||
+                                       st_.padHit == (int)HitPanel2D);
+        if (chip.inside(mx_, my_) || drop.inside(mx_, my_) || padOn || forceFull3dDrop_) {
+          full3dDrop_ = drop, full3dS_ = s;
+          if (full3d) panelFull3d_ = {drop.x, drop.y, drop.w, row + 4.0f * s};
+          panel2d_ = {drop.x, drop.y + (full3d ? row : 0.0f), drop.w, row + 4.0f * s};
+        }
         break;
       }
     }
@@ -5218,75 +5267,10 @@ void Hud::dibujaPanel(int vw, int vh) {
       comportamiento pero recuerda que ya lo movimos, ahora esta en la interfaz, pon la funcion a su boton»): the Version
       tile does it, with its label on hovering and the arrow in amber if there is a new version */
     panelActualizar_ = fuera;
-    /* (v1.18) at the bottom left of the frame: reporting a bug (Rodolfo: «añade un boton de bug al fondo a la izquierda
-       de la pantalla»). It opens the report's page (preferencias.cpp, informe.h).
-       (3.0.14) Rodolfo: «informar de un error come mucho espacio en pantalla, que su pill se oculte abajo al extender hacia la
-       izquierda la interfaz». It is a smaller pill (26 points high), and when the interface reaches it, it no longer takes a line
-       from the card: it tucks into a small tab on the frame's bottom edge (in the 16-point margin under the options) that opens
-       into the pill, drawn over the options, only with the mouse on it or the controller's focus on it. MEASURED painting with
-       ODYSSEYVK_HUD_ANCHO at 1920x1080 and 1366x768: tools/render_bug_report_pill.sh */
-    {
-      const std::string rot = idioma::tr("Informar de un error");
-      const float tam = 11.5f * s, alto = 26.0f * s, ancho = 10.0f * s + 14.0f * s + 7.0f * s + textWidth(rot, tam) + 11.0f * s;
-      const std::string rp = st_.puerto3d ? idioma::tr(st_.puerto3dArmado ? "¿Seguro? Pica otra vez" : "Portar el 3D de este monitor") : std::string();
-      const float ap = st_.puerto3d ? 10.0f * s + 14.0f * s + 7.0f * s + textWidth(rp, tam) + 11.0f * s : 0.0f;
-      const Rect pill{F.x + 16.0f * s, F.y + F.h - 14.0f * s - alto, ancho, alto};
-      const Rect port{pill.x + pill.w + 6.0f * s, pill.y, ap, alto};
-      const float buttonsEnd = st_.puerto3d ? port.x + port.w : pill.x + pill.w;
-      /* the interface's left edge, as the tabs and the card put it below */
-      const float contentLeft = F.x + std::floor((F.w - total * s) * 0.5f);
-      errorTucked_ = contentLeft < buttonsEnd + 12.0f * s;
-      errorOverlay_ = errorHintBox_ = fuera, errorS_ = s;
-      const bool padOn = st_.pad && !st_.padPointer && (st_.padHit == (int)HitPanelError || st_.padHit == (int)HitPanelPuerto3D);
-      if (!errorTucked_) {
-        anima(clv(200), 1.0f, 0.001f), errorOpen_ = 0.0f;
-        panelError_ = pill, panelPuerto_ = st_.puerto3d ? port : fuera;
-        drawErrorPill(pill, port, rot, rp, s, 1.0f);
-      } else {
-        /* the tab: as wide as the pill's icon and a little more, 8 points high, against the bottom edge. Never invisible
-           (Rodolfo: «si no se ve el pill pon algo para que la primera vez se sepa que está»): its fill, an amber top edge and
-           the amber mark stay while the pill is closed */
-        const Rect tab{pill.x, F.y + F.h - 8.0f * s, 44.0f * s, 8.0f * s};
-        const Rect tabZone{tab.x - 6.0f * s, F.y + F.h - 16.0f * s, tab.w + 12.0f * s, 16.0f * s};   /* the whole margin above it */
-        const Rect openZone{pill.x - 6.0f * s, pill.y - 6.0f * s, buttonsEnd - pill.x + 12.0f * s, F.y + F.h - pill.y + 6.0f * s};
-        const bool wasOpen = errorOpen_ > 0.5f;   /* last frame's */
-        const bool hover = tabZone.inside(mx_, my_) || (wasOpen && openZone.inside(mx_, my_));
-        /* coming from the untucked pill, this starts at 1: the pill slides down into the tab */
-        const float open = anima(clv(200), hover || padOn || forceErrorOpen_ ? 1.0f : 0.0f, 0.050f);
-        errorOpen_ = open;
-        const float closed = 1.0f - open, lit = realce(clv(201), hover);
-        mask9({tab.x, tab.y, tab.w, tab.h + 6.0f * s}, 1, 4.0f * s, hex(pal_.control, 0), hex(pal_.control, 1), hex(pal_.control, 2),
-              (0.85f + 0.15f * lit) * std::max(0.35f, closed));
-        solid(tab.x + 3.0f * s, tab.y, tab.w - 6.0f * s, 1.5f * s, 0.95f, 0.62f, 0.30f, (0.55f + 0.45f * lit) * std::max(0.35f, closed));
-        mask9({tab.x + tab.w * 0.5f - 1.0f * s, tab.y + 2.5f * s, 2.0f * s, 3.5f * s}, 0, 1.0f * s, 0.95f, 0.62f, 0.30f, std::max(0.35f, closed));
-        if (open > 0.02f) {   /* drawn over the options at the end, sliding out of the tab */
-          const float drop = closed * (F.y + F.h - pill.y);
-          errorOverlay_ = {pill.x, pill.y + drop, buttonsEnd - pill.x, alto};
-          errorPillText_ = rot, errorPortText_ = rp, errorPort_ = {port.x, port.y + drop, port.w, port.h};
-        }
-        if (open > 0.5f) {
-          panelError_ = pill, panelPuerto_ = st_.puerto3d ? port : fuera;
-        } else {
-          panelError_ = tabZone, panelPuerto_ = fuera;   /* a click on the tab opens the report too */
-        }
-        /* the first time it tucks away, a line beside the tab for a few seconds says where it went; with a controller, how to get
-           there. State::errorTabHint (bug_tab_hint.h): once per user, noted when painted */
-        errorHintBox_ = fuera;
-        if (st_.errorTabHint && open < 0.5f) {
-          const float life = forceErrorHint_ ? 0.0f : anima(clv(202), 1.0f, 1.6f, 1.0f, 0.0f);
-          if (life < 0.97f) {
-            const float fade = std::min(1.0f, std::min(life * 12.0f + (forceErrorHint_ ? 1.0f : 0.0f), (0.97f - life) * 8.0f));
-            const std::string l1 = idioma::tr("Informar de un error está aquí abajo");
-            const std::string l2 = st_.pad ? idioma::tr("Con el mando: baja hasta aquí y pulsa A") : std::string();
-            const float t1 = 12.0f * s, t2 = 11.0f * s;
-            const float w = std::max(textWidth(l1, t1), l2.empty() ? 0.0f : textWidth(l2, t2)) + 28.0f * s;
-            const float h = l2.empty() ? 26.0f * s : 42.0f * s;
-            errorHintBox_ = {tab.x + tab.w + 10.0f * s, F.y + F.h - 4.0f * s - h, w, h};
-            errorHintText_ = l1, errorHintPad_ = l2, errorHintAlpha_ = fade;
-          }
-        }
-      }
-    }
+    /* (v1.18) «Informar de un error» was a pill at the frame's bottom left, (3.0.14) tucked into a tab on its bottom edge when the interface
+       reached it. (3.1) That tab got in the way of the tab column on the left (Ajustes, the last one, sat on it): it is an icon in the title
+       bar now, with «Portar el 3D de este monitor» beside it when that applies (below, with the bar's other buttons) */
+    panelError_ = panelPuerto_ = fuera;
     rotuloActualizar = !st_.actualizacion.empty()
                            ? idioma::trf("Hay una actualización pendiente: {} {}. Pica para instalarla.", {st_.productName(), st_.actualizacion})
                            : st_.alDia ? idioma::trf("{} está al día. Pica para volver a comprobarlo.", {st_.productName()})
@@ -5296,7 +5280,12 @@ void Hud::dibujaPanel(int vw, int vh) {
        as wide as the interface; what they show follows that width (Rodolfo: «que abarquen toda el área de la interfaz», «pestañas pequeñas con
        un icono a la izquierda») */
     const float leftAll = F.x + std::floor((F.w - total * s) * 0.5f), otherHalf = (anchoC + panellayout::kHalfGap) * s;
-    const float izqC = halves && !st_.gamesRight ? leftAll + otherHalf : leftAll, arriba = F.y + arribaT * s;
+    /* (3.1) with the tabs under the card, the card first and the row right below it */
+    /* (3.1) the full card's cap counts the tab row's height when the row is not above it: with the column at a side the card used to stop a
+       row short of the screen's bottom, an empty band (Rodolfo: «aprovecha el borde inferior cuando no hay pestañas, lo dejas hueco») */
+    const float cardH = std::max(160.0f, std::min((ventana ? 4000.0f : 900.0f + (tabsColumn ? panellayout::kTabs * ts + panellayout::kGap : 0.0f)) * s, F.h - arribaC * s - 16.0f * s - (tabsBelow ? (panellayout::kTabs * ts + panellayout::kGap) * s : 0.0f)));
+    const float izqC = halves && !st_.gamesRight ? leftAll + otherHalf : leftAll;
+    const float arriba = tabsBelow ? F.y + arribaC * s + cardH + panellayout::kGap * s : F.y + arribaT * s;
     contentX_ = izqC;
     const float still = st_.resizingWidth ? 0.001f : 0.075f;   /* with an edge in the hand everything goes with it */
     std::vector<int> vistas;
@@ -5306,94 +5295,271 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (orden.empty())
       for (size_t i = 0; i < st_.pestanas.size(); i++) orden.push_back((int)i);
     for (int i : orden)
-      if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty()) && !(halves && i == 1) && !(st_.sin3D && i == 0) && !isPage(i))
+      if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty()) && !(halves && i == 1) && !(st_.sin3D && i == 0) &&
+          (!isPage(i) || !st_.ordenPestanas.empty()))   /* (3.1) a page only as a pinned tab (the row is pinned_tabs.h's) */
         vistas.push_back(i);   /* (v1.94) the 3D one, only on a 3D monitor (Rodolfo: «la pestaña 3d debe estar oculta si el monitor no es 3d»); before, in grey */
     const int nT = (int)vistas.size();
     const panellayout::Tabs how = panellayout::tabs(anchoC, nT);
     /* (v1.86) they are dragged to another place, like the options at the bottom; with one in the hand all are as wide */
     tabsSeen_ = vistas;
+    /* (3.1) a pinned category of Ajustes' list is a shortcut into it: lit while its section is the one in sight, Ajustes otherwise */
+    int litTab = st_.pestana;
+    if (st_.pestana == 3 && !st_.settingsSection.empty() && !st_.reportPage) {
+      /* the section it is going to (a jump still pending), else the one in sight, else the one opened */
+      const std::string &here = !st_.settingsJump.empty() ? st_.settingsJump : !st_.settingsHere.empty() ? st_.settingsHere : st_.settingsSection;
+      for (int v : vistas)
+        if (v >= pinnedtabs::kSectionTab && pinnedtabs::keyOf(v) == "ajustes:" + here) litTab = v;
+    }
     int chosenT = -1, heldT = -1;
     for (int k = 0; k < nT; k++) {
-      if (vistas[(size_t)k] == st_.pestana) chosenT = k;
+      if (vistas[(size_t)k] == litTab) chosenT = k;
       if (vistas[(size_t)k] == st_.movingTab) heldT = k;
     }
     if (heldT < 0) st_.movingTab = -1;
-    const int fallsT = heldT >= 0 ? tabSlot() : -1;
-    const float tabsH = panellayout::kTabs * s;
-    const int underT = heldT >= 0 ? -1 : my_ >= arriba && my_ < arriba + tabsH ? panellayout::under((mx_ - izqC) / s, anchoC, nT, how, chosenT) : -1;
-    const std::vector<panellayout::Span> spans = panellayout::spread(anchoC, nT, how, heldT >= 0 ? -1 : chosenT, underT);
+    const float tabsH = panellayout::kTabs * s * ts;   /* (3.1) a tab's height, in a row or in a column */
+    (void)how;
+    /* (3.1) compact tabs, as wide as what they say, in one group in the middle of the row (Rodolfo: «y mejor céntralas»), Ajustes (by
+       default the last one) a little narrower; with no room for every name, only the chosen one and the one under the mouse keep it. Or a
+       column on the left or the right of the card (the factory one: the left), Ajustes at its foot; a column too wide for the window keeps
+       icons alone, each name on hovering. The whole row is placed, filled and emptied by dragging (pinned_tabs.h): no buttons on it */
+    int underT = -1;
+    if (heldT < 0)
+      for (int k = 0; k < nT; k++)
+        if ((size_t)vistas[(size_t)k] < panelPestanas_.size() && panelPestanas_[(size_t)vistas[(size_t)k]].inside(mx_, my_)) underT = k;
+    auto nombreT = [&](int i) { return i == 0 ? std::string(idioma::tr("3D")) : (size_t)i < st_.pestanas.size() ? st_.pestanas[(size_t)i] : std::string(); };
+    const float tabGap = (tabsColumn ? 4.0f : 6.0f) * s * ts, iconOnly = 52.0f * s * ts;   /* (3.1) a little more air between tabs in a row */
+    /* (3.1) Efectos and Fondos when they are not pinned: a small chip each at the end of the row (its right end, or the column's foot), icons
+       alone with their name on hovering, never in the page's title nor in the title bar. Only where they apply: their tab has a name then */
+    std::vector<int> rowPages;
+    for (int i : {5, 6})
+      if ((size_t)i < st_.pestanas.size() && !st_.pestanas[(size_t)i].empty() && std::find(vistas.begin(), vistas.end(), i) == vistas.end()) rowPages.push_back(i);
+    /* (3.1) icon-only, smaller than a tab; in a row they keep their own room at its right end, past a gap with a thin divider, so the tabs never
+       reach them (Rodolfo: «los botones quedan pegados a las pestañas») */
+    const float chipSide = std::round(tabsH * (tabsColumn ? 0.78f : 0.62f)), chipGap = 6.0f * s * ts, chipsLead = 28.0f * s * ts;
+    const float chipsW = rowPages.empty() ? 0.0f : (float)rowPages.size() * chipSide + (float)(rowPages.size() - 1) * chipGap + chipsLead;
+    std::vector<float> fullW((size_t)nT);
+    fuente_ = hayBarlow_ ? 2 : 0;
+    float fullSum = 0.0f, widestT = iconOnly;
+    for (int k = 0; k < nT; k++) {
+      const int i = vistas[(size_t)k];
+      fullW[(size_t)k] = ((i == 3 ? 46.0f : 54.0f) * s + textWidth(nombreT(i), 16.5f * s) + (i == 3 ? 12.0f : 20.0f) * s) * ts;
+      fullSum += fullW[(size_t)k] + tabGap;
+      widestT = std::max(widestT, fullW[(size_t)k]);
+    }
+    fuente_ = hayBarlow_ ? 1 : 0;
+    /* the column: as wide as its widest name, or icons alone when that would take too much of the card */
+    const bool colNames = tabsColumn && widestT <= std::min(250.0f * s * ts, anchoC * s * 0.24f);
+    const float colW = !tabsColumn ? 0.0f : colNames ? widestT : iconOnly, colGap = tabsColumn ? 12.0f * s : 0.0f;
+    const float cardX = izqC + (tabSide == pinnedtabs::Side::Left ? colW + colGap : 0.0f), cardW = anchoC * s - colW - colGap;
+    const float cardY = F.y + arribaC * s, cardHh = cardH;
+    contentW_ = cardW / s;   /* what the card has: the covers' columns, the two columns of sections */
+    const Rect rowBox = tabsColumn ? Rect{tabSide == pinnedtabs::Side::Left ? izqC : izqC + anchoC * s - colW, cardY, colW, cardHh}
+                                   : Rect{izqC, arriba, anchoC * s, tabsH};
+    tabRow_ = rowBox, tabSide_ = (int)tabSide;
+    const bool allNames = tabsColumn ? colNames : fullSum <= anchoC * s - 40.0f * s - chipsW;
+    /* what a drag in the hand would do, let go here */
+    pinnedtabs::DragPlace place{mx_, my_, rowBox.x, rowBox.y, rowBox.w, rowBox.h, F.x, F.y, F.x + F.w, F.y + F.h, tabSide};
+    pinnedtabs::Drop dropNow = pinnedtabs::Drop::None;
+    const ItemPanel *tileHeld = st_.movingCard >= 0 && (size_t)st_.movingCard < st_.items.size() && st_.items[(size_t)st_.movingCard].tipo == ItemPanel::Mosaico
+                                    ? &st_.items[(size_t)st_.movingCard] : nullptr;
+    if (heldT >= 0) dropNow = pinnedtabs::drop(pinnedtabs::Drag::Tab, place, pinnedtabs::keyOf(vistas[(size_t)heldT]), {});
+    else if (st_.movingRow) dropNow = pinnedtabs::drop(pinnedtabs::Drag::Row, place, "", {});
+    else if (tileHeld) dropNow = !pinnedtabs::onRow(place) || tileHeld->pin == 2 || tileHeld->pinKey.empty() ? pinnedtabs::Drop::None
+                                 : tileHeld->pin == 3 ? pinnedtabs::Drop::Full : pinnedtabs::Drop::Pin;
+    const bool heldOut = heldT >= 0 && dropNow != pinnedtabs::Drop::Reorder;
+    /* where it falls along the row: the others' middles, as they were last seen */
+    const float along = tabsColumn ? my_ : mx_;
+    std::vector<float> middles;
+    std::vector<int> others;
+    for (int k = 0; k < nT; k++)
+      if (k != heldT && (size_t)vistas[(size_t)k] < panelPestanas_.size()) {
+        const Rect &r = panelPestanas_[(size_t)vistas[(size_t)k]];
+        middles.push_back(tabsColumn ? r.y + 0.5f * r.h : r.x + 0.5f * r.w), others.push_back(k);
+      }
+    const int fallsT = heldT >= 0 && !heldOut ? pinnedtabs::slotAt(along, middles) : -1;
+    const int phantom = dropNow == pinnedtabs::Drop::Pin || dropNow == pinnedtabs::Drop::Full ? pinnedtabs::slotAt(along, middles) : -1;
+    tabFall_ = fallsT;
+    dropNow_ = (int)dropNow;
+    dropBefore_ = phantom >= 0 && phantom < (int)others.size() ? vistas[(size_t)others[(size_t)phantom]] : -1;
+    std::vector<int> orderT;   /* what goes in the row, in order; -2 the room a tile brought onto it would take */
+    for (int k = 0; k < nT; k++)
+      if (k != heldT) orderT.push_back(k);
+    if (heldT >= 0 && !heldOut) orderT.insert(orderT.begin() + std::clamp(fallsT, 0, (int)orderT.size()), heldT);
+    if (phantom >= 0 && dropNow == pinnedtabs::Drop::Pin) orderT.insert(orderT.begin() + std::clamp(phantom, 0, (int)orderT.size()), -2);
+    std::vector<Rect> places((size_t)nT, fuera);
+    std::vector<bool> named((size_t)nT, false);
+    Rect phantomAt = fuera;
+    float groupLeft = izqC, groupRight = izqC + anchoC * s;
+    if (tabsColumn) {
+      /* top to bottom; Ajustes, when it is the last, at the column's foot */
+      const bool footSettings = !orderT.empty() && orderT.back() >= 0 && vistas[(size_t)orderT.back()] == 3;
+      float y = cardY + 6.0f * s;
+      for (size_t j = 0; j < orderT.size(); j++) {
+        const int k = orderT[j];
+        const Rect r{rowBox.x, (footSettings && j + 1 == orderT.size()) ? cardY + cardHh - tabsH - 6.0f * s : y, colW, tabsH};
+        if (k == -2) phantomAt = r;
+        else places[(size_t)k] = r, named[(size_t)k] = colNames;
+        y += tabsH + tabGap;
+      }
+    } else {
+      /* (3.1) few tabs fill the row instead of a small group in an empty bar (Rodolfo: «que abarquen más espacio las pestañas en su modo
+         horizontal al ser pocas, se ve muy vacío»): with every name in, each one at least the row's share, up to a cap; as tabs are added the
+         share shrinks back to what each one says */
+      float even = 0.0f;
+      if (allNames && !orderT.empty()) {
+        const float rowW = anchoC * s - chipsW, count = (float)orderT.size();
+        even = std::min(210.0f * s * ts, (rowW - tabGap * (count - 1.0f)) / count);   /* (3.1) a lighter cap: few tabs fill most of it, not all */
+        auto total = [&](float e) {
+          float t = 0.0f;
+          for (int k : orderT) t += std::max(k < 0 ? iconOnly : fullW[(size_t)k], e) + tabGap;
+          return t - tabGap;
+        };
+        while (even > 0.0f && total(even) > rowW) even -= 2.0f * s;
+      }
+      auto widthOf = [&](int k) { return std::max(even, k < 0 ? iconOnly : named[(size_t)k] ? fullW[(size_t)k] : iconOnly); };
+      float groupW = 0.0f;
+      for (int k : orderT) {
+        if (k >= 0) named[(size_t)k] = allNames || k == chosenT || k == underT || k == heldT;
+        groupW += widthOf(k) + tabGap;
+      }
+      groupW = std::max(0.0f, groupW - tabGap);
+      /* (3.1) centred on the card as the card is, pushed left only as far as the chips' room needs */
+      float x = std::max(izqC, std::min(izqC + std::floor((anchoC * s - groupW) * 0.5f), izqC + anchoC * s - chipsW - groupW));
+      groupLeft = x, groupRight = x + groupW;
+      for (int k : orderT) {
+        const float w = widthOf(k);
+        const Rect r{x, arriba, w, tabsH};
+        if (k == -2) phantomAt = r;
+        else places[(size_t)k] = r;
+        x += w + tabGap;
+      }
+    }
+    titlePages_[0] = titlePages_[1] = fuera;
+    for (size_t j = 0; j < rowPages.size(); j++) {
+      const int slot = rowPages[j] == 5 ? 0 : 1;
+      if (tabsColumn) {   /* at the column's foot, above Ajustes when it sits there */
+        const bool footSettings = !orderT.empty() && orderT.back() >= 0 && vistas[(size_t)orderT.back()] == 3;
+        const float bottom = cardY + cardHh - 6.0f * s - (footSettings ? tabsH + tabGap + 4.0f * s : 0.0f);
+        /* (3.1) side by side in one row, centred in the column (Rodolfo: one row for both, not one each) */
+        const float rowW = (float)rowPages.size() * chipSide + (float)(rowPages.size() - 1) * tabGap;
+        titlePages_[slot] = {rowBox.x + std::floor((rowBox.w - rowW) * 0.5f) + (float)j * (chipSide + tabGap), bottom - chipSide - tabGap, chipSide, chipSide};
+      } else {
+        const float first = izqC + anchoC * s - chipsW + chipsLead;   /* anchored at the row's right end */
+        titlePages_[slot] = {first + (float)j * (chipSide + chipGap), arriba + std::floor((tabsH - chipSide) * 0.5f), chipSide, chipSide};
+      }
+    }
+    if (heldT >= 0 && heldOut) {   /* out of the row: it follows the pointer */
+      named[(size_t)heldT] = true;
+      places[(size_t)heldT] = {mx_ - movingGrab_, my_ - movingGrabY_, fullW[(size_t)heldT], tabsH};
+    }
+    /* the row's ground, and in a row on top or below, the page in sight on its left when the centred group leaves it room */
+    if (nT > 0) {
+      const bool rowHeld = st_.movingRow;
+      const Rect ground = tabsColumn ? Rect{rowBox.x - 4.0f * s, rowBox.y, rowBox.w + 8.0f * s, rowBox.h}
+                                     : Rect{groupLeft - 4.0f * s, arriba - 4.0f * s, groupRight - groupLeft + 8.0f * s, tabsH + 8.0f * s};
+      mask9(ground, 1, 10.0f * s, hex(pal_.elevado, 0), hex(pal_.elevado, 1), hex(pal_.elevado, 2), rowHeld ? 0.85f : tabsColumn ? 0.55f : 0.32f);
+      if (rowHeld)
+        for (const Rect &e : {Rect{ground.x, ground.y, ground.w, 1.5f}, Rect{ground.x, ground.y + ground.h - 1.5f, ground.w, 1.5f}, Rect{ground.x, ground.y, 1.5f, ground.h},
+                              Rect{ground.x + ground.w - 1.5f, ground.y, 1.5f, ground.h}})
+          relleno(e, 0.0f, pal_.acento, 0.8f);
+      if (!tabsColumn) {
+        std::string here = nombreT(st_.pestana);
+        if (st_.pestana == 3 && st_.settingsSection.empty()) here = idioma::tr("Categorías");
+        else if (st_.pestana == 3)
+          for (const Letter &l : letters_)
+            if (l.text == st_.settingsHere) here += " · " + l.name;   /* the section in sight, by its name */
+        fuente_ = hayBarlow_ ? 2 : 0;
+        const float room = groupLeft - izqC - 30.0f * s;
+        if (room >= 130.0f * s) textoCabe(here, izqC + 6.0f * s, arriba + (tabsH - 20.0f * s) * 0.5f, 20.0f * s, room, ink[0], ink[1], ink[2], 0.55f);
+        fuente_ = hayBarlow_ ? 1 : 0;
+      }
+    }
     panelPestanas_.assign(st_.pestanas.size(), fuera);
     panelPinPestana_.assign(st_.pestanas.size(), fuera), pinPestanaHov_ = -1;
+    panelUnpin_.assign(st_.pestanas.size(), fuera), unpinHov_ = -1;
     const Rect *iconoPest[panellayout::kTabsThereAre] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_, &icoFondos_, &icoGamepadTab_};
     auto nombrePest = [&](int i) { return i == 0 ? std::string(idioma::tr("3D")) : (size_t)i < st_.pestanas.size() ? st_.pestanas[(size_t)i] : std::string(); };
     Rect rayaPuesta{-10.0f, -10.0f, 0.0f, 0.0f};
     auto tab = [&](int k) {
       const int i = vistas[(size_t)k];
       const bool moving = k == heldT;
-      int at = k;
-      if (heldT >= 0) {   /* the others make room where it would fall */
-        at = k < heldT ? k : k - 1;
-        if (moving) at = fallsT;
-        else if (at >= fallsT) at++;
-      }
-      const Rect t{izqC + spans[(size_t)at].x * s, arriba, spans[(size_t)at].w * s, tabsH};   /* where it is clicked */
-      panelPestanas_[(size_t)i] = t;
+      const Rect t = places[(size_t)k];   /* where it is clicked */
+      panelPestanas_[(size_t)i] = moving && heldOut ? fuera : t;
       const bool gris = ((size_t)i < st_.pestanaGris.size() && st_.pestanaGris[(size_t)i]) || (st_.sin3D && i == 0);
-      const bool puesta = i == st_.pestana, over = k == underT || moving, hov = over && !gris;
+      const bool puesta = i == litTab, over = k == underT || moving, hov = over && !gris;
       const float tenueT = gris ? 0.38f : 1.0f;
       /* (v1.18) the tile lightens with the mouse and goes to the set one's background little by little; the icon takes the
          accent when chosen. The set one's line does not jump: it slides from the previous to the new one */
       const float rh = realce(clv(44, (uint64_t)i), hov && !puesta), rp = anima(clv(45, (uint64_t)i), puesta ? 1.0f : 0.0f, 0.070f);
-      /* (v1.79) with icons alone, the chosen one and the one under the mouse open, and the others make room */
+      /* (v1.79) with icons alone, the chosen one and the one under the mouse open, and the others make room. In the hand along its row it
+         follows the pointer along it; out of the row, everywhere */
       Rect d = t;
-      d.x = izqC + anima(clv(100, (uint64_t)i), moving ? std::max(0.0f, std::min(anchoC * s - t.w, mx_ - movingGrab_ - izqC)) : t.x - izqC, moving ? 0.001f : still, 240.0f * s);
+      if (moving && !heldOut) {
+        if (tabsColumn) d.y = std::clamp(my_ - movingGrabY_, rowBox.y, rowBox.y + rowBox.h - t.h);
+        else d.x = std::clamp(mx_ - movingGrab_, izqC, izqC + anchoC * s - t.w);
+      }
+      const bool snap = moving;
+      d.x = F.x + anima(clv(100, (uint64_t)i), d.x - F.x, snap ? 0.001f : still, 240.0f * s);
+      d.y = F.y + anima(clv(130, (uint64_t)i), d.y - F.y, snap ? 0.001f : still, 240.0f * s);
       d.w = anima(clv(101, (uint64_t)i), t.w, still, 160.0f * s);
-      const float open = anima(clv(102, (uint64_t)i), how != panellayout::Tabs::Icons || puesta || over ? 1.0f : 0.0f, 0.060f);
+      d.h = anima(clv(131, (uint64_t)i), t.h, still, 160.0f * s);
+      const float open = anima(clv(102, (uint64_t)i), named[(size_t)k] ? 1.0f : 0.0f, 0.060f);
+      if (tabsColumn && !named[(size_t)k] && over && heldT < 0) chipHelp = nombrePest(i);   /* icons alone: its name on hovering */
       const std::string nota = gris ? std::string(idioma::tr(st_.sin3D && i == 0 ? "Monitor 2D" : (i == 4 || i == 5) ? "Con un juego o un vídeo" : "En el escritorio"))
                                     : ((size_t)i < st_.pestanasNota.size() ? st_.pestanasNota[(size_t)i] : std::string());
       /* (v1.80) what it has, only with the mouse on it (Rodolfo: «ya es más práctico meterlo en la mayoría, si no es que en todas») */
       const bool news = !gris && (size_t)i < st_.pestanasAviso.size() && st_.pestanasAviso[(size_t)i];   /* (v1.90) */
-      const float says = anima(clv(103, (uint64_t)i), !nota.empty() && (over || news) ? 1.0f : 0.0f, 0.060f);
+      const float says = anima(clv(103, (uint64_t)i), !nota.empty() && (over || news) && open > 0.5f ? 1.0f : 0.0f, 0.060f);
+      const float lift = moving && heldOut ? 0.80f : 1.0f;
       if (gris) {
-        relleno(d, 6.0f * s, pal_.gris, 0.97f);
+        relleno(d, 6.0f * s, pal_.gris, 0.97f * lift);
       } else {
         mask9(d, 1, 6.0f * s, mezcla(canalMezcla(pal_.elevado, pal_.control, 0, rh), hex(pal_.suave, 0), rp),
               mezcla(canalMezcla(pal_.elevado, pal_.control, 1, rh), hex(pal_.suave, 1), rp),
-              mezcla(canalMezcla(pal_.elevado, pal_.control, 2, rh), hex(pal_.suave, 2), rp), moving ? 1.0f : 0.97f);
+              mezcla(canalMezcla(pal_.elevado, pal_.control, 2, rh), hex(pal_.suave, 2), rp), moving ? lift : 0.97f);
       }
       if (moving) {   /* its edge, in the accent */
         for (const Rect &e : {Rect{d.x, d.y, d.w, 1.5f}, Rect{d.x, d.y + d.h - 1.5f, d.w, 1.5f}, Rect{d.x, d.y, 1.5f, d.h}, Rect{d.x + d.w - 1.5f, d.y, 1.5f, d.h}})
           relleno(e, 0.0f, pal_.acento, 1.0f);
       }
-      /* with the mouse on it, the dots it is taken by, like the options' */
-      const float rd = anima(clv(109, (uint64_t)i), over && nT > 1 && open > 0.5f ? 1.0f : 0.0f, 0.060f);
+      /* with the mouse on it, the dots it is taken by */
+      const float rd = anima(clv(109, (uint64_t)i), over && open > 0.5f ? 1.0f : 0.0f, 0.060f);
       if (rd > 0.01f)
         for (int fy = 0; fy < 3; fy++)
           for (int fx = 0; fx < 2; fx++)
-            mask9({d.x + (4.0f + 4.0f * (float)fx) * s, d.y + (19.5f + 5.5f * (float)fy) * s, 2.2f * s, 2.2f * s}, 0, 1.1f * s, ink[0], ink[1], ink[2], (moving ? 0.90f : 0.40f) * rd);
-      if (puesta) rayaPuesta = {d.x, d.y + d.h - 3.0f * s, d.w, 3.0f * s};
-      if (i < panellayout::kTabsThereAre) {
-        const float ix = d.x + mezcla((d.w - 24.0f * s) * 0.5f, 16.0f * s, open);
-        icono({ix, d.y + (d.h - 24.0f * s) * 0.5f, 24.0f * s, 24.0f * s}, *iconoPest[i], mezcla(hex(0xC9D0D7u, 0), accent[0], rp),
+            mask9({d.x + (4.0f + 4.0f * (float)fx) * s * ts, d.y + d.h * 0.5f + (-6.0f + 5.5f * (float)fy) * s * ts, 2.2f * s, 2.2f * s}, 0, 1.1f * s, ink[0], ink[1], ink[2],
+                  (moving ? 0.90f : 0.40f) * rd);
+      if (puesta && !(moving && heldOut))
+        rayaPuesta = tabsColumn ? Rect{tabSide == pinnedtabs::Side::Left ? d.x : d.x + d.w - 3.0f * s, d.y, 3.0f * s, d.h}
+                                : Rect{d.x + 0.18f * d.w, d.y + d.h - 2.0f * s, 0.64f * d.w, 2.0f * s};   /* (3.1) a thinner, shorter line in a row */
+      /* (3.1) an Ajustes section pinned as a tab: its icon */
+      /* (3.1) «Pantalla y 3D» pinned is the 3D tab: the cube, as the old one, and its full name on hovering */
+      const bool threeDTab = i == pinnedtabs::kSectionTab + settingssections::Display && !st_.sin3D;
+      const Rect *tabIcon = threeDTab ? &icoCubo_ : i < panellayout::kTabsThereAre ? iconoPest[i] : i >= pinnedtabs::kSectionTab && i < pinnedtabs::kSectionTab + settingssections::kCount ? &settingsIcons_[i - pinnedtabs::kSectionTab] : nullptr;
+      if (threeDTab && over && heldT < 0) chipHelp = idioma::tr("Pantalla y 3D");
+      const float is = 24.0f * s * ts;
+      /* (3.1) a tab wider than what it says (few tabs filling the row): its icon and its name in its middle */
+      const float inset = !tabsColumn && named[(size_t)k] ? std::max(0.0f, 0.5f * (d.w - fullW[(size_t)k])) : 0.0f;
+      if (tabIcon) {
+        const float ix = d.x + mezcla((d.w - is) * 0.5f, 16.0f * s * ts + inset, open);
+        icono({ix, d.y + (d.h - is) * 0.5f, is, is}, *tabIcon, mezcla(hex(0xC9D0D7u, 0), accent[0], rp),
               mezcla(hex(0xC9D0D7u, 1), accent[1], rp), mezcla(hex(0xC9D0D7u, 2), accent[2], rp), (0.85f + 0.15f * std::max(rh, rp)) * tenueT);
-        if (news) mask9({ix + 19.0f * s, d.y + (d.h - 24.0f * s) * 0.5f - 3.0f * s, 8.0f * s, 8.0f * s}, 0, 4.0f * s, 0.98f, 0.76f, 0.18f, 1.0f);
+        if (news) mask9({ix + is - 5.0f * s, d.y + (d.h - is) * 0.5f - 3.0f * s, 8.0f * s, 8.0f * s}, 0, 4.0f * s, 0.98f, 0.76f, 0.18f, 1.0f);
       }
-      /* (v1.18) the entry tab's pin, at the top right of the tile: lit on the one that has it, and faint on the one under
-         the mouse, to put it there (Rodolfo: «un pequeño pin en la pestaña que quieres por defecto») */
-      /* (Rodolfo, afterwards: «que el icono de pin de las pestañas que no esten fijadas solo se muestre al acercarse a la
-         orilla»: no longer with the mouse anywhere on the tile, only next to that corner) */
+      /* (v1.18) the entry tab's pin, at the top right of the tile: lit on the one that has it, and faint near that corner to put it there */
       const Rect pin{t.x + t.w - 22.0f * s, t.y + 4.0f * s, 18.0f * s, 18.0f * s};
       const bool juntoAlPin = over && mx_ >= pin.x - 12.0f * s && my_ <= pin.y + pin.h + 8.0f * s;
-      const bool withPin = !gris && heldT < 0 && (i == st_.pestanaInicio || juntoAlPin);
+      const bool withPin = !gris && heldT < 0 && open > 0.5f && (i == st_.pestanaInicio || juntoAlPin);
       if (open > 0.01f) {
-        const float x = d.x + 52.0f * s, room = t.w - 52.0f * s - (withPin ? 26.0f : 10.0f) * s;
+        const float x = d.x + inset + 52.0f * s * ts, room = d.w - inset - 52.0f * s * ts - (withPin ? 26.0f : 10.0f) * s;
         fuente_ = hayBarlow_ ? 2 : 0;
-        textoCabe(nombrePest(i), x, d.y + mezcla(17.0f, 8.0f, says) * s, 16.5f * s, room, 1.0f, 1.0f, 1.0f, (0.92f + 0.08f * std::max(rh, rp)) * tenueT * open);
+        const float fs = 16.5f * s * ts;
+        textoCabe(nombrePest(i), x, d.y + (d.h - fs) * 0.5f - mezcla(1.0f, 9.0f * ts, says) * s, fs, room, 1.0f, 1.0f, 1.0f, (0.92f + 0.08f * std::max(rh, rp)) * tenueT * open);
         fuente_ = hayBarlow_ ? 1 : 0;
         /* in grey, the note says why: it is only opened on the desktop; the 3D's on a screen that does not have it, that it is a 2D monitor
            (v1.18); and (v1.21) Efectos (5) and FG (4) on the desktop: they are about what is being watched */
         if (says > 0.01f)
-          textoCabe(nota, x, d.y + (30.0f - 4.0f * (1.0f - says)) * s, 12.5f * s, t.w - 62.0f * s, gris ? dim[0] : accent[0], gris ? dim[1] : accent[1],
+          textoCabe(nota, x, d.y + d.h * 0.5f + (5.0f * ts - 4.0f * (1.0f - says)) * s, 12.5f * s * std::min(ts, 1.15f), d.w - 62.0f * s * ts, gris ? dim[0] : accent[0], gris ? dim[1] : accent[1],
                     gris ? dim[2] : accent[2], (gris ? 0.7f : 1.0f) * says * open);
       }
       if (withPin) {
@@ -5406,11 +5572,50 @@ void Hud::dibujaPanel(int vw, int vh) {
     };
     for (int k = 0; k < nT; k++)
       if (k != heldT) tab(k);
-    if (heldT >= 0) tab(heldT);   /* the one in the hand, on top */
     if (rayaPuesta.w > 0.0f) {
-      const float rx = anima(clv(46), rayaPuesta.x - izqC, still, 240.0f * s), rw = anima(clv(47), rayaPuesta.w, still, 240.0f * s);
-      relleno({izqC + rx, rayaPuesta.y, rw, rayaPuesta.h}, 0.0f, pal_.acento, 1.0f);
+      const float rx = anima(clv(46), rayaPuesta.x - F.x, still, 240.0f * s), rw = anima(clv(47), rayaPuesta.w, still, 240.0f * s);
+      const float ry = anima(clv(132), rayaPuesta.y - F.y, still, 240.0f * s), rhh = anima(clv(133), rayaPuesta.h, still, 240.0f * s);
+      relleno({F.x + rx, F.y + ry, rw, rhh}, 0.0f, pal_.acento, 1.0f);
     }
+    /* (3.1) what a drag would do, said where it would happen: the room a tile takes in the row, the edge the row would go to, or that a tab
+       leaves the row */
+    if (phantomAt.w > 0.0f) {
+      mask9(phantomAt, 1, 6.0f * s, accent[0], accent[1], accent[2], 0.16f);
+      if (tabsColumn) relleno({phantomAt.x + 6.0f * s, phantomAt.y + phantomAt.h * 0.5f - 1.5f * s, phantomAt.w - 12.0f * s, 3.0f * s}, 0.0f, pal_.acento, 1.0f);
+      else relleno({phantomAt.x + phantomAt.w * 0.5f - 1.5f * s, phantomAt.y + 6.0f * s, 3.0f * s, phantomAt.h - 12.0f * s}, 0.0f, pal_.acento, 1.0f);
+    }
+    /* what is in the hand and what letting it go would do are drawn last, over the card (Hud::drawDragGhost): out of the row they travel
+       over the content */
+    ghost_ = DragGhost{};
+    ghost_.s = s;
+    if (dropNow == pinnedtabs::Drop::ToTop || dropNow == pinnedtabs::Drop::ToBottom || dropNow == pinnedtabs::Drop::ToLeft || dropNow == pinnedtabs::Drop::ToRight) {
+      const float thick = std::max(iconOnly, 60.0f * s);
+      ghost_.edge = dropNow == pinnedtabs::Drop::ToTop      ? Rect{izqC, F.y + arribaT * s, anchoC * s, thick}
+                    : dropNow == pinnedtabs::Drop::ToBottom ? Rect{izqC, F.y + F.h - 16.0f * s - thick, anchoC * s, thick}
+                    : dropNow == pinnedtabs::Drop::ToLeft   ? Rect{izqC, F.y + arribaT * s, thick, F.h - arribaT * s - 16.0f * s}
+                                                            : Rect{izqC + anchoC * s - thick, F.y + arribaT * s, thick, F.h - arribaT * s - 16.0f * s};
+      ghost_.says = idioma::tr("Suelta para llevar las pestañas a este borde");
+    } else if (dropNow == pinnedtabs::Drop::Unpin) {
+      ghost_.says = idioma::tr("Suelta para quitarla de las pestañas: sigue en Ajustes");
+    } else if (dropNow == pinnedtabs::Drop::KeepSettings) {
+      ghost_.says = idioma::tr("Ajustes siempre está en las pestañas"), ghost_.warn = true;
+    } else if (dropNow == pinnedtabs::Drop::Full) {
+      ghost_.says = idioma::tr("No caben más pestañas: quita una antes"), ghost_.warn = true;
+    } else if (dropNow == pinnedtabs::Drop::Pin) {
+      ghost_.says = idioma::tr("Suelta para fijarla aquí");
+    }
+    /* a category's tile in the hand, or a tab out of its row: a chip with its icon and its name under the pointer */
+    if (tileHeld) {
+      const int ic = tileHeld->icon;
+      ghost_.icon = ic >= 0 && ic < settingssections::kCount ? &settingsIcons_[ic] : ic >= 100 && ic - 100 < panellayout::kTabsThereAre ? iconoPest[ic - 100] : nullptr;
+      ghost_.name = tileHeld->rotulo, ghost_.chip = true;
+    } else if (heldT >= 0 && heldOut) {
+      const int i = vistas[(size_t)heldT];
+      ghost_.icon = i < panellayout::kTabsThereAre ? iconoPest[i] : i >= pinnedtabs::kSectionTab && i < pinnedtabs::kSectionTab + settingssections::kCount ? &settingsIcons_[i - pinnedtabs::kSectionTab] : nullptr;
+      ghost_.name = nombrePest(i), ghost_.chip = true;
+    }
+    ghost_.frame = F;
+    if (heldT >= 0 && !heldOut) tab(heldT);   /* the one in the hand along its row, on top of the others */
 
     /* the set tab's card: its name at the top, the rows and the footer; (v1.79) and below it, the options */
     /* (v1.18) on a low or narrow screen (Rodolfo: «considera que pantallas de otros modelos o diseños pueden variar en
@@ -5421,7 +5626,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     const int nO = (int)st_.teselas.size();
     /* (3.0.56) the options left the row under the card for the title bar: the card takes their height */
     const float optionsH = 0.0f;
-    const Rect tarjeta{izqC, F.y + arribaC * s, anchoC * s, std::max(160.0f, std::min(900.0f * s, F.h - arribaC * s - 16.0f * s - sitioError - optionsH))};
+    const Rect tarjeta{cardX, cardY, cardW, cardH - sitioError - optionsH};
     relleno(tarjeta, 8.0f * s, pal_.tarjeta, 0.97f);
 
     /* (v1.79) the options, in a row under the card and as wide as it: what was at the sides of the tabs. They are dragged to the order each one
@@ -5433,27 +5638,162 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (3.0.56) the options, in the title bar beside the cross: only their icon, which says whether each is on (in the accent, or amber),
        and with the mouse on one, or the controller's ring, or its menu open, it opens smoothly to show its name and the arrow of its menu,
        pushing the others to the left. Rodolfo: «ponerlos compactables en la barra de título cerca del de cierre; que se vea el icono y el
-       texto aparezca con el mouse». No longer dragged to another order: they are small and the bar has no room to drop them */
-    st_.movingTile = -1;
+       texto aparezca con el mouse». Dragged sideways among the others, one goes to another place, as in the old row */
+    if (st_.movingTile >= nO) st_.movingTile = -1;
+    /* (3.1) right by the cross, the panel in a window or over the whole screen (on the desktop only; over a game or a video it is always
+       the whole screen): two halves with their drawing, each one's name opening while the mouse is on the pill. Rodolfo: «regresa el modo
+       ventana, que se pueda seleccionar arriba», «sea un pill tal vez», «a un lado del de cierre» */
+    float chipsRight = panelCerrar_.x - 10.0f * s;
+    panelWinMode_[0] = panelWinMode_[1] = fuera;
+    /* (3.1) the title bar's room: the name and one monitor's chip on the left are kept; the buttons on the right hide while they do not fit,
+       the least needed first (Rodolfo: «los iconos de arriba no son prioritarios; que al reducir mucho el tamaño de la ventana se oculten, sólo
+       el de modo ventana importa»): the pill and the cross always stay */
+    const bool narrowBar = ventana && F.w < 900.0f * s;
+    const float barLeft = std::max(F.x + 200.0f * s, titleEnd_ + 4.0f * s);
+    if (st_.windowCan && !st_.pad && !st_.padPointer) {   /* (3.1) not while the controller drives: then it is always the full card */
+      const float h = 32.0f * s, y = panelCerrar_.y, half = 34.0f * s;
+      fuente_ = hayBarlow_ ? 1 : 0;
+      const std::string names[2] = {idioma::tr("Ventana"), idioma::tr("Pantalla completa")};
+      const Rect before{winModeBox_.x, winModeBox_.y, winModeBox_.w, winModeBox_.h};
+      const bool over = before.w > 0.0f && before.inside(mx_, my_);
+      const bool padOn = st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelWindowMode;
+      /* (3.1) in a narrow window nothing in the title bar moves: the pill too stays compact, its names as a tooltip (Rodolfo: «que a partir de
+         cierto tamaño esos campos no se animen, que sólo sea el pill») */
+      const bool still = narrowBar;
+      const float open = anima(clv(113), (over || padOn) && !still ? 1.0f : 0.0f, 0.060f);
+      if (still && over)
+        for (int k = 0; k < 2; k++)
+          if (panelWinMode_[k].w > 0.0f && panelWinMode_[k].inside(mx_, my_)) chipHelp = names[k];
+      float w[2];
+      for (int k = 0; k < 2; k++) w[k] = half + open * (textWidth(names[k], 13.0f * s) + 10.0f * s);
+      const Rect box{chipsRight - w[0] - w[1] - 4.0f * s, y, w[0] + w[1] + 4.0f * s, h};
+      winModeBox_ = box;
+      mask9(box, 1, 0.5f * h, hex(pal_.elevado, 0), hex(pal_.elevado, 1), hex(pal_.elevado, 2), 0.95f);
+      const int on = st_.marcoVentana ? 0 : 1;
+      float x = box.x + 2.0f * s;
+      for (int k = 0; k < 2; k++) {
+        const Rect r{x, y + 2.0f * s, w[k], h - 4.0f * s};
+        panelWinMode_[k] = r;
+        const float lit = anima(clv(114, (uint64_t)k), k == on ? 1.0f : 0.0f, 0.070f), hk = realce(clv(115, (uint64_t)k), r.inside(mx_, my_));
+        if (lit > 0.004f) mask9(r, 1, 0.5f * r.h, accent[0], accent[1], accent[2], 0.30f * lit);
+        if (hk > 0.004f) mask9(r, 1, 0.5f * r.h, 1.0f, 1.0f, 1.0f, 0.06f * hk);
+        /* the drawing: a small window with its bar, or a screen filled to its edges */
+        const float cr = mezcla(dim[0], accent[0], lit), cg = mezcla(dim[1], accent[1], lit), cb = mezcla(dim[2], accent[2], lit);
+        const float ix = r.x + (half - 18.0f * s) * 0.5f, iy = r.y + (r.h - 14.0f * s) * 0.5f;
+        if (k == 0) {
+          const Rect o{ix + 2.0f * s, iy + 1.0f * s, 14.0f * s, 12.0f * s};
+          for (const Rect &e : {Rect{o.x, o.y, o.w, 1.5f * s}, Rect{o.x, o.y + o.h - 1.5f * s, o.w, 1.5f * s}, Rect{o.x, o.y, 1.5f * s, o.h}, Rect{o.x + o.w - 1.5f * s, o.y, 1.5f * s, o.h}})
+            solid(e.x, e.y, e.w, e.h, cr, cg, cb, 1.0f);
+          solid(o.x, o.y, o.w, 3.5f * s, cr, cg, cb, 1.0f);
+        } else {
+          mask9({ix, iy, 18.0f * s, 14.0f * s}, 1, 2.5f * s, cr, cg, cb, 0.90f);
+        }
+        if (open > 0.01f) textoCabe(names[k], r.x + half - 4.0f * s, r.y + (r.h - 13.0f * s) * 0.5f - 1.0f * s, 13.0f * s, r.w - half, ink[0], ink[1], ink[2], open);
+        x += w[k];
+      }
+      chipsRight = box.x - 8.0f * s;
+    } else {
+      winModeBox_ = fuera;
+    }
+    /* (3.1) «Informar de un error», a static icon with its name as a tooltip (it was a tab at the frame's bottom left, in the way of the tab
+       column); before the quick buttons, which hide first in a narrow window: only the pill and the cross outlast it. «Portar el 3D de este
+       monitor» beside it, with a 3D monitor not supported yet (armed, in the strong colour, asking for the second click) */
+    for (int j = 0; j < 2; j++) {
+      if (j == 1 && !st_.puerto3d) continue;
+      if (chipsRight - 34.0f * s < barLeft) continue;   /* no room */
+      const Rect b{chipsRight - 34.0f * s, panelCerrar_.y, 34.0f * s, 32.0f * s};
+      const bool padOn = st_.pad && !st_.padPointer && st_.padHit == (int)(j == 0 ? HitPanelError : HitPanelPuerto3D);
+      const bool armed = j == 1 && st_.puerto3dArmado;
+      const float rh = realce(clv(135, (uint64_t)j), padOn);
+      if (rh > 0.004f) mask9(b, 1, 8.0f * s, hex(pal_.control, 0), hex(pal_.control, 1), hex(pal_.control, 2), 0.97f * rh);
+      if (armed) mask9({b.x + 4.0f * s, b.y + 4.0f * s, b.w - 8.0f * s, b.h - 8.0f * s}, 0, 7.0f * s, hex(pal_.fuerte, 0), hex(pal_.fuerte, 1), hex(pal_.fuerte, 2), 0.55f);
+      const float ir = j == 0 ? hex(0xDEAA7Cu, 0) : accent[0], ig = j == 0 ? hex(0xDEAA7Cu, 1) : accent[1], ib = j == 0 ? hex(0xDEAA7Cu, 2) : accent[2];
+      icono({b.x + 8.0f * s, b.y + 7.0f * s, 18.0f * s, 18.0f * s}, j == 0 ? icoBug_ : icoCubo_, ir, ig, ib, 0.70f + 0.30f * std::max(rh, armed ? 1.0f : 0.0f));
+      if (b.inside(mx_, my_) || padOn)
+        chipHelp = j == 0 ? idioma::tr("Informar de un error") : idioma::tr(armed ? "¿Seguro? Pica otra vez" : "Portar el 3D de este monitor");
+      (j == 0 ? panelError_ : panelPuerto_) = b;
+      chipsRight = b.x - 4.0f * s;
+    }
+    /* (3.1) Fondos and Efectos out of the tab row: a chip each at the row's end (placed with the row, above), an outline and the page's
+       icon, its name on hovering, so it does not read as one more tab */
+    {   /* (3.1) in a row, a thin divider between the tabs and the chips */
+      float left = 1e9f;
+      for (const Rect &b : titlePages_)
+        if (b.w > 0.0f) left = std::min(left, b.x);
+      if (left < 1e8f && tabRow_.h < tabRow_.w)
+        solid(left - 14.0f * s, tabRow_.y + 0.25f * tabRow_.h, 1.0f, 0.5f * tabRow_.h, 1.0f, 1.0f, 1.0f, 0.14f);
+    }
+    for (int j = 0; j < 2; j++) {
+      const int i = j == 0 ? 5 : 6;
+      const Rect b = titlePages_[j];
+      if (b.w <= 0.0f) continue;
+      const bool grey = (size_t)i < st_.pestanaGris.size() && st_.pestanaGris[(size_t)i];
+      const bool padOn = st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelPestana && st_.padSub == i;
+      const bool hov = (b.inside(mx_, my_) || padOn) && !grey;
+      const float rh = realce(clv(134, (uint64_t)i), padOn), on = st_.pestana == i ? 1.0f : 0.0f;   /* static with the mouse: its tooltip only */
+      (void)hov;
+      const float hk = realce(clv(136, (uint64_t)i), b.inside(mx_, my_) && !grey);
+      mask9(b, 1, 0.5f * b.h, hex(pal_.filo, 0), hex(pal_.filo, 1), hex(pal_.filo, 2), 0.9f);
+      mask9({b.x + 1.5f * s, b.y + 1.5f * s, b.w - 3.0f * s, b.h - 3.0f * s}, 1, 0.5f * b.h - 1.5f * s, canalMezcla(pal_.barra, pal_.control, 0, std::max(rh, hk)),
+            canalMezcla(pal_.barra, pal_.control, 1, std::max(rh, hk)), canalMezcla(pal_.barra, pal_.control, 2, std::max(rh, hk)), 0.97f);
+      if (on > 0.004f) mask9({b.x + 4.0f * s, b.y + 4.0f * s, b.w - 8.0f * s, b.h - 8.0f * s}, 0, 0.5f * b.h - 4.0f * s, accent[0], accent[1], accent[2], 0.22f * on);
+      const float is = std::round(b.h * 0.56f);
+      icono({b.x + (b.w - is) * 0.5f, b.y + (b.h - is) * 0.5f, is, is}, i == 6 ? icoFondos_ : icoEfectos_, mezcla(hex(0xC9D0D7u, 0), accent[0], on),
+            mezcla(hex(0xC9D0D7u, 1), accent[1], on), mezcla(hex(0xC9D0D7u, 2), accent[2], on), grey ? 0.35f : 0.62f + 0.38f * std::max(rh, on));
+      if (b.inside(mx_, my_) || padOn) chipHelp = st_.pestanas[(size_t)i];
+    }
     {
       const float chipH = 32.0f * s, chipY = panelCerrar_.y, iconBox = 34.0f * s, gap = 4.0f * s;
-      float right = panelCerrar_.x - 10.0f * s;
-      for (int k = nO; k-- > 0;) {
+      const int held = st_.movingTile, falls = held >= 0 ? tileSlot() : -1;
+      /* each one's width (its name opening), then the order (the one in the hand where it would fall), then where each goes from the cross */
+      std::vector<float> widths((size_t)nO, iconBox), opens((size_t)nO, 0.0f);
+      std::vector<bool> hovs((size_t)nO, false), pads((size_t)nO, false);
+      for (int k = 0; k < nO; k++) {
         const Hud::State::Tesela &te = st_.teselas[(size_t)k];
-        const bool esVersion = te.id == "buscar_actualizacion", nueva = esVersion && !st_.actualizacion.empty();
-        const bool padOn = st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelTesela && (st_.padSub == k || st_.padSub == 1000 + k);
-        const float wFlecha = te.menu ? 24.0f * s : 0.0f;
+        const bool nueva = te.id == "buscar_actualizacion" && !st_.actualizacion.empty();
+        pads[(size_t)k] = st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelTesela && (st_.padSub == k || st_.padSub == 1000 + k);
         fuente_ = hayBarlow_ ? 1 : 0;
-        const float wName = textWidth(te.titulo, 13.0f * s) + 12.0f * s;
+        const float wName = textWidth(te.titulo, 13.0f * s) + 12.0f * s, wFlecha = te.menu ? 24.0f * s : 0.0f;
         /* last frame's box says whether the mouse is on it: it opens while the mouse stays on what it shows */
         const Rect before = chipsBefore.size() > (size_t)k ? chipsBefore[(size_t)k] : fuera;
-        const bool hov = !te.id.empty() && !te.apagada && before.w > 0.0f && before.inside(mx_, my_);
-        const float open = anima(clv(109, clvTexto(te.id)), hov || padOn || nueva || st_.teselaMenu == k ? 1.0f : 0.0f, 0.060f);
-        const float w = iconBox + open * (wName + wFlecha);
-        const Rect t{right - w, chipY, w, chipH};
-        right = t.x - gap;
-        panelTeselas_[(size_t)k] = t;
-        const float rt = realce(clv(48, clvTexto(te.id)), hov || padOn);
+        hovs[(size_t)k] = held < 0 && !te.id.empty() && !te.apagada && before.w > 0.0f && before.inside(mx_, my_);
+        /* (3.1) fixed icon buttons with the mouse: nothing moves on hovering, the name is a plain tooltip, the state their colour, and a
+           menu opens on a click (Rodolfo: «que los botones de arriba no estén animados, sólo el de modo ventana»). With the controller's ring
+           on one, which has no tooltip, it opens with its name as before */
+        (void)nueva;
+        opens[(size_t)k] = anima(clv(109, clvTexto(te.id)), pads[(size_t)k] && held != k ? 1.0f : 0.0f, 0.060f);
+        widths[(size_t)k] = iconBox + opens[(size_t)k] * (wName + wFlecha);
+      }
+      std::vector<int> order;
+      for (int k = 0; k < nO; k++)
+        if (k != held) order.push_back(k);
+      if (held >= 0) order.insert(order.begin() + std::clamp(falls, 0, (int)order.size()), held);
+      /* (3.1) as many as fit, those nearest the cross kept */
+      const int fit = std::max(0, (int)std::floor((chipsRight - barLeft + gap) / (iconBox + gap)));
+      while ((int)order.size() > fit && held < 0) order.erase(order.begin());
+      std::vector<Rect> places((size_t)nO, fuera);
+      float right = chipsRight;
+      for (size_t j = order.size(); j-- > 0;) {
+        const int k = order[j];
+        const float x = anima(clv(104, clvTexto(st_.teselas[(size_t)k].id)), right - widths[(size_t)k], held == k ? 0.001f : still, 240.0f * s);
+        places[(size_t)k] = {x, chipY, widths[(size_t)k], chipH};
+        right -= widths[(size_t)k] + gap;
+      }
+      chipsLeft_ = right + gap;
+      std::vector<int> drawOrder;
+      for (int k = nO; k-- > 0;)
+        if (k != held && places[(size_t)k].w > 0.0f) drawOrder.push_back(k);   /* (3.1) not those with no room */
+      if (held >= 0) drawOrder.push_back(held);   /* the one in the hand, on top, under the mouse */
+      for (const int k : drawOrder) {
+        const Hud::State::Tesela &te = st_.teselas[(size_t)k];
+        const bool esVersion = te.id == "buscar_actualizacion", nueva = esVersion && !st_.actualizacion.empty();
+        const bool padOn = pads[(size_t)k], hov = hovs[(size_t)k] || held == k;
+        const float wFlecha = te.menu ? 24.0f * s : 0.0f, open = opens[(size_t)k];
+        Rect t = places[(size_t)k];
+        if (held == k) t.x = std::clamp(mx_ - movingGrab_, chipsLeft_, chipsRight - t.w);
+        if (held == k) mask9(t, 1, 8.0f * s, accent[0], accent[1], accent[2], 0.35f);
+        panelTeselas_[(size_t)k] = places[(size_t)k];
+        const float rt = realce(clv(48, clvTexto(te.id)), padOn);   /* (3.1) the mouse: no highlight that fades in, the tooltip says it */
         const float lit = anima(clv(108, clvTexto(te.id)), te.puesta ? 1.0f : 0.0f, 0.060f);   /* (v1.80) on: in the accent */
         const bool ambarT = nueva || (te.id == "shaderhub_rendimiento" && te.puesta);
         if (open > 0.004f || rt > 0.004f || nueva)
@@ -5484,7 +5824,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         }
         if (st_.teselaMenu == k) panelMenuAncla_ = t;
         /* its name and what it is worth, also from the icon alone */
-        if (hov && !te.titulo.empty()) chipHelp = te.valor.empty() ? te.titulo : te.titulo + " · " + te.valor;
+        if ((hov || padOn) && !te.titulo.empty()) chipHelp = te.valor.empty() ? te.titulo : te.titulo + " · " + te.valor;
         if (te.id == "menu_idioma") panelIdioma_ = t;   /* the languages' list hangs from it */
         if (te.apagada) relleno(t, 8.0f * s, pal_.barra, 0.62f);   /* (v1.18) faint: the 3D's things on a screen without 3D */
       }
@@ -5590,9 +5930,15 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
     }
     fuente_ = hayBarlow_ ? 2 : 0;
-    text(settingsPage ? letters_[(size_t)hereK].name : nombrePest(st_.pestana), titleX, tarjeta.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+    /* (3.1) Ajustes' tiles are its «Categorías», as its way back says */
+    const std::string cardTitle = settingsPage ? letters_[(size_t)hereK].name : st_.pestana == 3 && st_.settingsSection.empty() && !st_.reportPage
+                                                                                  ? std::string(idioma::tr("Categorías")) : nombrePest(st_.pestana);
+    /* (3.1) with the tab column beside the card, the tab already says the page's name: the card does not repeat it (Ajustes' «Categorías»
+       and a section's name stay, they say more than the tab) */
+    const bool titleRepeatsTab = tabsColumn && !settingsPage && cardTitle == nombrePest(st_.pestana);
+    if (!titleRepeatsTab) text(cardTitle, titleX, tarjeta.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
     if (st_.pestana == 1 && !halves && !st_.stores.empty())
-      drawStores(titleX + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, tarjeta.y + 11.0f * s);
+      drawStores(titleRepeatsTab ? titleX : titleX + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, tarjeta.y + 11.0f * s);
     if (settingsPage) {
       /* (3.0.40) with the controller, each bumper says where it goes: «LB · Fluidez (FG)», «Offload · RB» */
       const int count = (int)letters_.size();
@@ -5610,21 +5956,45 @@ void Hud::dibujaPanel(int vw, int vh) {
       };
       if (st_.pad || st_.padTabShown) bumper("RB", 1), bumper("LB", -1);
       fuente_ = hayBarlow_ ? 1 : 0;
-    } else if (!(halves && st_.pestana == 1)) {
-      drawPages(st_.pestana, tarjeta.x + tarjeta.w - 14.0f * s, tarjeta.y + 10.0f * s);
     }
+    /* (3.1) no Efectos / Fondos button beside a page's title any more (3D, Juegos, Ajustes): they were the tabs again. They are tabs, or
+       chips at the end of the tab row (Rodolfo: «tal vez podrías poner los botones de Fondos y Efectos ahí a la derecha») */
+    (void)drawPages;
+    panelDebugView_ = fuera;   /* (3.1) «Vista de depuración» is the first row of «Pantalla y 3D», where the 3D page's went */
     fuente_ = hayBarlow_ ? 1 : 0;
     panelCuerpo_ = {tarjeta.x + 6.0f * s, tarjeta.y + 52.0f * s, tarjeta.w - 12.0f * s, tarjeta.h - 52.0f * s - 44.0f};
+    /* (3.1) the strip of letters (Juegos) and Ajustes' index go INSIDE the card, in a narrow gutter at the list's edge, and the list
+       narrows for it (Rodolfo: «la sección del scrollbar debe tener un sombreado, o ir en la misma ventana»): before, they hung past the
+       card's edge, over whatever was behind it and, in the window, outside it. On the right; on the left with the tab column on the right */
+    /* (3.1) In Juegos and in Ajustes' list the gutter goes on, as the strip always did, to the side the pointer comes near (stripSide;
+       Rodolfo: «que la barra de scroll siga moviéndose a ambos lados en los juegos», «y en ajustes también»), still inside the card, and the
+       list (the covers, the rows) moves over so it never covers them. It does not travel across the list (Rodolfo): it fades out, a little
+       narrower, on the side it leaves (~150 ms) and fades in on the other; what moves along it (the letter in sight, the wave) is as before */
+    gutter_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+    gutterFade_ = 1.0f;
+    if (!halves) {
+      const float gw = 44.0f;
+      const bool hops = st_.pestana == 1 || settingsPage;
+      if (!hops) gutterLeft_ = tabSide == pinnedtabs::Side::Right;
+      else if (!animar_) gutterLeft_ = stripLeft_;
+      const bool leaving = hops && gutterLeft_ != stripLeft_;
+      gutterFade_ = hops ? anima(clv(213), leaving ? 0.0f : 1.0f, 0.040f) : 1.0f;
+      if (leaving && gutterFade_ <= 0.02f) gutterLeft_ = stripLeft_;   /* gone from the old side: it comes in on the new one */
+      const float toRight = gutterLeft_ ? 0.0f : 1.0f, narrow = 0.88f + 0.12f * gutterFade_;
+      gutter_ = {panelCuerpo_.x + toRight * (panelCuerpo_.w - gw) + (gutterLeft_ ? 0.0f : (1.0f - narrow) * gw), panelCuerpo_.y, gw * narrow, panelCuerpo_.h};
+      panelCuerpo_.w -= gw + 6.0f;
+      panelCuerpo_.x += (1.0f - toRight) * (gw + 6.0f);
+    }
     pieCaja = {tarjeta.x, tarjeta.y + tarjeta.h - 44.0f, tarjeta.w, 44.0f};
     if (halves) {   /* (v1.89) Juegos, as tall as the tabs, the card and the options together */
-      const Rect g{st_.gamesRight ? leftAll + otherHalf : leftAll, arriba, anchoC * s, tarjeta.y + tarjeta.h + optionsH - arriba};
+      const float gTop = std::min(arriba, tarjeta.y), gBottom = std::max(tarjeta.y + tarjeta.h + optionsH, arriba + panellayout::kTabs * s);   /* (3.1) tabs above or below */
+      const Rect g{st_.gamesRight ? leftAll + otherHalf : leftAll, gTop, anchoC * s, gBottom - gTop};
       gamesHalf_.card = g;
       relleno(g, 8.0f * s, pal_.tarjeta, 0.97f);
       icono({g.x + 18.0f * s, g.y + 14.0f * s, 24.0f * s, 24.0f * s}, icoMando_, accent[0], accent[1], accent[2], 1.0f);
       fuente_ = hayBarlow_ ? 2 : 0;
       text(nombrePest(1), g.x + 54.0f * s, g.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
       if (!st_.stores.empty()) drawStores(g.x + 54.0f * s + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, g.y + 11.0f * s);   /* (1.98) */
-      drawPages(1, g.x + g.w - 14.0f * s, g.y + 10.0f * s);   /* (2.2) */
       fuente_ = hayBarlow_ ? 1 : 0;
       gamesHalf_.body = {g.x + 6.0f * s, g.y + 52.0f * s, g.w - 12.0f * s, g.h - 52.0f * s - 44.0f};
       gamesHalf_.foot = {g.x, g.y + g.h - 44.0f, g.w, 44.0f};
@@ -5787,8 +6157,10 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (st_.items[j].tipo == ItemPanel::Juego || st_.items[j].tipo == ItemPanel::Linea || st_.items[j].tipo == ItemPanel::Tarjeta) return i;
     return j;
   };
+  /* (3.1) Ajustes' list: room above its first section and under its last, so that every one can come to the middle */
+  const float listPad = st_.pestana == 3 && !st_.settingsSection.empty() ? std::floor(0.32f * panelCuerpo_.h) : 0.0f;
   {
-    float yy = 0.0f, filaY = 0.0f;
+    float yy = listPad, filaY = 0.0f;
     int col = 0, run = 0;
     for (size_t i = 0; i < st_.items.size(); i++) {
       const ItemPanel &it = st_.items[i];
@@ -5894,7 +6266,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         yy += alto(it);
       }
     }
-    contenidoAlto_ = yy;
+    contenidoAlto_ = yy + listPad;
   }
   /* (v1.18) a preview's column, to size: if its rows do not measure what was assumed when painting its box, what they
      measure is noted and `begin` redoes the panel */
@@ -5917,7 +6289,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (l.text == st_.settingsJump) {
         std::vector<float> starts(letters_.size());
         for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
-        st_.corrida = std::min(tope, settingsindex::scrollFor(starts, (float)(&l - letters_.data()), tope));
+        st_.corrida = std::min(tope, settingsindex::scrollFor(starts, (float)(&l - letters_.data()), tope, panelCuerpo_.h, contenidoAlto_));
         anims_[clv(5, (uint64_t)st_.pestana)].v = st_.corrida;
         if (st_.pad) padIntoSection(l.text);
       }
@@ -5961,7 +6333,16 @@ void Hud::dibujaPanel(int vw, int vh) {
   if (settingsIndex()) {
     std::vector<float> starts(letters_.size());
     for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
-    settingsAt_ = settingsindex::focus(starts, corr, tope);
+    settingsAt_ = settingsindex::focus(starts, corr, tope, panelCuerpo_.h, contenidoAlto_);
+    /* (3.1) once the list has stopped for a moment, the section in focus comes to the middle, if it fits (a taller one is read as it
+       is): a gentle snap that never fights the wheel, which moves `corrida` and starts the wait again */
+    const double nowS = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (std::fabs(st_.corrida - snapFrom_) > 0.5f) snapFrom_ = st_.corrida, snapSince_ = nowS;
+    const int focusK = std::max(0, std::min((int)starts.size() - 1, settingsindex::here(settingsAt_)));
+    if (!running && st_.movingTab < 0 && nowS - snapSince_ > 0.45 && settingsindex::fits(starts, focusK, panelCuerpo_.h, contenidoAlto_)) {
+      const float to = std::min(tope, settingsindex::scrollFor(starts, (float)focusK, tope, panelCuerpo_.h, contenidoAlto_));
+      if (std::fabs(to - st_.corrida) > 1.0f) st_.corrida = snapFrom_ = to, snapSince_ = nowS, animando_ = true;
+    }
     int sec = 0, heads = -1;
     for (size_t i = 0; i < st_.items.size(); i++) {
       if (!st_.items[i].letter.empty() && st_.items[i].icon >= 0) sec = ++heads;
@@ -6070,10 +6451,25 @@ void Hud::dibujaPanel(int vw, int vh) {
         const float ix = b.x + (tall ? 22.0f : 20.0f), iy = tall ? b.y + 22.0f : b.y + (b.h - isz) * 0.5f;
         mask9({ix - 8.0f, iy - 8.0f, isz + 16.0f, isz + 16.0f}, 1, 12.0f, accent[0], accent[1], accent[2], 0.10f + 0.06f * rh);
         if (it.icon >= 0 && it.icon < 16) icono({ix, iy, isz, isz}, settingsIcons_[it.icon], accent[0] + 0.10f, accent[1] + 0.10f, 1.0f, 1.0f);
+        if (it.icon >= 100) {   /* (3.1) a hub tab taken out of the row: its own icon */
+          const Rect *tabIcon[] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_, &icoFondos_};
+          if (it.icon - 100 < 7) icono({ix, iy, isz, isz}, *tabIcon[it.icon - 100], accent[0] + 0.10f, accent[1] + 0.10f, 1.0f, 1.0f);
+        }
+        /* (3.1) one that can go in the tab row is taken by dragging it there: with the mouse on it, the dots it is taken by, as a tab's;
+           in the hand, it stays faint in its place */
+        z.subs.clear();
+        if (it.pin == 1 || it.pin == 3) {
+          const float rd = anima(clv(112, kf), hov ? 1.0f : 0.0f, 0.060f);
+          if (rd > 0.01f)
+            for (int fy = 0; fy < 3; fy++)
+              for (int fx = 0; fx < 2; fx++)
+                mask9({b.x + b.w - 22.0f + 5.0f * (float)fx, b.y + b.h - 30.0f + 5.5f * (float)fy, 2.4f, 2.4f}, 0, 1.2f, ink[0], ink[1], ink[2], 0.45f * rd);
+        }
+        if ((int)i == st_.movingCard) mask9(b, 1, 12.0f, hex(pal_.tarjeta, 0), hex(pal_.tarjeta, 1), hex(pal_.tarjeta, 2), 0.55f);
         const bool badge = !it.pastilla.empty();
         const float warn[3] = {0.96f, 0.71f, 0.30f}, danger[3] = {0.93f, 0.40f, 0.36f};
         const float *sc = badge ? (it.peligro ? danger : warn) : dim;
-        const float tx = tall ? b.x + 22.0f : ix + isz + 20.0f, room = b.x + b.w - 34.0f - tx;
+        const float tx = tall ? b.x + 22.0f : ix + isz + 20.0f, room = b.x + b.w - (it.ownPage ? 44.0f : 34.0f) - tx;
         const float nameSize = tall && b.h >= 180.0f ? 21.0f : 18.0f, stateSize = tall && b.h >= 180.0f ? 15.5f : 14.5f;
         const float ny = tall ? b.y + b.h - nameSize - stateSize - 30.0f : b.y + b.h * 0.5f - 22.0f;
         fuente_ = hayBarlow_ ? 2 : 0;
@@ -6089,7 +6485,15 @@ void Hud::dibujaPanel(int vw, int vh) {
           fuente_ = hayBarlow_ ? 1 : 0;
         } else {
           const float cy = tall ? b.y + 28.0f : b.y + b.h * 0.5f;
-          icono({b.x + b.w - 28.0f, cy - 7.0f, 14.0f, 14.0f}, icoDerecha_, dim[0], dim[1], dim[2], 0.55f + 0.45f * rh);
+          if (it.ownPage) {   /* (3.1) it opens its own page: the arrow in a small framed square, in the accent */
+            const Rect f{b.x + b.w - 34.0f, cy - 12.0f, 24.0f, 24.0f};
+            mask9(f, 1, 6.0f, accent[0], accent[1], accent[2], 0.55f + 0.35f * rh);
+            mask9({f.x + 1.5f, f.y + 1.5f, f.w - 3.0f, f.h - 3.0f}, 1, 5.0f, canalMezcla(pal_.control, pal_.controlHov, 0, rh), canalMezcla(pal_.control, pal_.controlHov, 1, rh),
+                  canalMezcla(pal_.control, pal_.controlHov, 2, rh), 1.0f);
+            icono({f.x + 5.0f, f.y + 5.0f, 14.0f, 14.0f}, icoAdelante_, accent[0], accent[1], accent[2], 0.75f + 0.25f * rh);
+          } else {
+            icono({b.x + b.w - 28.0f, cy - 7.0f, 14.0f, 14.0f}, icoDerecha_, dim[0], dim[1], dim[2], 0.55f + 0.45f * rh);
+          }
         }
         alfaGlobal_ /= dimmed;
         break;
@@ -6180,7 +6584,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (it.icon >= 0 && it.icon < 16 && !it.letter.empty()) {
           /* (3.0.56) a section's heading in Ajustes' one list: a line above (not the first), its icon and name larger than a group's, after
              them its state in a line, and its notices' count as on its tile of before (amber, red) */
-          if (sitio[i].y > 1.0f) solid(izq, y + 8.0f, der - izq, 1.0f, 1.0f, 1.0f, 1.0f, 0.10f);
+          if (sitio[i].y > listPad + 1.0f) solid(izq, y + 8.0f, der - izq, 1.0f, 1.0f, 1.0f, 1.0f, 0.10f);
           const float cy = y + 38.0f;
           icono({izq, cy - 12.0f, 24.0f, 24.0f}, settingsIcons_[it.icon], accent[0], accent[1], accent[2], 1.0f);
           fuente_ = hayBarlow_ ? 2 : 0;
@@ -7039,8 +7443,9 @@ void Hud::dibujaPanel(int vw, int vh) {
   const bool withEdge = marco && tope > 0.0f && pane == 0 && !enColumna();
   if (!letters_.empty() || withEdge) {
     if (!gamesHalf_.on) stripSide();
-    const bool onLeft = gamesHalf_.on ? fixedLeft : stripLeft_ && panelCuerpo_.x - 74.0f > panelCaja_.x;
-    const float toRight = gamesHalf_.on ? (onLeft ? 0.0f : 1.0f) : anima(clv(74), onLeft ? 0.0f : 1.0f, 0.070f);
+    const bool inGutter = gutter_.w > 0.0f && !gamesHalf_.on;   /* (3.1) in the card's own gutter */
+    const bool onLeft = gamesHalf_.on ? fixedLeft : inGutter ? gutter_.x + 0.5f * gutter_.w < panelCuerpo_.x + 0.5f * panelCuerpo_.w : stripLeft_ && panelCuerpo_.x - 74.0f > panelCaja_.x;
+    const float toRight = gamesHalf_.on || inGutter ? (onLeft ? 0.0f : 1.0f) : anima(clv(74), onLeft ? 0.0f : 1.0f, 0.070f);
     const int n = (int)letters_.size();
     const bool index = settingsIndex();   /* (3.0.56) Ajustes' sections: icons, further apart than letters */
     const float most = index ? settingsindex::kStep : games::kStep;
@@ -7064,9 +7469,17 @@ void Hud::dibujaPanel(int vw, int vh) {
     auto side = [&](bool left, float seen) {
       if (seen < 0.01f) return;
       const bool live = left == onLeft;   /* the one it is going to: what is clicked is there */
-      const float x = left ? panelCuerpo_.x - 34.0f : panelCuerpo_.x + panelCuerpo_.w + 34.0f, out = left ? -34.0f : 34.0f;
+      /* (3.1) in the gutter: its middle, and the wave that enlarges them under the mouse goes towards the list, never out of the card */
+      const float x = inGutter ? gutter_.x + 0.5f * gutter_.w : left ? panelCuerpo_.x - 34.0f : panelCuerpo_.x + panelCuerpo_.w + 34.0f;
+      const float out = inGutter ? (left ? 14.0f : -14.0f) : left ? -34.0f : 34.0f;
+      if (inGutter && live && (n > 0 || withEdge)) {   /* the gutter's ground: a little darker than the card, rounded, a soft shadow inside */
+        mask9(gutter_, 1, 10.0f, 0.0f, 0.0f, 0.0f, 0.20f * seen);
+        mask9({gutter_.x + 1.0f, gutter_.y + 1.0f, gutter_.w - 2.0f, 6.0f}, 0, 3.0f, 0.0f, 0.0f, 0.0f, 0.16f * seen);
+        mask9({left ? gutter_.x + 1.0f : gutter_.x + gutter_.w - 4.0f, gutter_.y + 6.0f, 3.0f, gutter_.h - 12.0f}, 0, 1.5f, 0.0f, 0.0f, 0.0f, 0.10f * seen);
+      }
       if (n > 0) {
-        const Rect box{left ? x - 66.0f : x - 20.0f, y0 - 8.0f, 86.0f, step * (float)n + 16.0f};
+        const Rect box = inGutter ? Rect{left ? gutter_.x : gutter_.x - 40.0f, y0 - 8.0f, gutter_.w + 40.0f, step * (float)n + 16.0f}
+                                  : Rect{left ? x - 66.0f : x - 20.0f, y0 - 8.0f, 86.0f, step * (float)n + 16.0f};
         if (live) lettersBox_ = box;
         const float w = anima(clv(75, left ? 2 : 1), live && box.inside(mx_, my_) ? 1.0f : 0.0f, 0.070f), fit = std::min(1.0f, step / 17.0f);
         if (carousel && live) {
@@ -7099,7 +7512,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         }
       }
       if (withEdge) {
-        const Rect box{x - 14.0f, panelCuerpo_.y + panelCuerpo_.h + 8.0f, 28.0f, 28.0f};
+        const Rect box{x - 14.0f, panelCuerpo_.y + panelCuerpo_.h + 8.0f, 28.0f, 28.0f};   /* (3.1) in the gutter's column: inside the card */
         if (live) edgeBox_ = box;
         const bool he = live && box.inside(mx_, my_);
         const float re = realce(clv(76, left ? 2 : 1), he), on = anima(clv(77), st_.edgeScroll ? 1.0f : 0.0f, 0.060f);
@@ -7108,13 +7521,19 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (he) ayudaRaton = idioma::tr(st_.edgeScroll ? "La lista corre al acercar el puntero a su borde. Pulsa para quitarlo (la rueda sigue)" : "La lista corre solo con la rueda. Pulsa para que corra al acercar el puntero a su borde");
       }
     };
-    side(false, toRight);
-    side(true, 1.0f - toRight);
+    /* (3.1) in the gutter, its fade when it changes side */
+    side(false, toRight * (inGutter ? gutterFade_ : 1.0f));
+    side(true, (1.0f - toRight) * (inGutter ? gutterFade_ : 1.0f));
   }
   if (pane == 1) swapHalves();
   }
-  /* the footer */
+  /* the footer; (3.1) its right end leaves room for the gutter's button, which is now inside the card */
   solid(pieCaja.x + 20.0f, pieCaja.y + 2.0f, pieCaja.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
+  if (edgeBox_.w > 0.0f && edgeBox_.x > pieCaja.x + pieCaja.w * 0.5f) pieCaja.w = std::max(200.0f, edgeBox_.x - 8.0f - pieCaja.x + 28.0f);
+  else if (edgeBox_.w > 0.0f && edgeBox_.x < pieCaja.x + 60.0f) {
+    const float right = pieCaja.x + pieCaja.w;
+    pieCaja.x = edgeBox_.x + edgeBox_.w + 8.0f - 28.0f, pieCaja.w = right - pieCaja.x;
+  }
   const bool shaderHub = st_.sin3D || st_.pastilla2D;
   constexpr std::string_view versionPrefix = "SpatialHub ";
   const std::string shaderVersion = shaderHub && st_.version.compare(0, versionPrefix.size(), versionPrefix) == 0
@@ -7166,6 +7585,40 @@ void Hud::dibujaPanel(int vw, int vh) {
          st_.pieCopiado ? 1.0f : tinta[2], 1.0f, true);
     if (hb && !st_.pieAyuda.empty()) ayudaRaton = st_.pieAyuda;
     pieMax = std::min(pieMax, gx - (pieCaja.x + 28.0f) - 16.0f);
+  }
+  /* (3.1) the covers' wait, in Juegos' footer, at the left of the checkbox: an icon, the number and its two little arrows (the wheel over
+     it and the controller's left and right too). Under the footer's sentence, which gives it room */
+  panelEspera_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+  panelEsperaFlecha_[0] = panelEsperaFlecha_[1] = panelEspera_;
+  if (st_.pieEsperaOn && !st_.pieEsperaTexto.empty()) {
+    const Rect &footE = gamesHalf_.on ? gamesHalf_.foot : pieCaja;
+    const float tam = 13.0f, ty = footE.y + 14.0f;
+    const float campoW = std::max(textWidth(st_.pieEsperaTexto, tam), textWidth("300 s", tam)) + 16.0f;
+    const float total = 22.0f + campoW + 4.0f + 16.0f;   /* icon, field, arrows */
+    float rightEdge = footE.x + footE.w - 28.0f;
+    if (panelCopiar_.w > 0.0f) rightEdge = panelCopiar_.x - 18.0f;
+    else if (gamesHalf_.on || st_.pieParametro.empty() || !st_.pieInterruptor) rightEdge = footE.x + footE.w - 28.0f - (gamesHalf_.on || st_.version.empty() ? 0.0f : versionWidth + 20.0f);
+    const float ex = rightEdge - total;
+    panelEspera_ = {ex - 6.0f, ty - 8.0f, total + 12.0f, 30.0f};
+    const bool he = panelEspera_.inside(mx_, my_);
+    const bool pad = st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelEspera;
+    if (he || pad) mask9(panelEspera_, 0, R(4.0f), 1.0f, 1.0f, 1.0f, 0.06f);
+    icono({ex, ty - 1.0f, 16.0f, 16.0f}, icoTemporizador_, ink[0], ink[1], ink[2], he || pad ? 0.95f : 0.70f);
+    const Rect campo{ex + 22.0f, ty - 5.0f, campoW, 24.0f};
+    mask9(campo, 1, 7.0f, Hud::canal(pal_.filoCasilla, 0), Hud::canal(pal_.filoCasilla, 1), Hud::canal(pal_.filoCasilla, 2), 1.0f);
+    mask9({campo.x + 1.0f, campo.y + 1.0f, campo.w - 2.0f, campo.h - 2.0f}, 1, 6.0f, Hud::canal(pal_.pozo, 0), Hud::canal(pal_.pozo, 1), Hud::canal(pal_.pozo, 2), 1.0f);
+    text(st_.pieEsperaTexto, campo.x + campo.w * 0.5f, ty - 0.5f + 0.5f, tam, ink[0], ink[1], ink[2], st_.pieEspera <= 0 ? 0.65f : 1.0f, true);
+    /* the arrows, one on top of the other, next to the field: up gives more wait, down less */
+    for (int k = 0; k < 2; k++) {   /* 0 = down (lower half), 1 = up (upper half) */
+      const Rect a{campo.x + campo.w + 4.0f, k == 1 ? campo.y - 1.0f : campo.y + campo.h * 0.5f, 16.0f, campo.h * 0.5f + 1.0f};
+      panelEsperaFlecha_[k] = a;
+      const bool off = k == 1 ? st_.pieEspera >= attract::kWaitMax : st_.pieEspera <= 0;
+      const bool ha = a.inside(mx_, my_);
+      if (ha && !off) mask9(a, 0, R(3.0f), 1.0f, 1.0f, 1.0f, 0.12f);
+      icono({a.x + 2.0f, a.y + (a.h - 12.0f) * 0.5f, 12.0f, 12.0f}, k == 1 ? icoChevronUp_ : icoChevronDown_, ink[0], ink[1], ink[2], off ? 0.25f : ha ? 1.0f : 0.75f);
+    }
+    if (he && !st_.pieEsperaAyuda.empty()) ayudaRaton = st_.pieEsperaAyuda;
+    pieMax = std::min(pieMax, panelEspera_.x - (pieCaja.x + 28.0f) - 16.0f);
   }
   if (!st_.pie.empty() && pieMax > 40.0f)
     textoCabe(st_.pie, pieCaja.x + 28.0f, pieCaja.y + 14.0f, 12.5f, pieMax, ink[0], ink[1], ink[2], 0.88f);
@@ -7515,6 +7968,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         mask9({panelEsquina_.x + 18.0f - 5.0f * (float)k, panelEsquina_.y + 8.0f + 5.0f * (float)fila, 3.0f, 3.0f}, 0, 1.5f, c, c,
               c + 0.02f, 1.0f);
   }
+  drawDragGhost();   /* (3.1) the tab row's drag in progress, over everything */
   /* (v1.18) and that of a tab's pin */
   if (pinPestanaHov_ >= 0 && (size_t)pinPestanaHov_ < panelPinPestana_.size() && !st_.menuIdioma) {
     const std::string r = idioma::tr(pinPestanaHov_ == st_.pestanaInicio ? "Esta pestaña se abre de entrada" : "Abrir esta pestaña de entrada");
@@ -7544,45 +7998,74 @@ void Hud::dibujaPanel(int vw, int vh) {
     text(rotuloActualizar, r.x + 12.0f, r.y + 8.0f, 12.5f, ink[0], ink[1], ink[2], 0.95f);
   }
   drawFull3dHint(vw);   /* (2.2) the hint inviting to try it, while the switch is not out */
-  /* (3.0.14) the bug report's pill, opened from its tab on the bottom edge, over the options */
-  if (errorOverlay_.w > 0.0f) {
-    const float s = errorS_, alto = errorOverlay_.h;
-    const float pillW = errorPort_.w > 0.0f ? errorPort_.x - 6.0f * s - errorOverlay_.x : errorOverlay_.w;
-    mask9({errorOverlay_.x - 2.0f * s, errorOverlay_.y - 2.0f * s, errorOverlay_.w + 4.0f * s, alto + 4.0f * s}, 1, 8.0f * s, 0.0f, 0.0f, 0.0f, 0.55f * errorOpen_);
-    drawErrorPill({errorOverlay_.x, errorOverlay_.y, pillW, alto}, errorPort_, errorPillText_, errorPortText_, s, errorOpen_);
-  }
-  if (errorHintBox_.w > 0.0f) {   /* (3.0.14) where the tucked button went, the first time */
-    const float s = errorS_, a = errorHintAlpha_;
-    const Rect &b = errorHintBox_;
-    mask9({b.x - s, b.y - s, b.w + 2.0f * s, b.h + 2.0f * s}, 1, 7.0f * s, 0.95f, 0.62f, 0.30f, 0.85f * a);
-    mask9(b, 1, 6.0f * s, hex(pal_.tarjeta, 0), hex(pal_.tarjeta, 1), hex(pal_.tarjeta, 2), 0.98f * a);
-    /* a small arrow pointing left, at the tab */
-    for (int k = 0; k < 4; k++) solid(b.x - (5.0f - (float)k) * s, b.y + b.h - 13.0f * s + (float)k * s, s, (8.0f - 2.0f * (float)k) * s, 0.95f, 0.62f, 0.30f, 0.85f * a);
-    const int font = fuente_;
-    fuente_ = hayBarlow_ ? 1 : 0;
-    text(errorHintText_, b.x + 14.0f * s, b.y + 6.0f * s, 12.0f * s, ink[0], ink[1], ink[2], a);
-    if (!errorHintPad_.empty()) text(errorHintPad_, b.x + 14.0f * s, b.y + 23.0f * s, 11.0f * s, dim[0], dim[1], dim[2], a);
-    fuente_ = font;
-  }
   /* (2.0) Full 3D mode's switch under the 3D monitor's chip (placed with the top bar), over everything */
   if (full3dDrop_.w > 0.0f) {
     const float s = full3dS_, tam = 12.5f * s;
-    const Rect r{full3dDrop_.x, full3dDrop_.y + 4.0f * s, full3dDrop_.w, full3dDrop_.h - 4.0f * s};
-    /* (2.2) keys of their own: clv(44) and clv(45) are the first tab's (clv(44, 0), clv(45, 0)), and both pulled the same number towards
-       different targets each frame, so the knob stayed halfway («y el pill sigue a la mitad») */
-    const float on = anima(clv(110), st_.full3dOn ? 1.0f : 0.0f, 0.070f), lit = realce(clv(111), full3dDrop_.inside(mx_, my_));
     auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
-    mask9({r.x - s, r.y - s, r.w + 2.0f * s, r.h + 2.0f * s}, 0, 7.0f * s, mix(0.22f, accent[0], on), mix(0.23f, accent[1], on), mix(0.27f, accent[2], on), 0.9f);
-    mask9(r, 0, 6.0f * s, Hud::canal(pal_.elevado, 0), Hud::canal(pal_.elevado, 1), Hud::canal(pal_.elevado, 2), 1.0f);
-    if (lit > 0.004f) mask9(r, 0, 6.0f * s, 1.0f, 1.0f, 1.0f, 0.06f * lit);
-    const float alto = r.h;
-    icono({r.x + 12.0f * s, r.y + (alto - 16.0f * s) * 0.5f, 16.0f * s, 16.0f * s}, icoCapas_, mix(dim[0], accent[0], on), mix(dim[1], accent[1], on),
-          mix(dim[2], accent[2], on), 0.95f);
-    fuente_ = hayBarlow_ ? 1 : 0;
-    text("Full 3D", r.x + 36.0f * s, r.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], 0.85f + 0.15f * std::max(on, lit));
-    const Rect sw{r.x + r.w - 10.0f * s - 32.0f * s, r.y + (alto - 18.0f * s) * 0.5f, 32.0f * s, 18.0f * s};
-    mask9(sw, 0, 9.0f * s, mix(0.28f, accent[0], on), mix(0.29f, accent[1], on), mix(0.33f, accent[2], on), 1.0f);
-    mask9({sw.x + 2.0f * s + on * 14.0f * s, sw.y + 2.0f * s, 14.0f * s, 14.0f * s}, 0, 7.0f * s, 0.97f, 0.97f, 0.99f, 1.0f);
+    const Rect all{full3dDrop_.x, full3dDrop_.y + 4.0f * s, full3dDrop_.w, full3dDrop_.h - 4.0f * s};
+    const bool anyOn = st_.full3dOn || st_.forced2D;
+    mask9({all.x - s, all.y - s, all.w + 2.0f * s, all.h + 2.0f * s}, 0, 7.0f * s, anyOn ? accent[0] : 0.22f, anyOn ? accent[1] : 0.23f, anyOn ? accent[2] : 0.27f, 0.9f);
+    mask9(all, 0, 6.0f * s, Hud::canal(pal_.elevado, 0), Hud::canal(pal_.elevado, 1), Hud::canal(pal_.elevado, 2), 1.0f);
+    /* one switch: its icon, its name and its knob. (2.2) keys of their own: clv(44) and clv(45) are the first tab's, and both pulled the
+       same number towards different targets each frame, so the knob stayed halfway («y el pill sigue a la mitad») */
+    auto row = [&](const Rect &box, const Rect &icon, const std::string &name, bool isOn, uint64_t key) {
+      if (box.w <= 0.0f) return;
+      const Rect r{box.x, box.y + 4.0f * s, box.w, box.h - 4.0f * s};
+      const float on = anima(clv(110, key), isOn ? 1.0f : 0.0f, 0.070f), lit = realce(clv(111, key), box.inside(mx_, my_));
+      if (lit > 0.004f) mask9(r, 0, 6.0f * s, 1.0f, 1.0f, 1.0f, 0.06f * lit);
+      const float alto = r.h;
+      icono({r.x + 12.0f * s, r.y + (alto - 16.0f * s) * 0.5f, 16.0f * s, 16.0f * s}, icon, mix(dim[0], accent[0], on), mix(dim[1], accent[1], on),
+            mix(dim[2], accent[2], on), 0.95f);
+      fuente_ = hayBarlow_ ? 1 : 0;
+      text(name, r.x + 36.0f * s, r.y + (alto - tam) * 0.5f - s, tam, ink[0], ink[1], ink[2], 0.85f + 0.15f * std::max(on, lit));
+      const Rect sw{r.x + r.w - 10.0f * s - 32.0f * s, r.y + (alto - 18.0f * s) * 0.5f, 32.0f * s, 18.0f * s};
+      mask9(sw, 0, 9.0f * s, mix(0.28f, accent[0], on), mix(0.29f, accent[1], on), mix(0.33f, accent[2], on), 1.0f);
+      mask9({sw.x + 2.0f * s + on * 14.0f * s, sw.y + 2.0f * s, 14.0f * s, 14.0f * s}, 0, 7.0f * s, 0.97f, 0.97f, 0.99f, 1.0f);
+    };
+    row(panelFull3d_, icoCapas_, "Full 3D", st_.full3dOn, 0);
+    row(panel2d_, settingsIcons_[settingssections::Display], idioma::tr("Modo 2D"), st_.forced2D, 1);
+    if (panel2d_.inside(mx_, my_))   /* what it does, said once */
+      cajaAyuda(renglones(idioma::tr(st_.forced2D ? "Este monitor está en 2D (ShaderHub), sin lente ni trama. Apágalo para volver al 3D."
+                                                   : "Usa este monitor 3D como pantalla normal: todo pasa a ShaderHub (2D), sin lente ni trama. Para cuando su 3D no funciona o aún no está soportado."),
+                          12.5f, 360.0f),
+                panel2d_.x, full3dDrop_.y + full3dDrop_.h + 6.0f * s, 12.5f);
+  }
+  /* (3.1) the window's edges, easier to find (Rodolfo: «que haya ícono al borde para la redimensión en todas las direcciones»): a grip
+     of dots in the bottom right corner, and the edge or corner under the pointer lit in the accent while it would resize */
+  if (marco && st_.marcoVentana && panelCaja_.w > 0.0f) {
+    const Rect &W = panelCaja_;
+    const int e = panelwindow::edgesAt({W.x, W.y, W.w, W.h}, mx_, my_);
+    const float lit = anima(clv(212), e != panelwindow::None ? 1.0f : 0.0f, 0.050f);
+    if (e != panelwindow::None) litEdges_ = e;   /* kept while it fades */
+    const int litEdges = litEdges_;
+    if (lit > 0.004f && litEdges != panelwindow::None) {
+      const bool corner = (litEdges & (panelwindow::Left | panelwindow::Right)) && (litEdges & (panelwindow::Top | panelwindow::Bottom));
+      const float arm = corner ? 44.0f : 1e9f, th = 2.5f, al = 0.85f * lit;
+      auto bar = [&](float x, float y, float w, float h) { mask9({x, y, w, h}, 0, 1.25f, accent[0], accent[1], accent[2], al); };
+      const float r = 8.0f;   /* the frame's rounded corner */
+      if (litEdges & panelwindow::Left) {
+        const float h = std::min(arm, W.h - 2.0f * r), y = litEdges & panelwindow::Bottom ? W.y + W.h - r - h : litEdges & panelwindow::Top ? W.y + r : W.y + r;
+        bar(W.x, y, th, corner ? h : W.h - 2.0f * r);
+      }
+      if (litEdges & panelwindow::Right) {
+        const float h = std::min(arm, W.h - 2.0f * r), y = litEdges & panelwindow::Bottom ? W.y + W.h - r - h : W.y + r;
+        bar(W.x + W.w - th, y, th, corner ? h : W.h - 2.0f * r);
+      }
+      if (litEdges & panelwindow::Top) {
+        const float w = std::min(arm, W.w - 2.0f * r), x = litEdges & panelwindow::Right ? W.x + W.w - r - w : W.x + r;
+        bar(x, W.y, corner ? w : W.w - 2.0f * r, th);
+      }
+      if (litEdges & panelwindow::Bottom) {
+        const float w = std::min(arm, W.w - 2.0f * r), x = litEdges & panelwindow::Right ? W.x + W.w - r - w : W.x + r;
+        bar(x, W.y + W.h - th, corner ? w : W.w - 2.0f * r, th);
+      }
+    }
+    const bool gripOn = e == (panelwindow::Bottom | panelwindow::Right);
+    for (int i = 0; i < 3; i++)
+      for (int j = 0; i + j < 3; j++) {
+        const float cx = W.x + W.w - 7.0f - 4.5f * (float)i, cy = W.y + W.h - 7.0f - 4.5f * (float)j;
+        mask9({cx - 1.3f, cy - 1.3f, 2.6f, 2.6f}, 0, 1.3f, gripOn ? accent[0] : ink[0], gripOn ? accent[1] : ink[1], gripOn ? accent[2] : ink[2], gripOn ? 0.95f : 0.38f);
+      }
   }
   fuente_ = 0;   /* (v1.16) the rest (the pill, the card) with the usual letter, still and opaque */
   alfaGlobal_ = 1.0f;
@@ -7664,7 +8147,7 @@ void Hud::dragEdge(float mx) {
   else st_.contentW = panellayout::dragged(widthFrom_, st_.resizingSide == 0 ? -1 : 1, by, canvasW_);
 }
 void Hud::grabTile(int k, float mx) {
-  if (k < 0 || (size_t)k >= panelTeselas_.size() || st_.marco) return;   /* (3.0.56) in the title bar they are not dragged */
+  if (k < 0 || (size_t)k >= panelTeselas_.size()) return;
   st_.movingTile = k;
   movingGrab_ = mx / sc_ - panelTeselas_[(size_t)k].x;
 }
@@ -7675,18 +8158,107 @@ int Hud::tabAt(float mx, float my) const {
   return -1;
 }
 void Hud::grabTab(int i, float mx) {
-  if (i < 0 || (size_t)i >= panelPestanas_.size() || tabsSeen_.size() < 2) return;
+  if (i < 0 || (size_t)i >= panelPestanas_.size() || tabsSeen_.empty()) return;
   st_.movingTab = i;
-  movingGrab_ = std::min(mx / sc_ - panelPestanas_[(size_t)i].x, panellayout::share(contentW_, (int)tabsSeen_.size()) * contentS_);
+  movingGrab_ = mx / sc_ - panelPestanas_[(size_t)i].x;
+  movingGrabY_ = my_ - panelPestanas_[(size_t)i].y;
 }
-int Hud::tabSlot() const {
-  const int n = (int)tabsSeen_.size();
-  if (st_.movingTab < 0 || n < 1) return -1;
-  return panellayout::place((mx_ - movingGrab_ - contentX_) / std::max(0.01f, contentS_) + 0.5f * panellayout::share(contentW_, n), contentW_, n);
+void Hud::drawDragGhost() {
+  const DragGhost &g = ghost_;
+  const float s = g.s;
+  const float accent[3] = {canal(pal_.acento, 0), canal(pal_.acento, 1), canal(pal_.acento, 2)}, ink[3] = {0.92f, 0.94f, 0.96f};
+  auto line = [&](const Rect &e, float a) { solid(e.x, e.y, e.w, e.h, accent[0], accent[1], accent[2], a); };
+  if (g.edge.w > 0.0f) {   /* the edge the row would go to */
+    mask9(g.edge, 1, 10.0f * s, accent[0], accent[1], accent[2], 0.18f);
+    for (const Rect &e : {Rect{g.edge.x, g.edge.y, g.edge.w, 2.0f}, Rect{g.edge.x, g.edge.y + g.edge.h - 2.0f, g.edge.w, 2.0f}, Rect{g.edge.x, g.edge.y, 2.0f, g.edge.h},
+                          Rect{g.edge.x + g.edge.w - 2.0f, g.edge.y, 2.0f, g.edge.h}})
+      line(e, 0.9f);
+  }
+  float below = my_ + 22.0f * s;
+  if (g.chip) {
+    const int font = fuente_;
+    fuente_ = hayBarlow_ ? 2 : 0;
+    const float fs = 15.0f * s, w = 54.0f * s + textWidth(g.name, fs) + 18.0f * s;
+    const Rect chip{mx_ - 26.0f * s, my_ - 24.0f * s, w, 48.0f * s};
+    mask9(chip, 1, 8.0f * s, canal(pal_.elevado, 0), canal(pal_.elevado, 1), canal(pal_.elevado, 2), 0.95f);
+    for (const Rect &e : {Rect{chip.x, chip.y, chip.w, 1.5f}, Rect{chip.x, chip.y + chip.h - 1.5f, chip.w, 1.5f}, Rect{chip.x, chip.y, 1.5f, chip.h},
+                          Rect{chip.x + chip.w - 1.5f, chip.y, 1.5f, chip.h}})
+      line(e, 1.0f);
+    if (g.icon) icono({chip.x + 16.0f * s, chip.y + 12.0f * s, 24.0f * s, 24.0f * s}, *g.icon, accent[0], accent[1], accent[2], 1.0f);
+    text(g.name, chip.x + 52.0f * s, chip.y + (chip.h - fs) * 0.5f - 1.0f * s, fs, 1.0f, 1.0f, 1.0f, 1.0f);
+    fuente_ = font;
+    below = chip.y + chip.h + 6.0f * s;
+  }
+  if (!g.says.empty()) {
+    const float fs = 13.0f * s, w = textWidth(g.says, fs) + 24.0f * s;
+    const Rect r{std::min(mx_ + 18.0f * s, g.frame.x + g.frame.w - w - 8.0f * s), std::min(below, g.frame.y + g.frame.h - 40.0f * s), w, 30.0f * s};
+    mask9(r, 1, 8.0f * s, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.96f);
+    text(g.says, r.x + 12.0f * s, r.y + (r.h - fs) * 0.5f - 1.0f * s, fs, g.warn ? 0.96f : ink[0], g.warn ? 0.71f : ink[1], g.warn ? 0.30f : ink[2], 1.0f);
+  }
+}
+bool Hud::carriable(const PadTarget &t) const {
+  if (!st_.panel || !st_.marco) return false;
+  if (t.hit == HitPanelPestana) return std::find(tabsSeen_.begin(), tabsSeen_.end(), t.sub) != tabsSeen_.end() && tabRow_.w > 0.0f;
+  if (t.hit != HitPanelItem || t.item < 0 || (size_t)t.item >= st_.items.size()) return false;
+  const ItemPanel &it = st_.items[(size_t)t.item];
+  return it.tipo == ItemPanel::Mosaico && !it.pinKey.empty() && it.pin != 2;
+}
+void Hud::carryStep(int dx, int dy, float *x, float *y) const {
+  const pinnedtabs::Side side = (pinnedtabs::Side)tabSide_;
+  const bool col = pinnedtabs::upright(side);
+  const Rect &row = tabRow_;
+  const float thick = col ? row.w : row.h;
+  pinnedtabs::DragPlace p{*x, *y, row.x, row.y, row.w, row.h, panelCaja_.x, panelCaja_.y, panelCaja_.x + panelCaja_.w, panelCaja_.y + panelCaja_.h, side};
+  const bool on = pinnedtabs::onRow(p);
+  /* which way is the content, seen from the row */
+  const int inX = side == pinnedtabs::Side::Left ? 1 : side == pinnedtabs::Side::Right ? -1 : 0, inY = side == pinnedtabs::Side::Top ? 1 : side == pinnedtabs::Side::Bottom ? -1 : 0;
+  if (dx == 0 && dy == 0) {   /* the nudge: across the row by a third of it, or a tile a little towards the row */
+    if (on) *x += (float)inX * 0.35f * thick + (inY != 0 ? 14.0f : 0.0f), *y += (float)inY * 0.35f * thick + (inX != 0 ? 14.0f : 0.0f);
+    else *x -= (float)inX * 14.0f, *y -= (float)inY * 14.0f;
+    return;
+  }
+  const bool across = col ? dx != 0 : dy != 0;
+  if (across) {
+    const int way = col ? dx : dy, toContent = col ? inX : inY;
+    if (way == toContent && on) {   /* out of the row, into the content */
+      if (col) *x = (inX > 0 ? row.x + row.w : row.x) + (float)inX * 3.0f * thick;
+      else *y = (inY > 0 ? row.y + row.h : row.y) + (float)inY * 3.0f * thick;
+    } else if (way == -toContent && !on) {   /* onto the row, at the same place along it */
+      if (col) *x = row.x + 0.5f * row.w, *y = std::clamp(*y, row.y + 4.0f, row.y + row.h - 4.0f);
+      else *y = row.y + 0.5f * row.h, *x = std::clamp(*x, row.x + 4.0f, row.x + row.w - 4.0f);
+    }
+    return;
+  }
+  const int way = col ? dy : dx;
+  float &along = col ? *y : *x;
+  if (!on) {
+    along += (float)way * 80.0f;
+    return;
+  }
+  /* along the row: just past the next tab's middle that way (the tab in the hand is not counted), or past the row's end */
+  float best = way > 0 ? 1e9f : -1e9f;
+  for (int i : tabsSeen_) {
+    if (i == st_.movingTab || (size_t)i >= panelPestanas_.size() || panelPestanas_[(size_t)i].w <= 0.0f) continue;
+    const Rect &r = panelPestanas_[(size_t)i];
+    const float m = col ? r.y + 0.5f * r.h : r.x + 0.5f * r.w;
+    if (way > 0 ? m > along + 1.5f && m < best : m < along - 1.5f && m > best) best = m;
+  }
+  if (std::fabs(best) < 1e8f) along = best + (float)way * 2.0f;
+  else along = way > 0 ? (col ? row.y + row.h - 4.0f : row.x + row.w - 4.0f) : (col ? row.y + 4.0f : row.x + 4.0f);
+}
+void Hud::grabCard(int item, float, float) {
+  if (item < 0 || (size_t)item >= st_.items.size() || st_.items[(size_t)item].tipo != ItemPanel::Mosaico || st_.items[(size_t)item].pinKey.empty()) return;
+  st_.movingCard = item;
 }
 int Hud::tileSlot() const {
   const int n = (int)st_.teselas.size();
   if (st_.movingTile < 0 || n < 1) return -1;
+  if (st_.marco) {   /* (3.0.56) in the title bar: as many go before it as the others whose middle is left of the mouse */
+    int slot = 0;
+    for (int k = 0; k < n && (size_t)k < panelTeselas_.size(); k++)
+      if (k != st_.movingTile && panelTeselas_[(size_t)k].w > 0.0f && panelTeselas_[(size_t)k].x + 0.5f * panelTeselas_[(size_t)k].w < mx_) slot++;
+    return slot;
+  }
   return panellayout::place((mx_ - movingGrab_ - contentX_) / std::max(0.01f, contentS_) + 0.5f * panellayout::share(contentW_, n), contentW_, n);
 }
 
@@ -7704,7 +8276,7 @@ void Hud::toLetter(float my, float mx) {
     const float place = games::stripPlace(my / sc_ - panelCuerpo_.y, n, panelCuerpo_.h, settingsindex::kStep);
     std::vector<float> starts(letters_.size());
     for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
-    if (place >= 0.0f) st_.corrida = std::min(most, settingsindex::scrollFor(starts, place, most));
+    if (place >= 0.0f) st_.corrida = std::min(most, settingsindex::scrollFor(starts, place, most, panelCuerpo_.h, contenidoAlto_));
     return;
   }
   const int k = games::stripAt(my / sc_ - panelCuerpo_.y, (int)letters_.size(), panelCuerpo_.h);
@@ -7722,7 +8294,7 @@ bool Hud::settingsStep(int dir) {
   const float most = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
   std::vector<float> starts(letters_.size());
   for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
-  st_.corrida = std::min(most, settingsindex::scrollFor(starts, (float)to, most));
+  st_.corrida = std::min(most, settingsindex::scrollFor(starts, (float)to, most, panelCuerpo_.h, contenidoAlto_));
   st_.settingsHere = letters_[(size_t)to].text;
   padIntoSection(letters_[(size_t)to].text);
   return true;
@@ -7734,7 +8306,7 @@ void Hud::settingsFocus(int k) {
   const float most = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
   std::vector<float> starts(letters_.size());
   for (size_t j = 0; j < letters_.size(); j++) starts[j] = letters_[j].y;
-  st_.corrida = std::min(most, settingsindex::scrollFor(starts, (float)k, most));
+  st_.corrida = std::min(most, settingsindex::scrollFor(starts, (float)k, most, panelCuerpo_.h, contenidoAlto_));
 }
 
 /* (3.0.56) the ring, to a section's first control once the list stops there: from its heading's row up to the next heading */
@@ -7761,6 +8333,8 @@ std::string Hud::backLabel() const {
   if (st_.pestana == 3 && !st_.settingsSection.empty()) return idioma::tr("Categorías");
   if (!isPage(st_.pestana)) return std::string();
   const int from = st_.pageFrom;
+  /* (3.1) a page pinned as a tab, opened from its tab: no way back, it is a tab */
+  if (from < 0 && std::find(st_.ordenPestanas.begin(), st_.ordenPestanas.end(), st_.pestana) != st_.ordenPestanas.end()) return std::string();
   if (from == 0) return idioma::tr("3D");
   if (from > 0 && (size_t)from < st_.pestanas.size() && !isPage(from) && !st_.pestanas[(size_t)from].empty()) return st_.pestanas[(size_t)from];
   return idioma::tr("Hub");
@@ -7797,6 +8371,12 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
     return HitPickerBox;
   }
   if (st_.full3dHint && full3dHintBox_.inside(mx, my)) return HitFull3dHint;   /* (2.2) the Full 3D hint's card, over the panel */
+  /* (3.1) the window's edges and corners resize it: a band inside its border (the canvas ends a few points past it) */
+  if (st_.marco && st_.marcoVentana && panelCaja_.w > 0.0f)
+    if (const int e = panelwindow::edgesAt({panelCaja_.x, panelCaja_.y, panelCaja_.w, panelCaja_.h}, mx, my); e != panelwindow::None) {
+      if (sub) *sub = e;
+      return HitPanelResize;
+    }
   /* (v1.23) the preview's line, outside the column */
   if (rayaZona_.w > 0.0f && rayaZona_.inside(mx, my) && !panelCaja_.inside(mx, my)) return HitPanelRaya;
   /* the languages' list hangs on top of everything (and may go a little below the header) */
@@ -7839,6 +8419,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   if (st_.marco && panelError_.inside(mx, my)) return HitPanelError;   /* (v1.18) in the frame, outside the card */
   if (st_.marco && panelPuerto_.inside(mx, my)) return HitPanelPuerto3D;
   if (st_.marco && panelFull3d_.inside(mx, my)) return HitPanelFull3d;   /* (2.0) */
+  if (st_.marco && panel2d_.inside(mx, my)) return HitPanel2D;   /* (3.1) */
   if (st_.marco)   /* (v1.18) the top bar's screens */
     for (size_t k = 0; k < panelPantallas_.size(); k++)
       if (panelPantallas_[k].inside(mx, my)) {
@@ -7861,6 +8442,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
       if (sub) *sub = (int)k;
       return HitPanelPage;
     }
+  if (panelDebugView_.w > 0.0f && panelDebugView_.inside(mx, my)) return HitPanelDebugView;   /* (3.1) */
   if (panelFijar_.inside(mx, my)) return HitPanelFijar;
   if (panelEsquina_.inside(mx, my)) return HitPanelRedimensionar;
   if (panelLogo_.inside(mx, my)) {   /* the logo: the first tab */
@@ -7871,10 +8453,26 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
      (Rodolfo: «no me deja arrastrar la pestaña de idioma») */
   if (panelActualizar_.inside(mx, my)) return HitPanelActualizar;
   if (panelCopiar_.inside(mx, my)) return HitPanelCopiar;
+  if (panelEspera_.w > 0.0f && panelEspera_.inside(mx, my)) {   /* (3.1) */
+    if (sub) *sub = panelEsperaFlecha_[0].inside(mx, my) ? 0 : panelEsperaFlecha_[1].inside(mx, my) ? 1 : 2;
+    return HitPanelEspera;
+  }
+  for (int k = 0; k < 2; k++)   /* (3.1) the window's pill */
+    if (st_.marco && panelWinMode_[k].w > 0.0f && panelWinMode_[k].inside(mx, my)) {
+      if (sub) *sub = k;
+      return HitPanelWindowMode;
+    }
   for (size_t i = 0; i < panelPinPestana_.size(); i++)   /* (v1.18) the tab's pin, before the tab */
     if (panelPinPestana_[i].inside(mx, my)) {
       if (sub) *sub = (int)i;
       return HitPanelPinPestana;
+    }
+  for (int j = 0; j < 2; j++)   /* (3.1) Fondos and Efectos out of the row: chips at its end */
+    if (st_.marco && titlePages_[j].w > 0.0f && titlePages_[j].inside(mx, my)) {
+      const int i = j == 0 ? 5 : 6;
+      if ((size_t)i < st_.pestanaGris.size() && st_.pestanaGris[(size_t)i]) return HitPanel;
+      if (sub) *sub = i;
+      return HitPanelPestana;
     }
   for (size_t i = 0; i < panelPestanas_.size(); i++)
     if (panelPestanas_[i].inside(mx, my)) {
@@ -8010,7 +8608,7 @@ Hud::Hit Hud::rowsHit(float mx, float my, int *item, int *sub, float *frac) cons
         if (!it.borrable && z.aspa.inside(mx, my)) return HitPanel;   /* where the cross was: a second click does not start waiting for a key */
         if (sub) *sub = z.aspa.inside(mx, my) ? 3 : (z.subs.size() > 1 && z.subs[1].inside(mx, my)) ? 1 : 0;
         return HitPanelItem;
-      case ItemPanel::Mosaico:   /* (3.0.30) the whole tile */
+      case ItemPanel::Mosaico:   /* (3.0.30) the whole tile (3.1: dragged onto the tab row, it is pinned there) */
         if (sub) *sub = 0;
         return HitPanelItem;
       case ItemPanel::Avisos:    /* a chip (its section), or the strip's button (100) */
@@ -8388,6 +8986,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     if (st_.marco && panelBack_.w > 0.0f) add(panelBack_, HitPanelBack, 10);
     for (size_t k = 0; k < panelPages_.size(); k++)   /* (2.2) */
       if (panelPages_[k].w > 0.0f) add(panelPages_[k], HitPanelPage, 10, -1, (int)k);
+    add(panelDebugView_, HitPanelDebugView, 10);   /* (3.1) */
     for (size_t k = 0; k < panelStores_.size(); k++) add(panelStores_[k], HitPanelStore, 10, -1, (int)k);   /* the stores' icons next to Juegos' title */
     add(panelActualizar_, HitPanelActualizar, 10);
     add(panelFijar_, HitPanelFijar, 10);
@@ -8395,6 +8994,11 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     if (st_.marco)
       for (size_t k = 0; k < panelPantallas_.size(); k++) add(panelPantallas_[k], HitPanelPantalla, 10, -1, (int)k);
     if (st_.marco) add(panelFull3d_, HitPanelFull3d, 10);   /* (2.0) Full 3D mode's switch, in the top bar */
+    if (st_.marco) add(panel2d_, HitPanel2D, 10);   /* (3.1) and the 2D mode's */
+    if (st_.marco)
+      for (int k = 0; k < 2; k++) add(panelWinMode_[k], HitPanelWindowMode, 10, -1, k);   /* (3.1) the window's pill */
+    if (st_.marco)
+      for (int j = 0; j < 2; j++) add(titlePages_[j], HitPanelPestana, 10, -1, j == 0 ? 5 : 6);   /* (3.1) Fondos and Efectos, chips at the row's end */
     if (st_.marco && st_.full3dHint) add(full3dHintBox_, HitFull3dHint, 10);   /* (2.2) and the hint under it, which closes */
     if (st_.marco)
       for (size_t k = 0; k < panelTeselas_.size() && k < st_.teselas.size(); k++)
@@ -8439,6 +9043,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
           break;
         case ItemPanel::Mosaico:   /* (3.0.30) */
           add(z.caja, HitPanelItem, 11, n, 0);
+          if (!z.subs.empty()) add(z.subs[0], HitPanelItem, 11, n, 1);   /* (3.1) its ↑ */
           break;
         case ItemPanel::Avisos:
           for (size_t k = 0; k < z.subs.size(); k++) add(z.subs[k], HitPanelItem, 11, n, k + 1 == z.subs.size() && !it.valorTexto.empty() ? 100 : (int)k);
@@ -8448,6 +9053,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
       }
     }
     add(panelCopiar_, HitPanelCopiar, 14);
+    add(panelEspera_, HitPanelEspera, 14, -1, 2, true);   /* (3.1) left and right change it */
     if (st_.marco) add(panelError_, HitPanelError, 14), add(panelPuerto_, HitPanelPuerto3D, 14);
     return v;
   }
@@ -8734,14 +9340,10 @@ bool Hud::padFocusFrameGeneration() {
 }
 
 int Hud::padTab(int dir) const {
-  std::vector<int> open;
-  for (int i : tabsSeen_)
-    if (!((i < (int)st_.pestanaGris.size() && st_.pestanaGris[(size_t)i]) || (st_.sin3D && i == 0))) open.push_back(i);
-  const auto at = std::find(open.begin(), open.end(), st_.pestana);
-  if (at == open.end()) return open.empty() ? -1 : open.front();
-  /* past the last one, the first (Heronite's and the consoles' tabs go round) */
-  const long n = (long)open.size(), k = ((at - open.begin()) + (dir > 0 ? 1 : -1) + n) % n;
-  return open[(size_t)k];
+  /* (3.1) the row as seen (pinned_tabs.h): past the last one, the first */
+  std::vector<bool> opens;
+  for (int i : tabsSeen_) opens.push_back(!((i < (int)st_.pestanaGris.size() && st_.pestanaGris[(size_t)i]) || (st_.sin3D && i == 0)));
+  return pinnedtabs::cycle(tabsSeen_, opens, st_.pestana, dir);
 }
 
 float Hud::padSliderFrac(Hit h) const {
@@ -8888,6 +9490,19 @@ void Hud::drawPadPointer(float x, float y) {
   hayRecorte_ = false;
   float accent[3];
   cursorAccent(accent);
+  /* (3.1) over an edge of the panel's window that resizes: the same double arrow as the mouse's cursor there (panel_window.h arrowFor),
+     white with the colour in its middle, as the controller's dot; A held on it pulls that edge */
+  if (const int arrow = st_.marco && st_.marcoVentana && panelCaja_.w > 0.0f
+                            ? panelwindow::arrowFor(panelwindow::edgesAt({panelCaja_.x, panelCaja_.y, panelCaja_.w, panelCaja_.h}, x, y))
+                            : panelwindow::NoArrow;
+      arrow != panelwindow::NoArrow) {
+    const Rect &m = icoResize_[arrow - 1];
+    icono({x - 15.0f, y - 15.0f + 1.5f, 30.0f, 30.0f}, m, 0.0f, 0.0f, 0.0f, 0.55f);   /* its shadow */
+    icono({x - 14.0f, y - 14.0f, 28.0f, 28.0f}, m, 1.0f, 1.0f, 1.0f, 0.97f);
+    mask9({x - 2.5f, y - 2.5f, 5.0f, 5.0f}, 0, 2.5f, accent[0], accent[1], accent[2], 1.0f);
+    hayRecorte_ = hadClip;
+    return;
+  }
   mask9({x - 11.0f, y - 11.0f, 22.0f, 22.0f}, 0, 11.0f, 0.0f, 0.0f, 0.0f, 0.45f);
   mask9({x - 8.0f, y - 8.0f, 16.0f, 16.0f}, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.96f);
   mask9({x - 3.5f, y - 3.5f, 7.0f, 7.0f}, 0, 3.5f, accent[0], accent[1], accent[2], 1.0f);

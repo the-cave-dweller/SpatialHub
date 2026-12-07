@@ -30,73 +30,6 @@ double nowSec() { return std::chrono::duration<double>(std::chrono::steady_clock
 
 }  // namespace
 
-std::string keyboardSocketPath() {
-  const char *x = std::getenv("XDG_RUNTIME_DIR");
-  return x && *x ? std::string(x) + "/odysseyvk-teclado.sock" : std::string();
-}
-
-/* ---- the service's end ---------------------------------------------------------------------------------------------------------------- */
-
-KeyboardLink::~KeyboardLink() { drop(); }
-
-void KeyboardLink::drop() {
-  if (fd_ >= 0) ::close(fd_);
-  fd_ = -1;
-  shown_ = field_ = false;
-  lead_ = -1;
-}
-
-void KeyboardLink::send(const std::string &m) {
-  if (fd_ < 0) return;
-  if (::send(fd_, m.data(), m.size(), MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && errno != EAGAIN) drop();
-}
-
-void KeyboardLink::step(double now) {
-  if (fd_ < 0) {
-    if (now - tried_ < 2.0) return;
-    tried_ = now;
-    const std::string path = keyboardSocketPath();
-    if (path.empty() || path.size() >= sizeof(sockaddr_un::sun_path)) return;
-    const int fd = ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (fd < 0) return;
-    sockaddr_un a{};
-    a.sun_family = AF_UNIX;
-    std::memcpy(a.sun_path, path.c_str(), path.size() + 1);
-    if (::connect(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0) {
-      ::close(fd);
-      return;
-    }
-    fd_ = fd;
-    std::printf("[teclado] the on-screen keyboard is there: Y brings it\n");
-    std::fflush(stdout);
-  }
-  char b[256];
-  for (;;) {
-    const ssize_t n = ::recv(fd_, b, sizeof b - 1, MSG_DONTWAIT);
-    if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
-      std::printf("[teclado] the on-screen keyboard went away\n");
-      std::fflush(stdout);
-      drop();
-      return;
-    }
-    if (n < 0) return;
-    b[n] = 0;
-    int shown = 0, field = 0;
-    if (std::sscanf(b, "state %d %d", &shown, &field) == 2) shown_ = shown != 0, field_ = field != 0;
-  }
-}
-
-void KeyboardLink::lead(bool on) {
-  if (fd_ < 0 || lead_ == (on ? 1 : 0)) return;
-  lead_ = on ? 1 : 0;
-  send(on ? "lead 1" : "lead 0");
-}
-
-void KeyboardLink::pad(const char *button, char kind) {
-  if (fd_ < 0) return;
-  send(std::string("pad ") + button + " " + kind);
-}
-
 /* ---- kwinrc ---------------------------------------------------------------------------------------------------------------------------- */
 
 namespace {
@@ -184,9 +117,10 @@ namespace {
 
 FILE *g_log = nullptr;
 /* KWin ends its input method with SIGTERM (MEASURED on Rodolfo's desktop: the socket stayed in XDG_RUNTIME_DIR): it goes on the way out */
-char g_socketPath[sizeof(sockaddr_un::sun_path)] = {0};
+char g_socketPath[sizeof(sockaddr_un::sun_path)] = {0}, g_panelSocketPath[sizeof(sockaddr_un::sun_path)] = {0};
 void onTerm(int) {
   if (g_socketPath[0]) ::unlink(g_socketPath);
+  if (g_panelSocketPath[0]) ::unlink(g_panelSocketPath);
   ::_exit(0);
 }
 
@@ -304,6 +238,8 @@ struct Kb {
 
   /* the service */
   int listenFd = -1, svcFd = -1;
+  /* the hub's panel, which asks for the keyboard when a text field is opened with the controller and gives it the buttons while it is up */
+  int listenPanel = -1, panFd = -1;
   bool lead = false;
   std::string accentOutput;
   double accentReadAt = -10.0;
@@ -379,10 +315,10 @@ struct Kb {
   }
 
   void tellService() {
-    if (svcFd < 0) return;
     char b[32];
     const int n = std::snprintf(b, sizeof b, "state %d %d", shown ? 1 : 0, field ? 1 : 0);
-    if (::send(svcFd, b, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && errno != EAGAIN) ::close(svcFd), svcFd = -1;
+    for (int *fd : {&svcFd, &panFd})
+      if (*fd >= 0 && ::send(*fd, b, (size_t)n, MSG_NOSIGNAL | MSG_DONTWAIT) < 0 && errno != EAGAIN) ::close(*fd), *fd = -1;
   }
 
   /* ---- the panel ---- */
@@ -662,6 +598,8 @@ struct Kb {
     } else if (!std::strcmp(m, "show")) {
       if (!shown) show();
       else forceActivate();
+    } else if (!std::strcmp(m, "show-if-lead")) {   /* the panel: a field opened with the mouse, which counts only when the controller is the desktop's mouse */
+      if (lead && !shown) show();
     } else if (!std::strcmp(m, "field-press")) {
       if (!shown) fieldClick.press(now);
     } else if (!std::strcmp(m, "field-click")) {
@@ -973,23 +911,28 @@ struct Kb {
   static constexpr zwp_input_method_v1_listener kIm = {imActivate, imDeactivate};
 
   /* ---- the service's socket ---- */
-  bool listenService() {
-    const std::string path = keyboardSocketPath();
-    if (path.empty() || path.size() >= sizeof(sockaddr_un::sun_path)) return false;
-    listenFd = ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (listenFd < 0) return false;
+  static int listenOn(const std::string &path) {
+    if (path.empty() || path.size() >= sizeof(sockaddr_un::sun_path)) return -1;
+    const int fd = ::socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
     ::unlink(path.c_str());
     sockaddr_un a{};
     a.sun_family = AF_UNIX;
     std::memcpy(a.sun_path, path.c_str(), path.size() + 1);
-    if (::bind(listenFd, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0 || ::listen(listenFd, 2) != 0) {
-      note("no socket for the service (%s): %s", path.c_str(), std::strerror(errno));
-      ::close(listenFd);
-      listenFd = -1;
-      return false;
+    if (::bind(fd, reinterpret_cast<sockaddr *>(&a), sizeof a) != 0 || ::listen(fd, 2) != 0) {
+      note("no socket (%s): %s", path.c_str(), std::strerror(errno));
+      ::close(fd);
+      return -1;
     }
     ::chmod(path.c_str(), 0600);
-    std::snprintf(g_socketPath, sizeof g_socketPath, "%s", path.c_str());
+    return fd;
+  }
+  bool listenService() {
+    listenFd = listenOn(keyboardSocketPath());
+    if (listenFd < 0) return false;
+    std::snprintf(g_socketPath, sizeof g_socketPath, "%s", keyboardSocketPath().c_str());
+    listenPanel = listenOn(keyboardSocketPath(true));
+    if (listenPanel >= 0) std::snprintf(g_panelSocketPath, sizeof g_panelSocketPath, "%s", keyboardSocketPath(true).c_str());
     std::signal(SIGCHLD, SIG_IGN);   /* the screenshots of the tests: nobody waits for them */
     struct sigaction sa {};
     sa.sa_handler = onTerm;
@@ -1005,6 +948,28 @@ struct Kb {
     lead = false;
     note("the service is linked: the controller's buttons come from it");
     tellService();
+  }
+  void acceptPanel() {
+    const int fd = ::accept4(listenPanel, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+    if (fd < 0) return;
+    if (panFd >= 0) ::close(panFd);
+    panFd = fd;
+    note("the hub's panel is linked");
+    tellService();
+  }
+  void readPanel(double now) {
+    char b[256];
+    for (;;) {
+      const ssize_t n = ::recv(panFd, b, sizeof b - 1, MSG_DONTWAIT);
+      if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+        ::close(panFd);
+        panFd = -1;
+        return;
+      }
+      if (n < 0) return;
+      b[n] = 0;
+      onService(b, now);
+    }
   }
   void readService(double now) {
     char b[256];
@@ -1049,8 +1014,8 @@ struct Kb {
       const double now = nowSec(), next = nextDeadline();
       int timeout = next >= 1e17 ? -1 : (int)std::ceil(std::max(0.0, next - now) * 1000.0);
       if (dirty && surf) timeout = timeout < 0 ? 16 : std::min(timeout, 16);
-      pollfd fds[3] = {{wl_display_get_fd(dpy), POLLIN, 0}, {listenFd, POLLIN, 0}, {svcFd, POLLIN, 0}};
-      const int r = ::poll(fds, 3, timeout);
+      pollfd fds[5] = {{wl_display_get_fd(dpy), POLLIN, 0}, {listenFd, POLLIN, 0}, {svcFd, POLLIN, 0}, {listenPanel, POLLIN, 0}, {panFd, POLLIN, 0}};
+      const int r = ::poll(fds, 5, timeout);
       if (r > 0 && (fds[0].revents & POLLIN)) {
         if (wl_display_read_events(dpy) < 0) break;
       } else {
@@ -1061,6 +1026,8 @@ struct Kb {
       const double t = nowSec();
       if (listenFd >= 0 && (fds[1].revents & POLLIN)) acceptService();
       if (svcFd >= 0 && (fds[2].revents & (POLLIN | POLLHUP | POLLERR))) readService(t);
+      if (listenPanel >= 0 && (fds[3].revents & POLLIN)) acceptPanel();
+      if (panFd >= 0 && (fds[4].revents & (POLLIN | POLLHUP | POLLERR))) readPanel(t);
       timers(t);
       updateAccent(nowSec());
       if (dirty) paint();
@@ -1068,6 +1035,7 @@ struct Kb {
     note("the connection closed");
     const std::string path = keyboardSocketPath();
     if (listenFd >= 0) ::close(listenFd), ::unlink(path.c_str());
+    if (listenPanel >= 0) ::close(listenPanel), ::unlink(keyboardSocketPath(true).c_str());
     return 0;
   }
 };

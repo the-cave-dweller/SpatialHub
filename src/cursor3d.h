@@ -134,6 +134,51 @@ inline Image drawDot(int size, const float rgb[3], float pulse = -1.0f) {
   return im;
 }
 
+/* (3.1) the controller's pointer over an edge that resizes (panel_window.h arrowFor): a white double arrow with a dark rim and the
+   same soft shadow as drawDot, the colour's dot in its middle, the point in its middle. Rodolfo: «que haya ícono al borde para la
+   redimensión en todas las direcciones, tanto para cursor de control como el otro». `axis`: 1 left-right, 2 up-down, 3 top-left to
+   bottom-right, 4 top-right to bottom-left (panelwindow::Arrow); `size` as drawDot's. `accentBody`: the hub's own cursor (draw's jewel):
+   the arrow in the colour with a white middle, where the controller's is white with the colour in its middle */
+inline Image drawResize(int size, const float rgb[3], int axis, bool accentBody = false) {
+  Image im;
+  const float len = std::max(16.0f, (float)size * 0.30f);   /* from the middle to each tip */
+  const float shaft = std::max(1.6f, len * 0.13f), head = len * 0.46f, wide = len * 0.40f, rim = std::max(1.2f, len * 0.07f);
+  im.w = im.h = (((int)std::ceil((len + 6.0f) * 2.0f) + 11) / 12) * 12;
+  im.hotX = im.hotY = im.w / 2;
+  im.bgra.assign((size_t)im.w * (size_t)im.h * 4, 0);
+  float ux = 1.0f, uy = 0.0f;
+  if (axis == 2) ux = 0.0f, uy = 1.0f;
+  else if (axis == 3) ux = uy = 0.70710678f;
+  else if (axis == 4) ux = 0.70710678f, uy = -0.70710678f;
+  const float k = wide / head, kn = std::sqrt(1.0f + k * k);
+  for (int iy = 0; iy < im.h; iy++)
+    for (int ix = 0; ix < im.w; ix++) {
+      const float x = (float)ix + 0.5f - (float)im.hotX, y = (float)iy + 0.5f - (float)im.hotY;
+      const float a = std::fabs(x * ux + y * uy), b = std::fabs(-x * uy + y * ux);
+      /* the shape's signed distance: the shaft, and a head at each end */
+      const float dShaft = std::max(a - (len - head), b - shaft);
+      const float dHead = std::max(std::max((len - head) - a, a - len), (b - (len - a) * k) / kn);
+      const float d = std::min(dShaft, dHead);
+      float c[3] = {0.0f, 0.0f, 0.0f}, al = 0.0f;
+      auto over = [&](float cr, float cg, float cb, float q) {
+        q = std::max(0.0f, std::min(1.0f, q));
+        c[0] = cr * q + c[0] * (1.0f - q), c[1] = cg * q + c[1] * (1.0f - q), c[2] = cb * q + c[2] * (1.0f - q);
+        al = q + al * (1.0f - q);
+      };
+      over(0.0f, 0.0f, 0.0f, 0.40f * std::max(0.0f, std::min(1.0f, (5.0f - d) / 5.0f)));   /* the shadow */
+      over(0.08f, 0.09f, 0.11f, 0.85f * (0.5f - (d - rim)));   /* the rim */
+      const float body[3] = {accentBody ? 0.25f + 0.75f * rgb[0] : 1.0f, accentBody ? 0.25f + 0.75f * rgb[1] : 1.0f, accentBody ? 0.25f + 0.75f * rgb[2] : 1.0f};
+      over(body[0], body[1], body[2], 0.97f * (0.5f - d));
+      const float q = std::sqrt(x * x + y * y);
+      if (accentBody) over(1.0f, 1.0f, 1.0f, 0.5f - (q - shaft * 0.95f));   /* white, in its middle */
+      else over(rgb[0], rgb[1], rgb[2], 0.5f - (q - shaft * 0.95f));       /* the colour, in its middle */
+      uint8_t *o = &im.bgra[((size_t)iy * (size_t)im.w + (size_t)ix) * 4];
+      for (int n = 0; n < 3; n++) o[2 - n] = (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(al, c[n])));
+      o[3] = (uint8_t)std::lround(255.0f * std::max(0.0f, std::min(1.0f, al)));
+    }
+  return im;
+}
+
 /* how big, on a screen that many pixels high: 72 at 4K */
 inline int sizeFor(int screenHeight) { return std::max(40, std::min(84, (int)std::lround((double)screenHeight / 30.0))); }
 

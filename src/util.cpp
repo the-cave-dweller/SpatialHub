@@ -3,6 +3,8 @@
 #include "config_dir.h"
 #include "gpus.h"
 #include "pad_launcher.h"
+#include "panel_window.h"
+#include "pinned_tabs.h"
 
 #include <array>
 #include <algorithm>
@@ -791,6 +793,57 @@ std::vector<std::string> optionsOrder() { return wordsOf("panel-opciones"); }
 void setOptionsOrder(const std::vector<std::string> &ids) { setWordsOf("panel-opciones", ids); }
 std::vector<std::string> tabsOrder() { return wordsOf("panel-pestanas"); }
 void setTabsOrder(const std::vector<std::string> &names) { setWordsOf("panel-pestanas", names); }
+std::vector<std::string> pinnedTabsSaved() { return wordsOf("pestanas-fijadas"); }
+void setPinnedTabs(const std::vector<std::string> &keys) {
+  if (keys.empty()) ::unlink(rutaConfigOdyssey("pestanas-fijadas").c_str());   /* the factory ones */
+  else setWordsOf("pestanas-fijadas", keys);
+}
+/* (3.1) per monitor (panel_window.h parseModes): the old single word stays as what a monitor with no line of its own gets */
+bool panelInWindow(const std::string &monitor) {
+  std::string text;
+  readSmallFile(rutaConfigOdyssey("panel-modo"), text);
+  return panelwindow::modeFor(panelwindow::parseModes(text), monitor);
+}
+void setPanelInWindow(const std::string &monitor, bool window) {
+  if (monitor.empty() || monitor.find_first_of(" \t\n") != std::string::npos) return;
+  std::string text;
+  readSmallFile(rutaConfigOdyssey("panel-modo"), text);
+  auto all = panelwindow::parseModes(text);
+  all[monitor] = window;
+  if (FILE *f = writeConfig("panel-modo")) {
+    std::fputs(panelwindow::formatModes(all).c_str(), f);
+    std::fclose(f);
+  }
+}
+int tabsSide() {
+  const std::vector<std::string> w = wordsOf("pestanas-sitio");
+  return (int)pinnedtabs::sideNamed(w.empty() ? std::string() : w[0]);
+}
+void setTabsSide(int side) {
+  const pinnedtabs::Side s = (pinnedtabs::Side)std::clamp(side, 0, 3);
+  if (s == pinnedtabs::kFactorySide) ::unlink(rutaConfigOdyssey("pestanas-sitio").c_str());
+  else setWordsOf("pestanas-sitio", {pinnedtabs::sideWord(s)});
+}
+bool panelWindowKept(const std::string &monitor, panelwindow::Kept *kept) {
+  std::string text;
+  readSmallFile(rutaConfigOdyssey("panel-ventana"), text);
+  const auto all = panelwindow::parse(text);
+  const auto it = all.find(monitor);
+  if (it == all.end()) return false;
+  *kept = it->second;
+  return true;
+}
+void setPanelWindowKept(const std::string &monitor, const panelwindow::Kept &kept) {
+  if (monitor.empty() || monitor.find_first_of(" \t\n") != std::string::npos || !panelwindow::sane(kept)) return;
+  std::string text;
+  readSmallFile(rutaConfigOdyssey("panel-ventana"), text);
+  auto all = panelwindow::parse(text);
+  all[monitor] = kept;
+  if (FILE *f = writeConfig("panel-ventana")) {
+    std::fputs(panelwindow::format(all).c_str(), f);
+    std::fclose(f);
+  }
+}
 void fijarPanel(bool si) {
   if (FILE *f = std::fopen(rutaAjusteOdyssey("panel-fijado").c_str(), "we")) {
     std::fputs(si ? "si\n" : "no\n", f);

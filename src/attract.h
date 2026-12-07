@@ -34,12 +34,29 @@ inline void coverGlow(const uint8_t *rgba, int w, int h, float out[3]) {
 }
 
 constexpr double kEnter = 1.10, kLeave = 0.40;   /* seconds it takes to come and to go */
-constexpr double kOtherTabs = 60.0;              /* out of Juegos something is being read: never before this */
+constexpr int kWaitMin = 5, kWaitMax = 300, kWaitStep = 5;   /* (3.1) the idle wait's range, in seconds, and its step; 0 = never */
 constexpr double kStill = 6.0;                   /* what the mouse has to move to wake it, in points: a nudge of the table is not */
 constexpr int kLeast = 3, kMost = 24;            /* with fewer covers there is no ring; more are memory for nothing */
 
-/* how long without touching it: `chosen` is the setting (seconds, 0 = never) */
-inline double waitFor(double chosen, bool gamesTab) { return chosen <= 0.0 ? 0.0 : gamesTab ? chosen : std::max(chosen, kOtherTabs); }
+/* how long without touching it: `chosen` is the setting (seconds, 0 = never). (3.1) The covers only come while Juegos is the page in
+   sight (Rodolfo: «que las portadas flotantes sólo se abran en la sección de juegos»): on any other page the wait is never */
+inline double waitFor(double chosen, bool gamesPage) { return chosen <= 0.0 || !gamesPage ? 0.0 : chosen; }
+
+/* the setting as it is kept: 0 (never) or between kWaitMin and kWaitMax */
+inline int clampWait(int seconds) { return seconds <= 0 ? 0 : seconds < kWaitMin ? kWaitMin : seconds > kWaitMax ? kWaitMax : seconds; }
+
+/* one step of the spinner: up goes to the next multiple of kWaitStep (never = 0 goes to kWaitMin, the maximum stays), down to the previous
+   one, and under kWaitMin to never (0) */
+inline int stepWait(int seconds, int dir) {
+  const int now = clampWait(seconds);
+  if (dir > 0) return now == 0 ? kWaitMin : std::min(kWaitMax, (now / kWaitStep + 1) * kWaitStep);
+  if (dir < 0) {
+    if (now == 0) return 0;
+    const int below = (now - 1) / kWaitStep * kWaitStep;   /* 8 -> 5, 10 -> 5, 5 -> 0 */
+    return below < kWaitMin ? 0 : below;
+  }
+  return now;
+}
 
 inline double smooth(double t) {
   t = std::max(0.0, std::min(1.0, t));

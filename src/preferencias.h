@@ -78,6 +78,8 @@ void panelClosed();   /* (1.98) the panel is no longer in sight */
    (the scene downloaded, the video chosen). (2.2) Always, while Fondos is in sight in its column */
 void saverPreview(bool on);
 void backToGames();
+/* (3.1) Efectos › Renderizado neuronal: a later pass's own page left, as its «Volver» does. False: none was open */
+bool closeNeuralPassPage();
 /* Starts a game by its appid (`steam steam://rungameid/ID`), loose from this process. (1.98) Another store's, through it
    (stores::launch). */
 bool lanzarJuego(const std::string &id, std::string *err = nullptr, const std::string &connector = std::string());
@@ -262,6 +264,10 @@ void headCalibrationTarget(std::string *key, std::string *model, std::string *ca
 /* (3.0.56) answers asked apart came: the package manager's for Complementos' cards, or nvidia-smi's first figures. Fill Ajustes'
    list again; true once per arrival */
 bool answersCame();
+/* (3.1) a pinned tab dragged out of the row, and one moved to another's place in it (pinned_tabs.h) */
+void unpinTab(int tab, std::string *aviso);
+void movePinnedTab(int fromTab, int toTab);
+bool pinTabAt(const std::string &key, int beforeTab, std::string *aviso);   /* (3.1) a tile dragged onto the row */
 void settingsSection(const std::string &key);
 const std::string &settingsSection();
 /* (v1.88) whether something was just opened in the browser (a report, the request for a monitor's 3D): the hub leaves, as it would cover it.
