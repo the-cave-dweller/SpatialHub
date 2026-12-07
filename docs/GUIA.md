@@ -1602,10 +1602,11 @@ udev/          regla de permisos
 
 ## Licencia
 
-Desde la versión 1.98 este código se entrega bajo Creative Commons Atribución-NoComercial-
-CompartirIgual 4.0 (CC BY-NC-SA 4.0): se puede usar, compartir y cambiar dando el crédito, nunca
-con fines comerciales, y lo que salga de él va con la misma licencia. Las versiones publicadas
-antes de la 1.98 eran MIT y lo siguen siendo. El trabajo original de ingeniería inversa
+Desde esta versión (3.0.30) este código se entrega bajo la PolyForm Noncommercial License 1.0.0
+(`PolyForm-Noncommercial-1.0.0`, texto en `LICENSE`): se puede usar, compartir y cambiar para cualquier fin no
+comercial, conservando su texto y la línea «Required Notice»; el autor se reserva todos los derechos, incluido el uso
+comercial. Las versiones anteriores siguen con la licencia con la que se publicaron: CC BY-NC-SA 4.0 de la 1.98 a la
+3.0.28 y MIT antes de la 1.98. El trabajo original de ingeniería inversa
 del protocolo de la lente y del oráculo de trama proviene de `Fulviuus/macdissey-3d` y de
 `m-j-tilley/Linux_3D_SBS_Player`, bajo MIT: su aviso se guarda en `LICENSES/MIT-origins.txt`, y lo
 que viene de otros, con el suyo (`LICENSES/README`).

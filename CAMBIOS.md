@@ -3,6 +3,13 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.30 · Licencia PolyForm Noncommercial 1.0.0
+
+- **Cambio de licencia.** Rodolfo: «pásate a la segunda licencia». El código propio pasa de CC BY-NC-SA 4.0 a la PolyForm Noncommercial License 1.0.0 (`PolyForm-Noncommercial-1.0.0`, texto oficial de polyformproject.org en `LICENSE`, con su línea «Required Notice»). Cualquiera puede usarlo, compartirlo y cambiarlo para fines no comerciales; el autor, the-cave-dweller, conserva todos los derechos, incluido el uso comercial. Para otros usos, hay que pedírselo.
+- **Las versiones anteriores no cambian.** Siguen con la licencia con la que se publicaron (CC BY-NC-SA 4.0 de la 1.98 a la 3.0.28; MIT antes de la 1.98) para quien las tenga.
+- **Lo de otros se queda como estaba.** MIT de los orígenes, compilador de ReShade FX (BSD-3-Clause), Barlow (OFL), protocolos (MIT) y los tostadores de XScreenSaver conservan su licencia y su aviso.
+- Puesta al día en `LICENSES/README`, los README, el manual y la guía, `CONTRIBUTING.md`, los metadatos de los paquetes (Arch, rpm; el `copyright` de deb es el `LICENSE`) y los de los plugins de Plasma.
+
 ## Versión 3.0.28 · Offload en todo: cada etapa en la otra tarjeta, y Weft entero allí
 
 - **Cada etapa con su fila en Ajustes › Offload.** Rodolfo: «debe haber una opción para la otra tarjeta por si conectamos el monitor a la misma, en todo offload», y «si esta es render card y la otra tiene el output». Visor completo, Weft: análisis, Weft: composición, Efectos (ReShade) y ShaderBeam eligen entre Automático, la tarjeta de salida y la otra, con el papel y la tarjeta entre paréntesis: «Tarjeta de salida (RTX 4090)», «Otra tarjeta (RTX 5080)» o, con los juegos dibujados en la otra, «Tarjeta de render (RTX 5080)». Se guarda por monitor en `~/.config/spatialhub/offload`; las líneas de antes (`beam=si`, `weft=si`) se siguen leyendo.

@@ -49,7 +49,7 @@ Lo que tienes:
 - **Ultrawide**: Juegos siempre a la vista en una mitad del hub (desde la 1.89).
 - **Un runtime de 3D y profundidad**: así se presenta ahora SpatialHub, integrado en el escritorio, los lanzadores y las herramientas.
 - Además: salvapantallas y, de fondo, el del sistema o un vídeo, una píldora de ShaderHub más limpia, la generación de cuadros desde el
-  borde derecho, y la licencia es CC BY-NC-SA 4.0.
+  borde derecho, y la licencia es PolyForm Noncommercial 1.0.0.
 
 ## Lo nuevo de la 1.89
 
