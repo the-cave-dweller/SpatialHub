@@ -12052,6 +12052,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (cal.step(key, model, fs.mono, mapped, now)) look.forget(), std::printf("[head] centred again: the neutral is taken anew\n"), std::fflush(stdout);
           cal.settled(look.ready(), look.withoutAngles(headlook::monotonicSeconds()));   /* (3.0.56) the panel waits for it */
           look.drift(!cal.measuring());
+          headshare::Angles angles;   /* (3.0.56) for the head probe */
+          angles.valid = fs.sample.headAnglesValid, angles.neutralReady = look.ready();
+          angles.yaw = fs.sample.yawDegrees, angles.pitch = fs.sample.pitchDegrees;
+          angles.neutralYaw = look.neutralYaw(), angles.neutralPitch = look.neutralPitch();
+          angles.raw[0] = at[0], angles.raw[1] = at[1];
+          headshare::publishAngles(angles);
           if (kind == 2) at[0] = mapped[0], at[1] = mapped[1];
         }
         headshare::publish(fresco, head, kind, at, panel);

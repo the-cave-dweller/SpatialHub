@@ -555,6 +555,7 @@ int cmdAjustes(int argc, char **argv) {
   int pageFromAsked = -1;   /* (2.2) --from N: with a page (Efectos, Fondos), where its way back leads */
   std::string volcado, pista, guideWindow;
   bool videoGuide = false;
+  bool headProbe = false;   /* (3.0.56) --head-probe */
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
     if (a == "--games") enJuegos = true;
@@ -563,6 +564,7 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--pad") fromPad = true;   /* (1.98) opened from the controller: it has it from the start */
     else if (a == "--guide-window" && i + 1 < argc) guideWindow = argv[++i];
     else if (a == "--guide-video") videoGuide = true;
+    else if (a == "--head-probe") headProbe = true;   /* (3.0.56) the guided test of where the head points, then the panel closes */
     else if (a == "--pad-wheel") padWheel = fromPad = true;
     else if (a == "--circular-multimedia") wheelMedia = true;
     else if (a == "--circular-game") wheelGame = true;
@@ -1296,6 +1298,10 @@ int cmdAjustes(int argc, char **argv) {
     bool centred = false;
     double centre[2] = {0.0, 0.0};
     headcal::Hold hold;
+    /* (3.0.56) per axis, whether the face model's axis came out turned over (learned from the first target on it, which counts
+       either way) and whether that is known yet: the cross is drawn and judged turned back */
+    double flip[2] = {1.0, 1.0};
+    bool known[2] = {false, false};
   } cal;
   auto calStart = [&](int mode) {
     cal = HeadCalRun{};
@@ -1315,16 +1321,124 @@ int cmdAjustes(int argc, char **argv) {
     std::printf("[head] calibrating on %s (%s): centre first, then one target at a time\n", cal.key.c_str(), cal.camera.c_str());
     std::fflush(stdout);
   };
+  /* (3.0.56) `spatialhub-panel --head-probe`: a guided test of which way the head goes, for Rodolfo's live analysis («que las
+     instrucciones salgan en la pantalla»). Big text in the middle and a dot where to look, a countdown per phase: the centre, the
+     top edge, the bottom one, the left, the right and the centre again. Ten times a second it logs the face model's raw yaw and
+     pitch, its neutral, the point before and after the calibration's mapping and where the cross is drawn, to
+     ~/.local/state/odysseyvk/headprobe.log and the journal. It only reads what the tracker shares (headshare.h): no camera, no
+     recentre, no calibrating; the panel closes by itself at the end (or with B / Esc) */
+  struct ProbePhase {
+    const char *line;
+    float x, y;
+    double seconds;
+    const char *tag;
+  };
+  static const ProbePhase kProbe[] = {{"Prepárate: sigue los puntos con la cabeza", 0.5f, 0.5f, 3.0, "ready"},
+                                      {"Mira al centro", 0.5f, 0.5f, 4.0, "centre"},
+                                      {"Mira al borde de arriba", 0.5f, 0.06f, 4.0, "top"},
+                                      {"Mira al borde de abajo", 0.5f, 0.94f, 4.0, "bottom"},
+                                      {"Mira al borde izquierdo", 0.04f, 0.5f, 4.0, "left"},
+                                      {"Mira al borde derecho", 0.96f, 0.5f, 4.0, "right"},
+                                      {"Mira al centro otra vez", 0.5f, 0.5f, 4.0, "centre-again"}};
+  struct ProbeRun {
+    size_t phase = 0;
+    double phaseAt = 0.0, loggedAt = -10.0;
+    FILE *log = nullptr;
+    std::vector<double> yaw, pitch, rawX, rawY;
+  } probe;
+  auto probeSay = [&](const char *fmt, auto... args) {
+    char line[512];
+    std::snprintf(line, sizeof line, fmt, args...);
+    timespec ts{};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    tm local{};
+    localtime_r(&ts.tv_sec, &local);
+    char stamp[32];
+    std::snprintf(stamp, sizeof stamp, "%02d:%02d:%02d.%03ld", local.tm_hour, local.tm_min, local.tm_sec, ts.tv_nsec / 1000000);
+    if (probe.log) std::fprintf(probe.log, "%s %s\n", stamp, line), std::fflush(probe.log);
+    std::printf("[headprobe] %s %s\n", stamp, line);
+    std::fflush(stdout);
+  };
+  auto probeSummary = [&]() {
+    auto mid = [](std::vector<double> v) {
+      if (v.empty()) return 0.0;
+      std::nth_element(v.begin(), v.begin() + (long)v.size() / 2, v.end());
+      return v[v.size() / 2];
+    };
+    probeSay("phase %s done: %zu samples · median yaw %+.1f pitch %+.1f · median point before the mapping %+.1f %+.1f cm (x right, y up)",
+             kProbe[probe.phase].tag, probe.yaw.size(), mid(probe.yaw), mid(probe.pitch), mid(probe.rawX), mid(probe.rawY));
+    probe.yaw.clear(), probe.pitch.clear(), probe.rawX.clear(), probe.rawY.clear();
+  };
   auto calStop = [&](const char *why) {
+    if (cal.mode == 3) {   /* the probe: its log closes, and so does the panel */
+      if (probe.log) std::fclose(probe.log), probe.log = nullptr;
+      cal.mode = 0;
+      st.headCal = {};
+      if (why) std::printf("[headprobe] %s\n", why), std::fflush(stdout);
+      g_cierraPanel = 1;
+      return;
+    }
     if (cal.mode) headcal::markCalibrating(false);
     cal.mode = 0;
     st.headCal = {};
     st.headPosePreview.valid = false;
     if (why) std::printf("[head] %s\n", why), std::fflush(stdout);
   };
+  auto probeStart = [&]() {
+    cal = HeadCalRun{};
+    cal.mode = 3;
+    probe = ProbeRun{};
+    probe.phaseAt = reloj();
+    probe.log = std::fopen(headcal::statePath("headprobe.log").c_str(), "we");
+    st.headCal = {};
+    st.headCal.on = true, st.headCal.big = true;
+    st.headPosePreview.valid = false;
+    probeSay("head probe: it only reads the shared head pose; phases of %.0f s with a dot where to look", 4.0);
+  };
+  auto probeTick = [&]() {
+    const double now = reloj();
+    Hud::State::HeadCalibration &c = st.headCal;
+    if (now - probe.phaseAt >= kProbe[probe.phase].seconds) {
+      if (probe.phase > 0) probeSummary();
+      probe.phase++, probe.phaseAt = now;
+      if (probe.phase >= sizeof kProbe / sizeof kProbe[0]) {
+        probeSay("head probe: done");
+        calStop("done");
+        return true;
+      }
+      probeSay("phase %s: «%s» (dot at %.2f %.2f of the screen)", kProbe[probe.phase].tag, kProbe[probe.phase].line, kProbe[probe.phase].x, kProbe[probe.phase].y);
+    }
+    const ProbePhase &ph = kProbe[probe.phase];
+    c.target[0] = ph.x, c.target[1] = ph.y;
+    c.line = idioma::tr(ph.line);
+    c.sub = idioma::trf("{} s", {std::to_string((int)std::ceil(ph.seconds - (now - probe.phaseAt)))});
+    c.step = (int)probe.phase, c.steps = 0, c.hold = (float)std::min(1.0, (now - probe.phaseAt) / ph.seconds);
+    headshare::Pose pose;
+    headshare::Angles angles;
+    const bool live = headshare::read(pose, 0.5) && pose.seen && pose.lookKind != 0 && pose.panelCm[0] > 1.0 && pose.panelCm[1] > 1.0;
+    const bool haveAngles = headshare::readAngles(angles, 0.5);
+    if (live) c.look[0] = (float)(0.5 + pose.look[0] / pose.panelCm[0]), c.look[1] = (float)(0.5 - pose.look[1] / pose.panelCm[1]);
+    else c.look[0] = c.look[1] = -1.0f;
+    if (now - probe.loggedAt >= 0.1) {
+      probe.loggedAt = now;
+      if (!live) {
+        probeSay("phase %s: no head pose shared (camera closed or no face)", ph.tag);
+      } else {
+        probeSay("phase %s · %.1f s · yaw %+.1f pitch %+.1f valid %d · neutral %+.1f %+.1f (%s) · before mapping %+.1f %+.1f · shared %+.1f %+.1f cm · kind %d · cross %.3f %.3f",
+                 ph.tag, now - probe.phaseAt, haveAngles ? angles.yaw : 0.0, haveAngles ? angles.pitch : 0.0, haveAngles && angles.valid ? 1 : 0,
+                 haveAngles ? angles.neutralYaw : 0.0, haveAngles ? angles.neutralPitch : 0.0, haveAngles && angles.neutralReady ? "ready" : "gathering",
+                 haveAngles ? angles.raw[0] : 0.0, haveAngles ? angles.raw[1] : 0.0, pose.look[0], pose.look[1], pose.lookKind, c.look[0], c.look[1]);
+        if (probe.phase > 0 && haveAngles && angles.valid && now - probe.phaseAt >= 1.0) {   /* the first second: the eyes travel */
+          probe.yaw.push_back(angles.yaw), probe.pitch.push_back(angles.pitch), probe.rawX.push_back(angles.raw[0]), probe.rawY.push_back(angles.raw[1]);
+        }
+      }
+    }
+    return true;
+  };
   /* one tick: the pose, the step's state, and what to draw. True while it runs */
   auto calTick = [&]() {
     if (!cal.mode) return false;
+    if (cal.mode == 3) return probeTick();
     const double now = reloj();
     Hud::State::HeadCalibration &c = st.headCal;
     c.steps = (int)cal.targets.size(), c.step = (int)std::min(cal.step + 1, cal.targets.size());
@@ -1389,7 +1503,7 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
     /* after the centre, everything counts from it: the cross sits on the middle while the head points where it did then */
-    const double rel[2] = {pose.look[0] - cal.centre[0], pose.look[1] - cal.centre[1]};
+    const double rel[2] = {cal.flip[0] * (pose.look[0] - cal.centre[0]), cal.flip[1] * (pose.look[1] - cal.centre[1])};
     const float fx = (float)(0.5 + rel[0] / pose.panelCm[0]), fy = (float)(0.5 - rel[1] / pose.panelCm[1]);
     c.look[0] = fx, c.look[1] = fy;
     /* the face turned as the head: from where it is to where it points */
@@ -1398,6 +1512,15 @@ int cmdAjustes(int argc, char **argv) {
     st.headPosePreview.pitch = (float)(std::atan2(pose.cm[1] - pose.look[1], std::max(20.0, pose.cm[2])) * 57.2958);
     st.headPosePreview.roll = 0.0f;
     const bool centre = cal.step == 0;
+    {   /* (3.0.56) once a second, where the head points from the centre (as drawn, after any turned-over axis), to compare with
+           where the user says they looked */
+      static double loggedAt = -10.0;
+      if (now - loggedAt >= 1.0) {
+        loggedAt = now;
+        std::printf("[head] %s: the head points %+.1f %+.1f cm from the centre (x right, y up)\n", cal.names[cal.step], rel[0], rel[1]);
+        std::fflush(stdout);
+      }
+    }
     if (c.green) {   /* the pulse, then the next target or the result */
       c.greenFor = (float)(now - cal.greenAt);
       if (now - cal.greenAt < 0.6) return true;
@@ -1411,6 +1534,13 @@ int cmdAjustes(int argc, char **argv) {
       headcal::markCalibrating(false);
       c.result = true;
       c.lines.clear();
+      /* the Full 3D desktop's own centre, now: the result is read in the middle of the screen. Asked for with the centre dot, it
+         was gathered a second later, while the user already looked at the left edge (13:52:50, yaw -23.4: «x pinned to one side») */
+      {
+        std::string notice;
+        bool close = false;
+        prefs::aplicar("full3d_recenter", 0, 0.0f, true, juegos, &notice, &close);
+      }
       for (size_t k = 0; k < residuals.size() && k < cal.sampleNames.size(); k++)
         c.lines.push_back(std::string(idioma::tr(cal.sampleNames[k])) + ": " + idioma::trf("{} cm", {oneDecimal(residuals[k])}));
       static const char *const kGrade[] = {"Muy buena", "Buena", "Regular", "Mala"};
@@ -1432,6 +1562,7 @@ int cmdAjustes(int argc, char **argv) {
       const double w = pose.panelCm[0];
       const double judged[2] = {rel[0] / w, -rel[1] / w};
       const double target[2] = {c.target[0] - 0.5, (c.target[1] - 0.5) * pose.panelCm[1] / w};
+      for (int a = 0; a < 2; a++) cal.hold.sign[a] = cal.known[a] ? 1 : 0;
       c.hold = (float)cal.hold.step(now, judged, pose.look, target);
     }
     c.line = idioma::tr(centre ? "Mira al punto y quédate quieto" : "Mira al punto del borde y quédate quieto");
@@ -1446,15 +1577,22 @@ int cmdAjustes(int argc, char **argv) {
       c.green = true, cal.greenAt = now, c.greenFor = 0.0f, c.hold = 1.0f;
       std::printf("[head] %s: %+.1f %+.1f cm\n", cal.names[cal.step], mid[0], mid[1]);
       std::fflush(stdout);
-      if (centre) {   /* the ring and its cross count from here; and the Full 3D desktop's own centre, the same moment */
-        cal.centred = true, cal.centre[0] = mid[0], cal.centre[1] = mid[1];
-        std::string notice;
-        bool close = false;
-        prefs::aplicar("full3d_recenter", 0, 0.0f, true, juegos, &notice, &close);
+      if (centre) cal.centred = true, cal.centre[0] = mid[0], cal.centre[1] = mid[1];   /* the targets and the cross count from here */
+      /* the first target on an axis: which way the point went there is that axis's way (screen's y down in `judged`) */
+      for (int a = 0; a < 2 && !centre; a++) {
+        const double t = a == 0 ? c.target[0] - 0.5 : c.target[1] - 0.5;
+        if (cal.known[a] || std::fabs(t) < 0.1) continue;
+        cal.known[a] = true;
+        if (cal.hold.medianJudged()[a] * t < 0.0) {
+          cal.flip[a] = -cal.flip[a];
+          std::printf("[head] the %s axis came out turned over: the cross and the mapping turn it back\n", a == 0 ? "horizontal" : "vertical");
+          std::fflush(stdout);
+        }
       }
     }
     return true;
   };
+  if (headProbe) probeStart();   /* (3.0.56) */
   std::deque<std::pair<std::string, std::string>> teclasGuion;
   std::string volcadoGuion;
   const double t0Guion = reloj();

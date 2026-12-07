@@ -464,6 +464,7 @@ public:
        each target's error and the grade */
     struct HeadCalibration {
       bool on = false, green = false, result = false;
+      bool big = false;   /* (3.0.56) the head probe: big words in the middle, no face, the ring as its countdown */
       int step = 0, steps = 0;
       float target[2] = {0.5f, 0.5f}, look[2] = {-1.0f, -1.0f}, hold = 0.0f, greenFor = 0.0f;
       std::string line, sub;

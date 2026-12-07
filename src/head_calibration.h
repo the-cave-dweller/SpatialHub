@@ -52,7 +52,8 @@ struct Sample {
 };
 
 /* the least squares line on each axis; `residuals` (if given) the distance left at each target. A fit needs two different points per
-   axis and a positive gain (looking right must move the point right) */
+   axis and a gain of some size. (3.0.56) A negative gain is taken: an axis that came out turned over (the panel learns it from the
+   first target on that axis, see Hold::sign) is turned over by the mapping */
 inline Mapping fit(const std::vector<Sample> &samples, std::vector<double> *residuals = nullptr) {
   Mapping m;
   bool ok = true;
@@ -69,7 +70,7 @@ inline Mapping fit(const std::vector<Sample> &samples, std::vector<double> *resi
     }
     m.gain[a] = (n * sxy - sx * sy) / den;
     m.offset[a] = (sy - m.gain[a] * sx) / n;
-    if (!(m.gain[a] > 0.05) || m.gain[a] > 20.0) ok = false;
+    if (!(std::fabs(m.gain[a]) > 0.05) || std::fabs(m.gain[a]) > 20.0) ok = false;
   }
   m.valid = ok;
   double sum = 0.0;
@@ -105,7 +106,13 @@ inline int grade(const Mapping &m, double panelWidthCm) {
    `stillRadius` of the window's mean */
 class Hold {
  public:
-  double seconds = 1.5, stillRadius = 0.03, nearRadius = 0.16, minMove = 0.035;   /* 0.035 of the width: some 2° at arm's length */
+  double seconds = 1.5, stillRadius = 0.03, nearRadius = 0.16;
+  /* how far towards the target on each axis: 0.035 of the width is some 2° of yaw at arm's length; less upwards, where a webcam
+     above the panel sees the head turn least */
+  double minMove[2] = {0.035, 0.025};
+  /* (3.0.56) per axis: 1, the point moves the way the target is drawn; 0, either way (the first target on that axis, while it is
+     not known whether the face model's axis comes out turned over: the panel learns it from medianJudged()) */
+  int sign[2] = {1, 1};
   bool anywhere = false;
 
   void reset() { window_.clear(), done_ = false; }
@@ -126,10 +133,11 @@ class Hold {
     const double held = t - window_.front().t;
     if (held >= seconds && window_.size() >= 6) {
       for (int a = 0; a < 2; a++) {
-        std::vector<double> v;
-        for (const P &p : window_) v.push_back(p.r[a]);
+        std::vector<double> v, u;
+        for (const P &p : window_) v.push_back(p.r[a]), u.push_back(p.j[a]);
         std::nth_element(v.begin(), v.begin() + (long)v.size() / 2, v.end());
-        median_[a] = v[v.size() / 2];
+        std::nth_element(u.begin(), u.begin() + (long)u.size() / 2, u.end());
+        median_[a] = v[v.size() / 2], judged_[a] = u[u.size() / 2];
       }
       done_ = true;
       return 1.0;
@@ -138,19 +146,20 @@ class Hold {
   }
   bool done() const { return done_; }
   const double *median() const { return median_; }
+  const double *medianJudged() const { return judged_; }
 
  private:
   bool on(const double j[2], const double t[2]) const {
     if (anywhere) return true;
-    if (std::hypot(j[0] - t[0], j[1] - t[1]) <= nearRadius) return true;
+    if (sign[0] && sign[1] && std::hypot(j[0] - t[0], j[1] - t[1]) <= nearRadius) return true;
     bool along[2], any = false;
     for (int a = 0; a < 2; a++) along[a] = std::fabs(t[a]) > 0.05, any = any || along[a];
     if (!any) return false;
     double least = 1e9;
     for (int a = 0; a < 2; a++) {
       if (!along[a]) continue;
-      const double towards = t[a] > 0.0 ? j[a] : -j[a];
-      if (towards < minMove) return false;
+      const double towards = sign[a] == 0 ? std::fabs(j[a]) : t[a] > 0.0 ? j[a] : -j[a];
+      if (towards < minMove[a]) return false;
       least = std::min(least, towards);
     }
     for (int a = 0; a < 2; a++)
@@ -162,7 +171,7 @@ class Hold {
   };
   std::vector<P> window_;
   bool done_ = false;
-  double median_[2] = {0.0, 0.0};
+  double median_[2] = {0.0, 0.0}, judged_[2] = {0.0, 0.0};
 };
 
 /* ---- the files ---- */
@@ -204,7 +213,7 @@ inline std::map<std::string, Mapping> read(const std::string &path) {
     Mapping m;
     if (!(w >> key >> camera >> m.gain[0] >> m.offset[0] >> m.gain[1] >> m.offset[1])) continue;
     w >> m.rms;
-    m.valid = m.gain[0] > 0.0 && m.gain[1] > 0.0;
+    m.valid = std::fabs(m.gain[0]) > 0.01 && std::fabs(m.gain[1]) > 0.01;
     if (m.valid) out[key + " " + camera] = m;
   }
   return out;

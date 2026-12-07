@@ -912,6 +912,12 @@ static int headShare(int argc, char **argv) {
         if (cal.step(key, model, st.mono, mapped, now)) look.forget(), std::fprintf(stderr, "[head-share] centred again: the neutral is taken anew\n");
         cal.settled(look.ready(), look.withoutAngles(headlook::monotonicSeconds()));   /* (3.0.56) the panel waits for it */
         look.drift(!cal.measuring());
+        headshare::Angles angles;   /* (3.0.56) for the head probe */
+        angles.valid = st.sample.headAnglesValid, angles.neutralReady = look.ready();
+        angles.yaw = st.sample.yawDegrees, angles.pitch = st.sample.pitchDegrees;
+        angles.neutralYaw = look.neutralYaw(), angles.neutralPitch = look.neutralPitch();
+        angles.raw[0] = at[0], angles.raw[1] = at[1];
+        headshare::publishAngles(angles);
         if (kind == 2) at[0] = mapped[0], at[1] = mapped[1];
       }
       headshare::publish(fresh, head, kind, at, panel);
@@ -6522,7 +6528,13 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (const char *hc = std::getenv("SPATIALHUB_HUD_HEADCAL")) {
       Hud::State::HeadCalibration &c = hud.state().headCal;
       c.on = true;
-      if (std::string(hc).rfind("ring", 0) == 0) {   /* ring,DONE-MASK,ACTIVE,HOLD,LX,LY: the eight dots after the centre */
+      if (std::string(hc).rfind("probe", 0) == 0) {   /* (3.0.56) probe,TX,TY,LX,LY: the head probe's screen */
+        float tx = 0.5f, ty = 0.06f, lx = 0.52f, ly = 0.3f;
+        std::sscanf(hc, "probe,%f,%f,%f,%f", &tx, &ty, &lx, &ly);
+        c.big = true, c.target[0] = tx, c.target[1] = ty, c.look[0] = lx, c.look[1] = ly, c.hold = 0.4f;
+        c.line = idioma::tr(ty < 0.3f ? "Mira al borde de arriba" : ty > 0.7f ? "Mira al borde de abajo" : tx < 0.3f ? "Mira al borde izquierdo" : tx > 0.7f ? "Mira al borde derecho" : "Mira al centro");
+        c.sub = idioma::trf("{} s", {"3"});
+      } else if (std::string(hc).rfind("ring", 0) == 0) {   /* ring,DONE-MASK,ACTIVE,HOLD,LX,LY: the eight dots after the centre */
         unsigned mask = 0;
         int active = -1;
         float hold = 0.0f, lx = -1.0f, ly = -1.0f;

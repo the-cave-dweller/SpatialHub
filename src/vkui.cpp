@@ -8983,6 +8983,21 @@ void Hud::drawHeadCalibration(int vw, int vh) {
   } else {
     target(c.target[0], c.target[1], c.hold, c.green, c.greenFor);
   }
+  if (c.big) {   /* (3.0.56) the head probe: the cross, then the words big in the middle, away from the dot */
+    if (c.look[0] >= 0.0f && c.look[1] >= 0.0f) {
+      const float lx = std::clamp(c.look[0], 0.0f, 1.0f) * (float)vw, ly = std::clamp(c.look[1], 0.0f, 1.0f) * (float)vh;
+      mask9({lx - 12.0f, ly - 12.0f, 24.0f, 24.0f}, 0, 12.0f, 1.0f, 1.0f, 1.0f, 0.22f);
+      solid(lx - 20.0f, ly - 1.5f, 40.0f, 3.0f, 1.0f, 1.0f, 1.0f, 0.85f);
+      solid(lx - 1.5f, ly - 20.0f, 3.0f, 40.0f, 1.0f, 1.0f, 1.0f, 0.85f);
+    }
+    const bool centred = c.target[1] > 0.3f && c.target[1] < 0.7f && c.target[0] > 0.3f && c.target[0] < 0.7f;
+    const float lineY = centred ? (float)vh * 0.5f + 70.0f : c.target[1] < 0.3f ? (float)vh * 0.5f - 20.0f : (float)vh * 0.5f - 110.0f;
+    fuente_ = hayBarlow_ ? 2 : 0;
+    text(c.line, (float)vw * 0.5f, lineY, 48.0f, 1.0f, 1.0f, 1.0f, 1.0f, true);
+    fuente_ = hayBarlow_ ? 1 : 0;
+    text(c.sub, (float)vw * 0.5f, lineY + 70.0f, 34.0f, 0.80f, 0.84f, 0.90f, 1.0f, true);
+    return;
+  }
   const float tx = c.target[0] * (float)vw, ty = ring ? (float)vh * 0.5f : c.target[1] * (float)vh;
   /* where the head points now: a small cross-hair */
   if (c.look[0] >= 0.0f && c.look[1] >= 0.0f) {

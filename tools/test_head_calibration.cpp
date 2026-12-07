@@ -40,7 +40,11 @@ int main() {
   // backwards: looking right moves the point left
   std::vector<headcal::Sample> b = s;
   for (auto &x : b) x.measured[0] = -x.measured[0];
-  check(!headcal::fit(b).valid, "a backwards axis is refused");
+  const headcal::Mapping back = headcal::fit(b);
+  check(back.valid && back.gain[0] < -1.0 && back.gain[1] > 1.0, "(3.0.56) a turned-over axis is learned turned over");
+  std::vector<headcal::Sample> flat = s;
+  for (auto &x : flat) x.measured[1] = 0.01 * x.measured[1];
+  check(!headcal::fit(flat).valid, "an axis that hardly moved is refused");
   // the files
   const std::string dir = std::filesystem::temp_directory_path() / ("headcal-" + std::to_string(::getpid()));
   std::filesystem::create_directories(dir + "/config/spatialhub");
@@ -186,6 +190,39 @@ int main() {
       resting.step(t, j, raw, top);
     }
     check(!resting.done(), "resting near the middle does not count for the top");
+  }
+  {   // (3.0.56) the first target on an axis counts either way (a turned-over axis); once known, only the drawn way
+    const double top[2] = {0.0, -0.25};
+    headcal::Hold either;
+    either.sign[1] = 0;
+    double t = 0.0;
+    for (; t < 3.0 && !either.done(); t += 1.0 / 30.0) {
+      const double j[2] = {small(rng), 0.05 + small(rng)}, raw[2] = {0.0, 0.0};
+      either.step(t, j, raw, top);
+    }
+    check(either.done() && either.medianJudged()[1] > 0.0, "the first target on an axis counts the other way too, and says so");
+    headcal::Hold known;
+    for (t = 0.0; t < 3.0; t += 1.0 / 30.0) {
+      const double j[2] = {small(rng), 0.05 + small(rng)}, raw[2] = {0.0, 0.0};
+      known.step(t, j, raw, top);
+    }
+    check(!known.done(), "once the axis is known, the other way does not count");
+  }
+  // (3.0.56) the neutral only from steady poses: a head still turning to the middle does not become it
+  {
+    headlook::Look steady;
+    double tt = 0.0, o[2];
+    int k = 0;
+    for (; k < 60 && !steady.ready(); k++, tt += 1.0 / 15.0) {
+      const double yaw = k < 15 ? -23.0 + 0.9 * k : -10.0 + 0.2 * (k % 3);   // one second turning from -23 to -10, then still
+      steady.point(head, true, yaw, 13.5, o, panel, tt);
+    }
+    check(steady.ready() && std::fabs(steady.neutralYaw() - (-10.0 - std::atan2(-head[0], head[2]) * 57.29578)) < 1.0,
+          "the neutral waits for the head to settle");
+    headlook::Look wobbly;
+    tt = 0.0;
+    for (k = 0; k < 120 && !wobbly.ready(); k++, tt += 1.0 / 15.0) wobbly.point(head, true, (k % 2) ? 10.0 : -10.0, 13.5, o, panel, tt);
+    check(wobbly.ready() && tt <= 4.2, "never steady: after four seconds, whatever there is");
   }
   {   // arriving, then resting elsewhere half way: the timer starts again
     headcal::Hold h;
