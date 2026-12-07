@@ -262,6 +262,10 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
   install steps per distribution, links to the packages, and images of a scene over a desktop with
   windows, painted on the CPU (`ctl hud`), never a bare panel. *Why:* the release page is the
   project's front door.
+- **Visuals in releases**: every release with visible changes carries before/after images or
+  measured charts in its notes (the README's pictures come from `tools/readme_visuals.py`; charts
+  only from measured figures, with the hardware and conditions on them). *Why:* users see what
+  changed before they install.
 - **Live tests take the bench lock** (`flock /var/tmp/spatialhub-bench.lock`), stay out of an active
   3D session, restore whatever they change and stop their own processes by PID. *Why:* several agents
   share one machine and Rodolfo's session must stay usable.
