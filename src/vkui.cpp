@@ -7092,7 +7092,7 @@ void Hud::dibujaPanel(int vw, int vh) {
             auto drawnX = [&](int k) { return x + out * w * games::wave(panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h, most) - my_); };
             auto drawnD = [&](int k) {
               const float near = w * games::wave(panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h, most) - my_);
-              return (16.0f + 4.0f * (k == here ? 1.0f : 0.0f) + 6.0f * near) * fit + 4.0f + 10.0f;   /* the icon, and a ring around it */
+              return (16.0f + 4.0f * settingsindex::weight(settingsAt_, k) + 6.0f * near) * fit + 4.0f + 10.0f;   /* the icon, and a ring around it */
             };
             xl = mezcla(drawnX(k0), drawnX(k1), f), d = mezcla(drawnD(k0), drawnD(k1), f);
           }
@@ -7101,12 +7101,14 @@ void Hud::dibujaPanel(int vw, int vh) {
         }
         for (int k = 0; k < n; k++) {
           const float y = panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h, most), near = w * games::wave(y - my_);
-          const float lit = k == here ? 1.0f : 0.0f;
+          const float lit = index ? settingsindex::weight(settingsAt_, k) : k == here ? 1.0f : 0.0f;
           const float size = (index ? 16.0f + 4.0f * lit + 6.0f * near : carousel ? (lit > 0.0f ? 22.0f : 14.0f) : 13.0f + 13.0f * near) * fit;
           const float alpha = seen * std::min(1.0f, index ? 0.60f + 0.40f * lit + 0.40f * near : carousel ? 0.62f + 0.38f * lit : 0.42f + 0.50f * lit + 0.58f * near);
           /* (3.0.56) the section under the pointer says its whole name */
           if (index && live && box.inside(mx_, my_) && games::stripAt(my_ - panelCuerpo_.y, n, panelCuerpo_.h, most) == k) ayudaRaton = letters_[(size_t)k].name;
-          const float onPill = carousel ? 0.0f : lit;   /* (1.98) on the carousel's light, white */
+          /* (1.98) on the carousel's light, white. (3.0.56) Ajustes' index: the section in focus in the accent, as Juegos' letter is, crossing
+             over with the light. Rodolfo: «pintar el icono de azul como en el de juegos también sirve» */
+          const float onPill = index ? settingsindex::weight(settingsAt_, k) : carousel ? 0.0f : lit;
           const float cr = mezcla(ink[0], accent[0], onPill), cg = mezcla(ink[1], accent[1], onPill), cb = mezcla(ink[2], accent[2], onPill);
           const std::string &t = letters_[(size_t)k].text;
           if (const Letter &l = letters_[(size_t)k]; l.icon >= 0 && l.icon < 16) {   /* (3.0.56) a section of Ajustes: its icon */
