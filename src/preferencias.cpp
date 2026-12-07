@@ -768,7 +768,10 @@ Valores leer() {
   v.expMapa = std::atoi(de("exp_mapa").c_str());
   if (v.expMapa != 770 && v.expMapa != 1022) v.expMapa = 518;
   v.expTope = si(de("exp_tope_arrastre"), false);
-  v.expAnticipacion = std::max(0, std::min(60, std::atoi(de("exp_anticipacion").c_str())));
+  {
+    const std::string lead = de("exp_anticipacion");   /* never saved = the default; a saved 0 stays off */
+    v.expAnticipacion = lead.empty() ? desk3d::kHeadLeadDefault : std::max(0, std::min(desk3d::kHeadLeadMax, std::atoi(lead.c_str())));
+  }
   {
     std::string t = de("exp_topes_red");
     for (char &c : t)
@@ -11767,7 +11770,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     a.frac = (float)v.expAnticipacion / 60.0f;
     a.valorTexto = std::to_string(v.expAnticipacion) + " ms";
     a.textoFraccion = textoAnticipacion;
-    a.fracDefecto = 0.0f;   /* (v1.16, PR #1) its arrow: to 0 ms, off */
+    a.fracDefecto = (float)desk3d::kHeadLeadDefault / desk3d::kHeadLeadMax;   /* its arrow: to the default (16 ms, as Full 3D); slide to 0 for off */
     if (v.rastreo && con3D) pon(a, "exp_anticipacion");   /* (v1.18) without following the head there is nothing to anticipate */
   }
   Hud::ItemPanel s;

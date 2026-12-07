@@ -3,6 +3,11 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.55 · La anticipación de la cabeza en vídeos y juegos empieza en 16 ms
+
+- **«Anticipar la cabeza en vídeos y juegos» sale en 16 ms si nunca la tocaste**, como ya hacía Full 3D. Con valores altos (46–49 ms, los que usaba Rodolfo antes) la predicción sacudía la imagen; en Full 3D se quedó en 16 ms y ahora vídeos y juegos parten del mismo número. Un valor que ya guardaste se respeta, también un 0 explícito (apagado).
+- La flechita ↺ del deslizador vuelve a 16 ms (antes a 0); para apagarla, se arrastra a 0. El valor por defecto vive en un solo sitio, `desk3d::kHeadLeadDefault` (`src/desk3d.h`), y lo comparten el panel, el servicio y `tools/screentest.sh`.
+
 ## Versión 3.0.54 · La webcam sigue la cabeza del lado correcto y Smoke deja en paz al renderizado neuronal
 
 - **Con una webcam, el área del foveado y el paralaje van hacia donde va tu cabeza.** Rodolfo: «está al revés: al mirar a la derecha se mueve a la izquierda». El camino de una sola cámara medía la x y el giro de la cabeza al revés (comprobado con la imagen de la HP 320 FHD: el texto impreso se lee al derecho). Como la misma pose mueve el paralaje del visor, también iba al revés con la webcam. Además: al inclinarse a un lado mirando al mismo sitio, el punto ya no se va al contrario; el punto se filtra (One Euro) y su neutro se ajusta despacio; la altura de la webcam se mide desde el centro del panel.
