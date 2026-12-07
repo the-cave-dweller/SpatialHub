@@ -111,7 +111,7 @@ inline Grid layout(float width, float height, int n, float scale = 1.0f) {
    (Rodolfo: «Esos botones no hacen mucho, ¿puedes implementarlos y con cambios más o menos como el scrollbar de los juegos?», «igual
    muévelos a un lado», «que como la scrollbar puedas deslizar el click»). Each section has an anchor, the scroll that shows it from the
    top; those near the end, which can never reach the top, share the last stretch of the scroll evenly, so each one still has its own
-   place. Dragging along the strip goes between two anchors as the pointer goes between their icons (scrollFor); the light, the title and
+   place. Dragging along the strip goes between two anchors as the pointer goes between their icons (scrollFor); the icon in the accent, the title and
    the fading follow focus(), which crosses over only near the next anchor */
 namespace settingsindex {
 
@@ -133,7 +133,7 @@ inline std::vector<float> anchors(const std::vector<float> &starts, float most) 
    the fading, as the next section becomes the clearer one) */
 inline int here(float place) { return place < 0.0f ? -1 : (int)std::lround(place); }
 
-/* (3.0.56) the section in focus, for the fading and the light: k while its rows are read, and k plus a part only over the last kFade
+/* (3.0.56) the section in focus, for the fading and the index's icon: k while its rows are read, and k plus a part only over the last kFade
    points of scroll before the next one's anchor (or the whole way, when they are closer). Rodolfo: «que los elementos de la sección no
    enfocada se pierdan casi por completo a la vista, que se pongan transparentes» */
 constexpr float kFade = 140.0f;

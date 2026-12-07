@@ -5964,7 +5964,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   }
   const float corr = anima(clv(5, (uint64_t)st_.pestana), st_.corrida, 0.055f, 320.0f);
   const bool running = listRuns_ = (running_ != 0.0f || std::fabs(corr - st_.corrida) > 3.0f);
-  /* (3.0.56) Ajustes' list: the section in focus (settingsindex::focus) for the index's light and the title, and how much each row is
+  /* (3.0.56) Ajustes' list: the section in focus (settingsindex::focus) for the index's accent icon and the title, and how much each row is
      seen: the others' rows almost vanish, crossing over as the list goes from one section to the next */
   rowFocus_.assign(st_.items.size(), 1.0f);
   rowSection_.assign(st_.items.size(), -1);
@@ -7059,14 +7059,16 @@ void Hud::dibujaPanel(int vw, int vh) {
     int here = 0;
     for (int k = 0; k < n; k++)
       if (letters_[(size_t)k].y <= corr + 40.0f) here = k;
-    /* (3.0.56) Ajustes' index: the section in focus (settingsAt_, worked out before the rows), the light going to the next one as its rows
-       come into focus */
+    /* (3.0.56) Ajustes' index: the section in focus (settingsAt_, worked out before the rows), its icon in the accent going to the next one
+       as its rows come into focus */
     if (index) {
       here = std::max(0, std::min(n - 1, settingsindex::here(settingsAt_)));
       st_.settingsHere = letters_[(size_t)here].text;
     }
     /* (1.98) with the controller's carousel, the letter of the one in front, and marked: larger, in the accent, on a light that slides to it */
-    const bool carousel = (st_.padCarousel && !st_.padCarouselLetter.empty()) || index;
+    /* (3.0.56) Ajustes' index has no light: its section in focus is its icon in the accent, a little larger, as Juegos' letter. Rodolfo:
+       «pero si pintas el icono del tono de acento quita el círculo» */
+    const bool carousel = st_.padCarousel && !st_.padCarouselLetter.empty();
     if (carousel)
       for (int k = 0; k < n; k++)
         if (letters_[(size_t)k].text == st_.padCarouselLetter) here = k;
@@ -7079,35 +7081,19 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (live) lettersBox_ = box;
         const float w = anima(clv(75, left ? 2 : 1), live && box.inside(mx_, my_) ? 1.0f : 0.0f, 0.070f), fit = std::min(1.0f, step / 17.0f);
         if (carousel && live) {
-          const float yTo = panelCuerpo_.y + (index ? games::stripY(0, n, panelCuerpo_.h, most) + step * std::max(0.0f, settingsAt_)
-                                                    : games::stripY(here, n, panelCuerpo_.h));
-          const float yl = index ? yTo : anima(clv(78), yTo, 0.060f, 400.0f);
-          float xl = x, d = 34.0f * std::max(0.8f, fit);
-          if (index) {
-            /* (3.0.5x) the light sits on the icon it marks, where that icon is drawn: pushed out by the wave around the pointer and as
-               large as it is; between two sections, between their two icons. Rodolfo: «que el círculo siga su icono de sección» */
-            const float place = std::max(0.0f, settingsAt_);
-            const int k0 = std::min(n - 1, (int)std::floor(place)), k1 = std::min(n - 1, k0 + 1);
-            const float f = place - (float)k0;
-            auto drawnX = [&](int k) { return x + out * w * games::wave(panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h, most) - my_); };
-            auto drawnD = [&](int k) {
-              const float near = w * games::wave(panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h, most) - my_);
-              return (16.0f + 4.0f * settingsindex::weight(settingsAt_, k) + 6.0f * near) * fit + 4.0f + 10.0f;   /* the icon, and a ring around it */
-            };
-            xl = mezcla(drawnX(k0), drawnX(k1), f), d = mezcla(drawnD(k0), drawnD(k1), f);
-          }
-          mask9({xl - 0.5f * d, yl - 0.5f * d, d, d}, 0, 0.5f * d, accent[0], accent[1], accent[2], 0.30f * seen);
-          mask9({xl - 0.5f * d - 3.0f, yl - 0.5f * d - 3.0f, d + 6.0f, d + 6.0f}, 2, 0.5f * d + 3.0f, accent[0], accent[1], accent[2], 0.55f * seen);
+          const float yl = anima(clv(78), panelCuerpo_.y + games::stripY(here, n, panelCuerpo_.h), 0.060f, 400.0f), d = 34.0f * std::max(0.8f, fit);
+          mask9({x - 0.5f * d, yl - 0.5f * d, d, d}, 0, 0.5f * d, accent[0], accent[1], accent[2], 0.30f * seen);
+          mask9({x - 0.5f * d - 3.0f, yl - 0.5f * d - 3.0f, d + 6.0f, d + 6.0f}, 2, 0.5f * d + 3.0f, accent[0], accent[1], accent[2], 0.55f * seen);
         }
         for (int k = 0; k < n; k++) {
           const float y = panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h, most), near = w * games::wave(y - my_);
           const float lit = index ? settingsindex::weight(settingsAt_, k) : k == here ? 1.0f : 0.0f;
-          const float size = (index ? 16.0f + 4.0f * lit + 6.0f * near : carousel ? (lit > 0.0f ? 22.0f : 14.0f) : 13.0f + 13.0f * near) * fit;
+          const float size = (index ? 16.0f + 6.0f * lit + 6.0f * near : carousel ? (lit > 0.0f ? 22.0f : 14.0f) : 13.0f + 13.0f * near) * fit;
           const float alpha = seen * std::min(1.0f, index ? 0.60f + 0.40f * lit + 0.40f * near : carousel ? 0.62f + 0.38f * lit : 0.42f + 0.50f * lit + 0.58f * near);
           /* (3.0.56) the section under the pointer says its whole name */
           if (index && live && box.inside(mx_, my_) && games::stripAt(my_ - panelCuerpo_.y, n, panelCuerpo_.h, most) == k) ayudaRaton = letters_[(size_t)k].name;
           /* (1.98) on the carousel's light, white. (3.0.56) Ajustes' index: the section in focus in the accent, as Juegos' letter is, crossing
-             over with the light. Rodolfo: «pintar el icono de azul como en el de juegos también sirve» */
+             over with the fading. Rodolfo: «pintar el icono de azul como en el de juegos también sirve» */
           const float onPill = index ? settingsindex::weight(settingsAt_, k) : carousel ? 0.0f : lit;
           const float cr = mezcla(ink[0], accent[0], onPill), cg = mezcla(ink[1], accent[1], onPill), cb = mezcla(ink[2], accent[2], onPill);
           const std::string &t = letters_[(size_t)k].text;
