@@ -5203,6 +5203,7 @@ static int cmdPlugin(int argc, char **argv) {
     f.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
     f.layer = plugins::layerWithEnv("ODYSSEYVK");
     f.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
+    f.rtx40 = plugins::neuralCardHere();   /* (3.0.12) */
     f.monitor3d = true;   /* the terminal does not know which monitor the panel is on: a 3D plugin is not held against it */
     return f;
   };
@@ -5400,8 +5401,8 @@ static int cmdPlugin(int argc, char **argv) {
     for (const plugins::Essential &e : plugins::essentials(plugins::find(plugins::installed(), "neural") != nullptr)) {
       const char *state = e.state == plugins::EssentialState::Installed ? "installed" : e.state == plugins::EssentialState::Missing ? "missing"
                           : e.state == plugins::EssentialState::Downloading ? "downloading" : e.state == plugins::EssentialState::NeedsPlugin ? "needs-plugin" : "needs-own-file";
-      std::printf("id %s\nstate %s\nsize-mb %llu\nneeded-for-3d %s\ndownload %s\n\n", e.id.c_str(), state, (e.downloadBytes + 999999) / 1000000,
-                  e.neededFor3d ? "yes" : "no", e.downloadHow.empty() ? "-" : e.downloadHow.c_str());
+      std::printf("id %s\nstate %s\nsize-mb %llu\nneeded-for-3d %s\nrecommended %s\ndownload %s\n\n", e.id.c_str(), state, (e.downloadBytes + 999999) / 1000000,
+                  e.neededFor3d ? "yes" : "no", e.recommended && e.state != plugins::EssentialState::Installed ? "yes" : "no", e.downloadHow.empty() ? "-" : e.downloadHow.c_str());
     }
     return 0;
   }
@@ -9877,6 +9878,7 @@ static void addPluginServices(svcchildren::Registry &children, std::function<boo
   facts.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
   facts.layer = plugins::layerWithEnv("ODYSSEYVK");
   facts.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
+  facts.rtx40 = plugins::neuralCardHere();   /* (3.0.12) */
   facts.monitor3d = true;   /* the hub decides the 3D-only sections; a service runs where its plugin is on */
   const std::vector<plugins::Installed> inst = plugins::installed();
   for (const plugins::Item &item : plugins::catalogue(inst, facts, plugins::choices())) {

@@ -25,6 +25,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   - Las ideas vienen del planificador adaptativo de lsfg-vk-experimental (GPL-3.0), reescritas desde cero: no se copió código. Detalle y créditos en `docs/WEFT-ADAPTIVE.md`.
 - **El cuadro de FPS dice qué parte es generada** («Generados · 61 %»), y el menú, con «Adaptativo», en qué multiplicador va.
 - `spatialhub --help` nombra los modelos con su nombre completo.
+- **El modelo oficial de DLSS, recomendado.** En «Lo esencial» del primer inicio y en Ajustes › Complementos, «DLSS de NVIDIA (modelo oficial)» va primero entre los modelos neuronales y dice «Recomendado» mientras falta: es el modelo para el que está hecho el renderizado neuronal; el Re-Detailer es una alternativa modificada. Viene con los juegos que traen el renderizado neuronal de DLSS 5: copia tu `nvngx_dlssnr.dll` a Descargas y SpatialHub lo extrae al siguiente inicio. SpatialHub nunca lo descarga, y no hay botón de descarga porque NVIDIA no lo publica en una página propia (su SDK de DLSS y Streamline no lo traen).
+- **El renderizado neuronal, solo donde funciona.** Necesita una NVIDIA RTX 40 o más nueva (VK_NV_cuda_kernel_launch). En un equipo solo con AMD o Intel no se ofrecen sus modelos ni la recomendación, y el complemento sale en gris con «Necesita una tarjeta NVIDIA RTX 40 o más nueva». Con varias tarjetas basta una que valga: la Radeon del procesador no cuenta en contra. Lo mismo en `spatialhub plugin essentials` y `plugin list`.
 
 ## Versión 3.0.10 · Menos registro con la raya de la vista previa
 
