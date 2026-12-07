@@ -5,7 +5,7 @@
         "Description": "Local video and animations in the Plasma lock screen",
         "Icon": "spatialhub",
         "Id": "org.spatialhub.lockscreen",
-        "License": "CC-BY-NC-SA-4.0",
+        "License": "PolyForm-Noncommercial-1.0.0",
         "Name": "SpatialHub Lock Screen"
     },
     "X-Plasma-API-Minimum-Version": "6.0"

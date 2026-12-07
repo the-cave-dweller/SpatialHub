@@ -5,7 +5,7 @@
         "Description": "Videos and simple scenes; it is chosen in SpatialHub or ShaderHub",
         "Icon": "spatialhub",
         "Id": "org.spatialhub.wallpaper",
-        "License": "CC-BY-NC-SA-4.0",
+        "License": "PolyForm-Noncommercial-1.0.0",
         "Name": "SpatialHub"
     },
     "X-Plasma-API-Minimum-Version": "6.0"

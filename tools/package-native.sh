@@ -127,7 +127,7 @@ builddate = $(git -C "$here" show -s --format=%ct "$commit")
 packager = SpatialHub contributors
 size = $(du -sb usr | cut -f1)
 arch = $machine
-license = CC-BY-NC-SA-4.0
+license = PolyForm-Noncommercial-1.0.0
 EOF
     sed '/^$/d; s/^/depend = /' "$depends" | sort -u >> .PKGINFO
     cat "$extra" >> .PKGINFO
