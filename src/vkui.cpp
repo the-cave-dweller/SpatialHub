@@ -4882,6 +4882,16 @@ void Hud::drawGamepadTest(Rect area, const std::string &deviceLabel) {
    in 3D). At the top, the name, the tabs and the cross; in the middle, the list of rows, which scrolls with the wheel; at
    the bottom, the sentence about the last thing changed. The colours are those of the card at the edge and of the pill.
    --------------------------------------------------------------------------------------------- */
+/* (3.0.44) the newcomer review (H10): every choice says in one line what the chosen option does. Its `nota` if it has one, otherwise
+   the chosen option's own help, up to its first full stop */
+static std::string choiceLine(const Hud::ItemPanel &it) {
+  if (it.tipo != Hud::ItemPanel::Opciones || it.tabs) return {};
+  std::string line = it.nota;
+  if (line.empty() && it.elegido >= 0 && (size_t)it.elegido < it.ayudas.size()) line = it.ayudas[(size_t)it.elegido];
+  if (const size_t stop = line.find(". "); stop != std::string::npos && stop > 20) line = line.substr(0, stop + 1);
+  return line;
+}
+
 void Hud::dibujaPanel(int vw, int vh) {
   sideRoom_ = false, columnAlpha_ = 1.0f;   /* (2.6.17) only Fondos' column has a preview beside it */
   vistaRect_ = {0.0f, 0.0f, 0.0f, 0.0f}, corteVista_ = 0.0f;
@@ -5778,7 +5788,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
       case ItemPanel::Texto: return 48.0f;
       case ItemPanel::Seccion: return 38.0f;
-      case ItemPanel::Opciones: return it.tabs && !it.badges.empty() ? 46.0f : 54.0f;
+      case ItemPanel::Opciones: return it.tabs ? (!it.badges.empty() ? 46.0f : 54.0f) : choiceLine(it).empty() ? 54.0f : 70.0f;   /* (3.0.44) its line */
       case ItemPanel::Desplegable: return chosenVideo(it).empty() ? 46.0f : 62.0f;   /* (2.6.17) with the chosen video's thumbnail */
       case ItemPanel::Fila: return 42.0f;
       case ItemPanel::Juego: return 56.0f;
@@ -6525,6 +6535,9 @@ void Hud::dibujaPanel(int vw, int vh) {
         for (size_t k = 0; k < it.opciones.size(); k++) total += optionWidth(k);
         const Rect caja{der - total, y + 10.0f, total, 34.0f};
         textoCabe(it.rotulo, izq, y + 17.0f, 15.0f, caja.x - 14.0f - izq, ink[0], ink[1], ink[2], 1.0f);
+        /* (3.0.44) one line under the choice saying what the chosen option does (the rest on hovering) */
+        if (const std::string line = choiceLine(it); !line.empty())
+          textoCabe(line, izq, y + 44.0f, 12.0f, der - izq, dim[0], dim[1], dim[2], 0.92f);
         mask9(caja, 0, R(17.0f), 0.17f, 0.175f, 0.21f, 0.98f);
         float ox = caja.x + 3.0f;
         /* (v1.18) the set one's background slides from the previous to the new one (and changes width on the way) */
