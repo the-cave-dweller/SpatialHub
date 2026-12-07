@@ -59,6 +59,10 @@ Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no 
 - **gamescope** sale en Escalado: se detecta con su versión y, si falta, «Instalar» lo instala con el gestor de paquetes de tu distribución (pide la clave en una ventana; SpatialHub nunca usa sudo). También se muestra la orden para copiarla y su página.
 - **Weft (generación de cuadros de SpatialHub)** sale en Generación de cuadros como «Integrado», para que se vea que ya la tienes. Las siglas llevan su nombre completo: DLSS (Deep Learning Super Sampling).
 
+### Juegos que se abrían varias veces
+
+- Un juego se abre una sola vez. Cyberpunk 2077 se abría dos o tres veces: su lanzador (REDlauncher) se queda abierto unos segundos después de «Play» (a veces medio minuto) y, bajo Wine, sigue leyendo el mando sin tener el foco, así que cada A que se pulsaba en la intro del juego abría otro Cyberpunk2077.exe (medido: cuatro copias de un solo arranque de Steam). Ahora `spatialhub game` marca su arranque y cierra al momento una segunda copia del mismo juego, con la misma orden, mientras la primera sigue abierta. Vale para cualquier juego con lanzador propio (EA, Ubisoft, Rockstar, Paradox…) y para los de Heroic, Lutris y Faugus que pasan por `spatialhub game`; un juego que se reabre a sí mismo y se cierra (por Steam o su tienda) no se toca.
+
 ### Instalación y otros
 
 - `serve.conf` respeta XDG_CONFIG_HOME, e `install.sh --deps-only` instala solo las dependencias.
