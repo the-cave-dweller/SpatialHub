@@ -252,6 +252,10 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
 
 ## Process
 
+- **Each release with visible changes carries its images.** The GitHub release notes show before/after renders of the
+  changed interface (off-screen `ctl hud`, cropped, with nothing personal in them) and measured charts where they help,
+  attached as release assets or committed under `docs/img` and linked; the README's pictures are updated when a feature's
+  look changes. *Why:* Rodolfo: «each release with its visual improvements if needed».
 - **VERSION is main + 0.0.2 per change**, checked again against main right before tagging, with a
   Spanish entry in `CAMBIOS.md`. *Why:* parallel branches otherwise ship the same number.
 - **Releases go out as drafts**: merge with `--no-ff`, push, tag, wait for CI, run

@@ -199,6 +199,7 @@ static uint32_t steamWheelViewer(const std::map<std::string, std::string> &hub, 
   return *end == '\0' && pid > 1 && pid <= INT_MAX && hubidentity::ownsProcess(pid) ? (uint32_t)pid : 0;
 }
 
+void paintTrace(const char *fmt, ...);   /* (3.0.48) linux/overlay.cpp */
 static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool video3D, bool frameGen, bool fpsOn,
                                          bool placement, const std::string &guideWindow, bool &wheelVisible) {
   using padlauncher::Action;
@@ -310,6 +311,7 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       overlay.hud().padLauncherTravel(&travelW, &travelH);
       const auto next = padlauncher::movePosition(position, moveX, moveY, elapsed, travelW, travelH);
       if (next.x != position.x || next.y != position.y) {
+        paintTrace("stick %.3f %.3f pos %.4f %.4f", (double)moveX, (double)moveY, (double)next.x, (double)next.y);
         position = next;
         st.padLauncher.posX = position.x, st.padLauncher.posY = position.y;
         overlay.dirty();

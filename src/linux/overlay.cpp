@@ -66,6 +66,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <cmath>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -167,6 +168,32 @@ static bool leeTeclaXkb(xkb_keymap *mapa, xkb_state *estado, xkb_compose_state *
   return !(combo.empty() && texto.empty());
 }
 #endif
+
+/* (3.0.48) SPATIALHUB_PAINT_TRACE=FILE: each repaint (when, how long, how much), each frame callback (how long after it was asked)
+   and each wait for a free buffer, to measure the panel's own pace (the wheel lagging only over the Full 3D desktop) */
+static FILE *paintTraceFile() {
+  static FILE *f = [] {
+    const char *p = std::getenv("SPATIALHUB_PAINT_TRACE");
+    return p && *p ? std::fopen(p, "we") : nullptr;
+  }();
+  return f;
+}
+static double paintTraceNow() {
+  timespec t{};
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (double)t.tv_sec + 1e-9 * (double)t.tv_nsec;
+}
+void paintTrace(const char *fmt, ...) {
+  FILE *f = paintTraceFile();
+  if (!f) return;
+  va_list a;
+  va_start(a, fmt);
+  std::fprintf(f, "%.4f ", paintTraceNow());
+  std::vfprintf(f, fmt, a);
+  std::fputc('\n', f);
+  std::fflush(f);
+  va_end(a);
+}
 
 struct Overlay::Impl {
   struct Bloque;
@@ -347,6 +374,7 @@ struct Overlay::Impl {
   /* (v1.18) the animations' pace: after sending a frame with something still on its way the compositor is asked to say when
      it has painted it, and the next one is painted then: one per screen frame, no more and no less */
   wl_callback *animationFrame = nullptr;
+  double tCuadroPedidoMono = 0.0;   /* (3.0.48) for the paint trace */
   double tCuadroPedido = 0.0;
   /* (v1.18) the compositor has a whole frame of ours up: false on removing the card, on remaking the layer or if a frame
      could not be sent. Without it no pieces are valid: the frame that comes is painted and sent whole */
@@ -400,6 +428,7 @@ struct Overlay::Impl {
 #endif
   }
   static void cuadroAnim(void *data, wl_callback *cb, uint32_t) {
+    paintTrace("callback %.1f ms", (paintTraceNow() - static_cast<Impl *>(data)->tCuadroPedidoMono) * 1000.0);
     static_cast<Impl *>(data)->animationFrame = nullptr;
     wl_callback_destroy(cb);
   }
@@ -1352,6 +1381,7 @@ struct Overlay::Impl {
         }
       }
       if (bufferWait != BufferWait::None) {
+        paintTrace("buffer-wait %s", bufferWait == BufferWait::Pool ? "pool" : "size");
         // Leave the damage history at the last commit and redraw the latest HUD state on release.
         sucio = true;
         return;
@@ -1412,7 +1442,7 @@ struct Overlay::Impl {
       if (!hud.animando() || animationFrame) return;
       if ((animationFrame = wl_surface_frame(surf))) {
         wl_callback_add_listener(animationFrame, &cuadroAnimListener, this);
-        tCuadroPedido = ahoraSeg();
+        tCuadroPedido = ahoraSeg(), tCuadroPedidoMono = paintTraceNow();
       }
     };
     if (tw <= 0 || th <= 0) {
@@ -1515,6 +1545,7 @@ struct Overlay::Impl {
     pideCuadro();
     bl->libre = false;   /* it is the compositor's until it releases it */
     commitCanvas();
+    paintTrace("commit %dx%d", tw, th);
     ultimoBloque = bl;
     lienzoPuesto = true;
     pintOx = ox, pintOy = oy, pintAncho = bufAncho, pintAlto = bufAlto;
