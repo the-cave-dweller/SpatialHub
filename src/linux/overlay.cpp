@@ -1326,7 +1326,8 @@ struct Overlay::Impl {
     const bool animating = hud.animando();
     if (!sucio && !animating) return -1;
     if (!animating || !animationFrame) return 0;
-    return std::max(0, (int)std::ceil((tCuadroPedido + 0.05 - ahoraSeg()) * 1000.0));
+    /* (3.0.50) a frame callback the compositor holds back waits one refresh at most (it waited 50 ms): moving UI never paces on it */
+    return std::max(0, (int)std::ceil((tCuadroPedido + 0.016 - ahoraSeg()) * 1000.0));
   }
 
   void paintPending() {

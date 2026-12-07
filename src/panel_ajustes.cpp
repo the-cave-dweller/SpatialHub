@@ -266,8 +266,11 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
      second rim that trailed it when it was carried (Rodolfo's video, 7 Dec). Let back in when it goes, for the panel after it */
   const auto session = hubState.find("sesion");
   const bool full3d = session != hubState.end() && session->second == "full3d";   /* only there is the desktop captured and shown again */
-  const bool uncaptured = wheelVisible && full3d && WindowMonitor::excludeOwnFromCapture(true);
-  if (uncaptured) std::printf("[mando] the wheel is kept out of the screen capture\n"), std::fflush(stdout);
+  /* (3.0.48) asked again once the wheel's layer is mapped: KWin only makes its window after the first frame, and the first ask, right
+     after showAsk, found nothing (MEASURED with a KWin script during a drag: the wheel's window had excludeFromCapture = false, and its
+     captured copy trailed it in the Full 3D desktop) */
+  bool uncaptured = wheelVisible && full3d && WindowMonitor::excludeOwnFromCapture(true);
+  int uncaptureAsks = uncaptured ? 1 : 0;
   if (!wheelVisible) {
     st.padLauncher = {};
     st.controllerAccent.reset();
@@ -319,6 +322,10 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       movedAt = now;
     }
     tellArea();
+    if (full3d && uncaptureAsks < 3 && now - opened >= (uncaptureAsks <= 1 ? 0.25 : 1.0)) {
+      uncaptured = WindowMonitor::excludeOwnFromCapture(true) || uncaptured, uncaptureAsks = std::max(uncaptureAsks, 1) + 1;
+      if (uncaptureAsks == 2) std::printf("[mando] the wheel is kept out of the screen capture\n"), std::fflush(stdout);
+    }
     /* (3.0.40) kept as soon as it rests after a move, not only when the wheel closes: a panel that is killed or loses its connection
        keeps the place too. One place per screen (by its EDID), for every mode */
     if (movedAt >= 0.0 && now - movedAt > 0.6 && (position.x != savedPosition.x || position.y != savedPosition.y))
@@ -1626,11 +1633,13 @@ int cmdAjustes(int argc, char **argv) {
     }
     /* (3.0.42) over the Full 3D desktop the panel's own surfaces stay out of its capture, as the wheel's: the viewer would show a copy
        of them, a moment late and with relief, under the real ones */
-    if (!panelUncaptured && reloj() - panelOpenedAt > 0.3 && reloj() - uncaptureTried > 2.0) {
+    if (!panelUncaptured && reloj() - panelOpenedAt > 0.3 && reloj() - uncaptureTried > 0.7) {
       uncaptureTried = reloj();
       const auto hub = ajuste::leerEstadoHub();
       const auto ses = hub.find("sesion");
-      if (ses != hub.end() && ses->second == "full3d") panelUncaptured = WindowMonitor::excludeOwnFromCapture(true);
+      /* (3.0.48) asked three times, until its window is surely there (KWin makes it after the first frame) */
+      static int asks = 0;
+      if (ses != hub.end() && ses->second == "full3d") WindowMonitor::excludeOwnFromCapture(true), panelUncaptured = ++asks >= 3;
       else panelUncaptured = true;   /* not Full 3D: nothing to do (and screenshots of the hub keep working) */
     }
     /* (1.98) the controller: what it does goes in as the golpes a click would give */
