@@ -238,6 +238,7 @@ The figures above were measured on an RTX 4090 and an RTX 5080. How they were me
 - [Full reference](docs/REFERENCE.md): every feature, setting and shortcut.
 - [Short guide](docs/GUIDE.md) · [Full manual](docs/MANUAL.md) ([Español](docs/GUIA.md)) · [Changes](CAMBIOS.md) (Spanish)
 - [Contributing](CONTRIBUTING.md): code, comments, log messages and commits in English; interface strings in Spanish.
+- [Runtime and UI guidelines](docs/RUNTIME-UI.md) and [performance rules](docs/RUNTIME-PERFORMANCE.md#rules): for developers changing the interface or the runtime.
 - [The game's depth without DLSS](docs/PROFUNDIDAD-FSR.md): how it is read and what was measured.
 
 ## Credits
