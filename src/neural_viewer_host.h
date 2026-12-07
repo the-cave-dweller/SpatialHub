@@ -91,6 +91,9 @@ struct Settings {
   int passes = 1;
   float passScale[3] = {0.0f, 0.0f, 0.0f}, passIntensity[3] = {1.0f, 1.0f, 1.0f};
   int passPreset[3] = {-1, -1, -1};
+  /* (3.0.58) the rest of a later pass's own look (neuralown::Later): its style, local tone and local structure; -1 = not said */
+  int passStyle[3] = {-1, -1, -1};
+  float passTone[3] = {-1.0f, -1.0f, -1.0f}, passStructure[3] = {-1.0f, -1.0f, -1.0f};
   /* (2.7.11) the preview line's other side (neural_compare.h; plugin 0.4.2): another model, and the two sides swapped. Empty: the
      picture as it came. (3.0.32) No look of its own: both sides wear the page's */
   std::string compareModel;
@@ -155,6 +158,10 @@ inline void take(Settings &s, const neuralown::Lines &lines) {
     else if ((k == "pass2_scale" || k == "pass3_scale") && !v.empty()) s.passScale[k[4] - '1'] = std::max(0.0f, std::min(1.0f, (float)std::atof(v.c_str())));
     else if ((k == "pass2_intensity" || k == "pass3_intensity") && !v.empty()) s.passIntensity[k[4] - '1'] = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
     else if (k == "pass2_preset" || k == "pass3_preset") s.passPreset[k[4] - '1'] = neuralown::presetNamed(v);   /* «first»: -1 */
+    else if (k == "pass2_style" || k == "pass3_style") s.passStyle[k[4] - '1'] = neuralown::styleNamed(v);   /* (3.0.58) «first»: -1 */
+    else if ((k == "pass2_local_tone" || k == "pass3_local_tone") && !v.empty()) s.passTone[k[4] - '1'] = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
+    else if ((k == "pass2_local_structure" || k == "pass3_local_structure") && !v.empty())
+      s.passStructure[k[4] - '1'] = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
     else if (k == "compare_model") s.compareModel = v;   /* (2.7.11) */
     else if (k == "compare_swap") s.compareSwap = yes();
   }
@@ -198,8 +205,26 @@ inline std::string moduleLines(const std::string &text, const std::string &secti
   return out;
 }
 /* a page's look as a named profile carries it: everything but whether it is on (neural_profiles.h) */
+/* (3.0.58) a page's first pass and its later ones as neuralown::Later sees them */
+inline neuralown::First firstOf(const Settings &s) {
+  neuralown::First f;
+  f.preset = s.preset, f.intensity = s.intensity, f.tone = s.tone, f.structure = s.structure, f.style = s.style, f.scale = s.modelResolution;
+  return f;
+}
+inline neuralown::Later laterOf(const Settings &s, int k) {
+  neuralown::Later l;
+  if (k < 1 || k > 2) return l;
+  l.scale = s.passScale[k], l.intensity = s.passIntensity[k], l.preset = s.passPreset[k];
+  l.style = s.passStyle[k], l.tone = s.passTone[k], l.structure = s.passStructure[k];
+  return l;
+}
+inline void setLater(Settings &s, int k, const neuralown::Later &l) {
+  if (k < 1 || k > 2) return;
+  s.passScale[k] = l.scale, s.passIntensity[k] = l.intensity, s.passPreset[k] = l.preset;
+  s.passStyle[k] = l.style, s.passTone[k] = l.tone, s.passStructure[k] = l.structure;
+}
 inline neuralown::Lines look(const Settings &s) {
-  return {{"preset", neuralown::kPresets[std::max(0, std::min(4, s.preset))].name},
+  neuralown::Lines out = {{"preset", neuralown::kPresets[std::max(0, std::min(4, s.preset))].name},
           {"intensity", neuralown::twoDecimals(s.intensity)},
           {"local_tone", neuralown::twoDecimals(s.tone)},
           {"local_structure", neuralown::twoDecimals(s.structure)},
@@ -217,14 +242,12 @@ inline neuralown::Lines look(const Settings &s) {
           {"far_mask", neuralown::twoDecimals(s.farMask)},
           {"model", s.model},
           {"model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval)))},
-          {"passes", std::to_string(std::max(1, std::min(3, s.passes)))},
-          {"pass2_scale", neuralown::shortNumber(s.passScale[1])},
-          {"pass3_scale", neuralown::shortNumber(s.passScale[2])},
-          {"pass2_intensity", neuralown::twoDecimals(s.passIntensity[1])},
-          {"pass3_intensity", neuralown::twoDecimals(s.passIntensity[2])},
-          /* a name the module does not know leaves the pass's look as the first's */
-          {"pass2_preset", s.passPreset[1] >= 0 && s.passPreset[1] < 5 ? neuralown::kPresets[s.passPreset[1]].name : "first"},
-          {"pass3_preset", s.passPreset[2] >= 0 && s.passPreset[2] < 5 ? neuralown::kPresets[s.passPreset[2]].name : "first"}};
+          {"passes", std::to_string(std::max(1, std::min(3, s.passes)))}};
+  /* (3.0.58) the later passes, each in the module's order (neuralown::laterLines): a name the module does not know leaves the
+     pass's look as the first's */
+  for (int k = 1; k <= 2; k++)
+    for (auto &line : neuralown::laterLines(k + 1, laterOf(s, k), firstOf(s))) out.push_back(std::move(line));
+  return out;
 }
 /* (2.7.5) the preset whose four values a page has, or -1 when one of them was moved on its own (as neuralown::presetOf) */
 inline int presetOf(const Settings &s) {
@@ -247,7 +270,10 @@ inline void wear(Settings &s, const neuralown::Lines &profile, bool lookOnly = f
   if (lookOnly) {
     worn.modelResolution = s.modelResolution, worn.history = s.history, worn.farMask = s.farMask, worn.model = s.model, worn.modelInterval = s.modelInterval;
     worn.passes = s.passes;   /* (2.7.7) the passes are cost too */
-    for (int k = 0; k < 3; k++) worn.passScale[k] = s.passScale[k], worn.passIntensity[k] = s.passIntensity[k], worn.passPreset[k] = s.passPreset[k];
+    for (int k = 0; k < 3; k++) {
+      worn.passScale[k] = s.passScale[k], worn.passIntensity[k] = s.passIntensity[k], worn.passPreset[k] = s.passPreset[k];
+      worn.passStyle[k] = s.passStyle[k], worn.passTone[k] = s.passTone[k], worn.passStructure[k] = s.passStructure[k];   /* (3.0.58) */
+    }
   }
   s = worn;
 }
@@ -271,6 +297,9 @@ inline std::string withSection(const std::string &text, const std::string &secti
     mine->lines.push_back({k, v});
   };
   put("enabled", s.enabled ? "1" : "0");
+  /* (3.0.58) a later pass's lines after its preset: the ones that change what the preset set go, and come again after it */
+  mine->lines.erase(std::remove_if(mine->lines.begin(), mine->lines.end(), [](const auto &kv) { return neuralown::laterExtraKey(kv.first); }),
+                    mine->lines.end());
   for (const auto &[k, v] : look(s)) put(k, v);   /* `preset` before `intensity`: a preset sets it, and the line after may change it */
   {
     /* (2.7.11) the line's other side, only where it was ever chosen. (3.0.32) The look 2.7.11 could put there (`compare_look`, `vs.`

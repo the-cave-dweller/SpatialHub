@@ -5879,8 +5879,159 @@ template <class Pon> static bool filaPase(Pon &&pon, const std::string &fold, in
   b.rotulo = idioma::trf("Pase {}", {std::to_string(k + 1)}), b.nota = said;
   const bool open = seccionesAbiertas().count(fold) > 0;
   b.valorTexto = open ? idioma::tr("Cerrar") : idioma::tr("Editar");
+  b.valor = true;   /* (3.0.58) a Boton without `valor` is a grey button that cannot be clicked: «Editar» never opened anything */
   pon(b, "plegar:" + fold);
   return open;
+}
+
+/* (3.0.58) A LATER PASS'S OWN PAGE. Rodolfo: «pase 2 y 3 no dejan editar, dicen como el primero; si debes abrir subpaneles ábrelos,
+   para opciones extra». The second and the third pass each have a line under «Pases del modelo» with «Editar», which opens this
+   page in place of the neural tab's rows (its tabs stay, and «Volver» or B leads back): whether it follows the first pass or has
+   its own size, look, style, strength, local tone and local structure (neuralown::Later). The area, the history, the tone and
+   colour and the model stay the page's, one place for each; with «Detalle donde miras» on, only where this pass runs (the area,
+   which is the same for every pass, or the whole picture) is said here too.
+   `g_neuralPassPage`: 2 or 3 while that pass's page is open, of `g_neuralPassScope` («own:<app>» or «nv:<section>»). While it is
+   open the tab's other rows are not put (`g_neuralPassQuiet`, filasEfectos' `pon`); a page that is not drawn (the passes went
+   down, another game's page) closes by itself */
+int g_neuralPassPage = 0;
+std::string g_neuralPassScope;
+bool g_neuralPassQuiet = false, g_neuralPassShown = false;
+
+/* its line under «Pases del modelo»: what it is set to, and «Editar» to its page */
+template <class Pon> static void filaPaseAparte(Pon &&pon, const std::string &id, int k, const std::string &said) {
+  Hud::ItemPanel b;
+  b.tipo = Hud::ItemPanel::Boton, b.rowAction = true, b.valor = true;
+  b.rotulo = idioma::trf("Pase {}", {std::to_string(k + 1)}), b.nota = said;
+  b.valorTexto = idioma::tr("Editar");
+  pon(b, id);
+}
+/* what a later pass's line says: «Igual que el pase 1», or its size · look · strength */
+static std::string dichoDePase(const neuralown::Later &l, const neuralown::First &f, const std::vector<std::string> &resolutionNames,
+                               const std::vector<std::string> &lookNames) {
+  if (!neuralown::laterOwn(l)) return idioma::tr("Igual que el pase 1");
+  std::string said = resolutionNames[(size_t)neuralown::resolutionOf(neuralown::laterScale(l, f))];
+  const int look = neuralown::laterLook(l, f);
+  said += " · " + (look >= 0 ? lookNames[(size_t)look] : std::string(idioma::tr("Aspecto propio")));
+  if (std::fabs(l.intensity - 1.0f) >= 0.005f) said += " · " + neuralFraction2(std::max(0.0f, std::min(1.0f, l.intensity / 2.0f)));
+  return said;
+}
+/* the page's rows. `prefix`: «efx:nf:own_» or «efx:nf:nv_»; `tail`: the page's «:game» or «:section». `mine` marks a row as the game's
+   own where the page is a game's. `passMs`/`atScale`: what this pass measured and at which size (0: not measured) */
+template <class Pon, class Fit, class Mine>
+static void filasPaseAparte(Pon &&pon, Fit &&fit, Mine &&mine, int k, const std::string &prefix, const std::string &tail, const neuralown::Later &l,
+                            const neuralown::First &f, double passMs, double atScale, const neuralfovea::Settings *area, const std::string &areaScope,
+                            const std::vector<std::string> &resolutionNames, const std::vector<std::string> &lookNames) {
+  const std::string n = std::to_string(k + 1);
+  Hud::ItemPanel head;
+  head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::trf("RENDERIZADO NEURONAL · PASE {}", {n});
+  head.nota = dichoDePase(l, f, resolutionNames, lookNames);
+  pon(head, "");
+  Hud::ItemPanel back;
+  back.tipo = Hud::ItemPanel::Boton, back.rotulo = idioma::trf("Pase {}", {n});
+  back.nota = idioma::tr("La red otra vez sobre lo que dejó el pase anterior");
+  back.valorTexto = idioma::tr("Atrás"), back.valor = true;
+  pon(back, prefix + "pass_page0" + tail);
+  if (area) {   /* where it runs: the area is the page's, the same for every pass */
+    filaCobertura(pon, fit, *area, k, areaScope);
+    Hud::ItemPanel same;
+    same.tipo = Hud::ItemPanel::Nota, same.nested = true;
+    same.rotulo = idioma::tr("El área es la de «Detalle donde miras», la misma para todos los pases.");
+    pon(same, "");
+  }
+  const bool own = neuralown::laterOwn(l);
+  Hud::ItemPanel fo;
+  fo.tipo = Hud::ItemPanel::Opciones, fo.rotulo = idioma::tr("Ajustes");
+  fo.opciones = {idioma::tr("Igual que el pase 1"), idioma::tr("Propios")};
+  fo.ayudas = {idioma::tr("Corre con la resolución, el aspecto, el estilo y la fuerza del pase 1, y cambia con ellos."),
+               idioma::tr("Su propia resolución, aspecto, estilo y fuerza. Empieza como el pase 1: nada cambia hasta que muevas algo.")};
+  fo.elegido = own ? 1 : 0;
+  fo.ayuda = fo.ayudas[(size_t)fo.elegido];
+  mine(fo);
+  pon(fo, prefix + "pass" + n + "_follow" + tail);
+  if (!own) {
+    Hud::ItemPanel note;
+    note.tipo = Hud::ItemPanel::Nota;
+    note.rotulo = idioma::tr("Elige «Propios» para darle su resolución, su aspecto, su estilo y su fuerza.");
+    pon(note, "");
+    return;
+  }
+  Hud::ItemPanel ps;
+  ps.tipo = Hud::ItemPanel::Opciones, ps.rotulo = idioma::tr("Resolución"), ps.opciones = resolutionNames;
+  ps.ayuda = idioma::tr("A qué parte del fotograma trabaja este pase. Cuesta más cuanto más grande.");
+  ps.elegido = neuralown::resolutionOf(neuralown::laterScale(l, f));
+  std::vector<std::string> tags(5);
+  if (passMs > 0.0 && atScale > 0.0)
+    for (int o = 0; o < 5; o++)
+      if (o != ps.elegido) tags[(size_t)o] = neuralMsApprox(neuralScaledMs(passMs, atScale, neuralown::kResolutions[o]));
+  mine(ps);
+  fit(ps, true, tags);
+  pon(ps, prefix + "pass" + n + "_scale" + tail);
+  Hud::ItemPanel pl;
+  pl.tipo = Hud::ItemPanel::Opciones, pl.rotulo = idioma::tr("Aspecto"), pl.opciones = lookNames;
+  pl.ayuda = idioma::tr("Fija juntas la intensidad, el tono local y la estructura local de este pase. Referencia son los valores de NVIDIA.");
+  pl.elegido = neuralown::laterLook(l, f);   /* none marked once its tone or its structure was moved on its own */
+  mine(pl);
+  fit(pl, true);
+  pon(pl, prefix + "pass" + n + "_preset" + tail);
+  Hud::ItemPanel sty;
+  sty.tipo = Hud::ItemPanel::Opciones, sty.rotulo = idioma::tr("Estilo");
+  sty.opciones = {idioma::tr("Predeterminado"), idioma::tr("Natural"), idioma::tr("Cinematográfico")};
+  sty.elegido = std::max(0, std::min(2, neuralown::laterStyle(l, f)));
+  mine(sty);
+  fit(sty);
+  pon(sty, prefix + "pass" + n + "_style" + tail);
+  const auto slider = [&](const char *label, const char *name, float v, float byDefault, const char *help) {
+    Hud::ItemPanel d;
+    d.tipo = Hud::ItemPanel::Deslizador, d.rotulo = label;
+    d.frac = std::max(0.0f, std::min(1.0f, v / 2.0f)), d.textoFraccion = neuralFraction2, d.valorTexto = neuralFraction2(d.frac);
+    d.fracDefecto = byDefault / 2.0f, d.ayuda = help;
+    mine(d);
+    pon(d, prefix + "pass" + n + "_" + name + tail);
+  };
+  slider(idioma::tr("Fuerza"), "intensity", l.intensity, 1.0f, idioma::tr("Cuánto del cambio de este pase llega a la imagen, sobre lo que fija su aspecto. Por encima de 1 lo exagera."));
+  const int look = neuralown::laterLook(l, f) >= 0 ? neuralown::laterLook(l, f) : std::max(0, std::min(4, l.preset >= 0 ? l.preset : f.preset));
+  slider(idioma::tr("Tono local"), "local_tone", neuralown::laterTone(l, f), neuralown::kPresets[look].tone,
+         idioma::tr("Cuánto cambia este pase la luz y el contraste de cada zona."));
+  slider(idioma::tr("Estructura local"), "local_structure", neuralown::laterStructure(l, f), neuralown::kPresets[look].structure,
+         idioma::tr("Cuánto detalle y relieve añade este pase."));
+  Hud::ItemPanel rest;
+  rest.tipo = Hud::ItemPanel::Nota;
+  rest.rotulo = idioma::tr("El tono y color, el historial y el área son los de la página: valen para todos los pases.");
+  pon(rest, "");
+}
+
+/* a row of a later pass's page: `what` is its name after «passN_». 1: changed · 0: refused (out of range, or a slider not let go) ·
+   -1: not one of its rows. Any value of its own moved while it followed the first makes it a pass of its own first (a copy of the
+   first), so that the rest of its values stay what they were on the screen */
+static int editarPaseAparte(neuralown::Later &l, const neuralown::First &f, const std::string &what, int sub, float frac, bool soltado) {
+  const auto ownFirst = [&] {
+    if (!neuralown::laterOwn(l)) l = neuralown::laterOwnFrom(f);
+  };
+  const auto twoSteps = [&] { return std::round(std::max(0.0f, std::min(1.0f, frac)) * 2.0f * 20.0f) / 20.0f; };
+  if (what == "follow") {
+    if (sub < 0 || sub > 1) return 0;
+    if (sub == 0) l = neuralown::Later{};
+    else ownFirst();
+  } else if (what == "scale") {
+    if (sub < 0 || sub > 4) return 0;
+    ownFirst();
+    l.scale = neuralown::kResolutions[sub];
+  } else if (what == "preset") {
+    if (sub < 0 || sub > 4) return 0;
+    ownFirst();
+    l.preset = sub, l.tone = l.structure = -1.0f;   /* its four values together, as the page's own «Fuerza» */
+  } else if (what == "style") {
+    if (sub < 0 || sub > 2) return 0;
+    ownFirst();
+    l.style = sub;
+  } else if (what == "intensity" || what == "local_tone" || what == "local_structure") {
+    if (!soltado) return 0;
+    ownFirst();
+    (what == "intensity" ? l.intensity : what == "local_tone" ? l.tone : l.structure) = twoSteps();
+  } else {
+    return -1;
+  }
+  return 1;
 }
 /* where a pass runs while «Detalle donde miras» is on: on the area or on the whole picture. Kept with the area, per monitor
    and per game (neural_fovea.h); only shown where the area is on */
@@ -6007,7 +6158,7 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
   pon(sc, "efx:nf:fov_scale:" + scope);
   if (std::fabs(f.scale - 1.0f) > 0.005f) {
     Hud::ItemPanel rc;
-    rc.tipo = Hud::ItemPanel::Boton, rc.rotulo = idioma::tr("Tamaño recomendado"), rc.valorTexto = idioma::tr("Recomendado"), rc.rowAction = true;
+    rc.tipo = Hud::ItemPanel::Boton, rc.rotulo = idioma::tr("Tamaño recomendado"), rc.valorTexto = idioma::tr("Recomendado"), rc.rowAction = true, rc.valor = true;   /* (3.0.58) clickable */
     rc.ayuda = idioma::tr("Vuelve al tamaño recomendado para esta pantalla.");
     pon(rc, "efx:nf:fov_recommended:" + scope);
   }
@@ -6377,61 +6528,41 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
   if (passesHere) {
     Hud::ItemPanel pa;
     pa.tipo = Hud::ItemPanel::Opciones, pa.rotulo = idioma::tr("Pases del modelo"), pa.opciones = {"1", "2", "3"};
-    pa.ayuda = idioma::tr("Cuántas veces seguidas pasa la red por cada fotograma. Cada pase tiene su línea: «Editar» abre su resolución, su aspecto y, con «Detalle donde miras», si cubre el área o toda la imagen.");
+    pa.ayuda = idioma::tr("Cuántas veces seguidas pasa la red por cada fotograma. «Editar» en el pase 2 o el 3 abre su página: sigue al pase 1 o lleva sus propios ajustes.");
     pa.elegido = passes - 1;
     pon(pa, "efx:nf:nv_passes" + tail);
     const std::vector<std::string> resolutionNames = res.opciones;
-    const std::vector<std::string> lookNames = {idioma::tr("Como el primero"), idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"),
-                                                idioma::tr("Intensa"), "Remix"};
-    /* (2.7.23) one line a pass with «Editar» (filaPase). Where each runs only while the area is on for this screen (plugin 0.4.7) */
+    const std::vector<std::string> lookNames = {idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"), idioma::tr("Intensa"), "Remix"};
+    /* (2.7.23) one line a pass with «Editar». Where each runs only while the area is on for this screen (plugin 0.4.7). (3.0.58) The
+       first's opens under it (only where it runs); a later one's opens its own page (filasPaseAparte) */
     const std::string scope = "sec:" + section;
     const neuralfovea::Settings fv = foveaSettings(scope);
     const bool areaHere = fv.on && neuralViewerPassAreas();
+    const neuralown::First first = neuralviewer::firstOf(s);
+    const std::string pageScope = "nv:" + section;
     for (int k = passes > 1 && areaHere ? 0 : 1; k < passes; k++) {
       const std::string n = std::to_string(k + 1);
-      const float scale = s.passScale[k], strength = s.passIntensity[k];
-      const int look = s.passPreset[k];
-      /* its line says where it runs and what it is set to: size · look · strength */
-      std::string said = areaHere ? coberturaDe(fv, k) : "";
-      if (k > 0) {
-        std::string own;
-        if (scale > 0.0f) own = resolutionNames[(size_t)neuralown::resolutionOf(scale)];
-        if (look >= 0 && look < 5) own += (own.empty() ? "" : " · ") + lookNames[(size_t)look + 1];
-        if (std::fabs(strength - 1.0f) >= 0.005f) own += (own.empty() ? "" : " · ") + neuralFraction2(std::max(0.0f, std::min(1.0f, strength / 2.0f)));
-        said += (said.empty() ? "" : " · ") + (own.empty() ? lookNames[0] : own);
-      }
-      if (!filaPase(pon, "efx-nv-pass" + n, k, said)) continue;
-      if (areaHere) filaCobertura(pon, fit, fv, k, scope);
       if (k == 0) {
-        Hud::ItemPanel first;
-        first.tipo = Hud::ItemPanel::Nota, first.nested = true;
-        first.rotulo = idioma::tr("Su resolución y su aspecto son los de esta página.");
-        pon(first, "");
+        if (!filaPase(pon, "efx-nv-pass1", k, coberturaDe(fv, k))) continue;
+        filaCobertura(pon, fit, fv, k, scope);
+        Hud::ItemPanel note;
+        note.tipo = Hud::ItemPanel::Nota, note.nested = true;
+        note.rotulo = idioma::tr("Su resolución y su aspecto son los de esta página.");
+        pon(note, "");
         continue;
       }
-      Hud::ItemPanel ps;
-      ps.tipo = Hud::ItemPanel::Opciones, ps.rotulo = idioma::tr("Resolución");   /* under «Pase N»: the short names */
-      ps.opciones.push_back(lookNames[0]);
-      for (const std::string &name : resolutionNames) ps.opciones.push_back(name);
-      ps.ayuda = idioma::tr("A qué parte del fotograma trabaja este pase. «Como el primero» sigue la resolución del modelo.");
-      ps.elegido = scale <= 0.0f ? 0 : 1 + neuralown::resolutionOf(scale);
-      fit(ps, true);
-      ps.nested = true;
-      pon(ps, "efx:nf:nv_pass" + n + "_scale" + tail);
-      Hud::ItemPanel pl;
-      pl.tipo = Hud::ItemPanel::Opciones, pl.rotulo = idioma::tr("Aspecto");
-      pl.opciones = lookNames;
-      pl.ayuda = idioma::tr("La fuerza de este pase: la misma del primero u otra de las cinco.");
-      pl.elegido = look >= 0 && look < 5 ? look + 1 : 0;
-      fit(pl, true);
-      pl.nested = true;
-      pon(pl, "efx:nf:nv_pass" + n + "_preset" + tail);
-      Hud::ItemPanel pi;
-      pi.tipo = Hud::ItemPanel::Deslizador, pi.rotulo = idioma::tr("Fuerza");
-      pi.frac = std::max(0.0f, std::min(1.0f, strength / 2.0f)), pi.textoFraccion = neuralFraction2, pi.valorTexto = neuralFraction2(pi.frac);
-      pi.fracDefecto = 0.5f, pi.ayuda = idioma::tr("Cuánto del cambio de este pase llega a la imagen.");
-      pi.nested = true;
-      pon(pi, "efx:nf:nv_pass" + n + "_intensity" + tail);
+      const neuralown::Later later = neuralviewer::laterOf(s, k);
+      const std::string said = dichoDePase(later, first, resolutionNames, lookNames);
+      filaPaseAparte(pon, "efx:nf:nv_pass_page" + n + tail, k, areaHere ? std::string(coberturaDe(fv, k)) + " · " + said : said);
+      if (g_neuralPassPage == k + 1 && g_neuralPassScope == pageScope) {   /* (3.0.58) its page, in place of the tab's rows */
+        const bool measured = now.found && now.passes > k && now.passEachMs[k] > 0.0 && now.modelResolution > 0.0;
+        neuralown::First ran = first;   /* the size it ran at: its own, or the first's as measured */
+        ran.scale = (float)now.modelResolution;
+        g_neuralPassQuiet = false, g_neuralPassShown = true;
+        filasPaseAparte(pon, fit, [](Hud::ItemPanel &) {}, k, "efx:nf:nv_", tail, later, first, measured ? now.passEachMs[k] : 0.0,
+                        measured ? (double)neuralown::laterScale(later, ran) : 0.0, areaHere ? &fv : nullptr, scope, resolutionNames, lookNames);
+        g_neuralPassQuiet = true;
+      }
     }
   }
   Hud::ItemPanel hy;
@@ -6884,7 +7015,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
 
     Hud::ItemPanel pa;
     pa.tipo = Hud::ItemPanel::Opciones, pa.rotulo = idioma::tr("Pases del modelo"), pa.opciones = {"1", "2", "3"};
-    pa.ayuda = idioma::tr("Cuántas veces seguidas pasa la red por cada fotograma. Cada pase tiene su línea: «Editar» abre su resolución, su aspecto y, con «Detalle donde miras», si cubre el área o toda la imagen.");
+    pa.ayuda = idioma::tr("Cuántas veces seguidas pasa la red por cada fotograma. «Editar» en el pase 2 o el 3 abre su página: sigue al pase 1 o lleva sus propios ajustes.");
     pa.elegido = passes - 1;
     ownMine(pa);
     /* (3.0.6) the round trip carries one pass (option_conflicts.h) */
@@ -6897,59 +7028,30 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     const std::string fovScope = specificGame && !app.empty() ? "app:" + app : std::string();
     const neuralfovea::Settings fv = foveaSettings(fovScope);
     const bool areaHere = fv.on && neuralViewerPassAreas();
-    const std::vector<std::string> lookNames = {idioma::tr("Como el primero"), idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"),
-                                                idioma::tr("Intensa"), "Remix"};
+    const std::vector<std::string> lookNames = {idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"), idioma::tr("Intensa"), "Remix"};
+    const neuralown::First first = neuralown::firstOf(own);
+    const std::string pageScope = "own:" + (specificGame ? app : std::string());
     for (int k = passes > 1 && areaHere ? 0 : 1; k < passes; k++) {
       const std::string n = std::to_string(k + 1);
-      const float scale = k == 1 ? own.pass2Scale : k == 2 ? own.pass3Scale : 0.0f, strength = k == 1 ? own.pass2Intensity : k == 2 ? own.pass3Intensity : 1.0f;
-      const int look = k == 1 ? own.pass2Preset : k == 2 ? own.pass3Preset : -1;
-      std::string said = areaHere ? coberturaDe(fv, k) : "";
-      if (k > 0) {
-        std::string mine;
-        if (scale > 0.0f) mine = resolutionNames[(size_t)neuralown::resolutionOf(scale)];
-        if (look >= 0 && look < 5) mine += (mine.empty() ? "" : " · ") + lookNames[(size_t)look + 1];
-        if (std::fabs(strength - 1.0f) >= 0.005f) mine += (mine.empty() ? "" : " · ") + neuralFraction2(std::max(0.0f, std::min(1.0f, strength / 2.0f)));
-        said += (said.empty() ? "" : " · ") + (mine.empty() ? lookNames[0] : mine);
-      }
-      if (!filaPase(pon, "efx-own-pass" + n, k, said)) continue;
-      if (areaHere) filaCobertura(pon, fit, fv, k, fovScope);
-      if (k == 0) {
-        Hud::ItemPanel first;
-        first.tipo = Hud::ItemPanel::Nota, first.nested = true;
-        first.rotulo = idioma::tr("Su resolución y su aspecto son los de esta página.");
-        pon(first, "");
+      if (k == 0) {   /* the first: only where it runs, under its line; its size and look are this page's */
+        if (!filaPase(pon, "efx-own-pass1", k, coberturaDe(fv, k))) continue;
+        filaCobertura(pon, fit, fv, k, fovScope);
+        Hud::ItemPanel note;
+        note.tipo = Hud::ItemPanel::Nota, note.nested = true;
+        note.rotulo = idioma::tr("Su resolución y su aspecto son los de esta página.");
+        pon(note, "");
         continue;
       }
-      Hud::ItemPanel ps;
-      ps.tipo = Hud::ItemPanel::Opciones, ps.rotulo = idioma::tr("Resolución"), ps.nested = true;
-      ps.opciones.push_back(lookNames[0]);
-      for (const std::string &name : resolutionNames) ps.opciones.push_back(name);
-      ps.ayuda = idioma::tr("A qué parte del fotograma trabaja este pase. «Como el primero» sigue la resolución del modelo.");
-      ps.elegido = scale <= 0.0f ? 0 : 1 + neuralown::resolutionOf(scale);
-      std::vector<std::string> tags(6);
-      if (passMs(k) > 0.0)
-        for (int o = 0; o < 6; o++) {
-          if (o == ps.elegido) continue;
-          const double then = o == 0 ? firstScale : (double)neuralown::kResolutions[o - 1];
-          tags[(size_t)o] = neuralMsApprox(neuralScaledMs(passMs(k), scales[k], then));
-        }
-      ownMine(ps);
-      fit(ps, true, tags);
-      pon(ps, "efx:nf:own_pass" + n + "_scale" + tail);
-      Hud::ItemPanel pl;
-      pl.tipo = Hud::ItemPanel::Opciones, pl.rotulo = idioma::tr("Aspecto"), pl.nested = true;
-      pl.opciones = lookNames;
-      pl.ayuda = idioma::tr("La fuerza de este pase: la misma del primero u otra de las cinco.");
-      pl.elegido = look >= 0 && look < 5 ? look + 1 : 0;
-      ownMine(pl);
-      fit(pl, true);
-      pon(pl, "efx:nf:own_pass" + n + "_preset" + tail);
-      Hud::ItemPanel pi;
-      pi.tipo = Hud::ItemPanel::Deslizador, pi.rotulo = idioma::tr("Fuerza"), pi.nested = true;
-      pi.frac = std::max(0.0f, std::min(1.0f, strength / 2.0f)), pi.textoFraccion = neuralFraction2, pi.valorTexto = neuralFraction2(pi.frac);
-      pi.fracDefecto = 0.5f, pi.ayuda = idioma::tr("Cuánto del cambio de este pase llega a la imagen.");
-      ownMine(pi);
-      pon(pi, "efx:nf:own_pass" + n + "_intensity" + tail);
+      /* (3.0.58) a later one: its line, and «Editar» opens its own page (filasPaseAparte) */
+      const neuralown::Later later = neuralown::laterOf(own, k);
+      const std::string said = dichoDePase(later, first, resolutionNames, lookNames);
+      filaPaseAparte(pon, "efx:nf:own_pass_page" + n + tail, k, areaHere ? std::string(coberturaDe(fv, k)) + " · " + said : said);
+      if (g_neuralPassPage == k + 1 && g_neuralPassScope == pageScope) {
+        g_neuralPassQuiet = false, g_neuralPassShown = true;
+        filasPaseAparte(pon, fit, ownMine, k, "efx:nf:own_", tail, later, first, passMs(k), scales[k], areaHere ? &fv : nullptr, fovScope,
+                        resolutionNames, lookNames);
+        g_neuralPassQuiet = true;
+      }
     }
     Hud::ItemPanel hy;
     hy.tipo = Hud::ItemPanel::Interruptor, hy.rotulo = idioma::tr("Historial"), hy.valor = own.history;
@@ -7394,6 +7496,17 @@ bool takeNeuralNotice(std::string *notice) {
 }
 
 static bool aplicarNeural(const std::string &que, int sub, float frac, bool soltado, std::string *aviso) {
+  /* (3.0.58) a later pass's page opened («…pass_page2», «…pass_page3») or left («…pass_page0»); only the panel changes */
+  if (que.rfind("own_pass_page", 0) == 0 || que.rfind("nv_pass_page", 0) == 0) {
+    const bool viewer = que[0] == 'n';
+    const size_t at = viewer ? 12 : 13;
+    if (que.size() < at + 2 || que[at + 1] != ':') return false;
+    const int page = que[at] - '0';
+    if (page != 0 && page != 2 && page != 3) return false;
+    g_neuralPassPage = page;
+    g_neuralPassScope = page ? (viewer ? "nv:" : "own:") + que.substr(at + 2) : std::string();
+    return true;
+  }
   /* (2.7.3) while the hand-over runs, nfctl's state is that thread's: nothing is sent to Neural Forge now (only serve.conf's rows pass) */
   if (g_neuralSwitchBusy.load(std::memory_order_acquire) && que.rfind("copy_install:", 0) != 0 && que.rfind("line:", 0) != 0 &&
       que.rfind("live_switch:", 0) != 0 && que.rfind("alternar:", 0) != 0) {
@@ -7662,15 +7775,12 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     } else if (name == "nv_passes") {   /* (2.7.7) 1, 2 or 3 passes */
       if (sub < 0 || sub > 2) return false;
       v.passes = sub + 1;
-    } else if (name == "nv_pass2_scale" || name == "nv_pass3_scale") {   /* 0 is «as the first», then the five sizes */
-      if (sub < 0 || sub > 5) return false;
-      v.passScale[name[7] - '1'] = sub == 0 ? 0.0f : neuralown::kResolutions[sub - 1];
-    } else if (name == "nv_pass2_preset" || name == "nv_pass3_preset") {   /* 0 is «as the first», then the five strengths */
-      if (sub < 0 || sub > 5) return false;
-      v.passPreset[name[7] - '1'] = sub - 1;
-    } else if (name == "nv_pass2_intensity" || name == "nv_pass3_intensity") {
-      if (!soltado) return false;
-      v.passIntensity[name[7] - '1'] = std::round(std::max(0.0f, std::min(1.0f, frac)) * 2.0f * 20.0f) / 20.0f;
+    } else if (name.size() > 9 && name.compare(0, 7, "nv_pass") == 0 && (name[7] == '2' || name[7] == '3') && name[8] == '_') {
+      /* (3.0.58) a row of a later pass's page (filasPaseAparte) */
+      const int k = name[7] - '1';
+      neuralown::Later l = neuralviewer::laterOf(v, k);
+      if (editarPaseAparte(l, neuralviewer::firstOf(v), name.substr(9), sub, frac, soltado) != 1) return false;
+      neuralviewer::setLater(v, k, l);
     } else if (name == "nv_interval") {   /* (2.7.5) the edit cache: 1, 2 or 3 */
       if (sub < 0 || sub > 2) return false;
       v.modelInterval = sub + 1;
@@ -7767,15 +7877,12 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
         return false;
       }
       own.passes = sub + 1;
-    } else if (name == "own_pass2_scale" || name == "own_pass3_scale") {   /* 0 is «as the first», then Neural Forge's five */
-      if (sub < 0 || sub > 5) return false;
-      (name == "own_pass2_scale" ? own.pass2Scale : own.pass3Scale) = sub == 0 ? 0.0f : neuralown::kResolutions[sub - 1];
-    } else if (name == "own_pass2_intensity" || name == "own_pass3_intensity") {
-      if (!soltado) return false;
-      (name == "own_pass2_intensity" ? own.pass2Intensity : own.pass3Intensity) = std::round(std::max(0.0f, std::min(1.0f, frac)) * 2.0f * 20.0f) / 20.0f;
-    } else if (name == "own_pass2_preset" || name == "own_pass3_preset") {   /* (2.7.23) 0 is «as the first», then the five strengths */
-      if (sub < 0 || sub > 5) return false;
-      (name == "own_pass2_preset" ? own.pass2Preset : own.pass3Preset) = sub - 1;
+    } else if (name.size() > 10 && name.compare(0, 8, "own_pass") == 0 && (name[8] == '2' || name[8] == '3') && name[9] == '_') {
+      /* (3.0.58) a row of a later pass's page (filasPaseAparte) */
+      const int k = name[8] - '1';
+      neuralown::Later l = neuralown::laterOf(own, k);
+      if (editarPaseAparte(l, neuralown::firstOf(own), name.substr(10), sub, frac, soltado) != 1) return false;
+      neuralown::setLater(own, k, l);
     } else if (name == "own_history") {
       own.history = !own.history;
     } else if (name == "own_compare_with") {   /* (2.7.11) «Comparar con»: «Original» or another model (neural_compare.h) */
@@ -7952,6 +8059,20 @@ void neuralPreviewLine(bool shown, float split) {
   }
 }
 
+/* (3.0.58) the neural tab's rows (`rows`), or a later pass's page in their place (filasPaseAparte): while it is open only that page
+   is put. A page that was not drawn (the passes went down to fewer, it belongs to another page) is closed and the tab's rows come */
+template <class Rows> static void conPaginaDePase(Hud::State &st, std::vector<std::string> &ids, Rows &&rows) {
+  const size_t mark = st.items.size();
+  g_neuralPassQuiet = g_neuralPassPage > 0, g_neuralPassShown = false;
+  rows();
+  if (g_neuralPassPage > 0 && !g_neuralPassShown) {
+    st.items.resize(mark), ids.resize(mark);
+    g_neuralPassPage = 0, g_neuralPassScope.clear(), g_neuralPassQuiet = false;
+    rows();
+  }
+  g_neuralPassQuiet = false;
+}
+
 static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const std::vector<Juego> &juegos) {
   /* (v1.18) in two halves (Rodolfo: «divide the effect space at the bottom half into two parts, in half», «el menu normal
      se queda asi mitad y mitad»): on the left the list's effects with their settings; on the right, adding and the public
@@ -7971,7 +8092,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   st.subPage = tab, st.vistaNeural = false, st.desktopPreview = false;
   bool callar = previa && st.vistaHaz && g_efectosPagina == 1 && tab == 0;
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
-    if (callar) return;
+    if (callar || g_neuralPassQuiet) return;   /* (3.0.58) a later pass's page in place of the neural tab's rows */
     if (st.marco && !previa) it.lado = lado;
     st.items.push_back(std::move(it));
     ids.push_back(id);
@@ -8037,11 +8158,14 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     tabs.opciones = {idioma::tr("Efectos de shader"), idioma::tr("Renderizado neuronal")};
     tabs.elegido = tab;
     pon(tabs, "efx:tab");
-    Hud::ItemPanel head;
-    head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("RENDERIZADO NEURONAL · ESCRITORIO");
-    head.nota = idioma::tr(neuralviewer::read(neuralViewerSection(app)).enabled ? "SpatialHub · En el visor" : "apagado");
-    pon(head, "");
-    filasNeuralVisor(neuralViewerSection(app), previa || !st.marco, true, pon, [&](int half) { lado = half ? half : 1; });
+    conPaginaDePase(st, ids, [&] {
+      lado = 1;
+      Hud::ItemPanel head;
+      head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("RENDERIZADO NEURONAL · ESCRITORIO");
+      head.nota = idioma::tr(neuralviewer::read(neuralViewerSection(app)).enabled ? "SpatialHub · En el visor" : "apagado");
+      pon(head, "");
+      filasNeuralVisor(neuralViewerSection(app), previa || !st.marco, true, pon, [&](int half) { lado = half ? half : 1; });
+    });
     return;
   }
   /* (2.7.0) its two tabs, first of all: the controller changes them with LB and RB, as Fondos' (panel_ajustes.cpp looks for this
@@ -8060,48 +8184,52 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     st.efectosPuestos = efectos::cargar(app).puestos;   /* the preview goes on painting them, and says whether they are off */
     g_hazALaVista = false, g_debugOnlyInColumn = false;
     const std::string name = app.empty() ? std::string() : nombreDeJuego(juegos, app);
-    if (viewerPage) {   /* (2.7.5) the videos' own page (the desktop's is above, with its own layout) */
+    const int ladoAntes = lado;
+    conPaginaDePase(st, ids, [&] {
+      lado = ladoAntes;
+      if (viewerPage) {   /* (2.7.5) the videos' own page (the desktop's is above, with its own layout) */
+        Hud::ItemPanel head;
+        head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("RENDERIZADO NEURONAL · VÍDEOS");
+        if (!g_neuralScreen.empty()) head.rotulo += " · " + g_neuralScreenName;   /* (2.7.5) this screen's own, not the 3D monitor's */
+        head.nota = idioma::tr(neuralviewer::read(neuralViewerSection(app)).enabled ? "SpatialHub · En el visor" : "apagado");
+        pon(head, "");
+        if (!g_sobreVideo) {
+          Hud::ItemPanel b;
+          b.tipo = Hud::ItemPanel::Boton, b.rotulo = name;
+          b.nota = idioma::tr("Los vídeos llevan los suyos, aparte de los juegos");
+          b.valorTexto = idioma::tr("Todos los juegos"), b.valor = true;
+          pon(b, "efx:volver");
+        }
+        filasNeuralVisor(neuralViewerSection(app), previa || !st.marco, true, pon, [&](int half) { lado = half; });
+        return;
+      }
       Hud::ItemPanel head;
-      head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("RENDERIZADO NEURONAL · VÍDEOS");
-      if (!g_neuralScreen.empty()) head.rotulo += " · " + g_neuralScreenName;   /* (2.7.5) this screen's own, not the 3D monitor's */
-      head.nota = idioma::tr(neuralviewer::read(neuralViewerSection(app)).enabled ? "SpatialHub · En el visor" : "apagado");
+      head.tipo = Hud::ItemPanel::Seccion;
+      head.rotulo = app.empty() ? std::string(idioma::tr("RENDERIZADO NEURONAL · TODOS LOS JUEGOS")) : idioma::trf("RENDERIZADO NEURONAL · {}", {name});
+      head.nota = neuralSaid(app, specificGame);
       pon(head, "");
-      if (!g_sobreVideo) {
+      if (specificGame) {
+        const bool own = !neuralNfSaved(app).game.empty() || neuralown::read(app).own;
         Hud::ItemPanel b;
         b.tipo = Hud::ItemPanel::Boton, b.rotulo = name;
-        b.nota = idioma::tr("Los vídeos llevan los suyos, aparte de los juegos");
+        b.nota = idioma::tr(own ? "Este juego tiene sus propios ajustes" : "Como todos los juegos: lo que cambies aquí será solo de este");
         b.valorTexto = idioma::tr("Todos los juegos"), b.valor = true;
         pon(b, "efx:volver");
+      } else {
+        Hud::ItemPanel n0;
+        n0.tipo = Hud::ItemPanel::Nota, n0.rotulo = idioma::tr("Lo de cada juego que no tenga sus propios ajustes");
+        pon(n0, "");
+        if (!g_juegoDelPanel.empty()) {   /* over a game: a button to its own */
+          const bool own = !neuralNfSaved(g_juegoDelPanel).game.empty() || neuralown::read(g_juegoDelPanel).own;
+          Hud::ItemPanel j;
+          j.tipo = Hud::ItemPanel::Boton, j.rotulo = idioma::trf("Renderizado neuronal de {}", {nombreDeJuego(juegos, g_juegoDelPanel)});
+          j.nota = idioma::tr(own ? "Este juego tiene sus propios ajustes" : "Como todos los juegos");
+          j.valorTexto = idioma::tr("Abrir"), j.valor = true;
+          pon(j, "efx:abrir:" + g_juegoDelPanel);
+        }
       }
-      filasNeuralVisor(neuralViewerSection(app), previa || !st.marco, true, pon, [&](int half) { lado = half; });
-      return;
-    }
-    Hud::ItemPanel head;
-    head.tipo = Hud::ItemPanel::Seccion;
-    head.rotulo = app.empty() ? std::string(idioma::tr("RENDERIZADO NEURONAL · TODOS LOS JUEGOS")) : idioma::trf("RENDERIZADO NEURONAL · {}", {name});
-    head.nota = neuralSaid(app, specificGame);
-    pon(head, "");
-    if (specificGame) {
-      const bool own = !neuralNfSaved(app).game.empty() || neuralown::read(app).own;
-      Hud::ItemPanel b;
-      b.tipo = Hud::ItemPanel::Boton, b.rotulo = name;
-      b.nota = idioma::tr(own ? "Este juego tiene sus propios ajustes" : "Como todos los juegos: lo que cambies aquí será solo de este");
-      b.valorTexto = idioma::tr("Todos los juegos"), b.valor = true;
-      pon(b, "efx:volver");
-    } else {
-      Hud::ItemPanel n0;
-      n0.tipo = Hud::ItemPanel::Nota, n0.rotulo = idioma::tr("Lo de cada juego que no tenga sus propios ajustes");
-      pon(n0, "");
-      if (!g_juegoDelPanel.empty()) {   /* over a game: a button to its own */
-        const bool own = !neuralNfSaved(g_juegoDelPanel).game.empty() || neuralown::read(g_juegoDelPanel).own;
-        Hud::ItemPanel j;
-        j.tipo = Hud::ItemPanel::Boton, j.rotulo = idioma::trf("Renderizado neuronal de {}", {nombreDeJuego(juegos, g_juegoDelPanel)});
-        j.nota = idioma::tr(own ? "Este juego tiene sus propios ajustes" : "Como todos los juegos");
-        j.valorTexto = idioma::tr("Abrir"), j.valor = true;
-        pon(j, "efx:abrir:" + g_juegoDelPanel);
-      }
-    }
-    filasNeural(app, specificGame, previa || !st.marco, pon, [&](int half) { lado = half; });
+      filasNeural(app, specificGame, previa || !st.marco, pon, [&](int half) { lado = half; });
+    });
     return;
   }
   /* (2.2) no «Vista previa» checkbox (before v2.2 it took the panel to its column): with the panel over a game's or a video's 3D, the
@@ -8645,6 +8773,7 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
     return true;
   }
   if (que == "tab" || que == "tab_step") {   /* (2.7.0) shader effects or neural rendering; the controller's LB and RB go round */
+    g_neuralPassPage = 0;   /* (3.0.58) a later pass's page is left with its tab */
     g_efectosTab = que == "tab" ? (sub == 1 ? 1 : 0) : 1 - (g_efectosTab == 1 ? 1 : 0);
     return true;
   }
@@ -10041,6 +10170,11 @@ void panelClosed() {
 void backToGames() {
   g_integJuego.clear(), g_integFromGames = false;
   g_efectosDe.clear(), g_efectosDesdeJuegos = false;
+}
+bool closeNeuralPassPage() {
+  if (g_neuralPassPage == 0) return false;
+  g_neuralPassPage = 0, g_neuralPassScope.clear();
+  return true;
 }
 
 /* (3.0.56) Smoke's words for a crash, in the interface's language (crash_report.h keeps stable keys) */

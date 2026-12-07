@@ -805,6 +805,7 @@ int cmdAjustes(int argc, char **argv) {
   bool wideFilled = false;   /* (v1.89) the rows were put for a wide screen */
   bool waitForTestRelease = false;
   auto gamepadProfiles = padprofiles::load();
+  float passListAt = 0.0f;   /* (3.0.58) where the neural tab's list was when a later pass's page opened */
   auto rellenar = [&] {
     if (st.pestana == panellayout::kGamepadTab) st.gamepadBindings = gamepadProfiles[st.gamepadProfile];
     else if (st.gamepadTesting) {
@@ -2324,6 +2325,12 @@ int cmdAjustes(int argc, char **argv) {
           padEngage(true, "effects editor input");
         if (!padGiveIdle && st.pestana == 5 && e.button == pad::B && e.kind == pad::Event::Press &&
             (controllerEffects || padHere || effectsPage)) {
+          if (prefs::closeNeuralPassPage()) {   /* (3.0.58) a pass's page first: back to the neural tab */
+            st.corrida = passListAt;
+            rellenar();
+            repintar = true;
+            break;
+          }
           backToPlayback();
           break;
         }
@@ -2462,6 +2469,11 @@ int cmdAjustes(int argc, char **argv) {
             }
             if (st.desplegado >= 0 || st.menuIdioma || st.teselaMenu >= 0) {   /* an open list closes */
               st.desplegado = -1, st.menuIdioma = false, st.teselaMenu = -1;
+              break;
+            }
+            if (st.pestana == 5 && prefs::closeNeuralPassPage()) {   /* (3.0.58) a pass's page: back to the neural tab */
+              st.corrida = passListAt;
+              rellenar();
               break;
             }
             if (debugDirect) {
@@ -3203,6 +3215,11 @@ int cmdAjustes(int argc, char **argv) {
         if (!aviso.empty()) st.pie = aviso;
         if (cambio) {
           if (id == "wall:page" || id == "efx:tab") st.corrida = 0.0f;   /* (2.7.0) Efectos' two tabs too: each from its top */
+          if (const size_t at = id.find("pass_page"); id.rfind("efx:nf:", 0) == 0 && at != std::string::npos && at + 9 < id.size()) {
+            /* (3.0.58) a later pass's page from its top, and «Atrás» back where the neural tab's list was */
+            if (id[at + 9] != '0') passListAt = st.corrida, st.corrida = 0.0f;
+            else st.corrida = passListAt;
+          }
           if (id.rfind("ajustes:", 0) == 0) st.corrida = 0.0f, st.padHit = (int)Hud::HitNone, st.padItem = -1;   /* (3.0.30) a section opens at its top */
           if (id == "mando" || id == "mando_confirmar") padLooked = -2.0;
           std::printf("[ajustes] %s%s%s\n", id.c_str(), aviso.empty() ? "" : " · ", aviso.c_str());
@@ -3276,6 +3293,10 @@ int cmdAjustes(int argc, char **argv) {
             repintar = true;
           } else if (st.pestana == 3 && st.reportPage) {   /* (3.0.56) the report's page: back to Ajustes */
             reportBack();
+            repintar = true;
+          } else if (st.pestana == 5 && prefs::closeNeuralPassPage()) {   /* (3.0.58) a pass's page: back to the neural tab */
+            st.corrida = passListAt;
+            rellenar();
             repintar = true;
           } else if (st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) Ajustes' list: back to its tiles */
             settingsHome();

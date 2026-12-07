@@ -78,6 +78,8 @@ void panelClosed();   /* (1.98) the panel is no longer in sight */
    (the scene downloaded, the video chosen). (2.2) Always, while Fondos is in sight in its column */
 void saverPreview(bool on);
 void backToGames();
+/* (3.0.58) Efectos › Renderizado neuronal: a later pass's own page left, as its «Volver» does. False: none was open */
+bool closeNeuralPassPage();
 /* Starts a game by its appid (`steam steam://rungameid/ID`), loose from this process. (1.98) Another store's, through it
    (stores::launch). */
 bool lanzarJuego(const std::string &id, std::string *err = nullptr, const std::string &connector = std::string());
