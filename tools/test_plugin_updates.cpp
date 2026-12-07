@@ -2,11 +2,14 @@
    of its own (never the user's): a newer release, the same, an older one, another plugin ABI, one that needs a newer SpatialHub,
    a bad checksum, the plugin in use (deferred, then applied once free), «Preguntar» and «No buscar», no network, the user's
    models carried over, «Volver a la anterior», the update applied right before the viewer starts (applyDue, dueOnlyFor) and a
-   detect-only tool with a newer version.
+   detect-only tool with a newer version. (3.0.8) Who holds it (the viewer or a game), what the service does with it (relaunch the
+   viewer, install it now, or wait), the request `plugin update` leaves for it, and a tool's distribution package: its repositories,
+   the AUR, and «Actualizar» through a stand-in pkexec and pacman.
    g++ -std=c++17 -O1 -Isrc tools/test_plugin_updates.cpp src/json_mini.cpp -o /tmp/test_plugin_updates && /tmp/test_plugin_updates */
 #include "plugin_updates.h"
 
 #include <sys/mman.h>
+#include <sys/prctl.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -282,6 +285,60 @@ int main() {
     CHECK(due.size() == 1 && due[0].appliedNow && read(pluginDir() + "/viewer.so") == "new viewer 0.5.4");
   }
   pluginupdates::setMode("neural", "");
+
+  /* (3.0.8) who holds it: this process named as the viewer is «viewer», named as anything else «game»; and what the service does */
+  forget();
+  installOld("0.5.1");
+  publish("0.5.5");
+  {
+    const int vfd = ::open((pluginDir() + "/viewer.so").c_str(), O_RDONLY);
+    void *vmap = ::mmap(nullptr, 4096, PROT_READ, MAP_PRIVATE, vfd, 0);
+    char own[16] = {};
+    ::prctl(PR_GET_NAME, own);
+    ::prctl(PR_SET_NAME, "spatialhub");
+    r = look(autoLook());
+    CHECK(r.state.status == "deferred" && r.state.inUseKind == "viewer");
+    CHECK(pluginupdates::readState("neural").inUseKind == "viewer");
+    std::vector<std::string> ids;
+    CHECK(pluginupdates::dueHold(::getpid(), &ids) == pluginupdates::DueHold::OnlyViewer && ids.size() == 1 && ids[0] == "neural");
+    CHECK(pluginupdates::dueHold(1) == pluginupdates::DueHold::Other);   /* another «viewer»: something else holds it */
+    ::prctl(PR_SET_NAME, "GameThread");
+    r = look(autoLook());
+    CHECK(r.state.status == "deferred" && r.state.inUseKind == "game");
+    ::prctl(PR_SET_NAME, own);
+    /* the service relaunching the viewer marks it; one that cannot says what it waits for */
+    pluginupdates::markDue({"neural"}, 1234, "");
+    CHECK(pluginupdates::readState("neural").applyingAt == 1234);
+    pluginupdates::markDue({"neural"}, 0, "game");
+    CHECK(pluginupdates::readState("neural").waitsFor == "game" && pluginupdates::readState("neural").applyingAt == 0);
+    /* `plugin update` asks again: the old answer goes */
+    pluginupdates::Options o;
+    o.apply = "neural";
+    r = look(o);
+    CHECK(r.state.status == "deferred" && r.state.pending && r.state.waitsFor.empty());
+    ::munmap(vmap, 4096), ::close(vfd);
+    /* free: installed now, without relaunching anything, and the marks go */
+    CHECK(pluginupdates::dueHold(::getpid()) == pluginupdates::DueHold::Free);
+    const std::vector<pluginupdates::Report> due = pluginupdates::applyDue("3.0.2");
+    CHECK(due.size() == 1 && due[0].appliedNow && due[0].state.inUseKind.empty() && due[0].state.waitsFor.empty() && due[0].state.applyingAt == 0);
+    CHECK(pluginupdates::dueHold(::getpid()) == pluginupdates::DueHold::Nothing);
+  }
+  /* the request `plugin update` leaves for the service: taken once */
+  CHECK(!pluginupdates::takeViewerRelaunchRequest());
+  CHECK(pluginupdates::requestViewerRelaunch("neural") && pluginupdates::takeViewerRelaunchRequest() && !pluginupdates::takeViewerRelaunchRequest());
+
+  /* (3.0.8) a tool's distribution package: the update command, the AUR helper, and «Actualizar» through stand-ins */
+  CHECK(pluginupdates::packageUpgradeCommand("arch", "gamescope") == "pkexec pacman -S --needed --noconfirm 'gamescope'");
+  CHECK(pluginupdates::packageUpgradeCommand("arch", "gamescope", true) == "pkexec pacman -S --needed gamescope");
+  CHECK(pluginupdates::packageUpgradeCommand("debian", "gamescope", true) == "pkexec apt-get install --only-upgrade gamescope");
+  CHECK(pluginupdates::packageUpgradeCommand("fedora", "x", true) == "pkexec dnf upgrade x" && pluginupdates::packageUpgradeCommand("other", "x").empty());
+  ::setenv("PATH", (root + "/bin").c_str(), 1);   /* no helper here, then yay */
+  CHECK(pluginupdates::aurCommand("mako-render").empty() && pluginupdates::aurPage("mako-render") == "https://aur.archlinux.org/packages/mako-render");
+  write(root + "/bin/yay", "#!/bin/sh\n");
+  std::filesystem::permissions(root + "/bin/yay", std::filesystem::perms::owner_all);
+  CHECK(pluginupdates::aurCommand("mako-render") == "yay -S mako-render");
+  std::filesystem::remove(root + "/bin/yay");
+  ::setenv("PATH", (root + "/bin:/usr/bin:/bin").c_str(), 1);
 
   /* a detect-only tool: gamescope in PATH with its version, its tags on «GitHub» */
   write(root + "/bin/gamescope", "#!/bin/sh\necho 'gamescope version 3.16.1 (gcc)'\n");

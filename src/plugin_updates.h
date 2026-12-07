@@ -137,6 +137,16 @@ struct State {
   bool pending = false;       /* `plugin update` asked while in use: applied when free, whatever the mode */
   std::string via;            /* newer: «package:<name>» or «program» */
   std::string homepage;
+  /* (3.0.8) what the panel says while and after it is installed */
+  std::string inUseKind;      /* deferred: «viewer» (only SpatialHub's viewer holds it) or «game» */
+  std::string waitsFor;       /* the service could not relaunch the viewer now: «game» or «viewer» (a 3D session, not Full 3D) */
+  long applyingAt = 0;        /* the service is relaunching the viewer to install it */
+  /* (3.0.8) a tool from a distribution package (via package:NAME) */
+  std::string pkgSource;      /* «repo» (the distribution's repositories), «foreign» (AUR or built by hand), "" unknown */
+  std::string repoVersion;    /* repo: the version its repositories have now, "" unknown */
+  std::string result;         /* the last «Actualizar» of a package: ok · cancelled · failed · no-pkexec · foreign · repo-behind */
+  std::string resultDetail;   /* English, for the log; the panel words it from `result` */
+  long resultAt = 0;
 };
 inline std::string statePath(const std::string &id) { return plugins::stateDir(id) + "/update.conf"; }
 inline State readState(const std::string &id) {
@@ -163,6 +173,14 @@ inline State readState(const std::string &id) {
     else if (k == "pending") s.pending = v == "1";
     else if (k == "via") s.via = v;
     else if (k == "homepage") s.homepage = v;
+    else if (k == "in_use_kind") s.inUseKind = v;
+    else if (k == "waits_for") s.waitsFor = v;
+    else if (k == "applying_at") s.applyingAt = std::atol(v.c_str());
+    else if (k == "pkg_source") s.pkgSource = v;
+    else if (k == "repo_version") s.repoVersion = v;
+    else if (k == "result") s.result = v;
+    else if (k == "result_detail") s.resultDetail = v;
+    else if (k == "result_at") s.resultAt = std::atol(v.c_str());
   }
   return s;
 }
@@ -182,6 +200,10 @@ inline bool writeState(const std::string &id, const State &s) {
     if (s.appliedAt) f << "applied_at = " << s.appliedAt << "\n";
     kv("skip", s.skip), kv("via", s.via), kv("homepage", s.homepage);
     if (s.pending) f << "pending = 1\n";
+    kv("in_use_kind", s.inUseKind), kv("waits_for", s.waitsFor);
+    if (s.applyingAt) f << "applying_at = " << s.applyingAt << "\n";
+    kv("pkg_source", s.pkgSource), kv("repo_version", s.repoVersion), kv("result", s.result), kv("result_detail", s.resultDetail);
+    if (s.resultAt) f << "result_at = " << s.resultAt << "\n";
     if (!f) return false;
   }
   return ::rename(tmp.c_str(), path.c_str()) == 0;
@@ -278,6 +300,51 @@ inline bool packageOwner(const std::string &file, std::string *name, std::string
   }
   return false;
 }
+/* (3.0.8) where the distribution's package `name` comes from: «repo» with the version its repositories have now (from the package
+   manager's own lists, never the network), «foreign» (installed but in no repository: the AUR or built by hand), "" unknown */
+inline void packageSourceOf(const std::string &name, std::string *source, std::string *repoVersion) {
+  source->clear(), repoVersion->clear();
+  std::string out;
+  if (!pathOf("pacman").empty()) {
+    if (capture("LC_ALL=C pacman -Si -- " + quote(name), &out) == 0) {
+      *source = "repo";
+      std::istringstream in(out);
+      for (std::string line; std::getline(in, line);)
+        if (line.rfind("Version", 0) == 0 && line.find(':') != std::string::npos) {
+          *repoVersion = versioncmp::upstreamOf(plugins::trim(line.substr(line.find(':') + 1)));
+          break;
+        }
+    } else if (capture("pacman -Qq -- " + quote(name), &out) == 0) {
+      *source = "foreign";
+    }
+    return;
+  }
+  if (!pathOf("apt-cache").empty() && capture("LC_ALL=C apt-cache policy -- " + quote(name), &out) == 0) {
+    const size_t at = out.find("Candidate:");
+    if (at == std::string::npos) return;
+    const std::string v = plugins::trim(out.substr(at + 10, out.find('\n', at) - at - 10));
+    if (v == "(none)") *source = "foreign";
+    else *source = "repo", *repoVersion = versioncmp::upstreamOf(v);
+  }
+}
+/* the command that updates package `name` through polkit on this distribution (tools/distro-tag.sh's tag); `shown`: the one to
+   copy into a terminal (it asks before installing) */
+inline std::string packageUpgradeCommand(const std::string &distro, const std::string &name, bool shown = false) {
+  const std::string q = shown ? name : quote(name);
+  if (distro == "arch") return std::string("pkexec pacman -S --needed ") + (shown ? "" : "--noconfirm ") + q;
+  if (distro.rfind("debian", 0) == 0 || distro.rfind("ubuntu", 0) == 0) return std::string("pkexec apt-get install --only-upgrade ") + (shown ? "" : "-y ") + q;
+  if (distro.rfind("fedora", 0) == 0) return std::string("pkexec dnf upgrade ") + (shown ? "" : "-y ") + q;
+  if (distro.rfind("opensuse", 0) == 0) return std::string("pkexec zypper ") + (shown ? "" : "--non-interactive ") + "update " + q;
+  return {};
+}
+/* a package from the AUR is built by the user's helper, as the user (never through pkexec): its command, or "" when none is there */
+inline std::string aurCommand(const std::string &name) {
+  for (const char *helper : {"paru", "yay", "pikaur", "trizen"})
+    if (!pathOf(helper).empty()) return std::string(helper) + " -S " + name;
+  return {};
+}
+inline std::string aurPage(const std::string &name) { return "https://aur.archlinux.org/packages/" + name; }
+
 inline Found installedVersionOf(const plugins::Entry &e) {
   Found f;
   std::vector<std::string> files;
@@ -485,6 +552,21 @@ inline std::vector<std::string> usersOf(const std::string &dir) {
   for (const auto &p : processesUsing(dir)) who.push_back(p.second);
   return who;
 }
+/* (3.0.8) «viewer» when every process holding it is SpatialHub's own (the viewer the service starts: its name as the kernel keeps
+   it, «spatialhub», or «odysseyvk» before 2.6.29), else «game» (a game with the plugin's layer). The panel says «Actualizando…»
+   for the first, since the service relaunches the viewer at once, and «Se actualizará al cerrar el juego» for the second */
+inline bool spatialHubProcess(long pid) {
+  std::string comm;
+  plugins::readText("/proc/" + std::to_string(pid) + "/comm", &comm);
+  comm = plugins::trim(comm);
+  return comm == "spatialhub" || comm == "odysseyvk";
+}
+inline std::string holderKind(const std::vector<std::pair<long, std::string>> &who) {
+  if (who.empty()) return {};
+  for (const auto &p : who)
+    if (!spatialHubProcess(p.first)) return "game";
+  return "viewer";
+}
 
 /* ---------------------------------------------------------------- swapping folders */
 /* what of the plugin's folder is the user's and goes from one version to the next: `keep =` of either manifest, else the neural
@@ -677,7 +759,8 @@ inline std::vector<Report> run(const std::vector<plugins::Item> &items, const Op
     if (rp.source.installable && offered(st) && wanted) {
       /* what it needs is looked at again: this SpatialHub may be another one than when it was fetched */
       Package p;
-      const std::vector<std::string> users = usersOf(it.installed->dir);
+      const std::vector<std::pair<long, std::string>> users = processesUsing(it.installed->dir);
+      if (explicitApply) st.waitsFor.clear();   /* asked again: the service is asked again */
       if (!readPackage(st.staged, &p) || p.manifest.id != rp.id) {
         st.status = "failed", st.detail = "the fetched release is gone", st.staged.clear(), st.checked = 0;
       } else if (p.manifest.abi != SHP_ABI_VERSION) {
@@ -685,7 +768,7 @@ inline std::vector<Report> run(const std::vector<plugins::Item> &items, const Op
       } else if (!p.minHost.empty() && versioncmp::newer(p.minHost, o.host)) {
         st.status = "needs-host", st.needs = p.minHost;
       } else if (!users.empty()) {
-        st.status = "deferred", st.inUse = users.front();
+        st.status = "deferred", st.inUse = users.front().second, st.inUseKind = holderKind(users);
         if (explicitApply) st.pending = true;
       } else {
         std::string err;
@@ -695,12 +778,16 @@ inline std::vector<Report> run(const std::vector<plugins::Item> &items, const Op
           std::filesystem::remove_all(cacheDir(rp.id), ec);
           st.status = "applied", st.applied = st.latest, st.appliedFrom = from, st.appliedAt = now, st.installed = st.latest;
           st.staged.clear(), st.inUse.clear(), st.pending = false, st.detail.clear();
+          st.inUseKind.clear(), st.waitsFor.clear(), st.applyingAt = 0;
           rp.appliedNow = true;
         } else {
-          st.status = "failed", st.detail = err;
+          st.status = "failed", st.detail = err, st.applyingAt = 0;
         }
       }
     }
+    /* (3.0.8) a tool from a distribution package with a newer version: whether its repositories have it, or it came from elsewhere */
+    if (st.status == "newer" && st.via.rfind("package:", 0) == 0 && (rp.looked || st.pkgSource.empty()))
+      packageSourceOf(st.via.substr(8), &st.pkgSource, &st.repoVersion);
     writeState(rp.id, st);
     out.push_back(rp);
   }
@@ -753,6 +840,97 @@ inline bool rollbackPlugin(const plugins::Item &it, std::string *err, std::strin
   st.status = !st.latest.empty() && versioncmp::newer(st.latest, *to) ? "rolled-back" : "current";
   writeState(it.entry.id, st);
   return true;
+}
+
+/* ---------------------------------------------------------------- (3.0.8) «Actualizar» on a tool from a distribution package */
+/* Rodolfo: «me dijo actualización en rojo pero no me dejó descargar nada»: the badge of MAKO and gamescope offered nothing. Now
+   «Actualizar» runs the distribution's package manager through pkexec (polkit asks for the password in a window, as gamescope's
+   «Instalar»), unless there is nothing it can do: the package is not from the distribution's repositories (MAKO's mako-render comes
+   from the AUR: the user's helper builds it, «yay -S mako-render»), or the repositories do not have the new version yet. What became
+   of it is left in update.conf's `result` for the panel. Returns 0 updated, 4 foreign, 5 the repositories do not have it, 6 no
+   pkexec, 7 the password was not given, 1 failed */
+inline int upgradePackage(const plugins::Item &it, const std::string &distro, long now, State *st) {
+  auto done = [&](const char *result, const std::string &detail, int rc) {
+    st->result = result, st->resultDetail = detail, st->resultAt = now;
+    writeState(it.entry.id, *st);
+    return rc;
+  };
+  if (st->via.rfind("package:", 0) != 0) return done("failed", "it was not installed by a distribution package", 1);
+  const std::string name = st->via.substr(8);
+  packageSourceOf(name, &st->pkgSource, &st->repoVersion);
+  if (st->pkgSource == "foreign") return done("foreign", name + " is in none of the distribution's repositories (the AUR or built by hand)", 4);
+  if (!st->latest.empty() && !st->repoVersion.empty() && !versioncmp::newer(st->repoVersion, st->installed))
+    return done("repo-behind", "the distribution's repositories still have " + st->repoVersion, 5);
+  const std::string cmd = packageUpgradeCommand(distro, name);
+  if (cmd.empty()) return done("failed", "no known package manager for this distribution", 1);
+  if (pathOf("pkexec").empty()) return done("no-pkexec", "pkexec is not installed", 6);
+  std::printf("[plugins] %s: %s\n", it.entry.id.c_str(), cmd.c_str());
+  std::fflush(stdout);
+  const int status = std::system(cmd.c_str());
+  const int rc = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  if (rc == 126 || rc == 127) return done("cancelled", "pkexec: the password was not given (" + std::to_string(rc) + ")", 7);
+  if (rc != 0) return done("failed", "the package manager ended with " + std::to_string(rc), 1);
+  const std::string from = st->installed;
+  const Found f = installedVersionOf(it.entry);
+  if (!f.version.empty()) st->installed = f.version;
+  if (!st->latest.empty() && versioncmp::newer(st->latest, st->installed)) {
+    packageSourceOf(name, &st->pkgSource, &st->repoVersion);
+    return done("repo-behind", "the package manager left " + st->installed, 5);
+  }
+  st->status = "applied", st->applied = st->installed, st->appliedFrom = from, st->appliedAt = now;
+  return done("ok", std::string(), 0);
+}
+
+/* ---------------------------------------------------------------- (3.0.8) asking the service to relaunch the viewer */
+/* Rodolfo: «si lo haces tú mejor pon actualizando». An update that waits only for the Full 3D viewer goes in at once: `plugin
+   update` (the panel's «Actualizar») leaves this request, the service takes it, closes the viewer, installs the update right before
+   the new viewer starts (applyDue) and says «Actualizando…» on the 3D screen meanwhile. It answers in update.conf: `applied`, or
+   `waits_for` when it cannot now (a game on screen, a 3D session that is not Full 3D) */
+inline std::string relaunchRequestPath() {
+  return plugins::envOr("XDG_STATE_HOME", plugins::home() + "/.local/state") + "/spatialhub/plugins/relaunch-viewer";
+}
+inline bool requestViewerRelaunch(const std::string &id) {
+  const std::string path = relaunchRequestPath(), tmp = path + ".tmp";
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+  {
+    std::ofstream f(tmp, std::ios::trunc);
+    f << id << "\n";
+    if (!f) return false;
+  }
+  return ::rename(tmp.c_str(), path.c_str()) == 0;
+}
+/* the service: whether a request is there (taken: removed) */
+inline bool takeViewerRelaunchRequest() {
+  const std::string path = relaunchRequestPath();
+  if (::access(path.c_str(), F_OK) != 0) return false;
+  ::unlink(path.c_str());
+  return true;
+}
+/* (3.0.8) what is due and where it stands: nothing holds one (install it now), only the viewer `viewer` holds them (relaunch it),
+   or something else (a game) holds them */
+enum class DueHold { Nothing, Free, OnlyViewer, Other };
+inline DueHold dueHold(long viewer, std::vector<std::string> *ids = nullptr) {
+  std::vector<plugins::Installed> inst;
+  DueHold h = DueHold::Nothing;
+  for (const plugins::Item &it : withDue(&inst)) {
+    const auto users = processesUsing(it.installed->dir);
+    if (ids) ids->push_back(it.entry.id);
+    if (users.empty()) return DueHold::Free;
+    const bool onlyViewer = viewer > 0 && std::all_of(users.begin(), users.end(), [&](const auto &u) { return u.first == viewer; });
+    if (onlyViewer) h = DueHold::OnlyViewer;
+    else if (h == DueHold::Nothing) h = DueHold::Other;
+  }
+  return h;
+}
+/* marks the updates due: the service is relaunching the viewer (`applying`), or they wait for `waitsFor` */
+inline void markDue(const std::vector<std::string> &ids, long applyingAt, const std::string &waitsFor) {
+  for (const std::string &id : ids) {
+    State st = readState(id);
+    if (!offered(st)) continue;
+    st.applyingAt = applyingAt, st.waitsFor = waitsFor;
+    writeState(id, st);
+  }
 }
 
 /* ---------------------------------------------------------------- one look at a time */

@@ -2484,6 +2484,52 @@ static void applyDuePluginUpdates(const char *before) {
   std::fflush(stdout);
   ::close(held);
 }
+/* (3.0.8) `plugin update ID` while only the viewer holds the plugin: the service is asked to relaunch the viewer
+   (pluginupdates::requestViewerRelaunch) and this waits for the answer in update.conf. 0 installed, 3 it waits (no service took
+   the request, or a game is on screen), 1 failed */
+static int updateThroughViewerRelaunch(const std::string &id) {
+  using clock = std::chrono::steady_clock;
+  if (!pluginupdates::requestViewerRelaunch(id)) {
+    std::printf("[plugins] %s waits for the viewer: could not leave the request for the service\n", id.c_str());
+    return 3;
+  }
+  const std::string request = pluginupdates::relaunchRequestPath();
+  const auto start = clock::now();
+  bool taken = false;
+  for (;;) {
+    const double waited = std::chrono::duration<double>(clock::now() - start).count();
+    if (!taken && ::access(request.c_str(), F_OK) != 0) {
+      taken = true;
+      std::printf("[plugins] %s: the service relaunches the viewer to install it\n", id.c_str());
+      std::fflush(stdout);
+    }
+    if (!taken && waited > 8.0) {
+      ::unlink(request.c_str());
+      std::printf("[plugins] %s waits for the viewer: no service took the request; it is installed when the viewer closes\n", id.c_str());
+      return 3;
+    }
+    if (taken) {
+      const pluginupdates::State st = pluginupdates::readState(id);
+      if (st.status == "applied") {
+        std::printf("[plugins] %s updated from %s to %s (the viewer was relaunched)\n", id.c_str(), st.appliedFrom.c_str(), st.applied.c_str());
+        return 0;
+      }
+      if (st.status == "failed" || st.status == "abi" || st.status == "needs-host") {
+        std::printf("[plugins] %s did not update: %s %s\n", id.c_str(), st.status.c_str(), st.detail.c_str());
+        return 1;
+      }
+      if (!st.waitsFor.empty()) {
+        std::printf("[plugins] %s waits for the %s to close\n", id.c_str(), st.waitsFor.c_str());
+        return 3;
+      }
+      if (waited > 60.0) {
+        std::printf("[plugins] %s: the viewer was not relaunched within a minute; it is installed when it closes\n", id.c_str());
+        return 3;
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  }
+}
 /* ---- (v1.18) `spatialhub game -- COMANDO`: the game, with Neural Forge watched ---- Rodolfo: «If a game crashes and
    neural forge is enabled disable it and reslaunch the game». The Integraciones put it in the Steam line of the games with
    Neural Forge (`spatialhub game %command%`): it runs the game and waits for it. If while it ran the card gave an Xid in
@@ -5255,6 +5301,38 @@ static int cmdPlugin(int argc, char **argv) {
         std::fprintf(stderr, "plugin: %s is not installed\n", o.apply.c_str());
         return 1;
       }
+      /* (3.0.8) a tool from a distribution package (gamescope, MAKO's mako-render): its package manager through pkexec */
+      if (!pluginupdates::sourceOf(*it).installable && !pluginupdates::sourceOf(*it).repo.empty()) {
+        pluginupdates::State st = pluginupdates::readState(o.apply);
+        if (st.via.empty() || st.status != "newer") {
+          pluginupdates::run({*it}, o);
+          st = pluginupdates::readState(o.apply);
+        }
+        if (st.via.rfind("package:", 0) == 0 && st.status == "newer") {
+          ::close(held);
+          const int rc = pluginupdates::upgradePackage(*it, pluginactions::distroTag(), (long)::time(nullptr), &st);
+          const std::string name = st.via.substr(8);
+          if (rc == 0) {
+            std::printf("[plugins] %s updated from %s to %s with the package manager\n", o.apply.c_str(), st.appliedFrom.c_str(), st.applied.c_str());
+            avisoPropio(idioma::trf("{} actualizado a {}", {it->entry.name, st.applied}), {}, 8);
+          } else if (rc == 4) {
+            const std::string aur = pluginupdates::aurCommand(name);
+            std::printf("%s comes from outside the distribution's repositories: update it with %s\n", name.c_str(),
+                        aur.empty() ? pluginupdates::aurPage(name).c_str() : aur.c_str());
+          } else if (rc == 6) {
+            std::printf("pkexec is not installed: run it in a terminal: %s\n",
+                        pluginupdates::packageUpgradeCommand(pluginactions::distroTag(), name, true).c_str());
+          } else {
+            std::printf("%s did not update: %s\n", o.apply.c_str(), st.resultDetail.c_str());
+          }
+          std::fflush(stdout);
+          return rc;
+        }
+        if (st.status == "current" || st.status == "applied") {
+          std::printf("%s is up to date (%s)\n", o.apply.c_str(), st.installed.c_str());
+          return 0;
+        }
+      }
       if (!pluginupdates::sourceOf(*it).installable) {
         std::printf("%s is not installed by SpatialHub: update it %s\nhomepage %s\n", o.apply.c_str(),
                     it->state == plugins::State::InstalledSystem || it->state == plugins::State::Detected ? "with your distribution's package manager or its own installer"
@@ -5264,6 +5342,7 @@ static int cmdPlugin(int argc, char **argv) {
       }
     }
     int rc = 0;
+    std::string waitFor, waitKind;
     for (const pluginupdates::Report &r : pluginupdates::run(all, o)) {
       const pluginupdates::State &st = r.state;
       if (r.appliedNow) {
@@ -5282,9 +5361,15 @@ static int cmdPlugin(int argc, char **argv) {
         std::printf("[plugins] %s: %s %s%s%s\n", r.id.c_str(), st.status.c_str(), st.latest.c_str(), st.detail.empty() ? "" : ": ", st.detail.c_str());
       }
       if (!o.apply.empty() && !r.appliedNow) rc = st.status == "deferred" ? 3 : st.status == "current" ? 0 : 1;
+      if (o.apply != "*" && !o.apply.empty() && st.status == "deferred") waitFor = r.id, waitKind = st.inUseKind;
     }
     std::fflush(stdout);
     ::close(held);
+    /* (3.0.8) only SpatialHub's viewer holds it: the service relaunches the viewer and installs it in between (the panel says
+       «Actualizando…» while this waits). A game holding it: installed when the game closes */
+    if (!waitFor.empty() && waitKind == "viewer") rc = updateThroughViewerRelaunch(waitFor);
+    else if (!waitFor.empty()) std::printf("[plugins] %s is in use by a game: it is installed when the game closes\n", waitFor.c_str());
+    std::fflush(stdout);
     return rc;
   }
   if (sub == "rollback" && argc >= 2) {
@@ -6311,6 +6396,12 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.state().askAviso = idioma::trf("Complemento {} actualizado a {}", {"neural", "0.5.2"});
       hud.state().askAvisoLineas.clear();
       hud.state().askAvisoCuenta = 8;
+    }
+    /* (3.0.8) ODYSSEYVK_HUD_AVISO=plugin-updating: the one the service shows while it relaunches the viewer to install an update */
+    if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "plugin-updating")) {
+      hud.state().askAviso = idioma::trf("Actualizando {}…", {"neural"});
+      hud.state().askAvisoLineas = {idioma::tr("El visor 3D se cierra y vuelve en un momento.")};
+      hud.state().askAvisoCuenta = 4;
     }
     /* (3.0.4) ODYSSEYVK_HUD_AVISO=aplicar: lines waiting for Steam to close, with «Cerrar y aplicar» (=aplicar-juego: a game open) */
     if (!std::strncmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "aplicar", 7)) {
@@ -9816,33 +9907,32 @@ static void importDlssFromDownloads() {
   }).detach();
 }
 
-/* (3.0.2) Full 3D mode's viewer stays open for days with a plugin's viewer.so mapped, so an update «Aplicar solas» allows would
-   wait for ever. When that viewer is the only thing holding one, no game is on screen and the desktop has gone unused for ten
-   minutes (as the compositor counts it: a video playing or anything else that keeps the screen awake is use), the service
-   relaunches it and the update goes in right before the new one starts (applyDuePluginUpdates). Nobody is looking at the
-   moment, so there is no setting and no button: the one choice is the plugin's «Aplicar solas» (or «Actualizar» pressed
-   while it was in use). Without the compositor's idle protocol it waits for the next relaunch */
+/* (3.0.2) Full 3D mode's viewer stays open for days with a plugin's viewer.so mapped, so an update would wait for ever.
+   (3.0.8) Rodolfo: «si lo haces tú mejor pon actualizando». When an update that may go in («Aplicar solas», or «Actualizar»
+   pressed) waits only for that viewer and no game is on screen, the service relaunches the viewer at once and the update goes in
+   right before the new one starts (applyDuePluginUpdates), with «Actualizando…» on the 3D screen meanwhile. No longer after ten
+   idle minutes. One that nothing holds any more (the game that held it closed) is installed here without waiting for the next
+   look. Looked at once a minute, and at once when `plugin update` asks (pluginupdates::requestViewerRelaunch). An automatic
+   relaunch that did not let it in is not tried again for half an hour */
 class PluginUpdateRestart {
 public:
-  static constexpr int kQuietMs = 10 * 60 * 1000;
-  bool due(double now, pid_t viewer) {
-    if (!tried_) {
-      tried_ = true;
-      ok_ = idle_.open(nullptr);
-      if (ok_) idle_.watch({kQuietMs});
-    }
-    if (!ok_) return false;
-    idle_.step(0);
-    if (now - lookedAt_ < 60.0 || now - restartedAt_ < 1800.0) return false;   /* at most one relaunch every half hour */
+  enum class Act { None, Relaunch, ApplyNow, Waits };
+  /* `relaunchable`: the Full 3D viewer `viewer` is up over the desktop with no game on screen */
+  Act due(double now, pid_t viewer, bool relaunchable, std::vector<std::string> *ids) {
+    const bool asked = pluginupdates::takeViewerRelaunchRequest();
+    if (!asked && now - lookedAt_ < 60.0) return Act::None;
     lookedAt_ = now;
-    if (!idle_.idle(kQuietMs) || !pluginupdates::dueOnlyFor((long)viewer)) return false;
-    restartedAt_ = now;
-    return true;
+    ids->clear();
+    const pluginupdates::DueHold h = pluginupdates::dueHold(viewer > 0 ? (long)viewer : 0, ids);
+    if (h == pluginupdates::DueHold::Free) return Act::ApplyNow;
+    if (h == pluginupdates::DueHold::OnlyViewer && relaunchable && (asked || now - restartedAt_ >= 1800.0)) {
+      restartedAt_ = now;
+      return Act::Relaunch;
+    }
+    return asked && h != pluginupdates::DueHold::Nothing ? Act::Waits : Act::None;
   }
 
 private:
-  IdleWatch idle_;
-  bool tried_ = false, ok_ = false;
   double lookedAt_ = -1e9, restartedAt_ = -1e9;
 };
 static int cmdServe(int argc, char **argv) {
@@ -10793,6 +10883,7 @@ static int cmdServe(int argc, char **argv) {
   wallpaper::Activity gameActivity;
   std::atomic<bool> gameOnScreen{false};   /* (3.0.2) for PluginUpdateRestart, from the backgrounds' look at the windows */
   PluginUpdateRestart pluginRestart;
+  std::vector<std::string> pluginIds;   /* (3.0.8) the updates it acts on */
   std::map<std::string, PadGameFocus> wallpaperGameWindows;
   double wallpaperCheckedAt = -2.0;
   if (!dry) wm.setOnChange([&] { saverActivityChanged = true; }, true);
@@ -11618,6 +11709,13 @@ static int cmdServe(int argc, char **argv) {
         else if (!full3dKde) full3dkde::restore();
       }
     }
+    /* (3.0.8) without Full 3D mode: an update nothing holds any more goes in now; one asked for that a 3D session or a game holds
+       waits for it to close (PluginUpdateRestart) */
+    if (!dry && !(cfg.full3d || desk)) {
+      const PluginUpdateRestart::Act act = pluginRestart.due(now, hijo, false, &pluginIds);
+      if (act == PluginUpdateRestart::Act::ApplyNow) applyDuePluginUpdates("nothing used it any more");
+      else if (act == PluginUpdateRestart::Act::Waits) pluginupdates::markDue(pluginIds, 0, hijo > 0 && pluginupdates::dueOnlyFor((long)hijo) ? "viewer" : "game");
+    }
     /* (2.0) Full 3D mode. What it needs of the desktop is looked at once; the monitor and the games, all the time */
     if (!dry && (cfg.full3d || desk)) {
       static const bool possible = entorno::full3d(entorno::mira());
@@ -11662,12 +11760,26 @@ static int cmdServe(int argc, char **argv) {
         std::fflush(stdout);
         ::kill(hijo, SIGTERM);
         hijoDesde = now - 60.0;   /* it is not one that fell */
-      } else if (desk && hijo > 0 && !deskEnding && wanted && !desktopMoved && !gameOnScreen && pluginRestart.due(now, hijo)) {
+      } else if (const PluginUpdateRestart::Act act = pluginRestart.due(now, hijo, desk && hijo > 0 && !deskEnding && wanted && !desktopMoved && !gameOnScreen, &pluginIds);
+                 act == PluginUpdateRestart::Act::Relaunch) {
         deskEnding = true, deskEndingAt = now;
-        std::printf("[full3d] a plugin update waits for the viewer and the desktop is idle: relaunching the viewer\n");
+        std::string names;
+        for (const std::string &id : pluginIds) names += (names.empty() ? "" : ", ") + id;
+        std::printf("[full3d] the update of %s waits only for the viewer: relaunching the viewer to install it\n", names.c_str());
         std::fflush(stdout);
+        pluginupdates::markDue(pluginIds, (long)::time(nullptr), std::string());
+        mostrarAviso([names](std::string &t, std::vector<std::string> &l) {
+          t = idioma::trf("Actualizando {}…", {names});
+          l = {idioma::tr("El visor 3D se cierra y vuelve en un momento.")};
+        }, now, 4.0);
         ::kill(hijo, SIGTERM);
         hijoDesde = now - 60.0;   /* it is not one that fell */
+      } else if (act == PluginUpdateRestart::Act::ApplyNow) {
+        applyDuePluginUpdates("nothing used it any more");
+      } else if (act == PluginUpdateRestart::Act::Waits) {
+        pluginupdates::markDue(pluginIds, 0, !gameOnScreen && hijo > 0 && pluginupdates::dueOnlyFor((long)hijo) ? "viewer" : "game");
+        std::printf("[plugins] an update was asked for but waits: %s\n", gameOnScreen ? "a game is on screen" : !desk ? "a 3D session (not Full 3D) holds it" : "a game holds it");
+        std::fflush(stdout);
       } else if (desk && hijo > 0 && deskEnding && now - deskEndingAt > 5.0) {
         /* told to leave and still there: the viewer closes in about a second, so the order was lost. Without asking again,
            Full 3D mode stayed on for ever and no full screen window could take the monitor */

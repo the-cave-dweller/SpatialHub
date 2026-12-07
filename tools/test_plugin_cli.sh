@@ -1,7 +1,10 @@
 #!/bin/sh
 # test_plugin_cli.sh — `spatialhub plugin` with a throwaway HOME and a fake plugin (plugin.conf only) in SPATIALHUB_PLUGIN_PATH's
 # folder and in the user's folder: list, enable, disable, remove. (3.0.2) And plugin updates against a file:// copy of GitHub's API:
-# `updates`, «Preguntar», `update`, the notice, in use (deferred), `rollback`, and the waiting one installed when a game starts. Usage: tools/test_plugin_cli.sh [path/to/spatialhub]
+# `updates`, «Preguntar», `update`, the notice, in use (deferred), `rollback`, and the waiting one installed when a game starts.
+# (3.0.8) «Actualizar» while only the viewer holds it (a stand-in service relaunches it), while a game holds it, and with no service;
+# and a tool's distribution package through stand-in pkexec and pacman (repositories behind, password not given, updated, AUR).
+# Usage: tools/test_plugin_cli.sh [path/to/spatialhub]
 BIN=${1:-build/spatialhub}
 T=$(mktemp -d /tmp/plgcli-XXXXXX) || exit 1
 trap 'rm -rf "$T"' EXIT
@@ -94,6 +97,79 @@ out=$(env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" XDG_CONFIG_HOME="$T/conf
   XDG_CACHE_HOME="$T/cache" SPATIALHUB_PLUGIN_RELEASES="file://$T/nowhere" ODYSSEYVK_IDIOMA=es SPATIALHUB_PLUGIN_PATH="$T/extra" \
   "$BIN" game true 2>&1)
 check "a game starting installs the waiting update first, without GitHub" 'grep -q "new layer 0.5.4" "$N/layer.so" && echo "$out" | grep -q "neural updated from 0.5.3 to 0.5.4 before the game"'
+# ---- (3.0.8) «Actualizar» with the plugin in use: a holder named like the viewer, or like a game
+hold() {   # hold NAME: a process called NAME mapping the layer, as the viewer maps viewer.so; its pid in $holder
+  python3 -c 'import ctypes,mmap,sys,time; ctypes.CDLL(None).prctl(15, sys.argv[2].encode(), 0, 0, 0); f=open(sys.argv[1],"rb"); m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ); time.sleep(60)' "$N/layer.so" "$1" &
+  holder=$!; sleep 0.5
+}
+publish 0.5.5
+run updates --force --quiet >/dev/null
+hold GameThread
+start=$(date +%s); out=$(run update neural); rc=$?
+check "held by a game: it waits (exit 3) without asking the service, and says so" '[ $rc -eq 3 ] && [ $(( $(date +%s) - start )) -lt 5 ] && echo "$out" | grep -q "in use by a game: it is installed when the game closes"'
+check "held by a game: the state says so" 'grep -q "^in_use_kind = game" "$T/state/spatialhub/plugins/neural/update.conf" && grep -q "^pending = 1" "$T/state/spatialhub/plugins/neural/update.conf" && grep -q "new layer 0.5.4" "$N/layer.so"'
+kill $holder; wait $holder 2>/dev/null
+hold spatialhub
+out=$(run update neural); rc=$?
+check "held by the viewer with no service: the request is not taken, it waits" '[ $rc -eq 3 ] && echo "$out" | grep -q "no service took the request" && [ ! -e "$T/state/spatialhub/plugins/relaunch-viewer" ]'
+check "held by the viewer: the state says so" 'grep -q "^in_use_kind = viewer" "$T/state/spatialhub/plugins/neural/update.conf"'
+# a stand-in for the service: it takes the request, closes the «viewer», installs what is due (as before spawnViewer: `game true`)
+# and starts the «viewer» again
+( for i in $(seq 1 100); do
+    if [ -e "$T/state/spatialhub/plugins/relaunch-viewer" ]; then
+      rm -f "$T/state/spatialhub/plugins/relaunch-viewer"; kill $holder; sleep 0.3
+      env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state"         XDG_CACHE_HOME="$T/cache" SPATIALHUB_PLUGIN_RELEASES="file://$T/nowhere" ODYSSEYVK_IDIOMA=es SPATIALHUB_PLUGIN_PATH="$T/extra"         "$BIN" game true > "$T/service.out" 2>&1
+      python3 -c 'import ctypes,mmap,sys,time; ctypes.CDLL(None).prctl(15, b"spatialhub", 0, 0, 0); f=open(sys.argv[1],"rb"); m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ); open(sys.argv[2],"w").write(open("/proc/self/maps").read()); time.sleep(3)' "$N/layer.so" "$T/relaunched.maps"
+      exit 0
+    fi
+    sleep 0.1
+  done ) &
+service=$!
+out=$(run update neural); rc=$?
+wait $service 2>/dev/null
+check "held by the viewer: the service relaunches it and it is installed (exit 0)" '[ $rc -eq 0 ] && echo "$out" | grep -q "the service relaunches the viewer" && echo "$out" | grep -q "neural updated from 0.5.4 to 0.5.5 (the viewer was relaunched)"'
+check "the relaunched viewer maps the new version" 'grep -q "new layer 0.5.5" "$N/layer.so" && grep -q "$N/layer.so" "$T/relaunched.maps" && grep -q "^status = applied" "$T/state/spatialhub/plugins/neural/update.conf"'
+check "the update notice goes once" 'cat "$T/notices" "$T/state/odysseyvk/aviso" 2>/dev/null | grep -c "Complemento neural actualizado a 0.5.5" | grep -qx 1'
+kill $holder 2>/dev/null
+
+# ---- (3.0.8) a tool from a distribution package: gamescope from the repositories, MAKO's mako-render from the AUR
+mkdir -p "$T/pkg" "$T/config/vulkan/implicit_layer.d" "$T/api/ValveSoftware/gamescope" "$T/api/eugeniosegala/MAKO"
+echo 3.17.0 > "$T/pkg/gamescope"; echo 3.17.0 > "$T/pkg/repo"
+printf '{"name": "mako", "layer": {"enable_environment": {"ENABLE_MAKO": "1"}}}\n' > "$T/config/vulkan/implicit_layer.d/mako.json"
+printf '#!/bin/sh\necho "gamescope version $(cat %s/pkg/gamescope) (gcc)"\n' "$T" > "$T/bin/gamescope"
+cat > "$T/bin/pacman" <<EOF2
+#!/bin/sh
+case "\$1" in
+  -Qo) case "\$3" in *mako*) echo "\$3 is owned by mako-render 5.0.0-1";; *) echo "\$3 is owned by gamescope \$(cat $T/pkg/gamescope)-1";; esac ;;
+  -Si) [ "\$3" = gamescope ] || exit 1; echo "Repository      : extra"; echo "Version         : \$(cat $T/pkg/repo)-1" ;;
+  -Qq) [ "\$3" = mako-render ] ;;
+  -S) echo "pacman \$*" >> $T/pkg/calls; cp $T/pkg/repo $T/pkg/gamescope ;;
+  *) exit 1 ;;
+esac
+EOF2
+printf '#!/bin/sh\n[ -e %s/pkg/cancel ] && exit 126\necho "pkexec $*" >> %s/pkg/calls\nexec "$@"\n' "$T" "$T" > "$T/bin/pkexec"
+chmod +x "$T/bin/gamescope" "$T/bin/pacman" "$T/bin/pkexec"
+echo '[{"name": "3.17.1"}]' > "$T/api/ValveSoftware/gamescope/tags"; echo '[]' > "$T/api/ValveSoftware/gamescope/releases"
+echo '[{"tag_name": "render-v5.5.0"}, {"tag_name": "plugin-v9.0.0"}]' > "$T/api/eugeniosegala/MAKO/releases"
+runp() { env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" \
+  XDG_CACHE_HOME="$T/cache" XDG_CONFIG_DIRS="$T/etc" XDG_DATA_DIRS="$T/share" SPATIALHUB_PLUGIN_RELEASES="file://$T/api" ODYSSEYVK_IDIOMA=es \
+  ODYSSEYVK_DISTRO=arch SPATIALHUB_PLUGIN_PATH="$T/extra" "$BIN" plugin "$@"; }
+G="$T/state/spatialhub/plugins/gamescope/update.conf"
+out=$(runp updates --force)
+check "gamescope: newer, from the repositories, which still have 3.17.0" 'echo "$out" | grep -q "^id gamescope .*installed 3.17.0 latest 3.17.1 status newer via package:gamescope" && grep -q "^pkg_source = repo" "$G" && grep -q "^repo_version = 3.17.0" "$G"'
+check "MAKO: newer, from outside the repositories" 'echo "$out" | grep -q "^id mako .*installed 5.0.0 latest 5.5.0 status newer via package:mako-render" && grep -q "^pkg_source = foreign" "$T/state/spatialhub/plugins/mako/update.conf"'
+out=$(runp update gamescope); rc=$?
+check "the repositories do not have it yet: nothing run (exit 5)" '[ $rc -eq 5 ] && [ ! -e "$T/pkg/calls" ] && grep -q "^result = repo-behind" "$G"'
+echo 3.17.1 > "$T/pkg/repo"; touch "$T/pkg/cancel"
+out=$(runp update gamescope); rc=$?
+check "the password not given: exit 7, nothing changed" '[ $rc -eq 7 ] && grep -q "^result = cancelled" "$G" && grep -q 3.17.0 "$T/pkg/gamescope"'
+rm -f "$T/pkg/cancel"
+out=$(runp update gamescope); rc=$?
+check "through pkexec: pacman updates it (exit 0)" '[ $rc -eq 0 ] && grep -q "^pkexec pacman -S --needed --noconfirm gamescope" "$T/pkg/calls" && grep -q 3.17.1 "$T/pkg/gamescope"'
+check "and the state says it" 'grep -q "^status = applied" "$G" && grep -q "^applied = 3.17.1" "$G" && grep -q "^result = ok" "$G" && echo "$out" | grep -q "gamescope updated from 3.17.0 to 3.17.1"'
+printf '#!/bin/sh\n' > "$T/bin/yay"; chmod +x "$T/bin/yay"
+out=$(runp update mako); rc=$?
+check "MAKO from the AUR: the helper's command, never pkexec (exit 4)" '[ $rc -eq 4 ] && echo "$out" | grep -Eq "update it with (paru|yay) -S mako-render" && ! grep -q mako "$T/pkg/calls"'
 out=$(run update effects 2>&1); rc=$?
 check "update of a plugin SpatialHub does not install says so" '[ $rc -eq 1 ] && echo "$out" | grep -q "not installed by SpatialHub"'
 [ $fail -eq 0 ] && echo "plugin cli: all passed"
