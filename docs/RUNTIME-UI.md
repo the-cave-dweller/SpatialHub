@@ -116,6 +116,11 @@ section. [settings_sections.h](../src/settings_sections.h)
   an NVIDIA RTX 40 or newer, no 3D-camera options without the camera. When it cannot be known,
   offer a visual yes/no test right there. *Why:* an option that does nothing erodes trust in the
   rest. [neural_stage.h](../src/neural_stage.h)
+- **Hide 3D-only items without 3D**: on a plain 2D monitor, or with the 3D monitor in 2D mode,
+  hide weave, lens, calibration, Full 3D, depth and relief, parallax, 3D camera items and the
+  «¿Ver en 3D?» prompts. What works in 2D stays: Weft, effects, neural, offload, plugins, Smoke and
+  games. *Why:* part of «solo donde aplica»; a 2D user should only see what can act on their screen.
+  [preferencias.cpp](../src/preferencias.cpp) (`sin3D`)
 - **An option that breaks another is greyed with the reason**, and the CLI and `ctl` refuse it with
   the same line. The other option is never changed silently. *Why:* the user decides what to turn
   off. [option_conflicts.h](../src/option_conflicts.h)
