@@ -41,6 +41,7 @@
 #include "fg_memory.h"
 #include "weft_migration.h"
 #include "game_copies.h"
+#include "report_capture.h"   /* (3.0.14) the game capture of a bug report */
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
@@ -3216,6 +3217,7 @@ static int cmdJuego(int argc, char **argv) {
         std::fprintf(stderr, "[spatialhub] Game %s: a second %s (pid %ld) started while the first one runs, most likely from its launcher; stopped it\n",
                      appid.c_str(), copiesExe.c_str(), copy);
       if (conNf && t - ultima >= 2.0) ultima = t, nombresDelJuego(appid, nombres);
+      reportcapture::answerThreadRequest((long)::getpid());   /* (3.0.14) a bug report asks where the game's threads wait */
       if (nfRule > 0.0 && monotonicSeconds() - nfRule >= nfapp::kRuleSeconds) dropNfRule();
       ::usleep(500000);
     }
@@ -5194,6 +5196,37 @@ static const char *pluginInstallName(plugins::Install i) {
   }
   return "";
 }
+/* (3.0.14) `spatialhub report capture [--pid PID] [--out FILE]`: what a frozen or broken game looks like, into one text file for a bug
+   report (report_capture.h). It reads only and sends nothing: it prints where the file is and the size of each section. A desktop
+   shortcut can run it while a game is frozen */
+static int cmdReport(int argc, char **argv) {
+  const std::string sub = argc >= 1 ? argv[0] : "";
+  if (sub != "capture") {
+    std::fprintf(stderr, "usage: spatialhub report capture [--pid PID] [--out FILE]\n");
+    return 2;
+  }
+  reportcapture::Options o;
+  std::string out;
+  for (int k = 1; k < argc; k++) {
+    const std::string a = argv[k];
+    if (a == "--pid" && k + 1 < argc) o.pid = std::atol(argv[++k]);
+    else if (a == "--out" && k + 1 < argc) out = argv[++k];
+    else {
+      std::fprintf(stderr, "[report] unknown option %s\n", a.c_str());
+      return 2;
+    }
+  }
+  const reportcapture::Result r = reportcapture::collect(o);
+  const std::string path = reportcapture::save(r.text, out);
+  if (path.empty()) {
+    std::fprintf(stderr, "[report] could not write the capture\n");
+    return 1;
+  }
+  std::printf("[report] %s (%zu KB, nothing was sent)\n", path.c_str(), (r.text.size() + 1023) / 1024);
+  for (const auto &[name, size] : reportcapture::sectionSizes(r.text)) std::printf("  %-48s %6.1f KB\n", name.c_str(), (double)size / 1024.0);
+  return 0;
+}
+
 static int cmdPlugin(int argc, char **argv) {
   const std::string sub = argc >= 1 ? argv[0] : "list";
   const auto facts = [] {
@@ -5852,6 +5885,9 @@ static int cmdHudSelfTest(int argc, char **argv) {
   const int W = o.w > 0 ? o.w : 1920, H = o.h > 0 ? o.h : 1080;
   /* (2.0) ODYSSEYVK_HUD_FULL3D_MENU=1: Full 3D mode's switch out under the 3D monitor's chip, as when the mouse is on it */
   hud.forceFull3dDrop_ = std::getenv("ODYSSEYVK_HUD_FULL3D_MENU") != nullptr;
+  hud.forceErrorOpen_ = std::getenv("ODYSSEYVK_HUD_ERROR_OPEN") != nullptr;   /* (3.0.14) the tucked bug report button, opened */
+  hud.forceErrorHint_ = std::getenv("ODYSSEYVK_HUD_ERROR_HINT") != nullptr;   /* (3.0.14) and its one-time hint */
+  hud.state().errorTabHint = hud.forceErrorHint_;
   if (const char *frameMode = std::getenv("ODYSSEYVK_HUD_PAD_WINDOW_FRAME")) {
     const padframe::Rect window = frameMode[0] == '2' ? padframe::Rect{20, 8, W - 40, H / 2}
                                                     : padframe::Rect{W / 4, H / 4, W / 2, H / 2};
@@ -5997,6 +6033,9 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (const char *pos = std::getenv("ODYSSEYVK_HUD_PAD_POS"))
       std::sscanf(pos, "%f,%f", &hud.state().padLauncher.posX, &hud.state().padLauncher.posY);
     hud.state().padLauncher.moveHint = std::getenv("ODYSSEYVK_HUD_PAD_ARROWS") != nullptr;
+    /* (3.0.14) ODYSSEYVK_HUD_WHEEL_PULSE=T: not the launcher but its pulse at a game's start, T seconds in (wheel_pulse.h) */
+    if (const char *pulse = std::getenv("ODYSSEYVK_HUD_WHEEL_PULSE"))
+      hud.state().padLauncher.pulse = true, hud.state().padLauncher.pulseT = (float)std::atof(pulse);
     /* ODYSSEYVK_HUD_PAD_STICK=x,y: the aiming stick there (-1..1), and what it chooses as the launcher does */
     if (const char *stick = std::getenv("ODYSSEYVK_HUD_PAD_STICK")) {
       auto &wheel = hud.state().padLauncher;
@@ -6839,7 +6878,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
           c.fmin = std::min(c.fmin, fr), c.fmax = std::max(c.fmax, fr);
         }
       }
-    std::printf("  informar de un error: %d celdas\n", errorCeldas);
+    std::printf("  informar de un error: %d celdas%s\n", errorCeldas, hud.errorTucked() ? " (tucked into the bottom edge)" : "");
     float bx = 0, by = 0, bw = 0, bh = 0;
     hud.panelBounds(&bx, &by, &bw, &bh);
     std::printf("  panel de ajustes: %.0f x %.0f px en %.0f,%.0f (escala %.2f) · aspa %d celdas · pestanas %d / %d / %d / %d / %d\n",
@@ -13757,6 +13796,7 @@ int main(int argc, char **argv) {
     return cmdIntegraciones(argc - 2, argv + 2);
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
   if (cmd == "plugin") return cmdPlugin(argc - 2, argv + 2);   /* (2.8.0) */
+  if (cmd == "report") return cmdReport(argc - 2, argv + 2);   /* (3.0.14) */
   if (cmd == "effects") return cmdEfectos(argc - 2, argv + 2);
   if (cmd == "neural") return cmdNeural(argc - 2, argv + 2);   /* (2.6.19) */
   if (cmd == "depth-planes")

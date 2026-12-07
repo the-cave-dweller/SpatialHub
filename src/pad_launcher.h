@@ -138,6 +138,9 @@ struct State {
   bool moveHint = false;
   // The launcher is fading out before its surface goes.
   bool closing = false;
+  // (3.0.14) Not the launcher: the pulse that points at where it opens, when a game starts (wheel_pulse.h), `pulseT` seconds in.
+  bool pulse = false;
+  float pulseT = 0.0f;
 
   bool shows(Action a) const {
     if (a == Action::Exclude3D) return !media && exclusionAvailable;
