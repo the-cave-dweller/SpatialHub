@@ -1,7 +1,7 @@
 #!/bin/sh
 # render_pinned_tabs.sh — (3.0.58) the tab row chosen by the user (pinned_tabs.h), painted on the CPU (`spatialhub ctl hud`) in a
-# throwaway HOME: the factory row, seven pinned tabs (an Ajustes section among them, open), the same at 1366x768, the row at the
-# bottom, the pointer on a tab (its ✕), and Ajustes' «Categorías» with the tiles' ↑.
+# throwaway HOME: the factory row (a column on the left), seven pinned tabs (an Ajustes section among them, open), the same at 1366x768,
+# the row at the bottom, the pointer on a tab, and Ajustes' «Categorías» (dragged onto the row: tools/render_panel_window.sh).
 #   tools/render_pinned_tabs.sh BUILD OUT_DIR
 set -eu
 bin=$(cd "$1" && pwd)/spatialhub

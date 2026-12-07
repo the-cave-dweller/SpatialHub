@@ -12208,20 +12208,13 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   }
   cr.ayuda = idioma::tr("Al rato sin tocar el panel, la interfaz se esconde y las carátulas de tus juegos pasan al frente; al mover el ratón vuelven a su sitio. Ese es el tiempo en Juegos; en las otras pestañas, nunca antes de un minuto.");
   if (v.animaciones) pon(cr, "caratulas_reposo");
-  /* (3.0.58) the tab row: where it goes, and back to the factory one (3D, Juegos, Integraciones, Ajustes; at the top) */
-  if (st.marco) {
-    Hud::ItemPanel tp;
-    tp.tipo = Hud::ItemPanel::Opciones, tp.rotulo = idioma::tr("Pestañas");
-    tp.opciones = {idioma::tr("Arriba"), idioma::tr("Abajo")};
-    tp.elegido = tabsAtBottom() ? 1 : 0;
-    pon(tp, "ajustes:pestanas_sitio");
-    if (!pinnedTabsSaved().empty() || tabsAtBottom()) {
-      Hud::ItemPanel tf;
-      tf.tipo = Hud::ItemPanel::Boton, tf.rotulo = idioma::tr("Volver a las pestañas de fábrica");
-      tf.nota = idioma::tr("3D (con un monitor con lente), Juegos, Integraciones y Ajustes, arriba");
-      tf.valorTexto = idioma::tr("Volver"), tf.valor = true;
-      pon(tf, "ajustes:pestanas_fabrica");
-    }
+  /* (3.0.58) the tab row is placed by dragging it (pinned_tabs.h); here only the way back to the factory one */
+  if (st.marco && (!pinnedTabsSaved().empty() || tabsSide() != (int)pinnedtabs::kFactorySide)) {
+    Hud::ItemPanel tf;
+    tf.tipo = Hud::ItemPanel::Boton, tf.rotulo = idioma::tr("Volver a las pestañas de fábrica");
+    tf.nota = idioma::tr("3D (con un monitor con lente), Juegos, Integraciones, Fondos, Efectos y Ajustes, en una columna a la izquierda");
+    tf.valorTexto = idioma::tr("Volver"), tf.valor = true;
+    pon(tf, "ajustes:pestanas_fabrica");
   }
   /* Rodolfo: «ofrece el tint with head en shaderhub igual pero con una camara regular, la que haya en el sistema». Off: it turns a camera on */
   markSection(st, settingssections::Camera);   /* (3.0.30) a camera: with the others */
@@ -12957,7 +12950,8 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     /* (3.0.58) how the tab row is chosen, said once over the tiles */
     {
       Hud::ItemPanel hint;
-      hint.tipo = Hud::ItemPanel::Nota, hint.rotulo = idioma::tr("Usa la ↑ de una categoría para tenerla como pestaña; quita una pestaña con su ✕.");
+      hint.tipo = Hud::ItemPanel::Nota, hint.rotulo = idioma::tr(st.padTabShown ? "Arrastra una categoría a las pestañas para fijarla; saca una pestaña para quitarla o llévala a otro borde. Con el mando: mantén A para tomarla, muévela con la cruceta, A la suelta y B cancela."
+                                                       : "Arrastra una categoría a las pestañas para fijarla; saca una pestaña para quitarla, o llévala a otro borde del panel para mover la barra.");
       st.items.push_back(std::move(hint));
       ids.push_back("");
     }
@@ -12966,7 +12960,8 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     for (int sec : shown) {
       Hud::ItemPanel t;
       t.tipo = Hud::ItemPanel::Mosaico, t.icon = sec;
-      t.pin = pinState(S::ownPage(sec) ? std::string("ajustes:") + S::info(sec).key : sec == S::Effects ? std::string("efectos") : sec == S::Games ? std::string("integraciones") : std::string());
+      t.pinKey = S::ownPage(sec) ? std::string("ajustes:") + S::info(sec).key : sec == S::Effects ? std::string("efectos") : sec == S::Games ? std::string("integraciones") : std::string();
+      t.pin = pinState(t.pinKey);
       t.rotulo = sectionName(sec);
       t.nota = sectionState(sec, st, v, juegos, act);
       int count = 0;
@@ -12984,11 +12979,11 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
       st.items.push_back(std::move(t));
       ids.push_back(std::string("ajustes:abrir:") + S::info(sec).key);
     }
-    /* (3.0.58) the hub's pages taken out of the row (3D, Juegos, Fondos) are still here, as tiles with their ↑ */
+    /* (3.0.58) the hub's pages taken out of the row (3D, Juegos, Fondos) are still here, as tiles to drag back onto it */
     auto pageTile = [&](const char *key, int tab, const std::string &name) {
       if (pinnedtabs::pinned(homePins, key)) return;
       Hud::ItemPanel t;
-      t.tipo = Hud::ItemPanel::Mosaico, t.icon = 100 + tab, t.rotulo = name, t.pin = pinState(key);
+      t.tipo = Hud::ItemPanel::Mosaico, t.icon = 100 + tab, t.rotulo = name, t.pin = pinState(key), t.pinKey = key;
       t.nota = idioma::tr("Fuera de las pestañas");
       st.items.push_back(std::move(t));
       ids.push_back(std::string("ajustes:tab:") + key);
@@ -13147,6 +13142,20 @@ void unpinTab(int tab, std::string *aviso) {
   const std::string key = pinnedtabs::keyOf(tab);
   if (!key.empty()) togglePinned(key, aviso);
 }
+/* (3.0.58) a tile dragged onto the row: pinned before the tab `beforeTab` (-1: at the end) */
+bool pinTabAt(const std::string &key, int beforeTab, std::string *aviso) {
+  std::vector<std::string> pins = pinnedNow();
+  int at = (int)pins.size();
+  if (beforeTab >= 0)
+    if (const auto f = std::find(pins.begin(), pins.end(), pinnedtabs::keyOf(beforeTab)); f != pins.end()) at = (int)(f - pins.begin());
+  if (!pinnedtabs::pinAt(pins, key, at)) {
+    if (aviso) *aviso = idioma::tr(pinnedtabs::full(pins) ? "No caben más pestañas: quita una antes" : "Esa ya está en las pestañas");
+    return false;
+  }
+  setPinnedTabs(pins);
+  if (aviso) *aviso = idioma::tr("Fijada como pestaña");
+  return true;
+}
 void movePinnedTab(int fromTab, int toTab) {
   std::vector<std::string> pins = pinnedNow();
   const auto f = std::find(pins.begin(), pins.end(), pinnedtabs::keyOf(fromTab)), t = std::find(pins.begin(), pins.end(), pinnedtabs::keyOf(toTab));
@@ -13160,7 +13169,6 @@ static bool aplicarAjustes(const std::string &que, int sub, const std::vector<Ju
     const int sec = S::byKey(que.substr(6));
     const std::string key = S::ownPage(sec) ? std::string("ajustes:") + S::info(sec).key : sec == S::Effects ? std::string("efectos")
                                                                                      : sec == S::Games ? std::string("integraciones") : std::string();
-    if (sub == 1) return !key.empty() && togglePinned(key, aviso);   /* (3.0.58) its ↑ */
     /* (3.0.58) a section pinned as a tab: there, not in the list */
     if (S::ownPage(sec) && pinnedtabs::pinned(pinnedNow(), key)) {
       g_pestanaPedida = pinnedtabs::tabOf(key);
@@ -13168,21 +13176,16 @@ static bool aplicarAjustes(const std::string &que, int sub, const std::vector<Ju
     }
     return settingsOpenAndJump(sec);
   }
-  if (que.rfind("tab:", 0) == 0) {   /* (3.0.58) a tab pinned or taken out: to it, or its ↑ */
+  if (que.rfind("tab:", 0) == 0) {   /* (3.0.58) a page out of the row: to it */
     const std::string key = que.substr(4);
-    if (sub == 1) return togglePinned(key, aviso);
     if (pinnedtabs::tabOf(key) < 0) return false;
     g_pestanaPedida = pinnedtabs::tabOf(key);
     return true;
   }
   if (que == "pestanas_fabrica") {   /* (3.0.58) */
     setPinnedTabs({});
-    setTabsAtBottom(false);
+    setTabsSide((int)pinnedtabs::kFactorySide);
     if (aviso) *aviso = idioma::tr("Las pestañas vuelven a ser las de fábrica");
-    return true;
-  }
-  if (que == "pestanas_sitio") {
-    setTabsAtBottom(sub == 1);
     return true;
   }
   if (que == "inicio") return settingsOpenSection(-1);
@@ -13350,7 +13353,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   for (const auto &pg : hubPages().pages())   /* (2.8.0) plugins' tabs, after the built-in ones */
     if (pg.tab >= panellayout::kTabsThereAre && pinnedtabs::keyOf(pg.tab).empty()) st.ordenPestanas.push_back(pg.tab);
   st.ordenPestanas.push_back(panellayout::kGamepadTab);
-  st.tabsBottom = tabsAtBottom();   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects»); (v1.86) as the user left them */
+  st.tabsSide = tabsSide();   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects»); (v1.86) as the user left them */
   /* (2.2) Efectos and Fondos are pages opened by a button beside a tab's title, not tabs (Hud::State::pageButtons): Efectos from Juegos, and
      over a video, where Juegos is in grey, from 3D and from Reescalado; Fondos, where it can be, from 3D and from Ajustes */
   st.pageButtons.clear();

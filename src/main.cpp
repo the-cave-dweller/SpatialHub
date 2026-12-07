@@ -101,6 +101,7 @@
 #include "vkui.h"
 #include "config_dir.h"
 #include "panel_layout.h"
+#include "panel_window.h"
 #include "desk3d.h"
 #include "option_conflicts_state.h"   /* (3.0.6) options that break each other */
 #include "desk_session.h"
@@ -6609,9 +6610,11 @@ static int cmdHudSelfTest(int argc, char **argv) {
   hud.state().videoEffects = std::getenv("ODYSSEYVK_HUD_VIDEO_EFFECTS") != nullptr;
   hud.state().effectsButton = hud.state().videoEffects || std::getenv("ODYSSEYVK_HUD_GAME_EFFECTS") != nullptr;
   hud.state().effectsFromViewer = hud.state().effectsButton && std::getenv("ODYSSEYVK_HUD_PANEL") != nullptr;
-  /* (v1.16) full screen; in the desktop's window with ODYSSEYVK_PANEL_VENTANA=1 (without ODYSSEYVK_HUD_SESION) */
-  hud.state().marcoVentana = hud.state().marco && !std::getenv("ODYSSEYVK_HUD_SESION") && std::getenv("ODYSSEYVK_PANEL_VENTANA");
-  hud.state().windowCan = hud.state().marco && !std::getenv("ODYSSEYVK_HUD_SESION") && !std::getenv("ODYSSEYVK_HUD_JUEGO_PANEL");   /* (3.0.58) the pill */
+  /* (v1.16) full screen; in its window with ODYSSEYVK_PANEL_VENTANA=1. (3.0.58) Over a game or a video too (panel_window.h); never with the
+     controller (ODYSSEYVK_HUD_MANDO): then the full card and no pill. ODYSSEYVK_HUD_VENTANA=W,H: the window that size, in virtual points */
+  hud.state().windowCan = hud.state().marco;
+  hud.state().marcoVentana = hud.state().marco && std::getenv("ODYSSEYVK_PANEL_VENTANA") && !std::getenv("ODYSSEYVK_HUD_MANDO");
+  if (const char *wv = std::getenv("ODYSSEYVK_HUD_VENTANA")) std::sscanf(wv, "%f,%f", &hud.state().panelAncho, &hud.state().panelAlto);
   /* ODYSSEYVK_HUD_APARICION=0..1: the panel half appeared (how much it has risen) */
   if (const char *ap = std::getenv("ODYSSEYVK_HUD_APARICION")) hud.state().aparicion = (float)std::atof(ap);
   if (const char *pn = std::getenv("ODYSSEYVK_HUD_PANEL")) {
@@ -7262,6 +7265,42 @@ static int cmdHudSelfTest(int argc, char **argv) {
                 msParcial / std::max(1, cuadro), msEntero / std::max(1, cuadro), peor, peor < 0.004f ? "iguales" : "DISTINTOS");
     if (prefijo) std::printf("  anima: %d cuadros en %s*.png\n", guardados, prefijo);
     hud.relojDePrueba(-1.0);
+  }
+  /* (3.0.58) ODYSSEYVK_HUD_TOMA=tab:N | tile:ROW | row: the tab N, the tile of that row of the list, or the tab row's ground in the hand,
+     with the mouse at ODYSSEYVK_HUD_RATON; it says what letting go there would do (pinned_tabs.h's Drop) and where it falls. And
+     ODYSSEYVK_HUD_RESIZE=x,y: which of the window's edges are under that point and their cursor */
+  if (const char *tk = std::getenv("ODYSSEYVK_HUD_TOMA")) {
+    const std::string what = tk;
+    float rx = 0.0f, ry = 0.0f;
+    if (const char *raton = std::getenv("ODYSSEYVK_HUD_RATON")) std::sscanf(raton, "%f,%f", &rx, &ry);
+    if (what.rfind("tab:", 0) == 0) {
+      const int i = std::atoi(what.c_str() + 4);
+      float tx = rx, ty = ry;   /* taken by its middle, then carried to the mouse */
+      hud.tabBox(i, &tx, &ty);
+      hud.setMouse(tx, ty);
+      hud.begin(W, H);
+      hud.grabTab(i, tx);
+      hud.setMouse(rx, ry);
+    } else if (what.rfind("tile:", 0) == 0) {
+      hud.grabCard(std::atoi(what.c_str() + 5), rx, ry);
+    } else if (what == "row") {
+      hud.state().movingRow = true;
+    }
+    hud.begin(W, H);
+    hud.begin(W, H);
+    static const char *const drops[] = {"none", "reorder", "unpin", "pin", "full", "to-top", "to-bottom", "to-left", "to-right", "keep-settings"};
+    const int d = hud.tabDrop();
+    std::printf("  in the hand (%s): letting go would %s · falls at %d · before tab %d\n", tk, d >= 0 && d < 10 ? drops[d] : "?", hud.tabSlot(), hud.dropBefore());
+  }
+  if (const char *rz = std::getenv("ODYSSEYVK_HUD_RESIZE")) {
+    float cx = 0.0f, cy = 0.0f;
+    if (std::sscanf(rz, "%f,%f", &cx, &cy) == 2) {
+      int item = -1, sub = 0;
+      float fr = 0.0f;
+      const Hud::Hit h = hud.hitDetalle(cx, cy, &item, &sub, &fr);
+      const char *c = h == Hud::HitPanelResize ? panelwindow::cursorFor(sub) : nullptr;
+      std::printf("  at %.0f,%.0f: %s\n", (double)cx, (double)cy, c ? c : "no edge");
+    }
   }
   /* (v1.79) ODYSSEYVK_HUD_ARRASTRA_OPCION=K,X: the option K taken at X, with the mouse at ODYSSEYVK_HUD_RATON */
   if (const char *ao = std::getenv("ODYSSEYVK_HUD_ARRASTRA_OPCION")) {

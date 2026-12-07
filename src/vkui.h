@@ -176,7 +176,8 @@ public:
     bool arrastrable = false;
     bool borrable = false;
     int icon = -1;   /* (3.0.30) a Mosaico's section (settingssections::Section), for its icon; (3.0.58) 100 + a hub tab, that tab's */
-    int pin = 0;     /* (3.0.58) a Mosaico's ↑ (pinned_tabs.h): 1 it can be pinned as a tab, 2 it is (↓ takes it out), 3 the row is full (grey) */
+    int pin = 0;     /* (3.0.58) a Mosaico as a tab (pinned_tabs.h): 1 it can be dragged onto the row, 2 it is there, 3 the row is full */
+    std::string pinKey;   /* its key in the row */
     float dot[2] = {-1.0f, -1.0f};   /* (3.0.30) a Portada's point */
     bool nested = false;   /* (v1.80) a section inside the one above (it does not go to the other column by itself), or a row of it */
     bool sitioAspa = false;   /* without a cross but with its gap: the general switch, aligned with the effects' */
@@ -285,7 +286,7 @@ public:
     /* (v1.16) the tabs that are seen but cannot be opened (Integraciones inside a game): in grey */
     std::vector<bool> pestanaGris;
     int pestanaInicio = -1;   /* (v1.18) the tab the panel opens with: it carries the pin lit */
-    bool tabsBottom = false;   /* (3.0.58) the tab row under the card instead of over it (Ajustes › Interfaz) */
+    int tabsSide = 2;   /* (3.0.58) the panel's edge the tab row goes on (pinnedtabs::Side): dragged there; the factory one, a column on the left */
     std::vector<int> ordenPestanas;   /* (v1.18) in which order they are seen (empty: that of their numbers) */
     /* (v1.18) the effects preview (Rodolfo: «show a preview square for the game with the effect applied on the half of the
        screen shown», «can you find a way to make the preview fast?, maybe not cpu based», «distribuyelo como en la vista de
@@ -407,6 +408,9 @@ public:
     float cardScale = 1.0f;   /* (3.0.34) the monitor's scale, for how many cards go in a row (panellayout::cardColumns) */
     bool resizingWidth = false;
     int resizingSide = 1, movingTile = -1, movingTab = -1;   /* (v1.86) the tab in the hand, by its number */
+    /* (3.0.58) the tab row managed by dragging: a category's tile in the hand (its row in `items`), and the row's own ground in the hand */
+    int movingCard = -1;
+    bool movingRow = false;
     float aparicion = 1.0f;
     std::vector<ItemPanel> items;
     /* (v1.16, PR #1) the slider's row while it is held: here (before in the layer) so that the panel, on remaking the list
@@ -899,6 +903,9 @@ public:
     HitPanel2D,         /* (3.0.58) the 2D mode's switch, under a lens monitor's chip with Full 3D's */
     HitPanelUnpin,      /* (3.0.58) a pinned tab's ✕: `sub` = the tab */
     HitPanelWindowMode, /* (3.0.58) the title bar's pill: `sub` 0 the window, 1 the whole screen */
+    HitPanelResize,     /* (3.0.58) the window's edges and corners: `sub` = panelwindow::Edge bits */
+    HitPanelTileDrop,   /* (3.0.58) a category's tile let go on the tab row: `item` = its row, `sub` = the tab it goes before (-1: the end) */
+    HitPanelTabsSide,   /* (3.0.58) the tab row taken to another edge: `sub` = pinnedtabs::Side */
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1027,7 +1034,19 @@ public:
   /* (v1.86) the tab at that point (its number, also in grey; -1 = none), taking it, and the place it would fall in */
   int tabAt(float mx, float my) const;
   void grabTab(int i, float mx);
-  int tabSlot() const;
+  int tabSlot() const { return tabFall_; }   /* (3.0.58) where the tab in the hand falls among the others, as last drawn */
+  /* (3.0.58) the tab row managed by dragging (pinned_tabs.h): what letting go now would do (a pinnedtabs::Drop), the tab a tile brought onto
+     the row goes before (-1: the end), the row's edge, whether a point is on the row's ground, and taking a tile or the row */
+  int tabDrop() const { return dropNow_; }
+  int dropBefore() const { return dropBefore_; }
+  int tabSide() const { return tabSide_; }
+  bool tabBox(int i, float *x, float *y) const {   /* a tab's middle, in the window's pixels (false: not in sight) */
+    if (i < 0 || (size_t)i >= panelPestanas_.size() || panelPestanas_[(size_t)i].w <= 0.0f) return false;
+    *x = (panelPestanas_[(size_t)i].x + 0.5f * panelPestanas_[(size_t)i].w) * sc_, *y = (panelPestanas_[(size_t)i].y + 0.5f * panelPestanas_[(size_t)i].h) * sc_;
+    return true;
+  }
+  bool onTabRow(float mx, float my) const { return st_.panel && st_.marco && tabRow_.w > 0.0f && tabRow_.inside(mx / sc_, my / sc_); }
+  void grabCard(int item, float mx, float my);
   const std::vector<int> &tabsSeen() const { return tabsSeen_; }
   /* (v1.74) the strip of letters: the list goes to the one at that height (window pixels). (3.0.56) `mx` on pressing (window pixels): which
      strip it was, with Juegos in its half; while dragging, the same one. Ajustes' index follows the pointer between its sections too */
@@ -1067,6 +1086,10 @@ public:
   std::vector<PadTarget> padTargets() const;
   /* the one with the focus in the last `begin` (false if there is nothing to go to) */
   bool padCurrent(PadTarget *t) const;
+  /* (3.0.58) with the controller: whether A held on that target picks it up (a tab in the row, a tile that can go in it), and the step of the
+     pointer that carries it, for a D-pad press (dx, dy; 0, 0 a nudge past the drag's threshold), in virtual points */
+  bool carriable(const PadTarget &t) const;
+  void carryStep(int dx, int dy, float *x, float *y) const;
   /* the focus to the first control, leaving out the ones that close (a cross first would close the hub with A) */
   void padHome();
   /* a direction: the nearest control that way. In the panel's list, past the last one in sight it goes on to the next row and
@@ -1216,6 +1239,7 @@ private:
   Rect settingsIcons_[16];                        /* (3.0.30) each section's icon (settingssections::Section) in the atlas */
   std::vector<Rect> panelPages_;                  /* (2.2) State::pageButtons', where they are (out of sight: w 0) */
   bool stripLeft_ = false;                       /* (v1.77) the strip, on the left */
+  float titleEnd_ = 0.0f;   /* (3.0.58) where the monitors' chips end in the title bar: the buttons on the right go after it, or hide */
   float chipsLeft_ = -1.0f;   /* (3.0.56) where the title bar's options start (points): the pill's keys hint stays away from them */
   bool lettersOwn_ = true;                       /* (3.0.56) the strip pressed is this list's, not that of Juegos' half */
   bool onCoverButton(float x, float y) const;   /* (v1.77) over a cover's gear, what comes out of it or its 2D | 3D switch */
@@ -1449,7 +1473,8 @@ private:
   Rect panelScrollCaja_{-10.0f, -10.0f, 0.0f, 0.0f}, panelScrollPulgar_{-10.0f, -10.0f, 0.0f, 0.0f};
   float panelScrollTope_ = 0.0f;
   Rect panelWinMode_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.0.58) the pill's halves */
-  Rect winModeBox_{-10.0f, -10.0f, 0.0f, 0.0f};   /* and the whole pill, last frame's: whether the mouse is on it */
+  Rect winModeBox_{-10.0f, -10.0f, 0.0f, 0.0f};
+  Rect titlePages_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.0.58) Efectos and Fondos out of the row, in the title bar */   /* and the whole pill, last frame's: whether the mouse is on it */
   std::vector<Rect> panelUnpin_;        /* (3.0.58) each pinned tab's ✕, while the mouse is on it */
   int unpinHov_ = -1;
   std::vector<Rect> panelPinPestana_;   /* (v1.18) el pin de cada pestana (solo el de la de entrada y el de la que tiene el raton) */
@@ -1551,7 +1576,23 @@ private:
   Rect panelGrip_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};
   float contentW_ = 1160.0f, contentX_ = 0.0f, contentS_ = 1.0f, canvasW_ = 1280.0f;
   float totalW_ = 1160.0f;   /* (v1.89) the whole interface's: the same, or both halves' */
-  float widthFrom_ = 1160.0f, widthAt_ = 0.0f, movingGrab_ = 0.0f;
+  float widthFrom_ = 1160.0f, widthAt_ = 0.0f, movingGrab_ = 0.0f, movingGrabY_ = 0.0f;
+  /* (3.0.58) the tab row as last drawn (its box, its edge as pinnedtabs::Side), its scale, and what a drag in the hand would do let go now:
+     a pinnedtabs::Drop, where a held tab falls among the others and the tab a tile would go before (-1: the end) */
+  Rect tabRow_{-10.0f, -10.0f, 0.0f, 0.0f};
+  Rect gutter_{-10.0f, -10.0f, 0.0f, 0.0f};
+  /* (3.0.58) the tab row's drag in progress, drawn last: the chip in the hand (a tile, or a tab out of the row), the edge the row would go to
+     and what letting go would do */
+  struct DragGhost {
+    bool chip = false, warn = false;
+    const Rect *icon = nullptr;
+    std::string name, says;
+    Rect edge{-10.0f, -10.0f, 0.0f, 0.0f}, frame{0.0f, 0.0f, 0.0f, 0.0f};
+    float s = 1.0f;
+  } ghost_;
+  void drawDragGhost();   /* (3.0.58) the strip's gutter inside the card */
+  int tabSide_ = 2, dropNow_ = 0, tabFall_ = -1, dropBefore_ = -1;
+  float tabScale_ = 1.0f;
   std::vector<int> tabsSeen_;   /* (v1.86) the tabs' numbers as they are seen */
   std::unordered_map<int, std::string> split_;
   int splitTab_ = -1;

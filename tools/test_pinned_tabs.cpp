@@ -19,20 +19,21 @@ int main() {
   check(P::tabOf("ajustes:offload") == P::kSectionTab + S::Offload, "a section's tab number");
   check(P::tabOf("ajustes:effects") < 0 && P::tabOf("fg") < 0 && P::tabOf("nope") < 0, "no tab for a page of its own, the old FG or a stranger");
   using V = std::vector<std::string>;
-  check(P::defaults(true) == V{"3d", "juegos", "integraciones", "ajustes"}, "factory: 3D, Juegos, Integraciones, Ajustes");
-  check(P::defaults(false) == V{"juegos", "integraciones", "ajustes"}, "without a lens monitor, no 3D");
-  check(P::defaults(true, {"juegos", "efectos", "3d", "ajustes", "integraciones"}) == V{"juegos", "3d", "ajustes", "integraciones"},
-        "factory, in the order the old tabs were left");
+  check(P::defaults(true) == V{"3d", "juegos", "integraciones", "fondos", "efectos", "ajustes"}, "factory: 3D, Juegos, Integraciones, Fondos, Efectos, Ajustes");
+  check(P::defaults(false) == V{"juegos", "integraciones", "fondos", "efectos", "ajustes"}, "without a lens monitor, no 3D");
+  check(P::defaults(true, {"juegos", "efectos", "3d", "ajustes", "integraciones"}) == V{"juegos", "efectos", "3d", "integraciones", "fondos", "ajustes"},
+        "factory, in the order the old tabs were left, Ajustes last");
+  check(P::alwaysInSight("fondos") && P::alwaysInSight("efectos") && !P::alwaysInSight("juegos"), "Fondos and Efectos always in sight");
   check(P::normal({"juegos", "juegos", "fg", "fondos"}) == V{"juegos", "fondos", "ajustes"}, "a saved list: once each, known, Ajustes always");
   V v = P::defaults(true);
-  check(P::toggle(v, "ajustes:offload") && v.back() == "ajustes:offload", "pinning goes at the end");
+  check(P::toggle(v, "ajustes:offload") && v[v.size() - 2] == "ajustes:offload" && v.back() == "ajustes", "pinning goes at the end, Ajustes still last");
   check(P::toggle(v, "juegos") && !P::pinned(v, "juegos"), "unpinning");
   check(!P::toggle(v, "ajustes") && P::pinned(v, "ajustes"), "Ajustes is never taken out");
   check(!P::toggle(v, "ajustes:effects"), "nothing for a key with no tab");
   P::move(v, 0, 2);
-  check(v == V{"integraciones", "ajustes", "3d", "ajustes:offload"}, "moving within the row");
+  check(v == V{"integraciones", "fondos", "3d", "efectos", "ajustes:offload", "ajustes"}, "moving within the row");
   V many = P::defaults(true);
-  for (const char *k : {"efectos", "fondos", "ajustes:display", "ajustes:smoothness", "ajustes:offload", "ajustes:camera"}) P::toggle(many, k);
+  for (const char *k : {"ajustes:display", "ajustes:smoothness", "ajustes:offload"}) P::toggle(many, k);
   check(P::full(many) && (int)many.size() == P::kMost && !P::toggle(many, "ajustes:smoke"), "the row full: no more");
   std::printf("%s\n", failures ? "FAILED" : "all right");
   return failures ? 1 : 0;
