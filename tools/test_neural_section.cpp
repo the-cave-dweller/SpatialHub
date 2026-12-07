@@ -1490,6 +1490,27 @@ int main() {
       apply("efx:abrir:desktop", 0, 0, true);
       if (!neuralviewer::read("desktop").enabled) apply("efx:nf:nv_enabled:desktop", 0, 0, true);
       paint("-desktop-page", 0.0f);
+      // (3.0.32) two models on the line: each sign is only its model's name (Rodolfo: «no debe decir "sin efectos", solo el nombre del modelo»)
+      {
+        check(st.vistaIzq.empty() && st.vistaDer.empty(), "no compare model: the usual signs");
+        neuralviewer::Settings v = neuralviewer::read("desktop");
+        const neuralviewer::Settings before = v;
+        v.model = "official", v.compareModel = "neural-re-detailer";
+        check(neuralviewer::write("desktop", v), "the Re-Detailer on the line's other side");
+        fill();
+        check(st.vistaIzq == "Neural Re-Detailer" && st.vistaDer == idioma::tr("Oficial (DLSS)"), "the signs: " + st.vistaIzq + " | " + st.vistaDer);
+        paint("-desktop-compare-signs", 0.0f);
+        v.compareSwap = true;
+        check(neuralviewer::write("desktop", v), "the sides swapped");
+        fill();
+        check(st.vistaIzq == idioma::tr("Oficial (DLSS)") && st.vistaDer == "Neural Re-Detailer", "swapped: " + st.vistaIzq + " | " + st.vistaDer);
+        paint("-desktop-compare-swapped", 0.0f);
+        v.compareSwap = false, v.compareModel = "official";
+        check(neuralviewer::write("desktop", v), "the page's own model on the other side");
+        fill();
+        check(st.vistaIzq.empty() && st.vistaDer.empty(), "is no compare: the usual signs");
+        check(neuralviewer::write("desktop", before), "the desktop's page as it was");
+      }
       apply("efx:abrir:*", 0, 0, true);
       ::unlink((state + "/neural-viewer-status-4242").c_str());
       unsetenv("SPATIALHUB_NEURAL_VIEWER");
@@ -1906,36 +1927,57 @@ esac
             "a game's page");
       check(apply("efx:nf:own_model:730390", 0, 0, true) && neuralown::read("730390").model == "official" && neuralown::read("").model == "alpha", "the game's own, the default untouched");
       apply("efx:abrir:*", 0, 0, true);
-      // (2.7.11) «Comparar con»: «Original», the other installed models and the page's looks, and the sides swapped
+      // (2.7.11) «Comparar con»: «Original» and the other installed models, and the sides swapped. (3.0.32) Models only, by their names
       check(has("efx:nf:own_compare_with:") && has("efx:nf:own_compare_swap:") && row("efx:nf:own_compare_with:").opciones[0] == idioma::tr("Original") &&
                 row("efx:nf:own_compare_with:").elegido == 0 && !row("efx:nf:own_compare_swap:").valor,
             "COMPARAR: «Original» by default, the sides as they were");
       check(std::find(row("efx:nf:own_compare_with:").opciones.begin(), row("efx:nf:own_compare_with:").opciones.end(), "alpha") == row("efx:nf:own_compare_with:").opciones.end(),
             "the page's own model is not offered against itself");
-      const int official = optionIndex("efx:nf:own_compare_with:", idioma::tr("Oficial"));
-      check(apply("efx:nf:own_compare_with:", official, 0, true) && neuralown::read("").compareModel == "official" && neuralown::read("").compareLook.empty() &&
-                row("efx:nf:own_compare_with:").elegido == official && row("efx:nf:own_compare_with:").ayudas[(size_t)official] == idioma::tr("modelo"),
-            "a model on the line's other side");
+      const int official = optionIndex("efx:nf:own_compare_with:", idioma::tr("Oficial (DLSS)"));
+      check(official > 0 && apply("efx:nf:own_compare_with:", official, 0, true) && neuralown::read("").compareModel == "official" &&
+                row("efx:nf:own_compare_with:").elegido == official && row("efx:nf:own_compare_with:").ayudas[(size_t)official].empty(),
+            "a model on the line's other side, by its name and with no tag");
       check(apply("efx:nf:own_compare_swap:", 0, 0, true) && neuralown::read("").compareSwap && row("efx:nf:own_compare_swap:").valor, "the sides swapped");
       check(apply("efx:nf:own_compare_swap:", 0, 0, true) && !neuralown::read("").compareSwap, "and back");
+      // (3.0.32) Rodolfo: «debe solo ofrecer modelos en el selector, eso de "Intenso" y otras cosas no»: neither the user's looks nor the plugin's
       check(neuralprofiles::save(neuralprofiles::kOurs, neuralprofiles::kEveryone, "Suave", {{"preset", "light"}, {"style", "natural"}, {"model", "official"}, {"model_resolution", "0.5"}}),
             "a look of the user's");
       fill();
-      const int soft = optionIndex("efx:nf:own_compare_with:", "Suave");
-      check(row("efx:nf:own_compare_with:").ayudas[(size_t)soft] == idioma::tr("aspecto"), "a look is tagged as one");
-      check(apply("efx:nf:own_compare_with:", soft, 0, true) && neuralown::read("").compareLook == "Suave" && neuralown::read("").compareModel == "official" &&
-                neuralown::read("").vsLines == neuralown::Lines({{"preset", "light"}, {"style", "natural"}}) && row("efx:nf:own_compare_with:").elegido == soft,
-            "a look on the other side: its look's values, its model, not its cost");
-      std::string text;
-      neuralown::readFile(neuralown::configPath(), &text);
-      check(text.find("compare_look = Suave\n") != std::string::npos && text.find("vs.preset = light\nvs.style = natural\n") != std::string::npos &&
-                text.find("vs.model_resolution") == std::string::npos && text.find("model = alpha") != std::string::npos,
-            "in the file the layer reads: " + text);
-      check(apply("efx:nf:own_compare_with:", 0, 0, true) && neuralown::read("").compareModel.empty() && neuralown::read("").compareLook.empty() &&
-                neuralown::read("").vsLines.empty(),
-            "and «Original» again");
-      neuralown::readFile(neuralown::configPath(), &text);
-      check(text.find("vs.") == std::string::npos && text.find("compare_look = \n") != std::string::npos, "its lines gone: " + text);
+      {
+        const Hud::ItemPanel &cw = row("efx:nf:own_compare_with:");
+        std::vector<std::string> models = {idioma::tr("Original")};
+        for (const std::string &o : row("efx:nf:own_model:").opciones)
+          if (o != "alpha") models.push_back(o == idioma::tr("Oficial") ? idioma::tr("Oficial (DLSS)") : o);
+        std::string listed;
+        for (const std::string &o : cw.opciones) listed += o + " | ";
+        check(cw.opciones == models && std::find(cw.opciones.begin(), cw.opciones.end(), "Suave") == cw.opciones.end() &&
+                  std::find(cw.opciones.begin(), cw.opciones.end(), idioma::tr("Intenso")) == cw.opciones.end(),
+              "«Original» and the installed models but the page's own, nothing else: " + listed);
+      }
+      // a look 2.7.11 left on the other side: the page's look on both sides, and the old lines gone once something is chosen
+      {
+        std::string text;
+        neuralown::readFile(neuralown::configPath(), &text);
+        const size_t at = text.find("[default]\n");
+        check(at != std::string::npos, "the default section: " + text);
+        text.insert(at + 10, "compare_look = Suave\nvs.preset = light\nvs.style = natural\n");
+        check(neuralown::writeWhole(text), "an old look written by 2.7.11");
+        fill();
+        check(row("efx:nf:own_compare_with:").elegido == official && neuralown::read("").compareModel == "official", "the old look's model is still chosen");
+        check(apply("efx:nf:own_compare_with:", 0, 0, true) && neuralown::read("").compareModel.empty(), "and «Original» again");
+        neuralown::readFile(neuralown::configPath(), &text);
+        check(text.find("vs.") == std::string::npos && text.find("compare_look") == std::string::npos, "the old lines gone: " + text);
+      }
+      // the list open, as it is drawn
+      {
+        neuralown::Settings d = neuralown::read("");
+        d.compareModel = "official";
+        check(neuralown::write("", d), "a model on the other side for the drawing");
+        fill();
+        st.desplegado = (int)(std::find(ids.begin(), ids.end(), "efx:nf:own_compare_with:") - ids.begin());
+        for (float scroll : {500.0f, 800.0f, 1100.0f}) paint("-compare-open-column-" + std::to_string((int)scroll), true, scroll);
+        st.desplegado = -1;
+      }
       {   /* the checks below carry a compare model in a look */
         neuralown::Settings d = neuralown::read("");
         d.compareModel = "alpha";

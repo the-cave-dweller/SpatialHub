@@ -91,10 +91,9 @@ struct Settings {
   int passes = 1;
   float passScale[3] = {0.0f, 0.0f, 0.0f}, passIntensity[3] = {1.0f, 1.0f, 1.0f};
   int passPreset[3] = {-1, -1, -1};
-  /* (2.7.11) the preview line's other side (neural_compare.h; plugin 0.4.2): another model, or a look with its values as `vs.`
-     lines, and the two sides swapped. Empty: the picture as it came */
-  std::string compareModel, compareLook;
-  neuralown::Lines vsLines;
+  /* (2.7.11) the preview line's other side (neural_compare.h; plugin 0.4.2): another model, and the two sides swapped. Empty: the
+     picture as it came. (3.0.32) No look of its own: both sides wear the page's */
+  std::string compareModel;
   bool compareSwap = false;
   bool own = false;               /* the section is in the file */
 };
@@ -157,8 +156,6 @@ inline void take(Settings &s, const neuralown::Lines &lines) {
     else if ((k == "pass2_intensity" || k == "pass3_intensity") && !v.empty()) s.passIntensity[k[4] - '1'] = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
     else if (k == "pass2_preset" || k == "pass3_preset") s.passPreset[k[4] - '1'] = neuralown::presetNamed(v);   /* «first»: -1 */
     else if (k == "compare_model") s.compareModel = v;   /* (2.7.11) */
-    else if (k == "compare_look") s.compareLook = v, s.vsLines.clear();
-    else if (k.size() > 3 && k.compare(0, 3, "vs.") == 0) s.vsLines.push_back({k.substr(3), v});
     else if (k == "compare_swap") s.compareSwap = yes();
   }
 }
@@ -196,7 +193,7 @@ inline Settings parse(const std::string &text, const std::string &section) {
 inline std::string moduleLines(const std::string &text, const std::string &section, const std::string &aside = std::string()) {
   std::string out;
   for (const auto &[k, v] : linesOf(text, section))
-    if (k != "aside") out += k + " = " + v + "\n";   /* that word is the viewer's alone */
+    if (k != "aside" && !neuralcompare::oldLookKey(k)) out += k + " = " + v + "\n";   /* that word is the viewer's alone; (3.0.32) 2.7.11's look is not passed on */
   if (!aside.empty()) out += "aside = " + aside + "\n";
   return out;
 }
@@ -245,7 +242,7 @@ inline int presetOf(const Settings &s) {
 inline void wear(Settings &s, const neuralown::Lines &profile, bool lookOnly = false) {
   Settings worn;
   worn.enabled = s.enabled, worn.own = s.own;
-  worn.compareModel = s.compareModel, worn.compareLook = s.compareLook, worn.vsLines = s.vsLines, worn.compareSwap = s.compareSwap;   /* (2.7.11) the page's */
+  worn.compareModel = s.compareModel, worn.compareSwap = s.compareSwap;   /* (2.7.11) the page's */
   take(worn, profile);
   if (lookOnly) {
     worn.modelResolution = s.modelResolution, worn.history = s.history, worn.farMask = s.farMask, worn.model = s.model, worn.modelInterval = s.modelInterval;
@@ -276,16 +273,14 @@ inline std::string withSection(const std::string &text, const std::string &secti
   put("enabled", s.enabled ? "1" : "0");
   for (const auto &[k, v] : look(s)) put(k, v);   /* `preset` before `intensity`: a preset sets it, and the line after may change it */
   {
-    /* (2.7.11) the line's other side, only where it was ever chosen; a look's `vs.` lines written again whole after its name */
-    bool had[3] = {false, false, false};
-    for (const auto &kv : mine->lines) had[0] = had[0] || kv.first == "compare_model", had[1] = had[1] || kv.first == "compare_look", had[2] = had[2] || kv.first == "compare_swap";
+    /* (2.7.11) the line's other side, only where it was ever chosen. (3.0.32) The look 2.7.11 could put there (`compare_look`, `vs.`
+       lines) is dropped: both sides wear the page's (neural_compare.h) */
+    bool had[2] = {false, false};
+    for (const auto &kv : mine->lines) had[0] = had[0] || kv.first == "compare_model", had[1] = had[1] || kv.first == "compare_swap";
     neuralown::Lines &l = mine->lines;
-    l.erase(std::remove_if(l.begin(), l.end(), [](const auto &kv) { return kv.first.rfind("vs.", 0) == 0; }), l.end());
+    l.erase(std::remove_if(l.begin(), l.end(), [](const auto &kv) { return neuralcompare::oldLookKey(kv.first); }), l.end());
     if (!s.compareModel.empty() || had[0]) put("compare_model", s.compareModel);
-    if (!s.compareLook.empty() || had[1]) put("compare_look", s.compareLook);
-    if (!s.compareLook.empty())
-      for (const auto &[k, v] : s.vsLines) l.push_back({"vs." + k, v});
-    if (s.compareSwap || had[2]) put("compare_swap", s.compareSwap ? "1" : "0");
+    if (s.compareSwap || had[1]) put("compare_swap", s.compareSwap ? "1" : "0");
   }
   std::string out = "# SpatialHub · plugin «neural»: own neural rendering (Efectos › Renderizado neuronal).\n"
                     "# [default] and [appid]: inside a game, read by the layer once a second. [desktop], [video], [viewer] and\n"
