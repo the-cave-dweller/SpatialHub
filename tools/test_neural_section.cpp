@@ -5,6 +5,7 @@
 #include "idioma.h"
 #include "integraciones.h"
 #include "neural_fovea.h"
+
 #include "neural_forge_ctl.h"
 #include "neural_models.h"
 #include "neural_plugin_ctl.h"
@@ -776,6 +777,26 @@ int main() {
                 neuralown::read("").gradeWarmth == 0.0f && apply("efx:nf:own_local_tone:730390", 0, 0.25f, true) &&
                 std::fabs(neuralown::read("730390").tone - 0.5f) < 1e-4f && std::fabs(neuralown::read("").tone - 1.25f) < 1e-4f,
             "written in the game's section, the default one alone");
+      // «Tamaño del área» on a game's page: its «ahorra N %» is that game's, not the general one (the header says the same)
+      {
+        const std::string scope = "app:730390", slider = "efx:nf:fov_scale:" + scope, size = "efx:nf:fov_size:" + scope;
+        if (!has("efx:nf:fov_on:" + scope)) apply("plegar:efx-fovea", 0, 0, true);
+        if (has("efx:nf:fov_on:" + scope) && !row("efx:nf:fov_on:" + scope).valor) apply("efx:nf:fov_on:" + scope, 0, 0, true);
+        check(has(slider) && has(size), "a game's page: the area's size rows");
+        check(apply(size, 2, 0, true) && row(size).elegido == 2, "the game «Intenso»");
+        const Hud::ItemPanel &sl = row(slider);
+        const std::string said = sl.textoFraccion(sl.frac), head = row("plegar:efx-fovea").nota;
+        check(said.size() >= head.size() && said.compare(said.size() - head.size(), head.size(), head) == 0 && said == sl.valorTexto,
+              "the slider's saving is the game's: «" + said + "» ends with «" + head + "»");
+        prefs::efectosDe("*");
+        fill();
+        if (!has("efx:nf:fov_scale:")) apply("plegar:efx-fovea", 0, 0, true);
+        const std::string general = has("efx:nf:fov_scale:") ? row("efx:nf:fov_scale:").textoFraccion(row("efx:nf:fov_scale:").frac) : std::string();
+        check(row("efx:nf:fov_size:").elegido != 2 && !general.empty() && general != said,
+              "the general page keeps its own: «" + general + "», not the game's «" + said + "»");
+        prefs::efectosDe("730390");
+        fill();
+      }
       prefs::efectosDe("*");
       fill();
     }

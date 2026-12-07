@@ -18,6 +18,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -120,6 +121,84 @@ inline bool read(Pose &out, double fresh = 0.5) {
   std::memcpy(out.cm, copy.cm, sizeof out.cm);
   out.lookKind = length >= sizeof(detail::Shared) && copy.more == detail::kMoreMagic ? copy.lookKind : 0;
   if (out.lookKind) out.look[0] = copy.look[0], out.look[1] = copy.look[1], out.panelCm[0] = copy.panelCm[0], out.panelCm[1] = copy.panelCm[1];
+  return true;
+}
+
+/* ---- (3.0.22) which camera the head comes from, for the panel ----
+   Rodolfo: «y la webcam»: the panel says which camera follows the head and, when the monitor's camera does not answer and
+   a webcam stands in for it, says so. Its own small file beside the pose's (/spatialhub-head-source-UID), written once a
+   second by the same writers: the pose's file keeps its size, so no reader of an older version maps past its end */
+struct Source {
+  enum Kind { None = 0, Monitor = 1, Webcam = 2, WebcamStandIn = 3 };
+  int kind = None;
+  std::string camera;          /* what the driver calls it: "HP 320 FHD Webcam: HP 320 FHD W" */
+  std::string why;             /* WebcamStandIn: what the monitor's camera answered */
+  double posesPerSecond = 0.0; /* poses measured a second */
+  double latencyMs = -1.0;     /* from the picture to its pose, the usual one */
+  double at = 0.0;
+  int pid = 0;
+};
+
+namespace detail {
+constexpr uint32_t kSourceMagic = 0x53485331;   /* "SHS1" */
+struct SharedSource {
+  uint32_t magic;
+  uint32_t seq;
+  int32_t pid;
+  int32_t kind;
+  double at;
+  double posesPerSecond;
+  double latencyMs;
+  char camera[96];
+  char why[160];
+};
+inline std::string sourceName() { return name() + "-source"; }
+inline SharedSource *mapSource(bool write) {
+  const int fd = shm_open(sourceName().c_str(), write ? (O_RDWR | O_CREAT) : O_RDONLY, 0600);
+  if (fd < 0) return nullptr;
+  struct stat st {};
+  if (write ? ::ftruncate(fd, sizeof(SharedSource)) != 0 : (::fstat(fd, &st) != 0 || (size_t)st.st_size < sizeof(SharedSource))) {
+    ::close(fd);
+    return nullptr;
+  }
+  void *p = ::mmap(nullptr, sizeof(SharedSource), write ? (PROT_READ | PROT_WRITE) : PROT_READ, MAP_SHARED, fd, 0);
+  ::close(fd);
+  return p == MAP_FAILED ? nullptr : static_cast<SharedSource *>(p);
+}
+}  // namespace detail
+
+inline void publishSource(const Source &src) {
+  static detail::SharedSource *s = detail::mapSource(true);
+  if (!s) return;
+  const uint32_t q = __atomic_load_n(&s->seq, __ATOMIC_RELAXED);
+  __atomic_store_n(&s->seq, q | 1u, __ATOMIC_RELAXED);
+  __atomic_thread_fence(__ATOMIC_RELEASE);
+  s->magic = detail::kSourceMagic, s->pid = (int32_t)::getpid(), s->kind = src.kind, s->at = detail::now();
+  s->posesPerSecond = src.posesPerSecond, s->latencyMs = src.latencyMs;
+  std::snprintf(s->camera, sizeof s->camera, "%s", src.camera.c_str());
+  std::snprintf(s->why, sizeof s->why, "%s", src.why.c_str());
+  __atomic_store_n(&s->seq, (q | 1u) + 1u, __ATOMIC_RELEASE);
+}
+
+/* the camera the head comes from, if said in the last `fresh` seconds by a writer that still lives */
+inline bool readSource(Source &out, double fresh = 3.0) {
+  detail::SharedSource *s = detail::mapSource(false);   /* small and rare: mapped each time, so a new writer's file is seen */
+  if (!s) return false;
+  detail::SharedSource copy{};
+  bool whole = false;
+  for (int k = 0; k < 4 && !whole; k++) {
+    const uint32_t a = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
+    if (a & 1u) continue;
+    std::memcpy(&copy, (const void *)s, sizeof copy);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    whole = __atomic_load_n(&s->seq, __ATOMIC_RELAXED) == a;
+  }
+  ::munmap(s, sizeof(detail::SharedSource));
+  if (!whole || copy.magic != detail::kSourceMagic || detail::now() - copy.at > fresh) return false;
+  if (copy.pid <= 0 || (::kill((pid_t)copy.pid, 0) != 0 && errno == ESRCH)) return false;
+  copy.camera[sizeof copy.camera - 1] = 0, copy.why[sizeof copy.why - 1] = 0;
+  out.kind = copy.kind, out.camera = copy.camera, out.why = copy.why, out.posesPerSecond = copy.posesPerSecond, out.latencyMs = copy.latencyMs;
+  out.at = copy.at, out.pid = copy.pid;
   return true;
 }
 

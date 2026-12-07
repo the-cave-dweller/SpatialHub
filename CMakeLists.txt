@@ -545,6 +545,7 @@ if(WAYLAND_CLIENT_FOUND)
   add_executable(odysseyvk-panel src/panel_main.cpp src/panel_ajustes.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp src/vkui.cpp src/video_previews.cpp src/preferencias.cpp src/monitor.cpp
                  src/integraciones.cpp src/stores.cpp src/accounts.cpp src/json_mini.cpp src/anticheat.cpp src/mako.cpp ${PLAT}/wm.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/service.cpp ${PLAT}/entorno.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp ${PLAT}/compositor_card.cpp ${PLAT_PLATAFORMA} ${PLAT}/atajos.cpp src/pngsave.cpp
                  src/efectos.cpp src/panel.cpp ${PLAT}/gamepad.cpp ${PLAT}/virtual_input.cpp ${PLAT}/kde_corners.cpp
+                 ${PLAT}/camera.cpp   # (3.0.22) the webcams by sysfs, for «Detalle donde miras»
                  ${PROTO_GEN})
   target_sources(odysseyvk-panel PRIVATE ${PLAT}/lockscreen.cpp)
   add_dependencies(odysseyvk-panel fuentes shaders)

@@ -2885,6 +2885,15 @@ T = {
 "Vista general de las ventanas": ("Overview of the windows", "Vue d'ensemble des fenêtres", "Fensterübersicht", "窗口概览", "ウィンドウの概要"),
 "Captura de esta pantalla": ("Screenshot of this screen", "Capture de cet écran", "Bildschirmfoto dieses Bildschirms", "截取此屏幕", "この画面のスクリーンショット"),
 "Reproducir o pausar": ("Play or pause", "Lire ou mettre en pause", "Abspielen oder pausieren", "播放或暂停", "再生または一時停止"),
+"Cámara del monitor": ("Monitor camera", "Caméra du moniteur", "Monitorkamera", "显示器摄像头", "モニターのカメラ"),
+"No responde: la webcam «{}» sigue tu cabeza en su lugar": ("Not responding: the webcam «{}» follows your head instead", "Ne répond pas : la webcam « {} » suit votre tête à sa place", "Antwortet nicht: Die Webcam „{}“ folgt stattdessen deinem Kopf", "无响应：由网络摄像头“{}”代替跟踪你的头部", "応答なし：代わりにウェブカメラ「{}」が頭を追跡します"),
+"{} poses por segundo": ("{} poses a second", "{} poses par seconde", "{} Posen pro Sekunde", "每秒 {} 个姿态", "毎秒 {} ポーズ"),
+"Una webcam": ("A webcam", "Une webcam", "Eine Webcam", "一个网络摄像头", "ウェブカメラ"),
+"La cámara del monitor no responde: la webcam «{}» sigue tu cabeza en su lugar.": ("The monitor's camera is not responding: the webcam «{}» follows your head instead.", "La caméra du moniteur ne répond pas : la webcam « {} » suit votre tête à sa place.", "Die Kamera des Monitors antwortet nicht: Die Webcam „{}“ folgt stattdessen deinem Kopf.", "显示器摄像头无响应：由网络摄像头“{}”代替跟踪你的头部。", "モニターのカメラが応答しません。代わりにウェブカメラ「{}」が頭を追跡します。"),
+"Se abre con un juego en marcha o con una sesión 3D": ("Opens while a game runs or in a 3D session", "S'ouvre pendant un jeu ou dans une session 3D", "Öffnet sich, während ein Spiel läuft oder in einer 3D-Sitzung", "在游戏运行或 3D 会话中打开", "ゲーム実行中または 3D セッション中に開きます"),
+"Webcam": ("Webcam", "Webcam", "Webcam", "网络摄像头", "ウェブカメラ"),
+"La webcam que sigue tu cabeza en esta pantalla. Se guarda para este monitor.": ("The webcam that follows your head on this screen. Kept for this monitor.", "La webcam qui suit votre tête sur cet écran. Enregistrée pour ce moniteur.", "Die Webcam, die auf diesem Bildschirm deinem Kopf folgt. Wird für diesen Monitor gespeichert.", "在此屏幕上跟踪你头部的网络摄像头。为此显示器保存。", "この画面で頭を追跡するウェブカメラ。このモニター用に保存されます。"),
+"No hay ninguna webcam conectada": ("No webcam is connected", "Aucune webcam n'est branchée", "Keine Webcam angeschlossen", "未连接网络摄像头", "ウェブカメラが接続されていません"),
 }
 
 from traducciones_ru import RU

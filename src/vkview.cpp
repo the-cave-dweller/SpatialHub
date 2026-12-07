@@ -1335,6 +1335,11 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     s += std::string("camara_cara = ") + (hs.rastreoCara ? "si" : "no") + "\n";
     s += std::string("camara_nota = ") + (hs.rastreoNota.empty() ? "-" : hs.rastreoNota) + "\n";
     s += std::string("camara_sin_calibrar = ") + (hs.uncalibrated ? "si" : "no") + "\n";
+    /* (3.0.22) a webcam standing in for the monitor's camera: what that one answered («-»: no stand-in) */
+    std::string standIn = hs.rastreoRespaldo;
+    for (char &c : standIn)
+      if (c == '\n') c = ' ';
+    s += std::string("camara_respaldo = ") + (standIn.empty() ? "-" : standIn) + "\n";
     /* whether this session wants the camera, even if it does not have it open right now (it found it busy and is retrying):
        `ctl camera-preview` looks at it to yield it at once, and the settings window to know whether the preview has to get out of
        the way or can go on with the camera free. */
@@ -11750,6 +11755,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       hs.rastreoEstudio = fs.esMonitor;
       hs.rastreoCara = fs.cara;
       hs.rastreoCamara = fs.nombre.empty() ? fs.camera : fs.nombre;
+      hs.rastreoRespaldo = rastreoVivo ? fs.standInFor : std::string();
       hs.uncalibrated = !rastreoVivo && fs.uncalibrated;
 #ifdef HAVE_CAPTURE
       hs.headPosePreview.visible = desktopPreviewOn3D && !opts.no3d && (ui.verProfundidad || ui.compactDepth);
@@ -11996,9 +12002,25 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            panel's size, for the foveated neural rendering (headlook.h) */
         static headlook::Look look;
         double at[2];
-        const int kind = look.point(fs.sample.panelCentimetres, fs.sample.headAnglesValid, fs.sample.yawDegrees, fs.sample.pitchDegrees, at);
         const double panel[2] = {(double)fbW * wv.field().pxPcm, altoCm};
-        headshare::publish(fresco, fs.sample.panelCentimetres, kind, at, panel);
+        /* (3.0.22) a webcam measures from itself, at the screen's top edge: the panel's middle is half its height lower (as
+           `headstream --share` says it). The headshare is always from the panel's middle */
+        double head[3] = {fs.sample.panelCentimetres[0], fs.sample.panelCentimetres[1], fs.sample.panelCentimetres[2]};
+        if (fs.mono) head[1] += 0.5 * altoCm;
+        const int kind = look.point(head, fs.sample.headAnglesValid, fs.sample.yawDegrees, fs.sample.pitchDegrees, at, panel);
+        headshare::publish(fresco, head, kind, at, panel);
+        /* (3.0.22) which camera, for the panel (headshare.h, Source) */
+        static double sourceAt = -1.0;
+        static long long goodBefore = -1;
+        static double rate = 0.0;
+        if (now - sourceAt >= 1.0) {
+          if (goodBefore >= 0 && sourceAt > 0.0) rate = (double)(fs.good - goodBefore) / (now - sourceAt);
+          goodBefore = fs.good, sourceAt = now;
+          headshare::Source src;
+          src.kind = !fs.mono ? headshare::Source::Monitor : fs.standInFor.empty() ? headshare::Source::Webcam : headshare::Source::WebcamStandIn;
+          src.camera = fs.nombre, src.why = fs.standInFor, src.posesPerSecond = rate, src.latencyMs = fs.latencyMs;
+          headshare::publishSource(src);
+        }
       }
 #ifdef HAVE_CAPTURE
       if (gazeProbe && opts.desktop && fresco && fs.sample.gazeValid && now - gazeLoggedAt > 0.18) {

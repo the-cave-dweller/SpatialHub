@@ -820,15 +820,21 @@ static int headShare(int argc, char **argv) {
   TrackFeed feed;
   TrackFeedOptions fo;
   fo.model = fo.set.model = defaultModelPath();
-  fo.webcamOnly = webcam, fo.monitorOnly = !webcam;
+  /* (3.0.22) on the 3D monitor its camera, and a webcam when it does not answer (as the viewer does); `--webcam`: a webcam
+     only, never the monitor's camera. `--dev`: which webcam */
+  fo.webcamOnly = webcam;
+  fo.device = flag(argc, argv, "--dev");
   fo.set.sampleHeadAngles = true;
   headlook::Look look;
+  long long goodBefore = -1;
+  double rateAt = -1.0, rate = 0.0, loggedAt = -1.0;
   /* how long the camera must have been nobody's before this takes it: longer than the hub's state takes to say a new viewer
      (once a second) and than a viewer's restart, so the gap between two viewers never hands it the camera */
   constexpr double kFreeFor = 3.0;
   double lookedAt = -10.0, startedAt = -10.0, freeSince = -1.0;
   bool yield = true;
-  std::fprintf(stderr, "[head-share] the head for the foveated neural rendering, from %s\n", webcam ? "a webcam" : "the monitor's camera");
+  std::fprintf(stderr, "[head-share] the head for the foveated neural rendering, from %s%s\n",
+               webcam ? "a webcam" : "the monitor's camera (a webcam if it does not answer)", fo.device.empty() ? "" : (" " + fo.device).c_str());
   while (!g_headStop) {
     timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -869,8 +875,23 @@ static int headShare(int argc, char **argv) {
       /* a webcam measures from itself, at the screen's top edge: the panel's middle is half its height lower */
       double head[3] = {st.sample.panelCentimetres[0], st.sample.panelCentimetres[1], st.sample.panelCentimetres[2]};
       if (st.mono && panel[1] > 0.0) head[1] += 0.5 * panel[1];
-      const int kind = look.point(head, st.sample.headAnglesValid, st.sample.yawDegrees, st.sample.pitchDegrees, at);
+      const int kind = look.point(head, st.sample.headAnglesValid, st.sample.yawDegrees, st.sample.pitchDegrees, at, panel[0] > 0.0 ? panel : nullptr);
       headshare::publish(fresh, head, kind, at, panel);
+      /* (3.0.22) once a second, which camera and how fast, for the panel; every half minute in the log */
+      if (now - rateAt >= 1.0) {
+        if (goodBefore >= 0 && rateAt > 0.0) rate = (double)(st.good - goodBefore) / (now - rateAt);
+        goodBefore = st.good, rateAt = now;
+        headshare::Source src;
+        src.kind = !st.mono ? headshare::Source::Monitor : st.standInFor.empty() ? headshare::Source::Webcam : headshare::Source::WebcamStandIn;
+        src.camera = st.nombre, src.why = st.standInFor, src.posesPerSecond = rate, src.latencyMs = st.latencyMs;
+        headshare::publishSource(src);
+        if (now - loggedAt >= 30.0) {
+          loggedAt = now;
+          std::fprintf(stderr, "[head-share] %s (%s): %.1f poses a second, %.0f ms from the picture to the pose (worst %.0f)%s%s\n",
+                       st.nombre.c_str(), st.mode.c_str(), rate, st.latencyMs, st.latencyWorstMs, st.standInFor.empty() ? "" : "; standing in for the monitor's camera: ",
+                       st.standInFor.c_str());
+        }
+      }
     }
     ::usleep(16000);
   }
@@ -2788,10 +2809,10 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
        launcher. The 3D monitor's camera where there is one, else the webcam the user allowed (the panel writes `head` only then) */
     /* (2.7.9) the monitor the game goes to, for its own foveation (neural_fovea.h): the one the panel noted when launching it,
        else the monitor chosen for games, else the 3D monitor. SpatialHub's layer reads [default@KEY] and [<appid>@KEY] by it */
-    std::string screenKey;
+    std::string screenKey, connector;
+    std::vector<pantallas::Pantalla> displays;
     if (d.on || d.both) {
-      const std::vector<pantallas::Pantalla> displays = pantallas::lista();
-      std::string connector;
+      displays = pantallas::lista();
       if (const auto target = handover::launchTarget(); target && target.game == appid)
         connector = target.outputIdentity.empty() ? target.output : pantallas::resolveGameDisplay(target.output, target.outputIdentity, displays);
       if (connector.empty()) connector = integ::gameDisplayConnector();
@@ -2822,7 +2843,14 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     /* (3.0.6) «Tu cabeza» only where a camera can follow it, as the hub shows it (foveaCamera: the 3D monitor's own, or a webcam the
        user allowed for this screen). Without one the area follows the motion (neuralfovea::followOf) and no headstream is started:
        before, a stored «Tu cabeza» started one that found no camera */
-    const bool headCamera = pantallas::hay3D(pantallas::lista()) || neuralfovea::readScope("app:" + appid, screenKey).webcam;
+    /* (3.0.22) the game's own screen: on the 3D monitor its camera (a webcam stands in when it does not answer, as in the
+       viewer); on any other screen only the webcam the user allowed there, whose geometry is that screen's */
+    const pantallas::Pantalla *gameScreen = nullptr;
+    for (const pantallas::Pantalla &p : displays)
+      if (!connector.empty() && p.conector == connector) gameScreen = &p;
+    const bool onThe3D = gameScreen ? gameScreen->clase == pantallas::Con3D : pantallas::hay3D(displays.empty() ? pantallas::lista() : displays);
+    const neuralfovea::Settings gameFovea = neuralfovea::readScope("app:" + appid, screenKey);
+    const bool headCamera = onThe3D || gameFovea.webcam;
     if ((d.on || d.both) && neuralfovea::wantsHead(appid, screenKey) && !headCamera)
       std::fprintf(stderr, "[spatialhub] Game %s: «Detalle donde miras» follows the motion: no 3D monitor and no webcam allowed, so no headstream\n",
                    appid.c_str());
@@ -2837,23 +2865,30 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
               for (const auto &[k, v] : sec.lines)
                 if (k == "foveated_panel_cm") panel = v;
       }
-      const bool webcam = !pantallas::hay3D(pantallas::lista());
+      const bool webcam = !onThe3D;
+      float w = 0.0f, h = 0.0f;
+      std::sscanf(panel.c_str(), "%f %f", &w, &h);
+      if (!(w > 0.0f && h > 0.0f) && gameScreen) {   /* (3.0.22) never set: the screen's own size, as the panel shows it */
+        const double pitch = gameScreen->edidPitch > 0.0 ? gameScreen->edidPitch : gameScreen->row ? gameScreen->row->pxPcm : 0.0;
+        w = (float)(pitch * gameScreen->ancho), h = (float)(pitch * gameScreen->alto);
+      }
+      /* (3.0.22) the webcam chosen for this screen (Avanzado › «Webcam»), else the first one */
+      const std::string device = webcam ? Camera::webcamByName(gameFovea.webcamName) : std::string();
       const pid_t head = ::fork();
       if (head == 0) {
         const std::string self = rutaProgramaPrincipal();
-        float w = 0.0f, h = 0.0f;
-        std::sscanf(panel.c_str(), "%f %f", &w, &h);
         const std::string ws = std::to_string(w), hs = std::to_string(h);
         const int null = ::open("/dev/null", O_RDWR);
         if (null >= 0) ::dup2(null, 0), ::dup2(null, 1);
         std::vector<const char *> args = {self.c_str(), "headstream", "--share", "--panel-cm", ws.c_str(), hs.c_str()};
         if (webcam) args.push_back("--webcam");
+        if (!device.empty()) args.push_back("--dev"), args.push_back(device.c_str());
         args.push_back(nullptr);
         ::execv(self.c_str(), (char *const *)args.data());
         ::_exit(127);
       }
       std::fprintf(stderr, "[spatialhub] Game %s: «Detalle donde miras» follows the head: headstream --share (%s) measures it while no viewer does\n",
-                   appid.c_str(), webcam ? "a webcam" : "the monitor's camera");
+                   appid.c_str(), webcam ? (device.empty() ? "a webcam" : device.c_str()) : "the monitor's camera, a webcam if it does not answer");
     } else if (own.chosen && !(d.on || d.both)) {
       std::fprintf(stderr, "[spatialhub] Game %s: SpatialHub's own neural rendering is chosen but does not go in: %s\n", appid.c_str(),
                    own.anticheat ? "the game has an anticheat" : library.empty() ? "its plugin is not installed" : "SpatialHub's layer is off for this game");

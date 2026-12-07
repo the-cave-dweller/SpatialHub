@@ -6646,7 +6646,8 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       }
       case ItemPanel::Deslizador: {
-        const float cy = y + h * 0.5f, valueRoom = 70.0f, labelGap = 18.0f;
+        /* (3.0.22) the value's room is as wide as its text: «100 % · ahorra 22 %» ran over the track's end with a fixed 70 */
+        const float cy = y + h * 0.5f, valueRoom = std::max(70.0f, std::ceil(textWidth(it.valorTexto, 13.5f)) + 16.0f), labelGap = 18.0f;
         float anchoPista = 220.0f;
         if (st_.vistaFondos && st_.pestana == 6) {
           const float labelRoom = std::ceil(textWidth(it.rotulo, 15.0f));
