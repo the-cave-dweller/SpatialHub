@@ -249,7 +249,7 @@ Hecho sobre el trabajo de [macdissey-3d](https://github.com/Fulviuus/macdissey-3
 el [Blur Busters CRT Beam Simulator](https://github.com/blurbusters/crt-beam-simulator) según lo adaptó
 [ShaderBeam](https://github.com/mausimus/ShaderBeam), y el aspecto y la letra de
 [vkDaedalus](https://github.com/Daaboulex/vkDaedalus) ([Barlow](https://github.com/jpt/barlow), SIL OFL 1.1).
-La lista entera está en la [referencia](docs/REFERENCIA.md#créditos). Licencia CC BY-NC-SA 4.0: se puede usar, compartir y cambiar dando el crédito, sin fines comerciales, y lo que salga de él, con la misma licencia ([LICENSES](LICENSES/README)).
+La lista entera está en la [referencia](docs/REFERENCIA.md#créditos). Licencia: [PolyForm Noncommercial 1.0.0](LICENSE): libre para cualquier uso no comercial; el autor se reserva el uso comercial, y para eso se le pide permiso. Las versiones anteriores conservan la licencia con la que se publicaron ([LICENSES](LICENSES/README)).
 
 Si SpatialHub te sirve y te nace dar las gracias, un café se agradece en
 [paypal.me/thecavedweller](https://paypal.me/thecavedweller). Es del todo opcional: el programa es el mismo para todos.

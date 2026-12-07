@@ -2,7 +2,7 @@
 
    Rodolfo, after the stores read from Heroic, Lutris and Faugus: «no tengo heroic ni otras tiendas instaladas», pointing at
    Heronite, which already does it; «si lo haces que sea de la forma mas eficiente que puedas, incluso si quieres usar c++ o
-   rust». Heronite is GPL-3.0 and SpatialHub CC BY-NC-SA: nothing of its code is here, only the same approach, which is also
+   rust». Heronite is GPL-3.0 and SpatialHub under a noncommercial license: nothing of its code is here, only the same approach, which is also
    Heroic's: the stores' own open tools, run as separate programs, keep the session and will install the games
    (legendary for Epic, gogdl for GOG, nile for Amazon; they come inside Heroic's package, or in the PATH). What they lack is
    done here: GOG's library through its web API with the token gogdl keeps, and every cover.

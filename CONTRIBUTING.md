@@ -128,3 +128,9 @@ the stable latest release is a separate maintainer approval. Native installation
 the assets of that versioned release with the distribution's package manager.
 
 Run the offline fixtures with `python3 tools/tests/test_native_release.py -v`.
+
+## License
+
+SpatialHub is under the [PolyForm Noncommercial License 1.0.0](LICENSE) (from 3.0.30; earlier versions keep the license they
+were published with, see [LICENSES/README](LICENSES/README)). A contribution is given under that
+license. Third-party code keeps its own license and notice.

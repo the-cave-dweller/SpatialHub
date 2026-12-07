@@ -1,15 +1,15 @@
 OdysseyVK / SpatialHub
 Copyright (C) 2026 the-cave-dweller
 
-From version 1.98 on, under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International license
-(CC BY-NC-SA 4.0; its text is ../LICENSE). Anybody may use it, share it and change it, as long as:
-- they give credit: the name of its author and a link to it (https://github.com/the-cave-dweller/SpatialHub);
-- it is not for commercial purposes: it cannot be sold, nor be part of something that is sold or charged for;
-- whatever they share that comes from it goes under this same license.
-For a use that the license does not allow, ask its author. Its author may take voluntary donations from whoever wants to
-help: that is not selling it, and the license is the same for everybody.
+From version 3.0.30 on, under the PolyForm Noncommercial License 1.0.0 (SPDX: PolyForm-Noncommercial-1.0.0; its text is
+../LICENSE, from https://polyformproject.org/licenses/noncommercial/1.0.0). Anybody may use it, share it and change it for
+any noncommercial purpose, keeping the licence's text or URL and the "Required Notice:" line of ../LICENSE with every copy.
+The author keeps all rights, including commercial use. For any other use, ask the author (https://github.com/the-cave-dweller).
+The author may take voluntary donations from whoever wants to help: that is not selling it, and the licence is the same for
+everybody.
 
-The versions published before 1.98 were under the MIT license and stay so for whoever has them.
+The versions published before this one stay under the licence they were published with, for whoever has them: CC BY-NC-SA 4.0
+from 1.98 to 3.0.28, and MIT before 1.98.
 
 What comes from others keeps its license and its notice, which are kept here and next to it:
 - The work this one began from, under MIT, and the contributions received under MIT: MIT-origins.txt.

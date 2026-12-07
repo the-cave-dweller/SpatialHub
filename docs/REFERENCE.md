@@ -47,7 +47,7 @@ What you get:
 - **Ultrawide**: Games always in sight in one half of the hub (since 1.89).
 - **A 3D and depth runtime**: how SpatialHub is described now, built into the desktop, the launchers and the tools.
 - Also: screen savers and the system's or a video as wallpaper, a cleaner ShaderHub pill, frame generation from the right edge, the
-  license is CC BY-NC-SA 4.0.
+  license is PolyForm Noncommercial 1.0.0.
 
 ## New in 1.89
 
