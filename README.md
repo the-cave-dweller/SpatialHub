@@ -32,6 +32,11 @@ runs the network before DLSS inside the game and on the finished frame in the vi
 **Compare with** puts two models side by side on the line, and every **pass** says whether it covers the area or the
 whole picture.
 
+**🔀 Neural rendering on your second card.** With two graphics cards, Settings › Offload sends the network to the
+other one. The round trip carries only what the network needs, and *Automatic* picks it when it pays: Raji went from
+47.8 to 67.6 fps (80.3 without the model). The PCIe link matters, and Offload says what crosses at today's link and at
+x8 and warns about x4.
+
 **📥 The DLSS model from your Downloads.** Leave your own `nvngx_dlssnr.dll` in Downloads: on the next start the plugin
 extracts the model by itself and tells you that you can delete the file. No Neural Forge needed.
 
@@ -192,7 +197,7 @@ Then restart the service: `systemctl --user restart odysseyvk-serve`. `spatialhu
   with «The workshop is now a separate package» and an **Install** button (your package manager asks for the
   password), or run `spatialhub plugin install-workshop`. From 3.0 on, the updater brings it along when you have it.
 - The plugin picker opens once on the first start; **Not now** closes it for good.
-- An installed SpatialHub Neural 0.2.0 keeps working in games; update it to 0.5.0 for the viewer pass, faces,
+- An installed SpatialHub Neural 0.2.0 keeps working in games; update it to 0.5.1 for the viewer pass, faces,
   comparing models and the DLL from Downloads.
 
 ### Uninstall
