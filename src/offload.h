@@ -197,7 +197,9 @@ inline std::string drawingCard(const std::vector<Card> &cards, const std::string
 /* ---- what was chosen, a line per monitor: «SAM-7861-305a4634 beam=no weft=si» ---- */
 struct Choice {
   bool beam = false, weft = false;
-  bool operator==(const Choice &o) const { return beam == o.beam && weft == o.weft; }
+  /* (3.0) our neural rendering's card (neural_offload.h): auto · game · roundtrip · second, «auto» when the line says nothing */
+  std::string neural = "auto";
+  bool operator==(const Choice &o) const { return beam == o.beam && weft == o.weft && neural == o.neural; }
   bool operator!=(const Choice &o) const { return !(*this == o); }
 };
 inline std::string path() { return rutaConfigOdyssey("offload"); }
@@ -213,6 +215,7 @@ inline std::map<std::string, Choice> told() {
     while (in >> word) {
       if (word == "beam=si") c.beam = true;
       else if (word == "weft=si") c.weft = true;
+      else if (word.rfind("neural=", 0) == 0) c.neural = word.substr(7);
     }
     out[key] = c;
   }
@@ -233,9 +236,11 @@ inline bool tell(const std::string &key, const Choice &choice) {
   {
     std::ofstream f(fresh, std::ios::trunc);
     f << "# Offload (Ajustes): what the viewer does on the card opposite to the one that draws, for each monitor.\n"
-         "# beam: the viewer whole (the weave and ShaderBeam) there · weft: Weft's analysis there. si | no\n";
+         "# beam: the viewer whole (the weave and ShaderBeam) there · weft: Weft's analysis there. si | no\n"
+         "# neural: which card runs SpatialHub's own neural rendering. auto | game | roundtrip | second\n";
     for (const auto &one : all)
-      f << one.first << " beam=" << (one.second.beam ? "si" : "no") << " weft=" << (one.second.weft ? "si" : "no") << "\n";
+      f << one.first << " beam=" << (one.second.beam ? "si" : "no") << " weft=" << (one.second.weft ? "si" : "no")
+        << (one.second.neural == "auto" || one.second.neural.empty() ? std::string() : " neural=" + one.second.neural) << "\n";
     f.flush();
     if (!f) return false;
   }

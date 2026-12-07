@@ -815,6 +815,15 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
        without gamescope's WSI layer) and the limit that counts is the layer's (ODYSSEYVK_FPS, below). One written by hand
        is removed */
     if (const std::string go = sinLimiteDeGamescope(val("gs_otros")); !go.empty()) partes.push_back(go), r.gsOther = go;
+    /* (3.0) a game drawn on a card that is not the monitor's («Tarjeta de render»): gamescope on that same card. The game's
+       swapchain images are made on the game's card and gamescope composites from them; two NVIDIA cards cannot import each
+       other's memory (MEASURED on 6 Dec 2026, the plugin's tests/offload_bench: the RTX 5080 refuses a dma-buf of the RTX
+       4090's own memory), so gamescope on the monitor's card would add a copy through the computer's memory per frame of the
+       GAME, on top of the one its own window makes to the monitor's card. On the game's card only that one is left, once */
+    if (const std::string pj = renderCard(a); !pj.empty() && pj != pciJuego())
+      for (const TarjetaJuego &tj : tarjetasParaJuego())
+        if (tj.pci == pj && !tj.ids.empty() && val("gs_otros").find("--prefer-vk-device") == std::string::npos)
+          partes.insert(partes.end(), {"--prefer-vk-device", tj.ids});
   }
   std::vector<std::string> &vars = r.vars;
   if (ataMako) vars.push_back("ODYSSEYVK_RENDER=" + val("render"));
@@ -1062,6 +1071,7 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
         if (std::atoi(t[i + 1].value.c_str()) >= 10) a["fps"] = std::to_string(std::atoi(t[i + 1].value.c_str()));
         i++;
       }
+      else if (x == "--prefer-vk-device" && i + 1 < c && t[i + 1].value != "--") i++;   /* (3.0) from «Tarjeta de render»: written again */
       else if (x == "-U") filtro = "fsr";   /* those from before -F */
       else if (x == "-Y") filtro = "nis";
       else otros.push_back(crudoDe(t[i]));
