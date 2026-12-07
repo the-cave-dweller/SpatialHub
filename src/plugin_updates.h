@@ -8,7 +8,8 @@
        updater's rules (version_compare.h). Only these are ever installed by SpatialHub;
      - a third-party tool the catalogue only detects (gamescope, lsfg-vk, vkBasalt, MAKO…), when its installed version can be read
        (the distribution package that owns its file, or its `--version`) and its project publishes versions: «hay versión nueva»
-       with its developer's link, and the package manager when the distribution installed it. Never installed by SpatialHub.
+       with its developer's link, and the package manager when the distribution installed it. (3.0.20) Never installed alone:
+       only «Actualizar» updates it, the way it came (updateTool; MAKO Renderer from its official release or the AUR).
    At most once a day (the service, `spatialhub plugin updates --auto`), and when the panel opens (at most once an hour, so
    GitHub's limit of 60 looks an hour is never reached). Never without a default route or with SPATIALHUB_OFFLINE=1, and never
    for a plugin set to «No buscar». The look is a separate process: never in a game's or the viewer's path.
@@ -47,7 +48,10 @@
 #include <cerrno>
 #include <cstdio>
 #include <ctime>
+#include <chrono>
+#include <functional>
 #include <set>
+#include <thread>
 
 #include "json_mini.h"
 #include "plugin_catalog.h"
@@ -147,6 +151,10 @@ struct State {
   std::string result;         /* the last «Actualizar» of a package: ok · cancelled · failed · no-pkexec · foreign · repo-behind */
   std::string resultDetail;   /* English, for the log; the panel words it from `result` */
   long resultAt = 0;
+  /* (3.0.20) a tool's «Actualizar» running now (updateTool): its process, and where it is: «waiting-game» (a game holds the tool's
+     layer), «terminal» (the AUR helper in a terminal window), «download», «install» */
+  long jobPid = 0;
+  std::string jobStep;
 };
 inline std::string statePath(const std::string &id) { return plugins::stateDir(id) + "/update.conf"; }
 inline State readState(const std::string &id) {
@@ -181,6 +189,8 @@ inline State readState(const std::string &id) {
     else if (k == "result") s.result = v;
     else if (k == "result_detail") s.resultDetail = v;
     else if (k == "result_at") s.resultAt = std::atol(v.c_str());
+    else if (k == "job_pid") s.jobPid = std::atol(v.c_str());
+    else if (k == "job_step") s.jobStep = v;
   }
   return s;
 }
@@ -204,6 +214,8 @@ inline bool writeState(const std::string &id, const State &s) {
     if (s.applyingAt) f << "applying_at = " << s.applyingAt << "\n";
     kv("pkg_source", s.pkgSource), kv("repo_version", s.repoVersion), kv("result", s.result), kv("result_detail", s.resultDetail);
     if (s.resultAt) f << "result_at = " << s.resultAt << "\n";
+    if (s.jobPid) f << "job_pid = " << s.jobPid << "\n";
+    kv("job_step", s.jobStep);
     if (!f) return false;
   }
   return ::rename(tmp.c_str(), path.c_str()) == 0;
@@ -219,7 +231,19 @@ struct Source {
   std::string tagPrefix = "v";
   bool installable = false;    /* in the user's folder: SpatialHub can install its release */
   bool ours = false;           /* releases/latest (as its install.sh); a third party's newest of its release list */
+  /* (3.0.20) published by SpatialHub's own GitHub account (the neural plugin). Rodolfo: «esas que no se autoapliquen, que solo
+     avisen»: only these are installed by «Aplicar solas»; anything else (MAKO, gamescope, lsfg-vk, vkBasalt, Neural Forge, a third
+     party's plugin in the user's folder) only says it has a new version, and goes in when the user presses «Actualizar» */
+  bool own = false;
 };
+/* SpatialHub's own GitHub accounts (SPATIALHUB_OWN_REPO_OWNERS, separated by spaces, says others: tests) */
+inline bool ownRepo(const std::string &repo) {
+  const size_t slash = repo.find('/');
+  if (slash == std::string::npos) return false;
+  for (const std::string &o : plugins::words(plugins::envOr("SPATIALHUB_OWN_REPO_OWNERS", "the-cave-dweller")))
+    if (repo.compare(0, slash, o) == 0 && o.size() == slash) return true;
+  return false;
+}
 /* «owner/repo» out of «owner/repo», «github:owner/repo» or a github.com address */
 inline std::string githubRepo(std::string s) {
   s = plugins::trim(s);
@@ -246,6 +270,7 @@ inline Source sourceOf(const plugins::Item &it) {
     if (const auto p = m.other.find("tag_prefix"); p != m.other.end()) s.tagPrefix = p->second;
     if (s.repo.empty()) s.repo = it.entry.releaseRepo, s.tagPrefix = it.entry.tagPrefix;
     s.installable = !s.repo.empty(), s.ours = true;   /* a plugin in our format: its latest release, as install.sh does */
+    s.own = ownRepo(s.repo);
     return s;
   }
   if ((it.state == plugins::State::Detected || it.state == plugins::State::InstalledSystem) && !it.entry.releaseRepo.empty())
@@ -337,15 +362,35 @@ inline std::string packageUpgradeCommand(const std::string &distro, const std::s
   if (distro.rfind("opensuse", 0) == 0) return std::string("pkexec zypper ") + (shown ? "" : "--non-interactive ") + "update " + q;
   return {};
 }
-/* a package from the AUR is built by the user's helper, as the user (never through pkexec): its command, or "" when none is there */
+/* (3.0.20) the tests' guard: with SPATIALHUB_TEST_STANDINS=DIR only programs inside DIR may be run for an update (the AUR
+   helper, the terminal, pkexec); a real one found on PATH is refused, said in the log, and the update fails instead. A test that
+   forgot a stand-in can then never reach the user's real yay, Konsole or pkexec */
+inline bool standInAllowed(const std::string &path) {
+  const std::string dir = plugins::envOr("SPATIALHUB_TEST_STANDINS", "");
+  if (dir.empty()) return true;
+  if (path.rfind(dir + "/", 0) == 0) return true;
+  std::fprintf(stderr, "[plugins] test guard: refused to run %s (not a stand-in in %s)\n", path.c_str(), dir.c_str());
+  return false;
+}
+/* a program for an update: its path on PATH (or the path given), "" when missing or refused by the tests' guard */
+inline std::string runnable(const std::string &program) {
+  const std::string p = program.find('/') != std::string::npos ? (::access(program.c_str(), X_OK) == 0 ? program : std::string()) : pathOf(program);
+  return !p.empty() && standInAllowed(p) ? p : std::string();
+}
+/* a package from the AUR is built by the user's helper, as the user (never through pkexec): its command, or "" when none is there.
+   (3.0.20) SPATIALHUB_AUR_HELPER names the helper (a name or a path) instead of looking for paru, yay, pikaur, trizen */
 inline std::string aurCommand(const std::string &name) {
+  if (const std::string own = plugins::envOr("SPATIALHUB_AUR_HELPER", ""); !own.empty())
+    return runnable(own).empty() ? std::string() : own + " -S " + name;
   for (const char *helper : {"paru", "yay", "pikaur", "trizen"})
-    if (!pathOf(helper).empty()) return std::string(helper) + " -S " + name;
+    if (!pathOf(helper).empty()) return runnable(helper).empty() ? std::string() : std::string(helper) + " -S " + name;
   return {};
 }
 inline std::string aurPage(const std::string &name) { return "https://aur.archlinux.org/packages/" + name; }
 
+inline Found makoFound();
 inline Found installedVersionOf(const plugins::Entry &e) {
+  if (e.id == "mako") return makoFound();   /* (3.0.20) its per-user install has no package (makoInstall) */
   Found f;
   std::vector<std::string> files;
   for (const std::string &v : e.detect.layerEnv)
@@ -528,9 +573,12 @@ inline bool stage(const std::string &id, const Release &r, const std::string &ho
 
 /* ---------------------------------------------------------------- is it in use? */
 /* the pid and «comm (pid)» of every process that maps a file of `dir` (a game with its layer, the viewer with viewer.so) */
-inline std::vector<std::pair<long, std::string>> processesUsing(const std::string &dir) {
+inline std::vector<std::pair<long, std::string>> processesMapping(const std::string &needle);
+inline std::vector<std::pair<long, std::string>> processesUsing(const std::string &dir) { return processesMapping(dir + "/"); }
+/* (3.0.20) the processes that map a file whose path holds `needle` (MAKO's layer: «/libmako-render», wherever the Steam runtime's
+   container shows it) */
+inline std::vector<std::pair<long, std::string>> processesMapping(const std::string &needle) {
   std::vector<std::pair<long, std::string>> who;
-  const std::string needle = dir + "/";
   DIR *d = ::opendir("/proc");
   if (!d) return who;
   while (dirent *e = ::readdir(d)) {
@@ -755,7 +803,7 @@ inline std::vector<Report> run(const std::vector<plugins::Item> &items, const Op
       st.status = "current", st.staged.clear();   /* installed by other means since (its install.sh) */
     }
     /* installing it */
-    const bool wanted = explicitApply || (o.autoApply && (st.pending || (rp.mode == Mode::Auto && st.latest != st.skip)));
+    const bool wanted = explicitApply || (o.autoApply && (st.pending || (rp.mode == Mode::Auto && rp.source.own && st.latest != st.skip)));
     if (rp.source.installable && offered(st) && wanted) {
       /* what it needs is looked at again: this SpatialHub may be another one than when it was fetched */
       Package p;
@@ -795,8 +843,8 @@ inline std::vector<Report> run(const std::vector<plugins::Item> &items, const Op
 }
 /* ---------------------------------------------------------------- (3.0.2) installing what waits, when nothing uses it */
 /* an update fetched and checked that may go in without asking: «Aplicar solas», or asked for with `plugin update` while in use */
-inline bool due(const State &st, Mode mode) {
-  return offered(st) && !st.staged.empty() && (st.pending || (mode == Mode::Auto && st.latest != st.skip));
+inline bool due(const State &st, Mode mode, bool own = true) {
+  return offered(st) && !st.staged.empty() && (st.pending || (mode == Mode::Auto && own && st.latest != st.skip));
 }
 /* the plugins in the user's folder with an update due, with `inst` holding what their items point into */
 inline std::vector<plugins::Item> withDue(std::vector<plugins::Installed> *inst) {
@@ -804,7 +852,7 @@ inline std::vector<plugins::Item> withDue(std::vector<plugins::Installed> *inst)
   const auto chosen = plugins::choices();
   std::vector<plugins::Item> out;
   for (const plugins::Item &it : plugins::catalogue(*inst, plugins::Facts{}, chosen))
-    if (sourceOf(it).installable && due(readState(it.entry.id), modeFor(chosen, it.entry.id))) out.push_back(it);
+    if (const Source src = sourceOf(it); src.installable && due(readState(it.entry.id), modeFor(chosen, it.entry.id), src.own)) out.push_back(it);
   return out;
 }
 /* installs every update that is due and free, without asking GitHub: the service calls it right before it starts the viewer and
@@ -864,6 +912,7 @@ inline int upgradePackage(const plugins::Item &it, const std::string &distro, lo
   const std::string cmd = packageUpgradeCommand(distro, name);
   if (cmd.empty()) return done("failed", "no known package manager for this distribution", 1);
   if (pathOf("pkexec").empty()) return done("no-pkexec", "pkexec is not installed", 6);
+  if (runnable("pkexec").empty()) return done("failed", "pkexec refused by the tests' guard", 1);
   std::printf("[plugins] %s: %s\n", it.entry.id.c_str(), cmd.c_str());
   std::fflush(stdout);
   const int status = std::system(cmd.c_str());
@@ -931,6 +980,412 @@ inline void markDue(const std::vector<std::string> &ids, long applyingAt, const 
     st.applyingAt = applyingAt, st.waitsFor = waitsFor;
     writeState(id, st);
   }
+}
+
+/* ---------------------------------------------------------------- (3.0.20) «Actualizar» on a tool SpatialHub does not install */
+/* Rodolfo: «que haya un actualizador de MAKO que baje la última versión si el user ya lo tiene, y que la busque». MAKO Renderer
+   (eugeniosegala/MAKO, GPL-3.0-or-later; its MAKO FG model is CC BY-NC 4.0 and ships inside the same official archive) reaches a
+   machine in one of these ways, and each is updated the way it came:
+     - «aur»: a package from the AUR (Arch User Repository), `mako-render` (+ `lib32-mako-render`). Built from source by the user's
+       helper (paru, yay…), as the user: SpatialHub opens a terminal window running «yay -S mako-render» and nothing else, so the
+       PKGBUILD review, the build and the password happen there, answered by the user (never --noconfirm, never sudo by SpatialHub).
+       It waits for that window's command to end and reads the version back. Any other tool from the AUR (lsfg-vk…) goes the same way;
+     - «official-pkg»: the official Arch package from MAKO's release (`mako-renderer-bin-X-1-x86_64.pkg.tar.zst`, which `spatialhub
+       mako install-layer` installs): downloaded from MAKO's own GitHub release, checked against the SHA-256 GitHub gives for the
+       asset, and installed with `pkexec pacman -U` (polkit asks for the password);
+     - «standalone»: the official per-user install (`MAKO-Renderer-vX-linux.tar.xz`, «Install MAKO Renderer», in ~/.local, no root):
+       downloaded and checked the same way, unpacked in SpatialHub's cache and its own installer run again («Run the installer
+       again to update», MAKO's README), which stages every file, checks it against the archive's manifest and swaps them in with
+       backups it restores on failure;
+     - «repo»: a distribution package from its repositories: its package manager through pkexec (upgradePackage, 3.0.8);
+     - «decky»: installed by MAKO Decky, which updates it itself: nothing is done here.
+   SpatialHub only fetches MAKO's official release from MAKO's own GitHub for the user who asked; nothing of MAKO is hosted by
+   SpatialHub. For «official-pkg» and «standalone» the version replaced is kept (its official release, fetched and checked the same
+   way) in plugin-previous/mako for «Volver a la anterior». While a game holds MAKO's layer the update waits for it to close
+   («Se actualizará al cerrar el juego», or «Cerrar y aplicar» closes it). Never started by «Aplicar solas»: only by «Actualizar» */
+
+/* MAKO's own per-user install: its prefix (the installer's MAKO_INSTALL_PREFIX) and what its active-renderer.json says */
+inline std::string makoPrefix() { return plugins::envOr("MAKO_INSTALL_PREFIX", plugins::home() + "/.local"); }
+struct MakoActive {
+  std::string owner, version;   /* «standalone» or «decky»; "" none */
+};
+inline MakoActive makoActive() {
+  MakoActive a;
+  std::string t;
+  json::Value doc;
+  if (plugins::readText(makoPrefix() + "/share/mako-render/active-renderer.json", &t) && json::parse(t, doc) && doc.isObject())
+    a.owner = doc.text("owner"), a.version = doc.text("version");
+  return a;
+}
+inline Found makoFound() {
+  /* the user's own install, when its layer is where the Vulkan loader looks first */
+  const MakoActive a = makoActive();
+  if (!a.version.empty() && ::access((makoPrefix() + "/share/vulkan/implicit_layer.d/VkLayer_MAKO_render.json").c_str(), F_OK) == 0)
+    return {versioncmp::upstreamOf(a.version), a.owner == "standalone" ? "mako:standalone" : "mako:decky"};
+  const std::string layer = layerFileWithEnv("ENABLE_MAKO");
+  std::string name, version;
+  if (!layer.empty() && packageOwner(layer, &name, &version)) return {version, "package:" + name};
+  return {};
+}
+/* how a tool with a newer version is updated, from what the look left: aur · official-pkg · standalone · repo · decky · "" (it
+   came from somewhere SpatialHub cannot update: the developer's link) */
+inline std::string toolKind(const State &st) {
+  if (st.via == "mako:standalone") return "standalone";
+  if (st.via == "mako:decky") return "decky";
+  if (st.via.rfind("package:", 0) != 0) return {};
+  if (st.pkgSource != "foreign") return "repo";   /* its repositories, or unknown: the package manager says */
+  return st.via == "package:mako-renderer-bin" ? "official-pkg" : "aur";
+}
+/* the files whose mapping says a game uses the tool now ("" none looked at) */
+inline std::string toolLayerNeedle(const std::string &id) { return id == "mako" ? "/libmako-render" : std::string(); }
+inline std::string previousToolFile(const std::string &id) { return previousDir(id) + "/kept.conf"; }
+/* the version of a tool kept for «Volver a la anterior», "" none */
+inline std::string previousToolVersion(const std::string &id) {
+  std::string t;
+  if (!plugins::readText(previousToolFile(id), &t)) return {};
+  std::istringstream in(t);
+  for (std::string line; std::getline(in, line);)
+    if (line.rfind("version = ", 0) == 0) return plugins::trim(line.substr(10));
+  return {};
+}
+inline std::string previousToolKind(const std::string &id) {
+  std::string t;
+  if (!plugins::readText(previousToolFile(id), &t)) return {};
+  const size_t at = t.find("kind = ");
+  return at == std::string::npos ? std::string() : plugins::trim(t.substr(at + 7, t.find('\n', at) - at - 7));
+}
+
+/* one asset of a release named by its tag, with the SHA-256 GitHub gives for it: `pick` says which */
+inline bool releaseAsset(const std::string &repo, const std::string &tag, const std::function<bool(const std::string &)> &pick, Release *r,
+                         std::string *err) {
+  std::string text;
+  json::Value list;
+  const std::string url = apiBase() + "/" + repo + "/releases" + (localBase() ? "" : "?per_page=100");
+  if (capture(curl() + " " + quote(url), &text) != 0 || !json::parse(text, list) || !list.isArray()) return *err = "could not read the releases", false;
+  const json::Value *rel = nullptr;
+  for (const json::Value &x : list.items)
+    if (x.text("tag_name") == tag && !x.flag("draft")) rel = &x;
+  if (!rel) return *err = "no release " + tag, false;
+  const json::Value *assets = rel->get("assets");
+  r->tag = tag;
+  if (assets && assets->isArray())
+    for (const json::Value &a : assets->items)
+      if (pick(a.text("name"))) {
+        r->asset = a.text("name"), r->url = a.text("browser_download_url"), r->digest = a.text("digest");
+        break;
+      }
+  for (const json::Value &a : (assets && assets->isArray() ? assets->items : std::vector<json::Value>{}))
+    if (!r->asset.empty() && a.text("name") == r->asset + ".sha256") r->sumUrl = a.text("browser_download_url");
+  if (r->asset.empty() || r->asset.find('/') != std::string::npos) return *err = "release " + tag + " has no such package", false;
+  if (!sameKind(r->url) || (!r->sumUrl.empty() && !sameKind(r->sumUrl))) return *err = "release " + tag + " points somewhere else", false;
+  return true;
+}
+/* downloads `r` into `dir` and checks it against its SHA-256 (none or a mismatch: removed, false). The file's path in `file` */
+inline bool fetchChecked(const Release &r, const std::string &dir, std::string *file, std::string *err) {
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  *file = dir + "/" + r.asset;
+  std::string out, want;
+  if (capture(curl() + " --max-time 600 -o " + quote(*file) + " " + quote(r.url), &out) != 0) return *err = "download failed: " + r.url, false;
+  if (r.digest.rfind("sha256:", 0) == 0) want = r.digest.substr(7);
+  else if (!r.sumUrl.empty() && capture(curl() + " " + quote(r.sumUrl), &out) == 0) want = out.substr(0, out.find_first_of(" \t\n"));
+  if (!isHex(want, 64)) return std::filesystem::remove(*file, ec), *err = "the release has no SHA-256 to check it against", false;
+  if (capture("sha256sum -- " + quote(*file), &out) != 0 || out.substr(0, 64) != want)
+    return std::filesystem::remove(*file, ec), *err = "the download does not match its SHA-256", false;
+  return true;
+}
+/* unpacks a checked archive into `into` (nothing outside it: no absolute names, no «..») */
+inline bool unpackSafe(const std::string &file, const std::string &into, std::string *err) {
+  std::string out;
+  if (capture("tar -tf " + quote(file), &out) != 0) return *err = "cannot list " + file, false;
+  std::istringstream in(out);
+  for (std::string n; std::getline(in, n);)
+    if (n.empty() || n[0] == '/' || n == ".." || n.rfind("../", 0) == 0 || n.find("/../") != std::string::npos ||
+        (n.size() >= 3 && n.compare(n.size() - 3, 3, "/..") == 0))
+      return *err = "unsafe name in the archive: " + n, false;
+  std::error_code ec;
+  std::filesystem::remove_all(into, ec);
+  std::filesystem::create_directories(into, ec);
+  if (capture("tar -xf " + quote(file) + " -C " + quote(into) + " --no-same-owner --no-same-permissions", &out) != 0)
+    return *err = "cannot unpack " + file, false;
+  return true;
+}
+
+/* MAKO's official assets of version `v`: the Arch package, or the per-user archive */
+inline std::function<bool(const std::string &)> makoAssetPick(const std::string &kind, const std::string &v) {
+  if (kind == "official-pkg")
+    return [v](const std::string &n) {
+      const std::string end = "-x86_64.pkg.tar.zst";
+      return n.rfind("mako-renderer-bin-" + v + "-", 0) == 0 && n.size() > end.size() && n.compare(n.size() - end.size(), end.size(), end) == 0;
+    };
+  return [v](const std::string &n) { return n == "MAKO-Renderer-v" + v + "-linux.tar.xz"; };
+}
+/* MAKO's official release `v` for `kind`, fetched and checked into `dir`; for the per-user archive, unpacked there too and its
+   installer's folder in `ready` */
+inline bool fetchMako(const std::string &repo, const std::string &tagPrefix, const std::string &kind, const std::string &v, const std::string &dir,
+                      std::string *ready, std::string *err) {
+  Release r;
+  if (!releaseAsset(repo, tagPrefix + v, makoAssetPick(kind, v), &r, err)) return false;
+  std::string file;
+  if (!fetchChecked(r, dir, &file, err)) return false;
+  if (kind == "official-pkg") return *ready = file, true;
+  const std::string x = dir + "/unpacked";
+  if (!unpackSafe(file, x, err)) return false;
+  std::error_code ec;
+  std::filesystem::remove(file, ec);
+  std::string t;
+  if (!plugins::readText(x + "/MAKO-Renderer-version.txt", &t) || plugins::trim(t) != v || ::access((x + "/Install MAKO Renderer").c_str(), R_OK) != 0)
+    return *err = r.asset + " is not MAKO Renderer " + v, false;
+  return *ready = x, true;
+}
+/* runs MAKO's own installer from an unpacked official archive, without its questions and without opening its window after */
+inline int runMakoInstaller(const std::string &unpacked) {
+  const std::string cmd = "MAKO_INSTALLER_ASSUME_YES=1 MAKO_INSTALLER_NO_LAUNCH=1 bash " + quote(unpacked + "/Install MAKO Renderer") + " --install";
+  std::printf("[plugins] mako: %s\n", cmd.c_str());
+  std::fflush(stdout);
+  const int status = std::system(cmd.c_str());
+  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+inline int runPacmanU(const std::string &file) {
+  if (runnable("pkexec").empty()) return 1;
+  const std::string cmd = "pkexec pacman -U --noconfirm " + quote(file);
+  std::printf("[plugins] mako: %s\n", cmd.c_str());
+  std::fflush(stdout);
+  const int status = std::system(cmd.c_str());
+  return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+/* keeps the version being replaced (its official release, fetched and checked) for «Volver a la anterior»; false when it could
+   not be fetched (the update still goes on, without a way back) */
+inline bool keepPreviousMako(const std::string &repo, const std::string &tagPrefix, const std::string &kind, const std::string &v, std::string *err) {
+  if (previousToolVersion("mako") == v && previousToolKind("mako") == kind) return true;
+  const std::string prev = previousDir("mako"), fresh = prev + ".new";
+  std::error_code ec;
+  std::filesystem::remove_all(fresh, ec);
+  std::string ready;
+  if (!fetchMako(repo, tagPrefix, kind, v, fresh, &ready, err)) return std::filesystem::remove_all(fresh, ec), false;
+  {
+    std::ofstream f(fresh + "/kept.conf");
+    f << "# SpatialHub: MAKO Renderer's previous version, its official release (plugin_updates.h)\nversion = " << v << "\nkind = " << kind
+      << "\nready = " << std::filesystem::path(ready).filename().string() << "\n";
+  }
+  std::filesystem::remove_all(prev, ec);
+  std::filesystem::rename(fresh, prev, ec);
+  return !ec;
+}
+
+/* ---- the AUR helper in a terminal window */
+/* the terminal to open, and how it is told to run a program: its argv up to the program. The desktop's own first (Konsole on
+   KDE), then the usual ones; SPATIALHUB_TERMINAL names one (tests) */
+inline std::vector<std::string> terminalPrefix() {
+  struct T {
+    const char *name;
+    std::vector<std::string> args;
+  };
+  static const std::vector<T> known = {
+      {"konsole", {"-e"}}, {"ptyxis", {"--"}}, {"kgx", {"--"}}, {"gnome-terminal", {"--"}}, {"xfce4-terminal", {"-x"}},
+      {"mate-terminal", {"-x"}}, {"qterminal", {"-e"}}, {"lxterminal", {"-e"}}, {"kitty", {}}, {"alacritty", {"-e"}},
+      {"foot", {}}, {"wezterm", {"start", "--"}}, {"xterm", {"-e"}}, {"x-terminal-emulator", {"-e"}}};
+  std::vector<std::string> order;
+  /* SPATIALHUB_TERMINAL (a name or a path): that one and no other */
+  if (const std::string want = plugins::envOr("SPATIALHUB_TERMINAL", ""); !want.empty()) {
+    const std::string path = runnable(want);
+    if (path.empty()) return {};
+    std::vector<std::string> argv = {path};
+    const std::string base = std::filesystem::path(want).filename().string();
+    bool knownOne = false;
+    for (const T &t : known)
+      if (base == t.name) argv.insert(argv.end(), t.args.begin(), t.args.end()), knownOne = true;
+    if (!knownOne) argv.push_back("-e");
+    return argv;
+  }
+  std::string desk = plugins::envOr("XDG_CURRENT_DESKTOP", "");
+  for (char &c : desk) c = (char)std::toupper((unsigned char)c);
+  if (desk.find("KDE") != std::string::npos) order.push_back("konsole");
+  if (desk.find("GNOME") != std::string::npos) order.insert(order.end(), {"ptyxis", "kgx", "gnome-terminal"});
+  if (desk.find("XFCE") != std::string::npos) order.push_back("xfce4-terminal");
+  if (desk.find("MATE") != std::string::npos) order.push_back("mate-terminal");
+  if (desk.find("LXQT") != std::string::npos) order.push_back("qterminal");
+  if (desk.find("CINNAMON") != std::string::npos) order.push_back("gnome-terminal");
+  for (const T &t : known) order.push_back(t.name);
+  for (const std::string &name : order) {
+    if (pathOf(name).empty()) continue;
+    const std::string path = runnable(name);
+    if (path.empty()) return {};   /* refused by the tests' guard: none at all */
+    std::vector<std::string> argv = {path};
+    for (const T &t : known)
+      if (name == t.name) argv.insert(argv.end(), t.args.begin(), t.args.end());
+    return argv;
+  }
+  return {};
+}
+/* the AUR helper's command for package `name`, and its 32-bit companion when that is installed too */
+inline std::string aurUpdateCommand(const std::string &name) {
+  std::string cmd = aurCommand(name), out;
+  if (!cmd.empty() && !pathOf("pacman").empty() && capture("pacman -Qq -- " + quote("lib32-" + name), &out) == 0) cmd += " lib32-" + name;
+  return cmd;
+}
+struct TerminalTexts {
+  std::string title;   /* the first line in the window */
+  std::string close;   /* after the command: press Enter to close */
+};
+/* runs `command` in a terminal window and waits for it: its exit status, -2 when the window was closed before it ended, -3 when no
+   terminal could be opened */
+inline int runInTerminal(const std::string &id, const std::string &command, const TerminalTexts &tx) {
+  const std::vector<std::string> term = terminalPrefix();
+  if (term.empty()) return -3;
+  const std::string dir = plugins::stateDir(id) + "/terminal";
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+  std::filesystem::create_directories(dir, ec);
+  const std::string pidFile = dir + "/pid", result = dir + "/result", script = dir + "/run.sh";
+  {
+    std::ofstream f(script);
+    /* Ctrl+C stops the helper, not this script (it says how it ended and waits for Enter); Ctrl+C at the end closes it cleanly.
+       Killed by a signal, Konsole said «Program 'sh' crashed» */
+    f << "#!/bin/sh\n# SpatialHub: an update the user answers in this window (plugin_updates.h runInTerminal)\n"
+      << "trap 'echo' INT\n"
+      << "echo $$ > " << quote(pidFile) << "\n"
+      << "printf '%s\\n\\n$ %s\\n\\n' " << quote(tx.title) << " " << quote(command) << "\n"
+      << "( " << command << " )\nrc=$?\n"
+      << "echo \"$rc\" > " << quote(result + ".tmp") << " && mv " << quote(result + ".tmp") << " " << quote(result) << "\n"
+      << "trap 'exit 0' INT\n"
+      << "printf '\\n%s ' " << quote(tx.close) << "\nread -r _ || true\nexit 0\n";
+  }
+  std::vector<std::string> argv = term;
+  argv.insert(argv.end(), {"sh", script});
+  std::printf("[plugins] %s: in a terminal window (%s): %s\n", id.c_str(), argv[0].c_str(), command.c_str());
+  std::fflush(stdout);
+  const pid_t p = ::fork();
+  if (p < 0) return -3;
+  if (p == 0) {
+    ::setsid();
+    const int null = ::open("/dev/null", O_RDWR);
+    if (null >= 0) ::dup2(null, 0), ::dup2(null, 1), ::dup2(null, 2);
+    for (int fd = 3; fd < 256; fd++) ::close(fd);
+    std::vector<char *> a;
+    for (const std::string &s : argv) a.push_back(const_cast<char *>(s.c_str()));
+    a.push_back(nullptr);
+    ::execv(a[0], a.data());
+    ::_exit(127);
+  }
+  const auto start = std::chrono::steady_clock::now();
+  bool termGone = false;
+  int termStatus = 0;
+  for (;;) {
+    std::string t;
+    if (plugins::readText(result, &t)) return std::atoi(plugins::trim(t).c_str());
+    if (!termGone && ::waitpid(p, &termStatus, WNOHANG) == p) termGone = true;
+    if (plugins::readText(pidFile, &t)) {
+      const long pid = std::atol(t.c_str());
+      if (pid > 0 && ::kill((pid_t)pid, 0) != 0 && !plugins::readText(result, &t)) return -2;
+    } else if (std::chrono::steady_clock::now() - start > std::chrono::seconds(30) ||
+               (termGone && WIFEXITED(termStatus) && WEXITSTATUS(termStatus) == 127)) {
+      return -3;   /* the window never ran the command */
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+  }
+}
+
+/* ---- the whole «Actualizar» */
+struct ToolTexts {
+  TerminalTexts terminal;
+};
+/* updates the tool of `it` (its state `st`, from a look that said «newer») the way it was installed. Returns 0 updated, 4 nothing
+   SpatialHub can run (MAKO Decky's, or the AUR without a helper), 5 the repositories do not have it, 6 no pkexec, 7 cancelled
+   (password not given, the terminal's command stopped or its window closed), 8 no terminal to open, 1 failed. What became of it
+   is in update.conf's `result` */
+inline int updateTool(const plugins::Item &it, const Source &src, const std::string &distro, const ToolTexts &tx, long now, State *st) {
+  const std::string id = it.entry.id;
+  const std::string kind = toolKind(*st);
+  const std::string from = st->installed;
+  auto done = [&](const char *result, const std::string &detail, int rc) {
+    st->result = result, st->resultDetail = detail, st->resultAt = now ? now : (long)::time(nullptr);
+    st->jobPid = 0, st->jobStep.clear(), st->inUse.clear(), st->inUseKind.clear(), st->pending = false;
+    writeState(id, *st);
+    return rc;
+  };
+  auto step = [&](const char *what) {
+    st->jobPid = (long)::getpid(), st->jobStep = what;
+    writeState(id, *st);
+  };
+  auto readBack = [&](const char *how) {
+    const Found f = installedVersionOf(it.entry);
+    if (!f.version.empty()) st->installed = f.version, st->via = f.via;
+    if (!st->latest.empty() && versioncmp::newer(st->latest, st->installed))
+      return done("failed", std::string(how) + " ended, but " + (st->installed.empty() ? std::string("no version") : st->installed) + " is installed", 1);
+    st->status = "applied", st->applied = st->installed, st->appliedFrom = from, st->appliedAt = now ? now : (long)::time(nullptr);
+    return done("ok", std::string(), 0);
+  };
+  if (kind == "decky") return done("decky", "installed by MAKO Decky, which updates it", 4);
+  if (kind.empty()) return done("failed", "it was not installed in a way SpatialHub can update", 1);
+  if (kind == "aur" && aurCommand(st->via.substr(8)).empty()) return done("foreign", "no AUR helper (paru, yay…) is installed", 4);
+  if ((kind == "official-pkg" || kind == "repo") && pathOf("pkexec").empty()) return done("no-pkexec", "pkexec is not installed", 6);
+  if (kind == "aur" && terminalPrefix().empty()) return done("no-terminal", "no terminal program to open", 8);
+  /* a game holding its layer: wait for it («Se actualizará al cerrar el juego»; «Cerrar y aplicar» closes it) */
+  if (const std::string needle = toolLayerNeedle(id); !needle.empty()) {
+    for (auto users = processesMapping(needle); !users.empty(); users = processesMapping(needle)) {
+      if (st->jobStep != "waiting-game" || st->inUse != users.front().second) {
+        st->inUse = users.front().second, st->inUseKind = "game", st->pending = true;
+        step("waiting-game");
+        std::printf("[plugins] %s: %s uses it: it is updated when it closes\n", id.c_str(), users.front().second.c_str());
+        std::fflush(stdout);
+      }
+      std::this_thread::sleep_for(std::chrono::seconds(2));
+    }
+    st->inUse.clear(), st->inUseKind.clear();
+  }
+  if (kind == "repo") {
+    st->jobPid = (long)::getpid(), st->jobStep = "install";
+    const int rc = upgradePackage(it, distro, now ? now : (long)::time(nullptr), st);
+    st->jobPid = 0, st->jobStep.clear(), st->pending = false;
+    writeState(id, *st);
+    return rc;
+  }
+  if (kind == "aur") {
+    step("terminal");
+    const int rc = runInTerminal(id, aurUpdateCommand(st->via.substr(8)), tx.terminal);
+    if (rc == -3) return done("no-terminal", "no terminal window could be opened", 8);
+    if (rc == -2) return done("cancelled", "the terminal window was closed before the helper ended", 7);
+    if (rc != 0) return done("cancelled", "the AUR helper ended with " + std::to_string(rc), 7);
+    return readBack("the AUR helper");
+  }
+  /* MAKO's official release: the Arch package, or the per-user archive */
+  if (st->latest.empty()) return done("failed", "no newer version is known", 1);
+  std::string err, ready;
+  step("download");
+  if (!from.empty() && !keepPreviousMako(src.repo, src.tagPrefix, kind, from, &err)) {
+    std::printf("[plugins] %s: the version %s could not be kept for going back: %s\n", id.c_str(), from.c_str(), err.c_str());
+    std::fflush(stdout);
+  }
+  const std::string cache = cacheDir(id);
+  std::error_code ec;
+  std::filesystem::remove_all(cache, ec);
+  if (!fetchMako(src.repo, src.tagPrefix, kind, st->latest, cache, &ready, &err))
+    return done(err.find("SHA-256") != std::string::npos ? "bad-checksum" : "failed", err, 1);
+  step("install");
+  const int rc = kind == "official-pkg" ? runPacmanU(ready) : runMakoInstaller(ready);
+  std::filesystem::remove_all(cache, ec);
+  if (kind == "official-pkg" && (rc == 126 || rc == 127)) return done("cancelled", "pkexec: the password was not given (" + std::to_string(rc) + ")", 7);
+  if (rc != 0) return done("failed", (kind == "official-pkg" ? "pacman" : "MAKO's installer") + std::string(" ended with ") + std::to_string(rc), 1);
+  return readBack(kind == "official-pkg" ? "pacman" : "MAKO's installer");
+}
+/* «Volver a la anterior» of a tool: the kept official release installed again; the version gone back from is noted */
+inline int rollbackTool(const plugins::Item &it, long now, State *st, std::string *to) {
+  const std::string id = it.entry.id, prev = previousDir(id), v = previousToolVersion(id), kind = previousToolKind(id);
+  std::string t, ready;
+  if (v.empty() || !plugins::readText(previousToolFile(id), &t)) return 1;
+  const size_t at = t.find("ready = ");
+  if (at != std::string::npos) ready = prev + "/" + plugins::trim(t.substr(at + 8, t.find('\n', at) - at - 8));
+  if (const std::string needle = toolLayerNeedle(id); !needle.empty() && !processesMapping(needle).empty()) return 3;
+  const int rc = kind == "official-pkg" ? runPacmanU(ready) : kind == "standalone" ? runMakoInstaller(ready) : 1;
+  if (rc != 0) return kind == "official-pkg" && (rc == 126 || rc == 127) ? 7 : 1;
+  const std::string from = st->installed;
+  const Found f = installedVersionOf(it.entry);
+  *to = f.version.empty() ? v : f.version;
+  st->installed = *to, st->skip = from, st->resultAt = now ? now : (long)::time(nullptr), st->result = "rolled-back";
+  st->status = !st->latest.empty() && versioncmp::newer(st->latest, *to) ? "newer" : "current";
+  writeState(id, *st);
+  return 0;
 }
 
 /* ---------------------------------------------------------------- one look at a time */

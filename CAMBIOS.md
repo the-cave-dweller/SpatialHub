@@ -17,6 +17,30 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   - En vivo con Spyro y la copia vieja forzada: el guardián la apagó en unos segundos y el juego pasó a 224 FPS; al volver a abrirlo seguía apagada desde el principio. Con un camino lento de prueba en la máscara del HUD (`SPATIALHUB_GUARD_SLOW=hud-mask:60`) apagó solo la máscara. En Raji midió el neural y lo dejó encendido.
 - **`tools/smoke_games.py`**, comprobación local antes de publicar (CONTRIBUTING.md): abre cada juego instalado por Steam, comprueba que arranca una sola copia, que sale la ventana, los FPS contados por la capa, que no se atasca y que el guardián no apagó nada, y lo cierra por sus PID. Nunca pulsa carátulas ni botones.
 - **Probado**: `tools/test_feature_guard.cpp` (un camino lento sintético apagado a los 4,6 s; nada apagado en un juego rápido, en uno lento por sí mismo, con pantallas de carga, con ruido ni con el precio del neural), `tools/test_report_capture.cpp` (con la sección del guardián), `check_english`, `traducciones revisar` (0), y las cifras de arriba con Spyro, Raji y NINJA GAIDEN 2 en vivo.
+- Lleva todo lo de la 3.0.18 y la 3.0.20.
+
+## Versión 3.0.20 · Actualizador de MAKO y nada ajeno se instala solo
+
+- **MAKO Renderer se actualiza desde Complementos.** SpatialHub busca la última versión en las publicaciones oficiales de MAKO en GitHub y, al pulsar «Actualizar», la instala como se instaló la que tienes:
+  - **De AUR (Arch User Repository)**, como el `mako-render` de Rodolfo: se abre una ventana de terminal (Konsole en KDE, o la de tu escritorio) con tu ayudante (`yay -S mako-render`, y `lib32-mako-render` si lo tienes). Ahí revisas lo que construye, das tu clave y respondes tú: SpatialHub no usa sudo ni acepta nada por ti. Mientras tanto la fila dice «Actualizando…» y al terminar lee la versión instalada y dice «Actualizado a 5.5.0».
+  - **El paquete oficial de Arch** de MAKO (`mako-renderer-bin`, el que pone `spatialhub mako install-layer`): baja el paquete de la publicación oficial, comprueba su SHA-256 y lo instala con pkexec, que pide tu clave.
+  - **La instalación oficial en tu carpeta** (`~/.local`, sin clave): baja el archivo oficial, comprueba su SHA-256 y vuelve a ejecutar el instalador de MAKO, que cambia los archivos con copia de seguridad. Sin clave y sin ventana.
+  - **De los repositorios de tu distribución**: su gestor de paquetes con pkexec, como hasta ahora.
+  - **Con MAKO Decky**: lo actualiza MAKO Decky; la fila lo dice.
+  - En las dos instalaciones oficiales se guarda la versión anterior (su publicación oficial, comprobada) y sale «Volver a la anterior».
+  - Si un juego está usando la capa de MAKO, se espera: «Se actualizará al cerrar el juego», o «Cerrar y aplicar» cierra el juego (como «Detener» de Steam) y actualiza al momento.
+  - SpatialHub solo baja la publicación oficial de MAKO desde el GitHub de MAKO para ti; no guarda ni reparte copias de MAKO.
+- **Lo que no es de SpatialHub nunca se instala solo.** «Aplicar solas» instala solo los complementos de SpatialHub (el renderizado neuronal). MAKO, gamescope, lsfg-vk, vkBasalt, Neural Forge y cualquier complemento de otro autor solo avisan: la marca de «Actualización», una línea arriba de Ajustes y su botón «Actualizar». Su ajuste propio ofrece solo «Avisar» o «No buscar».
+- Cualquier herramienta de AUR con versión nueva se actualiza igual: «Actualizar» abre la terminal con tu ayudante.
+- `spatialhub plugin update mako` hace lo mismo desde la terminal y `spatialhub plugin rollback mako` vuelve a la versión guardada.
+
+## Versión 3.0.18 · Lo que tapa un menú ya no sale hacia delante
+
+- **Un menú o una tarjeta encima del juego ya no se abomba con la forma de lo que hay detrás.** En NINJA GAIDEN 2 Black, la tarjeta de un objeto («Corazón de tormenta salvaje») tenía una mancha irregular junto a «Detalles» que salía hacia ti. Era Ryu y la criatura sobre la que va: el juego pinta la tarjeta encima de la escena, pero la profundidad que da a DLSS sigue siendo la de la escena, así que lo que quedaba debajo de la tarjeta empujaba el pergamino hacia delante.
+  - Ahora el visor compara la profundidad del juego con la imagen del mismo cuadro. Un objeto cercano tiene su silueta en la imagen: donde cambia la profundidad, cambia también el color. Si la imagen no muestra ese borde, el objeto está tapado y toma la profundidad de lo que lo rodea. Si el objeto está medio tapado, solo se corrige la parte tapada.
+  - Lo que se ve en el juego conserva su relieve: medido en NINJA GAIDEN 2 y en Raji jugando, no cambia nada del mapa.
+  - El cambio tarda unos pocos mapas en ponerse y un poco menos en quitarse, para que un cuadro suelto mal emparejado (al mover la cámara deprisa) no hunda nada.
+  - El registro lo dice con una línea `[covered]`. `ODYSSEYVK_COVERED_DEPTH=0` deja la profundidad del juego como llega.
 
 ## Versión 3.0.16 · El modelo oficial de DLSS recomendado, y el renderizado neuronal solo con una RTX 40
 

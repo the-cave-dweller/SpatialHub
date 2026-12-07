@@ -5393,25 +5393,36 @@ static int cmdPlugin(int argc, char **argv) {
         std::fprintf(stderr, "plugin: %s is not installed\n", o.apply.c_str());
         return 1;
       }
-      /* (3.0.8) a tool from a distribution package (gamescope, MAKO's mako-render): its package manager through pkexec */
+      /* (3.0.8) a tool from a distribution package (gamescope): its package manager through pkexec. (3.0.20) And each install of
+         MAKO Renderer the way it came (pluginupdates::updateTool): the AUR helper in a terminal window, its official Arch package or
+         its per-user archive from MAKO's own release, checked; waiting while a game holds its layer */
       if (!pluginupdates::sourceOf(*it).installable && !pluginupdates::sourceOf(*it).repo.empty()) {
         pluginupdates::State st = pluginupdates::readState(o.apply);
         if (st.via.empty() || st.status != "newer") {
           pluginupdates::run({*it}, o);
           st = pluginupdates::readState(o.apply);
         }
-        if (st.via.rfind("package:", 0) == 0 && st.status == "newer") {
+        if (st.status == "newer" && !pluginupdates::toolKind(st).empty()) {
           ::close(held);
-          const int rc = pluginupdates::upgradePackage(*it, pluginactions::distroTag(), (long)::time(nullptr), &st);
-          const std::string name = st.via.substr(8);
+          if (st.via.rfind("package:", 0) == 0) pluginupdates::packageSourceOf(st.via.substr(8), &st.pkgSource, &st.repoVersion);
+          pluginupdates::ToolTexts tx;
+          tx.terminal.title = idioma::trf("SpatialHub: actualizando {} a la {} con tu ayudante de AUR (Arch User Repository). Revisa lo que pregunte y responde aquí.",
+                                          {it->entry.name, st.latest});
+          tx.terminal.close = idioma::tr("Pulsa Intro para cerrar esta ventana.");
+          const int rc = pluginupdates::updateTool(*it, pluginupdates::sourceOf(*it), pluginactions::distroTag(), tx, (long)::time(nullptr), &st);
+          const std::string name = st.via.rfind("package:", 0) == 0 ? st.via.substr(8) : st.via;
           if (rc == 0) {
-            std::printf("[plugins] %s updated from %s to %s with the package manager\n", o.apply.c_str(), st.appliedFrom.c_str(), st.applied.c_str());
+            std::printf("[plugins] %s updated from %s to %s (%s)\n", o.apply.c_str(), st.appliedFrom.c_str(), st.applied.c_str(),
+                        pluginupdates::toolKind(st).c_str());
             avisoPropio(idioma::trf("{} actualizado a {}", {it->entry.name, st.applied}), {}, 8);
+          } else if (rc == 4 && st.result == "decky") {
+            std::printf("%s was installed by MAKO Decky: update it there\n", o.apply.c_str());
           } else if (rc == 4) {
-            const std::string aur = pluginupdates::aurCommand(name);
-            std::printf("%s comes from outside the distribution's repositories: update it with %s\n", name.c_str(),
-                        aur.empty() ? pluginupdates::aurPage(name).c_str() : aur.c_str());
-          } else if (rc == 6) {
+            std::printf("%s comes from outside the distribution's repositories and no AUR helper is installed: %s\n", name.c_str(),
+                        pluginupdates::aurPage(name).c_str());
+          } else if (rc == 8) {
+            std::printf("no terminal window could be opened: run it yourself: %s\n", pluginupdates::aurUpdateCommand(name).c_str());
+          } else if (rc == 6 && pluginupdates::toolKind(st) == "repo") {
             std::printf("pkexec is not installed: run it in a terminal: %s\n",
                         pluginupdates::packageUpgradeCommand(pluginactions::distroTag(), name, true).c_str());
           } else {
@@ -5470,6 +5481,19 @@ static int cmdPlugin(int argc, char **argv) {
     for (const plugins::Item &it : items()) {
       if (it.entry.id != id) continue;
       std::string err, to;
+      /* (3.0.20) a tool whose previous official release SpatialHub kept (MAKO Renderer) */
+      if (!pluginupdates::sourceOf(it).installable && !pluginupdates::previousToolVersion(id).empty()) {
+        if (held >= 0) ::close(held);
+        pluginupdates::State st = pluginupdates::readState(id);
+        const int rc = pluginupdates::rollbackTool(it, (long)::time(nullptr), &st, &to);
+        if (rc == 0) {
+          std::printf("[plugins] %s back to %s\n", id.c_str(), to.c_str());
+          avisoPropio(idioma::trf("{} de vuelta a {}", {it.entry.name, to}), {}, 8);
+        } else {
+          std::fprintf(stderr, "plugin: %s did not go back: %s\n", id.c_str(), rc == 3 ? "a game uses it: close it first" : rc == 7 ? "the password was not given" : "its installer failed");
+        }
+        return rc;
+      }
       if (!pluginupdates::rollbackPlugin(it, &err, &to)) {
         std::fprintf(stderr, "plugin: %s did not go back: %s\n", id.c_str(), err.c_str());
         if (held >= 0) ::close(held);
