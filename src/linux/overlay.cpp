@@ -474,6 +474,7 @@ struct Overlay::Impl {
   static const struct wl_callback_listener cuadroMovListener;
   double agarreX = 0.0, agarreY = 0.0, supX = 0.0, supY = 0.0;
   int margenIzq = 0, margenArr = 0, logAncho = 0, logAlto = 0;
+  int panelMode = -1;   /* (3.0.58) the panel's last placing: 1 the whole screen, 0 its window */
   long firmaVista = -1;
   std::vector<Overlay::Golpe> golpes;
   double ratonX = -1.0, ratonY = -1.0;
@@ -1628,6 +1629,22 @@ struct Overlay::Impl {
       if (viewport) wp_viewport_set_destination(viewport, supAncho, supAlto);
 #endif
     }
+    /* (3.0.58) the panel from the whole screen to its window or back, from the title bar's pill: the window where it was left (or centred),
+       the whole screen from the corner */
+    const int mode = !esPanel ? -1 : fullPanel ? 1 : 0;
+    if (layer && mode >= 0 && panelMode >= 0 && mode != panelMode) {
+      int izq = -1, arr = -1;
+      float wv = 0.0f, hv = 0.0f;
+      if (mode == 0 && leeVentana(izq, arr, wv, hv)) {
+        margenIzq = std::max(0, std::min(izq, logAncho - supAncho));
+        margenArr = std::max(0, std::min(arr, logAlto - supAlto));
+      } else {
+        margenIzq = mode == 1 ? 0 : std::max(0, (logAncho - supAncho) / 2);
+        margenArr = mode == 1 ? 0 : std::max(0, (logAlto - supAlto) / 2);
+      }
+      zwlr_layer_surface_v1_set_margin(layer, margenArr, 0, 0, margenIzq);
+    }
+    if (mode >= 0) panelMode = mode;
     return true;
   }
 
@@ -2282,7 +2299,7 @@ struct Overlay::Impl {
     if (h == Hud::HitPanelCerrar || h == Hud::HitPanelPestana || h == Hud::HitPanelItem || h == Hud::HitPanelIdioma ||
         h == Hud::HitPanelIdiomaOpcion || h == Hud::HitPanelActualizar || h == Hud::HitPanelFijar || h == Hud::HitPanelPinPestana || h == Hud::HitPanelError || h == Hud::HitPanelPantalla || h == Hud::HitPanelFull3d || h == Hud::HitPanelPuerto3D ||
         h == Hud::HitPanelModoRed || h == Hud::HitPanelTesela ||   /* (v1.16) the new panel's small tiles */
-        h == Hud::HitPanel2D || h == Hud::HitPanelUnpin ||   /* (3.0.58) the 2D mode's switch under the monitor's chip; a tab's ✕ */
+        h == Hud::HitPanel2D || h == Hud::HitPanelUnpin || h == Hud::HitPanelWindowMode ||   /* (3.0.58) the 2D mode's switch under the monitor's chip; a tab's ✕ */
         h == Hud::HitPanelCopiar ||   /* (v1.16) the Copiar of Juegos' footer: since 1.14 it did not arrive */
         h == Hud::HitPanelVolver ||   /* (v1.16) the arrow back to the pill */
         h == Hud::HitMakoInstall || h == Hud::HitMakoSkip ||   /* (1.98) the MAKO FG offer's buttons */

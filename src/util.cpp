@@ -796,6 +796,14 @@ void setPinnedTabs(const std::vector<std::string> &keys) {
   if (keys.empty()) ::unlink(rutaConfigOdyssey("pestanas-fijadas").c_str());   /* the factory ones */
   else setWordsOf("pestanas-fijadas", keys);
 }
+bool panelInWindow() {
+  const std::vector<std::string> w = wordsOf("panel-modo");
+  return !w.empty() && w[0] == "ventana";
+}
+void setPanelInWindow(bool window) {
+  if (!window) ::unlink(rutaConfigOdyssey("panel-modo").c_str());
+  else setWordsOf("panel-modo", {"ventana"});
+}
 bool tabsAtBottom() {
   const std::vector<std::string> w = wordsOf("pestanas-sitio");
   return !w.empty() && w[0] == "abajo";

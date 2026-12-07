@@ -277,6 +277,7 @@ public:
     /* (v1.16) on the desktop the frame goes in a window that moves by its bar (Rodolfo: «en la vista de escritorio
        hazlo movible, y con boton de cierre»); over a game or the 3D, full screen */
     bool marcoVentana = false;
+    bool windowCan = false;   /* (3.0.58) the panel may go in a window here (the desktop): the title bar's «Ventana | Pantalla completa» */
     /* (v1.16) opened from the pill (its gear): next to the cross, the arrow back to it (Rodolfo: «beside the
        closing button after accessing the overlay from the pill add a back button to just return to the pill») */
     bool desdePastilla = false;
@@ -897,6 +898,7 @@ public:
     HitSettingsFaded,   /* (3.0.56) a row of a section out of focus in Ajustes' list: `sub` = the section (its place in the index) */
     HitPanel2D,         /* (3.0.58) the 2D mode's switch, under a lens monitor's chip with Full 3D's */
     HitPanelUnpin,      /* (3.0.58) a pinned tab's ✕: `sub` = the tab */
+    HitPanelWindowMode, /* (3.0.58) the title bar's pill: `sub` 0 the window, 1 the whole screen */
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1446,6 +1448,8 @@ private:
      the list may scroll */
   Rect panelScrollCaja_{-10.0f, -10.0f, 0.0f, 0.0f}, panelScrollPulgar_{-10.0f, -10.0f, 0.0f, 0.0f};
   float panelScrollTope_ = 0.0f;
+  Rect panelWinMode_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.0.58) the pill's halves */
+  Rect winModeBox_{-10.0f, -10.0f, 0.0f, 0.0f};   /* and the whole pill, last frame's: whether the mouse is on it */
   std::vector<Rect> panelUnpin_;        /* (3.0.58) each pinned tab's ✕, while the mouse is on it */
   int unpinHov_ = -1;
   std::vector<Rect> panelPinPestana_;   /* (v1.18) el pin de cada pestana (solo el de la de entrada y el de la que tiene el raton) */

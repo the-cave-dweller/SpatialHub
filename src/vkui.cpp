@@ -5507,6 +5507,50 @@ void Hud::dibujaPanel(int vw, int vh) {
        pushing the others to the left. Rodolfo: «ponerlos compactables en la barra de título cerca del de cierre; que se vea el icono y el
        texto aparezca con el mouse». Dragged sideways among the others, one goes to another place, as in the old row */
     if (st_.movingTile >= nO) st_.movingTile = -1;
+    /* (3.0.58) right by the cross, the panel in a window or over the whole screen (on the desktop only; over a game or a video it is always
+       the whole screen): two halves with their drawing, each one's name opening while the mouse is on the pill. Rodolfo: «regresa el modo
+       ventana, que se pueda seleccionar arriba», «sea un pill tal vez», «a un lado del de cierre» */
+    float chipsRight = panelCerrar_.x - 10.0f * s;
+    panelWinMode_[0] = panelWinMode_[1] = fuera;
+    if (st_.windowCan) {
+      const float h = 32.0f * s, y = panelCerrar_.y, half = 34.0f * s;
+      fuente_ = hayBarlow_ ? 1 : 0;
+      const std::string names[2] = {idioma::tr("Ventana"), idioma::tr("Pantalla completa")};
+      const Rect before{winModeBox_.x, winModeBox_.y, winModeBox_.w, winModeBox_.h};
+      const bool over = before.w > 0.0f && before.inside(mx_, my_);
+      const bool padOn = st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelWindowMode;
+      const float open = anima(clv(113), over || padOn ? 1.0f : 0.0f, 0.060f);
+      float w[2];
+      for (int k = 0; k < 2; k++) w[k] = half + open * (textWidth(names[k], 13.0f * s) + 10.0f * s);
+      const Rect box{chipsRight - w[0] - w[1] - 4.0f * s, y, w[0] + w[1] + 4.0f * s, h};
+      winModeBox_ = box;
+      mask9(box, 1, 0.5f * h, hex(pal_.elevado, 0), hex(pal_.elevado, 1), hex(pal_.elevado, 2), 0.95f);
+      const int on = st_.marcoVentana ? 0 : 1;
+      float x = box.x + 2.0f * s;
+      for (int k = 0; k < 2; k++) {
+        const Rect r{x, y + 2.0f * s, w[k], h - 4.0f * s};
+        panelWinMode_[k] = r;
+        const float lit = anima(clv(114, (uint64_t)k), k == on ? 1.0f : 0.0f, 0.070f), hk = realce(clv(115, (uint64_t)k), r.inside(mx_, my_));
+        if (lit > 0.004f) mask9(r, 1, 0.5f * r.h, accent[0], accent[1], accent[2], 0.30f * lit);
+        if (hk > 0.004f) mask9(r, 1, 0.5f * r.h, 1.0f, 1.0f, 1.0f, 0.06f * hk);
+        /* the drawing: a small window with its bar, or a screen filled to its edges */
+        const float cr = mezcla(dim[0], accent[0], lit), cg = mezcla(dim[1], accent[1], lit), cb = mezcla(dim[2], accent[2], lit);
+        const float ix = r.x + (half - 18.0f * s) * 0.5f, iy = r.y + (r.h - 14.0f * s) * 0.5f;
+        if (k == 0) {
+          const Rect o{ix + 2.0f * s, iy + 1.0f * s, 14.0f * s, 12.0f * s};
+          for (const Rect &e : {Rect{o.x, o.y, o.w, 1.5f * s}, Rect{o.x, o.y + o.h - 1.5f * s, o.w, 1.5f * s}, Rect{o.x, o.y, 1.5f * s, o.h}, Rect{o.x + o.w - 1.5f * s, o.y, 1.5f * s, o.h}})
+            solid(e.x, e.y, e.w, e.h, cr, cg, cb, 1.0f);
+          solid(o.x, o.y, o.w, 3.5f * s, cr, cg, cb, 1.0f);
+        } else {
+          mask9({ix, iy, 18.0f * s, 14.0f * s}, 1, 2.5f * s, cr, cg, cb, 0.90f);
+        }
+        if (open > 0.01f) textoCabe(names[k], r.x + half - 4.0f * s, r.y + (r.h - 13.0f * s) * 0.5f - 1.0f * s, 13.0f * s, r.w - half, ink[0], ink[1], ink[2], open);
+        x += w[k];
+      }
+      chipsRight = box.x - 8.0f * s;
+    } else {
+      winModeBox_ = fuera;
+    }
     {
       const float chipH = 32.0f * s, chipY = panelCerrar_.y, iconBox = 34.0f * s, gap = 4.0f * s;
       const int held = st_.movingTile, falls = held >= 0 ? tileSlot() : -1;
@@ -5530,7 +5574,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (k != held) order.push_back(k);
       if (held >= 0) order.insert(order.begin() + std::clamp(falls, 0, (int)order.size()), held);
       std::vector<Rect> places((size_t)nO, fuera);
-      float right = panelCerrar_.x - 10.0f * s;
+      float right = chipsRight;
       for (size_t j = order.size(); j-- > 0;) {
         const int k = order[j];
         const float x = anima(clv(104, clvTexto(st_.teselas[(size_t)k].id)), right - widths[(size_t)k], held == k ? 0.001f : still, 240.0f * s);
@@ -5548,7 +5592,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         const bool padOn = pads[(size_t)k], hov = hovs[(size_t)k] || held == k;
         const float wFlecha = te.menu ? 24.0f * s : 0.0f, open = opens[(size_t)k];
         Rect t = places[(size_t)k];
-        if (held == k) t.x = std::clamp(mx_ - movingGrab_, chipsLeft_, panelCerrar_.x - 10.0f * s - t.w);
+        if (held == k) t.x = std::clamp(mx_ - movingGrab_, chipsLeft_, chipsRight - t.w);
         if (held == k) mask9(t, 1, 8.0f * s, accent[0], accent[1], accent[2], 0.35f);
         panelTeselas_[(size_t)k] = places[(size_t)k];
         const float rt = realce(clv(48, clvTexto(te.id)), hov || padOn);
@@ -8035,6 +8079,11 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
      (Rodolfo: «no me deja arrastrar la pestaña de idioma») */
   if (panelActualizar_.inside(mx, my)) return HitPanelActualizar;
   if (panelCopiar_.inside(mx, my)) return HitPanelCopiar;
+  for (int k = 0; k < 2; k++)   /* (3.0.58) the window's pill */
+    if (st_.marco && panelWinMode_[k].w > 0.0f && panelWinMode_[k].inside(mx, my)) {
+      if (sub) *sub = k;
+      return HitPanelWindowMode;
+    }
   for (size_t i = 0; i < panelUnpin_.size(); i++)   /* (3.0.58) a pinned tab's ✕, before the tab */
     if (panelUnpin_[i].w > 0.0f && panelUnpin_[i].inside(mx, my)) {
       if (sub) *sub = (int)i;
@@ -8565,6 +8614,8 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
       for (size_t k = 0; k < panelPantallas_.size(); k++) add(panelPantallas_[k], HitPanelPantalla, 10, -1, (int)k);
     if (st_.marco) add(panelFull3d_, HitPanelFull3d, 10);   /* (2.0) Full 3D mode's switch, in the top bar */
     if (st_.marco) add(panel2d_, HitPanel2D, 10);   /* (3.0.58) and the 2D mode's */
+    if (st_.marco)
+      for (int k = 0; k < 2; k++) add(panelWinMode_[k], HitPanelWindowMode, 10, -1, k);   /* (3.0.58) the window's pill */
     if (st_.marco && st_.full3dHint) add(full3dHintBox_, HitFull3dHint, 10);   /* (2.2) and the hint under it, which closes */
     if (st_.marco)
       for (size_t k = 0; k < panelTeselas_.size() && k < st_.teselas.size(); k++)

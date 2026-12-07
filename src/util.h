@@ -171,6 +171,9 @@ void setTabsOrder(const std::vector<std::string> &names);
 std::vector<std::string> pinnedTabsSaved();
 void setPinnedTabs(const std::vector<std::string> &keys);
 bool tabsAtBottom();
+/* (3.0.58) the panel on the desktop in a window (true) or over the whole screen; over a game or a video it is always the whole screen */
+bool panelInWindow();
+void setPanelInWindow(bool window);
 void setTabsAtBottom(bool bottom);
 void setOptionsOrder(const std::vector<std::string> &ids);
 void fijarPestanaInicio(int cual);

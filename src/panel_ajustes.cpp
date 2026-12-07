@@ -978,7 +978,9 @@ int cmdAjustes(int argc, char **argv) {
   };
   /* (v1.16) full screen on the desktop too (Rodolfo: «make the desktop version fullscreen again by
      default»); ODYSSEYVK_PANEL_VENTANA=1 leaves it in the window that moves by its bar */
-  st.marcoVentana = st.marco && !haySesion && !effectsPage && juegoUuid.empty() && entornoOdyssey("ODYSSEYVK_PANEL_VENTANA");
+  /* (3.0.58) and as the user chose in the title bar's pill, on the desktop only: over a game or a video the whole screen, always (Rodolfo) */
+  st.windowCan = st.marco && !haySesion && !effectsPage && juegoUuid.empty();
+  st.marcoVentana = st.windowCan && (entornoOdyssey("ODYSSEYVK_PANEL_VENTANA") || panelInWindow());
   /* and the panel's accent, KDE's highlight colour */
   colorResaltadoKde(st.acentoPanel);
   const bool quiereVelo = !juegoUuid.empty() || entornoOdyssey("ODYSSEYVK_VELO") != nullptr;
@@ -2828,6 +2830,16 @@ int cmdAjustes(int argc, char **argv) {
           rellenar();
           st.pie = idioma::tr("el orden de las pestañas queda así");
           std::printf("[ajustes] tab %d: to where %d was\n", g.item, seen[(size_t)g.sub]);
+          std::fflush(stdout);
+        }
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelWindowMode) {   /* (3.0.58) the panel in a window, or over the whole screen */
+        const bool window = g.sub == 0;
+        if (st.windowCan && window != st.marcoVentana) {
+          setPanelInWindow(window);
+          st.marcoVentana = window;
+          ov.dirty();
+          std::printf("[ajustes] panel %s\n", window ? "in a window" : "over the whole screen");
           std::fflush(stdout);
         }
         repintar = true;

@@ -3028,6 +3028,7 @@ T = {
 "Quitar de las pestañas: sigue en Ajustes": ("Remove from the tabs: it stays in Settings", "Retirer des onglets : il reste dans Réglages", "Aus den Tabs entfernen: bleibt in den Einstellungen", "从标签栏移除：仍保留在设置中", "タブから外す：設定には残ります"),
 "Usa la ↑ de una categoría para tenerla como pestaña; quita una pestaña con su ✕.": ("Use a category's ↑ to have it as a tab; remove a tab with its ✕.", "Utilisez la ↑ d'une catégorie pour en faire un onglet ; retirez un onglet avec sa ✕.", "Mit dem ↑ einer Kategorie wird sie zum Tab; ein Tab verschwindet mit seinem ✕.", "用分类的 ↑ 把它设为标签页；用标签页的 ✕ 移除它。", "カテゴリーの ↑ でタブにできます。タブはその ✕ で外せます。"),
 "Volver a las pestañas de fábrica": ("Back to the factory tabs", "Revenir aux onglets d'origine", "Zurück zu den Tabs ab Werk", "恢复出厂标签页", "タブを初期状態に戻す"),
+"Ventana": ("Window", "Fenêtre", "Fenster", "窗口", "ウィンドウ"),
 }
 
 from traducciones_ru import RU

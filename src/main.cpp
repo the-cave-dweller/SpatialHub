@@ -6611,6 +6611,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
   hud.state().effectsFromViewer = hud.state().effectsButton && std::getenv("ODYSSEYVK_HUD_PANEL") != nullptr;
   /* (v1.16) full screen; in the desktop's window with ODYSSEYVK_PANEL_VENTANA=1 (without ODYSSEYVK_HUD_SESION) */
   hud.state().marcoVentana = hud.state().marco && !std::getenv("ODYSSEYVK_HUD_SESION") && std::getenv("ODYSSEYVK_PANEL_VENTANA");
+  hud.state().windowCan = hud.state().marco && !std::getenv("ODYSSEYVK_HUD_SESION") && !std::getenv("ODYSSEYVK_HUD_JUEGO_PANEL");   /* (3.0.58) the pill */
   /* ODYSSEYVK_HUD_APARICION=0..1: the panel half appeared (how much it has risen) */
   if (const char *ap = std::getenv("ODYSSEYVK_HUD_APARICION")) hud.state().aparicion = (float)std::atof(ap);
   if (const char *pn = std::getenv("ODYSSEYVK_HUD_PANEL")) {

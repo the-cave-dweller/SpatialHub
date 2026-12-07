@@ -8905,7 +8905,7 @@ void calTarget(std::string *key, std::string *model, std::string *camera) {
 }
 }  // namespace
 std::vector<std::string> allOptions() {
-  return {"shaderhub_rendimiento", "profundidad_dlss", "hud_plano", "rastreo", "fps_juego", "buscar_actualizacion", "menu_idioma"};
+  return {"shaderhub_rendimiento", "hud_plano", "rastreo", "fps_juego", "buscar_actualizacion", "menu_idioma"};
 }
 
 void elegirPantalla(int cual) {
@@ -13397,9 +13397,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     }
     st.teselas = {
         /* (v1.79) with their short names, as they go in a row (Rodolfo: «sería como profundidad, HUD, cabeza, versión, idioma y FPS monitor») */
-        {"profundidad_dlss", idioma::tr("Profundidad"),   /* (v1.46) a click goes to the next of the three, like the pill */
-         v.depthSource == 1 ? std::string("DLSS") : v.depthSource == 3 ? std::string("OEM") : std::string(idioma::tr(v.depthSource == 2 ? "Neural" : "Nativa")),
-         true, 1},
+        /* (3.0.58) no depth button here any more (Rodolfo asked to remove it): its one place is Ajustes › Pantalla y 3D's
+           «Modo de profundidad» */
         {"hud_plano", idioma::tr("HUD"), idioma::tr(v.hudPlano ? "En el plano" : "Con relieve"), v.hudPlano, 2},
         {"rastreo", idioma::tr("Cabeza"), onOff(v.rastreo), v.rastreo, 3},
         {"fps_juego", idioma::tr("Monitor de FPS"), onOff(v.fpsJuego), v.fpsJuego, 4},
@@ -13595,7 +13594,7 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
 static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   llenarFilas(st, v, juegos, ids);
   if (!st.marco || st.teselas.empty()) return;
-  static const char *kEnTesela[] = {"profundidad_dlss", "fuente_profundidad", "hud_plano", "fps_juego", "rastreo", "idioma"};   /* (3.0.44) the update's row is Programa's again */
+  static const char *kEnTesela[] = {"hud_plano", "fps_juego", "rastreo", "idioma"};   /* (3.0.58) the depth's mode is a row again: no tile */   /* (3.0.44) the update's row is Programa's again */
   std::vector<Hud::ItemPanel> items;
   std::vector<std::string> nids;
   for (size_t k = 0; k < st.items.size() && k < ids.size(); k++) {
