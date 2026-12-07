@@ -45,6 +45,7 @@ struct World {
   double w = 0, h = 0, floorY = 0;   /* the screen, and where the floor is (the panel's top) */
   double size = 48;                  /* how tall they are */
   std::vector<Ledge> ledges;
+  bool full = false;                 /* (3.0.46) something is at full screen there: nothing peeks in over it from the screen's edges */
 };
 
 struct Crowd {
@@ -246,6 +247,9 @@ constexpr double kSkeletonOfSide = 1.0 / 3.0;   /* at most this much of the wind
    body hangs in the air past the window's far side or its ends. Peeking from a side: kSideIn into the window, kSideUp above the point it
    peeks from and kSideDown below it. Over the top: kTopIn down into the window, kTopAcross to each side */
 constexpr double kSideIn = 0.50, kSideUp = 0.25, kSideDown = 0.50, kTopIn = 0.65, kTopAcross = 0.27;
+/* (3.0.46) a window's side is the screen's own when it is this near its edge, in widths of the screen (a maximized or tiled window); and
+   how much nearer than its window a kitten that peeks in from there is, so that it is seen over it */
+constexpr double kAtEdge = 0.004, kInwardNear = 0.03;
 /* a skeleton's height at that depth, in widths of the screen, as skeletons.frag draws it */
 inline double skeletonTall(double depth) { return 0.050 + 0.090 * depth; }
 
@@ -253,6 +257,10 @@ struct Hider {
   std::string behind;   /* the window; empty = none now */
   int kind = 0;         /* 0 a skeleton, 1 a kitten */
   int side = 1;         /* where it peeks from: 1 the right side, -1 the left one, 0 over the top */
+  /* (3.0.46) a kitten at a side of its window that is the screen's edge (a maximized window): there is no outside there, so it peeks in
+     from beyond the screen, over the window. Rodolfo: «en ventana maximizada el wallpaper de gatos solo los muestra en el panel, no en los
+     laterales donde también hay ventana» */
+  bool inward = false;
   int look = 0, gaze = 0;   /* which one it is; and where it looks: 0 ahead, 1 to the left, 2 to the right */
   double along = 0.5;   /* where of that side, from 0 to 1 */
   double x = 0, y = 0, depth = 0, out = 0, time = 0, rest = 1.0, stay = 3.0, reach = 0;
@@ -273,6 +281,13 @@ struct Hider {
     }
     return true;
   }
+  /* (3.0.46) that side of the window is the screen's edge */
+  static bool atEdge(const World &w, const Ledge &l, int side) {
+    const double near = std::max(2.0, kAtEdge * w.w);
+    return side > 0 ? std::fabs(l.x + l.w - w.w) <= near : side < 0 ? std::fabs(l.x) <= near : false;
+  }
+  /* the way its head comes out: 1 to the right, -1 to the left, 0 up */
+  int facing() const { return inward ? -side : side; }
   /* the scale of a skeleton at that window, side and place along it: at most kSkeletonOfSide of the side it peeks along, and with all that
      stays behind inside the window; quantized down to 1/32 as the weave gets it (addHider) */
   static double fit(const Ledge &l, int side, double along, double depth, double sw) {
@@ -286,18 +301,20 @@ struct Hider {
     x = side == 0 ? l.x + along * l.w : side > 0 ? l.x + l.w : l.x;
     y = side == 0 ? l.y : l.y + along * l.h;
     depth = std::max(0.02, l.depth - 0.02);
+    if (inward) x = side > 0 ? std::min(x, sw > 0 ? sw : x) : std::max(x, 0.0), depth = std::min(0.97, l.depth + kInwardNear);
     if (kind == 0 && sw > 0) scale = fit(l, side, along, depth, sw);
   }
   /* how far out of its edge it comes, in points */
   double outward(double head, double sw) const { return kind == 0 ? kSkeletonReach * tall(sw) : head; }
   /* (2.6.27) still where it may peek: what it comes out into is seen, inside the screen, and not covered by a window over its own */
   bool anchored(const World &w, size_t k, double head) const {
-    const double ox = side * head, oy = side == 0 ? -head : 0.0;
-    return clear(w, k, x + ox, y + oy) && clear(w, k, x + ox * 0.1, y + oy * 0.1) && clear(w, k, x - ox * 0.3, y - oy * 0.3);
+    const double ox = facing() * head, oy = side == 0 ? -head : 0.0;
+    /* one that peeks in has the screen's edge behind it, not its window */
+    return clear(w, k, x + ox, y + oy) && clear(w, k, x + ox * 0.1, y + oy * 0.1) && (inward || clear(w, k, x - ox * 0.3, y - oy * 0.3));
   }
   /* how tall it is drawn, in points */
   double tall(double sw) const { return skeletonTall(depth) * scale * sw; }
-  void leave() { behind.clear(), out = 0, again = false, rest = 1.5 + 3.5 * rnd(); }
+  void leave() { behind.clear(), out = 0, again = false, inward = false, rest = 1.5 + 3.5 * rnd(); }
   void begin() { time = 0, reach = 0.55 + 0.45 * rnd(), stay = 1.6 + 1.8 * rnd(); }
 
   /* `head`: how much of a kitten comes out at most, in points (a skeleton's comes from its size); `other`: the one that peeks at the same
@@ -315,13 +332,16 @@ struct Hider {
       const double r = rnd();
       side = r < 0.34 ? -1 : r < 0.68 ? 1 : 0;
       along = side == 0 ? 0.15 + 0.70 * rnd() : 0.20 + 0.50 * rnd();
-      if (other && !other->behind.empty() && (other->behind == o.id || other->side == side)) return;
+      /* (3.0.46) a maximized window may have one at each side of the screen */
+      const bool in = kind == 1 && !w.full && atEdge(w, o, side);
+      if (other && !other->behind.empty() && ((other->behind == o.id && !(in && other->inward)) || other->side == side)) return;
       if (kind == 0) {   /* too small a window for even a little one */
         const double d = std::max(0.02, o.depth - 0.02), s = fit(o, side, along, d, w.w);
         if (s < 0.40) return;
         head = kSkeletonReach * skeletonTall(d) * s * w.w;
       }
       if (o.w < head * 2.5 || o.h < head * 2.5) return;
+      inward = in;
       place(o, w.w);
       if (!anchored(w, k, head)) return;
       behind = o.id, look = (int)(rnd() * 8.0), again = rnd() < 0.6;
@@ -329,6 +349,11 @@ struct Hider {
       l = &w.ledges[k];
     }
     place(*l, w.w);
+    /* (3.0.46) its window is no longer at the screen's edge, or something went to full screen: it goes */
+    if (inward && (w.full || !atEdge(w, *l, side))) {
+      leave();
+      return;
+    }
     /* (2.6.27) its window moved, shrank or went under another one: it hides at once, rather than stay out in the air */
     if (kind == 0 && (scale < 0.40 || !anchored(w, (size_t)(l - w.ledges.data()), outward(head, w.w)))) {
       leave();
@@ -338,7 +363,7 @@ struct Hider {
     const auto ease = [](double v) { return v <= 0 ? 0.0 : v >= 1 ? 1.0 : v * v * (3.0 - 2.0 * v); };
     out = t < in ? ease(t / in) * reach : t < in + stay ? reach : reach * (1.0 - ease((t - in - stay) / 0.16));
     const double s = t - in;
-    gaze = s < 0.25 || s > stay - 0.2 ? 0 : s < 0.25 + (stay - 0.45) * 0.5 ? (side >= 0 ? 2 : 1) : (side >= 0 ? 1 : 2);
+    gaze = s < 0.25 || s > stay - 0.2 ? 0 : s < 0.25 + (stay - 0.45) * 0.5 ? (facing() >= 0 ? 2 : 1) : (facing() >= 0 ? 1 : 2);
     if (t > in + stay + 0.2) {
       if (t < in + stay + 1.1 && again) return;
       if (again) again = false, begin(), reach = 1.0;   /* once more, the whole head */
@@ -402,7 +427,7 @@ inline void addHider(const Hider &h, double ox, double oy, double sw, std::vecto
   if (h.behind.empty() || h.out <= 0.001) return;
   const int n = h.kind == 0 && h.scale < 1.0 ? std::max(1, std::min(31, (int)std::lround(32.0 * h.scale))) : 0;
   out.push_back((float)((h.x - ox) / sw)), out.push_back((float)((h.y - oy) / sw)), out.push_back((float)h.depth);
-  out.push_back((float)(h.gaze + (h.side == 0 ? 4 : 0) + 8 * (h.look & 7) + (h.side >= 0 ? 64 : 0) + (h.kind == 1 ? 256 : 0) + 512 + 1024 * n) +
+  out.push_back((float)(h.gaze + (h.side == 0 ? 4 : 0) + 8 * (h.look & 7) + (h.facing() >= 0 ? 64 : 0) + (h.kind == 1 ? 256 : 0) + 512 + 1024 * n) +
                 (float)std::min(0.998, h.out));
 }
 inline void addEdge(const EdgePeeker &e, double sw, std::vector<float> &out) {

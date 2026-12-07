@@ -2885,6 +2885,7 @@ T = {
 "Vista general de las ventanas": ("Overview of the windows", "Vue d'ensemble des fenêtres", "Fensterübersicht", "窗口概览", "ウィンドウの概要"),
 "Captura de esta pantalla": ("Screenshot of this screen", "Capture de cet écran", "Bildschirmfoto dieses Bildschirms", "截取此屏幕", "この画面のスクリーンショット"),
 "Reproducir o pausar": ("Play or pause", "Lire ou mettre en pause", "Abspielen oder pausieren", "播放或暂停", "再生または一時停止"),
+"Sin ella el vídeo normal no se puede pasar a 3D (el dividido sí) · unos 50 MB": ("Without it a normal video can't be turned into 3D (a split one can) · about 50 MB", "Sans lui, une vidéo normale ne peut pas passer en 3D (une vidéo divisée oui) · environ 50 Mo", "Ohne es lässt sich ein normales Video nicht in 3D umwandeln (ein geteiltes schon) · etwa 50 MB", "没有它，普通视频无法转为 3D（分屏视频可以）· 约 50 MB", "これがないと通常の動画は 3D にできません（分割動画は可）· 約 50 MB"),
 "Cámara del monitor": ("Monitor camera", "Caméra du moniteur", "Monitorkamera", "显示器摄像头", "モニターのカメラ"),
 "No responde: la webcam «{}» sigue tu cabeza en su lugar": ("Not responding: the webcam «{}» follows your head instead", "Ne répond pas : la webcam « {} » suit votre tête à sa place", "Antwortet nicht: Die Webcam „{}“ folgt stattdessen deinem Kopf", "无响应：由网络摄像头“{}”代替跟踪你的头部", "応答なし：代わりにウェブカメラ「{}」が頭を追跡します"),
 "{} poses por segundo": ("{} poses a second", "{} poses par seconde", "{} Posen pro Sekunde", "每秒 {} 个姿态", "毎秒 {} ポーズ"),

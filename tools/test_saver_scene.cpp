@@ -1,6 +1,9 @@
 /* test_saver_scene.cpp — src/saver_scene.h against the lines each screen-saver driver had before (2.7.7): the plan for every scene and
    «behind» choice, the cards made from windows, and the cards moving, the same numbers as the 2D driver's and the Full 3D one's.
+   (3.0.46) And the kittens of «cats» (penguins.h, the folk both drivers put in the scene's block) with a maximized window and the panel:
+   they peek in from the screen's edges over it, and not with something at full screen.
    g++ -std=c++17 -O1 -Isrc tools/test_saver_scene.cpp -o /tmp/test_saver_scene && /tmp/test_saver_scene */
+#include "penguins.h"
 #include "saver_scene.h"
 
 #include <cmath>
@@ -65,6 +68,54 @@ int main() {
   SceneBlock b;
   saverscene::putFolk(b, {1, 2, 3, 4});
   check(b.folk[2] == 3 && b.folk[6] == -1.0f && b.folk[5] == 0.0f, "folk");
+
+  /* (3.0.46) the kittens that peek, over two minutes: where they are, which way they look and how near, as cats.frag reads them */
+  struct Peeks {
+    int left = 0, right = 0, outward = 0, inward = 0, wrong = 0;
+  };
+  const auto peeks = [](const penguins::World &w, int folk, double windowDepth) {
+    Peeks n;
+    penguins::Troupe t;
+    for (int f = 0; f < 60 * 120; f++) {
+      const std::vector<float> all = t.step(w, folk, 100, 1.0, 1.0 / 60.0);
+      for (size_t k = 0; k + 3 < all.size(); k += 4) {
+        const int code = (int)std::floor(all[k + 3]);
+        if (!(code & 512) || (code & 128) || all[k + 3] - (float)code < 0.3f) continue;
+        const double x = all[k] * w.w, depth = all[k + 2];
+        const bool right = (code & 64) != 0, top = (code & 4) != 0, over = depth > windowDepth;
+        if (over) n.inward++;
+        else n.outward++;
+        if (over && !top && x < 2.0 && right) n.left++;
+        else if (over && !top && x > w.w - 2.0 && !right) n.right++;
+        else if (over) n.wrong++;   /* in front of its window anywhere but at the screen's edge, looking into it */
+      }
+    }
+    return n;
+  };
+  penguins::World screen;
+  screen.w = 2560, screen.h = 1440, screen.floorY = 1396, screen.size = 0.030 * 2560;   /* a panel 44 points tall at the bottom */
+  screen.ledges = {{"maximized", 0, 0, 2560, 1396, 0.78}};
+  const Peeks maximized = peeks(screen, 3, 0.78);
+  std::printf("maximized: %d from the left, %d from the right, %d outward, %d wrong\n", maximized.left, maximized.right, maximized.outward, maximized.wrong);
+  check(maximized.left > 300 && maximized.right > 300 && maximized.outward == 0 && maximized.wrong == 0,
+        "kittens peek in from both sides of a maximized window, over it");
+  screen.ledges = {{"maximized", 0, 44, 2560, 1352, 0.78}};   /* and under a panel at the top */
+  const Peeks underTop = peeks(screen, 3, 0.78);
+  check(underTop.left > 300 && underTop.right > 300 && underTop.wrong == 0, "also under a panel at the top");
+  screen.full = true;
+  screen.ledges = {{"game", 0, 0, 2560, 1440, 0.78}};
+  const Peeks full = peeks(screen, 3, 0.78);
+  check(full.inward == 0 && full.outward == 0, "none over something at full screen");
+  screen.full = false;
+  screen.ledges = {{"middle", 640, 300, 1280, 800, 0.78}};
+  const Peeks middle = peeks(screen, 3, 0.78);
+  check(middle.inward == 0 && middle.outward > 300, "a window in the middle: from behind it, as before");
+  screen.ledges = {{"tiled", 0, 0, 1280, 1396, 0.78}};
+  const Peeks tiled = peeks(screen, 3, 0.78);
+  check(tiled.left > 300 && tiled.right == 0 && tiled.wrong == 0 && tiled.outward > 300, "a tiled window: in at the screen's edge, out at its other side");
+  screen.ledges = {{"maximized", 0, 0, 2560, 1396, 0.78}};
+  const Peeks skeletons = peeks(screen, 4, 0.78);
+  check(skeletons.inward == 0, "the skeletons keep to the screen's edge peekers of their own");
   std::printf(failures ? "test_saver_scene: %d failures\n" : "test_saver_scene: all passed\n", failures);
   return failures ? 1 : 0;
 }

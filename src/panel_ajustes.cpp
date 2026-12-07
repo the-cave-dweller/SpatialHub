@@ -200,6 +200,7 @@ static uint32_t steamWheelViewer(const std::map<std::string, std::string> &hub, 
   return *end == '\0' && pid > 1 && pid <= INT_MAX && hubidentity::ownsProcess(pid) ? (uint32_t)pid : 0;
 }
 
+void paintTrace(const char *fmt, ...);   /* (3.0.48) linux/overlay.cpp */
 static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool video3D, bool frameGen, bool fpsOn,
                                          bool placement, const std::string &guideWindow, bool &wheelVisible) {
   using padlauncher::Action;
@@ -266,8 +267,11 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
      second rim that trailed it when it was carried (Rodolfo's video, 7 Dec). Let back in when it goes, for the panel after it */
   const auto session = hubState.find("sesion");
   const bool full3d = session != hubState.end() && session->second == "full3d";   /* only there is the desktop captured and shown again */
-  const bool uncaptured = wheelVisible && full3d && WindowMonitor::excludeOwnFromCapture(true);
-  if (uncaptured) std::printf("[mando] the wheel is kept out of the screen capture\n"), std::fflush(stdout);
+  /* (3.0.48) asked again once the wheel's layer is mapped: KWin only makes its window after the first frame, and the first ask, right
+     after showAsk, found nothing (MEASURED with a KWin script during a drag: the wheel's window had excludeFromCapture = false, and its
+     captured copy trailed it in the Full 3D desktop) */
+  bool uncaptured = wheelVisible && full3d && WindowMonitor::excludeOwnFromCapture(true);
+  int uncaptureAsks = uncaptured ? 1 : 0;
   if (!wheelVisible) {
     st.padLauncher = {};
     st.controllerAccent.reset();
@@ -311,6 +315,7 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       overlay.hud().padLauncherTravel(&travelW, &travelH);
       const auto next = padlauncher::movePosition(position, moveX, moveY, elapsed, travelW, travelH);
       if (next.x != position.x || next.y != position.y) {
+        paintTrace("stick %.3f %.3f pos %.4f %.4f", (double)moveX, (double)moveY, (double)next.x, (double)next.y);
         position = next;
         st.padLauncher.posX = position.x, st.padLauncher.posY = position.y;
         overlay.dirty();
@@ -318,6 +323,10 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       movedAt = now;
     }
     tellArea();
+    if (full3d && uncaptureAsks < 3 && now - opened >= (uncaptureAsks <= 1 ? 0.25 : 1.0)) {
+      uncaptured = WindowMonitor::excludeOwnFromCapture(true) || uncaptured, uncaptureAsks = std::max(uncaptureAsks, 1) + 1;
+      if (uncaptureAsks == 2) std::printf("[mando] the wheel is kept out of the screen capture\n"), std::fflush(stdout);
+    }
     /* (3.0.40) kept as soon as it rests after a move, not only when the wheel closes: a panel that is killed or loses its connection
        keeps the place too. One place per screen (by its EDID), for every mode */
     if (movedAt >= 0.0 && now - movedAt > 0.6 && (position.x != savedPosition.x || position.y != savedPosition.y))
@@ -1838,11 +1847,13 @@ int cmdAjustes(int argc, char **argv) {
     }
     /* (3.0.42) over the Full 3D desktop the panel's own surfaces stay out of its capture, as the wheel's: the viewer would show a copy
        of them, a moment late and with relief, under the real ones */
-    if (!panelUncaptured && reloj() - panelOpenedAt > 0.3 && reloj() - uncaptureTried > 2.0) {
+    if (!panelUncaptured && reloj() - panelOpenedAt > 0.3 && reloj() - uncaptureTried > 0.7) {
       uncaptureTried = reloj();
       const auto hub = ajuste::leerEstadoHub();
       const auto ses = hub.find("sesion");
-      if (ses != hub.end() && ses->second == "full3d") panelUncaptured = WindowMonitor::excludeOwnFromCapture(true);
+      /* (3.0.48) asked three times, until its window is surely there (KWin makes it after the first frame) */
+      static int asks = 0;
+      if (ses != hub.end() && ses->second == "full3d") WindowMonitor::excludeOwnFromCapture(true), panelUncaptured = ++asks >= 3;
       else panelUncaptured = true;   /* not Full 3D: nothing to do (and screenshots of the hub keep working) */
     }
     /* (1.98) the controller: what it does goes in as the golpes a click would give */
@@ -3179,7 +3190,9 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
     /* the performance tab refreshes itself, once per second */
-    if ((st.pestana == 3 || st.pestana == 4 || st.pestana == 6 || st.depuracion) && reloj() - miradaRend >= 1.0) {   /* (v1.18) and FG */   /* Programa carries the performance; (v1.16) the debug view, the network's part */
+    /* (3.0.44) Ajustes: every second only where figures change (the cards in Pantalla y 3D and Offload); its tiles every 5 s */
+    const bool liveSettings = st.pestana != 3 || st.settingsSection == "display" || st.settingsSection == "offload";
+    if ((st.pestana == 3 || st.pestana == 4 || st.pestana == 6 || st.depuracion) && reloj() - miradaRend >= (liveSettings ? 1.0 : 5.0)) {   /* (v1.18) and FG */   /* Programa carries the performance; (v1.16) the debug view, the network's part */
       miradaRend = reloj();
       rellenar();
       repintar = true;

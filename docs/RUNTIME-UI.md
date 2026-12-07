@@ -197,16 +197,31 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
 
 ## Runtime safety
 
+- **Moving UI above the viewer is never shown twice.** The wheel, the panel, notices and drag frames that sit over the Full 3D
+  viewer are excluded from the desktop capture (KWin's `excludeFromCapture`), asked again once their window exists, so the viewer
+  never shows a late, depth-displaced copy under the live one. Check it with a KWin script while the surface is up.
+  *Why:* Rodolfo's 3.0.42 video: a trailing rim behind the wheel; the first ask came before KWin had made its window.
+  [wm.h](../src/wm.h) · [panel_ajustes.cpp](../src/panel_ajustes.cpp)
+- **Its motion does not wait on the compositor.** A held-back frame callback costs one refresh at most, and easing stays short
+  while the user drags. *Why:* a surface covered by a fullscreen window may get its callbacks late. [overlay.cpp](../src/linux/overlay.cpp)
+- **Every new overlay is measured for input-to-screen pace in Full 3D** against the plain desktop with `SPATIALHUB_PAINT_TRACE`,
+  the virtual pad `tools/wheel_lag_pad.cpp` and `tools/wheel_lag_check.py`: repaint interval (p95), frame callback (median) and
+  input-to-repaint (p95) within one refresh plus 4 ms. *Why:* «integra una regla que prevenga eso en el futuro».
 - **Every in-game feature of the layer registers with Smoke** (the crash monitor), which probes a
   feature when the game turns slow or stalls. The keep-3D ladder: full, then reduced (fewer times
   per second), then off; with the depth copy off, the viewer's depth network keeps the 3D. Decisions
   persist per game. *Why:* in 3.0.24 the depth copy took Spyro from 246 to 8 FPS and nothing said so.
   [feature_guard.h](../capa/feature_guard.h)
-- **The neural plugin's hook is watched too**: Smoke switches it off for that game (it has no
-  reduced step). Inside the plugin, since spatialhub-neural 0.5.4, a watchdog steps aside when the
-  card has run none of the plugin's holds for 1.5 s: frames pass untouched, it retries after 2 s and
-  doubles the wait up to 60 s, logs it and reports it in its status file (`watchdog`,
-  `watchdog_times`…). *Why:* a model must never freeze the game.
+- **Smoke leaves the neural plugin's hook alone** (3.0.54): it never watches, holds, measures or
+  switches it off, and an old `neural-hook` line in `~/.config/spatialhub/smoke` is dropped. The
+  plugin guards itself: since spatialhub-neural 0.5.4 a watchdog steps aside when the card has run
+  none of the plugin's holds for 1.5 s (frames pass untouched, it retries after 2 s and doubles the
+  wait up to 60 s, logs it and reports it in its status file: `watchdog`, `watchdog_times`…).
+  *Why:* the network's cost is the user's choice; in Raji Smoke switched it off for its own price
+  (18.1 ms with it, 3.9 without) and the effect was gone. Rodolfo: «debe excluirlo». A model must
+  still never freeze the game, which is the watchdog's job.
+- **A chosen effect is never judged by how much slower it makes the game**, only by sinking it
+  (under 30 FPS from over 45). The «times slower» rule is for plumbing such as the copies.
   [feature_guard.h](../capa/feature_guard.h) · [spatialhub-neural](https://github.com/the-cave-dweller/spatialhub-neural)
 - **One game copy per launch.** `spatialhub game` marks the launch and stops a later copy of the same
   executable and command line while the first one runs. *Why:* Cyberpunk's launcher started four
@@ -263,6 +278,10 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
 
 ## Process
 
+- **Each release with visible changes carries its images.** The GitHub release notes show before/after renders of the
+  changed interface (off-screen `ctl hud`, cropped, with nothing personal in them) and measured charts where they help,
+  attached as release assets or committed under `docs/img` and linked; the README's pictures are updated when a feature's
+  look changes. *Why:* Rodolfo: «each release with its visual improvements if needed».
 - **VERSION is main + 0.0.2 per change**, checked again against main right before tagging, with a
   Spanish entry in `CAMBIOS.md`. *Why:* parallel branches otherwise ship the same number.
 - **Releases go out as drafts**: merge with `--no-ff`, push, tag, wait for CI, run
@@ -273,6 +292,10 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
   install steps per distribution, links to the packages, and images of a scene over a desktop with
   windows, painted on the CPU (`ctl hud`), never a bare panel. *Why:* the release page is the
   project's front door.
+- **Visuals in releases**: every release with visible changes carries before/after images or
+  measured charts in its notes (the README's pictures come from `tools/readme_visuals.py`; charts
+  only from measured figures, with the hardware and conditions on them). *Why:* users see what
+  changed before they install.
 - **Live tests take the bench lock** (`flock /var/tmp/spatialhub-bench.lock`), stay out of an active
   3D session, restore whatever they change and stop their own processes by PID. *Why:* several agents
   share one machine and Rodolfo's session must stay usable.
