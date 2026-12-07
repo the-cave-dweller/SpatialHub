@@ -4314,17 +4314,6 @@ int fgVideoPuesta() {
   return activa ? fgVideoMultiplicador() : 0;
 }
 
-std::string notaFg() {
-  const JuegoFg j = juegoFg();
-  /* without a game, the videos' if it is on */
-  if (j.exe.empty() && fgVideoPuesta() >= 2) return idioma::trf("Vídeos X{}", {std::to_string(fgVideoPuesta())});
-  if (!mako::instalado()) return idioma::tr("No instalada");
-  if (j.exe.empty()) return idioma::tr("Sin juego");
-  const mako::Perfil p = mako::leer(j.exe);
-  if (!p.existe || !p.puesta) return idioma::tr("Apagada");
-  return "X" + std::to_string(p.multiplicador);
-}
-
 /* (3.0.12) a game's frame-generation model on its page: «Por defecto» (it follows «Juegos (por defecto)»: no line of its own),
    Weft, MAKO FG or LSFG, by their full names; with Weft, its power and multiplier, presentation and target, as the right edge's
    menu has them. A choice of its own says «propio»; «Por defecto» is going back to the default */
@@ -4758,29 +4747,8 @@ static void appendMakoInstaller(Hud::State &st, std::vector<std::string> &ids) {
   ids.emplace_back("fg:install_layer");
 }
 
-static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids);
-/* (v1.18) the FG tab: its own and, AT THE BOTTOM and folded, its uninstallers. Rodolfo: «que los desinstaladores en FG
-   vayan al fondo y con un dropdown, como el desinstalador del programa», «que todos los desinstaladores sean asi». Before,
-   «Desinstalar MAKO» was the first thing of the tab and «Quitar» MAKO FG went half way down, both one click away */
-static void filasFg(Hud::State &st, std::vector<std::string> &ids) {
-  filasFgCuerpo(st, ids);
-  auto pon = [&](Hud::ItemPanel it, const std::string &id) {
-    st.items.push_back(std::move(it));
-    ids.push_back(id);
-  };
-  const mako::Instalacion in = mako::leerInstalacion();
-  const bool hayMako = mako::instalado();
-  const bool hayPropio = !in.enMarcha && !mako::hostPropio().empty();
-  if (!hayMako && !hayPropio) return;
-  const long ahora = (long)::time(nullptr);
-  Hud::ItemPanel sp;
-  sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("DESINSTALAR"), sp.plegable = true;
-  sp.valor = seccionesAbiertas().count("fg-desinstalar") > 0 || g_confirmarMako > ahora || g_confirmarMakoFg > ahora;
-  pon(sp, "plegar:fg-desinstalar");
-  if (!sp.valor) return;
-  appendMakoRemovalButtons(st, ids, hayMako, hayPropio);
-}
-
+static void filasFgVideosYJuego(Hud::State &st, std::vector<std::string> &ids);
+static void filasFgEstado(Hud::State &st, std::vector<std::string> &ids);
 /* (3.0.12) the models by their full names: the short one where room is tight, the full one in lists and help lines */
 static std::string fgModelName(fgdefaults::Model m, bool full) {
   switch (m) {
@@ -4939,135 +4907,76 @@ static bool aplicarFgPorDefecto(const std::string &what, int sub, const std::vec
   return true;
 }
 
-static void filasFgCuerpo(Hud::State &st, std::vector<std::string> &ids) {
+/* (3.0.56) the FG tab went into Ajustes › Fluidez (Rodolfo: «si vas a poner fluidez ahí pues ya quita la pestaña de FG»); what it had that
+   the section did not, here, in two parts. In sight: the videos' FPS monitor and the running game's MAKO profile */
+static void filasFgVideosYJuego(Hud::State &st, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
     ids.push_back(id);
   };
-  filasFgPorDefecto(st, ids);   /* (3.0.12) first: Weft, the recommended one, and what every game and video follows */
-  Hud::ItemPanel sec;
-  sec.tipo = Hud::ItemPanel::Seccion, sec.rotulo = "MAKO";
-  pon(sec, "");
-  if (!mako::instalado()) {
-    appendMakoInstaller(st, ids);
-  }   /* (its uninstaller, at the bottom: filasFg) */
-  /* its own generator: MAKO's, SpatialHub's, downloading, or its button */
-  {
-    const mako::Instalacion in = mako::leerInstalacion();
-    const std::string sis = mako::hostSistema(), propio = mako::hostPropio();
-    const long megas = (mako::bytesGenerador() + 999999) / 1000000;
-    Hud::ItemPanel b;
-    if (in.enMarcha) {
-      b.tipo = Hud::ItemPanel::Nota;
-      b.rotulo = idioma::trf("Bajando MAKO FG… {} de {} MB", {std::to_string(in.hecho / 1000000), std::to_string(megas)});
-      pon(b, "");
-    } else if (!sis.empty()) {
-      b.tipo = Hud::ItemPanel::Nota;
-      b.rotulo = idioma::tr("MAKO FG: el de MAKO, junto a su biblioteca");
-      pon(b, "");
-    } else if (!propio.empty()) {
-      /* the one SpatialHub installed (its remove button, at the bottom: filasFg) */
-      b.tipo = Hud::ItemPanel::Nota;
-      b.rotulo = idioma::trf("MAKO FG {} instalado: los juegos con MAKO lo reciben con MAKO_FG_HOST (uso no comercial, CC BY-NC 4.0)",
-                             {mako::kVersionGenerador});
-      pon(b, "");
-    } else {
-      b.tipo = Hud::ItemPanel::Boton, b.rotulo = "MAKO FG";
-      b.nota = !in.error.empty() ? idioma::trf("No se pudo instalar MAKO FG: {}", {in.error})
-                                 : idioma::trf("El modelo propio de MAKO ({} MB, no pide root; uso no comercial, CC BY-NC 4.0)", {std::to_string(megas)});
-      b.valorTexto = idioma::tr(in.error.empty() ? "Instalar" : "Reintentar"), b.valor = true;
-      pon(b, "fg:instalar");
-    }
-  }
-  /* (v1.18) Lossless Scaling, only if it is there: its DLL (MAKO's LSFG model) and lsfg-vk, its Linux layer (mako.h) */
-  {
-    const std::string dll = mako::dllLossless();
-    const bool capa = mako::lsfgVkInstalado();
-    const bool soloLsfgVk = dll.empty() && !mako::dllLsfgVk().empty();   /* Steam's «lsfg-vk» version: another DLL */
-    if (!dll.empty() || capa || soloLsfgVk) {
-      Hud::ItemPanel sl;
-      sl.tipo = Hud::ItemPanel::Seccion, sl.rotulo = "LOSSLESS SCALING · LSFG", sl.talCual = true;
-      pon(sl, "");
-      if (!dll.empty()) {
-        Hud::ItemPanel n;
-        n.tipo = Hud::ItemPanel::Nota;
-        n.rotulo = idioma::tr("Instalado en Steam: LSFG sale como modelo en la generación de cada juego, y su DLL se apunta sola en MAKO.");
-        pon(n, "");
-      }
-      if (soloLsfgVk) {
-        Hud::ItemPanel n;
-        n.tipo = Hud::ItemPanel::Nota;
-        n.rotulo = idioma::tr("Lossless Scaling está en su versión «lsfg-vk» de Steam (trae lsfg-vk.dll): el modelo LSFG de MAKO necesita Lossless.dll, la de la versión normal. Con MAKO FG no hace falta.");
-        pon(n, "");
-      }
-      if (capa) {
-        Hud::ItemPanel n;
-        n.tipo = Hud::ItemPanel::Nota;
-        n.rotulo = idioma::tr("lsfg-vk (su capa de Linux) está instalada: en los juegos con MAKO se apaga (DISABLE_LSFGVK=1) para que no generen las dos a la vez.");
-        pon(n, "");
-      }
-    }
-  }
-  /* (v1.18) the videos: MAKO FG inside the viewer, apart from the games (fgvideo.h) */
+  /* (v1.18) the videos' basic monitor, with its switch (apart from the games'); «Activar en vídeos» is in «Vídeos (por defecto)» */
   {
     Hud::ItemPanel sv;
     sv.tipo = Hud::ItemPanel::Seccion, sv.rotulo = idioma::tr("VÍDEOS");
     pon(sv, "");
-    const bool hay = mako::generadorInstalado();
-    /* (v1.18) Rodolfo: «dejalo con multiplicadores, que se active con un toggle que se llame activar en videos». (2.7.5) The
-       switch and the multipliers in one row: the power button where x0 would be, then x2 to x6 (x5 and x6 in grey, with why, while
-       MAKO FG's host generates) */
-    Hud::ItemPanel o;
-    o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Activar en vídeos"), o.power = true;
-    o.opciones = {"", "x2", "x3", "x4", "x5", "x6"};
-    o.valor = fgVideoPuesta() > 0, o.elegido = fgVideoMultiplicador() - 1;
-    o.ayuda = idioma::tr("Cuadros intermedios para los vídeos (no los juegos), hechos con MAKO FG dentro del visor. El vídeo va un poco por detrás: 21 ms a 24 fps con x2.");
-    o.ayudas = {idioma::tr("Enciende o apaga la generación sin perder el multiplicador elegido. Elegir un multiplicador también la enciende.")};
-    if (fgVideoMasAlto() < 6) {
-      o.estadosOpc = {0, 0, 0, 0, 2, 2};
-      o.ayudas.resize(6), o.ayudas[4] = o.ayudas[5] = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
-    }
-    /* (v1.86) without MAKO FG there is nothing to turn on (the note says what is missing); (2.7.5) unless Weft generates them */
-    (void)o;   /* (3.0.12) the row went up, to «Vídeos (por defecto)» */
-    /* (v1.18) the videos' basic monitor, with its switch (apart from the games') */
-    {
-      Hud::ItemPanel fv;
-      fv.tipo = Hud::ItemPanel::Interruptor, fv.rotulo = idioma::tr("Monitor de FPS en vídeos");
-      const auto scv = ajuste::leerServeConf();
-      const auto ifv = scv.find("fps_video");
-      fv.valor = ifv != scv.end() && ifv->second == "si";
-      fv.ayuda = idioma::tr("Un cuadrito sobre los vídeos, con el estilo del FPS monitor: los cuadros del vídeo y, con la generación puesta, los generados. Se enciende aparte del de los juegos.");
-      pon(fv, "fg:fps_video");
-    }
-    Hud::ItemPanel n;
-    n.tipo = Hud::ItemPanel::Nota;
-    n.rotulo = hay || fgVideoMasAlto() > 4 ? idioma::tr("Vale en un par de segundos con el 3D abierto sobre un vídeo; con un juego debajo no hace nada.")
-                   : idioma::tr("Hace falta MAKO FG: instálalo arriba.");
-    pon(n, "");
+    Hud::ItemPanel fv;
+    fv.tipo = Hud::ItemPanel::Interruptor, fv.rotulo = idioma::tr("Monitor de FPS en vídeos");
+    const auto scv = ajuste::leerServeConf();
+    const auto ifv = scv.find("fps_video");
+    fv.valor = ifv != scv.end() && ifv->second == "si";
+    fv.ayuda = idioma::tr("Un cuadrito sobre los vídeos, con el estilo del FPS monitor: los cuadros del vídeo y, con la generación puesta, los generados. Se enciende aparte del de los juegos.");
+    pon(fv, "fg:fps_video");
   }
   if (!mako::instalado()) return;
-  /* the running game's profile */
+  /* the running game's profile: only with a game under the panel */
   const JuegoFg j = juegoFg();
+  if (j.exe.empty()) return;
   Hud::ItemPanel sj;
   sj.tipo = Hud::ItemPanel::Seccion, sj.rotulo = idioma::tr("EL JUEGO");
   pon(sj, "");
-  if (!j.exe.empty()) {   /* the name as it is: headers change the capitals */
-    Hud::ItemPanel ne;
-    ne.tipo = Hud::ItemPanel::Nota, ne.rotulo = j.exe;
-    pon(ne, "");
-  }
-  if (j.exe.empty()) {
-    Hud::ItemPanel n;
-    n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("Sin un juego debajo: la generación de cuadros va en el juego, no en el vídeo.");
-    pon(n, "");
-    return;
-  }
+  Hud::ItemPanel ne;   /* the name as it is: headers change the capitals */
+  ne.tipo = Hud::ItemPanel::Nota, ne.rotulo = j.exe;
+  pon(ne, "");
   filasPerfilMako(st, ids, j.exe, "");
   Hud::ItemPanel n;
   n.tipo = Hud::ItemPanel::Nota;
   n.rotulo = !j.enJuego ? idioma::tr("MAKO no está cargado en este juego: hay que volver a abrirlo. Lo que elijas se guarda para cuando lo esté.")
                         : idioma::tr("Se guarda en el perfil de MAKO de este juego y vale en marcha; cambiar de modelo, al volver a abrir el juego.");
   pon(n, "");
+}
+/* and in its «Avanzado»: which MAKO FG is there, and Lossless Scaling's notes (MAKO's installers and uninstallers are already in
+   Fluidez and in Programa › Zona de peligro) */
+static void filasFgEstado(Hud::State &st, std::vector<std::string> &ids) {
+  auto pon = [&](Hud::ItemPanel it, const std::string &id) {
+    st.items.push_back(std::move(it));
+    ids.push_back(id);
+  };
+  if (!mako::leerInstalacion().enMarcha) {
+    const std::string sis = mako::hostSistema(), propio = mako::hostPropio();
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Nota;
+    if (!sis.empty()) b.rotulo = idioma::tr("MAKO FG: el de MAKO, junto a su biblioteca");
+    else if (!propio.empty())
+      b.rotulo = idioma::trf("MAKO FG {} instalado: los juegos con MAKO lo reciben con MAKO_FG_HOST (uso no comercial, CC BY-NC 4.0)",
+                             {mako::kVersionGenerador});
+    if (!b.rotulo.empty()) pon(b, "");
+  }
+  /* (v1.18) Lossless Scaling, only if it is there: its DLL (MAKO's LSFG model) and lsfg-vk, its Linux layer (mako.h) */
+  const std::string dll = mako::dllLossless();
+  const bool capa = mako::lsfgVkInstalado();
+  const bool soloLsfgVk = dll.empty() && !mako::dllLsfgVk().empty();   /* Steam's «lsfg-vk» version: another DLL */
+  if (dll.empty() && !capa && !soloLsfgVk) return;
+  Hud::ItemPanel sl;
+  sl.tipo = Hud::ItemPanel::Seccion, sl.rotulo = "LOSSLESS SCALING · LSFG", sl.talCual = true;
+  pon(sl, "");
+  auto note = [&](const char *text) {
+    Hud::ItemPanel n;
+    n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr(text);
+    pon(n, "");
+  };
+  if (!dll.empty()) note("Instalado en Steam: LSFG sale como modelo en la generación de cada juego, y su DLL se apunta sola en MAKO.");
+  if (soloLsfgVk) note("Lossless Scaling está en su versión «lsfg-vk» de Steam (trae lsfg-vk.dll): el modelo LSFG de MAKO necesita Lossless.dll, la de la versión normal. Con MAKO FG no hace falta.");
+  if (capa) note("lsfg-vk (su capa de Linux) está instalada: en los juegos con MAKO se apaga (DISABLE_LSFGVK=1) para que no generen las dos a la vez.");
 }
 
 /* what each row of the FG tab does: the same as the box's menu (aplicarFg in vkview.cpp) */
@@ -11869,9 +11778,10 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     tc.valorTexto = v.capaTope > 0 ? std::to_string(v.capaTope) + " fps" : std::string(idioma::tr("sin tope"));
     tc.textoFraccion = textoTopeCapa;
     if (con3D) pon(tc, "capa_fps_tope");
-    /* (3.0.30) and the frame generation's defaults, which the FG tab also has: the same rows */
+    /* (3.0.30) and the frame generation's defaults; (3.0.56) with what the FG tab had besides: the videos' FPS monitor and the game's MAKO
+       profile */
     markSection(st, settingssections::Smoothness);
-    if (!homeOnly) filasFgPorDefecto(st, ids);
+    if (!homeOnly) filasFgPorDefecto(st, ids), filasFgVideosYJuego(st, ids);
     /* (3.0.30) MAKO's installers go with Fluidez, under their own name; (3.0.40) optional, in its «Avanzado»: Weft is the default */
     markSection(st, settingssections::Smoothness, true);
     if (!mako::instalado() || !mako::generadorInstalado()) {
@@ -11881,7 +11791,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     }
     if (!mako::instalado()) appendMakoInstaller(st, ids);
     /* (1.98) MAKO FG while it is missing: where the offer of the first opening says it stays (mako_offer.h). The FG tab
-       has the same button, but on the desktop it is grey. The same `fg:instalar`, and its progress like there */
+       had the same button (3.0.56: the tab is this section now). The same `fg:instalar`, and its progress like there */
     if (!mako::generadorInstalado()) {
       const mako::Instalacion in = mako::leerInstalacion();
       const long megas = (mako::bytesGenerador() + 999999) / 1000000;
@@ -11900,6 +11810,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
         pon(mk, "fg:instalar");
       }
     }
+    if (!homeOnly) filasFgEstado(st, ids);   /* (3.0.56) which MAKO FG, and Lossless Scaling's notes, as the FG tab had */
   }
   /* (2.6.20) OFFLOAD. Rodolfo: «que haya un offload section en ajustes, y esa tenga opciones para el offload de crt beam y
      este [Weft], y que en ambos casos unicamente se corran en la tarjeta opuesta a la que hace el render actual, asi se puede
@@ -13202,9 +13113,9 @@ static hubpages::Registry<HubCtx> &hubPages() {
               return c.st.actualizacion.empty() ? std::string(c.st.productName()) + " " + ODYSSEYVK_VERSION : idioma::trf("Hay la {}", {c.st.actualizacion});
             },
             nullptr, [](HubCtx &c) { settingsRows(c.st, c.v, c.juegos, c.ids); }, ""});
-    r.add(P{4, panellayout::tabName(4), [](const HubCtx &) { return std::string("FG"); },
-            [](const HubCtx &) { return notaFg(); },   /* (v1.18) the running game's multiplier (X2, X3, X4) or Apagada */
-            nullptr, [](HubCtx &c) { filasFg(c.st, c.ids); }, ""});
+    /* 4: FG, gone into Ajustes › Fluidez (3.0.56): never shown; whatever asks for it opens Ajustes' list there (llenar) */
+    r.add(P{4, panellayout::tabName(4), [](const HubCtx &) { return std::string(); }, nullptr, [](const HubCtx &) { return false; },
+            [](HubCtx &) {}, ""});
     r.add(P{5, panellayout::tabName(5), title("Efectos"),
             [](const HubCtx &) {
               const bool any = efectos::cargar("").algoQueAplicar();
@@ -13474,6 +13385,11 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
   /* (v1.77) */
   if (st.pestana != 2 && st.pestana != 1) g_integFromGames = false;
   pantallasAlPanel(st);   /* (v1.18) before anything: it may change the tab */
+  /* (3.0.56) the FG tab is Ajustes › Fluidez now: `--tab 4`, a remembered start tab, `ODYSSEYVK_HUD_PANEL=4`, all open its list there */
+  if (st.pestana == 4) {
+    st.pestana = 3;
+    g_settingsSection = g_settingsJump = settingssections::info(settingssections::Smoothness).key;
+  }
   /* (v1.89) on a wide screen and with nothing in front, Juegos in its half and out of the tabs (panel_layout.h) */
   g_monitorKey = st.monitorKey;
   g_modes = st.modes;   /* (v1.92) */

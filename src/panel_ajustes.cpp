@@ -851,15 +851,11 @@ int cmdAjustes(int argc, char **argv) {
           else st.items[k].ayudas[0].clear(), st.items[k].ayudas.resize(2);   /* (v1.74) nor is it hidden from inside a game */
         }
     } else {
-      /* (v1.21) on the desktop (neither a game in front nor a session), FG grey: it is for what is being watched, a game or a
-         video (Rodolfo: «que efectos y fg esten grises en el escritorio, no toques su modo juego o video»). And the covers,
+      /* (v1.21) on the desktop (neither a game in front nor a session), the covers,
          without the icon that leads to that game's effects: they are adjusted with the game in front. (2.7.5) Efectos no longer:
          the desktop has its own (the Full 3D viewer runs them), and with it grey its page buttons and «Escritorio · Efectos» in
          Full 3D led nowhere, only the controller's wheel opened it (Rodolfo: «no es accesible en el menú principal») */
-      /* (3.0.40) on a 2D screen frame generation is what ShaderHub mostly offers: FG stays open on the desktop, where it edits
-         «Juegos (por defecto)» */
-      if (st.pestanaGris.size() > 4 && !st.sin3D) st.pestanaGris[4] = true;
-      if (st.pestana == 4 && !st.sin3D) st.pestana = st.halves ? 3 : 1;
+      /* (3.0.56) no FG tab to grey: frame generation is Ajustes › Fluidez */
       for (std::vector<Hud::ItemPanel> *list : {&st.items, &st.games})
         for (Hud::ItemPanel &it : *list)
           if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas[1].clear();   /* (v1.74) the eye stays */
@@ -3377,7 +3373,7 @@ int cmdAjustes(int argc, char **argv) {
       rellenar();
       repintar = true;
     }
-    if ((st.pestana == 3 || st.pestana == 4 || st.pestana == 6 || st.depuracion) && reloj() - miradaRend >= (liveSettings ? 1.0 : 5.0)) {   /* (v1.18) and FG */   /* Programa carries the performance; (v1.16) the debug view, the network's part */
+    if ((st.pestana == 3 || st.pestana == 6 || st.depuracion) && reloj() - miradaRend >= (liveSettings ? 1.0 : 5.0)) {   /* Programa carries the performance; (v1.16) the debug view, the network's part */
       miradaRend = reloj();
       rellenar();
       repintar = true;
