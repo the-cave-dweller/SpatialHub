@@ -1390,6 +1390,13 @@ struct Overlay::Impl {
       std::printf("[overlay] Resizing the canvas after the HUD scale changed from %.2f to %.2f\n",
                   escalaGeom, hud.scale());
       ajustaGeometria();
+    } else if (!windowFrame && tarjetaPuesta && hud.state().panel && panelMode >= 0 &&
+               (hud.state().marco && !hud.state().marcoVentana ? 1 : 0) != panelMode) {
+      /* (3.0.58) the panel changed between the full card and its window while open (the title bar's pill, or the controller taking over):
+         its canvas and place are laid out again. Before, only the drawing changed: the window sat in the middle of a canvas as big as the
+         screen, which could only move as far as that canvas let it (and its edges were not its own) */
+      std::printf("[capa] panel %s: canvas laid out again\n", hud.state().marcoVentana ? "to its window" : "to the full card");
+      ajustaGeometria();
     }
     liberaBloques(false);
     // Start from the last committed image if Wayland has already released it.
@@ -2335,6 +2342,7 @@ struct Overlay::Impl {
     int item = -1, sub = 0;
     float fr = 0.0f;
     const Hud::Hit h = hud.hitDetalle((float)ratonX, (float)ratonY, &item, &sub, &fr);
+    if (static const bool traceHits = entornoOdyssey("ODYSSEYVK_DEBUG_UI") != nullptr; traceHits) std::printf("[capa] press at %.0f,%.0f: hit %d sub %d\n", ratonX, ratonY, (int)h, sub);
     if (h == Hud::HitPanelRaya) {   /* (v1.23) the preview's line is grabbed */
       hud.state().arrastrandoRaya = true;
       hud.arrastraRaya((float)ratonX);

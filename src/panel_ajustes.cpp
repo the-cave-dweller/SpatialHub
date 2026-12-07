@@ -1140,7 +1140,7 @@ int cmdAjustes(int argc, char **argv) {
   double copiadoHasta = -1.0;   /* (v1.14) until when the footer's Copiar button says «Copiado» */
   /* (v1.15) ODYSSEYVK_PANEL_GUION, to test in a separate KWin (without mouse or keyboard): steps «SECONDS ACTION ARG»
      separated by «;». `golpe ID [SUB]` clicks the row of that id; `pestana N`; `escribe TEXT` and `tecla COMBO` are key
-     presses; `volcado PATH.png`; `fin` closes the panel */
+     presses; `volcado PATH.png`; `fin` closes the panel; (3.0.58) `ventana 1|0` the window or the full card, as the pill */
   struct PasoGuion {
     double t;
     std::string accion, arg;
@@ -2003,6 +2003,10 @@ int cmdAjustes(int argc, char **argv) {
         if (makoButton) gg.tipo = (int)(id == "full3d:hint" ? Hud::HitFull3dHint : id == "mako:install" ? Hud::HitMakoInstall : Hud::HitMakoSkip);
         if (gg.item < 0 && !makoButton) std::printf("[ajustes] guion: there is no row «%s»\n", id.c_str());
         else golpesGuion.push_back(gg);
+      } else if (p.accion == "ventana") {   /* (3.0.58) the title bar's pill: `ventana 1` the window, `ventana 0` the full card */
+        Overlay::Golpe gg;
+        gg.tipo = (int)Hud::HitPanelWindowMode, gg.sub = std::atoi(p.arg.c_str()) ? 0 : 1;
+        golpesGuion.push_back(gg);
       } else if (p.accion == "pestana") {
         Overlay::Golpe gg;
         gg.tipo = (int)Hud::HitPanelPestana, gg.sub = std::atoi(p.arg.c_str());
