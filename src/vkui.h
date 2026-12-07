@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -95,7 +96,7 @@ public:
     float frac = 0.0f;               /* slider, 0..1 */
     /* (v1.16, from Noa3's PR #1) a slider's value for a fraction: the one seen while dragging (the number on the right
        follows the knob); `fracDefecto` >= 0 puts an arrow to the left of the track to go back to that fraction */
-    std::string (*textoFraccion)(float) = nullptr;
+    std::function<std::string(float)> textoFraccion;   /* may capture what it needs, such as a game's scope */
     float fracDefecto = -1.0f;
     bool quitar = false;             /* row with a cross to remove it */
     bool peligro = false;            /* button in soft red: uninstall (v1.06) */
@@ -638,6 +639,7 @@ public:
     bool rastreoEstudio = false; /* the camera is the monitor's built-in one: "3D Studio" */
     bool rastreoCara = false;    /* in the last frame there was a face in front */
     std::string rastreoNota;     /* what the camera reports: "sin cara", "sin pose valida"... */
+    std::string rastreoRespaldo; /* (3.0.22) a webcam stands in for the monitor's camera: what that one answered */
     bool uncalibrated = false;   /* the camera was not opened because its calibration is missing (rastreoNota says so) */
     std::string rastreoCamara;   /* what the driver announces: "3D Stereo WebCam" */
     /* (v1.13) the box to the left of the pill with the game's FPS. `fpsModo` 1 = with DLSS: «DLSS», the game's and the

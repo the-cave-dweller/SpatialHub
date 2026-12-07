@@ -1,0 +1,101 @@
+/* prueba_headlook.cpp — where on the panel the head points (src/headlook.h), alone: the signs, the filter, the neutral
+   that follows the head slowly, and the hold to the panel.
+     g++ -std=c++17 -O1 -Isrc tools/prueba_headlook.cpp -o /tmp/prueba_headlook && /tmp/prueba_headlook */
+#include "headlook.h"
+
+#include <cmath>
+#include <cstdio>
+#include <random>
+
+static int bad = 0;
+static void check(bool ok, const char *what, double a = NAN, double b = NAN) {
+  if (std::isnan(a)) std::printf("%s %s\n", ok ? "ok  " : "BAD ", what);
+  else if (std::isnan(b)) std::printf("%s %s (%.2f)\n", ok ? "ok  " : "BAD ", what, a);
+  else std::printf("%s %s (%.2f, %.2f)\n", ok ? "ok  " : "BAD ", what, a, b);
+  bad += !ok;
+}
+
+/* a camera never gives the very same pose twice (a held one is the same, and is not measured again): each pose a hair apart */
+static double hair() {
+  static long seq = 0;
+  return 1e-9 * (double)(++seq);
+}
+
+int main() {
+  const double panel[2] = {59.7, 33.6};
+  const double head[3] = {0.0, 0.0, 70.0};
+  const double dt = 1.0 / 30.0;   /* a webcam at 30 poses a second */
+  double t = 100.0, out[2];
+  /* the neutral: 31 poses looking at the middle, a bias of its own in the angles (3° right, 2° down) */
+  headlook::Look look;
+  for (int k = 0; k < headlook::Look::kNeutral; k++, t += dt) look.point(head, true, 3.0 + hair(), 2.0, out, panel, t);
+  int kind = look.point(head, true, 3.0 + hair(), 2.0, out, panel, t);
+  check(kind == 2 && std::fabs(out[0]) < 0.2 && std::fabs(out[1]) < 0.2, "the neutral points at the middle", out[0], out[1]);
+  /* signs: yaw grows to the viewer's right, pitch downwards (track.cpp, both paths) */
+  for (int k = 0; k < 30; k++, t += dt) look.point(head, true, 3.0 + 10.0 + hair(), 2.0, out, panel, t);
+  check(out[0] > 10.0 && std::fabs(out[1]) < 1.0, "a turn to the right: the point goes right", out[0], out[1]);
+  for (int k = 0; k < 30; k++, t += dt) look.point(head, true, 3.0 + hair(), 2.0 + 8.0, out, panel, t);
+  check(out[1] < -8.0 && std::fabs(out[0]) < 1.0, "a nod down: the point goes down", out[0], out[1]);
+  for (int k = 0; k < 30; k++, t += dt) look.point(head, true, 3.0 + hair(), 2.0, out, panel, t);
+  /* the head moves right, still looking at the middle: the point stays */
+  const double right[3] = {15.0, 0.0, 70.0};
+  const double turned = std::atan2(15.0, 70.0) * 180.0 / M_PI;   /* to look at the middle from there: that much to the left */
+  double lastYaw = 0.0;
+  for (int k = 0; k < 30; k++, t += dt) look.point(right, true, lastYaw = 3.0 - turned + hair(), 2.0, out, panel, t);
+  check(std::fabs(out[0]) < 1.0, "moved right, looking at the middle: still the middle", out[0]);
+  /* the same pose asked again and again (the viewer at 165 Hz): the same answer, the filter does not run */
+  double again[2];
+  look.point(right, true, lastYaw, 2.0, again, panel, t + 0.5);
+  check(again[0] == out[0] && again[1] == out[1], "the same pose again: the same answer");
+  const double low[3] = {0.0, -10.0, 70.0};
+  const double down = std::atan2(-10.0, 70.0) * 180.0 / M_PI;   /* lower, looking up at the middle: a negative pitch */
+  for (int k = 0; k < 30; k++, t += dt) look.point(low, true, 3.0 + hair(), 2.0 + down, out, panel, t);
+  check(std::fabs(out[1]) < 1.0 && std::fabs(out[0]) < 1.0, "lower, looking at the middle: still the middle", out[0], out[1]);
+  for (int k = 0; k < 30; k++, t += dt) look.point(head, true, 3.0 + hair(), 2.0, out, panel, t);
+
+  /* jitter: 1.5° of noise at rest comes out smaller */
+  std::mt19937 rng(7);
+  std::normal_distribution<double> noise(0.0, 1.5);
+  double sum = 0.0, sum2 = 0.0, raw2 = 0.0;
+  const int n = 300;
+  for (int k = 0; k < n; k++, t += dt) {
+    const double e = noise(rng);
+    look.point(head, true, 3.0 + e + hair(), 2.0, out, panel, t);
+    sum += out[0], sum2 += out[0] * out[0];
+    const double r = 70.0 * std::tan(e * M_PI / 180.0);
+    raw2 += r * r;
+  }
+  const double sd = std::sqrt(sum2 / n - (sum / n) * (sum / n)), rawSd = std::sqrt(raw2 / n);
+  check(sd < 0.6 * rawSd, "the jitter at rest, filtered against raw (cm)", sd, rawSd);
+  /* a quick turn of 20°: most of the way within a fifth of a second */
+  for (int k = 0; k < 60; k++, t += dt) look.point(head, true, 3.0 + hair(), 2.0, out, panel, t);
+  const double target = 70.0 * std::tan(20.0 * M_PI / 180.0);
+  double reached = -1.0;
+  for (int k = 0; k < 30; k++, t += dt) {
+    look.point(head, true, 3.0 + 20.0 + hair(), 2.0, out, panel, t);
+    if (reached < 0.0 && out[0] > 0.8 * target) reached = (k + 1) * dt;
+  }
+  check(reached > 0.0 && reached <= 0.2, "a 20° turn reaches 80 % (s)", reached);
+  /* the hold: a glance far away stays within the panel and a tenth */
+  for (int k = 0; k < 30; k++, t += dt) look.point(head, true, 3.0 + 60.0 + hair(), 2.0, out, panel, t);
+  check(out[0] <= 0.6 * panel[0] + 1e-9 && out[0] > 0.5 * panel[0], "a glance at another screen: held at the edge", out[0]);
+  for (int k = 0; k < 60; k++, t += dt) look.point(head, true, 3.0 + hair(), 2.0, out, panel, t);
+
+  /* a neutral taken while looking away (10° right) is wrong at first, and after a minute of looking about the middle
+     (the angles centred on the true one) it is close to right */
+  headlook::Look late;
+  for (int k = 0; k < headlook::Look::kNeutral; k++, t += dt) late.point(head, true, 10.0 + hair(), 0.0, out, panel, t);
+  late.point(head, true, 0.0 + hair(), 0.0, out, panel, t);
+  const double first = out[0];
+  for (int k = 0; k < 30 * 90; k++, t += dt) late.point(head, true, 0.0 + 4.0 * std::sin(k * 0.05) + hair(), 0.0, out, panel, t);
+  for (int k = 0; k < 30; k++, t += dt) late.point(head, true, 0.0 + hair(), 0.0, out, panel, t);
+  check(first < -10.0 && std::fabs(out[0]) < 0.25 * std::fabs(first), "a wrong neutral comes right within 90 s (cm before, after)", first, out[0]);
+  /* but a long look at another screen does not move it */
+  headlook::Look away;
+  for (int k = 0; k < headlook::Look::kNeutral; k++, t += dt) away.point(head, true, 0.0 + hair(), 0.0, out, panel, t);
+  for (int k = 0; k < 30 * 60; k++, t += dt) away.point(head, true, 45.0 + hair(), 0.0, out, panel, t);
+  check(std::fabs(away.neutralYaw()) < 0.01, "a minute at another screen leaves the neutral alone", away.neutralYaw());
+
+  std::printf("%s\n", bad ? "FAILED" : "all ok");
+  return bad != 0;
+}

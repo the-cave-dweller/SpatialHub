@@ -45,6 +45,8 @@ struct TrackFeedState {
   bool uncalibrated = false;     /* the monitor's camera, and no calibration of its own: it was not even opened */
   int restarts = 0;              /* (v1.49) times it started over by itself, and why the last one */
   std::string restartWhy;
+  /* (3.0.22) a webcam standing in for the monitor's camera, which did not answer: what it said (empty: no stand-in) */
+  std::string standInFor;
 };
 
 class TrackFeed {
