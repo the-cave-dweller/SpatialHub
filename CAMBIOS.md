@@ -3,6 +3,13 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.32 · «Comparar con» compara solo modelos
+
+- **El selector ofrece solo modelos.** Rodolfo: «debe solo ofrecer modelos en el selector, eso de "Intenso" y otras cosas no». «Comparar con» lista «Original» (la imagen sin modelo) y los modelos instalados que no son el de la página, con su nombre: «Oficial (DLSS)», «Neural Re-Detailer» y los tuyos por el nombre de su carpeta. Ya no salen aspectos, fuerzas ni perfiles.
+- **Los dos lados llevan los mismos efectos.** «ambos deben tener los mismos efectos»: el otro modelo corre con el aspecto, la fuerza, las pasadas y el detalle donde miras de la página, y los efectos de shader se ven a los dos lados de la raya; lo único que cambia es el modelo.
+- **Los letreros dicen solo el modelo.** «no debe decir "sin efectos", solo el nombre del modelo»: al pie de la raya, por ejemplo, «Neural Re-Detailer» | «Oficial (DLSS)». «Cambiar de lado» los intercambia.
+- Un aspecto que la 2.7.11 dejó puesto al otro lado ya no cuenta y se borra del archivo al tocar la página. Con el complemento neural 0.5.9 tampoco lo lee el complemento.
+
 ## Versión 3.0.30 · Licencia PolyForm Noncommercial 1.0.0
 
 - **Cambio de licencia.** Rodolfo: «pásate a la segunda licencia». El código propio pasa de CC BY-NC-SA 4.0 a la PolyForm Noncommercial License 1.0.0 (`PolyForm-Noncommercial-1.0.0`, texto oficial de polyformproject.org en `LICENSE`, con su línea «Required Notice»). Cualquiera puede usarlo, compartirlo y cambiarlo para fines no comerciales; el autor, the-cave-dweller, conserva todos los derechos, incluido el uso comercial. Para otros usos, hay que pedírselo.
