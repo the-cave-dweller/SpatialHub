@@ -12,6 +12,12 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - **«Si les vas a decir que no puedes, no lo ofrezcas».** «Quitar» sale solo cuando SpatialHub puede hacerlo: el paquete de la distribución con pkexec y su gestor (también los de AUR), `flatpak uninstall`, el desinstalador propio de la herramienta (`neural-forge-cli uninstall`) o borrar su carpeta de usuario. Sin ninguna de esas vías no hay botón: solo el enlace del desarrollador, o nada. «Actualizar» tampoco sale si no hay vía (AppImage ajeno, MAKO Decky, AUR sin ayudante). Un Flatpak se actualiza con `flatpak update -y`.
 - **Pruebas.** `test_plugin_updates` y `test_plugin_cli.sh` con programas de mentira (título de la terminal, el compositor sin tocar, versión del AppImage, Flatpak, desinstalador propio, paquete): nunca un yay, una terminal ni un pkexec de verdad. La subida al frente se midió en un KWin virtual aparte (dos ventanas: la de atrás pasa a activa, encima y última de la pila).
 - **Sin hacer todavía**: el selector de la primera vez sigue con sus filas de antes; sin probar con un Konsole real en el escritorio de Rodolfo (había un vídeo en 3D abierto).
+## Versión 3.0.32 · «Comparar con» compara solo modelos
+
+- **El selector ofrece solo modelos.** Rodolfo: «debe solo ofrecer modelos en el selector, eso de "Intenso" y otras cosas no». «Comparar con» lista «Original» (la imagen sin modelo) y los modelos instalados que no son el de la página, con su nombre: «Oficial (DLSS)», «Neural Re-Detailer» y los tuyos por el nombre de su carpeta. Ya no salen aspectos, fuerzas ni perfiles.
+- **Los dos lados llevan los mismos efectos.** «ambos deben tener los mismos efectos»: el otro modelo corre con el aspecto, la fuerza, las pasadas y el detalle donde miras de la página, y los efectos de shader se ven a los dos lados de la raya; lo único que cambia es el modelo.
+- **Los letreros dicen solo el modelo.** «no debe decir "sin efectos", solo el nombre del modelo»: al pie de la raya, por ejemplo, «Neural Re-Detailer» | «Oficial (DLSS)». «Cambiar de lado» los intercambia.
+- Un aspecto que la 2.7.11 dejó puesto al otro lado ya no cuenta y se borra del archivo al tocar la página. Con el complemento neural 0.5.9 tampoco lo lee el complemento.
 
 ## Versión 3.0.30 · Licencia PolyForm Noncommercial 1.0.0
 

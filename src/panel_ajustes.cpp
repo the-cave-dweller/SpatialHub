@@ -2991,7 +2991,8 @@ int cmdAjustes(int argc, char **argv) {
          map, which is what the weave paints */
       const bool hay = (st.pestana == 5 || (st.pestana == 2 && st.vistaReescalado)) && st.vistaEfectos && ov.hud().vistaPantalla(&x, &y, &w, &h, &c);
       /* (v1.25) ShaderBeam's (modo 2): nothing is copied; what the column leaves visible goes, and the line */
-      const int modoV = hay && st.vistaHaz ? 2 : hay && st.vistaProfundidad ? 1 : 0;
+      /* (3.0.32) two models on the neural line (their names on its signs): the effects on both sides (mode 3), only the model differs */
+      const int modoV = hay && st.vistaHaz ? 2 : hay && st.vistaProfundidad ? 1 : hay && st.pestana == 5 && !st.vistaIzq.empty() ? 3 : 0;
       if (modoV == 2) {
         const float orilla = std::max(0.0f, std::min(0.9f, ov.hud().vistaOrilla()));
         x = orilla, w = 1.0f - orilla;
@@ -3005,7 +3006,7 @@ int cmdAjustes(int argc, char **argv) {
       }
       /* (2.7.0) and the same line to the neural rendering inside the game (prefs::neuralPreviewLine): where it is in the game's
          picture, which the viewer paints over that whole rectangle (a game as wide as its screen) */
-      prefs::neuralPreviewLine(hay && modoV == 0 && st.pestana == 5 && w > 0.0f, w > 0.0f ? std::clamp((c - x) / w, 0.0f, 1.0f) : 0.5f);
+      prefs::neuralPreviewLine(hay && (modoV == 0 || modoV == 3) && st.pestana == 5 && w > 0.0f, w > 0.0f ? std::clamp((c - x) / w, 0.0f, 1.0f) : 0.5f);
     }
     /* (2.2) Efectos and Fondos live in the column on the left, with their preview always on in the rest of the screen (Rodolfo: «find a way for
        the preview to be on by default there and integrated to the other options, like the options being moved to the left side and a back

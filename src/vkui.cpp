@@ -4945,9 +4945,9 @@ void Hud::dibujaPanel(int vw, int vh) {
                                           : desktop && !neural ? (st_.efectosPuestos ? "con efectos" : "Efectos apagados")
                                           : neural ? (st_.efectosPuestos ? "con modelo y efectos" : "con modelo, efectos apagados")
                                           : !st_.efectosPuestos ? "Efectos apagados" : "con efectos");
-        /* (2.7.11) two models or two looks: each side by its name; the effects are still only right of the line */
-        if (clase == 0 && !st_.vistaIzq.empty())
-          ti = idioma::trf("{} · sin efectos", {st_.vistaIzq}), td = st_.efectosPuestos ? idioma::trf("{} · con efectos", {st_.vistaDer}) : st_.vistaDer;
+        /* (2.7.11) two models: each side by its model's name and nothing else (3.0.32, neural_compare.h): both carry the same effects,
+           which the viewer then paints on the whole picture (panel_ajustes.cpp, the preview's mode 3) */
+        if (clase == 0 && !st_.vistaIzq.empty()) ti = st_.vistaIzq, td = st_.vistaDer;
         const float tam = 13.0f * s, alto = 28.0f * s, wi = textWidth(ti, tam) + 24.0f * s, wd = textWidth(td, tam) + 24.0f * s;
         const float y = (float)vh - m - alto, alfaCol = alfaGlobal_;
         alfaGlobal_ = a;   /* it is outside the column: it does not step aside with it */

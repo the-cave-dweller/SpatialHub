@@ -302,7 +302,8 @@ public:
        its way and comes back when the line leaves. ShaderBeam's keeps the part the column leaves visible. And above the line's signs, what
        it costs (Rodolfo: «que se vean los FPS en la vista previa»): `vistaMedida`, written by the panel; empty, nothing */
     std::string vistaMedida;
-    /* (2.7.11) with two models or two looks on the line (neural_compare.h), each side's name for its sign; empty: the usual signs */
+    /* (2.7.11) with two models on the line (neural_compare.h), each side's model name for its sign; empty: the usual signs. (3.0.32)
+       Set, the effects go on both sides of the line */
     std::string vistaIzq, vistaDer;
     bool vistaHaz = false;
     bool arrastrandoRaya = false;

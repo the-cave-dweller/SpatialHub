@@ -47,9 +47,9 @@
                                               models/ (neural_models.h); live, a name that cannot run leaves the frames untouched
        compare_model = <name>                 (2.7.5) while the line is in sight, that model's edit on its other side instead of the
                                               untouched picture; empty is off
-       compare_look = <name>                  (2.7.11) a look (a profile) on the line's other side instead, written with its values
-       vs.<key> = <value>                     as `vs.` lines after it (neural_compare.h); plugin 0.4.2 runs each side on its half
-       compare_swap = 1                       (2.7.11) the two sides change places
+       compare_swap = 1                       (2.7.11) the two sides change places; plugin 0.4.2 runs each side on its half. Both
+                                              sides wear the page's look and passes (3.0.32: 2.7.11's `compare_look` and `vs.` lines
+                                              are dropped when the section is written again; neural_compare.h)
        model_interval = 1..4                  (2.7.5) the edit cache: the network on one frame of that many, the edit carried along
                                               the motion vectors in between; 1 is every frame
        neural_forge = 1 | 0                   (2.7.2) Neural Forge acts in this game instead (neural_switch.h); not read by the plugin
@@ -90,6 +90,8 @@
 
 #include <sys/stat.h>
 #include <unistd.h>
+
+#include "neural_compare.h"
 
 namespace neuralown {
 
@@ -140,10 +142,7 @@ struct Settings {
   bool history = true;
   std::string model = "official";   /* (2.7.5) `official`, or the folder name of one of the user's own models */
   std::string compareModel;         /* (2.7.5) the model whose edit is on the line's other side; empty: the untouched picture */
-  /* (2.7.11) or a look of the page's profiles there (its name and its values as `vs.` lines), and the two sides swapped */
-  std::string compareLook;
-  std::vector<std::pair<std::string, std::string>> vsLines;
-  bool compareSwap = false;
+  bool compareSwap = false;         /* (2.7.11) the two sides swapped */
   int modelInterval = 1;            /* (2.7.5) 1..4: the network runs on one frame of this many */
   bool own = false;           /* the game has a section of its own */
   /* (2.7.2) Neural Forge is the one that acts in this game, chosen where both renderers go in (neural_switch.h): the next
@@ -244,8 +243,6 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "history") s.history = yes;
     else if (k == "model" && !v.empty()) s.model = v;
     else if (k == "compare_model") s.compareModel = v;
-    else if (k == "compare_look") s.compareLook = v, s.vsLines.clear();   /* (2.7.11) its `vs.` lines come after it */
-    else if (k.size() > 3 && k.compare(0, 3, "vs.") == 0) s.vsLines.push_back({k.substr(3), v});
     else if (k == "compare_swap") s.compareSwap = yes;
     else if (k == "model_interval") s.modelInterval = std::max(1, std::min(4, std::atoi(v.c_str())));
     else if (k == "debug" && (v == "tint" || v == "insets" || v == "identity")) s.debug = v;
@@ -319,7 +316,7 @@ inline void wear(Settings &s, const Lines &profile) {
   worn.enabled = s.enabled, worn.own = s.own, worn.forge = s.forge, worn.placement = s.placement;
   worn.compare = s.compare, worn.split = s.split, worn.editRight = s.editRight, worn.debug = s.debug;
   worn.compareModel = s.compareModel;   /* (2.7.5) the line's other side is the page's, unless the profile names one */
-  worn.compareLook = s.compareLook, worn.vsLines = s.vsLines, worn.compareSwap = s.compareSwap;   /* (2.7.11) */
+  worn.compareSwap = s.compareSwap;   /* (2.7.11) */
   take(worn, profile);
   worn.enabled = s.enabled;
   s = worn;
@@ -408,14 +405,12 @@ inline std::string withSection(const std::string &text, const std::string &app, 
     bool hadCompare = false;
     for (const auto &kv : mine->lines) hadCompare = hadCompare || kv.first == "compare_model";
     if (!s.compareModel.empty() || hadCompare) put("compare_model", s.compareModel);
-    /* (2.7.11) a look on the other side: its name, then its values as `vs.` lines (written again whole); and the swap */
-    bool hadLook = false, hadSwap = false;
-    for (const auto &kv : mine->lines) hadLook = hadLook || kv.first == "compare_look", hadSwap = hadSwap || kv.first == "compare_swap";
+    /* (2.7.11) the swap. (3.0.32) The look 2.7.11 could put on the other side (`compare_look`, `vs.` lines) is dropped: both sides
+       wear the page's (neural_compare.h) */
+    bool hadSwap = false;
+    for (const auto &kv : mine->lines) hadSwap = hadSwap || kv.first == "compare_swap";
     Lines &l = mine->lines;
-    l.erase(std::remove_if(l.begin(), l.end(), [](const auto &kv) { return kv.first.rfind("vs.", 0) == 0; }), l.end());
-    if (!s.compareLook.empty() || hadLook) put("compare_look", s.compareLook);
-    if (!s.compareLook.empty())
-      for (const auto &[k, v] : s.vsLines) l.push_back({"vs." + k, v});
+    l.erase(std::remove_if(l.begin(), l.end(), [](const auto &kv) { return neuralcompare::oldLookKey(kv.first); }), l.end());
     if (s.compareSwap || hadSwap) put("compare_swap", s.compareSwap ? "1" : "0");
   }
   /* written only where it was ever chosen, so that a game that never switched keeps its section as it was */

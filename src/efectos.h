@@ -164,7 +164,8 @@ std::string rutaTextura(const std::string &nombre);
    view), without copying anything over it */
 /* (v1.25) `modo`: 0 the usual one · 1 `soloIzquierda` · 2 ShaderBeam's debug view: nothing is copied (the beam goes in the
    weave, and the effects preview covered it); the viewer puts its line, its bars and its box there, and (x, width) is what
-   the panel's column leaves visible */
+   the panel's column leaves visible · 3 (3.0.32) two neural models on the line (neural_compare.h): the effects on the whole game,
+   the line only dividing the models, so that both sides carry the same effects */
 void pedirVista(float x, float y, float w, float h, float corte, int modo = 0);
 void soltarVista();   /* on unticking the checkbox, leaving the tab or closing the panel */
 /* what was asked for less than 2.5 s ago (without the fifth number in the file: the line in the middle; 0 = no line); false
