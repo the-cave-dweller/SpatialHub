@@ -201,13 +201,51 @@ int main() {
       CHECK(!std::filesystem::exists(r.folder) && std::filesystem::exists(r.settings));
     }
   }
+  /* (3.0.12) the neural plugin's cards, from a fake /sys/bus/pci/devices: an RTX 40 or newer anywhere on the machine */
+  const auto cards = [&](const std::string &name, std::vector<std::pair<std::string, std::string>> list) {
+    const std::string dir = root + "/pci-" + name;
+    int n = 0;
+    for (const auto &[vendor, device] : list) {
+      const std::string d = dir + "/0000:0" + std::to_string(++n) + ":00.0";
+      write(d + "/vendor", vendor + "\n"), write(d + "/device", device + "\n"), write(d + "/class", "0x030000\n");
+    }
+    write(dir + "/0000:00:01.0/vendor", "0x1022\n"), write(dir + "/0000:00:01.0/device", "0x14da\n"), write(dir + "/0000:00:01.0/class", "0x060000\n");   // a bridge
+    ::setenv("SPATIALHUB_PCI_SYSFS", dir.c_str(), 1);
+  };
+  const auto neuralIds = [] {
+    std::vector<std::string> ids;
+    for (const plugins::Essential &e : plugins::essentials(true)) ids.push_back(e.id);
+    return ids;
+  };
+  const auto neuralUnmet = [] {
+    plugins::Facts f;
+    f.rtx40 = plugins::neuralCardHere(), f.nvidia = true;
+    for (const plugins::Item &it : plugins::catalogue({}, f, {}))
+      if (it.entry.id == "neural") return it.unmet;
+    return std::string("?");
+  };
+  {
+    cards("amd", {{"0x1002", "0x744c"}});   // Radeon RX 7900 XTX alone
+    CHECK(!plugins::neuralCardHere() && neuralIds() == std::vector<std::string>({"depth"}) && neuralUnmet() == "gpu:rtx40");
+    cards("intel", {{"0x8086", "0xa780"}});   // Intel only
+    CHECK(!plugins::neuralCardHere() && neuralIds().size() == 1 && neuralUnmet() == "gpu:rtx40");
+    cards("ampere", {{"0x10de", "0x2206"}});   // RTX 3080: NVIDIA, but no VK_NV_cuda_kernel_launch
+    CHECK(!plugins::neuralCardHere() && neuralUnmet() == "gpu:rtx40");
+    cards("mixed", {{"0x1002", "0x164e"}, {"0x10de", "0x2684"}, {"0x10de", "0x2c02"}});   // a Ryzen's own Radeon, an RTX 4090, an RTX 5080
+    CHECK(plugins::neuralCardHere() && neuralUnmet().empty());
+    CHECK(neuralIds() == std::vector<std::string>({"depth", "neural-official", "neural-re-detailer"}));
+    cards("blackwell", {{"0x10de", "0x2c02"}});
+    CHECK(plugins::neuralCardHere());
+    const auto es = plugins::essentials(true);
+    CHECK(es[1].recommended && !es[2].recommended && es[1].downloadHow.empty());   // the official one first, recommended, never downloaded by us
+  }
   /* the essentials: nothing at first, the neural ones waiting for the plugin; then the depth network and the re-detailer found */
   {
     auto es = plugins::essentials(false);
     CHECK(es.size() == 3 && es[0].id == "depth" && es[0].neededFor3d && es[0].state == plugins::EssentialState::Missing);
-    CHECK(es[1].notice && es[1].state == plugins::EssentialState::NeedsPlugin && es[1].downloadBytes > es[1].diskBytes);
+    CHECK(es[2].notice && es[2].state == plugins::EssentialState::NeedsPlugin && es[2].downloadBytes > es[2].diskBytes);
     es = plugins::essentials(true);
-    CHECK(es[1].state == plugins::EssentialState::Missing && es[2].state == plugins::EssentialState::NeedsOwnFile);
+    CHECK(es[2].state == plugins::EssentialState::Missing && es[1].state == plugins::EssentialState::NeedsOwnFile);
     write(root + "/home/.local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx", "x");
     write(root + "/data/spatialhub/plugins/neural/models/neural-re-detailer/manifest.json", "{}");
     write(root + "/data/neural-forge/model/full/manifest.json", "{}");

@@ -156,8 +156,21 @@ public:
      buffers that generate, by the card's own clock, over the frames made in them, smoothed. 0 = not measured (yet, or a card
      without timestamps) */
   double costMs() const { return costMs_; }
+  /* (3.0.12) the «Adaptativo» target (fg_pacing.h, Adaptive): each Weft batch's count is picked per real frame to reach
+     `targetHz` (the refresh if 0), up to the multiplier given to preparar. Off: the multiplier's, as always. Only Weft in
+     batches, without ShaderBeam's moments; a real-only frame is still analysed, so the history stays warm. Changing what it
+     is configured with keeps what was learnt; turning it on starts it from its warm-up */
+  void adaptive(bool on, double targetHz, double refreshHz, fgpacing::Present present);
+  bool adaptiveOn() const { return adaptiveOn_; }
+  /* the generated frames' share of the last two seconds' decisions (0..1); without adaptive, the multiplier's (mult - 1) / mult */
+  double generatedShare() const;
+  int adaptiveMultiplier() const { return adaptiveOn_ ? adaptive_.multiplier() : mult_; }
+  const fgpacing::Adaptive &adaptivePolicy() const { return adaptive_; }
 
 private:
+  fgpacing::Adaptive adaptive_;
+  bool adaptiveOn_ = false;
+  int adaptiveCount_ = -1;   /* the count Adaptive gave the real frame being taken (-1 = none: the multiplier's) */
   struct Img {
     VkImage img = VK_NULL_HANDLE;
     VkDeviceMemory mem = VK_NULL_HANDLE;

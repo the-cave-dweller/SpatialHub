@@ -15,7 +15,7 @@ mkdir -p "$T/bin" "$T/cache"
 printf '#!/bin/sh\nprintf "%%s|" "$@" >> "%s/notices"; echo >> "%s/notices"\n' "$T" "$T" > "$T/bin/notify-send"; chmod +x "$T/bin/notify-send"
 run() { env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" \
   XDG_CACHE_HOME="$T/cache" SPATIALHUB_PLUGIN_RELEASES="file://$T/api" ODYSSEYVK_IDIOMA=es \
-  SPATIALHUB_PLUGIN_PATH="$T/extra" "$BIN" plugin "$@"; }
+  SPATIALHUB_PLUGIN_PATH="$T/extra" ${PCI:+SPATIALHUB_PCI_SYSFS="$PCI"} "$BIN" plugin "$@"; }
 fail=0
 check() { if ! eval "$2"; then echo "FAIL: $1"; fail=1; fi; }
 
@@ -36,6 +36,16 @@ check "remove keeps its settings" '[ -f "$T/config/spatialhub/plugins/fakeuser.c
 mkdir -p "$T/data/spatialhub/plugins/fakeuser"; printf 'id = fakeuser\nabi = 1\n' > "$T/data/spatialhub/plugins/fakeuser/plugin.conf"
 run remove fakeuser --settings >/dev/null; check "remove --settings deletes them too" '[ ! -f "$T/config/spatialhub/plugins/fakeuser.conf" ]'
 check "essentials lists the depth network" 'run essentials | grep -q "^id depth"'
+# (3.0.12) the neural models and the DLSS recommendation only with an NVIDIA RTX 40 or newer (a fake /sys/bus/pci/devices)
+card() { mkdir -p "$T/pci-$1/0000:0$2:00.0"; printf '%s\n' "$3" > "$T/pci-$1/0000:0$2:00.0/vendor"; printf '%s\n' "$4" > "$T/pci-$1/0000:0$2:00.0/device"
+  printf '0x030000\n' > "$T/pci-$1/0000:0$2:00.0/class"; }
+card amd 3 0x1002 0x744c; card mixed 3 0x1002 0x164e; card mixed 4 0x10de 0x2684
+PCI="$T/pci-amd"; check "AMD only: no neural model in essentials" '! run essentials | grep -q "^id neural"'
+check "AMD only: the neural plugin needs an RTX 40" 'run list | grep -q "^id neural .*applies no:gpu:rtx40"'
+PCI="$T/pci-mixed"; check "a Ryzen iGPU beside an RTX 4090: the official DLSS model first, recommended" \
+  'run essentials | grep -A4 "^id neural-official" | grep -q "^recommended yes" && [ "$(run essentials | grep "^id neural" | head -1)" = "id neural-official" ]'
+check "and the neural plugin applies" '! run list | grep -q "^id neural .*applies no"'
+PCI=
 check "path lists the roots" 'run path | grep -q "^root $T/extra"'
 
 # ---- (3.0.2) updates: the neural plugin 0.5.1 installed, 0.5.2 published

@@ -39,7 +39,9 @@
 #include "stores.h"   /* (1.98) `spatialhub stores` */
 #include "accounts.h"
 #include "fg_memory.h"
+#include "weft_migration.h"
 #include "game_copies.h"
+#include "report_capture.h"   /* (3.0.14) the game capture of a bug report */
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
@@ -174,7 +176,10 @@ Usage: spatialhub COMMAND [OPTIONS]
   rollback [N]                   List saved versions or restore version N
   uninstall                       Remove the program and keep user settings
   mako [status|install-layer|install|remove|uninstall]
-                                  Manage MAKO frame generation; uninstall removes MAKO itself
+                                  Manage MAKO FG (MAKO Renderer's frame generation) and LSFG
+                                  (Lossless Scaling Frame Generation) through MAKO; uninstall
+                                  removes MAKO itself. Weft (SpatialHub's own frame generation)
+                                  is built in and is every game's default ("Automatic")
   plugin [list|enable ID|disable ID|remove ID [--settings]|essentials|path]
                                   List and manage plugins and the models a new user needs
 
@@ -2718,8 +2723,8 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   /* (2.6.17) with Weft as this game's model (weft_profile.h) the frames are generated in the viewer, and MAKO does not go into
      the game at all, not even asleep in x0: what MAKO's layer does to a game's swapchain under gamescope (its clash with
      gamescope's WSI layer and with explicit sync) cannot happen where it is not loaded */
-  /* (2.7.5) a game with no Weft line of its own gets Weft in x0, unless MAKO was left generating in it (weft_profile.h, rules) */
-  const bool weftGame = weftprofile::makoStaysOut(exeFg, mako::instalado() && !appid.empty() && fgmem::choiceOf(exeFg) == 1);
+  /* (2.7.5) a game with no Weft line of its own gets Weft in x0; (3.0.12) or the games' default model (fg_defaults.h) */
+  const bool weftGame = weftprofile::makoStaysOut(exeFg);
   /* (2.6.17) ONE decision for everything below (launch_decision.h, the one the Steam line is made with): whether MAKO goes in,
      generating or asleep, and which way the game presents inside gamescope. With what is in effect NOW, as the line is only
      written with Steam closed: who generates this game's frames as it was left (Weft's choice; MAKO's, fg_memory.h, which is
@@ -3212,6 +3217,7 @@ static int cmdJuego(int argc, char **argv) {
         std::fprintf(stderr, "[spatialhub] Game %s: a second %s (pid %ld) started while the first one runs, most likely from its launcher; stopped it\n",
                      appid.c_str(), copiesExe.c_str(), copy);
       if (conNf && t - ultima >= 2.0) ultima = t, nombresDelJuego(appid, nombres);
+      reportcapture::answerThreadRequest((long)::getpid());   /* (3.0.14) a bug report asks where the game's threads wait */
       if (nfRule > 0.0 && monotonicSeconds() - nfRule >= nfapp::kRuleSeconds) dropNfRule();
       ::usleep(500000);
     }
@@ -5190,6 +5196,37 @@ static const char *pluginInstallName(plugins::Install i) {
   }
   return "";
 }
+/* (3.0.14) `spatialhub report capture [--pid PID] [--out FILE]`: what a frozen or broken game looks like, into one text file for a bug
+   report (report_capture.h). It reads only and sends nothing: it prints where the file is and the size of each section. A desktop
+   shortcut can run it while a game is frozen */
+static int cmdReport(int argc, char **argv) {
+  const std::string sub = argc >= 1 ? argv[0] : "";
+  if (sub != "capture") {
+    std::fprintf(stderr, "usage: spatialhub report capture [--pid PID] [--out FILE]\n");
+    return 2;
+  }
+  reportcapture::Options o;
+  std::string out;
+  for (int k = 1; k < argc; k++) {
+    const std::string a = argv[k];
+    if (a == "--pid" && k + 1 < argc) o.pid = std::atol(argv[++k]);
+    else if (a == "--out" && k + 1 < argc) out = argv[++k];
+    else {
+      std::fprintf(stderr, "[report] unknown option %s\n", a.c_str());
+      return 2;
+    }
+  }
+  const reportcapture::Result r = reportcapture::collect(o);
+  const std::string path = reportcapture::save(r.text, out);
+  if (path.empty()) {
+    std::fprintf(stderr, "[report] could not write the capture\n");
+    return 1;
+  }
+  std::printf("[report] %s (%zu KB, nothing was sent)\n", path.c_str(), (r.text.size() + 1023) / 1024);
+  for (const auto &[name, size] : reportcapture::sectionSizes(r.text)) std::printf("  %-48s %6.1f KB\n", name.c_str(), (double)size / 1024.0);
+  return 0;
+}
+
 static int cmdPlugin(int argc, char **argv) {
   const std::string sub = argc >= 1 ? argv[0] : "list";
   const auto facts = [] {
@@ -5199,6 +5236,7 @@ static int cmdPlugin(int argc, char **argv) {
     f.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
     f.layer = plugins::layerWithEnv("ODYSSEYVK");
     f.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
+    f.rtx40 = plugins::neuralCardHere();   /* (3.0.12) */
     f.monitor3d = true;   /* the terminal does not know which monitor the panel is on: a 3D plugin is not held against it */
     return f;
   };
@@ -5396,8 +5434,8 @@ static int cmdPlugin(int argc, char **argv) {
     for (const plugins::Essential &e : plugins::essentials(plugins::find(plugins::installed(), "neural") != nullptr)) {
       const char *state = e.state == plugins::EssentialState::Installed ? "installed" : e.state == plugins::EssentialState::Missing ? "missing"
                           : e.state == plugins::EssentialState::Downloading ? "downloading" : e.state == plugins::EssentialState::NeedsPlugin ? "needs-plugin" : "needs-own-file";
-      std::printf("id %s\nstate %s\nsize-mb %llu\nneeded-for-3d %s\ndownload %s\n\n", e.id.c_str(), state, (e.downloadBytes + 999999) / 1000000,
-                  e.neededFor3d ? "yes" : "no", e.downloadHow.empty() ? "-" : e.downloadHow.c_str());
+      std::printf("id %s\nstate %s\nsize-mb %llu\nneeded-for-3d %s\nrecommended %s\ndownload %s\n\n", e.id.c_str(), state, (e.downloadBytes + 999999) / 1000000,
+                  e.neededFor3d ? "yes" : "no", e.recommended && e.state != plugins::EssentialState::Installed ? "yes" : "no", e.downloadHow.empty() ? "-" : e.downloadHow.c_str());
     }
     return 0;
   }
@@ -5848,6 +5886,9 @@ static int cmdHudSelfTest(int argc, char **argv) {
   const int W = o.w > 0 ? o.w : 1920, H = o.h > 0 ? o.h : 1080;
   /* (2.0) ODYSSEYVK_HUD_FULL3D_MENU=1: Full 3D mode's switch out under the 3D monitor's chip, as when the mouse is on it */
   hud.forceFull3dDrop_ = std::getenv("ODYSSEYVK_HUD_FULL3D_MENU") != nullptr;
+  hud.forceErrorOpen_ = std::getenv("ODYSSEYVK_HUD_ERROR_OPEN") != nullptr;   /* (3.0.14) the tucked bug report button, opened */
+  hud.forceErrorHint_ = std::getenv("ODYSSEYVK_HUD_ERROR_HINT") != nullptr;   /* (3.0.14) and its one-time hint */
+  hud.state().errorTabHint = hud.forceErrorHint_;
   if (const char *frameMode = std::getenv("ODYSSEYVK_HUD_PAD_WINDOW_FRAME")) {
     const padframe::Rect window = frameMode[0] == '2' ? padframe::Rect{20, 8, W - 40, H / 2}
                                                     : padframe::Rect{W / 4, H / 4, W / 2, H / 2};
@@ -5993,6 +6034,9 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (const char *pos = std::getenv("ODYSSEYVK_HUD_PAD_POS"))
       std::sscanf(pos, "%f,%f", &hud.state().padLauncher.posX, &hud.state().padLauncher.posY);
     hud.state().padLauncher.moveHint = std::getenv("ODYSSEYVK_HUD_PAD_ARROWS") != nullptr;
+    /* (3.0.14) ODYSSEYVK_HUD_WHEEL_PULSE=T: not the launcher but its pulse at a game's start, T seconds in (wheel_pulse.h) */
+    if (const char *pulse = std::getenv("ODYSSEYVK_HUD_WHEEL_PULSE"))
+      hud.state().padLauncher.pulse = true, hud.state().padLauncher.pulseT = (float)std::atof(pulse);
     /* ODYSSEYVK_HUD_PAD_STICK=x,y: the aiming stick there (-1..1), and what it chooses as the launcher does */
     if (const char *stick = std::getenv("ODYSSEYVK_HUD_PAD_STICK")) {
       auto &wheel = hud.state().padLauncher;
@@ -6087,6 +6131,17 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (caso == 17 || caso == 18)   /* (2.7.5) 18 = the same, generation off (its power button in red, x4 kept) */
       g.video = true, g.videoPuesta = true, g.videoMult = 2, g.videoModelo = 1, g.exe.clear(), g.reescala = false, g.weftLive = true, g.weftReal = 24.0f, g.weftMade = 24.0f, g.weftCost = 1.8f;
     if (caso == 18) g.videoPuesta = false, g.videoMult = 4, g.weftLive = false;
+    /* (3.0.12) 19 = Weft over a game with a line of its own, x4 «Adaptativo» at work (61 % generated, at x3 now); 20 = the same menu
+       on «Juegos (por defecto)»: Automático (Weft), x0, just in time; 21 = over a video, the videos' default «Automático (Weft)» */
+    if (caso >= 19 && caso <= 21) {
+      g.mako = g.generador = g.lsfg = true, g.enJuego = false, g.blocked = 2, g.automatico.clear(), g.instalando = false, g.hzPantalla = 165.0f;
+      g.modelo = 2, g.puesta = true, g.multiplicador = 4, g.jit = true, g.objetivo = 3, g.propio = true;
+      g.weftLive = true, g.weftJit = true, g.weftReal = 55.0f, g.weftMade = 105.0f, g.weftCost = 2.2f, g.weftMargin = 1.9f, g.weftShare = 0.61f, g.weftAdaptiveMult = 3;
+      g.reales = 55.0f, g.generados = 105.0f, g.medida = true, g.enPantalla = 160.0f;
+      g.defModel = 0, g.defOn = false, g.defMult = 2, g.defPresent = 2, g.defTarget = 0;
+      if (caso == 20) g.scope = 1;
+      if (caso == 21) g.video = true, g.exe.clear(), g.videoPuesta = true, g.videoMult = 3, g.videoModelo = 2, g.videoJit = true, g.videoObjetivo = 3, g.reescala = false;
+    }
     if (const char *crt = std::getenv("ODYSSEYVK_HUD_FG_CRT"); crt && crt[0] == '1') g.fillRefresh = true;
   }
   /* (v1.18) ODYSSEYVK_HUD_FG_CUENTA=reales,generados: what MAKO's counter gives in the FPS box */
@@ -6824,7 +6879,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
           c.fmin = std::min(c.fmin, fr), c.fmax = std::max(c.fmax, fr);
         }
       }
-    std::printf("  informar de un error: %d celdas\n", errorCeldas);
+    std::printf("  informar de un error: %d celdas%s\n", errorCeldas, hud.errorTucked() ? " (tucked into the bottom edge)" : "");
     float bx = 0, by = 0, bw = 0, bh = 0;
     hud.panelBounds(&bx, &by, &bw, &bh);
     std::printf("  panel de ajustes: %.0f x %.0f px en %.0f,%.0f (escala %.2f) · aspa %d celdas · pestanas %d / %d / %d / %d / %d\n",
@@ -9862,6 +9917,7 @@ static void addPluginServices(svcchildren::Registry &children, std::function<boo
   facts.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
   facts.layer = plugins::layerWithEnv("ODYSSEYVK");
   facts.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
+  facts.rtx40 = plugins::neuralCardHere();   /* (3.0.12) */
   facts.monitor3d = true;   /* the hub decides the 3D-only sections; a service runs where its plugin is on */
   const std::vector<plugins::Installed> inst = plugins::installed();
   for (const plugins::Item &item : plugins::catalogue(inst, facts, plugins::choices())) {
@@ -9972,6 +10028,22 @@ static int cmdServe(int argc, char **argv) {
       const integ::Resultado r = integ::aplicar(stale, true);
       std::printf("[migrate] launch options with gamescope WSI variables that no longer apply: %d rewritten, %d waiting for Steam to close%s%s\n",
                   r.escritos, r.steamAbierto ? r.pendientes : 0, r.error.empty() ? "" : " · ", r.error.c_str());
+    }
+    /* (3.0.12) every game to Weft, once (weft_migration.h): then their launch lines, which no longer let MAKO in */
+    if (weftmigration::due()) {
+      const weftmigration::Report m = weftmigration::run();
+      std::printf("[migrate] frame generation: %d games moved to Weft (%d of them on at the multiplier MAKO or LSFG had), MAKO's generation "
+                  "off in %d profiles%s; backups in %s%s%s\n",
+                  m.games, m.kept, m.makoOff, m.videos ? ", the videos' engine to Automatic (Weft)" : "", weftmigration::backupDir().c_str(),
+                  m.error.empty() ? "" : " · ", m.error.c_str());
+      for (const std::string &exe : m.exes) std::printf("[migrate]   %s → Weft\n", exe.c_str());
+      if (m.games > 0 || m.makoOff > 0) {
+        std::vector<std::string> ids = idsJuegosSteam();
+        for (const stores::Game &game : stores::games()) ids.push_back(game.id);
+        const integ::Resultado r = integ::aplicar(ids, true);
+        std::printf("[migrate] launch options for Weft: %d rewritten, %d waiting for Steam to close, %d store files written, %d waiting%s%s\n",
+                    r.escritos, r.steamAbierto ? r.pendientes : 0, r.storesWritten, r.storesPending, r.error.empty() ? "" : " · ", r.error.c_str());
+      }
     }
     std::fflush(stdout);
   }
@@ -13726,6 +13798,7 @@ int main(int argc, char **argv) {
     return cmdIntegraciones(argc - 2, argv + 2);
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
   if (cmd == "plugin") return cmdPlugin(argc - 2, argv + 2);   /* (2.8.0) */
+  if (cmd == "report") return cmdReport(argc - 2, argv + 2);   /* (3.0.14) */
   if (cmd == "effects") return cmdEfectos(argc - 2, argv + 2);
   if (cmd == "neural") return cmdNeural(argc - 2, argv + 2);   /* (2.6.19) */
   if (cmd == "depth-planes")
