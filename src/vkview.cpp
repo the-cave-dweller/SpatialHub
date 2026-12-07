@@ -61,6 +61,7 @@
 #include "capasajenas.h"
 #include "profjuego.h"   /* (v1.16) DLSS's layer does not depend on the network: without ONNX Runtime too */
 #include "depth_memory.h"
+#include "covered_depth.h"   /* (3.0.16) what the game's depth holds under a menu goes back to its surroundings */
 #include "edge_menu.h"   /* (v1.69) the frame generation menu, at the right edge */
 #include "fg_memory.h"
 #include "oem.h"
@@ -5124,6 +5125,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         thread) */
      bool hudPuesto = false;
      double hudAviso = 0.0;
+     /* (3.0.16) the covered scene: its memory from one map to the next and when it was last logged (only the thread) */
+     covered_depth::Memory coveredMemory;
+     double coveredLogAt = 0.0;
+     bool coveredLogged = false;
      int mw = 0, mh = 0;
      float textoFrac = 0.0f;      /* share of the map that rested on the screen */
      std::string error;
@@ -5217,6 +5222,36 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
              zs = g_zonasAjenas;
            }
            if (!zs.empty()) aplanarZonas(m, t.red->size(), t.red->autoPlane(), zs);
+         }
+         /* (3.0.16) THE SCENE UNDER A MENU. The game's depth is the 3D scene's, drawn before the interface: a card or a
+            menu over the scene covers it in the picture but not in the depth, and what is behind the card pushed the card
+            forward in its shape. MEASURED with NINJA GAIDEN 2 Black's item card (7 Dec): Ryu and the creature under the
+            card's bottom half were an irregular near patch on the parchment, next to «Detalles». A near blob whose depth
+            steps have no colour edge in this same frame's copy goes back to the surface around it (covered_depth.h).
+            ODYSSEYVK_COVERED_DEPTH=0 leaves the game's depth as it comes */
+         static const bool kCovered = [] {
+           const char *e = entornoOdyssey("ODYSSEYVK_COVERED_DEPTH");
+           return !(e && e[0] == '0');
+         }();
+         if (ok && t.juego && t.red->usandoJuego() && kCovered && m.size() == (size_t)t.red->size() * t.red->size() &&
+             t.copia.size() >= m.size() * 4) {
+           const covered_depth::Result cr =
+               covered_depth::flattenHidden(m, t.red->size(), t.copia.data(), 4, {}, &coveredMemory);
+           const double ahoraS = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+           const bool some = cr.share >= 0.005f;
+           if (some != coveredLogged || (some && ahoraS - coveredLogAt > 10.0)) {
+             if (some)
+               std::printf("[covered] %.1f%% of the game's depth is not in the picture (%d of %d near blobs, the least "
+                           "seen at %.0f%%): it goes back to the surface around it\n",
+                           cr.share * 100.0f, cr.hidden, cr.blobs, cr.worstSupport * 100.0f);
+             else
+               std::printf("[covered] the game's depth is all in the picture again\n");
+             std::fflush(stdout);
+             coveredLogged = some;
+             coveredLogAt = ahoraS;
+           }
+         } else if (!coveredMemory.weight.empty()) {
+           coveredMemory = covered_depth::Memory{};
          }
          if (foto) {
            guardaFoto("mapa.pgm", m.data(), nFoto, 1);

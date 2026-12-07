@@ -1724,7 +1724,7 @@ static bool pluginUpdateWaitsForDistro(const pluginupdates::State &us) {
 static bool pluginUpdateBadge(const pluginupdates::State &us) {
   if (us.latest.empty()) return false;
   if (pluginupdates::canUpdate(us)) return true;
-  return us.status == "newer" && !pluginUpdateWaitsForDistro(us);
+  return us.status == "newer" && !pluginUpdateWaitsForDistro(us) && pluginupdates::toolKind(us) != "decky";   /* (3.0.20) MAKO Decky's own */
 }
 /* (3.0.8) what an update that waits says: for a game, until it closes; for the viewer, that it comes back in a moment */
 static std::string pluginDeferredNote(const pluginupdates::State &us) {
@@ -1733,6 +1733,134 @@ static std::string pluginDeferredNote(const pluginupdates::State &us) {
   if (us.waitsFor == "viewer") return idioma::tr("Se actualizará al cerrar el visor 3D");
   if (us.inUseKind == "viewer") return idioma::tr("Lo usa el visor 3D: al actualizar se cierra y vuelve en un momento");
   return idioma::trf("Se instala cuando nada lo use (ahora: {})", {us.inUse});
+}
+/* (3.0.20) a tool's «Actualizar» (pluginupdates::updateTool) running now: started from this panel, or its process still alive */
+static bool toolJobRunning(const std::string &id, const pluginupdates::State &us) {
+  return pluginactions::apartState(id) == pluginactions::Apart::Running || (us.jobPid > 0 && ::kill((pid_t)us.jobPid, 0) == 0);
+}
+/* (3.0.20) the Steam game whose process holds a tool's layer (`in_use` «comm (pid)»): its reaper, or 0 */
+static pid_t toolHolderReaper(const pluginupdates::State &us) {
+  const size_t open = us.inUse.rfind('(');
+  long pid = open == std::string::npos ? 0 : std::atol(us.inUse.c_str() + open + 1);
+  const std::vector<closeapply::RunningGame> games = closeapply::runningSteamGames();
+  for (int depth = 0; pid > 1 && depth < 64; depth++) {
+    for (const closeapply::RunningGame &g : games)
+      if ((long)g.reaper == pid) return g.reaper;
+    std::string stat;
+    if (!plugins::readText("/proc/" + std::to_string(pid) + "/stat", &stat)) break;
+    const size_t close = stat.rfind(')');
+    if (close == std::string::npos) break;
+    const std::vector<std::string> w = plugins::words(stat.substr(close + 1));   /* «S PPID …» */
+    pid = w.size() > 1 ? std::atol(w[1].c_str()) : 0;
+  }
+  return 0;
+}
+/* (3.0.20) Rodolfo: «esas que no se autoapliquen, que solo avisen». A tool's own setting: «Avisar» (its new versions are said, with
+   «Actualizar») or «No buscar»; never «Aplicar solas» */
+static void toolModeRow(const std::string &id, pluginupdates::Mode mode, const std::function<void(Hud::ItemPanel, const std::string &)> &pon) {
+  Hud::ItemPanel o;
+  o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Sus actualizaciones");
+  o.opciones = {idioma::tr("Avisar"), idioma::tr("No buscar")};
+  o.elegido = mode == pluginupdates::Mode::Off ? 1 : 0;
+  o.ayuda = idioma::tr("Las versiones nuevas de lo que no es de SpatialHub nunca se instalan solas: se avisa y se instalan al pulsar «Actualizar».");
+  pon(o, "plugin:updmode3:" + id);
+}
+/* (3.0.20) a tool SpatialHub does not install (MAKO Renderer, gamescope, lsfg-vk…): its newer version and «Actualizar» the way it
+   was installed (pluginupdates::updateTool), what it is doing, how it ended, «Volver a la anterior» when a version is kept, and its
+   setting. True when the developer's link was shown */
+static bool toolUpdateRows(const plugins::Item &it, const pluginupdates::State &us, pluginupdates::Mode mode, long now,
+                           const std::function<void(const std::string &, const std::string &)> &note,
+                           const std::function<void(const std::string &, const std::string &, const std::string &)> &copyLine,
+                           const std::function<void(Hud::ItemPanel, const std::string &)> &pon) {
+  const std::string &id = it.entry.id;
+  const std::string kind = pluginupdates::toolKind(us);
+  const std::string pkg = us.via.rfind("package:", 0) == 0 ? us.via.substr(8) : std::string();
+  const bool running = toolJobRunning(id, us);
+  const bool recent = !running && us.resultAt > 0 && now - us.resultAt < 3600;
+  bool link = false;
+  auto button = [&](const std::string &nota) {
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::trf("Versión {} disponible", {us.latest});
+    b.nota = nota;
+    b.valorTexto = idioma::tr(running ? "Actualizando…" : "Actualizar");
+    b.valor = !running;
+    pon(b, "plugin:update:" + id);
+  };
+  if (mode != pluginupdates::Mode::Off) {
+    if (us.status == "applied" && !kind.empty() && now - us.appliedAt < 3 * 86400 && !running) {
+      note(idioma::trf("Actualizado a {}", {us.applied}), "");
+    } else if (us.status == "newer" && !us.latest.empty()) {
+      note(idioma::trf("Hay versión nueva: {} (tienes {})", {us.latest, us.installed}), "");
+      /* what an «Actualizar» running now is doing */
+      const std::string doing = !running                    ? std::string()
+                                : us.jobStep == "waiting-game" ? std::string(idioma::tr("Se actualizará al cerrar el juego"))
+                                : us.jobStep == "terminal"     ? std::string(idioma::tr("Sigue en la ventana de la terminal: responde allí"))
+                                : us.jobStep == "download"     ? std::string(idioma::tr("Bajando la versión oficial y comprobando su SHA-256…"))
+                                                               : std::string();
+      const std::string failed = !recent                       ? std::string()
+                                 : us.result == "failed"       ? idioma::trf("No se pudo: {}", {us.resultDetail})
+                                 : us.result == "bad-checksum" ? std::string(idioma::tr("La descarga no coincide con su suma SHA-256"))
+                                                               : std::string();
+      if (kind == "decky") {
+        note(idioma::tr("Lo instaló MAKO Decky: actualízalo desde MAKO Decky"), "");
+      } else if (kind == "aur") {
+        const std::string aur = pluginupdates::aurUpdateCommand(pkg);
+        if (aur.empty()) {
+          note(idioma::tr("No viene de los repositorios de tu distribución: actualízalo desde su página de AUR (Arch User Repository)"), "");
+          copyLine(pluginupdates::aurPage(pkg), "aur:" + id, "plugin:copyaur:" + id);
+        } else {
+          const std::string helper = std::filesystem::path(aur.substr(0, aur.find(' '))).filename().string();
+          button(!doing.empty()                    ? doing
+                 : recent && us.result == "cancelled"   ? std::string(idioma::tr("No se terminó en la terminal: no se actualizó"))
+                 : recent && us.result == "no-terminal" ? std::string(idioma::tr("No se pudo abrir una terminal: cópialo en una"))
+                 : !failed.empty()                      ? failed
+                                                        : idioma::trf("Viene de AUR (Arch User Repository): se abre una terminal con {} y ahí revisas lo que construye y das tu clave", {helper}));
+          if (recent && us.result == "no-terminal") copyLine(aur, "aur:" + id, "plugin:copyaur:" + id);
+        }
+      } else if (kind == "official-pkg" || kind == "standalone") {
+        button(!doing.empty()                  ? doing
+               : recent && us.result == "cancelled" ? std::string(idioma::tr("No se dio la clave: no se actualizó"))
+               : !failed.empty()                    ? failed
+               : kind == "official-pkg"             ? std::string(idioma::tr("Baja el paquete oficial de su GitHub, comprueba su SHA-256 y lo instala el gestor de paquetes, que pide tu clave"))
+                                                    : std::string(idioma::tr("Baja la versión oficial de su GitHub, comprueba su SHA-256 y la instala en tu carpeta, sin pedir clave")));
+      } else if (kind == "repo" && pluginUpdateWaitsForDistro(us)) {
+        note(idioma::trf("Tu distribución todavía no tiene la {} (sus repositorios: {}); llegará con la próxima actualización del sistema", {us.latest, us.repoVersion}), "");
+      } else if (kind == "repo") {
+        button(!doing.empty()                       ? doing
+               : !recent                                 ? std::string(idioma::tr("Lo actualiza el gestor de paquetes de tu distribución, que pide tu clave"))
+               : us.result == "cancelled"                ? std::string(idioma::tr("No se dio la clave: no se actualizó"))
+               : us.result == "no-pkexec"                ? std::string(idioma::tr("Falta pkexec: cópialo en una terminal"))
+                                                         : failed);
+        if (recent && (us.result == "cancelled" || us.result == "no-pkexec" || us.result == "failed"))
+          if (const std::string cmd = pluginupdates::packageUpgradeCommand(pluginactions::distroTag(), pkg, true); !cmd.empty()) {
+            note(idioma::tr("O cópialo en una terminal:"), "");
+            copyLine(cmd, "upgrade:" + id, "plugin:copyupgrade:" + id);
+          }
+      } else {
+        note(idioma::tr("Descárgala del desarrollador"), "");
+      }
+      /* (3.0.20) «Cerrar y aplicar»: a Steam game holds its layer and the update waits for it */
+      if (running && us.jobStep == "waiting-game" && toolHolderReaper(us) > 0) {
+        Hud::ItemPanel c;
+        c.tipo = Hud::ItemPanel::Boton, c.rotulo = idioma::tr("El juego usa su capa");
+        c.nota = idioma::tr("Cierra el juego y actualiza al momento");
+        c.valorTexto = idioma::tr("Cerrar y aplicar"), c.valor = true;
+        pon(c, "plugin:closeapply:" + id);
+      }
+      if (!it.entry.homepage.empty()) copyLine(it.entry.homepage, "home:" + id, "plugin:copyhome:" + id), link = true;
+    }
+    /* the version replaced, kept as its official release */
+    if (const std::string prev = pluginupdates::previousToolVersion(id); !prev.empty() && prev != us.installed && !us.installed.empty()) {
+      Hud::ItemPanel b;
+      b.tipo = Hud::ItemPanel::Boton;
+      b.rotulo = versioncmp::newer(prev, us.installed) ? idioma::trf("Volver a la {}", {prev}) : idioma::trf("Volver a la anterior ({})", {prev});
+      b.valorTexto = idioma::tr(running ? "Actualizando…" : "Volver");
+      b.valor = !running;
+      pon(b, "plugin:rollback:" + id);
+    }
+  }
+  toolModeRow(id, mode, pon);
+  return link;
 }
 /* (3.0.2) «Preguntar» (plugin_updates.h): a plugin with a newer version fetched and checked gets one line at the top of Ajustes with
    «Actualizar», until it is installed or the setting changes. «Aplicar solas» needs none: its notice comes once it is installed */
@@ -1752,6 +1880,28 @@ static void pluginUpdateNoticeRows(const std::function<void(Hud::ItemPanel, cons
     b.valorTexto = idioma::tr(working ? "Actualizando…" : "Actualizar");
     b.valor = !working;
     pon(b, "plugin:update:" + id);
+  }
+  /* (3.0.20) a tool SpatialHub does not install with a newer version it can update («Aplicar solas» or «Preguntar» alike: they only
+     say it): one line, «Actualizar» runs it the way it was installed */
+  const std::vector<plugins::Installed> inst = plugins::installed();
+  for (const plugins::Item &it : plugins::catalogue(inst, plugins::Facts{}, chosen)) {
+    const pluginupdates::Source src = pluginupdates::sourceOf(it);
+    if (src.installable || src.repo.empty() || pluginupdates::modeFor(chosen, it.entry.id) == pluginupdates::Mode::Off) continue;
+    const pluginupdates::State us = pluginupdates::readState(it.entry.id);
+    const std::string kind = pluginupdates::toolKind(us);
+    if (us.status != "newer" || us.latest.empty() || kind.empty() || kind == "decky" || (kind == "repo" && pluginUpdateWaitsForDistro(us)) ||
+        (kind == "aur" && pluginupdates::aurCommand(us.via.substr(8)).empty()))
+      continue;
+    const bool working = toolJobRunning(it.entry.id, us);
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::trf("{}: versión {}", {idioma::tr(it.entry.name.c_str()), us.latest});
+    b.nota = working && us.jobStep == "waiting-game" ? std::string(idioma::tr("Se actualizará al cerrar el juego"))
+             : working && us.jobStep == "terminal"   ? std::string(idioma::tr("Sigue en la ventana de la terminal: responde allí"))
+             : kind == "aur"                         ? std::string(idioma::tr("Se abre una terminal para tu ayudante de AUR (Arch User Repository)"))
+                                                     : std::string();
+    b.valorTexto = idioma::tr(working ? "Actualizando…" : "Actualizar");
+    b.valor = !working;
+    pon(b, "plugin:update:" + it.entry.id);
   }
 }
 
@@ -10405,7 +10555,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
     u.tipo = Hud::ItemPanel::Opciones, u.rotulo = idioma::tr("Actualizaciones");
     u.opciones = {idioma::tr("Aplicar solas"), idioma::tr("Preguntar"), idioma::tr("No buscar")};
     u.elegido = (int)pluginupdates::globalMode(chosen);
-    u.ayuda = idioma::tr("Una vez al día y al abrir el panel se mira si los complementos tienen versión nueva. «Aplicar solas» la instala cuando nada la usa (ningún juego ni el visor) y guarda la anterior; «Preguntar» la ofrece con «Actualizar».");
+    u.ayuda = idioma::tr("Una vez al día y al abrir el panel se mira si hay versión nueva. «Aplicar solas» instala sola la de los complementos de SpatialHub cuando nada la usa (ningún juego ni el visor) y guarda la anterior; «Preguntar» la ofrece con «Actualizar». Lo que no es de SpatialHub (MAKO, gamescope…) solo avisa: se instala al pulsar «Actualizar».");
     pon(u, "plugin:updmode:*");
   }
   const long nowSeconds = (long)::time(nullptr);
@@ -10416,52 +10566,8 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
     const std::string &id = it.entry.id;
     const pluginupdates::State us = pluginupdates::readState(id);
     const pluginupdates::Mode mode = pluginupdates::modeFor(chosen, id);
-    if (!src.installable) {   /* a tool SpatialHub does not install: its newer version, and where it comes from */
-      if (mode == pluginupdates::Mode::Off) return;
-      const bool fromPackage = us.via.rfind("package:", 0) == 0;
-      if (us.status == "applied" && fromPackage && nowSeconds - us.appliedAt < 3 * 86400) {
-        note(idioma::trf("Actualizado a {}", {us.applied}));
-        return;
-      }
-      if (us.status != "newer" || us.latest.empty()) return;
-      note(idioma::trf("Hay versión nueva: {} (tienes {})", {us.latest, us.installed}));
-      if (fromPackage) {
-        /* (3.0.8) «Actualizar» runs the package manager through pkexec, unless it cannot do anything */
-        const std::string pkg = us.via.substr(8);
-        if (us.pkgSource == "foreign") {
-          const std::string aur = pluginupdates::aurCommand(pkg);
-          if (!aur.empty()) {
-            note(idioma::tr("Viene de AUR, fuera de los repositorios de tu distribución: actualízalo en una terminal con"));
-            copyLine(aur, "aur:" + id, "plugin:copyaur:" + id);
-          } else {
-            note(idioma::tr("No viene de los repositorios de tu distribución: actualízalo desde su página de AUR"));
-            copyLine(pluginupdates::aurPage(pkg), "aur:" + id, "plugin:copyaur:" + id);
-          }
-        } else if (pluginUpdateWaitsForDistro(us)) {
-          note(idioma::trf("Tu distribución todavía no tiene la {} (sus repositorios: {}); llegará con la próxima actualización del sistema", {us.latest, us.repoVersion}));
-        } else {
-          const pluginactions::Apart run = pluginactions::apartState(id);
-          const bool recent = run != pluginactions::Apart::Running && us.resultAt > 0 && nowSeconds - us.resultAt < 3600;
-          Hud::ItemPanel b;
-          b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::trf("Versión {} disponible", {us.latest});
-          b.nota = !recent                         ? std::string(idioma::tr("Lo actualiza el gestor de paquetes de tu distribución, que pide tu clave"))
-                   : us.result == "cancelled"      ? std::string(idioma::tr("No se dio la clave: no se actualizó"))
-                   : us.result == "no-pkexec"      ? std::string(idioma::tr("Falta pkexec: cópialo en una terminal"))
-                   : us.result == "failed"         ? idioma::trf("No se pudo: {}", {us.resultDetail})
-                                                   : std::string();
-          b.valorTexto = idioma::tr(run == pluginactions::Apart::Running ? "Actualizando…" : "Actualizar");
-          b.valor = run != pluginactions::Apart::Running;
-          pon(b, "plugin:update:" + id);
-          if (recent && (us.result == "cancelled" || us.result == "no-pkexec" || us.result == "failed"))
-            if (const std::string cmd = pluginupdates::packageUpgradeCommand(pluginactions::distroTag(), pkg, true); !cmd.empty()) {
-              note(idioma::tr("O cópialo en una terminal:"));
-              copyLine(cmd, "upgrade:" + id, "plugin:copyupgrade:" + id);
-            }
-        }
-      } else {
-        note(idioma::tr("Descárgala del desarrollador"));
-      }
-      if (!it.entry.homepage.empty()) copyLine(it.entry.homepage, "home:" + id, "plugin:copyhome:" + id), linkShown = true;
+    if (!src.installable) {   /* a tool SpatialHub does not install: its newer version, and «Actualizar» the way it came */
+      if (toolUpdateRows(it, us, mode, nowSeconds, note, copyLine, pon)) linkShown = true;
       return;
     }
     const pluginactions::Apart run = pluginactions::apartState(id);
@@ -10503,6 +10609,10 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
       b.valorTexto = idioma::tr(run == pluginactions::Apart::Running ? "Actualizando…" : "Volver");
       b.valor = run != pluginactions::Apart::Running;
       pon(b, "plugin:rollback:" + id);
+    }
+    if (!src.own) {   /* (3.0.20) a third party's plugin: never installed alone, so only «Avisar» or «No buscar» */
+      toolModeRow(id, mode, pon);
+      return;
     }
     Hud::ItemPanel o;
     o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Sus actualizaciones");
@@ -10783,8 +10893,17 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
     return true;
   }
   /* (3.0.2) «Actualizar» and «Volver a la anterior»: `spatialhub plugin update|rollback ID` apart, logged with the plugin's installs */
+  /* (3.0.20) «Cerrar y aplicar» on a tool whose update waits for a game: the game is closed as Steam's «Stop» does (SIGTERM to its
+     reaper, never by force); the waiting update goes on by itself once nothing maps the layer */
+  if (action == "closeapply") {
+    const pid_t reaper = toolHolderReaper(pluginupdates::readState(id));
+    if (reaper <= 0) return false;
+    ::kill(reaper, SIGTERM);
+    if (aviso) *aviso = idioma::trf("cerrando el juego para actualizar {}", {idioma::tr(en.name.c_str())});
+    return true;
+  }
   if (action == "update" || action == "rollback") {
-    if (pluginactions::apartState(id) == pluginactions::Apart::Running) {
+    if (pluginactions::apartState(id) == pluginactions::Apart::Running || toolJobRunning(id, pluginupdates::readState(id))) {
       if (aviso) *aviso = idioma::tr("ya está en marcha");
       return true;
     }
@@ -12499,6 +12618,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   /* (2.8.0) Ajustes › Complementos; Fondos' switch there is the same as «Fondos y salvapantallas» (it shows the system's wallpaper again) */
   if (id == "plugin:toggle:backgrounds") return aplicar("fondos", sub, frac, soltado, juegos, aviso, cerrar);
   if (id.rfind("plugin:updmode:", 0) == 0) return aplicarModoActualizacion(id.substr(15), sub, aviso);   /* (3.0.2) */
+  if (id.rfind("plugin:updmode3:", 0) == 0) return aplicarModoActualizacion(id.substr(16), sub == 0 ? 2 : sub == 1 ? 3 : -1, aviso);   /* (3.0.20) Avisar | No buscar */
   if (id.rfind("plugin:", 0) == 0) return aplicarComplemento(id.substr(7), aviso);
   if (id.rfind("informe:", 0) == 0) return aplicarInforme(id.substr(8), aviso);   /* (v1.18) the bug report */
   /* fold or unfold a section of Ajustes: it is noted and the panel is filled in again */

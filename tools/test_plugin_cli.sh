@@ -14,9 +14,12 @@ printf 'id = fakeuser\nabi = 1\nname = Fake User\ncategory = tools\n' > "$T/data
 mkdir -p "$T/bin" "$T/cache"
 printf '#!/bin/sh\nprintf "%%s|" "$@" >> "%s/notices"; echo >> "%s/notices"\n' "$T" "$T" > "$T/bin/notify-send"; chmod +x "$T/bin/notify-send"
 run() { env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" \
-  XDG_CACHE_HOME="$T/cache" SPATIALHUB_PLUGIN_RELEASES="file://$T/api" ODYSSEYVK_IDIOMA=es \
+  XDG_CACHE_HOME="$T/cache" $STANDINS SPATIALHUB_PLUGIN_RELEASES="file://$T/api" ODYSSEYVK_IDIOMA=es \
   SPATIALHUB_PLUGIN_PATH="$T/extra" ${PCI:+SPATIALHUB_PCI_SYSFS="$PCI"} "$BIN" plugin "$@"; }
 fail=0
+# (3.0.20) only the stand-ins in $T/bin may be run for an update: the terminal and the AUR helper are named, and the guard refuses
+# any real yay, paru, Konsole or pkexec found on PATH (a run of this test once opened the real Konsole with the real yay)
+STANDINS="SPATIALHUB_TEST_STANDINS=$T/bin SPATIALHUB_TERMINAL=$T/bin/fake-term SPATIALHUB_AUR_HELPER=$T/bin/yay"
 check() { if ! eval "$2"; then echo "FAIL: $1"; fail=1; fi; }
 
 out=$(run list)
@@ -104,7 +107,7 @@ run updates --auto --force --quiet >/dev/null
 check "in use by the viewer: «Aplicar solas» waits" 'grep -q "new layer 0.5.3" "$N/layer.so" && grep -q "^status = deferred" "$T/state/spatialhub/plugins/neural/update.conf"'
 kill $holder; wait $holder 2>/dev/null
 out=$(env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" \
-  XDG_CACHE_HOME="$T/cache" SPATIALHUB_PLUGIN_RELEASES="file://$T/nowhere" ODYSSEYVK_IDIOMA=es SPATIALHUB_PLUGIN_PATH="$T/extra" \
+  XDG_CACHE_HOME="$T/cache" $STANDINS SPATIALHUB_PLUGIN_RELEASES="file://$T/nowhere" ODYSSEYVK_IDIOMA=es SPATIALHUB_PLUGIN_PATH="$T/extra" \
   "$BIN" game true 2>&1)
 check "a game starting installs the waiting update first, without GitHub" 'grep -q "new layer 0.5.4" "$N/layer.so" && echo "$out" | grep -q "neural updated from 0.5.3 to 0.5.4 before the game"'
 # ---- (3.0.8) «Actualizar» with the plugin in use: a holder named like the viewer, or like a game
@@ -128,7 +131,7 @@ check "held by the viewer: the state says so" 'grep -q "^in_use_kind = viewer" "
 ( for i in $(seq 1 100); do
     if [ -e "$T/state/spatialhub/plugins/relaunch-viewer" ]; then
       rm -f "$T/state/spatialhub/plugins/relaunch-viewer"; kill $holder; sleep 0.3
-      env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state"         XDG_CACHE_HOME="$T/cache" SPATIALHUB_PLUGIN_RELEASES="file://$T/nowhere" ODYSSEYVK_IDIOMA=es SPATIALHUB_PLUGIN_PATH="$T/extra"         "$BIN" game true > "$T/service.out" 2>&1
+      env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state"         XDG_CACHE_HOME="$T/cache" $STANDINS SPATIALHUB_PLUGIN_RELEASES="file://$T/nowhere" ODYSSEYVK_IDIOMA=es SPATIALHUB_PLUGIN_PATH="$T/extra"         "$BIN" game true > "$T/service.out" 2>&1
       python3 -c 'import ctypes,mmap,sys,time; ctypes.CDLL(None).prctl(15, b"spatialhub", 0, 0, 0); f=open(sys.argv[1],"rb"); m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ); open(sys.argv[2],"w").write(open("/proc/self/maps").read()); time.sleep(3)' "$N/layer.so" "$T/relaunched.maps"
       exit 0
     fi
@@ -144,13 +147,13 @@ kill $holder 2>/dev/null
 
 # ---- (3.0.8) a tool from a distribution package: gamescope from the repositories, MAKO's mako-render from the AUR
 mkdir -p "$T/pkg" "$T/config/vulkan/implicit_layer.d" "$T/api/ValveSoftware/gamescope" "$T/api/eugeniosegala/MAKO"
-echo 3.17.0 > "$T/pkg/gamescope"; echo 3.17.0 > "$T/pkg/repo"
+echo 3.17.0 > "$T/pkg/gamescope"; echo 3.17.0 > "$T/pkg/repo"; echo 5.0.0 > "$T/pkg/mako"
 printf '{"name": "mako", "layer": {"enable_environment": {"ENABLE_MAKO": "1"}}}\n' > "$T/config/vulkan/implicit_layer.d/mako.json"
 printf '#!/bin/sh\necho "gamescope version $(cat %s/pkg/gamescope) (gcc)"\n' "$T" > "$T/bin/gamescope"
 cat > "$T/bin/pacman" <<EOF2
 #!/bin/sh
 case "\$1" in
-  -Qo) case "\$3" in *mako*) echo "\$3 is owned by mako-render 5.0.0-1";; *) echo "\$3 is owned by gamescope \$(cat $T/pkg/gamescope)-1";; esac ;;
+  -Qo) case "\$3" in *mako*) echo "\$3 is owned by mako-render \$(cat $T/pkg/mako)-1";; *) echo "\$3 is owned by gamescope \$(cat $T/pkg/gamescope)-1";; esac ;;
   -Si) [ "\$3" = gamescope ] || exit 1; echo "Repository      : extra"; echo "Version         : \$(cat $T/pkg/repo)-1" ;;
   -Qq) [ "\$3" = mako-render ] ;;
   -S) echo "pacman \$*" >> $T/pkg/calls; cp $T/pkg/repo $T/pkg/gamescope ;;
@@ -162,12 +165,15 @@ chmod +x "$T/bin/gamescope" "$T/bin/pacman" "$T/bin/pkexec"
 echo '[{"name": "3.17.1"}]' > "$T/api/ValveSoftware/gamescope/tags"; echo '[]' > "$T/api/ValveSoftware/gamescope/releases"
 echo '[{"tag_name": "render-v5.5.0"}, {"tag_name": "plugin-v9.0.0"}]' > "$T/api/eugeniosegala/MAKO/releases"
 runp() { env -i PATH="$T/bin:/usr/bin:/bin" HOME="$T/home" XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" \
-  XDG_CACHE_HOME="$T/cache" XDG_CONFIG_DIRS="$T/etc" XDG_DATA_DIRS="$T/share" SPATIALHUB_PLUGIN_RELEASES="file://$T/api" ODYSSEYVK_IDIOMA=es \
-  ODYSSEYVK_DISTRO=arch SPATIALHUB_PLUGIN_PATH="$T/extra" "$BIN" plugin "$@"; }
+  XDG_CACHE_HOME="$T/cache" $STANDINS XDG_CONFIG_DIRS="$T/etc" XDG_DATA_DIRS="$T/share" SPATIALHUB_PLUGIN_RELEASES="file://$T/api" ODYSSEYVK_IDIOMA=es \
+  ODYSSEYVK_DISTRO=arch SPATIALHUB_PLUGIN_PATH="$T/extra" SPATIALHUB_TERMINAL=fake-term "$BIN" plugin "$@"; }
 G="$T/state/spatialhub/plugins/gamescope/update.conf"
 out=$(runp updates --force)
 check "gamescope: newer, from the repositories, which still have 3.17.0" 'echo "$out" | grep -q "^id gamescope .*installed 3.17.0 latest 3.17.1 status newer via package:gamescope" && grep -q "^pkg_source = repo" "$G" && grep -q "^repo_version = 3.17.0" "$G"'
 check "MAKO: newer, from outside the repositories" 'echo "$out" | grep -q "^id mako .*installed 5.0.0 latest 5.5.0 status newer via package:mako-render" && grep -q "^pkg_source = foreign" "$T/state/spatialhub/plugins/mako/update.conf"'
+# (3.0.20) «esas que no se autoapliquen, que solo avisen»: «Aplicar solas» runs nothing for a tool
+runp updates --auto --force --quiet >/dev/null
+check "«Aplicar solas» never runs a tool's package manager" '[ ! -e "$T/pkg/calls" ] && grep -q 3.17.0 "$T/pkg/gamescope"'
 out=$(runp update gamescope); rc=$?
 check "the repositories do not have it yet: nothing run (exit 5)" '[ $rc -eq 5 ] && [ ! -e "$T/pkg/calls" ] && grep -q "^result = repo-behind" "$G"'
 echo 3.17.1 > "$T/pkg/repo"; touch "$T/pkg/cancel"
@@ -177,9 +183,22 @@ rm -f "$T/pkg/cancel"
 out=$(runp update gamescope); rc=$?
 check "through pkexec: pacman updates it (exit 0)" '[ $rc -eq 0 ] && grep -q "^pkexec pacman -S --needed --noconfirm gamescope" "$T/pkg/calls" && grep -q 3.17.1 "$T/pkg/gamescope"'
 check "and the state says it" 'grep -q "^status = applied" "$G" && grep -q "^applied = 3.17.1" "$G" && grep -q "^result = ok" "$G" && echo "$out" | grep -q "gamescope updated from 3.17.0 to 3.17.1"'
-printf '#!/bin/sh\n' > "$T/bin/yay"; chmod +x "$T/bin/yay"
+# (3.0.20) the guard: no stand-in helper or terminal yet, so nothing real may run (exit 4, no window)
+mv "$T/bin/yay" "$T/yay.off" 2>/dev/null
+out=$(runp update mako 2>&1); rc=$?
+check "without stand-ins nothing is run: no helper, no terminal (exit 4)" '[ $rc -eq 4 ] && [ ! -e "$T/state/spatialhub/plugins/mako/terminal/run.sh" ]'
+# (3.0.20) with yay: a terminal window (a stand-in that detaches at once, as Konsole may) runs `yay -S mako-render`, asked nothing
+printf '#!/bin/sh\n[ "$1" = -e ] && shift\n("$@" </dev/null >/dev/null 2>&1 &)\n' > "$T/bin/fake-term"
+printf '#!/bin/sh\necho "yay $*" >> %s/pkg/calls\n[ -e %s/pkg/yay-fails ] && exit 1\necho 5.5.0 > %s/pkg/mako\n' "$T" "$T" "$T" > "$T/bin/yay"
+chmod +x "$T/bin/yay" "$T/bin/fake-term"
+touch "$T/pkg/yay-fails"
+out=$(runp update mako 2>&1); rc=$?
+check "MAKO from the AUR: the helper stopped in the terminal (exit 7)" '[ $rc -eq 7 ] && grep -q "^result = cancelled" "$T/state/spatialhub/plugins/mako/update.conf" && grep -q 5.0.0 "$T/pkg/mako"'
+rm -f "$T/pkg/yay-fails"
 out=$(runp update mako); rc=$?
-check "MAKO from the AUR: the helper's command, never pkexec (exit 4)" '[ $rc -eq 4 ] && echo "$out" | grep -Eq "update it with (paru|yay) -S mako-render" && ! grep -q mako "$T/pkg/calls"'
+check "MAKO from the AUR: yay in a terminal window, the version read back (exit 0)" '[ $rc -eq 0 ] && echo "$out" | grep -q "mako updated from 5.0.0 to 5.5.0 (aur)" && grep -q "^applied = 5.5.0" "$T/state/spatialhub/plugins/mako/update.conf"'
+check "the helper is asked nothing for the user, and never through pkexec or sudo" 'grep -qx "yay -S mako-render" "$T/pkg/calls" && ! grep -q "noconfirm.*mako\|pkexec.*mako\|sudo" "$T/pkg/calls"'
+check "the terminal's script is the helper's command and waits for Enter" 'grep -q "( $T/bin/yay -S mako-render )" "$T/state/spatialhub/plugins/mako/terminal/run.sh" && grep -q "read -r" "$T/state/spatialhub/plugins/mako/terminal/run.sh"'
 out=$(run update effects 2>&1); rc=$?
 check "update of a plugin SpatialHub does not install says so" '[ $rc -eq 1 ] && echo "$out" | grep -q "not installed by SpatialHub"'
 [ $fail -eq 0 ] && echo "plugin cli: all passed"
