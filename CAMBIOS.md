@@ -13,7 +13,6 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - **Smoke tiene su sección.** Lo que la capa apagó o redujo en cada juego, con la fecha y el motivo, y «Volver a intentar» (lo mismo que `spatialhub smoke on`).
 - **Iconos propios** dibujados como los del hub (trazos redondos de distancia con signo), sin fuentes de iconos.
 - **Nada se pierde.** Las filas, sus identificadores y lo que hace cada clic son los de antes: cambian de sitio, no de comportamiento. Las opciones en gris por conflicto, los ajustes por juego y por monitor, la CLI y `ctl` siguen igual. Las advertencias de cada opción siguen en su fila.
-- **Guía de la interfaz.** `docs/RUNTIME-UI.md` recoge el sistema visual (mosaicos, iconos, regla de la cuadrícula, densidad), la interacción con el mando, los avisos y las reglas de contenido.
 - Para dibujar sin pantalla: `SPATIALHUB_HUD_SCALE=1.5` (escala) y `SPATIALHUB_HUD_SETTINGS=offload` (una sección) en `spatialhub ctl hud`. Prueba nueva `tools/test_settings_sections.cpp`.
 
 ## Versión 3.0.34 · Complementos en tarjetas, la terminal de «Actualizar» al frente y nada de botones muertos
