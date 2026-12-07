@@ -25,7 +25,7 @@ paint() {   # paint NAME [VAR=VALUE...]
   name=$1; shift
   env -i PATH=/usr/bin:/bin HOME="$T/home" XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" \
     XDG_CACHE_HOME="$T/cache" XDG_RUNTIME_DIR="$T/run" ODYSSEYVK_IDIOMA="${ODYSSEYVK_IDIOMA:-es}" ODYSSEYVK_STEAM_ABIERTO=0 \
-    SPATIALHUB_PLUGIN_PICKER=0 ODYSSEYVK_HUD_PNG="$out/$name.png" "$@" "$bin" ctl hud --w 1920 --h 1080 >/dev/null 2>&1 || true
+    SPATIALHUB_PLUGIN_PICKER=0 SPATIALHUB_TEST_STANDINS="$T/standins" SPATIALHUB_AUR_HELPER="$T/standins/yay" ODYSSEYVK_HUD_PNG="$out/$name.png" "$@" "$bin" ctl hud --w 1920 --h 1080 >/dev/null 2>&1 || true
   [ -s "$out/$name.png" ] && echo "$out/$name.png" || { echo "not painted: $name" >&2; exit 1; }
 }
 
@@ -77,3 +77,32 @@ pk "pkg_source = repo\nrepo_version = 3.17.1\nresult = cancelled\nresult_at = $n
 paint package-cancelled-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${PKG_CORRIDA:-1800}
 printf 'checked = %s\ninstalled = 3.17.1\nlatest = 3.17.1\nstatus = applied\napplied = 3.17.1\napplied_from = 3.17.0\napplied_at = %s\nvia = package:gamescope\nresult = ok\nresult_at = %s\n' "$now" "$now" "$now" > "$st/gamescope/update.conf"
 paint package-updated-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${PKG_CORRIDA:-1800}
+
+# (3.0.20) MAKO Renderer's «Actualizar», each way it can be installed (this machine's MAKO is detected; its rows come from these
+# files), and the line at the top of Ajustes. A job running is a live process of this script's (a sleep), as `plugin update` is
+rm -f "$st/gamescope/update.conf"
+mkdir -p "$T/standins"; printf '#!/bin/sh\nexit 1\n' > "$T/standins/yay"; chmod +x "$T/standins/yay"   # shown, never run
+sleep 120 & job=$!
+mk() { printf 'checked = %s\ninstalled = 5.0.0\nlatest = 5.5.0\nstatus = newer\n%b' "$now" "$1" > "$st/mako/update.conf"; }
+mk 'via = package:mako-render\npkg_source = foreign\n'
+paint mako-aur-ajustes-top ODYSSEYVK_HUD_PANEL=3
+paint mako-aur-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${MAKO_CORRIDA:-2010}
+mk "via = package:mako-render\npkg_source = foreign\njob_pid = $job\njob_step = terminal\n"
+paint mako-aur-terminal-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${MAKO_CORRIDA:-2010}
+mk "via = package:mako-render\npkg_source = foreign\nresult = cancelled\nresult_at = $now\n"
+paint mako-aur-cancelled-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${MAKO_CORRIDA:-2010}
+mk "via = package:mako-render\npkg_source = foreign\njob_pid = $job\njob_step = waiting-game\nin_use = GameThread (777)\nin_use_kind = game\npending = 1\n"
+paint mako-waiting-game-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${MAKO_CORRIDA:-2010}
+mk 'via = package:mako-renderer-bin\npkg_source = foreign\n'
+paint mako-official-pkg-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${MAKO_CORRIDA:-2010}
+mk 'via = mako:standalone\n'
+paint mako-standalone-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${MAKO_CORRIDA:-2010}
+mk "via = mako:standalone\njob_pid = $job\njob_step = download\n"
+paint mako-standalone-downloading-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${MAKO_CORRIDA:-2010}
+mk 'via = mako:decky\n'
+paint mako-decky-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${MAKO_CORRIDA:-2010}
+printf 'checked = %s\ninstalled = 5.5.0\nlatest = 5.5.0\nstatus = applied\napplied = 5.5.0\napplied_from = 5.0.0\napplied_at = %s\nvia = mako:standalone\nresult = ok\nresult_at = %s\n' "$now" "$now" "$now" > "$st/mako/update.conf"
+mkdir -p "$T/data/spatialhub/plugin-previous/mako"
+printf 'version = 5.0.0\nkind = standalone\nready = unpacked\n' > "$T/data/spatialhub/plugin-previous/mako/kept.conf"
+paint mako-applied-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${MAKO_CORRIDA:-2010}
+kill $job 2>/dev/null; wait $job 2>/dev/null || true
