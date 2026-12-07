@@ -70,8 +70,15 @@ public:
        set one (-1 = none) */
     /* Escena (2.0): a drawing of the desktop in 3D, `frac` = how far apart its windows are (0..2), `valor` = it follows the mouse as the
        desktop follows the head (as much as `elegido` says, in percent), `fondo` = its wallpaper (desk3d::Backdrop) */
+    /* Mosaico (3.0.30): a tile of Ajustes' home (settings_sections.h): `icon` its section, `rotulo` its name, `nota` its one-line state,
+       `pastilla` a badge in its corner (`peligro`: in red, otherwise amber), `apagado` dimmed. Consecutive ones go in a grid
+       (settingsgrid::layout). Avisos (3.0.30): the one compact strip of notices over them: `rotulo` the count, one chip per `opciones`
+       (`estadosOpc[k]` 1 amber, 2 red; clicked: sub k), and `valorTexto` the strip's own button (sub 100), none if empty.
+       Portada (3.0.30): a short section's card at its top: `icon` large, `rotulo` its state in big letters, `nota` a line under it, and
+       on the right a small tile per `opciones[k]` (a figure) with `captions[k]` under it; with `dot` (0..1 each, -1 none), a small map
+       with that point in it (where the head is) */
     enum Tipo { Seccion, Interruptor, Opciones, Deslizador, Fila, Juego, Nota, Boton, Info, Atajo, Texto, Linea, Desplegable, Escena, GamepadTest,
-                VideoPreview };
+                VideoPreview, Mosaico, Avisos, Portada };
     Tipo tipo = Nota;
     std::string rotulo, nota;
     std::string valorTexto;          /* on the right: the slider's number, a row's mode... */
@@ -162,6 +169,8 @@ public:
        the same one), to paint where it would fall */
     bool arrastrable = false;
     bool borrable = false;
+    int icon = -1;   /* (3.0.30) a Mosaico's section (settingssections::Section), for its icon */
+    float dot[2] = {-1.0f, -1.0f};   /* (3.0.30) a Portada's point */
     bool nested = false;   /* (v1.80) a section inside the one above (it does not go to the other column by itself), or a row of it */
     bool sitioAspa = false;   /* without a cross but with its gap: the general switch, aligned with the effects' */
     int bloque = -1;
@@ -224,6 +233,15 @@ public:
     };
     std::vector<PageButton> pageButtons;
     int pageFrom = -1;
+    /* (3.0.30) Ajustes by sections (settings_sections.h): the one open (empty: the home of tiles), its title, and the strip of the
+       sections LB and RB walk, at the right of its title (each one's icon and whether it has a notice) */
+    std::string settingsSection, settingsTitle;
+    struct SettingsStop {
+      std::string key;
+      int icon = 0;
+      bool notice = false;
+    };
+    std::vector<SettingsStop> settingsStrip;
     bool edgeScroll = true;   /* (v1.76) the lists run with the mouse near their edges (`correr_borde`) */
     int pestana = 0;
     bool gamepadTesting = false;
@@ -848,7 +866,8 @@ public:
     HitFgOpcionFin = HitFgOpcion0 + 87,   /* (3.0.12) 11 rows (kFgRows) of 8 */
     HitEffectsEditor,
     HitFpsToggle,
-    HitPoseCapture
+    HitPoseCapture,
+    HitSettingsStrip      /* (3.0.30) a section's icon in the strip beside its title: `sub` = its place in State::settingsStrip */
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1139,6 +1158,8 @@ private:
   Rect lettersBox_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect edgeBox_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.76) */
   Rect panelBack_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.77) */
+  std::vector<Rect> settingsStrip_;               /* (3.0.30) State::settingsStrip's icons, where they are */
+  Rect settingsIcons_[16];                        /* (3.0.30) each section's icon (settingssections::Section) in the atlas */
   std::vector<Rect> panelPages_;                  /* (2.2) State::pageButtons', where they are (out of sight: w 0) */
   bool stripLeft_ = false;                       /* (v1.77) the strip, on the left */
   bool onCoverButton(float x, float y) const;   /* (v1.77) over a cover's gear, what comes out of it or its 2D | 3D switch */

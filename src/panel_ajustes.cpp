@@ -795,6 +795,28 @@ int cmdAjustes(int argc, char **argv) {
           if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas[1].clear();   /* (v1.74) the eye stays */
     }
   };
+  /* (3.0.30) Ajustes by sections: going to one (its key), or with an empty key back to the tiles; and LB and RB, the one before or after
+     among those of the strip beside the title */
+  auto settingsGo = [&](const std::string &key) {
+    std::string notice;
+    bool close = false;
+    prefs::aplicar(key.empty() ? std::string("ajustes:inicio") : "ajustes:abrir:" + key, 0, 0.0f, true, juegos, &notice, &close);
+    st.corrida = 0.0f;
+    st.desplegado = -1;
+    if (!notice.empty()) st.pie = notice;
+    rellenar();
+    std::printf("[ajustes] section: %s\n", st.settingsSection.empty() ? "home" : st.settingsSection.c_str());
+    std::fflush(stdout);
+  };
+  auto settingsStep = [&](int dir) {
+    const auto &strip = st.settingsStrip;
+    if (strip.empty()) return;
+    int at = -1;
+    for (size_t k = 0; k < strip.size(); k++)
+      if (strip[k].key == st.settingsSection) at = (int)k;
+    const int n = (int)strip.size(), to = at < 0 ? (dir > 0 ? 0 : n - 1) : (at + (dir > 0 ? 1 : -1) + n) % n;
+    settingsGo(strip[(size_t)to].key);
+  };
   /* on opening, one look at GitHub (v0.99): that way the Programa tab and the button next to the cross are up to date
      without waiting for the service's look. It is a separate curl; if there is no network connection, nothing happens. */
   if (panelPreferences.read().avisarActualizaciones) prefs::comprobarActualizacion(nullptr);
@@ -2000,6 +2022,15 @@ int cmdAjustes(int argc, char **argv) {
               }
               break;
             }
+            /* (3.0.30) inside a section of Ajustes, the bumpers walk its sections; the hub's tabs are one B away */
+            if (st.pestana == 3 && !st.settingsSection.empty()) {
+              if (!again) {
+                settingsStep(e.button == pad::RB ? 1 : -1);
+                st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
+                repintar = true;
+              }
+              break;
+            }
             const int tab = again ? -1 : h.padTab(e.button == pad::RB ? 1 : -1);
             if (tab >= 0) gg.tipo = (int)Hud::HitPanelPestana, gg.sub = tab, golpesGuion.push_back(gg);
             break;
@@ -2273,6 +2304,13 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelBack && effectsPage && st.pestana == 5 && st.pageFrom < 0) {
         backToPlayback();
+      } else if (g.tipo == (int)Hud::HitPanelBack && st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) back to the tiles */
+        settingsGo("");
+        st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitSettingsStrip) {   /* (3.0.30) a section's icon beside the title */
+        if (g.sub >= 0 && (size_t)g.sub < st.settingsStrip.size()) settingsGo(st.settingsStrip[(size_t)g.sub].key);
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelBack && st.backTo.empty()) {
         /* (2.2) the way back of Efectos and Fondos («‹ Juegos», «‹ 3D», «‹ Ajustes»): to the tab whose button opened them (Rodolfo: «after
            pressing back go back to the games section if you pressed effects, and to the 3d one or settings if you pressed wallpapers»); not
@@ -2429,6 +2467,8 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] la pestana %d esta en gris: no se abre\n", g.sub);   /* (v1.16) Integraciones inside a game */
         std::fflush(stdout);
       } else if (g.tipo == (int)Hud::HitPanelPestana) {
+        /* (3.0.30) Ajustes' tab while one of its sections is open: back to its tiles */
+        if (g.sub == 3 && st.pestana == 3 && !st.settingsSection.empty()) prefs::settingsSection("");
         st.pestana = (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) ? g.sub : 0;   /* (v1.18) before <= 3: FG (number 4) opened the 3D one */
         if (st.pestana == 1) ponCaratulas();   /* (v1.16) the first time it is entered */
         if (st.pestana == 2) prefs::integracionesDe("");   /* (v1.15) the lozenge: that of all the games */
@@ -2667,6 +2707,7 @@ int cmdAjustes(int argc, char **argv) {
         if (!aviso.empty()) st.pie = aviso;
         if (cambio) {
           if (id == "wall:page" || id == "efx:tab") st.corrida = 0.0f;   /* (2.7.0) Efectos' two tabs too: each from its top */
+          if (id.rfind("ajustes:", 0) == 0) st.corrida = 0.0f, st.padHit = (int)Hud::HitNone, st.padItem = -1;   /* (3.0.30) a section opens at its top */
           if (id == "mando" || id == "mando_confirmar") padLooked = -2.0;
           std::printf("[ajustes] %s%s%s\n", id.c_str(), aviso.empty() ? "" : " · ", aviso.c_str());
           std::fflush(stdout);
@@ -2730,6 +2771,9 @@ int cmdAjustes(int argc, char **argv) {
             st.menuIdioma = false;
             st.desplegado = -1;
             st.teselaMenu = -1;
+            repintar = true;
+          } else if (st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) a section of Ajustes: back to its tiles */
+            settingsGo("");
             repintar = true;
           } else {
             g_cierraPanel = 1;

@@ -251,6 +251,10 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso);
 void cancelarTexto();
 /* the tab requested by the last thing clicked (a cover's gear opens its game's Integraciones), only once; -1 = none */
 int tomarPestana();
+/* (3.0.30) Ajustes by sections (settings_sections.h): the one open, by its key («display», «smoothness»…); empty, the home of tiles.
+   What `ctl hud` and the tests open; the panel goes through aplicar («ajustes:abrir:KEY», «ajustes:inicio») */
+void settingsSection(const std::string &key);
+const std::string &settingsSection();
 /* (v1.88) whether something was just opened in the browser (a report, the request for a monitor's 3D): the hub leaves, as it would cover it.
    Rodolfo: «que al intentar mandar un informe a github al momento de dar enviar se oculte el hub para el navegador» */
 bool takeBrowser();
