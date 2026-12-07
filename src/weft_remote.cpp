@@ -5,6 +5,27 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#ifdef _WIN32
+#include <malloc.h>
+#endif
+
+/* Page-aligned host memory for VK_EXT_external_memory_host: posix_memalign on Linux, _aligned_malloc on Windows, and
+   each freed by its own pair */
+static void *alignedPages(size_t align, size_t bytes) {
+#ifdef _WIN32
+  return _aligned_malloc(bytes, align);
+#else
+  void *p = nullptr;
+  return posix_memalign(&p, align, bytes) == 0 ? p : nullptr;
+#endif
+}
+static void freePages(void *p) {
+#ifdef _WIN32
+  _aligned_free(p);
+#else
+  std::free(p);
+#endif
+}
 
 namespace {
 double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -114,14 +135,13 @@ bool WeftRemote::makeBuffer(VkDev &dev, VkDeviceSize size, VkBufferUsageFlags us
   }();
   if (const VkDeviceSize align = dev.hostPointerAlign(); wanted && align > 0 && align <= 65536) {
     const size_t unit = 65536, bytes = ((size_t)size + unit - 1) / unit * unit;
-    void *pages = nullptr;
-    if (posix_memalign(&pages, unit, bytes) == 0) {
+    if (void *pages = alignedPages(unit, bytes)) {
       std::memset(pages, 0, bytes);
       if (takePages(dev, pages, bytes, size, usage, out)) {
         out.owned = true;
         return true;
       }
-      std::free(pages);
+      freePages(pages);
     }
   }
   const VkMemoryPropertyFlags reachable = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
@@ -137,7 +157,7 @@ bool WeftRemote::makeBuffer(VkDev &dev, VkDeviceSize size, VkBufferUsageFlags us
 void WeftRemote::dropBuffer(VkDevice device, Buffer &b) {
   if (b.buffer) vkDestroyBuffer(device, b.buffer, nullptr);
   if (b.memory) vkFreeMemory(device, b.memory, nullptr);   /* freeing it unmaps it */
-  if (b.owned) std::free(b.pages);   /* after the card let go of them */
+  if (b.owned) freePages(b.pages);   /* after the card let go of them */
   b = Buffer{};
 }
 
@@ -198,8 +218,8 @@ void WeftRemote::close(bool deviceAlive) {
   }
   for (Job &job : jobs_) {
     /* with the device gone its handles went with it; the pages are still ours */
-    if (job.luma.owned) std::free(job.luma.pages);
-    if (job.flow.owned) std::free(job.flow.pages);
+    if (job.luma.owned) freePages(job.luma.pages);
+    if (job.flow.owned) freePages(job.flow.pages);
     job = Job{};
   }
   poolHere_ = VK_NULL_HANDLE, here_ = nullptr;
