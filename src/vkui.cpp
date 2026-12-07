@@ -4762,6 +4762,9 @@ void Hud::drawPadLauncher(int vw, int vh) {
       case Action::Steam: icon = icoCapas_; name = idioma::tr("Superposición de Steam"); break;
       case Action::VideoFormat: name = idioma::tr("Conversión 3D / SBS"); break;
       case Action::WindowPlacement: icon = icoCapas_; name = idioma::tr("Ajustar ventana"); break;
+      case Action::Overview: icon = settingsIcons_[7]; name = idioma::tr("Vista general de las ventanas"); break;
+      case Action::Screenshot: icon = settingsIcons_[5]; name = idioma::tr("Captura de esta pantalla"); break;
+      case Action::PlayPause: icon = icoDerecha_; name = idioma::tr("Reproducir o pausar"); break;
       case Action::Exclude3D:
         icon = st_.padLauncher.excluded ? icoEye_ : icoEyeShut_;
         name = idioma::tr(st_.padLauncher.excluded ? "Restaurar 3D habitual" : "Mantener en 2D");

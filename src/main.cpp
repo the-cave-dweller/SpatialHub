@@ -6194,11 +6194,13 @@ static int cmdHudSelfTest(int argc, char **argv) {
   }
   if (const char *wheel = std::getenv("ODYSSEYVK_HUD_PAD_LAUNCHER")) {
     const std::string mode = wheel;
-    const bool game = mode == "game" || mode == "framegen" || mode == "fps", video = mode == "video";
+    const bool video2d = mode == "video2d";   /* (3.0.42) a 2D video: no format to switch, «Reproducir o pausar» in its place */
+    const bool game = mode == "game" || mode == "framegen" || mode == "fps", video = mode == "video" || video2d;
     hud.state().padLauncher = {true, game || video, game, mode == "framegen" ? padlauncher::Action::FrameGen :
         mode == "fps" ? padlauncher::Action::Fps : game ? padlauncher::Action::Steam :
-        video ? padlauncher::Action::VideoFormat : mode == "placement" ? padlauncher::Action::WindowPlacement : padlauncher::Action::Hub};
-    hud.state().padLauncher.videoFormatAvailable = video;
+        video2d ? padlauncher::Action::PlayPause : video ? padlauncher::Action::VideoFormat : mode == "placement" ? padlauncher::Action::WindowPlacement : padlauncher::Action::Hub};
+    hud.state().padLauncher.videoFormatAvailable = video && !video2d;
+    hud.state().padLauncher.kdeShortcuts = true;
     hud.state().padLauncher.frameGenAvailable = video || game;
     hud.state().padLauncher.fpsOn = mode == "fps";
     hud.state().padLauncher.placementAvailable = mode == "placement";

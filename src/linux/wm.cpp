@@ -675,6 +675,27 @@ const std::string &WindowMonitor::desktopViewerAt(uint32_t pid, const Salida &ou
   return none;
 }
 
+bool WindowMonitor::excludeOwnFromCapture(bool on) {
+#ifdef HAVE_SDBUS
+  return runWindowScript("spatialhub-uncaptured-XXXXXX", [&](FILE *file) {
+    return std::fprintf(file, R"js(
+(() => {
+    const seen = new Set();
+    const all = [].concat(workspace.stackingOrder || [], workspace.windowList ? workspace.windowList() : []);
+    for (const w of all) {
+        if (!w || w.deleted || seen.has(w) || w.pid !== %ld || !("excludeFromCapture" in w)) continue;
+        seen.add(w);
+        w.excludeFromCapture = %s;
+    }
+})();
+)js", (long)::getpid(), on ? "true" : "false") >= 0;
+  });
+#else
+  (void)on;
+  return false;
+#endif
+}
+
 void WindowMonitor::stackCapturedPadFrame(const std::string &viewer) {
 #ifdef HAVE_SDBUS
   if (viewer.empty() || viewer.find_first_not_of("0123456789abcdefABCDEF{}-") != std::string::npos) return;

@@ -123,6 +123,9 @@ public:
   // The mapped desktop viewer covering this output, or an empty ID. Valid until the next window event.
   const std::string &desktopViewerAt(uint32_t pid, const Salida &output) const;
   static void stackCapturedPadFrame(const std::string &viewer);
+  /* (3.0.42) this process's own surfaces (the controller wheel's layer, the panel) kept out of the screen captures, or let back in: the
+     Full 3D viewer captured the wheel with the desktop and showed that copy, a moment late and with relief, behind the real one */
+  static bool excludeOwnFromCapture(bool on);
   double refreshHz(const std::string &outputName) const;
 
   /* The compositor's stacking order: asks for the list and waits for the `done`. Used to really check whether the viewer

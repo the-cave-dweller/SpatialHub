@@ -3,6 +3,13 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.42 · El círculo del mando sin rastro, con más acciones, y el mando en el hub del escritorio
+
+- **El círculo del mando ya no deja rastro en Full 3D.** Rodolfo lo grabó: al moverlo con el stick derecho salía un segundo borde, una media luna que lo seguía. Era la copia del círculo que el visor captura con el escritorio y vuelve a mostrar, un momento tarde y con relieve, debajo del real. Ahora el círculo y el panel del hub quedan fuera de la captura del escritorio en Full 3D (la propiedad de KWin que ya usa el visor para sí mismo), y la profundidad bajo el círculo va al plano de la pantalla. El contenido normal (ventanas, vídeos, páginas, el puntero) no tiene doble: el visor tapa el escritorio y solo se ve su copia, y el puntero no entra en la captura. Fuera de Full 3D no cambia nada (las capturas de pantalla del hub siguen saliendo).
+- **Más acciones en el círculo**, con las teclas globales de KDE: en el escritorio, «Vista general de las ventanas» (la de KWin) y «Captura de esta pantalla» (Spectacle); sobre un vídeo 2D, «Reproducir o pausar» (la tecla multimedia). Solo en KDE.
+- **El mando en el hub abierto desde el escritorio.** Rodolfo: «launching the hub at desktop does not take gamepad movements, I need to move it on desktop first». Abierto con un clic, un atajo o la bandeja, el primer botón del mando ya le da el mando al hub, con su aro. Sobre un juego sigue siendo del juego hasta el botón central.
+- **Palabras más claras**: la pestaña «Mando» (antes «Gamepad»), «Monitor de FPS», y en las tarjetas de Complementos «Encendido», «Página del autor», «Detalles» y «No instalado» (antes «Activo», «Enlace», «Más» y «Se detecta solo si está instalado»). Los avisos ya no hablan en primera persona («No se encontró…», «No hay juegos instalados…»).
+
 ## Versión 3.0.40 · Primeros pasos, Complementos primero y el modo 2D más claro
 
 - **«Primeros pasos» en Ajustes.** Arriba de los mosaicos, hasta que lo ocultes: en un monitor 3D, la red de profundidad si falta, los juegos si no hay y «abre un vídeo o un juego a pantalla completa»; en un monitor normal, lo que ShaderHub hace ahí (Weft, efectos, renderizado neuronal con NVIDIA, la segunda tarjeta si la hay), cada paso con su botón.

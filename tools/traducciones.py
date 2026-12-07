@@ -2874,6 +2874,17 @@ T = {
 "Contador de MangoHud": ("MangoHud counter", "Compteur MangoHud", "MangoHud-Anzeige", "MangoHud 计数器", "MangoHud カウンター"),
 "Capa de vkDaedalus": ("vkDaedalus layer", "Couche vkDaedalus", "vkDaedalus-Ebene", "vkDaedalus 图层", "vkDaedalus レイヤー"),
 "Filtros de vkBasalt": ("vkBasalt filters", "Filtres vkBasalt", "vkBasalt-Filter", "vkBasalt 滤镜", "vkBasalt フィルター"),
+"No se encontró la configuración de Steam": ("Steam's configuration was not found", "La configuration de Steam est introuvable", "Steams Konfiguration wurde nicht gefunden", "未找到 Steam 的配置", "Steam の設定が見つかりません"),
+"No hay nada que no esté ya en las listas": ("There is nothing that is not already on the lists", "Il n'y a rien qui ne soit pas déjà dans les listes", "Es gibt nichts, was nicht schon in den Listen steht", "没有不在列表中的内容", "リストにないものはありません"),
+"No se encontró la carpeta de los efectos": ("The effects folder was not found", "Le dossier des effets est introuvable", "Der Effektordner wurde nicht gefunden", "未找到效果文件夹", "エフェクトのフォルダーが見つかりません"),
+"Página del autor": ("Author's page", "Page de l'auteur", "Seite des Autors", "作者页面", "作者のページ"),
+"Menos detalles": ("Fewer details", "Moins de détails", "Weniger Details", "收起详情", "詳細を閉じる"),
+"Detalles": ("Details", "Détails", "Details", "详情", "詳細"),
+"No hay juegos instalados en las bibliotecas de Steam.": ("There are no games installed in the Steam libraries.", "Aucun jeu n'est installé dans les bibliothèques Steam.", "In den Steam-Bibliotheken sind keine Spiele installiert.", "Steam 库中没有已安装的游戏。", "Steam ライブラリにインストール済みのゲームはありません。"),
+"Monitor de FPS": ("FPS monitor", "Moniteur de FPS", "FPS-Anzeige", "FPS 监视器", "FPS モニター"),
+"Vista general de las ventanas": ("Overview of the windows", "Vue d'ensemble des fenêtres", "Fensterübersicht", "窗口概览", "ウィンドウの概要"),
+"Captura de esta pantalla": ("Screenshot of this screen", "Capture de cet écran", "Bildschirmfoto dieses Bildschirms", "截取此屏幕", "この画面のスクリーンショット"),
+"Reproducir o pausar": ("Play or pause", "Lire ou mettre en pause", "Abspielen oder pausieren", "播放或暂停", "再生または一時停止"),
 }
 
 from traducciones_ru import RU

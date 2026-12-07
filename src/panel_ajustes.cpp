@@ -2,6 +2,7 @@
    carry it too, an executable without the viewer's libraries (onnxruntime, OpenCV, mpv...), which the panel does not use
    and which took ~45 ms to load each time it opened (Rodolfo: «optimize the opening and closing of the layer to your best»;
    «Yes, do it»). */
+#include "linux/kde_shortcuts.h"   /* (3.0.42) the wheel's KDE actions */
 #include "attract.h"   /* (v1.72) the panel at rest */
 #include "gamepad.h"   /* (1.98) the controller */
 #include "headshare.h"   /* (2.0) the head, from a viewer that has the camera */
@@ -236,6 +237,8 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   st.padLauncher.frameGenAvailable = frameGen;
   st.padLauncher.fpsOn = fpsOn;
   st.padLauncher.placementAvailable = placement && !game;
+  /* (3.0.42) on KDE: its Overview, Spectacle and the media keys fill the empty slots */
+  st.padLauncher.kdeShortcuts = std::getenv("KDE_FULL_SESSION") != nullptr || std::string(std::getenv("XDG_CURRENT_DESKTOP") ? std::getenv("XDG_CURRENT_DESKTOP") : "").find("KDE") != std::string::npos;
   // Where it was left on this monitor. The arrows that say it can be moved stay up for its first moments.
   std::string positionKey;
   padlauncher::Position position, savedPosition;
@@ -258,6 +261,12 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       performance, rutaEstadoOdyssey("acento-cursor"), pid == hubState.end() ? -1 : std::strtol(pid->second.c_str(), nullptr, 10));
   overlay.showAsk({}, {});
   wheelVisible = overlay.askVisible();
+  /* (3.0.42) out of the desktop's capture while it is up: the Full 3D viewer showed a captured copy of it, late and with relief, as a
+     second rim that trailed it when it was carried (Rodolfo's video, 7 Dec). Let back in when it goes, for the panel after it */
+  const auto session = hubState.find("sesion");
+  const bool full3d = session != hubState.end() && session->second == "full3d";   /* only there is the desktop captured and shown again */
+  const bool uncaptured = wheelVisible && full3d && WindowMonitor::excludeOwnFromCapture(true);
+  if (uncaptured) std::printf("[mando] the wheel is kept out of the screen capture\n"), std::fflush(stdout);
   if (!wheelVisible) {
     st.padLauncher = {};
     st.controllerAccent.reset();
@@ -364,6 +373,7 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   }
   overlay.hideAsk();
   overlay.dispatchPending();
+  if (uncaptured) WindowMonitor::excludeOwnFromCapture(false);
   setLauncherArea(nullptr);
   if (position.x != savedPosition.x || position.y != savedPosition.y) setLauncherPosition(positionKey, position);
   st.padLauncher = {};
@@ -378,7 +388,14 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   }
   pads.grab(false);
   if (g_cierraPanel || g_wakePanel) return Action::None;
-  if (action == Action::Desktop) {
+  if (action == Action::Overview || action == Action::Screenshot || action == Action::PlayPause) {
+    /* (3.0.42) KDE's own shortcuts, run once the wheel is gone (so it is not in the screenshot) */
+    const char *component = action == Action::Overview ? "kwin" : action == Action::Screenshot ? "org_kde_spectacle_desktop" : "mediacontrol";
+    const char *name = action == Action::Overview ? "Overview" : action == Action::Screenshot ? "CurrentMonitorScreenShot" : "playpausemedia";
+    std::string error;
+    if (!kdeshortcut::invoke(component, name, &error)) std::fprintf(stderr, "[gamepad] %s/%s: %s\n", component, name, error.c_str());
+    else std::printf("[gamepad] wheel: %s/%s\n", component, name), std::fflush(stdout);
+  } else if (action == Action::Desktop) {
     std::string error;
     if (media && !ajuste::escribir({}, {}, {{"mando_escritorio", "si"}}, &error))
       std::fprintf(stderr, "[gamepad] could not leave the viewer: %s\n", error.c_str());
@@ -1120,6 +1137,9 @@ int cmdAjustes(int argc, char **argv) {
   };
   const prefs::Valores &initialController = panelPreferences.read();
   if (allowController && initialController.mando) configureReader(initialController);
+  bool panelUncaptured = false;   /* (3.0.42) its surfaces out of the Full 3D desktop's capture */
+  double uncaptureTried = -10.0;
+  const double panelOpenedAt = reloj();
   bool padHere = false, padPointer = false, padGiveIdle = false, padPointerDown = false;   /* padPointerDown: A held on the pointer (a drag) */   /* padGiveIdle: a game was launched, it gets it once A is let go */   /* padPointer: the left stick moved the mouse pointer last (A clicks under it) */
   const auto guideMode = !guideWindow.empty() ? (videoGuide ? padguide::Mode::Video : padguide::Mode::Game) :
       padView == padprofiles::Video ? padguide::Mode::Video : padView == padprofiles::Game ? padguide::Mode::Game : padguide::Mode::Desktop;
@@ -1602,6 +1622,15 @@ int cmdAjustes(int argc, char **argv) {
         g_cierraPanel = 1;
       }
     }
+    /* (3.0.42) over the Full 3D desktop the panel's own surfaces stay out of its capture, as the wheel's: the viewer would show a copy
+       of them, a moment late and with relief, under the real ones */
+    if (!panelUncaptured && reloj() - panelOpenedAt > 0.3 && reloj() - uncaptureTried > 2.0) {
+      uncaptureTried = reloj();
+      const auto hub = ajuste::leerEstadoHub();
+      const auto ses = hub.find("sesion");
+      if (ses != hub.end() && ses->second == "full3d") panelUncaptured = WindowMonitor::excludeOwnFromCapture(true);
+      else panelUncaptured = true;   /* not Full 3D: nothing to do (and screenshots of the hub keep working) */
+    }
     /* (1.98) the controller: what it does goes in as the golpes a click would give */
     if (allowController && reloj() - padLooked >= 2.0) {
       padLooked = reloj();
@@ -1632,6 +1661,17 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       }
       pads->poll(now, evs);
+      /* (3.0.42) the hub opened on the desktop (a click, a shortcut, the tray): the first press of a controller button gives it the
+         controller, with its ring. Before, only the Guide button over a game or a 3D session, or opening it from the controller, did,
+         and on the desktop the controller kept driving the desktop's mouse (Rodolfo: «launching the hub at desktop does not take
+         gamepad movements, I need to move it on desktop first»). Over a game the controller stays the game's until Guide */
+      if (!padHere && !padGiveIdle && juegoUuid.empty() && !(haySesion && !st.sin3D) && st.pestana != panellayout::kGamepadTab)
+        for (const pad::Event &e : evs)
+          if (e.kind == pad::Event::Press && e.button != pad::Guide) {
+            padEngage(true, "controller input on the desktop");
+            repintar = true;
+            break;
+          }
       const bool testing = st.gamepadTesting || waitForTestRelease;
       if (gamepadPage) {
         const pad::Snapshot sample = pads->snapshot();
