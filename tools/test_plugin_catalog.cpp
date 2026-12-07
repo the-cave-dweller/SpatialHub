@@ -214,6 +214,14 @@ int main() {
     es = plugins::essentials(true);
     for (const plugins::Essential &x : es) CHECK(x.state == plugins::EssentialState::Installed);
   }
+  /* (3.0.2) the update setting lives with the other choices: everyone's in [updates] `mode`, a plugin's own `updates` */
+  {
+    const auto c = plugins::parseChoices("[updates]\nmode = ask\n\n[neural]\nenabled = 1\nupdates = off\n");
+    CHECK(c.at("updates").updates == "ask" && c.at("neural").updates == "off" && c.at("neural").enabled == 1);
+    const std::string t = plugins::choicesText(c);
+    CHECK(t.find("[updates]\nmode = ask\n") != std::string::npos && t.find("updates = off\n") != std::string::npos);
+    CHECK(plugins::parseChoices(t).at("neural").updates == "off");
+  }
   std::filesystem::remove_all(root);
   std::printf(failures ? "test_plugin_catalog: %d failures\n" : "test_plugin_catalog: all passed\n", failures);
   return failures ? 1 : 0;

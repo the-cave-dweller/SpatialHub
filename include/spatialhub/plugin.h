@@ -51,6 +51,15 @@
        lang = lang.tsv                 the plugin's translations: Spanish TAB English TAB French TAB German TAB Chinese
                                        TAB Japanese TAB Russian per line
        homepage = https://…            where it comes from
+       repository = owner/repo         (3.0.2) its GitHub repository: SpatialHub looks at its latest release for updates
+                                       (also `update = github:owner/repo`, or a github.com `homepage`). The release carries
+                                       one `<name>-<arch>.tar.zst` with a SHA-256 (the asset's digest or a `.sha256` asset)
+                                       holding the plugin's folder, or `plugin/` with install.sh and tools/ beside it
+       tag_prefix = v                  (3.0.2) what its release tags start with before the version
+       min_spatialhub = 3.0.2          (3.0.2) the oldest SpatialHub it runs on: an update that needs a newer one is not
+                                       installed (a package's install.sh `min_host=` line counts too)
+       keep = models                   (3.0.2) the user's data the plugin keeps in its own folder, carried from one version to
+                                       the next (default: models model import)
    A key the host does not know is ignored, so manifests may carry more.
 
    ---- THE MODULE KINDS ----

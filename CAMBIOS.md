@@ -3,6 +3,17 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.2 · Actualizaciones de complementos
+
+- **Los complementos se actualizan.** Una vez al día y al abrir el panel, SpatialHub mira si el complemento neural (y cualquier complemento cuyo manifiesto nombre su repositorio de GitHub) tiene versión nueva. Antes de ofrecerla la descarga, comprueba su suma SHA-256 y lee su manifiesto: si es para otra interfaz de complementos o necesita un SpatialHub más nuevo no se instala y lo dice («La versión 0.6.0 necesita SpatialHub 3.1»). Sin red, o con «No buscar», no mira nada.
+- **Ajustes › Complementos › Actualizaciones: Aplicar solas | Preguntar | No buscar**, y cada complemento puede tener lo suyo en «Sus actualizaciones». Lo predeterminado es «Aplicar solas»: la versión nueva se instala cuando nada usa el complemento (ningún juego con su capa ni el visor con su módulo), en una carpeta nueva que cambia de sitio con la vieja de una vez, sin escribir encima de nada cargado. Si está en uso, entra justo antes de que se abra el siguiente visor o el siguiente juego. El visor del modo 3D completo, que se queda abierto días, se reinicia solo para tomarla cuando el escritorio lleva diez minutos sin usarse, sin juego en pantalla ni vídeo reproduciéndose (como mucho una vez cada media hora). Al acabar, un aviso: «Complemento neural actualizado a 0.5.2».
+- **Volver a la anterior**: la versión de antes se guarda y vuelve con un clic, con tus modelos; la versión de la que vuelves no se instala sola otra vez (una más nueva sí).
+- **Preguntar** pone una línea arriba en Ajustes con «Actualizar», la etiqueta «Actualización 0.5.2» en Complementos y en la ventana de primer inicio, y la fila «Versión 0.5.2 disponible».
+- De las herramientas de otros autores que se detectan (gamescope, MAKO, lsfg-vk, vkBasalt) se avisa cuando hay versión nueva, con el enlace a su desarrollador y, si vienen de tu distribución, que se actualizan con su gestor de paquetes. Neural Forge y vkDaedalus no publican versiones que se puedan comparar.
+- Terminal: `spatialhub plugin updates` (busca y lista), `spatialhub plugin update ID|--all` (instala ya; si está en uso, en cuanto quede libre) y `spatialhub plugin rollback ID`.
+- Con SpatialHub Neural 0.5.2 el complemento dice en su manifiesto su repositorio y la versión mínima de SpatialHub (3.0).
+- La instalación desde SpatialHub deja la misma carpeta que el `install.sh` del complemento (comprobado con la 0.5.1 publicada: mismos archivos), así que los dos caminos se pueden mezclar.
+
 ## Versión 3.0 · Complementos, renderizado neuronal propio, Weft hasta x6 y `spatialhub play` por mpv
 
 Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no se publicaron). Para el renderizado neuronal pide el complemento SpatialHub Neural 0.5.1.

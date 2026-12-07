@@ -24,6 +24,7 @@
 #include "ajuste.h"
 #include "barra.h"
 #include "preferencias.h"
+#include "plugin_updates.h"   /* (3.0.2) the plugin updates' look on opening */
 #include "accounts.h"   /* (1.98) */
 #include "panel_layout.h"
 #include "pad_profiles.h"
@@ -795,6 +796,8 @@ int cmdAjustes(int argc, char **argv) {
   /* on opening, one look at GitHub (v0.99): that way the Programa tab and the button next to the cross are up to date
      without waiting for the service's look. It is a separate curl; if there is no network connection, nothing happens. */
   if (panelPreferences.read().avisarActualizaciones) prefs::comprobarActualizacion(nullptr);
+  /* (3.0.2) and one for the plugins (plugin_updates.h), apart: GitHub at most once an hour from here */
+  pluginupdates::startLook(rutaProgramaPrincipal(), 3600);
   paso("github");
   /* the games' cursor (experimental branch): if the active window is a game, the panel takes the mouse from it while it is
      open (the veil) and on closing gives it back, making it the active window again. KWin only leaves the cursor locked in

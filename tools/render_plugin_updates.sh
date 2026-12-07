@@ -1,0 +1,52 @@
+#!/bin/sh
+# render_plugin_updates.sh — (3.0.2) Ajustes › Complementos and the notices of plugin updates painted on the CPU (`spatialhub ctl hud`)
+# in a throwaway HOME, from update.conf files as `spatialhub plugin updates` leaves them: «Preguntar» with a newer neural plugin
+# (the line at the top of Ajustes, the badge and «Actualizar», gamescope's newer version from the distribution), «Aplicar solas»
+# after it installed one («Volver a la anterior»), one that needs a newer SpatialHub, the first-run picker's badge and the card.
+#   tools/render_plugin_updates.sh BUILD OUT_DIR
+set -eu
+bin=$(cd "$1" && pwd)/spatialhub
+out=$2
+mkdir -p "$out"
+T=$(mktemp -d /tmp/plgrender-XXXXXX)
+trap 'rm -rf -- "$T"' EXIT
+N=$T/data/spatialhub/plugins/neural
+st=$T/state/spatialhub/plugins
+mkdir -p "$N" "$T/config/spatialhub" "$T/run" "$st/neural" "$st/gamescope" "$T/home"
+chmod 700 "$T/run"
+mkdir -p "$T/home/.config/spatialhub"
+echo complementos > "$T/home/.config/spatialhub/panel-secciones"   # rutaAjusteOdyssey goes by HOME
+installed() { : > "$N/layer.so"; : > "$N/viewer.so"; printf 'id = neural\nname = SpatialHub Neural\nversion = %s\nabi = 1\nlayer = layer.so\nviewer = viewer.so\n' "$1" > "$N/plugin.conf"; }
+mode() { printf '[updates]\nmode = %s\n' "$1" > "$T/config/spatialhub/plugins.conf"; }
+now=$(date +%s)
+paint() {   # paint NAME [VAR=VALUE...]
+  name=$1; shift
+  env -i PATH=/usr/bin:/bin HOME="$T/home" XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T/data" XDG_STATE_HOME="$T/state" \
+    XDG_CACHE_HOME="$T/cache" XDG_RUNTIME_DIR="$T/run" ODYSSEYVK_IDIOMA="${ODYSSEYVK_IDIOMA:-es}" ODYSSEYVK_STEAM_ABIERTO=0 \
+    SPATIALHUB_PLUGIN_PICKER=0 ODYSSEYVK_HUD_PNG="$out/$name.png" "$@" "$bin" ctl hud --w 1920 --h 1080 >/dev/null 2>&1 || true
+  [ -s "$out/$name.png" ] && echo "$out/$name.png" || { echo "not painted: $name" >&2; exit 1; }
+}
+
+# «Preguntar»: 0.5.2 fetched and checked; gamescope 3.17.1 published, 3.17.0 from the distribution
+installed 0.5.1; mode ask
+printf 'checked = %s\ninstalled = 0.5.1\nlatest = 0.5.2\nstatus = available\nstaged = /nonexistent\n' "$now" > "$st/neural/update.conf"
+printf 'checked = %s\ninstalled = 3.17.0\nlatest = 3.17.1\nstatus = newer\nvia = package:gamescope\n' "$now" > "$st/gamescope/update.conf"
+paint ask-ajustes-top ODYSSEYVK_HUD_PANEL=3
+paint ask-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${CORRIDA:-840}
+paint ask-picker ODYSSEYVK_HUD_PANEL=0 ODYSSEYVK_HUD_PICKER=choose ODYSSEYVK_HUD_PICKER_SCROLL=330
+
+# «Aplicar solas», after it installed 0.5.2: «Actualizado a 0.5.2» and «Volver a la anterior (0.5.1)»
+installed 0.5.2; mode auto
+mkdir -p "$T/data/spatialhub/plugin-previous/neural"
+printf 'id = neural\nversion = 0.5.1\nabi = 1\n' > "$T/data/spatialhub/plugin-previous/neural/plugin.conf"
+printf 'checked = %s\ninstalled = 0.5.2\nlatest = 0.5.2\nstatus = applied\napplied = 0.5.2\napplied_from = 0.5.1\napplied_at = %s\n' "$now" "$now" > "$st/neural/update.conf"
+paint auto-applied-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${CORRIDA:-840}
+
+# a release that needs a newer SpatialHub, and one waiting because the viewer uses the plugin
+printf 'checked = %s\ninstalled = 0.5.2\nlatest = 0.6.0\nstatus = needs-host\nneeds = 3.1\n' "$now" > "$st/neural/update.conf"
+paint needs-host-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${CORRIDA:-840}
+printf 'checked = %s\ninstalled = 0.5.2\nlatest = 0.5.3\nstatus = deferred\nin_use = spatialhub (4242)\nstaged = /nonexistent\n' "$now" > "$st/neural/update.conf"
+paint deferred-complementos ODYSSEYVK_HUD_PANEL=3 ODYSSEYVK_HUD_CORRIDA=${CORRIDA:-840}
+
+# the card once one is installed
+paint notice-card ODYSSEYVK_HUD_AVISO=plugin
