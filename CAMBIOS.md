@@ -3,6 +3,57 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.16 · El modelo oficial de DLSS recomendado, y el renderizado neuronal solo con una RTX 40
+
+- **El modelo oficial de DLSS, recomendado.** En «Lo esencial» del primer inicio y en Ajustes › Complementos, «DLSS de NVIDIA (modelo oficial)» va primero entre los modelos neuronales y dice «Recomendado» mientras falta: es el modelo para el que está hecho el renderizado neuronal; el Re-Detailer es una alternativa modificada. Viene con los juegos que traen el renderizado neuronal de DLSS 5: copia tu `nvngx_dlssnr.dll` a Descargas y SpatialHub lo extrae al siguiente inicio. SpatialHub nunca lo descarga, y no hay botón de descarga porque NVIDIA no lo publica en una página propia (su SDK de DLSS y Streamline no lo traen).
+- **El renderizado neuronal, solo donde funciona.** Necesita una NVIDIA RTX 40 o más nueva (VK_NV_cuda_kernel_launch). En un equipo solo con AMD o Intel no se ofrecen sus modelos ni la recomendación, y el complemento sale en gris con «Necesita una tarjeta NVIDIA RTX 40 o más nueva». Con varias tarjetas basta una que valga: la Radeon del procesador no cuenta en contra. Lo mismo en `spatialhub plugin essentials` y `plugin list`.
+- Lleva todo lo de la 3.0.12 (Weft en todos los juegos, generación por defecto, ritmo «Adaptativo») y la 3.0.14.
+
+## Versión 3.0.14 · «Informar de un error» más pequeño, captura del juego y el pulso del mando
+
+- **«Informar de un error» ocupa menos.** Rodolfo: «informar de un error come mucho espacio en pantalla, que su pill se oculte abajo al extender hacia la izquierda la interfaz».
+  - Es una pastilla más pequeña abajo a la izquierda. Cuando la interfaz se ensancha hasta esa esquina ya no le quita un renglón a la tarjeta: se guarda en una pestañita en el borde de abajo (con su borde ámbar, nunca invisible) y se abre al pasar el ratón o al llegar con el mando, por encima de las opciones.
+  - «si no se ve el pill pon algo para que la primera vez se sepa que está»: la primera vez que se guarda, baja deslizándose hasta la pestaña y unos segundos sale al lado «Informar de un error está aquí abajo» (con mando: «baja hasta aquí y pulsa A»). Sale una sola vez (`~/.local/state/odysseyvk/bug-tab-hint`).
+- **Captura del juego para los informes.** «analiza si la info que se manda aún es suficiente para prevenir temas como el de Cyberpunk»: no lo era. El informe llevaba la versión, el sistema, las tarjetas y el registro del servicio; nada de lo que hizo falta con Cyberpunk congelado (MAKO esperando en vkCreateSwapchainKHR), NINJA GAIDEN 2, Cyberpunk abierto tres veces o un complemento que no se actualizaba.
+  - En la página del informe, «Capturar» (o `spatialhub report capture` en una terminal o un atajo, con el juego congelado) junta en un archivo de texto: dónde espera cada hilo del juego, el principio y el final del registro de la capa, el estado del complemento neural, el entorno de arranque (solo las variables que cambian cómo arranca o dibuja: WSI de gamescope, filtros de tarjeta de DXVK/VKD3D, MAKO, Proton…), las capas y Proton que tiene cargados, los fallos de la tarjeta del núcleo (Xid de NVRM, NV_ERR_*, tiempos agotados de amdgpu), nvidia-smi, cuántas copias del juego y de su lanzador hay, los arranques en la consola de Steam, MAKO, el estado de los complementos y los archivos de fallo del juego (solo nombres).
+  - Los hilos: con eu-stack si el núcleo lo deja (`kernel.yama.ptrace_scope = 0`); si no, se los pide a `spatialhub game`, que es el padre del juego y sí puede leer la llamada al sistema de cada hilo sin pararlo (un hilo dentro de `ioctl` en `/dev/nvidiactl` está esperando al controlador); y si no, el nombre, el estado y dónde duerme cada hilo.
+  - La página muestra cada parte con su tamaño y «Ver la captura» la abre en tu editor: es exactamente lo que se adjunta. No se manda nada sola: el informe de GitHub lleva un resumen y dice qué archivo arrastrar. Como mucho 256 KB.
+  - Privacidad: sin la carpeta personal, el usuario, el nombre del equipo, IDs de Steam, claves y tokens, correos ni títulos de ventanas del navegador; del entorno, solo una lista de variables permitidas; de nvidia-smi, solo el juego y nuestros programas.
+  - El informe de siempre suma dos renglones: las versiones de los complementos y los fallos de la tarjeta de este arranque en una línea («NV_ERR_RESET_REQUIRED ×36»).
+- **El pulso del menú del mando al abrir un juego.** Rodolfo: «al arrancar el juego, en la última posición del círculo del mando, añade una animación que indique pulsar el botón central para acceder a las integraciones de gamepad… como un pulso».
+  - Donde dejaste el círculo del mando, un botón con anillos que salen de él tres veces y «Pulsa el botón central para el menú del mando». Unos 3,4 s, un momento después de que el juego esté delante; se va al tocar el mando.
+  - Solo con un mando conectado, con el botón central para SpatialHub (no para Steam), si no tapa la pastilla ni el cuadro de FPS, y solo las tres primeras veces. En Ajustes › Interfaz, «Recordar el menú del mando al abrir un juego» lo vuelve a encender.
+  - Es una capa aparte que no toma el foco ni el ratón (sin región de entrada) y se pinta solo esos segundos.
+- **Probado**: `tools/test_report_capture.cpp` (28 comprobaciones de la limpieza, el entorno, los hilos, el núcleo, Steam, los procesos y el tamaño); la captura en vivo con NINJA GAIDEN 2 abierto (solo lectura); la respuesta de `spatialhub game` con un proceso hijo y su negativa con uno que no lo es; dibujos de la pestaña, el aviso, la página y el pulso en `/var/tmp/spatialhub-bug-report-pill/`.
+- **Sin probar en vivo**: el pulso en la pantalla con un juego (no se abrió ninguna ventana con la sesión en marcha) y la respuesta de los hilos con el `spatialhub game` instalado, que es anterior a esta versión.
+## Versión 3.0.12 · Weft en todos los juegos, generación por defecto editable y ritmo «Adaptativo»
+
+- **Todos los juegos generan ahora con Weft, la generación de cuadros de SpatialHub.** Al arrancar el servicio de la 3.0.12, una sola vez, cada juego con una elección de generación (una línea en `weft-games`, en `generacion-juegos` o un perfil de MAKO que lo nombra) pasa a Weft:
+  - Donde MAKO FG o LSFG generaban, Weft queda encendido con el mismo multiplicador (x2 a x4), su Mailbox si lo tenía (si no, «Justo a tiempo») y, si MAKO iba en adaptativo, el ritmo «Adaptativo» de Weft. Los demás, Weft en x0.
+  - La generación de MAKO se apaga en esos perfiles (solo `frame_generation_enabled`: el escalado, los shaders y lo demás de MAKO se quedan) y `generacion-juegos` dice `no`. Los vídeos con MAKO FG pasan a «Automático (Weft)».
+  - Antes de tocar nada se copian `weft-games`, `generacion-juegos`, el `conf.toml` de MAKO y `serve.conf` en `~/.config/spatialhub/backups/weft-3.0.12/`. Las líneas de Steam se reescriben solas (con Steam cerrado, o al cerrarse). El panel lo dice una vez: «Todos los juegos usan ahora Weft para generar cuadros».
+  - Después se puede volver a elegir MAKO FG o LSFG en cualquier juego, y esa elección se respeta.
+- **Generación por defecto, editable.** En Ajustes › FG, «Generación de cuadros · por defecto», y en el menú del borde derecho («Ajustes de: Este juego | Juegos (por defecto)»):
+  - «Juegos (por defecto)»: modelo (Automático, Weft, MAKO FG o LSFG), generación y multiplicador, presentación, ritmo de salida y el análisis de Weft en la otra tarjeta. «Vídeos (por defecto)»: lo mismo para los vídeos.
+  - Un juego sin elección propia sigue al por defecto en vivo. Lo elegido en un juego dice «propio», y «Volver al por defecto» lo deja otra vez como todos.
+  - La presentación y el ritmo se guardan por pantalla (el CRT y la Odyssey tienen los suyos), en `~/.config/spatialhub/fg-defaults`.
+  - «Automático (Weft)» es el modelo de fábrica: hoy elige Weft.
+  - La primera vez que se enciende la generación va en «Justo a tiempo». En un CRT y con ShaderBeam, donde no aplica, sigue en FIFO. Lo que elegiste a mano (FIFO o Mailbox) se respeta.
+- **Weft primero y recomendado** en el menú del borde, en la página de cada juego (que ahora tiene su fila «Modelo» y las de Weft, sin necesitar MAKO), en Ajustes › FG y en Complementos. Los modelos llevan su nombre completo: «Weft (generación de cuadros de SpatialHub)», «MAKO FG (generación de cuadros de MAKO Renderer)», «LSFG (Lossless Scaling Frame Generation)».
+- **Nuevo ritmo de salida «Adaptativo» para Weft.** El multiplicador elegido pasa a ser el máximo, y en cada cuadro de verdad se elige cuántos generar para llegar al refresco de la pantalla:
+  - Si el juego ya pasa del refresco, solo cuadros de verdad. Cerca de un múltiplo exacto (55 en 165 Hz) usa ese múltiplo, y cada cuadro tiene su refresco.
+  - Tras abrir, o tras un menú o un cambio de foco de 0,25 s o más, tres cuadros de verdad antes de generar. Tras un tirón corto, el cuadro siguiente va de verdad y el multiplicador se mantiene. Nada se genera a través de un tirón ni de una pausa.
+  - Si subir el multiplicador hace caer al juego más de un 8 %, se deshace y espera 10 s antes de volver a probar.
+  - Medido sin pantalla, 20 s a 165 Hz en FIFO (x4 fijo → Adaptativo): juego de 40 a 90 fps, tirón 0,33 → 0,36 con 68 % → 61 % generados; juego a 60 con tirones de 100 a 200 ms, tirón 0,50 → 0,37 y 18 → 0 cuadros generados a través de los tirones; juego a 55 con menús, 9 → 0 a través de las pausas; Mailbox a 82,5 fps, 329 → 164 imágenes por segundo con tirón 0,29 → 0,04 y 78 % → 50 % generados.
+  - Las ideas vienen del planificador adaptativo de lsfg-vk-experimental (GPL-3.0), reescritas desde cero: no se copió código. Detalle y créditos en `docs/WEFT-ADAPTIVE.md`.
+- **El cuadro de FPS dice qué parte es generada** («Generados · 61 %»), y el menú, con «Adaptativo», en qué multiplicador va.
+- `spatialhub --help` nombra los modelos con su nombre completo.
+
+## Versión 3.0.10 · Menos registro con la raya de la vista previa
+
+- **El registro ya no se llena al mover la raya de la vista previa.** Con la página de Efectos abierta sobre un juego, la línea «[capa] region de entrada: solo la tarjeta» (ahora «input region: the card only») salía en cada cuadro mientras la raya se movía (121 veces en 3 segundos). Ahora sale solo cuando cambia.
+- **Nota sobre los cuelgues con Cyberpunk 2077 y MAKO.** Si el juego se minimiza o rehace su cadena de presentación (por ejemplo, al abrir Efectos encima), la imagen puede quedarse quieta con el sonido sonando: el juego espera para siempre dentro de `vkCreateSwapchainKHR` de MAKO. Pasa también con el renderizado neuronal apagado; con él encendido es más probable. El arreglo del cuelgue de NINJA GAIDEN 2 está en SpatialHub Neural 0.5.4.
+
 ## Versión 3.0.8 · «Actualizar» en Complementos siempre hace algo
 
 - **El botón de actualizar un complemento ya no se queda muerto.** Con la 3.0.6 el renderizado neuronal decía «Actualización 0.5.2» en rojo, pero al pulsar «Actualizar» no pasaba nada visible: la versión nueva ya estaba bajada y comprobada, y esperaba porque el visor del 3D completo tenía cargado su `viewer.so`. Ahora SpatialHub lo hace todo solo:

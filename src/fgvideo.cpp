@@ -319,7 +319,11 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
   if (away) weft_.recordLuma(cb, newest);
   else weft_.recordAnalysis(cb, newest);
   /* the first one only starts the history; the others generate the N between the previous real one and this */
-  const uint32_t count = std::min(n_, times ? (uint32_t)times->size() : (uint32_t)std::max(0, mult_ - 1));
+  uint32_t count = std::min(n_, times ? (uint32_t)times->size() : (uint32_t)std::max(0, mult_ - 1));
+  /* (3.0.12) adaptive: as many as this moment needs, up to the multiplier (0: the real frame alone, its analysis still made) */
+  const bool adaptiveNow = adaptiveCount_ >= 0 && !times;
+  if (adaptiveNow) count = std::min(count, (uint32_t)adaptiveCount_);
+  adaptiveCount_ = -1;
   const bool generates = lote_ > 0 && count > 0;
   const auto previous = traceInput_;
   traceInput_ = capture;
@@ -353,6 +357,16 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     const double start = times ? ahora : std::max(ahora, batchStart_);
     plan_ = fgpacing::carry(planBefore, ahora, start, fgpacing::plan(start, intervalo_, (int)count, times));
     /* the batch before's real frame is still the other input: copied aside (in the ring's format) if it is to be shown */
+    batchBefore_.clear();
+    if (std::any_of(plan_.begin(), plan_.end(), [](const fgpacing::Slot &slot) { return slot.before; })) {
+      batchBefore_ = batchBefore;
+      if (beforeReal_.img) recordCopy(cb, fuente_[(size_t)(1 - newest)].img, beforeReal_.img);
+    }
+  } else if (adaptiveNow && lote_ > 0) {
+    /* (3.0.12) a real-only frame of the adaptive target: a plan of the real frame alone, so the view goes to it (an empty
+       plan keeps the last view, which would be the batch before's last generated frame), on the beat as a batch would */
+    const double start = std::max(ahora, batchStart_);
+    plan_ = fgpacing::carry(planBefore, ahora, start, {fgpacing::Slot{start, -1, false}});
     batchBefore_.clear();
     if (std::any_of(plan_.begin(), plan_.end(), [](const fgpacing::Slot &slot) { return slot.before; })) {
       batchBefore_ = batchBefore;
@@ -681,6 +695,7 @@ void FgVideo::cerrar() {
   pool_ = VK_NULL_HANDLE, tl_ = VK_NULL_HANDLE, ultimaVista_ = VK_NULL_HANDLE;
   valor_ = 1, ultimoFin_ = 0, lote_ = 0, w_ = h_ = 0, n_ = 0, mult_ = 1;
   traceInput_ = {};
+  adaptive_.reset(), adaptiveCount_ = -1;   /* (3.0.12) opened again: from its warm-up */
   /* the positions of the ring and the buffers, to zero: on changing the multiplier the ring changes size. MEASURED on
      27 Nov: from x4 (10 images) to x2 (4) it kept writing on the 7th and the viewer crashed */
   anilloSig_ = 0, cbSig_ = 0;
@@ -1016,6 +1031,8 @@ bool FgVideo::takeReal(const VkImg &src, double ahora, std::string *err, const s
   }
   realBeforeAt_ = ultimoReal_, ultimoReal_ = ahora;
   reales_++;
+  /* (3.0.12) adaptive: this distinct real frame's count, once (fg_pacing.h, Adaptive) */
+  adaptiveCount_ = engine_ == Engine::Weft && adaptiveOn_ && !fill_ && !times ? adaptive_.taken(ahora) : -1;
   if (engine_ == Engine::Weft) return fill_ ? newRealFill(src, ahora, err) : newRealWeft(src, ahora, err, times, capture);
   /* 1) the real one to input b%2, once the host has finished reading it (the end of the previous batch) */
   const size_t k = cbSig_;
@@ -1124,6 +1141,17 @@ bool FgVideo::takeReal(const VkImg &src, double ahora, std::string *err, const s
   }
   plan_ = fgpacing::plan(ahora, intervalo_, (int)count);   /* one every interval / (N + 1), then the real one */
   return true;
+}
+
+void FgVideo::adaptive(bool on, double targetHz, double refreshHz, fgpacing::Present present) {
+  adaptive_.configure(targetHz, mult_, present, refreshHz);
+  if (on && !adaptiveOn_) adaptive_.reset();
+  adaptiveOn_ = on;
+}
+
+double FgVideo::generatedShare() const {
+  if (adaptiveOn_) return adaptive_.share();
+  return mult_ > 1 ? (double)(mult_ - 1) / (double)mult_ : 0.0;
 }
 
 bool FgVideo::bring(size_t i, std::string *err) {

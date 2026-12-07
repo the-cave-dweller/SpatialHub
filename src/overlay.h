@@ -210,6 +210,21 @@ private:
   std::string err_;
 };
 
+// (3.0.14) The controller wheel's pulse when a game starts (wheel_pulse.h): a passive layer of its own on the viewer's screen, painted
+// for its 3.4 s by a worker thread and gone; `stop` ends it at once (any controller input).
+class WheelPulseOverlay {
+public:
+  WheelPulseOverlay();
+  ~WheelPulseOverlay();
+  void play(const std::string &output, const std::array<float, 3> &accent, float posX, float posY);
+  void stop();
+  bool playing() const;
+
+private:
+  struct Impl;
+  std::unique_ptr<Impl> d;
+};
+
 // Managed and standalone games use the same passive layer. Wayland round trips stay off the viewer's render loop.
 class GameGuideOverlay {
 public:
