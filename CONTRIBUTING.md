@@ -59,6 +59,33 @@ Keep desktop integration IDs, saved profiles, calibration lookups and file forma
 - Keep temporary UI state that crosses processes in the runtime directory, scoped to the desktop
   session or the relevant window and mode. Keep live commands, snapshots and logs in the state directory.
 
+## Local game smoke check before a release
+
+A change to the layer (`capa/`), the launcher (`spatialhub game`) or the viewer's game path can
+slow or break a game that no unit test covers. Before tagging such a release, run the smoke
+check on the developer's own machine, with no 3D session or game the user is using:
+
+```sh
+python3 tools/smoke_games.py --list          # the installed games it would try
+python3 tools/smoke_games.py --all            # or the app IDs to check
+```
+
+It launches each game through Steam the way a player does and checks that one copy started,
+the window came up, the FPS counted by SpatialHub's layer stays above `--floor` (30), the frame
+count never stood still for longer than `--stall` seconds (2), and Smoke
+(`capa/feature_guard.h`) reduced or switched nothing off. It closes each game by the PIDs it started and
+waits for SpatialHub's session to return to its previous state. It never clicks covers or
+launcher buttons, never edits Steam's launch options, and holds
+`/var/tmp/spatialhub-bench.lock` only while a game runs. The results go to
+`/var/tmp/spatialhub-smoke-<time>/` (`results.json` and one log per game).
+
+Smoke's decisions (Smoke is the layer's crash monitor) are kept in `~/.config/spatialhub/smoke`;
+`spatialhub smoke list` shows them, `spatialhub smoke on APPID [FEATURE]` hands a feature back
+and `spatialhub smoke keep APPID [FEATURE]` keeps it whole in that game. Its unit test is
+`tools/test_feature_guard.cpp`. To watch it act live, `SPATIALHUB_SMOKE_SLOW=depth-copy:20` in a
+game's launch options, or the same text in `/tmp/odysseyvk-capa-$UID/smoke-slow` before the game
+starts (delete it afterwards), adds a synthetic 20 ms to each frame in which the depth is copied.
+
 ## Prebuilt packages
 
 The distribution workflow builds on pushes to `main`. It uploads the source installer's
