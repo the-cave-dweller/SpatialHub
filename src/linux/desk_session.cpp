@@ -520,7 +520,7 @@ void Session::Impl::run() {
     const bool hasFlock = folkNow >= 1 && folkNow <= 4;
     if (hasFlock && saverNow) {
       penguins::World world;
-      world.w = screen.w, world.h = screen.h, world.floorY = screen.h, world.size = 0.030 * screen.w;
+      world.w = screen.w, world.h = screen.h, world.floorY = screen.h, world.size = 0.030 * screen.w, world.full = full.load();
       for (const Window &p : panelsNow)
         if (!covers && p.y > screen.y + screen.h / 2 && p.w > screen.w / 2) world.floorY = std::min(world.floorY, (double)(p.y - screen.y));
       for (const Window &v : stack)

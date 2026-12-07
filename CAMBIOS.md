@@ -3,6 +3,12 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.46 · Los gatos también se asoman con una ventana maximizada
+
+- **Gatos a los lados de una ventana maximizada.** Rodolfo: «en ventana maximizada el wallpaper de gatos solo los muestra en el panel, no en los laterales donde también hay ventana». Los gatitos que se asoman lo hacen desde detrás del borde de una ventana, hacia fuera; con una ventana maximizada ese borde es el de la pantalla y no hay un fuera, así que nunca salían y solo quedaban los que caminan por el panel. Ahora, cuando un lado de la ventana es el borde de la pantalla (maximizada o pegada a un lado), el gato se asoma desde fuera de la pantalla hacia dentro, por delante de la ventana, con las patas en el borde; puede haber uno a cada lado. Con un juego o un vídeo a pantalla completa no sale ninguno, como antes. Los esqueletos ya se asomaban desde los bordes de la pantalla y no cambian; pingüinos y roedores no se asoman.
+
+  ![Antes](docs/img/cats-maximized-before.png) ![Después](docs/img/cats-maximized-after.png)
+
 ## Versión 3.0.44 · Ajustes abre al momento, sin botones repetidos, y una línea que explica cada elección
 
 - **Ajustes abre al momento.** Rodolfo: «settings tab now delays to open». Medido con su configuración: llenar Ajustes tardaba 320 ms la primera vez y 260 ms cada vez (y Ajustes se vuelve a llenar cada segundo), lo mismo que en la 3.0.34 con Complementos desplegado. Casi todo era Complementos preguntando al gestor de paquetes por cada herramienta (`pacman -Qo` y `-Si`, de 30 a 130 ms cada una) y la lectura de las tarjetas con nvidia-smi. Ahora el inicio de mosaicos solo hace lo suyo: **76 ms la primera vez y 14 ms después**; Pantalla y 3D y Offload, 37 ms; Complementos, 38 ms a partir de la segunda vez (las respuestas del gestor de paquetes se guardan dos minutos). Ajustes se rellena cada segundo solo donde hay cifras en vivo (Pantalla y 3D, Offload); el resto, cada 5 s.

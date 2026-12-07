@@ -105,7 +105,7 @@ void SaverWindows::Impl::run() {
     if (here.w <= 0) continue;
     std::vector<Box> b;
     penguins::World world;
-    world.w = here.w, world.h = here.h, world.floorY = here.h, world.size = 0.030 * here.w;
+    world.w = here.w, world.h = here.h, world.floorY = here.h, world.size = 0.030 * here.w, world.full = full.load();
     for (const desk3d::Window &v : stack) {
       const auto it = depths.now.find(v.uuid);
       if (it == depths.now.end()) continue;
