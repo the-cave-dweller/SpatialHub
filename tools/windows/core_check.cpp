@@ -26,7 +26,13 @@ static int failures = 0;
     std::printf("%s  %s\n", ok_ ? "ok  " : "FAIL", what);  \
   } while (0)
 
-int main() {
+int main(int argc, char **argv) {
+  // the child lanzarSuelto starts: it writes the mark a little later, after its parent has moved on
+  if (argc == 3 && std::strcmp(argv[1], "--write-mark") == 0) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    std::ofstream(argv[2]) << "detached";
+    return 0;
+  }
   // plataforma.h
   const std::string self = plat::rutaEjecutable();
   CHECK(self.find("spatialhub-core-check") != std::string::npos, "the executable knows its path");
@@ -34,11 +40,11 @@ int main() {
   CHECK(plat::procesoVivo(pid) && plat::procesoVivo(pid, "spatialhub-core"), "this process is alive, also by its name");
   CHECK(!plat::procesoVivo(pid, "other-name") && !plat::procesoVivo(0) && !plat::procesoVivo(4194000),
         "not with another name, not pid 0, not a missing pid");
-  const std::filesystem::path mark = std::filesystem::temp_directory_path() / "spatialhub-core-check.txt";
+  const std::filesystem::path mark = std::filesystem::temp_directory_path() / "spatialhub core check.txt";
   std::error_code ec;
   std::filesystem::remove(mark, ec);
-  CHECK(plat::lanzarSuelto({"cmd.exe", "/d", "/c", "ping -n 2 127.0.0.1 >nul & echo detached>\"" + mark.string() + "\""}),
-        "lanzarSuelto returns at once");
+  // itself again, with a path that has spaces: the arguments must survive CreateProcessW's quoting
+  CHECK(plat::lanzarSuelto({self, "--write-mark", mark.string()}), "lanzarSuelto returns at once");
   const bool early = std::filesystem::exists(mark);
   std::string said;
   for (int i = 0; i < 50 && said.empty(); ++i) {
