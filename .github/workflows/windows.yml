@@ -1,0 +1,60 @@
+# Windows build (docs/PORT-WINDOWS.md, milestone M0): the portable core, the ReShade FX compiler and the src/windows
+# platform layer, with MSVC and clang-cl, dependencies from vcpkg (vcpkg.json). It builds and runs CTest; it publishes
+# nothing. Windows assets join the releases at M7.
+name: Build on Windows
+
+on:
+  push:
+    branches: [main, 'claude/windows-**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: windows (${{ matrix.compiler }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        compiler: [msvc, clang-cl]
+    env:
+      VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\.vcpkg-cache
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Restore vcpkg binary cache
+        uses: actions/cache@v4
+        with:
+          path: .vcpkg-cache
+          key: vcpkg-${{ runner.os }}-${{ matrix.compiler }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-${{ runner.os }}-${{ matrix.compiler }}-
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:VCPKG_DEFAULT_BINARY_CACHE | Out-Null
+          $toolset = @()
+          if ('${{ matrix.compiler }}' -eq 'clang-cl') { $toolset = @('-T', 'ClangCL') }
+          cmake -S . -B build -A x64 @toolset `
+            -DSPATIALHUB_PLATFORM=windows `
+            "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT\scripts\buildsystems\vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        shell: pwsh
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          "### Windows (${{ matrix.compiler }})" >> $env:GITHUB_STEP_SUMMARY
+          "- version: $(Get-Content VERSION)" >> $env:GITHUB_STEP_SUMMARY
+          "- targets: reshadefx, spatialhub_core, spatialhub_platform, spatialhub-core-check" >> $env:GITHUB_STEP_SUMMARY

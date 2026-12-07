@@ -3,22 +3,42 @@ project(SpatialHub C CXX)
 
 # (v1.18) The platform. What talks to the desktop and the devices goes behind an interface of src/ (wm.h, capture.h,
 # overlay.h, atajos.h, notify.h, bandeja.h, mpris.h, camera.h, lens.h, scaler.h, ircam.h, plataforma.h) and its
-# implementation lives in its folder: src/linux is the only one made. Another platform needs a sister folder with those
+# implementation lives in its folder: src/linux is complete, src/windows is being built (docs/PORT-WINDOWS.md). Another platform needs a sister folder with those
 # same files (docs/PORT-WINDOWS.md and docs/PORT-MAC.md say what goes in each one and what is still mixed in the common
 # code). What Linux and macOS share for being POSIX is in src/posix: of the lens, everything but finding its port; of
 # plataforma.h, launching a loose program. That is why those two pieces are a list and not a file.
-if (APPLE)
+# SPATIALHUB_PLATFORM picks the platform layer (docs/PORT-WINDOWS.md). `auto` resolves from the host, so a plain Linux
+# configure is unchanged. `windows` builds the Windows tree in cmake/platform-windows.cmake and stops reading this file.
+set(SPATIALHUB_PLATFORM "auto" CACHE STRING "Platform layer: auto, linux, windows or mac")
+set_property(CACHE SPATIALHUB_PLATFORM PROPERTY STRINGS auto linux windows mac)
+set(SPATIALHUB_PLATFORM_RESOLVED "${SPATIALHUB_PLATFORM}")
+if(SPATIALHUB_PLATFORM STREQUAL "auto")
+  if(WIN32)
+    set(SPATIALHUB_PLATFORM_RESOLVED windows)
+  elseif(APPLE)
+    set(SPATIALHUB_PLATFORM_RESOLVED mac)
+  elseif(UNIX)
+    set(SPATIALHUB_PLATFORM_RESOLVED linux)
+  endif()
+endif()
+if(SPATIALHUB_PLATFORM_RESOLVED STREQUAL "mac")
   message(FATAL_ERROR "La plataforma de macOS no esta hecha. De src/posix le sirven lens.cpp y plataforma.cpp; faltan en "
                       "src/mac: wm, capture, overlay, atajos, notify, bandeja, mpris, camera, lens_puerto, scaler, ircam y "
                       "plataforma. Ver docs/PORT-MAC.md")
-elseif (UNIX)
+elseif(SPATIALHUB_PLATFORM_RESOLVED STREQUAL "linux")
+  if(NOT UNIX OR APPLE)
+    message(FATAL_ERROR "SPATIALHUB_PLATFORM=linux needs a Linux host")
+  endif()
   set(PLAT src/linux)
   set(PLAT_PLATAFORMA ${PLAT}/plataforma.cpp src/posix/plataforma.cpp)
   set(PLAT_LENS ${PLAT}/lens_puerto.cpp src/posix/lens.cpp)
+elseif(SPATIALHUB_PLATFORM_RESOLVED STREQUAL "windows")
+  if(NOT WIN32)
+    message(FATAL_ERROR "SPATIALHUB_PLATFORM=windows needs a Windows toolchain (MSVC or clang-cl): see docs/PORT-WINDOWS.md")
+  endif()
+  set(PLAT src/windows)
 else()
-  message(FATAL_ERROR "Solo esta hecha la plataforma de Linux (src/linux y src/posix). Para esta hacen falta las "
-                      "implementaciones de wm, capture, overlay, atajos, notify, bandeja, mpris, camera, lens, scaler, "
-                      "ircam y plataforma: ver docs/PORT-WINDOWS.md")
+  message(FATAL_ERROR "Unknown SPATIALHUB_PLATFORM '${SPATIALHUB_PLATFORM}': use auto, linux, windows or mac")
 endif()
 file(READ "${CMAKE_SOURCE_DIR}/VERSION" ODYSSEYVK_VERSION_STRING)
 string(STRIP "${ODYSSEYVK_VERSION_STRING}" ODYSSEYVK_VERSION_STRING)
@@ -30,6 +50,12 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
+endif()
+
+# (3.0.2) Windows builds its own tree: the rest of this file is the Linux build
+if(SPATIALHUB_PLATFORM_RESOLVED STREQUAL "windows")
+  include(cmake/platform-windows.cmake)
+  return()
 endif()
 
 # (v1.17) without -Wmissing-field-initializers: Vulkan's and Wayland's structures are written on purpose with their first
@@ -93,74 +119,7 @@ pkg_check_modules(ORT_PC libonnxruntime)
 find_path(ORT_INC NAMES onnxruntime_cxx_api.h HINTS ${ORT_PC_INCLUDE_DIRS} PATH_SUFFIXES onnxruntime onnxruntime/core/session)
 find_library(ORT_LIB NAMES onnxruntime HINTS ${ORT_PC_LIBRARY_DIRS})
 
-# --- shaders: GLSL -> SPIR-V -> C++ header -------------------------------------
-# They are compiled during the build itself and embedded as bytes: the program carries no shader files and has no paths
-# to look for.
-find_program(GLSLANG glslangValidator)
-if(NOT GLSLANG)
-  message(FATAL_ERROR "Falta glslangValidator (paquetes glslang o shaderc): sin el no se compilan los shaders Vulkan")
-endif()
-set(SP_DIR ${CMAKE_BINARY_DIR}/shadersp)
-file(MAKE_DIRECTORY ${SP_DIR})
-set(SP_FILES
-  "fs.vert|fsVertSpv"
-  "probe.frag|probeFragSpv"
-  "weave.vert|weaveVertSpv"
-  "weave.frag|weaveFragSpv"
-  "hud.vert|hudVertSpv"
-  "hud.frag|hudFragSpv"
-  "cursor.frag|cursorFragSpv"
-  "native_out.frag|nativeOutFragSpv"
-  "vista_colour.frag|vistaColourFragSpv"
-  "mesh.vert|meshVertSpv"
-  "mesh.frag|meshFragSpv"
-  "card.vert|cardVertSpv"
-  "card.frag|cardFragSpv"
-  "efx_prof.frag|efxProfFragSpv"
-  # Weft, our own frame generation (src/weft.h): compute shaders
-  "weft_luma.comp|weftLumaCompSpv"
-  "weft_down.comp|weftDownCompSpv"
-  "weft_search.comp|weftSearchCompSpv"
-  "weft_median.comp|weftMedianCompSpv"
-  "weft_fill.comp|weftFillCompSpv"
-  "weft_project.comp|weftProjectCompSpv"
-  "weft_compose.comp|weftComposeCompSpv"
-)
-set(SP_GEN "")
-foreach(entry ${SP_FILES})
-  string(REPLACE "|" ";" partes "${entry}")
-  list(GET partes 0 archivo)
-  list(GET partes 1 variable)
-  get_filename_component(nombre "${archivo}" NAME_WE)
-  get_filename_component(extension "${archivo}" EXT)
-  string(SUBSTRING "${extension}" 1 -1 extension)
-  set(spv "${SP_DIR}/${nombre}_${extension}.spv")
-  set(hdr "${SP_DIR}/${nombre}_${extension}_sp.h")
-  add_custom_command(
-    OUTPUT "${hdr}"
-    COMMAND ${GLSLANG} -V "${CMAKE_SOURCE_DIR}/shaders/${archivo}" -o "${spv}"
-    COMMAND ${CMAKE_COMMAND} -DSRC=${spv} -DNAME=${variable} -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
-    DEPENDS "${CMAKE_SOURCE_DIR}/shaders/${archivo}" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
-    COMMENT "compilando shaders/${archivo} a SPIR-V")
-  list(APPEND SP_GEN "${hdr}")
-endforeach()
-# (2.8.0) where the screen savers' scenes are downloaded from: the folder that holds their ABI folders (<abi>/index). Empty: the plugins
-# repository's backgrounds/scenes (src/linux/screensavers.cpp, base())
-set(SPATIALHUB_SCENES_URL "" CACHE STRING "base URL of the downloadable screen-saver scenes")
-if(SPATIALHUB_SCENES_URL)
-  add_compile_definitions(SPATIALHUB_SCENES_URL="${SPATIALHUB_SCENES_URL}")
-endif()
-# (1.98) the screen savers that go inside the program: already compiled (tools/screensavers.py). (2.8.2) Their sources and the downloadable
-# scenes live in the plugins repository (backgrounds/scenes); only these six compiled ones stay here, in assets/scenes
-foreach(n bubbles snow stars lights ball recorded)
-  set(hdr "${SP_DIR}/${n}_spv.h")
-  add_custom_command(
-    OUTPUT "${hdr}"
-    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/assets/scenes/${n}.spv -DNAME=${n}Spv -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
-    DEPENDS "${CMAKE_SOURCE_DIR}/assets/scenes/${n}.spv" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake")
-  list(APPEND SP_GEN "${hdr}")
-endforeach()
-add_custom_target(shaders ALL DEPENDS ${SP_GEN})
+include(cmake/shaders.cmake)
 
 # --- (v1.16) the letters of the vkDaedalus-style interface: Barlow (SIL Open Font License, see
 # assets/fuentes/OFL-Barlow.txt), inside the program like the shaders

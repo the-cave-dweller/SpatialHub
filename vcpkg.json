@@ -1,0 +1,10 @@
+{
+  "name": "spatialhub",
+  "version-string": "0",
+  "description": "Windows build dependencies (docs/PORT-WINDOWS.md). Linux builds do not read this file.",
+  "dependencies": [
+    "vulkan-headers",
+    "spirv-headers",
+    { "name": "glslang", "features": ["tools"] }
+  ]
+}
