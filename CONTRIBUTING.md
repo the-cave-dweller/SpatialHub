@@ -88,6 +88,14 @@ and `spatialhub smoke keep APPID [FEATURE]` keeps it whole in that game. Its uni
 game's launch options, or the same text in `/tmp/odysseyvk-capa-$UID/smoke-slow` before the game
 starts (delete it afterwards), adds a synthetic 20 ms to each frame in which the depth is copied.
 
+When a game dies, Smoke classifies the end in `spatialhub game` (`src/crash_report.h`, from the
+session's timeline in `capa/crash_timeline.h`), stores it in `~/.local/state/odysseyvk/crashes`
+and the service asks before anything else happens; `spatialhub crash list|show|report|dismiss`
+works from a terminal. Its tests are `tools/test_crash_report.cpp` (classification, steps and
+the anonymiser on sample logs) and `tools/test_crash_report_panel.sh BUILD` (the report page,
+with a Ninja build folder). Test it with stand-in scripts that write the timeline and kill
+themselves, never with a real game.
+
 ## Prebuilt packages
 
 The distribution workflow builds on pushes to `main`. It uploads the source installer's

@@ -77,7 +77,7 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
   250 pt times the scale and up to 6 a row; height 112–210 pt from the free room, picking the column
   count nearest 1.9:1. From 140 pt the icon sits above the name, below that beside it. In practice
   4 a row at 1366x768, 2560x1440 and 3840x2160 at scale 1.5. [settingsgrid](../src/settings_sections.h)
-- **One list behind the tiles** (3.0.5x): a tile opens a single list with every section one after
+- **One list behind the tiles** (3.0.56): a tile opens a single list with every section one after
   another, scrolled to that section; each section starts with a heading (icon, name, live state,
   notice badge). Efectos, Renderizado neuronal and Juegos e integraciones keep their own pages: their
   heading carries an «Abrir» button. *Why:* a page per section looked almost empty, and the tiles are

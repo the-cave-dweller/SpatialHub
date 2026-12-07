@@ -55,6 +55,7 @@ extern char **environ;
 #include "service.h"   /* (v1.95) the service under any init system */
 #include "informe.h"   /* (v1.18) the bug report for GitHub */
 #include "report_capture.h"   /* (3.0.14) and its game capture */
+#include "crash_report.h"     /* (3.0.56) and a game Smoke saw die */
 #include "wheel_pulse.h"   /* (3.0.14) the controller wheel's pulse, its switch in Ajustes */
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
 #include "entorno.h"     /* (2.0) where Full 3D mode can be done */
@@ -1158,7 +1159,7 @@ std::set<std::string> &seccionesAbiertas() {
 /* (3.0.30) Ajustes by sections (settings_sections.h): the one open (empty: the tiles), and while Ajustes' rows are being made, where each
    section starts (the row it starts at, and the section, plus 0x100 for the advanced ones that go in its «Avanzado» fold) */
 std::string g_settingsSection;
-std::string g_settingsJump;   /* (3.0.5x) the section to bring to the top of Ajustes' list (State::settingsJump) */
+std::string g_settingsJump;   /* (3.0.56) the section to bring to the top of Ajustes' list (State::settingsJump) */
 struct SettingsMarks {
   bool on = false;
   std::vector<std::pair<size_t, int>> at;
@@ -1955,7 +1956,7 @@ static std::string headCameraName(const std::string &driver) {
   return !rest.empty() && first.compare(0, rest.size(), rest) == 0 ? first : driver;
 }
 
-/* (3.0.5x) nvidia-smi on a thread of its own: once a second while Ajustes keeps asking (it stops 3 s after the last ask), and the panel
+/* (3.0.56) nvidia-smi on a thread of its own: once a second while Ajustes keeps asking (it stops 3 s after the last ask), and the panel
    reads the last answer at once. Each card: name, use %, memory used and total (MiB), temperature. `ready`: it has answered once */
 struct NvidiaCards {
   std::mutex m;
@@ -2115,7 +2116,7 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
   pon(s, "");
   kwinCardRows(pon);   /* (2.6.20) KWin on the other card: only when it is */
   bool alguna = false;
-  /* (3.0.5x) nvidia-smi's figures, asked on a thread of its own (it took ~24 ms, and Ajustes' list fills again every 1–5 s) */
+  /* (3.0.56) nvidia-smi's figures, asked on a thread of its own (it took ~24 ms, and Ajustes' list fills again every 1–5 s) */
   bool cardsReady = false;
   for (const std::vector<std::string> &c : nvidiaCards(&cardsReady)) {
     std::string nombre = c[0];
@@ -2145,7 +2146,7 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
     fila(t.nombre, txt);
     alguna = true;
   }
-  if (!alguna && cardsReady) {   /* (3.0.5x) not before nvidia-smi has answered once */
+  if (!alguna && cardsReady) {   /* (3.0.56) not before nvidia-smi has answered once */
     Hud::ItemPanel n;
     n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("Ni nvidia-smi ni amdgpu dieron datos de las tarjetas.");
     pon(n, "");
@@ -2386,6 +2387,10 @@ long g_captureSince = 0;
 /* (v1.18) going back to an earlier version from that page: two clicks in a row, like the uninstaller */
 int g_volverCual = 0;
 long g_volverHasta = 0;
+/* (3.0.56) a game Smoke saw die (crash_report.h), on the report's page; and its draft once the user said yes */
+crashreport::Record g_crash;
+bool g_crashDraft = false;
+crashreport::Draft g_crashDraftData;
 
 /* (v1.18) a 16:9 resolution in its 16:10 version (the same width, taller: 2560x1440 -> 2560x1600) or the other way round;
    the others (4:3's QXGA) stay. Rodolfo: «en monitores con escala de CRT 4:3 tambien pon un boton para convertir
@@ -4211,6 +4216,7 @@ int takeHeadCalibration() {
   return k;
 }
 
+bool reportOpen() { return g_informe; }
 int tomarPestana() {
   const int p = g_pestanaPedida;
   g_pestanaPedida = -1;
@@ -10124,6 +10130,105 @@ void backToGames() {
   g_efectosDe.clear(), g_efectosDesdeJuegos = false;
 }
 
+/* (3.0.56) Smoke's words for a crash, in the interface's language (crash_report.h keeps stable keys) */
+static std::string crashKindText(const std::string &k) {
+  if (k == "gpu-fault") return idioma::tr("la tarjeta gráfica dio un fallo");
+  if (k == "device-lost") return idioma::tr("se perdió el dispositivo de la tarjeta (Vulkan)");
+  if (k == "crash") return idioma::tr("se cayó (fallo del programa)");
+  if (k == "hang") return idioma::tr("la imagen se congeló");
+  if (k == "abrupt") return idioma::tr("se cerró de golpe justo después de un cambio");
+  if (k == "early-exit") return idioma::tr("se cerró nada más arrancar");
+  return idioma::tr("se cerró por un fallo");
+}
+static std::string crashSuspectText(const std::string &k) {
+  if (k == "depth-copy") return idioma::tr("la profundidad del juego");
+  if (k == "hud-mask") return idioma::tr("la máscara del HUD");
+  if (k == "framegen") return idioma::tr("la generación de cuadros (Weft o MAKO)");
+  if (k == "neural-forge") return "Neural Forge";
+  if (k == "effects") return idioma::tr("los efectos");
+  if (k == "offload") return idioma::tr("Offload (la segunda tarjeta)");
+  if (k == "beam") return "ShaderBeam";
+  if (k == "full3d") return "Full 3D";
+  if (k == "upscale") return idioma::tr("el reescalado");
+  if (k == "launch") return idioma::tr("las opciones de arranque del juego");
+  if (k == "depth-source") return idioma::tr("la fuente de profundidad");
+  if (k == "hud-flat") return idioma::tr("el HUD plano");
+  if (k == "fps-cap") return idioma::tr("el límite de FPS");
+  if (k == "session") return idioma::tr("el cambio de modo de la sesión 3D");
+  return idioma::tr("un ajuste cambiado en el panel");
+}
+
+/* (3.0.56) the crash rows: the newest game Smoke saw die in the last day that was not answered with «No» or already filed. Compact:
+   what happened and the likely cause in one row, the action when there is one (no button that does nothing), and the question */
+static void filasCaida(Hud::State &st, std::vector<std::string> &ids) {
+  crashreport::Record r = g_crash;
+  if (r.id.empty() || r.state == "dismissed" || r.state == "filed") {   /* the one on the page is done with: the next one waiting, if any */
+    r = crashreport::Record{};
+    if (!crashreport::pending(&r)) return;
+  }
+  const bool draft = g_crashDraft && r.id == g_crash.id;
+  auto pon = [&](Hud::ItemPanel it, const std::string &id) {
+    st.items.push_back(std::move(it));
+    ids.push_back(id);
+  };
+  Hud::ItemPanel sc;
+  sc.tipo = Hud::ItemPanel::Seccion, sc.rotulo = idioma::tr("EL JUEGO SE CERRÓ");
+  pon(sc, "");
+  Hud::ItemPanel in;
+  in.tipo = Hud::ItemPanel::Info;
+  in.rotulo = idioma::trf("{}: {}", {r.game.empty() ? r.appid : r.game, crashKindText(r.kind)});
+  in.nota = r.suspect.empty() ? std::string(idioma::tr("Smoke (monitor anticrasheo) no ve una función concreta detrás"))
+                              : idioma::trf("Smoke (monitor anticrasheo) cree que fue {}", {crashSuspectText(r.suspect)});
+  pon(in, "");
+  if (r.action == "smoke-off" && !r.appid.empty()) {
+    Hud::ItemPanel off;
+    off.tipo = Hud::ItemPanel::Boton, off.rotulo = idioma::trf("Apagar {} en este juego", {crashSuspectText(r.suspect)});
+    off.nota = idioma::trf("Desde su próximo arranque. «spatialhub smoke on {} {}» la devuelve.", {r.appid, r.suspect});
+    off.valorTexto = idioma::tr("Apagar"), off.valor = true;
+    pon(off, "informe:crash:off:" + r.id);
+  } else if (!r.suspect.empty() && r.suspect != "session" && r.suspect != "setting") {
+    Hud::ItemPanel n;
+    n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::trf("Prueba a abrir el juego sin {}.", {crashSuspectText(r.suspect)});
+    pon(n, "");
+  }
+  if (!draft) {
+    Hud::ItemPanel y;
+    y.tipo = Hud::ItemPanel::Boton, y.rotulo = idioma::tr("¿Preparar un reporte para GitHub?");
+    y.nota = idioma::tr("Con los pasos y el registro de la sesión, sin datos personales. Lo revisas antes de enviarlo.");
+    y.valorTexto = idioma::tr("Sí"), y.valor = true;
+    pon(y, "informe:crash:yes:" + r.id);
+    Hud::ItemPanel no;
+    no.tipo = Hud::ItemPanel::Boton, no.rotulo = idioma::tr("No preparar el reporte");
+    no.nota = idioma::tr("No se vuelve a preguntar por este cierre");
+    no.valorTexto = idioma::tr("No"), no.valor = true;
+    pon(no, "informe:crash:no:" + r.id);
+    return;
+  }
+  Hud::ItemPanel ok;
+  ok.tipo = Hud::ItemPanel::Info, ok.rotulo = idioma::tr("Reporte preparado: revisa los campos de abajo y ábrelo en GitHub");
+  ok.nota = idioma::trf("Arrastra {} al informe: es el registro de la sesión, sin datos personales", {r.id + "-session.log"});
+  pon(ok, "");
+  /* the last steps, which end with how it died (all of them go in the report) */
+  std::vector<std::string> stepLines;
+  for (const std::string &l : reportcapture::lines(g_crashDraftData.stepsText))
+    if (!l.empty()) stepLines.push_back(l);
+  if (stepLines.size() > 6) stepLines.erase(stepLines.begin(), stepLines.end() - 6);
+  for (const std::string &l : stepLines) {
+    Hud::ItemPanel n;
+    n.tipo = Hud::ItemPanel::Nota, n.rotulo = l;
+    pon(n, "");
+  }
+  Hud::ItemPanel v;
+  v.tipo = Hud::ItemPanel::Boton, v.rotulo = idioma::tr("Ver el reporte entero");
+  v.nota = idioma::tr("Se abre en tu editor de texto, tal como irá a GitHub");
+  v.valorTexto = idioma::tr("Ver"), v.valor = true;
+  pon(v, "informe:crash:view");
+  Hud::ItemPanel fo;
+  fo.tipo = Hud::ItemPanel::Boton, fo.rotulo = idioma::tr("Abrir la carpeta del registro");
+  fo.valorTexto = idioma::tr("Abrir"), fo.valor = true;
+  pon(fo, "informe:crash:folder");
+}
+
 /* (v1.18) the bug report's page: the three questions, what is attached (in sight, line by line) and the buttons. Nothing
    leaves the computer until the user sends it on GitHub */
 static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
@@ -10139,6 +10244,7 @@ static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
   b.nota = idioma::trf("Lo lees y lo envías tú con tu cuenta: {} no manda nada solo", {st.productName()});
   b.valorTexto = idioma::tr("Atrás"), b.valor = true;
   pon(b, "informe:volver");
+  filasCaida(st, ids);   /* (3.0.56) a game Smoke saw die: what killed it, what to try, and whether to prepare the report */
   auto campo = [&](const char *clave, const char *rotulo, const char *ejemplo, const std::string &valor) {
     Hud::ItemPanel it;
     it.tipo = Hud::ItemPanel::Texto, it.rotulo = idioma::tr(rotulo), it.nota = idioma::tr(ejemplo);
@@ -10255,7 +10361,97 @@ static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
   pon(r, "informe:leer");
 }
 
+/* (3.0.56) a file or folder in the user's own program (xdg-open), apart; the tests open nothing */
+static bool abrirConXdg(const std::string &path) {
+  if (std::getenv("ODYSSEYVK_PRUEBA_SIN_NAVEGADOR")) {
+    std::printf("[informe] would open %s\n", path.c_str());
+    return true;
+  }
+  const pid_t pid = ::fork();
+  if (pid == 0) {
+    ::setsid();
+    if (::fork() != 0) ::_exit(0);
+    const int nulo = ::open("/dev/null", O_RDWR);
+    if (nulo >= 0) ::dup2(nulo, 0), ::dup2(nulo, 1), ::dup2(nulo, 2);
+    ::execlp("xdg-open", "xdg-open", path.c_str(), (char *)nullptr);
+    ::_exit(127);
+  }
+  if (pid > 0) {
+    int stt = 0;
+    ::waitpid(pid, &stt, 0);
+  }
+  return pid > 0;
+}
+
+/* (3.0.56) the crash's draft with what the user wrote in the fields */
+static crashreport::Draft crashDraftNow() {
+  crashreport::Draft d = g_crashDraftData;
+  d.happened = g_informeDatos.que, d.expected = g_informeDatos.esperaba, d.userSteps = g_informeDatos.pasos;
+  return d;
+}
+static std::string crashText() {
+  const crashreport::Draft d = crashDraftNow();
+  return "# " + crashreport::title(d) + "\n\n" + crashreport::body(d, g_crash.id + "-session.log");
+}
+
+/* (3.0.56) «informe:crash:…»: a game Smoke saw die. Nothing leaves before the user's yes, and then only to the clipboard and the
+   browser when the user opens the report */
+static bool aplicarCaida(const std::string &que, std::string *aviso) {
+  auto load = [](const std::string &id) {
+    crashreport::Record r;
+    if (!id.empty() && crashreport::loadRecord(id, &r)) {
+      if (r.id != g_crash.id) g_crashDraft = false;
+      g_crash = r;
+    }
+    return !g_crash.id.empty();
+  };
+  if (que.rfind("show:", 0) == 0) {
+    if (!load(que.substr(5))) return false;
+    if (g_crash.state == "new") crashreport::setState(g_crash.id, "asked"), g_crash.state = "asked";
+    return true;
+  }
+  if (que.rfind("yes", 0) == 0) {
+    if (que.size() > 4 && !load(que.substr(4))) return false;
+    if (g_crash.id.empty() && !crashreport::pending(&g_crash)) return false;
+    std::string log;
+    readSmallFile(crashreport::sessionLogPath(g_crash.id), log);
+    g_crashDraftData = crashreport::draftOf(g_crash, log);
+    g_crashDraft = true;
+    g_informeDatos.que = g_crashDraftData.happened, g_informeDatos.esperaba = g_crashDraftData.expected, g_informeDatos.pasos.clear();
+    crashreport::setState(g_crash.id, "accepted"), g_crash.state = "accepted";
+    crashreport::writeFile(crashreport::draftPath(g_crash.id), crashText());
+    if (aviso) *aviso = idioma::tr("reporte preparado: revísalo y ábrelo en GitHub");
+    return true;
+  }
+  if (que.rfind("no", 0) == 0) {
+    if (que.size() > 3) load(que.substr(3));
+    if (g_crash.id.empty()) return false;
+    crashreport::setState(g_crash.id, "dismissed");
+    if (g_crashDraft) g_informeDatos = informe::Datos{};
+    g_crash = crashreport::Record{}, g_crashDraft = false;
+    if (aviso) *aviso = idioma::tr("no se vuelve a preguntar por este cierre");
+    return true;
+  }
+  if (que.rfind("off:", 0) == 0) {
+    if (!load(que.substr(4))) return false;
+    if (g_crash.action != "smoke-off" || fguard::featureOf(g_crash.suspect) < 0 || g_crash.appid.empty()) return false;
+    fguard::Record r{g_crash.appid, g_crash.suspect, ODYSSEYVK_VERSION, "switched off by the user after the game died (" + g_crash.cause + ")",
+                     (long)::time(nullptr)};
+    r.level = "off";
+    const bool ok = fguard::remember(fguard::storePath(), r);
+    if (aviso) *aviso = ok ? std::string(idioma::tr("apagada en este juego desde su próximo arranque")) : std::string(idioma::tr("no se pudo guardar"));
+    return ok;
+  }
+  if (que == "view" && g_crashDraft) {
+    crashreport::writeFile(crashreport::draftPath(g_crash.id), crashText());
+    return abrirConXdg(crashreport::draftPath(g_crash.id));
+  }
+  if (que == "folder" && g_crashDraft) return abrirConXdg(crashreport::crashDir());
+  return false;
+}
+
 static bool aplicarInforme(const std::string &que, std::string *aviso) {
+  if (que.rfind("crash:", 0) == 0) return aplicarCaida(que.substr(6), aviso);
   if (que == "abrir") {
     g_informe = true;
     g_informeDiag = informe::diagnostico() + reportcapture::briefLines();   /* (3.0.14) with the plugins and the kernel's GPU failures */
@@ -10352,6 +10548,28 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
   if (que == "enviar" && g_informeDatos.que.empty()) {
     if (aviso) *aviso = idioma::tr("escribe primero qué pasó");
     return false;
+  }
+  /* (3.0.56) a crash's report: English, with Smoke's steps and the session log to attach */
+  if (g_crashDraft && !g_crash.id.empty()) {
+    const std::string texto = crashText();
+    crashreport::writeFile(crashreport::draftPath(g_crash.id), texto);
+    std::string err;
+    const bool copiado = prueba || copiarAlPortapapeles(texto, &err);
+    if (que == "copiar") {
+      if (aviso) *aviso = copiado ? std::string(idioma::tr("informe copiado")) : idioma::trf("no se pudo copiar ({}): escríbelo a mano", {err});
+      return copiado;
+    }
+    bool whole = true;
+    const std::string u = crashreport::url(kRepoGitHub, crashDraftNow(), g_crash.id + "-session.log", &whole);
+    if (prueba) std::printf("[informe] crash report: %zu letters of address (%s): %.90s...\n", u.size(), whole ? "whole" : "short, the rest on the clipboard", u.c_str());
+    const bool abierto = prueba || abrirConXdg(u);
+    g_browser = abierto;
+    if (abierto) crashreport::setState(g_crash.id, "filed"), g_crash.state = "filed";
+    if (aviso)
+      *aviso = !abierto ? std::string(idioma::tr("no se pudo abrir el navegador: el informe está en el portapapeles"))
+               : whole  ? idioma::trf("abierto en el navegador: arrastra {} al informe, revísalo y pulsa «Submit new issue»", {g_crash.id + "-session.log"})
+                        : std::string(idioma::tr("abierto en el navegador: pega el informe (está en el portapapeles), arrastra el registro y pulsa «Submit new issue»"));
+    return abierto;
   }
   /* (3.0.14) with a capture: its summary in the text and the file's name, to attach by hand */
   std::string diag = g_informeDiag;
@@ -10911,7 +11129,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
       const bool open = g_pluginOpen.count(en.id) > 0;
       const bool working = src.installable ? (pluginactions::apartState(en.id) == pluginactions::Apart::Running || pluginUpdateApplying(us, nowSeconds))
                                            : toolJobRunning(en.id, us);
-      /* (3.0.5x) what the package manager already said; what it has not, asked apart (removalsWarm below), and the list filled again then */
+      /* (3.0.56) what the package manager already said; what it has not, asked apart (removalsWarm below), and the list filled again then */
       bool missed = false;
       const plugins::Removal rm = there && !en.fixed ? pluginupdates::removalKept(it, distro, &missed) : plugins::Removal{};
       if (missed) toWarm.push_back(it);
@@ -11557,7 +11775,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   /* Ajustes (formerly Programa, v0.95): at the top the performance (the 3D viewer, the network and the cards), then the
      version, the update, others and the uninstaller */
   /* (3.0.44) only the rows of what is in sight: the home of tiles needs none of these (Rodolfo: «settings tab now delays to open»;
-     with Complementos built, a fill took 260–340 ms, and Ajustes fills again every second). (3.0.5x) Its list carries every section */
+     with Complementos built, a fill took 260–340 ms, and Ajustes fills again every second). (3.0.56) Its list carries every section */
   const bool homeOnly = g_settingsSection.empty();
   if (!homeOnly) filasRendimiento(st, v, ids);
   fillTrace("cards (nvidia-smi)");
@@ -12770,7 +12988,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     if (sec != S::Plugins && sectionShown(sec, hasRows)) shown.push_back(sec);
   int open = S::byKey(g_settingsSection);
   if (open < 0) g_settingsSection.clear();
-  /* (3.0.5x) a section asked for (a tile, a notice, a first step, `SPATIALHUB_HUD_SETTINGS`): the Hud brings it to the top once laid out */
+  /* (3.0.56) a section asked for (a tile, a notice, a first step, `SPATIALHUB_HUD_SETTINGS`): the Hud brings it to the top once laid out */
   if (open >= 0 && !g_settingsJump.empty()) st.settingsJump = g_settingsJump;
   g_settingsJump.clear();
   const Actualizacion act = estadoActualizacion();
@@ -12816,7 +13034,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     fillTrace("tiles");
     return;
   }
-  /* (3.0.5x) a tile opens one list with every section, one after another (Rodolfo: a page per section looked almost empty; the tiles and
+  /* (3.0.56) a tile opens one list with every section, one after another (Rodolfo: a page per section looked almost empty; the tiles and
      the index are shortcuts into it): its heading (the index's stop: its icon, name, state and notices), its rows, and those marked
      advanced folded at its end. Efectos, neural rendering and Juegos e integraciones have their own pages: a button to them. The notices
      stay on each section's heading and its icon in the index */
@@ -12911,7 +13129,7 @@ bool answersCame() {
 void settingsSection(const std::string &key) { g_settingsSection = g_settingsJump = key; }
 const std::string &settingsSection() { return g_settingsSection; }
 
-/* (3.0.5x) a section of Ajustes' own asked for: to the top of its list once filled (neural rendering not installed: Complementos) */
+/* (3.0.56) a section of Ajustes' own asked for: to the top of its list once filled (neural rendering not installed: Complementos) */
 static bool settingsOpenAndJump(int sec) {
   const int own = sec == S::Neural && !neuralHere() ? S::Plugins : sec;
   if (S::ownPage(own)) g_settingsJump = S::info(own).key;
@@ -13049,6 +13267,7 @@ static void pluginPages(const Hud::State &st) {
 
 static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   pluginPages(st);
+  st.reportPage = st.pestana == 3 && g_informe;   /* (3.0.56) the report's page: its own way back, over Ajustes' list */
   st.pieParametro.clear(), st.pieInterruptor = false;   /* (v1.14) the footer's Steam parameter: only in the Juegos tab */
   st.pieCopiado = false;
   /* experimental branch: the first one (0) is not a lozenge, the logo and the program's name open it; the Rendimiento one
@@ -13311,7 +13530,7 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
   /* the section labels without rows below (except the foldable ones, which folded have none) */
   st.items.clear(), ids.clear();
   for (size_t k = 0; k < items.size(); k++) {
-    const bool seccion = items[k].tipo == Hud::ItemPanel::Seccion && !items[k].plegable && items[k].letter.empty();   /* (3.0.5x) a heading of Ajustes' list stays */
+    const bool seccion = items[k].tipo == Hud::ItemPanel::Seccion && !items[k].plegable && items[k].letter.empty();   /* (3.0.56) a heading of Ajustes' list stays */
     const bool vacia = k + 1 >= items.size() || items[k + 1].tipo == Hud::ItemPanel::Seccion;
     if (seccion && vacia) continue;
     st.items.push_back(items[k]), ids.push_back(nids[k]);
@@ -13402,6 +13621,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
     return false;
   };
+  if (soltado) crashreport::notePanelChange(id, sub);   /* (3.0.56) into the timeline of each running game (Smoke's steps) */
   if (id.rfind("plg:", 0) == 0) return pluginpanel::apply(id, sub, frac, soltado, aviso);   /* (2.8.0) a plugin's row */
   /* (2.8.0) Ajustes › Complementos; Fondos' switch there is the same as «Fondos y salvapantallas» (it shows the system's wallpaper again) */
   if (id == "plugin:toggle:backgrounds") return aplicar("fondos", sub, frac, soltado, juegos, aviso, cerrar);

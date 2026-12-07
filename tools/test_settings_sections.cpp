@@ -32,7 +32,7 @@ int main() {
   const G::Grid tiny = G::layout(240.0f, 900.0f, 11);
   check(tiny.columns == 1, "narrower than two tiles: one column");
   check(G::widest(10000.0f) == G::kMostColumns, "never more than six columns");
-  // (3.0.5x) Ajustes' one list and its index: anchors, where the reader is, and the way back from the strip
+  // (3.0.56) Ajustes' one list and its index: anchors, where the reader is, and the way back from the strip
   namespace I = settingsindex;
   const std::vector<float> starts = {120.0f, 900.0f, 1500.0f, 2600.0f, 2900.0f, 3050.0f};   // the last three never reach the top
   const float most = 2500.0f;

@@ -310,7 +310,7 @@ inline std::string pathOf(const std::string &program) {
 /* the distribution package that owns a file: its name and upstream version, or false */
 /* (3.0.44) the package manager is asked about the same files again on every fill of Complementos (pacman -Qo/-Si took 30–130 ms each,
    and the page took 260 ms): its answers are kept for two minutes, unless SPATIALHUB_TEST_STANDINS (tests change them on purpose) */
-/* (3.0.5x) with `keptOnly` on (this thread), an answer older than that is still given, and one never asked is not asked: `keptMissed` says
+/* (3.0.56) with `keptOnly` on (this thread), an answer older than that is still given, and one never asked is not asked: `keptMissed` says
    so, and the asking is done apart (removalsWarm). Ajustes' one list carries Complementos, and the panel must not wait 200 ms for pacman */
 inline thread_local bool keptOnly = false, keptMissed = false;
 inline std::mutex &askedMutex() {
@@ -1607,7 +1607,7 @@ inline plugins::Removal removalOf(const plugins::Item &it, const std::string &di
   }
   return r;
 }
-/* (3.0.5x) removalOf with only the answers already kept (keptOnly); `missed` true when one was not there or was old */
+/* (3.0.56) removalOf with only the answers already kept (keptOnly); `missed` true when one was not there or was old */
 inline plugins::Removal removalKept(const plugins::Item &it, const std::string &distro, bool *missed) {
   keptOnly = true, keptMissed = false;
   plugins::Removal r = removalOf(it, distro);

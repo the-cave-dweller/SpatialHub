@@ -51,7 +51,7 @@ inline int stripAt(float y, int n, float h, float most = kStep) {
   if (n <= 0 || step <= 0.0f) return -1;
   return std::max(0, std::min(n - 1, (int)std::floor((y - 0.5f * (h - step * (float)n)) / step)));
 }
-/* (3.0.5x) the same place, not rounded to a letter: 0 on the first one's middle, n - 1 on the last one's (Ajustes' index, dragged) */
+/* (3.0.56) the same place, not rounded to a letter: 0 on the first one's middle, n - 1 on the last one's (Ajustes' index, dragged) */
 inline float stripPlace(float y, int n, float h, float most = kStep) {
   const float step = stripStep(n, h, most);
   if (n <= 0 || step <= 0.0f) return -1.0f;

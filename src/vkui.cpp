@@ -5589,7 +5589,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         text(idioma::tr("›"), r.x + r.w - 20.0f * s, r.y + 7.0f * s, 16.0f * s, tx[0], tx[1], tx[2], grey ? 0.5f : 0.8f);
       }
     };
-    /* (3.0.30) a section of Ajustes: its icon and its name for a title. (3.0.5x) Ajustes is one list: the title is the section in sight, which
+    /* (3.0.30) a section of Ajustes: its icon and its name for a title. (3.0.56) Ajustes is one list: the title is the section in sight, which
        the index outside the list's edge marks too (the strip of letters) */
     const bool settingsPage = settingsIndex();
     const int hereK = settingsPage ? std::max(0, std::min((int)letters_.size() - 1, settingsindex::here(settingsAt_))) : -1;
@@ -5760,7 +5760,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         return 22.0f + 19.0f * (float)n;
       }
       case ItemPanel::Texto: return 48.0f;
-      case ItemPanel::Seccion: return it.icon >= 0 && !it.letter.empty() ? 64.0f : 38.0f;   /* (3.0.5x) a section's heading in Ajustes */
+      case ItemPanel::Seccion: return it.icon >= 0 && !it.letter.empty() ? 64.0f : 38.0f;   /* (3.0.56) a section's heading in Ajustes */
       case ItemPanel::Opciones: return it.tabs ? (!it.badges.empty() ? 46.0f : 54.0f) : choiceLine(it).empty() ? 54.0f : 70.0f;   /* (3.0.44) its line */
       case ItemPanel::Desplegable: return chosenVideo(it).empty() ? 46.0f : 62.0f;   /* (2.6.17) with the chosen video's thumbnail */
       case ItemPanel::Fila: return 42.0f;
@@ -5792,7 +5792,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   if (!inTwo || splitTab_ != st_.pestana) split_.clear();
   splitTab_ = st_.pestana;
   auto sectionEnd = [&](size_t i) {   /* past the last row of the section that starts at `i`; `i` itself if it cannot go on one side */
-    if (st_.items[i].tipo != ItemPanel::Seccion || st_.items[i].lado != 0 || st_.items[i].icon >= 0) return i;   /* (3.0.5x) a heading: across */
+    if (st_.items[i].tipo != ItemPanel::Seccion || st_.items[i].lado != 0 || st_.items[i].icon >= 0) return i;   /* (3.0.56) a heading: across */
     size_t j = i + 1;
     for (; j < st_.items.size() && (st_.items[j].tipo != ItemPanel::Seccion || st_.items[j].nested) && st_.items[j].lado == 0; j++)
       if (st_.items[j].tipo == ItemPanel::Juego || st_.items[j].tipo == ItemPanel::Linea || st_.items[j].tipo == ItemPanel::Tarjeta) return i;
@@ -5918,11 +5918,11 @@ void Hud::dibujaPanel(int vw, int vh) {
   const float tope = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
   st_.corrida = std::max(0.0f, std::min(tope, st_.corrida));
   letters_.clear();
-  if (st_.pestana == 1 || (st_.pestana == 3 && !st_.settingsSection.empty()))   /* (3.0.5x) and Ajustes' headings, its index: each with its icon, name and notices */
+  if (st_.pestana == 1 || (st_.pestana == 3 && !st_.settingsSection.empty() && !st_.reportPage))   /* (3.0.56) and Ajustes' headings, its index: each with its icon, name and notices */
     for (size_t k = 0; k < st_.items.size(); k++)
       if (const ItemPanel &it = st_.items[k]; !it.letter.empty())
         letters_.push_back({it.letter, sitio[k].y, it.icon, it.rotulo, it.pastilla.empty() ? 0 : it.peligro ? 2 : 1});
-  /* (3.0.5x) a section asked for (a tile of before, a notice, `SPATIALHUB_HUD_SETTINGS`): at the top at once, without scrolling there */
+  /* (3.0.56) a section asked for (a tile of before, a notice, `SPATIALHUB_HUD_SETTINGS`): at the top at once, without scrolling there */
   if (st_.pestana == 3 && !st_.settingsJump.empty()) {
     for (const Letter &l : letters_)
       if (l.text == st_.settingsJump) {
@@ -6173,7 +6173,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
       case ItemPanel::Seccion:
         if (it.icon >= 0 && it.icon < 16 && !it.letter.empty()) {
-          /* (3.0.5x) a section's heading in Ajustes' one list: a line above (not the first), its icon and name larger than a group's, after
+          /* (3.0.56) a section's heading in Ajustes' one list: a line above (not the first), its icon and name larger than a group's, after
              them its state in a line, and its notices' count as on its tile of before (amber, red) */
           if (sitio[i].y > 1.0f) solid(izq, y + 8.0f, der - izq, 1.0f, 1.0f, 1.0f, 1.0f, 0.10f);
           const float cy = y + 38.0f;
@@ -7032,13 +7032,13 @@ void Hud::dibujaPanel(int vw, int vh) {
     const bool onLeft = gamesHalf_.on ? fixedLeft : stripLeft_ && panelCuerpo_.x - 74.0f > panelCaja_.x;
     const float toRight = gamesHalf_.on ? (onLeft ? 0.0f : 1.0f) : anima(clv(74), onLeft ? 0.0f : 1.0f, 0.070f);
     const int n = (int)letters_.size();
-    const bool index = settingsIndex();   /* (3.0.5x) Ajustes' sections: icons, further apart than letters */
+    const bool index = settingsIndex();   /* (3.0.56) Ajustes' sections: icons, further apart than letters */
     const float most = index ? settingsindex::kStep : games::kStep;
     const float step = games::stripStep(n, panelCuerpo_.h, most), y0 = panelCuerpo_.y + games::stripY(0, n, panelCuerpo_.h, most) - 0.5f * step;
     int here = 0;
     for (int k = 0; k < n; k++)
       if (letters_[(size_t)k].y <= corr + 40.0f) here = k;
-    /* (3.0.5x) Ajustes' index: where the reader is, between one section and the next (settingsindex::at), the light sliding with it */
+    /* (3.0.56) Ajustes' index: where the reader is, between one section and the next (settingsindex::at), the light sliding with it */
     if (index) {
       std::vector<float> starts(letters_.size());
       for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
@@ -7073,12 +7073,12 @@ void Hud::dibujaPanel(int vw, int vh) {
           const float lit = k == here ? 1.0f : 0.0f;
           const float size = (index ? 16.0f + 4.0f * lit + 6.0f * near : carousel ? (lit > 0.0f ? 22.0f : 14.0f) : 13.0f + 13.0f * near) * fit;
           const float alpha = seen * std::min(1.0f, index ? 0.60f + 0.40f * lit + 0.40f * near : carousel ? 0.62f + 0.38f * lit : 0.42f + 0.50f * lit + 0.58f * near);
-          /* (3.0.5x) the section under the pointer says its whole name */
+          /* (3.0.56) the section under the pointer says its whole name */
           if (index && live && box.inside(mx_, my_) && games::stripAt(my_ - panelCuerpo_.y, n, panelCuerpo_.h, most) == k) ayudaRaton = letters_[(size_t)k].name;
           const float onPill = carousel ? 0.0f : lit;   /* (1.98) on the carousel's light, white */
           const float cr = mezcla(ink[0], accent[0], onPill), cg = mezcla(ink[1], accent[1], onPill), cb = mezcla(ink[2], accent[2], onPill);
           const std::string &t = letters_[(size_t)k].text;
-          if (const Letter &l = letters_[(size_t)k]; l.icon >= 0 && l.icon < 16) {   /* (3.0.5x) a section of Ajustes: its icon */
+          if (const Letter &l = letters_[(size_t)k]; l.icon >= 0 && l.icon < 16) {   /* (3.0.56) a section of Ajustes: its icon */
             const float is = size + 4.0f;
             icono({x + out * near - 0.5f * is, y - 0.5f * is, is, is}, settingsIcons_[l.icon], cr, cg, cb, alpha);
             if (l.notice > 0)   /* its notices stay in sight, as on its heading */
@@ -7683,14 +7683,14 @@ int Hud::tileSlot() const {
 
 /* (v1.74) */
 void Hud::toLetter(float my, float mx) {
-  /* (3.0.5x) with Juegos in its half, the strip pressed: this list's (Ajustes' index) or Juegos'. Dragging, the one pressed */
+  /* (3.0.56) with Juegos in its half, the strip pressed: this list's (Ajustes' index) or Juegos'. Dragging, the one pressed */
   if (mx >= 0.0f) lettersOwn_ = !gamesHalf_.on || st_.pestana == 1 || (!letters_.empty() && lettersBox_.inside(mx / sc_, my / sc_));
   if (gamesHalf_.on && st_.pestana != 1 && !lettersOwn_) {   /* (v1.89) its letters are in its half */
     inGames([my](Hud *h) { return h->toLetter(my), 0; });
     return;
   }
   const float most = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
-  if (settingsIndex()) {   /* (3.0.5x) Ajustes' index: the list follows the pointer from one section to the next, not only to each one */
+  if (settingsIndex()) {   /* (3.0.56) Ajustes' index: the list follows the pointer from one section to the next, not only to each one */
     const int n = (int)letters_.size();
     const float place = games::stripPlace(my / sc_ - panelCuerpo_.y, n, panelCuerpo_.h, settingsindex::kStep);
     std::vector<float> starts(letters_.size());
@@ -7705,7 +7705,7 @@ void Hud::toLetter(float my, float mx) {
 
 bool Hud::settingsIndex() const { return !letters_.empty() && letters_.front().icon >= 0; }
 
-/* (3.0.5x) */
+/* (3.0.56) */
 bool Hud::settingsStep(int dir) {
   if (!settingsIndex()) return false;
   const int n = (int)letters_.size(), from = std::max(0, settingsindex::here(settingsAt_));
@@ -7719,7 +7719,7 @@ bool Hud::settingsStep(int dir) {
   return true;
 }
 
-/* (3.0.5x) the ring, to a section's first control once the list stops there: from its heading's row up to the next heading */
+/* (3.0.56) the ring, to a section's first control once the list stops there: from its heading's row up to the next heading */
 void Hud::padIntoSection(const std::string &key) {
   padJumpRow_ = padJumpEnd_ = -1;
   for (size_t i = 0; i < st_.items.size(); i++)
@@ -7738,6 +7738,7 @@ std::string Hud::backLabel() const {
   if (st_.effectsFromViewer && st_.pestana == 5 && st_.pageFrom < 0)
     return idioma::tr(st_.videoEffects ? "Vídeo" : "Juego");
   if (!st_.backTo.empty()) return st_.backTo;
+  if (st_.pestana == 3 && st_.reportPage) return idioma::tr("Ajustes");   /* (3.0.56) the report's page: back to where Ajustes was */
   /* (3.0.30) Ajustes' list: back to its tiles, by the title, wherever the list is */
   if (st_.pestana == 3 && !st_.settingsSection.empty()) return idioma::tr("Categorías");
   if (!isPage(st_.pestana)) return std::string();
@@ -8811,7 +8812,7 @@ void Hud::drawPadFocus(const float accent[3]) {
     padRing_ = {-10.0f, -10.0f, 0.0f, 0.0f};
     return;
   }
-  if (padJumpRow_ >= 0) {   /* (3.0.5x) after LB/RB in Ajustes: no ring while the list runs to the section, then its first control */
+  if (padJumpRow_ >= 0) {   /* (3.0.56) after LB/RB in Ajustes: no ring while the list runs to the section, then its first control */
     if (listRuns_) {
       padRing_ = {-10.0f, -10.0f, 0.0f, 0.0f};
       return;

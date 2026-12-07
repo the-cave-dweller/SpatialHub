@@ -82,6 +82,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 
 #include "anticheat.h"
 #include "feature_guard.h"
+#include "crash_timeline.h"   /* (3.0.56) Smoke's timeline of the game session, for when a game dies */
 #include "neural_plugin.h"
 #include "protocolo.h"
 
@@ -416,6 +417,8 @@ struct Dispositivo {
   /* (3.0.24) Smoke over this device's own features (feature_guard.h): the depth copy, the HUD mask, the neural hook */
   fguard::Guard guard;
   std::vector<int> guardTold;   /* features already noted as off from the per-game memory */
+  bool timelineWorked[fguard::kCount] = {};   /* (3.0.56) the first frame each feature worked in, noted in the timeline */
+  bool timelineLost = false;
   /* (3.0.24) the depth's stop in the card's own memory (see grabarCompartida): one slot per shared slot, the same size as
      its data. VK_NULL_HANDLE while not made; `stageFailed` = it could not be made, the copy goes straight to the shared
      memory as before */
@@ -1198,6 +1201,37 @@ bool guardActive() {
   }();
   return s;
 }
+/* (3.0.56) Smoke's timeline of the game session (crash_timeline.h): only under `spatialhub game` (SPATIALHUB_GAME_SESSION), a few
+   lines per game. A game in a loop cannot flood it: at most kTimelineSwapchains swapchains are noted, and the file has its cap */
+const std::string &timelineSession() {
+  static const std::string s = crashline::session();
+  return s;
+}
+void timeline(const char *kind, const std::string &text) {
+  if (!timelineSession().empty()) crashline::note(timelineSession(), kind, text);
+}
+constexpr int kTimelineSwapchains = 12;
+std::atomic<int> g_timelineSwapchains{0};
+crashline::Heartbeat g_heartbeat;   /* with g_mx: the time of the last present, once a second */
+/* the other layers and tools that came into this game (its maps), once: they are named in a report, never blamed */
+void timelineLayers() {
+  static std::atomic<bool> done{false};
+  if (timelineSession().empty() || done.exchange(true)) return;
+  static const struct {
+    const char *file, *name;
+  } kKnown[] = {{"libMangoHud", "mangohud"},  {"vkbasalt", "vkbasalt"},     {"liblsfg-vk", "lsfg-vk"}, {"mako", "mako"},
+                {"gamescope_wsi", "gamescope-wsi"}, {"VkLayer_FROG_gamescope", "gamescope-wsi"}, {"plugins/neural/layer.so", "neural-plugin"},
+                {"neural_forge", "neural-forge"}, {"NeuralForge", "neural-forge"}, {"dxvk", "dxvk"}, {"vkd3d", "vkd3d"}, {"reshade", "reshade"}};
+  std::string found;
+  if (FILE *f = std::fopen("/proc/self/maps", "re")) {
+    char line[1024];
+    while (std::fgets(line, sizeof line, f))
+      for (const auto &k : kKnown)
+        if (std::strstr(line, k.file) && found.find(k.name) == std::string::npos) found += std::string(found.empty() ? "" : ", ") + k.name;
+    std::fclose(f);
+  }
+  if (!found.empty()) timeline("layers", found);
+}
 /* THE SYNTHETIC SLOW PATH, for Smoke's live test: SPATIALHUB_SMOKE_SLOW=<feature>:<ms> (or that text in the file below) stops the game's present that long
    on each frame in which that feature worked (tools/smoke_games.py --slow uses it) */
 struct SlowPath {
@@ -1267,6 +1301,7 @@ void guardEvents(Dispositivo *d, std::vector<fguard::Record> &remember) {
           break;
         }
         anota("[smoke] %s REDUCED in this game: at most %u times per second, measured again (%s)", k, fguard::kReducedPerSecond, e.why.c_str());
+        timeline("smoke", std::string(k) + " reduced: " + e.why);
         if (!guardApp().empty()) {
           fguard::Record r{guardApp(), k, SPATIALHUB_LAYER_VERSION, e.why, (long)std::time(nullptr)};
           r.level = "reduced";
@@ -1283,6 +1318,7 @@ void guardEvents(Dispositivo *d, std::vector<fguard::Record> &remember) {
         anota("[smoke] %s SWITCHED OFF in this game: it slowed or broke it (%s)%s. `spatialhub smoke on %s %s` turns it back on", k,
               e.why.c_str(), e.feature == fguard::kDepthCopy ? "; the viewer's depth network takes over (estimated depth)" : "",
               guardApp().empty() ? "APPID" : guardApp().c_str(), k);
+        timeline("smoke", std::string(k) + " off: " + e.why);
         if (!guardApp().empty()) remember.push_back({guardApp(), k, SPATIALHUB_LAYER_VERSION, e.why, (long)std::time(nullptr)});
         break;
       }
@@ -2313,6 +2349,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
     anota("[cadena] de presentacion %ux%u %s%s", ci->imageExtent.width, ci->imageExtent.height,
           formato(ci->imageFormat).c_str(), sonda() && !copiable ? " (no se puede copiar)" : "");
   }
+  if (r == VK_SUCCESS && g_timelineSwapchains.fetch_add(1) < kTimelineSwapchains) {   /* (3.0.56) */
+    static const char *kModes[] = {"IMMEDIATE", "MAILBOX", "FIFO", "FIFO_RELAXED"};
+    const int m = (int)c.presentMode;
+    timeline("swapchain", std::to_string(ci->imageExtent.width) + "x" + std::to_string(ci->imageExtent.height) + " " +
+                              (m >= 0 && m < 4 ? kModes[m] : std::to_string(m).c_str()));
+  }
   return r;
 }
 VKAPI_ATTR VkResult VKAPI_CALL GetSwapchainImagesKHR(VkDevice device, VkSwapchainKHR sw, uint32_t *n, VkImage *imgs) {
@@ -2540,6 +2582,9 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
     if (modoUso() != 0) elegirPorUso(d);   /* (v1.18) the depth by use */
     contarReal();   /* (v1.18) for MAKO's frame generation: see the counter, below */
     /* (3.0.24) Smoke measures this frame (feature_guard.h); the synthetic slow path, for its test */
+    g_heartbeat.beat(ahora());   /* (3.0.56) for `spatialhub game`: the picture still moves */
+    for (int f = 0; f < fguard::kCount; f++)
+      if (!d->timelineWorked[f] && d->guard.workedNow(f)) d->timelineWorked[f] = true, timeline("feature", std::string(fguard::key(f)) + " started");
     if (guardActive()) {
       const SlowPath &s = slowPath();
       if (s.feature >= 0 && d->guard.workedNow(s.feature)) slowMs = s.ms;
@@ -2580,6 +2625,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
   if (d->neural) neuralPresent(d, d->presentes);
   if (capturar) return presentarCapturando(d, q, pi);   /* outside g_mx: it waits for the queue */
   const VkResult r = d->present(q, pi);
+  if (r == VK_ERROR_DEVICE_LOST && !d->timelineLost) d->timelineLost = true, timeline("device-lost", "vkQueuePresentKHR");   /* (3.0.56) */
   if (r == VK_ERROR_DEVICE_LOST && guardActive()) guardDeviceLost(d);
   return r;
 }
@@ -3110,6 +3156,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
     anota("[dispositivo] cerrado · numeros pedidos %ld · lanzamientos %ld · con profundidad %ld", d->pedidos,
           d->lanzamientos, d->conProfundidad);
   }
+  timeline("device-closed", "");   /* (3.0.56) a clean shutdown */
   if (!d->aplazados.empty()) d->devWaitIdle(d->dev);
   neuralDestroy(d);       /* (2.6.31) the plugin releases what it made on this device */
   cerrarCompartidas(d);   /* it waits for the card (here, outside g_mx, it can) and releases everything */
@@ -3285,6 +3332,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
     if (std::strstr(ci->ppEnabledExtensionNames[i], "NVX")) ext += std::string(" ") + ci->ppEnabledExtensionNames[i];
   if (neuralWanted()) neuralCreate(d, c2, neuralFeatures, pp.deviceName, pp.vendorID, pp.deviceID);
   guardRecall(d);   /* (3.0.24) what Smoke switched off in this game before */
+  timeline("device", pp.deviceName);   /* (3.0.56) Smoke's timeline */
+  timelineLayers();
   {
     std::lock_guard<std::mutex> g(g_mx);
     g_dev[llave(*device)] = d;

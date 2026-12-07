@@ -535,6 +535,14 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
 
 int cmdAjustes(int argc, char **argv) {
   const std::string rutaPid = ajuste::rutaPanel();
+  /* (3.0.56) --crash ID [--crash-yes]: the service, after the user answered Smoke's question about a game that died. It opens the
+     report's page on that crash even when a panel is open (that one closes; this one goes on) */
+  std::string crashId;
+  bool crashYes = false;
+  for (int i = 0; i < argc; i++) {
+    if (std::strcmp(argv[i], "--crash") == 0 && i + 1 < argc) crashId = argv[i + 1];
+    if (std::strcmp(argv[i], "--crash-yes") == 0) crashYes = true;
+  }
   {
     /* one is already open: it is asked to close (the gear and the icon act as a switch) */
     FILE *f = std::fopen(rutaPid.c_str(), "re");
@@ -544,8 +552,10 @@ int cmdAjustes(int argc, char **argv) {
       std::fclose(f);
     }
     /* (v1.25) unless it is this same process, started again to move to another screen (below) */
-    if (viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo) && ::kill((pid_t)viejo, SIGTERM) == 0)
-      return 0;
+    if (viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo) && ::kill((pid_t)viejo, SIGTERM) == 0) {
+      if (crashId.empty()) return 0;
+      for (int k = 0; k < 40 && ::kill((pid_t)viejo, 0) == 0; k++) ::usleep(50000);   /* it closes; this one opens on the crash */
+    }
   }
   bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
   bool videoEffectsPage = false, gameEffectsPage = false;
@@ -867,6 +877,21 @@ int cmdAjustes(int argc, char **argv) {
     std::printf("[ajustes] section: home\n");
     std::fflush(stdout);
   };
+  /* (3.0.56) the bug report's page (also Smoke's crash on it): back to Ajustes as it was, its list at the section that was in sight, or
+     its tiles */
+  auto reportBack = [&] {
+    std::string notice;
+    bool close = false;
+    prefs::aplicar("informe:volver", 0, 0.0f, true, juegos, &notice, &close);
+    (void)prefs::tomarPestana();
+    if (!st.settingsSection.empty() && !st.settingsHere.empty()) prefs::settingsSection(st.settingsHere);
+    st.corrida = 0.0f;
+    st.desplegado = -1;
+    st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
+    rellenar();
+    std::printf("[ajustes] report: back to %s\n", st.settingsSection.empty() ? "home" : st.settingsSection.c_str());
+    std::fflush(stdout);
+  };
   /* on opening, one look at GitHub (v0.99): that way the Programa tab and the button next to the cross are up to date
      without waiting for the service's look. It is a separate curl; if there is no network connection, nothing happens. */
   if (panelPreferences.read().avisarActualizaciones) prefs::comprobarActualizacion(nullptr);
@@ -928,6 +953,18 @@ int cmdAjustes(int argc, char **argv) {
   /* (v1.18) if the pin's tab does not exist here (one this version does not have, or hidden), the first one */
   if (st.pestana < 0 || (size_t)st.pestana >= st.pestanas.size() || (st.pestana > 0 && st.pestanas[(size_t)st.pestana].empty())) {
     st.pestana = 0;
+    rellenar();
+  }
+  /* (3.0.56) opened on a game Smoke saw die: the report's page with it, and its draft when the user already said yes */
+  if (!crashId.empty()) {
+    std::string aviso;
+    bool cerrarP = false;
+    prefs::aplicar("informe:abrir", 0, 0.0f, false, juegos, &aviso, &cerrarP);
+    prefs::aplicar(std::string("informe:crash:") + (crashYes ? "yes:" : "show:") + crashId, 0, 0.0f, false, juegos, &aviso, &cerrarP);
+    if (const int p = prefs::tomarPestana(); p >= 0) st.pestana = p, st.corrida = 0.0f;
+    st.pie = aviso;
+    std::printf("[ajustes] opened on the crash %s%s\n", crashId.c_str(), crashYes ? " (report prepared)" : "");
+    std::fflush(stdout);
     rellenar();
   }
   if (st.pestana == 0 && st.sin3D) {
@@ -2462,7 +2499,7 @@ int cmdAjustes(int argc, char **argv) {
               }
               break;
             }
-            /* (3.0.30) in Ajustes, the bumpers walk its sections; the hub's tabs are one B away. (3.0.5x) In its one list, to the top of the
+            /* (3.0.30) in Ajustes, the bumpers walk its sections; the hub's tabs are one B away. (3.0.56) In its one list, to the top of the
                one before or after, as its index does */
             if (st.pestana == 3 && h.settingsStep(e.button == pad::RB ? 1 : -1)) {
               std::printf("[mando] ajustes: section %s\n", st.settingsHere.c_str());
@@ -2743,6 +2780,9 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelBack && effectsPage && st.pestana == 5 && st.pageFrom < 0) {
         backToPlayback();
+      } else if (g.tipo == (int)Hud::HitPanelBack && st.pestana == 3 && st.reportPage) {   /* (3.0.56) the report's page: back to Ajustes */
+        reportBack();
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelBack && st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) back to the tiles */
         settingsHome();
         repintar = true;
@@ -3214,6 +3254,9 @@ int cmdAjustes(int argc, char **argv) {
             st.desplegado = -1;
             st.teselaMenu = -1;
             repintar = true;
+          } else if (st.pestana == 3 && st.reportPage) {   /* (3.0.56) the report's page: back to Ajustes */
+            reportBack();
+            repintar = true;
           } else if (st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) Ajustes' list: back to its tiles */
             settingsHome();
             repintar = true;
@@ -3327,9 +3370,9 @@ int cmdAjustes(int argc, char **argv) {
     }
     /* the performance tab refreshes itself, once per second */
     /* (3.0.44) Ajustes: every second only where figures change (the cards in Pantalla y 3D and Offload); its tiles every 5 s */
-    /* (3.0.5x) in its list, while those sections are in sight */
+    /* (3.0.56) in its list, while those sections are in sight */
     const bool liveSettings = st.pestana != 3 || (!st.settingsSection.empty() && (st.settingsHere == "display" || st.settingsHere == "offload"));
-    /* (3.0.5x) answers asked apart came (Complementos' package manager, the cards' figures): in with them */
+    /* (3.0.56) answers asked apart came (Complementos' package manager, the cards' figures): in with them */
     if (prefs::answersCame() && st.pestana == 3 && !st.settingsSection.empty()) {
       rellenar();
       repintar = true;

@@ -251,13 +251,15 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso);
 void cancelarTexto();
 /* the tab requested by the last thing clicked (a cover's gear opens its game's Integraciones), only once; -1 = none */
 int tomarPestana();
+/* (3.0.56) the bug report's page is open in Ajustes (its back returns to the list or the tiles it came from) */
+bool reportOpen();
 /* (3.0.44) «Centrar la postura» (1) or «Calibrar la cabeza» (2) asked for by the last click, once; 0 none. (3.0.56) Only 2 is asked for now */
 int takeHeadCalibration();
 /* the monitor (EDID key, model) and camera (`monitor` or `webcam`) the head is calibrated for here */
 void headCalibrationTarget(std::string *key, std::string *model, std::string *camera);
 /* (3.0.30) Ajustes by sections (settings_sections.h): the one open, by its key («display», «smoothness»…); empty, the home of tiles.
    What `ctl hud` and the tests open; the panel goes through aplicar («ajustes:abrir:KEY», «ajustes:inicio») */
-/* (3.0.5x) answers asked apart came: the package manager's for Complementos' cards, or nvidia-smi's first figures. Fill Ajustes'
+/* (3.0.56) answers asked apart came: the package manager's for Complementos' cards, or nvidia-smi's first figures. Fill Ajustes'
    list again; true once per arrival */
 bool answersCame();
 void settingsSection(const std::string &key);

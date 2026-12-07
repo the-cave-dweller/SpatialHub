@@ -107,7 +107,7 @@ inline Grid layout(float width, float height, int n, float scale = 1.0f) {
 
 }  // namespace settingsgrid
 
-/* (3.0.5x) Ajustes is one list with every section after the other, and the strip outside its edge is its index, as Juegos' letters are
+/* (3.0.56) Ajustes is one list with every section after the other, and the strip outside its edge is its index, as Juegos' letters are
    (Rodolfo: «Esos botones no hacen mucho, ¿puedes implementarlos y con cambios más o menos como el scrollbar de los juegos?», «igual
    muévelos a un lado», «que como la scrollbar puedas deslizar el click»). Each section has an anchor, the scroll that shows it from the
    top; those near the end, which can never reach the top, share the last stretch of the scroll evenly, so each one still has its own
