@@ -3,6 +3,12 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.48 · Un README más visual
+
+- **Los README de GitHub, rehechos con imágenes.** Rodolfo: «remember to actually improve the readme on the git, more visual». Arriba, un escritorio con ventanas a distintas profundidades y los mosaicos de Ajustes delante, con el mapa de profundidad que hace el visor; después, «Lo que tienes» en tarjetas con una imagen y una línea cada una (3D, Weft, renderizado neuronal, Detalle donde miras, comparar modelos, Offload, Ajustes y Complementos, Smoke, calibrar la cabeza, el círculo del mando, complementos y salvapantallas), un gráfico «Medido» con las cifras de este archivo (cada una con su equipo y condiciones), una sección para quien no tiene monitor 3D y la instalación en tablas por distribución.
+- Todo se pinta en la CPU con `tools/readme_visuals.py` (la interfaz con `ctl hud` en un HOME aparte, el escritorio y sus ventanas dibujados): sin escritorio real ni datos personales. Unos 1,1 MB de imágenes nuevas en `docs/img/readme/v3`.
+- Lo largo sale del README: los complementos y «Si vienes de la 2.6.x» pasan a `docs/FUNCIONES.md` y `docs/FEATURES.md`. `docs/RUNTIME-UI.md` añade la regla de que cada versión con cambios visibles lleve imágenes de antes y después o gráficos medidos en sus notas.
+
 ## Versión 3.0.46 · Los gatos también se asoman con una ventana maximizada
 
 - **Gatos a los lados de una ventana maximizada.** Rodolfo: «en ventana maximizada el wallpaper de gatos solo los muestra en el panel, no en los laterales donde también hay ventana». Los gatitos que se asoman lo hacen desde detrás del borde de una ventana, hacia fuera; con una ventana maximizada ese borde es el de la pantalla y no hay un fuera, así que nunca salían y solo quedaban los que caminan por el panel. Ahora, cuando un lado de la ventana es el borde de la pantalla (maximizada o pegada a un lado), el gato se asoma desde fuera de la pantalla hacia dentro, por delante de la ventana, con las patas en el borde; puede haber uno a cada lado. Con un juego o un vídeo a pantalla completa no sale ninguno, como antes. Los esqueletos ya se asomaban desde los bordes de la pantalla y no cambian; pingüinos y roedores no se asoman.

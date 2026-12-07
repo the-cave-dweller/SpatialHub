@@ -264,3 +264,58 @@ Over a game, a small pill gives you the switches without taking the game's focus
 </p>
 
 Also: a panel in 7 languages, settings per game, Steam launch options written for you, and updates from this repository.
+
+## Plugins
+
+<img align="right" src="img/readme/first-run-picker.png" width="400" alt="The first-run plugin picker: the essentials (depth network, Neural Re-Detailer, official DLSS model) and the plugins by group, each with its size and state">
+
+The first time you open the hub on the desktop, a window asks what to install. **The essentials** come first, with
+their size and state: the depth network for 3D (50 MB, ticked), the **Neural Re-Detailer** (from its author's page,
+after you accept their notice) and the official DLSS model, which you provide yourself from your own
+`nvngx_dlssnr.dll`. Below them, the plugins by group: neural rendering, shader effects, upscaling, frame generation,
+and desktop and tools.
+
+- **Ours** say *Built in* or have a **Download** box.
+- **gamescope** (upscaling, HDR and the Steam overlay) is found with its version; if it is missing, **Install** runs
+  your distribution's package manager, which asks for your password, and the exact command is there to copy.
+- **Weft**, SpatialHub's own frame generation, is listed as *Built in*: you already have it.
+- **Other authors'** tools that cannot be downloaded reliably (Neural Forge, lsfg-vk, vkBasalt) are only **detected**,
+  with a link to their developer's page.
+- It works with the controller, downloads everything at once with a progress bar, and **Not now** skips it.
+  Everything stays in **Settings › Plugins**, where any plugin can be switched off or removed.
+- **Updates** (3.0.2, 3.0.8): once a day and when the panel opens, SpatialHub looks for new plugin versions. **Apply
+  automatically** (the default) installs one right away and keeps the previous one for **Go back**; **Ask** offers it with
+  **Update**; **Don't check** never looks. If the Full 3D viewer is using the plugin, SpatialHub closes it, installs the
+  update and opens it again at once, showing **Updating…**; if a game is using it, it is installed when the game closes.
+  Tools from a distribution package (gamescope, MAKO's `mako-render`) get **Update** too: it runs the package manager
+  through pkexec, which asks for your password. Packages from the AUR show the helper's command (`yay -S mako-render`)
+  instead, and a version your distribution does not ship yet is only mentioned.
+
+```bash
+spatialhub plugin list                 # every plugin and its state
+spatialhub plugin enable neural        # or disable, remove
+spatialhub plugin essentials           # the depth network and the models
+spatialhub plugin updates              # look for new versions and list them
+spatialhub plugin update neural        # or --all; `plugin rollback neural` goes back
+```
+
+**Our plugins live in their own repositories:**
+
+| | |
+| --- | --- |
+| [**spatialhub-neural**](https://github.com/the-cave-dweller/spatialhub-neural) | Neural rendering inside the game and in the viewer, with foveation, faces, model comparison and our own DLSS model extractor. |
+| [**spatialhub-plugins**](https://github.com/the-cave-dweller/spatialhub-plugins) | The plugin interface (`include/spatialhub/plugin.h`), an example plugin, and the **Backgrounds** plugin with the screen saver scenes. |
+
+<br clear="right">
+
+## Upgrading from 2.6.x
+
+- Your settings, effects, ReShade folders, downloaded scenes and launch options stay as they are. The hidden
+  `odysseyvk` link is still in 3.0, so old Steam, Heroic, Lutris and Faugus lines keep starting games, and the service
+  rewrites them to `spatialhub game`.
+- The 2.6.29 updater installs only the main package, so the Qt workshop goes missing. If you used it, Settings opens
+  with «The workshop is now a separate package» and an **Install** button (your package manager asks for the
+  password), or run `spatialhub plugin install-workshop`. From 3.0 on, the updater brings it along when you have it.
+- The plugin picker opens once on the first start; **Not now** closes it for good.
+- An installed SpatialHub Neural 0.2.0 keeps working in games; update it to 0.5.2 for the viewer pass, faces,
+  comparing models and the DLL from Downloads.
