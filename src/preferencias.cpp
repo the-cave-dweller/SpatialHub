@@ -8860,15 +8860,15 @@ struct OffloadView {
   std::string displayPci, drawingPci;   /* the card this monitor hangs from, and the one the games are drawn on */
   offload::Choice choice;               /* what is kept for this monitor */
   offload::Plan plan;                   /* what comes of it */
-  offload::Layout layout;               /* (3.0.26) the cards' roles: output, render and the other one */
-  offload::Load load;                   /* (3.0.26) what the figures are worked out for */
+  offload::Layout layout;               /* (3.0.28) the cards' roles: output, render and the other one */
+  offload::Load load;                   /* (3.0.28) what the figures are worked out for */
   bool second = false;                  /* there is a card opposite to the monitor's */
   bool beamApplies = false;             /* ShaderBeam is for this kind of screen */
   int width = 0, height = 0;            /* the monitor's own resolution, for the figures */
   std::string liveWeft, liveViewer;     /* what the viewer on this monitor says it is doing now, if one is open */
-  std::string liveCompose;              /* (3.0.26) Weft whole on the other card, as the viewer says it goes */
+  std::string liveCompose;              /* (3.0.28) Weft whole on the other card, as the viewer says it goes */
 };
-/* (3.0.26) how busy each card is (NVML; amdgpu through monitor::leer), for Automatic: read again every 5 s */
+/* (3.0.28) how busy each card is (NVML; amdgpu through monitor::leer), for Automatic: read again every 5 s */
 static void offloadBusy(std::vector<offload::Card> &cards) {
   static std::vector<monitor::Tarjeta> seen;
   static std::time_t read = 0;
@@ -8950,7 +8950,7 @@ static OffloadView offloadView(const std::string &connector, const std::string &
   return o;
 }
 
-/* (3.0.26) Ajustes › Offload, a row per stage (offload.h). Each choice is named by the card's role with the card in brackets, so
+/* (3.0.28) Ajustes › Offload, a row per stage (offload.h). Each choice is named by the card's role with the card in brackets, so
    that it means the same whichever card the monitor hangs from */
 static std::string offloadRole(const offload::Layout &l, offload::Where w) {
   if (w == offload::kOther)
@@ -11508,7 +11508,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
         }
         pon(tr, "offload_render");
       }
-      /* (3.0.26) the layout, and what crosses with what is chosen now */
+      /* (3.0.28) the layout, and what crosses with what is chosen now */
       if (o.second && display) {
         const offload::Layout &l = o.layout;
         Hud::ItemPanel lay;
@@ -11528,7 +11528,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
                                 {std::to_string(o.load.w), std::to_string(o.load.h), conDecimal(o.load.hz, 0), conDecimal(o.load.fps, 0), std::to_string(o.load.mult)});
         pon(now, "");
       }
-      /* (3.0.26) every stage, on the output card or the other one */
+      /* (3.0.28) every stage, on the output card or the other one */
       if (o.second || o.choice.any(offload::kOther)) {
         const optconflict::State cs = offloadConflicts(o);
         for (int k = 0; k < offload::kStages; k++) {
@@ -13035,7 +13035,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   }
   /* (2.6.20) the Offload section (offload.h). The two switches are this monitor's and live in ~/.config/spatialhub/offload;
      the card to draw on is everybody's `tarjeta_render` of integraciones.conf, with the games' other launch settings */
-  /* (3.0.26) every stage of the viewer, on the output card or the other one (offload.h); the FG page's switch is Weft's analysis */
+  /* (3.0.28) every stage of the viewer, on the output card or the other one (offload.h); the FG page's switch is Weft's analysis */
   if (id == "offload_weft" || id.rfind("offload_stage_", 0) == 0) {
     const std::string key = keyOfScreen(g_pantallaElegida);
     const OffloadView o = offloadView(conectorDePantalla(g_pantallaElegida), key);

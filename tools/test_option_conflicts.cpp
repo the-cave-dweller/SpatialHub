@@ -156,7 +156,7 @@ int main() {
     check(resolve(s).empty(), "a clean file has no clashes");
   }
 
-  // (3.0.26) Ajustes › Offload
+  // (3.0.28) Ajustes › Offload
   for (Opt o : {kOffViewer, kOffAnalysis, kOffCompose, kOffEffects, kOffBeam})
     check(blocked(State(), o, kSecondCard) && check(with({kSecondCard, kOffViewer}), o).allowed,
           std::string(nameOf(o)) + " needs a second card, and only that (with the viewer there)");

@@ -99,7 +99,7 @@ int main() {
           "the game drawn on the other card: Automatic leaves everything on the output card");
     const Plan unknown = plan(two, "", "", both, beamOn);
     check(!unknown.second && unknown.viewerPci.empty(), "the monitor's card not known: nothing is moved");
-    /* (3.0.26) ShaderBeam chosen there while it is off moves nothing; the viewer's own row does */
+    /* (3.0.28) ShaderBeam chosen there while it is off moves nothing; the viewer's own row does */
     check(!plan(two, big.pci, big.pci, beamThere, Load{}).viewerMoves, "ShaderBeam chosen there but off: the viewer stays");
     check(plan(two, big.pci, big.pci, Choice().set(kViewer, kOther), Load{}).viewerMoves, "«Visor completo» moves it without ShaderBeam");
     const Plan whole = plan(two, big.pci, big.pci, Choice().set(kCompose, kOther), Load{});
@@ -107,7 +107,7 @@ int main() {
           "Weft whole on the 5080 carries its analysis with it");
   }
 
-  /* ---- (3.0.26) the roles and Automatic ---- */
+  /* ---- (3.0.28) the roles and Automatic ---- */
   {
     const Layout same = layoutOf(two, big.pci, big.pci), split = layoutOf(two, big.pci, small.pci);
     check(same.known && same.second && !same.split && same.output.pci == big.pci && same.other.pci == small.pci, "monitor on the render card: the other is the 5080");
@@ -175,7 +175,7 @@ int main() {
           "x2 at 60 sends back the 60 generated ones; without Weft, none");
   }
 
-  /* ---- (3.0.26) which generated frames come back: one per refresh at most ---- */
+  /* ---- (3.0.28) which generated frames come back: one per refresh at most ---- */
   {
     const double r = 1.0 / 165.0;
     /* 60 real frames, x4: a slot every 4.17 ms, the real one at 12.5 ms. A 6.06 ms refresh takes one of each two */
@@ -237,7 +237,7 @@ int main() {
     all.set(kViewer, kOutput).set(kAnalysis, kOther).set(kCompose, kOther).set(kEffects, kOutput).set(kBeam, kAuto), all.neural = "second";
     check(tell("SAM-7861-305a4634", all) && of("SAM-7861-305a4634") == all, "every row and the neural one, back as written");
     std::ofstream(path(), std::ios::app) << "OLD-0001-00000001 beam=si weft=no\nOLD-0002-00000002 beam=no weft=si neural=roundtrip\n";
-    check(of("OLD-0001-00000001")[kBeam] == kOther && of("OLD-0001-00000001")[kAnalysis] == kAuto, "a line of before 3.0.26: beam=si is ShaderBeam on the other card");
+    check(of("OLD-0001-00000001")[kBeam] == kOther && of("OLD-0001-00000001")[kAnalysis] == kAuto, "a line of before 3.0.28: beam=si is ShaderBeam on the other card");
     check(of("OLD-0002-00000002")[kAnalysis] == kOther && of("OLD-0002-00000002").neural == "roundtrip", "and weft=si its analysis there");
   }
 

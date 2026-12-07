@@ -10,7 +10,7 @@
    Since 2.6.12 the game is always sent to the card that shows it, so the first two are normally the same card and the
    opposite one is the card with nothing to do. Without one there is nothing to choose, and nothing is shown.
 
-   (3.0.26: each stage has a row of its own now, see «every stage, on either card» below; what follows is how the two first
+   (3.0.28: each stage has a row of its own now, see «every stage, on either card» below; what follows is how the two first
    options came to be.) The two options, each kept for its monitor (pantallas::keyOf) in ~/.config/spatialhub/offload, both off as they came:
 
      weft   Weft's ANALYSIS on the opposite card (weft_remote.h). The display card makes the newest frame's luminance at the
@@ -71,7 +71,7 @@ struct Card {
   int width = 0;          /* the lanes negotiated (current_link_width, at most the slot's); 0 = not known */
   double nowGts = 0.0;    /* current_link_speed as read now, in GT/s (it drops at rest); 0 = not read */
   bool dedicated = true;  /* not the processor's */
-  int busy = -1;          /* (3.0.26) how busy it is now, in %, where the driver says it (NVML, amdgpu); -1 = not known */
+  int busy = -1;          /* (3.0.28) how busy it is now, in %, where the driver says it (NVML, amdgpu); -1 = not known */
 };
 
 /* ---- the link ---- */
@@ -196,7 +196,7 @@ inline std::string drawingCard(const std::vector<Card> &cards, const std::string
   return displayPci;
 }
 
-/* ---- (3.0.26) every stage, on either card ----
+/* ---- (3.0.28) every stage, on either card ----
    Rodolfo, 7 Dec 2026: «debe haber una opción para la otra tarjeta por si conectamos el monitor a la misma, en todo offload»,
    and then «o sea, si esta es render card y la otra tiene el output» and «así no regresa los frames». Each stage of the viewer
    has its own row, and each row three choices, named by the card's ROLE so that they mean the same whichever card the monitor
@@ -208,7 +208,7 @@ inline std::string drawingCard(const std::vector<Card> &cards, const std::string
               RTX 4090, the RTX 5080 idle).
    The stages:
      viewer    the viewer's whole Vulkan device (the weave, ShaderBeam, the effects and Weft whole with it). On the other card,
-               each real frame crosses there and each finished picture crosses back once per REFRESH. Before 3.0.26 only
+               each real frame crosses there and each finished picture crosses back once per REFRESH. Before 3.0.28 only
                ShaderBeam's switch moved it; now it is a row of its own;
      analysis  Weft's analysis (weft_remote.h): luminance out, flow back, once per real frame;
      compose   Weft whole (weft_compose.h): the real frame goes, the analysis and the generated frames are made there, and only
@@ -234,7 +234,7 @@ inline const char *stageWord(int s) {
   return s >= 0 && s < kStages ? k[s] : "?";
 }
 inline const char *whereWord(Where w) { return w == kOutput ? "output" : w == kOther ? "other" : "auto"; }
-/* «si» and «no» are the words of before 3.0.26 (weft=si, beam=si): on the other card, or as it comes */
+/* «si» and «no» are the words of before 3.0.28 (weft=si, beam=si): on the other card, or as it comes */
 inline Where whereOf(const std::string &v) {
   if (v == "other" || v == "si") return kOther;
   if (v == "output") return kOutput;
@@ -278,7 +278,7 @@ inline std::map<std::string, Choice> told() {
       if (eq == std::string::npos) continue;
       const std::string k = word.substr(0, eq), v = word.substr(eq + 1);
       if (k == "neural") c.neural = v;
-      else if (k == "weft") c.at[kAnalysis] = whereOf(v);   /* before 3.0.26: Weft's analysis */
+      else if (k == "weft") c.at[kAnalysis] = whereOf(v);   /* before 3.0.28: Weft's analysis */
       else
         for (int s = 0; s < kStages; s++)
           if (k == stageWord(s)) c.at[s] = whereOf(v);
@@ -517,7 +517,7 @@ inline Traffic rowTraffic(const Layout &l, Stage s, const Load &load) {
 /* the arrangement with nothing on the other card: in a split layout, the one-way crossing that is there anyway */
 inline Traffic baseTraffic(const Layout &l, const Load &load) { return trafficOf(l, Decision{}, load); }
 
-/* (3.0.26) Which generated frames of a batch will be SHOWN, so that Weft whole on the other card composes and carries back only
+/* (3.0.28) Which generated frames of a batch will be SHOWN, so that Weft whole on the other card composes and carries back only
    those. `dues`: when each slot of the batch is due (fgpacing::plan: the generated ones, then the real one that closes it).
    The first generated one is shown at once; after it, the next one due at least 85 % of a refresh later, and so on: at most
    one per refresh (FIFO with x3 at 60 on 165 Hz shows both of its, 5.6 ms apart: MEASURED, with 95 % only one came back). Where the refreshes fall is not known here, so this is what Mailbox shows on average (the newest of each
@@ -537,7 +537,7 @@ struct Plan {
   bool already = false;       /* the games are drawn on the other card: the viewer is on the output one, as it is */
   bool viewerMoves = false;   /* the viewer opens its device on the other card (looked at when the viewer starts) */
   bool weftRemote = false;    /* Weft's analysis there, through a second device of the viewer's */
-  bool weftCompose = false;   /* (3.0.26) Weft whole there: the generated frames come back */
+  bool weftCompose = false;   /* (3.0.28) Weft whole there: the generated frames come back */
   /* something goes there and a link on its way is x4 or narrower: `slow` is the card with that link */
   bool warn = false;
   Card slow;

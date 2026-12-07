@@ -66,7 +66,7 @@ public:
   bool hdrMetadata() const { return hdrMetadata_; }
   VkQueue queue() const { return queue_; }
   uint32_t queueFamily() const { return qFamily_; }
-  /* (3.0.26) a queue that only copies (the card's copy engines), and its family: VK_NULL_HANDLE and UINT32_MAX without one */
+  /* (3.0.28) a queue that only copies (the card's copy engines), and its family: VK_NULL_HANDLE and UINT32_MAX without one */
   VkQueue copyQueue() const { return copyQueue_; }
   uint32_t copyFamily() const { return copyFamily_; }
   const std::string &deviceName() const { return devName_; }

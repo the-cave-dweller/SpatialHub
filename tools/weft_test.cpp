@@ -65,6 +65,10 @@
      weft_test mailbox
          (2.7.21) no card: the pictures presented a second in Mailbox (fgpacing::mailboxMay), real frames x N past the
          refresh, against 2.7.5's one per refresh
+     weft_test smooth
+         (3.0.22) no card: bars panning at constant speed, presented in FIFO (filled), just in time, the old Mailbox and
+         Mailbox locked to the refresh (fgpacing::locked, LockWatch), against a compositor that latches before each refresh:
+         the step's deviation in px, judder, pictures a second and delay, the worst of eight phases
    OUTDIR gets a, b, truth, own and blend of the saved frames (.rgba and .png) and flow.png, the flow Weft measured (the
    colour is the direction, its strength the speed).
    CARD=name picks the card (a part of its name; by default the first discrete one). WEFT_ROWS, WEFT_LEVEL, WEFT_POLISH,
@@ -1238,7 +1242,7 @@ int share() {
   return 0;
 }
 
-/* (3.0.26) `compose W H HZ FPS MULT [mailbox|fifo] [SECONDS]`: Weft WHOLE on another card (weft_compose.h), as FgVideo drives it.
+/* (3.0.28) `compose W H HZ FPS MULT [mailbox|fifo] [SECONDS]`: Weft WHOLE on another card (weft_compose.h), as FgVideo drives it.
    CARD=name is the viewer's card (the display card), CARD2=name the other one. Three things:
      - the picture: x2 at 30 fps, every generated frame made there against the one made here (the same Weft: the same bytes);
      - a stand-in for the game: Weft's own analysis and six generated frames at W x H, in a loop on a device of its own on the
@@ -2936,6 +2940,267 @@ static bool load(const char *path, Trace &t) {
 }
 }  // namespace adaptivetest
 
+/* ---- (3.0.22) how smooth a pan looks, per way of presenting: bars panning at constant speed ----
+   Rodolfo: «en Mailbox se siente menos fluidez al mover cámara en NINJA GAIDEN que en FIFO», «en las columnas». No card: a
+   game's real frames reach the viewer (`fps`, `jitter` of uneven pacing), each one's content being its moment (the scene's
+   camera pans at a constant speed, so a picture's moment IS where its columns stand). The viewer's loop takes them, plans
+   and presents as vkview.cpp does in each way, a present costing `cost` (± 0.3 ms) before it lands; the screen latches the
+   newest landed picture `latch` before each refresh and shows it at the refresh (Mailbox), or the next one in the queue
+   (FIFO, two deep). Measured over the refreshes: the bars' displacement from one refresh to the next (px, at `speed` px/s;
+   its standard deviation is the unevenness Rodolfo sees on the columns), the root mean square of how far each step is from
+   one refresh (judder, 0 = even, as weft_test adaptive), the share of steps more than a quarter off, the pictures presented
+   a second and the mean delay from a picture's moment to the refresh that shows it. Each Mailbox row is the worst of eight
+   phases of the screen against the loop's clock. */
+namespace smoothtest {
+enum class Way { Fifo, Jit, Mailbox, Locked };
+struct Run {
+  double sd = 0.0, judder = 0.0, off = 0.0, presented = 0.0, delay = 0.0;
+  long moves = 0;   /* the locked grid moved off the latch (LockWatch) */
+};
+static Run run(Way way, double fps, double jitter, int mult, double hz, double phase, double latch = 0.002, double cost = 0.002, double seconds = 20.0,
+               double speed = 1500.0, double takeCost = 0.0) {
+  Run r;
+  const double T = 1.0 / hz;
+  (void)0;
+  uint32_t s = 12345u + (uint32_t)(fps * 10) + (uint32_t)mult * 7u + (uint32_t)(phase * 1e6);
+  auto rnd = [&] { return (double)((s = s * 1664525u + 1013904223u) >> 8) / 16777216.0; };
+  std::vector<double> arr;
+  for (double t = 0.05; t < seconds + 1.0; t += (1.0 / fps) * (1.0 + jitter * (2.0 * rnd() - 1.0))) arr.push_back(t);
+  /* the screen: latch k at k T + phase − latch, shown at k T + phase */
+  struct Landed {
+    double first, second;
+    uint64_t id;
+  };
+  std::vector<Landed> landed;                      /* (lands at, content, present number) */
+  std::vector<std::pair<double, uint64_t>> doneAt; /* VK_KHR_present_wait: everything up to this number is done at this moment */
+  fgpacing::LockWatch watch;
+  uint64_t ids = 0, polled = 0;
+  double lastPoll = -1.0;
+  std::vector<double> shown;                       /* content per refresh */
+  std::vector<double> shownAt;
+  fgpacing::Cadence cad;
+  cad.smooth = false;   /* locked: each batch on the source's beat (FgVideo), set below once it locks */
+  fgpacing::Filler filler;
+  std::vector<double> taken;   /* content of the frames taken, in order (the Filler's places) */
+  std::vector<fgpacing::Slot> plan;
+  double A = -1.0, B = -1.0, PA = -1.0, PB = -1.0, interval = 1.0 / fps, drawn = -1.0, lastContent = -1.0;
+  size_t next = 0;
+  int per = 0;
+  long presents = 0;
+  double t = 0.0;
+  long k = 1;   /* next refresh */
+  auto refreshAt = [&](long i) { return (double)i * T + phase; };
+  /* FIFO's queue: pictures waiting, shown one per refresh */
+  std::vector<double> fifo;
+  double fifoBusyUntil = 0.0;
+  auto takeNew = [&](double now) {
+    double got = -1.0;
+    while (next < arr.size() && arr[next] <= now) got = arr[next++];
+    if (got < 0.0) return false;
+    if (way == Way::Fifo || way == Way::Jit) {
+      filler.arrived(now), taken.push_back(got);
+      return true;
+    }
+    cad.smooth = per > 0;
+    const double start = cad.taken(now);
+    interval = cad.interval(interval);
+    PA = A, PB = B, A = B, B = got;
+    if (A < 0.0) return true;
+    if (way == Way::Locked) per = fgpacing::lockedClasses(1.0 / interval, mult, hz, per, (cost + 0.0003 + takeCost) * 1000.0);   /* the slow turns (vkview.cpp: 90th percentile) */
+    if (way == Way::Locked && per > 0) {
+      std::vector<fgpacing::Slot> fresh = fgpacing::locked(start, interval, mult, T / per, watch.offset() * T / per, per, watch.keep());
+      plan = fgpacing::carry(plan, now, fgpacing::lockedStart(fresh, start), fresh);
+    }
+    else plan = fgpacing::plan(start, interval, mult - 1);
+    return true;
+  };
+  auto contentOf = [&](const fgpacing::Slot &slot) {
+    if (slot.before) return slot.at >= 0.0f ? PA + (double)slot.at * (PB - PA) : PB;
+    if (slot.at >= 0.0f) return A + (double)slot.at * (B - A);
+    return slot.frame < 0 ? B : A + (double)(slot.frame + 1) / (double)mult * (B - A);
+  };
+  auto latchUpTo = [&](double until) {
+    while (refreshAt(k) - latch <= until) {
+      const double L = refreshAt(k) - latch;
+      double c = shown.empty() ? -1.0 : shown.back();
+      if (way == Way::Fifo || way == Way::Jit) {
+        if (!fifo.empty() && fifo.front() >= 0.0) {
+          /* the front of the queue, if it landed by the latch */
+          c = fifo.front(), fifo.erase(fifo.begin());
+        }
+      } else {
+        uint64_t id = 0;
+        for (const auto &l : landed)
+          if (l.first <= L) c = l.second, id = l.id;
+        while (landed.size() > 1 && landed[1].first <= L) landed.erase(landed.begin());
+        if (id) doneAt.push_back({refreshAt(k) + T, id});   /* the compositor says so a refresh after it shows it */
+      }
+      shown.push_back(c), shownAt.push_back(refreshAt(k));
+      k++;
+    }
+  };
+  auto fillContent = [&](const fgpacing::Filler::Turn &tr) {
+    const long i = (long)std::floor(tr.place);
+    const double f = tr.place - (double)i;
+    if (i >= 0 && (size_t)(i + 1) < taken.size()) return taken[(size_t)i] + f * (taken[(size_t)i + 1] - taken[(size_t)i]);
+    if (i >= 0 && (size_t)i < taken.size()) return taken[(size_t)i];
+    return -1.0;
+  };
+  if (way == Way::Fifo || way == Way::Jit) {
+    /* FIFO: a turn when the queue has room (two deep), right after a refresh frees it; just in time: one turn per refresh,
+       starting so that its work lands a margin before the latch */
+    for (long i = 1; refreshAt(i) < seconds; i++) {
+      const double now = way == Way::Jit ? refreshAt(i) - latch - cost - 0.0008 - 0.0003 : std::max(refreshAt(i - 1) - latch + 1e-5, fifoBusyUntil);
+      if (now < 0.0) continue;
+      latchUpTo(now);
+      takeNew(now);
+      if (filler.fills(hz)) {
+        const fgpacing::Filler::Turn tr = filler.turn(now, hz, 1);
+        if (tr.fresh) {
+          const double c = fillContent(tr);
+          const double lands = now + cost + 0.0003 * (2.0 * rnd() - 1.0);
+          latchUpTo(lands);
+          if (c >= 0.0) {
+            fifo.push_back(c), presents++;
+            /* the queue holds two: the next turn waits for the latch that takes the older one */
+            while (fifo.size() > 2) latchUpTo(refreshAt(k) - latch + 1e-6);
+          }
+          fifoBusyUntil = lands;
+        }
+      }
+    }
+    latchUpTo(seconds);
+  } else {
+    while (t < seconds) {
+      latchUpTo(t);
+      if (way == Way::Locked) {   /* the look at the swapchain each turn (vkview.cpp) */
+        uint64_t upTo = polled;
+        for (const auto &d : doneAt)
+          if (d.first <= t) upTo = std::max(upTo, d.second);
+        if (upTo > polled) watch.done(upTo, lastPoll >= 0.0 ? t - lastPoll : 0.0, T, per), polled = upTo;
+        lastPoll = t;
+      }
+      if (takeNew(t) && takeCost > 0.0) t += takeCost;   /* the turn that takes a real frame does more (capture, Weft's batch) */
+      double nap = 0.0015;
+      if (!plan.empty()) {
+        const fgpacing::Slot &slot = plan[fgpacing::slotAt(plan, t)];
+        const double c = contentOf(slot);
+        const bool changed = c != lastContent;
+        if (changed && fgpacing::mailboxMay(t, drawn, hz, true)) {
+          const double lands = t + cost + 0.0003 * (2.0 * rnd() - 1.0);
+          landed.push_back({lands, c, ++ids}), presents++;
+          watch.presented(ids, way == Way::Locked && slot.at >= 0.0f ? slot.point : -1);
+          lastContent = c, drawn = t;
+          latchUpTo(lands);
+          t = lands;
+          continue;
+        }
+      }
+      if (!plan.empty()) {
+        const double due = fgpacing::nextDue(plan, t);
+        if (due > t) nap = std::max(0.0001, std::min(0.0015, due - t));
+      }
+      /* the loop wakes a little late, as a sleep does */
+      t += nap + 0.00005 * rnd();
+    }
+  }
+  /* the measures, after two seconds */
+  double sum = 0.0, sq = 0.0, jud = 0.0, del = 0.0;
+  long n = 0, off = 0;
+  for (size_t i = 1; i < shown.size(); i++) {
+    if (shownAt[i] < 2.0 || shown[i] < 0.0 || shown[i - 1] < 0.0) continue;
+    const double step = shown[i] - shown[i - 1];
+    const double px = step * speed;
+    sum += px, sq += px * px, n++;
+    const double e = (step - T) / T;
+    jud += e * e, off += std::fabs(e) > 0.25 ? 1 : 0;
+    del += shownAt[i] - shown[i];
+  }
+  if (n > 1) {
+    const double mean = sum / (double)n;
+    r.sd = std::sqrt(std::max(0.0, sq / (double)n - mean * mean));
+    r.judder = std::sqrt(jud / (double)n), r.off = (double)off / (double)n, r.delay = del / (double)n;
+  }
+  r.presented = (double)presents / seconds;
+  r.moves = watch.moves;
+  if (std::getenv("SMOOTH_WATCH") && way == Way::Locked)
+    std::printf("    watch: classes %d keep %d known %d moves %ld offset %.3f shares %.2f %.2f %.2f\n", per, watch.keep(), watch.known(), watch.moves, watch.offset(),
+                watch.share(0), watch.share(1), watch.share(2));
+  return r;
+}
+}  // namespace smoothtest
+
+int smooth() {
+  using namespace smoothtest;
+  const double hz = 165.0;
+  bool bad = false;
+  std::printf("Bars panning at 1500 px/s (%.2f px a refresh) on %.0f Hz; the screen latches 2 ms before each refresh; a present costs 2 ms\n", 1500.0 / hz, hz);
+  std::printf("%-18s | %-16s | %7s | %6s | %6s | %8s | %8s\n", "source", "way", "sd px", "judder", "off", "pict/s", "delay ms");
+  for (double jitter : {0.02, 0.10})
+    for (double fps : {60.0, 72.0, 45.0})
+      for (int mult : {2, 3, 4, 6}) {
+        const char *names[] = {"FIFO (filled)", "just in time", "Mailbox (old)", "Mailbox locked"};
+        Run worst[4];
+        for (int w = 0; w < 4; w++)
+          for (int p = 0; p < 8; p++) {
+            const Run x = run((Way)w, fps, jitter, mult, hz, (p + 0.37) / 8.0 / hz);
+            if (p == 0 || x.sd > worst[w].sd) worst[w] = x;
+            if (std::getenv("SMOOTH_PHASES")) std::printf("  phase %d way %d: sd %.2f judder %.3f pict %.1f delay %.1f moves %ld\n", p, w, x.sd, x.judder, x.presented, x.delay * 1000.0, x.moves);
+          }
+        /* where real x N is over the refresh, the locked Mailbox must be as even as filling and keep under its delay */
+        const bool over = fps * mult >= 1.03 * hz;
+        for (int w = 0; w < 4; w++) {
+          const Run &x = worst[w];
+          bool failed = false;
+          if (w == 3 && over)
+            failed = x.judder > std::max(worst[0].judder, worst[1].judder) + 0.08 || x.judder > 0.6 * worst[2].judder || x.delay > worst[1].delay ||
+                     x.presented < 0.97 * std::min(std::min(worst[2].presented, fps * mult), hz * std::floor(1.0 / hz / 0.0023));
+          bad = bad || failed;
+          char src[32];
+          std::snprintf(src, sizeof src, "%2.0f fps ±%2.0f%% x%d", fps, jitter * 100.0, mult);
+          std::printf("%-18s | %-16s | %7.2f | %6.3f | %5.1f%% | %8.1f | %8.1f%s\n", w == 0 ? src : "", names[w], x.sd, x.judder, x.off * 100.0, x.presented,
+                      x.delay * 1000.0, failed ? "  FAILED" : "");
+        }
+      }
+  /* NINJA GAIDEN 2 as MEASURED live (7 Dec 2026): 44 real frames, uneven; a present 3.3 ms and some 3 ms more in the turn that
+     takes a real frame, then a heavier loop. SMOOTH_LIVE="fps jitter present_ms take_ms" runs another */
+  std::printf("\nA slow loop (x6, worst of eight phases)       | FIFO     | just in time | old Mailbox | locked: judder, pict/s, delay\n");
+  std::vector<std::array<double, 4>> slow = {{44, 0.1, 3.3, 3.0}, {44, 0.1, 4.5, 4.0}, {60, 0.02, 2.5, 3.0}};
+  if (const char *e = std::getenv("SMOOTH_LIVE")) {
+    std::array<double, 4> c{};
+    if (std::sscanf(e, "%lf %lf %lf %lf", &c[0], &c[1], &c[2], &c[3]) == 4) slow = {c};
+  }
+  for (const auto &c : slow) {
+    Run worst[4];
+    for (int w = 0; w < 4; w++)
+      for (int p = 0; p < 8; p++) {
+        const Run x = run((Way)w, c[0], c[1], 6, hz, (p + 0.37) / 8.0 / hz, 0.002, c[2] / 1000.0, 20.0, 1500.0, c[3] / 1000.0);
+        if (p == 0 || x.judder > worst[w].judder) worst[w] = x;
+      }
+    const bool failed = worst[3].judder > 0.7 * worst[2].judder;
+    bad = bad || failed;
+    std::printf("%2.0f fps ±%2.0f%%, a present %.1f ms (+%.1f taking) | %6.3f   | %6.3f       | %6.3f      | %6.3f, %5.1f, %5.1f ms%s\n", c[0], c[1] * 100.0, c[2], c[3],
+                worst[0].judder, worst[1].judder, worst[2].judder, worst[3].judder, worst[3].presented, worst[3].delay * 1000.0, failed ? "  FAILED" : "");
+  }
+  /* where the compositor latches and what a present costs are not known: NINJA GAIDEN 2's case under other ones */
+  std::printf("\n60 fps ±2%% x6, other screens and loops (worst of eight phases) | old Mailbox: judder, delay | locked: judder, delay, pict/s\n");
+  for (double latch : {0.0005, 0.002, 0.004})
+    for (double cost : {0.0008, 0.002, 0.0035}) {
+      Run o, l;
+      for (int p = 0; p < 8; p++) {
+        const Run a = run(Way::Mailbox, 60.0, 0.02, 6, hz, (p + 0.37) / 8.0 / hz, latch, cost), b = run(Way::Locked, 60.0, 0.02, 6, hz, (p + 0.37) / 8.0 / hz, latch, cost);
+        if (p == 0 || a.judder > o.judder) o = a;
+        if (p == 0 || b.judder > l.judder) l = b;
+      }
+      const bool failed = l.judder > 0.6 * o.judder || l.presented < 0.97 * std::min(o.presented, hz * std::max(1.0, std::floor(1.0 / hz / (cost + 0.0003))));
+      bad = bad || failed;
+      std::printf("latch %.1f ms before, a present %.1f ms   | %6.3f, %5.1f ms | %6.3f, %5.1f ms, %5.1f%s\n", latch * 1000.0, cost * 1000.0, o.judder, o.delay * 1000.0,
+                  l.judder, l.delay * 1000.0, l.presented, failed ? "  FAILED" : "");
+    }
+  std::printf(bad ? "smooth: FAILED\n" : "smooth: ok (Mailbox locked to the refresh as even as filling, with less delay than just in time)\n");
+  return bad ? 1 : 0;
+}
+
 int adaptive(const char *traceFile) {
   using namespace adaptivetest;
   const double seconds = 20.0;
@@ -3098,6 +3363,7 @@ int main(int argc, char **argv) {
   if (mode == "pacing") return pacing();
   if (mode == "cadence") return cadence();
   if (mode == "mailbox") return mailbox();
+  if (mode == "smooth") return smooth();
   if (mode == "launch") return launch();
   if (mode == "route") return route();
   if (mode == "adaptive") return adaptive(argc > 2 ? argv[2] : nullptr);
