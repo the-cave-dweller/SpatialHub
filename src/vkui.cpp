@@ -7064,9 +7064,23 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (carousel && live) {
           const float yTo = panelCuerpo_.y + (index ? games::stripY(0, n, panelCuerpo_.h, most) + step * std::max(0.0f, settingsAt_)
                                                     : games::stripY(here, n, panelCuerpo_.h));
-          const float yl = index ? yTo : anima(clv(78), yTo, 0.060f, 400.0f), d = 34.0f * std::max(0.8f, fit);
-          mask9({x - 0.5f * d, yl - 0.5f * d, d, d}, 0, 0.5f * d, accent[0], accent[1], accent[2], 0.30f * seen);
-          mask9({x - 0.5f * d - 3.0f, yl - 0.5f * d - 3.0f, d + 6.0f, d + 6.0f}, 2, 0.5f * d + 3.0f, accent[0], accent[1], accent[2], 0.55f * seen);
+          const float yl = index ? yTo : anima(clv(78), yTo, 0.060f, 400.0f);
+          float xl = x, d = 34.0f * std::max(0.8f, fit);
+          if (index) {
+            /* (3.0.5x) the light sits on the icon it marks, where that icon is drawn: pushed out by the wave around the pointer and as
+               large as it is; between two sections, between their two icons. Rodolfo: «que el círculo siga su icono de sección» */
+            const float place = std::max(0.0f, settingsAt_);
+            const int k0 = std::min(n - 1, (int)std::floor(place)), k1 = std::min(n - 1, k0 + 1);
+            const float f = place - (float)k0;
+            auto drawnX = [&](int k) { return x + out * w * games::wave(panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h, most) - my_); };
+            auto drawnD = [&](int k) {
+              const float near = w * games::wave(panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h, most) - my_);
+              return (16.0f + 4.0f * (k == here ? 1.0f : 0.0f) + 6.0f * near) * fit + 4.0f + 10.0f;   /* the icon, and a ring around it */
+            };
+            xl = mezcla(drawnX(k0), drawnX(k1), f), d = mezcla(drawnD(k0), drawnD(k1), f);
+          }
+          mask9({xl - 0.5f * d, yl - 0.5f * d, d, d}, 0, 0.5f * d, accent[0], accent[1], accent[2], 0.30f * seen);
+          mask9({xl - 0.5f * d - 3.0f, yl - 0.5f * d - 3.0f, d + 6.0f, d + 6.0f}, 2, 0.5f * d + 3.0f, accent[0], accent[1], accent[2], 0.55f * seen);
         }
         for (int k = 0; k < n; k++) {
           const float y = panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h, most), near = w * games::wave(y - my_);
