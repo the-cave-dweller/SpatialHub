@@ -1950,6 +1950,67 @@ static std::string headCameraName(const std::string &driver) {
   return !rest.empty() && first.compare(0, rest.size(), rest) == 0 ? first : driver;
 }
 
+/* (3.0.5x) nvidia-smi on a thread of its own: once a second while Ajustes keeps asking (it stops 3 s after the last ask), and the panel
+   reads the last answer at once. Each card: name, use %, memory used and total (MiB), temperature. `ready`: it has answered once */
+struct NvidiaCards {
+  std::mutex m;
+  std::vector<std::vector<std::string>> cards;
+  bool ready = false, came = false, running = false;
+  double asked = 0.0;
+};
+NvidiaCards &nvidiaCardsState() {
+  static NvidiaCards n;
+  return n;
+}
+double nvidiaNow() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+std::vector<std::vector<std::string>> nvidiaAsk() {
+  std::vector<std::vector<std::string>> out;
+  if (FILE *f = ::popen("nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu "
+                        "--format=csv,noheader,nounits 2>/dev/null", "r")) {
+    char linea[256];
+    while (std::fgets(linea, sizeof linea, f)) {
+      std::vector<std::string> c;
+      std::string campo;
+      for (const char *q = linea; *q; q++) {
+        if (*q == ',' || *q == '\n') {
+          c.push_back(strTrim(campo));
+          campo.clear();
+        } else {
+          campo += *q;
+        }
+      }
+      if (c.size() >= 5) out.push_back(std::move(c));
+    }
+    ::pclose(f);
+  }
+  return out;
+}
+std::vector<std::vector<std::string>> nvidiaCards(bool *ready) {
+  NvidiaCards &n = nvidiaCardsState();
+  const std::lock_guard<std::mutex> lock(n.m);
+  n.asked = nvidiaNow();
+  if (!n.running) {
+    n.running = true;
+    std::thread([] {
+      NvidiaCards &n = nvidiaCardsState();
+      for (;;) {
+        std::vector<std::vector<std::string>> cards = nvidiaAsk();
+        {
+          const std::lock_guard<std::mutex> lock(n.m);
+          n.came = n.came || !n.ready;   /* the first answer; later figures come with the usual refill */
+          n.cards = std::move(cards), n.ready = true;
+          if (nvidiaNow() - n.asked > 3.0) {
+            n.running = false;
+            return;
+          }
+        }
+        std::this_thread::sleep_for(std::chrono::seconds(1));
+      }
+    }).detach();
+  }
+  if (ready) *ready = n.ready;
+  return n.cards;
+}
 void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
@@ -2047,32 +2108,18 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
   pon(s, "");
   kwinCardRows(pon);   /* (2.6.20) KWin on the other card: only when it is */
   bool alguna = false;
-  if (FILE *f = ::popen("nvidia-smi --query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu "
-                        "--format=csv,noheader,nounits 2>/dev/null", "r")) {
-    char linea[256];
-    while (std::fgets(linea, sizeof linea, f)) {
-      std::vector<std::string> c;
-      std::string campo;
-      for (const char *q = linea; *q; q++) {
-        if (*q == ',' || *q == '\n') {
-          c.push_back(strTrim(campo));
-          campo.clear();
-        } else {
-          campo += *q;
-        }
-      }
-      if (c.size() < 5) continue;
-      std::string nombre = c[0];
-      if (nombre.rfind("NVIDIA GeForce ", 0) == 0) nombre = nombre.substr(15);
-      char txt[128];
-      std::snprintf(txt, sizeof txt, "%s %% · %.1f / %.0f GB · %.0f °C", c[1].c_str(), std::atof(c[2].c_str()) / 1024.0,
-                    std::atof(c[3].c_str()) / 1024.0, std::atof(c[4].c_str()));
-      std::string t = txt;
-      for (char &ch : t) if (ch == '.') ch = idioma::decimal();
-      fila(nombre, t);
-      alguna = true;
-    }
-    ::pclose(f);
+  /* (3.0.5x) nvidia-smi's figures, asked on a thread of its own (it took ~24 ms, and Ajustes' list fills again every 1–5 s) */
+  bool cardsReady = false;
+  for (const std::vector<std::string> &c : nvidiaCards(&cardsReady)) {
+    std::string nombre = c[0];
+    if (nombre.rfind("NVIDIA GeForce ", 0) == 0) nombre = nombre.substr(15);
+    char txt[128];
+    std::snprintf(txt, sizeof txt, "%s %% · %.1f / %.0f GB · %.0f °C", c[1].c_str(), std::atof(c[2].c_str()) / 1024.0,
+                  std::atof(c[3].c_str()) / 1024.0, std::atof(c[4].c_str()));
+    std::string t = txt;
+    for (char &ch : t) if (ch == '.') ch = idioma::decimal();
+    fila(nombre, t);
+    alguna = true;
   }
   /* (v1.16) and AMD's, from what amdgpu tells in sysfs (with ROCm the network can go on them too) */
   for (const TarjetaAmd &t : tarjetasAmd()) {
@@ -2091,7 +2138,7 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
     fila(t.nombre, txt);
     alguna = true;
   }
-  if (!alguna) {
+  if (!alguna && cardsReady) {   /* (3.0.5x) not before nvidia-smi has answered once */
     Hud::ItemPanel n;
     n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("Ni nvidia-smi ni amdgpu dieron datos de las tarjetas.");
     pon(n, "");
@@ -12765,7 +12812,15 @@ static bool settingsOpenSection(int sec) {
   return true;
 }
 
-bool pluginAnswersCame() { return pluginupdates::removalsWarmed(); }
+bool answersCame() {
+  bool cards = false;
+  {
+    NvidiaCards &n = nvidiaCardsState();
+    const std::lock_guard<std::mutex> lock(n.m);
+    cards = n.came, n.came = false;
+  }
+  return pluginupdates::removalsWarmed() || cards;
+}
 void settingsSection(const std::string &key) { g_settingsSection = g_settingsJump = key; }
 const std::string &settingsSection() { return g_settingsSection; }
 

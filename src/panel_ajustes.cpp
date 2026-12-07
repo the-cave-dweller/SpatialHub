@@ -2952,8 +2952,8 @@ int cmdAjustes(int argc, char **argv) {
     /* (3.0.44) Ajustes: every second only where figures change (the cards in Pantalla y 3D and Offload); its tiles every 5 s */
     /* (3.0.5x) in its list, while those sections are in sight */
     const bool liveSettings = st.pestana != 3 || (!st.settingsSection.empty() && (st.settingsHere == "display" || st.settingsHere == "offload"));
-    /* (3.0.5x) the package manager's answers for Complementos' cards, asked apart, came: in with them */
-    if (prefs::pluginAnswersCame() && st.pestana == 3 && !st.settingsSection.empty()) {
+    /* (3.0.5x) answers asked apart came (Complementos' package manager, the cards' figures): in with them */
+    if (prefs::answersCame() && st.pestana == 3 && !st.settingsSection.empty()) {
       rellenar();
       repintar = true;
     }
