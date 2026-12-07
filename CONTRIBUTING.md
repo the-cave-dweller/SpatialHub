@@ -1,6 +1,6 @@
 # Contributing
 
-For session handoffs, input and rendering decisions, see the [runtime and UI guidelines](docs/RUNTIME-UI.md).
+For session handoffs, input, rendering, the visual system, interaction and content rules of the interface, see the [runtime and UI guidelines](docs/RUNTIME-UI.md).
 
 ## Language
 
