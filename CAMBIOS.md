@@ -3,6 +3,17 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.22 · Mailbox de Weft tan fluido como FIFO
+
+- **Mover la cámara en Mailbox ya no va a saltitos.** En NINJA GAIDEN 2 (60 cuadros reales, x6, pantalla de 165 Hz) Mailbox se sentía menos fluido que FIFO, sobre todo al pasar junto a las columnas. FIFO y «Justo a tiempo» hacen un cuadro para el instante exacto de cada refresco. Mailbox, en cambio, presentaba los cuadros del lote cada 2,8 ms, y la pantalla toma el más nuevo cada 6,1 ms: el cuadro mostrado llevaba a veces 0 ms y a veces casi 3 ms de retraso, así que unos pasos del movimiento salían cortos y otros largos.
+  - Ahora los cuadros generados en Mailbox caen sobre una rejilla del propio refresco (dos o tres puntos por refresco) y cada uno se genera para el instante de su punto. La pantalla toma siempre la misma clase de punto, y todos los pasos miden un refresco.
+  - Sigue siendo Mailbox: nada espera a la pantalla y sigue saliendo real × multiplicador (360 imágenes por segundo a 60 ×6).
+  - El visor averigua qué punto toma la pantalla (con VK_KHR_present_wait, sin esperar) y, si la rejilla cae justo en el instante en que el compositor toma la imagen, la corre medio punto.
+  - Medido en simulación (barras que se desplazan a velocidad constante): a 60 ×6 la irregularidad baja de 0,20 a 0,06, a 60 ×4 de 0,34 a 0,05; FIFO da 0,03. El retraso sube unos 3 ms respecto al Mailbox de antes y sigue unos 6 ms por debajo de «Justo a tiempo».
+  - **Única excepción:** si dibujar una imagen tarda más que la separación entre dos puntos de la rejilla, se queda en una imagen por refresco (fluida, pero menos imágenes por segundo que real × multiplicador).
+  - Con real × multiplicador por debajo del refresco (por ejemplo 60 ×2) no hay nada que fijar y queda como antes.
+  - `ODYSSEYVK_WEFT_MAILBOX_LOCK=0` vuelve al Mailbox anterior para comparar. `ODYSSEYVK_WEFT_STEPS=1` escribe en el registro, cada 5 s, cómo de parejos son los pasos que llegan a la pantalla en cualquier modo.
+
 ## Versión 3.0.20 · Actualizador de MAKO y nada ajeno se instala solo
 
 - **MAKO Renderer se actualiza desde Complementos.** SpatialHub busca la última versión en las publicaciones oficiales de MAKO en GitHub y, al pulsar «Actualizar», la instala como se instaló la que tienes:
