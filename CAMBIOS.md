@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0 (pendiente)
+
+- Un juego se abre una sola vez. Cyberpunk 2077 se abría dos o tres veces: su lanzador (REDlauncher) se queda abierto unos segundos después de «Play» (a veces medio minuto) y, bajo Wine, sigue leyendo el mando sin tener el foco, así que cada A que se pulsaba en la intro del juego abría otro Cyberpunk2077.exe (medido: cuatro copias de un solo arranque de Steam). Ahora `spatialhub game` marca su arranque y cierra al momento una segunda copia del mismo juego, con la misma orden, mientras la primera sigue abierta. Vale para cualquier juego con lanzador propio (EA, Ubisoft, Rockstar, Paradox…) y para los de Heroic, Lutris y Faugus que pasan por `spatialhub game`; un juego que se reabre a sí mismo y se cierra (por Steam o su tienda) no se toca.
+
 ## Versión 2.7.23 · Renderizado neuronal: varios pases con «Detalle donde miras» sin borde, y cada pase con su línea
 
 ### Renderizado neuronal (complemento 0.4.7)

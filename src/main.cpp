@@ -38,6 +38,7 @@
 #include "stores.h"   /* (1.98) `spatialhub stores` */
 #include "accounts.h"
 #include "fg_memory.h"
+#include "game_copies.h"
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
@@ -2990,6 +2991,14 @@ static int cmdJuego(int argc, char **argv) {
   if (!ap || !*ap) ap = std::getenv("ODYSSEYVK_GAME_ID");
   const std::string appid = ap ? ap : "";
   arreglarEntornoDelJuego(appid, orden.data());   /* (v1.25) gamescope and MAKO */
+  /* (3.0) one game per launch: a launcher that starts the game again while it runs (game_copies.h) */
+  std::string copiesExe;
+  if (!appid.empty()) {
+    copiesExe = mako::exeDeJuego(appid, integ::exeDe(integ::cargar(), appid));
+    if (copiesExe.empty()) copiesExe = fgmem::exeOfCommand(orden.data());
+    ::setenv(gamecopies::kSessionVar, std::to_string(::getpid()).c_str(), 1);
+  }
+  gamecopies::Guard copies(copiesExe, appid.empty() ? std::string() : std::to_string(::getpid()));
   if (!appid.empty() && fileExists(marcaNfApagado(appid))) {
     quitarNeuralForge();
     std::fprintf(stderr, "[spatialhub] Neural Forge is disabled for game %s after an earlier crash (%s)\n", appid.c_str(),
@@ -3031,6 +3040,9 @@ static int cmdJuego(int argc, char **argv) {
           else std::fprintf(stderr, "[spatialhub] Game %s: not handed to SpatialHub's own neural rendering yet: %s\n", appid.c_str(), done.why.c_str());
         }
       }
+      for (const long copy : copies.step())
+        std::fprintf(stderr, "[spatialhub] Game %s: a second %s (pid %ld) started while the first one runs, most likely from its launcher; stopped it\n",
+                     appid.c_str(), copiesExe.c_str(), copy);
       if (conNf && t - ultima >= 2.0) ultima = t, nombresDelJuego(appid, nombres);
       if (nfRule > 0.0 && monotonicSeconds() - nfRule >= nfapp::kRuleSeconds) dropNfRule();
       ::usleep(500000);
