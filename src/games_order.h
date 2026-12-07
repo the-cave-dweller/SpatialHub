@@ -39,17 +39,23 @@ inline bool before(const std::string &a, const std::string &b) {
   return sortKey(a) < sortKey(b);
 }
 
-/* the strip: `n` letters down a list `h` tall, in its middle. Where letter `k` is, from the list's top */
+/* the strip: `n` letters down a list `h` tall, in its middle, at most `most` apart. Where letter `k` is, from the list's top */
 constexpr float kStep = 25.0f;
-inline float stripStep(int n, float h) { return n > 0 ? std::min(kStep, h / (float)n) : 0.0f; }
-inline float stripY(int k, int n, float h) {
-  const float step = stripStep(n, h);
+inline float stripStep(int n, float h, float most = kStep) { return n > 0 ? std::min(most, h / (float)n) : 0.0f; }
+inline float stripY(int k, int n, float h, float most = kStep) {
+  const float step = stripStep(n, h, most);
   return 0.5f * (h - step * (float)n) + step * ((float)k + 0.5f);
 }
-inline int stripAt(float y, int n, float h) {
-  const float step = stripStep(n, h);
+inline int stripAt(float y, int n, float h, float most = kStep) {
+  const float step = stripStep(n, h, most);
   if (n <= 0 || step <= 0.0f) return -1;
   return std::max(0, std::min(n - 1, (int)std::floor((y - 0.5f * (h - step * (float)n)) / step)));
+}
+/* (3.0.56) the same place, not rounded to a letter: 0 on the first one's middle, n - 1 on the last one's (Ajustes' index, dragged) */
+inline float stripPlace(float y, int n, float h, float most = kStep) {
+  const float step = stripStep(n, h, most);
+  if (n <= 0 || step <= 0.0f) return -1.0f;
+  return std::max(0.0f, std::min((float)(n - 1), (y - 0.5f * (h - step * (float)n)) / step - 0.5f));
 }
 /* the wave around the mouse: 1 on it, fading over some three letters */
 inline float wave(float dy) { return std::exp(-(dy * dy) / (2.0f * 34.0f * 34.0f)); }

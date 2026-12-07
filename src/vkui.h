@@ -239,15 +239,12 @@ public:
     };
     std::vector<PageButton> pageButtons;
     int pageFrom = -1;
-    /* (3.0.30) Ajustes by sections (settings_sections.h): the one open (empty: the home of tiles), its title, and the strip of the
-       sections LB and RB walk, at the right of its title (each one's icon and whether it has a notice) */
-    std::string settingsSection, settingsTitle;
-    struct SettingsStop {
-      std::string key, name;   /* (3.0.40) its name, beside LB and RB for the ones before and after */
-      int icon = 0;
-      bool notice = false;
-    };
-    std::vector<SettingsStop> settingsStrip;
+    /* (3.0.30) Ajustes by sections (settings_sections.h): empty, the home of tiles (one per section). (3.0.56) Otherwise one list with every
+       section after another, each under its heading, and the strip of icons outside its edge is its index, like Juegos' letters; the way
+       back to the tiles stays fixed by the title. `settingsJump`: a section to bring to the top (its key; the Hud does it once the rows are
+       laid out, and empties it). `settingsHere`: the section in sight, which the Hud writes as it paints */
+    std::string settingsSection, settingsJump, settingsHere;
+    bool reportPage = false;   /* (3.0.56) the bug report's page over Ajustes: «‹ Ajustes» by the title takes it back */
     bool edgeScroll = true;   /* (v1.76) the lists run with the mouse near their edges (`correr_borde`) */
     int pestana = 0;
     bool gamepadTesting = false;
@@ -458,6 +455,23 @@ public:
       float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
       bool captureAvailable = false, capturing = false;
     } headPosePreview;
+    /* (3.0.44) «Centrar la postura» and «Calibrar la cabeza» (head_calibration.h), over the whole screen: the target where to
+       look (fractions of the screen), where the head points now (-1: not known), how long it has been held there (0..1), green once it
+       counts, one line to read and one under it; `face` turns headPosePreview's face beside the target. With `result`, the lines of
+       each target's error and the grade */
+    struct HeadCalibration {
+      bool on = false, green = false, result = false;
+      bool big = false;   /* (3.0.56) the head probe: big words in the middle, no face, the ring as its countdown */
+      int step = 0, steps = 0;
+      float target[2] = {0.5f, 0.5f}, look[2] = {-1.0f, -1.0f}, hold = 0.0f, greenFor = 0.0f;
+      std::string line, sub;
+      std::vector<std::string> lines;
+      /* (3.0.44) after the centre, the eight dots at the edges and corners all at once, in any order: where each is, how much of
+         its hold it has (0..1) and whether it is done (green) */
+      std::vector<std::array<float, 2>> dots;
+      std::vector<float> dotHold;
+      std::vector<bool> dotDone;
+    } headCal;
     /* (2.7.9) «Detalle donde miras» over the debug view: the neural pass's zones as its module says them now (neural_viewer_host.h,
        Status), in parts of the picture. Rodolfo: «que el debug visor muestre el área de foveat, no se ve» */
     struct FoveaZones {
@@ -876,7 +890,7 @@ public:
     HitEffectsEditor,
     HitFpsToggle,
     HitPoseCapture,
-    HitSettingsStrip      /* (3.0.30) a section's icon in the strip beside its title: `sub` = its place in State::settingsStrip */
+    HitSettingsFaded,   /* (3.0.56) a row of a section out of focus in Ajustes' list: `sub` = the section (its place in the index) */
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1007,8 +1021,15 @@ public:
   void grabTab(int i, float mx);
   int tabSlot() const;
   const std::vector<int> &tabsSeen() const { return tabsSeen_; }
-  /* (v1.74) the strip of letters: the list goes to the one at that height (window pixels) */
-  void toLetter(float my);
+  /* (v1.74) the strip of letters: the list goes to the one at that height (window pixels). (3.0.56) `mx` on pressing (window pixels): which
+     strip it was, with Juegos in its half; while dragging, the same one. Ajustes' index follows the pointer between its sections too */
+  void toLetter(float my, float mx = -1.0f);
+  /* (3.0.56) LB and RB in Ajustes: the section before or after the one in sight comes to the top (going round), and the ring to its first
+     control; false when Ajustes has no index */
+  bool settingsStep(int dir);
+  /* (3.0.56) section k (its place in the index) to the top, as a click on its icon: a click on a faded row of it */
+  void settingsFocus(int k);
+  void padIntoSection(const std::string &key);
   double edgeAt_ = -1.0;   /* (v1.73) when it last ran */
   /* How much a label measures with the interface's font: to check that a button's text fits its box without looking at the
      screen (with the letters badly measured the labels left their frame). */
@@ -1160,7 +1181,18 @@ private:
   Rect recorte_;
   bool hayRecorte_ = false;
   std::vector<std::pair<int, Rect>> coverBoxes_;   /* (v1.72) */
-  struct Letter { std::string text; float y = 0.0f; };   /* y: where its section starts, from the list's top */
+  struct Letter {
+    std::string text;
+    float y = 0.0f;   /* where its section starts, from the list's top */
+    int icon = -1;    /* (3.0.56) Ajustes' index: the section's icon (settingssections::Section), its name for the hover and its notices */
+    std::string name;
+    int notice = 0;   /* 1 amber, 2 red */
+  };
+  bool settingsIndex() const;   /* (3.0.56) the strip is Ajustes' index of sections (icons), not Juegos' letters */
+  std::vector<float> rowFocus_;   /* (3.0.56) each row's share of the focus in Ajustes' list (1 elsewhere): below one half, out of reach */
+  std::vector<int> rowSection_;   /* (3.0.56) and the section (its place in letters_) each row is in */
+  float settingsAt_ = -1.0f;    /* (3.0.56) where the reader is in the index: section k plus how far towards the next (-1: none) */
+  int padJumpRow_ = -1, padJumpEnd_ = -1;   /* (3.0.56) after LB/RB, the ring goes to the first control of rows [row, end) once the list stops */
   std::vector<Letter> letters_;
   Hit stripHit(float mx, float my) const;
   Hit rowsHit(float mx, float my, int *item, int *sub, float *frac) const;
@@ -1171,10 +1203,10 @@ private:
     int first = 0, count = 0, columns = 1;   /* (3.0.36) a run of tiles or cards laid out in a grid: the pad walks it with gridMove */
   };
   std::vector<GridRun> gridRuns_;
-  std::vector<Rect> settingsStrip_;               /* (3.0.30) State::settingsStrip's icons, where they are */
   Rect settingsIcons_[16];                        /* (3.0.30) each section's icon (settingssections::Section) in the atlas */
   std::vector<Rect> panelPages_;                  /* (2.2) State::pageButtons', where they are (out of sight: w 0) */
   bool stripLeft_ = false;                       /* (v1.77) the strip, on the left */
+  bool lettersOwn_ = true;                       /* (3.0.56) the strip pressed is this list's, not that of Juegos' half */
   bool onCoverButton(float x, float y) const;   /* (v1.77) over a cover's gear, what comes out of it or its 2D | 3D switch */
   bool edgeHold_ = false;                       /* (v1.77) the mouse went to one of those: Juegos' list does not run away from it */
   double edgeIn_ = -1.0;                       /* (v1.76) since when the mouse is in the zone (the other tabs) */
@@ -1374,6 +1406,8 @@ private:
   void drawDepthThumbnail(int vw, int vh);
   void drawDepthDivider();
   void drawHeadPosePreview(int vw, int vh);
+  void drawHeadFace(Rect box, float size);        /* (3.0.44) the debug view's face, turned by headPosePreview, in that box */
+  void drawHeadCalibration(int vw, int vh);       /* (3.0.44) State::headCal */
   void drawFoveaZones(int vw, int vh);   /* (2.7.9) */
   size_t poseStrokeBegin_ = 0, poseStrokeEnd_ = 0;
   Rect poseCaptureBox_{};

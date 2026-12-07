@@ -2233,9 +2233,14 @@ struct Overlay::Impl {
       sucio = true;
       return;
     }
+    if (h == Hud::HitSettingsFaded) {   /* (3.0.56) a faded row of Ajustes' list: its section comes into focus first */
+      hud.settingsFocus(sub);
+      sucio = true;
+      return;
+    }
     if (h == Hud::HitPanelLetters) {   /* (v1.74) the strip of letters: pressed or dragged, the list goes to that letter */
       draggingLetters = true;
-      hud.toLetter((float)ratonY);
+      hud.toLetter((float)ratonY, (float)ratonX);   /* (3.0.56) which strip, with Juegos in its half */
       sucio = true;
       return;
     }

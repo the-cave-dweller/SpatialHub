@@ -77,10 +77,23 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
   250 pt times the scale and up to 6 a row; height 112–210 pt from the free room, picking the column
   count nearest 1.9:1. From 140 pt the icon sits above the name, below that beside it. In practice
   4 a row at 1366x768, 2560x1440 and 3840x2160 at scale 1.5. [settingsgrid](../src/settings_sections.h)
-- **Section pages**: «‹ Ajustes» (B, Esc), the section's icon and name as the title, and the strip
-  of sibling sections at the right; with a controller, LB and RB show where they lead
-  («LB · Fluidez (FG)»). Efectos, Renderizado neuronal and Juegos e integraciones open their own
-  pages, whose way back returns to Ajustes.
+- **One list behind the tiles** (3.0.56): a tile opens a single list with every section one after
+  another, scrolled to that section; each section starts with a heading (icon, name, live state,
+  notice badge). Efectos, Renderizado neuronal and Juegos e integraciones keep their own pages: their
+  heading carries an «Abrir» button. *Why:* a page per section looked almost empty, and the tiles are
+  only shortcuts into the list.
+- **The section index** is Juegos' letter strip with icons, outside the list's edge (on the side the
+  pointer is nearer to): click jumps to a section, press and drag scrubs through them continuously,
+  hover names the section, the light slides with the scroll and the title follows the section in
+  sight. A section's notice stays as a dot on its icon. With a controller, LB and RB jump to the
+  previous or next section (labelled «LB · Fluidez (FG)») and the ring lands on its first control.
+  Each section has an anchor scroll; those that never reach the top share the last stretch, so
+  every icon still has its own place. [settingsindex](../src/settings_sections.h)
+- **«‹ Categorías»** by the title, fixed while the list scrolls (also B, Esc and the Ajustes tab),
+  goes back to the tiles.
+- **Pages that stay as they are**: 3D, FG, Integraciones and Mando fit one screen at 1366x768 or
+  carry three groups or fewer, so an index there would be buttons that do nothing; Integraciones is
+  also a catalogue, not settings. Efectos and Fondos have their own tabs and a reorderable list.
 - **Each section ends with its «Avanzado» fold** for options most people never change (per-stage
   Offload rows, MAKO's installers, viewer priorities). A fold never hides the warning of a visible
   option.
@@ -167,6 +180,21 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
 
 ## Settings and data
 
+- **Calibration defaults may come from the author's measured unit; the user's own calibration always
+  overrides them.** The head calibration looks up the user's line in `~/.config/spatialhub/head-calibration`
+  (per monitor EDID and camera), then the packaged default by monitor model and camera, then none.
+  «Volver a la calibración de fábrica» only deletes the user's line. Only the mapping is packaged,
+  never anything that identifies who measured it. *Why:* a good start for everyone, and nobody's
+  own setup is ever overwritten. [head_calibration.h](../src/head_calibration.h)
+- **One calibration that centres first** (Cámara y seguimiento, «Calibrar la cabeza»): the centre dot
+  is up alone while the tracker takes its straight-ahead reference again, and where the head points is
+  not drawn until the tracker answers that it has it (`head-recentered`); once the head holds still the
+  centre turns green and the rest counts from it. Then one edge or corner dot at a time, in a fixed
+  order, each counted only after the cross stays on it and still for 1.5 s (`headcal::Hold`, the
+  median of that window is kept; passing over never counts); it ends with each target's error and a
+  grade. It reads the pose the tracker
+  shares and never opens a camera. *Why:* one step for the user, and no cross drawn from a stale
+  reference.
 - **User choices live in `~/.config/spatialhub`**, never in the state folder. *Why:* they must
   survive state cleanups, and the user can back them up. [config_dir.h](../src/config_dir.h)
 - **Per monitor by EDID** (`pantallas::keyOf`) for anything that depends on the screen, and **per

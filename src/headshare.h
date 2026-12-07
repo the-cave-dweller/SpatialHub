@@ -202,4 +202,72 @@ inline bool readSource(Source &out, double fresh = 3.0) {
   return true;
 }
 
+/* ---- (3.0.56) the face model's angles behind the point, for `spatialhub-panel --head-probe` ----
+   Rodolfo's live test of which way the head goes: the probe logs the raw yaw and pitch, the neutral and the point before the
+   calibration's mapping. Its own small file (/spatialhub-head-angles-UID), written with every pose by the same writers */
+struct Angles {
+  bool valid = false, neutralReady = false;
+  double yaw = 0.0, pitch = 0.0;               /* degrees: yaw grows to the viewer's right, pitch downwards (track.cpp) */
+  double neutralYaw = 0.0, neutralPitch = 0.0; /* the face model's bias the point counts from (headlook.h) */
+  double raw[2] = {0.0, 0.0};                  /* where it points before the calibration's mapping, centimetres, y up */
+  double at = 0.0;
+  int pid = 0;
+};
+
+namespace detail {
+constexpr uint32_t kAnglesMagic = 0x53484131;   /* "SHA1" */
+struct SharedAngles {
+  uint32_t magic;
+  uint32_t seq;
+  int32_t pid;
+  int32_t flags;   /* 1 valid · 2 neutral ready */
+  double at, yaw, pitch, neutralYaw, neutralPitch, raw[2];
+};
+inline SharedAngles *mapAngles(bool write) {
+  const int fd = shm_open((name() + "-angles").c_str(), write ? (O_RDWR | O_CREAT) : O_RDONLY, 0600);
+  if (fd < 0) return nullptr;
+  struct stat st {};
+  if (write ? ::ftruncate(fd, sizeof(SharedAngles)) != 0 : (::fstat(fd, &st) != 0 || (size_t)st.st_size < sizeof(SharedAngles))) {
+    ::close(fd);
+    return nullptr;
+  }
+  void *p = ::mmap(nullptr, sizeof(SharedAngles), write ? (PROT_READ | PROT_WRITE) : PROT_READ, MAP_SHARED, fd, 0);
+  ::close(fd);
+  return p == MAP_FAILED ? nullptr : static_cast<SharedAngles *>(p);
+}
+}  // namespace detail
+
+inline void publishAngles(const Angles &a) {
+  static detail::SharedAngles *s = detail::mapAngles(true);
+  if (!s) return;
+  const uint32_t q = __atomic_load_n(&s->seq, __ATOMIC_RELAXED);
+  __atomic_store_n(&s->seq, q | 1u, __ATOMIC_RELAXED);
+  __atomic_thread_fence(__ATOMIC_RELEASE);
+  s->magic = detail::kAnglesMagic, s->pid = (int32_t)::getpid(), s->flags = (a.valid ? 1 : 0) | (a.neutralReady ? 2 : 0);
+  s->at = detail::now(), s->yaw = a.yaw, s->pitch = a.pitch, s->neutralYaw = a.neutralYaw, s->neutralPitch = a.neutralPitch;
+  s->raw[0] = a.raw[0], s->raw[1] = a.raw[1];
+  __atomic_store_n(&s->seq, (q | 1u) + 1u, __ATOMIC_RELEASE);
+}
+
+inline bool readAngles(Angles &out, double fresh = 0.5) {
+  detail::SharedAngles *s = detail::mapAngles(false);
+  if (!s) return false;
+  detail::SharedAngles copy{};
+  bool whole = false;
+  for (int k = 0; k < 4 && !whole; k++) {
+    const uint32_t a = __atomic_load_n(&s->seq, __ATOMIC_ACQUIRE);
+    if (a & 1u) continue;
+    std::memcpy(&copy, (const void *)s, sizeof copy);
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);
+    whole = __atomic_load_n(&s->seq, __ATOMIC_RELAXED) == a;
+  }
+  ::munmap(s, sizeof(detail::SharedAngles));
+  if (!whole || copy.magic != detail::kAnglesMagic || detail::now() - copy.at > fresh) return false;
+  if (copy.pid <= 0 || (::kill((pid_t)copy.pid, 0) != 0 && errno == ESRCH)) return false;
+  out.valid = copy.flags & 1, out.neutralReady = copy.flags & 2, out.yaw = copy.yaw, out.pitch = copy.pitch;
+  out.neutralYaw = copy.neutralYaw, out.neutralPitch = copy.neutralPitch, out.raw[0] = copy.raw[0], out.raw[1] = copy.raw[1];
+  out.at = copy.at, out.pid = copy.pid;
+  return true;
+}
+
 }  // namespace headshare

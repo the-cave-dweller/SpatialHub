@@ -74,7 +74,7 @@ generación de cuadros, efectos y renderizado neuronal. Hecho desde cero en C++ 
 <tr>
 <td valign="top">
 <img src="docs/img/readme/v3/es/card-calibration.jpg" alt="Calibración de la cabeza: una cara en el centro y nueve puntos, cinco en verde, «Mira a cada punto y quédate quieto»">
-<b>Calibrar el seguimiento de la cabeza</b> <i>(llega en la próxima versión)</i>. Mira al centro y luego a ocho puntos de los bordes: el 3D sigue a tus ojos.
+<b>Calibrar el seguimiento de la cabeza</b>. Mira al centro y luego a ocho puntos de los bordes: el 3D sigue a tus ojos.
 <a href="docs/FUNCIONES.md#el-seguimiento-de-la-cabeza-más-ligero">Más</a>
 </td>
 <td valign="top">

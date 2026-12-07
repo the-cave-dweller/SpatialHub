@@ -49,7 +49,9 @@
 #include <cstdio>
 #include <ctime>
 #include <chrono>
+#include <atomic>
 #include <functional>
+#include <mutex>
 #include <set>
 #include <thread>
 
@@ -308,16 +310,29 @@ inline std::string pathOf(const std::string &program) {
 /* the distribution package that owns a file: its name and upstream version, or false */
 /* (3.0.44) the package manager is asked about the same files again on every fill of Complementos (pacman -Qo/-Si took 30–130 ms each,
    and the page took 260 ms): its answers are kept for two minutes, unless SPATIALHUB_TEST_STANDINS (tests change them on purpose) */
+/* (3.0.56) with `keptOnly` on (this thread), an answer older than that is still given, and one never asked is not asked: `keptMissed` says
+   so, and the asking is done apart (removalsWarm). Ajustes' one list carries Complementos, and the panel must not wait 200 ms for pacman */
+inline thread_local bool keptOnly = false, keptMissed = false;
+inline std::mutex &askedMutex() {
+  static std::mutex m;
+  return m;
+}
 inline bool askedRecently(const std::string &key, std::vector<std::string> *values, size_t n, bool store = false) {
   static std::map<std::string, std::pair<long, std::vector<std::string>>> kept;
   if (std::getenv("SPATIALHUB_TEST_STANDINS")) return false;
+  const std::lock_guard<std::mutex> lock(askedMutex());
   const long now = (long)::time(nullptr);
   if (store) {
     kept[key] = {now, *values};
     return true;
   }
   const auto it = kept.find(key);
-  if (it == kept.end() || now - it->second.first > 120 || it->second.second.size() != n) return false;
+  const bool old = it != kept.end() && now - it->second.first > 120;
+  if (it == kept.end() || it->second.second.size() != n || (old && !keptOnly)) {
+    if (keptOnly) keptMissed = true, *values = std::vector<std::string>(n);
+    return keptOnly;
+  }
+  if (old) keptMissed = true;
   *values = it->second.second;
   return true;
 }
@@ -1592,6 +1607,32 @@ inline plugins::Removal removalOf(const plugins::Item &it, const std::string &di
   }
   return r;
 }
+/* (3.0.56) removalOf with only the answers already kept (keptOnly); `missed` true when one was not there or was old */
+inline plugins::Removal removalKept(const plugins::Item &it, const std::string &distro, bool *missed) {
+  keptOnly = true, keptMissed = false;
+  plugins::Removal r = removalOf(it, distro);
+  if (missed) *missed = *missed || keptMissed;
+  keptOnly = keptMissed = false;
+  return r;
+}
+/* and the asking it left, on a thread of its own (one at a time): removalsWarmed() is true once, when it has finished */
+inline std::atomic<bool> &removalsBusy() {
+  static std::atomic<bool> b{false};
+  return b;
+}
+inline std::atomic<bool> &removalsDone() {
+  static std::atomic<bool> d{false};
+  return d;
+}
+inline void removalsWarm(std::vector<plugins::Item> items, std::string distro) {
+  if (items.empty() || removalsBusy().exchange(true)) return;
+  std::thread([items = std::move(items), distro = std::move(distro)] {
+    for (const plugins::Item &it : items) removalOf(it, distro);
+    removalsDone() = true;
+    removalsBusy() = false;
+  }).detach();
+}
+inline bool removalsWarmed() { return removalsDone().exchange(false); }
 /* runs a PackageManager or Command removal and waits: 0 removed, 7 the password was not given, 126 refused by the tests' guard, 1 failed */
 inline int runRemoval(const plugins::Removal &r) {
   if (r.command.empty() || (r.how != plugins::RemoveHow::PackageManager && r.how != plugins::RemoveHow::Command)) return 1;

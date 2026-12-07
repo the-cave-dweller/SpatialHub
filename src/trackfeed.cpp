@@ -1,5 +1,6 @@
 /* trackfeed.cpp — the tracking thread. See trackfeed.h. */
 #include "trackfeed.h"
+#include "camera_hang.h"   /* (3.0.56) */
 
 #include "calib.h"
 #include "camera.h"
@@ -64,7 +65,11 @@ bool TrackFeed::open(Attempt attempt, std::string *err) {
   }
   const std::string monitor = opts.webcamOnly ? std::string() : Camera::monitorDevice(opts.device);
   std::string monitorError, webcamError;
-  const Startup stereo = monitor.empty() ? Startup::Failed : openDevice(monitor, false, &monitorError);
+  /* (3.0.56) a monitor camera that hung earlier and has not been enumerated again since: straight to the webcam (camera_hang.h) */
+  const bool hung = !monitor.empty() && camhang::remembered(monitor);
+  if (hung) monitorError = "the monitor's camera " + monitor + " hung earlier (VIDIOC_S_FMT: EIO) and has not been reset; turn the monitor off and on to use it";
+  const Startup stereo = monitor.empty() || hung ? Startup::Failed : openDevice(monitor, false, &monitorError);
+  if (stereo == Startup::Ready) camhang::forget();
   if (stereo != Startup::Ready) {
     if (opts.monitorOnly || (stereo == Startup::Busy && attempt == Attempt::CanRetry)) {
       if (err) *err = monitor.empty() ? "no stereo monitor camera was found" : monitorError;
@@ -132,6 +137,11 @@ TrackFeed::Startup TrackFeed::openDevice(const std::string &device, bool mono, s
     const Intento &intento = intentos[numero];
     if (!cam_.setFormat(intento.w, intento.h, intento.fourcc, intento.fps, &local) || !cam_.start(&local)) {
       if (cam_.lastErrorCode() == EBUSY) break;
+      /* (3.0.56) EIO: the interface no longer answers, and every other format would wait as long to fail the same way */
+      if (cam_.lastErrorCode() == EIO) {
+        if (!mono) camhang::remember(device);
+        break;
+      }
       continue;
     }
     char texto[80];
@@ -166,16 +176,30 @@ TrackFeed::Startup TrackFeed::openDevice(const std::string &device, bool mono, s
 
 bool TrackFeed::reabrirCamara(std::string *err) {
   if (modoCuatro_.empty()) return false;
-  const std::string device = cam_.path().empty() ? state().camera : cam_.path();
+  std::string device = cam_.path().empty() ? state().camera : cam_.path();
   cam_.stop();
   cam_.close();
   std::this_thread::sleep_for(std::chrono::milliseconds(400));
+  /* (3.0.56) the monitor's camera is looked for again by its USB ids (Camera::monitorDevice reads sysfs only): turned off and on,
+     it comes back under another number. One remembered as hung is not touched (camera_hang.h) */
+  if (!mono_) {
+    device = Camera::monitorDevice(opts_.device);
+    if (device.empty()) {
+      if (err) *err = "the monitor's camera is not there (turned off?)";
+      return false;
+    }
+    if (camhang::remembered(device)) {
+      if (err) *err = "the monitor's camera " + device + " hung: turn the monitor off and on";
+      return false;
+    }
+  }
   std::string local;
   if (!cam_.open(device, &local)) {
     if (err) *err = "abrir: " + local;
     return false;
   }
   if (!cam_.setFormat(modoW_, modoH_, modoCuatro_, modoFps_, &local)) {
+    if (!mono_ && cam_.lastErrorCode() == EIO) camhang::remember(device);
     cam_.close();
     if (err) *err = "formato: " + local;
     return false;
@@ -245,6 +269,7 @@ bool TrackFeed::readCamera() {
     size_t bytes = 0;
     if (!cam_.read(&datos, &bytes, 250, &err)) {
       if (++sinCuadro % 20 == 1) note("camara: " + err);
+      if (sinCuadro >= 12) searching_ = true;
       /* Three seconds without a single frame: the camera hung on the stream. The only clean recovery is to close the device
          and set it up again; do not touch the USB bus (a control reset leaves the monitor's camera dead until the monitor
          is power cycled). After the first attempt, it is retried every 40 waiting frames. */
@@ -262,6 +287,7 @@ bool TrackFeed::readCamera() {
       continue;
     }
     sinCuadro = 0;
+    searching_ = false;
     const double taken = cam_.capturedAt();
     bool freshPicture = false;
     {

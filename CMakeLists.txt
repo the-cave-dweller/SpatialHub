@@ -637,6 +637,8 @@ install(FILES "${lockscreen_link_dir}/${lockscreen_package}" DESTINATION share/p
 # the default calibration (src/calib.cpp): one unit's, for whoever has not read their own
 install(FILES calib/3DStackCorrection_A.png calib/3DStackCorrection_B.png calib/SR+CALCAM.bin calib/SR+CALET.bin
         DESTINATION share/odysseyvk/calib)
+# (3.0.44) the packaged head calibration, by monitor model and camera (head_calibration.h)
+install(FILES assets/head-calibration-defaults DESTINATION share/odysseyvk)
 # the screen tests (v1.63): `spatialhub screentest`
 install(PROGRAMS tools/screentest.sh DESTINATION share/odysseyvk/screentest)
 install(FILES assets/screentest/bars.png assets/screentest/letters.png assets/screentest/phase-left.png assets/screentest/phase-right.png

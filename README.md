@@ -74,7 +74,7 @@ frame generation, effects and neural rendering. Written from scratch in C++ and 
 <tr>
 <td valign="top">
 <img src="docs/img/readme/v3/card-calibration.jpg" alt="Head calibration: a face in the middle and nine dots, five of them green, «Look at each dot and hold still»">
-<b>Head-tracking calibration</b> <i>(coming in the next release)</i>. Look at the centre, then at eight dots at the edges: the 3D follows your eyes.
+<b>Head-tracking calibration</b>. Look at the centre, then at eight dots at the edges: the 3D follows your eyes.
 <a href="docs/FEATURES.md#head-tracking-lighter">More</a>
 </td>
 <td valign="top">

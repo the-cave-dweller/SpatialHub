@@ -6,6 +6,8 @@
 #include "attract.h"   /* (v1.72) the panel at rest */
 #include "gamepad.h"   /* (1.98) the controller */
 #include "headshare.h"   /* (2.0) the head, from a viewer that has the camera */
+#include "head_calibration.h"   /* (3.0.44) the posture and the calibration */
+#include "camera_hang.h"   /* (3.0.56) the monitor camera that hung */
 #include "games_order.h"   /* (1.98) the carousel goes in the grid's order and by its letters */
 #include "panel_ajustes.h"
 #include "hub_visibility.h"
@@ -533,6 +535,14 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
 
 int cmdAjustes(int argc, char **argv) {
   const std::string rutaPid = ajuste::rutaPanel();
+  /* (3.0.56) --crash ID [--crash-yes]: the service, after the user answered Smoke's question about a game that died. It opens the
+     report's page on that crash even when a panel is open (that one closes; this one goes on) */
+  std::string crashId;
+  bool crashYes = false;
+  for (int i = 0; i < argc; i++) {
+    if (std::strcmp(argv[i], "--crash") == 0 && i + 1 < argc) crashId = argv[i + 1];
+    if (std::strcmp(argv[i], "--crash-yes") == 0) crashYes = true;
+  }
   {
     /* one is already open: it is asked to close (the gear and the icon act as a switch) */
     FILE *f = std::fopen(rutaPid.c_str(), "re");
@@ -542,8 +552,10 @@ int cmdAjustes(int argc, char **argv) {
       std::fclose(f);
     }
     /* (v1.25) unless it is this same process, started again to move to another screen (below) */
-    if (viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo) && ::kill((pid_t)viejo, SIGTERM) == 0)
-      return 0;
+    if (viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo) && ::kill((pid_t)viejo, SIGTERM) == 0) {
+      if (crashId.empty()) return 0;
+      for (int k = 0; k < 40 && ::kill((pid_t)viejo, 0) == 0; k++) ::usleep(50000);   /* it closes; this one opens on the crash */
+    }
   }
   bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
   bool videoEffectsPage = false, gameEffectsPage = false;
@@ -554,6 +566,7 @@ int cmdAjustes(int argc, char **argv) {
   int pageFromAsked = -1;   /* (2.2) --from N: with a page (Efectos, Fondos), where its way back leads */
   std::string volcado, pista, guideWindow;
   bool videoGuide = false;
+  bool headProbe = false;   /* (3.0.56) --head-probe */
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
     if (a == "--games") enJuegos = true;
@@ -562,6 +575,8 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--pad") fromPad = true;   /* (1.98) opened from the controller: it has it from the start */
     else if (a == "--guide-window" && i + 1 < argc) guideWindow = argv[++i];
     else if (a == "--guide-video") videoGuide = true;
+    else if (a == "--head-probe") headProbe = true, pestanaPedida = 3;   /* (3.0.56) the guided test of where the head points, then the panel
+                                                                           closes; under it Ajustes' tiles, not Juegos' moving covers */
     else if (a == "--pad-wheel") padWheel = fromPad = true;
     else if (a == "--circular-multimedia") wheelMedia = true;
     else if (a == "--circular-game") wheelGame = true;
@@ -836,41 +851,42 @@ int cmdAjustes(int argc, char **argv) {
           else st.items[k].ayudas[0].clear(), st.items[k].ayudas.resize(2);   /* (v1.74) nor is it hidden from inside a game */
         }
     } else {
-      /* (v1.21) on the desktop (neither a game in front nor a session), FG grey: it is for what is being watched, a game or a
-         video (Rodolfo: «que efectos y fg esten grises en el escritorio, no toques su modo juego o video»). And the covers,
+      /* (v1.21) on the desktop (neither a game in front nor a session), the covers,
          without the icon that leads to that game's effects: they are adjusted with the game in front. (2.7.5) Efectos no longer:
          the desktop has its own (the Full 3D viewer runs them), and with it grey its page buttons and «Escritorio · Efectos» in
          Full 3D led nowhere, only the controller's wheel opened it (Rodolfo: «no es accesible en el menú principal») */
-      /* (3.0.40) on a 2D screen frame generation is what ShaderHub mostly offers: FG stays open on the desktop, where it edits
-         «Juegos (por defecto)» */
-      if (st.pestanaGris.size() > 4 && !st.sin3D) st.pestanaGris[4] = true;
-      if (st.pestana == 4 && !st.sin3D) st.pestana = st.halves ? 3 : 1;
+      /* (3.0.56) no FG tab to grey: frame generation is Ajustes › Fluidez */
       for (std::vector<Hud::ItemPanel> *list : {&st.items, &st.games})
         for (Hud::ItemPanel &it : *list)
           if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas[1].clear();   /* (v1.74) the eye stays */
     }
   };
-  /* (3.0.30) Ajustes by sections: going to one (its key), or with an empty key back to the tiles; and LB and RB, the one before or after
-     among those of the strip beside the title */
-  auto settingsGo = [&](const std::string &key) {
+  /* (3.0.30) Ajustes' list: back to its tiles (the fixed button by the title, B, Esc, its tab) */
+  auto settingsHome = [&] {
     std::string notice;
     bool close = false;
-    prefs::aplicar(key.empty() ? std::string("ajustes:inicio") : "ajustes:abrir:" + key, 0, 0.0f, true, juegos, &notice, &close);
+    prefs::aplicar("ajustes:inicio", 0, 0.0f, true, juegos, &notice, &close);
     st.corrida = 0.0f;
     st.desplegado = -1;
-    if (!notice.empty()) st.pie = notice;
+    st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
     rellenar();
-    std::printf("[ajustes] section: %s\n", st.settingsSection.empty() ? "home" : st.settingsSection.c_str());
+    std::printf("[ajustes] section: home\n");
     std::fflush(stdout);
   };
-  auto settingsStep = [&](int dir) {
-    const auto &strip = st.settingsStrip;
-    if (strip.empty()) return;
-    int at = -1;
-    for (size_t k = 0; k < strip.size(); k++)
-      if (strip[k].key == st.settingsSection) at = (int)k;
-    const int n = (int)strip.size(), to = at < 0 ? (dir > 0 ? 0 : n - 1) : (at + (dir > 0 ? 1 : -1) + n) % n;
-    settingsGo(strip[(size_t)to].key);
+  /* (3.0.56) the bug report's page (also Smoke's crash on it): back to Ajustes as it was, its list at the section that was in sight, or
+     its tiles */
+  auto reportBack = [&] {
+    std::string notice;
+    bool close = false;
+    prefs::aplicar("informe:volver", 0, 0.0f, true, juegos, &notice, &close);
+    (void)prefs::tomarPestana();
+    if (!st.settingsSection.empty() && !st.settingsHere.empty()) prefs::settingsSection(st.settingsHere);
+    st.corrida = 0.0f;
+    st.desplegado = -1;
+    st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
+    rellenar();
+    std::printf("[ajustes] report: back to %s\n", st.settingsSection.empty() ? "home" : st.settingsSection.c_str());
+    std::fflush(stdout);
   };
   /* on opening, one look at GitHub (v0.99): that way the Programa tab and the button next to the cross are up to date
      without waiting for the service's look. It is a separate curl; if there is no network connection, nothing happens. */
@@ -933,6 +949,18 @@ int cmdAjustes(int argc, char **argv) {
   /* (v1.18) if the pin's tab does not exist here (one this version does not have, or hidden), the first one */
   if (st.pestana < 0 || (size_t)st.pestana >= st.pestanas.size() || (st.pestana > 0 && st.pestanas[(size_t)st.pestana].empty())) {
     st.pestana = 0;
+    rellenar();
+  }
+  /* (3.0.56) opened on a game Smoke saw die: the report's page with it, and its draft when the user already said yes */
+  if (!crashId.empty()) {
+    std::string aviso;
+    bool cerrarP = false;
+    prefs::aplicar("informe:abrir", 0, 0.0f, false, juegos, &aviso, &cerrarP);
+    prefs::aplicar(std::string("informe:crash:") + (crashYes ? "yes:" : "show:") + crashId, 0, 0.0f, false, juegos, &aviso, &cerrarP);
+    if (const int p = prefs::tomarPestana(); p >= 0) st.pestana = p, st.corrida = 0.0f;
+    st.pie = aviso;
+    std::printf("[ajustes] opened on the crash %s%s\n", crashId.c_str(), crashYes ? " (report prepared)" : "");
+    std::fflush(stdout);
     rellenar();
   }
   if (st.pestana == 0 && st.sin3D) {
@@ -1262,6 +1290,364 @@ int cmdAjustes(int argc, char **argv) {
     std::fflush(stdout);
   };
   if (fromPad) padEngage(true, "opened from the controller");
+  /* (3.0.44) «Calibrar la cabeza» over the whole screen (head_calibration.h): a least squares fit per axis of where the head points,
+     saved for this monitor and camera. It reads the head the tracker shares (headshare.h), never a camera. (3.0.56) One flow that
+     centres first (Rodolfo: «debe autocentrarse primero, no en 2 pasos»):
+     - the centre dot alone, and no cross until the tracker answers that its new neutral is complete (head-recentered). Before, the
+       panel drew the point from the old neutral, or the head's place while the new one was gathered, and the white cross sat to one
+       side while he looked at the middle. «noangles» from the tracker: the face is not seen well, and the panel says so;
+     - the centre counts wherever the head rests, still, for a second: from then on the cross counts from it;
+     - then ONE target at a time, in a fixed order, each only after the one before turned green. A target counts after the cross
+       stays on it and still for 1.5 s (headcal::Hold: the ring fills, and empties if the cross leaves or wanders), and what is kept
+       is the median of that window. Rodolfo: «se mueve de forma imprecisa por todos los puntos […] se ponen verde mal calibrados» */
+  auto oneDecimal = [](double v) {   /* «1,2» or «1.2», as the language writes it */
+    char b[32];
+    std::snprintf(b, sizeof b, "%.1f", v);
+    std::string t = b;
+    for (char &ch : t)
+      if (ch == '.') ch = idioma::decimal();
+    return t;
+  };
+  struct HeadCalRun {
+    int mode = 0;
+    size_t step = 0;
+    double stepAt = 0.0, greenAt = -1.0, recenterAt = -1.0, markedAt = -10.0, waitFrom = -1.0, openingSince = -1.0;
+    double panel[2] = {0.0, 0.0};
+    std::vector<headcal::Sample> samples;
+    std::vector<const char *> sampleNames;
+    std::vector<std::array<float, 2>> targets;
+    std::vector<const char *> names;
+    std::string key, model, camera;
+    /* the recentre asked for, the tracker's answer, and the centre measured (raw centimetres) */
+    std::string ticket, answer;
+    bool centred = false;
+    double centre[2] = {0.0, 0.0};
+    headcal::Hold hold;
+    /* (3.0.56) per axis, whether the face model's axis came out turned over (learned from the first target on it, which counts
+       either way) and whether that is known yet: the cross is drawn and judged turned back */
+    double flip[2] = {1.0, 1.0};
+    bool known[2] = {false, false};
+    /* the judged point kept at each edge: [axis][0 negative side (left, top), 1 positive], and whether it is there */
+    double edgeAt[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
+    bool edgeDone[2][2] = {{false, false}, {false, false}};
+  } cal;
+  auto calStart = [&](int mode) {
+    cal = HeadCalRun{};
+    cal.mode = 2;
+    (void)mode;   /* «Centrar la postura» (1) is the first step of this flow now */
+    cal.targets = {{0.5f, 0.5f}, {0.04f, 0.5f}, {0.96f, 0.5f}, {0.5f, 0.06f}, {0.5f, 0.94f},
+                   {0.04f, 0.06f}, {0.96f, 0.06f}, {0.96f, 0.94f}, {0.04f, 0.94f}};
+    cal.names = {"Centro", "Borde izquierdo", "Borde derecho", "Borde de arriba", "Borde de abajo",
+                 "Esquina de arriba a la izquierda", "Esquina de arriba a la derecha", "Esquina de abajo a la derecha",
+                 "Esquina de abajo a la izquierda"};
+    cal.hold.anywhere = true, cal.hold.seconds = 1.0;
+    prefs::headCalibrationTarget(&cal.key, &cal.model, &cal.camera);
+    cal.stepAt = reloj();
+    st.headCal = {};
+    st.headCal.on = true;
+    st.headPosePreview.valid = false;
+    std::printf("[head] calibrating on %s (%s): centre first, then one target at a time\n", cal.key.c_str(), cal.camera.c_str());
+    std::fflush(stdout);
+  };
+  /* (3.0.56) `spatialhub-panel --head-probe`: a guided test of which way the head goes, for Rodolfo's live analysis («que las
+     instrucciones salgan en la pantalla»). Big text in the middle and a dot where to look, a countdown per phase: the centre, the
+     top edge, the bottom one, the left, the right and the centre again. Ten times a second it logs the face model's raw yaw and
+     pitch, its neutral, the point before and after the calibration's mapping and where the cross is drawn, to
+     ~/.local/state/odysseyvk/headprobe.log and the journal. It only reads what the tracker shares (headshare.h): no camera, no
+     recentre, no calibrating; the panel closes by itself at the end (or with B / Esc) */
+  struct ProbePhase {
+    const char *line;
+    float x, y;
+    double seconds;
+    const char *tag;
+  };
+  static const ProbePhase kProbe[] = {{"Prepárate: sigue los puntos con la cabeza", 0.5f, 0.5f, 3.0, "ready"},
+                                      {"Mira al centro", 0.5f, 0.5f, 4.0, "centre"},
+                                      {"Mira al borde de arriba", 0.5f, 0.06f, 4.0, "top"},
+                                      {"Mira al borde de abajo", 0.5f, 0.94f, 4.0, "bottom"},
+                                      {"Mira al borde izquierdo", 0.04f, 0.5f, 4.0, "left"},
+                                      {"Mira al borde derecho", 0.96f, 0.5f, 4.0, "right"},
+                                      {"Mira al centro otra vez", 0.5f, 0.5f, 4.0, "centre-again"}};
+  struct ProbeRun {
+    size_t phase = 0;
+    double phaseAt = 0.0, loggedAt = -10.0;
+    FILE *log = nullptr;
+    std::vector<double> yaw, pitch, rawX, rawY;
+  } probe;
+  auto probeSay = [&](const char *fmt, auto... args) {
+    char line[512];
+    std::snprintf(line, sizeof line, fmt, args...);
+    timespec ts{};
+    clock_gettime(CLOCK_REALTIME, &ts);
+    tm local{};
+    localtime_r(&ts.tv_sec, &local);
+    char stamp[32];
+    std::snprintf(stamp, sizeof stamp, "%02d:%02d:%02d.%03ld", local.tm_hour, local.tm_min, local.tm_sec, ts.tv_nsec / 1000000);
+    if (probe.log) std::fprintf(probe.log, "%s %s\n", stamp, line), std::fflush(probe.log);
+    std::printf("[headprobe] %s %s\n", stamp, line);
+    std::fflush(stdout);
+  };
+  auto probeSummary = [&]() {
+    auto mid = [](std::vector<double> v) {
+      if (v.empty()) return 0.0;
+      std::nth_element(v.begin(), v.begin() + (long)v.size() / 2, v.end());
+      return v[v.size() / 2];
+    };
+    probeSay("phase %s done: %zu samples · median yaw %+.1f pitch %+.1f · median point before the mapping %+.1f %+.1f cm (x right, y up)",
+             kProbe[probe.phase].tag, probe.yaw.size(), mid(probe.yaw), mid(probe.pitch), mid(probe.rawX), mid(probe.rawY));
+    probe.yaw.clear(), probe.pitch.clear(), probe.rawX.clear(), probe.rawY.clear();
+  };
+  auto calStop = [&](const char *why) {
+    if (cal.mode == 3) {   /* the probe: its log closes, and so does the panel */
+      if (probe.log) std::fclose(probe.log), probe.log = nullptr;
+      cal.mode = 0;
+      st.headCal = {};
+      if (why) std::printf("[headprobe] %s\n", why), std::fflush(stdout);
+      g_cierraPanel = 1;
+      return;
+    }
+    if (cal.mode) headcal::markCalibrating(false);
+    cal.mode = 0;
+    st.headCal = {};
+    st.headPosePreview.valid = false;
+    if (why) std::printf("[head] %s\n", why), std::fflush(stdout);
+  };
+  auto probeStart = [&]() {
+    cal = HeadCalRun{};
+    cal.mode = 3;
+    probe = ProbeRun{};
+    probe.phaseAt = reloj();
+    probe.log = std::fopen(headcal::statePath("headprobe.log").c_str(), "we");
+    st.headCal = {};
+    st.headCal.on = true, st.headCal.big = true;
+    st.headPosePreview.valid = false;
+    probeSay("head probe: it only reads the shared head pose; phases of %.0f s with a dot where to look", 4.0);
+  };
+  auto probeTick = [&]() {
+    const double now = reloj();
+    Hud::State::HeadCalibration &c = st.headCal;
+    if (now - probe.phaseAt >= kProbe[probe.phase].seconds) {
+      if (probe.phase > 0) probeSummary();
+      probe.phase++, probe.phaseAt = now;
+      if (probe.phase >= sizeof kProbe / sizeof kProbe[0]) {
+        probeSay("head probe: done");
+        calStop("done");
+        return true;
+      }
+      probeSay("phase %s: «%s» (dot at %.2f %.2f of the screen)", kProbe[probe.phase].tag, kProbe[probe.phase].line, kProbe[probe.phase].x, kProbe[probe.phase].y);
+    }
+    const ProbePhase &ph = kProbe[probe.phase];
+    c.target[0] = ph.x, c.target[1] = ph.y;
+    c.line = idioma::tr(ph.line);
+    c.sub = idioma::trf("{} s", {std::to_string((int)std::ceil(ph.seconds - (now - probe.phaseAt)))});
+    c.step = (int)probe.phase, c.steps = 0, c.hold = (float)std::min(1.0, (now - probe.phaseAt) / ph.seconds);
+    headshare::Pose pose;
+    headshare::Angles angles;
+    const bool live = headshare::read(pose, 0.5) && pose.seen && pose.lookKind != 0 && pose.panelCm[0] > 1.0 && pose.panelCm[1] > 1.0;
+    const bool haveAngles = headshare::readAngles(angles, 0.5);
+    if (live) c.look[0] = (float)(0.5 + pose.look[0] / pose.panelCm[0]), c.look[1] = (float)(0.5 - pose.look[1] / pose.panelCm[1]);
+    else c.look[0] = c.look[1] = -1.0f;
+    if (now - probe.loggedAt >= 0.1) {
+      probe.loggedAt = now;
+      if (!live) {
+        probeSay("phase %s: no head pose shared (camera closed or no face)", ph.tag);
+      } else {
+        probeSay("phase %s · %.1f s · yaw %+.1f pitch %+.1f valid %d · neutral %+.1f %+.1f (%s) · before mapping %+.1f %+.1f · shared %+.1f %+.1f cm · kind %d · cross %.3f %.3f",
+                 ph.tag, now - probe.phaseAt, haveAngles ? angles.yaw : 0.0, haveAngles ? angles.pitch : 0.0, haveAngles && angles.valid ? 1 : 0,
+                 haveAngles ? angles.neutralYaw : 0.0, haveAngles ? angles.neutralPitch : 0.0, haveAngles && angles.neutralReady ? "ready" : "gathering",
+                 haveAngles ? angles.raw[0] : 0.0, haveAngles ? angles.raw[1] : 0.0, pose.look[0], pose.look[1], pose.lookKind, c.look[0], c.look[1]);
+        if (probe.phase > 0 && haveAngles && angles.valid && now - probe.phaseAt >= 1.0) {   /* the first second: the eyes travel */
+          probe.yaw.push_back(angles.yaw), probe.pitch.push_back(angles.pitch), probe.rawX.push_back(angles.raw[0]), probe.rawY.push_back(angles.raw[1]);
+        }
+      }
+    }
+    return true;
+  };
+  /* one tick: the pose, the step's state, and what to draw. True while it runs */
+  auto calTick = [&]() {
+    if (!cal.mode) return false;
+    if (cal.mode == 3) return probeTick();
+    const double now = reloj();
+    Hud::State::HeadCalibration &c = st.headCal;
+    c.steps = (int)cal.targets.size(), c.step = (int)std::min(cal.step + 1, cal.targets.size());
+    if (c.result) return true;   /* the result is up: it waits for A or B */
+    if (now - cal.markedAt >= 1.0) cal.markedAt = now, headcal::markCalibrating(true);
+    /* the neutral asked for anew at once, in the same tick as «calibrating» (the trackers look at both together) */
+    if (cal.recenterAt < 0.0) {
+      cal.recenterAt = cal.waitFrom = now;
+      cal.ticket = std::to_string((long)::getpid()) + "-" + std::to_string((long long)(now * 1000.0));
+      headcal::askRecenter(cal.ticket);
+    }
+    c.target[0] = cal.targets[cal.step][0], c.target[1] = cal.targets[cal.step][1];
+    headshare::Pose pose;
+    const bool live = headshare::read(pose, 0.5) && pose.seen && pose.lookKind != 0 && pose.panelCm[0] > 1.0 && pose.panelCm[1] > 1.0;
+    if (!live) {
+      c.look[0] = c.look[1] = -1.0f, c.hold = 0.0f, cal.hold.reset();
+      /* (3.0.56) the tracker still opening its camera (a hung monitor camera kept it 25 s): said, and the wait for its answer starts
+         only once the camera is ready */
+      const std::string camera = headcal::cameraState();
+      cal.waitFrom = now;
+      if (camhang::hungNow()) {   /* (3.0.56) a lens monitor's camera that hung: no webcam takes its place */
+        c.line = idioma::tr("La cámara del monitor no responde: apágalo y enciéndelo para recuperarla");
+        c.sub = idioma::tr("B para salir");
+        st.headPosePreview.valid = false;
+        return true;
+      }
+      if (camera == "searching") {   /* (3.0.56) a lens monitor's camera, looked for until it comes */
+        c.line = idioma::tr("Buscando la cámara del monitor…");
+        c.sub = idioma::tr("B para salir");
+        st.headPosePreview.valid = false;
+        return true;
+      }
+      if (camera == "opening") {
+        if (cal.openingSince < 0.0) cal.openingSince = now;
+        c.line = idioma::tr("Abriendo la cámara…");
+        c.sub = idioma::trf("{} s · B para salir", {std::to_string((int)(now - cal.openingSince))});
+        st.headPosePreview.valid = false;
+        return true;
+      }
+      const bool cameraFailed = camera == "failed";
+      c.line = idioma::tr(headshare::read(pose, 0.5) ? "No se ve tu cara: ponte frente al monitor"
+                          : cameraFailed             ? "La cámara no se pudo abrir: mira que esté conectada y que nada más la use"
+                                                     : "La cámara no está abierta: abre un vídeo, un juego o el escritorio Full 3D");
+      c.sub = idioma::tr("B para salir");
+      st.headPosePreview.valid = false;
+      return true;
+    }
+    cal.panel[0] = pose.panelCm[0], cal.panel[1] = pose.panelCm[1];
+    /* until the tracker has its new neutral, the centre alone and no cross: what it shares still counts from the old one */
+    if (!cal.centred) {
+      std::string state;
+      const bool answered = headcal::recenteredTicket(&state) == cal.ticket;
+      if (answered && state != cal.answer) {
+        cal.answer = state;
+        std::printf("[head] the tracker answered the recentre after %.1f s: %s\n", now - cal.recenterAt, state.c_str());
+        std::fflush(stdout);
+      }
+      if (!answered || state != "ok") {
+        c.look[0] = c.look[1] = -1.0f, c.hold = 0.0f, cal.hold.reset();
+        c.line = idioma::tr("Mira al punto del centro");
+        /* no answer: a tracker started before an update runs the old program (its /proc/PID/exe is «… (deleted)»), which does not
+           know the answer; said at once, not after waiting */
+        char exe[4096] = "";
+        const ssize_t n = ::readlink(("/proc/" + std::to_string(pose.pid) + "/exe").c_str(), exe, sizeof exe - 1);
+        const bool replaced = !answered && n > 0 && std::string(exe, (size_t)n).find(" (deleted)") != std::string::npos;
+        const bool old = replaced || (!answered && now - cal.waitFrom > 8.0);
+        c.sub = idioma::tr(answered   ? "No veo bien tu cara: mira de frente a la pantalla, con luz en la cara"
+                           : replaced ? "La sesión 3D sigue con la versión anterior: ciérrala y vuelve a abrirla, o reinicia el servicio de SpatialHub"
+                           : old      ? "El seguimiento no responde: cierra y vuelve a abrir el vídeo, el juego o la sesión 3D"
+                                      : "tomando la referencia…");
+        if (old && cal.answer != "none") cal.answer = "none", std::printf("[head] the tracker did not answer the recentre%s\n", replaced ? ": it runs a program replaced by an update" : " (a session older than this panel?)"), std::fflush(stdout);
+        st.headPosePreview.valid = false;
+        return true;
+      }
+    }
+    /* after the centre, everything counts from it: the cross sits on the middle while the head points where it did then */
+    const double rel[2] = {cal.flip[0] * (pose.look[0] - cal.centre[0]), cal.flip[1] * (pose.look[1] - cal.centre[1])};
+    const float fx = (float)(0.5 + rel[0] / pose.panelCm[0]), fy = (float)(0.5 - rel[1] / pose.panelCm[1]);
+    c.look[0] = fx, c.look[1] = fy;
+    /* the face turned as the head: from where it is to where it points */
+    st.headPosePreview.valid = true;
+    st.headPosePreview.yaw = (float)(std::atan2(pose.look[0] - pose.cm[0], std::max(20.0, pose.cm[2])) * 57.2958);
+    st.headPosePreview.pitch = (float)(std::atan2(pose.cm[1] - pose.look[1], std::max(20.0, pose.cm[2])) * 57.2958);
+    st.headPosePreview.roll = 0.0f;
+    const bool centre = cal.step == 0;
+    {   /* (3.0.56) once a second, where the head points from the centre (as drawn, after any turned-over axis), to compare with
+           where the user says they looked */
+      static double loggedAt = -10.0;
+      if (now - loggedAt >= 1.0) {
+        loggedAt = now;
+        std::printf("[head] %s: the head points %+.1f %+.1f cm from the centre (x right, y up)\n", cal.names[cal.step], rel[0], rel[1]);
+        std::fflush(stdout);
+      }
+    }
+    if (c.green) {   /* the pulse, then the next target or the result */
+      c.greenFor = (float)(now - cal.greenAt);
+      if (now - cal.greenAt < 0.6) return true;
+      c.green = false, c.hold = 0.0f, c.greenFor = 0.0f;
+      cal.step++, cal.stepAt = now;
+      cal.hold = headcal::Hold{};
+      if (cal.step < cal.targets.size()) return true;
+      cal.step = cal.targets.size() - 1;
+      std::vector<double> residuals;
+      const headcal::Mapping m = headcal::fit(cal.samples, &residuals);
+      headcal::markCalibrating(false);
+      c.result = true;
+      c.lines.clear();
+      /* the Full 3D desktop's own centre, now: the result is read in the middle of the screen. Asked for with the centre dot, it
+         was gathered a second later, while the user already looked at the left edge (13:52:50, yaw -23.4: «x pinned to one side») */
+      {
+        std::string notice;
+        bool close = false;
+        prefs::aplicar("full3d_recenter", 0, 0.0f, true, juegos, &notice, &close);
+      }
+      for (size_t k = 0; k < residuals.size() && k < cal.sampleNames.size(); k++)
+        c.lines.push_back(std::string(idioma::tr(cal.sampleNames[k])) + ": " + idioma::trf("{} cm", {oneDecimal(residuals[k])}));
+      static const char *const kGrade[] = {"Muy buena", "Buena", "Regular", "Mala"};
+      if (m.valid && headcal::save(cal.key, cal.camera, m)) {
+        c.line = idioma::trf("Calibración {} · error {} cm", {idioma::tr(kGrade[headcal::grade(m, cal.panel[0])]), oneDecimal(m.rms)});
+        std::printf("[head] calibrated %s %s: centre %+.1f %+.1f cm · x gains %.2f / %.2f · y gains %.2f / %.2f · height per x %.3f / %.3f · error %.2f cm\n",
+                    cal.key.c_str(), cal.camera.c_str(), m.centre[0], m.centre[1], m.gainX[0], m.gainX[1], m.gainY[0], m.gainY[1], m.slopeY[0], m.slopeY[1], m.rms);
+      } else {
+        c.line = idioma::tr("No se pudo calibrar: la cabeza no siguió a los puntos");
+        std::printf("[head] calibration failed: no usable fit\n");
+      }
+      std::fflush(stdout);
+      c.sub = idioma::tr("A para repetir · B para cerrar");
+      return true;
+    }
+    /* a moment for the eyes to find the new target before it is judged */
+    if (now - cal.stepAt < (centre ? 0.0 : 0.5)) {
+      c.hold = 0.0f;
+    } else {
+      const double w = pose.panelCm[0];
+      const double judged[2] = {rel[0] / w, -rel[1] / w};
+      const double target[2] = {c.target[0] - 0.5, (c.target[1] - 0.5) * pose.panelCm[1] / w};
+      for (int a = 0; a < 2; a++) {
+        cal.hold.sign[a] = cal.known[a] ? 1 : 0;
+        /* the moves count from the centre for the first edge of an axis, from the opposite edge for the second, and from the
+           middle of both for the corners */
+        const bool positive = target[a] > 0.0;
+        const bool cornerish = std::fabs(target[1 - a]) > 0.05;
+        cal.hold.from[a] = cal.edgeDone[a][0] && cal.edgeDone[a][1] ? 0.5 * (cal.edgeAt[a][0] + cal.edgeAt[a][1])
+                           : !cornerish && cal.edgeDone[a][positive ? 0 : 1] ? cal.edgeAt[a][positive ? 0 : 1]
+                                                                            : 0.0;
+      }
+      c.hold = (float)cal.hold.step(now, judged, pose.look, target);
+    }
+    c.line = idioma::tr(centre ? "Mira al punto y quédate quieto" : "Mira al punto del borde y quédate quieto");
+    c.sub = idioma::tr(cal.names[cal.step]);
+    if (cal.hold.done()) {
+      const double *mid = cal.hold.median();
+      headcal::Sample smp;
+      smp.target[0] = (c.target[0] - 0.5) * pose.panelCm[0], smp.target[1] = (0.5 - c.target[1]) * pose.panelCm[1];
+      smp.measured[0] = mid[0], smp.measured[1] = mid[1];
+      smp.axis[0] = centre || std::fabs(c.target[0] - 0.5f) > 0.1f, smp.axis[1] = centre || std::fabs(c.target[1] - 0.5f) > 0.1f;
+      cal.samples.push_back(smp), cal.sampleNames.push_back(cal.names[cal.step]);
+      c.green = true, cal.greenAt = now, c.greenFor = 0.0f, c.hold = 1.0f;
+      std::printf("[head] %s: %+.1f %+.1f cm\n", cal.names[cal.step], mid[0], mid[1]);
+      std::fflush(stdout);
+      if (centre) cal.centred = true, cal.centre[0] = mid[0], cal.centre[1] = mid[1];   /* the targets and the cross count from here */
+      /* an edge's point, for the moves of the targets after it */
+      for (int a = 0; a < 2 && !centre; a++) {
+        const double t = a == 0 ? c.target[0] - 0.5 : c.target[1] - 0.5, other = a == 0 ? c.target[1] - 0.5 : c.target[0] - 0.5;
+        if (std::fabs(t) >= 0.1 && std::fabs(other) < 0.1) cal.edgeAt[a][t > 0 ? 1 : 0] = cal.hold.medianJudged()[a], cal.edgeDone[a][t > 0 ? 1 : 0] = true;
+      }
+      /* the first target on an axis: which way the point went there is that axis's way (screen's y down in `judged`) */
+      for (int a = 0; a < 2 && !centre; a++) {
+        const double t = a == 0 ? c.target[0] - 0.5 : c.target[1] - 0.5;
+        if (cal.known[a] || std::fabs(t) < 0.1) continue;
+        cal.known[a] = true;
+        if (cal.hold.medianJudged()[a] * t < 0.0) {
+          cal.flip[a] = -cal.flip[a], cal.edgeAt[a][0] = -cal.edgeAt[a][0], cal.edgeAt[a][1] = -cal.edgeAt[a][1];
+          std::printf("[head] the %s axis came out turned over: the cross and the mapping turn it back\n", a == 0 ? "horizontal" : "vertical");
+          std::fflush(stdout);
+        }
+      }
+    }
+    return true;
+  };
+  if (headProbe) probeStart();   /* (3.0.56) */
   std::deque<std::pair<std::string, std::string>> teclasGuion;
   std::string volcadoGuion;
   const double t0Guion = reloj();
@@ -1887,6 +2273,13 @@ int cmdAjustes(int argc, char **argv) {
           repintar = true;
         }
       }
+      if (cal.mode) {   /* (3.0.44) over the posture's screen only A (repeat, at the end) and B (leave) */
+        for (const pad::Event &e : evs) {
+          if (e.kind == pad::Event::Press && e.button == pad::B) calStop("left with B"), repintar = true;
+          else if (e.kind == pad::Event::Press && e.button == pad::A && st.headCal.result) calStart(2), repintar = true;
+        }
+      }
+      if (cal.mode) evs.clear();
       for (const pad::Event &e : evs) {
         const bool tap = guideTap.step(e);
         if (e.button == pad::Guide) {
@@ -2102,13 +2495,12 @@ int cmdAjustes(int argc, char **argv) {
               }
               break;
             }
-            /* (3.0.30) inside a section of Ajustes, the bumpers walk its sections; the hub's tabs are one B away */
-            if (st.pestana == 3 && !st.settingsSection.empty()) {
-              if (!again) {
-                settingsStep(e.button == pad::RB ? 1 : -1);
-                st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
-                repintar = true;
-              }
+            /* (3.0.30) in Ajustes, the bumpers walk its sections; the hub's tabs are one B away. (3.0.56) In its one list, to the top of the
+               one before or after, as its index does */
+            if (st.pestana == 3 && h.settingsStep(e.button == pad::RB ? 1 : -1)) {
+              std::printf("[mando] ajustes: section %s\n", st.settingsHere.c_str());
+              std::fflush(stdout);
+              repintar = true;
               break;
             }
             const int tab = again ? -1 : h.padTab(e.button == pad::RB ? 1 : -1);
@@ -2384,12 +2776,11 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelBack && effectsPage && st.pestana == 5 && st.pageFrom < 0) {
         backToPlayback();
-      } else if (g.tipo == (int)Hud::HitPanelBack && st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) back to the tiles */
-        settingsGo("");
-        st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
+      } else if (g.tipo == (int)Hud::HitPanelBack && st.pestana == 3 && st.reportPage) {   /* (3.0.56) the report's page: back to Ajustes */
+        reportBack();
         repintar = true;
-      } else if (g.tipo == (int)Hud::HitSettingsStrip) {   /* (3.0.30) a section's icon beside the title */
-        if (g.sub >= 0 && (size_t)g.sub < st.settingsStrip.size()) settingsGo(st.settingsStrip[(size_t)g.sub].key);
+      } else if (g.tipo == (int)Hud::HitPanelBack && st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) back to the tiles */
+        settingsHome();
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelBack && st.backTo.empty()) {
         /* (2.2) the way back of Efectos and Fondos («‹ Juegos», «‹ 3D», «‹ Ajustes»): to the tab whose button opened them (Rodolfo: «after
@@ -2547,7 +2938,7 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] la pestana %d esta en gris: no se abre\n", g.sub);   /* (v1.16) Integraciones inside a game */
         std::fflush(stdout);
       } else if (g.tipo == (int)Hud::HitPanelPestana) {
-        /* (3.0.30) Ajustes' tab while one of its sections is open: back to its tiles */
+        /* (3.0.30) Ajustes' tab while its list is open: back to its tiles */
         if (g.sub == 3 && st.pestana == 3 && !st.settingsSection.empty()) prefs::settingsSection("");
         st.pestana = (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) ? g.sub : 0;   /* (v1.18) before <= 3: FG (number 4) opened the 3D one */
         if (st.pestana == 1) ponCaratulas();   /* (v1.16) the first time it is entered */
@@ -2780,6 +3171,7 @@ int cmdAjustes(int argc, char **argv) {
         const bool cambio = prefs::aplicar(id, subA, g.frac, g.soltado, juegos, &aviso, &cerrar);
         /* (v1.15) the gear of a cover or a game in Integraciones' list: to that tab, at the top */
         if (st.pestana == 1) gamesAt = st.corrida;
+        if (const int k = prefs::takeHeadCalibration(); k > 0) calStart(k);   /* (3.0.44) */
         if (const int p = prefs::tomarPestana(); p >= 0 && !(p == 2 && sinIntegraciones && !sobreVideoPanel)) {
           if (Hud::isPage(p) && !Hud::isPage(st.pestana)) st.pageFrom = st.pestana;   /* (2.2) a cover's effects: back to Juegos */
           openTab(p);
@@ -2840,6 +3232,12 @@ int cmdAjustes(int argc, char **argv) {
             rellenar();
             repintar = true;
           }
+        } else if (combo == "Escape" && cal.mode) {   /* (3.0.44) */
+          calStop("left with Esc");
+          repintar = true;
+        } else if (combo == "Return" && cal.mode && st.headCal.result) {
+          calStart(2);
+          repintar = true;
         } else if (combo == "Escape") {
           if (st.picker.on) {   /* (2.8.2) the plugin picker, as «Ahora no»: the panel stays */
             prefs::pickerAnswer(st, (int)Hud::HitPickerSkip, -1, nullptr);
@@ -2852,8 +3250,11 @@ int cmdAjustes(int argc, char **argv) {
             st.desplegado = -1;
             st.teselaMenu = -1;
             repintar = true;
-          } else if (st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) a section of Ajustes: back to its tiles */
-            settingsGo("");
+          } else if (st.pestana == 3 && st.reportPage) {   /* (3.0.56) the report's page: back to Ajustes */
+            reportBack();
+            repintar = true;
+          } else if (st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) Ajustes' list: back to its tiles */
+            settingsHome();
             repintar = true;
           } else {
             g_cierraPanel = 1;
@@ -2965,8 +3366,14 @@ int cmdAjustes(int argc, char **argv) {
     }
     /* the performance tab refreshes itself, once per second */
     /* (3.0.44) Ajustes: every second only where figures change (the cards in Pantalla y 3D and Offload); its tiles every 5 s */
-    const bool liveSettings = st.pestana != 3 || st.settingsSection == "display" || st.settingsSection == "offload";
-    if ((st.pestana == 3 || st.pestana == 4 || st.pestana == 6 || st.depuracion) && reloj() - miradaRend >= (liveSettings ? 1.0 : 5.0)) {   /* (v1.18) and FG */   /* Programa carries the performance; (v1.16) the debug view, the network's part */
+    /* (3.0.56) in its list, while those sections are in sight */
+    const bool liveSettings = st.pestana != 3 || (!st.settingsSection.empty() && (st.settingsHere == "display" || st.settingsHere == "offload"));
+    /* (3.0.56) answers asked apart came (Complementos' package manager, the cards' figures): in with them */
+    if (prefs::answersCame() && st.pestana == 3 && !st.settingsSection.empty()) {
+      rellenar();
+      repintar = true;
+    }
+    if ((st.pestana == 3 || st.pestana == 6 || st.depuracion) && reloj() - miradaRend >= (liveSettings ? 1.0 : 5.0)) {   /* Programa carries the performance; (v1.16) the debug view, the network's part */
       miradaRend = reloj();
       rellenar();
       repintar = true;
@@ -3273,6 +3680,7 @@ int cmdAjustes(int argc, char **argv) {
       displayModesCheckedAt = displayCheck;
       if (ov.modes() != st.modes) rellenar(), repintar = true;
     }
+    if (calTick()) repintar = true;   /* (3.0.44) the posture and the calibration redraw while they run */
     if (repintar || ov.hud().videoPreviewsChanged()) ov.repaint();
     if (!volcadoGuion.empty()) {
       std::string e;

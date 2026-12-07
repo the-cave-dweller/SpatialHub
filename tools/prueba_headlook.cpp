@@ -26,7 +26,7 @@ int main() {
   const double head[3] = {0.0, 0.0, 70.0};
   const double dt = 1.0 / 30.0;   /* a webcam at 30 poses a second */
   double t = 100.0, out[2];
-  /* the neutral: 31 poses looking at the middle, a bias of its own in the angles (3° right, 2° down) */
+  /* the neutral: its poses looking at the middle, a bias of its own in the angles (3° right, 2° down) */
   headlook::Look look;
   for (int k = 0; k < headlook::Look::kNeutral; k++, t += dt) look.point(head, true, 3.0 + hair(), 2.0, out, panel, t);
   int kind = look.point(head, true, 3.0 + hair(), 2.0, out, panel, t);
@@ -85,7 +85,7 @@ int main() {
      (the angles centred on the true one) it is close to right */
   headlook::Look late;
   for (int k = 0; k < headlook::Look::kNeutral; k++, t += dt) late.point(head, true, 10.0 + hair(), 0.0, out, panel, t);
-  late.point(head, true, 0.0 + hair(), 0.0, out, panel, t);
+  for (int k = 0; k < 10; k++, t += dt) late.point(head, true, 0.0 + hair(), 0.0, out, panel, t);   /* (3.0.56) the point now starts with the neutral's own pose: a third of a second to settle */
   const double first = out[0];
   for (int k = 0; k < 30 * 90; k++, t += dt) late.point(head, true, 0.0 + 4.0 * std::sin(k * 0.05) + hair(), 0.0, out, panel, t);
   for (int k = 0; k < 30; k++, t += dt) late.point(head, true, 0.0 + hair(), 0.0, out, panel, t);

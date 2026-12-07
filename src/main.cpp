@@ -42,6 +42,8 @@
 #include "weft_migration.h"
 #include "game_copies.h"
 #include "report_capture.h"   /* (3.0.14) the game capture of a bug report */
+#include "anticheat.h"
+#include "crash_report.h"     /* (3.0.56) Smoke when a game dies: what killed it, and a report the user files */
 #include "../capa/feature_guard.h"   /* (3.0.24) Smoke: its per-game memory */
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
@@ -64,6 +66,7 @@
 #include "pantallas.h"   /* (v1.18) the connected screens */
 #include "headshare.h"    /* (2.7.9) the head for the foveated neural rendering (headstream --share) */
 #include "headlook.h"
+#include "head_calibration.h"   /* (3.0.44) the user's calibration of where the head points */
 #include "neural_fovea.h"
 #include "face_watch.h"         /* (2.7.9) «Caras con detalle»: the viewer looks for faces */
 #include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
@@ -186,6 +189,8 @@ Usage: spatialhub COMMAND [OPTIONS]
   smoke [list|on APPID [FEATURE]|keep APPID [FEATURE]]
                                   List what Smoke reduced or switched off in a game because
                                   it slowed it, hand it back, or keep it whole in that game
+  crash [list|show ID|report ID|dismiss ID]
+                                  The games Smoke saw die: why, and a GitHub report to review
 
 Display and viewer diagnostics:
 
@@ -812,6 +817,25 @@ static void onHeadStop(int) { g_headStop = 1; }
    its state once a second), so the viewer found the camera busy and the parallax went without a head until its retries got it
    back, or for the whole session once they ran out */
 #ifdef HAVE_OPENCV
+/* (3.0.44) the monitor the head is calibrated for: `connector`'s, or the first 3D one; its EDID key and its model (head_calibration.h).
+   Looked up again every 5 s at most: reading the screens reads their EDID */
+static void headCalibrationMonitor(const std::string &connector, double now, std::string *key, std::string *model) {
+  static double at = -10.0;
+  static std::string lastConnector, k, m;
+  if (now - at < 5.0 && connector == lastConnector) {
+    *key = k, *model = m;
+    return;
+  }
+  at = now, lastConnector = connector;
+  const auto all = pantallas::lista();
+  k = connector, m.clear();
+  for (const pantallas::Pantalla &p : all)
+    if (connector.empty() ? p.clase != pantallas::Normal : p.conector == connector) {
+      k = pantallas::keyOf(p.conector, all), m = p.nombre;
+      break;
+    }
+  *key = k, *model = m;
+}
 static int headShare(int argc, char **argv) {
   const bool webcam = hasFlag(argc, argv, "--webcam");
   double panel[2] = {0.0, 0.0};
@@ -820,9 +844,10 @@ static int headShare(int argc, char **argv) {
   TrackFeed feed;
   TrackFeedOptions fo;
   fo.model = fo.set.model = defaultModelPath();
-  /* (3.0.22) on the 3D monitor its camera, and a webcam when it does not answer (as the viewer does); `--webcam`: a webcam
-     only, never the monitor's camera. `--dev`: which webcam */
+  /* (3.0.22) on the 3D monitor its camera; `--webcam`: a webcam only, never the monitor's camera. `--dev`: which webcam.
+     (3.0.56) No webcam stands in for the monitor's camera any more */
   fo.webcamOnly = webcam;
+  fo.monitorOnly = !webcam;   /* (3.0.56) the 3D monitor's own camera only, never a webcam in its place (camhang::choose) */
   fo.device = flag(argc, argv, "--dev");
   fo.set.sampleHeadAngles = true;
   headlook::Look look;
@@ -834,7 +859,7 @@ static int headShare(int argc, char **argv) {
   double lookedAt = -10.0, startedAt = -10.0, freeSince = -1.0;
   bool yield = true;
   std::fprintf(stderr, "[head-share] the head for the foveated neural rendering, from %s%s\n",
-               webcam ? "a webcam" : "the monitor's camera (a webcam if it does not answer)", fo.device.empty() ? "" : (" " + fo.device).c_str());
+               webcam ? "a webcam" : "the monitor's camera (never a webcam in its place)", fo.device.empty() ? "" : (" " + fo.device).c_str());
   while (!g_headStop) {
     timespec ts{};
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -876,6 +901,30 @@ static int headShare(int argc, char **argv) {
       double head[3] = {st.sample.panelCentimetres[0], st.sample.panelCentimetres[1], st.sample.panelCentimetres[2]};
       if (st.mono && panel[1] > 0.0) head[1] += 0.5 * panel[1];
       const int kind = look.point(head, st.sample.headAnglesValid, st.sample.yawDegrees, st.sample.pitchDegrees, at, panel[0] > 0.0 ? panel : nullptr);
+      {   /* (3.0.44) the user's calibration for the 3D monitor (the hub's `pantalla`) and this camera, and «Centrar la postura» */
+        static headcal::Tracker cal;
+        static double hubAt = -10.0;
+        static std::string connector;
+        if (now - hubAt >= 5.0) {
+          hubAt = now;
+          const auto hub = ajuste::leerEstadoHub();
+          const auto out = hub.find("pantalla");
+          connector = out == hub.end() ? std::string() : out->second;
+        }
+        std::string key, model;
+        headCalibrationMonitor(connector, now, &key, &model);
+        double mapped[2] = {at[0], at[1]};
+        if (cal.step(key, model, st.mono, mapped, now)) look.forget(), std::fprintf(stderr, "[head-share] centred again: the neutral is taken anew\n");
+        cal.settled(look.ready(), look.withoutAngles(headlook::monotonicSeconds()));   /* (3.0.56) the panel waits for it */
+        look.drift(!cal.measuring());
+        headshare::Angles angles;   /* (3.0.56) for the head probe */
+        angles.valid = st.sample.headAnglesValid, angles.neutralReady = look.ready();
+        angles.yaw = st.sample.yawDegrees, angles.pitch = st.sample.pitchDegrees;
+        angles.neutralYaw = look.neutralYaw(), angles.neutralPitch = look.neutralPitch();
+        angles.raw[0] = at[0], angles.raw[1] = at[1];
+        headshare::publishAngles(angles);
+        if (kind == 2) at[0] = mapped[0], at[1] = mapped[1];
+      }
       headshare::publish(fresh, head, kind, at, panel);
       /* (3.0.22) once a second, which camera and how fast, for the panel; every half minute in the log */
       if (now - rateAt >= 1.0) {
@@ -922,6 +971,7 @@ static int cmdHeadStream(int argc, char **argv) {
     TrackFeedOptions fo;
     fo.model = fo.set.model = defaultModelPath();
     fo.webcamOnly = hasFlag(argc, argv, "--webcam");
+    fo.monitorOnly = !fo.webcamOnly;   /* (3.0.56) on the 3D monitor its own camera only */
     std::string e;
     if (!feed.start(fo, &e)) {
       std::fprintf(stderr, "[rastreo] %s\n", e.c_str());
@@ -3188,6 +3238,114 @@ static double openNeuralForgeApp() {
   return rule ? monotonicSeconds() : 0.0;
 }
 
+/* (3.0.56) Smoke's watch over a running game (crash_report.h): the launch and the game's options in its timeline, the 3D session
+   changing mode, the picture standing still; and at the end, whether it died, and asking about it */
+struct CrashWatch {
+  crashreport::Run run;
+  bool on = false;
+  std::string sessionMode;
+  double lookedHub = 0.0, lookedBeat = 0.0;
+  std::map<long, double> stalledSince;   /* game pid -> when its picture stopped (wall time of its last frame) */
+
+  void start(const std::string &appid, char **orden, const std::string &exe) {
+    const char *off = std::getenv("SPATIALHUB_SMOKE");
+    if (appid.empty() || (off && off[0] == '0')) return;
+    on = true;
+    run.appid = appid, run.session = std::to_string((long)::getpid()), run.launchedAt = crashline::wallNow();
+    std::string folder = anticheat::carpetaDeJuego(appid);
+    run.game = !folder.empty() ? folder.substr(folder.rfind('/') + 1) : exe.substr(exe.rfind('/') == std::string::npos ? 0 : exe.rfind('/') + 1);
+    std::remove(crashline::timelinePath(run.session).c_str());
+    crashline::note(run.session, "launch", (run.game.empty() ? std::string("the game") : run.game) + " (app " + appid + ")");
+    /* what is on for it: its settings (option_conflicts_state.h) and what its environment brings */
+    const integ::Estado integState = integ::cargar();
+    optconflict::State st = optconflict::gameState(integState, appid);
+    if (optconflict::exeOfGame(integState, appid).empty()) optconflict::addFrameGeneration(st, exe);   /* the launcher's own exe */
+    std::string opts;
+    for (int k = 0; k < optconflict::kCount; k++)
+      if (st[(optconflict::Opt)k] && k != optconflict::kRenderCard) opts += std::string(opts.empty() ? "" : ", ") + optconflict::nameOf((optconflict::Opt)k);
+    auto envOn = [](const char *v) {
+      const char *e = std::getenv(v);
+      return e && *e && std::strcmp(e, "0") != 0;
+    };
+    if (envOn("ENABLE_MAKO") && opts.find("mako") == std::string::npos) opts += std::string(opts.empty() ? "" : ", ") + "mako";
+    if (envOn("ENABLE_GAMESCOPE_WSI") && opts.find("gamescope-wsi") == std::string::npos) opts += std::string(opts.empty() ? "" : ", ") + "gamescope-wsi";
+    for (char **a = orden; *a; a++)
+      if (std::strstr(*a, "gamescope") && opts.find("gamescope") == std::string::npos) opts += std::string(opts.empty() ? "" : ", ") + "gamescope";
+    if (!opts.empty()) crashline::note(run.session, "options", opts);
+    sessionMode = ajuste::leerEstadoHub()["sesion"];
+  }
+  /* once the game is starting (the kernel's log read while the game loads, not before it) */
+  void started() {
+    if (on) run.kernelAtLaunch = crashreport::kernelGpuNow();
+  }
+  void step(double now) {
+    if (!on) return;
+    if (now - lookedHub >= 2.0) {
+      lookedHub = now;
+      const std::string m = ajuste::leerEstadoHub()["sesion"];
+      if (m != sessionMode) crashline::note(run.session, "session", (sessionMode.empty() ? "none" : sessionMode) + " -> " + (m.empty() ? "none" : m)), sessionMode = m;
+    }
+    if (now - lookedBeat < 1.0) return;
+    lookedBeat = now;
+    const std::string prefix = crashline::heartbeatPrefix(run.session);
+    DIR *d = ::opendir(crashline::dir().c_str());
+    if (!d) return;
+    const double wall = crashline::wallNow();
+    while (const dirent *e = ::readdir(d)) {
+      const std::string n = e->d_name;
+      if (n.rfind(prefix, 0) != 0) continue;
+      const long pid = std::atol(n.c_str() + prefix.size());
+      if (pid <= 1 || ::kill((pid_t)pid, 0) != 0) continue;   /* gone: its last state stays */
+      const double beat = crashline::readHeartbeat(crashline::dir() + "/" + n);
+      if (beat <= 0.0) continue;
+      const double age = wall - beat;
+      auto it = stalledSince.find(pid);
+      char t[32];
+      if (age >= crashreport::kStallSeconds && it == stalledSince.end()) {
+        stalledSince[pid] = beat;
+        std::snprintf(t, sizeof t, "%.0f s", age);
+        crashline::noteAt(crashline::timelinePath(run.session), wall, pid, "stall", t);
+        std::fprintf(stderr, "[smoke] Game %s: no frame for %.0f s while the game (pid %ld) runs\n", run.appid.c_str(), age, pid);
+      } else if (age < 2.0 && it != stalledSince.end()) {
+        std::snprintf(t, sizeof t, "%.0f s", beat - it->second);
+        crashline::noteAt(crashline::timelinePath(run.session), wall, pid, "resume", t);
+        stalledSince.erase(it);
+      }
+    }
+    ::closedir(d);
+  }
+  void end(int st, double seconds) {
+    if (!on) return;
+    const double wall = crashline::wallNow();
+    for (const auto &[pid, since] : stalledSince) {   /* still frozen at the end: how long in all */
+      char t[32];
+      std::snprintf(t, sizeof t, "%.0f s", wall - since);
+      crashline::noteAt(crashline::timelinePath(run.session), wall, pid, "frozen", t);
+    }
+    crashreport::Exit x;
+    x.signaled = WIFSIGNALED(st), x.signal = WIFSIGNALED(st) ? WTERMSIG(st) : 0, x.code = WIFEXITED(st) ? WEXITSTATUS(st) : 0, x.seconds = seconds;
+    std::string why;
+    const std::string id = crashreport::onGameEnd(run, x, &why);
+    std::fprintf(stderr, "[smoke] Game %s %s%s\n", run.appid.c_str(), why.c_str(), id.empty() ? "" : (" (kept as " + crashreport::recordPath(id) + ")").c_str());
+    /* the timeline and the heartbeats were copied into the session log: gone from /tmp */
+    std::remove(crashline::timelinePath(run.session).c_str());
+    if (DIR *d = ::opendir(crashline::dir().c_str())) {
+      const std::string prefix = crashline::heartbeatPrefix(run.session);
+      while (const dirent *e = ::readdir(d))
+        if (std::string(e->d_name).rfind(prefix, 0) == 0) std::remove((crashline::dir() + "/" + e->d_name).c_str());
+      ::closedir(d);
+    }
+    if (id.empty()) return;
+    /* ASK FIRST (Rodolfo: «sólo que primero pregunta»): the service asks with Sí / Ver detalles / No. Without the service, one plain
+       notice that says where to look; nothing is opened */
+    if (!service::active()) {
+      const std::string game = run.game.empty() ? run.appid : run.game;
+      avisoEscritorio(idioma::trf("{} se cerró por un fallo", {game}),
+                      idioma::tr("Smoke (monitor anticrasheo) guardó qué pasó. Míralo en Ajustes › Informar de un error: ahí puedes preparar un reporte para GitHub."));
+    }
+  }
+};
+
 static int cmdJuego(int argc, char **argv) {
   int i0 = argc > 0 && std::strcmp(argv[0], "--") == 0 ? 1 : 0;
   if (argc - i0 <= 0) {
@@ -3237,6 +3395,9 @@ static int cmdJuego(int argc, char **argv) {
     double ultima = -10.0;
     int st = 0;
     bool handed = !g_neuralStartsOurs;
+    CrashWatch crash;   /* (3.0.56) Smoke when the game dies */
+    crash.start(appid, orden.data(), copiesExe);
+    crash.started();
     /* (3.0.24) Smoke, the layer's crash monitor (capa/feature_guard.h) writes what it switches off in this game; one notice for each */
     const long guardSince = (long)::time(nullptr) - 5;
     std::set<std::string> guardTold;
@@ -3279,9 +3440,11 @@ static int cmdJuego(int argc, char **argv) {
         }
       }
       if (nfRule > 0.0 && monotonicSeconds() - nfRule >= nfapp::kRuleSeconds) dropNfRule();
+      crash.step(t);
       ::usleep(500000);
     }
     dropNfRule();
+    crash.end(st, (double)(::time(nullptr) - desde));
     rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
     if (!conNf || vez == 1) break;
     const std::string xid = xidDelJuego(desde, nombres);
@@ -5259,6 +5422,58 @@ static const char *pluginInstallName(plugins::Install i) {
 /* (3.0.14) `spatialhub report capture [--pid PID] [--out FILE]`: what a frozen or broken game looks like, into one text file for a bug
    report (report_capture.h). It reads only and sends nothing: it prints where the file is and the size of each section. A desktop
    shortcut can run it while a game is frozen */
+/* (3.0.56) `spatialhub crash`: the games Smoke saw die (crash_report.h). `report ID` is the user's yes from a terminal: it prepares
+   the report and prints it with where it is; it opens nothing (the panel's page opens the browser) */
+static int cmdCrash(int argc, char **argv) {
+  const std::string what = argc > 0 ? argv[0] : "list";
+  if (what == "list") {
+    const std::vector<crashreport::Record> all = crashreport::records();
+    if (all.empty()) std::printf("No game died under Smoke's watch (%s)\n", crashreport::crashDir().c_str());
+    for (const crashreport::Record &r : all) {
+      char when[32];
+      const time_t w = (time_t)r.when;
+      std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", std::localtime(&w));
+      std::printf("%s  %s  %-9s %s (app %s): %s%s\n", r.id.c_str(), when, r.state.c_str(), r.game.c_str(), r.appid.c_str(), r.cause.c_str(),
+                  r.suspectWhat.empty() ? "" : ("; suspect: " + r.suspectWhat).c_str());
+    }
+    return 0;
+  }
+  if (argc < 2 || !crashreport::validId(argv[1])) {
+    std::fputs("usage: spatialhub crash [list|show ID|report ID|dismiss ID]\n", stderr);
+    return 2;
+  }
+  crashreport::Record r;
+  if (!crashreport::loadRecord(argv[1], &r)) {
+    std::fprintf(stderr, "No crash %s in %s\n", argv[1], crashreport::crashDir().c_str());
+    return 1;
+  }
+  if (what == "show") {
+    std::string log;
+    readSmallFile(crashreport::sessionLogPath(r.id), log);
+    std::printf("%s (app %s): %s\nkind %s, confidence %d of 3, state %s\n%s%s", r.game.c_str(), r.appid.c_str(), r.cause.c_str(), r.kind.c_str(),
+                r.confidence, r.state.c_str(), r.suspectWhat.empty() ? "" : ("suspect: " + r.suspectWhat + "\n").c_str(),
+                r.action == "smoke-off" ? "the report's page in the panel can switch it off for this game\n" : "");
+    std::printf("\n%s\nsession log: %s\n", crashreport::sectionOf(log, "steps").c_str(), crashreport::sessionLogPath(r.id).c_str());
+    return 0;
+  }
+  if (what == "dismiss") return crashreport::setState(r.id, "dismissed") ? 0 : 1;
+  if (what == "report") {
+    std::string log;
+    readSmallFile(crashreport::sessionLogPath(r.id), log);
+    const crashreport::Draft d = crashreport::draftOf(r, log);
+    const std::string text = "# " + crashreport::title(d) + "\n\n" + crashreport::body(d, r.id + "-session.log");
+    if (!crashreport::writeFile(crashreport::draftPath(r.id), text)) return 1;
+    crashreport::setState(r.id, "accepted");
+    bool whole = true;
+    const std::string u = crashreport::url("https://github.com/the-cave-dweller/SpatialHub", d, r.id + "-session.log", &whole);
+    std::printf("%s\n---\nreport: %s\nsession log to attach: %s\naddress: %zu letters (%s)\n", text.c_str(), crashreport::draftPath(r.id).c_str(),
+                crashreport::sessionLogPath(r.id).c_str(), u.size(), whole ? "the whole report fits" : "too long: paste the report from the file");
+    return 0;
+  }
+  std::fputs("usage: spatialhub crash [list|show ID|report ID|dismiss ID]\n", stderr);
+  return 2;
+}
+
 /* (3.0.24) `spatialhub smoke`: what Smoke, the layer's crash monitor (capa/feature_guard.h) switched off in each game, and turning it back on */
 static int cmdGuard(int argc, char **argv) {
   const std::string what = argc > 0 ? argv[0] : "list";
@@ -6479,6 +6694,49 @@ static int cmdHudSelfTest(int argc, char **argv) {
       int mw = 0, mh = 0;
       if (const size_t eq = m.find('='); eq != std::string::npos && std::sscanf(m.c_str() + eq + 1, "%dx%d", &mw, &mh) == 2) hud.state().modes.push_back({m.substr(0, eq), {mw, mh}});
     }
+    /* (3.0.44) SPATIALHUB_HUD_HEADCAL=STEP,STEPS,TX,TY,LX,LY,HOLD,GREEN[,YAW,PITCH] (fractions of the screen; LX -1 no head) or «result»:
+       the posture's and the calibration's screen in that state */
+    if (const char *hc = std::getenv("SPATIALHUB_HUD_HEADCAL")) {
+      Hud::State::HeadCalibration &c = hud.state().headCal;
+      c.on = true;
+      if (std::string(hc).rfind("probe", 0) == 0) {   /* (3.0.56) probe,TX,TY,LX,LY: the head probe's screen */
+        float tx = 0.5f, ty = 0.06f, lx = 0.52f, ly = 0.3f;
+        std::sscanf(hc, "probe,%f,%f,%f,%f", &tx, &ty, &lx, &ly);
+        c.big = true, c.target[0] = tx, c.target[1] = ty, c.look[0] = lx, c.look[1] = ly, c.hold = 0.4f;
+        c.line = idioma::tr(ty < 0.3f ? "Mira al borde de arriba" : ty > 0.7f ? "Mira al borde de abajo" : tx < 0.3f ? "Mira al borde izquierdo" : tx > 0.7f ? "Mira al borde derecho" : "Mira al centro");
+        c.sub = idioma::trf("{} s", {"3"});
+      } else if (std::string(hc).rfind("ring", 0) == 0) {   /* ring,DONE-MASK,ACTIVE,HOLD,LX,LY: the eight dots after the centre */
+        unsigned mask = 0;
+        int active = -1;
+        float hold = 0.0f, lx = -1.0f, ly = -1.0f;
+        std::sscanf(hc, "ring,%u,%d,%f,%f,%f", &mask, &active, &hold, &lx, &ly);
+        c.dots = {{0.04f, 0.5f}, {0.96f, 0.5f}, {0.5f, 0.06f}, {0.5f, 0.94f}, {0.04f, 0.06f}, {0.96f, 0.06f}, {0.04f, 0.94f}, {0.96f, 0.94f}};
+        c.dotHold.assign(8, 0.0f), c.dotDone.assign(8, false);
+        int done = 1;
+        for (int k = 0; k < 8; k++) c.dotDone[(size_t)k] = mask & (1u << k), done += (mask >> k) & 1u;
+        if (active >= 0 && active < 8) c.dotHold[(size_t)active] = hold;
+        c.step = done, c.steps = 9, c.look[0] = lx, c.look[1] = ly;
+        c.line = idioma::tr("Mira a cada punto y quédate quieto");
+        c.sub = idioma::tr("en el orden que quieras");
+        hud.state().headPosePreview.valid = lx >= 0.0f;
+        hud.state().headPosePreview.yaw = (lx - 0.5f) * 50.0f, hud.state().headPosePreview.pitch = (ly - 0.5f) * 40.0f;
+      } else if (std::string(hc) == "result") {
+        c.result = true;
+        c.line = idioma::trf("Calibración {} · error {} cm", {idioma::tr("Buena"), "1,8"});
+        c.lines = {std::string(idioma::tr("Centro")) + ": 0,6 cm", std::string(idioma::tr("Borde izquierdo")) + ": 2,1 cm",
+                   std::string(idioma::tr("Borde derecho")) + ": 1,7 cm", std::string(idioma::tr("Borde de arriba")) + ": 2,4 cm",
+                   std::string(idioma::tr("Borde de abajo")) + ": 1,9 cm", std::string(idioma::tr("Centro otra vez")) + ": 0,8 cm"};
+        c.sub = idioma::tr("A para repetir · B para cerrar");
+      } else {
+        float v[10] = {1, 1, 0.5f, 0.5f, -1, -1, 0, 0, 0, 0};
+        std::sscanf(hc, "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9]);
+        c.step = (int)v[0], c.steps = (int)v[1], c.target[0] = v[2], c.target[1] = v[3], c.look[0] = v[4], c.look[1] = v[5];
+        c.hold = v[6], c.green = v[7] > 0.5f, c.greenFor = 0.15f;
+        c.line = idioma::tr(c.step <= 1 ? "Mira al punto y quédate quieto" : "Mira al punto del borde y quédate quieto");
+        c.sub = idioma::tr(c.step <= 1 ? "Centro" : c.target[0] < 0.3f ? "Borde izquierdo" : c.target[0] > 0.7f ? "Borde derecho" : c.target[1] < 0.3f ? "Borde de arriba" : "Borde de abajo");
+        hud.state().headPosePreview.valid = v[4] >= 0.0f, hud.state().headPosePreview.yaw = v[8], hud.state().headPosePreview.pitch = v[9];
+      }
+    }
     /* (3.0.30) SPATIALHUB_HUD_SETTINGS=display: that section of Ajustes open (empty or unset: its tiles) */
     if (const char *se = std::getenv("SPATIALHUB_HUD_SETTINGS")) prefs::settingsSection(se);
     {   /* (3.0.44) how long filling the open tab takes, and again warm (the panel fills Ajustes again every second) */
@@ -6571,16 +6829,11 @@ static int cmdHudSelfTest(int argc, char **argv) {
           hud.state().items[k].gris = !jA || ids[k] != std::string("juego:") + jA;
         }
     }
-    /* (2.2) on the desktop, as the panel does: FG in grey; (2.7.5) Efectos no longer, it opens the desktop's own */
-    if (!std::getenv("ODYSSEYVK_HUD_SESION") && !std::getenv("ODYSSEYVK_HUD_JUEGO_PANEL") && hud.state().pestanas.size() > 5 && !hud.state().sin3D) {
-      hud.state().pestanaGris.resize(hud.state().pestanas.size(), false);
-      hud.state().pestanaGris[4] = true;
-    }
     /* (2.0) Fondos is seen at once: there it says nothing (Rodolfo: «si los muestra en tiempo real no aplica el mensaje de se aplica en el sig video») */
     hud.state().pie = !pieCaptura.empty() ? pieCaptura : hud.state().pestana == 6 || hud.state().pestana == panellayout::kGamepadTab ?
         std::string() : std::string(idioma::tr("se aplica desde el siguiente vídeo"));
     hud.state().version = std::string(hubidentity::kProductName) + " " + ODYSSEYVK_VERSION;
-    if (const char *co = std::getenv("ODYSSEYVK_HUD_CORRIDA")) hud.state().corrida = (float)std::atof(co);
+    if (const char *co = std::getenv("ODYSSEYVK_HUD_CORRIDA")) hud.state().corrida = (float)std::atof(co), hud.state().settingsJump.clear();   /* (3.0.56) that scroll, not the section's */
     /* ODYSSEYVK_HUD_COPIADO=1 (v1.14): the Copiar button of Juegos' footer just clicked («Copiado») */
     if (std::getenv("ODYSSEYVK_HUD_COPIADO")) hud.state().pieCopiado = true;
     /* ODYSSEYVK_HUD_MENU_IDIOMA=1 (v1.07): with the languages' list open */
@@ -7449,7 +7702,7 @@ struct ServeCfg {
   bool full3d = false;       /* (2.0) `full3d = si`: Full 3D mode (desk_session.h) */
   std::string oemPill;       /* (v1.48) `pildora_oem = no`: without the OEM mode's pill */
   int capaTope = 0;   /* (v1.14) `capa_fps_tope`: the layer's FPS cap, 0 = no cap */
-  double expAnticipacion = -1.0;  /* ms of anticipation of the head; < 0 = not set (0) */
+  double expAnticipacion = desk3d::kHeadLeadDefault;  /* ms of anticipation of the head; the default is shared with Full 3D, a saved 0 = off */
   /* (v1.68) the viewer's queue on the card, over a video and over a game (priority_choice.h): `prioridad_video`, `prioridad_juego` and,
      for whoever had it, `exp_prioridad` */
   std::string priorityVideo, priorityGame, oldPriority;
@@ -12954,6 +13207,69 @@ static int cmdServe(int argc, char **argv) {
         if (ajuste::tomarAviso(t, l, cuenta))
           mostrarAviso([t, l](std::string &tt, std::vector<std::string> &ll) { tt = t, ll = l; }, now, (double)cuenta);
       }
+      /* (3.0.56) a game Smoke saw die (crash_report.h, written by `spatialhub game`): ask ONCE, first. Rodolfo: «sólo que primero
+         pregunta, y ya luego abres el navegador». «Sí» opens the report's page with the report prepared, «Ver detalles» the page with
+         the cause and the question, «No» is remembered for that crash. Nothing else is opened or written here */
+      {
+        static Notifier crashAsk;
+        static bool crashAskTried = false, crashAskOpen = false;
+        static std::string crashAnswerId, crashAnswer;
+        static double crashLook = 0.0;
+        if (crashAskOpen) crashAsk.process();
+        if (!crashAnswer.empty()) {
+          const std::string id = crashAnswerId, answer = crashAnswer;
+          crashAnswer.clear();
+          std::printf("[smoke] the user answered %s about the crash %s\n", answer.c_str(), id.c_str());
+          std::fflush(stdout);
+          if (answer == "no") crashreport::setState(id, "dismissed");
+          else if (answer == "yes" || answer == "details") {
+            if (answer == "yes") crashreport::setState(id, "accepted");
+            const pid_t p = ::fork();
+            if (p == 0) {
+              ::setsid();
+              std::vector<std::string> args = {"--crash", id};
+              if (answer == "yes") args.push_back("--crash-yes");
+              execPanelDeAjustes(args);
+              ::_exit(127);
+            }
+            if (p > 0) g_panelsOpened.push_back(p);
+          }
+        }
+        if (now - crashLook >= 3.0) {
+          crashLook = now;
+          const long wall = (long)::time(nullptr);
+          for (const crashreport::Record &r : crashreport::records()) {
+            if (r.state != "new" || wall - r.when > 3600) continue;
+            if (!crashAskTried) {
+              crashAskTried = true;
+              crashAskOpen = crashAsk.open(nullptr);
+              crashAsk.setOnAction([](const std::string &nid, const std::string &action) {
+                static const std::string kPre = "spatialhub-crash-";
+                if (nid.rfind(kPre, 0) != 0 || (action != "yes" && action != "details" && action != "no")) return;
+                crashAnswerId = nid.substr(kPre.size()), crashAnswer = action;
+              });
+            }
+            const std::string game = r.game.empty() ? r.appid : r.game;
+            const std::string title = idioma::trf("{} se cerró por un fallo", {game});
+            const std::string body = r.suspect.empty() ? idioma::tr("Smoke (monitor anticrasheo) guardó qué pasó. ¿Preparar un reporte para GitHub?")
+                                                       : idioma::tr("Smoke (monitor anticrasheo) cree saber qué fue. ¿Preparar un reporte para GitHub?");
+            bool asked = crashAskOpen && crashAsk.send("spatialhub-crash-" + r.id, title, body,
+                                                       {{"yes", idioma::tr("Sí")}, {"details", idioma::tr("Ver detalles")}, {"no", idioma::tr("No")}}, nullptr);
+            if (!asked && hayTarjeta && ov && !ov->askVisible()) {   /* without the portal: the card, which says where to answer */
+              mostrarAviso([title](std::string &tt, std::vector<std::string> &ll) {
+                tt = title, ll = {idioma::tr("Smoke (monitor anticrasheo) guardó qué pasó. Míralo en Ajustes › Informar de un error: ahí puedes preparar un reporte para GitHub.")};
+              }, now, 12.0);
+              asked = true;
+            }
+            if (asked) {
+              crashreport::setState(r.id, "asked");
+              std::printf("[smoke] asked about the crash %s (%s)\n", r.id.c_str(), r.kind.c_str());
+              std::fflush(stdout);
+            }
+            break;
+          }
+        }
+      }
       /* (v1.16) the service no longer writes the lines on its own (Rodolfo: «stop putting the odyssey parameter by
          yourself»): only what was left pending from a change made with Steam open, when it closes (below) */
       if (now - miradaInteg >= 2.0) {
@@ -14027,7 +14343,8 @@ int main(int argc, char **argv) {
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
   if (cmd == "plugin") return cmdPlugin(argc - 2, argv + 2);   /* (2.8.0) */
   if (cmd == "report") return cmdReport(argc - 2, argv + 2);   /* (3.0.14) */
-  if (cmd == "smoke") return cmdGuard(argc - 2, argv + 2);     /* (3.0.24) Smoke, the layer's crash monitor */
+  if (cmd == "smoke") return cmdGuard(argc - 2, argv + 2);
+  if (cmd == "crash") return cmdCrash(argc - 2, argv + 2);    /* (3.0.56) the games Smoke saw die */     /* (3.0.24) Smoke, the layer's crash monitor */
   if (cmd == "effects") return cmdEfectos(argc - 2, argv + 2);
   if (cmd == "neural") return cmdNeural(argc - 2, argv + 2);   /* (2.6.19) */
   if (cmd == "depth-planes")

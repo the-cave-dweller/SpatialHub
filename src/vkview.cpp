@@ -7,6 +7,8 @@
 #include "video_profile.h"
 #include "headshare.h"   /* (2.0) the head, shared with the rest of the runtime */
 #include "headlook.h"    /* (2.7.9) where the head points, for the foveated neural rendering */
+#include "head_calibration.h"   /* (3.0.44) and calibrated, per user, monitor and camera */
+#include "camera_hang.h"        /* (3.0.56) which camera, and a hung one */
 #include "neural_fovea.h"
 #include "face_watch.h"   /* (2.7.9) «Caras con detalle»: faces in what the viewer shows */
 #include "gaze.h"
@@ -468,6 +470,25 @@ void printTuning(const VkUi &ui, const char *what) {
    detached so that it lives on its own, and pressing the gear again closes it. The pill's gear opens it and, since v0.94,
    the viewer itself when it is asked for the converter and there is no depth network to load. */
 static std::string g_pantallaVisor;   /* (v1.18) the viewer's output: the pill's veil and the panel go on the same one */
+/* (3.0.44) the monitor the head is calibrated for: `connector`'s, or the first 3D one; its EDID key and its model (head_calibration.h).
+   Looked up again every 5 s at most: reading the screens reads their EDID */
+static void headCalibrationMonitor(const std::string &connector, double now, std::string *key, std::string *model) {
+  static double at = -10.0;
+  static std::string lastConnector, k, m;
+  if (now - at < 5.0 && connector == lastConnector) {
+    *key = k, *model = m;
+    return;
+  }
+  at = now, lastConnector = connector;
+  const auto all = pantallas::lista();
+  k = connector, m.clear();
+  for (const pantallas::Pantalla &p : all)
+    if (connector.empty() ? p.clase != pantallas::Normal : p.conector == connector) {
+      k = pantallas::keyOf(p.conector, all), m = p.nombre;
+      break;
+    }
+  *key = k, *model = m;
+}
 static std::string g_neuralScreenKey;   /* (2.7.5) its key for the neural pass's own sections; empty on the 3D monitor */
 static std::string g_beamDesktopVrr;
 /* (2.6.20) Offload (offload.h), for the state the panel reads: the card the viewer opened on instead of the monitor's (empty:
@@ -5819,8 +5840,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                     : "de antes (rastreo_fino = no): los ojos de YuNet en cada vista, restados");
     fo.set.hFovDegrees = opts.trackCampo;
     fo.set.faceWidthMillimetres = opts.trackCara;
-    fo.webcamOnly = opts.trackMono == 1;
-    fo.monitorOnly = opts.trackMono == 0;
+    /* (3.0.56) on a monitor with a lens only its own camera, never a webcam (camera_hang.h, camhang::choose) */
+    bool lens = true;
+    for (const pantallas::Pantalla &p : pantallas::lista())
+      if (p.conector == g_pantallaVisor) lens = p.clase != pantallas::Normal;
+    const camhang::Choice choice = camhang::choose(lens, opts.trackMono);
+    fo.webcamOnly = choice.webcamOnly;
+    fo.monitorOnly = choice.monitorOnly;
+    std::printf("[rastreo] %s\n", lens ? "a monitor with a lens: only its own camera follows the head, never a webcam"
+                                        : "a monitor without a lens: a webcam follows the head");
     if (opts.legado) {
       /* in legacy mode the face is always measured with the two views of the monitor's camera and with the wide margin of
          reprojection error (40 px instead of 10): that way the pose is still of use even if the face comes out moved or
@@ -5834,6 +5862,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        to stream again (UVC format negotiation), and the game must not wait for it to appear in 3D. Until it is ready the
        weave uses the factory pose; the loop picks the tracking up as soon as poll() says so. */
     feed.startInBackground(fo, TrackFeed::Attempt::CanRetry);
+    headcal::markCamera("opening");   /* (3.0.56) for the panel's calibration */
     camaraPedidaEn = glfwGetTime();
     marcaArranque("camara pedida");
   }
@@ -11980,6 +12009,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const TrackFeed::Opening opening = feed.poll(&trk);
       if (opening == TrackFeed::Opening::Ready) {
         rastreoVivo = true;
+        headcal::markCamera("ready");
         const TrackFeedState arr = feed.state();
         if (intentosCamara == 0) {
           std::printf("[rastreo] %s en %s, buscando la cara\n", arr.camera.c_str(), arr.mode.c_str());
@@ -11991,19 +12021,27 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         std::fflush(stdout);
       } else if (opening == TrackFeed::Opening::Failed) {
         ultimoIntentoCamara = now;
+        /* (3.0.56) on a monitor with a lens its camera is looked for until it comes (Rodolfo: «debe rebuscarse si no lo detecta»):
+           by its USB ids each time, a hung one skipped until the monitor is turned off and on */
+        headcal::markCamera(fo.monitorOnly && !opts.legado ? "searching" : intentosCamara >= maxCameraRetries ? "failed" : "opening");
         if (intentosCamara == 0)
           std::fprintf(stderr, "[rastreo] no arranco: %s\n", trk.c_str());
         else if (intentosCamara == maxCameraRetries && !feed.state().uncalibrated)
           std::fprintf(stderr, "[rastreo] tracking could not start after %d retries: %s\n", intentosCamara, trk.c_str());
         std::fflush(stderr);
-      } else if (opening == TrackFeed::Opening::Idle && intentosCamara < maxCameraRetries &&
-                 now - ultimoIntentoCamara >= 2.0) {
+      } else if (opening == TrackFeed::Opening::Idle && (intentosCamara < maxCameraRetries || (fo.monitorOnly && !opts.legado)) &&
+                 now - ultimoIntentoCamara >= camhang::searchDelay(intentosCamara)) {
         intentosCamara++;
-        const bool finalAttempt = intentosCamara == maxCameraRetries;
+        const bool finalAttempt = intentosCamara == maxCameraRetries && !(fo.monitorOnly && !opts.legado);
         feed.startInBackground(fo, finalAttempt ? TrackFeed::Attempt::Final : TrackFeed::Attempt::CanRetry);
       }
     }
     if (rastreoVivo) {
+      {   /* (3.0.56) the open camera stopped giving frames (the monitor turned off, its camera hung): said to the panel */
+        static int said = -1;
+        const int now3 = feed.searching() ? 1 : 0;
+        if (now3 != said) said = now3, headcal::markCamera(now3 ? "searching" : "ready");
+      }
       const TrackFeedState fs = feed.state();
       const double altoCm = (double)fbH * wv.field().pxPcm;
       const bool dentro = fs.sample.panelCentimetres[1] >= -50.0 && fs.sample.panelCentimetres[1] <= 50.0 &&
@@ -12020,6 +12058,23 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         double head[3] = {fs.sample.panelCentimetres[0], fs.sample.panelCentimetres[1], fs.sample.panelCentimetres[2]};
         if (fs.mono) head[1] += 0.5 * altoCm;
         const int kind = look.point(head, fs.sample.headAnglesValid, fs.sample.yawDegrees, fs.sample.pitchDegrees, at, panel);
+        /* (3.0.44) the user's calibration for this monitor and camera, and «Centrar la postura»: the neutral taken again */
+        {
+          static headcal::Tracker cal;
+          std::string key, model;
+          headCalibrationMonitor(g_pantallaVisor, now, &key, &model);
+          double mapped[2] = {at[0], at[1]};
+          if (cal.step(key, model, fs.mono, mapped, now)) look.forget(), std::printf("[head] centred again: the neutral is taken anew\n"), std::fflush(stdout);
+          cal.settled(look.ready(), look.withoutAngles(headlook::monotonicSeconds()));   /* (3.0.56) the panel waits for it */
+          look.drift(!cal.measuring());
+          headshare::Angles angles;   /* (3.0.56) for the head probe */
+          angles.valid = fs.sample.headAnglesValid, angles.neutralReady = look.ready();
+          angles.yaw = fs.sample.yawDegrees, angles.pitch = fs.sample.pitchDegrees;
+          angles.neutralYaw = look.neutralYaw(), angles.neutralPitch = look.neutralPitch();
+          angles.raw[0] = at[0], angles.raw[1] = at[1];
+          headshare::publishAngles(angles);
+          if (kind == 2) at[0] = mapped[0], at[1] = mapped[1];
+        }
         headshare::publish(fresco, head, kind, at, panel);
         /* (3.0.22) which camera, for the panel (headshare.h, Source) */
         static double sourceAt = -1.0;

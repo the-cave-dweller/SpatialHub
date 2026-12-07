@@ -8,7 +8,7 @@
    The angles come from the tracker (track.cpp: the stereo camera's face model in the panel's frame, or a webcam's on a
    pinhole camera), with yaw growing to the right and pitch growing DOWNWARDS (forwardY there is origin minus normal, y
    up). A face model's angles carry a bias of their own (the face's proportions, how the head rests), so they count from
-   a NEUTRAL: the median of the first 31 samples, taken as the head looking at the panel's middle from where it was. Without angles the
+   a NEUTRAL: the median of the first 7 samples (3.0.56; 31 before), taken as the head looking at the panel's middle from where it was. Without angles the
    point is the head's place, straight ahead.
 
    (3.0.22) Rodolfo: «se debe arreglar lo arreglable, especialmente seguir la cabeza». Measured on a webcam (HP 320 FHD, 30
@@ -71,6 +71,7 @@ class Look {
   int point(const double head[3], bool anglesValid, double yawDegrees, double pitchDegrees, double out[2],
             const double panel[2] = nullptr, double now = -1.0) {
     if (now < 0.0) now = monotonicSeconds();
+    if (forgotAt_ == -2.0) forgotAt_ = now;
     out[0] = head[0], out[1] = head[1];
     if (!(head[2] > 20.0)) return 1;
     /* the same pose again (the caller asks more often than the camera measures): the last answer */
@@ -87,14 +88,24 @@ class Look {
     return kind;
   }
   void forget() {
-    count_ = 0, direction_ = false, answered_ = false, neutralAt_ = -1.0;
-    fx_.reset(), fy_.reset();
+    count_ = 0, neutralDone_ = false, direction_ = false, answered_ = false, neutralAt_ = -1.0, forgotAt_ = -2.0, lastAngles_ = -1.0;   /* -2: stamped by the next point() */
+    fx_.reset(), fy_.reset(), hn_ = 0;
   }
+  /* (3.0.56) the neutral is complete: the point counts from it (before, it is the head's place) */
+  bool ready() const { return neutralDone_; }
+  /* (3.0.56) seconds since the face model last gave angles (since the neutral was forgotten, if none came since); the panel says
+     «no veo bien tu cara» when it is long. `now` on the clock point() was given */
+  double withoutAngles(double now) const { return lastAngles_ >= 0.0 ? now - lastAngles_ : forgotAt_ >= 0.0 ? now - forgotAt_ : 0.0; }
+  /* (3.0.56) whether the neutral follows the head slowly (below); off while the panel calibrates, so holding a look at an edge does
+     not pull the neutral that way */
+  void drift(bool on) { drift_ = on; }
   /* the face model's bias now (degrees), for the tests and the log */
   double neutralYaw() const { return yaw0_; }
   double neutralPitch() const { return pitch0_; }
 
-  static constexpr int kNeutral = 31;
+  static constexpr int kNeutral = 7, kNeutralFew = 3;
+  static constexpr double kNeutralWait = 1.0, kNeutralGiveUp = 4.0;   /* seconds */
+  static constexpr double kNeutralSpread = 2.0;   /* degrees */
   static constexpr double kNeutralSeconds = 30.0;   /* how slowly the neutral follows the head */
 
  private:
@@ -111,16 +122,33 @@ class Look {
     /* the angles the head would have looking at the middle from where it is now: what the face model says beyond them is
        its bias (the face's proportions, how the head rests) */
     const double middleYaw = std::atan2(-head[0], head[2]) * toDeg, middleDown = std::atan2(head[1], head[2]) * toDeg;
-    if (count_ < kNeutral) {
-      yaw_[count_] = yawDegrees - middleYaw, pitch_[count_] = pitchDegrees - middleDown, count_++;
-      if (count_ == kNeutral) {
-        std::array<double, kNeutral> a = yaw_, b = pitch_;
-        std::nth_element(a.begin(), a.begin() + kNeutral / 2, a.end());
-        std::nth_element(b.begin(), b.begin() + kNeutral / 2, b.end());
-        yaw0_ = a[kNeutral / 2], pitch0_ = b[kNeutral / 2];
-        neutralAt_ = now;
+    lastAngles_ = now;
+    if (!neutralDone_) {
+      if (count_ == 0) firstAt_ = now;
+      if (count_ == kNeutral) {   /* a full window that was not steady: the oldest pose goes */
+        std::rotate(yaw_.begin(), yaw_.begin() + 1, yaw_.end()), std::rotate(pitch_.begin(), pitch_.begin() + 1, pitch_.end());
+        count_--;
       }
-      return 1;
+      yaw_[(size_t)count_] = yawDegrees - middleYaw, pitch_[(size_t)count_] = pitchDegrees - middleDown, count_++;
+      /* (3.0.56) seven poses (half a second at a webcam's 14 a second), or three once a second went by when angles come
+         seldom: before, 31 poses, and meanwhile the point was the head's place, off the middle for whoever sits to one side.
+         And only while the head is STEADY (the first third of the poses and the last third agree within kNeutralSpread, by
+         their medians, which a single pose's noise does not move much): the head still turning to the middle, or the first
+         poses of a camera that just opened, do not become the neutral. After kNeutralGiveUp seconds, whatever there is */
+      const double yawMid = median(yaw_, count_), pitchMid = median(pitch_, count_);
+      const int third = std::max(1, count_ / 3);
+      std::array<double, kNeutral> lateYaw{}, latePitch{};
+      for (int k = 0; k < third; k++) lateYaw[(size_t)k] = yaw_[(size_t)(count_ - third + k)], latePitch[(size_t)k] = pitch_[(size_t)(count_ - third + k)];
+      const bool steady = std::fabs(median(yaw_, third) - median(lateYaw, third)) <= kNeutralSpread &&
+                          std::fabs(median(pitch_, third) - median(latePitch, third)) <= kNeutralSpread;
+      const bool enough = count_ == kNeutral || (count_ >= kNeutralFew && now - firstAt_ >= kNeutralWait);
+      if ((enough && steady) || (count_ >= kNeutralFew && now - firstAt_ >= kNeutralGiveUp)) {
+        yaw0_ = yawMid, pitch0_ = pitchMid;
+        neutralAt_ = now;
+        count_ = kNeutral, neutralDone_ = true;
+      } else {
+        return 1;
+      }
     }
     /* (3.0.22) the face model's angles are the head's own direction (the camera's frame, or the panel's): less the bias,
        that is where it points from where it is. Before, the direction counted from the middle as seen from where the head
@@ -132,17 +160,34 @@ class Look {
     const bool onPanel = !panel || !(panel[0] > 0.0 && panel[1] > 0.0) ||
                          (std::fabs(raw[0]) <= 0.5 * panel[0] && std::fabs(raw[1]) <= 0.5 * panel[1]);
     hold(raw, panel);
+    /* (3.0.56) a running median first, of 3 poses across and 5 up and down: the webcam's pitch jumped 4–5° from one pose to the
+       next (Rodolfo's probe, 14:06: 10° to 20° in 0.3 s looking at the middle), and a single wild pose no longer drags the point.
+       The height also goes through a slower filter */
+    hx_[(size_t)(hn_ % 5)] = raw[0], hy_[(size_t)(hn_ % 5)] = raw[1], hn_++;
+    const int have = (int)std::min<long>(hn_, 5);
+    auto medianOf = [&](const std::array<double, 5> &h, int n) {
+      std::array<double, 5> v{};
+      for (int k = 0; k < n; k++) v[(size_t)k] = h[(size_t)((hn_ - 1 - k + 5) % 5)];
+      std::nth_element(v.begin(), v.begin() + n / 2, v.begin() + n);
+      return v[(size_t)n / 2];
+    };
+    raw[0] = medianOf(hx_, std::min(have, 3)), raw[1] = medianOf(hy_, have);
     out[0] = fx_(raw[0], now), out[1] = fy_(raw[1], now);
     /* the bias drifts towards what it would be if the head looked at the middle now, so that on the whole the point sits
        where the head usually points: the panel's middle. Only while it is on the panel (a long look at another screen does
        not move it) */
-    if (onPanel && neutralAt_ >= 0.0) {
+    if (drift_ && onPanel && neutralAt_ >= 0.0) {
       const double k = 1.0 - std::exp(-std::min(0.5, std::max(0.0, now - neutralAt_)) / kNeutralSeconds);
       yaw0_ += (yawDegrees - middleYaw - yaw0_) * k, pitch0_ += (pitchDegrees - middleDown - pitch0_) * k;
     }
     neutralAt_ = now;
     direction_ = true, offset_[0] = out[0] - head[0], offset_[1] = out[1] - head[1];
     return 2;
+  }
+  static double median(const std::array<double, kNeutral> &v, int n) {
+    std::array<double, kNeutral> a = v;
+    std::nth_element(a.begin(), a.begin() + n / 2, a.begin() + n);
+    return a[(size_t)n / 2];
   }
   /* within the panel and a tenth of it beyond each edge */
   static void hold(double p[2], const double panel[2]) {
@@ -153,12 +198,14 @@ class Look {
 
   std::array<double, kNeutral> yaw_{}, pitch_{};
   int count_ = 0;
-  double yaw0_ = 0.0, pitch0_ = 0.0, neutralAt_ = -1.0;
-  bool direction_ = false;
+  double yaw0_ = 0.0, pitch0_ = 0.0, neutralAt_ = -1.0, firstAt_ = 0.0, forgotAt_ = -1.0, lastAngles_ = -1.0;
+  bool direction_ = false, drift_ = true, neutralDone_ = false;
   double offset_[2] = {0.0, 0.0};
   /* measured on a webcam's recorded poses: 0.5 Hz at rest takes the jitter down, and the speed term lets a turn through in
      about a tenth of a second */
-  OneEuro fx_{0.5, 0.05}, fy_{0.5, 0.05};
+  OneEuro fx_{0.5, 0.05}, fy_{0.35, 0.03};
+  std::array<double, 5> hx_{}, hy_{};
+  long hn_ = 0;
   bool answered_ = false, lastValid_ = false;
   double lastYaw_ = 0.0, lastPitch_ = 0.0, lastHead_[3] = {0.0, 0.0, 0.0}, lastOut_[2] = {0.0, 0.0};
   int lastKind_ = 1;

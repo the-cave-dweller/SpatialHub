@@ -121,7 +121,7 @@ struct Valores {
   std::string expRed = "cuadrado";   /* `exp_red`: cuadrado | 518 | 770 | 1022 */
   int expMapa = 518;                 /* `exp_mapa`: 518 | 770 | 1022 */
   bool expTope = false;              /* `exp_tope_arrastre = si` */
-  int expAnticipacion = 0;           /* `exp_anticipacion`: ms, 0 = off */
+  int expAnticipacion = desk3d::kHeadLeadDefault;  /* `exp_anticipacion`: ms, 0 = off; unset = the Full 3D default */
   double expTopesRed = 1.0;          /* `exp_topes_red`: the limits per eye with the network, x1..x4 */
   std::string priorityVideo = "tiempo_real", priorityGame = "alta";   /* `prioridad_video`, `prioridad_juego`: normal | alta | tiempo_real */
   std::string expSinRed = "no";          /* `exp_sin_red`: no | si (suelo and imagen, from before, count as si) */
@@ -251,8 +251,17 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso);
 void cancelarTexto();
 /* the tab requested by the last thing clicked (a cover's gear opens its game's Integraciones), only once; -1 = none */
 int tomarPestana();
+/* (3.0.56) the bug report's page is open in Ajustes (its back returns to the list or the tiles it came from) */
+bool reportOpen();
+/* (3.0.44) «Centrar la postura» (1) or «Calibrar la cabeza» (2) asked for by the last click, once; 0 none. (3.0.56) Only 2 is asked for now */
+int takeHeadCalibration();
+/* the monitor (EDID key, model) and camera (`monitor` or `webcam`) the head is calibrated for here */
+void headCalibrationTarget(std::string *key, std::string *model, std::string *camera);
 /* (3.0.30) Ajustes by sections (settings_sections.h): the one open, by its key («display», «smoothness»…); empty, the home of tiles.
    What `ctl hud` and the tests open; the panel goes through aplicar («ajustes:abrir:KEY», «ajustes:inicio») */
+/* (3.0.56) answers asked apart came: the package manager's for Complementos' cards, or nvidia-smi's first figures. Fill Ajustes'
+   list again; true once per arrival */
+bool answersCame();
 void settingsSection(const std::string &key);
 const std::string &settingsSection();
 /* (v1.88) whether something was just opened in the browser (a report, the request for a monitor's 3D): the hub leaves, as it would cover it.

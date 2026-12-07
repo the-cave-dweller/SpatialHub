@@ -35,8 +35,11 @@ inline double stereoHeight(const std::array<cv::Vec3d, 4> &points) {
   return height >= 37.0 && height <= 65.0 ? height : 0.0;
 }
 
+// `rms` (if given): the fit's reprojection error in pixels, set once the pose is solved, also when it is then refused for it
+// (-1 when it never got that far). The webcam path picks the face height with the smallest one (track.cpp, processMono).
 inline bool orientation(Landmarks observed, const CameraCalibration &calib, cv::Matx33d &rotation,
-                        double height = kDefaultHeight) {
+                        double height = kDefaultHeight, double *rms = nullptr) {
+  if (rms) *rms = -1.0;
   if (!calib.valid || calib.leftIntrinsics[0] <= 0.0 || calib.leftIntrinsics[1] <= 0.0) return false;
   for (const cv::Point2d &p : observed)
     if (!std::isfinite(p.x) || !std::isfinite(p.y)) return false;
@@ -61,19 +64,34 @@ inline bool orientation(Landmarks observed, const CameraCalibration &calib, cv::
       return false;
     cv::Matx33d solved;
     cv::Rodrigues(rotationVector, solved);
-    if (!(solved(2, 2) > 0.60)) return false;
     std::vector<cv::Point2d> projected;
     cv::projectPoints(model, rotationVector, translation, camera, distortion, projected);
     if (projected.size() != image.size()) return false;
     double error = 0.0;
     for (size_t i = 0; i < projected.size(); ++i)
       error += (image[i] - projected[i]).dot(image[i] - projected[i]);
+    if (rms) *rms = std::sqrt(error / image.size());
+    if (!(solved(2, 2) > 0.60)) return false;
     if (!(std::sqrt(error / image.size()) <= std::max(2.3, separation * 0.065))) return false;
     rotation = solved;
     return true;
   } catch (const cv::Exception &) {
     return false;
   }
+}
+
+// (3.0.56) a single view cannot measure the face's height (eyes to mouth) as the stereo path does: the height whose model fits
+// these landmarks best, from 40 to 70 mm. Returns it (0 when no height fits at all) and whether that fit passes `orientation`
+inline double bestHeight(const Landmarks &observed, const CameraCalibration &calib, cv::Matx33d &rotation, bool *passes) {
+  double bestRms = -1.0, best = 0.0;
+  *passes = false;
+  for (double height = 40.0; height <= 70.01; height += 2.5) {
+    double rms = -1.0;
+    cv::Matx33d r;
+    const bool ok = orientation(observed, calib, r, height, &rms);
+    if (rms >= 0.0 && (bestRms < 0.0 || rms < bestRms)) bestRms = rms, best = height, *passes = ok, rotation = r;
+  }
+  return best;
 }
 
 }  // namespace headpose
