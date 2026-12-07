@@ -3,6 +3,15 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.5x (pendiente) · Ajustes en una sola lista, con su índice al lado como las letras de Juegos
+
+- **Los mosaicos de Ajustes llevan a una sola lista con todos los ajustes.** Rodolfo: «Esos botones no hacen mucho, ¿puedes implementarlos y con cambios más o menos como el scrollbar de los juegos?». Antes cada mosaico abría una página con solo su sección (algunas casi vacías) y una fila de iconos bajo la pestaña cambiaba de página. Ahora un mosaico abre una lista con todas las secciones una tras otra, ya colocada en la que elegiste; cada sección empieza con su título (icono, nombre, estado y avisos). Efectos, Renderizado neuronal y Juegos e integraciones siguen teniendo su página: su título lleva un botón «Abrir».
+- **El índice va al lado, como las letras de Juegos** («igual muévelos a un lado»): una barra vertical de iconos fuera del borde de la lista. Un clic lleva a esa sección; mantener pulsado y deslizar recorre las secciones de forma continua («que como la scrollbar puedas deslizar el click»); al pasar el puntero sale el nombre completo; la luz se desliza con la lista y el título dice en qué sección estás. Los avisos de una sección se ven como un punto en su icono.
+- **«‹ Categorías»** junto al título, fijo aunque la lista corra, vuelve a los mosaicos (también B, Esc o la pestaña Ajustes). Con el mando, LB y RB saltan a la sección anterior o siguiente y el anillo cae en su primer control.
+- En el modo 2D salen solo las secciones que aplican, en el índice también.
+- **Abre igual de rápido.** Las respuestas del gestor de paquetes que necesitan las tarjetas de Complementos (pacman, flatpak) se piden aparte y la lista se rellena cuando llegan: llenar la lista cuesta unos 55 ms (antes, la página de Complementos sola 280–295 ms la primera vez, Pantalla y 3D 47–49 ms; el inicio de mosaicos, igual, 25 ms).
+- 3D, FG, Integraciones y Mando se quedan como están: caben en una pantalla o tienen tres grupos o menos, y un índice ahí serían botones que no hacen nada; Integraciones es además un catálogo, no ajustes.
+
 ## Versión 3.0.54 · La webcam sigue la cabeza del lado correcto y Smoke deja en paz al renderizado neuronal
 
 - **Con una webcam, el área del foveado y el paralaje van hacia donde va tu cabeza.** Rodolfo: «está al revés: al mirar a la derecha se mueve a la izquierda». El camino de una sola cámara medía la x y el giro de la cabeza al revés (comprobado con la imagen de la HP 320 FHD: el texto impreso se lee al derecho). Como la misma pose mueve el paralaje del visor, también iba al revés con la webcam. Además: al inclinarse a un lado mirando al mismo sitio, el punto ya no se va al contrario; el punto se filtra (One Euro) y su neutro se ajusta despacio; la altura de la webcam se mide desde el centro del panel.

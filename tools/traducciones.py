@@ -2895,6 +2895,8 @@ T = {
 "Webcam": ("Webcam", "Webcam", "Webcam", "网络摄像头", "ウェブカメラ"),
 "La webcam que sigue tu cabeza en esta pantalla. Se guarda para este monitor.": ("The webcam that follows your head on this screen. Kept for this monitor.", "La webcam qui suit votre tête sur cet écran. Enregistrée pour ce moniteur.", "Die Webcam, die auf diesem Bildschirm deinem Kopf folgt. Wird für diesen Monitor gespeichert.", "在此屏幕上跟踪你头部的网络摄像头。为此显示器保存。", "この画面で頭を追跡するウェブカメラ。このモニター用に保存されます。"),
 "No hay ninguna webcam conectada": ("No webcam is connected", "Aucune webcam n'est branchée", "Keine Webcam angeschlossen", "未连接网络摄像头", "ウェブカメラが接続されていません"),
+"Se ajusta en su propia página": ("Set on its own page", "Se règle sur sa propre page", "Wird auf einer eigenen Seite eingestellt", "在其单独页面中设置", "専用のページで設定します"),
+"Categorías": ("Categories", "Catégories", "Kategorien", "类别", "カテゴリー"),
 }
 
 from traducciones_ru import RU

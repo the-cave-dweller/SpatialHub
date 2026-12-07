@@ -4903,7 +4903,6 @@ void Hud::dibujaPanel(int vw, int vh) {
   const bool marco = st_.marco;
   panelBack_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.77) */
   panelPages_.assign(st_.pageButtons.size(), Rect{-10.0f, -10.0f, 0.0f, 0.0f});   /* (2.2) */
-  settingsStrip_.assign(st_.settingsStrip.size(), Rect{-10.0f, -10.0f, 0.0f, 0.0f});   /* (3.0.30) */
   auto hex = [](uint32_t c, int k) { return (float)((c >> (16 - 8 * k)) & 0xFFu) / 255.0f; };
   float accent[3] = {st_.acentoPanel[0], st_.acentoPanel[1], st_.acentoPanel[2]};
   if (st_.sin3D) accent[0] = marca::rojo()[0], accent[1] = marca::rojo()[1], accent[2] = marca::rojo()[2];   /* (v1.18) ShaderHub, in red */
@@ -5589,64 +5588,37 @@ void Hud::dibujaPanel(int vw, int vh) {
         text(idioma::tr("›"), r.x + r.w - 20.0f * s, r.y + 7.0f * s, 16.0f * s, tx[0], tx[1], tx[2], grey ? 0.5f : 0.8f);
       }
     };
-    /* (3.0.30) a section of Ajustes: its icon and its name for a title, and at the right the strip of the sections, which LB and RB walk */
-    const bool settingsPage = st_.pestana == 3 && !st_.settingsSection.empty();
+    /* (3.0.30) a section of Ajustes: its icon and its name for a title. (3.0.5x) Ajustes is one list: the title is the section in sight, which
+       the index outside the list's edge marks too (the strip of letters) */
+    const bool settingsPage = settingsIndex();
+    const int hereK = settingsPage ? std::max(0, std::min((int)letters_.size() - 1, settingsindex::here(settingsAt_))) : -1;
     if (settingsPage) {
-      int icon = -1;
-      for (const State::SettingsStop &stop : st_.settingsStrip)
-        if (stop.key == st_.settingsSection) icon = stop.icon;
+      const int icon = letters_[(size_t)hereK].icon;
       if (icon >= 0 && icon < 16) {
         icono({titleX, tarjeta.y + 13.0f * s, 24.0f * s, 24.0f * s}, settingsIcons_[icon], accent[0], accent[1], accent[2], 1.0f);
         titleX += 34.0f * s;
       }
     }
     fuente_ = hayBarlow_ ? 2 : 0;
-    text(settingsPage ? st_.settingsTitle : nombrePest(st_.pestana), titleX, tarjeta.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+    text(settingsPage ? letters_[(size_t)hereK].name : nombrePest(st_.pestana), titleX, tarjeta.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
     if (st_.pestana == 1 && !halves && !st_.stores.empty())
       drawStores(titleX + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, tarjeta.y + 11.0f * s);
     if (settingsPage) {
-      fuente_ = hayBarlow_ ? 2 : 0;
-      const float box = 34.0f * s, gap = 4.0f * s, y = tarjeta.y + 10.0f * s;
-      const bool bumpers = st_.pad || st_.padTabShown;
-      float x = tarjeta.x + tarjeta.w - 14.0f * s;
       /* (3.0.40) with the controller, each bumper says where it goes: «LB · Fluidez (FG)», «Offload · RB» */
-      int at = -1;
-      for (size_t k = 0; k < st_.settingsStrip.size(); k++)
-        if (st_.settingsStrip[k].key == st_.settingsSection) at = (int)k;
-      const int count = (int)st_.settingsStrip.size();
-      auto neighbour = [&](int dir) {
-        if (count < 2 || at < 0) return std::string();
-        return st_.settingsStrip[(size_t)((at + dir + count) % count)].name;
-      };
-      auto bumper = [&](const char *word, const std::string &to, bool right) {
+      const int count = (int)letters_.size();
+      float x = tarjeta.x + tarjeta.w - 14.0f * s;
+      const float y = tarjeta.y + 10.0f * s;
+      auto bumper = [&](const char *word, int dir) {
+        const std::string &to = count > 1 ? letters_[(size_t)((hereK + dir + count) % count)].name : std::string();
         fuente_ = hayBarlow_ ? 1 : 0;
-        const std::string label = to.empty() ? std::string(word) : right ? to + " · " + word : std::string(word) + " · " + to;
+        const std::string label = to.empty() ? std::string(word) : dir > 0 ? to + " · " + word : std::string(word) + " · " + to;
         const float w = textWidth(label, 12.0f * s) + 16.0f * s;
         x -= w;
         mask9({x, y + 6.0f * s, w, 22.0f * s}, 0, R(6.0f * s), 1.0f, 1.0f, 1.0f, 0.08f);
         text(label, x + w * 0.5f, y + 10.0f * s, 12.0f * s, dim[0], dim[1], dim[2], 0.95f, true);
-        x -= gap * 2.0f;
-        fuente_ = hayBarlow_ ? 2 : 0;
+        x -= 8.0f * s;
       };
-      if (bumpers) bumper("RB", neighbour(1), true);
-      for (size_t k = st_.settingsStrip.size(); k-- > 0;) {
-        const State::SettingsStop &stop = st_.settingsStrip[k];
-        x -= box;
-        const Rect r{x, y, box, box};
-        if (k < settingsStrip_.size()) settingsStrip_[k] = r;
-        const bool on = stop.key == st_.settingsSection;
-        const float rh = realce(clv(160, (uint64_t)k), r.inside(mx_, my_) && !st_.menuIdioma);
-        if (on) mask9(r, 0, R(8.0f * s), accent[0] * 0.30f + 0.08f, accent[1] * 0.30f + 0.10f, accent[2] * 0.30f + 0.14f, 0.95f);
-        else if (rh > 0.004f) mask9(r, 0, R(8.0f * s), 1.0f, 1.0f, 1.0f, 0.08f * rh);
-        if (on) solid(r.x + 7.0f * s, r.y + r.h - 2.0f * s, r.w - 14.0f * s, 2.0f * s, accent[0], accent[1], accent[2], 1.0f);
-        if (stop.icon >= 0 && stop.icon < 16) {
-          const float *c = on ? accent : dim;
-          icono({r.x + 7.0f * s, r.y + 7.0f * s, 20.0f * s, 20.0f * s}, settingsIcons_[stop.icon], c[0], c[1], c[2], on ? 1.0f : 0.75f + 0.25f * rh);
-        }
-        if (stop.notice) mask9({r.x + r.w - 9.0f * s, r.y + 3.0f * s, 6.0f * s, 6.0f * s}, 0, 3.0f * s, 0.96f, 0.71f, 0.30f, 1.0f);
-        x -= gap;
-      }
-      if (bumpers) x -= gap, bumper("LB", neighbour(-1), false);
+      if (st_.pad || st_.padTabShown) bumper("RB", 1), bumper("LB", -1);
       fuente_ = hayBarlow_ ? 1 : 0;
     } else if (!(halves && st_.pestana == 1)) {
       drawPages(st_.pestana, tarjeta.x + tarjeta.w - 14.0f * s, tarjeta.y + 10.0f * s);
@@ -5787,7 +5759,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         return 22.0f + 19.0f * (float)n;
       }
       case ItemPanel::Texto: return 48.0f;
-      case ItemPanel::Seccion: return 38.0f;
+      case ItemPanel::Seccion: return it.icon >= 0 && !it.letter.empty() ? 64.0f : 38.0f;   /* (3.0.5x) a section's heading in Ajustes */
       case ItemPanel::Opciones: return it.tabs ? (!it.badges.empty() ? 46.0f : 54.0f) : choiceLine(it).empty() ? 54.0f : 70.0f;   /* (3.0.44) its line */
       case ItemPanel::Desplegable: return chosenVideo(it).empty() ? 46.0f : 62.0f;   /* (2.6.17) with the chosen video's thumbnail */
       case ItemPanel::Fila: return 42.0f;
@@ -5819,7 +5791,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   if (!inTwo || splitTab_ != st_.pestana) split_.clear();
   splitTab_ = st_.pestana;
   auto sectionEnd = [&](size_t i) {   /* past the last row of the section that starts at `i`; `i` itself if it cannot go on one side */
-    if (st_.items[i].tipo != ItemPanel::Seccion || st_.items[i].lado != 0) return i;
+    if (st_.items[i].tipo != ItemPanel::Seccion || st_.items[i].lado != 0 || st_.items[i].icon >= 0) return i;   /* (3.0.5x) a heading: across */
     size_t j = i + 1;
     for (; j < st_.items.size() && (st_.items[j].tipo != ItemPanel::Seccion || st_.items[j].nested) && st_.items[j].lado == 0; j++)
       if (st_.items[j].tipo == ItemPanel::Juego || st_.items[j].tipo == ItemPanel::Linea || st_.items[j].tipo == ItemPanel::Tarjeta) return i;
@@ -5945,9 +5917,22 @@ void Hud::dibujaPanel(int vw, int vh) {
   const float tope = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
   st_.corrida = std::max(0.0f, std::min(tope, st_.corrida));
   letters_.clear();
-  if (st_.pestana == 1)
+  if (st_.pestana == 1 || (st_.pestana == 3 && !st_.settingsSection.empty()))   /* (3.0.5x) and Ajustes' headings, its index: each with its icon, name and notices */
     for (size_t k = 0; k < st_.items.size(); k++)
-      if (!st_.items[k].letter.empty()) letters_.push_back({st_.items[k].letter, sitio[k].y});
+      if (const ItemPanel &it = st_.items[k]; !it.letter.empty())
+        letters_.push_back({it.letter, sitio[k].y, it.icon, it.rotulo, it.pastilla.empty() ? 0 : it.peligro ? 2 : 1});
+  /* (3.0.5x) a section asked for (a tile of before, a notice, `SPATIALHUB_HUD_SETTINGS`): at the top at once, without scrolling there */
+  if (st_.pestana == 3 && !st_.settingsJump.empty()) {
+    for (const Letter &l : letters_)
+      if (l.text == st_.settingsJump) {
+        std::vector<float> starts(letters_.size());
+        for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
+        st_.corrida = std::min(tope, settingsindex::scrollFor(starts, (float)(&l - letters_.data()), tope));
+        anims_[clv(5, (uint64_t)st_.pestana)].v = st_.corrida;
+        if (st_.pad) padIntoSection(l.text);
+      }
+    st_.settingsJump.clear();
+  }
   zonas_.assign(st_.items.size(), ZonaItem{});
   /* (v1.18) the rows' animations. Each row has its name for its own things (its highlight, its knob): the tab, its type,
      its label and, if it repeats, which of them it is; so a row that changes place (an effect being dragged) takes its own
@@ -5984,7 +5969,7 @@ void Hud::dibujaPanel(int vw, int vh) {
      frame) */
   /* (2.6.17) and on changing one of Fondos' own tabs */
   const uint64_t tabNow = (uint64_t)st_.pestana + (st_.pestana == 6 || st_.pestana == 5 ? 16u * (uint64_t)std::max(0, st_.subPage) : 0u) +   /* (2.7.0) and Efectos' two */
-                          (st_.pestana == 3 ? 4096u * (clvTexto(st_.settingsSection) & 0xFFFFu) : 0u);   /* (3.0.30) and each section of Ajustes */
+                          (st_.pestana == 3 && !st_.settingsSection.empty() ? 4096u : 0u);   /* (3.0.30) Ajustes' tiles and its list */
   const float entra = anima(clv(4, tabNow), 1.0f, 0.075f, 1.0f, st_.aparicion < 1.0f || st_.apareceSola ? 1.0f : 0.0f);
   const float alfaAntes = alfaGlobal_, desplazAntes = desplazY_, subeEntra = (1.0f - entra) * (1.0f - entra) * 10.0f;
   alfaGlobal_ *= entra;
@@ -6186,6 +6171,30 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       }
       case ItemPanel::Seccion:
+        if (it.icon >= 0 && it.icon < 16 && !it.letter.empty()) {
+          /* (3.0.5x) a section's heading in Ajustes' one list: a line above (not the first), its icon and name larger than a group's, after
+             them its state in a line, and its notices' count as on its tile of before (amber, red) */
+          if (sitio[i].y > 1.0f) solid(izq, y + 8.0f, der - izq, 1.0f, 1.0f, 1.0f, 1.0f, 0.10f);
+          const float cy = y + 38.0f;
+          icono({izq, cy - 12.0f, 24.0f, 24.0f}, settingsIcons_[it.icon], accent[0], accent[1], accent[2], 1.0f);
+          fuente_ = hayBarlow_ ? 2 : 0;
+          const float nx = izq + 36.0f, nw = textWidth(it.rotulo, 19.0f);
+          text(it.rotulo, nx, cy - 12.0f, 19.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+          fuente_ = hayBarlow_ ? 1 : 0;
+          float after = nx + nw + 14.0f;
+          const float warn[3] = {0.96f, 0.71f, 0.30f}, danger[3] = {0.93f, 0.40f, 0.36f};
+          if (!it.pastilla.empty()) {
+            const float *pc = it.peligro ? danger : warn, bw = std::max(22.0f, textWidth(it.pastilla, 12.5f) + 12.0f);
+            mask9({after, cy - 11.0f, bw, 22.0f}, 0, 11.0f, pc[0], pc[1], pc[2], 1.0f);
+            fuente_ = hayBarlow_ ? 2 : 0;
+            text(it.pastilla, after + bw * 0.5f, cy - 7.0f, 12.5f, 0.07f, 0.08f, 0.10f, 1.0f, true);
+            fuente_ = hayBarlow_ ? 1 : 0;
+            after += bw + 12.0f;
+          }
+          const float *nc = it.pastilla.empty() ? dim : it.peligro ? danger : warn;
+          if (!it.nota.empty()) textoCabe(it.nota, after, cy - 9.0f, 14.0f, der - after, nc[0], nc[1], nc[2], 0.92f);
+          break;
+        }
         if (marco) {   /* (v1.16) like vkDaedalus's groups: in sentence case, semibold and light */
           fuente_ = hayBarlow_ ? 2 : 0;
           text(it.talCual ? it.rotulo : enFrase(it.rotulo), izq + (it.nested ? 12.0f : 0.0f), y + 13.0f, it.nested ? 14.0f : 15.0f, 1.0f, 1.0f, 1.0f, it.nested ? 0.85f : 0.95f);
@@ -7022,12 +7031,24 @@ void Hud::dibujaPanel(int vw, int vh) {
     const bool onLeft = gamesHalf_.on ? fixedLeft : stripLeft_ && panelCuerpo_.x - 74.0f > panelCaja_.x;
     const float toRight = gamesHalf_.on ? (onLeft ? 0.0f : 1.0f) : anima(clv(74), onLeft ? 0.0f : 1.0f, 0.070f);
     const int n = (int)letters_.size();
-    const float step = games::stripStep(n, panelCuerpo_.h), y0 = panelCuerpo_.y + games::stripY(0, n, panelCuerpo_.h) - 0.5f * step;
+    const bool index = settingsIndex();   /* (3.0.5x) Ajustes' sections: icons, further apart than letters */
+    const float most = index ? settingsindex::kStep : games::kStep;
+    const float step = games::stripStep(n, panelCuerpo_.h, most), y0 = panelCuerpo_.y + games::stripY(0, n, panelCuerpo_.h, most) - 0.5f * step;
     int here = 0;
     for (int k = 0; k < n; k++)
       if (letters_[(size_t)k].y <= corr + 40.0f) here = k;
+    /* (3.0.5x) Ajustes' index: where the reader is, between one section and the next (settingsindex::at), the light sliding with it */
+    if (index) {
+      std::vector<float> starts(letters_.size());
+      for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
+      settingsAt_ = settingsindex::at(starts, corr, tope);
+      here = std::max(0, std::min(n - 1, settingsindex::here(settingsAt_)));
+      st_.settingsHere = letters_[(size_t)here].text;
+    } else {
+      settingsAt_ = -1.0f;
+    }
     /* (1.98) with the controller's carousel, the letter of the one in front, and marked: larger, in the accent, on a light that slides to it */
-    const bool carousel = st_.padCarousel && !st_.padCarouselLetter.empty();
+    const bool carousel = (st_.padCarousel && !st_.padCarouselLetter.empty()) || index;
     if (carousel)
       for (int k = 0; k < n; k++)
         if (letters_[(size_t)k].text == st_.padCarouselLetter) here = k;
@@ -7040,18 +7061,29 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (live) lettersBox_ = box;
         const float w = anima(clv(75, left ? 2 : 1), live && box.inside(mx_, my_) ? 1.0f : 0.0f, 0.070f), fit = std::min(1.0f, step / 17.0f);
         if (carousel && live) {
-          const float yl = anima(clv(78), panelCuerpo_.y + games::stripY(here, n, panelCuerpo_.h), 0.060f, 400.0f), d = 34.0f * std::max(0.8f, fit);
+          const float yTo = panelCuerpo_.y + (index ? games::stripY(0, n, panelCuerpo_.h, most) + step * std::max(0.0f, settingsAt_)
+                                                    : games::stripY(here, n, panelCuerpo_.h));
+          const float yl = index ? yTo : anima(clv(78), yTo, 0.060f, 400.0f), d = 34.0f * std::max(0.8f, fit);
           mask9({x - 0.5f * d, yl - 0.5f * d, d, d}, 0, 0.5f * d, accent[0], accent[1], accent[2], 0.30f * seen);
           mask9({x - 0.5f * d - 3.0f, yl - 0.5f * d - 3.0f, d + 6.0f, d + 6.0f}, 2, 0.5f * d + 3.0f, accent[0], accent[1], accent[2], 0.55f * seen);
         }
         for (int k = 0; k < n; k++) {
-          const float y = panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h), near = w * games::wave(y - my_);
-          const float lit = k == here ? 1.0f : 0.0f, size = (carousel ? (lit > 0.0f ? 22.0f : 14.0f) : 13.0f + 13.0f * near) * fit;
-          const float alpha = seen * std::min(1.0f, carousel ? 0.62f + 0.38f * lit : 0.42f + 0.50f * lit + 0.58f * near);
+          const float y = panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h, most), near = w * games::wave(y - my_);
+          const float lit = k == here ? 1.0f : 0.0f;
+          const float size = (index ? 16.0f + 4.0f * lit + 6.0f * near : carousel ? (lit > 0.0f ? 22.0f : 14.0f) : 13.0f + 13.0f * near) * fit;
+          const float alpha = seen * std::min(1.0f, index ? 0.60f + 0.40f * lit + 0.40f * near : carousel ? 0.62f + 0.38f * lit : 0.42f + 0.50f * lit + 0.58f * near);
+          /* (3.0.5x) the section under the pointer says its whole name */
+          if (index && live && box.inside(mx_, my_) && games::stripAt(my_ - panelCuerpo_.y, n, panelCuerpo_.h, most) == k) ayudaRaton = letters_[(size_t)k].name;
           const float onPill = carousel ? 0.0f : lit;   /* (1.98) on the carousel's light, white */
           const float cr = mezcla(ink[0], accent[0], onPill), cg = mezcla(ink[1], accent[1], onPill), cb = mezcla(ink[2], accent[2], onPill);
           const std::string &t = letters_[(size_t)k].text;
-          if (t == "*" || t == "!")   /* (v1.75) the top (favourites and recent) and the hidden ones */
+          if (const Letter &l = letters_[(size_t)k]; l.icon >= 0 && l.icon < 16) {   /* (3.0.5x) a section of Ajustes: its icon */
+            const float is = size + 4.0f;
+            icono({x + out * near - 0.5f * is, y - 0.5f * is, is, is}, settingsIcons_[l.icon], cr, cg, cb, alpha);
+            if (l.notice > 0)   /* its notices stay in sight, as on its heading */
+              mask9({x + out * near + 0.5f * is - 3.0f, y - 0.5f * is - 2.0f, 6.0f, 6.0f}, 0, 3.0f, l.notice == 2 ? 0.93f : 0.96f, l.notice == 2 ? 0.40f : 0.71f,
+                    l.notice == 2 ? 0.36f : 0.30f, seen);
+          } else if (t == "*" || t == "!")   /* (v1.75) the top (favourites and recent) and the hidden ones */
             icono({x + out * near - 0.5f * size - 1.0f, y - 0.5f * size - 1.0f, size + 2.0f, size + 2.0f}, t == "*" ? icoStar_ : icoEyeShut_, cr, cg, cb, alpha);
           else
             text(t, x + out * near, y - 0.62f * size, size, cr, cg, cb, alpha, true);
@@ -7649,22 +7681,64 @@ int Hud::tileSlot() const {
 }
 
 /* (v1.74) */
-void Hud::toLetter(float my) {
-  if (gamesHalf_.on && st_.pestana != 1) {   /* (v1.89) its letters are in its half */
+void Hud::toLetter(float my, float mx) {
+  /* (3.0.5x) with Juegos in its half, the strip pressed: this list's (Ajustes' index) or Juegos'. Dragging, the one pressed */
+  if (mx >= 0.0f) lettersOwn_ = !gamesHalf_.on || st_.pestana == 1 || (!letters_.empty() && lettersBox_.inside(mx / sc_, my / sc_));
+  if (gamesHalf_.on && st_.pestana != 1 && !lettersOwn_) {   /* (v1.89) its letters are in its half */
     inGames([my](Hud *h) { return h->toLetter(my), 0; });
+    return;
+  }
+  const float most = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
+  if (settingsIndex()) {   /* (3.0.5x) Ajustes' index: the list follows the pointer from one section to the next, not only to each one */
+    const int n = (int)letters_.size();
+    const float place = games::stripPlace(my / sc_ - panelCuerpo_.y, n, panelCuerpo_.h, settingsindex::kStep);
+    std::vector<float> starts(letters_.size());
+    for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
+    if (place >= 0.0f) st_.corrida = std::min(most, settingsindex::scrollFor(starts, place, most));
     return;
   }
   const int k = games::stripAt(my / sc_ - panelCuerpo_.y, (int)letters_.size(), panelCuerpo_.h);
   if (k < 0) return;
-  st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), letters_[(size_t)k].y));
+  st_.corrida = std::max(0.0f, std::min(most, letters_[(size_t)k].y));
+}
+
+bool Hud::settingsIndex() const { return !letters_.empty() && letters_.front().icon >= 0; }
+
+/* (3.0.5x) */
+bool Hud::settingsStep(int dir) {
+  if (!settingsIndex()) return false;
+  const int n = (int)letters_.size(), from = std::max(0, settingsindex::here(settingsAt_));
+  const int to = (from + (dir > 0 ? 1 : -1) + n) % n;
+  const float most = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
+  std::vector<float> starts(letters_.size());
+  for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
+  st_.corrida = std::min(most, settingsindex::scrollFor(starts, (float)to, most));
+  st_.settingsHere = letters_[(size_t)to].text;
+  padIntoSection(letters_[(size_t)to].text);
+  return true;
+}
+
+/* (3.0.5x) the ring, to a section's first control once the list stops there: from its heading's row up to the next heading */
+void Hud::padIntoSection(const std::string &key) {
+  padJumpRow_ = padJumpEnd_ = -1;
+  for (size_t i = 0; i < st_.items.size(); i++)
+    if (st_.items[i].letter == key && st_.items[i].icon >= 0) {
+      padJumpRow_ = (int)i + 1, padJumpEnd_ = (int)st_.items.size();
+      for (size_t j = i + 1; j < st_.items.size(); j++)
+        if (!st_.items[j].letter.empty() && st_.items[j].icon >= 0) {
+          padJumpEnd_ = (int)j;
+          break;
+        }
+      return;
+    }
 }
 
 std::string Hud::backLabel() const {
   if (st_.effectsFromViewer && st_.pestana == 5 && st_.pageFrom < 0)
     return idioma::tr(st_.videoEffects ? "Vídeo" : "Juego");
   if (!st_.backTo.empty()) return st_.backTo;
-  /* (3.0.30) a section of Ajustes: back to its tiles */
-  if (st_.pestana == 3 && !st_.settingsSection.empty() && st_.pestanas.size() > 3) return st_.pestanas[3];
+  /* (3.0.30) Ajustes' list: back to its tiles, by the title, wherever the list is */
+  if (st_.pestana == 3 && !st_.settingsSection.empty()) return idioma::tr("Categorías");
   if (!isPage(st_.pestana)) return std::string();
   const int from = st_.pageFrom;
   if (from == 0) return idioma::tr("3D");
@@ -7766,11 +7840,6 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
     if (panelPages_[k].w > 0.0f && panelPages_[k].inside(mx, my)) {
       if (sub) *sub = (int)k;
       return HitPanelPage;
-    }
-  for (size_t k = 0; k < settingsStrip_.size(); k++)   /* (3.0.30) */
-    if (settingsStrip_[k].w > 0.0f && settingsStrip_[k].inside(mx, my)) {
-      if (sub) *sub = (int)k;
-      return HitSettingsStrip;
     }
   if (panelFijar_.inside(mx, my)) return HitPanelFijar;
   if (panelEsquina_.inside(mx, my)) return HitPanelRedimensionar;
@@ -8295,8 +8364,6 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     if (st_.marco && panelBack_.w > 0.0f) add(panelBack_, HitPanelBack, 10);
     for (size_t k = 0; k < panelPages_.size(); k++)   /* (2.2) */
       if (panelPages_[k].w > 0.0f) add(panelPages_[k], HitPanelPage, 10, -1, (int)k);
-    for (size_t k = 0; k < settingsStrip_.size(); k++)   /* (3.0.30) */
-      if (settingsStrip_[k].w > 0.0f) add(settingsStrip_[k], HitSettingsStrip, 10, -1, (int)k);
     for (size_t k = 0; k < panelStores_.size(); k++) add(panelStores_[k], HitPanelStore, 10, -1, (int)k);   /* the stores' icons next to Juegos' title */
     add(panelActualizar_, HitPanelActualizar, 10);
     add(panelFijar_, HitPanelFijar, 10);
@@ -8742,6 +8809,18 @@ void Hud::drawPadFocus(const float accent[3]) {
   if (!st_.pad || st_.padPointer || st_.padCarousel) {
     padRing_ = {-10.0f, -10.0f, 0.0f, 0.0f};
     return;
+  }
+  if (padJumpRow_ >= 0) {   /* (3.0.5x) after LB/RB in Ajustes: no ring while the list runs to the section, then its first control */
+    if (listRuns_) {
+      padRing_ = {-10.0f, -10.0f, 0.0f, 0.0f};
+      return;
+    }
+    for (const PadTarget &x : padTargets())
+      if (x.group == 11 && x.item >= padJumpRow_ && x.item < padJumpEnd_) {
+        padSetFocus(x, false);
+        break;
+      }
+    padJumpRow_ = padJumpEnd_ = -1;
   }
   padKeep();
   PadTarget t;

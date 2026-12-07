@@ -2841,3 +2841,5 @@
 {"Webcam", {"Webcam", "Webcam", "Webcam", "网络摄像头", "ウェブカメラ", "Веб-камера"}},
 {"La webcam que sigue tu cabeza en esta pantalla. Se guarda para este monitor.", {"The webcam that follows your head on this screen. Kept for this monitor.", "La webcam qui suit votre tête sur cet écran. Enregistrée pour ce moniteur.", "Die Webcam, die auf diesem Bildschirm deinem Kopf folgt. Wird für diesen Monitor gespeichert.", "在此屏幕上跟踪你头部的网络摄像头。为此显示器保存。", "この画面で頭を追跡するウェブカメラ。このモニター用に保存されます。", "Веб-камера, которая следит за головой на этом экране. Сохраняется для этого монитора."}},
 {"No hay ninguna webcam conectada", {"No webcam is connected", "Aucune webcam n'est branchée", "Keine Webcam angeschlossen", "未连接网络摄像头", "ウェブカメラが接続されていません", "Веб-камера не подключена"}},
+{"Se ajusta en su propia página", {"Set on its own page", "Se règle sur sa propre page", "Wird auf einer eigenen Seite eingestellt", "在其单独页面中设置", "専用のページで設定します", "Настраивается на отдельной странице"}},
+{"Categorías", {"Categories", "Catégories", "Kategorien", "类别", "カテゴリー", "Категории"}},

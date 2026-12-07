@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <vector>
 
+#include "games_order.h"
 #include "settings_sections.h"
 
 static int failures = 0;
@@ -31,6 +32,29 @@ int main() {
   const G::Grid tiny = G::layout(240.0f, 900.0f, 11);
   check(tiny.columns == 1, "narrower than two tiles: one column");
   check(G::widest(10000.0f) == G::kMostColumns, "never more than six columns");
+  // (3.0.5x) Ajustes' one list and its index: anchors, where the reader is, and the way back from the strip
+  namespace I = settingsindex;
+  const std::vector<float> starts = {120.0f, 900.0f, 1500.0f, 2600.0f, 2900.0f, 3050.0f};   // the last three never reach the top
+  const float most = 2500.0f;
+  const std::vector<float> a = I::anchors(starts, most);
+  bool rising = true;
+  for (size_t k = 1; k < a.size(); k++) rising = rising && a[k] > a[k - 1];
+  check(rising && a.back() == most, "anchors grow and the last one is the end of the list");
+  check(a[0] == 120.0f && a[2] == 1500.0f, "a section that reaches the top: its heading at the top");
+  bool back = true;
+  for (int k = 0; k < (int)starts.size(); k++) back = back && I::here(I::at(starts, I::scrollFor(starts, (float)k, most), most)) == k;
+  check(back, "clicking a section's icon shows that one, in the title and the index (the short ones at the end too)");
+  check(I::at(starts, 0.0f, most) == 0.0f, "above the first heading (notices, first steps): the first section");
+  check(I::here(I::at(starts, 1200.0f, most)) == 1 && I::at(starts, 1200.0f, most) > 1.4f, "half way through a section, the light half way to the next");
+  check(I::scrollFor(starts, 1.5f, most) > I::scrollFor(starts, 1.0f, most) && I::scrollFor(starts, 1.5f, most) < I::scrollFor(starts, 2.0f, most),
+        "dragging between two icons scrolls between their sections");
+  check(I::at({}, 10.0f, most) == -1.0f, "no sections: no index");
+  check(I::here(I::at(starts, most, most)) == (int)starts.size() - 1, "at the end of the list: the last section");
+  // the strip's place, not rounded (games_order.h)
+  const float h = 600.0f;
+  check(games::stripPlace(games::stripY(3, 6, h, I::kStep), 6, h, I::kStep) == 3.0f, "an icon's middle is its place on the strip");
+  check(games::stripPlace(-100.0f, 6, h, I::kStep) == 0.0f && games::stripPlace(5000.0f, 6, h, I::kStep) == 5.0f, "past the ends: the first and the last");
+  check(games::stripAt(games::stripY(2, 6, h), 6, h) == 2, "Juegos' letters keep their step");
   std::printf("%s\n", failures ? "FAILED" : "all right");
   return failures ? 1 : 0;
 }

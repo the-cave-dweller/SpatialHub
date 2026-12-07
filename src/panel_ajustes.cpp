@@ -850,27 +850,17 @@ int cmdAjustes(int argc, char **argv) {
           if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas[1].clear();   /* (v1.74) the eye stays */
     }
   };
-  /* (3.0.30) Ajustes by sections: going to one (its key), or with an empty key back to the tiles; and LB and RB, the one before or after
-     among those of the strip beside the title */
-  auto settingsGo = [&](const std::string &key) {
+  /* (3.0.30) Ajustes' list: back to its tiles (the fixed button by the title, B, Esc, its tab) */
+  auto settingsHome = [&] {
     std::string notice;
     bool close = false;
-    prefs::aplicar(key.empty() ? std::string("ajustes:inicio") : "ajustes:abrir:" + key, 0, 0.0f, true, juegos, &notice, &close);
+    prefs::aplicar("ajustes:inicio", 0, 0.0f, true, juegos, &notice, &close);
     st.corrida = 0.0f;
     st.desplegado = -1;
-    if (!notice.empty()) st.pie = notice;
+    st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
     rellenar();
-    std::printf("[ajustes] section: %s\n", st.settingsSection.empty() ? "home" : st.settingsSection.c_str());
+    std::printf("[ajustes] section: home\n");
     std::fflush(stdout);
-  };
-  auto settingsStep = [&](int dir) {
-    const auto &strip = st.settingsStrip;
-    if (strip.empty()) return;
-    int at = -1;
-    for (size_t k = 0; k < strip.size(); k++)
-      if (strip[k].key == st.settingsSection) at = (int)k;
-    const int n = (int)strip.size(), to = at < 0 ? (dir > 0 ? 0 : n - 1) : (at + (dir > 0 ? 1 : -1) + n) % n;
-    settingsGo(strip[(size_t)to].key);
   };
   /* on opening, one look at GitHub (v0.99): that way the Programa tab and the button next to the cross are up to date
      without waiting for the service's look. It is a separate curl; if there is no network connection, nothing happens. */
@@ -2102,13 +2092,12 @@ int cmdAjustes(int argc, char **argv) {
               }
               break;
             }
-            /* (3.0.30) inside a section of Ajustes, the bumpers walk its sections; the hub's tabs are one B away */
-            if (st.pestana == 3 && !st.settingsSection.empty()) {
-              if (!again) {
-                settingsStep(e.button == pad::RB ? 1 : -1);
-                st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
-                repintar = true;
-              }
+            /* (3.0.30) in Ajustes, the bumpers walk its sections; the hub's tabs are one B away. (3.0.5x) In its one list, to the top of the
+               one before or after, as its index does */
+            if (st.pestana == 3 && h.settingsStep(e.button == pad::RB ? 1 : -1)) {
+              std::printf("[mando] ajustes: section %s\n", st.settingsHere.c_str());
+              std::fflush(stdout);
+              repintar = true;
               break;
             }
             const int tab = again ? -1 : h.padTab(e.button == pad::RB ? 1 : -1);
@@ -2385,11 +2374,7 @@ int cmdAjustes(int argc, char **argv) {
       } else if (g.tipo == (int)Hud::HitPanelBack && effectsPage && st.pestana == 5 && st.pageFrom < 0) {
         backToPlayback();
       } else if (g.tipo == (int)Hud::HitPanelBack && st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) back to the tiles */
-        settingsGo("");
-        st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
-        repintar = true;
-      } else if (g.tipo == (int)Hud::HitSettingsStrip) {   /* (3.0.30) a section's icon beside the title */
-        if (g.sub >= 0 && (size_t)g.sub < st.settingsStrip.size()) settingsGo(st.settingsStrip[(size_t)g.sub].key);
+        settingsHome();
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelBack && st.backTo.empty()) {
         /* (2.2) the way back of Efectos and Fondos («‹ Juegos», «‹ 3D», «‹ Ajustes»): to the tab whose button opened them (Rodolfo: «after
@@ -2547,7 +2532,7 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] la pestana %d esta en gris: no se abre\n", g.sub);   /* (v1.16) Integraciones inside a game */
         std::fflush(stdout);
       } else if (g.tipo == (int)Hud::HitPanelPestana) {
-        /* (3.0.30) Ajustes' tab while one of its sections is open: back to its tiles */
+        /* (3.0.30) Ajustes' tab while its list is open: back to its tiles */
         if (g.sub == 3 && st.pestana == 3 && !st.settingsSection.empty()) prefs::settingsSection("");
         st.pestana = (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) ? g.sub : 0;   /* (v1.18) before <= 3: FG (number 4) opened the 3D one */
         if (st.pestana == 1) ponCaratulas();   /* (v1.16) the first time it is entered */
@@ -2852,8 +2837,8 @@ int cmdAjustes(int argc, char **argv) {
             st.desplegado = -1;
             st.teselaMenu = -1;
             repintar = true;
-          } else if (st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) a section of Ajustes: back to its tiles */
-            settingsGo("");
+          } else if (st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) Ajustes' list: back to its tiles */
+            settingsHome();
             repintar = true;
           } else {
             g_cierraPanel = 1;
@@ -2965,7 +2950,13 @@ int cmdAjustes(int argc, char **argv) {
     }
     /* the performance tab refreshes itself, once per second */
     /* (3.0.44) Ajustes: every second only where figures change (the cards in Pantalla y 3D and Offload); its tiles every 5 s */
-    const bool liveSettings = st.pestana != 3 || st.settingsSection == "display" || st.settingsSection == "offload";
+    /* (3.0.5x) in its list, while those sections are in sight */
+    const bool liveSettings = st.pestana != 3 || (!st.settingsSection.empty() && (st.settingsHere == "display" || st.settingsHere == "offload"));
+    /* (3.0.5x) the package manager's answers for Complementos' cards, asked apart, came: in with them */
+    if (prefs::pluginAnswersCame() && st.pestana == 3 && !st.settingsSection.empty()) {
+      rellenar();
+      repintar = true;
+    }
     if ((st.pestana == 3 || st.pestana == 4 || st.pestana == 6 || st.depuracion) && reloj() - miradaRend >= (liveSettings ? 1.0 : 5.0)) {   /* (v1.18) and FG */   /* Programa carries the performance; (v1.16) the debug view, the network's part */
       miradaRend = reloj();
       rellenar();

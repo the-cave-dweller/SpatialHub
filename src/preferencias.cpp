@@ -1153,6 +1153,7 @@ std::set<std::string> &seccionesAbiertas() {
 /* (3.0.30) Ajustes by sections (settings_sections.h): the one open (empty: the tiles), and while Ajustes' rows are being made, where each
    section starts (the row it starts at, and the section, plus 0x100 for the advanced ones that go in its «Avanzado» fold) */
 std::string g_settingsSection;
+std::string g_settingsJump;   /* (3.0.5x) the section to bring to the top of Ajustes' list (State::settingsJump) */
 struct SettingsMarks {
   bool on = false;
   std::vector<std::pair<size_t, int>> at;
@@ -10624,12 +10625,9 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
   }();
   (void)openedByEnv;
   Hud::ItemPanel sp;
-  sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("COMPLEMENTOS"), sp.plegable = true;
-  sp.valor = seccionesAbiertas().count("complementos") > 0;
-  /* (3.0.30) on its own page it does not fold: the page is it */
-  if (g_settingsSection == settingssections::info(settingssections::Plugins).key) sp.plegable = false, sp.valor = true;
-  pon(sp, sp.plegable ? "plegar:complementos" : "");
-  if (!sp.valor) return;
+  /* (3.0.30) it does not fold: its section of Ajustes is it */
+  sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("COMPLEMENTOS");
+  pon(sp, "");
   fillTrace("plugins: start");
   const std::vector<plugins::Installed> inst = plugins::installed();
   const std::vector<plugins::Item> items = plugins::catalogue(inst, pluginFacts(st), plugins::choices());
@@ -10801,6 +10799,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
   std::vector<std::string> categories(std::begin(kOrder), std::end(kOrder));
   for (const plugins::Item &it : items)
     if (std::find(categories.begin(), categories.end(), it.entry.category) == categories.end()) categories.push_back(it.entry.category);
+  std::vector<plugins::Item> toWarm;
   for (const std::string &category : categories) {
     bool titled = false;
     for (const plugins::Item &it : items) {
@@ -10835,7 +10834,10 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
       const bool open = g_pluginOpen.count(en.id) > 0;
       const bool working = src.installable ? (pluginactions::apartState(en.id) == pluginactions::Apart::Running || pluginUpdateApplying(us, nowSeconds))
                                            : toolJobRunning(en.id, us);
-      const plugins::Removal rm = there && !en.fixed ? pluginupdates::removalOf(it, distro) : plugins::Removal{};
+      /* (3.0.5x) what the package manager already said; what it has not, asked apart (removalsWarm below), and the list filled again then */
+      bool missed = false;
+      const plugins::Removal rm = there && !en.fixed ? pluginupdates::removalKept(it, distro, &missed) : plugins::Removal{};
+      if (missed) toWarm.push_back(it);
       const bool canRemove = rm.how == plugins::RemoveHow::Folder || rm.how == plugins::RemoveHow::PackageManager || rm.how == plugins::RemoveHow::Command;
       const bool armed = g_pluginRemoveArmed == en.id && g_pluginRemoveUntil > (long)::time(nullptr);
       Hud::ItemPanel card;
@@ -10901,6 +10903,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
       }
     }
   }
+  pluginupdates::removalsWarm(std::move(toWarm), distro);
 }
 /* (3.0.2) «Actualizaciones» (everyone's, id «*»: Aplicar solas, Preguntar, No buscar) and a plugin's own («Como todos» first) */
 static bool aplicarModoActualizacion(const std::string &id, int sub, std::string *aviso) {
@@ -11477,10 +11480,9 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   /* Ajustes (formerly Programa, v0.95): at the top the performance (the 3D viewer, the network and the cards), then the
      version, the update, others and the uninstaller */
   /* (3.0.44) only the rows of what is in sight: the home of tiles needs none of these (Rodolfo: «settings tab now delays to open»;
-     with Complementos built, a fill took 260–340 ms, and Ajustes fills again every second) */
-  const std::string &open = g_settingsSection;
-  const bool homeOnly = open.empty();
-  if (!homeOnly && (open == "display" || open == "offload" || open == "plugins")) filasRendimiento(st, v, ids);
+     with Complementos built, a fill took 260–340 ms, and Ajustes fills again every second). (3.0.5x) Its list carries every section */
+  const bool homeOnly = g_settingsSection.empty();
+  if (!homeOnly) filasRendimiento(st, v, ids);
   fillTrace("cards (nvidia-smi)");
   /* (v1.18) Rodolfo: «quita del modo 2d los ajustes 3d». On a screen without 3D those only valid for the 3D do not come
      out: DLSS's depth and the HUD on the plane, VRR during the 3D, the drag limit, the layer's limit and the head
@@ -11574,7 +11576,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     if (con3D) pon(tc, "capa_fps_tope");
     /* (3.0.30) and the frame generation's defaults, which the FG tab also has: the same rows */
     markSection(st, settingssections::Smoothness);
-    if (g_settingsSection == settingssections::info(settingssections::Smoothness).key) filasFgPorDefecto(st, ids);
+    if (!homeOnly) filasFgPorDefecto(st, ids);
     /* (3.0.30) MAKO's installers go with Fluidez, under their own name; (3.0.40) optional, in its «Avanzado»: Weft is the default */
     markSection(st, settingssections::Smoothness, true);
     if (!mako::instalado() || !mako::generadorInstalado()) {
@@ -11970,7 +11972,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   pon(sp, "plegar:desinstalar");
   if (!sp.valor) {
     markSection(st, settingssections::Plugins);
-    if (open == "plugins") complementosRows(st, ids);   /* (2.8.0) after everything else: no other row moves; (3.0.44) on its page only */
+    if (!homeOnly) complementosRows(st, ids);   /* (2.8.0) after everything else: no other row moves */
     return;
   }
   Hud::ItemPanel d;
@@ -11989,7 +11991,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   all.valorTexto = idioma::tr(g_confirmAll > ::time(nullptr) ? "¿Seguro? Pica otra vez" : "Desinstalar todo");
   pon(all, "desinstalar_todo");
   markSection(st, settingssections::Plugins);
-  if (open == "plugins") complementosRows(st, ids);
+  if (!homeOnly) complementosRows(st, ids);
   return;
 }
 
@@ -12455,7 +12457,7 @@ static bool neuralHere() { return neuralViewerInstalled() || !neuralown::install
 /* whether a section's tile is shown here: «solo donde aplica». A page of its own needs rows; the others, what they open */
 static bool sectionShown(int s, const bool *hasRows) {
   /* (3.0.40) Complementos always: folded, its page has only its header, and 3.0.36 left it without a tile */
-  if (s == S::Plugins || s == S::Offload) return true;   /* (3.0.44) their rows are only built on their pages */
+  if (s == S::Plugins || s == S::Offload) return true;   /* (3.0.44) their rows are not built for the tiles */
   if (S::ownPage(s)) return hasRows[s];
   if (s == S::Games) return !g_sobreVideo;
   if (s == S::Neural) return plugins::neuralCardHere();
@@ -12634,7 +12636,10 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   for (int sec = 0; sec < S::kCount; sec++)
     if (sec != S::Plugins && sectionShown(sec, hasRows)) shown.push_back(sec);
   int open = S::byKey(g_settingsSection);
-  if (open >= 0 && (!S::ownPage(open) || std::find(shown.begin(), shown.end(), open) == shown.end())) g_settingsSection.clear(), open = -1;
+  if (open < 0) g_settingsSection.clear();
+  /* (3.0.5x) a section asked for (a tile, a notice, a first step, `SPATIALHUB_HUD_SETTINGS`): the Hud brings it to the top once laid out */
+  if (open >= 0 && !g_settingsJump.empty()) st.settingsJump = g_settingsJump;
+  g_settingsJump.clear();
   const Actualizacion act = estadoActualizacion();
   fillTrace("sections");
   g_settingsNotices = settingsNotices(st, juegos, act);
@@ -12642,15 +12647,6 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   st.settingsSection = g_settingsSection;
   /* (3.0.40) on a 2D screen «Pantalla y 3D» is only «Pantalla» */
   auto sectionName = [&](int sec) { return std::string(idioma::tr(sec == S::Display && st.sin3D ? "Pantalla" : S::info(sec).name)); };
-  st.settingsTitle = open >= 0 ? sectionName(open) : std::string();
-  st.settingsStrip.clear();
-  for (int sec : shown) {
-    if (!S::ownPage(sec)) continue;
-    Hud::State::SettingsStop stop;
-    stop.key = S::info(sec).key, stop.icon = sec, stop.name = sectionName(sec);
-    for (const SettingsNotice &nt : g_settingsNotices) stop.notice = stop.notice || nt.section == sec;
-    st.settingsStrip.push_back(stop);
-  }
   if (open < 0) {
     /* the home: the notices in one strip, then a tile per section */
     if (!g_settingsNotices.empty()) {
@@ -12687,33 +12683,64 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     fillTrace("tiles");
     return;
   }
-  /* a section: its rows, then the advanced ones folded */
-  std::vector<size_t> advanced;
-  for (size_t k = 0; k < all.size(); k++) {
-    if (of[k] < 0 || (of[k] & 0xFF) != open) continue;
-    if (of[k] & kAdvanced) {
-      advanced.push_back(k);
+  /* (3.0.5x) a tile opens one list with every section, one after another (Rodolfo: a page per section looked almost empty; the tiles and
+     the index are shortcuts into it): its heading (the index's stop: its icon, name, state and notices), its rows, and those marked
+     advanced folded at its end. Efectos, neural rendering and Juegos e integraciones have their own pages: a button to them. The notices
+     stay on each section's heading and its icon in the index */
+  for (int sec : shown) {
+    Hud::ItemPanel head;
+    head.tipo = Hud::ItemPanel::Seccion, head.talCual = true, head.icon = sec, head.letter = S::info(sec).key;
+    head.rotulo = sectionName(sec);
+    head.nota = sectionState(sec, st, v, juegos, act);
+    int count = 0;
+    bool danger = false;
+    for (const SettingsNotice &nt : g_settingsNotices)
+      if (nt.section == sec) count++, danger = danger || nt.danger;
+    if (count > 0) {
+      head.pastilla = danger ? "!" : std::to_string(count), head.peligro = danger;
+      for (const SettingsNotice &nt : g_settingsNotices)
+        if (nt.section == sec) {
+          head.nota = nt.text;
+          break;
+        }
+    }
+    st.items.push_back(std::move(head));
+    ids.push_back(std::string("ajustes:seccion:") + S::info(sec).key);
+    if (!S::ownPage(sec)) {
+      Hud::ItemPanel b;
+      b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Se ajusta en su propia página"), b.valorTexto = idioma::tr("Abrir"), b.valor = true;
+      st.items.push_back(std::move(b));
+      ids.push_back(std::string("ajustes:abrir:") + S::info(sec).key);
       continue;
     }
-    st.items.push_back(std::move(all[k]));
-    ids.push_back(allIds[k]);
+    std::vector<size_t> advanced;
+    for (size_t k = 0; k < all.size(); k++) {
+      if (of[k] < 0 || (of[k] & 0xFF) != sec) continue;
+      if (of[k] & kAdvanced) {
+        advanced.push_back(k);
+        continue;
+      }
+      st.items.push_back(std::move(all[k]));
+      ids.push_back(allIds[k]);
+    }
+    int counted = 0;
+    for (size_t k : advanced)
+      if (all[k].tipo != Hud::ItemPanel::Nota && all[k].tipo != Hud::ItemPanel::Seccion) counted++;
+    if (counted == 0) continue;
+    const std::string fold = std::string("adv-") + S::info(sec).key;
+    Hud::ItemPanel f;
+    f.tipo = Hud::ItemPanel::Seccion, f.rotulo = idioma::tr("Avanzado"), f.talCual = true, f.plegable = true;
+    f.nota = counted == 1 ? std::string(idioma::tr("1 opción")) : idioma::trf("{} opciones", {std::to_string(counted)});
+    f.valor = seccionesAbiertas().count(fold) > 0;
+    st.items.push_back(f);
+    ids.push_back("plegar:" + fold);
+    if (!f.valor) continue;
+    for (size_t k : advanced) {
+      st.items.push_back(std::move(all[k]));
+      ids.push_back(allIds[k]);
+    }
   }
-  int counted = 0;
-  for (size_t k : advanced)
-    if (all[k].tipo != Hud::ItemPanel::Nota && all[k].tipo != Hud::ItemPanel::Seccion) counted++;
-  if (counted == 0) return;
-  const std::string fold = std::string("adv-") + S::info(open).key;
-  Hud::ItemPanel f;
-  f.tipo = Hud::ItemPanel::Seccion, f.rotulo = idioma::tr("Avanzado"), f.talCual = true, f.plegable = true;
-  f.nota = counted == 1 ? std::string(idioma::tr("1 opción")) : idioma::trf("{} opciones", {std::to_string(counted)});
-  f.valor = seccionesAbiertas().count(fold) > 0;
-  st.items.push_back(f);
-  ids.push_back("plegar:" + fold);
-  if (!f.valor) return;
-  for (size_t k : advanced) {
-    st.items.push_back(std::move(all[k]));
-    ids.push_back(allIds[k]);
-  }
+  fillTrace("sections laid");
 }
 
 /* a tile, a chip of the strip or an icon of the title's strip: its section. Efectos, neural rendering and Juegos e integraciones open
@@ -12738,11 +12765,19 @@ static bool settingsOpenSection(int sec) {
   return true;
 }
 
-void settingsSection(const std::string &key) { g_settingsSection = key; }
+bool pluginAnswersCame() { return pluginupdates::removalsWarmed(); }
+void settingsSection(const std::string &key) { g_settingsSection = g_settingsJump = key; }
 const std::string &settingsSection() { return g_settingsSection; }
 
+/* (3.0.5x) a section of Ajustes' own asked for: to the top of its list once filled (neural rendering not installed: Complementos) */
+static bool settingsOpenAndJump(int sec) {
+  const int own = sec == S::Neural && !neuralHere() ? S::Plugins : sec;
+  if (S::ownPage(own)) g_settingsJump = S::info(own).key;
+  return settingsOpenSection(sec);
+}
+
 static bool aplicarAjustes(const std::string &que, int sub, const std::vector<Juego> &juegos, std::string *aviso, bool *cerrar) {
-  if (que.rfind("abrir:", 0) == 0) return settingsOpenSection(S::byKey(que.substr(6)));
+  if (que.rfind("abrir:", 0) == 0) return settingsOpenAndJump(S::byKey(que.substr(6)));
   if (que == "inicio") return settingsOpenSection(-1);
   if (que.rfind("ir:", 0) == 0) {   /* (3.0.40) a first step: to that tab */
     g_pestanaPedida = std::atoi(que.c_str() + 3);
@@ -12754,7 +12789,7 @@ static bool aplicarAjustes(const std::string &que, int sub, const std::vector<Ju
   }
   if (que == "avisos") {
     if (sub == 100) return aplicar("actualizar", 0, 0.0f, true, juegos, aviso, cerrar);
-    if (sub >= 0 && (size_t)sub < g_settingsNotices.size()) return settingsOpenSection(g_settingsNotices[(size_t)sub].section);
+    if (sub >= 0 && (size_t)sub < g_settingsNotices.size()) return settingsOpenAndJump(g_settingsNotices[(size_t)sub].section);
     return false;
   }
   return false;
@@ -13134,7 +13169,7 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
   /* the section labels without rows below (except the foldable ones, which folded have none) */
   st.items.clear(), ids.clear();
   for (size_t k = 0; k < items.size(); k++) {
-    const bool seccion = items[k].tipo == Hud::ItemPanel::Seccion && !items[k].plegable;
+    const bool seccion = items[k].tipo == Hud::ItemPanel::Seccion && !items[k].plegable && items[k].letter.empty();   /* (3.0.5x) a heading of Ajustes' list stays */
     const bool vacia = k + 1 >= items.size() || items[k + 1].tipo == Hud::ItemPanel::Seccion;
     if (seccion && vacia) continue;
     st.items.push_back(items[k]), ids.push_back(nids[k]);

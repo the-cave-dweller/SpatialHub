@@ -106,3 +106,50 @@ inline Grid layout(float width, float height, int n, float scale = 1.0f) {
 }
 
 }  // namespace settingsgrid
+
+/* (3.0.5x) Ajustes is one list with every section after the other, and the strip outside its edge is its index, as Juegos' letters are
+   (Rodolfo: «Esos botones no hacen mucho, ¿puedes implementarlos y con cambios más o menos como el scrollbar de los juegos?», «igual
+   muévelos a un lado», «que como la scrollbar puedas deslizar el click»). Each section has an anchor, the scroll that shows it from the
+   top; those near the end, which can never reach the top, share the last stretch of the scroll evenly, so each one still has its own
+   place. Between two anchors the reader is part way from one section to the next: the strip's light slides with it, and dragging along
+   the strip goes back the same way */
+namespace settingsindex {
+
+constexpr float kStep = 36.0f;   /* at most this far apart on the strip: icons, larger than letters */
+
+/* each section's anchor, from where its heading starts (`starts`, growing) and the most the list scrolls (`most`) */
+inline std::vector<float> anchors(const std::vector<float> &starts, float most) {
+  std::vector<float> a(starts.size());
+  most = std::max(0.0f, most);
+  size_t m = 0;   /* the first that cannot come to the top */
+  while (m < starts.size() && starts[m] < most) a[m] = std::max(0.0f, starts[m]), m++;
+  const float from = m > 0 ? a[m - 1] : 0.0f;
+  const size_t rest = starts.size() - m;
+  for (size_t j = 0; j < rest; j++) a[m + j] = from + (most - from) * (float)(j + 1) / (float)rest;
+  return a;
+}
+
+/* where the reader is, scrolled `scroll`: section k plus how far towards the next (0 before the first; -1 with no sections) */
+inline float at(const std::vector<float> &starts, float scroll, float most) {
+  const std::vector<float> a = anchors(starts, most);
+  if (a.empty()) return -1.0f;
+  if (scroll <= a[0]) return 0.0f;
+  for (size_t k = 0; k + 1 < a.size(); k++)
+    if (scroll < a[k + 1]) return (float)k + (a[k + 1] > a[k] ? (scroll - a[k]) / (a[k + 1] - a[k]) : 0.0f);
+  return (float)(a.size() - 1);
+}
+
+/* the section the reader is in (at() rounded down, with a little slack so a jump to one never shows the one before) */
+inline int here(float place) { return place < 0.0f ? -1 : (int)std::floor(place + 0.02f); }
+
+/* the scroll for a place on the strip (k plus a part): the way back of at() */
+inline float scrollFor(const std::vector<float> &starts, float place, float most) {
+  const std::vector<float> a = anchors(starts, most);
+  if (a.empty()) return 0.0f;
+  place = std::max(0.0f, std::min((float)(a.size() - 1), place));
+  const size_t k = (size_t)std::floor(place);
+  if (k + 1 >= a.size()) return a.back();
+  return a[k] + (a[k + 1] - a[k]) * (place - (float)k);
+}
+
+}  // namespace settingsindex

@@ -77,10 +77,23 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
   250 pt times the scale and up to 6 a row; height 112–210 pt from the free room, picking the column
   count nearest 1.9:1. From 140 pt the icon sits above the name, below that beside it. In practice
   4 a row at 1366x768, 2560x1440 and 3840x2160 at scale 1.5. [settingsgrid](../src/settings_sections.h)
-- **Section pages**: «‹ Ajustes» (B, Esc), the section's icon and name as the title, and the strip
-  of sibling sections at the right; with a controller, LB and RB show where they lead
-  («LB · Fluidez (FG)»). Efectos, Renderizado neuronal and Juegos e integraciones open their own
-  pages, whose way back returns to Ajustes.
+- **One list behind the tiles** (3.0.5x): a tile opens a single list with every section one after
+  another, scrolled to that section; each section starts with a heading (icon, name, live state,
+  notice badge). Efectos, Renderizado neuronal and Juegos e integraciones keep their own pages: their
+  heading carries an «Abrir» button. *Why:* a page per section looked almost empty, and the tiles are
+  only shortcuts into the list.
+- **The section index** is Juegos' letter strip with icons, outside the list's edge (on the side the
+  pointer is nearer to): click jumps to a section, press and drag scrubs through them continuously,
+  hover names the section, the light slides with the scroll and the title follows the section in
+  sight. A section's notice stays as a dot on its icon. With a controller, LB and RB jump to the
+  previous or next section (labelled «LB · Fluidez (FG)») and the ring lands on its first control.
+  Each section has an anchor scroll; those that never reach the top share the last stretch, so
+  every icon still has its own place. [settingsindex](../src/settings_sections.h)
+- **«‹ Categorías»** by the title, fixed while the list scrolls (also B, Esc and the Ajustes tab),
+  goes back to the tiles.
+- **Pages that stay as they are**: 3D, FG, Integraciones and Mando fit one screen at 1366x768 or
+  carry three groups or fewer, so an index there would be buttons that do nothing; Integraciones is
+  also a catalogue, not settings. Efectos and Fondos have their own tabs and a reorderable list.
 - **Each section ends with its «Avanzado» fold** for options most people never change (per-stage
   Offload rows, MAKO's installers, viewer priorities). A fold never hides the warning of a visible
   option.
