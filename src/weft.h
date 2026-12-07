@@ -16,7 +16,7 @@
        5. weft_fill     where the two directions do not answer each other (what one frame hides), the flow of the answered
                         texels of the same surface, around it and on the level before
      once per generated frame, for its moment t
-       5b. weft_scene   (3.0.20) one group over a coarse grid of the flow: are the two real frames one scene? Across a cut
+       5b. weft_scene   (3.0.22) one group over a coarse grid of the flow: are the two real frames one scene? Across a cut
                         or a flash the flow is not followed and the nearer real frame is shown as it is
        6. weft_project  the flow seen from t: where to read each real frame and how much each one counts (what is hidden in
                         one frame is read from the other; where the flow is not to be trusted, nothing)
@@ -101,7 +101,7 @@
    multi, three rounds each): the analysis of each real frame 0.59 to 0.75 ms (the tent nothing, the seeds 0.06, the
    filling 0.10); the generated frames the same as before. At 25 real frames a second, 4 ms more of that card each second.
 
-   (3.0.20) NINJA GAIDEN 2 Black's intro and a fight, recorded from the game's window (tools/weft_record.cpp, 3700 frames at
+   (3.0.22) NINJA GAIDEN 2 Black's intro and a fight, recorded from the game's window (tools/weft_record.cpp, 3700 frames at
    30 a second) and replayed with every other real frame held out (weft_test replay). What it missed, by kind:
      - fades and flashes: block matching compared raw luminance, and with the whole picture getting darker every vector
        cost about the same; the Team Ninja logo fading out came out 34 to 35 dB where the plain blend is 48. Now each
@@ -204,7 +204,7 @@ public:
   int flowWidth() const { return flowW_; }
   int flowHeight() const { return flowH_; }
   int levels() const { return (int)sizes_.size(); }
-  /* (3.0.20) pass 5b's verdict on the last generated frame's pair (RGBA16F, 1 x 1, in GENERAL; weft_scene.comp says what is in it) */
+  /* (3.0.22) pass 5b's verdict on the last generated frame's pair (RGBA16F, 1 x 1, in GENERAL; weft_scene.comp says what is in it) */
   VkImage sceneImage() const { return scene_.image; }
 
 private:
@@ -241,7 +241,7 @@ private:
   std::vector<Texture> guide_[2];           /* with depth maps: their pyramid, what pass 5 tells surfaces apart by */
   std::vector<Texture> rough_, median_, flow_;   /* each level's flow: as searched, after its median and filled */
   Texture offsets_, weights_;
-  Texture scene_;   /* (3.0.20) 1 x 1: whether the two real frames are one scene (pass 5b, weft_scene) */
+  Texture scene_;   /* (3.0.22) 1 x 1: whether the two real frames are one scene (pass 5b, weft_scene) */
   std::vector<Texture> outputs_, depthOutputs_;
   VkImage flowLast_ = VK_NULL_HANDLE;
   VkSampler sampler_ = VK_NULL_HANDLE;

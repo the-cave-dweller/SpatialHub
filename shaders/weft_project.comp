@@ -14,9 +14,9 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D flow;
 layout(set = 0, binding = 1) uniform sampler2D lumaPrev;
 layout(set = 0, binding = 2) uniform sampler2D lumaNew;
-layout(set = 0, binding = 3) uniform sampler2D scene;   /* (3.0.20) pass 5b: w = 1 one scene, 0 two */
+layout(set = 0, binding = 3) uniform sampler2D scene;   /* (3.0.22) pass 5b: w = 1 one scene, 0 two */
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outOffsets;   /* xy: into the previous frame · zw: into the newest (in UV) */
-layout(set = 0, binding = 5, rgba8) uniform writeonly image2D outWeights;     /* r: previous · g: newest · b: trust in the flow · a: one scene (3.0.20) */
+layout(set = 0, binding = 5, rgba8) uniform writeonly image2D outWeights;     /* r: previous · g: newest · b: trust in the flow · a: one scene (3.0.22) */
 layout(push_constant) uniform Push {
   ivec2 size;
   ivec2 unused;
@@ -77,7 +77,7 @@ void main() {
   }
   /* where the two frames already agree there is nothing to move: following the noise of a still picture only adds it */
   trust *= smoothstep(0.003, 0.010, still);
-  /* (3.0.20) and across a cut or a flash, nothing at all (pass 7 then shows the nearer real frame), not blocks read from
+  /* (3.0.22) and across a cut or a flash, nothing at all (pass 7 then shows the nearer real frame), not blocks read from
      wherever the search landed */
   const float same = texelFetch(scene, ivec2(0), 0).w;
   trust *= same;

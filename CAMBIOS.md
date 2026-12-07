@@ -3,12 +3,26 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 3.0.20 · Weft ya no se deshace con fundidos, relámpagos ni cortes
+## Versión 3.0.22 · Weft ya no se deshace con fundidos, relámpagos ni cortes
 
 - **Los fundidos a negro y los cambios de luz ya no tiemblan con la generación de cuadros de Weft.** Medido con la introducción de NINJA GAIDEN 2 Black grabada y repetida fuera de línea: al fundirse el logo de Team Ninja, cada cuadro generado quedaba 13 o 14 dB por debajo de una simple mezcla de los dos reales, con manchas que se movían por la imagen. Weft ahora compara la forma de cada trozo y no solo su brillo, así que un fundido o un destello ya no le confunde: ese tramo pasa de 34-35 dB a 45-48 dB, el cielo con el sol tras la montaña sube 2,5 dB y la tormenta 0,5 dB.
 - **En un corte de escena o un relámpago ya no sale un mosaico de bloques.** Cuando los dos cuadros reales son de escenas distintas (un corte, un fogonazo blanco), Weft lo nota en toda la imagen y muestra el cuadro real más cercano tal cual, en vez de bloques sacados de cualquier sitio.
 - El combate, el marcador (barra de vida y orbes) y el texto de la pantalla de capítulo quedan como estaban: el marcador no se deformaba ya antes.
 - El coste no cambia: el análisis de cada cuadro real es el mismo y cada cuadro generado añade una pasada mínima.
+## Versión 3.0.20 · Actualizador de MAKO y nada ajeno se instala solo
+
+- **MAKO Renderer se actualiza desde Complementos.** SpatialHub busca la última versión en las publicaciones oficiales de MAKO en GitHub y, al pulsar «Actualizar», la instala como se instaló la que tienes:
+  - **De AUR (Arch User Repository)**, como el `mako-render` de Rodolfo: se abre una ventana de terminal (Konsole en KDE, o la de tu escritorio) con tu ayudante (`yay -S mako-render`, y `lib32-mako-render` si lo tienes). Ahí revisas lo que construye, das tu clave y respondes tú: SpatialHub no usa sudo ni acepta nada por ti. Mientras tanto la fila dice «Actualizando…» y al terminar lee la versión instalada y dice «Actualizado a 5.5.0».
+  - **El paquete oficial de Arch** de MAKO (`mako-renderer-bin`, el que pone `spatialhub mako install-layer`): baja el paquete de la publicación oficial, comprueba su SHA-256 y lo instala con pkexec, que pide tu clave.
+  - **La instalación oficial en tu carpeta** (`~/.local`, sin clave): baja el archivo oficial, comprueba su SHA-256 y vuelve a ejecutar el instalador de MAKO, que cambia los archivos con copia de seguridad. Sin clave y sin ventana.
+  - **De los repositorios de tu distribución**: su gestor de paquetes con pkexec, como hasta ahora.
+  - **Con MAKO Decky**: lo actualiza MAKO Decky; la fila lo dice.
+  - En las dos instalaciones oficiales se guarda la versión anterior (su publicación oficial, comprobada) y sale «Volver a la anterior».
+  - Si un juego está usando la capa de MAKO, se espera: «Se actualizará al cerrar el juego», o «Cerrar y aplicar» cierra el juego (como «Detener» de Steam) y actualiza al momento.
+  - SpatialHub solo baja la publicación oficial de MAKO desde el GitHub de MAKO para ti; no guarda ni reparte copias de MAKO.
+- **Lo que no es de SpatialHub nunca se instala solo.** «Aplicar solas» instala solo los complementos de SpatialHub (el renderizado neuronal). MAKO, gamescope, lsfg-vk, vkBasalt, Neural Forge y cualquier complemento de otro autor solo avisan: la marca de «Actualización», una línea arriba de Ajustes y su botón «Actualizar». Su ajuste propio ofrece solo «Avisar» o «No buscar».
+- Cualquier herramienta de AUR con versión nueva se actualiza igual: «Actualizar» abre la terminal con tu ayudante.
+- `spatialhub plugin update mako` hace lo mismo desde la terminal y `spatialhub plugin rollback mako` vuelve a la versión guardada.
 
 ## Versión 3.0.18 · Lo que tapa un menú ya no sale hacia delante
 
