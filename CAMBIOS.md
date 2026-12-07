@@ -3,6 +3,13 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.20 · Weft ya no se deshace con fundidos, relámpagos ni cortes
+
+- **Los fundidos a negro y los cambios de luz ya no tiemblan con la generación de cuadros de Weft.** Medido con la introducción de NINJA GAIDEN 2 Black grabada y repetida fuera de línea: al fundirse el logo de Team Ninja, cada cuadro generado quedaba 13 o 14 dB por debajo de una simple mezcla de los dos reales, con manchas que se movían por la imagen. Weft ahora compara la forma de cada trozo y no solo su brillo, así que un fundido o un destello ya no le confunde: ese tramo pasa de 34-35 dB a 45-48 dB, el cielo con el sol tras la montaña sube 2,5 dB y la tormenta 0,5 dB.
+- **En un corte de escena o un relámpago ya no sale un mosaico de bloques.** Cuando los dos cuadros reales son de escenas distintas (un corte, un fogonazo blanco), Weft lo nota en toda la imagen y muestra el cuadro real más cercano tal cual, en vez de bloques sacados de cualquier sitio.
+- El combate, el marcador (barra de vida y orbes) y el texto de la pantalla de capítulo quedan como estaban: el marcador no se deformaba ya antes.
+- El coste no cambia: el análisis de cada cuadro real es el mismo y cada cuadro generado añade una pasada mínima.
+
 ## Versión 3.0.18 · Lo que tapa un menú ya no sale hacia delante
 
 - **Un menú o una tarjeta encima del juego ya no se abomba con la forma de lo que hay detrás.** En NINJA GAIDEN 2 Black, la tarjeta de un objeto («Corazón de tormenta salvaje») tenía una mancha irregular junto a «Detalles» que salía hacia ti. Era Ryu y la criatura sobre la que va: el juego pinta la tarjeta encima de la escena, pero la profundidad que da a DLSS sigue siendo la de la escena, así que lo que quedaba debajo de la tarjeta empujaba el pergamino hacia delante.

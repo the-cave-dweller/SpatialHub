@@ -15,7 +15,7 @@
 
 namespace {
 /* bindings 0 to 3 sampled, 4 and 5 written, 6 and 7 sampled again (the pass that needs more than four to read) */
-/* (3.0.18) where pass 5b calls the two real frames two scenes (weft_scene.comp) */
+/* (3.0.20) where pass 5b calls the two real frames two scenes (weft_scene.comp) */
 constexpr float kSceneAgreeLow = 0.62f, kSceneAgreeHigh = 0.68f, kSceneRestLow = 0.09f, kSceneRestHigh = 0.13f;
 constexpr uint32_t kSampledBindings = 4, kStoredBindings = 2, kMoreBindings = 2, kBindings = 8;
 
@@ -395,7 +395,7 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
 void Weft::recordGenerate(VkCommandBuffer cb, int newest, float t, uint32_t index) {
   if (!ready() || index >= outputs_.size() || fresh_) return;
   const int k = newest & 1;
-  /* (3.0.18) one scene or two: once per generated frame, since the flow may have come from the other card since the last one.
+  /* (3.0.20) one scene or two: once per generated frame, since the flow may have come from the other card since the last one.
      One group over a coarse grid of the flow, a few microseconds */
   Push s{};
   s.size[0] = s.size[1] = 1, s.other[0] = flowW_, s.other[1] = flowH_;

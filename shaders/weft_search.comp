@@ -25,7 +25,7 @@ const float kAmbiguity = 0.004, kAmbiguityShare = 0.2;
 const vec2 kTaps[9] = vec2[9](vec2(-1.0, -1.0), vec2(0.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 0.0), vec2(0.0, 0.0),
                               vec2(1.0, 0.0), vec2(-1.0, 1.0), vec2(0.0, 1.0), vec2(1.0, 1.0));
 
-/* (3.0.18) the patch's own mean luminance is taken out of both before comparing, and of how far apart the two means are, the
+/* (3.0.20) the patch's own mean luminance is taken out of both before comparing, and of how far apart the two means are, the
    first hundredth counts whole and the rest a quarter. A fade or a flash changes every texel's luminance between the two
    frames, and the plain sum of differences then cost the right vector as much as any wrong one: in NINJA GAIDEN 2's intro
    the logos fading out were matched at random and came out up to 14 dB under a plain blend (weft_test replay). Counting the

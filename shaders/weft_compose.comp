@@ -28,7 +28,7 @@ void main() {
   if (trust > 0.004)
     colour = (a * textureLod(framePrev, uv + o.xy, 0.0) + b * textureLod(frameNew, uv + o.zw, 0.0)) / (a + b);
   if (trust < 0.996) {
-    /* (3.0.18) across a cut or a flash (pass 5b), the nearer real frame as it is: a blend of two scenes is a frame neither has */
+    /* (3.0.20) across a cut or a flash (pass 5b), the nearer real frame as it is: a blend of two scenes is a frame neither has */
     const vec4 prev = textureLod(framePrev, uv, 0.0), next = textureLod(frameNew, uv, 0.0);
     const vec4 plain = mix(mix(prev, next, t), t < 0.5 ? prev : next, 1.0 - w.a);
     colour = mix(plain, colour, trust);

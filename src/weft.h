@@ -16,7 +16,7 @@
        5. weft_fill     where the two directions do not answer each other (what one frame hides), the flow of the answered
                         texels of the same surface, around it and on the level before
      once per generated frame, for its moment t
-       5b. weft_scene   (3.0.18) one group over a coarse grid of the flow: are the two real frames one scene? Across a cut
+       5b. weft_scene   (3.0.20) one group over a coarse grid of the flow: are the two real frames one scene? Across a cut
                         or a flash the flow is not followed and the nearer real frame is shown as it is
        6. weft_project  the flow seen from t: where to read each real frame and how much each one counts (what is hidden in
                         one frame is read from the other; where the flow is not to be trusted, nothing)
@@ -101,6 +101,20 @@
    multi, three rounds each): the analysis of each real frame 0.59 to 0.75 ms (the tent nothing, the seeds 0.06, the
    filling 0.10); the generated frames the same as before. At 25 real frames a second, 4 ms more of that card each second.
 
+   (3.0.20) NINJA GAIDEN 2 Black's intro and a fight, recorded from the game's window (tools/weft_record.cpp, 3700 frames at
+   30 a second) and replayed with every other real frame held out (weft_test replay). What it missed, by kind:
+     - fades and flashes: block matching compared raw luminance, and with the whole picture getting darker every vector
+       cost about the same; the Team Ninja logo fading out came out 34 to 35 dB where the plain blend is 48. Now each
+       patch's mean is taken out of the comparison (pass 3): 45 to 48 dB; the sunburst over the peak 28.7 to 31.1, the storm
+       28.8 to 29.3;
+     - cuts and lightning: two unrelated frames still got a flow, and the frame made from it was a mosaic of blocks. Now pass
+       5b tells it from the whole flow at once and the nearer real frame is shown as it is;
+     - left as they were: the HUD (its zero seed already holds it still), the chapter card's text, the fight (37.7 dB, the
+       blend 37.2: what is still missed there is the game's own uneven timing, a creature that does not move halfway
+       between two frames, and motion blur, which no flow can undo), dark loading screens (above 47 dB).
+   Over all 1850 held-out frames 40.29 to 40.48 dB (SSIM 0.9601 to 0.9623); at x3 to x6 over the intro +0.6 dB, over the
+   fight +0.03. The drawn scene of weft_test multi loses 0.5 dB (34.3 to 33.9) and 0.8 with twice the motion (its flat
+   square on a ground of nearly its luminance); the ribs gain 0.1 to 0.2.
    The class owns no queue and submits nothing: it records into the caller's command buffer. The two real frames live in two
    images of the caller (`init` takes their views, sampled in GENERAL), written in turn; the generated ones come out in images
    of its own, in GENERAL, for the caller to copy. That is all a backend needs to share with it, on any system. */
@@ -190,7 +204,7 @@ public:
   int flowWidth() const { return flowW_; }
   int flowHeight() const { return flowH_; }
   int levels() const { return (int)sizes_.size(); }
-  /* (3.0.18) pass 5b's verdict on the last generated frame's pair (RGBA16F, 1 x 1, in GENERAL; weft_scene.comp says what is in it) */
+  /* (3.0.20) pass 5b's verdict on the last generated frame's pair (RGBA16F, 1 x 1, in GENERAL; weft_scene.comp says what is in it) */
   VkImage sceneImage() const { return scene_.image; }
 
 private:
@@ -227,7 +241,7 @@ private:
   std::vector<Texture> guide_[2];           /* with depth maps: their pyramid, what pass 5 tells surfaces apart by */
   std::vector<Texture> rough_, median_, flow_;   /* each level's flow: as searched, after its median and filled */
   Texture offsets_, weights_;
-  Texture scene_;   /* (3.0.18) 1 x 1: whether the two real frames are one scene (pass 5b, weft_scene) */
+  Texture scene_;   /* (3.0.20) 1 x 1: whether the two real frames are one scene (pass 5b, weft_scene) */
   std::vector<Texture> outputs_, depthOutputs_;
   VkImage flowLast_ = VK_NULL_HANDLE;
   VkSampler sampler_ = VK_NULL_HANDLE;
