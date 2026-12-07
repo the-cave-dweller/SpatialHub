@@ -6,6 +6,7 @@
 #include <string>
 
 #include "integraciones.h"
+#include "launch_decision.h"
 #include "mako.h"
 #include "option_conflicts.h"
 #include "weft_profile.h"
@@ -46,6 +47,17 @@ inline State gameState(const integ::Estado &e, const std::string &appid) {
   /* the layer's switch, or ODYSSEYVK=1 among the game's own variables */
   s.set(kOwnLayer, val("odysseyvk") == "1" || (" " + val("otros") + " ").find(" ODYSSEYVK=1 ") != std::string::npos);
   s.set(kAnticheat, !integ::sinCapa(appid).empty());
+  /* (3.0.6) the game's own variables: ENABLE_GAMESCOPE_WSI=1 (what launchdecision::decide reads inside gamescope, and the line's
+     other parameters or the Steam line it carried, integ::wsiSaid), and lsfg-vk turned on by hand while it is installed and the
+     game's own variables do not already turn it off (what integ::linea checks before it adds DISABLE_LSFGVK=1) */
+  s.set(kOwnWsi, integ::wsiSaid(a) == launchdecision::Said::Wsi);
+  s.set(kMakoLoaded, mako::instalado() && val("mako") == "1");
+  s.set(kOwnLsfgVk, mako::lsfgVkInstalado() && integ::ownLsfgVk(a) && val("otros").find("DISABLE_LSFGVK=") == std::string::npos);
+  /* a `juego_tarjeta` other than the default card: of before 2.6.12, and never applied since (renderCard is what rules) */
+  s.set(kRenderCard, true);
+  if (const std::string old = val("juego_tarjeta"); !old.empty())
+    for (const integ::TarjetaJuego &tj : integ::tarjetasParaJuego())
+      if (tj.pci == old && !tj.predeterminada) s.set(kLegacyCard);
   addFrameGeneration(s, exeOfGame(e, appid));
   return s;
 }

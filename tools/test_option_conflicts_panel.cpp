@@ -9,6 +9,7 @@
 #include "integraciones.h"
 #include "mako.h"
 #include "option_conflicts.h"
+#include "option_conflicts_state.h"
 #include "preferencias.h"
 #include "util.h"
 #include "vkui.h"
@@ -164,6 +165,15 @@ int main() {
     paint("integ-file-with-both", "integ:hdr_gamescope");
     st.pie.clear();
     e = integ::cargar();
+    // (3.0.6) the game's own ENABLE_GAMESCOPE_WSI=1 keeps MAKO out inside gamescope: MAKO is the inactive side, and the HDR no longer clashes
+    integ::fijar(e, app, "otros", "ENABLE_GAMESCOPE_WSI=1");
+    integ::fijar(e, app, "hdr_gamescope", "1");
+    integ::guardar(e);
+    optconflict::State ow = optconflict::gameState(integ::cargar(), app);
+    check(ow[optconflict::kOwnWsi] && ow[optconflict::kMakoFg] && ow[optconflict::kHdrGamescope], "the game's own WSI is read from its parameters");
+    const std::vector<optconflict::Clash> owc = optconflict::resolve(ow);
+    check(owc.size() == 1 && owc[0].inactive == optconflict::kMakoFg && ow[optconflict::kHdrGamescope], "MAKO inactive, the HDR stays");
+    integ::fijar(e, app, "otros", "");
     integ::fijar(e, app, "hdr_gamescope", "0");
     integ::fijar(e, app, "gamescope", "0");
     integ::guardar(e);

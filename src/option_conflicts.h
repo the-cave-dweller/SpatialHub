@@ -32,6 +32,12 @@
      ShaderBeam with more than one refresh per frame ⟂ Weft's Mailbox: the beam holds FIFO (vkview.cpp beamHoldsFifo) and the
        Mailbox asked for was dropped.
      Full 3D «Movimiento con la cabeza» needs «Seguir la cabeza con la cámara»: without it nothing says where the head is.
+     MAKO's generation ⟂ the game's own ENABLE_GAMESCOPE_WSI=1, inside gamescope: decide keeps MAKO out (Path::Wsi, kMakoOutOnWsi).
+       Listed before the two Xwayland pairs, so that MAKO inactive no longer clashes with HDR or Neural Forge.
+     lsfg-vk turned on by hand ⟂ MAKO's layer: integ::linea adds DISABLE_LSFGVK=1 with ENABLE_MAKO=1 (installed lsfg-vk, no
+       DISABLE_LSFGVK in the game's own variables): lsfg-vk never ran next to MAKO, only the line said nothing.
+     `juego_tarjeta` ⟂ «Tarjeta de render»: since 2.6.12 integ::linea writes only the card of renderCard; an old value stays in
+       the file, unapplied (shown as inactive, with a notice).
      Legacy mode over the weave's fine numbers: while it is on, the viewer's aplicarAjuste moves only relief and support. */
 #pragma once
 
@@ -65,6 +71,11 @@ enum Opt : int {
   kHeadMotion,        /* Full 3D «Movimiento con la cabeza» above «Apagado» */
   kLegacy,            /* legacy mode (`legado = si`, `ctl legacy on`): the factory weave */
   kWeaveTuning,       /* the weave's fine numbers from the hub: «Reducir el fantasma», «Suavizar entre las vistas» */
+  kOwnWsi,            /* (3.0.6) the game's own variables say ENABLE_GAMESCOPE_WSI=1 (launchdecision::Said::Wsi): not a choice here */
+  kMakoLoaded,        /* (3.0.6) MAKO's layer in the game's line (ENABLE_MAKO=1), generating or asleep */
+  kOwnLsfgVk,         /* (3.0.6) lsfg-vk turned on by the game's own variables (ENABLE_LSFG=1, LSFG_PROCESS) and installed: not a choice here */
+  kLegacyCard,        /* (3.0.6) a `juego_tarjeta` of before 2.6.12 in the game's settings: never applied since */
+  kRenderCard,        /* (3.0.6) «Tarjeta de render»: always in force, it is what rules the game's card (integ::renderCard) */
   kCount
 };
 
@@ -73,7 +84,7 @@ inline const char *nameOf(Opt o) {
   static const char *const kNames[kCount] = {"weft",           "mako-fg",      "lsfg",       "gamescope",   "hdr-gamescope", "neural-forge",
                                              "fps-display",    "layer",        "anticheat",  "neural-ours", "round-trip",    "extra-passes",
                                              "compare-model",  "faces",        "beam-multi", "weft-mailbox", "head-tracking", "head-motion",
-                                             "legacy",         "weave-tuning"};
+                                             "legacy",         "weave-tuning", "own-wsi",     "mako-loaded", "own-lsfgvk",  "legacy-card",   "render-card"};
   return o >= 0 && o < kCount ? kNames[o] : "?";
 }
 
@@ -98,6 +109,10 @@ inline const std::vector<Rule> &rules() {
       {"weft-mako", kExcludes, kWeftModel, kMakoFg, kCount, true,
        OC_TR("Necesita apagar la generación de MAKO en este juego"),
        OC_TR("Necesita apagar Weft en este juego: en el menú FG del visor, «En el juego»")},
+      /* (3.0.6) before the two Xwayland pairs: with the game's own ENABLE_GAMESCOPE_WSI=1 MAKO stays out (decide: the game's own
+         variables rule, Path::Wsi, kMakoOutOnWsi), so it no longer takes HDR or Neural Forge through Xwayland */
+      {"mako-ownwsi", kExcludes, kMakoFg, kOwnWsi, kGamescope, false,
+       OC_TR("No funciona con ENABLE_GAMESCOPE_WSI=1 de los parámetros del juego: dentro de gamescope, MAKO se queda fuera"), nullptr},
       {"hdr-mako", kExcludes, kHdrGamescope, kMakoFg, kGamescope, false,
        OC_TR("No funciona con la generación de MAKO: dentro de gamescope va por Xwayland, sin HDR"),
        OC_TR("Necesita apagar el HDR de gamescope: MAKO lleva el juego por Xwayland, sin HDR")},
@@ -107,6 +122,11 @@ inline const std::vector<Rule> &rules() {
       {"fps-lsfg", kExcludes, kFpsDisplay, kLsfg, kCount, false,
        OC_TR("«Pantalla» no funciona con LSFG: LSFG presenta en Mailbox, no en FIFO"),
        OC_TR("LSFG necesita otro Límite de FPS: «Pantalla» fuerza FIFO y LSFG no lo admite")},
+      /* (3.0.6) MAKO's line adds DISABLE_LSFGVK=1 (integ::linea) unless the game's own variables already say it: lsfg-vk, turned on
+         by hand, never generates next to MAKO. The side the runtime honoured is MAKO's */
+      {"mako-lsfgvk", kExcludes, kOwnLsfgVk, kMakoLoaded, kCount, false,
+       OC_TR("lsfg-vk no funciona con MAKO en este juego: la línea de MAKO lo apaga con DISABLE_LSFGVK=1"),
+       OC_TR("Necesita apagar lsfg-vk (ENABLE_LSFG o LSFG_PROCESS en los parámetros del juego): con MAKO, su línea lo apaga con DISABLE_LSFGVK=1")},
       /* the anticheat first: with it the layer is off too (integ::efectivo), and the anticheat is what to say */
       {"ours-anticheat", kExcludes, kNeuralOurs, kAnticheat, kCount, false,
        OC_TR("SpatialHub en el juego no funciona con el anticheat de este juego: su capa no entra"), nullptr},
@@ -126,6 +146,9 @@ inline const std::vector<Rule> &rules() {
        OC_TR("Mailbox no funciona con ShaderBeam, que presenta en FIFO")},
       {"head-motion", kNeeds, kHeadMotion, kHeadTracking, kCount, false,
        OC_TR("Necesita encender «Seguir la cabeza con la cámara» en Ajustes"), nullptr},
+      /* (3.0.6) `juego_tarjeta` (before 2.6.12) is not applied any more: integ::linea writes only the card of «Tarjeta de render» */
+      {"legacy-card", kOverrides, kLegacyCard, kRenderCard, kCount, false,
+       OC_TR("La tarjeta guardada de antes (juego_tarjeta) ya no se usa: el juego va en la que elige «Tarjeta de render»"), nullptr},
       /* (3.0.6, the coordinator's decision) legacy wins while on: vkview.cpp aplicarAjuste moves no number but relief and support */
       {"legacy-tuning", kOverrides, kWeaveTuning, kLegacy, kCount, false,
        OC_TR("El modo heredado está encendido: solo usa relieve y apoyo"), nullptr},
@@ -154,7 +177,7 @@ inline bool counts(const Rule &r, const State &s) { return r.context == kCount |
 /* can `want` be turned on (or chosen) now, with `s` as it is? Its own state in `s` does not matter */
 inline Verdict check(const State &s, Opt want) {
   Verdict v;
-  if (want == kAnticheat || want == kGamescope) return v;   /* not chosen here, or context only */
+  if (want == kAnticheat || want == kGamescope || want == kOwnWsi || want == kOwnLsfgVk || want == kRenderCard) return v;   /* not chosen here, or context only */
   for (const Rule &r : rules()) {
     if (!counts(r, s)) continue;
     if (r.kind == kNeeds) {
@@ -190,7 +213,7 @@ inline std::vector<Clash> resolve(State &s) {
     }
     if (!s[r.a] || !s[r.b]) continue;
     const Opt kept = r.keepA ? r.a : r.b, gone = r.keepA ? r.b : r.a;
-    if (gone == kAnticheat || gone == kGamescope) continue;   /* never made inactive: they are not choices */
+    if (gone == kAnticheat || gone == kGamescope || gone == kRenderCard) continue;   /* never made inactive: they are not choices */
     out.push_back({&r, kept, gone});
     s.on[gone] = false;
     if (gone == kMakoFg) s.on[kLsfg] = false;   /* LSFG is MAKO's generation with another model */
@@ -207,7 +230,9 @@ inline const char *labelOf(Opt o) {
       OC_TR("El renderizado neuronal de SpatialHub en el juego"), OC_TR("La ida y vuelta"), OC_TR("El segundo y el tercer pase"),
       OC_TR("Comparar con otro modelo"),     OC_TR("Las caras con detalle"),        OC_TR("ShaderBeam"),
       OC_TR("Mailbox en Weft"),              OC_TR("Seguir la cabeza con la cámara"), OC_TR("El movimiento con la cabeza"),
-      OC_TR("El modo heredado"),             OC_TR("Los números finos de la trama")};
+      OC_TR("El modo heredado"),             OC_TR("Los números finos de la trama"),
+      OC_TR("ENABLE_GAMESCOPE_WSI=1 del juego"), OC_TR("MAKO en el juego"),           OC_TR("lsfg-vk"),
+      OC_TR("La tarjeta guardada de antes"),  OC_TR("«Tarjeta de render»")};
   return o >= 0 && o < kCount ? kLabels[o] : "";
 }
 

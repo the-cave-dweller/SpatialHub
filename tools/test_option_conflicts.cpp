@@ -37,7 +37,7 @@ int main() {
   for (const Rule &r : rules()) {
     check(ids.insert(r.id).second, std::string("unique id ") + r.id);
     check(r.whyA && r.whyA[0], std::string(r.id) + " has a reason for its first side");
-    if (r.kind == kExcludes && r.b != kAnticheat) check(r.whyB && r.whyB[0], std::string(r.id) + " has a reason for its second side");
+    if (r.kind == kExcludes && r.b != kAnticheat && r.b != kOwnWsi) check(r.whyB && r.whyB[0], std::string(r.id) + " has a reason for its second side");
   }
   for (int k = 0; k < kCount; k++) check(named(nameOf((Opt)k)) == (Opt)k && labelOf((Opt)k)[0], std::string("name and label of ") + nameOf((Opt)k));
 
@@ -53,6 +53,32 @@ int main() {
   check(blocked(with({kMakoFg, kGamescope}), kNeuralForge, kMakoFg), "MAKO inside gamescope blocks Neural Forge");
   check(check(with({kMakoFg}), kNeuralForge).allowed, "MAKO outside gamescope leaves Neural Forge alone");
   check(check(with({kMakoFg, kGamescope}), kGamescope).allowed, "gamescope itself is never blocked");
+
+  // (3.0.6) the game's own ENABLE_GAMESCOPE_WSI=1 keeps MAKO out inside gamescope only, and is never itself blocked
+  check(blocked(with({kOwnWsi, kGamescope}), kMakoFg, kOwnWsi), "the game's own WSI blocks MAKO inside gamescope");
+  check(check(with({kOwnWsi}), kMakoFg).allowed, "the game's own WSI leaves MAKO alone outside gamescope");
+  check(check(with({kMakoFg, kGamescope}), kOwnWsi).allowed, "the game's own WSI is never blocked");
+  {
+    State s = with({kOwnWsi, kGamescope, kMakoFg, kHdrGamescope, kNeuralForge});
+    const std::vector<Clash> c = resolve(s);
+    check(c.size() == 1 && c[0].inactive == kMakoFg && c[0].kept == kOwnWsi, "own WSI makes MAKO inactive, and only MAKO");
+    check(s[kHdrGamescope] && s[kNeuralForge], "with MAKO out, HDR and Neural Forge stay (no Xwayland)");
+  }
+  // (3.0.6) lsfg-vk by hand and MAKO's layer: the line adds DISABLE_LSFGVK=1, MAKO stays
+  check(blocked(with({kOwnLsfgVk}), kMakoLoaded, kOwnLsfgVk), "lsfg-vk by hand blocks MAKO's layer");
+  check(check(with({kMakoLoaded}), kOwnLsfgVk).allowed, "lsfg-vk by hand is never blocked");
+  {
+    State s = with({kOwnLsfgVk, kMakoLoaded});
+    const std::vector<Clash> c = resolve(s);
+    check(c.size() == 1 && c[0].inactive == kOwnLsfgVk && c[0].kept == kMakoLoaded && c[0].rule->whyA[0], "a file with both: lsfg-vk inactive, with its reason");
+  }
+  // (3.0.6) the old `juego_tarjeta` is overridden by «Tarjeta de render», which is always in force
+  {
+    State s = with({kLegacyCard, kRenderCard});
+    const std::vector<Clash> c = resolve(s);
+    check(c.size() == 1 && c[0].inactive == kLegacyCard && c[0].kept == kRenderCard && !s[kLegacyCard], "the old card is inactive");
+    check(!check(with({kRenderCard}), kLegacyCard).allowed && check(with({kLegacyCard}), kRenderCard).allowed, "only the old card is held");
+  }
 
   // FIFO by «Pantalla» and LSFG
   check(blocked(with({kLsfg, kMakoFg}), kFpsDisplay, kLsfg), "LSFG blocks «Pantalla»");

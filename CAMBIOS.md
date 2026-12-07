@@ -14,6 +14,9 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   - Mailbox en Weft con ShaderBeam repartiendo cada cuadro en varios refrescos, en los dos lados: el menú FG del visor y la página de ShaderBeam del juego (BFI simple, el CRT a mano).
   - El modo heredado con «Reducir el fantasma» y «Suavizar entre las vistas»: mientras está encendido manda él, y el visor solo usa relieve y apoyo. `spatialhub ctl legacy on` lo dice también.
   - El movimiento con la cabeza de Full 3D sin «Seguir la cabeza con la cámara».
+  - La generación de MAKO dentro de gamescope con `ENABLE_GAMESCOPE_WSI=1` en los parámetros del propio juego: ahí MAKO se queda fuera (el juego va por la capa WSI de gamescope), así que no se ofrece, y con MAKO fuera ya no choca con el HDR ni con Neural Forge.
+  - lsfg-vk encendido a mano (`ENABLE_LSFG=1` o `LSFG_PROCESS`) con MAKO en el mismo juego: la línea de MAKO añade `DISABLE_LSFGVK=1`, así que lsfg-vk nunca generaba a su lado; ahora se dice y el interruptor de MAKO sale en gris mientras lsfg-vk esté encendido.
+  - Una `juego_tarjeta` guardada antes de la 2.6.12: ya no se aplica (el juego va en la tarjeta de «Tarjeta de render»); sale como inactiva con su aviso, una sola vez.
 - **Ajustes que ya chocaban.** Si tus archivos tenían dos opciones que chocan, se queda la que de verdad funcionaba hasta ahora y la otra sale apagada como «Inactiva», con su motivo. El panel lo avisa una vez abajo. Tus archivos no se tocan: al apagar la que manda, la otra vuelve sola.
 - Si enciendes la generación de MAKO desde su propia ventana en un juego que usa Weft, Weft sigue siendo su generador y el menú FG lo avisa; antes cambiaba a MAKO sin decir nada.
 - «Detalle donde miras» con «Tu cabeza» ya no abre la cámara en un juego sin monitor 3D ni webcam permitida: sigue al movimiento, como dice el panel.

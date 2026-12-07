@@ -2687,7 +2687,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   {
     optconflict::State s = optconflict::gameState(e, appid);
     for (const optconflict::Clash &c : optconflict::resolve(s))
-      if (c.rule->kind == optconflict::kExcludes)
+      if (c.rule->kind == optconflict::kExcludes || c.inactive == optconflict::kLegacyCard)
         std::fprintf(stderr, "[conflicts] Game %s: %s and %s break each other (%s); %s is kept and %s is inactive\n", appid.c_str(),
                      optconflict::nameOf(c.kept), optconflict::nameOf(c.inactive), c.rule->id, optconflict::nameOf(c.kept), optconflict::nameOf(c.inactive));
   }

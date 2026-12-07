@@ -1988,7 +1988,7 @@ std::string g_conflictNotice;
 void noteClashes(const std::string &scope, const std::vector<optconflict::Clash> &clashes, const optconflict::State &resolved) {
   std::vector<const optconflict::Clash *> fresh;
   for (const optconflict::Clash &c : clashes)
-    if (c.rule->kind == optconflict::kExcludes) fresh.push_back(&c);   /* a need is said on its row: no notice */
+    if (c.rule->kind == optconflict::kExcludes || c.inactive == optconflict::kLegacyCard) fresh.push_back(&c);   /* a need is said on its row: no notice */
   if (fresh.empty()) return;
   const std::string path = rutaEstadoOdyssey("option-conflicts");
   std::string seen;
@@ -1998,7 +1998,10 @@ void noteClashes(const std::string &scope, const std::vector<optconflict::Clash>
     const std::string line = scope + " " + c->rule->id + "\n";
     if (("\n" + seen).find("\n" + line) != std::string::npos || add.find(line) != std::string::npos) continue;
     add += line;
-    g_conflictNotice = idioma::trf("Opción inactiva: {}. {}", {idioma::tr(optconflict::labelOf(c->inactive)), conflictWhy(resolved, c->inactive)});
+    /* what is not a choice (lsfg-vk by hand) has no verdict: the rule's own words */
+    std::string why = conflictWhy(resolved, c->inactive);
+    if (why.empty()) why = idioma::tr(c->inactive == c->rule->a ? c->rule->whyA : c->rule->whyB);
+    g_conflictNotice = idioma::trf("Opción inactiva: {}. {}", {idioma::tr(optconflict::labelOf(c->inactive)), why});
     std::printf("[conflicts] %s: %s inactive, %s kept (%s)\n", scope.c_str(), optconflict::nameOf(c->inactive), optconflict::nameOf(c->kept), c->rule->id);
   }
   if (add.empty()) return;
@@ -2432,6 +2435,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       it.nota = idioma::trf("Es una u otra: está puesto {}", {std::strcmp(otra, "vkdaedalus") == 0 ? "ENABLE_VKDAEDALUS" : "vkdaedalus-run"});
     } else if (const optconflict::Opt o = std::strcmp(clave, "hdr_gamescope") == 0  ? optconflict::kHdrGamescope
                                          : std::strcmp(clave, "neural_forge") == 0 ? optconflict::kNeuralForge
+                                         : std::strcmp(clave, "mako") == 0         ? optconflict::kMakoLoaded
                                                                                    : optconflict::kCount;
                o != optconflict::kCount) {
       /* (3.0.6) in grey while what it breaks is on, saying why; on together in the file, shown off and inactive */
@@ -3236,6 +3240,7 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
      never */
   if (const optconflict::Opt o = que == "hdr_gamescope" ? optconflict::kHdrGamescope
                                  : que == "neural_forge" ? optconflict::kNeuralForge
+                                 : que == "mako" ? optconflict::kMakoLoaded
                                  : que == "fps" && sub == 1 ? optconflict::kFpsDisplay
                                                             : optconflict::kCount;
       o != optconflict::kCount && !g_integJuego.empty()) {
