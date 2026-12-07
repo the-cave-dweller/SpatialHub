@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "panel_layout.h"   /* (3.0.36) the grid of cards: the same column rule and gap */
+
 namespace settingssections {
 
 enum Section { Display, Smoothness, Effects, Neural, Offload, Camera, Games, Plugins, Smoke, Interface, Program, kCount };
@@ -64,11 +66,11 @@ template <class List> int step(const List &shown, int from, int dir) {
 
 }  // namespace settingssections
 
-/* The tiles' grid. A small helper of its own until the responsive grid of Complementos (branch claude/mako-terminal-focus) lands; then the
-   two become one. All in the hub's points */
+/* The tiles' grid, on the hub's grid of cards (panel_layout.h): the same rule for the columns (width and the monitor's scale) and the same
+   gap, with smaller tiles; on top of it, the count whose tiles keep about kAspect and fill the room there is. All in the hub's points */
 namespace settingsgrid {
 
-constexpr float kGap = 14.0f;         /* between tiles */
+constexpr float kGap = panellayout::kCardGap;   /* between tiles */
 constexpr float kLeastWidth = 250.0f; /* a tile is never narrower: past it, one column less */
 constexpr float kLeastHeight = 112.0f, kMostHeight = 210.0f;
 constexpr float kAspect = 1.9f;       /* the shape it tries to keep */
@@ -80,15 +82,15 @@ struct Grid {
   bool tall = false;          /* room for the icon above the name; otherwise the icon goes beside it */
 };
 
-/* how many columns of at least kLeastWidth fit in `width` */
-inline int widest(float width) { return std::clamp((int)std::floor((width + kGap) / (kLeastWidth + kGap)), 1, kMostColumns); }
+/* how many columns of at least kLeastWidth (times the monitor's scale) fit in `width` */
+inline int widest(float width, float scale = 1.0f) { return panellayout::cardColumns(width, scale, kLeastWidth, kMostColumns); }
 
 /* `n` tiles in a box `width` wide with `height` free below them. Of the column counts that fit, the one whose tiles come nearest to
    kAspect while all the rows fit; with no count that fits them all, the widest (the list scrolls) */
-inline Grid layout(float width, float height, int n) {
+inline Grid layout(float width, float height, int n, float scale = 1.0f) {
   Grid best;
   float bestScore = 1e30f;
-  const int most = widest(width);
+  const int most = widest(width, scale);
   for (int c = std::min(2, most); c <= most; c++) {
     Grid g;
     g.columns = c;

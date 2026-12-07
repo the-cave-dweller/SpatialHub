@@ -5649,12 +5649,6 @@ static std::string neuralViewerOwner(const std::string &sectionWithScreen) {
   if (section.rfind("viewer:", 0) == 0) return neuralprofiles::ownerOf(section.substr(7));
   return neuralViewerContentOf(section) == neuralviewer::Game ? std::string(neuralprofiles::kEveryone) : section;
 }
-/* (2.7.11) whose looks «Comparar con» lists on a viewer's page: its own, and on a game's the ones for every game through the viewer */
-static std::vector<std::string> neuralViewerOwners(const std::string &sectionWithScreen) {
-  std::vector<std::string> owners = {neuralViewerOwner(sectionWithScreen)};
-  if (neuralviewer::baseOf(sectionWithScreen).rfind("viewer:", 0) == 0) owners.push_back(neuralprofiles::kEveryone);
-  return owners;
-}
 /* the viewer's pass is where the model runs for this page of games (empty: everybody's) */
 static bool neuralViewerChosen(const std::string &app) { return neuralViewerInstalled() && neuralviewer::read(neuralViewerSection(app)).enabled; }
 /* why «En el visor» cannot be chosen now, in the words of its tag; empty when it can */
@@ -5727,79 +5721,66 @@ static bool neuralModelOf(int sub, const std::string &current, bool withNone, st
   *name = all[(size_t)at].name;
   return true;
 }
-/* (2.7.11) «Comparar con» (neural_compare.h): «Original», the installed models but the page's own, and the page's looks: its profiles
-   (`backend`, the `owners` in order, the first of a name hiding the others) and then the plugin's own that none of them hides */
+/* (2.7.11) «Comparar con» (neural_compare.h): «Original» and the installed models but the page's own. (3.0.32) Models only: no looks,
+   strengths or presets (Rodolfo: «solo ofrecer modelos en el selector, eso de "Intenso" y otras cosas no»); both sides wear the page's */
 struct NeuralCompareChoice {
-  std::string label;                /* as the row shows it */
-  std::string model, look;          /* one of the two, or neither for «Original» */
-  neuralprofiles::Values values;    /* a look's */
+  std::string label;   /* as the row shows it */
+  std::string model;   /* empty for «Original» */
   bool usable = true;
   std::string refusal;
 };
-static std::vector<NeuralCompareChoice> neuralCompareChoices(const std::string &pageModel, const char *backend, const std::vector<std::string> &owners) {
+/* a model's name as people read it (neural_compare.h, title): «Oficial (DLSS)», a downloaded one by its name in the curated list (the
+   plugin's index once read, the names SpatialHub knows before that), and one of the user's own by its folder */
+static std::string neuralModelTitle(const std::string &m) {
+  std::vector<std::pair<std::string, std::string>> known;
+  for (const neuralmodels::Entry &e : neuralmodels::state().index) known.push_back({e.id, e.name});
+  for (const auto &e : neuralcompare::kKnownTitles) known.push_back(e);
+  return neuralcompare::title(m, idioma::tr("Oficial (DLSS)"), known);
+}
+static std::vector<NeuralCompareChoice> neuralCompareChoices(const std::string &pageModel) {
   std::vector<NeuralCompareChoice> out(1);
   out[0].label = idioma::tr("Original");
   for (const NeuralModelChoice &c : neuralModelChoices(std::string()))
     if (c.name != (pageModel.empty() ? std::string("official") : pageModel)) {
       NeuralCompareChoice m;
-      m.label = c.name == "official" ? std::string(idioma::tr("Oficial")) : c.name, m.model = c.name, m.usable = c.usable, m.refusal = c.refusal;
+      m.label = neuralModelTitle(c.name), m.model = c.name, m.usable = c.usable, m.refusal = c.refusal;
       out.push_back(std::move(m));
     }
-  std::vector<std::string> seen;
-  for (const std::string &owner : owners)
-    for (const std::string &n : neuralprofiles::list(backend, owner)) {
-      NeuralCompareChoice l;
-      if (std::find(seen.begin(), seen.end(), n) != seen.end() || !neuralprofiles::load(backend, owner, n, &l.values)) continue;
-      l.label = n, l.look = n;
-      seen.push_back(n), out.push_back(std::move(l));
-    }
-  for (neuralprofiles::Builtin &b : neuralprofiles::builtins(neuralown::profilesDir())) {
-    if (std::find(seen.begin(), seen.end(), b.name) != seen.end()) continue;
-    NeuralCompareChoice l;
-    l.label = idioma::tr(b.name.c_str()), l.look = b.name, l.values = std::move(b.values);
-    seen.push_back(b.name), out.push_back(std::move(l));
-  }
   return out;
 }
-static int neuralCompareIndex(const std::vector<NeuralCompareChoice> &all, const std::string &model, const std::string &look) {
+static int neuralCompareIndex(const std::vector<NeuralCompareChoice> &all, const std::string &pageModel, const std::string &model) {
+  if (!neuralcompare::comparing(pageModel, model)) return 0;   /* none, or 2.7.11's look over the page's own model: «Original» */
   for (size_t i = 1; i < all.size(); i++)
-    if (look.empty() ? !all[i].model.empty() && all[i].model == model : all[i].look == look) return (int)i;
-  return model.empty() && look.empty() ? 0 : -1;
+    if (all[i].model == model) return (int)i;
+  return -1;
 }
-/* what a click on «Comparar con» chooses, into the page's three values; false when it cannot be chosen (`why` says it) */
-static bool neuralCompareOf(int sub, const std::vector<NeuralCompareChoice> &all, std::string *model, std::string *look, neuralown::Lines *vs, std::string *why) {
+/* what a click on «Comparar con» chooses, into the page's compare model; false when it cannot be chosen (`why` says it) */
+static bool neuralCompareOf(int sub, const std::vector<NeuralCompareChoice> &all, std::string *model, std::string *why) {
   if (sub < 0 || (size_t)sub >= all.size()) return false;
   const NeuralCompareChoice &c = all[(size_t)sub];
   if (!c.usable) return *why = c.refusal, false;
-  model->clear(), look->clear(), vs->clear();
-  if (!c.look.empty()) *look = c.look, *vs = neuralcompare::vsLinesOf(c.values, model);   /* a look that names no model: the page's */
-  else *model = c.model;
+  *model = c.model;
   return true;
 }
-static std::string neuralModelLabel(const std::string &m) { return m.empty() || m == "official" ? std::string(idioma::tr("Oficial")) : m; }
-/* the line's two signs by name, left and right (neural_compare.h); both empty when nothing is compared */
-static void neuralCompareSigns(const std::string &model, const std::string &compareModel, const std::string &compareLook, bool swap, std::string *left, std::string *right) {
-  const std::string other = !compareLook.empty() ? std::string(idioma::tr(compareLook.c_str())) : !compareModel.empty() ? neuralModelLabel(compareModel)
-                                                                                                                         : std::string(idioma::tr("Original"));
-  neuralcompare::sides(neuralModelLabel(model), other, !compareLook.empty() || !compareModel.empty(), swap, left, right);
+/* the line's two signs by name, left and right (neural_compare.h): only each model's name, the same effects on both sides; both empty
+   when nothing is compared */
+static void neuralCompareSigns(const std::string &model, const std::string &compareModel, bool swap, std::string *left, std::string *right) {
+  const bool chosen = neuralcompare::comparing(model, compareModel);
+  neuralcompare::sides(neuralModelTitle(model), chosen ? neuralModelTitle(compareModel) : std::string(idioma::tr("Original")), chosen, swap, left, right);
 }
 /* the two rows: shown while the line divides the model (`lineOn`: in a game, the line's own switch; the viewer's line always does)
    and more than one model is installed. `id` is the rows' id without its end («efx:nf:own_compare» or «efx:nf:nv_compare»),
    `tail` the page's */
 template <class Pon, class Fit>
-static void neuralCompareRows(Pon &&pon, Fit &&fit, bool lineOn, const std::string &pageModel, const std::string &model, const std::string &look, bool swap,
-                              const char *backend, const std::vector<std::string> &owners, const std::string &id, const std::string &tail, bool own,
-                              const std::string &modelsBlocked = std::string()) {
+static void neuralCompareRows(Pon &&pon, Fit &&fit, bool lineOn, const std::string &pageModel, const std::string &model, bool swap, const std::string &id,
+                              const std::string &tail, bool own, const std::string &modelsBlocked = std::string()) {
   if (!lineOn || neuralModelChoices(std::string()).size() < 2) return;
-  const std::vector<NeuralCompareChoice> all = neuralCompareChoices(pageModel, backend, owners);
+  const std::vector<NeuralCompareChoice> all = neuralCompareChoices(pageModel);
   Hud::ItemPanel cw;
   cw.tipo = Hud::ItemPanel::Opciones, cw.rotulo = idioma::tr("Comparar con");
   std::vector<std::string> tags;
-  for (const NeuralCompareChoice &c : all) {
-    cw.opciones.push_back(c.label);
-    tags.push_back(!c.usable ? c.refusal : !c.look.empty() ? std::string(idioma::tr("aspecto")) : !c.model.empty() ? std::string(idioma::tr("modelo")) : std::string());
-  }
-  cw.elegido = neuralCompareIndex(all, model, look);
+  for (const NeuralCompareChoice &c : all) cw.opciones.push_back(c.label), tags.push_back(c.usable ? std::string() : c.refusal);
+  cw.elegido = neuralCompareIndex(all, pageModel, model);
   fit(cw, true, tags);
   for (size_t i = 0; i < all.size() && i < cw.estadosOpc.size(); i++) cw.estadosOpc[i] = all[i].usable ? 0 : 2;
   /* (3.0.6) another model on the line's other side, in grey while something it breaks is chosen (option_conflicts.h): the others stay */
@@ -5809,7 +5790,7 @@ static void neuralCompareRows(Pon &&pon, Fit &&fit, bool lineOn, const std::stri
     for (size_t i = 0; i < all.size() && i < cw.estadosOpc.size(); i++)
       if (!all[i].model.empty() && (int)i != cw.elegido) cw.estadosOpc[i] = 2, any = true;
   }
-  cw.ayuda = idioma::tr("Qué se ve al otro lado de la raya: la imagen sin modelo, otro modelo instalado o uno de tus aspectos. Cada uno corre solo en su lado, así que dos cuestan poco más que uno.");
+  cw.ayuda = idioma::tr("Qué modelo se ve al otro lado de la raya, con los mismos efectos y ajustes de esta página; «Original» es la imagen sin modelo. Cada uno corre solo en su lado, así que dos cuestan poco más que uno.");
   cw.propio = own;
   pon(cw, id + "_with" + tail);
   if (modelsGrey) {
@@ -5819,7 +5800,7 @@ static void neuralCompareRows(Pon &&pon, Fit &&fit, bool lineOn, const std::stri
   }
   Hud::ItemPanel sw;
   sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Cambiar de lado"), sw.valor = swap;
-  sw.ayuda = idioma::tr("Cada lado de la raya pasa al de enfrente: el modelo de esta página a la izquierda y lo elegido a la derecha. Los efectos siguen a la derecha.");
+  sw.ayuda = idioma::tr("Cada lado de la raya pasa al de enfrente: el modelo de esta página a la izquierda y el elegido a la derecha.");
   sw.propio = own;
   pon(sw, id + "_swap" + tail);
 }
@@ -6479,7 +6460,7 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
   if (s.enabled && neuralModelChoices(std::string()).size() >= 2) {
     /* (2.7.11) the preview line's other side, as on a game's page (neural_compare.h) */
     heading(idioma::tr("COMPARAR"));
-    neuralCompareRows(pon, fit, true, s.model, s.compareModel, s.compareLook, s.compareSwap, neuralprofiles::kViewer, neuralViewerOwners(section), "efx:nf:nv_compare", tail, false);
+    neuralCompareRows(pon, fit, true, s.model, s.compareModel, s.compareSwap, "efx:nf:nv_compare", tail, false);
   }
   heading(idioma::tr("MODELO"));
   {
@@ -7102,12 +7083,10 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
     ln.ayuda = idioma::tr("Con el panel sobre el juego, la raya que mueven los gatillos deja a su izquierda la imagen sin modelo ni efectos y a su derecha con todo. Al cerrar el panel se quita sola.");
     pon(ln, "efx:nf:line" + tail);
     if (ours) {
-      /* (2.7.5) the line's other side: the picture as it came, or the edit of another model. (2.7.11) Or a look, and either side
-         (neural_compare.h); each runs only on its side of the line */
-      std::vector<std::string> owners = {neuralprofiles::kEveryone};
-      if (specificGame) owners.insert(owners.begin(), neuralprofiles::ownerOf(app));
-      neuralCompareRows(pon, fit, neuralLineChosen(), own.model, own.compareModel, own.compareLook, own.compareSwap, neuralprofiles::kOurs, owners, "efx:nf:own_compare", tail,
-                        specificGame && own.own, conflictWhy(nconf.second, optconflict::kCompareModel));
+      /* (2.7.5) the line's other side: the picture as it came, or the edit of another model, on either side (2.7.11); each runs only
+         on its side of the line, with the page's look (3.0.32, neural_compare.h) */
+      neuralCompareRows(pon, fit, neuralLineChosen(), own.model, own.compareModel, own.compareSwap, "efx:nf:own_compare", tail, specificGame && own.own,
+                        conflictWhy(nconf.second, optconflict::kCompareModel));
     }
     if (!ours) {
       /* (2.7.0) MEASURED in Raji (neural_forge_ctl.h): Neural Forge paints its compare only where it pastes its edit over the
@@ -7592,9 +7571,9 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     } else if (name == "nv_history") {
       if (sub < 0 || sub > 2) return false;
       v.history = sub;
-    } else if (name == "nv_compare_with") {   /* (2.7.11) «Comparar con»: «Original», a model or a look (neural_compare.h) */
+    } else if (name == "nv_compare_with") {   /* (2.7.11) «Comparar con»: «Original» or another model (neural_compare.h) */
       std::string why;
-      if (!neuralCompareOf(sub, neuralCompareChoices(v.model, neuralprofiles::kViewer, neuralViewerOwners(section)), &v.compareModel, &v.compareLook, &v.vsLines, &why)) {
+      if (!neuralCompareOf(sub, neuralCompareChoices(v.model), &v.compareModel, &why)) {
         if (aviso && !why.empty()) *aviso = idioma::trf("No se puede usar: {}", {why});
         return false;
       }
@@ -7726,12 +7705,10 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       (name == "own_pass2_preset" ? own.pass2Preset : own.pass3Preset) = sub - 1;
     } else if (name == "own_history") {
       own.history = !own.history;
-    } else if (name == "own_compare_with") {   /* (2.7.11) «Comparar con»: «Original», a model or a look (neural_compare.h) */
-      std::vector<std::string> owners = {neuralprofiles::kEveryone};
-      if (!game.empty()) owners.insert(owners.begin(), neuralprofiles::ownerOf(game));
+    } else if (name == "own_compare_with") {   /* (2.7.11) «Comparar con»: «Original» or another model (neural_compare.h) */
       std::string why;
       const std::string modelBefore = own.compareModel;
-      if (!neuralCompareOf(sub, neuralCompareChoices(own.model, neuralprofiles::kOurs, owners), &own.compareModel, &own.compareLook, &own.vsLines, &why)) {
+      if (!neuralCompareOf(sub, neuralCompareChoices(own.model), &own.compareModel, &why)) {
         if (aviso && !why.empty()) *aviso = idioma::trf("No se puede usar: {}", {why});
         return false;
       }
@@ -7966,15 +7943,15 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     st.desktopPreview = true;
     st.vistaNeural = viewerPage && neuralviewer::read(neuralViewerSection(app)).enabled;
   }
-  /* (2.7.11) two models or two looks on the line (neural_compare.h): its signs say each side's name. The viewer's pass on its pages and
-     on a game it shows; ours inside the game under the panel */
+  /* (2.7.11) two models on the line (neural_compare.h): its signs say each side's model by name, and nothing else (3.0.32). The viewer's
+     pass on its pages and on a game it shows; ours inside the game under the panel */
   st.vistaIzq.clear(), st.vistaDer.clear();
   if (viewerPage || (specificGame && neuralViewerChosen(app))) {
     const neuralviewer::Settings v = neuralviewer::read(neuralViewerSection(app));
-    if (v.enabled) neuralCompareSigns(v.model, v.compareModel, v.compareLook, v.compareSwap, &st.vistaIzq, &st.vistaDer);
+    if (v.enabled) neuralCompareSigns(v.model, v.compareModel, v.compareSwap, &st.vistaIzq, &st.vistaDer);
   } else if (neuralLineChosen() && neuralLineWho() == 1) {
     const neuralown::Settings o = neuralown::read(g_juegoDelPanel);
-    neuralCompareSigns(o.model, o.compareModel, o.compareLook, o.compareSwap, &st.vistaIzq, &st.vistaDer);
+    neuralCompareSigns(o.model, o.compareModel, o.compareSwap, &st.vistaIzq, &st.vistaDer);
   }
   if (desktopPage && viewerPage && tab == 1) {
     callar = false;
@@ -10468,6 +10445,8 @@ static double g_pluginCopiedUntil = 0.0;
 static std::string g_pluginRemoveArmed;          /* the plugin whose «Quitar» was clicked once */
 static long g_pluginRemoveUntil = 0;
 static std::set<std::string> g_pluginSettingsToo;   /* «Borrar también sus ajustes», by plugin: off by default */
+static std::set<std::string> g_pluginOpen;          /* (3.0.34) the cards whose «Más» is open */
+static std::map<std::string, std::vector<std::string>> g_cardActions;   /* (3.0.34) what each button of a plugin's card does, by button, as last built */
 static std::string g_essentialArmed;             /* the essential whose third-party terms were shown by a first click */
 static long g_essentialArmedUntil = 0;
 /* the user's nvngx_dlssnr.dll in Downloads: looked at once per opening of the panel, away from its thread (the file is read whole) */
@@ -10542,6 +10521,17 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
     ids.push_back(id);
   };
   startDlssWatch();
+  /* ODYSSEYVK_HUD_CARDS_OPEN=id,id: those cards' «Más» open (`ctl hud`, to look at them) */
+  static const bool openedByEnv = [] {
+    if (const char *e = std::getenv("ODYSSEYVK_HUD_CARDS_OPEN"))
+      for (std::string list = e, id; !list.empty();) {
+        const size_t comma = list.find(',');
+        id = list.substr(0, comma), list = comma == std::string::npos ? std::string() : list.substr(comma + 1);
+        if (!id.empty()) g_pluginOpen.insert(id);
+      }
+    return true;
+  }();
+  (void)openedByEnv;
   Hud::ItemPanel sp;
   sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("COMPLEMENTOS"), sp.plegable = true;
   sp.valor = seccionesAbiertas().count("complementos") > 0;
@@ -10731,87 +10721,90 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
       const plugins::Entry &en = it.entry;
       const std::string name = idioma::tr(en.name.c_str()), help = idioma::tr(en.description.c_str());
       const bool there = it.state != plugins::State::NotInstalled;
-      std::string stateName = pluginStateName(it.state);
-      /* (3.0) a tool in PATH (gamescope) says its version next to its state */
+      /* (3.0.34) Rodolfo: «abarca mucho espacio la sección de plugins, hazla más sencilla y compacta». One small card per plugin in a grid
+         (Hud::ItemPanel::Tarjeta, panel_layout.h): its name and state, one line, and buttons for what can really be done. The rest («Más») is the
+         rows that were here: the full description, its updates, its settings. «No dead buttons» (Rodolfo: «si les vas a decir que no puedes, no lo
+         ofrezcas»): each button is there only when SpatialHub can do it */
+      std::string stateName = there ? (it.state == plugins::State::InstalledSystem ? std::string(idioma::tr("Instalado")) : pluginStateName(it.state))
+                                    : std::string(idioma::tr("No instalado"));
+      const pluginupdates::Source src = pluginupdates::sourceOf(it);
+      const pluginupdates::State us = pluginupdates::readState(en.id);
+      const pluginupdates::Mode umode = pluginupdates::modeFor(chosen, en.id);
+      /* (3.0) a tool in PATH (gamescope) says its version next to its state; (3.0.2) a plugin with releases too, and a newer one is its badge */
       if (there && !en.versionOf.empty())
         if (const std::string ver = plugins::programVersion(en.versionOf); !ver.empty()) stateName += " · " + ver;
-      /* (3.0.2) a plugin with releases says its version, and a newer one is its badge */
-      if (there && !pluginupdates::sourceOf(it).repo.empty() && pluginupdates::modeFor(chosen, en.id) != pluginupdates::Mode::Off) {
-        const pluginupdates::State us = pluginupdates::readState(en.id);
+      if (there && !src.repo.empty() && umode != pluginupdates::Mode::Off) {
         if (it.installed && !it.installed->manifest.version.empty()) stateName += " · " + it.installed->manifest.version;
+        else if (en.versionOf.empty() && !us.installed.empty()) stateName += " · " + us.installed;   /* (3.0.34) the version read from its AppImage, Flatpak or package */
         if (pluginUpdateBadge(us)) stateName = idioma::trf("Actualización {}", {us.latest});
       }
       const std::string applies = it.unmet == "gpu:rtx40" ? idioma::tr("Necesita una tarjeta NVIDIA RTX 40 o más nueva") : idioma::tr("No aplica en este equipo");
+      const bool open = g_pluginOpen.count(en.id) > 0;
+      const bool working = src.installable ? (pluginactions::apartState(en.id) == pluginactions::Apart::Running || pluginUpdateApplying(us, nowSeconds))
+                                           : toolJobRunning(en.id, us);
+      const plugins::Removal rm = there && !en.fixed ? pluginupdates::removalOf(it, distro) : plugins::Removal{};
+      const bool canRemove = rm.how == plugins::RemoveHow::Folder || rm.how == plugins::RemoveHow::PackageManager || rm.how == plugins::RemoveHow::Command;
+      const bool armed = g_pluginRemoveArmed == en.id && g_pluginRemoveUntil > (long)::time(nullptr);
+      Hud::ItemPanel card;
+      card.tipo = Hud::ItemPanel::Tarjeta, card.rotulo = name, card.nota = help, card.ayuda = help, card.valor = open;
+      std::vector<std::string> acts;
+      auto button = [&](const std::string &label, int kind, const char *act) {
+        card.opciones.push_back(label), card.estadosOpc.push_back(kind), acts.push_back(act);
+      };
       if (there && en.fixed) {   /* (3.0) part of the core with no switch here (Weft) */
-        Hud::ItemPanel i;
-        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = en.id == "weft" ? stateName + " · " + idioma::tr("recomendado") : stateName, i.ayuda = help;
-        pon(i, "");
+        card.valorTexto = en.id == "weft" ? stateName + " · " + idioma::tr("recomendado") : stateName;
       } else if (there && it.applies()) {
-        Hud::ItemPanel sw;
-        sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = name, sw.valor = it.enabled, sw.pastilla = stateName, sw.ayuda = help;
-        pon(sw, "plugin:toggle:" + en.id);
+        card.valorTexto = stateName;
+        button(idioma::tr(it.enabled ? "Activo" : "Apagado"), it.enabled ? 1 : 0, "toggle");
       } else if (there) {
-        Hud::ItemPanel i;
-        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = applies + " · " + stateName, i.ayuda = help;
-        pon(i, "");
+        card.valorTexto = applies + " · " + stateName;
       } else if (!it.applies()) {
-        Hud::ItemPanel i;
-        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = applies, i.ayuda = help;
-        pon(i, "");
+        card.valorTexto = applies;
       } else if (en.install == plugins::Install::DetectOnly) {
-        Hud::ItemPanel i;
-        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.nota = idioma::tr("Se detecta solo si está instalado"), i.ayuda = help;
-        pon(i, "");
-        note(idioma::tr("Descárgalo del desarrollador"));
-        copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
+        card.valorTexto = idioma::tr("Se detecta solo si está instalado");
       } else if (!en.downloadHow.empty() && (!en.nativeOnly || isNativePackage())) {
         const pluginactions::Apart run = pluginactions::apartState(en.id);
-        Hud::ItemPanel b;
-        b.tipo = Hud::ItemPanel::Boton, b.rotulo = name, b.ayuda = help;
-        b.nota = run == pluginactions::Apart::Failed ? idioma::trf("No se pudo: mira {}", {pluginactions::installLog(en.id)}) : stateName;
-        b.valorTexto = idioma::tr(run == pluginactions::Apart::Running ? (en.systemPackage ? "Instalando…" : "Descargando…")
-                                                                     : (en.systemPackage ? "Instalar" : "Descargar"));
-        b.valor = run != pluginactions::Apart::Running;
-        pon(b, "plugin:install:" + en.id);
-        /* (3.0) a distribution package (gamescope): «Instalar» asks for the password through polkit; the same command, to copy */
-        if (en.systemPackage)
-          if (const std::string cmd = en.installCommand.empty() ? plugins::packageInstallCommand(distro, en.package) : en.installCommand; !cmd.empty()) {
-            note(idioma::tr("Lo instala el gestor de paquetes de tu distribución, que pide tu clave. O cópialo en una terminal:"));
-            copyLine(cmd, "install:" + en.id, "plugin:copyinstall:" + en.id);
-          }
-        if (!en.homepage.empty()) copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
+        card.valorTexto = run == pluginactions::Apart::Failed ? std::string(idioma::tr("No se pudo")) : stateName;
+        button(idioma::tr(run == pluginactions::Apart::Running ? (en.systemPackage ? "Instalando…" : "Descargando…") : (en.systemPackage ? "Instalar" : "Descargar")),
+               run == pluginactions::Apart::Running ? 2 : 1, "install");
       } else {
-        Hud::ItemPanel i;
-        i.tipo = Hud::ItemPanel::Info, i.rotulo = name, i.ayuda = help;
-        i.nota = std::string(idioma::tr("Se instala con el paquete de tu distribución")) + (en.package.empty() ? std::string() : ": " + en.package);
-        pon(i, "");
+        card.valorTexto = stateName;
       }
+      /* an update the panel can do now: the way it was installed (nothing is offered for a tool that came from somewhere SpatialHub cannot update) */
+      if (there && umode != pluginupdates::Mode::Off && it.applies() && !en.fixed) {
+        const std::string kind = pluginupdates::toolKind(us);
+        const bool ours = src.installable && pluginupdates::canUpdate(us) && !us.latest.empty();
+        const bool tool = !src.installable && !src.repo.empty() && us.status == "newer" && !us.latest.empty() && !kind.empty() && kind != "decky" &&
+                          !(kind == "repo" && pluginUpdateWaitsForDistro(us)) && !(kind == "aur" && pluginupdates::aurCommand(us.via.substr(8)).empty());
+        if (ours || tool) button(idioma::tr(working ? "Actualizando…" : "Actualizar"), working ? 2 : 1, "update");
+      }
+      if (canRemove) button(idioma::tr(armed ? "¿Seguro?" : "Quitar"), 3, "remove");
+      const bool copiedHere = copiedNow && g_pluginCopyKey == "home:" + en.id;
+      if (!en.homepage.empty()) button(idioma::tr(copiedHere ? "Copiado" : "Enlace"), 0, "copyhome");
+      button(idioma::tr(open ? "Menos" : "Más"), 0, "more");
+      g_cardActions[en.id] = acts;
+      pon(card, "plugin:card:" + en.id);
+      if (!open) continue;
+      /* ---- «Más»: what the rows said before, under its card */
+      note(help);
+      if (!there && !it.applies()) note(applies);
+      if (!there && en.install != plugins::Install::DetectOnly && (en.downloadHow.empty() || (en.nativeOnly && !isNativePackage())))
+        note(std::string(idioma::tr("Se instala con el paquete de tu distribución")) + (en.package.empty() ? std::string() : ": " + en.package));
+      if (!there && en.downloadHow.size() && pluginactions::apartState(en.id) == pluginactions::Apart::Failed)
+        note(idioma::trf("No se pudo: mira {}", {pluginactions::installLog(en.id)}));
+      /* (3.0) a distribution package (gamescope): «Instalar» asks for the password through polkit; the same command, to copy */
+      if (!there && en.systemPackage && !en.downloadHow.empty())
+        if (const std::string cmd = en.installCommand.empty() ? plugins::packageInstallCommand(distro, en.package) : en.installCommand; !cmd.empty()) {
+          note(idioma::tr("Lo instala el gestor de paquetes de tu distribución, que pide tu clave. O cópialo en una terminal:"));
+          copyLine(cmd, "install:" + en.id, "plugin:copyinstall:" + en.id);
+        }
       linkShown = false;
       if (there) updateRows(it);   /* (3.0.2) */
       if (!there || en.fixed) continue;
-      /* removing it */
-      const plugins::Removal rm = plugins::removal(it, distro);
-      const std::string remove = idioma::trf("Quitar {}", {name});
       if (rm.how == plugins::RemoveHow::Folder) {
         Hud::ItemPanel both;
         both.tipo = Hud::ItemPanel::Interruptor, both.rotulo = idioma::tr("Borrar también sus ajustes"), both.valor = g_pluginSettingsToo.count(en.id) > 0;
         pon(both, "plugin:settings:" + en.id);
-        const bool armed = g_pluginRemoveArmed == en.id && g_pluginRemoveUntil > (long)::time(nullptr);
-        Hud::ItemPanel b;
-        b.tipo = Hud::ItemPanel::Boton, b.rotulo = remove, b.nota = rm.folder;
-        b.valorTexto = idioma::tr(armed ? "¿Seguro? Pica otra vez" : "Quitar"), b.valor = true, b.peligro = true;
-        pon(b, "plugin:remove:" + en.id);
-      } else if (rm.how == plugins::RemoveHow::PackageManager) {
-        note(remove + ": " + std::string(idioma::tr("Necesita tu clave: cópiala en una terminal")));
-        copyLine(rm.command, "cmd:" + en.id, "plugin:copycmd:" + en.id);
-      } else if (rm.how == plugins::RemoveHow::ItsOwn) {
-        const std::string hint = it.state == plugins::State::InstalledSystem
-                                     ? idioma::trf("Se quita con el gestor de paquetes de tu distribución: {}", {en.package.empty() ? "spatialhub-" + en.id : en.package})
-                                     : std::string(idioma::tr(rm.hint.empty() ? "Se quita como se instaló: mira la página de su autor" : rm.hint.c_str()));
-        note(remove + ": " + hint);
-        if (!en.homepage.empty() && !linkShown) copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
-      } else {
-        note(idioma::tr(rm.hint.c_str()));
       }
     }
   }
@@ -10945,7 +10938,7 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
                              : action == "copyhome"    ? en.homepage
                              : action == "copyinstall" ? (en.installCommand.empty() ? plugins::packageInstallCommand(pluginactions::distroTag(), en.package)
                                                                                     : en.installCommand)
-                                                       : plugins::removal(*it, pluginactions::distroTag()).command;
+                                                       : pluginupdates::removalOf(*it, pluginactions::distroTag()).command;
     if (text.empty()) return false;
     if (copiarAlPortapapeles(text, &err)) {
       g_pluginCopyKey = (action == "copyhome" ? "home:" : action == "copyinstall" ? "install:" : action == "copyaur" ? "aur:" : action == "copyupgrade" ? "upgrade:" : "cmd:") + id,
@@ -10957,14 +10950,26 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
     return true;
   }
   if (action == "remove") {
-    const plugins::Removal rm = plugins::removal(*it, pluginactions::distroTag());
-    if (rm.how != plugins::RemoveHow::Folder) return false;
+    const plugins::Removal rm = pluginupdates::removalOf(*it, pluginactions::distroTag());
+    if (rm.how != plugins::RemoveHow::Folder && rm.how != plugins::RemoveHow::PackageManager && rm.how != plugins::RemoveHow::Command) return false;
     if (g_pluginRemoveArmed != id || g_pluginRemoveUntil <= now) {   /* asks first: valid for five seconds */
       g_pluginRemoveArmed = id, g_pluginRemoveUntil = now + 5;
       if (aviso) *aviso = idioma::trf("¿Seguro? Pica otra vez en 5 segundos para quitar {}", {idioma::tr(en.name.c_str())});
       return true;
     }
     g_pluginRemoveArmed.clear(), g_pluginRemoveUntil = 0;
+    if (rm.how != plugins::RemoveHow::Folder) {   /* (3.0.34) a package (pkexec asks for the password in its window), a Flatpak or its own uninstaller: `plugin remove` apart */
+      if (pluginactions::apartState(id) == pluginactions::Apart::Running) {
+        if (aviso) *aviso = idioma::tr("ya está en marcha");
+        return true;
+      }
+      if (!pluginactions::runApart(id, pluginupdates::quote(rutaProgramaPrincipal()) + " plugin remove " + pluginupdates::quote(id), &err)) {
+        if (aviso) *aviso = idioma::trf("no se pudo: {}", {err});
+        return false;
+      }
+      if (aviso) *aviso = idioma::trf("Quitando {}…", {idioma::tr(en.name.c_str())});
+      return true;
+    }
     if (!plugins::removeUserPlugin(rm, g_pluginSettingsToo.count(id) > 0, &err)) {
       if (aviso) *aviso = idioma::trf("no se pudo quitar: {}", {err});
       return false;
@@ -13036,6 +13041,16 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "plugin:toggle:backgrounds") return aplicar("fondos", sub, frac, soltado, juegos, aviso, cerrar);
   if (id.rfind("plugin:updmode:", 0) == 0) return aplicarModoActualizacion(id.substr(15), sub, aviso);   /* (3.0.2) */
   if (id.rfind("plugin:updmode3:", 0) == 0) return aplicarModoActualizacion(id.substr(16), sub == 0 ? 2 : sub == 1 ? 3 : -1, aviso);   /* (3.0.20) Avisar | No buscar */
+  if (id.rfind("plugin:card:", 0) == 0) {   /* (3.0.34) a button of a plugin's card: `sub` is its place, g_cardActions says what it does */
+    const std::string who = id.substr(12);
+    const auto acts = g_cardActions.find(who);
+    if (acts == g_cardActions.end() || sub < 0 || (size_t)sub >= acts->second.size()) return false;
+    if (acts->second[(size_t)sub] == "more") {
+      if (!g_pluginOpen.erase(who)) g_pluginOpen.insert(who);
+      return true;
+    }
+    return aplicarComplemento(acts->second[(size_t)sub] + ":" + who, aviso);
+  }
   if (id.rfind("plugin:", 0) == 0) return aplicarComplemento(id.substr(7), aviso);
   if (id.rfind("informe:", 0) == 0) return aplicarInforme(id.substr(8), aviso);   /* (v1.18) the bug report */
   if (id.rfind("ajustes:", 0) == 0) return aplicarAjustes(id.substr(8), sub, juegos, aviso, cerrar);   /* (3.0.30) Ajustes' tiles */

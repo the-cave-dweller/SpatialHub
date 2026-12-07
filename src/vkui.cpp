@@ -5094,9 +5094,9 @@ void Hud::dibujaPanel(int vw, int vh) {
                                           : desktop && !neural ? (st_.efectosPuestos ? "con efectos" : "Efectos apagados")
                                           : neural ? (st_.efectosPuestos ? "con modelo y efectos" : "con modelo, efectos apagados")
                                           : !st_.efectosPuestos ? "Efectos apagados" : "con efectos");
-        /* (2.7.11) two models or two looks: each side by its name; the effects are still only right of the line */
-        if (clase == 0 && !st_.vistaIzq.empty())
-          ti = idioma::trf("{} · sin efectos", {st_.vistaIzq}), td = st_.efectosPuestos ? idioma::trf("{} · con efectos", {st_.vistaDer}) : st_.vistaDer;
+        /* (2.7.11) two models: each side by its model's name and nothing else (3.0.32, neural_compare.h): both carry the same effects,
+           which the viewer then paints on the whole picture (panel_ajustes.cpp, the preview's mode 3) */
+        if (clase == 0 && !st_.vistaIzq.empty()) ti = st_.vistaIzq, td = st_.vistaDer;
         const float tam = 13.0f * s, alto = 28.0f * s, wi = textWidth(ti, tam) + 24.0f * s, wd = textWidth(td, tam) + 24.0f * s;
         const float y = (float)vh - m - alto, alfaCol = alfaGlobal_;
         alfaGlobal_ = a;   /* it is outside the column: it does not step aside with it */
@@ -5768,6 +5768,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       case ItemPanel::Juego: return 56.0f;
       case ItemPanel::Nota: return 32.0f;
       case ItemPanel::GamepadTest: return 184.0f;
+      case ItemPanel::Tarjeta: return 88.0f;   /* (3.0.34) name and state, one line of text, the buttons */
       case ItemPanel::VideoPreview: return sideRoom_ ? 0.0f : it.rotulo.empty() ? 154.0f : 178.0f;   /* (2.6.17) beside the column, if it fits there */
       case ItemPanel::Escena: return 196.0f;   /* (2.0) */
       case ItemPanel::Avisos: return 46.0f + settingsgrid::kGap;   /* (3.0.30) */
@@ -5783,6 +5784,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   const float hueco = 14.0f, anchoCarta = (panelCuerpo_.w - 32.0f - 10.0f - hueco * (float)(kCols - 1)) / (float)kCols;
   const float altoCarta = anchoCarta * 1.5f + 40.0f;
   std::vector<Rect> sitio(st_.items.size());
+  gridRuns_.clear();
   /* (v1.79) with room for it, the sections go in two columns: one that ends before the next one starts, whole on one side. Not those with halves
      or covers of their own, nor one with a Steam line, nor the effects, which are dragged up and down. Once shared out they stay on their side
      until the tab changes: folding one must not move the others across */
@@ -5794,7 +5796,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (st_.items[i].tipo != ItemPanel::Seccion || st_.items[i].lado != 0) return i;
     size_t j = i + 1;
     for (; j < st_.items.size() && (st_.items[j].tipo != ItemPanel::Seccion || st_.items[j].nested) && st_.items[j].lado == 0; j++)
-      if (st_.items[j].tipo == ItemPanel::Juego || st_.items[j].tipo == ItemPanel::Linea) return i;
+      if (st_.items[j].tipo == ItemPanel::Juego || st_.items[j].tipo == ItemPanel::Linea || st_.items[j].tipo == ItemPanel::Tarjeta) return i;
     return j;
   };
   {
@@ -5848,16 +5850,30 @@ void Hud::dibujaPanel(int vw, int vh) {
         size_t j = i;
         while (j < st_.items.size() && st_.items[j].tipo == ItemPanel::Mosaico) j++;
         const float x0 = panelCuerpo_.x + 16.0f, w0 = panelCuerpo_.w - 38.0f, top = yy + 6.0f;
-        const settingsgrid::Grid g = settingsgrid::layout(w0, panelCuerpo_.h - top - 12.0f, (int)(j - i));
-        for (size_t k = i; k < j; k++) {
-          const int r = (int)(k - i) / g.columns, c = (int)(k - i) % g.columns;
-          sitio[k] = {x0 + (float)c * (g.w + settingsgrid::kGap), top + (float)r * (g.h + settingsgrid::kGap), g.w, g.h};
-        }
-        yy = top + (float)g.rows * g.h + settingsgrid::kGap * (float)(g.rows - 1) + 12.0f;
+        const settingsgrid::Grid g = settingsgrid::layout(w0, panelCuerpo_.h - top - 12.0f, (int)(j - i), st_.cardScale);
+        float total = 0.0f;
+        const std::vector<panellayout::Cell> cells = panellayout::cardGrid(x0, top, w0, g.columns, std::vector<float>(j - i, g.h), &total);
+        for (size_t k = i; k < j; k++) sitio[k] = {cells[k - i].x, cells[k - i].y, cells[k - i].w, cells[k - i].h};
+        gridRuns_.push_back({(int)i, (int)(j - i), g.columns});
+        yy = top + total + 12.0f;
         i = j - 1;
         continue;
       }
-      if (it.tipo == ItemPanel::Juego) {
+      if (it.tipo == ItemPanel::Tarjeta && !it.valor) {
+        /* (3.0.34) the cards of a run go in a grid (panel_layout.h), as many per row as the width and the monitor's scale allow; one that is open
+           takes the whole width (the default case below) */
+        col = 0;
+        size_t j = i;
+        std::vector<float> heights;
+        for (; j < st_.items.size() && st_.items[j].tipo == ItemPanel::Tarjeta && !st_.items[j].valor; j++) heights.push_back(alto(st_.items[j]));
+        float total = 0.0f;
+        const float x0 = panelCuerpo_.x + 4.0f, w0 = panelCuerpo_.w - 14.0f;
+        const std::vector<panellayout::Cell> cells = panellayout::cardGrid(x0, yy, w0, panellayout::cardColumns(w0, st_.cardScale), heights, &total);
+        for (size_t k = i; k < j; k++) sitio[k] = {cells[k - i].x, cells[k - i].y, cells[k - i].w, cells[k - i].h};
+        gridRuns_.push_back({(int)i, (int)(j - i), panellayout::cardColumns(w0, st_.cardScale)});
+        yy += total + panellayout::kCardGap;
+        i = j - 1;
+      } else if (it.tipo == ItemPanel::Juego) {
         if (col == 0) {
           filaY = yy + 6.0f;
           yy += altoCarta + hueco;
@@ -6222,6 +6238,43 @@ void Hud::dibujaPanel(int vw, int vh) {
         text("i", an.x + 8.0f, an.y + 2.0f, 11.0f, accent[0] + 0.22f, accent[1] + 0.25f, 1.0f, 0.95f, true);
         textoCabe(it.rotulo, izq + 24.0f, y + 9.0f, 12.5f, der - izq - 24.0f, ink[0], ink[1], ink[2], 0.92f);
         if (!it.nota.empty()) textoCabe(it.nota, izq + 24.0f, y + 29.0f, 12.0f, der - izq - 24.0f, dim[0], dim[1], dim[2], 0.85f);
+        break;
+      }
+      case ItemPanel::Tarjeta: {
+        /* (3.0.34) a compact card: the name and its state on one line, one line of text and the buttons along the bottom */
+        const Rect card{z.caja.x, z.caja.y + 2.0f, z.caja.w, z.caja.h - 4.0f};
+        mask9(card, 1, 12.0f, 1.0f, 1.0f, 1.0f, 0.055f + 0.03f * realce(clv(10, kf), hov));
+        const float ix = card.x + 14.0f, dx = card.x + card.w - 14.0f;
+        const float wState = it.valorTexto.empty() ? 0.0f : std::min(card.w * 0.5f, textWidth(it.valorTexto, 11.5f) + 20.0f);
+        textoCabe(it.rotulo, ix, card.y + 9.0f, 14.5f, dx - ix - (wState > 0.0f ? wState + 8.0f : 0.0f), ink[0], ink[1], ink[2], 1.0f);
+        if (wState > 0.0f) {
+          const Rect pa{dx - wState, card.y + 8.0f, wState, 22.0f};
+          mask9(pa, 0, R(11.0f), accent[0], accent[1], accent[2], 0.22f);
+          textoCabe(it.valorTexto, pa.x + 10.0f, pa.y + 4.5f, 11.5f, pa.w - 20.0f, std::min(1.0f, accent[0] + 0.22f), std::min(1.0f, accent[1] + 0.22f),
+                    std::min(1.0f, accent[2] + 0.22f), 1.0f);
+        }
+        if (!it.nota.empty()) textoCabe(it.nota, ix, card.y + 33.0f, 11.5f, dx - ix, dim[0], dim[1], dim[2], 0.85f);
+        float bx = ix;
+        for (size_t k = 0; k < it.opciones.size(); k++) {
+          const int kind = k < it.estadosOpc.size() ? it.estadosOpc[k] : 0;
+          const float wb = textWidth(it.opciones[k], 12.5f) + 22.0f;
+          const Rect b{bx, card.y + card.h - 34.0f, wb, 26.0f};
+          bx += wb + 6.0f;
+          if (b.x + b.w > dx + 0.5f) {   /* out of room: no button beyond the edge (it would be one the card cannot show) */
+            z.subs.push_back(Rect{-1e6f, -1e6f, 0.0f, 0.0f});
+            continue;
+          }
+          z.subs.push_back(b);
+          const bool hb = dentro && kind != 2 && b.inside(mx_, my_);
+          if (kind == 2) mask9(b, 0, R(13.0f), 0.28f, 0.29f, 0.33f, 0.70f);
+          else if (kind == 3) mask9(b, 0, R(13.0f), 0.82f, 0.33f, 0.36f, hb ? 1.0f : 0.88f);
+          else if (kind == 1) {
+            const float rb = realce(clv(18, filaClv[i] + (uint64_t)k), hb);
+            mask9(b, 0, R(13.0f), canalMezcla(pal_.fuerte, pal_.fuerteHov, 0, rb), canalMezcla(pal_.fuerte, pal_.fuerteHov, 1, rb),
+                  canalMezcla(pal_.fuerte, pal_.fuerteHov, 2, rb), 1.0f);
+          } else mask9(b, 0, R(13.0f), 1.0f, 1.0f, 1.0f, hb ? 0.20f : 0.11f);
+          text(it.opciones[k], b.x + b.w * 0.5f, b.y + 5.0f, 12.5f, 1.0f, 1.0f, 1.0f, kind == 2 ? 0.55f : 1.0f, true);
+        }
         break;
       }
       case ItemPanel::Boton: {
@@ -7793,6 +7846,14 @@ Hud::Hit Hud::rowsHit(float mx, float my, int *item, int *sub, float *frac) cons
           return HitPanelItem;
         }
         return HitPanel;
+      case ItemPanel::Tarjeta:   /* (3.0.34) its buttons; the card itself does nothing */
+        for (size_t k = 0; k < z.subs.size(); k++)
+          if (z.subs[k].inside(mx, my)) {
+            if (k < it.estadosOpc.size() && it.estadosOpc[k] == 2) return HitPanel;
+            if (sub) *sub = (int)k;
+            return HitPanelItem;
+          }
+        return HitPanel;
       case ItemPanel::Opciones:
         for (size_t k = 0; k < z.subs.size(); k++)
           if (z.subs[k].inside(mx, my)) {
@@ -8241,6 +8302,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
         case ItemPanel::Linea:
           if (!z.subs.empty()) add(z.subs[0], HitPanelItem, 11, n, 0);
           break;
+        case ItemPanel::Tarjeta:   /* (3.0.34) each button, so the D-pad walks the grid button by button */
         case ItemPanel::Opciones:
           for (size_t k = 0; k < z.subs.size(); k++)
             if (!(k < it.estadosOpc.size() && it.estadosOpc[k] == 2)) add(z.subs[k], HitPanelItem, 11, n, (int)k);
@@ -8412,6 +8474,10 @@ static int padNextRow(const std::vector<Hud::ItemPanel> &items, int from, int di
       case Hud::ItemPanel::Mosaico:   /* (3.0.30) */
       case Hud::ItemPanel::Avisos:
         return i;
+      case Hud::ItemPanel::Tarjeta:
+        for (size_t k = 0; k < it.opciones.size(); k++)
+          if (!(k < it.estadosOpc.size() && it.estadosOpc[k] == 2)) return i;
+        break;
       default:
         break;
     }
@@ -8481,6 +8547,20 @@ bool Hud::padMove(int dx, int dy) {
       }
     return false;
   }
+  /* (3.0.36) on a grid of tiles or cards, the D-pad goes along its rows and columns (panellayout::gridMove); off its edges, as anywhere */
+  if (st_.panel && t[(size_t)cur].group == 11 && t[(size_t)cur].hit == HitPanelItem)
+    for (const GridRun &run : gridRuns_) {
+      const int at = t[(size_t)cur].item - run.first;
+      if (at < 0 || at >= run.count) continue;
+      const int to = panellayout::gridMove(run.count, run.columns, at, dx, dy);
+      if (to < 0) break;
+      for (const PadTarget &x : t)
+        if (x.hit == HitPanelItem && x.item == run.first + to) {
+          padSetFocus(x);
+          return true;
+        }
+      break;
+    }
   const int n = padfocus::next(padBoxes(t), cur, dx, dy);
   /* down or up the list, past the rows in sight: the next one, which scrolls into view on the next layout */
   if (st_.panel && t[(size_t)cur].group == 11 && dy != 0 && (n < 0 || t[(size_t)n].group != 11)) {

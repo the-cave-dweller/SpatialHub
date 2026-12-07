@@ -97,6 +97,28 @@
 #include <unistd.h>
 #include <vector>
 
+/* (3.0.34) the scale KDE gives output `connector` (kwinoutputconfig.json, the first block that names it: the setup in use), 1 when it says none.
+   ODYSSEYVK_MONITOR_SCALE overrides it (renders, tests). It decides how many plugin cards go in a row (panel_layout.h: cardColumns) */
+static float kwinOutputScale(const std::string &connector) {
+  if (const char *e = std::getenv("ODYSSEYVK_MONITOR_SCALE"); e && *e) return std::max(0.5f, (float)std::atof(e));
+  const char *cfg = std::getenv("XDG_CONFIG_HOME");
+  const char *home = std::getenv("HOME");
+  const std::string path = (cfg && *cfg ? std::string(cfg) : std::string(home ? home : "") + "/.config") + "/kwinoutputconfig.json";
+  std::string text;
+  json::Value doc;
+  if (!plugins::readText(path, &text) || !json::parse(text, doc) || !doc.isArray()) return 1.0f;
+  for (const json::Value &block : doc.items) {
+    if (block.text("name") != "outputs") continue;
+    const json::Value *data = block.get("data");
+    if (!data || !data->isArray()) continue;
+    for (const json::Value &o : data->items)
+      if (o.text("connectorName") == connector)
+        if (const json::Value *sc = o.get("scale"); sc && sc->kind == json::Value::Number) return std::max(0.5f, (float)std::atof(sc->s.c_str()));
+  }
+  return 1.0f;
+}
+
+
 /* ---------------- ajustes: the floating panel (v0.84) ---------------------------------------- The everyday settings and
    the game library, in a translucent card with rounded corners that floats in the centre of the screen, on top of whatever
    there is: the desktop (opened with the system icon) or the 3D video (with the pill's gear; there it is drawn at double
@@ -666,6 +688,7 @@ int cmdAjustes(int argc, char **argv) {
     const auto displays = pantallas::lista();
     widthOn = on, widthKey = pantallas::keyOf(on, displays);
     st.contentW = panelWidth(widthKey);
+    st.cardScale = kwinOutputScale(on);   /* (3.0.34) how many cards go in a row */
     st.monitorKey = widthKey;   /* (v1.89) and whether it is a wide screen, until the painting says it */
     for (const pantallas::Pantalla &p : displays)
       if (p.conector == on) st.ultrawide = panellayout::ultrawide((float)p.ancho, (float)p.alto);
@@ -3012,7 +3035,8 @@ int cmdAjustes(int argc, char **argv) {
          map, which is what the weave paints */
       const bool hay = (st.pestana == 5 || (st.pestana == 2 && st.vistaReescalado)) && st.vistaEfectos && ov.hud().vistaPantalla(&x, &y, &w, &h, &c);
       /* (v1.25) ShaderBeam's (modo 2): nothing is copied; what the column leaves visible goes, and the line */
-      const int modoV = hay && st.vistaHaz ? 2 : hay && st.vistaProfundidad ? 1 : 0;
+      /* (3.0.32) two models on the neural line (their names on its signs): the effects on both sides (mode 3), only the model differs */
+      const int modoV = hay && st.vistaHaz ? 2 : hay && st.vistaProfundidad ? 1 : hay && st.pestana == 5 && !st.vistaIzq.empty() ? 3 : 0;
       if (modoV == 2) {
         const float orilla = std::max(0.0f, std::min(0.9f, ov.hud().vistaOrilla()));
         x = orilla, w = 1.0f - orilla;
@@ -3026,7 +3050,7 @@ int cmdAjustes(int argc, char **argv) {
       }
       /* (2.7.0) and the same line to the neural rendering inside the game (prefs::neuralPreviewLine): where it is in the game's
          picture, which the viewer paints over that whole rectangle (a game as wide as its screen) */
-      prefs::neuralPreviewLine(hay && modoV == 0 && st.pestana == 5 && w > 0.0f, w > 0.0f ? std::clamp((c - x) / w, 0.0f, 1.0f) : 0.5f);
+      prefs::neuralPreviewLine(hay && (modoV == 0 || modoV == 3) && st.pestana == 5 && w > 0.0f, w > 0.0f ? std::clamp((c - x) / w, 0.0f, 1.0f) : 0.5f);
     }
     /* (2.2) Efectos and Fondos live in the column on the left, with their preview always on in the rest of the screen (Rodolfo: «find a way for
        the preview to be on by default there and integrated to the other options, like the options being moved to the left side and a back

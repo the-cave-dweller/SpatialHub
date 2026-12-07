@@ -234,19 +234,23 @@ int main() {
       s.enabled = true, s.compareModel = "neural-re-detailer", s.compareSwap = true;
       const std::string text = withSection("", "video", s);
       const Settings back = parse(text, "video");
-      require(back.compareModel == "neural-re-detailer" && back.compareSwap && back.compareLook.empty() && back.vsLines.empty(), "a model on the other side: " + text);
+      require(back.compareModel == "neural-re-detailer" && back.compareSwap, "a model on the other side: " + text);
       require(moduleLines(text, "video").find("compare_model = neural-re-detailer\n") != std::string::npos &&
                   moduleLines(text, "video").find("compare_swap = 1\n") != std::string::npos,
               "the module gets it");
-      Settings look = back;
-      look.compareModel.clear(), look.compareLook = "Intenso", look.vsLines = {{"preset", "overdrive"}};
-      const std::string withLook = withSection(text, "video", look);
-      const Settings again = parse(withLook, "video@DEL-1");
-      require(again.compareLook == "Intenso" && again.vsLines == neuralown::Lines({{"preset", "overdrive"}}) && again.compareModel.empty(),
-              "a look, and another screen takes it from the 3D monitor's until it has its own: " + withLook);
-      Settings worn = again;
+      const Settings again = parse(text, "video@DEL-1");
+      require(again.compareModel == "neural-re-detailer", "another screen takes it from the 3D monitor's until it has its own");
+      // (3.0.32) models only: 2.7.11's look on the other side is not handed to the module and is dropped when the page is written again
+      const std::string old = text + "compare_look = Intenso\nvs.preset = overdrive\nvs.model = official\n";
+      require(parse(old, "video").preset == back.preset && parse(old, "video").compareModel == "neural-re-detailer", "an old look counts for nothing: " + old);
+      require(moduleLines(old, "video").find("compare_look") == std::string::npos && moduleLines(old, "video").find("vs.") == std::string::npos,
+              "nor reaches the module: " + moduleLines(old, "video"));
+      const std::string rewritten = withSection(old, "video", parse(old, "video"));
+      require(rewritten.find("compare_look") == std::string::npos && rewritten.find("vs.") == std::string::npos && rewritten.find("compare_model = neural-re-detailer") != std::string::npos,
+              "and is gone once written again: " + rewritten);
+      Settings worn = back;
       wear(worn, {{"preset", "light"}});
-      require(worn.compareLook == "Intenso" && worn.vsLines.size() == 1 && worn.compareSwap, "a profile put on the page leaves its compare as it was");
+      require(worn.compareModel == "neural-re-detailer" && worn.compareSwap, "a profile put on the page leaves its compare as it was");
       require(withSection("", "desktop", starting(Desktop)).find("compare_") == std::string::npos, "never written where never chosen");
     }
     std::printf("test_neural_viewer: ok\n");

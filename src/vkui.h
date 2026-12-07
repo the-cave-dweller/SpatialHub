@@ -70,6 +70,11 @@ public:
        set one (-1 = none) */
     /* Escena (2.0): a drawing of the desktop in 3D, `frac` = how far apart its windows are (0..2), `valor` = it follows the mouse as the
        desktop follows the head (as much as `elegido` says, in percent), `fondo` = its wallpaper (desk3d::Backdrop) */
+    /* Tarjeta (3.0.34): a small card in a grid (panel_layout.h: cardColumns, cardGrid). Consecutive ones are placed left to right, as many per row as
+       the width and the monitor's scale (State::cardScale) allow. `rotulo` is its name, `valorTexto` its state at the right of the name, `nota` one
+       short line, and `opciones` the buttons along the bottom, each with `estadosOpc[k]`: 0 plain, 1 the main one (the accent), 2 in grey (it does
+       nothing), 3 red (it removes). A click or the pad's A on button k answers `sub` = k. `valor` = open: it takes the whole width, and the rows
+       that follow it (its details) are the usual ones */
     /* Mosaico (3.0.30): a tile of Ajustes' home (settings_sections.h): `icon` its section, `rotulo` its name, `nota` its one-line state,
        `pastilla` a badge in its corner (`peligro`: in red, otherwise amber), `apagado` dimmed. Consecutive ones go in a grid
        (settingsgrid::layout). Avisos (3.0.30): the one compact strip of notices over them: `rotulo` the count, one chip per `opciones`
@@ -78,7 +83,7 @@ public:
        on the right a small tile per `opciones[k]` (a figure) with `captions[k]` under it; with `dot` (0..1 each, -1 none), a small map
        with that point in it (where the head is) */
     enum Tipo { Seccion, Interruptor, Opciones, Deslizador, Fila, Juego, Nota, Boton, Info, Atajo, Texto, Linea, Desplegable, Escena, GamepadTest,
-                VideoPreview, Mosaico, Avisos, Portada };
+                VideoPreview, Tarjeta, Mosaico, Avisos, Portada };
     Tipo tipo = Nota;
     std::string rotulo, nota;
     std::string valorTexto;          /* on the right: the slider's number, a row's mode... */
@@ -315,7 +320,8 @@ public:
        its way and comes back when the line leaves. ShaderBeam's keeps the part the column leaves visible. And above the line's signs, what
        it costs (Rodolfo: «que se vean los FPS en la vista previa»): `vistaMedida`, written by the panel; empty, nothing */
     std::string vistaMedida;
-    /* (2.7.11) with two models or two looks on the line (neural_compare.h), each side's name for its sign; empty: the usual signs */
+    /* (2.7.11) with two models on the line (neural_compare.h), each side's model name for its sign; empty: the usual signs. (3.0.32)
+       Set, the effects go on both sides of the line */
     std::string vistaIzq, vistaDer;
     bool vistaHaz = false;
     bool arrastrandoRaya = false;
@@ -395,6 +401,7 @@ public:
     /* (v1.79) how wide the interface was left (0 = as it comes) and whether an edge is being dragged (0 the left one, 1 the right one); the
        option in the hand, being taken to another place (-1 = none) */
     float contentW = 0.0f;
+    float cardScale = 1.0f;   /* (3.0.34) the monitor's scale, for how many cards go in a row (panellayout::cardColumns) */
     bool resizingWidth = false;
     int resizingSide = 1, movingTile = -1, movingTab = -1;   /* (v1.86) the tab in the hand, by its number */
     float aparicion = 1.0f;
@@ -1158,6 +1165,10 @@ private:
   Rect lettersBox_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect edgeBox_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.76) */
   Rect panelBack_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.77) */
+  struct GridRun {
+    int first = 0, count = 0, columns = 1;   /* (3.0.36) a run of tiles or cards laid out in a grid: the pad walks it with gridMove */
+  };
+  std::vector<GridRun> gridRuns_;
   std::vector<Rect> settingsStrip_;               /* (3.0.30) State::settingsStrip's icons, where they are */
   Rect settingsIcons_[16];                        /* (3.0.30) each section's icon (settingssections::Section) in the atlas */
   std::vector<Rect> panelPages_;                  /* (2.2) State::pageButtons', where they are (out of sight: w 0) */
