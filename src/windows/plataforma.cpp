@@ -1,0 +1,106 @@
+/* plataforma.cpp (Windows) — see plataforma.h. Brought from the out-of-tree windows-port/src (v1.63, MSVC 14.44) for M0 of
+   docs/PORT-WINDOWS.md. Its contract is tools/prueba_plataforma.cpp; tools/windows/core_check.cpp runs the same checks on
+   Windows in CI. */
+#include "plataforma.h"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <shellapi.h>
+
+namespace plat {
+
+static std::wstring widen(const std::string &s) {
+  if (s.empty()) return {};
+  const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+  std::wstring w((size_t)n, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
+  return w;
+}
+
+static std::string utf8(const std::wstring &w) {
+  if (w.empty()) return {};
+  const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+  std::string s((size_t)n, '\0');
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), s.data(), n, nullptr, nullptr);
+  return s;
+}
+
+static std::wstring imagePath(HANDLE process) {
+  std::wstring b(32768, L'\0');
+  DWORD n = (DWORD)b.size();
+  if (!QueryFullProcessImageNameW(process, 0, b.data(), &n)) return {};
+  b.resize(n);
+  return b;
+}
+
+std::string rutaEjecutable() { return utf8(imagePath(GetCurrentProcess())); }
+
+/* One argument quoted the way CommandLineToArgvW undoes it: backslashes only count in front of a quote */
+static std::wstring quoteArg(const std::wstring &a) {
+  if (!a.empty() && a.find_first_of(L" \t\n\v\"") == std::wstring::npos) return a;
+  std::wstring r = L"\"";
+  size_t slashes = 0;
+  for (wchar_t c : a) {
+    if (c == L'\\') {
+      slashes++;
+      continue;
+    }
+    r.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
+    slashes = 0;
+    r.push_back(c);
+  }
+  r.append(slashes * 2, L'\\');
+  r.push_back(L'"');
+  return r;
+}
+
+/* No fork or setsid needed: a process started with CreateProcess outlives its parent. bInheritHandles = FALSE is what
+   keeps it from inheriting input and output. Breaking away from the job matters if the caller is in one that kills its
+   children on closing; a job that does not allow it refuses, and then it is started without that. */
+bool lanzarSuelto(const std::vector<std::string> &argv) {
+  if (argv.empty()) return false;
+  std::wstring line;
+  for (const std::string &a : argv) {
+    if (!line.empty()) line.push_back(L' ');
+    line += quoteArg(widen(a));
+  }
+  STARTUPINFOW si{};
+  si.cb = sizeof si;
+  PROCESS_INFORMATION pi{};
+  const DWORD base = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+  for (DWORD extra : {(DWORD)CREATE_BREAKAWAY_FROM_JOB, (DWORD)0}) {
+    std::wstring copy = line;   /* CreateProcessW writes on it */
+    if (CreateProcessW(nullptr, copy.data(), nullptr, nullptr, FALSE, base | extra, nullptr, nullptr, &si, &pi)) {
+      CloseHandle(pi.hThread);
+      CloseHandle(pi.hProcess);
+      return true;
+    }
+    if (GetLastError() != ERROR_ACCESS_DENIED) break;
+  }
+  /* the POSIX one says true when the intermediary started, whether or not the program exists; here there is no
+     intermediary: a program that does not exist is a failure */
+  return false;
+}
+
+bool abrirDireccion(const std::string &url) {
+  return (INT_PTR)ShellExecuteW(nullptr, L"open", widen(url).c_str(), nullptr, nullptr, SW_SHOWNORMAL) > 32;
+}
+
+bool procesoVivo(long pid, const std::string &prefijo) {
+  if (pid <= 4) return false;   /* 0 idle, 4 System */
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, (DWORD)pid);
+  if (!h) return false;
+  bool alive = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+  if (alive && !prefijo.empty()) {
+    const std::string path = utf8(imagePath(h));
+    const size_t b = path.find_last_of("\\/");
+    const std::string name = b == std::string::npos ? path : path.substr(b + 1);
+    alive = name.size() >= prefijo.size() && _strnicmp(name.c_str(), prefijo.c_str(), prefijo.size()) == 0;
+  }
+  CloseHandle(h);
+  return alive;
+}
+
+}  // namespace plat

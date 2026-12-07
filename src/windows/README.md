@@ -1,0 +1,17 @@
+# src/windows
+
+The Windows platform layer: the Windows side of the interfaces in `src/*.h`, with the same file names as `src/linux`
+where the interface is the same. The plan, the seams and the milestones are in
+[docs/PORT-WINDOWS.md](../../docs/PORT-WINDOWS.md).
+
+| Path | What it is | State |
+|---|---|---|
+| `plataforma.cpp` | `plataforma.h`: processes, opening addresses, the executable's path | done (from the out-of-tree `windows-port`, v1.63) |
+| `stubs/` | seams that link and answer "not available": notify, bandeja, mpris, scaler, ircam, idle | replaced one by one by real files next to `plataforma.cpp` |
+
+Built by `cmake/platform-windows.cmake` (`-DSPATIALHUB_PLATFORM=windows`, the default on a Windows host) and by the
+`Build on Windows` workflow. A real implementation goes beside `plataforma.cpp` with the interface's name (for example
+`capture.cpp` for `capture.h`) and its stub is deleted in the same commit.
+
+Codex's `codex/windows-*` branches also add files here (a standalone launcher, a D3D11 viewer and tests under `tests/`).
+Their names do not overlap with these; how each piece is folded in is in the plan's table.
