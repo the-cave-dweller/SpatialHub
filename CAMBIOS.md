@@ -3,6 +3,14 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.18 · Lo que tapa un menú ya no sale hacia delante
+
+- **Un menú o una tarjeta encima del juego ya no se abomba con la forma de lo que hay detrás.** En NINJA GAIDEN 2 Black, la tarjeta de un objeto («Corazón de tormenta salvaje») tenía una mancha irregular junto a «Detalles» que salía hacia ti. Era Ryu y la criatura sobre la que va: el juego pinta la tarjeta encima de la escena, pero la profundidad que da a DLSS sigue siendo la de la escena, así que lo que quedaba debajo de la tarjeta empujaba el pergamino hacia delante.
+  - Ahora el visor compara la profundidad del juego con la imagen del mismo cuadro. Un objeto cercano tiene su silueta en la imagen: donde cambia la profundidad, cambia también el color. Si la imagen no muestra ese borde, el objeto está tapado y toma la profundidad de lo que lo rodea. Si el objeto está medio tapado, solo se corrige la parte tapada.
+  - Lo que se ve en el juego conserva su relieve: medido en NINJA GAIDEN 2 y en Raji jugando, no cambia nada del mapa.
+  - El cambio tarda unos pocos mapas en ponerse y un poco menos en quitarse, para que un cuadro suelto mal emparejado (al mover la cámara deprisa) no hunda nada.
+  - El registro lo dice con una línea `[covered]`. `ODYSSEYVK_COVERED_DEPTH=0` deja la profundidad del juego como llega.
+
 ## Versión 3.0.16 · El modelo oficial de DLSS recomendado, y el renderizado neuronal solo con una RTX 40
 
 - **El modelo oficial de DLSS, recomendado.** En «Lo esencial» del primer inicio y en Ajustes › Complementos, «DLSS de NVIDIA (modelo oficial)» va primero entre los modelos neuronales y dice «Recomendado» mientras falta: es el modelo para el que está hecho el renderizado neuronal; el Re-Detailer es una alternativa modificada. Viene con los juegos que traen el renderizado neuronal de DLSS 5: copia tu `nvngx_dlssnr.dll` a Descargas y SpatialHub lo extrae al siguiente inicio. SpatialHub nunca lo descarga, y no hay botón de descarga porque NVIDIA no lo publica en una página propia (su SDK de DLSS y Streamline no lo traen).
