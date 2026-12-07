@@ -103,11 +103,17 @@ escritorio y herramientas.
   **detectan**, con el enlace a la página de su desarrollador.
 - Se maneja con el mando, descarga todo a la vez con su barra de progreso y **Ahora no** la salta. Todo sigue en
   **Ajustes › Complementos**, donde cualquier complemento se apaga o se quita.
+- **Actualizaciones** (3.0.2): una vez al día y al abrir el panel, SpatialHub mira si hay versiones nuevas de los
+  complementos. **Aplicar solas** (lo predeterminado) instala la nueva cuando ningún juego ni el visor usa el complemento
+  y guarda la anterior para **Volver**; **Preguntar** la ofrece con **Actualizar**; **No buscar** no mira nunca. De las
+  herramientas de otros autores solo avisa de que hay versión nueva, con su página o el gestor de paquetes para traerla.
 
 ```bash
 spatialhub plugin list                 # todos los complementos y su estado
 spatialhub plugin enable neural        # o disable, remove
 spatialhub plugin essentials           # la red de profundidad y los modelos
+spatialhub plugin updates              # busca versiones nuevas y las lista
+spatialhub plugin update neural        # o --all; `plugin rollback neural` vuelve atrás
 ```
 
 **Nuestros complementos tienen su propio repositorio:**

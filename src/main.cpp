@@ -145,6 +145,7 @@
 #include "dlss_import.h"        /* (2.8.0) */
 #include "plugin_actions.h"     /* (2.8.0) */
 #include "plugin_catalog.h"     /* (2.8.0) */
+#include "plugin_updates.h"     /* (3.0.2) */
 #include "service_children.h"   /* (2.8.0) */
 #include "play_claim.h"         /* (2.8.5) */
 
@@ -5100,6 +5101,95 @@ static int cmdPlugin(int argc, char **argv) {
     return 1;
   }
   if (sub == "install-workshop") return installWorkshopPackage();   /* (3.0) */
+  /* (3.0.2) plugin updates (plugin_updates.h): `updates` looks and lists, `update` installs now, `rollback` goes back */
+  if (sub == "updates" || sub == "update") {
+    pluginupdates::Options o;
+    o.host = ODYSSEYVK_VERSION;
+    bool quiet = false;
+    for (int i = 1; i < argc; i++) {
+      const std::string a = argv[i];
+      if (sub == "updates" && a == "--auto") o.autoApply = true;
+      else if (sub == "updates" && a == "--force") o.force = true;
+      else if (sub == "updates" && a == "--quiet") quiet = true;
+      else if (sub == "updates" && a == "--max-age" && i + 1 < argc) o.maxAge = std::max(0L, std::atol(argv[++i]));
+      else if (sub == "update" && o.apply.empty()) o.apply = a == "--all" ? "*" : a;
+      else {
+        std::fprintf(stderr, "usage: spatialhub plugin updates [--auto] [--force] [--max-age SECONDS] [--quiet]\n"
+                             "       spatialhub plugin update ID|--all\n");
+        return 2;
+      }
+    }
+    if (sub == "update" && o.apply.empty()) {
+      std::fputs("usage: spatialhub plugin update ID|--all\n", stderr);
+      return 2;
+    }
+    /* one look at a time: the service's automatic one gives way, one asked for waits */
+    const int held = pluginupdates::lock(!o.autoApply);
+    if (held < 0) {
+      if (!quiet) std::printf("another look for plugin updates is running\n");
+      return 0;
+    }
+    const std::vector<plugins::Item> all = items();
+    if (o.apply != "" && o.apply != "*") {
+      const plugins::Item *it = nullptr;
+      for (const plugins::Item &x : all)
+        if (x.entry.id == o.apply) it = &x;
+      if (!it || it->state == plugins::State::NotInstalled) {
+        std::fprintf(stderr, "plugin: %s is not installed\n", o.apply.c_str());
+        return 1;
+      }
+      if (!pluginupdates::sourceOf(*it).installable) {
+        std::printf("%s is not installed by SpatialHub: update it %s\nhomepage %s\n", o.apply.c_str(),
+                    it->state == plugins::State::InstalledSystem || it->state == plugins::State::Detected ? "with your distribution's package manager or its own installer"
+                                                                                                          : "where it came from",
+                    it->entry.homepage.c_str());
+        return 1;
+      }
+    }
+    int rc = 0;
+    for (const pluginupdates::Report &r : pluginupdates::run(all, o)) {
+      const pluginupdates::State &st = r.state;
+      if (r.appliedNow) {
+        std::printf("[plugins] %s updated from %s to %s (the previous one is kept: `spatialhub plugin rollback %s`)\n", r.id.c_str(),
+                    st.appliedFrom.c_str(), st.applied.c_str(), r.id.c_str());
+        avisoPropio(idioma::trf("Complemento {} actualizado a {}", {r.id, st.applied}), {}, 8);
+      } else if (!quiet) {
+        std::printf("id %s mode %s installed %s latest %s status %s", r.id.c_str(), pluginupdates::modeName(r.mode), st.installed.c_str(),
+                    st.latest.empty() ? "-" : st.latest.c_str(), r.mode == pluginupdates::Mode::Off && sub == "updates" ? "off" : st.status.empty() ? "-" : st.status.c_str());
+        if (!st.needs.empty()) std::printf(" needs %s", st.needs.c_str());
+        if (!st.inUse.empty() && st.status == "deferred") std::printf(" in-use %s", st.inUse.c_str());
+        if (!st.via.empty()) std::printf(" via %s", st.via.c_str());
+        if (st.status == "failed" || st.status == "bad-checksum" || st.status == "abi") std::printf(" detail %s", st.detail.c_str());
+        std::printf("\n");
+      } else if (r.looked && st.status != "current") {
+        std::printf("[plugins] %s: %s %s%s%s\n", r.id.c_str(), st.status.c_str(), st.latest.c_str(), st.detail.empty() ? "" : ": ", st.detail.c_str());
+      }
+      if (!o.apply.empty() && !r.appliedNow) rc = st.status == "deferred" ? 3 : st.status == "current" ? 0 : 1;
+    }
+    std::fflush(stdout);
+    ::close(held);
+    return rc;
+  }
+  if (sub == "rollback" && argc >= 2) {
+    const std::string id = argv[1];
+    const int held = pluginupdates::lock(true);
+    for (const plugins::Item &it : items()) {
+      if (it.entry.id != id) continue;
+      std::string err, to;
+      if (!pluginupdates::rollbackPlugin(it, &err, &to)) {
+        std::fprintf(stderr, "plugin: %s did not go back: %s\n", id.c_str(), err.c_str());
+        if (held >= 0) ::close(held);
+        return 1;
+      }
+      std::printf("[plugins] %s back to %s (%s is kept and not installed alone again)\n", id.c_str(), to.c_str(), pluginupdates::previousVersion(id).c_str());
+      avisoPropio(idioma::trf("Complemento {} de vuelta a {}", {id, to}), {}, 8);
+      if (held >= 0) ::close(held);
+      return 0;
+    }
+    std::fprintf(stderr, "plugin: unknown plugin %s\n", id.c_str());
+    if (held >= 0) ::close(held);
+    return 1;
+  }
   if (sub == "essentials") {
     for (const plugins::Essential &e : plugins::essentials(plugins::find(plugins::installed(), "neural") != nullptr)) {
       const char *state = e.state == plugins::EssentialState::Installed ? "installed" : e.state == plugins::EssentialState::Missing ? "missing"
@@ -5115,7 +5205,7 @@ static int cmdPlugin(int argc, char **argv) {
                 plugins::stateDir("").substr(0, plugins::stateDir("").size() - 1).c_str());
     return 0;
   }
-  std::fputs("usage: spatialhub plugin [list|enable ID|disable ID|remove ID [--settings]|essentials|path]\n", stderr);
+  std::fputs("usage: spatialhub plugin [list|enable ID|disable ID|remove ID [--settings]|essentials|path|updates|update ID|--all|rollback ID]\n", stderr);
   return 2;
 }
 
@@ -6082,6 +6172,12 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.state().askAvisoLineas = {idioma::trf("Para verlo en {} hay que cerrarlo y volver a abrirlo.", {"16:10"}), idioma::tr("Lo que no tengas guardado en el juego se pierde.")};
       hud.state().askAvisoReabrir = hud.state().askAvisoDejar = true;
       hud.state().askAvisoCuenta = 25;
+    }
+    /* (3.0.2) ODYSSEYVK_HUD_AVISO=plugin: the one a plugin update leaves once installed (`spatialhub plugin updates --auto`) */
+    if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "plugin")) {
+      hud.state().askAviso = idioma::trf("Complemento {} actualizado a {}", {"neural", "0.5.2"});
+      hud.state().askAvisoLineas.clear();
+      hud.state().askAvisoCuenta = 8;
     }
     if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "tapa")) {
       hud.state().askAviso = idioma::tr("El juego tapa el 3D");
@@ -9896,6 +9992,7 @@ static int cmdServe(int argc, char **argv) {
   /* la actualizacion (v0.95): se mira la version de GitHub medio minuto despues de arrancar y luego
      cada seis horas; con una mas nueva, la tarjeta de la orilla lo avisa (una vez por version) */
   double proximaComprobacion = 0.0;
+  double nextPluginLook = 0.0;   /* (3.0.2) the plugin updates' look, apart */
   bool tarjetaActualizacion = false;
   double tarjetaActT = 0.0;
   std::string versionAvisada;
@@ -12151,6 +12248,14 @@ static int cmdServe(int argc, char **argv) {
       std::fflush(stdout);
     }
 
+    /* (3.0.2) plugin updates (plugin_updates.h): a look in a process apart every quarter of an hour, the first a minute after
+       starting. It asks GitHub at most once a day; in between it only installs what «Aplicar solas» left waiting because a game
+       or the viewer was using the plugin. Nothing of it runs in this loop */
+    if (nextPluginLook == 0.0) nextPluginLook = now + 60.0;
+    if (!dry && now >= nextPluginLook) {
+      nextPluginLook = now + 900.0;
+      if (!pluginupdates::startLook(selfPath(), 86400)) std::printf("[plugins] could not start the look for plugin updates\n");
+    }
     /* The update (v0.95): looking at GitHub from time to time and, with a new version, the card */
     if (proximaComprobacion == 0.0) proximaComprobacion = now + 30.0;
     if (cfg.actualizaciones != "no" && now >= proximaComprobacion && !prefs::comprobacionEnMarcha()) {

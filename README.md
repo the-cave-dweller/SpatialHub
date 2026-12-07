@@ -102,11 +102,17 @@ and desktop and tools.
   with a link to their developer's page.
 - It works with the controller, downloads everything at once with a progress bar, and **Not now** skips it.
   Everything stays in **Settings › Plugins**, where any plugin can be switched off or removed.
+- **Updates** (3.0.2): once a day and when the panel opens, SpatialHub looks for new plugin versions. **Apply
+  automatically** (the default) installs one when no game or viewer is using the plugin and keeps the previous one for
+  **Go back**; **Ask** offers it with **Update**; **Don't check** never looks. Tools from other authors only say that a
+  newer version exists, with their page or the package manager to get it.
 
 ```bash
 spatialhub plugin list                 # every plugin and its state
 spatialhub plugin enable neural        # or disable, remove
 spatialhub plugin essentials           # the depth network and the models
+spatialhub plugin updates              # look for new versions and list them
+spatialhub plugin update neural        # or --all; `plugin rollback neural` goes back
 ```
 
 **Our plugins live in their own repositories:**

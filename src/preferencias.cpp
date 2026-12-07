@@ -71,6 +71,8 @@ extern char **environ;
 #include "neural_in_game.h"    /* (2.7.1) and what the running game has loaded of either */
 #include "neural_model.h"       /* (2.6.22) and the model the user extracted */
 #include "dlss_import.h"        /* (2.8.0) the user's nvngx_dlssnr.dll in Downloads */
+#include "plugin_updates.h"     /* (3.0.2) plugin updates: Complementos, the picker and the notice in Ajustes */
+#include "version_compare.h"
 #include "plugin_actions.h"     /* (2.8.0) Ajustes › Complementos: the distribution, commands run apart */
 #include "neural_models.h"      /* (2.7.5) the plugin's own models: the list, importing, downloading, removing */
 #include "neural_plugin_ctl.h"  /* (2.6.31) SpatialHub's own neural rendering inside the game */
@@ -1112,26 +1114,10 @@ const char *const kUrlLatestRelease = "https://api.github.com/repos/the-cave-dwe
    60 per hour), raw. */
 const char *const kUrlVersionApi = "https://api.github.com/repos/the-cave-dweller/SpatialHub/contents/VERSION?ref=main";
 
-bool versionMasNueva(const std::string &a, const std::string &b) {
-  size_t i = 0, j = 0;
-  while (i < a.size() || j < b.size()) {
-    long na = 0, nb = 0;
-    while (i < a.size() && a[i] >= '0' && a[i] <= '9') na = na * 10 + (a[i++] - '0');
-    while (j < b.size() && b[j] >= '0' && b[j] <= '9') nb = nb * 10 + (b[j++] - '0');
-    if (na != nb) return na > nb;
-    if (i < a.size()) i++;
-    if (j < b.size()) j++;
-  }
-  return false;
-}
+/* (3.0.2) the rules live in version_compare.h, shared with the plugin updater (plugin_updates.h) */
+bool versionMasNueva(const std::string &a, const std::string &b) { return versioncmp::newer(a, b); }
 
-std::string versionFromReleaseTag(const std::string &tag) {
-  if (tag.size() < 4 || tag.size() > 16 || tag.front() != 'v') return {};
-  const std::string version = tag.substr(1);
-  if (version.front() == '.' || version.back() == '.' || version.find("..") != std::string::npos ||
-      version.find('.') == std::string::npos || version.find_first_not_of("0123456789.") != std::string::npos) return {};
-  return version;
-}
+std::string versionFromReleaseTag(const std::string &tag) { return versioncmp::fromTag(tag, "v"); }
 
 namespace {
 std::string g_capturando;   /* the action waiting for its new shortcut (v1.09) */
@@ -1721,12 +1707,33 @@ void workshopNoticeRows(const std::function<void(Hud::ItemPanel, const std::stri
   pon(n, "workshop_notice:dismiss");
 }
 
+/* (3.0.2) «Preguntar» (plugin_updates.h): a plugin with a newer version fetched and checked gets one line at the top of Ajustes with
+   «Actualizar», until it is installed or the setting changes. «Aplicar solas» needs none: its notice comes once it is installed */
+static void pluginUpdateNoticeRows(const std::function<void(Hud::ItemPanel, const std::string &)> &pon) {
+  const std::map<std::string, plugins::Choice> chosen = plugins::choices();
+  for (const plugins::Installed &in : plugins::installed()) {
+    if (!in.user) continue;
+    const std::string &id = in.manifest.id;
+    if (pluginupdates::modeFor(chosen, id) != pluginupdates::Mode::Ask) continue;
+    const pluginupdates::State us = pluginupdates::readState(id);
+    if (!pluginupdates::offered(us) || us.latest.empty() || !versioncmp::newer(us.latest, in.manifest.version)) continue;
+    const pluginactions::Apart run = pluginactions::apartState(id);
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::trf("Complemento {}: versión {}", {id, us.latest});
+    b.nota = us.status == "deferred" ? idioma::trf("Se instala cuando nada lo use (ahora: {})", {us.inUse}) : std::string();
+    b.valorTexto = idioma::tr(run == pluginactions::Apart::Running ? "Actualizando…" : "Actualizar");
+    b.valor = run != pluginactions::Apart::Running;
+    pon(b, "plugin:update:" + id);
+  }
+}
+
 void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
     ids.push_back(id);
   };
   workshopNoticeRows(pon);   /* (3.0) the workshop left out by an update from 2.6.x, first in Ajustes */
+  pluginUpdateNoticeRows(pon);   /* (3.0.2) a plugin update to accept («Preguntar») */
   /* Performance (v0.86): what the viewer tells in its `estado` (twice per second) and what nvidia-smi says of the cards. It
      is filled in again every second while in sight. */
   auto fila = [&](const std::string &que, const std::string &cuanto) {
@@ -9461,6 +9468,67 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
     l.nota = idioma::tr(l.valor ? "Copiado" : "Copiar");
     pon(l, id);
   };
+  /* (3.0.2) plugin updates (plugin_updates.h): everyone's setting first; each plugin's rows go under its own */
+  const std::map<std::string, plugins::Choice> chosen = plugins::choices();
+  {
+    Hud::ItemPanel u;
+    u.tipo = Hud::ItemPanel::Opciones, u.rotulo = idioma::tr("Actualizaciones");
+    u.opciones = {idioma::tr("Aplicar solas"), idioma::tr("Preguntar"), idioma::tr("No buscar")};
+    u.elegido = (int)pluginupdates::globalMode(chosen);
+    u.ayuda = idioma::tr("Una vez al día y al abrir el panel se mira si los complementos tienen versión nueva. «Aplicar solas» la instala cuando nada la usa (ningún juego ni el visor) y guarda la anterior; «Preguntar» la ofrece con «Actualizar».");
+    pon(u, "plugin:updmode:*");
+  }
+  const long nowSeconds = (long)::time(nullptr);
+  bool linkShown = false;   /* the developer's link went with the update's rows: the removal's does not repeat it */
+  auto updateRows = [&](const plugins::Item &it) {
+    const pluginupdates::Source src = pluginupdates::sourceOf(it);
+    if (src.repo.empty()) return;
+    const std::string &id = it.entry.id;
+    const pluginupdates::State us = pluginupdates::readState(id);
+    const pluginupdates::Mode mode = pluginupdates::modeFor(chosen, id);
+    if (!src.installable) {   /* a tool SpatialHub does not install: its newer version, and where it comes from */
+      if (mode == pluginupdates::Mode::Off || us.status != "newer" || us.latest.empty()) return;
+      note(idioma::trf("Hay versión nueva: {} (tienes {})", {us.latest, us.installed}));
+      if (us.via.rfind("package:", 0) == 0) note(idioma::trf("Actualízala con el gestor de paquetes de tu distribución ({})", {us.via.substr(8)}));
+      else note(idioma::tr("Descárgala del desarrollador"));
+      if (!it.entry.homepage.empty()) copyLine(it.entry.homepage, "home:" + id, "plugin:copyhome:" + id), linkShown = true;
+      return;
+    }
+    const pluginactions::Apart run = pluginactions::apartState(id);
+    if (mode != pluginupdates::Mode::Off) {
+      if (pluginupdates::canUpdate(us) && !us.latest.empty()) {
+        Hud::ItemPanel b;
+        b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::trf("Versión {} disponible", {us.latest});
+        b.nota = run == pluginactions::Apart::Failed ? idioma::trf("No se pudo: mira {}", {pluginactions::installLog(id)})
+                 : us.status == "deferred"          ? idioma::trf("Se instala cuando nada lo use (ahora: {})", {us.inUse})
+                                                    : std::string();
+        b.valorTexto = idioma::tr(run == pluginactions::Apart::Running ? "Actualizando…" : "Actualizar");
+        b.valor = run != pluginactions::Apart::Running;
+        pon(b, "plugin:update:" + id);
+      } else if (us.status == "needs-host" && !us.needs.empty()) {
+        note(idioma::trf("La versión {} necesita SpatialHub {}", {us.latest, us.needs}));
+      } else if (us.status == "abi") {
+        note(idioma::trf("La versión {} es para otra versión de SpatialHub", {us.latest}));
+      } else if (us.status == "applied" && nowSeconds - us.appliedAt < 3 * 86400) {
+        note(idioma::trf("Actualizado a {}", {us.applied}));
+      }
+    }
+    if (const std::string prev = pluginupdates::previousVersion(id); !prev.empty()) {
+      const bool newerKept = it.installed && versioncmp::newer(prev, it.installed->manifest.version);
+      Hud::ItemPanel b;
+      b.tipo = Hud::ItemPanel::Boton;
+      b.rotulo = newerKept ? idioma::trf("Volver a la {}", {prev}) : idioma::trf("Volver a la anterior ({})", {prev});
+      b.valorTexto = idioma::tr(run == pluginactions::Apart::Running ? "Actualizando…" : "Volver");
+      b.valor = run != pluginactions::Apart::Running;
+      pon(b, "plugin:rollback:" + id);
+    }
+    Hud::ItemPanel o;
+    o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Sus actualizaciones");
+    o.opciones = {idioma::tr("Como todos"), idioma::tr("Aplicar solas"), idioma::tr("Preguntar"), idioma::tr("No buscar")};
+    pluginupdates::Mode own;
+    o.elegido = pluginupdates::overrideOf(chosen, id, &own) ? (int)own + 1 : 0;
+    pon(o, "plugin:updmode:" + id);
+  };
   /* ---- LO ESENCIAL */
   Hud::ItemPanel head;
   head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("LO ESENCIAL");
@@ -9555,6 +9623,12 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
       /* (3.0) a tool in PATH (gamescope) says its version next to its state */
       if (there && !en.versionOf.empty())
         if (const std::string ver = plugins::programVersion(en.versionOf); !ver.empty()) stateName += " · " + ver;
+      /* (3.0.2) a plugin with releases says its version, and a newer one is its badge */
+      if (there && !pluginupdates::sourceOf(it).repo.empty() && pluginupdates::modeFor(chosen, en.id) != pluginupdates::Mode::Off) {
+        const pluginupdates::State us = pluginupdates::readState(en.id);
+        if (it.installed && !it.installed->manifest.version.empty()) stateName += " · " + it.installed->manifest.version;
+        if ((pluginupdates::canUpdate(us) || us.status == "newer") && !us.latest.empty()) stateName = idioma::trf("Actualización {}", {us.latest});
+      }
       const std::string applies = idioma::tr("No aplica en este equipo");
       if (there && en.fixed) {   /* (3.0) part of the core with no switch here (Weft) */
         Hud::ItemPanel i;
@@ -9600,6 +9674,8 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         i.nota = std::string(idioma::tr("Se instala con el paquete de tu distribución")) + (en.package.empty() ? std::string() : ": " + en.package);
         pon(i, "");
       }
+      linkShown = false;
+      if (there) updateRows(it);   /* (3.0.2) */
       if (!there || en.fixed) continue;
       /* removing it */
       const plugins::Removal rm = plugins::removal(it, distro);
@@ -9621,12 +9697,29 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
                                      ? idioma::trf("Se quita con el gestor de paquetes de tu distribución: {}", {en.package.empty() ? "spatialhub-" + en.id : en.package})
                                      : std::string(idioma::tr(rm.hint.empty() ? "Se quita como se instaló: mira la página de su autor" : rm.hint.c_str()));
         note(remove + ": " + hint);
-        if (!en.homepage.empty()) copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
+        if (!en.homepage.empty() && !linkShown) copyLine(en.homepage, "home:" + en.id, "plugin:copyhome:" + en.id);
       } else {
         note(idioma::tr(rm.hint.c_str()));
       }
     }
   }
+}
+/* (3.0.2) «Actualizaciones» (everyone's, id «*»: Aplicar solas, Preguntar, No buscar) and a plugin's own («Como todos» first) */
+static bool aplicarModoActualizacion(const std::string &id, int sub, std::string *aviso) {
+  static const char *const kModes[] = {"auto", "ask", "off"};
+  const bool all = id == "*";
+  if (sub < 0 || sub > (all ? 2 : 3)) return false;
+  const std::string mode = all ? kModes[sub] : sub == 0 ? std::string() : kModes[sub - 1];
+  if (!pluginupdates::setMode(all ? "updates" : id, mode)) {
+    if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {plugins::choicesPath()});
+    return false;
+  }
+  if (aviso)
+    *aviso = mode.empty()     ? idioma::tr("Sigue el ajuste de todos los complementos")
+             : mode == "auto" ? idioma::tr("Las versiones nuevas se instalan solas cuando nada las usa")
+             : mode == "ask"  ? idioma::tr("Las versiones nuevas se ofrecen con «Actualizar»")
+                              : idioma::tr("No se buscan versiones nuevas");
+  return true;
 }
 /* what a click on one of the rows above does («plugin:<action>:<id>», the prefix cut). Returns true when it was handled */
 static bool aplicarComplemento(const std::string &what, std::string *aviso) {
@@ -9704,6 +9797,21 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
   }
   if (action == "settings") {
     if (!g_pluginSettingsToo.erase(id)) g_pluginSettingsToo.insert(id);
+    return true;
+  }
+  /* (3.0.2) «Actualizar» and «Volver a la anterior»: `spatialhub plugin update|rollback ID` apart, logged with the plugin's installs */
+  if (action == "update" || action == "rollback") {
+    if (pluginactions::apartState(id) == pluginactions::Apart::Running) {
+      if (aviso) *aviso = idioma::tr("ya está en marcha");
+      return true;
+    }
+    if (!pluginactions::runApart(id, pluginupdates::quote(rutaProgramaPrincipal()) + " plugin " + action + " " + pluginupdates::quote(id), &err)) {
+      if (aviso) *aviso = idioma::trf("no se pudo: {}", {err});
+      return false;
+    }
+    if (aviso)
+      *aviso = action == "update" ? idioma::trf("actualizando {}: se instala cuando nada lo use", {idioma::tr(en.name.c_str())})
+                                  : idioma::trf("volviendo a la versión anterior de {}", {idioma::tr(en.name.c_str())});
     return true;
   }
   if (action == "copyhome" || action == "copycmd" || action == "copyinstall") {
@@ -9916,6 +10024,12 @@ void pickerFill(Hud::State &st) {
         r.badge = idioma::tr("Integrado"), r.ok = true;
       } else if (it.state != plugins::State::NotInstalled) {
         r.badge = pluginStateName(it.state == plugins::State::InstalledSystem ? plugins::State::InstalledUser : it.state) + version, r.ok = true;
+        /* (3.0.2) a newer version found (plugin_updates.h): the badge says it */
+        if (!pluginupdates::sourceOf(it).repo.empty() && pluginupdates::modeFor(plugins::choices(), en.id) != pluginupdates::Mode::Off) {
+          const pluginupdates::State us = pluginupdates::readState(en.id);
+          if ((pluginupdates::canUpdate(us) || us.status == "newer") && !us.latest.empty())
+            r.badge = idioma::trf("Actualización {}", {us.latest}), r.ok = false, r.warn = true;
+        }
       } else if (!it.applies()) {
         r.badge = idioma::tr("No aplica en este equipo");
       } else if (en.install == plugins::Install::DetectOnly) {
@@ -11363,6 +11477,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id.rfind("plg:", 0) == 0) return pluginpanel::apply(id, sub, frac, soltado, aviso);   /* (2.8.0) a plugin's row */
   /* (2.8.0) Ajustes › Complementos; Fondos' switch there is the same as «Fondos y salvapantallas» (it shows the system's wallpaper again) */
   if (id == "plugin:toggle:backgrounds") return aplicar("fondos", sub, frac, soltado, juegos, aviso, cerrar);
+  if (id.rfind("plugin:updmode:", 0) == 0) return aplicarModoActualizacion(id.substr(15), sub, aviso);   /* (3.0.2) */
   if (id.rfind("plugin:", 0) == 0) return aplicarComplemento(id.substr(7), aviso);
   if (id.rfind("informe:", 0) == 0) return aplicarInforme(id.substr(8), aviso);   /* (v1.18) the bug report */
   /* fold or unfold a section of Ajustes: it is noted and the panel is filled in again */

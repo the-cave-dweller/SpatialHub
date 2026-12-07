@@ -202,6 +202,7 @@ inline const Installed *find(const std::vector<Installed> &all, const std::strin
 struct Choice {
   int enabled = -1;   /* -1 not chosen (the manifest's or the catalogue's default), 0, 1 */
   bool hidden = false;
+  std::string updates;   /* (3.0.2) plugin_updates.h: auto | ask | off, "" as everyone's (in [updates] it is `mode`, everyone's) */
 };
 inline std::map<std::string, Choice> parseChoices(const std::string &text) {
   std::map<std::string, Choice> out;
@@ -219,6 +220,7 @@ inline std::map<std::string, Choice> parseChoices(const std::string &text) {
     const std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
     if (k == "enabled") out[section].enabled = v == "1" ? 1 : 0;
     else if (k == "hidden") out[section].hidden = v == "1";
+    else if (k == (section == "updates" ? "mode" : "updates")) out[section].updates = v;
   }
   return out;
 }
@@ -228,6 +230,7 @@ inline std::string choicesText(const std::map<std::string, Choice> &all) {
     t += "\n[" + id + "]\n";
     if (c.enabled >= 0) t += "enabled = " + std::to_string(c.enabled) + "\n";
     if (c.hidden) t += "hidden = 1\n";
+    if (!c.updates.empty()) t += (id == "updates" ? "mode = " : "updates = ") + c.updates + "\n";
   }
   return t;
 }
@@ -326,6 +329,8 @@ struct Entry {
   bool systemPackage = false;   /* (3.0) «Instalar» runs the distribution's package manager through pkexec (downloadHow) */
   std::string installCommand;   /* (3.0) the command shown to copy beside «Instalar», when it is not the distribution's own */
   bool nativeOnly = false;      /* (3.0) «Instalar» only on a native package install (a source install builds it itself) */
+  std::string releaseRepo;      /* (3.0.2) owner/repo on GitHub whose releases say its newest version (plugin_updates.h) */
+  std::string tagPrefix = "v";  /* (3.0.2) what its version tags start with («render-v» for MAKO's renderer, "" for gamescope) */
 };
 
 /* ours and the third-party tools SpatialHub works with. Plugin manifests installed that are not here are added by
@@ -373,6 +378,7 @@ inline std::vector<Entry> builtinEntries() {
                     SHP_CATEGORY_NEURAL, Install::Package);
     n.homepage = "https://github.com/the-cave-dweller/spatialhub-neural", n.package = "spatialhub-neural";
     n.requires_ = {"gpu:nvidia"}, n.enabledByDefault = false;
+    n.releaseRepo = "the-cave-dweller/spatialhub-neural";
     n.downloadHow = "curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh";   /* neuralown::kInstallCommand */
   }
   {
@@ -381,6 +387,7 @@ inline std::vector<Entry> builtinEntries() {
     m.downloadHow = "spatialhub mako install-layer";   /* tools/install-mako.sh: pinned release asset and SHA-256 */
     m.detect.layerEnv = {"ENABLE_MAKO"};
     m.alsoIn = {SHP_CATEGORY_UPSCALING};
+    m.releaseRepo = "eugeniosegala/MAKO", m.tagPrefix = "render-v";   /* the renderer's releases (plugin-v… are another piece) */
   }
   {
     /* (3.0) Rodolfo: gamescope in Escalado. Found in PATH with its version; when missing, «Instalar» runs the distribution's package
@@ -389,6 +396,7 @@ inline std::vector<Entry> builtinEntries() {
                       SHP_CATEGORY_UPSCALING, Install::Download, "https://github.com/ValveSoftware/gamescope");
     g.package = "gamescope", g.systemPackage = true, g.versionOf = "gamescope";
     g.detect.binaries = {"gamescope"};
+    g.releaseRepo = "ValveSoftware/gamescope", g.tagPrefix = "";   /* no GitHub releases: its tags (3.17.1) */
     g.downloadHow = "sh -c 'if command -v pacman >/dev/null; then pkexec pacman -S --needed --noconfirm gamescope; "
                     "elif command -v apt-get >/dev/null; then pkexec apt-get install -y gamescope; "
                     "elif command -v dnf >/dev/null; then pkexec dnf install -y gamescope; "
@@ -408,12 +416,14 @@ inline std::vector<Entry> builtinEntries() {
     Entry &l = theirs("lsfg", "Lossless Scaling (lsfg-vk)", "La generación de cuadros de Lossless Scaling en Linux; necesita el juego de Steam.",
                       SHP_CATEGORY_FRAMEGEN, Install::DetectOnly, "https://github.com/PancakeTAS/lsfg-vk");
     l.detect.layerEnv = {"ENABLE_LSFG"};
+    l.releaseRepo = "PancakeTAS/lsfg-vk";
     l.uninstallHint = "Se quita con el paquete de tu distribución o con su script de instalación.";
   }
   {
     Entry &v = theirs("vkbasalt", "vkBasalt", "Capa de Vulkan con efectos ReShade dentro del juego.", SHP_CATEGORY_EFFECTS, Install::DetectOnly,
                       "https://github.com/DadSchoorse/vkBasalt");
     v.detect.layerEnv = {"ENABLE_VKBASALT"};
+    v.releaseRepo = "DadSchoorse/vkBasalt";
     v.uninstallHint = "Se quita con el paquete de tu distribución (vkbasalt).";
   }
   {
@@ -717,6 +727,9 @@ inline bool removeUserPlugin(const Removal &r, bool settingsToo, std::string *er
     return false;
   }
   if (settingsToo) std::filesystem::remove(r.settings, ec);
+  /* (3.0.2) the version kept for «Volver a la anterior» (plugin_updates.h) goes with it */
+  const std::string id = std::filesystem::path(r.folder).filename().string();
+  std::filesystem::remove_all(envOr("XDG_DATA_HOME", home() + "/.local/share") + "/spatialhub/plugin-previous/" + id, ec);
   return true;
 }
 
