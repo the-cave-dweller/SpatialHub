@@ -3,6 +3,11 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.10 · Menos registro con la raya de la vista previa
+
+- **El registro ya no se llena al mover la raya de la vista previa.** Con la página de Efectos abierta sobre un juego, la línea «[capa] region de entrada: solo la tarjeta» (ahora «input region: the card only») salía en cada cuadro mientras la raya se movía (121 veces en 3 segundos). Ahora sale solo cuando cambia.
+- **Nota sobre los cuelgues con Cyberpunk 2077 y MAKO.** Si el juego se minimiza o rehace su cadena de presentación (por ejemplo, al abrir Efectos encima), la imagen puede quedarse quieta con el sonido sonando: el juego espera para siempre dentro de `vkCreateSwapchainKHR` de MAKO. Pasa también con el renderizado neuronal apagado; con él encendido es más probable. El arreglo del cuelgue de NINJA GAIDEN 2 está en SpatialHub Neural 0.5.4.
+
 ## Versión 3.0.6 · Opciones que chocan
 
 - **Lo que rompe otra opción ya no se puede elegir.** Si encender algo estropea otra opción que está puesta, sale en gris con una línea que dice por qué y qué apagar primero. Nada cambia la otra opción a escondidas. Los choques que hay:
