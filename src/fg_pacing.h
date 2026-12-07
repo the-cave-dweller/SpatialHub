@@ -159,8 +159,8 @@ inline double nextDue(const std::vector<Slot> &slots, double at) {
 /* how many classes of points a refresh gets for `realFps` x `most` on a screen of `refreshHz` (0 = do not lock: real × N is
    under the refresh, a batch has fewer frames than refreshes, and there is nothing to keep even). `before`, the last answer: a
    rate near a whole number of refreshes keeps it, so that a source going round 82.5 x2 does not switch every batch. `drawMs`:
-   what a picture takes the loop (0 = not known): points closer than that would be drawn late, one after another, and the kept
-   one with them (SIMULATED: 3.5 ms a present with three points a refresh, judder 0.48, worse than no lock), so there are never
+   what a picture takes the loop, the slow turns that take a real frame included (0 = not known): points closer than that would
+   be drawn late, one after another, and the kept one with them (SIMULATED: 3.5 ms a present with three points a refresh, judder 0.48, worse than no lock), so there are never
    more classes than fit, even if real × N is then not reached (it was not before either: the loop cannot present faster) */
 inline int lockedClasses(double realFps, int most, double refreshHz, int before = 0, double drawMs = 0.0) {
   if (realFps <= 1.0 || refreshHz <= 1.0 || most < 2) return 0;
@@ -224,23 +224,30 @@ inline std::vector<Slot> locked(double start, double interval, int room, double 
    the grid */
 inline double lockedStart(const std::vector<Slot> &slots, double start) { return slots.empty() ? start : std::max(start, slots.front().due); }
 
-/* Which class the compositor latches, and whether the grid sits clear of the latch. VK_KHR_present_wait says which pictures are
-   done (shown, or replaced by a later one); looked at more often than twice a refresh, what is done between two looks is one
-   refresh's pictures, and the newest of them is the one shown. The latched class is the one that is shown EVERY time it was
-   presented in the refresh (a later class shows only when it was presented and the latched one was not). When even that one
-   is shown less than kSure of the times, its points land on the latch itself (they make it at some refreshes and miss it at
-   others, as the present's own time wanders by a fraction of a millisecond: SIMULATED, one phase in eight of the screen
-   against the loop's clock gave judder 0.7, worse than no lock), and the grid is moved half a pitch (then a quarter, three
-   quarters...), which puts the latch between two points */
+/* Which class the compositor latches, and where the grid should sit against the latch. VK_KHR_present_wait says which pictures
+   are done (shown, or replaced by a later one). Two refreshes are a whole refresh apart, so what is done between two looks less
+   than a refresh apart is one refresh's, and the newest of it is the one shown. The latched class is the one that is shown
+   EVERY time it was presented in the refresh (a later class shows only when it was presented and the latched one was not).
+   A point of the kept class that lands on the latch itself makes it at some refreshes and misses it at others: a refresh
+   with two of them, then one with none (SIMULATED: one phase in eight of the screen against the loop's clock gave judder 0.7,
+   worse than no lock). The turn that takes a real frame does more than the others and presents its point later, so the
+   phases clear of the latch can be a narrow band (MEASURED in NINJA GAIDEN 2: a present 3.3 ms, a turn with a real frame
+   some 3 ms more; SIMULATED: three phases in eight bad). So the grid looks for its place: each kSeen refreshes counts the
+   ones that went wrong, and while that is over kGood it tries the next of eight places (half a pitch, then quarters,
+   eighths); after all eight it stays on the one that went best. Once settled, it looks again only when its count gets much
+   worse (the screen or the loop changed) */
 struct LockWatch {
-  static constexpr int kIds = 256, kSeen = 48;
-  static constexpr double kSure = 0.92, kKeep = 0.97;
+  static constexpr int kIds = 256, kSeen = 64, kPlaces = 8;
+  static constexpr double kSure = 0.92, kKeep = 0.97, kGood = 0.03, kWorse = 0.08;
+  static constexpr int kWorseTimes = 1;
 
   /* the grid's place, as a fraction of the pitch: origin = offset × pitch */
-  double offset() const { return kOffsets[step % 8]; }
+  double offset() const { return kOffsets[place]; }
   /* the class kept in every batch: the latched one once it is known, 0 before */
   int keep() const { return latched; }
   bool known() const { return sure; }
+  bool settled() const { return settledNow; }
+  double badShare() const { return lastBad; }
   /* a picture was presented with this number; `index`: its point on the grid (-1: a redraw for the head or the menu) */
   void presented(uint64_t id, long index) {
     if (id != 0) ids[id % kIds] = {id, index};
@@ -248,9 +255,9 @@ struct LockWatch {
   /* a look found every picture up to `id` done, `gap` seconds after the look before, with the grid in `classes` classes.
      True: the grid moved (the next batches go on the new one) */
   bool done(uint64_t id, double gap, double period, int classes) {
-    if (classes != lastClasses) restart(), lastClasses = classes;
+    if (classes != lastClasses) restart(), forget(), lastClasses = classes;
     if (id <= last) return false;
-    const bool counted = last != 0 && classes > 0 && gap > 0.0 && gap < 0.5 * period && id - last < (uint64_t)kIds;
+    const bool counted = last != 0 && classes > 0 && gap > 0.0 && gap < 0.9 * period && id - last < (uint64_t)kIds;
     int in[kWeftMost] = {};
     long newest = -1;
     for (uint64_t i = last + 1; i <= id && counted; i++) {
@@ -268,20 +275,40 @@ struct LockWatch {
     /* the kept class is presented at every refresh: one of its points to each refresh, or they straddle the latch (two in one
        refresh, then none). None alone is a point the batch had no room for, or a late frame: not the grid's fault. And once the
        latched class is known, a later class shown over it is the next class straddling the latch */
-    edge[head] = in[latched] >= 2 || (sure && in[latched] == 1 && shown != latched), head = (head + 1) % kSeen;
-    if (++groups < kSeen) return false;
-    int bad = 0;
-    for (int i = 0; i < kSeen; i++) bad += edge[i] ? 1 : 0;
-    if ((double)bad > (1.0 - kSure) * (double)kSeen) {
-      step++, moves++, restart();
-      return true;
-    }
+    bad += in[latched] >= 2 || (sure && in[latched] == 1 && shown != latched) ? 1 : 0;
     int best = latched;
     for (int c = 0; c < classes; c++)
       if (share(c) > share(best) + 0.02) best = c;
-    if (best != latched) latched = best, groups = 0;   /* the edge is judged again for the new class */
+    if (best != latched) latched = best, groups = 0, bad = 0;   /* the edge is judged again for the new class */
     sure = share(latched) >= kSure;
-    return false;
+    if (++groups < kSeen) return false;
+    lastBad = (double)bad / (double)kSeen;
+    groups = 0, bad = 0;
+    if (settledNow) {
+      /* much worse than when it settled: the screen or the loop changed, look again. (MEASURED in NINJA GAIDEN 2 with a loop
+         whose turns take 3 to 7 ms: no place is clean there, and the grid kept moving; SIMULATED, holding a place longer did
+         not help that case and hurt others) */
+      worse = lastBad > std::max(2.0 * kGood, rates[place] + kWorse) ? worse + 1 : 0;
+      if (worse < kWorseTimes) return false;
+      forget();
+    }
+    rates[place] = lastBad;
+    if (lastBad <= kGood) {
+      settledNow = true;
+      return false;
+    }
+    int next = -1;
+    for (int i = 1; i <= kPlaces && next < 0; i++)
+      if (rates[(place + i) % kPlaces] < 0.0) next = (place + i) % kPlaces;
+    if (next < 0) {   /* all tried: the best */
+      next = 0;
+      for (int i = 1; i < kPlaces; i++)
+        if (rates[i] < rates[next]) next = i;
+      settledNow = true;
+    }
+    if (next == place) return false;
+    place = next, moves++, restart();
+    return true;
   }
   double share(int c) const { return had[c] >= 3.0 ? won[c] / had[c] : 0.0; }
   long moves = 0;
@@ -289,19 +316,24 @@ struct LockWatch {
 private:
   void restart() {
     for (int c = 0; c < kWeftMost; c++) had[c] = won[c] = 0.0;
-    for (bool &e : edge) e = false;
-    groups = 0, head = 0, sure = false, latched = 0;
+    groups = 0, bad = 0, sure = false, latched = 0;
   }
-  static constexpr double kOffsets[8] = {0.0, 0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875};
+  void forget() {
+    for (double &r : rates) r = -1.0;
+    settledNow = false, worse = 0;
+  }
+  /* in the order they are tried: each one as far as can be from those tried before it */
+  static constexpr double kOffsets[kPlaces] = {0.0, 0.5, 0.25, 0.75, 0.125, 0.625, 0.375, 0.875};
   struct Id {
     uint64_t id = 0;
     long index = -1;
   } ids[kIds] = {};
   uint64_t last = 0;
   double had[kWeftMost] = {}, won[kWeftMost] = {};
-  bool edge[kSeen] = {};
-  int groups = 0, head = 0, step = 0, latched = 0, lastClasses = 0;
-  bool sure = false;
+  double rates[kPlaces] = {-1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0};
+  double lastBad = 0.0;
+  int groups = 0, bad = 0, place = 0, latched = 0, lastClasses = 0, worse = 0;
+  bool sure = false, settledNow = false;
 };
 
 /* ---- filling to the refresh ---- */

@@ -85,6 +85,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -2675,7 +2676,7 @@ struct Run {
   long moves = 0;   /* the locked grid moved off the latch (LockWatch) */
 };
 static Run run(Way way, double fps, double jitter, int mult, double hz, double phase, double latch = 0.002, double cost = 0.002, double seconds = 20.0,
-               double speed = 1500.0) {
+               double speed = 1500.0, double takeCost = 0.0) {
   Run r;
   const double T = 1.0 / hz;
   (void)0;
@@ -2723,7 +2724,7 @@ static Run run(Way way, double fps, double jitter, int mult, double hz, double p
     interval = cad.interval(interval);
     PA = A, PB = B, A = B, B = got;
     if (A < 0.0) return true;
-    if (way == Way::Locked) per = fgpacing::lockedClasses(1.0 / interval, mult, hz, per, cost * 1000.0);
+    if (way == Way::Locked) per = fgpacing::lockedClasses(1.0 / interval, mult, hz, per, (cost + 0.0003 + takeCost) * 1000.0);   /* the slow turns (vkview.cpp: 90th percentile) */
     if (way == Way::Locked && per > 0) {
       std::vector<fgpacing::Slot> fresh = fgpacing::locked(start, interval, mult, T / per, watch.offset() * T / per, per, watch.keep());
       plan = fgpacing::carry(plan, now, fgpacing::lockedStart(fresh, start), fresh);
@@ -2797,7 +2798,7 @@ static Run run(Way way, double fps, double jitter, int mult, double hz, double p
         if (upTo > polled) watch.done(upTo, lastPoll >= 0.0 ? t - lastPoll : 0.0, T, per), polled = upTo;
         lastPoll = t;
       }
-      takeNew(t);
+      if (takeNew(t) && takeCost > 0.0) t += takeCost;   /* the turn that takes a real frame does more (capture, Weft's batch) */
       double nap = 0.0015;
       if (!plan.empty()) {
         const fgpacing::Slot &slot = plan[fgpacing::slotAt(plan, t)];
@@ -2871,7 +2872,7 @@ int smooth() {
           bool failed = false;
           if (w == 3 && over)
             failed = x.judder > std::max(worst[0].judder, worst[1].judder) + 0.08 || x.judder > 0.6 * worst[2].judder || x.delay > worst[1].delay ||
-                     x.presented < 0.97 * std::min(worst[2].presented, fps * mult);
+                     x.presented < 0.97 * std::min(std::min(worst[2].presented, fps * mult), hz * std::floor(1.0 / hz / 0.0023));
           bad = bad || failed;
           char src[32];
           std::snprintf(src, sizeof src, "%2.0f fps ±%2.0f%% x%d", fps, jitter * 100.0, mult);
@@ -2879,6 +2880,26 @@ int smooth() {
                       x.delay * 1000.0, failed ? "  FAILED" : "");
         }
       }
+  /* NINJA GAIDEN 2 as MEASURED live (7 Dec 2026): 44 real frames, uneven; a present 3.3 ms and some 3 ms more in the turn that
+     takes a real frame, then a heavier loop. SMOOTH_LIVE="fps jitter present_ms take_ms" runs another */
+  std::printf("\nA slow loop (x6, worst of eight phases)       | FIFO     | just in time | old Mailbox | locked: judder, pict/s, delay\n");
+  std::vector<std::array<double, 4>> slow = {{44, 0.1, 3.3, 3.0}, {44, 0.1, 4.5, 4.0}, {60, 0.02, 2.5, 3.0}};
+  if (const char *e = std::getenv("SMOOTH_LIVE")) {
+    std::array<double, 4> c{};
+    if (std::sscanf(e, "%lf %lf %lf %lf", &c[0], &c[1], &c[2], &c[3]) == 4) slow = {c};
+  }
+  for (const auto &c : slow) {
+    Run worst[4];
+    for (int w = 0; w < 4; w++)
+      for (int p = 0; p < 8; p++) {
+        const Run x = run((Way)w, c[0], c[1], 6, hz, (p + 0.37) / 8.0 / hz, 0.002, c[2] / 1000.0, 20.0, 1500.0, c[3] / 1000.0);
+        if (p == 0 || x.judder > worst[w].judder) worst[w] = x;
+      }
+    const bool failed = worst[3].judder > 0.7 * worst[2].judder;
+    bad = bad || failed;
+    std::printf("%2.0f fps ±%2.0f%%, a present %.1f ms (+%.1f taking) | %6.3f   | %6.3f       | %6.3f      | %6.3f, %5.1f, %5.1f ms%s\n", c[0], c[1] * 100.0, c[2], c[3],
+                worst[0].judder, worst[1].judder, worst[2].judder, worst[3].judder, worst[3].presented, worst[3].delay * 1000.0, failed ? "  FAILED" : "");
+  }
   /* where the compositor latches and what a present costs are not known: NINJA GAIDEN 2's case under other ones */
   std::printf("\n60 fps ±2%% x6, other screens and loops (worst of eight phases) | old Mailbox: judder, delay | locked: judder, delay, pict/s\n");
   for (double latch : {0.0005, 0.002, 0.004})
@@ -2889,7 +2910,7 @@ int smooth() {
         if (p == 0 || a.judder > o.judder) o = a;
         if (p == 0 || b.judder > l.judder) l = b;
       }
-      const bool failed = l.judder > 0.6 * o.judder || l.presented < 0.97 * std::min(o.presented, hz * std::max(1.0, std::floor(1.0 / hz / cost)));
+      const bool failed = l.judder > 0.6 * o.judder || l.presented < 0.97 * std::min(o.presented, hz * std::max(1.0, std::floor(1.0 / hz / (cost + 0.0003))));
       bad = bad || failed;
       std::printf("latch %.1f ms before, a present %.1f ms   | %6.3f, %5.1f ms | %6.3f, %5.1f ms, %5.1f%s\n", latch * 1000.0, cost * 1000.0, o.judder, o.delay * 1000.0,
                   l.judder, l.delay * 1000.0, l.presented, failed ? "  FAILED" : "");

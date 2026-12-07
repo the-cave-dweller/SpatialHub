@@ -540,8 +540,10 @@ static double g_fpsVisto = 0.0, g_mapaMs = 0.0;   /* for the `estado`: the perfo
    took more than one and a half refreshes (each one is a lost refresh: a flash with the beam) and how long the viewer's
    frame takes on the card (the average of the last 5 s) */
 static double g_hzPanel = 0.0, g_tarjetaMs = 0.0;
-/* (3.0.22) what a turn that presents takes in Mailbox, smoothed (ms): the lock's grid never has points closer than that */
+/* (3.0.22) what a turn that presents takes in Mailbox (ms, the 90th percentile): the lock's grid never has points closer than that */
 static double g_mailboxDrawMs = 0.0;
+static double g_lockLateSum = 0.0;   /* (3.0.22) how late the locked points went out (for ODYSSEYVK_WEFT_STEPS) */
+static long g_lockLateN = 0, g_lockLateOver = 0;
 /* (v1.31) THE MAP, TO A FILE. Rodolfo, with Stray and 1.30: «igual» (the squares next to the posts). Three supposed causes
    (resolution, delay, the cut's threshold) do not reproduce them with a scene of exact depth: the real map is needed. On
    setting the debug view (Ctrl+Shift+9) the network's thread stores once, in ~/.local/state/odysseyvk/foto-mapa/: crudo.pgm
@@ -9419,10 +9421,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const bool onePer = wv.hazEncendido() && wv.hazAjustes().porSiSolo() && g_haz.beat.needless && g_hzPanel > 30.0;
           /* (2.6.17) Weft's frames, always to the refresh nearest to each (fg_pacing.h): the screen may be the 75 Hz one, where
              the frames are not a divisor of the refreshes. MAKO FG's keep the pace they had */
-          vistaFg = fgVideo.vista(fgpacing::lookAt(wv.mailbox() ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo, now, g_hzPanel,
+          /* (3.0.22) locked to the refresh, by the clock as it is now, not as it was when the turn began: a turn that took a real
+             frame (the capture, Weft's batch) has spent milliseconds already, and the point due by now is the one whose moment is
+             nearest to when this picture lands (MEASURED in NINJA GAIDEN 2: the locked points went out 1.6 ms late on average) */
+          const double lookNow = fgVideo.lockClasses() > 0 ? glfwGetTime() : now;
+          vistaFg = fgVideo.vista(fgpacing::lookAt(wv.mailbox() ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo, lookNow, g_hzPanel,
                                                    onePer || fgVideo.engine() == FgVideo::Engine::Weft),
                                   &cambio);
-          if (wv.mailbox() && fgVideo.engine() == FgVideo::Engine::Weft) g_fgSlotDue = g_fgSlotDue || cambio, g_fgNextDue = fgVideo.nextDue(now);
+          if (wv.mailbox() && fgVideo.engine() == FgVideo::Engine::Weft) g_fgSlotDue = g_fgSlotDue || cambio, g_fgNextDue = fgVideo.nextDue(lookNow);
         }
         const VkImageView vg = vistaFg;
 #ifdef HAVE_CAPTURE
@@ -12310,7 +12316,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     /* (3.0.22) the pictures done since the last look (VK_KHR_present_wait, without waiting): for Mailbox's lock (LockWatch), and
        with ODYSSEYVK_WEFT_STEPS=1 the steps between the pictures on screen, every 5 s. Looked at every turn, so what is done
-       between two looks less than half a refresh apart is one refresh's: its newest picture is the one shown */
+       between two looks less than half a refresh apart is one refresh's: its newest picture is the one shown. LockWatch keeps
+       to that rule; the steps also take a look that found a single picture done */
     if (wv.presentIds() && fgVideo.abierto() && g_hzPanel > 30.0) {
       static uint64_t looked = 0;
       static double lookedAt = -1.0;
@@ -12335,7 +12342,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           long steps = 0, repeats = 0, off = 0, groups = 0;
         } st;
         const double m = fgVideo.momentOf(done);
-        const bool one = gap > 0.0 && gap < 0.5 * period && m >= 0.0;
+        /* (a single picture done is one refresh's too: FIFO and just in time, whose turns are a refresh apart) */
+        const bool one = gap > 0.0 && (gap < 0.5 * period || done - looked == 1) && m >= 0.0;
         /* two groups that were each one refresh's: the refreshes between them (more than one = the screen repeated a picture) */
         if (one && st.one && st.moment >= 0.0 && m >= st.moment && m - st.moment < 0.25) {
           const long n = std::max(1L, std::lround((now - st.at) / period));
@@ -12353,16 +12361,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const fgpacing::LockWatch &lw = fgVideo.lockWatch();
           if (stepsLog && st.steps > 0)
             std::printf("[weft] steps on screen (%s%s): %ld refreshes, judder %.3f, repeated %.1f%%, a quarter off or more %.1f%%, %.1f ms from a picture's moment "
-                        "to when the compositor says it is shown\n",
+                        "to when the compositor says it is shown; a present takes %.2f ms, locked points %.2f ms late on average, %.0f%% over 1 ms\n",
                         wv.mailbox() ? (fgVideo.lockClasses() > 0 ? "Mailbox locked" : "Mailbox") : fgPresent == 2 ? "FIFO just in time" : "FIFO",
                         fgVideo.lockClasses() > 0 ? (", " + std::to_string(fgVideo.lockClasses()) + " points a refresh, class " + std::to_string(lw.keep()) +
                                                      (lw.known() ? " learnt" : " not learnt yet"))
                                                         .c_str()
                                                   : "",
                         st.steps, std::sqrt(st.sq / (double)st.steps), 100.0 * (double)st.repeats / (double)st.steps, 100.0 * (double)st.off / (double)st.steps,
-                        1000.0 * st.delay / (double)std::max(1L, st.groups));
+                        1000.0 * st.delay / (double)std::max(1L, st.groups), g_mailboxDrawMs, 1000.0 * g_lockLateSum / (double)std::max(1L, g_lockLateN),
+                        100.0 * (double)g_lockLateOver / (double)std::max(1L, g_lockLateN));
           std::fflush(stdout);
           st.sq = st.delay = 0.0, st.steps = st.repeats = st.off = st.groups = 0, st.since = now;
+          g_lockLateSum = 0.0, g_lockLateN = g_lockLateOver = 0;
         }
         looked = done;
       }
@@ -12427,10 +12437,24 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        room in the swapchain: that wait is not work */
     if (wv.presentIds() && fgPresent == 2 && !wv.mailbox()) fgJit.end(fgJit.standingDown() ? tirPresenta0 : glfwGetTime(), frameBien ? wv.presentCount() : 0, newSource);
     /* (3.0.22) what was presented, by its number: Mailbox's lock learns from it, and the steps on screen are measured with it */
-    if (frameBien && wv.presentIds() && fgVideo.abierto() && g_turnFg) fgVideo.presented(wv.presentCount());
+    if (frameBien && wv.presentIds() && fgVideo.abierto() && g_turnFg) {
+      /* how late a locked point went out after its due (for the steps' line) */
+      if (fgVideo.lockClasses() > 0 && fgVideo.shownDue() > 0.0) {
+        const double late = now - fgVideo.shownDue();
+        if (late >= 0.0 && late < 0.05) g_lockLateSum += late, g_lockLateN++, g_lockLateOver += late > 0.001 ? 1 : 0;
+      }
+      fgVideo.presented(wv.presentCount());
+    }
     if (frameBien && wv.mailbox()) {
-      const double took = (glfwGetTime() - now) * 1000.0;
-      g_mailboxDrawMs = g_mailboxDrawMs <= 0.0 ? took : g_mailboxDrawMs + 0.05 * (took - g_mailboxDrawMs);
+      /* the 90th percentile of the last turns that presented: the ones that take a real frame do more, and a grid point due in one of
+         them goes out late (MEASURED in NINJA GAIDEN 2: a present 3.3 ms, and some 3 ms more with a real frame) */
+      static double turns[64] = {};
+      static int turnHead = 0, turnCount = 0;
+      turns[turnHead] = (glfwGetTime() - now) * 1000.0, turnHead = (turnHead + 1) % 64, turnCount = std::min(turnCount + 1, 64);
+      double sorted[64];
+      std::copy(turns, turns + turnCount, sorted);
+      std::sort(sorted, sorted + turnCount);
+      g_mailboxDrawMs = sorted[std::min(turnCount - 1, (turnCount * 9) / 10)];
     }
 #else
     const bool frameBien = wv.frame(&err);

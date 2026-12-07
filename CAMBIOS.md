@@ -3,15 +3,16 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 3.0.22 · Mailbox de Weft tan fluido como FIFO
+## Versión 3.0.22 · Mailbox de Weft más parejo
 
-- **Mover la cámara en Mailbox ya no va a saltitos.** En NINJA GAIDEN 2 (60 cuadros reales, x6, pantalla de 165 Hz) Mailbox se sentía menos fluido que FIFO, sobre todo al pasar junto a las columnas. FIFO y «Justo a tiempo» hacen un cuadro para el instante exacto de cada refresco. Mailbox, en cambio, presentaba los cuadros del lote cada 2,8 ms, y la pantalla toma el más nuevo cada 6,1 ms: el cuadro mostrado llevaba a veces 0 ms y a veces casi 3 ms de retraso, así que unos pasos del movimiento salían cortos y otros largos.
-  - Ahora los cuadros generados en Mailbox caen sobre una rejilla del propio refresco (dos o tres puntos por refresco) y cada uno se genera para el instante de su punto. La pantalla toma siempre la misma clase de punto, y todos los pasos miden un refresco.
-  - Sigue siendo Mailbox: nada espera a la pantalla y sigue saliendo real × multiplicador (360 imágenes por segundo a 60 ×6).
-  - El visor averigua qué punto toma la pantalla (con VK_KHR_present_wait, sin esperar) y, si la rejilla cae justo en el instante en que el compositor toma la imagen, la corre medio punto.
-  - Medido en simulación (barras que se desplazan a velocidad constante): a 60 ×6 la irregularidad baja de 0,20 a 0,06, a 60 ×4 de 0,34 a 0,05; FIFO da 0,03. El retraso sube unos 3 ms respecto al Mailbox de antes y sigue unos 6 ms por debajo de «Justo a tiempo».
-  - **Única excepción:** si dibujar una imagen tarda más que la separación entre dos puntos de la rejilla, se queda en una imagen por refresco (fluida, pero menos imágenes por segundo que real × multiplicador).
+- **Mover la cámara en Mailbox va a pasos más parejos.** En NINJA GAIDEN 2, Mailbox se sentía menos fluido que FIFO, sobre todo al pasar junto a las columnas. FIFO y «Justo a tiempo» hacen un cuadro para el instante exacto de cada refresco. Mailbox, en cambio, presentaba los cuadros del lote a su propio ritmo (a 60 ×6, cada 2,8 ms), y la pantalla toma el más nuevo cada 6,1 ms: el cuadro mostrado llevaba unas veces 0 ms y otras casi 3 ms de retraso, así que unos pasos del movimiento salían cortos y otros largos.
+  - Ahora los cuadros generados en Mailbox caen sobre una rejilla del propio refresco (uno, dos o tres puntos por refresco) y cada uno se genera para el instante de su punto. La pantalla toma siempre la misma clase de punto, y los pasos miden un refresco.
+  - Sigue siendo Mailbox: nada espera a la pantalla y, mientras el visor dé abasto, sigue saliendo real × multiplicador.
+  - El visor averigua con VK_KHR_present_wait (sin esperar) qué punto toma la pantalla, y prueba hasta ocho posiciones de la rejilla hasta dar con la que cae lejos del momento en que el compositor toma la imagen.
+  - **Única excepción:** si dibujar una imagen (contando las vueltas que toman un cuadro real) tarda más que la separación entre dos puntos de la rejilla, la rejilla tiene menos puntos, hasta uno por refresco: más parejo, pero menos imágenes por segundo que real × multiplicador.
   - Con real × multiplicador por debajo del refresco (por ejemplo 60 ×2) no hay nada que fijar y queda como antes.
+  - **Medido en NINJA GAIDEN 2** (el juego iba a unos 44 cuadros reales, x6, 165 Hz; cada imagen del visor tardaba de 3 a 7 ms, así que la rejilla quedó en un punto por refresco). Irregularidad de los pasos en pantalla (0 = perfecto) y pasos desviados un cuarto o más: Mailbox de antes 0,58 y 80 %; Mailbox nuevo 0,36 y 17 %; FIFO 0,25 y 5 %; «Justo a tiempo» 0,17 y 1 %. Con un visor así de cargado, «Justo a tiempo» sigue siendo lo más fluido y también lo más rápido (42 ms frente a 55 ms de Mailbox).
+  - En simulación, con un visor ligero, a 60 ×6 la irregularidad baja de 0,20 a 0,05 (FIFO: 0,03), con unos 3 ms más de retraso que el Mailbox de antes y unos 5 ms menos que «Justo a tiempo».
   - `ODYSSEYVK_WEFT_MAILBOX_LOCK=0` vuelve al Mailbox anterior para comparar. `ODYSSEYVK_WEFT_STEPS=1` escribe en el registro, cada 5 s, cómo de parejos son los pasos que llegan a la pantalla en cualquier modo.
 
 ## Versión 3.0.20 · Actualizador de MAKO y nada ajeno se instala solo

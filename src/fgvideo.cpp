@@ -1181,7 +1181,7 @@ bool FgVideo::takeReal(const VkImg &src, double ahora, std::string *err, const s
 /* (3.0.22) what the view given stands for: called with the slot chosen (null: the held real frame), before ultimaVista_ moves */
 void FgVideo::note(const fgpacing::Slot *slot, VkImageView v) {
   if (v == ultimaVista_) return;
-  freshView_ = true, shownPoint_ = slot ? slot->point : -1;
+  freshView_ = true, shownPoint_ = slot ? slot->point : -1, shownDue_ = slot ? slot->due : -1.0;
   if (!slot) {
     shownMoment_ = planFrom_;
     return;

@@ -175,6 +175,8 @@ public:
   bool lockDone(uint64_t id, double gap) { return lockOn_ && lockHz_ > 1.0 && lockWatch_.done(id, gap, 1.0 / lockHz_, lockClasses_); }
   /* (3.0.22) the moment in the source (the clock the real frames were taken by) that the picture with this present number
      stands for: a real frame's, or between two of them; -1 = not known. To measure the steps on screen (vkview.cpp) */
+  /* (3.0.22) when the slot of the last view given was due (-1 = no slot): how late the loop presents a locked point */
+  double shownDue() const { return shownDue_; }
   double momentOf(uint64_t id) const {
     const Shown &x = shownIds_[id % kShownIds];
     return x.id == id ? x.moment : -1.0;
@@ -194,7 +196,7 @@ private:
   int lockClasses_ = 0;
   fgpacing::LockWatch lockWatch_;
   long shownPoint_ = -1;
-  double shownMoment_ = -1.0;
+  double shownMoment_ = -1.0, shownDue_ = -1.0;
   bool freshView_ = false;
   struct Shown {
     uint64_t id = 0;
