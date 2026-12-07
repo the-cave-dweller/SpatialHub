@@ -82,9 +82,12 @@ public:
      whole screen, that frame's weave is not painted */
   /* (v1.23) `soloIzquierda`: the source to the left of the line; to the right nothing is copied (what the weave painted
      stays: the depth view), and the weave is painted even if the hole covers the screen */
-  void ponerVista(float x, float y, float w, float h, float corte, bool soloIzquierda = false) {
+  /* (3.0.32) `efectosEnteros`: two neural models on the line (neural_compare.h): the effects on the whole game and the line only
+     dividing the models (neuralLine), so that both sides carry the same effects */
+  void ponerVista(float x, float y, float w, float h, float corte, bool soloIzquierda = false, bool efectosEnteros = false) {
     vista_[0] = x, vista_[1] = y, vista_[2] = w, vista_[3] = h, vista_[4] = corte;
     vistaSoloIzq_ = soloIzquierda && corte > 0.0f;
+    vistaEfectosEnteros_ = efectosEnteros && !vistaSoloIzq_;
   }
   /* the newest real source (the one that arrived and has not yet gone through frame(), or the last one that did) */
   const VkImg *fuenteReal() const;
@@ -556,6 +559,7 @@ private:
   /* (v1.18) the effects view: the panel's hole, whether the swapchain lets its images be copied to, and the line's target */
   float vista_[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
   bool vistaSoloIzq_ = false;
+  bool vistaEfectosEnteros_ = false;   /* (3.0.32) ponerVista: the effects on both sides of the line */
   haz::Ajustes haz_;                               /* (v1.18) ShaderBeam */
   float hazN_ = 1.0f;                              /* panel refreshes per CRT refresh, with the LCD slip */
   double hazHzPanel_ = 0.0;

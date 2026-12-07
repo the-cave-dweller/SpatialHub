@@ -222,28 +222,31 @@ int main() {
         require(withSection(out, "730390", cleared).find("compare_model = \n") != std::string::npos && parse(withSection(out, "730390", cleared), "730390").compareModel.empty(),
                 "a compare model taken off is written empty where there was one");
       }
-      // (2.7.11) a look or a model on the line's other side (neural_compare.h): read, written whole, and the game's over the default
+      // (2.7.11) a model on the line's other side (neural_compare.h). (3.0.32) Models only: 2.7.11's look (`compare_look`, `vs.` lines) is
+      // read as nothing and dropped from the section written again; both sides wear the page's look
       {
-        const std::string file = "[default]\ncompare_look = A\nvs.preset = light\nvs.style = natural\n\n[730390]\ncompare_look = B\nvs.intensity = 0.50\ncompare_swap = 1\n";
+        const std::string file = "[default]\ncompare_look = A\nvs.preset = light\nvs.style = natural\n\n[730390]\ncompare_model = other\ncompare_look = B\nvs.intensity = 0.50\ncompare_swap = 1\nunknown = 3\n";
         const Settings all = parse(file, ""), game = parse(file, "730390");
-        require(all.compareLook == "A" && all.vsLines == Lines({{"preset", "light"}, {"style", "natural"}}) && !all.compareSwap, "the default's look");
-        require(game.compareLook == "B" && game.vsLines == Lines({{"intensity", "0.50"}}) && game.compareSwap, "the game's own look replaces the default's lines");
-        Settings changed = game;
-        changed.vsLines = {{"preset", "overdrive"}};
-        const std::string out = withSection(file, "730390", changed);
-        require(out.find("vs.intensity") == std::string::npos && out.find("compare_look = B") < out.find("vs.preset = overdrive") &&
-                    parse(out, "730390").vsLines == Lines({{"preset", "overdrive"}}) && parse(out, "730390").compareSwap && parse(out, "").compareLook == "A",
-                "written again whole: " + out);
-        Settings off = changed;
-        off.compareLook.clear(), off.vsLines.clear(), off.compareSwap = false;
+        require(all.compareModel.empty() && !all.compareSwap && all.preset == Settings{}.preset, "the default's old look counts for nothing");
+        require(game.compareModel == "other" && game.compareSwap, "the game's model and swap");
+        const std::string out = withSection(file, "730390", game);
+        require(out.find("vs.intensity") == std::string::npos && out.find("compare_look = B") == std::string::npos && out.find("compare_model = other") != std::string::npos &&
+                    out.find("unknown = 3") != std::string::npos && out.find("compare_look = A\nvs.preset = light") != std::string::npos && parse(out, "730390").compareSwap,
+                "written again: the game's old look gone, the default's section untouched: " + out);
+        Settings off = game;
+        off.compareModel.clear(), off.compareSwap = false;
         const std::string none = withSection(out, "730390", off);
-        require(parse(none, "730390").compareLook.empty() && parse(none, "730390").vsLines.empty() && !parse(none, "730390").compareSwap &&
-                    withSection("", "5", Settings{}).find("compare_look") == std::string::npos && withSection("", "5", Settings{}).find("compare_swap") == std::string::npos,
+        require(parse(none, "730390").compareModel.empty() && !parse(none, "730390").compareSwap &&
+                    withSection("", "5", Settings{}).find("compare_swap") == std::string::npos,
                 "taken off, and never written where never chosen: " + none);
-        std::string model;
-        require(neuralcompare::vsLinesOf({{"preset", "light"}, {"model", "x"}, {"model_resolution", "0.5"}, {"grade_warmth", "0.20"}}, &model) ==
-                        Lines({{"preset", "light"}, {"grade_warmth", "0.20"}}) && model == "x",
-                "a profile as the other side's lines: its look and its model, not its cost");
+        require(neuralcompare::comparing("official", "neural-re-detailer") && neuralcompare::comparing("", "alpha") && !neuralcompare::comparing("", "official") &&
+                    !neuralcompare::comparing("alpha", "alpha") && !neuralcompare::comparing("alpha", ""),
+                "two models are compared only when the other one is not the page's own");
+        require(neuralcompare::title("official", "Oficial (DLSS)", neuralcompare::kKnownTitles) == "Oficial (DLSS)" &&
+                    neuralcompare::title("neural-re-detailer", "Oficial (DLSS)", neuralcompare::kKnownTitles) == "Neural Re-Detailer" &&
+                    neuralcompare::title("my-model", "Oficial (DLSS)", {{"my-model", "Mine"}}) == "Mine" && neuralcompare::title("folder", "O", {}) == "folder",
+                "each model by its name: the official one, a curated one by its entry's name, one of the user's by its folder");
+        require(neuralcompare::oldLookKey("compare_look") && neuralcompare::oldLookKey("vs.preset") && !neuralcompare::oldLookKey("compare_model"), "the old keys");
         std::string l, r;
         neuralcompare::sides("Oficial", "Re", true, false, &l, &r);
         require(l == "Re" && r == "Oficial", "the page's model right of the line");

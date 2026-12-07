@@ -428,6 +428,8 @@ void neuralSettings(NeuralDevice *n, double t) {
       mine = "enabled = 0\n";
       uint32_t stages = SHN_STAGE_BEFORE_UPSCALER;
       for (const auto &[k, v] : neuralLines(text, n->appId)) {
+        /* (3.0.32) the look 2.7.11 could put on the compare's other side is not passed on: both sides wear the game's (src/neural_compare.h) */
+        if (k == "compare_look" || k.rfind("vs.", 0) == 0) continue;
         mine += k + " = " + v + "\n";
         if (k == "enabled") enabled = !(v == "0" || v == "no" || v == "off");
         else if (k == "placement") {

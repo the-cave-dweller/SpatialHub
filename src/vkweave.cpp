@@ -2023,9 +2023,11 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destinoFinal, VkImageView 
   /* (v1.23) the effects' output may measure more than the source (upscaling to 6K or 8K): its coordinates, in its own */
   const int ew = conEfectos ? std::max(1, efectos_.anchoSalida()) : fuente.w, eh = conEfectos ? std::max(1, efectos_.altoSalida()) : fuente.h;
   const int me = std::max(1, std::min(ew - 1, (int)std::lround((double)mf * ew / std::max(1, fuente.w))));
-  if (vista_[4] <= 0.0f) {
-    /* without a line (the panel's since the view is full screen): the whole game, with its effects if there are any */
+  if (vista_[4] <= 0.0f || vistaEfectosEnteros_) {
+    /* without a line (the panel's since the view is full screen): the whole game, with its effects if there are any. (3.0.32) And
+       with two neural models on the line: the effects on both sides, the line only where the models meet */
     copia(conEfectos ? conEfectos : fuente.img, 0, 0, ew, eh, ix, iy, ix + iw, iy + ih, VK_FILTER_LINEAR);
+    if (vista_[4] > 0.0f && blanco_.valid()) copia(blanco_.img, 0, 0, 1, 1, md - 1, iy, md + 1, iy + ih, VK_FILTER_NEAREST);
   } else {
     copia(fuente.img, 0, 0, mf, fuente.h, ix, iy, md, iy + ih, VK_FILTER_LINEAR);
     copia(conEfectos ? conEfectos : fuente.img, me, 0, ew, eh, md, iy, ix + iw, iy + ih, VK_FILTER_LINEAR);

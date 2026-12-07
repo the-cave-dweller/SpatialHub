@@ -6964,7 +6964,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (2.7.5) and the Full 3D viewer, for the desktop's page: the same line divides its neural pass (VkWeave::neuralLine), and
            left of it the desktop is painted as it is captured. Only the plain view: the depth and ShaderBeam views are a game's */
         bool hayVista = (mediaEffectsAllowed || opts.desktop) && efectos::vistaPedida(&vx, &vy, &vw, &vh, &vc, &vSoloIzq, &vModo);
-        if (hayVista && opts.desktop && !mediaEffectsAllowed && vModo != 0) hayVista = false, vSoloIzq = false, vModo = 0;
+        if (hayVista && opts.desktop && !mediaEffectsAllowed && vModo != 0 && vModo != 3) hayVista = false, vSoloIzq = false, vModo = 0;
         /* ODYSSEYVK_VISTA_PRUEBA="x y ancho alto raya solo" (workshop, v1.23): the view as if the panel asked for it,
            without its file (which belongs to the real runtime folder): to try it in the separate compositor */
         if (static const char *vp = entornoOdyssey("ODYSSEYVK_VISTA_PRUEBA"); vp) {
@@ -6985,7 +6985,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
           if (z != wv.zonaHaz()) wv.ponerZonaHaz(z), ui.inputChanged = true;
         }
-        if (hayVista) wv.ponerVista(vx, vy, vw, vh, vc, vSoloIzq);
+        if (hayVista) wv.ponerVista(vx, vy, vw, vh, vc, vSoloIzq, vModo == 3);   /* (3.0.32) 3: the effects on both sides */
         else wv.ponerVista(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
         /* (v1.18) said when it is set and removed: it is seen in the log whether the panel's view reached the viewer */
         static bool vistaDicha = false;
