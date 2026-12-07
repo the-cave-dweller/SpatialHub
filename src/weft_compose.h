@@ -1,5 +1,5 @@
 #pragma once
-/* weft_compose.h — (3.0.22) Weft WHOLE on another card: the «Weft: composición» row of Ajustes › Offload (offload.h).
+/* weft_compose.h — (3.0.26) Weft WHOLE on another card: the «Weft: composición» row of Ajustes › Offload (offload.h).
 
    Rodolfo, 7 Dec 2026, with Weft in Mailbox, uncapped, real×N: the RTX 4090 draws the game and also composes every generated
    frame, so the game's own frame rate drops, while the RTX 5080 (driving the CRT) is mostly idle. «debe haber una opción para

@@ -119,7 +119,7 @@ public:
   void skip() { sequence_++; }
   Figures figures() const;
 
-  /* (3.0.22) ordinary memory both cards can take, shared with WeftCompose (weft_compose.h) */
+  /* (3.0.26) ordinary memory both cards can take, shared with WeftCompose (weft_compose.h) */
   struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;

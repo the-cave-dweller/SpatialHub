@@ -266,7 +266,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
   qci.queueFamilyIndex = qFamily_;
   qci.queueCount = 1;
   qci.pQueuePriorities = &prio;
-  /* (3.0.22) a queue of a family that only copies, where the card has one: its copy engines, which run beside the drawing.
+  /* (3.0.26) a queue of a family that only copies, where the card has one: its copy engines, which run beside the drawing.
      Frames crossing to another card go through it (weft_compose.h) so that their read-back and upload do not take turns with
      the drawing on the card's main engine. Without one, everything stays on the main queue */
   copyFamily_ = UINT32_MAX;

@@ -81,6 +81,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -473,6 +474,17 @@ struct Bench {
     Frame out((size_t)width * height * 4);
     std::memcpy(out.data(), stage.bytes, out.size());
     return out;
+  }
+  /* pass 5b's verdict on the last generated frame's pair: the share of the flow that agrees, the change of luminance, what is
+     left besides it, and how much the flow is followed */
+  std::array<float, 4> scene() {
+    begin(g);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {1, 1, 1};
+    vkCmdCopyImageToBuffer(g.cb, fg.sceneImage(), VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    finish(g);
+    const uint16_t *half = (const uint16_t *)stage.bytes;
+    return {halfToFloat(half[0]), halfToFloat(half[1]), halfToFloat(half[2]), halfToFloat(half[3])};
   }
   /* the flow of the last analysis as a picture: the colour is the direction, its strength the speed (full at 4 % of the width) */
   void saveFlow(const std::string &path) {
@@ -1226,7 +1238,7 @@ int share() {
   return 0;
 }
 
-/* (3.0.22) `compose W H HZ FPS MULT [mailbox|fifo] [SECONDS]`: Weft WHOLE on another card (weft_compose.h), as FgVideo drives it.
+/* (3.0.26) `compose W H HZ FPS MULT [mailbox|fifo] [SECONDS]`: Weft WHOLE on another card (weft_compose.h), as FgVideo drives it.
    CARD=name is the viewer's card (the display card), CARD2=name the other one. Three things:
      - the picture: x2 at 30 fps, every generated frame made there against the one made here (the same Weft: the same bytes);
      - a stand-in for the game: Weft's own analysis and six generated frames at W x H, in a loop on a device of its own on the
@@ -3265,6 +3277,101 @@ int main(int argc, char **argv) {
     }
     if (n == 0) die("not enough frames");
     std::printf("mean of %d: Weft PSNR %.2f dB · SSIM %.4f | plain blend PSNR %.2f dB · SSIM %.4f\n", n, ownP / n, ownS / n, plainP / n, plainS / n);
+    bench.times();
+    return 0;
+  }
+  /* a recorded clip (weft_record), every other real frame held out: each held-out frame against the one Weft makes at t = 1/2
+     from its two neighbours. One line per frame with what tells its kind apart (the mean luminance of both neighbours, how much
+     they differ, the nearest frame's and the plain blend's score) for sorting the misses by kind. WEFT_SAVE=12,40 keeps those
+     frames, with a map of the error (grey: |Weft - truth| x4; red where it is over 40 of 255) */
+  /* the same with STRIDE - 1 real frames held out between each two kept (3 to 6): FgVideo's batch of xSTRIDE at 1/STRIDE,
+     2/STRIDE..., each against its real frame. With a game's 30 frames a second the kept pairs are 10 to 5 a second apart, so
+     the motion is that many times a real pair's: a hard test of the generated frames' moments, not a likeness of x3 to x6 */
+  if (mode == "replaymult" && argc >= 6) {
+    const std::string raw = argv[2];
+    const int w = std::atoi(argv[3]), h = std::atoi(argv[4]), stride = std::max(2, std::min(6, std::atoi(argv[5])));
+    const int from = argc > 6 ? std::atoi(argv[6]) : 1, to = argc > 7 ? std::atoi(argv[7]) : 100000;
+    auto path = [&](int i) {
+      char name[600];
+      std::snprintf(name, sizeof name, "%s/%03d.rgba", raw.c_str(), i);
+      return std::string(name);
+    };
+    Bench bench;
+    bench.start(w, h, false, (uint32_t)stride);
+    std::vector<double> own((size_t)stride, 0.0), flat((size_t)stride, 0.0);
+    int n = 0;
+    for (int i = std::max(1, from); i + stride <= to && std::ifstream(path(i + stride)).good(); i += stride, n++) {
+      const Frame a = load(path(i), w, h), b = load(path(i + stride), w, h);
+      const std::vector<Frame> made = bench.batch(a, b, stride, 1, nullptr);
+      for (int k = 1; k < stride; k++) {
+        const Frame truth = load(path(i + k), w, h);
+        own[(size_t)k] += psnr(made[(size_t)k - 1], truth), flat[(size_t)k] += psnr(blendAt(a, b, (float)k / (float)stride), truth);
+      }
+    }
+    if (n == 0) die("not enough frames");
+    double so = 0, sf = 0;
+    for (int k = 1; k < stride; k++) {
+      std::printf("t=%d/%d: Weft %.2f dB · plain blend %.2f dB\n", k, stride, own[(size_t)k] / n, flat[(size_t)k] / n);
+      so += own[(size_t)k] / n, sf += flat[(size_t)k] / n;
+    }
+    std::printf("x%d over %d pairs: Weft %.2f dB · plain blend %.2f dB\n", stride, n, so / (stride - 1), sf / (stride - 1));
+    return 0;
+  }
+  if (mode == "replay" && argc >= 6) {
+    const std::string raw = argv[2], out = argv[5];
+    const int w = std::atoi(argv[3]), h = std::atoi(argv[4]);
+    const int from = argc > 6 ? std::atoi(argv[6]) : 2, to = argc > 7 ? std::atoi(argv[7]) : 100000;
+    std::vector<int> wanted;
+    if (const char *e = std::getenv("WEFT_SAVE"))
+      for (const char *c = e; *c;) {
+        wanted.push_back(std::atoi(c));
+        while (*c && *c != ',') c++;
+        if (*c) c++;
+      }
+    auto path = [&](int i) {
+      char name[600];
+      std::snprintf(name, sizeof name, "%s/%03d.rgba", raw.c_str(), i);
+      return std::string(name);
+    };
+    auto exists = [&](int i) { return std::ifstream(path(i)).good(); };
+    auto luma = [](const Frame &f) {
+      double s = 0;
+      for (size_t i = 0; i < f.size(); i += 4) s += 0.299 * f[i] + 0.587 * f[i + 1] + 0.114 * f[i + 2];
+      return s / (double)(f.size() / 4);
+    };
+    auto apart = [](const Frame &a, const Frame &b) {
+      double s = 0;
+      for (size_t i = 0; i < a.size(); i += 4) s += std::abs((int)a[i + 1] - (int)b[i + 1]);
+      return s / (double)(a.size() / 4);
+    };
+    Bench bench;
+    bench.start(w, h);
+    double ownP = 0, ownS = 0, plainP = 0, holdP = 0;
+    int n = 0;
+    std::printf("frame lumaA lumaB apart hold blend weft ssim | agree change rest same\n");
+    for (int i = std::max(2, from); i <= to && exists(i + 1); i += 2, n++) {
+      const Frame a = load(path(i - 1), w, h), truth = load(path(i), w, h), b = load(path(i + 1), w, h);
+      const Frame own = bench.middle(a, b, 1), plain = blend(a, b);
+      const double p = psnr(own, truth), s = ssim(own, truth, w, h), pp = psnr(plain, truth), hp = std::max(psnr(a, truth), psnr(b, truth));
+      const std::array<float, 4> sc = bench.scene();
+      std::printf("%03d %.1f %.1f %.2f %.2f %.2f %.2f %.4f | %.3f %.3f %.3f %.2f\n", i, luma(a), luma(b), apart(a, b), hp, pp, p, s, sc[0], sc[1], sc[2], sc[3]);
+      ownP += p, ownS += s, plainP += pp, holdP += hp;
+      if (std::find(wanted.begin(), wanted.end(), i) != wanted.end()) {
+        const std::string tag = out + "/" + std::to_string(i);
+        keep(tag + "-truth", truth, w, h), keep(tag + "-own", own, w, h), savePng(tag + "-blend.png", plain.data(), w, h);
+        Frame map(own.size());
+        for (size_t k = 0; k < own.size(); k += 4) {
+          int e = 0;
+          for (int c = 0; c < 3; c++) e = std::max(e, std::abs((int)own[k + c] - (int)truth[k + c]));
+          const uint8_t g = (uint8_t)std::min(255, e * 4);
+          map[k] = e > 40 ? 255 : g, map[k + 1] = e > 40 ? 0 : g, map[k + 2] = e > 40 ? 0 : g, map[k + 3] = 255;
+        }
+        savePng(tag + "-error.png", map.data(), w, h);
+        bench.saveFlow(tag + "-flow.png");
+      }
+    }
+    if (n == 0) die("not enough frames");
+    std::printf("mean of %d: Weft PSNR %.2f dB · SSIM %.4f | plain blend %.2f dB | nearest real frame %.2f dB\n", n, ownP / n, ownS / n, plainP / n, holdP / n);
     bench.times();
     return 0;
   }

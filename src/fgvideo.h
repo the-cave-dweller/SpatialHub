@@ -85,14 +85,14 @@ public:
                 bool fill = false);
   /* (2.6.20) Weft's analysis on the card at this PCI address (empty = on this one, as always). Looked at by the next
      preparar, which opens again if it changed. `index` >= 0 (the test): that Vulkan device by its number */
-  /* (3.0.22) `whole`: Weft whole there, its analysis and its composing (weft_compose.h), not its analysis alone */
+  /* (3.0.26) `whole`: Weft whole there, its analysis and its composing (weft_compose.h), not its analysis alone */
   void offloadTo(const std::string &pci, int index = -1, bool whole = false) { remoteWantPci_ = pci, remoteWantIndex_ = index, remoteWantWhole_ = whole; }
-  /* (3.0.22) the screen's refresh: Weft whole on the other card composes at most one generated frame per refresh */
+  /* (3.0.26) the screen's refresh: Weft whole on the other card composes at most one generated frame per refresh */
   void refreshRate(double hz) { refreshHz_ = hz; }
   /* the other card is measuring the flow now (false while it is being opened, and if it failed) */
   bool offloadWorking() const { return remote_.opened() && remote_.working(); }
   std::string offloadCard() const { return compose_.opened() ? compose_.cardName() : remote_.cardName(); }
-  /* (3.0.22) the other card composes Weft whole now, and how it goes */
+  /* (3.0.26) the other card composes Weft whole now, and how it goes */
   bool composeWorking() const { return compose_.opened() && compose_.working(); }
   WeftCompose::Figures composeFigures() const { return compose_.figures(); }
   WeftRemote::Figures offloadFigures() const { return remote_.figures(); }
@@ -208,7 +208,7 @@ private:
   /* (2.6.20) the other card: whether it measures the flow now, the flow of the engine's pair where recordGenerate reads it
      (brought, or measured here in `cb`), a flow that is no longer wanted, and the batch's frames once its flow is in */
   bool remoteLive();
-  bool composeLive();   /* (3.0.22) */
+  bool composeLive();   /* (3.0.26) */
   void shareWithCopies(VkImageCreateInfo &ci) const;
   void flowIn(VkCommandBuffer cb, int newest, double waitMs);
   void dropFlow(uint64_t &ticket);
@@ -253,7 +253,7 @@ private:
   Engine engine_ = Engine::Mako;
   Weft weft_;
   WeftRemote remote_;
-  WeftCompose compose_;   /* (3.0.22) Weft whole on the other card */
+  WeftCompose compose_;   /* (3.0.26) Weft whole on the other card */
   bool remoteWantWhole_ = false, remoteWhole_ = false, shareCopies_ = false;
   double refreshHz_ = 0.0;
   uint64_t composeTicket_ = 0, composeBefore_ = 0;   /* the last batch's pictures, and the batch before's (carried) */

@@ -473,7 +473,7 @@ static std::string g_beamDesktopVrr;
 /* (2.6.20) Offload (offload.h), for the state the panel reads: the card the viewer opened on instead of the monitor's (empty:
    the monitor's), and Weft's analysis on another card as «name · ms a flow takes · flows that came · flows that did not» */
 static std::string g_offloadViewer, g_offloadWeft;
-static std::string g_offloadCompose;   /* (3.0.22) Weft whole on the other card: «name · first ms · shown · late» */
+static std::string g_offloadCompose;   /* (3.0.26) Weft whole on the other card: «name · first ms · shown · late» */
 static bool controllerFrameGenAvailable(const VkUi &ui) {
   const auto &framegen = ui.hud.state().fg;
   return framegen.video || (framegen.mako && (!framegen.exe.empty() || ui.esJuego == 1));
@@ -1213,7 +1213,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += "beam_desktop_vrr = " + g_beamDesktopVrr + "\n";
   if (!g_offloadViewer.empty()) s += "offload_viewer = " + g_offloadViewer + "\n";   /* (2.6.20) */
   if (!g_offloadWeft.empty()) s += "offload_weft = " + g_offloadWeft + "\n";
-  if (!g_offloadCompose.empty()) s += "offload_compose = " + g_offloadCompose + "\n";   /* (3.0.22) */
+  if (!g_offloadCompose.empty()) s += "offload_compose = " + g_offloadCompose + "\n";   /* (3.0.26) */
   s += std::string("video_profile = ") + (ui.youtube ? "youtube" : "general") + "\n";
   {
     char num[64];
@@ -1222,7 +1222,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     std::snprintf(num, sizeof num, "%.3f", g_hzPanel);
     s += std::string("hz_panel = ") + num + "\n";   /* (v1.25) how far ShaderBeam's Hz slider goes */
     std::snprintf(num, sizeof num, "%.1f", g_realPerSec);
-    s += std::string("real_fps = ") + num + "\n";   /* (3.0.22) the real frames Weft is given: Ajustes › Offload works its figures out with them */
+    s += std::string("real_fps = ") + num + "\n";   /* (3.0.26) the real frames Weft is given: Ajustes › Offload works its figures out with them */
     /* (v1.70) ShaderBeam by itself: the frames that arrive, by how many come out of each, the CRT's Hz (0 not needed, -1 this panel cannot
        without flicker, -2 its pace is being looked for) and how many times each one is lit */
     if (wv.hazEncendido() && wv.hazAjustes().porSiSolo()) {
@@ -4788,7 +4788,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (beamHere && chosen[offload::kBeam] == offload::kOther)
       for (const char *app : {opts.desktop ? efectos::kDesktop : efectos::kVideos, opts.desktop ? efectos::kDesktop : ""})
         beamOn = beamOn || efectos::cargar(app).haz.forOutput(true, false).puesto;
-    /* (3.0.22) what draws: «Tarjeta de render» (integ::renderCard: the card games are drawn on, the monitor's when none is
+    /* (3.0.26) what draws: «Tarjeta de render» (integ::renderCard: the card games are drawn on, the monitor's when none is
        chosen). Automatic never moves the viewer; «Visor completo» chosen on the other card does, and so does ShaderBeam chosen
        there while it is on for this screen (as since 2.6.20). For the desktop the compositor's card is not guessed here */
     offload::Load load;
@@ -9246,7 +9246,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         {
           static std::string told = "-";
           static double figuresTold = 0.0;
-          /* (3.0.22) how busy each card is, for Automatic (offload::decide), read every 5 s (NVML: no process is started) */
+          /* (3.0.26) how busy each card is, for Automatic (offload::decide), read every 5 s (NVML: no process is started) */
           static std::vector<offload::Card> cards;
           static double cardsRead = -10.0;
           if (now - cardsRead >= 5.0) {
@@ -9303,7 +9303,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
           /* how it goes, for the panel (the viewer's state) and, every 30 s, for the log */
           if (fgVideo.composeWorking()) {
-            /* (3.0.22) Weft whole there: «name · ms of the first picture · shown · late» */
+            /* (3.0.26) Weft whole there: «name · ms of the first picture · shown · late» */
             const WeftCompose::Figures f = fgVideo.composeFigures();
             char figures[200];
             std::snprintf(figures, sizeof figures, "%s · %.1f · %ld · %ld", fgVideo.offloadCard().c_str(), f.first, f.shown, f.late);
