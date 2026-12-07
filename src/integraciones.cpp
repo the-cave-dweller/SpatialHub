@@ -98,9 +98,9 @@ bool isGamescopeSyncVariable(const std::string &name, bool hdr) {
    `hdr` is gamescope's HDR; the result says which sync variable applies (see isGamescopeSyncVariable).
    (2.6.17) And with Weft as the game's generator, which wants the capture whole; with MAKO's or Lossless Scaling's generation
    in the game, never: one rule for the line, the launcher and the menu (launch_decision.h) */
-bool gamescopeWsiPath(bool hdr, bool neuralForge, launchdecision::Generator generator) {
+bool gamescopeWsiPath(bool hdr, bool neuralForge, launchdecision::Generator generator, bool lsfgVk) {
   launchdecision::Input in;
-  in.generator = generator, in.hdrGamescope = hdr, in.neuralForge = neuralForge, in.insideGamescope = true;
+  in.generator = generator, in.hdrGamescope = hdr, in.neuralForge = neuralForge, in.insideGamescope = true, in.lsfgVk = lsfgVk;
   return launchdecision::wsiPath(in);
 }
 /* the generator a line was made for: `.generator`, which paraLinea leaves in what it gives (it is not a setting: it is not kept) */
@@ -539,6 +539,18 @@ launchdecision::Said wsiSaid(const Ajustes &a) {
   }
   return said;
 }
+bool ownLsfgVk(const Ajustes &a) {
+  for (const char *key : {".steam_outer", "otros"}) {
+    const auto it = a.find(key);
+    std::vector<game_command::Word> words;
+    if (it == a.end() || it->second.empty() || !game_command::split(it->second, words)) continue;
+    for (const auto &w : words) {
+      const size_t eq = w.value.find('=');
+      if (game_command::isAssignment(w.value) && launchdecision::enablesLsfgVk(w.value.substr(0, eq), w.value.substr(eq + 1))) return true;
+    }
+  }
+  return false;
+}
 launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, launchdecision::Generator generator) {
   const auto on = [&](const char *k) { const auto it = a.find(k); return it != a.end() && it->second == "1"; };
   launchdecision::Input in;
@@ -549,46 +561,59 @@ launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, la
   in.anticheat = !sinCapa(appid).empty();
   in.makoInstalled = mako::instalado();
   in.said = in.insideGamescope ? wsiSaid(a) : launchdecision::Said::Nothing;
+  in.lsfgVk = ownLsfgVk(a);
   return in;
 }
 namespace {
-/* the assignment words of `text` that send the game through Xwayland (launchdecision::forcesXwayland), as written */
-std::vector<std::string> xwaylandWords(const std::string &text) {
+/* (3.0.4) the decision a line's settings make about the game's own WSI words (launchdecision::wsiWordKept) */
+struct WsiWords {
+  launchdecision::Decision d;
+  bool inside = false;
+  bool kept(const std::string &name, const std::string &value) const {
+    (void)value;
+    return launchdecision::wsiWordKept(d, inside, name);
+  }
+};
+WsiWords wsiWordsOf(const Ajustes &a) {
+  const auto on = [&](const char *k) { const auto it = a.find(k); return it != a.end() && it->second == "1"; };
+  launchdecision::Input in;
+  in.generator = generatorIn(a), in.insideGamescope = on("gamescope"), in.hdrGamescope = in.insideGamescope && on("hdr_gamescope");
+  in.neuralForge = on("neural_forge"), in.makoInstalled = mako::instalado(), in.lsfgVk = ownLsfgVk(a);
+  in.said = in.insideGamescope ? wsiSaid(a) : launchdecision::Said::Nothing;
+  return WsiWords{launchdecision::decide(in), in.insideGamescope};
+}
+/* the assignment words of `text` that are left out of the launch (WsiWords::kept), as written */
+std::vector<std::string> droppedWsiWords(const std::string &text, const WsiWords &rule) {
   std::vector<std::string> found;
   std::vector<game_command::Word> words;
   if (text.empty() || !game_command::split(text, words)) return found;
   for (const auto &w : words) {
     const size_t eq = w.value.find('=');
-    if (game_command::isAssignment(w.value) && launchdecision::forcesXwayland(w.value.substr(0, eq), w.value.substr(eq + 1)))
+    if (game_command::isAssignment(w.value) && !rule.kept(w.value.substr(0, eq), w.value.substr(eq + 1)))
       found.push_back(text.substr(w.begin, w.end - w.begin));
   }
   return found;
 }
 /* `text` without them, the other words as they were written */
-std::string withoutXwaylandWords(const std::string &text) {
+std::string withoutDroppedWsiWords(const std::string &text, const WsiWords &rule) {
   std::vector<game_command::Word> words;
   if (text.empty() || !game_command::split(text, words)) return text;
   std::vector<std::string> kept;
   bool dropped = false;
   for (const auto &w : words) {
     const size_t eq = w.value.find('=');
-    if (game_command::isAssignment(w.value) && launchdecision::forcesXwayland(w.value.substr(0, eq), w.value.substr(eq + 1))) dropped = true;
+    if (game_command::isAssignment(w.value) && !rule.kept(w.value.substr(0, eq), w.value.substr(eq + 1))) dropped = true;
     else kept.push_back(text.substr(w.begin, w.end - w.begin));
   }
   return dropped ? unir(kept) : text;
 }
 }  // namespace
-std::vector<std::string> ignoredXwaylandWords(const Ajustes &a) {
-  const auto on = [&](const char *k) { const auto it = a.find(k); return it != a.end() && it->second == "1"; };
-  if (!on("gamescope")) return {};
-  launchdecision::Input in;
-  in.generator = generatorIn(a), in.insideGamescope = true, in.hdrGamescope = on("hdr_gamescope"), in.neuralForge = on("neural_forge");
-  in.said = wsiSaid(a);
-  if (!launchdecision::decide(in).ownXwaylandIgnored) return {};
+std::vector<std::string> ignoredWsiWords(const Ajustes &a) {
+  const WsiWords rule = wsiWordsOf(a);
   std::vector<std::string> found;
   for (const char *key : {".steam_outer", "otros"})
     if (const auto it = a.find(key); it != a.end())
-      for (std::string &w : xwaylandWords(it->second)) found.push_back(std::move(w));
+      for (std::string &w : droppedWsiWords(it->second, rule)) found.push_back(std::move(w));
   return found;
 }
 launchdecision::NfInput nfInput(const Ajustes &a, bool secondPresent, int placement) {
@@ -614,13 +639,13 @@ Ajustes paraLinea(const Estado &e, const std::string &appid) {
   a[kGeneratorKey] = launchdecision::name(generator);
   addEffectsKeys(a, appid);
   /* (2.6.32) what of the game's own is left out of its line (recipe), said once per game and process */
-  if (const std::vector<std::string> ignored = ignoredXwaylandWords(a); !ignored.empty()) {
+  if (const std::vector<std::string> ignored = ignoredWsiWords(a); !ignored.empty()) {
     static std::mutex m;
     static std::set<std::string> told;
     std::lock_guard<std::mutex> lock(m);
     if (told.insert(appid).second)
-      std::fprintf(stderr, "[launch] Game %s: %s left out of its launch line: with %s it goes through gamescope's WSI layer, so that the mouse does not freeze its picture\n",
-                   appid.empty() ? "(everybody's)" : appid.c_str(), unir(ignored).c_str(), generator == launchdecision::Generator::Weft ? "Weft" : "Neural Forge");
+      std::fprintf(stderr, "[launch] Game %s: %s left out of its launch line: gamescope's WSI variables only go with MAKO or lsfg-vk generating in the game\n",
+                   appid.empty() ? "(everybody's)" : appid.c_str(), unir(ignored).c_str());
   }
   return a;
 }
@@ -902,12 +927,14 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
      «encoding=hdr10-pq-packed»), where without it it crashed after 13 s. The variable is the NVIDIA driver's: the others do
      not look at it */
   std::string otherVars = val("otros");
-  const bool wsiGs = gs && gamescopeWsiPath(hdrGs, si("neural_forge"), generatorIn(a));
+  const bool wsiGs = gs && gamescopeWsiPath(hdrGs, si("neural_forge"), generatorIn(a), ownLsfgVk(a));
   /* (2.6.32) with Weft or Neural Forge, the game's own way to Xwayland is left out of the line (launch_decision.h, decide):
-     there gamescope stops handing frames over while the mouse moves. What is kept in «Otros parámetros» is not touched */
-  if (gs && !ignoredXwaylandWords(a).empty()) {
-    otherVars = withoutXwaylandWords(otherVars);
-    r.steamOuter = withoutXwaylandWords(r.steamOuter);
+     there gamescope stops handing frames over while the mouse moves. What is kept in «Otros parámetros» is not touched.
+     (3.0.4) Every one of the game's own WSI variables that does not apply (launchdecision::wsiWordKept): they only go where
+     MAKO or lsfg-vk generates in the game, and ENABLE_GAMESCOPE_WSI never outside gamescope */
+  if (const WsiWords rule = wsiWordsOf(a); !ignoredWsiWords(a).empty()) {
+    otherVars = withoutDroppedWsiWords(otherVars, rule);
+    r.steamOuter = withoutDroppedWsiWords(r.steamOuter, rule);
   }
   bool syncOverride = gs && outerSyncOverride(r.steamOuter, wsiGs);
   std::vector<game_command::Word> extra;
@@ -1245,18 +1272,19 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
   if (wayland && !(hdrVar && !enGamescope)) otrosVars.push_back("PROTON_ENABLE_WAYLAND=1");
   if (enGamescope) a["hdr_gamescope"] = gsHdr ? "1" : "0";
   /* as in linea(): with gamescope's HDR, Neural Forge or Weft it goes with the WSI layer; with MAKO generating, never */
-  const bool wsiGs = enGamescope && gamescopeWsiPath(gsHdr, a["neural_forge"] == "1", generator);
+  const bool wsiGs = enGamescope && gamescopeWsiPath(gsHdr, a["neural_forge"] == "1", generator, ownLsfgVk(Ajustes{{"otros", unir(otrosVars)}}));
   const bool syncOverride = wsiGs ? namesNvSync : namesWsiSync;
   if (sinWsi && (!enGamescope || wsiGs)) otrosVars.push_back("DISABLE_GAMESCOPE_WSI=1");
   if (sinSync && !wsiGs) otrosVars.push_back("__NV_DISABLE_EXPLICIT_SYNC=1");
   l.faltaWsi = enGamescope && !syncOverride && !outerSyncOverride(a[".steam_outer"], wsiGs);
   a["otros"] = unir(otrosVars);
-  /* (2.6.32) a line that still carries the game's own way to Xwayland where Weft or Neural Forge overrule it (ignoredXwaylandWords):
-     it is kept as the user's, and the line is written again without it */
-  if (enGamescope && !l.faltaWsi) {
+  /* (2.6.32) a line that still carries the game's own way to Xwayland where Weft or Neural Forge overrule it: it is kept as the
+     user's, and the line is written again without it. (3.0.4) Any WSI variable that does not apply (ignoredWsiWords), with or
+     without gamescope: NINJA GAIDEN 2 Black's line outside gamescope still carried ENABLE_GAMESCOPE_WSI=1 */
+  if (!l.faltaWsi) {
     Ajustes chk = a;
     chk[kGeneratorKey] = launchdecision::name(generator);
-    if (!ignoredXwaylandWords(chk).empty()) l.faltaWsi = true;
+    if (!ignoredWsiWords(chk).empty()) l.faltaWsi = true;
   }
   if (!enGamescope || explicitEnv || r == i) l.commandOffset = t[r].begin;
   const auto prefix = game_command::readPrefix(t, r, c);
@@ -2530,6 +2558,24 @@ bool legacyWrappersLeft() {
   for (const char *old : {"odysseyvk juego", "odysseyvk game", "spatialhub juego"})
     if (conf.find(old) != std::string::npos) return true;
   return false;
+}
+
+std::vector<std::string> staleWsiLines() {
+  std::vector<std::string> ids;
+  std::map<std::string, std::string> steam;
+  if (!leerSteam(steam, nullptr)) return ids;
+  const Estado e = cargar();
+  for (const auto &[id, line] : steam) {
+    if (line.find("GAMESCOPE_WSI") == std::string::npos && line.find("__NV_DISABLE_EXPLICIT_SYNC") == std::string::npos) continue;
+    if (const auto it = e.juegos.find(id); it != e.juegos.end() && it->second.propia) continue;   /* a line of the user's own */
+    Leida l;
+    if (!leerLinea(line, l, generatorOf(e, id))) continue;
+    Ajustes chk = efectivo(e, "");
+    for (const auto &[k, v] : l.ajustes) chk[k] = v;
+    chk[kGeneratorKey] = launchdecision::name(generatorOf(e, id));
+    if (!ignoredWsiWords(chk).empty()) ids.push_back(id);
+  }
+  return ids;
 }
 
 /* ---- what is installed ---- */

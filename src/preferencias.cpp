@@ -2734,14 +2734,14 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     if (!g_integDetectado) pon(bd, "integ:detectar");
   }
   ownRows(ownlist::kVariables, idioma::tr("Añadir un parámetro"), "VARIABLE=valor", idioma::tr("Va delante del juego. Escríbelo y pulsa Intro: queda encendido en la lista, con su casilla y su aspa. Puedes escribir varios."));
-  /* (2.6.32) the game's own way to Xwayland, left out of its line with Weft or Neural Forge (integ::ignoredXwaylandWords): what
-     is kept stays as the user wrote it, and here it is said that the line goes without it */
-  if (const std::vector<std::string> ignored = integ::ignoredXwaylandWords(integ::paraLinea(e, jid)); !ignored.empty()) {
+  /* (2.6.32) the game's own WSI words, left out of its line (integ::ignoredWsiWords; since 3.0.4 everywhere MAKO or lsfg-vk does
+     not generate in the game): what is kept stays as the user wrote it, and here it is said that the line goes without it */
+  if (const std::vector<std::string> ignored = integ::ignoredWsiWords(integ::paraLinea(e, jid)); !ignored.empty()) {
     std::string words;
     for (const std::string &w : ignored) words += (words.empty() ? "" : " ") + w;
     Hud::ItemPanel nx;
     nx.tipo = Hud::ItemPanel::Nota;
-    nx.rotulo = idioma::trf("Se ignora {}: con Weft o Neural Forge el juego va por la capa de gamescope, para que el ratón no congele la imagen", {words});
+    nx.rotulo = idioma::trf("Se ignora {}: las variables de la capa WSI de gamescope solo van con MAKO o lsfg-vk generando cuadros en el juego", {words});
     pon(nx, "");
   }
 
@@ -2930,7 +2930,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     /* (v1.18) the variable that goes with gamescope, stated (see integ::linea) */
     if (val("gamescope") == "1" && val("otros").find("GAMESCOPE_WSI=") == std::string::npos &&
         val("hdr_gamescope") != "1")   /* with gamescope's HDR it goes with its layer */
-      st.items[kg].nota = idioma::tr("Los juegos van con DISABLE_GAMESCOPE_WSI=1 (sin ella gamescope se cae con algunos programas); MAKO solo entra en los que tienen la generación de cuadros encendida, y no reescala");
+      st.items[kg].nota = idioma::tr("Los juegos van por la capa WSI de gamescope con __NV_DISABLE_EXPLICIT_SYNC=1; solo los que generan cuadros con MAKO o lsfg-vk van por Xwayland con DISABLE_GAMESCOPE_WSI=1. MAKO no reescala");
   }
   /* (v1.36) Steam's overlay, next to gamescope: it is turned on with it. What Steam says now, in the note */
   if (gsAbierto && val("gamescope") == "1" && !stores::isOther(jid)) {   /* (1.98) Steam's own: not in another store's game */

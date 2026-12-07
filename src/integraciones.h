@@ -112,10 +112,12 @@ inline constexpr const char *kGeneratorKey = ".generator";
 launchdecision::Generator generatorOf(const Estado &e, const std::string &appid);
 launchdecision::Said wsiSaid(const Ajustes &a);
 launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, launchdecision::Generator generator);
-/* (2.6.32) the game's own words that send it through gamescope's Xwayland (launchdecision::forcesXwayland) in «Otros parámetros»
-   and before gamescope, when Weft or Neural Forge overrule them (launchdecision::decide, ownXwaylandIgnored); empty otherwise.
-   The generator is the one in `kGeneratorKey` (paraLinea). They are left out of the line, never out of what is kept */
-std::vector<std::string> ignoredXwaylandWords(const Ajustes &a);
+/* (2.6.32) the game's own WSI words in «Otros parámetros» and before gamescope that are left out of its launch. (3.0.4) They
+   only go where MAKO or lsfg-vk generates in the game (launchdecision::wsiWordKept); empty otherwise. The generator is the one
+   in `kGeneratorKey` (paraLinea). They are left out of the line, never out of what is kept */
+std::vector<std::string> ignoredWsiWords(const Ajustes &a);
+/* (3.0.4) lsfg-vk turned on by the game's own variables (launchdecision::enablesLsfgVk) */
+bool ownLsfgVk(const Ajustes &a);
 /* (2.6.20) where a game's ReShade effects run, the `efectos_juego` key (0 the viewer, the default; 1 inside the game), and the
    layer that takes them there (launch_decision.h, effectsLayer):
      - `rutaCapaEfectos`: the config SpatialHub writes for the layer, ~/.config/spatialhub/effects/layer/APPID.conf;
@@ -346,6 +348,9 @@ void ponerMarca();
 void quitarMarca();
 /* a Steam launch option or a store file still names a legacy wrapper (`odysseyvk juego`); aplicar() rewrites them */
 bool legacyWrappersLeft();
+/* (3.0.4) the Steam games whose launch option still carries a gamescope WSI variable that no longer applies (ignoredWsiWords):
+   they are written again, like any other change, when Steam is closed */
+std::vector<std::string> staleWsiLines();
 
 /* (1.98) The games of the other stores (tiendas.h), each one in its store's own file: Lutris at once (it reads it on each
    launch), Heroic and Faugus with their window closed (they rewrite their file from what they have in memory). With one of
