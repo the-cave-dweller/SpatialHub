@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <ctime>
 
+#include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -97,12 +98,14 @@ inline int grade(const Mapping &m, double panelWidthCm) {
    and STILL for `seconds` (the ring fills meanwhile, and empties if the point leaves or wanders); what is kept is the median of that
    window, not the moment it arrived. Passing over a target never counts.
    Units: fractions of the panel's WIDTH from the centre, x right and y down, the same on both axes. On it: within `nearRadius` of
-   the target, or in its direction (within ~20°) and at least `minOut` of the way: before the calibration the point may fall short
-   of the edges, and that shortfall is what is measured. `anywhere` (the centre): wherever the head rests. Still: every sample
-   within `stillRadius` of the window's mean */
+   the target, or moved its way: on each axis the target lies along, at least `minMove` towards it, and on an axis it does not
+   (an edge), less than along the one it does. Not a share of the way: before the calibration the point falls short of the edges,
+   and with a webcam above the panel far short upwards (Rodolfo's top edge: some 3.5° of pitch, «no se mueve hacia el punto de
+   arriba»); that shortfall is what is measured. `anywhere` (the centre): wherever the head rests. Still: every sample within
+   `stillRadius` of the window's mean */
 class Hold {
  public:
-  double seconds = 1.5, stillRadius = 0.03, nearRadius = 0.16, minOut = 0.35, minCos = 0.94;
+  double seconds = 1.5, stillRadius = 0.03, nearRadius = 0.16, minMove = 0.035;   /* 0.035 of the width: some 2° at arm's length */
   bool anywhere = false;
 
   void reset() { window_.clear(), done_ = false; }
@@ -139,10 +142,20 @@ class Hold {
  private:
   bool on(const double j[2], const double t[2]) const {
     if (anywhere) return true;
-    const double d = std::hypot(j[0] - t[0], j[1] - t[1]), lt = std::hypot(t[0], t[1]), lj = std::hypot(j[0], j[1]);
-    if (d <= nearRadius) return true;
-    if (lt < 1e-6 || lj < minOut * lt) return false;
-    return (j[0] * t[0] + j[1] * t[1]) / (lj * lt) >= minCos;
+    if (std::hypot(j[0] - t[0], j[1] - t[1]) <= nearRadius) return true;
+    bool along[2], any = false;
+    for (int a = 0; a < 2; a++) along[a] = std::fabs(t[a]) > 0.05, any = any || along[a];
+    if (!any) return false;
+    double least = 1e9;
+    for (int a = 0; a < 2; a++) {
+      if (!along[a]) continue;
+      const double towards = t[a] > 0.0 ? j[a] : -j[a];
+      if (towards < minMove) return false;
+      least = std::min(least, towards);
+    }
+    for (int a = 0; a < 2; a++)
+      if (!along[a] && std::fabs(j[a]) >= least) return false;
+    return true;
   }
   struct P {
     double t, j[2], r[2];
@@ -251,6 +264,15 @@ inline double fileAge(const std::string &path) {
   clock_gettime(CLOCK_REALTIME, &now);
   return (double)now.tv_sec + 1e-9 * now.tv_nsec - ((double)s.st_mtim.tv_sec + 1e-9 * s.st_mtim.tv_nsec);
 }
+inline double wallNow() {
+  timespec now{};
+  clock_gettime(CLOCK_REALTIME, &now);
+  return (double)now.tv_sec + 1e-9 * now.tv_nsec;
+}
+/* (3.0.56) when this program was loaded (wall clock): a recentre asked for after it is this process's to answer, even if the
+   tracker first looks after it (its camera took 25 s to open, and the ticket written meanwhile became the baseline) */
+inline const double kLoadedAt = wallNow();
+
 /* the panel is measuring: the trackers publish the raw point */
 inline bool calibrating() { return fileAge(statePath("head-calibrating")) < 3.0; }
 inline void markCalibrating(bool on) {
@@ -273,6 +295,24 @@ inline void askRecenter(const std::string &ticket) {
     std::fprintf(f, "%s\n", ticket.c_str());
     std::fclose(f);
   }
+}
+
+/* (3.0.56) the tracker's camera: «opening PID» while it is being opened (a hung monitor camera kept it 25 s), «ready PID» or
+   «failed PID». The panel says «Abriendo la cámara…» meanwhile and starts its wait for an answer only once the camera is ready */
+inline void markCamera(const char *state) {
+  const std::string path = statePath("head-camera"), tmp = path + ".tmp";
+  if (FILE *f = std::fopen(tmp.c_str(), "we")) {
+    std::fprintf(f, "%s %ld\n", state, (long)::getpid());
+    if (std::fclose(f) == 0) std::rename(tmp.c_str(), path.c_str());
+  }
+}
+/* the state, if its writer still lives; empty otherwise */
+inline std::string cameraState() {
+  std::ifstream f(statePath("head-camera"));
+  std::string state;
+  long pid = 0;
+  if (!(f >> state >> pid) || pid <= 0 || ::kill((pid_t)pid, 0) != 0) return {};
+  return state;
 }
 
 /* (3.0.56) the tracker's answer: the ticket whose neutral it has taken, once the new neutral is complete. The panel waits for it
@@ -309,14 +349,18 @@ class Tracker {
       polledAt_ = now;
       calibrating_ = calibrating();
       const std::string t = recenterTicket();
-      if (!seenTicket_) seenTicket_ = true, ticket_ = t;
-      else if (t != ticket_) ticket_ = t, recenter_ = true, pendingAck_ = t, toldNoAngles_ = false;
+      if (!seenTicket_) {
+        seenTicket_ = true, ticket_ = t;
+        if (!t.empty() && fileAge(statePath("head-recenter")) < wallNow() - loadedAt_) recenter_ = true, pendingAck_ = t;
+      } else if (t != ticket_) ticket_ = t, recenter_ = true, pendingAck_ = t, toldNoAngles_ = false;
     }
     if (!calibrating_) apply(mapping_, point);
     const bool r = recenter_;
     recenter_ = false;
     return r;
   }
+  /* for the tests: as if this tracker's program had been loaded at `wall` (seconds, CLOCK_REALTIME) */
+  void loadedAt(double wall) { loadedAt_ = wall; }
   /* the panel is measuring: the neutral should not drift meanwhile (headlook.h) */
   bool measuring() const { return calibrating_; }
   /* after the point: whether the neutral is complete again; the first time it is after a recentre, the panel is told. Before
@@ -331,7 +375,7 @@ class Tracker {
   }
 
  private:
-  double lookedAt_ = -10.0, polledAt_ = -10.0;
+  double lookedAt_ = -10.0, polledAt_ = -10.0, loadedAt_ = kLoadedAt;
   std::string key_, ticket_, pendingAck_;
   bool webcam_ = false, calibrating_ = false, seenTicket_ = false, recenter_ = false, toldNoAngles_ = false;
   Mapping mapping_;

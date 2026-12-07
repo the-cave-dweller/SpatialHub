@@ -64,6 +64,7 @@ int main() {
   headcal::askRecenter("first");
   headlook::Look look;
   headcal::Tracker cal;
+  cal.loadedAt(headcal::wallNow() + 5.0);   // «first» was written before this tracker's program was loaded
   const double head[3] = {5.4, 23.6, 68.0}, panel[2] = {70.0, 40.0};
   double at[2], now = 0.0;
   int n = 0;
@@ -109,6 +110,17 @@ int main() {
   check(forgot && headcal::recenteredTicket(&state) == "third" && state == "noangles", "no angles for a while: the answer is «noangles»");
   for (int k = 0; k < headlook::Look::kNeutral; k++) frame(36.0, 18.0);
   check(headcal::recenteredTicket(&state) == "third" && state == "ok", "angles again: the answer becomes «ok»");
+  // (3.0.56) a recentre asked for after the tracker's program started but before its first look (its camera took 25 s to open)
+  {
+    headcal::askRecenter("while-opening");
+    headcal::Tracker late;
+    late.loadedAt(headcal::wallNow() - 30.0);
+    double p[2] = {0.0, 0.0};
+    check(late.step("SAM-123-456", "Odyssey G90XF", true, p, 100.0), "a ticket written after the program started is answered");
+    headcal::Tracker before;
+    before.loadedAt(headcal::wallNow() + 5.0);
+    check(!before.step("SAM-123-456", "Odyssey G90XF", true, p, 100.0), "one written before it started is only the baseline");
+  }
   // (3.0.56) a quick neutral: seven poses, or three once a second went by
   headlook::Look quick;
   double t0 = 0.0;
@@ -152,6 +164,28 @@ int main() {
     headcal::Hold h;
     run(h, 5.0, [&](double, double j[2]) { j[0] = 0.40 + big(rng), j[1] = big(rng); });
     check(!h.done(), "a noisy hold does not count");
+  }
+  {   // the top edge with a webcam above the panel: 3.5° of pitch (0.06 of the width at 70 cm) against 0.25 for the dot
+    const double top[2] = {0.0, -0.44 * 0.5625};
+    headcal::Hold h;
+    double t = 0.0;
+    for (; t < 3.0 && !h.done(); t += 1.0 / 30.0) {
+      const double j[2] = {0.01 + small(rng), -0.06 + small(rng)}, raw[2] = {j[0] * 70.0, -j[1] * 70.0};
+      h.step(t, j, raw, top);
+    }
+    check(h.done() && t < 1.7, "a compressed pitch held towards the top counts");
+    headcal::Hold sideways;
+    for (t = 0.0; t < 3.0; t += 1.0 / 30.0) {   // held, but more to the side than up: not the top edge
+      const double j[2] = {0.08 + small(rng), -0.05 + small(rng)}, raw[2] = {0.0, 0.0};
+      sideways.step(t, j, raw, top);
+    }
+    check(!sideways.done(), "held more to the side than up does not count for the top");
+    headcal::Hold resting;
+    for (t = 0.0; t < 3.0; t += 1.0 / 30.0) {   // resting near the middle, a centimetre up
+      const double j[2] = {small(rng), -0.015 + small(rng)}, raw[2] = {0.0, 0.0};
+      resting.step(t, j, raw, top);
+    }
+    check(!resting.done(), "resting near the middle does not count for the top");
   }
   {   // arriving, then resting elsewhere half way: the timer starts again
     headcal::Hold h;

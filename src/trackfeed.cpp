@@ -1,5 +1,6 @@
 /* trackfeed.cpp — the tracking thread. See trackfeed.h. */
 #include "trackfeed.h"
+#include "camera_hang.h"   /* (3.0.56) */
 
 #include "calib.h"
 #include "camera.h"
@@ -64,7 +65,11 @@ bool TrackFeed::open(Attempt attempt, std::string *err) {
   }
   const std::string monitor = opts.webcamOnly ? std::string() : Camera::monitorDevice(opts.device);
   std::string monitorError, webcamError;
-  const Startup stereo = monitor.empty() ? Startup::Failed : openDevice(monitor, false, &monitorError);
+  /* (3.0.56) a monitor camera that hung earlier and has not been enumerated again since: straight to the webcam (camera_hang.h) */
+  const bool hung = !monitor.empty() && !opts.monitorOnly && camhang::remembered(monitor);
+  if (hung) monitorError = "the monitor's camera " + monitor + " hung earlier (VIDIOC_S_FMT: EIO) and has not been reset; turn the monitor off and on to use it";
+  const Startup stereo = monitor.empty() || hung ? Startup::Failed : openDevice(monitor, false, &monitorError);
+  if (stereo == Startup::Ready) camhang::forget();
   if (stereo != Startup::Ready) {
     if (opts.monitorOnly || (stereo == Startup::Busy && attempt == Attempt::CanRetry)) {
       if (err) *err = monitor.empty() ? "no stereo monitor camera was found" : monitorError;
@@ -132,6 +137,11 @@ TrackFeed::Startup TrackFeed::openDevice(const std::string &device, bool mono, s
     const Intento &intento = intentos[numero];
     if (!cam_.setFormat(intento.w, intento.h, intento.fourcc, intento.fps, &local) || !cam_.start(&local)) {
       if (cam_.lastErrorCode() == EBUSY) break;
+      /* (3.0.56) EIO: the interface no longer answers, and every other format would wait as long to fail the same way */
+      if (cam_.lastErrorCode() == EIO) {
+        if (!mono) camhang::remember(device);
+        break;
+      }
       continue;
     }
     char texto[80];

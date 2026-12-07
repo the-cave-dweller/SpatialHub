@@ -1284,7 +1284,7 @@ int cmdAjustes(int argc, char **argv) {
   struct HeadCalRun {
     int mode = 0;
     size_t step = 0;
-    double stepAt = 0.0, greenAt = -1.0, recenterAt = -1.0, markedAt = -10.0;
+    double stepAt = 0.0, greenAt = -1.0, recenterAt = -1.0, markedAt = -10.0, waitFrom = -1.0, openingSince = -1.0;
     double panel[2] = {0.0, 0.0};
     std::vector<headcal::Sample> samples;
     std::vector<const char *> sampleNames;
@@ -1332,7 +1332,7 @@ int cmdAjustes(int argc, char **argv) {
     if (now - cal.markedAt >= 1.0) cal.markedAt = now, headcal::markCalibrating(true);
     /* the neutral asked for anew at once, in the same tick as «calibrating» (the trackers look at both together) */
     if (cal.recenterAt < 0.0) {
-      cal.recenterAt = now;
+      cal.recenterAt = cal.waitFrom = now;
       cal.ticket = std::to_string((long)::getpid()) + "-" + std::to_string((long long)(now * 1000.0));
       headcal::askRecenter(cal.ticket);
     }
@@ -1341,7 +1341,21 @@ int cmdAjustes(int argc, char **argv) {
     const bool live = headshare::read(pose, 0.5) && pose.seen && pose.lookKind != 0 && pose.panelCm[0] > 1.0 && pose.panelCm[1] > 1.0;
     if (!live) {
       c.look[0] = c.look[1] = -1.0f, c.hold = 0.0f, cal.hold.reset();
-      c.line = idioma::tr(headshare::read(pose, 0.5) ? "No se ve tu cara: ponte frente al monitor" : "La cámara no está abierta: abre un vídeo, un juego o el escritorio Full 3D");
+      /* (3.0.56) the tracker still opening its camera (a hung monitor camera kept it 25 s): said, and the wait for its answer starts
+         only once the camera is ready */
+      const std::string camera = headcal::cameraState();
+      cal.waitFrom = now;
+      if (camera == "opening") {
+        if (cal.openingSince < 0.0) cal.openingSince = now;
+        c.line = idioma::tr("Abriendo la cámara…");
+        c.sub = idioma::trf("{} s · B para salir", {std::to_string((int)(now - cal.openingSince))});
+        st.headPosePreview.valid = false;
+        return true;
+      }
+      const bool cameraFailed = camera == "failed";
+      c.line = idioma::tr(headshare::read(pose, 0.5) ? "No se ve tu cara: ponte frente al monitor"
+                          : cameraFailed             ? "La cámara no se pudo abrir: mira que esté conectada y que nada más la use"
+                                                     : "La cámara no está abierta: abre un vídeo, un juego o el escritorio Full 3D");
       c.sub = idioma::tr("B para salir");
       st.headPosePreview.valid = false;
       return true;
@@ -1364,7 +1378,7 @@ int cmdAjustes(int argc, char **argv) {
         char exe[4096] = "";
         const ssize_t n = ::readlink(("/proc/" + std::to_string(pose.pid) + "/exe").c_str(), exe, sizeof exe - 1);
         const bool replaced = !answered && n > 0 && std::string(exe, (size_t)n).find(" (deleted)") != std::string::npos;
-        const bool old = replaced || (!answered && now - cal.recenterAt > 8.0);
+        const bool old = replaced || (!answered && now - cal.waitFrom > 8.0);
         c.sub = idioma::tr(answered   ? "No veo bien tu cara: mira de frente a la pantalla, con luz en la cara"
                            : replaced ? "La sesión 3D sigue con la versión anterior: ciérrala y vuelve a abrirla, o reinicia el servicio de SpatialHub"
                            : old      ? "El seguimiento no responde: cierra y vuelve a abrir el vídeo, el juego o la sesión 3D"

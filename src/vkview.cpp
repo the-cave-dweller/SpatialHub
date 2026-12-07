@@ -5854,6 +5854,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        to stream again (UVC format negotiation), and the game must not wait for it to appear in 3D. Until it is ready the
        weave uses the factory pose; the loop picks the tracking up as soon as poll() says so. */
     feed.startInBackground(fo, TrackFeed::Attempt::CanRetry);
+    headcal::markCamera("opening");   /* (3.0.56) for the panel's calibration */
     camaraPedidaEn = glfwGetTime();
     marcaArranque("camara pedida");
   }
@@ -12000,6 +12001,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const TrackFeed::Opening opening = feed.poll(&trk);
       if (opening == TrackFeed::Opening::Ready) {
         rastreoVivo = true;
+        headcal::markCamera("ready");
         const TrackFeedState arr = feed.state();
         if (intentosCamara == 0) {
           std::printf("[rastreo] %s en %s, buscando la cara\n", arr.camera.c_str(), arr.mode.c_str());
@@ -12011,6 +12013,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         std::fflush(stdout);
       } else if (opening == TrackFeed::Opening::Failed) {
         ultimoIntentoCamara = now;
+        headcal::markCamera(intentosCamara >= maxCameraRetries ? "failed" : "opening");
         if (intentosCamara == 0)
           std::fprintf(stderr, "[rastreo] no arranco: %s\n", trk.c_str());
         else if (intentosCamara == maxCameraRetries && !feed.state().uncalibrated)

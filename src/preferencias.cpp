@@ -13534,6 +13534,23 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   }
   if (id == "rastreo" || id == "atajos_globales") {
     const bool ahora = id == "rastreo" ? v.rastreo : v.atajos;
+    /* (3.0.56) turning the head tracking off asks for a second click within 4 s. On 2026-12-07 13:40:21 one click on the «Cabeza»
+       tile, 2.4 s after the panel opened, wrote `rastreo = no` and restarted Full 3D without a camera: the next calibration only
+       said the camera was not open. Turning it on stays one click */
+    if (id == "rastreo" && ahora) {
+      static double askedAt = -10.0;
+      timespec ts{};
+      clock_gettime(CLOCK_MONOTONIC, &ts);
+      const double now = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+      if (now - askedAt > 4.0) {
+        askedAt = now;
+        if (aviso) *aviso = idioma::tr("pulsa otra vez para apagar el seguimiento de la cabeza");
+        std::printf("[ajustes] rastreo: turning the head tracking off waits for a second click\n");
+        std::fflush(stdout);
+        return false;
+      }
+      askedAt = -10.0;
+    }
     if (!fija(id, ahora ? "no" : "si")) return false;
     /* Full 3D mode's viewer is relaunched by the service with the new head setting (serve: g_viewerTracks) */
     const auto hub = ajuste::leerEstadoHub();
