@@ -894,7 +894,11 @@ void CadenaEfectos::llenarFuentes(Efecto &e) {
     } else if (src == "date") {
       const time_t ahora = std::time(nullptr);
       struct tm lt{};
+#ifdef _WIN32
+      localtime_s(&lt, &ahora);
+#else
       localtime_r(&ahora, &lt);
+#endif
       const double v[4] = {(double)lt.tm_year + 1900, (double)lt.tm_mon + 1, (double)lt.tm_mday, (double)(lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)};
       for (uint32_t k = 0; k < u.type.rows && k < 4; k++) escribir(e.datos, u.offset, u.type, (int)k, v[k]);
     } else if (src == "pingpong") {
