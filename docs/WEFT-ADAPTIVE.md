@@ -19,7 +19,7 @@ and nothing reads a clock. Because of that, a recorded trace replays the same de
 The ideas come from lsfg-vk-experimental's adaptive scheduler by Eugenio Segala: commit
 [93323a4](https://github.com/eugeniosegala/lsfg-vk-experimental/commit/93323a4408fbbfd4ae32a69ee96149b1df94611d),
 «refactor: extract deterministic adaptive scheduler», and its `docs/Adaptive-Validation.md`. That project is GPL-3.0 and
-SpatialHub is CC BY-NC-SA, so **no code was copied**. Only the list of behaviours it validates was read and reimplemented
+SpatialHub is under a noncommercial license (CC BY-NC-SA when this was written), so **no code was copied**. Only the list of behaviours it validates was read and reimplemented
 from scratch against Weft's own pacing.
 
 ## What was taken, and how it maps onto Weft
