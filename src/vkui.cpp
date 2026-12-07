@@ -4949,6 +4949,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   bool hfij = false, ha = false;
   const bool hi = false;
   bool gripHelp = false;   /* (v1.79) the mouse is on an edge of the interface */
+  std::string chipHelp;    /* (3.0.56) an option of the title bar under the mouse: its name and what it is worth */
   std::string rotuloActualizar;
   Rect anclaActualizar{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.16) where its label hangs from: the arrow, or the Version tile */
   const int lengua = idioma::actual();
@@ -5418,88 +5419,76 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (3.0.14) no longer: with the interface over it, the button tucks into the bottom edge instead (above) */
     const float sitioError = 0.0f;
     const int nO = (int)st_.teselas.size();
-    const float optionsH = nO > 0 ? (panellayout::kOptions + panellayout::kGap) * s : 0.0f;
+    /* (3.0.56) the options left the row under the card for the title bar: the card takes their height */
+    const float optionsH = 0.0f;
     const Rect tarjeta{izqC, F.y + arribaC * s, anchoC * s, std::max(160.0f, std::min(900.0f * s, F.h - arribaC * s - 16.0f * s - sitioError - optionsH))};
     relleno(tarjeta, 8.0f * s, pal_.tarjeta, 0.97f);
 
     /* (v1.79) the options, in a row under the card and as wide as it: what was at the sides of the tabs. They are dragged to the order each one
        likes (Rodolfo: «que se puedan arrastrar estaría muy bien»); on a 2D monitor there are four, without the 3D's */
+    const std::vector<Rect> chipsBefore = panelTeselas_;   /* (3.0.56) last frame's, to know what the mouse is on */
     panelTeselas_.assign(st_.teselas.size(), fuera);
     panelTeselaFlecha_.assign(st_.teselas.size(), fuera);
     panelMenuAncla_ = fuera;
-    if (st_.movingTile >= nO) st_.movingTile = -1;
-    const float optionW = panellayout::share(anchoC, nO) * s, optionStep = optionW + panellayout::kBetween * s, optionsY = tarjeta.y + tarjeta.h + panellayout::kGap * s;
-    const int held = st_.movingTile, falls = held >= 0 ? tileSlot() : -1;
-    auto option = [&](int k) {
-      const Hud::State::Tesela &te = st_.teselas[(size_t)k];
-      const bool moving = k == held;
-      int at = k;
-      if (held >= 0) {   /* the others make room where it would fall */
-        at = k < held ? k : k - 1;
-        if (moving) at = falls;
-        else if (at >= falls) at++;
+    /* (3.0.56) the options, in the title bar beside the cross: only their icon, which says whether each is on (in the accent, or amber),
+       and with the mouse on one, or the controller's ring, or its menu open, it opens smoothly to show its name and the arrow of its menu,
+       pushing the others to the left. Rodolfo: «ponerlos compactables en la barra de título cerca del de cierre; que se vea el icono y el
+       texto aparezca con el mouse». No longer dragged to another order: they are small and the bar has no room to drop them */
+    st_.movingTile = -1;
+    {
+      const float chipH = 32.0f * s, chipY = panelCerrar_.y, iconBox = 34.0f * s, gap = 4.0f * s;
+      float right = panelCerrar_.x - 10.0f * s;
+      for (int k = nO; k-- > 0;) {
+        const Hud::State::Tesela &te = st_.teselas[(size_t)k];
+        const bool esVersion = te.id == "buscar_actualizacion", nueva = esVersion && !st_.actualizacion.empty();
+        const bool padOn = st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelTesela && (st_.padSub == k || st_.padSub == 1000 + k);
+        const float wFlecha = te.menu ? 24.0f * s : 0.0f;
+        fuente_ = hayBarlow_ ? 1 : 0;
+        const float wName = textWidth(te.titulo, 13.0f * s) + 12.0f * s;
+        /* last frame's box says whether the mouse is on it: it opens while the mouse stays on what it shows */
+        const Rect before = chipsBefore.size() > (size_t)k ? chipsBefore[(size_t)k] : fuera;
+        const bool hov = !te.id.empty() && !te.apagada && before.w > 0.0f && before.inside(mx_, my_);
+        const float open = anima(clv(109, clvTexto(te.id)), hov || padOn || nueva || st_.teselaMenu == k ? 1.0f : 0.0f, 0.060f);
+        const float w = iconBox + open * (wName + wFlecha);
+        const Rect t{right - w, chipY, w, chipH};
+        right = t.x - gap;
+        panelTeselas_[(size_t)k] = t;
+        const float rt = realce(clv(48, clvTexto(te.id)), hov || padOn);
+        const float lit = anima(clv(108, clvTexto(te.id)), te.puesta ? 1.0f : 0.0f, 0.060f);   /* (v1.80) on: in the accent */
+        const bool ambarT = nueva || (te.id == "shaderhub_rendimiento" && te.puesta);
+        if (open > 0.004f || rt > 0.004f || nueva)
+          mask9(t, 1, 8.0f * s, canalMezcla(pal_.barra, pal_.control, 0, std::max(open, rt)), canalMezcla(pal_.barra, pal_.control, 1, std::max(open, rt)),
+                canalMezcla(pal_.barra, pal_.control, 2, std::max(open, rt)), 0.97f);
+        if (lit > 0.004f && !ambarT)   /* on: a soft glow of the accent under its icon */
+          mask9({t.x + 4.0f * s, t.y + 4.0f * s, iconBox - 8.0f * s, chipH - 8.0f * s}, 0, 7.0f * s, accent[0], accent[1], accent[2], 0.16f * lit);
+        if (esVersion) {
+          ha = hov && !st_.menuIdioma;
+          anclaActualizar = t;
+        }
+        const float ir = ambarT ? hex(0xDEAA7Cu, 0) : mezcla(hex(0xC9D0D7u, 0), accent[0], lit), ig = ambarT ? hex(0xDEAA7Cu, 1) : mezcla(hex(0xC9D0D7u, 1), accent[1], lit),
+                    ib = ambarT ? hex(0xDEAA7Cu, 2) : mezcla(hex(0xC9D0D7u, 2), accent[2], lit);
+        icono({t.x + (iconBox - 18.0f * s) * 0.5f, t.y + 7.0f * s, 18.0f * s, 18.0f * s}, iconoTesela(te.icono), ir, ig, ib,
+              ambarT || te.puesta ? 1.0f : 0.62f + 0.38f * std::max(open, rt));
+        if (open > 0.01f) {
+          const float tx = t.x + iconBox - 4.0f * s, room = t.x + t.w - wFlecha - 6.0f * s - tx;
+          if (room > 4.0f * s) textoCabe(te.titulo, tx, t.y + 8.5f * s, 13.0f * s, room, ink[0], ink[1], ink[2], open);
+        }
+        /* (v1.17) with a menu (the FPS box's): its arrow at the end once open; (3.0.56) it drops down from the title bar */
+        if (te.menu && open > 0.5f) {
+          const Rect fl{t.x + t.w - wFlecha, t.y, wFlecha, t.h};
+          panelTeselaFlecha_[(size_t)k] = fl;
+          const bool hf = fl.inside(mx_, my_) || st_.teselaMenu == k;
+          if (hf) relleno({fl.x + 2.0f * s, fl.y + 6.0f * s, fl.w - 6.0f * s, fl.h - 12.0f * s}, 4.0f * s, pal_.controlHov, 1.0f);
+          icono({fl.x + (fl.w - 14.0f * s) * 0.5f - 1.0f * s, fl.y + (fl.h - 14.0f * s) * 0.5f, 14.0f * s, 14.0f * s}, icoBajar_,
+                ink[0], ink[1], ink[2], (hf ? 1.0f : 0.70f) * open);
+        }
+        if (st_.teselaMenu == k) panelMenuAncla_ = t;
+        /* its name and what it is worth, also from the icon alone */
+        if (hov && !te.titulo.empty()) chipHelp = te.valor.empty() ? te.titulo : te.titulo + " · " + te.valor;
+        if (te.id == "menu_idioma") panelIdioma_ = t;   /* the languages' list hangs from it */
+        if (te.apagada) relleno(t, 8.0f * s, pal_.barra, 0.62f);   /* (v1.18) faint: the 3D's things on a screen without 3D */
       }
-      const Rect slot{izqC + (float)k * optionStep, optionsY, optionW, panellayout::kOptions * s};
-      panelTeselas_[(size_t)k] = slot;
-      Rect t = slot;
-      t.x = izqC + anima(clv(104, clvTexto(te.id)), moving ? std::max(0.0f, std::min(anchoC * s - optionW, mx_ - movingGrab_ - izqC)) : (float)at * optionStep,
-                         moving ? 0.001f : still, 240.0f * s);
-      const bool hov = moving || (held < 0 && slot.inside(mx_, my_) && !te.id.empty() && !te.apagada);
-      /* (v1.16) the Version one does what the arrow that was next to the cross did: its arrow in amber with a new version,
-         and then with the edge of the earlier «Actualizar a» button */
-      const bool esVersion = te.id == "buscar_actualizacion", nueva = esVersion && !st_.actualizacion.empty();
-      const float rt = realce(clv(48, clvTexto(te.id)), hov);   /* (v1.18) */
-      if (nueva || moving) {
-        if (moving) mask9(t, 1, 6.0f * s, accent[0], accent[1], accent[2], 1.0f);
-        else relleno(t, 6.0f * s, pal_.filo, 1.0f);
-        mask9({t.x + 1.0f, t.y + 1.0f, t.w - 2.0f, t.h - 2.0f}, 1, 6.0f * s, canalMezcla(pal_.barra, pal_.control, 0, rt),
-              canalMezcla(pal_.barra, pal_.control, 1, rt), canalMezcla(pal_.barra, pal_.control, 2, rt), 1.0f);
-      } else {
-        mask9(t, 1, 6.0f * s, canalMezcla(pal_.elevado, pal_.control, 0, rt), canalMezcla(pal_.elevado, pal_.control, 1, rt),
-              canalMezcla(pal_.elevado, pal_.control, 2, rt), 0.97f);
-      }
-      if (esVersion && held < 0) {
-        ha = hov && !st_.menuIdioma;
-        anclaActualizar = slot;
-      }
-      /* with the mouse on it, the dots it is taken by */
-      if (rt > 0.01f && nO > 1)
-        for (int fy = 0; fy < 3; fy++)
-          for (int fx = 0; fx < 2; fx++)
-            mask9({t.x + (4.0f + 4.0f * (float)fx) * s, t.y + (19.5f + 5.5f * (float)fy) * s, 2.2f * s, 2.2f * s}, 0, 1.1f * s, ink[0], ink[1], ink[2], (moving ? 0.90f : 0.40f) * rt);
-      /* (v1.18) ShaderHub's performance mode one, lit, in the performance amber, like its button of the pill */
-      const bool ambarT = nueva || (te.id == "shaderhub_rendimiento" && te.puesta);
-      const bool withIcon = !(te.menu && optionW < 140.0f * s);   /* in a narrow one with its arrow as well, the letters first */
-      const float lit = anima(clv(108, clvTexto(te.id)), te.puesta ? 1.0f : 0.0f, 0.060f);   /* (v1.80) on: in the accent */
-      if (withIcon) icono({t.x + 17.0f * s, t.y + 17.0f * s, 18.0f * s, 18.0f * s}, iconoTesela(te.icono), ambarT ? hex(0xDEAA7Cu, 0) : mezcla(hex(0xC9D0D7u, 0), accent[0], lit),
-            ambarT ? hex(0xDEAA7Cu, 1) : mezcla(hex(0xC9D0D7u, 1), accent[1], lit), ambarT ? hex(0xDEAA7Cu, 2) : mezcla(hex(0xC9D0D7u, 2), accent[2], lit), ambarT ? 1.0f : 0.85f + 0.15f * rt);
-      /* (v1.17) with a menu (the FPS box's): an arrow on the right that opens it; (v1.79) upwards, as it is at the bottom */
-      const float wFlecha = te.menu ? 28.0f * s : 0.0f;
-      if (te.menu) {
-        const Rect fl{t.x + t.w - wFlecha, t.y, wFlecha, t.h};
-        panelTeselaFlecha_[(size_t)k] = fl;
-        const bool hf = held < 0 && (fl.inside(mx_, my_) || st_.teselaMenu == k);
-        if (hf) relleno({fl.x, fl.y + 8.0f * s, fl.w - 4.0f * s, fl.h - 16.0f * s}, 4.0f * s, pal_.controlHov, 1.0f);
-        icono({fl.x + (fl.w - 14.0f * s) * 0.5f - 2.0f * s, fl.y + (fl.h - 14.0f * s) * 0.5f, 14.0f * s, 14.0f * s}, icoSubir_,
-              ink[0], ink[1], ink[2], hf ? 1.0f : 0.70f);
-        if (st_.teselaMenu == k) panelMenuAncla_ = slot;
-      }
-      const float tx = t.x + (withIcon ? 45.0f : 17.0f) * s, room = t.x + t.w - 6.0f * s - wFlecha - tx;
-      /* (v1.80) what it is worth, like the tabs', only with the mouse on it: the icon says whether it is on. A new version is always seen
-         (Rodolfo: «si sale una nueva versión, esa ya se muestra a fuerza. Y que si no hay nueva versión también se esconda») */
-      const float says = anima(clv(107, clvTexto(te.id)), (hov || nueva || st_.teselaMenu == k) && !te.valor.empty() ? 1.0f : 0.0f, 0.060f);
-      textoCabe(te.titulo, tx, t.y + mezcla(18.5f, 9.0f, says) * s, 13.0f * s, room, mezcla(ink[0], dim[0], says), mezcla(ink[1], dim[1], says), mezcla(ink[2], dim[2], says), 1.0f);
-      const bool ambarV = te.id == "shaderhub_rendimiento" && te.puesta;
-      if (says > 0.01f)
-        textoCabe(te.valor, tx, t.y + (30.0f - 4.0f * (1.0f - says)) * s, 12.5f * s, room,
-                  ambarV ? hex(0xDEAA7Cu, 0) : te.puesta ? accent[0] : ink[0], ambarV ? hex(0xDEAA7Cu, 1) : te.puesta ? accent[1] : ink[1],
-                  ambarV ? hex(0xDEAA7Cu, 2) : te.puesta ? accent[2] : ink[2], says);
-      if (te.id == "menu_idioma") panelIdioma_ = slot;   /* the languages' list hangs from it */
-      if (te.apagada) relleno(t, 6.0f * s, pal_.ventana, 0.62f);   /* (v1.18) faint: the 3D's things on a screen without 3D */
-    };
-    for (int k = 0; k < nO; k++)
-      if (k != held) option(k);
-    if (held >= 0) option(held);   /* the one in the hand, on top */
+    }
 
     /* (v1.79) the edges the interface is widened and narrowed by, just outside the card: a short line that lights up as the mouse comes near */
     panelGrip_[0] = panelGrip_[1] = fuera;
@@ -5507,7 +5496,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       for (int g = 0; g < 2; g++) {
         const float edge = g == 0 ? leftAll : leftAll + total * s;
         panelGrip_[g] = {g == 0 ? edge - 8.0f * s : edge - 2.0f * s, tarjeta.y, 10.0f * s, tarjeta.h};
-        const bool mine = st_.resizingWidth && st_.resizingSide == g, hg = held < 0 && (mine || (!st_.resizingWidth && panelGrip_[g].inside(mx_, my_)));
+        const bool mine = st_.resizingWidth && st_.resizingSide == g, hg = (mine || (!st_.resizingWidth && panelGrip_[g].inside(mx_, my_)));
         const bool close = hg || (my_ >= tarjeta.y && my_ <= tarjeta.y + tarjeta.h && std::fabs(mx_ - edge) < 26.0f * s);
         const float rn = realce(clv(105, (uint64_t)g), close), rg = realce(clv(106, (uint64_t)g), hg);
         const float tall = (44.0f + 40.0f * rn + 60.0f * rg) * s, w = 3.0f * s;
@@ -7487,6 +7476,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
     drawSidePreview(vw, vh, file, title);
   }
+  if (!chipHelp.empty() && ayudaRaton.empty()) ayudaRaton = chipHelp;   /* (3.0.56) */
   if (gripHelp && ayudaRaton.empty()) ayudaRaton = idioma::tr("Arrastra para cambiar el ancho en este monitor. Doble clic: el inicial");   /* (v1.79) */
   /* the help of the value under the mouse: a box of up to 460 points, split in lines */
   if (!ayudaRaton.empty()) {
@@ -7674,7 +7664,7 @@ void Hud::dragEdge(float mx) {
   else st_.contentW = panellayout::dragged(widthFrom_, st_.resizingSide == 0 ? -1 : 1, by, canvasW_);
 }
 void Hud::grabTile(int k, float mx) {
-  if (k < 0 || (size_t)k >= panelTeselas_.size()) return;
+  if (k < 0 || (size_t)k >= panelTeselas_.size() || st_.marco) return;   /* (3.0.56) in the title bar they are not dragged */
   st_.movingTile = k;
   movingGrab_ = mx / sc_ - panelTeselas_[(size_t)k].x;
 }
