@@ -353,8 +353,9 @@ inline std::vector<Entry> builtinEntries() {
   ours("effects", "Efectos", "Efectos de shader de ReShade sobre juegos, vídeos y el escritorio.", SHP_CATEGORY_EFFECTS, Install::Integrated);
   {
     /* (3.0) Rodolfo: our own frame generation is listed, so users know they already have one; its switches are in the viewer's pages */
+    /* (3.0.12) the default of every game and video («Automático»), and the recommended one */
     Entry &w = ours("weft", "Weft (generación de cuadros de SpatialHub)",
-                    "La generación de cuadros propia del visor, de x2 a x6, en juegos, vídeos y el escritorio.", SHP_CATEGORY_FRAMEGEN,
+                    "La generación de cuadros propia del visor, de x2 a x6, en juegos, vídeos y el escritorio. La recomendada y la predeterminada.", SHP_CATEGORY_FRAMEGEN,
                     Install::Integrated);
     w.fixed = true, w.homepage = "https://github.com/the-cave-dweller/SpatialHub";
   }
@@ -382,7 +383,7 @@ inline std::vector<Entry> builtinEntries() {
     n.downloadHow = "curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh";   /* neuralown::kInstallCommand */
   }
   {
-    Entry &m = theirs("mako", "MAKO", "Generación de cuadros y renderizado dentro del juego, con su capa de Vulkan.", SHP_CATEGORY_FRAMEGEN,
+    Entry &m = theirs("mako", "MAKO (MAKO Renderer)", "MAKO FG (generación de cuadros de MAKO Renderer), escalado y shaders dentro del juego, con su capa de Vulkan.", SHP_CATEGORY_FRAMEGEN,
                       Install::Download, "https://github.com/eugeniosegala/MAKO");
     m.downloadHow = "spatialhub mako install-layer";   /* tools/install-mako.sh: pinned release asset and SHA-256 */
     m.detect.layerEnv = {"ENABLE_MAKO"};
@@ -413,7 +414,7 @@ inline std::vector<Entry> builtinEntries() {
     f.uninstallHint = "Se quita con su propio desinstalador o borrando su AppImage.";
   }
   {
-    Entry &l = theirs("lsfg", "Lossless Scaling (lsfg-vk)", "La generación de cuadros de Lossless Scaling en Linux; necesita el juego de Steam.",
+    Entry &l = theirs("lsfg", "LSFG (Lossless Scaling Frame Generation) · lsfg-vk", "La generación de cuadros de Lossless Scaling en Linux; necesita el juego de Steam.",
                       SHP_CATEGORY_FRAMEGEN, Install::DetectOnly, "https://github.com/PancakeTAS/lsfg-vk");
     l.detect.layerEnv = {"ENABLE_LSFG"};
     l.releaseRepo = "PancakeTAS/lsfg-vk";

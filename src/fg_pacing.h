@@ -796,6 +796,9 @@ struct RouteChoice {
   bool weft = false;        /* the engine: Weft, or MAKO FG's host (videos only) */
   bool mailbox = false, justInTime = false;
   int target = 0;           /* 0 the multiplier · 1 the screen's refresh · 2 half of it · 3 (3.0.12) adaptive (Adaptive) */
+  /* (3.0.12) the way of presenting came from the defaults (just in time, the first time: fg_defaults.h), not from a choice. Where
+     just in time does not apply by default (a CRT, filled to its refresh, and ShaderBeam, with its own rule) it is plain FIFO */
+  bool presentByDefault = false;
 };
 struct RouteInput {
   bool overGame = false;    /* a game is under the viewer */
@@ -870,6 +873,7 @@ inline Route route(const RouteInput &in) {
   r.adaptive = r.weft && r.multiplier && target == 3 && !in.crt && !in.beam;
   r.fill = r.weft && (in.crt || (target != 0 && target != 3)) && !in.beam;
   r.every = !in.crt && target == 2 ? 2 : 1;
+  if ((in.overGame ? in.game.presentByDefault : in.video.presentByDefault) && (in.crt || in.beam)) justInTime = false, mailbox = false;
   /* (2.7.5) capped at the refresh in FIFO and just in time; Mailbox, chosen for the latency, goes past it (capped(), above) */
   const bool wantsMailbox = mailbox && !justInTime;
   if (r.weft && r.multiplier && !r.fill && !r.adaptive && !in.beam && !wantsMailbox && capped(in.realFps, r.multiplier, in.hz, in.capped)) r.fill = r.capped = true, r.every = 1;

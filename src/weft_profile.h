@@ -25,6 +25,7 @@
 #include <sstream>
 #include <string>
 
+#include "fg_defaults.h"
 #include "util.h"
 
 namespace weftprofile {
@@ -37,6 +38,9 @@ struct Game {
   bool justInTime = false; /* or in FIFO just in time (fg_pacing.h, JustInTime), which goes first if both are said */
   int target = 0;          /* 0 = the multiplier · 1 = filling to the screen's refresh · 2 = to half of it · 3 = (3.0.12) adaptive */
   bool stored = false;     /* (2.7.5) the game has a line of its own; false: the default, Weft in x0 (`of`) */
+  /* (3.0.12) its presentation came from the defaults (just in time the first time, fg_defaults.h), not from a choice: written
+     `by-default`, and gone when a presentation is chosen. A CRT and ShaderBeam keep FIFO for it (fgpacing::route) */
+  bool presentDefault = false;
 };
 
 inline std::string path() { return rutaConfigOdyssey("weft-games"); }
@@ -62,6 +66,7 @@ inline std::map<std::string, Game> load() {
       else if (w == "refresh") g.target = 1;
       else if (w == "half-refresh") g.target = 2;
       else if (w == "adaptive") g.target = 3;
+      else if (w == "by-default") g.presentDefault = true;
       else if (w.size() == 2 && w[0] == 'x' && w[1] >= '2' && w[1] <= '6') g.multiplier = w[1] - '0';
     }
     out[exe] = g;
@@ -69,18 +74,23 @@ inline std::map<std::string, Game> load() {
   return out;
 }
 
-/* (2.7.5) what a game without a line gets: Weft as its model, in x0 */
-inline Game byDefault() {
+/* (2.7.5) what a game without a line gets: Weft as its model, in x0. (3.0.12) The games' scope of fg_defaults.h, on the monitor
+   `screen` (empty = the scope's own line): «Automático» and Weft make Weft the model, with its power, multiplier, presentation and
+   target; MAKO or LSFG leave Weft unselected (MAKO's profile and fg_memory.h then say what it generates) */
+inline Game byDefault(const std::string &screen = {}) {
+  const fgdefaults::Scope d = fgdefaults::of(false, screen);
   Game g;
-  g.selected = true;
+  g.selected = fgdefaults::weftModel(d.model);
+  g.on = g.selected && d.on, g.multiplier = d.multiplier, g.mailbox = d.present == 1, g.justInTime = d.present == 2, g.target = d.target;
+  g.presentDefault = !fgdefaults::told(false);   /* nothing chosen in the defaults either: the built-in just in time */
   return g;
 }
 
-inline Game of(const std::string &exe) {
-  if (exe.empty()) return byDefault();
+inline Game of(const std::string &exe, const std::string &screen = {}) {
+  if (exe.empty()) return byDefault(screen);
   const auto all = load();
   const auto it = all.find(exe);
-  return it == all.end() ? byDefault() : it->second;
+  return it == all.end() ? byDefault(screen) : it->second;
 }
 
 /* whether Weft is the game's model: (3.0.12) Weft unless a written line chose another one (`other`). MAKO's profile having its
@@ -106,8 +116,26 @@ inline bool store(const std::string &exe, const Game &game) {
        "multiplier | refresh | half-refresh | adaptive\n";
   for (const auto &kv : all)
     f << kv.first << " = " << (kv.second.selected ? "weft" : "other") << (kv.second.on ? " on" : " off") << " x" << kv.second.multiplier
-      << (kv.second.justInTime ? " just-in-time" : kv.second.mailbox ? " mailbox" : " fifo") << (kv.second.target == 1 ? " refresh" : kv.second.target == 2 ? " half-refresh" : kv.second.target == 3 ? " adaptive" : " multiplier")
+      << (kv.second.justInTime ? " just-in-time" : kv.second.mailbox ? " mailbox" : " fifo") << (kv.second.target == 1 ? " refresh" : kv.second.target == 2 ? " half-refresh" : kv.second.target == 3 ? " adaptive" : " multiplier") << (kv.second.presentDefault ? " by-default" : "")
       << "\n";
+  f.close();
+  return f.good() && std::rename(tmp.c_str(), to.c_str()) == 0;
+}
+
+/* (3.0.12) «Volver al por defecto»: the game's line goes, and it follows the games' scope again (fg_defaults.h). True if it was
+   written (or there was no line) */
+inline bool forget(const std::string &exe) {
+  auto all = load();
+  if (!all.erase(exe)) return true;
+  const std::string to = path(), tmp = to + ".tmp";
+  std::ofstream f(tmp, std::ios::trunc);
+  if (!f) return false;
+  f << "# Weft, the viewer's own frame generation, in each game by its executable: weft | other (the model), on | off, x2 to x6, fifo | mailbox | just-in-time, "
+       "multiplier | refresh | half-refresh | adaptive\n";
+  for (const auto &kv : all)
+    f << kv.first << " = " << (kv.second.selected ? "weft" : "other") << (kv.second.on ? " on" : " off") << " x" << kv.second.multiplier
+      << (kv.second.justInTime ? " just-in-time" : kv.second.mailbox ? " mailbox" : " fifo")
+      << (kv.second.target == 1 ? " refresh" : kv.second.target == 2 ? " half-refresh" : kv.second.target == 3 ? " adaptive" : " multiplier") << (kv.second.presentDefault ? " by-default" : "") << "\n";
   f.close();
   return f.good() && std::rename(tmp.c_str(), to.c_str()) == 0;
 }

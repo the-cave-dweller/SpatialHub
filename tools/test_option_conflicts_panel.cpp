@@ -121,11 +121,12 @@ int main() {
     st.pestana = 2;
     prefs::integracionesDe(app);
     fill();
-    Hud::ItemPanel &m = row(mult);
-    check(m.estadosOpc == std::vector<int>({2, 2, 2, 2, 2, 2}) && noteBelow(mult) == reasonWeft && !m.valor, "MAKO's row in grey with Weft as the model: " + noteBelow(mult));
-    check(!apply(mult, 1) && error == reasonWeft && !mako::leer(exe).puesta, "x2 refused with the reason: " + error);
-    check(!apply(mult, 0) && error == reasonWeft, "and its power button too");
-    paint("integ-weft-blocks-mako", mult);
+    // (3.0.12) with Weft as the model the page shows the model first and Weft's own rows; MAKO's rows are not there to be turned on
+    const std::string model = "fgw:model:" + exe;
+    check(row(model).elegido == 1 && row(model).nota.find(idioma::tr("propio")) == 0, "the model row says Weft, its own: " + row(model).valorTexto);
+    check(has("fgw:mult:" + exe) && row("fgw:mult:" + exe).valor && row("fgw:mult:" + exe).elegido == 2, "Weft's row, on at x3");
+    check(!has(mult), "MAKO's generation row is not offered while Weft is the model");
+    paint("integ-weft-model", model);
     // Weft no longer the model: MAKO's row is free
     w.selected = false;
     weftprofile::store(exe, w);
@@ -260,7 +261,7 @@ int main() {
   // ---- ShaderBeam on the game's effects page while its Weft presents in Mailbox ----
   {
     weftprofile::Game w = weftprofile::byDefault();
-    w.selected = true, w.stored = true, w.on = true, w.multiplier = 2, w.mailbox = true;
+    w.selected = true, w.stored = true, w.on = true, w.multiplier = 2, w.mailbox = true, w.justInTime = false;   // (3.0.12) the default is just in time
     check(weftprofile::store(exe, w), "Weft in Mailbox for the game");
     st.pestana = 5;
     prefs::efectosDe(app);

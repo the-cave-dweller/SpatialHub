@@ -43,6 +43,7 @@
 #include "idioma.h"
 #include "neural_viewer_host.h"
 #include "wm.h"
+#include "weft_migration.h"
 #ifdef HAVE_WAYLAND_WM
 #include "kde_corners.h"
 #include "overlay.h"
@@ -3129,6 +3130,8 @@ int cmdAjustes(int argc, char **argv) {
     const double displayCheck = reloj();
     if (prefs::updateRecenterNotice(st.pie, displayCheck)) repintar = true;
     if (prefs::conflictNotice(st.pie)) repintar = true;   /* (3.0.6) once, for a file with options that break each other */
+    /* (3.0.12) once, after every game was moved to Weft (weft_migration.h) */
+    if (weftmigration::notice()) st.pie = idioma::tr("Todos los juegos usan ahora Weft para generar cuadros"), repintar = true;
     if (displayCheck - displayModesCheckedAt >= 0.5) {
       displayModesCheckedAt = displayCheck;
       if (ov.modes() != st.modes) rellenar(), repintar = true;

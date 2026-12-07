@@ -3,6 +3,29 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.12 · Weft en todos los juegos, generación por defecto editable y ritmo «Adaptativo»
+
+- **Todos los juegos generan ahora con Weft, la generación de cuadros de SpatialHub.** Al arrancar el servicio de la 3.0.12, una sola vez, cada juego con una elección de generación (una línea en `weft-games`, en `generacion-juegos` o un perfil de MAKO que lo nombra) pasa a Weft:
+  - Donde MAKO FG o LSFG generaban, Weft queda encendido con el mismo multiplicador (x2 a x4), su Mailbox si lo tenía (si no, «Justo a tiempo») y, si MAKO iba en adaptativo, el ritmo «Adaptativo» de Weft. Los demás, Weft en x0.
+  - La generación de MAKO se apaga en esos perfiles (solo `frame_generation_enabled`: el escalado, los shaders y lo demás de MAKO se quedan) y `generacion-juegos` dice `no`. Los vídeos con MAKO FG pasan a «Automático (Weft)».
+  - Antes de tocar nada se copian `weft-games`, `generacion-juegos`, el `conf.toml` de MAKO y `serve.conf` en `~/.config/spatialhub/backups/weft-3.0.12/`. Las líneas de Steam se reescriben solas (con Steam cerrado, o al cerrarse). El panel lo dice una vez: «Todos los juegos usan ahora Weft para generar cuadros».
+  - Después se puede volver a elegir MAKO FG o LSFG en cualquier juego, y esa elección se respeta.
+- **Generación por defecto, editable.** En Ajustes › FG, «Generación de cuadros · por defecto», y en el menú del borde derecho («Ajustes de: Este juego | Juegos (por defecto)»):
+  - «Juegos (por defecto)»: modelo (Automático, Weft, MAKO FG o LSFG), generación y multiplicador, presentación, ritmo de salida y el análisis de Weft en la otra tarjeta. «Vídeos (por defecto)»: lo mismo para los vídeos.
+  - Un juego sin elección propia sigue al por defecto en vivo. Lo elegido en un juego dice «propio», y «Volver al por defecto» lo deja otra vez como todos.
+  - La presentación y el ritmo se guardan por pantalla (el CRT y la Odyssey tienen los suyos), en `~/.config/spatialhub/fg-defaults`.
+  - «Automático (Weft)» es el modelo de fábrica: hoy elige Weft.
+  - La primera vez que se enciende la generación va en «Justo a tiempo». En un CRT y con ShaderBeam, donde no aplica, sigue en FIFO. Lo que elegiste a mano (FIFO o Mailbox) se respeta.
+- **Weft primero y recomendado** en el menú del borde, en la página de cada juego (que ahora tiene su fila «Modelo» y las de Weft, sin necesitar MAKO), en Ajustes › FG y en Complementos. Los modelos llevan su nombre completo: «Weft (generación de cuadros de SpatialHub)», «MAKO FG (generación de cuadros de MAKO Renderer)», «LSFG (Lossless Scaling Frame Generation)».
+- **Nuevo ritmo de salida «Adaptativo» para Weft.** El multiplicador elegido pasa a ser el máximo, y en cada cuadro de verdad se elige cuántos generar para llegar al refresco de la pantalla:
+  - Si el juego ya pasa del refresco, solo cuadros de verdad. Cerca de un múltiplo exacto (55 en 165 Hz) usa ese múltiplo, y cada cuadro tiene su refresco.
+  - Tras abrir, o tras un menú o un cambio de foco de 0,25 s o más, tres cuadros de verdad antes de generar. Tras un tirón corto, el cuadro siguiente va de verdad y el multiplicador se mantiene. Nada se genera a través de un tirón ni de una pausa.
+  - Si subir el multiplicador hace caer al juego más de un 8 %, se deshace y espera 10 s antes de volver a probar.
+  - Medido sin pantalla, 20 s a 165 Hz en FIFO (x4 fijo → Adaptativo): juego de 40 a 90 fps, tirón 0,33 → 0,36 con 68 % → 61 % generados; juego a 60 con tirones de 100 a 200 ms, tirón 0,50 → 0,37 y 18 → 0 cuadros generados a través de los tirones; juego a 55 con menús, 9 → 0 a través de las pausas; Mailbox a 82,5 fps, 329 → 164 imágenes por segundo con tirón 0,29 → 0,04 y 78 % → 50 % generados.
+  - Las ideas vienen del planificador adaptativo de lsfg-vk-experimental (GPL-3.0), reescritas desde cero: no se copió código. Detalle y créditos en `docs/WEFT-ADAPTIVE.md`.
+- **El cuadro de FPS dice qué parte es generada** («Generados · 61 %»), y el menú, con «Adaptativo», en qué multiplicador va.
+- `spatialhub --help` nombra los modelos con su nombre completo.
+
 ## Versión 3.0.10 · Menos registro con la raya de la vista previa
 
 - **El registro ya no se llena al mover la raya de la vista previa.** Con la página de Efectos abierta sobre un juego, la línea «[capa] region de entrada: solo la tarjeta» (ahora «input region: the card only») salía en cada cuadro mientras la raya se movía (121 veces en 3 segundos). Ahora sale solo cuando cambia.
