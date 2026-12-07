@@ -167,6 +167,17 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
 
 ## Settings and data
 
+- **Calibration defaults may come from the author's measured unit; the user's own calibration always
+  overrides them.** The head calibration looks up the user's line in `~/.config/spatialhub/head-calibration`
+  (per monitor EDID and camera), then the packaged default by monitor model and camera, then none.
+  «Volver a la calibración de fábrica» only deletes the user's line. Only the mapping is packaged,
+  never anything that identifies who measured it. *Why:* a good start for everyone, and nobody's
+  own setup is ever overwritten. [head_calibration.h](../src/head_calibration.h)
+- **Posture first, then calibration**, in one place (Cámara y seguimiento): «Centrar la postura»
+  takes the straight-ahead reference with a centre dot that turns green when held; «Calibrar
+  mirando los bordes» always starts with it, then shows the eight edge and corner dots to complete
+  in any order, each green once held, and ends with each target's error and a grade. Both read the
+  pose the tracker shares and never open a camera. *Why:* one home per option, visual feedback.
 - **User choices live in `~/.config/spatialhub`**, never in the state folder. *Why:* they must
   survive state cleanups, and the user can back them up. [config_dir.h](../src/config_dir.h)
 - **Per monitor by EDID** (`pantallas::keyOf`) for anything that depends on the screen, and **per

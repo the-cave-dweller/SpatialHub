@@ -251,6 +251,10 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso);
 void cancelarTexto();
 /* the tab requested by the last thing clicked (a cover's gear opens its game's Integraciones), only once; -1 = none */
 int tomarPestana();
+/* (3.0.44) «Centrar la postura» (1) or «Calibrar mirando los bordes» (2) asked for by the last click, once; 0 none */
+int takeHeadCalibration();
+/* the monitor (EDID key, model) and camera (`monitor` or `webcam`) the head is calibrated for here */
+void headCalibrationTarget(std::string *key, std::string *model, std::string *camera);
 /* (3.0.30) Ajustes by sections (settings_sections.h): the one open, by its key («display», «smoothness»…); empty, the home of tiles.
    What `ctl hud` and the tests open; the panel goes through aplicar («ajustes:abrir:KEY», «ajustes:inicio») */
 void settingsSection(const std::string &key);

@@ -4510,6 +4510,7 @@ void Hud::begin(int w, int h, float altoLogico) {
   }
   drawMakoOffer(vw, vh);   /* (1.98) on top of the whole panel */
   drawPluginPicker(vw, vh);   /* (2.8.2) and the plugin picker of the first start */
+  if (st_.headCal.on) drawHeadCalibration(vw, vh);   /* (3.0.44) over everything of the panel */
 
   /* ---- the moment's notice, hanging below the pill ---- Before, it was a line at the bottom left, and it was placed with
      the window's REAL height instead of the virtual one: on the 2160 panel (scale 2) it fell off the screen and was never
@@ -8850,15 +8851,8 @@ void Hud::drawFoveaZones(int vw, int vh) {
   if (!z.follows.empty()) text(z.follows, px + 18.0f, py - 26.0f, 22.0f, 1.0f, 1.0f, 1.0f, 0.95f);
 }
 
-void Hud::drawHeadPosePreview(int vw, int vh) {
-  constexpr float margin = 20.0f;
-  const float size = st_.compactDepthCard ? 64.0f : 180.0f;
+void Hud::drawHeadFace(Rect box, float size) {
   const float faceScale = size / 64.0f;
-  if (vw < size + 2.0f * margin || vh < size + 2.0f * margin) return;
-  const Rect box = st_.compactDepthCard ? Rect{askPanel_.x + askPanel_.w - size - 8.0f, askPanel_.y + 8.0f, size, size}
-                                       : Rect{vw - margin - size, margin, size, size};
-  mask9(box, 0, 9.0f * faceScale, 0.06f, 0.08f, 0.11f, 0.76f);
-
   // The head pose rotates a generic wireframe. No camera pixels enter the HUD.
   constexpr float radians = 0.01745329252f;
   const auto &pose = st_.headPosePreview;
@@ -8934,13 +8928,92 @@ void Hud::drawHeadPosePreview(int vw, int vh) {
   curve(nose, false, 0.94f, true);
   curve(mouth, false, 0.60f);
   poseStrokeEnd_ = v_.size();
-  if (pose.captureAvailable) {
+}
+
+void Hud::drawHeadCalibration(int vw, int vh) {
+  const State::HeadCalibration &c = st_.headCal;
+  float accent[3];
+  pillAccent(accent);
+  const float green[3] = {0.36f, 0.86f, 0.46f};
+  solid(0.0f, 0.0f, (float)vw, (float)vh, 0.02f, 0.03f, 0.05f, 0.92f);
+  fuente_ = hayBarlow_ ? 1 : 0;
+  if (c.result) {   /* the end: each target's error and the grade, in the middle */
+    const float w = std::min(640.0f, (float)vw - 40.0f), x = ((float)vw - w) * 0.5f;
+    float y = (float)vh * 0.5f - 40.0f - 26.0f * (float)c.lines.size() * 0.5f;
+    fuente_ = hayBarlow_ ? 2 : 0;
+    text(c.line, (float)vw * 0.5f, y, 26.0f, 1.0f, 1.0f, 1.0f, 1.0f, true);
+    fuente_ = hayBarlow_ ? 1 : 0;
+    y += 48.0f;
+    for (const std::string &l : c.lines) textoCabe(l, x + 40.0f, y, 15.0f, w - 80.0f, 0.86f, 0.89f, 0.93f, 1.0f), y += 26.0f;
+    text(c.sub, (float)vw * 0.5f, y + 20.0f, 14.0f, 0.62f, 0.67f, 0.74f, 1.0f, true);
+    return;
+  }
+  /* a target: a ring that fills while it is held, a dot in it, green once it counts (with a short pulse) */
+  auto target = [&](float fx, float fy, float hold, bool done, float pulse) {
+    const float tx = fx * (float)vw, ty = fy * (float)vh, r = 22.0f;
+    const float *col = done ? green : accent;
+    if (done && pulse >= 0.0f && pulse < 0.35f) {
+      const float p = pulse / 0.35f, pr = r + 26.0f * p;
+      mask9({tx - pr, ty - pr, 2.0f * pr, 2.0f * pr}, 0, pr, green[0], green[1], green[2], 0.35f * (1.0f - p));
+    }
+    mask9({tx - r - 10.0f, ty - r - 10.0f, 2.0f * r + 20.0f, 2.0f * r + 20.0f}, 0, r + 10.0f, col[0], col[1], col[2], 0.14f);
+    icono({tx - r, ty - r, 2.0f * r, 2.0f * r}, icoAnillo_, col[0], col[1], col[2], 0.55f);
+    const float hr = 4.0f + (r - 6.0f) * std::clamp(done ? 1.0f : hold, 0.0f, 1.0f);
+    mask9({tx - hr, ty - hr, 2.0f * hr, 2.0f * hr}, 0, hr, col[0], col[1], col[2], done ? 0.95f : 0.55f);
+    mask9({tx - 4.0f, ty - 4.0f, 8.0f, 8.0f}, 0, 4.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+  };
+  const bool ring = !c.dots.empty();
+  if (ring) {   /* the centre stays green, and the eight around it */
+    target(0.5f, 0.5f, 1.0f, true, -1.0f);
+    for (size_t k = 0; k < c.dots.size(); k++)
+      target(c.dots[k][0], c.dots[k][1], k < c.dotHold.size() ? c.dotHold[k] : 0.0f, k < c.dotDone.size() && c.dotDone[k], -1.0f);
+  } else {
+    target(c.target[0], c.target[1], c.hold, c.green, c.greenFor);
+  }
+  const float tx = c.target[0] * (float)vw, ty = ring ? (float)vh * 0.5f : c.target[1] * (float)vh;
+  /* where the head points now: a small cross-hair */
+  if (c.look[0] >= 0.0f && c.look[1] >= 0.0f) {
+    const float lx = std::clamp(c.look[0], 0.0f, 1.0f) * (float)vw, ly = std::clamp(c.look[1], 0.0f, 1.0f) * (float)vh;
+    mask9({lx - 9.0f, ly - 9.0f, 18.0f, 18.0f}, 0, 9.0f, 1.0f, 1.0f, 1.0f, 0.22f);
+    solid(lx - 14.0f, ly - 1.0f, 28.0f, 2.0f, 1.0f, 1.0f, 1.0f, 0.85f);
+    solid(lx - 1.0f, ly - 14.0f, 2.0f, 28.0f, 1.0f, 1.0f, 1.0f, 0.85f);
+  }
+  /* the face, turned as the head, under the middle; and the line to read */
+  const float fs = std::min(150.0f, (float)vh * 0.18f);
+  const bool low = !ring && c.target[1] > 0.7f;   /* a target at the bottom: the words and the face go up */
+  (void)tx;
+  /* with the ring, the words under the centre and the face above it: the edges are all taken */
+  const float lineY = ring ? (float)vh * 0.5f + 56.0f : low ? 60.0f : (float)vh - 92.0f, subY = ring ? (float)vh * 0.5f + 90.0f : low ? 94.0f : (float)vh - 58.0f;
+  const Rect face{(float)vw * 0.5f - fs * 0.5f, ring ? (float)vh * 0.5f - fs - 56.0f : low ? 130.0f : (float)vh - fs - 110.0f, fs, fs};
+  if (ring || std::fabs(ty - (face.y + fs * 0.5f)) > fs) {
+    mask9(face, 0, 14.0f, 0.06f, 0.08f, 0.11f, 0.85f);
+    drawHeadFace(face, fs);
+  }
+  fuente_ = hayBarlow_ ? 2 : 0;
+  text(c.line, (float)vw * 0.5f, lineY, 22.0f, 1.0f, 1.0f, 1.0f, 1.0f, true);
+  fuente_ = hayBarlow_ ? 1 : 0;
+  std::string sub = c.sub;
+  if (c.steps > 1) sub = idioma::trf("{} de {}", {std::to_string(c.step), std::to_string(c.steps)}) + (sub.empty() ? "" : " · " + sub);
+  text(sub, (float)vw * 0.5f, subY, 14.0f, 0.66f, 0.71f, 0.78f, 1.0f, true);
+}
+
+void Hud::drawHeadPosePreview(int vw, int vh) {
+  constexpr float margin = 20.0f;
+  const float size = st_.compactDepthCard ? 64.0f : 180.0f;
+  const float faceScale = size / 64.0f;
+  if (vw < size + 2.0f * margin || vh < size + 2.0f * margin) return;
+  const Rect box = st_.compactDepthCard ? Rect{askPanel_.x + askPanel_.w - size - 8.0f, askPanel_.y + 8.0f, size, size}
+                                       : Rect{vw - margin - size, margin, size, size};
+  mask9(box, 0, 9.0f * faceScale, 0.06f, 0.08f, 0.11f, 0.76f);
+
+  drawHeadFace(box, size);
+  if (st_.headPosePreview.captureAvailable) {
     constexpr float width = 128.0f, height = 26.0f;
     if (vw < width + 2.0f * margin || vh < box.y + box.h + height + margin) return;
     poseCaptureBox_ = {box.x + (size - width) * 0.5f, box.y + box.h + 6.0f, width, height};
     mask9(poseCaptureBox_, 0, 7.0f, 0.07f, 0.11f, 0.16f, 0.94f);
-    if (pose.capturing) mask9(poseCaptureBox_, 2, 7.0f, 0.44f, 0.78f, 0.93f, 0.88f);
-    const auto label = idioma::tr(pose.capturing ? "Detener captura" : "Tomar foco y capturar");
+    if (st_.headPosePreview.capturing) mask9(poseCaptureBox_, 2, 7.0f, 0.44f, 0.78f, 0.93f, 0.88f);
+    const auto label = idioma::tr(st_.headPosePreview.capturing ? "Detener captura" : "Tomar foco y capturar");
     textoCabe(label, poseCaptureBox_.x + width * 0.5f, poseCaptureBox_.y + 7.0f, 11.5f, width - 12.0f,
               0.88f, 0.94f, 0.98f, 1.0f, true);
   }

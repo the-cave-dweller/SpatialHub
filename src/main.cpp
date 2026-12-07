@@ -64,6 +64,7 @@
 #include "pantallas.h"   /* (v1.18) the connected screens */
 #include "headshare.h"    /* (2.7.9) the head for the foveated neural rendering (headstream --share) */
 #include "headlook.h"
+#include "head_calibration.h"   /* (3.0.44) the user's calibration of where the head points */
 #include "neural_fovea.h"
 #include "face_watch.h"         /* (2.7.9) «Caras con detalle»: the viewer looks for faces */
 #include "entorno.h"     /* (v1.18) what this desktop offers and what works on it */
@@ -812,6 +813,25 @@ static void onHeadStop(int) { g_headStop = 1; }
    its state once a second), so the viewer found the camera busy and the parallax went without a head until its retries got it
    back, or for the whole session once they ran out */
 #ifdef HAVE_OPENCV
+/* (3.0.44) the monitor the head is calibrated for: `connector`'s, or the first 3D one; its EDID key and its model (head_calibration.h).
+   Looked up again every 5 s at most: reading the screens reads their EDID */
+static void headCalibrationMonitor(const std::string &connector, double now, std::string *key, std::string *model) {
+  static double at = -10.0;
+  static std::string lastConnector, k, m;
+  if (now - at < 5.0 && connector == lastConnector) {
+    *key = k, *model = m;
+    return;
+  }
+  at = now, lastConnector = connector;
+  const auto all = pantallas::lista();
+  k = connector, m.clear();
+  for (const pantallas::Pantalla &p : all)
+    if (connector.empty() ? p.clase != pantallas::Normal : p.conector == connector) {
+      k = pantallas::keyOf(p.conector, all), m = p.nombre;
+      break;
+    }
+  *key = k, *model = m;
+}
 static int headShare(int argc, char **argv) {
   const bool webcam = hasFlag(argc, argv, "--webcam");
   double panel[2] = {0.0, 0.0};
@@ -876,6 +896,22 @@ static int headShare(int argc, char **argv) {
       double head[3] = {st.sample.panelCentimetres[0], st.sample.panelCentimetres[1], st.sample.panelCentimetres[2]};
       if (st.mono && panel[1] > 0.0) head[1] += 0.5 * panel[1];
       const int kind = look.point(head, st.sample.headAnglesValid, st.sample.yawDegrees, st.sample.pitchDegrees, at, panel[0] > 0.0 ? panel : nullptr);
+      {   /* (3.0.44) the user's calibration for the 3D monitor (the hub's `pantalla`) and this camera, and «Centrar la postura» */
+        static headcal::Tracker cal;
+        static double hubAt = -10.0;
+        static std::string connector;
+        if (now - hubAt >= 5.0) {
+          hubAt = now;
+          const auto hub = ajuste::leerEstadoHub();
+          const auto out = hub.find("pantalla");
+          connector = out == hub.end() ? std::string() : out->second;
+        }
+        std::string key, model;
+        headCalibrationMonitor(connector, now, &key, &model);
+        double mapped[2] = {at[0], at[1]};
+        if (cal.step(key, model, st.mono, mapped, now)) look.forget(), std::fprintf(stderr, "[head-share] centred again: the neutral is taken anew\n");
+        if (kind == 2) at[0] = mapped[0], at[1] = mapped[1];
+      }
       headshare::publish(fresh, head, kind, at, panel);
       /* (3.0.22) once a second, which camera and how fast, for the panel; every half minute in the log */
       if (now - rateAt >= 1.0) {
@@ -6480,6 +6516,43 @@ static int cmdHudSelfTest(int argc, char **argv) {
       const std::string m = mo;
       int mw = 0, mh = 0;
       if (const size_t eq = m.find('='); eq != std::string::npos && std::sscanf(m.c_str() + eq + 1, "%dx%d", &mw, &mh) == 2) hud.state().modes.push_back({m.substr(0, eq), {mw, mh}});
+    }
+    /* (3.0.44) SPATIALHUB_HUD_HEADCAL=STEP,STEPS,TX,TY,LX,LY,HOLD,GREEN[,YAW,PITCH] (fractions of the screen; LX -1 no head) or «result»:
+       the posture's and the calibration's screen in that state */
+    if (const char *hc = std::getenv("SPATIALHUB_HUD_HEADCAL")) {
+      Hud::State::HeadCalibration &c = hud.state().headCal;
+      c.on = true;
+      if (std::string(hc).rfind("ring", 0) == 0) {   /* ring,DONE-MASK,ACTIVE,HOLD,LX,LY: the eight dots after the centre */
+        unsigned mask = 0;
+        int active = -1;
+        float hold = 0.0f, lx = -1.0f, ly = -1.0f;
+        std::sscanf(hc, "ring,%u,%d,%f,%f,%f", &mask, &active, &hold, &lx, &ly);
+        c.dots = {{0.04f, 0.5f}, {0.96f, 0.5f}, {0.5f, 0.06f}, {0.5f, 0.94f}, {0.04f, 0.06f}, {0.96f, 0.06f}, {0.04f, 0.94f}, {0.96f, 0.94f}};
+        c.dotHold.assign(8, 0.0f), c.dotDone.assign(8, false);
+        int done = 1;
+        for (int k = 0; k < 8; k++) c.dotDone[(size_t)k] = mask & (1u << k), done += (mask >> k) & 1u;
+        if (active >= 0 && active < 8) c.dotHold[(size_t)active] = hold;
+        c.step = done, c.steps = 9, c.look[0] = lx, c.look[1] = ly;
+        c.line = idioma::tr("Mira a cada punto y quédate quieto");
+        c.sub = idioma::tr("en el orden que quieras");
+        hud.state().headPosePreview.valid = lx >= 0.0f;
+        hud.state().headPosePreview.yaw = (lx - 0.5f) * 50.0f, hud.state().headPosePreview.pitch = (ly - 0.5f) * 40.0f;
+      } else if (std::string(hc) == "result") {
+        c.result = true;
+        c.line = idioma::trf("Calibración {} · error {} cm", {idioma::tr("Buena"), "1,8"});
+        c.lines = {std::string(idioma::tr("Centro")) + ": 0,6 cm", std::string(idioma::tr("Borde izquierdo")) + ": 2,1 cm",
+                   std::string(idioma::tr("Borde derecho")) + ": 1,7 cm", std::string(idioma::tr("Borde de arriba")) + ": 2,4 cm",
+                   std::string(idioma::tr("Borde de abajo")) + ": 1,9 cm", std::string(idioma::tr("Centro otra vez")) + ": 0,8 cm"};
+        c.sub = idioma::tr("A para repetir · B para cerrar");
+      } else {
+        float v[10] = {1, 1, 0.5f, 0.5f, -1, -1, 0, 0, 0, 0};
+        std::sscanf(hc, "%f,%f,%f,%f,%f,%f,%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9]);
+        c.step = (int)v[0], c.steps = (int)v[1], c.target[0] = v[2], c.target[1] = v[3], c.look[0] = v[4], c.look[1] = v[5];
+        c.hold = v[6], c.green = v[7] > 0.5f, c.greenFor = 0.15f;
+        c.line = idioma::tr(c.step <= 1 ? "Mira al punto y quédate quieto" : "Mira al punto del borde y quédate quieto");
+        c.sub = idioma::tr(c.step <= 1 ? "Centro" : c.target[0] < 0.3f ? "Borde izquierdo" : c.target[0] > 0.7f ? "Borde derecho" : c.target[1] < 0.3f ? "Borde de arriba" : "Borde de abajo");
+        hud.state().headPosePreview.valid = v[4] >= 0.0f, hud.state().headPosePreview.yaw = v[8], hud.state().headPosePreview.pitch = v[9];
+      }
     }
     /* (3.0.30) SPATIALHUB_HUD_SETTINGS=display: that section of Ajustes open (empty or unset: its tiles) */
     if (const char *se = std::getenv("SPATIALHUB_HUD_SETTINGS")) prefs::settingsSection(se);

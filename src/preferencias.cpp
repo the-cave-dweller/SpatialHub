@@ -60,7 +60,8 @@ extern char **environ;
 #include "entorno.h"     /* (2.0) where Full 3D mode can be done */
 #include "pantallas.h"   /* (v1.18) the connected screens and which one does 3D */
 #include "camera.h"      /* (3.0.22) the webcams, for «Detalle donde miras» */
-#include "headshare.h"   /* (3.0.22) which camera follows the head now */
+#include "headshare.h"
+#include "head_calibration.h"   /* (3.0.44) the head's calibration */
 #include "panel.h"
 #include "puerto3d.h"    /* (v1.18) the request to port a monitor's 3D */
 #include "plataforma.h"  /* (v1.18) what is asked of the system, through its interface */
@@ -4127,6 +4128,17 @@ bool takeBrowser() {
   g_browser = false;
   return b;
 }
+namespace {
+void calTarget(std::string *key, std::string *model, std::string *camera);
+}
+void headCalibrationTarget(std::string *key, std::string *model, std::string *camera) { calTarget(key, model, camera); }
+int g_headCalibrationAsked = 0;
+int takeHeadCalibration() {
+  const int k = g_headCalibrationAsked;
+  g_headCalibrationAsked = 0;
+  return k;
+}
+
 int tomarPestana() {
   const int p = g_pestanaPedida;
   g_pestanaPedida = -1;
@@ -8889,6 +8901,18 @@ static const std::vector<pantallas::Pantalla> &seenScreens() {
     g_pantallasVistas = pantallas::lista();
   return g_pantallasVistas;
 }
+
+/* (3.0.44) the monitor and camera the head is calibrated for here: the first 3D monitor, and the camera the tracker says it uses */
+void calTarget(std::string *key, std::string *model, std::string *camera) {
+  *key = *model = std::string(), *camera = "monitor";
+  for (const pantallas::Pantalla &p : g_pantallasVistas)
+    if (p.clase != pantallas::Normal) {
+      *key = pantallas::keyOf(p.conector, g_pantallasVistas), *model = p.nombre;
+      break;
+    }
+  headshare::Source src;
+  if (headshare::readSource(src) && src.kind != headshare::Source::Monitor) *camera = "webcam";
+}
 }  // namespace
 std::vector<std::string> allOptions() {
   return {"shaderhub_rendimiento", "profundidad_dlss", "hud_plano", "rastreo", "fps_juego", "buscar_actualizacion", "menu_idioma"};
@@ -11724,6 +11748,42 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     c.tipo = Hud::ItemPanel::Interruptor, c.rotulo = idioma::tr("Seguir la cabeza con la cámara");
     c.ayuda = idioma::tr("Desde el siguiente vídeo"), c.valor = v.rastreo;
     if (con3D) pon(c, "rastreo");
+    /* (3.0.44) the posture and the calibration, here and only here (Rodolfo: «si se mueve lo de postura a esa sección, quítalo del menú
+       de 3D»): centre first, then the edges (head_calibration.h). The overlay is the panel's, over the whole screen; it reads the head
+       the tracker shares and never opens a camera */
+    if (con3D) {
+      Hud::ItemPanel h;
+      h.tipo = Hud::ItemPanel::Seccion, h.rotulo = idioma::tr("Postura y calibración"), h.talCual = true;
+      pon(h, "");
+      Hud::ItemPanel ce;
+      ce.tipo = Hud::ItemPanel::Boton, ce.rotulo = idioma::tr("Centrar la postura");
+      ce.nota = idioma::tr("Mira al punto del centro y quédate quieto: se pone verde cuando queda");
+      ce.valorTexto = idioma::tr("Centrar"), ce.valor = true;
+      pon(ce, "head:center");
+      Hud::ItemPanel ca;
+      ca.tipo = Hud::ItemPanel::Boton, ca.rotulo = idioma::tr("Calibrar mirando los bordes");
+      ca.nota = idioma::tr("Primero el centro, luego los ocho puntos de los bordes y las esquinas, en el orden que quieras");
+      ca.valorTexto = idioma::tr("Calibrar"), ca.valor = true;
+      pon(ca, "head:calibrate");
+      std::string key, model, camera;
+      headCalibrationTarget(&key, &model, &camera);
+      headcal::From from = headcal::From::None;
+      const headcal::Mapping m = headcal::lookup(key, model, camera, &from);
+      Hud::ItemPanel in;
+      in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("Calibración");
+      in.nota = from == headcal::From::User ? idioma::trf("La tuya · error {} cm", {conDecimal(m.rms, 1)})
+                : from == headcal::From::Default ? std::string(idioma::tr("La de fábrica de este monitor"))
+                                                 : std::string(idioma::tr("Sin calibrar"));
+      in.nota += " · " + std::string((camera == "webcam" ? std::string("webcam") : std::string(idioma::tr("cámara del monitor"))));
+      pon(in, "");
+      if (from == headcal::From::User) {
+        Hud::ItemPanel f;
+        f.tipo = Hud::ItemPanel::Boton, f.rotulo = idioma::tr("Volver a la calibración de fábrica");
+        f.nota = idioma::tr("Borra la tuya de este monitor y esta cámara");
+        f.valorTexto = idioma::tr("Volver"), f.valor = true;
+        pon(f, "head:factory");
+      }
+    }
     markSection(st, settingssections::Camera, true);
     Hud::ItemPanel a;
     a.tipo = Hud::ItemPanel::Deslizador, a.rotulo = idioma::tr("Anticipar la cabeza en vídeos y juegos");
@@ -12019,12 +12079,13 @@ static void threeDRows(Hud::State &st, const Valores &v, const std::vector<Juego
       angular.valor = o.angularMotion;
       angular.ayuda = idioma::tr("Inclina o gira ligeramente la cabeza para mover las capas. La mirada calibrada también aporta movimiento.");
       pon(angular, "full3d_inclinacion");
-      if (o.angularMotion && o.head > 0) {
+      if (o.angularMotion && o.head > 0) {   /* (3.0.44) one home per option: the posture lives in Cámara y seguimiento */
         Hud::ItemPanel center;
         center.tipo = Hud::ItemPanel::Boton, center.lado = 2;
-        center.rotulo = idioma::tr("Centrar postura"), center.valorTexto = idioma::tr("Centrar"), center.valor = true;
+        center.rotulo = idioma::tr("Postura y calibración"), center.nota = idioma::tr("En Ajustes › Cámara y seguimiento");
+        center.valorTexto = idioma::tr("Abrir"), center.valor = true;
         center.rowAction = true;
-        pon(center, "full3d_recenter");
+        pon(center, "ajustes:abrir:camera");
       }
       Hud::ItemPanel lead;
       lead.tipo = Hud::ItemPanel::Deslizador, lead.lado = 2, lead.rotulo = idioma::tr("Anticipar la cabeza");
@@ -12684,6 +12745,7 @@ static bool settingsOpenSection(int sec) {
   if (sec == S::Neural && !neuralHere()) sec = S::Plugins;
   if (S::ownPage(sec)) {
     g_settingsSection = S::info(sec).key;
+    g_pestanaPedida = 3;   /* (3.0.44) from another tab too (the 3D one's pointer to the posture) */
     return true;
   }
   if (sec == S::Games) {
@@ -13206,6 +13268,18 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id.rfind("plugin:", 0) == 0) return aplicarComplemento(id.substr(7), aviso);
   if (id.rfind("informe:", 0) == 0) return aplicarInforme(id.substr(8), aviso);   /* (v1.18) the bug report */
   if (id.rfind("ajustes:", 0) == 0) return aplicarAjustes(id.substr(8), sub, juegos, aviso, cerrar);   /* (3.0.30) Ajustes' tiles */
+  /* (3.0.44) the posture and the calibration: the panel runs them (takeHeadCalibration) */
+  if (id == "head:center" || id == "head:calibrate") {
+    g_headCalibrationAsked = id == "head:center" ? 1 : 2;
+    return true;
+  }
+  if (id == "head:factory") {
+    std::string key, model, camera;
+    headCalibrationTarget(&key, &model, &camera);
+    const bool gone = headcal::forget(key, camera);
+    if (aviso) *aviso = idioma::tr(gone ? "vuelve la calibración de fábrica" : "no había una calibración tuya");
+    return true;
+  }
   if (id.rfind("smoke:on:", 0) == 0) {   /* (3.0.30) Smoke's section: that game's feature, tried again (as `spatialhub smoke on`) */
     const std::string rest = id.substr(9);
     const size_t colon = rest.find(':');

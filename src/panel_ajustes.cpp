@@ -6,6 +6,7 @@
 #include "attract.h"   /* (v1.72) the panel at rest */
 #include "gamepad.h"   /* (1.98) the controller */
 #include "headshare.h"   /* (2.0) the head, from a viewer that has the camera */
+#include "head_calibration.h"   /* (3.0.44) the posture and the calibration */
 #include "games_order.h"   /* (1.98) the carousel goes in the grid's order and by its letters */
 #include "panel_ajustes.h"
 #include "hub_visibility.h"
@@ -1253,6 +1254,219 @@ int cmdAjustes(int argc, char **argv) {
     std::fflush(stdout);
   };
   if (fromPad) padEngage(true, "opened from the controller");
+  /* (3.0.44) «Centrar la postura» (mode 1) and «Calibrar mirando los bordes» (mode 2) over the whole screen (head_calibration.h). The
+     centre first, always: the trackers take their neutral again while the user looks at it, and its dot turns green once the head points
+     there and holds still. Then the edges: a dot at each, the mean of where the head points once it holds still, and the centre again;
+     a least squares fit per axis, saved for this monitor and camera. It reads the head the tracker shares (headshare.h), never a camera */
+  auto oneDecimal = [](double v) {   /* «1,2» or «1.2», as the language writes it */
+    char b[32];
+    std::snprintf(b, sizeof b, "%.1f", v);
+    std::string t = b;
+    for (char &ch : t)
+      if (ch == '.') ch = idioma::decimal();
+    return t;
+  };
+  struct HeadCalRun {
+    int mode = 0;
+    size_t step = 0;
+    double stepAt = 0.0, holdSince = -1.0, greenAt = -1.0, recenterAt = -1.0;
+    double sum[2] = {0.0, 0.0};
+    int count = 0;
+    double panel[2] = {0.0, 0.0};
+    std::vector<headcal::Sample> samples;
+    std::vector<const char *> sampleNames;
+    std::vector<std::array<float, 2>> targets;
+    std::vector<const char *> names;
+    std::string key, model, camera;
+    /* (3.0.44) after the centre, the eight dots at once, in any order (Rodolfo: «las direcciones arriba, lados y diagonales pueden ponerse
+       [verdes] cuando el usuario las cumpla») */
+    bool ring = false;
+    int candidate = -1;
+  } cal;
+  auto calStart = [&](int mode) {
+    cal = HeadCalRun{};
+    cal.mode = mode;
+    cal.targets = {{0.5f, 0.5f}};
+    cal.names = {"Centro"};
+    if (mode == 2) {
+      cal.targets.insert(cal.targets.end(), {{0.04f, 0.5f}, {0.96f, 0.5f}, {0.5f, 0.06f}, {0.5f, 0.94f},
+                                             {0.04f, 0.06f}, {0.96f, 0.06f}, {0.04f, 0.94f}, {0.96f, 0.94f}});
+      cal.names.insert(cal.names.end(), {"Borde izquierdo", "Borde derecho", "Borde de arriba", "Borde de abajo",
+                                         "Esquina de arriba a la izquierda", "Esquina de arriba a la derecha", "Esquina de abajo a la izquierda",
+                                         "Esquina de abajo a la derecha"});
+    }
+    prefs::headCalibrationTarget(&cal.key, &cal.model, &cal.camera);
+    cal.stepAt = reloj();
+    st.headCal = {};
+    st.headCal.on = true;
+    st.headPosePreview.valid = false;
+    std::printf("[head] %s on %s (%s)\n", mode == 1 ? "centring" : "calibrating at the edges", cal.key.c_str(), cal.camera.c_str());
+    std::fflush(stdout);
+  };
+  auto calStop = [&](const char *why) {
+    if (cal.mode == 2) headcal::markCalibrating(false);
+    cal.mode = 0;
+    st.headCal = {};
+    st.headPosePreview.valid = false;
+    if (why) std::printf("[head] %s\n", why), std::fflush(stdout);
+  };
+  /* one tick: the pose, the step's state, and what to draw. True while it runs */
+  auto calTick = [&]() {
+    if (!cal.mode) return false;
+    const double now = reloj();
+    Hud::State::HeadCalibration &c = st.headCal;
+    c.steps = (int)cal.targets.size(), c.step = (int)cal.step + 1;
+    if (cal.step >= cal.targets.size()) return true;   /* the result is up: it waits for A or B */
+    if (cal.mode == 2) {
+      static double markedAt = -10.0;
+      if (now - markedAt >= 1.0) markedAt = now, headcal::markCalibrating(true);
+    }
+    c.target[0] = cal.targets[cal.step][0], c.target[1] = cal.targets[cal.step][1];
+    headshare::Pose pose;
+    const bool live = headshare::read(pose, 0.5) && pose.seen && pose.lookKind != 0 && pose.panelCm[0] > 1.0 && pose.panelCm[1] > 1.0;
+    if (!live) {
+      c.look[0] = c.look[1] = -1.0f, c.hold = 0.0f, cal.holdSince = -1.0;
+      c.line = idioma::tr(headshare::read(pose, 0.5) ? "No se ve tu cara: ponte frente al monitor" : "La cámara no está abierta: abre un vídeo, un juego o el escritorio Full 3D");
+      c.sub = idioma::tr("B para salir");
+      st.headPosePreview.valid = false;
+      return true;
+    }
+    cal.panel[0] = pose.panelCm[0], cal.panel[1] = pose.panelCm[1];
+    const float fx = (float)(0.5 + pose.look[0] / pose.panelCm[0]), fy = (float)(0.5 - pose.look[1] / pose.panelCm[1]);
+    c.look[0] = fx, c.look[1] = fy;
+    /* the face turned as the head: from where it is to where it points */
+    st.headPosePreview.valid = true;
+    st.headPosePreview.yaw = (float)(std::atan2(pose.look[0] - pose.cm[0], std::max(20.0, pose.cm[2])) * 57.2958);
+    st.headPosePreview.pitch = (float)(std::atan2(pose.cm[1] - pose.look[1], std::max(20.0, pose.cm[2])) * 57.2958);
+    st.headPosePreview.roll = 0.0f;
+    if (c.green) {
+      c.greenFor = (float)(now - cal.greenAt);
+      if (now - cal.greenAt < 0.6) return true;
+      /* the centre done: the posture ends there, the calibration goes on with the ring */
+      cal.stepAt = now, cal.holdSince = -1.0, cal.sum[0] = cal.sum[1] = 0.0, cal.count = 0;
+      c.green = false, c.hold = 0.0f, c.greenFor = 0.0f;
+      if (cal.mode == 2 && !cal.ring && cal.samples.size() <= 1) {
+        cal.ring = true, cal.step = 1;
+        c.dots.assign(cal.targets.begin() + 1, cal.targets.end());
+        c.dotHold.assign(c.dots.size(), 0.0f), c.dotDone.assign(c.dots.size(), false);
+        return true;
+      }
+      cal.step = cal.targets.size();
+      if (cal.mode == 1) {
+        st.pie = idioma::tr("Postura centrada");
+        calStop("centred");
+        return false;
+      }
+      std::vector<double> residuals;
+      const headcal::Mapping m = headcal::fit(cal.samples, &residuals);
+      headcal::markCalibrating(false);
+      c.result = true;
+      c.lines.clear();
+      for (size_t k = 0; k < residuals.size() && k < cal.sampleNames.size(); k++)
+        c.lines.push_back(std::string(idioma::tr(cal.sampleNames[k])) + ": " + idioma::trf("{} cm", {oneDecimal(residuals[k])}));
+      static const char *const kGrade[] = {"Muy buena", "Buena", "Regular", "Mala"};
+      if (m.valid && headcal::save(cal.key, cal.camera, m)) {
+        c.line = idioma::trf("Calibración {} · error {} cm", {idioma::tr(kGrade[headcal::grade(m, cal.panel[0])]), oneDecimal(m.rms)});
+        std::printf("[head] calibrated %s %s: x %.3f%+.2f, y %.3f%+.2f, error %.2f cm\n", cal.key.c_str(), cal.camera.c_str(), m.gain[0], m.offset[0], m.gain[1], m.offset[1], m.rms);
+      } else {
+        c.line = idioma::tr("No se pudo calibrar: la cabeza no siguió a los puntos");
+        std::printf("[head] calibration failed: no usable fit\n");
+      }
+      std::fflush(stdout);
+      c.sub = idioma::tr("A para repetir · B para cerrar");
+      return true;
+    }
+    if (cal.ring) {
+      /* the dot the head goes towards (from the middle, within ~25 degrees), held still for 0.7 s */
+      const double lx = pose.look[0] / pose.panelCm[0], ly = -pose.look[1] / pose.panelCm[1];   /* screen's way: y down */
+      const double len = std::hypot(lx, ly);
+      int best = -1;
+      double bestCos = 0.9;
+      for (size_t k = 0; k < c.dots.size() && len > 0.08; k++) {
+        if (c.dotDone[k]) continue;
+        const double dx = c.dots[k][0] - 0.5, dy = c.dots[k][1] - 0.5, dl = std::hypot(dx, dy);
+        const double cosk = (lx * dx + ly * dy) / (len * dl);
+        if (cosk > bestCos) bestCos = cosk, best = (int)k;
+      }
+      const double meanX = cal.count ? cal.sum[0] / cal.count : pose.look[0], meanY = cal.count ? cal.sum[1] / cal.count : pose.look[1];
+      const bool stillHere = std::hypot((pose.look[0] - meanX) / pose.panelCm[0], (pose.look[1] - meanY) / pose.panelCm[1]) < 0.035;
+      if (best != cal.candidate || !stillHere) {
+        if (cal.candidate >= 0 && (size_t)cal.candidate < c.dotHold.size() && !c.dotDone[(size_t)cal.candidate]) c.dotHold[(size_t)cal.candidate] = 0.0f;
+        cal.candidate = best, cal.holdSince = best >= 0 ? now : -1.0, cal.sum[0] = pose.look[0], cal.sum[1] = pose.look[1], cal.count = 1;
+      } else if (best >= 0) {
+        cal.sum[0] += pose.look[0], cal.sum[1] += pose.look[1], cal.count++;
+        const float held = (float)std::min(1.0, (now - cal.holdSince) / 0.7);
+        c.dotHold[(size_t)best] = held;
+        if (held >= 1.0f) {
+          headcal::Sample smp;
+          const auto &t = c.dots[(size_t)best];
+          smp.target[0] = (t[0] - 0.5) * pose.panelCm[0], smp.target[1] = (0.5 - t[1]) * pose.panelCm[1];
+          smp.measured[0] = cal.sum[0] / cal.count, smp.measured[1] = cal.sum[1] / cal.count;
+          smp.axis[0] = std::fabs(t[0] - 0.5f) > 0.1f, smp.axis[1] = std::fabs(t[1] - 0.5f) > 0.1f;
+          cal.samples.push_back(smp), cal.sampleNames.push_back(cal.names[(size_t)best + 1]);
+          c.dotDone[(size_t)best] = true;
+          std::printf("[head] %s: done\n", cal.names[(size_t)best + 1]);
+          std::fflush(stdout);
+          cal.candidate = -1, cal.holdSince = -1.0, cal.count = 0;
+        }
+      }
+      int done = 1;
+      for (bool d : c.dotDone) done += d ? 1 : 0;
+      c.step = done, c.steps = (int)cal.targets.size();
+      c.line = idioma::tr("Mira a cada punto y quédate quieto");
+      c.sub = idioma::tr("en el orden que quieras");
+      if (done == (int)cal.targets.size()) {   /* all green: the fit */
+        c.green = true, cal.greenAt = now - 1.0;
+        cal.ring = false;
+        c.dots.clear(), c.dotHold.clear(), c.dotDone.clear();
+        cal.step = cal.targets.size() - 1;   /* the transition below goes to the result */
+      }
+      return true;
+    }
+    const bool centre = cal.step == 0;
+    /* the centre: the neutral asked for anew once, and a moment for the trackers to take it (they look every 2 s, 31 poses) */
+    if (centre && cal.recenterAt < 0.0) {
+      cal.recenterAt = now;
+      headcal::askRecenter(std::to_string((long)::getpid()) + "-" + std::to_string((long long)(now * 1000.0)));
+    }
+    const bool settling = centre && now - cal.recenterAt < 3.5;
+    const bool shown = now - cal.stepAt >= (centre ? 0.0 : 0.8);
+    /* held: on the centre, near it; on an edge, still (where it lands is what is measured) */
+    const float dx = fx - c.target[0], dy = fy - c.target[1];
+    const double meanX = cal.count ? cal.sum[0] / cal.count : pose.look[0], meanY = cal.count ? cal.sum[1] / cal.count : pose.look[1];
+    const bool still = std::hypot((pose.look[0] - meanX) / pose.panelCm[0], (pose.look[1] - meanY) / pose.panelCm[1]) < 0.035;
+    const bool near = std::hypot(dx, dy * (float)(pose.panelCm[1] / pose.panelCm[0])) < 0.07f;
+    /* an edge counts once the head went that way (not while it still rests on the middle); the last centre, once it came back */
+    const float tx = c.target[0] - 0.5f, ty = c.target[1] - 0.5f, lx = fx - 0.5f, ly = fy - 0.5f;
+    const bool towards = std::fabs(tx) > 0.1f ? (lx * tx > 0.0f && std::fabs(lx) > 0.08f)
+                         : std::fabs(ty) > 0.1f ? (ly * ty > 0.0f && std::fabs(ly) > 0.08f)
+                                                : (std::fabs(lx) < 0.15f && std::fabs(ly) < 0.15f);
+    const bool holding = shown && !settling && still && (centre ? near : towards);
+    if (!holding) {
+      cal.holdSince = -1.0, cal.sum[0] = pose.look[0], cal.sum[1] = pose.look[1], cal.count = 1;
+    } else {
+      if (cal.holdSince < 0.0) cal.holdSince = now;
+      cal.sum[0] += pose.look[0], cal.sum[1] += pose.look[1], cal.count++;
+    }
+    const double need = centre ? 0.8 : 1.0;
+    c.hold = cal.holdSince < 0.0 ? 0.0f : (float)std::min(1.0, (now - cal.holdSince) / need);
+    c.line = idioma::tr(centre ? "Mira al punto y quédate quieto" : "Mira al punto del borde y quédate quieto");
+    c.sub = settling ? std::string(idioma::tr("tomando la referencia…")) : std::string(idioma::tr(cal.names[cal.step]));
+    if (c.hold >= 1.0f) {
+      headcal::Sample smp;
+      smp.target[0] = (c.target[0] - 0.5) * pose.panelCm[0], smp.target[1] = (0.5 - c.target[1]) * pose.panelCm[1];
+      smp.measured[0] = cal.sum[0] / cal.count, smp.measured[1] = cal.sum[1] / cal.count;
+      smp.axis[0] = c.target[1] == 0.5f, smp.axis[1] = c.target[0] == 0.5f;
+      if (cal.mode == 2) cal.samples.push_back(smp), cal.sampleNames.push_back(cal.names[0]);
+      c.green = true, cal.greenAt = now, c.greenFor = 0.0f;
+      if (centre) {   /* and the Full 3D desktop's own centre (its look-around), the same moment */
+        std::string notice;
+        bool close = false;
+        prefs::aplicar("full3d_recenter", 0, 0.0f, true, juegos, &notice, &close);
+      }
+    }
+    return true;
+  };
   std::deque<std::pair<std::string, std::string>> teclasGuion;
   std::string volcadoGuion;
   const double t0Guion = reloj();
@@ -1876,6 +2090,11 @@ int cmdAjustes(int argc, char **argv) {
           repintar = true;
         }
       }
+      if (cal.mode)   /* (3.0.44) over the posture's screen only A (repeat, at the end) and B (leave) */
+        for (const pad::Event &e : evs)
+          if (e.kind == pad::Event::Press && e.button == pad::B) calStop("left with B"), repintar = true;
+          else if (e.kind == pad::Event::Press && e.button == pad::A && st.headCal.result) calStart(2), repintar = true;
+      if (cal.mode) evs.clear();
       for (const pad::Event &e : evs) {
         const bool tap = guideTap.step(e);
         if (e.button == pad::Guide) {
@@ -2769,6 +2988,7 @@ int cmdAjustes(int argc, char **argv) {
         const bool cambio = prefs::aplicar(id, subA, g.frac, g.soltado, juegos, &aviso, &cerrar);
         /* (v1.15) the gear of a cover or a game in Integraciones' list: to that tab, at the top */
         if (st.pestana == 1) gamesAt = st.corrida;
+        if (const int k = prefs::takeHeadCalibration(); k > 0) calStart(k);   /* (3.0.44) */
         if (const int p = prefs::tomarPestana(); p >= 0 && !(p == 2 && sinIntegraciones && !sobreVideoPanel)) {
           if (Hud::isPage(p) && !Hud::isPage(st.pestana)) st.pageFrom = st.pestana;   /* (2.2) a cover's effects: back to Juegos */
           openTab(p);
@@ -2829,6 +3049,12 @@ int cmdAjustes(int argc, char **argv) {
             rellenar();
             repintar = true;
           }
+        } else if (combo == "Escape" && cal.mode) {   /* (3.0.44) */
+          calStop("left with Esc");
+          repintar = true;
+        } else if (combo == "Return" && cal.mode && st.headCal.result) {
+          calStart(2);
+          repintar = true;
         } else if (combo == "Escape") {
           if (st.picker.on) {   /* (2.8.2) the plugin picker, as «Ahora no»: the panel stays */
             prefs::pickerAnswer(st, (int)Hud::HitPickerSkip, -1, nullptr);
@@ -3260,6 +3486,7 @@ int cmdAjustes(int argc, char **argv) {
       displayModesCheckedAt = displayCheck;
       if (ov.modes() != st.modes) rellenar(), repintar = true;
     }
+    if (calTick()) repintar = true;   /* (3.0.44) the posture and the calibration redraw while they run */
     if (repintar || ov.hud().videoPreviewsChanged()) ov.repaint();
     if (!volcadoGuion.empty()) {
       std::string e;

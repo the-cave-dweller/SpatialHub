@@ -3,6 +3,15 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.0.44 · Centrar la postura y calibrar mirando los bordes (pendiente de la prueba de Rodolfo)
+
+- **«Centrar la postura»**, en Ajustes › Cámara y seguimiento. Rodolfo: «que el mire al centro y postura centrada sea visual […] que muestre un punto al centro que se ponga verde cuando quede». Toda la pantalla se oscurece y sale un punto en el centro, una cruz donde apunta tu cabeza y la carita de la vista de depuración girando con ella. Al mirar el punto y quedarte quieto unos 0,8 s se pone verde con un pulso: el rastreo toma de nuevo su referencia de frente (y el escritorio Full 3D la suya).
+- **«Calibrar mirando los bordes».** Rodolfo: «centras primero, y luego ya calibras», y «así como el centro se pone verde, las direcciones arriba, lados y diagonales pueden ponerse cuando el usuario las cumpla». Siempre empieza con el centro; luego salen a la vez los ocho puntos de los bordes y las esquinas, y cada uno se pone verde cuando lo miras y te quedas quieto (0,7 s), en el orden que quieras, con «6 de 9». Al terminar se ajusta, en cada eje, cuánto y desde dónde se mueve el punto, y sale el error de cada punto y una nota (Muy buena, Buena, Regular, Mala). A repite, B cierra.
+- **Por monitor y por cámara.** Se guarda en `~/.config/spatialhub/head-calibration`, por monitor (su EDID) y por cámara (la del monitor o una webcam). Si no hay una tuya vale la de fábrica de ese modelo de monitor y cámara (`share/odysseyvk/head-calibration-defaults`; vacía hasta que Rodolfo calibre la suya), y si tampoco, ninguna. «Volver a la calibración de fábrica» borra solo la tuya.
+- Lo usan el visor y `headstream --share` (el que sigue la cabeza en un juego sin visor) para «Detalle donde miras». Nada del panel abre la cámara: lee la cabeza que el rastreo comparte.
+- **Una sola casa para la postura**: «Centrar postura» sale del menú del 3D (Full 3D); en su lugar, una fila que lleva a Cámara y seguimiento.
+- Incluye lo de la rama de «Detalle donde miras» con la webcam (x y giro al derecho, filtro, la referencia que sigue despacio, la cámara en el panel).
+
 ## Versión 3.0.42 · El círculo del mando sin rastro, con más acciones, y el mando en el hub del escritorio
 
 - **El círculo del mando ya no deja rastro en Full 3D.** Rodolfo lo grabó: al moverlo con el stick derecho salía un segundo borde, una media luna que lo seguía. Era la copia del círculo que el visor captura con el escritorio y vuelve a mostrar, un momento tarde y con relieve, debajo del real. Ahora el círculo y el panel del hub quedan fuera de la captura del escritorio en Full 3D (la propiedad de KWin que ya usa el visor para sí mismo), y la profundidad bajo el círculo va al plano de la pantalla. El contenido normal (ventanas, vídeos, páginas, el puntero) no tiene doble: el visor tapa el escritorio y solo se ve su copia, y el puntero no entra en la captura. Fuera de Full 3D no cambia nada (las capturas de pantalla del hub siguen saliendo).

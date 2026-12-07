@@ -7,6 +7,7 @@
 #include "video_profile.h"
 #include "headshare.h"   /* (2.0) the head, shared with the rest of the runtime */
 #include "headlook.h"    /* (2.7.9) where the head points, for the foveated neural rendering */
+#include "head_calibration.h"   /* (3.0.44) and calibrated, per user, monitor and camera */
 #include "neural_fovea.h"
 #include "face_watch.h"   /* (2.7.9) «Caras con detalle»: faces in what the viewer shows */
 #include "gaze.h"
@@ -468,6 +469,25 @@ void printTuning(const VkUi &ui, const char *what) {
    detached so that it lives on its own, and pressing the gear again closes it. The pill's gear opens it and, since v0.94,
    the viewer itself when it is asked for the converter and there is no depth network to load. */
 static std::string g_pantallaVisor;   /* (v1.18) the viewer's output: the pill's veil and the panel go on the same one */
+/* (3.0.44) the monitor the head is calibrated for: `connector`'s, or the first 3D one; its EDID key and its model (head_calibration.h).
+   Looked up again every 5 s at most: reading the screens reads their EDID */
+static void headCalibrationMonitor(const std::string &connector, double now, std::string *key, std::string *model) {
+  static double at = -10.0;
+  static std::string lastConnector, k, m;
+  if (now - at < 5.0 && connector == lastConnector) {
+    *key = k, *model = m;
+    return;
+  }
+  at = now, lastConnector = connector;
+  const auto all = pantallas::lista();
+  k = connector, m.clear();
+  for (const pantallas::Pantalla &p : all)
+    if (connector.empty() ? p.clase != pantallas::Normal : p.conector == connector) {
+      k = pantallas::keyOf(p.conector, all), m = p.nombre;
+      break;
+    }
+  *key = k, *model = m;
+}
 static std::string g_neuralScreenKey;   /* (2.7.5) its key for the neural pass's own sections; empty on the 3D monitor */
 static std::string g_beamDesktopVrr;
 /* (2.6.20) Offload (offload.h), for the state the panel reads: the card the viewer opened on instead of the monitor's (empty:
@@ -12008,6 +12028,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         double head[3] = {fs.sample.panelCentimetres[0], fs.sample.panelCentimetres[1], fs.sample.panelCentimetres[2]};
         if (fs.mono) head[1] += 0.5 * altoCm;
         const int kind = look.point(head, fs.sample.headAnglesValid, fs.sample.yawDegrees, fs.sample.pitchDegrees, at, panel);
+        /* (3.0.44) the user's calibration for this monitor and camera, and «Centrar la postura»: the neutral taken again */
+        {
+          static headcal::Tracker cal;
+          std::string key, model;
+          headCalibrationMonitor(g_pantallaVisor, now, &key, &model);
+          double mapped[2] = {at[0], at[1]};
+          if (cal.step(key, model, fs.mono, mapped, now)) look.forget(), std::printf("[head] centred again: the neutral is taken anew\n"), std::fflush(stdout);
+          if (kind == 2) at[0] = mapped[0], at[1] = mapped[1];
+        }
         headshare::publish(fresco, head, kind, at, panel);
         /* (3.0.22) which camera, for the panel (headshare.h, Source) */
         static double sourceAt = -1.0;

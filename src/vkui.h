@@ -458,6 +458,22 @@ public:
       float yaw = 0.0f, pitch = 0.0f, roll = 0.0f;
       bool captureAvailable = false, capturing = false;
     } headPosePreview;
+    /* (3.0.44) «Centrar la postura» and «Calibrar mirando los bordes» (head_calibration.h), over the whole screen: the target where to
+       look (fractions of the screen), where the head points now (-1: not known), how long it has been held there (0..1), green once it
+       counts, one line to read and one under it; `face` turns headPosePreview's face beside the target. With `result`, the lines of
+       each target's error and the grade */
+    struct HeadCalibration {
+      bool on = false, green = false, result = false;
+      int step = 0, steps = 0;
+      float target[2] = {0.5f, 0.5f}, look[2] = {-1.0f, -1.0f}, hold = 0.0f, greenFor = 0.0f;
+      std::string line, sub;
+      std::vector<std::string> lines;
+      /* (3.0.44) after the centre, the eight dots at the edges and corners all at once, in any order: where each is, how much of
+         its hold it has (0..1) and whether it is done (green) */
+      std::vector<std::array<float, 2>> dots;
+      std::vector<float> dotHold;
+      std::vector<bool> dotDone;
+    } headCal;
     /* (2.7.9) «Detalle donde miras» over the debug view: the neural pass's zones as its module says them now (neural_viewer_host.h,
        Status), in parts of the picture. Rodolfo: «que el debug visor muestre el área de foveat, no se ve» */
     struct FoveaZones {
@@ -1374,6 +1390,8 @@ private:
   void drawDepthThumbnail(int vw, int vh);
   void drawDepthDivider();
   void drawHeadPosePreview(int vw, int vh);
+  void drawHeadFace(Rect box, float size);        /* (3.0.44) the debug view's face, turned by headPosePreview, in that box */
+  void drawHeadCalibration(int vw, int vh);       /* (3.0.44) State::headCal */
   void drawFoveaZones(int vw, int vh);   /* (2.7.9) */
   size_t poseStrokeBegin_ = 0, poseStrokeEnd_ = 0;
   Rect poseCaptureBox_{};
