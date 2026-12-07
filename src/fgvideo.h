@@ -161,6 +161,26 @@ public:
      batches, without ShaderBeam's moments; a real-only frame is still analysed, so the history stays warm. Changing what it
      is configured with keeps what was learnt; turning it on starts it from its warm-up */
   void adaptive(bool on, double targetHz, double refreshHz, fgpacing::Present present);
+  /* (3.0.22) Mailbox locked to the refresh (fg_pacing.h, locked and LockWatch): on while Weft's batches are presented in Mailbox,
+     with the screen's refresh and what a picture takes the loop (ms, 0 = not known). Off: the batches as before */
+  void lockMailbox(bool on, double refreshHz, double drawMs) {
+    lockOn_ = on && refreshHz > 1.0, lockHz_ = refreshHz, lockDrawMs_ = drawMs;
+    if (!lockOn_) lockClasses_ = 0;
+  }
+  int lockClasses() const { return lockOn_ ? lockClasses_ : 0; }
+  const fgpacing::LockWatch &lockWatch() const { return lockWatch_; }
+  /* the picture of the last view given was presented with this number (VK_KHR_present_id; 0 = none) */
+  void presented(uint64_t id);
+  /* a look at the swapchain found every picture up to `id` done, `gap` seconds after the look before. True: the grid moved */
+  bool lockDone(uint64_t id, double gap) { return lockOn_ && lockHz_ > 1.0 && lockWatch_.done(id, gap, 1.0 / lockHz_, lockClasses_); }
+  /* (3.0.22) the moment in the source (the clock the real frames were taken by) that the picture with this present number
+     stands for: a real frame's, or between two of them; -1 = not known. To measure the steps on screen (vkview.cpp) */
+  /* (3.0.22) when the slot of the last view given was due (-1 = no slot): how late the loop presents a locked point */
+  double shownDue() const { return shownDue_; }
+  double momentOf(uint64_t id) const {
+    const Shown &x = shownIds_[id % kShownIds];
+    return x.id == id ? x.moment : -1.0;
+  }
   bool adaptiveOn() const { return adaptiveOn_; }
   /* the generated frames' share of the last two seconds' decisions (0..1); without adaptive, the multiplier's (mult - 1) / mult */
   double generatedShare() const;
@@ -170,6 +190,25 @@ public:
 private:
   fgpacing::Adaptive adaptive_;
   bool adaptiveOn_ = false;
+  /* (3.0.22) the lock, and what the last view given stands for (its grid point, its moment, and whether it is another view) */
+  bool lockOn_ = false;
+  double lockHz_ = 0.0, lockDrawMs_ = 0.0;
+  int lockClasses_ = 0;
+  fgpacing::LockWatch lockWatch_;
+  long shownPoint_ = -1;
+  double shownMoment_ = -1.0, shownDue_ = -1.0;
+  bool freshView_ = false;
+  struct Shown {
+    uint64_t id = 0;
+    double moment = -1.0;
+  };
+  static constexpr size_t kShownIds = 256;
+  Shown shownIds_[kShownIds] = {};
+  /* the real frames each plan goes between (their take times), the plan's generated count, and the same of the batch before */
+  double planFrom_ = -1.0, planTo_ = -1.0, beforeFrom_ = -1.0, beforeTo_ = -1.0;
+  int planCount_ = 0, beforeCount_ = 0;
+  double fillTimes_[64] = {};   /* filling: each real frame's take time, by its number (Filler::newest) */
+  void note(const fgpacing::Slot *slot, VkImageView v);
   int adaptiveCount_ = -1;   /* the count Adaptive gave the real frame being taken (-1 = none: the multiplier's) */
   struct Img {
     VkImage img = VK_NULL_HANDLE;

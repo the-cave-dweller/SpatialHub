@@ -324,6 +324,25 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
   const bool adaptiveNow = adaptiveCount_ >= 0 && !times;
   if (adaptiveNow) count = std::min(count, (uint32_t)adaptiveCount_);
   adaptiveCount_ = -1;
+  /* (3.0.22) Mailbox locked to the refresh (fg_pacing.h, locked): the batch's points on the refresh's grid, each generated for its
+     own moment, as many as the multiplier asks for (the batch's count plus its real frame) */
+  std::vector<fgpacing::Slot> lockedPlan;
+  const double lockStartAt = times ? ahora : std::max(ahora, batchStart_);
+  lockClasses_ = lockOn_ && !times && count > 0 && intervalo_ > 0.0
+                     ? fgpacing::lockedClasses(1.0 / intervalo_, (int)count + 1, lockHz_, lockClasses_, lockDrawMs_)
+                     : 0;
+  if (lockClasses_ > 0 && lote_ > 0) {
+    const double pitch = 1.0 / lockHz_ / (double)lockClasses_;
+    lockedPlan = fgpacing::locked(lockStartAt, intervalo_, (int)count + 1, pitch, lockWatch_.offset() * pitch, lockClasses_, lockWatch_.keep());
+    /* never more generated than the room Weft was opened with: the earliest go */
+    auto made = [&] { return (uint32_t)std::count_if(lockedPlan.begin(), lockedPlan.end(), [](const fgpacing::Slot &slot) { return slot.frame >= 0; }); };
+    while (!lockedPlan.empty() && made() > n_) lockedPlan.erase(lockedPlan.begin());
+    uint32_t i = 0;
+    for (fgpacing::Slot &slot : lockedPlan)
+      if (slot.frame >= 0) slot.frame = (int)i++;
+    count = made();
+    if (lockedPlan.empty()) count = 0;
+  }
   const bool generates = lote_ > 0 && count > 0;
   const auto previous = traceInput_;
   traceInput_ = capture;
@@ -339,8 +358,11 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     const uint64_t batch = capture.sequence ? ++traceBatch_ : 0;
     std::vector<float> moments;
     std::vector<size_t> ring;
+    std::vector<float> lockedAt;
+    for (const fgpacing::Slot &slot : lockedPlan)
+      if (slot.frame >= 0) lockedAt.push_back(slot.at);
     for (uint32_t i = 0; i < count; i++) {
-      moments.push_back(times ? (*times)[i] : (float)(i + 1) / (float)(count + 1));
+      moments.push_back(times ? (*times)[i] : i < lockedAt.size() ? lockedAt[i] : (float)(i + 1) / (float)(count + 1));
       const size_t a = anilloSig_;
       anilloSig_ = (anilloSig_ + 1) % anillo_.size();
       ring.push_back(a);
@@ -354,8 +376,11 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     } else {
       recordBatch(cb, newest, moments, ring);
     }
-    const double start = times ? ahora : std::max(ahora, batchStart_);
-    plan_ = fgpacing::carry(planBefore, ahora, start, fgpacing::plan(start, intervalo_, (int)count, times));
+    const double start = lockStartAt;
+    if (!lockedPlan.empty()) plan_ = fgpacing::carry(planBefore, ahora, fgpacing::lockedStart(lockedPlan, start), lockedPlan);
+    else plan_ = fgpacing::carry(planBefore, ahora, start, fgpacing::plan(start, intervalo_, (int)count, times));
+    beforeFrom_ = planFrom_, beforeTo_ = planTo_, beforeCount_ = planCount_;
+    planFrom_ = realBeforeAt_, planTo_ = ultimoReal_, planCount_ = (int)count;
     /* the batch before's real frame is still the other input: copied aside (in the ring's format) if it is to be shown */
     batchBefore_.clear();
     if (std::any_of(plan_.begin(), plan_.end(), [](const fgpacing::Slot &slot) { return slot.before; })) {
@@ -577,6 +602,7 @@ void FgVideo::recordPromote(VkCommandBuffer cb) {
    pair the engine holds (the Filler says when), because the frames between the two before it are still being made */
 bool FgVideo::newRealFill(const VkImg &src, double ahora, std::string *err) {
   const fgpacing::Filler::Arrival a = filler_.arrived(ahora);
+  if (filler_.newest >= 0) fillTimes_[filler_.newest % 64] = ahora;
   const bool away = remoteLive();   /* (2.6.20) the other card measures the flow */
   size_t k = 0;
   VkCommandBuffer cb = beginOwn(&k, err);
@@ -633,6 +659,12 @@ VkImageView FgVideo::vistaRefresh(double ahora, double refreshHz, bool *cambio, 
   anillo_[a].identity = {};
   if (turn.kind == fgpacing::Filler::Between) generadosVistos_++;
   fillPlace_ = turn.place;
+  {   /* (3.0.22) the moment it stands for, between the take times of its two real frames */
+    const long i = (long)std::floor(turn.place);
+    const double f = turn.place - (double)i;
+    shownMoment_ = i >= 0 && i + 1 <= filler_.newest && filler_.newest - i < 60 ? fillTimes_[i % 64] + f * (fillTimes_[(i + 1) % 64] - fillTimes_[i % 64]) : -1.0;
+    shownPoint_ = -1, freshView_ = true;
+  }
   if (cambio) *cambio = true;
   return ultimaVista_ = anillo_[a].view;
 }
@@ -688,6 +720,7 @@ void FgVideo::cerrar() {
   waiting_ = held_ = trial_ = lastReal_ = beforeReal_ = Img{};
   probe_ = VK_NULL_HANDLE, probeMem_ = VK_NULL_HANDLE, probeMap_ = nullptr, probeSlot_ = 0, probeBefore_ = false, trialOn_ = false;
   cadence_.reset(), realBeforeAt_ = -1.0, batchStart_ = 0.0, batchBefore_.clear();
+  planFrom_ = planTo_ = beforeFrom_ = beforeTo_ = shownMoment_ = -1.0, planCount_ = beforeCount_ = 0, lockClasses_ = 0, shownPoint_ = -1, freshView_ = false;
   heldReady_ = false, heldFrom_ = -1.0, bringWaitMs_ = -1.0;
   filler_.reset();
   fill_ = false;
@@ -1023,7 +1056,9 @@ bool FgVideo::takeReal(const VkImg &src, double ahora, std::string *err, const s
      where a frame comes on the capture's beat and not on its own; not over a game (a turn later is felt) nor with
      ShaderBeam's moments */
   if (engine_ == Engine::Weft) {
-    cadence_.smooth = watchRepeats_ && !times && !fill_;
+    /* (3.0.22) and in Mailbox locked to the refresh: its points stand for moments counted from the batch's start, so a start
+       that wanders with the turn the frame was taken in is uneven motion (SIMULATED: judder 0.24 instead of 0.05 at 60 x6) */
+    cadence_.smooth = (watchRepeats_ || (lockOn_ && lockClasses_ > 0)) && !times && !fill_;
     batchStart_ = cadence_.taken(ahora), intervalo_ = cadence_.interval(intervalo_);
   } else if (ultimoReal_ > 0.0) {
     const double dt = ahora - ultimoReal_;
@@ -1143,6 +1178,32 @@ bool FgVideo::takeReal(const VkImg &src, double ahora, std::string *err, const s
   return true;
 }
 
+/* (3.0.22) what the view given stands for: called with the slot chosen (null: the held real frame), before ultimaVista_ moves */
+void FgVideo::note(const fgpacing::Slot *slot, VkImageView v) {
+  if (v == ultimaVista_) return;
+  freshView_ = true, shownPoint_ = slot ? slot->point : -1, shownDue_ = slot ? slot->due : -1.0;
+  if (!slot) {
+    shownMoment_ = planFrom_;
+    return;
+  }
+  const double from = slot->before ? beforeFrom_ : planFrom_, to = slot->before ? beforeTo_ : planTo_;
+  const int count = slot->before ? beforeCount_ : planCount_;
+  if (from < 0.0 || to < 0.0) {
+    shownMoment_ = to;
+    return;
+  }
+  const double t = slot->at >= 0.0f ? (double)slot->at : slot->frame < 0 ? 1.0 : (double)(slot->frame + 1) / (double)(count + 1);
+  shownMoment_ = from + t * (to - from);
+}
+
+void FgVideo::presented(uint64_t id) {
+  if (id == 0) return;
+  /* a redraw of the same view (the head moved, the menu) is not a point of the grid: it shows what the point showed */
+  lockWatch_.presented(id, freshView_ && lockClasses_ > 0 ? shownPoint_ : -1);
+  shownIds_[id % kShownIds] = {id, shownMoment_};
+  freshView_ = false;
+}
+
 void FgVideo::adaptive(bool on, double targetHz, double refreshHz, fgpacing::Present present) {
   adaptive_.configure(targetHz, mult_, present, refreshHz);
   if (on && !adaptiveOn_) adaptive_.reset();
@@ -1208,6 +1269,7 @@ VkImageView FgVideo::vista(double ahora, bool *cambio) {
     if (const fgpacing::Slot &slot = plan_[fgpacing::slotAt(plan_, ahora)]; slot.before) {
       v = viewOf(slot);
       if (v == VK_NULL_HANDLE) v = ultimaVista_;
+      note(&slot, v);
       if (cambio) *cambio = v != ultimaVista_;
       if (v != ultimaVista_ && v != VK_NULL_HANDLE && v != beforeReal_.view) generadosVistos_++;
       ultimaVista_ = v;
@@ -1223,12 +1285,15 @@ VkImageView FgVideo::vista(double ahora, bool *cambio) {
   if (engine_ == Engine::Weft && owed_.any && !plan_.empty()) {
     if (heldFrom_ < 0.0) heldFrom_ = ahora, heldBatches_ += flowPending(ahora) ? 1 : 0;
     if (flowPending(ahora)) {
+      note(nullptr, held_.view);
       if (cambio) *cambio = held_.view != ultimaVista_;
       ultimaVista_ = held_.view;
       return held_.view;
     }
+    /* (3.0.22) a locked plan keeps its points on the grid: the ones that went by while the flow came are simply passed */
     if (const double late = ahora - heldFrom_; late > 0.0)
-      for (fgpacing::Slot &slot : plan_) slot.due += late;
+      for (fgpacing::Slot &slot : plan_)
+        if (slot.at < 0.0f) slot.due += late;
     if (held_.view) bringWaitMs_ = 0.0;   /* in, lost or over its wait: nothing more to wait for */
   }
   const size_t at = plan_.empty() ? 0 : fgpacing::slotAt(plan_, ahora);
@@ -1237,6 +1302,7 @@ VkImageView FgVideo::vista(double ahora, bool *cambio) {
      frames generated towards it, and then go back to them. Until it is settled, the batch's real frame is its copy (lastReal_) */
   if (trialOn_ && !plan_.empty() && plan_[at].frame < 0 && lastReal_.view) v = lastReal_.view;
   if (std::string e; v != VK_NULL_HANDLE && !plan_.empty() && !bring(at, &e)) v = VK_NULL_HANDLE;   /* (v1.78) */
+  if (!plan_.empty()) note(&plan_[at], v);
   if (cambio) *cambio = v != ultimaVista_;
   if (v != ultimaVista_ && v != VK_NULL_HANDLE && v != lastReal_.view) generadosVistos_++;
   ultimaVista_ = v;
