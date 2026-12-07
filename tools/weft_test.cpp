@@ -1665,18 +1665,28 @@ int launch() {
   int bad = 0, seen = 0;
   const auto fail = [&](const Input &in, const char *rule) {
     bad++;
-    std::printf("FAIL  %s  [%s%s%s%s%s%s%s said=%d]\n", rule, name(in.generator), in.insideGamescope ? " gamescope" : "", in.hdrGamescope ? " hdr" : "",
-                in.neuralForge ? " neural-forge" : "", in.anticheat ? " anticheat" : "", in.makoInstalled ? "" : " no-mako", in.asleepAllowed ? "" : " no-x0", (int)in.said);
+    std::printf("FAIL  %s  [%s%s%s%s%s%s%s%s said=%d]\n", rule, name(in.generator), in.insideGamescope ? " gamescope" : "", in.hdrGamescope ? " hdr" : "",
+                in.neuralForge ? " neural-forge" : "", in.anticheat ? " anticheat" : "", in.makoInstalled ? "" : " no-mako", in.asleepAllowed ? "" : " no-x0",
+                in.lsfgVk ? " lsfg-vk" : "", (int)in.said);
   };
   for (const Generator g : {Generator::None, Generator::Weft, Generator::MakoFg, Generator::Lsfg})
-    for (int bits = 0; bits < 64; bits++)
+    for (int bits = 0; bits < 128; bits++)
       for (const Said said : {Said::Nothing, Said::Wsi, Said::Xwayland}) {
         Input in;
         in.generator = g, in.said = said;
         in.insideGamescope = bits & 1, in.hdrGamescope = bits & 2, in.neuralForge = bits & 4, in.anticheat = bits & 8, in.makoInstalled = bits & 16, in.asleepAllowed = bits & 32;
+        in.lsfgVk = bits & 64;
         const Decision d = decide(in);
         seen++;
         const bool gen = inGame(g) && in.makoInstalled;   /* without MAKO there is nothing to generate with in the game */
+        /* (3.0.4) the WSI variables only with MAKO or lsfg-vk generating in the game; ENABLE_GAMESCOPE_WSI never outside gamescope */
+        const bool wsiGen = gen || in.lsfgVk;
+        if (d.ownWsiKept != wsiGen) fail(in, "the game's own WSI variables kept without MAKO or lsfg-vk generating, or dropped with them");
+        if (!in.insideGamescope && wsiWordKept(d, false, "ENABLE_GAMESCOPE_WSI")) fail(in, "ENABLE_GAMESCOPE_WSI kept outside gamescope");
+        if (!wsiGen && (wsiWordKept(d, in.insideGamescope, "DISABLE_GAMESCOPE_WSI") || wsiWordKept(d, in.insideGamescope, "ENABLE_GAMESCOPE_WSI")))
+          fail(in, "a WSI variable kept for Weft, Neural Forge or a plain launch");
+        if (wsiWordKept(d, in.insideGamescope, "__NV_DISABLE_EXPLICIT_SYNC") != (wsiGen || in.insideGamescope)) fail(in, "the NVIDIA sync variable kept or dropped wrongly");
+        if (!wsiWordKept(d, in.insideGamescope, "MANGOHUD")) fail(in, "a variable that is not about the WSI layer dropped");
         /* the rule everything else serves */
         if (d.makoLoaded && d.path == Path::Wsi) fail(in, "MAKO and gamescope's WSI layer in the same game");
         if (d.makoLoaded && !in.makoInstalled) fail(in, "MAKO loaded where it is not installed");
@@ -1689,18 +1699,16 @@ int launch() {
           continue;
         }
         if (d.path == Path::Direct) fail(in, "no way of presenting inside gamescope");
-        /* (2.6.32) the game's own way to Xwayland is overruled by Weft or Neural Forge, unless MAKO generates in it */
-        const Generator real = inGame(g) && !in.makoInstalled ? Generator::None : g;
-        const bool overruled = said == Said::Xwayland && !inGame(real) && (real == Generator::Weft || in.neuralForge);
+        /* (2.6.32) the game's own way to Xwayland is overruled unless MAKO or lsfg-vk generates in it (3.0.4: in every such game) */
+        const bool overruled = said == Said::Xwayland && !wsiGen;
         if (d.ownXwaylandIgnored != overruled || ((d.notes & kOwnXwaylandIgnored) != 0) != overruled) fail(in, "the game's own Xwayland overruled where it should not be, or kept");
-        const Said ruling = overruled ? Said::Nothing : said;
+        const Said ruling = wsiGen ? said : Said::Nothing;
         if (ruling != Said::Nothing) {
           if (d.path != (ruling == Said::Wsi ? Path::Wsi : Path::Xwayland) || d.sync != Sync::None) fail(in, "the game's own variables do not rule");
         } else {
           if (d.sync != (d.path == Path::Wsi ? Sync::NvDisableExplicitSync : Sync::DisableGamescopeWsi)) fail(in, "the variable is not its way's");
-          if (gen && d.path != Path::Xwayland) fail(in, "MAKO or LSFG generating, and not through Xwayland");
-          if (!gen && (g == Generator::Weft || in.neuralForge || in.hdrGamescope) && d.path != Path::Wsi) fail(in, "Weft, Neural Forge or gamescope's HDR, and not through the WSI layer");
-          if (!gen && g != Generator::Weft && !in.neuralForge && !in.hdrGamescope && d.path != Path::Xwayland) fail(in, "nothing asks for the WSI layer, and it is used");
+          if (wsiGen && d.path != Path::Xwayland) fail(in, "MAKO, LSFG or lsfg-vk generating, and not through Xwayland");
+          if (!wsiGen && d.path != Path::Wsi) fail(in, "nothing generates in the game, and it does not go gamescope's own way (its WSI layer)");
           if (gen && !d.makoLoaded) fail(in, "MAKO generates in the game and is not loaded");
         }
         if (d.path == Path::Xwayland && g == Generator::None && d.makoLoaded != (in.makoInstalled && in.asleepAllowed && !in.anticheat)) fail(in, "x0 through Xwayland");
@@ -1718,7 +1726,8 @@ int launch() {
   Input in;
   in.insideGamescope = true;
   Decision d = decide(in);
-  expect("gamescope, nothing else: Xwayland with DISABLE_GAMESCOPE_WSI and MAKO asleep in x0", d.path == Path::Xwayland && d.sync == Sync::DisableGamescopeWsi && d.makoLoaded && d.x0 && !d.notes);
+  expect("gamescope, nothing else (3.0.4): gamescope's WSI layer with __NV_DISABLE_EXPLICIT_SYNC, no DISABLE_GAMESCOPE_WSI, MAKO out",
+         d.path == Path::Wsi && d.sync == Sync::NvDisableExplicitSync && !d.makoLoaded && !d.x0 && d.notes == kMakoOutOnWsi && !d.ownWsiKept);
   in.neuralForge = true, d = decide(in);
   expect("Neural Forge (NINJA GAIDEN 2): the WSI layer with __NV_DISABLE_EXPLICIT_SYNC, and MAKO out", d.path == Path::Wsi && d.sync == Sync::NvDisableExplicitSync && !d.makoLoaded && d.notes == kMakoOutOnWsi);
   in.generator = Generator::MakoFg, d = decide(in);
@@ -1749,7 +1758,21 @@ int launch() {
   in.generator = Generator::MakoFg, d = decide(in);
   expect("and with Neural Forge and MAKO FG: kept, Xwayland", !d.ownXwaylandIgnored && d.path == Path::Xwayland && d.sync == Sync::None && d.makoLoaded);
   in.generator = Generator::None, in.neuralForge = false, d = decide(in);
-  expect("and with neither: kept, Xwayland", !d.ownXwaylandIgnored && d.path == Path::Xwayland && d.sync == Sync::None);
+  expect("and with neither (3.0.4): dropped too, the WSI layer", d.ownXwaylandIgnored && d.path == Path::Wsi && d.sync == Sync::NvDisableExplicitSync);
+  in.lsfgVk = true, d = decide(in);
+  expect("and with lsfg-vk on in the game: kept, Xwayland", !d.ownXwaylandIgnored && d.path == Path::Xwayland && d.sync == Sync::None && d.ownWsiKept);
+  /* (3.0.4) NINJA GAIDEN 2 Black, 6 Dec 2026: outside gamescope with ENABLE_GAMESCOPE_WSI=1 __NV_DISABLE_EXPLICIT_SYNC=1 in its
+     other parameters, zenity's «Gamescope WSI Layer Error» and a white window at 0 fps */
+  in = Input{}, in.neuralForge = true, in.said = Said::Wsi, d = decide(in);
+  expect("NINJA GAIDEN 2 outside gamescope with Neural Forge: ENABLE_GAMESCOPE_WSI and __NV_DISABLE_EXPLICIT_SYNC left out",
+         d.path == Path::Direct && !d.ownWsiKept && !wsiWordKept(d, false, "ENABLE_GAMESCOPE_WSI") && !wsiWordKept(d, false, "__NV_DISABLE_EXPLICIT_SYNC"));
+  in.neuralForge = false, in.generator = Generator::Weft, d = decide(in);
+  expect("and with Weft: the same", !d.ownWsiKept && !wsiWordKept(d, false, "ENABLE_GAMESCOPE_WSI") && !wsiWordKept(d, false, "DISABLE_GAMESCOPE_WSI"));
+  in.generator = Generator::MakoFg, d = decide(in);
+  expect("with MAKO FG outside gamescope: DISABLE_GAMESCOPE_WSI and the sync variable stay, ENABLE_GAMESCOPE_WSI never",
+         d.ownWsiKept && !wsiWordKept(d, false, "ENABLE_GAMESCOPE_WSI") && wsiWordKept(d, false, "DISABLE_GAMESCOPE_WSI") && wsiWordKept(d, false, "__NV_DISABLE_EXPLICIT_SYNC"));
+  expect("enablesLsfgVk: ENABLE_LSFG=1 and LSFG_PROCESS", enablesLsfgVk("ENABLE_LSFG", "1") && !enablesLsfgVk("ENABLE_LSFG", "0") &&
+         enablesLsfgVk("LSFG_PROCESS", "game") && !enablesLsfgVk("LSFG_PROCESS", "") && !enablesLsfgVk("DISABLE_LSFGVK", "1"));
   expect("forcesXwayland: DISABLE_GAMESCOPE_WSI whatever its value, ENABLE_GAMESCOPE_WSI other than 1",
          forcesXwayland("DISABLE_GAMESCOPE_WSI", "1") && forcesXwayland("DISABLE_GAMESCOPE_WSI", "0") && forcesXwayland("ENABLE_GAMESCOPE_WSI", "0") &&
              !forcesXwayland("ENABLE_GAMESCOPE_WSI", "1") && !forcesXwayland("__NV_DISABLE_EXPLICIT_SYNC", "1"));

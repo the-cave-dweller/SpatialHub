@@ -3490,17 +3490,36 @@ EXPORTA VKAPI_ATTR VkResult VKAPI_CALL OdysseyContador_Negotiate(VkNegotiateLaye
    the version and the extensions before creating the instance) and, in case a program asks for nothing, when the library is
    loaded (valid from that process's next instance). It is not touched if the line already says something
    (DISABLE_GAMESCOPE_WSI) or goes with gamescope's HDR, which needs that layer and carries __NV_DISABLE_EXPLICIT_SYNC=1;
-   ODYSSEYVK_GAMESCOPE_WSI=1 leaves it by force */
+   ODYSSEYVK_GAMESCOPE_WSI=1 leaves it by force.
+   (3.0.4) Rodolfo: «que solo corran con arreglo en MAKO o en lsfg». Inside gamescope, DISABLE_GAMESCOPE_WSI=1 only where MAKO's
+   layer is loaded or lsfg-vk is on (they never go with gamescope's WSI layer); any other game keeps the layer with
+   __NV_DISABLE_EXPLICIT_SYNC=1, which it needs. Outside gamescope (no GAMESCOPE_WAYLAND_DISPLAY), ENABLE_GAMESCOPE_WSI=1 loads a
+   layer that finds no gamescope, shows zenity's «Gamescope WSI Layer Error» and fails the swapchain (NINJA GAIDEN 2 Black,
+   6 Dec 2026: a white window at 0 fps): it is taken out */
 static void arreglarGamescope() {
   static bool mirado = false;
   if (mirado) return;
   mirado = true;
-  const char *g = std::getenv("GAMESCOPE_WAYLAND_DISPLAY"), *en = std::getenv("ENABLE_GAMESCOPE_WSI");
-  if (!((g && *g) || (en && en[0] == '1'))) return;   /* it is not inside gamescope */
-  if (std::getenv("DISABLE_GAMESCOPE_WSI") || std::getenv("__NV_DISABLE_EXPLICIT_SYNC")) return;
+  const char *g = std::getenv("GAMESCOPE_WAYLAND_DISPLAY");
   if (const char *q = std::getenv("ODYSSEYVK_GAMESCOPE_WSI"); q && q[0] == '1') return;
-  ::setenv("DISABLE_GAMESCOPE_WSI", "1", 1);
-  std::fprintf(stderr, "[odysseyvk capa] dentro de gamescope: DISABLE_GAMESCOPE_WSI=1 puesto aqui (la linea de Steam no lo traia)\n");
+  if (!(g && *g)) {
+    if (std::getenv("ENABLE_GAMESCOPE_WSI")) {
+      ::unsetenv("ENABLE_GAMESCOPE_WSI");
+      std::fprintf(stderr, "[odysseyvk capa] outside gamescope: ENABLE_GAMESCOPE_WSI taken out (gamescope's WSI layer fails without gamescope)\n");
+    }
+    return;
+  }
+  if (std::getenv("DISABLE_GAMESCOPE_WSI") || std::getenv("__NV_DISABLE_EXPLICIT_SYNC")) return;
+  const char *mako = std::getenv("ENABLE_MAKO"), *lsfg = std::getenv("ENABLE_LSFG"), *lsfgProcess = std::getenv("LSFG_PROCESS");
+  const bool makoIn = mako && std::strcmp(mako, "1") == 0 && !std::getenv("DISABLE_MAKO");
+  const bool lsfgIn = (lsfg && std::strcmp(lsfg, "1") == 0) || (lsfgProcess && *lsfgProcess);
+  if (makoIn || lsfgIn) {
+    ::setenv("DISABLE_GAMESCOPE_WSI", "1", 1);
+    std::fprintf(stderr, "[odysseyvk capa] inside gamescope with %s: DISABLE_GAMESCOPE_WSI=1 set here (the Steam line did not carry it)\n", makoIn ? "MAKO" : "lsfg-vk");
+  } else {
+    ::setenv("__NV_DISABLE_EXPLICIT_SYNC", "1", 1);
+    std::fprintf(stderr, "[odysseyvk capa] inside gamescope: __NV_DISABLE_EXPLICIT_SYNC=1 set here for gamescope's WSI layer (the Steam line did not carry it)\n");
+  }
 }
 __attribute__((constructor)) static void alCargarLaCapa() { arreglarGamescope(); }
 EXPORTA VKAPI_ATTR VkResult VKAPI_CALL OdysseyVK_AntesVersion(const VkEnumerateInstanceVersionChain *c, uint32_t *version) {

@@ -20,6 +20,27 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - Con ShaderBeam encendido, el menú FG ya no dice «fijo en un CRT»: Weft no rellena hasta el refresco con ShaderBeam y usa el multiplicador.
 - El mando se salta las opciones en gris, también los deslizadores, y `spatialhub ctl tuning full3d_vista` rechaza el movimiento con la cabeza sin seguimiento. Al lanzar un juego con opciones que chocan, `spatialhub game` deja una línea `[conflicts]` en el registro.
 
+## Versión 3.0.4 · NINJA GAIDEN 2 Black vuelve a arrancar, las variables de gamescope solo con MAKO o lsfg-vk, y «Cerrar y aplicar»
+
+- **NINJA GAIDEN 2 Black ya no se queda en blanco a 0 fps.** Eran dos cosas, medidas el 6 de diciembre:
+  - Fuera de gamescope su línea llevaba todavía `ENABLE_GAMESCOPE_WSI=1 __NV_DISABLE_EXPLICIT_SYNC=1`, de cuando se abría dentro de gamescope. `ENABLE_GAMESCOPE_WSI=1` carga la capa WSI de gamescope, que sin gamescope no encuentra su conexión, saca el aviso «Gamescope WSI Layer Error» y no crea la imagen del juego.
+  - Sin nada en su línea sobre la tarjeta, el juego (Unreal Engine 5.4) elegía la Radeon 610M del procesador en vez de la RTX 4090: ventana en blanco y, a los 80 s, el controlador de AMD reiniciaba esa tarjeta y el juego decía «GPU crash». Ahora `spatialhub game` le dice al juego la tarjeta del monitor (`DXVK_FILTER_DEVICE_NAME`, `VKD3D_FILTER_DEVICE_NAME`, `MESA_VK_DEVICE_SELECT`) siempre que el equipo tenga otra tarjeta que SpatialHub no ofrece para juegos. Lo que la línea o el juego ya digan de la tarjeta manda. Con las dos cosas arregladas, NINJA GAIDEN 2 llegó a su pantalla de título a 60 cuadros por segundo en la RTX 4090.
+- **Las variables de la capa WSI de gamescope, solo con MAKO o lsfg-vk.** Rodolfo: «que solo corran con arreglo en MAKO o en lsfg, nuestro framegen ya no necesita el flag de WSI». `ENABLE_GAMESCOPE_WSI`, `DISABLE_GAMESCOPE_WSI` y `__NV_DISABLE_EXPLICIT_SYNC` solo van en la línea de un juego donde MAKO o lsfg-vk generan cuadros:
+  - con Weft, con Neural Forge o sin generación, el juego va sin ellas. Dentro de gamescope va por su capa WSI, como gamescope hace de por sí, con `__NV_DISABLE_EXPLICIT_SYNC=1`, que gamescope necesita para no caerse. Ya no lleva `DISABLE_GAMESCOPE_WSI=1` ni MAKO dormido;
+  - con MAKO o lsfg-vk generando, todo sigue igual: Xwayland con `DISABLE_GAMESCOPE_WSI=1` dentro de gamescope, y lo que el juego diga de esa capa manda;
+  - `ENABLE_GAMESCOPE_WSI` nunca va fuera de gamescope.
+  - Lo que hubieras escrito tú se queda en «Otros parámetros». Integraciones dice que se ignora.
+  - Las líneas de Steam que aún las llevan se reescriben con Steam cerrado. Mientras tanto, `spatialhub game` las quita al arrancar el juego y la capa de SpatialHub también: fuera de gamescope quita `ENABLE_GAMESCOPE_WSI`; dentro solo pone `DISABLE_GAMESCOPE_WSI=1` si MAKO o lsfg-vk están en el juego.
+  - Comprobado en vivo: Alice: Madness Returns con MAKO dentro de gamescope sigue con `gamescope_wsi=isolated` y MAKO generando. Raji con Weft va por la capa de gamescope sin `DISABLE_GAMESCOPE_WSI`.
+- **«Cerrar y aplicar».** Rodolfo: «siempre que haya parámetros pendientes ofrece cerrar y aplicar los nuevos». Cuando hay líneas esperando a que Steam se cierre, Integraciones tiene el botón «Cerrar Steam y aplicar ya». Con el panel cerrado, la tarjeta «Hay opciones de lanzamiento por aplicar» ofrece «Cerrar y aplicar» o «Luego». Al pulsarlo:
+  - se cierra Steam como él mismo lo hace (`steam -shutdown`) y se espera a que salga;
+  - se escriben las líneas, con copia de lo de antes;
+  - Steam se vuelve a abrir.
+  - Si hay un juego abierto, se dice antes (en el panel hace falta un segundo clic). El juego se cierra como lo cierra Steam y se vuelve a abrir después.
+  - Nada se mata a la fuerza: si el juego o Steam no se cierran, no se escribe nada y se avisa.
+  - En la terminal: `spatialhub integrations apply-now [--close-game]`.
+  - Probado en vivo con Steam abierto. Sin juego, en 5 segundos: 8 líneas escritas y Steam de vuelta. Con Raji abierto: sin `--close-game` no hace nada; con él, Raji se cerró, las líneas se escribieron y Raji se volvió a abrir.
+
 ## Versión 3.0.2 · Actualizaciones de complementos
 
 - **Los complementos se actualizan.** Una vez al día y al abrir el panel, SpatialHub mira si el complemento neural (y cualquier complemento cuyo manifiesto nombre su repositorio de GitHub) tiene versión nueva. Antes de ofrecerla la descarga, comprueba su suma SHA-256 y lee su manifiesto: si es para otra interfaz de complementos o necesita un SpatialHub más nuevo no se instala y lo dice («La versión 0.6.0 necesita SpatialHub 3.1»). Sin red, o con «No buscar», no mira nada.

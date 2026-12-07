@@ -50,7 +50,8 @@ int main(int argc, char **argv) {
   e.todos = integ::deFabrica();
   integ::fijar(e, "", "native", "1");
   std::string l = lineOf(e, "");
-  check(l == "gamescope -f --force-grab-cursor -- env DISABLE_GAMESCOPE_WSI=1 spatialhub game %command%", "the launch line names the English command", l);
+  /* (3.0.4) nothing generates in the game: gamescope's own way, its WSI layer, with only the sync variable it needs */
+  check(l == "gamescope -f --force-grab-cursor -- env __NV_DISABLE_EXPLICIT_SYNC=1 spatialhub game %command%", "the launch line names the English command", l);
   check(e.todos["gamescope"] == "1" && e.todos["reescalado"] == "0" && e.todos["render"] == "2048x1536" && e.todos["salida"] == "3840x2160", "it turns gamescope on, the upscaling off, and the sizes stay");
   integ::fijar(e, "", "gs_otros", "-r 60");
   l = lineOf(e, "");
@@ -92,7 +93,8 @@ int main(int argc, char **argv) {
     const std::string layers = "ODYSSEYVK=1 ENABLE_MAKO=1 NEURAL_FORGE_ENABLE=1 NEURAL_FORGE_TARGET_EXE=\"Game Name.exe\" ";
     /* with Neural Forge the game goes through gamescope's WSI layer in SDR too (integ::gamescopeWsiPath) */
     const std::string sync = "__NV_DISABLE_EXPLICIT_SYNC";
-    const std::string plainSync = hdr ? "__NV_DISABLE_EXPLICIT_SYNC" : "DISABLE_GAMESCOPE_WSI";
+    /* (3.0.4) without MAKO or lsfg-vk generating, the WSI layer in SDR too */
+    const std::string plainSync = "__NV_DISABLE_EXPLICIT_SYNC";
     const std::string note = "PROBE_NOTE=\"mentions " + sync + "=0 here\"";
     const std::string suffix = " spatialhub game %command%";
     check(integ::leerLinea(prefix + layers + note + suffix, r) && r.faltaWsi,
@@ -111,9 +113,10 @@ int main(int argc, char **argv) {
     l = integ::linea(r.ajustes, "");
     check(l == prefix + override + suffix, "an explicit quoted assignment stays the only sync setting", l);
   }
-  check(integ::leerLinea("gamescope -- env ENABLE_GAMESCOPE_WSI=1 spatialhub game %command%", r) && !r.faltaWsi &&
-            integ::linea(r.ajustes, "") == "gamescope -- env ENABLE_GAMESCOPE_WSI=1 spatialhub game %command%",
-        "an explicit WSI enable also overrides the SDR default");
+  /* (3.0.4) gamescope sets ENABLE_GAMESCOPE_WSI=1 itself: a hand-written one without MAKO or lsfg-vk is left out */
+  check(integ::leerLinea("gamescope -- env ENABLE_GAMESCOPE_WSI=1 spatialhub game %command%", r) && r.faltaWsi &&
+            integ::linea(r.ajustes, "") == "gamescope -- env __NV_DISABLE_EXPLICIT_SYNC=1 spatialhub game %command%",
+        "a hand-written WSI enable without MAKO is left out of the line, and the line is written again", integ::linea(r.ajustes, ""));
 
   /* a game and everybody's */
   Estado g;
@@ -376,8 +379,8 @@ int main(int argc, char **argv) {
   const std::string legacyFixed = sdl + " " + nativePrefix + saved + " %command%";
   check(integ::sincronizar(inherited, {"301"}, {{"301", legacyLine}}) && pendingLine(inherited, legacyLine) == legacyFixed &&
         integ::isNative(integ::efectivo(inherited, "301")), "the exact SDL upgrade keeps native Gamescope even when global upscaling is on");
-  check(integ::leerLinea("ENABLE_GAMESCOPE_WSI=1 gamescope -- %command%", r) && !r.faltaWsi &&
-        !has(integ::linea(r.ajustes, ""), "DISABLE_GAMESCOPE_WSI=1"), "a Gamescope WSI override inherited from its environment remains effective");
+  check(integ::leerLinea("ENABLE_GAMESCOPE_WSI=1 gamescope -- %command%", r) && r.faltaWsi &&
+        !has(integ::linea(r.ajustes, ""), "GAMESCOPE_WSI"), "an ENABLE_GAMESCOPE_WSI before gamescope without MAKO is left out too", integ::linea(r.ajustes, ""));
   const std::string outerEnv = "'/usr/bin/env' -- 'STEAM_OUTER=outer  value'";
   const std::string nestedEnv = outerEnv + " " + oldCommand + " %command%";
   Estado nested;
@@ -492,14 +495,15 @@ int main(int argc, char **argv) {
     check(has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && !has(ln, "DISABLE_GAMESCOPE_WSI") && !has(ln, "ENABLE_MAKO") && has(ln, "spatialhub game"),
           "Weft inside gamescope: the WSI layer, no MAKO, and the launcher in front", ln);
     check(integ::leerLinea(ln, r, Generator::Weft) && !r.faltaWsi && r.ajustes["otros"].empty(), "read back for Weft, that line is whole and nothing of it is the user's", r.ajustes["otros"]);
-    check(integ::leerLinea(ln, r) && r.faltaWsi, "read back for another generator, it lacks its variable and is written again");
-    const auto pending = integ::porEscribir(w, {"200", "210"}, {{"200", ln}, {"210", ln}});
-    check(!pending.count("200") && pending.count("210") && has(pending.at("210"), "DISABLE_GAMESCOPE_WSI=1") && !has(pending.at("210"), "__NV_DISABLE_EXPLICIT_SYNC"),
-          "Weft's line is up to date in its game, and is rewritten for Xwayland in one that does not use Weft", pending.count("210") ? pending.at("210") : std::string());
+    check(integ::leerLinea(ln, r) && !r.faltaWsi, "(3.0.4) read back for a game where nothing generates, it is whole too: the same WSI layer");
     const std::string plain = integ::linea(integ::paraLinea(w, "210"), "");
-    check(has(plain, "DISABLE_GAMESCOPE_WSI=1") && has(plain, "ENABLE_MAKO=1") == mako::instalado(), "without Weft: Xwayland, with MAKO asleep if it is installed", plain);
-    const auto stale = integ::porEscribir(w, {"200"}, {{"200", plain}});
-    check(stale.count("200") && stale.at("200") == ln, "a line from before Weft was chosen is written again for the WSI layer", stale.count("200") ? stale.at("200") : std::string());
+    check(has(plain, "__NV_DISABLE_EXPLICIT_SYNC=1") && !has(plain, "GAMESCOPE_WSI") && !has(plain, "ENABLE_MAKO"),
+          "(3.0.4) without Weft and with nothing generating: the WSI layer, no DISABLE_GAMESCOPE_WSI, and MAKO out", plain);
+    const auto pending = integ::porEscribir(w, {"200", "210"}, {{"200", ln}, {"210", plain}});
+    check(pending.empty(), "both lines are up to date", pending.empty() ? std::string() : pending.begin()->second);
+    const std::string before = "gamescope -f --force-grab-cursor -- env ODYSSEYVK=1 ENABLE_MAKO=1 DISABLE_GAMESCOPE_WSI=1 spatialhub game %command%";
+    const auto stale = integ::porEscribir(w, {"200"}, {{"200", before}});
+    check(stale.count("200") && stale.at("200") == ln, "a line from before (Xwayland, MAKO asleep) is written again for the WSI layer", stale.count("200") ? stale.at("200") : std::string());
     integ::fijar(w, "210", "neural_forge", "1");
     ln = integ::linea(integ::paraLinea(w, "210"), "");
     check(has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && !has(ln, "ENABLE_MAKO"), "Neural Forge inside gamescope: the WSI layer, and never MAKO with it", ln);
@@ -517,7 +521,7 @@ int main(int argc, char **argv) {
     integ::fijar(w, "210", "otros", "DISABLE_GAMESCOPE_WSI=1 MANGOHUD=1");
     ln = integ::linea(integ::paraLinea(w, "200"), "");
     check(!has(ln, "DISABLE_GAMESCOPE_WSI") && has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && has(ln, "MANGOHUD=1") && !has(ln, "ENABLE_MAKO") &&
-              w.juegos["200"].propios["otros"] == "DISABLE_GAMESCOPE_WSI=1 MANGOHUD=1" && !integ::ignoredXwaylandWords(integ::paraLinea(w, "200")).empty(),
+              w.juegos["200"].propios["otros"] == "DISABLE_GAMESCOPE_WSI=1 MANGOHUD=1" && !integ::ignoredWsiWords(integ::paraLinea(w, "200")).empty(),
           "the game's own DISABLE_GAMESCOPE_WSI=1 with Weft: left out of the line, kept in its other parameters", ln);
     check(integ::leerLinea("gamescope -- env __NV_DISABLE_EXPLICIT_SYNC=1 DISABLE_GAMESCOPE_WSI=1 spatialhub game %command%", r, Generator::Weft) && r.faltaWsi &&
               has(r.ajustes["otros"], "DISABLE_GAMESCOPE_WSI=1"),
@@ -526,8 +530,13 @@ int main(int argc, char **argv) {
     check(mended.count("200") && mended.at("200") == ln, "so Steam's line from before is written again without it", mended.count("200") ? mended.at("200") : std::string());
     check(integ::porEscribir(w, {"200"}, {{"200", ln}}).empty(), "and the new one is left alone");
     ln = integ::linea(integ::paraLinea(w, "210"), "");
-    check(has(ln, "DISABLE_GAMESCOPE_WSI=1") && !has(ln, "__NV_DISABLE_EXPLICIT_SYNC") && integ::ignoredXwaylandWords(integ::paraLinea(w, "210")).empty(),
-          "without Weft or Neural Forge it is kept", ln);
+    check(!has(ln, "DISABLE_GAMESCOPE_WSI") && has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && has(ln, "MANGOHUD=1") && !integ::ignoredWsiWords(integ::paraLinea(w, "210")).empty(),
+          "(3.0.4) without Weft or Neural Forge, and nothing generating, it is left out too", ln);
+    integ::fijar(w, "210", "otros", "DISABLE_GAMESCOPE_WSI=1 ENABLE_LSFG=1");
+    ln = integ::linea(integ::paraLinea(w, "210"), "");
+    check(has(ln, "DISABLE_GAMESCOPE_WSI=1") && has(ln, "ENABLE_LSFG=1") && !has(ln, "__NV_DISABLE_EXPLICIT_SYNC") && integ::ignoredWsiWords(integ::paraLinea(w, "210")).empty(),
+          "(3.0.4) with lsfg-vk turned on in the game it is kept: Xwayland", ln);
+    integ::fijar(w, "210", "otros", "DISABLE_GAMESCOPE_WSI=1 MANGOHUD=1");
     integ::fijar(w, "210", "neural_forge", "1");
     ln = integ::linea(integ::paraLinea(w, "210"), "");
     check(!has(ln, "DISABLE_GAMESCOPE_WSI") && has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1") && has(ln, "MANGOHUD=1") && !has(ln, "ENABLE_MAKO"),
@@ -539,7 +548,7 @@ int main(int argc, char **argv) {
       integ::Ajustes m = integ::efectivo(w, "210");
       m[integ::kGeneratorKey] = "mako-fg", m["otros"] = "DISABLE_GAMESCOPE_WSI=1";
       ln = integ::linea(m, "");
-      check(has(ln, "DISABLE_GAMESCOPE_WSI=1") && integ::ignoredXwaylandWords(m).empty(), "with Neural Forge and MAKO generating it is kept", ln);
+      check(has(ln, "DISABLE_GAMESCOPE_WSI=1") && integ::ignoredWsiWords(m).empty(), "with Neural Forge and MAKO generating it is kept", ln);
     }
     integ::fijar(w, "210", "neural_forge", "0");
     integ::fijar(w, "200", "otros", "");
@@ -549,6 +558,32 @@ int main(int argc, char **argv) {
     ln = integ::linea(integ::paraLinea(w, "200"), "");
     check(!has(ln, "ENABLE_MAKO") && !has(ln, "GAMESCOPE_WSI") && !has(ln, "__NV_DISABLE_EXPLICIT_SYNC"), "Weft outside gamescope: no MAKO and nothing of gamescope's", ln);
     check(has(integ::linea(integ::paraLinea(w, "210"), ""), "ENABLE_MAKO=1") == mako::instalado(), "and another game outside gamescope, with MAKO if it is installed");
+    /* (3.0.4) NINJA GAIDEN 2 Black, 6 Dec 2026: outside gamescope its other parameters still carried what a launch inside gamescope
+       had left, and ENABLE_GAMESCOPE_WSI=1 loaded gamescope's layer without gamescope: «Gamescope WSI Layer Error», a white window */
+    integ::fijar(w, "210", "otros", "ENABLE_GAMESCOPE_WSI=1 __NV_DISABLE_EXPLICIT_SYNC=1");
+    integ::fijar(w, "210", "neural_forge", "1");
+    ln = integ::linea(integ::paraLinea(w, "210"), "");
+    check(!has(ln, "GAMESCOPE_WSI") && !has(ln, "__NV_DISABLE_EXPLICIT_SYNC") && !has(ln, "gamescope") && has(ln, "NEURAL_FORGE_ENABLE=1") &&
+              w.juegos["210"].propios["otros"] == "ENABLE_GAMESCOPE_WSI=1 __NV_DISABLE_EXPLICIT_SYNC=1" && integ::ignoredWsiWords(integ::paraLinea(w, "210")).size() == 2,
+          "outside gamescope with Neural Forge: ENABLE_GAMESCOPE_WSI and the sync variable left out of the line, kept in its parameters", ln);
+    const std::string ng2 = "ODYSSEYVK=1 NEURAL_FORGE_ENABLE=1 ENABLE_MAKO=1 ODYSSEYVK_FIFO=1 ENABLE_GAMESCOPE_WSI=1 __NV_DISABLE_EXPLICIT_SYNC=1 spatialhub game %command%";
+    check(integ::leerLinea(ng2, r) && r.faltaWsi, "that Steam line, read back, is to be written again");
+    const auto ng2pending = integ::porEscribir(w, {"210"}, {{"210", ng2}});
+    check(ng2pending.count("210") && !has(ng2pending.at("210"), "GAMESCOPE_WSI") && !has(ng2pending.at("210"), "__NV_DISABLE_EXPLICIT_SYNC") &&
+              has(ng2pending.at("210"), "NEURAL_FORGE_ENABLE=1"), "and is written again without them", ng2pending.count("210") ? ng2pending.at("210") : std::string());
+    integ::fijar(w, "210", "neural_forge", "0");
+    integ::fijar(w, "200", "otros", "ENABLE_GAMESCOPE_WSI=1");
+    ln = integ::linea(integ::paraLinea(w, "200"), "");
+    check(!has(ln, "GAMESCOPE_WSI"), "and with Weft outside gamescope the same", ln);
+    {
+      integ::Ajustes m = integ::efectivo(w, "210");
+      m[integ::kGeneratorKey] = "mako-fg", m["otros"] = "ENABLE_GAMESCOPE_WSI=1 DISABLE_GAMESCOPE_WSI=1 __NV_DISABLE_EXPLICIT_SYNC=1";
+      ln = integ::linea(m, "");
+      check(!has(ln, "ENABLE_GAMESCOPE_WSI") && has(ln, "DISABLE_GAMESCOPE_WSI=1") && has(ln, "__NV_DISABLE_EXPLICIT_SYNC=1"),
+            "with MAKO generating outside gamescope its own WSI variables stay, except ENABLE_GAMESCOPE_WSI", ln);
+    }
+    integ::fijar(w, "200", "otros", "");
+    integ::fijar(w, "210", "otros", "");
     /* the generator named in the settings is the one the line is made for (what paraLinea leaves there) */
     integ::Ajustes a = integ::efectivo(w, "");
     a[integ::kGeneratorKey] = "mako-fg", a["neural_forge"] = "1", a["hdr_gamescope"] = "1";

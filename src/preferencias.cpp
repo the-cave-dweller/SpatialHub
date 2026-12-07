@@ -62,6 +62,7 @@ extern char **environ;
 #include "shaderhub.h"    /* (v1.18) ShaderHub's performance mode */
 #include "reescala.h"     /* (v1.18) the videos' upscaling */
 #include "integraciones.h"
+#include "close_and_apply.h"   /* (3.0.4) «Cerrar y aplicar» */
 #include "ownlist.h"   /* (v1.18, v1.86) what the user adds in Integraciones: parameters, commands and options */
 #include "mako.h"   /* (v1.18) MAKO FG: its install button, next to ENABLE_MAKO */
 #include "attract.h"   /* (v1.72) the covers' colour */
@@ -2803,14 +2804,14 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     if (!g_integDetectado) pon(bd, "integ:detectar");
   }
   ownRows(ownlist::kVariables, idioma::tr("Añadir un parámetro"), "VARIABLE=valor", idioma::tr("Va delante del juego. Escríbelo y pulsa Intro: queda encendido en la lista, con su casilla y su aspa. Puedes escribir varios."));
-  /* (2.6.32) the game's own way to Xwayland, left out of its line with Weft or Neural Forge (integ::ignoredXwaylandWords): what
-     is kept stays as the user wrote it, and here it is said that the line goes without it */
-  if (const std::vector<std::string> ignored = integ::ignoredXwaylandWords(integ::paraLinea(e, jid)); !ignored.empty()) {
+  /* (2.6.32) the game's own WSI words, left out of its line (integ::ignoredWsiWords; since 3.0.4 everywhere MAKO or lsfg-vk does
+     not generate in the game): what is kept stays as the user wrote it, and here it is said that the line goes without it */
+  if (const std::vector<std::string> ignored = integ::ignoredWsiWords(integ::paraLinea(e, jid)); !ignored.empty()) {
     std::string words;
     for (const std::string &w : ignored) words += (words.empty() ? "" : " ") + w;
     Hud::ItemPanel nx;
     nx.tipo = Hud::ItemPanel::Nota;
-    nx.rotulo = idioma::trf("Se ignora {}: con Weft o Neural Forge el juego va por la capa de gamescope, para que el ratón no congele la imagen", {words});
+    nx.rotulo = idioma::trf("Se ignora {}: las variables de la capa WSI de gamescope solo van con MAKO o lsfg-vk generando cuadros en el juego", {words});
     pon(nx, "");
   }
 
@@ -3009,7 +3010,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     /* (v1.18) the variable that goes with gamescope, stated (see integ::linea) */
     if (val("gamescope") == "1" && val("otros").find("GAMESCOPE_WSI=") == std::string::npos &&
         val("hdr_gamescope") != "1")   /* with gamescope's HDR it goes with its layer */
-      st.items[kg].nota = idioma::tr("Los juegos van con DISABLE_GAMESCOPE_WSI=1 (sin ella gamescope se cae con algunos programas); MAKO solo entra en los que tienen la generación de cuadros encendida, y no reescala");
+      st.items[kg].nota = idioma::tr("Los juegos van por la capa WSI de gamescope con __NV_DISABLE_EXPLICIT_SYNC=1; solo los que generan cuadros con MAKO o lsfg-vk van por Xwayland con DISABLE_GAMESCOPE_WSI=1. MAKO no reescala");
   }
   /* (v1.36) Steam's overlay, next to gamescope: it is turned on with it. What Steam says now, in the note */
   if (gsAbierto && val("gamescope") == "1" && !stores::isOther(jid)) {   /* (1.98) Steam's own: not in another store's game */
@@ -3141,6 +3142,22 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       }
     }
     pon(b, "integ:escribir");
+    /* (3.0.4) Rodolfo: «siempre que haya parámetros pendientes ofrece cerrar y aplicar los nuevos» (close_and_apply.h): Steam is
+       closed, the lines written and Steam opened again. With a game running, it is said, and the first press only asks */
+    if (haySteam && n > 0 && abierto) {
+      Hud::ItemPanel c;
+      c.tipo = Hud::ItemPanel::Boton;
+      c.rotulo = idioma::tr("Cerrar Steam y aplicar ya");
+      const std::vector<closeapply::RunningGame> running = closeapply::runningSteamGames();
+      std::string gameName;
+      for (const Juego &j : juegos)
+        if (!running.empty() && j.id == running.front().appid) gameName = j.nombre;
+      if (!running.empty() && gameName.empty()) gameName = running.front().appid;
+      c.nota = running.empty() ? std::string(idioma::tr("Steam se cierra, se escriben las líneas y se vuelve a abrir"))
+                               : idioma::trf("{} está abierto: se cierra también y se vuelve a abrir. Lo que no tengas guardado se pierde", {gameName});
+      c.valorTexto = idioma::tr("Cerrar y aplicar"), c.valor = true;
+      pon(c, "integ:cerrar_aplicar");
+    }
   }
   /* (1.98) everybody's also goes to the other stores' games, each one in its store's file: how each store is */
   if (jid.empty()) {
@@ -3320,6 +3337,19 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     } else if (aviso) {
       *aviso = idioma::trf("no se pudo copiar ({}): escríbelo a mano", {err});
     }
+    return true;
+  }
+  /* (3.0.4) «Cerrar y aplicar» (close_and_apply.h), apart: the panel does not wait for Steam. With a game running, the first press
+     arms it and the second one closes the game too */
+  if (que == "cerrar_aplicar") {
+    const bool gameRunning = !closeapply::runningSteamGames().empty();
+    if (gameRunning && !armReset("cerrar_aplicar", aviso)) {
+      if (aviso) *aviso = idioma::tr("se cerrará también el juego abierto: pica otra vez en los próximos 12 segundos");
+      return true;
+    }
+    if (aviso)
+      *aviso = closeapply::spawnApply(gameRunning) ? std::string(idioma::tr("cerrando Steam para aplicar las líneas; se vuelve a abrir solo"))
+                                                     : std::string(idioma::tr("no se pudo cerrar Steam: ciérralo tú y se escriben solas"));
     return true;
   }
   if (que == "escribir") {

@@ -186,6 +186,8 @@ public:
     bool askAvisoReabrir = false;
     bool oemPanel = false;   /* (v1.59) the panel over a game in the OEM mode */
     bool askAvisoDejar = false;   /* (v1.59) and the countdown is on the second one */
+    /* (3.0.4) with askAvisoReabrir, other words on its two buttons (already translated): «Cerrar y aplicar» and «Luego» */
+    std::string askAvisoSi, askAvisoNo;
     bool remember = false;
     /* the same checkbox, but inside the video (in the pill): `recordarVisible` shows it and `recordar` says whether this
        application goes straight to 3D without asking. The viewer sets it when the service launched it, which is the one

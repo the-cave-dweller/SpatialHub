@@ -4202,7 +4202,7 @@ void Hud::begin(int w, int h, float altoLogico) {
       ly += 20.0f;
     }
     /* with a countdown (v1.12), the button says how long it has left: «Entendido (3)» */
-    const std::string entendido = std::string(idioma::tr(st_.askAvisoReabrir ? "Cerrar y reabrir" : "Entendido")) +
+    const std::string entendido = (st_.askAvisoReabrir && !st_.askAvisoSi.empty() ? st_.askAvisoSi : std::string(idioma::tr(st_.askAvisoReabrir ? "Cerrar y reabrir" : "Entendido"))) +
                                   (st_.askAvisoCuenta > 0 && !st_.askAvisoDejar ? " (" + std::to_string(st_.askAvisoCuenta) + ")" : std::string());
     Rect &main = st_.askAvisoReabrir ? askActualizar_ : askLuego_;
     main = {ax + borde, ay + ah - 48.0f, std::max(120.0f, textWidth(entendido, 14.0f) + 40.0f), 32.0f};
@@ -4211,7 +4211,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     else mask9(main, 0, 16.0f, accent[0], accent[1], accent[2], hL ? 1.0f : 0.92f);
     text(entendido, main.x + main.w * 0.5f, main.y + 7.5f, 14.0f, 1.0f, 1.0f, 1.0f, 1.0f, true);
     if (st_.askAvisoReabrir) {   /* (v1.55) and the other way out: the game stays where it is */
-      const std::string stay = std::string(idioma::tr(st_.askAvisoDejar ? "Dejarlo así" : "Dejarlo aquí")) +
+      const std::string stay = (!st_.askAvisoNo.empty() ? st_.askAvisoNo : std::string(idioma::tr(st_.askAvisoDejar ? "Dejarlo así" : "Dejarlo aquí"))) +
                                (st_.askAvisoDejar && st_.askAvisoCuenta > 0 ? " (" + std::to_string(st_.askAvisoCuenta) + ")" : std::string());
       askLuego_ = {main.x + main.w + 12.0f, main.y, std::max(92.0f, textWidth(stay, 14.0f) + 40.0f), 32.0f};
       const bool hS = askLuego_.inside(mx_, my_);
