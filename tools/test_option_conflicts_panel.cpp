@@ -227,6 +227,57 @@ int main() {
     }
   }
 
+  // ---- legacy mode wins over the weave's two numbers (3D tab, PANTALLA) ----
+  {
+    std::string err;
+    ajuste::fijarEnServeConf("legado", "si", &err);
+    st.pestana = 0;
+    fill();
+    const std::string why = idioma::tr("El modo heredado está encendido: solo usa relieve y apoyo");
+    if (has("filtro") && has("crosstalk_base")) {
+      check(row("filtro").apagado && row("crosstalk_base").apagado && noteBelow("filtro") == why, "the weave's numbers in grey under legacy: " + noteBelow("filtro"));
+      check(!apply("filtro", 0) && error == why && !apply("crosstalk_base", 0) && error == why, "and refused: " + error);
+      paint("legacy-holds-weave-numbers", "filtro");
+      ajuste::fijarEnServeConf("legado", "no", &err);
+      fill();
+      check(!row("filtro").apagado && noteBelow("filtro").empty(), "legacy off: free again");
+    } else {
+      std::printf("skip: the 3D tab shows no weave rows here\n");
+    }
+    ajuste::fijarEnServeConf("legado", "no", &err);
+  }
+
+  // ---- ShaderBeam on the game's effects page while its Weft presents in Mailbox ----
+  {
+    weftprofile::Game w = weftprofile::byDefault();
+    w.selected = true, w.stored = true, w.on = true, w.multiplier = 2, w.mailbox = true;
+    check(weftprofile::store(exe, w), "Weft in Mailbox for the game");
+    st.pestana = 5;
+    prefs::efectosDe(app);
+    fill();
+    if (has("efx:tab")) apply("efx:tab", 0);
+    if (has("efx:pagina")) apply("efx:pagina", 1);
+    const std::string why = idioma::tr("Necesita apagar Mailbox en Weft: ShaderBeam presenta en FIFO");
+    if (has("haz:puesto")) {
+      if (!row("haz:puesto").valor && !row("haz:puesto").apagado) apply("haz:puesto", 0);   // automatic CRT: one refresh a frame, allowed
+      if (has("haz:modo")) {
+        check(row("haz:modo").estadosOpc == std::vector<int>({0, 2}) && noteBelow("haz:modo") == why, "BFI in grey with Weft's Mailbox: " + noteBelow("haz:modo"));
+        check(!apply("haz:modo", 1) && error == why, "and refused: " + error);
+        check(row("haz:auto").apagado && row("haz:auto").nota == why, "Automático held on: " + row("haz:auto").nota);
+        check(!apply("haz:auto", 0) && error == why, "turning it off refused: " + error);
+        paint("beam-held-by-weft-mailbox", "haz:modo");
+      } else {
+        std::printf("skip: ShaderBeam could not be turned on here (Adaptive Sync?)\n");
+      }
+      w.mailbox = false;
+      weftprofile::store(exe, w);
+      fill();
+      if (has("haz:modo")) check(row("haz:modo").estadosOpc.empty() || row("haz:modo").estadosOpc[1] == 0, "Weft in FIFO: BFI free again");
+    } else {
+      std::printf("skip: no ShaderBeam row on this page\n");
+    }
+  }
+
   std::printf("%s\n", failures ? "FAILED" : "all right");
   return failures ? 1 : 0;
 }

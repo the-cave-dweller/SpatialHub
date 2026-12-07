@@ -11,10 +11,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   - Límite de FPS «Pantalla» con LSFG, que no admite FIFO.
   - «En el juego · SpatialHub» en un juego sin la capa de SpatialHub (ODYSSEYVK=1) o con anticheat.
   - La ida y vuelta de «Renderizado neuronal: tarjeta» con dos o tres pases, con comparar con otro modelo o con «Caras con detalle»: la ida y vuelta solo lleva un pase, un modelo y nada de caras.
-  - Mailbox en Weft con ShaderBeam repartiendo cada cuadro en varios refrescos.
+  - Mailbox en Weft con ShaderBeam repartiendo cada cuadro en varios refrescos, en los dos lados: el menú FG del visor y la página de ShaderBeam del juego (BFI simple, el CRT a mano).
+  - El modo heredado con «Reducir el fantasma» y «Suavizar entre las vistas»: mientras está encendido manda él, y el visor solo usa relieve y apoyo. `spatialhub ctl legacy on` lo dice también.
   - El movimiento con la cabeza de Full 3D sin «Seguir la cabeza con la cámara».
 - **Ajustes que ya chocaban.** Si tus archivos tenían dos opciones que chocan, se queda la que de verdad funcionaba hasta ahora y la otra sale apagada como «Inactiva», con su motivo. El panel lo avisa una vez abajo. Tus archivos no se tocan: al apagar la que manda, la otra vuelve sola.
-- El mando se salta las opciones en gris, y `spatialhub ctl tuning full3d_vista` rechaza el movimiento con la cabeza sin seguimiento. Al lanzar un juego con opciones que chocan, `spatialhub game` deja una línea `[conflicts]` en el registro.
+- Si enciendes la generación de MAKO desde su propia ventana en un juego que usa Weft, Weft sigue siendo su generador y el menú FG lo avisa; antes cambiaba a MAKO sin decir nada.
+- «Detalle donde miras» con «Tu cabeza» ya no abre la cámara en un juego sin monitor 3D ni webcam permitida: sigue al movimiento, como dice el panel.
+- Con ShaderBeam encendido, el menú FG ya no dice «fijo en un CRT»: Weft no rellena hasta el refresco con ShaderBeam y usa el multiplicador.
+- El mando se salta las opciones en gris, también los deslizadores, y `spatialhub ctl tuning full3d_vista` rechaza el movimiento con la cabeza sin seguimiento. Al lanzar un juego con opciones que chocan, `spatialhub game` deja una línea `[conflicts]` en el registro.
 
 ## Versión 3.0.2 · Actualizaciones de complementos
 

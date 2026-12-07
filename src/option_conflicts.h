@@ -31,7 +31,8 @@
        stays on the game's card»).
      ShaderBeam with more than one refresh per frame ⟂ Weft's Mailbox: the beam holds FIFO (vkview.cpp beamHoldsFifo) and the
        Mailbox asked for was dropped.
-     Full 3D «Movimiento con la cabeza» needs «Seguir la cabeza con la cámara»: without it nothing says where the head is. */
+     Full 3D «Movimiento con la cabeza» needs «Seguir la cabeza con la cámara»: without it nothing says where the head is.
+     Legacy mode over the weave's fine numbers: while it is on, the viewer's aplicarAjuste moves only relief and support. */
 #pragma once
 
 #include <cstddef>
@@ -62,6 +63,8 @@ enum Opt : int {
   kWeftMailbox,       /* Weft presents in Mailbox */
   kHeadTracking,      /* «Seguir la cabeza con la cámara» */
   kHeadMotion,        /* Full 3D «Movimiento con la cabeza» above «Apagado» */
+  kLegacy,            /* legacy mode (`legado = si`, `ctl legacy on`): the factory weave */
+  kWeaveTuning,       /* the weave's fine numbers from the hub: «Reducir el fantasma», «Suavizar entre las vistas» */
   kCount
 };
 
@@ -69,13 +72,15 @@ enum Opt : int {
 inline const char *nameOf(Opt o) {
   static const char *const kNames[kCount] = {"weft",           "mako-fg",      "lsfg",       "gamescope",   "hdr-gamescope", "neural-forge",
                                              "fps-display",    "layer",        "anticheat",  "neural-ours", "round-trip",    "extra-passes",
-                                             "compare-model",  "faces",        "beam-multi", "weft-mailbox", "head-tracking", "head-motion"};
+                                             "compare-model",  "faces",        "beam-multi", "weft-mailbox", "head-tracking", "head-motion",
+                                             "legacy",         "weave-tuning"};
   return o >= 0 && o < kCount ? kNames[o] : "?";
 }
 
 enum Kind {
   kExcludes,   /* a and b are never on together */
-  kNeeds       /* a needs b on (b's own switch is not held: turning b off leaves a in grey, saying why) */
+  kNeeds,      /* a needs b on (b's own switch is not held: turning b off leaves a in grey, saying why) */
+  kOverrides   /* b wins while it is on: a is held, b never is (legacy mode over the weave's numbers) */
 };
 
 struct Rule {
@@ -121,6 +126,9 @@ inline const std::vector<Rule> &rules() {
        OC_TR("Mailbox no funciona con ShaderBeam, que presenta en FIFO")},
       {"head-motion", kNeeds, kHeadMotion, kHeadTracking, kCount, false,
        OC_TR("Necesita encender «Seguir la cabeza con la cámara» en Ajustes"), nullptr},
+      /* (3.0.6, the coordinator's decision) legacy wins while on: vkview.cpp aplicarAjuste moves no number but relief and support */
+      {"legacy-tuning", kOverrides, kWeaveTuning, kLegacy, kCount, false,
+       OC_TR("El modo heredado está encendido: solo usa relieve y apoyo"), nullptr},
   };
   return kRules;
 }
@@ -154,6 +162,7 @@ inline Verdict check(const State &s, Opt want) {
       continue;
     }
     if (r.a == want && s[r.b]) return {false, &r, r.b, r.whyA};
+    if (r.kind == kOverrides) continue;
     if (r.b == want && s[r.a]) return {false, &r, r.a, r.whyB};
   }
   return v;
@@ -175,6 +184,10 @@ inline std::vector<Clash> resolve(State &s) {
       if (s[r.a] && !s[r.b]) out.push_back({&r, r.b, r.a}), s.on[r.a] = false;
       continue;
     }
+    if (r.kind == kOverrides) {
+      if (s[r.a] && s[r.b]) out.push_back({&r, r.b, r.a}), s.on[r.a] = false;
+      continue;
+    }
     if (!s[r.a] || !s[r.b]) continue;
     const Opt kept = r.keepA ? r.a : r.b, gone = r.keepA ? r.b : r.a;
     if (gone == kAnticheat || gone == kGamescope) continue;   /* never made inactive: they are not choices */
@@ -193,7 +206,8 @@ inline const char *labelOf(Opt o) {
       OC_TR("El Límite de FPS «Pantalla»"), OC_TR("La capa de SpatialHub"),       OC_TR("El anticheat"),
       OC_TR("El renderizado neuronal de SpatialHub en el juego"), OC_TR("La ida y vuelta"), OC_TR("El segundo y el tercer pase"),
       OC_TR("Comparar con otro modelo"),     OC_TR("Las caras con detalle"),        OC_TR("ShaderBeam"),
-      OC_TR("Mailbox en Weft"),              OC_TR("Seguir la cabeza con la cámara"), OC_TR("El movimiento con la cabeza")};
+      OC_TR("Mailbox en Weft"),              OC_TR("Seguir la cabeza con la cámara"), OC_TR("El movimiento con la cabeza"),
+      OC_TR("El modo heredado"),             OC_TR("Los números finos de la trama")};
   return o >= 0 && o < kCount ? kLabels[o] : "";
 }
 

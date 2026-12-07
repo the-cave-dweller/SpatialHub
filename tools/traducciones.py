@@ -2545,6 +2545,10 @@ T = {
 "ShaderBeam": ("ShaderBeam", "ShaderBeam", "ShaderBeam", "ShaderBeam", "ShaderBeam"),
 "Mailbox en Weft": ("Mailbox in Weft", "Mailbox dans Weft", "Mailbox in Weft", "Weft 的 Mailbox", "Weft の Mailbox"),
 "El movimiento con la cabeza": ("Head motion", "Le mouvement avec la tête", "Die Kopfbewegung", "头部移动", "頭の動き"),
+"no aplica con ShaderBeam": ("doesn't apply with ShaderBeam", "ne s'applique pas avec ShaderBeam", "gilt nicht mit ShaderBeam", "开启 ShaderBeam 时不适用", "ShaderBeam 使用時は無効"),
+"El modo heredado está encendido: solo usa relieve y apoyo": ("Legacy mode is on: it only uses depth and screen plane", "Le mode hérité est activé : il n'utilise que le relief et le plan d'appui", "Der Legacy-Modus ist an: er nutzt nur Tiefe und Bildebene", "旧版模式已开启：只使用深度和支撑平面", "レガシーモードがオン：奥行きと基準面だけを使います"),
+"El modo heredado": ("Legacy mode", "Le mode hérité", "Der Legacy-Modus", "旧版模式", "レガシーモード"),
+"Los números finos de la trama": ("The weave's fine numbers", "Les réglages fins de la trame", "Die Feinwerte des Rasters", "交织的精细数值", "織り込みの細かい数値"),
 }
 
 from traducciones_ru import RU

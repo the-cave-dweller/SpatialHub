@@ -81,6 +81,15 @@ int main() {
   check(check(with({kHeadTracking}), kHeadMotion).allowed, "head motion with tracking");
   check(check(with({kHeadMotion}), kHeadTracking).allowed, "tracking is never held");
 
+  // legacy mode wins over the weave's numbers, and is never held by them
+  check(blocked(with({kLegacy}), kWeaveTuning, kLegacy), "legacy holds the weave's numbers");
+  check(check(with({kWeaveTuning}), kLegacy).allowed, "and the numbers never hold legacy");
+  {
+    State s = with({kLegacy, kWeaveTuning});
+    const std::vector<Clash> c = resolve(s);
+    check(c.size() == 1 && c[0].rule->kind == kOverrides && s[kLegacy] && !s[kWeaveTuning], "legacy in a file: the numbers are inactive, no notice");
+  }
+
   // a file with conflicting pairs
   {
     State s = with({kWeftModel, kMakoFg, kLsfg, kFpsDisplay, kGamescope, kHdrGamescope});

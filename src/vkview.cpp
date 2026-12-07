@@ -89,6 +89,7 @@
 #include "fgvideo.h"   /* (v1.18) and the videos' one, inside the viewer */
 #include "offload.h"   /* (2.6.20) what runs on the card opposite to the one that draws */
 #include "weft_profile.h"   /* (2.6.17) Weft, the viewer's own generator, in each game */
+#include "option_conflicts.h"   /* (3.0.6) options that break each other */
 #include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
 #include "vkui.h"
 #include "kwin_output.h"   /* (2.7.7) the screen a shortcut is pressed on */
@@ -1826,11 +1827,25 @@ static void leerFg(Hud::State::Fg &g) {
     weftprofile::Game w = weftprofile::of(g.exe);
     if (w.selected && g.mako) {
       const mako::Perfil theirs = mako::leer(g.exe);
-      if (theirs.existe && theirs.puesta) {   /* turned on from elsewhere (the panel, MAKO's own window): that is choosing MAKO again */
+      if (theirs.existe && theirs.puesta && !w.stored) {
+        /* Weft only by default (x0, no line of its own): MAKO generating rules there (weftprofile::rules), nothing clashes */
         w.selected = false;
         weftprofile::store(g.exe, w);
-        std::printf("[weft] %s · MAKO's frame generation was turned on from elsewhere: MAKO is this game's model again\n", g.exe.c_str());
-        std::fflush(stdout);
+      } else if (theirs.existe && theirs.puesta) {
+        /* (3.0.6) turned on from elsewhere (MAKO's own window; the hub no longer lets it, option_conflicts.h): Weft stays this game's
+           model and MAKO's generation is the inactive side, said once in the menu's footer. Before, this switched the model to MAKO
+           without a word. Where MAKO's layer is in the running game it would generate over Weft's frames, so there its profile goes
+           off again, as choosing Weft does; elsewhere MAKO is not in the game and the profile is left as it is */
+        static std::set<std::string> said;
+        std::string err;
+        const bool off = g.enJuego && mako::fijar(g.exe, {{"frame_generation_enabled", "false"}}, &err);
+        if (said.insert(g.exe).second) {
+          const optconflict::Verdict v = optconflict::check(optconflict::State().set(optconflict::kWeftModel), optconflict::kMakoFg);
+          g.aviso = idioma::trf("Opción inactiva: {}. {}", {idioma::tr(optconflict::labelOf(optconflict::kMakoFg)), idioma::tr(v.reason)});
+          std::printf("[conflicts] %s · MAKO's frame generation was turned on from elsewhere; Weft stays the model and MAKO is inactive%s\n", g.exe.c_str(),
+                      off ? " (its profile off again: MAKO's layer is in the running game)" : "");
+          std::fflush(stdout);
+        }
       }
     }
     if (w.selected) {
@@ -9179,8 +9194,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
         Hud::State::Fg &fgV = ui.hud.state().fg;
         const bool jitDown = fgPresent == 2 && wv.presentIds() && fgJit.standingDown();
-        if (fgV.beamHoldsFifo != beamHoldsFifo || fgV.weftJitDown != jitDown || std::fabs(fgV.weftShown - g_shownPerSec) > 0.4f) {
-          fgV.beamHoldsFifo = beamHoldsFifo, fgV.weftJitDown = jitDown, fgV.weftShown = g_shownPerSec;
+        const bool beamOn = wv.hazEncendido();
+        if (fgV.beamHoldsFifo != beamHoldsFifo || fgV.beamOn != beamOn || fgV.weftJitDown != jitDown || std::fabs(fgV.weftShown - g_shownPerSec) > 0.4f) {
+          fgV.beamHoldsFifo = beamHoldsFifo, fgV.beamOn = beamOn, fgV.weftJitDown = jitDown, fgV.weftShown = g_shownPerSec;
           if (fgV.modelo == 2 || fgV.video) ui.inputChanged = ui.inputChanged || ui.hud.state().menuFg;
         }
       }

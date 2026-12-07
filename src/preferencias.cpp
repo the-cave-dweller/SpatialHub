@@ -1967,6 +1967,16 @@ std::string conflictWhy(const optconflict::State &s, optconflict::Opt o) {
   const optconflict::Verdict v = optconflict::check(s, o);
   return v.allowed ? std::string() : std::string(idioma::tr(v.reason));
 }
+/* (3.0.6) legacy mode as serve.conf asks for it (the switch of the settings window, `ctl legacy`): the viewer moves no weave number
+   but relief and support while it is on (vkview.cpp aplicarAjuste) */
+bool legacyOn() {
+  const auto conf = ajuste::leerServeConf();
+  const auto it = conf.find("legado");
+  return it != conf.end() && si(it->second, false);
+}
+std::string weaveTuningWhy() {
+  return conflictWhy(optconflict::State().set(optconflict::kLegacy, legacyOn()), optconflict::kWeaveTuning);
+}
 /* why `o` is inactive in a file that had it on together with what breaks it (resolve kept the other side) */
 std::string conflictInactive(const optconflict::State &loaded, const optconflict::State &resolved, optconflict::Opt o) {
   if (!loaded[o] || resolved[o]) return std::string();
@@ -4705,7 +4715,22 @@ std::string hazAutoFirma(const Hud::State &st) {
   const haz::Ajustes beam = efectos::cargar(app).haz.forOutput(g_beamDisplay.defaultOn(), false);
   return beam.puesto ? (beam.followsOutput() ? hazAutoDicho() : "on") : "off";
 }
-template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, Pon &&pon) {
+/* (3.0.6) ShaderBeam painting one CRT frame over several refreshes, which keeps FIFO (vkview.cpp beamHoldsFifo) */
+static bool beamRepeats(const haz::Ajustes &h) {
+  if (!h.puesto || h.followsOutput()) return false;
+  if (g_beamDisplay.hz <= 0.0) return true;   /* the monitor's refresh not known: as if it repeated */
+  return haz::refrescosDe(h.modo, g_beamDisplay.hz, h.hz) > 1.05f;
+}
+/* (3.0.6) why this page's ShaderBeam cannot repeat refreshes: its game's Weft presents in Mailbox (option_conflicts.h). As the
+   viewer over that game: the beam of the page's app, Weft's line of the app's executable. Everybody's page names no game */
+static std::string beamRepeatWhy() {
+  const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;
+  if (app.empty()) return std::string();
+  optconflict::State s;
+  optconflict::addFrameGeneration(s, optconflict::exeOfGame(integ::cargar(), app));
+  return conflictWhy(s, optconflict::kBeamMultiRefresh);
+}
+template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, Pon &&pon, const std::string &repeatWhy = std::string()) {
   Hud::ItemPanel s;
   s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("SHADERBEAM · NITIDEZ EN MOVIMIENTO"), s.talCual = true;
   pon(s, "");
@@ -4715,6 +4740,11 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   p.nota = idioma::tr(g_beamDisplay.variable() ? "Apagado mientras Adaptive Sync esté habilitado en el escritorio."
                    : "Mucha menos estela al moverse, a cambio de brillo. Parpadea: cuidado si eres fotosensible");
   p.ayuda = idioma::tr("Blur Busters CRT Beam Simulator (Mark Rejhon y Timothy Lottes), como en ShaderBeam (mausimus). Va bien con cine y con juegos o vídeos de cuadros fijos; si ya salen casi tantos cuadros como refrescos tiene el monitor, no hace falta.");
+  if (!repeatWhy.empty() && !h.puesto && !p.apagado) {   /* (3.0.6) turned on as it is kept, it would repeat refreshes */
+    haz::Ajustes on = h;
+    on.puesto = true;
+    if (beamRepeats(on)) p.apagado = true, p.nota = repeatWhy;
+  }
   pon(p, "haz:puesto");
   if (!h.puesto) return;
   Hud::ItemPanel m;
@@ -4722,12 +4752,24 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   m.opciones = {idioma::tr("Haz del CRT"), idioma::tr("BFI simple")};
   m.elegido = h.modo == haz::BfiSimple ? 1 : 0;
   m.ayuda = idioma::tr("BFI simple: un refresco con imagen y los demás en negro. Más oscuro y parpadea más; el haz del CRT reparte la luz.");
+  const bool bfiHeld = !repeatWhy.empty() && h.modo != haz::BfiSimple;   /* (3.0.6) BFI always repeats refreshes */
+  if (bfiHeld) m.estadosOpc = {0, 2}, m.ayudas = {std::string(), repeatWhy};
   pon(m, "haz:modo");
+  if (bfiHeld) {
+    Hud::ItemPanel n;
+    n.tipo = Hud::ItemPanel::Nota, n.rotulo = repeatWhy;
+    pon(n, "");
+  }
   if (h.modo == haz::Crt) {
     Hud::ItemPanel au;
     au.tipo = Hud::ItemPanel::Interruptor, au.rotulo = idioma::tr("Automático"), au.valor = h.automatico;
     if (h.automatico) au.nota = hazAutoDicho();
     au.ayuda = idioma::tr("Iguala el CRT al refresco activo del monitor. El brillo y la gamma se pueden ajustar.");
+    if (!repeatWhy.empty() && h.automatico) {   /* (3.0.6) by hand it would repeat refreshes: held, saying why */
+      haz::Ajustes manual = h;
+      manual.automatico = false;
+      if (beamRepeats(manual)) au.apagado = true, au.nota = repeatWhy;
+    }
     pon(au, "haz:auto");
   }
   Hud::ItemPanel z;
@@ -4821,6 +4863,13 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
     dicho = idioma::trf("Barrido: {}", {nombresBarrido()[(size_t)o]});
   } else {
     return false;
+  }
+  /* (3.0.6) a change that makes ShaderBeam repeat refreshes while this game's Weft presents in Mailbox: refused, with why */
+  if (beamRepeats(h) && !beamRepeats(efectos::cargar(app).haz.forOutput(g_beamDisplay.defaultOn(), false))) {
+    if (const std::string why = beamRepeatWhy(); !why.empty()) {
+      if (aviso) *aviso = why;
+      return false;
+    }
   }
   std::string err;
   if (!efectos::guardar(app, a, &err)) {
@@ -7660,7 +7709,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     lado = 1;
     /* (v1.69) Rodolfo: «en los videos quita la vista de depuracion de shaderbeam en su menu, solo deja la de la barra lateral»: in the
        videos', only in the column on the left («Vista previa», over the video); the earlier panel has no column */
-    filasHaz(a.haz, !desktopPage && (previa || !g_debugOnlyInColumn), pon);
+    filasHaz(a.haz, !desktopPage && (previa || !g_debugOnlyInColumn), pon, beamRepeatWhy());
     if (!(previa && st.vistaHaz)) plegadas();   /* with ShaderBeam's debug view in sight, only its part */
     if (previa) return;
     lado = 2;
@@ -11047,6 +11096,9 @@ static void threeDRows(Hud::State &st, const Valores &v, const std::vector<Juego
   f.tipo = Hud::ItemPanel::Deslizador, f.rotulo = idioma::tr("Reducir el fantasma");
   f.ayuda = idioma::tr("Cuánta imagen del otro ojo se resta · se nota al momento");
   f.frac = (float)(v.fantasma / 0.10), f.valorTexto = conDecimal(v.fantasma * 100.0, 1) + " %", f.textoFraccion = textoFantasma;
+  /* (3.0.6) legacy mode wins while it is on (option_conflicts.h): the weave's two numbers in grey, the reason once under them */
+  const std::string legacyWhy = weaveTuningWhy();
+  f.apagado = !legacyWhy.empty();
   pon(f, "crosstalk_base");
   /* the slope of the weave's filter (experimental branch, 26 Nov), as the mixed part of the cycle */
   Hud::ItemPanel mz;
@@ -11055,7 +11107,13 @@ static void threeDRows(Hud::State &st, const Valores &v, const std::vector<Juego
   mz.valorTexto = std::to_string((int)std::lround(v.mezclaVistas * 100.0)) + " %";
   mz.textoFraccion = textoMezcla;
   mz.ayuda = idioma::tr("La lente reparte los subpíxeles entre tu ojo izquierdo y el derecho. Con el 10 % (lo de Samsung) el paso de una vista a la otra es casi un escalón: si el rastreo va un poco atrasado, una franja de la pantalla salta de golpe a la imagen del otro ojo. Más mezcla hace ese paso gradual; con demasiada, algo del otro ojo se ve aun con la cabeza quieta.");
+  mz.apagado = !legacyWhy.empty();
   pon(mz, "filtro");
+  if (!legacyWhy.empty()) {
+    Hud::ItemPanel n;
+    n.tipo = Hud::ItemPanel::Nota, n.rotulo = legacyWhy;
+    pon(n, "");
+  }
 
   if (!sinRed) filasDeLaRed(st, v, ids);
   auto plegable = [&](const char *rotulo, const std::string &clave, bool forzada) {
@@ -11960,6 +12018,12 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     const bool full3dNow = id == "rastreo" && session != hub.end() && session->second == "full3d";
     if (aviso) *aviso = idioma::tr(full3dNow ? "el modo 3D completo se reinicia para aplicarlo" : "se aplica desde el siguiente vídeo");
     return true;
+  }
+  if (id == "filtro" || id == "crosstalk_base") {   /* (3.0.6) legacy mode wins over the weave's numbers */
+    if (const std::string why = weaveTuningWhy(); !why.empty()) {
+      if (aviso) *aviso = why;
+      return false;
+    }
   }
   if (id == "filtro") {
     const double m = mezclaDe(frac);
