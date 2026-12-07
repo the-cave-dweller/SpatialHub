@@ -11750,8 +11750,10 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     if (con3D) pon(c, "rastreo");
     /* (3.0.44) the posture and the calibration, here and only here (Rodolfo: «si se mueve lo de postura a esa sección, quítalo del menú
        de 3D»): centre first, then the edges (head_calibration.h). The overlay is the panel's, over the whole screen; it reads the head
-       the tracker shares and never opens a camera */
-    if (con3D) {
+       the tracker shares and never opens a camera. On a 2D screen too while a webcam follows the head for «Detalle donde miras» */
+    headshare::Source headSource;
+    const bool webcamFovea = !con3D && headshare::readSource(headSource) && headSource.kind != headshare::Source::Monitor;
+    if (con3D || webcamFovea) {
       Hud::ItemPanel h;
       h.tipo = Hud::ItemPanel::Seccion, h.rotulo = idioma::tr("Postura y calibración"), h.talCual = true;
       pon(h, "");
