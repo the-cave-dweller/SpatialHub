@@ -83,6 +83,7 @@ int main() {
   st.panel = st.marco = true;
   st.ask = false;
   st.pestana = 3;   // Ajustes
+  prefs::settingsSection("offload");   // (3.0.30) its section: Ajustes opens on its tiles
   std::vector<std::string> ids;
   auto fill = [&] {
     prefs::llenar(st, prefs::leer(), {}, ids);

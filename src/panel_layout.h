@@ -159,9 +159,10 @@ inline int onTheLeft(const std::vector<float> &heights) {
 constexpr float kCardLeast = 420.0f;   /* the narrowest a card may be, at scale 1 */
 constexpr float kCardGap = 12.0f;
 constexpr int kCardColumnsMost = 4;
-inline int cardColumns(float width, float scale = 1.0f) {
-  const float least = kCardLeast * std::max(1.0f, std::min(2.0f, scale));
-  return std::max(1, std::min(kCardColumnsMost, (int)std::floor((width + kCardGap) / (least + kCardGap))));
+/* (3.0.36) `least` and `most`: another kind of card on the same rule (Ajustes' section tiles, settings_sections.h) */
+inline int cardColumns(float width, float scale = 1.0f, float least = kCardLeast, int most = kCardColumnsMost) {
+  least *= std::max(1.0f, std::min(2.0f, scale));
+  return std::max(1, std::min(most, (int)std::floor((width + kCardGap) / (least + kCardGap))));
 }
 struct Cell {
   float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;

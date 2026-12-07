@@ -6053,6 +6053,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     return 1;
   }
   const int W = o.w > 0 ? o.w : 1920, H = o.h > 0 ? o.h : 1080;
+  /* SPATIALHUB_HUD_SCALE=1.5: the interface at that scale, as the hub's card on a desktop scaled by KDE (3840x2160 at 1.5) */
+  if (const char *sc = std::getenv("SPATIALHUB_HUD_SCALE")) hud.setScale((float)std::atof(sc));
   /* (2.0) ODYSSEYVK_HUD_FULL3D_MENU=1: Full 3D mode's switch out under the 3D monitor's chip, as when the mouse is on it */
   hud.forceFull3dDrop_ = std::getenv("ODYSSEYVK_HUD_FULL3D_MENU") != nullptr;
   hud.forceErrorOpen_ = std::getenv("ODYSSEYVK_HUD_ERROR_OPEN") != nullptr;   /* (3.0.14) the tucked bug report button, opened */
@@ -6440,6 +6442,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
       int mw = 0, mh = 0;
       if (const size_t eq = m.find('='); eq != std::string::npos && std::sscanf(m.c_str() + eq + 1, "%dx%d", &mw, &mh) == 2) hud.state().modes.push_back({m.substr(0, eq), {mw, mh}});
     }
+    /* (3.0.30) SPATIALHUB_HUD_SETTINGS=display: that section of Ajustes open (empty or unset: its tiles) */
+    if (const char *se = std::getenv("SPATIALHUB_HUD_SETTINGS")) prefs::settingsSection(se);
     prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
     /* (1.98) ODYSSEYVK_HUD_MAKO=offer|downloading|done|failed: the MAKO FG offer of the first opening (mako_offer.h) in that
        phase, with MAKO's layer on the machine; «-nomako» after it, without it */
@@ -7058,7 +7062,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
                 pestanas[2], pestanas[3], pestanas[4]);
     static const char *kTipo[] = {"seccion", "interruptor", "opciones", "deslizador", "fila", "juego",
                                   "nota",    "boton",       "info",     "atajo",      "texto", "linea", "desplegable",
-                                  "escena", "gamepad"};
+                                  "escena", "gamepad", "video", "tarjeta", "mosaico", "avisos", "portada"};
     for (size_t i = 0; i < porFila.size(); i++) {
       const Hud::ItemPanel &it = hud.state().items[i];
       const Cuenta &c = porFila[i];
