@@ -40,6 +40,7 @@
 #include "accounts.h"
 #include "fg_memory.h"
 #include "game_copies.h"
+#include "report_capture.h"   /* (3.0.14) the game capture of a bug report */
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
@@ -3212,6 +3213,7 @@ static int cmdJuego(int argc, char **argv) {
         std::fprintf(stderr, "[spatialhub] Game %s: a second %s (pid %ld) started while the first one runs, most likely from its launcher; stopped it\n",
                      appid.c_str(), copiesExe.c_str(), copy);
       if (conNf && t - ultima >= 2.0) ultima = t, nombresDelJuego(appid, nombres);
+      reportcapture::answerThreadRequest((long)::getpid());   /* (3.0.14) a bug report asks where the game's threads wait */
       if (nfRule > 0.0 && monotonicSeconds() - nfRule >= nfapp::kRuleSeconds) dropNfRule();
       ::usleep(500000);
     }
@@ -5190,6 +5192,37 @@ static const char *pluginInstallName(plugins::Install i) {
   }
   return "";
 }
+/* (3.0.14) `spatialhub report capture [--pid PID] [--out FILE]`: what a frozen or broken game looks like, into one text file for a bug
+   report (report_capture.h). It reads only and sends nothing: it prints where the file is and the size of each section. A desktop
+   shortcut can run it while a game is frozen */
+static int cmdReport(int argc, char **argv) {
+  const std::string sub = argc >= 1 ? argv[0] : "";
+  if (sub != "capture") {
+    std::fprintf(stderr, "usage: spatialhub report capture [--pid PID] [--out FILE]\n");
+    return 2;
+  }
+  reportcapture::Options o;
+  std::string out;
+  for (int k = 1; k < argc; k++) {
+    const std::string a = argv[k];
+    if (a == "--pid" && k + 1 < argc) o.pid = std::atol(argv[++k]);
+    else if (a == "--out" && k + 1 < argc) out = argv[++k];
+    else {
+      std::fprintf(stderr, "[report] unknown option %s\n", a.c_str());
+      return 2;
+    }
+  }
+  const reportcapture::Result r = reportcapture::collect(o);
+  const std::string path = reportcapture::save(r.text, out);
+  if (path.empty()) {
+    std::fprintf(stderr, "[report] could not write the capture\n");
+    return 1;
+  }
+  std::printf("[report] %s (%zu KB, nothing was sent)\n", path.c_str(), (r.text.size() + 1023) / 1024);
+  for (const auto &[name, size] : reportcapture::sectionSizes(r.text)) std::printf("  %-48s %6.1f KB\n", name.c_str(), (double)size / 1024.0);
+  return 0;
+}
+
 static int cmdPlugin(int argc, char **argv) {
   const std::string sub = argc >= 1 ? argv[0] : "list";
   const auto facts = [] {
@@ -13729,6 +13762,7 @@ int main(int argc, char **argv) {
     return cmdIntegraciones(argc - 2, argv + 2);
   if (cmd == "mako") return cmdMako(argc - 2, argv + 2);
   if (cmd == "plugin") return cmdPlugin(argc - 2, argv + 2);   /* (2.8.0) */
+  if (cmd == "report") return cmdReport(argc - 2, argv + 2);   /* (3.0.14) */
   if (cmd == "effects") return cmdEfectos(argc - 2, argv + 2);
   if (cmd == "neural") return cmdNeural(argc - 2, argv + 2);   /* (2.6.19) */
   if (cmd == "depth-planes")

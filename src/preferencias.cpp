@@ -53,6 +53,7 @@ extern char **environ;
 #include "screensavers.h" /* (1.98) */
 #include "service.h"   /* (v1.95) the service under any init system */
 #include "informe.h"   /* (v1.18) the bug report for GitHub */
+#include "report_capture.h"   /* (3.0.14) and its game capture */
 #include "versiones.h"   /* (v1.18) going back to an earlier version */
 #include "entorno.h"     /* (2.0) where Full 3D mode can be done */
 #include "pantallas.h"   /* (v1.18) the connected screens and which one does 3D */
@@ -2112,6 +2113,10 @@ bool g_integDetectado = false;   /* «Detectar» was already clicked: the list o
 bool g_informe = false;
 informe::Datos g_informeDatos;
 std::string g_informeDiag;
+/* (3.0.14) the game capture (report_capture.h): run apart by `spatialhub report capture --out PATH` (it waits a second on the game and
+   a few on eu-stack: not in the panel's thread); its file once written, and when it was asked for */
+std::string g_captureAsked, g_captureFile;
+long g_captureSince = 0;
 /* (v1.18) going back to an earlier version from that page: two clicks in a row, like the uninstaller */
 int g_volverCual = 0;
 long g_volverHasta = 0;
@@ -9381,6 +9386,58 @@ static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
   c.nota = idioma::tr("Para pegarlo donde quieras");
   c.valorTexto = idioma::tr("Copiar"), c.valor = true;
   pon(c, "informe:copiar");
+  /* (3.0.14) the game capture: what the real cases needed (a frozen game's threads, its layer's log, the plugin's status, its launch
+     environment, the kernel's GPU lines, nvidia-smi, MAKO, Steam's launches, the plugins). Every section and its size in sight, and
+     the file is attached by hand */
+  {
+    static long seenAt = 0, seenPid = 0;
+    static std::string seenName;
+    const long now = (long)::time(nullptr);
+    if (now - seenAt >= 2) {   /* the processes, every two seconds at most */
+      seenAt = now;
+      const std::vector<reportcapture::Proc> all = reportcapture::processes();
+      seenPid = reportcapture::findGame(all), seenName.clear();
+      for (const reportcapture::Proc &p : all)
+        if (p.pid == seenPid) seenName = p.name;
+    }
+    if (!g_captureAsked.empty() && fileExists(g_captureAsked)) g_captureFile = g_captureAsked, g_captureAsked.clear();
+    const bool running = !g_captureAsked.empty() && now - g_captureSince < 60;
+    Hud::ItemPanel sc;
+    sc.tipo = Hud::ItemPanel::Seccion, sc.rotulo = idioma::tr("CAPTURA DEL JUEGO");
+    pon(sc, "");
+    Hud::ItemPanel cb;
+    cb.tipo = Hud::ItemPanel::Boton;
+    cb.rotulo = seenPid > 0 ? idioma::trf("Capturar {} (congelado, lento o roto)", {seenName}) : std::string(idioma::tr("Capturar el sistema (no hay ningún juego abierto)"));
+    cb.nota = idioma::tr("Hilos, registros de la capa y del complemento, entorno de arranque, fallos de la tarjeta, nvidia-smi, MAKO y Steam. Solo lee: no se manda nada.");
+    cb.valorTexto = idioma::tr(running ? "Capturando…" : "Capturar"), cb.valor = !running;
+    pon(cb, "informe:capturar");
+    std::string file;
+    if (!g_captureFile.empty()) readSmallFile(g_captureFile, file);
+    if (!file.empty()) {
+      const std::string name = g_captureFile.substr(g_captureFile.rfind('/') + 1);
+      Hud::ItemPanel in;
+      in.tipo = Hud::ItemPanel::Info;
+      in.rotulo = idioma::trf("{} · {} KB: arrástralo al informe de GitHub", {name, std::to_string((file.size() + 1023) / 1024)});
+      in.nota = idioma::tr("Va sin tu usuario, tu carpeta, el nombre del equipo, IDs de Steam, claves, correos ni títulos de ventanas del navegador. Míralo antes.");
+      pon(in, "");
+      for (const auto &[section, size] : reportcapture::sectionSizes(file)) {
+        Hud::ItemPanel n;
+        char kb[32];
+        std::snprintf(kb, sizeof kb, "%.1f KB", (double)size / 1024.0);
+        n.tipo = Hud::ItemPanel::Nota, n.rotulo = section + " · " + kb;
+        pon(n, "");
+      }
+      Hud::ItemPanel ver;
+      ver.tipo = Hud::ItemPanel::Boton, ver.rotulo = idioma::tr("Ver la captura");
+      ver.nota = idioma::tr("Se abre en tu editor de texto: es exactamente lo que adjuntarías");
+      ver.valorTexto = idioma::tr("Ver"), ver.valor = true;
+      pon(ver, "informe:ver-captura");
+      Hud::ItemPanel q;
+      q.tipo = Hud::ItemPanel::Boton, q.rotulo = idioma::tr("No adjuntar la captura");
+      q.valorTexto = idioma::tr("Quitar"), q.valor = true;
+      pon(q, "informe:quitar-captura");
+    }
+  }
   /* (v1.18) if the new version is the one that fails: going back to one of the two kept on installing (versiones.h) */
   {
     const std::vector<versiones::Guardada> gs = versiones::lista();
@@ -9407,7 +9464,7 @@ static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
   s2.tipo = Hud::ItemPanel::Seccion, s2.rotulo = idioma::tr("LO QUE SE ADJUNTA");
   pon(s2, "");
   Hud::ItemPanel in;
-  in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("Solo esto: la versión, el sistema, las tarjetas, el monitor y lo importante del registro");
+  in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("Solo esto: la versión, el sistema, las tarjetas, el monitor, los complementos, los fallos de la tarjeta y lo importante del registro");
   in.nota = idioma::tr("Sin tu usuario, tu carpeta ni el nombre del equipo. No van ajustes, líneas de Steam ni capturas.");
   pon(in, "");
   size_t i = 0;
@@ -9427,7 +9484,7 @@ static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
 static bool aplicarInforme(const std::string &que, std::string *aviso) {
   if (que == "abrir") {
     g_informe = true;
-    g_informeDiag = informe::diagnostico();
+    g_informeDiag = informe::diagnostico() + reportcapture::briefLines();   /* (3.0.14) with the plugins and the kernel's GPU failures */
     g_pestanaPedida = 3;
     if (aviso) *aviso = idioma::tr("escribe qué pasó y abre el informe en GitHub");
     return true;
@@ -9438,7 +9495,58 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     return true;
   }
   if (que == "leer") {
-    g_informeDiag = informe::diagnostico();
+    g_informeDiag = informe::diagnostico() + reportcapture::briefLines();   /* (3.0.14) with the plugins and the kernel's GPU failures */
+    return true;
+  }
+  /* (3.0.14) the game capture, apart: the page shows «Capturando…» until its file is there */
+  if (que == "capturar") {
+    const std::string dir = rutaEstadoOdyssey("informes");
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    char when[32];
+    const time_t now = ::time(nullptr);
+    std::strftime(when, sizeof when, "%Y%m%d-%H%M%S", std::localtime(&now));
+    g_captureAsked = dir + "/capture-" + when + ".txt", g_captureSince = (long)now, g_captureFile.clear();
+    if (std::getenv("ODYSSEYVK_PRUEBA_SIN_NAVEGADOR")) {   /* the tests (ctl hud): at once, here, so the painted page has it */
+      g_captureFile = reportcapture::save(reportcapture::collect({}).text, g_captureAsked), g_captureAsked.clear();
+      return !g_captureFile.empty();
+    }
+    const std::string exe = rutaProgramaPrincipal();
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+      ::setsid();
+      if (::fork() != 0) ::_exit(0);
+      const int nulo = ::open("/dev/null", O_RDWR);
+      if (nulo >= 0) ::dup2(nulo, 0), ::dup2(nulo, 1), ::dup2(nulo, 2);
+      ::execl(exe.c_str(), exe.c_str(), "report", "capture", "--out", g_captureAsked.c_str(), (char *)nullptr);
+      ::_exit(127);
+    }
+    if (pid > 0) {
+      int stt = 0;
+      ::waitpid(pid, &stt, 0);
+    }
+    if (aviso) *aviso = idioma::tr(pid > 0 ? "capturando: unos segundos" : "no se pudo capturar");
+    return pid > 0;
+  }
+  if (que == "ver-captura" && !g_captureFile.empty()) {
+    if (std::getenv("ODYSSEYVK_PRUEBA_SIN_NAVEGADOR")) return true;
+    const pid_t pid = ::fork();
+    if (pid == 0) {
+      ::setsid();
+      if (::fork() != 0) ::_exit(0);
+      const int nulo = ::open("/dev/null", O_RDWR);
+      if (nulo >= 0) ::dup2(nulo, 0), ::dup2(nulo, 1), ::dup2(nulo, 2);
+      ::execlp("xdg-open", "xdg-open", g_captureFile.c_str(), (char *)nullptr);
+      ::_exit(127);
+    }
+    if (pid > 0) {
+      int stt = 0;
+      ::waitpid(pid, &stt, 0);
+    }
+    return pid > 0;
+  }
+  if (que == "quitar-captura") {
+    g_captureFile.clear(), g_captureAsked.clear();
     return true;
   }
   if (que.rfind("version:", 0) == 0) {   /* (v1.18) going back to that kept one: the second click launches `spatialhub rollback N` */
@@ -9471,7 +9579,16 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     if (aviso) *aviso = idioma::tr("escribe primero qué pasó");
     return false;
   }
-  const std::string texto = informe::cuerpo(g_informeDatos, g_informeDiag);
+  /* (3.0.14) with a capture: its summary in the text and the file's name, to attach by hand */
+  std::string diag = g_informeDiag;
+  if (!g_captureFile.empty()) {
+    std::string file;
+    readSmallFile(g_captureFile, file);
+    if (!file.empty())
+      diag += "Captura del juego (" + g_captureFile.substr(g_captureFile.rfind('/') + 1) + ", " + std::to_string((file.size() + 1023) / 1024) +
+              " KB, para adjuntar):\n" + reportcapture::summaryOf(file);
+  }
+  const std::string texto = informe::cuerpo(g_informeDatos, diag);
   std::string err;
   const bool copiado = prueba || copiarAlPortapapeles(texto, &err);
   if (que == "copiar") {
@@ -9480,7 +9597,7 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
   }
   informe::guardar(texto);
   /* ODYSSEYVK_PRUEBA_SIN_NAVEGADOR: the tests, which open nothing (the address stays in the log) */
-  const std::string u = informe::url(kRepoGitHub, g_informeDatos, g_informeDiag);
+  const std::string u = informe::url(kRepoGitHub, g_informeDatos, diag);
   if (prueba) {
     std::printf("[informe] %zu letras de direccion: %.90s...\n", u.size(), u.c_str());
     g_browser = true;
@@ -9500,7 +9617,9 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     ::waitpid(pid, &stt, 0);
   }
   g_browser = pid > 0;
-  if (aviso) *aviso = pid > 0 ? std::string(idioma::tr("abierto en el navegador: revísalo y pulsa «Submit new issue»"))
+  if (aviso && pid > 0 && !g_captureFile.empty())
+    *aviso = idioma::trf("abierto en el navegador: arrastra {} al informe, revísalo y pulsa «Submit new issue»", {g_captureFile.substr(g_captureFile.rfind('/') + 1)});
+  else if (aviso) *aviso = pid > 0 ? std::string(idioma::tr("abierto en el navegador: revísalo y pulsa «Submit new issue»"))
                               : std::string(idioma::tr("no se pudo abrir el navegador: el informe está en el portapapeles"));
   return pid > 0;
 }
