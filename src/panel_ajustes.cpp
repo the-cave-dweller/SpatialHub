@@ -308,6 +308,10 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       movedAt = now;
     }
     tellArea();
+    /* (3.0.40) kept as soon as it rests after a move, not only when the wheel closes: a panel that is killed or loses its connection
+       keeps the place too. One place per screen (by its EDID), for every mode */
+    if (movedAt >= 0.0 && now - movedAt > 0.6 && (position.x != savedPosition.x || position.y != savedPosition.y))
+      setLauncherPosition(positionKey, position), savedPosition = position;
     const bool hint = now - opened < 1.8 || (movedAt >= 0.0 && now - movedAt < 0.6);
     if (hint != st.padLauncher.moveHint) {
       st.padLauncher.moveHint = hint;
@@ -811,8 +815,10 @@ int cmdAjustes(int argc, char **argv) {
          without the icon that leads to that game's effects: they are adjusted with the game in front. (2.7.5) Efectos no longer:
          the desktop has its own (the Full 3D viewer runs them), and with it grey its page buttons and «Escritorio · Efectos» in
          Full 3D led nowhere, only the controller's wheel opened it (Rodolfo: «no es accesible en el menú principal») */
-      if (st.pestanaGris.size() > 4) st.pestanaGris[4] = true;
-      if (st.pestana == 4) st.pestana = st.halves ? 3 : 1;
+      /* (3.0.40) on a 2D screen frame generation is what ShaderHub mostly offers: FG stays open on the desktop, where it edits
+         «Juegos (por defecto)» */
+      if (st.pestanaGris.size() > 4 && !st.sin3D) st.pestanaGris[4] = true;
+      if (st.pestana == 4 && !st.sin3D) st.pestana = st.halves ? 3 : 1;
       for (std::vector<Hud::ItemPanel> *list : {&st.items, &st.games})
         for (Hud::ItemPanel &it : *list)
           if (it.tipo == Hud::ItemPanel::Juego && it.ayudas.size() > 1) it.ayudas[1].clear();   /* (v1.74) the eye stays */
