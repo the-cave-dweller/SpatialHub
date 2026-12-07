@@ -10451,8 +10451,8 @@ static double g_pluginCopiedUntil = 0.0;
 static std::string g_pluginRemoveArmed;          /* the plugin whose «Quitar» was clicked once */
 static long g_pluginRemoveUntil = 0;
 static std::set<std::string> g_pluginSettingsToo;   /* «Borrar también sus ajustes», by plugin: off by default */
-static std::set<std::string> g_pluginOpen;          /* (3.0.32) the cards whose «Más» is open */
-static std::map<std::string, std::vector<std::string>> g_cardActions;   /* (3.0.32) what each button of a plugin's card does, by button, as last built */
+static std::set<std::string> g_pluginOpen;          /* (3.0.34) the cards whose «Más» is open */
+static std::map<std::string, std::vector<std::string>> g_cardActions;   /* (3.0.34) what each button of a plugin's card does, by button, as last built */
 static std::string g_essentialArmed;             /* the essential whose third-party terms were shown by a first click */
 static long g_essentialArmedUntil = 0;
 /* the user's nvngx_dlssnr.dll in Downloads: looked at once per opening of the panel, away from its thread (the file is read whole) */
@@ -10725,7 +10725,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
       const plugins::Entry &en = it.entry;
       const std::string name = idioma::tr(en.name.c_str()), help = idioma::tr(en.description.c_str());
       const bool there = it.state != plugins::State::NotInstalled;
-      /* (3.0.32) Rodolfo: «abarca mucho espacio la sección de plugins, hazla más sencilla y compacta». One small card per plugin in a grid
+      /* (3.0.34) Rodolfo: «abarca mucho espacio la sección de plugins, hazla más sencilla y compacta». One small card per plugin in a grid
          (Hud::ItemPanel::Tarjeta, panel_layout.h): its name and state, one line, and buttons for what can really be done. The rest («Más») is the
          rows that were here: the full description, its updates, its settings. «No dead buttons» (Rodolfo: «si les vas a decir que no puedes, no lo
          ofrezcas»): each button is there only when SpatialHub can do it */
@@ -10739,7 +10739,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         if (const std::string ver = plugins::programVersion(en.versionOf); !ver.empty()) stateName += " · " + ver;
       if (there && !src.repo.empty() && umode != pluginupdates::Mode::Off) {
         if (it.installed && !it.installed->manifest.version.empty()) stateName += " · " + it.installed->manifest.version;
-        else if (en.versionOf.empty() && !us.installed.empty()) stateName += " · " + us.installed;   /* (3.0.32) the version read from its AppImage, Flatpak or package */
+        else if (en.versionOf.empty() && !us.installed.empty()) stateName += " · " + us.installed;   /* (3.0.34) the version read from its AppImage, Flatpak or package */
         if (pluginUpdateBadge(us)) stateName = idioma::trf("Actualización {}", {us.latest});
       }
       const std::string applies = it.unmet == "gpu:rtx40" ? idioma::tr("Necesita una tarjeta NVIDIA RTX 40 o más nueva") : idioma::tr("No aplica en este equipo");
@@ -10962,7 +10962,7 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
       return true;
     }
     g_pluginRemoveArmed.clear(), g_pluginRemoveUntil = 0;
-    if (rm.how != plugins::RemoveHow::Folder) {   /* (3.0.32) a package (pkexec asks for the password in its window), a Flatpak or its own uninstaller: `plugin remove` apart */
+    if (rm.how != plugins::RemoveHow::Folder) {   /* (3.0.34) a package (pkexec asks for the password in its window), a Flatpak or its own uninstaller: `plugin remove` apart */
       if (pluginactions::apartState(id) == pluginactions::Apart::Running) {
         if (aviso) *aviso = idioma::tr("ya está en marcha");
         return true;
@@ -12647,7 +12647,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "plugin:toggle:backgrounds") return aplicar("fondos", sub, frac, soltado, juegos, aviso, cerrar);
   if (id.rfind("plugin:updmode:", 0) == 0) return aplicarModoActualizacion(id.substr(15), sub, aviso);   /* (3.0.2) */
   if (id.rfind("plugin:updmode3:", 0) == 0) return aplicarModoActualizacion(id.substr(16), sub == 0 ? 2 : sub == 1 ? 3 : -1, aviso);   /* (3.0.20) Avisar | No buscar */
-  if (id.rfind("plugin:card:", 0) == 0) {   /* (3.0.32) a button of a plugin's card: `sub` is its place, g_cardActions says what it does */
+  if (id.rfind("plugin:card:", 0) == 0) {   /* (3.0.34) a button of a plugin's card: `sub` is its place, g_cardActions says what it does */
     const std::string who = id.substr(12);
     const auto acts = g_cardActions.find(who);
     if (acts == g_cardActions.end() || sub < 0 || (size_t)sub >= acts->second.size()) return false;

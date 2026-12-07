@@ -398,7 +398,7 @@ inline std::vector<std::string> detectedFiles(const plugins::Entry &e) {
   for (const std::string &p : e.detect.paths) files.push_back(p.front() == '/' ? p : plugins::home() + "/" + p);
   return files;
 }
-/* (3.0.32) flatpak, when it may be asked: "" when there is none (or the tests' guard has not a stand-in for it: silently, a query is no update) */
+/* (3.0.34) flatpak, when it may be asked: "" when there is none (or the tests' guard has not a stand-in for it: silently, a query is no update) */
 inline std::string flatpakProgram() {
   const std::string p = pathOf("flatpak");
   const std::string dir = plugins::envOr("SPATIALHUB_TEST_STANDINS", "");
@@ -416,7 +416,7 @@ inline std::string flatpakVersion(const std::string &id) {
   }
   return "0";   /* installed, but it does not say */
 }
-/* (3.0.32) the version of an AppImage «<prefix>-<version>-…AppImage»: from the launcher its integrator wrote (Exec=) and from ~/Applications;
+/* (3.0.34) the version of an AppImage «<prefix>-<version>-…AppImage»: from the launcher its integrator wrote (Exec=) and from ~/Applications;
    the newest when there are several, "" none */
 inline std::string appImageVersion(const std::string &prefix) {
   std::string best;
@@ -1085,7 +1085,7 @@ inline Found makoFound() {
 inline std::string toolKind(const State &st) {
   if (st.via == "mako:standalone") return "standalone";
   if (st.via == "mako:decky") return "decky";
-  if (st.via.rfind("flatpak:", 0) == 0) return "flatpak";   /* (3.0.32) `flatpak update` */
+  if (st.via.rfind("flatpak:", 0) == 0) return "flatpak";   /* (3.0.34) `flatpak update` */
   if (st.via.rfind("package:", 0) != 0) return {};
   if (st.pkgSource != "foreign") return "repo";   /* its repositories, or unknown: the package manager says */
   return st.via == "package:mako-renderer-bin" ? "official-pkg" : "aur";
@@ -1281,9 +1281,9 @@ inline std::string aurUpdateCommand(const std::string &name) {
 struct TerminalTexts {
   std::string title;   /* the first line in the window */
   std::string close;   /* after the command: press Enter to close */
-  std::string windowTitle;   /* (3.0.32) the window's own title, set by the script: how the window is found to be brought to the front */
+  std::string windowTitle;   /* (3.0.34) the window's own title, set by the script: how the window is found to be brought to the front */
 };
-/* (3.0.32) Rodolfo: «al dar Actualizar se dé foco a la terminal de atrás». The terminal opened for an AUR helper came up BEHIND the
+/* (3.0.34) Rodolfo: «al dar Actualizar se dé foco a la terminal de atrás». The terminal opened for an AUR helper came up BEHIND the
    panel. The one that knows the compositor (main.cpp, with wm.h) sets this: it is called about twice a second while the window is
    awaited, with the window's title, and says true once the window was found and activated (or when there is nothing to do), so it
    is not called again. Unset (tests, a build without the window manager): the window is left where the desktop puts it */
@@ -1512,7 +1512,7 @@ inline bool startLook(const std::string &exe, long maxAge) {
 }
 
 /* ---------------------------------------------------------------- removing a tool, only the ways SpatialHub can really do
-   (3.0.32) Rodolfo: «si les vas a decir que no puedes, no lo ofrezcas». For a tool SpatialHub only detects, «Quitar» exists when:
+   (3.0.34) Rodolfo: «si les vas a decir que no puedes, no lo ofrezcas». For a tool SpatialHub only detects, «Quitar» exists when:
      - its Flatpak is installed: `flatpak uninstall -y ID`;
      - a distribution package owns its file: pkexec and the package manager, unattended (polkit asks for the password in its window;
        an AUR package is removed the same way, pacman owns it);

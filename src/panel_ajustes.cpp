@@ -97,7 +97,7 @@
 #include <unistd.h>
 #include <vector>
 
-/* (3.0.32) the scale KDE gives output `connector` (kwinoutputconfig.json, the first block that names it: the setup in use), 1 when it says none.
+/* (3.0.34) the scale KDE gives output `connector` (kwinoutputconfig.json, the first block that names it: the setup in use), 1 when it says none.
    ODYSSEYVK_MONITOR_SCALE overrides it (renders, tests). It decides how many plugin cards go in a row (panel_layout.h: cardColumns) */
 static float kwinOutputScale(const std::string &connector) {
   if (const char *e = std::getenv("ODYSSEYVK_MONITOR_SCALE"); e && *e) return std::max(0.5f, (float)std::atof(e));
@@ -688,7 +688,7 @@ int cmdAjustes(int argc, char **argv) {
     const auto displays = pantallas::lista();
     widthOn = on, widthKey = pantallas::keyOf(on, displays);
     st.contentW = panelWidth(widthKey);
-    st.cardScale = kwinOutputScale(on);   /* (3.0.32) how many cards go in a row */
+    st.cardScale = kwinOutputScale(on);   /* (3.0.34) how many cards go in a row */
     st.monitorKey = widthKey;   /* (v1.89) and whether it is a wide screen, until the painting says it */
     for (const pantallas::Pantalla &p : displays)
       if (p.conector == on) st.ultrawide = panellayout::ultrawide((float)p.ancho, (float)p.alto);

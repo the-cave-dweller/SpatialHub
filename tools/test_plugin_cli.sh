@@ -199,11 +199,11 @@ out=$(runp update mako); rc=$?
 check "MAKO from the AUR: yay in a terminal window, the version read back (exit 0)" '[ $rc -eq 0 ] && echo "$out" | grep -q "mako updated from 5.0.0 to 5.5.0 (aur)" && grep -q "^applied = 5.5.0" "$T/state/spatialhub/plugins/mako/update.conf"'
 check "the helper is asked nothing for the user, and never through pkexec or sudo" 'grep -qx "yay -S mako-render" "$T/pkg/calls" && ! grep -q "noconfirm.*mako\|pkexec.*mako\|sudo" "$T/pkg/calls"'
 check "the terminal's script is the helper's command and waits for Enter" 'grep -q "( $T/bin/yay -S mako-render )" "$T/state/spatialhub/plugins/mako/terminal/run.sh" && grep -q "read -r" "$T/state/spatialhub/plugins/mako/terminal/run.sh"'
-# (3.0.32) «al dar Actualizar se dé foco a la terminal de atrás»: the window carries a title the compositor side finds it by; with no
+# (3.0.34) «al dar Actualizar se dé foco a la terminal de atrás»: the window carries a title the compositor side finds it by; with no
 # compositor (or under the tests' guard) the raise is skipped and the update goes on
 check "the terminal's window gets a title to be found by and brought to the front" 'grep -q "SpatialHub · actualizar MAKO (MAKO Renderer)" "$T/state/spatialhub/plugins/mako/terminal/run.sh"'
 check "under the tests' guard the compositor is never asked, and the update still ends" '! echo "$out" | grep -q "is in front" && echo "$out" | grep -q "mako updated from 5.0.0 to 5.5.0"'
-# (3.0.32) «si les vas a decir que no puedes, no lo ofrezcas»: Quitar for a tool only where SpatialHub can do it (stand-ins only)
+# (3.0.34) «si les vas a decir que no puedes, no lo ofrezcas»: Quitar for a tool only where SpatialHub can do it (stand-ins only)
 mkdir -p "$T/home/.local/share/neural-forge/bin"
 printf '#!/bin/sh\n' > "$T/home/.local/share/neural-forge/bin/neural-forge"
 mv "$T/bin/pacman" "$T/pacman.away"   # (the stand-in says every file belongs to gamescope)

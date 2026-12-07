@@ -108,7 +108,7 @@ int main() {
   } else {
     check(false, "create a temporary runtime directory for hub presence");
   }
-  /* (3.0.32) a grid of cards */
+  /* (3.0.34) a grid of cards */
   check(cardColumns(860) == 2 && cardColumns(850) == 1 && cardColumns(1130) == 2 && cardColumns(1300) == 3 && cardColumns(1700) == 3 && cardColumns(3000) == kCardColumnsMost && cardColumns(10) == 1,
         "cards per row follow the width, one at least, four at most");
   check(cardColumns(1700, 1.5f) == 2 && cardColumns(1300, 2.0f) == 1 && cardColumns(1700, 9.0f) == 2 && cardColumns(1700, 0.2f) == 3, "and a bigger monitor scale asks the cards more room");

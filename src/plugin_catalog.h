@@ -351,7 +351,7 @@ struct Entry {
   std::vector<std::string> alsoIn;   /* (2.8.2) other categories the first-run picker lists it under too (MAKO also upscales) */
   bool fixed = false;        /* (3.0) part of SpatialHub's core with no switch of its own (Weft): always on, never removed */
   std::string versionOf;     /* (3.0) a program in PATH whose `--version` the rows show (gamescope) */
-  /* (3.0.32) how a tool that is no distribution package is updated and removed, when SpatialHub can tell. `appImage`: the file name
+  /* (3.0.34) how a tool that is no distribution package is updated and removed, when SpatialHub can tell. `appImage`: the file name
      before its version («neural-forge» for neural-forge-4.7.0-x86_64.AppImage), read from the launcher the AppImage's integrator wrote
      (Exec, X-AppImage-Version) and from ~/Applications; `flatpakId`: its Flatpak, when it is one; `ownUninstaller`: its own
      removal command, a path in the home folder (+ arguments) that must exist. None of them: «Quitar» is not offered */
@@ -436,7 +436,7 @@ inline std::vector<Entry> builtinEntries() {
     g.uninstallHint = "Se quita con el paquete de tu distribución (gamescope).";
   }
   {
-    /* (3.0.32) its project is labj1987/neural-forge on GitHub (releases v4.x with the AppImage; its test builds are pre-releases, which the
+    /* (3.0.34) its project is labj1987/neural-forge on GitHub (releases v4.x with the AppImage; its test builds are pre-releases, which the
        look skips). The installed version is in the AppImage's launcher; «Quitar» is its own `neural-forge-cli uninstall` */
     Entry &f = theirs("neural-forge", "Neural Forge", "Renderizado neuronal y su propia generación de cuadros, de otro autor.", SHP_CATEGORY_NEURAL,
                       Install::DetectOnly, "https://github.com/labj1987/neural-forge");
@@ -462,7 +462,7 @@ inline std::vector<Entry> builtinEntries() {
     v.uninstallHint = "Se quita con el paquete de tu distribución (vkbasalt).";
   }
   {
-    /* (3.0.32) no project page that answers (github.com/vkdaedalus/vkdaedalus is a 404): no link, no version source, and «Quitar» only
+    /* (3.0.34) no project page that answers (github.com/vkdaedalus/vkdaedalus is a 404): no link, no version source, and «Quitar» only
        when a distribution package owns its file */
     Entry &d = theirs("vkdaedalus", "vkDaedalus", "Capa de Vulkan con menú de efectos dentro del juego.", SHP_CATEGORY_EFFECTS, Install::DetectOnly, "");
     d.detect.layerEnv = {"ENABLE_VKDAEDALUS"};
@@ -650,7 +650,7 @@ inline std::vector<Essential> essentials(bool neuralInstalled) {
 }
 
 /* ---------------------------------------------------------------- removing one */
-enum class RemoveHow { Folder, PackageManager, ItsOwn, Command, Not };   /* (3.0.32) Command: its own uninstaller or `flatpak uninstall`, run by SpatialHub */
+enum class RemoveHow { Folder, PackageManager, ItsOwn, Command, Not };   /* (3.0.34) Command: its own uninstaller or `flatpak uninstall`, run by SpatialHub */
 struct Removal {
   RemoveHow how = RemoveHow::Not;
   std::string folder;     /* Folder: what is deleted */

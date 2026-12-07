@@ -5574,7 +5574,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       case ItemPanel::Juego: return 56.0f;
       case ItemPanel::Nota: return 32.0f;
       case ItemPanel::GamepadTest: return 184.0f;
-      case ItemPanel::Tarjeta: return 88.0f;   /* (3.0.32) name and state, one line of text, the buttons */
+      case ItemPanel::Tarjeta: return 88.0f;   /* (3.0.34) name and state, one line of text, the buttons */
       case ItemPanel::VideoPreview: return sideRoom_ ? 0.0f : it.rotulo.empty() ? 154.0f : 178.0f;   /* (2.6.17) beside the column, if it fits there */
       case ItemPanel::Escena: return 196.0f;   /* (2.0) */
       case ItemPanel::Info: return it.nota.empty() ? 36.0f : 54.0f;
@@ -5642,7 +5642,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         }
       }
       if (it.tipo == ItemPanel::Tarjeta && !it.valor) {
-        /* (3.0.32) the cards of a run go in a grid (panel_layout.h), as many per row as the width and the monitor's scale allow; one that is open
+        /* (3.0.34) the cards of a run go in a grid (panel_layout.h), as many per row as the width and the monitor's scale allow; one that is open
            takes the whole width (the default case below) */
         col = 0;
         size_t j = i;
@@ -5901,7 +5901,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       }
       case ItemPanel::Tarjeta: {
-        /* (3.0.32) a compact card: the name and its state on one line, one line of text and the buttons along the bottom */
+        /* (3.0.34) a compact card: the name and its state on one line, one line of text and the buttons along the bottom */
         const Rect card{z.caja.x, z.caja.y + 2.0f, z.caja.w, z.caja.h - 4.0f};
         mask9(card, 1, 12.0f, 1.0f, 1.0f, 1.0f, 0.055f + 0.03f * realce(clv(10, kf), hov));
         const float ix = card.x + 14.0f, dx = card.x + card.w - 14.0f;
@@ -7499,7 +7499,7 @@ Hud::Hit Hud::rowsHit(float mx, float my, int *item, int *sub, float *frac) cons
           return HitPanelItem;
         }
         return HitPanel;
-      case ItemPanel::Tarjeta:   /* (3.0.32) its buttons; the card itself does nothing */
+      case ItemPanel::Tarjeta:   /* (3.0.34) its buttons; the card itself does nothing */
         for (size_t k = 0; k < z.subs.size(); k++)
           if (z.subs[k].inside(mx, my)) {
             if (k < it.estadosOpc.size() && it.estadosOpc[k] == 2) return HitPanel;
@@ -7943,7 +7943,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
         case ItemPanel::Linea:
           if (!z.subs.empty()) add(z.subs[0], HitPanelItem, 11, n, 0);
           break;
-        case ItemPanel::Tarjeta:   /* (3.0.32) each button, so the D-pad walks the grid button by button */
+        case ItemPanel::Tarjeta:   /* (3.0.34) each button, so the D-pad walks the grid button by button */
         case ItemPanel::Opciones:
           for (size_t k = 0; k < z.subs.size(); k++)
             if (!(k < it.estadosOpc.size() && it.estadosOpc[k] == 2)) add(z.subs[k], HitPanelItem, 11, n, (int)k);

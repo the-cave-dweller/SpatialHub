@@ -145,7 +145,7 @@ inline int onTheLeft(const std::vector<float> &heights) {
   return where;
 }
 
-/* ---- a grid of cards (3.0.32) ----
+/* ---- a grid of cards (3.0.34) ----
    Rodolfo: «abarca mucho espacio la sección de plugins, … dos plugins o más por ancho, dependiendo de la escala del monitor» and «todo el menú
    debería aprovechar esa parte de la escala cuando puede». A section of small cards instead of one row each. Three pure functions, so any
    tab can use them (Hud::ItemPanel::Tarjeta is the first one that does):

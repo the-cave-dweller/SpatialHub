@@ -5302,7 +5302,7 @@ static int cmdReport(int argc, char **argv) {
   return 0;
 }
 
-/* (3.0.32) Rodolfo: «al dar Actualizar se dé foco a la terminal de atrás». The terminal an update opens (runInTerminal) is found by its
+/* (3.0.34) Rodolfo: «al dar Actualizar se dé foco a la terminal de atrás». The terminal an update opens (runInTerminal) is found by its
    title through the window manager and activated, and kept above the panel: it was coming up behind it. The window is awaited
    by the update's own loop (pluginupdates::terminalRaiser), this just answers each try */
 static void installTerminalRaiser() {
@@ -5338,7 +5338,7 @@ static void installTerminalRaiser() {
 #endif
 }
 
-/* (3.0.32) `ctl raise-window --title TEXT [--seconds N]`: the same lookup an update's terminal gets (installTerminalRaiser): the window whose title
+/* (3.0.34) `ctl raise-window --title TEXT [--seconds N]`: the same lookup an update's terminal gets (installTerminalRaiser): the window whose title
    holds TEXT is activated and kept above, awaited up to N seconds (10). 0 when it was raised, 1 when no such window appeared. It lets that code be
    tried on any window, in a compositor of its own */
 static int cmdRaiseWindow(int argc, char **argv) {
@@ -5427,7 +5427,7 @@ static int cmdPlugin(int argc, char **argv) {
         std::printf("%s removed%s\n", id.c_str(), settingsToo ? " with its settings" : " (settings kept)");
         return 0;
       }
-      /* (3.0.32) the ways SpatialHub can do itself (a package through pkexec, a Flatpak, the tool's own uninstaller) are run here */
+      /* (3.0.34) the ways SpatialHub can do itself (a package through pkexec, a Flatpak, the tool's own uninstaller) are run here */
       if (r.how == plugins::RemoveHow::PackageManager || r.how == plugins::RemoveHow::Command) {
         const int rc = pluginupdates::runRemoval(r);
         if (rc == 0) std::printf("%s removed\n", id.c_str());
@@ -6475,7 +6475,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
     hud.state().full3dHint = std::getenv("ODYSSEYVK_HUD_FULL3D_AVISO") != nullptr;
     /* (v1.79) ODYSSEYVK_HUD_ANCHO=POINTS: the interface that wide */
     if (const char *cw = std::getenv("ODYSSEYVK_HUD_ANCHO")) hud.state().contentW = (float)std::atof(cw);
-    /* (3.0.32) ODYSSEYVK_HUD_ESCALA=1.5: the monitor's scale, for how many plugin cards go in a row */
+    /* (3.0.34) ODYSSEYVK_HUD_ESCALA=1.5: the monitor's scale, for how many plugin cards go in a row */
     if (const char *sc = std::getenv("ODYSSEYVK_HUD_ESCALA")) hud.state().cardScale = (float)std::atof(sc);
     /* ODYSSEYVK_HUD_MENU_TESELA=fps_juego opens the FPS tile for a render. */
     if (const char *mt = std::getenv("ODYSSEYVK_HUD_MENU_TESELA"))
@@ -13799,7 +13799,7 @@ int main(int argc, char **argv) {
     if (sub == "stacking") return cmdApilamiento(argc - 3, argv + 3);
     if (sub == "outputs") return cmdSalidas(argc - 3, argv + 3);
     if (sub == "moveto") return cmdMoveTo(argc - 3, argv + 3);
-    if (sub == "raise-window") return cmdRaiseWindow(argc - 3, argv + 3);   /* (3.0.32) */
+    if (sub == "raise-window") return cmdRaiseWindow(argc - 3, argv + 3);   /* (3.0.34) */
     if (sub == "gamescope") return cmdGamescope(argc - 3, argv + 3);
     if (sub == "overlay") return cmdOverlay(argc - 3, argv + 3);
     if (sub == "veil-test") return cmdVeloPrueba(argc - 3, argv + 3);

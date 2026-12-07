@@ -70,7 +70,7 @@ public:
        set one (-1 = none) */
     /* Escena (2.0): a drawing of the desktop in 3D, `frac` = how far apart its windows are (0..2), `valor` = it follows the mouse as the
        desktop follows the head (as much as `elegido` says, in percent), `fondo` = its wallpaper (desk3d::Backdrop) */
-    /* Tarjeta (3.0.32): a small card in a grid (panel_layout.h: cardColumns, cardGrid). Consecutive ones are placed left to right, as many per row as
+    /* Tarjeta (3.0.34): a small card in a grid (panel_layout.h: cardColumns, cardGrid). Consecutive ones are placed left to right, as many per row as
        the width and the monitor's scale (State::cardScale) allow. `rotulo` is its name, `valorTexto` its state at the right of the name, `nota` one
        short line, and `opciones` the buttons along the bottom, each with `estadosOpc[k]`: 0 plain, 1 the main one (the accent), 2 in grey (it does
        nothing), 3 red (it removes). A click or the pad's A on button k answers `sub` = k. `valor` = open: it takes the whole width, and the rows
@@ -382,7 +382,7 @@ public:
     /* (v1.79) how wide the interface was left (0 = as it comes) and whether an edge is being dragged (0 the left one, 1 the right one); the
        option in the hand, being taken to another place (-1 = none) */
     float contentW = 0.0f;
-    float cardScale = 1.0f;   /* (3.0.32) the monitor's scale, for how many cards go in a row (panellayout::cardColumns) */
+    float cardScale = 1.0f;   /* (3.0.34) the monitor's scale, for how many cards go in a row (panellayout::cardColumns) */
     bool resizingWidth = false;
     int resizingSide = 1, movingTile = -1, movingTab = -1;   /* (v1.86) the tab in the hand, by its number */
     float aparicion = 1.0f;

@@ -554,7 +554,7 @@ int main() {
   }
   std::filesystem::remove(root + "/bin/pacman"), std::filesystem::remove(root + "/bin/pkexec");
 
-  /* (3.0.32) the terminal comes to the front: its title is set by the script, and the compositor's side (a stand-in here) is asked every half
+  /* (3.0.34) the terminal comes to the front: its title is set by the script, and the compositor's side (a stand-in here) is asked every half
      second until it says the window was found; with no title, or no compositor, nothing is asked */
   {
     ::setenv("SPATIALHUB_TERMINAL", "fake-term", 1);
@@ -575,7 +575,7 @@ int main() {
     ::unsetenv("SPATIALHUB_TERMINAL");
   }
 
-  /* (3.0.32) Neural Forge: its version from the AppImage's launcher, its own uninstaller, and its Flatpak when it is one; vkDaedalus has no source */
+  /* (3.0.34) Neural Forge: its version from the AppImage's launcher, its own uninstaller, and its Flatpak when it is one; vkDaedalus has no source */
   {
     const std::string home = root + "/home";
     write(home + "/.local/share/neural-forge/bin/neural-forge", "#!/bin/sh\n");
