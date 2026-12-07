@@ -10,6 +10,7 @@
 
 #include <sys/mman.h>
 #include <sys/prctl.h>
+#include <sys/wait.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -114,6 +115,10 @@ int main() {
   ::setenv("PATH", (root + "/bin:/usr/bin:/bin").c_str(), 1);
   ::unsetenv("SPATIALHUB_PLUGIN_PATH");
   ::unsetenv("SPATIALHUB_OFFLINE");
+  /* (3.0.20) only stand-ins in root/bin may run for an update: never the user's yay, paru, Konsole or pkexec */
+  ::setenv("SPATIALHUB_TEST_STANDINS", (root + "/bin").c_str(), 1);
+  ::unsetenv("SPATIALHUB_TERMINAL");
+  ::unsetenv("SPATIALHUB_AUR_HELPER");
 
   /* the shared version rules */
   CHECK(versioncmp::newer("0.5.2", "0.5.1") && !versioncmp::newer("0.5.1", "0.5.1") && versioncmp::newer("0.10.0", "0.9.9"));
@@ -357,6 +362,197 @@ int main() {
     std::string err;
     CHECK(pluginupdates::latestRelease(s, &rel, &err) && rel.version == "1.0.0");
   }
+
+  /* (3.0.20) «esas que no se autoapliquen, que solo avisen»: a plugin not published by SpatialHub's own account only says it */
+  forget();
+  installOld("0.5.1");
+  publish("0.5.6");
+  ::setenv("SPATIALHUB_OWN_REPO_OWNERS", "someone-else", 1);
+  {
+    CHECK(!pluginupdates::ownRepo("the-cave-dweller/spatialhub-neural") && pluginupdates::ownRepo("someone-else/x"));
+    r = look(autoLook());
+    CHECK(r.state.status == "available" && !r.appliedNow && !r.source.own && read(pluginDir() + "/layer.so") == "old layer 0.5.1");
+    CHECK(pluginupdates::applyDue("3.0.2").empty());   /* the service does not install it either */
+    pluginupdates::Options o;
+    o.apply = "neural";   /* «Actualizar» pressed: installed */
+    r = look(o);
+    CHECK(r.appliedNow && read(pluginDir() + "/layer.so") == "new layer 0.5.6");
+  }
+  ::unsetenv("SPATIALHUB_OWN_REPO_OWNERS");
+  CHECK(pluginupdates::ownRepo("the-cave-dweller/spatialhub-neural"));
+
+  /* (3.0.20) how a tool is updated, from what the look found */
+  {
+    pluginupdates::State t;
+    t.via = "mako:standalone";
+    CHECK(pluginupdates::toolKind(t) == "standalone");
+    t.via = "mako:decky";
+    CHECK(pluginupdates::toolKind(t) == "decky");
+    t.via = "package:mako-render", t.pkgSource = "foreign";
+    CHECK(pluginupdates::toolKind(t) == "aur");
+    t.via = "package:mako-renderer-bin";
+    CHECK(pluginupdates::toolKind(t) == "official-pkg");
+    t.via = "package:gamescope", t.pkgSource = "repo";
+    CHECK(pluginupdates::toolKind(t) == "repo");
+    t.via = "program";
+    CHECK(pluginupdates::toolKind(t).empty());
+  }
+
+  /* (3.0.20) the guard: with the real /usr/bin on PATH, no real terminal nor AUR helper is ever offered to run */
+  {
+    CHECK(pluginupdates::terminalPrefix().empty());
+    CHECK(pluginupdates::aurCommand("mako-render").empty());
+    CHECK(pluginupdates::runnable("pkexec").empty() && pluginupdates::runInTerminal("mako", "true", pluginupdates::TerminalTexts{"t", "c"}) == -3);
+    ::setenv("SPATIALHUB_AUR_HELPER", "yay", 1);
+    CHECK(pluginupdates::aurCommand("mako-render").empty());
+    ::unsetenv("SPATIALHUB_AUR_HELPER");
+  }
+  /* (3.0.20) a terminal window that detaches at once (as Konsole may): the command's status, the window closed, no terminal */
+  write(root + "/bin/fake-term", "#!/bin/sh\n[ \"$1\" = -e ] && shift\n(\"$@\" </dev/null >/dev/null 2>&1 &)\nexit 0\n");
+  std::filesystem::permissions(root + "/bin/fake-term", std::filesystem::perms::owner_all);
+  ::setenv("SPATIALHUB_TERMINAL", "fake-term", 1);
+  {
+    pluginupdates::TerminalTexts tx{"title", "close"};
+    CHECK(pluginupdates::terminalPrefix().size() == 2 && pluginupdates::terminalPrefix()[1] == "-e");
+    CHECK(pluginupdates::runInTerminal("mako", "true", tx) == 0);
+    CHECK(pluginupdates::runInTerminal("mako", "exit 3", tx) == 3);
+    CHECK(pluginupdates::runInTerminal("mako", "kill -9 $$", tx) == -2);
+    ::setenv("PATH", (root + "/nothing").c_str(), 1);
+    ::unsetenv("SPATIALHUB_TERMINAL");
+    CHECK(pluginupdates::terminalPrefix().empty() && pluginupdates::runInTerminal("mako", "true", tx) == -3);
+    ::setenv("PATH", (root + "/bin:/usr/bin:/bin").c_str(), 1);
+  }
+
+  /* (3.0.20) MAKO Renderer's official releases: the per-user archive and the Arch package, with GitHub's digests */
+  auto sha = [](const std::string &f) {
+    std::string o;
+    pluginupdates::capture("sha256sum '" + f + "'", &o);
+    return o.substr(0, 64);
+  };
+  const std::string mk = root + "/mako-rel";
+  auto makoRelease = [&](const std::string &v, bool badDigest = false) {
+    const std::string st = mk + "/stage-" + v;
+    write(st + "/MAKO-Renderer-version.txt", v + "\n");
+    /* the installer: as MAKO's, into MAKO_INSTALL_PREFIX or ~/.local, only when told not to ask */
+    write(st + "/Install MAKO Renderer",
+          "#!/usr/bin/env bash\nset -eu\n[ \"${MAKO_INSTALLER_ASSUME_YES:-}\" = 1 ] && [ \"${MAKO_INSTALLER_NO_LAUNCH:-}\" = 1 ] && [ \"$1\" = --install ] || exit 9\n"
+          "p=${MAKO_INSTALL_PREFIX:-$HOME/.local}\nmkdir -p \"$p/share/mako-render\" \"$p/share/vulkan/implicit_layer.d\" \"$p/lib\"\n"
+          "printf '{\"schema_version\": 1, \"owner\": \"standalone\", \"version\": \"" + v + "\"}\\n' > \"$p/share/mako-render/active-renderer.json\"\n"
+          "echo '{\"layer\": {\"enable_environment\": {\"ENABLE_MAKO\": \"1\"}}}' > \"$p/share/vulkan/implicit_layer.d/VkLayer_MAKO_render.json\"\n"
+          "echo 'mako " + v + "' > \"$p/lib/libmako-render.so\"\n");
+    const std::string tar = mk + "/MAKO-Renderer-v" + v + "-linux.tar.xz";
+    CHECK(std::system(("tar -C '" + st + "' -cJf '" + tar + "' .").c_str()) == 0);
+    const std::string pkg = mk + "/mako-renderer-bin-" + v + "-1-x86_64.pkg.tar.zst";
+    write(pkg, "official package " + v);
+    const std::string tsum = badDigest ? std::string(64, '0') : sha(tar);
+    write(mk + "/rel-" + v + ".json",
+          "{\"tag_name\": \"render-v" + v + "\", \"assets\": [{\"name\": \"mako-renderer-bin-" + v + "-1-x86_64.pkg.tar.zst\", \"digest\": \"sha256:" + sha(pkg) +
+              "\", \"browser_download_url\": \"file://" + pkg + "\"}, {\"name\": \"MAKO-Renderer-v" + v + "-linux.tar.xz\", \"digest\": \"sha256:" + tsum +
+              "\", \"browser_download_url\": \"file://" + tar + "\"}, {\"name\": \"MAKO-Renderer-v" + v + "-flatpaks.tar.xz\", \"browser_download_url\": \"file:///x\"}]}");
+  };
+  auto makoList = [&] {   /* GitHub's list of releases: the Decky plugin's and the renderer's */
+    write(root + "/api/eugeniosegala/MAKO/releases", "[{\"tag_name\": \"plugin-v5.5.0\"}, " + read(mk + "/rel-5.5.0.json") + ", " + read(mk + "/rel-5.0.0.json") + "]");
+  };
+  makoRelease("5.0.0");
+  makoRelease("5.5.0");
+  makoList();
+  const plugins::Item *makoItem = nullptr;
+  std::vector<plugins::Item> its;
+  auto findMako = [&] {
+    its = items();
+    makoItem = nullptr;
+    for (const plugins::Item &x : its)
+      if (x.entry.id == "mako") makoItem = &x;
+    return makoItem != nullptr;
+  };
+  /* the per-user install 5.0.0, as MAKO's own installer leaves it */
+  CHECK(std::system(("cd '" + mk + "/stage-5.0.0' && HOME='" + root + "/home' MAKO_INSTALLER_ASSUME_YES=1 MAKO_INSTALLER_NO_LAUNCH=1 bash './Install MAKO Renderer' --install").c_str()) == 0);
+  const std::string makoLayer = root + "/home/.local/share/vulkan/implicit_layer.d/VkLayer_MAKO_render.json";
+  write(root + "/data/vulkan/implicit_layer.d/VkLayer_MAKO_render.json", read(makoLayer));   /* where the catalogue detects it */
+  CHECK(pluginupdates::makoFound().version == "5.0.0" && pluginupdates::makoFound().via == "mako:standalone");
+  CHECK(findMako());
+  {
+    pluginupdates::Options o = autoLook();
+    r = look(o, "mako");
+    CHECK(r.state.status == "newer" && r.state.latest == "5.5.0" && r.state.installed == "5.0.0" && !r.appliedNow);
+    CHECK(pluginupdates::toolKind(r.state) == "standalone");
+    /* a game holding the layer: it waits, then goes in */
+    const std::string held = root + "/game/libmako-render.so";
+    write(held, std::string(8192, 'x'));
+    const pid_t game = ::fork();
+    if (game == 0) {
+      const int gfd = ::open(held.c_str(), O_RDONLY);
+      void *gm = ::mmap(nullptr, 4096, PROT_READ, MAP_PRIVATE, gfd, 0);
+      (void)gm;
+      ::sleep(3);
+      ::_exit(0);
+    }
+    ::usleep(300000);
+    CHECK(!pluginupdates::processesMapping("/libmako-render").empty());
+    pluginupdates::State st = r.state;
+    const auto t0 = std::chrono::steady_clock::now();
+    pluginupdates::ToolTexts tx;
+    findMako();
+    const int rc = pluginupdates::updateTool(*makoItem, pluginupdates::sourceOf(*makoItem), "arch", tx, 0, &st);
+    ::waitpid(game, nullptr, 0);
+    CHECK(std::chrono::steady_clock::now() - t0 >= std::chrono::seconds(2));
+    CHECK(rc == 0 && st.status == "applied" && st.applied == "5.5.0" && st.appliedFrom == "5.0.0" && st.result == "ok" && st.jobPid == 0 && !st.pending);
+    CHECK(read(root + "/home/.local/lib/libmako-render.so") == "mako 5.5.0\n" && pluginupdates::makoFound().version == "5.5.0");
+    CHECK(pluginupdates::previousToolVersion("mako") == "5.0.0" && pluginupdates::previousToolKind("mako") == "standalone");
+    CHECK(!std::filesystem::exists(pluginupdates::cacheDir("mako")));
+    /* «Volver a la anterior»: 5.0.0 back from its kept official archive */
+    std::string to;
+    findMako();
+    CHECK(pluginupdates::rollbackTool(*makoItem, 0, &st, &to) == 0 && to == "5.0.0" && st.skip == "5.5.0" && st.status == "newer");
+    CHECK(read(root + "/home/.local/lib/libmako-render.so") == "mako 5.0.0\n");
+    /* a download that does not match GitHub's digest: nothing installed */
+    makoRelease("5.5.0", true);
+    makoList();
+    st = pluginupdates::readState("mako");
+    findMako();
+    CHECK(pluginupdates::updateTool(*makoItem, pluginupdates::sourceOf(*makoItem), "arch", tx, 0, &st) == 1 && st.result == "bad-checksum");
+    CHECK(read(root + "/home/.local/lib/libmako-render.so") == "mako 5.0.0\n");
+    makoRelease("5.5.0");
+    makoList();
+    /* «Aplicar solas» never runs it */
+    r = look(autoLook(), "mako");
+    CHECK(r.state.status == "newer" && !r.appliedNow && read(root + "/home/.local/lib/libmako-render.so") == "mako 5.0.0\n");
+    /* MAKO Decky's: nothing run */
+    write(root + "/home/.local/share/mako-render/active-renderer.json", "{\"owner\": \"decky\", \"version\": \"5.0.0\"}");
+    r = look(autoLook(), "mako");
+    st = r.state;
+    findMako();
+    CHECK(pluginupdates::toolKind(st) == "decky" && pluginupdates::updateTool(*makoItem, pluginupdates::sourceOf(*makoItem), "arch", tx, 0, &st) == 4 && st.result == "decky");
+  }
+  /* the official Arch package (mako-renderer-bin, foreign to the repositories): fetched, checked, `pkexec pacman -U` */
+  std::filesystem::remove_all(root + "/home/.local");
+  std::filesystem::remove_all(pluginupdates::previousDir("mako"));
+  std::filesystem::remove(pluginupdates::statePath("mako"));
+  write(root + "/share/vulkan/implicit_layer.d/VkLayer_MAKO_render.json", "{\"layer\": {\"enable_environment\": {\"ENABLE_MAKO\": \"1\"}}}");
+  write(root + "/pkg/mako", "5.0.0");
+  write(root + "/bin/pacman", "#!/bin/sh\ncase \"$1\" in\n  -Qo) echo \"$3 is owned by mako-renderer-bin $(cat " + root + "/pkg/mako)-1\" ;;\n  -Si) exit 1 ;;\n  -Qq) [ \"$3\" = mako-renderer-bin ] ;;\n"
+                               "  -U) echo \"pacman $*\" >> " + root + "/pkg/calls; sed 's/official package //' \"$3\" > " + root + "/pkg/mako ;;\n  *) exit 1 ;;\nesac\n");
+  write(root + "/bin/pkexec", "#!/bin/sh\n[ -e " + root + "/pkg/cancel ] && exit 126\necho \"pkexec $*\" >> " + root + "/pkg/calls\nexec \"$@\"\n");
+  std::filesystem::permissions(root + "/bin/pacman", std::filesystem::perms::owner_all);
+  std::filesystem::permissions(root + "/bin/pkexec", std::filesystem::perms::owner_all);
+  {
+    r = look(autoLook(), "mako");
+    CHECK(r.state.status == "newer" && r.state.via == "package:mako-renderer-bin" && r.state.pkgSource == "foreign" && pluginupdates::toolKind(r.state) == "official-pkg");
+    CHECK(read(root + "/pkg/mako") == "5.0.0");   /* «Aplicar solas» ran nothing */
+    pluginupdates::State st = r.state;
+    pluginupdates::ToolTexts tx;
+    findMako();
+    write(root + "/pkg/cancel", "");
+    CHECK(pluginupdates::updateTool(*makoItem, pluginupdates::sourceOf(*makoItem), "arch", tx, 0, &st) == 7 && st.result == "cancelled" && read(root + "/pkg/mako") == "5.0.0");
+    std::filesystem::remove(root + "/pkg/cancel");
+    CHECK(pluginupdates::updateTool(*makoItem, pluginupdates::sourceOf(*makoItem), "arch", tx, 0, &st) == 0 && st.applied == "5.5.0" && read(root + "/pkg/mako") == "5.5.0");
+    CHECK(read(root + "/pkg/calls").find("pkexec pacman -U --noconfirm " + pluginupdates::cacheDir("mako") + "/mako-renderer-bin-5.5.0-1-x86_64.pkg.tar.zst") != std::string::npos);
+    CHECK(pluginupdates::previousToolVersion("mako") == "5.0.0" && pluginupdates::previousToolKind("mako") == "official-pkg");
+    std::string to;
+    findMako();
+    CHECK(pluginupdates::rollbackTool(*makoItem, 0, &st, &to) == 0 && to == "5.0.0" && read(root + "/pkg/mako") == "5.0.0");
+  }
+  std::filesystem::remove(root + "/bin/pacman"), std::filesystem::remove(root + "/bin/pkexec");
 
   std::filesystem::remove_all(root);
   std::printf(failures ? "test_plugin_updates: %d failures\n" : "test_plugin_updates: all passed\n", failures);
