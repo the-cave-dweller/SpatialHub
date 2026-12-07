@@ -1198,7 +1198,7 @@ bool guardActive() {
   }();
   return s;
 }
-/* THE SYNTHETIC SLOW PATH, for Smoke's live test: SPATIALHUB_SMOKE_SLOW=<feature>:<ms> stops the game's present that long
+/* THE SYNTHETIC SLOW PATH, for Smoke's live test: SPATIALHUB_SMOKE_SLOW=<feature>:<ms> (or that text in the file below) stops the game's present that long
    on each frame in which that feature worked (tools/smoke_games.py --slow uses it) */
 struct SlowPath {
   int feature = -1;
@@ -1208,8 +1208,16 @@ const SlowPath &slowPath() {
   static const SlowPath s = [] {
     SlowPath r;
     const char *e = std::getenv("SPATIALHUB_SMOKE_SLOW");
-    if (!e || !*e) return r;
-    const std::string v = e;
+    std::string v = e ? e : "";
+    if (v.empty()) {   /* or the file /tmp/odysseyvk-capa-<uid>/smoke-slow, read once when the game starts: no launch options touched */
+      if (FILE *f = std::fopen((carpeta() + "/smoke-slow").c_str(), "re")) {
+        char buf[64] = {};
+        if (std::fgets(buf, sizeof buf, f)) v = buf;
+        std::fclose(f);
+        while (!v.empty() && (v.back() == '\n' || v.back() == ' ')) v.pop_back();
+      }
+    }
+    if (v.empty()) return r;
     const size_t c = v.find(':');
     r.feature = fguard::featureOf(v.substr(0, c));
     r.ms = c == std::string::npos ? 50 : std::atoi(v.c_str() + c + 1);

@@ -82,8 +82,9 @@ launcher buttons, never edits Steam's launch options, and holds
 Smoke's decisions (Smoke is the layer's crash monitor) are kept in `~/.config/spatialhub/smoke`;
 `spatialhub smoke list` shows them, `spatialhub smoke on APPID [FEATURE]` hands a feature back
 and `spatialhub smoke keep APPID [FEATURE]` keeps it whole in that game. Its unit test is
-`tools/test_feature_guard.cpp`; `SPATIALHUB_SMOKE_SLOW=depth-copy:20` in a game's launch options
-adds a synthetic slow path to watch it act live.
+`tools/test_feature_guard.cpp`. To watch it act live, `SPATIALHUB_SMOKE_SLOW=depth-copy:20` in a
+game's launch options, or the same text in `/tmp/odysseyvk-capa-$UID/smoke-slow` before the game
+starts (delete it afterwards), adds a synthetic 20 ms to each frame in which the depth is copied.
 
 ## Prebuilt packages
 
