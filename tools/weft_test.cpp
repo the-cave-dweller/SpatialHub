@@ -57,6 +57,11 @@
          (2.7.21) no card: the source's pace over its distinct frames and the beat each batch starts on (fgpacing::Cadence),
          for videos seen through a capture of 30 to 120 buffers a second, games, dropped frames and changes of rate, against
          2.7.5's median: the pace estimated, how evenly the pictures move, and how soon a new rate is followed
+     weft_test adaptive [TRACE]
+         (3.0.12) no card: the adaptive target (fgpacing::Adaptive) over synthetic traces (a game varying from 40 to 90, hitches,
+         menu pauses, fast-present bursts, 24/25/60 fps videos, and a closed loop where x3 costs the game frames) on 165 and
+         75 Hz, FIFO, just in time and Mailbox, against fixed multipliers and «Refresco»; then each idea on its own. TRACE: a
+         file of arrival moments (seconds, one a line) replayed instead
      weft_test mailbox
          (2.7.21) no card: the pictures presented a second in Mailbox (fgpacing::mailboxMay), real frames x N past the
          refresh, against 2.7.5's one per refresh
@@ -1651,6 +1656,27 @@ int route() {
   expect("ShaderBeam: never capped, it keeps its places", !r.capped && !r.fill);
   low.beam = false, low.game.target = 2, r = route(low);
   expect("half the refresh chosen: its own filling, not the cap", r.fill && r.every == 2 && !r.capped);
+  /* (3.0.12) the adaptive target: batches whose count Adaptive picks, never capped or filled except on a CRT */
+  RouteInput ad;
+  ad.overGame = true, ad.game.weft = true, ad.game.on = true, ad.game.multiplier = 4, ad.game.target = 3, ad.hz = 165.0, ad.realFps = 72.0;
+  r = route(ad);
+  expect("adaptive x4 at 72 on 165 Hz, FIFO: batches, adaptive, not capped", r.adaptive && !r.fill && !r.capped && r.multiplier == 4 && r.present == 0);
+  ad.game.mailbox = true, r = route(ad);
+  expect("adaptive in Mailbox: Mailbox, adaptive", r.adaptive && r.present == 1 && !r.fill);
+  ad.game.mailbox = false, ad.game.justInTime = true, r = route(ad);
+  expect("adaptive just in time", r.adaptive && r.present == 2 && !r.fill);
+  ad.crt = true, r = route(ad);
+  expect("adaptive on a CRT: filled to its refresh, as every target", r.fill && !r.adaptive);
+  ad.crt = false, ad.beam = true, r = route(ad);
+  expect("adaptive with ShaderBeam: its places, not adaptive", !r.adaptive && !r.fill);
+  ad.beam = false, ad.game.on = false, r = route(ad);
+  expect("adaptive with Weft off: nothing", !r.adaptive && r.multiplier == 0);
+  RouteInput adv;
+  adv.notGame = true, adv.video.on = true, adv.video.weft = true, adv.video.multiplier = 6, adv.video.target = 3;
+  r = route(adv);
+  expect("adaptive over a video", r.adaptive && r.multiplier == 6 && !r.fill);
+  adv.video.weft = false, r = route(adv);
+  expect("adaptive asked of MAKO FG's host: not adaptive (Weft only)", !r.adaptive);
   RouteInput makoVideo;
   makoVideo.notGame = true, makoVideo.video.on = true, makoVideo.video.multiplier = 4, makoVideo.realFps = 60.0, makoVideo.hz = 165.0;
   r = route(makoVideo);
@@ -2406,6 +2432,384 @@ int mailbox() {
   return bad ? 1 : 0;
 }
 
+/* ---- (3.0.12) the adaptive target, with no card (fgpacing::Adaptive): synthetic traces replayed against a screen ----
+   A trace is the moments the source's distinct frames reach the viewer. The loop takes them as the viewer does (at its turn,
+   the newest one; those in between are never shown), asks the way being measured for the batch's count, plans it with
+   fgpacing::plan on Cadence's interval (a game's, smooth off, as FgVideo) and draws by the clock like pace() (FIFO once per
+   refresh, just in time the same turns late in the refresh, Mailbox each slot when it comes due, mailboxMay). «Refresco» is
+   fgpacing::Filler driven once per refresh. Each picture is known by its moment in the source: a generated frame i of a batch
+   of n between the real frames at a and b is a + (i + 1) / (n + 1) * (b - a). Measured per way: pictures a second, judder
+   and mean delay (as pace()), the generated share of the pictures shown, the multiplier's switches, and the frames generated
+   across a hitch (an interval over 2.5 times the trace's own) and across a discontinuity (0.25 s or more). */
+namespace adaptivetest {
+enum class Way { Fixed, Fill, Adaptive };
+struct Trace {
+  const char *name;
+  std::vector<double> at;   /* distinct frames' arrivals */
+  double nominal = 0.0;     /* the trace's typical interval (its median) */
+};
+struct Run {
+  double pictures = 0.0, judder = 0.0, lag = 0.0, share = 0.0, realShown = 0.0;
+  long switches = 0, acrossHitch = 0, acrossPause = 0, inWarmup = 0, overCeiling = 0, backwards = 0, presented = 0, planned = 0;
+  std::vector<int> decisions;
+};
+static uint32_t lcg(uint32_t &s) { return s = s * 1664525u + 1013904223u; }
+static double unit(uint32_t &s) { return (double)(lcg(s) >> 8) / 16777216.0; }
+static double median(std::vector<double> v) {
+  if (v.empty()) return 0.0;
+  std::sort(v.begin(), v.end());
+  return v[v.size() / 2];
+}
+static Trace make(const char *name, double seconds, uint32_t seed, double (*rate)(double), const std::vector<std::pair<double, double>> &gaps,
+                  double burstEvery = 0.0) {
+  Trace t{name, {}, 0.0};
+  uint32_t s = seed;
+  double at = 0.05, nextBurst = burstEvery;
+  size_t g = 0;
+  std::vector<double> iv;
+  while (at < seconds) {
+    t.at.push_back(at + 0.0012 * unit(s));
+    double dt = 1.0 / rate(at);
+    if (g < gaps.size() && at >= gaps[g].first) dt = gaps[g].second, g++;
+    if (burstEvery > 0.0 && at >= nextBurst) {   /* a stall of 60 ms and the three frames it held, 1 ms apart */
+      nextBurst += burstEvery;
+      at += 0.060;
+      for (int k = 0; k < 3; k++) t.at.push_back(at + 0.001 * k);
+      at += 0.003 + dt;
+      continue;
+    }
+    iv.push_back(dt);
+    at += dt;
+  }
+  std::sort(t.at.begin(), t.at.end());
+  t.nominal = median(iv);
+  return t;
+}
+
+/* one way over a trace on a screen. `loadBase` > 0: a closed loop instead of the trace, where the source makes loadBase frames
+   a second while at most x2 is generated and loadBase * (1 - loadDrop) above it (the generation costs the game's card) */
+static Run run(const Trace &trace, Way way, fgpacing::Present present, bool jit, double hz, int ceiling, int fixedMult, double seconds,
+               double loadBase = 0.0, double loadDrop = 0.0) {
+  Run r;
+  const double refresh = 1.0 / hz;
+  fgpacing::Adaptive policy;
+  policy.configure(hz, ceiling, present, hz);
+  fgpacing::Cadence cadence;
+  cadence.smooth = false;
+  fgpacing::Filler filler;
+  std::vector<double> arrivals = trace.at;
+  size_t next = 0;
+  double source = 1.0, before = -1.0, lastDraw = -1.0, turn = 0.0, drawnAt = -1.0, interval = trace.nominal > 0.0 ? trace.nominal : 1.0 / 60.0;
+  double prevTaken = -1.0, lastFrom = -1.0, lastTo = -1.0;
+  long steps = 0, lags = 0, shownGen = 0, shown = 0, framesSince = 0;
+  bool drawnGen = false;
+  std::vector<fgpacing::Slot> plan;
+  int batchCount = 0;
+  long reals = 0;
+  std::vector<double> takenAt;   /* the filler's place → moment */
+  const bool closed = loadBase > 0.0;
+  double closedNext = 0.05;
+  auto nextArrival = [&](double now) -> bool {
+    if (closed) {
+      if (closedNext > now) return false;
+      return true;
+    }
+    return next < arrivals.size() && arrivals[next] <= now;
+  };
+  for (long tick = 1; (double)tick * refresh < seconds; tick++) {
+    const double vblank = (double)tick * refresh;
+    while (turn < vblank) {
+      const double now = turn;
+      /* the newest frame that arrived by this turn */
+      double got = -1.0;
+      while (nextArrival(now)) {
+        if (closed) {
+          got = closedNext;
+          const int m = way == Way::Adaptive ? policy.multiplier() : fixedMult;
+          closedNext += 1.0 / (loadBase * (m > 2 ? 1.0 - loadDrop : 1.0));
+        } else {
+          got = arrivals[next++];
+        }
+      }
+      bool fresh = false;
+      if (got >= 0.0) {
+        fresh = true, reals++;
+        const double from = prevTaken;
+        prevTaken = got;
+        takenAt.push_back(got);
+        if (way == Way::Fill) {
+          filler.arrived(now);
+        } else {
+          cadence.taken(now);
+          interval = cadence.interval(interval);
+          int count = 0;
+          if (way == Way::Fixed) count = from >= 0.0 ? fixedMult - 1 : 0;
+          else {
+            count = policy.taken(now);
+            static const char *log = std::getenv("WEFT_ADAPTIVE_LOG");
+            if (log && std::strcmp(log, trace.name) == 0)
+              std::printf("  %.3f %s %d · x%d at %.1f · %s\n", now, present == fgpacing::Present::Mailbox ? "mailbox" : jit ? "jit" : "fifo", count,
+                          policy.multiplier(), policy.nativeRate(), policy.why());
+          }
+          r.decisions.push_back(count);
+          if (count > ceiling - 1 && way == Way::Adaptive) r.overCeiling++;
+          const double gap = from >= 0.0 ? got - from : 1e9;
+          framesSince = gap >= 0.25 ? 0 : framesSince + 1;
+          if (count > 0 && gap >= 0.25) r.acrossPause += count;
+          else if (count > 0 && gap > 2.5 * trace.nominal) r.acrossHitch += count;
+          if (count > 0 && framesSince < 3 && way == Way::Adaptive) r.inWarmup++;
+          if (from < 0.0) count = 0;
+          batchCount = count, lastFrom = from, lastTo = got;
+          plan = count > 0 ? fgpacing::plan(now, interval, count) : std::vector<fgpacing::Slot>{{now, -1, false}};
+          r.planned += count + 1;
+        }
+      }
+      /* what this turn draws */
+      double drawn = drawnAt;
+      bool gen = drawnGen, drew = false;
+      if (way == Way::Fill) {
+        if (filler.fills(hz)) {
+          const fgpacing::Filler::Turn t = filler.turn(now, hz, 1);
+          if (t.fresh) {
+            const long k = (long)std::floor(t.place);
+            const double f = t.place - (double)k;
+            if (k >= 0 && (size_t)(k + 1) < takenAt.size()) drawn = takenAt[(size_t)k] + f * (takenAt[(size_t)k + 1] - takenAt[(size_t)k]);
+            else if (k >= 0 && (size_t)k < takenAt.size()) drawn = takenAt[(size_t)k];
+            gen = t.kind == fgpacing::Filler::Between, drew = true;
+          }
+        } else if (fresh) {
+          drawn = got, gen = false, drew = true;
+        }
+      } else if (!plan.empty()) {
+        const bool mailbox = present == fgpacing::Present::Mailbox;
+        const size_t at = fgpacing::slotAt(plan, fgpacing::lookAt(mailbox ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo, now, hz, true));
+        const fgpacing::Slot &slot = plan[at];
+        const double moment = slot.frame < 0 || lastFrom < 0.0 ? lastTo : lastFrom + (double)(slot.frame + 1) / (double)(batchCount + 1) * (lastTo - lastFrom);
+        const bool newSlot = moment != drawnAt;
+        if (!mailbox || fgpacing::mailboxMay(now, lastDraw, hz, newSlot)) {
+          drawn = moment, gen = slot.frame >= 0, drew = true;
+          if (mailbox && newSlot) r.presented++;
+        }
+      }
+      if (drew) {
+        if (drawn < drawnAt - 1e-9) r.backwards++;
+        drawnAt = drawn, drawnGen = gen, lastDraw = now;
+      }
+      /* the next turn: FIFO at the refresh (just in time, late in it), Mailbox at the next slot due or a short nap */
+      if (present == fgpacing::Present::Mailbox && way != Way::Fill) {
+        const double due = fgpacing::nextDue(plan, now);
+        turn = std::max(now + 0.0004, std::min(due > now ? due : now + 0.002, now + 0.002));
+      } else {
+        turn = vblank + (jit ? refresh - 0.0025 : 1e-6);
+      }
+    }
+    if (drawnAt < 0.0) continue;
+    /* a pause of the source (a menu, a focus change) is not judder nor delay: what is judged is the motion around it */
+    /* nor the jump of a hitch itself (a step of more than 2.5 of the source's intervals, generated across or not): it is the game's */
+    const bool judged = vblank > 1.0 && before >= 0.0 && vblank - prevTaken < 0.25 && drawnAt - before < std::min(0.25, 2.5 * trace.nominal);
+    if (drawnAt != before) {
+      shown++, shownGen += drawnGen ? 1 : 0;
+      if (judged) {
+        const double off = (drawnAt - before - refresh) / refresh;
+        r.judder += off * off, steps++;
+      }
+    } else if (judged) {
+      r.judder += 1.0, steps++;   /* a refresh repeated: the picture stood still for it */
+    }
+    before = drawnAt;
+    if (judged) r.lag += vblank - drawnAt, lags++;
+  }
+  (void)source;
+  r.pictures = (double)shown / seconds;
+  r.realShown = (double)reals / seconds;
+  r.judder = steps ? std::sqrt(r.judder / (double)steps) : 0.0;
+  r.lag = lags ? r.lag / (double)lags : 0.0;
+  r.share = shown ? (double)shownGen / (double)shown : 0.0;
+  r.switches = way == Way::Adaptive ? policy.switches : 0;
+  if (present == fgpacing::Present::Mailbox && way != Way::Fill) r.pictures = (double)r.presented / seconds;
+  return r;
+}
+
+static double varying(double t) { return 65.0 + 25.0 * std::sin(t * 2.0 * 3.14159265 / 8.0); }   /* 40 to 90 over 8 s */
+static double sixty(double) { return 60.0; }
+static double fiftyFive(double) { return 55.0; }
+static double fifty(double) { return 50.0; }
+static double video24(double) { return 24.0; }
+static double video25(double) { return 25.0; }
+static double fortyTwo(double) { return 42.0; }
+static double eightyTwo(double) { return 82.5; }
+
+/* a file of arrival moments, one a line (seconds) */
+static bool load(const char *path, Trace &t) {
+  std::ifstream f(path);
+  double v;
+  std::vector<double> iv;
+  while (f >> v) {
+    if (!t.at.empty()) iv.push_back(v - t.at.back());
+    t.at.push_back(v);
+  }
+  t.nominal = median(iv);
+  return t.at.size() > 2;
+}
+}  // namespace adaptivetest
+
+int adaptive(const char *traceFile) {
+  using namespace adaptivetest;
+  const double seconds = 20.0;
+  std::vector<Trace> traces;
+  if (traceFile) {
+    Trace t{traceFile, {}, 0.0};
+    if (!load(traceFile, t)) die(std::string("no trace in ") + traceFile);
+    traces.push_back(t);
+  } else {
+    traces.push_back(make("game 40-90 varying", seconds, 11, varying, {}));
+    traces.push_back(make("game 60, hitches 100-200 ms", seconds, 12, sixty, {{2.5, 0.10}, {5.0, 0.15}, {7.5, 0.20}, {10.0, 0.12}, {12.5, 0.18}, {15.0, 0.10}}));
+    traces.push_back(make("game 55, menu pauses 0.5-3 s", seconds, 13, fiftyFive, {{3.0, 0.5}, {8.0, 1.0}, {13.0, 3.0}}));
+    traces.push_back(make("game 50, fast-present bursts", seconds, 14, fifty, {}, 1.7));
+    traces.push_back(make("game 42 steady", seconds, 15, fortyTwo, {}));
+    traces.push_back(make("game 82.5 (half of 165)", seconds, 16, eightyTwo, {}));
+    traces.push_back(make("video 24", seconds, 17, video24, {}));
+    traces.push_back(make("video 25", seconds, 18, video25, {}));
+    traces.push_back(make("video 60", seconds, 19, sixty, {}));
+  }
+  bool bad = false;
+  std::printf("trace                        | screen  | way           | before/after       | pictures/s | real/s | judder | delay ms | generated | switches | across hitch | across pause\n");
+  for (const Trace &t : traces)
+    for (const double hz : {165.0, 75.0})
+      for (int pw = 0; pw < 3; pw++) {
+        const fgpacing::Present present = pw == 2 ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo;
+        const bool jit = pw == 1;
+        const char *wayName = pw == 0 ? "FIFO" : pw == 1 ? "just in time" : "Mailbox";
+        const int ceiling = 4;
+        struct Row {
+          const char *label;
+          Run r;
+        };
+        std::vector<Row> rows;
+        rows.push_back({"fixed x2", run(t, Way::Fixed, present, jit, hz, ceiling, 2, seconds)});
+        rows.push_back({"fixed x4", run(t, Way::Fixed, present, jit, hz, ceiling, 4, seconds)});
+        if (pw != 2) rows.push_back({"Refresco (fill)", run(t, Way::Fill, present, jit, hz, ceiling, 2, seconds)});
+        const Run a = run(t, Way::Adaptive, present, jit, hz, ceiling, 0, seconds);
+        const Run b = run(t, Way::Adaptive, present, jit, hz, ceiling, 0, seconds);
+        rows.push_back({"ADAPTIVE x4", a});
+        std::string why;
+        if (a.decisions != b.decisions) why += " not deterministic;";
+        if (a.backwards) why += " went back;";
+        if (a.overCeiling) why += " over the ceiling;";
+        if (a.inWarmup) why += " generated in warm-up;";
+        if (a.acrossPause) why += " generated across a pause;";
+        if (present == fgpacing::Present::Mailbox && a.presented < (long)(0.97 * (double)a.planned)) why += " Mailbox not real x N;";
+        for (const Row &row : rows)
+          std::printf("%-28s | %3.0f Hz  | %-13s | %-18s | %10.1f | %6.1f | %6.2f | %8.1f | %8.0f %% | %8ld | %12ld | %12ld%s\n", t.name, hz, wayName, row.label,
+                      row.r.pictures, row.r.realShown, row.r.judder, row.r.lag * 1000.0, row.r.share * 100.0, row.r.switches, row.r.acrossHitch, row.r.acrossPause,
+                      &row == &rows.back() && !why.empty() ? ("  FAILED:" + why).c_str() : "");
+        bad = bad || !why.empty();
+      }
+  if (!traceFile) {
+    /* the load probe: x3 costs the game's card so much that it drops from 70 to 60 real frames (14 %). Mailbox on 165 Hz asks
+       for x3 at 70 (210 pictures); taking it would leave 60 real frames. Adaptive must try it, see the drop and go back to x2 */
+    Trace none{"closed loop: 70 real, 60 above x2", {}, 1.0 / 70.0};
+    const Run fixed3 = run(none, Way::Fixed, fgpacing::Present::Mailbox, false, 165.0, 4, 3, seconds, 70.0, 0.14);
+    const Run fixed2 = run(none, Way::Fixed, fgpacing::Present::Mailbox, false, 165.0, 4, 2, seconds, 70.0, 0.14);
+    const Run a =run(none, Way::Adaptive, fgpacing::Present::Mailbox, false, 165.0, 4, 0, seconds, 70.0, 0.14);
+    std::printf("\nload probe (Mailbox, 165 Hz, x3 drops the source 70 -> 60)  | pictures/s | real/s | generated | switches\n");
+    std::printf("  fixed x2                                                  | %10.1f | %6.1f | %8.0f %% | %ld\n", fixed2.pictures, fixed2.realShown, fixed2.share * 100.0, fixed2.switches);
+    std::printf("  fixed x3                                                  | %10.1f | %6.1f | %8.0f %% | %ld\n", fixed3.pictures, fixed3.realShown, fixed3.share * 100.0, fixed3.switches);
+    std::printf("  ADAPTIVE x4                                               | %10.1f | %6.1f | %8.0f %% | %ld\n", a.pictures, a.realShown, a.share * 100.0, a.switches);
+    /* the policy alone, on the same loop, to count its rejected probes */
+    fgpacing::Adaptive p;
+    p.configure(165.0, 4, fgpacing::Present::Mailbox, 165.0);
+    double at = 0.05;
+    while (at < seconds) {
+      p.taken(at);
+      at += 1.0 / (70.0 * (p.multiplier() > 2 ? 0.86 : 1.0));
+    }
+    const bool probeOk = p.rejectedProbes >= 1 && a.realShown > 66.0 && p.rejectedProbes <= (long)(seconds / fgpacing::Adaptive::kCooldown) + 1;
+    std::printf("  probes rejected: %ld (cool-down %.0f s), real frames kept at %.1f a second: %s\n", p.rejectedProbes, fgpacing::Adaptive::kCooldown, a.realShown,
+                probeOk ? "ok" : "FAILED");
+    bad = bad || !probeOk;
+    /* single decisions, each idea on its own */
+    int fails = 0;
+    const auto expect = [&](const char *what, bool ok) {
+      if (!ok) fails++;
+      std::printf("%s  %s\n", ok ? "ok   " : "FAIL ", what);
+    };
+    std::printf("\n");
+    {
+      fgpacing::Adaptive q;
+      q.configure(165.0, 4, fgpacing::Present::Mailbox, 165.0);
+      const int a0 = q.taken(0.0), a1 = q.taken(1.0 / 40), a2 = q.taken(2.0 / 40);
+      expect("three-frame warm-up: the first three real frames generate nothing", a0 == 0 && a1 == 0 && a2 == 0 && q.warmups == 1);
+      int last = 0;
+      std::vector<int> ramp;
+      for (int i = 3; i < 80; i++) {
+        const int n = q.taken((double)i / 40.0);
+        if (ramp.empty() || n != ramp.back()) ramp.push_back(n);
+        last = n;
+      }
+      bool oneStep = true;
+      for (size_t i = 1; i < ramp.size(); i++) oneStep = oneStep && ramp[i] == ramp[i - 1] + 1;
+      expect("40 real in Mailbox to 165: ramps one step at a time up to x4 (165 / 40 = 4.1, the ceiling)", last == 3 && oneStep && q.multiplier() == 4);
+      const int before = q.multiplier();
+      const int h = q.taken(80.0 / 40.0 + 0.15);   /* a hitch of 150 ms */
+      const int after = q.taken(80.0 / 40.0 + 0.15 + 1.0 / 40);
+      expect("short hitch: the frame after it real, the multiplier kept and resumed", h == 0 && q.multiplier() == before && after == before - 1 && q.hitches == 1);
+      const double t0 = 2.5;
+      const int p0 = q.taken(t0 + 1.0), p1 = q.taken(t0 + 1.0 + 1.0 / 40), p2 = q.taken(t0 + 1.0 + 2.0 / 40), p3 = q.taken(t0 + 1.0 + 3.0 / 40);
+      expect("a 1 s menu: warm-up again, then conservative (from real frames, not straight back to x4)", p0 == 0 && p1 == 0 && p2 == 0 && p3 == 0 && q.warmups == 2 && q.multiplier() == 1);
+    }
+    {
+      fgpacing::Adaptive q;
+      q.configure(165.0, 4, fgpacing::Present::Fifo, 165.0);
+      for (int i = 0; i < 60; i++) q.taken((double)i / 170.0);
+      expect("native already over the target: real frames only", q.multiplier() == 1 && q.taken(60.0 / 170.0) == 0);
+      fgpacing::Adaptive s;
+      s.configure(165.0, 4, fgpacing::Present::Fifo, 165.0);
+      for (int i = 0; i < 80; i++) s.taken((double)i / 55.5);
+      expect("smooth cadence: 55.5 on 165 Hz FIFO is x3 (165 / 55.5 = 2.97, near a whole number)", s.multiplier() == 3);
+      fgpacing::Adaptive u;
+      u.configure(165.0, 4, fgpacing::Present::Fifo, 165.0);
+      for (int i = 0; i < 80; i++) u.taken((double)i / 64.0);
+      expect("64 on 165 Hz FIFO (2.58, no whole number near): x3, so that no refresh repeats a picture", u.multiplier() == 3);
+      fgpacing::Adaptive m;
+      m.configure(165.0, 4, fgpacing::Present::Mailbox, 165.0);
+      for (int i = 0; i < 80; i++) m.taken((double)i / 64.0);
+      expect("64 on 165 Hz Mailbox: x3, the least that reaches the target", m.multiplier() == 3);
+    }
+    {
+      fgpacing::Adaptive q;
+      q.configure(165.0, 4, fgpacing::Present::Fifo, 165.0);
+      double at = 0.0;
+      for (int i = 0; i < 60; i++) q.taken(at), at += 1.0 / 50.0;
+      const double rate = q.nativeRate();
+      const int b0 = q.taken(at - 1.0 / 50.0 + 0.001), b1 = q.taken(at - 1.0 / 50.0 + 0.002);
+      expect("fast-present burst: shown real and kept out of the rate", b0 == 0 && b1 == 0 && q.bursts == 2 && std::fabs(q.nativeRate() - rate) < 1e-9);
+      fgpacing::Adaptive c;
+      c.configure(165.0, 4, fgpacing::Present::Fifo, 165.0);
+      at = 0.0;
+      for (int i = 0; i < 40; i++) c.taken(at), at += 1.0 / 90.0;
+      for (int i = 0; i < 40; i++) c.taken(at), at += 1.0 / 30.0;
+      expect("a real change of rate (90 to 30) is relearnt, not taken as hitches forever", c.hitches < fgpacing::Adaptive::kRelearn && std::fabs(c.nativeRate() - 30.0) < 1.0);
+      fgpacing::Adaptive v;
+      v.configure(165.0, 4, fgpacing::Present::Fifo, 165.0);
+      int flips = 0, prev = -1;
+      at = 0.0;
+      uint32_t s = 5;
+      for (int i = 0; i < 400; i++) {
+        const int n = v.taken(at);
+        if (i > 20 && n != prev) flips++;
+        prev = n;
+        at += 1.0 / (54.0 + 3.0 * unit(s));   /* 54 to 57: on the edge of x3's smooth band */
+      }
+      expect("a source on an edge does not flip every frame (validation)", flips <= 6);
+    }
+    std::printf("adaptive decisions: %s\n", fails ? "FAILED" : "ok");
+    bad = bad || fails;
+  }
+  std::printf("adaptive: %s\n", bad ? "FAILED" : "ok");
+  return bad ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
   const std::string mode = argc > 1 ? argv[1] : "";
   if (mode == "pacing") return pacing();
@@ -2413,18 +2817,20 @@ int main(int argc, char **argv) {
   if (mode == "mailbox") return mailbox();
   if (mode == "launch") return launch();
   if (mode == "route") return route();
+  if (mode == "adaptive") return adaptive(argc > 2 ? argv[2] : nullptr);
   if (mode == "profile") {
     weftprofile::Game g;
     g.selected = true, g.on = false, g.multiplier = 3, g.justInTime = true, g.target = 2;
     bool ok = weftprofile::store("Game-Win64-Shipping.exe", g) && weftprofile::store("Other.exe", weftprofile::Game{});
     const weftprofile::Game back = weftprofile::of("Game-Win64-Shipping.exe");
     ok = ok && back.selected && !back.on && back.multiplier == 3 && back.justInTime && !back.mailbox && back.target == 2;
-    /* MAKO stays out of a game whose model is Weft, on or off; it does not of one that went back to MAKO's. (2.7.5) A game never
-       seen gets Weft in x0, unless MAKO already generates in it; a written line rules over MAKO's profile */
+    /* MAKO stays out of a game whose model is Weft, on or off; it does not of one that went back to MAKO's (a line saying
+       `other`). (3.0.12) A game never seen gets Weft in x0, whatever MAKO's profile says; the adaptive target is kept */
     const weftprofile::Game unseen = weftprofile::of("Unseen.exe");
     ok = ok && weftprofile::makoStaysOut("Game-Win64-Shipping.exe") && !weftprofile::makoStaysOut("Other.exe") && weftprofile::makoStaysOut("Unseen.exe") &&
-         weftprofile::makoStaysOut("") && unseen.selected && !unseen.on && !unseen.stored && back.stored && !weftprofile::makoStaysOut("Unseen.exe", true) &&
-         weftprofile::makoStaysOut("Game-Win64-Shipping.exe", true);
+         weftprofile::makoStaysOut("") && unseen.selected && !unseen.on && !unseen.stored && back.stored && weftprofile::rules(unseen);
+    g.target = 3;
+    ok = ok && weftprofile::store("Game-Win64-Shipping.exe", g) && weftprofile::of("Game-Win64-Shipping.exe").target == 3;
     g.selected = false, g.on = true;
     ok = ok && weftprofile::store("Game-Win64-Shipping.exe", g) && !weftprofile::makoStaysOut("Game-Win64-Shipping.exe") &&
          weftprofile::of("Game-Win64-Shipping.exe").multiplier == 3;
