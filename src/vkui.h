@@ -1206,6 +1206,7 @@ private:
   Rect settingsIcons_[16];                        /* (3.0.30) each section's icon (settingssections::Section) in the atlas */
   std::vector<Rect> panelPages_;                  /* (2.2) State::pageButtons', where they are (out of sight: w 0) */
   bool stripLeft_ = false;                       /* (v1.77) the strip, on the left */
+  float chipsLeft_ = -1.0f;   /* (3.0.56) where the title bar's options start (points): the pill's keys hint stays away from them */
   bool lettersOwn_ = true;                       /* (3.0.56) the strip pressed is this list's, not that of Juegos' half */
   bool onCoverButton(float x, float y) const;   /* (v1.77) over a cover's gear, what comes out of it or its 2D | 3D switch */
   bool edgeHold_ = false;                       /* (v1.77) the mouse went to one of those: Juegos' list does not run away from it */

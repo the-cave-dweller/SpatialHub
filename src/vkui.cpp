@@ -4030,7 +4030,10 @@ void Hud::begin(int w, int h, float altoLogico) {
     /* (v1.16) with the moment's notice hanging below the pill («vídeo normal» on clicking its button), the help goes below
        it and not on top (Rodolfo, with a photo of the two overlapping: «correct this overlap») */
     const float bajoAviso = !info_.empty() && st_.overlayOn ? 30.0f : 0.0f;
-    if (compacta && pillPanel_.inside(mx_, my_) && !st_.menuNormal && !st_.menuRendimiento &&
+    /* (3.0.56) not over the panel's title bar options, nor with their menu open: their own name and help go there */
+    const bool onChips = st_.panel && st_.marco && chipsLeft_ >= 0.0f &&
+                         (st_.teselaMenu >= 0 || (mx_ >= chipsLeft_ - 8.0f && my_ <= panelCerrar_.y + panelCerrar_.h + 8.0f));
+    if (compacta && pillPanel_.inside(mx_, my_) && !st_.menuNormal && !st_.menuRendimiento && !onChips &&
         !(pillModo_.w > 0.0f && pillModo_.inside(mx_, my_)) && !btnOem_.inside(mx_, my_)) {
       const std::vector<std::string> lineas = {teclas};
       const float wT = textWidth(teclas, 12.5f) + 24.0f;
@@ -5433,26 +5436,52 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (3.0.56) the options, in the title bar beside the cross: only their icon, which says whether each is on (in the accent, or amber),
        and with the mouse on one, or the controller's ring, or its menu open, it opens smoothly to show its name and the arrow of its menu,
        pushing the others to the left. Rodolfo: «ponerlos compactables en la barra de título cerca del de cierre; que se vea el icono y el
-       texto aparezca con el mouse». No longer dragged to another order: they are small and the bar has no room to drop them */
-    st_.movingTile = -1;
+       texto aparezca con el mouse». Dragged sideways among the others, one goes to another place, as in the old row */
+    if (st_.movingTile >= nO) st_.movingTile = -1;
     {
       const float chipH = 32.0f * s, chipY = panelCerrar_.y, iconBox = 34.0f * s, gap = 4.0f * s;
-      float right = panelCerrar_.x - 10.0f * s;
-      for (int k = nO; k-- > 0;) {
+      const int held = st_.movingTile, falls = held >= 0 ? tileSlot() : -1;
+      /* each one's width (its name opening), then the order (the one in the hand where it would fall), then where each goes from the cross */
+      std::vector<float> widths((size_t)nO, iconBox), opens((size_t)nO, 0.0f);
+      std::vector<bool> hovs((size_t)nO, false), pads((size_t)nO, false);
+      for (int k = 0; k < nO; k++) {
         const Hud::State::Tesela &te = st_.teselas[(size_t)k];
-        const bool esVersion = te.id == "buscar_actualizacion", nueva = esVersion && !st_.actualizacion.empty();
-        const bool padOn = st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelTesela && (st_.padSub == k || st_.padSub == 1000 + k);
-        const float wFlecha = te.menu ? 24.0f * s : 0.0f;
+        const bool nueva = te.id == "buscar_actualizacion" && !st_.actualizacion.empty();
+        pads[(size_t)k] = st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelTesela && (st_.padSub == k || st_.padSub == 1000 + k);
         fuente_ = hayBarlow_ ? 1 : 0;
-        const float wName = textWidth(te.titulo, 13.0f * s) + 12.0f * s;
+        const float wName = textWidth(te.titulo, 13.0f * s) + 12.0f * s, wFlecha = te.menu ? 24.0f * s : 0.0f;
         /* last frame's box says whether the mouse is on it: it opens while the mouse stays on what it shows */
         const Rect before = chipsBefore.size() > (size_t)k ? chipsBefore[(size_t)k] : fuera;
-        const bool hov = !te.id.empty() && !te.apagada && before.w > 0.0f && before.inside(mx_, my_);
-        const float open = anima(clv(109, clvTexto(te.id)), hov || padOn || nueva || st_.teselaMenu == k ? 1.0f : 0.0f, 0.060f);
-        const float w = iconBox + open * (wName + wFlecha);
-        const Rect t{right - w, chipY, w, chipH};
-        right = t.x - gap;
-        panelTeselas_[(size_t)k] = t;
+        hovs[(size_t)k] = held < 0 && !te.id.empty() && !te.apagada && before.w > 0.0f && before.inside(mx_, my_);
+        opens[(size_t)k] = anima(clv(109, clvTexto(te.id)), (hovs[(size_t)k] || pads[(size_t)k] || nueva || st_.teselaMenu == k) && held != k ? 1.0f : 0.0f, 0.060f);
+        widths[(size_t)k] = iconBox + opens[(size_t)k] * (wName + wFlecha);
+      }
+      std::vector<int> order;
+      for (int k = 0; k < nO; k++)
+        if (k != held) order.push_back(k);
+      if (held >= 0) order.insert(order.begin() + std::clamp(falls, 0, (int)order.size()), held);
+      std::vector<Rect> places((size_t)nO, fuera);
+      float right = panelCerrar_.x - 10.0f * s;
+      for (size_t j = order.size(); j-- > 0;) {
+        const int k = order[j];
+        const float x = anima(clv(104, clvTexto(st_.teselas[(size_t)k].id)), right - widths[(size_t)k], held == k ? 0.001f : still, 240.0f * s);
+        places[(size_t)k] = {x, chipY, widths[(size_t)k], chipH};
+        right -= widths[(size_t)k] + gap;
+      }
+      chipsLeft_ = right + gap;
+      std::vector<int> drawOrder;
+      for (int k = nO; k-- > 0;)
+        if (k != held) drawOrder.push_back(k);
+      if (held >= 0) drawOrder.push_back(held);   /* the one in the hand, on top, under the mouse */
+      for (const int k : drawOrder) {
+        const Hud::State::Tesela &te = st_.teselas[(size_t)k];
+        const bool esVersion = te.id == "buscar_actualizacion", nueva = esVersion && !st_.actualizacion.empty();
+        const bool padOn = pads[(size_t)k], hov = hovs[(size_t)k] || held == k;
+        const float wFlecha = te.menu ? 24.0f * s : 0.0f, open = opens[(size_t)k];
+        Rect t = places[(size_t)k];
+        if (held == k) t.x = std::clamp(mx_ - movingGrab_, chipsLeft_, panelCerrar_.x - 10.0f * s - t.w);
+        if (held == k) mask9(t, 1, 8.0f * s, accent[0], accent[1], accent[2], 0.35f);
+        panelTeselas_[(size_t)k] = places[(size_t)k];
         const float rt = realce(clv(48, clvTexto(te.id)), hov || padOn);
         const float lit = anima(clv(108, clvTexto(te.id)), te.puesta ? 1.0f : 0.0f, 0.060f);   /* (v1.80) on: in the accent */
         const bool ambarT = nueva || (te.id == "shaderhub_rendimiento" && te.puesta);
@@ -7664,7 +7693,7 @@ void Hud::dragEdge(float mx) {
   else st_.contentW = panellayout::dragged(widthFrom_, st_.resizingSide == 0 ? -1 : 1, by, canvasW_);
 }
 void Hud::grabTile(int k, float mx) {
-  if (k < 0 || (size_t)k >= panelTeselas_.size() || st_.marco) return;   /* (3.0.56) in the title bar they are not dragged */
+  if (k < 0 || (size_t)k >= panelTeselas_.size()) return;
   st_.movingTile = k;
   movingGrab_ = mx / sc_ - panelTeselas_[(size_t)k].x;
 }
@@ -7687,6 +7716,12 @@ int Hud::tabSlot() const {
 int Hud::tileSlot() const {
   const int n = (int)st_.teselas.size();
   if (st_.movingTile < 0 || n < 1) return -1;
+  if (st_.marco) {   /* (3.0.56) in the title bar: as many go before it as the others whose middle is left of the mouse */
+    int slot = 0;
+    for (int k = 0; k < n && (size_t)k < panelTeselas_.size(); k++)
+      if (k != st_.movingTile && panelTeselas_[(size_t)k].w > 0.0f && panelTeselas_[(size_t)k].x + 0.5f * panelTeselas_[(size_t)k].w < mx_) slot++;
+    return slot;
+  }
   return panellayout::place((mx_ - movingGrab_ - contentX_) / std::max(0.01f, contentS_) + 0.5f * panellayout::share(contentW_, n), contentW_, n);
 }
 
