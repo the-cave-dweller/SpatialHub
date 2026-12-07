@@ -5,6 +5,8 @@
 #include "linux/kde_shortcuts.h"   /* (3.0.42) the wheel's KDE actions */
 #include "attract.h"   /* (v1.72) the panel at rest */
 #include "gamepad.h"   /* (1.98) the controller */
+#include "pad_text_keyboard.h"   /* (3.0.58) a field opened with the controller brings the on-screen keyboard */
+#include "teclado.h"
 #include "headshare.h"   /* (2.0) the head, from a viewer that has the camera */
 #include "head_calibration.h"   /* (3.0.44) the posture and the calibration */
 #include "camera_hang.h"   /* (3.0.56) the monitor camera that hung */
@@ -1165,6 +1167,12 @@ int cmdAjustes(int argc, char **argv) {
     }
   }
   std::deque<Overlay::Golpe> golpesGuion;
+  /* (3.0.58) the controller's on-screen keyboard for the text fields: its own link (not the service's), what was asked of it, the field it was
+     asked for, and whether the click being handled came from the controller */
+  KeyboardLink padKb(true);
+  padtextkb::Route padKbRoute;
+  std::string padKbField;
+  bool golpeDelMando = false, padKbClosed = false;
   /* (1.98) the controller (gamepad.h). Its central button gives it to the panel (or the viewer does, opening it from the controller):
      the focus ring comes out and the game does not get it while the panel is open. A again Guide closes it, and the pill with it when
      it came from there; B goes back (a list, the game's page, the pill) and closes. Launching a game gives it to the game at once.
@@ -2328,6 +2336,17 @@ int cmdAjustes(int argc, char **argv) {
         }
       }
       if (cal.mode) evs.clear();
+      /* (3.0.58) the keyboard is up for the field being typed in: the buttons are its own (Guide and Effects stay the panel's) */
+      padKb.step(reloj());
+      if (padKbRoute.state(padKb.shown(), prefs::editandoTexto())) padKbClosed = true;
+      if (padKbRoute.forwards(reloj(), prefs::editandoTexto())) {
+        std::vector<pad::Event> mine;
+        for (const pad::Event &e : evs) {
+          if (const char *name = padtextkb::buttonName(e.button)) padKb.pad(name, padtextkb::kindLetter(e.kind));
+          else mine.push_back(e);
+        }
+        evs = std::move(mine);
+      }
       for (const pad::Event &e : evs) {
         const bool tap = guideTap.step(e);
         if (e.button == pad::Guide) {
@@ -2607,9 +2626,14 @@ int cmdAjustes(int argc, char **argv) {
       }
     }
     auto tomaGolpe = [&](Overlay::Golpe &gg) {
-      if (golpesGuion.empty()) return ov.takeGolpe(gg);
+      if (golpesGuion.empty()) {
+        const bool taken = ov.takeGolpe(gg);
+        if (taken) golpeDelMando = false;
+        return taken;
+      }
       gg = golpesGuion.front();
       golpesGuion.pop_front();
+      golpeDelMando = true;
       return true;
     };
     /* ODYSSEYVK_PIN_TRAS=S (to test in a separate KWin, where there is no mouse): after S seconds the pin is clicked */
@@ -3768,6 +3792,40 @@ int cmdAjustes(int argc, char **argv) {
         }
       }
     }
+    /* (3.0.58) a field started or ended being typed in: the keyboard of the controller is asked for or let go, and if it was closed with its own
+       buttons the typing ends there (the field keeps the focus ring) */
+    {
+      const std::string editing = prefs::editandoTexto() ? prefs::idEditando() : std::string();
+      if (!pads && editing.empty() && padKbField.empty()) {
+        /* nothing to do: the controller mode is off and no field was open */
+      } else {
+        const bool closed = padKbRoute.state(padKb.shown(), !editing.empty()) || padKbClosed;
+        padKbClosed = false;
+        if (closed && !editing.empty()) {
+          std::string notice;
+          prefs::terminarTexto(juegos, &notice);
+          if (!notice.empty()) st.pie = notice;
+          std::printf("[teclado] the keyboard was closed: what was typed in the field is kept\n");
+          std::fflush(stdout);
+          rellenar();
+          repintar = true;
+        } else if (editing != padKbField) {
+          if (!padKbField.empty()) {
+            if (padKbRoute.ended() == padtextkb::Ask::Hide) padKb.hide();
+          }
+          if (!editing.empty()) {
+            const padtextkb::Ask ask = padKbRoute.begun(golpeDelMando ? padtextkb::Origin::Pad : padtextkb::Origin::Pointer, padKb.linked(), reloj());
+            if (ask == padtextkb::Ask::Show) padKb.show();
+            else if (ask == padtextkb::Ask::ShowIfLead) padKb.showIfLead();
+            std::printf("[teclado] field %s opened with %s: %s\n", editing.c_str(), golpeDelMando ? "the controller" : "the mouse",
+                        ask == padtextkb::Ask::Show ? "the keyboard is asked for" : ask == padtextkb::Ask::ShowIfLead ? "it comes if the controller leads"
+                                                                                                                          : "no keyboard linked");
+            std::fflush(stdout);
+          }
+          padKbField = editing;
+        }
+      }
+    }
     /* (v1.15) Integraciones, every two seconds: whether Steam was opened or closed, what is left to write, the «Copiado».
        It is only remade if something changed (integ::firma: some file dates and steam.pid); remaking it whole is reading
        and parsing Steam's localconfig.vdf */
@@ -3886,6 +3944,7 @@ int cmdAjustes(int argc, char **argv) {
   hdrStop();    /* (v1.82) and the HDR test */
   const int cuadrosCierre = 0;
   const double tFinAnim = reloj();
+  if (padKbRoute.ended() == padtextkb::Ask::Hide) padKb.hide();   /* (3.0.58) the keyboard we brought goes with the panel */
   /* (v1.15) it closes half way through typing in an Integraciones field: what was typed is saved */
   if (prefs::editandoTexto()) {
     std::string aviso;
