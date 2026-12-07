@@ -112,10 +112,12 @@ inline constexpr const char *kGeneratorKey = ".generator";
 launchdecision::Generator generatorOf(const Estado &e, const std::string &appid);
 launchdecision::Said wsiSaid(const Ajustes &a);
 launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, launchdecision::Generator generator);
-/* (2.6.32) the game's own words that send it through gamescope's Xwayland (launchdecision::forcesXwayland) in «Otros parámetros»
-   and before gamescope, when Weft or Neural Forge overrule them (launchdecision::decide, ownXwaylandIgnored); empty otherwise.
-   The generator is the one in `kGeneratorKey` (paraLinea). They are left out of the line, never out of what is kept */
-std::vector<std::string> ignoredXwaylandWords(const Ajustes &a);
+/* (2.6.32) the game's own WSI words in «Otros parámetros» and before gamescope that are left out of its launch. (3.0.4) They
+   only go where MAKO or lsfg-vk generates in the game (launchdecision::wsiWordKept); empty otherwise. The generator is the one
+   in `kGeneratorKey` (paraLinea). They are left out of the line, never out of what is kept */
+std::vector<std::string> ignoredWsiWords(const Ajustes &a);
+/* (3.0.4) lsfg-vk turned on by the game's own variables (launchdecision::enablesLsfgVk) */
+bool ownLsfgVk(const Ajustes &a);
 /* (2.6.20) where a game's ReShade effects run, the `efectos_juego` key (0 the viewer, the default; 1 inside the game), and the
    layer that takes them there (launch_decision.h, effectsLayer):
      - `rutaCapaEfectos`: the config SpatialHub writes for the layer, ~/.config/spatialhub/effects/layer/APPID.conf;
@@ -206,6 +208,8 @@ std::string rutaLocalconfig();   /* that of the account last logged in with (rea
 /* Steam is open: as steam.sh itself looks at it, the process of ~/.steam/steam.pid alive (and called steam); without that
    file (Flatpak's Steam), a `steam` or a `steamwebhelper` of this user in /proc */
 bool steamAbierto();
+/* (3.0.4) no Steam process of this user left at all (the whole /proc, not only steam.pid): before writing after closing it */
+bool steamCerradoDeVerdad();
 /* what, if it changes, changes what the tab shows: the dates of localconfig.vdf, integraciones.conf and the mark, whether
    Steam is open and the folders of what is installed. The panel looks at it every two seconds and only remakes the tab if
    it is another one (before, it remade it whole: reading and parsing the ~100 KB of localconfig.vdf and walking /proc) */
@@ -346,6 +350,9 @@ void ponerMarca();
 void quitarMarca();
 /* a Steam launch option or a store file still names a legacy wrapper (`odysseyvk juego`); aplicar() rewrites them */
 bool legacyWrappersLeft();
+/* (3.0.4) the Steam games whose launch option still carries a gamescope WSI variable that no longer applies (ignoredWsiWords):
+   they are written again, like any other change, when Steam is closed */
+std::vector<std::string> staleWsiLines();
 
 /* (1.98) The games of the other stores (tiendas.h), each one in its store's own file: Lutris at once (it reads it on each
    launch), Heroic and Faugus with their window closed (they rewrite their file from what they have in memory). With one of
