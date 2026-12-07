@@ -1345,6 +1345,7 @@ int cmdAjustes(int argc, char **argv) {
     std::string key, model, camera;
     /* the recentre asked for, the tracker's answer, and the centre measured (raw centimetres) */
     std::string ticket, answer;
+    headcal::TrackerWatch watch;   /* (3.1.2) the tracker the request went to */
     bool centred = false;
     double centre[2] = {0.0, 0.0};
     headcal::Hold hold;
@@ -1502,6 +1503,15 @@ int cmdAjustes(int argc, char **argv) {
       cal.recenterAt = cal.waitFrom = now;
       cal.ticket = std::to_string((long)::getpid()) + "-" + std::to_string((long long)(now * 1000.0));
       headcal::askRecenter(cal.ticket);
+      cal.watch.seed(headcal::cameraPid());
+    } else if (!cal.centred && cal.watch.changed(headcal::cameraPid())) {
+      /* (3.1.2) a new tracker (the viewer restarted after the request): the request is made again with a fresh ticket, and the wait
+         starts over, with «Abriendo la cámara…» while that tracker opens its camera */
+      cal.recenterAt = cal.waitFrom = now, cal.openingSince = -1.0, cal.answer.clear();
+      cal.ticket = std::to_string((long)::getpid()) + "-" + std::to_string((long long)(now * 1000.0));
+      headcal::askRecenter(cal.ticket);
+      std::printf("[head] a new tracker (PID %ld) took over: the recentre is asked again\n", cal.watch.pid);
+      std::fflush(stdout);
     }
     c.target[0] = cal.targets[cal.step][0], c.target[1] = cal.targets[cal.step][1];
     headshare::Pose pose;
