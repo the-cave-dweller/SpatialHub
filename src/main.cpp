@@ -7522,7 +7522,7 @@ struct ServeCfg {
   bool full3d = false;       /* (2.0) `full3d = si`: Full 3D mode (desk_session.h) */
   std::string oemPill;       /* (v1.48) `pildora_oem = no`: without the OEM mode's pill */
   int capaTope = 0;   /* (v1.14) `capa_fps_tope`: the layer's FPS cap, 0 = no cap */
-  double expAnticipacion = -1.0;  /* ms of anticipation of the head; < 0 = not set (0) */
+  double expAnticipacion = desk3d::kHeadLeadDefault;  /* ms of anticipation of the head; the default is shared with Full 3D, a saved 0 = off */
   /* (v1.68) the viewer's queue on the card, over a video and over a game (priority_choice.h): `prioridad_video`, `prioridad_juego` and,
      for whoever had it, `exp_prioridad` */
   std::string priorityVideo, priorityGame, oldPriority;

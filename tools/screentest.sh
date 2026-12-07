@@ -77,7 +77,8 @@ to_env() { [ -z "$2" ] || envs+=("$1=$2"); }
 to_arg() { [ -z "$2" ] || args+=("$1" "$2"); }
 # the four that were tuned against the lens field's error before 1.63 count only once the service has retired the old ones
 now() { if [ -n "${set[$1]:-}" ]; then echo "${set[$1]}"; elif [ -e "${conf%/*}/campo-lente-1.63" ] || [ -e "$state/campo-lente-1.63" ]; then key "$1"; fi; }
-to_env ODYSSEYVK_ANTICIPACION "${set[exp_anticipacion]:-$(key exp_anticipacion)}"
+lead=${set[exp_anticipacion]:-$(key exp_anticipacion)}
+to_env ODYSSEYVK_ANTICIPACION "${lead:-16}"   # never saved = the 16 ms default (src/desk3d.h kHeadLeadDefault); a saved 0 stays 0
 to_env ODYSSEYVK_LENTE "$(key lente)"
 if [ "$what" != hdr ] && [ -z "${ODYSSEYVK_HDR10:-}" ] && [ "$(key hdr_sin_mezcla)" = si ]; then envs+=(ODYSSEYVK_HDR10=1); fi
 to_env ODYSSEYVK_RAMPA_X "$(now rampa_x)"
