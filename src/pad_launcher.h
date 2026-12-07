@@ -9,7 +9,9 @@
 
 namespace padlauncher {
 
-enum class Action { None, Hub, Pill, Effects, Desktop, Debug, Steam, Exclude3D, VideoFormat, FrameGen, Fps, WindowPlacement };
+/* (3.0.42) Overview, Screenshot and PlayPause fill the slots the desktop and a 2D video left empty (KDE's own global shortcuts) */
+enum class Action { None, Hub, Pill, Effects, Desktop, Debug, Steam, Exclude3D, VideoFormat, FrameGen, Fps, WindowPlacement, Overview, Screenshot,
+                    PlayPause };
 
 enum class SteamExit { Wait, Leave, Toggle };
 
@@ -30,7 +32,8 @@ inline constexpr float diagonal = 0.70710678f;
 inline constexpr Entry entries[] = {{Action::Hub, 0, -1}, {Action::Pill, diagonal, -diagonal}, {Action::Effects, 1, 0},
     {Action::Exclude3D, -diagonal, -diagonal}, {Action::Fps, -diagonal, -diagonal}, {Action::FrameGen, diagonal, diagonal},
     {Action::Desktop, 0, 1}, {Action::Debug, -diagonal, diagonal}, {Action::Steam, -1, 0}, {Action::VideoFormat, -1, 0},
-    {Action::WindowPlacement, -1, 0}};
+    {Action::WindowPlacement, -1, 0}, {Action::Overview, diagonal, -diagonal}, {Action::Screenshot, diagonal, diagonal},
+    {Action::PlayPause, -1, 0}};
 
 // How near the stick is to a button, from 0 to 1: full when it points straight at it and pushed out, nothing from the next
 // button's direction (45 degrees away) or with the stick at rest.
@@ -131,6 +134,7 @@ struct State {
   Action selected = Action::None;
   bool exclusionAvailable = false, excluded = false, videoFormatAvailable = false;
   bool frameGenAvailable = false, fpsOn = false, placementAvailable = false;
+  bool kdeShortcuts = false;   /* (3.0.42) KDE's global shortcuts can be run (kde_shortcuts.h) */
   // The stick that aims (the left one) as read, for the dot that follows it and the glow of the buttons it nears.
   float stickX = 0.0f, stickY = 0.0f;
   // Where it sits (see Position), and whether the arrows that say it can be moved are up.
@@ -148,6 +152,8 @@ struct State {
     if (a == Action::FrameGen) return media && frameGenAvailable;
     if (a == Action::Fps) return media;
     if (a == Action::WindowPlacement) return !media && !steam && placementAvailable;
+    if (a == Action::Overview || a == Action::Screenshot) return !media && kdeShortcuts;
+    if (a == Action::PlayPause) return media && kdeShortcuts && !steam && !videoFormatAvailable;
     return a == Action::Steam ? steam : a == Action::Pill ? media : true;
   }
 

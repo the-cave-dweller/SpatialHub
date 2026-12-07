@@ -3336,7 +3336,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     const int n = (int)pend.size();
     const bool abierto = integ::steamAbierto();
     if (!haySteam) {
-      b.rotulo = idioma::tr("No encontré la configuración de Steam");
+      b.rotulo = idioma::tr("No se encontró la configuración de Steam");
       b.nota = errSteam, b.valorTexto = idioma::tr("Escribir"), b.valor = false;
     } else if (n == 0) {
       b.rotulo = idioma::tr("Steam está al día");
@@ -3604,7 +3604,7 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
         if (std::find(list.begin(), list.end(), d.pieza) == list.end() && !ownlist::isSet((ownlist::Kind)k, value, list, d.pieza)) n++;
     }
     if (aviso) *aviso = n ? idioma::trf("{} encontrados: elige en cada lista los que quieras añadir", {std::to_string(n)})
-                          : std::string(idioma::tr("No encontré nada que no esté ya en las listas"));
+                          : std::string(idioma::tr("No hay nada que no esté ya en las listas"));
     return true;
   }
   /* (1.98) and the code of a store's sign in (accounts.h) */
@@ -8187,7 +8187,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   };
   if (carpeta.empty()) {
     Hud::ItemPanel in;
-    in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("No encontré la carpeta de los efectos");
+    in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("No se encontró la carpeta de los efectos");
     in.nota = idioma::tr("Van en ~/.config/spatialhub/reshade (Shaders/ y Textures/); otra, con efectos_carpeta en serve.conf.");
     pon(in, "");
   }
@@ -10761,13 +10761,13 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         card.valorTexto = en.id == "weft" ? stateName + " · " + idioma::tr("recomendado") : stateName;
       } else if (there && it.applies()) {
         card.valorTexto = stateName;
-        button(idioma::tr(it.enabled ? "Activo" : "Apagado"), it.enabled ? 1 : 0, "toggle");
+        button(idioma::tr(it.enabled ? "Encendido" : "Apagado"), it.enabled ? 1 : 0, "toggle");   /* (3.0.42) a state, said as one */
       } else if (there) {
         card.valorTexto = applies + " · " + stateName;
       } else if (!it.applies()) {
         card.valorTexto = applies;
       } else if (en.install == plugins::Install::DetectOnly) {
-        card.valorTexto = idioma::tr("Se detecta solo si está instalado");
+        card.valorTexto = idioma::tr("No instalado");   /* (3.0.42) a state; how it is found stays in its description */
       } else if (!en.downloadHow.empty() && (!en.nativeOnly || isNativePackage())) {
         const pluginactions::Apart run = pluginactions::apartState(en.id);
         card.valorTexto = run == pluginactions::Apart::Failed ? std::string(idioma::tr("No se pudo")) : stateName;
@@ -10786,8 +10786,8 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
       }
       if (canRemove) button(idioma::tr(armed ? "¿Seguro?" : "Quitar"), 3, "remove");
       const bool copiedHere = copiedNow && g_pluginCopyKey == "home:" + en.id;
-      if (!en.homepage.empty()) button(idioma::tr(copiedHere ? "Copiado" : "Enlace"), 0, "copyhome");
-      button(idioma::tr(open ? "Menos" : "Más"), 0, "more");
+      if (!en.homepage.empty()) button(idioma::tr(copiedHere ? "Copiado" : "Página del autor"), 0, "copyhome");
+      button(idioma::tr(open ? "Menos detalles" : "Detalles"), 0, "more");
       g_cardActions[en.id] = acts;
       pon(card, "plugin:card:" + en.id);
       if (!open) continue;
@@ -12153,7 +12153,7 @@ static void gamesRows(Hud::State &st, const Valores &v, const std::vector<Juego>
   if (juegos.empty() && g_storeView < stores::kEpic) {   /* (1.98) in an account's view, its rows say it */
     section("STEAM", "");
     Hud::ItemPanel n;
-    n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("No encontré juegos instalados en las bibliotecas de Steam.");
+    n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("No hay juegos instalados en las bibliotecas de Steam.");
     pon(n, "");
     /* (1.98) nor in the other stores, if any of them is on the computer */
     std::string others;
@@ -12718,7 +12718,7 @@ static hubpages::Registry<HubCtx> &hubPages() {
             [](const HubCtx &c) { return c.v.fondos && desktopCan(); }, [](HubCtx &c) { wallpaperRows(c.st, c.ids); }, ""});
     /* 7: only after a controller opened or touched the panel; no note */
     r.add(P{panellayout::kGamepadTab, panellayout::tabName(panellayout::kGamepadTab),
-            [](const HubCtx &c) { return c.st.padTabShown ? std::string(idioma::tr("Gamepad")) : std::string(); }, nullptr, nullptr,
+            [](const HubCtx &c) { return c.st.padTabShown ? std::string(idioma::tr("Mando")) : std::string(); }, nullptr, nullptr,
             [](HubCtx &c) { gamepadRows(c.st, c.v, c.ids); }, ""});
     return r;
   }();
@@ -12826,7 +12826,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
          true, 1},
         {"hud_plano", idioma::tr("HUD"), idioma::tr(v.hudPlano ? "En el plano" : "Con relieve"), v.hudPlano, 2},
         {"rastreo", idioma::tr("Cabeza"), onOff(v.rastreo), v.rastreo, 3},
-        {"fps_juego", idioma::tr("FPS monitor"), onOff(v.fpsJuego), v.fpsJuego, 4},
+        {"fps_juego", idioma::tr("Monitor de FPS"), onOff(v.fpsJuego), v.fpsJuego, 4},
         /* (v1.16) with a new version, like the button there was next to the cross (Rodolfo, with a photo of it and of the
            tile: «haz que esto ocurra aqui»): «Actualizar a 1.17», and the current version in the title */
         {"buscar_actualizacion",

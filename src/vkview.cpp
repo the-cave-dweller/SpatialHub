@@ -796,6 +796,11 @@ static std::string g_modeloEnUso;   /* the .onnx the converter has open, for the
    looks at it; the map's thread flattens its pieces, and with the menu open the pill steps aside */
 static std::mutex g_ajenasMx;
 static std::vector<ajenas::Zona> g_zonasAjenas;
+/* (3.0.42) the controller wheel while it is open over this screen (its box, 0..1): it is a surface of the panel that the capture takes
+   too, and with the relief of what is under it the copy in the picture lagged the real wheel when it was carried (Rodolfo: «al moverlo
+   en el plano se ve doble, como dejando rastro»). On the screen's plane, like the HUD, the two coincide */
+static ajenas::Zona g_launcherZona{0.0f, 0.0f, 0.0f, 0.0f};
+static bool g_launcherZonaOn = false;
 static ajenas::Estado g_ajenas;
 
 /* those pieces (from 0 to 1) to the support plane in the map (n x n, the frame squashed to a square), with a soft border of
@@ -3249,6 +3254,14 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
       Hud::State::LauncherCover cover;
       if (panel && launcherArea(&area)) cover = {true, area.x, area.y, area.radius};
       if (!(cover == st.launcherCover)) st.launcherCover = cover, ui.inputChanged = true;
+      {
+        const float aspect = ui.hud.canvasW() > 0 ? (float)ui.hud.canvasH() / (float)ui.hud.canvasW() : 0.5625f, margin = 1.4f;   /* with room for where it is being carried */
+        std::lock_guard<std::mutex> g(g_ajenasMx);
+        g_launcherZonaOn = cover.on;
+        if (cover.on)
+          g_launcherZona = {cover.x - cover.radius * aspect * margin, cover.y - cover.radius * margin, cover.x + cover.radius * aspect * margin,
+                            cover.y + cover.radius * margin};
+      }
     }
   }
 #ifdef HAVE_WAYLAND_WM
@@ -5222,11 +5235,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          }
          /* (v1.15) what other layers put on top of the game (vkDaedalus's whole menu, MangoHud's corner or that of
             vkDaedalus's HUD): to the screen's plane, like the HUD; otherwise they would take the scene's relief */
-         if (ok && t.juego && m.size() == (size_t)t.red->size() * t.red->size()) {
+         if (ok && m.size() == (size_t)t.red->size() * t.red->size()) {
            std::vector<ajenas::Zona> zs;
            {
              std::lock_guard<std::mutex> g(g_ajenasMx);
-             zs = g_zonasAjenas;
+             if (t.juego) zs = g_zonasAjenas;
+             if (g_launcherZonaOn) zs.push_back(g_launcherZona);   /* (3.0.42) the controller wheel, in a game, a video or the desktop */
            }
            if (!zs.empty()) aplanarZonas(m, t.red->size(), t.red->autoPlane(), zs);
          }
