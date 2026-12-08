@@ -72,6 +72,27 @@ struct Ajustes {
 constexpr float kExactGamma = 2.2f;
 constexpr float kHzMin = 30.0f, kHzMax = 500.0f, kGammaMin = 1.5f, kGammaMax = 3.0f;
 inline float topar(float v, float a, float b) { return std::isfinite(v) ? (v < a ? a : (v > b ? b : v)) : a; }
+
+/* (3.1.2) The beam's light and its way back to the panel's values: a plain power of the panel's gamma, for every gamma. Rodolfo,
+   Cyberpunk 2077 with its own effects (shaderbeam.gamma = 3.00): «el juego se ve más oscuro y con más sombra que en el preview». The
+   shader used ShaderBeam's sRGB pair (weave.frag, hazALineal / hazASrgb with a positive gamma), whose clamp is only an inverse near
+   gamma 2.4: with the automatic beam (one refresh per frame, gain 1, so nothing should change) it took greys 16/255 and 24/255 to
+   10, 32 to 16.5 and 48 to 40; at 2.2, grey 10 to 5. A plain power comes back exactly, and is how the desktop and native_out.frag
+   read the window (v1.70). The shader gets it as a negative gamma */
+inline float gammaDelShader(float gamma) { return -topar(gamma, kGammaMin, kGammaMax); }
+inline float aLuz(float c, float gamma) { return std::pow(c > 0.0f ? c : 0.0f, gamma); }
+inline float aPanel(float luz, float gamma) { return std::pow(luz > 0.0f ? luz : 0.0f, 1.0f / gamma); }
+
+/* (3.1.2) The light the beam leaves over a whole CRT cycle against the usual one (linear): what the eye sums, so what a flat preview
+   has to show (VkWeave::pintarVista). The CRT beam spreads gain × the light ("seamless", tools/prueba_haz.cpp); the simple BFI lights
+   one refresh of `n`. 1 with the beam off */
+inline float luzMedia(const Ajustes &a, float n) {
+  if (!a.puesto || a.modo == Apagado) return 1.0f;
+  if (a.modo == BfiSimple) return n > 1.0f ? 1.0f / n : 1.0f;
+  return topar(a.ganancia, kGananciaMin, kGananciaMax);
+}
+/* the same in the panel's values, the factor a flat picture takes */
+inline float factorPlano(const Ajustes &a, float n) { return aPanel(luzMedia(a, n), topar(a.gamma, kGammaMin, kGammaMax)); }
 /* how far the slider of the CRT's Hz goes: the Hz of the monitor running the viewer (120 if unknown) */
 inline float hzTope(double hzPanel) {
   if (!(hzPanel >= 50.0)) return 120.0f;

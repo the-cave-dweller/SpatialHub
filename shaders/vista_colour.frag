@@ -3,12 +3,16 @@
    flat onto the screen, without the weave; the weave puts its own colour terms on every picture it draws, and without them the preview's
    right side and the normal playback differed by a slight tint. Here the same terms, in the same order, on the flat picture: the
    contrast (tun1.y, only where the weave weaves) and toPanel (weave.frag: each eye's colour to the panel's in HDR10, k = tun16.w, with
-   its workshop parts in tun17.w). No interleave: the preview stays flat */
+   its workshop parts in tun17.w). No interleave: the preview stays flat.
+   (3.1.2) And ShaderBeam's light last, as haz() puts it on the weave's output: clamped to a white and its average over a CRT cycle
+   (src/haz.h, factorPlano), already in the panel's values. Without it a beam at gamma 3 darkened the game and neither side of the
+   preview */
 layout(set = 0, binding = 0) uniform sampler2D img;
 layout(push_constant) uniform P {
     vec4 r0;   /* xyz the matrix's first row · w k (0: no conversion) */
     vec4 r1;   /* xyz the second · w the parts (tun17.w) */
     vec4 r2;   /* xyz the third · w the contrast (1: none) */
+    vec4 r3;   /* x the beam's factor · y 1 with the beam (its clamp) · zw unused */
 } k;
 layout(location = 0) out vec4 o;
 
@@ -32,5 +36,7 @@ void main()
 {
     vec3 c = texelFetch(img, ivec2(gl_FragCoord.xy), 0).rgb;
     if (k.r2.w != 1.0) c = (c - 0.5) * k.r2.w + 0.5;
-    o = vec4(toPanel(c), 1.0);
+    c = toPanel(c);
+    if (k.r3.y != 0.0) c = clamp(c, 0.0, 1.0) * k.r3.x;
+    o = vec4(c, 1.0);
 }
