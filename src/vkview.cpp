@@ -12026,7 +12026,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         headcal::markCamera(fo.monitorOnly && !opts.legado ? "searching" : intentosCamara >= maxCameraRetries ? "failed" : "opening");
         if (intentosCamara == 0)
           std::fprintf(stderr, "[rastreo] no arranco: %s\n", trk.c_str());
-        else if (intentosCamara == maxCameraRetries && !feed.state().uncalibrated)
+        else if (fo.monitorOnly && !opts.legado) {   /* (3.1.2) searched for until it comes: the log says so, never «could not start» */
+          if (camhang::logSearch(intentosCamara))
+            std::fprintf(stderr, "[rastreo] %s\n", camhang::searchNote(intentosCamara, camhang::searchDelay(intentosCamara), trk).c_str());
+        } else if (intentosCamara == maxCameraRetries && !feed.state().uncalibrated)
           std::fprintf(stderr, "[rastreo] tracking could not start after %d retries: %s\n", intentosCamara, trk.c_str());
         std::fflush(stderr);
       } else if (opening == TrackFeed::Opening::Idle && (intentosCamara < maxCameraRetries || (fo.monitorOnly && !opts.legado)) &&

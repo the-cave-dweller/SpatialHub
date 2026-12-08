@@ -342,6 +342,9 @@ inline double wallNow() {
 /* (3.0.56) when this program was loaded (wall clock): a recentre asked for after it is this process's to answer, even if the
    tracker first looks after it (its camera took 25 s to open, and the ticket written meanwhile became the baseline) */
 inline const double kLoadedAt = wallNow();
+/* (3.1.2) a request written this many seconds before the program was loaded, and not answered yet, is still pending: the viewer was
+   restarted (a monitor power-cycled) between the panel's request and the tracker's first look, and the new tracker must answer it */
+inline constexpr double kPendingGrace = 5.0;
 
 /* the panel is measuring: the trackers publish the raw point */
 inline bool calibrating() { return fileAge(statePath("head-calibrating")) < 3.0; }
@@ -385,6 +388,27 @@ inline std::string cameraState() {
   return state;
 }
 
+/* (3.1.2) the PID of the tracker that wrote head-camera, if it still lives; 0 otherwise */
+inline long cameraPid() {
+  std::ifstream f(statePath("head-camera"));
+  std::string state;
+  long pid = 0;
+  if (!(f >> state >> pid) || pid <= 0 || ::kill((pid_t)pid, 0) != 0) return 0;
+  return pid;
+}
+/* (3.1.2) the panel's wait for the answer to a recentre: if the tracker is another one than when the request was made (the viewer
+   was restarted, a monitor power-cycled), the request went to a program that is gone or never read it, and it is made again */
+struct TrackerWatch {
+  long pid = 0;
+  void seed(long current) { pid = current; }
+  /* true once a live tracker other than the one seeded (or the last seen) shows up */
+  bool changed(long current) {
+    if (current <= 0 || current == pid) return false;
+    pid = current;
+    return true;
+  }
+};
+
 /* (3.0.56) the tracker's answer: the ticket whose neutral it has taken, once the new neutral is complete. The panel waits for it
    before it shows where the head points: until then the point counts from the old neutral (or is the head's place while the new
    one is gathered), and the dot sat to one side while the user looked at the middle. No answer at all: the tracker is older than
@@ -421,7 +445,11 @@ class Tracker {
       const std::string t = recenterTicket();
       if (!seenTicket_) {
         seenTicket_ = true, ticket_ = t;
-        if (!t.empty() && fileAge(statePath("head-recenter")) < wallNow() - loadedAt_) recenter_ = true, pendingAck_ = t;
+        if (!t.empty()) {
+          const double age = fileAge(statePath("head-recenter")), sinceLoad = wallNow() - loadedAt_;
+          /* written after this program was loaded, or just before it and not answered yet (never an old one already done) */
+          if (age < sinceLoad || (age < sinceLoad + kPendingGrace && recenteredTicket() != t)) recenter_ = true, pendingAck_ = t;
+        }
       } else if (t != ticket_) ticket_ = t, recenter_ = true, pendingAck_ = t, toldNoAngles_ = false;
     }
     if (!calibrating_) apply(mapping_, point);
