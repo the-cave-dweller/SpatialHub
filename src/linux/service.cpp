@@ -198,7 +198,7 @@ std::vector<std::string> migrateLegacyCommands() {
   std::vector<std::string> said;
   const std::string program = rutaProgramaPrincipal();
   const std::string data = !envText("XDG_DATA_HOME").empty() ? envText("XDG_DATA_HOME") : envText("HOME") + "/.local/share";
-  bool unitChanged = false;
+  bool unitChanged = false, menuChanged = false;
   for (const std::string &path : {unitPath(), autostartPath(), data + "/applications/odysseyvk.desktop",
                                   data + "/applications/odysseyvk-play.desktop", data + "/applications/spatialhub.desktop"}) {
     if (!exists(path)) continue;
@@ -211,6 +211,7 @@ std::vector<std::string> migrateLegacyCommands() {
     }
     said.push_back("rewrote the legacy commands or icon in " + path);
     unitChanged = unitChanged || path == unitPath();
+    menuChanged = menuChanged || path.find("/applications/") != std::string::npos;
   }
   if (unitChanged && kind() == Kind::Systemd) systemctl("daemon-reload");
   /* (3.2.6) the same earlier source install left odysseyvk.png (and spatialhub.png) as real files in this user's icon
@@ -241,6 +242,12 @@ std::vector<std::string> migrateLegacyCommands() {
   }
   /* the desktop's icon caches look at the theme folder's time */
   if (iconChanged) fs::last_write_time(own, fs::file_time_type::clock::now(), ec);
+  /* (3.2.8) the open KDE programs (the task bar, the menu) keep the icons they already drew until the session restarts;
+     KIconLoader's own signal makes each one drop them and load them again. Without KDE nobody listens and nothing happens. */
+  if (iconChanged || menuChanged) {
+    const int r = std::system("dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 >/dev/null 2>&1");
+    if (r == 0) said.push_back("asked the desktop to reload its icons");
+  }
   return said;
 }
 

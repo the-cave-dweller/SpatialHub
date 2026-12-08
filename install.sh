@@ -288,6 +288,10 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f "$datos/icons/hicolor" || true
 fi
 update-desktop-database "$datos/applications" 2>/dev/null || true
+# (3.2.8) the open KDE programs (task bar, menu) keep the icons they already drew: KIconLoader's signal reloads them
+if command -v dbus-send >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+  dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 >/dev/null 2>&1 || true
+fi
 echo "Installed the SpatialHub icon and launchers in $datos"
 
 # --- the old name (odyssey3d): turn off and remove what gets in the way -------
