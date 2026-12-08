@@ -210,6 +210,7 @@ struct Angles {
   double yaw = 0.0, pitch = 0.0;               /* degrees: yaw grows to the viewer's right, pitch downwards (track.cpp) */
   double neutralYaw = 0.0, neutralPitch = 0.0; /* the face model's bias the point counts from (headlook.h) */
   double raw[2] = {0.0, 0.0};                  /* where it points before the calibration's mapping, centimetres, y up */
+  bool mesh = false;                           /* (3.1.2) the angles come from the face mesh (face_mesh.h), not YuNet's five points */
   double at = 0.0;
   int pid = 0;
 };
@@ -220,7 +221,7 @@ struct SharedAngles {
   uint32_t magic;
   uint32_t seq;
   int32_t pid;
-  int32_t flags;   /* 1 valid · 2 neutral ready */
+  int32_t flags;   /* 1 valid · 2 neutral ready · 4 (3.1.2) from the face mesh */
   double at, yaw, pitch, neutralYaw, neutralPitch, raw[2];
 };
 inline SharedAngles *mapAngles(bool write) {
@@ -243,7 +244,7 @@ inline void publishAngles(const Angles &a) {
   const uint32_t q = __atomic_load_n(&s->seq, __ATOMIC_RELAXED);
   __atomic_store_n(&s->seq, q | 1u, __ATOMIC_RELAXED);
   __atomic_thread_fence(__ATOMIC_RELEASE);
-  s->magic = detail::kAnglesMagic, s->pid = (int32_t)::getpid(), s->flags = (a.valid ? 1 : 0) | (a.neutralReady ? 2 : 0);
+  s->magic = detail::kAnglesMagic, s->pid = (int32_t)::getpid(), s->flags = (a.valid ? 1 : 0) | (a.neutralReady ? 2 : 0) | (a.mesh ? 4 : 0);
   s->at = detail::now(), s->yaw = a.yaw, s->pitch = a.pitch, s->neutralYaw = a.neutralYaw, s->neutralPitch = a.neutralPitch;
   s->raw[0] = a.raw[0], s->raw[1] = a.raw[1];
   __atomic_store_n(&s->seq, (q | 1u) + 1u, __ATOMIC_RELEASE);
@@ -264,7 +265,7 @@ inline bool readAngles(Angles &out, double fresh = 0.5) {
   ::munmap(s, sizeof(detail::SharedAngles));
   if (!whole || copy.magic != detail::kAnglesMagic || detail::now() - copy.at > fresh) return false;
   if (copy.pid <= 0 || (::kill((pid_t)copy.pid, 0) != 0 && errno == ESRCH)) return false;
-  out.valid = copy.flags & 1, out.neutralReady = copy.flags & 2, out.yaw = copy.yaw, out.pitch = copy.pitch;
+  out.valid = copy.flags & 1, out.neutralReady = copy.flags & 2, out.mesh = copy.flags & 4, out.yaw = copy.yaw, out.pitch = copy.pitch;
   out.neutralYaw = copy.neutralYaw, out.neutralPitch = copy.neutralPitch, out.raw[0] = copy.raw[0], out.raw[1] = copy.raw[1];
   out.at = copy.at, out.pid = copy.pid;
   return true;

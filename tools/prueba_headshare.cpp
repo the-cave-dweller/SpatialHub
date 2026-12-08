@@ -51,6 +51,16 @@ int main() {
   }
   check(!headshare::read(p), "its writer is gone: not good, even if fresh");
   shm_unlink(name.c_str());
+  {   /* (3.1.2) the angles say whether they come from the face mesh */
+    headshare::Angles a, b;
+    a.valid = true, a.yaw = 12.5, a.mesh = true;
+    headshare::publishAngles(a);
+    check(headshare::readAngles(b) && b.mesh && b.valid && b.yaw == 12.5, "the angles from the face mesh say so");
+    a.mesh = false;
+    headshare::publishAngles(a);
+    check(headshare::readAngles(b) && !b.mesh, "and the five points' do not");
+    ::shm_unlink((name + "-angles").c_str());
+  }
   std::printf("%s\n", bad ? "FAILED" : "all ok");
   return bad != 0;
 }

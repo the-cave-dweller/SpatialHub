@@ -115,6 +115,13 @@ class Look {
   static constexpr double kNeutralWait = 1.0, kNeutralGiveUp = 4.0;   /* seconds */
   static constexpr double kNeutralSpread = 2.0;   /* degrees */
   static constexpr double kNeutralSeconds = 30.0;   /* how slowly the neutral follows the head */
+  /* (3.1.2) and only from poses this close to it (degrees). Rodolfo's probe of 7 Dec at 18:31 began with the neutral at +48.9°
+     of yaw and the point 32 cm left of the middle while he looked at it: for the ten minutes before, the tracker had read
+     40–60° most of the time (he was looking at another screen to his right), and each glance that put the point back on the
+     panel pulled the neutral that way a little, until the other screen was «the middle»; then looking at the real middle put
+     the point off the panel, where the neutral no longer moves, and it stayed there. Following the head only near the neutral
+     still corrects a slow bias of a few degrees, and a look elsewhere does not carry it off step by step */
+  static constexpr double kDriftWithin = 12.0;
 
  private:
   int measure(const double head[3], bool anglesValid, double yawDegrees, double pitchDegrees, double out[2], const double panel[2], double now) {
@@ -190,7 +197,8 @@ class Look {
     /* the bias drifts towards what it would be if the head looked at the middle now, so that on the whole the point sits
        where the head usually points: the panel's middle. Only while it is on the panel (a long look at another screen does
        not move it) */
-    if (drift_ && onPanel && neutralAt_ >= 0.0) {
+    const bool nearNeutral = std::fabs(yawDegrees - middleYaw - yaw0_) <= kDriftWithin && std::fabs(pitchDegrees - middleDown - pitch0_) <= kDriftWithin;
+    if (drift_ && onPanel && nearNeutral && neutralAt_ >= 0.0) {
       const double k = 1.0 - std::exp(-std::min(0.5, std::max(0.0, now - neutralAt_)) / kNeutralSeconds);
       yaw0_ += (yawDegrees - middleYaw - yaw0_) * k, pitch0_ += (pitchDegrees - middleDown - pitch0_) * k;
     }

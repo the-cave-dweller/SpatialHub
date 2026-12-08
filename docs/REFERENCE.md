@@ -952,7 +952,9 @@ constants come from a G90XF; the fine pitch of your unit is tuned with `rampa_x`
 Built on the work of [macdissey-3d](https://github.com/Fulviuus/macdissey-3d) (macOS) and
 [Linux_3D_SBS_Player](https://github.com/m-j-tilley/Linux_3D_SBS_Player) (lens model), with
 [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2) for depth and
-[YuNet](https://github.com/opencv/opencv_zoo) for face detection. MIT license.
+[YuNet](https://github.com/opencv/opencv_zoo) for face detection, and
+[MediaPipe's face landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) (Apache-2.0) for the
+head's angles. MIT license.
 
 The motion clarity mode is the [Blur Busters CRT Beam Simulator](https://github.com/blurbusters/crt-beam-simulator) by
 Mark Rejhon (@BlurBusters) and Timothy Lottes (MIT), as adapted in [ShaderBeam](https://github.com/mausimus/ShaderBeam)
