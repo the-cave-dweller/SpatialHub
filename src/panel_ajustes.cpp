@@ -50,6 +50,7 @@
 #include "idioma.h"
 #include "neural_viewer_host.h"
 #include "wm.h"
+#include "task_toggle.h"   /* (3.1.2) the task bar entry hides and shows the hub */
 #include "weft_migration.h"
 #ifdef HAVE_WAYLAND_WM
 #include "kde_corners.h"
@@ -135,6 +136,8 @@ static volatile sig_atomic_t g_cierraPanel = 0;
 static void alCerrarPanel(int) { g_cierraPanel = 1; }
 static volatile sig_atomic_t g_wakePanel = 0;   /* (v1.72) the desktop's shortcut, with the panel already open */
 static void onWakePanel(int) { g_wakePanel = 1; }
+static volatile sig_atomic_t g_taskToggle = 0;   /* (3.1.2) the launcher again, with the panel open: hide it, or show it if hidden */
+static void onTaskToggle(int) { g_taskToggle = 1; }
 
 namespace {
 // Use this only for options stored in serve.conf. Row building also needs live game and depth state.
@@ -555,6 +558,9 @@ int cmdAjustes(int argc, char **argv) {
       if (std::fscanf(f, "%ld", &viejo) != 1) viejo = 0;
       std::fclose(f);
     }
+    /* (3.1.2) the launcher again with nothing asked (the task bar's or the menu's entry): the open one hides, or shows again if hidden,
+       keeping its place, page and state (task_toggle.h). Rodolfo: «si toco el ícono en la barra de tareas se oculte» */
+    if (argc == 0 && viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo) && ::kill((pid_t)viejo, SIGUSR2) == 0) return 0;
     /* (v1.25) unless it is this same process, started again to move to another screen (below) */
     if (viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo) && ::kill((pid_t)viejo, SIGTERM) == 0) {
       if (crashId.empty()) return 0;
@@ -606,6 +612,7 @@ int cmdAjustes(int argc, char **argv) {
   std::signal(SIGTERM, alCerrarPanel);
   std::signal(SIGINT, alCerrarPanel);
   std::signal(SIGUSR1, onWakePanel);
+  std::signal(SIGUSR2, onTaskToggle);
   /* (v1.16) what it takes to open, step by step, in the log (Rodolfo: «optimize the opening and closing of the
      layer»): since the process started (its start in /proc, in hundredths) and from here */
   auto relojA = [] {
@@ -1808,6 +1815,8 @@ int cmdAjustes(int argc, char **argv) {
   };
   /* (v1.16) the appearance: the interface comes out of the pill and becomes opaque (see below) */
   double t0Aparicion = reloj();
+  tasktoggle::Watch taskWatch;   /* (3.1.2) */
+  bool taskHidden = false, taskAsked = false;
   /* (3.1) A held on a tab or a tile (when, and what), and the one being carried with the D-pad (the pointer it moves, and where it began) */
   struct {
     double at = -1.0;
@@ -1852,6 +1861,73 @@ int cmdAjustes(int argc, char **argv) {
       if (ov.restShown()) ov.restWake();
       else g_cierraPanel = 1;
       std::printf("[ajustes] %s by the shortcut\n", g_cierraPanel ? "closed" : "brought to the front"), std::fflush(stdout);
+    }
+    /* (3.1.2) the task bar entry hides and shows the hub (task_toggle.h): its entry minimised or back, as KDE's window protocol lists it, or
+       the launcher started again. Hidden, the process stays with everything as it was (page, scroll, window), and nothing is drawn */
+    {
+      std::string ownUuid;
+      bool listed = false, minimized = false, active = false;
+      if (wmPanel.available()) {
+        wmPanel.waitAndDispatch(0);
+        for (const WindowInfo &w : wmPanel.windows())
+          if (w.pid == (uint32_t)::getpid() && hubidentity::isAppId(w.appId)) {
+            listed = true, minimized = w.minimized(), active = w.active(), ownUuid = w.uuid;
+            break;
+          }
+      }
+      tasktoggle::Do todo = tasktoggle::step(taskWatch, listed, minimized, taskHidden);
+      const bool fromLauncher = g_taskToggle != 0;
+      if (fromLauncher) g_taskToggle = 0, todo = tasktoggle::relaunch(taskHidden);
+      if (todo == tasktoggle::Do::Hide) {
+        /* our own fade, the compositor's alpha (KWin's minimise animation is not for a layer surface) */
+        const double t0 = reloj(), fadeFor = 0.14;
+        if (ov.puedeAparecerSola())
+          for (double t = 0.0; t < fadeFor; t = reloj() - t0) {
+            if (!ov.aparicion(tasktoggle::fade(t, fadeFor))) break;
+            ov.waitAndDispatch(8);
+          }
+        if (pads && pads->grabbed()) pads->grab(false);   /* the controller back to what is under it */
+        efectos::soltarVista();
+        prefs::saverPreview(false);
+        prefs::neuralPreviewLine(false, 0.5f);
+        ov.tomarTeclado(false);
+        ov.hideAsk();
+        hubPresence.moveTo({});
+#ifdef HAVE_WAYLAND_WM
+        kdecorners::release();
+#endif
+        if (!ownUuid.empty() && !minimized) wmPanel.setState(ownUuid, WindowInfo::Minimized, true);   /* the task bar says it too */
+        taskHidden = true;
+        std::printf("[ajustes] hidden by the %s\n", fromLauncher ? "launcher" : "task bar entry"), std::fflush(stdout);
+      } else if (todo == tasktoggle::Do::Show) {
+        taskHidden = false;
+#ifdef HAVE_WAYLAND_WM
+        if (juegoUuid.empty()) {
+          std::string e;
+          kdecorners::hold(&e);
+        }
+#endif
+        ov.showPanel(grande, quiereVelo && !st.fijado && !ov.hud().enColumna());
+        if (!ownUuid.empty() && minimized) wmPanel.setState(ownUuid, WindowInfo::Minimized, false);
+        t0Aparicion = reloj();
+        if (ov.puedeAparecerSola()) aparA = 0.0f, ov.aparicion(0.0f);
+        else st.aparicion = 0.0f;
+        rellenar();
+        repintar = true;
+        std::printf("[ajustes] shown again by the %s\n", fromLauncher ? "launcher" : "task bar entry"), std::fflush(stdout);
+      } else if (!taskHidden && listed && !active && !taskAsked && juegoUuid.empty() && aparA >= 1.0f) {
+        /* once shown on the desktop (and after each show), its entry is made the active window, so a click on the task minimises it (an
+           inactive task is only activated by a click). Once: if the user then activates another window, the first click on the task
+           activates it again and the second hides the hub */
+        taskAsked = true;
+        wmPanel.setState(ownUuid, WindowInfo::Active, true);
+      }
+      if (todo == tasktoggle::Do::Show) taskAsked = false;   /* asked again once it has appeared and is unminimised */
+    }
+    if (taskHidden) {
+      if (wmPanel.available()) wmPanel.waitAndDispatch(100);
+      else ::usleep(100000);
+      continue;
     }
     /* (v1.72) attract.h. Not with something half done, nor with a preview, in which the image underneath is being looked at */
     {
