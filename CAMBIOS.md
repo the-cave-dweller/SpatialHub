@@ -6,6 +6,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 ## Versión 3.2.8 · El icono nuevo aparece sin cerrar la sesión
 
 - **La barra de tareas y el menú cambian de icono al momento.** Con los archivos ya cambiados, Plasma seguía enseñando la esfera vieja que tenía en memoria hasta reiniciar la sesión. Ahora, cuando el servicio cambia un icono o una entrada del menú, y al terminar `install.sh`, se manda la señal de KDE para recargar iconos (`org.kde.KIconLoader.iconChanged`): los programas de KDE abiertos sueltan los que tenían y los vuelven a cargar. Fuera de KDE nadie la escucha y no pasa nada.
+- **El icono de la bandeja ya se ve sobre una barra oscura.** Rodolfo: «ya no sale en la barra». Plasma dibuja la bandeja con la versión simbólica (`spatialhub-symbolic.svg`), y esta tenía su color fijo en gris oscuro: con el tema oscuro el cubo quedaba casi invisible. Ahora usa el color del texto del tema (`ColorScheme-Text`), como los iconos de Breeze, y sale claro en un tema oscuro y oscuro en uno claro.
 
 ## Versión 3.2.6 · El icono nuevo también en el menú y la barra de tareas
 
