@@ -205,7 +205,8 @@ bool apart(const std::vector<std::string> &args, const std::string &unitName, st
 /* the kernel's messages of the last `seconds`: the journal's or, without it, dmesg's */
 std::string kernelSince(long seconds);
 /* (2.6.29) rewrites the user unit, the autostart entry and this user's own menu entries that still name a legacy command
-   or (3.2.6) the legacy icon (modernCommandText); one log line for each file changed */
+   or (3.2.6) the legacy icon (modernCommandText), and replaces the legacy icon files of this user's theme with the
+   installed ones; one log line for each file changed */
 std::vector<std::string> migrateLegacyCommands();
 
 }  // namespace service

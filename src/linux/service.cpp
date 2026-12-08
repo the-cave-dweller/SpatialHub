@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <sys/file.h>
 #include <sys/resource.h>
@@ -212,6 +213,34 @@ std::vector<std::string> migrateLegacyCommands() {
     unitChanged = unitChanged || path == unitPath();
   }
   if (unitChanged && kind() == Kind::Systemd) systemctl("daemon-reload");
+  /* (3.2.6) the same earlier source install left odysseyvk.png (and spatialhub.png) as real files in this user's icon
+     theme; they win over the installed ones. Each one that differs from the installed icon of its size is replaced by it.
+     A link (what install.sh makes now) and an install into this same folder (the same file) are left as they are. */
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const fs::path installed = fs::weakly_canonical(program, ec).parent_path().parent_path() / "share/icons/hicolor";
+  const fs::path own = fs::path(data) / "icons/hicolor";
+  auto bytes = [](const fs::path &p) {
+    std::ifstream f(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+  };
+  bool iconChanged = false;
+  for (const fs::directory_entry &size : fs::directory_iterator(own, ec)) {
+    const fs::path source = installed / size.path().filename() / "apps/spatialhub.png";
+    if (!fs::is_regular_file(source, ec)) continue;
+    for (const char *name : {"odysseyvk.png", "spatialhub.png"}) {
+      const fs::path mine = size.path() / "apps" / name;
+      if (!fs::is_regular_file(fs::symlink_status(mine, ec)) || fs::equivalent(mine, source, ec) || bytes(mine) == bytes(source)) continue;
+      if (!fs::copy_file(source, mine, fs::copy_options::overwrite_existing, ec)) {
+        said.push_back("could not replace the legacy icon " + mine.string() + ": " + ec.message());
+        continue;
+      }
+      said.push_back("replaced the legacy icon " + mine.string() + " with " + source.string());
+      iconChanged = true;
+    }
+  }
+  /* the desktop's icon caches look at the theme folder's time */
+  if (iconChanged) fs::last_write_time(own, fs::file_time_type::clock::now(), ec);
   return said;
 }
 
