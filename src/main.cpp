@@ -45,6 +45,7 @@
 #include "anticheat.h"
 #include "crash_report.h"     /* (3.0.56) Smoke when a game dies: what killed it, and a report the user files */
 #include "../capa/feature_guard.h"   /* (3.0.24) Smoke: its per-game memory */
+#include "../capa/process_role.h"   /* (3.1.2) the game's executable, for the layer and Neural Forge's */
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
@@ -2879,6 +2880,10 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
      from its first frame and, with gamescope, so that MAKO only goes in with it on (further below) */
   std::string exeFg = appid.empty() ? std::string() : mako::exeDeJuego(appid, integ::exeDe(e, appid));
   if (exeFg.empty()) exeFg = fgmem::exeOfCommand(argv);
+  /* (3.1.2) the game's own executable, so the layer tells it from the launchers and helpers the same line starts
+     (capa/process_role.h). Not when what was found is itself a launcher (the command's first program may be one) */
+  const bool exeIsGame = !exeFg.empty() && !procrole::classify({exeFg}, "").helper;
+  if (exeIsGame && !std::getenv("SPATIALHUB_GAME_EXE")) ::setenv("SPATIALHUB_GAME_EXE", procrole::baseName(exeFg).c_str(), 1);
   /* (v1.53) x0: its profile, ready before it starts (not in a game with an anticheat); ODYSSEYVK_MAKO_X0=0, as before */
   const char *x0e = std::getenv("ODYSSEYVK_MAKO_X0");
   /* (2.6.17) with Weft as this game's model (weft_profile.h) the frames are generated in the viewer, and MAKO does not go into
@@ -2930,6 +2935,16 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       ::setenv(launchdecision::ownNeuralVariable(), "1", 1);
       ::setenv(launchdecision::ownNeuralSwitchVariable(), "1", 1);
       ::setenv("NEURAL_FORGE_ENABLE", "1", 1);
+      /* (3.1.2) Neural Forge's layer leaves every process but its target out of its session: without a target named, the
+         game's launcher (REDlauncher.exe) had its instance raised to Vulkan 1.3 and the layer active. Its own target first */
+      if (const char *t = std::getenv("NEURAL_FORGE_TARGET_EXE"); !(t && *t)) {
+        std::string target = appid.empty() ? std::string() : integ::exeDe(e, appid);
+        if (target.empty() && exeIsGame) target = procrole::baseName(exeFg);
+        if (!target.empty()) {
+          ::setenv("NEURAL_FORGE_TARGET_EXE", target.c_str(), 1);
+          std::fprintf(stderr, "[spatialhub] Game %s: Neural Forge's target is %s, so its layer leaves the launchers out\n", appid.c_str(), target.c_str());
+        }
+      }
       std::fprintf(stderr, "[spatialhub] Game %s: Neural Forge and SpatialHub's own neural rendering both go in, one acting at a time (%s starts; "
                            "switched while the game runs from Efectos, or `spatialhub neural switch`)\n",
                    appid.c_str(), d.startsOurs ? "SpatialHub's" : "Neural Forge");
