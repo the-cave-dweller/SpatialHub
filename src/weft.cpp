@@ -183,7 +183,8 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
   flowLast_ = flow_[(size_t)last].image;
   if (whole && (!makeTexture(offsets_, VK_FORMAT_R16G16B16A16_SFLOAT, flowW_, flowH_, 0, err) ||
                 !makeTexture(weights_, VK_FORMAT_R8G8B8A8_UNORM, flowW_, flowH_, 0, err) ||
-                !makeTexture(scene_, VK_FORMAT_R16G16B16A16_SFLOAT, 1, 1, 0, err)))
+                !makeTexture(scene_, VK_FORMAT_R16G16B16A16_SFLOAT, 1, 1, 0, err) ||
+                !makeTexture(prior_, VK_FORMAT_R16G16B16A16_SFLOAT, kPriorW, kPriorH, VK_IMAGE_USAGE_TRANSFER_DST_BIT, err)))
     return broken("");
   outputs_.resize(outputs), depthOutputs_.resize(guided ? outputs : 0);
   for (Texture &o : outputs_)
@@ -214,8 +215,10 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
     for (int l = last; l < count; l++) {
       /* the coarsest level has no level before: any image fills those bindings */
       const size_t up = l + 1 < count ? (size_t)l + 1 : (size_t)l;
-      searchSet_[k][(size_t)l] = makeSet({older[(size_t)l].view, newer[(size_t)l].view, flow_[up].view}, {rough_[(size_t)l].view});
-      polishSet_[k][(size_t)l] = makeSet({older[(size_t)l].view, newer[(size_t)l].view, flow_[(size_t)l].view}, {rough_[(size_t)l].view});
+      /* (3.1.4) binding 3: the game's prior; the half on another card has none, and the same flow fills the binding */
+      const VkImageView prior = whole ? prior_.view : flow_[up].view;
+      searchSet_[k][(size_t)l] = makeSet({older[(size_t)l].view, newer[(size_t)l].view, flow_[up].view, prior}, {rough_[(size_t)l].view});
+      polishSet_[k][(size_t)l] = makeSet({older[(size_t)l].view, newer[(size_t)l].view, flow_[(size_t)l].view, prior}, {rough_[(size_t)l].view});
       fillSet_[k][(size_t)l] = makeSet({median_[(size_t)l].view, guideOlder[(size_t)l].view, guideNewer[(size_t)l].view,
                                         l + 1 < count ? flow_[up].view : rough_[(size_t)l].view},
                                        {flow_[(size_t)l].view}, {guideOlder[up].view, guideNewer[up].view});
@@ -235,6 +238,13 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
   if (!allSets) return broken("Weft: descriptor sets");
   built_ = true;
   return true;
+}
+
+int Weft::coarseLevel() const {
+  /* the level with about 34 rows: enough texels to tell a camera's turn from its HUD, 16 KB to read back */
+  for (size_t l = 0; l < sizes_.size(); l++)
+    if (sizes_[l].height <= 40 && l < flow_.size() && flow_[l].image) return (int)l;
+  return flow_.empty() || !flow_.back().image ? -1 : (int)flow_.size() - 1;
 }
 
 bool Weft::addAhead(VkImageView frame, std::string *err) {
@@ -266,7 +276,8 @@ void Weft::destroy() {
     fillSet_[k].clear(), composeSet_[k].clear(), depthComposeSet_[k].clear();
   }
   for (int i = 0; i < kPasses; i++) pipelines_[i] = VK_NULL_HANDLE, modules_[i] = VK_NULL_HANDLE;
-  offsets_ = weights_ = ahead_ = scene_ = Texture{};
+  offsets_ = weights_ = ahead_ = scene_ = prior_ = Texture{};
+  priorOn_ = false;
   sceneSet_[0] = sceneSet_[1] = VK_NULL_HANDLE;
   aheadSet_ = VK_NULL_HANDLE, built_ = false, deep_[0] = deep_[1] = false, sceneStale_ = true;
   flowLast_ = VK_NULL_HANDLE;
@@ -382,6 +393,7 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
     /* the coarsest level looks four texels around with nothing to start from; the others, one around what the level
        before found */
     p.f[0] = 1.0f, p.f[1] = coarsest ? 4.0f : 1.0f, p.f[2] = coarsest ? 0.0f : options_.wideSeeds ? 3.0f : 1.0f, p.f[3] = smoothness;
+    p.g[0] = priorOn_ ? 1.0f : 0.0f;
     run(cb, kSearch, searchSet_[k][(size_t)l], p);
     settle(l);
     const int rounds = l == last ? options_.polish : 0;
@@ -407,7 +419,7 @@ void Weft::recordGenerate(VkCommandBuffer cb, int newest, float t, uint32_t inde
     sceneStale_ = false;
   }
   Push p{};
-  p.size[0] = flowW_, p.size[1] = flowH_, p.f[0] = std::max(0.0f, std::min(1.0f, t));
+  p.size[0] = flowW_, p.size[1] = flowH_, p.f[0] = std::max(0.0f, std::min(1.0f, t)), p.f[2] = edgeSources_ ? 0.0f : 1.0f;
   run(cb, kProject, projectSet_[k], p);
   Push c{};
   c.size[0] = w_, c.size[1] = h_, c.f[0] = p.f[0];

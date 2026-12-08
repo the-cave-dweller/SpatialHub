@@ -4891,6 +4891,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      every 2 s; only with a capture that is not a game. If it fails, it is turned off for the session */
   Stretch stretch;   /* (v1.70) */
   FgVideo fgVideo;
+  /* (3.1.4) the game's motion vectors for Weft (src/game_motion.h, capa/motion_share.h), and Fluidez › Avanzado's «Menos
+     cuadros generados en giros rápidos» (`weft_motion_guard`, on unless «no»). SPATIALHUB_WEFT_MOTION=0 leaves the vectors
+     out (the layer then copies none either) */
+  gamemotion::Reader gameMotion;
+  static const bool gameMotionOff = [] {
+    const char *e = std::getenv("SPATIALHUB_WEFT_MOTION");
+    return e && e[0] == '0';
+  }();
+  bool weftMotionGuard = true;
   int fgVideoMult = 0;
   bool fgVideoRoto = false;
   double fgVideoMirado = -10.0;
@@ -4969,6 +4978,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* (3.0.12) the adaptive target: the multiplier is its ceiling, the screen's refresh its target. Just in time is FIFO's pace */
     if (bien && fgEngine == FgVideo::Engine::Weft)
       fgVideo.adaptive(fgAdaptive && !fgFill, g_hzPanel, g_hzPanel, fgAdaptivePresent == 1 ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo);
+    /* (3.1.4) over a game, the game's field for this real frame (the newest whole one: game_motion.h, Reader::take) */
+    if (bien && fgEngine == FgVideo::Engine::Weft) {
+      float steps = 0.0f;
+      const gamemotion::Field *field = nullptr;
+      if (fgOverGame && !gameMotionOff) {
+        const double t = glfwGetTime();
+        gameMotion.poll(t, true);
+        field = gameMotion.take(t, fgVideo.pace() > 0.0 ? 1.0 / fgVideo.pace() : 1.0 / 30.0, &steps);
+      }
+      fgVideo.gameMotion(fgOverGame, field, steps, weftMotionGuard);
+    }
     if (bien) bien = fgVideo.nuevoReal(*real, glfwGetTime(), &efg, made.empty() ? nullptr : &made, capture);
     if (!bien) {
       fgVideoRoto = true;
@@ -9235,6 +9255,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            serve.conf; over a game, Weft if it is that game's model and is on there (weft_profile.h). What comes of it is
            fgpacing::route's (fg_pacing.h), which asks nothing about where the depth comes from: Weft generates the same with the
            network, with the game's depth and in performance mode */
+        {   /* (3.1.4) */
+          const auto wg = sc.find("weft_motion_guard");
+          const bool guard = wg == sc.end() || (wg->second != "no" && wg->second != "0");
+          if (guard != weftMotionGuard) std::printf("[weft] fewer generated frames in fast motion: %s\n", guard ? "on" : "off"), std::fflush(stdout);
+          weftMotionGuard = guard;
+        }
         const auto vm = sc.find("fg_video_modelo"), vp = sc.find("fg_video_presentacion");
         const auto vo = sc.find("fg_video_objetivo");
         fgpacing::RouteInput asked;
@@ -9500,6 +9526,20 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static double madeFrom = 0.0;
         if (wv.hazPuesto() && wv.hazTomaCuadro()) batch = newSource, madeFrom = wv.hazDrive().into;
         /* (2.7.5) over a video, the frame that came last turn: taken as real now, or let go as the same picture again */
+        /* (3.1.4) the layer's fields, as they become whole: when each was first seen is what pairs it with its real frame */
+        gameMotion.poll(glfwGetTime(), !gameMotionOff && fgOverGame && fgEngine == FgVideo::Engine::Weft && fgVideo.abierto());
+        if (static double motionTold = 0.0; fgOverGame && fgVideo.abierto() && glfwGetTime() - motionTold > 30.0) {
+          motionTold = glfwGetTime();
+          const FgVideo::MotionFigures mf = fgVideo.motionFigures();
+          if (mf.judged > 0 || mf.priors > 0 || mf.capped > 0) {
+            const gamemotion::Reading r = gamemotion::readingOf(mf.units < 0 ? 0 : mf.units);
+            std::printf("[weft] game motion: %ld real frames analysed with the game's vectors (%s), %ld pairs compared with the flow, %ld real frames with "
+                        "fewer generated for the speed (last %.1f %% of the width per real frame)\n",
+                        mf.priors, mf.units < 0 ? (gameMotion.opened() ? "their units not learnt yet" : "none from the layer") : gamemotion::unitName(r.unit), mf.judged,
+                        mf.capped, mf.speed * 100.0f);
+            std::fflush(stdout);
+          }
+        }
         if (std::string e; !fgVideo.settleTrial(glfwGetTime(), &e)) {
           fgVideoRoto = true;
           fgVideo.cerrar();

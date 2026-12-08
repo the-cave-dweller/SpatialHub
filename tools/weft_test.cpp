@@ -14,6 +14,21 @@
          (2.7.15) a ribbed knit drifting slowly (ribs PERIOD px apart at 1080 rows, 26 by default) and a fast hand with
          flexing fingers over it, 24 fps: x2, x4 and x6 over PAIRS pairs (8), measured apart over the hand and over the
          ribs, and the share of the ribs' flow that took the wrong rib. OUTDIR gets crops of a, the truth, Weft, the blend, b
+     weft_test motion WIDTH HEIGHT OUTDIR [MULT]
+         (3.1.4) a camera turning between two real frames: a panorama with a smooth sky, a textured ground and a row of
+         pillars (a repeating pattern), a box that moves on its own, motion blur, and a still HUD on top (text, a map and a
+         crosshair) that the game's vectors do not know about. The game's motion vectors are drawn with it (DLSS's way:
+         render pixels at half the size, where each pixel was in the previous frame) and go through what the viewer does with
+         them (src/game_motion.h). For turns of 2 to 15 % of the width per real frame, x MULT (8) between the two: each
+         generated frame against the true one, for the plain blend, Weft as before 3.1.4, Weft with sources only inside their
+         frame, and with the game's vectors as its prior. PSNR, the edge error (how far the generated frame's edges are from
+         the true ones: a ghost doubles them), the HUD's PSNR and that of the strips the turn brings in and takes out. It also
+         learns the vectors' units from the flow, as the viewer does, and fails if it learns the wrong ones or if the vectors
+         make any turn worse. OUTDIR gets a crop of each way at the fastest turns
+     weft_test motionviewer WIDTH HEIGHT
+         (3.1.4) FgVideo over a game with the game's vectors, as the viewer drives it: a slow turn, a fast one and calm, 26
+         real frames a second at x8. Fails unless it learns the vectors' units from its own read-back flow, analyses with
+         them, generates fewer frames in the fast turn and goes back to the multiplier once calm
      weft_test clip RAWDIR FRAMES WIDTH HEIGHT OUTDIR [SAVE_FROM SAVE_COUNT]
          RAWDIR/001.rgba, 002.rgba...: every even frame is left out and generated from its two neighbours
      weft_test carry RAWDIR FRAMES WIDTH HEIGHT
@@ -76,6 +91,7 @@
    depth maps (synth only): the filling is then guided by depth, and the generated frame's depth map is measured against
    the true one. */
 #include "../src/weft.h"
+#include "../src/game_motion.h"
 #include "../src/fg_pacing.h"
 #include "../src/fgvideo.h"
 #include "../src/weft_profile.h"
@@ -556,6 +572,63 @@ struct Bench {
     }
     std::sort(took.begin(), took.end());
     if (batchMs) *batchMs = took.empty() ? 0.0 : took[took.size() / 2];
+    std::vector<Frame> out;
+    for (int k = 1; k < mult; k++) out.push_back(download(fg.output((uint32_t)(k - 1)), w, h));
+    return out;
+  }
+  /* (3.1.4) the game's prior (RGBA16F, Weft::kPriorW x kPriorH) into Weft's image, after Weft gave its images their layout */
+  void uploadPrior(const std::vector<uint16_t> &prior) {
+    std::memcpy(stage.bytes, prior.data(), prior.size() * 2);
+    begin(g);
+    fg.recordFirst(g.cb);
+    VkImageMemoryBarrier pre = barrier(fg.priorImage(), VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)Weft::kPriorW, (uint32_t)Weft::kPriorH, 1};
+    vkCmdCopyBufferToImage(g.cb, stage.buffer, fg.priorImage(), VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    VkImageMemoryBarrier post = barrier(fg.priorImage(), VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
+    finish(g);
+  }
+  /* (3.1.4) a coarse level's flow, as floats (what FgVideo reads back to learn the vectors' units) */
+  std::vector<float> coarseFlow(int *lw, int *lh) {
+    const int l = fg.coarseLevel();
+    *lw = fg.levelWidth(l), *lh = fg.levelHeight(l);
+    begin(g);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)*lw, (uint32_t)*lh, 1};
+    vkCmdCopyImageToBuffer(g.cb, fg.levelFlow(l), VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    finish(g);
+    std::vector<float> flow((size_t)*lw * *lh * 4);
+    const uint16_t *half = (const uint16_t *)stage.bytes;
+    for (size_t i = 0; i < flow.size(); i++) flow[i] = halfToFloat(half[i]);
+    return flow;
+  }
+  /* (3.1.4) batch() with the game's prior for the pair (nullptr = none): the analysis of b with it, `repeat` times */
+  std::vector<Frame> batchWith(const Frame &a, const Frame &b, int mult, const std::vector<uint16_t> *prior, int repeat, double *analysisMs, double *batchMs) {
+    upload(a, 0);
+    if (first) upload(b, 1);
+    first = false;
+    fg.usePrior(false);
+    begin(g);
+    fg.recordAnalysis(g.cb, 0);
+    finish(g);
+    upload(b, 1);
+    if (prior) uploadPrior(*prior);
+    fg.usePrior(prior != nullptr);
+    std::vector<double> ta, tb;
+    for (int i = 0; i < repeat; i++) {
+      begin(g);
+      fg.recordAnalysis(g.cb, 1);
+      ta.push_back(finish(g) * 1000);
+      begin(g);
+      for (int k = 1; k < mult; k++) fg.recordGenerate(g.cb, 1, (float)k / (float)mult, (uint32_t)(k - 1));
+      tb.push_back(finish(g) * 1000);
+    }
+    fg.usePrior(false);
+    std::sort(ta.begin(), ta.end()), std::sort(tb.begin(), tb.end());
+    if (analysisMs) *analysisMs = ta[ta.size() / 2];
+    if (batchMs) *batchMs = tb[tb.size() / 2];
     std::vector<Frame> out;
     for (int k = 1; k < mult; k++) out.push_back(download(fg.output((uint32_t)(k - 1)), w, h));
     return out;
@@ -2248,6 +2321,338 @@ void crops(const std::string &path, const std::vector<const Frame *> &frames, in
   savePng(path, out.data(), cw * (int)frames.size(), ch);
 }
 
+/* ---- (3.1.4) a camera's turn, with the game's motion vectors ---- */
+namespace turn {
+/* the content moves left by `speed` px per frame (the camera turns right); the box moves on its own, right and down */
+struct Look {
+  int w, h;
+  float speed;
+};
+float boxX(const Look &l, float time) { return 0.62f * l.w + 0.35f * l.speed * time; }   /* the box's own motion against the screen */
+float boxY(const Look &l, float time) { return 0.62f * l.h + 0.004f * l.h * time; }
+/* the picture without its HUD at one moment, and which layer a pixel is (0 the scene, 1 the box) */
+void sceneAt(const Look &l, float time, float x, float y, float *rgb, int *layer) {
+  const float s = (float)l.h / 1080.0f;
+  const float bx = boxX(l, time), by = boxY(l, time), br = 0.09f * l.h;
+  if (std::fabs(x - bx) < br && std::fabs(y - by) < br) {
+    const float v = texture((x - bx) / s * 1.5f + 300, (y - by) / s * 1.5f + 300, 41);
+    rgb[0] = 0.85f * v + 0.1f, rgb[1] = 0.3f * v + 0.2f, rgb[2] = 0.15f;
+    *layer = 1;
+    return;
+  }
+  *layer = 0;
+  const float u = (x + l.speed * time) / s, v = y / s;   /* world, in 1080-row pixels */
+  if (y < 0.36f * l.h) {   /* a smooth sky: almost nothing for block matching to hold on to */
+    const float n = 0.035f * noise(u / 90, v / 90, 7);
+    rgb[0] = 0.35f + 0.25f * (float)y / l.h + n, rgb[1] = 0.55f + 0.2f * (float)y / l.h + n, rgb[2] = 0.85f + n;
+    return;
+  }
+  const float period = 44.0f;   /* pillars: a pattern that matches itself one period away */
+  const float inPeriod = u - period * std::floor(u / period);
+  if (y < 0.55f * l.h && inPeriod < 14.0f) {
+    const float shade = 0.45f + 0.25f * std::sin(inPeriod / 14.0f * 3.14159f);
+    rgb[0] = rgb[1] = rgb[2] = shade;
+    return;
+  }
+  const float t = texture(u, v, 3);
+  const bool tile = (((int)std::floor(u / 96) + (int)std::floor(v / 96)) & 1) != 0;
+  rgb[0] = t * (tile ? 0.9f : 0.55f), rgb[1] = t * 0.75f, rgb[2] = 0.2f + 0.45f * (1 - t);
+}
+/* the HUD: text bars top left, a map bottom left, a crosshair in the middle; true where it is */
+bool hudAt(const Look &l, int x, int y, float *rgb) {
+  const float s = (float)l.h / 1080.0f;
+  if (x > 40 * s && x < 520 * s && y > 40 * s && y < 140 * s) {
+    const int row = (int)((y - 40 * s) / (20 * s));
+    if ((row & 1) == 0 && ((int)(x / (9 * s)) % 5) != 4) {
+      rgb[0] = rgb[1] = rgb[2] = 0.95f;
+      return true;
+    }
+  }
+  if (x > 40 * s && x < 300 * s && y > l.h - 300 * s && y < l.h - 40 * s) {
+    const float v = texture(x / s * 2, y / s * 2, 77);
+    rgb[0] = 0.1f + 0.3f * v, rgb[1] = 0.3f + 0.5f * v, rgb[2] = 0.2f;
+    return true;
+  }
+  const float cx = std::fabs(x + 0.5f - 0.5f * l.w), cy = std::fabs(y + 0.5f - 0.5f * l.h);
+  if ((cx < 2 * s && cy < 22 * s && cy > 6 * s) || (cy < 2 * s && cx < 22 * s && cx > 6 * s)) {
+    rgb[0] = 0.1f, rgb[1] = 1.0f, rgb[2] = 0.2f;
+    return true;
+  }
+  return false;
+}
+/* the frame at `time` (in real frames), with motion blur over half a frame when `blur`; `hud` gets 1 where the HUD is */
+Frame frame(const Look &l, float time, bool blur, std::vector<uint8_t> *hud = nullptr) {
+  Frame f((size_t)l.w * l.h * 4);
+  if (hud) hud->assign((size_t)l.w * l.h, 0);
+  const int taps = blur ? 5 : 1;
+  for (int y = 0; y < l.h; y++)
+    for (int x = 0; x < l.w; x++) {
+      float rgb[3] = {0, 0, 0}, sum[3] = {0, 0, 0};
+      uint8_t *p = &f[((size_t)y * l.w + x) * 4];
+      if (hudAt(l, x, y, rgb)) {
+        if (hud) (*hud)[(size_t)y * l.w + x] = 1;
+      } else {
+        for (int k = 0; k < taps; k++) {
+          const float at = time + (taps > 1 ? 0.5f * ((float)k / (float)(taps - 1) - 0.5f) : 0.0f);
+          int layer;
+          sceneAt(l, at, x + 0.5f, y + 0.5f, rgb, &layer);
+          for (int c = 0; c < 3; c++) sum[c] += rgb[c];
+        }
+        for (int c = 0; c < 3; c++) rgb[c] = sum[c] / (float)taps;
+      }
+      for (int c = 0; c < 3; c++) p[c] = (uint8_t)std::lround(std::min(1.0f, std::max(0.0f, rgb[c])) * 255);
+      p[3] = 255;
+    }
+  return f;
+}
+/* the game's vectors of the frame at `time`, as the layer sends them: DLSS's render size (half), reduced to the field, each
+   vector in render pixels to where that pixel was one frame before. The HUD is not in them */
+gamemotion::Field field(const Look &l, float time) {
+  gamemotion::Field f;
+  f.renderW = (uint32_t)l.w / 2, f.renderH = (uint32_t)l.h / 2;
+  shMotionField(f.renderW, f.renderH, &f.w, &f.h);
+  f.seq = (uint64_t)time + 1, f.format = 97 /* R16G16B16A16_SFLOAT */, f.flags = SH_MOTION_FROM_NEURAL;
+  f.xy.resize((size_t)f.w * f.h * 2);
+  const float toRender = (float)f.renderW / (float)l.w;
+  for (uint32_t j = 0; j < f.h; j++)
+    for (uint32_t i = 0; i < f.w; i++) {
+      const float x = ((float)i + 0.5f) / (float)f.w * (float)l.w, y = ((float)j + 0.5f) / (float)f.h * (float)l.h;
+      float rgb[3];
+      int layer;
+      sceneAt(l, time, x, y, rgb, &layer);
+      float px, py;   /* where it was a frame before, minus where it is, in screen pixels */
+      if (layer == 1) px = boxX(l, time - 1) - boxX(l, time), py = boxY(l, time - 1) - boxY(l, time);
+      else px = l.speed, py = 0.0f;
+      /* stored as half floats, as the layer's field is */
+      f.xy[((size_t)j * f.w + i) * 2] = gamemotion::halfToFloat(gamemotion::floatToHalf(px * toRender));
+      f.xy[((size_t)j * f.w + i) * 2 + 1] = gamemotion::halfToFloat(gamemotion::floatToHalf(py * toRender));
+    }
+  return f;
+}
+/* how far a frame's edges are from the true ones: the mean absolute difference of their gradient's size (Sobel over the
+   luminance, 0 to 255). A ghost puts an edge where there is none and halves the real one */
+double edgeError(const Frame &a, const Frame &b, int w, int h) {
+  auto luma = [&](const Frame &f, int x, int y) {
+    const uint8_t *p = &f[((size_t)y * w + x) * 4];
+    return 0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2];
+  };
+  auto grad = [&](const Frame &f, int x, int y) {
+    const float gx = luma(f, x + 1, y - 1) + 2 * luma(f, x + 1, y) + luma(f, x + 1, y + 1) - luma(f, x - 1, y - 1) - 2 * luma(f, x - 1, y) - luma(f, x - 1, y + 1);
+    const float gy = luma(f, x - 1, y + 1) + 2 * luma(f, x, y + 1) + luma(f, x + 1, y + 1) - luma(f, x - 1, y - 1) - 2 * luma(f, x, y - 1) - luma(f, x + 1, y - 1);
+    return std::sqrt(gx * gx + gy * gy) * 0.25f;
+  };
+  double sum = 0.0;
+  for (int y = 1; y < h - 1; y++)
+    for (int x = 1; x < w - 1; x++) sum += std::fabs(grad(a, x, y) - grad(b, x, y));
+  return sum / ((double)(w - 2) * (h - 2));
+}
+}  // namespace turn
+
+/* weft_test motion WIDTH HEIGHT OUTDIR [MULT] (see the head of this file) */
+int motion(int w, int h, const std::string &out, int mult) {
+  Bench bench;
+  bench.start(w, h, false, (uint32_t)std::max(2, mult));
+  const float speeds[] = {0.02f, 0.04f, 0.07f, 0.10f, 0.15f};
+  const char *ways[] = {"plain blend", "Weft before 3.1.4", "Weft, sources in frame", "Weft + game vectors", "vectors, sources anywhere"};
+  constexpr int kWays = 5;
+  gamemotion::Units units;
+  bool worse = false;
+  double sumPsnr[kWays] = {}, sumEdge[kWays] = {};
+  std::printf("x%d, %dx%d, motion blur over half a frame; per way: PSNR dB · edge error (0-255, lower is better) · HUD PSNR dB\n", mult, w, h);
+  std::vector<double> analysisPlain, analysisPrior, batchPlain, batchPrior, cpuPrior, cpuSpeed, cpuJudge;
+  for (float speedShare : speeds) {
+    const turn::Look look{w, h, speedShare * (float)w};
+    std::vector<uint8_t> hud;
+    const Frame a = turn::frame(look, 0.0f, true), b = turn::frame(look, 1.0f, true, &hud);
+    std::vector<Frame> truths;
+    for (int k = 1; k < mult; k++) truths.push_back(turn::frame(look, (float)k / (float)mult, true));
+    const gamemotion::Field f = turn::field(look, 1.0f);
+    /* what the viewer does with the field before the analysis, timed */
+    std::vector<uint16_t> prior;
+    double t0 = now();
+    gamemotion::prior(f, gamemotion::Reading{0, 1, 1}, 1.0f, Weft::kPriorW, Weft::kPriorH, prior);
+    cpuPrior.push_back((now() - t0) * 1000);
+    t0 = now();
+    const float said = gamemotion::speedOf(f, gamemotion::Reading{0, 1, 1}, 1.0f);
+    cpuSpeed.push_back((now() - t0) * 1000);
+    double psnr[kWays] = {}, edge[kWays] = {}, hudPsnr[kWays] = {}, sidePsnr[kWays] = {};
+    std::vector<uint8_t> sides((size_t)w * h, 0);   /* the strips a turn brings in and takes out: a tenth of the width on each side */
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++) sides[(size_t)y * w + x] = (x < w / 10 || x >= w - w / 10) && !hud[(size_t)y * w + x];
+    std::vector<std::vector<Frame>> made(kWays);
+    for (int way = 0; way < kWays; way++) {
+      if (way == 0) {
+        for (int k = 1; k < mult; k++) made[0].push_back(blendAt(a, b, (float)k / (float)mult));
+      } else {
+        bench.fg.edgeSources(way == 2 || way == 3);
+        double am = 0, bm = 0;
+        made[(size_t)way] = bench.batchWith(a, b, mult, way >= 3 ? &prior : nullptr, 5, &am, &bm);
+        (way >= 3 ? analysisPrior : analysisPlain).push_back(am), (way >= 3 ? batchPrior : batchPlain).push_back(bm);
+        if (way == 2) {   /* the flow without the vectors: what the viewer compares them with to learn their units */
+          int lw = 0, lh = 0;
+          const std::vector<float> coarse = bench.coarseFlow(&lw, &lh);
+          t0 = now();
+          const gamemotion::Verdict v = gamemotion::judge(f, 1.0f, coarse.data(), lw, lh);
+          cpuJudge.push_back((now() - t0) * 1000);
+          const char *learnt = nullptr;
+          units.see(v, &learnt);
+          if (v.usable && v.best >= 0) {
+            const gamemotion::Reading r = gamemotion::readingOf(v.best);
+            std::printf("  units by the flow at %.0f %%: best %s %+d %+d (error %.4f of the motion %.4f)%s\n", speedShare * 100, gamemotion::unitName(r.unit), r.sx, r.sy,
+                        v.error[v.best], v.motion, learnt ? " · learnt" : "");
+          } else {
+            std::printf("  units by the flow at %.0f %%: not enough motion to tell\n", speedShare * 100);
+          }
+        }
+      }
+      for (int k = 1; k < mult; k++) {
+        const Frame &g = made[(size_t)way][(size_t)k - 1], &t = truths[(size_t)k - 1];
+        psnr[way] += ::psnr(g, t) / (mult - 1), edge[way] += turn::edgeError(g, t, w, h) / (mult - 1);
+        hudPsnr[way] += region(g, t, hud, 1).psnr / (mult - 1), sidePsnr[way] += region(g, t, sides, 1).psnr / (mult - 1);
+      }
+      sumPsnr[way] += psnr[way], sumEdge[way] += edge[way];
+    }
+    std::printf("turn of %4.1f %% of the width per real frame (%.0f px; the vectors say %.1f %%):\n", speedShare * 100, look.speed, said * 100);
+    for (int way = 0; way < kWays; way++)
+      std::printf("  %-26s %6.2f dB · edges %5.2f · HUD %6.2f dB · side strips %6.2f dB\n", ways[way], psnr[way], edge[way], hudPsnr[way], sidePsnr[way]);
+    if (psnr[3] + 0.3 < psnr[2] || edge[3] > edge[2] + 0.3) worse = true;
+    if (speedShare >= 0.10f) {   /* the crops: a, the truth halfway, each way halfway, b */
+      const int half = mult / 2 - 1;
+      std::vector<const Frame *> row = {&a, &truths[(size_t)half]};
+      for (int way = 0; way < kWays; way++) row.push_back(&made[(size_t)way][(size_t)half]);
+      row.push_back(&b);
+      char name[64];
+      std::snprintf(name, sizeof name, "/turn-%02d.png", (int)std::lround(speedShare * 100));
+      const int cw = w / 6, ch = h / 3;
+      crops(out + name, row, w, w / 2 - cw / 2, h / 4, cw, ch);
+      std::snprintf(name, sizeof name, "/hud-%02d.png", (int)std::lround(speedShare * 100));
+      crops(out + name, row, w, 0, 0, w / 4, h / 6);
+      std::snprintf(name, sizeof name, "/map-%02d.png", (int)std::lround(speedShare * 100));
+      crops(out + name, row, w, 0, h - h / 3, w / 6, h / 3);
+      std::snprintf(name, sizeof name, "/side-%02d.png", (int)std::lround(speedShare * 100));
+      crops(out + name, row, w, w - w / 8, h / 3, w / 8, h / 3);
+    }
+  }
+  std::printf("mean over the five turns:\n");
+  for (int way = 0; way < kWays; way++) std::printf("  %-26s %6.2f dB · edges %5.2f\n", ways[way], sumPsnr[way] / 5, sumEdge[way] / 5);
+  const gamemotion::Reading r = units.reading();
+  const bool wrongUnits = !units.known() || !(r == gamemotion::Reading{0, 1, 1});
+  std::printf("units learnt from the flow: %s\n",
+              units.known() ? (std::string(gamemotion::unitName(r.unit)) + (r.sx < 0 ? ", x reversed" : "") + (r.sy < 0 ? ", y reversed" : "")).c_str() : "none");
+  auto median = [](std::vector<double> v) {
+    std::sort(v.begin(), v.end());
+    return v.empty() ? 0.0 : v[v.size() / 2];
+  };
+  std::printf("card: analysis of a real frame %.2f ms without the vectors, %.2f ms with them · a batch of %d %.2f / %.2f ms\n", median(analysisPlain),
+              median(analysisPrior), mult - 1, median(batchPlain), median(batchPrior));
+  std::printf("processor, per real frame: the prior %.3f ms, the speed %.3f ms, the units' verdict %.3f ms\n", median(cpuPrior), median(cpuSpeed), median(cpuJudge));
+  if (wrongUnits) std::printf("FAIL: the units were not learnt as render pixels, +x +y\n");
+  if (worse) std::printf("FAIL: the game's vectors made a turn worse than the flow alone\n");
+  return wrongUnits || worse ? 1 : 0;
+}
+
+/* weft_test motionviewer WIDTH HEIGHT: (3.1.4) FgVideo as the viewer drives it over a game, with the game's vectors handed
+   in before each real frame (FgVideo::gameMotion): 26 real frames a second, x8, a slow turn, then a fast one, then calm.
+   It fails unless FgVideo learns the vectors' units from its own read-back flow, analyses with them, takes the count down
+   during the fast turn and gives it back once calm */
+int motionViewer(int w, int h) {
+  VkDev dev;
+  std::string err;
+  if (!dev.init({}, &err)) die("VkDev: " + err);
+  int card = -1;
+  if (const char *wanted = std::getenv("CARD"); wanted && *wanted) {
+    uint32_t count = 0;
+    vkEnumeratePhysicalDevices(dev.instance(), &count, nullptr);
+    std::vector<VkPhysicalDevice> cards(count);
+    vkEnumeratePhysicalDevices(dev.instance(), &count, cards.data());
+    for (uint32_t i = 0; i < count && card < 0; i++) {
+      VkPhysicalDeviceProperties p{};
+      vkGetPhysicalDeviceProperties(cards[i], &p);
+      if (std::strstr(p.deviceName, wanted)) card = (int)i;
+    }
+    if (card < 0) die("CARD: no card with that in its name");
+  }
+  if (!dev.createDevice({}, VK_NULL_HANDLE, &err, card)) die("VkDev: " + err);
+  std::printf("card: %s\n", dev.deviceName().c_str());
+  Gpu g;
+  g.phys = dev.phys(), g.device = dev.device(), g.family = dev.queueFamily(), g.queue = dev.queue();
+  VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, pci.queueFamilyIndex = g.family;
+  VK(vkCreateCommandPool(g.device, &pci, nullptr, &g.pool));
+  VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  cai.commandPool = g.pool, cai.commandBufferCount = 1;
+  VK(vkAllocateCommandBuffers(g.device, &cai, &g.cb));
+  VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  VK(vkCreateFence(g.device, &fci, nullptr, &g.fence));
+  const Image source = frameImage(g, w, h);
+  Staging stage = staging(g, (VkDeviceSize)w * h * 4);
+  bool first = true;
+  auto put = [&](const Frame &f) {
+    std::memcpy(stage.bytes, f.data(), f.size());
+    begin(g);
+    VkImageMemoryBarrier pre = barrier(source.image, first ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT,
+                                       VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+    vkCmdCopyBufferToImage(g.cb, stage.buffer, source.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    VkImageMemoryBarrier post = barrier(source.image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
+    finish(g);
+    first = false;
+  };
+  VkImg real;
+  real.img = source.image, real.view = source.view, real.w = w, real.h = h;
+  FgVideo fg;
+  if (!fg.preparar(dev, w, h, 8, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft, false)) die("FgVideo: " + err);
+  /* the turn: the content's offset (px) per real frame; the scene drawn at that offset, its vectors from the frame before */
+  const turn::Look look{w, h, 1.0f};
+  auto fieldBetween = [&](float before, float now) {
+    gamemotion::Field f = turn::field(look, now);
+    const float toRender = (float)f.renderW / (float)w;
+    for (uint32_t j = 0; j < f.h; j++)
+      for (uint32_t i = 0; i < f.w; i++) {
+        const float x = ((float)i + 0.5f) / (float)f.w * (float)w, y = ((float)j + 0.5f) / (float)f.h * (float)h;
+        float rgb[3];
+        int layer;
+        turn::sceneAt(look, now, x, y, rgb, &layer);
+        const float px = layer == 1 ? turn::boxX(look, before) - turn::boxX(look, now) : now - before;
+        const float py = layer == 1 ? turn::boxY(look, before) - turn::boxY(look, now) : 0.0f;
+        f.xy[((size_t)j * f.w + i) * 2] = px * toRender, f.xy[((size_t)j * f.w + i) * 2 + 1] = py * toRender;
+      }
+    return f;
+  };
+  float offset = 0.0f, before = 0.0f;
+  bool cappedFast = false, learnt = false;
+  long priorsAtFast = 0;
+  for (int i = 0; i < 48; i++) {
+    const float share = i < 16 ? 0.05f : i < 28 ? 0.13f : 0.01f;   /* slow, fast, calm */
+    before = offset, offset += share * (float)w;
+    put(turn::frame(look, offset, false));
+    const gamemotion::Field f = fieldBetween(before, offset);
+    fg.gameMotion(true, i > 0 ? &f : nullptr, 1.0f, true);
+    if (!fg.nuevoReal(real, (double)i / 26.0, &err)) die("nuevoReal: " + err);
+    bool changed = false;
+    fg.vista((double)i / 26.0 + 0.01, &changed);
+    const FgVideo::MotionFigures m = fg.motionFigures();
+    if (m.units >= 0 && !learnt) learnt = true, std::printf("  real frame %d: the units are learnt (%s)\n", i, gamemotion::unitName(gamemotion::readingOf(m.units).unit));
+    if (i >= 18 && i < 28 && m.capping) cappedFast = true;
+    if (i == 16) priorsAtFast = m.priors;
+    if (i % 4 == 3)
+      std::printf("  real frame %2d: turn %4.1f %% · speed seen %5.1f %% · %s · priors %ld · judged %ld\n", i, share * 100, m.speed * 100,
+                  m.capping ? "fewer generated" : "the multiplier's", m.priors, m.judged);
+  }
+  vkDeviceWaitIdle(dev.device());
+  const FgVideo::MotionFigures m = fg.motionFigures();
+  const bool calm = !m.capping;
+  fg.cerrar();
+  std::printf("units %s · %ld real frames analysed with the vectors (%ld before the fast turn) · %ld with fewer generated · %s at the end\n",
+              learnt ? "learnt" : "NOT learnt", m.priors, priorsAtFast, m.capped, calm ? "the multiplier's again" : "STILL CAPPED");
+  const bool ok = learnt && m.priors > 0 && priorsAtFast > 0 && cappedFast && calm;
+  if (!ok) std::printf("FAIL\n");
+  return ok ? 0 : 1;
+}
+
 /* weft_test ribs WIDTH HEIGHT OUTDIR [PERIOD PAIRS]: x2, x4 and x6 between consecutive source frames of ribScene, each
    generated frame against the scene drawn at its moment, apart over the hand (grown by 16 px over the hand in the two real
    frames and the true one) and over the ribs (the rest). Next to it the plain blend and the nearest real frame (what the
@@ -3430,6 +3835,8 @@ int main(int argc, char **argv) {
     bench.times();
     return 0;
   }
+  if (mode == "motionviewer" && argc >= 4) return motionViewer(std::atoi(argv[2]), std::atoi(argv[3]));
+  if (mode == "motion" && argc >= 5) return motion(std::atoi(argv[2]), std::atoi(argv[3]), argv[4], argc > 5 ? std::atoi(argv[5]) : 8);
   if (mode == "ribs" && argc >= 5)
     return ribs(std::atoi(argv[2]), std::atoi(argv[3]), argv[4], argc > 5 ? (float)std::atof(argv[5]) : 26.0f, argc > 6 ? std::atoi(argv[6]) : 8);
   if (mode == "multi" && argc >= 5) {

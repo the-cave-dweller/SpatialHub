@@ -344,14 +344,27 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
   if (!whole && compose_.opened()) compose_.skip();
   /* (2.6.20) with the other card measuring the flow, only the luminance is made here; the flow comes later (bringWeft) */
   const bool away = !whole && remoteLive();
+  motionBefore(cb, k, !away && !whole);   /* (3.1.4) the game's vectors as the analysis's prior, and the last pair's verdict */
   if (away || whole) weft_.recordLuma(cb, newest);
   else weft_.recordAnalysis(cb, newest);
+  motionAfter(cb, k, !away && !whole);
   /* the first one only starts the history; the others generate the N between the previous real one and this */
   uint32_t count = std::min(n_, times ? (uint32_t)times->size() : (uint32_t)std::max(0, mult_ - 1));
   /* (3.0.12) adaptive: as many as this moment needs, up to the multiplier (0: the real frame alone, its analysis still made) */
   const bool adaptiveNow = adaptiveCount_ >= 0 && !times;
   if (adaptiveNow) count = std::min(count, (uint32_t)adaptiveCount_);
   adaptiveCount_ = -1;
+  /* (3.1.4) fewer while the picture moves fast (game_motion.h, Guard): by the game's vectors of this pair when their units
+     are known, by the flow of the pair before otherwise. Not with ShaderBeam's moments, which are its own */
+  if (overGame_ && !times && lote_ > 0) {
+    float speed = flowSpeed_;
+    if (fieldHere_ && fieldSteps_ > 0.0f && units_.known()) speed = gamemotion::speedOf(field_, units_.reading(), fieldSteps_);
+    lastSpeed_ = speed;
+    std::string said;
+    count = (uint32_t)guard_.count((int)count, speed, &said);
+    if (!said.empty()) std::printf("[weft] %s\n", said.c_str()), std::fflush(stdout);
+  }
+  fieldHere_ = false;
   /* (3.0.22) Mailbox locked to the refresh (fg_pacing.h, locked): the batch's points on the refresh's grid, each generated for its
      own moment, as many as the multiplier asks for (the batch's count plus its real frame) */
   std::vector<fgpacing::Slot> lockedPlan;
@@ -491,6 +504,123 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
   }
   lote_++;
   return true;
+}
+
+/* ---- (3.1.4) the game's motion vectors (game_motion.h) ---- */
+void FgVideo::gameMotion(bool overGame, const gamemotion::Field *field, float steps, bool guard) {
+  overGame_ = overGame;
+  if (guard != guardWanted_ || guard != guard_.enabled()) guard_.enable(guard);
+  guardWanted_ = guard;
+  fieldHere_ = overGame && field && field->valid() && steps > 0.0f;
+  if (fieldHere_) field_ = *field, fieldSteps_ = steps;
+}
+
+FgVideo::MotionFigures FgVideo::motionFigures() const {
+  MotionFigures f;
+  f.priors = priorsUsed_, f.judged = pairsJudged_, f.capped = guard_.cappedFrames(), f.units = units_.index(), f.capping = guard_.capping(), f.speed = lastSpeed_;
+  return f;
+}
+
+bool FgVideo::hostBuffer(HostBuffer &b, VkDeviceSize size, VkBufferUsageFlags usage, bool cached, std::string *err) {
+  if (b.buf) return true;
+  const VkDevice d = dev_->device();
+  VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+  bi.size = size, bi.usage = usage, bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+  if (vkCreateBuffer(d, &bi, nullptr, &b.buf) != VK_SUCCESS) return b.buf = VK_NULL_HANDLE, (err && (*err = "vkCreateBuffer (Weft's motion)", true)), false;
+  VkMemoryRequirements mr;
+  vkGetBufferMemoryRequirements(d, b.buf, &mr);
+  VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+  ai.allocationSize = mr.size;
+  const VkMemoryPropertyFlags host = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+  ai.memoryTypeIndex = cached ? tipoMemoria(dev_->phys(), mr.memoryTypeBits, host | VK_MEMORY_PROPERTY_HOST_CACHED_BIT) : UINT32_MAX;
+  if (ai.memoryTypeIndex == UINT32_MAX) ai.memoryTypeIndex = tipoMemoria(dev_->phys(), mr.memoryTypeBits, host);
+  if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(d, &ai, nullptr, &b.mem) != VK_SUCCESS || vkBindBufferMemory(d, b.buf, b.mem, 0) != VK_SUCCESS ||
+      vkMapMemory(d, b.mem, 0, VK_WHOLE_SIZE, 0, &b.map) != VK_SUCCESS) {
+    dropBuffer(b);
+    if (err) *err = "no memory for Weft's motion";
+    return false;
+  }
+  return true;
+}
+
+void FgVideo::dropBuffer(HostBuffer &b) {
+  if (dev_ && dev_->ok()) {
+    if (b.map) vkUnmapMemory(dev_->device(), b.mem);
+    if (b.buf) vkDestroyBuffer(dev_->device(), b.buf, nullptr);
+    if (b.mem) vkFreeMemory(dev_->device(), b.mem, nullptr);
+  }
+  b = HostBuffer{};
+}
+
+/* before the analysis of a new real frame, in its command buffer `k` (whose fence was just waited for):
+     1. the last pair's coarse flow, if its buffer is done: compared with the game's field it was measured with, a vote on
+        the units (game_motion.h, Units), and its speed for the guard when there are no vectors;
+     2. this pair's prior, if the units are known: the field as UV backward motion, uploaded into Weft's prior image */
+void FgVideo::motionBefore(VkCommandBuffer cb, size_t k, bool local) {
+  if (readbackPending_ && readback_.map && (readbackCb_ == k || vkGetFenceStatus(dev_->device(), vallas_[readbackCb_]) == VK_SUCCESS)) {
+    readbackPending_ = false;
+    const int lw = weft_.levelWidth(readbackLevel_), lh = weft_.levelHeight(readbackLevel_);
+    std::vector<float> flow((size_t)lw * lh * 4);
+    const uint16_t *half = (const uint16_t *)readback_.map;
+    for (size_t i = 0; i < flow.size(); i++) flow[i] = gamemotion::halfToFloat(half[i]);
+    flowSpeed_ = gamemotion::speedOfFlow(flow.data(), lw, lh);
+    if (judgedField_.valid() && judgedSteps_ > 0.0f) {
+      const gamemotion::Verdict v = gamemotion::judge(judgedField_, judgedSteps_, flow.data(), lw, lh);
+      if (v.usable) pairsJudged_++;
+      const char *said = nullptr;
+      units_.see(v, &said);
+      if (said) {
+        const gamemotion::Reading r = units_.reading();
+        if (units_.known())
+          std::printf("[weft] the game's motion vectors are in %s%s%s (%ux%u, learnt from Weft's own flow): from now on they guide it\n", gamemotion::unitName(r.unit),
+                      r.sx < 0 ? ", x reversed" : "", r.sy < 0 ? ", y reversed" : "", judgedField_.renderW, judgedField_.renderH);
+        else
+          std::printf("[weft] the game's motion vectors stopped agreeing with the picture (7 of the last 10 pairs): Weft goes on with its own flow until they are learnt again\n");
+        std::fflush(stdout);
+      }
+    }
+  }
+  weft_.usePrior(false);
+  if (!local || !overGame_ || !fieldHere_ || !units_.known() || !weft_.priorImage()) return;
+  if (priorUp_.size() != cbs_.size()) {
+    for (HostBuffer &b : priorUp_) dropBuffer(b);
+    priorUp_.assign(cbs_.size(), HostBuffer{});
+  }
+  if (!hostBuffer(priorUp_[k], (VkDeviceSize)Weft::kPriorW * Weft::kPriorH * 8, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, false, nullptr)) return;
+  gamemotion::prior(field_, units_.reading(), fieldSteps_, Weft::kPriorW, Weft::kPriorH, priorBytes_);
+  std::memcpy(priorUp_[k].map, priorBytes_.data(), priorBytes_.size() * 2);
+  weft_.recordFirst(cb);
+  const uint32_t same = VK_QUEUE_FAMILY_IGNORED;
+  const VkImageMemoryBarrier pre = barrera(weft_.priorImage(), same, same, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+  VkBufferImageCopy c{};
+  c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)Weft::kPriorW, (uint32_t)Weft::kPriorH, 1};
+  vkCmdCopyBufferToImage(cb, priorUp_[k].buf, weft_.priorImage(), VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+  const VkImageMemoryBarrier post = barrera(weft_.priorImage(), same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
+  weft_.usePrior(true);
+  priorsUsed_++;
+  if (priorsUsed_ == 1) std::printf("[weft] first real frame analysed with the game's motion vectors\n"), std::fflush(stdout);
+}
+
+/* after the analysis (made here): its coarse flow, read back for the next real frame's motionBefore */
+void FgVideo::motionAfter(VkCommandBuffer cb, size_t k, bool local) {
+  if (!local || !overGame_) return;
+  readbackLevel_ = weft_.coarseLevel();
+  const int lw = weft_.levelWidth(readbackLevel_), lh = weft_.levelHeight(readbackLevel_);
+  if (readbackLevel_ < 0 || lw <= 0 || lh <= 0) return;
+  if (!hostBuffer(readback_, (VkDeviceSize)lw * lh * 8, VK_BUFFER_USAGE_TRANSFER_DST_BIT, true, nullptr)) return;
+  VkBufferImageCopy c{};
+  c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)lw, (uint32_t)lh, 1};
+  vkCmdCopyImageToBuffer(cb, weft_.levelFlow(readbackLevel_), VK_IMAGE_LAYOUT_GENERAL, readback_.buf, 1, &c);
+  VkBufferMemoryBarrier host{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+  host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+  host.srcQueueFamilyIndex = host.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, host.buffer = readback_.buf, host.size = VK_WHOLE_SIZE;
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &host, 0, nullptr);
+  readbackPending_ = true, readbackCb_ = k;
+  /* the field this pair's flow is to be compared with: while the units are not known, the flow was measured without it */
+  if (fieldHere_) judgedField_ = field_, judgedSteps_ = fieldSteps_;
+  else judgedField_ = gamemotion::Field{}, judgedSteps_ = 0.0f;
 }
 
 /* the generated frames of a batch, each at its moment, and their copies to the ring images kept for them */
@@ -817,6 +947,8 @@ void FgVideo::cerrar() {
     destruir(trial_);
     destruir(lastReal_);
     destruir(beforeReal_);
+    for (HostBuffer &b : priorUp_) dropBuffer(b);
+    dropBuffer(readback_);
     if (probeMap_) vkUnmapMemory(dev_->device(), probeMem_);
     if (probe_) vkDestroyBuffer(dev_->device(), probe_, nullptr);
     if (probeMem_) vkFreeMemory(dev_->device(), probeMem_, nullptr);
@@ -832,6 +964,7 @@ void FgVideo::cerrar() {
   weft_.abandon();   /* if the device was gone already, its handles went with it */
   waiting_ = held_ = trial_ = lastReal_ = beforeReal_ = Img{};
   probe_ = VK_NULL_HANDLE, probeMem_ = VK_NULL_HANDLE, probeMap_ = nullptr, probeSlot_ = 0, probeBefore_ = false, trialOn_ = false;
+  priorUp_.clear(), readback_ = HostBuffer{}, readbackPending_ = false, readbackLevel_ = -1, fieldHere_ = false, flowSpeed_ = -1.0f;   /* (3.1.4) */
   cadence_.reset(), realBeforeAt_ = -1.0, batchStart_ = 0.0, batchBefore_.clear();
   planFrom_ = planTo_ = beforeFrom_ = beforeTo_ = shownMoment_ = -1.0, planCount_ = beforeCount_ = 0, lockClasses_ = 0, shownPoint_ = -1, freshView_ = false;
   heldReady_ = false, heldFrom_ = -1.0, bringWaitMs_ = -1.0;
