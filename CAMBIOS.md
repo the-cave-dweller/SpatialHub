@@ -5,6 +5,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 3.2.4 (pendiente) · El menú de cada monitor se abre con un clic en su flecha, no al pasar el ratón
 
+- **Las pestañas, a la derecha de fábrica.** Rodolfo: «que las tabs estén a la derecha por default». La columna de pestañas empieza en el borde derecho; quien ya la movió conserva su sitio, y «Volver a las pestañas de fábrica» la deja a la derecha.
+
 - **La pestaña de cada monitor con lente lleva una flechita «⌄» a la derecha.** Rodolfo: el menú de Full 3D y Modo 2D salía con el ratón todavía lejos, incluso sobre la pestaña de Juegos. La causa: el rectángulo invisible del menú, que cuelga bajo la pestaña, contaba como zona de paso aunque no estuviera dibujado. Ahora no se abre nada solo: un clic en la pestaña (o en su flecha) abre el menú justo debajo de ella; otro clic, un clic fuera, Esc o B lo cierra. Con el mando, A sobre la pestaña lo abre y B lo cierra.
 - **Un menú cerrado no ocupa sitio**: la barra de pestañas de debajo responde igual que sin él. En una ventana pequeña el menú se queda dentro de ella.
 - **Al dejar el ratón medio segundo sobre la pestaña de un monitor sale su nombre completo**, solo sobre la propia pestaña. El aviso que invita a probar Full 3D ahora dice «abre la flecha de su pestaña».

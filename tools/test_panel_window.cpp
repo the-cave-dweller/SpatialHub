@@ -196,7 +196,7 @@ int main() {
   check(P::drop(P::Drag::Row, top, "", row) == P::Drop::None, "the row's ground let go in the middle: nothing");
   // the factory column on the left: 64 wide, from 120 to 900
   P::DragPlace left{0.0f, 0.0f, 200.0f, 120.0f, 64.0f, 780.0f, 0.0f, 0.0f, 1600.0f, 1000.0f, P::Side::Left};
-  check(P::kFactorySide == P::Side::Left, "the factory row: a column on the left");
+  check(P::kFactorySide == P::Side::Right, "the factory row: a column on the right");
   left.x = 230.0f, left.y = 400.0f;
   check(P::drop(P::Drag::Tab, left, "juegos", row) == P::Drop::Reorder, "a tab along its column: reorder");
   left.x = 700.0f;
@@ -209,7 +209,7 @@ int main() {
   check(P::drop(P::Drag::Tile, left, "ajustes:offload", row) == P::Drop::Pin, "a tile onto the column: pinned");
   check(P::sideOf(P::Drop::ToRight, P::Side::Left) == P::Side::Right && P::sideOf(P::Drop::Reorder, P::Side::Top) == P::Side::Top, "the side a drop leaves");
   check(P::sideNamed(P::sideWord(P::Side::Bottom)) == P::Side::Bottom && P::sideNamed(P::sideWord(P::Side::Right)) == P::Side::Right &&
-            P::sideNamed("") == P::Side::Left && P::sideNamed("abajo") == P::Side::Bottom,
+            P::sideNamed("") == P::Side::Right && P::sideNamed("abajo") == P::Side::Bottom,
         "the saved word, and nothing saved is the factory column");
   top.x = 600.0f, top.y = 110.0f;
   check(P::drop(P::Drag::Tile, top, "ajustes:offload", row) == P::Drop::Pin, "a tile onto the row: pinned");
