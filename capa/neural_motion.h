@@ -17,11 +17,13 @@
    (3.1.2, Ray Reconstruction) Cyberpunk 2077 with path tracing, its layer log (21:13-21:34): the RR evaluate reads,
    besides its colour input, three more RGBA16F images of the input's size in one launch only (the one that packs the
    network's inputs), one more in the last launch, two RGBA8 (the albedos, also read in the last launch, where RR puts
-   them back), an R32F, an R8 and an R16F. Neural Forge, which reads NGX's parameters, says one of those RGBA16F images
-   is the motion vectors, but nothing in what the launches name tells which: the vectors, the normals and the other guide
-   are read in the same launch, with the same format and size. So none is taken (a wrong one would carry the history by
-   the normals), and the evaluate is told apart as a guided one (`guides`, SHN_FRAME_GUIDED): the plugin keeps a history
-   for it without the game's vectors. */
+   them back), an R32F, an R8 and an R16F. Vectors, normals and another guide: the same format, the same size, the same
+   launch. MEASURED (21:48 and 21:50, the layer's lists with each image's handle against Neural Forge's journal, which
+   reads NGX's parameters and names the vectors by the same VkImage): in both of RR's variants (50 launches, the guides
+   packed in launch 2; 16 launches, in launch 4) the vectors are the FIRST four-channel float guide that launch names,
+   i.e. the one at the lowest place in its parameters (0x7f6bcc85f860 and 0x7f6c0cedc930). The 3.1.2 build before took
+   none, the plugin kept its history in place, and moving the camera left a ghost trail. Rule: with three or more guides
+   (Ray Reconstruction), the first four-channel float image of the input's size, never a surface, after the colour. */
 #pragma once
 
 #include <cstdint>
@@ -40,20 +42,6 @@ struct Candidate {
 
 inline bool twoChannel(VkFormat f) { return f == VK_FORMAT_R16G16_SFLOAT || f == VK_FORMAT_R32G32_SFLOAT; }
 inline bool fourChannelFloat(VkFormat f) { return f == VK_FORMAT_R16G16B16A16_SFLOAT || f == VK_FORMAT_R32G32B32A32_SFLOAT; }
-
-/* the index in `seen` of the motion vectors, or -1. `colorW`/`colorH`: the colour input's size */
-inline int pick(const std::vector<Candidate> &seen, uint32_t colorW, uint32_t colorH) {
-  int two = -1, four = -1, fours = 0;
-  for (size_t i = 0; i < seen.size(); i++) {
-    const Candidate &c = seen[i];
-    if (c.isColor || !c.texture || c.everSurface) continue;
-    const bool same = c.width == colorW && c.height == colorH;
-    if (twoChannel(c.format) && (two < 0 || same)) two = (int)i;
-    if (fourChannelFloat(c.format) && same) four = (int)i, fours++;
-  }
-  if (two >= 0) return two;
-  return fours == 1 ? four : -1;
-}
 
 /* how many of `seen` are guides: colour images of the input's size that the evaluate reads, never writes, besides the colour
    input and the vectors (`motion`: the index pick gave, or -1). Super Resolution reads none or a mask; Ray Reconstruction
@@ -84,5 +72,26 @@ inline int guides(const std::vector<Candidate> &seen, uint32_t colorW, uint32_t 
   return n;
 }
 inline bool rayReconstruction(int guideCount) { return guideCount >= 3; }
+
+/* the index in `seen` of the motion vectors, or -1. `colorW`/`colorH`: the colour input's size. `seen` is in the order the
+   launches first name each image, and within a launch in the order of its parameters */
+inline int pick(const std::vector<Candidate> &seen, uint32_t colorW, uint32_t colorH) {
+  int two = -1, four = -1, firstFour = -1, fours = 0;
+  for (size_t i = 0; i < seen.size(); i++) {
+    const Candidate &c = seen[i];
+    if (c.isColor || !c.texture || c.everSurface) continue;
+    const bool same = c.width == colorW && c.height == colorH;
+    if (twoChannel(c.format) && (two < 0 || same)) two = (int)i;
+    if (fourChannelFloat(c.format) && same) {
+      four = (int)i, fours++;
+      if (firstFour < 0) firstFour = (int)i;
+    }
+  }
+  if (two >= 0) return two;
+  if (fours == 1) return four;
+  /* (3.1.2) Ray Reconstruction: its vectors are the first of its four-channel float guides (see the top of this file) */
+  if (fours > 1 && rayReconstruction(guides(seen, colorW, colorH, -1))) return firstFour;
+  return -1;
+}
 
 }  // namespace neuralmotion
