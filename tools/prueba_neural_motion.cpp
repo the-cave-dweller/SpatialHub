@@ -40,7 +40,7 @@ int main() {
   /* Ray Reconstruction: several four-channel guides of the input's size; none is taken for vectors */
   const std::vector<Candidate> guides = {{rgba16, 853, 480, true, false, true},  {rgba16, 853, 480, true, false, false},
                                          {rgba16, 853, 480, true, false, false}, {rgba16, 853, 480, true, false, false}};
-  check(neuralmotion::pick(guides, 853, 480) == -1, "several four-channel images (guides): no vectors");
+  check(neuralmotion::pick(guides, 853, 480) == 1, "three four-channel guides (Ray Reconstruction): the first is the vectors");
 
   /* never the colour itself, never a surface, never another size */
   check(neuralmotion::pick({{rgba16, 853, 480, true, false, true}}, 853, 480) == -1, "the colour input alone: no vectors");
@@ -53,7 +53,7 @@ int main() {
 
   /* Cyberpunk 2077 with path tracing and Ray Reconstruction, its layer log (21:27, command buffer 57507, 16 launches): what
      the launches name at the input's size and the output's, DLSS's own working images left out but for one of each kind.
-     Neural Forge's journal names one of the RGBA16F images read in launch 4 as the vectors; nothing here tells which */
+     the vectors are the first RGBA16F guide launch 4 names (Neural Forge's journal, by handle, in the same variant at 21:50) */
   const VkFormat rgba8 = VK_FORMAT_R8G8B8A8_UNORM, r16 = VK_FORMAT_R16_SFLOAT;
   const std::vector<Candidate> rr = {
       {rgba16, 1280, 720, true, false, true},                 /* the colour input, [0-15] */
@@ -77,10 +77,37 @@ int main() {
       {rgba16, 1280, 720, true, false, false},                /* [15-15] */
   };
   const int rrMotion = neuralmotion::pick(rr, 1280, 720);
-  check(rrMotion == -1, "Ray Reconstruction (Cyberpunk): no image is taken for the vectors among its guides");
+  check(rrMotion == 3, "Ray Reconstruction (Cyberpunk, 16 launches): the first RGBA16F guide is the vectors");
   const int rrGuides = neuralmotion::guides(rr, 1280, 720, rrMotion);
-  check(rrGuides == 6, "Ray Reconstruction (Cyberpunk): its six colour guides of the input's size are counted");
+  check(rrGuides == 5, "Ray Reconstruction (Cyberpunk): its five other colour guides of the input's size are counted");
   check(neuralmotion::rayReconstruction(rrGuides), "Ray Reconstruction (Cyberpunk): handed over as guided");
+  /* RR's other variant (21:48, command buffer 2, 50 launches; the guides packed in launch 2, the albedos first). Neural
+     Forge: «evaluate on 0x7f6bcc867580 (…; depth 0x7f6c087979c0, motion vectors 0x7f6bcc85f860); Ray Reconstruction» */
+  const std::vector<Candidate> rr50 = {
+      {rgba16, 1280, 720, true, false, true},                 /* 0x7f6bcc867580, the colour input [1-47] */
+      {r16, 1, 1, true, true, false},
+      {r16, 1, 1, true, false, false},
+      {rgba8, 1280, 720, true, false, false},                 /* the albedos [2-2] */
+      {rgba8, 1280, 720, true, false, false},
+      {rgba16, 1280, 720, true, false, false},                /* 0x7f6bcc85f860 [2-2]: the vectors */
+      {rgba16, 1280, 720, true, false, false},                /* 0x7f6c087c50a0 [2-2] */
+      {rgba16, 1280, 720, true, true, false},                 /* [2-2], once a surface */
+      {VK_FORMAT_R32_SFLOAT, 1280, 720, true, false, false},
+      {r16, 1280, 720, true, false, false},
+      {rgba16, 1280, 720, true, true, false},                 /* DLSS's own */
+      {rg16, 1280, 720, true, true, false},
+      {rg16, 1280, 720, true, true, false},
+      {VK_FORMAT_D32_SFLOAT, 1280, 720, true, false, false},  /* 0x7f6c087979c0, the depth */
+      {rgba16, 3840, 2160, false, true, false},
+      {rgba16, 1280, 720, true, false, false},                /* 0x7f6bcc86ae80 [20-49] */
+      {rgba16, 3840, 2160, true, true, false},
+  };
+  const int rr50Motion = neuralmotion::pick(rr50, 1280, 720);
+  check(rr50Motion == 5, "Ray Reconstruction (Cyberpunk, 50 launches): the first RGBA16F guide, after the albedos, is the vectors");
+  check(neuralmotion::rayReconstruction(neuralmotion::guides(rr50, 1280, 720, rr50Motion)), "Ray Reconstruction (50 launches): guided");
+  /* two four-channel images and no other guide: not RR, none taken (as before) */
+  const std::vector<Candidate> twoFours = {{rgba16, 853, 480, true, false, true}, {rgba16, 853, 480, true, false, false}, {rgba16, 853, 480, true, false, false}};
+  check(neuralmotion::pick(twoFours, 853, 480) == -1, "two four-channel images without RR's guides: no vectors");
   /* the same game's Super Resolution evaluate: the vectors, and no guide */
   const int srMotion = neuralmotion::pick(cyberpunk, 853, 480);
   check(neuralmotion::guides(cyberpunk, 853, 480, srMotion) == 0, "Super Resolution (Cyberpunk): no guides");
