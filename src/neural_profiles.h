@@ -219,21 +219,59 @@ inline Values forgeSnapshot(const std::function<std::string(const std::string &)
     if (const std::string v = now(k); !v.empty()) out.push_back({k, v});
   return out;
 }
+/* two values of a setting are the same: as text, or as numbers («1» and «1.0» are the same setting) */
+inline bool sameValue(const std::string &a, const std::string &b) {
+  if (a == b) return true;
+  char *ea = nullptr, *eb = nullptr;
+  const double x = std::strtod(a.c_str(), &ea), y = std::strtod(b.c_str(), &eb);
+  return ea != a.c_str() && eb != b.c_str() && *ea == '\0' && *eb == '\0' && x == y;
+}
 /* what to send to put a profile back: its values that differ from what is in effect, in the profile's order. Numbers are
    compared as numbers («1» and «1.0» are the same setting) */
 inline Values forgeChanges(const Values &profile, const std::function<std::string(const std::string &)> &now) {
   Values out;
-  const auto same = [](const std::string &a, const std::string &b) {
-    if (a == b) return true;
-    char *ea = nullptr, *eb = nullptr;
-    const double x = std::strtod(a.c_str(), &ea), y = std::strtod(b.c_str(), &eb);
-    return ea != a.c_str() && eb != b.c_str() && *ea == '\0' && *eb == '\0' && x == y;
-  };
+  const auto same = sameValue;
   for (const auto &[k, v] : profile) {
     if (v.empty() || std::find(forgeKeys().begin(), forgeKeys().end(), k) == forgeKeys().end()) continue;   /* a file edited by hand */
     if (!same(v, now(k))) out.push_back({k, v});
   }
   return out;
+}
+
+/* (3.1.2) THE PICKER. Rodolfo: «que deje hacer presets la sección de neural rendering». The page's own profiles and, on a game's
+   page, the ones for all games, one list in a drop-down at the top of the page (the plugin's own looks are under «Más»). A row of
+   it is an owner and a name */
+struct Pick {
+  std::string owner, name;
+  bool operator==(const Pick &o) const { return owner == o.owner && name == o.name; }
+};
+/* `owner`'s own first, then `general`'s (empty: none, as on the page of all games, where they are the same) */
+inline std::vector<Pick> picks(const std::string &backend, const std::string &owner, const std::string &general = std::string()) {
+  std::vector<Pick> out;
+  for (const std::string &n : list(backend, owner)) out.push_back({owner, n});
+  if (!general.empty() && general != owner)
+    for (const std::string &n : list(backend, general)) out.push_back({general, n});
+  return out;
+}
+/* a profile is what a page shows now when every value it keeps is the page's (a value the page does not have does not count); an
+   empty profile, or one that shares nothing with the page, is not */
+inline bool matches(const Values &profile, const Values &now) {
+  size_t shared = 0;
+  for (const auto &[k, v] : profile) {
+    const auto it = std::find_if(now.begin(), now.end(), [&](const std::pair<std::string, std::string> &kv) { return kv.first == k; });
+    if (it == now.end()) continue;
+    if (!sameValue(v, it->second)) return false;
+    shared++;
+  }
+  return shared > 0;
+}
+/* the first of `all` that the page shows now, or -1 */
+inline int shownNow(const std::string &backend, const std::vector<Pick> &all, const Values &now) {
+  for (size_t k = 0; k < all.size(); k++) {
+    Values v;
+    if (load(backend, all[k].owner, all[k].name, &v) && matches(v, now)) return (int)k;
+  }
+  return -1;
 }
 
 }  // namespace neuralprofiles

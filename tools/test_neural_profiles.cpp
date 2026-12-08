@@ -3,6 +3,7 @@
 //   c++ -std=c++17 -O2 tools/test_neural_profiles.cpp -o /tmp/test_neural_profiles && /tmp/test_neural_profiles
 #include "../src/neural_plugin_ctl.h"
 #include "../src/neural_profiles.h"
+#include "../src/neural_fovea.h"
 
 #include <cmath>
 #include <map>
@@ -125,6 +126,64 @@ int main() {
     require(forgeChanges(shot, now) == Values({{"local_tone", "0.3"}, {"style", "0"}}), "only what differs; 1 and 1.0 are the same value");
     require(forgeChanges({{"enabled", "0"}, {"rm", "-rf"}, {"intensity", ""}, {"passes", "2"}}, now) == Values({{"passes", "2"}}),
             "a profile cannot switch the model, nor send what the section does not edit, nor an empty value");
+
+    // (3.1.2) THE PRESETS: a page's whole state kept, put back, picked, renamed and deleted (the panel's rows are in test_neural_section)
+    {
+      neuralown::Settings page;
+      page.preset = 3, page.intensity = 1.3f, page.style = 1, page.passes = 2, page.modelResolution = 0.5f, page.history = false, page.model = "mine";
+      page.pass2Scale = 0.75f, page.modelInterval = 2;
+      neuralfovea::Settings area;
+      area.on = true, area.follow = neuralfovea::Middle, area.size = 2, area.scale = 1.5f, area.faces = false, area.passArea[1] = false;
+      Values all = neuralown::look(page);
+      for (auto &line : neuralfovea::profileLines(area)) all.push_back(line);
+      require(save(kOurs, "730390", "Noche", all) && save(kOurs, kEveryone, "Para todos 2", neuralown::look(neuralown::Settings())), "two presets saved");
+      // put back over a page with other values: its look, its cost and passes, and «Detalle donde miras»
+      Values got;
+      require(load(kOurs, "730390", "Noche", &got) && got == all, "kept as it was");
+      neuralown::Settings other;
+      other.enabled = true, other.style = 2, other.passes = 1, other.history = true;
+      neuralown::wear(other, got);
+      require(other.enabled && other.preset == 3 && std::fabs(other.intensity - 1.3f) < 1e-6f && other.style == 1 && other.passes == 2 &&
+                  std::fabs(other.modelResolution - 0.5f) < 1e-6f && !other.history && other.model == "mine" && other.modelInterval == 2 &&
+                  std::fabs(other.pass2Scale - 0.75f) < 1e-6f,
+              "worn: the look, the model, the passes, the resolution and the history; the switch stays the page's");
+      neuralfovea::Settings back;
+      require(neuralfovea::inProfile(got) && !neuralfovea::inProfile(neuralown::look(page)), "it says something of the area; a look alone does not");
+      neuralfovea::take(back, got);
+      require(back.on && back.follow == neuralfovea::Middle && back.size == 2 && std::fabs(back.scale - 1.5f) < 1e-6f && !back.faces && back.passArea[0] &&
+                  !back.passArea[1] && back.passArea[2] && back.contour == area.contour,
+              "«Detalle donde miras» back as it was");
+      for (const auto &kv : neuralfovea::profileLines(area))
+        require(kv.first.find("panel") == std::string::npos && kv.first.find("webcam") == std::string::npos && kv.first.find("overlay") == std::string::npos,
+                "nothing of the monitor's own in it: " + kv.first);
+      // the picker: the game's own first, then the ones for every game; and which one the page shows now
+      const std::vector<Pick> picked = picks(kOurs, "730390", kEveryone);
+      const size_t mine = list(kOurs, "730390").size(), general = list(kOurs, kEveryone).size();
+      const auto noche = std::find(picked.begin(), picked.end(), Pick{"730390", "Noche"});
+      require(picked.size() == mine + general && noche != picked.end() && picked[mine - 1].owner == "730390" && picked[mine].owner == kEveryone &&
+                  picks(kOurs, kEveryone, kEveryone).size() == general,
+              "the game's own first, then everybody's; on everybody's page, once");
+      Values shown = neuralown::look(other);
+      for (auto &line : neuralfovea::profileLines(back)) shown.push_back(line);
+      require(matches(got, shown) && shownNow(kOurs, picked, shown) == (int)(noche - picked.begin()), "worn, the page shows it");
+      for (auto &kv : shown)
+        if (kv.first == "intensity") kv.second = "1.0";
+      require(!matches(got, shown) && shownNow(kOurs, picked, shown) == -1, "one value moved: none is shown");
+      require(matches({{"intensity", "1"}}, {{"intensity", "1.00"}}) && !matches({}, shown) && !matches({{"nothing", "1"}}, shown),
+              "numbers as numbers; an empty profile, or one sharing nothing, is not shown");
+      // renamed and deleted
+      const auto listed = [&](const char *n) {
+        const std::vector<std::string> l = list(kOurs, "730390");
+        return std::find(l.begin(), l.end(), n) != l.end();
+      };
+      require(rename(kOurs, "730390", "Noche", "Noche fría") && listed("Noche fría") && !listed("Noche") && list(kOurs, "730390").size() == mine, "renamed");
+      require(save(kOurs, "730390", "Otra", all) && !rename(kOurs, "730390", "Noche fría", "Otra") && !rename(kOurs, "730390", "Otra", "a/b"),
+              "not over another, nor to a name that will not do");
+      require(load(kOurs, "730390", "Noche fría", &got) && got == all, "the same values under the new name");
+      require(remove(kOurs, "730390", "Noche fría") && remove(kOurs, "730390", "Otra") && list(kOurs, "730390").size() == mine - 1 &&
+                  remove(kOurs, kEveryone, "Para todos 2"),
+              "deleted");
+    }
 
     require(system(("rm -rf '" + home + "'").c_str()) == 0, "cleanup");
     std::puts("test_neural_profiles: passed");

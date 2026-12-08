@@ -239,6 +239,25 @@ inline neuralown::Lines pluginLines(const Settings &s, bool camera) {
    game ([<id>], read live by its layer), "sec:<section>" one of the viewer's pages ([desktop], [video], [viewer],
    [viewer:<id>], each maybe @screen), whose lines the viewer hands its module with their inheritance */
 
+/* (3.1.2) what a neural profile keeps of «Detalle donde miras» (neural_profiles.h): the page's lines, without what belongs to the
+   monitor (its size, its webcam) or to tuning it (the zones drawn over the picture). Put back with take() */
+inline neuralown::Lines profileLines(const Settings &s) {
+  neuralown::Lines l = {{"foveated", s.on ? "1" : "0"}};
+  if (s.follow >= 0) l.push_back({"foveated_follow", followWord(s.follow)});
+  l.push_back({"foveated_size", sizeWord(s.size)});
+  l.push_back({"foveated_scale", neuralown::twoDecimals(s.scale)});
+  l.push_back({"foveated_contour", neuralown::twoDecimals(s.contour)});
+  l.push_back({"foveated_faces", s.faces ? "1" : "0"});
+  for (int k = 0; k < 3; k++) l.push_back({"pass" + std::to_string(k + 1) + "_coverage", s.passArea[k] ? "area" : "whole"});
+  return l;
+}
+/* whether a profile says anything of it (one saved before 3.1.2 does not, and leaves the page's as it is) */
+inline bool inProfile(const neuralown::Lines &profile) {
+  for (const auto &kv : profile)
+    if (kv.first == "foveated") return true;
+  return false;
+}
+
 /* a page's `foveated*` lines over `s` */
 inline void take(Settings &s, const neuralown::Lines &lines) {
   for (const auto &[k, v] : lines) {
