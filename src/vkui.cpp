@@ -5154,8 +5154,10 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (chippage::headBelow(dock, chipOpened)) solid(bands.head.x + 20.0f, bands.head.y + 1.0f, bands.head.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
         const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
         mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
-        icono({panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, icoBack_, tinta[0], tinta[1], tinta[2], 1.0f);
-        text(adonde, panelBack_.x + 40.0f * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
+        const bool fwd = chippage::backArrowForward(dock);   /* (3.2.4) toward the tab column on the right */
+        icono({fwd ? panelBack_.x + panelBack_.w - 32.0f * s : panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, fwd ? icoAdelante_ : icoBack_,
+              tinta[0], tinta[1], tinta[2], 1.0f);
+        text(adonde, panelBack_.x + (fwd ? 16.0f : 40.0f) * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
         const std::string titulo = (size_t)st_.pestana < st_.pestanas.size() ? st_.pestanas[(size_t)st_.pestana] : std::string();
         fuente_ = hayBarlow_ ? 2 : 0;
         const float titleX = chippage::backAtRight(dock) ? bands.head.x + 18.0f * s : panelBack_.x + panelBack_.w + 16.0f * s;
@@ -5964,16 +5966,22 @@ void Hud::dibujaPanel(int vw, int vh) {
     const bool pageFromChip = isPage(st_.pestana) && st_.chipPage == st_.pestana;
     const chippage::Bands cardBands = chippage::bands(pageSide, pageFromChip, {tarjeta.x, tarjeta.y, tarjeta.w, tarjeta.h}, 52.0f * s, 44.0f, 6.0f * s, 10.0f * s);
     const float headY = cardBands.head.y;
+    bool backAtRightHere = false;
     if (const std::string back = backLabel(); !back.empty()) {   /* (2.2) and a page's (Efectos, Fondos) in the panel in a window */
       const float tamB = 15.0f * s, wT = textWidth(back, tamB);
-      const chippage::Box bb = chippage::backButton(pageSide, cardBands.head, 44.0f * s + wT + 16.0f * s, 34.0f * s, 14.0f * s, 10.0f * s);
+      /* (3.2.4) the way back on the tab column's side (chip_page.h cardBackSide); a page its chip opened keeps its dock's */
+      const pinnedtabs::Side backSide = pageFromChip ? pageSide : chippage::cardBackSide(st_.tabsSide, halves);
+      const bool fwd = chippage::backArrowForward(backSide);
+      const chippage::Box bb = chippage::backButton(backSide, cardBands.head, 44.0f * s + wT + 16.0f * s, 34.0f * s, 14.0f * s, 10.0f * s);
       panelBack_ = {bb.x, bb.y, bb.w, bb.h};
       if (chippage::headBelow(pageSide, pageFromChip)) solid(cardBands.head.x + 20.0f, headY + 1.0f, cardBands.head.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
       const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
       mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
-      icono({panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, icoBack_, tinta[0], tinta[1], tinta[2], 1.0f);
-      text(back, panelBack_.x + 40.0f * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
-      if (!chippage::backAtRight(pageSide)) titleX = panelBack_.x + panelBack_.w + 16.0f * s;
+      icono({fwd ? panelBack_.x + panelBack_.w - 32.0f * s : panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, fwd ? icoAdelante_ : icoBack_,
+            tinta[0], tinta[1], tinta[2], 1.0f);
+      text(back, panelBack_.x + (fwd ? 16.0f : 40.0f) * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
+      backAtRightHere = chippage::backAtRight(backSide);
+      if (!backAtRightHere) titleX = panelBack_.x + panelBack_.w + 16.0f * s;
     }
     /* (2.2) the buttons that open Efectos and Fondos, at the right of the title of the tab they belong to: the page's icon, its name and an
        arrow; in grey where it has nothing to do (Efectos on the desktop, as its tab was) */
@@ -6022,7 +6030,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (settingsPage) {
       /* (3.0.40) with the controller, each bumper says where it goes: «LB · Fluidez (FG)», «Offload · RB» */
       const int count = (int)letters_.size();
-      float x = tarjeta.x + tarjeta.w - 14.0f * s;
+      float x = backAtRightHere && panelBack_.w > 0.0f ? panelBack_.x - 10.0f * s : tarjeta.x + tarjeta.w - 14.0f * s;   /* (3.2.4) left of the way back */
       const float y = tarjeta.y + 10.0f * s;
       auto bumper = [&](const char *word, int dir) {
         const std::string &to = count > 1 ? letters_[(size_t)((hereK + dir + count) % count)].name : std::string();

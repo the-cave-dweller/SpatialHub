@@ -37,6 +37,16 @@ inline bool headBelow(Side s, bool fromChip) { return s == Side::Bottom || (from
 /* the way back at the head's right end: in a row the chips are at its right end; a column on the right has them on the right */
 inline bool backAtRight(Side s) { return s != Side::Left; }
 
+/* (3.2.4) Rodolfo: «que los botones de back de las categorías se muevan a la derecha con las tabs dinámicamente». The pinned way back of the
+   hub's card (Categorías, Ajustes, a sub-page, a page not opened from a chip) sits on the tab column's side: at the head's right end with the
+   column on the right, at the left end with it on the left, and with a row (top, bottom, or halves) at the left, as it always was. It follows
+   the column live, as it is read every frame. A page opened from its chip keeps the chip rule above (dockSide) */
+inline Side cardBackSide(int tabsSide, bool halves) {
+  return !halves && (Side)std::clamp(tabsSide, 0, 3) == Side::Right ? Side::Right : Side::Left;
+}
+/* the way back's arrow points toward the tab column when this is on the right: «Categorías ›» */
+inline bool backArrowForward(Side tabColumn) { return tabColumn == Side::Right; }
+
 /* over the whole screen: the page's panel. `screen` the canvas, `m` its margin, `colW` a column's width, `cardX`/`cardW` where the hub's
    card was (a sheet goes there, as wide as the card up to `sheetMostW`, against the card's right end, under or over the chips), `wantH` the
    height its rows want (< 0: not known yet, the most), `s` the scale, `fromChip` whether its chip opened it. A sheet takes up to 55 % of the screen's height (at least 340 points

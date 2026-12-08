@@ -96,6 +96,12 @@ int main() {
           "top: head on top, the way back at its right end (the chips' end of the row)");
     check(C::backAtRight(S::Right) && !C::headBelow(S::Top, true) && !C::headBelow(S::Left, false), "top and the classic column: head on top");
   }
+  {   /* (3.2.4) the card's way back follows the tab column */
+    check(C::cardBackSide((int)S::Right, false) == S::Right && C::cardBackSide((int)S::Left, false) == S::Left, "the way back goes to the tab column's side");
+    check(C::cardBackSide((int)S::Top, false) == S::Left && C::cardBackSide((int)S::Bottom, false) == S::Left && C::cardBackSide((int)S::Right, true) == S::Left,
+          "with a row (or halves) it stays at the left");
+    check(C::backArrowForward(S::Right) && !C::backArrowForward(S::Left), "its arrow points toward a column on the right");
+  }
   std::printf("%s\n", failures ? "FAILED" : "all right");
   return failures ? 1 : 0;
 }
