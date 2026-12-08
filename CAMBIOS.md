@@ -14,6 +14,9 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   0.5.11 también arranca con el Re-Detailer cuando no hay línea `model`. En Plugins, «Recomendado» es el Re-Detailer.
   «Detalle donde miras» sigue en «Movimiento y caras». Lo ya guardado manda, y los vídeos y el escritorio (el visor)
   conservan sus valores.
+- **Un solo selector del modelo por defecto.** «Todos los juegos» (Efectos › Renderizado neuronal) llama a su fila «Modelo por defecto»
+  (el Re-Detailer de fábrica; el de NVIDIA o uno tuyo si lo eliges) y la página de cada juego dice «Modelo (por defecto: X)»; el que
+  elige un juego manda sobre el de todos. Está en `[default]` de `~/.config/spatialhub`, que ya respetan todos los juegos sin modelo propio.
 - **El HUD del juego, sin relieve y sin botón.** Rodolfo: «el HUD con relieve apagado, por defecto y sin botón, el botón va a
   ajustes». El HUD queda en el plano de la pantalla (`hud_plano`, encendido de fábrica; lo guardado manda) y el botón rápido
   «HUD» de la barra de título desaparece: el único lugar es Ajustes › Pantalla y 3D › «HUD del juego en el plano de la pantalla».
