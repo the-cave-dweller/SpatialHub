@@ -709,7 +709,16 @@ int main() {
       if (!has("efx:nf:fov_on:")) apply("plegar:efx-fovea", 0, 0, true);
       check(has("efx:nf:fov_on:"), "the group opens");
       if (!row("efx:nf:fov_on:").valor) apply("efx:nf:fov_on:", 0, 0, true);
-      check(row("efx:nf:fov_on:").valor && has("efx:nf:fov_faces:") && !row("efx:nf:fov_faces:").valor, "«Caras con detalle» is there, off");
+      // (3.1.2) never touched: «Movimiento y caras» (the area follows the motion, faces on), on any monitor
+      check(row("efx:nf:fov_on:").valor && has("efx:nf:fov_faces:") && row("efx:nf:fov_faces:").valor, "«Caras con detalle» is there, on by default");
+      {
+        const Hud::ItemPanel &chosen = has("efx:nf:fov_follow3:") ? row("efx:nf:fov_follow3:") : row("efx:nf:fov_follow2:");
+        check(!chosen.opciones.empty() && chosen.opciones[(size_t)chosen.elegido] == std::string(idioma::tr("Movimiento y caras")), "the follow option starts on «Movimiento y caras»");
+        const neuralfovea::Settings fresh = neuralfovea::read("NEVER-SET-MONITOR");
+        check(fresh.follow == neuralfovea::Motion && fresh.faces, "a monitor never set reads motion and faces");
+      }
+      apply("efx:nf:fov_faces:", 0, 0, true);
+      check(!row("efx:nf:fov_faces:").valor, "«Caras con detalle» off");
       apply("efx:nf:fov_faces:", 0, 0, true);
       check(row("efx:nf:fov_faces:").valor, "«Caras con detalle» on");
       const Hud::ItemPanel &follow = has("efx:nf:fov_follow3:") ? row("efx:nf:fov_follow3:") : row("efx:nf:fov_follow2:");
@@ -726,7 +735,12 @@ int main() {
       const std::string games = monitor.rfind("monitor:", 0) == 0 ? "default@" + monitor.substr(8) : "default";
       for (const auto &[k, v] : neuralfovea::sectionLines(text, games)) faces = faces || (k == "foveated_faces" && v == "1");
       check(!monitor.empty() && faces, "kept in [" + monitor + "] and every game's [" + games + "] says foveated_faces = 1");
-      if (monitor.rfind("monitor:", 0) == 0) check(!neuralfovea::read("ANOTHER-MONITOR").faces, "another monitor keeps its own");
+      if (monitor.rfind("monitor:", 0) == 0) {
+        neuralfovea::Settings off = neuralfovea::read(monitor.substr(8));
+        off.faces = false;
+        check(neuralfovea::write(off, "OFF-MONITOR") && !neuralfovea::read("OFF-MONITOR").faces && neuralfovea::read("ANOTHER-MONITOR").faces && neuralfovea::read(monitor.substr(8)).faces,
+              "a monitor that turned faces off keeps its own; another one still starts on");
+      }
       if (const char *png = std::getenv("NEURAL_SECTION_RENDER"))
         for (float scroll : {900.0f, 1300.0f}) {
           st.corrida = scroll;

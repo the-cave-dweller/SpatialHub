@@ -44,13 +44,13 @@ inline const char *sizeWord(int s) { return s == 0 ? "small" : s == 2 ? "large" 
 
 struct Settings {
   bool on = false;
-  int follow = -1;          /* -1: not chosen yet (the head with a camera, else the motion) */
+  int follow = Motion;      /* (3.1.2) «Movimiento y caras» unless chosen otherwise; -1: the head with a camera, else the motion */
   int size = 1;             /* 0 small · 1 medium · 2 large */
   float contour = 0.5f;     /* the ring's quality: the network's density there, 0.25..0.9 */
   bool overlay = false;     /* the zones drawn over the picture, to tune them */
   bool webcam = false;      /* on a screen without the 3D monitor's camera: a webcam may be opened to follow the head */
   std::string webcamName;   /* (3.0.22) which one, by what its driver calls it; empty: the first one found */
-  bool faces = false;       /* «Caras con detalle»: a full-detail box on every face SpatialHub's viewer sees (plugin 0.4.1) */
+  bool faces = true;        /* (3.1.2) on unless chosen otherwise. «Caras con detalle»: a full-detail box on every face SpatialHub's viewer sees (plugin 0.4.1) */
   float scale = 1.0f;       /* the area's size, times the recommended one: 0.5..2 */
   float panelCm[2] = {0, 0};
   /* (2.7.23, plugin 0.4.7) where each of the model's passes runs while the area is on: on the area (true) or on the whole
