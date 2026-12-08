@@ -14291,8 +14291,8 @@ int main(int argc, char **argv) {
   /* Commands and options are English only (2.6.29, Rodolfo: «cosas como `odysseyvk juego` no deberían existir puesto que todo
      se migró a inglés»): the Spanish aliases are gone. */
   if (cmd == "screentest") return cmdScreenTest(argc - 2, argv + 2);
-  if (cmd == "headrecord") return cmdHeadRecord(argc - 2, argv + 2);   /* (3.1.2) */
 #ifdef HAVE_OPENCV
+  if (cmd == "headrecord") return cmdHeadRecord(argc - 2, argv + 2);   /* (3.1.2) the tracker is OpenCV's: without it there is nothing to record */
   if (cmd == "headstream") return cmdHeadStream(argc - 2, argv + 2);
   if (cmd == "keyboard") return cmdTeclado(argc - 2, argv + 2);   /* (2.0) KWin starts it: the controller's keyboard */
 #endif
