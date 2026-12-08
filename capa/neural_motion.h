@@ -12,7 +12,16 @@
    The rule: a two-channel float texture, never a surface, is the vectors (as before; one of the colour input's size first).
    Without one, a four-channel float texture of the colour input's size, never a surface, that is not the colour input, when
    it is the only such image: Super Resolution reads nothing else like it (its masks are one or two channels), while
-   Ray Reconstruction's guides are several of them, and then none is taken. */
+   Ray Reconstruction's guides are several of them, and then none is taken.
+
+   (3.1.2, Ray Reconstruction) Cyberpunk 2077 with path tracing, its layer log (21:13-21:34): the RR evaluate reads,
+   besides its colour input, three more RGBA16F images of the input's size in one launch only (the one that packs the
+   network's inputs), one more in the last launch, two RGBA8 (the albedos, also read in the last launch, where RR puts
+   them back), an R32F, an R8 and an R16F. Neural Forge, which reads NGX's parameters, says one of those RGBA16F images
+   is the motion vectors, but nothing in what the launches name tells which: the vectors, the normals and the other guide
+   are read in the same launch, with the same format and size. So none is taken (a wrong one would carry the history by
+   the normals), and the evaluate is told apart as a guided one (`guides`, SHN_FRAME_GUIDED): the plugin keeps a history
+   for it without the game's vectors. */
 #pragma once
 
 #include <cstdint>
@@ -45,5 +54,35 @@ inline int pick(const std::vector<Candidate> &seen, uint32_t colorW, uint32_t co
   if (two >= 0) return two;
   return fours == 1 ? four : -1;
 }
+
+/* how many of `seen` are guides: colour images of the input's size that the evaluate reads, never writes, besides the colour
+   input and the vectors (`motion`: the index pick gave, or -1). Super Resolution reads none or a mask; Ray Reconstruction
+   reads its albedos, normals and the rest, so three or more is RR (SHN_FRAME_GUIDED) */
+inline bool colourLike(VkFormat f) {
+  switch (f) {
+    case VK_FORMAT_R16G16B16A16_SFLOAT:
+    case VK_FORMAT_B10G11R11_UFLOAT_PACK32:
+    case VK_FORMAT_R32G32B32A32_SFLOAT:
+    case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+    case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+    case VK_FORMAT_R8G8B8A8_UNORM:
+    case VK_FORMAT_R8G8B8A8_SRGB:
+    case VK_FORMAT_B8G8R8A8_UNORM:
+    case VK_FORMAT_B8G8R8A8_SRGB:
+      return true;
+    default:
+      return false;
+  }
+}
+inline int guides(const std::vector<Candidate> &seen, uint32_t colorW, uint32_t colorH, int motion) {
+  int n = 0;
+  for (size_t i = 0; i < seen.size(); i++) {
+    const Candidate &c = seen[i];
+    if (c.isColor || (int)i == motion || !c.texture || c.everSurface) continue;
+    if (colourLike(c.format) && c.width == colorW && c.height == colorH) n++;
+  }
+  return n;
+}
+inline bool rayReconstruction(int guideCount) { return guideCount >= 3; }
 
 }  // namespace neuralmotion

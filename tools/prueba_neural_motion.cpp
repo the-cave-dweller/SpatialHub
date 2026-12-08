@@ -51,6 +51,46 @@ int main() {
   check(neuralmotion::pick({{rgba16, 853, 480, true, false, true}, {VK_FORMAT_R8G8B8A8_UNORM, 853, 480, true, false, false}}, 853, 480) == -1,
         "an eight-bit image is not the vectors");
 
+  /* Cyberpunk 2077 with path tracing and Ray Reconstruction, its layer log (21:27, command buffer 57507, 16 launches): what
+     the launches name at the input's size and the output's, DLSS's own working images left out but for one of each kind.
+     Neural Forge's journal names one of the RGBA16F images read in launch 4 as the vectors; nothing here tells which */
+  const VkFormat rgba8 = VK_FORMAT_R8G8B8A8_UNORM, r16 = VK_FORMAT_R16_SFLOAT;
+  const std::vector<Candidate> rr = {
+      {rgba16, 1280, 720, true, false, true},                 /* the colour input, [0-15] */
+      {r16, 1, 1, true, true, false},                         /* DLSS's 1x1, written */
+      {rgba16, 1280, 736, true, true, false},                 /* its working images */
+      {rgba16, 1280, 720, true, false, false},                /* [4-4] */
+      {rgba16, 1280, 720, true, false, false},                /* [4-4] */
+      {r16, 1, 1, true, false, false},                        /* the exposure */
+      {rgba16, 1280, 720, true, false, false},                /* [4-4] */
+      {rgba8, 1280, 720, true, false, false},                 /* the albedos, [4-15] */
+      {rgba8, 1280, 720, true, false, false},
+      {VK_FORMAT_R32_SFLOAT, 1280, 720, true, false, false},
+      {VK_FORMAT_R8_UNORM, 1280, 720, true, false, false},
+      {r16, 1280, 720, true, false, false},
+      {rgba16, 1280, 720, true, true, false},                 /* DLSS's, written in launch 4 */
+      {VK_FORMAT_R8G8B8A8_SNORM, 1280, 720, true, true, false},
+      {rgba16, 3840, 2160, true, true, false},                /* its history */
+      {VK_FORMAT_D32_SFLOAT, 1280, 720, true, false, false},  /* the depth */
+      {rgba16, 3840, 2160, false, true, false},               /* the outputs */
+      {rgba16, 3840, 2160, true, false, false},
+      {rgba16, 1280, 720, true, false, false},                /* [15-15] */
+  };
+  const int rrMotion = neuralmotion::pick(rr, 1280, 720);
+  check(rrMotion == -1, "Ray Reconstruction (Cyberpunk): no image is taken for the vectors among its guides");
+  const int rrGuides = neuralmotion::guides(rr, 1280, 720, rrMotion);
+  check(rrGuides == 6, "Ray Reconstruction (Cyberpunk): its six colour guides of the input's size are counted");
+  check(neuralmotion::rayReconstruction(rrGuides), "Ray Reconstruction (Cyberpunk): handed over as guided");
+  /* the same game's Super Resolution evaluate: the vectors, and no guide */
+  const int srMotion = neuralmotion::pick(cyberpunk, 853, 480);
+  check(neuralmotion::guides(cyberpunk, 853, 480, srMotion) == 0, "Super Resolution (Cyberpunk): no guides");
+  check(!neuralmotion::rayReconstruction(neuralmotion::guides(cyberpunk, 853, 480, srMotion)), "Super Resolution (Cyberpunk): not guided");
+  /* a mask or two is still Super Resolution */
+  std::vector<Candidate> masks = cyberpunk;
+  masks.push_back({rgba8, 853, 480, true, false, false});
+  masks.push_back({rgba8, 853, 480, true, false, false});
+  check(!neuralmotion::rayReconstruction(neuralmotion::guides(masks, 853, 480, neuralmotion::pick(masks, 853, 480))), "two masks are not Ray Reconstruction");
+
   std::printf(bad ? "%d BAD\n" : "all ok\n", bad);
   return bad ? 1 : 0;
 }
