@@ -3268,8 +3268,11 @@ int cmdAjustes(int argc, char **argv) {
         /* (3.0.30) Ajustes' tab while its list is open: back to its tiles */
         if (g.sub == 3 && st.pestana == 3 && !st.settingsSection.empty()) prefs::settingsSection("");
         st.pestana = (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) ? g.sub : 0;   /* (v1.18) before <= 3: FG (number 4) opened the 3D one */
-        /* (3.1.2) Fondos and Efectos are never tabs: this is their chip at the end of the row, and the page docks to the row's edge */
-        st.chipPage = Hud::isPage(st.pestana) ? st.pestana : -1;
+        /* (3.1.2) Fondos and Efectos out of the row: this is their chip at the end of it, and the page docks to the row's edge. (3.2.10) Pinned
+           as tabs, they open as any tab */
+        const bool pinnedPage = std::find(st.ordenPestanas.begin(), st.ordenPestanas.end(), st.pestana) != st.ordenPestanas.end();
+        st.chipPage = Hud::isPage(st.pestana) && !pinnedPage ? st.pestana : -1;
+        if (st.pestana == 5) prefs::efectosSubTab(0);   /* (3.2.10) Efectos itself; neural rendering has its own tab */
         if (st.chipPage >= 0) std::printf("[ajustes] page %d opened from its chip, docked to side %d\n", st.pestana, st.tabsSide);
         if (st.pestana == 1) ponCaratulas();   /* (v1.16) the first time it is entered */
         if (st.pestana == 2) prefs::integracionesDe("");   /* (v1.15) the lozenge: that of all the games */

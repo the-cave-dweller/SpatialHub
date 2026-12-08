@@ -24,9 +24,12 @@ constexpr const char *kSettings = "ajustes";
 inline constexpr const char *kDisplayKey = "ajustes:display";
 inline std::string current(const std::string &key) { return key == "3d" ? std::string(kDisplayKey) : key; }
 
-/* (3.1) Fondos and Efectos are never tabs: always their chips at the end of the row (Rodolfo: «no metas Efectos ya a pestañas, ni Fondos»).
-   Their keys still name their pages (links), but they are not pinned, and a saved row that has them drops them */
-inline bool pinnable(const std::string &key) { return key != "efectos" && key != "fondos"; }
+/* (3.1) Fondos and Efectos were never tabs, only their chips at the end of the row. (3.2.10) Rodolfo: «que la sección de fondos, renderizado
+   y efectos se puedan arrastrar, se abren y no dejan»: every known page can be pinned again, neural rendering included
+   ("ajustes:neural", which opens Efectos on its neural page). Unpinned, Fondos and Efectos keep their chips */
+inline bool pinnable(const std::string &) { return true; }
+/* a section that is a tab of its own: Ajustes' own pages, and (3.2.10) neural rendering, a page of Efectos */
+inline bool sectionTab(int s) { return settingssections::ownPage(s) || s == settingssections::Neural; }
 
 /* the hub's tab number for a key; -1 unknown */
 inline int tabOf(const std::string &keyAsSaved) {
@@ -36,7 +39,7 @@ inline int tabOf(const std::string &keyAsSaved) {
     if (*own[i] && key == own[i]) return i;
   if (key.rfind("ajustes:", 0) == 0) {
     const int s = settingssections::byKey(key.substr(8));
-    if (settingssections::ownPage(s)) return kSectionTab + s;
+    if (sectionTab(s)) return kSectionTab + s;
   }
   return -1;
 }
@@ -44,7 +47,7 @@ inline int tabOf(const std::string &keyAsSaved) {
 inline std::string keyOf(int tab) {
   static const char *const own[] = {kDisplayKey, "juegos", "integraciones", "ajustes", "", "efectos", "fondos"};   /* 0, the old 3D page */
   if (tab >= 0 && tab < 7) return own[tab];
-  if (tab >= kSectionTab && tab < kSectionTab + settingssections::kCount && settingssections::ownPage(tab - kSectionTab))
+  if (tab >= kSectionTab && tab < kSectionTab + settingssections::kCount && sectionTab(tab - kSectionTab))
     return std::string("ajustes:") + settingssections::info(tab - kSectionTab).key;
   return {};
 }
@@ -80,8 +83,8 @@ inline std::vector<std::string> defaults(bool lens, const std::vector<std::strin
   out.push_back(kSettings);
   return out;
 }
-/* the pages that are never only in Categorías: always a chip at the row's end (3.1: never tabs) */
-inline bool alwaysInSight(const std::string &key) { return !pinnable(key); }
+/* the pages that are never only in Categorías: a chip at the row's end while they are not pinned */
+inline bool alwaysInSight(const std::string &key) { return key == "efectos" || key == "fondos"; }
 
 inline bool pinned(const std::vector<std::string> &v, const std::string &key) { return std::find(v.begin(), v.end(), key) != v.end(); }
 inline bool full(const std::vector<std::string> &v) { return (int)v.size() >= kMost; }
@@ -89,7 +92,6 @@ inline bool full(const std::vector<std::string> &v) { return (int)v.size() >= kM
 /* pins it at the end (before Ajustes when that is the last), or takes it out; false when nothing changes (Ajustes, an unknown key, or the row full) */
 inline bool toggle(std::vector<std::string> &v, const std::string &key) {
   if (key == kSettings || tabOf(key) < 0) return false;
-  if (!pinnable(key) && !pinned(v, key)) return false;   /* (3.1) Fondos and Efectos are not pinned; one left in a row can still go */
   const auto at = std::find(v.begin(), v.end(), key);
   if (at != v.end()) {
     v.erase(at);

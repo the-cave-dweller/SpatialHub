@@ -14,7 +14,7 @@ static void check(bool ok, const char *what) {
 int main() {
   namespace P = pinnedtabs;
   namespace S = settingssections;
-  for (const char *k : {"ajustes:display", "juegos", "integraciones", "ajustes", "efectos", "fondos", "ajustes:offload", "ajustes:smoke"})
+  for (const char *k : {"ajustes:display", "juegos", "integraciones", "ajustes", "efectos", "fondos", "ajustes:offload", "ajustes:smoke", "ajustes:neural"})
     check(P::keyOf(P::tabOf(k)) == k, k);
   check(P::tabOf("ajustes:offload") == P::kSectionTab + S::Offload, "a section's tab number");
   // (3.1) the old 3D page is «Pantalla y 3D»: its saved key is that section's, and the old tab 0 too
@@ -26,15 +26,19 @@ int main() {
   check(P::defaults(false) == V{"juegos", "integraciones", "ajustes"}, "without a lens monitor, no 3D");
   check(P::defaults(true, {"juegos", "efectos", "3d", "ajustes", "integraciones"}) == V{"juegos", "ajustes:display", "integraciones", "ajustes"},
         "factory, in the order the old tabs were left, Ajustes last");
-  // (3.1) Fondos and Efectos are never tabs (Rodolfo): a saved row drops them, nothing pins them, a tile of theirs is not dropped on the row
-  check(!P::pinnable("efectos") && !P::pinnable("fondos") && P::pinnable("juegos") && P::pinnable("ajustes:display"), "Fondos and Efectos are not pinnable");
-  check(P::normal({"efectos", "juegos", "fondos", "ajustes:camera"}) == V{"juegos", "ajustes:camera", "ajustes"}, "a row saved with them: they are dropped");
+  // (3.2.10) Fondos, Efectos and neural rendering are pinned like any other (Rodolfo: «que se puedan arrastrar»)
+  check(P::pinnable("efectos") && P::pinnable("fondos") && P::pinnable("ajustes:neural") && P::pinnable("juegos"), "Fondos, Efectos and neural pinnable");
+  check(P::tabOf("ajustes:neural") == P::kSectionTab + S::Neural, "neural rendering has a tab of its own");
+  check(P::normal({"efectos", "juegos", "fondos", "ajustes:camera"}) == V{"efectos", "juegos", "fondos", "ajustes:camera", "ajustes"}, "a row saved with them keeps them");
   {
     V r = P::defaults(true);
-    check(!P::toggle(r, "efectos") && !P::pinAt(r, "fondos", 0) && !P::pinned(r, "efectos"), "nothing pins them");
+    {
+      V t = r;
+      check(P::toggle(t, "efectos") && P::pinAt(t, "fondos", 0) && P::pinned(t, "efectos") && t.front() == "fondos" && t.back() == "ajustes", "they are pinned");
+    }
     P::DragPlace onIt{50.0f, 50.0f, 0.0f, 0.0f, 100.0f, 100.0f, 0.0f, 0.0f, 1000.0f, 800.0f, P::Side::Top};
-    check(P::drop(P::Drag::Tile, onIt, "efectos", r) == P::Drop::None && P::drop(P::Drag::Tile, onIt, "ajustes:camera", r) == P::Drop::Pin,
-          "Efectos' tile on the row: nothing; a list category's: pinned");
+    check(P::drop(P::Drag::Tile, onIt, "efectos", r) == P::Drop::Pin && P::drop(P::Drag::Tile, onIt, "ajustes:neural", r) == P::Drop::Pin,
+          "Efectos' and neural rendering's tiles on the row: pinned");
     // every tab but Ajustes leaves the row when pulled out of it, wherever it is in it
     P::DragPlace away{500.0f, 600.0f, 0.0f, 0.0f, 600.0f, 60.0f, 0.0f, 0.0f, 1000.0f, 800.0f, P::Side::Top};
     bool out = true;
@@ -45,7 +49,7 @@ int main() {
     for (const std::string &k : r) P::toggle(left, k);
     check(out && left == V{"ajustes"}, "each tab pulled out of a row or a column leaves it, whatever its place; Ajustes stays");
   }
-  check(P::alwaysInSight("fondos") && P::alwaysInSight("efectos") && !P::alwaysInSight("juegos"), "Fondos and Efectos always in sight");
+  check(P::alwaysInSight("fondos") && P::alwaysInSight("efectos") && !P::alwaysInSight("juegos"), "Fondos and Efectos: a chip while unpinned");
   check(P::normal({"juegos", "juegos", "fg", "ajustes:smoke"}) == V{"juegos", "ajustes:smoke", "ajustes"}, "a saved list: once each, known, Ajustes always");
   V v = P::defaults(true);
   check(P::toggle(v, "ajustes:offload") && v[v.size() - 2] == "ajustes:offload" && v.back() == "ajustes", "pinning goes at the end, Ajustes still last");

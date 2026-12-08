@@ -6322,7 +6322,7 @@ void Hud::dibujaPanel(int vw, int vh) {
           while (k < st_.items.size() && st_.items[k].tipo == ItemPanel::Mosaico) k++;
           sitio[j] = {cx, top, cw, 30.0f};
           float oy = top + 34.0f;
-          for (size_t m = j + 1; m < k; m++) sitio[m] = {cx, oy, cw, 48.0f}, oy += 48.0f + 8.0f;
+          for (size_t m = j + 1; m < k; m++) sitio[m] = {cx, oy, cw, 54.0f}, oy += 54.0f + 10.0f;   /* (3.2.10) from 48, gap 8 */
           gridRuns_.push_back({(int)j + 1, (int)(k - j - 1), 1});
           ownEnd = k, ownColumnBottom = oy;
           if (ownSide == 0) x0 += cw + gap;
@@ -6591,14 +6591,18 @@ void Hud::dibujaPanel(int vw, int vh) {
           const float bh = (b.h - 24.0f) * rh;
           mask9({b.x + 3.0f, b.y + (b.h - bh) * 0.5f, 3.0f, bh}, 0, 1.5f, accent[0], accent[1], accent[2], 0.95f * rh);
         }
-        const float base = slim ? 20.0f : std::clamp(b.h * 0.34f, 28.0f, 44.0f);
-        const float isz = base * (1.0f + 0.10f * rh);
-        const float pad = slim ? 12.0f : std::clamp(b.h * 0.18f, 16.0f, 24.0f);
-        const float cxI = b.x + pad + base * 0.5f + 2.0f, cyI = b.y + b.h * 0.5f;
+        /* (3.2.10) the icon's own animation, kept quiet: it rises a little and grows, and a thin ring of the accent opens round its halo */
+        const float base = slim ? 22.0f : std::clamp(b.h * 0.34f, 32.0f, 52.0f);
+        const float isz = base * (1.0f + 0.12f * rh), rise = (slim ? 1.0f : 3.0f) * rh;
+        const float pad = slim ? 13.0f : std::clamp(b.h * 0.18f, 18.0f, 28.0f);
+        const float cxI = b.x + pad + base * 0.5f + 2.0f, cyI = b.y + b.h * 0.5f - rise;
         const float ix = cxI - isz * 0.5f, iy = cyI - isz * 0.5f;
         const float hp = slim ? 7.0f : 10.0f + 2.0f * rh;   /* the halo round the icon */
         mask9({ix - hp, iy - hp, isz + 2.0f * hp, isz + 2.0f * hp}, 1, (isz + 2.0f * hp) * 0.32f, accent[0], accent[1], accent[2], 0.13f + 0.12f * rh);
-        if (!slim) mask9({ix - hp - 5.0f, iy - hp - 5.0f, isz + 2.0f * hp + 10.0f, isz + 2.0f * hp + 10.0f}, 1, (isz + 2.0f * hp + 10.0f) * 0.32f, accent[0], accent[1], accent[2], 0.05f * rh);
+        if (rh > 0.004f) {   /* the ring: it opens from the halo's edge and fades as it goes */
+          const float ro = 2.0f + 6.0f * rh, rs = isz + 2.0f * hp + 2.0f * ro;
+          mask9({cxI - rs * 0.5f, cyI - rs * 0.5f, rs, rs}, 1, rs * 0.32f, accent[0], accent[1], accent[2], 0.10f * rh * (1.15f - 0.5f * rh));
+        }
         if (it.icon >= 0 && it.icon < 16) icono({ix, iy, isz, isz}, settingsIcons_[it.icon], accent[0] + 0.10f + 0.08f * rh, accent[1] + 0.10f + 0.08f * rh, 1.0f, 1.0f);
         if (it.icon >= 100) {   /* (3.1) a hub tab taken out of the row: its own icon */
           const Rect *tabIcon[] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_, &icoFondos_};
@@ -6618,9 +6622,9 @@ void Hud::dibujaPanel(int vw, int vh) {
         const bool badge = !it.pastilla.empty();
         const float warn[3] = {0.96f, 0.71f, 0.30f}, danger[3] = {0.93f, 0.40f, 0.36f};
         const float *sc = badge ? (it.peligro ? danger : warn) : dim;
-        const float tx = cxI + base * 0.5f + (slim ? 7.0f : 10.0f) + (slim ? 8.0f : 10.0f), room = b.x + b.w - (it.ownPage ? 44.0f : 34.0f) - (it.pin == 1 || it.pin == 3 ? 14.0f : 0.0f) - tx;
-        float nameSize = slim ? 15.0f : (b.h >= 120.0f ? 20.5f : b.h >= 100.0f ? 19.0f : 18.0f);
-        const float stateSize = b.h >= 100.0f ? 14.5f : 13.5f;
+        const float tx = b.x + pad + base + 2.0f + (slim ? 7.0f : 10.0f) + (slim ? 8.0f : 12.0f), room = b.x + b.w - (it.ownPage ? 44.0f : 34.0f) - (it.pin == 1 || it.pin == 3 ? 14.0f : 0.0f) - tx;
+        float nameSize = slim ? 16.0f : (b.h >= 140.0f ? 22.0f : b.h >= 120.0f ? 21.0f : 19.5f);
+        const float stateSize = b.h >= 120.0f ? 15.0f : 14.0f;
         fuente_ = hayBarlow_ ? 2 : 0;
         /* a long name («Cámara y seguimiento») gets a little smaller; in a tall tile it then goes on two lines, split at the space nearest the
            middle, rather than shrinking further; only then is it cut */

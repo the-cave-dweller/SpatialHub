@@ -71,12 +71,12 @@ template <class List> int step(const List &shown, int from, int dir) {
 namespace settingsgrid {
 
 constexpr float kGap = panellayout::kCardGap;   /* between tiles */
-constexpr float kLeastWidth = 250.0f; /* a tile is never narrower: past it, one column less */
+constexpr float kLeastWidth = 270.0f; /* a tile is never narrower: past it, one column less (3.2.10: from 250) */
 /* (3.2.4) Rodolfo: «los mosaicos desperdician espacio vertical y el ícono es muy grande»: a horizontal card, the icon on the left and
    the name with its state to the right. (3.2.10) «vuelve otra vez más llamativo el de ajustes, con animaciones básicas al pasar el cursor
    y espacios bien aprovechados»: the rows take the height there is, between kLeastHeight and kMostHeight, so the tiles fill the card
    without stretching into empty boxes; kTileHeight is the least */
-constexpr float kLeastHeight = 84.0f, kMostHeight = 136.0f;
+constexpr float kLeastHeight = 100.0f, kMostHeight = 156.0f;   /* (3.2.10) «más vistoso y grande»: from 84-136 */
 constexpr float kTileHeight = kLeastHeight;
 constexpr int kMostColumns = 6;
 
@@ -103,7 +103,7 @@ inline Grid layout(float width, float height, int n, float scale = 1.0f) {
 /* (3.2.4) «Páginas propias» in a slim column on the side opposite the tab bar, when the card is wide enough: tabs on the right → the column
    on the left, and the reverse. `tabsSide` as pinnedtabs::Side (Top 0, Bottom 1, Left 2, Right 3); with a row of tabs, or too narrow
    a body, -1 (the group stays under the categories). Returns 0 for the column at the body's left, 1 at its right */
-constexpr float kOwnColumnWidth = 244.0f, kOwnLeastBody = 780.0f;
+constexpr float kOwnColumnWidth = 264.0f, kOwnLeastBody = 780.0f;   /* (3.2.10) from 244, its tiles taller */
 inline int ownColumnSide(int tabsSide, float bodyWidth, float scale = 1.0f) {
   if (tabsSide != 2 && tabsSide != 3) return -1;
   if (bodyWidth < kOwnLeastBody * std::max(1.0f, std::min(2.0f, scale))) return -1;

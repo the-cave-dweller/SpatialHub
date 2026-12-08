@@ -13202,8 +13202,9 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     auto tileOf = [&](int sec) {
       Hud::ItemPanel t;
       t.tipo = Hud::ItemPanel::Mosaico, t.icon = sec, t.ownPage = !S::ownPage(sec);
-      t.pinKey = S::ownPage(sec) ? std::string("ajustes:") + S::info(sec).key : sec == S::Effects ? std::string("efectos") : sec == S::Games ? std::string("integraciones") : std::string();
-      if (!pinnedtabs::pinnable(t.pinKey)) t.pinKey.clear();   /* (3.1) Efectos is never a tab: its tile is not dragged to the row */
+      /* (3.2.10) Efectos and neural rendering are dragged to the row too */
+      t.pinKey = pinnedtabs::sectionTab(sec) ? std::string("ajustes:") + S::info(sec).key : sec == S::Effects ? std::string("efectos") : sec == S::Games ? std::string("integraciones") : std::string();
+      if (!pinnedtabs::pinnable(t.pinKey)) t.pinKey.clear();
       t.pin = pinState(t.pinKey);
       t.rotulo = sectionName(sec);
       t.nota = sectionState(sec, st, v, juegos, act);
@@ -13238,7 +13239,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
       if (pinnedtabs::pinned(homePins, key)) return;
       Hud::ItemPanel t;
       t.tipo = Hud::ItemPanel::Mosaico, t.icon = 100 + tab, t.rotulo = name, t.ownPage = true;
-      if (pinnedtabs::pinnable(key)) t.pin = pinState(key), t.pinKey = key;   /* (3.1) Fondos: never a tab, not dragged */
+      if (pinnedtabs::pinnable(key)) t.pin = pinState(key), t.pinKey = key;   /* (3.2.10) Fondos is dragged to the row too */
       if (!t.pinKey.empty()) t.nota = idioma::tr("Fuera de las pestañas");
       st.items.push_back(std::move(t));
       ids.push_back(std::string("ajustes:tab:") + key);
@@ -13367,6 +13368,7 @@ bool answersCame() {
   return pluginupdates::removalsWarmed() || cards;
 }
 void settingsSection(const std::string &key) { g_settingsSection = g_settingsJump = key; }
+void efectosSubTab(int which) { g_efectosTab = which == 1 ? 1 : 0; }
 const std::string &settingsSection() { return g_settingsSection; }
 
 /* (3.0.56) a section of Ajustes' own asked for: to the top of its list once filled (neural rendering not installed: Complementos) */
@@ -13542,6 +13544,10 @@ static hubpages::Registry<HubCtx> &hubPages() {
                   settingsRows(c.st, c.v, c.juegos, c.ids);
                   g_onlySection = -1;
                 }, ""});
+    /* (3.2.10) neural rendering pinned as a tab: Efectos opened on its neural page (llenarFilas routes it there) */
+    r.add(P{pinnedtabs::kSectionTab + S::Neural, std::string("ajustes:neural"),
+            [](const HubCtx &) { return neuralHere() ? std::string(idioma::tr("Renderizado neuronal")) : std::string(); }, nullptr, nullptr,
+            [](HubCtx &c) { filasEfectos(c.st, c.ids, c.juegos); }, ""});
     return r;
   }();
   return reg;
@@ -13590,6 +13596,12 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
      one list at that section, which keeps its rows; the tab shows lit while its section is the one in sight (vkui.cpp). The old 3D tab (0),
      asked for by a link, `--tab 0` or the place the panel opens on, is «Pantalla y 3D» there too */
   if (st.pestana == 0) st.pestana = pinnedtabs::kSectionTab + S::Display;
+  /* (3.2.10) the neural rendering tab: Efectos (of what is in front) on its neural page */
+  if (st.pestana == pinnedtabs::kSectionTab + S::Neural) {
+    efectosDe(g_sobreVideo ? std::string(efectos::kVideos) : !g_juegoDelPanel.empty() ? g_juegoDelPanel : std::string(efectos::kDesktop));
+    g_efectosTab = 1;
+    st.pestana = 5;
+  }
   if (st.pestana >= pinnedtabs::kSectionTab && st.pestana < pinnedtabs::kSectionTab + S::kCount) {
     const int sec = st.pestana - pinnedtabs::kSectionTab;
     g_settingsSection = g_settingsJump = S::info(sec).key;
