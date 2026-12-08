@@ -140,6 +140,10 @@ std::string rutaRecordar();
 std::string rutaBarra();
 /* the process of the open settings panel (`spatialhub settings`): opening it again closes it */
 std::string rutaPanel();
+/* (3.1.2) the open panel hidden by its task bar entry or its launcher (task_toggle.h): the file holds its PID while it is hidden. Other
+   processes treat a hidden panel as not open (the controller's guide, the shortcut) and a launch that asks for something replaces it */
+std::string panelHiddenPath();
+bool panelHidden(long pid);
 /* (v1.18) a notice for the service's card, left by another process (the updater, which runs apart and during which the
    service restarts): `cuenta` > 0 = it closes by itself after those seconds. `tomarAviso` reads it and deletes it; one more
    than 10 minutes old is not valid (it is deleted all the same) */

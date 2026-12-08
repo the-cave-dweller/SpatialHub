@@ -6741,6 +6741,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (std::getenv("ODYSSEYVK_HUD_VIDEO")) prefs::sobreVideo(true);
     /* (2.2) ODYSSEYVK_HUD_DESDE=N: Efectos or Fondos opened from that tab (its way back says it) */
     if (const char *de = std::getenv("ODYSSEYVK_HUD_DESDE")) hud.state().pageFrom = std::atoi(de);
+    /* (3.1.2) SPATIALHUB_HUD_CHIP=1: the page was opened by its chip at the end of the tab row (it docks to the row's edge) */
+    if (std::getenv("SPATIALHUB_HUD_CHIP") && Hud::isPage(hud.state().pestana)) hud.state().chipPage = hud.state().pestana;
     /* (2.2) as in the panel: Efectos and Fondos full screen are always in their column (ODYSSEYVK_PANEL_VENTANA=1, the window, has none) */
     if (hud.state().marco && !hud.state().marcoVentana && (hud.state().pestana == 5 || hud.state().pestana == 6)) {
       hud.state().vistaEfectos = hud.state().vistaEfectos || hud.state().pestana == 5;
@@ -10864,6 +10866,9 @@ static int cmdServe(int argc, char **argv) {
       ::setsid();
       std::vector<std::string> args;
       if (juegos && !effects) args.push_back("--games");
+      /* (3.1.2) the tray menu's «hub» and the shortcut mean «open it»: shown, never toggled hidden (a bare click on the tray icon toggles,
+         as the task bar's entry does) */
+      if (args.empty() && (std::strcmp(como, "menu") == 0 || std::strcmp(como, "shortcut") == 0)) args.push_back("--show");
       if (fromPad) {
         args.push_back("--pad");
         if (!juegos && !effects) args.insert(args.end(), {"--tab", "0"});
@@ -11519,7 +11524,7 @@ static int cmdServe(int argc, char **argv) {
     if (!dry) {
       const pid_t p = ::fork();
       if (p == 0) {
-        execPanelDeAjustes({});   /* (v1.16) the light one if it is there */
+        execPanelDeAjustes({"--show"});   /* (v1.16) the light one if it is there; (3.1.2) shown, never toggled hidden */
         ::_exit(127);
       }
     }
@@ -11937,7 +11942,8 @@ static int cmdServe(int argc, char **argv) {
         if (std::fscanf(f, "%ld", &open) != 1) open = 0;
         std::fclose(f);
       }
-      const bool panelOpen = open > 1 && hubidentity::ownsProcess(open);
+      /* (3.1.2) a hub hidden by its task bar entry is not open: the controller's guide still opens one (which replaces it) */
+      const bool panelOpen = open > 1 && hubidentity::ownsProcess(open) && !ajuste::panelHidden(open);
       if (panelOpen) panelSeen = now;
       padDesk.start();
       padDesk.listen = listen;

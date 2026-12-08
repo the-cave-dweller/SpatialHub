@@ -480,6 +480,15 @@ bool fijarEnServeConf(const std::string &clave, const std::string &valor, std::s
 std::string rutaRecordar() { return rutaEstadoOdyssey("recordar"); }
 std::string rutaBarra() { return rutaEstadoOdyssey("barra"); }
 std::string rutaPanel() { return rutaEstadoOdyssey("panel.pid"); }
+std::string panelHiddenPath() { return rutaEstadoOdyssey("panel.hidden"); }
+bool panelHidden(long pid) {
+  long hidden = 0;
+  if (FILE *f = std::fopen(panelHiddenPath().c_str(), "re")) {
+    if (std::fscanf(f, "%ld", &hidden) != 1) hidden = 0;
+    std::fclose(f);
+  }
+  return pid > 1 && hidden == pid;
+}
 
 /* (v1.18) the pending notice: «time\ncount\ntitle\nline...», written whole in one go (rename) */
 bool pedirAviso(const std::string &titulo, const std::vector<std::string> &lineas, int cuenta, std::string *err) {
