@@ -7,6 +7,9 @@
    MEASURED (27 Nov): from grey 32/255 up it deviates less than 1 %; below 16/255 light is lost (8/255 at gamma 2.2 gives
    27 % less of very little). It comes from the original: its conversion to sRGB with clamp (meant for gamma 2.4) crushes the
    near blacks. It is left alone: it is ShaderBeam's, and they are barely visible shadows.
+   (3.1.2) No longer left alone: at gamma 3 the same pair took greys 16..48 down to 10..40 with the automatic beam, which should
+   change nothing (Cyberpunk 2077 darker than the preview). The shader now gets a plain power of the panel's gamma (haz.h,
+   gammaDelShader), and so does this test; the old pair is kept here only to show what it did.
    The measurement with the real shader is the dump's (vkview.cpp, medirHaz).
 
    build and use (off the panel):
@@ -25,12 +28,25 @@
 
 // The old overlap subtracts nearby floats in the shadows. Allow half of a 16-bit channel step.
 constexpr float kChannelErrorLimit = 0.5f / 65535.0f;
+// (3.1.2) With a plain power the overlap's float rounding in the near blacks (light ~1e-8) comes back as a visible-looking value
+// (its cube root), but it is no light: compared in linear light, which is what the eye adds up, it stays under this.
+constexpr float kLightErrorLimit = 1e-6f;
 
-template <typename T> static T aLineal(T c, T g) {
+/* ShaderBeam's own sRGB pair (weave.frag before 3.1.2, a positive gamma) */
+template <typename T> static T aLinealOriginal(T c, T g) {
   return c > T(0.04045) ? std::pow(c * (T(1) / T(1.055)) + T(0.055) / T(1.055), g) : c * (T(1) / T(12.92));
 }
-template <typename T> static T aSrgb(T c, T g) {
+template <typename T> static T aSrgbOriginal(T c, T g) {
   return std::min(std::max(T(0.0031308) * T(12.92), c * T(12.92)), std::pow(c, T(1) / g) * T(1.055) - T(0.055));
+}
+/* what the shader does now: weave.frag's hazALineal / hazASrgb with the negative gamma haz::gammaDelShader gives */
+template <typename T> static T aLineal(T c, T g) {
+  const T s = T(haz::gammaDelShader((float)g));
+  return std::pow(std::max(c, T(0)), -s);
+}
+template <typename T> static T aSrgb(T c, T g) {
+  const T s = T(haz::gammaDelShader((float)g));
+  return std::pow(std::max(c, T(0)), T(-1) / s);
 }
 /* The original haz() overlap formula, one channel. */
 template <typename T> static T haz1(T c, T tube, T n, T raster, T gain, T gamma) {
@@ -132,15 +148,47 @@ int main() {
             for (int row = -1; row <= 64; ++row) {
               const float tube = std::clamp((row + 0.5f) / 64.0f, 0.0f, 1.0f);
               const float original = haz1(c, tube, n, phase.raster, gain, gamma);
-              maxError = std::max(maxError, std::abs(original - direct));
+              maxError = std::max(maxError, std::abs(aLineal(original, gamma) - aLineal(direct, gamma)));
             }
           }
     }
     check(everyRefresh && haz::hzReales(164.98, n) == 164.98, "automatic CRT takes every frame at the fractional output refresh");
     const float white = outputGain1(1.0f, factory.ganancia, factory.gamma);
-    std::printf("Automatic CRT: maximum single-precision channel error %.3g, default white %.6f\n", (double)maxError, (double)white);
-    check(maxError <= kChannelErrorLimit, "automatic CRT gain matches the original overlap formula");
+    std::printf("Automatic CRT: maximum single-precision error in linear light %.3g, default white %.6f\n", (double)maxError, (double)white);
+    check(maxError <= kLightErrorLimit, "automatic CRT gain matches the original overlap formula");
     check(std::abs(white - 1.0f) <= 1e-6f, "automatic CRT starts at full white");
+  }
+  {
+    /* (3.1.2) the automatic beam at full gain changes no grey, at any gamma the slider allows; the old pair did (greys 16..48 at 3) */
+    float worst = 0.0f, worstOld = 0.0f;
+    for (float gamma = haz::kGammaMin; gamma <= haz::kGammaMax + 1e-4f; gamma += 0.05f)
+      for (int level = 0; level <= 255; ++level) {
+        const float c = level / 255.0f;
+        worst = std::max(worst, std::abs(outputGain1(c, haz::kGananciaMax, gamma) - c));
+        if (gamma > 2.95f)
+          worstOld = std::max(worstOld, std::abs(std::clamp(aSrgbOriginal(aLinealOriginal(c, 3.0f), 3.0f), 0.0f, 1.0f) - c));
+      }
+    std::printf("Full gain round trip: worst %.3g of a white (ShaderBeam's pair at gamma 3: %.1f/255)\n", (double)worst, (double)worstOld * 255.0);
+    check(worst * 255.0f < 0.01f, "the automatic beam at full gain leaves every grey as it is, at every gamma");
+    check(worstOld * 255.0f > 10.0f, "ShaderBeam's sRGB pair at gamma 3 crushed the shadows (what 3.1.2 fixes)");
+    check(std::abs(haz::aPanel(haz::aLuz(0.3f, 2.7f), 2.7f) - 0.3f) < 1e-6f, "haz.h's light and panel values are inverses");
+  }
+  {
+    /* (3.1.2) what the flat preview takes from the beam: its average over a CRT cycle, in the panel's values */
+    haz::Ajustes a;
+    check(haz::factorPlano(a, 2.75f) == 1.0f, "no beam leaves the preview alone");
+    a.puesto = true, a.modo = haz::Crt, a.ganancia = 1.0f, a.gamma = 3.0f;
+    check(std::abs(haz::factorPlano(a, 1.0f) - 1.0f) < 1e-6f, "the beam at full gain leaves the preview alone");
+    a.ganancia = 0.5f, a.gamma = 2.2f;
+    const float f = haz::factorPlano(a, 2.75f);
+    check(std::abs(f - std::pow(0.5f, 1.0f / 2.2f)) < 1e-6f, "the CRT beam's gain reaches the preview in the panel's values");
+    /* the shader's average over a whole cycle of refreshes equals what the preview shows, for a mid grey */
+    const float n = 3.0f, c = 0.6f;
+    float sum = 0.0f;
+    for (int k = 0; k < 3; ++k) sum += aLineal(haz1(c, 0.4f, n, (float)k / n, a.ganancia, a.gamma), a.gamma);
+    check(std::abs(aSrgb(sum / n, a.gamma) - c * f) < 2e-3f, "the preview's beam factor is the beam's average over its cycle");
+    a.modo = haz::BfiSimple;
+    check(std::abs(haz::luzMedia(a, 2.0f) - 0.5f) < 1e-6f, "the simple BFI lights one refresh of n");
   }
   {
     // Use the fallback matrix and the production EDID math with synthetic Display P3 primaries.

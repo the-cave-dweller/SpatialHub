@@ -4144,7 +4144,7 @@ static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH) {
   }
   const int K = std::max(1, (int)std::floor((double)ciclos * N + 0.5));
   const int B = 8;   /* strips from top to bottom */
-  const double g = aj.porSiSolo() ? -haz::kExactGamma : aj.gamma;
+  const double g = aj.porSiSolo() ? -haz::kExactGamma : haz::gammaDelShader(aj.gamma);   /* (3.1.2) as hazAlUbo */
   auto lineal = [g](uint8_t v) {
     const double c = v / 255.0;
     if (g < 0.0) return std::pow(c, -g);

@@ -1869,7 +1869,17 @@ bool VkWeave::vistaColourWanted() const {
   const bool contrast = tune_.weave && !vistaSoloIzq_ && tune_.contrast != 1.0f;
   /* ODYSSEYVK_VISTA_COLOR=1 (tests): the pass even with nothing to change, to see that it leaves the picture as it was */
   static const bool forced = entornoOdyssey("ODYSSEYVK_VISTA_COLOR") != nullptr;
-  return !vistaColourFailed_ && (panel || contrast || forced);
+  return !vistaColourFailed_ && (panel || contrast || vistaBeam() != 1.0f || forced);
+}
+
+/* (3.1.2) ShaderBeam's light on the flat preview: the weave puts the beam on everything it draws (weave.frag, haz()) and the preview is
+   copied over it afterwards, so a beam that dims the picture was in the game and in neither side of the preview. Its average over a
+   CRT cycle (haz.h, factorPlano); 1 without it, or with its debug view, which has its own line */
+float VkWeave::vistaBeam() const {
+  if (!hazPuesto() || haz_.depura) return 1.0f;
+  haz::Ajustes a = haz_;
+  if (a.porSiSolo()) a.ganancia = hazLuz_, a.gamma = haz::kExactGamma;
+  return haz::factorPlano(a, hazRefrescos());
 }
 
 void VkWeave::destroyVistaColour() {
@@ -1903,7 +1913,7 @@ bool VkWeave::prepareVistaColour(VkExtent2D size) {
     VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1};
     VkDescriptorPoolCreateInfo pi{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     pi.maxSets = 1, pi.poolSizeCount = 1, pi.pPoolSizes = &ps;
-    VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 48};
+    VkPushConstantRange pc{VK_SHADER_STAGE_FRAGMENT_BIT, 0, 64};
     VkPipelineLayoutCreateInfo pli{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     if (vkCreateDescriptorSetLayout(device, &li, nullptr, &vistaSetLay_) != VK_SUCCESS || vkCreateDescriptorPool(device, &pi, nullptr, &vistaPool_) != VK_SUCCESS)
@@ -1949,8 +1959,8 @@ bool VkWeave::prepareVistaColour(VkExtent2D size) {
   VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
   w.dstSet = vistaSet_, w.descriptorCount = 1, w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, w.pImageInfo = &ii;
   vkUpdateDescriptorSets(device, 1, &w, 0, nullptr);
-  std::printf("[efectos] the preview gets the weave's colour (%s%s)\n", nativeOut_ && nativeColour_ > 0.0f ? "the panel's in HDR10" : "",
-              tune_.weave && tune_.contrast != 1.0f ? ", the contrast" : "");
+  std::printf("[efectos] the preview gets the weave's colour (%s%s%s)\n", nativeOut_ && nativeColour_ > 0.0f ? "the panel's in HDR10" : "",
+              tune_.weave && tune_.contrast != 1.0f ? ", the contrast" : "", vistaBeam() != 1.0f ? ", ShaderBeam's light" : "");
   return true;
 }
 
@@ -1994,10 +2004,13 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destinoFinal, VkImageView 
     vkCmdSetScissor(cb, 0, 1, &box);
     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vistaPipe_);
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, vistaLay_, 0, 1, &vistaSet_, 0, nullptr);
-    float push[12];
+    float push[16];
     const float k = nativeOut_ ? nativeColour_ : 0.0f;
     for (int r = 0; r < 3; r++) push[r * 4] = colourM_[r * 3], push[r * 4 + 1] = colourM_[r * 3 + 1], push[r * 4 + 2] = colourM_[r * 3 + 2];
     push[3] = k, push[7] = nativeOut_ ? nativeParts_ : 0.0f, push[11] = tune_.weave && !vistaSoloIzq_ ? tune_.contrast : 1.0f;
+    /* (3.1.2) the beam: its factor on the panel's values, and its clamp to a white (0: no beam) */
+    const float beam = vistaBeam();
+    push[12] = beam, push[13] = hazPuesto() && !haz_.depura ? 1.0f : 0.0f, push[14] = push[15] = 0.0f;
     vkCmdPushConstants(cb, vistaLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof push, push);
     vkCmdDraw(cb, 3, 1, 0, 0);
     vkCmdSetScissor(cb, 0, 1, &whole);
@@ -2609,7 +2622,8 @@ void VkWeave::hazAlUbo(uint8_t *dst) const {
   t12[1] = n;
   t12[2] = f.raster;
   t12[3] = haz_.porSiSolo() && hazFijo_ < 0 ? hazLuz_ : haz_.ganancia;
-  t13[0] = haz_.porSiSolo() ? -haz::kExactGamma : haz_.gamma;   /* (v1.70) negative: a plain power, the light adds up exactly */
+  /* (v1.70) negative: a plain power, the light adds up exactly. (3.1.2) For every gamma: ShaderBeam's sRGB pair crushed the shadows (haz.h) */
+  t13[0] = haz_.porSiSolo() ? -haz::kExactGamma : haz::gammaDelShader(haz_.gamma);
   t13[1] = (float)haz_.barrido;
   t13[2] = f.cicloNuevo ? 1.0f : 0.0f;   /* simple BFI: each frame's first refresh, lit */
   /* the debug view: 1 + where the test bars are at (one step per CRT refresh) */
