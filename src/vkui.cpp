@@ -527,10 +527,14 @@ bool Hud::buildAtlas(std::string *err) {
         }
       cupo = subir(n, n, chip, &icoChip_) && cupo;
     }
-    /* the program's logo (experimental branch): its dots, from assets/ (logo_mascara.inc) */
+    /* the program's logo: the cube and its three faces, from assets/ (logo_mascara.inc) */
     {
-      std::vector<uint8_t> logo(kLogoMascara, kLogoMascara + kLogoLado * kLogoLado);
-      cupo = subir(kLogoLado, kLogoLado, logo, &icoLogo_) && cupo;
+      const unsigned char *const caras[4] = {kLogoMascara, kLogoArriba, kLogoIzquierda, kLogoDerecha};
+      Rect *const destinos[4] = {&icoLogo_, &icoLogoCara_[0], &icoLogoCara_[1], &icoLogoCara_[2]};
+      for (int k = 0; k < 4; k++) {
+        std::vector<uint8_t> logo(caras[k], caras[k] + kLogoLado * kLogoLado);
+        cupo = subir(kLogoLado, kLogoLado, logo, destinos[k]) && cupo;
+      }
     }
     /* Manual's spanner (experimental branch): the handle diagonally and the head open at the top right */
     {
@@ -1212,6 +1216,16 @@ void Hud::mask9(Rect r, int which, float radius, float cr, float cg, float cb, f
 
 /* A whole mask (or a piece: fx0..fx1, fy0..fy1 in fractions of the mask) stretched over the box. Half a cell inwards so as
    not to mix with the neighbouring mask of the atlas. */
+/* the program's mark in a tile: the dark rounded square with a faint edge and the cube's three faces, violet, blue and cyan */
+void Hud::logoMarca(const Rect &baldosa) {
+  const float s = baldosa.w / 22.0f;
+  mask9(baldosa, 1, 5.0f * s, 0.62f, 0.55f, 0.95f, 0.55f);
+  const Rect dentro{baldosa.x + 0.75f * s, baldosa.y + 0.75f * s, baldosa.w - 1.5f * s, baldosa.h - 1.5f * s};
+  mask9(dentro, 1, 4.4f * s, 14.0f / 255.0f, 14.0f / 255.0f, 38.0f / 255.0f, 1.0f);
+  static const float color[3][3] = {{0.608f, 0.482f, 1.0f}, {0.310f, 0.420f, 1.0f}, {0.169f, 0.827f, 1.0f}};
+  for (int k = 0; k < 3; k++) icono(baldosa, icoLogoCara_[k], color[k][0], color[k][1], color[k][2], 1.0f);
+}
+
 void Hud::icono(Rect r, const Rect &m, float cr, float cg, float cb, float ca, float fx0, float fy0, float fx1,
                 float fy1) {
   const float x0 = m.x + 0.5f + fx0 * (m.w - 1.0f), x1 = m.x + 0.5f + fx1 * (m.w - 1.0f);
@@ -5227,8 +5241,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
     {
       const Rect baldosa{F.x + 16.0f * s, F.y + 17.0f * s, 22.0f * s, 22.0f * s};
-      mask9(baldosa, 1, 5.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
-      icono({baldosa.x + s, baldosa.y + s, 20.0f * s, 20.0f * s}, icoLogo_, 14.0f / 255.0f, 68.0f / 255.0f, 158.0f / 255.0f, 1.0f);
+      logoMarca(baldosa);
       fuente_ = hayBarlow_ ? 2 : 0;
       const std::string productName = st_.productName();
       text(productName, baldosa.x + baldosa.w + 12.0f * s, F.y + (56.0f - 21.0f) * 0.5f * s, 21.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
@@ -6077,8 +6090,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (puesta) mask9(panelLogo_, 0, 16.0f, accent[0], accent[1], accent[2], 0.95f);
       else if (hov) mask9(panelLogo_, 0, 16.0f, 1.0f, 1.0f, 1.0f, 0.10f);
       const Rect baldosa{panelLogo_.x + 8.0f, panelLogo_.y + 5.0f, 22.0f, 22.0f};
-      mask9(baldosa, 1, 5.0f, 1.0f, 1.0f, 1.0f, 1.0f);
-      icono({baldosa.x + 1.0f, baldosa.y + 1.0f, 20.0f, 20.0f}, icoLogo_, 14.0f / 255.0f, 68.0f / 255.0f, 158.0f / 255.0f, 1.0f);
+      logoMarca(baldosa);
       text(productName, baldosa.x + baldosa.w + 9.0f, panelLogo_.y + 6.0f, 17.0f, puesta ? tinta[0] : ink[0], puesta ? tinta[1] : ink[1],
            puesta ? tinta[2] : ink[2], puesta || hov ? 1.0f : 0.90f);
     }

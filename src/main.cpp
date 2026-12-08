@@ -4324,7 +4324,8 @@ static int cmdDesinstalar(int argc, char **argv) {
   const std::string datos = std::string(std::getenv("XDG_DATA_HOME") ? std::getenv("XDG_DATA_HOME") : (casa + "/.local/share"));
   std::system(("rm -f " + comilla(datos + "/applications/spatialhub.desktop") + " " + comilla(datos + "/applications/odysseyvk.desktop") +
                " " + comilla(datos + "/applications/odysseyvk-play.desktop") +
-               "; rm -f " + comilla(datos) + "/icons/hicolor/*/apps/odysseyvk.png " + comilla(datos) + "/icons/hicolor/*/apps/spatialhub.png").c_str());
+               "; rm -f " + comilla(datos) + "/icons/hicolor/*/apps/odysseyvk.png " + comilla(datos) + "/icons/hicolor/*/apps/spatialhub.png " + comilla(datos) +
+               "/icons/hicolor/*/apps/spatialhub.svg " + comilla(datos) + "/icons/hicolor/*/apps/spatialhub-symbolic.svg").c_str());
   std::system(("rm -rf " + comilla(datos + "/odysseyvk/models") + " " + comilla(datos + "/odysseyvk/modelos") + " " +
                comilla(datos + "/odysseyvk/fuente")).c_str());   /* (v1.16) models; modelos in case it was left */
   /* DLSS's depth Vulkan layer (v1.13): its manifest; the library goes with the root part */

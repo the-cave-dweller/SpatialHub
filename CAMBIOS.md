@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.4 (pendiente)
+
+- **Icono nuevo.** Rodolfo eligió «b-weave»: un cubo con sus tres caras en violeta, azul y cian, cruzadas por las rayas diagonales de la trama lenticular, sobre un cuadrado oscuro redondeado. Sustituye a la esfera de puntos en el menú de aplicaciones, la barra de tareas, la bandeja (el nombre del icono sigue siendo `spatialhub`) y la ventana de Ajustes. Master en `assets/spatialhub-icon.svg`; hay una variante para tamaños pequeños, con el cubo más grande y tres rayas más gruesas (`assets/spatialhub-icon-small.svg`, para 16, 22 y 24 px), y una versión simbólica de un solo color (`hicolor/symbolic/apps/spatialhub-symbolic.svg`). El tema hicolor lleva ahora 16, 22, 24, 32, 48, 64, 128, 256 y 512 px más `scalable`, y `install.sh` copia también el SVG y el simbólico. La marca de la barra superior del panel (y la pestaña de Inicio) usa el mismo cubo, pintado desde máscaras del atlas generadas con `tools/logo_mascara.py`.
+
 ## Versión 3.2.2 · Lo mismo que la 3.2, que no llegó a publicarse: compila también sin OpenCV
 
 - **`spatialhub headrecord` solo donde hay seguimiento.** La 3.2 no compilaba en Ubuntu 24.04, que se construye sin OpenCV: la orden nueva se llamaba fuera de su bloque. Ahora solo existe donde existe el seguimiento de la cabeza.
