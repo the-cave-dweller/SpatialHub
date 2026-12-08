@@ -4,7 +4,8 @@
    - row at the bottom: over the whole screen, a sheet that slides up from the bottom edge, its head (way back and name) along its
      bottom; in the window, the card's head moves to the card's bottom.
    - row at the top: the same from the top edge, head on top.
-   - column at a side: the classic column on that side, sliding in from it; the way back on that side of the head.
+   - column at a side: the classic column on that side, sliding in from it; its head along the column's bottom (the chips sit at the
+     tab column's foot), the way back on that side.
    The chips sit at the row's right end (a row) or under the column (a column): in a row the way back goes to the head's right end.
    Opened any other way (a link, the controller's Efectos button, the viewer) the page keeps the classic left column.
    Header-only and pure; tools/test_chip_page.cpp */
@@ -30,20 +31,21 @@ inline Side dockSide(bool fromChip, bool halves, int tabsSide) {
   return halves ? Side::Top : (Side)std::clamp(tabsSide, 0, 3);
 }
 inline bool across(Side s) { return s == Side::Top || s == Side::Bottom; }   /* a sheet along a horizontal edge */
-/* the head along the page's bottom edge */
-inline bool headBelow(Side s) { return s == Side::Bottom; }
+/* the head along the page's bottom edge: a sheet at the bottom, or a column opened from its chip (the chips are at the tab column's foot;
+   coordinator, after Rodolfo's «el botón de retorno … si los abro desde ahí»). The left column opened any other way keeps its head on top */
+inline bool headBelow(Side s, bool fromChip) { return s == Side::Bottom || (fromChip && (s == Side::Left || s == Side::Right)); }
 /* the way back at the head's right end: in a row the chips are at its right end; a column on the right has them on the right */
 inline bool backAtRight(Side s) { return s != Side::Left; }
 
 /* over the whole screen: the page's panel. `screen` the canvas, `m` its margin, `colW` a column's width, `cardX`/`cardW` where the hub's
    card was (a sheet goes there, as wide as the card up to `sheetMostW`, against the card's right end, under or over the chips), `wantH` the
-   height its rows want (< 0: not known yet, the most), `s` the scale. A sheet takes up to 55 % of the screen's height (at least 340 points
+   height its rows want (< 0: not known yet, the most), `s` the scale, `fromChip` whether its chip opened it. A sheet takes up to 55 % of the screen's height (at least 340 points
    times the scale), so the preview above or below it stays in sight */
 struct Sheet {
   Box box;     /* where it rests */
   float most = 0.0f;   /* the tallest it may be */
 };
-inline Sheet place(Side side, Box screen, float m, float colW, float cardX, float cardW, float wantH, float s, float sheetMostW) {
+inline Sheet place(Side side, Box screen, float m, float colW, float cardX, float cardW, float wantH, float s, float sheetMostW, bool fromChip = false) {
   Sheet out;
   const float full = std::max(0.0f, screen.h - 2.0f * m);
   if (across(side)) {
@@ -55,7 +57,8 @@ inline Sheet place(Side side, Box screen, float m, float colW, float cardX, floa
   } else {
     out.most = full;
     const float h = wantH < 0.0f ? full : std::clamp(wantH, std::min(120.0f, full), full);
-    out.box = {side == Side::Right ? screen.x + screen.w - m - colW : screen.x + m, screen.y + m, colW, h};
+    /* opened from its chip (at the tab column's foot) it stands on the bottom edge, its head there, however few rows it has */
+    out.box = {side == Side::Right ? screen.x + screen.w - m - colW : screen.x + m, fromChip ? screen.y + screen.h - m - h : screen.y + m, colW, h};
   }
   return out;
 }
@@ -76,9 +79,9 @@ inline void slide(Side side, const Box &b, Box screen, float t, float *dx, float
 struct Bands {
   Box head, body, foot;
 };
-inline Bands bands(Side side, const Box &p, float headH, float footH, float inset, float topPad) {
+inline Bands bands(Side side, bool fromChip, const Box &p, float headH, float footH, float inset, float topPad) {
   Bands b;
-  if (headBelow(side)) {
+  if (headBelow(side, fromChip)) {
     b.head = {p.x, p.y + p.h - headH, p.w, headH};
     b.foot = {p.x, b.head.y - footH, p.w, footH};
     b.body = {p.x + inset, p.y + topPad, p.w - 2.0f * inset, std::max(0.0f, b.foot.y - p.y - topPad)};

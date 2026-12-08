@@ -1906,6 +1906,9 @@ void Hud::drawFull3dHint(int vw) {
   full3dHintBox_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   const Rect &chip = full3dHintChip_;
   if (!st_.panel || !st_.marco || !st_.full3dHint || !st_.full3dCan || st_.makoOffer.on || st_.picker.on || full3dDrop_.w > 0.0f || chip.w <= 0.0f) return;
+  /* (3.1.2) never over a page that hides its target (Fondos, Efectos, the debug column: the title bar and its chip are not drawn then), and
+     never pointing at a chip off the canvas; it waits, unmarked, for the hub to be in sight */
+  if (enColumna() || isPage(st_.pestana) || chip.x < 0.0f || chip.y < 0.0f || chip.x + chip.w > (float)vw || chip.y + chip.h > (float)H_ / sc_) return;
   const int font = fuente_;
   const float s = full3dHintS_;
   const float ink[3] = {canal(0xE9ECEFu, 0), canal(0xE9ECEFu, 1), canal(0xE9ECEFu, 2)};
@@ -5082,10 +5085,11 @@ void Hud::dibujaPanel(int vw, int vh) {
         colShift = anima(clv(196), columnDodging_ ? (dockRight ? away : -away) : 0.0f, 0.060f, away);
       }
       const float colH = altoColumna_ < 0.0f ? altoLleno : std::max(120.0f, std::min(altoLleno, anima(clv(80), altoJusto, 0.075f, 400.0f)));
-      const chippage::Box home = chippage::place(dock, room, m, cw, hubX, hubW, colH, s, sheetMostW).box;
+      const bool chipOpened = pagina && st_.chipPage == st_.pestana;
+      const chippage::Box home = chippage::place(dock, room, m, cw, hubX, hubW, colH, s, sheetMostW, chipOpened).box;
       /* (3.1.2) from its chip it slides in from that edge (~0.3 s); opened any other way it is simply there, as before */
       float slideX = 0.0f, slideY = 0.0f;
-      if (pagina && st_.chipPage == st_.pestana)
+      if (chipOpened)
         chippage::slide(dock, home, screen, anima(clv(214, (uint64_t)dock, (uint64_t)st_.pestana), 1.0f, 0.080f, 1.0f, 0.0f), &slideX, &slideY);
       const Rect col{home.x + colShift + slideX, home.y + slideY, home.w, home.h};
       panelCaja_ = col;
@@ -5124,6 +5128,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         sideRoom_ = sideBox_.w >= 420.0f && sideBox_.h >= 320.0f;
       }
       panelCerrar_ = panelVolver_ = panelActualizar_ = panelError_ = panelPuerto_ = fuera;
+      full3dHintChip_ = fuera;   /* (3.1.2) the title bar is not drawn here: the hint has nothing to point at */
       panelPantallas_.clear();
       panelFull3d_ = {-1e6f, -1e6f, 0.0f, 0.0f};
       panelPestanas_.assign(st_.pestanas.size(), fuera);
@@ -5135,7 +5140,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       relleno(col, 8.0f * s, pal_.filo, 1.0f);
       relleno({col.x + 1.0f, col.y + 1.0f, col.w - 2.0f, col.h - 2.0f}, 7.0f * s, pal_.tarjeta, 0.95f);
       /* (3.1.2) the head (way back and name) on the dock's edge: along the bottom of a sheet at the bottom, the footer just above it */
-      const chippage::Bands bands = chippage::bands(dock, {col.x, col.y, col.w, col.h}, cabeza, 44.0f, 6.0f * s, 10.0f * s);
+      const chippage::Bands bands = chippage::bands(dock, chipOpened, {col.x, col.y, col.w, col.h}, cabeza, 44.0f, 6.0f * s, 10.0f * s);
       panelCuerpo_ = {bands.body.x, bands.body.y, bands.body.w, bands.body.h};
       pieCaja = {bands.foot.x, bands.foot.y, bands.foot.w, bands.foot.h};
       if (pagina) {
@@ -5144,7 +5149,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         fuente_ = hayBarlow_ ? 1 : 0;
         const chippage::Box bb = chippage::backButton(dock, bands.head, 44.0f * s + wT + 16.0f * s, 34.0f * s, 14.0f * s, 12.0f * s);
         panelBack_ = {bb.x, bb.y, bb.w, bb.h};
-        if (chippage::headBelow(dock)) solid(bands.head.x + 20.0f, bands.head.y + 1.0f, bands.head.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
+        if (chippage::headBelow(dock, chipOpened)) solid(bands.head.x + 20.0f, bands.head.y + 1.0f, bands.head.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
         const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
         mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
         icono({panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, icoBack_, tinta[0], tinta[1], tinta[2], 1.0f);
@@ -5927,13 +5932,14 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (3.1.2) a page its chip opened (Fondos, Efectos) carries its head on the tab row's edge, the way back at the chips' end (chip_page.h):
        with the row at the bottom, the head along the card's bottom, under the footer. Every other page and tab: on top, as before */
     const pinnedtabs::Side pageSide = isPage(st_.pestana) ? (pinnedtabs::Side)pageDock() : pinnedtabs::Side::Left;
-    const chippage::Bands cardBands = chippage::bands(pageSide, {tarjeta.x, tarjeta.y, tarjeta.w, tarjeta.h}, 52.0f * s, 44.0f, 6.0f * s, 10.0f * s);
+    const bool pageFromChip = isPage(st_.pestana) && st_.chipPage == st_.pestana;
+    const chippage::Bands cardBands = chippage::bands(pageSide, pageFromChip, {tarjeta.x, tarjeta.y, tarjeta.w, tarjeta.h}, 52.0f * s, 44.0f, 6.0f * s, 10.0f * s);
     const float headY = cardBands.head.y;
     if (const std::string back = backLabel(); !back.empty()) {   /* (2.2) and a page's (Efectos, Fondos) in the panel in a window */
       const float tamB = 15.0f * s, wT = textWidth(back, tamB);
       const chippage::Box bb = chippage::backButton(pageSide, cardBands.head, 44.0f * s + wT + 16.0f * s, 34.0f * s, 14.0f * s, 10.0f * s);
       panelBack_ = {bb.x, bb.y, bb.w, bb.h};
-      if (chippage::headBelow(pageSide)) solid(cardBands.head.x + 20.0f, headY + 1.0f, cardBands.head.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
+      if (chippage::headBelow(pageSide, pageFromChip)) solid(cardBands.head.x + 20.0f, headY + 1.0f, cardBands.head.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
       const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
       mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
       icono({panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, icoBack_, tinta[0], tinta[1], tinta[2], 1.0f);

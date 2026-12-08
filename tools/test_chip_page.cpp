@@ -49,6 +49,8 @@ int main() {
     check(near(l.box.x, m) && near(l.box.y, m) && near(l.box.w, cw) && near(l.box.h, 1080.0f - 2.0f * m), "left: the classic column, whole height");
     const C::Sheet r = C::place(S::Right, screen, m, cw, 210.0f, 1500.0f, 700.0f, s, 1180.0f);
     check(near(r.box.x + r.box.w, 1920.0f - m) && near(r.box.h, 700.0f), "right: against the right edge");
+    const C::Sheet lc = C::place(S::Left, screen, m, cw, 210.0f, 1500.0f, 500.0f, s, 1180.0f, true);
+    check(near(lc.box.y + lc.box.h, 1080.0f - m) && near(lc.box.x, m), "left from its chip: on the bottom edge, by the chips at the column's foot");
   }
   // the slide: from past its edge to its place
   {
@@ -73,20 +75,26 @@ int main() {
   // the head and the way back on the dock's edge, the chips' end
   {
     const C::Box p{370.0f, 600.0f, 1180.0f, 464.0f};
-    const C::Bands b = C::bands(S::Bottom, p, 54.0f, 44.0f, 6.0f, 10.0f);
+    const C::Bands b = C::bands(S::Bottom, true, p, 54.0f, 44.0f, 6.0f, 10.0f);
     check(near(b.head.y + b.head.h, p.y + p.h), "bottom: the head along the bottom edge");
     check(near(b.foot.y + b.foot.h, b.head.y) && near(b.body.y + b.body.h, b.foot.y), "rows, then the footer, then the head");
     check(near(b.body.y, p.y + 10.0f) && near(b.body.x, p.x + 6.0f) && near(b.body.w, p.w - 12.0f), "the rows from the top, inset");
     const C::Box back = C::backButton(S::Bottom, b.head, 120.0f, 34.0f, 14.0f, 12.0f);
     check(near(back.x + back.w, p.x + p.w - 14.0f) && back.y > b.foot.y, "bottom: the way back at the head's right end, by the chips");
-    const C::Bands l = C::bands(S::Left, p, 54.0f, 44.0f, 6.0f, 10.0f);
+    const C::Bands l = C::bands(S::Left, false, p, 54.0f, 44.0f, 6.0f, 10.0f);
     check(near(l.head.y, p.y) && near(l.body.y, p.y + 54.0f) && near(l.body.h, p.h - 54.0f - 44.0f) && near(l.foot.y, p.y + p.h - 44.0f),
-          "left: as before, head on top, footer at the bottom");
+          "left, not from the chip: as before, head on top, footer at the bottom");
+    const C::Bands lc = C::bands(S::Left, true, p, 54.0f, 44.0f, 6.0f, 10.0f);
+    check(near(lc.head.y + lc.head.h, p.y + p.h) && near(C::backButton(S::Left, lc.head, 120.0f, 34.0f, 14.0f, 12.0f).x, p.x + 14.0f),
+          "left column from its chip: head along the bottom (the chips are at the column's foot), the way back on the left");
+    const C::Bands rc = C::bands(S::Right, true, p, 54.0f, 44.0f, 6.0f, 10.0f);
+    check(near(rc.head.y + rc.head.h, p.y + p.h) && near(C::backButton(S::Right, rc.head, 120.0f, 34.0f, 14.0f, 12.0f).x + 120.0f, p.x + p.w - 14.0f),
+          "right column from its chip: head along the bottom, the way back on the right");
     check(near(C::backButton(S::Left, l.head, 120.0f, 34.0f, 14.0f, 12.0f).x, p.x + 14.0f), "left: the way back at the head's left end");
-    const C::Bands t = C::bands(S::Top, p, 54.0f, 44.0f, 6.0f, 10.0f);
+    const C::Bands t = C::bands(S::Top, true, p, 54.0f, 44.0f, 6.0f, 10.0f);
     check(near(t.head.y, p.y) && near(C::backButton(S::Top, t.head, 120.0f, 34.0f, 14.0f, 12.0f).x + 120.0f, p.x + p.w - 14.0f),
           "top: head on top, the way back at its right end (the chips' end of the row)");
-    check(C::backAtRight(S::Right) && !C::headBelow(S::Right), "right column: head on top, the way back on the right");
+    check(C::backAtRight(S::Right) && !C::headBelow(S::Top, true) && !C::headBelow(S::Left, false), "top and the classic column: head on top");
   }
   std::printf("%s\n", failures ? "FAILED" : "all right");
   return failures ? 1 : 0;
