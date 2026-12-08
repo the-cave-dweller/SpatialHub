@@ -649,6 +649,10 @@ install(FILES assets/screentest/bars.png assets/screentest/letters.png assets/sc
 if(EXISTS "${CMAKE_SOURCE_DIR}/modelos/face_detection_yunet_2023mar.onnx")
   install(FILES modelos/face_detection_yunet_2023mar.onnx DESTINATION share/odysseyvk/modelos)
 endif()
+# (3.1.2) MediaPipe's face mesh for the head's angles (src/face_mesh.h)
+if(EXISTS "${CMAKE_SOURCE_DIR}/modelos/face_landmarks_detector.tflite")
+  install(FILES modelos/face_landmarks_detector.tflite DESTINATION share/odysseyvk/modelos)
+endif()
 
 # Weft's test without a window (tools/weft_test.cpp): built on request, `ninja weft_test`
 # it also drives FgVideo (src/fgvideo.h) as the viewer does, on a device made by VkDev with no surface

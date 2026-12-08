@@ -298,6 +298,10 @@ int main() {
     run(h, 4.0, [&](double t, double j[2]) { held = t, j[0] = t < 1.0 ? 0.40 : t < 1.3 ? 0.0 : 0.40, j[1] = small(rng); });
     check(h.done() && held >= 2.75, "leaving the target resets the timer");
   }
+  // (3.1.2) the face mesh's angles have their own calibration: one learned on the five points is not used for them
+  check(std::string(headcal::Tracker::cameraKey(false, true)) == "monitor-mesh" && std::string(headcal::Tracker::cameraKey(false, false)) == "monitor" &&
+            std::string(headcal::Tracker::cameraKey(true, true)) == "webcam",
+        "the face mesh's calibration is kept apart");
   std::filesystem::remove_all(dir);
   std::printf("%s\n", failures ? "FAILED" : "all right");
   return failures ? 1 : 0;

@@ -590,6 +590,7 @@ int cmdAjustes(int argc, char **argv) {
   std::string volcado, pista, guideWindow;
   bool videoGuide = false;
   bool headProbe = false;   /* (3.0.56) --head-probe */
+  bool headProbeEyes = false;   /* (3.1.2) --head-probe --eyes: the record keeps the camera's frames and the eye strips */
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
     if (a == "--games") enJuegos = true;
@@ -600,6 +601,7 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--guide-video") videoGuide = true;
     else if (a == "--head-probe") headProbe = true, pestanaPedida = 3;   /* (3.0.56) the guided test of where the head points, then the panel
                                                                            closes; under it Ajustes' tiles, not Juegos' moving covers */
+    else if (a == "--eyes") headProbeEyes = true;   /* (3.1.2) only with --head-probe */
     else if (a == "--pad-wheel") padWheel = fromPad = true;
     else if (a == "--circular-multimedia") wheelMedia = true;
     else if (a == "--circular-game") wheelGame = true;
@@ -1474,6 +1476,9 @@ int cmdAjustes(int argc, char **argv) {
     st.headCal.on = true, st.headCal.big = true;
     st.headPosePreview.valid = false;
     probeSay("head probe: it only reads the shared head pose; phases of %.0f s with a dot where to look", 4.0);
+    if (headProbeEyes)
+      probeSay("head probe: the tracker also keeps the camera's frames and the eye strips (pictures of the face) in %s",
+               headrecord::statePath("headrecord-eyes").c_str());
   };
   auto probeTick = [&]() {
     const double now = reloj();
@@ -1490,8 +1495,9 @@ int cmdAjustes(int argc, char **argv) {
     }
     const ProbePhase &ph = kProbe[probe.phase];
     /* (3.1.2) the tracker records every frame meanwhile, labelled with the phase (headrecord.h): why a pose had no angles, the
-       landmarks, the pupils. No pictures */
-    if (now - probe.recordAskedAt >= 0.5) probe.recordAskedAt = now, headrecord::ask(ph.tag, false);
+       landmarks, the pupils. Pictures only with --eyes: the camera's JPEG of both views and the eye strip of every frame, to replay
+       the probe through another face model away from the camera */
+    if (now - probe.recordAskedAt >= 0.5) probe.recordAskedAt = now, headrecord::ask(ph.tag, headProbeEyes);
     c.target[0] = ph.x, c.target[1] = ph.y;
     c.line = idioma::tr(ph.line);
     c.sub = idioma::trf("{} s", {std::to_string((int)std::ceil(ph.seconds - (now - probe.phaseAt)))});

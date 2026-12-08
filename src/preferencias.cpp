@@ -9031,6 +9031,9 @@ void calTarget(std::string *key, std::string *model, std::string *camera) {
     }
   headshare::Source src;
   if (headshare::readSource(src) && src.kind != headshare::Source::Monitor) *camera = "webcam";
+  /* (3.1.2) the face mesh's angles have a calibration of their own (head_calibration.h, Tracker::cameraKey) */
+  headshare::Angles angles;
+  if (*camera == "monitor" && headshare::readAngles(angles, 2.0) && angles.mesh) *camera = "monitor-mesh";
 }
 }  // namespace
 std::vector<std::string> allOptions() {

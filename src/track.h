@@ -8,8 +8,13 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
+
+namespace facemesh {
+class Worker;   /* (3.1.2) face_mesh.h: the head's angles from MediaPipe's mesh */
+}
 
 /* One-Euro filter (Casiez, Roussel and Vogel, CHI 2012) for ONE coordinate (v0.60).
    It is a first-order low pass whose cutoff rises with speed: at rest it cuts very low and eats the jitter; in motion it
@@ -84,6 +89,10 @@ struct TrackSettings {
   bool fino = true;
   bool sampleGaze = false;
   bool sampleHeadAngles = false;
+  /* (3.1.2) the head's angles from MediaPipe's face mesh in a low-priority thread (face_mesh.h), stereo path only; its model
+     beside YuNet's unless given. SPATIALHUB_FACE_MESH=0 turns it off */
+  bool faceMesh = true;
+  std::string faceMeshModel;
   /* The pose filter when it comes from the fine tracking. With the clean measurement there is no need to cut at 0.6 Hz any
      more: measured on the same recording, at 2 Hz the still pose wanders 0.37 cm of x instead of 0.29 (the rest is the
      head, which is not nailed down) and the lag in motion drops from 0.64 to 0.34 cm rms (from 1.18 to 0.68 peak, at
@@ -112,6 +121,13 @@ struct TrackSample {
   const char *headAngleWhy = nullptr;
   bool landmarksValid = false;
   double landmarksPx[5][2] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}};
+  /* (3.1.2) where the angles came from: 0 none, 1 YuNet's five points, 2 the face mesh (face_mesh.h); the mesh's score, its
+     CPU time on this frame (0 when it measured another one), and each iris's place in its eye (eye widths: across the eye
+     line, down is +, and along it, the image's right is +; the mean of both eyes) */
+  int headAngleSource = 0;
+  double meshScore = 0.0, meshCpuMs = 0.0;
+  bool irisValid = false;
+  double irisAcross = 0.0, irisAlong = 0.0;
   bool predicted = false;   /* the last pose is kept, it is not measured */
   bool relocked = false;    /* a new measurement replaced the held pose after consecutive large changes */
   double eyeMillimetres[3] = {0, 0, 0};  /* midpoint of the eyes, left camera */
@@ -266,6 +282,12 @@ private:
   size_t modelHeightCount_ = 0;
   int modelHeightAttempts_ = 0;
   double modelHeight_ = 0.0;
+  /* (3.1.2) the face mesh's thread (null when off or unavailable), this tracker's frame count and YuNet's last five points of
+     the left view, which start the mesh when it has no face of its own */
+  std::shared_ptr<facemesh::Worker> mesh_;
+  uint64_t frameNo_ = 0;
+  bool haveSeed_ = false;
+  double seed_[5][2] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}};
   /* (3.0.56) the webcam's face height: the best of each of the first frames, then their median for the session */
   std::vector<double> monoHeights_;
   bool monoHeightFitted_ = false;

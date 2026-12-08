@@ -4,3 +4,11 @@ sha256 8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4.
 It is downloaded with `tools/descargar-modelo.sh` if it is not in the tree.
 The official hub uses the same model: `FaceDetector.swift`'s decoder handles 8820 anchors of 20
 values, which is exactly YuNet's grid with a 320x448 input.
+
+face_landmarks_detector.tflite  --  (3.1.2) MediaPipe's face mesh: 478 points of the face with both irises,
+from a 256x256 crop of it (float16). Apache-2.0 licence, Google. It is the landmark part of
+face_landmarker.task (float16, "latest" on 7 Dec 2026, sha256
+64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff), from
+https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task
+(a zip). sha256 of this file: c7d54204ce0448474c7f3fa9af494787c0965cbdd6f20fc72867e43046bd43d5.
+OpenCV's DNN module reads it (readNetFromTFLite); the head's angles come from it (src/face_mesh.h).

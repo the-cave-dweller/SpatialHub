@@ -434,10 +434,14 @@ inline void markRecentered(const std::string &ticket, const char *state = "ok") 
 class Tracker {
  public:
   /* the point after the mapping (or raw while the panel calibrates); true when the neutral has to be taken again now */
-  bool step(const std::string &monitorKey, const std::string &model, bool webcam, double point[2], double now) {
-    if (now - lookedAt_ >= 2.0 || monitorKey != key_ || webcam != webcam_) {
-      lookedAt_ = now, key_ = monitorKey, webcam_ = webcam;
-      mapping_ = lookup(monitorKey, model, webcam ? "webcam" : "monitor");
+  /* (3.1.2) `mesh`: the angles come from the face mesh (face_mesh.h). Its angles are the head's own (the five points' read some
+     +18° of yaw looking at the middle and twice the turn at the edges), so a mapping learned on the five points does not fit
+     them: the mesh's has a camera of its own, «monitor-mesh» */
+  static const char *cameraKey(bool webcam, bool mesh) { return webcam ? "webcam" : mesh ? "monitor-mesh" : "monitor"; }
+  bool step(const std::string &monitorKey, const std::string &model, bool webcam, double point[2], double now, bool mesh = false) {
+    if (now - lookedAt_ >= 2.0 || monitorKey != key_ || webcam != webcam_ || mesh != mesh_) {
+      lookedAt_ = now, key_ = monitorKey, webcam_ = webcam, mesh_ = mesh;
+      mapping_ = lookup(monitorKey, model, cameraKey(webcam, mesh));
     }
     if (now - polledAt_ >= 0.25) {
       polledAt_ = now;
@@ -475,7 +479,7 @@ class Tracker {
  private:
   double lookedAt_ = -10.0, polledAt_ = -10.0, loadedAt_ = kLoadedAt;
   std::string key_, ticket_, pendingAck_;
-  bool webcam_ = false, calibrating_ = false, seenTicket_ = false, recenter_ = false, toldNoAngles_ = false;
+  bool webcam_ = false, mesh_ = false, calibrating_ = false, seenTicket_ = false, recenter_ = false, toldNoAngles_ = false;
   Mapping mapping_;
 };
 

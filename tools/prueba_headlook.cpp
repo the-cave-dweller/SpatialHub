@@ -96,6 +96,17 @@ int main() {
   for (int k = 0; k < 30 * 60; k++, t += dt) away.point(head, true, 45.0 + hair(), 0.0, out, panel, t);
   check(std::fabs(away.neutralYaw()) < 0.01, "a minute at another screen leaves the neutral alone", away.neutralYaw());
 
+  /* (3.1.2) ten minutes at another screen to the right (45°) with glances that bring the point back to the panel's right
+     side (18°): the neutral must not creep there glance by glance (it reached +48.9° in Rodolfo's session of 7 Dec) */
+  {
+    headlook::Look creep;
+    for (int k = 0; k < headlook::Look::kNeutralMost && !creep.ready(); k++, t += dt) creep.point(head, true, 0.0 + hair(), 0.0, out, panel, t);
+    for (int k = 0; k < 30 * 600; k++, t += dt) creep.point(head, true, (k % 300 < 60 ? 18.0 : 45.0) + hair(), 0.0, out, panel, t);
+    check(std::fabs(creep.neutralYaw()) < 1.0, "ten minutes of another screen with glances back: the neutral stays", creep.neutralYaw());
+    for (int k = 0; k < 30; k++, t += dt) creep.point(head, true, 0.0 + hair(), 0.0, out, panel, t);
+    check(std::fabs(out[0]) < 2.0, "and looking at the middle again the point is there (cm)", out[0]);
+  }
+
   /* (3.1.2) the stereo camera's 60 poses a second while the head settles: Rodolfo's probe of 7 Dec read 23–27° in the tracker's
      first second and then 18–19° looking at the middle, and the neutral from its first seven poses (0.12 s) was +29°: the point
      sat 11 cm left of the middle. The neutral now needs a steady stretch of a third of a second */

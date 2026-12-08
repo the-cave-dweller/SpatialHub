@@ -118,6 +118,10 @@ inline std::string line(const TrackSample &s, double t, const std::string &phase
   if (s.fino) add(",\"fine_mid_px\":[%.2f,%.2f,%.2f,%.2f],\"fine_scores\":[%.3f,%.3f]", s.medioPx[0], s.medioPx[1], s.medioPx[2],
                   s.medioPx[3], s.puntajeFranja, s.puntajeDisparidad);
   if (s.gazeValid) add(",\"pupils\":[%.4f,%.4f]", s.gazeX, s.gazeY);
+  /* (3.1.2) where the angles came from (1 YuNet's five points, 2 the face mesh), the mesh's score and CPU time, the irises */
+  add(",\"source\":%d", s.headAngleSource);
+  if (s.meshScore > 0.0 || s.meshCpuMs > 0.0) add(",\"mesh_score\":%.3f,\"mesh_ms\":%.2f", s.meshScore, s.meshCpuMs);
+  if (s.irisValid) add(",\"iris\":[%.4f,%.4f]", s.irisAcross, s.irisAlong);
   add("}");
   return std::string(buf, (size_t)std::max(0, std::min(n, (int)sizeof buf - 1)));
 }
