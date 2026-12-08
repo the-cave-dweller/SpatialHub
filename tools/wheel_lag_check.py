@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""(3.0.50) The controller wheel's input-to-screen pace, live, from SPATIALHUB_PAINT_TRACE files written by tools/wheel_lag_pad.cpp.
+"""(3.0.50, 3.1.2) The controller wheel's input-to-screen pace, live, from SPATIALHUB_PAINT_TRACE files written by tools/wheel_lag_pad.cpp.
 
 Rule (docs/RUNTIME-UI.md, «Moving UI above the viewer»): over the Full 3D desktop the wheel must move as on the plain desktop, within one
 refresh plus a few milliseconds. It fails when, while the stick moves:
   - the 95th percentile between two repaints passes one refresh plus 4 ms, or
   - the compositor's frame callbacks take more than one refresh plus 4 ms at the median (the paint path waits on them), or
-  - a stick step waits more than one refresh plus 4 ms for its repaint (95th percentile).
+  - a stick step waits more than one refresh plus 4 ms for its repaint (95th percentile), or
+  - (3.1.2) the wheel opened in a 3D session whose viewer may show a capture of the screen (Full 3D, or a game or a video, whose
+    viewer falls back to the monitor stream) and was not kept out of that capture after its window existed (wheel_capture.h).
+    Over a game the trail was the depth map flattened under the wheel, late; that one is held by tools/test_wheel_capture.cpp.
 
     flock /var/tmp/spatialhub-bench.lock /tmp/wheel_lag_pad build/spatialhub-panel /tmp/full3d.trace          # the 3D monitor
     flock /var/tmp/spatialhub-bench.lock /tmp/wheel_lag_pad build/spatialhub-panel /tmp/plain.trace DP-7     # a plain one
     tools/wheel_lag_check.py --hz 165 /tmp/full3d.trace /tmp/plain.trace
+  The game route: the same pad with `sesion = video` in the hub state (a game or a video in 3D, or a stand-in Vulkan window on a
+  virtual KWin) gives a third trace for the same check.
 """
 import statistics, sys
 
@@ -52,6 +57,13 @@ def main():
                 i += 1
             if i < len(commits):
                 latency.append((commits[i] - s) * 1000.0)
+        sessions = [a[0] for _, k, a in ev if k == "session" and a]
+        asks = [int(a[0]) for _, k, a in ev if k == "uncaptured" and a and a[0].isdigit()]
+        if sessions and sessions[-1] in ("full3d", "video"):
+            ok = any(n >= 2 for n in asks)   # the first ask comes before KWin has made the wheel's window
+            bad += not ok
+            print(f"{'ok  ' if ok else 'BAD '} {path}: session {sessions[-1]}, the wheel {'kept out of' if ok else 'NOT kept out of'} the capture "
+                  f"({len(asks)} asks)")
         checks = [("repaint interval p95", q(gaps, 0.95) if gaps else 1e9), ("frame callback median", statistics.median(callbacks) if callbacks else 0.0),
                   ("stick to repaint p95", q(latency, 0.95) if latency else 1e9)]
         for name, value in checks:

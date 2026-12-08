@@ -52,6 +52,7 @@
 #include "wm.h"
 #include "task_toggle.h"   /* (3.1.2) the task bar entry hides and shows the hub */
 #include "weft_migration.h"
+#include "wheel_capture.h"   /* (3.1.2) the wheel out of every capture the viewer may show */
 #ifdef HAVE_WAYLAND_WM
 #include "kde_corners.h"
 #include "overlay.h"
@@ -274,12 +275,17 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   /* (3.0.42) out of the desktop's capture while it is up: the Full 3D viewer showed a captured copy of it, late and with relief, as a
      second rim that trailed it when it was carried (Rodolfo's video, 7 Dec). Let back in when it goes, for the panel after it */
   const auto session = hubState.find("sesion");
-  const bool full3d = session != hubState.end() && session->second == "full3d";   /* only there is the desktop captured and shown again */
+  /* (3.1.2) in Full 3D, and over a game or a video too: their viewer falls back to the monitor stream when the window's stalls
+     (wheel_capture.h) */
+  const std::string sessionName = session == hubState.end() ? std::string() : session->second;
+  const bool keepOut = wheelcapture::keepOutOfCapture(sessionName);
+  paintTrace("session %s", sessionName.empty() ? "-" : sessionName.c_str());
   /* (3.0.48) asked again once the wheel's layer is mapped: KWin only makes its window after the first frame, and the first ask, right
      after showAsk, found nothing (MEASURED with a KWin script during a drag: the wheel's window had excludeFromCapture = false, and its
      captured copy trailed it in the Full 3D desktop) */
-  bool uncaptured = wheelVisible && full3d && WindowMonitor::excludeOwnFromCapture(true);
+  bool uncaptured = wheelVisible && keepOut && WindowMonitor::excludeOwnFromCapture(true);
   int uncaptureAsks = uncaptured ? 1 : 0;
+  if (uncaptured) paintTrace("uncaptured 1");
   if (!wheelVisible) {
     st.padLauncher = {};
     st.controllerAccent.reset();
@@ -331,8 +337,10 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       movedAt = now;
     }
     tellArea();
-    if (full3d && uncaptureAsks < 3 && now - opened >= (uncaptureAsks <= 1 ? 0.25 : 1.0)) {
-      uncaptured = WindowMonitor::excludeOwnFromCapture(true) || uncaptured, uncaptureAsks = std::max(uncaptureAsks, 1) + 1;
+    if (keepOut && uncaptureAsks < 3 && now - opened >= (uncaptureAsks <= 1 ? 0.25 : 1.0)) {
+      const bool asked = WindowMonitor::excludeOwnFromCapture(true);
+      uncaptured = asked || uncaptured, uncaptureAsks = std::max(uncaptureAsks, 1) + 1;
+      if (asked) paintTrace("uncaptured %d", uncaptureAsks);
       if (uncaptureAsks == 2) std::printf("[mando] the wheel is kept out of the screen capture\n"), std::fflush(stdout);
     }
     /* (3.0.40) kept as soon as it rests after a move, not only when the wheel closes: a panel that is killed or loses its connection
