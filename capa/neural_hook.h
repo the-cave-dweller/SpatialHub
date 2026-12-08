@@ -48,6 +48,8 @@
 
    Log lines: «[neural-plugin] …», in the layer's log. A summary every ten seconds with what was held and refused. */
 
+#include "neural_motion.h"   /* (3.1.2) which image is the motion vectors */
+
 struct NeuralBind {
   enum Kind : uint8_t { Sets, Offsets, Embedded, Push } kind = Sets;
   uint32_t mask = 0;              /* the set numbers of this bind nothing later has replaced */
@@ -180,7 +182,7 @@ struct NeuralDevice {
   std::unordered_map<VkImage, double> heldAt[2];   /* per stage: when each image was last edited */
   uint64_t evaluates = 0;
   long runs = 0, heldBefore = 0, heldAfter = 0, nothing = 0, refusedPass = 0, refusedSecondary = 0, refusedState = 0,
-       refusedQueue = 0, unread = 0, toldRuns = 0;
+       refusedQueue = 0, unread = 0, toldRuns = 0, toldIdents = 0;
   double recordSum = 0.0, recordMax = 0.0, lastSummary = 0.0;
   long recordN = 0;
 };
@@ -1009,22 +1011,7 @@ void neuralNoteHandle(Dispositivo *d, const VkImageViewHandleInfoNVX *info, uint
   const auto v = d->vistas.find(info->imageView);
   if (v != d->vistas.end()) n->imageKinds[v->second.img] |= kind;
 }
-bool neuralColorFormat(VkFormat f) {
-  switch (f) {
-    case VK_FORMAT_R16G16B16A16_SFLOAT:
-    case VK_FORMAT_B10G11R11_UFLOAT_PACK32:
-    case VK_FORMAT_R32G32B32A32_SFLOAT:
-    case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
-    case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
-    case VK_FORMAT_R8G8B8A8_UNORM:
-    case VK_FORMAT_R8G8B8A8_SRGB:
-    case VK_FORMAT_B8G8R8A8_UNORM:
-    case VK_FORMAT_B8G8R8A8_SRGB:
-      return true;
-    default:
-      return false;
-  }
-}
+bool neuralColorFormat(VkFormat f) { return neuralmotion::colourLike(f); }
 bool neuralDepthLike(VkFormat f) {
   return esProfundidad(f) || f == VK_FORMAT_R32_SFLOAT || f == VK_FORMAT_R32_UINT || f == VK_FORMAT_R16_UNORM;
 }
@@ -1141,15 +1128,23 @@ void neuralLearn(NeuralDevice *n, NeuralCb *c) {
       const Imagen &im = s.n.im;
       if (&s == color) continue;
       if (im.w == 1 && im.h == 1 && (im.formato == VK_FORMAT_R16_SFLOAT || im.formato == VK_FORMAT_R32_SFLOAT) && s.n.texture && !s.n.everSurface) exposure = &s;
-      if ((im.formato == VK_FORMAT_R16G16_SFLOAT || im.formato == VK_FORMAT_R32G32_SFLOAT) && s.n.texture && !s.n.everSurface &&
-          (!motion || neuralSameSize(im, color->n.im)))
-        motion = &s;
       if (!neuralOutputLike(s, color->n.im, color->first)) continue;
       outs++;
       if (!out || s.lastSurface > out->lastSurface) out = &s;
       else if (s.lastSurface == out->lastSurface) outs = 100;   /* two that cannot be told apart */
     }
   if (outs >= 100) out = nullptr;
+  /* (3.1.2) the motion vectors: two channels, or the one four-channel float image of the input's size (neural_motion.h) */
+  int guides = 0;
+  if (color) {
+    std::vector<neuralmotion::Candidate> list;
+    list.reserve(c->seen.size());
+    for (const NeuralSeen &s : c->seen)
+      list.push_back({s.n.im.formato, s.n.im.w, s.n.im.h, s.n.texture, s.n.everSurface, &s == color});
+    const int at = neuralmotion::pick(list, color->n.im.w, color->n.im.h);
+    if (at >= 0) motion = &c->seen[(size_t)at];
+    guides = neuralmotion::guides(list, color->n.im.w, color->n.im.h, at);
+  }
   NeuralIdent now;
   if (color) {
     now.colorFormat = color->n.im.formato, now.colorExtent = {color->n.im.w, color->n.im.h};
@@ -1159,8 +1154,7 @@ void neuralLearn(NeuralDevice *n, NeuralCb *c) {
     if (motion) now.motion = motion->n;
     if (exposure) now.exposure = exposure->n;
     now.depth = depth->n;
-    for (const NeuralSeen &s : c->seen)
-      if (&s != color && s.n.texture && !s.n.everSurface && neuralColorFormat(s.n.im.formato) && neuralSameSize(s.n.im, color->n.im)) now.guides++;
+    now.guides = guides;
   }
   /* held as a known variant, and it ends differently: what it was held with is no longer believed */
   const bool broke = c->matches && c->exact && !(color && c->held.same(now));
@@ -1169,12 +1163,22 @@ void neuralLearn(NeuralDevice *n, NeuralCb *c) {
     if (broke && id.same(c->held)) id.agreed = 0;
     if (color && id.same(now)) known = &id;
   }
-  if (n->toldRuns < 10 || broke) {
-    n->toldRuns++;
+  /* (3.1.2) the list is said again for an evaluate about to be identified for the first time (its second agreeing run): Ray
+     Reconstruction's came after the first ten in Cyberpunk and was never listed. The game's own images of the input's
+     size carry their handle, to be matched with Neural Forge's journal, which names the colour, depth and vectors by it */
+  bool newShape = false;
+  if (color && n->toldIdents < 8)
+    for (const NeuralIdent &id : n->idents)
+      if (id.same(now) && id.agreed == 1) newShape = true;
+  if (n->toldRuns < 10 || broke || newShape) {
+    if (newShape) n->toldIdents++;
+    else n->toldRuns++;
     std::string list;
     for (const NeuralSeen &s : c->seen) {
-      char tmp[64];
+      char tmp[96];
       if (s.lastSurface >= 0) std::snprintf(tmp, sizeof tmp, " [%d-%d, written %d-%d, usage 0x%x]", s.first, s.last, s.firstSurface, s.lastSurface, (unsigned)s.n.im.uso);
+      else if (color && !s.n.everSurface && neuralSameSize(s.n.im, color->n.im))
+        std::snprintf(tmp, sizeof tmp, " [%d-%d, %p]", s.first, s.last, (void *)s.n.img);
       else std::snprintf(tmp, sizeof tmp, " [%d-%d]", s.first, s.last);
       list += neuralDescribe(s.n) + (s.n.everSurface ? "" : "*") + (s.n.everTexture ? "" : "^") + tmp;
     }
@@ -1195,13 +1199,14 @@ void neuralLearn(NeuralDevice *n, NeuralCb *c) {
     known->seenAt = n->runs;
     known->motion = now.motion, known->exposure = now.exposure, known->depth = now.depth;
     if (++known->agreed == 2)
-      anota("[neural-plugin] identified: colour input %ux%u %s, output %s, %d launches; the plugin goes in from the next evaluate", now.colorExtent.width,
-            now.colorExtent.height, formato(now.colorFormat).c_str(),
+      anota("[neural-plugin] identified: colour input %ux%u %s, output %s, %d launches, motion vectors %s, %d guides (%s); the plugin goes in from the next evaluate",
+            now.colorExtent.width, now.colorExtent.height, formato(now.colorFormat).c_str(),
             out ? (std::to_string(now.outExtent.width) + "x" + std::to_string(now.outExtent.height) + " " + formato(now.outFormat) + ", edited after launch " +
                    std::to_string(now.outAt))
                       .c_str()
                 : "not found",
-            now.launches);
+            now.launches, now.motion.img != VK_NULL_HANDLE ? formato(now.motion.im.formato).c_str() : "none", now.guides,
+            neuralmotion::rayReconstruction(now.guides) ? "Ray Reconstruction: its input is the noisy frame, handed over as guided" : "Super Resolution or DLAA");
     if (known->agreed > 1000000) known->agreed = 1000000;
     return;
   }
@@ -1272,7 +1277,7 @@ bool neuralHold(NeuralDevice *n, NeuralCb *c, VkCommandBuffer cb, uint32_t stage
   f.motion = neuralImage(id.motion.img, id.motion.im);
   f.exposure = neuralImage(id.exposure.img, id.exposure.im);
   f.render_extent = id.colorExtent, f.output_extent = id.outExtent;
-  f.flags = SHN_FRAME_INFERRED | (id.guides >= 3 ? SHN_FRAME_GUIDED : 0u);
+  f.flags = SHN_FRAME_INFERRED | (neuralmotion::rayReconstruction(id.guides) ? SHN_FRAME_GUIDED : 0u);
   {
     /* what the last run named may be gone by now; and what the card reads for us is not released right away (kAplazar) */
     std::lock_guard<std::mutex> g(g_mx);
@@ -1362,7 +1367,10 @@ void neuralBeforeLaunch(Dispositivo *d, VkCommandBuffer cb, const NeuralLaunch &
       held = &id, exact = true;
       break;
     }
-    if (!held) held = &id;
+    /* (3.1.2) without an exact variant, the shape seen last: with Ray Reconstruction switched on or off at the same render
+       size both evaluates are identified (Cyberpunk, 1280x720), and the first one kept would hand RR's frames the vectors
+       and the history path of Super Resolution's (or the other way round) */
+    if (!exact && (!held || id.seenAt > held->seenAt)) held = &id;
   }
   if (!held) return;
   c->matches = true, c->exact = exact, c->held = *held, c->runStart = at, c->afterDone = false;

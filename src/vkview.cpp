@@ -61,6 +61,7 @@
 #include "util.h"
 #include "compositor_card.h"   /* (2.6.20) the card the compositor really composites on */
 #include "capasajenas.h"
+#include "wheel_capture.h"
 #include "profjuego.h"   /* (v1.16) DLSS's layer does not depend on the network: without ONNX Runtime too */
 #include "depth_memory.h"
 #include "covered_depth.h"   /* (3.0.16) what the game's depth holds under a menu goes back to its surroundings */
@@ -817,11 +818,6 @@ static std::string g_modeloEnUso;   /* the .onnx the converter has open, for the
    looks at it; the map's thread flattens its pieces, and with the menu open the pill steps aside */
 static std::mutex g_ajenasMx;
 static std::vector<ajenas::Zona> g_zonasAjenas;
-/* (3.0.42) the controller wheel while it is open over this screen (its box, 0..1): it is a surface of the panel that the capture takes
-   too, and with the relief of what is under it the copy in the picture lagged the real wheel when it was carried (Rodolfo: «al moverlo
-   en el plano se ve doble, como dejando rastro»). On the screen's plane, like the HUD, the two coincide */
-static ajenas::Zona g_launcherZona{0.0f, 0.0f, 0.0f, 0.0f};
-static bool g_launcherZonaOn = false;
 static ajenas::Estado g_ajenas;
 
 /* those pieces (from 0 to 1) to the support plane in the map (n x n, the frame squashed to a square), with a soft border of
@@ -3280,14 +3276,9 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
       Hud::State::LauncherCover cover;
       if (panel && launcherArea(&area)) cover = {true, area.x, area.y, area.radius};
       if (!(cover == st.launcherCover)) st.launcherCover = cover, ui.inputChanged = true;
-      {
-        const float aspect = ui.hud.canvasW() > 0 ? (float)ui.hud.canvasH() / (float)ui.hud.canvasW() : 0.5625f, margin = 1.4f;   /* with room for where it is being carried */
-        std::lock_guard<std::mutex> g(g_ajenasMx);
-        g_launcherZonaOn = cover.on;
-        if (cover.on)
-          g_launcherZona = {cover.x - cover.radius * aspect * margin, cover.y - cover.radius * margin, cover.x + cover.radius * aspect * margin,
-                            cover.y + cover.radius * margin};
-      }
+      /* (3.1.2) the depth map under the wheel is left as it is (wheel_capture.h): 3.0.42 flattened a box there, but the map is remade
+         every few frames from this area read every 80 ms, so over a game the flat box trailed the carried wheel by 50 to 130 ms */
+      static_assert(!wheelcapture::kFlattenDepthUnderWheel, "the wheel is a layer above the picture, never part of its depth");
     }
   }
 #ifdef HAVE_WAYLAND_WM
@@ -4153,7 +4144,7 @@ static void medirHaz(VkWeave &wv, const std::string &base, int fbW, int fbH) {
   }
   const int K = std::max(1, (int)std::floor((double)ciclos * N + 0.5));
   const int B = 8;   /* strips from top to bottom */
-  const double g = aj.porSiSolo() ? -haz::kExactGamma : aj.gamma;
+  const double g = aj.porSiSolo() ? -haz::kExactGamma : haz::gammaDelShader(aj.gamma);   /* (3.1.2) as hazAlUbo */
   auto lineal = [g](uint8_t v) {
     const double c = v / 255.0;
     if (g < 0.0) return std::pow(c, -g);
@@ -4900,6 +4891,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      every 2 s; only with a capture that is not a game. If it fails, it is turned off for the session */
   Stretch stretch;   /* (v1.70) */
   FgVideo fgVideo;
+  /* (3.1.4) the game's motion vectors for Weft (src/game_motion.h, capa/motion_share.h), and Fluidez › Avanzado's «Menos
+     cuadros generados en giros rápidos» (`weft_motion_guard`, on unless «no»). SPATIALHUB_WEFT_MOTION=0 leaves the vectors
+     out (the layer then copies none either) */
+  gamemotion::Reader gameMotion;
+  static const bool gameMotionOff = [] {
+    const char *e = std::getenv("SPATIALHUB_WEFT_MOTION");
+    return e && e[0] == '0';
+  }();
+  bool weftMotionGuard = true;
   int fgVideoMult = 0;
   bool fgVideoRoto = false;
   double fgVideoMirado = -10.0;
@@ -4978,6 +4978,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* (3.0.12) the adaptive target: the multiplier is its ceiling, the screen's refresh its target. Just in time is FIFO's pace */
     if (bien && fgEngine == FgVideo::Engine::Weft)
       fgVideo.adaptive(fgAdaptive && !fgFill, g_hzPanel, g_hzPanel, fgAdaptivePresent == 1 ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo);
+    /* (3.1.4) over a game, the game's field for this real frame (the newest whole one: game_motion.h, Reader::take) */
+    if (bien && fgEngine == FgVideo::Engine::Weft) {
+      float steps = 0.0f;
+      const gamemotion::Field *field = nullptr;
+      if (fgOverGame && !gameMotionOff) {
+        const double t = glfwGetTime();
+        gameMotion.poll(t, true);
+        field = gameMotion.take(t, fgVideo.pace() > 0.0 ? 1.0 / fgVideo.pace() : 1.0 / 30.0, &steps);
+      }
+      fgVideo.gameMotion(fgOverGame, field, steps, weftMotionGuard);
+    }
     if (bien) bien = fgVideo.nuevoReal(*real, glfwGetTime(), &efg, made.empty() ? nullptr : &made, capture);
     if (!bien) {
       fgVideoRoto = true;
@@ -5261,12 +5272,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          }
          /* (v1.15) what other layers put on top of the game (vkDaedalus's whole menu, MangoHud's corner or that of
             vkDaedalus's HUD): to the screen's plane, like the HUD; otherwise they would take the scene's relief */
-         if (ok && m.size() == (size_t)t.red->size() * t.red->size()) {
+         if (ok && t.juego && m.size() == (size_t)t.red->size() * t.red->size()) {
            std::vector<ajenas::Zona> zs;
            {
              std::lock_guard<std::mutex> g(g_ajenasMx);
-             if (t.juego) zs = g_zonasAjenas;
-             if (g_launcherZonaOn) zs.push_back(g_launcherZona);   /* (3.0.42) the controller wheel, in a game, a video or the desktop */
+             zs = g_zonasAjenas;
            }
            if (!zs.empty()) aplanarZonas(m, t.red->size(), t.red->autoPlane(), zs);
          }
@@ -9245,6 +9255,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            serve.conf; over a game, Weft if it is that game's model and is on there (weft_profile.h). What comes of it is
            fgpacing::route's (fg_pacing.h), which asks nothing about where the depth comes from: Weft generates the same with the
            network, with the game's depth and in performance mode */
+        {   /* (3.1.4) */
+          const auto wg = sc.find("weft_motion_guard");
+          const bool guard = wg == sc.end() || (wg->second != "no" && wg->second != "0");
+          if (guard != weftMotionGuard) std::printf("[weft] fewer generated frames in fast motion: %s\n", guard ? "on" : "off"), std::fflush(stdout);
+          weftMotionGuard = guard;
+        }
         const auto vm = sc.find("fg_video_modelo"), vp = sc.find("fg_video_presentacion");
         const auto vo = sc.find("fg_video_objetivo");
         fgpacing::RouteInput asked;
@@ -9510,6 +9526,20 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static double madeFrom = 0.0;
         if (wv.hazPuesto() && wv.hazTomaCuadro()) batch = newSource, madeFrom = wv.hazDrive().into;
         /* (2.7.5) over a video, the frame that came last turn: taken as real now, or let go as the same picture again */
+        /* (3.1.4) the layer's fields, as they become whole: when each was first seen is what pairs it with its real frame */
+        gameMotion.poll(glfwGetTime(), !gameMotionOff && fgOverGame && fgEngine == FgVideo::Engine::Weft && fgVideo.abierto());
+        if (static double motionTold = 0.0; fgOverGame && fgVideo.abierto() && glfwGetTime() - motionTold > 30.0) {
+          motionTold = glfwGetTime();
+          const FgVideo::MotionFigures mf = fgVideo.motionFigures();
+          if (mf.judged > 0 || mf.priors > 0 || mf.capped > 0) {
+            const gamemotion::Reading r = gamemotion::readingOf(mf.units < 0 ? 0 : mf.units);
+            std::printf("[weft] game motion: %ld real frames analysed with the game's vectors (%s), %ld pairs compared with the flow, %ld real frames with "
+                        "fewer generated for the speed (last %.1f %% of the width per real frame)\n",
+                        mf.priors, mf.units < 0 ? (gameMotion.opened() ? "their units not learnt yet" : "none from the layer") : gamemotion::unitName(r.unit), mf.judged,
+                        mf.capped, mf.speed * 100.0f);
+            std::fflush(stdout);
+          }
+        }
         if (std::string e; !fgVideo.settleTrial(glfwGetTime(), &e)) {
           fgVideoRoto = true;
           fgVideo.cerrar();
@@ -12026,7 +12056,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         headcal::markCamera(fo.monitorOnly && !opts.legado ? "searching" : intentosCamara >= maxCameraRetries ? "failed" : "opening");
         if (intentosCamara == 0)
           std::fprintf(stderr, "[rastreo] no arranco: %s\n", trk.c_str());
-        else if (intentosCamara == maxCameraRetries && !feed.state().uncalibrated)
+        else if (fo.monitorOnly && !opts.legado) {   /* (3.1.2) searched for until it comes: the log says so, never «could not start» */
+          if (camhang::logSearch(intentosCamara))
+            std::fprintf(stderr, "[rastreo] %s\n", camhang::searchNote(intentosCamara, camhang::searchDelay(intentosCamara), trk).c_str());
+        } else if (intentosCamara == maxCameraRetries && !feed.state().uncalibrated)
           std::fprintf(stderr, "[rastreo] tracking could not start after %d retries: %s\n", intentosCamara, trk.c_str());
         std::fflush(stderr);
       } else if (opening == TrackFeed::Opening::Idle && (intentosCamara < maxCameraRetries || (fo.monitorOnly && !opts.legado)) &&
@@ -12064,14 +12097,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           std::string key, model;
           headCalibrationMonitor(g_pantallaVisor, now, &key, &model);
           double mapped[2] = {at[0], at[1]};
-          if (cal.step(key, model, fs.mono, mapped, now)) look.forget(), std::printf("[head] centred again: the neutral is taken anew\n"), std::fflush(stdout);
+          static bool mesh = false;   /* (3.1.2) the angles' source, kept over frames without angles */
+          if (fs.sample.headAngleSource) mesh = fs.sample.headAngleSource == 2;
+          if (cal.step(key, model, fs.mono, mapped, now, mesh)) look.forget(), std::printf("[head] centred again: the neutral is taken anew\n"), std::fflush(stdout);
           cal.settled(look.ready(), look.withoutAngles(headlook::monotonicSeconds()));   /* (3.0.56) the panel waits for it */
           look.drift(!cal.measuring());
           headshare::Angles angles;   /* (3.0.56) for the head probe */
           angles.valid = fs.sample.headAnglesValid, angles.neutralReady = look.ready();
           angles.yaw = fs.sample.yawDegrees, angles.pitch = fs.sample.pitchDegrees;
           angles.neutralYaw = look.neutralYaw(), angles.neutralPitch = look.neutralPitch();
-          angles.raw[0] = at[0], angles.raw[1] = at[1];
+          angles.raw[0] = at[0], angles.raw[1] = at[1], angles.mesh = mesh;
           headshare::publishAngles(angles);
           if (kind == 2) at[0] = mapped[0], at[1] = mapped[1];
         }

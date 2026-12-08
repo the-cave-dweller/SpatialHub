@@ -81,6 +81,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 #include <vector>
 
 #include "anticheat.h"
+#include "process_role.h"
 #include "feature_guard.h"
 #include "crash_timeline.h"   /* (3.0.56) Smoke's timeline of the game session, for when a game dies */
 #include "neural_plugin.h"
@@ -104,7 +105,7 @@ std::string carpeta() {
 std::string carpetaVolcados();
 FILE *g_log = nullptr;
 bool sonda();
-bool inerte();   /* (v1.18) the game carries anticheat: the layer does nothing (see «inert») */
+bool inerte();   /* (v1.18) the game carries anticheat, or (3.1.2) this process is a launcher or helper: the layer does nothing (see «inert») */
 int modoUso();   /* (v1.18) ODYSSEYVK_PROF_USO: see «the depth by use» */
 /* (v1.18) No game may write a line per frame (Rodolfo: «asegurate de que ningun juego pueda escribir una linea por
    cuadro»). MEASURED in Raji, 27 Nov: a line that came out on each frame gave 16,000 lines (3 MB) in 8 minutes and 10 MB
@@ -231,6 +232,7 @@ struct CbSonda {
 
 /* (2.6.31) the optional neural rendering plugin: see neural_hook.h. nullptr unless SPATIALHUB_NEURAL=1 and the plugin loads */
 struct NeuralDevice;
+struct MotionExport;   /* (3.1.4) the game's motion vectors to Weft: see motion_export.h */
 
 struct Dispositivo {
   NeuralDevice *neural = nullptr;
@@ -461,6 +463,7 @@ struct Dispositivo {
   long hudCopias = 0;
   int hudQuerido = -1;   /* (protocol v5) the last thing the viewer said (-1 = nothing yet) */
   uint32_t salidaW = 0, salidaH = 0;    /* the swapchain: the HUD goes at that size */
+  MotionExport *motion = nullptr;       /* (3.1.4) motion_export.h; nullptr until DLSS names some vectors */
 };
 /* goes up when a device is destroyed: the drawing hooks' per-thread cache is no longer valid */
 std::atomic<uint64_t> g_generacion{1};
@@ -576,8 +579,44 @@ const std::string &anticheatDelJuego() {
   }();
   return cual;
 }
+/* (3.1.2) a launcher or helper the game's line also starts (process_role.h): the layer stands aside in it as with anticheat */
+const procrole::Role &processRole() {
+  static const procrole::Role role = [] {
+    std::vector<std::string> names;
+    {
+      std::string args;
+      if (FILE *f = std::fopen("/proc/self/cmdline", "rb")) {
+        char buf[4096];
+        size_t n;
+        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0 && args.size() < 65536) args.append(buf, n);
+        std::fclose(f);
+      }
+      std::vector<std::string> argv;
+      for (size_t i = 0; i < args.size() && argv.size() < 4;) {
+        const size_t e = args.find('\0', i);
+        argv.push_back(args.substr(i, e == std::string::npos ? std::string::npos : e - i));
+        if (e == std::string::npos) break;
+        i = e + 1;
+      }
+      const std::string program = procrole::programName(argv);
+      if (!program.empty()) names.push_back(program);
+    }
+    if (FILE *f = std::fopen("/proc/self/comm", "rb")) {
+      char comm[64] = {};
+      if (std::fgets(comm, sizeof comm, f)) {
+        std::string c(comm);
+        while (!c.empty() && (c.back() == '\n' || c.back() == '\r')) c.pop_back();
+        if (!c.empty()) names.push_back(c);
+      }
+      std::fclose(f);
+    }
+    const char *game = std::getenv("SPATIALHUB_GAME_EXE");
+    return procrole::classify(names, game ? game : "");
+  }();
+  return role;
+}
 bool inerte() {
-  static const bool i = !anticheatDelJuego().empty();
+  static const bool i = processRole().helper || !anticheatDelJuego().empty();   /* the name first: no folder to look through */
   return i;
 }
 bool sonda() {
@@ -729,6 +768,7 @@ bool aplazarTodo() {
 }
 
 #include "neural_hook.h"
+#include "motion_export.h"   /* (3.1.4) */
 
 bool grabarCopiaImagen(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im, bool color, uint32_t descriptores,
                        const char *tipo = nullptr, const std::string &extra = std::string()) {
@@ -1921,6 +1961,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImageCreateI
   }
   VkImageCreateInfo c = *ci;
   if (esProfundidad(c.format)) c.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;   /* to be able to copy it */
+  motionUsage(d, c);   /* (3.1.4) and the float images that may be the motion vectors, to reduce them for Weft */
   /* phase 3 (probe): also the large colour ones of the formats that are saved, which DLSS may use */
   /* (phase 3b) and the colour render targets: among them is where the HUD is drawn */
   if (sonda() && bytesColor(c.format) && c.extent.width >= 1280 && c.samples == VK_SAMPLE_COUNT_1_BIT &&
@@ -2177,6 +2218,8 @@ VkImage elegirProfundidad(Dispositivo *d, Imagen *im) {
 VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLaunchInfoNVX *li) {
   Dispositivo *d;
   NeuralLaunch neural;   /* (2.6.31) only filled with the plugin in: see neural_hook.h */
+  VkImage motionDepth = VK_NULL_HANDLE;   /* (3.1.4) this launch's depth: its size is the render size the vectors have */
+  Imagen motionDepthIm{};
   {
     std::lock_guard<std::mutex> g(g_mx);
     d = dispositivo(cb);
@@ -2252,6 +2295,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
    MEASURED in Cyberpunk's menu, DLSS launches kernels on each frame (frame generation) without asking
        for any depth image («0 pedidas»), and counting launches the one by use never came in there */
     if (elegida != VK_NULL_HANDLE) d->tLanzamiento = ahora();
+    motionDepth = elegida, motionDepthIm = imElegida;
     if (d->neural) neuralGather(d, li, elegida, imElegida, &neural);
     /* (3.0.54) Smoke leaves the plugin's hook alone (feature_guard.h, «debe excluirlo»): the plugin has its own watchdog */
     if (elegida != VK_NULL_HANDLE && dlssComparte(d)) {
@@ -2278,6 +2322,8 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
   }
   /* (2.6.31) the plugin's work goes right before the first kernel that reads the colour input, and right after the one
      that writes the output: recorded here, in the game's own command buffer, like the depth's copy above */
+  /* (3.1.4) the game's motion vectors for Weft, before the launch that reads them (motion_export.h) */
+  motionAtLaunch(d, cb, li, motionDepth, motionDepthIm, neural.named);
   if (neural.wanted) neuralBeforeLaunch(d, cb, neural);
   d->cuLaunch(cb, li);
   if (neural.wanted) neuralAfterLaunch(d, cb, neural);
@@ -3161,6 +3207,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
   neuralDestroy(d);       /* (2.6.31) the plugin releases what it made on this device */
   cerrarCompartidas(d);   /* it waits for the card (here, outside g_mx, it can) and releases everything */
   liberarHud(d);
+  motionClose(d);   /* (3.1.4) */
   if (!d->aplazados.empty()) {
     anota("[aplazar] al cerrar el dispositivo: %zu apartadas se sueltan ahora (%ld en total)", d->aplazados.size(),
           d->aplazadosTotal);
@@ -3246,7 +3293,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
     c2 = *ci;
     r = crear(fisico, ci, a, device);
   }
-  if (r != VK_SUCCESS) return r;
+  if (r != VK_SUCCESS) {   /* (3.1.2) said: a launcher's black window was a device nobody could make */
+    anota("[device] vkCreateDevice failed below this layer (%d)%s", (int)r, inerte() ? ", with the device exactly as asked for" : "");
+    return r;
+  }
   Dispositivo *d = new Dispositivo;
   d->dev = *device;
   d->fisico = fisico;
@@ -3366,7 +3416,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *ci, co
   std::lock_guard<std::mutex> g(g_mx);
   g_inst[llave(*inst)] = in;
   anota("[instancia] creada (%s)", ci->pApplicationInfo && ci->pApplicationInfo->pApplicationName ? ci->pApplicationInfo->pApplicationName : "sin nombre");
-  if (inerte())
+  static bool roleSaid = false;   /* under g_mx */
+  if (processRole().helper && !roleSaid)   /* (3.1.2) said once per process, whatever else holds */
+    roleSaid = true, anota("[process] %s is a launcher or helper, not the game (%s): the layer stands aside in it, every call straight to the layer below, "
+          "and the neural plugin is not opened",
+          processRole().name.c_str(), processRole().reason.c_str());
+  else if (inerte() && !processRole().helper)
     anota("[anticheat] este juego lleva %s: la capa se queda inerte (no engancha nada ni comparte la profundidad); el 3D usa la de la red",
           anticheatDelJuego().c_str());
   if (nombresActivo()) {   /* (v1.18) the names probe: without VK_EXT_debug_utils on none can arrive */

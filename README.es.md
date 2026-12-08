@@ -20,6 +20,13 @@ generación de cuadros, efectos y renderizado neuronal. Hecho desde cero en C++ 
 
 <p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/es/thanks.svg" height="34" alt="♥ Dar las gracias: paypal.me/thecavedweller (opcional)"></a></p>
 
+## Lo nuevo en la 3.2
+
+- **Weft sigue el movimiento del propio juego.** Los giros de cámara se interpolan con los vectores de movimiento que el juego le da a DLSS, y en giros muy rápidos se generan menos cuadros.
+- **Renderizado neuronal estable con path tracing.** Antes de Ray Reconstruction, sin parpadeo ni estela. El modelo de fábrica es neural-re-detailer; el de NVIDIA es opcional.
+- **Seguimiento de la cabeza con MediaPipe** en la cámara del monitor: ahora responde en los bordes y al mirar arriba, sin sesgo de lado.
+- **Un panel más limpio.** Tus propios perfiles neuronales, una página neural corta con lo demás en «Más», sombras de ShaderBeam iguales a la vista previa, y Fondos y Efectos que se abren desde su borde.
+
 ## Lo que tienes
 
 <table>

@@ -123,6 +123,7 @@ struct Valores {
   std::string expRed = "cuadrado";   /* `exp_red`: cuadrado | 518 | 770 | 1022 */
   int expMapa = 518;                 /* `exp_mapa`: 518 | 770 | 1022 */
   bool expTope = false;              /* `exp_tope_arrastre = si` */
+  bool weftMotionGuard = true;       /* (3.1.4) `weft_motion_guard = no`: Weft keeps its count through fast turns (game_motion.h, Guard) */
   int expAnticipacion = desk3d::kHeadLeadDefault;  /* `exp_anticipacion`: ms, 0 = off; unset = the Full 3D default */
   double expTopesRed = 1.0;          /* `exp_topes_red`: the limits per eye with the network, x1..x4 */
   std::string priorityVideo = "tiempo_real", priorityGame = "alta";   /* `prioridad_video`, `prioridad_juego`: normal | alta | tiempo_real */

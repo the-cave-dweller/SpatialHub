@@ -90,6 +90,39 @@ int main() {
     check(std::fabs(yaw) < 3.0, "and the head looking ahead has no sideways bias");
   }
 
+  {   /* (3.1.2) the stereo camera (its left view: 474 px of focal length, 640x480) with Rodolfo's face 71 cm away and 12 cm below
+         it, as in his probe of 7 Dec. A face that is not the model's (the nose 30 mm out instead of 23) and YuNet's eye points
+         2 px above the pupils' centre, turned to the screen's edges and beyond: the earlier gates refused most of these (the
+         error limit, and «facing the camera» within 53°), the new ones keep them, and a landmark 57 px off is still refused */
+    CameraCalibration stereo;
+    stereo.valid = true;
+    stereo.leftIntrinsics[0] = 474.3, stereo.leftIntrinsics[1] = 474.4, stereo.leftIntrinsics[2] = 322.2, stereo.leftIntrinsics[3] = 242.1;
+    auto face = headpose::faceModel(55.0);
+    face[2].z = -30.0;
+    int kept = 0, total = 0;
+    for (double yawDeg : {-50.0, -35.0, -20.0, 0.0, 20.0, 35.0, 50.0}) {
+      const double a = yawDeg * CV_PI / 180.0, up = 9.0 * CV_PI / 180.0;   /* facing the panel, below the camera */
+      const cv::Matx33d turn(std::cos(a), 0, std::sin(a), 0, 1, 0, -std::sin(a), 0, std::cos(a));
+      const cv::Matx33d tilt(1, 0, 0, 0, std::cos(up), -std::sin(up), 0, std::sin(up), std::cos(up));
+      cv::Vec3d r;
+      cv::Rodrigues(turn * tilt, r);
+      std::vector<cv::Point2d> image;
+      cv::projectPoints(std::vector<cv::Point3d>(face.begin(), face.end()), r, cv::Vec3d(-2, 117, 712),
+                        cv::Matx33d(474.3, 0, 322.2, 0, 474.4, 242.1, 0, 0, 1), cv::noArray(), image);
+      headpose::Landmarks seen;
+      for (int k = 0; k < 5; ++k) seen[k] = image[k];
+      seen[0].y -= 2.0, seen[1].y -= 2.0;   /* the eye points off the pupils */
+      seen[0].x += 1.0, seen[3].y += 1.0;   /* and a pixel of jitter */
+      cv::Matx33d rotation;
+      kept += headpose::orientation(seen, stereo, rotation, 55.0);
+      total++;
+      auto wrong = seen;
+      wrong[2] += cv::Point2d(45, -35);
+      check(!headpose::orientation(wrong, stereo, rotation, 55.0), "the stereo view: a nose landmark 57 px off is refused");
+    }
+    check(kept == total, "the stereo view: a face that is not the model's keeps its angles from -50° to +50°");
+  }
+
   gaze::HeadDirection direction;
   const gaze::Angles resting{4.0, -6.0, 7.0};
   for (size_t i = 0; i < gaze::HeadDirection::kNeutralSamples; ++i)

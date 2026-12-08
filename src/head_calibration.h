@@ -342,6 +342,9 @@ inline double wallNow() {
 /* (3.0.56) when this program was loaded (wall clock): a recentre asked for after it is this process's to answer, even if the
    tracker first looks after it (its camera took 25 s to open, and the ticket written meanwhile became the baseline) */
 inline const double kLoadedAt = wallNow();
+/* (3.1.2) a request written this many seconds before the program was loaded, and not answered yet, is still pending: the viewer was
+   restarted (a monitor power-cycled) between the panel's request and the tracker's first look, and the new tracker must answer it */
+inline constexpr double kPendingGrace = 5.0;
 
 /* the panel is measuring: the trackers publish the raw point */
 inline bool calibrating() { return fileAge(statePath("head-calibrating")) < 3.0; }
@@ -385,6 +388,27 @@ inline std::string cameraState() {
   return state;
 }
 
+/* (3.1.2) the PID of the tracker that wrote head-camera, if it still lives; 0 otherwise */
+inline long cameraPid() {
+  std::ifstream f(statePath("head-camera"));
+  std::string state;
+  long pid = 0;
+  if (!(f >> state >> pid) || pid <= 0 || ::kill((pid_t)pid, 0) != 0) return 0;
+  return pid;
+}
+/* (3.1.2) the panel's wait for the answer to a recentre: if the tracker is another one than when the request was made (the viewer
+   was restarted, a monitor power-cycled), the request went to a program that is gone or never read it, and it is made again */
+struct TrackerWatch {
+  long pid = 0;
+  void seed(long current) { pid = current; }
+  /* true once a live tracker other than the one seeded (or the last seen) shows up */
+  bool changed(long current) {
+    if (current <= 0 || current == pid) return false;
+    pid = current;
+    return true;
+  }
+};
+
 /* (3.0.56) the tracker's answer: the ticket whose neutral it has taken, once the new neutral is complete. The panel waits for it
    before it shows where the head points: until then the point counts from the old neutral (or is the head's place while the new
    one is gathered), and the dot sat to one side while the user looked at the middle. No answer at all: the tracker is older than
@@ -410,10 +434,14 @@ inline void markRecentered(const std::string &ticket, const char *state = "ok") 
 class Tracker {
  public:
   /* the point after the mapping (or raw while the panel calibrates); true when the neutral has to be taken again now */
-  bool step(const std::string &monitorKey, const std::string &model, bool webcam, double point[2], double now) {
-    if (now - lookedAt_ >= 2.0 || monitorKey != key_ || webcam != webcam_) {
-      lookedAt_ = now, key_ = monitorKey, webcam_ = webcam;
-      mapping_ = lookup(monitorKey, model, webcam ? "webcam" : "monitor");
+  /* (3.1.2) `mesh`: the angles come from the face mesh (face_mesh.h). Its angles are the head's own (the five points' read some
+     +18° of yaw looking at the middle and twice the turn at the edges), so a mapping learned on the five points does not fit
+     them: the mesh's has a camera of its own, «monitor-mesh» */
+  static const char *cameraKey(bool webcam, bool mesh) { return webcam ? "webcam" : mesh ? "monitor-mesh" : "monitor"; }
+  bool step(const std::string &monitorKey, const std::string &model, bool webcam, double point[2], double now, bool mesh = false) {
+    if (now - lookedAt_ >= 2.0 || monitorKey != key_ || webcam != webcam_ || mesh != mesh_) {
+      lookedAt_ = now, key_ = monitorKey, webcam_ = webcam, mesh_ = mesh;
+      mapping_ = lookup(monitorKey, model, cameraKey(webcam, mesh));
     }
     if (now - polledAt_ >= 0.25) {
       polledAt_ = now;
@@ -421,7 +449,11 @@ class Tracker {
       const std::string t = recenterTicket();
       if (!seenTicket_) {
         seenTicket_ = true, ticket_ = t;
-        if (!t.empty() && fileAge(statePath("head-recenter")) < wallNow() - loadedAt_) recenter_ = true, pendingAck_ = t;
+        if (!t.empty()) {
+          const double age = fileAge(statePath("head-recenter")), sinceLoad = wallNow() - loadedAt_;
+          /* written after this program was loaded, or just before it and not answered yet (never an old one already done) */
+          if (age < sinceLoad || (age < sinceLoad + kPendingGrace && recenteredTicket() != t)) recenter_ = true, pendingAck_ = t;
+        }
       } else if (t != ticket_) ticket_ = t, recenter_ = true, pendingAck_ = t, toldNoAngles_ = false;
     }
     if (!calibrating_) apply(mapping_, point);
@@ -447,7 +479,7 @@ class Tracker {
  private:
   double lookedAt_ = -10.0, polledAt_ = -10.0, loadedAt_ = kLoadedAt;
   std::string key_, ticket_, pendingAck_;
-  bool webcam_ = false, calibrating_ = false, seenTicket_ = false, recenter_ = false, toldNoAngles_ = false;
+  bool webcam_ = false, mesh_ = false, calibrating_ = false, seenTicket_ = false, recenter_ = false, toldNoAngles_ = false;
   Mapping mapping_;
 };
 

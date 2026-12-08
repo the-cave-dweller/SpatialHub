@@ -99,7 +99,7 @@ int main() {
   headcal::askRecenter("first");
   headlook::Look look;
   headcal::Tracker cal;
-  cal.loadedAt(headcal::wallNow() + 5.0);   // «first» was written before this tracker's program was loaded
+  cal.loadedAt(headcal::wallNow() + 30.0);   // «first» was written (long) before this tracker's program was loaded
   const double head[3] = {5.4, 23.6, 68.0}, panel[2] = {70.0, 40.0};
   double at[2], now = 0.0;
   int n = 0;
@@ -153,8 +153,34 @@ int main() {
     double p[2] = {0.0, 0.0};
     check(late.step("SAM-123-456", "Odyssey G90XF", true, p, 100.0), "a ticket written after the program started is answered");
     headcal::Tracker before;
-    before.loadedAt(headcal::wallNow() + 5.0);
-    check(!before.step("SAM-123-456", "Odyssey G90XF", true, p, 100.0), "one written before it started is only the baseline");
+    before.loadedAt(headcal::wallNow() + 30.0);
+    check(!before.step("SAM-123-456", "Odyssey G90XF", true, p, 100.0), "one written long before it started is only the baseline");
+    // (3.1.2) the viewer restarted right after the panel's request (a monitor power-cycled): the new tracker answers it
+    headcal::Tracker restarted;
+    restarted.loadedAt(headcal::wallNow() + 1.0);
+    check(restarted.step("SAM-123-456", "Odyssey G90XF", true, p, 100.0), "(3.1.2) a ticket from a second before the program loaded, unanswered, is pending");
+    restarted.settled(true);
+    check(headcal::recenteredTicket() == "while-opening", "(3.1.2) and it is answered with that ticket");
+    headcal::Tracker again;
+    again.loadedAt(headcal::wallNow() + 1.0);
+    check(!again.step("SAM-123-456", "Odyssey G90XF", true, p, 100.0), "(3.1.2) once answered, the same ticket is not run again by the next tracker");
+    headcal::askRecenter("old-unanswered");
+    headcal::Tracker stale;
+    stale.loadedAt(headcal::wallNow() + headcal::kPendingGrace + 3.0);
+    check(!stale.step("SAM-123-456", "Odyssey G90XF", true, p, 100.0), "(3.1.2) an unanswered one older than the grace is not run");
+  }
+  // (3.1.2) the panel notices a new tracker while it waits
+  {
+    headcal::TrackerWatch w;
+    w.seed(0);
+    check(!w.changed(0), "(3.1.2) no tracker yet: no change");
+    check(w.changed(2813322), "(3.1.2) a tracker appears after the request: asked again");
+    check(!w.changed(2813322) && !w.changed(0), "(3.1.2) the same tracker (or none alive) is not a change");
+    check(w.changed(2900001), "(3.1.2) another PID: asked again");
+    headcal::markCamera("ready");
+    check(headcal::cameraPid() == (long)::getpid(), "(3.1.2) the live tracker's PID is read from head-camera");
+    std::ofstream(headcal::statePath("head-camera")) << "ready 2147483000\n";
+    check(headcal::cameraPid() == 0, "(3.1.2) a dead tracker's PID is not one");
   }
   // (3.0.56) a quick neutral: seven poses, or three once a second went by
   headlook::Look quick;
@@ -272,6 +298,10 @@ int main() {
     run(h, 4.0, [&](double t, double j[2]) { held = t, j[0] = t < 1.0 ? 0.40 : t < 1.3 ? 0.0 : 0.40, j[1] = small(rng); });
     check(h.done() && held >= 2.75, "leaving the target resets the timer");
   }
+  // (3.1.2) the face mesh's angles have their own calibration: one learned on the five points is not used for them
+  check(std::string(headcal::Tracker::cameraKey(false, true)) == "monitor-mesh" && std::string(headcal::Tracker::cameraKey(false, false)) == "monitor" &&
+            std::string(headcal::Tracker::cameraKey(true, true)) == "webcam",
+        "the face mesh's calibration is kept apart");
   std::filesystem::remove_all(dir);
   std::printf("%s\n", failures ? "FAILED" : "all right");
   return failures ? 1 : 0;

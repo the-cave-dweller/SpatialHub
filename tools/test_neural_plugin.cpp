@@ -71,10 +71,12 @@ int main() {
     {
       const neuralown::Settings d = neuralown::parse("", ""), over = neuralown::parse("preset = overdrive\n", ""), kill = neuralown::parse("preset = overkill\n", ""),
                                 light = neuralown::parse("preset = light\nintensity = 0.9\nstyle = cinematic\n", ""), bad = neuralown::parse("preset = turbo\nstyle = noir\n", "");
-      require(d.preset == 2 && d.intensity == 1.0f && d.style == 0, "the default is Reference, NVIDIA's own values");
+      require(d.preset == 4 && d.intensity == 2.0f && d.style == 1 && d.placement == 0 && std::fabs(d.tone - 0.30f) < 1e-4f && std::fabs(d.structure - 0.70f) < 1e-4f &&
+                  std::fabs(d.skin - 0.50f) < 1e-4f && d.model == "neural-re-detailer" && !d.enabled,
+              "(3.1.2) the default is the factory look: Remix at intensity 2, natural, before DLSS");
       require(over.preset == 3 && std::fabs(over.intensity - 1.30f) < 1e-4f && kill.preset == 3 && std::fabs(kill.intensity - 1.30f) < 1e-4f, "overdrive, also said overkill");
       require(light.preset == 0 && std::fabs(light.intensity - 0.9f) < 1e-4f && light.style == 2, "a preset, its intensity changed, and a style");
-      require(bad.preset == 2 && bad.style == 0, "unknown names change nothing");
+      require(bad.preset == 4 && bad.style == 1, "unknown names change nothing");
       require(std::fabs(neuralown::kPresets[4].tone - 0.30f) < 1e-4f && neuralown::kPresets[2].skin < 0.0f, "Remix's local tone; Reference's skin follows the structure");
       const neuralown::Settings again = neuralown::parse(neuralown::withSection("", "", light), "");
       require(again.preset == 0 && std::fabs(again.intensity - 0.9f) < 1e-2f && again.style == 2, "written and read back");
@@ -84,9 +86,9 @@ int main() {
     {
       using namespace neuralown;
       const Settings fresh = parse("", "");
-      require(fresh.placement == 3 && fresh.modelResolution == 1.0f && fresh.passes == 1 && fresh.pass2Scale == 0.0f && fresh.pass3Scale == 0.0f &&
+      require(fresh.placement == 0 && fresh.modelResolution == 1.0f && fresh.passes == 1 && fresh.pass2Scale == 0.0f && fresh.pass3Scale == 0.0f &&
                   fresh.pass2Intensity == 1.0f && fresh.pass3Intensity == 1.0f && fresh.history,
-              "a game that never had a section: auto, the whole picture, one pass, the history on");
+              "a game that never had a section: before DLSS, the whole picture, one pass, the history on");
       require(std::string(placementWord(0)) == "before" && std::string(placementWord(1)) == "after" && std::string(placementWord(2)) == "both" &&
                   std::string(placementWord(3)) == "auto",
               "the placements' words: 0, 1 and 2 as they were, 3 is auto");
@@ -114,17 +116,17 @@ int main() {
       const std::string text = withSection("", "730390", w);
       require(text.find("placement = auto") != std::string::npos && text.find("model_resolution = 0.5\n") != std::string::npos &&
                   text.find("passes = 3") != std::string::npos && text.find("pass2_scale = 0.667") != std::string::npos && text.find("pass3_intensity = 1.50") != std::string::npos &&
-                  text.find("history = 0") != std::string::npos,
-              "written as the plugin reads them: " + text);
+                  text.find("history = 1") != std::string::npos && text.find("model_interval = 1") != std::string::npos,
+              "written as the plugin reads them, with the history always on and the network on every frame (3.2): " + text);
       const Settings back = parse(text, "730390");
-      require(back.placement == 3 && back.modelResolution == 0.5f && back.passes == 3 && std::fabs(back.pass2Scale - 0.667f) < 1e-3f && !back.history &&
+      require(back.placement == 3 && back.modelResolution == 0.5f && back.passes == 3 && std::fabs(back.pass2Scale - 0.667f) < 1e-3f && back.history &&
                   std::fabs(back.pass3Intensity - 1.5f) < 1e-3f,
               "and read back");
       Settings carried;
       wear(carried, look(w));
       require(carried.placement == 3 && carried.modelResolution == 0.5f && carried.passes == 3 && std::fabs(carried.pass2Scale - 0.667f) < 1e-3f &&
-                  std::fabs(carried.pass3Scale - 0.333f) < 1e-3f && std::fabs(carried.pass2Intensity - 0.6f) < 1e-2f && !carried.history && !carried.enabled,
-              "a look carries all of them, and never switches the page on");
+                  std::fabs(carried.pass3Scale - 0.333f) < 1e-3f && std::fabs(carried.pass2Intensity - 0.6f) < 1e-2f && carried.history && !carried.enabled,
+              "a look carries all of them (the history always on since 3.2), and never switches the page on");
       // (3.1) the later passes: following the first by default, or their own size, look, style, strength, tone and structure
       {
         const Settings plain = parse("", "");
@@ -133,7 +135,7 @@ int main() {
                 "a fresh page: the second and the third pass follow the first");
         const std::string following = withSection("", "", plain);
         require(following.find("pass2_preset = first") != std::string::npos && following.find("pass2_style = first") != std::string::npos &&
-                    following.find("pass2_local_tone = 1.00") != std::string::npos && following.find("pass3_local_structure = 1.00") != std::string::npos &&
+                    following.find("pass2_local_tone = 0.30") != std::string::npos && following.find("pass3_local_structure = 0.70") != std::string::npos &&
                     following.find("pass2_scale = 0\n") != std::string::npos && following.find("pass2_intensity = 1.00") != std::string::npos,
                 "following the first: «first» where the plugin has the word, the first's tone and structure where it has not: " + following);
         Settings first = plain;   /* a first pass of Moderate, cinematic, at half the picture */
@@ -168,7 +170,7 @@ int main() {
           if (sec.name == "default" || sec.name == "730390")
             for (const auto &[k, v] : sec.lines)
               if (k.rfind("pass3_", 0) == 0) merged += k + "=" + v + ";";
-        require(merged.rfind("pass3_local_tone=1.00;") != std::string::npos && merged.rfind("pass3_preset=first;") > merged.find("pass3_preset=overdrive;"),
+        require(merged.rfind("pass3_local_tone=0.30;") != std::string::npos && merged.rfind("pass3_preset=first;") > merged.find("pass3_preset=overdrive;"),
                 "the game's own lines come after the default's and undo its pass: " + merged);
         Settings worn;
         wear(worn, look(mine));
@@ -199,9 +201,9 @@ int main() {
     {
       using namespace neuralown;
       const Settings fresh = parse("", "");
-      require(fresh.tone == 1.0f && fresh.structure == 1.0f && fresh.skin == -1.0f && fresh.autoMask && fresh.exposure == 1.0f && fresh.colorStrength == 1.0f &&
+      require(std::fabs(fresh.tone - 0.30f) < 1e-4f && std::fabs(fresh.structure - 0.70f) < 1e-4f && fresh.skin == 0.50f && fresh.autoMask && fresh.exposure == 1.0f && fresh.colorStrength == 1.0f &&
                   fresh.gradeShadows == 0.0f && fresh.gradeContrast == 0.0f && fresh.gradeSaturation == 0.0f && fresh.gradeWarmth == 0.0f,
-              "the defaults: Reference's network values, the mask on, exposure and colour at 1, no grade");
+              "the defaults: the factory Remix values, the mask on, exposure and colour at 1, no grade");
       // a preset sets the four values together, and a line after it changes one
       const Settings remix = parse("preset = remix\n", ""), moved = parse("preset = light\nlocal_tone = 0.9\nskin_structure = -0.3\n", "");
       require(remix.preset == 4 && remix.intensity == 1.0f && std::fabs(remix.tone - 0.30f) < 1e-4f && std::fabs(remix.structure - 0.70f) < 1e-4f &&
@@ -226,10 +228,10 @@ int main() {
                   wild.gradeShadows == 1.0f && wild.gradeContrast == -1.0f && !wild.autoMask,
               "values out of range are held");
       require(wilder.exposure == 20.0f && wilder.tone == 0.0f && wilder.gradeWarmth >= -1.0f && wilder.gradeWarmth <= 1.0f && wilder.skin == 0.0f &&
-                  wilder.gradeSaturation == 0.0f && wilder.autoMask && wilder.preset == 2,
+                  wilder.gradeSaturation == 0.0f && wilder.autoMask && wilder.preset == 4,
               "and garbage reads as a number in range, or changes nothing");
       // the preset a page's values are, if any
-      require(presetOf(fresh) == 2 && presetOf(remix) == 4 && presetOf(parse("preset = overkill\n", "")) == 3 && presetOf(moved) == -1 &&
+      require(presetOf(fresh) == -1 && presetOf(remix) == 4 && presetOf(parse("preset = overkill\n", "")) == 3 && presetOf(moved) == -1 &&
                   presetOf(parse("preset = moderate\nintensity = 0.703\n", "")) == 1 && presetOf(parse("preset = moderate\nintensity = 0.71\n", "")) == -1,
               "presetOf: the one whose four values match, within 0.006, or none");
       // written and read back, with the network's values after the preset and the grade's sign kept
@@ -260,15 +262,16 @@ int main() {
       // (2.7.5) the model, the compare model and the edit cache: read, written, and carried by a look
       {
         const Settings none = parse("[default]\nenabled = 1\n", "");
-        require(none.model == "official" && none.compareModel.empty() && none.modelInterval == 1, "no model line: the official one, no compare model, every frame");
+        require(none.model == "neural-re-detailer" && parse("[default]\nmodel = official\n", "").model == "official" && none.compareModel.empty() && none.modelInterval == 1,
+                "no model line: the Re-Detailer (3.1.2), a saved `official` kept, no compare model, every frame");
         const std::string file = "[default]\nmodel = mine\nmodel_interval = 9\n\n[730390]\ncompare_model = other\nmodel_interval = 2\n";
         const Settings game = parse(file, "730390");
         require(game.model == "mine" && game.compareModel == "other" && game.modelInterval == 2 && parse(file, "").modelInterval == 4 && parse(file, "").compareModel.empty(),
                 "the game's section over the default, an interval held to 1..4");
         const std::string out = withSection(file, "730390", game);
-        require(out.find("model = mine") != std::string::npos && out.find("compare_model = other") != std::string::npos && out.find("model_interval = 2") != std::string::npos,
-                "written back: " + out);
-        require(withSection("", "5", Settings{}).find("compare_model") == std::string::npos && withSection("", "5", Settings{}).find("model = official") != std::string::npos,
+        require(out.find("model = mine") != std::string::npos && out.find("compare_model = other") != std::string::npos && out.find("model_interval = 1") != std::string::npos,
+                "written back, the network on every frame since 3.2: " + out);
+        require(withSection("", "5", Settings{}).find("compare_model") == std::string::npos && withSection("", "5", Settings{}).find("model = neural-re-detailer") != std::string::npos,
                 "a section never set: the model, no compare model line");
         Settings cleared = game;
         cleared.compareModel.clear();
@@ -292,7 +295,7 @@ int main() {
         require(parse(none, "730390").compareModel.empty() && !parse(none, "730390").compareSwap &&
                     withSection("", "5", Settings{}).find("compare_swap") == std::string::npos,
                 "taken off, and never written where never chosen: " + none);
-        require(neuralcompare::comparing("official", "neural-re-detailer") && neuralcompare::comparing("", "alpha") && !neuralcompare::comparing("", "official") &&
+        require(neuralcompare::comparing("official", "neural-re-detailer") && neuralcompare::comparing("", "alpha") && neuralcompare::comparing("", "official") && !neuralcompare::comparing("", "neural-re-detailer") &&
                     !neuralcompare::comparing("alpha", "alpha") && !neuralcompare::comparing("alpha", ""),
                 "two models are compared only when the other one is not the page's own");
         require(neuralcompare::title("official", "Oficial (DLSS)", neuralcompare::kKnownTitles) == "Oficial (DLSS)" &&
@@ -322,7 +325,7 @@ int main() {
               "the tone written is the tone read, below the preset: " + fixed);
       // and a section with no preset yet: the values above where it goes are written after it
       const std::string bare = withSection("[default]\nintensity = 0.4\n", "", parse("[default]\nintensity = 0.4\n", ""));
-      require(std::fabs(parse(bare, "").intensity - 0.4f) < 1e-4f && bare.find("preset = reference") < bare.find("intensity = 0.40"),
+      require(std::fabs(parse(bare, "").intensity - 0.4f) < 1e-4f && bare.find("preset = remix") < bare.find("intensity = 0.40"),
               "an intensity without a preset keeps its value once the preset is written: " + bare);
       // a file from before 2.7.5, with only the preset, the intensity and the style: as it read before
       const Settings old = parse("[default]\nenabled = 1\npreset = moderate\nintensity = 0.9\nstyle = cinematic\n", "");
@@ -348,7 +351,7 @@ int main() {
       Settings kept;
       kept.placement = 2, kept.debug = "insets";
       wear(kept, {{"style", "cinematic"}});
-      require(kept.placement == 2 && kept.debug == "insets" && kept.style == 2 && kept.preset == 2, "what a profile does not say of where it acts stays the page's");
+      require(kept.placement == 2 && kept.debug == "insets" && kept.style == 2 && kept.preset == 4, "what a profile does not say of where it acts stays the page's");
     }
 
     // writing one section leaves the others, and the lines it does not know
@@ -419,6 +422,20 @@ int main() {
       require(std::string(kInstallCommand).find("/the-cave-dweller/spatialhub-neural/main/install.sh | sh") != std::string::npos &&
                   std::string(kInstallCommand).find("sudo") == std::string::npos,
               "how to install it: its repository's one-line installer, for one user");
+    }
+
+    // (3.2) history always on, the network on every frame and no zones' tint: the panel puts back what it no longer offers
+    {
+      using namespace neuralown;
+      const std::string left = "# mine\n[default]\nhistory = 0\nmodel_interval = 3\n\n[730390]\n  history=0 \nfoveated_overlay = 1\n[desktop]\nhistory = still\nmodel_interval = 1\n";
+      bool changed = false;
+      const std::string fixed = withFixedLines(left, &changed);
+      require(changed && fixed.find("# mine") == 0 && parse(fixed, "").history && parse(fixed, "").modelInterval == 1 && parse(fixed, "730390").history &&
+                  fixed.find("foveated_overlay = 0") != std::string::npos && fixed.find("history = still") != std::string::npos,
+              "history on, every frame and no tint, wherever a section said otherwise; the viewer's «still» stays: " + fixed);
+      bool again = true;
+      require(withFixedLines(fixed, &again) == fixed && !again, "a file already right is the same file");
+      require(writeWhole(left) && settleFixedLines() && !settleFixedLines(), "settled in the file once, and not written again");
     }
 
     // (2.7.1) no permanent compare any more: the panel reads it as off, and takes it off the file wherever a section holds it

@@ -44,13 +44,13 @@ inline const char *sizeWord(int s) { return s == 0 ? "small" : s == 2 ? "large" 
 
 struct Settings {
   bool on = false;
-  int follow = -1;          /* -1: not chosen yet (the head with a camera, else the motion) */
+  int follow = Motion;      /* (3.1.2) «Movimiento y caras» unless chosen otherwise; -1: the head with a camera, else the motion */
   int size = 1;             /* 0 small · 1 medium · 2 large */
   float contour = 0.5f;     /* the ring's quality: the network's density there, 0.25..0.9 */
   bool overlay = false;     /* the zones drawn over the picture, to tune them */
   bool webcam = false;      /* on a screen without the 3D monitor's camera: a webcam may be opened to follow the head */
   std::string webcamName;   /* (3.0.22) which one, by what its driver calls it; empty: the first one found */
-  bool faces = false;       /* «Caras con detalle»: a full-detail box on every face SpatialHub's viewer sees (plugin 0.4.1) */
+  bool faces = true;        /* (3.1.2) on unless chosen otherwise. «Caras con detalle»: a full-detail box on every face SpatialHub's viewer sees (plugin 0.4.1) */
   float scale = 1.0f;       /* the area's size, times the recommended one: 0.5..2 */
   float panelCm[2] = {0, 0};
   /* (2.7.23, plugin 0.4.7) where each of the model's passes runs while the area is on: on the area (true) or on the whole
@@ -220,7 +220,7 @@ inline neuralown::Lines pluginLines(const Settings &s, bool camera) {
                         {"foveated_size", sizeWord(s.size)},
                         {"foveated_scale", neuralown::twoDecimals(s.scale)},
                         {"foveated_contour", neuralown::twoDecimals(s.contour)},
-                        {"foveated_overlay", s.overlay ? "1" : "0"},
+                        {"foveated_overlay", "0"},   /* (3.2) the zones' tint is no longer offered: always off */
                         {"foveated_faces", s.faces ? "1" : "0"},
                         {"pass1_coverage", s.passArea[0] ? "area" : "whole"},
                         {"pass2_coverage", s.passArea[1] ? "area" : "whole"},
@@ -238,6 +238,25 @@ inline neuralown::Lines pluginLines(const Settings &s, bool camera) {
    own. A page is a SCOPE: "" the general one (every game: [default], and this file for the monitor's size), "app:<id>" one
    game ([<id>], read live by its layer), "sec:<section>" one of the viewer's pages ([desktop], [video], [viewer],
    [viewer:<id>], each maybe @screen), whose lines the viewer hands its module with their inheritance */
+
+/* (3.1.2) what a neural profile keeps of «Detalle donde miras» (neural_profiles.h): the page's lines, without what belongs to the
+   monitor (its size, its webcam) or to tuning it (the zones drawn over the picture). Put back with take() */
+inline neuralown::Lines profileLines(const Settings &s) {
+  neuralown::Lines l = {{"foveated", s.on ? "1" : "0"}};
+  if (s.follow >= 0) l.push_back({"foveated_follow", followWord(s.follow)});
+  l.push_back({"foveated_size", sizeWord(s.size)});
+  l.push_back({"foveated_scale", neuralown::twoDecimals(s.scale)});
+  l.push_back({"foveated_contour", neuralown::twoDecimals(s.contour)});
+  l.push_back({"foveated_faces", s.faces ? "1" : "0"});
+  for (int k = 0; k < 3; k++) l.push_back({"pass" + std::to_string(k + 1) + "_coverage", s.passArea[k] ? "area" : "whole"});
+  return l;
+}
+/* whether a profile says anything of it (one saved before 3.1.2 does not, and leaves the page's as it is) */
+inline bool inProfile(const neuralown::Lines &profile) {
+  for (const auto &kv : profile)
+    if (kv.first == "foveated") return true;
+  return false;
+}
 
 /* a page's `foveated*` lines over `s` */
 inline void take(Settings &s, const neuralown::Lines &lines) {

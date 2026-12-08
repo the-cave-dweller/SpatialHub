@@ -10,6 +10,7 @@
 #include "teclado.h"
 #include "headshare.h"   /* (2.0) the head, from a viewer that has the camera */
 #include "head_calibration.h"   /* (3.0.44) the posture and the calibration */
+#include "headrecord.h"   /* (3.1.2) the head probe asks the tracker for a record */
 #include "camera_hang.h"   /* (3.0.56) the monitor camera that hung */
 #include "games_order.h"   /* (1.98) the carousel goes in the grid's order and by its letters */
 #include "panel_ajustes.h"
@@ -49,7 +50,9 @@
 #include "idioma.h"
 #include "neural_viewer_host.h"
 #include "wm.h"
+#include "task_toggle.h"   /* (3.1.2) the task bar entry hides and shows the hub */
 #include "weft_migration.h"
+#include "wheel_capture.h"   /* (3.1.2) the wheel out of every capture the viewer may show */
 #ifdef HAVE_WAYLAND_WM
 #include "kde_corners.h"
 #include "overlay.h"
@@ -134,6 +137,8 @@ static volatile sig_atomic_t g_cierraPanel = 0;
 static void alCerrarPanel(int) { g_cierraPanel = 1; }
 static volatile sig_atomic_t g_wakePanel = 0;   /* (v1.72) the desktop's shortcut, with the panel already open */
 static void onWakePanel(int) { g_wakePanel = 1; }
+static volatile sig_atomic_t g_taskToggle = 0;   /* (3.1.2) the launcher again, with the panel open: hide it, or show it if hidden */
+static void onTaskToggle(int) { g_taskToggle = 1; }
 
 namespace {
 // Use this only for options stored in serve.conf. Row building also needs live game and depth state.
@@ -270,12 +275,17 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   /* (3.0.42) out of the desktop's capture while it is up: the Full 3D viewer showed a captured copy of it, late and with relief, as a
      second rim that trailed it when it was carried (Rodolfo's video, 7 Dec). Let back in when it goes, for the panel after it */
   const auto session = hubState.find("sesion");
-  const bool full3d = session != hubState.end() && session->second == "full3d";   /* only there is the desktop captured and shown again */
+  /* (3.1.2) in Full 3D, and over a game or a video too: their viewer falls back to the monitor stream when the window's stalls
+     (wheel_capture.h) */
+  const std::string sessionName = session == hubState.end() ? std::string() : session->second;
+  const bool keepOut = wheelcapture::keepOutOfCapture(sessionName);
+  paintTrace("session %s", sessionName.empty() ? "-" : sessionName.c_str());
   /* (3.0.48) asked again once the wheel's layer is mapped: KWin only makes its window after the first frame, and the first ask, right
      after showAsk, found nothing (MEASURED with a KWin script during a drag: the wheel's window had excludeFromCapture = false, and its
      captured copy trailed it in the Full 3D desktop) */
-  bool uncaptured = wheelVisible && full3d && WindowMonitor::excludeOwnFromCapture(true);
+  bool uncaptured = wheelVisible && keepOut && WindowMonitor::excludeOwnFromCapture(true);
   int uncaptureAsks = uncaptured ? 1 : 0;
+  if (uncaptured) paintTrace("uncaptured 1");
   if (!wheelVisible) {
     st.padLauncher = {};
     st.controllerAccent.reset();
@@ -327,8 +337,10 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       movedAt = now;
     }
     tellArea();
-    if (full3d && uncaptureAsks < 3 && now - opened >= (uncaptureAsks <= 1 ? 0.25 : 1.0)) {
-      uncaptured = WindowMonitor::excludeOwnFromCapture(true) || uncaptured, uncaptureAsks = std::max(uncaptureAsks, 1) + 1;
+    if (keepOut && uncaptureAsks < 3 && now - opened >= (uncaptureAsks <= 1 ? 0.25 : 1.0)) {
+      const bool asked = WindowMonitor::excludeOwnFromCapture(true);
+      uncaptured = asked || uncaptured, uncaptureAsks = std::max(uncaptureAsks, 1) + 1;
+      if (asked) paintTrace("uncaptured %d", uncaptureAsks);
       if (uncaptureAsks == 2) std::printf("[mando] the wheel is kept out of the screen capture\n"), std::fflush(stdout);
     }
     /* (3.0.40) kept as soon as it rests after a move, not only when the wheel closes: a panel that is killed or loses its connection
@@ -554,8 +566,23 @@ int cmdAjustes(int argc, char **argv) {
       if (std::fscanf(f, "%ld", &viejo) != 1) viejo = 0;
       std::fclose(f);
     }
-    /* (v1.25) unless it is this same process, started again to move to another screen (below) */
-    if (viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo) && ::kill((pid_t)viejo, SIGTERM) == 0) {
+    const bool other = viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo);
+    const bool otherHidden = other && ajuste::panelHidden(viejo);
+    bool showOnly = false;
+    for (int i = 0; i < argc; i++) showOnly = showOnly || std::strcmp(argv[i], "--show") == 0;
+    /* (3.1.2) only the user's bare launcher (the task bar's, the menu's or the tray's entry, nothing asked) toggles: the open one hides, or
+       shows again if hidden, keeping its place, page and state (task_toggle.h). Rodolfo: «si toco el ícono en la barra de tareas se oculte» */
+    if (argc == 0 && other && ::kill((pid_t)viejo, SIGUSR2) == 0) return 0;
+    /* (3.1.2) `--show` (the service and other callers that mean «open it»): a shown one is left as it is, a hidden one comes back; never
+       hidden by this */
+    if (showOnly && other) {
+      if (otherHidden) ::kill((pid_t)viejo, SIGUSR2);
+      return 0;
+    }
+    /* (3.1.2) a hidden one, and this launch asks for something (a page, the controller, a game's effects): it goes, and this one opens */
+    if (otherHidden && ::kill((pid_t)viejo, SIGTERM) == 0) {
+      for (int k = 0; k < 40 && ::kill((pid_t)viejo, 0) == 0; k++) ::usleep(50000);
+    } else if (other && ::kill((pid_t)viejo, SIGTERM) == 0) {   /* (v1.25) unless it is this same process, started again to move to another screen */
       if (crashId.empty()) return 0;
       for (int k = 0; k < 40 && ::kill((pid_t)viejo, 0) == 0; k++) ::usleep(50000);   /* it closes; this one opens on the crash */
     }
@@ -567,9 +594,11 @@ int cmdAjustes(int argc, char **argv) {
   std::string effectsProfile;
   int pestanaPedida = -1;   /* (v1.25) --tab N: the one that was open when the panel moved to another screen */
   int pageFromAsked = -1;   /* (2.2) --from N: with a page (Efectos, Fondos), where its way back leads */
+  bool fromChipAsked = false;   /* (3.1.2) --from-chip: that page was opened by its chip (it docks to the tab row's edge) */
   std::string volcado, pista, guideWindow;
   bool videoGuide = false;
   bool headProbe = false;   /* (3.0.56) --head-probe */
+  bool headProbeEyes = false;   /* (3.1.2) --head-probe --eyes: the record keeps the camera's frames and the eye strips */
   for (int i = 0; i < argc; i++) {
     const std::string a = argv[i];
     if (a == "--games") enJuegos = true;
@@ -580,6 +609,7 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--guide-video") videoGuide = true;
     else if (a == "--head-probe") headProbe = true, pestanaPedida = 3;   /* (3.0.56) the guided test of where the head points, then the panel
                                                                            closes; under it Ajustes' tiles, not Juegos' moving covers */
+    else if (a == "--eyes") headProbeEyes = true;   /* (3.1.2) only with --head-probe */
     else if (a == "--pad-wheel") padWheel = fromPad = true;
     else if (a == "--circular-multimedia") wheelMedia = true;
     else if (a == "--circular-game") wheelGame = true;
@@ -598,11 +628,14 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--output" && i + 1 < argc) pista = argv[++i];
     else if (a == "--tab" && i + 1 < argc) pestanaPedida = std::clamp(std::atoi(argv[++i]), 0, 127);   /* (3.1) a pinned section is 64 + its number */
     else if (a == "--from" && i + 1 < argc) pageFromAsked = std::atoi(argv[++i]);   /* (2.2) and the tab that page was opened from */
+    else if (a == "--from-chip") fromChipAsked = true;
+    else if (a == "--show") {}   /* (3.1.2) read above: with none open, it just opens */
   }
   if (effectsProfile.find('/') != std::string::npos) effectsProfile.clear();
   std::signal(SIGTERM, alCerrarPanel);
   std::signal(SIGINT, alCerrarPanel);
   std::signal(SIGUSR1, onWakePanel);
+  std::signal(SIGUSR2, onTaskToggle);
   /* (v1.16) what it takes to open, step by step, in the log (Rodolfo: «optimize the opening and closing of the
      layer»): since the process started (its start in /proc, in hundredths) and from here */
   auto relojA = [] {
@@ -763,6 +796,7 @@ int cmdAjustes(int argc, char **argv) {
   };
   st.effectsFromViewer = effectsPage;
   st.pageFrom = pestanaPedida >= 0 && Hud::isPage(pestanaPedida) ? pageFromAsked : -1;
+  st.chipPage = fromChipAsked && Hud::isPage(st.pestana) ? st.pestana : -1;
   st.version = std::string("SpatialHub ") + ODYSSEYVK_VERSION;
   st.desdePastilla = desdePastilla || entornoOdyssey("ODYSSEYVK_DESDE_PASTILLA");   /* (v1.16) the back arrow */
   /* (v1.16) vkDaedalus style, full screen; ODYSSEYVK_PANEL_VIEJO=1 leaves the earlier floating panel */
@@ -1345,6 +1379,7 @@ int cmdAjustes(int argc, char **argv) {
     std::string key, model, camera;
     /* the recentre asked for, the tracker's answer, and the centre measured (raw centimetres) */
     std::string ticket, answer;
+    headcal::TrackerWatch watch;   /* (3.1.2) the tracker the request went to */
     bool centred = false;
     double centre[2] = {0.0, 0.0};
     headcal::Hold hold;
@@ -1398,6 +1433,7 @@ int cmdAjustes(int argc, char **argv) {
     double phaseAt = 0.0, loggedAt = -10.0;
     FILE *log = nullptr;
     std::vector<double> yaw, pitch, rawX, rawY;
+    double recordAskedAt = -1.0;   /* (3.1.2) */
   } probe;
   auto probeSay = [&](const char *fmt, auto... args) {
     char line[512];
@@ -1425,6 +1461,7 @@ int cmdAjustes(int argc, char **argv) {
   auto calStop = [&](const char *why) {
     if (cal.mode == 3) {   /* the probe: its log closes, and so does the panel */
       if (probe.log) std::fclose(probe.log), probe.log = nullptr;
+      headrecord::stop();   /* (3.1.2) */
       cal.mode = 0;
       st.headCal = {};
       if (why) std::printf("[headprobe] %s\n", why), std::fflush(stdout);
@@ -1447,6 +1484,9 @@ int cmdAjustes(int argc, char **argv) {
     st.headCal.on = true, st.headCal.big = true;
     st.headPosePreview.valid = false;
     probeSay("head probe: it only reads the shared head pose; phases of %.0f s with a dot where to look", 4.0);
+    if (headProbeEyes)
+      probeSay("head probe: the tracker also keeps the camera's frames and the eye strips (pictures of the face) in %s",
+               headrecord::statePath("headrecord-eyes").c_str());
   };
   auto probeTick = [&]() {
     const double now = reloj();
@@ -1462,6 +1502,10 @@ int cmdAjustes(int argc, char **argv) {
       probeSay("phase %s: «%s» (dot at %.2f %.2f of the screen)", kProbe[probe.phase].tag, kProbe[probe.phase].line, kProbe[probe.phase].x, kProbe[probe.phase].y);
     }
     const ProbePhase &ph = kProbe[probe.phase];
+    /* (3.1.2) the tracker records every frame meanwhile, labelled with the phase (headrecord.h): why a pose had no angles, the
+       landmarks, the pupils. Pictures only with --eyes: the camera's JPEG of both views and the eye strip of every frame, to replay
+       the probe through another face model away from the camera */
+    if (now - probe.recordAskedAt >= 0.5) probe.recordAskedAt = now, headrecord::ask(ph.tag, headProbeEyes);
     c.target[0] = ph.x, c.target[1] = ph.y;
     c.line = idioma::tr(ph.line);
     c.sub = idioma::trf("{} s", {std::to_string((int)std::ceil(ph.seconds - (now - probe.phaseAt)))});
@@ -1502,6 +1546,15 @@ int cmdAjustes(int argc, char **argv) {
       cal.recenterAt = cal.waitFrom = now;
       cal.ticket = std::to_string((long)::getpid()) + "-" + std::to_string((long long)(now * 1000.0));
       headcal::askRecenter(cal.ticket);
+      cal.watch.seed(headcal::cameraPid());
+    } else if (!cal.centred && cal.watch.changed(headcal::cameraPid())) {
+      /* (3.1.2) a new tracker (the viewer restarted after the request): the request is made again with a fresh ticket, and the wait
+         starts over, with «Abriendo la cámara…» while that tracker opens its camera */
+      cal.recenterAt = cal.waitFrom = now, cal.openingSince = -1.0, cal.answer.clear();
+      cal.ticket = std::to_string((long)::getpid()) + "-" + std::to_string((long long)(now * 1000.0));
+      headcal::askRecenter(cal.ticket);
+      std::printf("[head] a new tracker (PID %ld) took over: the recentre is asked again\n", cal.watch.pid);
+      std::fflush(stdout);
     }
     c.target[0] = cal.targets[cal.step][0], c.target[1] = cal.targets[cal.step][1];
     headshare::Pose pose;
@@ -1705,6 +1758,7 @@ int cmdAjustes(int argc, char **argv) {
   auto openTab = [&](int p) {
     if (p == 1 && st.halves) return;   /* (v1.89) it is already in sight */
     st.pestana = p;
+    st.chipPage = -1;   /* (3.1.2) not opened by its chip: the classic left column */
     st.corrida = p == 1 ? gamesAt : 0.0f;
     /* (v1.18) outside Efectos (the Back of those of a game opened from Juegos) there is no preview */
     if (p != 5 && st.vistaProfundidad) {   /* (v1.18) and the depth one */
@@ -1788,6 +1842,8 @@ int cmdAjustes(int argc, char **argv) {
   };
   /* (v1.16) the appearance: the interface comes out of the pill and becomes opaque (see below) */
   double t0Aparicion = reloj();
+  tasktoggle::Watch taskWatch;   /* (3.1.2) */
+  bool taskHidden = false, taskAsked = false;
   /* (3.1) A held on a tab or a tile (when, and what), and the one being carried with the D-pad (the pointer it moves, and where it began) */
   struct {
     double at = -1.0;
@@ -1825,6 +1881,8 @@ int cmdAjustes(int argc, char **argv) {
     }
     hubPresence.moveTo(ov.askVisible() ? ov.connector() : std::string{});
     widthHere();   /* (v1.80) the compositor may have put it on another monitor */
+    bool wakeHidden = false;   /* (3.1.2) the shortcut with the hub hidden: it comes back */
+    if (g_wakePanel && taskHidden) g_wakePanel = 0, wakeHidden = true;
     if (g_wakePanel) {
       g_wakePanel = 0;
       /* with the covers out it brings the settings back; with them in sight it puts them away (Rodolfo: «que un segundo ctrl shift space esconda
@@ -1832,6 +1890,76 @@ int cmdAjustes(int argc, char **argv) {
       if (ov.restShown()) ov.restWake();
       else g_cierraPanel = 1;
       std::printf("[ajustes] %s by the shortcut\n", g_cierraPanel ? "closed" : "brought to the front"), std::fflush(stdout);
+    }
+    /* (3.1.2) the task bar entry hides and shows the hub (task_toggle.h): its entry minimised or back, as KDE's window protocol lists it, or
+       the launcher started again. Hidden, the process stays with everything as it was (page, scroll, window), and nothing is drawn */
+    {
+      std::string ownUuid;
+      bool listed = false, minimized = false, active = false;
+      if (wmPanel.available()) {
+        wmPanel.waitAndDispatch(0);
+        for (const WindowInfo &w : wmPanel.windows())
+          if (w.pid == (uint32_t)::getpid() && hubidentity::isAppId(w.appId)) {
+            listed = true, minimized = w.minimized(), active = w.active(), ownUuid = w.uuid;
+            break;
+          }
+      }
+      tasktoggle::Do todo = tasktoggle::step(taskWatch, listed, minimized, taskHidden);
+      const bool fromLauncher = g_taskToggle != 0;
+      if (fromLauncher) g_taskToggle = 0, todo = tasktoggle::relaunch(taskHidden);
+      if (wakeHidden) todo = tasktoggle::Do::Show;
+      if (todo == tasktoggle::Do::Hide) {
+        /* our own fade, the compositor's alpha (KWin's minimise animation is not for a layer surface) */
+        const double t0 = reloj(), fadeFor = 0.14;
+        if (ov.puedeAparecerSola())
+          for (double t = 0.0; t < fadeFor; t = reloj() - t0) {
+            if (!ov.aparicion(tasktoggle::fade(t, fadeFor))) break;
+            ov.waitAndDispatch(8);
+          }
+        if (pads && pads->grabbed()) pads->grab(false);   /* the controller back to what is under it */
+        efectos::soltarVista();
+        prefs::saverPreview(false);
+        prefs::neuralPreviewLine(false, 0.5f);
+        ov.tomarTeclado(false);
+        ov.hideAsk();
+        hubPresence.moveTo({});
+#ifdef HAVE_WAYLAND_WM
+        kdecorners::release();
+#endif
+        if (!ownUuid.empty() && !minimized) wmPanel.setState(ownUuid, WindowInfo::Minimized, true);   /* the task bar says it too */
+        taskHidden = true;
+        if (FILE *hf = std::fopen(ajuste::panelHiddenPath().c_str(), "we")) std::fprintf(hf, "%ld\n", (long)::getpid()), std::fclose(hf);
+        std::printf("[ajustes] hidden by the %s\n", fromLauncher ? "launcher" : "task bar entry"), std::fflush(stdout);
+      } else if (todo == tasktoggle::Do::Show) {
+        taskHidden = false;
+        ::unlink(ajuste::panelHiddenPath().c_str());
+#ifdef HAVE_WAYLAND_WM
+        if (juegoUuid.empty()) {
+          std::string e;
+          kdecorners::hold(&e);
+        }
+#endif
+        ov.showPanel(grande, quiereVelo && !st.fijado && !ov.hud().enColumna());
+        if (!ownUuid.empty() && minimized) wmPanel.setState(ownUuid, WindowInfo::Minimized, false);
+        t0Aparicion = reloj();
+        if (ov.puedeAparecerSola()) aparA = 0.0f, ov.aparicion(0.0f);
+        else st.aparicion = 0.0f;
+        rellenar();
+        repintar = true;
+        std::printf("[ajustes] shown again by the %s\n", fromLauncher ? "launcher" : wakeHidden ? "shortcut" : "task bar entry"), std::fflush(stdout);
+      } else if (!taskHidden && listed && !active && !taskAsked && juegoUuid.empty() && aparA >= 1.0f) {
+        /* once shown on the desktop (and after each show), its entry is made the active window, so a click on the task minimises it (an
+           inactive task is only activated by a click). Once: if the user then activates another window, the first click on the task
+           activates it again and the second hides the hub */
+        taskAsked = true;
+        wmPanel.setState(ownUuid, WindowInfo::Active, true);
+      }
+      if (todo == tasktoggle::Do::Show) taskAsked = false;   /* asked again once it has appeared and is unminimised */
+    }
+    if (taskHidden) {
+      if (wmPanel.available()) wmPanel.waitAndDispatch(100);
+      else ::usleep(100000);
+      continue;
     }
     /* (v1.72) attract.h. Not with something half done, nor with a preview, in which the image underneath is being looked at */
     {
@@ -2887,6 +3015,7 @@ int cmdAjustes(int argc, char **argv) {
             std::vector<char *> av = {exe, (char *)"--output", (char *)conector.c_str(), (char *)"--tab", (char *)pest.c_str(), (char *)"--from", (char *)from.c_str()};
             if (padHere) av.push_back((char *)"--pad");
             if (desktopEffectsAsked && st.pestana == 5) av.push_back((char *)"--desktop-effects");
+            if (st.chipPage >= 0 && st.chipPage == st.pestana) av.push_back((char *)"--from-chip");   /* (3.1.2) docked as it was */
             if (!effectsProfile.empty()) av.insert(av.end(), {(char *)"--effects-profile", effectsProfile.data()});
             if (!guideWindow.empty()) av.insert(av.end(), {(char *)"--guide-window", guideWindow.data()});
             if (videoGuide) av.push_back((char *)"--guide-video");
@@ -3128,6 +3257,9 @@ int cmdAjustes(int argc, char **argv) {
         /* (3.0.30) Ajustes' tab while its list is open: back to its tiles */
         if (g.sub == 3 && st.pestana == 3 && !st.settingsSection.empty()) prefs::settingsSection("");
         st.pestana = (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) ? g.sub : 0;   /* (v1.18) before <= 3: FG (number 4) opened the 3D one */
+        /* (3.1.2) Fondos and Efectos are never tabs: this is their chip at the end of the row, and the page docks to the row's edge */
+        st.chipPage = Hud::isPage(st.pestana) ? st.pestana : -1;
+        if (st.chipPage >= 0) std::printf("[ajustes] page %d opened from its chip, docked to side %d\n", st.pestana, st.tabsSide);
         if (st.pestana == 1) ponCaratulas();   /* (v1.16) the first time it is entered */
         if (st.pestana == 2) prefs::integracionesDe("");   /* (v1.15) the lozenge: that of all the games */
         st.corrida = 0.0f;
@@ -3717,7 +3849,7 @@ int cmdAjustes(int argc, char **argv) {
        Before, each had a «Vista previa» checkbox that took the panel there. Here, on going in (a tab, the controller's LB/RB, the panel opened
        on them) the column comes out, and on going to another tab it goes away and the panel comes back whole. Fondos' screen saver runs under
        the column while it is on and ready (prefs::saverPreview); without it the desktop is seen, with its wallpaper */
-    if (st.pestana != 5 && st.pestana != 6) tabBeforeColumn = st.pestana;
+    if (st.pestana != 5 && st.pestana != 6) tabBeforeColumn = st.pestana, st.chipPage = -1;
     if (columnPage(5) && !st.vistaEfectos) {
       st.vistaEfectos = true, st.desplegado = -1, st.corrida = 0.0f;
       ov.quitarVelo();
@@ -3990,6 +4122,7 @@ int cmdAjustes(int argc, char **argv) {
   /* (v1.16) what it takes to close, like the opening one */
   efectos::soltarVista();   /* (v1.18) the viewer stops painting the effects view */
   ::unlink(rutaPid.c_str());
+  if (ajuste::panelHidden((long)::getpid())) ::unlink(ajuste::panelHiddenPath().c_str());   /* (3.1.2) closed while hidden */
   std::printf("[ajustes] cerrado en %.0f ms: animacion %.0f ms (%d cuadros), lo demas %.0f ms\n", (reloj() - t0Cierre) * 1000.0,
               (tFinAnim - t0Cierre) * 1000.0, cuadrosCierre, (reloj() - tFinAnim) * 1000.0);
   std::fflush(stdout);

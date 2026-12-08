@@ -119,6 +119,22 @@
    Cost, MEASURED at 3840x2160 under the bench lock (weft_test multi, three rounds each): RTX 5080, the analysis of each real
    frame 0.75 ms as before, a batch of x6 1.22 to 1.23 ms, one generated frame of x2 0.167 to 0.181 ms (pass 5b runs once per
    pair); the Ryzen's Radeon, the analysis 27.7 to 27.9 ms (the means of pass 3), a batch of x6 25.0 to 25.2 ms.
+   (3.1.4) THE GAME'S OWN MOTION, as a prior. Over a game whose layer sends its DLSS motion vectors (capa/motion_share.h,
+   src/game_motion.h), the caller writes them into priorImage() for each new real frame, in UV of the frame and in the
+   flow's backward sense (where each texel of the newest frame was in the previous one), and turns them on with
+   usePrior(true) before recordAnalysis. Pass 3 then has one more seed at every level, the game's vector (and, for the
+   forward direction, the same vector followed back to the previous frame), and among the seeds that explain the patch
+   about as well as the best one it takes the game's: block matching still decides, so the HUD and whatever the game's
+   vectors do not cover (the UI is drawn after DLSS, and is not in them) keep the motion their pixels show, a still HUD its
+   zero, unless the game's vector explains it better. MEASURED in weft_test motion (a camera turn between two real
+   frames with motion blur, a smooth sky, a row of pillars and a still HUD; x8; 3840x2160 on the RTX 5080): over turns
+   of 2 to 15 % of the width per real frame, 36.1 dB before and 38.7 with the game's vectors (33.1 to 36.6 at 10 %, 31.9 to
+   35.2 at 15 %), the error of the edges 0.34 to 0.23; the HUD loses some at the fast turns (47.7 to 41.8 dB at 15 %: its
+   edges go a little with the scene around them). The analysis costs the same (0.80 ms), and so does a batch of 7 (1.65 ms).
+   Pass 6 also stops reading a real frame from outside its picture (the strip a turn brings in at one edge exists only in
+   the newest frame; it used to be read from the previous one's clamped edge, a streak): with the vectors, the strips at
+   10 % are 35.3 dB against 34.4 read anywhere, and the mean 38.7 against 38.5; with the flow alone it changes little
+   (0.1 dB less: there the flow itself is what is wrong).
    The class owns no queue and submits nothing: it records into the caller's command buffer. The two real frames live in two
    images of the caller (`init` takes their views, sampled in GENERAL), written in turn; the generated ones come out in images
    of its own, in GENERAL, for the caller to copy. That is all a backend needs to share with it, on any system. */
@@ -195,6 +211,20 @@ public:
   /* one generated frame at `t` (0 = the previous real frame, 1 = the newest) into output `index`; after recordAnalysis.
      It is left readable for a transfer or a shader */
   void recordGenerate(VkCommandBuffer cb, int newest, float t, uint32_t index);
+  /* (3.1.4) the game's motion vectors as a prior (see the head of this file): RGBA16F at priorWidth x priorHeight, in GENERAL,
+     xy = where each texel of the newest frame was in the previous one, in UV; z = 1 where there is a vector, 0 where not.
+     Written by the caller (a transfer) before the analysis that uses it; usePrior says whether that analysis does */
+  VkImage priorImage() const { return prior_.image; }
+  static constexpr int kPriorW = 480, kPriorH = 272;
+  void usePrior(bool on) { priorOn_ = on && prior_.image != VK_NULL_HANDLE; }
+  bool priorOn() const { return priorOn_; }
+  /* (3.1.4) a coarse level's flow (as flowImage, at that level's size), for a cheap read-back: -1 when it has none */
+  int coarseLevel() const;
+  VkImage levelFlow(int l) const { return l >= 0 && (size_t)l < flow_.size() ? flow_[(size_t)l].image : VK_NULL_HANDLE; }
+  int levelWidth(int l) const { return l >= 0 && (size_t)l < sizes_.size() ? (int)sizes_[(size_t)l].width : 0; }
+  int levelHeight(int l) const { return l >= 0 && (size_t)l < sizes_.size() ? (int)sizes_[(size_t)l].height : 0; }
+  /* (3.1.4) for weft_test: false reads a real frame outside its picture again (its clamped edge), as before 3.1.4 */
+  void edgeSources(bool on) { edgeSources_ = on; }
 
   VkImage output(uint32_t index) const { return outputs_[index].image; }
   VkImageView outputView(uint32_t index) const { return outputs_[index].view; }
@@ -221,6 +251,7 @@ private:
     int32_t size[2];
     int32_t other[2];
     float f[4];
+    float g[4];   /* (3.1.4) pass 3: x the game's prior on */
   };
   enum Pass { kLuma, kDown, kSearch, kMedian, kFill, kProject, kCompose, kScene, kPasses };
 
@@ -247,6 +278,9 @@ private:
   std::vector<Texture> rough_, median_, flow_;   /* each level's flow: as searched, after its median and filled */
   Texture offsets_, weights_;
   Texture scene_;   /* (3.0.22) 1 x 1: whether the two real frames are one scene (pass 5b, weft_scene) */
+  Texture prior_;   /* (3.1.4) the game's motion vectors, kPriorW x kPriorH */
+  bool priorOn_ = false;
+  bool edgeSources_ = true;
   std::vector<Texture> outputs_, depthOutputs_;
   VkImage flowLast_ = VK_NULL_HANDLE;
   VkSampler sampler_ = VK_NULL_HANDLE;

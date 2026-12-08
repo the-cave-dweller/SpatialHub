@@ -26,9 +26,9 @@ namespace neuralcompare {
 /* the keys 2.7.11 wrote for a look on the other side; dropped wherever a page is written again */
 inline bool oldLookKey(const std::string &k) { return k == "compare_look" || k.rfind("vs.", 0) == 0; }
 
-/* whether the line compares two models: another one is chosen than the page's own (`official` when empty) */
+/* whether the line compares two models: another one is chosen than the page's own (the Re-Detailer, 3.1.2's default, when empty) */
 inline bool comparing(const std::string &model, const std::string &compareModel) {
-  const std::string mine = model.empty() ? std::string("official") : model;
+  const std::string mine = model.empty() ? std::string("neural-re-detailer") : model;
   return !compareModel.empty() && compareModel != mine;
 }
 
@@ -38,7 +38,8 @@ inline const std::vector<std::pair<std::string, std::string>> kKnownTitles = {{"
 /* a model's name as people read it: `official` is `officialName` (the panel's «Oficial (DLSS)»), a downloaded one the name its
    entry in the curated list gives (`known`: id and name), and one of the user's own its folder's name */
 inline std::string title(const std::string &model, const std::string &officialName, const std::vector<std::pair<std::string, std::string>> &known) {
-  if (model.empty() || model == "official") return officialName;
+  if (model == "official") return officialName;
+  if (model.empty()) return title("neural-re-detailer", officialName, known);
   for (const auto &[id, name] : known)
     if (id == model && !name.empty()) return name;
   return model;

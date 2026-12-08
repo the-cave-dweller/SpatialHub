@@ -20,6 +20,13 @@ frame generation, effects and neural rendering. Written from scratch in C++ and 
 
 <p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/thanks.svg" height="34" alt="♥ Say thanks: paypal.me/thecavedweller (optional)"></a></p>
 
+## New in 3.2
+
+- **Weft follows the game's own motion.** Camera turns are interpolated with the motion vectors the game gives DLSS, and fewer frames are generated during very fast turns.
+- **Neural rendering that holds still with path tracing.** Steady before DLSS Ray Reconstruction: no flicker, no ghost trails. Neural-re-detailer is the default model; NVIDIA's model stays optional.
+- **Head tracking with MediaPipe** on the monitor's own camera: edges and looking up now register, with no sideways bias.
+- **A cleaner panel.** Your own neural presets, a short neural page with everything else under «Más», ShaderBeam shadows that match the preview, and Fondos and Efectos opening from their edge.
+
 ## What you get
 
 <table>

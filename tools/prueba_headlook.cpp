@@ -28,7 +28,7 @@ int main() {
   double t = 100.0, out[2];
   /* the neutral: its poses looking at the middle, a bias of its own in the angles (3° right, 2° down) */
   headlook::Look look;
-  for (int k = 0; k < headlook::Look::kNeutral; k++, t += dt) look.point(head, true, 3.0 + hair(), 2.0, out, panel, t);
+  for (int k = 0; k < headlook::Look::kNeutralMost && !look.ready(); k++, t += dt) look.point(head, true, 3.0 + hair(), 2.0, out, panel, t);
   int kind = look.point(head, true, 3.0 + hair(), 2.0, out, panel, t);
   check(kind == 2 && std::fabs(out[0]) < 0.2 && std::fabs(out[1]) < 0.2, "the neutral points at the middle", out[0], out[1]);
   /* signs: yaw grows to the viewer's right, pitch downwards (track.cpp, both paths) */
@@ -84,7 +84,7 @@ int main() {
   /* a neutral taken while looking away (10° right) is wrong at first, and after a minute of looking about the middle
      (the angles centred on the true one) it is close to right */
   headlook::Look late;
-  for (int k = 0; k < headlook::Look::kNeutral; k++, t += dt) late.point(head, true, 10.0 + hair(), 0.0, out, panel, t);
+  for (int k = 0; k < headlook::Look::kNeutralMost && !late.ready(); k++, t += dt) late.point(head, true, 10.0 + hair(), 0.0, out, panel, t);
   for (int k = 0; k < 10; k++, t += dt) late.point(head, true, 0.0 + hair(), 0.0, out, panel, t);   /* (3.0.56) the point now starts with the neutral's own pose: a third of a second to settle */
   const double first = out[0];
   for (int k = 0; k < 30 * 90; k++, t += dt) late.point(head, true, 0.0 + 4.0 * std::sin(k * 0.05) + hair(), 0.0, out, panel, t);
@@ -92,9 +92,39 @@ int main() {
   check(first < -10.0 && std::fabs(out[0]) < 0.25 * std::fabs(first), "a wrong neutral comes right within 90 s (cm before, after)", first, out[0]);
   /* but a long look at another screen does not move it */
   headlook::Look away;
-  for (int k = 0; k < headlook::Look::kNeutral; k++, t += dt) away.point(head, true, 0.0 + hair(), 0.0, out, panel, t);
+  for (int k = 0; k < headlook::Look::kNeutralMost && !away.ready(); k++, t += dt) away.point(head, true, 0.0 + hair(), 0.0, out, panel, t);
   for (int k = 0; k < 30 * 60; k++, t += dt) away.point(head, true, 45.0 + hair(), 0.0, out, panel, t);
   check(std::fabs(away.neutralYaw()) < 0.01, "a minute at another screen leaves the neutral alone", away.neutralYaw());
+
+  /* (3.1.2) ten minutes at another screen to the right (45°) with glances that bring the point back to the panel's right
+     side (18°): the neutral must not creep there glance by glance (it reached +48.9° in Rodolfo's session of 7 Dec) */
+  {
+    headlook::Look creep;
+    for (int k = 0; k < headlook::Look::kNeutralMost && !creep.ready(); k++, t += dt) creep.point(head, true, 0.0 + hair(), 0.0, out, panel, t);
+    for (int k = 0; k < 30 * 600; k++, t += dt) creep.point(head, true, (k % 300 < 60 ? 18.0 : 45.0) + hair(), 0.0, out, panel, t);
+    check(std::fabs(creep.neutralYaw()) < 1.0, "ten minutes of another screen with glances back: the neutral stays", creep.neutralYaw());
+    for (int k = 0; k < 30; k++, t += dt) creep.point(head, true, 0.0 + hair(), 0.0, out, panel, t);
+    check(std::fabs(out[0]) < 2.0, "and looking at the middle again the point is there (cm)", out[0]);
+  }
+
+  /* (3.1.2) the stereo camera's 60 poses a second while the head settles: Rodolfo's probe of 7 Dec read 23–27° in the tracker's
+     first second and then 18–19° looking at the middle, and the neutral from its first seven poses (0.12 s) was +29°: the point
+     sat 11 cm left of the middle. The neutral now needs a steady stretch of a third of a second */
+  {
+    headlook::Look settle;
+    std::mt19937 rng(7);
+    std::normal_distribution<double> jitter(0.0, 2.5);
+    double ts = 500.0;
+    const double stereo = 1.0 / 60.0;
+    for (int k = 0; k < 600 && !settle.ready(); k++, ts += stereo) {
+      const double s = std::min(1.0, k * stereo / 0.6);   /* 27° to 19° over 0.6 s, then still */
+      settle.point(head, true, 27.0 - 8.0 * s + jitter(rng) + hair(), 4.0 + jitter(rng), out, panel, ts);
+    }
+    check(settle.ready() && std::fabs(settle.neutralYaw() - 19.0) < 2.0, "a settling head at 60 poses a second: the neutral is the settled pose", settle.neutralYaw());
+    double mean = 0.0;
+    for (int k = 0; k < 120; k++, ts += stereo) settle.point(head, true, 19.0 + jitter(rng) + hair(), 4.0 + jitter(rng), out, panel, ts), mean += out[0] / 120.0;
+    check(std::fabs(mean) < 2.0, "and looking at the middle the point is there, on average over two seconds (cm)", mean);
+  }
 
   std::printf("%s\n", bad ? "FAILED" : "all ok");
   return bad != 0;

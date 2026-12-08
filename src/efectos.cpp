@@ -477,6 +477,14 @@ bool cargarPerfil(const std::string &owner, const std::string &nombre, Ajustes &
   const std::string n = nombrePerfil(nombre);
   return !n.empty() && leerArchivo(carpetaPerfiles(owner) + "/" + n + ".conf", a);
 }
+bool perfilDelPanel(const std::string &owner, const std::string &nombre) {
+  const std::string n = nombrePerfil(nombre);
+  if (n.empty()) return false;
+  std::ifstream in(carpetaPerfiles(owner) + "/" + n + ".conf");
+  std::string first;
+  std::getline(in, first);
+  return first.rfind("# ", 0) == 0 && first.find("(written by the panel") != std::string::npos;
+}
 bool borrarPerfil(const std::string &owner, const std::string &nombre) {
   const std::string n = nombrePerfil(nombre);
   return !n.empty() && ::unlink((carpetaPerfiles(owner) + "/" + n + ".conf").c_str()) == 0;

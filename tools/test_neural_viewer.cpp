@@ -123,8 +123,11 @@ int main() {
       Settings cached;
       cached.modelInterval = 3, cached.model = "mine";
       bool said = false;
-      for (const auto &kv : look(cached)) said = said || (kv.first == "model_interval" && kv.second == "3");
-      require(said && parse(withSection("", "desktop", cached), "desktop").modelInterval == 3, "a look carries it, and it is written");
+      for (const auto &kv : look(cached)) said = said || (kv.first == "model_interval" && kv.second == "1");
+      require(said && parse(withSection("", "desktop", cached), "desktop").modelInterval == 1, "(3.2) a look carries every frame, whatever was set, and it is written");
+      Settings off;
+      off.history = 0;
+      require(parse(withSection("", "desktop", off), "desktop").history == 1, "(3.2) the history is never written off");
       Settings keep;
       keep.modelInterval = 2;
       wear(keep, {{"model_interval", "3"}}, true);

@@ -62,6 +62,7 @@
 #include "weft.h"
 #include "weft_remote.h"
 #include "weft_compose.h"
+#include "game_motion.h"
 
 #include <string>
 #include <vector>
@@ -188,6 +189,19 @@ public:
     const Shown &x = shownIds_[id % kShownIds];
     return x.id == id ? x.moment : -1.0;
   }
+  /* (3.1.4) over a game (game_motion.h): the game's motion vectors for the next real frame (nullptr = none for it; `steps`
+     game frames from the real frame before), and whether fewer frames are generated while the picture moves fast
+     (Fluidez › Avanzado). Before each nuevoReal over a game; over a video `overGame` false, and nothing of this runs */
+  void gameMotion(bool overGame, const gamemotion::Field *field, float steps, bool guard);
+  struct MotionFigures {
+    long priors = 0;       /* real frames analysed with the game's vectors */
+    long judged = 0;       /* pairs whose flow was compared with them (to learn their units) */
+    long capped = 0;       /* real frames with fewer generated frames for the speed */
+    int units = -1;        /* game_motion.h, readingOf; -1 = not learnt */
+    bool capping = false;
+    float speed = -1.0f;   /* the last speed measured, widths of the picture per real frame */
+  };
+  MotionFigures motionFigures() const;
   bool adaptiveOn() const { return adaptiveOn_; }
   /* the generated frames' share of the last two seconds' decisions (0..1); without adaptive, the multiplier's (mult - 1) / mult */
   double generatedShare() const;
@@ -195,6 +209,29 @@ public:
   const fgpacing::Adaptive &adaptivePolicy() const { return adaptive_; }
 
 private:
+  /* (3.1.4) the game's motion (gameMotion): the field for the next real frame, the units learnt, the guard, the prior's
+     uploads (one per command buffer) and the coarse flow read back to compare with the field it was measured with */
+  struct HostBuffer {
+    VkBuffer buf = VK_NULL_HANDLE;
+    VkDeviceMemory mem = VK_NULL_HANDLE;
+    void *map = nullptr;
+  };
+  bool hostBuffer(HostBuffer &b, VkDeviceSize size, VkBufferUsageFlags usage, bool cached, std::string *err);
+  void dropBuffer(HostBuffer &b);
+  void motionBefore(VkCommandBuffer cb, size_t k, bool local);
+  void motionAfter(VkCommandBuffer cb, size_t k, bool local);
+  bool overGame_ = false, guardWanted_ = true, fieldHere_ = false;
+  gamemotion::Field field_, judgedField_;
+  float fieldSteps_ = 0.0f, judgedSteps_ = 0.0f, flowSpeed_ = -1.0f, lastSpeed_ = -1.0f;
+  gamemotion::Units units_;
+  gamemotion::Guard guard_;
+  std::vector<HostBuffer> priorUp_;
+  HostBuffer readback_;
+  bool readbackPending_ = false;
+  size_t readbackCb_ = 0;
+  int readbackLevel_ = -1;
+  long priorsUsed_ = 0, pairsJudged_ = 0;
+  std::vector<uint16_t> priorBytes_;
   fgpacing::Adaptive adaptive_;
   bool adaptiveOn_ = false;
   /* (3.0.22) the lock, and what the last view given stands for (its grid point, its moment, and whether it is another view) */

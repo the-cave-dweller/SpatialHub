@@ -84,7 +84,7 @@ struct Settings {
   float modelResolution = 0.5f;   /* the part of the picture the network works on (2.7.5: half by default, a 4K frame at full size costs ~28 ms) */
   int history = 1;                /* 0 off · 1 along the viewer's flow · 2 that, or in place where there is no flow */
   float farMask = 0.0f;           /* 0 off; else what the depth map says is farther than this stays as it came */
-  std::string model = "official";
+  std::string model = neuralown::kDefaultModel;   /* (3.1.2) the Re-Detailer, as the game's section has it */
   int modelInterval = 1;          /* (2.7.5) 1..4: the network runs on one frame of this many, the edit carried along the flow in between */
   /* (2.7.7) the network again over what it left (plugin 0.3.1's viewer module; modulePasses): how many times, and the second and the
      third pass's size (0 = as the first), strength (a multiplier, 1 by default) and look (-1 = as the first, else a kPresets index) */
@@ -238,10 +238,10 @@ inline neuralown::Lines look(const Settings &s) {
           {"grade_saturation", neuralown::twoDecimals(s.gradeSaturation)},
           {"grade_warmth", neuralown::twoDecimals(s.gradeWarmth)},
           {"model_resolution", neuralown::shortNumber(s.modelResolution)},
-          {"history", kHistory[std::max(0, std::min(2, s.history))]},
+          {"history", kHistory[std::max(1, std::min(2, s.history))]},   /* (3.2) always on: with the flow, or in place too */
           {"far_mask", neuralown::twoDecimals(s.farMask)},
           {"model", s.model},
-          {"model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval)))},
+          {"model_interval", "1"},   /* (3.2) the network on every frame: no longer offered */
           {"passes", std::to_string(std::max(1, std::min(3, s.passes)))}};
   /* (3.1) the later passes, each in the module's order (neuralown::laterLines): a name the module does not know leaves the
      pass's look as the first's */

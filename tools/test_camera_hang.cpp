@@ -51,6 +51,10 @@ int main() {
   check(camhang::choose(false, 0).monitorOnly, "a monitor without a lens, the 3D monitor's camera asked for by hand: that one");
   // (3.0.56) looked for until it comes: soon at first, then every 8 s at most
   check(camhang::searchDelay(0) == 2.0 && camhang::searchDelay(4) == 3.0 && camhang::searchDelay(100) == 8.0, "the search slows down, but never stops");
+  // (3.1.2) still searching after the sixth attempt: the delay stays 8 s, and the log says so (not «could not start»)
+  check(camhang::searchDelay(6) == 5.0 && camhang::searchDelay(10) == 8.0 && camhang::searchDelay(7) > 0.0, "(3.1.2) after six attempts the search goes on");
+  check(camhang::searchNote(6, 5.0, "boom") == "still searching for the camera after 6 attempts, next try in 5 s: boom", "(3.1.2) the log says it keeps searching");
+  check(camhang::logSearch(6) && !camhang::logSearch(7) && camhang::logSearch(30) && !camhang::logSearch(31) && !camhang::logSearch(24), "(3.1.2) the search line is not repeated every 8 s");
   // turned off and on while remembered as hung: the new enumeration (a new number) is tried at once
   camhang::remember("/dev/video2", sys);
   std::ofstream(usb / "devnum") << "9\n";

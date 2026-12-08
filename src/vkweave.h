@@ -466,6 +466,7 @@ private:
   VkPipeline vistaPipe_ = VK_NULL_HANDLE;
   bool vistaColourFailed_ = false;
   bool vistaColourWanted() const;
+  float vistaBeam() const;   /* (3.1.2) ShaderBeam's average light on the flat preview, in the panel's values (1: none) */
   bool prepareVistaColour(VkExtent2D size);
   void destroyVistaColour();
   bool nativeOff_ = false;   /* its pass could not be made: not tried again */

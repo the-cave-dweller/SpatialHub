@@ -1,6 +1,7 @@
 #include "track.h"
 #include "gaze.h"
 #include "head_pose.h"
+#include "face_mesh.h"   /* (3.1.2) */
 
 #include <opencv2/calib3d.hpp>
 #include <opencv2/core.hpp>
@@ -15,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unistd.h>
 
 /* --------------------------------------------------------------------------
    Camera -> panel transform (SR+CALET), copied from the original project's
@@ -47,10 +49,8 @@ static bool panelTransform(const TrackerTransform &tr, const double point[3], do
   return true;
 }
 
-static bool headAngles(const CameraCalibration &calib, const TrackerTransform &xform,
-                       const headpose::Landmarks &points, double height, TrackSample &out) {
-  cv::Matx33d rotation;
-  if (!headpose::orientation(points, calib, rotation, height)) return false;
+/* (3.1.2) a rotation of the face in the left camera's frame (head_pose.h's model frame) as yaw, pitch and roll on the panel */
+static bool panelAngles(const TrackerTransform &xform, const cv::Matx33d &rotation, TrackSample &out) {
   const double forward[3] = {-rotation(0, 2), -rotation(1, 2), -rotation(2, 2)};
   const double up[3] = {-rotation(0, 1), -rotation(1, 1), -rotation(2, 1)};
   const double zero[3]{};
@@ -60,12 +60,25 @@ static bool headAngles(const CameraCalibration &calib, const TrackerTransform &x
   // Subtract the camera origin so translations and mounting offset do not become angles.
   const double forwardX = normal[0] - origin[0], forwardY = origin[1] - normal[1];
   const double forwardZ = origin[2] - normal[2], upY = top[1] - origin[1];
-  if (!(forwardZ > 0.42 && upY > 0.48)) return false;
+  if (!(forwardZ > 0.34 && upY > 0.48)) {
+    out.headAngleWhy = "facing away from the panel";
+    return false;
+  }
   constexpr double degrees = 57.29577951308232;
   out.yawDegrees = std::atan2(forwardX, forwardZ) * degrees;
   out.pitchDegrees = std::atan2(forwardY, std::hypot(forwardX, forwardZ)) * degrees;
   out.rollDegrees = std::atan2(top[0] - origin[0], upY) * degrees;
   return true;
+}
+
+static bool headAngles(const CameraCalibration &calib, const TrackerTransform &xform,
+                       const headpose::Landmarks &points, double height, TrackSample &out) {
+  cv::Matx33d rotation;
+  if (!headpose::orientation(points, calib, rotation, height, &out.headAngleRms)) {
+    out.headAngleWhy = headpose::refusal();
+    return false;
+  }
+  return panelAngles(xform, rotation, out);
 }
 
 /* Triangulation identical to the original project's odyssey_stereo_triangulate(): P0 = [I|0], P1 = [R|t], undistorted
@@ -153,6 +166,10 @@ static double measureFaceHeight(const CameraCalibration &calib, const headpose::
   return headpose::stereoHeight(face);
 }
 
+/* (3.1.2) how long the tracker waits for the face mesh's answer once its own work on the frame is done: the mesh started with
+   the frame and takes some 3.5 ms, YuNet and the match some 5 */
+constexpr double kMeshWaitMs = 3.0;
+
 static double nowSeconds() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -208,6 +225,28 @@ bool HeadTracker::init(const CameraCalibration &calib, const TrackerTransform &x
     return true;
   }();
   (void)openCvThreads;
+  /* (3.1.2) the face mesh for the head's angles (face_mesh.h): the stereo camera's path, beside YuNet's model */
+  mesh_.reset();
+  haveSeed_ = false;
+  const char *meshEnv = std::getenv("SPATIALHUB_FACE_MESH");
+  if (!set_.mono && set_.faceMesh && !(meshEnv && std::strcmp(meshEnv, "0") == 0)) {
+    std::string path = set_.faceMeshModel;
+    if (path.empty()) {
+      const size_t slash = set_.model.find_last_of('/');
+      path = (slash == std::string::npos ? std::string(".") : set_.model.substr(0, slash)) + "/face_landmarks_detector.tflite";
+    }
+    std::string why;
+    auto worker = std::make_shared<facemesh::Worker>();
+    if (::access(path.c_str(), R_OK) != 0) {
+      std::fprintf(stderr, "[head angle] no face mesh at %s: the angles come from YuNet's five points\n", path.c_str());
+    } else if (!worker->start(path, calib_, &why)) {
+      std::fprintf(stderr, "[head angle] the face mesh could not load (%s): the angles come from YuNet's five points\n", why.c_str());
+    } else {
+      mesh_ = worker;
+      std::fprintf(stderr, "[head angle] face mesh (MediaPipe, 478 points) in a thread of its own at nice 19, one core at most %.0f %%: %s\n",
+                   facemesh::kMostCoreShare * 100.0, path.c_str());
+    }
+  }
   ready_ = true;
   haveLast_ = false;
   misses_ = 0;
@@ -544,6 +583,17 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     out.latencyMs = (nowSeconds() - t0) * 1000.0;
     return true;
   }
+  /* (3.1.2) the face mesh measures the left view in its own thread while YuNet looks for the face here; its answer is asked for
+     once YuNet and the match between the views are done (anglesFromLeft). YuNet's last points start it when it has no face */
+  const uint64_t meshFrame = ++frameNo_;
+  const double meshAt = tNow;
+  if (mesh_ && set_.sampleHeadAngles) {
+    headpose::Landmarks seed;
+    for (size_t i = 0; i < seed.size(); ++i) seed[i] = {seed_[i][0], seed_[i][1]};
+    mesh_->post(left, w, h, meshFrame, meshAt, haveSeed_ ? &seed : nullptr);
+    char line[320];
+    if (mesh_->summary(meshAt, line, sizeof line)) std::fprintf(stderr, "%s\n", line);
+  }
   const bool fittingFace = set_.sampleHeadAngles && modelHeightAttempts_ < kFaceFitAttempts &&
                            modelHeightCount_ < modelHeightSamples_.size();
   headpose::Landmarks landmarks, rightLandmarks;
@@ -575,6 +625,38 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
       stereoLandmarks = okR;
     }
   }
+  /* (3.1.2) the head's direction needs only the left view's five points, fresh in every frame that found the face there. Before,
+     it was measured only on the frames whose POSITION was measured too, so a frame whose position was held (the fine match
+     between the views did not convince, the right view lost the face) had no angles either. MEASURED in Rodolfo's probe of
+     7 Dec (stereo camera, «siguiendo», fino on): with the head held at a side edge or the eyes on the top edge, «valid 0» for
+     three seconds in a row while the position kept being tracked. The position's hold is a quarter of a second; the angles
+     do not need it */
+  auto anglesFromLeft = [&]() {
+    if (!okL || !set_.sampleHeadAngles) return;
+    for (size_t i = 0; i < landmarks.size(); ++i) seed_[i][0] = landmarks[i].x, seed_[i][1] = landmarks[i].y;
+    haveSeed_ = true;
+    if (mesh_) {
+      /* (3.1.2) the mesh's angles only, never YuNet's in between: they carry another bias (some +18° of yaw), and the neutral
+         would jump. Without the mesh's answer (late, or no face) this frame has no angles and the point holds */
+      facemesh::Result r;
+      const bool have = mesh_->take(meshFrame, meshAt, kMeshWaitMs, r);
+      out.meshScore = r.score, out.meshCpuMs = r.frame == meshFrame ? r.cpuMs : 0.0, out.headAngleRms = r.rmsPx;
+      out.irisValid = have && r.irisValid, out.irisAcross = r.irisAcross, out.irisAlong = r.irisAlong;
+      if (have && r.valid) {
+        out.headAnglesValid = panelAngles(xform_, r.rotation, out);
+        if (out.headAnglesValid) out.headAngleWhy = nullptr, out.headAngleSource = 2;
+      } else {
+        out.headAngleWhy = !have ? "the mesh is late" : r.why ? r.why : "mesh refused";
+      }
+    } else if (modelHeightAttempts_ >= kFaceFitAttempts || modelHeightCount_ == modelHeightSamples_.size()) {
+      out.headAnglesValid = headAngles(calib_, xform_, landmarks, modelHeight_, out);
+      if (out.headAnglesValid) out.headAngleWhy = nullptr, out.headAngleSource = 1;
+    } else {
+      out.headAngleWhy = "fitting the face's proportions";
+    }
+    for (size_t i = 0; i < landmarks.size(); ++i) out.landmarksPx[i][0] = landmarks[i].x, out.landmarksPx[i][1] = landmarks[i].y;
+    out.landmarksValid = true;
+  };
   out.faces = out.facesLeft + out.facesRight;
   out.enhanced = realceL || realceR;
   out.eyesRejected = whyL == "cara descartada por los ojos" || whyR == "cara descartada por los ojos";
@@ -582,6 +664,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
   if (!out.detected) {
     out.reason = okL ? whyR : whyL;
     hold(out);
+    anglesFromLeft();
     out.latencyMs = (nowSeconds() - t0) * 1000.0;
     return true;
   }
@@ -628,6 +711,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
          gave from 66 cm to 114 m. */
       out.reason = "rastreo fino sin medida: se aguanta la pose";
       hold(out);
+      anglesFromLeft();
       out.latencyMs = (nowSeconds() - t0) * 1000.0;
       return true;
     }
@@ -653,6 +737,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
   if (good < 2) {
     if (out.reason.empty()) out.reason = "no se pudieron triangular los dos ojos";
     hold(out);
+    anglesFromLeft();
     out.latencyMs = (nowSeconds() - t0) * 1000.0;
     return true;
   }
@@ -672,6 +757,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
   if (!panelTransform(xform_, centimetres, raw)) {
     out.reason = "la transformada al panel fallo";
     hold(out);
+    anglesFromLeft();
     out.latencyMs = (nowSeconds() - t0) * 1000.0;
     return true;
   }
@@ -683,9 +769,9 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     out.gazeX = measured.x;
     out.gazeY = measured.y;
   }
-  if (set_.sampleHeadAngles && out.accepted && !out.predicted) {
+  if (set_.sampleHeadAngles) {
     // Reuse detections from both views during startup, then keep the fit for this session.
-    if (stereoLandmarks) {
+    if (stereoLandmarks && out.accepted && !out.predicted) {
       const double height = measureFaceHeight(calib_, landmarks, rightLandmarks, mid[2]);
       if (height > 0.0) {
         modelHeightSamples_[modelHeightCount_++] = height;
@@ -699,8 +785,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
         }
       }
     }
-    if (modelHeightAttempts_ >= kFaceFitAttempts || modelHeightCount_ == modelHeightSamples_.size())
-      out.headAnglesValid = headAngles(calib_, xform_, landmarks, modelHeight_, out);
+    anglesFromLeft();
   }
   out.latencyMs = (nowSeconds() - t0) * 1000.0;
   return true;

@@ -45,6 +45,7 @@
 #include "anticheat.h"
 #include "crash_report.h"     /* (3.0.56) Smoke when a game dies: what killed it, and a report the user files */
 #include "../capa/feature_guard.h"   /* (3.0.24) Smoke: its per-game memory */
+#include "../capa/process_role.h"   /* (3.1.2) the game's executable, for the layer and Neural Forge's */
 #include "mako.h"   /* (v1.18) `spatialhub mako`: MAKO FG */
 #include "mako_offer.h"   /* (1.98) its offer, in `ctl hud` */
 #include "efectos.h"   /* (v1.18) `spatialhub effects`: the ReShade effects */
@@ -65,6 +66,7 @@
 #include "hdr_eyes.h"
 #include "pantallas.h"   /* (v1.18) the connected screens */
 #include "headshare.h"    /* (2.7.9) the head for the foveated neural rendering (headstream --share) */
+#include "headrecord.h"   /* (3.1.2) spatialhub headrecord */
 #include "headlook.h"
 #include "head_calibration.h"   /* (3.0.44) the user's calibration of where the head points */
 #include "neural_fovea.h"
@@ -198,6 +200,10 @@ Display and viewer diagnostics:
   test [--windowed]               Open a calibration pattern with the viewer controls
   screentest [bars|zones|phase|colours|black|hdr|letters|eye] [left|right]
                                   Show a lens calibration pattern
+  headrecord [--seconds 30] [--eyes] [--phase TAG]
+                                  Ask the running head tracker to log every frame (pose, angles, why
+                                  not, landmarks) to ~/.local/state/odysseyvk/headrecord.jsonl; --eyes
+                                  also keeps each camera frame and its eye strip (pictures of your face)
   weave                           Write a PNG of the calculated weave
   attrs                           Report the calculated weave attributes
   text-detect PPM                 Inspect the text detection mask
@@ -915,14 +921,16 @@ static int headShare(int argc, char **argv) {
         std::string key, model;
         headCalibrationMonitor(connector, now, &key, &model);
         double mapped[2] = {at[0], at[1]};
-        if (cal.step(key, model, st.mono, mapped, now)) look.forget(), std::fprintf(stderr, "[head-share] centred again: the neutral is taken anew\n");
+        static bool mesh = false;   /* (3.1.2) the angles' source, kept over frames without angles */
+        if (st.sample.headAngleSource) mesh = st.sample.headAngleSource == 2;
+        if (cal.step(key, model, st.mono, mapped, now, mesh)) look.forget(), std::fprintf(stderr, "[head-share] centred again: the neutral is taken anew\n");
         cal.settled(look.ready(), look.withoutAngles(headlook::monotonicSeconds()));   /* (3.0.56) the panel waits for it */
         look.drift(!cal.measuring());
         headshare::Angles angles;   /* (3.0.56) for the head probe */
         angles.valid = st.sample.headAnglesValid, angles.neutralReady = look.ready();
         angles.yaw = st.sample.yawDegrees, angles.pitch = st.sample.pitchDegrees;
         angles.neutralYaw = look.neutralYaw(), angles.neutralPitch = look.neutralPitch();
-        angles.raw[0] = at[0], angles.raw[1] = at[1];
+        angles.raw[0] = at[0], angles.raw[1] = at[1], angles.mesh = mesh;
         headshare::publishAngles(angles);
         if (kind == 2) at[0] = mapped[0], at[1] = mapped[1];
       }
@@ -949,6 +957,84 @@ static int headShare(int argc, char **argv) {
   return 0;
 }
 #endif
+
+/* (3.1.2) `headrecord [--seconds N] [--eyes] [--phase TAG]`: asks the tracker that is running (the viewer's, or `headstream`) for a
+   record of every frame (headrecord.h), for the time given, and says what it saw. It never opens the camera: without a tracker
+   running, nothing is written and it says so */
+static int cmdHeadRecord(int argc, char **argv) {
+  double seconds = 30.0;
+  bool eyes = false;
+  std::string phase = "-";
+  for (int i = 0; i < argc; i++) {
+    const std::string a = argv[i];
+    if (a == "--seconds" && i + 1 < argc) seconds = std::atof(argv[++i]);
+    else if (a == "--eyes") eyes = true;
+    else if (a == "--phase" && i + 1 < argc) phase = argv[++i];
+    else {
+      std::fprintf(stderr, "usage: spatialhub headrecord [--seconds 30] [--eyes] [--phase TAG]\n");
+      return 2;
+    }
+  }
+  if (!(seconds > 0.0 && seconds <= 600.0)) {
+    std::fprintf(stderr, "headrecord: --seconds goes from 1 to 600\n");
+    return 2;
+  }
+  const std::string path = headrecord::statePath("headrecord.jsonl");
+  struct stat before {};
+  const bool had = ::stat(path.c_str(), &before) == 0;
+  std::printf("[head record] asking the running tracker for %.0f s%s; look at the screen as usual\n", seconds,
+              eyes ? ", with the camera's frames and eye strips (pictures of your face, kept in ~/.local/state/odysseyvk/headrecord-eyes)" : "");
+  std::fflush(stdout);
+  const auto start = std::chrono::steady_clock::now();
+  while (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds) {
+    headrecord::ask(phase, eyes);
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  }
+  headrecord::stop();
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));   /* the tracker looks twice a second */
+  struct stat after {};
+  if (::stat(path.c_str(), &after) != 0 || (had && after.st_mtime < before.st_mtime) ||
+      std::difftime(std::time(nullptr), after.st_mtime) > seconds + 5.0) {
+    std::fprintf(stderr, "[head record] no tracker wrote anything: open a 3D session with head tracking and try again\n");
+    return 1;
+  }
+  /* a summary: frames, how many had angles, and why the others did not */
+  std::ifstream in(path);
+  std::string l;
+  long frames = 0, faces = 0, angles = 0;
+  std::map<std::string, long> refused;
+  double yawMin = 1e9, yawMax = -1e9, pitchMin = 1e9, pitchMax = -1e9;
+  while (std::getline(in, l)) {
+    frames++;
+    auto field = [&](const char *key) -> std::string {
+      const size_t at = l.find(std::string("\"") + key + "\":");
+      if (at == std::string::npos) return {};
+      size_t b = at + std::strlen(key) + 3, e = b;
+      if (b < l.size() && l[b] == '"') {
+        e = l.find('"', b + 1);
+        return e == std::string::npos ? std::string() : l.substr(b + 1, e - b - 1);
+      }
+      while (e < l.size() && l[e] != ',' && l[e] != '}') e++;
+      return l.substr(b, e - b);
+    };
+    if (field("landmarks_px").empty() && l.find("\"landmarks_px\"") == std::string::npos) continue;
+    faces++;
+    if (field("angles") == "1") {
+      angles++;
+      const double y = std::atof(field("yaw").c_str()), p = std::atof(field("pitch").c_str());
+      yawMin = std::min(yawMin, y), yawMax = std::max(yawMax, y), pitchMin = std::min(pitchMin, p), pitchMax = std::max(pitchMax, p);
+    } else {
+      const std::string why = field("refused");
+      refused[why.empty() ? "-" : why]++;
+    }
+  }
+  std::printf("[head record] %ld frames, %ld with a face, %ld of them with angles (%.0f %%)\n", frames, faces, angles,
+              faces ? 100.0 * (double)angles / (double)faces : 0.0);
+  if (angles) std::printf("[head record] yaw from %+.1f to %+.1f, pitch from %+.1f to %+.1f degrees\n", yawMin, yawMax, pitchMin, pitchMax);
+  for (const auto &r : refused) std::printf("[head record] without angles: %s, %ld frames\n", r.first.c_str(), r.second);
+  std::printf("[head record] %s\n", path.c_str());
+  return 0;
+}
 
 static int cmdHeadStream(int argc, char **argv) {
   ::prctl(PR_SET_PDEATHSIG, SIGTERM);
@@ -2794,6 +2880,10 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
      from its first frame and, with gamescope, so that MAKO only goes in with it on (further below) */
   std::string exeFg = appid.empty() ? std::string() : mako::exeDeJuego(appid, integ::exeDe(e, appid));
   if (exeFg.empty()) exeFg = fgmem::exeOfCommand(argv);
+  /* (3.1.2) the game's own executable, so the layer tells it from the launchers and helpers the same line starts
+     (capa/process_role.h). Not when what was found is itself a launcher (the command's first program may be one) */
+  const bool exeIsGame = !exeFg.empty() && !procrole::classify({exeFg}, "").helper;
+  if (exeIsGame && !std::getenv("SPATIALHUB_GAME_EXE")) ::setenv("SPATIALHUB_GAME_EXE", procrole::baseName(exeFg).c_str(), 1);
   /* (v1.53) x0: its profile, ready before it starts (not in a game with an anticheat); ODYSSEYVK_MAKO_X0=0, as before */
   const char *x0e = std::getenv("ODYSSEYVK_MAKO_X0");
   /* (2.6.17) with Weft as this game's model (weft_profile.h) the frames are generated in the viewer, and MAKO does not go into
@@ -2845,6 +2935,16 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       ::setenv(launchdecision::ownNeuralVariable(), "1", 1);
       ::setenv(launchdecision::ownNeuralSwitchVariable(), "1", 1);
       ::setenv("NEURAL_FORGE_ENABLE", "1", 1);
+      /* (3.1.2) Neural Forge's layer leaves every process but its target out of its session: without a target named, the
+         game's launcher (REDlauncher.exe) had its instance raised to Vulkan 1.3 and the layer active. Its own target first */
+      if (const char *t = std::getenv("NEURAL_FORGE_TARGET_EXE"); !(t && *t)) {
+        std::string target = appid.empty() ? std::string() : integ::exeDe(e, appid);
+        if (target.empty() && exeIsGame) target = procrole::baseName(exeFg);
+        if (!target.empty()) {
+          ::setenv("NEURAL_FORGE_TARGET_EXE", target.c_str(), 1);
+          std::fprintf(stderr, "[spatialhub] Game %s: Neural Forge's target is %s, so its layer leaves the launchers out\n", appid.c_str(), target.c_str());
+        }
+      }
       std::fprintf(stderr, "[spatialhub] Game %s: Neural Forge and SpatialHub's own neural rendering both go in, one acting at a time (%s starts; "
                            "switched while the game runs from Efectos, or `spatialhub neural switch`)\n",
                    appid.c_str(), d.startsOurs ? "SpatialHub's" : "Neural Forge");
@@ -6658,6 +6758,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (std::getenv("ODYSSEYVK_HUD_VIDEO")) prefs::sobreVideo(true);
     /* (2.2) ODYSSEYVK_HUD_DESDE=N: Efectos or Fondos opened from that tab (its way back says it) */
     if (const char *de = std::getenv("ODYSSEYVK_HUD_DESDE")) hud.state().pageFrom = std::atoi(de);
+    /* (3.1.2) SPATIALHUB_HUD_CHIP=1: the page was opened by its chip at the end of the tab row (it docks to the row's edge) */
+    if (std::getenv("SPATIALHUB_HUD_CHIP") && Hud::isPage(hud.state().pestana)) hud.state().chipPage = hud.state().pestana;
     /* (2.2) as in the panel: Efectos and Fondos full screen are always in their column (ODYSSEYVK_PANEL_VENTANA=1, the window, has none) */
     if (hud.state().marco && !hud.state().marcoVentana && (hud.state().pestana == 5 || hud.state().pestana == 6)) {
       hud.state().vistaEfectos = hud.state().vistaEfectos || hud.state().pestana == 5;
@@ -10781,6 +10883,9 @@ static int cmdServe(int argc, char **argv) {
       ::setsid();
       std::vector<std::string> args;
       if (juegos && !effects) args.push_back("--games");
+      /* (3.1.2) the tray menu's «hub» and the shortcut mean «open it»: shown, never toggled hidden (a bare click on the tray icon toggles,
+         as the task bar's entry does) */
+      if (args.empty() && (std::strcmp(como, "menu") == 0 || std::strcmp(como, "shortcut") == 0)) args.push_back("--show");
       if (fromPad) {
         args.push_back("--pad");
         if (!juegos && !effects) args.insert(args.end(), {"--tab", "0"});
@@ -11436,7 +11541,7 @@ static int cmdServe(int argc, char **argv) {
     if (!dry) {
       const pid_t p = ::fork();
       if (p == 0) {
-        execPanelDeAjustes({});   /* (v1.16) the light one if it is there */
+        execPanelDeAjustes({"--show"});   /* (v1.16) the light one if it is there; (3.1.2) shown, never toggled hidden */
         ::_exit(127);
       }
     }
@@ -11854,7 +11959,8 @@ static int cmdServe(int argc, char **argv) {
         if (std::fscanf(f, "%ld", &open) != 1) open = 0;
         std::fclose(f);
       }
-      const bool panelOpen = open > 1 && hubidentity::ownsProcess(open);
+      /* (3.1.2) a hub hidden by its task bar entry is not open: the controller's guide still opens one (which replaces it) */
+      const bool panelOpen = open > 1 && hubidentity::ownsProcess(open) && !ajuste::panelHidden(open);
       if (panelOpen) panelSeen = now;
       padDesk.start();
       padDesk.listen = listen;
@@ -14185,6 +14291,7 @@ int main(int argc, char **argv) {
   /* Commands and options are English only (2.6.29, Rodolfo: «cosas como `odysseyvk juego` no deberían existir puesto que todo
      se migró a inglés»): the Spanish aliases are gone. */
   if (cmd == "screentest") return cmdScreenTest(argc - 2, argv + 2);
+  if (cmd == "headrecord") return cmdHeadRecord(argc - 2, argv + 2);   /* (3.1.2) */
 #ifdef HAVE_OPENCV
   if (cmd == "headstream") return cmdHeadStream(argc - 2, argv + 2);
   if (cmd == "keyboard") return cmdTeclado(argc - 2, argv + 2);   /* (2.0) KWin starts it: the controller's keyboard */

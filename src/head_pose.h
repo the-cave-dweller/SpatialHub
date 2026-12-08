@@ -37,10 +37,31 @@ inline double stereoHeight(const std::array<cv::Vec3d, 4> &points) {
 
 // `rms` (if given): the fit's reprojection error in pixels, set once the pose is solved, also when it is then refused for it
 // (-1 when it never got that far). The webcam path picks the face height with the smallest one (track.cpp, processMono).
+/* (3.1.2) what refused a pose, for the log and `spatialhub headrecord` (nullptr when it passed) */
+inline const char *&refusal() {
+  static thread_local const char *why = nullptr;
+  return why;
+}
+
+/* (3.1.2) the gates, measured on the stereo camera's geometry (its factory calibration, a face 71 cm away and 12 cm below the
+   camera, tools/prueba_head_pose.cpp) with YuNet's jitter (1.5 px) and a face that is not the model's (the nose 30 mm out
+   instead of 23, the eye points 2 px off when the eyes look up or down). Rodolfo's probe of 7 Dec (stereo camera, 59.5 fps):
+   valid only near frontal poses, 108 samples of 269 without angles, one valid sample in four seconds looking at the top edge
+   and two at each side. With the earlier gates the simulated face kept its angles 85–92 % of the time looking ahead and
+   4–18 % turned 50°; the error limit of max(2.3, 6.5 % of the eye separation) was a single pixel above what YuNet's own
+   jitter gives on a 42 px face, and «facing the camera» (the face's axis within 53° of the camera's) cut a 30° turn to the
+   right with the face model's own +19° of bias. Now the error may be 7.5 % of the eye separation (3.2 px on that face; a
+   landmark in the wrong place is 20 px and more off; at 8 % a webcam's face on the default 45 mm model, its angles tens of
+   degrees off, would pass) and the face may be turned up to 70° from the camera. Simulated (YuNet's jitter 1.5 px, that face
+   not the model's): 96–99 % of the poses keep their angles from -50° to +50°, 4–18 % at ±50° before */
+constexpr double kMaxRmsShare = 0.075, kMinRmsPx = 3.0, kMinFacing = 0.34;
+
 inline bool orientation(Landmarks observed, const CameraCalibration &calib, cv::Matx33d &rotation,
                         double height = kDefaultHeight, double *rms = nullptr) {
   if (rms) *rms = -1.0;
+  refusal() = "no calibration";
   if (!calib.valid || calib.leftIntrinsics[0] <= 0.0 || calib.leftIntrinsics[1] <= 0.0) return false;
+  refusal() = "landmarks not finite";
   for (const cv::Point2d &p : observed)
     if (!std::isfinite(p.x) || !std::isfinite(p.y)) return false;
   if (observed[0].x > observed[1].x) std::swap(observed[0], observed[1]);
@@ -48,8 +69,11 @@ inline bool orientation(Landmarks observed, const CameraCalibration &calib, cv::
   const double separation = cv::norm(observed[1] - observed[0]);
   const cv::Point2d middle = (observed[0] + observed[1]) * 0.5;
   const double faceHeight = cv::norm((observed[3] + observed[4]) * 0.5 - middle);
+  /* (3.1.2) a face turned 55° shows its eyes at 0.57 of their frontal separation while its height stays: the upper bound allows
+     that turn (before, about 45°, and a turn to the screen's edge with the model's bias went past it) */
+  refusal() = "face proportions";
   if (separation < 18.0 || faceHeight < separation * 0.34 ||
-      faceHeight > separation * std::max(1.35, 1.6 * height / kEyeSeparation)) return false;
+      faceHeight > separation * std::max(1.35, 1.6 * height / kEyeSeparation) / 0.57) return false;
 
   const auto &k = calib.leftIntrinsics;
   const cv::Matx33d camera(k[0], 0, k[2], 0, k[1], k[3], 0, 0, 1);
@@ -59,6 +83,7 @@ inline bool orientation(Landmarks observed, const CameraCalibration &calib, cv::
   const auto model = faceModel(height);
   cv::Vec3d rotationVector, translation;
   try {
+    refusal() = "no solution";
     if (!cv::solvePnP(model, image, camera, distortion, rotationVector, translation,
                       false, cv::SOLVEPNP_SQPNP) || !(translation[2] > 180.0 && translation[2] < 1800.0))
       return false;
@@ -71,11 +96,15 @@ inline bool orientation(Landmarks observed, const CameraCalibration &calib, cv::
     for (size_t i = 0; i < projected.size(); ++i)
       error += (image[i] - projected[i]).dot(image[i] - projected[i]);
     if (rms) *rms = std::sqrt(error / image.size());
-    if (!(solved(2, 2) > 0.60)) return false;
-    if (!(std::sqrt(error / image.size()) <= std::max(2.3, separation * 0.065))) return false;
+    refusal() = "turned away";
+    if (!(solved(2, 2) > kMinFacing)) return false;
+    refusal() = "fit error";
+    if (!(std::sqrt(error / image.size()) <= std::max(kMinRmsPx, separation * kMaxRmsShare))) return false;
     rotation = solved;
+    refusal() = nullptr;
     return true;
   } catch (const cv::Exception &) {
+    refusal() = "OpenCV";
     return false;
   }
 }

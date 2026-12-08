@@ -196,14 +196,21 @@ inline bool laterTake(Later l[3], const std::string &k, const std::string &v) {
   return true;
 }
 
+/* (3.1.2) the model of a scope that never wrote one */
+inline constexpr const char *kDefaultModel = "neural-re-detailer";
+
 struct Settings {
   bool enabled = false;
-  int placement = 3;          /* 0 before DLSS · 1 after · 2 both · 3 auto (2.7.3: what a section that never was written has) */
-  int preset = 2;             /* an index into kPresets */
-  float intensity = 1.0f;     /* 0..2 */
-  float tone = 1.0f, structure = 1.0f;   /* (2.7.5) local tone and local structure, 0..2: Reference's, as `preset` */
-  float skin = -1.0f;         /* (2.7.5) the skin's structure, 0..2; -1 follows the local structure */
-  int style = 0;              /* an index into kStyles */
+  /* (3.1.2) THE FACTORY LOOK, Rodolfo's own settings for Cyberpunk: before the upscaler, Remix at intensity 2, natural style. What
+     a section that never was written has, and what the plugin has for a key that is missing (its configure()). The model is the
+     Neural Re-Detailer (Rodolfo, 2026-12-07: «el modelo por defecto siempre sea neural-re-detailer»); NVIDIA's own, the user's
+     extraction, stays one choice away as `official`, and a value saved in a section wins */
+  int placement = 0;          /* 0 before DLSS · 1 after · 2 both · 3 auto */
+  int preset = 4;             /* an index into kPresets: remix */
+  float intensity = 2.0f;     /* 0..2 */
+  float tone = 0.30f, structure = 0.70f;   /* (2.7.5) local tone and local structure, 0..2: Remix's, as `preset` */
+  float skin = 0.50f;         /* (2.7.5) the skin's structure, 0..2; -1 follows the local structure */
+  int style = 1;              /* an index into kStyles: natural */
   bool autoMask = true;       /* (2.7.5) */
   float exposure = 1.0f;      /* (2.7.5) 0.05..20 */
   float colorStrength = 1.0f; /* (2.7.5) 0..1 */
@@ -222,7 +229,7 @@ struct Settings {
   int passStyle[3] = {-1, -1, -1};
   float passTone[3] = {-1.0f, -1.0f, -1.0f}, passStructure[3] = {-1.0f, -1.0f, -1.0f};
   bool history = true;
-  std::string model = "official";   /* (2.7.5) `official`, or the folder name of one of the user's own models */
+  std::string model = kDefaultModel;   /* (2.7.5) `official`, or the folder name of one of the user's own models; (3.1.2) the Re-Detailer by default */
   std::string compareModel;         /* (2.7.5) the model whose edit is on the line's other side; empty: the untouched picture */
   bool compareSwap = false;         /* (2.7.11) the two sides swapped */
   int modelInterval = 1;            /* (2.7.5) 1..4: the network runs on one frame of this many */
@@ -302,7 +309,7 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "local_tone") s.tone = within(0.0f, 2.0f);
     else if (k == "local_structure") s.structure = within(0.0f, 2.0f);
     else if (k == "skin_structure") s.skin = std::atof(v.c_str()) < 0.0 ? -1.0f : within(0.0f, 2.0f);
-    else if (k == "style") s.style = v == "natural" ? 1 : v == "cinematic" ? 2 : 0;
+    else if (k == "style" && styleNamed(v) >= 0) s.style = styleNamed(v);   /* (3.1.2) an unknown word changes nothing, as in the plugin */
     else if (k == "auto_mask") s.autoMask = yes;
     else if (k == "exposure") s.exposure = within(0.05f, 20.0f);
     else if (k == "color_strength") s.colorStrength = unit();
@@ -414,9 +421,9 @@ inline Lines look(const Settings &s) {
           {"debug", s.debug},
           {"model_resolution", shortNumber(s.modelResolution)},
           {"passes", std::to_string(std::max(1, std::min(3, s.passes)))},
-          {"history", s.history ? "1" : "0"},
+          {"history", "1"},   /* (3.2) always on */
           {"model", s.model},
-          {"model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval)))}};
+          {"model_interval", "1"}};   /* (3.2) the network on every frame */
   for (int k = 1; k <= 2; k++)   /* (3.1) the later passes, each in its plugin order */
     for (auto &line : laterLines(k + 1, laterOf(s, k), firstOf(s))) out.push_back(std::move(line));
   if (!s.compareModel.empty()) out.push_back({"compare_model", s.compareModel});   /* (2.7.5) only when there is one: an empty value is no line */
@@ -513,10 +520,12 @@ inline std::string withSection(const std::string &text, const std::string &app, 
     for (int k = 1; k <= 2; k++)
       for (const auto &[key, value] : laterLines(k + 1, laterOf(s, k), firstOf(s))) put(key.c_str(), value);
   }
-  put("history", s.history ? "1" : "0");
+  /* (3.2) Rodolfo: «el historial debería venir encendido sin oportunidad de apagarlo». History always on, and the network on
+     every frame (the edit cache, «Modelo cada», is no longer offered): written so whatever `s` says */
+  put("history", "1");
   /* (2.7.5) the model, and the edit cache; the compare model only where it was ever chosen */
-  put("model", s.model.empty() ? "official" : s.model);
-  put("model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval))));
+  put("model", s.model.empty() ? std::string(kDefaultModel) : s.model);
+  put("model_interval", "1");
   {
     bool hadCompare = false;
     for (const auto &kv : mine->lines) hadCompare = hadCompare || kv.first == "compare_model";
@@ -691,6 +700,43 @@ inline bool settlePermanentCompare(std::string *err = nullptr) {
   std::string text;
   if (!readFile(configPath(), &text) || !holdsPermanentCompare(text)) return false;
   return writeWhole(withoutPermanentCompare(text), err);
+}
+
+
+/* (3.2) WHAT THE PANEL NO LONGER OFFERS, PUT BACK. History is always on, the network runs on every frame and the zones' tint of
+   «Detalle donde miras» is off: the rows are gone (Rodolfo: «que no sea confuso el menú de reconstruction»), so a value of before
+   left in any section (a game's, every game's, a viewer's page) would stay with no way to change it. Every `history = 0` becomes
+   `1` (`still`, the viewer's in-place history, stays), every `model_interval` other than 1 becomes 1 and every
+   `foveated_overlay = 1` becomes 0; the rest of the file, comments and spacing included, as it was */
+inline std::string withFixedLines(const std::string &text, bool *changed = nullptr) {
+  std::string out;
+  std::istringstream f(text);
+  std::string line;
+  bool any = false;
+  while (std::getline(f, line)) {
+    const std::string t = trimmed(line);
+    const size_t eq = t.find('=');
+    if (!t.empty() && t[0] != '#' && eq != std::string::npos) {
+      const std::string k = trimmed(t.substr(0, eq)), v = trimmed(t.substr(eq + 1));
+      const char *fixed = k == "history" && v == "0"                ? "history = 1"
+                          : k == "model_interval" && v != "1"       ? "model_interval = 1"
+                          : k == "foveated_overlay" && v != "0"     ? "foveated_overlay = 0"
+                                                                    : nullptr;
+      if (fixed) line = fixed, any = true;
+    }
+    out += line;
+    out += '\n';
+  }
+  if (changed) *changed = any;
+  return out;
+}
+/* the file rewritten only when something of the above is in it: true when it was */
+inline bool settleFixedLines(std::string *err = nullptr) {
+  std::string text;
+  if (!readFile(configPath(), &text)) return false;
+  bool changed = false;
+  const std::string fixed = withFixedLines(text, &changed);
+  return changed && writeWhole(fixed, err);
 }
 
 }  // namespace neuralown
