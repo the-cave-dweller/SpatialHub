@@ -558,11 +558,23 @@ int cmdAjustes(int argc, char **argv) {
       if (std::fscanf(f, "%ld", &viejo) != 1) viejo = 0;
       std::fclose(f);
     }
-    /* (3.1.2) the launcher again with nothing asked (the task bar's or the menu's entry): the open one hides, or shows again if hidden,
-       keeping its place, page and state (task_toggle.h). Rodolfo: «si toco el ícono en la barra de tareas se oculte» */
-    if (argc == 0 && viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo) && ::kill((pid_t)viejo, SIGUSR2) == 0) return 0;
-    /* (v1.25) unless it is this same process, started again to move to another screen (below) */
-    if (viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo) && ::kill((pid_t)viejo, SIGTERM) == 0) {
+    const bool other = viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo);
+    const bool otherHidden = other && ajuste::panelHidden(viejo);
+    bool showOnly = false;
+    for (int i = 0; i < argc; i++) showOnly = showOnly || std::strcmp(argv[i], "--show") == 0;
+    /* (3.1.2) only the user's bare launcher (the task bar's, the menu's or the tray's entry, nothing asked) toggles: the open one hides, or
+       shows again if hidden, keeping its place, page and state (task_toggle.h). Rodolfo: «si toco el ícono en la barra de tareas se oculte» */
+    if (argc == 0 && other && ::kill((pid_t)viejo, SIGUSR2) == 0) return 0;
+    /* (3.1.2) `--show` (the service and other callers that mean «open it»): a shown one is left as it is, a hidden one comes back; never
+       hidden by this */
+    if (showOnly && other) {
+      if (otherHidden) ::kill((pid_t)viejo, SIGUSR2);
+      return 0;
+    }
+    /* (3.1.2) a hidden one, and this launch asks for something (a page, the controller, a game's effects): it goes, and this one opens */
+    if (otherHidden && ::kill((pid_t)viejo, SIGTERM) == 0) {
+      for (int k = 0; k < 40 && ::kill((pid_t)viejo, 0) == 0; k++) ::usleep(50000);
+    } else if (other && ::kill((pid_t)viejo, SIGTERM) == 0) {   /* (v1.25) unless it is this same process, started again to move to another screen */
       if (crashId.empty()) return 0;
       for (int k = 0; k < 40 && ::kill((pid_t)viejo, 0) == 0; k++) ::usleep(50000);   /* it closes; this one opens on the crash */
     }
@@ -607,6 +619,7 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--tab" && i + 1 < argc) pestanaPedida = std::clamp(std::atoi(argv[++i]), 0, 127);   /* (3.1) a pinned section is 64 + its number */
     else if (a == "--from" && i + 1 < argc) pageFromAsked = std::atoi(argv[++i]);   /* (2.2) and the tab that page was opened from */
     else if (a == "--from-chip") fromChipAsked = true;
+    else if (a == "--show") {}   /* (3.1.2) read above: with none open, it just opens */
   }
   if (effectsProfile.find('/') != std::string::npos) effectsProfile.clear();
   std::signal(SIGTERM, alCerrarPanel);
@@ -1854,6 +1867,8 @@ int cmdAjustes(int argc, char **argv) {
     }
     hubPresence.moveTo(ov.askVisible() ? ov.connector() : std::string{});
     widthHere();   /* (v1.80) the compositor may have put it on another monitor */
+    bool wakeHidden = false;   /* (3.1.2) the shortcut with the hub hidden: it comes back */
+    if (g_wakePanel && taskHidden) g_wakePanel = 0, wakeHidden = true;
     if (g_wakePanel) {
       g_wakePanel = 0;
       /* with the covers out it brings the settings back; with them in sight it puts them away (Rodolfo: «que un segundo ctrl shift space esconda
@@ -1878,6 +1893,7 @@ int cmdAjustes(int argc, char **argv) {
       tasktoggle::Do todo = tasktoggle::step(taskWatch, listed, minimized, taskHidden);
       const bool fromLauncher = g_taskToggle != 0;
       if (fromLauncher) g_taskToggle = 0, todo = tasktoggle::relaunch(taskHidden);
+      if (wakeHidden) todo = tasktoggle::Do::Show;
       if (todo == tasktoggle::Do::Hide) {
         /* our own fade, the compositor's alpha (KWin's minimise animation is not for a layer surface) */
         const double t0 = reloj(), fadeFor = 0.14;
@@ -1898,9 +1914,11 @@ int cmdAjustes(int argc, char **argv) {
 #endif
         if (!ownUuid.empty() && !minimized) wmPanel.setState(ownUuid, WindowInfo::Minimized, true);   /* the task bar says it too */
         taskHidden = true;
+        if (FILE *hf = std::fopen(ajuste::panelHiddenPath().c_str(), "we")) std::fprintf(hf, "%ld\n", (long)::getpid()), std::fclose(hf);
         std::printf("[ajustes] hidden by the %s\n", fromLauncher ? "launcher" : "task bar entry"), std::fflush(stdout);
       } else if (todo == tasktoggle::Do::Show) {
         taskHidden = false;
+        ::unlink(ajuste::panelHiddenPath().c_str());
 #ifdef HAVE_WAYLAND_WM
         if (juegoUuid.empty()) {
           std::string e;
@@ -1914,7 +1932,7 @@ int cmdAjustes(int argc, char **argv) {
         else st.aparicion = 0.0f;
         rellenar();
         repintar = true;
-        std::printf("[ajustes] shown again by the %s\n", fromLauncher ? "launcher" : "task bar entry"), std::fflush(stdout);
+        std::printf("[ajustes] shown again by the %s\n", fromLauncher ? "launcher" : wakeHidden ? "shortcut" : "task bar entry"), std::fflush(stdout);
       } else if (!taskHidden && listed && !active && !taskAsked && juegoUuid.empty() && aparA >= 1.0f) {
         /* once shown on the desktop (and after each show), its entry is made the active window, so a click on the task minimises it (an
            inactive task is only activated by a click). Once: if the user then activates another window, the first click on the task
@@ -4090,6 +4108,7 @@ int cmdAjustes(int argc, char **argv) {
   /* (v1.16) what it takes to close, like the opening one */
   efectos::soltarVista();   /* (v1.18) the viewer stops painting the effects view */
   ::unlink(rutaPid.c_str());
+  if (ajuste::panelHidden((long)::getpid())) ::unlink(ajuste::panelHiddenPath().c_str());   /* (3.1.2) closed while hidden */
   std::printf("[ajustes] cerrado en %.0f ms: animacion %.0f ms (%d cuadros), lo demas %.0f ms\n", (reloj() - t0Cierre) * 1000.0,
               (tFinAnim - t0Cierre) * 1000.0, cuadrosCierre, (reloj() - tFinAnim) * 1000.0);
   std::fflush(stdout);
