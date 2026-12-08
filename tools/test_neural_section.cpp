@@ -101,6 +101,22 @@ int main() {
   check(header().nota == std::string("Neural Forge · ") + idioma::tr("Antes de DLSS"), "its header says who renders and where: " + header().nota);
   check(apply("efx:tab_step", 1, 0, true) && row("efx:tab").elegido == 0 && apply("efx:tab_step", -1, 0, true) && row("efx:tab").elegido == 1,
         "the controller's LB and RB go round the two");
+  // (3.1.2) Rodolfo: «que todo lo innecesario vaya al dropdown». Neural Forge's page in sight: where, on or off, the profiles, the look and
+  // the passes; the rest under one fold at the foot, folded
+  {
+    const auto at = [&](const std::string &id) { return (int)(std::find(ids.begin(), ids.end(), id) - ids.begin()); };
+    check(has("plegar:efx-nf-more") && row("plegar:efx-nf-more").plegable && !row("plegar:efx-nf-more").valor && at("plegar:efx-nf-more") == (int)ids.size() - 1,
+          "«Más» is the last row, folded");
+    for (const char *id : {"efx:nf:donde:", "efx:nf:enabled:", "efx:nf:placement:", "integ:perfil_neural:", "efx:nf:strength:", "efx:nf:intensity:",
+                           "efx:nf:style:", "efx:nf:passes:"})
+      check(has(id) && at(id) < at("plegar:efx-nf-more"), std::string("in sight: ") + id);
+    for (const char *id : {"efx:nf:network:", "efx:nf:local_tone:", "efx:nf:local_structure:", "efx:nf:sharpen_cas:", "efx:nf:clarity_strength:",
+                           "efx:nf:scale:", "efx:nf:model_interval:", "plegar:efx-nf-masks", "efx:nf:line:"})
+      check(!has(id), std::string("under «Más»: ") + id);
+    check(apply("plegar:efx-nf-more", 0, 0, true) && row("plegar:efx-nf-more").valor && has("efx:nf:network:") && has("plegar:efx-nf-masks") &&
+              at("plegar:efx-nf-more") < at("efx:nf:network:") && at("efx:nf:passes:") < at("plegar:efx-nf-more"),
+          "unfolded, they come after it; it stays open for the rest of this test");
+  }
   check(!has("efx:nf:auto_mask:") && row("plegar:efx-nf-masks").plegable && apply("plegar:efx-nf-masks", 0, 0, true) && has("efx:nf:auto_mask:"),
         "the masks' seven switches come folded");
   fill();
@@ -317,9 +333,14 @@ int main() {
     check(std::fabs(std::atof(valueOf("intensity").c_str()) - 0.45) < 1e-6 && std::fabs(std::atof(valueOf("local_tone").c_str()) - 0.55) < 1e-6 &&
               valueOf("enabled") == "(none)",
           "it carries the section's settings and not the model's switch: intensity " + valueOf("intensity"));
+    // (3.1.2) the picker in sight says it is the one the page shows; under «Más», its row to rename it, with its cross
     const std::string button = "efx:nf:perfil||default|Suave";
-    check(has(button) && row(button).tipo == Hud::ItemPanel::Boton && row(button).borrable, "a button to load it, with its cross");
+    check(has("efx:nf:perfil_elegir|") && row("efx:nf:perfil_elegir|").opciones == std::vector<std::string>({"Suave"}) && row("efx:nf:perfil_elegir|").elegido == 0 &&
+              has("efx:nf:perfil_ren||default|Suave") && row("efx:nf:perfil_ren||default|Suave").borrable && !has(button),
+          "the picker shows it as what is set; under «Más» its own row, with its cross");
     apply("efx:nf:strength:", 3, 0, true);   // Overdrive
+    check(row("efx:nf:perfil_elegir|").elegido == -1 && row("efx:nf:perfil_elegir|").valorTexto == std::string(idioma::tr("Perfil")) + ": " + idioma::tr("sin guardar"),
+          "moved away from it, the picker says nothing is chosen: " + row("efx:nf:perfil_elegir|").valorTexto);
     std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
     check(apply(button, 0, 0, true) && error == idioma::trf("perfil «{}» puesto", {"Suave"}), "loading it: " + error);
     const std::string sent = asked();
@@ -332,19 +353,34 @@ int main() {
     // a game's page: its own profiles, and the ones for all games to load, which are not deleted from there
     prefs::efectosDe("730390");
     fill();
-    check(has("integ:perfil_neural:730390") && has("efx:nf:perfil|730390|default|Suave") && !row("efx:nf:perfil|730390|default|Suave").borrable,
-          "a game's page offers the general ones, without a cross");
+    check(has("integ:perfil_neural:730390") && row("efx:nf:perfil_elegir|730390").opciones ==
+                                                     std::vector<std::string>({std::string("Suave · ") + idioma::tr("todos los juegos")}) &&
+              !has("efx:nf:perfil_ren|730390|default|Suave"),
+          "a game's page offers the general ones in its picker, and nothing to rename or delete them");
     check(!apply("efx:nf:perfil|730390|default|Suave", 3, 0, true) && list(kForge, kEveryone).size() == 1, "and does not delete them");
     check(type("integ:perfil_neural:730390", "Raji de noche").find("Raji de noche") != std::string::npos && list(kForge, "730390") == std::vector<std::string>({"Raji de noche"}),
           "a game's own profile");
-    check(apply("efx:nf:perfil|730390|730390|Raji de noche", 3, 0, true) && list(kForge, "730390").size() == 1, "the cross once only asks");
-    check(apply("efx:nf:perfil|730390|730390|Raji de noche", 3, 0, true) && list(kForge, "730390").empty(), "the cross twice deletes it");
+    check(row("efx:nf:perfil_elegir|730390").opciones.size() == 2 && row("efx:nf:perfil_elegir|730390").opciones[0] == "Raji de noche",
+          "the game's own first in its picker");
+    // (3.1.2) renamed under «Más»: its button opens the field in its place, with its name marked
+    check(apply("efx:nf:perfil_ren|730390|730390|Raji de noche", 0, 0, true) && prefs::editandoTexto() &&
+              has("integ:perfil_neural_ren:730390|730390|Raji de noche") && !has("efx:nf:perfil_ren|730390|730390|Raji de noche"),
+          "renaming: the field takes the row's place");
+    check(type("integ:perfil_neural_ren:730390|730390|Raji de noche", "Raji/mal") == idioma::tr("ese nombre no vale: hasta 40 letras, sin / : ni puntos") &&
+              list(kForge, "730390") == std::vector<std::string>({"Raji de noche"}),
+          "a name that will not do keeps the old one");
+    apply("efx:nf:perfil_ren|730390|730390|Raji de noche", 0, 0, true);
+    check(type("integ:perfil_neural_ren:730390|730390|Raji de noche", "Raji oscuro") == idioma::trf("perfil «{}» ahora se llama «{}»", {"Raji de noche", "Raji oscuro"}) &&
+              list(kForge, "730390") == std::vector<std::string>({"Raji oscuro"}) && has("efx:nf:perfil_ren|730390|730390|Raji oscuro"),
+          "renamed: " + error);
+    check(apply("efx:nf:perfil_ren|730390|730390|Raji oscuro", 3, 0, true) && list(kForge, "730390").size() == 1, "the cross once only asks");
+    check(apply("efx:nf:perfil_ren|730390|730390|Raji oscuro", 3, 0, true) && list(kForge, "730390").empty(), "the cross twice deletes it");
     // the panel over a running game is this same tab as a column: the section and its profiles are there for that game
     prefs::juegoDelPanel("730390");
     st.vistaEfectos = true;
     fill();
     check(has("efx:nf:donde:730390") && !has("efx:nf:compare_mode:730390") && has("efx:nf:line:730390") && has("integ:perfil_neural:730390") &&
-              has("efx:nf:perfil|730390|default|Suave"),
+              has("efx:nf:perfil_elegir|730390"),
           "over a game: the same rows and its profiles, and the preview's line as its only compare");
     // (2.7.0) in the column a row of many options did not fit beside its label: a drop-down that says what is chosen
     check(ids[0] == "efx:tab" && row("efx:nf:placement:730390").tipo == Hud::ItemPanel::Desplegable && row("efx:nf:donde:730390").tipo == Hud::ItemPanel::Desplegable &&
@@ -476,9 +512,11 @@ int main() {
                 row("efx:nf:own_local_tone:").fracDefecto == 0.5f,
             "the local tone and structure, with Neural Forge's names and help, at Overdrive's values");
       const auto rowAt = [&](const std::string &id) { return std::find(ids.begin(), ids.end(), id) - ids.begin(); };
-      check(rowAt("efx:nf:own_intensity:") + 1 == rowAt("efx:nf:own_local_tone:") && rowAt("efx:nf:own_local_tone:") + 1 == rowAt("efx:nf:own_local_structure:") &&
-                rowAt("efx:nf:own_local_structure:") + 1 == rowAt("efx:nf:own_style:") && rowAt("efx:nf:own_style:") + 1 == rowAt("plegar:efx-own-grade"),
-            "after the intensity, before the style; the grade between the style and COSTE");
+      // (3.1.2) the intensity and the style in sight; the local tone and structure, then the grade, first under «Más»
+      check(rowAt("efx:nf:own_intensity:") + 1 == rowAt("efx:nf:own_style:") && rowAt("plegar:efx-nf-more") < rowAt("efx:nf:own_local_tone:") &&
+                rowAt("efx:nf:own_local_tone:") + 1 == rowAt("efx:nf:own_local_structure:") && rowAt("efx:nf:own_local_structure:") + 1 == rowAt("plegar:efx-own-grade") &&
+                rowAt("efx:nf:own_style:") < rowAt("plegar:efx-nf-more"),
+            "the intensity, then the style in sight; the tone, structure and grade first under «Más»");
       check(row("efx:nf:own_preset:").elegido == -1, "the intensity moved on its own: no preset is marked");
       check(!apply("efx:nf:own_local_tone:", 0, 0.3f, false) && std::fabs(neuralown::read("").tone - 1.25f) < 1e-4f, "a slider waits for the release");
       check(apply("efx:nf:own_local_tone:", 0, 0.3f, true) && std::fabs(neuralown::read("").tone - 0.6f) < 1e-4f && neuralown::read("").preset == 3 &&
@@ -612,6 +650,38 @@ int main() {
       check(apply("efx:nf:perfil||default|Cine", 0, 0, true) && neuralown::read("").style == 2 && neuralown::read("").placement == 2 &&
                 std::fabs(neuralown::read("").intensity - 0.4f) < 0.011f && neuralown::read("").enabled,
             "loaded: its look is back, and it is still on");
+      // (3.1.2) a preset keeps «Detalle donde miras» and the passes too, and the picker puts it back whole
+      const bool areaBefore = row("efx:nf:fov_on:").valor;
+      if (!areaBefore) apply("efx:nf:fov_on:", 0, 0, true);
+      apply("efx:nf:own_passes:", 1, 0, true);
+      check(row("efx:nf:fov_on:").valor && neuralown::read("").passes == 2, "the area on, two passes");
+      check(apply("integ:perfil_neural:", 0, 0, true), "the field again");
+      prefs::teclaTexto("", "Dos pases", {}, &said);
+      prefs::teclaTexto("Return", "", {}, &said);
+      fill();
+      Values two;
+      check(load(kOurs, kEveryone, "Dos pases", &two) && neuralfovea::inProfile(two), "kept with the area's lines: " + said);
+      const auto at = [&](const std::string &n) {
+        const std::vector<std::string> &o = row("efx:nf:perfil_elegir|").opciones;
+        return (int)(std::find(o.begin(), o.end(), n) - o.begin());
+      };
+      check(row("efx:nf:perfil_elegir|").elegido == at("Dos pases"), "the picker shows the one just saved");
+      apply("efx:nf:fov_on:", 0, 0, true);
+      apply("efx:nf:own_passes:", 0, 0, true);
+      check(!row("efx:nf:fov_on:").valor && neuralown::read("").passes == 1 && row("efx:nf:perfil_elegir|").elegido != at("Dos pases"), "changed: not that one");
+      check(apply("efx:nf:perfil_elegir|", at("Dos pases"), 0, true) && row("efx:nf:fov_on:").valor && neuralown::read("").passes == 2 &&
+                row("efx:nf:perfil_elegir|").elegido == at("Dos pases") && neuralown::read("").enabled,
+            "picked: the area and the passes back, still on: " + error);
+      neuralown::Settings oneLook = neuralown::read("");
+      oneLook.passes = 1;
+      check(save(kOurs, kEveryone, "Viejo", neuralown::look(oneLook)), "one as 3.1 kept them, without the area");
+      fill();
+      check(apply("efx:nf:perfil_elegir|", at("Viejo"), 0, true) && row("efx:nf:fov_on:").valor && neuralown::read("").passes == 1,
+            "one saved before 3.1.2 leaves the area as it is");
+      check(!apply("efx:nf:perfil_elegir|", 7, 0, true) && !apply("efx:nf:perfil_elegir|", -1, 0, true), "an option it does not have");
+      check(remove(kOurs, kEveryone, "Dos pases") && remove(kOurs, kEveryone, "Viejo"), "out again");
+      if (!areaBefore) apply("efx:nf:fov_on:", 0, 0, true);
+      fill();
     }
     // (2.7.5) the profiles the plugin comes with, in `profiles` beside its module (neural_profiles.h, builtins): after the user's general
     // ones, hidden by one of the user's of the same name, loaded as the others, and never deleted from here. A profile is worn over the
@@ -636,14 +706,18 @@ int main() {
         return nullptr;
       };
       const auto rowAt = [&](const std::string &id) { return std::find(ids.begin(), ids.end(), id) - ids.begin(); };
-      const std::string fiel = "efx:nf:perfil||builtin|Fiel", shipped = "efx:nf:perfil||builtin|SpatialHub", mine = "efx:nf:perfil||default|SpatialHub";
-      check(has(fiel) && has(shipped) && has("efx:nf:perfil||default|Cine") && rowAt("efx:nf:perfil||default|Cine") < rowAt(fiel) && rowAt(fiel) < rowAt(shipped) &&
-                rowAt(shipped) < rowAt("integ:perfil_neural:"),
-            "the plugin's after the user's general one, in their order, and the field to save one after them");
+      // (3.1.2) Rodolfo: «quita los de la comunidad de la parte de abajo, o escóndelos en un dropdown». The plugin's looks are under «Más», after
+      // the user's own; the picker in sight has the user's alone
+      const std::string fiel = "efx:nf:perfil||builtin|Fiel", shipped = "efx:nf:perfil||builtin|SpatialHub", mine = "efx:nf:perfil_ren||default|SpatialHub";
+      check(has(fiel) && has(shipped) && has("efx:nf:perfil_ren||default|Cine") && rowAt("efx:nf:perfil_ren||default|Cine") < rowAt(fiel) && rowAt(fiel) < rowAt(shipped) &&
+                rowAt("integ:perfil_neural:") < rowAt("plegar:efx-nf-more") && rowAt("plegar:efx-nf-more") < rowAt(fiel) &&
+                row("efx:nf:perfil_elegir|").opciones == std::vector<std::string>({"Cine"}),
+            "the plugin's under «Más», after the user's own, in their order; the picker has the user's alone");
       check(row(fiel).tipo == Hud::ItemPanel::Boton && row(fiel).rotulo == idioma::tr("Fiel") && row(shipped).rotulo == "SpatialHub" &&
-                row(fiel).nota == idioma::tr("Incluido con el complemento") && !row(fiel).borrable && row("efx:nf:perfil||default|Cine").borrable,
+                row(fiel).nota == idioma::tr("Incluido con el complemento") && !row(fiel).borrable && row("efx:nf:perfil_ren||default|Cine").borrable,
             "named in the interface's language, said to come with the plugin, without a cross");
-      check(header("Perfiles generales") && header("Perfiles generales")->nota == "3", "the general profiles count the rows listed");
+      check(header("Perfiles del complemento") && header("Perfiles del complemento")->nota == "2" && header("Tus perfiles")->nota == "1",
+            "each list counts its rows");
       // a built-in loads, as any other
       check(apply(fiel, 0, 0, true) && error == idioma::trf("perfil «{}» puesto", {idioma::tr("Fiel")}), "the plugin's «Fiel» loaded: " + error);
       check(neuralown::read("").enabled && neuralown::read("").preset == 2 && std::fabs(neuralown::read("").tone - 0.85f) < 1e-4f && neuralown::read("").style == 1 &&
@@ -660,9 +734,13 @@ int main() {
                             {"compare_split", "0.50"}, {"debug", "tint"}, {"model_resolution", "1"}, {"passes", "1"}, {"history", "1"}, {"exposure", "1.00"}};
       check(save(kOurs, kEveryone, "SpatialHub", liked), "the user's «SpatialHub»");
       fill();
-      check(has(mine) && !has(shipped) && has(fiel) && rowAt(mine) < rowAt(fiel) && header("Perfiles generales")->nota == "3", "the user's hides the plugin's of the same name");
+      check(has(mine) && !has(shipped) && has(fiel) && rowAt(mine) < rowAt(fiel) && header("Perfiles del complemento")->nota == "1", "the user's hides the plugin's of the same name");
       // loaded after one with a grade: every grade back at 0
-      check(apply(mine, 0, 0, true) && error == idioma::trf("perfil «{}» puesto", {"SpatialHub"}), "the user's «SpatialHub» loaded: " + error);
+      const int likedAt = (int)(std::find(row("efx:nf:perfil_elegir|").opciones.begin(), row("efx:nf:perfil_elegir|").opciones.end(), "SpatialHub") -
+                                row("efx:nf:perfil_elegir|").opciones.begin());
+      check(apply("efx:nf:perfil_elegir|", likedAt, 0, true) && error == idioma::trf("perfil «{}» puesto", {"SpatialHub"}) &&
+                row("efx:nf:perfil_elegir|").elegido == likedAt,
+            "the user's «SpatialHub» loaded from the picker, which then shows it: " + error);
       {
         neuralown::Lines lines;
         for (const auto &sec : neuralown::sections(nfctl::fileText(neuralown::configPath())))
@@ -677,19 +755,22 @@ int main() {
                   said("exposure") == "1.00" && said("auto_mask") == "1" && said("placement") == "before" && said("enabled") == "1",
               "the grade at 0 and Remix's values, as when it is loaded first: " + nfctl::fileText(neuralown::configPath()));
         const neuralown::Settings afterFiel = neuralown::read("");
-        check(neuralown::writeWhole("[default]\nenabled = 1\n") && apply(mine, 0, 0, true) && neuralown::look(neuralown::read("")) == neuralown::look(afterFiel),
+        check(neuralown::writeWhole("[default]\nenabled = 1\n") && apply("efx:nf:perfil||default|SpatialHub", 0, 0, true) &&
+                  neuralown::look(neuralown::read("")) == neuralown::look(afterFiel),
               "the same look whatever was loaded before");
       }
       // a game's page lists them too, under «Perfiles generales», even when the user has saved none
       check(remove(kOurs, kEveryone, "SpatialHub") && remove(kOurs, kEveryone, "Cine") && list(kOurs, kEveryone).empty(), "the user's general profiles out");
       fill();
-      check(header("Perfiles generales") && header("Perfiles generales")->nota == "2" && has(fiel) && has(shipped), "all games' page: the plugin's alone");
+      check(header("Perfiles del complemento") && header("Perfiles del complemento")->nota == "2" && has(fiel) && has(shipped) && !header("Tus perfiles") &&
+                !has("efx:nf:perfil_elegir|") && row("integ:perfil_neural:").tipo == Hud::ItemPanel::Texto,
+            "all games' page: the plugin's alone, no picker, the field");
       prefs::efectosDe("730390");
       fill();
-      check(header("Perfiles de este juego") && header("Perfiles generales") && header("Perfiles generales")->nota == "2" &&
+      check(header("Perfiles del complemento") && header("Perfiles del complemento")->nota == "2" &&
                 has("efx:nf:perfil|730390|builtin|Fiel") && has("efx:nf:perfil|730390|builtin|SpatialHub") && !row("efx:nf:perfil|730390|builtin|Fiel").borrable &&
                 rowAt("integ:perfil_neural:730390") < rowAt("efx:nf:perfil|730390|builtin|Fiel"),
-            "a game's page: its own field, then the general header with the plugin's alone");
+            "a game's page: its own field, then the plugin's under «Más»");
       check(!apply("efx:nf:perfil|730390|builtin|Fiel", 3, 0, true) && apply("efx:nf:perfil|730390|builtin|Fiel", 0, 0, true) && neuralown::read("730390").own &&
                 std::fabs(neuralown::read("730390").gradeContrast - 0.40f) < 1e-4f && neuralown::read("").gradeContrast == 0.0f,
             "loaded there, into the game's own section");
@@ -709,6 +790,11 @@ int main() {
       if (!has("efx:nf:fov_on:")) apply("plegar:efx-fovea", 0, 0, true);
       check(has("efx:nf:fov_on:"), "the group opens");
       if (!row("efx:nf:fov_on:").valor) apply("efx:nf:fov_on:", 0, 0, true);
+      // (3.1.2) the switch is in sight; its details, once on, under «Más» in their own fold
+      check(has("plegar:efx-fovea") && (int)(std::find(ids.begin(), ids.end(), "plegar:efx-fovea") - ids.begin()) >
+                                         (int)(std::find(ids.begin(), ids.end(), "plegar:efx-nf-more") - ids.begin()),
+            "on: its details' fold under «Más»");
+      if (!has("efx:nf:fov_faces:")) apply("plegar:efx-fovea", 0, 0, true);
       // (3.1.2) never touched: «Movimiento y caras» (the area follows the motion, faces on), on any monitor
       check(row("efx:nf:fov_on:").valor && has("efx:nf:fov_faces:") && row("efx:nf:fov_faces:").valor, "«Caras con detalle» is there, on by default");
       {
@@ -1696,6 +1782,19 @@ int main() {
     check(apply("efx:nf:nv_style:desktop", 2, 0, true) && apply("efx:nf:perfil|@desktop|desktop|Suave de día", 0, 0, true) && neuralviewer::read("desktop").style == 1 &&
               neuralviewer::read("desktop").enabled,
           "and it is put back: " + error);
+    // (3.1.2) the desktop's page has its picker and field in sight and the rest under «Más», as the games' page
+    {
+      const auto at = [&](const std::string &id) { return (int)(std::find(ids.begin(), ids.end(), id) - ids.begin()); };
+      check(has("efx:nf:perfil_elegir|@desktop") && row("efx:nf:perfil_elegir|@desktop").opciones == std::vector<std::string>({"Suave de día"}) &&
+                row("efx:nf:perfil_elegir|@desktop").elegido == 0 && at("efx:nf:perfil_elegir|@desktop") < at("plegar:efx-nf-more") &&
+                at("efx:nf:nv_model:desktop") < at("plegar:efx-nf-more") && (!has("efx:nf:nv_passes:desktop") || at("efx:nf:nv_passes:desktop") < at("plegar:efx-nf-more")) &&
+                at("efx:nf:fov_on:sec:desktop") < at("plegar:efx-nf-more") && at("plegar:efx-nf-more") < at("efx:nf:nv_local_tone:desktop") &&
+                at("plegar:efx-nf-more") < at("efx:nf:nv_resolution:desktop") && at("plegar:efx-nf-more") < at("efx:nf:perfil_ren|@desktop|desktop|Suave de día"),
+            "the desktop's page: picker, model, passes and the area's switch in sight; the fine sliders, the cost and renaming under «Más»");
+      check(apply("efx:nf:nv_style:desktop", 2, 0, true) && row("efx:nf:perfil_elegir|@desktop").elegido == -1 &&
+                apply("efx:nf:perfil_elegir|@desktop", 0, 0, true) && neuralviewer::read("desktop").style == 1 && row("efx:nf:perfil_elegir|@desktop").elegido == 0,
+            "picked from the drop-down: " + error);
+    }
     check(apply("efx:abrir:video", 0, 0, true) && has("efx:tab") && has("efx:nf:nv_enabled:video") && !has("efx:nf:perfil|@video|video|Suave de día") &&
               !row("efx:nf:nv_enabled:video").valor,
           "the videos' own page, off, without the desktop's profiles");
