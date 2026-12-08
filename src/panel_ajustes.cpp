@@ -568,6 +568,7 @@ int cmdAjustes(int argc, char **argv) {
   std::string effectsProfile;
   int pestanaPedida = -1;   /* (v1.25) --tab N: the one that was open when the panel moved to another screen */
   int pageFromAsked = -1;   /* (2.2) --from N: with a page (Efectos, Fondos), where its way back leads */
+  bool fromChipAsked = false;   /* (3.1.2) --from-chip: that page was opened by its chip (it docks to the tab row's edge) */
   std::string volcado, pista, guideWindow;
   bool videoGuide = false;
   bool headProbe = false;   /* (3.0.56) --head-probe */
@@ -599,6 +600,7 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--output" && i + 1 < argc) pista = argv[++i];
     else if (a == "--tab" && i + 1 < argc) pestanaPedida = std::clamp(std::atoi(argv[++i]), 0, 127);   /* (3.1) a pinned section is 64 + its number */
     else if (a == "--from" && i + 1 < argc) pageFromAsked = std::atoi(argv[++i]);   /* (2.2) and the tab that page was opened from */
+    else if (a == "--from-chip") fromChipAsked = true;
   }
   if (effectsProfile.find('/') != std::string::npos) effectsProfile.clear();
   std::signal(SIGTERM, alCerrarPanel);
@@ -764,6 +766,7 @@ int cmdAjustes(int argc, char **argv) {
   };
   st.effectsFromViewer = effectsPage;
   st.pageFrom = pestanaPedida >= 0 && Hud::isPage(pestanaPedida) ? pageFromAsked : -1;
+  st.chipPage = fromChipAsked && Hud::isPage(st.pestana) ? st.pestana : -1;
   st.version = std::string("SpatialHub ") + ODYSSEYVK_VERSION;
   st.desdePastilla = desdePastilla || entornoOdyssey("ODYSSEYVK_DESDE_PASTILLA");   /* (v1.16) the back arrow */
   /* (v1.16) vkDaedalus style, full screen; ODYSSEYVK_PANEL_VIEJO=1 leaves the earlier floating panel */
@@ -1721,6 +1724,7 @@ int cmdAjustes(int argc, char **argv) {
   auto openTab = [&](int p) {
     if (p == 1 && st.halves) return;   /* (v1.89) it is already in sight */
     st.pestana = p;
+    st.chipPage = -1;   /* (3.1.2) not opened by its chip: the classic left column */
     st.corrida = p == 1 ? gamesAt : 0.0f;
     /* (v1.18) outside Efectos (the Back of those of a game opened from Juegos) there is no preview */
     if (p != 5 && st.vistaProfundidad) {   /* (v1.18) and the depth one */
@@ -2903,6 +2907,7 @@ int cmdAjustes(int argc, char **argv) {
             std::vector<char *> av = {exe, (char *)"--output", (char *)conector.c_str(), (char *)"--tab", (char *)pest.c_str(), (char *)"--from", (char *)from.c_str()};
             if (padHere) av.push_back((char *)"--pad");
             if (desktopEffectsAsked && st.pestana == 5) av.push_back((char *)"--desktop-effects");
+            if (st.chipPage >= 0 && st.chipPage == st.pestana) av.push_back((char *)"--from-chip");   /* (3.1.2) docked as it was */
             if (!effectsProfile.empty()) av.insert(av.end(), {(char *)"--effects-profile", effectsProfile.data()});
             if (!guideWindow.empty()) av.insert(av.end(), {(char *)"--guide-window", guideWindow.data()});
             if (videoGuide) av.push_back((char *)"--guide-video");
@@ -3144,6 +3149,9 @@ int cmdAjustes(int argc, char **argv) {
         /* (3.0.30) Ajustes' tab while its list is open: back to its tiles */
         if (g.sub == 3 && st.pestana == 3 && !st.settingsSection.empty()) prefs::settingsSection("");
         st.pestana = (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) ? g.sub : 0;   /* (v1.18) before <= 3: FG (number 4) opened the 3D one */
+        /* (3.1.2) Fondos and Efectos are never tabs: this is their chip at the end of the row, and the page docks to the row's edge */
+        st.chipPage = Hud::isPage(st.pestana) ? st.pestana : -1;
+        if (st.chipPage >= 0) std::printf("[ajustes] page %d opened from its chip, docked to side %d\n", st.pestana, st.tabsSide);
         if (st.pestana == 1) ponCaratulas();   /* (v1.16) the first time it is entered */
         if (st.pestana == 2) prefs::integracionesDe("");   /* (v1.15) the lozenge: that of all the games */
         st.corrida = 0.0f;
@@ -3733,7 +3741,7 @@ int cmdAjustes(int argc, char **argv) {
        Before, each had a «Vista previa» checkbox that took the panel there. Here, on going in (a tab, the controller's LB/RB, the panel opened
        on them) the column comes out, and on going to another tab it goes away and the panel comes back whole. Fondos' screen saver runs under
        the column while it is on and ready (prefs::saverPreview); without it the desktop is seen, with its wallpaper */
-    if (st.pestana != 5 && st.pestana != 6) tabBeforeColumn = st.pestana;
+    if (st.pestana != 5 && st.pestana != 6) tabBeforeColumn = st.pestana, st.chipPage = -1;
     if (columnPage(5) && !st.vistaEfectos) {
       st.vistaEfectos = true, st.desplegado = -1, st.corrida = 0.0f;
       ov.quitarVelo();

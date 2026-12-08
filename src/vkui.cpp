@@ -7,6 +7,7 @@
 #include "games_order.h"
 #include "panel_layout.h"
 #include "pinned_tabs.h"   /* (3.1) the tab row, chosen by each user */
+#include "chip_page.h"   /* (3.1.2) a page opened from its chip docks to the row's edge */
 #include "panel_window.h"   /* (3.1) the hub in a window of its own */
 #include "settings_sections.h"   /* (3.0.30) Ajustes by sections: the tiles' grid */
 #include "option_conflicts.h"   /* (3.0.6) options that break each other */
@@ -5047,25 +5048,46 @@ void Hud::dibujaPanel(int vw, int vh) {
          te ocurre algo mas conveniente?», «Todo lo que consideres». The column covered 27 % of the width at full height,
          whatever rows it had (MEASURED: with the test's lists, the rows took little more than half). Now it measures what
          its rows do (and scrolls if they do not fit), and changes height little by little when something is unfolded */
-      const float altoLleno = (float)vh - 2.0f * m;
+      /* (3.1.2) opened from its chip, the page docks to the tab row's edge (chip_page.h): a sheet along the bottom or the top, as wide as
+         the hub up to 1180 points against its right end, under or over the chips; a column on the left or the right. The debug view and
+         the HDR test keep the left column */
+      const pinnedtabs::Side dock = pagina ? (pinnedtabs::Side)pageDock() : pinnedtabs::Side::Left;
+      const bool sheet = chippage::across(dock), dockRight = dock == pinnedtabs::Side::Right;
+      const chippage::Box screen{0.0f, 0.0f, (float)vw, (float)vh};
+      /* a sheet on top or a column on the right starts under the pill in the top right corner */
+      const float pillDown = st_.overlayOn && pillPanel_.w > 0.0f ? pillPanel_.y + pillPanel_.h + 8.0f * s - m : 0.0f;
+      const chippage::Box room = (dock == pinnedtabs::Side::Top || dock == pinnedtabs::Side::Right) && pillDown > 0.0f
+                                     ? chippage::Box{0.0f, pillDown, (float)vw, (float)vh - pillDown} : screen;
+      const float hubW = std::min(total * s, (float)vw - 2.0f * m), hubX = std::floor(((float)vw - hubW) * 0.5f), sheetMostW = 1180.0f * s;
+      const chippage::Sheet rest = chippage::place(dock, room, m, cw, hubX, hubW, -1.0f, s, sheetMostW);
+      const float altoLleno = rest.most;
       /* with an open drop-down, whole: its list hangs inside the column (or takes it, if it goes by groups) and needs the
          room */
       const float altoJusto = altoColumna_ < 0.0f || st_.desplegado >= 0 ? altoLleno : std::min(altoLleno, cabeza + altoColumna_ + 10.0f + 44.0f);
       /* (the first time what they measure is not known yet: whole, and `begin` redoes it at once to its size) */
       /* (2.7.5) the preview line over the whole screen: when it comes near the column, the column slides out to the left (as the panels make
          room for the controller's launcher) and comes back once the line has gone a little further away; never with something half done */
+      /* (3.1.2) a column on the right steps aside to the right; a sheet does not (the line crosses it wherever it is) */
       float colShift = 0.0f;
-      {
+      if (!sheet) {
         const int clase = vistaClase();
         const bool lineAnywhere = clase >= 0 && clase != 3;
-        const float lineX = std::max(0.02f, std::min(0.98f, st_.vistaRaya[std::max(0, std::min(3, clase))])) * (float)vw, homeRight = m + cw;
+        const float lineX = std::max(0.02f, std::min(0.98f, st_.vistaRaya[std::max(0, std::min(3, clase))])) * (float)vw;
+        const float inner = dockRight ? (float)vw - m - cw : m + cw, past = dockRight ? inner - lineX : lineX - inner;
+        const float away = dockRight ? (float)vw - inner + 12.0f * s : inner + 12.0f * s;
         bool busy = st_.desplegado >= 0 || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || st_.teselaMenu >= 0 || st_.menuIdioma;
         if (!lineAnywhere) columnDodging_ = false;
-        else if (!columnDodging_ && !busy && lineX < homeRight + 36.0f * s) columnDodging_ = true;
-        else if (columnDodging_ && lineX > homeRight + 96.0f * s) columnDodging_ = false;
-        colShift = anima(clv(196), columnDodging_ ? -(homeRight + 12.0f * s) : 0.0f, 0.060f, homeRight + 12.0f * s);
+        else if (!columnDodging_ && !busy && past < 36.0f * s) columnDodging_ = true;
+        else if (columnDodging_ && past > 96.0f * s) columnDodging_ = false;
+        colShift = anima(clv(196), columnDodging_ ? (dockRight ? away : -away) : 0.0f, 0.060f, away);
       }
-      const Rect col{m + colShift, m, cw, altoColumna_ < 0.0f ? altoLleno : std::max(120.0f, std::min(altoLleno, anima(clv(80), altoJusto, 0.075f, 400.0f)))};
+      const float colH = altoColumna_ < 0.0f ? altoLleno : std::max(120.0f, std::min(altoLleno, anima(clv(80), altoJusto, 0.075f, 400.0f)));
+      const chippage::Box home = chippage::place(dock, room, m, cw, hubX, hubW, colH, s, sheetMostW).box;
+      /* (3.1.2) from its chip it slides in from that edge (~0.3 s); opened any other way it is simply there, as before */
+      float slideX = 0.0f, slideY = 0.0f;
+      if (pagina && st_.chipPage == st_.pestana)
+        chippage::slide(dock, home, screen, anima(clv(214, (uint64_t)dock, (uint64_t)st_.pestana), 1.0f, 0.080f, 1.0f, 0.0f), &slideX, &slideY);
+      const Rect col{home.x + colShift + slideX, home.y + slideY, home.w, home.h};
       panelCaja_ = col;
       /* and with the mouse out of it, it steps aside: it stays as a shadow of itself and the whole picture is seen; when
          the mouse comes back, opaque again (quickly on coming back, slowly on leaving). It does not step aside until the
@@ -5086,10 +5108,19 @@ void Hud::dibujaPanel(int vw, int vh) {
       /* (2.6.17) Fondos: the room at the column's right for the video's preview, up to the controller's guide when it is out. Under some
          420 points (a screen stood on end) there is none, and the list keeps its own preview row */
       if (pagina && st_.pestana == 6) {
-        const float gap = 16.0f * s, x = col.x + col.w + gap;
+        const float gap = 16.0f * s;
         float right = (float)vw - gap;
         if (padGuideBox_.w > 0.0f) right = std::min(right, padGuideBox_.x - gap);
-        sideBox_ = {x, m, std::min(right - x, 904.0f), (float)vh - 2.0f * m};
+        if (sheet) {   /* (3.1.2) above a sheet at the bottom, below one at the top, from its left end (its tallest, so it does not jump) */
+          const float y0 = dock == pinnedtabs::Side::Bottom ? m : rest.box.y + rest.most + gap, y1 = dock == pinnedtabs::Side::Bottom ? (float)vh - m - rest.most - gap : (float)vh - m;
+          sideBox_ = {home.x, y0, std::min(right - home.x, 904.0f), y1 - y0};
+        } else if (dockRight) {   /* (3.1.2) at the left of a column on the right */
+          const float edge = home.x - gap, x = std::max(m, edge - 904.0f);
+          sideBox_ = {x, m, std::min(edge, right) - x, (float)vh - 2.0f * m};   /* the pill is above the column, not here */
+        } else {
+          const float x = col.x + col.w + gap;
+          sideBox_ = {x, m, std::min(right - x, 904.0f), (float)vh - 2.0f * m};
+        }
         sideRoom_ = sideBox_.w >= 420.0f && sideBox_.h >= 320.0f;
       }
       panelCerrar_ = panelVolver_ = panelActualizar_ = panelError_ = panelPuerto_ = fuera;
@@ -5103,20 +5134,25 @@ void Hud::dibujaPanel(int vw, int vh) {
       panelMenuAncla_ = panelGrip_[0] = panelGrip_[1] = fuera;
       relleno(col, 8.0f * s, pal_.filo, 1.0f);
       relleno({col.x + 1.0f, col.y + 1.0f, col.w - 2.0f, col.h - 2.0f}, 7.0f * s, pal_.tarjeta, 0.95f);
-      panelCuerpo_ = {col.x + 6.0f * s, col.y + cabeza, col.w - 12.0f * s, col.h - cabeza - 44.0f};
-      pieCaja = {col.x, col.y + col.h - 44.0f, col.w, 44.0f};
+      /* (3.1.2) the head (way back and name) on the dock's edge: along the bottom of a sheet at the bottom, the footer just above it */
+      const chippage::Bands bands = chippage::bands(dock, {col.x, col.y, col.w, col.h}, cabeza, 44.0f, 6.0f * s, 10.0f * s);
+      panelCuerpo_ = {bands.body.x, bands.body.y, bands.body.w, bands.body.h};
+      pieCaja = {bands.foot.x, bands.foot.y, bands.foot.w, bands.foot.h};
       if (pagina) {
         const std::string adonde = backLabel();
         const float tamB = 15.0f * s, wT = textWidth(adonde, tamB);
         fuente_ = hayBarlow_ ? 1 : 0;
-        panelBack_ = {col.x + 14.0f * s, col.y + 12.0f * s, 44.0f * s + wT + 16.0f * s, 34.0f * s};
+        const chippage::Box bb = chippage::backButton(dock, bands.head, 44.0f * s + wT + 16.0f * s, 34.0f * s, 14.0f * s, 12.0f * s);
+        panelBack_ = {bb.x, bb.y, bb.w, bb.h};
+        if (chippage::headBelow(dock)) solid(bands.head.x + 20.0f, bands.head.y + 1.0f, bands.head.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
         const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
         mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
         icono({panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, icoBack_, tinta[0], tinta[1], tinta[2], 1.0f);
         text(adonde, panelBack_.x + 40.0f * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
         const std::string titulo = (size_t)st_.pestana < st_.pestanas.size() ? st_.pestanas[(size_t)st_.pestana] : std::string();
         fuente_ = hayBarlow_ ? 2 : 0;
-        text(titulo, panelBack_.x + panelBack_.w + 16.0f * s, col.y + 17.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+        const float titleX = chippage::backAtRight(dock) ? bands.head.x + 18.0f * s : panelBack_.x + panelBack_.w + 16.0f * s;
+        text(titulo, titleX, bands.head.y + 17.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
         fuente_ = hayBarlow_ ? 1 : 0;
       }
       /* (v1.18) the effects' preview: the viewer paints the game on the whole screen with its effects, whole (Rodolfo: «on
@@ -5130,7 +5166,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (st_.vistaEfectos && st_.vistaEnVivo) {
         const int clase = vistaClase();
         /* (2.7.5) over the whole screen (the column dodges it, above); ShaderBeam's, in what the column leaves visible */
-        const float x0 = clase == 3 ? col.x + col.w : 0.0f, frac = std::max(0.02f, std::min(0.98f, st_.vistaRaya[std::max(0, std::min(3, clase))]));
+        const float x0 = clase == 3 && dock == pinnedtabs::Side::Left ? col.x + col.w : 0.0f, frac = std::max(0.02f, std::min(0.98f, st_.vistaRaya[std::max(0, std::min(3, clase))]));
         const float cx = std::floor(x0 + frac * ((float)vw - x0));
         vistaRect_ = {0.0f, 0.0f, (float)vw, (float)vh};
         corteVista_ = cx;
@@ -5149,10 +5185,12 @@ void Hud::dibujaPanel(int vw, int vh) {
            which the viewer then paints on the whole picture (panel_ajustes.cpp, the preview's mode 3) */
         if (clase == 0 && !st_.vistaIzq.empty()) ti = st_.vistaIzq, td = st_.vistaDer;
         const float tam = 13.0f * s, alto = 28.0f * s, wi = textWidth(ti, tam) + 24.0f * s, wd = textWidth(td, tam) + 24.0f * s;
-        const float y = (float)vh - m - alto, alfaCol = alfaGlobal_;
+        /* (3.1.2) with a sheet at the bottom, the signs above it; the line's handle half way up what the sheet leaves in sight */
+        const float y = dock == pinnedtabs::Side::Bottom ? home.y - 10.0f * s - alto : (float)vh - m - alto, alfaCol = alfaGlobal_;
+        const float handleY = dock == pinnedtabs::Side::Bottom ? 0.5f * home.y : dock == pinnedtabs::Side::Top ? 0.5f * (home.y + home.h + (float)vh) : (float)vh * 0.5f;
         alfaGlobal_ = a;   /* it is outside the column: it does not step aside with it */
         const bool cogida = st_.arrastrandoRaya || rayaZona_.inside(mx_, my_);
-        mask9({cx - 5.0f * s, (float)vh * 0.5f - 34.0f * s, 10.0f * s, 68.0f * s}, 0, 5.0f * s, cogida ? accent[0] : 0.96f, cogida ? accent[1] : 0.96f,
+        mask9({cx - 5.0f * s, handleY - 34.0f * s, 10.0f * s, 68.0f * s}, 0, 5.0f * s, cogida ? accent[0] : 0.96f, cogida ? accent[1] : 0.96f,
               cogida ? accent[2] : 0.98f, 0.95f);
         /* (v1.25) in ShaderBeam's the signs are put by the viewer, next to its bars */
         if (clase != 3 && cx - 10.0f * s - wi > x0 + 4.0f * s) {
@@ -5886,14 +5924,21 @@ void Hud::dibujaPanel(int vw, int vh) {
              dim[2], 0.95f);
       }
     };
+    /* (3.1.2) a page its chip opened (Fondos, Efectos) carries its head on the tab row's edge, the way back at the chips' end (chip_page.h):
+       with the row at the bottom, the head along the card's bottom, under the footer. Every other page and tab: on top, as before */
+    const pinnedtabs::Side pageSide = isPage(st_.pestana) ? (pinnedtabs::Side)pageDock() : pinnedtabs::Side::Left;
+    const chippage::Bands cardBands = chippage::bands(pageSide, {tarjeta.x, tarjeta.y, tarjeta.w, tarjeta.h}, 52.0f * s, 44.0f, 6.0f * s, 10.0f * s);
+    const float headY = cardBands.head.y;
     if (const std::string back = backLabel(); !back.empty()) {   /* (2.2) and a page's (Efectos, Fondos) in the panel in a window */
       const float tamB = 15.0f * s, wT = textWidth(back, tamB);
-      panelBack_ = {tarjeta.x + 14.0f * s, tarjeta.y + 10.0f * s, 44.0f * s + wT + 16.0f * s, 34.0f * s};
+      const chippage::Box bb = chippage::backButton(pageSide, cardBands.head, 44.0f * s + wT + 16.0f * s, 34.0f * s, 14.0f * s, 10.0f * s);
+      panelBack_ = {bb.x, bb.y, bb.w, bb.h};
+      if (chippage::headBelow(pageSide)) solid(cardBands.head.x + 20.0f, headY + 1.0f, cardBands.head.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
       const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
       mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
       icono({panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, icoBack_, tinta[0], tinta[1], tinta[2], 1.0f);
       text(back, panelBack_.x + 40.0f * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
-      titleX = panelBack_.x + panelBack_.w + 16.0f * s;
+      if (!chippage::backAtRight(pageSide)) titleX = panelBack_.x + panelBack_.w + 16.0f * s;
     }
     /* (2.2) the buttons that open Efectos and Fondos, at the right of the title of the tab they belong to: the page's icon, its name and an
        arrow; in grey where it has nothing to do (Efectos on the desktop, as its tab was) */
@@ -5936,7 +5981,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (3.1) with the tab column beside the card, the tab already says the page's name: the card does not repeat it (Ajustes' «Categorías»
        and a section's name stay, they say more than the tab) */
     const bool titleRepeatsTab = tabsColumn && !settingsPage && cardTitle == nombrePest(st_.pestana);
-    if (!titleRepeatsTab) text(cardTitle, titleX, tarjeta.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+    if (!titleRepeatsTab) text(cardTitle, titleX, headY + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
     if (st_.pestana == 1 && !halves && !st_.stores.empty())
       drawStores(titleRepeatsTab ? titleX : titleX + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, tarjeta.y + 11.0f * s);
     if (settingsPage) {
@@ -5962,7 +6007,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     (void)drawPages;
     panelDebugView_ = fuera;   /* (3.1) «Vista de depuración» is the first row of «Pantalla y 3D», where the 3D page's went */
     fuente_ = hayBarlow_ ? 1 : 0;
-    panelCuerpo_ = {tarjeta.x + 6.0f * s, tarjeta.y + 52.0f * s, tarjeta.w - 12.0f * s, tarjeta.h - 52.0f * s - 44.0f};
+    panelCuerpo_ = {cardBands.body.x, cardBands.body.y, cardBands.body.w, cardBands.body.h};
     /* (3.1) the strip of letters (Juegos) and Ajustes' index go INSIDE the card, in a narrow gutter at the list's edge, and the list
        narrows for it (Rodolfo: «la sección del scrollbar debe tener un sombreado, o ir en la misma ventana»): before, they hung past the
        card's edge, over whatever was behind it and, in the window, outside it. On the right; on the left with the tab column on the right */
@@ -5985,7 +6030,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       panelCuerpo_.w -= gw + 6.0f;
       panelCuerpo_.x += (1.0f - toRight) * (gw + 6.0f);
     }
-    pieCaja = {tarjeta.x, tarjeta.y + tarjeta.h - 44.0f, tarjeta.w, 44.0f};
+    pieCaja = {cardBands.foot.x, cardBands.foot.y, cardBands.foot.w, cardBands.foot.h};
     if (halves) {   /* (v1.89) Juegos, as tall as the tabs, the card and the options together */
       const float gTop = std::min(arriba, tarjeta.y), gBottom = std::max(tarjeta.y + tarjeta.h + optionsH, arriba + panellayout::kTabs * s);   /* (3.1) tabs above or below */
       const Rect g{st_.gamesRight ? leftAll + otherHalf : leftAll, gTop, anchoC * s, gBottom - gTop};
@@ -8322,6 +8367,11 @@ void Hud::padIntoSection(const std::string &key) {
         }
       return;
     }
+}
+
+int Hud::pageDock() const {
+  const bool fromChip = isPage(st_.pestana) && st_.chipPage == st_.pestana;
+  return (int)chippage::dockSide(fromChip, st_.halves && st_.ultrawide && !enColumna(), st_.tabsSide);
 }
 
 std::string Hud::backLabel() const {

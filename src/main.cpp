@@ -6741,6 +6741,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (std::getenv("ODYSSEYVK_HUD_VIDEO")) prefs::sobreVideo(true);
     /* (2.2) ODYSSEYVK_HUD_DESDE=N: Efectos or Fondos opened from that tab (its way back says it) */
     if (const char *de = std::getenv("ODYSSEYVK_HUD_DESDE")) hud.state().pageFrom = std::atoi(de);
+    /* (3.1.2) SPATIALHUB_HUD_CHIP=1: the page was opened by its chip at the end of the tab row (it docks to the row's edge) */
+    if (std::getenv("SPATIALHUB_HUD_CHIP") && Hud::isPage(hud.state().pestana)) hud.state().chipPage = hud.state().pestana;
     /* (2.2) as in the panel: Efectos and Fondos full screen are always in their column (ODYSSEYVK_PANEL_VENTANA=1, the window, has none) */
     if (hud.state().marco && !hud.state().marcoVentana && (hud.state().pestana == 5 || hud.state().pestana == 6)) {
       hud.state().vistaEfectos = hud.state().vistaEfectos || hud.state().pestana == 5;

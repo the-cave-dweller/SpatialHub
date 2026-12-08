@@ -114,6 +114,11 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
   used from the couch, mid-game. [pad_focus.h](../src/pad_focus.h) · [gamepad.h](../src/gamepad.h)
 - **The focus ring is always visible** while the controller drives the panel. *Why:* without it the
   user cannot tell what A will press. [vkui.cpp](../src/vkui.cpp)
+- **A page opens at the edge of the control that opened it** (3.1.2). Fondos and Efectos opened from their chips at the end of the
+  tab row dock to the row's edge and put their way back on that edge, at the chips' end: a sheet sliding up from the bottom with
+  its head along the bottom edge (or down from the top, under the pill), or a column sliding in from that side; in the window, the
+  card's head moves to that edge. Opened any other way they keep the left column. *Why:* the way back stays where the user just
+  clicked (Rodolfo: «con el botón de retorno abajo si los abro desde ahí»). [chip_page.h](../src/chip_page.h)
 - **Back unwinds one level**: the open menu, then the page, then the tab or pill that opened it,
   restoring focus and scroll where possible. *Why:* B must never throw the user out of a deep page.
 - **One-time hints stop by themselves.** The controller wheel's pulse shows on the first 3 game

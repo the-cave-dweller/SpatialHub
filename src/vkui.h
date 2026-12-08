@@ -242,6 +242,9 @@ public:
     };
     std::vector<PageButton> pageButtons;
     int pageFrom = -1;
+    /* (3.1.2) the page (5 Efectos, 6 Fondos) its chip at the end of the tab row opened: it docks to the row's edge, its way back on that
+       edge (chip_page.h). -1, or another page: opened some other way, the classic left column */
+    int chipPage = -1;
     /* (3.0.30) Ajustes by sections (settings_sections.h): empty, the home of tiles (one per section). (3.0.56) Otherwise one list with every
        section after another, each under its heading, and the strip of icons outside its edge is its index, like Juegos' letters; the way
        back to the tiles stays fixed by the title. `settingsJump`: a section to bring to the top (its key; the Hud does it once the rows are
@@ -1165,6 +1168,8 @@ public:
   bool paginaEnColumna() const { return st_.marco && !st_.marcoVentana && ((st_.pestana == 5 && st_.vistaEfectos) || (st_.pestana == 6 && st_.vistaFondos)); }
   /* (2.2) Efectos and Fondos: pages that are opened by a button, not tabs of the bar */
   static bool isPage(int tab) { return tab == 5 || tab == 6; }
+  /* (3.1.2) the edge the page in sight docks to (pinnedtabs::Side as an int): the tab row's when its chip opened it, the left otherwise */
+  int pageDock() const;
   /* what the way back says: «Juegos» from a cover, or the tab a page was opened from; empty, none */
   std::string backLabel() const;
   /* (v1.18) what the interface rises when it starts appearing, in window pixels (the frame's 90 points, at its scale): the

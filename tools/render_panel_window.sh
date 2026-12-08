@@ -2,7 +2,8 @@
 # render_panel_window.sh — (3.1) the hub in its window and its tab row, painted on the CPU (`spatialhub ctl hud`) in a throwaway HOME:
 # the window small and large, its edges' cursors (listed), over a game with the mouse, the controller (always the full card, no pill),
 # the row on each edge (the factory column on the left), Ajustes' list with its index in the card's gutter, and drags in progress (a tab
-# leaving the row, a tile onto it, the row to another edge).
+# leaving the row, a tile onto it, the row to another edge). (3.1.2) And Fondos and Efectos opened from their chips, docked to the row's
+# edge: full screen and in the window, the row at the bottom, the top, the left and the right.
 #   tools/render_panel_window.sh BUILD OUT_DIR
 set -eu
 bin=$(cd "$1" && pwd)/spatialhub
@@ -43,3 +44,15 @@ paint drag-tab-reorder "" ODYSSEYVK_HUD_TOMA=tab:1 ODYSSEYVK_HUD_RATON=360,330
 paint drag-tile-onto-column "" ODYSSEYVK_HUD_TOMA=tile:11 ODYSSEYVK_HUD_RATON=360,330
 paint drag-tab-to-right "" ODYSSEYVK_HUD_TOMA=tab:1 ODYSSEYVK_HUD_RATON=1880,520
 paint drag-row-to-top "" ODYSSEYVK_HUD_TOMA=row ODYSSEYVK_HUD_RATON=900,40
+# (3.1.2) the pages opened from their chips (SPATIALHUB_HUD_CHIP=1): 6 Fondos, 5 Efectos; on a KDE desktop, where Fondos applies
+kde='KDE|org_kde_plasma_window_management@20,zwlr_layer_shell_v1,zkde_screencast_unstable_v1||'
+paint chip-fondos-bottom abajo ODYSSEYVK_ENTORNO_PRUEBA="$kde" ODYSSEYVK_WALLPAPER_TEST=1 ODYSSEYVK_HUD_PANEL=6 SPATIALHUB_HUD_CHIP=1
+paint chip-efectos-bottom abajo ODYSSEYVK_ENTORNO_PRUEBA="$kde" ODYSSEYVK_WALLPAPER_TEST=1 ODYSSEYVK_HUD_PANEL=5 SPATIALHUB_HUD_CHIP=1
+paint chip-fondos-bottom-window abajo ODYSSEYVK_ENTORNO_PRUEBA="$kde" ODYSSEYVK_WALLPAPER_TEST=1 ODYSSEYVK_HUD_PANEL=6 SPATIALHUB_HUD_CHIP=1 ODYSSEYVK_PANEL_VENTANA=1
+paint chip-efectos-bottom-window abajo ODYSSEYVK_ENTORNO_PRUEBA="$kde" ODYSSEYVK_WALLPAPER_TEST=1 ODYSSEYVK_HUD_PANEL=5 SPATIALHUB_HUD_CHIP=1 ODYSSEYVK_PANEL_VENTANA=1
+paint chip-fondos-top arriba ODYSSEYVK_ENTORNO_PRUEBA="$kde" ODYSSEYVK_WALLPAPER_TEST=1 ODYSSEYVK_HUD_PANEL=6 SPATIALHUB_HUD_CHIP=1
+paint chip-efectos-top-window arriba ODYSSEYVK_ENTORNO_PRUEBA="$kde" ODYSSEYVK_WALLPAPER_TEST=1 ODYSSEYVK_HUD_PANEL=5 SPATIALHUB_HUD_CHIP=1 ODYSSEYVK_PANEL_VENTANA=1
+paint chip-efectos-left "" ODYSSEYVK_ENTORNO_PRUEBA="$kde" ODYSSEYVK_WALLPAPER_TEST=1 ODYSSEYVK_HUD_PANEL=5 SPATIALHUB_HUD_CHIP=1
+paint chip-fondos-left-window "" ODYSSEYVK_ENTORNO_PRUEBA="$kde" ODYSSEYVK_WALLPAPER_TEST=1 ODYSSEYVK_HUD_PANEL=6 SPATIALHUB_HUD_CHIP=1 ODYSSEYVK_PANEL_VENTANA=1
+paint chip-fondos-right derecha ODYSSEYVK_ENTORNO_PRUEBA="$kde" ODYSSEYVK_WALLPAPER_TEST=1 ODYSSEYVK_HUD_PANEL=6 SPATIALHUB_HUD_CHIP=1
+paint chip-fondos-bottom-no-chip abajo ODYSSEYVK_ENTORNO_PRUEBA="$kde" ODYSSEYVK_WALLPAPER_TEST=1 ODYSSEYVK_HUD_PANEL=6
