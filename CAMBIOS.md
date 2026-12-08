@@ -5,6 +5,13 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## Versión 3.1.2 · La cabeza con MediaPipe y la cámara del monitor, sombras correctas con ShaderBeam, tus perfiles de renderizado neuronal y la rueda sin rastro en los juegos
 
+- **Tu look de Cyberpunk es el de fábrica del renderizado neuronal en los juegos.** Rodolfo: «que mis settings actuales de
+  rendering sean las default». Lo que no tenga ya guardado un juego, ni el [default], arranca con «Dónde actúa» antes de
+  DLSS, el look Remix (tono local 0,30 · estructura local 0,70 · piel 0,50) con intensidad 2,00, estilo natural, el
+  modelo a toda resolución, un pase, historial y «Modelo cada» 1. Antes era Auto, Reference a 1,00 y estilo por defecto.
+  El modelo sigue siendo «oficial»: es el de NVIDIA que sacaste de tus archivos de DLSS y, si no lo tienes, el
+  Neural Re-Detailer (el plugin neural 0.5.11 lo elige solo cuando falta el oficial). «Detalle donde miras» sigue en
+  «Movimiento y caras». Lo ya guardado manda, y los vídeos y el escritorio (el visor) conservan sus valores.
 - **Las texturas ya no parpadean con el renderizado neuronal de SpatialHub dentro de Cyberpunk 2077.** Rodolfo: «hay
   texturas parpadeando con el modelo», y poner «Modelo cada» en 1 no lo cambió. El registro de la capa lo explicaba:
   cada cuadro decía «motion vectors none: no history» (con historial 0, sin él 75201), aunque el historial estaba pedido.

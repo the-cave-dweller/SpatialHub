@@ -198,12 +198,15 @@ inline bool laterTake(Later l[3], const std::string &k, const std::string &v) {
 
 struct Settings {
   bool enabled = false;
-  int placement = 3;          /* 0 before DLSS · 1 after · 2 both · 3 auto (2.7.3: what a section that never was written has) */
-  int preset = 2;             /* an index into kPresets */
-  float intensity = 1.0f;     /* 0..2 */
-  float tone = 1.0f, structure = 1.0f;   /* (2.7.5) local tone and local structure, 0..2: Reference's, as `preset` */
-  float skin = -1.0f;         /* (2.7.5) the skin's structure, 0..2; -1 follows the local structure */
-  int style = 0;              /* an index into kStyles */
+  /* (3.1.2) THE FACTORY LOOK, Rodolfo's own settings for Cyberpunk: before the upscaler, Remix at intensity 2, natural style. What
+     a section that never was written has, and what the plugin has for a key that is missing (its configure()). The model stays
+     `official`, which the plugin resolves to the user's extraction and, without one, to the Neural Re-Detailer */
+  int placement = 0;          /* 0 before DLSS · 1 after · 2 both · 3 auto */
+  int preset = 4;             /* an index into kPresets: remix */
+  float intensity = 2.0f;     /* 0..2 */
+  float tone = 0.30f, structure = 0.70f;   /* (2.7.5) local tone and local structure, 0..2: Remix's, as `preset` */
+  float skin = 0.50f;         /* (2.7.5) the skin's structure, 0..2; -1 follows the local structure */
+  int style = 1;              /* an index into kStyles: natural */
   bool autoMask = true;       /* (2.7.5) */
   float exposure = 1.0f;      /* (2.7.5) 0.05..20 */
   float colorStrength = 1.0f; /* (2.7.5) 0..1 */
@@ -302,7 +305,7 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "local_tone") s.tone = within(0.0f, 2.0f);
     else if (k == "local_structure") s.structure = within(0.0f, 2.0f);
     else if (k == "skin_structure") s.skin = std::atof(v.c_str()) < 0.0 ? -1.0f : within(0.0f, 2.0f);
-    else if (k == "style") s.style = v == "natural" ? 1 : v == "cinematic" ? 2 : 0;
+    else if (k == "style" && styleNamed(v) >= 0) s.style = styleNamed(v);   /* (3.1.2) an unknown word changes nothing, as in the plugin */
     else if (k == "auto_mask") s.autoMask = yes;
     else if (k == "exposure") s.exposure = within(0.05f, 20.0f);
     else if (k == "color_strength") s.colorStrength = unit();
