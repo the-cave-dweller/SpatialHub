@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.8 · El icono nuevo aparece sin cerrar la sesión
+
+- **La barra de tareas y el menú cambian de icono al momento.** Con los archivos ya cambiados, Plasma seguía enseñando la esfera vieja que tenía en memoria hasta reiniciar la sesión. Ahora, cuando el servicio cambia un icono o una entrada del menú, y al terminar `install.sh`, se manda la señal de KDE para recargar iconos (`org.kde.KIconLoader.iconChanged`): los programas de KDE abiertos sueltan los que tenían y los vuelven a cargar. Fuera de KDE nadie la escucha y no pasa nada.
+
 ## Versión 3.2.6 · El icono nuevo también en el menú y la barra de tareas
 
 - **El menú de aplicaciones y la barra de tareas seguían con la esfera vieja.** Rodolfo: «menu y panel tienen iconos viejos». Una instalación desde el código de antes dejó sus propias copias de las entradas del menú en `~/.local/share/applications` (`odysseyvk.desktop` y `odysseyvk-play.desktop`), que tapan a las del sistema, con `Icon=odysseyvk`; y ese nombre se resolvía con los PNG viejos que la misma instalación dejó en `~/.local/share/icons`. El servicio ya reescribía las órdenes viejas de esas entradas (2.6.29); ahora también cambia `Icon=odysseyvk` por `Icon=spatialhub`, y la entrada de inicio automático usa `spatialhub`. Rodolfo: «que se reemplacen también para los user». Los PNG viejos de `~/.local/share/icons/hicolor/*/apps/` (`odysseyvk.png`, y `spatialhub.png` si lo hay) se reemplazan por el icono instalado de su mismo tamaño, así que el nombre viejo también enseña el cubo. Se dejan como están los enlaces (los que hace `install.sh` ahora) y una instalación en esa misma carpeta. No se borra nada.
