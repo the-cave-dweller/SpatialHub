@@ -3,6 +3,7 @@
 // neural-forge-cli and Neural Forge's two settings files. NEURAL_SECTION_RENDER=/path.png also writes the column.
 #include "glutil.h"
 #include "idioma.h"
+#include "efectos.h"
 #include "integraciones.h"
 #include "neural_fovea.h"
 
@@ -96,7 +97,7 @@ int main() {
   check(has("efx:donde:") && has("efx:pagina") && !has("efx:nf:donde:") && !has("efx:nf:placement:") && !has("efx:nf:compare_mode:"),
         "the shader effects' tab has nothing of the neural rendering");
   check(apply("efx:tab", 1, 0, true) && row("efx:tab").elegido == 1 && st.subPage == 1, "the neural rendering tab");
-  check(!has("efx:donde:") && !has("efx:pagina") && !has("efx:puestos") && has("efx:nf:donde:") && has("efx:nf:placement:"),
+  check(!has("efx:donde:") && !has("efx:pagina") && !has("efx:puestos") && has("efx:nf:donde:") && has("efx:nf:enabled:"),
         "and it has nothing of the shader effects");
   check(header().nota == std::string("Neural Forge · ") + idioma::tr("Antes de DLSS"), "its header says who renders and where: " + header().nota);
   check(apply("efx:tab_step", 1, 0, true) && row("efx:tab").elegido == 0 && apply("efx:tab_step", -1, 0, true) && row("efx:tab").elegido == 1,
@@ -107,15 +108,20 @@ int main() {
     const auto at = [&](const std::string &id) { return (int)(std::find(ids.begin(), ids.end(), id) - ids.begin()); };
     check(has("plegar:efx-nf-more") && row("plegar:efx-nf-more").plegable && !row("plegar:efx-nf-more").valor && at("plegar:efx-nf-more") == (int)ids.size() - 1,
           "«Más» is the last row, folded");
-    for (const char *id : {"efx:nf:donde:", "efx:nf:enabled:", "efx:nf:placement:", "integ:perfil_neural:", "efx:nf:strength:", "efx:nf:intensity:",
+    // (3.2) «Dónde actúa» is set once: under «Más» too, and «Modelo cada» is gone
+    for (const char *id : {"efx:nf:donde:", "efx:nf:enabled:", "integ:perfil_neural:", "efx:nf:strength:", "efx:nf:intensity:",
                            "efx:nf:style:", "efx:nf:passes:"})
       check(has(id) && at(id) < at("plegar:efx-nf-more"), std::string("in sight: ") + id);
     for (const char *id : {"efx:nf:network:", "efx:nf:local_tone:", "efx:nf:local_structure:", "efx:nf:sharpen_cas:", "efx:nf:clarity_strength:",
-                           "efx:nf:scale:", "efx:nf:model_interval:", "plegar:efx-nf-masks", "efx:nf:line:"})
-      check(!has(id), std::string("under «Más»: ") + id);
+                           "efx:nf:scale:", "efx:nf:placement:", "plegar:efx-nf-masks", "efx:nf:line:", "efx:nf:model_interval:"})
+      check(!has(id), std::string("under «Más» (or gone): ") + id);
     check(apply("plegar:efx-nf-more", 0, 0, true) && row("plegar:efx-nf-more").valor && has("efx:nf:network:") && has("plegar:efx-nf-masks") &&
               at("plegar:efx-nf-more") < at("efx:nf:network:") && at("efx:nf:passes:") < at("plegar:efx-nf-more"),
           "unfolded, they come after it; it stays open for the rest of this test");
+    // (3.2) «Diagnóstico», the last fold under «Más»: «Ahora» and the preview's line; open for the rest of this test too
+    check(!has("efx:nf:model_interval:") && has("plegar:efx-nf-diag") && !has("efx:nf:line:") && apply("plegar:efx-nf-diag", 0, 0, true) &&
+              has("efx:nf:line:") && at("plegar:efx-nf-diag") < at("efx:nf:line:"),
+          "no «Modelo cada»; «Diagnóstico» folded at the foot of «Más», with the preview's line in it");
   }
   check(!has("efx:nf:auto_mask:") && row("plegar:efx-nf-masks").plegable && apply("plegar:efx-nf-masks", 0, 0, true) && has("efx:nf:auto_mask:"),
         "the masks' seven switches come folded");
@@ -127,7 +133,7 @@ int main() {
   check(nowRow().nota == actsIn("Antes de DLSS") && row("efx:nf:placement:").nota.empty(), "a game runs, where it was chosen: " + nowRow().nota);
   for (const char *id : {"efx:nf:donde:", "efx:nf:enabled:", "efx:nf:placement:", "efx:nf:network:", "efx:nf:strength:", "efx:nf:intensity:",
                          "efx:nf:local_tone:", "efx:nf:local_structure:", "efx:nf:style:", "efx:nf:scale:", "efx:nf:passes:",
-                         "efx:nf:model_interval:", "efx:nf:auto_mask:", "efx:nf:mask_sky:", "efx:nf:mask_dark:", "efx:nf:mask_motion:",
+                         "efx:nf:auto_mask:", "efx:nf:mask_sky:", "efx:nf:mask_dark:", "efx:nf:mask_motion:",
                          "efx:nf:hud_detect:", "efx:nf:ghost_guard:", "efx:nf:hold_frame:", "efx:nf:sharpen_cas:", "efx:nf:clarity_strength:"})
     check(has(id), std::string("row: ") + id);
   // (2.7.0) Rodolfo: «no veo ninguna opción que no sea Neural Forge, no veo nuestro modelo». SpatialHub's own renderer is always
@@ -478,18 +484,21 @@ int main() {
       check(!said("Vista previa:") && !said("pase de prueba") && !said("sin red") && !said("hito 2") && !said(idioma::tr("Complemento de SpatialHub")),
             "ours is not called a preview or a test pass any more");
       check(nowRow().nota == idioma::tr("Ningún juego con el complemento abierto: lo que cambies se guarda para el siguiente."), "«Ahora»: no game of it is open: " + nowRow().nota);
-      check(has("efx:nf:own_resolution:") && has("efx:nf:own_passes:") && has("efx:nf:own_history:") && !has("efx:nf:own_pass2_scale:") && !has("efx:nf:own_pass3_scale:") &&
-                !has("efx:nf:own_pass2_intensity:") && !has("efx:nf:alternar:") && has("efx:nf:live_switch:"),
-            "the network's own rows: the resolution, the passes and the history; the other passes' only when there are other passes; no A/B without a game; the live switch where both are installed");
+      // (3.2) no «Historial» (always on), no «La red corre» (every frame) and no «Cambiar en vivo entre los dos»
+      check(has("efx:nf:own_resolution:") && has("efx:nf:own_passes:") && !has("efx:nf:own_history:") && !has("efx:nf:own_interval:") && !has("efx:nf:own_pass2_scale:") &&
+                !has("efx:nf:own_pass3_scale:") && !has("efx:nf:own_pass2_intensity:") && !has("efx:nf:alternar:") && !has("efx:nf:live_switch:"),
+            "the network's own rows: the resolution and the passes; the other passes' only when there are other passes; no A/B without a game; no history, interval or live switch");
       check(row("efx:nf:own_resolution:").opciones == std::vector<std::string>({idioma::tr("Completa"), idioma::tr("Calidad"), idioma::tr("Equilibrada"), idioma::tr("Rendimiento"),
                                                                                   idioma::tr("Ultra rendimiento")}) &&
                 row("efx:nf:own_resolution:").elegido == 0 && row("efx:nf:own_passes:").opciones.size() == 3 && row("efx:nf:own_passes:").rotulo == idioma::tr("Pases del modelo") &&
-                row("efx:nf:own_history:").tipo == Hud::ItemPanel::Interruptor && row("efx:nf:own_history:").valor,
+                neuralown::read("").history,
             "Neural Forge's names for the resolution and the passes, the history on");
       const auto info = [&](const std::string &title) {
         return std::any_of(st.items.begin(), st.items.end(), [&](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == title; });
       };
-      check(info(idioma::tr("Se mide con el juego abierto")) && !info(idioma::tr("Todo el retoque en la tarjeta")), "COSTE without a game: «Se mide con el juego abierto»");
+      check(!info(idioma::tr("Se mide con el juego abierto")) && !info(idioma::tr("Todo el retoque en la tarjeta")) && !info(idioma::tr("El modelo es de NVIDIA")) &&
+                !info(idioma::tr("Bajo tu responsabilidad")) && !has("plegar:efx-models"),
+            "(3.2) without a game no cost line, and no NVIDIA notices or MODELOS list");
       for (const std::string &tag : row("efx:nf:own_resolution:").ayudas) check(tag.empty(), "and no estimate without a measure");
     }
     check(row("efx:nf:own_preset:").opciones.size() == 5 && row("efx:nf:own_preset:").elegido == -1 && row("efx:nf:own_style:").opciones.size() == 3,
@@ -512,11 +521,11 @@ int main() {
                 row("efx:nf:own_local_tone:").fracDefecto == 0.5f,
             "the local tone and structure, with Neural Forge's names and help, at Overdrive's values");
       const auto rowAt = [&](const std::string &id) { return std::find(ids.begin(), ids.end(), id) - ids.begin(); };
-      // (3.1.2) the intensity and the style in sight; the local tone and structure, then the grade, first under «Más»
+      // (3.1.2) the intensity and the style in sight; the local tone and structure under «Más». (3.2) The grade in sight, last before «Más»
       check(rowAt("efx:nf:own_intensity:") + 1 == rowAt("efx:nf:own_style:") && rowAt("plegar:efx-nf-more") < rowAt("efx:nf:own_local_tone:") &&
-                rowAt("efx:nf:own_local_tone:") + 1 == rowAt("efx:nf:own_local_structure:") && rowAt("efx:nf:own_local_structure:") + 1 == rowAt("plegar:efx-own-grade") &&
+                rowAt("efx:nf:own_local_tone:") + 1 == rowAt("efx:nf:own_local_structure:") && rowAt("plegar:efx-own-grade") + 1 == rowAt("plegar:efx-nf-more") &&
                 rowAt("efx:nf:own_style:") < rowAt("plegar:efx-nf-more"),
-            "the intensity, then the style in sight; the tone, structure and grade first under «Más»");
+            "the intensity, then the style in sight; the grade fold right above «Más»; the tone and structure under it");
       check(row("efx:nf:own_preset:").elegido == -1, "the intensity moved on its own: no preset is marked");
       check(!apply("efx:nf:own_local_tone:", 0, 0.3f, false) && std::fabs(neuralown::read("").tone - 1.25f) < 1e-4f, "a slider waits for the release");
       check(apply("efx:nf:own_local_tone:", 0, 0.3f, true) && std::fabs(neuralown::read("").tone - 0.6f) < 1e-4f && neuralown::read("").preset == 3 &&
@@ -538,8 +547,8 @@ int main() {
             "TONO Y COLOR comes folded, none of the five moved");
       check(apply("plegar:efx-own-grade", 0, 0, true) && row("plegar:efx-own-grade").valor && has("efx:nf:own_grade_shadows:") && has("efx:nf:own_grade_contrast:") &&
                 has("efx:nf:own_grade_saturation:") && has("efx:nf:own_grade_warmth:") && rowAt("efx:nf:own_grade_warmth:") + 1 == rowAt("efx:nf:own_color_strength:") &&
-                rowAt("efx:nf:own_color_strength:") < rowAt("efx:nf:own_resolution:"),
-            "opened, its four grade sliders and the model's colour after them, before COSTE");
+                rowAt("efx:nf:own_color_strength:") + 1 == rowAt("plegar:efx-nf-more"),
+            "opened, its four grade sliders and the model's colour after them, right before «Más»");
       check(row("efx:nf:own_color_strength:").rotulo == idioma::tr("Color del modelo") && row("efx:nf:own_color_strength:").tipo == Hud::ItemPanel::Deslizador &&
                 row("efx:nf:own_color_strength:").ayuda == idioma::tr("Cuánto del color que pone el modelo llega a la imagen. En 0 queda el color del juego y solo cambia la luz.") &&
                 row("efx:nf:own_color_strength:").frac == 1.0f && row("efx:nf:own_color_strength:").fracDefecto == 1.0f && row("efx:nf:own_color_strength:").valorTexto == "1",
@@ -718,6 +727,23 @@ int main() {
             "named in the interface's language, said to come with the plugin, without a cross");
       check(header("Perfiles del complemento") && header("Perfiles del complemento")->nota == "2" && header("Tus perfiles")->nota == "1",
             "each list counts its rows");
+      // (3.2) Rodolfo: «que los perfiles descargados no originales estén ocultos en un dropdown»: a file in the plugin's folder that is not one
+      // of SpatialHub's own looks goes under «Perfiles descargados (N)», folded
+      {
+        std::ofstream(plugin + "/profiles/De la comunidad.conf", std::ios::binary) << "preset = light\n";
+        fill();
+        const std::string community = "efx:nf:perfil||builtin|De la comunidad";
+        check(has("plegar:efx-nf-downloaded") && !has(community) && header("Perfiles del complemento")->nota == "2" &&
+                  row("plegar:efx-nf-downloaded").rotulo == idioma::trf("Perfiles descargados ({})", {"1"}) && row("plegar:efx-nf-downloaded").plegable &&
+                  !row("plegar:efx-nf-downloaded").valor && rowAt(shipped) < rowAt("plegar:efx-nf-downloaded"),
+              "a downloaded look is folded apart, after SpatialHub's own");
+        check(apply("plegar:efx-nf-downloaded", 0, 0, true) && has(community) && row(community).nested && row(community).nota == idioma::tr("Descargado") &&
+                  apply("plegar:efx-nf-downloaded", 0, 0, true) && !has(community),
+              "opened, it is there to load; folded again");
+        check(::unlink((plugin + "/profiles/De la comunidad.conf").c_str()) == 0, "that one out");
+        fill();
+        check(!has("plegar:efx-nf-downloaded"), "with none, no fold");
+      }
       // a built-in loads, as any other
       check(apply(fiel, 0, 0, true) && error == idioma::trf("perfil «{}» puesto", {idioma::tr("Fiel")}), "the plugin's «Fiel» loaded: " + error);
       check(neuralown::read("").enabled && neuralown::read("").preset == 2 && std::fabs(neuralown::read("").tone - 0.85f) < 1e-4f && neuralown::read("").style == 1 &&
@@ -794,9 +820,16 @@ int main() {
       check(has("plegar:efx-fovea") && (int)(std::find(ids.begin(), ids.end(), "plegar:efx-fovea") - ids.begin()) >
                                          (int)(std::find(ids.begin(), ids.end(), "plegar:efx-nf-more") - ids.begin()),
             "on: its details' fold under «Más»");
+      // (3.2) Rodolfo: «hay un dropdown también llamado "Detalle donde miras", no sirve». It is named for what it holds, nested in «Más», with
+      // its choices as drop-downs and without the zones' tint
+      check(row("plegar:efx-fovea").rotulo == idioma::tr("Ajustes del detalle donde miras") && row("plegar:efx-fovea").nested && row("plegar:efx-fovea").nota.empty(),
+            "«Ajustes del detalle donde miras», nested under «Más»");
       if (!has("efx:nf:fov_faces:")) apply("plegar:efx-fovea", 0, 0, true);
       // (3.1.2) never touched: «Movimiento y caras» (the area follows the motion, faces on), on any monitor
       check(row("efx:nf:fov_on:").valor && has("efx:nf:fov_faces:") && row("efx:nf:fov_faces:").valor, "«Caras con detalle» is there, on by default");
+      check(row("efx:nf:fov_faces:").nested && row("efx:nf:fov_size:").tipo == Hud::ItemPanel::Desplegable &&
+                (has("efx:nf:fov_follow3:") ? row("efx:nf:fov_follow3:") : row("efx:nf:fov_follow2:")).tipo == Hud::ItemPanel::Desplegable && !has("efx:nf:fov_overlay:"),
+            "its rows nested, «Sigue» and «Ahorro» as drop-downs, no «Ver las zonas»");
       {
         const Hud::ItemPanel &chosen = has("efx:nf:fov_follow3:") ? row("efx:nf:fov_follow3:") : row("efx:nf:fov_follow2:");
         check(!chosen.opciones.empty() && chosen.opciones[(size_t)chosen.elegido] == std::string(idioma::tr("Movimiento y caras")), "the follow option starts on «Movimiento y caras»");
@@ -1339,8 +1372,8 @@ int main() {
     check(apply("efx:nf:own_pass_page2:", 0, 0, true), "its page");
     check(row("efx:nf:own_pass2_scale:").ayudas[0] == "≈ " + ms("8", "0"), "its page says what the whole picture would take: " + row("efx:nf:own_pass2_scale:").ayudas[0]);
     check(apply("efx:nf:own_pass_page0:", 0, 0, true), "back from it");
-    // the history, and a profile that carries all of it
-    check(apply("efx:nf:own_history:", 0, 0, true) && !neuralown::read("").history && !row("efx:nf:own_history:").valor, "the history off");
+    // a profile that carries all of it. (3.2) The history is always on: no row turns it off
+    check(!has("efx:nf:own_history:") && neuralown::read("").history, "no history row, and the history on");
     check(apply("integ:perfil_neural:", 0, 0, true) && prefs::editandoTexto(), "the field for a profile");
     {
       std::string said;
@@ -1348,10 +1381,10 @@ int main() {
       prefs::teclaTexto("Return", "", {}, &said);
       fill();
     }
-    check(apply("efx:nf:own_passes:", 0, 0, true) && apply("efx:nf:own_history:", 0, 0, true) && apply("efx:nf:own_resolution:", 2, 0, true) &&
+    check(apply("efx:nf:own_passes:", 0, 0, true) && apply("efx:nf:own_resolution:", 2, 0, true) &&
               neuralown::read("").passes == 1 && neuralown::read("").history && neuralown::read("").modelResolution < 0.6f,
           "changed since");
-    check(apply("efx:nf:perfil||default|Dos pases", 0, 0, true) && neuralown::read("").passes == 2 && !neuralown::read("").history && neuralown::read("").enabled &&
+    check(apply("efx:nf:perfil||default|Dos pases", 0, 0, true) && neuralown::read("").passes == 2 && neuralown::read("").history && neuralown::read("").enabled &&
               std::fabs(neuralown::read("").pass2Scale - 0.5f) < 1e-4f && neuralown::read("").modelResolution == 1.0f,
           "a profile brings back the passes, their resolutions and the history: " + error);
     check(neuralprofiles::remove(neuralprofiles::kOurs, "default", "Dos pases"), "that profile out");
@@ -1383,10 +1416,8 @@ int main() {
     check(row("efx:nf:donde:").elegido == 1 && row("efx:nf:donde:").nota.empty() && !noteBelow(idioma::tr("Este juego se abrió sin Neural Forge")) &&
               !noteBelow(idioma::tr("Este juego se abrió sin el complemento de SpatialHub")),
           "«Dónde corre» says SpatialHub acts, and nothing says the choice waits for the next opening");
-    check(row("efx:nf:live_switch:").tipo == Hud::ItemPanel::Interruptor && row("efx:nf:live_switch:").valor, "«Cambiar en vivo entre los dos» is on by default");
-    check(apply("efx:nf:live_switch:", 0, 0, true) && !row("efx:nf:live_switch:").valor &&
-              nfctl::fileText(std::string(std::getenv("XDG_CONFIG_HOME")) + "/spatialhub/serve.conf").find("neural_live_switch = no") != std::string::npos &&
-              apply("efx:nf:live_switch:", 0, 0, true) && row("efx:nf:live_switch:").valor, "its switch is serve.conf's neural_live_switch, which the launcher reads");
+    // (3.2) «Cambiar en vivo entre los dos» is no longer offered: what was chosen stays
+    check(!has("efx:nf:live_switch:"), "no live switch row");
     std::ofstream(std::getenv("NFCTL_FIXTURE"), std::ios::trunc).close();
 
     // to Neural Forge: on a thread of its own, «Cambiando…» meanwhile, then a notice. The plugin says at once that it holds nothing
@@ -1725,13 +1756,13 @@ int main() {
           "its own section, starting on half the picture");
     check(neuralown::read("730390").style == 2 && neuralown::read("730390").enabled && !neuralown::read("").enabled && neuralown::read("").preset == 3,
           "the in-game sections are as they were");
-    check(has("efx:nf:nv_preset:viewer") && has("efx:nf:nv_resolution:viewer") && has("efx:nf:nv_history:viewer") && has("efx:nf:nv_far:viewer") &&
+    check(has("efx:nf:nv_preset:viewer") && has("efx:nf:nv_resolution:viewer") && !has("efx:nf:nv_history:viewer") && !has("efx:nf:nv_interval:viewer") && has("efx:nf:nv_far:viewer") &&
               !has("efx:nf:nv_enabled:viewer") && !has("efx:nf:own_preset:") && !has("efx:nf:placement:"),
           "the viewer's own rows, and none of the in-game ones");
     check(apply("efx:nf:nv_resolution:viewer", 4, 0, true) && std::fabs(neuralviewer::read("viewer").modelResolution - 0.333f) < 1e-6f, "its resolution");
     check(apply("efx:nf:nv_preset:viewer", 4, 0, true) && neuralviewer::read("viewer").preset == 4 && neuralown::read("").preset == 3,
           "its strength, not the games' in-game one");
-    check(apply("efx:nf:nv_history:viewer", 0, 0, true) && neuralviewer::read("viewer").history == 0, "its history");
+    check(neuralviewer::read("viewer").history >= 1, "(3.2) its history always on");
     // «Ahora», from the module's own status file
     const std::string state = std::getenv("SPATIALHUB_NEURAL_STATE");
     ::mkdir(state.c_str(), 0700);
@@ -1987,232 +2018,76 @@ esac
       return (int)(it - r.opciones.begin());
     };
 
-    // ---- the in-game page of SpatialHub's renderer
+    // ---- the in-game page of SpatialHub's renderer. (3.2) Rodolfo: «que no sea confuso el menú de reconstruction»: no MODELOS list, no
+    // NVIDIA notices, no tags beside the models; the list of models is read once on the neural tab, so the «Modelo» row greys what the
+    // plugin refuses, and a chosen model that cannot be used says so in one line
     check(neuralown::writeWhole("[default]\nenabled = 1\n"), "ours on for every game");
     apply("efx:abrir:*", 0, 0, true);
     apply("efx:tab", 1, 0, true);
     fill();
-    check(has("plegar:efx-models") && row("plegar:efx-models").plegable && !row("plegar:efx-models").valor, "MODELOS is a folded section of the in-game page");
-    check(!has("efx:nf:model_import:" + home + "/Descargas/lora.safetensors"), "and its rows are not there while it is folded");
+    const auto info = [&](const std::string &title) {
+      return std::any_of(st.items.begin(), st.items.end(), [&](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == title; });
+    };
+    const auto note = [&](const std::string &text) {
+      return std::any_of(st.items.begin(), st.items.end(), [&](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Nota && r.rotulo == text; });
+    };
+    check(!has("plegar:efx-models") && !info(idioma::tr("El modelo es de NVIDIA")) && !info(idioma::tr("Bajo tu responsabilidad")) &&
+              !std::any_of(ids.begin(), ids.end(), [](const std::string &id) { return id.rfind("efx:nf:model_", 0) == 0; }),
+          "no MODELOS list, no import, download or delete rows, no NVIDIA notices, «Más» open or not");
+    check(row("efx:nf:own_model:").rotulo == idioma::tr("Modelo por defecto") && row("efx:nf:own_model:").elegido == optionIndex("efx:nf:own_model:", "neural-re-detailer") &&
+              note(idioma::tr("Modelo no instalado · elige otro")),
+          "«Modelo por defecto» (3.1.2): the factory Re-Detailer chosen; not installed yet, one line says so");
+    settle(false);
+    const std::string once = logged();
+    check(once.find("list\n") == 0 && neuralmodels::state().loaded, "on the neural tab the list was read (and the curated index, for the models' names): " + once);
     for (int i = 0; i < 5; i++) prefs::neuralModelsTick(true, nullptr);
     usleep(50000);
-    check(logged().empty() && neuralmodels::state().listing.pid <= 0 && !neuralmodels::busy(), "folded: no process was started: " + logged());
-    check(row("efx:nf:own_model:").opciones == std::vector<std::string>({idioma::tr("Oficial"), "neural-re-detailer"}) && row("efx:nf:own_model:").elegido == 1 &&
-              row("efx:nf:own_model:").rotulo == idioma::tr("Modelo por defecto"),
-          "«Modelo por defecto» (3.1.2): «Oficial» and the factory Re-Detailer (chosen, not installed yet) before any model is on disk");
-
-    check(apply("plegar:efx-models", 0, 0, true) && row("plegar:efx-models").valor, "unfolded");
-    settle(true);
-    check(logged() == "list\nindex\n", "opened: the list and the curated list were read once: " + logged());
-    check(row("plegar:efx-models").nota == "3", "the header counts the models: " + row("plegar:efx-models").nota);
-    check(has("efx:nf:model_remove:alpha") && has("efx:nf:model_remove:broken") && !has("efx:nf:model_remove:official"),
-          "a delete button on each model of the user's, none on the official one that is not the plugin's");
-    check(row("efx:nf:model_remove:alpha").nota == "6 MB" && row("efx:nf:model_remove:alpha").ayuda.find("CC-BY-4.0") != std::string::npos &&
-              row("efx:nf:model_remove:alpha").ayuda.find("single-frame") != std::string::npos && row("efx:nf:model_remove:broken").nota.find("1000") == std::string::npos &&
-              row("efx:nf:model_remove:broken").ayuda.find("no model.conf") != std::string::npos,
-          "size, licence, training and the refusal are in the rows");
-    const std::string lora = home + "/Descargas/lora.safetensors", folder = home + "/Descargas/ext";
-    check(has("efx:nf:model_import:" + lora) && has("efx:nf:model_import:" + folder) && !has("efx:nf:model_import:" + home + "/Descargas/old.dll") &&
-              !has("efx:nf:model_import:" + home + "/Descargas/notes.txt"),
-          "one import button per file or folder that can be imported");
-    check(std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == "old.dll" && r.ayuda.find("(.safetensors)") != std::string::npos; }),
-          "and the .dll says it cannot be read");
-    check(has("efx:nf:model_download:free-lora") && !has("efx:nf:model_download:full-tune") && has("efx:nf:model_link:full-tune") && !has("efx:nf:model_link:free-lora"),
-          "the list: «Descargar» for what may be fetched, only the page's link for what holds NVIDIA's weights");
-    check(std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.rotulo == "Full tune" && r.nota == idioma::tr("lleva pesos de NVIDIA: no se descarga desde aquí"); }),
-          "and says why it is not downloaded");
-    paint("-models-column", true, 0.0f);
-    paint("-models-hub", false, 0.0f);
-    {
-      // the long page's lower half, in the column, scrolled to the models
-      const auto at = std::find(ids.begin(), ids.end(), "plegar:efx-models");
-      check(at != ids.end(), "the section is in the page");
-      paint("-models-column-low", true, 2200.0f);
-    }
-
-    // import: one job, the rows say so, the end is the notice
-    check(apply("efx:nf:model_import:" + lora, 0, 0, true) && error == idioma::tr("Importando…"), "importing: " + error);
-    check(neuralmodels::busy() && !apply("efx:nf:model_import:" + folder, 0, 0, true) && error == idioma::tr("Ya hay un modelo en marcha: espera un momento"), "one job at a time: " + error);
-    std::string notice = settle(false);
-    check(notice == idioma::trf("modelo «{}» importado", {"lora"}) && logged().find("import " + lora + "\n") != std::string::npos, "the import ran and told its end: " + notice + " / " + logged());
-    check(apply("efx:nf:model_import:" + home + "/Descargas/old.dll", 0, 0, true) && (notice = settle(false)) == idioma::trf("no se pudo: {}", {"a .dll is not read"}),
-          "a refusal is shown as the plugin says it: " + notice);
-    // download and the page's link
-    check(apply("efx:nf:model_download:free-lora", 0, 0, true) && settle(false) == idioma::trf("modelo «{}» descargado", {"free-lora"}) && logged().find("download free-lora\n") != std::string::npos,
-          "download of an entry that may be fetched");
-    // (2.7.7) a third party's model derived from NVIDIA's weights: its notice and its author's terms are under the row from the start,
-    // and one click («Acepto: descargar») fetches it with --accept
-    {
-      check(has("efx:nf:model_download:re-detailer") && row("efx:nf:model_download:re-detailer").nota == "bambushu · 292 MB" &&
-                row("efx:nf:model_download:re-detailer").valorTexto == idioma::tr("Acepto: descargar") && row("efx:nf:model_download:re-detailer").valor,
-            "the notice entry says that pressing it accepts, with its size: " + row("efx:nf:model_download:re-detailer").nota);
-      const bool shown = std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) {
-        return r.tipo == Hud::ItemPanel::Linea && r.valorTexto.find("huggingface.co") != std::string::npos;
-      });
-      const bool terms = std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) {
-        return r.tipo == Hud::ItemPanel::Linea && r.valorTexto.find("redistribute") != std::string::npos;
-      });
-      check(shown && terms, "the notice and the author's terms are under the row before any click");
-      paint("-models-notice-column", true, 2200.0f);
-      paint("-models-notice-hub", false, 0.0f);
-      check(apply("efx:nf:model_download:re-detailer", 0, 0, true) && error == idioma::tr("Descargando…"), "one click starts it: " + error);
-      fill();
-      check(row("efx:nf:model_download:re-detailer").valorTexto == idioma::tr("Descargando…") && !row("efx:nf:model_download:re-detailer").valor,
-            "while it runs the row says so and cannot be pressed again");
-      check(settle(false) == idioma::trf("modelo «{}» descargado", {"re-detailer"}) && logged().find("download re-detailer --accept\n") != std::string::npos,
-            "it was fetched with --accept: " + logged());
-      // installed: the row says so and does not fetch it again; removed, it can be downloaded again
-      neuralmodels::Model m;
-      m.name = "neural-re-detailer";
-      neuralmodels::state().models.push_back(m);
-      fill();
-      const std::string before = logged();
-      check(row("efx:nf:model_download:re-detailer").valorTexto == idioma::tr("Instalado") && !row("efx:nf:model_download:re-detailer").valor &&
-                !std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Linea && r.valorTexto.find("huggingface.co") != std::string::npos; }),
-            "installed: «Instalado», no notice");
-      check(!apply("efx:nf:model_download:re-detailer", 0, 0, true) && logged() == before && error == idioma::tr("Ya está instalado: elígelo en «Modelo»"),
-            "and a click does not fetch it again: " + error);
-      neuralmodels::state().models.pop_back();
-      fill();
-      check(row("efx:nf:model_download:re-detailer").valor && apply("efx:nf:model_download:re-detailer", 0, 0, true) && settle(false) == idioma::trf("modelo «{}» descargado", {"re-detailer"}) &&
-                logged().size() > before.size(),
-            "removed, it downloads again in one click");
-    }
-    // removal: two clicks
-    const std::string before = logged();
-    check(apply("efx:nf:model_remove:alpha", 0, 0, true) && error == idioma::trf("¿Borrar el modelo «{}»? Pica otra vez", {"alpha"}) && logged() == before &&
-              row("efx:nf:model_remove:alpha").valorTexto == idioma::tr("¿Seguro? Pica otra vez"),
-          "the first click only asks: " + error);
-    check(apply("efx:nf:model_remove:broken", 0, 0, true) && logged() == before, "another model's first click asks again, it does not delete the first");
-    check(apply("efx:nf:model_remove:alpha", 0, 0, true) && apply("efx:nf:model_remove:alpha", 0, 0, true), "two clicks on the same one");
-    notice = settle(false);
-    check(notice == idioma::trf("modelo «{}» borrado", {"alpha"}) && logged().find("remove alpha\n") != std::string::npos && logged().find("remove broken") == std::string::npos,
-          "the second one deletes it: " + notice);
-    // the official extraction when it is the plugin's own: a stronger question and --yes
-    {
-      neuralmodels::state().models[0].removable = true;
-      fill();
-      check(has("efx:nf:model_remove:official") && apply("efx:nf:model_remove:official", 0, 0, true) &&
-                error == idioma::tr("¿Borrar la extracción oficial? La red no tendrá modelo hasta extraerlo otra vez. Pica otra vez") && logged().find("remove official") == std::string::npos,
-            "the official extraction asks harder: " + error);
-      check(apply("efx:nf:model_remove:official", 0, 0, true), "and on the second click");
-      settle(false);
-      check(logged().find("remove official --yes\n") != std::string::npos, "it is removed with --yes");
-      neuralmodels::state().dirty = true;
-      settle(true);
-    }
-
-    // the choice: «Oficial», what the program lists and a grey one with its refusal
+    check(logged() == once && neuralmodels::state().listing.pid <= 0, "and not again: " + logged());
     {
       const int alpha = optionIndex("efx:nf:own_model:", "alpha"), broken = optionIndex("efx:nf:own_model:", "broken");
-      check(row("efx:nf:own_model:").estadosOpc[(size_t)broken] == 2 && row("efx:nf:own_model:").ayudas[(size_t)broken].find("no model.conf") != std::string::npos &&
-                row("efx:nf:own_model:").estadosOpc[(size_t)alpha] == 0 && row("efx:nf:own_model:").elegido == optionIndex("efx:nf:own_model:", "neural-re-detailer"),
-            "«Modelo»: the factory Re-Detailer chosen (3.1.2), the model the plugin refuses in grey with why");
-      check(apply("efx:nf:own_model:", alpha, 0, true) && neuralown::read("").model == "alpha" && row("efx:nf:own_model:").elegido == alpha, "the model written to the default section: " + error);
+      for (const std::string &tag : row("efx:nf:own_model:").ayudas) check(tag.empty(), "no notes beside the models");
+      check(row("efx:nf:own_model:").estadosOpc[(size_t)broken] == 2 && row("efx:nf:own_model:").estadosOpc[(size_t)alpha] == 0,
+            "«Modelo»: the model the plugin refuses in grey");
+      check(apply("efx:nf:own_model:", alpha, 0, true) && neuralown::read("").model == "alpha" && row("efx:nf:own_model:").elegido == alpha &&
+                !note(idioma::tr("Modelo no instalado · elige otro")),
+            "the model written to the default section, and no line: " + error);
       check(!apply("efx:nf:own_model:", broken, 0, true) && neuralown::read("").model == "alpha" && error.find("no model.conf") != std::string::npos, "one the plugin refuses is not chosen: " + error);
-      // a game's own page writes the game's section only
       check(apply("efx:abrir:730390", 0, 0, true) && apply("efx:nf:own_model:730390", alpha, 0, true) && neuralown::read("730390").model == "alpha" && neuralown::read("730390").own,
             "a game's page");
       check(apply("efx:nf:own_model:730390", 0, 0, true) && neuralown::read("730390").model == "official" && neuralown::read("").model == "alpha", "the game's own, the default untouched");
       apply("efx:abrir:*", 0, 0, true);
-      // (2.7.11) «Comparar con»: «Original» and the other installed models, and the sides swapped. (3.0.32) Models only, by their names
+      // (2.7.11) «Comparar con», in «Diagnóstico» (3.2): «Original» and the other installed models, and the sides swapped
+      if (!row("plegar:efx-nf-more").valor) apply("plegar:efx-nf-more", 0, 0, true);
+      if (!row("plegar:efx-nf-diag").valor) apply("plegar:efx-nf-diag", 0, 0, true);
       check(has("efx:nf:own_compare_with:") && has("efx:nf:own_compare_swap:") && row("efx:nf:own_compare_with:").opciones[0] == idioma::tr("Original") &&
-                row("efx:nf:own_compare_with:").elegido == 0 && !row("efx:nf:own_compare_swap:").valor,
-            "COMPARAR: «Original» by default, the sides as they were");
-      check(std::find(row("efx:nf:own_compare_with:").opciones.begin(), row("efx:nf:own_compare_with:").opciones.end(), "alpha") == row("efx:nf:own_compare_with:").opciones.end(),
-            "the page's own model is not offered against itself");
+                row("efx:nf:own_compare_with:").elegido == 0 && !row("efx:nf:own_compare_swap:").valor && row("efx:nf:own_compare_with:").nested,
+            "COMPARAR in «Diagnóstico»: «Original» by default, the sides as they were");
       const int official = optionIndex("efx:nf:own_compare_with:", idioma::tr("Oficial (DLSS)"));
-      check(official > 0 && apply("efx:nf:own_compare_with:", official, 0, true) && neuralown::read("").compareModel == "official" &&
-                row("efx:nf:own_compare_with:").elegido == official && row("efx:nf:own_compare_with:").ayudas[(size_t)official].empty(),
-            "a model on the line's other side, by its name and with no tag");
-      check(apply("efx:nf:own_compare_swap:", 0, 0, true) && neuralown::read("").compareSwap && row("efx:nf:own_compare_swap:").valor, "the sides swapped");
-      check(apply("efx:nf:own_compare_swap:", 0, 0, true) && !neuralown::read("").compareSwap, "and back");
-      // (3.0.32) Rodolfo: «debe solo ofrecer modelos en el selector, eso de "Intenso" y otras cosas no»: neither the user's looks nor the plugin's
-      check(neuralprofiles::save(neuralprofiles::kOurs, neuralprofiles::kEveryone, "Suave", {{"preset", "light"}, {"style", "natural"}, {"model", "official"}, {"model_resolution", "0.5"}}),
-            "a look of the user's");
-      fill();
-      {
-        const Hud::ItemPanel &cw = row("efx:nf:own_compare_with:");
-        std::vector<std::string> models = {idioma::tr("Original")};
-        for (const std::string &o : row("efx:nf:own_model:").opciones)
-          if (o != "alpha") models.push_back(o == idioma::tr("Oficial") ? idioma::tr("Oficial (DLSS)") : o);
-        std::string listed;
-        for (const std::string &o : cw.opciones) listed += o + " | ";
-        check(cw.opciones == models && std::find(cw.opciones.begin(), cw.opciones.end(), "Suave") == cw.opciones.end() &&
-                  std::find(cw.opciones.begin(), cw.opciones.end(), idioma::tr("Intenso")) == cw.opciones.end(),
-              "«Original» and the installed models but the page's own, nothing else: " + listed);
-      }
-      // a look 2.7.11 left on the other side: the page's look on both sides, and the old lines gone once something is chosen
-      {
-        std::string text;
-        neuralown::readFile(neuralown::configPath(), &text);
-        const size_t at = text.find("[default]\n");
-        check(at != std::string::npos, "the default section: " + text);
-        text.insert(at + 10, "compare_look = Suave\nvs.preset = light\nvs.style = natural\n");
-        check(neuralown::writeWhole(text), "an old look written by 2.7.11");
-        fill();
-        check(row("efx:nf:own_compare_with:").elegido == official && neuralown::read("").compareModel == "official", "the old look's model is still chosen");
-        check(apply("efx:nf:own_compare_with:", 0, 0, true) && neuralown::read("").compareModel.empty(), "and «Original» again");
-        neuralown::readFile(neuralown::configPath(), &text);
-        check(text.find("vs.") == std::string::npos && text.find("compare_look") == std::string::npos, "the old lines gone: " + text);
-      }
-      // the list open, as it is drawn
-      {
-        neuralown::Settings d = neuralown::read("");
-        d.compareModel = "official";
-        check(neuralown::write("", d), "a model on the other side for the drawing");
-        fill();
-        st.desplegado = (int)(std::find(ids.begin(), ids.end(), "efx:nf:own_compare_with:") - ids.begin());
-        for (float scroll : {500.0f, 800.0f, 1100.0f}) paint("-compare-open-column-" + std::to_string((int)scroll), true, scroll);
-        st.desplegado = -1;
-      }
-      {   /* the checks below carry a compare model in a look */
-        neuralown::Settings d = neuralown::read("");
-        d.compareModel = "alpha";
-        check(neuralown::write("", d), "a compare model for the look below");
-        fill();
-      }
-      // the edit cache
-      check(row("efx:nf:own_interval:").opciones.size() == 3 && row("efx:nf:own_interval:").elegido == 0 && neuralown::read("").modelInterval == 1, "«La red corre»: every frame by default");
-      check(apply("efx:nf:own_interval:", 1, 0, true) && neuralown::read("").modelInterval == 2 && row("efx:nf:own_interval:").elegido == 1, "one in two");
-      check(apply("efx:nf:own_interval:", 2, 0, true) && neuralown::read("").modelInterval == 3, "one in three");
-      check(!apply("efx:nf:own_interval:", 3, 0, true) && neuralown::read("").modelInterval == 3, "there is no fourth option");
-      // (2.7.5) short options with short tags (Rodolfo: «the menu has very long items»), the explanation in the row's help
-      check(row("efx:nf:own_interval:").opciones == std::vector<std::string>({idioma::tr("Cada cuadro"), idioma::tr("1 de 2"), idioma::tr("1 de 3")}) &&
-                row("efx:nf:own_interval:").ayudas.size() == 3 && row("efx:nf:own_interval:").ayudas[1] == idioma::tr("~1/2 de coste") &&
-                row("efx:nf:own_interval:").ayuda.find(idioma::tr("Cada cuántos cuadros pasa la red; en los de en medio, su retoque sigue al movimiento.")) == 0 &&
-                row("efx:nf:own_interval:").ayuda.find(idioma::tr("1 de 3: todavía")) == std::string::npos,
-            "«La red corre»: three short options, short tags, one short line of help");
-      // (2.7.7) the long explanation, folded under the row and shown only when asked for (it covered the picture as a hover)
-      check(has("plegar:efx-interval-help") && !row("plegar:efx-interval-help").valor &&
-                !std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.nota.find("1 de 3: todavía") != std::string::npos; }),
-            "«Qué hace cada una» is folded");
-      check(apply("plegar:efx-interval-help", 0, 0, true) &&
-                std::any_of(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.nested && r.nota.find(idioma::tr("Cada cuadro: la red pasa por todos los cuadros")) == 0; }),
-            "unfolded, the explanation is a row of the page");
-      apply("plegar:efx-interval-help", 0, 0, true);
-      st.desplegado = (int)(std::find(ids.begin(), ids.end(), "efx:nf:own_interval:") - ids.begin());
-      for (float scroll : {500.0f, 800.0f, 1100.0f}) paint("-interval-open-column-" + std::to_string((int)scroll), true, scroll);
-      for (float scroll : {0.0f, 400.0f, 800.0f}) paint("-interval-open-hub-" + std::to_string((int)scroll), false, scroll);
-      st.desplegado = -1;
-      // and a profile carries the model and the interval
+      check(official > 0 && apply("efx:nf:own_compare_with:", official, 0, true) && neuralown::read("").compareModel == "official", "a model on the line's other side");
+      check(apply("efx:nf:own_compare_swap:", 0, 0, true) && neuralown::read("").compareSwap && apply("efx:nf:own_compare_swap:", 0, 0, true) && !neuralown::read("").compareSwap,
+            "the sides swapped, and back");
+      check(apply("efx:nf:own_compare_with:", 0, 0, true) && neuralown::read("").compareModel.empty(), "and «Original» again");
+      // a profile carries the model; the interval is always every frame
+      neuralown::Settings d = neuralown::read("");
+      d.modelInterval = 3, d.compareModel = "alpha";
+      check(neuralown::write("", d) && neuralown::read("").modelInterval == 1, "(3.2) the interval is written as every frame, whatever was set");
       const neuralown::Lines look = neuralown::look(neuralown::read(""));
       const auto said = [&](const char *k) {
         for (const auto &kv : look)
           if (kv.first == k) return kv.second;
         return std::string("(none)");
       };
-      check(said("model") == "alpha" && said("model_interval") == "3" && said("compare_model") == "alpha", "the look carries the model, its interval and the compare model");
-      neuralown::Settings worn = neuralown::read("");
-      worn.model = "official", worn.modelInterval = 1, worn.compareModel = "kept";
-      neuralown::wear(worn, look);
-      check(worn.model == "alpha" && worn.modelInterval == 3 && worn.compareModel == "alpha", "a profile put back brings them");
+      check(said("model") == "alpha" && said("model_interval") == "1" && said("history") == "1" && said("compare_model") == "alpha",
+            "the look carries the model, every frame, the history and the compare model");
       neuralown::Settings plain = neuralown::read("");
-      plain.model = "alpha", plain.modelInterval = 3, plain.compareModel = "stay";
+      plain.model = "alpha", plain.compareModel = "stay";
       neuralown::wear(plain, {{"preset", "light"}});
       check(plain.model == neuralviewer::Settings{}.model && plain.modelInterval == 1 && plain.compareModel == "stay", "a profile that says nothing of them: the default model, every frame, the page's compare model");
+      d = neuralown::read("");
+      d.compareModel.clear();
+      neuralown::write("", d);
     }
-    // the plugin's status: the reason a model cannot run, and what the cache measured
+    // the plugin's status: the reason a model cannot run, in one line in sight and in «Ahora»
     {
       const std::string state = std::getenv("SPATIALHUB_NEURAL_STATE");
       ::mkdir(state.c_str(), 0700);
@@ -2222,10 +2097,11 @@ esac
              "passes = 1\npass_ms = 5.0,0,0\nmodel_resolution = 1\nmodel = alpha\nmodel_reason = the folder has no model.conf\nmodel_interval = 2\ncached = 120\ncache_ms = 0.9\ncache_dropped = 0.07\n";
       fill();
       const auto it = std::find_if(st.items.begin(), st.items.end(), [](const Hud::ItemPanel &r) { return r.tipo == Hud::ItemPanel::Info && r.rotulo == idioma::tr("Ahora"); });
-      check(it != st.items.end() && it->nota == idioma::trf("El modelo «{}» no puede correr", {"alpha"}) && it->ayuda.find("no model.conf") != std::string::npos,
-            "«Ahora» says why the chosen model does not run");
-      check(row("efx:nf:own_interval:").ayuda.find("7 %") != std::string::npos && row("efx:nf:own_interval:").ayuda.find("120") != std::string::npos,
-            "and the measured cache is in the help of «La red corre»: " + row("efx:nf:own_interval:").ayuda);
+      check(it != st.items.end() && it->nota == idioma::trf("El modelo «{}» no puede correr", {"alpha"}) && it->ayuda.find("no model.conf") != std::string::npos && it->nested,
+            "«Ahora», in «Diagnóstico», says why the chosen model does not run");
+      const size_t at = size_t(std::find(ids.begin(), ids.end(), "efx:nf:own_model:") - ids.begin());
+      check(at + 1 < st.items.size() && st.items[at + 1].tipo == Hud::ItemPanel::Nota && st.items[at + 1].rotulo == idioma::tr("Este modelo no se puede usar · elige otro"),
+            "and one line under «Modelo»");
       std::ofstream(state + "/neural-status-4242", std::ios::trunc) << "pid = 4242\nclosing = 1\n";
       ::unlink((state + "/neural-status-4242").c_str());
       prefs::juegoDelPanel("");
@@ -2233,40 +2109,22 @@ esac
 
     // ---- the viewer's pages: their own sections
     {
-      check(apply("efx:abrir:desktop", 0, 0, true) && has("efx:nf:nv_model:desktop") && has("plegar:efx-models") && row("plegar:efx-models").valor, "the desktop's page has «Modelo» and MODELOS (open: the key is shared)");
-      neuralmodels::opened();
-      settle(true);
+      check(apply("efx:abrir:desktop", 0, 0, true) && has("efx:nf:nv_model:desktop") && !has("plegar:efx-models") && !has("efx:nf:nv_interval:desktop") &&
+                !has("efx:nf:nv_history:desktop"),
+            "the desktop's page has «Modelo», and no MODELOS, interval or history");
       const int alpha = optionIndex("efx:nf:nv_model:desktop", "alpha");
       check(apply("efx:nf:nv_model:desktop", alpha, 0, true) && neuralviewer::read("desktop").model == "alpha" && neuralviewer::read("video").model == neuralown::kDefaultModel &&
                 neuralviewer::read("viewer").model == neuralown::kDefaultModel && neuralown::read("").model == "alpha",
             "the desktop's section got it, no other did: " + error);
       check(neuralown::read("730390").model == "official", "(and the game's own in-game section is as it was)");
-      check(row("efx:nf:nv_interval:desktop").opciones.size() == 3 && apply("efx:nf:nv_interval:desktop", 1, 0, true) && neuralviewer::read("desktop").modelInterval == 2 &&
-                neuralviewer::read("video").modelInterval == 1,
-            "the desktop's edit cache");
       check(!apply("efx:nf:nv_model:desktop", optionIndex("efx:nf:nv_model:desktop", "broken"), 0, true) && neuralviewer::read("desktop").model == "alpha", "a refused model is not chosen here either");
       std::string text;
       neuralown::readFile(neuralown::configPath(), &text);
-      check(text.find("[desktop]") != std::string::npos && neuralviewer::look(neuralviewer::read("desktop")).size() > 14, "the section is written");
-      bool carries = false;
-      for (const auto &kv : neuralviewer::look(neuralviewer::read("desktop"))) carries = carries || (kv.first == "model_interval" && kv.second == "2");
-      check(carries, "a profile of the viewer carries the interval");
+      check(text.find("[desktop]") != std::string::npos && neuralviewer::look(neuralviewer::read("desktop")).size() > 14 && neuralviewer::read("desktop").modelInterval == 1 &&
+                neuralviewer::read("desktop").history >= 1,
+            "the section is written: every frame, and a history");
       paint("-models-desktop", false, 0.0f);
       paint("-models-desktop-column", true, 0.0f);
-      // the status of the viewer's module: what the cache measured
-      const std::string state = std::getenv("SPATIALHUB_NEURAL_STATE");
-      std::ofstream(state + "/neural-viewer-status-4343", std::ios::trunc)
-          << "pid = 4343\nclosing = 0\ncapable = 1\nenabled = 1\ncontent = desktop\nnetwork = ready\nnetwork_size = 2560x1440\nnetwork_ms = 4.0\npass_ms = 5.0\nmodel_resolution = 0.5\n"
-             "model = alpha\nmodel_interval = 2\ncached = 33\ncache_ms = 0.5\ncache_dropped = 0.12\nran = 10\nlast_ran = 0.1\nhistory = flow\n";
-      fill();
-      check(row("efx:nf:nv_interval:desktop").ayuda.find("12 %") != std::string::npos, "the viewer's measured cache is in its help: " + row("efx:nf:nv_interval:desktop").ayuda);
-      ::unlink((state + "/neural-viewer-status-4343").c_str());
-      // folded again: the key is shared by the pages, and nothing runs
-      check(apply("plegar:efx-models", 0, 0, true) && !row("plegar:efx-models").valor, "folded again");
-      const std::string quiet = logged();
-      for (int i = 0; i < 5; i++) prefs::neuralModelsTick(true, nullptr);
-      usleep(50000);
-      check(logged() == quiet && neuralmodels::state().listing.pid <= 0, "and nothing is started again while it is folded");
     }
     apply("efx:abrir:*", 0, 0, true);
     unsetenv("SPATIALHUB_NEURAL_MODELS_BIN"), unsetenv("SPATIALHUB_NEURAL_PLUGIN"), unsetenv("SPATIALHUB_NEURAL_VIEWER");
@@ -2296,6 +2154,27 @@ esac
     apply("efx:abrir:*", 0, 0, true);
     unsetenv("SPATIALHUB_NEURAL_PLUGIN");
     fill();
+  }
+  // (3.2) Efectos' own profile library: the ones this panel wrote in sight, any other (downloaded, copied in) under one fold of its own
+  {
+    efectos::Ajustes a;
+    check(efectos::guardarPerfil("", "Mio", a), "a profile of the user's, written by the panel");
+    const std::string dir = std::string(std::getenv("XDG_CONFIG_HOME")) + "/spatialhub/effects/perfiles/juegos";
+    std::ofstream(dir + "/Pack de un foro.conf") << "# from a forum\npuestos = si\n";
+    check(efectos::perfilDelPanel("", "Mio") && !efectos::perfilDelPanel("", "Pack de un foro") && !efectos::perfilDelPanel("", "Nada"),
+          "whose each one is, by its first line");
+    apply("efx:abrir:*", 0, 0, true);
+    apply("efx:tab", 0, 0, true);
+    if (!has("efx:perfil:Mio")) apply("plegar:efx-perfiles", 0, 0, true);
+    const std::string fold = "plegar:efx-perfiles-bajados:comun";
+    check(has("efx:perfil:Mio") && !has("efx:perfil:Pack de un foro") && has(fold) && row(fold).plegable && !row(fold).valor && row(fold).nested &&
+              row(fold).rotulo == idioma::trf("Perfiles descargados ({})", {"1"}),
+          "the user's in sight, the downloaded one folded apart");
+    check(apply(fold, 0, 0, true) && has("efx:perfil:Pack de un foro") && row("efx:perfil:Pack de un foro").nested &&
+              row("efx:perfil:Pack de un foro").nota == idioma::tr("Descargado"),
+          "opened, it is there to load");
+    apply(fold, 0, 0, true);
+    check(efectos::borrarPerfil("", "Mio") && efectos::borrarPerfil("", "Pack de un foro"), "both out");
   }
   std::puts("PASS neural rendering section");
   return 0;

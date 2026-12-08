@@ -72,8 +72,8 @@ int main() {
       other.enabled = true, other.passes = 3, other.history = true, other.modelResolution = 1.0f;
       neuralown::wear(other, got);
       require(other.enabled && other.placement == 3 && other.preset == 4 && other.style == 1 && std::fabs(other.modelResolution - 0.58f) < 1e-3f && other.passes == 2 &&
-                  std::fabs(other.pass2Scale - 0.5f) < 1e-3f && std::fabs(other.pass2Intensity - 0.4f) < 1e-2f && !other.history,
-              "the page wears all of it, and stays on");
+                  std::fabs(other.pass2Scale - 0.5f) < 1e-3f && std::fabs(other.pass2Intensity - 0.4f) < 1e-2f && other.history,
+              "the page wears all of it, and stays on (the history always on since 3.2)");
       // «SpatialHub», the general profile kept by hand with `exposure`, a key this program does not know: it loads, and is left as it is
       const std::string liked = "placement = before\npreset = remix\nintensity = 1.00\nstyle = natural\ncompare = off\ncompare_split = 0.50\ndebug = tint\n"
                                 "model_resolution = 1\npasses = 1\nhistory = 1\nexposure = 1.00\n";
@@ -144,9 +144,9 @@ int main() {
       other.enabled = true, other.style = 2, other.passes = 1, other.history = true;
       neuralown::wear(other, got);
       require(other.enabled && other.preset == 3 && std::fabs(other.intensity - 1.3f) < 1e-6f && other.style == 1 && other.passes == 2 &&
-                  std::fabs(other.modelResolution - 0.5f) < 1e-6f && !other.history && other.model == "mine" && other.modelInterval == 2 &&
+                  std::fabs(other.modelResolution - 0.5f) < 1e-6f && other.history && other.model == "mine" && other.modelInterval == 1 &&
                   std::fabs(other.pass2Scale - 0.75f) < 1e-6f,
-              "worn: the look, the model, the passes, the resolution and the history; the switch stays the page's");
+              "worn: the look, the model, the passes and the resolution (history on and every frame since 3.2); the switch stays the page's");
       neuralfovea::Settings back;
       require(neuralfovea::inProfile(got) && !neuralfovea::inProfile(neuralown::look(page)), "it says something of the area; a look alone does not");
       neuralfovea::take(back, got);

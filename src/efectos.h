@@ -106,6 +106,9 @@ std::vector<std::string> perfiles(const std::string &owner);
 bool guardarPerfil(const std::string &owner, const std::string &nombre, const Ajustes &a, std::string *err = nullptr);
 bool cargarPerfil(const std::string &owner, const std::string &nombre, Ajustes &a);
 bool borrarPerfil(const std::string &owner, const std::string &nombre);
+/* (3.2) the profile was written by this panel (the user's own, or one of SpatialHub's): its first line says so. False for one
+   downloaded or copied in from elsewhere, which the library keeps folded apart */
+bool perfilDelPanel(const std::string &owner, const std::string &nombre);
 /* to watch for changes: the modification time of the two files that may hold for that game, together */
 long long firma(const std::string &appid);
 

@@ -116,17 +116,17 @@ int main() {
       const std::string text = withSection("", "730390", w);
       require(text.find("placement = auto") != std::string::npos && text.find("model_resolution = 0.5\n") != std::string::npos &&
                   text.find("passes = 3") != std::string::npos && text.find("pass2_scale = 0.667") != std::string::npos && text.find("pass3_intensity = 1.50") != std::string::npos &&
-                  text.find("history = 0") != std::string::npos,
-              "written as the plugin reads them: " + text);
+                  text.find("history = 1") != std::string::npos && text.find("model_interval = 1") != std::string::npos,
+              "written as the plugin reads them, with the history always on and the network on every frame (3.2): " + text);
       const Settings back = parse(text, "730390");
-      require(back.placement == 3 && back.modelResolution == 0.5f && back.passes == 3 && std::fabs(back.pass2Scale - 0.667f) < 1e-3f && !back.history &&
+      require(back.placement == 3 && back.modelResolution == 0.5f && back.passes == 3 && std::fabs(back.pass2Scale - 0.667f) < 1e-3f && back.history &&
                   std::fabs(back.pass3Intensity - 1.5f) < 1e-3f,
               "and read back");
       Settings carried;
       wear(carried, look(w));
       require(carried.placement == 3 && carried.modelResolution == 0.5f && carried.passes == 3 && std::fabs(carried.pass2Scale - 0.667f) < 1e-3f &&
-                  std::fabs(carried.pass3Scale - 0.333f) < 1e-3f && std::fabs(carried.pass2Intensity - 0.6f) < 1e-2f && !carried.history && !carried.enabled,
-              "a look carries all of them, and never switches the page on");
+                  std::fabs(carried.pass3Scale - 0.333f) < 1e-3f && std::fabs(carried.pass2Intensity - 0.6f) < 1e-2f && carried.history && !carried.enabled,
+              "a look carries all of them (the history always on since 3.2), and never switches the page on");
       // (3.1) the later passes: following the first by default, or their own size, look, style, strength, tone and structure
       {
         const Settings plain = parse("", "");
@@ -269,8 +269,8 @@ int main() {
         require(game.model == "mine" && game.compareModel == "other" && game.modelInterval == 2 && parse(file, "").modelInterval == 4 && parse(file, "").compareModel.empty(),
                 "the game's section over the default, an interval held to 1..4");
         const std::string out = withSection(file, "730390", game);
-        require(out.find("model = mine") != std::string::npos && out.find("compare_model = other") != std::string::npos && out.find("model_interval = 2") != std::string::npos,
-                "written back: " + out);
+        require(out.find("model = mine") != std::string::npos && out.find("compare_model = other") != std::string::npos && out.find("model_interval = 1") != std::string::npos,
+                "written back, the network on every frame since 3.2: " + out);
         require(withSection("", "5", Settings{}).find("compare_model") == std::string::npos && withSection("", "5", Settings{}).find("model = neural-re-detailer") != std::string::npos,
                 "a section never set: the model, no compare model line");
         Settings cleared = game;
@@ -422,6 +422,20 @@ int main() {
       require(std::string(kInstallCommand).find("/the-cave-dweller/spatialhub-neural/main/install.sh | sh") != std::string::npos &&
                   std::string(kInstallCommand).find("sudo") == std::string::npos,
               "how to install it: its repository's one-line installer, for one user");
+    }
+
+    // (3.2) history always on, the network on every frame and no zones' tint: the panel puts back what it no longer offers
+    {
+      using namespace neuralown;
+      const std::string left = "# mine\n[default]\nhistory = 0\nmodel_interval = 3\n\n[730390]\n  history=0 \nfoveated_overlay = 1\n[desktop]\nhistory = still\nmodel_interval = 1\n";
+      bool changed = false;
+      const std::string fixed = withFixedLines(left, &changed);
+      require(changed && fixed.find("# mine") == 0 && parse(fixed, "").history && parse(fixed, "").modelInterval == 1 && parse(fixed, "730390").history &&
+                  fixed.find("foveated_overlay = 0") != std::string::npos && fixed.find("history = still") != std::string::npos,
+              "history on, every frame and no tint, wherever a section said otherwise; the viewer's «still» stays: " + fixed);
+      bool again = true;
+      require(withFixedLines(fixed, &again) == fixed && !again, "a file already right is the same file");
+      require(writeWhole(left) && settleFixedLines() && !settleFixedLines(), "settled in the file once, and not written again");
     }
 
     // (2.7.1) no permanent compare any more: the panel reads it as off, and takes it off the file wherever a section holds it

@@ -5757,7 +5757,6 @@ static std::string neuralViewerCannot() {
    deletes. The plugin's `neural-models` does the work, one job at a time, in a process of its own. */
 /* (2.7.7) how each curated entry's last download ended, by its id: empty when it went well, else why not (shown in its row) */
 static std::map<std::string, std::string> g_modelOutcome;
-static bool g_modelsShown = false;   /* the page last filled has «MODELOS» open: reset by each fill, set by the rows */
 struct NeuralModelChoice {
   std::string name;
   bool usable = true;
@@ -5902,42 +5901,6 @@ static std::string neuralMegabytes(unsigned long long bytes) {
   std::snprintf(b, sizeof b, "%.0f", (double)bytes / 1e6);
   return b;
 }
-/* «La red corre»: the edit cache's three options, which `model_interval` 1 to 3 are */
-template <class Fit> static void neuralIntervalRow(Hud::ItemPanel &row, Fit &&fit, int interval, bool viewer, long cached, double cacheMs, double dropped, int running) {
-  row.tipo = Hud::ItemPanel::Opciones, row.rotulo = idioma::tr("La red corre");
-  /* (2.7.5) short options and short tags, as Rodolfo asked («the menu has very long items»): the three fit side by side and in the open
-     list in every language; what each one does is in the row's help */
-  row.opciones = {idioma::tr("Cada cuadro"), idioma::tr("1 de 2"), idioma::tr("1 de 3")};
-  const std::vector<std::string> tags = {idioma::tr("lo más fino"), idioma::tr("~1/2 de coste"), idioma::tr("~1/3 de coste")};
-  row.elegido = interval >= 1 && interval <= 3 ? interval - 1 : -1;
-  fit(row, true, tags);   /* a drop-down: each option with its tag */
-  /* (2.7.7) one short line on hovering: the long explanation covered the picture (Rodolfo). It is in «Qué hace cada una», folded
-     below the row (neuralIntervalDetail) */
-  row.ayuda = idioma::tr("Cada cuántos cuadros pasa la red; en los de en medio, su retoque sigue al movimiento.");
-  (void)viewer;
-  /* measured: what the carried frames cost and how much of the picture could not be carried */
-  if (running > 1 && cached > 0)
-    row.ayuda += "\n" + idioma::trf("Medido: {} cuadros con el retoque trasladado, {} ms, {} % de la imagen descartada", {std::to_string(cached), neuralMs(cacheMs), std::to_string((int)std::lround(std::max(0.0, std::min(1.0, dropped)) * 100.0))});
-}
-
-/* (2.7.7) what each of «La red corre»'s options does, folded under the row until asked for */
-template <class Pon> static void neuralIntervalDetail(Pon &&pon, bool viewer) {
-  Hud::ItemPanel h;
-  h.tipo = Hud::ItemPanel::Seccion, h.talCual = true, h.nested = true, h.plegable = true, h.rotulo = idioma::tr("Qué hace cada una");
-  h.valor = seccionesAbiertas().count("efx-interval-help") > 0;
-  pon(h, "plegar:efx-interval-help");
-  if (!h.valor) return;
-  Hud::ItemPanel a;
-  a.tipo = Hud::ItemPanel::Info, a.nested = true, a.rotulo = idioma::tr("La red corre");
-  a.nota = idioma::tr("Cada cuadro: la red pasa por todos los cuadros, lo más fino y lo más caro. 1 de 2: corre en un cuadro de cada dos y su retoque viaja con el movimiento en los de en medio, más o menos la mitad de coste. 1 de 3: todavía más barato, con más riesgo de estela donde algo se mueve.");
-  pon(a, "");
-  Hud::ItemPanel b;
-  b.tipo = Hud::ItemPanel::Info, b.nested = true, b.rotulo = idioma::tr("Movimiento");
-  b.nota = idioma::tr(viewer ? "El retoque viaja con el flujo óptico del visor entre una pasada de la red y la siguiente: hace falta el «Historial» con flujo. Un modelo de un solo fotograma corre en todos los cuadros."
-                             : "El retoque viaja con los vectores de movimiento del juego entre una pasada de la red y la siguiente.");
-  pon(b, "");
-}
-
 /* (2.7.23) the model's passes as a short list (Rodolfo: «que a cada pase se le pueda decir si es completo o por área, y que
    pueda tener cada pase sus propiedades»): one line a pass, saying where it runs and what it is set to, with «Editar» to
    open its own rows under it. `fold`: the key that keeps it open. True: open */
@@ -6124,6 +6087,15 @@ template <class Pon, class Fit> static void filaCobertura(Pon &&pon, Fit &&fit, 
 /* (3.0.6) `facesBlocked`: why «Caras con detalle» cannot be turned on now (option_conflicts.h); empty: it can */
 /* (3.1.2) `part`: kFoveaAll, its switch alone (kFoveaSwitch: the neural pages keep it in sight) or the rest without it (kFoveaDetails,
    under «Más», only while it is on) */
+/* (3.2) a row of options as a drop-down that says what is chosen, as a neural page's `fit` makes it (always) */
+static void asDropDown(Hud::ItemPanel &it) {
+  it.tipo = Hud::ItemPanel::Desplegable;
+  const bool chosen = it.elegido >= 0 && (size_t)it.elegido < it.opciones.size();
+  it.valorTexto = it.rotulo + ": " + (chosen ? it.opciones[(size_t)it.elegido] : std::string("…"));
+  if (chosen && (size_t)it.elegido < it.ayudas.size()) it.ayuda = it.ayudas[(size_t)it.elegido];
+  it.ayudas.assign(it.opciones.size(), std::string());
+  it.estadosOpc.resize(it.opciones.size(), 0);
+}
 enum { kFoveaAll = 0, kFoveaSwitch = 1, kFoveaDetails = 2 };
 template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scope, const std::string &on, double ms, double share,
                                               const std::string &facesBlocked = std::string(), int part = kFoveaAll) {
@@ -6141,17 +6113,30 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
     return;
   }
   if (part == kFoveaDetails && !f.on) return;
+  /* (3.2) under «Más» its rows go nested under their own fold, named for what it holds. Rodolfo: «hay un dropdown también llamado
+     "Detalle donde miras", no sirve». It was a second top-level section with the switch's own name (and its «ahorra N %»), so it
+     read as a second switch; inside, «Sigue» and «Ahorro» stayed side by side in the column, cut to «Si…» and «A», and «Ver las
+     zonas» tinted the picture. Now: «Ajustes del detalle donde miras», only while it is on, its choices as drop-downs, no tint */
+  const bool details = part == kFoveaDetails;
+  const auto put = [&](Hud::ItemPanel it, const std::string &id) {
+    if (details) {
+      it.nested = true;
+      if (it.tipo == Hud::ItemPanel::Opciones) asDropDown(it);
+    }
+    pon(it, id);
+  };
   Hud::ItemPanel h;
   h.tipo = Hud::ItemPanel::Seccion, h.plegable = true, h.rotulo = idioma::tr("DETALLE DONDE MIRAS");
+  if (details) h.rotulo = idioma::tr("Ajustes del detalle donde miras"), h.talCual = true, h.nested = true;
   h.valor = seccionesAbiertas().count("efx-fovea") > 0;
-  h.nota = f.on ? idioma::trf("ahorra {} %", {std::to_string(saving)}) : std::string(idioma::tr("Apagado"));
+  if (!details) h.nota = f.on ? idioma::trf("ahorra {} %", {std::to_string(saving)}) : std::string(idioma::tr("Apagado"));
   pon(h, "plegar:efx-fovea");
   if (!h.valor) return;
   if (part != kFoveaDetails) {
     Hud::ItemPanel sw;
     sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Detalle donde miras"), sw.valor = f.on;
     sw.ayuda = idioma::trf("La red trabaja completa donde miras y más ligera hacia los lados: ahorra {} %", {std::to_string(saving)});
-    pon(sw, "efx:nf:fov_on:" + scope);
+    put(sw, "efx:nf:fov_on:" + scope);
   }
   if (!f.on) return;
   /* what the area follows: the head only where a camera can follow it; without one, never asked for */
@@ -6172,7 +6157,7 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
     fo.elegido = follow == neuralfovea::Middle ? 1 : 0;
   }
   fo.ayuda = fo.ayudas[(size_t)fo.elegido];
-  pon(fo, std::string(camera ? "efx:nf:fov_follow3:" : "efx:nf:fov_follow2:") + scope);
+  put(fo, std::string(camera ? "efx:nf:fov_follow3:" : "efx:nf:fov_follow2:") + scope);
   /* (3.0.22) Rodolfo: «y la webcam». Following the head: which camera does it now, how fast, and when a webcam stands in
      for the monitor's camera because that one does not answer, said so */
   if (camera && follow == neuralfovea::Head) {
@@ -6189,12 +6174,12 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
     } else {
       cm.nota = idioma::tr("Se abre con un juego en marcha o con una sesión 3D");
     }
-    pon(cm, "");
+    put(cm, "");
     if (src.kind == headshare::Source::WebcamStandIn) {
       Hud::ItemPanel n;
       n.tipo = Hud::ItemPanel::Nota, n.nested = true;
       n.rotulo = idioma::trf("La cámara del monitor no responde: la webcam «{}» sigue tu cabeza en su lugar.", {headCameraName(src.camera)});
-      pon(n, "");
+      put(n, "");
     }
   }
   /* (2.7.9, plugin 0.4.1) «Caras con detalle»: a full-detail box on every face the viewer sees, besides the area. Measured
@@ -6203,7 +6188,7 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
   fc.tipo = Hud::ItemPanel::Interruptor, fc.rotulo = idioma::tr("Caras con detalle"), fc.valor = f.faces;
   fc.ayuda = idioma::tr("Cada cara que se vea lleva detalle completo, aunque esté lejos del área. Cuesta 0,3 ms en el visor y 2,5 ms en el juego, a 4K.");
   if (!f.faces && !facesBlocked.empty()) fc.apagado = true, fc.nota = facesBlocked;
-  pon(fc, "efx:nf:fov_faces:" + scope);
+  put(fc, "efx:nf:fov_faces:" + scope);
   /* (2.7.9) three strengths, Rodolfo: «Ligero», «Moderado», «Intenso»: the area large, medium or small around the size
      recommended for this screen, each with what it saves here and, on hovering, what it measured (Raji after DLSS at 4K on
      an RTX 4090, the viewer at 4K on an RTX 5080: plugin 0.4.0, docs/DESIGN.md section 17) */
@@ -6221,7 +6206,7 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
   }
   sz.elegido = 2 - std::max(0, std::min(2, f.size));
   sz.ayuda = sz.ayudas[(size_t)sz.elegido];
-  pon(sz, "efx:nf:fov_size:" + scope);
+  put(sz, "efx:nf:fov_size:" + scope);
   /* and finer, for this monitor: 50 % to 200 % of the recommended size, with the arrow back to it */
   Hud::ItemPanel sc;
   sc.tipo = Hud::ItemPanel::Deslizador, sc.rotulo = idioma::tr("Tamaño del área");
@@ -6237,14 +6222,14 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
   };
   sc.valorTexto = sc.textoFraccion(sc.frac);
   sc.ayuda = idioma::tr("El tamaño del área en esta pantalla; 100 % es el recomendado por su tamaño y su forma. Se guarda para este monitor.");
-  pon(sc, "efx:nf:fov_scale:" + scope);
+  put(sc, "efx:nf:fov_scale:" + scope);
   if (std::fabs(f.scale - 1.0f) > 0.005f) {
     Hud::ItemPanel rc;
     rc.tipo = Hud::ItemPanel::Boton, rc.rotulo = idioma::tr("Tamaño recomendado"), rc.valorTexto = idioma::tr("Recomendado"), rc.rowAction = true, rc.valor = true;   /* (3.1) clickable */
     rc.ayuda = idioma::tr("Vuelve al tamaño recomendado para esta pantalla.");
-    pon(rc, "efx:nf:fov_recommended:" + scope);
+    put(rc, "efx:nf:fov_recommended:" + scope);
   }
-  if (!on.empty() && on != "off") {
+  if (!details && !on.empty() && on != "off") {
     Hud::ItemPanel m;
     m.tipo = Hud::ItemPanel::Info, m.rotulo = idioma::tr("Medido");
     if (on == "on")
@@ -6253,19 +6238,19 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
       m.nota = idioma::tr("El área cubre casi toda la pantalla: la red corre entera");
     else
       m.nota = idioma::tr("Preparando la red para el área");
-    pon(m, "");
+    put(m, "");
   }
   /* «Avanzado», right there */
   Hud::ItemPanel adv;
   adv.tipo = Hud::ItemPanel::Seccion, adv.talCual = true, adv.nested = true, adv.plegable = true, adv.rotulo = idioma::tr("Avanzado");
   adv.valor = seccionesAbiertas().count("efx-fovea-adv") > 0;
-  pon(adv, "plegar:efx-fovea-adv");
+  put(adv, "plegar:efx-fovea-adv");
   if (!adv.valor) return;
   if (!g_foveaScreen3D) {
     Hud::ItemPanel wc;
     wc.tipo = Hud::ItemPanel::Interruptor, wc.nested = true, wc.rotulo = idioma::tr("Usar una webcam"), wc.valor = f.webcam;
     wc.ayuda = idioma::tr("Para que el área siga tu cabeza en una pantalla sin la cámara del monitor 3D. Solo se abre con un juego en marcha y esta opción puesta.");
-    pon(wc, "efx:nf:fov_webcam:" + scope);
+    put(wc, "efx:nf:fov_webcam:" + scope);
     /* (3.0.22) which one, kept for this monitor: a choice only with more than one, else its name */
     if (f.webcam) {
       const std::vector<Camera::Webcam> cams = Camera::webcams();
@@ -6278,11 +6263,11 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
           if (cams[i].name == f.webcamName) wn.elegido = (int)i;
         }
         wn.ayuda = idioma::tr("La webcam que sigue tu cabeza en esta pantalla. Se guarda para este monitor.");
-        pon(wn, "efx:nf:fov_webcam_name:" + scope);
+        put(wn, "efx:nf:fov_webcam_name:" + scope);
       } else {
         wn.tipo = Hud::ItemPanel::Info;
         wn.nota = cams.empty() ? std::string(idioma::tr("No hay ninguna webcam conectada")) : headCameraName(cams[0].name);
-        pon(wn, "");
+        put(wn, "");
       }
     }
   }
@@ -6292,166 +6277,9 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
   q.textoFraccion = [](float fr) { return std::to_string((int)std::lround((0.25f + 0.65f * std::max(0.0f, std::min(1.0f, fr))) * 100.0f)) + " %"; };
   q.valorTexto = q.textoFraccion(q.frac);
   q.ayuda = idioma::tr("Cuánto detalle pone la red entre el área y los bordes: más, menos ahorro.");
-  pon(q, "efx:nf:fov_contour:" + scope);
-  Hud::ItemPanel ov;
-  ov.tipo = Hud::ItemPanel::Interruptor, ov.nested = true, ov.rotulo = idioma::tr("Ver las zonas"), ov.valor = f.overlay;
-  ov.ayuda = idioma::tr("Tiñe la imagen: verde el área completa, amarillo los lados, rojo donde la red no pasa. Para ajustar el tamaño.");
-  pon(ov, "efx:nf:fov_overlay:" + scope);
+  put(q, "efx:nf:fov_contour:" + scope);
 }
 
-/* «MODELOS»: folded until asked for. Models installed, import, download. One of these per page of the neural tab */
-template <class Pon> static void filasNeuralModelos(Pon &&pon) {
-  using neuralmodels::state;
-  const neuralmodels::State &s = state();
-  const bool open = seccionesAbiertas().count("efx-models") > 0;
-  Hud::ItemPanel sm;
-  sm.tipo = Hud::ItemPanel::Seccion, sm.rotulo = idioma::tr("MODELOS"), sm.plegable = true, sm.valor = open;
-  size_t listed = 0;
-  if (s.loaded) {
-    for (const neuralmodels::Model &m : s.models) listed += m.installed ? 1 : 0;
-  } else {
-    listed = neuralmodels::folderNames().size();
-  }
-  sm.nota = std::to_string(listed);
-  pon(sm, "plegar:efx-models");
-  if (!open) return;
-  g_modelsShown = true;
-  const auto info = [&](const std::string &label, const std::string &note, const std::string &help = std::string()) {
-    Hud::ItemPanel i;
-    i.tipo = Hud::ItemPanel::Info, i.rotulo = label, i.nota = note, i.ayuda = help;
-    pon(i, "");
-  };
-  const auto heading = [&](const char *name, const std::string &note) {
-    Hud::ItemPanel h;
-    h.tipo = Hud::ItemPanel::Seccion, h.talCual = true, h.rotulo = name, h.nota = note;
-    pon(h, "");
-  };
-  if (neuralmodels::program().empty()) {
-    info(idioma::tr("Falta el gestor de modelos"), idioma::tr("Actualiza el complemento de SpatialHub: el instalado no lo trae."));
-    return;
-  }
-  const neuralmodels::Runner &job = s.job;
-  if (job.pid > 0) {
-    const std::string word = job.what == "import" ? idioma::tr("Importando…") : job.what == "download" ? idioma::tr("Descargando…") : idioma::tr("Borrando…");
-    info(word, job.subject.substr(job.subject.rfind('/') == std::string::npos ? 0 : job.subject.rfind('/') + 1));
-  }
-  const bool idle = job.pid <= 0;
-  if (!s.loaded) info(idioma::tr("Leyendo los modelos…"), std::string());
-  /* what is installed: the official extraction and the user's own */
-  for (const neuralmodels::Model &m : s.models) {
-    const bool official = m.name == "official";
-    if (official && !m.installed) {
-      info(idioma::tr("Oficial"), idioma::tr("No está extraído: extráelo de tu propio nvngx_dlssnr.dll"));
-      continue;
-    }
-    std::string help;
-    const auto line = [&](const char *label, const std::string &v) {
-      if (!v.empty()) help += (help.empty() ? "" : "\n") + std::string(label) + ": " + v;
-    };
-    line(idioma::tr("Formato"), m.format);
-    line(idioma::tr("Origen"), m.source);
-    line(idioma::tr("Autor"), m.author);
-    line(idioma::tr("Licencia"), m.licence);
-    line(idioma::tr("Entrenamiento"), m.training);
-    line(idioma::tr("Pesos de NVIDIA"), m.nvidiaWeights);
-    line(idioma::tr("Carpeta"), m.folder);
-    if (!m.usable) line(idioma::tr("No se puede usar"), m.refusal);
-    const std::string label = official ? std::string(idioma::tr("Oficial")) : m.name;
-    const std::string size = neuralMegabytes(m.bytes) + " MB" + (m.usable ? std::string() : " · " + std::string(idioma::tr("no se puede usar")));
-    if (!m.removable && official) {
-      info(label, size, help);
-      continue;
-    }
-    Hud::ItemPanel b;
-    b.tipo = Hud::ItemPanel::Boton, b.rotulo = label, b.nota = size, b.ayuda = help;
-    b.valorTexto = idioma::tr("Eliminar"), b.valor = idle;
-    if (g_perfilBorrar == "neural|model|" + m.name && (long)std::time(nullptr) < g_perfilBorrarHasta) b.valorTexto = idioma::tr("¿Seguro? Pica otra vez");
-    pon(b, "efx:nf:model_remove:" + m.name);
-  }
-  /* importing from the downloads folder */
-  const std::string downloads = neuralmodels::downloadsDir();
-  heading(idioma::tr("Importar desde Descargas"), std::to_string(s.found.size()));
-  if (s.found.empty())
-    info(idioma::tr("Nada que importar"), downloads.empty() ? std::string(idioma::tr("No hay carpeta de descargas")) : downloads,
-         idioma::tr("Busca archivos .safetensors y carpetas con un manifest.json, un model.safetensors o un adapter.safetensors."));
-  for (const neuralmodels::Candidate &c : s.found) {
-    if (c.kind == neuralmodels::Candidate::Dll) {
-      info(c.name, idioma::tr("Un .dll no se puede leer"),
-           idioma::tr("El interior de sus pesos no está documentado. Pídele a su autor el adaptador (.safetensors) o el modelo canónico, y vuelve a pulsar Importar."));
-      continue;
-    }
-    Hud::ItemPanel b;
-    b.tipo = Hud::ItemPanel::Boton, b.rotulo = c.name;
-    b.nota = c.kind == neuralmodels::Candidate::Folder ? std::string(idioma::tr("Carpeta")) : neuralMegabytes(c.bytes) + " MB";
-    b.ayuda = c.path;
-    b.valorTexto = idioma::tr("Importar"), b.valor = idle;
-    pon(b, "efx:nf:model_import:" + c.path);
-  }
-  /* the curated list: what its author allows to be fetched here, and for the rest where to get it */
-  heading(idioma::tr("Descargar"), std::to_string(s.index.size()));
-  bool manual = false;
-  for (const neuralmodels::Entry &e : s.index) {
-    const std::string who = e.author + (e.licence.empty() ? std::string() : " · " + e.licence);
-    if (e.fetchable) {
-      /* (2.7.7) one step (Rodolfo: «haz las cosas fáciles»): a model derived from NVIDIA's weights that its author publishes shows its
-         notice and its author's terms under the row from the start, and its one button says that pressing it accepts them. The row
-         itself says how the download goes and how it ended; installed, it says so instead of offering it again */
-      std::string host = e.url;
-      if (const size_t p = host.find("://"); p != std::string::npos) host = host.substr(p + 3);
-      host = host.substr(0, host.find('/'));
-      bool installed = false;
-      for (const neuralmodels::Model &m : s.models) installed = installed || (m.installed && m.name == e.name);
-      const bool fetching = job.pid > 0 && job.what == "download" && job.subject == e.id;
-      const auto outcome = g_modelOutcome.find(e.id);
-      Hud::ItemPanel b;
-      b.tipo = Hud::ItemPanel::Boton, b.rotulo = e.name, b.nota = e.author + (e.bytes ? " · " + neuralMegabytes(e.bytes) + " MB" : std::string());
-      b.ayuda = e.note + (e.licence.empty() ? std::string() : "\n" + std::string(idioma::tr("Licencia")) + ": " + e.licence);
-      if (fetching) {
-        /* what has come so far: curl writes it beside the models, «<id>.safetensors.part» */
-        struct stat st {};
-        const std::string part = neuralmodels::modelsDir() + "/.downloads/" + e.id + ".safetensors.part";
-        const unsigned long long got = ::stat(part.c_str(), &st) == 0 ? (unsigned long long)st.st_size : 0ULL;
-        if (e.bytes > 0 && got > 0)
-          b.nota = idioma::trf("Descargando… {} % · {} de {} MB", {std::to_string((int)std::min<unsigned long long>(100, got * 100 / e.bytes)), neuralMegabytes(got), neuralMegabytes(e.bytes)});
-        else b.nota = idioma::tr("Descargando…");
-        b.valorTexto = idioma::tr("Descargando…"), b.valor = false;
-      } else if (installed) {
-        b.nota = idioma::tr("Instalado: elígelo en «Modelo»") + std::string(e.bytes ? " · " + neuralMegabytes(e.bytes) + " MB" : "");
-        b.valorTexto = idioma::tr("Instalado"), b.valor = false;
-      } else {
-        if (outcome != g_modelOutcome.end() && !outcome->second.empty()) b.nota = idioma::trf("No se pudo: {}", {outcome->second});
-        b.valorTexto = e.notice ? idioma::tr("Acepto: descargar") : idioma::tr("Descargar"), b.valor = idle;
-      }
-      pon(b, "efx:nf:model_download:" + e.id);
-      if (e.notice && !installed) {
-        Hud::ItemPanel n;   /* a box whose text is split in lines: the notice is read whole, in the column too */
-        n.tipo = Hud::ItemPanel::Linea;
-        n.valorTexto = idioma::trf("Es una red modificada que publica su autor; SpatialHub no trae el modelo propio de NVIDIA. Se descarga de la página de su autor ({}) y la usas bajo sus condiciones.", {host});
-        pon(n, "");
-        if (!e.licence.empty()) {
-          Hud::ItemPanel l;
-          l.tipo = Hud::ItemPanel::Linea, l.valorTexto = std::string(idioma::tr("Condiciones de su autor")) + ": " + e.licence;
-          pon(l, "");
-        }
-      }
-      continue;
-    }
-    manual = true;
-    const std::string why = e.nvidiaWeights == "yes" ? std::string(idioma::tr("lleva pesos de NVIDIA: no se descarga desde aquí"))
-                                                      : std::string(idioma::tr("su autor no permite descargarlo desde aquí"));
-    std::string help = e.note;
-    for (const std::string &part : {e.author, e.licence, e.page})
-      if (!part.empty()) help += (help.empty() ? "" : "\n") + part;
-    info(e.name, why, help);
-    if (!e.page.empty()) {
-      Hud::ItemPanel link;
-      link.tipo = Hud::ItemPanel::Boton, link.rotulo = idioma::trf("Página de {}", {e.name}), link.nota = e.page;
-      link.valorTexto = idioma::tr("Copiar enlace"), link.valor = true;
-      pon(link, "efx:nf:model_link:" + e.id);
-    }
-  }
-  if (manual) info(idioma::tr("Los demás, a mano"), idioma::tr("Descárgalo desde su página, déjalo en Descargas y pulsa Importar"));
-}
 
 /* a page of the viewer's pass: `section` of the plugin's settings. `withSwitch`: the page has its own «Encendido» (the desktop's
    and the videos'; on a game's page «Dónde corre» is the switch) */
@@ -6462,20 +6290,41 @@ template <class Pon> static void filasNeuralModelos(Pon &&pon) {
    or only tells something (the fine sliders, the cost, the passes' own lines, the compare, the models) */
 struct NeuralMore {
   std::vector<std::pair<Hud::ItemPanel, std::string>> rows;   /* what was put while `on`, in order */
+  /* (3.2) «Diagnóstico», folded at the foot of «Más»: what the page says the network does now, what it costs on the card and the
+     preview line's compare. Useful for a bug report, not for setting anything up */
+  std::vector<std::pair<Hud::ItemPanel, std::string>> diag;
   bool on = false;
   bool passPage = false;   /* a later pass's page is open: everything goes where it went (conPaginaDePase) */
   bool open = seccionesAbiertas().count("efx-nf-more") > 0;
 };
 /* the fold, at the foot of the page, and what it keeps when it is open */
 template <class Pon> static void ponMas(NeuralMore &more, Pon &&pon) {
-  if (more.passPage || more.rows.empty()) return;
+  if (more.passPage || (more.rows.empty() && more.diag.empty())) return;
   Hud::ItemPanel h;
   h.tipo = Hud::ItemPanel::Seccion, h.plegable = true, h.valor = more.open;
-  h.rotulo = idioma::tr("MÁS · PERFILES DEL COMPLEMENTO Y AVANZADO");
-  h.ayuda = idioma::tr("Tus perfiles para renombrar o borrar, los del complemento, los ajustes finos, el coste, comparar y los modelos.");
+  h.rotulo = idioma::tr("Más");
+  h.ayuda = idioma::tr("Los ajustes finos, tus perfiles y los del complemento, y el diagnóstico.");
   pon(h, "plegar:efx-nf-more");
   if (!more.open) return;
   for (auto &[row, id] : more.rows) pon(row, id);
+  if (more.diag.empty()) return;
+  Hud::ItemPanel d;
+  d.tipo = Hud::ItemPanel::Seccion, d.talCual = true, d.nested = true, d.plegable = true, d.rotulo = idioma::tr("Diagnóstico");
+  d.ayuda = idioma::tr("Lo que hace ahora la red y lo que cuesta en la tarjeta, y la raya de la vista previa: para un informe de errores.");
+  d.valor = seccionesAbiertas().count("efx-nf-diag") > 0;
+  pon(d, "plegar:efx-nf-diag");
+  if (!d.valor) return;
+  for (auto &[row, id] : more.diag) {
+    row.nested = true;
+    pon(row, id);
+  }
+}
+/* (3.2) the one line a page shows when its model cannot be used: not installed, or refused by the plugin. Empty: it can */
+static std::string neuralModelBlocked(const std::string &current) {
+  const std::vector<NeuralModelChoice> all = neuralModelChoices(current);
+  const int at = neuralModelIndex(all, current);
+  if (at < 0 || all[(size_t)at].usable) return std::string();
+  return all[(size_t)at].refusal == "not installed" ? idioma::tr("Modelo no instalado · elige otro") : idioma::tr("Este modelo no se puede usar · elige otro");
 }
 /* in sight: the drop-down of the page's profiles and the field to save one. `game`: the page («» every game, a game's id, «@section» a
    page of the viewer's own pass) */
@@ -6546,19 +6395,52 @@ template <class Pon> static void filasPerfilesNeuralMas(Pon &&pon, const std::st
     if (std::find(general.begin(), general.end(), b.name) == general.end() && std::find(names.begin(), names.end(), b.name) == names.end())
       looks.push_back(std::move(b));
   if (looks.empty()) return;
-  Hud::ItemPanel sp;
-  sp.tipo = Hud::ItemPanel::Seccion, sp.talCual = true, sp.rotulo = idioma::tr("Perfiles del complemento"), sp.nota = std::to_string(looks.size());
-  pon(sp, "");
-  for (const neuralprofiles::Builtin &one : looks) {
+  /* (3.2) Rodolfo: «que los perfiles descargados no originales estén ocultos en un dropdown». SpatialHub's own looks in sight; any
+     other file in the plugin's folder (downloaded, copied in) under one fold of its own, closed until asked for */
+  const auto loadRow = [&](const neuralprofiles::Builtin &one, bool nested) {
     Hud::ItemPanel b;
-    b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr(one.name.c_str());   /* some are in the table; another comes as it is */
-    b.nota = idioma::tr("Incluido con el complemento");
+    b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr(one.name.c_str()), b.nested = nested;   /* some are in the table; another comes as it is */
+    b.nota = idioma::tr(nested ? "Descargado" : "Incluido con el complemento");
     if (viewer) b.ayuda = idioma::tr("Pone su aspecto; la resolución y el historial de esta página se quedan como están.");
     b.valorTexto = idioma::tr("Cargar"), b.valor = true;
     pon(b, "efx:nf:perfil|" + game + "|" + neuralprofiles::kBuiltin + "|" + one.name);
+  };
+  size_t originals = 0;
+  for (const neuralprofiles::Builtin &one : looks) originals += neuralprofiles::original(one.name) ? 1 : 0;
+  if (originals > 0) {
+    Hud::ItemPanel sp;
+    sp.tipo = Hud::ItemPanel::Seccion, sp.talCual = true, sp.rotulo = idioma::tr("Perfiles del complemento"), sp.nota = std::to_string(originals);
+    pon(sp, "");
+    for (const neuralprofiles::Builtin &one : looks)
+      if (neuralprofiles::original(one.name)) loadRow(one, false);
   }
+  if (originals == looks.size()) return;
+  Hud::ItemPanel dl;
+  dl.tipo = Hud::ItemPanel::Seccion, dl.talCual = true, dl.nested = true, dl.plegable = true;
+  dl.rotulo = idioma::trf("Perfiles descargados ({})", {std::to_string(looks.size() - originals)});
+  dl.valor = seccionesAbiertas().count("efx-nf-downloaded") > 0;
+  pon(dl, "plegar:efx-nf-downloaded");
+  if (dl.valor)
+    for (const neuralprofiles::Builtin &one : looks)
+      if (!neuralprofiles::original(one.name)) loadRow(one, true);
 }
 
+/* (3.2) the plugin's file without what the panel no longer offers (neuralown::settleFixedLines), when a neural page is opened */
+static void settleNeuralFixed() {
+  if (neuralown::installedLibrary().empty()) return;
+  std::string why;
+  if (neuralown::settleFixedLines(&why))
+    std::printf("[neural-plugin] history on, the network on every frame and the zones' tint off, as the panel no longer offers them\n"), std::fflush(stdout);
+  else if (!why.empty())
+    std::printf("[neural-plugin] could not put history and every-frame back: %s\n", why.c_str()), std::fflush(stdout);
+}
+/* (3.2) a page's one short line about what stops it (empty: nothing) */
+template <class Pon> static void reasonRowOf(Pon &&pon, const std::string &why) {
+  if (why.empty()) return;
+  Hud::ItemPanel n;
+  n.tipo = Hud::ItemPanel::Nota, n.rotulo = why;
+  pon(n, "");
+}
 template <class Pon, class Side> static void filasNeuralVisor(const std::string &section, bool narrow, bool withSwitch, Pon &&ponPage, Side &&side) {
   /* (3.1.2) the rows put while `more.on` go under «Más», at the foot (ponMas) */
   NeuralMore more;
@@ -6567,6 +6449,7 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
     if (more.on && !more.passPage) more.rows.push_back({std::move(it), id});
     else ponPage(it, id);
   };
+  settleNeuralFixed();
   const int content = neuralViewerContentOf(section);
   const neuralviewer::Settings s = neuralviewer::read(section);
   const neuralviewer::Status now = neuralViewerNow();
@@ -6629,7 +6512,13 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
       i.nota = idioma::tr("La red espera su primer cuadro");
     }
     if (now.found && !now.device.empty()) i.ayuda += (i.ayuda.empty() ? "" : "\n") + now.device;
-    pon(i, "");
+    /* (3.2) in sight only what stops it (the card cannot, the pass failed while on), as one line; the rest in «Diagnóstico» */
+    if (now.found && (!now.capable || (s.enabled && (now.network == "failed" || now.network == "unavailable")))) {
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota, n.rotulo = i.nota;
+      pon(n, "");
+    }
+    more.diag.push_back({i, ""});
   }
   if (withSwitch) {
     Hud::ItemPanel sw;
@@ -6649,10 +6538,10 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
     Hud::ItemPanel i;
     i.tipo = Hud::ItemPanel::Opciones, i.rotulo = idioma::tr("Modelo");
     neuralModelRow(i, s.model, nullptr);
-    const std::vector<std::string> tags = i.ayudas;
-    fit(i, true, tags);
-    i.ayuda = idioma::tr("«Oficial» es el que extrajiste tú de un archivo tuyo. Un modelo entrenado para un solo fotograma no necesita vectores de movimiento ni jitter, que el visor no tiene: aquí va mejor que el oficial. Los tuyos se añaden en MODELOS.");
+    fit(i, true);   /* (3.2) no notes beside the models: one that cannot be used is in grey, and the line below says so if chosen */
+    i.ayuda = idioma::tr("El modelo de esta página. Cambia en vivo, en menos de un segundo.");
     pon(i, "efx:nf:nv_model" + tail);
+    reasonRowOf(pon, neuralModelBlocked(s.model));
   }
   Hud::ItemPanel fz;
   fz.tipo = Hud::ItemPanel::Opciones, fz.rotulo = idioma::tr("Fuerza");
@@ -6680,38 +6569,7 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
   sty.elegido = std::max(0, std::min(2, s.style));
   fit(sty);
   pon(sty, "efx:nf:nv_style" + tail);
-  more.on = true;
-  /* (2.7.5) TONO Y COLOR, as the game's page has it, folded under a key of its own (the viewer's pages and the game's do not share a fold) */
-  {
-    const float grades[4] = {s.gradeShadows, s.gradeContrast, s.gradeSaturation, s.gradeWarmth};
-    int moved = std::fabs(s.colorStrength - 1.0f) >= 0.005f ? 1 : 0;
-    for (float g : grades) moved += std::fabs(g) >= 0.005f ? 1 : 0;
-    Hud::ItemPanel sg;
-    sg.tipo = Hud::ItemPanel::Seccion, sg.rotulo = idioma::tr("TONO Y COLOR"), sg.plegable = true;
-    sg.valor = seccionesAbiertas().count("efx-nv-grade") > 0;
-    sg.nota = std::to_string(moved) + " / 5";
-    pon(sg, "plegar:efx-nv-grade");
-    const auto grade = [&](const char *label, const char *name, float v, const char *help) {
-      Hud::ItemPanel g;
-      g.tipo = Hud::ItemPanel::Deslizador, g.rotulo = label;
-      g.frac = std::max(0.0f, std::min(1.0f, (v + 1.0f) / 2.0f)), g.textoFraccion = neuralFractionSigned, g.valorTexto = neuralFractionSigned(g.frac);
-      g.fracDefecto = 0.5f, g.ayuda = help;
-      pon(g, std::string("efx:nf:nv_") + name + tail);
-    };
-    if (sg.valor) {
-      grade(idioma::tr("Sombras"), "grade_shadows", s.gradeShadows, idioma::tr("Levanta las sombras o las hunde, sin mover el negro ni las luces."));
-      grade(idioma::tr("Contraste"), "grade_contrast", s.gradeContrast, idioma::tr("Más o menos contraste en la imagen que deja el modelo."));
-      grade(idioma::tr("Saturación"), "grade_saturation", s.gradeSaturation, idioma::tr("Más o menos color en la imagen que deja el modelo."));
-      grade(idioma::tr("Calidez"), "grade_warmth", s.gradeWarmth, idioma::tr("Hacia tonos cálidos o fríos, con la misma luminosidad."));
-      Hud::ItemPanel cs;
-      cs.tipo = Hud::ItemPanel::Deslizador, cs.rotulo = idioma::tr("Color del modelo");
-      cs.frac = std::max(0.0f, std::min(1.0f, s.colorStrength)), cs.textoFraccion = neuralFraction1, cs.valorTexto = neuralFraction1(cs.frac);
-      cs.fracDefecto = 1.0f, cs.ayuda = idioma::tr("Cuánto del color que pone el modelo llega a la imagen. En 0 queda el color del juego y solo cambia la luz.");
-      pon(cs, "efx:nf:nv_color_strength" + tail);
-    }
-  }
-
-  heading(idioma::tr("COSTE"));
+  more.on = true;   /* (3.2) the model's size, under «Más» */
   const bool measured = now.found && now.network == "ready" && now.networkMs > 0.0 && now.modelResolution > 0.0;
   Hud::ItemPanel res;
   res.tipo = Hud::ItemPanel::Opciones, res.rotulo = idioma::tr("Resolución del modelo");
@@ -6738,9 +6596,8 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
     pa.tipo = Hud::ItemPanel::Opciones, pa.rotulo = idioma::tr("Pases del modelo"), pa.opciones = {"1", "2", "3"};
     pa.ayuda = idioma::tr("Cuántas veces seguidas pasa la red por cada fotograma. «Editar» en el pase 2 o el 3 abre su página: sigue al pase 1 o lleva sus propios ajustes.");
     pa.elegido = passes - 1;
-    more.on = false;   /* the count in sight, under the look; each pass's line under «Más» */
+    more.on = false;   /* (3.2) the count in sight, and each later pass's line under it while there is more than one */
     pon(pa, "efx:nf:nv_passes" + tail);
-    more.on = true;
     const std::vector<std::string> resolutionNames = res.opciones;
     const std::vector<std::string> lookNames = {idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"), idioma::tr("Intensa"), "Remix"};
     /* (2.7.23) one line a pass with «Editar». Where each runs only while the area is on for this screen (plugin 0.4.7). (3.1) The
@@ -6775,70 +6632,74 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
       }
     }
   }
-  Hud::ItemPanel hy;
-  hy.tipo = Hud::ItemPanel::Opciones, hy.rotulo = idioma::tr("Historial");
-  hy.opciones = {idioma::tr("Apagado"), idioma::tr("Con el flujo"), idioma::tr("Con el flujo o en su sitio")};
-  hy.ayudas = {idioma::tr("Cada fotograma se retoca de cero: lo que la red añade puede parpadear."),
-               idioma::tr("Lo que la red añadió sigue a la imagen por el flujo óptico del visor (Weft): estable mientras se mueve."),
-               idioma::tr("Como el anterior y, donde no hay flujo, lo deja en su sitio: lo propio de un escritorio, donde casi nada se mueve.")};
-  hy.ayuda = hy.ayudas[(size_t)std::max(0, std::min(2, s.history))];
-  hy.elegido = std::max(0, std::min(2, s.history));
-  fit(hy);
-  pon(hy, "efx:nf:nv_history" + tail);
+  more.on = false;
+  /* (3.2) no «Historial» (always on: neuralviewer::look writes it) and no «La red corre» (every frame) */
+  filasFoveado(pon, "sec:" + section, std::string(), 0.0, 0.0, std::string(), kFoveaSwitch);   /* (3.1.2) the switch in sight */
+  /* (3.2) last in sight, right above «Más»: a folded section hides the rows up to the next one */
+  /* (2.7.5) TONO Y COLOR, as the game's page has it, folded under a key of its own (the viewer's pages and the game's do not share a fold) */
   {
-    /* (2.7.5) «La red corre»: the edit cache; its motion is the viewer's own optical flow, which «Historial» turns on */
-    Hud::ItemPanel every;
-    neuralIntervalRow(every, fit, s.modelInterval, true, now.cached, now.cacheMs, now.cacheDropped, now.modelInterval);
-    pon(every, "efx:nf:nv_interval" + tail);
-    neuralIntervalDetail(pon, true);
+    const float grades[4] = {s.gradeShadows, s.gradeContrast, s.gradeSaturation, s.gradeWarmth};
+    int moved = std::fabs(s.colorStrength - 1.0f) >= 0.005f ? 1 : 0;
+    for (float g : grades) moved += std::fabs(g) >= 0.005f ? 1 : 0;
+    Hud::ItemPanel sg;
+    sg.tipo = Hud::ItemPanel::Seccion, sg.rotulo = idioma::tr("TONO Y COLOR"), sg.plegable = true;
+    sg.valor = seccionesAbiertas().count("efx-nv-grade") > 0;
+    sg.nota = std::to_string(moved) + " / 5";
+    pon(sg, "plegar:efx-nv-grade");
+    const auto grade = [&](const char *label, const char *name, float v, const char *help) {
+      Hud::ItemPanel g;
+      g.tipo = Hud::ItemPanel::Deslizador, g.rotulo = label;
+      g.frac = std::max(0.0f, std::min(1.0f, (v + 1.0f) / 2.0f)), g.textoFraccion = neuralFractionSigned, g.valorTexto = neuralFractionSigned(g.frac);
+      g.fracDefecto = 0.5f, g.ayuda = help;
+      pon(g, std::string("efx:nf:nv_") + name + tail);
+    };
+    if (sg.valor) {
+      grade(idioma::tr("Sombras"), "grade_shadows", s.gradeShadows, idioma::tr("Levanta las sombras o las hunde, sin mover el negro ni las luces."));
+      grade(idioma::tr("Contraste"), "grade_contrast", s.gradeContrast, idioma::tr("Más o menos contraste en la imagen que deja el modelo."));
+      grade(idioma::tr("Saturación"), "grade_saturation", s.gradeSaturation, idioma::tr("Más o menos color en la imagen que deja el modelo."));
+      grade(idioma::tr("Calidez"), "grade_warmth", s.gradeWarmth, idioma::tr("Hacia tonos cálidos o fríos, con la misma luminosidad."));
+      Hud::ItemPanel cs;
+      cs.tipo = Hud::ItemPanel::Deslizador, cs.rotulo = idioma::tr("Color del modelo");
+      cs.frac = std::max(0.0f, std::min(1.0f, s.colorStrength)), cs.textoFraccion = neuralFraction1, cs.valorTexto = neuralFraction1(cs.frac);
+      cs.fracDefecto = 1.0f, cs.ayuda = idioma::tr("Cuánto del color que pone el modelo llega a la imagen. En 0 queda el color del juego y solo cambia la luz.");
+      pon(cs, "efx:nf:nv_color_strength" + tail);
+    }
   }
+
+  more.on = true;
   Hud::ItemPanel far;
   far.tipo = Hud::ItemPanel::Deslizador, far.rotulo = idioma::tr("Fondo intacto");
   far.frac = std::max(0.0f, std::min(1.0f, s.farMask)), far.textoFraccion = neuralFraction1, far.valorTexto = neuralFraction1(far.frac);
   far.fracDefecto = 0.0f;
   far.ayuda = idioma::tr("Con el mapa de profundidad del visor: lo que queda más lejos que este punto (el cielo, el fondo de pantalla) no se retoca. En 0, todo se retoca.");
   pon(far, "efx:nf:nv_far" + tail);
-  more.on = false;
-  filasFoveado(pon, "sec:" + section, std::string(), 0.0, 0.0, std::string(), kFoveaSwitch);   /* (3.1.2) the switch in sight */
-  more.on = true;
   filasFoveado(pon, "sec:" + section, now.found && s.enabled ? now.foveated : std::string(), now.networkMs, now.foveatedShare, std::string(), kFoveaDetails);   /* (2.7.9) */
+  /* (3.2) what it costs, measured: «Diagnóstico» */
+  const auto diag = [&](Hud::ItemPanel it, const std::string &id) { more.diag.push_back({std::move(it), id}); };
   if (measured && now.content == (content == neuralviewer::Desktop ? "desktop" : content == neuralviewer::Video ? "video" : "game")) {
     Hud::ItemPanel each;
     each.tipo = Hud::ItemPanel::Info, each.rotulo = idioma::tr("La red en la tarjeta");
     each.nota = neuralMsText(now.networkMs);
-    pon(each, "");
+    diag(each, "");
     if (now.passes > 1) {   /* (2.7.7) what each pass took */
       Hud::ItemPanel per;
       per.tipo = Hud::ItemPanel::Info, per.rotulo = idioma::tr("Tiempo de cada pase en la tarjeta");
       std::string times;
       for (int k = 0; k < now.passes && k < 3; k++) times += (k ? " · " : "") + neuralMs(now.passEachMs[k]);
       per.nota = idioma::trf("{} ms", {times});
-      pon(per, "");
+      diag(per, "");
     }
     Hud::ItemPanel whole;
     whole.tipo = Hud::ItemPanel::Info, whole.rotulo = idioma::tr("Todo el retoque en la tarjeta");
     whole.nota = neuralMsText(now.passMs);
     whole.ayuda = idioma::tr("La red, las copias de la imagen y el flujo: lo que el visor paga por cada fotograma nuevo.");
-    pon(whole, "");
+    diag(whole, "");
   }
   side(2);
-  if (s.enabled && neuralModelChoices(std::string()).size() >= 2) {
-    /* (2.7.11) the preview line's other side, as on a game's page (neural_compare.h) */
-    heading(idioma::tr("COMPARAR"));
-    neuralCompareRows(pon, fit, true, s.model, s.compareModel, s.compareSwap, "efx:nf:nv_compare", tail, false);
-  }
+  if (s.enabled && neuralModelChoices(std::string()).size() >= 2)   /* (2.7.11) the preview line's other side, as on a game's page */
+    neuralCompareRows(diag, fit, true, s.model, s.compareModel, s.compareSwap, "efx:nf:nv_compare", tail, false);
   filasPerfilesNeuralMas(pon, "@" + section, true);
-  {   /* (3.1.2) «MODELOS» is the heading: the page's model is in sight, under ASPECTO */
-    if (more.open) filasNeuralModelos(pon);
-    Hud::ItemPanel legal;
-    legal.tipo = Hud::ItemPanel::Info, legal.rotulo = idioma::tr("El modelo es de NVIDIA");
-    legal.nota = idioma::tr("SpatialHub no lo trae ni lo descarga: lo extraes tú de un archivo tuyo.");
-    pon(legal, "");
-    Hud::ItemPanel risk;
-    risk.tipo = Hud::ItemPanel::Info, risk.rotulo = idioma::tr("Bajo tu responsabilidad");
-    risk.nota = idioma::tr("NVIDIA no da licencia para usar su modelo fuera de su propio programa.");
-    pon(risk, "");
-  }
+  /* (3.2) no «MODELOS» list and no NVIDIA notices here: the page's model is in sight, and only says something when it cannot be used */
   more.on = false;
   side(0);
   ponMas(more, ponPage);
@@ -6887,6 +6748,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     else if (!why.empty())
       std::printf("[neural-plugin] could not switch off a permanent compare: %s\n", why.c_str()), std::fflush(stdout);
   }
+  settleNeuralFixed();
   const std::string cli = nfctl::cli();
   const nfctl::Saved saved = neuralNfSaved(specificGame ? app : std::string());
   const auto value = [&](const char *name) { return saved.value(name); };
@@ -7032,21 +6894,16 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     ab.ayuda = idioma::tr("Los dos renderizadores están cargados en este juego y solo actúa uno. Alternar pasa del uno al otro sin cerrar el juego, para comparar con la misma imagen. Fuera del panel: «spatialhub neural switch toggle».");
     pon(ab, "efx:nf:alternar" + tail);
   }
-  more.on = true;   /* loading both: set once */
-  if (!ownLibrary.empty() && !cli.empty()) {
-    Hud::ItemPanel ls;
-    ls.tipo = Hud::ItemPanel::Interruptor, ls.rotulo = idioma::tr("Cambiar en vivo entre los dos"), ls.valor = neuralLiveSwitchChosen();
-    ls.ayuda = idioma::tr("Al abrir un juego se cargan Neural Forge y el renderizado de SpatialHub, y solo actúa uno: se cambia de uno a otro sin cerrar el juego. Se aplica al abrir el juego. Apagado, entra solo el que elijas.");
-    pon(ls, "efx:nf:live_switch" + tail);
-  }
-  more.on = false;
+  /* (3.2) «Cambiar en vivo entre los dos» is no longer offered: what was chosen stays (neural_switch.h) */
   side(1);
   const std::string profileScope = specificGame ? app : std::string();
   if (ours) {
     const auto ownMine = [&](Hud::ItemPanel &it) { it.propio = specificGame && own.own; };
     const neuralswitch::Plugin &pg = gameNow.plugin;
     /* (2.7.3) THE NETWORK IS REAL NOW: what it does in the game that runs, from the plugin's own status: where it acts, the size it works
-       at and how long it takes on the card; or why it does not. The folder of the plugin goes in the help */
+       at and how long it takes on the card; or why it does not. The folder of the plugin goes in the help. (3.2) In «Diagnóstico»; in
+       sight only what stops it, as one line under the model */
+    std::string stops;
     {
       Hud::ItemPanel i;
       i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Ahora");
@@ -7061,6 +6918,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
       } else if (!pg.modelReason.empty()) {   /* (2.7.5) the model chosen cannot run: the frames stay as they are, and this is why */
         i.nota = idioma::trf("El modelo «{}» no puede correr", {pg.model});
         i.ayuda = pg.modelReason;
+        stops = idioma::tr("Este modelo no se puede usar · elige otro");
       } else if (pg.network == "loading") {
         i.nota = idioma::tr("La red se está cargando");
       } else if (pg.network == "idle") {
@@ -7069,6 +6927,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
         if (pg.network == "failed") i.nota = idioma::tr("La red falló");
         else i.nota = idioma::tr("La red no está disponible");
         i.ayuda = pg.reason;
+        stops = i.nota;
       } else if (!pg.holding) {
         i.nota = idioma::tr("En pausa con el DLSS del juego (un menú o una carga): sigue con su siguiente cuadro");
       } else {
@@ -7077,7 +6936,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
         i.nota = where + (size.empty() ? "" : " · " + size) + (ms.empty() ? "" : " · " + ms);
       }
       i.ayuda += (i.ayuda.empty() ? "" : "\n") + ownLibrary;
-      pon(i, "");
+      more.diag.push_back({i, ""});
     }
     Hud::ItemPanel pl;
     pl.tipo = Hud::ItemPanel::Opciones, pl.rotulo = idioma::tr("Dónde actúa");
@@ -7089,11 +6948,13 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     pl.elegido = ownPlacementShown(own.placement);
     ownMine(pl);
     fit(pl);
+    more.on = true;   /* (3.2) set once: under «Más» */
     pon(pl, "efx:nf:own_placement" + tail);
+    more.on = false;
     filasPerfilesNeural(pon, fit, profileScope);
     section(idioma::tr("ASPECTO"));
     {
-      /* (2.7.5) SpatialHub's renderer: the model of this page (the default or the game's own section); the list of models is under «Más» */
+      /* (2.7.5) SpatialHub's renderer: the model of this page (the default or the game's own section) */
       Hud::ItemPanel mo;
       /* (3.1.2) one place for the default model: «Todos los juegos» says so («Modelo por defecto», the re-detailer from the factory),
          and a game's own page says what it would be without its own («Modelo (por defecto: X)») */
@@ -7101,12 +6962,13 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
       if (!specificGame) mo.rotulo = idioma::tr("Modelo por defecto");
       else mo.rotulo = idioma::trf("Modelo (por defecto: {})", {neuralown::read("").model.empty() ? std::string(neuralown::kDefaultModel) : neuralown::read("").model});
       neuralModelRow(mo, own.model, nullptr);
-      const std::vector<std::string> tags = mo.ayudas;
-      fit(mo, true, tags);
-      mo.ayuda = idioma::tr(specificGame ? "«Oficial» es el que extrajiste tú de un archivo tuyo; los demás son los tuyos (se añaden en MODELOS). Cambia en vivo, en menos de un segundo. Si uno no puede correr, la imagen sale sin tocar y «Ahora» dice por qué."
-                                        : "El modelo de todos los juegos que no eligen uno propio, y de los nuevos: el Neural Re-Detailer de fábrica, el de NVIDIA («Oficial») si lo extrajiste, o cualquiera de los tuyos (se añaden en MODELOS). Cambia en vivo, en menos de un segundo. Si uno no puede correr, la imagen sale sin tocar y «Ahora» dice por qué.");
+      fit(mo, true);   /* (3.2) no notes beside the models: one that cannot be used is in grey, and the line below says so if chosen */
+      mo.ayuda = idioma::tr(specificGame ? "El modelo de este juego. Cambia en vivo, en menos de un segundo."
+                                        : "El modelo de todos los juegos que no eligen uno propio: el Neural Re-Detailer de fábrica, o el que elijas. Cambia en vivo, en menos de un segundo.");
       mo.propio = specificGame && own.own;
       pon(mo, "efx:nf:own_model" + tail);
+      const std::string blocked = neuralModelBlocked(own.model);
+      reasonRow(blocked.empty() ? stops : blocked);
     }
     /* the same names and numbers as Neural Forge's, so that the two can be compared side by side (neural_plugin_ctl.h) */
     Hud::ItemPanel fz;
@@ -7138,7 +7000,81 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     ownMine(sty);
     fit(sty);
     pon(sty, "efx:nf:own_style" + tail);
+    /* (2.7.3) What the network works on and how many times, and what that costs on the card, measured in the game that runs.
+       The names are Neural Forge's where they are the same thing (kResolutions are its scales). The time of each pass is what the
+       plugin measured; a resolution that is not the one in use says what it would take, marked «≈»: the time goes with the area.
+       (3.2) No «COSTE» heading: the passes are in sight under the look, the model's size under «Más», the times in «Diagnóstico» */
+    const int passes = std::max(1, std::min(3, own.passes));
+    const bool measured = gameNow.found && pg.network == "ready" && pg.passes > 0;
+    /* the scale each pass works at now (0 = as the first), and the one the plugin measured the first at */
+    const double firstScale = measured && pg.modelResolution > 0.0 ? pg.modelResolution : (double)own.modelResolution;
+    const double scales[3] = {firstScale, own.pass2Scale > 0.0f ? (double)own.pass2Scale : firstScale, own.pass3Scale > 0.0f ? (double)own.pass3Scale : firstScale};
+    const bool asFirst[3] = {true, own.pass2Scale <= 0.0f, own.pass3Scale <= 0.0f};
+    const auto passMs = [&](int k) { return measured && k < pg.passes ? pg.passMs[k] : 0.0; };
+    double totalPasses = 0.0;
+    for (int k = 0; k < passes; k++) totalPasses += passMs(k);
+    const std::vector<std::string> resolutionNames = {idioma::tr("Completa"), idioma::tr("Calidad"), idioma::tr("Equilibrada"), idioma::tr("Rendimiento"),
+                                                      idioma::tr("Ultra rendimiento")};
+    Hud::ItemPanel res;
+    res.tipo = Hud::ItemPanel::Opciones, res.rotulo = idioma::tr("Resolución del modelo"), res.opciones = resolutionNames;
+    res.ayuda = idioma::tr("A qué parte del fotograma trabaja el modelo. Antes de DLSS conviene Completa: más pequeña casi no añade detalle. Después de DLSS, bajarla ahorra mucho.");
+    res.elegido = neuralown::resolutionOf(own.modelResolution);
+    std::vector<std::string> resTags(5);
+    if (totalPasses > 0.0)
+      for (int o = 0; o < 5; o++) {
+        if (o == res.elegido) continue;
+        double total = 0.0;
+        for (int k = 0; k < passes; k++) total += asFirst[k] ? neuralScaledMs(passMs(k), scales[k], neuralown::kResolutions[o]) : passMs(k);
+        resTags[(size_t)o] = neuralMsApprox(total);
+      }
+    ownMine(res);
+    fit(res, true, resTags);   /* five long names: beside its label it does not fit in half the page either */
     more.on = true;
+    pon(res, "efx:nf:own_resolution" + tail);
+    more.on = false;
+
+    Hud::ItemPanel pa;
+    pa.tipo = Hud::ItemPanel::Opciones, pa.rotulo = idioma::tr("Pases del modelo"), pa.opciones = {"1", "2", "3"};
+    pa.ayuda = idioma::tr("Cuántas veces seguidas pasa la red por cada fotograma. «Editar» en el pase 2 o el 3 abre su página: sigue al pase 1 o lleva sus propios ajustes.");
+    pa.elegido = passes - 1;
+    ownMine(pa);
+    /* (3.0.6) the round trip carries one pass (option_conflicts.h) */
+    const std::string passesWhy = passes > 1 ? std::string() : conflictWhy(nconf.second, optconflict::kExtraPasses);
+    if (!passesWhy.empty()) pa.estadosOpc = {0, 2, 2};
+    pon(pa, "efx:nf:own_passes" + tail);
+    reasonRow(passesWhy);
+    /* (2.7.23) one line a pass with «Editar» (filaPase), as the viewer's pages have them; (3.2) in sight, and only with more than one. Where each runs only while the area is on
+       for this screen (plugin 0.4.7) */
+    const std::string fovScope = specificGame && !app.empty() ? "app:" + app : std::string();
+    const neuralfovea::Settings fv = foveaSettings(fovScope);
+    const bool areaHere = fv.on && neuralViewerPassAreas();
+    const std::vector<std::string> lookNames = {idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"), idioma::tr("Intensa"), "Remix"};
+    const neuralown::First first = neuralown::firstOf(own);
+    const std::string pageScope = "own:" + (specificGame ? app : std::string());
+    for (int k = passes > 1 && areaHere ? 0 : 1; k < passes; k++) {
+      const std::string n = std::to_string(k + 1);
+      if (k == 0) {   /* the first: only where it runs, under its line; its size and look are this page's */
+        if (!filaPase(pon, "efx-own-pass1", k, coberturaDe(fv, k))) continue;
+        filaCobertura(pon, fit, fv, k, fovScope);
+        Hud::ItemPanel note;
+        note.tipo = Hud::ItemPanel::Nota, note.nested = true;
+        note.rotulo = idioma::tr("Su resolución y su aspecto son los de esta página.");
+        pon(note, "");
+        continue;
+      }
+      /* (3.1) a later one: its line, and «Editar» opens its own page (filasPaseAparte) */
+      const neuralown::Later later = neuralown::laterOf(own, k);
+      const std::string said = dichoDePase(later, first, resolutionNames, lookNames);
+      filaPaseAparte(pon, "efx:nf:own_pass_page" + n + tail, k, areaHere ? std::string(coberturaDe(fv, k)) + " · " + said : said);
+      if (g_neuralPassPage == k + 1 && g_neuralPassScope == pageScope) {
+        g_neuralPassQuiet = false, g_neuralPassShown = true;
+        filasPaseAparte(pon, fit, ownMine, k, "efx:nf:own_", tail, later, first, passMs(k), scales[k], areaHere ? &fv : nullptr, fovScope,
+                        resolutionNames, lookNames);
+        g_neuralPassQuiet = true;
+      }
+    }
+    filasFoveado(pon, specificGame && !app.empty() ? "app:" + app : std::string(), std::string(), 0.0, 0.0, std::string(), kFoveaSwitch);   /* (3.1.2) in sight */
+    /* (3.2) last in sight, right above «Más»: a folded section hides the rows up to the next one */
     /* (2.7.5) TONO Y COLOR: a grade over the picture the model leaves, four sliders around 0, and how much of the model's colour reaches
        the picture (1 by default): set once, folded until asked for as Neural Forge's masks are, and the header says how many are moved */
     {
@@ -7172,113 +7108,23 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
       }
     }
 
-    /* (2.7.3) COSTE: what the network works on and how many times, and what that costs on the card, measured in the game that runs.
-       The names are Neural Forge's where they are the same thing (kResolutions are its scales). The time of each pass is what the
-       plugin measured; a resolution that is not the one in use says what it would take, marked «≈»: the time goes with the area */
-    section(idioma::tr("COSTE"));
-    const int passes = std::max(1, std::min(3, own.passes));
-    const bool measured = gameNow.found && pg.network == "ready" && pg.passes > 0;
-    /* the scale each pass works at now (0 = as the first), and the one the plugin measured the first at */
-    const double firstScale = measured && pg.modelResolution > 0.0 ? pg.modelResolution : (double)own.modelResolution;
-    const double scales[3] = {firstScale, own.pass2Scale > 0.0f ? (double)own.pass2Scale : firstScale, own.pass3Scale > 0.0f ? (double)own.pass3Scale : firstScale};
-    const bool asFirst[3] = {true, own.pass2Scale <= 0.0f, own.pass3Scale <= 0.0f};
-    const auto passMs = [&](int k) { return measured && k < pg.passes ? pg.passMs[k] : 0.0; };
-    double totalPasses = 0.0;
-    for (int k = 0; k < passes; k++) totalPasses += passMs(k);
-    const std::vector<std::string> resolutionNames = {idioma::tr("Completa"), idioma::tr("Calidad"), idioma::tr("Equilibrada"), idioma::tr("Rendimiento"),
-                                                      idioma::tr("Ultra rendimiento")};
-    Hud::ItemPanel res;
-    res.tipo = Hud::ItemPanel::Opciones, res.rotulo = idioma::tr("Resolución del modelo"), res.opciones = resolutionNames;
-    res.ayuda = idioma::tr("A qué parte del fotograma trabaja el modelo. Antes de DLSS conviene Completa: más pequeña casi no añade detalle. Después de DLSS, bajarla ahorra mucho.");
-    res.elegido = neuralown::resolutionOf(own.modelResolution);
-    std::vector<std::string> resTags(5);
-    if (totalPasses > 0.0)
-      for (int o = 0; o < 5; o++) {
-        if (o == res.elegido) continue;
-        double total = 0.0;
-        for (int k = 0; k < passes; k++) total += asFirst[k] ? neuralScaledMs(passMs(k), scales[k], neuralown::kResolutions[o]) : passMs(k);
-        resTags[(size_t)o] = neuralMsApprox(total);
-      }
-    ownMine(res);
-    fit(res, true, resTags);   /* five long names: beside its label it does not fit in half the page either */
-    pon(res, "efx:nf:own_resolution" + tail);
-
-    Hud::ItemPanel pa;
-    pa.tipo = Hud::ItemPanel::Opciones, pa.rotulo = idioma::tr("Pases del modelo"), pa.opciones = {"1", "2", "3"};
-    pa.ayuda = idioma::tr("Cuántas veces seguidas pasa la red por cada fotograma. «Editar» en el pase 2 o el 3 abre su página: sigue al pase 1 o lleva sus propios ajustes.");
-    pa.elegido = passes - 1;
-    ownMine(pa);
-    /* (3.0.6) the round trip carries one pass (option_conflicts.h) */
-    const std::string passesWhy = passes > 1 ? std::string() : conflictWhy(nconf.second, optconflict::kExtraPasses);
-    if (!passesWhy.empty()) pa.estadosOpc = {0, 2, 2};
-    more.on = false;   /* the count in sight, under the look; each pass's line under «Más» */
-    pon(pa, "efx:nf:own_passes" + tail);
-    reasonRow(passesWhy);
-    filasFoveado(pon, specificGame && !app.empty() ? "app:" + app : std::string(), std::string(), 0.0, 0.0, std::string(), kFoveaSwitch);   /* (3.1.2) in sight */
+    /* (3.2) no «Historial» (always on: neuralown::withSection writes it) and no «La red corre» (every frame) */
     more.on = true;
-    /* (2.7.23) one line a pass with «Editar» (filaPase), as the viewer's pages have them. Where each runs only while the area is on
-       for this screen (plugin 0.4.7) */
-    const std::string fovScope = specificGame && !app.empty() ? "app:" + app : std::string();
-    const neuralfovea::Settings fv = foveaSettings(fovScope);
-    const bool areaHere = fv.on && neuralViewerPassAreas();
-    const std::vector<std::string> lookNames = {idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"), idioma::tr("Intensa"), "Remix"};
-    const neuralown::First first = neuralown::firstOf(own);
-    const std::string pageScope = "own:" + (specificGame ? app : std::string());
-    for (int k = passes > 1 && areaHere ? 0 : 1; k < passes; k++) {
-      const std::string n = std::to_string(k + 1);
-      if (k == 0) {   /* the first: only where it runs, under its line; its size and look are this page's */
-        if (!filaPase(pon, "efx-own-pass1", k, coberturaDe(fv, k))) continue;
-        filaCobertura(pon, fit, fv, k, fovScope);
-        Hud::ItemPanel note;
-        note.tipo = Hud::ItemPanel::Nota, note.nested = true;
-        note.rotulo = idioma::tr("Su resolución y su aspecto son los de esta página.");
-        pon(note, "");
-        continue;
-      }
-      /* (3.1) a later one: its line, and «Editar» opens its own page (filasPaseAparte) */
-      const neuralown::Later later = neuralown::laterOf(own, k);
-      const std::string said = dichoDePase(later, first, resolutionNames, lookNames);
-      filaPaseAparte(pon, "efx:nf:own_pass_page" + n + tail, k, areaHere ? std::string(coberturaDe(fv, k)) + " · " + said : said);
-      if (g_neuralPassPage == k + 1 && g_neuralPassScope == pageScope) {
-        g_neuralPassQuiet = false, g_neuralPassShown = true;
-        filasPaseAparte(pon, fit, ownMine, k, "efx:nf:own_", tail, later, first, passMs(k), scales[k], areaHere ? &fv : nullptr, fovScope,
-                        resolutionNames, lookNames);
-        g_neuralPassQuiet = true;
-      }
-    }
-    Hud::ItemPanel hy;
-    hy.tipo = Hud::ItemPanel::Interruptor, hy.rotulo = idioma::tr("Historial"), hy.valor = own.history;
-    hy.ayuda = idioma::tr("Guarda lo que la red añade para que se mantenga estable mientras la imagen se mueve.");
-    ownMine(hy);
-    pon(hy, "efx:nf:own_history" + tail);
-    {
-      /* (2.7.5) the edit cache: the network runs on one frame of two or three, and the edit travels along the motion vectors in between */
-      Hud::ItemPanel every;
-      neuralIntervalRow(every, fit, own.modelInterval, false, pg.cached, pg.cacheMs, pg.cacheDropped, gameNow.found ? pg.modelInterval : 1);
-      ownMine(every);
-      pon(every, "efx:nf:own_interval" + tail);
-      neuralIntervalDetail(pon, false);
-    }
     filasFoveado(pon, specificGame && !app.empty() ? "app:" + app : std::string(), gameNow.found && pg.network == "ready" ? pg.foveated : std::string(), pg.networkMs,
                  pg.foveatedShare, conflictWhy(nconf.second, optconflict::kFaces), kFoveaDetails);   /* (2.7.9) a game's own page (and the column over it) keeps its own */
-    /* what it costs, measured in the game that runs */
+    /* what it costs, measured in the game that runs: «Diagnóstico» */
     if (gameNow.found && pg.network == "ready") {
       Hud::ItemPanel each;
       each.tipo = Hud::ItemPanel::Info, each.rotulo = idioma::tr("Tiempo de cada pase en la tarjeta");
       std::string times;
       for (int k = 0; k < passes && k < 3; k++) times += (k ? " · " : "") + neuralMs(pg.passMs[k]);
       each.nota = idioma::trf("{} ms", {times});
-      pon(each, "");
+      more.diag.push_back({each, ""});
       Hud::ItemPanel whole;
       whole.tipo = Hud::ItemPanel::Info, whole.rotulo = idioma::tr("Todo el retoque en la tarjeta");
       whole.nota = neuralMsText(pg.holdMs);
       whole.ayuda = idioma::tr("Los pases, las copias de la imagen y el resto de lo que el complemento hace en cada fotograma.");
-      pon(whole, "");
-    } else {
-      Hud::ItemPanel none;
-      none.tipo = Hud::ItemPanel::Info, none.rotulo = idioma::tr("Se mide con el juego abierto");
-      none.nota = idioma::tr("El tiempo de cada pase en la tarjeta sale aquí, con el juego en marcha.");
-      pon(none, "");
+      more.diag.push_back({whole, ""});
     }
   } else if (cli.empty()) {
     Hud::ItemPanel i;
@@ -7301,7 +7147,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
                                                         : idioma::trf("El modelo actúa en: {}", {acting(doing.acting)});
     if (!doing.words.empty()) i.nota += " · " + doing.words, i.ayuda = doing.words;
     if (!doing.secondCard.empty()) i.ayuda += (i.ayuda.empty() ? "" : "\n") + doing.secondCard;
-    pon(i, "");
+    more.diag.push_back({i, ""});   /* (3.2) in «Diagnóstico»; in sight only what stops it, under the switch */
 
     Hud::ItemPanel sw;
     sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Modelo encendido"), sw.valor = on("enabled");
@@ -7309,6 +7155,14 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     if (neuralForgeNotInRunningGame(specificGame ? app : std::string())) sw.nota = idioma::tr("Se aplica al volver a abrir el juego");   /* saved, not live: there is no Neural Forge in that game */
     mine(sw, "enabled");
     pon(sw, "efx:nf:enabled" + tail);
+    if (doing.acting == nfctl::Acting::NoWrapper) reasonRow(idioma::tr("Apagado: el juego usa DLSS pero no va con el Proton de Neural Forge"));
+    {
+      /* (3.2) the user's own extraction of NVIDIA's model: one line only when it is missing or incomplete */
+      const char *home = std::getenv("HOME"), *data = std::getenv("XDG_DATA_HOME"), *named = std::getenv("SPATIALHUB_NEURAL_MODEL");
+      const neuralmodel::Model m = neuralmodel::find(neuralmodel::candidates("full", home ? home : "", data ? data : "", named ? named : ""));
+      if (!m.whole)
+        reasonRow(idioma::tr(m.found ? "Modelo incompleto · vuelve a extraerlo en Neural Forge" : "Falta el modelo · extráelo en Neural Forge"));
+    }
 
     Hud::ItemPanel pl;
     pl.tipo = Hud::ItemPanel::Opciones, pl.rotulo = idioma::tr("Dónde actúa");
@@ -7332,7 +7186,9 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
       for (const std::string &one : said) pl.nota += (pl.nota.empty() ? "" : " · ") + one;
     }
     fit(pl);
+    more.on = true;   /* (3.2) set once: under «Más» */
     pon(pl, "efx:nf:placement" + tail);
+    more.on = false;
     filasPerfilesNeural(pon, fit, profileScope);
 
     more.on = true;   /* the network's size: set once */
@@ -7391,14 +7247,13 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     pon(cas, "efx:nf:sharpen_cas" + tail);
     slider2(idioma::tr("Claridad"), "clarity_strength", nfctl::number(value("clarity_strength"), 0.0f), idioma::tr("Contraste de los tonos medios sobre el fotograma terminado."));
 
-    section(idioma::tr("COSTE"));
     Hud::ItemPanel res;
     res.tipo = Hud::ItemPanel::Opciones, res.rotulo = idioma::tr("Resolución del modelo");
     res.opciones = {idioma::tr("Completa"), idioma::tr("Calidad"), idioma::tr("Equilibrada"), idioma::tr("Rendimiento"), idioma::tr("Ultra rendimiento")};
     res.ayuda = idioma::tr("A qué parte del fotograma trabaja el modelo. Antes de DLSS conviene Completa: más pequeña casi no añade detalle. Después de DLSS, bajarla ahorra mucho.");
     res.elegido = nfctl::scaleOf(nfctl::number(value(placement >= 2 ? "working_scale" : "preupscale_scale"), 1.0f));
     fit(res, true);   /* five long names: beside its label it does not fit in half the page either */
-    pon(res, "efx:nf:scale" + tail);
+    pon(res, "efx:nf:scale" + tail);   /* (3.2) under «Más» */
 
     Hud::ItemPanel pa;
     pa.tipo = Hud::ItemPanel::Opciones, pa.rotulo = idioma::tr("Pases del modelo");
@@ -7408,15 +7263,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     mine(pa, "passes");
     more.on = false;   /* the count in sight, under the look */
     pon(pa, "efx:nf:passes" + tail);
-    more.on = true;
-
-    Hud::ItemPanel every;
-    every.tipo = Hud::ItemPanel::Opciones, every.rotulo = idioma::tr("Modelo cada");
-    every.opciones = {"1", "2", "3", "4"};
-    every.ayuda = idioma::tr("Cada cuántos fotogramas corre el modelo después de DLSS o en el fotograma terminado; los de en medio repiten su último cambio y pueden dejar estela. Antes de DLSS lo decide Neural Forge.");
-    every.elegido = std::max(1, std::min(4, (int)nfctl::number(value("model_interval"), 1.0f))) - 1;
-    mine(every, "model_interval");
-    pon(every, "efx:nf:model_interval" + tail);
+    /* (3.2) no «Modelo cada»: what Neural Forge has saved stays */
   }
   more.on = true;   /* from here on, everything is under «Más» */
   side(2);
@@ -7448,17 +7295,18 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     }
   }
   if (ours || !cli.empty()) {
-    section(idioma::tr("COMPARAR"));
+    /* (3.2) the preview line and its compare: in «Diagnóstico» */
+    const auto diag = [&](Hud::ItemPanel it, const std::string &id) { more.diag.push_back({std::move(it), id}); };
     /* (2.7.0) one line for everything (the headers of neural_plugin_ctl.h and neural_forge_ctl.h). Rodolfo: «revisa que
        funcione y que esté enlazada con los gatillos, para que se aplique junto con nuestros efectos» */
     Hud::ItemPanel ln;
     ln.tipo = Hud::ItemPanel::Interruptor, ln.rotulo = idioma::tr("La raya de la vista previa parte también el modelo"), ln.valor = neuralLineChosen();
     ln.ayuda = idioma::tr("Con el panel sobre el juego, la raya que mueven los gatillos deja a su izquierda la imagen sin modelo ni efectos y a su derecha con todo. Al cerrar el panel se quita sola.");
-    pon(ln, "efx:nf:line" + tail);
+    diag(ln, "efx:nf:line" + tail);
     if (ours) {
       /* (2.7.5) the line's other side: the picture as it came, or the edit of another model, on either side (2.7.11); each runs only
          on its side of the line, with the page's look (3.0.32, neural_compare.h) */
-      neuralCompareRows(pon, fit, neuralLineChosen(), own.model, own.compareModel, own.compareSwap, "efx:nf:own_compare", tail, specificGame && own.own,
+      neuralCompareRows(diag, fit, neuralLineChosen(), own.model, own.compareModel, own.compareSwap, "efx:nf:own_compare", tail, specificGame && own.own,
                         conflictWhy(nconf.second, optconflict::kCompareModel));
     }
     if (!ours) {
@@ -7472,57 +7320,15 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
         no.nota = finished ? idioma::tr("En este juego ahora no lo está pintando: su imagen sale sin tocar.")
                            : idioma::tr("Antes o después de DLSS escribe dentro de DLSS: no queda imagen sin modelo.");
         no.ayuda = idioma::tr("Medido en Raji: con el modelo antes o después de DLSS, su comparación llega a Neural Forge y la imagen no cambia. Elige «Dónde actúa: Fotograma terminado» para verla, o usa el renderizado de SpatialHub, que sí parte la imagen antes y después de DLSS.");
-        pon(no, "");
+        diag(no, "");
       }
     }
   }
   /* (2.7.0) named profiles of what this page shows (neural_profiles.h): the drop-down and the field are in sight (filasPerfilesNeural);
      here, under «Más», renaming and deleting them and the plugin's own looks */
   if (ours || !cli.empty()) filasPerfilesNeuralMas(pon, specificGame ? app : std::string(), ours);
-  /* the model: the user's own extraction, where it is and what is missing */
-  {
-    if (!ours) section(idioma::tr("MODELO"));   /* (3.1.2) ours: «MODELOS» is the heading, the page's model is in sight */
-    if (ours) {
-      /* (2.7.5) the list of models (the page's model is in sight, under ASPECTO) */
-      if (more.open) filasNeuralModelos(pon);
-      Hud::ItemPanel legal;
-      legal.tipo = Hud::ItemPanel::Info, legal.rotulo = idioma::tr("El modelo es de NVIDIA");
-      legal.nota = idioma::tr("SpatialHub no lo trae ni lo descarga: lo extraes tú de un archivo tuyo.");
-      pon(legal, "");
-      Hud::ItemPanel risk;
-      risk.tipo = Hud::ItemPanel::Info, risk.rotulo = idioma::tr("Bajo tu responsabilidad");
-      risk.nota = idioma::tr("NVIDIA no da licencia para usar su modelo fuera de su propio programa.");
-      pon(risk, "");
-      return;
-    }
-    const char *home = std::getenv("HOME"), *data = std::getenv("XDG_DATA_HOME"), *named = std::getenv("SPATIALHUB_NEURAL_MODEL");
-    std::vector<std::string> looked;
-    const neuralmodel::Model m =
-        neuralmodel::find(neuralmodel::candidates("full", home ? home : "", data ? data : "", named ? named : ""), &looked);
-    Hud::ItemPanel i;
-    i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Modelo");
-    char mb[32];
-    std::snprintf(mb, sizeof mb, "%.0f", (double)m.bytes / 1e6);
-    /* one line each: a note of an Info row is not wrapped. The folders go in the help */
-    if (m.whole)
-      i.nota = idioma::trf("Completo: sale de {} {}, {} MB", {m.sourceFile.empty() ? "nvngx_dlssnr.dll" : m.sourceFile, m.build, mb}), i.ayuda = m.dir;
-    else if (m.found)
-      i.nota = idioma::tr("Incompleto: vuelve a extraerlo en Neural Forge (Setup, «Extract from DLL»)."), i.ayuda = m.dir;
-    else
-      i.nota = idioma::tr("Falta. Extráelo de tu propio nvngx_dlssnr.dll en Neural Forge (Setup, «Extract from DLL»)."),
-      i.ayuda = idioma::trf("Se busca en {} y en {}", {looked.empty() ? "" : looked.front(), looked.empty() ? "" : looked.back()});
-    more.on = m.whole;   /* (3.1.2) a model missing or incomplete stays in sight */
-    pon(i, "");
-    more.on = true;
-    Hud::ItemPanel legal;
-    legal.tipo = Hud::ItemPanel::Info, legal.rotulo = idioma::tr("El modelo es de NVIDIA");
-    legal.nota = idioma::tr("SpatialHub no lo trae ni lo descarga: lo extraes tú de un archivo tuyo.");
-    pon(legal, "");
-    Hud::ItemPanel risk;
-    risk.tipo = Hud::ItemPanel::Info, risk.rotulo = idioma::tr("Bajo tu responsabilidad");
-    risk.nota = idioma::tr("NVIDIA no da licencia para usar su modelo fuera de su propio programa.");
-    pon(risk, "");
-  }
+  /* (3.2) no «MODELOS» list and no NVIDIA notices: the page's model is in sight (ours) and says something only when it cannot be used;
+     Neural Forge's extraction, only when it is missing (under its switch) */
 }
 /* (3.1.2) a neural page: its rows, and «Más» at its foot */
 template <class Pon, class Side> static void filasNeural(const std::string &app, bool specificGame, bool narrow, Pon &&pon, Side &&side) {
@@ -8288,14 +8094,31 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     sp.valor = own || seccionesAbiertas().count("efx-perfiles") > 0 || g_edit.id == field;
     pon(sp, own ? "" : "plegar:efx-perfiles");
     if (sp.valor) {
-      for (const std::string &n : nombres) {
+      const auto row = [&](const std::string &n, bool nested) {
         Hud::ItemPanel b;
-        b.tipo = Hud::ItemPanel::Boton, b.rotulo = n;
-        b.nota = idioma::tr("Pone aquí sus efectos, con sus valores");
+        b.tipo = Hud::ItemPanel::Boton, b.rotulo = n, b.nested = nested;
+        b.nota = idioma::tr(nested ? "Descargado" : "Pone aquí sus efectos, con sus valores");
         b.valorTexto = idioma::tr("Cargar"), b.valor = true;
         b.borrable = own || !specificGame;
         if (g_perfilBorrar == owner + ":" + n && (long)std::time(nullptr) < g_perfilBorrarHasta) b.valorTexto = idioma::tr("¿Borrar? Pica el aspa otra vez");
         pon(b, std::string(own ? "efx:perfil_juego:" : "efx:perfil:") + n);
+      };
+      /* (3.2) Rodolfo: «que en Efectos los perfiles descargados no originales estén ocultos en un dropdown». The ones this panel wrote
+         (the user's own) in sight; any other (downloaded, copied in) under one fold of their own, closed until asked for */
+      std::vector<std::string> fromElsewhere;
+      for (const std::string &n : nombres) {
+        if (efectos::perfilDelPanel(owner, n)) row(n, false);
+        else fromElsewhere.push_back(n);
+      }
+      if (!fromElsewhere.empty()) {
+        const std::string fold = std::string("efx-perfiles-bajados:") + (own ? owner : "comun");
+        Hud::ItemPanel dl;
+        dl.tipo = Hud::ItemPanel::Seccion, dl.talCual = true, dl.nested = true, dl.plegable = true;
+        dl.rotulo = idioma::trf("Perfiles descargados ({})", {std::to_string(fromElsewhere.size())});
+        dl.valor = seccionesAbiertas().count(fold) > 0;
+        pon(dl, "plegar:" + fold);
+        if (dl.valor)
+          for (const std::string &n : fromElsewhere) row(n, true);
       }
       if (specificGame && !own) return;
       Hud::ItemPanel tx;
@@ -13836,10 +13659,12 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
 /* (v1.16, from Noa3's PR #1) the list is remade (in Ajustes, every second, because of the performance data) even if a
    slider is being dragged: the one held is kept, by its id (if rows come out or go above, it changes place) and with the
    knob where it is. Before, it went back to the saved one half way through the drag */
-/* (2.7.5) once per loop of the panel: the plugin's models program, when «MODELOS» is open on a page of the neural tab, or a job is running.
+/* (2.7.5) once per loop of the panel: the plugin's models program, while a job is running.
    True when what the rows show changed; `notice` then holds the end of a job, if one ended */
 bool neuralModelsTick(bool onNeuralTab, std::string *notice) {
-  const bool changed = neuralmodels::tick(onNeuralTab && g_modelsShown && seccionesAbiertas().count("efx-models") > 0);
+  /* (3.2) no «MODELOS» list on the neural pages any more: the list is read once, on the neural tab, and a job that runs (a download from
+     Complementos) is followed */
+  const bool changed = neuralmodels::tick(onNeuralTab && !neuralmodels::state().loaded);   /* read once: the «Modelo» row greys what the plugin refuses */
   neuralmodels::Result r;
   bool told = false;
   while (neuralmodels::takeDone(&r)) {
@@ -13865,7 +13690,6 @@ bool neuralModelsTick(bool onNeuralTab, std::string *notice) {
 }
 
 void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
-  g_modelsShown = false;   /* (2.7.5) the rows of this fill say whether «MODELOS» is open */
   if (st.pestana != 6) {
     libraryFiles.clear();
     st.sidePreview.clear(), st.sidePreviewName.clear();

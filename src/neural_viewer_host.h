@@ -238,10 +238,10 @@ inline neuralown::Lines look(const Settings &s) {
           {"grade_saturation", neuralown::twoDecimals(s.gradeSaturation)},
           {"grade_warmth", neuralown::twoDecimals(s.gradeWarmth)},
           {"model_resolution", neuralown::shortNumber(s.modelResolution)},
-          {"history", kHistory[std::max(0, std::min(2, s.history))]},
+          {"history", kHistory[std::max(1, std::min(2, s.history))]},   /* (3.2) always on: with the flow, or in place too */
           {"far_mask", neuralown::twoDecimals(s.farMask)},
           {"model", s.model},
-          {"model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval)))},
+          {"model_interval", "1"},   /* (3.2) the network on every frame: no longer offered */
           {"passes", std::to_string(std::max(1, std::min(3, s.passes)))}};
   /* (3.1) the later passes, each in the module's order (neuralown::laterLines): a name the module does not know leaves the
      pass's look as the first's */

@@ -204,6 +204,15 @@ inline std::vector<Builtin> builtins(const std::string &folder) {
   return out;
 }
 
+/* (3.2) SpatialHub's own looks among those in the plugin's folder (docs/DESIGN.md 15 in the plugin). Any other file there came from
+   somewhere else (downloaded, copied in by hand): the page keeps those folded apart («Perfiles descargados») */
+inline bool original(const std::string &name) {
+  static const char *const kOriginals[] = {"SpatialHub", "Fiel", "Luz cálida", "Intenso", "Rendimiento"};
+  for (const char *o : kOriginals)
+    if (name == o) return true;
+  return false;
+}
+
 /* Neural Forge: the settings a profile carries, which are the ones the section edits (the model's switch is not one) */
 inline const std::vector<std::string> &forgeKeys() {
   static const std::vector<std::string> k = {"placement",        "network",       "intensity",     "local_tone",   "local_structure", "skin_structure",

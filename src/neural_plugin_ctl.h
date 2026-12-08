@@ -421,9 +421,9 @@ inline Lines look(const Settings &s) {
           {"debug", s.debug},
           {"model_resolution", shortNumber(s.modelResolution)},
           {"passes", std::to_string(std::max(1, std::min(3, s.passes)))},
-          {"history", s.history ? "1" : "0"},
+          {"history", "1"},   /* (3.2) always on */
           {"model", s.model},
-          {"model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval)))}};
+          {"model_interval", "1"}};   /* (3.2) the network on every frame */
   for (int k = 1; k <= 2; k++)   /* (3.1) the later passes, each in its plugin order */
     for (auto &line : laterLines(k + 1, laterOf(s, k), firstOf(s))) out.push_back(std::move(line));
   if (!s.compareModel.empty()) out.push_back({"compare_model", s.compareModel});   /* (2.7.5) only when there is one: an empty value is no line */
@@ -520,10 +520,12 @@ inline std::string withSection(const std::string &text, const std::string &app, 
     for (int k = 1; k <= 2; k++)
       for (const auto &[key, value] : laterLines(k + 1, laterOf(s, k), firstOf(s))) put(key.c_str(), value);
   }
-  put("history", s.history ? "1" : "0");
+  /* (3.2) Rodolfo: «el historial debería venir encendido sin oportunidad de apagarlo». History always on, and the network on
+     every frame (the edit cache, «Modelo cada», is no longer offered): written so whatever `s` says */
+  put("history", "1");
   /* (2.7.5) the model, and the edit cache; the compare model only where it was ever chosen */
   put("model", s.model.empty() ? std::string(kDefaultModel) : s.model);
-  put("model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval))));
+  put("model_interval", "1");
   {
     bool hadCompare = false;
     for (const auto &kv : mine->lines) hadCompare = hadCompare || kv.first == "compare_model";
@@ -698,6 +700,43 @@ inline bool settlePermanentCompare(std::string *err = nullptr) {
   std::string text;
   if (!readFile(configPath(), &text) || !holdsPermanentCompare(text)) return false;
   return writeWhole(withoutPermanentCompare(text), err);
+}
+
+
+/* (3.2) WHAT THE PANEL NO LONGER OFFERS, PUT BACK. History is always on, the network runs on every frame and the zones' tint of
+   «Detalle donde miras» is off: the rows are gone (Rodolfo: «que no sea confuso el menú de reconstruction»), so a value of before
+   left in any section (a game's, every game's, a viewer's page) would stay with no way to change it. Every `history = 0` becomes
+   `1` (`still`, the viewer's in-place history, stays), every `model_interval` other than 1 becomes 1 and every
+   `foveated_overlay = 1` becomes 0; the rest of the file, comments and spacing included, as it was */
+inline std::string withFixedLines(const std::string &text, bool *changed = nullptr) {
+  std::string out;
+  std::istringstream f(text);
+  std::string line;
+  bool any = false;
+  while (std::getline(f, line)) {
+    const std::string t = trimmed(line);
+    const size_t eq = t.find('=');
+    if (!t.empty() && t[0] != '#' && eq != std::string::npos) {
+      const std::string k = trimmed(t.substr(0, eq)), v = trimmed(t.substr(eq + 1));
+      const char *fixed = k == "history" && v == "0"                ? "history = 1"
+                          : k == "model_interval" && v != "1"       ? "model_interval = 1"
+                          : k == "foveated_overlay" && v != "0"     ? "foveated_overlay = 0"
+                                                                    : nullptr;
+      if (fixed) line = fixed, any = true;
+    }
+    out += line;
+    out += '\n';
+  }
+  if (changed) *changed = any;
+  return out;
+}
+/* the file rewritten only when something of the above is in it: true when it was */
+inline bool settleFixedLines(std::string *err = nullptr) {
+  std::string text;
+  if (!readFile(configPath(), &text)) return false;
+  bool changed = false;
+  const std::string fixed = withFixedLines(text, &changed);
+  return changed && writeWhole(fixed, err);
 }
 
 }  // namespace neuralown

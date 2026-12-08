@@ -220,7 +220,7 @@ inline neuralown::Lines pluginLines(const Settings &s, bool camera) {
                         {"foveated_size", sizeWord(s.size)},
                         {"foveated_scale", neuralown::twoDecimals(s.scale)},
                         {"foveated_contour", neuralown::twoDecimals(s.contour)},
-                        {"foveated_overlay", s.overlay ? "1" : "0"},
+                        {"foveated_overlay", "0"},   /* (3.2) the zones' tint is no longer offered: always off */
                         {"foveated_faces", s.faces ? "1" : "0"},
                         {"pass1_coverage", s.passArea[0] ? "area" : "whole"},
                         {"pass2_coverage", s.passArea[1] ? "area" : "whole"},
