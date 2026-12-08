@@ -3,7 +3,9 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 3.2.4 (pendiente) · El menú de cada monitor se abre con un clic en su flecha, no al pasar el ratón
+## Versión 3.2.4 · Icono nuevo, pestañas a la derecha, el menú de cada monitor con su flecha y Ajustes más compacto
+
+- **Icono nuevo.** Rodolfo eligió «b-weave»: un cubo con sus tres caras en violeta, azul y cian, cruzadas por las rayas diagonales de la trama lenticular, sobre un cuadrado oscuro redondeado. Sustituye a la esfera de puntos en el menú de aplicaciones, la barra de tareas, la bandeja (el nombre del icono sigue siendo `spatialhub`) y la ventana de Ajustes. Master en `assets/spatialhub-icon.svg`; hay una variante para tamaños pequeños, con el cubo más grande y tres rayas más gruesas (`assets/spatialhub-icon-small.svg`, para 16, 22 y 24 px), y una versión simbólica de un solo color (`hicolor/symbolic/apps/spatialhub-symbolic.svg`). El tema hicolor lleva ahora 16, 22, 24, 32, 48, 64, 128, 256 y 512 px más `scalable`, y `install.sh` copia también el SVG y el simbólico. La marca de la barra superior del panel (y la pestaña de Inicio) usa el mismo cubo, pintado desde máscaras del atlas generadas con `tools/logo_mascara.py`.
 
 - **Las pestañas, a la derecha de fábrica.** Rodolfo: «que las tabs estén a la derecha por default». La columna de pestañas empieza en el borde derecho; quien ya la movió conserva su sitio, y «Volver a las pestañas de fábrica» la deja a la derecha.
 
@@ -13,6 +15,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 - **«Páginas propias» en una columna estrecha, al lado contrario de las pestañas.** Con la barra de pestañas a la derecha, Efectos, Renderizado neuronal y Juegos e integraciones salen en una columna a la izquierda (y al revés), cada uno con su icono, su nombre y la flecha de «abre su página». Si la ventana es estrecha, o las pestañas van arriba o abajo, siguen como hasta ahora, en un grupo bajo las categorías. Sigue a la barra al moverla.
 - **Un menú cerrado no ocupa sitio**: la barra de pestañas de debajo responde igual que sin él. En una ventana pequeña el menú se queda dentro de ella.
 - **Al dejar el ratón medio segundo sobre la pestaña de un monitor sale su nombre completo**, solo sobre la propia pestaña. El aviso que invita a probar Full 3D ahora dice «abre la flecha de su pestaña».
+
 
 ## Versión 3.2.2 · Lo mismo que la 3.2, que no llegó a publicarse: compila también sin OpenCV
 

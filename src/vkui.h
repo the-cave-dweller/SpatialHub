@@ -1213,6 +1213,7 @@ private:
 
   void quad(Rect r, Rect uv, float cr, float cg, float cb, float ca);
   void solid(float x, float y, float w, float h, float cr, float cg, float cb, float ca);
+  void logoMarca(const Rect &baldosa);
   void mask9(Rect r, int which, float radius, float cr, float cg, float cb, float ca);
   void icono(Rect r, const Rect &m, float cr, float cg, float cb, float ca, float fx0 = 0.0f, float fy0 = 0.0f,
              float fx1 = 1.0f, float fy1 = 1.0f);
@@ -1337,7 +1338,7 @@ private:
   /* the card's drawings: cross, tick, ring of the "?", the `hueco` that rounds corners and the two silhouettes of the
      landscape (all in atlas pixels) */
   Rect icoCerrar_, icoPalomita_, icoAnillo_, hueco_, monteLejos_, monteCerca_, icoEngranaje_, icoFlecha_, icoGlobo_,
-      icoRayo_, icoBajar_, icoSubir_, icoDerecha_, icoPin_, icoChip_, icoLlave_, icoLogo_, icoEncender_;
+      icoRayo_, icoBajar_, icoSubir_, icoDerecha_, icoPin_, icoChip_, icoLlave_, icoLogo_, icoLogoCara_[3], icoEncender_;
   /* (v1.16) those of the vkDaedalus-style tiles: the 3D's cube, Juegos' gamepad, Integraciones' plug, Ajustes' sliders, the
      tracking's head, the FPS bars and the HUD's layers */
   std::vector<Rect> panelStores_;   /* (1.98) the stores' icons next to Juegos' title */
