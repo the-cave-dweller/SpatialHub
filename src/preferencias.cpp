@@ -772,6 +772,7 @@ Valores leer() {
   v.expMapa = std::atoi(de("exp_mapa").c_str());
   if (v.expMapa != 770 && v.expMapa != 1022) v.expMapa = 518;
   v.expTope = si(de("exp_tope_arrastre"), false);
+  v.weftMotionGuard = si(de("weft_motion_guard"), true);
   {
     const std::string lead = de("exp_anticipacion");   /* never saved = the default; a saved 0 stays off */
     v.expAnticipacion = lead.empty() ? desk3d::kHeadLeadDefault : std::max(0, std::min(desk3d::kHeadLeadMax, std::atoi(lead.c_str())));
@@ -12112,6 +12113,12 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     tc.valorTexto = v.capaTope > 0 ? std::to_string(v.capaTope) + " fps" : std::string(idioma::tr("sin tope"));
     tc.textoFraccion = textoTopeCapa;
     if (con3D) pon(tc, "capa_fps_tope");
+    /* (3.1.4) Weft over a game: fewer generated frames while the picture moves fast (src/game_motion.h, Guard) */
+    Hud::ItemPanel wg;
+    wg.tipo = Hud::ItemPanel::Interruptor, wg.rotulo = idioma::tr("Menos cuadros generados en giros rápidos");
+    wg.ayuda = idioma::tr("Weft sobre un juego: si la imagen se mueve mucho entre dos cuadros reales (un giro rápido de la cámara), genera menos cuadros en medio y vuelve a los tuyos al calmarse. Con pocos cuadros reales, un giro rápido es donde más se notan los fallos.");
+    wg.valor = v.weftMotionGuard;
+    pon(wg, "weft_motion_guard");
     /* (3.0.30) and the frame generation's defaults; (3.0.56) with what the FG tab had besides: the videos' FPS monitor and the game's MAKO
        profile */
     markSection(st, settingssections::Smoothness);
@@ -14564,6 +14571,10 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     static const char *kVal[] = {priority::kNormal, priority::kHigh, priority::kRealTime};
     if (sub < 0 || sub > 2 || !fija(id == "prioridad_video" ? "prioridad_video" : "prioridad_juego", kVal[sub])) return false;
     if (aviso) *aviso = idioma::tr("se aplica desde el siguiente vídeo");
+    return true;
+  }
+  if (id == "weft_motion_guard") {   /* (3.1.4) the viewer looks at serve.conf every 2 s */
+    if (!fija("weft_motion_guard", v.weftMotionGuard ? "no" : "si")) return false;
     return true;
   }
   if (id == "exp_tope_arrastre") {

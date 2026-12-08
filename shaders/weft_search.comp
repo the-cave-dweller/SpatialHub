@@ -7,17 +7,24 @@
    meet stay two, and zero for what does not move: subtitles, a game's HUD), the best one by the sum of absolute differences
    over a 3x3 tap patch, then a small search around it and a parabola through the costs for the fraction of a texel.
    The seeds are the 3x3 texels of the coarser level around this one (mode 3) or only the 2x2 nearest (mode 1): the wider
-   ring is what lets a small fast object, which the coarse levels only saw in one texel, be found again next to it. */
+   ring is what lets a small fast object, which the coarse levels only saw in one texel, be found again next to it.
+   (3.1.4) With the game's motion vectors (weft.h, usePrior) one more seed: the game's vector of this texel, scaled to this
+   level (and, for the forward direction, followed back to where the texel came from). Among the seeds about as good as the
+   best one it is the one taken; where it explains the patch worse (a still HUD over the moving scene, which the game's
+   vectors do not know about), block matching keeps what the picture shows. */
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D lumaPrev;
 layout(set = 0, binding = 1) uniform sampler2D lumaNew;
 layout(set = 0, binding = 2) uniform sampler2D seedFlow;
+layout(set = 0, binding = 3) uniform sampler2D prior;   /* (3.1.4) xy: where each texel of the newest frame was, in UV; z: there is one */
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outFlow;
 layout(push_constant) uniform Push {
   ivec2 size;
   ivec2 seedSize;
   vec4 f;   /* x: search step in texels · y: search radius in steps · z: 0 no seeds, 1 and 3 seeds from the coarser level (2x2, 3x3), 2 from this one · w: smoothness */
+  vec4 g;   /* (3.1.4) x: 1 = the game's prior is on */
 } pc;
+const int kSeeds = 12;
 
 const float kSpread = 2.0;
 /* how much dearer than the best a seed may be and still count as «as good» (mean absolute luminance difference, 0 to 1) */
@@ -44,7 +51,7 @@ float patchCost(sampler2D other, vec2 p, vec2 v, in float ref[9], float refMean,
   return sum * (1.0 / 9.0) + min(apart, kOffsetKnee + kOffsetShare * (apart - kOffsetKnee));
 }
 
-vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[10], int seedCount) {
+vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[kSeeds], int seedCount, int priorAt) {
   float ref[9];
   float refMean = 0.0;
   for (int i = 0; i < 9; i++) ref[i] = textureLod(from, (p + kTaps[i] * kSpread) * inv, 0.0).r, refMean += ref[i];
@@ -55,7 +62,7 @@ vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[10],
   const float smoothness = pc.f.w;
   vec2 best = seeds[0];
   float bestCost = 1e9, bestRaw = 0.0;
-  float raws[10];
+  float raws[kSeeds];
   for (int i = 0; i < seedCount; i++) {
     const float raw = patchCost(to, p, seeds[i], ref, refMean, inv);
     raws[i] = raw;
@@ -67,9 +74,19 @@ vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[10],
      or follow a hand that crosses them. Among the seeds that explain the patch about as well as the best, the smallest
      motion is taken. Where the patch is not ambiguous (the hand itself) only the right seed is that cheap */
   const float slack = kAmbiguity + kAmbiguityShare * bestRaw;
-  float shortest = length(best);
-  for (int i = 0; i < seedCount; i++)
-    if (raws[i] <= bestRaw + slack && length(seeds[i]) < shortest - 0.5) shortest = length(seeds[i]), best = seeds[i], bestRaw = raws[i];
+  if (priorAt >= 0 && raws[priorAt] <= bestRaw + slack) {
+    /* (3.1.4) the game knows its motion: where the picture cannot tell (a pattern a period away, motion blur), its vector,
+       not the shortest. Except standing still, when that explains the patch at least as well: the game's vectors are of
+       the scene under the HUD, and a flat HUD bar matches itself anywhere along it (MEASURED in weft_test motion: with the
+       vector taken there, the HUD went from 35-49 dB to 31-35) */
+    best = seeds[priorAt], bestRaw = raws[priorAt];
+    for (int i = 0; i < seedCount; i++)
+      if (i != priorAt && dot(seeds[i], seeds[i]) < 1e-6 && raws[i] <= raws[priorAt]) best = seeds[i], bestRaw = raws[i];
+  } else {
+    float shortest = length(best);
+    for (int i = 0; i < seedCount; i++)
+      if (raws[i] <= bestRaw + slack && length(seeds[i]) < shortest - 0.5) shortest = length(seeds[i]), best = seeds[i], bestRaw = raws[i];
+  }
   const float stepLen = pc.f.x;
   const int radius = int(pc.f.y);
   if (radius < 1) return best;
@@ -106,9 +123,9 @@ void main() {
   const vec2 p = vec2(at) + 0.5;
   const vec2 inv = 1.0 / vec2(pc.size);
   const int mode = int(pc.f.z);
-  vec2 forward[10], backward[10];
+  vec2 forward[kSeeds], backward[kSeeds];
   int count = 1;
-  for (int i = 0; i < 10; i++) forward[i] = backward[i] = vec2(0.0);
+  for (int i = 0; i < kSeeds; i++) forward[i] = backward[i] = vec2(0.0);
   if (mode == 3) {
     const vec2 scale = vec2(pc.size) / vec2(pc.seedSize);
     const ivec2 centre = ivec2(floor(p / scale));
@@ -136,7 +153,23 @@ void main() {
     }
     count = 5;
   }
-  const vec2 fw = estimate(lumaPrev, lumaNew, p, inv, forward, count);
-  const vec2 bw = estimate(lumaNew, lumaPrev, p, inv, backward, count);
+  /* (3.1.4) the game's vector, in this level's texels: backward where this texel of the newest frame was; forward, the
+     vector of the newest frame's texel that came from here (two rounds of x = p - back(x)) */
+  int priorAt = -1;
+  if (pc.g.x > 0.5) {
+    const vec2 level = vec2(pc.size);
+    const vec4 here = textureLod(prior, p * inv, 0.0);
+    if (here.z > 0.5) {
+      vec2 x = p - here.xy * level;
+      x = p - textureLod(prior, x * inv, 0.0).xy * level;
+      const vec4 there = textureLod(prior, x * inv, 0.0);
+      priorAt = count;
+      backward[count] = here.xy * level;
+      forward[count] = there.z > 0.5 ? -there.xy * level : -here.xy * level;
+      count++;
+    }
+  }
+  const vec2 fw = estimate(lumaPrev, lumaNew, p, inv, forward, count, priorAt);
+  const vec2 bw = estimate(lumaNew, lumaPrev, p, inv, backward, count, priorAt);
   imageStore(outFlow, at, vec4(fw, bw));
 }

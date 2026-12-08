@@ -232,6 +232,7 @@ struct CbSonda {
 
 /* (2.6.31) the optional neural rendering plugin: see neural_hook.h. nullptr unless SPATIALHUB_NEURAL=1 and the plugin loads */
 struct NeuralDevice;
+struct MotionExport;   /* (3.1.4) the game's motion vectors to Weft: see motion_export.h */
 
 struct Dispositivo {
   NeuralDevice *neural = nullptr;
@@ -462,6 +463,7 @@ struct Dispositivo {
   long hudCopias = 0;
   int hudQuerido = -1;   /* (protocol v5) the last thing the viewer said (-1 = nothing yet) */
   uint32_t salidaW = 0, salidaH = 0;    /* the swapchain: the HUD goes at that size */
+  MotionExport *motion = nullptr;       /* (3.1.4) motion_export.h; nullptr until DLSS names some vectors */
 };
 /* goes up when a device is destroyed: the drawing hooks' per-thread cache is no longer valid */
 std::atomic<uint64_t> g_generacion{1};
@@ -766,6 +768,7 @@ bool aplazarTodo() {
 }
 
 #include "neural_hook.h"
+#include "motion_export.h"   /* (3.1.4) */
 
 bool grabarCopiaImagen(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im, bool color, uint32_t descriptores,
                        const char *tipo = nullptr, const std::string &extra = std::string()) {
@@ -1958,6 +1961,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateImage(VkDevice device, const VkImageCreateI
   }
   VkImageCreateInfo c = *ci;
   if (esProfundidad(c.format)) c.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;   /* to be able to copy it */
+  motionUsage(d, c);   /* (3.1.4) and the float images that may be the motion vectors, to reduce them for Weft */
   /* phase 3 (probe): also the large colour ones of the formats that are saved, which DLSS may use */
   /* (phase 3b) and the colour render targets: among them is where the HUD is drawn */
   if (sonda() && bytesColor(c.format) && c.extent.width >= 1280 && c.samples == VK_SAMPLE_COUNT_1_BIT &&
@@ -2214,6 +2218,8 @@ VkImage elegirProfundidad(Dispositivo *d, Imagen *im) {
 VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLaunchInfoNVX *li) {
   Dispositivo *d;
   NeuralLaunch neural;   /* (2.6.31) only filled with the plugin in: see neural_hook.h */
+  VkImage motionDepth = VK_NULL_HANDLE;   /* (3.1.4) this launch's depth: its size is the render size the vectors have */
+  Imagen motionDepthIm{};
   {
     std::lock_guard<std::mutex> g(g_mx);
     d = dispositivo(cb);
@@ -2289,6 +2295,7 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
    MEASURED in Cyberpunk's menu, DLSS launches kernels on each frame (frame generation) without asking
        for any depth image («0 pedidas»), and counting launches the one by use never came in there */
     if (elegida != VK_NULL_HANDLE) d->tLanzamiento = ahora();
+    motionDepth = elegida, motionDepthIm = imElegida;
     if (d->neural) neuralGather(d, li, elegida, imElegida, &neural);
     /* (3.0.54) Smoke leaves the plugin's hook alone (feature_guard.h, «debe excluirlo»): the plugin has its own watchdog */
     if (elegida != VK_NULL_HANDLE && dlssComparte(d)) {
@@ -2315,6 +2322,8 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
   }
   /* (2.6.31) the plugin's work goes right before the first kernel that reads the colour input, and right after the one
      that writes the output: recorded here, in the game's own command buffer, like the depth's copy above */
+  /* (3.1.4) the game's motion vectors for Weft, before the launch that reads them (motion_export.h) */
+  motionAtLaunch(d, cb, li, motionDepth, motionDepthIm, neural.named);
   if (neural.wanted) neuralBeforeLaunch(d, cb, neural);
   d->cuLaunch(cb, li);
   if (neural.wanted) neuralAfterLaunch(d, cb, neural);
@@ -3198,6 +3207,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
   neuralDestroy(d);       /* (2.6.31) the plugin releases what it made on this device */
   cerrarCompartidas(d);   /* it waits for the card (here, outside g_mx, it can) and releases everything */
   liberarHud(d);
+  motionClose(d);   /* (3.1.4) */
   if (!d->aplazados.empty()) {
     anota("[aplazar] al cerrar el dispositivo: %zu apartadas se sueltan ahora (%ld en total)", d->aplazados.size(),
           d->aplazadosTotal);
