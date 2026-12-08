@@ -10951,6 +10951,85 @@ static EssentialLive essentialLive(const plugins::Essential &e) {
   return l;
 }
 static void fillTrace(const char *what);
+/* (3.2) THE NEURAL PLUGIN'S MODELS, in its card's details in Complementos: the one place to import a model from the downloads folder and to
+   delete one (the neural pages only choose; Rodolfo kept these when the pages' «MODELOS» list went). Downloading the Re-Detailer and the
+   official extraction from the user's own nvngx_dlssnr.dll in Descargas stay the essentials' rows above. The plugin's `neural-models` does
+   the work, one job at a time; the list is read while these rows are in sight (g_modelsShown) */
+static bool g_modelsShown = false;
+template <class Pon> static void filasModelosComplemento(Pon &&pon) {
+  const neuralmodels::State &s = neuralmodels::state();
+  g_modelsShown = true;
+  const auto info = [&](const std::string &label, const std::string &note, const std::string &help = std::string()) {
+    Hud::ItemPanel i;
+    i.tipo = Hud::ItemPanel::Info, i.rotulo = label, i.nota = note, i.ayuda = help;
+    pon(i, "");
+  };
+  const auto heading = [&](const char *name, const std::string &note) {
+    Hud::ItemPanel h;
+    h.tipo = Hud::ItemPanel::Seccion, h.talCual = true, h.rotulo = name, h.nota = note;
+    pon(h, "");
+  };
+  if (neuralmodels::program().empty()) {
+    info(idioma::tr("Falta el gestor de modelos"), idioma::tr("Actualiza el complemento de SpatialHub: el instalado no lo trae."));
+    return;
+  }
+  const neuralmodels::Runner &job = s.job;
+  const bool idle = job.pid <= 0;
+  size_t listed = 0;
+  for (const neuralmodels::Model &m : s.models) listed += m.installed ? 1 : 0;
+  heading(idioma::tr("Modelos instalados"), s.loaded ? std::to_string(listed) : std::string());
+  if (!idle) {
+    const std::string word = job.what == "import" ? idioma::tr("Importando…") : job.what == "download" ? idioma::tr("Descargando…") : idioma::tr("Borrando…");
+    info(word, job.subject.substr(job.subject.rfind('/') == std::string::npos ? 0 : job.subject.rfind('/') + 1));
+  }
+  if (!s.loaded) info(idioma::tr("Leyendo los modelos…"), std::string());
+  /* what is installed: each one with its size and, on hovering, what the plugin says of it; «Borrar» asks twice */
+  for (const neuralmodels::Model &m : s.models) {
+    const bool official = m.name == "official";
+    if (!m.installed) continue;
+    std::string help;
+    const auto line = [&](const char *label, const std::string &v) {
+      if (!v.empty()) help += (help.empty() ? "" : "\n") + std::string(label) + ": " + v;
+    };
+    line(idioma::tr("Formato"), m.format);
+    line(idioma::tr("Origen"), m.source);
+    line(idioma::tr("Autor"), m.author);
+    line(idioma::tr("Licencia"), m.licence);
+    line(idioma::tr("Entrenamiento"), m.training);
+    line(idioma::tr("Carpeta"), m.folder);
+    if (!m.usable) line(idioma::tr("No se puede usar"), m.refusal);
+    const std::string label = official ? std::string(idioma::tr("Oficial")) : m.name;
+    const std::string size = neuralMegabytes(m.bytes) + " MB" + (m.usable ? std::string() : " · " + std::string(idioma::tr("no se puede usar")));
+    if (!m.removable && official) {
+      info(label, size, help);
+      continue;
+    }
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton, b.rotulo = label, b.nota = size, b.ayuda = help;
+    b.valorTexto = idioma::tr("Borrar"), b.valor = idle;
+    if (g_perfilBorrar == "neural|model|" + m.name && (long)std::time(nullptr) < g_perfilBorrarHasta) b.valorTexto = idioma::tr("¿Seguro? Pica otra vez");
+    pon(b, "efx:nf:model_remove:" + m.name);
+  }
+  /* importing from the downloads folder: what neuralmodels::candidates finds there */
+  const std::string downloads = neuralmodels::downloadsDir();
+  heading(idioma::tr("Importar desde Descargas"), std::to_string(s.found.size()));
+  if (s.found.empty())
+    info(idioma::tr("Nada que importar"), downloads.empty() ? std::string(idioma::tr("No hay carpeta de descargas")) : downloads,
+         idioma::tr("Busca archivos .safetensors y carpetas con un manifest.json, un model.safetensors o un adapter.safetensors."));
+  for (const neuralmodels::Candidate &c : s.found) {
+    if (c.kind == neuralmodels::Candidate::Dll) {
+      info(c.name, idioma::tr("Un .dll no se puede leer"),
+           idioma::tr("El interior de sus pesos no está documentado. Pídele a su autor el adaptador (.safetensors) o el modelo canónico, y vuelve a pulsar Importar."));
+      continue;
+    }
+    Hud::ItemPanel b;
+    b.tipo = Hud::ItemPanel::Boton, b.rotulo = c.name;
+    b.nota = c.kind == neuralmodels::Candidate::Folder ? std::string(idioma::tr("Carpeta")) : neuralMegabytes(c.bytes) + " MB";
+    b.ayuda = c.path;
+    b.valorTexto = idioma::tr("Importar"), b.valor = idle;
+    pon(b, "efx:nf:model_import:" + c.path);
+  }
+}
 static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
@@ -10964,6 +11043,12 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         const size_t comma = list.find(',');
         id = list.substr(0, comma), list = comma == std::string::npos ? std::string() : list.substr(comma + 1);
         if (!id.empty()) g_pluginOpen.insert(id);
+      }
+    /* (3.2) `ctl hud` paints once: the neural card's models are read first, as the panel's loop would (filasModelosComplemento) */
+    if (g_pluginOpen.count("neural") && !neuralmodels::program().empty())
+      for (int i = 0; i < 150 && !(neuralmodels::state().loaded && neuralmodels::state().listing.pid <= 0); i++) {
+        neuralmodels::tick(true);
+        usleep(20000);
       }
     return true;
   }();
@@ -11239,6 +11324,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         }
       linkShown = false;
       if (there) updateRows(it);   /* (3.0.2) */
+      if (there && en.id == "neural" && it.applies() && !neuralown::installedLibrary().empty()) filasModelosComplemento(pon);   /* (3.2) */
       if (!there || en.fixed) continue;
       if (rm.how == plugins::RemoveHow::Folder) {
         Hud::ItemPanel both;
@@ -13662,9 +13748,10 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
 /* (2.7.5) once per loop of the panel: the plugin's models program, while a job is running.
    True when what the rows show changed; `notice` then holds the end of a job, if one ended */
 bool neuralModelsTick(bool onNeuralTab, std::string *notice) {
-  /* (3.2) no «MODELOS» list on the neural pages any more: the list is read once, on the neural tab, and a job that runs (a download from
-     Complementos) is followed */
-  const bool changed = neuralmodels::tick(onNeuralTab && !neuralmodels::state().loaded);   /* read once: the «Modelo» row greys what the plugin refuses */
+  /* (3.2) no «MODELOS» list on the neural pages any more: the list is read once on the neural tab, and while Complementos' neural card
+     shows its models; a job that runs is followed */
+  /* read once on the neural tab (the «Modelo» row greys what the plugin refuses), and while the neural plugin's card shows its models */
+  const bool changed = neuralmodels::tick((onNeuralTab && !neuralmodels::state().loaded) || g_modelsShown);
   neuralmodels::Result r;
   bool told = false;
   while (neuralmodels::takeDone(&r)) {
@@ -13690,6 +13777,7 @@ bool neuralModelsTick(bool onNeuralTab, std::string *notice) {
 }
 
 void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
+  g_modelsShown = false;   /* (3.2) the rows of this fill say whether the neural card shows its models */
   if (st.pestana != 6) {
     libraryFiles.clear();
     st.sidePreview.clear(), st.sidePreviewName.clear();
@@ -13861,7 +13949,10 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     const auto acts = g_cardActions.find(who);
     if (acts == g_cardActions.end() || sub < 0 || (size_t)sub >= acts->second.size()) return false;
     if (acts->second[(size_t)sub] == "more") {
-      if (!g_pluginOpen.erase(who)) g_pluginOpen.insert(who);
+      if (!g_pluginOpen.erase(who)) {
+        g_pluginOpen.insert(who);
+        if (who == "neural") neuralmodels::opened();   /* (3.2) its models read again (filasModelosComplemento) */
+      }
       return true;
     }
     return aplicarComplemento(acts->second[(size_t)sub] + ":" + who, aviso);

@@ -2087,6 +2087,42 @@ esac
       d.compareModel.clear();
       neuralown::write("", d);
     }
+    // (3.2) importing from Descargas and deleting a model: in Complementos, the neural plugin's card's details, the one place for them
+    {
+      const std::string data = std::getenv("XDG_DATA_HOME"), folder = data + "/spatialhub/plugins/neural";
+      check(system(("mkdir -p '" + folder + "'").c_str()) == 0, "the neural plugin's folder");
+      std::ofstream(folder + "/plugin.conf") << "id = neural\nname = SpatialHub Neural\nversion = 0.5.11\nabi = 1\nlayer = layer.so\nviewer = viewer.so\nrequires = layer\n";
+      std::ofstream(folder + "/layer.so") << "";
+      std::ofstream(folder + "/viewer.so") << "";
+      st.pestana = 0;
+      fill();
+      check(has("plugin:card:neural") && !has("efx:nf:model_import:" + home + "/Descargas/lora.safetensors"), "Complementos: the neural card, its details closed");
+      if (row("plugin:card:neural").valorTexto.find(idioma::tr("Necesita una tarjeta NVIDIA RTX 40 o más nueva")) == std::string::npos) {
+        check(apply("plugin:card:neural", (int)row("plugin:card:neural").opciones.size() - 1, 0, true), "its details open");
+        settle(false);
+        const std::string lora = home + "/Descargas/lora.safetensors", ext = home + "/Descargas/ext";
+        check(has("efx:nf:model_import:" + lora) && has("efx:nf:model_import:" + ext) && !has("efx:nf:model_import:" + home + "/Descargas/old.dll") &&
+                  has("efx:nf:model_remove:alpha") && !has("efx:nf:model_remove:official") && row("efx:nf:model_remove:alpha").valorTexto == idioma::tr("Borrar"),
+              "its models with «Borrar», and «Importar» for what Descargas holds");
+        check(apply("efx:nf:model_import:" + lora, 0, 0, true) && error == idioma::tr("Importando…"), "importing: " + error);
+        const std::string notice = settle(false);
+        check(notice == idioma::trf("modelo «{}» importado", {"lora"}) && logged().find("import " + lora + "\n") != std::string::npos, "imported: " + notice);
+        check(apply("efx:nf:model_remove:alpha", 0, 0, true) && row("efx:nf:model_remove:alpha").valorTexto == idioma::tr("¿Seguro? Pica otra vez") &&
+                  logged().find("remove alpha") == std::string::npos,
+              "the first click only asks");
+        check(apply("efx:nf:model_remove:alpha", 0, 0, true) && settle(false) == idioma::trf("modelo «{}» borrado", {"alpha"}) && logged().find("remove alpha\n") != std::string::npos,
+              "the second deletes it");
+        apply("plugin:card:neural", (int)row("plugin:card:neural").opciones.size() - 1, 0, true);
+      } else {
+        std::puts("(this machine has no RTX 40 or newer: the neural card's models are not checked)");
+      }
+      st.pestana = 5;
+      apply("efx:abrir:*", 0, 0, true);
+      apply("efx:tab", 1, 0, true);
+      check(system(("rm -rf '" + folder + "'").c_str()) == 0, "that folder out");
+      neuralmodels::opened();
+      settle(false);
+    }
     // the plugin's status: the reason a model cannot run, in one line in sight and in «Ahora»
     {
       const std::string state = std::getenv("SPATIALHUB_NEURAL_STATE");
