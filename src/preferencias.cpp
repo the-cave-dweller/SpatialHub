@@ -5784,7 +5784,7 @@ static std::vector<NeuralModelChoice> neuralModelChoices(const std::string &curr
 }
 static int neuralModelIndex(const std::vector<NeuralModelChoice> &all, const std::string &name) {
   for (size_t i = 0; i < all.size(); i++)
-    if (all[i].name == (name.empty() ? std::string("official") : name)) return (int)i;
+    if (all[i].name == (name.empty() ? std::string(neuralown::kDefaultModel) : name)) return (int)i;
   return -1;
 }
 /* the choice row of a model: «Oficial» and the user's ones, those the plugin refuses in grey with its reason in their help. `none`:
@@ -5833,7 +5833,7 @@ static std::vector<NeuralCompareChoice> neuralCompareChoices(const std::string &
   std::vector<NeuralCompareChoice> out(1);
   out[0].label = idioma::tr("Original");
   for (const NeuralModelChoice &c : neuralModelChoices(std::string()))
-    if (c.name != (pageModel.empty() ? std::string("official") : pageModel)) {
+    if (c.name != (pageModel.empty() ? std::string(neuralown::kDefaultModel) : pageModel)) {
       NeuralCompareChoice m;
       m.label = neuralModelTitle(c.name), m.model = c.name, m.usable = c.usable, m.refusal = c.refusal;
       out.push_back(std::move(m));
@@ -7094,11 +7094,16 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     {
       /* (2.7.5) SpatialHub's renderer: the model of this page (the default or the game's own section); the list of models is under «Más» */
       Hud::ItemPanel mo;
-      mo.tipo = Hud::ItemPanel::Opciones, mo.rotulo = idioma::tr("Modelo");
+      /* (3.1.2) one place for the default model: «Todos los juegos» says so («Modelo por defecto», the re-detailer from the factory),
+         and a game's own page says what it would be without its own («Modelo (por defecto: X)») */
+      mo.tipo = Hud::ItemPanel::Opciones;
+      if (!specificGame) mo.rotulo = idioma::tr("Modelo por defecto");
+      else mo.rotulo = idioma::trf("Modelo (por defecto: {})", {neuralown::read("").model.empty() ? std::string(neuralown::kDefaultModel) : neuralown::read("").model});
       neuralModelRow(mo, own.model, nullptr);
       const std::vector<std::string> tags = mo.ayudas;
       fit(mo, true, tags);
-      mo.ayuda = idioma::tr("«Oficial» es el que extrajiste tú de un archivo tuyo; los demás son los tuyos (se añaden en MODELOS). Cambia en vivo, en menos de un segundo. Si uno no puede correr, la imagen sale sin tocar y «Ahora» dice por qué.");
+      mo.ayuda = idioma::tr(specificGame ? "«Oficial» es el que extrajiste tú de un archivo tuyo; los demás son los tuyos (se añaden en MODELOS). Cambia en vivo, en menos de un segundo. Si uno no puede correr, la imagen sale sin tocar y «Ahora» dice por qué."
+                                        : "El modelo de todos los juegos que no eligen uno propio, y de los nuevos: el Neural Re-Detailer de fábrica, el de NVIDIA («Oficial») si lo extrajiste, o cualquiera de los tuyos (se añaden en MODELOS). Cambia en vivo, en menos de un segundo. Si uno no puede correr, la imagen sale sin tocar y «Ahora» dice por qué.");
       mo.propio = specificGame && own.own;
       pon(mo, "efx:nf:own_model" + tail);
     }
@@ -13743,7 +13748,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
         /* (v1.79) with their short names, as they go in a row (Rodolfo: «sería como profundidad, HUD, cabeza, versión, idioma y FPS monitor») */
         /* (3.1) no depth button here any more (Rodolfo asked to remove it): its one place is Ajustes › Pantalla y 3D's
            «Modo de profundidad» */
-        {"hud_plano", idioma::tr("HUD"), idioma::tr(v.hudPlano ? "En el plano" : "Con relieve"), v.hudPlano, 2},
+        /* (3.1.2) no HUD button either (Rodolfo: «por defecto y sin botón, el botón va a ajustes»): the flat HUD is on by default and
+           its one place is the row of Ajustes (Pantalla y 3D): the flat HUD of the game */
         {"rastreo", idioma::tr("Cabeza"), onOff(v.rastreo), v.rastreo, 3},
         {"fps_juego", idioma::tr("Monitor de FPS"), onOff(v.fpsJuego), v.fpsJuego, 4},
         /* (3.0.44) no «Versión» tile any more (Rodolfo: «the bottom update button should not be necessary»): the version and the
@@ -13825,34 +13831,7 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
    knob where it is. Before, it went back to the saved one half way through the drag */
 /* (2.7.5) once per loop of the panel: the plugin's models program, when «MODELOS» is open on a page of the neural tab, or a job is running.
    True when what the rows show changed; `notice` then holds the end of a job, if one ended */
-/* (2.8.2) without an official extraction the default `official` finds nothing: with the Neural Re-Detailer installed, the default section's
-   model becomes it (only while it says `official`, which is also what a file without the line means). True when it was written */
-static bool adoptReDetailer(std::string *notice) {
-  if (neuralown::installedLibrary().empty() || dlssimport::extractionThere()) return false;
-  if (::access((neuralmodels::modelsDir() + "/neural-re-detailer/manifest.json").c_str(), R_OK) != 0 &&
-      ::access((neuralmodels::modelsDir() + "/neural-re-detailer").c_str(), R_OK) != 0)
-    return false;
-  neuralown::Settings s = neuralown::read("");
-  if (!s.model.empty() && s.model != "official") return false;
-  s.model = "neural-re-detailer";
-  std::string err;
-  if (!neuralown::write("", s, &err)) {
-    std::fprintf(stderr, "[neural-models] could not choose the Re-Detailer: %s\n", err.c_str());
-    return false;
-  }
-  std::printf("[neural-models] no official extraction: the default model is now neural-re-detailer\n");
-  std::fflush(stdout);
-  if (notice) *notice = idioma::tr("Sin el modelo oficial, el renderizado neuronal usa el Neural Re-Detailer: cámbialo en «Modelo» cuando quieras.");
-  return true;
-}
-
 bool neuralModelsTick(bool onNeuralTab, std::string *notice) {
-  static bool looked = false;   /* once per panel: a Re-Detailer installed before this version */
-  bool adopted = false;
-  if (!looked) {
-    looked = true;
-    adopted = adoptReDetailer(notice);
-  }
   const bool changed = neuralmodels::tick(onNeuralTab && g_modelsShown && seccionesAbiertas().count("efx-models") > 0);
   neuralmodels::Result r;
   bool told = false;
@@ -13864,7 +13843,6 @@ bool neuralModelsTick(bool onNeuralTab, std::string *notice) {
                                                                                                        : idioma::trf("modelo «{}» borrado", {name});
     }
     if (r.what == "download") g_modelOutcome[r.subject] = r.ok ? std::string() : r.error;   /* (2.7.7) its row says it */
-    if (r.what == "download" && r.ok && r.subject == "neural-re-detailer") adoptReDetailer(notice);   /* (2.8.2) */
     std::printf("[neural-models] %s %s: %s\n", r.what.c_str(), r.subject.c_str(), r.ok ? "done" : r.error.c_str());
     std::fflush(stdout);
     told = true;
@@ -13876,7 +13854,7 @@ bool neuralModelsTick(bool onNeuralTab, std::string *notice) {
     const double t = monotonicSeconds();
     if (t - progressAt >= 1.0 || t < progressAt) progressAt = t, progress = true;
   }
-  return changed || told || progress || adopted;
+  return changed || told || progress;
 }
 
 void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
@@ -13938,7 +13916,7 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
 static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   llenarFilas(st, v, juegos, ids);
   if (!st.marco || st.teselas.empty()) return;
-  static const char *kEnTesela[] = {"hud_plano", "fps_juego", "rastreo", "idioma"};   /* (3.1) the depth's mode is a row again: no tile */   /* (3.0.44) the update's row is Programa's again */
+  static const char *kEnTesela[] = {"fps_juego", "rastreo", "idioma"};   /* (3.1) the depth's mode is a row again: no tile */   /* (3.0.44) the update's row is Programa's again */
   std::vector<Hud::ItemPanel> items;
   std::vector<std::string> nids;
   for (size_t k = 0; k < st.items.size() && k < ids.size(); k++) {

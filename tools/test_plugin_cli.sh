@@ -45,8 +45,8 @@ card() { mkdir -p "$T/pci-$1/0000:0$2:00.0"; printf '%s\n' "$3" > "$T/pci-$1/000
 card amd 3 0x1002 0x744c; card mixed 3 0x1002 0x164e; card mixed 4 0x10de 0x2684
 PCI="$T/pci-amd"; check "AMD only: no neural model in essentials" '! run essentials | grep -q "^id neural"'
 check "AMD only: the neural plugin needs an RTX 40" 'run list | grep -q "^id neural .*applies no:gpu:rtx40"'
-PCI="$T/pci-mixed"; check "a Ryzen iGPU beside an RTX 4090: the official DLSS model first, recommended" \
-  'run essentials | grep -A4 "^id neural-official" | grep -q "^recommended yes" && [ "$(run essentials | grep "^id neural" | head -1)" = "id neural-official" ]'
+PCI="$T/pci-mixed"; check "a Ryzen iGPU beside an RTX 4090: the official DLSS model first, the Re-Detailer recommended" \
+  'run essentials | grep -A4 "^id neural-re-detailer" | grep -q "^recommended yes" && [ "$(run essentials | grep "^id neural" | head -1)" = "id neural-official" ]'
 check "and the neural plugin applies" '! run list | grep -q "^id neural .*applies no"'
 PCI=
 check "path lists the roots" 'run path | grep -q "^root $T/extra"'

@@ -196,11 +196,15 @@ inline bool laterTake(Later l[3], const std::string &k, const std::string &v) {
   return true;
 }
 
+/* (3.1.2) the model of a scope that never wrote one */
+inline constexpr const char *kDefaultModel = "neural-re-detailer";
+
 struct Settings {
   bool enabled = false;
   /* (3.1.2) THE FACTORY LOOK, Rodolfo's own settings for Cyberpunk: before the upscaler, Remix at intensity 2, natural style. What
-     a section that never was written has, and what the plugin has for a key that is missing (its configure()). The model stays
-     `official`, which the plugin resolves to the user's extraction and, without one, to the Neural Re-Detailer */
+     a section that never was written has, and what the plugin has for a key that is missing (its configure()). The model is the
+     Neural Re-Detailer (Rodolfo, 2026-12-07: «el modelo por defecto siempre sea neural-re-detailer»); NVIDIA's own, the user's
+     extraction, stays one choice away as `official`, and a value saved in a section wins */
   int placement = 0;          /* 0 before DLSS · 1 after · 2 both · 3 auto */
   int preset = 4;             /* an index into kPresets: remix */
   float intensity = 2.0f;     /* 0..2 */
@@ -225,7 +229,7 @@ struct Settings {
   int passStyle[3] = {-1, -1, -1};
   float passTone[3] = {-1.0f, -1.0f, -1.0f}, passStructure[3] = {-1.0f, -1.0f, -1.0f};
   bool history = true;
-  std::string model = "official";   /* (2.7.5) `official`, or the folder name of one of the user's own models */
+  std::string model = kDefaultModel;   /* (2.7.5) `official`, or the folder name of one of the user's own models; (3.1.2) the Re-Detailer by default */
   std::string compareModel;         /* (2.7.5) the model whose edit is on the line's other side; empty: the untouched picture */
   bool compareSwap = false;         /* (2.7.11) the two sides swapped */
   int modelInterval = 1;            /* (2.7.5) 1..4: the network runs on one frame of this many */
@@ -518,7 +522,7 @@ inline std::string withSection(const std::string &text, const std::string &app, 
   }
   put("history", s.history ? "1" : "0");
   /* (2.7.5) the model, and the edit cache; the compare model only where it was ever chosen */
-  put("model", s.model.empty() ? "official" : s.model);
+  put("model", s.model.empty() ? std::string(kDefaultModel) : s.model);
   put("model_interval", std::to_string(std::max(1, std::min(4, s.modelInterval))));
   {
     bool hadCompare = false;

@@ -9,9 +9,14 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
   rendering sean las default». Lo que no tenga ya guardado un juego, ni el [default], arranca con «Dónde actúa» antes de
   DLSS, el look Remix (tono local 0,30 · estructura local 0,70 · piel 0,50) con intensidad 2,00, estilo natural, el
   modelo a toda resolución, un pase, historial y «Modelo cada» 1. Antes era Auto, Reference a 1,00 y estilo por defecto.
-  El modelo sigue siendo «oficial»: es el de NVIDIA que sacaste de tus archivos de DLSS y, si no lo tienes, el
-  Neural Re-Detailer (el plugin neural 0.5.11 lo elige solo cuando falta el oficial). «Detalle donde miras» sigue en
-  «Movimiento y caras». Lo ya guardado manda, y los vídeos y el escritorio (el visor) conservan sus valores.
+  El modelo de fábrica es siempre el Neural Re-Detailer (Rodolfo: «que el modelo por defecto siempre sea
+  neural-re-detailer»), aunque hayas extraído el de NVIDIA: ese es opcional, se elige en «Modelo» y el plugin neural
+  0.5.11 también arranca con el Re-Detailer cuando no hay línea `model`. En Plugins, «Recomendado» es el Re-Detailer.
+  «Detalle donde miras» sigue en «Movimiento y caras». Lo ya guardado manda, y los vídeos y el escritorio (el visor)
+  conservan sus valores.
+- **El HUD del juego, sin relieve y sin botón.** Rodolfo: «el HUD con relieve apagado, por defecto y sin botón, el botón va a
+  ajustes». El HUD queda en el plano de la pantalla (`hud_plano`, encendido de fábrica; lo guardado manda) y el botón rápido
+  «HUD» de la barra de título desaparece: el único lugar es Ajustes › Pantalla y 3D › «HUD del juego en el plano de la pantalla».
 - **Las texturas ya no parpadean con el renderizado neuronal de SpatialHub dentro de Cyberpunk 2077.** Rodolfo: «hay
   texturas parpadeando con el modelo», y poner «Modelo cada» en 1 no lo cambió. El registro de la capa lo explicaba:
   cada cuadro decía «motion vectors none: no history» (con historial 0, sin él 75201), aunque el historial estaba pedido.

@@ -237,7 +237,7 @@ int main() {
     cards("blackwell", {{"0x10de", "0x2c02"}});
     CHECK(plugins::neuralCardHere());
     const auto es = plugins::essentials(true);
-    CHECK(es[1].recommended && !es[2].recommended && es[1].downloadHow.empty());   // the official one first, recommended, never downloaded by us
+    CHECK(!es[1].recommended && es[2].recommended && es[1].downloadHow.empty());   // (3.1.2) the official one first and optional, never downloaded by us; the Re-Detailer recommended
   }
   /* the essentials: nothing at first, the neural ones waiting for the plugin; then the depth network and the re-detailer found */
   {

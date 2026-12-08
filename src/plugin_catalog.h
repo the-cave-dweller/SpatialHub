@@ -589,7 +589,7 @@ struct Essential {
   std::string downloadHow;           /* the command «Descargar» runs; empty: not downloadable (the user's own file) */
   bool notice = false;               /* a third party's terms are shown and accepted first (`--accept`) */
   bool neededFor3d = false;
-  bool recommended = false;          /* (3.0.12) «Recomendado» while it is missing (the official DLSS model) */
+  bool recommended = false;          /* (3.0.12) «Recomendado» while it is missing (3.1.2: the Neural Re-Detailer, the default model) */
   std::vector<std::string> present;  /* any of these existing (relative to $HOME when not absolute) is «installed» */
   EssentialState state = EssentialState::Missing;
   int percent = -1;                  /* while downloading, when known */
@@ -613,12 +613,12 @@ inline std::vector<Essential> essentials(bool neuralInstalled) {
     d.present = {".local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx", ".local/share/odysseyvk/models/depth_anything_v2_small.onnx"};
     e.push_back(d);
   }
-  /* (3.0.12) the neural models only where the plugin runs (neuralCardHere). The official one first and recommended (Rodolfo: «recomienda
+  /* (3.0.12) the neural models only where the plugin runs (neuralCardHere). (3.1.2) The Re-Detailer is the recommended one and the default; the official one first and optional (3.0.12 had it recommended, Rodolfo: «recomienda
      también en el menú de plugins en la primera apertura conseguir el DLSS de NVIDIA original»): it is the model the neural rendering is
      built for; the Re-Detailer is a modified alternative. The user downloads NVIDIA's file; SpatialHub never does */
   if (neuralCardHere()) {
     Essential o;
-    o.id = "neural-official", o.plugin = "neural", o.name = "DLSS de NVIDIA (modelo oficial)", o.recommended = true;
+    o.id = "neural-official", o.plugin = "neural", o.name = "DLSS de NVIDIA (modelo oficial)";
     /* No download button: NVIDIA publishes no page of its own that ships nvngx_dlssnr.dll (checked 7 Dec 2026: the DLSS SDK on
        github.com/NVIDIA/DLSS, Streamline and developer.nvidia.com/rtx/dlss carry nvngx_dlss, _dlssd and _dlssg, not _dlssnr), and the
        copies elsewhere are third parties'. The file comes with the games that bring DLSS 5's neural rendering */
@@ -631,7 +631,7 @@ inline std::vector<Essential> essentials(bool neuralInstalled) {
                  envOr("XDG_DATA_HOME", home() + "/.local/share") + "/odysseyvk/models/neural-rendering/full/manifest.json"};
     e.push_back(o);
     Essential r;
-    r.id = "neural-re-detailer", r.plugin = "neural", r.name = "Neural Re-Detailer";
+    r.id = "neural-re-detailer", r.plugin = "neural", r.name = "Neural Re-Detailer", r.recommended = true;   /* (3.1.2) the default model */
     /* (2.8.2) a modified network its author publishes, fetched from the author's page after the notice is accepted; it does not need the
        official extraction (the plugin brings its layout) */
     r.description = "Alternativa modificada que publica su autor (bambushu); se baja de su página tras aceptar su aviso. No necesita el modelo oficial.";

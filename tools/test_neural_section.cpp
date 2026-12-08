@@ -1997,8 +1997,9 @@ esac
     for (int i = 0; i < 5; i++) prefs::neuralModelsTick(true, nullptr);
     usleep(50000);
     check(logged().empty() && neuralmodels::state().listing.pid <= 0 && !neuralmodels::busy(), "folded: no process was started: " + logged());
-    check(row("efx:nf:own_model:").opciones == std::vector<std::string>({idioma::tr("Oficial")}) && row("efx:nf:own_model:").elegido == 0,
-          "«Modelo» offers only «Oficial» before any model is on disk");
+    check(row("efx:nf:own_model:").opciones == std::vector<std::string>({idioma::tr("Oficial"), "neural-re-detailer"}) && row("efx:nf:own_model:").elegido == 1 &&
+              row("efx:nf:own_model:").rotulo == idioma::tr("Modelo por defecto"),
+          "«Modelo por defecto» (3.1.2): «Oficial» and the factory Re-Detailer (chosen, not installed yet) before any model is on disk");
 
     check(apply("plegar:efx-models", 0, 0, true) && row("plegar:efx-models").valor, "unfolded");
     settle(true);
@@ -2105,8 +2106,8 @@ esac
     {
       const int alpha = optionIndex("efx:nf:own_model:", "alpha"), broken = optionIndex("efx:nf:own_model:", "broken");
       check(row("efx:nf:own_model:").estadosOpc[(size_t)broken] == 2 && row("efx:nf:own_model:").ayudas[(size_t)broken].find("no model.conf") != std::string::npos &&
-                row("efx:nf:own_model:").estadosOpc[(size_t)alpha] == 0 && row("efx:nf:own_model:").elegido == 0,
-            "«Modelo»: Oficial chosen, the model the plugin refuses in grey with why");
+                row("efx:nf:own_model:").estadosOpc[(size_t)alpha] == 0 && row("efx:nf:own_model:").elegido == optionIndex("efx:nf:own_model:", "neural-re-detailer"),
+            "«Modelo»: the factory Re-Detailer chosen (3.1.2), the model the plugin refuses in grey with why");
       check(apply("efx:nf:own_model:", alpha, 0, true) && neuralown::read("").model == "alpha" && row("efx:nf:own_model:").elegido == alpha, "the model written to the default section: " + error);
       check(!apply("efx:nf:own_model:", broken, 0, true) && neuralown::read("").model == "alpha" && error.find("no model.conf") != std::string::npos, "one the plugin refuses is not chosen: " + error);
       // a game's own page writes the game's section only
@@ -2209,7 +2210,7 @@ esac
       neuralown::Settings plain = neuralown::read("");
       plain.model = "alpha", plain.modelInterval = 3, plain.compareModel = "stay";
       neuralown::wear(plain, {{"preset", "light"}});
-      check(plain.model == "official" && plain.modelInterval == 1 && plain.compareModel == "stay", "a profile that says nothing of them: the default model, every frame, the page's compare model");
+      check(plain.model == neuralviewer::Settings{}.model && plain.modelInterval == 1 && plain.compareModel == "stay", "a profile that says nothing of them: the default model, every frame, the page's compare model");
     }
     // the plugin's status: the reason a model cannot run, and what the cache measured
     {
@@ -2236,8 +2237,8 @@ esac
       neuralmodels::opened();
       settle(true);
       const int alpha = optionIndex("efx:nf:nv_model:desktop", "alpha");
-      check(apply("efx:nf:nv_model:desktop", alpha, 0, true) && neuralviewer::read("desktop").model == "alpha" && neuralviewer::read("video").model == "official" &&
-                neuralviewer::read("viewer").model == "official" && neuralown::read("").model == "alpha",
+      check(apply("efx:nf:nv_model:desktop", alpha, 0, true) && neuralviewer::read("desktop").model == "alpha" && neuralviewer::read("video").model == neuralown::kDefaultModel &&
+                neuralviewer::read("viewer").model == neuralown::kDefaultModel && neuralown::read("").model == "alpha",
             "the desktop's section got it, no other did: " + error);
       check(neuralown::read("730390").model == "official", "(and the game's own in-game section is as it was)");
       check(row("efx:nf:nv_interval:desktop").opciones.size() == 3 && apply("efx:nf:nv_interval:desktop", 1, 0, true) && neuralviewer::read("desktop").modelInterval == 2 &&
