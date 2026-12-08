@@ -5345,14 +5345,18 @@ void Hud::dibujaPanel(int vw, int vh) {
     const panellayout::Tabs how = panellayout::tabs(anchoC, nT);
     /* (v1.86) they are dragged to another place, like the options at the bottom; with one in the hand all are as wide */
     tabsSeen_ = vistas;
-    /* (3.1) a pinned category of Ajustes' list is a shortcut into it: lit while its section is the one in sight, Ajustes otherwise */
+    /* (3.1) a pinned category of Ajustes' list is a shortcut into it: lit while its section is the one opened, Ajustes otherwise. (3.1.2) The
+       one opened, not the one in sight: scrolling the list no longer moves the light from shortcut to shortcut (Rodolfo: it only moves
+       when a tab is picked) */
     int litTab = st_.pestana;
-    if (st_.pestana == 3 && !st_.settingsSection.empty() && !st_.reportPage) {
-      /* the section it is going to (a jump still pending), else the one in sight, else the one opened */
-      const std::string &here = !st_.settingsJump.empty() ? st_.settingsJump : !st_.settingsHere.empty() ? st_.settingsHere : st_.settingsSection;
+    if (st_.pestana == 3 && !st_.settingsSection.empty() && !st_.reportPage)
       for (int v : vistas)
-        if (v >= pinnedtabs::kSectionTab && pinnedtabs::keyOf(v) == "ajustes:" + here) litTab = v;
-    }
+        if (v >= pinnedtabs::kSectionTab && pinnedtabs::keyOf(v) == "ajustes:" + st_.settingsSection) litTab = v;
+    /* (3.1.2) the sliding line never goes to Ajustes (Rodolfo: «quita la rayita de las pestañas cuando se vaya a Ajustes, es un salto
+       innecesario; que se quede mientras en la última que estuvo de las fijadas»): it stays on the last other tab picked; Ajustes shows it
+       is open by its own tint and accent icon. Nor does it follow a page opened from a chip (not a tab) */
+    if (litTab != 3 && std::find(vistas.begin(), vistas.end(), litTab) != vistas.end()) lineTab_ = litTab;
+    if (std::find(vistas.begin(), vistas.end(), lineTab_) == vistas.end()) lineTab_ = -1;
     int chosenT = -1, heldT = -1;
     for (int k = 0; k < nT; k++) {
       if (vistas[(size_t)k] == litTab) chosenT = k;
@@ -5572,7 +5576,7 @@ void Hud::dibujaPanel(int vw, int vh) {
           for (int fx = 0; fx < 2; fx++)
             mask9({d.x + (4.0f + 4.0f * (float)fx) * s * ts, d.y + d.h * 0.5f + (-6.0f + 5.5f * (float)fy) * s * ts, 2.2f * s, 2.2f * s}, 0, 1.1f * s, ink[0], ink[1], ink[2],
                   (moving ? 0.90f : 0.40f) * rd);
-      if (puesta && !(moving && heldOut))
+      if (i == lineTab_ && !(moving && heldOut))
         rayaPuesta = tabsColumn ? Rect{tabSide == pinnedtabs::Side::Left ? d.x : d.x + d.w - 3.0f * s, d.y, 3.0f * s, d.h}
                                 : Rect{d.x + 0.18f * d.w, d.y + d.h - 2.0f * s, 0.64f * d.w, 2.0f * s};   /* (3.1) a thinner, shorter line in a row */
       /* (3.1) an Ajustes section pinned as a tab: its icon */

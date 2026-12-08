@@ -1485,6 +1485,7 @@ private:
   float panelScrollTope_ = 0.0f;
   Rect panelWinMode_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.1) the pill's halves */
   Rect winModeBox_{-10.0f, -10.0f, 0.0f, 0.0f};
+  int lineTab_ = -1;   /* (3.1.2) the tab the sliding line is on: the last pinned tab picked other than Ajustes */
   Rect titlePages_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.1) Efectos and Fondos out of the row: chips at its end */   /* and the whole pill, last frame's: whether the mouse is on it */
   std::vector<Rect> panelUnpin_;        /* (3.1) each pinned tab's ✕, while the mouse is on it */
   int unpinHov_ = -1;
