@@ -10,6 +10,7 @@
 #include "teclado.h"
 #include "headshare.h"   /* (2.0) the head, from a viewer that has the camera */
 #include "head_calibration.h"   /* (3.0.44) the posture and the calibration */
+#include "headrecord.h"   /* (3.1.2) the head probe asks the tracker for a record */
 #include "camera_hang.h"   /* (3.0.56) the monitor camera that hung */
 #include "games_order.h"   /* (1.98) the carousel goes in the grid's order and by its letters */
 #include "panel_ajustes.h"
@@ -1398,6 +1399,7 @@ int cmdAjustes(int argc, char **argv) {
     double phaseAt = 0.0, loggedAt = -10.0;
     FILE *log = nullptr;
     std::vector<double> yaw, pitch, rawX, rawY;
+    double recordAskedAt = -1.0;   /* (3.1.2) */
   } probe;
   auto probeSay = [&](const char *fmt, auto... args) {
     char line[512];
@@ -1425,6 +1427,7 @@ int cmdAjustes(int argc, char **argv) {
   auto calStop = [&](const char *why) {
     if (cal.mode == 3) {   /* the probe: its log closes, and so does the panel */
       if (probe.log) std::fclose(probe.log), probe.log = nullptr;
+      headrecord::stop();   /* (3.1.2) */
       cal.mode = 0;
       st.headCal = {};
       if (why) std::printf("[headprobe] %s\n", why), std::fflush(stdout);
@@ -1462,6 +1465,9 @@ int cmdAjustes(int argc, char **argv) {
       probeSay("phase %s: «%s» (dot at %.2f %.2f of the screen)", kProbe[probe.phase].tag, kProbe[probe.phase].line, kProbe[probe.phase].x, kProbe[probe.phase].y);
     }
     const ProbePhase &ph = kProbe[probe.phase];
+    /* (3.1.2) the tracker records every frame meanwhile, labelled with the phase (headrecord.h): why a pose had no angles, the
+       landmarks, the pupils. No pictures */
+    if (now - probe.recordAskedAt >= 0.5) probe.recordAskedAt = now, headrecord::ask(ph.tag, false);
     c.target[0] = ph.x, c.target[1] = ph.y;
     c.line = idioma::tr(ph.line);
     c.sub = idioma::trf("{} s", {std::to_string((int)std::ceil(ph.seconds - (now - probe.phaseAt)))});

@@ -106,6 +106,12 @@ struct TrackSample {
   double gazeX = 0.0, gazeY = 0.0;
   bool headAnglesValid = false;
   double yawDegrees = 0.0, pitchDegrees = 0.0, rollDegrees = 0.0;
+  /* (3.1.2) the face model's fit: its reprojection error (px, -1 if it never got that far), what refused it (nullptr when valid
+     or not asked), and the five landmarks of the left view it used (YuNet: right eye, left eye, nose, mouth right, mouth left) */
+  double headAngleRms = -1.0;
+  const char *headAngleWhy = nullptr;
+  bool landmarksValid = false;
+  double landmarksPx[5][2] = {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}};
   bool predicted = false;   /* the last pose is kept, it is not measured */
   bool relocked = false;    /* a new measurement replaced the held pose after consecutive large changes */
   double eyeMillimetres[3] = {0, 0, 0};  /* midpoint of the eyes, left camera */

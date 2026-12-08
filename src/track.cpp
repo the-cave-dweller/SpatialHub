@@ -50,7 +50,10 @@ static bool panelTransform(const TrackerTransform &tr, const double point[3], do
 static bool headAngles(const CameraCalibration &calib, const TrackerTransform &xform,
                        const headpose::Landmarks &points, double height, TrackSample &out) {
   cv::Matx33d rotation;
-  if (!headpose::orientation(points, calib, rotation, height)) return false;
+  if (!headpose::orientation(points, calib, rotation, height, &out.headAngleRms)) {
+    out.headAngleWhy = headpose::refusal();
+    return false;
+  }
   const double forward[3] = {-rotation(0, 2), -rotation(1, 2), -rotation(2, 2)};
   const double up[3] = {-rotation(0, 1), -rotation(1, 1), -rotation(2, 1)};
   const double zero[3]{};
@@ -60,7 +63,10 @@ static bool headAngles(const CameraCalibration &calib, const TrackerTransform &x
   // Subtract the camera origin so translations and mounting offset do not become angles.
   const double forwardX = normal[0] - origin[0], forwardY = origin[1] - normal[1];
   const double forwardZ = origin[2] - normal[2], upY = top[1] - origin[1];
-  if (!(forwardZ > 0.42 && upY > 0.48)) return false;
+  if (!(forwardZ > 0.34 && upY > 0.48)) {
+    out.headAngleWhy = "facing away from the panel";
+    return false;
+  }
   constexpr double degrees = 57.29577951308232;
   out.yawDegrees = std::atan2(forwardX, forwardZ) * degrees;
   out.pitchDegrees = std::atan2(forwardY, std::hypot(forwardX, forwardZ)) * degrees;
@@ -575,6 +581,23 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
       stereoLandmarks = okR;
     }
   }
+  /* (3.1.2) the head's direction needs only the left view's five points, fresh in every frame that found the face there. Before,
+     it was measured only on the frames whose POSITION was measured too, so a frame whose position was held (the fine match
+     between the views did not convince, the right view lost the face) had no angles either. MEASURED in Rodolfo's probe of
+     7 Dec (stereo camera, «siguiendo», fino on): with the head held at a side edge or the eyes on the top edge, «valid 0» for
+     three seconds in a row while the position kept being tracked. The position's hold is a quarter of a second; the angles
+     do not need it */
+  auto anglesFromLeft = [&]() {
+    if (!okL || !set_.sampleHeadAngles) return;
+    if (modelHeightAttempts_ >= kFaceFitAttempts || modelHeightCount_ == modelHeightSamples_.size()) {
+      out.headAnglesValid = headAngles(calib_, xform_, landmarks, modelHeight_, out);
+      if (out.headAnglesValid) out.headAngleWhy = nullptr;
+    } else {
+      out.headAngleWhy = "fitting the face's proportions";
+    }
+    for (size_t i = 0; i < landmarks.size(); ++i) out.landmarksPx[i][0] = landmarks[i].x, out.landmarksPx[i][1] = landmarks[i].y;
+    out.landmarksValid = true;
+  };
   out.faces = out.facesLeft + out.facesRight;
   out.enhanced = realceL || realceR;
   out.eyesRejected = whyL == "cara descartada por los ojos" || whyR == "cara descartada por los ojos";
@@ -582,6 +605,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
   if (!out.detected) {
     out.reason = okL ? whyR : whyL;
     hold(out);
+    anglesFromLeft();
     out.latencyMs = (nowSeconds() - t0) * 1000.0;
     return true;
   }
@@ -628,6 +652,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
          gave from 66 cm to 114 m. */
       out.reason = "rastreo fino sin medida: se aguanta la pose";
       hold(out);
+      anglesFromLeft();
       out.latencyMs = (nowSeconds() - t0) * 1000.0;
       return true;
     }
@@ -653,6 +678,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
   if (good < 2) {
     if (out.reason.empty()) out.reason = "no se pudieron triangular los dos ojos";
     hold(out);
+    anglesFromLeft();
     out.latencyMs = (nowSeconds() - t0) * 1000.0;
     return true;
   }
@@ -672,6 +698,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
   if (!panelTransform(xform_, centimetres, raw)) {
     out.reason = "la transformada al panel fallo";
     hold(out);
+    anglesFromLeft();
     out.latencyMs = (nowSeconds() - t0) * 1000.0;
     return true;
   }
@@ -683,9 +710,9 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     out.gazeX = measured.x;
     out.gazeY = measured.y;
   }
-  if (set_.sampleHeadAngles && out.accepted && !out.predicted) {
+  if (set_.sampleHeadAngles) {
     // Reuse detections from both views during startup, then keep the fit for this session.
-    if (stereoLandmarks) {
+    if (stereoLandmarks && out.accepted && !out.predicted) {
       const double height = measureFaceHeight(calib_, landmarks, rightLandmarks, mid[2]);
       if (height > 0.0) {
         modelHeightSamples_[modelHeightCount_++] = height;
@@ -699,8 +726,7 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
         }
       }
     }
-    if (modelHeightAttempts_ >= kFaceFitAttempts || modelHeightCount_ == modelHeightSamples_.size())
-      out.headAnglesValid = headAngles(calib_, xform_, landmarks, modelHeight_, out);
+    anglesFromLeft();
   }
   out.latencyMs = (nowSeconds() - t0) * 1000.0;
   return true;

@@ -1,6 +1,7 @@
 /* trackfeed.cpp — the tracking thread. See trackfeed.h. */
 #include "trackfeed.h"
 #include "camera_hang.h"   /* (3.0.56) */
+#include "headrecord.h"    /* (3.1.2) */
 
 #include "calib.h"
 #include "camera.h"
@@ -332,6 +333,12 @@ bool TrackFeed::readCamera() {
       ultimo_.assign(datos, datos + bytes);
       ultimoNuevo_ = true;
     }
+    /* (3.1.2) a record with pictures keeps the camera's own frame (headrecord.h) */
+    static thread_local headrecord::Recorder recorder;
+    const bool recording = recorder.wanted(reloj());
+    static thread_local std::vector<uint8_t> recordedJpeg;
+    recordedJpeg.clear();
+    if (recording && recorder.pictures() && cam_.mjpeg()) recordedJpeg.assign(datos, datos + bytes);
     cam_.release();
     {
       std::lock_guard<std::mutex> guard(mu_);
@@ -350,13 +357,16 @@ bool TrackFeed::readCamera() {
     malDecodificados = 0;
     if (freshPicture) recoveryAttempts = 0;
     TrackSample muestra;
-    tracker.sampleGaze(gazeRequested_);
-    tracker.sampleHeadAngles(headAnglesRequested_);
+    /* (3.1.2) `spatialhub headrecord` or the head probe asked for a record of every frame: the angles and the pupils are measured
+       for it even if nothing else wants them now */
+    tracker.sampleGaze(gazeRequested_ || recording);
+    tracker.sampleHeadAngles(headAnglesRequested_ || recording);
     if (mono_)
       tracker.processMono(izquierda.data(), vw, vh, muestra, &err);
     else
       tracker.process(izquierda.data(), derecha.data(), vw, vh, muestra, &err);
     const double t = reloj();
+    if (recording) recorder.frame(muestra, t, izquierda.data(), vw, vh, recordedJpeg.data(), recordedJpeg.size());
     if (measuredAt < 0.0 || !muestra.detected || (muestra.accepted && !muestra.predicted)) {
       measuredAt = t;
     } else if (t - measuredAt > 3.0) {

@@ -65,6 +65,7 @@
 #include "hdr_eyes.h"
 #include "pantallas.h"   /* (v1.18) the connected screens */
 #include "headshare.h"    /* (2.7.9) the head for the foveated neural rendering (headstream --share) */
+#include "headrecord.h"   /* (3.1.2) spatialhub headrecord */
 #include "headlook.h"
 #include "head_calibration.h"   /* (3.0.44) the user's calibration of where the head points */
 #include "neural_fovea.h"
@@ -198,6 +199,10 @@ Display and viewer diagnostics:
   test [--windowed]               Open a calibration pattern with the viewer controls
   screentest [bars|zones|phase|colours|black|hdr|letters|eye] [left|right]
                                   Show a lens calibration pattern
+  headrecord [--seconds 30] [--eyes] [--phase TAG]
+                                  Ask the running head tracker to log every frame (pose, angles, why
+                                  not, landmarks) to ~/.local/state/odysseyvk/headrecord.jsonl; --eyes
+                                  also keeps each camera frame and its eye strip (pictures of your face)
   weave                           Write a PNG of the calculated weave
   attrs                           Report the calculated weave attributes
   text-detect PPM                 Inspect the text detection mask
@@ -949,6 +954,84 @@ static int headShare(int argc, char **argv) {
   return 0;
 }
 #endif
+
+/* (3.1.2) `headrecord [--seconds N] [--eyes] [--phase TAG]`: asks the tracker that is running (the viewer's, or `headstream`) for a
+   record of every frame (headrecord.h), for the time given, and says what it saw. It never opens the camera: without a tracker
+   running, nothing is written and it says so */
+static int cmdHeadRecord(int argc, char **argv) {
+  double seconds = 30.0;
+  bool eyes = false;
+  std::string phase = "-";
+  for (int i = 0; i < argc; i++) {
+    const std::string a = argv[i];
+    if (a == "--seconds" && i + 1 < argc) seconds = std::atof(argv[++i]);
+    else if (a == "--eyes") eyes = true;
+    else if (a == "--phase" && i + 1 < argc) phase = argv[++i];
+    else {
+      std::fprintf(stderr, "usage: spatialhub headrecord [--seconds 30] [--eyes] [--phase TAG]\n");
+      return 2;
+    }
+  }
+  if (!(seconds > 0.0 && seconds <= 600.0)) {
+    std::fprintf(stderr, "headrecord: --seconds goes from 1 to 600\n");
+    return 2;
+  }
+  const std::string path = headrecord::statePath("headrecord.jsonl");
+  struct stat before {};
+  const bool had = ::stat(path.c_str(), &before) == 0;
+  std::printf("[head record] asking the running tracker for %.0f s%s; look at the screen as usual\n", seconds,
+              eyes ? ", with the camera's frames and eye strips (pictures of your face, kept in ~/.local/state/odysseyvk/headrecord-eyes)" : "");
+  std::fflush(stdout);
+  const auto start = std::chrono::steady_clock::now();
+  while (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < seconds) {
+    headrecord::ask(phase, eyes);
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  }
+  headrecord::stop();
+  std::this_thread::sleep_for(std::chrono::milliseconds(1200));   /* the tracker looks twice a second */
+  struct stat after {};
+  if (::stat(path.c_str(), &after) != 0 || (had && after.st_mtime < before.st_mtime) ||
+      std::difftime(std::time(nullptr), after.st_mtime) > seconds + 5.0) {
+    std::fprintf(stderr, "[head record] no tracker wrote anything: open a 3D session with head tracking and try again\n");
+    return 1;
+  }
+  /* a summary: frames, how many had angles, and why the others did not */
+  std::ifstream in(path);
+  std::string l;
+  long frames = 0, faces = 0, angles = 0;
+  std::map<std::string, long> refused;
+  double yawMin = 1e9, yawMax = -1e9, pitchMin = 1e9, pitchMax = -1e9;
+  while (std::getline(in, l)) {
+    frames++;
+    auto field = [&](const char *key) -> std::string {
+      const size_t at = l.find(std::string("\"") + key + "\":");
+      if (at == std::string::npos) return {};
+      size_t b = at + std::strlen(key) + 3, e = b;
+      if (b < l.size() && l[b] == '"') {
+        e = l.find('"', b + 1);
+        return e == std::string::npos ? std::string() : l.substr(b + 1, e - b - 1);
+      }
+      while (e < l.size() && l[e] != ',' && l[e] != '}') e++;
+      return l.substr(b, e - b);
+    };
+    if (field("landmarks_px").empty() && l.find("\"landmarks_px\"") == std::string::npos) continue;
+    faces++;
+    if (field("angles") == "1") {
+      angles++;
+      const double y = std::atof(field("yaw").c_str()), p = std::atof(field("pitch").c_str());
+      yawMin = std::min(yawMin, y), yawMax = std::max(yawMax, y), pitchMin = std::min(pitchMin, p), pitchMax = std::max(pitchMax, p);
+    } else {
+      const std::string why = field("refused");
+      refused[why.empty() ? "-" : why]++;
+    }
+  }
+  std::printf("[head record] %ld frames, %ld with a face, %ld of them with angles (%.0f %%)\n", frames, faces, angles,
+              faces ? 100.0 * (double)angles / (double)faces : 0.0);
+  if (angles) std::printf("[head record] yaw from %+.1f to %+.1f, pitch from %+.1f to %+.1f degrees\n", yawMin, yawMax, pitchMin, pitchMax);
+  for (const auto &r : refused) std::printf("[head record] without angles: %s, %ld frames\n", r.first.c_str(), r.second);
+  std::printf("[head record] %s\n", path.c_str());
+  return 0;
+}
 
 static int cmdHeadStream(int argc, char **argv) {
   ::prctl(PR_SET_PDEATHSIG, SIGTERM);
@@ -14185,6 +14268,7 @@ int main(int argc, char **argv) {
   /* Commands and options are English only (2.6.29, Rodolfo: «cosas como `odysseyvk juego` no deberían existir puesto que todo
      se migró a inglés»): the Spanish aliases are gone. */
   if (cmd == "screentest") return cmdScreenTest(argc - 2, argv + 2);
+  if (cmd == "headrecord") return cmdHeadRecord(argc - 2, argv + 2);   /* (3.1.2) */
 #ifdef HAVE_OPENCV
   if (cmd == "headstream") return cmdHeadStream(argc - 2, argv + 2);
   if (cmd == "keyboard") return cmdTeclado(argc - 2, argv + 2);   /* (2.0) KWin starts it: the controller's keyboard */
