@@ -6248,7 +6248,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* (3.1) Ajustes' list: room above its first section and under its last, so that every one can come to the middle */
   const float listPad = st_.pestana == 3 && !st_.settingsSection.empty() ? std::floor(0.32f * panelCuerpo_.h) : 0.0f;
   {
-    float yy = listPad, filaY = 0.0f;
+    float yy = listPad, filaY = 0.0f, ownColumnBottom = 0.0f;
     int col = 0, run = 0;
     for (size_t i = 0; i < st_.items.size(); i++) {
       const ItemPanel &it = st_.items[i];
@@ -6297,14 +6297,32 @@ void Hud::dibujaPanel(int vw, int vh) {
         col = 0;
         size_t j = i;
         while (j < st_.items.size() && st_.items[j].tipo == ItemPanel::Mosaico) j++;
-        const float x0 = panelCuerpo_.x + 16.0f, w0 = panelCuerpo_.w - 38.0f, top = yy + 6.0f;
+        float x0 = panelCuerpo_.x + 16.0f, w0 = panelCuerpo_.w - 38.0f;
+        const float top = yy + 6.0f;
+        /* (3.2.4) «Páginas propias» (the heading and the tiles after this run) in a slim column on the side opposite the tab bar, when wide enough */
+        size_t ownEnd = j;
+        const bool ownHead = st_.pestana == 3 && st_.settingsSection.empty() && j < st_.items.size() && st_.items[j].tipo == ItemPanel::Seccion && st_.items[j].talCual;
+        const int ownSide = ownHead && !(st_.halves && st_.ultrawide && !enColumna()) ? settingsgrid::ownColumnSide(st_.tabsSide, w0, st_.cardScale) : -1;
+        if (ownSide >= 0) {
+          const float cw = settingsgrid::kOwnColumnWidth, gap = settingsgrid::kGap;
+          const float cx = ownSide == 0 ? x0 : x0 + w0 - cw;
+          size_t k = j + 1;
+          while (k < st_.items.size() && st_.items[k].tipo == ItemPanel::Mosaico) k++;
+          sitio[j] = {cx, top, cw, 30.0f};
+          float oy = top + 34.0f;
+          for (size_t m = j + 1; m < k; m++) sitio[m] = {cx, oy, cw, 48.0f}, oy += 48.0f + 8.0f;
+          gridRuns_.push_back({(int)j + 1, (int)(k - j - 1), 1});
+          ownEnd = k, ownColumnBottom = oy;
+          if (ownSide == 0) x0 += cw + gap;
+          w0 -= cw + gap;
+        }
         const settingsgrid::Grid g = settingsgrid::layout(w0, panelCuerpo_.h - top - 12.0f, (int)(j - i), st_.cardScale);
         float total = 0.0f;
         const std::vector<panellayout::Cell> cells = panellayout::cardGrid(x0, top, w0, g.columns, std::vector<float>(j - i, g.h), &total);
         for (size_t k = i; k < j; k++) sitio[k] = {cells[k - i].x, cells[k - i].y, cells[k - i].w, cells[k - i].h};
         gridRuns_.push_back({(int)i, (int)(j - i), g.columns});
-        yy = top + total + 12.0f;
-        i = j - 1;
+        yy = std::max(top + total + 12.0f, ownEnd > j ? ownColumnBottom + 4.0f : 0.0f);
+        i = ownEnd - 1;
         continue;
       }
       if (it.tipo == ItemPanel::Tarjeta && !it.valor) {
@@ -6527,7 +6545,9 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       case ItemPanel::Mosaico: {   /* (3.0.30) a section's tile: its icon in a soft halo of the accent, its name and its state */
         const Rect b = z.caja;
-        const bool tall = b.h >= 140.0f;
+        /* (3.2.4) short horizontal tiles: the icon at the left, the name and its state to its right; in «Páginas propias»' slim column (under
+           56 points tall) the icon and the name alone */
+        const bool slim = b.h < 56.0f;
         const float rh = realce(clv(10, kf), hov), dimmed = it.apagado ? 0.5f : 1.0f;
         alfaGlobal_ *= dimmed;
         mask9(b, 1, 12.0f, hex(pal_.filo, 0), hex(pal_.filo, 1), hex(pal_.filo, 2), 1.0f);
@@ -6535,9 +6555,9 @@ void Hud::dibujaPanel(int vw, int vh) {
         mask9(in, 1, 11.0f, canalMezcla(pal_.control, pal_.controlHov, 0, rh), canalMezcla(pal_.control, pal_.controlHov, 1, rh),
               canalMezcla(pal_.control, pal_.controlHov, 2, rh), 1.0f);
         if (rh > 0.004f) mask9(in, 1, 11.0f, accent[0], accent[1], accent[2], 0.06f * rh);
-        const float isz = tall ? (b.h >= 180.0f ? 42.0f : 36.0f) : 32.0f;
-        const float ix = b.x + (tall ? 22.0f : 20.0f), iy = tall ? b.y + 22.0f : b.y + (b.h - isz) * 0.5f;
-        mask9({ix - 8.0f, iy - 8.0f, isz + 16.0f, isz + 16.0f}, 1, 12.0f, accent[0], accent[1], accent[2], 0.10f + 0.06f * rh);
+        const float isz = slim ? 20.0f : 28.0f;
+        const float ix = b.x + (slim ? 12.0f : 18.0f), iy = b.y + (b.h - isz) * 0.5f;
+        mask9({ix - 7.0f, iy - 7.0f, isz + 14.0f, isz + 14.0f}, 1, 11.0f, accent[0], accent[1], accent[2], 0.10f + 0.06f * rh);
         if (it.icon >= 0 && it.icon < 16) icono({ix, iy, isz, isz}, settingsIcons_[it.icon], accent[0] + 0.10f, accent[1] + 0.10f, 1.0f, 1.0f);
         if (it.icon >= 100) {   /* (3.1) a hub tab taken out of the row: its own icon */
           const Rect *tabIcon[] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_, &icoFondos_};
@@ -6551,28 +6571,28 @@ void Hud::dibujaPanel(int vw, int vh) {
           if (rd > 0.01f)
             for (int fy = 0; fy < 3; fy++)
               for (int fx = 0; fx < 2; fx++)
-                mask9({b.x + b.w - 22.0f + 5.0f * (float)fx, b.y + b.h - 30.0f + 5.5f * (float)fy, 2.4f, 2.4f}, 0, 1.2f, ink[0], ink[1], ink[2], 0.45f * rd);
+                mask9({b.x + b.w - (it.ownPage ? 56.0f : 46.0f) + 5.0f * (float)fx, b.y + b.h * 0.5f - 8.0f + 5.5f * (float)fy, 2.4f, 2.4f}, 0, 1.2f, ink[0], ink[1], ink[2], 0.45f * rd);
         }
         if ((int)i == st_.movingCard) mask9(b, 1, 12.0f, hex(pal_.tarjeta, 0), hex(pal_.tarjeta, 1), hex(pal_.tarjeta, 2), 0.55f);
         const bool badge = !it.pastilla.empty();
         const float warn[3] = {0.96f, 0.71f, 0.30f}, danger[3] = {0.93f, 0.40f, 0.36f};
         const float *sc = badge ? (it.peligro ? danger : warn) : dim;
-        const float tx = tall ? b.x + 22.0f : ix + isz + 20.0f, room = b.x + b.w - (it.ownPage ? 44.0f : 34.0f) - tx;
-        const float nameSize = tall && b.h >= 180.0f ? 21.0f : 18.0f, stateSize = tall && b.h >= 180.0f ? 15.5f : 14.5f;
-        const float ny = tall ? b.y + b.h - nameSize - stateSize - 30.0f : b.y + b.h * 0.5f - 22.0f;
+        const float tx = ix + isz + (slim ? 14.0f : 18.0f), room = b.x + b.w - (it.ownPage ? 44.0f : 34.0f) - (it.pin == 1 || it.pin == 3 ? 14.0f : 0.0f) - tx;
+        const float nameSize = slim ? 15.0f : 16.5f, stateSize = 13.0f;
+        const float ny = slim ? b.y + (b.h - nameSize) * 0.5f - 2.0f : b.y + b.h * 0.5f - 21.0f;
         fuente_ = hayBarlow_ ? 2 : 0;
         textoCabe(it.rotulo, tx, ny, nameSize, room, ink[0], ink[1], ink[2], 1.0f);
         fuente_ = hayBarlow_ ? 1 : 0;
-        textoCabe(it.nota, tx, ny + nameSize + 8.0f, stateSize, room + 20.0f, sc[0], sc[1], sc[2], badge ? 1.0f : 0.92f);
+        if (!slim) textoCabe(it.nota, tx, ny + nameSize + 6.0f, stateSize, room + 20.0f, sc[0], sc[1], sc[2], badge ? 1.0f : 0.92f);
         if (badge) {
           const float bw = std::max(22.0f, textWidth(it.pastilla, 12.5f) + 12.0f);
-          const Rect p{b.x + b.w - 12.0f - bw, b.y + 12.0f, bw, 22.0f};
+          const Rect p{b.x + b.w - 12.0f - bw, b.y + (b.h - 22.0f) * 0.5f, bw, 22.0f};
           mask9(p, 0, 11.0f, sc[0], sc[1], sc[2], 1.0f);
           fuente_ = hayBarlow_ ? 2 : 0;
           text(it.pastilla, p.x + p.w * 0.5f, p.y + 4.0f, 12.5f, 0.07f, 0.08f, 0.10f, 1.0f, true);
           fuente_ = hayBarlow_ ? 1 : 0;
         } else {
-          const float cy = tall ? b.y + 28.0f : b.y + b.h * 0.5f;
+          const float cy = b.y + b.h * 0.5f;
           if (it.ownPage) {   /* (3.1) it opens its own page: the arrow in a small framed square, in the accent */
             const Rect f{b.x + b.w - 34.0f, cy - 12.0f, 24.0f, 24.0f};
             mask9(f, 1, 6.0f, accent[0], accent[1], accent[2], 0.55f + 0.35f * rh);
@@ -6713,7 +6733,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (it.plegable && !it.nota.empty())
           text(it.nota, der - 26.0f - textWidth(it.nota, 12.5f), y + 15.0f, 12.5f, dim[0], dim[1], dim[2], 0.90f);
         /* (2.6.17) and of one that does not fold, after its title: what its rows are («el mismo valor que en KDE») */
-        if (!it.plegable && marco && !it.nota.empty()) {
+        if (!it.plegable && marco && !it.nota.empty() && sitio[i].w > 320.0f) {   /* (3.2.4) not in the slim column */
           fuente_ = hayBarlow_ ? 2 : 0;
           const float after = izq + textWidth(it.talCual ? it.rotulo : enFrase(it.rotulo), 15.0f) + 12.0f;
           fuente_ = hayBarlow_ ? 1 : 0;
