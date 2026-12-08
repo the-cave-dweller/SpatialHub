@@ -81,6 +81,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 #include <vector>
 
 #include "anticheat.h"
+#include "process_role.h"
 #include "feature_guard.h"
 #include "crash_timeline.h"   /* (3.0.56) Smoke's timeline of the game session, for when a game dies */
 #include "neural_plugin.h"
@@ -104,7 +105,7 @@ std::string carpeta() {
 std::string carpetaVolcados();
 FILE *g_log = nullptr;
 bool sonda();
-bool inerte();   /* (v1.18) the game carries anticheat: the layer does nothing (see «inert») */
+bool inerte();   /* (v1.18) the game carries anticheat, or (3.1.2) this process is a launcher or helper: the layer does nothing (see «inert») */
 int modoUso();   /* (v1.18) ODYSSEYVK_PROF_USO: see «the depth by use» */
 /* (v1.18) No game may write a line per frame (Rodolfo: «asegurate de que ningun juego pueda escribir una linea por
    cuadro»). MEASURED in Raji, 27 Nov: a line that came out on each frame gave 16,000 lines (3 MB) in 8 minutes and 10 MB
@@ -576,8 +577,44 @@ const std::string &anticheatDelJuego() {
   }();
   return cual;
 }
+/* (3.1.2) a launcher or helper the game's line also starts (process_role.h): the layer stands aside in it as with anticheat */
+const procrole::Role &processRole() {
+  static const procrole::Role role = [] {
+    std::vector<std::string> names;
+    {
+      std::string args;
+      if (FILE *f = std::fopen("/proc/self/cmdline", "rb")) {
+        char buf[4096];
+        size_t n;
+        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0 && args.size() < 65536) args.append(buf, n);
+        std::fclose(f);
+      }
+      std::vector<std::string> argv;
+      for (size_t i = 0; i < args.size() && argv.size() < 4;) {
+        const size_t e = args.find('\0', i);
+        argv.push_back(args.substr(i, e == std::string::npos ? std::string::npos : e - i));
+        if (e == std::string::npos) break;
+        i = e + 1;
+      }
+      const std::string program = procrole::programName(argv);
+      if (!program.empty()) names.push_back(program);
+    }
+    if (FILE *f = std::fopen("/proc/self/comm", "rb")) {
+      char comm[64] = {};
+      if (std::fgets(comm, sizeof comm, f)) {
+        std::string c(comm);
+        while (!c.empty() && (c.back() == '\n' || c.back() == '\r')) c.pop_back();
+        if (!c.empty()) names.push_back(c);
+      }
+      std::fclose(f);
+    }
+    const char *game = std::getenv("SPATIALHUB_GAME_EXE");
+    return procrole::classify(names, game ? game : "");
+  }();
+  return role;
+}
 bool inerte() {
-  static const bool i = !anticheatDelJuego().empty();
+  static const bool i = processRole().helper || !anticheatDelJuego().empty();   /* the name first: no folder to look through */
   return i;
 }
 bool sonda() {
@@ -3246,7 +3283,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
     c2 = *ci;
     r = crear(fisico, ci, a, device);
   }
-  if (r != VK_SUCCESS) return r;
+  if (r != VK_SUCCESS) {   /* (3.1.2) said: a launcher's black window was a device nobody could make */
+    anota("[device] vkCreateDevice failed below this layer (%d)%s", (int)r, inerte() ? ", with the device exactly as asked for" : "");
+    return r;
+  }
   Dispositivo *d = new Dispositivo;
   d->dev = *device;
   d->fisico = fisico;
@@ -3366,7 +3406,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *ci, co
   std::lock_guard<std::mutex> g(g_mx);
   g_inst[llave(*inst)] = in;
   anota("[instancia] creada (%s)", ci->pApplicationInfo && ci->pApplicationInfo->pApplicationName ? ci->pApplicationInfo->pApplicationName : "sin nombre");
-  if (inerte())
+  static bool roleSaid = false;   /* under g_mx */
+  if (processRole().helper && !roleSaid)   /* (3.1.2) said once per process, whatever else holds */
+    roleSaid = true, anota("[process] %s is a launcher or helper, not the game (%s): the layer stands aside in it, every call straight to the layer below, "
+          "and the neural plugin is not opened",
+          processRole().name.c_str(), processRole().reason.c_str());
+  else if (inerte() && !processRole().helper)
     anota("[anticheat] este juego lleva %s: la capa se queda inerte (no engancha nada ni comparte la profundidad); el 3D usa la de la red",
           anticheatDelJuego().c_str());
   if (nombresActivo()) {   /* (v1.18) the names probe: without VK_EXT_debug_utils on none can arrive */
