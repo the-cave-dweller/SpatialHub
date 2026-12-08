@@ -48,6 +48,8 @@
 
    Log lines: «[neural-plugin] …», in the layer's log. A summary every ten seconds with what was held and refused. */
 
+#include "neural_motion.h"   /* (3.1.2) which image is the motion vectors */
+
 struct NeuralBind {
   enum Kind : uint8_t { Sets, Offsets, Embedded, Push } kind = Sets;
   uint32_t mask = 0;              /* the set numbers of this bind nothing later has replaced */
@@ -1141,15 +1143,21 @@ void neuralLearn(NeuralDevice *n, NeuralCb *c) {
       const Imagen &im = s.n.im;
       if (&s == color) continue;
       if (im.w == 1 && im.h == 1 && (im.formato == VK_FORMAT_R16_SFLOAT || im.formato == VK_FORMAT_R32_SFLOAT) && s.n.texture && !s.n.everSurface) exposure = &s;
-      if ((im.formato == VK_FORMAT_R16G16_SFLOAT || im.formato == VK_FORMAT_R32G32_SFLOAT) && s.n.texture && !s.n.everSurface &&
-          (!motion || neuralSameSize(im, color->n.im)))
-        motion = &s;
       if (!neuralOutputLike(s, color->n.im, color->first)) continue;
       outs++;
       if (!out || s.lastSurface > out->lastSurface) out = &s;
       else if (s.lastSurface == out->lastSurface) outs = 100;   /* two that cannot be told apart */
     }
   if (outs >= 100) out = nullptr;
+  /* (3.1.2) the motion vectors: two channels, or the one four-channel float image of the input's size (neural_motion.h) */
+  if (color) {
+    std::vector<neuralmotion::Candidate> list;
+    list.reserve(c->seen.size());
+    for (const NeuralSeen &s : c->seen)
+      list.push_back({s.n.im.formato, s.n.im.w, s.n.im.h, s.n.texture, s.n.everSurface, &s == color});
+    const int at = neuralmotion::pick(list, color->n.im.w, color->n.im.h);
+    if (at >= 0) motion = &c->seen[(size_t)at];
+  }
   NeuralIdent now;
   if (color) {
     now.colorFormat = color->n.im.formato, now.colorExtent = {color->n.im.w, color->n.im.h};
@@ -1160,7 +1168,7 @@ void neuralLearn(NeuralDevice *n, NeuralCb *c) {
     if (exposure) now.exposure = exposure->n;
     now.depth = depth->n;
     for (const NeuralSeen &s : c->seen)
-      if (&s != color && s.n.texture && !s.n.everSurface && neuralColorFormat(s.n.im.formato) && neuralSameSize(s.n.im, color->n.im)) now.guides++;
+      if (&s != color && &s != motion && s.n.texture && !s.n.everSurface && neuralColorFormat(s.n.im.formato) && neuralSameSize(s.n.im, color->n.im)) now.guides++;
   }
   /* held as a known variant, and it ends differently: what it was held with is no longer believed */
   const bool broke = c->matches && c->exact && !(color && c->held.same(now));
@@ -1195,13 +1203,13 @@ void neuralLearn(NeuralDevice *n, NeuralCb *c) {
     known->seenAt = n->runs;
     known->motion = now.motion, known->exposure = now.exposure, known->depth = now.depth;
     if (++known->agreed == 2)
-      anota("[neural-plugin] identified: colour input %ux%u %s, output %s, %d launches; the plugin goes in from the next evaluate", now.colorExtent.width,
+      anota("[neural-plugin] identified: colour input %ux%u %s, output %s, %d launches, motion vectors %s; the plugin goes in from the next evaluate", now.colorExtent.width,
             now.colorExtent.height, formato(now.colorFormat).c_str(),
             out ? (std::to_string(now.outExtent.width) + "x" + std::to_string(now.outExtent.height) + " " + formato(now.outFormat) + ", edited after launch " +
                    std::to_string(now.outAt))
                       .c_str()
                 : "not found",
-            now.launches);
+            now.launches, now.motion.img != VK_NULL_HANDLE ? formato(now.motion.im.formato).c_str() : "none");
     if (known->agreed > 1000000) known->agreed = 1000000;
     return;
   }
