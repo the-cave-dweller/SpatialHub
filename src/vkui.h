@@ -424,6 +424,8 @@ public:
     bool depuracion = false;
     /* (v1.17) a tile's open menu (its number, -1 = none), its options and which ones are ticked */
     int teselaMenu = -1;
+    /* (3.2.4) the monitor chip whose drop-down (Full 3D, 2D mode) is open (index in `pantallas`, -1 = none): opened by a click on the chip or its chevron */
+    int chipMenu = -1;
     std::vector<std::string> menuOpciones;
     std::vector<bool> menuMarcadas;
     /* (2.0) Rodolfo: «que las opciones que se contrapongan dejen en gris una a la otra, y añade [...] el redondito»: `menuRedondas` = one
@@ -1505,6 +1507,10 @@ public:
   /* (2.2) the hint was painted in the last frame (so it has been seen), and Full 3D's switch is out under the chip (it was found) */
   bool full3dHintShown() const { return full3dHintBox_.w > 0.0f; }
   bool full3dDropShown() const { return full3dDrop_.w > 0.0f; }
+  int chipHoverK_ = -1;           /* (3.2.4) the chip the pointer has stayed on, and since when (seconds; for its name's tooltip) */
+  double chipHoverSince_ = -1.0;
+  struct ChipTip { int k = -1; Rect chip{0.0f, 0.0f, 0.0f, 0.0f}; float s = 1.0f; } chipTip_;   /* (3.2.4) the name tooltip to draw this frame, if any */
+  bool forceChipTip_ = false;   /* `ctl hud` (ODYSSEYVK_HUD_CHIP_TIP=1) */
   bool forceFull3dDrop_ = false;   /* (2.0) `ctl hud` (ODYSSEYVK_HUD_FULL3D_MENU=1): shown without pointing at it */
   bool fpsBoxBounds(float *x, float *y, float *w, float *h) const {   /* (3.0.14) where the FPS box was painted, in pixels */
     if (fpsBoxPainted_.w <= 0.0f) return false;

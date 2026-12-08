@@ -3,6 +3,12 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.4 (pendiente) · El menú de cada monitor se abre con un clic en su flecha, no al pasar el ratón
+
+- **La pestaña de cada monitor con lente lleva una flechita «⌄» a la derecha.** Rodolfo: el menú de Full 3D y Modo 2D salía con el ratón todavía lejos, incluso sobre la pestaña de Juegos. La causa: el rectángulo invisible del menú, que cuelga bajo la pestaña, contaba como zona de paso aunque no estuviera dibujado. Ahora no se abre nada solo: un clic en la pestaña (o en su flecha) abre el menú justo debajo de ella; otro clic, un clic fuera, Esc o B lo cierra. Con el mando, A sobre la pestaña lo abre y B lo cierra.
+- **Un menú cerrado no ocupa sitio**: la barra de pestañas de debajo responde igual que sin él. En una ventana pequeña el menú se queda dentro de ella.
+- **Al dejar el ratón medio segundo sobre la pestaña de un monitor sale su nombre completo**, solo sobre la propia pestaña. El aviso que invita a probar Full 3D ahora dice «abre la flecha de su pestaña».
+
 ## Versión 3.2.2 · Lo mismo que la 3.2, que no llegó a publicarse: compila también sin OpenCV
 
 - **`spatialhub headrecord` solo donde hay seguimiento.** La 3.2 no compilaba en Ubuntu 24.04, que se construye sin OpenCV: la orden nueva se llamaba fuera de su bloque. Ahora solo existe donde existe el seguimiento de la cabeza.

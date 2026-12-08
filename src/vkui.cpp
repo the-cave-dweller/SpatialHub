@@ -7,6 +7,7 @@
 #include "games_order.h"
 #include "panel_layout.h"
 #include "pinned_tabs.h"   /* (3.1) the tab row, chosen by each user */
+#include "chip_menu.h"   /* (3.2.4) the monitor chips' drop-down, opened by a click */
 #include "chip_page.h"   /* (3.1.2) a page opened from its chip docks to the row's edge */
 #include "panel_window.h"   /* (3.1) the hub in a window of its own */
 #include "settings_sections.h"   /* (3.0.30) Ajustes by sections: the tiles' grid */
@@ -1921,7 +1922,7 @@ void Hud::drawFull3dHint(int vw) {
   const float x = std::floor(std::max(12.0f * s, std::min(chip.x, (float)vw - w - 12.0f * s))), y = arrow.y + arrow.h + 3.0f * s;
   fuente_ = hayBarlow_ ? 1 : 0;
   const std::vector<std::string> lines =
-      renglones(idioma::tr("Todo el escritorio en 3D en este monitor, con cada ventana a su profundidad. Pasa el ratón por su pestaña y enciéndelo."), size,
+      renglones(idioma::tr("Todo el escritorio en 3D en este monitor, con cada ventana a su profundidad. Abre la flecha de su pestaña y enciéndelo."), size,
                 w - 2.0f * pad);
   const float h = pad + titleSize + 10.0f * s + pitch * (float)lines.size() + pad - 4.0f * s;
   full3dHintBox_ = {x, y, w, h};
@@ -5128,6 +5129,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         sideRoom_ = sideBox_.w >= 420.0f && sideBox_.h >= 320.0f;
       }
       panelCerrar_ = panelVolver_ = panelActualizar_ = panelError_ = panelPuerto_ = fuera;
+      st_.chipMenu = -1;   /* (3.2.4) no chips here, no drop-down */
       full3dHintChip_ = fuera;   /* (3.1.2) the title bar is not drawn here: the hint has nothing to point at */
       panelPantallas_.clear();
       panelFull3d_ = {-1e6f, -1e6f, 0.0f, 0.0f};
@@ -5238,6 +5240,7 @@ void Hud::dibujaPanel(int vw, int vh) {
          chosen one, filled. Clicking another changes what the panel offers (without 3D: the 3D's tab and its tiles, in
          grey) */
       panelPantallas_.assign(st_.pantallas.size(), fuera);
+      chipTip_ = ChipTip{};
       panelFull3d_ = fuera;
       float px = finTitulo + 28.0f * s;
       /* (3.1) up to the title bar's buttons on the right (last frame's left end of them): in a narrow window the chips shrink, never under them */
@@ -5253,7 +5256,10 @@ void Hud::dibujaPanel(int vw, int vh) {
         const bool showClass = maxWidth >= 66.0f * s;
         const float wc = textWidth(clase, tamC) + 12.0f * s;
         const float labelStart = showClass ? 16.0f * s + wc : 6.0f * s;
-        const float padding = labelStart + 8.0f * s;
+        /* (3.2.4) a monitor with a lens has a drop-down: its chevron takes the chip's right end */
+        const bool hasMenu = pv.lens;
+        const float chevW = hasMenu ? chipmenu::chevronWidth(s) : 0.0f;
+        const float padding = labelStart + 8.0f * s + chevW;
         const std::string label = textWidth(pv.rotulo, tam) + padding <= maxWidth ? pv.rotulo : pv.rotulo.substr(0, pv.rotulo.find(" · "));
         const float ancho = std::min(maxWidth, textWidth(label, tam) + padding);
         const Rect r{px, F.y + (56.0f * s - alto) * 0.5f, ancho, alto};
@@ -5268,9 +5274,27 @@ void Hud::dibujaPanel(int vw, int vh) {
                pv.clase == 1 ? 0.07f : dim[2], 1.0f, true);
         }
         textoCabe(label, r.x + labelStart, r.y + (alto - tam) * 0.5f - s, tam, r.w - padding, ink[0], ink[1], ink[2], elegida ? 1.0f : 0.72f);
+        if (hasMenu) {
+          const chipmenu::Box cv = chipmenu::chevronOf({r.x, r.y, r.w, r.h}, s);
+          const bool open = st_.chipMenu == (int)k, overCv = cv.inside(mx_, my_);
+          const float lit = realce(clv(46, k), overCv || open);
+          if (lit > 0.004f) relleno({cv.x + 2.0f * s, cv.y + 3.0f * s, cv.w - 4.0f * s, cv.h - 6.0f * s}, 4.0f * s, pal_.filo, 0.55f * lit);
+          const float side = 12.0f * s;
+          icono({cv.x + (cv.w - side) * 0.5f, cv.y + (cv.h - side) * 0.5f, side, side}, open ? icoChevronUp_ : icoChevronDown_, ink[0], ink[1], ink[2],
+                0.55f + 0.45f * std::max(lit, elegida ? 0.6f : 0.0f));
+        }
+        /* (3.2.4) the chip's own rectangle, and only it, shows the monitor's full name after a short wait */
+        if (hp && st_.chipMenu < 0) {
+          const double nowS = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+          if (chipHoverK_ != (int)k) chipHoverK_ = (int)k, chipHoverSince_ = nowS;
+          if (chipmenu::tooltipDue(chipHoverSince_, nowS, false) || forceChipTip_) chipTip_ = {(int)k, r, s};
+          else animando_ = true;   /* repaint until the wait is over, even with the pointer still */
+        }
         px += ancho + gap;
       }
       titleEnd_ = px;
+      if (st_.chipMenu >= 0 && (st_.chipMenu != st_.pantalla || (size_t)st_.chipMenu >= st_.pantallas.size() || !st_.pantallas[(size_t)st_.chipMenu].lens)) st_.chipMenu = -1;   /* its monitor is gone or no longer the chosen one */
+      if (chipHoverK_ >= 0 && !(chipHoverK_ < (int)panelPantallas_.size() && panelPantallas_[(size_t)chipHoverK_].inside(mx_, my_))) chipHoverK_ = -1, chipHoverSince_ = -1.0;
       /* (2.0) Full 3D mode's switch: not in the middle of the bar («full 3d pill stays in the middle and looks bad there») nor in the 3D tab,
          but under the 3D monitor's own chip, while the mouse (or the controller's focus) is on either: «que la pestaña de full3d salga al pasar
          el mouse por la del display 3d, asi no metes el menu estorbando en otros». It is drawn at the end, over the card */
@@ -5285,10 +5309,11 @@ void Hud::dibujaPanel(int vw, int vh) {
         const float label = std::max(textWidth("Full 3D", tam), textWidth(idioma::tr("Modo 2D"), tam));
         const float w = std::max(chip.w, 12.0f * s + 16.0f * s + 8.0f * s + label + 14.0f * s + 32.0f * s + 10.0f * s);
         const float row = alto + 8.0f * s;
-        const Rect drop{chip.x, chip.y + chip.h - 1.0f, w, (full3d ? 2.0f : 1.0f) * row + 4.0f * s};
-        const bool padOn = st_.pad && ((st_.padHit == (int)HitPanelPantalla && st_.padSub == (int)k) || st_.padHit == (int)HitPanelFull3d ||
-                                       st_.padHit == (int)HitPanel2D);
-        if (chip.inside(mx_, my_) || drop.inside(mx_, my_) || padOn || forceFull3dDrop_) {
+        /* (3.2.4) out only while it was opened (a click on the chip or its chevron; chipmenu.h): pointing at the chip opens nothing, and a
+           closed one has no rectangle, so it never gets in the tab row's way. Inside the window, whatever the width */
+        if (st_.chipMenu == (int)k || forceFull3dDrop_) {
+          const chipmenu::Box d = chipmenu::dropFor({chip.x, chip.y, chip.w, chip.h}, w, row, full3d ? 2 : 1, s, {F.x, F.y, F.w, F.h});
+          const Rect drop{d.x, d.y, d.w, d.h};
           full3dDrop_ = drop, full3dS_ = s;
           if (full3d) panelFull3d_ = {drop.x, drop.y, drop.w, row + 4.0f * s};
           panel2d_ = {drop.x, drop.y + (full3d ? row : 0.0f), drop.w, row + 4.0f * s};
@@ -8052,6 +8077,16 @@ void Hud::dibujaPanel(int vw, int vh) {
     mask9(r, 0, 10.0f, 0.0f, 0.0f, 0.0f, 0.90f);
     text(rotuloActualizar, r.x + 12.0f, r.y + 8.0f, 12.5f, ink[0], ink[1], ink[2], 0.95f);
   }
+  /* (3.2.4) the monitor's full name, only over its chip's own rectangle and after a short wait */
+  if (chipTip_.k >= 0 && (size_t)chipTip_.k < st_.pantallas.size() && st_.chipMenu < 0) {
+    const std::string name = st_.pantallas[(size_t)chipTip_.k].rotulo;
+    const float ts = chipTip_.s, size = 12.5f * ts;
+    const float w = textWidth(name, size) + 24.0f * ts;
+    const Rect &c = chipTip_.chip;
+    const Rect r{std::max(6.0f * ts, std::min(c.x, (float)vw - w - 6.0f * ts)), c.y + c.h + 6.0f * ts, w, 30.0f * ts};
+    mask9(r, 0, 10.0f * ts, 0.0f, 0.0f, 0.0f, 0.90f);
+    text(name, r.x + 12.0f * ts, r.y + (r.h - size) * 0.5f - ts, size, ink[0], ink[1], ink[2], 0.95f);
+  }
   drawFull3dHint(vw);   /* (2.2) the hint inviting to try it, while the switch is not out */
   /* (2.0) Full 3D mode's switch under the 3D monitor's chip (placed with the top bar), over everything */
   if (full3dDrop_.w > 0.0f) {
@@ -8765,7 +8800,7 @@ float Hud::edgeSpeed() const {
   if (edgeHold_ && st_.pestana == 1) return 0.0f;   /* (v1.77) */
   /* (1.98) nor with the controller's ring in sight: the mouse left still near an edge scrolled the list under the focus, and the focus
      went from cover to cover (Rodolfo: «las portadas de juego tiemblan») */
-  if (!st_.panel || !st_.edgeScroll || st_.pad || st_.desplegado >= 0 || st_.teselaMenu >= 0 || st_.menuIdioma || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || !panelCuerpo_.inside(mx_, my_))
+  if (!st_.panel || !st_.edgeScroll || st_.pad || st_.desplegado >= 0 || st_.teselaMenu >= 0 || st_.chipMenu >= 0 || st_.menuIdioma || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || !panelCuerpo_.inside(mx_, my_))
     return 0.0f;
   return edge::speed(my_ - panelCuerpo_.y, panelCuerpo_.h, st_.corrida, std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.pestana != 1);
 }
@@ -9023,6 +9058,12 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     /* an open list of options is the only thing reached until it closes (B) */
     if (st_.menuIdioma && !panelIdiomaOpc_.empty()) {
       for (size_t k = 0; k < panelIdiomaOpc_.size(); k++) add(panelIdiomaOpc_[k], HitPanelIdiomaOpcion, 12, -1, (int)k);
+      return v;
+    }
+    /* (3.2.4) a monitor chip's open drop-down is the only thing reached until it closes (B): its switches */
+    if (st_.chipMenu >= 0 && (panelFull3d_.w > 0.0f || panel2d_.w > 0.0f)) {
+      add(panelFull3d_, HitPanelFull3d, 12);
+      add(panel2d_, HitPanel2D, 12);
       return v;
     }
     if (st_.teselaMenu >= 0 && !panelMenuOpc_.empty()) {
@@ -10094,7 +10135,7 @@ void Hud::drawPadKeyboard() {
 
 void Hud::drawPadHints(int vw, int vh, const float accent[3]) {
   if (st_.gamepadTesting) return;
-  const bool menuOpen = st_.panel ? (st_.desplegado >= 0 || st_.menuIdioma || st_.teselaMenu >= 0) : (st_.menuNormal || st_.menuRendimiento);
+  const bool menuOpen = st_.panel ? (st_.desplegado >= 0 || st_.menuIdioma || st_.teselaMenu >= 0 || st_.chipMenu >= 0) : (st_.menuNormal || st_.menuRendimiento);
   const std::string ok = padGuideButton(st_.padConfirmEast ? pad::B : pad::A), back = padGuideButton(st_.padConfirmEast ? pad::A : pad::B);
   const std::string shoulders = padGuideButton(pad::LB) + " " + padGuideButton(pad::RB);
   const std::string triggers = padGuideButton(pad::LT) + " " + padGuideButton(pad::RT);

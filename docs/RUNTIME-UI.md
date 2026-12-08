@@ -108,6 +108,12 @@ Ajustes is a home of section tiles (3.0.36) and the pattern for pages with many 
 
 ## Interaction
 
+- **A monitor chip's options open with a click, never by hovering.** A chip of a monitor with a lens
+  ends in a small chevron; a click on the chip or the chevron drops its Full 3D and 2D-mode
+  switches right under it (kept inside the window), and a click outside, Esc or B closes it. The
+  controller opens it with A on the chip. Hovering only shows the monitor's full name after half a
+  second, over the chip's own rectangle. *Why:* the old hover zone was the drop-down's invisible
+  rectangle, which opened it over the tab row. [chip_menu.h](../src/chip_menu.h)
 - **Gamepad parity.** Everything the mouse can do, the controller can do from the same hit box:
   the D-pad and left stick move the focus to the nearest box in that direction (over a grid,
   `gridMove`), A opens or confirms, B goes back, LB and RB switch sections or tabs. *Why:* the hub is
