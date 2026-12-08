@@ -459,9 +459,9 @@ int main() {
               has("efx:nf:own_style:") && !has("efx:nf:own_compare:") &&
               !has("efx:nf:own_split:") && !has("efx:nf:compare_mode:") && !has("efx:nf:placement:") && !has("efx:nf:enabled:"),
           "its own rows, and none of Neural Forge's, and no compare of its own either");
-    check(row("efx:nf:own_placement:").opciones.size() == 4 && row("efx:nf:own_placement:").elegido == 0 &&
-              row("efx:nf:own_placement:").opciones[0] == idioma::tr("Auto") && neuralown::read("").placement == 3,
-          "four places, Auto first and the one a section that never was written has");
+    check(row("efx:nf:own_placement:").opciones.size() == 4 && row("efx:nf:own_placement:").elegido == 1 &&
+              row("efx:nf:own_placement:").opciones[0] == idioma::tr("Auto") && neuralown::read("").placement == 0,
+          "four places, Auto first, and «before DLSS» the one a section that never was written has");
     check(row("efx:nf:own_placement:").ayudas.size() == 4 && row("efx:nf:own_placement:").ayudas[0].find("Ray Reconstruction") != std::string::npos,
           "and Auto says it goes after DLSS by itself where before is not possible");
     check(apply("efx:nf:own_placement:", 1, 0, true) && neuralown::read("").placement == 0 && row("efx:nf:own_placement:").elegido == 1, "before DLSS");
@@ -492,8 +492,8 @@ int main() {
       check(info(idioma::tr("Se mide con el juego abierto")) && !info(idioma::tr("Todo el retoque en la tarjeta")), "COSTE without a game: «Se mide con el juego abierto»");
       for (const std::string &tag : row("efx:nf:own_resolution:").ayudas) check(tag.empty(), "and no estimate without a measure");
     }
-    check(row("efx:nf:own_preset:").opciones.size() == 5 && row("efx:nf:own_preset:").elegido == 2 && row("efx:nf:own_style:").opciones.size() == 3,
-          "Neural Forge's five strengths, Reference by default, and its three styles");
+    check(row("efx:nf:own_preset:").opciones.size() == 5 && row("efx:nf:own_preset:").elegido == -1 && row("efx:nf:own_style:").opciones.size() == 3,
+          "Neural Forge's five strengths, none marked by default (Remix, its intensity moved to 2), and its three styles");
     check(apply("efx:nf:own_preset:", 3, 0, true) && neuralown::read("").preset == 3 && std::fabs(neuralown::read("").intensity - 1.30f) < 0.011f,
           "Overdrive brings its intensity");
     check(!apply("efx:nf:own_intensity:", 0, 0.2f, false) && std::fabs(neuralown::read("").intensity - 1.30f) < 0.011f, "a slider waits for the release");
@@ -1240,7 +1240,7 @@ int main() {
             "«Propios» shows its rows");
       const neuralown::Settings after = neuralown::read("");
       check(after.pass2Preset == before.preset && std::fabs(after.pass2Scale - before.modelResolution) < 1e-4f && after.passStyle[1] == before.style &&
-                std::fabs(after.passTone[1] - before.tone) < 1e-3f && std::fabs(after.passStructure[1] - before.structure) < 1e-3f && after.pass2Intensity == 1.0f,
+                std::fabs(after.passTone[1] - before.tone) < 1e-3f && std::fabs(after.passStructure[1] - before.structure) < 1e-3f && std::fabs(after.pass2Intensity - before.intensity / neuralown::kPresets[before.preset].intensity) < 1e-3f,
             "it starts as a copy of the first: nothing moves on the screen");
       check(row("efx:nf:own_pass2_scale:").opciones.size() == 5 && row("efx:nf:own_pass2_preset:").opciones.size() == 5 &&
                 row("efx:nf:own_pass2_style:").opciones.size() == 3 && row("efx:nf:own_pass2_preset:").elegido == before.preset,
@@ -1256,7 +1256,7 @@ int main() {
     check(apply("efx:nf:own_pass2_style:", 2, 0, true) && neuralown::read("").passStyle[1] == 2 && row("efx:nf:own_pass2_style:").elegido == 2, "its own style");
     check(apply("efx:nf:own_pass2_scale:", 3, 0, true) && std::fabs(neuralown::read("").pass2Scale - 0.5f) < 1e-4f && row("efx:nf:own_pass2_scale:").elegido == 3,
           "its own resolution");
-    check(!apply("efx:nf:own_pass2_intensity:", 0, 0.3f, false) && neuralown::read("").pass2Intensity == 1.0f &&
+    check(!apply("efx:nf:own_pass2_intensity:", 0, 0.3f, false) && neuralown::read("").pass2Intensity == 2.0f &&
               apply("efx:nf:own_pass2_intensity:", 0, 0.3f, true) && std::fabs(neuralown::read("").pass2Intensity - 0.6f) < 1e-4f, "its strength waits for the release");
     {
       const std::string text = configText();
