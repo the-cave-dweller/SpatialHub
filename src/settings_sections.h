@@ -72,9 +72,12 @@ namespace settingsgrid {
 
 constexpr float kGap = panellayout::kCardGap;   /* between tiles */
 constexpr float kLeastWidth = 250.0f; /* a tile is never narrower: past it, one column less */
-/* (3.2.4) Rodolfo: «los mosaicos desperdician espacio vertical y el ícono es muy grande»: a short horizontal card, the icon on the left and
-   the name with its state to the right, one row per tile, so more of them fit per screen */
-constexpr float kTileHeight = 64.0f;
+/* (3.2.4) Rodolfo: «los mosaicos desperdician espacio vertical y el ícono es muy grande»: a horizontal card, the icon on the left and
+   the name with its state to the right. (3.2.10) «vuelve otra vez más llamativo el de ajustes, con animaciones básicas al pasar el cursor
+   y espacios bien aprovechados»: the rows take the height there is, between kLeastHeight and kMostHeight, so the tiles fill the card
+   without stretching into empty boxes; kTileHeight is the least */
+constexpr float kLeastHeight = 84.0f, kMostHeight = 136.0f;
+constexpr float kTileHeight = kLeastHeight;
 constexpr int kMostColumns = 6;
 
 struct Grid {
@@ -86,14 +89,14 @@ struct Grid {
 /* how many columns of at least kLeastWidth (times the monitor's scale) fit in `width` */
 inline int widest(float width, float scale = 1.0f) { return panellayout::cardColumns(width, scale, kLeastWidth, kMostColumns); }
 
-/* `n` tiles in a box `width` wide: as many columns as fit (never more than there are tiles), each tile kTileHeight tall (the list scrolls
-   if the rows do not fit); `height` is no longer used to stretch them */
-inline Grid layout(float width, float /*height*/, int n, float scale = 1.0f) {
+/* `n` tiles in a box `width` wide with `height` free below their top: as many columns as fit (never more than there are tiles), and the
+   rows share that height, each between kLeastHeight and kMostHeight (the list scrolls if even the least does not fit) */
+inline Grid layout(float width, float height, int n, float scale = 1.0f) {
   Grid g;
   g.columns = std::max(1, std::min(widest(width, scale), std::max(1, n)));
   g.rows = (std::max(1, n) + g.columns - 1) / g.columns;
   g.w = (width - kGap * (float)(g.columns - 1)) / (float)g.columns;
-  g.h = kTileHeight;
+  g.h = std::floor(std::clamp((height - kGap * (float)(g.rows - 1)) / (float)g.rows, kLeastHeight, kMostHeight));
   return g;
 }
 

@@ -3,6 +3,11 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.10 · Ajustes más vistoso, con animación al pasar el ratón, y la bandeja a la vista
+
+- **Los mosaicos de Ajustes vuelven a llamar la atención.** Rodolfo: «vuelve otra vez más llamativo el de ajustes, con animaciones básicas al pasar el cursor y espacios bien aprovechados». Las filas reparten el alto que queda en la tarjeta (entre 84 y 136 puntos), así que los mosaicos llenan el sitio sin quedarse en cajas vacías; con poco alto se quedan en 84 y la lista corre. El icono crece con el mosaico (hasta 44 puntos) dentro de su halo de acento, el nombre va más grande y cada mosaico lleva un tinte suave del acento. Con el ratón encima, el mosaico sube un poco sobre una sombra más honda, el borde y una franja a su izquierda se encienden en el acento, el icono crece y se aclara, y la flecha avanza y toma el color; todo entra y sale suave. Un nombre largo («Cámara y seguimiento») se achica un poco y, en un mosaico alto, pasa a dos líneas en vez de cortarse. La columna de «Páginas propias» tiene la misma animación.
+- **«Mostrar SpatialHub en la bandeja del sistema» y «en la barra de tareas» ya no van plegados.** Rodolfo: «esa opción ya no la ocultes en los menús». Están a la vista en Ajustes › Interfaz, antes de «Avanzado».
+
 ## Versión 3.2.8 · El icono nuevo aparece sin cerrar la sesión
 
 - **La barra de tareas y el menú cambian de icono al momento.** Con los archivos ya cambiados, Plasma seguía enseñando la esfera vieja que tenía en memoria hasta reiniciar la sesión. Ahora, cuando el servicio cambia un icono o una entrada del menú, y al terminar `install.sh`, se manda la señal de KDE para recargar iconos (`org.kde.KIconLoader.iconChanged`): los programas de KDE abiertos sueltan los que tenían y los vuelven a cargar. Fuera de KDE nadie la escucha y no pasa nada.

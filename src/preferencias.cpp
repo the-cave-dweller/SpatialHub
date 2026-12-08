@@ -12463,8 +12463,9 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   cc.ayuda = idioma::tr("Mientras están al frente enciende la cámara que haya en el equipo y la suelta al volver; la imagen no se guarda ni sale de aquí. En el monitor 3D va con «Seguir la cabeza».");
   cc.valor = v.caratulasCamara;
   if (v.animaciones && v.caratulasReposo > 0 && st.sin3D) pon(cc, "caratulas_camara");
-  /* (v1.02) whether the 3D viewer's window comes out in the panel's task bar and in Alt+Tab */
-  markSection(st, settingssections::Interface, true);
+  /* (v1.02) whether the 3D viewer's window comes out in the panel's task bar and in Alt+Tab. (3.2.10) Rodolfo: «esa opcion
+     ya no la ocultes en los menus»: the task bar and tray switches are in sight in Interfaz, not folded under Avanzado */
+  markSection(st, settingssections::Interface);
   Hud::ItemPanel bt;
   bt.tipo = Hud::ItemPanel::Interruptor, bt.rotulo = idioma::trf("Mostrar {} en la barra de tareas", {st.productName()});
   bt.ayuda = idioma::tr("En el gestor de tareas del panel de abajo: el visor 3D y estos ajustes mientras están abiertos");

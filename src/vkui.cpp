@@ -6328,7 +6328,18 @@ void Hud::dibujaPanel(int vw, int vh) {
           if (ownSide == 0) x0 += cw + gap;
           w0 -= cw + gap;
         }
-        const settingsgrid::Grid g = settingsgrid::layout(w0, panelCuerpo_.h - top - 12.0f, (int)(j - i), st_.cardScale);
+        /* (3.2.10) the rows fill the height left; when «Páginas propias» comes under them (no side column) its heading and tiles keep their room */
+        float below = 0.0f;
+        if (ownHead && ownSide < 0) {
+          size_t k = j + 1;
+          while (k < st_.items.size() && st_.items[k].tipo == ItemPanel::Mosaico) k++;
+          const int ownCols = std::max(1, std::min(settingsgrid::widest(w0, st_.cardScale), (int)(k - j - 1)));
+          const int ownRows = ((int)(k - j - 1) + ownCols - 1) / ownCols;
+          below = 52.0f + (float)ownRows * (settingsgrid::kLeastHeight + settingsgrid::kGap);
+        }
+        const bool ownRun = i > 0 && st_.items[i - 1].tipo == ItemPanel::Seccion && st_.items[i - 1].talCual;
+        const settingsgrid::Grid g =
+            settingsgrid::layout(w0, ownRun ? 0.0f : panelCuerpo_.h - top - 12.0f - below, (int)(j - i), st_.cardScale);
         float total = 0.0f;
         const std::vector<panellayout::Cell> cells = panellayout::cardGrid(x0, top, w0, g.columns, std::vector<float>(j - i, g.h), &total);
         for (size_t k = i; k < j; k++) sitio[k] = {cells[k - i].x, cells[k - i].y, cells[k - i].w, cells[k - i].h};
@@ -6556,24 +6567,42 @@ void Hud::dibujaPanel(int vw, int vh) {
         drawGamepadTest(z.caja, it.rotulo);
         break;
       case ItemPanel::Mosaico: {   /* (3.0.30) a section's tile: its icon in a soft halo of the accent, its name and its state */
-        const Rect b = z.caja;
-        /* (3.2.4) short horizontal tiles: the icon at the left, the name and its state to its right; in «Páginas propias»' slim column (under
-           56 points tall) the icon and the name alone */
-        const bool slim = b.h < 56.0f;
+        /* (3.2.4) horizontal tiles: the icon at the left, the name and its state to its right; in «Páginas propias»' slim column (under
+           56 points tall) the icon and the name alone. (3.2.10) Rodolfo: «más llamativo, con animaciones básicas al pasar el cursor»:
+           with the mouse on it the tile rises a little over a deeper shadow, its edge and a bar at its left light in the accent, the
+           icon grows in a brighter halo and the arrow steps forward. All eased with realce, so it comes and goes softly */
         const float rh = realce(clv(10, kf), hov), dimmed = it.apagado ? 0.5f : 1.0f;
+        const float lift = 2.0f * rh;
+        const Rect b{z.caja.x, z.caja.y - lift, z.caja.w, z.caja.h};
+        const bool slim = b.h < 56.0f;
         alfaGlobal_ *= dimmed;
-        mask9(b, 1, 12.0f, hex(pal_.filo, 0), hex(pal_.filo, 1), hex(pal_.filo, 2), 1.0f);
+        /* the shadow under it: soft at rest, deeper and lower when it rises */
+        mask9({b.x + 2.0f, b.y + 4.0f + 2.0f * rh, b.w - 4.0f, b.h}, 1, 14.0f, 0.0f, 0.0f, 0.0f, 0.14f + 0.16f * rh);
+        mask9(b, 1, 12.0f, hex(pal_.filo, 0) * (1.0f - rh) + accent[0] * rh * 0.85f,
+              hex(pal_.filo, 1) * (1.0f - rh) + accent[1] * rh * 0.85f,
+              hex(pal_.filo, 2) * (1.0f - rh) + accent[2] * rh * 0.85f, 1.0f);
         const Rect in{b.x + 1.0f, b.y + 1.0f, b.w - 2.0f, b.h - 2.0f};
         mask9(in, 1, 11.0f, canalMezcla(pal_.control, pal_.controlHov, 0, rh), canalMezcla(pal_.control, pal_.controlHov, 1, rh),
               canalMezcla(pal_.control, pal_.controlHov, 2, rh), 1.0f);
-        if (rh > 0.004f) mask9(in, 1, 11.0f, accent[0], accent[1], accent[2], 0.06f * rh);
-        const float isz = slim ? 20.0f : 28.0f;
-        const float ix = b.x + (slim ? 12.0f : 18.0f), iy = b.y + (b.h - isz) * 0.5f;
-        mask9({ix - 7.0f, iy - 7.0f, isz + 14.0f, isz + 14.0f}, 1, 11.0f, accent[0], accent[1], accent[2], 0.10f + 0.06f * rh);
-        if (it.icon >= 0 && it.icon < 16) icono({ix, iy, isz, isz}, settingsIcons_[it.icon], accent[0] + 0.10f, accent[1] + 0.10f, 1.0f, 1.0f);
+        /* a tint of the accent, always a little, more on hover */
+        mask9(in, 1, 11.0f, accent[0], accent[1], accent[2], (slim ? 0.02f : 0.035f) + 0.06f * rh);
+        /* the bar at the left: it grows from the middle with the hover */
+        if (rh > 0.004f) {
+          const float bh = (b.h - 24.0f) * rh;
+          mask9({b.x + 3.0f, b.y + (b.h - bh) * 0.5f, 3.0f, bh}, 0, 1.5f, accent[0], accent[1], accent[2], 0.95f * rh);
+        }
+        const float base = slim ? 20.0f : std::clamp(b.h * 0.34f, 28.0f, 44.0f);
+        const float isz = base * (1.0f + 0.10f * rh);
+        const float pad = slim ? 12.0f : std::clamp(b.h * 0.18f, 16.0f, 24.0f);
+        const float cxI = b.x + pad + base * 0.5f + 2.0f, cyI = b.y + b.h * 0.5f;
+        const float ix = cxI - isz * 0.5f, iy = cyI - isz * 0.5f;
+        const float hp = slim ? 7.0f : 10.0f + 2.0f * rh;   /* the halo round the icon */
+        mask9({ix - hp, iy - hp, isz + 2.0f * hp, isz + 2.0f * hp}, 1, (isz + 2.0f * hp) * 0.32f, accent[0], accent[1], accent[2], 0.13f + 0.12f * rh);
+        if (!slim) mask9({ix - hp - 5.0f, iy - hp - 5.0f, isz + 2.0f * hp + 10.0f, isz + 2.0f * hp + 10.0f}, 1, (isz + 2.0f * hp + 10.0f) * 0.32f, accent[0], accent[1], accent[2], 0.05f * rh);
+        if (it.icon >= 0 && it.icon < 16) icono({ix, iy, isz, isz}, settingsIcons_[it.icon], accent[0] + 0.10f + 0.08f * rh, accent[1] + 0.10f + 0.08f * rh, 1.0f, 1.0f);
         if (it.icon >= 100) {   /* (3.1) a hub tab taken out of the row: its own icon */
           const Rect *tabIcon[] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_, &icoFondos_};
-          if (it.icon - 100 < 7) icono({ix, iy, isz, isz}, *tabIcon[it.icon - 100], accent[0] + 0.10f, accent[1] + 0.10f, 1.0f, 1.0f);
+          if (it.icon - 100 < 7) icono({ix, iy, isz, isz}, *tabIcon[it.icon - 100], accent[0] + 0.10f + 0.08f * rh, accent[1] + 0.10f + 0.08f * rh, 1.0f, 1.0f);
         }
         /* (3.1) one that can go in the tab row is taken by dragging it there: with the mouse on it, the dots it is taken by, as a tab's;
            in the hand, it stays faint in its place */
@@ -6589,13 +6618,29 @@ void Hud::dibujaPanel(int vw, int vh) {
         const bool badge = !it.pastilla.empty();
         const float warn[3] = {0.96f, 0.71f, 0.30f}, danger[3] = {0.93f, 0.40f, 0.36f};
         const float *sc = badge ? (it.peligro ? danger : warn) : dim;
-        const float tx = ix + isz + (slim ? 14.0f : 18.0f), room = b.x + b.w - (it.ownPage ? 44.0f : 34.0f) - (it.pin == 1 || it.pin == 3 ? 14.0f : 0.0f) - tx;
-        const float nameSize = slim ? 15.0f : 16.5f, stateSize = 13.0f;
-        const float ny = slim ? b.y + (b.h - nameSize) * 0.5f - 2.0f : b.y + b.h * 0.5f - 21.0f;
+        const float tx = cxI + base * 0.5f + (slim ? 7.0f : 10.0f) + (slim ? 8.0f : 10.0f), room = b.x + b.w - (it.ownPage ? 44.0f : 34.0f) - (it.pin == 1 || it.pin == 3 ? 14.0f : 0.0f) - tx;
+        float nameSize = slim ? 15.0f : (b.h >= 120.0f ? 20.5f : b.h >= 100.0f ? 19.0f : 18.0f);
+        const float stateSize = b.h >= 100.0f ? 14.5f : 13.5f;
         fuente_ = hayBarlow_ ? 2 : 0;
-        textoCabe(it.rotulo, tx, ny, nameSize, room, ink[0], ink[1], ink[2], 1.0f);
+        /* a long name («Cámara y seguimiento») gets a little smaller; in a tall tile it then goes on two lines, split at the space nearest the
+           middle, rather than shrinking further; only then is it cut */
+        std::string line1 = it.rotulo, line2;
+        while (!slim && nameSize > 17.5f && textWidth(it.rotulo, nameSize) > room) nameSize -= 0.5f;
+        if (!slim && b.h >= 100.0f && textWidth(it.rotulo, nameSize) > room) {
+          size_t best = std::string::npos;
+          for (size_t at = it.rotulo.find(' '); at != std::string::npos; at = it.rotulo.find(' ', at + 1))
+            if (best == std::string::npos || std::fabs((float)at - 0.5f * (float)it.rotulo.size()) < std::fabs((float)best - 0.5f * (float)it.rotulo.size())) best = at;
+          if (best != std::string::npos) line1 = it.rotulo.substr(0, best), line2 = it.rotulo.substr(best + 1);
+        }
+        const float lines = line2.empty() ? 1.0f : 2.0f;
+        while (!slim && nameSize > 15.0f && std::max(textWidth(line1, nameSize), textWidth(line2, nameSize)) > room) nameSize -= 0.5f;
+        const float lineStep = nameSize + 4.0f;
+        const float block = lineStep * (lines - 1.0f) + nameSize + 7.0f + stateSize;
+        const float ny = slim ? b.y + (b.h - nameSize) * 0.5f - 2.0f : b.y + (b.h - block) * 0.5f - 3.0f;
+        textoCabe(line1, tx, ny, nameSize, room, ink[0], ink[1], ink[2], 1.0f);
+        if (!line2.empty()) textoCabe(line2, tx, ny + lineStep, nameSize, room, ink[0], ink[1], ink[2], 1.0f);
         fuente_ = hayBarlow_ ? 1 : 0;
-        if (!slim) textoCabe(it.nota, tx, ny + nameSize + 6.0f, stateSize, room + 20.0f, sc[0], sc[1], sc[2], badge ? 1.0f : 0.92f);
+        if (!slim) textoCabe(it.nota, tx, ny + lineStep * (lines - 1.0f) + nameSize + 7.0f, stateSize, room + 20.0f, sc[0], sc[1], sc[2], badge ? 1.0f : 0.80f + 0.15f * rh);
         if (badge) {
           const float bw = std::max(22.0f, textWidth(it.pastilla, 12.5f) + 12.0f);
           const Rect p{b.x + b.w - 12.0f - bw, b.y + (b.h - 22.0f) * 0.5f, bw, 22.0f};
@@ -6604,15 +6649,17 @@ void Hud::dibujaPanel(int vw, int vh) {
           text(it.pastilla, p.x + p.w * 0.5f, p.y + 4.0f, 12.5f, 0.07f, 0.08f, 0.10f, 1.0f, true);
           fuente_ = hayBarlow_ ? 1 : 0;
         } else {
-          const float cy = b.y + b.h * 0.5f;
+          const float cy = b.y + b.h * 0.5f, step = 3.0f * rh;   /* the arrow steps forward on hover */
           if (it.ownPage) {   /* (3.1) it opens its own page: the arrow in a small framed square, in the accent */
             const Rect f{b.x + b.w - 34.0f, cy - 12.0f, 24.0f, 24.0f};
             mask9(f, 1, 6.0f, accent[0], accent[1], accent[2], 0.55f + 0.35f * rh);
             mask9({f.x + 1.5f, f.y + 1.5f, f.w - 3.0f, f.h - 3.0f}, 1, 5.0f, canalMezcla(pal_.control, pal_.controlHov, 0, rh), canalMezcla(pal_.control, pal_.controlHov, 1, rh),
-                  canalMezcla(pal_.control, pal_.controlHov, 2, rh), 1.0f);
-            icono({f.x + 5.0f, f.y + 5.0f, 14.0f, 14.0f}, icoAdelante_, accent[0], accent[1], accent[2], 0.75f + 0.25f * rh);
+                  canalMezcla(pal_.control, pal_.controlHov, 2, rh), 1.0f - 0.75f * rh);
+            if (rh > 0.004f) mask9({f.x + 1.5f, f.y + 1.5f, f.w - 3.0f, f.h - 3.0f}, 1, 5.0f, accent[0], accent[1], accent[2], 0.30f * rh);
+            icono({f.x + 5.0f + 0.6f * step, f.y + 5.0f, 14.0f, 14.0f}, icoAdelante_, accent[0] + 0.15f * rh, accent[1] + 0.15f * rh, accent[2] + 0.15f * rh, 0.75f + 0.25f * rh);
           } else {
-            icono({b.x + b.w - 28.0f, cy - 7.0f, 14.0f, 14.0f}, icoDerecha_, dim[0], dim[1], dim[2], 0.55f + 0.45f * rh);
+            icono({b.x + b.w - 28.0f + step, cy - 7.0f, 14.0f, 14.0f}, icoDerecha_, dim[0] + (accent[0] - dim[0]) * rh, dim[1] + (accent[1] - dim[1]) * rh,
+                  dim[2] + (accent[2] - dim[2]) * rh, 0.55f + 0.45f * rh);
           }
         }
         alfaGlobal_ /= dimmed;

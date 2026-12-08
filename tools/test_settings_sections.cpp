@@ -25,9 +25,12 @@ int main() {
   check(S::step(shown, S::Display, -1) == S::Program, "LB goes round");
   // the grid: 11 compact tiles (3.2.4: short horizontal cards, one row of text per tile)
   const G::Grid wide = G::layout(1724.0f, 780.0f, 11);   // 2560x1440 at scale 1, or 3840x2160 at 1.5
-  check(wide.columns == G::kMostColumns && wide.h == G::kTileHeight && wide.rows == 2 && !wide.tall, "a wide card: six columns of short tiles");
+  check(wide.columns == G::kMostColumns && wide.h == G::kMostHeight && wide.rows == 2 && !wide.tall, "a wide card: six columns, as tall as they may be");
   const G::Grid small = G::layout(1124.0f, 450.0f, 11);  // 1366x768
-  check(small.columns >= 3 && small.w >= G::kLeastWidth && small.h == G::kTileHeight, "1366x768: tiles never narrower than the least, always short");
+  check(small.columns >= 3 && small.w >= G::kLeastWidth && small.h >= G::kLeastHeight && small.h <= G::kMostHeight, "1366x768: tiles never narrower than the least, in the height range");
+  check(G::layout(1124.0f, 200.0f, 11).h == G::kLeastHeight, "little room: the least height (the list scrolls)");
+  const G::Grid fill = G::layout(1124.0f, 330.0f, 11);
+  check(fill.rows == 3 && std::fabs(fill.h * 3.0f + G::kGap * 2.0f - 330.0f) < 1.5f, "the rows fill the height there is");
   const G::Grid narrow = G::layout(700.0f, 900.0f, 11);  // a narrow window, or a high scale
   check(narrow.columns == 2 && narrow.w >= G::kLeastWidth, "a narrow card: two columns, never narrower than the least");
   const G::Grid tiny = G::layout(240.0f, 900.0f, 11);
