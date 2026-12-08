@@ -208,7 +208,7 @@ std::vector<std::string> migrateLegacyCommands() {
       said.push_back("could not rewrite the legacy commands in " + path + ": " + err);
       continue;
     }
-    said.push_back("rewrote the legacy commands in " + path + " to the English ones");
+    said.push_back("rewrote the legacy commands or icon in " + path);
     unitChanged = unitChanged || path == unitPath();
   }
   if (unitChanged && kind() == Kind::Systemd) systemctl("daemon-reload");

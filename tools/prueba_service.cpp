@@ -47,6 +47,12 @@ int main() {
   CHECK(modernCommandText("[Unit]\nDescription=x\n[Service]\nExecStart=/usr/local/bin/odysseyvk serve\nRestart=on-failure\n", program) ==
             "[Unit]\nDescription=x\n[Service]\nExecStart=/usr/bin/spatialhub serve\nRestart=on-failure\n",
         "only the command line of a whole file changes");
+  // (3.2.6) a menu entry left by an earlier source install, with the legacy icon
+  CHECK(modernCommandText("[Desktop Entry]\nExec=spatialhub-panel\nIcon=odysseyvk\nStartupWMClass=odysseyvk\n", program) ==
+            "[Desktop Entry]\nExec=spatialhub-panel\nIcon=spatialhub\nStartupWMClass=odysseyvk\n",
+        "our own menu entry takes the current icon");
+  CHECK(modernCommandText("Icon=spatialhub\nIcon=odysseyvk-teclado\n", program) == "Icon=spatialhub\nIcon=odysseyvk-teclado\n", "other icons stay");
+  CHECK(autostartText(program).find("Icon=spatialhub\n") != std::string::npos, "the autostart entry names the current icon");
   CHECK(after(false, 0) == Next::End && after(false, 3) == Next::End, "it left on purpose, or said that this desktop cannot do it");
   CHECK(after(false, 1) == Next::Again && after(true, 0) == Next::Again && after(false, 127) == Next::Again, "it fell: again");
   const std::string kernel = "[    0.000000] Linux version\n[  100.500000] old\n[ 1000.250000] NVRM: Xid (PCI:0000:01:00): 13, name=Game, x\nno time\n[ab.1] bad\n[ 1001.000000] last";
