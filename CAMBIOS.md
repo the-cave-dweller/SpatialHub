@@ -3,7 +3,7 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
-## Versión 3.1.2 · La cabeza con la cámara del monitor, en los bordes y sin sesgo al empezar, y «Calibrar la cabeza» aunque el visor se reinicie
+## Versión 3.1.2 · La cabeza con MediaPipe y la cámara del monitor, sombras correctas con ShaderBeam, tus perfiles de renderizado neuronal y la rueda sin rastro en los juegos
 
 - **El círculo del mando ya no deja rastro al arrastrarlo sobre un juego.** Rodolfo, tras la 3.0.50: «aún hay rastro al arrastrar» en los juegos. Sobre un juego el visor muestra el flujo de la ventana del juego, donde el círculo nunca aparece (en la sesión de Cyberpunk 2077 del 7 de diciembre, «capture path: window» todo el rato): lo único del círculo en esa imagen era el trozo del mapa de profundidad que la 3.0.42 aplanaba debajo de él. Ese trozo se escribía en el mapa, que se rehace cada tres cuadros capturados (unos 40 ms a los 64–75 cuadros por segundo del juego) a partir de la posición del círculo leída cada 80 ms; con el stick derecho llevándolo a hasta 1100 puntos por segundo, el recuadro plano iba de 50 a 130 ms detrás: un rastro de juego que perdía y recuperaba el relieve. Ahora el círculo no toca el mapa de profundidad, y sobre un juego o un vídeo en 3D también queda fuera de la captura de la pantalla, como en Full 3D, porque si el flujo de la ventana se atasca el visor pasa al del monitor.
 - `tools/wheel_lag_check.py` falla también si en una sesión Full 3D, de juego o de vídeo el círculo no se pidió fuera de la captura una vez que su ventana existe, y `tools/test_wheel_capture.cpp` falla si el círculo vuelve al mapa de profundidad.
