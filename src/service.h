@@ -54,7 +54,7 @@ inline std::string autostartText(const std::string &program) {
          "Name=SpatialHub (service)\n"
          "Comment=Watches the full screen windows and puts them in 3D\n"
          "Exec=" + execQuoted(program) + " service run\n"
-         "Icon=odysseyvk\n"
+         "Icon=spatialhub\n"
          "NoDisplay=true\n"
          "Terminal=false\n"
          "StartupNotify=false\n"
@@ -131,12 +131,17 @@ inline std::string modernCommandLine(const std::string &line, const std::string 
   for (size_t i = 0; i < words.size(); i++) rest += (i ? " " : "") + words[i];
   return key + "=" + value.substr(0, start) + quoted + rest;
 }
+/* (3.2.6) the icon name of a file of ours: an earlier source install left its own copies of the menu entries in
+   ~/.local/share/applications with `Icon=odysseyvk`, and the PNGs of that name in ~/.local/share/icons, which win over the
+   system's. Those entries hide the installed ones, so the menu and the task bar kept the old icon. `spatialhub` is the one
+   every install ships. Only for whole files of ours (modernCommandText), never for a line on its own. */
+inline std::string modernIconLine(const std::string &line) { return line == "Icon=odysseyvk" ? "Icon=spatialhub" : line; }
 inline std::string modernCommandText(const std::string &text, const std::string &program) {
   std::string out;
   for (size_t at = 0; at < text.size();) {
     const size_t nl = text.find('\n', at);
     const std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
-    out += modernCommandLine(line, program);
+    out += modernIconLine(modernCommandLine(line, program));
     if (nl == std::string::npos) break;
     out += '\n';
     at = nl + 1;
@@ -200,7 +205,8 @@ bool apart(const std::vector<std::string> &args, const std::string &unitName, st
 /* the kernel's messages of the last `seconds`: the journal's or, without it, dmesg's */
 std::string kernelSince(long seconds);
 /* (2.6.29) rewrites the user unit, the autostart entry and this user's own menu entries that still name a legacy command
-   (modernCommandText); one log line for each file changed */
+   or (3.2.6) the legacy icon (modernCommandText), and replaces the legacy icon files of this user's theme with the
+   installed ones; one log line for each file changed */
 std::vector<std::string> migrateLegacyCommands();
 
 }  // namespace service
