@@ -3093,6 +3093,7 @@ T = {
 "Modelo incompleto · vuelve a extraerlo en Neural Forge": ("Model incomplete · extract it again in Neural Forge", "Modèle incomplet · extrayez-le à nouveau dans Neural Forge", "Modell unvollständig · extrahiere es erneut in Neural Forge", "模型不完整 · 请在 Neural Forge 中重新提取", "モデルが不完全です · Neural Forge でもう一度抽出してください"),
 "Falta el modelo · extráelo en Neural Forge": ("The model is missing · extract it in Neural Forge", "Le modèle manque · extrayez-le dans Neural Forge", "Das Modell fehlt · extrahiere es in Neural Forge", "缺少模型 · 请在 Neural Forge 中提取", "モデルがありません · Neural Forge で抽出してください"),
 "Modelos instalados": ("Installed models", "Modèles installés", "Installierte Modelle", "已安装的模型", "インストール済みのモデル"),
+"Todo el escritorio en 3D en este monitor, con cada ventana a su profundidad. Abre la flecha de su pestaña y enciéndelo.": ("The whole desktop in 3D on this monitor, each window at its own depth. Open the arrow on its tab and turn it on.", "Tout le bureau en 3D sur cet écran, chaque fenêtre à sa profondeur. Ouvrez la flèche de son onglet et activez-le.", "Der ganze Desktop in 3D auf diesem Monitor, jedes Fenster in seiner eigenen Tiefe. Öffne den Pfeil an seinem Reiter und schalte ihn ein.", "在这台显示器上，整个桌面都变成 3D，每个窗口都有自己的深度。点开它标签上的箭头并打开它。", "このモニターでデスクトップ全体を 3D に。ウィンドウごとに奥行きがつきます。タブの矢印を開いてオンにしてください。"),
 }
 
 from traducciones_ru import RU

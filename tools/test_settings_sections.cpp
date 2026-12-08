@@ -23,16 +23,21 @@ int main() {
   check(S::step(shown, S::Smoothness, 1) == S::Offload, "RB skips a tile that opens another page");
   check(S::step(shown, S::Program, 1) == S::Display, "RB goes round");
   check(S::step(shown, S::Display, -1) == S::Program, "LB goes round");
-  // the grid: 11 tiles
+  // the grid: 11 compact tiles (3.2.4: short horizontal cards, one row of text per tile)
   const G::Grid wide = G::layout(1724.0f, 780.0f, 11);   // 2560x1440 at scale 1, or 3840x2160 at 1.5
-  check(wide.columns == 4 && wide.rows == 3 && wide.tall, "a wide card: four columns of tall tiles");
+  check(wide.columns == G::kMostColumns && wide.h == G::kTileHeight && wide.rows == 2 && !wide.tall, "a wide card: six columns of short tiles");
   const G::Grid small = G::layout(1124.0f, 450.0f, 11);  // 1366x768
-  check(small.columns == 4 && small.rows * small.h + (small.rows - 1) * G::kGap <= 450.5f, "1366x768: four columns that fit");
+  check(small.columns >= 3 && small.w >= G::kLeastWidth && small.h == G::kTileHeight, "1366x768: tiles never narrower than the least, always short");
   const G::Grid narrow = G::layout(700.0f, 900.0f, 11);  // a narrow window, or a high scale
   check(narrow.columns == 2 && narrow.w >= G::kLeastWidth, "a narrow card: two columns, never narrower than the least");
   const G::Grid tiny = G::layout(240.0f, 900.0f, 11);
   check(tiny.columns == 1, "narrower than two tiles: one column");
+  check(G::layout(1724.0f, 780.0f, 3).columns == 3, "never more columns than tiles");
   check(G::widest(10000.0f) == G::kMostColumns, "never more than six columns");
+  // (3.2.4) «Páginas propias» opposite the tab bar
+  check(G::ownColumnSide(3, 1000.0f) == 0 && G::ownColumnSide(2, 1000.0f) == 1, "tabs on the right: the column on the left, and the reverse");
+  check(G::ownColumnSide(0, 1000.0f) == -1 && G::ownColumnSide(1, 1000.0f) == -1, "a row of tabs: the group stays under the categories");
+  check(G::ownColumnSide(3, 600.0f) == -1 && G::ownColumnSide(3, 1000.0f, 1.5f) == -1, "too narrow a body (or a high scale): the group stays under");
   // (3.0.56) Ajustes' one list and its index: anchors, where the reader is, and the way back from the strip
   namespace I = settingsindex;
   const std::vector<float> starts = {120.0f, 900.0f, 1500.0f, 2600.0f, 2900.0f, 3050.0f};   // the last three never reach the top

@@ -67,42 +67,44 @@ template <class List> int step(const List &shown, int from, int dir) {
 }  // namespace settingssections
 
 /* The tiles' grid, on the hub's grid of cards (panel_layout.h): the same rule for the columns (width and the monitor's scale) and the same
-   gap, with smaller tiles; on top of it, the count whose tiles keep about kAspect and fill the room there is. All in the hub's points */
+   gap, with short horizontal tiles. All in the hub's points */
 namespace settingsgrid {
 
 constexpr float kGap = panellayout::kCardGap;   /* between tiles */
 constexpr float kLeastWidth = 250.0f; /* a tile is never narrower: past it, one column less */
-constexpr float kLeastHeight = 112.0f, kMostHeight = 210.0f;
-constexpr float kAspect = 1.9f;       /* the shape it tries to keep */
+/* (3.2.4) Rodolfo: «los mosaicos desperdician espacio vertical y el ícono es muy grande»: a short horizontal card, the icon on the left and
+   the name with its state to the right, one row per tile, so more of them fit per screen */
+constexpr float kTileHeight = 64.0f;
 constexpr int kMostColumns = 6;
 
 struct Grid {
   int columns = 1, rows = 1;
   float w = 0.0f, h = 0.0f;   /* each tile */
-  bool tall = false;          /* room for the icon above the name; otherwise the icon goes beside it */
+  bool tall = false;          /* kept for callers: tiles are always compact now */
 };
 
 /* how many columns of at least kLeastWidth (times the monitor's scale) fit in `width` */
 inline int widest(float width, float scale = 1.0f) { return panellayout::cardColumns(width, scale, kLeastWidth, kMostColumns); }
 
-/* `n` tiles in a box `width` wide with `height` free below them. Of the column counts that fit, the one whose tiles come nearest to
-   kAspect while all the rows fit; with no count that fits them all, the widest (the list scrolls) */
-inline Grid layout(float width, float height, int n, float scale = 1.0f) {
-  Grid best;
-  float bestScore = 1e30f;
-  const int most = widest(width, scale);
-  for (int c = std::min(2, most); c <= most; c++) {
-    Grid g;
-    g.columns = c;
-    g.rows = (std::max(1, n) + c - 1) / c;
-    g.w = (width - kGap * (float)(c - 1)) / (float)c;
-    g.h = std::clamp((height - kGap * (float)(g.rows - 1)) / (float)g.rows, kLeastHeight, kMostHeight);
-    const bool fits = (float)g.rows * g.h + kGap * (float)(g.rows - 1) <= height + 0.5f;
-    const float score = std::fabs(g.w / g.h - kAspect) + (fits ? 0.0f : 100.0f + (float)g.rows);
-    if (score < bestScore) bestScore = score, best = g;
-  }
-  best.tall = best.h >= 140.0f;
-  return best;
+/* `n` tiles in a box `width` wide: as many columns as fit (never more than there are tiles), each tile kTileHeight tall (the list scrolls
+   if the rows do not fit); `height` is no longer used to stretch them */
+inline Grid layout(float width, float /*height*/, int n, float scale = 1.0f) {
+  Grid g;
+  g.columns = std::max(1, std::min(widest(width, scale), std::max(1, n)));
+  g.rows = (std::max(1, n) + g.columns - 1) / g.columns;
+  g.w = (width - kGap * (float)(g.columns - 1)) / (float)g.columns;
+  g.h = kTileHeight;
+  return g;
+}
+
+/* (3.2.4) «Páginas propias» in a slim column on the side opposite the tab bar, when the card is wide enough: tabs on the right → the column
+   on the left, and the reverse. `tabsSide` as pinnedtabs::Side (Top 0, Bottom 1, Left 2, Right 3); with a row of tabs, or too narrow
+   a body, -1 (the group stays under the categories). Returns 0 for the column at the body's left, 1 at its right */
+constexpr float kOwnColumnWidth = 244.0f, kOwnLeastBody = 780.0f;
+inline int ownColumnSide(int tabsSide, float bodyWidth, float scale = 1.0f) {
+  if (tabsSide != 2 && tabsSide != 3) return -1;
+  if (bodyWidth < kOwnLeastBody * std::max(1.0f, std::min(2.0f, scale))) return -1;
+  return tabsSide == 3 ? 0 : 1;
 }
 
 }  // namespace settingsgrid

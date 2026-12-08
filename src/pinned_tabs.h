@@ -118,12 +118,12 @@ inline bool pinAt(std::vector<std::string> &v, const std::string &key, int at) {
 
 /* ---- (3.1) the row managed by dragging alone ----
    Rodolfo: «que para las pestañas sea todo de arrastrar, no de un botón, igual para ponerlas abajo», and then: the row goes to any of the
-   panel's four edges, a column on the left or the right (the factory one: the left). What a drag would do if it were let go where the
+   panel's four edges, a column on the left or the right (the factory one: the right, since 3.2.4). What a drag would do if it were let go where the
    pointer is, all in the frame's points. A tab dragged along its row moves in it; pulled away into the content it leaves the row; a
    category's tile brought onto the row is pinned where it falls; a tab or the row's empty ground taken to another edge of the frame carries
    the whole row there */
 enum class Side { Top = 0, Bottom = 1, Left = 2, Right = 3 };
-constexpr Side kFactorySide = Side::Left;
+constexpr Side kFactorySide = Side::Right;   /* (3.2.4) Rodolfo: «que las tabs estén a la derecha por default» */
 inline bool upright(Side s) { return s == Side::Left || s == Side::Right; }
 enum class Drag { Tab, Tile, Row };
 enum class Drop { None, Reorder, Unpin, Pin, Full, ToTop, ToBottom, ToLeft, ToRight, KeepSettings };

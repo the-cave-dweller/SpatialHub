@@ -7,6 +7,7 @@
 #include "games_order.h"
 #include "panel_layout.h"
 #include "pinned_tabs.h"   /* (3.1) the tab row, chosen by each user */
+#include "chip_menu.h"   /* (3.2.4) the monitor chips' drop-down, opened by a click */
 #include "chip_page.h"   /* (3.1.2) a page opened from its chip docks to the row's edge */
 #include "panel_window.h"   /* (3.1) the hub in a window of its own */
 #include "settings_sections.h"   /* (3.0.30) Ajustes by sections: the tiles' grid */
@@ -527,10 +528,14 @@ bool Hud::buildAtlas(std::string *err) {
         }
       cupo = subir(n, n, chip, &icoChip_) && cupo;
     }
-    /* the program's logo (experimental branch): its dots, from assets/ (logo_mascara.inc) */
+    /* the program's logo: the cube and its three faces, from assets/ (logo_mascara.inc) */
     {
-      std::vector<uint8_t> logo(kLogoMascara, kLogoMascara + kLogoLado * kLogoLado);
-      cupo = subir(kLogoLado, kLogoLado, logo, &icoLogo_) && cupo;
+      const unsigned char *const caras[4] = {kLogoMascara, kLogoArriba, kLogoIzquierda, kLogoDerecha};
+      Rect *const destinos[4] = {&icoLogo_, &icoLogoCara_[0], &icoLogoCara_[1], &icoLogoCara_[2]};
+      for (int k = 0; k < 4; k++) {
+        std::vector<uint8_t> logo(caras[k], caras[k] + kLogoLado * kLogoLado);
+        cupo = subir(kLogoLado, kLogoLado, logo, destinos[k]) && cupo;
+      }
     }
     /* Manual's spanner (experimental branch): the handle diagonally and the head open at the top right */
     {
@@ -1212,6 +1217,16 @@ void Hud::mask9(Rect r, int which, float radius, float cr, float cg, float cb, f
 
 /* A whole mask (or a piece: fx0..fx1, fy0..fy1 in fractions of the mask) stretched over the box. Half a cell inwards so as
    not to mix with the neighbouring mask of the atlas. */
+/* the program's mark in a tile: the dark rounded square with a faint edge and the cube's three faces, violet, blue and cyan */
+void Hud::logoMarca(const Rect &baldosa) {
+  const float s = baldosa.w / 22.0f;
+  mask9(baldosa, 1, 5.0f * s, 0.62f, 0.55f, 0.95f, 0.55f);
+  const Rect dentro{baldosa.x + 0.75f * s, baldosa.y + 0.75f * s, baldosa.w - 1.5f * s, baldosa.h - 1.5f * s};
+  mask9(dentro, 1, 4.4f * s, 14.0f / 255.0f, 14.0f / 255.0f, 38.0f / 255.0f, 1.0f);
+  static const float color[3][3] = {{0.608f, 0.482f, 1.0f}, {0.310f, 0.420f, 1.0f}, {0.169f, 0.827f, 1.0f}};
+  for (int k = 0; k < 3; k++) icono(baldosa, icoLogoCara_[k], color[k][0], color[k][1], color[k][2], 1.0f);
+}
+
 void Hud::icono(Rect r, const Rect &m, float cr, float cg, float cb, float ca, float fx0, float fy0, float fx1,
                 float fy1) {
   const float x0 = m.x + 0.5f + fx0 * (m.w - 1.0f), x1 = m.x + 0.5f + fx1 * (m.w - 1.0f);
@@ -1921,7 +1936,7 @@ void Hud::drawFull3dHint(int vw) {
   const float x = std::floor(std::max(12.0f * s, std::min(chip.x, (float)vw - w - 12.0f * s))), y = arrow.y + arrow.h + 3.0f * s;
   fuente_ = hayBarlow_ ? 1 : 0;
   const std::vector<std::string> lines =
-      renglones(idioma::tr("Todo el escritorio en 3D en este monitor, con cada ventana a su profundidad. Pasa el ratón por su pestaña y enciéndelo."), size,
+      renglones(idioma::tr("Todo el escritorio en 3D en este monitor, con cada ventana a su profundidad. Abre la flecha de su pestaña y enciéndelo."), size,
                 w - 2.0f * pad);
   const float h = pad + titleSize + 10.0f * s + pitch * (float)lines.size() + pad - 4.0f * s;
   full3dHintBox_ = {x, y, w, h};
@@ -5128,6 +5143,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         sideRoom_ = sideBox_.w >= 420.0f && sideBox_.h >= 320.0f;
       }
       panelCerrar_ = panelVolver_ = panelActualizar_ = panelError_ = panelPuerto_ = fuera;
+      st_.chipMenu = -1;   /* (3.2.4) no chips here, no drop-down */
       full3dHintChip_ = fuera;   /* (3.1.2) the title bar is not drawn here: the hint has nothing to point at */
       panelPantallas_.clear();
       panelFull3d_ = {-1e6f, -1e6f, 0.0f, 0.0f};
@@ -5152,8 +5168,10 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (chippage::headBelow(dock, chipOpened)) solid(bands.head.x + 20.0f, bands.head.y + 1.0f, bands.head.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
         const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
         mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
-        icono({panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, icoBack_, tinta[0], tinta[1], tinta[2], 1.0f);
-        text(adonde, panelBack_.x + 40.0f * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
+        const bool fwd = chippage::backArrowForward(dock);   /* (3.2.4) toward the tab column on the right */
+        icono({fwd ? panelBack_.x + panelBack_.w - 32.0f * s : panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, fwd ? icoAdelante_ : icoBack_,
+              tinta[0], tinta[1], tinta[2], 1.0f);
+        text(adonde, panelBack_.x + (fwd ? 16.0f : 40.0f) * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
         const std::string titulo = (size_t)st_.pestana < st_.pestanas.size() ? st_.pestanas[(size_t)st_.pestana] : std::string();
         fuente_ = hayBarlow_ ? 2 : 0;
         const float titleX = chippage::backAtRight(dock) ? bands.head.x + 18.0f * s : panelBack_.x + panelBack_.w + 16.0f * s;
@@ -5227,8 +5245,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
     {
       const Rect baldosa{F.x + 16.0f * s, F.y + 17.0f * s, 22.0f * s, 22.0f * s};
-      mask9(baldosa, 1, 5.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
-      icono({baldosa.x + s, baldosa.y + s, 20.0f * s, 20.0f * s}, icoLogo_, 14.0f / 255.0f, 68.0f / 255.0f, 158.0f / 255.0f, 1.0f);
+      logoMarca(baldosa);
       fuente_ = hayBarlow_ ? 2 : 0;
       const std::string productName = st_.productName();
       text(productName, baldosa.x + baldosa.w + 12.0f * s, F.y + (56.0f - 21.0f) * 0.5f * s, 21.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
@@ -5238,6 +5255,7 @@ void Hud::dibujaPanel(int vw, int vh) {
          chosen one, filled. Clicking another changes what the panel offers (without 3D: the 3D's tab and its tiles, in
          grey) */
       panelPantallas_.assign(st_.pantallas.size(), fuera);
+      chipTip_ = ChipTip{};
       panelFull3d_ = fuera;
       float px = finTitulo + 28.0f * s;
       /* (3.1) up to the title bar's buttons on the right (last frame's left end of them): in a narrow window the chips shrink, never under them */
@@ -5253,7 +5271,10 @@ void Hud::dibujaPanel(int vw, int vh) {
         const bool showClass = maxWidth >= 66.0f * s;
         const float wc = textWidth(clase, tamC) + 12.0f * s;
         const float labelStart = showClass ? 16.0f * s + wc : 6.0f * s;
-        const float padding = labelStart + 8.0f * s;
+        /* (3.2.4) a monitor with a lens has a drop-down: its chevron takes the chip's right end */
+        const bool hasMenu = pv.lens;
+        const float chevW = hasMenu ? chipmenu::chevronWidth(s) : 0.0f;
+        const float padding = labelStart + 8.0f * s + chevW;
         const std::string label = textWidth(pv.rotulo, tam) + padding <= maxWidth ? pv.rotulo : pv.rotulo.substr(0, pv.rotulo.find(" · "));
         const float ancho = std::min(maxWidth, textWidth(label, tam) + padding);
         const Rect r{px, F.y + (56.0f * s - alto) * 0.5f, ancho, alto};
@@ -5268,9 +5289,27 @@ void Hud::dibujaPanel(int vw, int vh) {
                pv.clase == 1 ? 0.07f : dim[2], 1.0f, true);
         }
         textoCabe(label, r.x + labelStart, r.y + (alto - tam) * 0.5f - s, tam, r.w - padding, ink[0], ink[1], ink[2], elegida ? 1.0f : 0.72f);
+        if (hasMenu) {
+          const chipmenu::Box cv = chipmenu::chevronOf({r.x, r.y, r.w, r.h}, s);
+          const bool open = st_.chipMenu == (int)k, overCv = cv.inside(mx_, my_);
+          const float lit = realce(clv(46, k), overCv || open);
+          if (lit > 0.004f) relleno({cv.x + 2.0f * s, cv.y + 3.0f * s, cv.w - 4.0f * s, cv.h - 6.0f * s}, 4.0f * s, pal_.filo, 0.55f * lit);
+          const float side = 12.0f * s;
+          icono({cv.x + (cv.w - side) * 0.5f, cv.y + (cv.h - side) * 0.5f, side, side}, open ? icoChevronUp_ : icoChevronDown_, ink[0], ink[1], ink[2],
+                0.55f + 0.45f * std::max(lit, elegida ? 0.6f : 0.0f));
+        }
+        /* (3.2.4) the chip's own rectangle, and only it, shows the monitor's full name after a short wait */
+        if (hp && st_.chipMenu < 0) {
+          const double nowS = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+          if (chipHoverK_ != (int)k) chipHoverK_ = (int)k, chipHoverSince_ = nowS;
+          if (chipmenu::tooltipDue(chipHoverSince_, nowS, false) || forceChipTip_) chipTip_ = {(int)k, r, s};
+          else animando_ = true;   /* repaint until the wait is over, even with the pointer still */
+        }
         px += ancho + gap;
       }
       titleEnd_ = px;
+      if (st_.chipMenu >= 0 && (st_.chipMenu != st_.pantalla || (size_t)st_.chipMenu >= st_.pantallas.size() || !st_.pantallas[(size_t)st_.chipMenu].lens)) st_.chipMenu = -1;   /* its monitor is gone or no longer the chosen one */
+      if (chipHoverK_ >= 0 && !(chipHoverK_ < (int)panelPantallas_.size() && panelPantallas_[(size_t)chipHoverK_].inside(mx_, my_))) chipHoverK_ = -1, chipHoverSince_ = -1.0;
       /* (2.0) Full 3D mode's switch: not in the middle of the bar («full 3d pill stays in the middle and looks bad there») nor in the 3D tab,
          but under the 3D monitor's own chip, while the mouse (or the controller's focus) is on either: «que la pestaña de full3d salga al pasar
          el mouse por la del display 3d, asi no metes el menu estorbando en otros». It is drawn at the end, over the card */
@@ -5285,10 +5324,11 @@ void Hud::dibujaPanel(int vw, int vh) {
         const float label = std::max(textWidth("Full 3D", tam), textWidth(idioma::tr("Modo 2D"), tam));
         const float w = std::max(chip.w, 12.0f * s + 16.0f * s + 8.0f * s + label + 14.0f * s + 32.0f * s + 10.0f * s);
         const float row = alto + 8.0f * s;
-        const Rect drop{chip.x, chip.y + chip.h - 1.0f, w, (full3d ? 2.0f : 1.0f) * row + 4.0f * s};
-        const bool padOn = st_.pad && ((st_.padHit == (int)HitPanelPantalla && st_.padSub == (int)k) || st_.padHit == (int)HitPanelFull3d ||
-                                       st_.padHit == (int)HitPanel2D);
-        if (chip.inside(mx_, my_) || drop.inside(mx_, my_) || padOn || forceFull3dDrop_) {
+        /* (3.2.4) out only while it was opened (a click on the chip or its chevron; chipmenu.h): pointing at the chip opens nothing, and a
+           closed one has no rectangle, so it never gets in the tab row's way. Inside the window, whatever the width */
+        if (st_.chipMenu == (int)k || forceFull3dDrop_) {
+          const chipmenu::Box d = chipmenu::dropFor({chip.x, chip.y, chip.w, chip.h}, w, row, full3d ? 2 : 1, s, {F.x, F.y, F.w, F.h});
+          const Rect drop{d.x, d.y, d.w, d.h};
           full3dDrop_ = drop, full3dS_ = s;
           if (full3d) panelFull3d_ = {drop.x, drop.y, drop.w, row + 4.0f * s};
           panel2d_ = {drop.x, drop.y + (full3d ? row : 0.0f), drop.w, row + 4.0f * s};
@@ -5939,16 +5979,22 @@ void Hud::dibujaPanel(int vw, int vh) {
     const bool pageFromChip = isPage(st_.pestana) && st_.chipPage == st_.pestana;
     const chippage::Bands cardBands = chippage::bands(pageSide, pageFromChip, {tarjeta.x, tarjeta.y, tarjeta.w, tarjeta.h}, 52.0f * s, 44.0f, 6.0f * s, 10.0f * s);
     const float headY = cardBands.head.y;
+    bool backAtRightHere = false;
     if (const std::string back = backLabel(); !back.empty()) {   /* (2.2) and a page's (Efectos, Fondos) in the panel in a window */
       const float tamB = 15.0f * s, wT = textWidth(back, tamB);
-      const chippage::Box bb = chippage::backButton(pageSide, cardBands.head, 44.0f * s + wT + 16.0f * s, 34.0f * s, 14.0f * s, 10.0f * s);
+      /* (3.2.4) the way back on the tab column's side (chip_page.h cardBackSide); a page its chip opened keeps its dock's */
+      const pinnedtabs::Side backSide = pageFromChip ? pageSide : chippage::cardBackSide(st_.tabsSide, halves);
+      const bool fwd = chippage::backArrowForward(backSide);
+      const chippage::Box bb = chippage::backButton(backSide, cardBands.head, 44.0f * s + wT + 16.0f * s, 34.0f * s, 14.0f * s, 10.0f * s);
       panelBack_ = {bb.x, bb.y, bb.w, bb.h};
       if (chippage::headBelow(pageSide, pageFromChip)) solid(cardBands.head.x + 20.0f, headY + 1.0f, cardBands.head.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
       const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
       mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
-      icono({panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, icoBack_, tinta[0], tinta[1], tinta[2], 1.0f);
-      text(back, panelBack_.x + 40.0f * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
-      if (!chippage::backAtRight(pageSide)) titleX = panelBack_.x + panelBack_.w + 16.0f * s;
+      icono({fwd ? panelBack_.x + panelBack_.w - 32.0f * s : panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, fwd ? icoAdelante_ : icoBack_,
+            tinta[0], tinta[1], tinta[2], 1.0f);
+      text(back, panelBack_.x + (fwd ? 16.0f : 40.0f) * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
+      backAtRightHere = chippage::backAtRight(backSide);
+      if (!backAtRightHere) titleX = panelBack_.x + panelBack_.w + 16.0f * s;
     }
     /* (2.2) the buttons that open Efectos and Fondos, at the right of the title of the tab they belong to: the page's icon, its name and an
        arrow; in grey where it has nothing to do (Efectos on the desktop, as its tab was) */
@@ -5997,7 +6043,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (settingsPage) {
       /* (3.0.40) with the controller, each bumper says where it goes: «LB · Fluidez (FG)», «Offload · RB» */
       const int count = (int)letters_.size();
-      float x = tarjeta.x + tarjeta.w - 14.0f * s;
+      float x = backAtRightHere && panelBack_.w > 0.0f ? panelBack_.x - 10.0f * s : tarjeta.x + tarjeta.w - 14.0f * s;   /* (3.2.4) left of the way back */
       const float y = tarjeta.y + 10.0f * s;
       auto bumper = [&](const char *word, int dir) {
         const std::string &to = count > 1 ? letters_[(size_t)((hereK + dir + count) % count)].name : std::string();
@@ -6077,8 +6123,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (puesta) mask9(panelLogo_, 0, 16.0f, accent[0], accent[1], accent[2], 0.95f);
       else if (hov) mask9(panelLogo_, 0, 16.0f, 1.0f, 1.0f, 1.0f, 0.10f);
       const Rect baldosa{panelLogo_.x + 8.0f, panelLogo_.y + 5.0f, 22.0f, 22.0f};
-      mask9(baldosa, 1, 5.0f, 1.0f, 1.0f, 1.0f, 1.0f);
-      icono({baldosa.x + 1.0f, baldosa.y + 1.0f, 20.0f, 20.0f}, icoLogo_, 14.0f / 255.0f, 68.0f / 255.0f, 158.0f / 255.0f, 1.0f);
+      logoMarca(baldosa);
       text(productName, baldosa.x + baldosa.w + 9.0f, panelLogo_.y + 6.0f, 17.0f, puesta ? tinta[0] : ink[0], puesta ? tinta[1] : ink[1],
            puesta ? tinta[2] : ink[2], puesta || hov ? 1.0f : 0.90f);
     }
@@ -6215,7 +6260,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* (3.1) Ajustes' list: room above its first section and under its last, so that every one can come to the middle */
   const float listPad = st_.pestana == 3 && !st_.settingsSection.empty() ? std::floor(0.32f * panelCuerpo_.h) : 0.0f;
   {
-    float yy = listPad, filaY = 0.0f;
+    float yy = listPad, filaY = 0.0f, ownColumnBottom = 0.0f;
     int col = 0, run = 0;
     for (size_t i = 0; i < st_.items.size(); i++) {
       const ItemPanel &it = st_.items[i];
@@ -6264,14 +6309,32 @@ void Hud::dibujaPanel(int vw, int vh) {
         col = 0;
         size_t j = i;
         while (j < st_.items.size() && st_.items[j].tipo == ItemPanel::Mosaico) j++;
-        const float x0 = panelCuerpo_.x + 16.0f, w0 = panelCuerpo_.w - 38.0f, top = yy + 6.0f;
+        float x0 = panelCuerpo_.x + 16.0f, w0 = panelCuerpo_.w - 38.0f;
+        const float top = yy + 6.0f;
+        /* (3.2.4) «Páginas propias» (the heading and the tiles after this run) in a slim column on the side opposite the tab bar, when wide enough */
+        size_t ownEnd = j;
+        const bool ownHead = st_.pestana == 3 && st_.settingsSection.empty() && j < st_.items.size() && st_.items[j].tipo == ItemPanel::Seccion && st_.items[j].talCual;
+        const int ownSide = ownHead && !(st_.halves && st_.ultrawide && !enColumna()) ? settingsgrid::ownColumnSide(st_.tabsSide, w0, st_.cardScale) : -1;
+        if (ownSide >= 0) {
+          const float cw = settingsgrid::kOwnColumnWidth, gap = settingsgrid::kGap;
+          const float cx = ownSide == 0 ? x0 : x0 + w0 - cw;
+          size_t k = j + 1;
+          while (k < st_.items.size() && st_.items[k].tipo == ItemPanel::Mosaico) k++;
+          sitio[j] = {cx, top, cw, 30.0f};
+          float oy = top + 34.0f;
+          for (size_t m = j + 1; m < k; m++) sitio[m] = {cx, oy, cw, 48.0f}, oy += 48.0f + 8.0f;
+          gridRuns_.push_back({(int)j + 1, (int)(k - j - 1), 1});
+          ownEnd = k, ownColumnBottom = oy;
+          if (ownSide == 0) x0 += cw + gap;
+          w0 -= cw + gap;
+        }
         const settingsgrid::Grid g = settingsgrid::layout(w0, panelCuerpo_.h - top - 12.0f, (int)(j - i), st_.cardScale);
         float total = 0.0f;
         const std::vector<panellayout::Cell> cells = panellayout::cardGrid(x0, top, w0, g.columns, std::vector<float>(j - i, g.h), &total);
         for (size_t k = i; k < j; k++) sitio[k] = {cells[k - i].x, cells[k - i].y, cells[k - i].w, cells[k - i].h};
         gridRuns_.push_back({(int)i, (int)(j - i), g.columns});
-        yy = top + total + 12.0f;
-        i = j - 1;
+        yy = std::max(top + total + 12.0f, ownEnd > j ? ownColumnBottom + 4.0f : 0.0f);
+        i = ownEnd - 1;
         continue;
       }
       if (it.tipo == ItemPanel::Tarjeta && !it.valor) {
@@ -6494,7 +6557,9 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       case ItemPanel::Mosaico: {   /* (3.0.30) a section's tile: its icon in a soft halo of the accent, its name and its state */
         const Rect b = z.caja;
-        const bool tall = b.h >= 140.0f;
+        /* (3.2.4) short horizontal tiles: the icon at the left, the name and its state to its right; in «Páginas propias»' slim column (under
+           56 points tall) the icon and the name alone */
+        const bool slim = b.h < 56.0f;
         const float rh = realce(clv(10, kf), hov), dimmed = it.apagado ? 0.5f : 1.0f;
         alfaGlobal_ *= dimmed;
         mask9(b, 1, 12.0f, hex(pal_.filo, 0), hex(pal_.filo, 1), hex(pal_.filo, 2), 1.0f);
@@ -6502,9 +6567,9 @@ void Hud::dibujaPanel(int vw, int vh) {
         mask9(in, 1, 11.0f, canalMezcla(pal_.control, pal_.controlHov, 0, rh), canalMezcla(pal_.control, pal_.controlHov, 1, rh),
               canalMezcla(pal_.control, pal_.controlHov, 2, rh), 1.0f);
         if (rh > 0.004f) mask9(in, 1, 11.0f, accent[0], accent[1], accent[2], 0.06f * rh);
-        const float isz = tall ? (b.h >= 180.0f ? 42.0f : 36.0f) : 32.0f;
-        const float ix = b.x + (tall ? 22.0f : 20.0f), iy = tall ? b.y + 22.0f : b.y + (b.h - isz) * 0.5f;
-        mask9({ix - 8.0f, iy - 8.0f, isz + 16.0f, isz + 16.0f}, 1, 12.0f, accent[0], accent[1], accent[2], 0.10f + 0.06f * rh);
+        const float isz = slim ? 20.0f : 28.0f;
+        const float ix = b.x + (slim ? 12.0f : 18.0f), iy = b.y + (b.h - isz) * 0.5f;
+        mask9({ix - 7.0f, iy - 7.0f, isz + 14.0f, isz + 14.0f}, 1, 11.0f, accent[0], accent[1], accent[2], 0.10f + 0.06f * rh);
         if (it.icon >= 0 && it.icon < 16) icono({ix, iy, isz, isz}, settingsIcons_[it.icon], accent[0] + 0.10f, accent[1] + 0.10f, 1.0f, 1.0f);
         if (it.icon >= 100) {   /* (3.1) a hub tab taken out of the row: its own icon */
           const Rect *tabIcon[] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_, &icoFondos_};
@@ -6518,28 +6583,28 @@ void Hud::dibujaPanel(int vw, int vh) {
           if (rd > 0.01f)
             for (int fy = 0; fy < 3; fy++)
               for (int fx = 0; fx < 2; fx++)
-                mask9({b.x + b.w - 22.0f + 5.0f * (float)fx, b.y + b.h - 30.0f + 5.5f * (float)fy, 2.4f, 2.4f}, 0, 1.2f, ink[0], ink[1], ink[2], 0.45f * rd);
+                mask9({b.x + b.w - (it.ownPage ? 56.0f : 46.0f) + 5.0f * (float)fx, b.y + b.h * 0.5f - 8.0f + 5.5f * (float)fy, 2.4f, 2.4f}, 0, 1.2f, ink[0], ink[1], ink[2], 0.45f * rd);
         }
         if ((int)i == st_.movingCard) mask9(b, 1, 12.0f, hex(pal_.tarjeta, 0), hex(pal_.tarjeta, 1), hex(pal_.tarjeta, 2), 0.55f);
         const bool badge = !it.pastilla.empty();
         const float warn[3] = {0.96f, 0.71f, 0.30f}, danger[3] = {0.93f, 0.40f, 0.36f};
         const float *sc = badge ? (it.peligro ? danger : warn) : dim;
-        const float tx = tall ? b.x + 22.0f : ix + isz + 20.0f, room = b.x + b.w - (it.ownPage ? 44.0f : 34.0f) - tx;
-        const float nameSize = tall && b.h >= 180.0f ? 21.0f : 18.0f, stateSize = tall && b.h >= 180.0f ? 15.5f : 14.5f;
-        const float ny = tall ? b.y + b.h - nameSize - stateSize - 30.0f : b.y + b.h * 0.5f - 22.0f;
+        const float tx = ix + isz + (slim ? 14.0f : 18.0f), room = b.x + b.w - (it.ownPage ? 44.0f : 34.0f) - (it.pin == 1 || it.pin == 3 ? 14.0f : 0.0f) - tx;
+        const float nameSize = slim ? 15.0f : 16.5f, stateSize = 13.0f;
+        const float ny = slim ? b.y + (b.h - nameSize) * 0.5f - 2.0f : b.y + b.h * 0.5f - 21.0f;
         fuente_ = hayBarlow_ ? 2 : 0;
         textoCabe(it.rotulo, tx, ny, nameSize, room, ink[0], ink[1], ink[2], 1.0f);
         fuente_ = hayBarlow_ ? 1 : 0;
-        textoCabe(it.nota, tx, ny + nameSize + 8.0f, stateSize, room + 20.0f, sc[0], sc[1], sc[2], badge ? 1.0f : 0.92f);
+        if (!slim) textoCabe(it.nota, tx, ny + nameSize + 6.0f, stateSize, room + 20.0f, sc[0], sc[1], sc[2], badge ? 1.0f : 0.92f);
         if (badge) {
           const float bw = std::max(22.0f, textWidth(it.pastilla, 12.5f) + 12.0f);
-          const Rect p{b.x + b.w - 12.0f - bw, b.y + 12.0f, bw, 22.0f};
+          const Rect p{b.x + b.w - 12.0f - bw, b.y + (b.h - 22.0f) * 0.5f, bw, 22.0f};
           mask9(p, 0, 11.0f, sc[0], sc[1], sc[2], 1.0f);
           fuente_ = hayBarlow_ ? 2 : 0;
           text(it.pastilla, p.x + p.w * 0.5f, p.y + 4.0f, 12.5f, 0.07f, 0.08f, 0.10f, 1.0f, true);
           fuente_ = hayBarlow_ ? 1 : 0;
         } else {
-          const float cy = tall ? b.y + 28.0f : b.y + b.h * 0.5f;
+          const float cy = b.y + b.h * 0.5f;
           if (it.ownPage) {   /* (3.1) it opens its own page: the arrow in a small framed square, in the accent */
             const Rect f{b.x + b.w - 34.0f, cy - 12.0f, 24.0f, 24.0f};
             mask9(f, 1, 6.0f, accent[0], accent[1], accent[2], 0.55f + 0.35f * rh);
@@ -6680,7 +6745,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         if (it.plegable && !it.nota.empty())
           text(it.nota, der - 26.0f - textWidth(it.nota, 12.5f), y + 15.0f, 12.5f, dim[0], dim[1], dim[2], 0.90f);
         /* (2.6.17) and of one that does not fold, after its title: what its rows are («el mismo valor que en KDE») */
-        if (!it.plegable && marco && !it.nota.empty()) {
+        if (!it.plegable && marco && !it.nota.empty() && sitio[i].w > 320.0f) {   /* (3.2.4) not in the slim column */
           fuente_ = hayBarlow_ ? 2 : 0;
           const float after = izq + textWidth(it.talCual ? it.rotulo : enFrase(it.rotulo), 15.0f) + 12.0f;
           fuente_ = hayBarlow_ ? 1 : 0;
@@ -8052,6 +8117,16 @@ void Hud::dibujaPanel(int vw, int vh) {
     mask9(r, 0, 10.0f, 0.0f, 0.0f, 0.0f, 0.90f);
     text(rotuloActualizar, r.x + 12.0f, r.y + 8.0f, 12.5f, ink[0], ink[1], ink[2], 0.95f);
   }
+  /* (3.2.4) the monitor's full name, only over its chip's own rectangle and after a short wait */
+  if (chipTip_.k >= 0 && (size_t)chipTip_.k < st_.pantallas.size() && st_.chipMenu < 0) {
+    const std::string name = st_.pantallas[(size_t)chipTip_.k].rotulo;
+    const float ts = chipTip_.s, size = 12.5f * ts;
+    const float w = textWidth(name, size) + 24.0f * ts;
+    const Rect &c = chipTip_.chip;
+    const Rect r{std::max(6.0f * ts, std::min(c.x, (float)vw - w - 6.0f * ts)), c.y + c.h + 6.0f * ts, w, 30.0f * ts};
+    mask9(r, 0, 10.0f * ts, 0.0f, 0.0f, 0.0f, 0.90f);
+    text(name, r.x + 12.0f * ts, r.y + (r.h - size) * 0.5f - ts, size, ink[0], ink[1], ink[2], 0.95f);
+  }
   drawFull3dHint(vw);   /* (2.2) the hint inviting to try it, while the switch is not out */
   /* (2.0) Full 3D mode's switch under the 3D monitor's chip (placed with the top bar), over everything */
   if (full3dDrop_.w > 0.0f) {
@@ -8765,7 +8840,7 @@ float Hud::edgeSpeed() const {
   if (edgeHold_ && st_.pestana == 1) return 0.0f;   /* (v1.77) */
   /* (1.98) nor with the controller's ring in sight: the mouse left still near an edge scrolled the list under the focus, and the focus
      went from cover to cover (Rodolfo: «las portadas de juego tiemblan») */
-  if (!st_.panel || !st_.edgeScroll || st_.pad || st_.desplegado >= 0 || st_.teselaMenu >= 0 || st_.menuIdioma || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || !panelCuerpo_.inside(mx_, my_))
+  if (!st_.panel || !st_.edgeScroll || st_.pad || st_.desplegado >= 0 || st_.teselaMenu >= 0 || st_.chipMenu >= 0 || st_.menuIdioma || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || !panelCuerpo_.inside(mx_, my_))
     return 0.0f;
   return edge::speed(my_ - panelCuerpo_.y, panelCuerpo_.h, st_.corrida, std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.pestana != 1);
 }
@@ -9023,6 +9098,12 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     /* an open list of options is the only thing reached until it closes (B) */
     if (st_.menuIdioma && !panelIdiomaOpc_.empty()) {
       for (size_t k = 0; k < panelIdiomaOpc_.size(); k++) add(panelIdiomaOpc_[k], HitPanelIdiomaOpcion, 12, -1, (int)k);
+      return v;
+    }
+    /* (3.2.4) a monitor chip's open drop-down is the only thing reached until it closes (B): its switches */
+    if (st_.chipMenu >= 0 && (panelFull3d_.w > 0.0f || panel2d_.w > 0.0f)) {
+      add(panelFull3d_, HitPanelFull3d, 12);
+      add(panel2d_, HitPanel2D, 12);
       return v;
     }
     if (st_.teselaMenu >= 0 && !panelMenuOpc_.empty()) {
@@ -10094,7 +10175,7 @@ void Hud::drawPadKeyboard() {
 
 void Hud::drawPadHints(int vw, int vh, const float accent[3]) {
   if (st_.gamepadTesting) return;
-  const bool menuOpen = st_.panel ? (st_.desplegado >= 0 || st_.menuIdioma || st_.teselaMenu >= 0) : (st_.menuNormal || st_.menuRendimiento);
+  const bool menuOpen = st_.panel ? (st_.desplegado >= 0 || st_.menuIdioma || st_.teselaMenu >= 0 || st_.chipMenu >= 0) : (st_.menuNormal || st_.menuRendimiento);
   const std::string ok = padGuideButton(st_.padConfirmEast ? pad::B : pad::A), back = padGuideButton(st_.padConfirmEast ? pad::A : pad::B);
   const std::string shoulders = padGuideButton(pad::LB) + " " + padGuideButton(pad::RB);
   const std::string triggers = padGuideButton(pad::LT) + " " + padGuideButton(pad::RT);

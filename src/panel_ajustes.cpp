@@ -1971,7 +1971,7 @@ int cmdAjustes(int argc, char **argv) {
         if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
       }
       const bool gamesPage = st.pestana == 1 || ov.hud().overGames();   /* (3.1) the covers only come over Juegos */
-      const bool free = gamesPage && st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !ov.hud().enColumna() && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 && !st.makoOffer.on && !st.picker.on &&
+      const bool free = gamesPage && st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !ov.hud().enColumna() && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 && st.chipMenu < 0 && !st.makoOffer.on && !st.picker.on &&
                         !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
                         !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
       const double quiet = now - ov.lastTouch();
@@ -2307,7 +2307,7 @@ int cmdAjustes(int argc, char **argv) {
       const bool playing = !juegoUuid.empty() || !juegoActual.empty();
       st.padCarouselOk = !playing && (int)juegos.size() >= attract::kLeast;
       const bool carOn = padHere && !padGiveIdle && st.pad && carWant && st.padCarouselOk && st.pestana == 1 && !st.halves && st.desplegado < 0 &&
-                         st.teselaMenu < 0 && !st.menuIdioma && st.aparicion >= 1.0f && aparA >= 1.0f;
+                         st.teselaMenu < 0 && st.chipMenu < 0 && !st.menuIdioma && st.aparicion >= 1.0f && aparA >= 1.0f;
       if (!carOn && (ov.carouselShown() || st.padCarousel)) ov.carouselOff(), st.padCarousel = false, repintar = true;
       if (carOn && !ov.carouselShown()) {
         if (!carFirst.valid()) {
@@ -2703,8 +2703,8 @@ int cmdAjustes(int argc, char **argv) {
               gg.tipo = (int)Hud::HitPickerSkip, golpesGuion.push_back(gg);
               break;
             }
-            if (st.desplegado >= 0 || st.menuIdioma || st.teselaMenu >= 0) {   /* an open list closes */
-              st.desplegado = -1, st.menuIdioma = false, st.teselaMenu = -1;
+            if (st.desplegado >= 0 || st.menuIdioma || st.teselaMenu >= 0 || st.chipMenu >= 0) {   /* an open list closes */
+              st.desplegado = -1, st.menuIdioma = false, st.teselaMenu = -1, st.chipMenu = -1;
               break;
             }
             if (st.pestana == 5 && prefs::closeNeuralPassPage()) {   /* (3.1) a pass's page: back to the neural tab */
@@ -2893,6 +2893,11 @@ int cmdAjustes(int argc, char **argv) {
         st.teselaMenu = -1;
         repintar = true;
       }
+      /* (3.2.4) a monitor chip's drop-down: its two switches and the chips themselves keep it (a chip toggles it below); anything else closes it */
+      if (st.chipMenu >= 0 && g.tipo != (int)Hud::HitPanelFull3d && g.tipo != (int)Hud::HitPanel2D && g.tipo != (int)Hud::HitPanelPantalla) {
+        st.chipMenu = -1;
+        repintar = true;
+      }
       std::string idTesela;
       if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 0 && (size_t)g.sub < st.teselas.size()) {
         idTesela = st.teselas[(size_t)g.sub].id;
@@ -2973,6 +2978,11 @@ int cmdAjustes(int argc, char **argv) {
       } else if (g.tipo == (int)Hud::HitPanelPantalla && g.sub >= 0 && (size_t)g.sub < st.pantallas.size()) {
         /* (v1.18) another screen of the top bar: what the panel offers becomes that one's */
         const std::string requestedDisplay = prefs::keyOfScreen(g.sub);
+        /* (3.2.4) a click on a chip (or its chevron) toggles its drop-down when the monitor has a lens: the one already open closes,
+           another monitor's (or none) opens for this one */
+        const int clicked = g.sub;
+        const bool hadMenu = st.chipMenu == clicked;
+        st.chipMenu = -1;
         prefs::elegirPantalla(g.sub);
         st.corrida = 0.0f;
         rellenar();
@@ -2980,6 +2990,7 @@ int cmdAjustes(int argc, char **argv) {
         // Rediscovery may reorder the buttons or disconnect the requested monitor.
         if (st.pantalla < 0 || prefs::keyOfScreen(st.pantalla) != requestedDisplay) continue;
         const auto &display = st.pantallas[(size_t)st.pantalla];
+        st.chipMenu = !hadMenu && clicked == st.pantalla && display.lens ? clicked : -1;
         st.pie = prefs::notaDePantalla(display.clase, !haySesion);
         std::printf("[ajustes] pantalla %s: %s\n", display.rotulo.c_str(), st.sin3D ? "sin 3D" : "con 3D");
         std::fflush(stdout);
@@ -3573,10 +3584,11 @@ int cmdAjustes(int argc, char **argv) {
           } else if (st.makoOffer.on) {   /* (1.98) the MAKO FG offer's card, as its second button: the panel stays */
             makooffer::answer(st.makoOffer, false, &makoAsked);
             repintar = true;
-          } else if (st.menuIdioma || st.desplegado >= 0 || st.teselaMenu >= 0) {
+          } else if (st.menuIdioma || st.desplegado >= 0 || st.teselaMenu >= 0 || st.chipMenu >= 0) {
             st.menuIdioma = false;
             st.desplegado = -1;
             st.teselaMenu = -1;
+            st.chipMenu = -1;
             repintar = true;
           } else if (st.pestana == 3 && st.reportPage) {   /* (3.0.56) the report's page: back to Ajustes */
             reportBack();

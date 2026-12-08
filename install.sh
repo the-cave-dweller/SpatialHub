@@ -269,6 +269,14 @@ for carpeta in "$here"/assets/hicolor/*x*/apps; do
     ln -sfn spatialhub.png "$datos/icons/hicolor/$tam/apps/odysseyvk.png"
   fi
 done
+# the scalable and the symbolic (monochrome) versions of the same mark
+for variante in scalable:spatialhub.svg symbolic:spatialhub-symbolic.svg; do
+  carpeta=${variante%%:*}; fichero=${variante#*:}
+  if [ -f "$here/assets/hicolor/$carpeta/apps/$fichero" ]; then
+    mkdir -p "$datos/icons/hicolor/$carpeta/apps"
+    cp -f "$here/assets/hicolor/$carpeta/apps/$fichero" "$datos/icons/hicolor/$carpeta/apps/$fichero"
+  fi
+done
 mkdir -p "$datos/applications"
 # The menu launcher opens the settings window. It used to do `spatialhub play %F`, and pressing it without a file behind
 # leaves %F empty: the viewer answers "falta el archivo" and exits with code 2, so the menu icon opened nothing. The
