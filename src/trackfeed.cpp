@@ -5,6 +5,7 @@
 
 #include "calib.h"
 #include "camera.h"
+#include "idioma.h"   /* the notes go to the settings panel: the interface language */
 #include "util.h"
 
 #include <cerrno>
@@ -18,7 +19,7 @@ static double reloj() {
 
 void TrackFeed::note(const std::string &text) {
   std::lock_guard<std::mutex> guard(mu_);
-  st_.note = text;
+  st_.note = idioma::tr(text.c_str());
 }
 
 bool TrackFeed::start(const TrackFeedOptions &opts, std::string *err, Attempt attempt) {
@@ -110,7 +111,7 @@ TrackFeed::Startup TrackFeed::openDevice(const std::string &device, bool mono, s
     std::lock_guard<std::mutex> guard(mu_);
     st_.camera = device;
     st_.esMonitor = true;
-    st_.note = local;
+    st_.note = idioma::tr(local.c_str());
     st_.uncalibrated = true;
     if (err) *err = local;
     return Startup::Failed;
@@ -145,9 +146,10 @@ TrackFeed::Startup TrackFeed::openDevice(const std::string &device, bool mono, s
       }
       continue;
     }
-    char texto[80];
-    std::snprintf(texto, sizeof texto, "%s %dx%d @ %d%s", intento.fourcc, cam_.width(), cam_.height(),
-                  intento.fps, mono ? " (una vista, por la cara)" : " (dos vistas, calibrada)");
+    char base[64];
+    std::snprintf(base, sizeof base, "%s %dx%d @ %d", intento.fourcc, cam_.width(), cam_.height(), intento.fps);
+    const std::string texto = std::string(base) + " (" +
+                              idioma::tr(mono ? "una vista, por la cara" : "dos vistas, calibrada") + ")";
     mono_ = opts_.set.mono = mono;
     modoW_ = cam_.width();
     modoH_ = cam_.height();
@@ -394,13 +396,13 @@ bool TrackFeed::readCamera() {
         st_.latencyWorstMs = worstLatency_ * 1000.0;
       }
     } else if (!muestra.reason.empty()) {
-      st_.note = muestra.reason;
+      st_.note = idioma::tr(muestra.reason.c_str());
       /* Five seconds of camera and not one face: it is almost always that the face is out of the field, not that the camera
          is wrong. The monitor's two views look straight ahead, so one has to be centred below them. It is checked without
          setting up a session with `ctl track`, and the picture the camera sees comes out with
          `ffmpeg -f v4l2 -input_format mjpeg -video_size 1280x480 -i /dev/video0 -frames:v 1 /tmp/ir.png`. */
       if (st_.good == 0 && st_.frames > 240)
-        st_.note += " (la cara no entra en el campo de la camara: date un centro bajo la camara del monitor)";
+        st_.note += " " + std::string(idioma::tr("(la cara no entra en el campo de la camara: date un centro bajo la camara del monitor)"));
     }
     st_.age = acceptedAt_ < 0.0 ? -1.0 : t - acceptedAt_;
     if (t > startedAt_) st_.cameraFps = (double)st_.frames / (t - startedAt_);

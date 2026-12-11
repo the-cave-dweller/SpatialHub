@@ -2118,8 +2118,10 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
     /* (3.0.22) which camera, and when a webcam stands in for the monitor's because that one does not answer, said */
     const bool trackingOpen = de("facetracking") == "abierto";
     const std::string cameraName = de("camara");
+    const std::string cameraNote = de("camara_nota");
     fila(idioma::tr("Cámara"), trackingOpen || de("camara_sin_calibrar") == "si"
-                                   ? (trackingOpen && cameraName != "-" && !cameraName.empty() ? headCameraName(cameraName) + " · " : std::string()) + de("camara_nota")
+                                   ? (trackingOpen && cameraName != "-" && !cameraName.empty() ? headCameraName(cameraName) + " · " : std::string()) +
+                                         idioma::tr(cameraNote.c_str())
                                    : std::string(idioma::tr("sin abrir")));
     if (trackingOpen && de("camara_respaldo") != "-" && !de("camara_respaldo").empty())
       fila(idioma::tr("Cámara del monitor"), idioma::trf("No responde: la webcam «{}» sigue tu cabeza en su lugar", {headCameraName(cameraName)}));
@@ -12212,7 +12214,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
       card.rotulo = idioma::tr(!live ? "La cámara no está abierta" : pose.seen ? "Siguiendo tu cabeza" : "Sin cara a la vista");
       const auto viewer = ajuste::leerEstado();
       const auto note = viewer.find("camara_nota");
-      card.nota = note != viewer.end() && note->second != "-" && !note->second.empty() ? note->second
+      card.nota = note != viewer.end() && note->second != "-" && !note->second.empty() ? idioma::tr(note->second.c_str())
                   : std::string(idioma::tr(v.rastreo ? "Se abre con el 3D de un vídeo o un juego" : "Seguir la cabeza está apagado"));
       if (live) {
         card.opciones = {conDecimal(pose.cm[2], 0) + " cm", conDecimal(std::max(0.0, (headshare::detail::now() - pose.at) * 1000.0), 0) + " ms"};
