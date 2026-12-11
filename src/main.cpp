@@ -12438,8 +12438,14 @@ static int cmdServe(int argc, char **argv) {
         if (desk && w.uuid == returningVideo && now - hijoDesde < 1.0) continue;
         const int cx = w.x + (int)w.w / 2, cy = w.y + (int)w.h / 2;
         const bool onDesktop = cx >= sx && cx < sx + sw && cy >= sy && cy < sy + sh;
+        /* (3.2.7) A game chosen for ANOTHER output must not take Full 3D off this one. Before, any active selected game
+           counted, so starting a game on the 2D monitor turned the 3D desktop into 2D. Only a game whose chosen output is
+           this same 3D monitor may take it over. */
+        const bool selectedOnDesktop = !screen.empty() &&
+            (gameOutputPreference == screen || (w.uuid == placedLaunchWindow && placedLaunchOutput == screen));
         bool selectedGame = false;
-        if (!onDesktop && w.active() && (w.uuid == placedLaunchWindow || (!gameOutputPreference.empty() && priorityGame(w)))) {
+        if (!onDesktop && selectedOnDesktop && w.active() &&
+            (w.uuid == placedLaunchWindow || (!gameOutputPreference.empty() && priorityGame(w)))) {
           const std::string output = outputOf(w);
           selectedGame = !output.empty() && (output == gameOutputPreference ||
               (w.uuid == placedLaunchWindow && output == placedLaunchOutput));
