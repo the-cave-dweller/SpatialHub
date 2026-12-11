@@ -881,6 +881,7 @@ public:
     HitOemBox,
     HitReach,             /* (v1.50) the margin of reach over a video */
     HitHeadParallax,      /* and the head's parallax over it */
+    HitHeadCalClose,      /* (3.2.7) the way back from the head calibration, on screen */
     HitReliefPreset1,     /* (v1.68) the relief's three presets, and its strength */
     HitReliefPreset2,
     HitReliefPreset3,
@@ -1460,6 +1461,7 @@ private:
   void drawFoveaZones(int vw, int vh);   /* (2.7.9) */
   size_t poseStrokeBegin_ = 0, poseStrokeEnd_ = 0;
   Rect poseCaptureBox_{};
+  Rect headCalClose_{};   /* (3.2.7) «Back to the settings» over the head calibration */
   std::vector<uint8_t> depthThumbnail_;
   int depthThumbW_ = 0, depthThumbH_ = 0;
   std::string depthStatus_;

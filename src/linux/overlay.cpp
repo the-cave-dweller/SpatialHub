@@ -2456,6 +2456,7 @@ struct Overlay::Impl {
         (h == Hud::HitPanelEspera && sub < 2) ||   /* (3.1) the covers' wait: its arrows */
         h == Hud::HitPanelCopiar ||   /* (v1.16) the Copiar of Juegos' footer: since 1.14 it did not arrive */
         h == Hud::HitPanelVolver ||   /* (v1.16) the arrow back to the pill */
+        h == Hud::HitHeadCalClose ||   /* (3.2.7) the head calibration's way back */
         h == Hud::HitMakoInstall || h == Hud::HitMakoSkip ||   /* (1.98) the MAKO FG offer's buttons */
         h == Hud::HitPickerRow || h == Hud::HitPickerMain || h == Hud::HitPickerSkip ||   /* (2.8.2) the first-run plugin picker */
         h == Hud::HitFull3dHint ||   /* (2.2) the Full 3D hint's card */
