@@ -403,6 +403,20 @@ inline bool hay3D(const std::vector<Pantalla> &v) {
   return std::any_of(v.begin(), v.end(), [](const Pantalla &p) { return p.clase == Con3D; });
 }
 
+/* (3.2.7) Whether OUTPUT is a confirmed 3D display. An output that is not in the list is not 3D: a full-screen window
+   whose monitor the kernel could not identify must never start the 3D viewer on another monitor's output. `known` says
+   whether the output was there at all, for a caller that needs to tell "not 3D" from "no data". */
+inline bool is3D(const std::string &output, const std::vector<Pantalla> &v, bool *known = nullptr) {
+  if (known) *known = false;
+  if (output.empty()) return false;
+  for (const Pantalla &p : v)
+    if (p.conector == output) {
+      if (known) *known = true;
+      return p.clase == Con3D;
+    }
+  return false;
+}
+
 inline int selectedIndex(const std::vector<Pantalla> &displays, const std::string &connector) {
   const auto selected = std::find_if(displays.begin(), displays.end(), [&](const Pantalla &p) { return p.conector == connector; });
   return selected == displays.end() ? (displays.empty() ? -1 : 0) : (int)std::distance(displays.begin(), selected);
