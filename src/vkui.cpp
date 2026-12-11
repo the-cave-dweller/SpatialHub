@@ -8491,6 +8491,8 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   if (!st_.passiveNotice.empty()) return HitNone;
   if (!st_.panel) return hit(mxa, mya);
   const float mx = mxa / sc_, my = mya / sc_;
+  /* (3.2.7) while the head calibration covers the screen only its way back is clickable: nothing of the panel behind */
+  if (st_.headCal.on) return headCalClose_.w > 0.0f && headCalClose_.inside(mx, my) ? HitHeadCalClose : HitNone;
   /* (1.98) the MAKO FG offer, on top of everything: until it is answered, nothing else is clicked */
   if (st_.makoOffer.on && makoBox_.w > 0.0f) return makoMain_.inside(mx, my) ? HitMakoInstall : makoSkip_.inside(mx, my) ? HitMakoSkip : HitMakoBox;
   /* (2.8.2) and the first start's plugin picker the same way: a row (sub), its buttons, or the rest of the screen, which does nothing */
@@ -9808,6 +9810,15 @@ void Hud::drawHeadCalibration(int vw, int vh) {
   const float green[3] = {0.36f, 0.86f, 0.46f};
   solid(0.0f, 0.0f, (float)vw, (float)vh, 0.02f, 0.03f, 0.05f, c.big ? 1.0f : 0.92f);   /* (3.0.56) the probe: nothing of the panel shows */
   fuente_ = hayBarlow_ ? 1 : 0;
+  /* (3.2.7) the way back on screen, between the centre and the top target so it covers neither. Before, only B or Esc
+     left the calibration and there was no button to return to the settings. */
+  const float bw = 210.0f, bh = 40.0f;
+  headCalClose_ = {((float)vw - bw) * 0.5f, (float)vh * 0.28f - bh * 0.5f, bw, bh};
+  mask9({headCalClose_.x - 1.0f, headCalClose_.y - 1.0f, headCalClose_.w + 2.0f, headCalClose_.h + 2.0f}, 1, 11.0f,
+        accent[0], accent[1], accent[2], 0.90f);
+  mask9(headCalClose_, 1, 10.0f, 0.07f, 0.09f, 0.13f, 0.96f);
+  text(idioma::trf("Volver a {}", {idioma::tr("Ajustes")}), headCalClose_.x + headCalClose_.w * 0.5f,
+       headCalClose_.y + 11.0f, 15.0f, 0.92f, 0.94f, 0.97f, 1.0f, true);
   if (c.result) {   /* the end: each target's error and the grade, in the middle */
     const float w = std::min(640.0f, (float)vw - 40.0f), x = ((float)vw - w) * 0.5f;
     float y = (float)vh * 0.5f - 40.0f - 26.0f * (float)c.lines.size() * 0.5f;

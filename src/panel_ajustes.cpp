@@ -2819,6 +2819,11 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
         continue;
       }
+      if (cal.mode && g.tipo == (int)Hud::HitHeadCalClose) {   /* (3.2.7) the calibration's on-screen way back */
+        calStop("left with the on-screen button");
+        repintar = true;
+        continue;
+      }
       /* (v1.15) typing in an Integraciones field: a click on something else saves what was typed */
       if (prefs::editandoTexto() && g.tipo != (int)Hud::HitPanelTitulo) {
         const bool mismo = g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() &&
