@@ -313,6 +313,10 @@ public:
   struct TiemposCuadro {
     double vallaMax = 0, adquirirMax = 0, presentarMax = 0, gpuMax = 0, gpuMedia = 0;
     long n = 0, gpuN = 0;
+    /* (3.2.36) the card time by stage, means in ms: the copies and the small pass, the fine edges and the effects, the weave
+       with the interface, and the output pass (in HDR10 the only one that writes the screen image, so a wait for the
+       compositor to give that image back falls in it; without HDR10 the weave writes it and the wait falls there) */
+    double stage[4] = {0, 0, 0, 0};
   };
   TiemposCuadro tomaTiempos();
   /* enlarges the limits per eye (+12.67 / -9.98 px) by that factor: the performance mode without a network exaggerates the
@@ -414,7 +418,9 @@ private:
   bool uploadR8(const uint8_t *px, int w, int h, VkImg &out, std::string *err,
                 VkFormat fmt = VK_FORMAT_R8_UNORM, int canales = 1);
   bool uploadRgba8(const uint8_t *px, int w, int h, VkImg &out, std::string *err);
-  std::array<MemoryUploadSlot, 2> memoryUploads_{};
+  /* (3.2.36) four, not two: an upload ends only after the frames queued before it on the same queue, and with two the direct
+     frames found both busy one turn in three (22 of the game's 60 frames taken at 33 turns a second, 12 Dec 2026) */
+  std::array<MemoryUploadSlot, 4> memoryUploads_{};
   VkImg spareMemorySource_{};
   VkFormat spareMemoryFormat_ = VK_FORMAT_UNDEFINED, nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
   bool prepareMemoryUpload(MemoryUploadSlot &slot, VkDeviceSize size, std::string *err);
@@ -503,7 +509,9 @@ private:
   VkDescriptorPool pool_ = VK_NULL_HANDLE;
 
   std::vector<FrameSlot> slots_;
-  VkQueryPool marcas_ = VK_NULL_HANDLE;      /* two timestamps per slot */
+  VkQueryPool marcas_ = VK_NULL_HANDLE;      /* kStamps timestamps per slot: the frame's start, three stage ends and its end */
+  static constexpr uint32_t kStamps = 5, kStampQueries = 64;
+  double stageSum_[4] = {0, 0, 0, 0};
   std::vector<bool> marcasPuestas_;
   double periodoMarcaNs_ = 0.0;              /* ns per tick of the card's clock (0 = no timestamps) */
   TiemposCuadro tiempos_{};

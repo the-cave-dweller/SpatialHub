@@ -8326,9 +8326,23 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
   /* (v1.68) real time over a video, high over a game, unless the user changed it (priority_choice.h). It is not the same as `video`
      (that chooses the network, and goes by the window's app id): a native Linux game is a game here. The forced overlay of the desktop
      goes as over a game; (2.0) Full 3D mode's, in real time */
+  /* (3.2.36) over a game drawn on another card than the viewer's (its «Tarjeta de render» against the card of the viewer's
+     screen): normal unless chosen (priority_choice.h, overGameElsewhere) */
+  bool gameElsewhere = false;
+  if (pila && overGame && !escritorio) {
+    const std::string app = recordar.rfind("steam_app_", 0) == 0 ? recordar.substr(10) : std::string();
+    const integ::Estado e = integ::cargar();
+    const std::string drawn = integ::renderCard(app.empty() ? e.todos : integ::efectivo(e, app));
+    const std::string shown = pciDeConector(pantalla.empty() ? integ::gameDisplayConnector() : pantalla);
+    gameElsewhere = !drawn.empty() && !shown.empty() && drawn != shown;
+    if (gameElsewhere && !priority::known(pila->priorityGame))
+      std::printf("[serve] the viewer's queue: normal priority over this game, which is drawn on another card (%s) than the viewer's (%s)\n",
+                  drawn.c_str(), shown.c_str());
+  }
   const std::string wanted = !pila                    ? std::string(priority::kNormal)
                              : escritorio && g_full3d ? priority::overDesk(pila->priorityVideo, pila->priorityGame, pila->oldPriority)
-                             : overGame               ? priority::overGame(pila->priorityGame, pila->oldPriority)
+                             : overGame               ? (gameElsewhere ? priority::overGameElsewhere(pila->priorityGame)
+                                                                       : priority::overGame(pila->priorityGame, pila->oldPriority))
                                                       : priority::overVideo(pila->priorityVideo, pila->oldPriority);
   int channel[2]{-1, -1};
   if (!escritorio && !g_sesionSin3D && modo != "flat" &&

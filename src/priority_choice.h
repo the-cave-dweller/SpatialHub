@@ -20,6 +20,13 @@ inline std::string overVideo(const std::string &own, const std::string &old) { r
 inline std::string overGame(const std::string &own, const std::string &old) {
   return known(own) ? own : old == kNormal ? kNormal : kHigh;
 }
+/* (3.2.36) and over a game drawn on ANOTHER card than the viewer's: normal, unless the user chose one with the new key. The high
+   priority is there so that a game sharing the viewer's card does not starve it; with the game elsewhere nothing competes, and
+   what the viewer shares its card with is the compositor, which has to show its frames. MEASURED on 12 Dec 2026 (game on the RTX
+   4090, both monitors, KWin and the viewer on the RTX 5080): with «alta» the other monitor changed picture only as often as the
+   viewer's (24 times a second, both) and the viewer made 33 frames; with «normal», 68 to 75 and 39. The old key does not count
+   here: it was chosen for one card */
+inline std::string overGameElsewhere(const std::string &own) { return known(own) ? own : kNormal; }
 /* (2.0) and Full 3D mode's, which presents the whole desktop of the 3D monitor: real time (Rodolfo: «que full3d mode tenga prioridad tiempo
    real»), unless both were taken off, which is also when install.sh does not give the permission */
 inline std::string overDesk(const std::string &video, const std::string &game, const std::string &old) {

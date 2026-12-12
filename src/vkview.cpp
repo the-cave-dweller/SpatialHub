@@ -69,6 +69,7 @@
 #include "fg_memory.h"
 #include "fg_next_launch_state.h"   /* (3.2.18) a generator chosen with the game open: now, at its next launch, or never */
 #include "direct_frames.h"          /* (3.2.34) the frames of a game on another card than the monitor's, straight from the game */
+#include "net_card.h"               /* (3.2.36) the depth network never on the card that draws the game */
 #include "close_and_apply.h"
 #include "oem.h"
 #include "cursor3d.h"
@@ -999,13 +1000,41 @@ static bool mismaDireccionPci(const std::string &a, const std::string &b) {
          std::sscanf(b.c_str(), "%x:%x:%x.%x", &d2, &b2, &s2, &f2) == 4 && d1 == d2 && b1 == b2 && s1 == s2 && f1 == f2;
 }
 
+/* (3.2.36) the UUID (as the network's engine writes it) of the Vulkan device at that PCI address; empty if none is there */
+static std::string uuidOfPci(VkInstance inst, const std::string &pci) {
+  if (inst == VK_NULL_HANDLE || pci.empty()) return {};
+  uint32_t n = 0;
+  vkEnumeratePhysicalDevices(inst, &n, nullptr);
+  std::vector<VkPhysicalDevice> devs(n);
+  if (n) vkEnumeratePhysicalDevices(inst, &n, devs.data());
+  for (uint32_t i = 0; i < n && i < devs.size(); i++) {
+    std::string uuid, at;
+    idsDeVulkan(devs[i], uuid, at);
+    if (mismaDireccionPci(at, pci)) return uuid;
+  }
+  return {};
+}
+
 /* the viewer's card: the main one. (v1.18) And the game's, if it was sent to another (its line's variables, see
    integ::tarjetasParaJuego): with the 3D monitor on one card and the game on another, both work and neither is the
    secondary one */
 struct TarjetaVisor {
   std::string uuid, pci;
   std::string juego;   /* the name of the game's card («RTX 4090»), or empty: the viewer's */
-  bool esJuego(const DepthNet::Candidata &c) const { return !juego.empty() && c.nombre == juego; }
+  /* (3.2.36) and by address, from the game's settings: known when the viewer starts, before the game's window gives its process
+     (the name above comes from that process, and on 12 Dec 2026 it came a second after the network had opened on the game's card) */
+  std::string juegoUuid, juegoPci;
+  netcard::Who who() const {
+    netcard::Who w;
+    w.viewerUuid = uuid, w.viewerPci = pci, w.gameUuid = juegoUuid, w.gamePci = juegoPci, w.gameName = juego;
+    return w;
+  }
+  static netcard::Card card(const DepthNet::Candidata &c) {
+    netcard::Card k;
+    k.gpu = c.gpu, k.id = c.id, k.name = c.nombre, k.dedicated = c.dedicada, k.fits = c.cabe;
+    return k;
+  }
+  bool esJuego(const DepthNet::Candidata &c) const { return netcard::isGame(card(c), who()); }
   bool es(const DepthNet::Candidata &c) const {
     return (!uuid.empty() && strLower(c.id) == uuid) || mismaDireccionPci(c.id, pci);
   }
@@ -1027,14 +1056,15 @@ struct TarjetaVisor {
 static std::vector<DepthNet::Candidata> paraLaRed(const std::vector<DepthNet::Candidata> &ts, const TarjetaVisor &visor) {
   const char *m = entornoOdyssey("ODYSSEYVK_TARJETA_MEDIR");
   const bool todas = m && strLower(m) == "todas";
-  std::vector<DepthNet::Candidata> secundarias, resto;
-  for (const DepthNet::Candidata &c : ts) {
-    if (!c.cabe) continue;
-    if (todas) resto.push_back(c);
-    else if (!visor.es(c) && !visor.esJuego(c) && c.dedicada) secundarias.push_back(c);
-    else resto.push_back(c);
-  }
-  return !secundarias.empty() ? secundarias : resto;
+  /* (3.2.36) the rule is net_card.h's: with the game drawn on another card than the viewer's, that card is no candidate at all
+     (before, with no secondary left, it was one of «the rest», and the engine's first card was the game's) */
+  std::vector<netcard::Card> cards;
+  for (const DepthNet::Candidata &c : ts) cards.push_back(TarjetaVisor::card(c));
+  std::vector<DepthNet::Candidata> out;
+  for (const netcard::Card &k : netcard::candidates(cards, visor.who(), todas).cards)
+    for (const DepthNet::Candidata &c : ts)
+      if (c.gpu == k.gpu) out.push_back(c);
+  return out;
 }
 
 /* the layer being measured: the network (its file) and the cards there are (all of them, whether or not the network fits).
@@ -1573,6 +1603,18 @@ static std::string gameKeyOf(VkUi &ui) {
 /* (v1.18) the card the game goes on if it was sent to one by its Steam line (Integraciones, «Tarjeta del juego»:
    DXVK_FILTER_DEVICE_NAME, VKD3D_FILTER_DEVICE_NAME or MESA_VK_DEVICE_SELECT), read from the environment of its window's
    process: its name («RTX 4090»), or empty (it goes where the 3D monitor does) */
+/* (3.2.36) The PCI address of the card that draws the game under the viewer, from the game's own settings (its «Tarjeta de render»,
+   else the card of the games' monitor: integ::renderCard): known when the viewer starts, from the game's id in its command line,
+   before the game's window gives its process. Empty when the viewer is not over a game */
+static std::string gameCardPci(VkUi &ui) {
+  std::string app = ui.appJuego;
+  if (app.empty() && ui.opts && ui.opts->recordarApp.rfind("steam_app_", 0) == 0) app = ui.opts->recordarApp.substr(10);
+  if (app.empty() && !sobreJuego(ui)) return {};
+  const integ::Estado e = integ::cargar();
+  const std::string drawn = integ::renderCard(app.empty() ? e.todos : integ::efectivo(e, app));
+  return !drawn.empty() ? drawn : integ::pciJuego();
+}
+
 static std::string tarjetaDelJuego(VkUi &ui) {
 #ifdef HAVE_WAYLAND_WM
   if (!ui.opts || ui.opts->captureUuid.empty() || !monitorVentanas(ui)) return {};
@@ -5696,7 +5738,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   auto tarjetaDeSalida = [&](const std::string &modelo, int porDefecto) {
     ev.modeloVisto = modelo, ev.pendiente = false, ev.cand.clear();
     visor.juego = tarjetaDelJuego(ui);   /* (v1.18) if the game goes on a card other than the viewer's */
+    visor.juegoPci = gameCardPci(ui), visor.juegoUuid = uuidOfPci(dev.instance(), visor.juegoPci);   /* (3.2.36) */
     tarjetasVistas = DepthNet::candidatas(modelo, red.ready() && red.enTarjeta() ? red.tarjeta() : -1);
+    {   /* (3.2.36) and where the network must never fall by itself (its own move for lack of memory, the default card) */
+      std::vector<netcard::Card> cards;
+      for (const DepthNet::Candidata &c : tarjetasVistas) cards.push_back(TarjetaVisor::card(c));
+      DepthNet::keepOff(netcard::forbidden(cards, visor.who()));
+    }
     if (tarjetasVistas.empty()) return porDefecto;
     ev.clave = claveCapa(modelo, tarjetasVistas);
     std::string base = modelo;
@@ -5704,7 +5752,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     const std::map<std::string, std::string> medidas = leerTarjetasRed();
     if (const auto it = medidas.find(ev.clave); it != medidas.end())
       for (const DepthNet::Candidata &c : tarjetasVistas)
-        if (strLower(c.id) == it->second && c.cabe) {
+        if (strLower(c.id) == it->second && c.cabe && !visor.esJuego(c)) {   /* (3.2.36) a winner of another layout is not kept on the game's card */
           std::printf("[tarjeta] la red (%s) en la %s: la que gano al medir esta capa\n", base.c_str(), c.nombre.c_str());
           std::fflush(stdout);
           g_tarjetaPor = "medida";
@@ -5720,7 +5768,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (!visor.juego.empty())
       std::printf("[tarjeta] el juego va en la %s (su linea de Steam) y el visor en la del monitor 3D: ninguna de las dos es la "
                   "secundaria\n", visor.juego.c_str());
-    if (visor.es(c) || visor.esJuego(c))
+    if (visor.es(c) && netcard::gameElsewhere(visor.who()))   /* (3.2.36) */
+      std::printf("[tarjeta] the network's heavy part (%s) on the %s, the viewer's own: the other card draws the game and is left to it%s\n",
+                  base.c_str(), c.nombre.c_str(), cand.size() > 1 ? " (it will be measured against the rest)" : "");
+    else if (visor.es(c) || visor.esJuego(c))
       std::printf("[tarjeta] lo pesado de la red (%s), en la %s: es la %s, pero no hay otra con sitio%s\n", base.c_str(),
                   c.nombre.c_str(), visor.es(c) ? "del visor" : "del juego", cand.size() > 1 ? " (se medira contra las demas)" : "");
     else
@@ -5736,7 +5787,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (redAuto) gpu = tarjetaDeSalida(modeloActivo, gpu);
     else if (tarjetasVistas.empty()) tarjetasVistas = DepthNet::candidatas(modeloActivo), g_tarjetaPor = "a mano";
     if (red.init(modeloActivo, e, gpu)) return true;
-    if (gpu == 0) {   /* the screen's GPU is usually busy: try the next card */
+    if (gpu == 0 && !DepthNet::keptOff(1)) {   /* the screen's GPU is usually busy: try the next card ((3.2.36) unless it draws the game) */
       std::fprintf(stderr, "[conversor] %s\n[conversor] trying GPU 1 (force one with --net-gpu N)\n",
                    e->c_str());
       std::fflush(stderr);
@@ -8631,7 +8682,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static long directPid = 0;
         static double directPidAt = -10.0, directSaidAt = 0.0;
         static int directSaid = -1;
-        static uint64_t taken0 = 0, presents0 = 0;
+        static uint64_t taken0 = 0, presents0 = 0, busyTurns = 0, ageN = 0;
+        static double ageMs = 0.0;
         if (now - directPidAt >= 1.0 || now < directPidAt) {
           directPidAt = now;
           pid_t pid = 0;
@@ -8677,6 +8729,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               if (ultimoNuevo == 0.0) marcaArranque("primer cuadro capturado");
               ultimoNuevo = lastArrival = now;   /* the window's flow stands still on purpose: it is not a stopped capture */
               reintentos = 0;
+              const uint64_t t = directframes::nowNs();   /* (3.2.36) how old the frame is when the viewer takes it */
+              if (t >= df.presentNs) ageMs += (double)(t - df.presentNs) / 1e6, ageN++;
+            } else if (upload == VkWeave::MemoryUpload::Busy) {
+              busyTurns++;   /* (3.2.36) every upload slot still on the card: the turn takes no frame and the next one tries again */
             } else if (upload == VkWeave::MemoryUpload::Failed && !importWarned) {
               importWarned = true;
               std::fprintf(stderr, "[direct] a frame could not be uploaded: %s\n", err.c_str());
@@ -8684,11 +8740,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
           if (directOn && now - directSaidAt >= 10.0) {
             const double dt = now - directSaidAt;
-            std::printf("[direct] %.1f frames a second taken of %.1f the game presented · %llu torn copies · %llu waits in the game\n",
-                        (double)(direct.taken() - taken0) / dt, (double)(direct.presents() - presents0) / dt, (unsigned long long)direct.torn(),
-                        (unsigned long long)direct.waits());
+            std::printf("[direct] %.1f frames a second taken of %.1f the game presented · %.1f ms old when taken · %llu turns with no free upload slot · "
+                        "%llu torn copies · %llu waits in the game\n",
+                        (double)(direct.taken() - taken0) / dt, (double)(direct.presents() - presents0) / dt, ageN ? ageMs / (double)ageN : 0.0,
+                        (unsigned long long)busyTurns, (unsigned long long)direct.torn(), (unsigned long long)direct.waits());
             std::fflush(stdout);
-            directSaidAt = now, taken0 = direct.taken(), presents0 = direct.presents();
+            directSaidAt = now, taken0 = direct.taken(), presents0 = direct.presents(), busyTurns = 0, ageN = 0, ageMs = 0.0;
           }
         } else {
           directSaid = -1;
@@ -13148,6 +13205,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                     "ms (%ld cuadros) · cola %s\n",
                     tc.vallaMax, tc.adquirirMax, tc.presentarMax, tc.gpuMedia, tc.gpuMax, tc.gpuN,
                     dev.prioridad().c_str());
+        if (tc.gpuN > 0)   /* (3.2.36) that card time by stage: the last one is where a wait for the compositor's image falls */
+          std::printf("[stages] of the card time: copies %.2f · fine edges and effects %.2f · weave and interface %.2f · output pass %.2f ms\n",
+                      tc.stage[0], tc.stage[1], tc.stage[2], tc.stage[3]);
         {   /* (v1.18) ShaderBeam: how many refreshes the beam painted since last time (they have to be the panel's) */
           static uint64_t hazAntes = 0;
           static double tHazAntes = 0.0;

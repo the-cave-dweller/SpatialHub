@@ -19,6 +19,10 @@ int main() {
   check(overVideo("", "alta") == "alta" && overGame("", "alta") == "alta", "whoever had high keeps high");
   check(overVideo("", "tiempo_real") == "tiempo_real" && overGame("", "tiempo_real") == "alta", "real time holds for the videos, high for the games");
   check(overVideo("basura", "basura") == "tiempo_real" && overGame("TIEMPO", "") == "alta", "what is not one of the three is as if it were not there");
+  /* (3.2.36) a game drawn on another card than the viewer's: normal unless the new key says otherwise; the old key does not count */
+  check(overGameElsewhere("") == "normal" && overGameElsewhere("basura") == "normal", "a game on another card: normal by default");
+  check(overGameElsewhere("alta") == "alta" && overGameElsewhere("tiempo_real") == "tiempo_real" && overGameElsewhere("normal") == "normal",
+        "a game on another card: what the user chose with the new key wins");
   check(overDesk("", "", "") == "tiempo_real" && overDesk("alta", "normal", "") == "tiempo_real", "Full 3D mode: real time");
   check(overDesk("normal", "normal", "") == "normal" && overDesk("", "", "normal") == "normal", "Full 3D mode: off only when both were taken off");
   std::printf("%s\n", bad ? "FAILED" : "all ok");

@@ -785,7 +785,7 @@ bool VkWeave::createFrames(std::string *err) {
     if (marcas_ == VK_NULL_HANDLE && validas) {
       VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
       qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-      qpi.queryCount = 16;   /* plenty: the swapchain has 3 images */
+      qpi.queryCount = kStampQueries;   /* kStamps per slot: plenty for the swapchain's 3 images */
       if (vkCreateQueryPool(dev_->device(), &qpi, nullptr, &marcas_) != VK_SUCCESS) {
         marcas_ = VK_NULL_HANDLE;
         periodoMarcaNs_ = 0.0;
@@ -2127,17 +2127,19 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   tiempos_.vallaMax = std::max(tiempos_.vallaMax, msDesde(tValla0));
 
   /* this slot's previous frame has finished: its two timestamps are ready */
-  const uint32_t marca0 = (uint32_t)(slotIdx * 2);
-  if (marcas_ && marca0 + 1 < 16 && slotIdx < marcasPuestas_.size() && marcasPuestas_[slotIdx]) {
-    uint64_t m[2] = {0, 0};
-    if (vkGetQueryPoolResults(dev_->device(), marcas_, marca0, 2, sizeof m, m, sizeof(uint64_t),
+  const uint32_t marca0 = (uint32_t)(slotIdx * kStamps);
+  if (marcas_ && marca0 + kStamps <= kStampQueries && slotIdx < marcasPuestas_.size() && marcasPuestas_[slotIdx]) {
+    uint64_t m[kStamps] = {};
+    if (vkGetQueryPoolResults(dev_->device(), marcas_, marca0, kStamps, sizeof m, m, sizeof(uint64_t),
                               VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
-        m[1] >= m[0]) {
-      const double ms = (double)(m[1] - m[0]) * periodoMarcaNs_ / 1e6;
+        m[kStamps - 1] >= m[0]) {
+      const double ms = (double)(m[kStamps - 1] - m[0]) * periodoMarcaNs_ / 1e6;
       if (ms < 1000.0) {
         tiempos_.gpuMax = std::max(tiempos_.gpuMax, ms);
         gpuSuma_ += ms;
         tiempos_.gpuN++;
+        for (uint32_t k = 0; k + 1 < kStamps; k++)   /* (3.2.36) by stage */
+          if (m[k + 1] >= m[k]) stageSum_[k] += (double)(m[k + 1] - m[k]) * periodoMarcaNs_ / 1e6;
       }
     }
   }
@@ -2317,9 +2319,9 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     return false;
   }
   if (uploadReveal || clearReveal) recordReveal(cb, s, uploadReveal);
-  const bool conMarcas = marcas_ && marca0 + 1 < 16 && slotIdx < marcasPuestas_.size();
+  const bool conMarcas = marcas_ && marca0 + kStamps <= kStampQueries && slotIdx < marcasPuestas_.size();
   if (conMarcas) {
-    vkCmdResetQueryPool(cb, marcas_, marca0, 2);
+    vkCmdResetQueryPool(cb, marcas_, marca0, kStamps);
     vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, marcas_, marca0);
   }
   barrier(cb, nativeOut_ ? present_.img : imgs_[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
@@ -2349,6 +2351,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     }
   }
 
+  if (conMarcas) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, marcas_, marca0 + 1);   /* (3.2.36) the copies end */
   /* (2.6.19) with an effect that reads the depth, this frame's refining first: the effects below read it (depthNow) */
   if (depthNow && pintarFino) pasoFino(cb, s.weavePre), finoPintado_ = true;
   /* (v1.18) the effects, before anything that reads the source */
@@ -2370,6 +2373,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
 
   /* pass 0: the source's depth with the edge in its place (only with the fine edges) */
   if (pintarFino && !depthNow) pasoFino(cb, s.weavePre), finoPintado_ = true;
+  if (conMarcas) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, marcas_, marca0 + 2);   /* (3.2.36) the fine edges and the effects end */
   if (saverOn()) drawSaver(cb, 2 * (int)(slotIdx % 8), srcView);   /* (2.0) */
 
   VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
@@ -2429,12 +2433,13 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     vkCmdEndRendering(cb);
   }
   drawCursor(cb, ri, att, s.weave, ext_);   /* (v1.58) */
+  if (conMarcas) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, marcas_, marca0 + 3);   /* (3.2.36) the weave and the interface end */
   if (nativeOut_) drawNativeOut(cb, idx);   /* (v1.66) */
 
   barrier(cb, imgs_[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0);
   if (conMarcas) {
-    vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, marcas_, marca0 + 1);
+    vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, marcas_, marca0 + kStamps - 1);
     marcasPuestas_[slotIdx] = true;
   }
   if (vkEndCommandBuffer(cb) != VK_SUCCESS) {
@@ -2506,6 +2511,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
 VkWeave::TiemposCuadro VkWeave::tomaTiempos() {
   TiemposCuadro t = tiempos_;
   t.gpuMedia = t.gpuN ? gpuSuma_ / (double)t.gpuN : 0.0;
+  for (int k = 0; k < 4; k++) t.stage[k] = t.gpuN ? stageSum_[k] / (double)t.gpuN : 0.0, stageSum_[k] = 0.0;
   tiempos_ = TiemposCuadro{};
   gpuSuma_ = 0.0;
   return t;

@@ -107,6 +107,10 @@ public:
   void setFollowNoNetworkEnv(bool follow) { followNoNetworkEnv_ = follow; }
   /* path of the .onnx model; empty = ~/.local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx */
   bool init(const std::string &model, std::string *err, int gpu = 0);   /* gpu: NVIDIA card to use */
+  /* (3.2.36) The cards (engine numbers) no network of this process may open on or move to by itself: the one that draws the
+     game when the viewer is on another (net_card.h). init then goes to another card with room, else to the CPU */
+  static void keepOff(const std::vector<int> &gpus);
+  static bool keptOff(int gpu);
 
   /* Changing the network with the viewer running: first the old session is released (which is what gives the graphics
      memory back) and then the new one is opened. If the new one does not open, the old one is opened again and the

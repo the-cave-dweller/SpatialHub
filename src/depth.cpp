@@ -525,6 +525,11 @@ static long ramDisponibleMiB() {
   return mib;
 }
 
+/* (3.2.36) see depth.h */
+static std::vector<int> g_keptOff;
+void DepthNet::keepOff(const std::vector<int> &gpus) { g_keptOff = gpus; }
+bool DepthNet::keptOff(int gpu) { return std::find(g_keptOff.begin(), g_keptOff.end(), gpu) != g_keptOff.end(); }
+
 bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
   if (quemada_ && !imageOnly_) {
     if (err)
@@ -640,13 +645,27 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       std::printf("[conversor] %s %d no se ve (hay %zu): se prueba la 0\n", amd ? "HIP" : "CUDA", gpu_, tarjetas.size());
       gpu_ = 0;
     }
+    /* (3.2.36) the card asked for is one the network must stay off (the game's own): the allowed one with most free memory */
+    if (keptOff(gpu_)) {
+      int other = -1;
+      for (size_t i = 0; i < tarjetas.size(); i++)
+        if (!keptOff((int)i) && (other < 0 || tarjetas[i].libreMiB > tarjetas[(size_t)other].libreMiB)) other = (int)i;
+      if (other >= 0) {
+        std::printf("[conversor] card %d draws the game: the network goes to card %d (%s)\n", gpu_, other, tarjetas[(size_t)other].nombre.c_str());
+        gpu_ = other;
+      } else {
+        std::printf("[conversor] card %d draws the game and there is no other: the network goes to the CPU, slower\n", gpu_);
+        sinGpu = true;
+      }
+      std::fflush(stdout);
+    }
     /* (v1.16) with AMD, the processor's integrated graphics may come out first (a Ryzen 7000 or 9000 brings it, and with
        only 0.5 to 2 GB): if the requested one has less than a quarter of the largest one's memory, the large one is used.
        HIP_VISIBLE_DEVICES lets only one be seen */
-    if (amd) {
-      size_t grande = 0;
+    if (amd && !sinGpu) {
+      size_t grande = (size_t)gpu_;
       for (size_t i = 0; i < tarjetas.size(); i++)
-        if (tarjetas[i].totalMiB > tarjetas[grande].totalMiB) grande = i;
+        if (!keptOff((int)i) && tarjetas[i].totalMiB > tarjetas[grande].totalMiB) grande = i;
       const TarjetaGpu &pedida = tarjetas[(size_t)gpu_], &g = tarjetas[grande];
       if (pedida.totalMiB >= 0 && g.totalMiB > 0 && pedida.totalMiB * 4 < g.totalMiB) {
         std::printf("[conversor] la HIP %d (%s, %ld MB) es mucho mas chica que la %zu (%s, %ld MB): la red va a esa "
@@ -659,9 +678,9 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
     const long mia = tarjetas[(size_t)gpu_].libreMiB;
     int mejor = gpu_;
     for (size_t i = 0; i < tarjetas.size(); i++)
-      if (tarjetas[i].libreMiB > tarjetas[(size_t)mejor].libreMiB) mejor = (int)i;
+      if (!keptOff((int)i) && tarjetas[i].libreMiB > tarjetas[(size_t)mejor].libreMiB) mejor = (int)i;   /* (3.2.36) never to the game's */
     const long mejorMiB = tarjetas[(size_t)mejor].libreMiB, falta = requisitoMiB(path);
-    if (mia >= 0 && mia < falta) {
+    if (!sinGpu && mia >= 0 && mia < falta) {
       if (mejor != gpu_ && mejorMiB >= falta) {
         std::printf("[conversor] la grafica %d tiene solo %ld MB libres: la red se va a la grafica %d "
                     "(%ld MB libres)\n", gpu_, mia, mejor, mejorMiB);
