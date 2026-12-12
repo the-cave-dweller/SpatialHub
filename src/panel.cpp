@@ -274,11 +274,21 @@ static bool nativeMode(const std::string &mode) {
 int Panel::pickMode(const PanelState &st, double preferHz) {
   int best = -1;            /* -1 = this monitor does not have the native mode of a 3D monitor */
   double bestDiff = 1e9;
+  /* (3.2.20) no rate asked for: the monitor's own, the one its desktop is at. Rodolfo, 12 Dec 2026, of the mode changing on
+     every way into the 3D: «debe ser la del monitor». Up to 3.2.18 it was 120 whatever the desktop had (v0.71: 120 takes video
+     of 24, 30 and 60 in whole refreshes, and nobody knew then whether the lens took 165), so an Odyssey kept at 165 went to
+     119.88 on entering and back on leaving, twice within a second when a game took the screen from Full 3D mode, and the other
+     monitor blinked with it. A desktop that is in the native size stays in the very mode it has; one in another size goes to the
+     native mode of the nearest rate; one whose rate is not known, to the fastest */
+  const double ownHz = hzOf(st.modeRes);
+  if (preferHz <= 0 && nativeMode(st.modeRes))
+    for (const auto &m : st.modes)
+      if (m.first == st.modeIndex && nativeMode(m.second)) return m.first;
   for (const auto &m : st.modes) {
     double hz = hzOf(m.second);
     if (hz <= 0) continue;
     if (!nativeMode(m.second)) continue; /* only the panel's native mode */
-    double diff = preferHz > 0 ? std::abs(hz - preferHz) : std::abs(hz - 120.0);
+    double diff = preferHz > 0 ? std::abs(hz - preferHz) : ownHz > 0 ? std::abs(hz - ownHz) : 1000.0 - hz;
     if (hz > preferHz + 0.5 && preferHz > 0) diff += 100.0; /* penalises exceeding the requested rate */
     if (diff < bestDiff) {
       bestDiff = diff;

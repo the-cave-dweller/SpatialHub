@@ -60,6 +60,12 @@ void Rig::bringUp(const ViewerOpts &o, bool deferOptics) {
           /* (v1.71) or at the rate ShaderBeam had put (Panel::noteRate) */
           const bool beamRate = hayStale && Panel::notedRate(name, st.modeRes) && stale.scale == st.scale && stale.rotation == st.rotation;
           const bool residual = beamRate || (hayStale && st.modeIndex == idx && st.scale == 1.0 && st.rotation == RotNone);
+          /* (3.2.20) with no rate asked for, the monitor's own is the desktop's: in the residue of a cut session, the snapshot's */
+          if (residual && o.hz <= 0) {
+            PanelState desktop = st;
+            desktop.modeRes = stale.modeRes, desktop.modeIndex = stale.modeIndex;
+            if (const int own = Panel::pickMode(desktop, 0.0); own >= 0) idx = own;
+          }
           const std::string nombreModo = Panel::modeName(st, idx);  /* the name is lost if we replace st */
           if (hayStale) {
             if (residual)
@@ -357,6 +363,10 @@ GLFWmonitor *pickMonitor(const std::string &output, bool requireMatch) {
 }
 
 int refreshOf(GLFWmonitor *mon, double wantHz) {
+  if (wantHz <= 0.0) {   /* (3.2.20) none asked for: the one the monitor is at */
+    const GLFWvidmode *own = glfwGetVideoMode(mon);
+    return own ? own->refreshRate : 0;
+  }
   int n = 0;
   const GLFWvidmode *modes = glfwGetVideoModes(mon, &n);
   int best = 0;

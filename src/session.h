@@ -70,7 +70,7 @@ private:
 
 /* Chooses the panel's output by name (DP-4) or by looking for the 4K mode. */
 GLFWmonitor *pickMonitor(const std::string &output, bool requireMatch = false);
-/* Frequency of the mode nearest to wantHz. */
+/* Frequency of the mode nearest to wantHz; (3.2.20) with 0, the one the monitor is at. */
 int refreshOf(GLFWmonitor *mon, double wantHz);
 
 /* Weave tuning keys (both viewers respond the same). Returns the action's label in *tag if the key was consumed. `mods` are

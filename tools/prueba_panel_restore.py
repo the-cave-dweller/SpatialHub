@@ -257,6 +257,54 @@ def check_concurrent_snapshot(binary, env, snapshot, fixture, state):
     assert not snapshot.exists()
 
 
+def check_own_rate(binary, root):
+    """(3.2.20) With no rate asked for, the 3D keeps the mode the monitor's desktop is in; --hz still chooses one."""
+    case_dir = root / "own-rate"
+    case_dir.mkdir()
+    fixture = case_dir / "display.json"
+    modes = {"3": "3840x2160@164.98", "4": "3840x2160@119.88", "5": "3840x2160@60.00", "8": "2560x1440@143.97"}
+    env = {"HOME": str(root / "home"), "PATH": f"{root / 'bin'}:/usr/bin:/bin",
+           "XDG_STATE_HOME": str(case_dir), "PANEL_FIXTURE": str(fixture), "LC_ALL": "C"}
+
+    def target(mode, *options, available=modes):
+        primary = dict(mode=mode, modes=available, scale=1.5, rotation=1, x=0, y=0, hdr="disabled", vrr="Never")
+        fixture.write_text(json.dumps({"outputs": {"Virtual-1": primary}}))
+        result = subprocess.run([str(binary), "ctl", "panel", "status", "--output", "Virtual-1", *options],
+                                env=env, text=True, capture_output=True, timeout=10)
+        lines = [line for line in result.stdout.splitlines() if "objetivo" in line]
+        if result.returncode != 0 or len(lines) != 1:
+            raise AssertionError(f"own-rate: status failed: {result.stdout}{result.stderr}")
+        return lines[0].split("modo")[1].split(",")[0].strip()
+
+    for said, mode, options, expected in (
+            ("a desktop at 164.98 stays at 164.98", "3", (), "3"),
+            ("a desktop at 119.88 stays at 119.88", "4", (), "4"),
+            ("a desktop at 60 stays at 60", "5", (), "5"),
+            ("a desktop in another size goes to the native mode of the nearest rate", "8", (), "3"),
+            ("--hz 120 still chooses 119.88", "3", ("--hz", "120"), "4"),
+            ("--hz 165 still chooses 164.98", "4", ("--hz", "165"), "3"),
+            ("--hz 144 does not go over what was asked", "3", ("--hz", "144"), "4")):
+        got = target(mode, *options)
+        if got != expected:
+            raise AssertionError(f"own-rate: {said}: mode {got}, expected {expected}")
+    twin = dict(modes, **{"9": modes["3"]})   # KScreen lists the same mode twice: the one in use is kept, by its index
+    if target("9", available=twin) != "9":
+        raise AssertionError("own-rate: the mode in use is kept by its index")
+    # applying with no rate asked for never sends another mode than the desktop's
+    commands = fixture.with_suffix(".commands")
+    commands.unlink(missing_ok=True)
+    primary = dict(mode="3", modes=modes, scale=1.5, rotation=1, x=0, y=0, hdr="disabled", vrr="Never")
+    fixture.write_text(json.dumps({"outputs": {"Virtual-1": primary}}))
+    result = subprocess.run([str(binary), "ctl", "panel", "apply", "--output", "Virtual-1"], env=env, text=True,
+                            capture_output=True, timeout=10)
+    sent = commands.read_text() if commands.exists() else ""
+    if result.returncode != 0 or ".mode.4" in sent or ".mode.5" in sent:
+        raise AssertionError(f"own-rate: apply changed the rate: {sent}{result.stdout}{result.stderr}")
+    subprocess.run([str(binary), "ctl", "panel", "restore", "--output", "Virtual-1"], env=env, text=True,
+                   capture_output=True, timeout=10)
+    print("PASS own-rate")
+
+
 def main():
     if Path(sys.argv[0]).name == "kscreen-doctor":
         return kscreen()
@@ -277,6 +325,7 @@ def main():
                      "concurrent-apply", "concurrent-snapshot", "mode-only-retry", "renamed-output",
                      "renamed-ambiguous"):
             check(binary, scratch, case)
+        check_own_rate(binary, scratch)
     return 0
 
 

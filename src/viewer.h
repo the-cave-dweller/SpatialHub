@@ -8,7 +8,7 @@
 
 struct ViewerOpts {
   std::string output;      /* name of the panel's output (DP-4); empty = autodetect */
-  double hz = 120.0;       /* target rate for the panel's mode */
+  double hz = 0.0;         /* target rate for the panel's mode; (3.2.20) 0 = the monitor's own, the one its desktop is at */
   int w = 0, h = 0;        /* 0 = the panel's native mode */
   bool windowed = false;
   /* borderless and maximised window instead of full screen: it covers the whole output without entering the compositor's

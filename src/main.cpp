@@ -245,7 +245,7 @@ Display and viewer diagnostics:
 Viewer options:
 
   --output OUTPUT                 Select the output; defaults to the 3840x2160 panel
-  --hz N                          Target refresh rate; default 120 Hz
+  --hz N                          Target refresh rate; default: the one the monitor is at
   --windowed                      Open in a window
   --no-panel                      Leave the output mode, scale and rotation alone
   --no-mouse-passthrough          Route clicks outside the pill to the viewer
@@ -1913,8 +1913,8 @@ static int cmdWindows(int argc, char **argv) {
 static int cmdPanel(int argc, char **argv) {
   std::string what = argc > 0 ? argv[0] : "status";
   std::string out = flag(argc, argv, "--output");
-  double hz = atof(flag(argc, argv, "--hz").c_str());
-  if (hz <= 0) hz = 120.0;
+  double hz = atof(flag(argc, argv, "--hz").c_str());   /* (3.2.20) none said: the monitor's own (Panel::pickMode) */
+  if (hz <= 0) hz = 0.0;
   if (!Panel::available()) {
     std::fprintf(stderr, "kscreen-doctor no esta disponible (hace falta KDE/kscreen)\n");
     return 1;
@@ -7910,7 +7910,7 @@ struct ServeCfg {
   double expSinRedParalaje = 2.0; /* x1..x4: the head's parallax, exaggerated without a network */
   std::string escala3d;       /* 1 = set the panel to scale 1 on entering 3D, as before v0.76 */
   std::string vrrEn3d;      /* si = leave the adaptive sync on during the 3D; by default it is turned off (v1.11) */
-  double hz = -1.0;         /* the panel's refresh rate in 3D; -1 = the factory one (120) (v0.71) */
+  double hz = -1.0;         /* the panel's refresh rate in 3D; -1 = the factory one: (3.2.20) the monitor's own, 120 before (v0.71) */
   double relieveLocal = -1.0; /* the local relief's alpha; -1 = the factory one (1.0), 0 = off (v0.66) */
   double focoIir = -1.0;    /* how far the support plane moves per estimation; -1 = the factory one (0.06) */
   double temblor = -1.0;    /* pixels of shake of the displacement; -1 = the factory one (0.25) */
@@ -8404,8 +8404,8 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
     /* the folder of this panel's correction maps and the debug dump if they are in serve.conf: those two are not numbers of
        the lattice, so they also go in legacy mode */
     if (!pila->calib.empty()) { args.push_back("--calib-dir"); args.push_back(pila->calib); }
-    /* the panel's refresh rate during the 3D: `hz = 165` in serve.conf (the viewer chooses the 4K mode closest to it
-       without going over). Without the line, 120 as always. */
+    /* the panel's refresh rate during the 3D: `hz = 120` in serve.conf (the viewer chooses the 4K mode closest to it
+       without going over). Without the line, (3.2.20) the one the monitor's desktop is at: no mode change; before, 120. */
     if (pila->hz > 0.0) {
       char hzTxt[24];
       std::snprintf(hzTxt, sizeof hzTxt, "%.2f", pila->hz);

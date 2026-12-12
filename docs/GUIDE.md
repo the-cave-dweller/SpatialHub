@@ -351,7 +351,7 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 | `dividido_suavizado` | `si` | smooth split videos: `si` / `auto` / `no` |
 | `crosstalk_base` | 0,0129 | ghosting compensation (0–0,25) |
 | `filtro` | 10 | weave filter slope between the views (Samsung's); the panel's "Smooth between the views" shows it as 1/slope (10–100 %) |
-| `hz` | 120 | panel refresh in 3D |
+| `hz` | the monitor's own | panel refresh in 3D; without the line the monitor keeps the mode its desktop is at (120 before 3.2.20) |
 | `prioridad_video` / `prioridad_juego` | `tiempo_real` / `alta` | since 1.68, the viewer's priority on the card over a video and over a game (`normal`, `alta` or `tiempo_real`; Settings → Smoothness). `install.sh` gives `odysseyvk-priority` the permission unless both are `normal`. `exp_prioridad`, the single key of before, still counts for whoever wrote it: `normal` and `alta` for both, `tiempo_real` for the videos |
 | `vrr_en_3d` | `no` | `si` keeps variable refresh (VRR) during 3D; off by default since 1.11 |
 | `pildora_oem` | `si` | the OEM mode's purple pill over a game with `ODYSSEYVK=1` (since 1.48, Settings → 3D); `no` takes it away. `profundidad_oem` (0–20, 10) and `salida_oem` (−50–50, −45) keep its two bars; since 1.56 `alcance_margen_oem` (0–50 %, 15) and `paralaje_oem` (0–200 %, 150), its margin of reach and head parallax |

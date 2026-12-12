@@ -79,7 +79,8 @@ public:
      Returns only those that have to move (empty if they are already clear). */
   static std::vector<Placement> despejar(const std::vector<PanelState> &todos, const std::string &panel,
                                          int panelW, int panelH);
-  /* Chooses the index of the mode whose rate is nearest to preferHz (without exceeding it). */
+  /* Chooses the index of the mode whose rate is nearest to preferHz (without exceeding it). (3.2.20) preferHz 0: the monitor's
+     own, which is the mode it is in when that is of the native size. */
   static int pickMode(const PanelState &st, double preferHz);
   /* Readable name of a mode by its kscreen index ("3840x2160@119.88"). */
   static std::string modeName(const PanelState &st, int modeIndex);
