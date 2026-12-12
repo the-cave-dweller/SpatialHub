@@ -111,6 +111,19 @@ public:
      game when the viewer is on another (net_card.h). init then goes to another card with room, else to the CPU */
   static void keepOff(const std::vector<int> &gpus);
   static bool keptOff(int gpu);
+  /* (3.2.40) The cards (engine numbers) where a network of this process opens in a process of its own instead (net_process.h):
+     those of a device of this process that has CUDA kernel launches on, which a network with kernels compiled at run time
+     fails beside. SPATIALHUB_NET_PROCESS=1|0 says it outright for every card */
+  static void ownProcessOn(const std::vector<int> &gpus);
+  static bool ownProcessFor(int gpu);
+  /* the network runs in a process of its own now, and which (0: none) */
+  bool ownProcess() const { return remote_ != nullptr; }
+  long workerPid() const;
+  /* that process ended or stopped answering: every estimate fails until the network is opened again (cambiar, forced) */
+  bool workerGone() const;
+  /* that process: `spatialhub net-worker --ctl FD --mem FD --model FILE --gpu N [--keep-off A,B]`, started by init and ended
+     by cierra. It opens the session as init would here and answers one map for each «go» until the viewer lets go */
+  static int workerMain(int argc, char **argv);
 
   /* Changing the network with the viewer running: first the old session is released (which is what gives the graphics
      memory back) and then the new one is opened. If the new one does not open, the old one is opened again and the
@@ -361,6 +374,8 @@ private:
   double msIir_ = 0.0, msFilt_ = 0.0, msPlano_ = 0.0, msSubida_ = 0.0;
   float smooth_ = 0.60f;
   void *impl_ = nullptr;                 /* hide ONNX Runtime from this header file */
+  void *remote_ = nullptr;               /* (3.2.40) the network in a process of its own (depth.cpp, NetRemote) */
+  bool initRemote(const std::string &path, int gpu, const char *why, std::string *err, bool *started);
   std::vector<uint8_t> prev_;            /* previous map, to smooth */
   float loS_ = 0.0f, hiS_ = 1.0f;        /* scale over time (smoothed min/max) */
   bool haveScale_ = false;

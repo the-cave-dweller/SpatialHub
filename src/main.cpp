@@ -14530,6 +14530,9 @@ int main(int argc, char **argv) {
     std::printf("%s %s\n", hubidentity::kAppId, ODYSSEYVK_VERSION);
     return 0;
   }
+  /* (3.2.40) the depth network in a process of its own (net_process.h): started by a viewer's DepthNet, never by hand, and
+     not in the help */
+  if (cmd == "net-worker") return DepthNet::workerMain(argc - 2, argv + 2);
   /* Launchers written before the commands were English-only call `odysseyvk juego`. This hidden path keeps those games
      starting until their launch options are rewritten; it is not in the help, the docs or anything generated. */
   const bool legacyName = hubidentity::basename(argv[0]) == hubidentity::kLegacyAppId;

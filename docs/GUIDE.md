@@ -238,6 +238,11 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 - The 3D view runs on the card that drives the 3D monitor (the `pantalla` output, by its PCI address); with the
   monitor on another card than the first, it used to draw on the first and every 3D frame crossed PCIe to the screen.
   And the depth network avoids the game's card too, read from the game's environment (or the default card).
+  On the viewer's own card the network runs in a process of its own (`spatialhub net-worker`, started and ended by the
+  viewer) while the viewer's device carries the neural plugin's CUDA kernels: in one process a network with kernels
+  compiled at run time fails beside them (measured on an RTX 5080 with `mde_large.onnx`). The viewer's log says so, its
+  state file has `net_process`, and `SPATIALHUB_NET_PROCESS=1` or `0` forces it either way.
+  `tools/test_net_process.sh` checks the rule and `tools/test_net_worker.sh BUILD [CARD]` the two processes.
 - What isn't installed shows greyed out with a "Not installed" pill and can't be turned on: a layer counts as
   installed when some Vulkan implicit-layer manifest is enabled by its variable (`enable_environment`), and
   `vkdaedalus-run` and gamescope when their command is in the `PATH`. `ENABLE_VKDAEDALUS` and `vkdaedalus-run` are

@@ -70,6 +70,7 @@
 #include "fg_next_launch_state.h"   /* (3.2.18) a generator chosen with the game open: now, at its next launch, or never */
 #include "direct_frames.h"          /* (3.2.34) the frames of a game on another card than the monitor's, straight from the game */
 #include "net_card.h"               /* (3.2.36) the depth network never on the card that draws the game */
+#include "net_process.h"   /* (3.2.40) */
 #include "close_and_apply.h"
 #include "oem.h"
 #include "cursor3d.h"
@@ -963,6 +964,7 @@ static compositorcard::MemoryFallback g_captureMemory;
    not measured again until the layer changes (another network) or the machine's cards do. */
 static std::string g_tarjetaNombre;   /* the network's one now, short («RTX 5080»); empty = unknown */
 static std::string g_tarjetaPor;      /* why it is there: «secundaria», «medida», «a mano»... */
+static std::string g_netProcess;      /* (3.2.40) «own <pid>»: the network runs in a process of its own (net_process.h); «viewer»: in this one */
 static std::string g_prueba;          /* what the last test of what runs said («[prueba]» in the log) */
 
 /* The UUID of the viewer's card written as CUDA writes it («gpu-xxxxxxxx-xxxx-…»): NVIDIA gives the same one to Vulkan and
@@ -1344,6 +1346,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += std::string("tarjeta = ") + (g_tarjetaEnUso.empty() ? "-" : g_tarjetaEnUso) + "\n";
   /* (v1.18) why the network is on that card: secondary, measured, the viewer's (there was no other) or by hand */
   s += std::string("tarjeta_por = ") + (g_tarjetaPor.empty() ? "-" : g_tarjetaPor) + "\n";
+  s += std::string("net_process = ") + (g_netProcess.empty() ? "-" : g_netProcess) + "\n";   /* (3.2.40) */
   /* (v1.18) the last test of what runs, after a layer change */
   s += std::string("prueba = ") + (g_prueba.empty() ? "-" : g_prueba) + "\n";
   /* (v1.40) the FPS box as it is now, for the panel's preview: its mode, the game's (or video's) and the layer's (or
@@ -5249,6 +5252,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      support plane): before, it lived inside the network's block and without it it did not compile */
   long long convHechas = 0;
   [[maybe_unused]] long long convFallos = 0;
+  [[maybe_unused]] int netRestarts = 0;         /* (3.2.40) times the network's own process was started again, and when */
+  [[maybe_unused]] double netRestartAt = -1e9;
   [[maybe_unused]] double convMs = 0.0, ultimaEstim = 0.0;
   /* measurement of the loop (ODYSSEYVK_MEDIR): times of reading the small copy and of uploading the map, and frames that
      miss a refresh */
@@ -5733,6 +5738,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   };
   /* what the state says (and the panel, next to the network): the engine and the card's name, without words to translate */
   auto descTarjeta = [&]() {
+    g_netProcess = !red.ready() || red.sinRed() ? std::string() : red.ownProcess() ? "own " + std::to_string(red.workerPid()) : "viewer";   /* (3.2.40) */
     std::string s = red.device();
     if (red.enTarjeta())
       for (const DepthNet::Candidata &c : tarjetasVistas)
@@ -5786,10 +5792,23 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     g_tarjetaPor = visor.es(c) ? "la del visor" : "secundaria";
     return c.gpu;
   };
+  /* (3.2.40) On the viewer's own card the network does not share this process while the device carries the neural plugin's
+     CUDA kernel launches (net_process.h: Rodolfo's «se puso en modo 3d sbs»): it opens in a process of its own there, whoever
+     chose the card (the rule, a measurement, `red = N` by hand) and whenever it moves to it */
+  auto ownProcessCards = [&] {
+    std::vector<int> own;
+    bool launches = false;
+    for (const std::string &x : dev.deviceExtensions()) launches = launches || netproc::isKernelLaunch(x);
+    if (launches)
+      for (const DepthNet::Candidata &c : tarjetasVistas)
+        if (visor.es(c)) own.push_back(c.gpu);
+    DepthNet::ownProcessOn(own);
+  };
   auto arrancarRed = [&](int &gpu, std::string *e) {
     if (shRend) return red.init(modeloActivo, e);
     if (redAuto) gpu = tarjetaDeSalida(modeloActivo, gpu);
     else if (tarjetasVistas.empty()) tarjetasVistas = DepthNet::candidatas(modeloActivo), g_tarjetaPor = "a mano";
+    ownProcessCards();
     if (red.init(modeloActivo, e, gpu)) return true;
     if (gpu == 0 && !DepthNet::keptOff(1)) {   /* the screen's GPU is usually busy: try the next card ((3.2.36) unless it draws the game) */
       std::fprintf(stderr, "[conversor] %s\n[conversor] trying GPU 1 (force one with --net-gpu N)\n",
@@ -10777,6 +10796,26 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (!convHechas) {
           std::fprintf(stderr, "[conversor] %s\n", errHecho.c_str());
           convActivo = false;   /* the network gave not a single one: do not keep trying it each frame */
+        }
+        /* (3.2.40) The network's own process ended under a session that was converting (killed, the card reset, it stopped
+           answering): it is started again, at most three times in a session and not twice within ten seconds, so that a
+           network that keeps dying is left alone. Until then the picture keeps its last map */
+        if (convHechas && red.workerGone() && netRestarts < 3 && glfwGetTime() - netRestartAt > 10.0) {
+          hiloRed.esperar();
+          netRestarts++, netRestartAt = glfwGetTime();
+          std::string again;
+          const std::string model = red.modelPath();
+          if (red.cambiar(model, &again, true))
+            std::printf("[conversor] the network's process was gone: started again (%d of 3 in this session)\n", netRestarts);
+          else
+            std::fprintf(stderr, "[conversor] the network's process was gone and could not be started again: %s\n", again.c_str());
+          if (red.ready()) g_modeloEnUso = red.modelPath(), g_tarjetaEnUso = descTarjeta();
+          std::fflush(stdout);
+        } else if (convHechas && red.workerGone() && netRestarts >= 3 && convActivo) {
+          /* it keeps dying: a picture that moves over a map that no longer follows it is worse than no relief */
+          std::fprintf(stderr, "[conversor] the network's process ended %d times in this session: the converter is off until the next one\n", netRestarts + 1);
+          convActivo = false, ui.convInfo = false;   /* as the C key leaves it */
+          ui.extraInfo = idioma::tr("el conversor de vídeo normal no abrió"), ui.extraHasta = glfwGetTime() + 8.0;
         }
       }
       /* the two usual sliders rule here: "3D Depth" sets the plane that stays still and "3D Popout" how far the left and

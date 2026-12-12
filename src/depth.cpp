@@ -21,12 +21,21 @@
 #endif
 #include <sys/stat.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
 
 /* (v1.16) util.h without ONNX Runtime too (entornoOdyssey, rutaRedNuestra): without it, it did not build without the
    network */
 #include "util.h"
 #ifdef HAVE_ORT
 #include <onnxruntime_cxx_api.h>
+#include "net_process.h"
 #else
 /* (v1.16) without ONNX Runtime, the network's helpers (the pyramid, the guided filter, the memory) are left unused */
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -353,6 +362,80 @@ struct OrtImpl {
   OrtImpl() : env(ORT_LOGGING_LEVEL_ERROR, "odysseyvk") {}
   ~OrtImpl() { delete ses; }
 };
+
+/* (3.2.40) The network in a process of its own (net_process.h): this side. The worker has the session; the frame is written
+   straight into the memory both map and the map is read from there */
+struct NetRemote {
+  pid_t pid = -1;
+  int ctl = -1;                   /* our end of the control socket */
+  netproc::Header *h = nullptr;   /* the start of `base` once the worker is ready */
+  uint8_t *base = nullptr;
+  uint64_t bytes = 0;
+  int window = 0;
+  std::vector<float> frame;       /* a video network: the current frame, before it goes into the window */
+  std::atomic<bool> gone{false};  /* the worker ended or stopped answering: nothing more is asked of it */
+
+  float *input() const { return (float *)(base + netproc::inputOffset()); }
+  const float *output() const { return (const float *)(base + netproc::outputOffset(h->inW, h->inH, h->window)); }
+  /* where the current frame is written: the input itself, or `frame` with a window */
+  float *current() { return window ? frame.data() : input(); }
+  size_t frameFloats() const { return (size_t)3 * (size_t)h->inW * (size_t)h->inH; }
+
+  /* one map: «go», and the answer within `timeoutMs`. False with `err`: this run failed (the session lives), or the worker is
+     gone */
+  bool run(int timeoutMs, std::string *err) {
+    if (gone) {
+      if (err) *err = "the network's process is gone";
+      return false;
+    }
+    const char go = netproc::kGo;
+    char answer = 0;
+    bool heard = false;
+    if (::send(ctl, &go, 1, MSG_NOSIGNAL) == 1) {
+      pollfd p{ctl, POLLIN, 0};
+      int r;
+      do r = ::poll(&p, 1, timeoutMs);
+      while (r < 0 && errno == EINTR);
+      heard = r > 0 && ::recv(ctl, &answer, 1, 0) == 1;
+    }
+    if (!heard) {
+      gone = true;
+      if (pid > 0) ::kill(pid, SIGKILL);
+      if (err) *err = "the network's process stopped answering (pid " + std::to_string((long)pid) + "): the converter is left without it";
+      return false;
+    }
+    if (answer == netproc::kError) {
+      if (err) *err = netproc::get(h->error, sizeof h->error);
+      return false;
+    }
+    if (answer != netproc::kDone || !netproc::answerOk(*h)) {
+      if (err) *err = "the network's process answered something that is not a map";
+      return false;
+    }
+    return true;
+  }
+
+  /* lets go of the socket (the worker ends at that), waits for it a moment and takes it away if it stays */
+  void stop() {
+    if (ctl >= 0) ::close(ctl), ctl = -1;
+    if (pid > 0) {
+      int st = 0;
+      bool reaped = false;
+      for (int i = 0; i < 150 && !reaped; i++) {
+        const pid_t r = ::waitpid(pid, &st, WNOHANG);
+        reaped = r == pid || (r < 0 && errno != EINTR);
+        if (!reaped) ::usleep(10000);
+      }
+      if (!reaped) ::kill(pid, SIGKILL), ::waitpid(pid, &st, 0);
+      pid = -1;
+    }
+    if (base) ::munmap(base, bytes), base = nullptr, h = nullptr;
+    else if (h) ::munmap(h, netproc::kHeaderBytes), h = nullptr;
+  }
+  ~NetRemote() { stop(); }
+};
+bool g_netWorker = false;   /* this process IS a network's: its own networks open here */
+bool g_netRefused = false;  /* a worker of this process said no to a network: the next ones open in a worker too (net_process.h) */
 }  // namespace
 #endif
 
@@ -530,6 +613,248 @@ static std::vector<int> g_keptOff;
 void DepthNet::keepOff(const std::vector<int> &gpus) { g_keptOff = gpus; }
 bool DepthNet::keptOff(int gpu) { return std::find(g_keptOff.begin(), g_keptOff.end(), gpu) != g_keptOff.end(); }
 
+/* (3.2.40) see depth.h and net_process.h */
+static std::vector<int> g_ownProcess;
+void DepthNet::ownProcessOn(const std::vector<int> &gpus) { g_ownProcess = gpus; }
+bool DepthNet::ownProcessFor(int gpu) { return std::find(g_ownProcess.begin(), g_ownProcess.end(), gpu) != g_ownProcess.end(); }
+long DepthNet::workerPid() const {
+#ifdef HAVE_ORT
+  return remote_ ? (long)static_cast<NetRemote *>(remote_)->pid : 0;
+#else
+  return 0;
+#endif
+}
+bool DepthNet::workerGone() const {
+#ifdef HAVE_ORT
+  return remote_ && static_cast<NetRemote *>(remote_)->gone.load();
+#else
+  return false;
+#endif
+}
+
+#ifdef HAVE_ORT
+extern char **environ;
+
+/* Starts the network's process for `path` on card `gpu` and waits until its session is open. True: the network is ready
+   there. False with `*started`: that process said why the network does not open (`err`), and no session of THIS process was
+   touched, so another network may still be tried. False without it: the process could not even be started */
+bool DepthNet::initRemote(const std::string &path, int gpu, const char *why, std::string *err, bool *started) {
+  *started = false;
+  int sv[2] = {-1, -1};
+  if (::socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) return false;
+  const int mem = ::memfd_create("spatialhub-net", MFD_CLOEXEC);
+  netproc::Header *h = mem >= 0 && ::ftruncate(mem, (off_t)netproc::kHeaderBytes) == 0
+                           ? (netproc::Header *)::mmap(nullptr, netproc::kHeaderBytes, PROT_READ | PROT_WRITE, MAP_SHARED, mem, 0)
+                           : (netproc::Header *)MAP_FAILED;
+  /* the child's ends, above every number the spawn's actions write: they become its 3 and 4 */
+  const int childCtl = ::fcntl(sv[1], F_DUPFD_CLOEXEC, 64), childMem = mem >= 0 ? ::fcntl(mem, F_DUPFD_CLOEXEC, 64) : -1;
+  auto letGo = [&] {
+    for (int fd : {sv[0], sv[1], mem, childCtl, childMem})
+      if (fd >= 0) ::close(fd);
+    if (h != MAP_FAILED) ::munmap(h, netproc::kHeaderBytes);
+  };
+  if (h == MAP_FAILED || childCtl < 0 || childMem < 0) {
+    letGo();
+    return false;
+  }
+  h->magic = netproc::kMagic, h->version = netproc::kVersion, h->state = netproc::kStarting;
+  std::string off;
+  for (int g : g_keptOff) off += (off.empty() ? "" : ",") + std::to_string(g);
+  const std::string gpuText = std::to_string(gpu);
+  std::vector<const char *> args = {"spatialhub", "net-worker", "--ctl", "3", "--mem", "4", "--model", path.c_str(), "--gpu", gpuText.c_str()};
+  if (!off.empty()) args.push_back("--keep-off"), args.push_back(off.c_str());
+  args.push_back(nullptr);
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
+  posix_spawn_file_actions_adddup2(&fa, childCtl, 3);
+  posix_spawn_file_actions_adddup2(&fa, childMem, 4);
+#if defined(__GLIBC__) && __GLIBC_PREREQ(2, 34)
+  posix_spawn_file_actions_addclosefrom_np(&fa, 5);   /* nothing else of the viewer's (its display, its devices) stays open there */
+#endif
+  /* and it starts with no signal blocked or ignored, whatever this thread has */
+  posix_spawnattr_t at;
+  posix_spawnattr_init(&at);
+  sigset_t none, all;
+  sigemptyset(&none), sigfillset(&all);
+  posix_spawnattr_setsigmask(&at, &none);
+  posix_spawnattr_setsigdefault(&at, &all);
+  posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+  pid_t pid = -1;
+  std::fflush(stdout), std::fflush(stderr);   /* the worker writes to the same log */
+  const int rc = ::posix_spawn(&pid, "/proc/self/exe", &fa, &at, const_cast<char *const *>(args.data()), environ);
+  posix_spawnattr_destroy(&at);
+  posix_spawn_file_actions_destroy(&fa);
+  ::close(sv[1]), sv[1] = -1;
+  ::close(childCtl), ::close(childMem);
+  if (rc != 0 || pid <= 0) {
+    std::printf("[conversor] the network's own process could not be started (%s)\n", std::strerror(rc));
+    ::close(sv[0]), ::close(mem), ::munmap(h, netproc::kHeaderBytes);
+    return false;
+  }
+  *started = true;
+  NetRemote *rm = new NetRemote;
+  rm->pid = pid, rm->ctl = sv[0], rm->h = h;
+  /* its session: as long as it takes (an AMD card compiles the network on opening it), while that process lives */
+  const auto t0 = std::chrono::steady_clock::now();
+  char said = 0;
+  std::string ended;
+  for (;;) {
+    pollfd p{rm->ctl, POLLIN, 0};
+    const int r = ::poll(&p, 1, 250);
+    if (r > 0) {
+      if (::recv(rm->ctl, &said, 1, 0) != 1) said = 0, ended = "it ended before its session was open";
+      break;
+    }
+    int st = 0;
+    if (::waitpid(pid, &st, WNOHANG) == pid) {
+      rm->pid = -1;
+      /* what it said on its way out, if it got to say it */
+      pollfd last{rm->ctl, POLLIN, 0};
+      if (::poll(&last, 1, 0) > 0 && ::recv(rm->ctl, &said, 1, 0) == 1) break;
+      ended = WIFSIGNALED(st) ? "it was ended by signal " + std::to_string(WTERMSIG(st)) + " while opening its session"
+                              : "it ended with status " + std::to_string(WEXITSTATUS(st)) + " before its session was open";
+      break;
+    }
+    if (std::chrono::steady_clock::now() - t0 > std::chrono::minutes(15)) {
+      ended = "its session was not open after 15 minutes";
+      break;
+    }
+  }
+  struct stat sb {};
+  if (said != netproc::kIsReady || ::fstat(mem, &sb) != 0 || !netproc::readyHeaderOk(*h, (uint64_t)sb.st_size)) {
+    std::string text = netproc::get(h->error, sizeof h->error);
+    if (text.empty()) text = !ended.empty() ? "the network's process: " + ended : "the network's process answered with a header that is not one";
+    if (err) *err = text;
+    ::close(mem);
+    delete rm;   /* lets go of the socket, takes the process away if it stays */
+    return false;
+  }
+  const uint64_t total = h->total;
+  void *whole = ::mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_SHARED, mem, 0);
+  ::close(mem);
+  if (whole == MAP_FAILED) {
+    if (err) *err = "the memory shared with the network's process could not be mapped";
+    delete rm;
+    return false;
+  }
+  ::munmap(h, netproc::kHeaderBytes);
+  rm->base = (uint8_t *)whole, rm->bytes = total, rm->h = (netproc::Header *)whole;
+  rm->window = rm->h->window;
+  if (rm->window) rm->frame.assign(rm->frameFloats(), 0.0f);
+  remote_ = rm;
+  if (rm->h->gpu >= 0) gpu_ = rm->h->gpu;   /* it may have moved by itself (no room on the card asked for) */
+  dev_ = netproc::get(rm->h->device, sizeof rm->h->device);
+  inW_ = rm->h->inW, inH_ = rm->h->inH;
+  ventana_ = rm->window, ventanaN_ = 0;
+  /* the file it opened: the one asked for, or the FP32 one it went to on the CPU. A path too long for the header was cut:
+     then the one asked for stands */
+  ruta_ = netproc::get(rm->h->model, sizeof rm->h->model);
+  if (ruta_.empty() || ruta_.size() + 1 >= sizeof rm->h->model) ruta_ = path;
+  ready_ = true;
+  std::printf("[conversor] the network runs in a process of its own (pid %ld): %s\n", (long)pid, why);
+  std::fflush(stdout);
+  return true;
+}
+
+/* the network's process itself (see depth.h) */
+int DepthNet::workerMain(int argc, char **argv) {
+  int ctl = -1, mem = -1, gpu = 0;
+  std::string model;
+  std::vector<int> off;
+  for (int i = 0; i + 1 < argc; i += 2) {
+    const std::string a = argv[i], v = argv[i + 1];
+    if (a == "--ctl") ctl = std::atoi(v.c_str());
+    else if (a == "--mem") mem = std::atoi(v.c_str());
+    else if (a == "--model") model = v;
+    else if (a == "--gpu") gpu = std::atoi(v.c_str());
+    else if (a == "--keep-off") {
+      for (size_t k = 0; k < v.size();) {
+        off.push_back(std::atoi(v.c_str() + k));
+        const size_t c = v.find(',', k);
+        if (c == std::string::npos) break;
+        k = c + 1;
+      }
+    }
+  }
+  struct stat sb {};
+  if (ctl < 0 || mem < 0 || model.empty() || ::fstat(mem, &sb) != 0 || (uint64_t)sb.st_size < netproc::kHeaderBytes) {
+    std::fprintf(stderr, "net-worker is started by the viewer, with the network it is to run\n");
+    return 2;
+  }
+  ::signal(SIGPIPE, SIG_IGN);
+  ::prctl(PR_SET_NAME, "spatialhub-net");
+  g_netWorker = true;
+  keepOff(off);
+  netproc::Header *h = (netproc::Header *)::mmap(nullptr, netproc::kHeaderBytes, PROT_READ | PROT_WRITE, MAP_SHARED, mem, 0);
+  if (h == MAP_FAILED || h->magic != netproc::kMagic || h->version != netproc::kVersion) return 2;
+  auto say = [&](char what) { return ::send(ctl, &what, 1, MSG_NOSIGNAL) == 1; };
+  auto noSession = [&](const std::string &why) {
+    netproc::put(h->error, sizeof h->error, why);
+    h->state = netproc::kFailed;
+    std::fflush(stdout), std::fflush(stderr);
+    say(netproc::kNoSession);
+    return 1;
+  };
+  DepthNet net;
+  net.setFollowNoNetworkEnv(false);   /* the viewer asked for a network: its performance mode never comes here */
+  std::string err;
+  if (!net.init(model, &err, gpu)) return noSession(err.empty() ? "the network did not open" : err);
+  OrtImpl *im = (OrtImpl *)net.impl_;
+  const int inW = net.inW_, inH = net.inH_, window = im ? im->ventana : 0;
+  if (!im || !netproc::plausible(inW, inH, window)) return noSession("the network opened with an input this build does not carry between processes");
+  const uint64_t total = netproc::totalBytes(inW, inH, window);
+  uint8_t *base = ::ftruncate(mem, (off_t)total) == 0 ? (uint8_t *)::mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_SHARED, mem, 0) : (uint8_t *)MAP_FAILED;
+  if (base == MAP_FAILED) return noSession("no memory to share the frames with the viewer");
+  ::munmap(h, netproc::kHeaderBytes);
+  h = (netproc::Header *)base;
+  h->gpu = net.dev_ == "CPU" ? -1 : net.gpu_;
+  h->inW = inW, h->inH = inH, h->window = window;
+  h->inFloats = netproc::inputFloats(inW, inH, window), h->outCapacity = netproc::outputCapacity(inW, inH, window), h->total = total;
+  netproc::put(h->device, sizeof h->device, net.dev_);
+  netproc::put(h->model, sizeof h->model, net.ruta_);
+  h->error[0] = 0;
+  std::vector<float>().swap(im->in), std::vector<float>().swap(im->hist);   /* the input lives in the shared memory from here on */
+  float *input = (float *)(base + netproc::inputOffset());
+  float *output = (float *)(base + netproc::outputOffset(inW, inH, window));
+  std::vector<int64_t> shape{1, 3, inH, inW};
+  if (window) shape = {1, window, 3, inH, inW};
+  Ort::MemoryInfo cpu = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+  const char *inN = im->inN.c_str(), *outN = im->outN.c_str();
+  h->state = netproc::kReady;
+  std::fflush(stdout), std::fflush(stderr);
+  if (!say(netproc::kIsReady)) return 0;   /* the viewer is gone already */
+  for (;;) {
+    char what = 0;
+    const ssize_t r = ::recv(ctl, &what, 1, 0);
+    if (r < 0 && errno == EINTR) continue;
+    if (r != 1) break;   /* the viewer let go, or is gone */
+    if (what != netproc::kGo) continue;
+    char answer = netproc::kDone;
+    try {
+      Ort::Value tin = Ort::Value::CreateTensor<float>(cpu, input, (size_t)h->inFloats, shape.data(), shape.size());
+      std::vector<Ort::Value> outs = im->ses->Run(Ort::RunOptions{nullptr}, &inN, &tin, 1, &outN, 1);
+      auto info = outs[0].GetTensorTypeAndShapeInfo();
+      const size_t n = info.GetElementCount();
+      const std::vector<int64_t> shp = info.GetShape();
+      if (n == 0 || n > h->outCapacity || shp.size() > 8) throw std::runtime_error("the network answered " + std::to_string(n) + " values: more than fit");
+      std::memcpy(output, outs[0].GetTensorData<float>(), n * sizeof(float));
+      h->outFloats = n, h->outDims = (int32_t)shp.size();
+      for (size_t i = 0; i < shp.size(); i++) h->outShape[i] = shp[i];
+    } catch (const std::exception &e) {
+      netproc::put(h->error, sizeof h->error, std::string("el modelo fallo: ") + resumenOrt(e.what()));
+      answer = netproc::kError;
+    }
+    if (!say(answer)) break;
+  }
+  return 0;
+}
+#else
+int DepthNet::workerMain(int, char **) {
+  std::fprintf(stderr, "this build has no ONNX Runtime: there is no network to run\n");
+  return 2;
+}
+#endif
+
 bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
   if (quemada_ && !imageOnly_) {
     if (err)
@@ -601,6 +926,33 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
     return false;
   }
 #ifdef HAVE_ORT
+  /* (3.2.40) On a card where a network must not share this process (net_process.h), it opens in a process of its own: asked
+     before anything of CUDA's or cuDNN's is loaded here. `ownTried`: that was done, and what follows is the old way */
+  bool ownTried = false;
+  auto inOwnProcess = [&](int card, bool *answered) {
+    *answered = false;
+    const netproc::Decision np = netproc::decide(std::getenv("SPATIALHUB_NET_PROCESS"), card >= 0, ownProcessFor(card), g_netRefused, g_netWorker);
+    if (!np.own || ownTried) return false;
+    ownTried = true;
+    bool started = false;
+    if (initRemote(path, card, netproc::text(np.why), err, &started)) return *answered = true;
+    if (started) {   /* that process said no: nothing of this one was touched, another network may still open */
+      g_netRefused = true;
+      dev_ = "nada";
+      *answered = true;
+      return false;
+    }
+    std::printf("[conversor] the network opens in the viewer's own process, as before\n");
+    std::fflush(stdout);
+    return false;
+  };
+  {
+    int asked = gpu_;
+    if (const char *g = entornoOdyssey("ODYSSEYVK_GPU")) asked = std::atoi(g);
+    bool answered = false;
+    const bool open = inOwnProcess(asked, &answered);
+    if (answered) return open;
+  }
   /* ONNX Runtime's CUDA plugin does not find cuDNN's symbols by itself: they have to be loaded in the global scope before
      opening it (tested with onnxruntime 1.29 + cudnn 9.28). */
   for (const char *lib : {"libcudnn.so.9", "libcudnn_cnn.so.9", "libcudnn_adv.so.9", "libcudnn_graph.so.9"})
@@ -715,6 +1067,11 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
     return true;
   };
   if (sinGpu && sinSamsungEnCpu()) return false;
+  if (!sinGpu) {   /* (3.2.40) the card it moved to by itself may be one it must not share this process on */
+    bool answered = false;
+    const bool open = inOwnProcess(gpu_, &answered);
+    if (answered) return open;
+  }
   OrtImpl *im = new OrtImpl();
   im->so.SetIntraOpNumThreads(4);
   im->so.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
@@ -874,7 +1231,9 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
        viewer died without time to give the panel back and the monitor was left with the 3D grid over the desktop. Without a
        retry the video looks normal, without relief, and the panel is given back properly. */
     if (donde != "CPU") quemada_ = true;   /* with CUDA damaged, another session in this process blows up (with AMD, just in case) */
-    if (err)
+    if (err && g_netWorker)   /* (3.2.40) in a process of its own nothing of the viewer's is damaged: it may try another */
+      *err = "the network did not open on " + (donde == "CPU" ? std::string("the CPU") : "card " + std::to_string(gpu_)) + ", in a process of its own: " + fallo;
+    else if (err)
       *err = (donde == "CPU")
                  ? "el modelo no abrio en la CPU: " + fallo
                  : ("el modelo no abrio en la grafica " + std::to_string(gpu_) + " (" + fallo +
@@ -913,6 +1272,7 @@ void DepthNet::cierra() {
   invalidateGameAlignment();
 #ifdef HAVE_ORT
   if (impl_) { delete static_cast<OrtImpl *>(impl_); impl_ = nullptr; }
+  if (remote_) { delete static_cast<NetRemote *>(remote_); remote_ = nullptr; }   /* (3.2.40) its process ends with it */
 #endif
   ready_ = false;
 }
@@ -1305,6 +1665,13 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
 #ifdef HAVE_ORT
   if (!ready_ || !rgba || w < 2 || h < 2) return false;
   OrtImpl *im = (OrtImpl *)impl_;
+  /* (3.2.40) with the network in a process of its own the frame is written straight into the memory shared with it */
+  NetRemote *rm = (NetRemote *)remote_;
+  float *const netIn = rm ? rm->current() : im ? im->in.data() : nullptr;
+  const size_t netInCount = rm ? rm->frameFloats() : im ? im->in.size() : 0;
+  const int netWindow = rm ? rm->window : im ? im->ventana : 0;
+  float *const netHist = rm ? rm->input() : im ? im->hist.data() : nullptr;
+  if (!sinRed_ && !netIn) return false;
   /* The filter's passes go in four threads: at 518 x 518 it goes down from 4.0 ms to 1.7 ms and no more is needed (with the
      machine's thirty-two threads the cost of splitting eats the gain). It can be changed with OMP_NUM_THREADS without
      rebuilding. */
@@ -1318,7 +1685,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   const auto t0 = std::chrono::steady_clock::now();
   const size_t plane = (size_t)sz_ * (size_t)sz_;
   const size_t planeIn = (size_t)inW_ * (size_t)inH_;
-  float *input = sinRed_ ? imageInput_.data() : im->in.data();
+  float *input = sinRed_ ? imageInput_.data() : netIn;
   sampleBilinearWH(rgba, w, h, input, inW_, inH_);
   /* guide to clean the map afterwards: the picture's luminance, taken before normalising it for the network (it is the one
      that says where the objects' edges are). It goes at the MAP's size: if the network sees the frame at another measure
@@ -1524,50 +1891,59 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   static const float mean[3] = {0.485f, 0.456f, 0.406f}, sd[3] = {0.229f, 0.224f, 0.225f};
   for (int c = 0; c < 3; c++) {
     const float m = mean[c], s = sd[c];
-    float *p = im->in.data() + (size_t)c * planeIn;
+    float *p = netIn + (size_t)c * planeIn;
     for (size_t i = 0; i < planeIn; i++) p[i] = (p[i] - m) / s;
   }
   std::vector<int64_t> shape{1, 3, inH_, inW_};
-  float *datosIn = im->in.data();
-  size_t cuentaIn = im->in.size();
+  float *datosIn = netIn;
+  size_t cuentaIn = netInCount;
   /* (v1.16) the video network: the current frame goes at the end of the window and the others move one place. Just opened
      (or after a shot change) the window is filled with the current one, like a still video */
-  if (im->ventana) {
-    const size_t fr = im->in.size();
+  if (netWindow) {
+    const size_t fr = netInCount;
     if (ventanaN_ <= 0) {
-      for (int k = 0; k < im->ventana; k++) std::copy(im->in.begin(), im->in.end(), im->hist.begin() + (long)k * (long)fr);
+      for (int k = 0; k < netWindow; k++) std::copy(netIn, netIn + fr, netHist + (size_t)k * fr);
     } else {
-      std::memmove(im->hist.data(), im->hist.data() + fr, (size_t)(im->ventana - 1) * fr * sizeof(float));
-      std::copy(im->in.begin(), im->in.end(), im->hist.begin() + (long)(im->ventana - 1) * (long)fr);
+      std::memmove(netHist, netHist + fr, (size_t)(netWindow - 1) * fr * sizeof(float));
+      std::copy(netIn, netIn + fr, netHist + (size_t)(netWindow - 1) * fr);
     }
-    ventanaN_ = std::min(im->ventana, ventanaN_ + 1);
-    shape = {1, im->ventana, 3, inH_, inW_};
-    datosIn = im->hist.data(), cuentaIn = im->hist.size();
+    ventanaN_ = std::min(netWindow, ventanaN_ + 1);
+    shape = {1, netWindow, 3, inH_, inW_};
+    datosIn = netHist, cuentaIn = (size_t)netWindow * fr;
   }
-  Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-  Ort::Value tin = Ort::Value::CreateTensor<float>(mem, datosIn, cuentaIn, shape.data(), shape.size());
-  const char *inN = im->inN.c_str(), *outN = im->outN.c_str();
-  try {
-    outs = im->ses->Run(Ort::RunOptions{nullptr}, &inN, &tin, 1, &outN, 1);
-  } catch (const std::exception &e) {
-    if (err) *err = std::string("el modelo fallo: ") + resumenOrt(e.what());
-    return false;
+  std::vector<int64_t> shp;   /* the answer's shape */
+  if (rm) {
+    /* (3.2.40) the worker runs it on the memory the frame was just written to: 20 s is a session that hangs, not a slow map */
+    if (!rm->run(20000, err)) return false;
+    d = rm->output();
+    n = (size_t)rm->h->outFloats;
+    shp.assign(rm->h->outShape, rm->h->outShape + rm->h->outDims);
+  } else {
+    Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+    Ort::Value tin = Ort::Value::CreateTensor<float>(mem, datosIn, cuentaIn, shape.data(), shape.size());
+    const char *inN = im->inN.c_str(), *outN = im->outN.c_str();
+    try {
+      outs = im->ses->Run(Ort::RunOptions{nullptr}, &inN, &tin, 1, &outN, 1);
+    } catch (const std::exception &e) {
+      if (err) *err = std::string("el modelo fallo: ") + resumenOrt(e.what());
+      return false;
+    }
+    d = outs[0].GetTensorData<float>();
+    auto info = outs[0].GetTensorTypeAndShapeInfo();
+    n = info.GetElementCount();
+    shp = info.GetShape();
   }
   tRed1 = std::chrono::steady_clock::now();
-  d = outs[0].GetTensorData<float>();
-  auto info = outs[0].GetTensorTypeAndShapeInfo();
-  n = info.GetElementCount();
   if (!n) return false;
   /* (v1.16) the video network answers one map per frame of the window: the last one is valid, the current frame's */
-  if (im->ventana && n % (size_t)im->ventana == 0) {
-    const size_t porMapa = n / (size_t)im->ventana;
-    d += (size_t)(im->ventana - 1) * porMapa;
+  if (netWindow && n % (size_t)netWindow == 0) {
+    const size_t porMapa = n / (size_t)netWindow;
+    d += (size_t)(netWindow - 1) * porMapa;
     n = porMapa;
   }
   /* the network answers at its size: if it is not the map's (experimental branch), it is resampled here and everything
      below (cut, scale, filters, planes) works with the sz_ square map */
   {
-    auto shp = info.GetShape();
     int ow = 0, oh = 0;
     if (shp.size() >= 2) {
       ow = (int)shp[shp.size() - 1];
