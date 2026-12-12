@@ -15,6 +15,7 @@
        4. weft_median   3x3 median of each level's flow
        5. weft_fill     where the two directions do not answer each other (what one frame hides), the flow of the answered
                         texels of the same surface, around it and on the level before
+                        (3.2.22: with a depth map of each real frame, passes 3, 5 and 6 tell one surface from another by it)
        5c. weft_region  (3.2.16, after each level but the finest) what each part of the picture does as a whole, for the
                         next level's pass 3 to settle what the picture alone cannot
      once per generated frame, for its moment t
@@ -29,8 +30,9 @@
 
    Optional, for a caller that has a depth map of each real frame (the viewer's network, or the game's own depth): `depth`
    in init. Then «the same surface» of pass 5 is told by depth instead of luminance, and each generated frame also gets
-   its depth map, the two real ones read through the same offsets as the picture (depthOutput).
-   (2.6.17) The viewer does NOT use that yet, on purpose: FgVideo gives Weft no depth maps and takes none back, so a generated
+   its depth map, the two real ones read through the same offsets as the picture (depthOutput). (3.2.22) And passes 3 and
+   6 go by it too, and the viewer gives it the game's own depth: see 3.2.22 below.
+   (2.6.17) The viewer did NOT use that, on purpose (until 3.2.22, and still not the generated frame's own map): FgVideo gives Weft no depth maps and takes none back, so a generated
    frame is drawn with the depth map the weave holds, the last real frame's (the network's, the game's buffer or performance
    mode's estimator alike). MEASURED in weft_test synth (WEFT_DEPTH=1): the generated frame's own map is 30.0 dB against the
    true one, where the nearest real frame's is 25.65. Wiring it is not a small step: FgVideo has no depth input (it would
@@ -183,6 +185,77 @@
    6 times a second by the network and up to 170 ms old, scaled anew for each map, with the HUD on the screen's plane, and
    none at all with 3D off. Only the game's own buffer comes once per game frame (capa/protocolo.h, and each field of
    game_motion.h already carries its depthSeq, which nothing reads). That is a job of its own, not this one.
+   (3.2.22) THE GAME'S OWN DEPTH OF EACH REAL FRAME, which is that job. What reaches Weft is not the viewer's map but the
+   game's depth buffer itself, read once per real frame from the layer's shared memory and paired with its picture by the
+   number each field of vectors carries (game_depth_reader.h; FgVideo::gameDepth): 480 x 270 points of it, as nearness.
+   While BOTH frames of a pair have their map (useDepth):
+     - pass 3 adds to what each vector costs how far the depth where it takes the texel is from the texel's own (half of
+       what the same difference of luminance costs). Along an outline, over a flat surface or a dark one, where the
+       picture cannot tell the street from the walker in front of it, their depths do. Standing still is still judged by
+       the picture alone (a HUD is not in the game's depth);
+     - pass 3 again, with the game's vector too: where that vector lands on a surface that is NEARER in the other frame,
+       the texel is hidden behind it there. Nothing in the picture can be matched to it, and the game still knows where
+       it went: its vector is taken as it is, and pass 5 leaves it. This is what mends the outline. MEASURED, the flow
+       across the band a turn uncovers next to the walker, where the street does 24 texels: -8 to 16 with the picture
+       alone, 8 to 16 with the vectors, a ramp from -8 to 20 with the depth alone, and 24 all the way with both;
+     - pass 5 fills what is hidden from the candidates of its own depth, and «the slower surface fills» (2.7.15) is kept
+       only between candidates of one depth of which one stands still, which is the HUD (weft_fill.comp);
+     - pass 6: of two sources at different depths, the nearer one, when it is seen in both frames, hides the other (a
+       thin thing passing over what is behind it).
+   Without a map for one of the two frames every pass does exactly what it did (pass 3 is then its own pipeline, with none
+   of this in it: as a push constant it cost 8 % of the analysis with nothing to read).
+   MEASURED (RTX 5080; weft_test edges, the street x6 at 1920x1080, which now has steps of depth between its buildings;
+   the band is the 24 px around what moves in front, the false edges per thousand of its pixels):
+                                              frame      band       off > 40   false edges   (at 3840x2160)
+       Weft                                   27.19 dB   19.68 dB   3.46 %     3.01          1.62
+       with the game's vectors                27.96      19.98      3.16       2.88          1.57
+       with the depth                         27.74      20.02      3.16       2.74          1.49
+       with both                              28.67      20.73      2.41       2.35          1.27
+       both, the map as a game's comes (*)    28.70      20.76      2.36       2.36          1.38
+       both, the map a frame late             28.25      20.32      2.52       2.74          1.49
+   (*) a quarter of the frame's size, one sample of each block, in another scale than the map before it (0.88 of it and
+   0.04 more). How bad a map still helps, without the vectors: at a half, a quarter and an eighth of the frame's size
+   2.77, 2.77 and 2.77 false edges (2.74 whole); one sample of each block 2.71; a frame late 2.80; in another scale 2.71.
+   So its size and its scale hardly matter and its age does, which is why the reader gives the frame's own map or the
+   one a frame late and nothing older.
+   Through FgVideo as the viewer drives it (weft_test depthviewer: x2, a turn of 2.5 % of the width, the vectors first):
+   31.15 to 32.12 dB, the band 22.25 to 23.47 dB, 2.68 to 1.74 % off, false edges 2.37 to 1.88 (1.37 to 1.11 at
+   3840x2160); with the map a frame late 31.63 dB, 22.79 dB, 1.93 % and 2.21. weft_test motion (the turn with motion blur,
+   the map without the HUD in it, a quarter of the size): with the vectors 38.13 to 39.71 dB, without them 35.65 to 37.09,
+   the strips a turn brings in 1.6 and 3.5 dB better at the two fastest turns. weft_test synth with its maps, 33.94 to 35.60 dB.
+   WHAT IT COSTS:
+     - the still HUD, again: over the five turns of weft_test motion 39.00 to 37.98 dB with the flow alone and 36.11 to
+       35.28 with the vectors (38.42 to 37.35 and 36.06 to 35.33 at 3840x2160). Under the HUD the game's map holds the scene
+       behind it, moving, and the HUD's own outline has the depth of that scene: the depth cannot tell the two apart, and
+       what it does for the scene's outlines it does there too. weft_test motion fails if it takes more than 1.5 dB;
+     - on the card, at 3840x2160: the analysis of a real frame with the vectors 0.82 to 0.91 ms, a batch of seven 1.66 to
+       1.70 ms; without maps 0.74 ms as in 3.2.16. On the processor, the reader's 0.5 ms per real frame for a 2560x1440
+       depth (weft_test depthreader) and a 130 KB upload.
+   TRIED and left out (the street, false edges):
+     - pass 6's nearer source winning whenever it is found, not only when both frames see it: 2.84 to 3.66. The nearer
+       «source» of a texel the turn uncovers is the outline itself, stretched over the band by the flow read between two
+       texels; and dropping such a source instead (nearer, seen in one frame only) gave 0.1 dB in the band, more false
+       edges (2.27 to 2.35) and less HUD;
+     - pass 5 by depth alone, with no second round at all: 0.1 fewer false edges (2.35 against 2.46, on the scene before
+       it had steps of depth), and the still HUD 35.3 dB, 32.8 with the vectors;
+     - a map that is a frame late, carried to its frame along the game's vectors (each texel read where the game says
+       it was): 27.61 dB against 28.25 as it is, since the band a turn uncovers then reads the depth of what hid it; the
+       farther of the two readings 28.33. Not worth a pass;
+     - the HUD's mask, which the layer has for some games (capa/protocolo.h), stamped on the map as the nearest thing:
+       the still HUD 41.2 dB with the flow alone but 35.7 with the vectors (35.3 without the mask), and a game that gives
+       its depth gives its vectors. Not read, for 0.4 dB;
+     - half and twice the depth's share of pass 3's cost: no better (2.78 and 2.94 against 2.66 without the vectors, on
+       the scene before it had steps of depth).
+   NOT DONE: filling to the refresh (a waiting frame's map would have to wait with it, and the vectors are not used there
+   either) and the two offload paths (weft_remote.h, weft_compose.h: no map crosses, and with the analysis on another
+   card none is used on this one, so that the picture does not depend on which card answered): all three go on exactly
+   as in 3.2.16. For the offload it would take the map, 130 KB, next to the megabyte of luminance that already crosses,
+   and the half that runs there (analysisOnly) taking a guide without frames.
+   NOT VERIFIED, for want of a live game: that the depth a real frame is paired with is its own (the pairing is the
+   layer's numbers, tested against a region made by weft_test depthreader, not against a game); how late the most used
+   buffer really comes in each game; that the square root of the nearness spreads a real scene as the drawn one's is
+   spread (the steps that tell two surfaces apart, 0.03 to 0.10 of the range, were set on the drawn scene); that the game's
+   depth covers the same rectangle as the captured picture; and the look of it all in Cyberpunk.
    The class owns no queue and submits nothing: it records into the caller's command buffer. The two real frames live in two
    images of the caller (`init` takes their views, sampled in GENERAL), written in turn; the generated ones come out in images
    of its own, in GENERAL, for the caller to copy. That is all a backend needs to share with it, on any system. */
@@ -205,10 +278,12 @@ public:
        takes no views and no count for it */
     bool analysisOnly = false;
   };
-  /* the caller's depth maps of the two real frames (their first channel; any size), written in turn like the frames */
+  /* the caller's depth maps of the two real frames (their first channel, 1 = near; any size), written in turn like the
+     frames. `outputs`: each generated frame gets its depth map too (depthOutput) */
   struct Depth {
     VkImageView views[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
     int w = 0, h = 0;
+    bool outputs = true;
   };
 
   Weft() = default;
@@ -266,6 +341,11 @@ public:
   static constexpr int kPriorW = 480, kPriorH = 272;
   void usePrior(bool on) { priorOn_ = on && prior_.image != VK_NULL_HANDLE; }
   bool priorOn() const { return priorOn_; }
+  /* (3.2.22) with depth maps (init's `depth`): whether the frame the next recordLuma takes has its map written. A real
+     frame can come without one (the game's depth is not copied on every frame, weft.h); the passes go by depth only while
+     BOTH frames of the pair have theirs, and by the picture alone, as without maps, while one does not */
+  void useDepth(bool on, int32_t pid = 0) { depthOn_ = on, depthPid_ = pid; }
+  bool depthInUse() const { return guideHas_[0] && guideHas_[1] && guidePid_[0] == guidePid_[1]; }
   /* (3.1.4) a coarse level's flow (as flowImage, at that level's size), for a cheap read-back: -1 when it has none */
   int coarseLevel() const;
   VkImage levelFlow(int l) const { return l >= 0 && (size_t)l < flow_.size() ? flow_[(size_t)l].image : VK_NULL_HANDLE; }
@@ -305,7 +385,8 @@ private:
     float f[4];
     float g[4];   /* pass 3: x the game's prior on (3.1.4) · y `regions` is written (3.2.16) */
   };
-  enum Pass { kLuma, kDown, kSearch, kMedian, kFill, kProject, kCompose, kScene, kRegion, kPasses };
+  /* kSearchDepth: (3.2.22) pass 3 again, with its depth-map constant set */
+  enum Pass { kLuma, kDown, kSearch, kMedian, kFill, kProject, kCompose, kScene, kRegion, kSearchDepth, kPasses };
 
   bool makeTexture(Texture &t, VkFormat format, int w, int h, VkImageUsageFlags extra, std::string *err);
   VkDescriptorSet makeSet(const std::vector<VkImageView> &sampled, const std::vector<VkImageView> &stored,
@@ -334,6 +415,9 @@ private:
   Texture regions_;   /* (3.2.16) kRegions x 2 kRegions: what each part of the picture does (pass 5c, weft_region) */
   bool priorOn_ = false;
   bool edgeSources_ = true;
+  bool depthOn_ = true;                     /* (3.2.22) useDepth */
+  bool guideHas_[2] = {false, false};       /* each frame's depth pyramid was made from a map of its own */
+  int32_t depthPid_ = 0, guidePid_[2] = {}; /* the two originals must come from the same producer */
   std::vector<Texture> outputs_, depthOutputs_;
   VkImage flowLast_ = VK_NULL_HANDLE;
   VkSampler sampler_ = VK_NULL_HANDLE;
@@ -344,7 +428,7 @@ private:
   VkPipeline pipelines_[kPasses] = {};
   /* the descriptor sets, by which of the two frames is the newest */
   VkDescriptorSet lumaSet_[2] = {}, guideLumaSet_[2] = {};
-  std::vector<VkDescriptorSet> downSet_[2], guideDownSet_[2], searchSet_[2], polishSet_[2], fillSet_[2], medianSet_, regionSet_;
+  std::vector<VkDescriptorSet> downSet_[2], guideDownSet_[2], searchSet_[2], polishSet_[2], fillSet_[2], fillPlainSet_[2], medianSet_, regionSet_;
   VkDescriptorSet projectSet_[2] = {}, sceneSet_[2] = {};
   std::vector<VkDescriptorSet> composeSet_[2], depthComposeSet_[2];
 };

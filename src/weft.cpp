@@ -16,11 +16,16 @@
 
 namespace {
 /* bindings 0 to 3 sampled, 4 and 5 storage images (4 written; 5, where a pass has one, read: pass 3's `regions`), 6 and 7
-   sampled again (the pass that needs more than four to read) */
+   sampled again (the pass that needs more than four to read; (3.2.22) in passes 3 and 6, the two frames' depth) */
 /* (3.0.22) where pass 5b calls the two real frames two scenes (weft_scene.comp) */
 constexpr float kSceneAgreeLow = 0.62f, kSceneAgreeHigh = 0.68f, kSceneRestLow = 0.09f, kSceneRestHigh = 0.13f;
 /* (3.2.16) a window of pass 5c is followed when this share of it agrees (weft_region.comp) */
 constexpr float kRegionAgree = 0.7f;
+/* (3.2.22) with depth maps (1 = near, over the whole range). What a whole step of depth between a texel and where a vector
+   takes it adds to pass 3's cost (a luminance difference of the same size adds 1); how far apart in depth two sources of
+   pass 6 are two surfaces (none below the first, surely above the second); and the second one is also how much nearer
+   the surface under the game's vector has to be for the texel to be hidden behind it (passes 3 and 5) */
+constexpr float kDepthCost = 0.5f, kDepthApartLow = 0.03f, kDepthApartHigh = 0.10f;
 constexpr uint32_t kSampledBindings = 4, kStoredBindings = 2, kMoreBindings = 2, kBindings = 8;
 
 uint32_t memoryType(VkPhysicalDevice phys, uint32_t bits, VkMemoryPropertyFlags wanted) {
@@ -143,8 +148,15 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
     unsigned size;
   } sources[kPasses] = {{weftLumaCompSpv, weftLumaCompSpv_len},     {weftDownCompSpv, weftDownCompSpv_len}, {weftSearchCompSpv, weftSearchCompSpv_len},
                         {weftMedianCompSpv, weftMedianCompSpv_len}, {weftFillCompSpv, weftFillCompSpv_len}, {weftProjectCompSpv, weftProjectCompSpv_len},
-                        {weftComposeCompSpv, weftComposeCompSpv_len}, {weftSceneCompSpv, weftSceneCompSpv_len}, {weftRegionCompSpv, weftRegionCompSpv_len}};
+                        {weftComposeCompSpv, weftComposeCompSpv_len}, {weftSceneCompSpv, weftSceneCompSpv_len}, {weftRegionCompSpv, weftRegionCompSpv_len},
+                        {weftSearchCompSpv, weftSearchCompSpv_len}};
+  /* (3.2.22) pass 3 a second time, for the pairs whose two frames came with their depth map: the same shader with its
+     constant set (weft_search.comp, kDepthMaps), made only when there are maps to come */
+  const int32_t withDepth = 1;
+  const VkSpecializationMapEntry depthEntry{0, 0, sizeof withDepth};
+  const VkSpecializationInfo depthConstant{1, &depthEntry, sizeof withDepth, &withDepth};
   for (int i = 0; i < kPasses; i++) {
+    if (i == kSearchDepth && !guided) continue;
     std::vector<uint32_t> words((sources[i].size + 3) / 4);
     std::memcpy(words.data(), sources[i].code, sources[i].size);
     VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
@@ -153,6 +165,7 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
     VkComputePipelineCreateInfo pi{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     pi.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
     pi.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT, pi.stage.module = modules_[i], pi.stage.pName = "main";
+    if (i == kSearchDepth) pi.stage.pSpecializationInfo = &depthConstant;
     pi.layout = pipelineLayout_;
     if (vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pi, nullptr, &pipelines_[i]) != VK_SUCCESS)
       return broken("Weft: compute pipeline");
@@ -191,7 +204,7 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
                 !makeTexture(scene_, VK_FORMAT_R16G16B16A16_SFLOAT, 1, 1, 0, err) ||
                 !makeTexture(prior_, VK_FORMAT_R16G16B16A16_SFLOAT, kPriorW, kPriorH, VK_IMAGE_USAGE_TRANSFER_DST_BIT, err)))
     return broken("");
-  outputs_.resize(outputs), depthOutputs_.resize(guided ? outputs : 0);
+  outputs_.resize(outputs), depthOutputs_.resize(guided && depth->outputs ? outputs : 0);
   for (Texture &o : outputs_)
     if (!makeTexture(o, VK_FORMAT_R8G8B8A8_UNORM, w, h, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, err)) return broken("");
   for (Texture &o : depthOutputs_)
@@ -214,7 +227,7 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
     if (guided) allSets = (guideLumaSet_[k] = makeSet({depth->views[k]}, {guide_[k][0].view})) && allSets;
     downSet_[k].assign((size_t)count, VK_NULL_HANDLE), guideDownSet_[k].assign((size_t)count, VK_NULL_HANDLE);
     searchSet_[k].assign((size_t)count, VK_NULL_HANDLE), polishSet_[k].assign((size_t)count, VK_NULL_HANDLE);
-    fillSet_[k].assign((size_t)count, VK_NULL_HANDLE);
+    fillSet_[k].assign((size_t)count, VK_NULL_HANDLE), fillPlainSet_[k].assign((size_t)count, VK_NULL_HANDLE);
     for (int l = 1; l < count; l++) {
       allSets = (downSet_[k][(size_t)l] = makeSet({newer[(size_t)l - 1].view}, {newer[(size_t)l].view})) && allSets;
       if (guided) allSets = (guideDownSet_[k][(size_t)l] = makeSet({guide_[k][(size_t)l - 1].view}, {guide_[k][(size_t)l].view})) && allSets;
@@ -227,21 +240,29 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
       /* (3.2.16) binding 5, read and not written: what each part of the picture does (pass 5c, from the level before),
          which the coarsest level's own passes are told not to read (aroundKnown) */
       const VkImageView regions = regions_.view;
-      searchSet_[k][(size_t)l] = makeSet({older[(size_t)l].view, newer[(size_t)l].view, flow_[up].view, prior}, {rough_[(size_t)l].view, regions});
-      polishSet_[k][(size_t)l] = makeSet({older[(size_t)l].view, newer[(size_t)l].view, flow_[(size_t)l].view, prior}, {rough_[(size_t)l].view, regions});
-      fillSet_[k][(size_t)l] = makeSet({median_[(size_t)l].view, guideOlder[(size_t)l].view, guideNewer[(size_t)l].view,
-                                        l + 1 < count ? flow_[up].view : rough_[(size_t)l].view},
+      /* (3.2.22) bindings 6 and 7 of passes 3 and 6: each frame's depth at the level (the luminance fills them where there
+         is none: they are read only when told to) */
+      const std::vector<VkImageView> depths = {guideOlder[(size_t)l].view, guideNewer[(size_t)l].view};
+      searchSet_[k][(size_t)l] = makeSet({older[(size_t)l].view, newer[(size_t)l].view, flow_[up].view, prior}, {rough_[(size_t)l].view, regions}, depths);
+      polishSet_[k][(size_t)l] = makeSet({older[(size_t)l].view, newer[(size_t)l].view, flow_[(size_t)l].view, prior}, {rough_[(size_t)l].view, regions}, depths);
+      const VkImageView above = l + 1 < count ? flow_[up].view : rough_[(size_t)l].view;
+      fillSet_[k][(size_t)l] = makeSet({median_[(size_t)l].view, guideOlder[(size_t)l].view, guideNewer[(size_t)l].view, above},
                                        {flow_[(size_t)l].view}, {guideOlder[up].view, guideNewer[up].view});
-      allSets = allSets && searchSet_[k][(size_t)l] && polishSet_[k][(size_t)l] && fillSet_[k][(size_t)l];
+      /* (3.2.22) and pass 5 by the picture, for a pair with a frame that came without its map */
+      fillPlainSet_[k][(size_t)l] = !guided ? fillSet_[k][(size_t)l]
+                                            : makeSet({median_[(size_t)l].view, older[(size_t)l].view, newer[(size_t)l].view, above},
+                                                      {flow_[(size_t)l].view}, {older[up].view, newer[up].view});
+      allSets = allSets && searchSet_[k][(size_t)l] && polishSet_[k][(size_t)l] && fillSet_[k][(size_t)l] && fillPlainSet_[k][(size_t)l];
     }
     if (!whole) continue;
-    projectSet_[k] = makeSet({flow_[(size_t)last].view, older[(size_t)last].view, newer[(size_t)last].view, scene_.view}, {offsets_.view, weights_.view});
+    projectSet_[k] = makeSet({flow_[(size_t)last].view, older[(size_t)last].view, newer[(size_t)last].view, scene_.view}, {offsets_.view, weights_.view},
+                             {guideOlder[(size_t)last].view, guideNewer[(size_t)last].view});
     sceneSet_[k] = makeSet({flow_[(size_t)last].view, older[(size_t)last].view, newer[(size_t)last].view}, {scene_.view});
     allSets = allSets && projectSet_[k] && sceneSet_[k];
-    composeSet_[k].resize(outputs), depthComposeSet_[k].resize(guided ? outputs : 0);
+    composeSet_[k].resize(outputs), depthComposeSet_[k].resize(depthOutputs_.size());
     for (uint32_t i = 0; i < outputs; i++) {
       allSets = (composeSet_[k][i] = makeSet({frames[1 - k], frames[k], offsets_.view, weights_.view}, {outputs_[i].view})) && allSets;
-      if (guided)
+      if (i < depthOutputs_.size())
         allSets = (depthComposeSet_[k][i] = makeSet({depth->views[1 - k], depth->views[k], offsets_.view, weights_.view}, {depthOutputs_[i].view})) && allSets;
     }
   }
@@ -283,8 +304,10 @@ void Weft::destroy() {
   all_.clear(), sizes_.clear(), rough_.clear(), median_.clear(), flow_.clear(), outputs_.clear(), depthOutputs_.clear(), medianSet_.clear();
   for (int k = 0; k < 2; k++) {
     pyramid_[k].clear(), guide_[k].clear(), downSet_[k].clear(), guideDownSet_[k].clear(), searchSet_[k].clear(), polishSet_[k].clear();
-    fillSet_[k].clear(), composeSet_[k].clear(), depthComposeSet_[k].clear();
+    fillSet_[k].clear(), fillPlainSet_[k].clear(), composeSet_[k].clear(), depthComposeSet_[k].clear();
+    guideHas_[k] = false;
   }
+  depthOn_ = true;
   for (int i = 0; i < kPasses; i++) pipelines_[i] = VK_NULL_HANDLE, modules_[i] = VK_NULL_HANDLE;
   offsets_ = weights_ = ahead_ = scene_ = prior_ = regions_ = Texture{};
   priorOn_ = false;
@@ -332,7 +355,7 @@ void Weft::recordDown(VkCommandBuffer cb, int k, int l) {
   p.size[0] = (int32_t)sizes_[(size_t)l].width, p.size[1] = (int32_t)sizes_[(size_t)l].height;
   p.other[0] = (int32_t)sizes_[(size_t)l - 1].width, p.other[1] = (int32_t)sizes_[(size_t)l - 1].height;
   run(cb, kDown, downSet_[k][(size_t)l], p);
-  if (!guide_[0].empty()) run(cb, kDown, guideDownSet_[k][(size_t)l], p);
+  if (guideHas_[k]) run(cb, kDown, guideDownSet_[k][(size_t)l], p);
 }
 
 void Weft::recordLuma(VkCommandBuffer cb, int newest) {
@@ -345,7 +368,9 @@ void Weft::recordLuma(VkCommandBuffer cb, int newest) {
   p.size[0] = (int32_t)sizes_[0].width, p.size[1] = (int32_t)sizes_[0].height;
   p.other[0] = w_, p.other[1] = h_, p.f[0] = options_.bgr ? 1.0f : 0.0f;
   run(cb, kLuma, lumaSet_[k], p);
-  if (!guide_[0].empty()) {
+  guideHas_[k] = !guide_[0].empty() && depthOn_;
+  guidePid_[k] = depthPid_;
+  if (guideHas_[k]) {
     p.other[0] = depthW_, p.other[1] = depthH_, p.f[0] = 2.0f;
     run(cb, kLuma, guideLumaSet_[k], p);
   }
@@ -371,7 +396,7 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
   recordFirst(cb);
   const int count = (int)sizes_.size();
   const int last = std::max(0, std::min(options_.flowLevel, count - 1));
-  const bool guided = !guide_[0].empty();
+  const bool guided = depthInUse();   /* (3.2.22) both frames of this pair came with their depth map */
   auto sized = [&](int l) {
     Push p{};
     p.size[0] = (int32_t)sizes_[(size_t)l].width, p.size[1] = (int32_t)sizes_[(size_t)l].height;
@@ -388,7 +413,10 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
   }
   const float smoothness = 0.004f;
   /* (3.2.16) what the picture around a texel does is known once the coarsest level is done (pass 5c) */
-  auto aroundKnown = [&](Push &p, int l) { p.g[1] = l < count - 1 ? 1.0f : 0.0f; };
+  auto aroundKnown = [&](Push &p, int l) {
+    p.g[1] = l < count - 1 ? 1.0f : 0.0f;
+    p.g[2] = kDepthCost, p.g[3] = kDepthApartHigh;   /* (3.2.22) read by kSearchDepth alone */
+  };
   /* the median and then the filling of one level: the level's flow, for the next level, the polish or the generated frames */
   auto settle = [&](int l) {
     run(cb, kMedian, medianSet_[(size_t)l], sized(l));
@@ -396,8 +424,9 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
     if (l + 1 < count) p.other[0] = (int32_t)sizes_[(size_t)l + 1].width, p.other[1] = (int32_t)sizes_[(size_t)l + 1].height;
     /* a depth map says «another surface» with a step; luminance, with less to go by, needs a sharper ear. Without the
        filling the same pass only copies: nothing is unanswered below a threshold nothing reaches */
-    p.f[0] = options_.fill ? (guided ? 40.0f : 14.0f) : -1.0f;
-    run(cb, kFill, fillSet_[k][(size_t)l], p);
+    p.f[0] = options_.fill ? (guided ? 40.0f : 14.0f) : -1.0f, p.f[1] = guided ? 1.0f : 0.0f;
+    p.f[2] = guided && priorOn_ ? kDepthApartHigh : 0.0f;   /* (3.2.22) what pass 3 found hidden with the game's vector is left as it is */
+    run(cb, kFill, (guided ? fillSet_ : fillPlainSet_)[k][(size_t)l], p);
   };
   for (int l = count - 1; l >= last; l--) {
     Push p = sized(l);
@@ -408,7 +437,7 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
     p.f[0] = 1.0f, p.f[1] = coarsest ? 4.0f : 1.0f, p.f[2] = coarsest ? 0.0f : options_.wideSeeds ? 3.0f : 1.0f, p.f[3] = smoothness;
     p.g[0] = priorOn_ ? 1.0f : 0.0f;
     aroundKnown(p, l);
-    run(cb, kSearch, searchSet_[k][(size_t)l], p);
+    run(cb, guided ? kSearchDepth : kSearch, searchSet_[k][(size_t)l], p);
     settle(l);
     if (l > last) {   /* (3.2.16) pass 5c: what each part of the picture does, for the level after this one */
       Push r{};
@@ -421,7 +450,7 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
       Push q = sized(l);
       q.f[0] = 0.5f / (float)(1 << r), q.f[1] = 1.0f, q.f[2] = 2.0f, q.f[3] = smoothness;   /* half a texel, then a quarter... */
       aroundKnown(q, l);
-      run(cb, kSearch, polishSet_[k][(size_t)l], q);
+      run(cb, guided ? kSearchDepth : kSearch, polishSet_[k][(size_t)l], q);
       settle(l);
     }
   }
@@ -441,6 +470,8 @@ void Weft::recordGenerate(VkCommandBuffer cb, int newest, float t, uint32_t inde
   }
   Push p{};
   p.size[0] = flowW_, p.size[1] = flowH_, p.f[0] = std::max(0.0f, std::min(1.0f, t)), p.f[2] = edgeSources_ ? 0.0f : 1.0f;
+  /* (3.2.22) the nearer source wins: by the two frames' depth at the flow's level, which recordLuma leaves made whoever measured the flow */
+  p.f[3] = depthInUse() ? 1.0f : 0.0f, p.g[0] = kDepthApartLow, p.g[1] = kDepthApartHigh;
   run(cb, kProject, projectSet_[k], p);
   Push c{};
   c.size[0] = w_, c.size[1] = h_, c.f[0] = p.f[0];

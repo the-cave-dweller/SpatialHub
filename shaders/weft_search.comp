@@ -21,13 +21,21 @@ layout(set = 0, binding = 2) uniform sampler2D seedFlow;
 layout(set = 0, binding = 3) uniform sampler2D prior;   /* (3.1.4) xy: where each texel of the newest frame was, in UV; z: there is one */
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outFlow;
 layout(set = 0, binding = 5, rgba16f) uniform readonly image2D regions;   /* (3.2.16) pass 5c: what each part of the picture does */
+layout(set = 0, binding = 6) uniform sampler2D guidePrev;   /* (3.2.22) each frame's depth at this level, 1 = near (read only with kDepthMaps) */
+layout(set = 0, binding = 7) uniform sampler2D guideNew;
 layout(push_constant) uniform Push {
   ivec2 size;
   ivec2 seedSize;
   vec4 f;   /* x: search step in texels · y: search radius in steps · z: 0 no seeds, 1 and 3 seeds from the coarser level (2x2, 3x3), 2 from this one · w: smoothness */
-  vec4 g;   /* (3.1.4) x: 1 = the game's prior is on · (3.2.16) y: 1 = `regions` is written */
+  vec4 g;   /* (3.1.4) x: 1 = the game's prior is on · (3.2.16) y: 1 = `regions` is written · (3.2.22) with depth maps, z: what
+               a whole step of depth between a texel and where a seed takes it adds to the cost · w: how much nearer the
+               surface the game's vector lands on has to be for the texel to be hidden behind it */
 } pc;
 const int kSeeds = 12;
+/* (3.2.22) 1 in the pipeline that runs when both frames came with their depth map (weft.cpp): a constant of the pipeline
+   and not a push constant, so that without maps none of it is in the shader at all (as a push constant the picture's
+   costs had to be kept apart from the whole ones for every seed, and the pass was 8 % slower with nothing to read) */
+layout(constant_id = 0) const int kDepthMaps = 0;
 
 const float kSpread = 2.0;
 /* how much dearer than the best a seed may be and still count as «as good» (mean absolute luminance difference, 0 to 1) */
@@ -45,6 +53,7 @@ const float kOffsetKnee = 0.01, kOffsetShare = 0.25;
 /* (3.2.16) a patch whose best seed costs this much or more is explained by none of them */
 const float kMatched = 0.06;
 float patchCost(sampler2D other, vec2 p, vec2 v, in float ref[9], float refMean, vec2 inv) {
+  /* the picture alone: what the depth adds is kept apart (depthCost), so that what is asked of the picture is not moved */
   float taps[9];
   float mean = 0.0;
   for (int i = 0; i < 9; i++) taps[i] = textureLod(other, (p + kTaps[i] * kSpread + v) * inv, 0.0).r, mean += taps[i];
@@ -54,6 +63,14 @@ float patchCost(sampler2D other, vec2 p, vec2 v, in float ref[9], float refMean,
   for (int i = 0; i < 9; i++) sum += abs(ref[i] - taps[i] - offset);
   const float apart = abs(offset);
   return sum * (1.0 / 9.0) + min(apart, kOffsetKnee + kOffsetShare * (apart - kOffsetKnee));
+}
+
+/* (3.2.22) With a depth map of each real frame: how far the depth where a vector takes this texel is from its own. A
+   texel and its match are one point of one surface, so their depths are about the same (the camera's own motion changes
+   it a little); a vector that lands on the surface in front, or behind, lands a step away. The picture alone cannot tell
+   that along an outline, over a flat surface or over a dark one, which is where the outlines tore (weft.h) */
+float depthCost(sampler2D otherGuide, vec2 p, vec2 v, float depthHere, vec2 inv) {
+  return kDepthMaps != 0 ? pc.g.z * abs(textureLod(otherGuide, (p + v) * inv, 0.0).r - depthHere) : 0.0;
 }
 
 /* (3.2.16) what the picture around this texel does (pass 5c, weft_region.comp), in this level's texels (xy forward, zw
@@ -78,7 +95,14 @@ vec4 around(vec2 p, out vec2 said) {
   return sum / max(total.xxyy, vec4(1e-6)) * vec2(pc.size).xyxy;
 }
 
-vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[kSeeds], int seedCount, int priorAt, vec2 region, bool regionKnown) {
+#define PIC(i) (kDepthMaps != 0 ? raws[i] - deps[i] : raws[i])
+vec2 estimate(sampler2D from, sampler2D to, sampler2D guideFrom, sampler2D guideTo, vec2 p, vec2 inv, in vec2 seeds[kSeeds], int seedCount,
+              int priorAt, vec2 region, bool regionKnown) {
+  const float depthHere = kDepthMaps != 0 ? textureLod(guideFrom, p * inv, 0.0).r : 0.0;
+  /* (3.2.22) With the game's vector AND the depth maps: where the vector takes this texel onto a surface that is nearer in
+     the other frame, the texel is hidden there, behind that surface. The picture has nothing to compare it with (whatever
+     block matching finds for it is a false match), and the game still knows where it went: its vector, as it is */
+  if (kDepthMaps != 0 && priorAt >= 0 && textureLod(guideTo, (p + seeds[priorAt]) * inv, 0.0).r - depthHere > pc.g.w) return seeds[priorAt];
   float ref[9];
   float refMean = 0.0;
   for (int i = 0; i < 9; i++) ref[i] = textureLod(from, (p + kTaps[i] * kSpread) * inv, 0.0).r, refMean += ref[i];
@@ -88,13 +112,18 @@ vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[kSee
   mean /= float(max(seedCount, 1));
   const float smoothness = pc.f.w;
   vec2 best = seeds[0];
-  float bestCost = 1e9, bestRaw = 0.0;
-  float raws[kSeeds];
+  /* `raws` is what a seed costs, the picture and (3.2.22) the depth; `deps`, the depth's part of it, so that the picture
+     alone is raws - deps. Without depth maps deps is nothing and is not kept */
+  float bestCost = 1e9, bestRaw = 0.0, bestPic = 0.0;
+  float raws[kSeeds], deps[kSeeds];
   for (int i = 0; i < seedCount; i++) {
-    const float raw = patchCost(to, p, seeds[i], ref, refMean, inv);
+    const float pic = patchCost(to, p, seeds[i], ref, refMean, inv);
+    const float dep = depthCost(guideTo, p, seeds[i], depthHere, inv);
+    const float raw = kDepthMaps != 0 ? pic + dep : pic;
     raws[i] = raw;
+    if (kDepthMaps != 0) deps[i] = dep;
     const float c = raw + smoothness * length(seeds[i] - mean);
-    if (c < bestCost) bestCost = c, bestRaw = raw, best = seeds[i];
+    if (c < bestCost) bestCost = c, bestRaw = raw, bestPic = pic, best = seeds[i];
   }
   /* (2.7.15) A repeating pattern (a ribbed knit, a grille, stripes) matches itself one period away about as well as in
      place, so seeds that disagree by a whole period cost nearly the same and the noise picks one: the ribs jump by a rib,
@@ -117,31 +146,32 @@ vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[kSee
        not the shortest. Except standing still, when that explains the patch at least as well: the game's vectors are of
        the scene under the HUD, and a flat HUD bar matches itself anywhere along it (MEASURED in weft_test motion: with the
        vector taken there, the HUD went from 35-49 dB to 31-35) */
-    best = seeds[priorAt], bestRaw = raws[priorAt];
+    best = seeds[priorAt], bestRaw = raws[priorAt], bestPic = PIC(priorAt);
     for (int i = 0; i < seedCount; i++)
-      if (i != priorAt && dot(seeds[i], seeds[i]) < 1e-6 && raws[i] <= raws[priorAt]) best = seeds[i], bestRaw = raws[i];
+      if (i != priorAt && dot(seeds[i], seeds[i]) < 1e-6 && PIC(i) <= PIC(priorAt)) best = seeds[i], bestRaw = raws[i], bestPic = PIC(i);
   } else {
-    const vec2 target = regionKnown && bestRaw < kMatched ? region : vec2(0.0);
+    const vec2 target = regionKnown && bestPic < kMatched ? region : vec2(0.0);
     /* «as good» is measured from the cheapest seed, once: with the limit following each seed taken (as it did until
        3.2.16), a row of seeds each a little dearer than the one before walked all the way to the dearest */
     const float limit = bestRaw + slack;
     float nearest = length(best - target);
     for (int i = 0; i < seedCount; i++)
-      if (raws[i] <= limit && length(seeds[i] - target) < nearest - 0.5) nearest = length(seeds[i] - target), best = seeds[i], bestRaw = raws[i];
+      if (raws[i] <= limit && length(seeds[i] - target) < nearest - 0.5)
+        nearest = length(seeds[i] - target), best = seeds[i], bestRaw = raws[i], bestPic = PIC(i);
     /* except standing still, when that explains the patch at least as well, as with the game's vectors above: a HUD's text
        and its outline over the moving picture (MEASURED in weft_test motion, the HUD in a turn of 7 % of the width: 49.2 dB
        with the smallest motion, 34.5 with the nearest to the picture around, 39.2 with this; over the five turns 43.7,
        37.9 and 39.0) */
     for (int i = 0; i < seedCount; i++)
-      if (dot(seeds[i], seeds[i]) < 1e-6 && raws[i] <= bestRaw) best = seeds[i], bestRaw = raws[i];
+      if (dot(seeds[i], seeds[i]) < 1e-6 && PIC(i) <= bestPic) best = seeds[i], bestRaw = raws[i], bestPic = PIC(i);
   }
   const float stepLen = pc.f.x;
   const int radius = int(pc.f.y);
   if (radius < 1) return best;
   const vec2 centre = best;
-  const float centreCost = bestRaw;
+  const float centreCost = bestPic;   /* the parabola goes through the picture's costs: the depth's has a corner, not a bowl */
   float xm = centreCost, xp = centreCost, ym = centreCost, yp = centreCost;
-  float least = centreCost;
+  float least = bestRaw;
   for (int j = -radius; j <= radius; j++)
     for (int i = -radius; i <= radius; i++) {
       if (i == 0 && j == 0) continue;
@@ -151,7 +181,7 @@ vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[kSee
       if (j == 0 && i == 1) xp = raw;
       if (i == 0 && j == -1) ym = raw;
       if (i == 0 && j == 1) yp = raw;
-      const float c = raw + smoothness * 0.5 * length(d);
+      const float c = (kDepthMaps != 0 ? raw + depthCost(guideTo, p, centre + d, depthHere, inv) : raw) + smoothness * 0.5 * length(d);
       if (c < least) least = c, best = centre + d;
     }
   if (best == centre) {
@@ -219,7 +249,7 @@ void main() {
   }
   vec2 said = vec2(0.0);
   const vec4 region = pc.g.y > 0.5 ? around(p, said) : vec4(0.0);
-  const vec2 fw = estimate(lumaPrev, lumaNew, p, inv, forward, count, priorAt, region.xy, said.x > 0.5);
-  const vec2 bw = estimate(lumaNew, lumaPrev, p, inv, backward, count, priorAt, region.zw, said.y > 0.5);
+  const vec2 fw = estimate(lumaPrev, lumaNew, guidePrev, guideNew, p, inv, forward, count, priorAt, region.xy, said.x > 0.5);
+  const vec2 bw = estimate(lumaNew, lumaPrev, guideNew, guidePrev, p, inv, backward, count, priorAt, region.zw, said.y > 0.5);
   imageStore(outFlow, at, vec4(fw, bw));
 }

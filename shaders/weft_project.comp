@@ -17,10 +17,14 @@ layout(set = 0, binding = 2) uniform sampler2D lumaNew;
 layout(set = 0, binding = 3) uniform sampler2D scene;   /* (3.0.22) pass 5b: w = 1 one scene, 0 two */
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outOffsets;   /* xy: into the previous frame · zw: into the newest (in UV) */
 layout(set = 0, binding = 5, rgba8) uniform writeonly image2D outWeights;     /* r: previous · g: newest · b: trust in the flow · a: one scene (3.0.22) */
+layout(set = 0, binding = 6) uniform sampler2D guidePrev;   /* (3.2.22) each frame's depth at this level, 1 = near (read only when f.w says so) */
+layout(set = 0, binding = 7) uniform sampler2D guideNew;
 layout(push_constant) uniform Push {
   ivec2 size;
   ivec2 unused;
-  vec4 f;   /* x: t, 0 at the previous frame and 1 at the newest · z: (3.1.4) 1 = sources outside their frame count (weft_test only) */
+  vec4 f;   /* x: t, 0 at the previous frame and 1 at the newest · z: (3.1.4) 1 = sources outside their frame count (weft_test only) ·
+               w: (3.2.22) 1 = there are depth maps */
+  vec4 g;   /* (3.2.22) xy: two sources this far apart in depth (of the whole range) are two surfaces: none below x, surely above y */
 } pc;
 
 vec4 flowAt(vec2 q, vec2 inv) { return textureLod(flow, q * inv, 0.0); }
@@ -61,7 +65,18 @@ void main() {
   const bool anywhere = pc.f.z > 0.5;   /* weft_test: as before 3.1.4 */
   const float inside0 = anywhere || (all(greaterThanEqual(q0, lo)) && all(lessThanEqual(q0, hi))) ? 1.0 : 0.0;
   const float inside1 = anywhere || (all(greaterThanEqual(q1, lo)) && all(lessThanEqual(q1, hi))) ? 1.0 : 0.0;
-  const float found0 = inside0 * (1.0 - smoothstep(0.35, 1.0, miss0)), found1 = inside1 * (1.0 - smoothstep(0.35, 1.0, miss1));
+  float found0 = inside0 * (1.0 - smoothstep(0.35, 1.0, miss0)), found1 = inside1 * (1.0 - smoothstep(0.35, 1.0, miss1));
+  /* (3.2.22) With a depth map of each real frame. Each direction brings its own source to this texel, and they can be two
+     surfaces: a thin arm that swings across a window puts the arm here from one frame and, from the other, the window that
+     was never hidden in either. Both guesses hold, and until now the two were averaged or mixed: a torn outline. What is in
+     front hides what is behind, so the nearer source is the one that is here, and the other one is not a source */
+  if (pc.f.w > 0.5) {
+    const float d0 = textureLod(guidePrev, q0 * inv, 0.0).r, d1 = textureLod(guideNew, q1 * inv, 0.0).r;
+    const float near0 = smoothstep(pc.g.x, pc.g.y, d0 - d1), near1 = smoothstep(pc.g.x, pc.g.y, d1 - d0);
+    const float seen0 = 1.0 - smoothstep(0.75, 2.0, answered0 - 0.05 * length(v0)), seen1 = 1.0 - smoothstep(0.75, 2.0, answered1 - 0.05 * length(v1));
+    const float hides0 = near0 * found0 * seen0, hides1 = near1 * found1 * seen1;
+    found0 *= 1.0 - hides1, found1 *= 1.0 - hides0;
+  }
   const float both0 = found0 * (1.0 - smoothstep(0.75, 2.0, answered0 - 0.05 * length(v0)));
   const float both1 = found1 * (1.0 - smoothstep(0.75, 2.0, answered1 - 0.05 * length(v1)));
 

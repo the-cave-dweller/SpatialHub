@@ -17,7 +17,9 @@
    and only if that is less than 1.5 of the source's intervals old. Between two real frames Weft compares, the fields must be
    consecutive game frames: one game frame apart, the field is the motion; two or three (the capture skipped a frame), it is
    scaled by that many (constant motion assumed); the same field (a frame the game generated with its own frame generation,
-   or a repeat) or more than three, no prior for that pair. */
+   or a repeat) or more than three, no prior for that pair.
+   (3.2.22) The field also names the game's depth of its frame (`depthSeq`, the depth region's number recorded by then):
+   Reader::takenDepth hands it on to game_depth_reader.h, which reads that depth for Weft. */
 #include "../capa/motion_share.h"
 
 #include <algorithm>
@@ -57,7 +59,9 @@ inline uint16_t floatToHalf(float f) {
 
 /* one field of the game's vectors, raw */
 struct Field {
-  uint64_t seq = 0, presents = 0, depthSeq = 0;
+  uint64_t seq = 0, presents = 0, depthSeq = 0, recordNs = 0;
+  int32_t pid = 0;
+  int depthAge = 0;   /* 2 also covers an unproven age */
   double seenAt = -1.0;   /* the viewer's clock (seconds) when it was first found whole */
   uint32_t renderW = 0, renderH = 0, w = 0, h = 0, format = 0, flags = 0;
   std::vector<float> xy;   /* w * h * 2, as the game wrote them */
@@ -347,10 +351,16 @@ public:
     h->readerWants = wanted ? 1u : 0u;
     if (!wanted) return;
     const uint64_t seq = h->lastSeq;
+    const int32_t pid = h->pid;
+    if (pid != producer_ || seq < lastSeen_) {
+      fields_.clear();
+      lastSeen_ = lastTaken_ = takenDepth_ = 0;
+      producer_ = pid;
+    }
     if (!seq || seq == lastSeen_) return;
     Field f;
-    if (!read(seq, f)) return;
-    lastSeen_ = seq, f.seenAt = now;
+    if (!read(seq, f) || h->pid != pid) return;
+    lastSeen_ = seq, f.seenAt = now, f.pid = pid;
     fields_.push_back(std::move(f));
     if (fields_.size() > 6) fields_.erase(fields_.begin());
   }
@@ -358,6 +368,7 @@ public:
      `interval` is the source's (seconds between real frames) */
   const Field *take(double at, double interval, float *steps) {
     *steps = 0.0f;
+    takenDepth_ = 0, takenDepthOld_ = 0;
     const Field *pick = nullptr;
     for (const Field &f : fields_)
       if (f.seenAt <= at + 0.002 && (!pick || f.seq > pick->seq)) pick = &f;
@@ -365,7 +376,15 @@ public:
       lastTaken_ = 0;
       return nullptr;
     }
+    /* (3.2.22) the depth recorded with that field, and how many fields before it carry the same one (game_depth_reader.h):
+       whether or not the field itself serves as a prior */
     const uint64_t before = lastTaken_;
+    const uint64_t ns = monotonicNs();
+    if (pick->depthSeq && pick->seq > before && pick->recordNs && pick->recordNs <= ns &&
+        (ns - pick->recordNs) * 1e-9 <= std::min(0.2, 2.0 * std::max(interval, 1.0 / 240.0))) {
+      takenDepth_ = pick->depthSeq, takenDepthOld_ = pick->depthAge;
+      takenPid_ = pick->pid, takenPresents_ = pick->presents;
+    }
     lastTaken_ = pick->seq;
     if (!before || pick->seq <= before || pick->seq - before > 3) return nullptr;
     *steps = (float)(pick->seq - before);
@@ -373,6 +392,13 @@ public:
   }
   bool opened() const { return map_ != nullptr; }
   uint64_t seen() const { return lastSeen_; }
+  /* (3.2.22) of the real frame take() was last asked about: the number of the depth the layer had recorded by its field
+     (0 = no field, or no depth), and how many game frames that depth had already been the last one */
+  uint64_t takenDepth(int32_t capturedPid, int *fieldsOld, uint64_t *presents = nullptr) const {
+    *fieldsOld = takenDepthOld_;
+    if (presents) *presents = takenPresents_;
+    return capturedPid > 0 && takenPid_ == capturedPid ? takenDepth_ : 0;
+  }
 
 private:
   bool stale() const {
@@ -393,14 +419,31 @@ private:
     map_ = (uint8_t *)m;
     const ShMotionHeader *h = (const ShMotionHeader *)map_;
     if (h->magic != SH_MOTION_MAGIC || h->version != SH_MOTION_VERSION || h->slots != SH_MOTION_SLOTS ||
-        SH_MOTION_HEADER + (size_t)h->slots * h->slotSize > size_)
+        h->slotSize < SH_MOTION_DATA + 8 || h->slotSize % 8 || h->slotSize > (size_ - SH_MOTION_HEADER) / SH_MOTION_SLOTS)
       return close();
-    lastSeen_ = 0, lastTaken_ = 0, fields_.clear();
   }
   void close() {
     if (map_) munmap(map_, size_);
     if (fd_ >= 0) ::close(fd_);
     map_ = nullptr, fd_ = -1, size_ = 0;
+    fields_.clear(), lastSeen_ = lastTaken_ = takenDepth_ = 0;
+  }
+  /* Use the preceding published slots even when the viewer skipped a poll. Missing history or two repeated
+     numbers cannot prove that this map is within one game frame of the picture. */
+  int depthAge(const ShMotionHeader *h, const ShMotionSlot &head) const {
+    for (int age = 0; age < 2; ++age) {
+      const uint64_t previous = head.seqBefore - (uint64_t)age - 1;
+      if (!previous) return age;
+      const uint8_t *s = map_ + shMotionSlotOffset(h, previous % SH_MOTION_SLOTS);
+      if (__atomic_load_n((const uint64_t *)(s + h->slotSize - 8), __ATOMIC_ACQUIRE) != previous) return 2;
+      ShMotionSlot prior;
+      std::memcpy(&prior, s, sizeof prior);
+      __atomic_thread_fence(__ATOMIC_ACQUIRE);
+      if (__atomic_load_n((const uint64_t *)s, __ATOMIC_RELAXED) != previous || prior.seqBefore != previous) return 2;
+      if (prior.depthSeq != head.depthSeq) return age;
+      if (head.presents < prior.presents || head.presents - prior.presents > 1) return 2;
+    }
+    return 2;
   }
   bool read(uint64_t seq, Field &f) {
     const ShMotionHeader *h = (const ShMotionHeader *)map_;
@@ -412,13 +455,15 @@ private:
     std::memcpy(&head, slot, sizeof head);
     if (head.seqBefore != seq || head.fieldW == 0 || head.fieldH == 0 || head.fieldW > SH_MOTION_MAX_W || head.fieldH > SH_MOTION_MAX_H) return false;
     const size_t n = (size_t)head.fieldW * head.fieldH;
+    if (n * 4 > h->slotSize - SH_MOTION_DATA - 8) return false;
     std::vector<uint16_t> raw(n * 2);
     std::memcpy(raw.data(), slot + SH_MOTION_DATA, n * 4);
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     uint64_t before;
     std::memcpy(&before, slot, 8);
     if (before != seq) return false;   /* the card started on this slot again while it was read */
-    f.seq = seq, f.presents = head.presents, f.depthSeq = head.depthSeq;
+    f.seq = seq, f.presents = head.presents, f.depthSeq = head.depthSeq, f.recordNs = head.recordNs;
+    if (head.depthSeq) f.depthAge = depthAge(h, head);
     f.renderW = head.renderW, f.renderH = head.renderH, f.w = head.fieldW, f.h = head.fieldH, f.format = head.sourceFormat, f.flags = head.flags;
     f.xy.resize(n * 2);
     for (size_t i = 0; i < n * 2; i++) f.xy[i] = halfToFloat(raw[i]);
@@ -429,7 +474,10 @@ private:
   uint8_t *map_ = nullptr;
   size_t size_ = 0;
   double lastOpen_ = -10.0;
-  uint64_t lastSeen_ = 0, lastTaken_ = 0;
+  uint64_t lastSeen_ = 0, lastTaken_ = 0, takenDepth_ = 0;
+  int takenDepthOld_ = 0;
+  int32_t producer_ = 0, takenPid_ = 0;
+  uint64_t takenPresents_ = 0;
   std::vector<Field> fields_;
 };
 

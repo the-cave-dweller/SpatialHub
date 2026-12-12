@@ -24,8 +24,11 @@
          frame, and with the game's vectors as its prior. PSNR, the edge error (how far the generated frame's edges are from
          the true ones: a ghost doubles them), the HUD's PSNR and that of the strips the turn brings in and takes out. It also
          learns the vectors' units from the flow, as the viewer does, and fails if it learns the wrong ones, if the vectors
-         make any turn worse or (3.2.16) if the still HUD, with the flow alone, is under 38 dB over the five turns. OUTDIR
-         gets a crop of each way at the fastest turns
+         make any turn worse or (3.2.16) if the still HUD, with the flow alone, is under 38 dB over the five turns. (3.2.22)
+         And with the game's depth of each real frame, a quarter of the frame's size and WITHOUT the HUD in it, as a game
+         gives it (alone and with the vectors), and with the HUD's mask stamped on it as the nearest thing (tried, not what
+         the viewer does): it fails if the depth takes more than 1.5 dB from the still HUD. OUTDIR gets a crop of each way
+         at the fastest turns
      weft_test edges WIDTH HEIGHT OUTDIR [MULT]
          (3.2.16) a night street while the camera turns, like a dark game: a dark wall with neon signs, a building's lit
          windows and wet asphalt go by behind a dark walker who hardly moves on the screen (with a thin arm that swings and a
@@ -36,11 +39,33 @@
          true one (torn outlines, patches read from the wrong place). It fails if Weft's false edges are more than 1.15 of
          the plain blend's or its share of pixels off more than half the blend's (3.2.14 did both: 1.27 and 0.53; 3.2.16
          1.07 and 0.47 at 1920x1080, 1.13 and 0.45 at 3840x2160).
-         OUTDIR gets crops around the walker and the car at each turn: a, the truth, each way, b
+         (3.2.22) And with a depth map of each real frame, drawn with the scene as a game's depth buffer is: alone and with
+         the vectors, then worse and worse (a half, a quarter and an eighth of the frame's size, one sample of each block
+         instead of its average, a frame late, in another scale than the map before it) to learn how bad a map still helps.
+         It fails unless the vectors with the frame's own map draw at most 0.9 of the false edges of the vectors alone and
+         leave at most 0.85 of the pixels off (measured 0.81 and 0.76 at both sizes), unless the map as a game's comes (a
+         quarter by points, in another scale) draws at most 0.93 and leaves 0.85 (0.82 and 0.75; 0.88 and 0.76 at
+         3840x2160), and unless a map a frame late is no worse than the vectors alone (0.95 and 0.80).
+         OUTDIR gets crops around the walker and the car at each turn: a, the truth, the blend, Weft, with the vectors, with
+         the depth, with both, with both and the map as a game's comes, b; and depth.png, the map of one frame.
+         WEFT_FLOWDUMP=1 adds, for Weft, the vectors, the depth and both, the flow's error against the scene's own
+         motion as flowerr-WAY-TURN.png (left the forward flow, right the backward one; red = off by more than 2 texels;
+         the arm's swing is not in that truth, so the arm is always red)
      weft_test motionviewer WIDTH HEIGHT
          (3.1.4) FgVideo over a game with the game's vectors, as the viewer drives it: a slow turn, a fast one and calm, 26
          real frames a second at x8. Fails unless it learns the vectors' units from its own read-back flow, analyses with
          them, generates fewer frames in the fast turn and goes back to the multiplier once calm
+     weft_test depthviewer WIDTH HEIGHT
+         (3.2.22) FgVideo over a game that gives its vectors and its depth, as the viewer drives it (FgVideo::gameDepth): the
+         street of `edges` turning, x2, with the vectors alone, with each frame's own depth map and with the map of the
+         frame before. Fails unless FgVideo analyses with the maps when given them and only then, and unless the frame's own
+         maps draw fewer false edges and leave fewer pixels off than the vectors alone
+     weft_test depthfill WIDTH HEIGHT
+         local filling at 60 fps on 165 Hz: map uploads, lateness and pair eligibility as originals wait and are promoted
+     weft_test depthreader
+         (3.2.22) no card: src/game_depth_reader.h against a depth region made here as the layer makes it: each format and
+         either way round, which depth is read for a real frame (its own, the one a frame late, or none), what is not a
+         depth, and the processor's time for one map
      weft_test clip RAWDIR FRAMES WIDTH HEIGHT OUTDIR [SAVE_FROM SAVE_COUNT]
          RAWDIR/001.rgba, 002.rgba...: every even frame is left out and generated from its two neighbours
      weft_test carry RAWDIR FRAMES WIDTH HEIGHT
@@ -100,8 +125,8 @@
    colour is the direction, its strength the speed).
    CARD=name picks the card (a part of its name; by default the first discrete one). WEFT_ROWS, WEFT_LEVEL, WEFT_POLISH,
    WEFT_SEEDS=0 (the narrow seeds) and WEFT_FILL=0 (no filling) are Weft::Options. WEFT_DEPTH=1 gives Weft the drawn scene's
-   depth maps (synth only): the filling is then guided by depth, and the generated frame's depth map is measured against
-   the true one. */
+   depth maps (synth only): its passes then go by depth too (weft.h, 3.2.22), and the generated frame's depth map is
+   measured against the true one. */
 #include "../src/weft.h"
 #include "../src/game_motion.h"
 #include "../src/fg_pacing.h"
@@ -110,6 +135,9 @@
 #include "../src/launch_decision.h"
 #include "../src/offload.h"
 
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -121,6 +149,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 #include <thread>
@@ -456,19 +486,21 @@ VkImageMemoryBarrier barrier(VkImage image, VkImageLayout from, VkAccessFlags sr
 
 struct Bench {
   Gpu g;
-  int w = 0, h = 0;
+  int w = 0, h = 0, dw = 0, dh = 0;   /* the frames' size and the depth maps' */
   Image in[2], depthIn[2];
   Staging stage;
   Weft fg;
   bool first = true, guided = false;
   std::vector<double> analysis, generate;
 
-  void start(int width, int height, bool withDepth = false, uint32_t outputs = 1) {
+  /* `depthW` x `depthH`: the depth maps' size (the frame's by default); `depthOutputs`: Weft also makes each generated frame's map */
+  void start(int width, int height, bool withDepth = false, uint32_t outputs = 1, int depthW = 0, int depthH = 0, bool depthOutputs = true) {
     w = width, h = height, guided = withDepth;
+    dw = depthW > 0 ? depthW : w, dh = depthH > 0 ? depthH : h;
     open(g);
     for (Image &i : in) i = frameImage(g, w, h);
     if (guided)
-      for (Image &i : depthIn) i = frameImage(g, w, h);
+      for (Image &i : depthIn) i = frameImage(g, dw, dh);
     stage = staging(g, (VkDeviceSize)w * h * 8);   /* a frame, or the flow in halves (carry) */
     Weft::Options o;
     if (const char *e = std::getenv("WEFT_ROWS")) o.analysisRows = std::atoi(e);
@@ -478,7 +510,7 @@ struct Bench {
     if (const char *e = std::getenv("WEFT_FILL")) o.fill = std::atoi(e) != 0;
     const VkImageView views[2] = {in[0].view, in[1].view};
     Weft::Depth depth;
-    depth.views[0] = depthIn[0].view, depth.views[1] = depthIn[1].view, depth.w = w, depth.h = h;
+    depth.views[0] = depthIn[0].view, depth.views[1] = depthIn[1].view, depth.w = dw, depth.h = dh, depth.outputs = depthOutputs;
     std::string err;
     if (!fg.init(g.phys, g.device, w, h, views, outputs, o, &err, guided ? &depth : nullptr)) die(err);
     std::printf("frame %dx%d · flow %dx%d · %d pyramid levels · %d polish round(s) · %s seeds · %s\n", w, h, fg.flowWidth(), fg.flowHeight(),
@@ -491,7 +523,7 @@ struct Bench {
     VkImageMemoryBarrier pre = barrier(to.image, first ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
     vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
     VkBufferImageCopy c{};
-    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)(depth ? dw : w), (uint32_t)(depth ? dh : h), 1};
     vkCmdCopyBufferToImage(g.cb, stage.buffer, to.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
     VkImageMemoryBarrier post = barrier(to.image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
     vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
@@ -571,7 +603,7 @@ struct Bench {
       const double tg = finish(g);
       if (i > 0 || repeat == 1) analysis.push_back(ta * 1000), generate.push_back(tg * 1000);
     }
-    if (depthOut && fg.hasDepth()) *depthOut = download(fg.depthOutput(0), w, h);
+    if (depthOut && fg.hasDepth()) *depthOut = download(fg.depthOutput(0), dw, dh);
     return download(fg.output(0), w, h);
   }
   /* (2.7.5) the frames of a multiplier between a and b: generated `mult - 1`, at 1/mult, 2/mult... as FgVideo's batch does,
@@ -628,16 +660,26 @@ struct Bench {
     for (size_t i = 0; i < flow.size(); i++) flow[i] = halfToFloat(half[i]);
     return flow;
   }
-  /* (3.1.4) batch() with the game's prior for the pair (nullptr = none): the analysis of b with it, `repeat` times */
-  std::vector<Frame> batchWith(const Frame &a, const Frame &b, int mult, const std::vector<uint16_t> *prior, int repeat, double *analysisMs, double *batchMs) {
+  /* (3.1.4) batch() with the game's prior for the pair (nullptr = none): the analysis of b with it, `repeat` times.
+     (3.2.22) `depthA` and `depthB`: each frame's depth map, for a bench started with depth (without them, a pair that came
+     without maps: by the picture alone) */
+  std::vector<Frame> batchWith(const Frame &a, const Frame &b, int mult, const std::vector<uint16_t> *prior, int repeat, double *analysisMs, double *batchMs,
+                               const Frame *depthA = nullptr, const Frame *depthB = nullptr) {
     upload(a, 0);
-    if (first) upload(b, 1);
+    if (guided && depthA) upload(*depthA, 0, true);
+    if (first) {
+      upload(b, 1);
+      if (guided) upload(depthB ? *depthB : Frame((size_t)dw * dh * 4, 0), 1, true);
+    }
     first = false;
     fg.usePrior(false);
+    fg.useDepth(guided && depthA);
     begin(g);
     fg.recordAnalysis(g.cb, 0);
     finish(g);
     upload(b, 1);
+    if (guided && depthB) upload(*depthB, 1, true);
+    fg.useDepth(guided && depthB);
     if (prior) uploadPrior(*prior);
     fg.usePrior(prior != nullptr);
     std::vector<double> ta, tb;
@@ -656,6 +698,19 @@ struct Bench {
     std::vector<Frame> out;
     for (int k = 1; k < mult; k++) out.push_back(download(fg.output((uint32_t)(k - 1)), w, h));
     return out;
+  }
+  /* the last analysis's flow as floats (RGBA16F, flowWidth x flowHeight) */
+  std::vector<float> lastFlow() {
+    const int fw = fg.flowWidth(), fh = fg.flowHeight();
+    begin(g);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)fw, (uint32_t)fh, 1};
+    vkCmdCopyImageToBuffer(g.cb, fg.flowImage(), VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    finish(g);
+    const uint16_t *half = (const uint16_t *)stage.bytes;
+    std::vector<float> flow((size_t)fw * fh * 4);
+    for (size_t i = 0; i < flow.size(); i++) flow[i] = halfToFloat(half[i]);
+    return flow;
   }
   /* (2.7.5) the flow from `a` to `b` as Weft leaves it (RGBA16F, flowWidth x flowHeight): b's analysis against a */
   std::vector<float> flowBetween(const Frame &a, const Frame &b) {
@@ -2429,6 +2484,28 @@ Frame frame(const Look &l, float time, bool blur, std::vector<uint8_t> *hud = nu
     }
   return f;
 }
+/* (3.2.22) the game's depth of the frame at `time`, near = bright: the sky far, the ground coming nearer down the picture,
+   the pillars standing nearer than the ground seen between them, the box nearer still. Sharp, as a depth buffer is (the
+   picture's motion blur is not in it), and WITHOUT THE HUD, which a game draws after it: under the HUD's text, its map and
+   its crosshair it holds the scene behind them, steps and all, moving with the turn */
+Frame depth(const Look &l, float time) {
+  Frame d((size_t)l.w * l.h * 4, 255);
+  const float s = (float)l.h / 1080.0f;
+  for (int y = 0; y < l.h; y++)
+    for (int x = 0; x < l.w; x++) {
+      float rgb[3];
+      int layer;
+      sceneAt(l, time, x + 0.5f, y + 0.5f, rgb, &layer);
+      const float u = (x + 0.5f + l.speed * time) / s, inPeriod = u - 44.0f * std::floor(u / 44.0f);
+      float z = 0.02f;
+      if (layer == 1) z = 0.6f;
+      else if (y >= 0.36f * l.h && y < 0.55f * l.h && inPeriod < 14.0f) z = 0.32f;
+      else if (y >= 0.36f * l.h) z = 0.12f + 0.45f * ((float)y / l.h - 0.36f) / 0.64f;
+      uint8_t *q = &d[((size_t)y * l.w + x) * 4];
+      q[0] = q[1] = q[2] = (uint8_t)std::lround(z * 255);
+    }
+  return d;
+}
 /* the game's vectors of the frame at `time`, as the layer sends them: DLSS's render size (half), reduced to the field, each
    vector in render pixels to where that pixel was one frame before. The HUD is not in them */
 gamemotion::Field field(const Look &l, float time) {
@@ -2586,6 +2663,56 @@ Frame frame(const Look &l, float time, std::vector<uint8_t> *front = nullptr) {
     }
   return f;
 }
+/* (3.2.22) the depth map of the frame at `time`, as a game's depth buffer is: one sample per pixel, no smoothing along the
+   outlines, near = bright. The wall and the building far, the asphalt coming nearer down the picture, and the walker and
+   the car, upright things, at the depth of the ground they stand on (so a leg hardly differs from the asphalt next to it,
+   and the arm over the windows does by a quarter of the range). The building is a row of blocks, every other one standing
+   a step nearer: steps of depth that go by with the street, which is what a map that comes late puts in the wrong place.
+   A frame, its first three channels */
+float groundDepth(float Y) { return 0.15f + 0.35f * (Y - 620.0f) / 460.0f; }
+Frame depth(const Look &l, float time) {
+  Frame d((size_t)l.w * l.h * 4, 255);
+  const float s = (float)l.h / 1080.0f;
+  for (int y = 0; y < l.h; y++)
+    for (int x = 0; x < l.w; x++) {
+      float rgb[3];
+      int layer;
+      sceneAt(l, time, (float)x + 0.5f, (float)y + 0.5f, rgb, &layer);
+      const float Y = ((float)y + 0.5f) / s;
+      const float u = ((float)x + 0.5f) / s + l.pan / s * time;
+      const bool block = Y >= 300.0f && Y < 620.0f && (((int)std::floor(u / 448.0f)) & 1) != 0;
+      const float z = layer == 1 ? groundDepth(900.0f) : layer == 2 ? groundDepth(890.0f) : Y < 620.0f ? (block ? 0.19f : 0.1f) : groundDepth(Y);
+      uint8_t *q = &d[((size_t)y * l.w + x) * 4];
+      q[0] = q[1] = q[2] = (uint8_t)std::lround(z * 255);
+    }
+  return d;
+}
+/* a map reduced by a whole factor: each point the average of its block, or (`point`) the sample in its middle, which is
+   what reading one point in every few of a shared buffer gives */
+Frame reduced(const Frame &d, int w, int h, int factor, bool point) {
+  const int rw = w / factor, rh = h / factor;
+  Frame out((size_t)rw * rh * 4, 255);
+  for (int y = 0; y < rh; y++)
+    for (int x = 0; x < rw; x++) {
+      int sum = 0;
+      if (point) {
+        sum = d[((size_t)(y * factor + factor / 2) * w + x * factor + factor / 2) * 4] * factor * factor;
+      } else {
+        for (int j = 0; j < factor; j++)
+          for (int i = 0; i < factor; i++) sum += d[((size_t)(y * factor + j) * w + x * factor + i) * 4];
+      }
+      uint8_t *q = &out[((size_t)y * rw + x) * 4];
+      q[0] = q[1] = q[2] = (uint8_t)((sum + factor * factor / 2) / (factor * factor));
+    }
+  return out;
+}
+/* a map whose scale was set anew (a reader that stretches each map to its own nearest and farthest point): v * gain + offset */
+Frame rescaled(const Frame &d, float gain, float offset) {
+  Frame out = d;
+  for (size_t i = 0; i < out.size(); i += 4)
+    out[i] = out[i + 1] = out[i + 2] = (uint8_t)std::lround(std::min(255.0f, std::max(0.0f, (float)d[i] * gain + offset * 255.0f)));
+  return out;
+}
 /* the game's vectors of the frame at `time`, as turn::field: the walker's are its body's (its arm's swing is not in them) */
 gamemotion::Field field(const Look &l, float time) {
   gamemotion::Field f;
@@ -2648,16 +2775,52 @@ int edges(int w, int h, const std::string &out, int mult) {
   mult = std::max(2, std::min(8, mult));
   Bench bench;
   bench.start(w, h, false, (uint32_t)std::max(2, mult));
-  const float pans[] = {0.01f, 0.025f, 0.05f};
-  const char *ways[] = {"plain blend", "Weft", "Weft + game vectors"};
-  constexpr int kWays = 3;
+  /* (3.2.22) the ways with a depth map of each real frame. `divide`: the map's size, the frame's over this; `point`: reduced
+     by taking one sample, not the block's average; `late`: each frame gets the map of the frame before it; `scale`: the
+     newest frame's map as gain and offset of the true one (a reader that stretches each map on its own); `vectors`: with
+     the game's vectors too, which is how a game that gives its depth comes */
+  struct DepthWay {
+    const char *name;
+    int divide;
+    bool point, late;
+    float gain, offset;
+    bool vectors;
+  };
+  const DepthWay depthWays[] = {
+      {"Weft + depth", 1, false, false, 1.0f, 0.0f, false},
+      {"Weft + depth + vectors", 1, false, false, 1.0f, 0.0f, true},
+      {"depth at 1/2", 2, false, false, 1.0f, 0.0f, false},
+      {"depth at 1/4", 4, false, false, 1.0f, 0.0f, false},
+      {"depth at 1/4, one point", 4, true, false, 1.0f, 0.0f, false},
+      {"depth at 1/8", 8, false, false, 1.0f, 0.0f, false},
+      {"depth one frame late", 1, false, true, 1.0f, 0.0f, false},
+      {"depth scaled anew", 1, false, false, 0.88f, 0.04f, false},
+      {"1/4, point, scaled", 4, true, false, 0.88f, 0.04f, false},
+      {"1/4, point, scaled + vectors", 4, true, false, 0.88f, 0.04f, true},
+      {"1/4, point, late + vectors", 4, true, true, 1.0f, 0.0f, true},
+  };
+  constexpr int kPlain = 3, kDepthWays = (int)(sizeof depthWays / sizeof depthWays[0]), kWays = kPlain + kDepthWays;
+  const char *plainWays[kPlain] = {"plain blend", "Weft", "Weft + game vectors"};
+  auto nameOf = [&](int way) { return way < kPlain ? plainWays[way] : depthWays[way - kPlain].name; };
+  /* one bench for each size of map, made when first used */
+  std::map<int, std::unique_ptr<Bench>> deep;
+  auto deepBench = [&](int divide) -> Bench & {
+    std::unique_ptr<Bench> &slot = deep[divide];
+    if (!slot) {
+      slot = std::make_unique<Bench>();
+      slot->start(w, h, true, (uint32_t)std::max(2, mult), w / divide, h / divide, false);
+    }
+    return *slot;
+  };
   double sumBand[kWays] = {}, sumSpur[kWays] = {}, sumAll[kWays] = {}, sumOff[kWays] = {};
   std::printf("x%d, %dx%d; per way: PSNR dB of the frame · of the band around what moves in front · share of the band off by more than 40 · "
               "edges that are not in the true frame (per thousand px of the band, lower is better)\n", mult, w, h);
   const int reach = std::max(4, (int)std::lround(24.0 * h / 1080.0)), near = std::max(2, (int)std::lround(2.0 * h / 1080.0));
+  const float pans[] = {0.01f, 0.025f, 0.05f};
   for (float share : pans) {
     const street::Look look{w, h, share * (float)w};
     const Frame a = street::frame(look, 0.0f), b = street::frame(look, 1.0f);
+    const Frame depthBefore = street::depth(look, -1.0f), depthA = street::depth(look, 0.0f), depthB = street::depth(look, 1.0f);
     std::vector<Frame> truths;
     std::vector<std::vector<uint8_t>> bands;
     for (int k = 1; k < mult; k++) {
@@ -2670,10 +2833,43 @@ int edges(int w, int h, const std::string &out, int mult) {
     std::vector<std::vector<Frame>> made(kWays);
     std::printf("turn of %4.1f %% of the width per real frame (%.0f px):\n", share * 100, look.pan);
     for (int way = 0; way < kWays; way++) {
-      if (way == 0)
+      if (way == 0) {
         for (int k = 1; k < mult; k++) made[0].push_back(blendAt(a, b, (float)k / (float)mult));
-      else
+      } else if (way < kPlain) {
         made[(size_t)way] = bench.batchWith(a, b, mult, way == 2 ? &prior : nullptr, 1, nullptr, nullptr);
+      } else {
+        const DepthWay &d = depthWays[way - kPlain];
+        Frame mapA = d.late ? depthBefore : depthA, mapB = d.late ? depthA : depthB;
+        if (d.divide > 1) mapA = street::reduced(mapA, w, h, d.divide, d.point), mapB = street::reduced(mapB, w, h, d.divide, d.point);
+        if (d.gain != 1.0f || d.offset != 0.0f) mapB = street::rescaled(mapB, d.gain, d.offset);
+        made[(size_t)way] = deepBench(d.divide).batchWith(a, b, mult, d.vectors ? &prior : nullptr, 1, nullptr, nullptr, &mapA, &mapB);
+      }
+      if (std::getenv("WEFT_FLOWDUMP") && (way == 1 || way == 2 || way == kPlain || way == kPlain + 1)) {
+        /* the flow's error against the scene's own motion, as a picture: left the forward flow on the previous frame's grid,
+           right the backward one on the newest's; grey = the layer (darker in front), red = off by more than 2 texels */
+        Bench &from = way < kPlain ? bench : deepBench(1);
+        const std::vector<float> flow = from.lastFlow();
+        const int fw = from.fg.flowWidth(), fh = from.fg.flowHeight();
+        const float toFlow = (float)fw / (float)w, s = (float)h / 1080.0f;
+        Frame picture((size_t)fw * 2 * fh * 4, 255);
+        for (int side = 0; side < 2; side++)
+          for (int y = 0; y < fh; y++)
+            for (int x = 0; x < fw; x++) {
+              float rgb[3];
+              int layer;
+              street::sceneAt(look, (float)side, ((float)x + 0.5f) / toFlow, ((float)y + 0.5f) / toFlow, rgb, &layer);
+              float tx = layer == 1 ? 6.0f * s : layer == 2 ? 0.5f * look.pan : -look.pan;
+              tx *= toFlow * (side == 0 ? 1.0f : -1.0f);
+              const float *v = &flow[((size_t)y * fw + x) * 4 + side * 2];
+              const float err = std::hypot(v[0] - tx, v[1]);
+              uint8_t *q = &picture[((size_t)y * fw * 2 + side * fw + x) * 4];
+              const uint8_t grey = layer == 0 ? 200 : 90;
+              q[0] = err > 2.0f ? 255 : grey, q[1] = err > 2.0f ? (uint8_t)std::max(0.0f, 160.0f - err * 8.0f) : grey, q[2] = err > 2.0f ? 0 : grey;
+            }
+        char name[64];
+        std::snprintf(name, sizeof name, "/flowerr-%d-%03d.png", way, (int)std::lround(share * 1000));
+        savePng(out + name, picture.data(), fw * 2, fh);
+      }
       if (way == 1) {
         const std::vector<float> r = bench.regions();
         std::printf("  what each part of the picture does, forward (%% of the width; the street's is %.1f):", -share * 100);
@@ -2689,13 +2885,14 @@ int edges(int w, int h, const std::string &out, int mult) {
         all += ::psnr(g, t) / (mult - 1), band += r.psnr / (mult - 1), off += r.off * 100.0 / (mult - 1);
         spur += street::spurious(g, t, bands[(size_t)k - 1], w, h, near) / (mult - 1);
       }
-      std::printf("  %-20s %6.2f dB · band %6.2f dB · off %5.2f %% · false edges %6.2f\n", ways[way], all, band, off, spur);
+      std::printf("  %-28s %6.2f dB · band %6.2f dB · off %5.2f %% · false edges %6.2f\n", nameOf(way), all, band, off, spur);
       sumAll[way] += all, sumBand[way] += band, sumOff[way] += off, sumSpur[way] += spur;
     }
-    /* the crops, halfway: a, the truth, each way, b; around the walker and around the car */
+    /* the crops, halfway: a, the truth, the blend, Weft, with the vectors, with the depth, with both, with the map as a
+       game's would come, b; around the walker and around the car */
     const int half = mult / 2 - 1;
     std::vector<const Frame *> row = {&a, &truths[(size_t)half]};
-    for (int way = 0; way < kWays; way++) row.push_back(&made[(size_t)way][(size_t)half]);
+    for (int way : {0, 1, 2, kPlain, kPlain + 1, kPlain + 9}) row.push_back(&made[(size_t)way][(size_t)half]);
     row.push_back(&b);
     char name[64];
     const float s = (float)h / 1080.0f;
@@ -2704,28 +2901,47 @@ int edges(int w, int h, const std::string &out, int mult) {
     crops(out + name, row, w, std::max(0, std::min(w - cw, (int)(street::walkerX(look, 0.5f) * s) - cw / 3)), (int)(290 * s), cw, ch);
     std::snprintf(name, sizeof name, "/car-%03d.png", (int)std::lround(share * 1000));
     crops(out + name, row, w, std::max(0, std::min(w - cw, (int)(street::carX(look, 0.5f) * s) - cw / 2)), (int)(600 * s), cw, (int)(330 * s));
+    if (share == pans[1]) keep(out + "/depth", depthB, w, h);
   }
   std::printf("mean over the three turns:\n");
   for (int way = 0; way < kWays; way++)
-    std::printf("  %-20s %6.2f dB · band %6.2f dB · off %5.2f %% · false edges %6.2f\n", ways[way], sumAll[way] / 3, sumBand[way] / 3, sumOff[way] / 3, sumSpur[way] / 3);
+    std::printf("  %-28s %6.2f dB · band %6.2f dB · off %5.2f %% · false edges %6.2f\n", nameOf(way), sumAll[way] / 3, sumBand[way] / 3, sumOff[way] / 3, sumSpur[way] / 3);
   const bool torn = sumSpur[1] > 1.15 * sumSpur[0], off = sumOff[1] > 0.5 * sumOff[0];
   if (torn) std::printf("FAIL: Weft draws %.2f times the false edges of a plain blend around what moves in front (at most 1.15)\n", sumSpur[1] / sumSpur[0]);
   if (off) std::printf("FAIL: Weft leaves %.2f of the pixels a plain blend leaves off around what moves in front (at most 0.5)\n", sumOff[1] / sumOff[0]);
-  return torn || off ? 1 : 0;
+  /* (3.2.22) with the game's depth and its vectors, against the vectors alone: the frame's own map, the same as a game's
+     comes (a quarter of the size by points, in another scale), and a frame late */
+  bool byDepth = false;
+  const struct {
+    int way;
+    double edges, pixels;
+  } asked[] = {{kPlain + 1, 0.9, 0.85}, {kPlain + 9, 0.93, 0.85}, {kPlain + 10, 1.0, 0.9}};
+  for (const auto &a : asked) {
+    const double e = sumSpur[a.way] / sumSpur[2], p = sumOff[a.way] / sumOff[2];
+    std::printf("%s: %.2f of the false edges and %.2f of the pixels off of the vectors alone\n", nameOf(a.way), e, p);
+    if (e > a.edges || p > a.pixels) std::printf("FAIL: at most %.2f and %.2f\n", a.edges, a.pixels), byDepth = true;
+  }
+  return torn || off || byDepth ? 1 : 0;
 }
 
 /* weft_test motion WIDTH HEIGHT OUTDIR [MULT] (see the head of this file) */
 int motion(int w, int h, const std::string &out, int mult) {
   Bench bench;
   bench.start(w, h, false, (uint32_t)std::max(2, mult));
+  /* (3.2.22) and with the game's depth of each real frame, a quarter of the frame's size, one sample of each block */
+  constexpr int kDepthDivide = 4;
+  Bench deep, deepMask;
+  deep.start(w, h, true, (uint32_t)std::max(2, mult), w / kDepthDivide, h / kDepthDivide, false);
+  deepMask.start(w, h, true, (uint32_t)std::max(2, mult), w / 2, h / 2, false);
   const float speeds[] = {0.02f, 0.04f, 0.07f, 0.10f, 0.15f};
-  const char *ways[] = {"plain blend", "Weft before 3.1.4", "Weft, sources in frame", "Weft + game vectors", "vectors, sources anywhere"};
-  constexpr int kWays = 5;
+  const char *ways[] = {"plain blend", "Weft before 3.1.4", "Weft, sources in frame", "Weft + game vectors", "vectors, sources anywhere", "Weft + depth",
+                        "Weft + vectors + depth", "depth with the HUD's mask", "vectors + depth with mask"};
+  constexpr int kWays = 9;
   gamemotion::Units units;
   bool worse = false;
-  double sumPsnr[kWays] = {}, sumEdge[kWays] = {}, sumHud = 0.0;
+  double sumPsnr[kWays] = {}, sumEdge[kWays] = {}, sumHud = 0.0, sumHudWay[kWays] = {};
   std::printf("x%d, %dx%d, motion blur over half a frame; per way: PSNR dB · edge error (0-255, lower is better) · HUD PSNR dB\n", mult, w, h);
-  std::vector<double> analysisPlain, analysisPrior, batchPlain, batchPrior, cpuPrior, cpuSpeed, cpuJudge;
+  std::vector<double> analysisPlain, analysisPrior, batchPlain, batchPrior, analysisDepth, batchDepth, cpuPrior, cpuSpeed, cpuJudge;
   for (float speedShare : speeds) {
     const turn::Look look{w, h, speedShare * (float)w};
     std::vector<uint8_t> hud;
@@ -2733,6 +2949,21 @@ int motion(int w, int h, const std::string &out, int mult) {
     std::vector<Frame> truths;
     for (int k = 1; k < mult; k++) truths.push_back(turn::frame(look, (float)k / (float)mult, true));
     const gamemotion::Field f = turn::field(look, 1.0f);
+    /* and the same maps with the HUD stamped on them as the nearest thing there is, for a game whose layer sends its HUD's
+       mask (capa/protocolo.h, 960 x 540 whatever the game's size): the reduced map at half the frame's size, and each of its
+       points the HUD's wherever any pixel of its block is */
+    const Frame depthA = street::reduced(turn::depth(look, 0.0f), w, h, kDepthDivide, true), depthB = street::reduced(turn::depth(look, 1.0f), w, h, kDepthDivide, true);
+    const int mw = w / 2, mh = h / 2;
+    Frame maskedA((size_t)mw * mh * 4, 255), maskedB = maskedA;
+    for (int y = 0; y < mh; y++)
+      for (int x = 0; x < mw; x++) {
+        float rgb[3];
+        const bool hudHere = turn::hudAt(look, 2 * x, 2 * y, rgb) || turn::hudAt(look, 2 * x + 1, 2 * y, rgb) || turn::hudAt(look, 2 * x, 2 * y + 1, rgb) ||
+                             turn::hudAt(look, 2 * x + 1, 2 * y + 1, rgb);
+        const size_t from = ((size_t)std::min(h / kDepthDivide - 1, 2 * y / kDepthDivide) * (w / kDepthDivide) + std::min(w / kDepthDivide - 1, 2 * x / kDepthDivide)) * 4;
+        uint8_t *qa = &maskedA[((size_t)y * mw + x) * 4], *qb = &maskedB[((size_t)y * mw + x) * 4];
+        qa[0] = qa[1] = qa[2] = hudHere ? 255 : depthA[from], qb[0] = qb[1] = qb[2] = hudHere ? 255 : depthB[from];
+      }
     /* what the viewer does with the field before the analysis, timed */
     std::vector<uint16_t> prior;
     double t0 = now();
@@ -2749,6 +2980,11 @@ int motion(int w, int h, const std::string &out, int mult) {
     for (int way = 0; way < kWays; way++) {
       if (way == 0) {
         for (int k = 1; k < mult; k++) made[0].push_back(blendAt(a, b, (float)k / (float)mult));
+      } else if (way >= 5) {
+        double am = 0, bm = 0;
+        made[(size_t)way] = (way >= 7 ? deepMask : deep).batchWith(a, b, mult, way == 6 || way == 8 ? &prior : nullptr, 5, &am, &bm, way >= 7 ? &maskedA : &depthA,
+                                                                    way >= 7 ? &maskedB : &depthB);
+        analysisDepth.push_back(am), batchDepth.push_back(bm);
       } else {
         bench.fg.edgeSources(way == 2 || way == 3);
         double am = 0, bm = 0;
@@ -2776,7 +3012,7 @@ int motion(int w, int h, const std::string &out, int mult) {
         psnr[way] += ::psnr(g, t) / (mult - 1), edge[way] += turn::edgeError(g, t, w, h) / (mult - 1);
         hudPsnr[way] += region(g, t, hud, 1).psnr / (mult - 1), sidePsnr[way] += region(g, t, sides, 1).psnr / (mult - 1);
       }
-      sumPsnr[way] += psnr[way], sumEdge[way] += edge[way];
+      sumPsnr[way] += psnr[way], sumEdge[way] += edge[way], sumHudWay[way] += hudPsnr[way];
     }
     sumHud += hudPsnr[2];
     std::printf("turn of %4.1f %% of the width per real frame (%.0f px; the vectors say %.1f %%):\n", speedShare * 100, look.speed, said * 100);
@@ -2801,7 +3037,7 @@ int motion(int w, int h, const std::string &out, int mult) {
     }
   }
   std::printf("mean over the five turns:\n");
-  for (int way = 0; way < kWays; way++) std::printf("  %-26s %6.2f dB · edges %5.2f\n", ways[way], sumPsnr[way] / 5, sumEdge[way] / 5);
+  for (int way = 0; way < kWays; way++) std::printf("  %-26s %6.2f dB · edges %5.2f · HUD %6.2f dB\n", ways[way], sumPsnr[way] / 5, sumEdge[way] / 5, sumHudWay[way] / 5);
   const gamemotion::Reading r = units.reading();
   const bool wrongUnits = !units.known() || !(r == gamemotion::Reading{0, 1, 1});
   std::printf("units learnt from the flow: %s\n",
@@ -2810,17 +3046,23 @@ int motion(int w, int h, const std::string &out, int mult) {
     std::sort(v.begin(), v.end());
     return v.empty() ? 0.0 : v[v.size() / 2];
   };
-  std::printf("card: analysis of a real frame %.2f ms without the vectors, %.2f ms with them · a batch of %d %.2f / %.2f ms\n", median(analysisPlain),
-              median(analysisPrior), mult - 1, median(batchPlain), median(batchPrior));
+  std::printf("card: analysis of a real frame %.2f ms without the vectors, %.2f ms with them, %.2f ms with the depth maps · a batch of %d %.2f / %.2f / %.2f ms\n",
+              median(analysisPlain), median(analysisPrior), median(analysisDepth), mult - 1, median(batchPlain), median(batchPrior), median(batchDepth));
   std::printf("processor, per real frame: the prior %.3f ms, the speed %.3f ms, the units' verdict %.3f ms\n", median(cpuPrior), median(cpuSpeed), median(cpuJudge));
   /* (3.2.16) the still HUD over the turn, with the flow alone: 43.7 dB over the five turns while pass 3 took the smallest
      motion among equal seeds, 39.0 now that it takes the picture's around it, 37.9 without its standing-still exception */
   const bool hudLost = sumHud / 5 < 38.0;
   std::printf("the HUD with the flow alone, mean over the five turns: %.2f dB\n", sumHud / 5);
   if (hudLost) std::printf("FAIL: the still HUD goes with the picture around it (under 38 dB with the flow alone)\n");
+  /* (3.2.22) the game's depth does not have the HUD: it must not take the HUD along with the scene under it */
+  const bool hudByDepth = sumHudWay[5] < sumHudWay[2] - 7.5 || sumHudWay[6] < sumHudWay[3] - 7.5;
+  std::printf("the HUD with the game's depth, which does not have it, mean over the five turns: %.2f dB (%.2f without the depth) · with the vectors too %.2f dB (%.2f)\n",
+              sumHudWay[5] / 5, sumHudWay[2] / 5, sumHudWay[6] / 5, sumHudWay[3] / 5);
+  std::printf("and with the HUD's mask stamped on the depth as the nearest surface: %.2f dB · with the vectors too %.2f dB\n", sumHudWay[7] / 5, sumHudWay[8] / 5);
+  if (hudByDepth) std::printf("FAIL: with the game's depth the still HUD loses more than 1.5 dB\n");
   if (wrongUnits) std::printf("FAIL: the units were not learnt as render pixels, +x +y\n");
   if (worse) std::printf("FAIL: the game's vectors made a turn worse than the flow alone\n");
-  return wrongUnits || worse || hudLost ? 1 : 0;
+  return wrongUnits || worse || hudLost || hudByDepth ? 1 : 0;
 }
 
 /* weft_test motionviewer WIDTH HEIGHT: (3.1.4) FgVideo as the viewer drives it over a game, with the game's vectors handed
@@ -2922,6 +3164,410 @@ int motionViewer(int w, int h) {
               learnt ? "learnt" : "NOT learnt", m.priors, priorsAtFast, m.capped, calm ? "the multiplier's again" : "STILL CAPPED");
   const bool ok = learnt && m.priors > 0 && priorsAtFast > 0 && cappedFast && calm;
   if (!ok) std::printf("FAIL\n");
+  return ok ? 0 : 1;
+}
+
+/* weft_test depthviewer WIDTH HEIGHT: (3.2.22) FgVideo as the viewer drives it over a game that gives its vectors AND its
+   depth (FgVideo::gameMotion, FgVideo::gameDepth): the night street turning at 2.5 % of the width per real frame, x2, each
+   generated frame against the scene drawn halfway. Three drives of the same frames: with the vectors alone, with each
+   frame's own depth map as game_depth_reader.h gives it (480 x 270, one point of each block), and with the map of the
+   frame before (a game whose depth comes a frame late). It fails unless FgVideo analyses with the maps when it is given
+   them and never when it is not, and unless the frame's own maps draw fewer false edges and leave fewer pixels off
+   around what moves in front than the vectors alone */
+int depthViewer(int w, int h, bool fillOnly = false) {
+  VkDev dev;
+  std::string err;
+  if (!dev.init({}, &err)) die("VkDev: " + err);
+  int card = -1;
+  if (const char *wanted = std::getenv("CARD"); wanted && *wanted) {
+    uint32_t count = 0;
+    vkEnumeratePhysicalDevices(dev.instance(), &count, nullptr);
+    std::vector<VkPhysicalDevice> cards(count);
+    vkEnumeratePhysicalDevices(dev.instance(), &count, cards.data());
+    for (uint32_t i = 0; i < count && card < 0; i++) {
+      VkPhysicalDeviceProperties p{};
+      vkGetPhysicalDeviceProperties(cards[i], &p);
+      if (std::strstr(p.deviceName, wanted)) card = (int)i;
+    }
+    if (card < 0) die("CARD: no card with that in its name");
+  }
+  if (!dev.createDevice({}, VK_NULL_HANDLE, &err, card)) die("VkDev: " + err);
+  std::printf("card: %s\n", dev.deviceName().c_str());
+  Gpu g;
+  g.phys = dev.phys(), g.device = dev.device(), g.family = dev.queueFamily(), g.queue = dev.queue();
+  VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, pci.queueFamilyIndex = g.family;
+  VK(vkCreateCommandPool(g.device, &pci, nullptr, &g.pool));
+  VkCommandBufferAllocateInfo cai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+  cai.commandPool = g.pool, cai.commandBufferCount = 1;
+  VK(vkAllocateCommandBuffers(g.device, &cai, &g.cb));
+  VkFenceCreateInfo fci{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+  VK(vkCreateFence(g.device, &fci, nullptr, &g.fence));
+  const Image source = frameImage(g, w, h);
+  Staging stage = staging(g, (VkDeviceSize)w * h * 4);
+  bool first = true;
+  auto put = [&](const Frame &f) {
+    std::memcpy(stage.bytes, f.data(), f.size());
+    begin(g);
+    VkImageMemoryBarrier pre = barrier(source.image, first ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT,
+                                       VK_ACCESS_TRANSFER_WRITE_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+    vkCmdCopyBufferToImage(g.cb, stage.buffer, source.image, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    VkImageMemoryBarrier post = barrier(source.image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
+    finish(g);
+    first = false;
+  };
+  auto get = [&](VkImage image) {
+    begin(g);
+    VkImageMemoryBarrier pre = barrier(image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+    vkCmdCopyImageToBuffer(g.cb, image, VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    VkImageMemoryBarrier post = barrier(image, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT);
+    vkCmdPipelineBarrier(g.cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
+    finish(g);
+    Frame out((size_t)w * h * 4);
+    std::memcpy(out.data(), stage.bytes, out.size());
+    return out;
+  };
+  VkImg real;
+  real.img = source.image, real.view = source.view, real.w = w, real.h = h;
+  if (fillOnly) {
+    FgVideo fg;
+    bool ok = true;
+    if (!fg.preparar(dev, w, h, 4, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft, true)) die("depthfill: " + err);
+    fg.gameMotion(true, nullptr, 0.0f, false);
+    gamedepth::Map map;
+    map.sourceW = w, map.sourceH = h;
+    map.near.resize((size_t)gamedepth::kMapW * gamedepth::kMapH);
+    auto arrive = [&](int frame, int32_t pid, int late) {
+      put(scene(w, h, 2.0f * frame));
+      map.seq = frame + 1, map.pid = pid, map.late = late;
+      std::fill(map.near.begin(), map.near.end(), (uint8_t)(32 + 16 * frame));
+      fg.gameDepth(pid ? &map : nullptr);
+      if (!fg.nuevoReal(real, 10.0 + frame / 60.0, &err)) die("depthfill: " + err);
+    };
+    auto check = [&](const char *event, long uploads, long late, bool guided) {
+      if (fg.depthMaps() != uploads || fg.lateDepthMaps() != late || fg.depthPair() != guided) {
+        std::printf("FAIL %s: maps %ld/%ld late %ld/%ld guided %d/%d\n", event, fg.depthMaps(), uploads, fg.lateDepthMaps(), late, fg.depthPair(), guided);
+        ok = false;
+      }
+    };
+    auto refresh = [&](int tick) {
+      bool changed = false;
+      const VkImageView view = fg.vistaRefresh(10.0 + tick / 165.0, 165.0, &changed);
+      if (!changed || !view) die("depthfill: missing refresh");
+    };
+    arrive(0, 11, 0), check("first original", 1, 0, false);
+    arrive(1, 11, 1), check("first pair", 2, 1, true);
+    arrive(2, 11, 1), check("third original waits", 2, 1, true);
+    arrive(3, 0, 0), check("arrival promotes the waiting map", 3, 2, true);
+    refresh(10), check("refresh promotes an original without a map", 3, 2, false);
+    arrive(4, 12, 0), check("next mapped original waits", 3, 2, false);
+    arrive(5, 13, 1), check("one mapped side", 4, 2, false);
+    arrive(6, 13, 0), check("both mapped but different producers", 5, 3, false);
+    refresh(18), check("refresh promotes a matching pair", 6, 3, true);
+    arrive(7, 14, 1), check("last fill original waits", 6, 3, true);
+    fg.gameDepth(nullptr);   /* the arriving original's map cannot replace the pending one */
+    if (!fg.preparar(dev, w, h, 4, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft, false)) die("depthfill: " + err);
+    check("pending original becomes the first batch", 7, 4, false);
+    arrive(8, 14, 0), check("first full batch pair", 8, 4, true);
+    std::printf("depthfill: 9 originals at 60 fps, 165 Hz, %ld maps uploaded, %ld late; waiting, both promotions and first batch %s\n",
+                fg.depthMaps(), fg.lateDepthMaps(), ok ? "ok" : "FAILED");
+    fg.cerrar();
+    return ok ? 0 : 1;
+  }
+  /* the frames, their truths halfway, their vectors and their depth as the reader hands it: once, for the three drives */
+  constexpr int kFrames = 14, kFrom = 6;   /* the first ones only teach FgVideo the vectors' units */
+  const street::Look look{w, h, 0.025f * (float)w};
+  const int reach = std::max(4, (int)std::lround(24.0 * h / 1080.0)), near = std::max(2, (int)std::lround(2.0 * h / 1080.0));
+  std::vector<Frame> frames, truths;
+  std::vector<std::vector<uint8_t>> bands;
+  std::vector<gamemotion::Field> fields;
+  std::vector<gamedepth::Map> maps;
+  for (int j = -1; j < kFrames; j++) {   /* maps[0] is the frame before the first one's, for the late drive */
+    const Frame full = street::depth(look, (float)j);
+    gamedepth::Map m;
+    m.seq = (uint64_t)(j + 2), m.sourceW = (uint32_t)w, m.sourceH = (uint32_t)h, m.near.resize((size_t)gamedepth::kMapW * gamedepth::kMapH);
+    for (int y = 0; y < gamedepth::kMapH; y++)
+      for (int x = 0; x < gamedepth::kMapW; x++)
+        m.near[(size_t)y * gamedepth::kMapW + x] =
+            full[(((size_t)((y + 0.5) * h / gamedepth::kMapH)) * w + (size_t)((x + 0.5) * w / gamedepth::kMapW)) * 4];
+    maps.push_back(std::move(m));
+    if (j < 0) continue;
+    frames.push_back(street::frame(look, (float)j));
+    fields.push_back(street::field(look, (float)j));
+    std::vector<uint8_t> front;
+    truths.push_back(street::frame(look, (float)j - 0.5f, &front));
+    bands.push_back(grown(front, w, h, reach));
+  }
+  struct Drive {
+    double all = 0, band = 0, off = 0, spur = 0;
+    long maps = 0, priors = 0;
+  };
+  auto drive = [&](int depthWay) {   /* 0 none · 1 each frame's own · 2 the frame before's */
+    FgVideo fg;
+    Drive r;
+    const double interval = 1.0 / 30.0;
+    int measured = 0;
+    for (int j = 0; j < kFrames; j++) {
+      const double now = 10.0 + j * interval;
+      put(frames[(size_t)j]);
+      if (!fg.preparar(dev, w, h, 2, VK_FORMAT_R8G8B8A8_UNORM, &err, 0, FgVideo::Engine::Weft)) die("FgVideo: " + err);
+      fg.gameMotion(true, j > 0 ? &fields[(size_t)j] : nullptr, 1.0f, false);
+      gamedepth::Map m = maps[(size_t)(depthWay == 2 ? j : j + 1)];
+      m.late = depthWay == 2 ? 1 : 0;
+      fg.gameDepth(depthWay ? &m : nullptr);
+      if (!fg.nuevoReal(real, now, &err)) die("nuevoReal: " + err);
+      bool changed = false;
+      const VkImageView made = fg.vista(now, &changed);
+      fg.vista(now + 0.75 * interval, &changed);
+      if (j < kFrom || !made) continue;
+      const Frame own = get(fg.imagenDe(made));
+      const Frame &t = truths[(size_t)j];
+      const Region reg = region(own, t, bands[(size_t)j], 1);
+      r.all += ::psnr(own, t), r.band += reg.psnr, r.off += reg.off * 100.0, r.spur += street::spurious(own, t, bands[(size_t)j], w, h, near);
+      measured++;
+    }
+    vkDeviceWaitIdle(dev.device());
+    r.maps = fg.depthMaps(), r.priors = fg.motionFigures().priors;
+    fg.cerrar();
+    if (measured) r.all /= measured, r.band /= measured, r.off /= measured, r.spur /= measured;
+    return r;
+  };
+  const char *names[3] = {"the game's vectors alone", "and each frame's own depth", "and the frame before's depth"};
+  Drive runs[3];
+  for (int way = 0; way < 3; way++) {
+    runs[way] = drive(way);
+    std::printf("  %-30s %6.2f dB · band %6.2f dB · off %5.2f %% · false edges %6.2f · %ld real frames analysed with the vectors, %ld with their depth map\n",
+                names[way], runs[way].all, runs[way].band, runs[way].off, runs[way].spur, runs[way].priors, runs[way].maps);
+  }
+  bool ok = true;
+  if (runs[0].maps != 0) std::printf("FAIL: depth maps counted in the drive that was given none\n"), ok = false;
+  if (runs[0].priors < kFrames - kFrom) std::printf("FAIL: the vectors' units were not learnt in the first frames\n"), ok = false;
+  if (runs[1].maps < kFrames || runs[2].maps < kFrames) std::printf("FAIL: FgVideo did not analyse every real frame with the map it was given\n"), ok = false;
+  if (runs[1].spur > 0.92 * runs[0].spur || runs[1].off > 0.9 * runs[0].off)
+    std::printf("FAIL: with each frame's own depth, %.2f of the false edges and %.2f of the pixels off of the vectors alone (at most 0.92 and 0.9)\n",
+                runs[1].spur / runs[0].spur, runs[1].off / runs[0].off),
+        ok = false;
+  if (runs[2].spur > 1.03 * runs[0].spur || runs[2].off > 1.0 * runs[0].off)
+    std::printf("FAIL: with the depth a frame late, worse than the vectors alone (%.2f of its false edges, %.2f of its pixels off)\n", runs[2].spur / runs[0].spur,
+                runs[2].off / runs[0].off),
+        ok = false;
+  return ok ? 0 : 1;
+}
+
+/* weft_test depthreader: (3.2.22) no card: game_depth_reader.h against a region made here as the layer makes it
+   (capa/protocolo.h): a 2560 x 1440 depth with a sky, a ground coming nearer and a near box, in each format and either way
+   round. What it checks: near is bright and the sky 0; which number is read for the depth the game hands DLSS and for its
+   most used buffer (the next one if the card has written it and the layer is not capped, the field's own if not, a frame
+   late); a slot half written, a float image that is not a depth and a map with no scene are not given; and the pairing of
+   gamemotion::Reader (the depth's number and its age, from the fields kept). And the processor's time for one map */
+int depthReader() {
+  const std::string name = "/spatialhub-test-depth-" + std::to_string((long)getpid());
+  setenv("ODYSSEYVK_PROFUNDIDAD_SHM", name.c_str(), 1);
+  const uint32_t w = 2560, h = 1440;
+  const uint64_t slotSize = ((uint64_t)ODVK_PROF_DATOS + (uint64_t)w * h * 4 + 8 + 4095) / 4096 * 4096;
+  const size_t total = ODVK_PROF_CABECERA + 3 * slotSize;
+  const int fd = shm_open(name.c_str(), O_CREAT | O_RDWR | O_TRUNC, 0600);
+  if (fd < 0 || ftruncate(fd, (off_t)total) != 0) die("depthreader: no shared memory");
+  uint8_t *base = (uint8_t *)mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (base == MAP_FAILED) die("depthreader: mmap");
+  OdvkProfCabecera *c = (OdvkProfCabecera *)base;
+  auto header = [&](uint32_t format, uint32_t bpp, uint32_t origin) {
+    std::memset(base, 0, ODVK_PROF_CABECERA);
+    c->version = ODVK_PROF_VERSION, c->pid = (int32_t)getpid(), c->ancho = w, c->alto = h, c->formato = format, c->bytesPunto = bpp;
+    c->huecos = 3, c->tamHueco = slotSize, c->origen = origin, c->magia = ODVK_PROF_MAGIA;
+  };
+  /* the scene's distance at a point, in metres: sky above, a ground from 60 m at the horizon to 2 m at the bottom, a box at
+     3 m. `shift` moves the box, so that two depths can be told apart */
+  auto distance = [&](uint32_t x, uint32_t y, int shift) -> float {
+    if ((int)x > 900 + shift && (int)x < 1300 + shift && y > 500 && y < 1100) return 3.0f;
+    if (y < 500) return 0.0f;   /* sky */
+    return 60.0f - 58.0f * (float)(y - 500) / (float)(h - 500);
+  };
+  /* depth number `seq` into its slot; `whole` false leaves it as the card would half way through */
+  auto write = [&](uint64_t seq, uint32_t format, bool reversed, int shift, bool whole = true, bool garbage = false, bool onlySky = false) {
+    uint8_t *slot = base + ODVK_PROF_CABECERA + (seq % 3) * slotSize;
+    std::memcpy(slot, &seq, 8);
+    const float zn = 0.1f;
+    for (uint32_t y = 0; y < h; y++)
+      for (uint32_t x = 0; x < w; x++) {
+        const float d = onlySky ? 0.0f : distance(x, y, shift);
+        const float nearness = d > 0.0f ? zn / d : 0.0f;          /* reversed Z with the far plane at infinity */
+        float v = reversed ? nearness : 1.0f - nearness;
+        if (garbage && ((x + y) % 7) == 0) v = 3.0e38f;
+        uint8_t *p = slot + ODVK_PROF_DATOS + ((size_t)y * w + x) * (format == 124 ? 2 : 4);
+        if (format == 124) {
+          const uint16_t u = (uint16_t)std::lround(v * 65535.0f);
+          std::memcpy(p, &u, 2);
+        } else if (format == 129) {
+          const uint32_t u = (uint32_t)std::lround((double)v * 16777215.0);
+          std::memcpy(p, &u, 4);
+        } else {
+          std::memcpy(p, &v, 4);
+        }
+      }
+    if (whole) std::memcpy(slot + slotSize - 8, &seq, 8), c->ultimoSeq = seq;
+  };
+  bool ok = true;
+  auto check = [&](bool good, const char *what) {
+    if (!good) std::printf("FAIL: %s\n", what), ok = false;
+  };
+  auto at = [](const gamedepth::Map &m, double u, double v) { return (int)m.near[(size_t)(v * gamedepth::kMapH) * gamedepth::kMapW + (size_t)(u * gamedepth::kMapW)]; };
+  /* each format, either way round: the same nearness */
+  const struct {
+    uint32_t format, bpp;
+    bool reversed;
+    const char *name;
+  } kinds[] = {{100, 4, true, "R32_SFLOAT"}, {130, 4, true, "D32_SFLOAT_S8_UINT"}, {126, 4, true, "D32_SFLOAT, reversed Z"}, {126, 4, false, "D32_SFLOAT"}, {129, 4, true, "D24_UNORM_S8_UINT, reversed Z"}, {124, 2, false, "D16_UNORM"}};
+  for (const auto &k : kinds) {
+    header(k.format, k.bpp, 0);
+    write(5, k.format, k.reversed, 0);
+    gamedepth::Reader reader;
+    reader.poll(0.0, false, getpid());
+    gamedepth::Map m;
+    const bool got = reader.take(5, 0, m);
+    std::printf("  %-30s %s", k.name, got ? "" : "no map\n");
+    if (!got) {
+      check(false, "a whole depth was not read");
+      continue;
+    }
+    const int sky = at(m, 0.5, 0.1), far = at(m, 0.1, 0.40), middle = at(m, 0.1, 0.7), bottom = at(m, 0.1, 0.97), box = at(m, 0.43, 0.55);
+    std::printf("sky %d · ground at the horizon %d, halfway %d, at the bottom %d · the box %d · %s · number %llu, %d late\n", sky, far, middle, bottom, box,
+                m.reversed ? "far end at 0" : "far end at 1", (unsigned long long)m.seq, m.late);
+    /* D16 has too few steps near its far end to tell the horizon from the sky: only its order is asked of it */
+    check(sky == 0 && far <= middle && middle < bottom && box > middle + 20 && m.reversed == k.reversed && m.pid == getpid(), "the nearness is not the scene's");
+    check(k.format == 124 || far > sky, "the ground at the horizon is not told from the sky");
+  }
+  /* which number: the depth the game hands DLSS is the field's own; older by a field it is a frame late; by two, none */
+  {
+    header(126, 4, 0);
+    write(7, 126, true, 0), write(8, 126, true, 200);
+    gamedepth::Reader reader;
+    reader.poll(0.0, false, getpid());
+    gamedepth::Map m;
+    check(reader.take(8, 0, m) && m.seq == 8 && m.late == 0, "DLSS's depth: the field's own number, in step");
+    check(reader.take(8, 1, m) && m.seq == 8 && m.late == 1, "DLSS's depth, the same number as the field before: a frame late");
+    check(!reader.take(8, 2, m), "DLSS's depth two fields old must not be given");
+    check(!reader.take(0, 0, m), "no number, no map");
+    check(c->lectorLatido == 0, "default reads never ask the game to copy depth");
+    reader.poll(0.1, true, getpid() + 1);
+    check(!reader.take(8, 0, m) && !c->lectorLatido, "another game cannot supply a map or receive a depth heartbeat");
+    reader.poll(0.2, true, 0);
+    check(!reader.take(8, 0, m) && !c->lectorLatido, "unknown capture owner cannot use or request maps");
+    reader.poll(0.3, true, getpid());
+    check(reader.take(8, 0, m) && c->lectorLatido, "an explicit request reaches the captured producer");
+    c->pid++;
+    check(!reader.take(8, 0, m), "a producer switch after poll invalidates the map");
+  }
+  /* the most used buffer: the next number if the card has written it, the field's own (a frame late) if not or if capped */
+  {
+    header(126, 4, 1);
+    write(7, 126, true, 0), write(8, 126, true, 200);
+    gamedepth::Reader reader;
+    reader.poll(0.0, false, getpid());
+    gamedepth::Map m;
+    c->presentes = 18;
+    check(reader.take(7, 0, m, 17) && m.seq == 8 && m.late == 0 && at(m, 0.50, 0.55) > at(m, 0.37, 0.55) + 20, "most used buffer: the next number, the frame's own");
+    check(reader.take(7, 0, m, 15) && m.seq == 7 && m.late == 1, "a later native map cannot be assigned by sequence alone");
+    c->lectorTopeFps = 30;
+    check(reader.take(7, 0, m, 17) && m.seq == 7 && m.late == 1, "most used buffer with the layer capped: the field's own number, a frame late");
+    c->lectorTopeFps = 0;
+    write(9, 126, true, 400, false);   /* the card has started on number 9 and not finished */
+    check(reader.take(8, 0, m) && m.seq == 8 && m.late == 1, "most used buffer, the next number not written yet: the field's own, a frame late");
+    check(!reader.take(8, 1, m), "most used buffer already a field old must not be given");
+    write(10, 126, true, 0);   /* number 7's slot is written over */
+    check(!reader.take(7, 0, m) || m.seq == 8, "a slot written over is not number 7 any more");
+  }
+  /* not a depth, and no scene */
+  {
+    header(126, 4, 0);
+    write(4, 126, true, 0, true, true);
+    gamedepth::Reader reader;
+    reader.poll(0.0, false, getpid());
+    gamedepth::Map m;
+    check(!reader.take(4, 0, m), "a float image with values outside 0..1 is not a depth");
+    write(5, 126, true, 0, true, false, true);
+    check(!reader.take(5, 0, m), "a depth with nothing but sky gives no map");
+  }
+  /* the scale follows from map to map: two depths in a row give the box the same byte */
+  {
+    header(126, 4, 0);
+    gamedepth::Reader reader;
+    reader.poll(0.0, false, getpid());
+    gamedepth::Map a, b;
+    write(11, 126, true, 0), reader.take(11, 0, a);
+    write(12, 126, true, 60), reader.take(12, 0, b);
+    check(!a.near.empty() && !b.near.empty() && std::abs(at(a, 0.40, 0.9) - at(b, 0.40, 0.9)) <= 2, "the same ground changes value from one map to the next");
+    /* the processor, per map */
+    std::vector<double> took;
+    for (int i = 0; i < 200; i++) {
+      const double t0 = now();
+      reader.take(12, 0, b);
+      took.push_back((now() - t0) * 1000);
+    }
+    std::sort(took.begin(), took.end());
+    std::printf("  processor: one map of %d x %d from a %u x %u depth (%.1f MB in the shared memory): median %.3f ms, p95 %.3f\n", gamedepth::kMapW, gamedepth::kMapH, w, h,
+                (double)w * h * 4 / 1048576.0, took[took.size() / 2], took[took.size() * 95 / 100]);
+  }
+  munmap(base, total), close(fd), shm_unlink(name.c_str());
+  /* the pairing: gamemotion::Reader says which depth a real frame's field carries and how many fields have carried it */
+  {
+    const std::string motionName = "/spatialhub-test-motion-" + std::to_string((long)getpid());
+    setenv("SPATIALHUB_MOTION_SHM", motionName.c_str(), 1);
+    const uint64_t slot = shMotionSlotSize(4096);
+    const size_t size = SH_MOTION_HEADER + SH_MOTION_SLOTS * slot;
+    const int mfd = shm_open(motionName.c_str(), O_CREAT | O_RDWR | O_TRUNC, 0600);
+    if (mfd < 0 || ftruncate(mfd, (off_t)size) != 0) die("depthreader: no shared memory for the vectors");
+    uint8_t *mb = (uint8_t *)mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
+    ShMotionHeader *mh = (ShMotionHeader *)mb;
+    mh->pid = getpid(), mh->magic = SH_MOTION_MAGIC, mh->version = SH_MOTION_VERSION, mh->slots = SH_MOTION_SLOTS, mh->slotSize = slot;
+    auto field = [&](uint64_t seq, uint64_t depthSeq, uint64_t ageNs = 0) {
+      uint8_t *s = mb + shMotionSlotOffset(mh, seq % SH_MOTION_SLOTS);
+      ShMotionSlot head{};
+      head.seqBefore = seq, head.renderW = 960, head.renderH = 540, head.fieldW = 480, head.fieldH = 270, head.sourceFormat = 83, head.flags = SH_MOTION_FROM_LAUNCH;
+      head.depthSeq = depthSeq, head.recordNs = gamemotion::monotonicNs() - ageNs, head.presents = seq;
+      std::memcpy(s, &head, sizeof head);
+      std::memcpy(s + slot - 8, &seq, 8);
+      mh->lastSeq = seq;
+    };
+    gamemotion::Reader motion;
+    float steps = 0.0f;
+    int old = -1;
+    field(1, 40), motion.poll(1.000, true);
+    motion.take(1.001, 1.0 / 60.0, &steps);
+    check(motion.takenDepth(getpid(), &old) == 40 && old == 0, "the first field's depth number");
+    field(2, 41), motion.poll(1.017, true);
+    check(motion.take(1.018, 1.0 / 60.0, &steps) != nullptr && steps == 1.0f && motion.takenDepth(getpid(), &old) == 41 && old == 0, "a new depth with each field: in step");
+    check(motion.takenDepth(getpid() + 1, &old) == 0 && motion.takenDepth(0, &old) == 0, "a field from another producer or an unknown window cannot name a depth");
+    motion.take(1.019, 1.0 / 60.0, &steps);
+    check(motion.takenDepth(getpid(), &old) == 0, "a repeated field cannot give a second original its depth");
+    field(3, 41), motion.poll(1.034, true);
+    motion.take(1.035, 1.0 / 60.0, &steps);
+    check(motion.takenDepth(getpid(), &old) == 41 && old == 1, "the same depth as the field before: one field old");
+    field(4, 41), motion.poll(1.051, true);
+    motion.take(1.052, 1.0 / 60.0, &steps);
+    check(motion.takenDepth(getpid(), &old) == 41 && old == 2, "and two fields old");
+    motion.take(2.5, 1.0 / 60.0, &steps);
+    check(motion.takenDepth(getpid(), &old) == 0, "no fresh field, no depth number");
+    field(5, 42), field(6, 42), motion.poll(2.52, true);
+    motion.take(2.52, 1.0 / 60.0, &steps);
+    check(motion.takenDepth(getpid(), &old) == 42 && old == 1, "a skipped poll still counts the previous published field");
+    field(7, 43, 1000000000ull), motion.poll(2.54, true);
+    motion.take(2.54, 1.0 / 60.0, &steps);
+    check(!motion.takenDepth(getpid(), &old), "opening an old publication does not make it a fresh field");
+    mh->pid++;
+    field(1, 70), motion.poll(2.56, true);
+    motion.take(2.56, 1.0 / 60.0, &steps);
+    check(!motion.takenDepth(getpid(), &old) && motion.takenDepth(mh->pid, &old) == 70 && old == 0, "a new producer starts a separate history");
+    munmap(mb, size), close(mfd), shm_unlink(motionName.c_str());
+  }
+  std::printf(ok ? "the reader gives each real frame its own depth, or none\n" : "FAIL\n");
   return ok ? 0 : 1;
 }
 
@@ -4108,6 +4754,9 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (mode == "motionviewer" && argc >= 4) return motionViewer(std::atoi(argv[2]), std::atoi(argv[3]));
+  if (mode == "depthviewer" && argc >= 4) return depthViewer(std::atoi(argv[2]), std::atoi(argv[3]));
+  if (mode == "depthfill" && argc >= 4) return depthViewer(std::atoi(argv[2]), std::atoi(argv[3]), true);
+  if (mode == "depthreader") return depthReader();
   if (mode == "edges" && argc >= 5) return edges(std::atoi(argv[2]), std::atoi(argv[3]), argv[4], argc > 5 ? std::atoi(argv[5]) : 6);
   if (mode == "motion" && argc >= 5) return motion(std::atoi(argv[2]), std::atoi(argv[3]), argv[4], argc > 5 ? std::atoi(argv[5]) : 8);
   if (mode == "ribs" && argc >= 5)

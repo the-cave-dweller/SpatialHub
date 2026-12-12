@@ -205,7 +205,23 @@ bool FgVideo::openWeft(std::string *err) {
   Weft::Options options;
   options.bgr = formato_ == VK_FORMAT_B8G8R8A8_UNORM;
   const VkImageView views[2] = {fuente_[0].view, fuente_[1].view};
-  if (!weft_.init(dev_->phys(), d, w_, h_, views, n_, options, err)) return false;
+  /* (3.2.22) and two inputs for the game's depth of each real frame, which Weft is told of frame by frame (depthBefore):
+     without a map it goes by the picture alone, as before. No depth map is made for the generated frames: nothing reads it */
+  Weft::Depth depth;
+  std::string depthError;
+  bool guided = openDepth(&depthError);
+  if (guided) {
+    depth.views[0] = depthIn_[0].view, depth.views[1] = depthIn_[1].view;
+    depth.w = gamedepth::kMapW, depth.h = gamedepth::kMapH, depth.outputs = false;
+    guided = weft_.init(dev_->phys(), d, w_, h_, views, n_, options, &depthError, &depth);
+  }
+  if (!guided) {
+    for (Img &im : depthIn_) destruir(im);
+    depthIn_.clear();
+    std::printf("[weft] game depth unavailable (%s), using picture analysis\n", depthError.c_str());
+    if (!weft_.init(dev_->phys(), d, w_, h_, views, n_, options, err)) return false;
+  }
+  weft_.useDepth(false);
   /* (2.6.20) its analysis on another card, if one was asked for (offloadTo). Nothing here waits for it: the other card is
      opened by a thread, and until it answers the flow is measured on this one */
   remotePci_ = remoteWantPci_, remoteIndex_ = remoteWantIndex_, remoteWhole_ = remoteWantWhole_;
@@ -278,7 +294,7 @@ bool FgVideo::openWeft(std::string *err) {
   vkBeginCommandBuffer(cb, &bi);
   std::vector<VkImageMemoryBarrier> bs;
   std::vector<Img> waiting = {waiting_, held_, trial_, lastReal_, beforeReal_};
-  for (const std::vector<Img> *group : {&fuente_, &anillo_, &waiting})
+  for (const std::vector<Img> *group : {&fuente_, &anillo_, &waiting, &depthIn_})
     for (const Img &i : *group) {
       if (!i.img) continue;
       VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -306,7 +322,7 @@ bool FgVideo::openWeft(std::string *err) {
 
 /* Weft's side of nuevoReal: everything in one command buffer on the viewer's queue, so there is nothing to wait for and
    nothing to bring later: what the viewer draws after this comes after it */
-bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times, frame_trace::Capture capture) {
+bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times, frame_trace::Capture capture, gamedepth::Map &depth) {
   const VkDevice d = dev_->device();
   if (trialOn_ && trialCb_ == cbSig_ && !settle(trialAt_, true, err)) return false;   /* (2.7.5) its buffer comes round: the trial first */
   const size_t k = cbSig_;
@@ -344,6 +360,7 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
   if (!whole && compose_.opened()) compose_.skip();
   /* (2.6.20) with the other card measuring the flow, only the luminance is made here; the flow comes later (bringWeft) */
   const bool away = !whole && remoteLive();
+  depthBefore(cb, k, newest, !away && !whole, depth);
   motionBefore(cb, k, !away && !whole);   /* (3.1.4) the game's vectors as the analysis's prior, and the last pair's verdict */
   if (away || whole) weft_.recordLuma(cb, newest);
   else weft_.recordAnalysis(cb, newest);
@@ -513,6 +530,70 @@ void FgVideo::gameMotion(bool overGame, const gamemotion::Field *field, float st
   guardWanted_ = guard;
   fieldHere_ = overGame && field && field->valid() && steps > 0.0f;
   if (fieldHere_) field_ = *field, fieldSteps_ = steps;
+}
+
+/* ---- (3.2.22) the game's depth of each real frame (game_depth_reader.h) ---- */
+void FgVideo::gameDepth(const gamedepth::Map *map) {
+  if (map && map->seq && map->near.size() == (size_t)gamedepth::kMapW * gamedepth::kMapH) depthMap_ = *map;
+  else depthMap_.seq = 0;
+}
+
+/* Weft's two depth inputs: one byte a point, the reader's size, in GENERAL like the frames */
+bool FgVideo::openDepth(std::string *err) {
+  const VkDevice d = dev_->device();
+  depthIn_.assign(2, Img{});
+  for (Img &im : depthIn_) {
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D, ci.format = VK_FORMAT_R8_UNORM;
+    ci.extent = {(uint32_t)gamedepth::kMapW, (uint32_t)gamedepth::kMapH, 1}, ci.mipLevels = 1, ci.arrayLayers = 1, ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    VkMemoryRequirements mr{};
+    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    if (vkCreateImage(d, &ci, nullptr, &im.img) != VK_SUCCESS) return (err && (*err = "vkCreateImage (Weft's depth input)", true)), false;
+    vkGetImageMemoryRequirements(d, im.img, &mr);
+    ai.allocationSize = mr.size, ai.memoryTypeIndex = tipoMemoria(dev_->phys(), mr.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+    if (ai.memoryTypeIndex == UINT32_MAX || vkAllocateMemory(d, &ai, nullptr, &im.mem) != VK_SUCCESS || vkBindImageMemory(d, im.img, im.mem, 0) != VK_SUCCESS)
+      return (err && (*err = "out of video memory (Weft's depth input)", true)), false;
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = im.img, vi.viewType = VK_IMAGE_VIEW_TYPE_2D, vi.format = ci.format, vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    if (vkCreateImageView(d, &vi, nullptr, &im.view) != VK_SUCCESS) return (err && (*err = "vkCreateImageView (Weft's depth input)", true)), false;
+  }
+  return true;
+}
+
+/* before the analysis of a new real frame, in its command buffer `k`: its depth map, if the viewer handed one in for it
+   (gameDepth), uploaded into the input the frame's slot reads, and Weft told whether this frame has one. A map is one
+   frame's: the next real frame needs its own. `local`: the analysis is made here, in this buffer; with it on another card
+   (weft_remote.h, weft_compose.h) no depth goes there, and none is used here either, so that the picture does not depend
+   on which card answered */
+void FgVideo::depthBefore(VkCommandBuffer cb, size_t k, int slot, bool local, gamedepth::Map &map) {
+  const bool here = map.seq != 0;
+  map.seq = 0;
+  weft_.useDepth(false);
+  if (!local || !overGame_ || !here || depthIn_.size() != 2) return;
+  if (depthUp_.size() != cbs_.size()) {
+    for (HostBuffer &b : depthUp_) dropBuffer(b);
+    depthUp_.assign(cbs_.size(), HostBuffer{});
+  }
+  const VkDeviceSize bytes = (VkDeviceSize)gamedepth::kMapW * gamedepth::kMapH;
+  if (!hostBuffer(depthUp_[k], bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, false, nullptr)) return;
+  std::memcpy(depthUp_[k].map, map.near.data(), (size_t)bytes);
+  const VkImage to = depthIn_[(size_t)(slot & 1)].img;
+  const uint32_t same = VK_QUEUE_FAMILY_IGNORED;
+  const VkImageMemoryBarrier pre = barrera(to, same, same, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+  VkBufferImageCopy c{};
+  c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)gamedepth::kMapW, (uint32_t)gamedepth::kMapH, 1};
+  vkCmdCopyBufferToImage(cb, depthUp_[k].buf, to, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+  const VkImageMemoryBarrier post = barrera(to, same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
+  weft_.useDepth(true, map.pid);
+  if (map.late) depthLate_++;
+  if (depthUsed_++ == 0) {
+    std::printf("[weft] first real frame analysed with the game's own depth (pid %d, %ux%u, %s, %s)\n", map.pid, map.sourceW, map.sourceH,
+                map.origin == 1 ? "the game's most used depth buffer" : "the depth the game hands DLSS", map.late ? "one game frame late" : "in step");
+    std::fflush(stdout);
+  }
 }
 
 FgVideo::MotionFigures FgVideo::motionFigures() const {
@@ -823,8 +904,9 @@ void FgVideo::recordCopy(VkCommandBuffer cb, VkImage from, VkImage to) {
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, post);
 }
 
-void FgVideo::recordPromote(VkCommandBuffer cb) {
+void FgVideo::recordPromote(VkCommandBuffer cb, size_t k) {
   const int slot = (int)(lote_ % 2);
+  depthBefore(cb, k, slot, !aheadSent_, waitingDepth_);
   recordCopy(cb, waiting_.img, fuente_[(size_t)slot].img);
   dropFlow(flowTicket_);   /* the pair before is over; a flow of its own that was never needed is not wanted */
   if (aheadSent_) {
@@ -848,9 +930,10 @@ bool FgVideo::newRealFill(const VkImg &src, double ahora, std::string *err) {
   size_t k = 0;
   VkCommandBuffer cb = beginOwn(&k, err);
   if (!cb) return false;
-  if (a.promote) recordPromote(cb);
+  if (a.promote) recordPromote(cb, k);
   const int slot = (int)(lote_ % 2);   /* the one this frame takes: now, or when its turn comes */
   if (a.direct) {
+    depthBefore(cb, k, slot, !away, depthMap_);
     recordCopy(cb, src.img, fuente_[(size_t)slot].img);
     dropFlow(flowTicket_);
     if (away) weft_.recordLuma(cb, slot);
@@ -859,6 +942,9 @@ bool FgVideo::newRealFill(const VkImg &src, double ahora, std::string *err) {
     lote_++;
   } else {
     recordCopy(cb, src.img, waiting_.img);
+    if (away) depthMap_.seq = 0;
+    std::swap(waitingDepth_, depthMap_);
+    depthMap_.seq = 0;
     /* it waits its turn, and its flow is measured meanwhile: its luminance goes to the other card now */
     dropFlow(aheadTicket_);
     aheadSent_ = away;
@@ -885,7 +971,7 @@ VkImageView FgVideo::vistaRefresh(double ahora, double refreshHz, bool *cambio, 
   size_t k = 0;
   VkCommandBuffer cb = beginOwn(&k, &e);
   if (!cb) return ultimaVista_;
-  if (turn.promote) recordPromote(cb);
+  if (turn.promote) recordPromote(cb, k);
   const int newest = (int)((lote_ + 1) % 2);   /* the slot the engine's newest frame went to */
   const size_t a = anilloSig_;
   anilloSig_ = (anilloSig_ + 1) % anillo_.size();
@@ -948,6 +1034,8 @@ void FgVideo::cerrar() {
     destruir(lastReal_);
     destruir(beforeReal_);
     for (HostBuffer &b : priorUp_) dropBuffer(b);
+    for (HostBuffer &b : depthUp_) dropBuffer(b);
+    for (Img &i : depthIn_) destruir(i);
     dropBuffer(readback_);
     if (probeMap_) vkUnmapMemory(dev_->device(), probeMem_);
     if (probe_) vkDestroyBuffer(dev_->device(), probe_, nullptr);
@@ -965,6 +1053,8 @@ void FgVideo::cerrar() {
   waiting_ = held_ = trial_ = lastReal_ = beforeReal_ = Img{};
   probe_ = VK_NULL_HANDLE, probeMem_ = VK_NULL_HANDLE, probeMap_ = nullptr, probeSlot_ = 0, probeBefore_ = false, trialOn_ = false;
   priorUp_.clear(), readback_ = HostBuffer{}, readbackPending_ = false, readbackLevel_ = -1, fieldHere_ = false, flowSpeed_ = -1.0f;   /* (3.1.4) */
+  depthUp_.clear(), depthIn_.clear();
+  depthMap_ = {}, waitingDepth_ = {};
   cadence_.reset(), realBeforeAt_ = -1.0, batchStart_ = 0.0, batchBefore_.clear();
   planFrom_ = planTo_ = beforeFrom_ = beforeTo_ = shownMoment_ = -1.0, planCount_ = beforeCount_ = 0, lockClasses_ = 0, shownPoint_ = -1, freshView_ = false;
   heldReady_ = false, heldFrom_ = -1.0, bringWaitMs_ = -1.0;
@@ -1263,12 +1353,13 @@ void FgVideo::switchFill(bool fill) {
   plan_.clear(), pending_.clear(), batch_.clear(), owed_ = Owed{}, heldReady_ = false, heldFrom_ = -1.0, bringWaitMs_ = -1.0;
   filler_.reset();
   fill_ = fill;
+  if (fill) weft_.usePrior(false);   /* a batch's motion prior belongs to that batch */
   if (fill && lote_ >= 2 && realBeforeAt_ > 0.0 && ultimoReal_ > realBeforeAt_) {
     filler_.arrived(realBeforeAt_), filler_.arrived(ultimoReal_);
   } else if (!fill && waitingFrame >= 0) {
     VkImg frame;
     frame.img = waiting_.img, frame.view = waiting_.view, frame.w = w_, frame.h = h_;
-    if (!newRealWeft(frame, ultimoReal_, &e, nullptr, {})) std::printf("[weft] the waiting frame to the first batch: %s\n", e.c_str());
+    if (!newRealWeft(frame, ultimoReal_, &e, nullptr, {}, waitingDepth_)) std::printf("[weft] the waiting frame to the first batch: %s\n", e.c_str());
   }
   std::printf("[weft] %s, in place: Weft was not closed and opened again\n", fill ? "filling to the screen's refresh" : "back to batches");
   std::fflush(stdout);
@@ -1316,7 +1407,7 @@ bool FgVideo::takeReal(const VkImg &src, double ahora, std::string *err, const s
   reales_++;
   /* (3.0.12) adaptive: this distinct real frame's count, once (fg_pacing.h, Adaptive) */
   adaptiveCount_ = engine_ == Engine::Weft && adaptiveOn_ && !fill_ && !times ? adaptive_.taken(ahora) : -1;
-  if (engine_ == Engine::Weft) return fill_ ? newRealFill(src, ahora, err) : newRealWeft(src, ahora, err, times, capture);
+  if (engine_ == Engine::Weft) return fill_ ? newRealFill(src, ahora, err) : newRealWeft(src, ahora, err, times, capture, depthMap_);
   /* 1) the real one to input b%2, once the host has finished reading it (the end of the previous batch) */
   const size_t k = cbSig_;
   cbSig_ = (cbSig_ + 1) % cbs_.size();

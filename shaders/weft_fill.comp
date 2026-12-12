@@ -5,7 +5,9 @@
    the opposite flow of the other frame. It gets the flow of the texels that ARE answered and belong to the same surface:
    its neighbours on this level, and the texels above it on the coarser level, whose holes were filled the same way (that
    is what carries a filling across a band wider than the window). «The same surface» is told by the guide: the picture's
-   luminance or, when the caller has one, its depth map, which says it outright. */
+   luminance or, when the caller has one, its depth map, which says it outright.
+   (3.2.22) With the game's vectors and the depth maps, a texel that pass 3 found hidden behind a nearer surface already
+   carries the game's own vector and is left as it is. */
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D flow;          /* this level's, after the median */
 layout(set = 0, binding = 1) uniform sampler2D guidePrev;
@@ -17,11 +19,15 @@ layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outFlow;
 layout(push_constant) uniform Push {
   ivec2 size;
   ivec2 coarseSize;   /* 0 = there is no coarser level */
-  vec4 f;             /* x: how sharply the guide tells two surfaces apart; negative = no filling, the flow as it comes */
+  vec4 f;             /* x: how sharply the guide tells two surfaces apart; negative = no filling, the flow as it comes ·
+                         (3.2.22) y: 1 = the guide is a depth map · z: with the game's vectors too, how much nearer the
+                         surface a texel's flow lands on has to be for the texel to be hidden behind it; 0 = no vectors */
 } pc;
 
 /* (2.7.15) candidates further apart than this (texels) are two surfaces, and only the slower one fills */
 const float kBoundary = 4.0;
+/* (3.2.22) with a depth map: under this speed (texels) a candidate of the texel's own depth stands still */
+const float kStill = 1.5;
 
 bool answered(vec2 v, vec2 answer) { return length(v + answer) < 0.6 + 0.12 * length(v); }
 
@@ -54,9 +60,10 @@ vec2 filled(int direction, ivec2 at, vec2 own, sampler2D guide, sampler2D coarse
         const vec4 back = textureLod(flow, (vec2(n) + 0.5 + v) * inv, 0.0);
         if (!answered(v, component(back, 1 - direction))) continue;
         const float speed = length(v);
-        slowest = min(slowest, speed), fastest = max(fastest, speed);
+        const float like = exp(-abs(texelFetch(guide, n, 0).r - here) * pc.f.x);
+        if (pc.f.y < 0.5 || like > 0.5) slowest = min(slowest, speed), fastest = max(fastest, speed);
         if (speed <= reach) {
-          const float w = exp(-abs(texelFetch(guide, n, 0).r - here) * pc.f.x) / (1.0 + 0.25 * float(i * i + j * j));
+          const float w = like / (1.0 + 0.25 * float(i * i + j * j));
           sum += w * v, total += w;
         }
       }
@@ -65,14 +72,25 @@ vec2 filled(int direction, ivec2 at, vec2 own, sampler2D guide, sampler2D coarse
         const ivec2 c = clamp(base + ivec2(k & 1, k >> 1), ivec2(0), pc.coarseSize - 1);
         const vec2 v = component(texelFetch(coarseFlow, c, 0), direction) * scale;
         const float speed = length(v);
-        slowest = min(slowest, speed), fastest = max(fastest, speed);
+        const float like = exp(-abs(texelFetch(coarseGuide, c, 0).r - here) * pc.f.x);
+        if (pc.f.y < 0.5 || like > 0.5) slowest = min(slowest, speed), fastest = max(fastest, speed);
         if (speed <= reach) {
           const float bilinear = ((k & 1) == 1 ? part.x : 1.0 - part.x) * ((k >> 1) == 1 ? part.y : 1.0 - part.y);
-          const float w = 0.6 * (0.1 + bilinear) * exp(-abs(texelFetch(coarseGuide, c, 0).r - here) * pc.f.x);
+          const float w = 0.6 * (0.1 + bilinear) * like;
           sum += w * v, total += w;
         }
       }
-    if (round == 1 || fastest - slowest < kBoundary) break;
+    /* (3.2.22) With a depth map the hidden texel's own depth already says which surface it is, and the candidates of that
+       depth are the ones that count (the weights above): no guessing by speed, which is wrong whenever what is hidden is
+       not the slower thing (the street behind a walker while the camera turns). So the slowest and the fastest are taken
+       among the candidates of the texel's own depth only, and the second round is left for the one case the depth cannot
+       tell: two motions AT THE SAME DEPTH, one of them standing still. That is a HUD, which a game draws after its depth
+       and is not in it (under the HUD the map holds the scene behind, moving), and the scene next to it still gets the
+       HUD's stillness, as it did by luminance. MEASURED (weft_test motion, the still HUD over five turns, the game's map
+       without the HUD in it; weft_test edges, false edges around what moves in front with the game's vectors): no second
+       round with depth 35.3 dB and 2.35; always the second round, as by luminance, 38.5 and 2.66; this 38.0 and 2.46;
+       without depth 39.0 and 2.88 */
+    if (round == 1 || fastest - slowest < kBoundary || (pc.f.y > 0.5 && slowest > kStill)) break;
     reach = slowest + 1.0 + 0.15 * slowest, sum = vec2(0.0), total = 0.0;
   }
   return total > 1e-4 ? sum / total : own;
@@ -90,7 +108,12 @@ void main() {
   }
   const bool forwardHolds = answered(own.xy, textureLod(flow, (p + own.xy) * inv, 0.0).zw);
   const bool backwardHolds = answered(own.zw, textureLod(flow, (p + own.zw) * inv, 0.0).xy);
-  if (!forwardHolds) own.xy = filled(0, at, own.xy, guidePrev, coarsePrev);
-  if (!backwardHolds) own.zw = filled(1, at, own.zw, guideNew, coarseNew);
+  /* (3.2.22) a texel pass 3 found hidden behind a nearer surface carries the game's own vector (weft_search.comp): it is
+     not answered, as nothing hidden is, and it is not to be filled either */
+  const bool vectors = pc.f.z > 0.0;
+  const bool forwardHidden = vectors && textureLod(guideNew, (p + own.xy) * inv, 0.0).r - texelFetch(guidePrev, at, 0).r > pc.f.z;
+  const bool backwardHidden = vectors && textureLod(guidePrev, (p + own.zw) * inv, 0.0).r - texelFetch(guideNew, at, 0).r > pc.f.z;
+  if (!forwardHolds && !forwardHidden) own.xy = filled(0, at, own.xy, guidePrev, coarsePrev);
+  if (!backwardHolds && !backwardHidden) own.zw = filled(1, at, own.zw, guideNew, coarseNew);
   imageStore(outFlow, at, own);
 }

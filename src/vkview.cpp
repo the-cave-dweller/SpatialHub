@@ -5106,6 +5106,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     const char *e = std::getenv("SPATIALHUB_WEFT_MOTION");
     return e && e[0] == '0';
   }();
+  /* (3.2.22) and the game's own depth of each real frame (src/game_depth_reader.h), paired by the number its field of
+     vectors carries: Weft tells what hides what by it. By default it reads what the layer is already copying for the 3D
+     (nothing more is asked of the game); SPATIALHUB_WEFT_DEPTH=ask has the layer copy it for Weft alone too (3D off), and
+     =0 leaves it out */
+  gamedepth::Reader weftDepth;
+  gamedepth::Map weftDepthMap;
+  int32_t capturedDepthPid = 0;
+  std::string directPidWindow;
+  static const int weftDepthMode = [] {
+    const char *e = std::getenv("SPATIALHUB_WEFT_DEPTH");
+    return !e || !*e ? 1 : e[0] == '0' ? 0 : std::strcmp(e, "ask") == 0 ? 2 : 1;
+  }();
   bool weftMotionGuard = true;
   int fgVideoMult = 0;
   bool fgVideoRoto = false;
@@ -5197,6 +5209,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         field = gameMotion.take(t, fgVideo.pace() > 0.0 ? 1.0 / fgVideo.pace() : 1.0 / 30.0, &steps);
       }
       fgVideo.gameMotion(fgOverGame, field, steps, weftMotionGuard);
+      /* (3.2.22) and that frame's depth, by the number its field carries */
+      const gamedepth::Map *depth = nullptr;
+      if (fgOverGame && !gameMotionOff && weftDepthMode != 0) {
+        /* The direct-frame lookup also identifies the game inside a captured Gamescope window over PipeWire. */
+        const int32_t owner = !opts.desktop && !wv.mediaFuente() && opts.captureUuid == directPidWindow ? capturedDepthPid : 0;
+        weftDepth.poll(glfwGetTime(), weftDepthMode == 2, owner);
+        int fieldsOld = 0;
+        uint64_t presents = 0;
+        const uint64_t number = gameMotion.takenDepth(owner, &fieldsOld, &presents);
+        if (number && weftDepth.take(number, fieldsOld, weftDepthMap, presents)) depth = &weftDepthMap;
+      }
+      fgVideo.gameDepth(depth);
     }
     if (bien) bien = fgVideo.nuevoReal(*real, glfwGetTime(), &efg, made.empty() ? nullptr : &made, capture);
     if (!bien) {
@@ -8743,14 +8767,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static int directSaid = -1;
         static uint64_t taken0 = 0, presents0 = 0, busyTurns = 0, ageN = 0;
         static double ageMs = 0.0;
-        if (now - directPidAt >= 1.0 || now < directPidAt) {
+        if (now - directPidAt >= 1.0 || now < directPidAt || directPidWindow != opts.captureUuid) {
           directPidAt = now;
+          directPidWindow = opts.captureUuid;
           pid_t pid = 0;
 #ifdef HAVE_WAYLAND_WM
           WindowInfo w{};
           if (!opts.captureUuid.empty() && monitorVentanas(ui) && ui.wm.find(opts.captureUuid, w)) pid = (pid_t)w.pid;
 #endif
           directPid = pid > 0 ? (long)ajenas::juegoDeLaVentana(pid) : 0;
+          /* The resolver can retain a live child while a new Gamescope starts. Verify its owner in this lookup,
+             once per second or on a window switch, before matching either shared region. */
+          capturedDepthPid = directPid > 0 && (directPid == pid || gsmode::gamescopeAbove(directPid) == pid) ? (int32_t)directPid : 0;
         }
         if (directPid > 0 && direct.open(directPid)) {
           direct.beat(true, g_hzPanel);   /* the paths that hand the screen over stop asking themselves (g_direct) */
@@ -9885,12 +9913,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (static double motionTold = 0.0; fgOverGame && fgVideo.abierto() && glfwGetTime() - motionTold > 30.0) {
           motionTold = glfwGetTime();
           const FgVideo::MotionFigures mf = fgVideo.motionFigures();
-          if (mf.judged > 0 || mf.priors > 0 || mf.capped > 0) {
+          if (mf.judged > 0 || mf.priors > 0 || mf.capped > 0 || fgVideo.depthMaps() > 0) {
             const gamemotion::Reading r = gamemotion::readingOf(mf.units < 0 ? 0 : mf.units);
             std::printf("[weft] game motion: %ld real frames analysed with the game's vectors (%s), %ld pairs compared with the flow, %ld real frames with "
                         "fewer generated for the speed (last %.1f %% of the width per real frame)\n",
                         mf.priors, mf.units < 0 ? (gameMotion.opened() ? "their units not learnt yet" : "none from the layer") : gamemotion::unitName(r.unit), mf.judged,
                         mf.capped, mf.speed * 100.0f);
+            if (fgVideo.depthMaps() > 0)
+              std::printf("[weft] game depth: %ld real frames analysed with the game's own depth (%ld maps a game frame behind their picture)\n", fgVideo.depthMaps(),
+                          fgVideo.lateDepthMaps());
             std::fflush(stdout);
           }
         }

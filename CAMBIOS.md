@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.50 · Profundidad del juego para Weft en la tarjeta del visor
+
+- Weft aprovecha los mapas de profundidad que la capa ya comparte con el visor. Los empareja con los cuadros mediante los datos de movimiento para distinguir qué superficie tapa a otra. También sirve cuando el juego dibuja en una tarjeta y Weft trabaja en la del monitor. En FIFO y Justo a tiempo, cuando se rellena al refresco, el mapa espera junto a su cuadro. Si falta un mapa reciente del mismo juego, Weft sigue analizando la imagen.
+
 ## Versión 3.2.48 · Prioridad a los cuadros del juego también con Gamescope
 
 - Cuando el juego entrega el renderizado neuronal al visor, este aplica el mismo presupuesto de refresco tanto por captura de ventana como por memoria compartida. Si la red y el tejido superan el presupuesto, presenta los originales. El límite se aplica también con Weft apagado.

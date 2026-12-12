@@ -63,6 +63,7 @@
 #include "weft_remote.h"
 #include "weft_compose.h"
 #include "game_motion.h"
+#include "game_depth_reader.h"
 
 #include <string>
 #include <vector>
@@ -202,6 +203,12 @@ public:
     float speed = -1.0f;   /* the last speed measured, widths of the picture per real frame */
   };
   MotionFigures motionFigures() const;
+  /* (3.2.22) over a game (game_depth_reader.h): the game's own depth of the next real frame, nullptr = none for it. Before
+     each nuevoReal over a game, like gameMotion. Both batches and filling to the refresh use it when analysed on this card. */
+  void gameDepth(const gamedepth::Map *map);
+  long depthMaps() const { return depthUsed_; }   /* real frames analysed with their depth map */
+  long lateDepthMaps() const { return depthLate_; }
+  bool depthPair() const { return weft_.depthInUse(); }
   bool adaptiveOn() const { return adaptiveOn_; }
   /* the generated frames' share of the last two seconds' decisions (0..1); without adaptive, the multiplier's (mult - 1) / mult */
   double generatedShare() const;
@@ -220,6 +227,13 @@ private:
   void dropBuffer(HostBuffer &b);
   void motionBefore(VkCommandBuffer cb, size_t k, bool local);
   void motionAfter(VkCommandBuffer cb, size_t k, bool local);
+  /* (3.2.22) the game's depth (gameDepth): the map of the next real frame, Weft's two depth inputs (written in turn, like
+     the frames) and their uploads, one per command buffer */
+  bool openDepth(std::string *err);
+  void depthBefore(VkCommandBuffer cb, size_t k, int slot, bool local, gamedepth::Map &map);
+  gamedepth::Map depthMap_, waitingDepth_;   /* the arriving picture and the one in waiting_.img */
+  std::vector<HostBuffer> depthUp_;
+  long depthUsed_ = 0, depthLate_ = 0;
   bool overGame_ = false, guardWanted_ = true, fieldHere_ = false;
   gamemotion::Field field_, judgedField_;
   float fieldSteps_ = 0.0f, judgedSteps_ = 0.0f, flowSpeed_ = -1.0f, lastSpeed_ = -1.0f;
@@ -264,7 +278,7 @@ private:
   bool crearAnillo(Img &im, std::string *err);
   bool createOwn(Img &im, VkFormat format, VkImageUsageFlags usage, const char *what, std::string *err);
   bool openWeft(std::string *err);
-  bool newRealWeft(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times, frame_trace::Capture capture);
+  bool newRealWeft(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times, frame_trace::Capture capture, gamedepth::Map &depth);
   bool newRealFill(const VkImg &src, double ahora, std::string *err);
   /* (2.7.5) a real frame taken: what nuevoReal did before, and what the frame in trial gets when it is not a repeat */
   bool takeReal(const VkImg &src, double ahora, std::string *err, const std::vector<float> *times, frame_trace::Capture capture);
@@ -280,7 +294,7 @@ private:
   void stampOpen(VkCommandBuffer cb, size_t k);
   void stampClose(VkCommandBuffer cb, size_t k, int made);
   void recordCopy(VkCommandBuffer cb, VkImage from, VkImage to);
-  void recordPromote(VkCommandBuffer cb);   /* the waiting frame to the engine: its input and its analysis */
+  void recordPromote(VkCommandBuffer cb, size_t k);
   /* (2.6.20) the other card: whether it measures the flow now, the flow of the engine's pair where recordGenerate reads it
      (brought, or measured here in `cb`), a flow that is no longer wanted, and the batch's frames once its flow is in */
   bool remoteLive();
@@ -313,6 +327,7 @@ private:
   std::vector<Pending> pending_;   /* (v1.78) the batch's generated ones that are brought one by one */
   int control_ = -1, ctx_ = -1;
   std::vector<Img> fuente_, destino_, anillo_;
+  std::vector<Img> depthIn_;   /* (3.2.22) Weft's two depth inputs (openDepth) */
   VkSemaphore tl_ = VK_NULL_HANDLE;
   VkCommandPool pool_ = VK_NULL_HANDLE;
   std::vector<VkCommandBuffer> cbs_;
