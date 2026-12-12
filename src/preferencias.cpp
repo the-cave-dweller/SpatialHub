@@ -10841,6 +10841,14 @@ static std::string gamepadActionHint(pad::Button button, int profile) {
   }
 }
 
+/* (3.2.28) the Guide owner chosen here differs from what Steam's file has, and Steam is open: the write waits for it to close.
+   Only for an explicit owner (the hub's wheel or Steam): with the controller off nobody is waiting for the button */
+bool guideWaitsForSteam() {
+  if (!integ::steamAbierto()) return false;
+  const std::string want = integ::guideWanted();
+  return (want == "no" || want == "si") && !integ::steamGuidePending(want).empty();
+}
+
 static void gamepadRows(Hud::State &st, const Valores &v, std::vector<std::string> &ids) {
   auto row = [&](Hud::ItemPanel::Tipo type, std::string title, const char *id) -> Hud::ItemPanel & {
     ids.push_back(id);
@@ -10855,6 +10863,17 @@ static void gamepadRows(Hud::State &st, const Valores &v, std::vector<std::strin
   auto &guide = row(Hud::ItemPanel::Interruptor, idioma::tr("Abrir Steam Big Picture con Guía"), "guia_a_steam");
   guide.valor = v.guiaASteam;
   guide.ayuda = idioma::tr("Reservar Guía para SpatialHub desactiva los atajos de Guía de Steam. Devolverla a Steam restaura el ajuste de la cuenta. Se aplica con Steam cerrado.");
+  /* (3.2.28) the service only writes Steam's Guide settings with Steam closed: while the change waits, the row says so and the
+     same «Cerrar y aplicar» as the launch options is offered (Rodolfo: «siempre que haya parámetros pendientes ofrece cerrar y
+     aplicar los nuevos») */
+  if (guideWaitsForSteam()) {
+    guide.nota = idioma::tr("Steam está abierto: se aplica solo en cuanto lo cierres");
+    const bool gameRunning = !closeapply::runningSteamGames().empty();
+    auto &apply = row(Hud::ItemPanel::Boton, idioma::tr("Cerrar Steam y aplicar ya"), "guia_a_steam:apply");
+    apply.nota = gameRunning ? idioma::tr("Hay un juego abierto: se cierra también y se vuelve a abrir. Lo que no tengas guardado se pierde")
+                             : idioma::tr("Steam se cierra, se aplica y se vuelve a abrir");
+    apply.valorTexto = idioma::tr("Cerrar y aplicar"), apply.valor = true;
+  }
   const auto &device = st.gamepadSnapshot;
   row(Hud::ItemPanel::GamepadTest, !v.mando ? idioma::tr("Apagado") :
       device.name.empty() ? idioma::tr("Sin mando conectado") : device.name, "");
@@ -14730,6 +14749,17 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id == "guia_a_steam") {
     if (!fija("guia_a_steam", v.guiaASteam ? "no" : "si")) return false;
     if (aviso) *aviso = idioma::tr(v.guiaASteam ? "el botón central vuelve a ser del hub (con Steam cerrado)" : "el botón central vuelve a Steam (con Steam cerrado)");
+    return true;
+  }
+  if (id == "guia_a_steam:apply") {   /* (3.2.28) as integ:cerrar_aplicar: apart, and with a game running the first press only asks */
+    const bool gameRunning = !closeapply::runningSteamGames().empty();
+    if (gameRunning && !armReset(id, aviso)) {
+      if (aviso) *aviso = idioma::tr("se cerrará también el juego abierto: pica otra vez en los próximos 12 segundos");
+      return true;
+    }
+    if (aviso)
+      *aviso = closeapply::spawnApply(gameRunning) ? std::string(idioma::tr("cerrando Steam para aplicar el botón Guía; se vuelve a abrir solo"))
+                                                     : std::string(idioma::tr("no se pudo cerrar Steam: ciérralo tú y se aplica solo"));
     return true;
   }
   if (id == "mando_confirmar") {

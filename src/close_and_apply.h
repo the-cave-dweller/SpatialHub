@@ -10,7 +10,8 @@
         close is left running and nothing else is done: nothing is ever killed by force;
      2. Steam is asked to shut down (`steam -shutdown`, its own way out, which saves its settings), and its processes waited
         for. If it does not close, nothing is written;
-     3. the pending lines are written (integ::aplicar, with its backup of Steam's settings);
+     3. the pending lines are written (integ::aplicar, with its backup of Steam's settings), and (3.2.28) the Guide settings
+        that were waiting too (integ::syncSteamGuide): before Steam is back, not left to the service's two-second look;
      4. Steam is opened again, with the game that was running, if any (steam://rungameid/APPID).
    `spatialhub integrations apply-now [--close-game]` runs it (the panel and the service start it apart with spawnApply, so
    neither waits for Steam). */
@@ -119,6 +120,7 @@ inline void askSteamToExit() {
 struct Result {
   bool ok = false;
   int written = 0;
+  bool guideWritten = false;   /* (3.2.28) the Guide settings were waiting for Steam to close and were written */
   bool steamReopened = false;
   std::string closedGame;   /* the appid of the game that was closed, and opened again */
   std::string error;        /* why it stopped, in English for the log */
@@ -137,6 +139,10 @@ inline Result run(const std::vector<std::string> &ids, bool closeGame, bool reop
     return r;
   }
   const bool steamWasOpen = integ::steamAbierto();
+  /* (3.2.28) the Guide settings that wait for Steam to close, as the file is now: the service may write them first once Steam
+     is gone, and the result still has to say they were applied */
+  const std::string guideWant = integ::guideWanted();
+  const bool guideWaited = steamWasOpen && !integ::steamGuidePending(guideWant).empty();
   /* the write is this one's: the service's own (integ::vigilar, when it sees Steam closed with the mark) would race with it */
   const bool hadMark = integ::hayMarca();
   integ::quitarMarca();
@@ -172,6 +178,12 @@ inline Result run(const std::vector<std::string> &ids, bool closeGame, bool reop
   r.written = w.escritos;
   r.ok = w.ok;
   log("[apply] launch options written: %s\n", std::to_string(w.escritos) + (w.respaldo.empty() ? "" : " (backup: " + w.respaldo + ")"));
+  if (!integ::steamAbierto()) {
+    std::string backup, guideError;
+    if (!integ::syncSteamGuide(guideWant, &backup, &guideError)) log("[apply] could not write Steam's Guide settings: %s\n", guideError);
+    r.guideWritten = guideWaited && integ::steamGuidePending(guideWant).empty();
+    if (r.guideWritten) log("[apply] Steam Guide settings written%s\n", backup.empty() ? std::string(" (by the service)") : " (backup: " + backup + ")");
+  }
   if (reopen && steamWasOpen) {
     std::vector<std::string> argv = {"steam"};
     if (!r.closedGame.empty()) argv.push_back("steam://rungameid/" + r.closedGame);

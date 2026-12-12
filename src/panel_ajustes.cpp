@@ -4007,6 +4007,18 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       }
     }
+    /* (3.2.28) Gamepad, every two seconds: whether the Guide row's change still waits for Steam to close (Steam was closed or
+       opened, the service wrote it). Remade only when that answer changes */
+    if (st.pestana == panellayout::kGamepadTab && reloj() - miradaRend >= 2.0) {
+      static int guideWaited = -1;
+      miradaRend = reloj();
+      const int waits = prefs::guideWaitsForSteam() ? 1 : 0;
+      if (waits != guideWaited) {
+        const bool first = guideWaited < 0;
+        guideWaited = waits;
+        if (!first) rellenar(), repintar = true;
+      }
+    }
     /* the version check (v0.95): when it ends it repaints with what GitHub said */
     if (prefs::comprobacionEnMarcha() && prefs::vigilarComprobacion()) {
       const prefs::Actualizacion a = prefs::estadoActualizacion();

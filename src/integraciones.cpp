@@ -1461,10 +1461,16 @@ int runningEffectsInGame(const std::string &appid) {
   return found;
 }
 
+namespace {
+long g_steamSeen = 0;   /* the Steam process steamAbierto() saw last, while it is still there */
+}
+
+long steamPid() { return steamAbierto() ? g_steamSeen : 0; }
+
 bool steamAbierto() {
   if (const char *f = std::getenv("ODYSSEYVK_STEAM_ABIERTO")) return f[0] == '1';   /* for the tests */
   /* the last one seen, if it is still there: one look */
-  static long visto = 0;
+  long &visto = g_steamSeen;
   if (esSteam(visto)) return true;
   visto = 0;
   /* the one in ~/.steam/steam.pid, which Steam writes on starting: if that one is gone, Steam is closed (it is what
@@ -1708,6 +1714,40 @@ bool editGuideValue(std::string &text, const std::string &key, const SteamValue 
   return true;
 }
 
+/* What one account's file has and what a preference asks of it. One place for the writer (setSteamGuide) and for the question
+   asked with Steam open (steamGuideDiffers), so that they cannot disagree */
+struct GuidePlan {
+  SteamValue currentGuide, currentChord, wantedGuide, wantedChord;
+  SteamValue original;   /* the chord value to give back on release: the saved one once reserved, else the file's */
+  bool differs() const { return currentGuide != wantedGuide || currentChord != wantedChord; }
+};
+
+/* `saved`: the content of this account's recovery record ("-": the key was absent, "+value"), null when nothing is reserved */
+bool planGuide(const NodoVdf *store, bool steamTakes, bool reserveChords, const std::string *saved, GuidePlan &plan, std::string *err) {
+  auto fail = [&](const std::string &message) { if (err) *err = message; return false; };
+  if (!store || !store->objeto) return fail("Invalid Steam UserLocalConfigStore");
+  const auto *guide = store->hijo(guideKey);
+  const auto *chord = store->hijo(chordKey);
+  if ((guide && guide->objeto) || (chord && chord->objeto)) return fail("Unexpected Steam Guide setting type");
+  plan.currentGuide = guide ? SteamValue(guide->valor) : std::nullopt;
+  plan.currentChord = chord ? SteamValue(chord->valor) : std::nullopt;
+  plan.original = plan.currentChord;
+  if (saved) {
+    if (*saved != "-" && (saved->empty() || saved->front() != '+')) return fail("Could not read the previous Steam chord setting");
+    plan.original = *saved == "-" ? std::nullopt : SteamValue(saved->substr(1));
+  }
+  plan.wantedGuide = steamTakes && !guide ? std::nullopt : SteamValue(steamTakes ? "1" : "0");
+  plan.wantedChord = reserveChords ? SteamValue("0") : plan.original;
+  return true;
+}
+
+// Steam's path is userdata/<account>/config/localconfig.vdf. The original chord value is kept
+// outside that file, including when the account relied on Steam's default.
+std::string guideRecordPath(const std::string &path) {
+  const auto account = std::filesystem::path(path).parent_path().parent_path().filename().string();
+  return rutaEstadoOdyssey("steam") + "/guide-chord-" + account + ".state";
+}
+
 bool setSteamGuide(const std::string &path, bool steamTakes, bool reserveChords, std::string *backup, std::string *err) {
   if (backup) backup->clear();
   auto fail = [&](const std::string &message) { if (err) *err = message; return false; };
@@ -1721,32 +1761,22 @@ bool setSteamGuide(const std::string &path, bool steamTakes, bool reserveChords,
   NodoVdf root;
   const auto *store = parsearVdf(text, root, err) ? root.hijo("UserLocalConfigStore") : nullptr;
   if (!store || !store->objeto) return fail("Invalid Steam UserLocalConfigStore");
-  const auto *guide = store->hijo(guideKey);
-  const auto *chord = store->hijo(chordKey);
-  if ((guide && guide->objeto) || (chord && chord->objeto)) return fail("Unexpected Steam Guide setting type");
 
-  // Steam's path is userdata/<account>/config/localconfig.vdf. Keep the original
-  // chord value outside that file, including when the account relied on Steam's default.
-  const auto account = std::filesystem::path(path).parent_path().parent_path().filename().string();
-  const std::string record = rutaEstadoOdyssey("steam") + "/guide-chord-" + account + ".state";
+  const std::string record = guideRecordPath(path);
   std::error_code ec;
   const bool owned = std::filesystem::exists(record, ec);
   if (ec) return fail(record + ": " + ec.message());
-  const SteamValue currentChord = chord ? SteamValue(chord->valor) : std::nullopt;
-  SteamValue original = currentChord;
-  if (owned) {
-    std::string saved;
-    if (!leerFichero(record, saved) || (saved != "-" && (saved.empty() || saved.front() != '+')))
-      return fail("Could not read the previous Steam chord setting: " + record);
-    original = saved == "-" ? std::nullopt : SteamValue(saved.substr(1));
-  }
+  std::string saved;
+  if (owned && !leerFichero(record, saved)) return fail("Could not read the previous Steam chord setting: " + record);
+  GuidePlan plan;
+  std::string planError;
+  if (!planGuide(store, steamTakes, reserveChords, owned ? &saved : nullptr, plan, &planError))
+    return fail(owned && planError.rfind("Could not read the previous", 0) == 0 ? planError + ": " + record : planError);
+  const SteamValue &original = plan.original, &wantedGuide = plan.wantedGuide, &wantedChord = plan.wantedChord;
 
-  const SteamValue wantedGuide = steamTakes && !guide ? std::nullopt : SteamValue(steamTakes ? "1" : "0");
-  const SteamValue wantedChord = reserveChords ? SteamValue("0") : original;
-  const SteamValue currentGuide = guide ? SteamValue(guide->valor) : std::nullopt;
   std::string next = text;
-  if ((currentGuide != wantedGuide && !editGuideValue(next, guideKey, wantedGuide)) ||
-      (currentChord != wantedChord && !editGuideValue(next, chordKey, wantedChord)))
+  if ((plan.currentGuide != wantedGuide && !editGuideValue(next, guideKey, wantedGuide)) ||
+      (plan.currentChord != wantedChord && !editGuideValue(next, chordKey, wantedChord)))
     return fail("Could not edit Steam Guide settings");
   if (next != text) {
     NodoVdf verified;
@@ -1779,6 +1809,46 @@ std::string guidePreference(bool hasGuide, const std::string &guide, bool hasPad
   if (hasGuide) return guide;
   const bool padOn = !hasPad || (pad != "no" && pad != "0" && pad != "off");
   return padOn ? "no" : "";
+}
+
+std::string guideWanted() {
+  const auto conf = ajuste::leerServeConf();
+  const auto guide = conf.find("guia_a_steam"), pad = conf.find("mando");
+  return guidePreference(guide != conf.end(), guide == conf.end() ? "" : guide->second, pad != conf.end(), pad == conf.end() ? "" : pad->second);
+}
+
+bool steamGuideDiffers(const std::string &localconfig, const std::string &preference, const std::string &record, std::string *found) {
+  if (found) found->clear();
+  NodoVdf root;
+  GuidePlan plan;
+  const auto *store = parsearVdf(localconfig, root, nullptr) ? root.hijo("UserLocalConfigStore") : nullptr;
+  if (!planGuide(store, preference == "si", preference == "no", record.empty() ? nullptr : &record, plan, nullptr) || !plan.differs())
+    return false;
+  if (found) {
+    auto shown = [](const SteamValue &v) { return v ? "\"" + *v + "\"" : std::string("absent"); };
+    *found = std::string(guideKey) + " " + shown(plan.currentGuide) + " (wanted " + shown(plan.wantedGuide) + "), " + chordKey + " " +
+             shown(plan.currentChord) + " (wanted " + shown(plan.wantedChord) + ")";
+  }
+  return true;
+}
+
+std::string steamGuidePending(const std::string &preference) {
+  const std::string path = rutaLocalconfig(), stamp = sello(path);
+  if (stamp == "-") return {};
+  const std::string record = guideRecordPath(path);
+  /* asked every two seconds by the service and by the panel: the ~100 KB of localconfig.vdf are only parsed again when it,
+     the record or the preference changed */
+  const std::string key = path + "|" + stamp + "|" + sello(record) + "|" + preference;
+  static std::string lastKey, lastFound;
+  if (key == lastKey) return lastFound;
+  std::string text, saved, found;
+  if (!leerFichero(path, text)) return {};
+  std::error_code ec;
+  if (std::filesystem::exists(record, ec) && (!leerFichero(record, saved) || saved.empty())) return {};   /* the sync would refuse it too */
+  steamGuideDiffers(text, preference, saved, &found);
+  lastKey = key;
+  lastFound = found;
+  return found;
 }
 
 bool syncSteamGuide(const std::string &preference, std::string *backup, std::string *err) {

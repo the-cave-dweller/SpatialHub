@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 
 static void check(bool ok, const char *message) {
   if (!ok) {
@@ -49,6 +50,7 @@ int main() {
   st.panel = true;
   st.ask = false;
   st.pestana = 3;
+  st.padTabShown = true;   // a controller opened the panel: since 0c95ee9 the Gamepad tab only shows then, and this test stopped there
   std::vector<std::string> ids;
   auto fill = [&] {
     prefs::llenar(st, prefs::leer(), {}, ids);
@@ -102,6 +104,42 @@ int main() {
   for (const char *id : {"gamepad:test", "gamepad:rumble"}) {
     const int row = index(id);
     check(st.items[row].valor && hasMouseHit(hud, Hud::HitPanelItem, row, -1), "mouse can start both hardware tests for a connected device");
+  }
+  // (3.2.28) The Guide owner chosen here is only written to Steam's file with Steam closed: while it waits, the row says so and
+  // offers «Cerrar y aplicar». A fixture file and the test's own "Steam is open" flag; the button is never pressed here (it
+  // would close the real Steam).
+  {
+    const std::string steamFile = std::string(home) + "/localconfig.vdf";
+    auto steamHas = [&](const char *guide, const char *chord) {
+      std::ofstream(steamFile) << "\"UserLocalConfigStore\"\n{\n\t\"Controller_CheckGuideButton\"\t\t\"" << guide
+                               << "\"\n\t\"SteamController_Enable_Chord\"\t\t\"" << chord << "\"\n}\n";
+    };
+    auto waits = [&] {
+      fill();
+      const bool note = !st.items[index("guia_a_steam")].nota.empty();
+      check(note == !absent("guia_a_steam:apply"), "the waiting note and the close-and-apply button come together");
+      if (note) {
+        const int apply = index("guia_a_steam:apply");
+        check(apply == index("guia_a_steam") + 1 && st.items[apply].valor && hasMouseHit(hud, Hud::HitPanelItem, apply, -1),
+              "the close-and-apply button sits under the Guide row and can be clicked");
+      }
+      return note;
+    };
+    setenv("ODYSSEYVK_STEAM_LOCALCONFIG", steamFile.c_str(), 1);
+    setenv("ODYSSEYVK_STEAM_ABIERTO", "1", 1);
+    steamHas("0", "1");   // the hub's Guide focus, Steam's chords: Rodolfo's file on 12 Dec
+    check(prefs::leer().guiaASteam && waits(), "Guide given to Steam, the file still the hub's, Steam open: it waits");
+    check(prefs::aplicar("guia_a_steam", 0, 0, true, {}, &error, &close) && !prefs::leer().guiaASteam && waits(),
+          "Guide for the hub's wheel, Steam's chords still on, Steam open: it waits");
+    steamHas("0", "0");
+    check(!waits(), "the file already has the reservation: nothing waits");
+    steamHas("0", "1");
+    setenv("ODYSSEYVK_STEAM_ABIERTO", "0", 1);
+    check(!waits(), "Steam closed: the service writes it, nothing to offer");
+    setenv("ODYSSEYVK_STEAM_ABIERTO", "1", 1);
+    check(waits(), "Steam open again with the file unchanged: it waits again");
+    unsetenv("ODYSSEYVK_STEAM_LOCALCONFIG");
+    unsetenv("ODYSSEYVK_STEAM_ABIERTO");
   }
   setenv("XDG_CURRENT_DESKTOP", "GNOME", 1);
   fill();

@@ -208,6 +208,8 @@ std::string rutaLocalconfig();   /* that of the account last logged in with (rea
 /* Steam is open: as steam.sh itself looks at it, the process of ~/.steam/steam.pid alive (and called steam); without that
    file (Flatpak's Steam), a `steam` or a `steamwebhelper` of this user in /proc */
 bool steamAbierto();
+/* (3.2.28) the process steamAbierto() sees (0: closed, or not known): another number is another run of Steam */
+long steamPid();
 /* (3.0.4) no Steam process of this user left at all (the whole /proc, not only steam.pid): before writing after closing it */
 bool steamCerradoDeVerdad();
 /* what, if it changes, changes what the tab shows: the dates of localconfig.vdf, integraciones.conf and the mark, whether
@@ -238,6 +240,20 @@ bool syncSteamGuide(const std::string &preference, std::string *backup, std::str
    line reserved nothing, and after Rodolfo's settings were lost on 8 Dec (`guia_a_steam = no` with them) Steam got its Guide
    chords back and opened its overlay every time the wheel opened. With the controller off, "" (nothing claimed) as before */
 std::string guidePreference(bool hasGuide, const std::string &guide, bool hasPad, const std::string &pad);
+/* (3.2.28) guidePreference() of the serve.conf on disk */
+std::string guideWanted();
+/* (3.2.28) Pure, nothing is read or written: whether the text of a localconfig.vdf lacks what `preference` asks for, with the
+   same wanted values as the service's write (`Controller_CheckGuideButton`, `SteamController_Enable_Chord`). `record` is the
+   content of that account's chord recovery record ("" when its chords are not reserved). False for a file the sync could not
+   edit either. `found` gets what the file has and what is wanted, in English, for the log.
+   The service only writes with Steam closed, so with Steam open a difference is a change that waits: on 12 Dec 2026 Rodolfo's
+   Guide opened Steam's overlay with the wheel all morning with `guia_a_steam = no` in serve.conf, Steam having been open since
+   before the setting came back, and nothing said so */
+bool steamGuideDiffers(const std::string &localconfig, const std::string &preference, const std::string &record = std::string(),
+                       std::string *found = nullptr);
+/* (3.2.28) the same for the selected account's file and record, read only (it answers with Steam open too): "" when the file
+   has what is wanted or cannot be read, else steamGuideDiffers' `found` */
+std::string steamGuidePending(const std::string &preference);
 std::vector<std::string> encenderSuperposicion(const std::vector<std::string> &appids, std::string *respaldo, std::string *err);
 
 /* Neural Forge: appid → its executables («PlayRDR2.exe,RDR2.exe»), from `neural-forge-cli games` (Rodolfo: «este

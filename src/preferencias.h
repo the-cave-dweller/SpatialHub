@@ -302,6 +302,8 @@ void efectosSubTab(int which);
 bool desktopEffectsPage();
 /* (v1.15) what, if it changes, requires remaking the Integraciones tab (integ::firma and the button's «Copiado») */
 std::string firmaIntegraciones();
+/* (3.2.28) Gamepad tab: the Guide owner chosen there waits for Steam to close (its row says so and offers «Cerrar y aplicar») */
+bool guideWaitsForSteam();
 /* (v1.18) let the effects tab look at the public sources on GitHub by itself (only the real panel; the HUD test does not) */
 void fuentesSolas(bool si);
 /* (v1.18) that of the public sources of effects (what is checked or downloaded apart) */

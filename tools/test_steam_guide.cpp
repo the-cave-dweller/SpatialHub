@@ -58,6 +58,39 @@ int main() {
   check(integ::guidePreference(false, "", true, "no") == "", "controller off: nothing is claimed");
   check(integ::guidePreference(true, "si", true, "si") == "si", "explicit si gives Guide to Steam");
   check(integ::guidePreference(true, "no", true, "no") == "no", "explicit no keeps it with the hub");
+  // (3.2.28) the question the service asks with Steam open, on the text alone: does the file lack what is wanted? Same
+  // wanted values as the write below, nothing read or written.
+  {
+    std::string found;
+    check(!integ::steamGuideDiffers(vdf(g0 + c0), "no"), "hub's Guide already reserved: nothing waits");
+    check(integ::steamGuideDiffers(vdf(g0 + c1), "no", "", &found) && found.find("SteamController_Enable_Chord \"1\" (wanted \"0\")") != std::string::npos,
+          "chords still Steam's (Rodolfo's file on 12 Dec): the reservation waits, and the log says what the file has");
+    check(integ::steamGuideDiffers(vdf(g1 + c0), "no"), "Guide focus still Steam's: waits");
+    check(integ::steamGuideDiffers(vdf(""), "no", "", &found) && found.find("Controller_CheckGuideButton absent (wanted \"0\")") != std::string::npos &&
+          found.find("SteamController_Enable_Chord absent (wanted \"0\")") != std::string::npos,
+          "a file without either key (Steam's defaults): the reservation waits");
+    check(!integ::steamGuideDiffers(vdf(""), "si"), "a file without either key is already Steam's Guide");
+    check(!integ::steamGuideDiffers(vdf(g1), "si") && !integ::steamGuideDiffers(vdf(g1 + c0), "si"),
+          "Steam's Guide and nothing reserved: the chord value is the account's own, not ours to change");
+    check(integ::steamGuideDiffers(vdf(g0 + c1), "si"), "Guide focus still the hub's: giving it back waits");
+    check(integ::steamGuideDiffers(vdf(g1 + c0), "si", "+1") && integ::steamGuideDiffers(vdf(g1 + c0), "si", "-") &&
+          !integ::steamGuideDiffers(vdf(g1 + c0), "si", "+0") && !integ::steamGuideDiffers(vdf(g1 + c1), "si", "+1") &&
+          !integ::steamGuideDiffers(vdf(g1), "si", "-"),
+          "giving Guide back waits until the reserved chords have the saved value (1, 0 or absent)");
+    check(!integ::steamGuideDiffers(vdf(g0 + c1), "") && !integ::steamGuideDiffers(vdf(g0), "") && integ::steamGuideDiffers(vdf(g1 + c1), "") &&
+          integ::steamGuideDiffers(vdf(""), ""), "controller off: only Guide focus is asked for, the chords are left alone");
+    check(!integ::steamGuideDiffers(vdf(g0 + c0), "no", "+1"), "reserved with its record: nothing waits");
+    check(!integ::steamGuideDiffers("", "no") && !integ::steamGuideDiffers("not a vdf {", "no") && !integ::steamGuideDiffers("\"Other\" { }", "no") &&
+          !integ::steamGuideDiffers("\"UserLocalConfigStore\" { \"SteamController_Enable_Chord\" { } }", "no") &&
+          !integ::steamGuideDiffers(vdf(g1 + c1), "si", "garbage"),
+          "a file or record the sync could not edit is not a pending change");
+    check(integ::steamGuideDiffers("\"UserLocalConfigStore\" { \"untouched\" \"value\" }", "no") &&
+          !integ::steamGuideDiffers("\"UserLocalConfigStore\" { \"Controller_CheckGuideButton\" \"0\" \"SteamController_Enable_Chord\" \"0\" }", "no"),
+          "compact VDF reads the same");
+    // the nested apps key of the fixture is another game's, never the account's
+    check(integ::steamGuideDiffers("\"UserLocalConfigStore\" { \"apps\" { \"12\" { \"SteamController_Enable_Chord\" \"0\" } } \"Controller_CheckGuideButton\" \"0\" }", "no"),
+          "a chord key inside a game's block does not count");
+  }
   const auto legacy = account("100", vdf(g1 + c1));
   select(legacy);
   sync("");
@@ -70,9 +103,24 @@ int main() {
   sync("no");
   check(!integ::guiaASteam(false, &backup, &error) && read(a) == vdf(g0 + c1) &&
         !fs::exists(home / "state/odysseyvk/steam/guide-chord-101.state"), "running Steam defers service and rejects explicit writes");
+  // (3.2.28) the same file, read with Steam open: the reservation is seen waiting, and looking writes nothing
+  check(!integ::steamGuidePending("no").empty() && integ::steamGuidePending("").empty() && !integ::steamGuidePending("si").empty() &&
+        read(a) == vdf(g0 + c1) && !fs::exists(home / "state/odysseyvk/steam/guide-chord-101.state"),
+        "running Steam: the pending reservation is reported from the file, nothing is written");
+  {
+    const auto bare = account("606", vdf(""));
+    select(bare);
+    check(!integ::steamGuidePending("no").empty() && integ::steamGuidePending("si").empty() && read(bare) == vdf(""),
+          "running Steam, a file without either key: the hub's Guide waits, Steam's does not");
+    select(home / "missing/localconfig.vdf");
+    check(integ::steamGuidePending("no").empty(), "no Steam file: nothing waits");
+    select(a);
+  }
   setenv("ODYSSEYVK_STEAM_ABIERTO", "0", 1);
   sync("no");
   check(!backup.empty() && read(backup) == vdf(g0 + c1) && read(a) == vdf(g0 + c0), "Guide already zero, only root chords change with backup");
+  check(integ::steamGuidePending("no").empty() && !integ::steamGuidePending("si").empty(),
+        "after the write nothing waits; giving Guide back would (chords saved as 1)");
   const auto t = fs::last_write_time(a);
   sync("no");
   check(backup.empty() && fs::last_write_time(a) == t, "repeated reservation is a no-op");
@@ -145,5 +193,5 @@ int main() {
   sync("si");
   check(read(e) == vdf(g1 + c1), "release after retry restores original chords");
   fs::remove_all(home);
-  std::puts("Steam Guide sync passed: explicit ownership, closed Steam, independent accounts, 1/0/absent restoration, retries and concurrent writers.");
+  std::puts("Steam Guide sync passed: explicit ownership, closed Steam, the change seen waiting with Steam open, independent accounts, 1/0/absent restoration, retries and concurrent writers.");
 }

@@ -6112,7 +6112,10 @@ static int cmdIntegraciones(int argc, char **argv) {
     std::fprintf(stderr, "[apply] closing Steam to write the pending launch options%s\n", closeGame ? " (and the running game)" : "");
     const closeapply::Result r = closeapply::run(ids, closeGame);
     if (!r.error.empty()) std::fprintf(stderr, "[apply] stopped: %s\n", r.error.c_str());
-    if (r.ok)
+    if (r.ok && r.written == 0 && r.guideWritten)   /* (3.2.28) only the Guide settings were waiting */
+      avisoEscritorio(idioma::tr("Botón Guía aplicado en Steam"),
+                      r.closedGame.empty() ? idioma::tr("Steam se cerró y se vuelve a abrir.") : idioma::tr("Steam y el juego se cerraron y se vuelven a abrir."));
+    else if (r.ok)
       avisoEscritorio(idioma::tr("Opciones de lanzamiento aplicadas"),
                       (r.written == 1 ? std::string(idioma::tr("Un juego de Steam lleva ya lo de Integraciones."))
                                       : idioma::trf("{} juegos de Steam llevan ya lo de Integraciones.", {std::to_string(r.written)})) + "\n" +
@@ -13526,17 +13529,43 @@ static int cmdServe(int argc, char **argv) {
           }
         }
         // Steam rewrites its settings on exit. Apply Guide ownership independently of controller mode.
+        /* (3.2.28) With Steam open nothing is written, and until now nothing was said either: on 12 Dec 2026 Rodolfo's Guide
+           opened Steam's overlay with the wheel all morning with `guia_a_steam = no`, Steam having been open since before the
+           setting came back. `guideWaiting` is that state (what the file has, "" when nothing waits): logged once per change,
+           and offered below with the same card as the launch options */
+        std::string guideWaiting;
+        const std::string guideWant = integ::guideWanted();
         if (!integ::steamAbierto()) {
-          const auto conf = ajuste::leerServeConf();
-          const auto guide = conf.find("guia_a_steam"), pad = conf.find("mando");
-          const std::string want = integ::guidePreference(guide != conf.end(), guide == conf.end() ? "" : guide->second, pad != conf.end(),
-                                                          pad == conf.end() ? "" : pad->second);
           std::string backup, error;
-          if (!integ::syncSteamGuide(want, &backup, &error))
+          if (!integ::syncSteamGuide(guideWant, &backup, &error))
             std::fprintf(stderr, "[serve] controller: could not sync Steam Guide settings: %s\n", error.c_str());
           else if (!backup.empty())
             std::printf("[serve] controller: updated Steam Guide settings (backup: %s)\n", backup.c_str());
+        } else {
+          guideWaiting = integ::steamGuidePending(guideWant);
         }
+        /* Another run of Steam with the same wait is said and offered again: at 10:18:07 on 12 Dec Rodolfo's Steam exited and a new
+           one was up a second later (a game launched right after closing), inside this two-second look, so nothing was written
+           and nothing told him that his restart had not been enough */
+        static std::string guideLogged, guideOffered;
+        static bool guideMissed = false;
+        const std::string guideWaitKey = guideWaiting.empty() ? std::string() : guideWant + "|" + guideWaiting;
+        const std::string guideState = guideWaitKey.empty() ? std::string() : guideWaitKey + "|" + std::to_string(integ::steamPid());
+        if (guideState != guideLogged) {
+          guideMissed = !guideWaitKey.empty() && guideLogged.rfind(guideWaitKey + "|", 0) == 0;
+          if (guideMissed)
+            std::printf("[serve] controller: Steam Guide settings still wait: Steam came back before they could be written (it has to stay closed for a few seconds)\n");
+          else if (!guideState.empty())
+            std::printf("[serve] controller: Steam Guide settings wait for Steam to close (guia_a_steam %s; Steam's file has %s)\n",
+                        guideWant.empty() ? "unset, controller off" : guideWant.c_str(), guideWaiting.c_str());
+          else if (integ::steamAbierto())
+            std::printf("[serve] controller: Steam Guide settings no longer wait (the file has what is wanted)\n");
+          std::fflush(stdout);
+          guideLogged = guideState;
+        }
+        /* an explicit owner only ("no": the hub's wheel, "si": Steam): with the controller off nobody is waiting for the button */
+        const bool guideOffer = !guideWaiting.empty() && (guideWant == "no" || guideWant == "si");
+        const std::string guideOfferKey = guideOffer ? guideState : std::string();
         /* (3.0.4) Rodolfo: «siempre que haya parámetros pendientes ofrece cerrar y aplicar los nuevos». Lines waiting for Steam
            to close (the mark): the card offers to close it now (close_and_apply.h), once per mark, unless the hub is open (it
            has its own button) or another card is up. With a game running, the card says it closes too: the click is the yes */
@@ -13571,9 +13600,34 @@ static int cmdServe(int argc, char **argv) {
                                                                 : "cerrar y aplicar: luego");
                 std::fflush(stdout);
               };
+              guideOffered = guideOfferKey;   /* (3.2.28) the same closing writes the Guide settings: one card for both */
             }
           }
         }
+        /* (3.2.28) the Guide settings that wait for Steam to close: the same offer, once per waiting state */
+        if (guideOffer && guideOfferKey != guideOffered && hayTarjeta && ov && !ov->askVisible() && !hubPanelOpen()) {
+          guideOffered = guideOfferKey;
+          const bool withGame = !closeapply::runningSteamGames().empty();
+          const bool toHub = guideWant == "no", missed = guideMissed;
+          ov->hud().state().askAvisoReabrir = true;
+          ov->hud().state().askAvisoSi = idioma::tr("Cerrar y aplicar");
+          ov->hud().state().askAvisoNo = idioma::tr("Luego");
+          mostrarAviso([toHub, withGame, missed](std::string &t, std::vector<std::string> &l) {
+            t = idioma::tr("El botón Guía espera a que Steam se cierre");
+            l = {missed ? std::string(idioma::tr("Steam volvió a abrirse antes de poder escribirlo: tiene que estar cerrado unos segundos."))
+                 : toHub ? std::string(idioma::tr("Hasta entonces, Guía abre también la superposición de Steam junto al círculo."))
+                         : std::string(idioma::tr("Hasta entonces, Steam no recupera el botón Guía.")),
+                 withGame ? std::string(idioma::tr("Se cierran Steam y el juego abierto, y se vuelven a abrir."))
+                          : std::string(idioma::tr("Se cierra Steam, se aplica y se vuelve a abrir."))};
+          }, now);
+          noticeAnswer = [withGame](bool yes) {
+            std::printf("[serve] controller: Steam Guide settings, close and apply: %s\n",
+                        !yes ? "later" : closeapply::spawnApply(withGame) ? "started apart (spatialhub integrations apply-now)" : "could not be started");
+            std::fflush(stdout);
+          };
+        }
+        if (!guideOffer) guideOffered.clear();   /* written, or the preference went back: a later wait is offered again */
+        if (guideWaitKey.empty()) guideMissed = false;
         integ::Resultado r;
         if (integ::vigilar(vigia, idsJuegosSteam, r)) {
           if (!r.ok) {
