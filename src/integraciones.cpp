@@ -1775,6 +1775,12 @@ bool guiaASteam(bool steamTakes, std::string *backup, std::string *err) {
   return setSteamGuide(rutaLocalconfig(), steamTakes, !steamTakes, backup, err);
 }
 
+std::string guidePreference(bool hasGuide, const std::string &guide, bool hasPad, const std::string &pad) {
+  if (hasGuide) return guide;
+  const bool padOn = !hasPad || (pad != "no" && pad != "0" && pad != "off");
+  return padOn ? "no" : "";
+}
+
 bool syncSteamGuide(const std::string &preference, std::string *backup, std::string *err) {
   if (backup) backup->clear();
   if (steamAbierto()) return true;

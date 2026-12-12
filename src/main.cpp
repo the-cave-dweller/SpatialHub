@@ -13528,9 +13528,11 @@ static int cmdServe(int argc, char **argv) {
         // Steam rewrites its settings on exit. Apply Guide ownership independently of controller mode.
         if (!integ::steamAbierto()) {
           const auto conf = ajuste::leerServeConf();
-          const auto guide = conf.find("guia_a_steam");
+          const auto guide = conf.find("guia_a_steam"), pad = conf.find("mando");
+          const std::string want = integ::guidePreference(guide != conf.end(), guide == conf.end() ? "" : guide->second, pad != conf.end(),
+                                                          pad == conf.end() ? "" : pad->second);
           std::string backup, error;
-          if (!integ::syncSteamGuide(guide == conf.end() ? "" : guide->second, &backup, &error))
+          if (!integ::syncSteamGuide(want, &backup, &error))
             std::fprintf(stderr, "[serve] controller: could not sync Steam Guide settings: %s\n", error.c_str());
           else if (!backup.empty())
             std::printf("[serve] controller: updated Steam Guide settings (backup: %s)\n", backup.c_str());

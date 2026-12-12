@@ -230,8 +230,14 @@ std::vector<std::string> superposicionApagada(const std::vector<std::string> &ap
 // also disables Guide chords until the previous setting for this Steam account is restored.
 int guiaDeSteam();
 bool guiaASteam(bool steamTakes, std::string *respaldo, std::string *err);
-// Service sync while Steam is closed. Only the explicit "no" preference reserves chords.
+// Service sync while Steam is closed. Only the "no" preference reserves chords.
 bool syncSteamGuide(const std::string &preference, std::string *backup, std::string *err);
+/* (3.2.24) The preference the service syncs, from serve.conf's `guia_a_steam` and `mando` lines (`hasGuide`/`hasPad`: whether
+   the line is there). A missing `guia_a_steam` with the controller on is "no", the panel's own default (preferencias.cpp:
+   guiaASteam false): the Guide button opens the hub's wheel, and Steam must not also act on that press. Until 3.2.24 a missing
+   line reserved nothing, and after Rodolfo's settings were lost on 8 Dec (`guia_a_steam = no` with them) Steam got its Guide
+   chords back and opened its overlay every time the wheel opened. With the controller off, "" (nothing claimed) as before */
+std::string guidePreference(bool hasGuide, const std::string &guide, bool hasPad, const std::string &pad);
 std::vector<std::string> encenderSuperposicion(const std::vector<std::string> &appids, std::string *respaldo, std::string *err);
 
 /* Neural Forge: appid → its executables («PlayRDR2.exe,RDR2.exe»), from `neural-forge-cli games` (Rodolfo: «este

@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.24 · El círculo del mando ya no abre la superposición de Steam aunque falte el ajuste
+
+- **Abrir el círculo con el botón Guía ya no abre también la superposición de Steam.** Rodolfo: «al abrir el círculo del gamepad abre steam overlay, eso no debe pasar salvo que se muestre u oculte manualmente». Steam reacciona a la pulsación de Guía antes de que SpatialHub tome el mando, y lo único que lo frenaba era reservarle a SpatialHub los atajos de Guía en la configuración de Steam (`SteamController_Enable_Chord`). Eso solo se hacía con `guia_a_steam = no` escrito en `serve.conf`; sin la línea, el servicio no reservaba nada, aunque el panel ya daba Guía al círculo por defecto. Al perderse sus ajustes el 8-dic, Steam recuperó sus atajos a las 04:15 y desde entonces abría su superposición cada vez que se abría el círculo. Ahora, si falta la línea y el mando está encendido, el servicio hace lo mismo que el panel: Guía es del círculo. Se aplica la próxima vez que Steam se cierre del todo. «Abrir Steam Big Picture con Guía» encendido sigue devolviéndole Guía a Steam, y la superposición se sigue abriendo a mano (Mayús+Tab o la entrada «Superposición de Steam» del círculo).
+
 ## Versión 3.2.20 · El 3D va al refresco que ya tiene el monitor: sin cambio de modo al entrar ni al salir
 
 - **Lo que pasaba.** Rodolfo, al abrir Alice desde el Full 3D: «hubo un parpadeo ahorita que inicié alice, en ambas pantallas», y del cambio de modo: «debe ser la del monitor». Al entrar en 3D el visor ponía el Odyssey a 119,88 Hz aunque el escritorio estuviera a 164,98, y al salir lo devolvía. Cuando un juego tomaba la pantalla desde el Full 3D eran dos cambios en un segundo: el visor del escritorio se cerraba y devolvía los 165 (08:21:31 en su registro) y el visor del juego ponía otra vez los 120 (08:21:32). Con cada cambio parpadeaba también el otro monitor.

@@ -51,6 +51,13 @@ int main() {
     const bool ok = integ::syncSteamGuide(want, &backup, &error);
     check(ok, "service sync: " + error);
   };
+  // (3.2.24) what the service syncs when serve.conf has no guia_a_steam line: the hub's Guide (chords reserved) while the
+  // controller is on, the panel's default; nothing claimed with the controller off; an explicit line always wins
+  check(integ::guidePreference(false, "", false, "") == "no", "no lines: the controller is on by default, the hub keeps Guide");
+  check(integ::guidePreference(false, "", true, "si") == "no", "controller on, no guia_a_steam: the hub keeps Guide");
+  check(integ::guidePreference(false, "", true, "no") == "", "controller off: nothing is claimed");
+  check(integ::guidePreference(true, "si", true, "si") == "si", "explicit si gives Guide to Steam");
+  check(integ::guidePreference(true, "no", true, "no") == "no", "explicit no keeps it with the hub");
   const auto legacy = account("100", vdf(g1 + c1));
   select(legacy);
   sync("");
