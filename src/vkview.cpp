@@ -11855,18 +11855,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
 #endif
       if (hs.uncalibrated)
-        hs.rastreoNota = fs.note;
+        hs.rastreoNota = idioma::tr(fs.note.c_str());
       else if (!rastreoVivo)
-        hs.rastreoNota = feed.opening() ? "abriendo la camara: la trama va con la pose de fabrica mientras tanto"
-                                        : "camara sin abrir: la trama va con la pose de fabrica";
+        hs.rastreoNota = idioma::tr(feed.opening() ? "abriendo la camara: la trama va con la pose de fabrica mientras tanto"
+                                                   : "camara sin abrir: la trama va con la pose de fabrica");
       else if (!fs.note.empty())
-        hs.rastreoNota = fs.note;
+        hs.rastreoNota = idioma::tr(fs.note.c_str());
       else
-        hs.rastreoNota = fs.mode + (fs.cara ? " · cara a la vista" : " · sin cara");
+        hs.rastreoNota = fs.mode + " · " + idioma::tr(fs.cara ? "cara a la vista" : "sin cara");
     }
 #else
     ui.hud.state().rastreoVivo = false;
-    ui.hud.state().rastreoNota = "sin rastreo (compilado sin OpenCV)";
+    ui.hud.state().rastreoNota = idioma::tr("sin rastreo (compilado sin OpenCV)");
 #endif
     stretch.mark("the state and the settings");
     if (ui.videoGuidePreference) ui.hud.state().padGuideCollapsed = ui.hud.state().menuFg || *ui.videoGuidePreference;
