@@ -67,6 +67,8 @@
 #include "covered_depth.h"   /* (3.0.16) what the game's depth holds under a menu goes back to its surroundings */
 #include "edge_menu.h"   /* (v1.69) the frame generation menu, at the right edge */
 #include "fg_memory.h"
+#include "fg_next_launch_state.h"   /* (3.2.18) a generator chosen with the game open: now, at its next launch, or never */
+#include "close_and_apply.h"
 #include "oem.h"
 #include "cursor3d.h"
 #include "reach.h"
@@ -1866,6 +1868,20 @@ static void leerFgDefaults(Hud::State::Fg &g) {
   g.defModel = (int)d.model, g.defOn = d.on, g.defMult = d.multiplier, g.defPresent = d.present, g.defTarget = d.target;
 }
 
+/* (declared here since 3.2.18, for leerFg; its story is further down, where it was) */
+static bool g_fgVideoMirarYa = false;
+
+/* (3.2.18) the running game, as fg_next_launch.h asks about it */
+static fgnext::Running fgRunning(const Hud::State::Fg &g) {
+  fgnext::Running r;
+  r.makoInGame = g.enJuego, r.bits = g.bits, r.gamescopeHdr = g.gamescopeHdr, r.mako32 = g.mako32;
+  /* `blocked` is launchdecision::blocked's answer for this game: 2 says it presents through gamescope's WSI layer */
+  r.launched.known = true, r.launched.insideGamescope = g.enGamescope || g.blocked == 2;
+  r.launched.path = g.blocked == 2 ? launchdecision::Path::Wsi : g.enGamescope ? launchdecision::Path::Xwayland : launchdecision::Path::Direct;
+  r.launched.neuralForge = g.launchNeuralForge;
+  return r;
+}
+
 /* (v1.18) what the game's MAKO profile says, in the menu's state (see mako.h) */
 static void leerFg(Hud::State::Fg &g) {
   leerFgDefaults(g);
@@ -1875,6 +1891,52 @@ static void leerFg(Hud::State::Fg &g) {
   {
     weftprofile::Game w = weftprofile::of(g.exe, g_screenKey);
     g.propio = w.stored;   /* (3.0.12) a line of its own; otherwise it follows the games' default (fg_defaults.h) */
+    /* (3.2.18) MAKO's or Lossless Scaling's generation in the game as it runs (fg_next_launch.h): live, at its next launch (and
+       why), or never (a 32-bit game with MAKO's 64-bit layer). A game left on a generator that can never run in it goes back to
+       Weft with the power, multiplier and presentation it had, said once: before 3.2.18 the menu let it be chosen */
+    g.mako32 = g.mako && mako::capa32();
+    const fgnext::Verdict inGame = fgnext::whenFor(launchdecision::Generator::MakoFg, fgRunning(g));
+    g.never = g.mako && inGame.when == fgnext::When::Never;
+    if (g.never && !w.selected && w.stored) {
+      w.selected = true;
+      if (weftprofile::store(g.exe, w)) {
+        fgnext::clear(g.exe);
+        const fgnext::Settled back = fgnext::settle(g.appid, launchdecision::Generator::Weft);
+        g.aviso = std::string(idioma::tr(fgnext::reason(inGame.why))) + " " + idioma::tr("Este juego vuelve a Weft, con lo que tenía elegido.");
+        if (const std::string more = fgnext::said(back, idioma::tr); !more.empty()) g.aviso += " " + more;
+        std::printf("[fg] %s · a %d-bit game and MAKO has no layer for it: its line goes back to Weft (%s, x%d)%s\n", g.exe.c_str(), g.bits, w.on ? "on" : "off",
+                    w.multiplier, back.written ? "; its HDR is put back for the next launch" : "");
+        std::fflush(stdout);
+        g_fgVideoMirarYa = true;
+      }
+    }
+    {
+      /* a generator in the game chosen from elsewhere with this game open (the panel, the files by hand): the same as from the
+         menu. Weft's line as this run last had it goes on until the game closes, and what waits is noted */
+      static std::string seenExe;
+      static long seenPid = 0;
+      static weftprofile::Game seenWeft;
+      if (g.exe != seenExe || g.gamePid != seenPid) seenExe = g.exe, seenPid = g.gamePid, seenWeft = weftprofile::Game{};
+      if (w.selected) seenWeft = w;
+      else if (seenWeft.selected && g.mako && g.gamePid > 0 && inGame.when == fgnext::When::NextLaunch && !fgnext::pendingOf(g.exe).valid) {
+        fgnext::Pending p;
+        p.exe = g.exe, p.appid = g.appid, p.pid = g.gamePid, p.start = g.gameStart, p.wants = fgnext::chosenFor(g.exe), p.why = inGame.why;
+        p.running = seenWeft, p.weftRuns = true;
+        if (fgnext::mark(p)) {
+          std::printf("[fg] %s · another generator was chosen for this game from outside the menu and cannot start in it now: it waits for the next launch%s\n",
+                      g.exe.c_str(), seenWeft.on ? "; Weft goes on generating until it closes" : "");
+          std::fflush(stdout);
+          g_fgVideoMirarYa = true;
+        }
+        seenWeft = weftprofile::Game{};
+      }
+      const fgnext::Pending waits = w.selected ? fgnext::Pending{} : fgnext::pendingOf(g.exe);
+      if (w.selected && fgnext::pendingOf(g.exe).valid) fgnext::clear(g.exe);   /* Weft chosen elsewhere (the panel): nothing waits */
+      g.pendingWhy = !w.selected && g.mako && inGame.when == fgnext::When::NextLaunch ? (int)inGame.why : 0;
+      g.weftKeeps = g.pendingWhy != 0 && waits.valid && waits.weftRuns && waits.running.on;
+      g.heldHdr = !g.appid.empty() && fgnext::holds(g.appid, optconflict::kHdrGamescope);
+      if (g.pendingWhy == 0) g.closeArmed = false;
+    }
     if (w.selected && g.mako) {
       const mako::Perfil theirs = mako::leer(g.exe);
       /* (3.0.12) MAKO's profile generating no longer makes MAKO the model of a game without a line (weftprofile::rules): only
@@ -2066,7 +2128,7 @@ static void fgAutoPaso(VkUi &ui, double now, double hz) {
 
 /* (v1.18) the menu over a video asked for something else: the loop reads serve.conf again right away, without waiting its 2
    s */
-static bool g_fgVideoMirarYa = false;
+/* g_fgVideoMirarYa (defined above leerFg) */
 
 /* (v1.18) the videos' upscaling (reescala.h): its settings (from serve.conf, each second), the pass's measurement (the
    source's crops, each second until there are nine measurements and then every three) and what the effects chain carries */
@@ -2172,8 +2234,32 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     ui.inputChanged = true;
     return;
   }
+  /* (3.2.18) «Cerrar y aplicar» (close_and_apply.h), while a generator waits for the game's next launch: the game and Steam are
+     closed the way Steam's «Stop» does, what waits is written and both open again. The first press says so and arms it; the second
+     one, within 8 s, is the yes (Rodolfo: ask before closing a game that is open) */
+  if (!g.video && fila == 11 && k == 0) {   /* Hud::kFgCloseApply */
+    static double armed = -1e9;
+    const double now = glfwGetTime();
+    if (g.pendingWhy == 0 || g.appid.empty()) return;
+    if (!g.closeArmed || now - armed > 8.0) {
+      armed = now, g.closeArmed = true;
+      g.aviso = idioma::tr("Se cierran el juego y Steam, se aplica lo pendiente y se vuelven a abrir. Pulsa otra vez para confirmarlo.");
+    } else {
+      g.closeArmed = false;
+      const bool started = closeapply::spawnApply(true);
+      g.aviso = started ? idioma::tr("Cerrando el juego y Steam para aplicarlo; se vuelven a abrir solos.") : idioma::trf("no se pudo: {}", {rutaEstadoOdyssey("apply-now.log")});
+      std::printf("[fg] %s · close and apply: %s\n", g.exe.c_str(), started ? "started apart (spatialhub integrations apply-now --close-game)" : "could not be started");
+      std::fflush(stdout);
+    }
+    ui.inputChanged = true;
+    return;
+  }
   if (!g.video && fila == 10 && k == 0 && !g.exe.empty()) {
     const bool ok = weftprofile::forget(g.exe);
+    if (ok) {   /* (3.2.18) what waited for the next launch was this game's own choice, and what was turned off for it goes back */
+      fgnext::clear(g.exe);
+      fgnext::settle(g.appid, fgnext::chosenFor(g.exe));
+    }
     g.aviso = ok ? idioma::tr("Este juego sigue ahora a «Juegos (por defecto)»") : idioma::trf("no se pudo guardar: {}", {weftprofile::path()});
     std::printf("[weft] %s · back to the games' default%s\n", g.exe.c_str(), ok ? "" : " · could not write the file");
     std::fflush(stdout);
@@ -2303,6 +2389,8 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
      Choosing it turns MAKO's generation off in the game's profile and touches nothing else there; going back to LSFG or MAKO
      FG leaves MAKO's generation as Weft's was (on or off) and goes on below, where the model is written as always */
   bool weftLeft = false, weftWasOn = false;
+  fgnext::Verdict leaving;       /* (3.2.18) leaving Weft for a generator in the game: when it can start */
+  weftprofile::Game wasRunning;  /* and Weft's line as it was, which goes on until the game closes if the other one has to wait */
   if ((fila == 1 && k == 2) || g.modelo == 2) {
     weftprofile::Game w = weftprofile::of(g.exe, g_screenKey);
     std::string said, logged;
@@ -2312,6 +2400,16 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
       said = "Weft", logged = "chosen as this game's model";
     } else if (fila == 1 && k <= 1) {
       if (!g.mako || (k == 0 ? !g.lsfg : !g.generador)) return;
+      /* (3.2.18) where it can never run (fg_next_launch.h: a 32-bit game, MAKO's 64-bit layer) nothing is written: the reason */
+      leaving = fgnext::whenFor(k == 0 ? launchdecision::Generator::Lsfg : launchdecision::Generator::MakoFg, fgRunning(g));
+      if (leaving.when == fgnext::When::Never) {
+        g.aviso = idioma::tr(fgnext::reason(leaving.why));
+        std::printf("[fg] %s · %s cannot run in this game (%d bits, no MAKO layer for it): nothing was changed\n", g.exe.c_str(), k == 0 ? "LSFG" : "MAKO FG", g.bits);
+        std::fflush(stdout);
+        ui.inputChanged = true;
+        return;
+      }
+      wasRunning = w;
       w.selected = false, weftLeft = true, weftWasOn = w.on;
     } else if (fila == 0 && k <= 1) {
       w.on = k == 1;
@@ -2348,6 +2446,14 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
       g.aviso = idioma::trf("{}: lo hace Weft, en el visor", {said});
       std::printf("[weft] %s · %s · %s%s\n", g.exe.c_str(), logged.c_str(), weftprofile::path().c_str(),
                   err.empty() ? "" : (" · MAKO did not take its generation off: " + err).c_str());
+      if (fila == 1) {   /* (3.2.18) Weft starts now: nothing waits, and what MAKO's generation had turned off in this game goes back */
+        fgnext::clear(g.exe);
+        const fgnext::Settled back = fgnext::settle(g.appid, launchdecision::Generator::Weft);
+        if (const std::string more = fgnext::said(back, idioma::tr); !more.empty()) {
+          g.aviso += ". " + more;
+          std::printf("[fg] %s · what MAKO's generation had turned off in game %s is put back (Integraciones, for its next launch)\n", g.exe.c_str(), g.appid.c_str());
+        }
+      }
       std::fflush(stdout);
       leerFg(g);
       ui.inputChanged = true;
@@ -2416,14 +2522,58 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     c.emplace("frame_generation_model", g.modelo == 0 ? "'lossless-scaling'" : "'mako-fg'");
     for (const auto &kv : clavesAdaptativa(fila == 2 && k > 0 ? k + 1 : g.multiplicador, g.hzPantalla)) c.emplace(kv.first, kv.second);   /* (v1.27) it is born adaptive */
   }
+  /* (3.2.18) when it starts in the game as it runs (fg_next_launch.h). Where it has to wait and MAKO's layer is nevertheless in
+     the running game (one launched by hand through gamescope's WSI layer), its generation is NOT turned on in the profile MAKO
+     re-reads live: that hung NINJA GAIDEN 2 on 4 Dec. The game remembers it on (fg_memory.h), and the launcher puts it in the
+     profile before the next launch */
+  const mako::Perfil theirsNow = mako::leer(g.exe);
+  const launchdecision::Generator wanted = (fila == 1 ? k == 0 : theirsNow.existe ? theirsNow.modelo == "lossless-scaling" : g.modelo == 0)
+                                               ? launchdecision::Generator::Lsfg : launchdecision::Generator::MakoFg;
+  const fgnext::Verdict when = weftLeft ? leaving : fgnext::whenFor(wanted, fgRunning(g));
+  const auto power = c.find("frame_generation_enabled");
+  const bool touchesPower = power != c.end();
+  const bool wantsOn = touchesPower ? power->second == "true" : theirsNow.existe && theirsNow.puesta;
+  if (when.when == fgnext::When::Never && wantsOn && touchesPower) {
+    g.aviso = idioma::tr(fgnext::reason(when.why));
+    ui.inputChanged = true;
+    return;
+  }
+  const bool heldBack = when.when == fgnext::When::NextLaunch && g.enJuego && touchesPower && wantsOn;
+  if (heldBack) c.erase("frame_generation_enabled");
   std::string err;
-  if (mako::fijar(g.exe, c, &err)) {
+  if (c.empty() || mako::fijar(g.exe, c, &err)) {
     if (fila == 0 || fila == 2) fgmem::store(g.exe, fila == 0 ? k == 1 : k > 0);   /* (v1.49) this game remembers it */
     if (weftLeft) fgmem::store(g.exe, weftWasOn);
-    g.aviso = !g.enJuego ? idioma::trf("{}: guardado; se aplicará cuando MAKO esté en el juego", {dicho})
+    const bool waits = when.when == fgnext::When::NextLaunch;
+    g.aviso = waits ? idioma::trf("{}: guardado para el siguiente inicio del juego", {dicho})
               : alReabrir ? idioma::trf("{}: guardado; vale al volver a abrir el juego", {dicho})
                           : idioma::trf("{}: guardado en el perfil de MAKO de {}", {dicho, g.exe});
-    std::printf("[fg] %s · %s · %s\n", g.exe.c_str(), que.c_str(), mako::rutaConf().c_str());
+    std::printf("[fg] %s · %s · %s%s\n", g.exe.c_str(), que.c_str(), mako::rutaConf().c_str(),
+                heldBack ? " · not turned on in the profile now: MAKO's layer is in a game it cannot generate in as it runs" : "");
+    /* (3.2.18) it waits for the next launch: noted with this run of the game, and Weft's line as it was, so that the viewer goes
+       on generating until the game closes. Said once where the change was made, and the menu's footer keeps the reason */
+    if (waits && weftLeft && g.gamePid > 0) {
+      fgnext::Pending p;
+      p.exe = g.exe, p.appid = g.appid, p.pid = g.gamePid, p.start = g.gameStart, p.wants = wanted, p.why = when.why;
+      p.running = wasRunning, p.weftRuns = wasRunning.selected;
+      const bool noted = fgnext::mark(p);
+      ui.extraInfo = idioma::trf("{} empezará la próxima vez que abras el juego", {dicho}) +
+                     (noted && wasRunning.selected && wasRunning.on ? std::string(" · ") + idioma::tr("mientras, Weft sigue generando") : std::string());
+      ui.extraHasta = glfwGetTime() + 9.0;
+      std::printf("[fg] %s · %s waits for the game's next launch (%s)%s\n", g.exe.c_str(), launchdecision::name(wanted),
+                  when.why == fgnext::Why::MakoNotLoaded ? "launched without MAKO's layer" : when.why == fgnext::Why::WsiHdr ? "launched with gamescope's HDR, on its WSI layer"
+                  : when.why == fgnext::Why::WsiNeuralForge ? "launched on gamescope's WSI layer, with Neural Forge" : "launched on gamescope's WSI layer",
+                  noted && wasRunning.selected && wasRunning.on ? "; Weft goes on generating until it closes" : "");
+    }
+    /* (3.2.18) and what that generator cannot work with in this game goes off, or back when it no longer generates there */
+    if (weftLeft || touchesPower) {
+      const fgnext::Settled held = fgnext::settle(g.appid, wantsOn ? wanted : launchdecision::Generator::None);
+      if (const std::string more = fgnext::said(held, idioma::tr); !more.empty()) {
+        if (!waits) g.aviso += ". " + more;   /* while it waits, the menu's footer keeps saying it (Fg::heldHdr) */
+        std::printf("[fg] %s · game %s: %s (Integraciones; its Steam line is written when Steam closes)\n", g.exe.c_str(), g.appid.c_str(),
+                    !held.off.empty() ? "its HDR is turned off while MAKO generates in it" : "its HDR is put back as it was");
+      }
+    }
   } else {
     g.aviso = idioma::trf("MAKO no lo aceptó: {}", {err});
     std::printf("[fg] %s · %s: MAKO no lo acepto: %s\n", g.exe.c_str(), que.c_str(), err.c_str());
@@ -9280,7 +9430,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             fgV.videoModelo = model, fgV.videoMailbox = asked.video.mailbox, fgV.videoJit = asked.video.justInTime, fgV.videoObjetivo = asked.video.target, ui.inputChanged = true;
         }
         if ((asked.overGame = sobreJuego(ui))) {
-          const weftprofile::Game w = weftprofile::of(ui.hud.state().fg.exe, g_screenKey);
+          /* (3.2.18) with another generator waiting for the game's next launch, Weft goes on as it was until the game closes */
+          const weftprofile::Game w = fgnext::runningWeft(ui.hud.state().fg.exe, g_screenKey);
           asked.game.weft = w.selected, asked.game.on = w.on, asked.game.multiplier = w.multiplier, asked.game.mailbox = w.mailbox, asked.game.justInTime = w.justInTime,
           asked.game.target = w.target, asked.game.presentByDefault = w.presentDefault;
         }
@@ -10879,6 +11030,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (fg.instalando && hsA.menuFg) ui.inputChanged = true;   /* the button's bar */
           fg.exe = e.exe;
           fg.enJuego = e.mako;
+          /* (3.2.18) and what a generator chosen now needs to know of the game (fg_next_launch.h) */
+          if (fg.bits != e.bits || fg.gamescopeHdr != e.gamescopeHdr || fg.appid != ui.appJuego) ui.inputChanged = true;
+          fg.appid = ui.appJuego, fg.gamePid = (long)e.game, fg.gameStart = e.gameStart, fg.bits = e.bits, fg.gamescopeHdr = e.gamescopeHdr;
+          if (otro && !e.exe.empty() && e.bits) fgnext::noteBits(e.exe, e.bits);
           /* (2.6.17) what the game was launched with decides what can be turned on in it as it runs (launch_decision.h) */
           if (const int blocked = (int)launchdecision::blocked(e.launched, launchdecision::Generator::MakoFg, e.mako);
               blocked != fg.blocked || fg.launchNeuralForge != e.launched.neuralForge)

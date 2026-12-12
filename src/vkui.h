@@ -763,6 +763,19 @@ public:
          is in it. Choosing «in the game» is then kept for the next launch */
       int blocked = 0;
       bool launchNeuralForge = false;
+      /* (3.2.18) a generator chosen with the game open (fg_next_launch.h). What the viewer finds of the running game: its Steam
+         appid, its process and when it started, how many bits it is, whether its gamescope was started with HDR, and whether MAKO
+         has a layer for 32-bit games. And what the menu says of the choice: `pendingWhy`, why MAKO's or Lossless Scaling's
+         generation waits for the next launch (fgnext::Why; 0 = nothing waits); `never`, it cannot run in this game at all (its
+         button in grey); `weftKeeps`, Weft goes on generating until the game closes; `heldHdr`, the game's HDR was turned off for
+         it and comes back by itself; `closeArmed`, «Cerrar y aplicar» was pressed once and waits for the second press */
+      std::string appid;
+      long gamePid = 0;
+      long long gameStart = 0;
+      int bits = 0;
+      bool gamescopeHdr = false, mako32 = false;
+      int pendingWhy = 0;
+      bool never = false, weftKeeps = false, heldHdr = false, closeArmed = false;
       /* (2.6.17) Weft at work, for the menu's «Ahora»: the frames that come from the game or the video per second, the ones
          Weft makes, what each one costs the card (milliseconds; 0 = not measured), and, presenting just in time, the margin it
          keeps (milliseconds) and the refreshes it had to repeat. `weftLive`: it is generating now */
@@ -907,7 +920,7 @@ public:
        (2.6.17) kFgRows rows: row 7 is where the frames are generated (0 = in the viewer, Weft; 1 = in the game, MAKO FG or LSFG) */
     HitFgFondo,
     HitFgOpcion0,
-    HitFgOpcionFin = HitFgOpcion0 + 87,   /* (3.0.12) 11 rows (kFgRows) of 8 */
+    HitFgOpcionFin = HitFgOpcion0 + 95,   /* (3.0.12) 11 rows (kFgRows) of 8; (3.2.18) 12 */
     HitEffectsEditor,
     HitFpsToggle,
     HitPoseCapture,
@@ -1437,7 +1450,8 @@ private:
   Rect reachTrack_, parallaxTrack_;  /* (v1.50) and its margin of reach and the head's parallax, over a video */
   Rect btnRelief_[3], strengthTrack_;   /* (v1.68) its presets and the strength */
   /* (v1.18) the FPS box and the frame generation menu: kFgRows rows of up to 8 options */
-  static constexpr int kFgRows = 11, kFgWhere = 7, kFgScope = 8, kFgDefaultModel = 9, kFgBackToDefault = 10;
+  static constexpr int kFgRows = 12, kFgWhere = 7, kFgScope = 8, kFgDefaultModel = 9, kFgBackToDefault = 10;
+  static constexpr int kFgCloseApply = 11;   /* (3.2.18) «Cerrar y aplicar», while a generator waits for the game's next launch */
   Rect cuadroFps_{-10.0f, -10.0f, 0.0f, 0.0f}, menuFg_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect fgOpc_[kFgRows][8];
   Rect fgHelp_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (2.6.17) the card of the option under the pointer, while there is one: the gamepad's guide steps aside for it */

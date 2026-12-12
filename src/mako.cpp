@@ -1,6 +1,8 @@
 /* (v1.18) MAKO's frame generation: its conf.toml (see mako.h) */
 #include "mako.h"
 
+#include "game_exe.h"
+
 #include "idioma.h"
 #include "util.h"
 
@@ -169,6 +171,29 @@ bool instalado(bool refresh) {
   if (const char *home = std::getenv("HOME")) dirs.push_back(std::string(home) + "/.local/share/vulkan/implicit_layer.d");
   present = std::any_of(dirs.begin(), dirs.end(), [](const std::string &dir) { return fileExists(dir + "/VkLayer_MAKO_render.json"); });
   return present;
+}
+
+/* (3.2.18) see mako.h */
+bool capa32() {
+  if (const char *e = std::getenv("ODYSSEYVK_MAKO_32"); e && (e[0] == '0' || e[0] == '1')) return e[0] == '1';
+  std::vector<std::string> dirs = {"/usr/share/vulkan/implicit_layer.d", "/usr/local/share/vulkan/implicit_layer.d",
+                                   "/etc/vulkan/implicit_layer.d"};
+  if (const char *home = std::getenv("HOME")) dirs.push_back(std::string(home) + "/.local/share/vulkan/implicit_layer.d");
+  for (const std::string &dir : dirs) {
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+      const std::string name = it->path().filename().string();
+      std::string txt;
+      if (name.rfind("VkLayer_MAKO_render", 0) != 0 || !readSmallFile(it->path().string(), txt)) continue;
+      const size_t k = txt.find("\"library_arch\"");
+      if (k == std::string::npos) continue;
+      const size_t a = txt.find('"', txt.find(':', k) + 1);
+      if (a != std::string::npos && txt.compare(a + 1, 2, "32") == 0) return true;
+    }
+  }
+  for (const char *lib : {"/usr/lib32/libmako-render.so", "/usr/lib/i386-linux-gnu/libmako-render.so", "/usr/lib/i686-linux-gnu/libmako-render.so"})
+    if (fileExists(lib)) return true;
+  return false;
 }
 
 /* ---- MAKO FG (see mako.h) ---- */
@@ -346,6 +371,7 @@ std::map<std::string, std::string> leerExes() {
 
 void apuntarExe(const std::string &appid, const std::string &exe) {
   if (appid.empty() || exe.empty() || exe.find('\n') != std::string::npos) return;
+  if (gameexe::isWrapper(exe)) return;   /* (3.2.18) Steam's container or a launch wrapper is never the game (game_exe.h) */
   std::map<std::string, std::string> m = leerExes();
   if (m[appid] == exe) return;
   m[appid] = exe;
@@ -358,9 +384,18 @@ void apuntarExe(const std::string &appid, const std::string &exe) {
   }
 }
 
+std::string appidDeExe(const std::string &exe) {
+  if (exe.empty()) return {};
+  for (const auto &[appid, noted] : leerExes())
+    if (noted == exe) return appid;
+  return {};
+}
+
 std::string exeDeJuego(const std::string &appid, const std::string &alternativa) {
   const std::map<std::string, std::string> m = leerExes();
-  if (const auto it = m.find(appid); it != m.end() && !it->second.empty()) return it->second;
+  /* (3.2.18) a wrapper's name noted before 3.2.18 (`19680 = pv-adverb`) is not the game's: it is passed over, and the next run of
+     the game notes the real one over it */
+  if (const auto it = m.find(appid); it != m.end() && !it->second.empty() && !gameexe::isWrapper(it->second)) return it->second;
   /* Neural Forge's list: «Stray.exe,Stray-Win64-Shipping.exe» (without quotes) */
   std::vector<std::string> v;
   for (size_t i = 0; i < alternativa.size();) {

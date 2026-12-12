@@ -18,6 +18,7 @@
 
 #include <signal.h>
 
+#include "game_exe.h"
 #include "util.h"
 
 namespace ajenas {
@@ -119,6 +120,10 @@ struct Lento {
   std::string exe, fgHost;
   std::string posMango = "top-left";
   launchdecision::Launched launched;   /* (2.6.17) */
+  int bits = 0;                        /* (3.2.18) */
+  bool gamescopeHdr = false;           /* (3.2.18) */
+  pid_t game = 0;                      /* (3.2.18) */
+  long long gameStart = 0;
 };
 
 /* (v1.26) THE GAME INSIDE GAMESCOPE. Rodolfo: «activar el framegen en raji no mostro los frames generados, cualquier
@@ -169,10 +174,6 @@ pid_t juegoDentroDe(pid_t gs) {
     ps[(pid_t)std::atol(e->d_name)] = p;
   }
   ::closedir(d);
-  static const char *kNoSon[] = {"Xwayland",      "gamescope",   "wineserver",   "explorer.exe", "services.exe", "winedevice.exe", "plugplay.exe",
-                                 "svchost.exe",   "rpcss.exe",   "xalia.exe",    "steam.exe",    "tabtip.exe",   "conhost.exe",    "start.exe",
-                                 "mako-fg-host",  "reaper",      "pv-",          "pressure-vess", "bwrap",       "steam-launch-",  "python",
-                                 "proton",        "env",         "sh",           "bash",         "srt-",         "gameoverlayui"};
   pid_t mejor = 0;
   long mas = 0;
   for (const auto &[pid, p] : ps) {
@@ -189,13 +190,9 @@ pid_t juegoDentroDe(pid_t gs) {
       q = it->second.padre;
     }
     if (!dentro) continue;
-    bool suyo = false;
-    for (const char *n : kNoSon) {
-      const size_t ln = std::strlen(n);
-      /* the short ones (env, sh, bash), whole; the others, by their beginning (the name comes cut to 15 letters) */
-      if (ln <= 4 ? p.comm == n : p.comm.compare(0, ln, n) == 0) suyo = true;
-    }
-    if (suyo || p.rss <= mas) continue;
+    /* (3.2.18) gameexe::isWrapper: the list lived here and compared «pv-» and «srt-» whole (names of four letters or fewer were),
+       so Steam's container, the biggest process left as a game closes, was taken for the game and noted as its executable */
+    if (gameexe::isWrapper(p.comm) || p.rss <= mas) continue;
     mas = p.rss, mejor = pid;
   }
   return mejor;
@@ -243,6 +240,41 @@ void mirarJuego(pid_t ventana, Lento &l) {
     }
     /* (v1.26) the window is gamescope's and its game has not come out yet: there is no executable (not «gamescope») */
     if (pid == ventana && esGamescope(ventana)) l.exe.clear();
+    if (gameexe::isWrapper(l.exe)) l.exe.clear();   /* (3.2.18) nor Steam's container, whatever its process is called */
+  }
+  /* (3.2.18) what a frame generation inside the game needs to know of it (fg_next_launch.h): the process itself (its pid and when
+     it started, so that what waits for its next launch is told from a later run), how many bits it is (a 64-bit layer does not
+     load into a 32-bit game) and whether its gamescope was started with HDR (`--hdr-enabled`, which only reaches the game through
+     gamescope's WSI layer, where MAKO never goes) */
+  if (!l.exe.empty()) {
+    l.game = pid;
+    std::string st;
+    if (readSmallFile(base + "/stat", st))
+      if (const size_t b = st.rfind(')'); b != std::string::npos) {
+        int field = 2;
+        for (const char *q = st.c_str() + b + 1; *q; q++)
+          if (*q == ' ' && ++field == 22) {
+            l.gameStart = std::atoll(q + 1);
+            break;
+          }
+      }
+    char head[8] = {};
+    if (const int fd = ::open((base + "/exe").c_str(), O_RDONLY | O_CLOEXEC); fd >= 0) {
+      const ssize_t n = ::read(fd, head, sizeof head);
+      ::close(fd);
+      if (n > 0) l.bits = gameexe::elfBits(std::string(head, (size_t)n));
+    }
+  }
+  if (pid != ventana && esGamescope(ventana)) {
+    std::string cmd;
+    if (readSmallFile("/proc/" + std::to_string((long)ventana) + "/cmdline", cmd))
+      for (size_t i = 0; i < cmd.size();) {
+        const size_t f = std::min(cmd.find('\0', i), cmd.size());
+        const std::string a = cmd.substr(i, f - i);
+        if (a == "--") break;
+        if (a == "--hdr-enabled") l.gamescopeHdr = true;
+        i = f + 1;
+      }
   }
   /* its environment: MANGOHUD_CONFIG and the MangoHud file it uses */
   std::string env;
@@ -307,6 +339,7 @@ Estado mirar(pid_t pid) {
   e.hudVkd = l.hudVkd;
   e.fpsVkd = l.fpsVkd;
   e.mako = l.mako, e.exe = l.exe, e.fgHost = l.fgHost, e.launched = l.launched;
+  e.bits = l.bits, e.gamescopeHdr = l.gamescopeHdr, e.game = l.game, e.gameStart = l.gameStart;
   if (e.menuVkd) {
     e.planas.push_back({0.0f, 0.0f, 1.0f, 1.0f});
     return e;

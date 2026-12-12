@@ -11,7 +11,8 @@
 #include "chip_page.h"   /* (3.1.2) a page opened from its chip docks to the row's edge */
 #include "panel_window.h"   /* (3.1) the hub in a window of its own */
 #include "settings_sections.h"   /* (3.0.30) Ajustes by sections: the tiles' grid */
-#include "option_conflicts.h"   /* (3.0.6) options that break each other */
+#include "option_conflicts.h"
+#include "fg_next_launch.h"   /* (3.2.18) why a generator waits for the game's next launch, or cannot run in it */   /* (3.0.6) options that break each other */
 #include "depth_memory.h"
 #include "edge_menu.h"
 #include "fg_pacing.h"
@@ -2736,9 +2737,15 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       idioma::tr("MAKO presenta en orden, un cuadro por refresco, pida lo que pida el juego: lo más fluido. Vale al volver a abrir el juego."),
       idioma::tr("MAKO presenta el cuadro más reciente sin esperar al refresco: menos latencia, y puede saltarse cuadros. Vale al volver a abrir el juego.")};
   /* (2.6.17) why the game's generation waits for the next launch, as the game was found (launchdecision::Blocked) */
+  /* (3.2.18) with the reason the viewer found for this run of the game (fg_next_launch.h): gamescope's HDR, Neural Forge, the WSI
+     layer alone, or no MAKO in it */
+  const std::string pendingWhy = g.pendingWhy ? std::string(idioma::tr(fgnext::reason(fgnext::whyOf(g.pendingWhy)))) : std::string();
   const std::string relaunchHelp =
-      g.blocked == 2 ? idioma::tr("Este juego se abrió por la capa de gamescope (así van Weft, Neural Forge y el HDR de gamescope), y MAKO nunca va con ella. Lo que elijas aquí se guarda y vale al volver a abrir el juego.")
+      !pendingWhy.empty() ? pendingWhy + " " + idioma::tr("Lo que elijas aquí se guarda para ese inicio.")
+      : g.blocked == 2 ? idioma::tr("Este juego se abrió por la capa de gamescope (así van Weft, Neural Forge y el HDR de gamescope), y MAKO nunca va con ella. Lo que elijas aquí se guarda y vale al volver a abrir el juego.")
                      : idioma::tr("Este juego se abrió sin MAKO, y MAKO solo entra al abrir el juego. Lo que elijas aquí se guarda y vale al volver a abrir el juego.");
+  /* (3.2.18) and where it can never run (a 32-bit game, MAKO's 64-bit layer): its button in grey, with why */
+  const std::string neverWhy = g.never ? std::string(idioma::tr(fgnext::reason(fgnext::Why::Game32))) : std::string();
   const std::string noMultHelp =
       crtFills ? idioma::tr("No aplica en esta pantalla (un CRT): Weft rellena siempre hasta su refresco, y cada refresco tiene su cuadro venga el juego al ritmo que venga.")
                     : idioma::tr("No aplica con el ritmo «Refresco»: Weft hace un cuadro para cada refresco (o para uno de cada dos), no tantos por cada cuadro de verdad.");
@@ -2835,18 +2842,22 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     /* (2.6.17) where: the viewer, live; or the game, as the launch allows */
     filas.push_back({kFgWhere, idioma::tr("Dónde se generan los cuadros"), {std::string(idioma::tr("En el visor")) + " · Weft", std::string(idioma::tr("En el juego")) + " · MAKO FG / LSFG"}, weft ? 0 : g.mako ? 1 : -1,
                      {weftHelp + " " + idioma::tr("Se enciende y se apaga en vivo, se haya abierto el juego como se haya abierto."),
+                      g.never ? neverWhy :
                       std::string(idioma::tr("MAKO FG o Lossless Scaling generan dentro del juego, con la capa de MAKO. MAKO solo entra al abrir el juego y nunca va con la capa de gamescope: dentro de gamescope, el juego presenta entonces por Xwayland.")) +
                           (g.mako && g.blocked != 0 ? " " + relaunchHelp : std::string())},
                      {},
                      {idioma::tr("recomendado · en vivo, sin tocar el juego"),
-                      !g.mako ? idioma::tr("hace falta MAKO, que no está instalado") : g.blocked != 0 ? idioma::tr("se aplica al volver a abrir el juego") : idioma::tr("en vivo: MAKO ya está en este juego")}});
+                      !g.mako ? idioma::tr("hace falta MAKO, que no está instalado") : g.never ? idioma::tr("no se puede: juego de 32 bits, MAKO de 64")
+                      : g.blocked != 0 ? idioma::tr("se aplica al volver a abrir el juego") : idioma::tr("en vivo: MAKO ya está en este juego")}});
     if (weft) {
       filas.push_back({-1, std::string(idioma::tr("EN EL VISOR")) + " · WEFT", {}, -1, {}, {}, {}, idioma::tr("en vivo"), 0});
       weftRows(3, g.jit ? 2 : g.mailbox && !weftFills ? 1 : 0, g.multiplicador, g.puesta, weftOnHelp);
     } else if (g.mako) {
       /* the section's name says when its rows hold; live, only the two MAKO takes at launch say it */
       const std::string when = deferred ? std::string() : whenRelaunch;
-      filas.push_back({-1, std::string(idioma::tr("EN EL JUEGO")) + " · MAKO", {}, -1, {}, {}, {}, deferred ? whenRelaunch : idioma::tr("en vivo"), 1});
+      /* (3.2.18) what waits says so by name: «pendiente», until the game is opened again */
+      filas.push_back({-1, std::string(idioma::tr("EN EL JUEGO")) + " · MAKO", {}, -1, {}, {}, {},
+                       deferred ? (g.pendingWhy ? std::string(idioma::tr("pendiente · siguiente inicio")) : whenRelaunch) : std::string(idioma::tr("en vivo")), 1});
       filas.push_back({1, idioma::tr("Modelo"), {"LSFG", "MAKO FG"}, g.modelo == 0 ? 0 : 1, {lsfgHelp, makoHelp}, {}, {}, when, 1});
       if (generates) {
         makoMult(g.puesta, g.multiplicador, 1);   /* (v1.53) x0 = off, with MAKO in the game; (2.7.5) the power button now */
@@ -2861,6 +2872,11 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
         /* (v1.52) Rodolfo: «añade opcion fifo a mako». Row 6: the 5 is the install button */
         filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.mailbox ? 1 : 0, makoPresentHelp, {}, {}, when, 1});
       }
+      /* (3.2.18) «Cerrar y aplicar» (close_and_apply.h) where the game is Steam's: the game and Steam close, what waits is applied
+         and both open again. Two presses: the first one says what it does */
+      if (deferred && g.pendingWhy && !g.appid.empty())
+        filas.push_back({kFgCloseApply, idioma::tr("Para tenerlo ya"), {g.closeArmed ? idioma::tr("Pulsa otra vez para cerrar el juego") : idioma::tr("Cerrar y aplicar")}, -1,
+                         {idioma::tr("Cierra el juego y Steam como lo hace «Detener» de Steam, aplica lo pendiente y los vuelve a abrir. Guarda la partida antes.")}, {}, {}, "", 1});
     }
     /* (v1.27) MAKO's pacing, always adaptive (Rodolfo, with x4 in Stray and in Raji: «estoy teniendo tirones de raton /
        cursor en el juego, afecta a la camara», «recuerdo que framegen solia servir»). MEASURED with vkcube inside gamescope
@@ -2872,8 +2888,8 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const auto codeOf = [](const Fila &f, size_t k) { return k < f.code.size() ? f.code[k] : (int)k; };
   auto disponible = [&](const Fila &f, size_t k) {
     const int id = f.id, code = codeOf(f, k);
-    if (id == kFgWhere) return code == 0 || g.mako;
-    if (id == kFgScope || id == kFgBackToDefault) return true;   /* (3.0.12) */
+    if (id == kFgWhere) return code == 0 || (g.mako && !g.never);   /* (3.2.18) never in a 32-bit game with MAKO's 64-bit layer */
+    if (id == kFgScope || id == kFgBackToDefault || id == kFgCloseApply) return true;   /* (3.0.12) */
     if (id == kFgDefaultModel) return code <= 1 || (g.mako && (code == 2 ? g.generador : g.lsfg));
     if (id == 2 && code == 0) return true;                                /* (2.7.5) the power button, always */
     if (weft && id == 2) return !weftFills;                               /* «no aplica» */
@@ -2905,6 +2921,15 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   if (pie.empty() && defaultsScope) pie = scopeHelp;   /* (3.0.12) */
   if (pie.empty() && !deVideo && vale && !weft && g.mako && g.launchNeuralForge && g.enGamescope)
     pie = idioma::tr("Con Neural Forge, generar en el juego obliga a presentar por Xwayland, donde su captura se midió a 2–3 cuadros por segundo en un juego. Weft genera en el visor y deja al juego en la capa de gamescope.");
+  /* (3.2.18) what waits for the next launch stays said while it waits, after whatever the last touch said: the reason, what was
+     turned off for it and comes back by itself, and that Weft goes on meanwhile */
+  if (deferred && g.pendingWhy && !defaultsScope) {
+    pie = (g.aviso.empty() ? std::string() : g.aviso + (g.aviso.back() == '.' ? " " : ". ")) + (g.closeArmed ? std::string() : pendingWhy);
+    if (g.heldHdr && !g.closeArmed) pie += std::string(" ") + idioma::tr("El HDR queda apagado en este juego mientras MAKO genere en él, y vuelve solo después.");
+    if (g.weftKeeps && !g.closeArmed) pie += std::string(" ") + idioma::tr("Mientras, Weft sigue generando en el visor hasta que cierres el juego.");
+    if (g.launchNeuralForge && g.enGamescope && !g.closeArmed)
+      pie += std::string(" ") + idioma::tr("Con Neural Forge, generar en el juego obliga a presentar por Xwayland, donde su captura se midió a 2–3 cuadros por segundo en un juego. Weft genera en el visor y deja al juego en la capa de gamescope.");
+  }
   if (pie.empty() && deferred) pie = relaunchHelp;
   if (pie.empty() && weft && !g.fillRefresh && !g.beamOn && weftTarget == 3) pie = paceHelp[3];   /* (3.0.12) */
   if (pie.empty() && weft && !g.fillRefresh && !g.beamOn && weftTarget != 0 && weftTarget != 3)

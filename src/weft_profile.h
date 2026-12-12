@@ -45,6 +45,31 @@ struct Game {
 
 inline std::string path() { return rutaConfigOdyssey("weft-games"); }
 
+/* a game's line after its «=», read and written: also how fg_next_launch.h keeps what goes on running while another choice waits */
+inline Game parse(const std::string &text) {
+  Game g;
+  g.stored = true;
+  std::istringstream words(text);
+  std::string w;
+  while (words >> w) {
+    if (w == "weft") g.selected = true;
+    else if (w == "on") g.on = true;
+    else if (w == "mailbox") g.mailbox = true;
+    else if (w == "just-in-time") g.justInTime = true;
+    else if (w == "refresh") g.target = 1;
+    else if (w == "half-refresh") g.target = 2;
+    else if (w == "adaptive") g.target = 3;
+    else if (w == "by-default") g.presentDefault = true;
+    else if (w.size() == 2 && w[0] == 'x' && w[1] >= '2' && w[1] <= '6') g.multiplier = w[1] - '0';
+  }
+  return g;
+}
+inline std::string words(const Game &g) {
+  return std::string(g.selected ? "weft" : "other") + (g.on ? " on" : " off") + " x" + std::to_string(g.multiplier) +
+         (g.justInTime ? " just-in-time" : g.mailbox ? " mailbox" : " fifo") +
+         (g.target == 1 ? " refresh" : g.target == 2 ? " half-refresh" : g.target == 3 ? " adaptive" : " multiplier") + (g.presentDefault ? " by-default" : "");
+}
+
 inline std::map<std::string, Game> load() {
   std::map<std::string, Game> out;
   std::ifstream f(path());
@@ -54,22 +79,7 @@ inline std::map<std::string, Game> load() {
     if (eq == std::string::npos || line[0] == '#') continue;
     const std::string exe = strTrim(line.substr(0, eq));
     if (exe.empty()) continue;
-    Game g;
-    g.stored = true;
-    std::istringstream words(line.substr(eq + 1));
-    std::string w;
-    while (words >> w) {
-      if (w == "weft") g.selected = true;
-      else if (w == "on") g.on = true;
-      else if (w == "mailbox") g.mailbox = true;
-      else if (w == "just-in-time") g.justInTime = true;
-      else if (w == "refresh") g.target = 1;
-      else if (w == "half-refresh") g.target = 2;
-      else if (w == "adaptive") g.target = 3;
-      else if (w == "by-default") g.presentDefault = true;
-      else if (w.size() == 2 && w[0] == 'x' && w[1] >= '2' && w[1] <= '6') g.multiplier = w[1] - '0';
-    }
-    out[exe] = g;
+    out[exe] = parse(line.substr(eq + 1));
   }
   return out;
 }
@@ -114,10 +124,7 @@ inline bool store(const std::string &exe, const Game &game) {
   if (!f) return false;
   f << "# Weft, the viewer's own frame generation, in each game by its executable: weft | other (the model), on | off, x2 to x6, fifo | mailbox | just-in-time, "
        "multiplier | refresh | half-refresh | adaptive\n";
-  for (const auto &kv : all)
-    f << kv.first << " = " << (kv.second.selected ? "weft" : "other") << (kv.second.on ? " on" : " off") << " x" << kv.second.multiplier
-      << (kv.second.justInTime ? " just-in-time" : kv.second.mailbox ? " mailbox" : " fifo") << (kv.second.target == 1 ? " refresh" : kv.second.target == 2 ? " half-refresh" : kv.second.target == 3 ? " adaptive" : " multiplier") << (kv.second.presentDefault ? " by-default" : "")
-      << "\n";
+  for (const auto &kv : all) f << kv.first << " = " << words(kv.second) << "\n";
   f.close();
   return f.good() && std::rename(tmp.c_str(), to.c_str()) == 0;
 }
@@ -132,10 +139,7 @@ inline bool forget(const std::string &exe) {
   if (!f) return false;
   f << "# Weft, the viewer's own frame generation, in each game by its executable: weft | other (the model), on | off, x2 to x6, fifo | mailbox | just-in-time, "
        "multiplier | refresh | half-refresh | adaptive\n";
-  for (const auto &kv : all)
-    f << kv.first << " = " << (kv.second.selected ? "weft" : "other") << (kv.second.on ? " on" : " off") << " x" << kv.second.multiplier
-      << (kv.second.justInTime ? " just-in-time" : kv.second.mailbox ? " mailbox" : " fifo")
-      << (kv.second.target == 1 ? " refresh" : kv.second.target == 2 ? " half-refresh" : kv.second.target == 3 ? " adaptive" : " multiplier") << (kv.second.presentDefault ? " by-default" : "") << "\n";
+  for (const auto &kv : all) f << kv.first << " = " << words(kv.second) << "\n";
   f.close();
   return f.good() && std::rename(tmp.c_str(), to.c_str()) == 0;
 }

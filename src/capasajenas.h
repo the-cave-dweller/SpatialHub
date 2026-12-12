@@ -44,13 +44,21 @@ struct Estado {
   /* (2.6.17) what it was launched with, from its environment (launch_decision.h): inside gamescope or not, through gamescope's
      WSI layer or its Xwayland, with MAKO or without, with Neural Forge. It holds until the game exits */
   launchdecision::Launched launched;
+  /* (3.2.18) for a frame generation chosen with the game open (fg_next_launch.h): the game's own process (0 = not found yet) and
+     when it started (clock ticks since boot, /proc/PID/stat), how many bits it is (32, 64; 0 = not known) and whether its
+     gamescope was started with `--hdr-enabled` */
+  pid_t game = 0;
+  long long gameStart = 0;
+  int bits = 0;
+  bool gamescopeHdr = false;
   std::vector<Zona> planas;   /* what goes to the screen plane: everything with the menu; the corner of each HUD */
   bool hayFpsAjeno() const { return mangohud || fpsVkd; }
   bool operator==(const Estado &o) const {
     return menuVkd == o.menuVkd && hudVkd == o.hudVkd && fpsVkd == o.fpsVkd && mangohud == o.mangohud && mako == o.mako &&
            exe == o.exe && fgHost == o.fgHost && launched.known == o.launched.known && launched.insideGamescope == o.launched.insideGamescope &&
            launched.path == o.launched.path && launched.makoOut == o.launched.makoOut && launched.neuralForge == o.launched.neuralForge &&
-           launched.effectsInGame == o.launched.effectsInGame;
+           launched.effectsInGame == o.launched.effectsInGame && game == o.game && gameStart == o.gameStart && bits == o.bits &&
+           gamescopeHdr == o.gamescopeHdr;
   }
 };
 

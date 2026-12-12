@@ -71,6 +71,7 @@ extern char **environ;
 #include "reescala.h"     /* (v1.18) the videos' upscaling */
 #include "integraciones.h"
 #include "close_and_apply.h"   /* (3.0.4) «Cerrar y aplicar» */
+#include "fg_next_launch_state.h"   /* (3.2.18) a generator chosen with the game open, and what it holds off */
 #include "settings_sections.h"   /* (3.0.30) Ajustes by sections */
 #include "pinned_tabs.h"         /* (3.1) the tab row, chosen by each user */
 #include "headshare.h"   /* (3.0.30) Cámara y seguimiento's card: the head as the tracker shares it */
@@ -2178,6 +2179,7 @@ void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::s
 static void filasModeloJuego(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const optconflict::State *loaded,
                              const optconflict::State *now);
 static bool aplicarFgJuego(const std::string &what, int sub, const std::vector<Juego> &juegos, std::string *aviso);
+static std::string appidOfExe(const std::string &exe);   /* (3.2.18) */
 static std::string fgScreenKey();
 static std::string fgModelName(fgdefaults::Model m, bool full);
 /* (2.6.25) see preferencias.h. A second card named by hand with Neural Forge's trial left on (what `nf_offload = 1` always
@@ -4423,11 +4425,31 @@ static void filasModeloJuego(Hud::State &st, std::vector<std::string> &ids, cons
   optconflict::State other = now ? *now : optconflict::State();
   other.set(optconflict::kWeftModel, false);
   model.ayudas.assign(4, "");
+  /* (3.2.18) what MAKO's generation cannot work with and SpatialHub turns off and puts back by itself (fg_next_launch_state.h: the
+     game's HDR) no longer holds it in grey; and in a game it can never run in (32 bits, MAKO's 64-bit layer) it is not selectable */
+  for (int o = 0; o < optconflict::kCount; o++)
+    if (!fgnext::keysOf((optconflict::Opt)o).empty()) other.set((optconflict::Opt)o, false);
+  const fgnext::Verdict inGame = fgnext::whenForGame(launchdecision::Generator::MakoFg, fgnext::bitsOf(exe), mako::instalado() && mako::capa32());
+  const std::string neverWhy = inGame.when == fgnext::When::Never ? std::string(idioma::tr(fgnext::reason(inGame.why))) : std::string();
   if (!(mako::instalado() && mako::generadorInstalado())) model.estadosOpc[2] = 2, model.ayudas[2] = idioma::tr("hace falta MAKO FG, que no está instalado");
+  else if (!neverWhy.empty()) model.estadosOpc[2] = 2, model.ayudas[2] = neverWhy;
   else if (const std::string why = conflictWhy(other, optconflict::kMakoFg); !why.empty()) model.estadosOpc[2] = 2, model.ayudas[2] = why;
   if (!(mako::instalado() && !mako::dllLossless().empty())) model.estadosOpc[3] = 2, model.ayudas[3] = idioma::tr("hace falta Lossless Scaling en Steam y MAKO");
+  else if (!neverWhy.empty()) model.estadosOpc[3] = 2, model.ayudas[3] = neverWhy;
   else if (const std::string why = conflictWhy(other, optconflict::kLsfg); !why.empty()) model.estadosOpc[3] = 2, model.ayudas[3] = why;
   pon(model, "fgw:model:" + exe);
+  /* (3.2.18) chosen with the game open and waiting for its next launch: said under the row, with why, until that run ends. And what
+     was turned off in this game for MAKO's generation, which comes back by itself */
+  const auto note = [&](const std::string &text) {
+    Hud::ItemPanel n;
+    n.tipo = Hud::ItemPanel::Nota, n.rotulo = text;
+    pon(n, "");
+  };
+  if (const fgnext::Pending waits = fgnext::pendingOf(exe); waits.valid && !weftprofile::rules(w))
+    note(idioma::trf("Pendiente hasta que vuelvas a abrir el juego. {}", {idioma::tr(fgnext::reason(waits.why))}) +
+         (waits.weftRuns && waits.running.on ? std::string(" ") + idioma::tr("Mientras, Weft sigue generando en el visor hasta que cierres el juego.") : std::string()));
+  if (const std::string appid = appidOfExe(exe); !appid.empty() && fgnext::holds(appid, optconflict::kHdrGamescope))
+    note(idioma::tr("El HDR queda apagado en este juego mientras MAKO genere en él, y vuelve solo después."));
   if (!weftprofile::rules(w)) return;
   Hud::ItemPanel o;
   o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Generación de cuadros"), o.power = true;
@@ -4448,6 +4470,13 @@ static void filasModeloJuego(Hud::State &st, std::vector<std::string> &ids, cons
   pon(tg, "fgw:target:" + exe);
 }
 
+/* (3.2.18) the Steam game an executable belongs to: the page's own game, or the one the viewer noted it for */
+static std::string appidOfExe(const std::string &exe) {
+  if (exe.empty()) return {};
+  if (!g_integJuego.empty() && optconflict::exeOfGame(integ::cargar(), g_integJuego) == exe) return g_integJuego;
+  return mako::appidDeExe(exe);
+}
+
 /* (3.0.12) «fgw:model|mult|present|target:exe» */
 static bool aplicarFgJuego(const std::string &what, int sub, const std::vector<Juego> &juegos, std::string *aviso) {
   const size_t colon = what.find(':');
@@ -4461,6 +4490,8 @@ static bool aplicarFgJuego(const std::string &what, int sub, const std::vector<J
     if (sub == 0) {
       if (!weftprofile::forget(exe)) return aviso && (*aviso = idioma::trf("no se pudo guardar: {}", {weftprofile::path()}), true);
       if (aviso) *aviso = idioma::tr("Este juego sigue ahora a «Juegos (por defecto)»");
+      fgnext::clear(exe);   /* (3.2.18) what waited was this game's own choice; what was held off for it follows the default's */
+      if (const std::string more = fgnext::said(fgnext::settle(appidOfExe(exe), fgnext::chosenFor(exe)), idioma::tr); aviso && !more.empty()) *aviso += ". " + more;
       integ::aplicar(idsDe(juegos), true);
       return true;
     }
@@ -4471,6 +4502,9 @@ static bool aplicarFgJuego(const std::string &what, int sub, const std::vector<J
       said = "Weft";
     } else if (sub == 2 || sub == 3) {
       if (!mako::instalado() || (sub == 2 ? !mako::generadorInstalado() : mako::dllLossless().empty())) return false;
+      /* (3.2.18) never in a game MAKO's layer cannot load into (fg_next_launch.h) */
+      if (const fgnext::Verdict v = fgnext::whenForGame(launchdecision::Generator::MakoFg, fgnext::bitsOf(exe), mako::capa32()); v.when == fgnext::When::Never)
+        return aviso && (*aviso = idioma::tr(fgnext::reason(v.why)), true);
       w.selected = false;
       std::string err;
       if (!mako::fijar(exe, {{"frame_generation_model", sub == 3 ? "'lossless-scaling'" : "'mako-fg'"}}, &err)) {
@@ -4506,8 +4540,15 @@ static bool aplicarFgJuego(const std::string &what, int sub, const std::vector<J
   if (!weftprofile::store(exe, w)) return aviso && (*aviso = idioma::trf("no se pudo guardar: {}", {weftprofile::path()}), true);
   std::printf("[weft] %s · from the panel: %s (its own line, %s)\n", exe.c_str(), que.c_str(), weftprofile::path().c_str());
   std::fflush(stdout);
+  /* (3.2.18) the model changed: what MAKO's generation cannot work with in this game goes off, or back to what it was
+     (fg_next_launch_state.h), before its line is made; with Weft, nothing waits for another launch */
+  std::string held;
+  if (lines) {
+    if (w.selected) fgnext::clear(exe);
+    held = fgnext::said(fgnext::settle(appidOfExe(exe), fgnext::chosenFor(exe)), idioma::tr);
+  }
   if (lines) integ::aplicar(idsDe(juegos), true);   /* MAKO in or out of the game's launch line */
-  if (aviso) *aviso = idioma::trf("{}: propio de este juego", {said});
+  if (aviso) *aviso = idioma::trf("{}: propio de este juego", {said}) + (held.empty() ? std::string() : ". " + held);
   return true;
 }
 
@@ -5140,6 +5181,12 @@ static std::string makoConflict(const std::string &exe, const std::string &que, 
   if (!g_integJuego.empty() && optconflict::exeOfGame(e, g_integJuego) == exe) s = optconflict::gameState(e, g_integJuego);
   else optconflict::addFrameGeneration(s, exe);
   s.set(o, false);
+  /* (3.2.18) what SpatialHub turns off and puts back by itself for MAKO's generation (the game's HDR) no longer refuses it; and in
+     a game it can never run in, the reason is that one */
+  if (const fgnext::Verdict v = fgnext::whenForGame(launchdecision::Generator::MakoFg, fgnext::bitsOf(exe), mako::capa32()); v.when == fgnext::When::Never)
+    return idioma::tr(fgnext::reason(v.why));
+  for (int k = 0; k < optconflict::kCount; k++)
+    if (!fgnext::keysOf((optconflict::Opt)k).empty()) s.set((optconflict::Opt)k, false);
   optconflict::resolve(s);
   return conflictWhy(s, o);
 }
@@ -5199,6 +5246,9 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
   }
   if (que == "puesta" || que == "multiplicador") fgmem::store(exe, on);   /* (v1.49) this game remembers it */
   if (aviso) *aviso = que == "modelo" || que == "presentacion" ? idioma::tr("guardado; vale al volver a abrir el juego") : idioma::trf("guardado en el perfil de MAKO de {}", {exe});
+  /* (3.2.18) turned on or off: what it cannot work with in this game goes off, or back to what it was (fg_next_launch_state.h) */
+  if (que == "puesta" || que == "multiplicador" || que == "modelo")
+    if (const std::string more = fgnext::said(fgnext::settle(appidOfExe(exe), fgnext::chosenFor(exe)), idioma::tr); aviso && !more.empty()) *aviso += ". " + more;
   return true;
 }
 

@@ -22,6 +22,12 @@ namespace mako {
 
 /* MAKO's layer is on the machine (its implicit layer manifest) */
 bool instalado(bool refresh = false);
+/* (3.2.18) and its layer for 32-bit games: a manifest of its render layer with `"library_arch": "32"`, or its library among the
+   32-bit ones. MEASURED on 12 Dec 2026 (mako-render 5.5.0-2): its one manifest says `"library_arch": "64"` and only
+   /usr/lib/libmako-render.so exists, so Alice: Madness Returns (PE32, a 32-bit `wine` process) was launched with ENABLE_MAKO=1
+   and MAKO only came up in the 64-bit helpers around it («using profile 'vkdaedalus default'»): the game went on at its own 30
+   frames. ODYSSEYVK_MAKO_32=1|0 fixes it for the tests */
+bool capa32();
 
 /* ---- MAKO FG, MAKO's own generator ----
    A separate program, mako-fg-host (19 MB, with the V1.24 model inside), which MAKO's layer starts for each game. Rodolfo's
@@ -83,6 +89,8 @@ std::string biblioteca();
    not noted, `alternativa` (the game's Neural Forge list, «Stray.exe,Stray-Win64-Shipping.exe»): the «Shipping» one or the
    last */
 void apuntarExe(const std::string &appid, const std::string &exe);
+/* (3.2.18) and the other way round: the Steam game noted with that executable, or empty */
+std::string appidDeExe(const std::string &exe);
 std::string exeDeJuego(const std::string &appid, const std::string &alternativa = std::string());
 /* the two real ones (mako_instalar.cpp, only in `odysseyvk`: the SHA-256 is libcrypto's): download each file with curl to
    a separate folder, check its size and SHA-256, and swap it for the previous one in one go (nothing half done stays in

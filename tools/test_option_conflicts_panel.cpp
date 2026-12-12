@@ -4,6 +4,7 @@
 // conflicting pair shows the inactive side off with «Inactiva: …» and says it once in the footer.
 // Run through tools/test_option_conflicts_panel.sh, which gives it a temporary home. OPTION_CONFLICTS_RENDER=/dir paints the pages.
 #include "ajuste.h"
+#include "fg_next_launch_state.h"
 #include "glutil.h"
 #include "idioma.h"
 #include "integraciones.h"
@@ -174,8 +175,54 @@ int main() {
     check(ow[optconflict::kOwnWsi] && ow[optconflict::kMakoFg] && ow[optconflict::kHdrGamescope], "the game's own WSI is read from its parameters");
     const std::vector<optconflict::Clash> owc = optconflict::resolve(ow);
     check(owc.size() == 1 && owc[0].inactive == optconflict::kMakoFg && ow[optconflict::kHdrGamescope], "MAKO inactive, the HDR stays");
+    // (3.2.18) the other way round: HDR on and Weft the model. MAKO FG on the game's page is no longer refused for the HDR: the HDR goes
+    // off for it, the page says so under the model, and it comes back when Weft is the model again (fg_next_launch_state.h)
+    integ::fijar(e, app, "otros", "");
+    integ::fijar(e, app, "hdr_gamescope", "1");
+    integ::fijar(e, app, "hdr_juego", "1");
+    integ::guardar(e);
+    const bool hadHost = std::getenv("MAKO_FG_HOST") != nullptr;
+    if (!hadHost) ::setenv("MAKO_FG_HOST", "/bin/true", 1);   // MAKO FG counts as installed for this case: a program is there
+    if (mako::generadorInstalado()) {
+      weftprofile::Game w = weftprofile::of(exe);
+      w.selected = true, w.stored = true, w.on = true;
+      weftprofile::store(exe, w);
+      std::string err;
+      mako::fijar(exe, {{"frame_generation_enabled", "false"}, {"frame_generation_model", "'mako-fg'"}}, &err);
+      fgmem::store(exe, true);
+      fill();
+      const std::string model = "fgw:model:" + exe;
+      const std::string held = idioma::tr("El HDR queda apagado en este juego mientras MAKO genere en él, y vuelve solo después.");
+      check(row(model).elegido == 1 && row(model).estadosOpc[2] == 0, "with the HDR on, MAKO FG can be chosen: " + row(model).ayudas[2]);
+      check(apply(model, 2) && !weftprofile::of(exe).selected, "MAKO FG chosen from the model row");
+      check(error.find(held) != std::string::npos, "and the page says the HDR goes off for it");
+      check(integ::efectivo(integ::cargar(), app)["hdr_gamescope"] == "0" && integ::efectivo(integ::cargar(), app)["hdr_juego"] == "0", "the game's HDR is off");
+      check(fgnext::holds(app, optconflict::kHdrGamescope) && noteBelow(model) == held, "held, and said under the model: " + noteBelow(model));
+      paint("integ-mako-holds-hdr", model);
+      check(apply(model, 1) && weftprofile::of(exe).selected, "Weft chosen again");
+      check(integ::efectivo(integ::cargar(), app)["hdr_gamescope"] == "1" && integ::efectivo(integ::cargar(), app)["hdr_juego"] == "1", "and the HDR is back as it was");
+      check(!fgnext::holds(app, optconflict::kHdrGamescope) && noteBelow(model) != held, "nothing held any more");
+      // a 32-bit game, MAKO's 64-bit layer: MAKO FG and LSFG in grey with why, and refused
+      fgnext::noteBits(exe, 32);
+      ::setenv("ODYSSEYVK_MAKO_32", "0", 1);
+      fill();
+      const std::string never = idioma::tr(fgnext::reason(fgnext::Why::Game32));
+      check(row(model).estadosOpc[2] == 2 && row(model).ayudas[2] == never, "a 32-bit game: MAKO FG in grey: " + row(model).ayudas[2]);
+      apply(model, 2);
+      check(weftprofile::of(exe).selected && error == never, "and refused: " + error);
+      paint("integ-mako-never-32bit", model);
+      fgnext::noteBits(exe, 64);
+      mako::fijar(exe, {{"frame_generation_enabled", "true"}}, &err);
+      w = weftprofile::of(exe), w.selected = false;
+      weftprofile::store(exe, w);
+      e = integ::cargar();
+    } else {
+      std::printf("skip: MAKO FG is not installed here, so the model row does not offer it\n");
+    }
+    if (!hadHost) ::unsetenv("MAKO_FG_HOST");
     integ::fijar(e, app, "otros", "");
     integ::fijar(e, app, "hdr_gamescope", "0");
+    integ::fijar(e, app, "hdr_juego", "0");
     integ::fijar(e, app, "gamescope", "0");
     integ::guardar(e);
   } else {
