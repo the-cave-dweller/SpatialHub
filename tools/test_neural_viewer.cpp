@@ -30,6 +30,13 @@ int main() {
     using namespace neuralviewer;
 
     const DirectPassKey cyber{7, 3840, 2160, false};
+    require(budgetGameOriginals(Game, true, false), "direct frames keep their budget without a handoff");
+    require(budgetGameOriginals(Game, false, true) && !budgetGameOriginals(Game, false, false),
+            "a window capture gets the budget only while its game hands the pass to the viewer, independently of Weft");
+    require(!budgetGameOriginals(Video, false, true) && !budgetGameOriginals(Desktop, false, true) && !budgetGameOriginals(-1, false, true),
+            "a game handoff cannot budget video, desktop or an unidentified source");
+    require(!DirectPassCost{cyber, 45.086}.fits(cyber, 165.0, 2.0) && !DirectPassCost{}.fits(cyber, 165.0, 28.60),
+            "the Gamescope sample exceeds a refresh and a weave already over budget admits no probe");
     const DirectPassCost slow{cyber, 41.7}, fast{cyber, 3.4};
     require(DirectPassCost{}.fits(cyber, 165.0, 2.0) && !slow.fits(cyber, 165.0, 2.0), "one probe before a costly pass stands aside");
     require(fast.fits(cyber, 165.0, 2.0) && !fast.fits(cyber, 165.0, 2.1), "reserve the last weave time and ten percent of a refresh");

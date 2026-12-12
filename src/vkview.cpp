@@ -5161,7 +5161,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (t - pidAt >= 1.0 || t < pidAt) pidAt = t, gamePid = depthmem::layerPid();
     const int content = neuralContent();
     neuralStage.look(content, content == neuralviewer::Game ? (ui.appJuego.empty() ? ui.gameKey : ui.appJuego) : std::string(), gamePid, t);
-    wv.setNeuralContent(content, g_directOn ? g_hzPanel : -1.0);
+    const int capturedContent = kind == SourceKind::Capture && !opts.desktop ? content : -1;
+    const bool budget = neuralviewer::budgetGameOriginals(capturedContent, g_directOn, neuralStage.gameHandedToViewer());
+    wv.setNeuralContent(content, budget ? g_hzPanel : -1.0);
     return content;
   };
   auto neuralReal = [&](VkFormat format) {

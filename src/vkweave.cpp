@@ -786,7 +786,7 @@ bool VkWeave::createFrames(std::string *err) {
     if (marcas_ == VK_NULL_HANDLE && validas) {
       VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
       qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-      qpi.queryCount = kStampQueries + 2;   /* the last two time one direct-frame neural pass */
+      qpi.queryCount = kStampQueries + 2;   /* the last two time one budgeted neural pass */
       if (vkCreateQueryPool(dev_->device(), &qpi, nullptr, &marcas_) != VK_SUCCESS) {
         marcas_ = VK_NULL_HANDLE;
         periodoMarcaNs_ = 0.0;
@@ -1389,7 +1389,7 @@ bool VkWeave::directPassAllowed(const neuralviewer::DirectPassKey &key) {
   directTimingPending_ = false;
   const bool fits = directPass_.fits(key, directHz_, lastWeaveMs_);
   if (!fits && directPass_.key == key)
-    std::printf("[neural-viewer] direct frames: passing originals (neural %.2f ms, weave %.2f ms, refresh %.2f ms)\n",
+    std::printf("[neural-viewer] game frames: passing originals (neural %.2f ms, weave %.2f ms, refresh %.2f ms)\n",
                 directPass_.ms, lastWeaveMs_, 1000.0 / directHz_);
   return fits;
 }

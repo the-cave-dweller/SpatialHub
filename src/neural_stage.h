@@ -50,6 +50,7 @@ public:
   /* the settings and who acts inside the game: called with every source frame and once a turn; it looks at the file once a
      second. `content`: neuralviewer::Content, or -1 while it is not known what the viewer is over */
   void look(int content, const std::string &gameKey, long gamePid, double now);
+  bool gameHandedToViewer() const { return handed_; }
   /* (2.7.5) the screen this viewer shows on: empty for the 3D monitor, its key (pantallas::keyOf) for any other, whose own
      sections of neural.conf it then reads (neural_viewer_host.h) */
   void setScreen(const std::string &key) {
@@ -71,7 +72,7 @@ public:
   /* records the pass on `src` into `out` and submits it. Both are in GENERAL and stay so; `outFresh`: `out` was never
      written (its layout is given here). `split`: the preview's compare line in parts of the width, below 0 for none.
      `cut`: this frame does not follow the one before. False: nothing was submitted and `out` is as it was */
-  /* Optional pair of GPU timestamps around the flow and the plugin, for direct frames only. */
+  /* Optional pair of GPU timestamps around the flow and the plugin when budgeting game originals. */
   struct Timer { VkQueryPool pool; uint32_t first; };
   bool run(const VkImg &src, VkFormat srcFormat, const VkImg &out, bool outFresh, int content, float split, bool cut, const Depth &depth, Timer timer = {});
   /* the number of the last run submitted, and whether the card has finished that one (what it read may go) */

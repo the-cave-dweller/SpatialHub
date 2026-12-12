@@ -393,8 +393,12 @@ inline bool modulePassAreas() {
 }
 
 /* ---- what a running viewer's module says of itself: <state>/neural-viewer-status-<pid> ---- */
-/* A GPU sample belongs to the settings and source size of the submitted pass. On a direct
-   frame the weave has first claim on the refresh. Only a new look or size needs a probe. */
+/* Gamescope can deliver the game through a window after its plugin hands the neural pass to the viewer. */
+inline bool budgetGameOriginals(int capturedContent, bool direct, bool handed) {
+  return direct || (capturedContent == Game && handed);
+}
+/* A GPU sample belongs to the settings and source size of the submitted pass.
+   The weave has first claim on a budgeted refresh. Only a new look or size needs a probe. */
 struct DirectPassKey {
   uint64_t settings = 0;
   int width = 0, height = 0;

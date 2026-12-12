@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.48 · Prioridad a los cuadros del juego también con Gamescope
+
+- Cuando el juego entrega el renderizado neuronal al visor, este aplica el mismo presupuesto de refresco tanto por captura de ventana como por memoria compartida. Si la red y el tejido superan el presupuesto, presenta los originales. El límite se aplica también con Weft apagado.
+
 ## Versión 3.2.46 · Offload neuronal con el juego y el monitor en tarjetas distintas
 
 - Cuando el juego se dibuja en una tarjeta y el monitor está conectado a otra, «Automática» prevalece sobre «La del juego» guardada para el monitor. El complemento puede entregar el renderizado neuronal al visor en la tarjeta del monitor. Cada juego conserva su elección propia.

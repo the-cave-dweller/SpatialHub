@@ -531,7 +531,7 @@ private:
   frame_trace::Capture nextCapture_;
   /* (2.7.5) the neural pass (neuralSource, above) */
   NeuralStage *neural_ = nullptr;
-  double directHz_ = -1.0;     /* negative outside the shared-frame path; zero while its refresh is unknown */
+  double directHz_ = -1.0;     /* refresh budget for direct or handed-off game frames; negative outside these paths, zero if unknown */
   bool directPassAllowed(const neuralviewer::DirectPassKey &key);
   neuralviewer::DirectPassCost directPass_;
   bool directTimingPending_ = false;
