@@ -36,6 +36,7 @@
 #include <cmath>
 #include <csignal>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <vector>
@@ -392,6 +393,27 @@ inline bool modulePassAreas() {
 }
 
 /* ---- what a running viewer's module says of itself: <state>/neural-viewer-status-<pid> ---- */
+/* A GPU sample belongs to the settings and source size of the submitted pass. On a direct
+   frame the weave has first claim on the refresh. Only a new look or size needs a probe. */
+struct DirectPassKey {
+  uint64_t settings = 0;
+  int width = 0, height = 0;
+  bool comparing = false;
+  bool operator==(const DirectPassKey &other) const {
+    return settings == other.settings && width == other.width && height == other.height && comparing == other.comparing;
+  }
+};
+struct DirectPassCost {
+  DirectPassKey key;
+  double ms = 0.0;
+
+  bool fits(const DirectPassKey &current, double hz, double weaveMs) const {
+    if (!(hz > 0.0 && weaveMs > 0.0)) return false;
+    const double spare = 0.90 * (1000.0 / hz) - weaveMs;   /* keep 10% of a refresh for variation */
+    return spare > 0.0 && (!(key == current) || (ms > 0.0 && ms < spare));
+  }
+};
+
 struct Status {
   bool found = false;
   long pid = 0;
@@ -506,12 +528,16 @@ inline std::string asideFor(const neuralswitch::Plugin &plugin, int forge) {
 inline std::string inGame(const std::string &gameKey, long gamePid) {
   static std::string kept;
   static double at = -1e9;
+  static std::string lastKey;
+  static long lastPid = -1;
   const double now = neuralwhere::detail::seconds();
-  if (now - at < 0.1 && now >= at) return kept;
+  const bool identityChanged = lastKey != gameKey || lastPid != gamePid;
+  if (identityChanged) lastKey = gameKey, lastPid = gamePid;
+  if (!identityChanged && now - at < 0.1 && now >= at) return kept;
   at = now;
   if (const char *forced = std::getenv("SPATIALHUB_NEURAL_VIEWER_ASIDE")) return kept = forced;   /* the tests say who */
   const int forge = gamePid > 0 ? (int)neuralwhere::insideNow(gameKey, gamePid) : 0;
-  return kept = asideFor(neuralswitch::pluginOf(std::string(), 3.0), forge);
+  return kept = asideFor(neuralswitch::pluginOf(gameKey, 3.0), forge);
 }
 
 /* ---- (2.7.7) one screen at a time, while the viewers run ----

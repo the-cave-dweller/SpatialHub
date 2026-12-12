@@ -71,7 +71,9 @@ public:
   /* records the pass on `src` into `out` and submits it. Both are in GENERAL and stay so; `outFresh`: `out` was never
      written (its layout is given here). `split`: the preview's compare line in parts of the width, below 0 for none.
      `cut`: this frame does not follow the one before. False: nothing was submitted and `out` is as it was */
-  bool run(const VkImg &src, VkFormat srcFormat, const VkImg &out, bool outFresh, int content, float split, bool cut, const Depth &depth);
+  /* Optional pair of GPU timestamps around the flow and the plugin, for direct frames only. */
+  struct Timer { VkQueryPool pool; uint32_t first; };
+  bool run(const VkImg &src, VkFormat srcFormat, const VkImg &out, bool outFresh, int content, float split, bool cut, const Depth &depth, Timer timer = {});
   /* the number of the last run submitted, and whether the card has finished that one (what it read may go) */
   uint64_t lastRun() const { return serial_; }
   bool finished(uint64_t run) const;
@@ -119,6 +121,7 @@ private:
   bool configured_ = false;
   /* (3.0) the game's plugin handed its network to this viewer (neural_offload.h, «la muestra ella»): the game's own look runs here */
   bool handed_ = false;
+  long handedSourcePid_ = 0;
   std::string screen_;   /* (2.7.5) see setScreen */
   /* (2.7.7) one screen at a time: this viewer's claim, written once a second, and who holds the pass (neural_viewer_host.h) */
   std::string output_, outputName_, elsewhere_;

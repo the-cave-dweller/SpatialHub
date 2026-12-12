@@ -5161,7 +5161,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (t - pidAt >= 1.0 || t < pidAt) pidAt = t, gamePid = depthmem::layerPid();
     const int content = neuralContent();
     neuralStage.look(content, content == neuralviewer::Game ? (ui.appJuego.empty() ? ui.gameKey : ui.appJuego) : std::string(), gamePid, t);
-    wv.setNeuralContent(content);
+    wv.setNeuralContent(content, g_directOn ? g_hzPanel : -1.0);
     return content;
   };
   auto neuralReal = [&](VkFormat format) {
@@ -8752,7 +8752,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
         if (directPid > 0 && direct.open(directPid)) {
           direct.beat(true, g_hzPanel);   /* the paths that hand the screen over stop asking themselves (g_direct) */
-          directOn = direct.on();
+          g_directOn = directOn = direct.on();   /* the first accepted direct frame already uses the viewer's latency budget */
           /* (3.2.38) the window's flow is not read meanwhile, but its count is kept up: when the frames go back through the
              window, only a frame the window gets from then on is taken (not the first frame it has held since) */
           if (directOn) lastFrameCount = captureFrames;
@@ -8771,26 +8771,24 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
           ShDirectFrame df{};
           if (directOn && wv.hazTomaCuadro() && tocaPaso && direct.latest(&df)) {
-            bool rgb = df.format == SH_DIRECT_RGBA8;
-            auto upload = wv.sourceFromMemoria(df.pixels, (int)df.width, (int)df.height, (int)df.stride, rgb, &err);
-            /* the game's card started on that slot while it was being copied (MEASURED with vkcube at 300 frames a second: 4 in
-               600): the copy may be cut, so the newest whole one is uploaded over it, once */
-            if (upload == VkWeave::MemoryUpload::Queued && !direct.done(df) && direct.latest(&df)) {
-              rgb = df.format == SH_DIRECT_RGBA8;
-              const auto again = wv.sourceFromMemoria(df.pixels, (int)df.width, (int)df.height, (int)df.stride, rgb, &err);
-              if (again == VkWeave::MemoryUpload::Queued) direct.done(df);
-            }
+            const auto uploadFrame = [&] {
+              return wv.sourceFromMemoria(df.pixels, (int)df.width, (int)df.height, (int)df.stride, df.format == SH_DIRECT_RGBA8, &err,
+                                          [&] { return direct.validCopy(df); });
+            };
+            auto upload = uploadFrame();
+            if (upload == VkWeave::MemoryUpload::Torn && direct.latest(&df)) upload = uploadFrame();
             if (upload == VkWeave::MemoryUpload::Queued) {
+              direct.accept(df);
+              const uint64_t t = directframes::nowNs();
+              const double age = t >= df.presentNs ? (double)(t - df.presentNs) / 1e9 : 0.0;
               CapturedFrame id{};
               id.sequence = df.seq, id.processingStartedAt = std::chrono::steady_clock::now();
-              fgVideoReal(rgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM, acceptedCapture(id));
+              fgVideoReal(df.format == SH_DIRECT_RGBA8 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM, acceptedCapture(id));
               fallosImport = 0;
               newSource = true;
               if (ultimoNuevo == 0.0) marcaArranque("primer cuadro capturado");
               ultimoNuevo = lastArrival = now;   /* the window's flow stands still on purpose: it is not a stopped capture */
               reintentos = 0;
-              const uint64_t t = directframes::nowNs();   /* (3.2.36) how old the frame is when the viewer takes it */
-              const double age = t >= df.presentNs ? (double)(t - df.presentNs) / 1e9 : 0.0;
               ageMs += age * 1e3, ageN++;
               if (g_hazStopped < 0.0) g_haz.arrived(now - age, now, g_hzPanel);   /* (3.2.38) ShaderBeam's pace: the game's own arrival */
             } else if (upload == VkWeave::MemoryUpload::Busy) {

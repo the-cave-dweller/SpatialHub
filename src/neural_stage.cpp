@@ -151,14 +151,17 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
     /* (3.0) the plugin in the game under this viewer says it stands aside for this card («la muestra ella», chosen or
        Automatic with the game drawn on the other card): its network runs here, with the game's own look */
     bool handed = false;
+    long sourcePid = 0;
     if (content == neuralviewer::Game && !gameKey.empty()) {
       const neuralswitch::Plugin p = neuralswitch::pluginOf(gameKey, 3.0);
       handed = p.found && p.raw.find("\noffload_now = second\n") != std::string::npos;
+      if (handed) sourcePid = p.pid;
     }
-    if (handed != handed_) {
-      handed_ = handed, changed = true;
-      std::printf("[neural-viewer] %s\n", handed ? "the game's plugin hands its network to this viewer: it runs here, on the finished frame, with the game's look"
-                                                 : "the game's plugin runs its network itself again");
+    if (handed != handed_ || (handed && (sourcePid != handedSourcePid_ || gameKey != gameKey_))) {
+      handed_ = handed, handedSourcePid_ = sourcePid, changed = true;
+      if (handed) std::printf("[neural-viewer] plugin for app %s (source pid %ld) reports second: this viewer takes its network on the finished frame\n",
+                              gameKey.c_str(), sourcePid);
+      else std::printf("[neural-viewer] the game's plugin no longer reports second for app %s\n", gameKey.c_str());
       std::fflush(stdout);
     }
   }
@@ -237,7 +240,7 @@ bool NeuralStage::finished(uint64_t run) const {
 bool NeuralStage::prepareFlow(int w, int h) {
   if (flowBroken_ || !dev_->storageExtendedFormats()) return false;
   if (weft_.ready() && srcW_ == w && srcH_ == h) return true;
-  vkDeviceWaitIdle(dev_->device());   /* another size of source: the old copies may be in a run that has not finished */
+  if (!finished(serial_)) vkDeviceWaitIdle(dev_->device());   /* only outstanding neural runs use the old flow pair */
   dropFlow();
   /* about 540 rows, a whole part of the frame: what Weft's own analysis works at whatever the frame's size (weft.h) */
   const int factor = std::max(1, (h + 270) / 540);
@@ -261,7 +264,7 @@ bool NeuralStage::prepareFlow(int w, int h) {
   return true;
 }
 
-bool NeuralStage::run(const VkImg &src, VkFormat srcFormat, const VkImg &out, bool outFresh, int content, float split, bool cut, const Depth &depth) {
+bool NeuralStage::run(const VkImg &src, VkFormat srcFormat, const VkImg &out, bool outFresh, int content, float split, bool cut, const Depth &depth, Timer timer) {
   if (!wants(content) || !src.valid() || !out.valid() || src.w != out.w || src.h != out.h) return false;
   const size_t slot = (size_t)((serial_ + 1) % kRing);
   if (vkGetFenceStatus(dev_->device(), fences_[slot]) != VK_SUCCESS) return false;   /* four runs on the card already: this frame goes as it came */
@@ -291,10 +294,15 @@ bool NeuralStage::run(const VkImg &src, VkFormat srcFormat, const VkImg &out, bo
     havePrevious_ = false;
     return false;
   }
+  if (timer.pool) vkCmdWriteTimestamp(cbPass, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timer.pool, timer.first + 1);
   if (vkEndCommandBuffer(cbPass) != VK_SUCCESS) return false;
 
   /* ahead of the module's commands, in the same submit: `out` given its layout the first time, and the flow */
   if (vkResetCommandBuffer(cbFlow, 0) != VK_SUCCESS || vkBeginCommandBuffer(cbFlow, &begin) != VK_SUCCESS) return false;
+  if (timer.pool) {
+    vkCmdResetQueryPool(cbFlow, timer.pool, timer.first, 2);
+    vkCmdWriteTimestamp(cbFlow, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timer.pool, timer.first);
+  }
   if (outFresh) imageBarrier(cbFlow, out.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
   const int k = pairFresh_ ? 0 : 1 - newest_;
   if (flow) {

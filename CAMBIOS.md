@@ -3,6 +3,12 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.46 · Offload neuronal con el juego y el monitor en tarjetas distintas
+
+- Cuando el juego se dibuja en una tarjeta y el monitor está conectado a otra, «Automática» prevalece sobre «La del juego» guardada para el monitor. El complemento puede entregar el renderizado neuronal al visor en la tarjeta del monitor. Cada juego conserva su elección propia.
+- El visor comprueba si el renderizado neuronal del juego visible sigue activo antes de apartarse. El registro del traspaso identifica la aplicación y el proceso que lo solicitó.
+- Cuando toma los cuadros de la memoria compartida, el visor da prioridad a los originales. El visor reserva un margen del 10 % de cada refresco y ejecuta el pase neuronal si cabe junto con el tejido. Si la medición indica que no cabe, presenta los originales y vuelve a probar cuando cambia el juego, el ajuste o el tamaño de la imagen. Si el juego reutiliza un hueco de la memoria compartida en plena copia, el visor descarta esa copia antes de pasarla a su tarjeta y busca el cuadro completo más reciente.
+
 ## Versión 3.2.44 · El juego va de verdad a la «Tarjeta de render» cuando el monitor cuelga de la otra
 
 - **Lo que pasó.** Con los monitores en la RTX 5080 y «Tarjeta de render» en la RTX 4090 para todos los juegos, Cyberpunk 2077 y Like a Dragon Gaiden no arrancaban bien (imagen diminuta en gamescope, ventana sin foco, atascado al inicio). En sus registros los dos acabaron dibujando en la 5080, la del monitor, mientras el lanzador daba por hecho la 4090 y preparaba todo para eso. La línea solo nombraba la tarjeta si no era «la predeterminada», y un juego de D3D12 toma por sí solo la tarjeta de su monitor. NINJA GAIDEN 2 toma la primera, por eso funcionaba.

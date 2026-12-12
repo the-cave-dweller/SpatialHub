@@ -60,6 +60,7 @@
 #include <string>
 #include <vector>
 
+#include "config_dir.h"
 #include "util.h"
 
 namespace offload {
@@ -263,8 +264,9 @@ struct Choice {
     return false;
   }
 };
-inline std::string path() { return rutaConfigOdyssey("offload"); }
-inline std::map<std::string, Choice> told() {
+inline std::string path() { return confdir::ofHome() + "/offload"; }
+/* The neural settings merge needs to distinguish a missing neural= from an explicit auto. */
+inline std::map<std::string, Choice> told(const std::string &inheritedNeural = "auto") {
   std::map<std::string, Choice> out;
   std::ifstream f(path());
   for (std::string line; std::getline(f, line);) {
@@ -273,6 +275,7 @@ inline std::map<std::string, Choice> told() {
     std::string key, word;
     if (!(in >> key)) continue;
     Choice c;
+    c.neural = inheritedNeural;
     while (in >> word) {
       const size_t eq = word.find('=');
       if (eq == std::string::npos) continue;
@@ -287,10 +290,13 @@ inline std::map<std::string, Choice> told() {
   }
   return out;
 }
-inline Choice of(const std::string &key) {
-  const std::map<std::string, Choice> all = told();
+inline Choice of(const std::string &key, const std::string &inheritedNeural = "auto") {
+  const std::map<std::string, Choice> all = told(inheritedNeural);
   const auto it = all.find(key);
-  return it == all.end() ? Choice() : it->second;
+  if (it != all.end()) return it->second;
+  Choice c;
+  c.neural = inheritedNeural;
+  return c;
 }
 inline bool tell(const std::string &key, const Choice &choice) {
   if (key.empty() || key[0] == '#' || key.find_first_of(" \t\n") != std::string::npos) return false;

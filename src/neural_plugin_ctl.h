@@ -572,6 +572,19 @@ inline bool readFile(const std::string &path, std::string *out) {
   *out = ss.str();
   return true;
 }
+inline bool readFile(const std::string &path, std::string *out, size_t most) {
+  FILE *f = std::fopen(path.c_str(), "r");
+  if (!f) return false;
+  char buf[4096];
+  out->clear();
+  while (out->size() < most) {
+    const size_t count = std::fread(buf, 1, std::min(sizeof buf, most - out->size()), f);
+    if (!count) break;
+    out->append(buf, count);
+  }
+  std::fclose(f);
+  return true;
+}
 /* the module a manifest names, if the manifest is this plugin's and of this interface's version; else empty */
 inline std::string moduleOf(const std::string &manifest) {
   std::string id, abi, module = "layer.so";

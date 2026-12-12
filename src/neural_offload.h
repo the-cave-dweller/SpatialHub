@@ -31,20 +31,12 @@
 #include <string>
 
 #include "neural_fovea.h"
+#include "neural_offload_choice.h"
 #include "neural_switch.h"
 #include "neural_plugin_ctl.h"
 #include "offload.h"
 
 namespace neuraloffload {
-
-enum Mode { Auto = 0, GameCard = 1, RoundTrip = 2, SecondShows = 3 };
-inline const char *word(int m) { return m == GameCard ? "game" : m == RoundTrip ? "roundtrip" : m == SecondShows ? "second" : "auto"; }
-inline int modeOf(const std::string &v) {
-  if (v == "game") return GameCard;
-  if (v == "roundtrip") return RoundTrip;
-  if (v == "second") return SecondShows;
-  return Auto;
-}
 
 constexpr double kBytesOut = 12.0, kBytesBack = 4.0;   /* a pixel of the network's field, each way */
 constexpr double kDownShare = 0.84, kUpShare = 0.81;  /* of PCIe's raw rate, measured (see above) */
@@ -90,12 +82,6 @@ inline Estimate estimate(double pixels, const offload::Card &game, const offload
   return e;
 }
 
-/* what Automatic does in a layout, before anything is measured: the monitor's card is not the game's → the other card shows
-   it (the frame crosses anyway); the same card → the plugin measures and decides between the game's card and the round trip */
-inline int automaticIn(const std::string &drawingPci, const std::string &displayPci) {
-  return !drawingPci.empty() && !displayPci.empty() && drawingPci != displayPci ? SecondShows : Auto;
-}
-
 /* ---- what the plugin says it does (its status file, `offload*` lines) ---- */
 struct Now {
   bool found = false;
@@ -132,23 +118,10 @@ inline Now parseNow(const std::string &text) {
 /* ---- the choice: a monitor's (the Offload section) and a game's own on it (its page) ----
    A monitor's lives in offload's line of it and is copied into the plugin's [default@KEY] as `offload = <word>`; a game's is
    `offload` in its [<appid>@KEY] alone. An empty `app`: the monitor's */
-inline std::string read(const std::string &app, const std::string &monitor) {
-  if (!app.empty()) {
-    std::string text;
-    neuralown::readFile(neuralown::configPath(), &text);
-    for (const auto &[k, v] : neuralfovea::sectionLines(text, neuralfovea::onMonitor(app, monitor)))
-      if (k == "offload") return v;
-  }
-  return offload::of(monitor).neural;
-}
-/* whether a game has a choice of its own on this monitor */
-inline bool own(const std::string &app, const std::string &monitor) {
-  if (app.empty()) return false;
+inline Selection read(const std::string &app, const std::string &monitor, const std::string &storedMonitor, bool split) {
   std::string text;
-  neuralown::readFile(neuralown::configPath(), &text);
-  for (const auto &[k, v] : neuralfovea::sectionLines(text, neuralfovea::onMonitor(app, monitor)))
-    if (k == "offload") return true;
-  return false;
+  neuralown::readFile(neuralown::configPath(), &text, kConfigLimit);
+  return resolve(text, app, monitor, storedMonitor, split);
 }
 /* `mode` empty on a game: it goes back to the monitor's */
 inline bool write(const std::string &app, const std::string &monitor, const std::string &mode, std::string *err = nullptr) {
@@ -168,12 +141,8 @@ inline bool write(const std::string &app, const std::string &monitor, const std:
   neuralown::readFile(neuralown::configPath(), &text);
   std::vector<neuralown::Section> all = neuralown::sections(text);
   neuralown::Section &sec = neuralfovea::sectionIn(all, neuralfovea::onMonitor(app.empty() ? std::string("default") : app, monitor));
-  if (mode.empty()) {
-    for (size_t i = 0; i < sec.lines.size(); i++)
-      if (sec.lines[i].first == "offload") sec.lines.erase(sec.lines.begin() + (long)i), i--;
-  } else {
-    neuralfovea::putLine(sec, "offload", mode);
-  }
+  sec.lines.erase(std::remove_if(sec.lines.begin(), sec.lines.end(), [](const auto &line) { return line.first == "offload"; }), sec.lines.end());
+  if (!mode.empty()) sec.lines.emplace_back("offload", mode);
   return neuralown::writeWhole(neuralfovea::renderPlugin(all), err);
 }
 

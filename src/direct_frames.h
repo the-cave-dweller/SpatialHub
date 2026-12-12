@@ -126,7 +126,7 @@ class Reader {
     return b != 0 && b <= now && now - b < SH_DIRECT_STALE_NS;
   }
 
-  /* The newest whole frame, if there is one newer than the last one `done` accepted. Its pixels are inside the region */
+  /* The newest whole frame after the last accepted sequence. Looking never consumes it. */
   bool latest(ShDirectFrame *f) {
     if (!h_ || !on()) return false;
     const uint64_t g = h_->generation;
@@ -148,16 +148,25 @@ class Reader {
     return shDirectLatest(h_, slots_, slotsBytes_, last_, f) != 0;
   }
 
-  /* After uploading that frame's pixels. False: the card started on its slot meanwhile and the copy may be torn (counted;
-     the next turn brings a newer one) */
-  bool done(const ShDirectFrame &f) {
-    if (!h_ || !slots_ || h_->generation != generation_ || !shDirectStill(slots_, slotSize_, &f)) {
+  /* Check immediately after copying to private staging, before the GPU can use those bytes. */
+  bool validCopy(const ShDirectFrame &f) {
+    __atomic_thread_fence(__ATOMIC_ACQUIRE);   /* finish reading the pixels before checking the writer's markers */
+    if (!h_ || !slots_ || __atomic_load_n(&h_->generation, __ATOMIC_ACQUIRE) != generation_ || !shDirectStill(slots_, slotSize_, &f)) {
       torn_++;
       return false;
     }
+    return true;
+  }
+  /* A validated snapshot was submitted. The writer may already have reused its shared slot. */
+  void accept(const ShDirectFrame &f) {
     if (last_ && f.seq > last_ + 1) skipped_ += f.seq - last_ - 1;
     last_ = f.seq;
     taken_++;
+  }
+  /* Synchronous readers such as direct_probe finish copying and consume the snapshot together. */
+  bool done(const ShDirectFrame &f) {
+    if (!validCopy(f)) return false;
+    accept(f);
     return true;
   }
 

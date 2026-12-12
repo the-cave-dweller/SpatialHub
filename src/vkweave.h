@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -52,8 +53,9 @@ public:
   bool sourceFromDma(const GpuFrame &f, std::string *err);
   bool sourceFromRgba(const uint8_t *rgba, int w, int h, bool topFirst, std::string *err);
   // Captured pixels are copied unchanged. A busy upload leaves the previous source available for rendering.
-  enum class MemoryUpload { Queued, Busy, Failed };
-  MemoryUpload sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err);
+  enum class MemoryUpload { Queued, Busy, Failed, Torn };
+  MemoryUpload sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err,
+                                 const std::function<bool()> &validCopy = {});
   void identifyPendingCapture(frame_trace::Capture capture) { nextCapture_ = capture; }
   /* (v1.18) some effect that is on reads the depth: without any, ShaderHub does not run the network */
   bool efectosConProfundidad() const { return efectos_.conProfundidad(); }
@@ -104,7 +106,7 @@ public:
      The frame as it came is kept until the card has run its pass; the last one stays for those re-runs */
   void setNeuralStage(NeuralStage *stage) { neural_ = stage; }
   /* what the viewer is over now (neuralviewer::Content, -1 not known): told every turn, for a picture that stands still */
-  void setNeuralContent(int content) { neuralContent_ = content; }
+  void setNeuralContent(int content, double directHz = -1.0) { neuralContent_ = content; directHz_ = directHz; }
   bool neuralSource(int content, VkFormat format, bool cut = false);
   long neuralRuns() const { return neuralRuns_; }
 
@@ -511,6 +513,8 @@ private:
   std::vector<FrameSlot> slots_;
   VkQueryPool marcas_ = VK_NULL_HANDLE;      /* kStamps timestamps per slot: the frame's start, three stage ends and its end */
   static constexpr uint32_t kStamps = 5, kStampQueries = 64;
+  uint64_t timestampMask_ = 0;
+  double lastWeaveMs_ = 0.0;
   double stageSum_[4] = {0, 0, 0, 0};
   std::vector<bool> marcasPuestas_;
   double periodoMarcaNs_ = 0.0;              /* ns per tick of the card's clock (0 = no timestamps) */
@@ -527,6 +531,10 @@ private:
   frame_trace::Capture nextCapture_;
   /* (2.7.5) the neural pass (neuralSource, above) */
   NeuralStage *neural_ = nullptr;
+  double directHz_ = -1.0;     /* negative outside the shared-frame path; zero while its refresh is unknown */
+  bool directPassAllowed(const neuralviewer::DirectPassKey &key);
+  neuralviewer::DirectPassCost directPass_;
+  bool directTimingPending_ = false;
   struct NeuralRaw {       /* a frame as it came, kept while a run may still read it */
     VkImg img;
     VkFormat memoryFormat = VK_FORMAT_UNDEFINED, format = VK_FORMAT_UNDEFINED;

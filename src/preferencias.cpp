@@ -6773,7 +6773,7 @@ static std::string neuralSaid(const std::string &app, bool specificGame) {
 /* (3.0) the neural section's «Tarjeta»: a game's own choice (true), or a pointer to Ajustes › Offload (false). After the Offload
    section's code, which it shares */
 static bool neuralCardRow(const std::string &app, Hud::ItemPanel *row, Hud::ItemPanel *figures);
-static std::string neuralScreenKey();
+static bool setNeuralCard(const std::string &app, int option, std::string *notice);
 static std::pair<optconflict::State, optconflict::State> neuralConflicts(const std::string &app);
 /* (3.0.6) why turning `o` on in the neural section is refused (option_conflicts.h); empty: it is not */
 static std::string neuralRefusal(const std::string &app, optconflict::Opt o) {
@@ -7831,24 +7831,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   /* (2.6.31) SpatialHub's own renderer inside the game: its settings file, read by the layer (neural_plugin_ctl.h). Choosing
      where it runs counts at the game's next launch, or at once in a game that has both loaded (2.7.3); the rest reaches a running
      game within a second */
-  /* (3.0) a game's own card for our network on this monitor (neural_offload.h); the same as the monitor's: none of its own */
-  if (name == "tarjeta") {
-    static const char *kWords[] = {"auto", "game", "roundtrip", "second"};
-    if (sub < 0 || sub > 3) return false;
-    if (const std::string why = sub == 2 ? neuralRefusal(game, optconflict::kRoundTrip) : std::string(); !why.empty()) {
-      if (aviso) *aviso = why;
-      return false;
-    }
-    const std::string monitor = neuralScreenKey();
-    const std::string word = kWords[sub], general = offload::of(monitor).neural;
-    std::string err;
-    if (!neuraloffload::write(game, monitor, game.empty() || word != general ? word : std::string(), &err)) {
-      if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {err});
-      return false;
-    }
-    if (aviso) *aviso = idioma::tr("El juego lo toma en un segundo");
-    return true;
-  }
+  if (name == "tarjeta") return setNeuralCard(game, sub, aviso);
   if (name == "donde" || name.rfind("own_", 0) == 0) {
     const bool installed = !neuralown::installedLibrary().empty();
     neuralown::Settings own = neuralOwnSettings(game);
@@ -9124,6 +9107,7 @@ struct OffloadView {
   offload::Layout layout;               /* (3.0.28) the cards' roles: output, render and the other one */
   offload::Load load;                   /* (3.0.28) what the figures are worked out for */
   bool second = false;                  /* there is a card opposite to the monitor's */
+  bool neuralSplit = false;             /* a known split with the viewer module available for Automatic */
   bool beamApplies = false;             /* ShaderBeam is for this kind of screen */
   int width = 0, height = 0;            /* the monitor's own resolution, for the figures */
   std::string liveWeft, liveViewer;     /* what the viewer on this monitor says it is doing now, if one is open */
@@ -9138,12 +9122,12 @@ static void offloadBusy(std::vector<offload::Card> &cards) {
     for (offload::Card &c : cards)
       if (!t.nombre.empty() && !c.name.empty() && (c.name.find(t.nombre) != std::string::npos || t.nombre.find(c.name) != std::string::npos)) c.busy = t.uso;
 }
-static OffloadView offloadView(const std::string &connector, const std::string &key) {
+static OffloadView offloadView(const std::string &connector, const std::string &key, const std::string &app = {}) {
   OffloadView o;
   o.cards = integ::offloadCards();
   offloadBusy(o.cards);
   o.displayPci = pciDeConector(connector);
-  o.choice = offload::of(key);
+  o.choice = offload::of(key, "");
   for (const pantallas::Pantalla &p : g_pantallasVistas)
     if (p.conector == connector) o.beamApplies = pantallas::digitalFlatPanelForBeam(p), o.width = p.ancho, o.height = p.alto;
   const offload::Card *display = offload::byPci(o.cards, o.displayPci);
@@ -9151,18 +9135,21 @@ static OffloadView offloadView(const std::string &connector, const std::string &
   if (display) o.render.push_back(*display);
   for (const offload::Card &c : o.cards)
     if (c.dedicated && c.pci != o.displayPci && display) o.render.push_back(c);
-  /* everybody's card to draw on; integraciones.conf is read again only when it changes */
+  /* A game can choose another render card, including going back to this monitor's card. */
   static std::filesystem::file_time_type stamp{};
-  static std::string chosen;
+  static integ::Estado saved;
   std::error_code ec;
   if (const auto now = std::filesystem::last_write_time(integ::rutaConf(), ec); ec || now != stamp) {
     stamp = ec ? std::filesystem::file_time_type{} : now;
-    const integ::Estado e = integ::cargar();
-    const auto it = e.todos.find("tarjeta_render");
-    chosen = it == e.todos.end() ? std::string() : strTrim(it->second);
+    saved = integ::cargar();
   }
-  o.drawingPci = offload::drawingCard(o.cards, chosen, o.displayPci);
+  const auto drawing = [&](const integ::Ajustes &settings) {
+    const auto it = settings.find("tarjeta_render");
+    return offload::drawingCard(o.cards, it == settings.end() ? std::string() : strTrim(it->second), o.displayPci);
+  };
+  o.drawingPci = app.empty() ? drawing(saved.todos) : drawing(integ::efectivo(saved, app));
   o.layout = offload::layoutOf(o.cards, o.drawingPci, o.displayPci);
+  o.neuralSplit = o.layout.split && !neuralviewer::installedModule().empty();
   /* the figures: this screen at its size, the games' frame generation by default on it, 60 real frames and 165 Hz until a
      viewer open on it says its own */
   {
@@ -9349,18 +9336,18 @@ static void offloadStageRow(const OffloadView &o, offload::Stage stage, const op
 /* (3.0) «Renderizado neuronal: tarjeta» (neural_offload.h): which card runs our own network, with Neural Forge's four ways and
    their help, the figures of the round trip at the network's size on this screen (now, and with both cards at x8), and what
    the plugin in a running game says it does. In the Offload section for the monitor; on a game's page as its own choice */
-static Hud::ItemPanel neuralOffloadRow(const OffloadView &o, const std::string &chosen, bool own, const std::string &app) {
+static Hud::ItemPanel neuralOffloadRow(const OffloadView &o, const neuraloffload::Selection &choice, const std::string &app) {
   Hud::ItemPanel r;
-  r.tipo = Hud::ItemPanel::Opciones, r.rotulo = idioma::tr("Renderizado neuronal: tarjeta"), r.propio = own;
+  r.tipo = Hud::ItemPanel::Opciones, r.rotulo = idioma::tr("Renderizado neuronal: tarjeta"), r.propio = choice.own;
   const offload::Card *game = offload::byPci(o.cards, o.drawingPci);
   const offload::Card *other = offload::opposite(o.cards, o.drawingPci);
   const offload::Card *display = offload::byPci(o.cards, o.displayPci);
   const std::string gameName = game ? game->name : std::string(idioma::tr("la del juego")), otherName = other ? other->name : std::string("—");
+  const std::string viewerName = o.layout.split ? o.layout.output.name : otherName;
   r.opciones = {idioma::tr("Automática"), idioma::trf("La del juego · {}", {gameName}), idioma::trf("{} · ida y vuelta", {otherName}),
-                idioma::trf("{} · la muestra ella", {otherName})};
-  r.elegido = neuraloffload::modeOf(chosen);
-  const bool split = game && display && game->pci != display->pci;   /* drawn on one card, shown by the other */
-  r.ayudas.push_back(split ? idioma::trf("Los juegos se dibujan en la {} y la pantalla cuelga de la {}: el cuadro cruza a ella de todos modos, así que el modelo corre allí, en el visor, sobre el cuadro terminado («la muestra ella»).",
+                idioma::trf("{} · la muestra ella", {viewerName})};
+  r.elegido = choice.mode;
+  r.ayudas.push_back(o.neuralSplit ? idioma::trf("Los juegos se dibujan en la {} y la pantalla cuelga de la {}: el cuadro cruza a ella de todos modos, así que el modelo corre allí, en el visor, sobre el cuadro terminado («la muestra ella»).",
                                          {gameName, display->name})
                            : idioma::trf("Empieza en la {}, mide cuánto tarda el modelo y cuánto costaría la ida y vuelta por el enlace PCIe, y la prueba unos segundos si sale a cuenta; se queda con la que dé más cuadros. Cada cambio son un par de segundos sin modelo.",
                                          {gameName}));
@@ -9368,8 +9355,8 @@ static Hud::ItemPanel neuralOffloadRow(const OffloadView &o, const std::string &
   r.ayudas.push_back(idioma::trf("El modelo corre en la {}. Solo cruza lo que el modelo necesita, a su resolución (nunca la imagen entera): de ida la imagen reducida y el retoque anterior, de vuelta el retoque nuevo. El retoque llega uno o dos cuadros tarde y se lleva con el movimiento del juego; nada se muestra más tarde y el juego no espera a la otra tarjeta. Pide vectores de movimiento y un solo pase.",
                                  {otherName}));
   r.ayudas.push_back(idioma::trf("La {} corre el modelo en el visor, sobre el cuadro terminado, y lo muestra: el juego no hace nada. Sirve cuando la pantalla cuelga de ella (o con «ShaderBeam: el visor en la otra tarjeta»): el cuadro ya cruza una vez y no vuelve.",
-                                 {otherName}));
-  r.estadosOpc = {0, 0, other ? 0 : 2, other ? 0 : 2};
+                                 {viewerName}));
+  r.estadosOpc = {0, app.empty() && o.neuralSplit ? 2 : 0, other ? 0 : 2, other ? 0 : 2};
   if (!other) {
     r.nota = idioma::tr("Una sola tarjeta: corre en la del juego");
     return r;
@@ -9414,7 +9401,34 @@ static void dropDownWithFigures(Hud::ItemPanel &r, Hud::ItemPanel &figures) {
   r.estadosOpc.resize(r.opciones.size(), 0);
   r.nota.clear();
 }
-static std::string neuralScreenKey() { return keyOfScreen(g_pantallaElegida); }
+static const char *neuralGameCardHint() {
+  return idioma::tr("Con el juego y la pantalla en tarjetas distintas, el monitor usa Automática. Puedes elegir la tarjeta del juego en su página.");
+}
+static bool setNeuralCard(const std::string &app, int option, std::string *notice) {
+  if (option < neuraloffload::Auto || option > neuraloffload::SecondShows) return false;
+  if (option == neuraloffload::RoundTrip) {
+    if (const std::string why = neuralRefusal(app, optconflict::kRoundTrip); !why.empty()) {
+      if (notice) *notice = why;
+      return false;
+    }
+  }
+  const std::string key = keyOfScreen(g_pantallaElegida);
+  const OffloadView view = offloadView(conectorDePantalla(g_pantallaElegida), key, app);
+  if (app.empty() && view.neuralSplit && option == neuraloffload::GameCard) {
+    if (notice) *notice = neuralGameCardHint();
+    return false;
+  }
+  std::string mode = neuraloffload::word(static_cast<neuraloffload::Mode>(option));
+  if (!app.empty() && option == neuraloffload::read(app, key, view.choice.neural, view.neuralSplit).inherited) mode.clear();
+  std::string error;
+  if (!neuraloffload::write(app, key, mode, &error)) {
+    if (notice) *notice = idioma::trf("No se pudo guardar: {}", {error});
+    return false;
+  }
+  if (notice) *notice = app.empty() ? idioma::tr("El juego lo toma en un segundo; «la muestra ella» con el juego abierto pasa el modelo al visor")
+                                    : idioma::tr("El juego lo toma en un segundo");
+  return true;
+}
 static std::string fgScreenKey() { return keyOfScreen(g_pantallaElegida); }   /* (3.0.12) fg_defaults.h */
 static std::string fgScreenName() {
   const std::string c = conectorDePantalla(g_pantallaElegida);
@@ -9435,8 +9449,8 @@ static std::pair<optconflict::State, optconflict::State> neuralConflicts(const s
   const neuralown::Settings own = neuralOwnSettings(app);
   s.set(optconflict::kNeuralOurs, !neuralown::installedLibrary().empty() && own.enabled);
   const std::string key = keyOfScreen(g_pantallaElegida);
-  const OffloadView view = offloadView(conectorDePantalla(g_pantallaElegida), key);
-  s.set(optconflict::kRoundTrip, view.second && neuraloffload::modeOf(neuraloffload::read(app, key)) == neuraloffload::RoundTrip);
+  const OffloadView view = offloadView(conectorDePantalla(g_pantallaElegida), key, app);
+  s.set(optconflict::kRoundTrip, view.second && neuraloffload::read(app, key, view.choice.neural, view.neuralSplit).mode == neuraloffload::RoundTrip);
   s.set(optconflict::kExtraPasses, own.passes > 1);
   s.set(optconflict::kCompareModel, neuralLineChosen() && !own.compareModel.empty());
   const neuralfovea::Settings fv = foveaSettings(app.empty() ? std::string() : "app:" + app);
@@ -9447,10 +9461,11 @@ static std::pair<optconflict::State, optconflict::State> neuralConflicts(const s
   return {s, now};
 }
 static bool neuralCardRow(const std::string &app, Hud::ItemPanel *row, Hud::ItemPanel *figures) {
-  const OffloadView view = offloadView(conectorDePantalla(g_pantallaElegida), keyOfScreen(g_pantallaElegida));
+  const std::string key = keyOfScreen(g_pantallaElegida);
+  const OffloadView view = offloadView(conectorDePantalla(g_pantallaElegida), key, app);
+  const auto choice = neuraloffload::read(app, key, view.choice.neural, view.neuralSplit);
   if (!app.empty() && view.second) {
-    const std::string key = keyOfScreen(g_pantallaElegida);
-    *row = neuralOffloadRow(view, neuraloffload::read(app, key), neuraloffload::own(app, key), app);
+    *row = neuralOffloadRow(view, choice, app);
     row->rotulo = idioma::tr("Tarjeta");
     dropDownWithFigures(*row, *figures);
     return true;
@@ -9459,7 +9474,7 @@ static bool neuralCardRow(const std::string &app, Hud::ItemPanel *row, Hud::Item
   t = Hud::ItemPanel{};
   t.tipo = Hud::ItemPanel::Info, t.rotulo = idioma::tr("Tarjeta");
   static const char *kNames[] = {"Automática", "La del juego", "Ida y vuelta", "La muestra ella"};
-  t.nota = view.second ? idioma::trf("{} · se elige en Ajustes › Offload", {idioma::tr(kNames[neuraloffload::modeOf(view.choice.neural)])})
+  t.nota = view.second ? idioma::trf("{} · se elige en Ajustes › Offload", {idioma::tr(kNames[choice.mode])})
                        : std::string(idioma::tr("Una sola tarjeta: la del juego"));
   t.ayuda = idioma::tr("Qué tarjeta corre el modelo (la del juego, la otra con ida y vuelta, o la otra mostrando el cuadro) se elige por pantalla en Ajustes › Offload, junto a Weft y ShaderBeam; cada juego puede tener la suya en su página.");
   t.apagado = !view.second;
@@ -12233,8 +12248,10 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
       }
       /* (3.0) our own neural rendering, this monitor's choice (a game's own is on its page) */
       if (o.second && !neuralown::installedLibrary().empty()) {
-        Hud::ItemPanel nr = neuralOffloadRow(o, o.choice.neural, false, std::string()), figures;
+        const auto choice = neuraloffload::read({}, keyOfScreen(st.pantalla), o.choice.neural, o.neuralSplit);
+        Hud::ItemPanel nr = neuralOffloadRow(o, choice, {}), figures;
         dropDownWithFigures(nr, figures);
+        if (o.neuralSplit) nr.ayudas[neuraloffload::GameCard] = neuralGameCardHint();
         /* (3.0.6) everybody's round trip and what it does not carry (option_conflicts.h) */
         const std::pair<optconflict::State, optconflict::State> nconf = neuralConflicts(std::string());
         const std::string off = conflictInactive(nconf.first, nconf.second, optconflict::kRoundTrip);
@@ -14527,21 +14544,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
                                                                     : idioma::tr("Weft cambia de tarjeta en un par de segundos");
     return true;
   }
-  if (id == "offload_neural") {   /* (3.0) neural_offload.h */
-    static const char *kWords[] = {"auto", "game", "roundtrip", "second"};
-    if (sub < 0 || sub > 3) return false;
-    if (const std::string why = sub == 2 ? neuralRefusal(std::string(), optconflict::kRoundTrip) : std::string(); !why.empty()) {
-      if (aviso) *aviso = why;   /* (3.0.6) what the round trip does not carry (option_conflicts.h) */
-      return false;
-    }
-    std::string err;
-    if (!neuraloffload::write(std::string(), keyOfScreen(g_pantallaElegida), kWords[sub], &err)) {
-      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {err});
-      return false;
-    }
-    if (aviso) *aviso = idioma::tr("El juego lo toma en un segundo; «la muestra ella» con el juego abierto pasa el modelo al visor");
-    return true;
-  }
+  if (id == "offload_neural") return setNeuralCard({}, sub, aviso);
   if (id == "offload_render") {
     const OffloadView o = offloadView(conectorDePantalla(g_pantallaElegida), keyOfScreen(g_pantallaElegida));
     if (sub < 0 || (size_t)sub >= o.render.size()) return false;

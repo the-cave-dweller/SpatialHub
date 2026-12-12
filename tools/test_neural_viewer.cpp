@@ -29,6 +29,17 @@ int main() {
     unsetenv("SPATIALHUB_NEURAL_VIEWER"), unsetenv("SPATIALHUB_NEURAL_PLUGIN"), unsetenv("SPATIALHUB_NEURAL_VIEWER_ASIDE");
     using namespace neuralviewer;
 
+    const DirectPassKey cyber{7, 3840, 2160, false};
+    const DirectPassCost slow{cyber, 41.7}, fast{cyber, 3.4};
+    require(DirectPassCost{}.fits(cyber, 165.0, 2.0) && !slow.fits(cyber, 165.0, 2.0), "one probe before a costly pass stands aside");
+    require(fast.fits(cyber, 165.0, 2.0) && !fast.fits(cyber, 165.0, 2.1), "reserve the last weave time and ten percent of a refresh");
+    require(!slow.fits(cyber, 60.0, 2.0) && slow.fits(cyber, 20.0, 2.0), "a new refresh rate reuses the measurement");
+    require(slow.fits({8, 3840, 2160, false}, 165.0, 2.0) && slow.fits({7, 1920, 1080, false}, 165.0, 2.0) &&
+                slow.fits({7, 3840, 2160, true}, 165.0, 2.0), "a new game's settings, size or compare gets its own cost");
+    require(!DirectPassCost{}.fits(cyber, 0.0, 2.0) && !DirectPassCost{}.fits(cyber, 165.0, 0.0) &&
+                !DirectPassCost{}.fits(cyber, 165.0, 5.5) && !DirectPassCost{cyber, 0.0}.fits(cyber, 165.0, 2.0),
+            "originals pass through when timing is unknown, the weave spends the budget or the probe was unreadable");
+
     /* the sections: the desktop's, the videos', the viewer's games' and a game's own over those */
     require(sectionOf(Desktop) == "desktop" && sectionOf(Video) == "video" && sectionOf(Game) == "viewer" && sectionOf(Game, "730390") == "viewer:730390",
             "the sections' names");
@@ -200,9 +211,15 @@ int main() {
     forge.acting = nfctl::Acting::BeforeDlss;
     game.holding = true;
     require(neuralwhere::who(game, forge) == neuralwhere::Who::Ours, "ours holding rules");
-    /* the layer module's status file is what inGame() reads for ours, at once */
+    /* Two games: a hold from the other app must not stand this game's viewer aside. */
     put(root + "/state/neural-status-99", "pid = 99\napp = 730390\nclosing = 0\nholding = 1\n");
-    require(inGame("", 0) == "ours:730390", "a game holds: " + inGame("", 0));
+    require(inGame("730390", 99) == "ours:730390", "the matching game holds");
+    require(inGame("1091500", 100).empty(), "a different game's hold does not carry through the short cache");
+    put(root + "/state/neural-status-100", "pid = 100\napp = 1091500\nclosing = 0\nholding = 1\n");
+    require(inGame("730390", 99) == "ours:730390", "the first game still holds after the second starts");
+    require(inGame("1091500", 100) == "ours:1091500", "the second game has its own hold");
+    require(inGame("730390", 99) == "ours:730390", "returning to the first game reads its own hold");
+    require(!inGame("", 0).empty(), "without an app key the global guard still sees a game hold");
     system(("rm -rf '" + root + "'").c_str());
     /* (2.7.5) per screen and one screen at a time */
     {

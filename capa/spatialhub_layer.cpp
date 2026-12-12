@@ -85,6 +85,8 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 #include "feature_guard.h"
 #include "crash_timeline.h"   /* (3.0.56) Smoke's timeline of the game session, for when a game dies */
 #include "neural_plugin.h"
+#include "../src/neural_offload_choice.h"
+#include "../src/offload.h"
 #include "protocolo.h"
 
 #define EXPORTA extern "C" __attribute__((visibility("default")))
@@ -192,6 +194,24 @@ struct Instancia {
   PFN_vkEnumerateDeviceExtensionProperties enumExt = nullptr;
 };
 std::unordered_map<void *, Instancia> g_inst;
+
+/* The PCI address of the device the game actually opened, regardless of the launcher's filters. */
+std::string physicalDevicePci(const Instancia *inst, VkPhysicalDevice device) {
+  if (!inst->props2 || !inst->enumExt) return {};
+  uint32_t count = 0;
+  if (inst->enumExt(device, nullptr, &count, nullptr) != VK_SUCCESS || !count) return {};
+  std::vector<VkExtensionProperties> extensions(count);
+  if (inst->enumExt(device, nullptr, &count, extensions.data()) != VK_SUCCESS) return {};
+  const auto hasPci = [](const VkExtensionProperties &ext) { return std::strcmp(ext.extensionName, VK_EXT_PCI_BUS_INFO_EXTENSION_NAME) == 0; };
+  if (std::none_of(extensions.begin(), extensions.begin() + count, hasPci)) return {};
+  VkPhysicalDevicePCIBusInfoPropertiesEXT pci{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT};
+  VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+  props.pNext = &pci;
+  inst->props2(device, &props);
+  char address[32];
+  std::snprintf(address, sizeof address, "%04x:%02x:%02x.%x", pci.pciDomain, pci.pciBus, pci.pciDevice, pci.pciFunction);
+  return address;
+}
 
 struct Imagen {
   VkFormat formato;
@@ -3355,7 +3375,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   bool conHost = false, neuralFeatures = false, neuralAsked = false, creado = false;
   VkResult r = VK_ERROR_INITIALIZATION_FAILED;
   DirectQueueAsk directo;   /* (3.2.34) a queue of the layer's own for the frames straight to the viewer (direct_present.h) */
-  if (!inerte() && directArmed() && !directOnDesktopCard(inst, fisico)) directRequestQueue(inst, fisico, c2, directo);
+  const bool direct = !inerte() && directArmed(), neural = neuralWanted();
+  const char *desktop = direct ? std::getenv("SPATIALHUB_DIRECT_DESKTOP_PCI") : nullptr;
+  const char *display = neural ? std::getenv("SPATIALHUB_DISPLAY_PCI") : nullptr;
+  const std::string devicePci = (desktop && *desktop) || (display && *display) ? physicalDevicePci(inst, fisico) : std::string();
+  if (direct && !directOnDesktopCard(devicePci, desktop)) directRequestQueue(inst, fisico, c2, directo);
   if (!inerte()) {   /* (v1.18) with anticheat, the device exactly as the game asked for it */
     uint32_t n = 0;
     std::vector<VkExtensionProperties> todas;
@@ -3371,7 +3395,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
     if (hay && !pedida) exts.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
     conHost = hay;
     /* (2.6.31) what the neural plugin wants turned on in the device, if it is in (neural_hook.h) */
-    if (neuralWanted()) {
+    if (neural) {
       const size_t sin = exts.size();
       const void *cadena = c2.pNext;
       neuralRequest(inst, fisico, todas, exts, c2, &neuralFeatures);
@@ -3503,7 +3527,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   std::string ext;
   for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
     if (std::strstr(ci->ppEnabledExtensionNames[i], "NVX")) ext += std::string(" ") + ci->ppEnabledExtensionNames[i];
-  if (neuralWanted()) neuralCreate(d, c2, neuralFeatures, pp.deviceName, pp.vendorID, pp.deviceID);
+  if (neural) neuralCreate(d, c2, neuralFeatures, pp.deviceName, pp.vendorID, pp.deviceID,
+                           neuraloffload::automaticIn(devicePci, display ? display : "") == neuraloffload::SecondShows);
   if (directo.asked) directCreate(d, directo);   /* (3.2.34) */
   guardRecall(d);   /* (3.0.24) what Smoke switched off in this game before */
   timeline("device", pp.deviceName);   /* (3.0.56) Smoke's timeline */

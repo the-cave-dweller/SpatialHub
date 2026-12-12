@@ -168,6 +168,8 @@ struct NeuralDevice {
   std::vector<std::string> extensionNames;
   std::vector<const char *> extensionPointers;
   long long configStamp = -2;       /* its mtime in ns; -1 = there is none */
+  long long monitorStamp = -2;      /* the monitor preferences in the separate offload file */
+  bool splitOffload = false;
   double configLooked = -10.0;
   /* (2.7.0) the lines the game's settings give, and the ones the panel's preview line puts over them while it is in sight */
   std::string configLines, lineLines;
@@ -212,24 +214,19 @@ std::string neuralTrim(const std::string &s) {
   while (b > a && std::isspace((unsigned char)s[b - 1])) b--;
   return s.substr(a, b - a);
 }
-bool neuralReadFile(const std::string &path, std::string *out, size_t most = 64u << 10) {
-  FILE *f = std::fopen(path.c_str(), "r");
-  if (!f) return false;
-  char buf[4096];
-  size_t k;
-  out->clear();
-  while ((k = std::fread(buf, 1, sizeof buf, f)) > 0 && out->size() < most) out->append(buf, k);
-  std::fclose(f);
-  return true;
+bool neuralReadFile(const std::string &path, std::string *out, size_t most = neuraloffload::kConfigLimit) {
+  return neuralown::readFile(path, out, most);
 }
-/* `key = value` lines; with `section`, those before any `[section]` or under [default], and then those under [section].
-   (2.7.9) With SPATIALHUB_SCREEN (the launcher's: the monitor the game went to, by its EDID key), [default@KEY] after
-   [default] and [section@KEY] after [section]: a monitor's own foveation, and a game's own on that monitor */
-std::vector<std::pair<std::string, std::string>> neuralLines(const std::string &text, const std::string &section) {
+const std::string &neuralScreen() {
   static const std::string screen = [] {
     const char *e = std::getenv("SPATIALHUB_SCREEN");
     return std::string(e ? e : "");
   }();
+  return screen;
+}
+/* Settings are applied in order: defaults, monitor, game, game on this monitor. */
+std::vector<std::pair<std::string, std::string>> neuralLines(const std::string &text, const std::string &section) {
+  const std::string &screen = neuralScreen();
   std::vector<std::pair<std::string, std::string>> common, commonHere, own, ownHere;
   std::string in = "default";
   size_t at = 0;
@@ -417,12 +414,20 @@ void neuralSettings(NeuralDevice *n, double t) {
   }
   if (t - n->configLooked >= 1.0) {
     n->configLooked = t;
-    struct stat st {};
-    const long long stamp = ::stat(n->configPath.c_str(), &st) == 0 ? (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec : -1;
-    if (stamp != n->configStamp) {
+    const auto modified = [](const std::string &path) -> long long {
+      struct stat st {};
+      return ::stat(path.c_str(), &st) == 0 ? st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec : -1;
+    };
+    const std::string &screen = neuralScreen();
+    const long long stamp = modified(n->configPath);
+    const long long monitorStamp = screen.empty() ? -1 : modified(offload::path());
+    if (stamp != n->configStamp || monitorStamp != n->monitorStamp) {
       n->configStamp = stamp;
+      n->monitorStamp = monitorStamp;
       std::string text, mine;
       if (stamp >= 0) neuralReadFile(n->configPath, &text);
+      const std::string stored = monitorStamp < 0 ? std::string() : offload::of(screen, "").neural;
+      const auto choice = neuraloffload::resolve(text, n->appId, screen, stored, n->splitOffload);
       /* what holds for this game: the default lines and then its own, which the plugin gets as they are. (2.7.5) Off unless a
          line turns it on: every game is opened with the plugin armed (launch_decision.h, ownNeural), and a game nobody chose it
          for, or a home without the file, must not run the model. The plugin is told so first, as it reads its lines in order */
@@ -430,6 +435,7 @@ void neuralSettings(NeuralDevice *n, double t) {
       mine = "enabled = 0\n";
       uint32_t stages = SHN_STAGE_BEFORE_UPSCALER;
       for (const auto &[k, v] : neuralLines(text, n->appId)) {
+        if (k == "offload") continue;   /* its scope matters; send the resolved choice once below */
         /* (3.0.32) the look 2.7.11 could put on the compare's other side is not passed on: both sides wear the game's (src/neural_compare.h) */
         if (k == "compare_look" || k.rfind("vs.", 0) == 0) continue;
         mine += k + " = " + v + "\n";
@@ -440,6 +446,7 @@ void neuralSettings(NeuralDevice *n, double t) {
           stages = v == "after" ? SHN_STAGE_AFTER_UPSCALER : v == "both" || automatic ? (SHN_STAGE_BEFORE_UPSCALER | SHN_STAGE_AFTER_UPSCALER) : SHN_STAGE_BEFORE_UPSCALER;
         }
       }
+      mine += std::string("offload = ") + neuraloffload::word(choice.mode) + "\n";
       if (enabled != n->enabled || stages != n->stages || stamp == -1)
         anota("[neural-plugin] settings (%s): %s, %s the upscaler", stamp >= 0 ? n->configPath.c_str() : "no file, the defaults", enabled ? "on" : "off",
               automatic ? "before (after it where that cannot be:" : stages == 3 ? "before and after" : stages == SHN_STAGE_AFTER_UPSCALER ? "after" : "before");
@@ -501,7 +508,7 @@ void neuralRequest(Instancia *inst, VkPhysicalDevice fisico, const std::vector<V
   }
 }
 
-void neuralCreate(Dispositivo *d, const VkDeviceCreateInfo &made, bool featuresAdded, const char *deviceName, uint32_t vendor, uint32_t deviceId) {
+void neuralCreate(Dispositivo *d, const VkDeviceCreateInfo &made, bool featuresAdded, const char *deviceName, uint32_t vendor, uint32_t deviceId, bool splitOffload) {
   NeuralDevice *n = new NeuralDevice;
   n->d = d;
   n->api = neuralLibrary().api;
@@ -575,6 +582,7 @@ void neuralCreate(Dispositivo *d, const VkDeviceCreateInfo &made, bool featuresA
   anota("[neural-plugin] %s: %s (game %s, settings %s)", n->deviceName.c_str(), n->self ? "the plugin is in" : "the plugin stays out of this device",
         n->appId.empty() ? "without a Steam id" : n->appId.c_str(), n->configPath.c_str());
   if (n->self) {
+    n->splitOffload = splitOffload;
     std::lock_guard<std::mutex> g(n->mx);
     neuralSettings(n, ahora());
   }

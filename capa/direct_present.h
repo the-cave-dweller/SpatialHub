@@ -40,25 +40,9 @@ bool directArmed() {
 
 /* The device the game opens is the desktop's own card (SPATIALHUB_DIRECT_DESKTOP_PCI, from the launcher): there the window's
    path hands the frame over as it is and this one would only add a copy */
-bool directOnDesktopCard(Instancia *inst, VkPhysicalDevice fisico) {
-  const char *desktop = std::getenv("SPATIALHUB_DIRECT_DESKTOP_PCI");
-  if (!desktop || !*desktop || !inst->props2 || !inst->enumExt) return false;
-  uint32_t n = 0;
-  if (inst->enumExt(fisico, nullptr, &n, nullptr) != VK_SUCCESS || !n) return false;
-  std::vector<VkExtensionProperties> all(n);
-  inst->enumExt(fisico, nullptr, &n, all.data());
-  bool has = false;
-  for (uint32_t i = 0; i < n && i < all.size(); i++)
-    if (!std::strcmp(all[i].extensionName, VK_EXT_PCI_BUS_INFO_EXTENSION_NAME)) has = true;
-  if (!has) return false;
-  VkPhysicalDevicePCIBusInfoPropertiesEXT pci{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT};
-  VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
-  p2.pNext = &pci;
-  inst->props2(fisico, &p2);
-  char mine[32];
-  std::snprintf(mine, sizeof mine, "%04x:%02x:%02x.%x", pci.pciDomain, pci.pciBus, pci.pciDevice, pci.pciFunction);
-  if (std::strcmp(mine, desktop) != 0) return false;
-  anota("[direct] this device is the desktop's own card (%s): the frames stay with the window, which costs nothing there", mine);
+bool directOnDesktopCard(const std::string &pci, const char *desktop) {
+  if (!desktop || !*desktop || pci != desktop) return false;
+  anota("[direct] this device is the desktop's own card (%s): the frames stay with the window, which costs nothing there", desktop);
   return true;
 }
 

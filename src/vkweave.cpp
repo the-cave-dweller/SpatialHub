@@ -781,11 +781,12 @@ bool VkWeave::createFrames(std::string *err) {
     std::vector<VkQueueFamilyProperties> qp(qn);
     vkGetPhysicalDeviceQueueFamilyProperties(dev_->phys(), &qn, qp.data());
     const bool validas = dev_->queueFamily() < qn && qp[dev_->queueFamily()].timestampValidBits > 0;
+    timestampMask_ = validas ? UINT64_MAX >> (64 - qp[dev_->queueFamily()].timestampValidBits) : 0;
     periodoMarcaNs_ = validas ? (double)pp.limits.timestampPeriod : 0.0;
     if (marcas_ == VK_NULL_HANDLE && validas) {
       VkQueryPoolCreateInfo qpi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
       qpi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-      qpi.queryCount = kStampQueries;   /* kStamps per slot: plenty for the swapchain's 3 images */
+      qpi.queryCount = kStampQueries + 2;   /* the last two time one direct-frame neural pass */
       if (vkCreateQueryPool(dev_->device(), &qpi, nullptr, &marcas_) != VK_SUCCESS) {
         marcas_ = VK_NULL_HANDLE;
         periodoMarcaNs_ = 0.0;
@@ -1372,6 +1373,25 @@ void VkWeave::neuralDropAll() {
   for (NeuralOut &o : neuralPool_) dev_->destroyImg(o.img);
   neuralPool_.clear();
   nextPooled_ = neuralShown_ = false;
+  directTimingPending_ = false;
+  directPass_ = {};
+  lastWeaveMs_ = 0.0;
+}
+
+bool VkWeave::directPassAllowed(const neuralviewer::DirectPassKey &key) {
+  if (!marcas_ || !(lastWeaveMs_ > 0.0 && directHz_ > 0.0)) return false;
+  if (!directTimingPending_) return directPass_.fits(key, directHz_, lastWeaveMs_) && neural_->finished(neural_->lastRun());
+  if (!neural_->finished(neural_->lastRun())) return false;   /* also drains earlier non-direct runs on the same queue */
+  uint64_t ticks[2]{};
+  const VkResult result = vkGetQueryPoolResults(dev_->device(), marcas_, kStampQueries, 2, sizeof ticks, ticks, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
+  if (result == VK_NOT_READY) return false;
+  directPass_.ms = result == VK_SUCCESS ? double((ticks[1] - ticks[0]) & timestampMask_) * periodoMarcaNs_ / 1e6 : 0.0;
+  directTimingPending_ = false;
+  const bool fits = directPass_.fits(key, directHz_, lastWeaveMs_);
+  if (!fits && directPass_.key == key)
+    std::printf("[neural-viewer] direct frames: passing originals (neural %.2f ms, weave %.2f ms, refresh %.2f ms)\n",
+                directPass_.ms, lastWeaveMs_, 1000.0 / directHz_);
+  return fits;
 }
 
 bool VkWeave::neuralSource(int content, VkFormat format, bool cut) {
@@ -1385,11 +1405,19 @@ bool VkWeave::neuralSource(int content, VkFormat format, bool cut) {
     neuralRelease(false);   /* this frame goes as it came: no picture of the pass is the one shown any more */
     return false;
   }
+  const bool direct = directHz_ >= 0.0;
+  const float split = neuralLine(next_.w, next_.h);
+  const neuralviewer::DirectPassKey key{neural_->settingsSerial(), next_.w, next_.h, split >= 0.0f};
+  if (direct && !directPassAllowed(key)) return false;
   neuralRelease(true);
   NeuralOut *target = neuralTarget(next_.w, next_.h, format);
   if (!target) return false;
-  const float split = neuralLine(next_.w, next_.h);
-  if (!neural_->run(next_, format, target->img, target->fresh, content, split, cut, neuralDepth())) return false;
+  const NeuralStage::Timer timer{direct ? marcas_ : VK_NULL_HANDLE, kStampQueries};
+  if (!neural_->run(next_, format, target->img, target->fresh, content, split, cut, neuralDepth(), timer)) return false;
+  if (direct) {
+    directPass_ = {key, 0.0};
+    directTimingPending_ = true;
+  }
   target->fresh = false;
   neuralRaws_.push_back({next_, nextMemoryFormat_, format, neural_->lastRun(), nextCapture_});
   next_ = target->img, nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextPooled_ = true, neuralShown_ = true;   /* the capture's identity stays with it */
@@ -1402,6 +1430,8 @@ bool VkWeave::neuralSource(int content, VkFormat format, bool cut) {
    pass went off or stands aside. One run at a time */
 void VkWeave::neuralRefresh() {
   if (!neural_ || !neural_->running() || neuralContent_ < 0) return;
+  /* Direct games spend spare time only on a new original. Still allow restoring the original when switched off. */
+  if (directHz_ >= 0.0 && (!neuralShown_ || neural_->wants(neuralContent_))) return;
   if (!neuralShown_) {
     /* THE FRAME SHOWN CAME IN AS IT ARRIVED (the network was not ready, or the pass was off) and it is still the newest one:
        the pass on it now, if it may. Asked ten times a second at most */
@@ -1452,7 +1482,8 @@ void VkWeave::neuralRefresh() {
   neuralRuns_++;
 }
 
-VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err) {
+VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err,
+                                                 const std::function<bool()> &validCopy) {
   if (!px || w <= 0 || h <= 0 || w > stride / 4 || !cmdPool_) {
     if (err) *err = "Invalid capture frame in memory";
     return MemoryUpload::Failed;
@@ -1479,6 +1510,7 @@ VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h
       std::memcpy((uint8_t *)upload->pixels + (size_t)y * (size_t)w * 4u, px + (size_t)y * (size_t)stride, (size_t)w * 4u);
   }
 
+  if (validCopy && !validCopy()) return MemoryUpload::Torn;
   const VkFormat format = rgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM;
   const bool reuseNext = nextMemoryFormat_ == format && next_.w == w && next_.h == h;
   const bool reuseSpare = !reuseNext && spareMemoryFormat_ == format && spareMemorySource_.w == w && spareMemorySource_.h == h;
@@ -2134,6 +2166,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
                               VK_QUERY_RESULT_64_BIT) == VK_SUCCESS &&
         m[kStamps - 1] >= m[0]) {
       const double ms = (double)(m[kStamps - 1] - m[0]) * periodoMarcaNs_ / 1e6;
+      lastWeaveMs_ = ms;
       if (ms < 1000.0) {
         tiempos_.gpuMax = std::max(tiempos_.gpuMax, ms);
         gpuSuma_ += ms;

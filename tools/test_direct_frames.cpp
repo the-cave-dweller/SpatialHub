@@ -197,6 +197,9 @@ void reader() {
   uint8_t *slots = wr.base + SH_DIRECT_HEADER;
   writeFrame(wr.h, slots, 1, 640, 360, SH_DIRECT_BGRA8, 0x61);
   CHECK(rd.latest(&f) && f.seq == 1 && f.width == 640 && f.pixels[0] == 0x61 && f.pixels[640 * 360 * 4 - 1] == 0x61);
+  /* No free upload slot, then a failed submit after staging: neither consumes the sequence. */
+  CHECK(rd.taken() == 0 && rd.latest(&f) && f.seq == 1);
+  CHECK(rd.validCopy(f) && rd.taken() == 0 && rd.latest(&f) && f.seq == 1);
   CHECK(rd.done(f) && rd.taken() == 1 && rd.torn() == 0);
   CHECK(!rd.latest(&f));   /* the same one is not given twice */
   /* three frames while the viewer was busy: it gets the newest, and knows two went by */
@@ -209,18 +212,25 @@ void reader() {
   writeFrame(wr.h, slots, 6, 640, 360, SH_DIRECT_BGRA8, 0x66);
   writeFrame(wr.h, slots, 7, 640, 360, SH_DIRECT_BGRA8, 0x67);
   writeFrame(wr.h, slots, 8, 640, 360, SH_DIRECT_BGRA8, 0x68, 1);
-  CHECK(!rd.done(f) && rd.torn() == 1 && rd.taken() == 2);
-  CHECK(rd.latest(&f) && f.seq == 7 && rd.done(f));   /* and the next turn brings a newer whole one */
+  CHECK(!rd.validCopy(f) && rd.torn() == 1 && rd.taken() == 2);
+  CHECK(rd.latest(&f) && f.seq == 7 && rd.taken() == 2);   /* retry busy: neither candidate was submitted */
+  CHECK(rd.latest(&f) && f.seq == 7);
+  std::vector<uint8_t> staged(f.pixels, f.pixels + (size_t)f.height * f.stride);
+  CHECK(rd.validCopy(f));
+  writeFrame(wr.h, slots, 10, 640, 360, SH_DIRECT_BGRA8, 0x6a);   /* reuses slot 7 after the validation */
+  rd.accept(f);
+  CHECK(staged.front() == 0x67 && staged.back() == 0x67 && rd.taken() == 3 && rd.torn() == 1 && rd.skipped() == 4);
+  CHECK(rd.latest(&f) && f.seq == 10);   /* 7 was accepted, not the sequence now occupying its slot */
   /* the game changes its resolution: another layout, which the reader maps again */
   CHECK(wr.layout(1920, 1080));
   CHECK(!rd.latest(&f));
   slots = wr.base + SH_DIRECT_HEADER;
-  writeFrame(wr.h, slots, 9, 1920, 1080, SH_DIRECT_RGBA8, 0x79);
-  CHECK(rd.latest(&f) && f.seq == 9 && f.width == 1920 && f.height == 1080 && f.format == SH_DIRECT_RGBA8);
+  writeFrame(wr.h, slots, 11, 1920, 1080, SH_DIRECT_RGBA8, 0x79);
+  CHECK(rd.latest(&f) && f.seq == 11 && f.width == 1920 && f.height == 1080 && f.format == SH_DIRECT_RGBA8);
   CHECK(f.pixels[(size_t)1920 * 1080 * 4 - 1] == 0x79 && rd.done(f));
   /* back on its window: no frames from here, whatever the slots still hold */
   __atomic_store_n(&wr.h->state, SH_DIRECT_PASS, __ATOMIC_RELEASE);
-  writeFrame(wr.h, slots, 10, 1920, 1080, SH_DIRECT_RGBA8, 0x7a);
+  writeFrame(wr.h, slots, 12, 1920, 1080, SH_DIRECT_RGBA8, 0x7a);
   CHECK(!rd.on() && !rd.latest(&f));
   /* the viewer hands the screen over: it stops asking, and the layer sees it at once */
   rd.beat(false, 164.98);
