@@ -9,14 +9,18 @@
 #include "weft_project_comp_sp.h"
 #include "weft_compose_comp_sp.h"
 #include "weft_scene_comp_sp.h"
+#include "weft_region_comp_sp.h"
 
 #include <algorithm>
 #include <cstring>
 
 namespace {
-/* bindings 0 to 3 sampled, 4 and 5 written, 6 and 7 sampled again (the pass that needs more than four to read) */
+/* bindings 0 to 3 sampled, 4 and 5 storage images (4 written; 5, where a pass has one, read: pass 3's `regions`), 6 and 7
+   sampled again (the pass that needs more than four to read) */
 /* (3.0.22) where pass 5b calls the two real frames two scenes (weft_scene.comp) */
 constexpr float kSceneAgreeLow = 0.62f, kSceneAgreeHigh = 0.68f, kSceneRestLow = 0.09f, kSceneRestHigh = 0.13f;
+/* (3.2.16) a window of pass 5c is followed when this share of it agrees (weft_region.comp) */
+constexpr float kRegionAgree = 0.7f;
 constexpr uint32_t kSampledBindings = 4, kStoredBindings = 2, kMoreBindings = 2, kBindings = 8;
 
 uint32_t memoryType(VkPhysicalDevice phys, uint32_t bits, VkMemoryPropertyFlags wanted) {
@@ -139,7 +143,7 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
     unsigned size;
   } sources[kPasses] = {{weftLumaCompSpv, weftLumaCompSpv_len},     {weftDownCompSpv, weftDownCompSpv_len}, {weftSearchCompSpv, weftSearchCompSpv_len},
                         {weftMedianCompSpv, weftMedianCompSpv_len}, {weftFillCompSpv, weftFillCompSpv_len}, {weftProjectCompSpv, weftProjectCompSpv_len},
-                        {weftComposeCompSpv, weftComposeCompSpv_len}, {weftSceneCompSpv, weftSceneCompSpv_len}};
+                        {weftComposeCompSpv, weftComposeCompSpv_len}, {weftSceneCompSpv, weftSceneCompSpv_len}, {weftRegionCompSpv, weftRegionCompSpv_len}};
   for (int i = 0; i < kPasses; i++) {
     std::vector<uint32_t> words((sources[i].size + 3) / 4);
     std::memcpy(words.data(), sources[i].code, sources[i].size);
@@ -181,6 +185,7 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
       return broken("");
   }
   flowLast_ = flow_[(size_t)last].image;
+  if (!makeTexture(regions_, VK_FORMAT_R16G16B16A16_SFLOAT, kRegions, 2 * kRegions, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, err)) return broken("");
   if (whole && (!makeTexture(offsets_, VK_FORMAT_R16G16B16A16_SFLOAT, flowW_, flowH_, 0, err) ||
                 !makeTexture(weights_, VK_FORMAT_R8G8B8A8_UNORM, flowW_, flowH_, 0, err) ||
                 !makeTexture(scene_, VK_FORMAT_R16G16B16A16_SFLOAT, 1, 1, 0, err) ||
@@ -196,6 +201,8 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
   medianSet_.assign((size_t)count, VK_NULL_HANDLE);
   bool allSets = true;
   for (int l = last; l < count; l++) allSets = (medianSet_[(size_t)l] = makeSet({rough_[(size_t)l].view}, {median_[(size_t)l].view})) && allSets;
+  regionSet_.assign((size_t)count, VK_NULL_HANDLE);
+  for (int l = last + 1; l < count; l++) allSets = (regionSet_[(size_t)l] = makeSet({flow_[(size_t)l].view}, {regions_.view})) && allSets;
   for (int k = 0; k < 2; k++) {
     const std::vector<Texture> &newer = pyramid_[k], &older = pyramid_[1 - k];
     /* what tells two surfaces apart: the depth maps' pyramid if there is one, the luminance if not */
@@ -217,8 +224,11 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
       const size_t up = l + 1 < count ? (size_t)l + 1 : (size_t)l;
       /* (3.1.4) binding 3: the game's prior; the half on another card has none, and the same flow fills the binding */
       const VkImageView prior = whole ? prior_.view : flow_[up].view;
-      searchSet_[k][(size_t)l] = makeSet({older[(size_t)l].view, newer[(size_t)l].view, flow_[up].view, prior}, {rough_[(size_t)l].view});
-      polishSet_[k][(size_t)l] = makeSet({older[(size_t)l].view, newer[(size_t)l].view, flow_[(size_t)l].view, prior}, {rough_[(size_t)l].view});
+      /* (3.2.16) binding 5, read and not written: what each part of the picture does (pass 5c, from the level before),
+         which the coarsest level's own passes are told not to read (aroundKnown) */
+      const VkImageView regions = regions_.view;
+      searchSet_[k][(size_t)l] = makeSet({older[(size_t)l].view, newer[(size_t)l].view, flow_[up].view, prior}, {rough_[(size_t)l].view, regions});
+      polishSet_[k][(size_t)l] = makeSet({older[(size_t)l].view, newer[(size_t)l].view, flow_[(size_t)l].view, prior}, {rough_[(size_t)l].view, regions});
       fillSet_[k][(size_t)l] = makeSet({median_[(size_t)l].view, guideOlder[(size_t)l].view, guideNewer[(size_t)l].view,
                                         l + 1 < count ? flow_[up].view : rough_[(size_t)l].view},
                                        {flow_[(size_t)l].view}, {guideOlder[up].view, guideNewer[up].view});
@@ -276,9 +286,10 @@ void Weft::destroy() {
     fillSet_[k].clear(), composeSet_[k].clear(), depthComposeSet_[k].clear();
   }
   for (int i = 0; i < kPasses; i++) pipelines_[i] = VK_NULL_HANDLE, modules_[i] = VK_NULL_HANDLE;
-  offsets_ = weights_ = ahead_ = scene_ = prior_ = Texture{};
+  offsets_ = weights_ = ahead_ = scene_ = prior_ = regions_ = Texture{};
   priorOn_ = false;
   sceneSet_[0] = sceneSet_[1] = VK_NULL_HANDLE;
+  regionSet_.clear();
   aheadSet_ = VK_NULL_HANDLE, built_ = false, deep_[0] = deep_[1] = false, sceneStale_ = true;
   flowLast_ = VK_NULL_HANDLE;
   pool_ = VK_NULL_HANDLE, pipelineLayout_ = VK_NULL_HANDLE, layout_ = VK_NULL_HANDLE, sampler_ = VK_NULL_HANDLE;
@@ -376,6 +387,8 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
     deep_[which] = true;
   }
   const float smoothness = 0.004f;
+  /* (3.2.16) what the picture around a texel does is known once the coarsest level is done (pass 5c) */
+  auto aroundKnown = [&](Push &p, int l) { p.g[1] = l < count - 1 ? 1.0f : 0.0f; };
   /* the median and then the filling of one level: the level's flow, for the next level, the polish or the generated frames */
   auto settle = [&](int l) {
     run(cb, kMedian, medianSet_[(size_t)l], sized(l));
@@ -394,12 +407,20 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
        before found */
     p.f[0] = 1.0f, p.f[1] = coarsest ? 4.0f : 1.0f, p.f[2] = coarsest ? 0.0f : options_.wideSeeds ? 3.0f : 1.0f, p.f[3] = smoothness;
     p.g[0] = priorOn_ ? 1.0f : 0.0f;
+    aroundKnown(p, l);
     run(cb, kSearch, searchSet_[k][(size_t)l], p);
     settle(l);
+    if (l > last) {   /* (3.2.16) pass 5c: what each part of the picture does, for the level after this one */
+      Push r{};
+      r.size[0] = r.size[1] = 8 * kRegions, r.other[0] = p.size[0], r.other[1] = p.size[1];   /* one group of 64 per window */
+      r.f[0] = kRegionAgree;
+      run(cb, kRegion, regionSet_[(size_t)l], r);
+    }
     const int rounds = l == last ? options_.polish : 0;
     for (int r = 0; r < rounds; r++) {
       Push q = sized(l);
       q.f[0] = 0.5f / (float)(1 << r), q.f[1] = 1.0f, q.f[2] = 2.0f, q.f[3] = smoothness;   /* half a texel, then a quarter... */
+      aroundKnown(q, l);
       run(cb, kSearch, polishSet_[k][(size_t)l], q);
       settle(l);
     }

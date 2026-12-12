@@ -23,8 +23,20 @@
          generated frame against the true one, for the plain blend, Weft as before 3.1.4, Weft with sources only inside their
          frame, and with the game's vectors as its prior. PSNR, the edge error (how far the generated frame's edges are from
          the true ones: a ghost doubles them), the HUD's PSNR and that of the strips the turn brings in and takes out. It also
-         learns the vectors' units from the flow, as the viewer does, and fails if it learns the wrong ones or if the vectors
-         make any turn worse. OUTDIR gets a crop of each way at the fastest turns
+         learns the vectors' units from the flow, as the viewer does, and fails if it learns the wrong ones, if the vectors
+         make any turn worse or (3.2.16) if the still HUD, with the flow alone, is under 38 dB over the five turns. OUTDIR
+         gets a crop of each way at the fastest turns
+     weft_test edges WIDTH HEIGHT OUTDIR [MULT]
+         (3.2.16) a night street while the camera turns, like a dark game: a dark wall with neon signs, a building's lit
+         windows and wet asphalt go by behind a dark walker who hardly moves on the screen (with a thin arm that swings and a
+         thin bright blade) and a car with a flat body driving the other way. For turns of 1, 2.5 and 5 % of the width per
+         real frame, x MULT (6): each generated frame against the true one, for the plain blend, Weft, and Weft with the
+         game's vectors (which do not have the arm's swing). Measured in the band around what moves in front (24 px at 1080
+         rows): PSNR, the share of pixels off by more than 40, and the edges that are in the generated frame and not in the
+         true one (torn outlines, patches read from the wrong place). It fails if Weft's false edges are more than 1.15 of
+         the plain blend's or its share of pixels off more than half the blend's (3.2.14 did both: 1.27 and 0.53; 3.2.16
+         1.07 and 0.47 at 1920x1080, 1.13 and 0.45 at 3840x2160).
+         OUTDIR gets crops around the walker and the car at each turn: a, the truth, each way, b
      weft_test motionviewer WIDTH HEIGHT
          (3.1.4) FgVideo over a game with the game's vectors, as the viewer drives it: a slow turn, a fast one and calm, 26
          real frames a second at x8. Fails unless it learns the vectors' units from its own read-back flow, analyses with
@@ -505,6 +517,18 @@ struct Bench {
     finish(g);
     const uint16_t *half = (const uint16_t *)stage.bytes;
     return {halfToFloat(half[0]), halfToFloat(half[1]), halfToFloat(half[2]), halfToFloat(half[3])};
+  }
+  /* (3.2.16) pass 5c's answer for the last analysis: what each of its windows does, forward and backward, in fractions of the picture */
+  std::vector<float> regions() {
+    begin(g);
+    VkBufferImageCopy c{};
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, c.imageExtent = {(uint32_t)Weft::kRegions, 2u * (uint32_t)Weft::kRegions, 1};
+    vkCmdCopyImageToBuffer(g.cb, fg.regionsImage(), VK_IMAGE_LAYOUT_GENERAL, stage.buffer, 1, &c);
+    finish(g);
+    const uint16_t *half = (const uint16_t *)stage.bytes;
+    std::vector<float> out((size_t)Weft::kRegions * Weft::kRegions * 8);
+    for (size_t i = 0; i < out.size(); i++) out[i] = halfToFloat(half[i]);
+    return out;
   }
   /* the flow of the last analysis as a picture: the colour is the direction, its strength the speed (full at 4 % of the width) */
   void saveFlow(const std::string &path) {
@@ -2448,6 +2472,248 @@ double edgeError(const Frame &a, const Frame &b, int w, int h) {
 }
 }  // namespace turn
 
+/* ---- (3.2.16) a night street: what moves in front of a panning background, and the noise at its edges ---- */
+namespace street {
+struct Look {
+  int w, h;
+  float pan;   /* the street moves left by this many px per real frame (the camera turns right) */
+};
+float distToSegment(float px, float py, float ax, float ay, float bx, float by) {
+  const float vx = bx - ax, vy = by - ay, wx = px - ax, wy = py - ay;
+  const float k = std::min(1.0f, std::max(0.0f, (wx * vx + wy * vy) / (vx * vx + vy * vy)));
+  return std::hypot(wx - k * vx, wy - k * vy);
+}
+/* the walker's and the car's places, in 1080-row pixels: the walker drifts right slowly (a third-person camera keeps it near
+   the middle while the street turns behind it), the car drives right at half the turn's speed */
+float walkerX(const Look &l, float time) { return 0.56f * 1080.0f * (float)l.w / (float)l.h + 6.0f * time; }
+float carX(const Look &l, float time) { return 0.20f * 1080.0f * (float)l.w / (float)l.h + 0.5f * l.pan * 1080.0f / (float)l.h * time; }
+/* the picture at one moment and which layer a pixel is: 0 the street, 1 the walker, 2 the car */
+void sceneAt(const Look &l, float time, float x, float y, float *rgb, int *layer) {
+  const float s = (float)l.h / 1080.0f, X = x / s, Y = y / s;
+  /* the walker: a dark figure with little texture (a black suit at night), a lighter head, a thin arm that swings and a
+     thin bright blade at its end */
+  {
+    const float dx = X - walkerX(l, time), dy = Y - 640.0f;
+    const float swing = -0.45f + 0.22f * time, ex = 40.0f + 135.0f * std::cos(swing), ey = -120.0f + 135.0f * std::sin(swing);
+    const float bx = ex + 190.0f * std::cos(swing - 0.6f), by = ey + 190.0f * std::sin(swing - 0.6f);
+    if (distToSegment(dx, dy, ex, ey, bx, by) < 5.0f) {
+      rgb[0] = 0.88f, rgb[1] = 0.9f, rgb[2] = 1.0f, *layer = 1;
+      return;
+    }
+    if (std::hypot(dx, dy + 190.0f) < 34.0f) {
+      rgb[0] = 0.46f, rgb[1] = 0.34f, rgb[2] = 0.28f, *layer = 1;
+      return;
+    }
+    const bool torso = std::fabs(dx) < 52.0f && dy > -150.0f && dy < 40.0f;
+    const bool legs = std::fabs(std::fabs(dx) - 29.0f) < 19.0f && dy >= 40.0f && dy < 260.0f;
+    const bool arm = distToSegment(dx, dy, 40.0f, -120.0f, ex, ey) < 12.0f;
+    if (torso || legs || arm) {
+      const float v = 0.06f + 0.05f * texture(dx * 2 + 500, dy * 2 + 500, 91);
+      rgb[0] = v, rgb[1] = v, rgb[2] = v * 1.15f, *layer = 1;
+      return;
+    }
+  }
+  /* the car: a flat body (nothing inside it for block matching to hold on to), dark windows and wheels */
+  {
+    const float dx = X - carX(l, time), dy = Y - 790.0f;
+    const bool body = std::fabs(dx) < 230.0f && std::fabs(dy) < 62.0f, roof = std::fabs(dx) < 150.0f && dy > -118.0f && dy <= -62.0f;
+    const bool wheel = std::hypot(std::fabs(dx) - 140.0f, dy - 62.0f) < 38.0f;
+    if (wheel) {
+      rgb[0] = rgb[1] = rgb[2] = 0.03f, *layer = 2;
+      return;
+    }
+    if (roof) {
+      rgb[0] = 0.05f, rgb[1] = 0.09f, rgb[2] = 0.12f, *layer = 2;
+      return;
+    }
+    if (body) {
+      rgb[0] = 0.44f, rgb[1] = 0.05f, rgb[2] = 0.08f, *layer = 2;
+      return;
+    }
+  }
+  *layer = 0;
+  const float u = X + l.pan / s * time, v = Y;
+  if (v < 300.0f) {   /* a dark wall with neon signs: flat, bright, sharp */
+    const float inP = u - 520.0f * std::floor(u / 520.0f);
+    const int which = ((int)std::floor(u / 520.0f) % 3 + 3) % 3;
+    if (inP > 60.0f && inP < 300.0f && v > 110.0f && v < 190.0f) {
+      rgb[0] = which == 0 ? 1.0f : which == 1 ? 0.1f : 0.95f, rgb[1] = which == 0 ? 0.1f : 0.9f, rgb[2] = which == 2 ? 0.15f : which == 0 ? 0.6f : 1.0f;
+      return;
+    }
+    const float w = 0.05f + 0.03f * texture(u, v, 5);
+    rgb[0] = w, rgb[1] = w, rgb[2] = w * 1.3f;
+    return;
+  }
+  if (v < 620.0f) {   /* a building's windows, some of them lit */
+    const int cx = (int)std::floor(u / 64.0f), cy = (int)std::floor(v / 80.0f);
+    const float inX = u - 64.0f * (float)cx, inY = v - 80.0f * (float)cy;
+    if (inX > 10.0f && inX < 54.0f && inY > 12.0f && inY < 68.0f && hash(cx, cy, 17) > 0.55f) {
+      const float k = 0.6f + 0.4f * hash(cx, cy, 18);
+      rgb[0] = 0.75f * k, rgb[1] = 0.6f * k, rgb[2] = 0.3f * k;
+      return;
+    }
+    const float w = 0.06f + 0.03f * texture(u, v, 6);
+    rgb[0] = rgb[1] = rgb[2] = w;
+    return;
+  }
+  /* wet asphalt, with a lane's marks */
+  if (v > 960.0f && v < 972.0f && u - 240.0f * std::floor(u / 240.0f) < 120.0f) {
+    rgb[0] = rgb[1] = rgb[2] = 0.6f;
+    return;
+  }
+  const float g = 0.07f + 0.06f * texture(u, v, 9);
+  rgb[0] = g, rgb[1] = g, rgb[2] = g * 1.1f;
+}
+/* the frame at `time` (in real frames), 2x2 samples per pixel; `front` gets 1 where the walker or the car is */
+Frame frame(const Look &l, float time, std::vector<uint8_t> *front = nullptr) {
+  Frame f((size_t)l.w * l.h * 4);
+  if (front) front->assign((size_t)l.w * l.h, 0);
+  for (int y = 0; y < l.h; y++)
+    for (int x = 0; x < l.w; x++) {
+      float sum[3] = {0, 0, 0};
+      bool any = false;
+      for (int k = 0; k < 4; k++) {
+        float rgb[3];
+        int layer;
+        sceneAt(l, time, (float)x + 0.25f + 0.5f * (float)(k & 1), (float)y + 0.25f + 0.5f * (float)(k >> 1), rgb, &layer);
+        for (int c = 0; c < 3; c++) sum[c] += rgb[c];
+        any = any || layer != 0;
+      }
+      uint8_t *p = &f[((size_t)y * l.w + x) * 4];
+      for (int c = 0; c < 3; c++) p[c] = (uint8_t)std::lround(std::min(1.0f, std::max(0.0f, sum[c] * 0.25f)) * 255);
+      p[3] = 255;
+      if (front && any) (*front)[(size_t)y * l.w + x] = 1;
+    }
+  return f;
+}
+/* the game's vectors of the frame at `time`, as turn::field: the walker's are its body's (its arm's swing is not in them) */
+gamemotion::Field field(const Look &l, float time) {
+  gamemotion::Field f;
+  f.renderW = (uint32_t)l.w / 2, f.renderH = (uint32_t)l.h / 2;
+  shMotionField(f.renderW, f.renderH, &f.w, &f.h);
+  f.seq = (uint64_t)time + 1, f.format = 97 /* R16G16B16A16_SFLOAT */, f.flags = SH_MOTION_FROM_NEURAL;
+  f.xy.resize((size_t)f.w * f.h * 2);
+  const float toRender = (float)f.renderW / (float)l.w, s = (float)l.h / 1080.0f;
+  for (uint32_t j = 0; j < f.h; j++)
+    for (uint32_t i = 0; i < f.w; i++) {
+      float rgb[3];
+      int layer;
+      sceneAt(l, time, ((float)i + 0.5f) / (float)f.w * (float)l.w, ((float)j + 0.5f) / (float)f.h * (float)l.h, rgb, &layer);
+      const float px = layer == 1 ? (walkerX(l, time - 1) - walkerX(l, time)) * s : layer == 2 ? (carX(l, time - 1) - carX(l, time)) * s : l.pan;
+      f.xy[((size_t)j * f.w + i) * 2] = gamemotion::halfToFloat(gamemotion::floatToHalf(px * toRender));
+      f.xy[((size_t)j * f.w + i) * 2 + 1] = 0.0f;
+    }
+  return f;
+}
+/* Edges that are in the generated frame and not in the true one, where `m` is set: the generated frame's gradient (of the
+   luminance, 0 to 1) over the largest gradient the true frame has within `near` pixels (two at 1080 rows), summed where it
+   is over, per thousand pixels. A ghost, a torn outline or a patch read from the wrong place all draw edges the true frame
+   does not have; a soft or slightly misplaced edge does not. `alsoA` and `alsoB`, for a recording: the two real frames it
+   was made from count as true too (a game's frame halfway is not always halfway between its neighbours) */
+double spurious(const Frame &made, const Frame &truth, const std::vector<uint8_t> &m, int w, int h, int near, const Frame *alsoA = nullptr,
+                const Frame *alsoB = nullptr) {
+  auto gradient = [&](const Frame &f) {
+    std::vector<float> g((size_t)w * h, 0.0f);
+    auto luma = [&](int x, int y) {
+      const uint8_t *p = &f[((size_t)y * w + x) * 4];
+      return (0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2]) / 255.0f;
+    };
+    for (int y = 1; y < h; y++)
+      for (int x = 1; x < w; x++) g[(size_t)y * w + x] = std::fabs(luma(x, y) - luma(x - 1, y)) + std::fabs(luma(x, y) - luma(x, y - 1));
+    return g;
+  };
+  const std::vector<float> own = gradient(made);
+  std::vector<float> real = gradient(truth);
+  for (const Frame *also : {alsoA, alsoB}) {
+    if (!also) continue;
+    const std::vector<float> g = gradient(*also);
+    for (size_t i = 0; i < real.size(); i++) real[i] = std::max(real[i], g[i]);
+  }
+  double sum = 0.0;
+  size_t n = 0;
+  for (int y = near; y < h - near; y++)
+    for (int x = near; x < w - near; x++) {
+      if (!m[(size_t)y * w + x]) continue;
+      float most = 0.0f;
+      for (int j = -near; j <= near; j++)
+        for (int i = -near; i <= near; i++) most = std::max(most, real[(size_t)(y + j) * w + x + i]);
+      sum += std::max(0.0f, own[(size_t)y * w + x] - most), n++;
+    }
+  return n ? sum / (double)n * 1000.0 : 0.0;
+}
+}  // namespace street
+
+/* weft_test edges WIDTH HEIGHT OUTDIR [MULT] (see the head of this file) */
+int edges(int w, int h, const std::string &out, int mult) {
+  mult = std::max(2, std::min(8, mult));
+  Bench bench;
+  bench.start(w, h, false, (uint32_t)std::max(2, mult));
+  const float pans[] = {0.01f, 0.025f, 0.05f};
+  const char *ways[] = {"plain blend", "Weft", "Weft + game vectors"};
+  constexpr int kWays = 3;
+  double sumBand[kWays] = {}, sumSpur[kWays] = {}, sumAll[kWays] = {}, sumOff[kWays] = {};
+  std::printf("x%d, %dx%d; per way: PSNR dB of the frame · of the band around what moves in front · share of the band off by more than 40 · "
+              "edges that are not in the true frame (per thousand px of the band, lower is better)\n", mult, w, h);
+  const int reach = std::max(4, (int)std::lround(24.0 * h / 1080.0)), near = std::max(2, (int)std::lround(2.0 * h / 1080.0));
+  for (float share : pans) {
+    const street::Look look{w, h, share * (float)w};
+    const Frame a = street::frame(look, 0.0f), b = street::frame(look, 1.0f);
+    std::vector<Frame> truths;
+    std::vector<std::vector<uint8_t>> bands;
+    for (int k = 1; k < mult; k++) {
+      std::vector<uint8_t> front;
+      truths.push_back(street::frame(look, (float)k / (float)mult, &front));
+      bands.push_back(grown(front, w, h, reach));
+    }
+    std::vector<uint16_t> prior;
+    gamemotion::prior(street::field(look, 1.0f), gamemotion::Reading{0, 1, 1}, 1.0f, Weft::kPriorW, Weft::kPriorH, prior);
+    std::vector<std::vector<Frame>> made(kWays);
+    std::printf("turn of %4.1f %% of the width per real frame (%.0f px):\n", share * 100, look.pan);
+    for (int way = 0; way < kWays; way++) {
+      if (way == 0)
+        for (int k = 1; k < mult; k++) made[0].push_back(blendAt(a, b, (float)k / (float)mult));
+      else
+        made[(size_t)way] = bench.batchWith(a, b, mult, way == 2 ? &prior : nullptr, 1, nullptr, nullptr);
+      if (way == 1) {
+        const std::vector<float> r = bench.regions();
+        std::printf("  what each part of the picture does, forward (%% of the width; the street's is %.1f):", -share * 100);
+        for (size_t i = 0; i < r.size() / 2; i += 4) std::printf(" %.1f", r[i] * 100);
+        std::printf(" · share of each that agrees:");
+        for (size_t i = r.size() / 2; i < r.size(); i += 4) std::printf(" %.2f", r[i]);
+        std::printf("\n");
+      }
+      double all = 0, band = 0, off = 0, spur = 0;
+      for (int k = 1; k < mult; k++) {
+        const Frame &g = made[(size_t)way][(size_t)k - 1], &t = truths[(size_t)k - 1];
+        const Region r = region(g, t, bands[(size_t)k - 1], 1);
+        all += ::psnr(g, t) / (mult - 1), band += r.psnr / (mult - 1), off += r.off * 100.0 / (mult - 1);
+        spur += street::spurious(g, t, bands[(size_t)k - 1], w, h, near) / (mult - 1);
+      }
+      std::printf("  %-20s %6.2f dB · band %6.2f dB · off %5.2f %% · false edges %6.2f\n", ways[way], all, band, off, spur);
+      sumAll[way] += all, sumBand[way] += band, sumOff[way] += off, sumSpur[way] += spur;
+    }
+    /* the crops, halfway: a, the truth, each way, b; around the walker and around the car */
+    const int half = mult / 2 - 1;
+    std::vector<const Frame *> row = {&a, &truths[(size_t)half]};
+    for (int way = 0; way < kWays; way++) row.push_back(&made[(size_t)way][(size_t)half]);
+    row.push_back(&b);
+    char name[64];
+    const float s = (float)h / 1080.0f;
+    const int cw = std::min(w / 4, (int)(520 * s)), ch = (int)(660 * s);
+    std::snprintf(name, sizeof name, "/walker-%03d.png", (int)std::lround(share * 1000));
+    crops(out + name, row, w, std::max(0, std::min(w - cw, (int)(street::walkerX(look, 0.5f) * s) - cw / 3)), (int)(290 * s), cw, ch);
+    std::snprintf(name, sizeof name, "/car-%03d.png", (int)std::lround(share * 1000));
+    crops(out + name, row, w, std::max(0, std::min(w - cw, (int)(street::carX(look, 0.5f) * s) - cw / 2)), (int)(600 * s), cw, (int)(330 * s));
+  }
+  std::printf("mean over the three turns:\n");
+  for (int way = 0; way < kWays; way++)
+    std::printf("  %-20s %6.2f dB · band %6.2f dB · off %5.2f %% · false edges %6.2f\n", ways[way], sumAll[way] / 3, sumBand[way] / 3, sumOff[way] / 3, sumSpur[way] / 3);
+  const bool torn = sumSpur[1] > 1.15 * sumSpur[0], off = sumOff[1] > 0.5 * sumOff[0];
+  if (torn) std::printf("FAIL: Weft draws %.2f times the false edges of a plain blend around what moves in front (at most 1.15)\n", sumSpur[1] / sumSpur[0]);
+  if (off) std::printf("FAIL: Weft leaves %.2f of the pixels a plain blend leaves off around what moves in front (at most 0.5)\n", sumOff[1] / sumOff[0]);
+  return torn || off ? 1 : 0;
+}
+
 /* weft_test motion WIDTH HEIGHT OUTDIR [MULT] (see the head of this file) */
 int motion(int w, int h, const std::string &out, int mult) {
   Bench bench;
@@ -2457,7 +2723,7 @@ int motion(int w, int h, const std::string &out, int mult) {
   constexpr int kWays = 5;
   gamemotion::Units units;
   bool worse = false;
-  double sumPsnr[kWays] = {}, sumEdge[kWays] = {};
+  double sumPsnr[kWays] = {}, sumEdge[kWays] = {}, sumHud = 0.0;
   std::printf("x%d, %dx%d, motion blur over half a frame; per way: PSNR dB · edge error (0-255, lower is better) · HUD PSNR dB\n", mult, w, h);
   std::vector<double> analysisPlain, analysisPrior, batchPlain, batchPrior, cpuPrior, cpuSpeed, cpuJudge;
   for (float speedShare : speeds) {
@@ -2512,6 +2778,7 @@ int motion(int w, int h, const std::string &out, int mult) {
       }
       sumPsnr[way] += psnr[way], sumEdge[way] += edge[way];
     }
+    sumHud += hudPsnr[2];
     std::printf("turn of %4.1f %% of the width per real frame (%.0f px; the vectors say %.1f %%):\n", speedShare * 100, look.speed, said * 100);
     for (int way = 0; way < kWays; way++)
       std::printf("  %-26s %6.2f dB · edges %5.2f · HUD %6.2f dB · side strips %6.2f dB\n", ways[way], psnr[way], edge[way], hudPsnr[way], sidePsnr[way]);
@@ -2546,9 +2813,14 @@ int motion(int w, int h, const std::string &out, int mult) {
   std::printf("card: analysis of a real frame %.2f ms without the vectors, %.2f ms with them · a batch of %d %.2f / %.2f ms\n", median(analysisPlain),
               median(analysisPrior), mult - 1, median(batchPlain), median(batchPrior));
   std::printf("processor, per real frame: the prior %.3f ms, the speed %.3f ms, the units' verdict %.3f ms\n", median(cpuPrior), median(cpuSpeed), median(cpuJudge));
+  /* (3.2.16) the still HUD over the turn, with the flow alone: 43.7 dB over the five turns while pass 3 took the smallest
+     motion among equal seeds, 39.0 now that it takes the picture's around it, 37.9 without its standing-still exception */
+  const bool hudLost = sumHud / 5 < 38.0;
+  std::printf("the HUD with the flow alone, mean over the five turns: %.2f dB\n", sumHud / 5);
+  if (hudLost) std::printf("FAIL: the still HUD goes with the picture around it (under 38 dB with the flow alone)\n");
   if (wrongUnits) std::printf("FAIL: the units were not learnt as render pixels, +x +y\n");
   if (worse) std::printf("FAIL: the game's vectors made a turn worse than the flow alone\n");
-  return wrongUnits || worse ? 1 : 0;
+  return wrongUnits || worse || hudLost ? 1 : 0;
 }
 
 /* weft_test motionviewer WIDTH HEIGHT: (3.1.4) FgVideo as the viewer drives it over a game, with the game's vectors handed
@@ -3836,6 +4108,7 @@ int main(int argc, char **argv) {
     return 0;
   }
   if (mode == "motionviewer" && argc >= 4) return motionViewer(std::atoi(argv[2]), std::atoi(argv[3]));
+  if (mode == "edges" && argc >= 5) return edges(std::atoi(argv[2]), std::atoi(argv[3]), argv[4], argc > 5 ? std::atoi(argv[5]) : 6);
   if (mode == "motion" && argc >= 5) return motion(std::atoi(argv[2]), std::atoi(argv[3]), argv[4], argc > 5 ? std::atoi(argv[5]) : 8);
   if (mode == "ribs" && argc >= 5)
     return ribs(std::atoi(argv[2]), std::atoi(argv[3]), argv[4], argc > 5 ? (float)std::atof(argv[5]) : 26.0f, argc > 6 ? std::atoi(argv[6]) : 8);
@@ -3955,7 +4228,9 @@ int main(int argc, char **argv) {
   }
   /* a recorded clip (weft_record), every other real frame held out: each held-out frame against the one Weft makes at t = 1/2
      from its two neighbours. One line per frame with what tells its kind apart (the mean luminance of both neighbours, how much
-     they differ, the nearest frame's and the plain blend's score) for sorting the misses by kind. WEFT_SAVE=12,40 keeps those
+     they differ, the nearest frame's and the plain blend's score) for sorting the misses by kind, pass 5b's verdict, and
+     (3.2.16) the false edges of Weft's frame and of the plain blend (street::spurious, over the whole frame, the two real
+     neighbours counting as true); WEFT_REGIONS=1 adds the share of each window of pass 5c that agrees. WEFT_SAVE=12,40 keeps those
      frames, with a map of the error (grey: |Weft - truth| x4; red where it is over 40 of 255) */
   /* the same with STRIDE - 1 real frames held out between each two kept (3 to 6): FgVideo's batch of xSTRIDE at 1/STRIDE,
      2/STRIDE..., each against its real frame. With a game's 30 frames a second the kept pairs are 10 to 5 a second apart, so
@@ -4019,15 +4294,27 @@ int main(int argc, char **argv) {
     };
     Bench bench;
     bench.start(w, h);
-    double ownP = 0, ownS = 0, plainP = 0, holdP = 0;
+    double ownP = 0, ownS = 0, plainP = 0, holdP = 0, ownE = 0, plainE = 0;
     int n = 0;
-    std::printf("frame lumaA lumaB apart hold blend weft ssim | agree change rest same\n");
+    const std::vector<uint8_t> whole((size_t)w * h, 1);
+    const int near = std::max(2, (int)std::lround(2.0 * h / 1080.0));
+    std::printf("frame lumaA lumaB apart hold blend weft ssim | agree change rest same | false-edges weft blend%s\n",
+                std::getenv("WEFT_REGIONS") ? " | share of each window of pass 5c that agrees" : "");
     for (int i = std::max(2, from); i <= to && exists(i + 1); i += 2, n++) {
       const Frame a = load(path(i - 1), w, h), truth = load(path(i), w, h), b = load(path(i + 1), w, h);
       const Frame own = bench.middle(a, b, 1), plain = blend(a, b);
       const double p = psnr(own, truth), s = ssim(own, truth, w, h), pp = psnr(plain, truth), hp = std::max(psnr(a, truth), psnr(b, truth));
       const std::array<float, 4> sc = bench.scene();
-      std::printf("%03d %.1f %.1f %.2f %.2f %.2f %.2f %.4f | %.3f %.3f %.3f %.2f\n", i, luma(a), luma(b), apart(a, b), hp, pp, p, s, sc[0], sc[1], sc[2], sc[3]);
+      /* (3.2.16) edges that are in the generated frame and in none of the three real ones, per thousand pixels (street::spurious) */
+      const double fe = street::spurious(own, truth, whole, w, h, near, &a, &b), fb = street::spurious(plain, truth, whole, w, h, near, &a, &b);
+      ownE += fe, plainE += fb;
+      std::printf("%03d %.1f %.1f %.2f %.2f %.2f %.2f %.4f | %.3f %.3f %.3f %.2f | %.3f %.3f", i, luma(a), luma(b), apart(a, b), hp, pp, p, s, sc[0], sc[1], sc[2], sc[3], fe, fb);
+      if (std::getenv("WEFT_REGIONS")) {   /* pass 5c: the share of each window that agrees on its motion */
+        const std::vector<float> r = bench.regions();
+        std::printf(" |");
+        for (size_t k = r.size() / 2; k < r.size(); k += 4) std::printf(" %.2f", r[k]);
+      }
+      std::printf("\n");
       ownP += p, ownS += s, plainP += pp, holdP += hp;
       if (std::find(wanted.begin(), wanted.end(), i) != wanted.end()) {
         const std::string tag = out + "/" + std::to_string(i);
@@ -4044,9 +4331,12 @@ int main(int argc, char **argv) {
       }
     }
     if (n == 0) die("not enough frames");
-    std::printf("mean of %d: Weft PSNR %.2f dB · SSIM %.4f | plain blend %.2f dB | nearest real frame %.2f dB\n", n, ownP / n, ownS / n, plainP / n, holdP / n);
+    std::printf("mean of %d: Weft PSNR %.2f dB · SSIM %.4f | plain blend %.2f dB | nearest real frame %.2f dB | false edges: Weft %.3f, plain blend %.3f\n", n,
+                ownP / n, ownS / n, plainP / n, holdP / n, ownE / n, plainE / n);
     bench.times();
     return 0;
   }
-  die("usage: weft_test synth W H OUTDIR | clip RAWDIR FRAMES W H OUTDIR [SAVE_FROM SAVE_COUNT] | compare W H A.rgba B.rgba | png W H FILE.rgba... | viewer W H [HZ FPS] | pacing");
+  die("usage: weft_test synth W H OUTDIR | multi W H OUTDIR [SPAN] | ribs W H OUTDIR [PERIOD PAIRS] | motion W H OUTDIR [MULT] | edges W H OUTDIR [MULT] | "
+      "motionviewer W H | clip RAWDIR FRAMES W H OUTDIR [SAVE_FROM SAVE_COUNT] | replay RAWDIR W H OUTDIR [FROM TO] | replaymult RAWDIR W H STRIDE [FROM TO] | "
+      "compare W H A.rgba B.rgba | png W H FILE.rgba... | viewer W H [HZ FPS] | offload W H [HZ FPS] | pacing | route | cadence | mailbox | adaptive (see the head of the file)");
 }

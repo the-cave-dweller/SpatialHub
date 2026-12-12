@@ -11,18 +11,21 @@
    (3.1.4) With the game's motion vectors (weft.h, usePrior) one more seed: the game's vector of this texel, scaled to this
    level (and, for the forward direction, followed back to where the texel came from). Among the seeds about as good as the
    best one it is the one taken; where it explains the patch worse (a still HUD over the moving scene, which the game's
-   vectors do not know about), block matching keeps what the picture shows. */
+   vectors do not know about), block matching keeps what the picture shows.
+   (3.2.16) Without them, among the seeds about as good as the best one, the nearest to what that part of the picture does
+   (pass 5c, weft_region.comp), which until now was the shortest. */
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform sampler2D lumaPrev;
 layout(set = 0, binding = 1) uniform sampler2D lumaNew;
 layout(set = 0, binding = 2) uniform sampler2D seedFlow;
 layout(set = 0, binding = 3) uniform sampler2D prior;   /* (3.1.4) xy: where each texel of the newest frame was, in UV; z: there is one */
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outFlow;
+layout(set = 0, binding = 5, rgba16f) uniform readonly image2D regions;   /* (3.2.16) pass 5c: what each part of the picture does */
 layout(push_constant) uniform Push {
   ivec2 size;
   ivec2 seedSize;
   vec4 f;   /* x: search step in texels · y: search radius in steps · z: 0 no seeds, 1 and 3 seeds from the coarser level (2x2, 3x3), 2 from this one · w: smoothness */
-  vec4 g;   /* (3.1.4) x: 1 = the game's prior is on */
+  vec4 g;   /* (3.1.4) x: 1 = the game's prior is on · (3.2.16) y: 1 = `regions` is written */
 } pc;
 const int kSeeds = 12;
 
@@ -39,6 +42,8 @@ const vec2 kTaps[9] = vec2[9](vec2(-1.0, -1.0), vec2(0.0, -1.0), vec2(1.0, -1.0)
    whole difference of the means up to the knee keeps a flat object told apart from a flat ground of nearly its luminance
    (weft_test multi: 0.5 dB, where taking it all out lost 0.7) */
 const float kOffsetKnee = 0.01, kOffsetShare = 0.25;
+/* (3.2.16) a patch whose best seed costs this much or more is explained by none of them */
+const float kMatched = 0.06;
 float patchCost(sampler2D other, vec2 p, vec2 v, in float ref[9], float refMean, vec2 inv) {
   float taps[9];
   float mean = 0.0;
@@ -51,7 +56,29 @@ float patchCost(sampler2D other, vec2 p, vec2 v, in float ref[9], float refMean,
   return sum * (1.0 / 9.0) + min(apart, kOffsetKnee + kOffsetShare * (apart - kOffsetKnee));
 }
 
-vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[kSeeds], int seedCount, int priorAt) {
+/* (3.2.16) what the picture around this texel does (pass 5c, weft_region.comp), in this level's texels (xy forward, zw
+   backward): its grid of windows, read between its texels. Only the windows that say (most of them agrees on a motion)
+   count, each by its share of the four around the texel; `said` is how much of that share they are, forward and backward.
+   A window that does not say is not a window that stands still: mixed in as zero, halfway to a window that says 30 texels
+   the answer would be 15, which nothing in the picture does */
+vec4 around(vec2 p, out vec2 said) {
+  const ivec2 grid = ivec2(imageSize(regions).x);   /* the first half of the image: as many rows as columns */
+  const vec2 q = clamp(p / vec2(pc.size) * (vec2(grid) + 1.0) - 1.0, vec2(0.0), vec2(grid) - 1.0);
+  const ivec2 base = min(ivec2(q), grid - 2);
+  const vec2 part = q - vec2(base);
+  vec4 sum = vec4(0.0);
+  vec2 total = vec2(0.0);
+  for (int k = 0; k < 4; k++) {
+    const ivec2 at = base + ivec2(k & 1, k >> 1);
+    const float share = ((k & 1) == 1 ? part.x : 1.0 - part.x) * ((k >> 1) == 1 ? part.y : 1.0 - part.y);
+    const vec2 says = imageLoad(regions, at + ivec2(0, grid.y)).zw * share;
+    sum += imageLoad(regions, at) * says.xxyy, total += says;
+  }
+  said = total;
+  return sum / max(total.xxyy, vec4(1e-6)) * vec2(pc.size).xyxy;
+}
+
+vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[kSeeds], int seedCount, int priorAt, vec2 region, bool regionKnown) {
   float ref[9];
   float refMean = 0.0;
   for (int i = 0; i < 9; i++) ref[i] = textureLod(from, (p + kTaps[i] * kSpread) * inv, 0.0).r, refMean += ref[i];
@@ -71,8 +98,19 @@ vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[kSee
   }
   /* (2.7.15) A repeating pattern (a ribbed knit, a grille, stripes) matches itself one period away about as well as in
      place, so seeds that disagree by a whole period cost nearly the same and the noise picks one: the ribs jump by a rib,
-     or follow a hand that crosses them. Among the seeds that explain the patch about as well as the best, the smallest
-     motion is taken. Where the patch is not ambiguous (the hand itself) only the right seed is that cheap */
+     or follow a hand that crosses them. Where the patch is not ambiguous (the hand itself) only the right seed is that cheap.
+     (3.2.16) Until now the smallest motion among those seeds was taken, whatever made them cost the same. But two seeds
+     also cost the same along an edge, over a flat surface and over a dark one, and there the smallest motion is standing
+     still or what stands in front: with the camera turning, the street behind a walker took the walker's motion in patches,
+     and its windows came out torn all around him (MEASURED in weft_test edges: edges that are not in the true frame, per
+     thousand pixels around what moves in front, 3.56 with the rule and 2.57 without it; the ribs 47.7 dB with it, 36.2
+     without). The seed taken is now the nearest to what that part of the picture does as a whole (pass 5c, `around`):
+     the knit behind the hand, which hardly moves, and the street behind the walker, which does. As before, the smallest,
+     where pass 5c does not say (the coarsest level; a part of the picture with no motion most of it agrees on, where
+     following a wrong one drew more false edges than standing still: NINJA GAIDEN 2's blurred turns) and where no seed
+     explains the patch at all (kMatched: a thin fast thing no level found, better left as a soft double than in pieces).
+     And standing still wherever that explains the patch at least as well (below): a patch that is exactly flat in both
+     frames costs nothing with any seed, and still does not follow the picture around it */
   const float slack = kAmbiguity + kAmbiguityShare * bestRaw;
   if (priorAt >= 0 && raws[priorAt] <= bestRaw + slack) {
     /* (3.1.4) the game knows its motion: where the picture cannot tell (a pattern a period away, motion blur), its vector,
@@ -83,9 +121,19 @@ vec2 estimate(sampler2D from, sampler2D to, vec2 p, vec2 inv, in vec2 seeds[kSee
     for (int i = 0; i < seedCount; i++)
       if (i != priorAt && dot(seeds[i], seeds[i]) < 1e-6 && raws[i] <= raws[priorAt]) best = seeds[i], bestRaw = raws[i];
   } else {
-    float shortest = length(best);
+    const vec2 target = regionKnown && bestRaw < kMatched ? region : vec2(0.0);
+    /* «as good» is measured from the cheapest seed, once: with the limit following each seed taken (as it did until
+       3.2.16), a row of seeds each a little dearer than the one before walked all the way to the dearest */
+    const float limit = bestRaw + slack;
+    float nearest = length(best - target);
     for (int i = 0; i < seedCount; i++)
-      if (raws[i] <= bestRaw + slack && length(seeds[i]) < shortest - 0.5) shortest = length(seeds[i]), best = seeds[i], bestRaw = raws[i];
+      if (raws[i] <= limit && length(seeds[i] - target) < nearest - 0.5) nearest = length(seeds[i] - target), best = seeds[i], bestRaw = raws[i];
+    /* except standing still, when that explains the patch at least as well, as with the game's vectors above: a HUD's text
+       and its outline over the moving picture (MEASURED in weft_test motion, the HUD in a turn of 7 % of the width: 49.2 dB
+       with the smallest motion, 34.5 with the nearest to the picture around, 39.2 with this; over the five turns 43.7,
+       37.9 and 39.0) */
+    for (int i = 0; i < seedCount; i++)
+      if (dot(seeds[i], seeds[i]) < 1e-6 && raws[i] <= bestRaw) best = seeds[i], bestRaw = raws[i];
   }
   const float stepLen = pc.f.x;
   const int radius = int(pc.f.y);
@@ -169,7 +217,9 @@ void main() {
       count++;
     }
   }
-  const vec2 fw = estimate(lumaPrev, lumaNew, p, inv, forward, count, priorAt);
-  const vec2 bw = estimate(lumaNew, lumaPrev, p, inv, backward, count, priorAt);
+  vec2 said = vec2(0.0);
+  const vec4 region = pc.g.y > 0.5 ? around(p, said) : vec4(0.0);
+  const vec2 fw = estimate(lumaPrev, lumaNew, p, inv, forward, count, priorAt, region.xy, said.x > 0.5);
+  const vec2 bw = estimate(lumaNew, lumaPrev, p, inv, backward, count, priorAt, region.zw, said.y > 0.5);
   imageStore(outFlow, at, vec4(fw, bw));
 }

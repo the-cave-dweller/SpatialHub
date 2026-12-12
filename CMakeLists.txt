@@ -126,6 +126,7 @@ set(SP_FILES
   "weft_project.comp|weftProjectCompSpv"
   "weft_compose.comp|weftComposeCompSpv"
   "weft_scene.comp|weftSceneCompSpv"
+  "weft_region.comp|weftRegionCompSpv"
 )
 set(SP_GEN "")
 foreach(entry ${SP_FILES})

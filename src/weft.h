@@ -15,6 +15,8 @@
        4. weft_median   3x3 median of each level's flow
        5. weft_fill     where the two directions do not answer each other (what one frame hides), the flow of the answered
                         texels of the same surface, around it and on the level before
+       5c. weft_region  (3.2.16, after each level but the finest) what each part of the picture does as a whole, for the
+                        next level's pass 3 to settle what the picture alone cannot
      once per generated frame, for its moment t
        5b. weft_scene   (3.0.22, before the pair's first generated frame) one group over a coarse grid of the flow: are
                         the two real frames one scene? Across a cut
@@ -135,6 +137,52 @@
    the newest frame; it used to be read from the previous one's clamped edge, a streak): with the vectors, the strips at
    10 % are 35.3 dB against 34.4 read anywhere, and the mean 38.7 against 38.5; with the flow alone it changes little
    (0.1 dB less: there the flow itself is what is wrong).
+   (3.2.16) TORN OUTLINES WHEN THE CAMERA TURNS. Rodolfo: «un ruido horrible en los bordes de los personajes y las cosas»,
+   worst in Cyberpunk, since the work on moving pictures; the game's vectors helped a little. MEASURED, each earlier
+   version's shaders in today's code (weft_test edges: a night street turning behind a dark walker and a car, x6, 1920x1080
+   on the RTX 5080; edges that are in the generated frame and not in the true one, per thousand pixels of the band around
+   what moves in front, where a plain blend draws 2.81):
+       the prototype 2.49 · 2.7.15 (the ribs) 3.81 · 3.0.22 (NINJA GAIDEN 2) 3.56 · 3.1.4 with the game's vectors 3.00
+   So it came with 2.7.15, not with 3.0.22 or the vectors, and from one of its three changes: among the seeds that explain a
+   patch about as well as the best, pass 3 took the smallest motion (without that rule 2.57; without its filling from the
+   slower surface 3.39; its tent changes nothing here). That is right for a knit that hardly moves under a hand, and wrong
+   whenever the camera turns: what hardly moves on the screen is then the character in front, and the ground behind it,
+   wherever the picture alone cannot tell (along an edge, over a flat or a dark surface), took the character's motion or none
+   in patches. A recorded turn of NINJA GAIDEN 2 with heavy motion blur did not show it (there the smallest motion is a soft
+   blend that nobody sees, and every version measured about the same); a dark scene with sharp edges does.
+   Now pass 5c says, after each level, what each part of the picture does as a whole (a grid of 3 x 3 windows, each half
+   the picture, the motion most of the window agrees on), and pass 3 takes the seed nearest to that. The smallest as before
+   where the windows around a texel do not say (under 0.7 of a window agrees: a blurred turn about the character, where
+   following a wrong motion drew more false edges than standing still, 0.24 to 0.34 per thousand pixels on the recorded
+   turn) and where no seed explains the patch; and standing still wherever that explains the patch at least as well, for
+   the HUD. «As good as the best» is also measured from the cheapest seed once, not from each seed taken in turn.
+   MEASURED with it (RTX 5080; 3.2.14 first):
+     - weft_test edges, the street: false edges 3.56 to 3.01 at 1920x1080 (the blend 2.81) and 1.98 to 1.62 at 3840x2160
+       (the blend 1.43); the band's pixels off by more than 40, 3.91 to 3.46 %; the frame 26.68 to 27.19 dB;
+     - weft_test ribs: 47.7 to 46.7 dB at x2 (the blend 39.3; 0.05 % on the wrong rib, 0.04 before); the hand 17.7 to 17.9;
+     - the recorded turn of NINJA GAIDEN 2 (weft_test replay, frames 2686 to 2764): false edges 0.239 and 0.241, 28.72 to
+       28.87 dB; weft_test multi at 3840x2160 34.26 to 34.67 dB, with twice the motion 29.78 to 29.98; synth 33.57 to 34.01;
+     - what it costs, weft_test motion (a turn with motion blur and a still HUD): the flow alone 35.93 to 35.65 dB, with the
+       game's vectors 38.70 to 38.13, and THE STILL HUD LOSES: 43.7 to 39.0 dB over the five turns (49.2 to 39.2 at 7 % of
+       the width; 37.9 over the five without the standing-still exception). Its text and outlines sit on the moving
+       picture, and a patch that is half HUD and half picture is the same case as a patch that is half walker and half
+       street: the smallest motion is right for the first and wrong for the second, and the picture alone does not say
+       which one it is. weft_test motion fails under 38 dB;
+     - the analysis of a real frame at 3840x2160, 0.70 to 0.74 ms; the generated frames as before.
+   TRIED and left out: the same choice for pass 5's filling (the surface that moves like the picture around: the street
+   2.59, the ribs 44.1, the recorded turn 0.31); a plain average there (the ribs 42.4); the rule only where the two seeds
+   are a pattern's two places (a ridge of cost halfway between them: the ribs 36, since along the ribs they are not); patch
+   taps weighted by their likeness to the middle one (the ribs 49.6, but 4.1 % of the street's band off); standing still
+   with some slack, or wherever the texel itself did not change (the street back to 3.5).
+   NOT FIXED: a thin fast thing no level finds (a blade in mid swing) still comes out double or in pieces, and the halo of
+   blurred ground dragged along a character is little better. Two frames alone cannot say which of two surfaces a hidden
+   texel belongs to; a depth map can (the farther one). TRIED with a perfect one in weft_test edges (this class's `depth`,
+   the filling by depth alone, and in pass 3 the difference of depth between a texel and where a seed takes it added to
+   the cost): the band 19.7 to 20.7 dB, the car's outline clean, the windows behind the walker's arm still torn (that part
+   is pass 6's). But the viewer has no depth map of each real frame to give: one image (VkWeave::depth_, 518 x 518), made
+   6 times a second by the network and up to 170 ms old, scaled anew for each map, with the HUD on the screen's plane, and
+   none at all with 3D off. Only the game's own buffer comes once per game frame (capa/protocolo.h, and each field of
+   game_motion.h already carries its depthSeq, which nothing reads). That is a job of its own, not this one.
    The class owns no queue and submits nothing: it records into the caller's command buffer. The two real frames live in two
    images of the caller (`init` takes their views, sampled in GENERAL), written in turn; the generated ones come out in images
    of its own, in GENERAL, for the caller to copy. That is all a backend needs to share with it, on any system. */
@@ -240,6 +288,10 @@ public:
   int levels() const { return (int)sizes_.size(); }
   /* (3.0.22) pass 5b's verdict on the last generated frame's pair (RGBA16F, 1 x 1, in GENERAL; weft_scene.comp says what is in it) */
   VkImage sceneImage() const { return scene_.image; }
+  /* (3.2.16) pass 5c's answer for the last analysis, from the level before the one the flow stops at (RGBA16F, kRegions x
+     2 kRegions, in GENERAL; weft_region.comp says what is in it). Never written when the pyramid has no such level */
+  VkImage regionsImage() const { return regions_.image; }
+  static constexpr int kRegions = 3;
 
 private:
   struct Texture {
@@ -251,9 +303,9 @@ private:
     int32_t size[2];
     int32_t other[2];
     float f[4];
-    float g[4];   /* (3.1.4) pass 3: x the game's prior on */
+    float g[4];   /* pass 3: x the game's prior on (3.1.4) · y `regions` is written (3.2.16) */
   };
-  enum Pass { kLuma, kDown, kSearch, kMedian, kFill, kProject, kCompose, kScene, kPasses };
+  enum Pass { kLuma, kDown, kSearch, kMedian, kFill, kProject, kCompose, kScene, kRegion, kPasses };
 
   bool makeTexture(Texture &t, VkFormat format, int w, int h, VkImageUsageFlags extra, std::string *err);
   VkDescriptorSet makeSet(const std::vector<VkImageView> &sampled, const std::vector<VkImageView> &stored,
@@ -279,6 +331,7 @@ private:
   Texture offsets_, weights_;
   Texture scene_;   /* (3.0.22) 1 x 1: whether the two real frames are one scene (pass 5b, weft_scene) */
   Texture prior_;   /* (3.1.4) the game's motion vectors, kPriorW x kPriorH */
+  Texture regions_;   /* (3.2.16) kRegions x 2 kRegions: what each part of the picture does (pass 5c, weft_region) */
   bool priorOn_ = false;
   bool edgeSources_ = true;
   std::vector<Texture> outputs_, depthOutputs_;
@@ -291,7 +344,7 @@ private:
   VkPipeline pipelines_[kPasses] = {};
   /* the descriptor sets, by which of the two frames is the newest */
   VkDescriptorSet lumaSet_[2] = {}, guideLumaSet_[2] = {};
-  std::vector<VkDescriptorSet> downSet_[2], guideDownSet_[2], searchSet_[2], polishSet_[2], fillSet_[2], medianSet_;
+  std::vector<VkDescriptorSet> downSet_[2], guideDownSet_[2], searchSet_[2], polishSet_[2], fillSet_[2], medianSet_, regionSet_;
   VkDescriptorSet projectSet_[2] = {}, sceneSet_[2] = {};
   std::vector<VkDescriptorSet> composeSet_[2], depthComposeSet_[2];
 };

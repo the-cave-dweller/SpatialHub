@@ -1,0 +1,81 @@
+#version 450
+/* Weft, pass 5c (once per pyramid level but the finest, right after its flow; nine groups of 64): what each part of the
+   picture does as a whole, for the level after it.
+   (3.2.16) Block matching cannot tell some texels' motion from the picture alone: along an edge, over a flat or a dark
+   surface, over a repeating pattern, and where one frame hides what the other shows. What decides there has to come from
+   somewhere else, and the smallest motion, which decided until now, is wrong whenever the camera turns: then what stands
+   still on the screen is what is in front, and the ground behind it is what moves. This pass says what most of each part of
+   the picture does, which is what lies behind whatever crosses it: the knit under a hand, the street behind a walker.
+   Out: a grid of 3 x 3 windows, each half the picture wide and high (a quarter, a half and three quarters of the way
+   across); in the image's first half, xy the forward flow and zw the backward one, in fractions of the picture; in its
+   second half, xy the share of the window that agrees on each and zw whether that is enough to say (1 or 0: pc.f.x).
+   Each flow is the one most of its window agrees on: a mean that is weighted again, four times, by how near each texel is
+   to it, so that what crosses the window pulls the first mean and not the last. A window says only when most of it agrees
+   (0.7 of the weight within kNear): a hand or a car over a fifth of it still leaves it saying; one over a third does not,
+   and nor does a blurred turn about a character, whose flow is all over the place. At most 24 texels a side are read,
+   evenly spread, so every level costs the same; each level's answer is finer than the one before (the coarsest level's flow
+   alone is right to a third of its texel, which is a hundredth of the picture: MEASURED in weft_test edges).
+   One group of 64 per window, each invocation with every 64th of the window's texels (nine at most) and the sums added up
+   in shared memory:
+   one invocation alone going over a whole window five times took 0.45 ms a level on the RTX 5080, a card's single thread
+   being slow (MEASURED at 3840x2160: the analysis of a real frame 0.70 ms without this pass, 3.24 with it that way, 0.74
+   with it this way). */
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D flow;   /* this level's, filled */
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outRegions;
+layout(push_constant) uniform Push {
+  ivec2 size;       /* eight times the grid's (one group per window; the image is twice as high as the grid: its second half says how much of each window agrees) */
+  ivec2 flowSize;
+  vec4 f;           /* x: the share of a window that has to agree for its motion to count */
+} pc;
+
+const float kNear = 0.03;   /* of the window's longer side (a hundredth and a half of the picture's): flows this far from the window's count half */
+const int kSide = 24;       /* texels read on each side of a window, at most */
+const int kMine = (kSide * kSide + 63) / 64;
+shared vec4 sums[64];
+shared vec2 totals[64];
+
+void main() {
+  const ivec2 at = ivec2(gl_WorkGroupID.xy);
+  const ivec2 grid = pc.size / 8;
+  const uint me = gl_LocalInvocationIndex;
+  const vec2 centre = (vec2(at) + 1.0) / (vec2(grid) + 1.0);
+  const ivec2 from = clamp(ivec2(floor((centre - 0.25) * vec2(pc.flowSize))), ivec2(0), pc.flowSize - 1);
+  const ivec2 to = clamp(ivec2(ceil((centre + 0.25) * vec2(pc.flowSize))) - 1, from, pc.flowSize - 1);
+  const ivec2 span = to - from + 1;
+  const ivec2 count = min(span, ivec2(kSide));
+  const float near = max(1.0, kNear * float(max(span.x, span.y)));
+  /* this invocation's texels of the window: every 64th */
+  vec4 mine[kMine];
+  int have = 0;
+  for (int k = 0; k < kMine; k++) {
+    const int s = int(me) + 64 * k;
+    if (s >= count.x * count.y) break;
+    mine[have++] = texelFetch(flow, from + (ivec2(s % count.x, s / count.x) * span + span / 2) / count, 0);
+  }
+  vec4 most = vec4(0.0);
+  vec2 agreeing = vec2(0.0);
+  for (int round = 0; round < 5; round++) {
+    vec4 sum = vec4(0.0);
+    vec2 total = vec2(0.0);
+    for (int k = 0; k < have; k++) {
+      const vec4 d = mine[k] - most;
+      /* the first round is the plain mean */
+      const vec2 w = round == 0 ? vec2(1.0) : 1.0 / (1.0 + vec2(dot(d.xy, d.xy), dot(d.zw, d.zw)) / (near * near));
+      sum += mine[k] * w.xxyy, total += w;
+    }
+    sums[me] = sum, totals[me] = total;
+    barrier();
+    for (uint half_ = 32u; half_ > 0u; half_ >>= 1) {
+      if (me < half_) sums[me] += sums[me + half_], totals[me] += totals[me + half_];
+      barrier();
+    }
+    most = sums[0] / max(totals[0].xxyy, vec4(1e-6));
+    agreeing = totals[0] / float(count.x * count.y);
+    barrier();   /* every invocation has read the sums before the next round writes them */
+  }
+  if (me != 0u) return;
+  const vec2 known = step(vec2(pc.f.x), agreeing);
+  imageStore(outRegions, at, most / vec2(pc.flowSize).xyxy);
+  imageStore(outRegions, at + ivec2(0, grid.y), vec4(agreeing, known));
+}
