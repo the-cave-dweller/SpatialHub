@@ -1,0 +1,182 @@
+#pragma once
+/* direct_frames.h — (3.2.34) the viewer's side of capa/direct_share.h: the frames of a game drawn on another card than the
+   monitor's, taken straight from the game (capa/direct_present.h) instead of from its window.
+
+   The viewer asks (`beat(true, …)` on every turn while it shows that game) and the layer inside the game then gives the game
+   images of its own and has the game's card copy each presented frame into the shared region. `latest` gives the newest whole
+   one, still inside the region: the caller uploads it from there (one copy, into its own staging memory) and then calls `done`,
+   which says whether the card started on that slot meanwhile. When the viewer stops asking, or is gone, the layer puts the game
+   back on its window within two seconds.
+
+   No Vulkan here. tools/test_direct_frames.cpp walks it against a writer of its own; tools/direct_probe.cpp is a reader for the
+   bench (frames a second, age, torn ones, a picture of one). */
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include <cstdint>
+#include <cstdlib>
+#include <string>
+
+#include "../capa/direct_share.h"
+
+namespace directframes {
+
+inline uint64_t nowNs() {
+  timespec ts{};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+}
+
+/* the region of the game with that process: SPATIALHUB_DIRECT_SHM changes it (testing), as in the layer */
+inline std::string regionName(long pid) {
+  const char *e = std::getenv("SPATIALHUB_DIRECT_SHM");
+  if (e && *e) return e;
+  return "/spatialhub-direct-" + std::to_string(pid);
+}
+
+class Reader {
+ public:
+  Reader() = default;
+  Reader(const Reader &) = delete;
+  Reader &operator=(const Reader &) = delete;
+  ~Reader() { close(); }
+
+  /* The region of the game `pid`, opened if it is there (looked for at most twice a second, and again if the game made a new
+     one under the same name). False while the game has none: it was not armed, or it has no device yet */
+  bool open(long pid) {
+    const uint64_t now = nowNs();
+    if (pid != pid_) close(), pid_ = pid, looked_ = 0;
+    if (pid_ <= 0) return false;
+    if (h_ && now - looked_ >= 1000000000ull) {   /* still the same file? */
+      looked_ = now;
+      struct stat a {}, b {};
+      const std::string path = "/dev/shm" + regionName(pid_);
+      if (fstat(fd_, &a) != 0 || stat(path.c_str(), &b) != 0 || a.st_ino != b.st_ino) unmap(), looked_ = 0;   /* and the new one, now */
+    }
+    if (h_) return true;
+    if (looked_ && now - looked_ < 500000000ull) return false;
+    looked_ = now;
+    const int fd = shm_open(regionName(pid_).c_str(), O_RDWR, 0);
+    if (fd < 0) return false;
+    struct stat sb {};
+    void *m = fstat(fd, &sb) == 0 && sb.st_size >= (off_t)SH_DIRECT_HEADER ? mmap(nullptr, SH_DIRECT_HEADER, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    if (m == MAP_FAILED) {
+      ::close(fd);
+      return false;
+    }
+    const ShDirectHeader *h = (const ShDirectHeader *)m;
+    const char *named = std::getenv("SPATIALHUB_DIRECT_SHM");
+    if (__atomic_load_n(&h->magic, __ATOMIC_ACQUIRE) != SH_DIRECT_MAGIC || h->version != SH_DIRECT_VERSION || (!(named && *named) && h->pid != (int32_t)pid_)) {
+      munmap(m, SH_DIRECT_HEADER);
+      ::close(fd);
+      return false;
+    }
+    fd_ = fd, h_ = (ShDirectHeader *)m;
+    last_ = 0, generation_ = 0;
+    return true;
+  }
+
+  /* stops asking and lets go of the region */
+  void close() {
+    unmap();
+    pid_ = -1;
+  }
+  bool isOpen() const { return h_ != nullptr; }
+
+  /* On every turn of the viewer. `wants`: it shows this game and takes its frames from here */
+  void beat(bool wants, double refreshHz) {
+    if (!h_) return;
+    const uint32_t mhz = refreshHz > 0.0 ? (uint32_t)(refreshHz * 1000.0 + 0.5) : 0u;
+    if (h_->readerRefreshMhz != mhz) h_->readerRefreshMhz = mhz;
+    __atomic_store_n(&h_->readerBeat, nowNs(), __ATOMIC_RELAXED);
+    if (__atomic_load_n(&h_->readerWants, __ATOMIC_RELAXED) != (wants ? 1u : 0u)) __atomic_store_n(&h_->readerWants, wants ? 1u : 0u, __ATOMIC_RELEASE);
+  }
+
+  /* the layer's side */
+  bool on() const { return h_ && __atomic_load_n(&h_->state, __ATOMIC_ACQUIRE) == SH_DIRECT_ON; }
+  uint32_t reason() const { return h_ ? h_->reason : SH_DIRECT_WHY_NONE; }
+  uint32_t surface() const { return h_ ? h_->surface : SH_DIRECT_SURFACE_OTHER; }
+  uint32_t width() const { return h_ ? h_->width : 0; }
+  uint32_t height() const { return h_ ? h_->height : 0; }
+  int presentMode() const { return h_ && h_->presentMode ? (int)h_->presentMode - 1 : -1; }
+  uint64_t presents() const { return h_ ? h_->presents : 0; }
+  uint64_t waits() const { return h_ ? h_->waits : 0; }
+  uint64_t switches() const { return h_ ? h_->switches : 0; }
+  uint64_t layerBeat() const { return h_ ? __atomic_load_n(&h_->layerBeat, __ATOMIC_RELAXED) : 0; }
+  /* the game presented something lately (whichever way) */
+  bool gameAlive(uint64_t now) const {
+    const uint64_t b = layerBeat();
+    return b != 0 && b <= now && now - b < SH_DIRECT_STALE_NS;
+  }
+
+  /* The newest whole frame, if there is one newer than the last one `done` accepted. Its pixels are inside the region */
+  bool latest(ShDirectFrame *f) {
+    if (!h_ || !on()) return false;
+    const uint64_t g = h_->generation;
+    if (g != generation_ || !slots_) {
+      if (slots_) munmap(slots_, slotsBytes_);
+      slots_ = nullptr, slotsBytes_ = 0;
+      const uint64_t total = h_->total, slotSize = h_->slotSize;
+      struct stat sb {};
+      if (slotSize == 0 || total < SH_DIRECT_HEADER + SH_DIRECT_SLOTS * slotSize || fstat(fd_, &sb) != 0 || (uint64_t)sb.st_size < total) return false;
+      void *m = mmap(nullptr, total - SH_DIRECT_HEADER, PROT_READ, MAP_SHARED, fd_, SH_DIRECT_HEADER);
+      if (m == MAP_FAILED) return false;
+      slots_ = (uint8_t *)m, slotsBytes_ = total - SH_DIRECT_HEADER, slotSize_ = slotSize, generation_ = g;
+      if (h_->generation != g) return false;   /* laid out again meanwhile: the next turn */
+    }
+    return shDirectLatest(h_, slots_, slotsBytes_, last_, f) != 0;
+  }
+
+  /* After uploading that frame's pixels. False: the card started on its slot meanwhile and the copy may be torn (counted;
+     the next turn brings a newer one) */
+  bool done(const ShDirectFrame &f) {
+    if (!h_ || !slots_ || h_->generation != generation_ || !shDirectStill(slots_, slotSize_, &f)) {
+      torn_++;
+      return false;
+    }
+    if (last_ && f.seq > last_ + 1) skipped_ += f.seq - last_ - 1;
+    last_ = f.seq;
+    taken_++;
+    return true;
+  }
+
+  uint64_t taken() const { return taken_; }
+  uint64_t torn() const { return torn_; }
+  uint64_t skipped() const { return skipped_; }   /* frames the game presented between two taken ones */
+
+ private:
+  void unmap() {
+    if (h_) {
+      __atomic_store_n(&h_->readerWants, 0u, __ATOMIC_RELEASE);
+      munmap(h_, SH_DIRECT_HEADER);
+    }
+    if (slots_) munmap(slots_, slotsBytes_);
+    if (fd_ >= 0) ::close(fd_);
+    h_ = nullptr, slots_ = nullptr, slotsBytes_ = 0, slotSize_ = 0, fd_ = -1, generation_ = 0, last_ = 0;
+  }
+
+  long pid_ = -1;
+  int fd_ = -1;
+  ShDirectHeader *h_ = nullptr;
+  uint8_t *slots_ = nullptr;
+  uint64_t slotsBytes_ = 0, slotSize_ = 0, generation_ = 0, last_ = 0, looked_ = 0;
+  uint64_t taken_ = 0, torn_ = 0, skipped_ = 0;
+};
+
+inline const char *reasonText(uint32_t why) {
+  switch (why) {
+    case SH_DIRECT_WHY_NO_READER: return "no viewer asks for the frames";
+    case SH_DIRECT_WHY_FORMAT: return "the game's swapchain is not 8 bits per channel in sRGB";
+    case SH_DIRECT_WHY_DEVICE: return "the game's device cannot";
+    case SH_DIRECT_WHY_SHAPE: return "layers, protected or shared presentation";
+    default: return "";
+  }
+}
+inline const char *surfaceText(uint32_t kind) {
+  return kind == SH_DIRECT_SURFACE_X11 ? "X11 (Xwayland)" : kind == SH_DIRECT_SURFACE_WAYLAND ? "Wayland" : "other";
+}
+
+}  // namespace directframes

@@ -37,6 +37,8 @@
 #include "integraciones.h"
 #include "close_and_apply.h"   /* (3.0.4) «Cerrar y aplicar» */
 #include "fg_next_launch_state.h"   /* (3.2.18) a generator chosen with the game open */
+#include "direct_arm.h"             /* (3.2.34) when a game's frames go straight to the viewer */
+#include "compositor_card.h"
 #include "stores.h"   /* (1.98) `spatialhub stores` */
 #include "accounts.h"
 #include "fg_memory.h"
@@ -3162,6 +3164,33 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
           break;
         }
   }
+  /* (3.2.34) A game drawn on another card than the one the desktop is composited on: its frames straight to the viewer
+     (direct_arm.h, capa/direct_present.h) instead of through its window, which between cards is copied pixel by pixel. The
+     layer is told the desktop's card and stands aside if the game opens that one after all */
+  bool directFramesArmed = false;
+  {
+    directarm::In da;
+    da.userSaid = std::getenv("SPATIALHUB_DIRECT_FRAMES");
+    da.insideGamescope = gs;
+    da.generatesInGame = launchdecision::generatesInGame(in);
+    da.cards = integ::tarjetasParaJuego().size();
+    if (!da.userSaid && !gs && da.cards >= 2) {
+      da.desktopCard = compositorcard::compositorCardPci();
+      da.gameCard = !integ::renderCard(settings).empty() ? integ::renderCard(settings) : integ::pciJuego();
+    }
+    const directarm::Decision dd = directarm::decide(da);
+    directFramesArmed = dd.arm;
+    if (!da.userSaid) {
+      if (dd.arm) ::setenv("SPATIALHUB_DIRECT_FRAMES", "1", 1), ::setenv("SPATIALHUB_DIRECT_DESKTOP_PCI", da.desktopCard.c_str(), 1);
+      else ::unsetenv("SPATIALHUB_DIRECT_DESKTOP_PCI");
+    }
+    if (dd.arm && !da.userSaid)
+      std::fprintf(stderr, "[launch] Game %s: drawn on %s and the desktop composited on %s: %s\n", appid.c_str(),
+                   da.gameCard.empty() ? "a card its settings do not name" : da.gameCard.c_str(), da.desktopCard.c_str(), directarm::text(dd.why));
+    else if (*directarm::text(dd.why) && (da.userSaid || da.cards >= 2) && dd.why != directarm::Why::InsideGamescope)
+      std::fprintf(stderr, "[launch] Game %s: direct frames %s: %s%s%s\n", appid.c_str(), dd.arm ? "armed" : "not armed", directarm::text(dd.why),
+                   dd.why == directarm::Why::SameCard ? " · " : "", dd.why == directarm::Why::SameCard ? da.desktopCard.c_str() : "");
+  }
   /* (v1.57) to a 4:3 monitor: the shape that is due inside gamescope (aspect.h), before the game starts, so that it already sees it.
      And, on any, the monitor's resolution if the line says none (integ::isNative) */
   if (gs) {
@@ -3187,7 +3216,15 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
      inside the game, their config is written for the layer (efectos::textoCapa) and the layer goes in with it; in the viewer,
      a config of ours left by an earlier line is taken out, with the enable variable that came only with it */
   if (!appid.empty()) {
-    const launchdecision::EffectsDecision fx = integ::effectsOf(settings);
+    launchdecision::EffectsDecision fx = integ::effectsOf(settings);
+    /* (3.2.34) with the game's frames going straight to the viewer, a layer under ours never sees a present: the effects chosen
+       inside the game run in the viewer, which is where the frame goes */
+    const bool fxMoved = directFramesArmed && fx.layer != launchdecision::EffectsLayer::None;
+    if (fxMoved) {
+      std::fprintf(stderr, "[spatialhub] Game %s: its effects were chosen inside it (%s), but its frames go straight to the viewer: they run in the viewer\n",
+                   appid.c_str(), launchdecision::name(fx.layer));
+      fx.layer = launchdecision::EffectsLayer::None, fx.addEnable = false;
+    }
     for (const launchdecision::EffectsLayer layer : {launchdecision::EffectsLayer::VkDaedalus, launchdecision::EffectsLayer::VkBasalt}) {
       const char *config = std::getenv(launchdecision::configVariable(layer));
       if (layer == fx.layer || !config || !launchdecision::isEffectsLayerConfig(config)) continue;
@@ -3211,7 +3248,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
         std::fprintf(stderr, "[spatialhub] Game %s: the effects config for %s could not be written, so they run in the viewer: %s\n", appid.c_str(),
                      launchdecision::name(fx.layer), err.c_str());
       }
-    } else if (setting("efectos_juego") == "1") {
+    } else if (setting("efectos_juego") == "1" && !fxMoved) {
       std::fprintf(stderr, "[spatialhub] Game %s: its effects were chosen inside it, but neither vkDaedalus nor vkBasalt is installed: they run in the viewer\n",
                    appid.c_str());
     }

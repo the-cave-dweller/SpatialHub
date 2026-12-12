@@ -1,0 +1,314 @@
+/* test_direct_frames.cpp — (3.2.34) the direct frames' protocol (capa/direct_share.h), the viewer's reader (src/direct_frames.h)
+   against a writer of its own that does what the game's card does, and when the launcher arms it (src/direct_arm.h). No Vulkan,
+   no game: tools/test_direct_frames.sh builds and runs it; tools/test_direct_present.sh is the one with a card and a window. */
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+#include "../src/direct_arm.h"
+#include "../src/direct_frames.h"
+
+static int g_failed = 0, g_checks = 0;
+#define CHECK(x)                                                              \
+  do {                                                                        \
+    g_checks++;                                                               \
+    if (!(x)) g_failed++, std::printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #x); \
+  } while (0)
+
+namespace {
+
+/* the four writes of direct_share.h, as the card does them; `upTo` stops after that step (1..4) to leave a frame half written */
+void writeFrame(ShDirectHeader *h, uint8_t *slots, uint64_t seq, uint32_t w, uint32_t hgt, uint32_t format, uint8_t fill, int upTo = 4) {
+  uint8_t *s = slots + shDirectSlotOf(seq) * h->slotSize;
+  ShDirectSlot head{};
+  head.seqBefore = seq, head.presentNs = 1000 + seq, head.width = w, head.height = hgt, head.stride = w * 4, head.format = format;
+  head.generation = h->generation;
+  std::memcpy(s, &head, sizeof head);
+  if (upTo < 2) return;
+  std::memset(s + SH_DIRECT_DATA, fill, (size_t)w * hgt * 4);
+  if (upTo < 3) return;
+  std::memcpy(s + h->slotSize - 8, &seq, 8);
+  if (upTo < 4) return;
+  __atomic_store_n(&h->lastSeq, seq, __ATOMIC_RELEASE);
+}
+
+void sizes() {
+  const uint64_t s4k = shDirectSlotSize(3840, 2160, 4096);
+  CHECK(s4k % 4096 == 0);
+  CHECK(s4k >= SH_DIRECT_DATA + 3840ull * 2160 * 4 + 8);
+  CHECK(s4k < SH_DIRECT_DATA + 3840ull * 2160 * 4 + 8 + 4096);
+  CHECK(shDirectSlotSize(64, 64, 65536) % 65536 == 0);   /* a card that wants a bigger alignment */
+  CHECK(shDirectSlotSize(64, 64, 0) % 4096 == 0);
+  CHECK(shDirectTotal(s4k, 4096) == SH_DIRECT_HEADER + 3 * s4k);
+  CHECK(shDirectSlotOffset(s4k, 0) == SH_DIRECT_HEADER && shDirectSlotOffset(s4k, 2) == SH_DIRECT_HEADER + 2 * s4k);
+  CHECK(shDirectSlotOf(1) == 1 && shDirectSlotOf(3) == 0 && shDirectSlotOf(4) == 1);
+  /* what the card writes with vkCmdUpdateBuffer and vkCmdCopyImageToBuffer must start on a multiple of four */
+  CHECK(sizeof(ShDirectSlot) % 4 == 0 && sizeof(ShDirectSlot) <= SH_DIRECT_DATA);
+  CHECK(offsetof(ShDirectHeader, lastSeq) % 4 == 0);
+  CHECK(sizeof(ShDirectHeader) <= SH_DIRECT_HEADER);
+}
+
+void readerOn() {
+  ShDirectHeader h{};
+  const uint64_t now = 100ull * 1000000000ull;
+  CHECK(!shDirectReaderOn(&h, now));               /* nobody ever */
+  h.readerWants = 1, h.readerBeat = now - 500000000ull;
+  CHECK(shDirectReaderOn(&h, now));
+  h.readerBeat = now + 3000000ull;                 /* written after the layer looked at the clock */
+  CHECK(shDirectReaderOn(&h, now));
+  h.readerBeat = now - SH_DIRECT_STALE_NS - 1;     /* the viewer died */
+  CHECK(!shDirectReaderOn(&h, now));
+  h.readerBeat = now + 60ull * 1000000000ull;      /* another clock, a stale file */
+  CHECK(!shDirectReaderOn(&h, now));
+  h.readerBeat = now, h.readerWants = 0;           /* alive, and not asking (handed the screen over) */
+  CHECK(!shDirectReaderOn(&h, now));
+}
+
+void protocol() {
+  const uint32_t w = 320, hgt = 200;
+  ShDirectHeader h{};
+  h.magic = SH_DIRECT_MAGIC, h.version = SH_DIRECT_VERSION, h.slots = SH_DIRECT_SLOTS;
+  h.generation = 1, h.slotSize = shDirectSlotSize(w, hgt, 4096), h.total = shDirectTotal(h.slotSize, 4096);
+  std::vector<uint8_t> slots(SH_DIRECT_SLOTS * h.slotSize, 0);
+  ShDirectFrame f{};
+  CHECK(!shDirectLatest(&h, slots.data(), slots.size(), 0, &f));   /* nothing yet */
+  writeFrame(&h, slots.data(), 1, w, hgt, SH_DIRECT_BGRA8, 0x11);
+  CHECK(shDirectLatest(&h, slots.data(), slots.size(), 0, &f));
+  CHECK(f.seq == 1 && f.width == w && f.height == hgt && f.stride == w * 4 && f.format == SH_DIRECT_BGRA8 && f.presentNs == 1001);
+  CHECK(f.pixels[0] == 0x11 && f.pixels[(size_t)w * hgt * 4 - 1] == 0x11);
+  CHECK(shDirectStill(slots.data(), h.slotSize, &f));
+  CHECK(!shDirectLatest(&h, slots.data(), slots.size(), 1, &f));   /* not newer than the one taken */
+  /* the next frame, step by step: until the card has written lastSeq the reader still has frame 1, whole */
+  for (int step = 1; step <= 3; step++) {
+    writeFrame(&h, slots.data(), 2, w, hgt, SH_DIRECT_RGBA8, 0x22, step);
+    CHECK(!shDirectLatest(&h, slots.data(), slots.size(), 1, &f));
+    CHECK(shDirectLatest(&h, slots.data(), slots.size(), 0, &f) && f.seq == 1 && f.pixels[0] == 0x11);
+  }
+  writeFrame(&h, slots.data(), 2, w, hgt, SH_DIRECT_RGBA8, 0x22);
+  CHECK(shDirectLatest(&h, slots.data(), slots.size(), 1, &f) && f.seq == 2 && f.format == SH_DIRECT_RGBA8 && f.pixels[5] == 0x22);
+  /* the card starts on the slot the reader is copying (frame 5 goes where 2 is): the copy is thrown away */
+  ShDirectFrame taken = f;
+  writeFrame(&h, slots.data(), 3, w, hgt, SH_DIRECT_BGRA8, 0x33);
+  writeFrame(&h, slots.data(), 4, w, hgt, SH_DIRECT_BGRA8, 0x44);
+  CHECK(shDirectStill(slots.data(), h.slotSize, &taken));
+  writeFrame(&h, slots.data(), 5, w, hgt, SH_DIRECT_BGRA8, 0x55, 1);
+  CHECK(!shDirectStill(slots.data(), h.slotSize, &taken));
+  /* and with lastSeq still at 4, the newest whole one is 4 */
+  CHECK(shDirectLatest(&h, slots.data(), slots.size(), 2, &f) && f.seq == 4 && f.pixels[0] == 0x44);
+  writeFrame(&h, slots.data(), 5, w, hgt, SH_DIRECT_BGRA8, 0x55);
+  /* a slot whose closing seq is another frame's, or of another layout, is not a frame */
+  uint8_t *s5 = slots.data() + shDirectSlotOf(5) * h.slotSize;
+  const uint64_t other = 2;
+  std::memcpy(s5 + h.slotSize - 8, &other, 8);
+  CHECK(!shDirectLatest(&h, slots.data(), slots.size(), 4, &f));
+  const uint64_t five = 5;
+  std::memcpy(s5 + h.slotSize - 8, &five, 8);
+  CHECK(shDirectLatest(&h, slots.data(), slots.size(), 4, &f));
+  h.generation = 2;
+  CHECK(!shDirectLatest(&h, slots.data(), slots.size(), 4, &f));
+  h.generation = 1;
+  /* a head that does not fit its slot, or a format nobody knows */
+  ShDirectSlot head;
+  std::memcpy(&head, s5, sizeof head);
+  ShDirectSlot bad = head;
+  bad.height = 100000;
+  std::memcpy(s5, &bad, sizeof bad);
+  CHECK(!shDirectLatest(&h, slots.data(), slots.size(), 4, &f));
+  bad = head, bad.stride = w * 4 - 4;
+  std::memcpy(s5, &bad, sizeof bad);
+  CHECK(!shDirectLatest(&h, slots.data(), slots.size(), 4, &f));
+  bad = head, bad.format = 77;
+  std::memcpy(s5, &bad, sizeof bad);
+  CHECK(!shDirectLatest(&h, slots.data(), slots.size(), 4, &f));
+  std::memcpy(s5, &head, sizeof head);
+  CHECK(shDirectLatest(&h, slots.data(), slots.size(), 4, &f));
+  /* a reader that mapped the slots before the layout grew does not read past what it has */
+  CHECK(!shDirectLatest(&h, slots.data(), h.slotSize, 4, &f));   /* frame 5 is in slot 2, and only slot 0 is mapped */
+}
+
+/* the layer's part of the region, by hand: header, then a layout for w x h */
+struct Writer {
+  std::string name;
+  int fd = -1;
+  ShDirectHeader *h = nullptr;
+  uint8_t *base = nullptr;
+  uint64_t mapped = 0;
+  bool create(const std::string &n) {
+    name = n;
+    shm_unlink(name.c_str());
+    fd = shm_open(name.c_str(), O_CREAT | O_RDWR, 0600);
+    if (fd < 0 || ftruncate(fd, SH_DIRECT_HEADER) != 0) return false;
+    return map(SH_DIRECT_HEADER);
+  }
+  bool map(uint64_t bytes) {
+    if (base) munmap(base, mapped);
+    void *m = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (m == MAP_FAILED) return false;
+    base = (uint8_t *)m, mapped = bytes, h = (ShDirectHeader *)m;
+    return true;
+  }
+  void announce() {
+    std::memset(h, 0, SH_DIRECT_HEADER);
+    h->version = SH_DIRECT_VERSION, h->pid = (int32_t)getpid(), h->slots = SH_DIRECT_SLOTS;
+    h->state = SH_DIRECT_PASS, h->reason = SH_DIRECT_WHY_NO_READER;
+    __atomic_store_n(&h->magic, SH_DIRECT_MAGIC, __ATOMIC_RELEASE);
+  }
+  bool layout(uint32_t w, uint32_t hgt) {
+    const uint64_t slot = shDirectSlotSize(w, hgt, 4096), total = shDirectTotal(slot, 4096);
+    __atomic_store_n(&h->lastSeq, 0, __ATOMIC_RELEASE);
+    h->slotSize = 0;
+    if (ftruncate(fd, (off_t)total) != 0 || !map(total)) return false;
+    h->generation++, h->total = total, h->slotSize = slot;
+    h->width = w, h->height = hgt;
+    return true;
+  }
+  void close() {
+    if (base) munmap(base, mapped);
+    if (fd >= 0) ::close(fd);
+    shm_unlink(name.c_str());
+    base = nullptr, h = nullptr, fd = -1;
+  }
+};
+
+void reader() {
+  const std::string name = "/spatialhub-direct-test-" + std::to_string((long)getpid());
+  setenv("SPATIALHUB_DIRECT_SHM", name.c_str(), 1);
+  directframes::Reader rd;
+  CHECK(!rd.open(4242));   /* the game has no region: not armed */
+  Writer wr;
+  CHECK(wr.create(name));
+  usleep(520000);          /* the reader looks again twice a second */
+  CHECK(!rd.open(4242));   /* a region the layer has not finished announcing */
+  wr.announce();
+  usleep(520000);
+  CHECK(rd.open(4242));
+  CHECK(rd.isOpen() && !rd.on() && rd.reason() == SH_DIRECT_WHY_NO_READER);
+  /* the viewer asks */
+  rd.beat(true, 164.98);
+  CHECK(wr.h->readerWants == 1 && wr.h->readerRefreshMhz == 164980 && shDirectReaderOn(wr.h, directframes::nowNs()));
+  ShDirectFrame f{};
+  CHECK(!rd.latest(&f));   /* still on its window */
+  /* the game makes its swapchain again: the layer lays the slots out and says so */
+  CHECK(wr.layout(640, 360));
+  wr.h->reason = SH_DIRECT_WHY_NONE, wr.h->surface = SH_DIRECT_SURFACE_X11, wr.h->presentMode = 3;
+  __atomic_store_n(&wr.h->state, SH_DIRECT_ON, __ATOMIC_RELEASE);
+  CHECK(rd.on() && rd.surface() == SH_DIRECT_SURFACE_X11 && rd.presentMode() == 2 && rd.width() == 640 && rd.height() == 360);
+  CHECK(!rd.latest(&f));   /* no frame yet */
+  uint8_t *slots = wr.base + SH_DIRECT_HEADER;
+  writeFrame(wr.h, slots, 1, 640, 360, SH_DIRECT_BGRA8, 0x61);
+  CHECK(rd.latest(&f) && f.seq == 1 && f.width == 640 && f.pixels[0] == 0x61 && f.pixels[640 * 360 * 4 - 1] == 0x61);
+  CHECK(rd.done(f) && rd.taken() == 1 && rd.torn() == 0);
+  CHECK(!rd.latest(&f));   /* the same one is not given twice */
+  /* three frames while the viewer was busy: it gets the newest, and knows two went by */
+  for (uint64_t s = 2; s <= 4; s++) writeFrame(wr.h, slots, s, 640, 360, SH_DIRECT_BGRA8, (uint8_t)(0x60 + s));
+  CHECK(rd.latest(&f) && f.seq == 4 && f.pixels[0] == 0x64);
+  CHECK(rd.done(f) && rd.taken() == 2 && rd.skipped() == 2);
+  /* the card starts on the slot while the viewer copies it: counted, and not taken as shown */
+  writeFrame(wr.h, slots, 5, 640, 360, SH_DIRECT_BGRA8, 0x65);
+  CHECK(rd.latest(&f) && f.seq == 5);
+  writeFrame(wr.h, slots, 6, 640, 360, SH_DIRECT_BGRA8, 0x66);
+  writeFrame(wr.h, slots, 7, 640, 360, SH_DIRECT_BGRA8, 0x67);
+  writeFrame(wr.h, slots, 8, 640, 360, SH_DIRECT_BGRA8, 0x68, 1);
+  CHECK(!rd.done(f) && rd.torn() == 1 && rd.taken() == 2);
+  CHECK(rd.latest(&f) && f.seq == 7 && rd.done(f));   /* and the next turn brings a newer whole one */
+  /* the game changes its resolution: another layout, which the reader maps again */
+  CHECK(wr.layout(1920, 1080));
+  CHECK(!rd.latest(&f));
+  slots = wr.base + SH_DIRECT_HEADER;
+  writeFrame(wr.h, slots, 9, 1920, 1080, SH_DIRECT_RGBA8, 0x79);
+  CHECK(rd.latest(&f) && f.seq == 9 && f.width == 1920 && f.height == 1080 && f.format == SH_DIRECT_RGBA8);
+  CHECK(f.pixels[(size_t)1920 * 1080 * 4 - 1] == 0x79 && rd.done(f));
+  /* back on its window: no frames from here, whatever the slots still hold */
+  __atomic_store_n(&wr.h->state, SH_DIRECT_PASS, __ATOMIC_RELEASE);
+  writeFrame(wr.h, slots, 10, 1920, 1080, SH_DIRECT_RGBA8, 0x7a);
+  CHECK(!rd.on() && !rd.latest(&f));
+  /* the viewer hands the screen over: it stops asking, and the layer sees it at once */
+  rd.beat(false, 164.98);
+  CHECK(wr.h->readerWants == 0 && !shDirectReaderOn(wr.h, directframes::nowNs()));
+  rd.beat(true, 0.0);
+  CHECK(wr.h->readerWants == 1 && wr.h->readerRefreshMhz == 0);
+  /* the game liveness the viewer can ask about */
+  CHECK(!rd.gameAlive(directframes::nowNs()));
+  wr.h->layerBeat = directframes::nowNs();
+  CHECK(rd.gameAlive(directframes::nowNs()));
+  /* the game closes and another starts under the same name: the reader lets go of the old region and takes the new one */
+  ShDirectHeader *const old = wr.h;
+  (void)old;
+  wr.close();
+  Writer wr2;
+  CHECK(wr2.create(name));
+  wr2.announce();
+  usleep(1100000);
+  CHECK(rd.open(4242));
+  rd.beat(true, 60.0);
+  CHECK(wr2.h->readerWants == 1 && wr2.h->readerRefreshMhz == 60000);
+  CHECK(rd.taken() == 4);   /* the counts are the reader's, not the region's */
+  /* closing stops asking */
+  rd.close();
+  CHECK(wr2.h->readerWants == 0 && !rd.isOpen());
+  /* another process's region under the game's own name is not taken for the game's */
+  unsetenv("SPATIALHUB_DIRECT_SHM");
+  Writer wr3;
+  const std::string mine = directframes::regionName(4242);
+  CHECK(mine == "/spatialhub-direct-4242");
+  CHECK(wr3.create(mine));
+  wr3.announce();   /* its header says this test's pid, not 4242 */
+  directframes::Reader rd2;
+  CHECK(!rd2.open(4242));
+  wr3.h->pid = 4242;
+  usleep(520000);
+  CHECK(rd2.open(4242));
+  rd2.close();
+  wr3.close();
+  wr2.close();
+}
+
+void arm() {
+  using directarm::decide;
+  using directarm::In;
+  using directarm::Why;
+  In in;
+  in.cards = 2, in.desktopCard = "0000:03:00.0", in.gameCard = "0000:01:00.0";
+  CHECK(decide(in).arm && decide(in).why == Why::Arm);   /* Rodolfo's computer on 12 Dec 2026 */
+  In same = in;
+  same.gameCard = "0000:03:00.0";
+  CHECK(!decide(same).arm && decide(same).why == Why::SameCard);
+  In unknown = in;
+  unknown.gameCard.clear();   /* the layer sees which card the game opens, and stands aside on the desktop's */
+  CHECK(decide(unknown).arm);
+  In one = in;
+  one.cards = 1;
+  CHECK(!decide(one).arm && decide(one).why == Why::OneCard);
+  In gs = in;
+  gs.insideGamescope = true;
+  CHECK(!decide(gs).arm && decide(gs).why == Why::InsideGamescope);
+  In gen = in;
+  gen.generatesInGame = true;
+  CHECK(!decide(gen).arm && decide(gen).why == Why::GeneratorInGame);
+  In noDesktop = in;
+  noDesktop.desktopCard.clear();
+  CHECK(!decide(noDesktop).arm && decide(noDesktop).why == Why::NoDesktopCard);
+  /* the game's line rules, either way */
+  In off = in;
+  off.userSaid = "0";
+  CHECK(!decide(off).arm && decide(off).why == Why::UserSaid);
+  In on = gs;
+  on.userSaid = "1";
+  CHECK(decide(on).arm && decide(on).why == Why::UserSaid);
+  In empty = in;
+  empty.userSaid = "";
+  CHECK(decide(empty).arm && decide(empty).why == Why::Arm);
+  CHECK(*directarm::text(Why::Arm) && *directarm::text(Why::SameCard) && !*directarm::text(Why::OneCard));
+}
+
+}  // namespace
+
+int main() {
+  sizes();
+  readerOn();
+  protocol();
+  reader();
+  arm();
+  std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "PASS", g_checks, g_failed);
+  return g_failed ? 1 : 0;
+}

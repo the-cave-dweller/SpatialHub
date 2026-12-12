@@ -226,6 +226,15 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   card from Neural Forge, whose layer sits above Mesa's). Empty means where Proton puts it: the first dedicated card by
   PCI address, which is not always the 3D monitor's card. When the game's card is not the monitor's, a note says which
   link every frame crosses (the slower of the two), and Neural Forge's second card is worked out against the game's.
+- Since 3.2.34, a game drawn on another card than the one the desktop is composited on hands its frames straight to
+  the viewer while the viewer shows it, instead of through its window: between cards the window is copied pixel by pixel
+  (measured: 9 frames a second at 3840x2160, the picture cut in bands). `spatialhub game` arms it
+  (`SPATIALHUB_DIRECT_FRAMES=1`) and the layer inside the game then gives the game images of its own and has the game's
+  card copy each presented frame into shared memory; the window keeps its first frame. X11 (Xwayland) and Wayland windows
+  alike. Not inside gamescope, not with a frame generator inside the game, not with an HDR swapchain: those go through the
+  window as before. `SPATIALHUB_DIRECT_FRAMES=0` in the game's line keeps it off. The viewer's log says `[direct]` when it
+  is on, and its state file has `direct_frames`. `tools/test_direct_frames.sh` checks the protocol and
+  `tools/test_direct_present.sh BUILD` the whole path with vkcube in a compositor of its own.
 - The 3D view runs on the card that drives the 3D monitor (the `pantalla` output, by its PCI address); with the
   monitor on another card than the first, it used to draw on the first and every 3D frame crossed PCIe to the screen.
   And the depth network avoids the game's card too, read from the game's environment (or the default card).

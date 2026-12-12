@@ -349,6 +349,13 @@ struct Dispositivo {
   bool capturarPresente = false;
   long presentes = 0;
   PFN_vkSetDeviceLoaderData setLoaderData = nullptr;
+  /* (3.2.34) the frames straight to the viewer (direct_present.h): what goes down when a swapchain is not the layer's */
+  PFN_vkDestroySwapchainKHR destroySwapchain = nullptr;
+  PFN_vkAcquireNextImageKHR acquireImage = nullptr;
+  PFN_vkAcquireNextImage2KHR acquireImage2 = nullptr;
+  PFN_vkReleaseSwapchainImagesEXT releaseImages = nullptr;
+  PFN_vkWaitForPresentKHR waitForPresent = nullptr;
+  struct DirectState *direct = nullptr;
   long extrasVistos = 0;
   /* phase 3b (probe): the render targets, to find the image where the game draws the HUD. MEASURED (phase 3): DLSS's 4K
    output, copied on dumping, already
@@ -769,6 +776,7 @@ bool aplazarTodo() {
 
 #include "neural_hook.h"
 #include "motion_export.h"   /* (3.1.4) */
+#include "direct_present.h"   /* (3.2.34) the frames straight to the viewer, for a game on another card than its monitor's */
 
 bool grabarCopiaImagen(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im, bool color, uint32_t descriptores,
                        const char *tipo = nullptr, const std::string &extra = std::string()) {
@@ -2379,7 +2387,17 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
         break;
       }
   }
+  /* (3.2.34) the frames straight to the viewer: whether this swapchain's go that way (direct_present.h) */
+  bool directo = false;
+  uint32_t directoPorque = SH_DIRECT_WHY_NONE;
+  if (d->direct && (directo = directWanted(d, ci, &directoPorque))) directPrepare(d, c);
   VkResult r = d->createSwapchain(device, &c, a, sw);
+  if (r != VK_SUCCESS && directo) {   /* not with what the path adds to the window's swapchain: as it was */
+    directo = false, directoPorque = SH_DIRECT_WHY_DEVICE;
+    c.imageUsage = ci->imageUsage | (sonda() ? VK_IMAGE_USAGE_TRANSFER_SRC_BIT : 0);
+    c.imageSharingMode = ci->imageSharingMode, c.queueFamilyIndexCount = ci->queueFamilyIndexCount, c.pQueueFamilyIndices = ci->pQueueFamilyIndices;
+    r = d->createSwapchain(device, &c, a, sw);
+  }
   if (lista) lista->presentModeCount = listaN, lista->pPresentModes = listaP;
   if (r == VK_SUCCESS) g_modoPresenta.store((uint32_t)c.presentMode + 1);   /* (v1.27) for the viewer */
   if (r != VK_SUCCESS && sonda()) {
@@ -2395,6 +2413,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
     anota("[cadena] de presentacion %ux%u %s%s", ci->imageExtent.width, ci->imageExtent.height,
           formato(ci->imageFormat).c_str(), sonda() && !copiable ? " (no se puede copiar)" : "");
   }
+  if (r == VK_SUCCESS && d->direct) directCreated(d, *sw, ci, c.presentMode, directo, directoPorque);   /* (3.2.34) */
   if (r == VK_SUCCESS && g_timelineSwapchains.fetch_add(1) < kTimelineSwapchains) {   /* (3.0.56) */
     static const char *kModes[] = {"IMMEDIATE", "MAILBOX", "FIFO", "FIFO_RELAXED"};
     const int m = (int)c.presentMode;
@@ -2409,12 +2428,65 @@ VKAPI_ATTR VkResult VKAPI_CALL GetSwapchainImagesKHR(VkDevice device, VkSwapchai
     std::lock_guard<std::mutex> g(g_mx);
     d = dispositivo(device);
   }
-  const VkResult r = d->getSwapImages(device, sw, n, imgs);
+  VkResult r = VK_SUCCESS;
+  if (!d->direct || !directImages(d, sw, n, imgs, &r)) r = d->getSwapImages(device, sw, n, imgs);   /* (3.2.34) the layer's own */
   if (imgs && (r == VK_SUCCESS || r == VK_INCOMPLETE)) {
     std::lock_guard<std::mutex> g(g_mx);
     d->swaps[sw].imgs.assign(imgs, imgs + *n);
   }
   return r;
+}
+/* (3.2.34) the rest of what names a swapchain's images, hooked only with the direct path armed (direct_present.h) */
+VKAPI_ATTR void VKAPI_CALL DestroySwapchainKHR(VkDevice device, VkSwapchainKHR sw, const VkAllocationCallbacks *a) {
+  Dispositivo *d;
+  {
+    std::lock_guard<std::mutex> g(g_mx);
+    d = dispositivo(device);
+    if (sw) d->swaps.erase(sw);   /* its images are gone: nothing may take another image for one of them */
+  }
+  if (d->direct && sw) directForget(d, sw);
+  d->destroySwapchain(device, sw, a);
+}
+VKAPI_ATTR VkResult VKAPI_CALL AcquireNextImageKHR(VkDevice device, VkSwapchainKHR sw, uint64_t timeout, VkSemaphore sem, VkFence fence,
+                                                   uint32_t *idx) {
+  Dispositivo *d;
+  {
+    std::lock_guard<std::mutex> g(g_mx);
+    d = dispositivo(device);
+  }
+  VkResult r = VK_SUCCESS;
+  if (d->direct && directAcquire(d, sw, timeout, sem, fence, idx, &r)) return r;
+  return d->acquireImage(device, sw, timeout, sem, fence, idx);
+}
+VKAPI_ATTR VkResult VKAPI_CALL AcquireNextImage2KHR(VkDevice device, const VkAcquireNextImageInfoKHR *info, uint32_t *idx) {
+  Dispositivo *d;
+  {
+    std::lock_guard<std::mutex> g(g_mx);
+    d = dispositivo(device);
+  }
+  VkResult r = VK_SUCCESS;
+  if (d->direct && directAcquire(d, info->swapchain, info->timeout, info->semaphore, info->fence, idx, &r)) return r;
+  return d->acquireImage2(device, info, idx);
+}
+VKAPI_ATTR VkResult VKAPI_CALL ReleaseSwapchainImagesEXT(VkDevice device, const VkReleaseSwapchainImagesInfoEXT *info) {
+  Dispositivo *d;
+  {
+    std::lock_guard<std::mutex> g(g_mx);
+    d = dispositivo(device);
+  }
+  VkResult r = VK_SUCCESS;
+  if (d->direct && directRelease(d, info, &r)) return r;
+  return d->releaseImages(device, info);
+}
+VKAPI_ATTR VkResult VKAPI_CALL WaitForPresentKHR(VkDevice device, VkSwapchainKHR sw, uint64_t presentId, uint64_t timeout) {
+  Dispositivo *d;
+  {
+    std::lock_guard<std::mutex> g(g_mx);
+    d = dispositivo(device);
+  }
+  VkResult r = VK_SUCCESS;
+  if (d->direct && directWaitPresent(d, sw, timeout, &r)) return r;
+  return d->waitForPresent(device, sw, presentId, timeout);
 }
 
 /* The copy goes in a command buffer of its own, on the same queue: it waits for what the present was waiting for, copies
@@ -2669,6 +2741,10 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
   if (!remember.empty()) guardRemember(remember);
   if (slowMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slowMs));
   if (d->neural) neuralPresent(d, d->presentes);
+  if (d->direct) {   /* (3.2.34) the layer's own swapchains: the frame goes to the viewer, not to the window */
+    VkResult rd = VK_SUCCESS;
+    if (directPresent(d, q, pi, &rd)) return rd;
+  }
   if (capturar) return presentarCapturando(d, q, pi);   /* outside g_mx: it waits for the queue */
   const VkResult r = d->present(q, pi);
   if (r == VK_ERROR_DEVICE_LOST && !d->timelineLost) d->timelineLost = true, timeline("device-lost", "vkQueuePresentKHR");   /* (3.0.56) */
@@ -3204,6 +3280,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
   }
   timeline("device-closed", "");   /* (3.0.56) a clean shutdown */
   if (!d->aplazados.empty()) d->devWaitIdle(d->dev);
+  directDestroy(d);       /* (3.2.34) waits for its copies and releases its images and the shared region */
   neuralDestroy(d);       /* (2.6.31) the plugin releases what it made on this device */
   cerrarCompartidas(d);   /* it waits for the card (here, outside g_mx, it can) and releases everything */
   liberarHud(d);
@@ -3249,6 +3326,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   std::vector<const char *> exts(ci->ppEnabledExtensionNames, ci->ppEnabledExtensionNames + ci->enabledExtensionCount);
   bool conHost = false, neuralFeatures = false, neuralAsked = false, creado = false;
   VkResult r = VK_ERROR_INITIALIZATION_FAILED;
+  DirectQueueAsk directo;   /* (3.2.34) a queue of the layer's own for the frames straight to the viewer (direct_present.h) */
+  if (!inerte() && directArmed() && !directOnDesktopCard(inst, fisico)) directRequestQueue(inst, fisico, c2, directo);
   if (!inerte()) {   /* (v1.18) with anticheat, the device exactly as the game asked for it */
     uint32_t n = 0;
     std::vector<VkExtensionProperties> todas;
@@ -3288,8 +3367,16 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   c2.enabledExtensionCount = (uint32_t)exts.size();
   c2.ppEnabledExtensionNames = exts.data();
   if (!creado) r = crear(fisico, &c2, a, device);
+  if (r != VK_SUCCESS && directo.asked && !creado) {   /* (3.2.34) not with one more queue: with the game's own */
+    anota("[direct] the device was not created with a queue of the layer's own (%d): created without it", (int)r);
+    directo.asked = false;
+    c2.queueCreateInfoCount = ci->queueCreateInfoCount;
+    c2.pQueueCreateInfos = ci->pQueueCreateInfos;
+    r = crear(fisico, &c2, a, device);
+  }
   if (r != VK_SUCCESS && conHost && !creado) {
     conHost = false;   /* just in case: without the extension, as the game asked for it */
+    directo.asked = false;
     c2 = *ci;
     r = crear(fisico, ci, a, device);
   }
@@ -3365,6 +3452,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   CARGA(ponNombre, "vkSetDebugUtilsObjectNameEXT");
   CARGA(despacha, "vkCmdDispatch");
   CARGA(despachaIndirecto, "vkCmdDispatchIndirect");
+  CARGA(destroySwapchain, "vkDestroySwapchainKHR");
+  CARGA(acquireImage, "vkAcquireNextImageKHR");
+  CARGA(acquireImage2, "vkAcquireNextImage2KHR");
+  CARGA(releaseImages, "vkReleaseSwapchainImagesEXT");
+  CARGA(waitForPresent, "vkWaitForPresentKHR");
   if (conHost) CARGA(hostPtrProps, "vkGetMemoryHostPointerPropertiesEXT");
 #undef CARGA
   if (conHost && inst->props2) {
@@ -3381,6 +3473,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
     if (std::strstr(ci->ppEnabledExtensionNames[i], "NVX")) ext += std::string(" ") + ci->ppEnabledExtensionNames[i];
   if (neuralWanted()) neuralCreate(d, c2, neuralFeatures, pp.deviceName, pp.vendorID, pp.deviceID);
+  if (directo.asked) directCreate(d, directo);   /* (3.2.34) */
   guardRecall(d);   /* (3.0.24) what Smoke switched off in this game before */
   timeline("device", pp.deviceName);   /* (3.0.56) Smoke's timeline */
   timelineLayers();
@@ -3485,6 +3578,17 @@ PFN_vkVoidFunction gancho(const char *n) {
   if (sonda() || hudActivo() || compartirActivo() || nombresActivo() || limiteActivo() || fifoForzado() || neuralWanted())
     G("vkQueuePresentKHR", QueuePresentKHR);   /* the frames */
   if (fifoForzado()) G("vkCreateSwapchainKHR", CreateSwapchainKHR);   /* (v1.27) */
+  if (directArmed()) {   /* (3.2.34) the frames straight to the viewer: everything that names a swapchain's images */
+    G("vkCreateSwapchainKHR", CreateSwapchainKHR);
+    G("vkDestroySwapchainKHR", DestroySwapchainKHR);
+    G("vkGetSwapchainImagesKHR", GetSwapchainImagesKHR);
+    G("vkAcquireNextImageKHR", AcquireNextImageKHR);
+    G("vkAcquireNextImage2KHR", AcquireNextImage2KHR);
+    G("vkReleaseSwapchainImagesEXT", ReleaseSwapchainImagesEXT);
+    G("vkReleaseSwapchainImagesKHR", ReleaseSwapchainImagesEXT);
+    G("vkWaitForPresentKHR", WaitForPresentKHR);
+    G("vkQueuePresentKHR", QueuePresentKHR);
+  }
   if (nombresActivo()) {   /* (v1.18) the names probe: see SetDebugUtilsObjectNameEXT */
     G("vkSetDebugUtilsObjectNameEXT", SetDebugUtilsObjectNameEXT);
     G("vkCmdDispatch", CmdDispatch);
@@ -3557,6 +3661,7 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance inst, co
   if (abajo) {
     if (PFN_vkVoidFunction f = gancho(n)) return f;
     if (PFN_vkVoidFunction f = ganchoNvx(n)) return f;
+    if (PFN_vkVoidFunction f = directInstanceHook(n)) return f;   /* (3.2.34) the kind of window */
   }
   return abajo;
 }

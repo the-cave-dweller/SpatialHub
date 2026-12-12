@@ -921,6 +921,13 @@ tarjetas dedicadas, *Tarjeta del
 juego* manda el juego a una (`DXVK_FILTER_DEVICE_NAME`, `VKD3D_FILTER_DEVICE_NAME`, `MESA_VK_DEVICE_SELECT`);
 si no es la del monitor 3D, dice por qué enlace cruza cada cuadro. El 3D va siempre en la tarjeta del monitor 3D.
 
+Desde la 3.2.34, un juego dibujado en una tarjeta distinta de la que compone el escritorio le entrega sus cuadros
+directamente al visor mientras este lo muestra, en lugar de pasar por su ventana: entre tarjetas la ventana se copia
+píxel a píxel (medido: 9 cuadros por segundo a 3840x2160 y la imagen cortada en franjas). Vale igual para ventanas
+X11 (Xwayland) y Wayland; la ventana se queda con su primer cuadro. No se usa dentro de gamescope, ni con un generador
+de cuadros dentro del juego, ni con HDR: ahí sigue por la ventana como antes. `SPATIALHUB_DIRECT_FRAMES=0` en la línea
+del juego lo apaga.
+
 ![Las integraciones de un juego](img/es/integrations.png)
 
 SpatialHub escribe la línea entera en la configuración de Steam. Steam solo la lee al arrancar y la

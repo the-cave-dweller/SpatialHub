@@ -68,6 +68,7 @@
 #include "edge_menu.h"   /* (v1.69) the frame generation menu, at the right edge */
 #include "fg_memory.h"
 #include "fg_next_launch_state.h"   /* (3.2.18) a generator chosen with the game open: now, at its next launch, or never */
+#include "direct_frames.h"          /* (3.2.34) the frames of a game on another card than the monitor's, straight from the game */
 #include "close_and_apply.h"
 #include "oem.h"
 #include "cursor3d.h"
@@ -843,6 +844,7 @@ static ajenas::Estado g_ajenas;
     }
 }
 static std::string g_profJuego;
+static std::string g_directFrames;   /* (3.2.34) the game's frames straight from the game (direct_frames.h): how it stands, for the state file */
 /* the FPS box: `fps_juego = no` in serve.conf (ODYSSEYVK_FPS_JUEGO=0) removes it; the settings window changes it live with
    the `fps_juego` order */
 static bool g_fpsCuadro = [] {
@@ -1323,6 +1325,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   }
   /* (v1.13) DLSS's depth: what is read, the FPS of the game and of the layer, and the game's HUD */
   s += std::string("prof_juego = ") + (g_profJuego.empty() ? "-" : g_profJuego) + "\n";
+  s += std::string("direct_frames = ") + (g_directFrames.empty() ? "-" : g_directFrames) + "\n";   /* (3.2.34) */
   {
     char num[64];
     std::snprintf(num, sizeof num, "%.1f", g_fpsJuego);
@@ -8616,7 +8619,83 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           for (double a : ago) g_haz.arrived(now - a, now, g_hzPanel);
       }
       const bool tocaPaso = g_paso.activo ? g_paso.toca(now) : true;
-      if (captureFrames > 0 && captureFrames != lastFrameCount && wv.hazTomaCuadro() && tocaPaso) {
+      /* (3.2.34) A game drawn on another card than the monitor's: its frames come straight from the game (direct_frames.h,
+         capa/direct_present.h), whole, instead of through its window. MEASURED on 12 Dec 2026 (NINJA GAIDEN 2 on the RTX 4090,
+         the monitor on the RTX 5080): through the window each frame crosses cards pixel by pixel, 9 frames a second at
+         3840x2160 and cut in bands when the camera turns. The viewer asks while it shows that game and the layer answers by
+         giving the game images of its own; while that is on, the window's own frames (its first one, standing still) are not
+         taken. Only games the launcher armed have the region: for the rest this looks for a file twice a second */
+      bool directOn = false;
+      if (!opts.desktop && sobreJuego(ui)) {
+        static directframes::Reader direct;
+        static long directPid = 0;
+        static double directPidAt = -10.0, directSaidAt = 0.0;
+        static int directSaid = -1;
+        static uint64_t taken0 = 0, presents0 = 0;
+        if (now - directPidAt >= 1.0 || now < directPidAt) {
+          directPidAt = now;
+          pid_t pid = 0;
+#ifdef HAVE_WAYLAND_WM
+          WindowInfo w{};
+          if (!opts.captureUuid.empty() && monitorVentanas(ui) && ui.wm.find(opts.captureUuid, w)) pid = (pid_t)w.pid;
+#endif
+          directPid = pid > 0 ? (long)ajenas::juegoDeLaVentana(pid) : 0;
+        }
+        if (directPid > 0 && direct.open(directPid)) {
+          direct.beat(!ui.entregada && !ui.entregar, g_hzPanel);
+          directOn = direct.on();
+          if ((int)directOn != directSaid) {
+            directSaid = directOn ? 1 : 0;
+            directSaidAt = now, taken0 = direct.taken(), presents0 = direct.presents();
+            g_directFrames = directOn ? "on " + std::to_string(direct.width()) + "x" + std::to_string(direct.height()) + " " + directframes::surfaceText(direct.surface())
+                                      : std::string("window: ") + (direct.reason() == SH_DIRECT_WHY_NO_READER ? "waiting for the game's swapchain" : directframes::reasonText(direct.reason()));
+            if (directOn)
+              std::printf("[direct] the game's frames come straight from the game (%ux%u, its window is %s): its window is no longer read\n", direct.width(),
+                          direct.height(), directframes::surfaceText(direct.surface()));
+            else
+              std::printf("[direct] the game's frames come through its window: %s\n",
+                          direct.reason() == SH_DIRECT_WHY_NO_READER ? "the game has not made its swapchain again yet" : directframes::reasonText(direct.reason()));
+            std::fflush(stdout);
+          }
+          ShDirectFrame df{};
+          if (directOn && wv.hazTomaCuadro() && tocaPaso && direct.latest(&df)) {
+            bool rgb = df.format == SH_DIRECT_RGBA8;
+            auto upload = wv.sourceFromMemoria(df.pixels, (int)df.width, (int)df.height, (int)df.stride, rgb, &err);
+            /* the game's card started on that slot while it was being copied (MEASURED with vkcube at 300 frames a second: 4 in
+               600): the copy may be cut, so the newest whole one is uploaded over it, once */
+            if (upload == VkWeave::MemoryUpload::Queued && !direct.done(df) && direct.latest(&df)) {
+              rgb = df.format == SH_DIRECT_RGBA8;
+              const auto again = wv.sourceFromMemoria(df.pixels, (int)df.width, (int)df.height, (int)df.stride, rgb, &err);
+              if (again == VkWeave::MemoryUpload::Queued) direct.done(df);
+            }
+            if (upload == VkWeave::MemoryUpload::Queued) {
+              CapturedFrame id{};
+              id.sequence = df.seq, id.processingStartedAt = std::chrono::steady_clock::now();
+              fgVideoReal(rgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM, acceptedCapture(id));
+              fallosImport = 0;
+              newSource = true;
+              if (ultimoNuevo == 0.0) marcaArranque("primer cuadro capturado");
+              ultimoNuevo = lastArrival = now;   /* the window's flow stands still on purpose: it is not a stopped capture */
+              reintentos = 0;
+            } else if (upload == VkWeave::MemoryUpload::Failed && !importWarned) {
+              importWarned = true;
+              std::fprintf(stderr, "[direct] a frame could not be uploaded: %s\n", err.c_str());
+            }
+          }
+          if (directOn && now - directSaidAt >= 10.0) {
+            const double dt = now - directSaidAt;
+            std::printf("[direct] %.1f frames a second taken of %.1f the game presented · %llu torn copies · %llu waits in the game\n",
+                        (double)(direct.taken() - taken0) / dt, (double)(direct.presents() - presents0) / dt, (unsigned long long)direct.torn(),
+                        (unsigned long long)direct.waits());
+            std::fflush(stdout);
+            directSaidAt = now, taken0 = direct.taken(), presents0 = direct.presents();
+          }
+        } else {
+          directSaid = -1;
+          g_directFrames.clear();
+        }
+      }
+      if (!directOn && captureFrames > 0 && captureFrames != lastFrameCount && wv.hazTomaCuadro() && tocaPaso) {
         CapturedFrame cf;
         if (cap.lastFrame(cf)) {
           const uint64_t previousCapture = lastFrameCount;
