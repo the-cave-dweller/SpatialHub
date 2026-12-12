@@ -3154,13 +3154,26 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       ::closedir(d);
     }
     const auto &cards = integ::tarjetasParaJuego();
-    if (!card.empty() && gpus > cards.size())
+    /* (3.2.44) and when the card chosen to draw on is not the one that shows the game. Rodolfo, 12 Dec 2026, the monitors on
+       the RTX 5080 and «Tarjeta de render» on the RTX 4090 for every game: Cyberpunk 2077 and Like a Dragon Gaiden did not
+       start properly (a tiny picture in gamescope, a window without the focus, stuck at the start). MEASURED in the layer's
+       logs: both made a device on each card and kept the RTX 5080, the monitor's, while the launcher had said «drawn on
+       0000:01:00.0» and set everything up for that (frames straight to the viewer, the viewer's priority, the network's card).
+       The line only names the card when it is not «the default one», and the default one is no longer what a game takes by
+       itself: a D3D12 game takes the adapter its monitor hangs from. NINJA GAIDEN 2 takes the first one, which is why it worked */
+    const std::string shown = integ::pciJuego();
+    const bool elsewhere = !shown.empty() && !card.empty() && card != shown;
+    if (!card.empty() && (gpus > cards.size() || elsewhere))
       for (const integ::TarjetaJuego &tj : cards)
         if (tj.pci == card) {
           if (!tj.filtro.empty()) ::setenv("DXVK_FILTER_DEVICE_NAME", tj.filtro.c_str(), 1), ::setenv("VKD3D_FILTER_DEVICE_NAME", tj.filtro.c_str(), 1);
           ::setenv("MESA_VK_DEVICE_SELECT", tj.ids.c_str(), 1);
-          std::fprintf(stderr, "[launch] Game %s: on the %s (%s), said outright: this computer has %zu GPUs and a game may take one SpatialHub does not offer\n",
-                       appid.c_str(), tj.nombre.c_str(), tj.pci.c_str(), gpus);
+          if (elsewhere)
+            std::fprintf(stderr, "[launch] Game %s: on the %s (%s), said outright: it is shown by another card (%s), which a game takes by itself\n",
+                         appid.c_str(), tj.nombre.c_str(), tj.pci.c_str(), shown.c_str());
+          else
+            std::fprintf(stderr, "[launch] Game %s: on the %s (%s), said outright: this computer has %zu GPUs and a game may take one SpatialHub does not offer\n",
+                         appid.c_str(), tj.nombre.c_str(), tj.pci.c_str(), gpus);
           break;
         }
   }

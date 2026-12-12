@@ -3,6 +3,12 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.44 · El juego va de verdad a la «Tarjeta de render» cuando el monitor cuelga de la otra
+
+- **Lo que pasó.** Con los monitores en la RTX 5080 y «Tarjeta de render» en la RTX 4090 para todos los juegos, Cyberpunk 2077 y Like a Dragon Gaiden no arrancaban bien (imagen diminuta en gamescope, ventana sin foco, atascado al inicio). En sus registros los dos acabaron dibujando en la 5080, la del monitor, mientras el lanzador daba por hecho la 4090 y preparaba todo para eso. La línea solo nombraba la tarjeta si no era «la predeterminada», y un juego de D3D12 toma por sí solo la tarjeta de su monitor. NINJA GAIDEN 2 toma la primera, por eso funcionaba.
+- **Ahora** el lanzador le dice la tarjeta al juego siempre que la elegida para dibujar no sea la que lo muestra.
+- Probado con el lanzador real en un HOME desechable. **Sin probar con los juegos.**
+
 ## Versión 3.2.42 · Sin conversor, 2D plano en vez de lado a lado; y la red en proceso propio, repasada
 
 - **Lo que pidió Rodolfo.** Con la 3.2.38 la red de profundidad no abrió, y el juego recordado como «vídeo normal a 3D» salió tejido como lado a lado: una sola imagen partida en dos y una mitad a cada ojo. Volver a pulsar «video normal (2D a 3D)» en la pastilla lo dejaba igual. Le propuse que, sin conversor, el visor cayera a 2D plano, y respondió «Sí, hazlo».
