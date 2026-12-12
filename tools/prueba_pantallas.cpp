@@ -60,6 +60,13 @@ static void gameDisplaySelection() {
   const std::string crtIdentity = gameDisplayIdentity("DP-7", original);
   MIRA(odysseyIdentity == "DP-4|SAM-7860-00000005" && crtIdentity == "DP-7|SUN-0000-00000006",
        "game displays store the original connector and EDID key");
+  {
+    bool known = true;
+    MIRA(is3D("DP-4", original) && !is3D("DP-7", original) && !is3D("HDMI-A-1", original),
+         "only the confirmed 3D output answers as 3D");
+    is3D("DP-9", original, &known);
+    MIRA(!known && !is3D("DP-9", original), "an output the kernel did not list is not assumed to be 3D");
+  }
   MIRA(resolveGameDisplay("DP-4", odysseyIdentity, original) == "DP-4" &&
            resolveGameDisplay("DP-4", odysseyIdentity, swapped) == "DP-7" &&
            resolveGameDisplay("DP-7", crtIdentity, swapped) == "DP-4",

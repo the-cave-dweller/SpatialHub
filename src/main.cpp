@@ -7788,6 +7788,9 @@ struct ServeCfg {
   std::string hubOutput;
   std::string gameDisplayIdentity;
   bool shaderHub = true;          /* (v1.18) `shaderhub = no`: sin la pastilla de ShaderHub en las pantallas sin 3D */
+  /* (3.2.7) `shaderhub_auto = si`: ShaderHub starts by itself on a screen without 3D, as before. With the default `no`,
+     a full-screen app on a 2D screen stays in 2D unless it has an explicit `auto = app:<mode>`; ShaderHub never does 3D. */
+  bool shaderHubAuto = false;
   std::string modelo;             /* .onnx de profundidad; vacio = la red de siempre */
   std::string nuestra;            /* la otra red (.onnx), la nativa, la del boton 2 del visor */
   std::string modeloVideo;        /* (v1.16) `modelo_video =`: la red solo para videos (vacio = la de siempre tambien) */
@@ -7960,6 +7963,7 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "pantalla_hub") cfg.hubOutput = v;
     else if (k == "game_display_identity") cfg.gameDisplayIdentity = v;
     else if (k == "shaderhub") cfg.shaderHub = !(strLower(v) == "no" || v == "0" || strLower(v) == "off");
+    else if (k == "shaderhub_auto") cfg.shaderHubAuto = (strLower(v) == "si" || strLower(v) == "on" || v == "1");
     else if (k == "modelo") cfg.modelo = expansionRuta(v);
     else if (k == "modelo_video") cfg.modeloVideo = v.empty() ? std::string() : expansionRuta(v);
     else if (k == "nuestra") cfg.nuestra = expansionRuta(v);
@@ -13949,24 +13953,35 @@ static int cmdServe(int argc, char **argv) {
          generation) and the rest is left as it is. If nothing is known about any screen (the kernel could not be read),
          everything goes on as always. `shaderhub = no` in serve.conf removes it */
       std::string salidaSin3D;
-      bool sin3D = false, forzadaEn = false;   /* forzadaEn: it is the 3D monitor, marked «sin soporte» */
+      bool sin3D = false;
       const bool hasCandidate = fullscreenCandidate(w, now);
       const bool overGame = hasCandidate && priorityGame(w);
       const std::string candidateOutput = hasCandidate ? outputOf(w) : std::string();
-      const std::string viewerOutput = overGame && !candidateOutput.empty() ? candidateOutput : cfg.pantalla;
-      if (hasCandidate && !preguntadas.count(w.uuid)) {
+      /* (3.2.7) The session goes on the window's own output, never on the configured 3D monitor just because it is there.
+         A game launched to a chosen output may still be without its connector for a frame or two: use the chosen one then. */
+      const std::string viewerOutput = !candidateOutput.empty()
+                                           ? candidateOutput
+                                           : (overGame && !gameOutputPreference.empty() ? gameOutputPreference : cfg.pantalla);
+      /* (3.2.7) No output yet and no chosen one for this game: KWin has not said where the window is. Guessing
+         cfg.pantalla here put a second 3D session on the Samsung, or a 3D one on a 2D monitor; wait for the next look. */
+      const bool waitingForOutput = hasCandidate && candidateOutput.empty() && !(overGame && !gameOutputPreference.empty());
+      if (hasCandidate && !waitingForOutput && !preguntadas.count(w.uuid)) {
         refreshDisplayInventory(now);
         const auto &pv = knownDisplays;
-        if (!pv.empty()) {
-          bool vista = false, con3D = false;
-          for (const pantallas::Pantalla &p : pv)
-            if (p.conector == candidateOutput) vista = true, con3D = p.clase == pantallas::Con3D, forzadaEn = p.forzada;
-          sin3D = vista ? !con3D : !pantallas::hay3D(pv);
-          if (sin3D) salidaSin3D = candidateOutput;
+        if (pv.empty()) {
+          /* Without a display inventory, only the configured 3D output may get 3D (the old behaviour for a fresh boot). */
+          sin3D = !viewerOutput.empty() && viewerOutput != cfg.pantalla;
+        } else {
+          /* (3.2.7) An output that is not confirmed 3D is left out, even when it is not in the kernel's list: before,
+             an unknown output was assumed to be the 3D one, which started 3D on a 2D monitor or twice on the Samsung. */
+          sin3D = !pantallas::is3D(viewerOutput, pv);
+          if (sin3D) salidaSin3D = !candidateOutput.empty() ? candidateOutput : viewerOutput;
         }
       }
       const bool gameReady = !overGame || gameReadyToStart(w, candidateOutput, sin3D, now);
-      if (sin3D && !ignoredApp(w, cfg.ignore) && now >= enfriadoHasta && gameReady && !freno.frenada(w.uuid, now)) {
+      if (waitingForOutput) {
+        /* (3.2.7) KWin has not said which output the window is on: look again next time, do not guess the 3D monitor */
+      } else if (sin3D && !ignoredApp(w, cfg.ignore) && now >= enfriadoHasta && gameReady && !freno.frenada(w.uuid, now)) {
         preguntadas.insert(w.uuid);
         /* (v1.18) and videos too, on any screen without 3D: the effects and the frame generation are valid for them. First
            it was only on the 3D monitor marked «sin soporte» (Rodolfo: «pressing monitor without 3d support spatialhub
@@ -13974,9 +13989,13 @@ static int cmdServe(int argc, char **argv) {
            el 3D») and then on all of them: «poner un video a pantalla completa en el segundo monitor no muestra su pill».
            What is noted as flat 2D (`flat`) for that application is left alone */
         const auto fijaSin3D = cfg.porApp.find(strLower(w.appId));
-        const bool planoSin3D = !overGame && fijaSin3D != cfg.porApp.end() && fijaSin3D->second == "flat";
-        (void)forzadaEn;
-        if (!planoSin3D && cfg.shaderHub && !dry && !salidaSin3D.empty()) {
+        const bool planoSin3D = fijaSin3D != cfg.porApp.end() && fijaSin3D->second == "flat";
+        /* (3.2.7) ShaderHub is a 2D viewer for screens without 3D, never 3D. It is only automatic when asked for
+           (`shaderhub_auto = si`), or for an application with an explicit `auto = app:<mode>`; otherwise the window is
+           left in 2D. Before, every full-screen app on a 2D screen got it. */
+        const bool explicitApp = fijaSin3D != cfg.porApp.end() && fijaSin3D->second != "flat";
+        const bool wantShaderHub = !planoSin3D && cfg.shaderHub && (cfg.shaderHubAuto || explicitApp);
+        if (wantShaderHub && !dry && !salidaSin3D.empty()) {
           g_sesionSin3D = true;
           sesionSalida = salidaSin3D;
           desktopBeams.suspendOutput(salidaSin3D);
@@ -13991,7 +14010,8 @@ static int cmdServe(int argc, char **argv) {
           std::printf("[serve] %s esta a pantalla completa en %s, que no tiene 3D: no se ofrece el 3D%s\n", w.appId.c_str(),
                       salidaSin3D.empty() ? "una pantalla" : salidaSin3D.c_str(),
                       planoSin3D ? " (y esa aplicacion esta apuntada como 2D plano: tampoco la pastilla de ShaderHub)"
-                                 : !cfg.shaderHub ? " (y la pastilla de ShaderHub esta apagada: shaderhub = no)" : "");
+                                 : !cfg.shaderHub ? " (y la pastilla de ShaderHub esta apagada: shaderhub = no)"
+                                 : dry ? " (dry)" : !wantShaderHub ? " (y ShaderHub automatico esta apagado: shaderhub_auto = no)" : "");
         }
         std::fflush(stdout);
         if (hijo > 0 && unaVez) break;
@@ -14052,8 +14072,8 @@ static int cmdServe(int argc, char **argv) {
              nothing is touched: neither viewer, nor lens, nor scaler, nor the panel's mode.
              Neither a card nor the mode kept for the application: the viewer starts as normal video, looks at the first seconds
              and, if it is a split video, changes by itself. Games go on their own way. */
-          desktopBeams.suspendOutput(cfg.pantalla);
-          hijo = spawnViewer(exe, w.uuid, "detectar", cfg.red, cfg.cada, redActiva, cfg.pantalla, redOtra, cfg.rastreo,
+          desktopBeams.suspendOutput(viewerOutput);
+          hijo = spawnViewer(exe, w.uuid, "detectar", cfg.red, cfg.cada, redActiva, viewerOutput, redOtra, cfg.rastreo,
                              cfg.suavizado, &cfg, false, std::string(), false, true, priorityGame(w));   /* (v1.16) a video, always */
           hijoDesde = now;
           hijoUuid = w.uuid;
