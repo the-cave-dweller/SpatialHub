@@ -9473,6 +9473,8 @@ static void pantallasAlPanel(Hud::State &st) {
   st.puerto3d = std::any_of(v.begin(), v.end(), canBePorted);
   st.puerto3dArmado = st.puerto3d && g_puertoHasta > ::time(nullptr);
   st.sin3D = !v.empty() && v[(size_t)g_pantallaElegida].clase != pantallas::Con3D;
+  /* (3.2.14) ShaderHub's switch in the chosen monitor's drop-down: what was chosen for it (shaderhub_choice.h) */
+  st.shaderHubChoice = st.sin3D ? shaderHubChoice(pantallas::keyOf(v[(size_t)g_pantallaElegida].conector, v)) : -1;
   g_neuralScreen = st.sin3D ? pantallas::keyOf(v[(size_t)g_pantallaElegida].conector, v) : std::string();
   g_neuralScreenName = v.empty() ? std::string() : v[(size_t)g_pantallaElegida].rotulo();
   g_neuralScreenW = v.empty() ? 0 : v[(size_t)g_pantallaElegida].ancho, g_neuralScreenH = v.empty() ? 0 : v[(size_t)g_pantallaElegida].alto;
@@ -14546,6 +14548,18 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (!fija("sin_3d", ahora ? "no" : "si")) return false;
     g_pantallasViejas = true;
     if (aviso) *aviso = idioma::tr(ahora ? "el 3D de tu monitor vuelve: SpatialHub" : "tu monitor pasa a ShaderHub (2D): sin lente ni trama");
+    return true;
+  }
+  if (id == "shaderhub_display") {   /* (3.2.14) ShaderHub on the chosen monitor without 3D, kept per monitor */
+    const auto &displays = seenScreens();
+    if (g_pantallaElegida < 0 || (size_t)g_pantallaElegida >= displays.size() ||
+        displays[(size_t)g_pantallaElegida].clase == pantallas::Con3D)
+      return false;
+    const std::string key = pantallas::keyOf(displays[(size_t)g_pantallaElegida].conector, displays);
+    const bool on = shaderHubChoice(key) != 1;
+    setShaderHubChoice(key, on);
+    if (aviso) *aviso = idioma::tr(on ? "ShaderHub encendido en este monitor: efectos y generación de cuadros a pantalla completa"
+                                      : "ShaderHub apagado en este monitor: lo que se ponga a pantalla completa se queda en 2D");
     return true;
   }
   if (id == "probar_3d") {   /* a candidate's 3D, on trial: supported_monitors.h */

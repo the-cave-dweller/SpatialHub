@@ -2894,7 +2894,8 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
       }
       /* (3.2.4) a monitor chip's drop-down: its two switches and the chips themselves keep it (a chip toggles it below); anything else closes it */
-      if (st.chipMenu >= 0 && g.tipo != (int)Hud::HitPanelFull3d && g.tipo != (int)Hud::HitPanel2D && g.tipo != (int)Hud::HitPanelPantalla) {
+      if (st.chipMenu >= 0 && g.tipo != (int)Hud::HitPanelFull3d && g.tipo != (int)Hud::HitPanel2D && g.tipo != (int)Hud::HitPanelShaderHub &&
+          g.tipo != (int)Hud::HitPanelPantalla) {
         st.chipMenu = -1;
         repintar = true;
       }
@@ -2966,6 +2967,15 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] 2D mode: %s\n", notice.c_str());
         std::fflush(stdout);
         repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelShaderHub) {   /* (3.2.14) ShaderHub on this monitor without 3D, kept per monitor */
+        std::string notice;
+        bool closeIt = false;
+        prefs::aplicar("shaderhub_display", 0, 0.0f, true, juegos, &notice, &closeIt);
+        rellenar();
+        st.pie = notice;
+        std::printf("[ajustes] ShaderHub on this display: %s\n", notice.c_str());
+        std::fflush(stdout);
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelFull3d) {   /* (2.0) the service turns it on and off; what there is to choose comes out in the 3D tab */
         std::string notice;
         bool closeIt = false;
@@ -2990,7 +3000,7 @@ int cmdAjustes(int argc, char **argv) {
         // Rediscovery may reorder the buttons or disconnect the requested monitor.
         if (st.pantalla < 0 || prefs::keyOfScreen(st.pantalla) != requestedDisplay) continue;
         const auto &display = st.pantallas[(size_t)st.pantalla];
-        st.chipMenu = !hadMenu && clicked == st.pantalla && display.lens ? clicked : -1;
+        st.chipMenu = !hadMenu && clicked == st.pantalla ? clicked : -1;   /* (3.2.14) every monitor has one now */
         st.pie = prefs::notaDePantalla(display.clase, !haySesion);
         std::printf("[ajustes] pantalla %s: %s\n", display.rotulo.c_str(), st.sin3D ? "sin 3D" : "con 3D");
         std::fflush(stdout);

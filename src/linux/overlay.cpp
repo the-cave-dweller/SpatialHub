@@ -2452,7 +2452,7 @@ struct Overlay::Impl {
     if (h == Hud::HitPanelCerrar || h == Hud::HitPanelPestana || h == Hud::HitPanelItem || h == Hud::HitPanelIdioma ||
         h == Hud::HitPanelIdiomaOpcion || h == Hud::HitPanelActualizar || h == Hud::HitPanelFijar || h == Hud::HitPanelPinPestana || h == Hud::HitPanelError || h == Hud::HitPanelPantalla || h == Hud::HitPanelFull3d || h == Hud::HitPanelPuerto3D ||
         h == Hud::HitPanelModoRed || h == Hud::HitPanelTesela ||   /* (v1.16) the new panel's small tiles */
-        h == Hud::HitPanel2D || h == Hud::HitPanelUnpin || h == Hud::HitPanelWindowMode ||   /* (3.1) the 2D mode's switch under the monitor's chip; a tab's ✕ */
+        h == Hud::HitPanel2D || h == Hud::HitPanelShaderHub || h == Hud::HitPanelUnpin || h == Hud::HitPanelWindowMode ||   /* (3.1) the 2D mode's switch under the monitor's chip; a tab's ✕ */
         (h == Hud::HitPanelEspera && sub < 2) ||   /* (3.1) the covers' wait: its arrows */
         h == Hud::HitPanelCopiar ||   /* (v1.16) the Copiar of Juegos' footer: since 1.14 it did not arrive */
         h == Hud::HitPanelVolver ||   /* (v1.16) the arrow back to the pill */

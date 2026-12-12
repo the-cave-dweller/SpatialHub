@@ -176,6 +176,9 @@ void setTabsSide(int side);
 /* (3.1) the panel in a window (true) or as the full card, as the user chose in the title bar's pill (panel_window.h: never a window
    with the controller); and where the window was on each monitor (by its EDID key), as fractions of that screen */
 bool panelInWindow(const std::string &monitor);   /* (3.1) the pill's choice, per monitor (its EDID key) */
+/* (3.2.14) ShaderHub on a display without 3D, per monitor (shaderhub_choice.h): -1 not chosen yet, 0 off, 1 on */
+int shaderHubChoice(const std::string &monitor);
+void setShaderHubChoice(const std::string &monitor, bool on);
 void setPanelInWindow(const std::string &monitor, bool window);
 namespace panelwindow {
 struct Kept;

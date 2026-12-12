@@ -396,6 +396,7 @@ public:
     /* (2.0) Full 3D mode's switch, in the top bar next to the screens: the chosen one is 3D and this desktop can do it */
     bool full3dCan = false, full3dOn = false;
     bool forced2D = false;   /* (3.1) `sin_3d`: the lens monitors used as normal screens (ShaderHub, 2D) */
+    int shaderHubChoice = -1;   /* (3.2.14) ShaderHub on the chosen monitor without 3D: -1 not chosen yet, 0 off, 1 on */
     /* (2.2) the one-time hint inviting to try it (full3d_hint.h): an arrow at the first 3D monitor's chip and a small card under
        it, while Full 3D can be used and is off. HitFull3dHint = a click on the card, which closes it */
     bool full3dHint = false;
@@ -917,6 +918,7 @@ public:
     HitPanelResize,     /* (3.1) the window's edges and corners: `sub` = panelwindow::Edge bits */
     HitPanelTileDrop,   /* (3.1) a category's tile let go on the tab row: `item` = its row, `sub` = the tab it goes before (-1: the end) */
     HitPanelTabsSide,   /* (3.1) the tab row taken to another edge: `sub` = pinnedtabs::Side */
+    HitPanelShaderHub,  /* (3.2.14) ShaderHub's switch, under the chip of a monitor without 3D */
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1497,6 +1499,7 @@ private:
   Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error»; (3.1) an icon in the title bar */
   Rect panelFull3d_{0.0f, 0.0f, 0.0f, 0.0f};      /* (2.0) Full 3D mode's switch, under the 3D monitor's chip while it is pointed at */
   Rect panel2d_{0.0f, 0.0f, 0.0f, 0.0f};          /* (3.1) and the 2D mode's, under it (or alone, on a lens monitor in 2D) */
+  Rect panelShaderHub_{0.0f, 0.0f, 0.0f, 0.0f};   /* (3.2.14) and ShaderHub's, on a monitor without 3D */
   Rect full3dDrop_{0.0f, 0.0f, 0.0f, 0.0f};       /* (2.0) the same, to draw it over everything at the end; and the scale it had */
   float full3dS_ = 1.0f;
   Rect full3dHintChip_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (2.2) the first 3D monitor's chip, where the hint's arrow points; its card, as painted */

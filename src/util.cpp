@@ -5,6 +5,7 @@
 #include "pad_launcher.h"
 #include "panel_window.h"
 #include "pinned_tabs.h"
+#include "shaderhub_choice.h"
 
 #include <array>
 #include <algorithm>
@@ -812,6 +813,22 @@ void setPanelInWindow(const std::string &monitor, bool window) {
   all[monitor] = window;
   if (FILE *f = writeConfig("panel-modo")) {
     std::fputs(panelwindow::formatModes(all).c_str(), f);
+    std::fclose(f);
+  }
+}
+int shaderHubChoice(const std::string &monitor) {
+  std::string text;
+  readSmallFile(rutaConfigOdyssey(shaderhubchoice::fileName()), text);
+  return (int)shaderhubchoice::of(shaderhubchoice::parse(text), monitor);
+}
+void setShaderHubChoice(const std::string &monitor, bool on) {
+  if (!shaderhubchoice::validKey(monitor)) return;
+  std::string text;
+  readSmallFile(rutaConfigOdyssey(shaderhubchoice::fileName()), text);
+  auto all = shaderhubchoice::parse(text);
+  all[monitor] = on ? shaderhubchoice::On : shaderhubchoice::Off;
+  if (FILE *f = writeConfig(shaderhubchoice::fileName())) {
+    std::fputs(shaderhubchoice::format(all).c_str(), f);
     std::fclose(f);
   }
 }

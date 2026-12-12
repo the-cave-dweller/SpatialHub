@@ -5271,8 +5271,9 @@ void Hud::dibujaPanel(int vw, int vh) {
         const bool showClass = maxWidth >= 66.0f * s;
         const float wc = textWidth(clase, tamC) + 12.0f * s;
         const float labelStart = showClass ? 16.0f * s + wc : 6.0f * s;
-        /* (3.2.4) a monitor with a lens has a drop-down: its chevron takes the chip's right end */
-        const bool hasMenu = pv.lens;
+        /* (3.2.4) a monitor with a lens has a drop-down: its chevron takes the chip's right end. (3.2.14) One without 3D too, for
+           ShaderHub's switch: every monitor has one now */
+        const bool hasMenu = true;
         const float chevW = hasMenu ? chipmenu::chevronWidth(s) : 0.0f;
         const float padding = labelStart + 8.0f * s + chevW;
         const std::string label = textWidth(pv.rotulo, tam) + padding <= maxWidth ? pv.rotulo : pv.rotulo.substr(0, pv.rotulo.find(" · "));
@@ -5308,30 +5309,37 @@ void Hud::dibujaPanel(int vw, int vh) {
         px += ancho + gap;
       }
       titleEnd_ = px;
-      if (st_.chipMenu >= 0 && (st_.chipMenu != st_.pantalla || (size_t)st_.chipMenu >= st_.pantallas.size() || !st_.pantallas[(size_t)st_.chipMenu].lens)) st_.chipMenu = -1;   /* its monitor is gone or no longer the chosen one */
+      if (st_.chipMenu >= 0 && (st_.chipMenu != st_.pantalla || (size_t)st_.chipMenu >= st_.pantallas.size())) st_.chipMenu = -1;   /* its monitor is gone or no longer the chosen one */
       if (chipHoverK_ >= 0 && !(chipHoverK_ < (int)panelPantallas_.size() && panelPantallas_[(size_t)chipHoverK_].inside(mx_, my_))) chipHoverK_ = -1, chipHoverSince_ = -1.0;
       /* (2.0) Full 3D mode's switch: not in the middle of the bar («full 3d pill stays in the middle and looks bad there») nor in the 3D tab,
          but under the 3D monitor's own chip, while the mouse (or the controller's focus) is on either: «que la pestaña de full3d salga al pasar
          el mouse por la del display 3d, asi no metes el menu estorbando en otros». It is drawn at the end, over the card */
       /* (3.1) and under it the 2D mode's switch, on a monitor with a lens (Rodolfo: «que el modo 2D en monitor 3D se ponga en un botón hover
          como ya está el Full 3D»); on one already in 2D, it alone, as the way back */
-      panelFull3d_ = fuera, full3dDrop_ = fuera, full3dHintChip_ = fuera, panel2d_ = fuera;
+      panelFull3d_ = fuera, full3dDrop_ = fuera, full3dHintChip_ = fuera, panel2d_ = fuera, panelShaderHub_ = fuera;
       for (size_t k = 0; k < st_.pantallas.size() && k < panelPantallas_.size(); k++) {
         const Rect &chip = panelPantallas_[k];
-        if ((int)k != st_.pantalla || !st_.pantallas[k].lens || chip.w <= 0.0f) continue;
-        const bool full3d = st_.full3dCan && st_.pantallas[k].clase == 1 && !st_.forced2D;
+        if ((int)k != st_.pantalla || chip.w <= 0.0f) continue;
+        const bool lens = st_.pantallas[k].lens;
+        /* (3.2.14) ShaderHub's switch where the service would ask about it: a monitor without 3D that is not a lens monitor set
+           to 2D mode (that one is ShaderHub already) */
+        const bool shaderHub = st_.pantallas[k].clase != 1 && !(lens && st_.forced2D);
+        const bool full3d = lens && st_.full3dCan && st_.pantallas[k].clase == 1 && !st_.forced2D;
         if (full3d) full3dHintChip_ = chip, full3dHintS_ = s;   /* (2.2) where the hint's arrow points */
-        const float label = std::max(textWidth("Full 3D", tam), textWidth(idioma::tr("Modo 2D"), tam));
+        const float label = std::max({textWidth("Full 3D", tam), textWidth(idioma::tr("Modo 2D"), tam), textWidth("ShaderHub", tam)});
         const float w = std::max(chip.w, 12.0f * s + 16.0f * s + 8.0f * s + label + 14.0f * s + 32.0f * s + 10.0f * s);
         const float row = alto + 8.0f * s;
         /* (3.2.4) out only while it was opened (a click on the chip or its chevron; chipmenu.h): pointing at the chip opens nothing, and a
            closed one has no rectangle, so it never gets in the tab row's way. Inside the window, whatever the width */
         if (st_.chipMenu == (int)k || forceFull3dDrop_) {
-          const chipmenu::Box d = chipmenu::dropFor({chip.x, chip.y, chip.w, chip.h}, w, row, full3d ? 2 : 1, s, {F.x, F.y, F.w, F.h});
+          const int rows = (full3d ? 1 : 0) + (lens ? 1 : 0) + (shaderHub ? 1 : 0);
+          const chipmenu::Box d = chipmenu::dropFor({chip.x, chip.y, chip.w, chip.h}, w, row, rows, s, {F.x, F.y, F.w, F.h});
           const Rect drop{d.x, d.y, d.w, d.h};
           full3dDrop_ = drop, full3dS_ = s;
-          if (full3d) panelFull3d_ = {drop.x, drop.y, drop.w, row + 4.0f * s};
-          panel2d_ = {drop.x, drop.y + (full3d ? row : 0.0f), drop.w, row + 4.0f * s};
+          float y = drop.y;
+          if (full3d) panelFull3d_ = {drop.x, y, drop.w, row + 4.0f * s}, y += row;
+          if (lens) panel2d_ = {drop.x, y, drop.w, row + 4.0f * s}, y += row;
+          if (shaderHub) panelShaderHub_ = {drop.x, y, drop.w, row + 4.0f * s};
         }
         break;
       }
@@ -8184,7 +8192,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     const float s = full3dS_, tam = 12.5f * s;
     auto mix = [](float a, float b, float t) { return a + (b - a) * t; };
     const Rect all{full3dDrop_.x, full3dDrop_.y + 4.0f * s, full3dDrop_.w, full3dDrop_.h - 4.0f * s};
-    const bool anyOn = st_.full3dOn || st_.forced2D;
+    const bool anyOn = (panelFull3d_.w > 0.0f && st_.full3dOn) || (panel2d_.w > 0.0f && st_.forced2D) || (panelShaderHub_.w > 0.0f && st_.shaderHubChoice == 1);
     mask9({all.x - s, all.y - s, all.w + 2.0f * s, all.h + 2.0f * s}, 0, 7.0f * s, anyOn ? accent[0] : 0.22f, anyOn ? accent[1] : 0.23f, anyOn ? accent[2] : 0.27f, 0.9f);
     mask9(all, 0, 6.0f * s, Hud::canal(pal_.elevado, 0), Hud::canal(pal_.elevado, 1), Hud::canal(pal_.elevado, 2), 1.0f);
     /* one switch: its icon, its name and its knob. (2.2) keys of their own: clv(44) and clv(45) are the first tab's, and both pulled the
@@ -8210,6 +8218,14 @@ void Hud::dibujaPanel(int vw, int vh) {
                                                    : "Usa este monitor 3D como pantalla normal: todo pasa a ShaderHub (2D), sin lente ni trama. Para cuando su 3D no funciona o aún no está soportado."),
                           12.5f, 360.0f),
                 panel2d_.x, full3dDrop_.y + full3dDrop_.h + 6.0f * s, 12.5f);
+    /* (3.2.14) ShaderHub on a monitor without 3D: on, off, or not chosen yet (the service asks the first time) */
+    row(panelShaderHub_, icoEfectos_, "ShaderHub", st_.shaderHubChoice == 1, 2);
+    if (panelShaderHub_.inside(mx_, my_))
+      cajaAyuda(renglones(idioma::tr(st_.shaderHubChoice == 1 ? "ShaderHub pone efectos y generación de cuadros sobre lo que se ponga a pantalla completa en este monitor. Apágalo para dejarlo en 2D."
+                                     : st_.shaderHubChoice == 0 ? "ShaderHub está apagado en este monitor: lo que se ponga a pantalla completa se queda en 2D. Enciéndelo para tener efectos y generación de cuadros."
+                                                                : "Aún no has elegido: la primera vez que algo se ponga a pantalla completa en este monitor se te pregunta. Enciéndelo o apágalo aquí para no preguntar."),
+                          12.5f, 360.0f),
+                panelShaderHub_.x, full3dDrop_.y + full3dDrop_.h + 6.0f * s, 12.5f);
   }
   /* (3.1) the window's edges, easier to find (Rodolfo: «que haya ícono al borde para la redimensión en todas las direcciones»): a grip
      of dots in the bottom right corner, and the edge or corner under the pointer lit in the accent while it would resize */
@@ -8606,6 +8622,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   if (st_.marco && panelPuerto_.inside(mx, my)) return HitPanelPuerto3D;
   if (st_.marco && panelFull3d_.inside(mx, my)) return HitPanelFull3d;   /* (2.0) */
   if (st_.marco && panel2d_.inside(mx, my)) return HitPanel2D;   /* (3.1) */
+  if (st_.marco && panelShaderHub_.inside(mx, my)) return HitPanelShaderHub;   /* (3.2.14) */
   if (st_.marco)   /* (v1.18) the top bar's screens */
     for (size_t k = 0; k < panelPantallas_.size(); k++)
       if (panelPantallas_[k].inside(mx, my)) {
@@ -9152,9 +9169,10 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
       return v;
     }
     /* (3.2.4) a monitor chip's open drop-down is the only thing reached until it closes (B): its switches */
-    if (st_.chipMenu >= 0 && (panelFull3d_.w > 0.0f || panel2d_.w > 0.0f)) {
+    if (st_.chipMenu >= 0 && (panelFull3d_.w > 0.0f || panel2d_.w > 0.0f || panelShaderHub_.w > 0.0f)) {
       add(panelFull3d_, HitPanelFull3d, 12);
       add(panel2d_, HitPanel2D, 12);
+      add(panelShaderHub_, HitPanelShaderHub, 12);   /* (3.2.14) */
       return v;
     }
     if (st_.teselaMenu >= 0 && !panelMenuOpc_.empty()) {
@@ -9187,6 +9205,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
       for (size_t k = 0; k < panelPantallas_.size(); k++) add(panelPantallas_[k], HitPanelPantalla, 10, -1, (int)k);
     if (st_.marco) add(panelFull3d_, HitPanelFull3d, 10);   /* (2.0) Full 3D mode's switch, in the top bar */
     if (st_.marco) add(panel2d_, HitPanel2D, 10);   /* (3.1) and the 2D mode's */
+    if (st_.marco) add(panelShaderHub_, HitPanelShaderHub, 10);   /* (3.2.14) and ShaderHub's */
     if (st_.marco)
       for (int k = 0; k < 2; k++) add(panelWinMode_[k], HitPanelWindowMode, 10, -1, k);   /* (3.1) the window's pill */
     if (st_.marco)

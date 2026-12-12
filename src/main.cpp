@@ -78,6 +78,7 @@
 #include "kde_corners.h"     /* (2.2) and its screen corners */
 #include "saver.h"       /* (1.98) the screen savers */
 #include "pantallas.h"
+#include "shaderhub_choice.h"
 #include "service.h"     /* (v1.95) the service under any init system */
 #include "shaderhub.h"   /* (v1.18) ShaderHub's performance mode */
 #include "marca.h"       /* (v1.18) SpatialHub and ShaderHub */
@@ -6393,6 +6394,14 @@ static int cmdDeskCapture(int argc, char **argv) {
 
 // Moves the on-screen keyboard of `ctl hud` from the ODYSSEYVK_HUD_ANIMA steps (dx, dy, lit).
 static std::function<void(int, int, bool)> g_hudKeyboardStep;
+/* (3.2.14) the question about ShaderHub on a display without 3D (the service's card, and `ctl hud` with
+   ODYSSEYVK_HUD_AVISO=shaderhub): written again in the interface language each time it is shown */
+static void shaderHubQuestion(std::string &t, std::vector<std::string> &l) {
+  t = idioma::tr("¿Usar ShaderHub en este monitor?");
+  l = {idioma::tr("Efectos y generación de cuadros sobre juegos y vídeos a pantalla completa."),
+       idioma::tr("Se recuerda para este monitor. Se cambia en la flecha de su pestaña, en el hub.")};
+}
+
 static int cmdHudSelfTest(int argc, char **argv) {
   ViewerOpts o{};
   if (!parseViewerFlags(argc, argv, o)) return 2;
@@ -7061,6 +7070,12 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.state().askAvisoReabrir = true;
       hud.state().askAvisoSi = idioma::tr("Cerrar y aplicar");
       hud.state().askAvisoNo = idioma::tr("Luego");
+    }
+    if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "shaderhub")) {   /* (3.2.14) */
+      shaderHubQuestion(hud.state().askAviso, hud.state().askAvisoLineas);
+      hud.state().askAvisoReabrir = true;
+      hud.state().askAvisoSi = idioma::tr("Usar ShaderHub");
+      hud.state().askAvisoNo = idioma::tr("Dejar en 2D");
     }
     if (!std::strcmp(std::getenv("ODYSSEYVK_HUD_AVISO"), "tapa")) {
       hud.state().askAviso = idioma::tr("El juego tapa el 3D");
@@ -7788,9 +7803,6 @@ struct ServeCfg {
   std::string hubOutput;
   std::string gameDisplayIdentity;
   bool shaderHub = true;          /* (v1.18) `shaderhub = no`: sin la pastilla de ShaderHub en las pantallas sin 3D */
-  /* (3.2.7) `shaderhub_auto = si`: ShaderHub starts by itself on a screen without 3D, as before. With the default `no`,
-     a full-screen app on a 2D screen stays in 2D unless it has an explicit `auto = app:<mode>`; ShaderHub never does 3D. */
-  bool shaderHubAuto = false;
   std::string modelo;             /* .onnx de profundidad; vacio = la red de siempre */
   std::string nuestra;            /* la otra red (.onnx), la nativa, la del boton 2 del visor */
   std::string modeloVideo;        /* (v1.16) `modelo_video =`: la red solo para videos (vacio = la de siempre tambien) */
@@ -7963,7 +7975,6 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "pantalla_hub") cfg.hubOutput = v;
     else if (k == "game_display_identity") cfg.gameDisplayIdentity = v;
     else if (k == "shaderhub") cfg.shaderHub = !(strLower(v) == "no" || v == "0" || strLower(v) == "off");
-    else if (k == "shaderhub_auto") cfg.shaderHubAuto = (strLower(v) == "si" || strLower(v) == "on" || v == "1");
     else if (k == "modelo") cfg.modelo = expansionRuta(v);
     else if (k == "modelo_video") cfg.modeloVideo = v.empty() ? std::string() : expansionRuta(v);
     else if (k == "nuestra") cfg.nuestra = expansionRuta(v);
@@ -11017,6 +11028,9 @@ static int cmdServe(int argc, char **argv) {
   };
   /* (v1.55) the notice's card that asks (handover.h): what is done with its answer */
   std::function<void(bool)> noticeAnswer;
+  /* (3.2.14) when set, a card that closes without an answer (its minute runs out, its ✕, the layer is lost) calls this instead of
+     noticeAnswer(false): a question whose answer is kept must not keep a «no» nobody gave */
+  std::function<void()> noticeUnanswered;
   auto clearNotice = [&]() {
     ov->hideAsk();
     ov->hud().state().askAviso.clear();
@@ -11028,6 +11042,37 @@ static int cmdServe(int argc, char **argv) {
     tarjetaAviso = false;
     if (noticeAnswer) ov->quitarVelo(), ov->setPantalla(cfg.pantalla);   /* it came out where the game is */
     noticeAnswer = nullptr;
+    noticeUnanswered = nullptr;
+  };
+  /* (3.2.14) the first full-screen window on a display without 3D: a card on that display asks whether to use ShaderHub there
+     (shaderhub_choice.h). The answer is kept for the monitor; with no click nothing is kept and it is asked again next time.
+     1 = asked, 0 = another card is up (ask on a later look), -1 = there is no card to ask with (leave it in 2D this time) */
+  auto askShaderHub = [&](const WindowInfo &w, const std::string &output, const std::string &key, double now) -> int {
+    if (!hayTarjeta || !ov) return -1;
+    if (ov->askVisible()) return 0;
+    /* on that display, over a veil: a game may hold the mouse, and with the veil KWin lets it go without taking the focus */
+    ov->setPantalla(output);
+    ov->ponSoloVelo();
+    ov->hud().state().askAvisoReabrir = true;
+    ov->hud().state().askAvisoSi = idioma::tr("Usar ShaderHub");
+    ov->hud().state().askAvisoNo = idioma::tr("Dejar en 2D");
+    mostrarAviso(shaderHubQuestion, now);
+    if (!tarjetaAviso) {
+      ov->quitarVelo(), ov->setPantalla(cfg.pantalla);
+      return 0;
+    }
+    const std::string uuid = w.uuid;
+    noticeAnswer = [&preguntadas, uuid, output, key](bool yes) {
+      setShaderHubChoice(key, yes);
+      std::printf("[serve] ShaderHub on %s (%s): %s, kept for this monitor\n", output.c_str(), key.c_str(), yes ? "on" : "off");
+      std::fflush(stdout);
+      if (yes) preguntadas.erase(uuid);   /* the next look starts it over that window */
+    };
+    noticeUnanswered = [output]() {
+      std::printf("[serve] ShaderHub on %s: no answer, nothing kept (asked again next time)\n", output.c_str());
+      std::fflush(stdout);
+    };
+    return 1;
   };
   std::map<std::string, double> fullVisto;   /* since when each window has been full screen */
   double videoMinimizadaDesde = 0.0;
@@ -11692,8 +11737,10 @@ static int cmdServe(int argc, char **argv) {
         ov.reset();                       /* the dead connection is released */
         if (noticeAnswer) {   /* (v1.55) and the card that asked with it: nothing was said, nothing is closed */
           const auto answered = noticeAnswer;
-          noticeAnswer = nullptr, tarjetaAviso = false, avisoCuenta = 0.0;
-          answered(false);
+          const auto unanswered = noticeUnanswered;
+          noticeAnswer = nullptr, noticeUnanswered = nullptr, tarjetaAviso = false, avisoCuenta = 0.0;
+          if (unanswered) unanswered();
+          else answered(false);
         }
         hayTarjeta = abrirTarjeta();
         if (hayTarjeta)
@@ -13312,7 +13359,8 @@ static int cmdServe(int argc, char **argv) {
     }
     if (tarjetaAviso) {
       std::string acto = ov->takeAction();
-      if (acto.empty() && now - tarjetaAvisoT > 60.0) acto = "luego";
+      const bool timedOut = acto.empty() && now - tarjetaAvisoT > 60.0;
+      if (timedOut) acto = "luego";
       /* the countdown (v1.12): the button's number goes down each second and at zero it closes */
       if (acto.empty() && avisoCuenta > 0.0) {
         const int quedan = (int)std::ceil(avisoCuenta - (now - tarjetaAvisoT));
@@ -13326,9 +13374,11 @@ static int cmdServe(int argc, char **argv) {
       if (!acto.empty()) {
         if (acto == "cuenta") std::printf("[serve] la tarjeta de aviso se cierra sola (%.0f s)\n", avisoCuenta);
         const auto answered = noticeAnswer;
+        const auto unanswered = noticeUnanswered;
         const bool leaves = ov->hud().state().askAvisoDejar;
         clearNotice();
-        if (answered) answered(acto == "actualizar" || (acto == "cuenta" && !leaves));
+        if ((timedOut || acto == "close") && unanswered) unanswered();   /* the minute ran out, or the ✕: no answer */
+        else if (answered) answered(acto == "actualizar" || (acto == "cuenta" && !leaves));
       }
     }
     if (tarjetaActualizacion) {
@@ -13990,12 +14040,28 @@ static int cmdServe(int argc, char **argv) {
            What is noted as flat 2D (`flat`) for that application is left alone */
         const auto fijaSin3D = cfg.porApp.find(strLower(w.appId));
         const bool planoSin3D = fijaSin3D != cfg.porApp.end() && fijaSin3D->second == "flat";
-        /* (3.2.7) ShaderHub is a 2D viewer for screens without 3D, never 3D. It is only automatic when asked for
-           (`shaderhub_auto = si`), or for an application with an explicit `auto = app:<mode>`; otherwise the window is
-           left in 2D. Before, every full-screen app on a 2D screen got it. */
+        /* (3.2.14) ShaderHub is a 2D viewer for screens without 3D, never 3D. Whether it starts is chosen per monitor
+           (shaderhub_choice.h): the first time a card on that display asks and the answer is kept; the switch in the
+           monitor's chip drop-down changes it. An application with its own `auto = app:<mode>` and a 3D monitor set to
+           2D mode count as asked. Noa3's PR #9 had one global `shaderhub_auto`, off by default; this replaces it. */
         const bool explicitApp = fijaSin3D != cfg.porApp.end() && fijaSin3D->second != "flat";
-        const bool wantShaderHub = !planoSin3D && cfg.shaderHub && (cfg.shaderHubAuto || explicitApp);
-        if (wantShaderHub && !dry && !salidaSin3D.empty()) {
+        bool forcedLens = false;
+        for (const pantallas::Pantalla &p : knownDisplays) forcedLens = forcedLens || (p.conector == salidaSin3D && p.forzada);
+        const std::string displayKey = salidaSin3D.empty() ? std::string() : pantallas::keyOf(salidaSin3D, knownDisplays);
+        const auto choice = displayKey.empty() ? shaderhubchoice::Ask : (shaderhubchoice::Choice)shaderHubChoice(displayKey);
+        shaderhubchoice::Action action = shaderhubchoice::decide(choice, cfg.shaderHub, planoSin3D, explicitApp, forcedLens);
+        if (action == shaderhubchoice::AskFirst && (dry || displayKey.empty())) action = shaderhubchoice::Leave2D;
+        int asked = -1;
+        if (action == shaderhubchoice::AskFirst) {
+          asked = askShaderHub(w, salidaSin3D, displayKey, now);
+          if (asked == 0) preguntadas.erase(w.uuid);   /* another card is up: this window is looked at again */
+        }
+        if (asked == 1) {
+          std::printf("[serve] %s is full screen on %s, which has no 3D: asking whether to use ShaderHub there\n", w.appId.c_str(),
+                      salidaSin3D.c_str());
+        } else if (asked == 0) {
+          /* asked on a later look */
+        } else if (action == shaderhubchoice::Start && !dry && !salidaSin3D.empty()) {
           g_sesionSin3D = true;
           sesionSalida = salidaSin3D;
           desktopBeams.suspendOutput(salidaSin3D);
@@ -14005,13 +14071,15 @@ static int cmdServe(int argc, char **argv) {
           hijoUuid = w.uuid;
           hijoApp = strLower(w.appId);
           visorEscondidas = 0;
-          std::printf("[serve] ShaderHub: la pastilla sin 3D para %s en %s (una pantalla sin 3D)\n", w.appId.c_str(), salidaSin3D.c_str());
+          std::printf("[serve] ShaderHub: the pill without 3D for %s on %s (a screen without 3D)\n", w.appId.c_str(), salidaSin3D.c_str());
         } else {
-          std::printf("[serve] %s esta a pantalla completa en %s, que no tiene 3D: no se ofrece el 3D%s\n", w.appId.c_str(),
-                      salidaSin3D.empty() ? "una pantalla" : salidaSin3D.c_str(),
-                      planoSin3D ? " (y esa aplicacion esta apuntada como 2D plano: tampoco la pastilla de ShaderHub)"
-                                 : !cfg.shaderHub ? " (y la pastilla de ShaderHub esta apagada: shaderhub = no)"
-                                 : dry ? " (dry)" : !wantShaderHub ? " (y ShaderHub automatico esta apagado: shaderhub_auto = no)" : "");
+          std::printf("[serve] %s is full screen on %s, which has no 3D: 3D is not offered%s\n", w.appId.c_str(),
+                      salidaSin3D.empty() ? "a screen" : salidaSin3D.c_str(),
+                      planoSin3D ? " (and that application is noted as flat 2D: no ShaderHub pill either)"
+                                 : !cfg.shaderHub ? " (and the ShaderHub pill is off: shaderhub = no)"
+                                 : dry ? " (dry)"
+                                 : choice == shaderhubchoice::Off ? " (ShaderHub is off for this monitor)"
+                                 : action == shaderhubchoice::AskFirst ? " (no card to ask about ShaderHub with)" : "");
         }
         std::fflush(stdout);
         if (hijo > 0 && unaVez) break;
