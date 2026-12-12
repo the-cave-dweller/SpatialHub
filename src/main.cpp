@@ -43,6 +43,7 @@
 #include "weft_migration.h"
 #include "game_copies.h"
 #include "report_capture.h"   /* (3.0.14) the game capture of a bug report */
+#include "gpu_health.h"   /* (3.2.32) a card that asks for a reset */
 #include "anticheat.h"
 #include "crash_report.h"     /* (3.0.56) Smoke when a game dies: what killed it, and a report the user files */
 #include "../capa/feature_guard.h"   /* (3.0.24) Smoke: its per-game memory */
@@ -11140,6 +11141,7 @@ static int cmdServe(int argc, char **argv) {
   double fueraVideoDesde = 0.0;   /* when the video started being out of its place */
   bool cerrandoSesion = false;    /* we already told the viewer to leave; we are waiting for it to die */
   double hijoDesde = 0.0;         /* when the session in progress started */
+  static gpuhealth::Watch gpuWatch;   /* (3.2.32) the driver asked about its cards, apart: static, its thread may outlive this call */
   int reafirmadas = 0;            /* times we gave the full screen back to the video in this session */
   double reacomodoDesde = 0.0;    /* when the last retry was: do not hammer the compositor */
   bool avisoChicoHecho = false;   /* the "the video does not cover the canvas" notice goes only once */
@@ -12271,6 +12273,9 @@ static int cmdServe(int argc, char **argv) {
         g_sesionSin3D = false;
         sesionSalida.clear();
         std::fflush(stdout);
+        /* (3.2.32) a session has just ended: is a card asking for a reset? Asked apart, the answer is looked at below with
+           Steam's (gpu_health.h: on 12 Dec 2026 Rodolfo's 4090 refused every new session after an Xid 51 and nothing said why) */
+        gpuWatch.request();
         /* If the session closed because the video left, that window stays noted for a few seconds: it is the one that has
            to be given back to its normal state (why is explained below). Except if it was closed by leaving full screen
            (v1.12): there the full screen was removed by the user, and if they put it back it is to return to the video.
@@ -13513,6 +13518,26 @@ static int cmdServe(int argc, char **argv) {
          yourself»): only what was left pending from a change made with Steam open, when it closes (below) */
       if (now - miradaInteg >= 2.0) {
         miradaInteg = now;
+        /* (3.2.32) the driver's answer about its cards (asked when a session ends). Told once per state, with the desktop's
+           notification and not with our card: ours is drawn with the very card that may be refusing new work */
+        {
+          static std::string gpuSaid;
+          std::vector<gpuhealth::Card> cards;
+          if (gpuWatch.take(cards)) {
+            const std::string before = gpuSaid;
+            const std::string names = gpuhealth::newlyAsking(cards, gpuSaid);
+            if (!names.empty()) {
+              std::printf("[serve] gpu: %s asks for a reset (nvidia-smi's gpu_recovery_action): it opens no new 3D session until the computer restarts\n",
+                          names.c_str());
+              std::fflush(stdout);
+              avisoEscritorio(idioma::tr("La gráfica necesita reiniciarse"),
+                              idioma::trf("{} quedó en estado de error y no abre sesiones 3D nuevas. Guarda tu trabajo y reinicia el equipo.", {names}));
+            } else if (!before.empty() && gpuSaid.empty()) {
+              std::printf("[serve] gpu: no card asks for a reset any more (%s did)\n", before.c_str());
+              std::fflush(stdout);
+            }
+          }
+        }
         /* (v1.34) when Steam closes (or if it was already closed on starting), once: the overlay of the games with
            gamescope */
         {
