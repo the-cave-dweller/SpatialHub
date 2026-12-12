@@ -100,12 +100,28 @@ int main(int argc, char **argv) {
       std::fclose(o);
     }
   }
+  /* (3.2.38) what is in the last frame, for a test to tell a picture from a blank or a scrambled one: its top-left pixel as
+     red, green, blue, and how far apart the darkest and the brightest of some four thousand sampled pixels are */
+  int corner[3] = {0, 0, 0}, spread = 0;
+  if (have && !px.empty()) {
+    const int r = last.format == SH_DIRECT_BGRA8 ? 2 : 0, b = 2 - r;
+    corner[0] = px[(size_t)r], corner[1] = px[1], corner[2] = px[(size_t)b];
+    int lo = 255, hi = 0;
+    const uint32_t stepY = last.height / 64 + 1, stepX = last.width / 64 + 1;
+    for (uint32_t y = 0; y < last.height; y += stepY)
+      for (uint32_t x = 0; x < last.width; x += stepX) {
+        const uint8_t *q = px.data() + (size_t)y * last.stride + (size_t)x * 4;
+        const int l = (q[0] + q[1] + q[2]) / 3;
+        lo = l < lo ? l : lo, hi = l > hi ? l : hi;
+      }
+    spread = hi - lo;
+  }
   const double onFor = firstOn ? (double)(lastOn - firstOn) / 1e9 : 0.0;
   std::printf("RESULT taken=%llu torn=%llu skipped=%llu presents=%llu waits=%llu switches=%llu on_after=%.2f on_for=%.2f fps=%.1f size=%ux%u surface=%s "
-              "state=%s reason=\"%s\" back_to_window=%d sum=%llu\n",
+              "state=%s reason=\"%s\" back_to_window=%d corner=%d,%d,%d spread=%d sum=%llu\n",
               (unsigned long long)rd.taken(), (unsigned long long)rd.torn(), (unsigned long long)rd.skipped(), (unsigned long long)rd.presents(),
               (unsigned long long)rd.waits(), (unsigned long long)rd.switches(), firstOn ? since(firstOn) : -1.0, onFor, onFor > 0.2 ? (double)rd.taken() / onFor : 0.0,
               have ? last.width : 0, have ? last.height : 0, directframes::surfaceText(rd.surface()), rd.on() ? "direct" : "window",
-              directframes::reasonText(rd.reason()), backToWindow ? 1 : 0, (unsigned long long)sum);
+              directframes::reasonText(rd.reason()), backToWindow ? 1 : 0, corner[0], corner[1], corner[2], spread, (unsigned long long)sum);
   return rd.taken() > 0 ? 0 : 1;
 }

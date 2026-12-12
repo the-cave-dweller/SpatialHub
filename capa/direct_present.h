@@ -253,6 +253,7 @@ struct DirectState {
   VkBuffer buf = VK_NULL_HANDLE;
   VkDeviceMemory bufMem = VK_NULL_HANDLE;
   uint64_t slotSize = 0;
+  uint64_t fileBytes = 0;          /* (3.2.38) the file only grows: the viewer may be copying from what it mapped */
   uint64_t seq = 0;
   std::mutex mx;                   /* the swapchains and their images' state */
   std::unordered_map<VkSwapchainKHR, DirectSwap> swaps;   /* by the window's swapchain, the handle the game has */
@@ -260,6 +261,12 @@ struct DirectState {
   bool refused = false;            /* the game's last swapchain could not go direct: not asked for another until it changes */
   bool said = false;
 };
+
+/* (3.2.38) The region is named by the process, so one device of the process has it at a time: the first that makes it, until it
+   is destroyed. A second device opened meanwhile (a D3D11 one beside the game's D3D12, a probe) keeps its window: before, it
+   unlinked the name from under the first and the viewer lost the game */
+std::mutex g_directOwnerMx;
+DirectState *g_directOwner = nullptr;
 
 std::string directName() {
   const char *e = std::getenv("SPATIALHUB_DIRECT_SHM");
@@ -315,9 +322,13 @@ bool directLayout(Dispositivo *d, uint32_t w, uint32_t h) {
   __atomic_store_n(&s->h->lastSeq, 0, __ATOMIC_RELEASE);
   s->h->slotSize = 0;
   s->slotSize = 0;
-  if (ftruncate(s->fd, (off_t)total) != 0 || !directMap(s, total)) {
+  /* (3.2.38) the file is never made smaller: pages past a shrunk file's end go from every mapping, and the viewer may be in the
+     middle of copying a frame out of the layout it mapped (a smaller swapchain, 3840x2160 to 2560x1440, would have killed it) */
+  const bool grown = total <= s->fileBytes || ftruncate(s->fd, (off_t)total) == 0;
+  if (grown && total > s->fileBytes) s->fileBytes = total;
+  if (!grown || !directMap(s, total)) {
     anota("[direct] the shared region could not be made for %ux%u (%llu MiB): %s", w, h, (unsigned long long)(total >> 20), std::strerror(errno));
-    if (ftruncate(s->fd, SH_DIRECT_HEADER) != 0 || !directMap(s, SH_DIRECT_HEADER)) s->usable = false;
+    if (!directMap(s, SH_DIRECT_HEADER)) s->usable = false;
     return false;
   }
   const char *why = nullptr;
@@ -358,6 +369,7 @@ bool directLayout(Dispositivo *d, uint32_t w, uint32_t h) {
   if (why) {
     directDropBuffer(d);
     anota("[direct] the card cannot write into the shared region (%s): the frames stay with the window", why);
+    if (!directMap(s, SH_DIRECT_HEADER)) s->usable = false;   /* the header alone again; the file keeps its size */
     return false;
   }
   s->slotSize = need;
@@ -367,15 +379,19 @@ bool directLayout(Dispositivo *d, uint32_t w, uint32_t h) {
   return true;
 }
 
-/* when the device is made, with the queue it was given */
+/* when the device is made, with the queue it was given. Leaves d->direct null when the path cannot be on this device */
 void directCreate(Dispositivo *d, const DirectQueueAsk &ask) {
   {   /* MAKO's generator is another Vulkan program with the game's environment: it presents nothing */
     char exe[512];
     const ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
     if (n > 0 && std::strstr(std::string(exe, (size_t)n).c_str(), "mako-fg-host")) return;
   }
+  std::lock_guard<std::mutex> owner(g_directOwnerMx);
+  if (g_directOwner) {
+    anota("[direct] another device of this process has the region: this one keeps its window");
+    return;
+  }
   DirectState *s = new DirectState;
-  d->direct = s;
   s->family = ask.family, s->index = ask.index, s->families = ask.families;
   s->drawFamily = ask.drawFamily, s->drawIndex = ask.drawIndex;
 #define DIRECT_LOAD(field, name) s->field = (decltype(s->field))d->gdpa(d->dev, name)
@@ -388,36 +404,45 @@ void directCreate(Dispositivo *d, const DirectQueueAsk &ask) {
   DIRECT_LOAD(resetCb, "vkResetCommandBuffer");
   DIRECT_LOAD(freeCbs, "vkFreeCommandBuffers");
 #undef DIRECT_LOAD
-  const char *why = nullptr;
-  if (!d->hostPtrProps) why = "the device has no VK_EXT_external_memory_host";
-  if (!why && (!d->acquireImage || !d->destroySwapchain || !s->createFence || !s->waitFences || !s->fenceStatus || !s->resetFences || !s->copyImage || !s->resetCb))
-    why = "the device lacks a function the path needs";
-  if (!why) {
-    d->getQueue(d->dev, s->family, s->index, &s->queue);
-    if (!s->queue) why = "the device gave no queue";
-    else if (d->setLoaderData) d->setLoaderData(d->dev, s->queue);
-    if (s->queue && s->drawFamily == s->family && s->drawIndex == s->index) {
-      s->drawQueue = s->queue;
-    } else if (s->queue && s->drawFamily != UINT32_MAX) {
-      d->getQueue(d->dev, s->drawFamily, s->drawIndex, &s->drawQueue);
-      if (s->drawQueue && d->setLoaderData) d->setLoaderData(d->dev, s->drawQueue);
-    }
+  /* (3.2.38) whatever fails from here on, nothing of this is left behind: a state without its region made the first
+     vkCreateSwapchainKHR read a null header */
+  auto giveUp = [&](const char *why) {
+    anota("[direct] not available on this device (%s): the frames stay with the window", why);
+    if (s->semAcquired) d->destroySem(d->dev, s->semAcquired, nullptr);
+    if (s->semShown) d->destroySem(d->dev, s->semShown, nullptr);
+    if (s->semMixed) d->destroySem(d->dev, s->semMixed, nullptr);
+    if (s->drawPool && s->drawPool != s->pool) d->destroyPool(d->dev, s->drawPool, nullptr);
+    if (s->pool) d->destroyPool(d->dev, s->pool, nullptr);
+    if (s->base) munmap(s->base, s->mapped);
+    if (s->fd >= 0) close(s->fd), shm_unlink(s->name.c_str());
+    delete s;
+  };
+  if (!d->hostPtrProps) return giveUp("the device has no VK_EXT_external_memory_host");
+  if (!d->acquireImage || !d->destroySwapchain || !s->createFence || !s->destroyFence || !s->waitFences || !s->fenceStatus || !s->resetFences ||
+      !s->copyImage || !s->resetCb)
+    return giveUp("the device lacks a function the path needs");
+  d->getQueue(d->dev, s->family, s->index, &s->queue);
+  if (!s->queue) return giveUp("the device gave no queue");
+  if (d->setLoaderData) d->setLoaderData(d->dev, s->queue);
+  if (s->drawFamily == s->family && s->drawIndex == s->index) {
+    s->drawQueue = s->queue;
+  } else if (s->drawFamily != UINT32_MAX) {
+    d->getQueue(d->dev, s->drawFamily, s->drawIndex, &s->drawQueue);
+    if (s->drawQueue && d->setLoaderData) d->setLoaderData(d->dev, s->drawQueue);
   }
-  if (!why) {
-    VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-    pc.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    pc.queueFamilyIndex = s->family;
-    VkSemaphoreCreateInfo sc{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    bool pools = d->createPool(d->dev, &pc, nullptr, &s->pool) == VK_SUCCESS;
-    if (pools && s->drawQueue == s->queue) s->drawPool = s->pool;
-    else if (pools && s->drawQueue) {
-      pc.queueFamilyIndex = s->drawFamily;
-      if (d->createPool(d->dev, &pc, nullptr, &s->drawPool) != VK_SUCCESS) s->drawPool = VK_NULL_HANDLE, s->drawQueue = VK_NULL_HANDLE;
-    }
-    if (!pools || d->createSem(d->dev, &sc, nullptr, &s->semAcquired) != VK_SUCCESS ||
-        d->createSem(d->dev, &sc, nullptr, &s->semShown) != VK_SUCCESS || d->createSem(d->dev, &sc, nullptr, &s->semMixed) != VK_SUCCESS)
-      why = "its command pool or semaphores could not be made";
+  VkCommandPoolCreateInfo pc{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+  pc.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+  pc.queueFamilyIndex = s->family;
+  VkSemaphoreCreateInfo sc{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+  if (d->createPool(d->dev, &pc, nullptr, &s->pool) != VK_SUCCESS) return s->pool = VK_NULL_HANDLE, giveUp("its command pool could not be made");
+  if (s->drawQueue == s->queue) s->drawPool = s->pool;
+  else if (s->drawQueue) {
+    pc.queueFamilyIndex = s->drawFamily;
+    if (d->createPool(d->dev, &pc, nullptr, &s->drawPool) != VK_SUCCESS) s->drawPool = VK_NULL_HANDLE, s->drawQueue = VK_NULL_HANDLE;
   }
+  if (d->createSem(d->dev, &sc, nullptr, &s->semAcquired) != VK_SUCCESS || d->createSem(d->dev, &sc, nullptr, &s->semShown) != VK_SUCCESS ||
+      d->createSem(d->dev, &sc, nullptr, &s->semMixed) != VK_SUCCESS)
+    return giveUp("its semaphores could not be made");
   /* the regions of games that were killed: those of a process that no longer exists */
   if (DIR *dir = opendir("/dev/shm")) {
     while (dirent *e = readdir(dir)) {
@@ -428,21 +453,18 @@ void directCreate(Dispositivo *d, const DirectQueueAsk &ask) {
     closedir(dir);
   }
   s->name = directName();
-  shm_unlink(s->name.c_str());
+  shm_unlink(s->name.c_str());   /* that of an earlier process with this pid */
   s->fd = shm_open(s->name.c_str(), O_CREAT | O_RDWR, 0600);
-  if (s->fd < 0 || ftruncate(s->fd, SH_DIRECT_HEADER) != 0 || !directMap(s, SH_DIRECT_HEADER)) {
-    anota("[direct] the shared region %s could not be made (%s): the frames stay with the window", s->name.c_str(), std::strerror(errno));
-    if (s->fd >= 0) close(s->fd), shm_unlink(s->name.c_str());
-    s->fd = -1;
-    return;
-  }
+  if (s->fd < 0 || ftruncate(s->fd, SH_DIRECT_HEADER) != 0 || !directMap(s, SH_DIRECT_HEADER)) return giveUp("the shared region could not be made");
+  s->fileBytes = SH_DIRECT_HEADER;
   std::memset(s->h, 0, SH_DIRECT_HEADER);
   s->h->version = SH_DIRECT_VERSION, s->h->pid = (int32_t)getpid(), s->h->slots = SH_DIRECT_SLOTS;
-  s->h->state = SH_DIRECT_PASS, s->h->reason = why ? SH_DIRECT_WHY_DEVICE : SH_DIRECT_WHY_NO_READER;
+  s->h->state = SH_DIRECT_PASS, s->h->reason = SH_DIRECT_WHY_NO_READER;
   __atomic_store_n(&s->h->magic, SH_DIRECT_MAGIC, __ATOMIC_RELEASE);
-  s->usable = !why;
-  if (why) anota("[direct] not available on this device (%s): the frames stay with the window", why);
-  else if (!s->drawQueue) anota("[direct] ready: a queue of the layer's own (family %u, number %u) and none that draws (frames of 10 bits stay with the window), the region %s", s->family, s->index, s->name.c_str());
+  s->usable = true;
+  d->direct = s;
+  g_directOwner = s;
+  if (!s->drawQueue) anota("[direct] ready: a queue of the layer's own (family %u, number %u) and none that draws (frames of 10 bits stay with the window), the region %s", s->family, s->index, s->name.c_str());
   else anota("[direct] ready: queues of the layer's own (family %u number %u to copy, family %u number %u for frames of 10 bits), the region %s; the frames go straight to the viewer while it asks for them",
              s->family, s->index, s->drawFamily, s->drawIndex, s->name.c_str());
 }
@@ -481,7 +503,11 @@ void directDestroy(Dispositivo *d) {
   if (s->drawPool && s->drawPool != s->pool) d->destroyPool(d->dev, s->drawPool, nullptr);
   if (s->pool) d->destroyPool(d->dev, s->pool, nullptr);
   if (s->base) munmap(s->base, s->mapped);
-  if (s->fd >= 0) close(s->fd), shm_unlink(s->name.c_str());
+  {
+    std::lock_guard<std::mutex> owner(g_directOwnerMx);
+    if (s->fd >= 0) close(s->fd);
+    if (g_directOwner == s) shm_unlink(s->name.c_str()), g_directOwner = nullptr;   /* the name is this device's, nobody else's */
+  }
   d->direct = nullptr;
   delete s;
 }
@@ -516,6 +542,10 @@ bool directWanted(Dispositivo *d, const VkSwapchainCreateInfoKHR *ci, uint32_t *
     return *why = SH_DIRECT_WHY_SHAPE, false;
   std::lock_guard<std::mutex> g(s->mx);   /* the header moves when the region is laid out again */
   if (!shDirectReaderOn(s->h, directNow())) return *why = SH_DIRECT_WHY_NO_READER, false;
+  /* (3.2.38) the region carries one swapchain's frames: a second window of the game keeps its own swapchain (before, it took the
+     layout from the first, whose frames then stopped for ever). The one this swapchain replaces does not count */
+  for (const auto &kv : s->swaps)
+    if (!kv.second.retired && kv.first != ci->oldSwapchain) return *why = SH_DIRECT_WHY_BUSY, false;
   return true;
 }
 
@@ -641,9 +671,9 @@ void directCreated(Dispositivo *d, VkSwapchainKHR real, const VkSwapchainCreateI
     s->swaps.emplace(real, std::move(w));
   } else if (why != SH_DIRECT_WHY_NO_READER || !s->said) {
     static const char *const kWhy[] = {"", "no viewer asks for them yet", "its format or colour space (HDR) is not one the frames travel in", "the device cannot",
-                                       "layers, protected or shared presentation"};
+                                       "layers, protected or shared presentation", "another swapchain of the game has the path"};
     anota("[direct] off for this swapchain (%ux%u to %s, format %d, colour space %d): %s", ci->imageExtent.width, ci->imageExtent.height,
-          directSurfaceName(surface), (int)ci->imageFormat, (int)ci->imageColorSpace, why < 5 ? kWhy[why] : "?");
+          directSurfaceName(surface), (int)ci->imageFormat, (int)ci->imageColorSpace, why < 6 ? kWhy[why] : "?");
     s->said = true;
   }
 }
@@ -677,6 +707,8 @@ bool directAcquire(Dispositivo *d, VkSwapchainKHR sw, uint64_t timeout, VkSemaph
   auto it = s->swaps.find(sw);
   if (it == s->swaps.end()) {
     if (!on || s->refused || t0 - s->askedNs < 3000000000ull) return false;
+    for (const auto &kv : s->swaps)
+      if (!kv.second.retired) return false;   /* (3.2.38) another swapchain has the path: this one stays with its window */
     s->askedNs = t0;
     s->h->switches++;
     anota("[direct] the viewer asks for the frames: the game is asked for a new swapchain");

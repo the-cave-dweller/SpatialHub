@@ -3170,20 +3170,27 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   bool directFramesArmed = false;
   {
     directarm::In da;
-    da.userSaid = std::getenv("SPATIALHUB_DIRECT_FRAMES");
+    /* (3.2.38) what the game's own line says, by its value: an empty one is as if it were not there, and a value this launcher
+       exported itself (a launcher that starts another through `spatialhub game` inherits it) is not the user's */
+    const char *said = std::getenv("SPATIALHUB_DIRECT_FRAMES");
+    const bool ours = std::getenv("SPATIALHUB_DIRECT_BY_LAUNCHER") != nullptr;
+    da.userSaid = said && *said && !ours ? said : nullptr;
     da.insideGamescope = gs;
     da.generatesInGame = launchdecision::generatesInGame(in);
     da.cards = integ::tarjetasParaJuego().size();
-    if (!da.userSaid && !gs && da.cards >= 2) {
+    if (!gs && da.cards >= 2) {
       da.desktopCard = compositorcard::compositorCardPci();
       da.gameCard = !integ::renderCard(settings).empty() ? integ::renderCard(settings) : integ::pciJuego();
     }
     const directarm::Decision dd = directarm::decide(da);
     directFramesArmed = dd.arm;
     if (!da.userSaid) {
-      if (dd.arm) ::setenv("SPATIALHUB_DIRECT_FRAMES", "1", 1), ::setenv("SPATIALHUB_DIRECT_DESKTOP_PCI", da.desktopCard.c_str(), 1);
-      else ::unsetenv("SPATIALHUB_DIRECT_DESKTOP_PCI");
+      if (dd.arm) ::setenv("SPATIALHUB_DIRECT_FRAMES", "1", 1), ::setenv("SPATIALHUB_DIRECT_BY_LAUNCHER", "1", 1);
+      else ::unsetenv("SPATIALHUB_DIRECT_FRAMES"), ::unsetenv("SPATIALHUB_DIRECT_BY_LAUNCHER");
     }
+    /* the desktop's card goes with it whoever armed it, so that the layer stands aside if the game opens that card */
+    if (dd.arm && !da.desktopCard.empty()) ::setenv("SPATIALHUB_DIRECT_DESKTOP_PCI", da.desktopCard.c_str(), 1);
+    else if (!da.userSaid) ::unsetenv("SPATIALHUB_DIRECT_DESKTOP_PCI");
     if (dd.arm && !da.userSaid)
       std::fprintf(stderr, "[launch] Game %s: drawn on %s and the desktop composited on %s: %s\n", appid.c_str(),
                    da.gameCard.empty() ? "a card its settings do not name" : da.gameCard.c_str(), da.desktopCard.c_str(), directarm::text(dd.why));
@@ -3216,15 +3223,14 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
      inside the game, their config is written for the layer (efectos::textoCapa) and the layer goes in with it; in the viewer,
      a config of ours left by an earlier line is taken out, with the enable variable that came only with it */
   if (!appid.empty()) {
-    launchdecision::EffectsDecision fx = integ::effectsOf(settings);
-    /* (3.2.34) with the game's frames going straight to the viewer, a layer under ours never sees a present: the effects chosen
-       inside the game run in the viewer, which is where the frame goes */
-    const bool fxMoved = directFramesArmed && fx.layer != launchdecision::EffectsLayer::None;
-    if (fxMoved) {
-      std::fprintf(stderr, "[spatialhub] Game %s: its effects were chosen inside it (%s), but its frames go straight to the viewer: they run in the viewer\n",
+    const launchdecision::EffectsDecision fx = integ::effectsOf(settings);
+    /* (3.2.38) effects chosen inside the game stay there also when the direct frames are armed: the viewer applies them itself
+       while the frames come straight from the game (their layer sits under ours and sees no present then), and the game does
+       when it is shown through its own window. In 3.2.34 they were taken out at launch, and a game played without the viewer
+       had no effects at all */
+    if (directFramesArmed && fx.layer != launchdecision::EffectsLayer::None)
+      std::fprintf(stderr, "[spatialhub] Game %s: its effects run inside it (%s); while its frames go straight to the viewer, the viewer applies them\n",
                    appid.c_str(), launchdecision::name(fx.layer));
-      fx.layer = launchdecision::EffectsLayer::None, fx.addEnable = false;
-    }
     for (const launchdecision::EffectsLayer layer : {launchdecision::EffectsLayer::VkDaedalus, launchdecision::EffectsLayer::VkBasalt}) {
       const char *config = std::getenv(launchdecision::configVariable(layer));
       if (layer == fx.layer || !config || !launchdecision::isEffectsLayerConfig(config)) continue;
@@ -3248,7 +3254,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
         std::fprintf(stderr, "[spatialhub] Game %s: the effects config for %s could not be written, so they run in the viewer: %s\n", appid.c_str(),
                      launchdecision::name(fx.layer), err.c_str());
       }
-    } else if (setting("efectos_juego") == "1" && !fxMoved) {
+    } else if (setting("efectos_juego") == "1") {
       std::fprintf(stderr, "[spatialhub] Game %s: its effects were chosen inside it, but neither vkDaedalus nor vkBasalt is installed: they run in the viewer\n",
                    appid.c_str());
     }
@@ -3319,7 +3325,10 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
      it can be turned on with the game open, or out. And inside gamescope, without its upscaling (a profile that had it set is
      left without it) */
   if (!installed || appid.empty()) return;
-  const bool quiere = d.makoLoaded;
+  /* (3.2.38) not asleep (x0) with the direct frames armed: switched on from the menu it would never see a present. The menu
+     then says it is not in the game, and choosing it leaves it for the next launch, as always */
+  const bool asleepForNothing = d.makoLoaded && d.x0 && directFramesArmed;
+  const bool quiere = d.makoLoaded && !asleepForNothing;
   if (gs) {
     const std::string exe = exeFg;
     const mako::Perfil p = exe.empty() ? mako::Perfil{} : mako::leer(exe);
@@ -3342,7 +3351,8 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     if (!std::getenv("DISABLE_LSFGVK") && mako::lsfgVkInstalado()) ::setenv("DISABLE_LSFGVK", "1", 1);
   } else if (!quiere) {
     std::fprintf(stderr, "[spatialhub] Game %s (%s) launches without MAKO: %s\n", appid.c_str(), exeFg.c_str(),
-                 weftGame ? "Weft generates its frames, in the viewer"
+                 asleepForNothing ? "its frames go straight to the viewer, where a generator asleep in the game would never see one"
+                 : weftGame ? "Weft generates its frames, in the viewer"
                  : d.path == launchdecision::Path::Wsi ? "it presents through gamescope's WSI layer, where MAKO never goes"
                                                        : "it has an anticheat, or x0 is off, and nothing generates in it");
     ::unsetenv("ENABLE_MAKO");

@@ -11,11 +11,13 @@
    No Vulkan here. tools/test_direct_frames.cpp walks it against a writer of its own; tools/direct_probe.cpp is a reader for the
    bench (frames a second, age, torn ones, a picture of one). */
 #include <fcntl.h>
+#include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -62,16 +64,28 @@ class Reader {
     const int fd = shm_open(regionName(pid_).c_str(), O_RDWR, 0);
     if (fd < 0) return false;
     struct stat sb {};
-    void *m = fstat(fd, &sb) == 0 && sb.st_size >= (off_t)SH_DIRECT_HEADER ? mmap(nullptr, SH_DIRECT_HEADER, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+    /* (3.2.38) only a regular file of this user's: the name alone does not make it the game's */
+    void *m = fstat(fd, &sb) == 0 && S_ISREG(sb.st_mode) && sb.st_uid == getuid() && sb.st_size >= (off_t)SH_DIRECT_HEADER
+                  ? mmap(nullptr, SH_DIRECT_HEADER, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0)
+                  : MAP_FAILED;
     if (m == MAP_FAILED) {
       ::close(fd);
       return false;
     }
     const ShDirectHeader *h = (const ShDirectHeader *)m;
     const char *named = std::getenv("SPATIALHUB_DIRECT_SHM");
-    if (__atomic_load_n(&h->magic, __ATOMIC_ACQUIRE) != SH_DIRECT_MAGIC || h->version != SH_DIRECT_VERSION || (!(named && *named) && h->pid != (int32_t)pid_)) {
+    const bool byName = named && *named;
+    if (__atomic_load_n(&h->magic, __ATOMIC_ACQUIRE) != SH_DIRECT_MAGIC || h->version != SH_DIRECT_VERSION || h->slots != SH_DIRECT_SLOTS ||
+        (!byName && h->pid != (int32_t)pid_)) {
       munmap(m, SH_DIRECT_HEADER);
       ::close(fd);
+      return false;
+    }
+    /* (3.2.38) a game that was killed leaves its region behind (95 MiB at 3840x2160): it is taken away here */
+    if (!byName && h->pid > 0 && kill((pid_t)h->pid, 0) != 0 && errno == ESRCH) {
+      munmap(m, SH_DIRECT_HEADER);
+      ::close(fd);
+      shm_unlink(regionName(pid_).c_str());
       return false;
     }
     fd_ = fd, h_ = (ShDirectHeader *)m;
@@ -121,7 +135,11 @@ class Reader {
       slots_ = nullptr, slotsBytes_ = 0;
       const uint64_t total = h_->total, slotSize = h_->slotSize;
       struct stat sb {};
-      if (slotSize == 0 || total < SH_DIRECT_HEADER + SH_DIRECT_SLOTS * slotSize || fstat(fd_, &sb) != 0 || (uint64_t)sb.st_size < total) return false;
+      /* (3.2.38) sizes that cannot overflow, whatever the header says */
+      const uint64_t kMaxSlot = SH_DIRECT_DATA + (uint64_t)SH_DIRECT_MAX_SIDE * SH_DIRECT_MAX_SIDE * 4u + 8u + 65536u;
+      if (slotSize == 0 || slotSize > kMaxSlot || total < SH_DIRECT_HEADER + SH_DIRECT_SLOTS * slotSize || total > SH_DIRECT_HEADER + (SH_DIRECT_SLOTS + 1) * kMaxSlot ||
+          fstat(fd_, &sb) != 0 || (uint64_t)sb.st_size < total)
+        return false;
       void *m = mmap(nullptr, total - SH_DIRECT_HEADER, PROT_READ, MAP_SHARED, fd_, SH_DIRECT_HEADER);
       if (m == MAP_FAILED) return false;
       slots_ = (uint8_t *)m, slotsBytes_ = total - SH_DIRECT_HEADER, slotSize_ = slotSize, generation_ = g;
@@ -172,6 +190,7 @@ inline const char *reasonText(uint32_t why) {
     case SH_DIRECT_WHY_FORMAT: return "the game's swapchain is not 8 bits per channel in sRGB";
     case SH_DIRECT_WHY_DEVICE: return "the game's device cannot";
     case SH_DIRECT_WHY_SHAPE: return "layers, protected or shared presentation";
+    case SH_DIRECT_WHY_BUSY: return "another window of the game has the path";
     default: return "";
   }
 }

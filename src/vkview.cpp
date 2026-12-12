@@ -846,6 +846,10 @@ static ajenas::Estado g_ajenas;
 }
 static std::string g_profJuego;
 static std::string g_directFrames;   /* (3.2.34) the game's frames straight from the game (direct_frames.h): how it stands, for the state file */
+/* (3.2.38) the reader itself, at file scope so that the paths that leave the capture branch early (the screen handed over) can
+   stop asking at once; and whether the frames come that way right now (the effects «inside the game» then run here) */
+static directframes::Reader g_direct;
+static bool g_directOn = false;
 /* the FPS box: `fps_juego = no` in serve.conf (ODYSSEYVK_FPS_JUEGO=0) removes it; the settings window changes it live with
    the `fps_juego` order */
 static bool g_fpsCuadro = [] {
@@ -7147,7 +7151,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static int rendEf = -1;
         static bool inGameEf = false;
         const bool rendAhora = esShaderHub && shaderhub::rendimiento();
-        const bool inGameNow = g_effectsInGame && !forzado && !esVideoEf && !desktopEf;
+        /* (3.2.38) not while the game's frames come straight from the game: the effects' layer sits under ours and sees no
+           present then, so the viewer applies them; back in the game as soon as the frames go through its window again */
+        const bool inGameNow = g_effectsInGame && !g_directOn && !forzado && !esVideoEf && !desktopEf;
         const int effectsSource = mediaEffectsAllowed ? 1 : desktopEf ? 2 : 0;
         if (effectsSource != juegoEf || f != firmaEf || app != appEf || (rendAhora ? 1 : 0) != rendEf || g_reescala.firma != firmaRsEf ||
             inGameNow != inGameEf) {
@@ -8149,6 +8155,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
       ui.entregar = false;
       ui.entregada = true;
+      g_direct.beat(false, g_hzPanel), g_directOn = false;   /* (3.2.38) the game goes back to its window now, not two seconds later */
       escribirEntregada();
       rig.rateOwed = !monitorHzBack(), rig.shutDown();
       glfwIconifyWindow(win);
@@ -8677,8 +8684,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          giving the game images of its own; while that is on, the window's own frames (its first one, standing still) are not
          taken. Only games the launcher armed have the region: for the rest this looks for a file twice a second */
       bool directOn = false;
+      static bool directWasOn = false;
       if (!opts.desktop && sobreJuego(ui)) {
-        static directframes::Reader direct;
+        directframes::Reader &direct = g_direct;
         static long directPid = 0;
         static double directPidAt = -10.0, directSaidAt = 0.0;
         static int directSaid = -1;
@@ -8694,8 +8702,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           directPid = pid > 0 ? (long)ajenas::juegoDeLaVentana(pid) : 0;
         }
         if (directPid > 0 && direct.open(directPid)) {
-          direct.beat(!ui.entregada && !ui.entregar, g_hzPanel);
+          direct.beat(true, g_hzPanel);   /* the paths that hand the screen over stop asking themselves (g_direct) */
           directOn = direct.on();
+          /* (3.2.38) the window's flow is not read meanwhile, but its count is kept up: when the frames go back through the
+             window, only a frame the window gets from then on is taken (not the first frame it has held since) */
+          if (directOn) lastFrameCount = captureFrames;
           if ((int)directOn != directSaid) {
             directSaid = directOn ? 1 : 0;
             directSaidAt = now, taken0 = direct.taken(), presents0 = direct.presents();
@@ -8730,7 +8741,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               ultimoNuevo = lastArrival = now;   /* the window's flow stands still on purpose: it is not a stopped capture */
               reintentos = 0;
               const uint64_t t = directframes::nowNs();   /* (3.2.36) how old the frame is when the viewer takes it */
-              if (t >= df.presentNs) ageMs += (double)(t - df.presentNs) / 1e6, ageN++;
+              const double age = t >= df.presentNs ? (double)(t - df.presentNs) / 1e9 : 0.0;
+              ageMs += age * 1e3, ageN++;
+              if (g_hazStopped < 0.0) g_haz.arrived(now - age, now, g_hzPanel);   /* (3.2.38) ShaderBeam's pace: the game's own arrival */
             } else if (upload == VkWeave::MemoryUpload::Busy) {
               busyTurns++;   /* (3.2.36) every upload slot still on the card: the turn takes no frame and the next one tries again */
             } else if (upload == VkWeave::MemoryUpload::Failed && !importWarned) {
@@ -8752,6 +8765,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           g_directFrames.clear();
         }
       }
+      if (directWasOn && !directOn) ultimoNuevo = now;   /* (3.2.38) back to the window: its watchdog starts counting from here */
+      directWasOn = directOn, g_directOn = directOn;
       if (!directOn && captureFrames > 0 && captureFrames != lastFrameCount && wv.hazTomaCuadro() && tocaPaso) {
         CapturedFrame cf;
         if (cap.lastFrame(cf)) {
@@ -9088,6 +9103,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             if (opts.desktopReturn && !opts.desktop) ui.exitVideo = true;
             else ui.quit = true;
           }
+        } else if (directOn) {
+          /* (3.2.38) the frames come straight from the game: the window's stream stands still on purpose and is not asked for
+             again (before, one stall of the game left it being torn down and asked for every second) */
         } else if ((lastFrameCount == 0 && now - t0 > 5.0 && reintentos < 12) ||
                    (ultimoNuevo > 0.0 && now - ultimoNuevo > 2.0 && !ui.robando &&
                     /* (2.0) a desktop in which nothing moves sends nothing: only if the stream itself was cut */

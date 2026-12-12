@@ -9,7 +9,8 @@
 # What it checks, for an X11 window (through Xwayland) and for a Wayland one:
 #   - the game is asked for a new swapchain when the reader starts asking, and its frames then arrive whole (no torn copy);
 #   - with vsync the game is held to the refresh the reader says (165 here), and without it nothing holds it;
-#   - when the reader stops asking, the game goes back to its window within seconds.
+#   - when the reader stops asking, the game goes back to its window within seconds;
+#   - the last frame is a picture of vkcube (a grey corner, a brighter cube), not a blank or a scrambled one.
 # The frames a second it prints are of this computer; it fails only on what must hold anywhere.
 set -eu
 build=$(cd "$1" && pwd)
@@ -86,6 +87,11 @@ for c in cases:
     need(c, c['surface'] == ('Wayland' if wayland else 'X11'), f"window kind {c['surface']}")
     need(c, torn * 50 <= taken, f"{torn} torn copies of {taken}")
     need(c, any('the window has its first frame' in l for l in c['layer']), 'the window never got its first frame')
+    # the picture itself: vkcube's background is an even dark grey and its cube is brighter. A blank frame has no spread; swapped
+    # or scrambled channels do not leave a grey corner
+    r, g, b = (int(x) for x in c.get('corner', '0,0,0').split(','))
+    need(c, max(r, g, b) - min(r, g, b) <= 6 and 20 <= g <= 140, f"the corner is {r},{g},{b}, not vkcube's grey background")
+    need(c, int(c.get('spread', '0')) >= 20, f"a flat picture (spread {c.get('spread')}): the cube is not in it")
     if ' mode 2' in c['name']:
         need(c, 150.0 <= fps <= 172.0, f"with vsync {fps} frames a second, not the 165 asked for")
     else:

@@ -3,6 +3,28 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.38 · La vía directa, repasada antes de que falle en un juego
+
+- **De dónde sale.** Cuatro revisores leyeron por separado el código de la 3.2.34 (la capa, los fallos y la concurrencia, los juegos de verdad y el protocolo con el visor y el lanzador) y otros cuatro intentaron tumbar cada hallazgo. Quedaron 28 confirmados, que son unos quince distintos. Ninguno se había visto todavía en un juego; se corrigen aquí.
+- **Lo que podía dejar un juego a 9 cuadros otra vez o tirar el visor:**
+  - *Un segundo dispositivo del juego le quitaba la zona al primero.* La zona compartida lleva el nombre del proceso, y cada dispositivo de Vulkan hacía la suya: un juego de D3D12 que abre además uno de D3D11 (vídeo, una prueba de capacidades) desenlazaba la del que presenta, y el visor perdía el juego. Ahora la tiene un solo dispositivo por proceso, el primero, hasta que se destruye.
+  - *Al bajar la resolución del juego el visor podía morir.* La zona se encogía en el mismo archivo mientras el visor copiaba un cuadro de ella (3840x2160 a 2560x1440, de pantalla completa a ventana). El archivo ya solo crece.
+  - *Una segunda ventana del juego congelaba la primera.* La zona lleva los cuadros de una cadena de imágenes; ahora una sola va por la vía directa y las demás se quedan con su ventana.
+  - *Sin zona, el juego fallaba al crear su cadena de imágenes.* Si la memoria compartida no se podía crear quedaba un estado a medias; ahora no queda nada y el juego sigue por su ventana.
+  - *Un tirón del juego dejaba la captura reiniciándose cada segundo.* Con los cuadros viniendo directos, el vigilante del flujo de la ventana ya no actúa.
+- **Lo demás:**
+  - Al volver a la ventana no se enseña el primer cuadro que la ventana guardaba desde que empezó la vía directa.
+  - Al entregar la pantalla (Tab) el visor deja de pedir los cuadros en el acto, y el juego vuelve a su ventana sin esperar dos segundos.
+  - ShaderBeam recibe el ritmo del juego también por la vía directa.
+  - Los efectos elegidos «dentro del juego» se quedan en el juego: el visor los aplica mientras los cuadros vienen directos (su capa va por debajo de la nuestra y entonces no ve nada) y el juego cuando se muestra por su ventana. En la 3.2.34 se quitaban al lanzar, y un juego jugado sin el visor se quedaba sin efectos.
+  - MAKO dormido (x0) no se carga con la vía directa armada: encendido desde el menú no habría visto ningún cuadro. El menú dice entonces que no está en el juego y elegirlo lo deja para el siguiente inicio.
+  - El visor solo acepta una zona que sea un archivo del propio usuario, de un juego vivo y con tamaños creíbles; la de un juego que murió sin cerrarse (95 MiB a 3840x2160) se retira.
+  - `SPATIALHUB_DIRECT_FRAMES` se mira por su valor (vacía es como si no estuviera) y la que exporta el propio lanzador va marcada, para que un lanzador que arranca a otro no la tome por la del usuario.
+  - Una tarjeta perdida se anota también cuando el cuadro iba por la vía directa; `vkWaitForPresent2KHR` se atiende como su forma anterior; los reintentos al crear el dispositivo devuelven la cadena de capas a su sitio.
+- **La prueba de ventana comprueba ahora la imagen** (`tools/test_direct_present.sh`): la esquina gris de vkcube y el cubo, no solo que lleguen cuadros.
+- **Lo que queda sin arreglar, a sabiendas:** una presentación que nombra a la vez una cadena directa y otra de ventana pierde los datos adicionales de la segunda; las capas que van por debajo de la nuestra ven un solo cuadro por cadena; y el lanzador decide por la tarjeta que dicen los ajustes del juego, no por la que el juego abre al final (ahí la capa solo se aparta si es la del escritorio).
+- Probado sin juego: `tools/test_direct_frames.sh` (94 comprobaciones), `tools/test_direct_present.sh` (ventanas X11 y Wayland), el visor de punta a punta en un KWin aparte y el lanzador real en un HOME desechable con sus tarjetas. Sin probar todavía en un juego.
+
 ## Versión 3.2.36 · Con el juego en otra tarjeta: el visor en prioridad normal, la red de profundidad fuera de la tarjeta del juego y el tiempo de tarjeta por etapas
 
 - **Lo que pasó.** Con la 3.2.34, NINJA GAIDEN 2 pasó de 9 a 60 cuadros por segundo en la RTX 4090, pero el visor, en la RTX 5080 con los dos monitores, solo mostraba 33 y tomaba 22 de esos 60. Rodolfo: «no es normal, debería ocupar algo parecido a lo que ocupaba en la tarjeta principal» y «la finalidad es librar a la tarjeta principal de toda carga complementaria».

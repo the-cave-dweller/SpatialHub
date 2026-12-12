@@ -54,6 +54,8 @@
 #define SH_DIRECT_WHY_FORMAT 2u       /* the swapchain's format is not one the frames can be copied in (HDR, 10 bits) */
 #define SH_DIRECT_WHY_DEVICE 3u       /* the device gave no queue of the layer's own, or no shared memory */
 #define SH_DIRECT_WHY_SHAPE 4u        /* layers, protected or shared-present swapchains */
+#define SH_DIRECT_WHY_BUSY 5u         /* another swapchain of the game already has the path (the region carries one at a time) */
+#define SH_DIRECT_MAX_SIDE 16384u     /* no frame is wider or taller: what a reader accepts from a header it did not write */
 
 /* ShDirectSlot::format: four bytes a pixel, in memory order */
 #define SH_DIRECT_BGRA8 1u
@@ -135,9 +137,12 @@ typedef struct ShDirectFrame {
 static inline int shDirectLatest(const ShDirectHeader *h, const uint8_t *slots, uint64_t slotsBytes, uint64_t after, ShDirectFrame *out) {
   const uint64_t slotSize = h->slotSize;
   const uint64_t seq = __atomic_load_n(&h->lastSeq, __ATOMIC_ACQUIRE);
-  if (seq == 0 || seq <= after || slotSize < SH_DIRECT_DATA + 8u) return 0;
+  /* (3.2.38) the header is another process's: every size is checked so that nothing here multiplies past 64 bits or reads past
+     what the reader mapped, whatever the header says */
+  const uint64_t kMaxSlot = SH_DIRECT_DATA + (uint64_t)SH_DIRECT_MAX_SIDE * SH_DIRECT_MAX_SIDE * 4u + 8u + 65536u;
+  if (seq == 0 || seq <= after || slotSize < SH_DIRECT_DATA + 8u || slotSize > kMaxSlot) return 0;
   const uint64_t i = shDirectSlotOf(seq);
-  if ((i + 1) * slotSize > slotsBytes) return 0;   /* mapped before the layout grew */
+  if (slotsBytes / slotSize <= i) return 0;   /* mapped before the layout grew */
   const uint8_t *s = slots + i * slotSize;
   ShDirectSlot head;
   uint64_t tail;
@@ -145,7 +150,8 @@ static inline int shDirectLatest(const ShDirectHeader *h, const uint8_t *slots, 
   memcpy(&tail, s + slotSize - 8u, sizeof tail);
   if (head.seqBefore != seq || tail != seq) return 0;
   if (head.generation != h->generation) return 0;
-  if (head.width == 0 || head.height == 0 || head.stride < head.width * 4u) return 0;
+  if (head.width == 0 || head.height == 0 || head.width > SH_DIRECT_MAX_SIDE || head.height > SH_DIRECT_MAX_SIDE) return 0;
+  if (head.stride < head.width * 4u || head.stride > SH_DIRECT_MAX_SIDE * 4u) return 0;
   if (SH_DIRECT_DATA + (uint64_t)head.stride * head.height + 8u > slotSize) return 0;
   if (head.format != SH_DIRECT_BGRA8 && head.format != SH_DIRECT_RGBA8) return 0;
   out->seq = seq, out->presentNs = head.presentNs;

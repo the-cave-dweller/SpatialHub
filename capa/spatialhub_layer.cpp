@@ -355,6 +355,9 @@ struct Dispositivo {
   PFN_vkAcquireNextImage2KHR acquireImage2 = nullptr;
   PFN_vkReleaseSwapchainImagesEXT releaseImages = nullptr;
   PFN_vkWaitForPresentKHR waitForPresent = nullptr;
+#ifdef VK_KHR_present_wait2
+  PFN_vkWaitForPresent2KHR waitForPresent2 = nullptr;
+#endif
   struct DirectState *direct = nullptr;
   long extrasVistos = 0;
   /* phase 3b (probe): the render targets, to find the image where the game draws the HUD. MEASURED (phase 3): DLSS's 4K
@@ -2488,6 +2491,19 @@ VKAPI_ATTR VkResult VKAPI_CALL WaitForPresentKHR(VkDevice device, VkSwapchainKHR
   if (d->direct && directWaitPresent(d, sw, timeout, &r)) return r;
   return d->waitForPresent(device, sw, presentId, timeout);
 }
+#ifdef VK_KHR_present_wait2
+/* (3.2.38) the newer form of the same wait: on one of the layer's swapchains the window's own never sees that present */
+VKAPI_ATTR VkResult VKAPI_CALL WaitForPresent2KHR(VkDevice device, VkSwapchainKHR sw, const VkPresentWait2InfoKHR *info) {
+  Dispositivo *d;
+  {
+    std::lock_guard<std::mutex> g(g_mx);
+    d = dispositivo(device);
+  }
+  VkResult r = VK_SUCCESS;
+  if (d->direct && info && directWaitPresent(d, sw, info->timeout, &r)) return r;
+  return d->waitForPresent2(device, sw, info);
+}
+#endif
 
 /* The copy goes in a command buffer of its own, on the same queue: it waits for what the present was waiting for, copies
    the image and signals with a semaphore of ours, which is what the real present waits for. Then the queue is waited for
@@ -2743,7 +2759,12 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
   if (d->neural) neuralPresent(d, d->presentes);
   if (d->direct) {   /* (3.2.34) the layer's own swapchains: the frame goes to the viewer, not to the window */
     VkResult rd = VK_SUCCESS;
-    if (directPresent(d, q, pi, &rd)) return rd;
+    if (directPresent(d, q, pi, &rd)) {
+      /* (3.2.38) a lost card is noted here too, as below */
+      if (rd == VK_ERROR_DEVICE_LOST && !d->timelineLost) d->timelineLost = true, timeline("device-lost", "vkQueuePresentKHR");
+      if (rd == VK_ERROR_DEVICE_LOST && guardActive()) guardDeviceLost(d);
+      return rd;
+    }
   }
   if (capturar) return presentarCapturando(d, q, pi);   /* outside g_mx: it waits for the queue */
   const VkResult r = d->present(q, pi);
@@ -3312,6 +3333,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
     if (x->sType == VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO && x->function == VK_LOADER_DATA_CALLBACK)
       setLoader = x->u.pfnSetDeviceLoaderData;
   li->u.pLayerInfo = li->u.pLayerInfo->pNext;
+  /* (3.2.38) each layer below moves this link on as the call goes down: a further attempt has to start from here again, or the
+     layers below would find their own link already past them */
+  VkLayerDeviceLink *const below = li->u.pLayerInfo;
   Instancia *inst;
   {
     std::lock_guard<std::mutex> g(g_mx);
@@ -3319,7 +3343,11 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
     if (it == g_inst.end()) return VK_ERROR_INITIALIZATION_FAILED;
     inst = &it->second;
   }
-  auto crear = (PFN_vkCreateDevice)gipa(inst->inst, "vkCreateDevice");
+  auto crearAbajo = (PFN_vkCreateDevice)gipa(inst->inst, "vkCreateDevice");
+  auto crear = [&](VkPhysicalDevice f, const VkDeviceCreateInfo *info, const VkAllocationCallbacks *al, VkDevice *out) {
+    li->u.pLayerInfo = below;
+    return crearAbajo(f, info, al, out);
+  };
   /* phase 2: the card writes the depth in the shared memory (VK_EXT_external_memory_host); it is turned on here if the
    device has it and the game did not ask for it already */
   VkDeviceCreateInfo c2 = *ci;
@@ -3457,6 +3485,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   CARGA(acquireImage2, "vkAcquireNextImage2KHR");
   CARGA(releaseImages, "vkReleaseSwapchainImagesEXT");
   CARGA(waitForPresent, "vkWaitForPresentKHR");
+#ifdef VK_KHR_present_wait2
+  CARGA(waitForPresent2, "vkWaitForPresent2KHR");
+#endif
   if (conHost) CARGA(hostPtrProps, "vkGetMemoryHostPointerPropertiesEXT");
 #undef CARGA
   if (conHost && inst->props2) {
@@ -3587,6 +3618,9 @@ PFN_vkVoidFunction gancho(const char *n) {
     G("vkReleaseSwapchainImagesEXT", ReleaseSwapchainImagesEXT);
     G("vkReleaseSwapchainImagesKHR", ReleaseSwapchainImagesEXT);
     G("vkWaitForPresentKHR", WaitForPresentKHR);
+#ifdef VK_KHR_present_wait2
+    G("vkWaitForPresent2KHR", WaitForPresent2KHR);
+#endif
     G("vkQueuePresentKHR", QueuePresentKHR);
   }
   if (nombresActivo()) {   /* (v1.18) the names probe: see SetDebugUtilsObjectNameEXT */

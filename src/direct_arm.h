@@ -13,7 +13,8 @@
    Not armed inside gamescope (the game presents to gamescope there, on its own card: what crosses cards is gamescope's window,
    which this layer does not see), nor with a frame generator inside the game (MAKO FG, lsfg-vk: they work on the presents the
    direct path takes away). SPATIALHUB_DIRECT_FRAMES in the game's line rules: 0 keeps it off, 1 arms it anyway (the layer still
-   stands aside on the desktop's card unless SPATIALHUB_DIRECT_DESKTOP_PCI is taken out too).
+   stands aside on the desktop's card). A value the launcher exported itself is marked with SPATIALHUB_DIRECT_BY_LAUNCHER, so
+   that a launcher started from another does not take it for the user's; an empty value is as if it were not there.
 
    Pure. tools/test_direct_frames.cpp walks it. */
 #include <cstddef>

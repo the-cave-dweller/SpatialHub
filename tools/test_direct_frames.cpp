@@ -248,19 +248,55 @@ void reader() {
   CHECK(wr2.h->readerWants == 0 && !rd.isOpen());
   /* another process's region under the game's own name is not taken for the game's */
   unsetenv("SPATIALHUB_DIRECT_SHM");
+  const long me = (long)getpid();
   Writer wr3;
-  const std::string mine = directframes::regionName(4242);
-  CHECK(mine == "/spatialhub-direct-4242");
+  const std::string mine = directframes::regionName(me);
+  CHECK(mine == "/spatialhub-direct-" + std::to_string(me));
   CHECK(wr3.create(mine));
-  wr3.announce();   /* its header says this test's pid, not 4242 */
+  wr3.announce();
+  wr3.h->pid = (int32_t)getppid();   /* its header names another live process */
   directframes::Reader rd2;
-  CHECK(!rd2.open(4242));
-  wr3.h->pid = 4242;
+  CHECK(!rd2.open(me));
+  wr3.h->pid = (int32_t)me;
   usleep(520000);
-  CHECK(rd2.open(4242));
+  CHECK(rd2.open(me));
+  /* a header that claims another number of slots is not this protocol's */
   rd2.close();
+  wr3.h->slots = 7;
+  usleep(520000);
+  CHECK(!rd2.open(me));
   wr3.close();
   wr2.close();
+  /* a game that was killed leaves its region: the reader takes it away (95 MiB at 3840x2160 otherwise) */
+  const long dead = 4190000;
+  if (kill((pid_t)dead, 0) != 0 && errno == ESRCH) {
+    Writer wr4;
+    CHECK(wr4.create(directframes::regionName(dead)));
+    wr4.announce();
+    wr4.h->pid = (int32_t)dead;
+    directframes::Reader rd3;
+    CHECK(!rd3.open(dead));
+    const int gone = shm_open(directframes::regionName(dead).c_str(), O_RDONLY, 0);
+    CHECK(gone < 0);
+    if (gone >= 0) close(gone);
+    wr4.close();
+  }
+  /* sizes a header cannot be believed about: a slot larger than any frame, a frame wider than any screen */
+  {
+    ShDirectHeader bad{};
+    bad.generation = 1, bad.slotSize = ~0ull / 2, bad.lastSeq = 1;
+    std::vector<uint8_t> mem(4096, 0);
+    ShDirectFrame f{};
+    CHECK(!shDirectLatest(&bad, mem.data(), mem.size(), 0, &f));
+    bad.slotSize = 4096;
+    ShDirectSlot head{};
+    head.seqBefore = 1, head.width = 70000, head.height = 1, head.stride = 280000, head.format = SH_DIRECT_BGRA8, head.generation = 1;
+    std::vector<uint8_t> three(3 * 4096, 0);
+    std::memcpy(three.data() + 4096, &head, sizeof head);
+    const uint64_t one = 1;
+    std::memcpy(three.data() + 2 * 4096 - 8, &one, 8);
+    CHECK(!shDirectLatest(&bad, three.data(), three.size(), 0, &f));
+  }
 }
 
 void arm() {
