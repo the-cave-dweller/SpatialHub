@@ -115,6 +115,13 @@ def check(binary, root, case):
         expected = 0
     elif case in ("restored", "retry"):
         expected = 0
+    elif case in ("renamed-output", "renamed-ambiguous"):
+        # The connectors were renumbered at boot: the saved Virtual-1 now shows up as Virtual-3.
+        state["outputs"] = {"Virtual-3": primary, "Virtual-2": other}
+        if case == "renamed-ambiguous":
+            other["modes"]["7"] = primary["modes"]["3"]
+        else:
+            expected = 0
     elif case == "saved-mode-index":
         primary["mode"] = "3"
         primary["modes"]["1"] = primary["modes"]["3"]
@@ -124,7 +131,8 @@ def check(binary, root, case):
            "XDG_STATE_HOME": str(case_dir), "PANEL_FIXTURE": str(fixture), "LC_ALL": "C"}
 
     def run(command):
-        return subprocess.run([str(binary), "ctl", "panel", command, "--output", "Virtual-1"],
+        output = next(iter(state["outputs"]))  # the CLI checks --output against the outputs KScreen has now
+        return subprocess.run([str(binary), "ctl", "panel", command, "--output", output],
                               env=env, capture_output=True, text=True, timeout=10)
 
     command = "restore"
@@ -170,7 +178,7 @@ def check(binary, root, case):
     if expected == 0:
         assert not snapshot.exists(), case
         after = json.loads(fixture.read_text())["outputs"]
-        actual = after["Virtual-1"]
+        actual = after["Virtual-3" if case == "renamed-output" else "Virtual-1"]
         mode = "1" if case == "saved-mode-index" else "3"
         assert (actual["mode"], actual["scale"], actual["rotation"], actual["hdr"], actual["vrr"]) == (
             mode, 1, 2, "enabled", "Automatic"), (case, actual)
@@ -266,7 +274,8 @@ def main():
         for case in ("restored", "unchanged", "missing-mode", "ambiguous-mode", "saved-mode-index",
                      "disabled-output", "disconnected-output", "missing-output", "rejected-mode",
                      "rejected-hdr", "rejected-vrr", "unconfirmed-mode", "retry", "pending-apply",
-                     "concurrent-apply", "concurrent-snapshot", "mode-only-retry"):
+                     "concurrent-apply", "concurrent-snapshot", "mode-only-retry", "renamed-output",
+                     "renamed-ambiguous"):
             check(binary, scratch, case)
     return 0
 

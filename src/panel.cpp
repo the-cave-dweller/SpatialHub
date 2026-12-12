@@ -452,7 +452,31 @@ static bool matchesPosition(const Placement &saved, const PanelState *actual) {
   return actual && actual->geom && actual->x == saved.x && actual->y == saved.y;
 }
 
-bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Placement> *otras, RestoreGeometry geometry) {
+/* The EDID key of the monitor on a connector, empty without one. */
+static std::string edidIdentity(const std::string &connector, const std::vector<pantallas::Pantalla> &displays) {
+  for (const pantallas::Pantalla &p : displays)
+    if (p.conector == connector) return pantallas::detail::edidKey(p);
+  return {};
+}
+
+/* The saved output under another connector name (DP-4 at one boot, DP-1 at the next): the only active output with the
+   saved EDID key or, for snapshots written without one, the only active output that offers the saved mode. */
+static std::string renamedOutput(const PanelState &saved, const std::vector<PanelState> &outputs,
+                                 const std::vector<pantallas::Pantalla> &displays) {
+  std::vector<std::string> found;
+  for (const PanelState &output : outputs) {
+    if (!activeOutput(outputs, output.name)) continue;
+    const bool same = !saved.identity.empty()
+        ? edidIdentity(output.name, displays) == saved.identity
+        : !saved.modeRes.empty() && std::any_of(output.modes.begin(), output.modes.end(),
+                                                [&](const auto &mode) { return mode.second == saved.modeRes; });
+    if (same) found.push_back(output.name);
+  }
+  return found.size() == 1 ? found.front() : std::string();
+}
+
+bool Panel::restore(const PanelState &saved, std::string *err, const std::vector<Placement> *savedOthers,
+                    RestoreGeometry geometry) {
   auto fail = [&](const std::string &reason) {
     if (err) *err = reason;
     return false;
@@ -460,10 +484,35 @@ bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Pl
   const auto lock = lockSnapshot();
   if (!lock) return fail("Could not lock the display snapshot");
   RestoreGeometry pending;
-  if (!checkSnapshot({st, otras}, err, &pending)) return false;
+  if (!checkSnapshot({saved, savedOthers}, err, &pending)) return false;
+  auto readOutputs = [] {
+    int status = -1;
+    const auto text = ksd("-o", &status);
+    return status == 0 ? parseAll(text) : std::vector<PanelState>{};
+  };
+  const auto outputs = readOutputs();
+
+  PanelState st = saved;
+  std::vector<Placement> others = savedOthers ? *savedOthers : std::vector<Placement>{};
+  bool renamed = false;
+  if (!activeOutput(outputs, st.name)) {
+    const std::string moved = renamedOutput(st, outputs, pantallas::lista());
+    if (moved.empty()) return fail("KScreen did not report an active output named " + st.name);
+    std::printf("[panel] the saved output %s is now %s: restoring it there\n", st.name.c_str(), moved.c_str());
+    std::fflush(stdout);
+    st.name = moved;
+    st.identity.clear();  // writeSnapshot reads it again from the new connector
+    // The other outputs were renumbered too: the ones that are gone cannot be put back, and must not block the panel.
+    others.erase(std::remove_if(others.begin(), others.end(),
+                                [&](const Placement &q) { return q.name == moved || !activeOutput(outputs, q.name); }),
+                 others.end());
+    renamed = true;
+  }
+  const std::vector<Placement> *otras = others.empty() ? nullptr : &others;
   if (geometry == RestoreGeometry::Saved) geometry = pending;
-  if (geometry != pending) {
-    // Persist the scope before changing any output, so a retry cannot alter settings the viewer never owned.
+  if (renamed || geometry != pending) {
+    // Persist the scope (and the new output name) before changing any output, so a retry cannot alter settings the
+    // viewer never owned and finds the snapshot under the name it now has.
     PanelState updated = st;
     updated.restoreGeometry = geometry;
     if (!writeSnapshot(updated, nullptr, err, otras, true)) return false;
@@ -476,11 +525,6 @@ bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Pl
     clearRate();
     return true;
   };
-  auto readOutputs = [] {
-    int status = -1;
-    const auto text = ksd("-o", &status);
-    return status == 0 ? parseAll(text) : std::vector<PanelState>{};
-  };
   auto apply = [&](const std::string &setting, const std::string &args) {
     int status = -1;
     const std::string output = strTrim(ksd(args, &status));
@@ -489,7 +533,6 @@ bool Panel::restore(const PanelState &st, std::string *err, const std::vector<Pl
                 (output.empty() ? " (exit " + std::to_string(status) + ")" : ": " + output));
   };
 
-  const auto outputs = readOutputs();
   const auto *current = activeOutput(outputs, st.name);
   if (!current) return fail("KScreen did not report an active output named " + st.name);
 
@@ -616,6 +659,8 @@ static bool writeSnapshot(const PanelState &st, std::string *path, std::string *
      << "vrr=" << st.vrr << "\n"
      << "hdr=" << (st.hdr ? 1 : 0) << "\n"
      << "hdr-reported=" << (st.hdrReported ? 1 : 0) << "\n";
+  const std::string identity = st.identity.empty() ? edidIdentity(st.name, pantallas::lista()) : st.identity;
+  if (!identity.empty()) os << "edid=" << identity << "\n";
   if (st.restoreGeometry == RestoreGeometry::ModeOnly) os << "restore-geometry=mode\n";
   else if (st.restoreGeometry == RestoreGeometry::Unchanged) os << "restore-geometry=unchanged\n";
   if (st.geom) {
@@ -693,6 +738,8 @@ bool Panel::loadSnapshot(PanelState &st, std::string *path, std::string *err, st
       st.hdr = val == "1";
     else if (key == "hdr-reported")
       st.hdrReported = val == "1";
+    else if (key == "edid")
+      st.identity = val;
     else if (key == "restore-geometry") {
       if (val == "mode") st.restoreGeometry = RestoreGeometry::ModeOnly;
       else if (val == "unchanged") st.restoreGeometry = RestoreGeometry::Unchanged;

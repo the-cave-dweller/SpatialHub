@@ -42,6 +42,8 @@ struct PanelState {
   bool hdrReported = false;
   bool enabled = false;
   bool connected = false;
+  /* The monitor's EDID key (maker, product, serial) saved with the snapshot: connector names can change between boots. */
+  std::string identity;
   RestoreGeometry restoreGeometry = RestoreGeometry::All;
   /* Logical positions on the desktop (the ones `kscreen-doctor -o` prints under `Geometry:`). They matter because when the
      panel goes to scale 1 its logical area grows 1.5 times and gets on top of the monitor next to it: that shared strip is
