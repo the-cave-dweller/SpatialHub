@@ -29,6 +29,8 @@
 #include <sys/prctl.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <sys/syscall.h>
+#include <thread>
 
 /* (v1.16) util.h without ONNX Runtime too (entornoOdyssey, rutaRedNuestra): without it, it did not build without the
    network */
@@ -624,6 +626,15 @@ long DepthNet::workerPid() const {
   return 0;
 #endif
 }
+bool DepthNet::canOpenAgain() const {
+  if (!quemada_ || imageOnly_) return true;
+#ifdef HAVE_ORT
+  const char *said = std::getenv("SPATIALHUB_NET_PROCESS");
+  return !g_netWorker && !(said && said[0] == '0');
+#else
+  return false;
+#endif
+}
 bool DepthNet::workerGone() const {
 #ifdef HAVE_ORT
   return remote_ && static_cast<NetRemote *>(remote_)->gone.load();
@@ -702,7 +713,21 @@ bool DepthNet::initRemote(const std::string &path, int gpu, const char *why, std
     pollfd p{rm->ctl, POLLIN, 0};
     const int r = ::poll(&p, 1, 250);
     if (r > 0) {
-      if (::recv(rm->ctl, &said, 1, 0) != 1) said = 0, ended = "it ended before its session was open";
+      if (::recv(rm->ctl, &said, 1, 0) == 1) break;
+      /* (3.2.42) its end closed: it died. Its status names how (an abort inside the engine is signal 6), so it is waited for */
+      said = 0, ended = "it ended before its session was open";
+      int st = 0;
+      for (int i = 0; i < 100; i++) {
+        const pid_t w = ::waitpid(pid, &st, WNOHANG);
+        if (w == pid) {
+          rm->pid = -1;
+          ended = WIFSIGNALED(st) ? "it was ended by signal " + std::to_string(WTERMSIG(st)) + " while opening its session"
+                                  : "it ended with status " + std::to_string(WEXITSTATUS(st)) + " before its session was open";
+          break;
+        }
+        if (w < 0 && errno != EINTR) break;
+        ::usleep(10000);
+      }
       break;
     }
     int st = 0;
@@ -783,6 +808,25 @@ int DepthNet::workerMain(int argc, char **argv) {
   }
   ::signal(SIGPIPE, SIG_IGN);
   ::prctl(PR_SET_NAME, "spatialhub-net");
+  /* (3.2.42) nothing it starts (nvidia-smi, the engine's own children) keeps the viewer's two ends open */
+  ::fcntl(ctl, F_SETFD, FD_CLOEXEC), ::fcntl(mem, F_SETFD, FD_CLOEXEC);
+#if !(defined(__GLIBC__) && __GLIBC_PREREQ(2, 34)) && defined(SYS_close_range)
+  ::syscall(SYS_close_range, 5u, ~0u, 0u);   /* the spawn could not close the viewer's other descriptors: done here */
+#endif
+  /* (3.2.42) It ends as soon as the viewer is gone, wherever it is: opening the session or inside a run, where it does not
+     read the socket (the review: a viewer killed while the worker hung in ONNX Runtime left it holding the card for ever).
+     A thread that waits for the socket's other end to close, on any thread of the viewer's */
+  std::thread([ctl] {
+    for (;;) {
+      pollfd p{ctl, POLLRDHUP, 0};
+      const int r = ::poll(&p, 1, -1);
+      if (r < 0 && errno == EINTR) continue;
+      if (r < 0 || (p.revents & (POLLHUP | POLLRDHUP | POLLERR | POLLNVAL))) {
+        std::fflush(stdout), std::fflush(stderr);   /* its last lines still reach the viewer's log */
+        _exit(0);
+      }
+    }
+  }).detach();
   g_netWorker = true;
   keepOff(off);
   netproc::Header *h = (netproc::Header *)::mmap(nullptr, netproc::kHeaderBytes, PROT_READ | PROT_WRITE, MAP_SHARED, mem, 0);
@@ -802,24 +846,36 @@ int DepthNet::workerMain(int argc, char **argv) {
   OrtImpl *im = (OrtImpl *)net.impl_;
   const int inW = net.inW_, inH = net.inH_, window = im ? im->ventana : 0;
   if (!im || !netproc::plausible(inW, inH, window)) return noSession("the network opened with an input this build does not carry between processes");
-  const uint64_t total = netproc::totalBytes(inW, inH, window);
+  const char *inN = im->inN.c_str(), *outN = im->outN.c_str();
+  Ort::MemoryInfo cpu = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+  std::vector<int64_t> shape{1, 3, inH, inW};
+  if (window) shape = {1, window, 3, inH, inW};
+  /* (3.2.42) how large its answer is, from one run: the output area is made to fit it (a network that answers larger than its
+     input opens in the viewer's process as well) */
+  uint64_t outCap = 0;
+  try {
+    std::vector<float> &probe = window ? im->hist : im->in;
+    Ort::Value tin = Ort::Value::CreateTensor<float>(cpu, probe.data(), probe.size(), shape.data(), shape.size());
+    std::vector<Ort::Value> outs = im->ses->Run(Ort::RunOptions{nullptr}, &inN, &tin, 1, &outN, 1);
+    outCap = netproc::outputFor(inW, inH, window, outs[0].GetTensorTypeAndShapeInfo().GetElementCount());
+  } catch (const std::exception &e) {
+    return noSession("the network did not run, in a process of its own: " + resumenOrt(e.what()));
+  }
+  if (!outCap) return noSession("the network answers more than this build carries between processes");
+  const uint64_t total = netproc::totalBytes(inW, inH, window, outCap);
   uint8_t *base = ::ftruncate(mem, (off_t)total) == 0 ? (uint8_t *)::mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_SHARED, mem, 0) : (uint8_t *)MAP_FAILED;
   if (base == MAP_FAILED) return noSession("no memory to share the frames with the viewer");
   ::munmap(h, netproc::kHeaderBytes);
   h = (netproc::Header *)base;
   h->gpu = net.dev_ == "CPU" ? -1 : net.gpu_;
   h->inW = inW, h->inH = inH, h->window = window;
-  h->inFloats = netproc::inputFloats(inW, inH, window), h->outCapacity = netproc::outputCapacity(inW, inH, window), h->total = total;
+  h->inFloats = netproc::inputFloats(inW, inH, window), h->outCapacity = outCap, h->total = total;
   netproc::put(h->device, sizeof h->device, net.dev_);
   netproc::put(h->model, sizeof h->model, net.ruta_);
   h->error[0] = 0;
   std::vector<float>().swap(im->in), std::vector<float>().swap(im->hist);   /* the input lives in the shared memory from here on */
   float *input = (float *)(base + netproc::inputOffset());
   float *output = (float *)(base + netproc::outputOffset(inW, inH, window));
-  std::vector<int64_t> shape{1, 3, inH, inW};
-  if (window) shape = {1, window, 3, inH, inW};
-  Ort::MemoryInfo cpu = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-  const char *inN = im->inN.c_str(), *outN = im->outN.c_str();
   h->state = netproc::kReady;
   std::fflush(stdout), std::fflush(stderr);
   if (!say(netproc::kIsReady)) return 0;   /* the viewer is gone already */
@@ -856,12 +912,17 @@ int DepthNet::workerMain(int, char **) {
 #endif
 
 bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
-  if (quemada_ && !imageOnly_) {
+  /* (3.2.42) after a failed session this process opens no other; a process of its own still may (below, netproc::AfterBurn) */
+  const bool burnt = quemada_ && !imageOnly_;
+  auto burntText = [&] {
     if (err)
       *err = "ONNX Runtime ya fallo al abrir una sesion en este proceso: no se vuelve a intentar "
              "(abortaria por dentro y el visor se iria arriba)";
     return false;
-  }
+  };
+#ifndef HAVE_ORT
+  if (burnt) return burntText();
+#endif
   std::string path = model.empty() ? defaultModelPath() : model;   /* (v1.16) on the CPU it may go to the FP32 one */
   gpu_ = gpu < 0 ? 0 : gpu;
   if (const char *lim = entornoOdyssey("ODYSSEYVK_LIMPIEZA"))   /* 0 leaves the raw map: to compare */
@@ -931,7 +992,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
   bool ownTried = false;
   auto inOwnProcess = [&](int card, bool *answered) {
     *answered = false;
-    const netproc::Decision np = netproc::decide(std::getenv("SPATIALHUB_NET_PROCESS"), card >= 0, ownProcessFor(card), g_netRefused, g_netWorker);
+    const netproc::Decision np = netproc::decide(std::getenv("SPATIALHUB_NET_PROCESS"), card >= 0, ownProcessFor(card), g_netRefused, burnt, g_netWorker);
     if (!np.own || ownTried) return false;
     ownTried = true;
     bool started = false;
@@ -942,7 +1003,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       *answered = true;
       return false;
     }
-    std::printf("[conversor] the network opens in the viewer's own process, as before\n");
+    if (!burnt) std::printf("[conversor] the network opens in the viewer's own process, as before\n");
     std::fflush(stdout);
     return false;
   };
@@ -952,6 +1013,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
     bool answered = false;
     const bool open = inOwnProcess(asked, &answered);
     if (answered) return open;
+    if (burnt) return burntText();   /* no process of its own could be started, or SPATIALHUB_NET_PROCESS=0 */
   }
   /* ONNX Runtime's CUDA plugin does not find cuDNN's symbols by itself: they have to be loaded in the global scope before
      opening it (tested with onnxruntime 1.29 + cudnn 9.28). */
@@ -1236,10 +1298,9 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
     else if (err)
       *err = (donde == "CPU")
                  ? "el modelo no abrio en la CPU: " + fallo
-                 : ("el modelo no abrio en la grafica " + std::to_string(gpu_) + " (" + fallo +
-                    "). No se reintenta: despues de un intento fallido en la grafica ONNX Runtime aborta por "
-                    "dentro y el visor se quedaba sin tiempo de devolver el panel. El video se ve sin "
-                    "relieve; suelta memoria de la grafica y en la siguiente sesion vuelve a convertir");
+                 : ("the network did not open on card " + std::to_string(gpu_) + " (" + fallo +
+                    "). No other session opens in this process (after a failed one ONNX Runtime used to abort inside it); "
+                    "the next network the viewer tries opens in a process of its own (3.2.42)");
     return false;
   }
   impl_ = im;

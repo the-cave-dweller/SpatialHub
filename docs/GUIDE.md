@@ -241,7 +241,9 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   On the viewer's own card the network runs in a process of its own (`spatialhub net-worker`, started and ended by the
   viewer) while the viewer's device carries the neural plugin's CUDA kernels: in one process a network with kernels
   compiled at run time fails beside them (measured on an RTX 5080 with `mde_large.onnx`). The viewer's log says so, its
-  state file has `net_process`, and `SPATIALHUB_NET_PROCESS=1` or `0` forces it either way.
+  state file has `net_process`, and `SPATIALHUB_NET_PROCESS=1` or `0` forces it either way. After a network fails inside
+  the viewer, the next one opens in such a process too; and when no network opens, a normal video is shown in flat 2D, not
+  woven as side by side.
   `tools/test_net_process.sh` checks the rule and `tools/test_net_worker.sh BUILD [CARD]` the two processes.
 - What isn't installed shows greyed out with a "Not installed" pill and can't be turned on: a layer counts as
   installed when some Vulkan implicit-layer manifest is enabled by its variable (`enable_environment`), and

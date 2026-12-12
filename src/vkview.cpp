@@ -335,6 +335,10 @@ struct VkUi {
   std::string estadoVideo;   /* " · video en pausa": it is no longer painted (the video itself says so), it stays for debugging */
   bool convInfo = false;     /* tell in the status sentence that the 2D/3D converter is on */
   bool convWant = false;     /* the hub's card asked for "normal video": turn on, do not toggle */
+  /* (3.2.42) the user (or the session's start) said the picture is a normal video to be made 3D: the card's or the pill's
+     «Normal video», or `--convert`. Not the C key nor a network that just finished downloading: those also run over a real
+     side by side, which must stay so if the converter does not open (sinConversor) */
+  bool pidioNormal = false;
   bool convFuera = false;    /* the pill's split video button: turn off, do not toggle */
   int modoPedido = 0;        /* the icon buttons: 1 normal · 2 split · 3 smoothed split (0 = nothing) */
   int proporcionMano = 0;    /* (v1.18) clicking «Dividido» again: 0 automatic · 1 unsqueezed · 2 squeezed */
@@ -2755,6 +2759,7 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
     case Hud::HitAskConv:
       st.ask = false;
       ui.convWant = true;   /* the viewer's loop turns the converter on (it needs the ONNX network) */
+      ui.pidioNormal = true;
       printTuning(ui, "video normal a 3D");
       break;
     case Hud::HitAskDont:
@@ -5277,6 +5282,24 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   bool shRend = esShaderHub && shaderhub::rendimiento();
   ui.hud.state().p2dRendimiento = shRend;
   [[maybe_unused]] bool convPendiente = false;
+  /* (3.2.42) Asked for a normal video in 3D and no converter: flat 2D, never the split format. Rodolfo, 12 Dec 2026, with the
+     depth network failing to open: the game remembered as «video normal a 3D» came up woven as side by side, a single picture
+     cut in two and shown one half to each eye, and pressing «video normal (2D a 3D)» on the pill again left it so. Without a
+     depth map there is no relief to give a 2D picture; shown as it is, it can at least be played. The 3D comes back with the
+     converter (the pill's button, the C key) or with the format keys */
+  ui.pidioNormal = opts.conver;
+  [[maybe_unused]] auto sinConversor = [&](const char *why) {
+    /* only over what was said to be a normal video: a real side by side (the C key over it), the softened split video (its
+       source IS two pictures), ShaderHub's flat pill and the performance mode (depth for effects, no relief) keep their own */
+    if (!ui.pidioNormal || wv.mediaFuente() || esShaderHub || shRend) return;
+    ui.convInfo = false;
+    if (ui.hud.state().weaveOn) {
+      ui.hud.state().weaveOn = false;
+      std::printf("[formato] 2D plano: no converter (%s), and a normal video woven as side by side is one picture cut in two\n", why);
+      std::fflush(stdout);
+    }
+    ui.extraInfo = idioma::tr("sin conversor de vídeo normal: se ve en 2D plano"), ui.extraHasta = glfwGetTime() + 10.0;
+  };
 #ifdef HAVE_ORT
   DepthNet red;
   red.setImageOnly(shRend);
@@ -5973,9 +5996,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (!redLista) {
       std::fprintf(stderr, "[conversor] %s\n", rerr.c_str());
       convActivo = false;
+      sinConversor("no depth network opened");
     } else if (!wv.prepareConverter(red.size(), &rerr)) {
       std::fprintf(stderr, "[conversor] %s\n", rerr.c_str());
       convActivo = false;
+      sinConversor("the converter's images could not be made");
     } else {
       if (red.device() == "CPU" && opts.convEach < 10) {
         cadaConv = 10;   /* the network on the CPU takes ~150 ms: there is no point in asking for it every 3 frames */
@@ -6013,9 +6038,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
   }
 #else
-  if (opts.conver)
+  if (opts.conver) {
     std::fprintf(stderr, "[conversor] este programa se compiló sin ONNX Runtime: no puede convertir "
                          "video normal a 3D (paquete onnxruntime-cuda, u onnxruntime-rocm con AMD)\n");
+    sinConversor("this build has no ONNX Runtime");
+  }
   /* (v1.16) without ONNX Runtime there is no converter: the little it is asked about outside its block, with what it would
      be worth when off (the frame's loop looks at it for the pill, the support plane and the parallax) */
   constexpr bool convActivo = false;
@@ -6181,7 +6208,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        typical complaint: say how to undo it without closing the session */
     /* The format's notice only makes sense when the image brings two views. With the converter it said "lado a lado" just
        the same, and it made one think the session was in the wrong format. */
-    if (opts.conver) {
+    if (opts.conver && !convActivo && !convPendiente) {
+      /* (3.2.42) asked for a normal video and no converter opened: flat 2D, already said (sinConversor) */
+    } else if (opts.conver) {
       std::printf("[formato] video normal a 3D: la red de profundidad decide cuanto desplaza cada ojo."
                   " Tecla 3 para el 2D plano y 1 / 2 para cambiar de red\n");
       std::fflush(stdout);
@@ -6445,7 +6474,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     opts.output = rig.output;
     if (!desk3d::Session::where(opts.output, deskScreen) || !deskScreen.is3D) return decline("the 3D output is unavailable");
 #ifdef HAVE_ORT
-    if (red.quemada()) return decline("the video depth model needs a process restart");
+    if (!red.canOpenAgain()) return decline("the video depth model needs a process restart");
     hiloRed.esperar();
     red.cierra();
 #endif
@@ -7731,6 +7760,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
       if (modo == 2) ui.convFuera = true;
       else ui.convWant = true;
+      ui.pidioNormal = modo == 1;   /* (3.2.42) the split ones bring their own two pictures */
     }
     if (ui.convFuera) {
       /* the split video button: turning the converter off if it was on (and nothing else if not) */
@@ -7744,10 +7774,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (!convActivo) {
         if (!red.ready() && !arrancarRed(convGpu, &cerr0)) {
           std::fprintf(stderr, "[conversor] %s\n", cerr0.c_str());
-          ui.extraInfo = idioma::tr("el conversor de vídeo normal no abrió"), ui.extraHasta = glfwGetTime() + 8.0;
+          sinConversor("no depth network opened");   /* (3.2.42) asked for a normal video: flat, not split */
         } else if ((!wv.converterReady() || wv.converterSize() != red.size()) && !wv.prepareConverter(red.size(), &cerr0)) {
           std::fprintf(stderr, "[conversor] %s\n", cerr0.c_str());
-          ui.extraInfo = idioma::tr("el conversor de vídeo normal no abrió"), ui.extraHasta = glfwGetTime() + 8.0;
+          sinConversor("the converter's images could not be made");
         } else {
           convActivo = true;
           ui.hud.state().weaveOn = true;   /* the lattice is needed: the relief comes from there */
@@ -8102,7 +8132,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        attended to here, with the estimation's thread stopped, just like keys 1 and 2. If the converter is off the errand
        STAYS pending: on turning it on with C the requested network is opened, in the same turn of the loop. */
     if (!shRend && !ui.redRutaPedida.empty()) {
-      if (red.quemada()) {
+      if (!red.canOpenAgain()) {
         /* An .onnx that did not open leaves ONNX Runtime unusable in this process (v0.33). We do not insist: the errand is
            still written in ~/.local/state/odysseyvk/ajuste and the next session starts with that network, which is what can
            be done without risking the viewer crashing without giving the panel back. */
@@ -10788,6 +10818,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (!convHechas) {
             std::fprintf(stderr, "[conversor] %s\n", cerr.c_str());
             convActivo = false;   /* do not insist frame after frame with the same failure */
+            sinConversor("no depth map could be given to the weave");
           }
         }
       } else if (estado == -1) {
@@ -10796,6 +10827,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (!convHechas) {
           std::fprintf(stderr, "[conversor] %s\n", errHecho.c_str());
           convActivo = false;   /* the network gave not a single one: do not keep trying it each frame */
+          sinConversor("the depth network gave no map");
         }
         /* (3.2.40) The network's own process ended under a session that was converting (killed, the card reset, it stopped
            answering): it is started again, at most three times in a session and not twice within ten seconds, so that a
@@ -10805,17 +10837,21 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           netRestarts++, netRestartAt = glfwGetTime();
           std::string again;
           const std::string model = red.modelPath();
-          if (red.cambiar(model, &again, true))
+          if (red.cambiar(model, &again, true)) {
             std::printf("[conversor] the network's process was gone: started again (%d of 3 in this session)\n", netRestarts);
-          else
+          } else {
+            /* (3.2.42) no network now, and none will ask again: a map that no longer follows the picture is worse than none */
             std::fprintf(stderr, "[conversor] the network's process was gone and could not be started again: %s\n", again.c_str());
+            convActivo = false, g_netProcess.clear();
+            sinConversor("the depth network's process ended and did not start again");
+          }
           if (red.ready()) g_modeloEnUso = red.modelPath(), g_tarjetaEnUso = descTarjeta();
           std::fflush(stdout);
         } else if (convHechas && red.workerGone() && netRestarts >= 3 && convActivo) {
           /* it keeps dying: a picture that moves over a map that no longer follows it is worse than no relief */
           std::fprintf(stderr, "[conversor] the network's process ended %d times in this session: the converter is off until the next one\n", netRestarts + 1);
-          convActivo = false, ui.convInfo = false;   /* as the C key leaves it */
-          ui.extraInfo = idioma::tr("el conversor de vídeo normal no abrió"), ui.extraHasta = glfwGetTime() + 8.0;
+          convActivo = false, g_netProcess.clear();
+          sinConversor("the depth network's process keeps ending");
         }
       }
       /* the two usual sliders rule here: "3D Depth" sets the plane that stays still and "3D Popout" how far the left and

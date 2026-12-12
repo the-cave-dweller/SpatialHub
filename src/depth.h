@@ -158,6 +158,8 @@ public:
   /* True if ONNX Runtime already blew up a session inside this process (an .onnx that did not open with CUDA). After that
      no network can be opened again without risking an abort: the viewer has to be closed and opened again. */
   bool quemada() const { return quemada_; }
+  /* (3.2.42) another network may still be opened: not burnt, or a process of its own is allowed (net_process.h, AfterBurn) */
+  bool canOpenAgain() const;
   const std::string &modelPath() const { return ruta_; }   /* the .onnx open now */
   bool ready() const { return ready_; }
   /* 0 = the network; 1 = without a network, ground; 2 = without a network, image (experimental branch, performance mode) */

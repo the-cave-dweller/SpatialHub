@@ -38,7 +38,8 @@ enum class Why {
   Said,            /* SPATIALHUB_NET_PROCESS=1: every network on a card (the tests') */
   SaidNot,         /* SPATIALHUB_NET_PROCESS=0: never */
   BesideKernels,   /* the card is one of a device of this process that has CUDA kernel launches on */
-  AfterRefusal     /* a network of this process was already refused in a process of its own: the next ones open there too */
+  AfterRefusal,    /* a network of this process was already refused in a process of its own: the next ones open there too */
+  AfterBurn        /* (3.2.42) a session already failed INSIDE this process, which opens no other: a fresh process still can */
 };
 
 struct Decision {
@@ -50,14 +51,21 @@ struct Decision {
    is in the list the viewer gave (DepthNet::ownProcessOn). `afterRefusal`: a worker of this process already said no to a
    network; the viewer goes on to another card or another network (its ladder), and one of THOSE failing inside the viewer
    would leave it unable to open any (MEASURED 12 Dec 2026: refused on the viewer's card, tried «GPU 1» in the viewer, which
-   failed, and ours was then not even tried). `worker`: this IS the network's process */
-inline Decision decide(const char *said, bool onCard, bool besideKernels, bool afterRefusal, bool worker) {
+   failed, and ours was then not even tried). `burnt`: (3.2.42) a session already failed inside this process, which then opens
+   no other (DepthNet::quemada: another one used to abort inside ONNX Runtime); on a card or on the CPU, a fresh process is the
+   way left. `worker`: this IS the network's process */
+inline Decision decide(const char *said, bool onCard, bool besideKernels, bool afterRefusal, bool burnt, bool worker) {
   Decision d;
-  if (worker || !onCard) return d;
+  if (worker) return d;
   if (said && said[0] == '0') {
     d.why = Why::SaidNot;
     return d;
   }
+  if (burnt) {
+    d.own = true, d.why = Why::AfterBurn;
+    return d;
+  }
+  if (!onCard) return d;
   if (said && said[0] == '1') {
     d.own = true, d.why = Why::Said;
     return d;
@@ -77,6 +85,8 @@ inline const char *text(Why w) {
     case Why::AfterRefusal:
       return "a network was just refused in a process of its own: this one opens there too, so that one more failure still leaves "
              "the viewer able to try another";
+    case Why::AfterBurn:
+      return "a session already failed inside the viewer, which opens no other: a process of its own still can";
     default: return "";
   }
 }
@@ -89,7 +99,11 @@ inline bool isKernelLaunch(const std::string &extension) { return extension == "
 constexpr uint32_t kMagic = 0x574e4853u;   /* "SHNW" */
 constexpr uint32_t kVersion = 1u;
 constexpr uint64_t kHeaderBytes = 4096u;
-constexpr int kMaxSide = 1400;             /* DepthNet takes no input wider or taller */
+/* (3.2.42) as large as a model's own fixed input may be: in the viewer's process `abrir` takes it unbounded, and a network that
+   opens there must not be refused here only for its size */
+constexpr int kMaxSide = 4096;
+constexpr uint64_t kMaxInputFloats = 1ull << 29;    /* 2 GiB of input; a video network's window at 4096 x 4096 would pass it */
+constexpr uint64_t kMaxOutputFloats = 1ull << 29;
 constexpr int kMaxWindow = 64;             /* frames a video network looks at at once (Video Depth Anything: 32) */
 
 /* Header::state, written by the worker */
@@ -124,31 +138,39 @@ struct Header {
 };
 static_assert(sizeof(Header) <= kHeaderBytes, "the header fits its page");
 
-inline bool plausible(int inW, int inH, int window) {
-  return inW >= 14 && inH >= 14 && inW <= kMaxSide && inH <= kMaxSide && window >= 0 && window <= kMaxWindow;
-}
 /* the input area: one frame, or a video network's whole window */
 inline uint64_t inputFloats(int inW, int inH, int window) {
-  return (uint64_t)(window > 0 ? window : 1) * 3u * (uint64_t)inW * (uint64_t)inH;
+  return (uint64_t)(window > 0 ? window : 1) * 3u * (uint64_t)(inW > 0 ? inW : 0) * (uint64_t)(inH > 0 ? inH : 0);
 }
-/* The output area. These networks answer one map a frame at the input's size, or smaller; twice that is left, and an answer
-   that does not fit is said, not cut */
+inline bool plausible(int inW, int inH, int window) {
+  return inW >= 14 && inH >= 14 && inW <= kMaxSide && inH <= kMaxSide && window >= 0 && window <= kMaxWindow &&
+         inputFloats(inW, inH, window) <= kMaxInputFloats;
+}
+/* The least output area: these networks answer one map a frame at the input's size, or smaller, and twice that is left. The
+   worker makes it larger when the network's first answer is (outputFor) */
 inline uint64_t outputCapacity(int inW, int inH, int window) {
-  return 2u * (uint64_t)(window > 0 ? window : 1) * (uint64_t)inW * (uint64_t)inH;
+  return 2u * (uint64_t)(window > 0 ? window : 1) * (uint64_t)(inW > 0 ? inW : 0) * (uint64_t)(inH > 0 ? inH : 0);
+}
+/* (3.2.42) the area for a network whose answer measured `answered` floats: the least one, or that answer with room to spare.
+   0 = it does not fit any area this build carries */
+inline uint64_t outputFor(int inW, int inH, int window, uint64_t answered) {
+  const uint64_t least = outputCapacity(inW, inH, window), want = answered > least ? answered + answered / 4u : least;
+  return want <= kMaxOutputFloats ? want : 0;
 }
 inline uint64_t roundPage(uint64_t v) { return (v + 4095u) / 4096u * 4096u; }
 inline uint64_t inputOffset() { return kHeaderBytes; }
 inline uint64_t outputOffset(int inW, int inH, int window) { return kHeaderBytes + roundPage(inputFloats(inW, inH, window) * sizeof(float)); }
-inline uint64_t totalBytes(int inW, int inH, int window) {
-  return outputOffset(inW, inH, window) + roundPage(outputCapacity(inW, inH, window) * sizeof(float));
+inline uint64_t totalBytes(int inW, int inH, int window, uint64_t outCapacity) {
+  return outputOffset(inW, inH, window) + roundPage(outCapacity * sizeof(float));
 }
 
 /* what the viewer checks of a header it did not write before it maps the rest */
 inline bool readyHeaderOk(const Header &h, uint64_t fileBytes) {
   if (h.magic != kMagic || h.version != kVersion || h.state != kReady) return false;
   if (!plausible(h.inW, h.inH, h.window)) return false;
-  if (h.inFloats != inputFloats(h.inW, h.inH, h.window) || h.outCapacity != outputCapacity(h.inW, h.inH, h.window)) return false;
-  return h.total == totalBytes(h.inW, h.inH, h.window) && fileBytes >= h.total;
+  if (h.inFloats != inputFloats(h.inW, h.inH, h.window)) return false;
+  if (h.outCapacity < outputCapacity(h.inW, h.inH, h.window) || h.outCapacity > kMaxOutputFloats) return false;
+  return h.total == totalBytes(h.inW, h.inH, h.window, h.outCapacity) && fileBytes >= h.total;
 }
 /* and of an answer: its count is what its shape says, and it fits */
 inline bool answerOk(const Header &h) {

@@ -3138,6 +3138,7 @@ T = {
 "Steam volvió a abrirse antes de poder escribirlo: tiene que estar cerrado unos segundos.": ("Steam opened again before it could be written: it has to stay closed for a few seconds.", "Steam s'est rouvert avant que le réglage puisse être écrit : il doit rester fermé quelques secondes.", "Steam wurde wieder geöffnet, bevor geschrieben werden konnte: Es muss ein paar Sekunden geschlossen bleiben.", "Steam 在写入之前又重新打开了：它需要保持关闭几秒钟。", "書き込む前に Steam がもう一度開きました：数秒間閉じたままにする必要があります。"),
 "La gráfica necesita reiniciarse": ("The graphics card needs a restart", "La carte graphique doit être réinitialisée", "Die Grafikkarte muss neu gestartet werden", "显卡需要重启", "グラフィックカードの再起動が必要です"),
 "{} quedó en estado de error y no abre sesiones 3D nuevas. Guarda tu trabajo y reinicia el equipo.": ("{} is in an error state and opens no new 3D sessions. Save your work and restart the computer.", "{} est en état d'erreur et n'ouvre plus de nouvelles sessions 3D. Enregistrez votre travail et redémarrez l'ordinateur.", "{} befindet sich in einem Fehlerzustand und öffnet keine neuen 3D-Sitzungen. Speichere deine Arbeit und starte den Computer neu.", "{} 处于错误状态，无法打开新的 3D 会话。请保存工作并重启电脑。", "{} はエラー状態で、新しい 3D セッションを開けません。作業を保存してパソコンを再起動してください。"),
+"sin conversor de vídeo normal: se ve en 2D plano": ("no normal-video converter: shown in flat 2D", "pas de convertisseur de vidéo normale : affichage en 2D plat", "kein Konverter für normale Videos: flach in 2D angezeigt", "没有普通视频转换器：以平面 2D 显示", "通常動画の変換器がありません：平面 2D で表示します"),
 }
 
 from traducciones_ru import RU

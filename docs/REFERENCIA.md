@@ -409,7 +409,8 @@ Lo que tienes:
   las mide con la red que corre y se queda la que menos le quita al juego, hasta que cambies de red. Con el juego
   dibujado en otra tarjeta que la del monitor, la red va a la del visor y nunca a la del juego; y si el visor lleva
   en esa tarjeta el complemento neural, la red corre al lado en un proceso propio (en un mismo proceso falla: medido
-  en una RTX 5080). `SPATIALHUB_NET_PROCESS=0` la deja dentro del visor.
+  en una RTX 5080). `SPATIALHUB_NET_PROCESS=0` la deja dentro del visor. Si ninguna red abre, un vídeo normal se ve en
+  2D plano y no partido como lado a lado.
 - **La generación de cuadros desde el cuadrito de los FPS.** El clic derecho en el cuadrito abre la generación de
   cuadros de MAKO del juego de debajo, como el menú de vkDaedalus: encendida o apagada, el modelo (LSFG o MAKO FG), de
   x2 a x4, el flujo y el modo rendimiento. Escribe el perfil del juego en el `conf.toml` de MAKO (antes, una copia; y
