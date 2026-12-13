@@ -29,6 +29,7 @@
 
 #include "neural_viewer.h"
 #include "neural_viewer_host.h"
+#include "neural_offload_choice.h"
 #include "vkdev.h"
 #include "weft.h"
 
@@ -50,14 +51,17 @@ public:
   /* the settings and who acts inside the game: called with every source frame and once a turn; it looks at the file once a
      second. `content`: neuralviewer::Content, or -1 while it is not known what the viewer is over */
   void look(int content, const std::string &gameKey, long gamePid, double now);
-  bool gameHandedToViewer() const { return handed_; }
+  neuraloffload::ViewerHandoff gameHandoff() const { return handoff_; }
+  double gameSourceFps() const { return sourceFps_; }
   /* (2.7.5) the screen this viewer shows on: empty for the 3D monitor, its key (pantallas::keyOf) for any other, whose own
      sections of neural.conf it then reads (neural_viewer_host.h) */
   void setScreen(const std::string &key) {
     if (key != screen_) screen_ = key, configured_ = false;
   }
   /* (2.7.7) the screen's connector and the name the panel gives it: what this viewer's claim says (one screen at a time) */
-  void setOutput(const std::string &output, const std::string &name) { output_ = output, outputName_ = name; }
+  void setOutput(const std::string &output, const std::string &name, const std::string &key, const std::string &pci) {
+    output_ = output, outputName_ = name, monitorKey_ = key, outputPci_ = pci;
+  }
   const std::string &output() const { return output_; }
   /* this content's pass would record now: on, and not standing aside */
   bool wants(int content) const { return running() && content >= 0 && content < 3 && enabled_[content] && aside_.empty(); }
@@ -122,6 +126,9 @@ private:
   bool configured_ = false;
   /* (3.0) the game's plugin handed its network to this viewer (neural_offload.h, «la muestra ella»): the game's own look runs here */
   bool handed_ = false;
+  neuraloffload::ViewerHandoff handoff_ = neuraloffload::ViewerHandoff::None;
+  double sourceFps_ = 0.0;
+  std::string monitorKey_, outputPci_;
   long handedSourcePid_ = 0;
   std::string screen_;   /* (2.7.5) see setScreen */
   /* (2.7.7) one screen at a time: this viewer's claim, written once a second, and who holds the pass (neural_viewer_host.h) */

@@ -11,6 +11,7 @@ namespace neuraloffload {
 constexpr size_t kConfigLimit = 64u << 10;   /* the layer's limit for neural.conf */
 
 enum Mode { Auto = 0, GameCard = 1, RoundTrip = 2, SecondShows = 3 };
+enum class ViewerHandoff { None, Automatic, Explicit, Waiting };
 inline const char *word(Mode mode) {
   constexpr const char *names[] = {"auto", "game", "roundtrip", "second"};
   return names[mode];

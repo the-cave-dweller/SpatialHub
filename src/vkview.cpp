@@ -1280,6 +1280,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += "viewer_pid = " + std::to_string(::getpid()) + "\n";
   if (!ui.confirmedRecenter.empty()) s += "full3d_recenter_done = " + ui.confirmedRecenter + "\n";
   s += "viewer_output = " + g_pantallaVisor + "\n";
+  s += wv.neuralGameStatus();
   s += "beam_desktop_vrr = " + g_beamDesktopVrr + "\n";
   if (!g_offloadViewer.empty()) s += "offload_viewer = " + g_offloadViewer + "\n";   /* (2.6.20) */
   if (!g_offloadWeft.empty()) s += "offload_weft = " + g_offloadWeft + "\n";
@@ -4996,7 +4997,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     return 1;
   }
   /* (v1.18) on the card that gives the 3D monitor's output (see VkDev::createDevice) */
-  std::string pciMonitor = pciDeConector(opts.output.empty() ? rig.output : opts.output);
+  const std::string outputPci = pciDeConector(opts.output.empty() ? rig.output : opts.output);
+  std::string pciMonitor = outputPci;
   /* (v1.18) Without 3D (the pill of an ordinary screen: `--2d` without a lens or scaler) the compositor's card rules and
      not the screen's: what is captured are the compositor's frames, and they are only imported on its card. MEASURED on 28
      Nov on Rodolfo's machine (DP-7 on the RTX 5080, the compositor on the RTX 4090): the flat viewer on the 5080 opened and
@@ -5151,7 +5153,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (p.conector == g_pantallaVisor) is3d = p.clase == pantallas::Con3D, label = p.rotulo();
     const std::string key = is3d || g_pantallaVisor.empty() ? std::string() : pantallas::keyOf(g_pantallaVisor, displays);
     neuralStage.setScreen(key);
-    neuralStage.setOutput(g_pantallaVisor, label.empty() ? g_pantallaVisor : label);   /* (2.7.7) for its claim: one screen at a time */
+    neuralStage.setOutput(g_pantallaVisor, label.empty() ? g_pantallaVisor : label, offloadKey, outputPci);
     g_neuralScreenKey = key;
     if (!key.empty()) std::printf("[neural-viewer] on %s: this screen's own sections (@%s)\n", g_pantallaVisor.c_str(), key.c_str()), std::fflush(stdout);
   }
@@ -5167,15 +5169,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   };
   /* the settings, and who acts inside a game (never two neural passes on one picture): with every frame and once a turn */
   auto neuralLook = [&]() -> int {
-    if (!neuralStage.running()) return -1;
+    const int content = neuralContent();
+    if (!neuralStage.running()) {
+      wv.setNeuralContent(content);
+      return -1;
+    }
     static double pidAt = -10.0;
     static long gamePid = 0;
     const double t = glfwGetTime();
     if (t - pidAt >= 1.0 || t < pidAt) pidAt = t, gamePid = depthmem::layerPid();
-    const int content = neuralContent();
     neuralStage.look(content, content == neuralviewer::Game ? (ui.appJuego.empty() ? ui.gameKey : ui.appJuego) : std::string(), gamePid, t);
     const int capturedContent = kind == SourceKind::Capture && !opts.desktop ? content : -1;
-    const bool budget = neuralviewer::budgetGameOriginals(capturedContent, g_directOn, neuralStage.gameHandedToViewer());
+    const bool budget = neuralviewer::budgetGameOriginals(capturedContent, g_directOn, neuralStage.gameHandoff() != neuraloffload::ViewerHandoff::None);
     wv.setNeuralContent(content, budget ? g_hzPanel : -1.0);
     return content;
   };
@@ -8811,7 +8816,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             std::fflush(stdout);
           }
           ShDirectFrame df{};
-          if (directOn && wv.hazTomaCuadro() && tocaPaso && direct.latest(&df)) {
+          // The producer timestamps presents with CLOCK_MONOTONIC, the Linux steady clock.
+          const auto received = [&] { return frame_trace::Time(std::chrono::nanoseconds(df.presentNs)); };
+          if (directOn && wv.hazTomaCuadro() && tocaPaso && direct.latest(&df) && wv.neuralAcceptCapture(received())) {
             const auto uploadFrame = [&] {
               return wv.sourceFromMemoria(df.pixels, (int)df.width, (int)df.height, (int)df.stride, df.format == SH_DIRECT_RGBA8, &err,
                                           [&] { return direct.validCopy(df); });
@@ -8823,7 +8830,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               const uint64_t t = directframes::nowNs();
               const double age = t >= df.presentNs ? (double)(t - df.presentNs) / 1e9 : 0.0;
               CapturedFrame id{};
-              id.sequence = df.seq, id.processingStartedAt = std::chrono::steady_clock::now();
+              id.sequence = df.seq, id.processingStartedAt = received();
               fgVideoReal(df.format == SH_DIRECT_RGBA8 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM, acceptedCapture(id));
               fallosImport = 0;
               newSource = true;
@@ -8857,7 +8864,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       directWasOn = directOn, g_directOn = directOn;
       if (!directOn && captureFrames > 0 && captureFrames != lastFrameCount && wv.hazTomaCuadro() && tocaPaso) {
         CapturedFrame cf;
-        if (cap.lastFrame(cf)) {
+        if (cap.lastFrame(cf) && wv.neuralAcceptCapture(cf.processingStartedAt)) {
           const uint64_t previousCapture = lastFrameCount;
           if (cf.sequence != previousCapture) {
             const double age = std::chrono::duration<double, std::milli>(

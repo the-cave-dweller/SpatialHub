@@ -1333,7 +1333,7 @@ VkWeave::NeuralOut *VkWeave::neuralTarget(int w, int h, VkFormat format) {
   for (NeuralOut &o : neuralPool_) {
     if (o.retired) continue;
     live++;
-    if (!inUse(o.img)) return &o;
+    if (!inUse(o.img) && neural_->finished(o.writer)) return &o;
   }
   if (live >= 8) return nullptr;
   NeuralOut made;
@@ -1390,20 +1390,62 @@ void VkWeave::neuralDropAll() {
   nextPooled_ = neuralShown_ = false;
   directTimingPending_ = false;
   directPass_ = {};
+  timedKey_ = {};
+  originalTimeline_ = {};
+  originalBudget_ = {};
+  passAction_ = neuralviewer::PassAction::Off;
   lastWeaveMs_ = 0.0;
 }
 
-bool VkWeave::directPassAllowed(const neuralviewer::DirectPassKey &key) {
+bool VkWeave::explicitNeural() const {
+  return directHz_ >= 0.0 && neuralContent_ == neuralviewer::Game && neural_ && neural_->gameHandoff() == neuraloffload::ViewerHandoff::Explicit;
+}
+
+void VkWeave::setNeuralContent(int content, double directHz) {
+  neuralContent_ = content, directHz_ = directHz;
+  if (!explicitNeural()) originalBudget_ = {};
+  if (!explicitNeural() || !neural_->wants(content) || timedKey_.settings != neural_->settingsSerial()) originalTimeline_ = {};
+}
+
+bool VkWeave::neuralAcceptCapture(frame_trace::Time received) {
+  if (!originalTimeline_.active()) return true;
+  using namespace std::chrono;
+  using neuralviewer::PassAction;
+  const auto at = frame_trace::Clock::now();
+  const double now = duration<double>(at.time_since_epoch()).count();
+  const double ageMs = duration<double, std::milli>(at - received).count();
+  originalBudget_ = neuralviewer::originalBudget(neural_->gameSourceFps(), directHz_, lastWeaveMs_);
+  const bool fresh = received != frame_trace::Time{} && ageMs >= 0.0 && ageMs <= originalBudget_.maxAgeMs;
+  if (fresh && neural_->finished(neural_->lastRun())) return true;
+  passAction_ = fresh ? PassAction::Busy : PassAction::Stale;
+  if (originalTimeline_.hold(now, originalBudget_.maxHoldMs)) return false;
+  originalTimeline_.fallback(now);
+  return true;
+}
+
+bool VkWeave::directPassAllowed(const neuralviewer::DirectPassKey &key, double now, double ageMs) {
+  using neuralviewer::PassAction;
+  passAction_ = PassAction::Timing;
   if (!marcas_ || !(lastWeaveMs_ > 0.0 && directHz_ > 0.0)) return false;
-  if (!directTimingPending_) return directPass_.fits(key, directHz_, lastWeaveMs_) && neural_->finished(neural_->lastRun());
-  if (!neural_->finished(neural_->lastRun())) return false;   /* also drains earlier non-direct runs on the same queue */
-  uint64_t ticks[2]{};
-  const VkResult result = vkGetQueryPoolResults(dev_->device(), marcas_, kStampQueries, 2, sizeof ticks, ticks, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
-  if (result == VK_NOT_READY) return false;
-  directPass_.ms = result == VK_SUCCESS ? double((ticks[1] - ticks[0]) & timestampMask_) * periodoMarcaNs_ / 1e6 : 0.0;
-  directTimingPending_ = false;
+  passAction_ = PassAction::Busy;
+  if (!neural_->finished(neural_->lastRun())) return false;
+  const bool measured = directTimingPending_;
+  if (measured) {
+    uint64_t ticks[2]{};
+    const VkResult result = vkGetQueryPoolResults(dev_->device(), marcas_, kStampQueries, 2, sizeof ticks, ticks, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
+    if (result == VK_NOT_READY) return false;
+    const double ms = result == VK_SUCCESS ? double((ticks[1] - ticks[0]) & timestampMask_) * periodoMarcaNs_ / 1e6 : 0.0;
+    directPass_.measured(timedKey_, ms, now);
+    directTimingPending_ = false;
+  }
+  if (explicitNeural()) {
+    originalBudget_ = neuralviewer::originalBudget(neural_->gameSourceFps(), directHz_, lastWeaveMs_);
+    passAction_ = originalTimeline_.admit(directPass_.forOriginal(key, originalBudget_, ageMs, now, originalTimeline_.active()), now);
+    return neuralviewer::submits(passAction_);
+  }
   const bool fits = directPass_.fits(key, directHz_, lastWeaveMs_);
-  if (!fits && directPass_.key == key)
+  passAction_ = fits ? PassAction::Edit : PassAction::Budget;
+  if (measured && !fits && directPass_.key == key)
     std::printf("[neural-viewer] game frames: passing originals (neural %.2f ms, weave %.2f ms, refresh %.2f ms)\n",
                 directPass_.ms, lastWeaveMs_, 1000.0 / directHz_);
   return fits;
@@ -1417,27 +1459,71 @@ bool VkWeave::neuralSource(int content, VkFormat format, bool cut) {
      nothing else arrives: a desktop that stands still. neuralRefresh takes it then */
   neuralCame_ = next_.img, neuralCameFormat_ = format;
   if (!neural_->wants(content)) {
+    passAction_ = neuralviewer::PassAction::Off;
     neuralRelease(false);   /* this frame goes as it came: no picture of the pass is the one shown any more */
     return false;
   }
   const bool direct = directHz_ >= 0.0;
   const float split = neuralLine(next_.w, next_.h);
-  const neuralviewer::DirectPassKey key{neural_->settingsSerial(), next_.w, next_.h, split >= 0.0f};
-  if (direct && !directPassAllowed(key)) return false;
+  const neuralviewer::DirectPassKey key{neural_->settingsSerial(), next_.w, next_.h, split >= 0.0f, static_cast<int>(format)};
+  const auto at = frame_trace::Clock::now();
+  const double now = std::chrono::duration<double>(at.time_since_epoch()).count();
+  const double ageMs = nextCapture_.sequence && nextCapture_.received != frame_trace::Time{} ?
+      std::chrono::duration<double, std::milli>(at - nextCapture_.received).count() : -1.0;
+  if (direct && !directPassAllowed(key, now, ageMs)) {
+    originalTimeline_.fallback(now);
+    return false;
+  }
+  const bool explicitMode = explicitNeural();
+  const bool probe = explicitMode && passAction_ != neuralviewer::PassAction::Edit;
   neuralRelease(true);
   NeuralOut *target = neuralTarget(next_.w, next_.h, format);
-  if (!target) return false;
   const NeuralStage::Timer timer{direct ? marcas_ : VK_NULL_HANDLE, kStampQueries};
-  if (!neural_->run(next_, format, target->img, target->fresh, content, split, cut, neuralDepth(), timer)) return false;
-  if (direct) {
-    directPass_ = {key, 0.0};
-    directTimingPending_ = true;
+  // A hidden probe must measure the whole network, even with the edit cache enabled.
+  cut = cut || (explicitMode && (probe || !originalTimeline_.active()));
+  if (!target || !neural_->run(next_, format, target->img, target->fresh, content, split, cut, neuralDepth(), timer)) {
+    passAction_ = neuralviewer::PassAction::Loading;
+    originalTimeline_.fallback(now);
+    return false;
   }
-  target->fresh = false;
-  neuralRaws_.push_back({next_, nextMemoryFormat_, format, neural_->lastRun(), nextCapture_});
-  next_ = target->img, nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextPooled_ = true, neuralShown_ = true;   /* the capture's identity stays with it */
+  if (direct) {
+    timedKey_ = key;
+    directTimingPending_ = true;
+    ++budgetedSubmits_;
+  }
+  target->fresh = false, target->writer = neural_->lastRun();
+  // FG may still copy a raw probe input after its neural fence. The following run's
+  // fence covers that read, including when this capture was replaced before drawing.
+  neuralRaws_.push_back({next_, nextMemoryFormat_, format, neural_->lastRun() + (probe ? 1u : 0u), nextCapture_});
+  // The raw list now owns this capture until both its readers and its display slots finish.
+  nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextPooled_ = true;
+  if (probe) {
+    ++budgetedProbes_;
+    if (passAction_ == neuralviewer::PassAction::Retry) directPass_.samples = 1;   // Requalify with two fresh full passes.
+    originalTimeline_ = {};
+    return false;   // Raw originals continue through frame generation and the weave while probing.
+  }
+  next_ = target->img, nextCapture_.neuralEdited = true, neuralShown_ = true;
+  if (explicitMode) originalTimeline_.editedAt = now;
   neuralSplit_ = split, neuralSerial_ = neural_->settingsSerial(), neuralRuns_++;
   return true;
+}
+
+std::string VkWeave::neuralGameStatus() const {
+  if (neuralContent_ != neuralviewer::Game) return {};
+  using Handoff = neuraloffload::ViewerHandoff;
+  const char *policy = !neural_ ? "off" : neural_->gameHandoff() == Handoff::Waiting ? "waiting-display" :
+      explicitNeural() ? "explicit-source" : directHz_ >= 0.0 ? "refresh" : "viewer";
+  char line[640];
+  std::snprintf(line, sizeof line,
+                "neural_game_policy = %s\nneural_game_stream = %s\nneural_game_action = %s\n"
+                "neural_game_source_ms = %.3f\nneural_game_budget_ms = %.3f\nneural_game_pass_ms = %.3f\nneural_game_hold_limit_ms = %.3f\n"
+                "neural_game_submits = %llu\nneural_game_probes = %llu\nneural_game_edited_originals = %llu\nneural_game_raw_originals = %llu\n",
+                policy, (explicitNeural() ? originalTimeline_.active() : originalPresents_.last.neuralEdited) ? "edited" : "raw", neuralviewer::word(passAction_),
+                originalBudget_.sourceMs, originalBudget_.maxPassMs, directPass_.ms, originalBudget_.maxHoldMs,
+                (unsigned long long)budgetedSubmits_, (unsigned long long)budgetedProbes_,
+                (unsigned long long)originalPresents_.edited, (unsigned long long)originalPresents_.raw);
+  return line;
 }
 
 /* at every frame drawn: the picture the pass made of the last frame, made again if the preview's line moved or the settings
@@ -1461,7 +1547,7 @@ void VkWeave::neuralRefresh() {
     NeuralOut *target = neuralTarget(current.w, current.h, neuralCameFormat_);
     const float split = neuralLine(current.w, current.h);
     if (!target || !neural_->run(current, neuralCameFormat_, target->img, target->fresh, neuralContent_, split, true, neuralDepth())) return;
-    target->fresh = false;
+    target->fresh = false, target->writer = neural_->lastRun();
     /* the frame as it came is the pass's to keep from now on: a slot may still show it, and its run reads it */
     if (waiting) {
       neuralRaws_.push_back({next_, nextMemoryFormat_, neuralCameFormat_, neural_->lastRun(), nextCapture_});
@@ -1471,6 +1557,7 @@ void VkWeave::neuralRefresh() {
       nextCapture_ = keep_.back().capture;
     }
     next_ = target->img, nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextPooled_ = true, neuralShown_ = true;
+    nextCapture_.neuralEdited = true;
     neuralSplit_ = split, neuralSerial_ = neural_->settingsSerial(), neuralRuns_++;
     return;
   }
@@ -1491,9 +1578,10 @@ void VkWeave::neuralRefresh() {
   neuralSerial_ = neural_->settingsSerial(), neuralSplit_ = split;   /* whether it runs or not: not asked again for the same reason */
   NeuralOut *target = neuralTarget(last.img.w, last.img.h, last.format);
   if (!target || !neural_->run(last.img, last.format, target->img, target->fresh, neuralContent_, split, false, neuralDepth())) return;
-  target->fresh = false;
+  target->fresh = false, target->writer = neural_->lastRun();
   neuralRaws_.back().run = neural_->lastRun();
   next_ = target->img, nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextCapture_ = last.capture, nextPooled_ = true;
+  nextCapture_.neuralEdited = true;
   neuralRuns_++;
 }
 
@@ -2255,7 +2343,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   bool externalSource = fuenteGenerada_ != VK_NULL_HANDLE;
   if (fuenteGenerada_) srcView = fuenteGenerada_;   /* (v1.18) a generated frame of the video */
   frame_trace::Presented selected{};
-  if (presented) {
+  if (presented || neuralContent_ == neuralviewer::Game) {
     selected.usesGenerated = externalSource;
     if (externalSource) selected.generated = generatedIdentity_;
     else if (fuenteImg) selected.capture = keep_.back().capture;
@@ -2549,10 +2637,9 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     return false;
   }
   frameNo_++;
-  if (presented) {
-    selected.at = presentReturned;
-    *presented = selected;
-  }
+  selected.at = presentReturned;
+  if (neuralContent_ == neuralviewer::Game) originalPresents_.observe(selected);
+  if (presented) *presented = selected;
   return true;
 }
 

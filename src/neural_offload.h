@@ -31,6 +31,7 @@
 #include <string>
 
 #include "neural_fovea.h"
+#include "net_card.h"
 #include "neural_offload_choice.h"
 #include "neural_switch.h"
 #include "neural_plugin_ctl.h"
@@ -85,7 +86,8 @@ inline Estimate estimate(double pixels, const offload::Card &game, const offload
 /* ---- what the plugin says it does (its status file, `offload*` lines) ---- */
 struct Now {
   bool found = false;
-  std::string mode, now, reason, phase, card, cardPci, cardOff;
+  std::string mode, now, reason, phase, card, cardPci, cardOff, gamePci;
+  double sourceFps = 0.0;
   double gameMs = 0.0, sendMs = 0.0, inMs = 0.0, netMs = 0.0, outMs = 0.0, latencyMs = 0.0;
   double landed = 0.0;
   int lag[6] = {0, 0, 0, 0, 0, 0};   /* per mille of the frames, by the age of what landed: none, 1..4, older */
@@ -108,11 +110,29 @@ inline Now parseNow(const std::string &text) {
     else if (k == "offload_card") n.card = v;
     else if (k == "offload_card_pci") n.cardPci = v;
     else if (k == "offload_card_off") n.cardOff = v;
+    else if (k == "fps") n.sourceFps = std::atof(v.c_str());
+    else if (k == "offload_home_pci") {
+      unsigned domain, bus, slot, function;
+      int end = 0;
+      if (std::sscanf(v.c_str(), "%4x:%2x:%2x.%1x%n", &domain, &bus, &slot, &function, &end) == 4 &&
+          end == 12 && v.size() == 12 && slot < 32 && function < 8) n.gamePci = v;
+    }
     else if (k == "offload_measured") std::sscanf(v.c_str(), "%lf %lf %lf %lf %lf %lf", &n.gameMs, &n.sendMs, &n.inMs, &n.netMs, &n.outMs, &n.latencyMs);
     else if (k == "offload_landed")
       std::sscanf(v.c_str(), "%lf %d %d %d %d %d %d", &n.landed, &n.lag[0], &n.lag[1], &n.lag[2], &n.lag[3], &n.lag[4], &n.lag[5]);
   }
   return n;
+}
+
+/* Only the game's live, explicit handoff can spend a source-frame allowance. A saved
+   selection alone cannot authorize a pass: the viewer may have opened a fallback device. */
+inline ViewerHandoff viewerHandoff(const Now &live, bool requested, const std::string &viewerPci, const std::string &outputPci) {
+  if (live.now != "second")
+    return requested || live.mode == "second" ? ViewerHandoff::Waiting : ViewerHandoff::None;
+  if (netcard::samePci(live.gamePci, viewerPci)) return ViewerHandoff::Waiting;
+  if (live.mode != "second") return ViewerHandoff::Automatic;
+  if (live.gamePci.empty() || !netcard::samePci(viewerPci, outputPci)) return ViewerHandoff::Waiting;
+  return ViewerHandoff::Explicit;
 }
 
 /* ---- the choice: a monitor's (the Offload section) and a game's own on it (its page) ----

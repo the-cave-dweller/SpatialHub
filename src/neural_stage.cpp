@@ -1,5 +1,6 @@
 /* neural_stage.cpp — see neural_stage.h. */
 #include "neural_stage.h"
+#include "neural_offload.h"
 #include "neural_switch.h"
 
 #include <dlfcn.h>
@@ -139,7 +140,7 @@ void NeuralStage::stop() {
 void NeuralStage::look(int content, const std::string &gameKey, long gamePid, double now) {
   if (!running()) return;
   bool changed = !configured_ || gameKey != gameKey_;
-  if (now - lookedAt_ >= 1.0 || now < lookedAt_ || changed) {
+  if (now - lookedAt_ >= 1.0 || now < lookedAt_ || changed || (content == neuralviewer::Game) != (claimContent_ == neuralviewer::Game)) {
     lookedAt_ = now;
     struct stat st {};
     const long stamp = ::stat(neuralown::configPath().c_str(), &st) == 0 ? (long)(st.st_mtim.tv_sec * 1000000007L + st.st_mtim.tv_nsec + st.st_size) : 0;
@@ -151,17 +152,25 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
     /* (3.0) the plugin in the game under this viewer says it stands aside for this card («la muestra ella», chosen or
        Automatic with the game drawn on the other card): its network runs here, with the game's own look */
     bool handed = false;
+    using Handoff = neuraloffload::ViewerHandoff;
+    Handoff route = Handoff::None;
+    sourceFps_ = 0.0;
     long sourcePid = 0;
-    if (content == neuralviewer::Game && !gameKey.empty()) {
-      const neuralswitch::Plugin p = neuralswitch::pluginOf(gameKey, 3.0);
-      handed = p.found && p.raw.find("\noffload_now = second\n") != std::string::npos;
-      if (handed) sourcePid = p.pid;
+    if (content == neuralviewer::Game) {
+      const auto choice = neuraloffload::resolve(configText_, gameKey, monitorKey_, offload::of(monitorKey_, "").neural, false);
+      const auto p = gameKey.empty() ? neuralswitch::Plugin{} : neuralswitch::pluginOf(gameKey, 3.0);
+      const auto live = p.found ? neuraloffload::parseNow(p.raw) : neuraloffload::Now{};
+      route = neuraloffload::viewerHandoff(live, choice.mode == neuraloffload::SecondShows, dev_->pci(), outputPci_);
+      handed = route == Handoff::Automatic || (route == Handoff::Explicit && p.enabled);
+      if (route != Handoff::None) sourcePid = p.pid;
+      if (route == Handoff::Explicit) sourceFps_ = live.sourceFps;
     }
-    if (handed != handed_ || (handed && (sourcePid != handedSourcePid_ || gameKey != gameKey_))) {
-      handed_ = handed, handedSourcePid_ = sourcePid, changed = true;
-      if (handed) std::printf("[neural-viewer] plugin for app %s (source pid %ld) reports second: this viewer takes its network on the finished frame\n",
-                              gameKey.c_str(), sourcePid);
-      else std::printf("[neural-viewer] the game's plugin no longer reports second for app %s\n", gameKey.c_str());
+    if (handed != handed_ || route != handoff_ || sourcePid != handedSourcePid_) {
+      handed_ = handed, handoff_ = route, handedSourcePid_ = sourcePid, changed = true;
+      std::printf("[neural-viewer] app %s pid %ld: %s\n", gameKey.c_str(), sourcePid,
+                  route == Handoff::Explicit ? "explicit display handoff, source-paced" :
+                  route == Handoff::Automatic ? "automatic display handoff, refresh budget" :
+                  route == Handoff::Waiting ? "waiting for the handoff on a separate display device" : "display handoff ended");
       std::fflush(stdout);
     }
   }
@@ -178,7 +187,7 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
   /* (2.7.7) one screen at a time: once a second (and when what it shows or its switch changes) this viewer says what it shows
      and whether its user wants the pass on it, and reads what the others say. Not the holder: it stands aside */
   {
-    const bool wants = content >= 0 && content < 3 && enabled_[content];
+    const bool wants = content >= 0 && content < 3 && enabled_[content] && handoff_ != neuraloffload::ViewerHandoff::Waiting;
     const std::string app = content == neuralviewer::Game ? gameKey : std::string();
     if (content != claimContent_) claimContent_ = content, claimSince_ = neuralviewer::wallSeconds();
     if (now - claimedAt_ >= 1.0 || now < claimedAt_ || wants != claimWants_ || app != claimApp_ || changed) {
@@ -202,6 +211,7 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
   }
   std::string aside = any ? neuralviewer::inGame(content == neuralviewer::Game ? gameKey : std::string(), gamePid) : std::string();
   if (aside.empty()) aside = elsewhere_;
+  if (aside.empty() && handoff_ == neuraloffload::ViewerHandoff::Waiting) aside = "waiting for a separate display device and game handoff";
   changed = changed || aside != aside_;
   if (!changed) return;
   if (aside != aside_ && aside.rfind(neuralviewer::kElsewhere, 0) != 0 && aside_.rfind(neuralviewer::kElsewhere, 0) != 0) {
@@ -218,7 +228,7 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
       /* the game's look, as its plugin reads it ([default], [default@KEY], [<appid>], [<appid>@KEY]), without what is the game's
          hold's alone; and on, with the history along the viewer's flow */
       std::string lines = "enabled = 1\nhistory = flow\n";
-      for (const std::string &name : {std::string("default"), "default@" + screen_, gameKey, gameKey + "@" + screen_})
+      for (const std::string &name : {std::string("default"), "default@" + monitorKey_, gameKey, gameKey + "@" + monitorKey_})
         for (const neuralown::Section &sec : neuralown::sections(configText_))
           if (sec.name == name)
             for (const auto &[k, v] : sec.lines)
@@ -233,6 +243,7 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
 }
 
 bool NeuralStage::finished(uint64_t run) const {
+  if (run > serial_) return false;
   if (run == 0 || run + kRing <= serial_ || !dev_) return true;   /* its fence has come round again since: it was waited for */
   return vkGetFenceStatus(dev_->device(), fences_[run % kRing]) == VK_SUCCESS;
 }

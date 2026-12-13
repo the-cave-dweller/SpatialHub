@@ -4,6 +4,7 @@
 // game already edits. Everything it writes goes to a temporary folder named in the environment it sets.
 //   c++ -std=c++17 -O2 tools/test_neural_viewer.cpp -o /tmp/test_neural_viewer && /tmp/test_neural_viewer
 #include "../src/neural_viewer_host.h"
+#include "../src/frame_trace.h"
 
 #include <cmath>
 #include <cstdio>
@@ -46,6 +47,54 @@ int main() {
     require(!DirectPassCost{}.fits(cyber, 0.0, 2.0) && !DirectPassCost{}.fits(cyber, 165.0, 0.0) &&
                 !DirectPassCost{}.fits(cyber, 165.0, 5.5) && !DirectPassCost{cyber, 0.0}.fits(cyber, 165.0, 2.0),
             "originals pass through when timing is unknown, the weave spends the budget or the probe was unreadable");
+
+    {
+      const auto budget = originalBudget(101.2, 165.0, 28.49);
+      require(std::fabs(budget.maxPassMs - 1000.0 / 101.2) < 0.001 && budget.maxHoldMs < 51.0,
+              "explicit placement can spend one actual game period on a saturated 165 Hz display");
+      require(originalBudget(10, 165, 28.49).maxPassMs < 12.13 && originalBudget(10, 30, 35).maxPassMs < 16.67,
+              "a slow source cannot increase the extra work beyond two refreshes or 1/60 s");
+      require(originalBudget(0, 165, 28.49).maxPassMs == 0 && originalBudget(85, 0, 28.49).maxPassMs == 0 &&
+                  originalBudget(NAN, 165, 28.49).maxPassMs == 0, "missing source, display or invalid timing cannot admit a probe");
+      DirectPassCost cost{};
+      const auto decide = [&](double now, double age = 2.0) { return cost.forOriginal(cyber, budget, age, now, false); };
+      require(decide(1.0) == PassAction::Cold && decide(1.0, 20.0) == PassAction::Stale, "only a fresh capture may start the cold probe");
+      cost.measured(cyber, 25.07, 1.0);
+      require(decide(1.1) == PassAction::Budget && decide(1.26) == PassAction::Warm, "the weight upload does not veto a warm sample");
+      cost.measured(cyber, 8.83, 1.30);
+      require(decide(1.31) == PassAction::Warm, "one warm sample alone cannot change the visible stream");
+      cost.measured(cyber, 8.03, 1.34);
+      require(decide(1.35) == PassAction::Edit && !cost.fits(cyber, 165.0, 28.49), "the selected half-size pass qualifies only in explicit mode");
+      cost.measured(cyber, 31.0, 2.0);
+      require(decide(6.99) == PassAction::Budget && decide(7.01) == PassAction::Retry,
+              "a contention spike returns to raw originals with bounded rechecks");
+      cost.measured(cyber, 23.8, 7.02);
+      require(decide(7.9) == PassAction::Budget, "a native-size pass over budget stays raw");
+      cost.measured(cyber, 0.0, 8.0);
+      require(decide(88.0) == PassAction::Timing && !submits(decide(88.0)), "an unreadable timestamp cannot qualify");
+      OriginalTimeline stream;
+      stream.editedAt = 5.0;
+      require(stream.hold(5.03, budget.maxHoldMs) && !stream.hold(5.065, budget.maxHoldMs), "only a short stall may hold the last edited original");
+      stream.fallback(5.065);
+      require(!stream.active() && stream.admit(PassAction::Edit, 7.0) == PassAction::Budget &&
+                  stream.admit(PassAction::Edit, 10.07) == PassAction::Retry, "a timeout latches raw and requalifies with a hidden probe");
+    }
+    {
+      frame_trace::OriginalPresents shown;
+      frame_trace::Presented p;
+      const auto t = frame_trace::Clock::now();
+      p.capture = {1, t, true};
+      shown.observe(p);
+      p.at = t, p.usesGenerated = true;
+      shown.observe(p);
+      require(shown.edited == 0, "a failed present or an FG view cannot claim an edited original");
+      p.usesGenerated = false, p.capture.neuralEdited = false;
+      shown.observe(p);
+      p.capture = {2, t, true};
+      shown.observe(p);
+      shown.observe(p);
+      require(shown.raw == 1 && shown.edited == 1, "hidden probe inputs count as raw; redraws count once");
+    }
 
     /* the sections: the desktop's, the videos', the viewer's games' and a game's own over those */
     require(sectionOf(Desktop) == "desktop" && sectionOf(Video) == "video" && sectionOf(Game) == "viewer" && sectionOf(Game, "730390") == "viewer:730390",

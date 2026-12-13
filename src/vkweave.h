@@ -106,9 +106,11 @@ public:
      The frame as it came is kept until the card has run its pass; the last one stays for those re-runs */
   void setNeuralStage(NeuralStage *stage) { neural_ = stage; }
   /* what the viewer is over now (neuralviewer::Content, -1 not known): told every turn, for a picture that stands still */
-  void setNeuralContent(int content, double directHz = -1.0) { neuralContent_ = content; directHz_ = directHz; }
+  void setNeuralContent(int content, double directHz = -1.0);
   bool neuralSource(int content, VkFormat format, bool cut = false);
+  bool neuralAcceptCapture(frame_trace::Time received);
   long neuralRuns() const { return neuralRuns_; }
+  std::string neuralGameStatus() const;
 
   /* the panel's correction maps (grey R8) */
   void setCorrections(const uint8_t *a, int aw, int ah, const uint8_t *b, int bw, int bh);
@@ -532,9 +534,16 @@ private:
   /* (2.7.5) the neural pass (neuralSource, above) */
   NeuralStage *neural_ = nullptr;
   double directHz_ = -1.0;     /* refresh budget for direct or handed-off game frames; negative outside these paths, zero if unknown */
-  bool directPassAllowed(const neuralviewer::DirectPassKey &key);
+  bool directPassAllowed(const neuralviewer::DirectPassKey &key, double now, double ageMs);
+  bool explicitNeural() const;
   neuralviewer::DirectPassCost directPass_;
+  neuralviewer::DirectPassKey timedKey_;
   bool directTimingPending_ = false;
+  neuralviewer::PassAction passAction_ = neuralviewer::PassAction::Off;
+  neuralviewer::OriginalBudget originalBudget_;
+  neuralviewer::OriginalTimeline originalTimeline_;
+  uint64_t budgetedSubmits_ = 0, budgetedProbes_ = 0;
+  frame_trace::OriginalPresents originalPresents_;
   struct NeuralRaw {       /* a frame as it came, kept while a run may still read it */
     VkImg img;
     VkFormat memoryFormat = VK_FORMAT_UNDEFINED, format = VK_FORMAT_UNDEFINED;
@@ -544,6 +553,7 @@ private:
   struct NeuralOut {       /* an edited picture: free again when no slot shows it and it is not waiting to come in */
     VkImg img;
     bool fresh = true, retired = false;
+    uint64_t writer = 0;   /* an unshown probe may still be writing this image */
   };
   std::vector<NeuralRaw> neuralRaws_;
   std::vector<NeuralOut> neuralPool_;

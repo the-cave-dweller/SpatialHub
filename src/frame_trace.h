@@ -13,6 +13,7 @@ enum Event { Startup, Source, Focus, Mode, Desktop, EventCount };
 struct Capture {
   uint64_t sequence = 0;
   Time received{};
+  bool neuralEdited = false;  // True only when the viewer actually replaces this original's image.
 };
 
 struct Boundary {
@@ -38,6 +39,18 @@ struct Presented {
   Generated generated;
   bool usesGenerated = false;
   Time at{};  // Set only after VK_SUCCESS.
+};
+
+struct OriginalPresents {
+  Capture last;
+  uint64_t edited = 0, raw = 0;
+  void observe(const Presented &p) {
+    if (p.at == Time{} || p.usesGenerated || !p.capture.sequence) return;
+    if (last.sequence == p.capture.sequence && last.received == p.capture.received) return;
+    if (p.capture.neuralEdited) ++edited;
+    else ++raw;
+    last = p.capture;
+  }
 };
 
 struct History {

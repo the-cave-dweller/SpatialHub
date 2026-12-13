@@ -403,13 +403,81 @@ struct DirectPassKey {
   uint64_t settings = 0;
   int width = 0, height = 0;
   bool comparing = false;
+  int format = 0;
   bool operator==(const DirectPassKey &other) const {
-    return settings == other.settings && width == other.width && height == other.height && comparing == other.comparing;
+    return settings == other.settings && width == other.width && height == other.height && comparing == other.comparing && format == other.format;
+  }
+};
+
+/* The game reports its own present rate. A slow display queue must never buy itself
+   a larger budget by slowing down the rate at which the viewer takes originals.
+   The weave keeps its usual reservation. Explicit placement can spend up to one
+   additional game period, capped at two output refreshes and 1/60 s. */
+struct OriginalBudget {
+  double sourceMs = 0.0, maxPassMs = 0.0, maxAgeMs = 0.0, maxHoldMs = 0.0;
+};
+inline OriginalBudget originalBudget(double sourceFps, double hz, double weaveMs) {
+  if (!(sourceFps > 0.0 && hz > 0.0 && weaveMs > 0.0) || !std::isfinite(sourceFps) || !std::isfinite(hz) || !std::isfinite(weaveMs)) return {};
+  const double source = 1000.0 / sourceFps, refresh = 1000.0 / hz;
+  const double spare = std::max(0.0, 0.90 * std::min(refresh, source) - weaveMs);
+  const double limit = spare + std::min({source, 2.0 * refresh, 1000.0 / 60.0});
+  return {source, limit, std::min(50.0, source + refresh), std::min(64.0, std::max(2.0 * source, weaveMs + limit + 2.0 * refresh))};
+}
+
+enum class PassAction { Cold, Warm, Edit, Retry, Budget, Stale, Timing, Busy, Loading, Off };
+inline const char *word(PassAction a) {
+  constexpr const char *names[] = {"cold-probe", "warm-probe", "edit", "retry-probe", "over-budget", "stale-source", "no-timing", "busy", "module-not-ready", "off"};
+  return names[static_cast<unsigned>(a)];
+}
+inline bool submits(PassAction a) {
+  return a == PassAction::Cold || a == PassAction::Warm || a == PassAction::Edit || a == PassAction::Retry;
+}
+/* A visible run of edits ends as a whole. Short stalls leave the transport's
+   newest capture available for the next turn; there is no queue of originals. */
+struct OriginalTimeline {
+  double editedAt = -1.0, retryAt = 0.0;
+  bool needsProbe = false;
+  bool active() const { return editedAt >= 0.0; }
+  void fallback(double now) {
+    if (active()) editedAt = -1.0, retryAt = now + 5.0, needsProbe = true;
+  }
+  bool hold(double now, double maxHoldMs) const {
+    return active() && now >= editedAt && (now - editedAt) * 1000.0 < maxHoldMs;
+  }
+  PassAction admit(PassAction action, double now) const {
+    if (!submits(action)) return action;
+    if (now < retryAt) return PassAction::Budget;
+    return needsProbe && action == PassAction::Edit ? PassAction::Retry : action;
   }
 };
 struct DirectPassCost {
   DirectPassKey key;
   double ms = 0.0;
+  unsigned samples = 0;
+  double previousWarmMs = 0.0;
+  double sampledAt = 0.0;   /* monotonic seconds */
+
+  void measured(const DirectPassKey &submitted, double elapsedMs, double now) {
+    previousWarmMs = key == submitted && samples >= 2 ? ms : 0.0;
+    samples = key == submitted ? std::min(samples + 1, 3u) : 1;
+    key = submitted, ms = elapsedMs, sampledAt = now;
+  }
+
+  PassAction forOriginal(const DirectPassKey &current, const OriginalBudget &budget, double ageMs, double now, bool editing) const {
+    if (!(budget.maxPassMs > 0.0)) return PassAction::Timing;
+    if (!(ageMs >= 0.0 && ageMs <= budget.maxAgeMs)) return PassAction::Stale;
+    if (!(key == current) || !samples) return samples && now - sampledAt < 0.25 ? PassAction::Budget : PassAction::Cold;
+    if (!(ms > 0.0 && std::isfinite(ms))) return PassAction::Timing;
+    if (ms <= budget.maxPassMs) {
+      // Two full warm passes must fit before switching the appearance of the stream.
+      return editing || (previousWarmMs > 0.0 && previousWarmMs <= budget.maxPassMs) ? PassAction::Edit : PassAction::Warm;
+    }
+    // The first successful record also uploads the weights. Probe the next fresh
+    // original in isolation; after a warm miss, only one recheck per five seconds.
+    const double cooldown = samples == 1 ? 0.25 : 5.0;
+    if (now - sampledAt < cooldown) return PassAction::Budget;
+    return samples == 1 ? PassAction::Warm : PassAction::Retry;
+  }
 
   bool fits(const DirectPassKey &current, double hz, double weaveMs) const {
     if (!(hz > 0.0 && weaveMs > 0.0)) return false;

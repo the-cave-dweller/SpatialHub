@@ -21,6 +21,16 @@ int main() {
     const std::string screen = "TEST-ODYSSEY", app = "1091500";
     const std::string render = "0000:01:00.0", output = "0000:03:00.0";
     const bool split = automaticIn(render, output) == SecondShows;
+    const auto live = parseNow("offload = second\noffload_now = second\noffload_home_pci = 0000:01:00.0\nfps = 101.2\n");
+    check(live.sourceFps == 101.2 && viewerHandoff(live, true, output, output) == ViewerHandoff::Explicit,
+          "the game's live source clock and confirmed handoff to the actual display GPU");
+    check(viewerHandoff(live, true, render, output) == ViewerHandoff::Waiting &&
+              viewerHandoff(live, true, render, render) == ViewerHandoff::Waiting &&
+              viewerHandoff(live, true, output, "") == ViewerHandoff::Waiting, "a fallback, game or unknown output device cannot run an explicit pass");
+    check(viewerHandoff(parseNow("offload = second\noffload_now = second\noffload_home_pci = unknown\n"), true, output, output) == ViewerHandoff::Waiting &&
+              viewerHandoff({}, true, output, output) == ViewerHandoff::Waiting, "a stale handoff or unknown game PCI cannot silently become a regular viewer pass");
+    check(viewerHandoff(parseNow("offload = auto\noffload_now = second\noffload_home_pci = 0000:01:00.0\n"), false, output, output) == ViewerHandoff::Automatic &&
+              viewerHandoff({}, false, output, output) == ViewerHandoff::None, "Automatic keeps refresh priority and an independent viewer has no handoff");
     check(split && automaticIn(render, render) == Auto && automaticIn(render, "") == Auto && automaticIn("", output) == Auto,
           "a handoff requires two known, distinct cards");
     const auto choice = [&](const std::string &id, bool apart) {
