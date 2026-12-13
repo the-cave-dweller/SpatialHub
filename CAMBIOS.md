@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.64 · Subida directa entre tarjetas
+
+- Incluye una ruta experimental para que el visor suba cuadros de la captura directa desde la memoria compartida sin una copia intermedia por la CPU. Cuando la ranura está ocupada o la tarjeta no admite la importación, usa la ruta habitual sin esperar al visor. Para probarla, define `SPATIALHUB_DIRECT_HOST_UPLOAD=1` tanto en el juego como en el visor. Conserva la mejora de ReShade de la 3.2.62.
+
 ## Versión 3.2.62 · Menos trabajo para los efectos de color
 
 - El visor omite la copia y los dos pases de preparación de profundidad cuando los efectos activos de ReShade solo necesitan el color. Los efectos que leen profundidad o consultan si está disponible conservan ese paso.
