@@ -185,6 +185,69 @@ int main() {
               "deleted");
     }
 
+    // Persist every selector mode through the host file and a named profile. Switching away
+    // from Depth must also clear the prototype switch for plugins that still read it.
+    {
+      const std::string screen = "FOVEA-TEST", owner = "123456", scope = "app:" + owner;
+      for (const auto &[mode, word] : std::vector<std::pair<int, std::string>>{
+               {neuralfovea::Depth, "depth"}, {neuralfovea::Motion, "motion"},
+               {neuralfovea::Middle, "middle"}, {neuralfovea::Head, "head"}}) {
+        neuralfovea::Settings area;
+        area.on = true;
+        area.follow = mode;
+        require(neuralfovea::writeScope("", area, true, screen) && neuralfovea::read(screen).follow == mode,
+                "monitor mode on disk: " + word);
+        require(neuralfovea::writeScope(scope, area, true, screen), "write game mode: " + word);
+        std::string text;
+        require(neuralown::readFile(neuralown::configPath(), &text), "read host settings");
+        const auto lines = neuralfovea::sectionLines(text, owner + "@" + screen);
+        for (const auto &key : Values{{"foveated_follow", word}, {"foveated_near", mode == neuralfovea::Depth ? "1" : "0"}})
+          require(std::count(lines.begin(), lines.end(), key) == 1, "host " + key.first + " for " + word);
+        require(neuralfovea::readScope(scope, screen).follow == mode, "read game mode: " + word);
+        const auto profile = neuralfovea::profileLines(area);
+        require(save(kOurs, owner, word, profile) && load(kOurs, owner, word, &got) && neuralfovea::inProfile(got),
+                "save and load mode profile: " + word);
+        neuralfovea::Settings restored;
+        restored.follow = mode == neuralfovea::Depth ? neuralfovea::Motion : neuralfovea::Depth;
+        neuralfovea::take(restored, got);
+        require(restored.follow == mode && restored.on && matches(got, neuralfovea::profileLines(restored)), "wear mode profile: " + word);
+      }
+
+      neuralfovea::Settings worn;
+      worn.follow = neuralfovea::Middle;
+      neuralfovea::take(worn, {{"foveated_near", "1"}});
+      require(worn.follow == neuralfovea::Depth, "prototype near switch alone selects Depth");
+      neuralfovea::take(worn, {{"foveated", "1"}, {"foveated_faces", "0"}});
+      require(worn.follow == neuralfovea::Depth && !worn.faces, "a partial older profile keeps the chosen mode");
+      for (const auto &word : {"motion", "middle", "head"}) {
+        const Values legacy = {{"foveated", "1"}, {"foveated_follow", word}};
+        worn.follow = neuralfovea::Depth;
+        neuralfovea::take(worn, legacy);
+        require(std::string(neuralfovea::followWord(worn.follow)) == word && matches(legacy, neuralfovea::profileLines(worn)),
+                std::string("legacy mode applies over Depth and still matches: ") + word);
+      }
+
+      const std::string prototype = "[viewer]\nfoveated = 1\nfoveated_near = 1\nfoveated_follow = motion\n";
+      require(neuralown::writeWhole(prototype) && neuralfovea::wantsFaces() && !neuralfovea::wantsHead("*"),
+              "a fresh selective viewer profile requests scene faces without head tracking");
+      require(neuralfovea::readScope("sec:viewer", screen).follow == neuralfovea::Depth,
+              "the prototype near switch wins over its old follow key in the same section");
+      require(neuralown::writeWhole(prototype + "foveated_faces = 0\n") && !neuralfovea::wantsFaces(),
+              "a viewer profile can explicitly disable face detection");
+      // An old per-game choice can sit above a prototype or modern general viewer section.
+      const std::string inherited = "[viewer]\nfoveated_follow = depth\nfoveated_near = 1\n"
+                                    "[viewer:123456]\nfoveated_follow = middle\n";
+      require(neuralown::writeWhole(inherited), "write inherited viewer settings");
+      require(neuralfovea::readScope("sec:viewer:123456", screen).follow == neuralfovea::Middle &&
+                  neuralfovea::readScope("sec:viewer:456789", screen).follow == neuralfovea::Depth,
+              "a legacy game override wins; its sibling inherits Depth");
+      const auto effective = parse(neuralviewer::moduleLines(inherited, "viewer:123456"));
+      std::string near = "0";
+      for (const auto &[key, value] : effective)
+        if (key == "foveated_near") near = value;
+      require(near == "0", "the plugin also clears inherited Depth for the legacy game override");
+    }
+
     require(system(("rm -rf '" + home + "'").c_str()) == 0, "cleanup");
     std::puts("test_neural_profiles: passed");
     return 0;

@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.68 · Modos de detalle neural
+
+- Al activar «Detalle donde miras» por primera vez, el visor selecciona «Profundidad y caras». El selector ofrece después el movimiento, el centro fijo y, en pantallas con cámara habilitada, el seguimiento de la cabeza. Los perfiles conservan su elección anterior. El modo selectivo requiere la versión del complemento con soporte de profundidad.
+
 ## Versión 3.2.66 · Dos ranuras en la captura directa
 
 - La subida experimental entre tarjetas puede leer de dos ranuras independientes. Si una sigue ocupada, el juego tiene la otra disponible o recurre a la copia habitual. El visor toma el cuadro más reciente que esté listo. Para probar dos ranuras, define `SPATIALHUB_DIRECT_HOST_SLOTS=2` junto con `SPATIALHUB_DIRECT_HOST_UPLOAD=1` tanto en el juego como en el visor.

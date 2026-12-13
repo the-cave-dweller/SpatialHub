@@ -1,0 +1,29 @@
+#pragma once
+
+#include "neural_plugin_ctl.h"
+
+namespace neuralfovea {
+
+// The panel presents these in this order. Profiles store words, independent of their position.
+enum Follow { Depth, Motion, Middle, Head };
+inline Follow parseFollow(const std::string &word) {
+  if (word == "depth") return Depth;
+  if (word == "head") return Head;
+  return word == "middle" ? Middle : Motion;
+}
+inline const char *followWord(int f) { return f == Depth ? "depth" : f == Head ? "head" : f == Middle ? "middle" : "motion"; }
+
+// Resolve one section before applying a more specific one. The prototype wrote
+// near=1 alongside the previous follow choice. Its key order was not significant.
+inline int sectionFollow(const neuralown::Lines &lines, int inherited) {
+  int follow = inherited;
+  int near = -1;
+  for (const auto &[key, value] : lines) {
+    if (key == "foveated_follow") follow = parseFollow(value);
+    else if (key == "foveated_near") near = value == "1" ? 1 : 0;
+  }
+  if (near == 1) return Depth;
+  return near == 0 && (follow == Depth || follow < 0) ? Motion : follow;
+}
+
+}  // namespace neuralfovea

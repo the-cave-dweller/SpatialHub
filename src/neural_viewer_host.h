@@ -45,6 +45,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "neural_fovea_mode.h"
 #include "neural_plugin_ctl.h"
 #include "neural_switch.h"
 #include "neural_where.h"
@@ -170,6 +171,7 @@ inline void take(Settings &s, const neuralown::Lines &lines) {
 /* the lines that hold for a section: [viewer] first under a game's own */
 inline neuralown::Lines linesOf(const std::string &text, const std::string &section, bool *own = nullptr) {
   neuralown::Lines out;
+  int follow = -1;
   const std::vector<neuralown::Section> all = neuralown::sections(text);
   const std::string screen = screenOf(section), base = baseOf(section);
   const bool game = base.rfind("viewer:", 0) == 0;
@@ -178,8 +180,11 @@ inline neuralown::Lines linesOf(const std::string &text, const std::string &sect
   const auto add = [&](const std::string &name, bool switchToo, bool mine) {
     for (const neuralown::Section &sec : all)
       if (sec.name == name) {
-        for (const auto &kv : sec.lines)
+        follow = neuralfovea::sectionFollow(sec.lines, follow);
+        for (const auto &kv : sec.lines) {
+          if (kv.first == "foveated_follow" || kv.first == "foveated_near") continue;
           if (switchToo || kv.first != "enabled") out.push_back(kv);
+        }
         if (mine && own) *own = true;
       }
   };
@@ -189,6 +194,10 @@ inline neuralown::Lines linesOf(const std::string &text, const std::string &sect
   if (!here) {
     if (game) add(std::string(kSections[Game]) + "@" + screen, true, false);
     add(section, true, true);
+  }
+  if (follow >= 0) {
+    out.push_back({"foveated_follow", neuralfovea::followWord(follow)});
+    out.push_back({"foveated_near", follow == neuralfovea::Depth ? "1" : "0"});
   }
   return out;
 }

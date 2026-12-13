@@ -33,18 +33,17 @@
 
 #include <sys/stat.h>
 
+#include "neural_fovea_mode.h"
 #include "neural_plugin_ctl.h"
 #include "neural_viewer_host.h"
 
 namespace neuralfovea {
 
-enum Follow { Head = 0, Motion = 1, Middle = 2 };
-inline const char *followWord(int f) { return f == Head ? "head" : f == Middle ? "middle" : "motion"; }
 inline const char *sizeWord(int s) { return s == 0 ? "small" : s == 2 ? "large" : "medium"; }
 
 struct Settings {
   bool on = false;
-  int follow = Motion;      /* (3.1.2) «Movimiento y caras» unless chosen otherwise; -1: the head with a camera, else the motion */
+  int follow = Depth;       /* Used only with foveation on. Explicit choices in older profiles still win. */
   int size = 1;             /* 0 small · 1 medium · 2 large */
   float contour = 0.5f;     /* the ring's quality: the network's density there, 0.25..0.9 */
   bool overlay = false;     /* the zones drawn over the picture, to tune them */
@@ -76,7 +75,7 @@ inline void takeOwn(Settings &s, const neuralown::Lines &lines) {
     const bool yes = !(v == "0" || v == "no" || v == "off" || v.empty());
     const float n = (float)std::atof(v.c_str());
     if (k == "on") s.on = yes;
-    else if (k == "follow") s.follow = v == "head" ? Head : v == "middle" ? Middle : Motion;
+    else if (k == "follow") s.follow = parseFollow(v);
     else if (k == "size") s.size = v == "small" ? 0 : v == "large" ? 2 : 1;
     else if (k == "contour") s.contour = std::max(0.25f, std::min(0.9f, n));
     else if (k == "overlay") s.overlay = yes;
@@ -217,6 +216,7 @@ inline bool write(const Settings &s, const std::string &monitor, std::string *er
 inline neuralown::Lines pluginLines(const Settings &s, bool camera) {
   neuralown::Lines l = {{"foveated", s.on ? "1" : "0"},
                         {"foveated_follow", followWord(followOf(s, camera))},
+                        {"foveated_near", s.follow == Depth ? "1" : "0"},
                         {"foveated_size", sizeWord(s.size)},
                         {"foveated_scale", neuralown::twoDecimals(s.scale)},
                         {"foveated_contour", neuralown::twoDecimals(s.contour)},
@@ -243,7 +243,10 @@ inline neuralown::Lines pluginLines(const Settings &s, bool camera) {
    monitor (its size, its webcam) or to tuning it (the zones drawn over the picture). Put back with take() */
 inline neuralown::Lines profileLines(const Settings &s) {
   neuralown::Lines l = {{"foveated", s.on ? "1" : "0"}};
-  if (s.follow >= 0) l.push_back({"foveated_follow", followWord(s.follow)});
+  if (s.follow >= 0) {
+    l.push_back({"foveated_follow", followWord(s.follow)});
+    l.push_back({"foveated_near", s.follow == Depth ? "1" : "0"});
+  }
   l.push_back({"foveated_size", sizeWord(s.size)});
   l.push_back({"foveated_scale", neuralown::twoDecimals(s.scale)});
   l.push_back({"foveated_contour", neuralown::twoDecimals(s.contour)});
@@ -260,10 +263,10 @@ inline bool inProfile(const neuralown::Lines &profile) {
 
 /* a page's `foveated*` lines over `s` */
 inline void take(Settings &s, const neuralown::Lines &lines) {
+  s.follow = sectionFollow(lines, s.follow);
   for (const auto &[k, v] : lines) {
     const float n = (float)std::atof(v.c_str());
     if (k == "foveated") s.on = v == "1";
-    else if (k == "foveated_follow") s.follow = v == "head" ? Head : v == "middle" ? Middle : Motion;
     else if (k == "foveated_size") s.size = v == "small" ? 0 : v == "large" ? 2 : 1;
     else if (k == "foveated_scale") s.scale = std::max(0.5f, std::min(2.0f, n));
     else if (k == "foveated_contour") s.contour = std::max(0.25f, std::min(0.9f, n));
@@ -383,21 +386,15 @@ inline bool wantsHead(const std::string &app, const std::string &screen = std::s
   std::string text;
   neuralown::readFile(neuralown::configPath(), &text);
   const std::vector<neuralown::Section> all = neuralown::sections(text);
-  const auto look = [](const neuralown::Section &sec, bool &on, bool &head) {
-    for (const auto &[k, v] : sec.lines) {
-      if (k == "foveated") on = v == "1";
-      else if (k == "foveated_follow") head = v == "head";
-    }
-  };
   if (app == "*") {
     for (const neuralown::Section &sec : all) {
-      bool on = false, head = false;
-      look(sec, on, head);
-      if (on && head) return true;
+      Settings settings;
+      take(settings, sec.lines);
+      if (settings.on && settings.follow == Head) return true;
     }
     return false;
   }
-  bool on = false, head = false;
+  Settings settings;
   std::vector<std::string> names = {"default"};
   if (!screen.empty()) names.push_back(onMonitor("default", screen));
   if (!app.empty()) {
@@ -406,8 +403,8 @@ inline bool wantsHead(const std::string &app, const std::string &screen = std::s
   }
   for (const std::string &name : names)
     for (const neuralown::Section &sec : all)
-      if (sec.name == name) look(sec, on, head);
-  return on && head;
+      if (sec.name == name) take(settings, sec.lines);
+  return settings.on && settings.follow == Head;
 }
 
 /* «Ver las zonas» is for looking, not a look: switched on any page, it holds for every page that has the foveation (the
@@ -430,6 +427,12 @@ inline bool wantsFaces() {
   std::string text;
   neuralown::readFile(neuralown::configPath(), &text);
   for (const neuralown::Section &sec : neuralown::sections(text)) {
+    if (neuralviewer::viewerSection(sec.name)) {
+      Settings page;
+      take(page, neuralviewer::linesOf(text, sec.name));
+      if (page.on && page.faces) return true;
+      continue;
+    }
     bool on = false, faces = false;
     for (const auto &[k, v] : sec.lines) {
       if (k == "foveated") on = v == "1";

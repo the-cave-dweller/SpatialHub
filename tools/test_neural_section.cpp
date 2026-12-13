@@ -825,24 +825,28 @@ int main() {
       check(row("plegar:efx-fovea").rotulo == idioma::tr("Ajustes del detalle donde miras") && row("plegar:efx-fovea").nested && row("plegar:efx-fovea").nota.empty(),
             "«Ajustes del detalle donde miras», nested under «Más»");
       if (!has("efx:nf:fov_faces:")) apply("plegar:efx-fovea", 0, 0, true);
-      // (3.1.2) never touched: «Movimiento y caras» (the area follows the motion, faces on), on any monitor
+      // Faces start enabled independently of the order of the selector.
       check(row("efx:nf:fov_on:").valor && has("efx:nf:fov_faces:") && row("efx:nf:fov_faces:").valor, "«Caras con detalle» is there, on by default");
       check(row("efx:nf:fov_faces:").nested && row("efx:nf:fov_size:").tipo == Hud::ItemPanel::Desplegable &&
                 (has("efx:nf:fov_follow3:") ? row("efx:nf:fov_follow3:") : row("efx:nf:fov_follow2:")).tipo == Hud::ItemPanel::Desplegable && !has("efx:nf:fov_overlay:"),
             "its rows nested, «Sigue» and «Ahorro» as drop-downs, no «Ver las zonas»");
       {
         const Hud::ItemPanel &chosen = has("efx:nf:fov_follow3:") ? row("efx:nf:fov_follow3:") : row("efx:nf:fov_follow2:");
-        check(!chosen.opciones.empty() && chosen.opciones[(size_t)chosen.elegido] == std::string(idioma::tr("Movimiento y caras")), "the follow option starts on «Movimiento y caras»");
-        const neuralfovea::Settings fresh = neuralfovea::read("NEVER-SET-MONITOR");
-        check(fresh.follow == neuralfovea::Motion && fresh.faces, "a monitor never set reads motion and faces");
+        check(neuralfovea::initialFor(16.0 / 9.0).follow == neuralfovea::Depth, "fresh screens start on Depth");
+        const auto saved = neuralfovea::read(prefs::keyOfScreen(st.pantalla));
+        const std::vector<std::string> labels = {idioma::tr("Profundidad y caras"), idioma::tr("Movimiento y caras"),
+                                                  idioma::tr("Centro"), idioma::tr("Tu cabeza")};
+        const std::vector<int> modes = {neuralfovea::Depth, neuralfovea::Motion, neuralfovea::Middle, neuralfovea::Head};
+        const bool camera = has("efx:nf:fov_follow3:");
+        check(chosen.opciones == std::vector<std::string>(labels.begin(), labels.end() - (camera ? 0 : 1)) &&
+                  chosen.elegido >= 0 && size_t(chosen.elegido) < chosen.opciones.size() &&
+                  modes[size_t(chosen.elegido)] == neuralfovea::followOf(saved, camera),
+              "the reordered selector shows the saved mode on the general page");
       }
       apply("efx:nf:fov_faces:", 0, 0, true);
       check(!row("efx:nf:fov_faces:").valor, "«Caras con detalle» off");
       apply("efx:nf:fov_faces:", 0, 0, true);
       check(row("efx:nf:fov_faces:").valor, "«Caras con detalle» on");
-      const Hud::ItemPanel &follow = has("efx:nf:fov_follow3:") ? row("efx:nf:fov_follow3:") : row("efx:nf:fov_follow2:");
-      check(std::find(follow.opciones.begin(), follow.opciones.end(), std::string(idioma::tr("Movimiento y caras"))) != follow.opciones.end(),
-            "the follow option says «Movimiento y caras»");
       std::string own, text;
       neuralown::readFile(neuralfovea::path(), &own);
       neuralown::readFile(neuralown::configPath(), &text);
@@ -928,6 +932,46 @@ int main() {
         check(row("efx:nf:fov_size:").elegido != 2 && !general.empty() && general != said,
               "the general page keeps its own: «" + general + "», not the game's «" + said + "»");
         prefs::efectosDe("730390");
+        fill();
+      }
+      // Exercise both historical action IDs on the game's page with deterministic display capabilities.
+      {
+        const char *previous = std::getenv("ODYSSEYVK_PANTALLAS_PRUEBA");
+        const bool hadDisplays = previous != nullptr;
+        const std::string savedDisplays = previous ? previous : "";
+        const auto savedModes = st.modes;
+        const std::string scope = "app:730390";
+        for (bool camera : {false, true}) {
+          const std::string connector = camera ? "Virtual-head" : "Virtual-flat";
+          const std::string fixture = connector + (camera ? "|SAM|Odyssey G90XF|1920x1080" : "|GSM|Flat|1920x1080");
+          setenv("ODYSSEYVK_PANTALLAS_PRUEBA", fixture.c_str(), 1);
+          st.modes = {{connector, {1920, 1080}}};
+          fill();
+          const std::string screen = prefs::keyOfScreen(st.pantalla);
+          neuralfovea::Settings area;
+          area.on = area.faces = true;
+          area.follow = neuralfovea::Middle;
+          check(neuralfovea::writeScope(scope, area, camera, screen), "seed this game's own selector");
+          fill();
+          const std::string id = (camera ? "efx:nf:fov_follow3:" : "efx:nf:fov_follow2:") + scope;
+          const std::string other = (camera ? "efx:nf:fov_follow2:" : "efx:nf:fov_follow3:") + scope;
+          if (!has(id) && has("plegar:efx-fovea") && !row("plegar:efx-fovea").valor) apply("plegar:efx-fovea", 0, 0, true);
+          std::vector<std::string> labels = {idioma::tr("Profundidad y caras"), idioma::tr("Movimiento y caras"), idioma::tr("Centro")};
+          if (camera) labels.push_back(idioma::tr("Tu cabeza"));
+          check(has(id) && !has(other) && row(id).opciones == labels && row(id).elegido == 2 &&
+                    row(id).ayudas.size() == labels.size(), "game follow options and help in order: " + id);
+          const int modes[] = {neuralfovea::Depth, neuralfovea::Motion, neuralfovea::Middle, neuralfovea::Head};
+          for (size_t i = 0; i < labels.size(); ++i)
+            check(apply(id, int(i), 0, true) && row(id).elegido == int(i) &&
+                      neuralfovea::readScope(scope, screen).follow == modes[i], "saved game selection: " + labels[i]);
+          check(apply(id, 0, 0, true) &&
+                    row(id).ayuda == idioma::tr("El visor usa la profundidad de la escena. Dentro del juego, la zona sigue el movimiento."),
+                "the selected Depth option explains the game-layer fallback");
+          check(!apply(id, int(labels.size()), 0, true) && !apply(id, -1, 0, true), "reject indices outside this selector: " + id);
+        }
+        if (hadDisplays) setenv("ODYSSEYVK_PANTALLAS_PRUEBA", savedDisplays.c_str(), 1);
+        else unsetenv("ODYSSEYVK_PANTALLAS_PRUEBA");
+        st.modes = savedModes;
         fill();
       }
       prefs::efectosDe("*");
