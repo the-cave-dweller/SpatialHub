@@ -133,7 +133,7 @@ int main() {
       page.preset = 3, page.intensity = 1.3f, page.style = 1, page.passes = 2, page.modelResolution = 0.5f, page.history = false, page.model = "mine";
       page.pass2Scale = 0.75f, page.modelInterval = 2;
       neuralfovea::Settings area;
-      area.on = true, area.follow = neuralfovea::Middle, area.size = 2, area.scale = 1.5f, area.faces = false, area.passArea[1] = false;
+      area.on = true, area.follow = neuralfovea::Middle, area.size = 2, area.scale = 1.5f, area.passArea[1] = false;
       Values all = neuralown::look(page);
       for (auto &line : neuralfovea::profileLines(area)) all.push_back(line);
       require(save(kOurs, "730390", "Noche", all) && save(kOurs, kEveryone, "Para todos 2", neuralown::look(neuralown::Settings())), "two presets saved");
@@ -150,7 +150,7 @@ int main() {
       neuralfovea::Settings back;
       require(neuralfovea::inProfile(got) && !neuralfovea::inProfile(neuralown::look(page)), "it says something of the area; a look alone does not");
       neuralfovea::take(back, got);
-      require(back.on && back.follow == neuralfovea::Middle && back.size == 2 && std::fabs(back.scale - 1.5f) < 1e-6f && !back.faces && back.passArea[0] &&
+      require(back.on && back.follow == neuralfovea::Middle && back.size == 2 && std::fabs(back.scale - 1.5f) < 1e-6f && back.faces && back.passArea[0] &&
                   !back.passArea[1] && back.passArea[2] && back.contour == area.contour,
               "«Detalle donde miras» back as it was");
       for (const auto &kv : neuralfovea::profileLines(area))
@@ -201,8 +201,14 @@ int main() {
     // from Depth must also clear the prototype switch for plugins that still read it.
     {
       const std::string screen = "FOVEA-TEST", owner = "123456", scope = "app:" + owner;
+      for (const double aspect : {4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0}) {
+        const auto fresh = neuralfovea::initialFor(aspect);
+        const int expected = aspect > 2.1 ? neuralfovea::Head : neuralfovea::Depth;
+        require(fresh.on && fresh.passArea[0] && fresh.faces && fresh.follow == expected,
+                "the first pass starts by area with screen-appropriate steering and face detail");
+      }
       for (const auto &[mode, word] : std::vector<std::pair<int, std::string>>{
-               {neuralfovea::Depth, "depth"}, {neuralfovea::Motion, "motion"},
+               {neuralfovea::Depth, "depth"},
                {neuralfovea::Middle, "middle"}, {neuralfovea::Head, "head"}}) {
         neuralfovea::Settings area;
         area.on = true;
@@ -220,7 +226,7 @@ int main() {
         require(save(kOurs, owner, word, profile) && load(kOurs, owner, word, &got) && neuralfovea::inProfile(got),
                 "save and load mode profile: " + word);
         neuralfovea::Settings restored;
-        restored.follow = mode == neuralfovea::Depth ? neuralfovea::Motion : neuralfovea::Depth;
+        restored.follow = mode == neuralfovea::Depth ? neuralfovea::Middle : neuralfovea::Depth;
         neuralfovea::take(restored, got);
         require(restored.follow == mode && restored.on && matches(got, neuralfovea::profileLines(restored)), "wear mode profile: " + word);
       }
@@ -230,12 +236,13 @@ int main() {
       neuralfovea::take(worn, {{"foveated_near", "1"}});
       require(worn.follow == neuralfovea::Depth, "prototype near switch alone selects Depth");
       neuralfovea::take(worn, {{"foveated", "1"}, {"foveated_faces", "0"}});
-      require(worn.follow == neuralfovea::Depth && !worn.faces, "a partial older profile keeps the chosen mode");
+      require(worn.follow == neuralfovea::Depth && worn.faces, "a partial older profile keeps the chosen mode");
       for (const auto &word : {"motion", "middle", "head"}) {
         const Values legacy = {{"foveated", "1"}, {"foveated_follow", word}};
         worn.follow = neuralfovea::Depth;
         neuralfovea::take(worn, legacy);
-        require(std::string(neuralfovea::followWord(worn.follow)) == word && matches(legacy, neuralfovea::profileLines(worn)),
+        const std::string expected = std::string(word) == "motion" ? "depth" : word;
+        require(neuralfovea::followWord(worn.follow) == expected && matches(legacy, neuralfovea::profileLines(worn)),
                 std::string("legacy mode applies over Depth and still matches: ") + word);
       }
 
@@ -244,8 +251,8 @@ int main() {
               "a fresh selective viewer profile requests scene faces without head tracking");
       require(neuralfovea::readScope("sec:viewer", screen).follow == neuralfovea::Depth,
               "the prototype near switch wins over its old follow key in the same section");
-      require(neuralown::writeWhole(prototype + "foveated_faces = 0\n") && !neuralfovea::wantsFaces(),
-              "a viewer profile can explicitly disable face detection");
+      require(neuralown::writeWhole(prototype + "foveated_faces = 0\n") && neuralfovea::wantsFaces(),
+              "legacy face opt-outs still preserve detected faces");
       // An old per-game choice can sit above a prototype or modern general viewer section.
       const std::string inherited = "[viewer]\nfoveated_follow = depth\nfoveated_near = 1\n"
                                     "[viewer:123456]\nfoveated_follow = middle\n";

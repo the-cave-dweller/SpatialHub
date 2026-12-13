@@ -10,6 +10,7 @@
 
 #include "head_calibration.h"
 #include "headlook.h"
+#include "pad_launcher.h"
 
 static int failures = 0;
 static void check(bool ok, const char *what) {
@@ -96,6 +97,20 @@ int main() {
   // (3.0.56) the recentre: asked, taken by the tracker, answered only once the new neutral is complete
   std::filesystem::create_directories(dir + "/state/odysseyvk");
   ::setenv("XDG_STATE_HOME", (dir + "/state").c_str(), 1);
+  {
+    using padlauncher::Action;
+    padlauncher::State wheel;
+    wheel.media = true;
+    wheel.kdeShortcuts = true;
+    check(!wheel.shows(Action::RecenterFace) && wheel.aim(-1, 0) == Action::PlayPause,
+          "a video keeps its playback shortcut");
+    wheel.game = true;
+    check(wheel.shows(Action::RecenterFace) && !wheel.shows(Action::PlayPause) &&
+          wheel.aim(-1, 0) == Action::RecenterFace, "the game can recenter without Steam");
+    wheel.steam = true;
+    check(wheel.aim(-0.97f, -0.26f) == Action::Steam && wheel.aim(-0.97f, 0.26f) == Action::RecenterFace,
+          "Steam and game recenter have independently selectable sectors");
+  }
   headcal::askRecenter("first");
   headlook::Look look;
   headcal::Tracker cal;

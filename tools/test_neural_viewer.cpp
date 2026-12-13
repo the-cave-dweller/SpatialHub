@@ -8,6 +8,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <map>
 #include <stdexcept>
 
 /* Neural Forge's command line is never run here (no game is named): the header only has to link */
@@ -16,6 +17,12 @@ int runCapture(const std::string &, std::string &) { return 1; }
 namespace {
 void require(bool ok, const std::string &message) {
   if (!ok) throw std::runtime_error(message);
+}
+std::map<std::string, std::string> effectiveFields(const std::string &text) {
+  std::map<std::string, std::string> fields;
+  for (const auto &section : neuralown::sections(text))
+    for (const auto &[key, value] : section.lines) fields[key] = value;
+  return fields;
 }
 void put(const std::string &path, const std::string &text) { std::ofstream(path, std::ios::binary | std::ios::trunc) << text; }
 }  // namespace
@@ -113,8 +120,9 @@ int main() {
             "a game's own over [viewer]: its style and model, [viewer]'s resolution, and not the in-game section's style");
     /* what the module is handed: the section's lines, and the viewer's own word after them */
     const std::string lines = moduleLines(file, "viewer:730390", "ours:730390");
-    require(lines == "enabled = 1\nmodel_resolution = 0.5\nstyle = natural\nmodel = mine\nmodel_interval = 1\naside = ours:730390\n", "the module's lines: " + lines);
-    require(moduleLines("[desktop]\nenabled = 1\naside = forged\n", "desktop") == "enabled = 1\nmodel_interval = 1\n", "an `aside` in the file is not the viewer's word");
+    const std::string standardArea = "foveated = 1\nfoveated_follow = depth\nfoveated_faces = 1\npass1_coverage = area\n";
+    require(effectiveFields(lines) == effectiveFields(standardArea + "enabled = 1\nmodel_resolution = 0.5\nstyle = natural\nmodel = mine\nmodel_interval = 1\naside = ours:730390\n"), "the module's lines: " + lines);
+    require(effectiveFields(moduleLines("[desktop]\nenabled = 1\naside = forged\n", "desktop")) == effectiveFields(standardArea + "enabled = 1\nmodel_interval = 1\n"), "an `aside` in the file is not the viewer's word");
     {
       const std::string inherited = "[default]\nviewer_reuse_edits = 1\nmodel_interval = 4\n"
                                     "[viewer]\nenabled = 1\nviewer_reuse_edits = 1\nmodel_resolution = 0.5834\n"
@@ -158,8 +166,9 @@ int main() {
       require(neuralown::readFile(neuralown::configPath(), &optedIn) &&
                   moduleLines(optedIn, monitor, "", true).find(contrastLine) != std::string::npos &&
                   moduleLines(optedIn, monitor, "", false).find(kContrastKey) == std::string::npos,
-              "Depth supports contrast with faces off, and an old viewer module never gets the option");
-      require(moduleLines(optedIn + "[viewer:1091500@CRT]\nfoveated_follow = motion\n", monitor, "", true).find(kContrastKey) == std::string::npos &&
+              "Depth supports contrast in a legacy profile with faces off, and an old viewer module never gets the option");
+      require(moduleLines(optedIn + "[viewer:1091500@CRT]\nfoveated_follow = motion\n", monitor, "", true).find(contrastLine) != std::string::npos &&
+                  moduleLines(optedIn + "[viewer:1091500@CRT]\nfoveated_follow = middle\n", monitor, "", true).find(kContrastKey) == std::string::npos &&
                   moduleLines(optedIn + "[viewer:1091500@CRT]\nfoveated = 0\n", monitor, "", true).find(kContrastKey) == std::string::npos,
               "turning off Depth or foveation suppresses the option without changing the preference");
       require(togglePreference(monitor, kContrastKey) && !read(monitor).contrast && !read(monitor).own && read("viewer:1091500").contrast,
@@ -176,7 +185,7 @@ int main() {
       moduleLines(optedIn, monitor, "", true, &depthDemand);
       require(depthDemand, "a flat viewer supplies the same depth foveation as a stereo viewer");
       handoffModuleLines(handed, "1091500", "other", viewerChoice, "", true, &depthDemand);
-      require(!depthDemand, "motion foveation keeps the flat depth pipeline idle");
+      require(depthDemand, "a legacy motion look requests depth after viewer handoff");
       handoffModuleLines(handed, "1091500", "CRT", viewerChoice, "", false, &depthDemand);
       require(depthDemand, "a handed-off depth look requests a map even without contrast");
       Settings restyled = viewerChoice;
@@ -184,7 +193,7 @@ int main() {
       require(restyled.contrast && restyled.style == 2 && parse(withSection(optedIn, monitor, restyled), monitor).contrast,
               "changing looks leaves the contrast preference inherited");
       require(handoffModuleLines(handed, "1091500", "CRT", viewerChoice, "", true).find(contrastLine) != std::string::npos &&
-                  handoffModuleLines(handed, "1091500", "other", viewerChoice, "", true).find(kContrastKey) == std::string::npos &&
+                  handoffModuleLines(handed, "1091500", "other", viewerChoice, "", true).find(contrastLine) != std::string::npos &&
                   handoffModuleLines(handed, "1091500", "CRT", viewerChoice, "", false).find(kContrastKey) == std::string::npos &&
                   handoffModuleLines(handed, "1091500", "CRT", parse(after, monitor), "", true).find(kContrastKey) == std::string::npos,
               "offload honors the viewer opt-in and the handed-off mode on this monitor, independently of the face detector");
@@ -268,7 +277,7 @@ int main() {
       wear(page, {{"preset", "remix"}, {"grade_contrast", "0.5"}, {"model_resolution", "1"}, {"history", "0"}, {"far_mask", "0"}, {"model", "other"}, {"passes", "3"}}, true);
       require(page.enabled && page.modelResolution == 0.667f && page.history == 2 && page.farMask == 0.3f && page.model == "mine", "a shipped look keeps resolution and history");
       const std::string legacy = "[desktop]\nmodel_interval = 2\nedit_cache = 1\n";
-      require(!parse(legacy, "desktop").reuseEdits && moduleLines(legacy, "desktop") == "model_interval = 1\n",
+      require(!parse(legacy, "desktop").reuseEdits && effectiveFields(moduleLines(legacy, "desktop")) == effectiveFields(standardArea + "model_interval = 1\n"),
               "legacy intervals and cache aliases do not opt in");
       Settings cached = starting(Desktop, true);
       const std::string saved = withSection(legacy, "desktop", cached);

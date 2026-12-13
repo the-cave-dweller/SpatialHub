@@ -49,6 +49,29 @@ int main() {
   check(hud.buildAtlas(&error), error);
   hud.animaciones(false);
   auto &st = hud.state();
+  {
+    constexpr int width = 1280, height = 720;
+    st.padLauncher.visible = st.padLauncher.game = st.padLauncher.recenterDot = true;
+    for (bool acknowledged : {false, true}) {
+      st.padLauncher.recenterDone = acknowledged;
+      hud.begin(width, height, height);
+      std::vector<float> pixels;
+      hud.pintarCpu(0, 0, width, height, pixels);
+      size_t visible = 0, outside = 0;
+      for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+          if (pixels[4 * (y * width + x) + 3] <= 0.01f) continue;
+          ++visible;
+          if (std::abs(x - width / 2) > 9 || std::abs(y - height / 2) > 9) ++outside;
+        }
+      }
+      const float *center = &pixels[4 * ((height / 2) * width + width / 2)];
+      check(visible > 20 && outside == 0 && center[3] > 0.8f, "the recenter target is centered and the rest of the game stays clear");
+      check(acknowledged ? center[1] > center[0] + 0.3f : std::fabs(center[1] - center[0]) < 0.05f,
+            "the HUD acknowledges recentering by changing the dot from white to green");
+    }
+    st.padLauncher = {};
+  }
   st.panel = st.marco = true;
   st.ask = false;
   st.pestana = 5;
@@ -824,46 +847,23 @@ int main() {
       // its choices as drop-downs and without the zones' tint
       check(row("plegar:efx-fovea").rotulo == idioma::tr("Ajustes del detalle donde miras") && row("plegar:efx-fovea").nested && row("plegar:efx-fovea").nota.empty(),
             "«Ajustes del detalle donde miras», nested under «Más»");
-      if (!has("efx:nf:fov_faces:")) apply("plegar:efx-fovea", 0, 0, true);
-      // Faces start enabled independently of the order of the selector.
-      check(row("efx:nf:fov_on:").valor && has("efx:nf:fov_faces:") && row("efx:nf:fov_faces:").valor, "«Caras con detalle» is there, on by default");
-      check(row("efx:nf:fov_faces:").nested &&
-                (has("efx:nf:fov_follow3:") ? row("efx:nf:fov_follow3:") : row("efx:nf:fov_follow2:")).tipo == Hud::ItemPanel::Desplegable && !has("efx:nf:fov_overlay:"),
-            "nested rows with the follow dropdown and no zone overlay");
+      if (!has("efx:nf:fov_follow2:") && !has("efx:nf:fov_follow3:")) apply("plegar:efx-fovea", 0, 0, true);
+      check(row("efx:nf:fov_on:").valor && !has("efx:nf:fov_faces:") && !has("efx:nf:fov_overlay:"),
+            "face protection is automatic and has no independent switch");
       {
         const Hud::ItemPanel &chosen = has("efx:nf:fov_follow3:") ? row("efx:nf:fov_follow3:") : row("efx:nf:fov_follow2:");
         check(neuralfovea::initialFor(16.0 / 9.0).follow == neuralfovea::Depth, "fresh screens start on Depth");
         const auto saved = neuralfovea::read(prefs::keyOfScreen(st.pantalla));
-        const std::vector<std::string> labels = {idioma::tr("Profundidad y caras"), idioma::tr("Movimiento y caras"),
+        const std::vector<std::string> labels = {idioma::tr("Profundidad y caras"),
                                                   idioma::tr("Centro"), idioma::tr("Tu cabeza")};
-        const std::vector<int> modes = {neuralfovea::Depth, neuralfovea::Motion, neuralfovea::Middle, neuralfovea::Head};
+        const std::vector<int> modes = {neuralfovea::Depth, neuralfovea::Middle, neuralfovea::Head};
         const bool camera = has("efx:nf:fov_follow3:");
         check(chosen.opciones == std::vector<std::string>(labels.begin(), labels.end() - (camera ? 0 : 1)) &&
                   chosen.elegido >= 0 && size_t(chosen.elegido) < chosen.opciones.size() &&
                   modes[size_t(chosen.elegido)] == neuralfovea::followOf(saved, camera),
               "the reordered selector shows the saved mode on the general page");
       }
-      apply("efx:nf:fov_faces:", 0, 0, true);
-      check(!row("efx:nf:fov_faces:").valor, "«Caras con detalle» off");
-      apply("efx:nf:fov_faces:", 0, 0, true);
-      check(row("efx:nf:fov_faces:").valor, "«Caras con detalle» on");
-      std::string own, text;
-      neuralown::readFile(neuralfovea::path(), &own);
-      neuralown::readFile(neuralown::configPath(), &text);
-      std::string monitor;
-      for (const neuralown::Section &sec : neuralown::sections(own))
-        for (const auto &[k, v] : sec.lines)
-          if (k == "faces" && v == "1") monitor = sec.name;
-      bool faces = false;
-      const std::string games = monitor.rfind("monitor:", 0) == 0 ? "default@" + monitor.substr(8) : "default";
-      for (const auto &[k, v] : neuralfovea::sectionLines(text, games)) faces = faces || (k == "foveated_faces" && v == "1");
-      check(!monitor.empty() && faces, "kept in [" + monitor + "] and every game's [" + games + "] says foveated_faces = 1");
-      if (monitor.rfind("monitor:", 0) == 0) {
-        neuralfovea::Settings off = neuralfovea::read(monitor.substr(8));
-        off.faces = false;
-        check(neuralfovea::write(off, "OFF-MONITOR") && !neuralfovea::read("OFF-MONITOR").faces && neuralfovea::read("ANOTHER-MONITOR").faces && neuralfovea::read(monitor.substr(8)).faces,
-              "a monitor that turned faces off keeps its own; another one still starts on");
-      }
+      check(!apply("efx:nf:fov_faces:", 0, 0, true), "the retired face switch cannot disable face protection");
       if (const char *png = std::getenv("NEURAL_SECTION_RENDER"))
         for (float scroll : {900.0f, 1300.0f}) {
           st.corrida = scroll;
@@ -929,18 +929,22 @@ int main() {
           fill();
           const std::string screen = prefs::keyOfScreen(st.pantalla);
           neuralfovea::Settings area;
-          area.on = area.faces = true;
+          area.on = true;
           area.follow = neuralfovea::Middle;
+          auto fixtureMonitor = neuralfovea::read(screen);
+          fixtureMonitor.panelCm[0] = 70.8f;
+          fixtureMonitor.panelCm[1] = 39.8f;
+          check(neuralfovea::write(fixtureMonitor, screen), "fix the size of the simulated monitor");
           check(neuralfovea::writeScope(scope, area, camera, screen), "seed this game's own selector");
           fill();
           const std::string id = (camera ? "efx:nf:fov_follow3:" : "efx:nf:fov_follow2:") + scope;
           const std::string other = (camera ? "efx:nf:fov_follow2:" : "efx:nf:fov_follow3:") + scope;
           if (!has(id) && has("plegar:efx-fovea") && !row("plegar:efx-fovea").valor) apply("plegar:efx-fovea", 0, 0, true);
-          std::vector<std::string> labels = {idioma::tr("Profundidad y caras"), idioma::tr("Movimiento y caras"), idioma::tr("Centro")};
+          std::vector<std::string> labels = {idioma::tr("Profundidad y caras"), idioma::tr("Centro")};
           if (camera) labels.push_back(idioma::tr("Tu cabeza"));
-          check(has(id) && !has(other) && row(id).opciones == labels && row(id).elegido == 2 &&
+          check(has(id) && !has(other) && row(id).opciones == labels && row(id).elegido == 1 &&
                     row(id).ayudas.size() == labels.size(), "game follow options and help in order: " + id);
-          const int modes[] = {neuralfovea::Depth, neuralfovea::Motion, neuralfovea::Middle, neuralfovea::Head};
+          const int modes[] = {neuralfovea::Depth, neuralfovea::Middle, neuralfovea::Head};
           for (size_t i = 0; i < labels.size(); ++i) {
             check(apply(id, int(i), 0, true) && row(id).elegido == int(i) &&
                       neuralfovea::readScope(scope, screen).follow == modes[i], "saved game selection: " + labels[i]);
@@ -950,11 +954,28 @@ int main() {
             check(has(size) == head, "saving choices follow the head selection");
             if (head) check(row(size).tipo == Hud::ItemPanel::Desplegable && apply(size, 2, 0, true) &&
                             row(size).elegido == 2, "the game saves its own head-follow strength");
-            check(has(slider) && (row(slider).valorTexto.find(" · ") != std::string::npos) == head,
-                  "the size slider shows an estimate only in head mode");
+            check(has(slider) && row(slider).textoFraccion(0) == "50 %" && row(slider).textoFraccion(1) == "200 %",
+                  "the size slider reports only its size at both ends");
+            if (head) {
+              const std::string switchId = "efx:nf:fov_on:" + scope;
+              auto whole = neuralfovea::readScope(scope, screen);
+              double panelCm[2] = {whole.panelCm[0], whole.panelCm[1]};
+              if (panelCm[0] <= 0.0) neuralfovea::panelGuess(16.0 / 9.0, panelCm);
+              const int percent = neuralfovea::savingPercent(whole.size, whole.scale, whole.contour, panelCm, true);
+              check(row(switchId).nota == idioma::trf("Pase 1 · {} % menos de píxeles (estimado)", {std::to_string(percent)}),
+                    "first-pass reduction on this monitor: expected " + std::to_string(percent) + "%, saw " + row(switchId).nota);
+              whole.passArea[0] = false;
+              check(neuralfovea::writeScope(scope, whole, camera, screen), "use whole picture for just the first pass");
+              fill();
+              check(!has(size) && row(switchId).nota.find('%') == std::string::npos && row(slider).textoFraccion(1) == "200 %",
+                    "whole first pass claims no pixel saving and preserves the size control");
+              whole.passArea[0] = true;
+              check(neuralfovea::writeScope(scope, whole, camera, screen), "restore first pass by area");
+              fill();
+            }
           }
           check(apply(id, 0, 0, true) &&
-                    row(id).ayuda == idioma::tr("El visor usa la profundidad de la escena. Dentro del juego, la zona sigue el movimiento."),
+                    row(id).ayuda == idioma::tr("El visor usa profundidad y caras. En la capa del juego se conservan el centro y las caras."),
                 "the selected Depth option explains the game-layer fallback");
           check(!apply(id, int(labels.size()), 0, true) && !apply(id, -1, 0, true), "reject indices outside this selector: " + id);
         }
@@ -1820,35 +1841,35 @@ int main() {
         fill();
       };
       const std::string depthConfig = originalConfig + "\n[viewer]\nfoveated = 1\nfoveated_follow = depth\nfoveated_faces = 0\n";
-      check(neuralown::writeWhole(depthConfig), "choose Depth with the face detector off");
+      check(neuralown::writeWhole(depthConfig), "open an older Depth profile with an explicit face opt-out");
       manifest("0.5.21");
       const std::string details = "plegar:efx-fovea";
       const std::string contrast = "efx:nf:fov_contrast:sec:viewer";
       check(!has(contrast), "contrast has no duplicate on the neural page");
       const bool detailsWereOpen = row(details).valor;
       if (!detailsWereOpen) check(apply(details, 0, 0, true), "open the viewer's foveation details");
-      check(has("efx:nf:fov_faces:sec:viewer") && !has(contrast), "contrast has no duplicate in the foveation details");
+      check(!has("efx:nf:fov_faces:sec:viewer") && !has(contrast), "contrast has no duplicate in the foveation details");
       if (!detailsWereOpen) check(apply(details, 0, 0, true), "restore the viewer's detail fold");
 
       check(apply("efx:tab", 0, 0, true) && apply("efx:pagina", 0, 0, true) && !has(contrast), "the ReShade page does not carry contrast");
       check(apply("efx:pagina", 1, 0, true) && row("efx:pagina").opciones[1] == idioma::tr("Otros efectos") &&
                 has("haz:puesto") && has(contrast) && std::find(ids.begin(), ids.end(), "haz:puesto") < std::find(ids.begin(), ids.end(), contrast) &&
                 !row(contrast).nested && !row(contrast).valor && !row(contrast).apagado && !has(reuse),
-            "Other effects has one visible contrast switch after ShaderBeam, off and usable with face detection disabled");
+            "Other effects has one visible contrast switch after ShaderBeam, off and usable with the legacy profile");
       manifest("0.5.20");
       check(row(contrast).apagado && row(contrast).nota == idioma::tr("Requiere SpatialHub Neural 0.5.21 o posterior.") && !apply(contrast, 0, 0, true),
             "an old module leaves the switch visible and disabled with the version requirement");
       manifest("0.5.21");
       check(apply(contrast, 0, 0, true) && row(contrast).valor && neuralviewer::read("viewer").contrast, "the viewer can opt in");
 
-      const std::string motion = "\n[viewer]\nfoveated_follow = motion\nfoveated_near = 0\n";
+      const std::string middle = "\n[viewer]\nfoveated_follow = middle\nfoveated_near = 0\n";
       std::string optedIn;
-      check(neuralown::readFile(neuralown::configPath(), &optedIn) && neuralown::writeWhole(optedIn + motion), "choose Motion while opted in");
+      check(neuralown::readFile(neuralown::configPath(), &optedIn) && neuralown::writeWhole(optedIn + middle), "choose Middle while opted in");
       fill();
       check(row(contrast).valor && !row(contrast).apagado &&
                 row(contrast).nota == idioma::tr("Activa «Detalle donde miras» en el modo de profundidad.") &&
                 apply(contrast, 0, 0, true) && !row(contrast).valor && row(contrast).apagado && !apply(contrast, 0, 0, true),
-            "Motion suspends contrast and allows switching it off, and blocks opting in again");
+            "Middle suspends contrast and allows switching it off, and blocks opting in again");
 
       const std::string neuralOff = "\n[viewer]\nenabled = 0\n";
       check(neuralown::writeWhole(depthConfig + neuralOff), "turn the viewer's neural model off");
