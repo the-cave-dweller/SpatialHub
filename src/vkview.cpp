@@ -5097,8 +5097,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (!traceFrames && (opts.desktop || ui.esJuego != 1)) return frame_trace::Capture{};
     const frame_trace::Capture identity{frame.sequence, frame.processingStartedAt};
     wv.identifyPendingCapture(identity);
-    if (!traceFrames) return frame_trace::Capture{};
-    frameTrace.accept(identity);
+    if (traceFrames) frameTrace.accept(identity);
     return identity;
   };
 #endif
@@ -5191,10 +5190,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   };
   auto neuralReal = [&](VkFormat format) {
     const int content = neuralLook();
-    if (content >= 0) wv.neuralSource(content, format);
+    return content >= 0 && wv.neuralSource(content, format);
   };
   auto fgVideoReal = [&](VkFormat formato, frame_trace::Capture capture = {}) {
-    neuralReal(formato);
+    capture.neuralEdited = neuralReal(formato);
     if (fgVideoMult < 2 || fgVideoRoto || !(fgOverGame ? sobreJuego(ui) : seguroNoJuego(ui))) return;
     std::string efg;
     const VkImg *real = wv.fuenteReal();
