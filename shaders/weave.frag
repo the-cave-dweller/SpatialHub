@@ -93,6 +93,14 @@ layout(location = 0) out vec4 o;
 /* (2.0) with Full 3D mode's things or without them: without, the compiler does not get to see them */
 layout(constant_id = 0) const bool kScenes = false;
 
+// The dedicated refinement module always writes the packed depth attachment.
+// Keep the general module available for all draws and as a refinement fallback.
+#ifdef SPATIALHUB_REFINE_PASS
+#define DRAW_MODE 3.0
+#else
+#define DRAW_MODE P.tun4.w
+#endif
+
 /* (v1.66) the colour of one eye, in what the window asks for in HDR10. It is done here, with each eye on its own, and not afterwards:
    in the woven image the three channels of a point may belong to different eyes, and any mix of them lights one eye with the other's */
 vec3 toPanel(vec3 c)
@@ -318,6 +326,16 @@ vec2 afinar(vec2 uv, float gF, float gN) {
     D[8] = g01.w;  D[9] = g01.z;  D[10] = g11.w; D[11] = g11.z;
     D[12] = g01.x; D[13] = g01.y; D[14] = g11.x; D[15] = g11.y;
     float bil = mix(mix(D[5], D[6], f.x), mix(D[9], D[10], f.x), f.y);
+#ifdef SPATIALHUB_REFINE_PASS
+    // The map is UNORM8. With at most two consecutive levels present, its two actual
+    // endpoints cover every possible shift, even when layer pushes are nonmonotonic.
+    vec4 low = min(min(g00, g10), min(g01, g11)), high = max(max(g00, g10), max(g01, g11));
+    float dMin = min(min(low.x, low.y), min(low.z, low.w));
+    float dMax = max(max(high.x, high.y), max(high.z, high.w));
+    if (dMax - dMin < 1.5 / 255.0 &&
+        abs(desplazTotal(dMax, gF, gN) * P.res.x - desplazTotal(dMin, gF, gN) * P.res.x) <= 2.0)
+        return vec2(bil, 0.0);
+#endif
     float H[16];
     float lo = 1e9, hi = -1e9, dlo = 1.0, dhi = 0.0;
     for (int i = 0; i < 16; i++) {
@@ -327,6 +345,12 @@ vec2 afinar(vec2 uv, float gF, float gN) {
         dlo = min(dlo, D[i]);
         dhi = max(dhi, D[i]);
     }
+#ifdef SPATIALHUB_REFINE_PASS
+    // Every distance weight is in [0, 1]. No weighted pair can cross the cut
+    // threshold when the entire neighborhood spans at most two pixels of shift.
+    if (hi - lo <= 2.0)
+        return vec2(bil, 0.0);
+#endif
     /* The largest jump between two neighbouring map points, counting less those far from the pixel (at two points they no
        longer count): that way the edge zone starts and ends little by little, without a grid. */
     float salto = 0.0;
@@ -986,9 +1010,9 @@ void tramar()
 
     /* pure copy pass (the converter uses it to feed itself): neither the lens's field nor weave, the image as it is. With
        the lens's field the weave's subpixel shifts become coloured bands and the network sees a false image. */
-    if (P.tun4.w == 1.0 || P.tun4.w == 4.0) {
+    if (DRAW_MODE == 1.0 || DRAW_MODE == 4.0) {
         vec2 qc = vec2(u, v);
-        if (P.tun4.w == 4.0) qc = P.tun7.xy + qc * P.tun7.zw;   /* (2.0) only that part of the image */
+        if (DRAW_MODE == 4.0) qc = P.tun7.xy + qc * P.tun7.zw;   /* (2.0) only that part of the image */
         if (P.tun3.z == 1.0)
             qc.y = 1.0 - qc.y;          /* the source may come with the first row at the bottom */
         o = vec4(fuente(qc), 1.0);     /* with tun10.x the network sees only the left image */
@@ -997,7 +1021,7 @@ void tramar()
     /* refining pass (v0.89, fine edges): the source's depth with the edge in its place, one value per pixel. It comes out
        split in two 8-bit channels (high and low) so as not to lose fineness: with 8 bits alone the shift would go in jumps
        of 0.18 pixels. */
-    if (P.tun4.w == 3.0) {
+    if (DRAW_MODE == 3.0) {
         vec2 af = afinar(vec2(u, v), P.tun7.x > 0.0 ? P.tun7.x : 1.0, P.tun7.y > 0.0 ? P.tun7.y : 1.0);
         float d = clamp(af.x, 0.0, 1.0);
         float alto = floor(d * 255.0);
@@ -1269,7 +1293,7 @@ void tramar()
         L = realceSujeto(fuente(qI), qI, mp.x);
         R = realceSujeto(fuente(qD), qD, mp.z);
         if (P.tun2.w == 1.0) { vec3 t = L; L = R; R = t; }
-    } else if (P.tun4.w == 2.0) {
+    } else if (DRAW_MODE == 2.0) {
         /* converter on but without a depth map yet: both eyes see the same, that is the normal flat image. It is what is
            seen for half a second on turning the converter on and if the network fails; if it fell to the side by side
            branch the screen would be seen split in two. */
@@ -1447,7 +1471,7 @@ vec3 haz(vec3 c)
 void main()
 {
     // Use a single call so the driver does not have to inline the entire weave twice at pipeline creation.
-    const bool offscreen = P.tun4.w == 1.0 || P.tun4.w == 3.0 || P.tun4.w == 4.0;
+    const bool offscreen = DRAW_MODE == 1.0 || DRAW_MODE == 3.0 || DRAW_MODE == 4.0;
     if (!offscreen && P.tun12.x > 0.0 && P.tun13.w < 1.0 && hazOscuro()) {
         o = vec4(0.0, 0.0, 0.0, 1.0);
         return;

@@ -9,6 +9,7 @@
 #include "hud_frag_sp.h"
 #include "hud_vert_sp.h"
 #include "weave_frag_sp.h"
+#include "weave_refine_frag_sp.h"
 #include "native_out_frag_sp.h"
 #include "vista_colour_frag_sp.h"
 #include "weave_vert_sp.h"
@@ -538,17 +539,26 @@ bool VkWeave::createPipelines(std::string *err) {
     bool attribs, blend;
     VkColorComponentFlags mask = 0xF;   /* (v1.58) the cursor: a channel each, premultiplied */
   };
-  const Spec specs[5] = {{weaveVertSpv, weaveFragSpv, weaveVertSpv_len, weaveFragSpv_len, weaveLay_, &weavePipe_, false,
+  const Spec specs[] = {{weaveVertSpv, weaveFragSpv, weaveVertSpv_len, weaveFragSpv_len, weaveLay_, &weavePipe_, false,
                           false},
+                         {weaveVertSpv, weaveRefineFragSpv, weaveVertSpv_len, weaveRefineFragSpv_len, weaveLay_, &refinePipe_, false, false},
                          {hudVertSpv, hudFragSpv, hudVertSpv_len, hudFragSpv_len, hudLay_, &hudPipe_, true, true},
                          {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[0], false, true, VK_COLOR_COMPONENT_R_BIT},
                          {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[1], false, true, VK_COLOR_COMPONENT_G_BIT},
                          {weaveVertSpv, cursorFragSpv, weaveVertSpv_len, cursorFragSpv_len, cursorLay_, &cursorPipe_[2], false, true, VK_COLOR_COMPONENT_B_BIT}};
   GraphicsPipelineCache cache(*dev_, scenes_);
   for (const Spec &sp : specs) {
-    VkShaderModule vs = makeModule(dev_->device(), sp.vert, sp.vlen, err);
-    VkShaderModule fs = makeModule(dev_->device(), sp.frag, sp.flen, err);
-    if (!vs || !fs) return false;
+    const bool refinement = sp.out == &refinePipe_;
+    std::string optionalError;
+    VkShaderModule vs = makeModule(dev_->device(), sp.vert, sp.vlen, refinement ? &optionalError : err);
+    VkShaderModule fs = makeModule(dev_->device(), sp.frag, sp.flen, refinement ? &optionalError : err);
+    if (!vs || !fs) {
+      if (vs) vkDestroyShaderModule(dev_->device(), vs, nullptr);
+      if (fs) vkDestroyShaderModule(dev_->device(), fs, nullptr);
+      if (!refinement) return false;
+      std::fprintf(stderr, "[conversor] using the general refinement pipeline: %s\n", optionalError.c_str());
+      continue;
+    }
     VkGraphicsPipelineCreateInfo gpi{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
     gpi.pNext = &ri;
     VkPipelineShaderStageCreateInfo st[2]{};
@@ -621,6 +631,10 @@ bool VkWeave::createPipelines(std::string *err) {
     vkDestroyShaderModule(dev_->device(), vs, nullptr);
     vkDestroyShaderModule(dev_->device(), fs, nullptr);
     if (r2 != VK_SUCCESS) {
+      if (refinement) {
+        std::fprintf(stderr, "[conversor] using the general refinement pipeline: %s\n", vkResultName(r2));
+        continue;
+      }
       if (err) *err = std::string("vkCreateGraphicsPipelines: ") + vkResultName(r2);
       return false;
     }
@@ -632,6 +646,7 @@ bool VkWeave::createPipelines(std::string *err) {
 void VkWeave::destroyPipelines() {
   const VkDevice device = dev_->device();
   if (weavePipe_) vkDestroyPipeline(device, weavePipe_, nullptr), weavePipe_ = VK_NULL_HANDLE;
+  if (refinePipe_) vkDestroyPipeline(device, refinePipe_, nullptr), refinePipe_ = VK_NULL_HANDLE;
   if (hudPipe_) vkDestroyPipeline(device, hudPipe_, nullptr), hudPipe_ = VK_NULL_HANDLE;
   for (VkPipeline &pipe : cursorPipe_) {
     if (pipe) vkDestroyPipeline(device, pipe, nullptr), pipe = VK_NULL_HANDLE;
@@ -2698,7 +2713,7 @@ void VkWeave::pasoFino(VkCommandBuffer cb, VkDescriptorSet set) {
   vkCmdSetViewport(cb, 0, 1, &vp);
   vkCmdSetScissor(cb, 0, 1, &sc);
   vkCmdBeginRendering(cb, &ri);
-  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weavePipe_);
+  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, refinePipe_ ? refinePipe_ : weavePipe_);
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weaveLay_, 0, 1, &set, 0, nullptr);
   vkCmdDraw(cb, 3, 1, 0, 0);
   vkCmdEndRendering(cb);

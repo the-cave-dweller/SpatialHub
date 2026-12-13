@@ -493,7 +493,7 @@ private:
 
   VkDescriptorSetLayout srcSetLay_ = VK_NULL_HANDLE, hudSetLay_ = VK_NULL_HANDLE;
   VkPipelineLayout weaveLay_ = VK_NULL_HANDLE, hudLay_ = VK_NULL_HANDLE;
-  VkPipeline weavePipe_ = VK_NULL_HANDLE, hudPipe_ = VK_NULL_HANDLE;
+  VkPipeline weavePipe_ = VK_NULL_HANDLE, refinePipe_ = VK_NULL_HANDLE, hudPipe_ = VK_NULL_HANDLE;
   /* (v1.58) the woven cursor: one pipeline per channel (see cursor.frag) */
   VkPipelineLayout cursorLay_ = VK_NULL_HANDLE;
   VkPipeline cursorPipe_[3] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};

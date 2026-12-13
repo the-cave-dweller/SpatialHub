@@ -107,6 +107,7 @@ set(SP_FILES
   "probe.frag|probeFragSpv"
   "weave.vert|weaveVertSpv"
   "weave.frag|weaveFragSpv"
+  "weave.frag|weaveRefineFragSpv"
   "hud.vert|hudVertSpv"
   "hud.frag|hudFragSpv"
   "cursor.frag|cursorFragSpv"
@@ -134,13 +135,18 @@ foreach(entry ${SP_FILES})
   list(GET partes 0 archivo)
   list(GET partes 1 variable)
   get_filename_component(nombre "${archivo}" NAME_WE)
+  set(shader_defines "")
+  if(variable STREQUAL "weaveRefineFragSpv")
+    set(nombre "weave_refine")
+    set(shader_defines "-DSPATIALHUB_REFINE_PASS=1")
+  endif()
   get_filename_component(extension "${archivo}" EXT)
   string(SUBSTRING "${extension}" 1 -1 extension)
   set(spv "${SP_DIR}/${nombre}_${extension}.spv")
   set(hdr "${SP_DIR}/${nombre}_${extension}_sp.h")
   add_custom_command(
     OUTPUT "${hdr}"
-    COMMAND ${GLSLANG} -V "${CMAKE_SOURCE_DIR}/shaders/${archivo}" -o "${spv}"
+    COMMAND ${GLSLANG} -V ${shader_defines} "${CMAKE_SOURCE_DIR}/shaders/${archivo}" -o "${spv}"
     COMMAND ${CMAKE_COMMAND} -DSRC=${spv} -DNAME=${variable} -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
     DEPENDS "${CMAKE_SOURCE_DIR}/shaders/${archivo}" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
     COMMENT "compilando shaders/${archivo} a SPIR-V")
