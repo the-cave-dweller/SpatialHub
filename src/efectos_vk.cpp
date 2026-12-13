@@ -143,12 +143,23 @@ bool needsDepthPreparation(const effect_module &module) {
     const auto *source = anot(uniform.annotations, "source");
     if (source && source->value.string_data == "bufready_depth") return true;
   }
-  // The chain builds only the first technique. Bindings cover both shader stages and their called functions.
+  // The chain runs the first technique. The compiler includes samplers used by called functions.
   for (const auto &pass : module.techniques.front().passes) {
     for (const auto &binding : pass.sampler_bindings) {
       if (binding.index >= module.samplers.size()) return true;
       const int t = textureIndex(module, module.samplers[binding.index].texture_name);
       if (t < 0 || module.textures[t].semantic == "DEPTH") return true;
+    }
+  }
+  // Binding groups are shared across techniques. With different vertex shaders the compiler can merge
+  // a pixel sampler over a vertex sampler in the pass metadata, while the vertex SPIR-V still reads depth.
+  const std::string *vertex = nullptr;
+  for (const auto &technique : module.techniques) {
+    for (const auto &pass : technique.passes) {
+      if (pass.vs_entry_point.empty()) continue;
+      if (vertex && *vertex != pass.vs_entry_point)
+        return std::any_of(module.textures.begin(), module.textures.end(), [](const auto &t) { return t.semantic == "DEPTH"; });
+      vertex = &pass.vs_entry_point;
     }
   }
   return false;
