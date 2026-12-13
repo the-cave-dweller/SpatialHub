@@ -5513,7 +5513,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          }();
          const bool sinRotulos = ok && t.red->usandoJuego() && !kRotulosJuego;
          if (sinRotulos) memoriaTexto = MemoriaTexto{};
-         if (ok && t.apoyar && !sinRotulos) {
+         if (ok && t.apoyar && !sinRotulos && !(t.juego && hudPlano() && excludeSmallHud())) {
            /* the subtitles and any text: they go to the screen's plane so that they do not slide with the head. It is done
               here, with the same photo that generated this map. The memory is not thrown away on shot changes: a subtitle
               that crosses the cut stays still and stays resting, and the rest stops being still and leaves by itself within

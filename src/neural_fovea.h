@@ -432,7 +432,7 @@ inline bool wantsFaces() {
   neuralown::readFile(neuralown::configPath(), &text);
   for (const neuralown::Section &sec : neuralown::sections(text)) {
     if (neuralviewer::viewerSection(sec.name)) {
-      Settings page = initialFor(aspect);
+      Settings page;
       take(page, neuralviewer::linesOf(text, sec.name));
       if (page.on && page.faces) return true;
       continue;
