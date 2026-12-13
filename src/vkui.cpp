@@ -4996,6 +4996,12 @@ static std::string choiceLine(const Hud::ItemPanel &it) {
 }
 
 void Hud::dibujaPanel(int vw, int vh) {
+  passEditorBox_ = {};
+  if (previousPassEditor_ != st_.neuralPassEditor) {
+    previousPassEditor_ = st_.neuralPassEditor;
+    passEditorScroll_ = passEditorHeight_ = 0.0f;
+    passLastDivider_ = -1.0f;
+  }
   sideRoom_ = false, columnAlpha_ = 1.0f;   /* (2.6.17) only Fondos' column has a preview beside it */
   vistaRect_ = {0.0f, 0.0f, 0.0f, 0.0f}, corteVista_ = 0.0f;
   rayaZona_ = {0.0f, 0.0f, 0.0f, 0.0f};   /* (v1.18) the effects' preview sets it */
@@ -5004,6 +5010,7 @@ void Hud::dibujaPanel(int vw, int vh) {
      (Barlow) and its measures (overlay/frame_layout.hpp: a 1280 x 720 design canvas, the 56 bar, the contents of 980 at the
      centre, the tiles from 88 and the card from 304) */
   const bool marco = st_.marco;
+  if (!floatingColumns()) floatingSide_ = -1;
   panelBack_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.77) */
   panelPages_.assign(st_.pageButtons.size(), Rect{-10.0f, -10.0f, 0.0f, 0.0f});   /* (2.2) */
   auto hex = [](uint32_t c, int k) { return (float)((c >> (16 - 8 * k)) & 0xFFu) / 255.0f; };
@@ -5126,7 +5133,9 @@ void Hud::dibujaPanel(int vw, int vh) {
        networks in the top half and the video ones in the bottom one) and the footer. The rest lets the video be seen, and
        the input region (panelCaja_) stays in the column: outside it the mouse goes to what is below */
     if (enColumna && !ventana) {
-      const float m = 16.0f * s, cw = std::min((st_.neuralPassEditor ? 410.0f : 500.0f) * s, (float)vw * 0.42f);
+      const float m = 16.0f * s, cw = std::min(500.0f * s, (float)vw * 0.42f);
+      const float editorW = st_.neuralPassEditor ? std::min(410.0f * s, (float)vw * 0.40f) : 0.0f;
+      const float extraW = st_.neuralPassEditor ? editorW + 8.0f * s : 0.0f;
       /* (2.2) Efectos and Fondos live in this column (Rodolfo: «a back buttonn for the general hub same as effects, actually restructure both to
          be like that, no more preview button, all in a left panel»): at its top, the way back to the tab whose button opened it («‹ Juegos»,
          «‹ 3D», «‹ Ajustes»; «‹ Hub» if not known), as the card's way back, and the page's name */
@@ -5139,7 +5148,9 @@ void Hud::dibujaPanel(int vw, int vh) {
       /* (3.1.2) opened from its chip, the page docks to the tab row's edge (chip_page.h): a sheet along the bottom or the top, as wide as
          the hub up to 1180 points against its right end, under or over the chips; a column on the left or the right. The debug view and
          the HDR test keep the left column */
-      const pinnedtabs::Side dock = pagina ? (pinnedtabs::Side)pageDock() : pinnedtabs::Side::Left;
+      auto dock = pagina ? (pinnedtabs::Side)pageDock() : pinnedtabs::Side::Left;
+      if (floatingSide_ >= 0) dock = (pinnedtabs::Side)floatingSide_;
+      if (st_.neuralPassEditor && chippage::across(dock)) dock = pinnedtabs::Side::Left;
       const bool sheet = chippage::across(dock), dockRight = dock == pinnedtabs::Side::Right;
       const chippage::Box screen{0.0f, 0.0f, (float)vw, (float)vh};
       /* a sheet on top or a column on the right starts under the pill in the top right corner */
@@ -5148,7 +5159,7 @@ void Hud::dibujaPanel(int vw, int vh) {
                                      ? chippage::Box{0.0f, pillDown, (float)vw, (float)vh - pillDown} : screen;
       const float hubW = std::min(total * s, (float)vw - 2.0f * m), hubX = std::floor(((float)vw - hubW) * 0.5f), sheetMostW = 1180.0f * s;
       const chippage::Sheet rest = chippage::place(dock, room, m, cw, hubX, hubW, -1.0f, s, sheetMostW);
-      const float altoLleno = st_.neuralPassEditor ? std::min(rest.most, std::max(260.0f * s, vh * 0.78f)) : rest.most;
+      const float altoLleno = rest.most;
       /* with an open drop-down, whole: its list hangs inside the column (or takes it, if it goes by groups) and needs the
          room */
       const float altoJusto = altoColumna_ < 0.0f || st_.desplegado >= 0 ? altoLleno : std::min(altoLleno, cabeza + altoColumna_ + 10.0f + 44.0f);
@@ -5161,12 +5172,15 @@ void Hud::dibujaPanel(int vw, int vh) {
         const int clase = vistaClase();
         const bool lineAnywhere = clase >= 0 && clase != 3;
         const float lineX = std::max(0.02f, std::min(0.98f, st_.vistaRaya[std::max(0, std::min(3, clase))])) * (float)vw;
-        const float inner = dockRight ? (float)vw - m - cw : m + cw, past = dockRight ? inner - lineX : lineX - inner;
+        const float inner = dockRight ? (float)vw - m - cw - extraW : m + cw + extraW, past = dockRight ? inner - lineX : lineX - inner;
         const float away = dockRight ? (float)vw - inner + 12.0f * s : inner + 12.0f * s;
         bool busy = st_.desplegado >= 0 || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || st_.teselaMenu >= 0 || st_.menuIdioma;
-        if (!lineAnywhere) columnDodging_ = false;
-        else if (!columnDodging_ && !busy && past < 36.0f * s) columnDodging_ = true;
+        const bool movedDivider = passLastDivider_ >= 0.0f && std::fabs(lineX - passLastDivider_) > 0.01f;
+        const bool mayDodge = !st_.neuralPassEditor || st_.arrastrandoRaya || movedDivider;
+        if (!lineAnywhere || (st_.neuralPassEditor && passLastDivider_ < 0.0f)) columnDodging_ = false;
+        else if (!columnDodging_ && !busy && mayDodge && past < 36.0f * s) columnDodging_ = true;
         else if (columnDodging_ && past > 96.0f * s) columnDodging_ = false;
+        if (st_.neuralPassEditor) passLastDivider_ = lineAnywhere ? lineX : -1.0f;
         colShift = anima(clv(196), columnDodging_ ? (dockRight ? away : -away) : 0.0f, 0.060f, away);
       }
       const float colH = altoColumna_ < 0.0f ? altoLleno : std::max(120.0f, std::min(altoLleno, anima(clv(80), altoJusto, 0.075f, 400.0f)));
@@ -5176,7 +5190,12 @@ void Hud::dibujaPanel(int vw, int vh) {
       float slideX = 0.0f, slideY = 0.0f;
       if (chipOpened)
         chippage::slide(dock, home, screen, anima(clv(214, (uint64_t)dock, (uint64_t)st_.pestana), 1.0f, 0.080f, 1.0f, 0.0f), &slideX, &slideY);
-      const Rect col{home.x + colShift + slideX, home.y + slideY, home.w, home.h};
+      const Rect col{home.x + colShift + slideX - (dockRight ? extraW : 0.0f), home.y + slideY, home.w, home.h};
+      if (st_.neuralPassEditor) {
+        const float maxH = std::min(rest.most, (float)vh * 0.78f);
+        const float h = passEditorHeight_ > 0 ? std::min(maxH, passEditorHeight_) : maxH;
+        passEditorBox_ = {col.x + col.w + 8.0f * s, std::clamp(col.y, room.y + m, std::max(room.y + m, room.y + room.h - m - h)), editorW, h};
+      }
       panelCaja_ = col;
       /* and with the mouse out of it, it steps aside: it stays as a shadow of itself and the whole picture is seen; when
          the mouse comes back, opaque again (quickly on coming back, slowly on leaving). It does not step aside until the
@@ -5184,7 +5203,7 @@ void Hud::dibujaPanel(int vw, int vh) {
          done: an open drop-down, a grabbed slider, an effect being dragged, a field being typed in or a shortcut waiting
          for its key */
       {
-        const bool dentroCol = col.inside(mx_, my_);
+        const bool dentroCol = col.inside(mx_, my_) || (extraW > 0 && passEditorBox_.inside(mx_, my_));
         if (!columnaAntes_) ratonEntroColumna_ = false;
         if (dentroCol) ratonEntroColumna_ = true;
         bool ocupada = st_.desplegado >= 0 || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || st_.teselaMenu >= 0 || st_.menuIdioma;
@@ -5225,6 +5244,11 @@ void Hud::dibujaPanel(int vw, int vh) {
       panelMenuAncla_ = panelGrip_[0] = panelGrip_[1] = fuera;
       relleno(col, 8.0f * s, pal_.filo, 1.0f);
       relleno({col.x + 1.0f, col.y + 1.0f, col.w - 2.0f, col.h - 2.0f}, 7.0f * s, pal_.tarjeta, 0.95f);
+      if (st_.neuralPassEditor) {
+        const Rect &r = passEditorBox_;
+        relleno(r, 8.0f * s, pal_.filo, 1.0f);
+        relleno({r.x + 1.0f, r.y + 1.0f, r.w - 2.0f, r.h - 2.0f}, 7.0f * s, pal_.tarjeta, 0.95f);
+      }
       /* (3.1.2) the head (way back and name) on the dock's edge: along the bottom of a sheet at the bottom, the footer just above it */
       const chippage::Bands bands = chippage::bands(dock, chipOpened, {col.x, col.y, col.w, col.h}, cabeza, 44.0f, 6.0f * s, 10.0f * s);
       panelCuerpo_ = {bands.body.x, bands.body.y, bands.body.w, bands.body.h};
@@ -6391,10 +6415,16 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* (3.1) Ajustes' list: room above its first section and under its last, so that every one can come to the middle */
   const float listPad = st_.pestana == 3 && !st_.settingsSection.empty() ? std::floor(0.32f * panelCuerpo_.h) : 0.0f;
   {
+    float editorY = 8.0f;
     float yy = listPad, filaY = 0.0f, ownColumnBottom = 0.0f;
     int col = 0, run = 0;
     for (size_t i = 0; i < st_.items.size(); i++) {
       const ItemPanel &it = st_.items[i];
+      if (it.passEditorRow) {
+        sitio[i] = {passEditorBox_.x + 6.0f, editorY, passEditorBox_.w - 12.0f, alto(it)};
+        editorY += sitio[i].h;
+        continue;
+      }
       if (inTwo && sectionEnd(i) > i) {
         std::vector<size_t> starts;
         std::vector<float> heights;
@@ -6500,7 +6530,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         }
         sitio[i] = {izq0 + (float)col * (anchoCarta + hueco), filaY, anchoCarta, altoCarta};
         col = (col + 1) % kCols;
-      } else if (it.lado != 0) {
+      } else if (it.lado != 0 && !st_.neuralPassEditor) {
         /* (v1.16) consecutive half ones: the 1 on the left and the 2 on the right, each with its height; with the debug
            view, in the whole column, the 1 at the top and the 2 from the half (or below the 1, if that one goes past the
            half) */
@@ -6527,6 +6557,11 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
     }
     contenidoAlto_ = yy + listPad;
+    if (st_.neuralPassEditor) {
+      if (std::fabs(passEditorHeight_ - (editorY + 8.0f)) > 0.5f) rehacerPanel_ = true;
+      passEditorHeight_ = editorY + 8.0f;
+      passEditorScroll_ = std::clamp(passEditorScroll_, 0.0f, std::max(0.0f, passEditorHeight_ - passEditorBox_.h));
+    }
   }
   /* (v1.18) a preview's column, to size: if its rows do not measure what was assumed when painting its box, what they
      measure is noted and `begin` redoes the panel */
@@ -6652,17 +6687,19 @@ void Hud::dibujaPanel(int vw, int vh) {
   const float alfaFilas = alfaGlobal_;
   recorte_ = {panelCuerpo_.x, panelCuerpo_.y - subeEntra, panelCuerpo_.w, panelCuerpo_.h};
   hayRecorte_ = true;
-  const bool dentro = panelCuerpo_.inside(mx_, my_) && !st_.pad;   /* (1.98) with the controller's ring, only the ring highlights */
+  const bool dentro = (panelCuerpo_.inside(mx_, my_) || (st_.neuralPassEditor && passEditorBox_.inside(mx_, my_))) && !st_.pad;   /* (1.98) with the controller's ring, only the ring highlights */
   for (size_t i = 0; i < st_.items.size(); i++) {
     const ItemPanel &it = st_.items[i];
-    const float h = sitio[i].h, y = panelCuerpo_.y - corr + sitio[i].y;
+    const Rect &body = it.passEditorRow ? passEditorBox_ : panelCuerpo_;
+    recorte_ = {body.x, body.y - subeEntra, body.w, body.h};
+    const float h = sitio[i].h, y = body.y - (it.passEditorRow ? passEditorScroll_ : corr) + sitio[i].y;
     /* (v1.16) this row's margins, those of its place: the half ones go in their half (the covers, the usual ones) */
     const float izq = it.tipo == ItemPanel::Juego ? izq0 : sitio[i].x + 12.0f + (it.nested && it.tipo != ItemPanel::Seccion ? 24.0f : 0.0f);
     const float der = it.tipo == ItemPanel::Juego ? der0 : sitio[i].x + sitio[i].w - 12.0f;
     ZonaItem &z = zonas_[i];
     z.caja = {sitio[i].x, y, sitio[i].w, h};
     z.yCentro = y + h * 0.5f;
-    if (h <= 0.0f || y + h < panelCuerpo_.y || y > panelCuerpo_.y + panelCuerpo_.h) {   /* out of view, or left out */
+    if (h <= 0.0f || y + h < body.y || y > body.y + body.h) {   /* out of view, or left out */
       z.caja = {-10.0f, -10.0f, 0.0f, 0.0f};
       continue;
     }
@@ -7999,7 +8036,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       const bool columna = enColumna();
       /* in the panel, from edge to edge and down to the bottom (the input region is the whole screen: there is room for
          more columns than in the card); in the column, the column */
-      const Rect zona = columna ? Rect{panelCuerpo_.x, panelCuerpo_.y, panelCuerpo_.w - 4.0f, panelCuerpo_.h}
+      const Rect zona = st_.items[(size_t)st_.desplegado].passEditorRow ? passEditorBox_ : columna ? Rect{panelCuerpo_.x, panelCuerpo_.y, panelCuerpo_.w - 4.0f, panelCuerpo_.h}
                                 : Rect{panelCaja_.x + 24.0f, panelCuerpo_.y, panelCaja_.w - 48.0f,
                                        std::max(panelCuerpo_.h, panelCaja_.y + panelCaja_.h - panelCuerpo_.y - 24.0f)};
       panelDespCaja_ = zona;
@@ -8076,12 +8113,13 @@ void Hud::dibujaPanel(int vw, int vh) {
   }
   if (st_.desplegado >= 0 && (size_t)st_.desplegado < st_.items.size() && despCaja.w > 0.0f &&
       st_.items[(size_t)st_.desplegado].tipo == ItemPanel::Desplegable && st_.items[(size_t)st_.desplegado].grupos.empty()) {
+    const Rect &menuCard = st_.items[(size_t)st_.desplegado].passEditorRow ? passEditorBox_ : panelCaja_;
     const ItemPanel &it = st_.items[(size_t)st_.desplegado];
     const bool videoOptions = !it.previewFiles.empty();
     const size_t columns = st_.pestana == panellayout::kGamepadTab ? 2 : 1;
     const size_t rows = (it.opciones.size() + columns - 1) / columns;
     const float hOp = videoOptions ? (it.captions.empty() ? 54.0f : 44.0f) : 36.0f;   /* (2.6.17) a list by groups is long: lower rows */
-    const float available = std::max(1.0f, std::min(panelCaja_.y + panelCaja_.h, (float)vh) - std::max(panelCaja_.y, 0.0f) - 8.0f);
+    const float available = std::max(1.0f, std::min(menuCard.y + menuCard.h, (float)vh) - std::max(menuCard.y, 0.0f) - 8.0f);
     /* (2.6.17) up to eight in sight (before, six), and eleven in a list by groups */
     const size_t visibleRows = videoOptions
         ? std::min(rows, (size_t)std::clamp((int)((available - 8.0f) / hOp), 1, it.captions.empty() ? 8 : 11))
@@ -8102,10 +8140,10 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
     /* inside the panel's box (the input region: in the debug view, the column) */
     float yL = despCaja.y + despCaja.h + 4.0f;
-    if (yL + hLista > panelCaja_.y + panelCaja_.h - 4.0f) yL = std::max(panelCaja_.y + 4.0f, despCaja.y - 4.0f - hLista);
+    if (yL + hLista > menuCard.y + menuCard.h - 4.0f) yL = std::max(menuCard.y + 4.0f, despCaja.y - 4.0f - hLista);
     if (videoOptions) {
-      const float top = std::max(panelCaja_.y, 0.0f) + 4.0f;
-      yL = std::clamp(yL, top, std::max(top, std::min(panelCaja_.y + panelCaja_.h, (float)vh) - 4.0f - hLista));
+      const float top = std::max(menuCard.y, 0.0f) + 4.0f;
+      yL = std::clamp(yL, top, std::max(top, std::min(menuCard.y + menuCard.h, (float)vh) - 4.0f - hLista));
     }
     const Rect lista{despCaja.x, yL, despCaja.w, hLista};
     panelDespCaja_ = lista;
@@ -8677,13 +8715,11 @@ void Hud::padIntoSection(const std::string &key) {
 }
 
 int Hud::pageDock() const {
-  if (st_.neuralPassEditor) return (int)pinnedtabs::Side::Right;
   const bool fromChip = isPage(st_.pestana) && st_.chipPage == st_.pestana;
   return (int)chippage::dockSide(fromChip, st_.halves && st_.ultrawide && !enColumna(), st_.tabsSide);
 }
 
 std::string Hud::backLabel() const {
-  if (st_.neuralPassEditor) return idioma::tr("Pases del modelo");
   if (st_.effectsFromViewer && st_.pestana == 5 && st_.pageFrom < 0)
     return idioma::tr(st_.videoEffects ? "Vídeo" : "Juego");
   if (!st_.backTo.empty()) return st_.backTo;
@@ -8697,6 +8733,15 @@ std::string Hud::backLabel() const {
   if (from == 0) return idioma::tr("3D");
   if (from > 0 && (size_t)from < st_.pestanas.size() && !isPage(from) && !st_.pestanas[(size_t)from].empty()) return st_.pestanas[(size_t)from];
   return idioma::tr("Hub");
+}
+
+bool Hud::passEditorBounds(float *x, float *y, float *w, float *h) const {
+  if (!st_.panel || !st_.neuralPassEditor || passEditorBox_.w <= 0) return false;
+  if (x) *x = passEditorBox_.x * sc_;
+  if (y) *y = passEditorBox_.y * sc_;
+  if (w) *w = passEditorBox_.w * sc_;
+  if (h) *h = passEditorBox_.h * sc_;
+  return true;
 }
 
 bool Hud::panelBounds(float *x, float *y, float *w, float *h) const {
@@ -8737,7 +8782,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
       return HitPanelResize;
     }
   /* (v1.23) the preview's line, outside the column */
-  if (rayaZona_.w > 0.0f && rayaZona_.inside(mx, my) && !panelCaja_.inside(mx, my)) return HitPanelRaya;
+  if (rayaZona_.w > 0.0f && rayaZona_.inside(mx, my) && !panelCaja_.inside(mx, my) && !passEditorBox_.inside(mx, my)) return HitPanelRaya;
   /* the languages' list hangs on top of everything (and may go a little below the header) */
   if (st_.menuIdioma)
     for (size_t k = 0; k < panelIdiomaOpc_.size(); k++)
@@ -8793,6 +8838,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
         if (sub) *sub = (int)k;
         return HitPanelStore;
       }
+  if (st_.neuralPassEditor && passEditorBox_.inside(mx, my)) return rowsHit(mx, my, item, sub, frac);
   if (!panelCaja_.inside(mx, my)) return HitNone;
   if (panelCerrar_.inside(mx, my)) return HitPanelCerrar;
   if (st_.marco && panelVolver_.inside(mx, my)) return HitPanelVolver;   /* (v1.16) */
@@ -8879,7 +8925,7 @@ Hud::Hit Hud::stripHit(float mx, float my) const {
 }
 
 Hud::Hit Hud::rowsHit(float mx, float my, int *item, int *sub, float *frac) const {
-  if (!panelCuerpo_.inside(mx, my)) return HitPanel;
+  if (!panelCuerpo_.inside(mx, my) && !(st_.neuralPassEditor && passEditorBox_.inside(mx, my))) return HitPanel;
   /* (v1.61) the bar on the right, before the rows: the area it is taken by is wider than the thumb and steps a little on the row's edge,
      but there is no button there */
   if (panelScrollCaja_.w > 0.0f && panelScrollCaja_.inside(mx, my)) return HitPanelScroll;
@@ -9039,7 +9085,21 @@ void Hud::setMouse(float x, float y) {
     hold(this);
     if (gamesHalf_.on) inGames(hold);   /* (v1.89) */
   }
+  if (nx >= 0 && ny >= 0 && nx != mx_ && lienzoW_ > 0 &&
+      !(st_.neuralPassEditor && (panelCaja_.inside(nx, ny) || passEditorBox_.inside(nx, ny))))
+    followColumnPointer(nx / lienzoW_);
   mx_ = nx, my_ = ny;
+}
+
+bool Hud::followColumnPointer(float fraction) {
+  if (!st_.panel || !st_.marco || st_.windowLayout() || !enColumna() || st_.pad || st_.arrastrandoRaya ||
+      st_.arrastrando >= 0 || st_.moviendoFila >= 0 || st_.desplegado >= 0 || st_.teselaMenu >= 0 || st_.menuIdioma) return false;
+  const int side = fraction < 0.42f ? (int)pinnedtabs::Side::Left : fraction > 0.58f ? (int)pinnedtabs::Side::Right : floatingSide_;
+  if (side == floatingSide_) return false;
+  floatingSide_ = side;
+  passLastDivider_ = -1.0f;
+  columnDodging_ = false;
+  return true;
 }
 
 bool Hud::stripSide() {
@@ -9104,6 +9164,10 @@ void Hud::correr(float cuanto) {
   if (st_.desplegado >= 0 && (size_t)st_.desplegado < st_.items.size() && !st_.items[(size_t)st_.desplegado].grupos.empty()) {
     for (int g = 0; g < 2; g++)
       if (despGrupo_[g].inside(mx_, my_)) st_.despCorrida[g] = std::max(0.0f, std::min(despTope_[g], st_.despCorrida[g] + cuanto));
+    return;
+  }
+  if (st_.neuralPassEditor && passEditorBox_.inside(mx_, my_)) {
+    scrollRows(true, cuanto);
     return;
   }
   if (overGames() && st_.pestana != 1) {   /* (v1.89) the wheel, in the half the mouse is on */
@@ -9505,16 +9569,26 @@ bool Hud::padCurrent(PadTarget *t) const {
   return true;
 }
 
+bool Hud::scrollRows(bool editor, float delta) {
+  float &scroll = editor ? passEditorScroll_ : st_.corrida;
+  const float limit = editor ? passEditorHeight_ - passEditorBox_.h : contenidoAlto_ - panelCuerpo_.h;
+  const float old = scroll;
+  scroll = std::clamp(scroll + delta, 0.0f, std::max(0.0f, limit));
+  return scroll != old;
+}
+
 void Hud::padSetFocus(const PadTarget &t, bool intoView) {
   st_.padHit = (int)t.hit, st_.padItem = t.item, st_.padSub = t.sub;
   /* a row of the panel's list half out of sight comes into view (not while the triggers scroll: it pulled the list back against them, and
      it got stuck at each section, where a cover is always half out. Rodolfo: «se trabo por secciones») */
   if (intoView && st_.panel && t.group == 11 && panelCuerpo_.h > 0.0f) {
-    const float margin = 12.0f, top = panelCuerpo_.y + margin, bottom = panelCuerpo_.y + panelCuerpo_.h - margin;
+    const bool editor = inPassEditor(t.item);
+    const Rect &body = editor ? passEditorBox_ : panelCuerpo_;
+    const float margin = 12.0f, top = body.y + margin, bottom = body.y + body.h - margin;
     float d = 0.0f;
     if (t.y < top) d = t.y - top;
     else if (t.y + t.h > bottom) d = std::min(t.y + t.h - bottom, t.y - top);
-    if (d != 0.0f) st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.corrida + d));
+    if (d != 0.0f) scrollRows(editor, d);
   }
 }
 
@@ -9664,9 +9738,11 @@ bool Hud::padMove(int dx, int dy) {
       const ItemPanel &it = st_.items[(size_t)row];
       st_.padHit = (int)HitPanelItem, st_.padItem = row;
       st_.padSub = it.tipo == ItemPanel::Fila ? 1 : it.tipo == ItemPanel::Opciones ? std::max(0, it.elegido) : 0;
-      const float y = zonas_[(size_t)row].yCentro, top = panelCuerpo_.y + 40.0f, bottom = panelCuerpo_.y + panelCuerpo_.h - 40.0f;
+      const bool editor = inPassEditor(row);
+      const Rect &body = editor ? passEditorBox_ : panelCuerpo_;
+      const float y = zonas_[(size_t)row].yCentro, top = body.y + 40.0f, bottom = body.y + body.h - 40.0f;
       const float d = y < top ? y - top : y > bottom ? y - bottom : 0.0f;
-      st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.corrida + d));
+      scrollRows(editor, d);
       return true;
     }
   }
@@ -9759,9 +9835,8 @@ bool Hud::padSlide(int dir, float *frac) {
 
 void Hud::padScroll(float by) {
   if (!st_.panel || panelCuerpo_.h <= 0.0f || by == 0.0f) return;
-  const float before = st_.corrida;
-  st_.corrida = std::max(0.0f, std::min(std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.corrida + by));
-  if (st_.corrida == before || !st_.pad) return;
+  const bool editor = inPassEditor(st_.padItem) || (st_.neuralPassEditor && padAnchored_ && passEditorBox_.inside(padAnchorX_, padAnchorY_));
+  if (!scrollRows(editor, by) || !st_.pad) return;
   if (!padAnchored_ && padRing_.w > 0.0f) padAnchored_ = true, padAnchorX_ = padRing_.x + padRing_.w * 0.5f, padAnchorY_ = padRing_.y + padRing_.h * 0.5f;
   st_.padHit = (int)HitNone, st_.padItem = -1, st_.padSub = 0;
 }

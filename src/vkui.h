@@ -183,6 +183,7 @@ public:
     float dot[2] = {-1.0f, -1.0f};   /* (3.0.30) a Portada's point */
     bool nested = false;   /* (v1.80) a section inside the one above (it does not go to the other column by itself), or a row of it */
     bool sitioAspa = false;   /* without a cross but with its gap: the general switch, aligned with the effects' */
+    bool passEditorRow = false;
     int bloque = -1;
   };
 
@@ -308,7 +309,7 @@ public:
     /* (2.7.0) the effects preview's line divides the neural rendering inside the game too (preferencias.cpp, neuralPreviewLine):
        its signs say «sin modelo ni efectos» and «con modelo y efectos» */
     bool vistaNeural = false;
-    bool neuralPassEditor = false;
+    int neuralPassEditor = 0;   /* Selected pass, zero while its editor is closed. */
     bool windowLayout() const { return marcoVentana && !neuralPassEditor; }
     /* (2.7.5) the preview is the desktop's, on the Full 3D viewer: its signs say what the neural pass does there */
     bool desktopPreview = false;
@@ -1019,6 +1020,9 @@ public:
   /* the same for the settings panel, and `flotanteBounds` gives whichever of the two is up (the panel rules): it is the box
      the Wayland layer trims */
   bool panelBounds(float *x, float *y, float *w, float *h) const;
+  bool passEditorBounds(float *x, float *y, float *w, float *h) const;
+  bool followColumnPointer(float fraction);
+  bool floatingColumns() const { return st_.panel && st_.marco && !st_.windowLayout() && enColumna(); }
   /* (v1.23) the area of the preview's line (in real pixels), for the input region; the kind of view that is on (0 effects,
      1 depth, 2 upscaling; -1 none); and taking the line to where the mouse is */
   bool rayaBounds(float *x, float *y, float *w, float *h) const;
@@ -1337,6 +1341,13 @@ private:
   Rect sideBox_{0.0f, 0.0f, 0.0f, 0.0f};   /* where it may go: its corner, the widest and the tallest it can be */
   std::string sideFile_, sidePrev_, sideTitle_;
   double sideSwap_ = -10.0;
+  Rect passEditorBox_{};
+  float passEditorHeight_ = 0.0f, passEditorScroll_ = 0.0f, passLastDivider_ = -1.0f;
+  int floatingSide_ = -1, previousPassEditor_ = 0;
+  bool inPassEditor(int row) const {
+    return st_.neuralPassEditor && row >= 0 && (size_t)row < st_.items.size() && st_.items[(size_t)row].passEditorRow;
+  }
+  bool scrollRows(bool editor, float delta);
   float columnAlpha_ = 1.0f;   /* how much of itself the column is (it steps aside with the mouse out of it) */
   bool columnDodging_ = false; /* (2.7.5) slid out of the preview line's way */
   Rect padGuideBox_{0.0f, 0.0f, 0.0f, 0.0f};   /* the controller's guide as it was last drawn in the panel (no width: none) */

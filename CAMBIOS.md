@@ -4,6 +4,11 @@ Las copias de cada versión están en `../Versiones/` (guardadas con `tools/vers
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
 
+## 3.2.90
+
+- Las columnas flotantes de Fondos, Efectos y las demás vistas previas siguen el lado del cursor. Conservan su lado al cruzar el centro y mientras se arrastra el deslizador de comparación.
+- Los ajustes de cada pase abren un panel pegado a la derecha de la columna principal. La lista de pases sigue visible y permite cambiar de pase directamente. Las dos columnas se apartan juntas del deslizador.
+
 ## 3.2.88
 
 - El primer pase del visor usa profundidad y caras en pantallas convencionales. Las ultrawide mantienen el seguimiento de cabeza. Las caras se protegen automáticamente y los perfiles de movimiento pasan a profundidad.

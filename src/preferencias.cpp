@@ -5973,23 +5973,11 @@ static std::string neuralMegabytes(unsigned long long bytes) {
   std::snprintf(b, sizeof b, "%.0f", (double)bytes / 1e6);
   return b;
 }
-/* (2.7.23) the model's passes as a short list (Rodolfo: «que a cada pase se le pueda decir si es completo o por área, y que
-   pueda tener cada pase sus propiedades»): one line a pass, saying where it runs and what it is set to, with «Editar» to
-   open its own rows under it. `fold`: the key that keeps it open. True: open */
-
-
-/* (3.1) A LATER PASS'S OWN PAGE. Rodolfo: «pase 2 y 3 no dejan editar, dicen como el primero; si debes abrir subpaneles ábrelos,
-   para opciones extra». The second and the third pass each have a line under «Pases del modelo» with «Editar», which opens this
-   page in place of the neural tab's rows (its tabs stay, and «Volver» or B leads back): whether it follows the first pass or has
-   its own size, look, style, strength, local tone and local structure (neuralown::Later). The area, the history, the tone and
-   colour and the model stay the page's, one place for each; with «Detalle donde miras» on, only where this pass runs (the area,
-   which is the same for every pass, or the whole picture) is said here too.
-   `g_neuralPassPage`: 2 or 3 while that pass's page is open, of `g_neuralPassScope` («own:<app>» or «nv:<section>»). While it is
-   open the tab's other rows are not put (`g_neuralPassQuiet`, filasEfectos' `pon`); a page that is not drawn (the passes went
-   down, another game's page) closes by itself */
+/* The selected pass supplies a second list of rows. Its owning game or viewer scope
+   and pass count determine whether the editor stays open after a profile change. */
 int g_neuralPassPage = 0;
 std::string g_neuralPassScope;
-bool g_neuralPassQuiet = false, g_neuralPassShown = false;
+bool g_buildingPassEditor = false, g_neuralPassShown = false;
 
 /* its line under «Pases del modelo»: what it is set to, and «Editar» to its page */
 template <class Pon> static void filaPaseAparte(Pon &&pon, const std::string &id, int k, const std::string &said) {
@@ -6384,12 +6372,11 @@ struct NeuralMore {
      preview line's compare. Useful for a bug report, not for setting anything up */
   std::vector<std::pair<Hud::ItemPanel, std::string>> diag;
   bool on = false;
-  bool passPage = false;   /* a later pass's page is open: everything goes where it went (conPaginaDePase) */
   bool open = seccionesAbiertas().count("efx-nf-more") > 0;
 };
 /* the fold, at the foot of the page, and what it keeps when it is open */
 template <class Pon> static void ponMas(NeuralMore &more, Pon &&pon) {
-  if (more.passPage || (more.rows.empty() && more.diag.empty())) return;
+  if (more.rows.empty() && more.diag.empty()) return;
   Hud::ItemPanel h;
   h.tipo = Hud::ItemPanel::Seccion, h.plegable = true, h.valor = more.open;
   h.rotulo = idioma::tr("Más");
@@ -6534,9 +6521,8 @@ template <class Pon> static void reasonRowOf(Pon &&pon, const std::string &why) 
 template <class Pon, class Side> static void filasNeuralVisor(const std::string &section, bool narrow, bool withSwitch, Pon &&ponPage, Side &&side) {
   /* (3.1.2) the rows put while `more.on` go under «Más», at the foot (ponMas) */
   NeuralMore more;
-  more.passPage = g_neuralPassQuiet;
   const auto pon = [&](Hud::ItemPanel it, const std::string &id) {
-    if (more.on && !more.passPage) more.rows.push_back({std::move(it), id});
+    if (more.on && !g_buildingPassEditor) more.rows.push_back({std::move(it), id});
     else ponPage(it, id);
   };
   settleNeuralFixed();
@@ -6716,10 +6702,10 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
         const bool measured = now.found && now.passes > k && now.passEachMs[k] > 0.0 && now.modelResolution > 0.0;
         neuralown::First ran = first;   /* the size it ran at: its own, or the first's as measured */
         ran.scale = (float)now.modelResolution;
-        g_neuralPassQuiet = false, g_neuralPassShown = true;
+        g_buildingPassEditor = true, g_neuralPassShown = true;
         filasPaseAparte(pon, fit, [](Hud::ItemPanel &) {}, k, "efx:nf:nv_", tail, later, first, measured ? now.passEachMs[k] : 0.0,
                         measured ? (double)neuralown::laterScale(later, ran) : 0.0, areaHere ? &fv : nullptr, scope, resolutionNames, lookNames);
-        g_neuralPassQuiet = true;
+        g_buildingPassEditor = false;
       }
     }
   }
@@ -6837,7 +6823,7 @@ template <class Pon, class Side>
 static void filasNeuralPagina(const std::string &app, bool specificGame, bool narrow, Pon &&ponPage, Side &&side, NeuralMore &more) {
   /* (3.1.2) the rows put while `more.on` go under «Más», at the foot (filasNeural) */
   const auto pon = [&](Hud::ItemPanel it, const std::string &id) {
-    if (more.on && !more.passPage) more.rows.push_back({std::move(it), id});
+    if (more.on && !g_buildingPassEditor) more.rows.push_back({std::move(it), id});
     else ponPage(it, id);
   };
   /* (2.7.1) a permanent compare that 2.7.0 left in the settings would split a game for good, and no row turns it off any more:
@@ -7162,10 +7148,10 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
       const std::string said = k == 0 ? resolutionNames[(size_t)neuralown::resolutionOf(first.scale)] : dichoDePase(later, first, resolutionNames, lookNames);
       filaPaseAparte(pon, "efx:nf:own_pass_page" + n + tail, k, areaHere ? std::string(coberturaDe(fv, k)) + " · " + said : said);
       if (g_neuralPassPage == k + 1 && g_neuralPassScope == pageScope) {
-        g_neuralPassQuiet = false, g_neuralPassShown = true;
+        g_buildingPassEditor = true, g_neuralPassShown = true;
         filasPaseAparte(pon, fit, ownMine, k, "efx:nf:own_", tail, later, first, passMs(k), scales[k], areaHere ? &fv : nullptr, fovScope,
                         resolutionNames, lookNames);
-        g_neuralPassQuiet = true;
+        g_buildingPassEditor = false;
       }
     }
     filasFoveado(pon, specificGame && !app.empty() ? "app:" + app : std::string(), std::string(), 0.0, 0.0, kFoveaSwitch);   /* (3.1.2) in sight */
@@ -7434,7 +7420,6 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
 /* (3.1.2) a neural page: its rows, and «Más» at its foot */
 template <class Pon, class Side> static void filasNeural(const std::string &app, bool specificGame, bool narrow, Pon &&pon, Side &&side) {
   NeuralMore more;
-  more.passPage = g_neuralPassQuiet;
   filasNeuralPagina(app, specificGame, narrow, pon, side, more);
   more.on = false;
   side(0);
@@ -8144,21 +8129,6 @@ void neuralPreviewLine(bool shown, float split) {
   }
 }
 
-/* (3.1) the neural tab's rows (`rows`), or a later pass's page in their place (filasPaseAparte): while it is open only that page
-   is put. A page that was not drawn (the passes went down to fewer, it belongs to another page) is closed and the tab's rows come */
-template <class Rows> static void conPaginaDePase(Hud::State &st, std::vector<std::string> &ids, Rows &&rows) {
-  const size_t mark = st.items.size();
-  g_neuralPassQuiet = g_neuralPassPage > 0, g_neuralPassShown = false;
-  rows();
-  if (g_neuralPassPage > 0 && !g_neuralPassShown) {
-    st.items.resize(mark), ids.resize(mark);
-    g_neuralPassPage = 0, g_neuralPassScope.clear(), g_neuralPassQuiet = false;
-    rows();
-  }
-  st.neuralPassEditor = g_neuralPassShown;
-  g_neuralPassQuiet = false;
-}
-
 static constexpr efectos::EffectRoute kEffectRoutes[] = {
     efectos::EffectRoute::Inherit, efectos::EffectRoute::Game, efectos::EffectRoute::Viewer};
 
@@ -8209,11 +8179,27 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   const int tab = kinds && g_efectosTab == 1 ? 1 : 0;
   st.subPage = tab, st.vistaNeural = false, st.desktopPreview = false;
   bool callar = previa && st.vistaHaz && g_efectosPagina == 1 && tab == 0;
+  std::vector<std::pair<Hud::ItemPanel, std::string>> editorRows;
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
-    if (callar || g_neuralPassQuiet) return;   /* (3.1) a later pass's page in place of the neural tab's rows */
+    if (callar) return;
+    if (g_buildingPassEditor) {
+      it.passEditorRow = true;
+      editorRows.emplace_back(std::move(it), id);
+      return;
+    }
     if (st.marco && !previa) it.lado = lado;
     st.items.push_back(std::move(it));
     ids.push_back(id);
+  };
+  const auto withPassEditor = [&](auto &&rows) {
+    g_neuralPassShown = false;
+    rows();
+    if (!g_neuralPassShown) g_neuralPassPage = 0, g_neuralPassScope.clear();
+    st.neuralPassEditor = g_neuralPassShown ? g_neuralPassPage : 0;
+    for (auto &[item, id] : editorRows) {
+      st.items.push_back(std::move(item));
+      ids.push_back(std::move(id));
+    }
   };
   /* Each context has its own named library. A game's editor can also load shared game profiles. */
   auto profileRows = [&](const std::string &owner, bool own) {
@@ -8293,7 +8279,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     tabs.opciones = {idioma::tr("Efectos de shader"), idioma::tr("Renderizado neuronal")};
     tabs.elegido = tab;
     pon(tabs, "efx:tab");
-    conPaginaDePase(st, ids, [&] {
+    withPassEditor([&] {
       lado = 1;
       Hud::ItemPanel head;
       head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("RENDERIZADO NEURONAL · ESCRITORIO");
@@ -8320,7 +8306,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     g_hazALaVista = false, g_debugOnlyInColumn = false;
     const std::string name = app.empty() ? std::string() : nombreDeJuego(juegos, app);
     const int ladoAntes = lado;
-    conPaginaDePase(st, ids, [&] {
+    withPassEditor([&] {
       lado = ladoAntes;
       if (viewerPage) {   /* (2.7.5) the videos' own page (the desktop's is above, with its own layout) */
         Hud::ItemPanel head;

@@ -9,6 +9,7 @@
    (vkui.cpp) are reused, so the card is identical to the one seen inside the viewer. Each square of the interface is an
    aligned rectangle that multiplies its colour by an atlas mask, so the rasteriser needed is four lines. */
 #include "overlay.h"
+#include "column_pointer.h"
 #include "attract.h"
 #include "attract_gl.h"
 #include "depth_preview.h"
@@ -1233,6 +1234,10 @@ struct Overlay::Impl {
   /* Desktop height in logical points. The monitor is 3840x2160 physical but with the desktop's scale at 150 % the desktop
      measures 1440 high: the card is measured there, otherwise it comes out 50 % larger than any normal window. */
   int regionCuadrada[4] = {-1, -1, -1, -1};  /* the last input box sent to the layer */
+#ifdef HAVE_SDBUS
+  ColumnPointer columnPointer;
+#endif
+  std::array<int, 4> lastPassEditorRegion{};
   int regionRaya[4] = {0, 0, 0, 0};          /* (v1.23) and the strip of the preview's line */
   int regionDicha = -1;                      /* (3.0.10) what the log last said: 1 the card, 0 none */
   /* (v1.18) the blur of what is behind: `desenfoqueQuerido` (serve.conf's `desenfoque` setting) and whether the last region
@@ -1288,13 +1293,19 @@ struct Overlay::Impl {
       raya[0] = (int)std::floor((ax - (float)ox) / e), raya[1] = (int)std::floor((ay - (float)oy) / e);
       raya[2] = (int)std::ceil(aw / e), raya[3] = (int)std::ceil(ah / e);
     }
-    if (caja[0] == regionCuadrada[0] && caja[1] == regionCuadrada[1] && caja[2] == regionCuadrada[2] &&
+    std::array<int, 4> editor{};
+    if (!passive && tarjetaPuesta && hud.passEditorBounds(&ax, &ay, &aw, &ah)) {
+      editor = {(int)std::floor((ax - ox) / e), (int)std::floor((ay - oy) / e), (int)std::ceil(aw / e), (int)std::ceil(ah / e)};
+    }
+    if (editor == lastPassEditorRegion && caja[0] == regionCuadrada[0] && caja[1] == regionCuadrada[1] && caja[2] == regionCuadrada[2] &&
         caja[3] == regionCuadrada[3] && (int)desenfoca == desenfoqueMandado && raya[0] == regionRaya[0] &&
         raya[1] == regionRaya[1] && raya[2] == regionRaya[2] &&
         raya[3] == regionRaya[3])
       return;  /* the same box as the previous frame: there is nothing to send */
     struct wl_region *r = wl_compositor_create_region(comp);
     if (!r) return;
+    lastPassEditorRegion = editor;
+    if (editor[2] > 0) wl_region_add(r, editor[0], editor[1], editor[2], editor[3]);
     regionRaya[0] = raya[0], regionRaya[1] = raya[1], regionRaya[2] = raya[2], regionRaya[3] = raya[3];
     desenfoqueMandado = (int)desenfoca;
     if (!hud.state().padDeskHints && !hud.state().compactDepthCard && caja[2] > 0 && caja[3] > 0) wl_region_add(r, caja[0], caja[1], caja[2], caja[3]);
@@ -1305,6 +1316,7 @@ struct Overlay::Impl {
       struct wl_region *r2 = wl_compositor_create_region(comp);
       if (r2) {
         if (caja[2] > 0 && caja[3] > 0) wl_region_add(r2, caja[0], caja[1], caja[2], caja[3]);
+        if (editor[2] > 0) wl_region_add(r2, editor[0], editor[1], editor[2], editor[3]);
         wl_region_add(r2, raya[0], raya[1], raya[2], raya[3]);
         wl_surface_set_input_region(surf, r2);
         wl_region_destroy(r2);
@@ -2509,6 +2521,11 @@ struct Overlay::Impl {
       else s->ratones.push_back({0, 0, s->veloX, s->veloY});
       return;
     }
+    if (s->ratonEnVelo && s->tarjetaPuesta && s->logAncho > 0 &&
+        s->hud.followColumnPointer((float)wl_fixed_to_double(sx) / s->logAncho)) {
+      s->firmaVista = -1;
+      s->pintar();
+    }
     if (!s->tarjetaPuesta || s->ratonEnVelo) return;
     s->ratonX = s->ox + wl_fixed_to_double(sx) * s->escala;
     s->ratonY = s->oy + wl_fixed_to_double(sy) * s->escala;
@@ -2882,6 +2899,17 @@ int Overlay::waitAndDispatch(int ms) {
   d->restTick();   /* (v1.72) */
   d->cursorTick();   /* (v1.58) */
   d->launcherCoverTick();
+#ifdef HAVE_SDBUS
+  const bool watchColumns = d->tarjetaPuesta && d->hud.floatingColumns() && !d->veloSurf;
+  d->columnPointer.enable(watchColumns);
+  if (watchColumns && d->elegido) {
+    const int x = d->columnPointer.read(d->elegido->nombre);
+    if (x >= 0 && d->hud.followColumnPointer(x / 100.0f)) {
+      d->firmaVista = -1;
+      d->pintar();
+    }
+  }
+#endif
   /* with the connection broken, `prepare_read` does not stop failing and neither does `dispatch_pending`: the earlier loop
      kept turning for ever (the panel did not close even with SIGTERM; seen in a separate KWin on remaking the layer with
      the canvas still attached) */
