@@ -101,6 +101,8 @@ typedef struct OdvkFgCuenta {
   uint64_t reales;   /* the game's (above MAKO) */
   uint64_t salida;   /* those coming out of MAKO (below): real and generated */
   uint64_t reflexDeviceMode;  /* offset 32, actual presenting device and accepted Reflex mode; zero in older layers */
+  uint64_t reflexFrames;  /* offset 40: swapchain epoch, unique simulation starts and presents; zero when unavailable */
+  uint64_t reflexRenderWork;  /* offset 48: matching epoch/present tag and out-of-band render submissions */
 } OdvkFgCuenta;
 
 /* where each thing is inside the region */

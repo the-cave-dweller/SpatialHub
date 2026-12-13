@@ -715,6 +715,8 @@ public:
          not in MAKO's profile but in weft_profile.h, with its own switch, multiplier and way of presenting */
       int modelo = 0;
       bool enJuego = false;       /* and its layer, loaded in the game */
+      // Simulation markers and matching presents from the game, independent of viewer interpolation.
+      float gameSimulationFps = -1.0f, gameOutputFps = -1.0f, gameGeneratedFps = -1.0f;
       std::string exe;            /* the game's executable; empty = the 3D is not over a game */
       bool puesta = false;
       int multiplicador = 2;

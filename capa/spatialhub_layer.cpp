@@ -99,7 +99,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 namespace {
 /* (v1.18) the count of MAKO's frame generation: see the counter, at the end */
 extern std::atomic<uint32_t> g_modoPresenta;   /* (v1.27) how the game presents: see contarReal */
-void contarReal(uint64_t reflexSignal);
+void contarReal(uint64_t reflexSignal, uint64_t frames, uint64_t renderWork);
 
 std::mutex g_mx;
 
@@ -358,6 +358,7 @@ struct Dispositivo {
   PFN_vkQueuePresentKHR present = nullptr;
 #ifdef VK_NV_low_latency2
   PFN_vkSetLatencySleepModeNV setLatencyMode = nullptr;
+  PFN_vkSetLatencyMarkerNV setMarker = nullptr;
 #endif
   PFN_vkGetDeviceQueue getQueue = nullptr;
   PFN_vkGetDeviceQueue2 getQueue2 = nullptr;
@@ -368,12 +369,13 @@ struct Dispositivo {
   PFN_vkEndCommandBuffer endCb = nullptr;
   PFN_vkCreateSemaphore createSem = nullptr;
   PFN_vkDestroySemaphore destroySem = nullptr;
-  bool hasReflexMode = false;
+  bool hasReflexMode = false, hasReflexFrames = false;
   struct Swap {
     VkFormat fmt = VK_FORMAT_UNDEFINED;
     VkExtent2D ext{};
     bool copiable = false;
     reflexstate::Mode reflex = reflexstate::Unknown;
+    reflexstate::Frames frames;
     std::vector<VkImage> imgs;
   };
   std::unordered_map<VkSwapchainKHR, Swap> swaps;
@@ -2469,6 +2471,13 @@ VKAPI_ATTR VkResult VKAPI_CALL GetSwapchainImagesKHR(VkDevice device, VkSwapchai
   }
   return r;
 }
+// Protected by g_mx. Renew the epoch when presenting a different chain, even if it later switches back.
+uint16_t nextFrameGeneration() {
+  static uint16_t serial = 0;
+  if (++serial == 0) ++serial;
+  return serial;
+}
+uint16_t g_publishedFrameGeneration = 0;
 #ifdef VK_NV_low_latency2
 VKAPI_ATTR VkResult VKAPI_CALL SetLatencySleepModeNV(VkDevice device, VkSwapchainKHR swapchain, const VkLatencySleepModeInfoNV *info) {
   Dispositivo *d;
@@ -2486,6 +2495,25 @@ VKAPI_ATTR VkResult VKAPI_CALL SetLatencySleepModeNV(VkDevice device, VkSwapchai
   }
   return result;
 }
+VKAPI_ATTR void VKAPI_CALL SetLatencyMarkerNV(VkDevice device, VkSwapchainKHR swapchain, const VkSetLatencyMarkerInfoNV *info) {
+  PFN_vkSetLatencyMarkerNV next;
+  {
+    std::lock_guard<std::mutex> lock(g_mx);
+    Dispositivo *d = dispositivo(device);
+    if (!d || !d->setMarker) return;
+    next = d->setMarker;
+    if (info && info->marker == VK_LATENCY_MARKER_SIMULATION_START_NV) {
+      auto &frames = d->swaps[swapchain].frames;
+      const uint16_t epoch = !frames.generation || info->presentID < frames.lastId ? nextFrameGeneration() : frames.generation;
+      frames.simulation(info->presentID, epoch);
+      d->hasReflexFrames = true;
+    } else if (info && info->marker == VK_LATENCY_MARKER_OUT_OF_BAND_RENDERSUBMIT_START_NV) {
+      ++d->swaps[swapchain].frames.extraRenders;
+    }
+  }
+  next(device, swapchain, info);
+}
+
 #endif
 
 VKAPI_ATTR void VKAPI_CALL DestroySwapchainKHR(VkDevice device, VkSwapchainKHR sw, const VkAllocationCallbacks *a) {
@@ -2762,12 +2790,19 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
     d = dispositivo(q);
     d->presentes++;
     if (modoUso() != 0) elegirPorUso(d);   /* (v1.18) the depth by use */
-    uint64_t reflexSignal = 0;
-    if (d->hasReflexMode && pi->swapchainCount == 1) {
+    uint64_t reflexSignal = 0, frames = 0, renderWork = 0;
+    if ((d->hasReflexMode || d->hasReflexFrames) && pi->swapchainCount == 1) {
       const auto swap = d->swaps.find(pi->pSwapchains[0]);
-      if (swap != d->swaps.end()) reflexSignal = reflexstate::signal(swap->second.reflex, d->gamePci);
+      if (swap != d->swaps.end()) {
+        reflexSignal = reflexstate::signal(swap->second.reflex, d->gamePci);
+        auto &counts = swap->second.frames;
+        if (counts.generation && counts.generation != g_publishedFrameGeneration) counts.generation = nextFrameGeneration();
+        frames = counts.present();
+        renderWork = counts.renderWork();
+      }
     }
-    contarReal(reflexSignal);
+    g_publishedFrameGeneration = uint16_t(frames >> 48);
+    contarReal(reflexSignal, frames, renderWork);
     /* (3.0.24) Smoke measures this frame (feature_guard.h); the synthetic slow path, for its test */
     g_heartbeat.beat(ahora());   /* (3.0.56) for `spatialhub game`: the picture still moves */
     for (int f = 0; f < fguard::kCount; f++)
@@ -3538,6 +3573,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   CARGA(present, "vkQueuePresentKHR");
 #ifdef VK_NV_low_latency2
   CARGA(setLatencyMode, "vkSetLatencySleepModeNV");
+  CARGA(setMarker, "vkSetLatencyMarkerNV");
 #endif
   CARGA(getQueue, "vkGetDeviceQueue");
   CARGA(getQueue2, "vkGetDeviceQueue2");
@@ -3735,6 +3771,7 @@ PFN_vkVoidFunction gancho(const char *n) {
     G("vkQueuePresentKHR", QueuePresentKHR);   /* the frames */
 #ifdef VK_NV_low_latency2
   G("vkSetLatencySleepModeNV", SetLatencySleepModeNV);
+  G("vkSetLatencyMarkerNV", SetLatencyMarkerNV);
 #endif
   G("vkDestroySwapchainKHR", DestroySwapchainKHR);
   if (fifoForzado()) G("vkCreateSwapchainKHR", CreateSwapchainKHR);   /* (v1.27) */
@@ -3854,7 +3891,7 @@ void abrirFg();
    which is how those games run, and then there was no region: the box had to split by eye the frames that arrive with the
    profile's multiplier. Without the counter, this layer opens the region at the game's first present, with the output at
    zero: the viewer knows the real frames and works out the generated ones from those that reach it through the capture */
-void contarReal(uint64_t reflexSignal) {
+void contarReal(uint64_t reflexSignal, uint64_t frames, uint64_t renderWork) {
   OdvkFgCuenta *c = g_fgCuenta.load(std::memory_order_relaxed);
   if (!c) {
     static std::atomic<bool> intentada{false};
@@ -3865,6 +3902,10 @@ void contarReal(uint64_t reflexSignal) {
   }
   if (__atomic_load_n(&c->reflexDeviceMode, __ATOMIC_RELAXED) != reflexSignal)
     __atomic_store_n(&c->reflexDeviceMode, reflexSignal, __ATOMIC_RELEASE);
+  if (frames || __atomic_load_n(&c->reflexFrames, __ATOMIC_RELAXED)) {
+    __atomic_store_n(&c->reflexRenderWork, renderWork, __ATOMIC_RELAXED);
+    __atomic_store_n(&c->reflexFrames, frames, __ATOMIC_RELEASE);
+  }
   __atomic_fetch_add(&c->reales, 1, __ATOMIC_RELAXED);
   const uint32_t m = g_modoPresenta.load(std::memory_order_relaxed);
   if (c->modoPresenta != m) c->modoPresenta = m;

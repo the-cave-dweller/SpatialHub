@@ -1288,6 +1288,10 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += "viewer_output = " + g_pantallaVisor + "\n";
   s += std::string("game_reflex = ") + reflexstate::name(g_reflexSignal) + "\n";
   s += "game_reflex_pid = " + std::to_string(g_reflexGamePid) + "\n";
+  const auto &gameFrames = ui.hud.state().fg;
+  if (gameFrames.gameSimulationFps >= 0.0f) s += "game_simulation_fps = " + std::to_string(gameFrames.gameSimulationFps) + "\n";
+  if (gameFrames.gameOutputFps >= 0.0f) s += "game_output_fps = " + std::to_string(gameFrames.gameOutputFps) + "\n";
+  if (gameFrames.gameGeneratedFps >= 0.0f) s += "game_generated_fps = " + std::to_string(gameFrames.gameGeneratedFps) + "\n";
   s += reflexstate::split(g_reflexSignal, depthdevice::viewer.load(std::memory_order_relaxed)) ? "game_reflex_split = 1\n" : "game_reflex_split = 0\n";
   s += wv.neuralGameStatus();
   s += "beam_desktop_vrr = " + g_beamDesktopVrr + "\n";
@@ -2228,16 +2232,20 @@ static bool g_gameMakoIn = false;   /* (2.6.32) and with MAKO's layer in it (lau
 
 /* (v1.18) what the layer's counter counts, below MAKO (capa/protocolo.h, OdvkFgCuenta): the region of the running game, and
    its real and generated frames per second, taken from the two counts each second. False if there is none */
-static bool leerCuentaFg(long pid, double t, float *reales, float *generados, bool *conSalida, int *modoPresenta) {
+static bool leerCuentaFg(long pid, double t, float *reales, float *generados, bool *conSalida, int *modoPresenta, reflexstate::GameRates &native) {
   static long pidVisto = -1;
   static bool salidaViva = false;
   static const OdvkFgCuenta *c = nullptr;
   static double t0 = 0.0, tMirada = -10.0;
-  static uint64_t r0 = 0, s0 = 0;
+  static uint64_t r0 = 0, s0 = 0, frames0 = 0, work0 = 0;
   static float r = 0.0f, g = 0.0f;
+  static reflexstate::GameRates lastNative;
+  static bool previousExtraRender = false;
   if (pid != pidVisto || (!c && t - tMirada >= 2.0)) {
     if (c) munmap((void *)c, ODVK_FG_TAM), c = nullptr;
     pidVisto = pid, tMirada = t, r = g = 0.0f, salidaViva = false;
+    lastNative = {};
+    previousExtraRender = false;
     if (pid > 0) {
       const std::string nombre = "/odysseyvk-fg-" + std::to_string(pid);
       const int fd = shm_open(nombre.c_str(), O_RDONLY, 0);
@@ -2250,7 +2258,11 @@ static bool leerCuentaFg(long pid, double t, float *reales, float *generados, bo
         if (m != MAP_FAILED) {
           c = (const OdvkFgCuenta *)m;
           if (__atomic_load_n(&c->magia, __ATOMIC_ACQUIRE) != ODVK_FG_MAGIA || c->pid != (int32_t)pid) munmap(m, ODVK_FG_TAM), c = nullptr;
-          else t0 = t, r0 = __atomic_load_n(&c->reales, __ATOMIC_RELAXED), s0 = __atomic_load_n(&c->salida, __ATOMIC_RELAXED);
+          else {
+            t0 = t, r0 = __atomic_load_n(&c->reales, __ATOMIC_RELAXED), s0 = __atomic_load_n(&c->salida, __ATOMIC_RELAXED);
+            frames0 = __atomic_load_n(&c->reflexFrames, __ATOMIC_ACQUIRE);
+            work0 = __atomic_load_n(&c->reflexRenderWork, __ATOMIC_RELAXED);
+          }
         }
       }
     }
@@ -2258,6 +2270,12 @@ static bool leerCuentaFg(long pid, double t, float *reales, float *generados, bo
   if (!c) return false;
   g_reflexSignal = __atomic_load_n(&c->reflexDeviceMode, __ATOMIC_ACQUIRE);
   g_reflexGamePid = pid;
+  const uint64_t frames = __atomic_load_n(&c->reflexFrames, __ATOMIC_ACQUIRE);
+  const uint64_t work = __atomic_load_n(&c->reflexRenderWork, __ATOMIC_RELAXED);
+  if (!frames || (frames >> 48) != (frames0 >> 48)) {
+    lastNative = {};
+    previousExtraRender = false;
+  }
   if (t - t0 >= 1.0) {
     const uint64_t r1 = __atomic_load_n(&c->reales, __ATOMIC_RELAXED), s1 = __atomic_load_n(&c->salida, __ATOMIC_RELAXED);
     const double dt = t - t0;
@@ -2267,8 +2285,17 @@ static bool leerCuentaFg(long pid, double t, float *reales, float *generados, bo
     /* (v1.27) without the counter below MAKO (it does not go with Neural Forge) the output does not move: there are only
        real ones */
     salidaViva = s1 != s0;
+    lastNative = {};
+    if (reflexstate::rates(frames0, frames, dt, lastNative.simulations, lastNative.output)) {
+      const float generated = reflexstate::generatedRate(frames0, frames, work0, work, dt);
+      // Confirm extra render work in consecutive rate windows before classifying generated frames.
+      if (generated == 0.0f || (generated > 0.0f && previousExtraRender)) lastNative.generated = generated;
+      previousExtraRender = generated > 0.0f;
+    } else previousExtraRender = false;
+    frames0 = frames, work0 = work;
     t0 = t, r0 = r1, s0 = s1;
   }
+  native = lastNative;
   *reales = r, *generados = g, *conSalida = salidaViva;
   *modoPresenta = (int)c->modoPresenta - 1;   /* (v1.27) -1 = the layer does not say it (one earlier than 1.27) */
   return true;
@@ -11269,6 +11296,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         tAjenas = ahoraA;
         g_reflexSignal = 0;
         g_reflexGamePid = 0;
+        reflexstate::GameRates gameRates;
         ajenas::Estado e;
         pid_t pidVentana = 0;   /* (v1.27) that of the game's window, for what is further below too */
         g_effectsInGame = false, g_gameThroughXwayland = false, g_gameMakoIn = false;
@@ -11297,7 +11325,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             float r = 0.0f, g = 0.0f;
             bool conSalida = false;
             int modoP = -1;
-            const bool hay = leerCuentaFg((long)ajenas::juegoDeLaVentana(pid), ahoraA, &r, &g, &conSalida, &modoP);
+            const long gamePid = (long)ajenas::juegoDeLaVentana(pid);
+            const bool hay = leerCuentaFg(gamePid, ahoraA, &r, &g, &conSalida, &modoP, gameRates);
+            // Cyberpunk's DLSS-G evaluations matched the excess presents and out-of-band renders in live ON/OFF tests.
+            if (gamePid != e.game || strLower(e.exe) != "cyberpunk2077.exe" || e.mako) gameRates.generated = -1.0f;
             /* (v1.27) how the game presents (Rodolfo: «no te lo exijo, pero detectalo»): it is said once per change */
             if (!hay) modoP = -1;
             if (modoP != fgC.modoPresenta) {
@@ -11316,7 +11347,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                figure too (paused) */
             static long seenPid = -1;
             static bool seen = false;
-            const long gamePid = (long)ajenas::juegoDeLaVentana(pid);
             if (gamePid != seenPid) seenPid = gamePid, seen = false;
             const bool generating = fgC.enJuego && fgC.puesta;
             if (hay && r > 0.5f) seen = true;
@@ -11340,6 +11370,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           ui.hud.state().fg.reales = ui.hud.state().fg.generados = 0.0f, ui.hud.state().fg.medida = false, ui.hud.state().fg.modoPresenta = -1, ui.inputChanged = true;
         }
         Hud::State &hsA = ui.hud.state();
+        if (std::lround(hsA.fg.gameOutputFps) != std::lround(gameRates.output) ||
+            std::lround(hsA.fg.gameGeneratedFps) != std::lround(gameRates.generated)) ui.inputChanged = true;
+        hsA.fg.gameSimulationFps = gameRates.simulations;
+        hsA.fg.gameOutputFps = gameRates.output;
+        hsA.fg.gameGeneratedFps = gameRates.generated;
         if (e.menuVkd && !apartada) {
           apartada = true, queria = hsA.overlayOn, hsA.overlayOn = false, ui.inputChanged = true;
           std::printf("[ajenas] el menu de vkDaedalus esta abierto: la pastilla se aparta y el 3D va plano\n");
@@ -11585,7 +11620,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const bool counterOn = ui.fpsFromPill >= 0 ? ui.fpsFromPill == 1 : g_fpsCuadro && (ui.esJuego == 1 || g_fpsVideo);
       const bool deVideo = modoJ == 0 && counterOn && ui.esJuego == 0 && !g_ajenas.hayFpsAjeno();
       const int modo = deVideo ? 3 : modoJ;
-      const float vj = deVideo ? fuenteFps : (dlss ? fj : fuenteFps), vs = deVideo ? g_genVideoPorSeg : (dlss ? fc : 0.0f);
+      const float gameFps = hs.fg.gameSimulationFps >= 0.0f ? hs.fg.gameSimulationFps : (dlss ? fj : fuenteFps);
+      const float vj = deVideo ? fuenteFps : gameFps, vs = deVideo ? g_genVideoPorSeg : (dlss ? fc : 0.0f);
       const bool cuadroPuesto = counterOn;
       if ((int)std::lround(vj) != (int)std::lround(hs.fpsJuego) || (int)std::lround(vs) != (int)std::lround(hs.fpsCapa) ||
           hs.fpsCuadro != cuadroPuesto || hs.fpsModo != modo)
@@ -11676,7 +11712,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         hs.fg.enPantalla = hs.fg.reales + hs.fg.generados;
       }
 #endif
-      g_fpsJuego = fj, g_fpsCapa = fc, g_hudJuego = red.hudFrac();
+      g_fpsJuego = hs.fg.gameSimulationFps >= 0.0f ? hs.fg.gameSimulationFps : fj;
+      g_fpsCapa = fc, g_hudJuego = red.hudFrac();
       g_profJuego = red.descJuego();
       /* (v1.18) ShaderBeam's debug view (haz.h): the beam's arithmetic and whether it is working, twice per second. The
          painted refreshes are those the viewer really presented with the beam (its count) */
