@@ -2164,9 +2164,10 @@ bool forgeUsesTwoCards(const Ajustes &settings, bool launchEnvironment) {
   if (!output.empty() && !drawing.empty() && output != drawing) return true;
   if (cards.size() < 2) return false;
   const auto nf = settings.find("nf_offload");
-  if (nf != settings.end() && nf->second == "1") return true;
-  if (launchEnvironment && !envText("NEURAL_FORGE_OFFLOAD_GPU").empty()) {
-    const std::string target = envText("NEURAL_FORGE_OFFLOAD_GPU");
+  const std::string target = launchEnvironment ? strLower(strTrim(envText("NEURAL_FORGE_OFFLOAD_GPU"))) : std::string();
+  // Forge's "off" and "same" both keep the work on the game's physical GPU.
+  if (target.empty() && nf != settings.end() && nf->second == "1") return true;
+  if (!target.empty() && target != "off" && target != "same") {
     const auto here = std::find_if(cards.begin(), cards.end(), [&](const TarjetaJuego &c) { return c.pci == drawing; });
     const bool uniqueId = here != cards.end() && target == here->ids &&
         std::count_if(cards.begin(), cards.end(), [&](const TarjetaJuego &c) { return c.ids == target; }) == 1;
