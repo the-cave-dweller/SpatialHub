@@ -2429,6 +2429,80 @@ esac
       paint("-models-desktop", false, 0.0f);
       paint("-models-desktop-column", true, 0.0f);
     }
+    // The switch next to the pass count must pause this game without losing its selected renderer or pass profile.
+    {
+      const std::string saved = nfctl::fileText(neuralown::configPath());
+      const std::string app = "730390", viewerSection = "viewer:" + app;
+      const bool wasColumn = st.vistaEfectos;
+      const std::string previousViewerModule = std::getenv("SPATIALHUB_NEURAL_VIEWER");
+      const std::string moduleDir = std::string(std::getenv("XDG_RUNTIME_DIR")) + "/multi-pass-viewer";
+      ::mkdir(moduleDir.c_str(), 0700);
+      std::ofstream(moduleDir + "/viewer.so") << "UI fixture";
+      std::ofstream(moduleDir + "/plugin.conf") << "id = neural\nversion = 0.5.25\nviewer = viewer.so\n";
+      setenv("SPATIALHUB_NEURAL_VIEWER", (moduleDir + "/viewer.so").c_str(), 1);
+      check(neuralviewer::modulePasses(), "the isolated viewer module advertises multiple passes");
+      auto integrations = integ::cargar();
+      auto gameIntegrations = integrations;
+      integ::fijar(gameIntegrations, app, "odysseyvk", "1");
+      check(integ::guardar(gameIntegrations), "allow the game's own layer to resume");
+      prefs::juegoDelPanel(app);
+      st.vistaEfectos = st.vistaEnVivo = true;
+      for (bool viewerRoute : {false, true}) {
+        const std::string settings = "model = alpha\npasses = 3\npass2_intensity = 1.34\npass3_intensity = 0.72\npass_feedback = 0.38\n";
+        const std::string base = "[default]\nenabled = 0\nmodel = official\n[viewer]\nenabled = 0\npasses = 1\n"
+                                 "[95001]\nenabled = 1\nmodel = official\npasses = 2\n[viewer:95001]\nenabled = 0\npasses = 2\n";
+        const std::string fixture = base + "[" + app + "]\nenabled = " + (viewerRoute ? "0" : "1") + "\n" + settings +
+                                    "[" + viewerSection + "]\nenabled = " + (viewerRoute ? "1" : "0") + "\n" + settings;
+        check(neuralown::writeWhole(fixture), "set up distinct game and viewer pass profiles");
+        check(apply("efx:abrir:" + app, 0, 0, true) && apply("efx:tab", 1, 0, true), "open the selected game's live neural column");
+        const std::string toggle = std::string("efx:nf:game_render_") + (viewerRoute ? "viewer:" : "ours:") + app;
+        const std::string count = viewerRoute ? "efx:nf:nv_passes:" + viewerSection : "efx:nf:own_passes:" + app;
+        const auto ours = neuralown::look(neuralown::read(app));
+        const auto visor = neuralviewer::look(neuralviewer::read(viewerSection));
+        const auto checkRoute = [&](bool enabled) {
+          const auto it = std::find(ids.begin(), ids.end(), toggle);
+          check(it != ids.end() && it + 1 != ids.end() && it[1] == count && row(toggle).tipo == Hud::ItemPanel::Interruptor &&
+                row(toggle).valor == enabled && row(count).elegido == 2 && row(toggle).rotulo == idioma::tr("Renderizado neuronal"),
+                "the visible game switch immediately precedes the three passes on the chosen route: " + toggle);
+          check(row("efx:nf:donde:" + app).elegido == (viewerRoute ? 2 : 1), "the place stays selected while the effect is paused");
+          const auto own = neuralown::read(app);
+          const auto view = neuralviewer::read(viewerSection);
+          check(own.enabled == (!viewerRoute && enabled) && view.enabled == (viewerRoute && enabled) &&
+                own.pausedRoute == (enabled ? "" : viewerRoute ? "viewer" : "game") && own.model == "alpha" && view.model == "alpha" &&
+                own.passes == 3 && view.passes == 3 && neuralown::look(own) == ours && neuralviewer::look(view) == visor,
+                "the setting, both models and all pass parameters survive the switch");
+          const auto after = nfctl::fileText(neuralown::configPath());
+          for (const std::string &section : {std::string("default"), std::string("viewer"), std::string("95001"), std::string("viewer:95001")})
+            check(neuralviewer::linesOf(after, section) == neuralviewer::linesOf(fixture, section), "the switch leaves profile " + section + " intact");
+        };
+        checkRoute(true);
+        const std::string passPage = viewerRoute ? "efx:nf:nv_pass_page" : "efx:nf:own_pass_page";
+        const std::string passTail = ":" + (viewerRoute ? viewerSection : app);
+        check(apply(passPage + "2" + passTail, 0, 0, true) && st.neuralPassEditor &&
+              itemIndex(toggle, false) >= 0 && itemIndex(toggle, true) < 0 && has(passPage + "0" + passTail),
+              "while editing pass two the render switch remains in the primary column");
+        check(apply(toggle, 0, 0, true), "pause neural rendering from the game's pass column");
+        checkRoute(false);
+        paint(viewerRoute ? "-switch-viewer-off" : "-switch-game-off", true, 310.0f);
+        check(apply(toggle, 0, 0, true), "the button stays actionable and resumes the same route");
+        checkRoute(true);
+        paint(viewerRoute ? "-switch-viewer-on" : "-switch-game-on", true, 310.0f);
+        check(apply(passPage + "0" + passTail, 0, 0, true), "return from this game's pass editor");
+      }
+      setenv("SPATIALHUB_NEURAL_VIEWER", previousViewerModule.c_str(), 1);
+      check(!neuralviewer::modulePasses(), "the legacy viewer does not advertise extra passes");
+      fill();
+      const std::string legacySwitch = "efx:nf:game_render_viewer:" + app;
+      check(has(legacySwitch) && row(legacySwitch).valor && !has("efx:nf:nv_passes:" + viewerSection),
+            "the legacy viewer has an actionable game switch without a pass count");
+      check(apply(legacySwitch, 0, 0, true) && has(legacySwitch) && !row(legacySwitch).valor &&
+            apply(legacySwitch, 0, 0, true) && row(legacySwitch).valor && neuralviewer::read(viewerSection).enabled,
+            "the single-pass viewer can be paused and resumed on its original game profile");
+      check(integ::guardar(integrations), "restore the fixture's integrations");
+      check(neuralown::writeWhole(saved), "restore previous fixture profiles");
+      st.vistaEfectos = st.vistaEnVivo = wasColumn;
+      prefs::juegoDelPanel("");
+    }
     apply("efx:abrir:*", 0, 0, true);
     unsetenv("SPATIALHUB_NEURAL_MODELS_BIN"), unsetenv("SPATIALHUB_NEURAL_PLUGIN"), unsetenv("SPATIALHUB_NEURAL_VIEWER");
     fill();
