@@ -10846,9 +10846,9 @@ static int cmdServe(int argc, char **argv) {
     }
     /* (3.0.4) gamescope's WSI variables only where MAKO or lsfg-vk generates in the game: the lines that still carry one that
        no longer applies are written again, now with Steam closed or when it closes */
-    if (const std::vector<std::string> stale = integ::staleWsiLines(); !stale.empty()) {
+    if (const std::vector<std::string> stale = integ::staleGamescopeLines(); !stale.empty()) {
       const integ::Resultado r = integ::aplicar(stale, true);
-      std::printf("[migrate] launch options with gamescope WSI variables that no longer apply: %d rewritten, %d waiting for Steam to close%s%s\n",
+      std::printf("[migrate] outdated Gamescope device or WSI launch options: %d rewritten, %d waiting for Steam to close%s%s\n",
                   r.escritos, r.steamAbierto ? r.pendientes : 0, r.error.empty() ? "" : " · ", r.error.c_str());
     }
     /* (3.0.12) every game to Weft, once (weft_migration.h): then their launch lines, which no longer let MAKO in */

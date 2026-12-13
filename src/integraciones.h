@@ -169,6 +169,7 @@ struct Recipe {
   std::string render, output;        /* «2048x1536»; empty: not said (the monitor's, isNative) */
   std::string filter, scale;        /* -F fsr|nis (only with the upscaling), -S stretch */
   bool fullscreen = false, cursor = false, hdr = false, vrr = false;
+  std::string gamescopeRenderDevice;  // Device selected by the render-card setting.
   std::string gsOther;               /* the rest of gamescope's, as it is */
   std::vector<std::string> vars;     /* «NAME=value», as they go in the line; «Otros» goes whole, as the last one */
   std::vector<std::string> front;  /* the commands in front of the game («spatialhub game», «vkdaedalus-run», Comando) */
@@ -198,6 +199,8 @@ struct Leida {
   bool makoRender = false;   /* (v1.18) it carries ODYSSEYVK_RENDER: the render one is that, and gamescope goes to the output one */
   bool faltaWsi = false;   /* (v1.18) it carries gamescope without DISABLE_GAMESCOPE_WSI=1 (or, with its HDR, without __NV_DISABLE_EXPLICIT_SYNC=1): it may crash
    like that */
+  bool gamescopeHasDevice = false;
+  size_t gamescopeSeparator = std::string::npos;  // Start of the Gamescope -- in the saved line.
   bool wrapped = false;  // A recognized wrapper in executable position.
   size_t commandOffset = std::string::npos;  // Where a missing wrapper can be inserted in the original line.
   std::string migratedLine;  // Original line with only incompatible or duplicate wrappers replaced.
@@ -376,9 +379,9 @@ void ponerMarca();
 void quitarMarca();
 /* a Steam launch option or a store file still names a legacy wrapper (`odysseyvk juego`); aplicar() rewrites them */
 bool legacyWrappersLeft();
-/* (3.0.4) the Steam games whose launch option still carries a gamescope WSI variable that no longer applies (ignoredWsiWords):
+/* (3.0.4) the Steam games whose launch option still carries a gamescope WSI variable that no longer applies or omits the configured render device:
    they are written again, like any other change, when Steam is closed */
-std::vector<std::string> staleWsiLines();
+std::vector<std::string> staleGamescopeLines();
 
 /* (1.98) The games of the other stores (tiendas.h), each one in its store's own file: Lutris at once (it reads it on each
    launch), Heroic and Faugus with their window closed (they rewrite their file from what they have in memory). With one of

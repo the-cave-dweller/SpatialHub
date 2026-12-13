@@ -925,8 +925,11 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
        GAME, on top of the one its own window makes to the monitor's card. On the game's card only that one is left, once */
     if (const std::string pj = renderCard(a); !pj.empty() && pj != pciJuego())
       for (const TarjetaJuego &tj : tarjetasParaJuego())
-        if (tj.pci == pj && !tj.ids.empty() && val("gs_otros").find("--prefer-vk-device") == std::string::npos)
+        if (tj.pci == pj && !tj.ids.empty() && val("gs_otros").find("--prefer-vk-device") == std::string::npos) {
+          r.gamescopeRenderDevice = tj.ids;
           partes.insert(partes.end(), {"--prefer-vk-device", tj.ids});
+          break;
+        }
   }
   std::vector<std::string> &vars = r.vars;
   if (ataMako) vars.push_back("ODYSSEYVK_RENDER=" + val("render"));
@@ -1143,6 +1146,7 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
     while (i < c) {
       const std::string &x = t[i].value;
       if (x == "--") {
+        l.gamescopeSeparator = t[i].begin;
         fin = true;
         i++;
         break;
@@ -1176,7 +1180,10 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
         if (std::atoi(t[i + 1].value.c_str()) >= 10) a["fps"] = std::to_string(std::atoi(t[i + 1].value.c_str()));
         i++;
       }
-      else if (x == "--prefer-vk-device" && i + 1 < c && t[i + 1].value != "--") i++;   /* (3.0) from «Tarjeta de render»: written again */
+      else if (x == "--prefer-vk-device" && i + 1 < c && t[i + 1].value != "--") {
+        l.gamescopeHasDevice = true;
+        i++;
+      } else if (x.rfind("--prefer-vk-device=", 0) == 0) l.gamescopeHasDevice = true;
       else if (x == "-U") filtro = "fsr";   /* those from before -F */
       else if (x == "-Y") filtro = "nis";
       else otros.push_back(crudoDe(t[i]));
@@ -2504,6 +2511,14 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
         if (l.commandOffset == std::string::npos) sal[id] = quiero;
         else sal[id] = std::string(cur).insert(l.commandOffset, std::string(game_command::kSavedInvocation) + " ");
       } else if (!l.migratedLine.empty()) sal[id] = l.migratedLine;
+      // Normalizing both recipes synthesizes the very option that the saved line lacks.
+      if (!wanted.gamescopeRenderDevice.empty() && !l.gamescopeHasDevice && l.gamescopeSeparator != std::string::npos) {
+        auto [it, inserted] = sal.try_emplace(id, cur);
+        if (inserted)
+          it->second.insert(l.gamescopeSeparator, "--prefer-vk-device " + wanted.gamescopeRenderDevice + " ");
+        else
+          it->second = quiero;  // Apply both pending migrations together.
+      }
       continue;
     }
     if (strTrim(cur) == quiero) continue;
@@ -2724,16 +2739,25 @@ bool legacyWrappersLeft() {
   return false;
 }
 
-std::vector<std::string> staleWsiLines() {
+std::vector<std::string> staleGamescopeLines() {
   std::vector<std::string> ids;
   std::map<std::string, std::string> steam;
   if (!leerSteam(steam, nullptr)) return ids;
   const Estado e = cargar();
   for (const auto &[id, line] : steam) {
-    if (line.find("GAMESCOPE_WSI") == std::string::npos && line.find("__NV_DISABLE_EXPLICIT_SYNC") == std::string::npos) continue;
-    if (const auto it = e.juegos.find(id); it != e.juegos.end() && it->second.propia) continue;   /* a line of the user's own */
+    const auto game = e.juegos.find(id);
+    if (game != e.juegos.end() && game->second.propia) continue;
+    const bool checkWsi = line.find("GAMESCOPE_WSI") != std::string::npos || line.find("__NV_DISABLE_EXPLICIT_SYNC") != std::string::npos;
+    const bool checkDevice = game != e.juegos.end() && game->second.visto && game->second.lineaSteam == line &&
+                             line.find("gamescope") != std::string::npos;
+    if (!checkWsi && !checkDevice) continue;
     Leida l;
     if (!leerLinea(line, l, generatorOf(e, id))) continue;
+    if (checkDevice && l.gamescopeSeparator != std::string::npos && !l.gamescopeHasDevice && !recipeOf(e, id).gamescopeRenderDevice.empty()) {
+      ids.push_back(id);
+      continue;
+    }
+    if (!checkWsi) continue;
     Ajustes chk = efectivo(e, "");
     for (const auto &[k, v] : l.ajustes) chk[k] = v;
     chk[kGeneratorKey] = launchdecision::name(generatorOf(e, id));
