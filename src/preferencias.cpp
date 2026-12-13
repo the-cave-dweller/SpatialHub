@@ -4317,6 +4317,7 @@ void integracionesDe(const std::string &appid) { g_integJuego = appid, g_integFr
 
 static std::string neuralSignature();   /* (2.7.3) what SpatialHub's plugin says of the running game, for the tab's signature */
 static std::string neuralViewerSignature();   /* (2.7.5) and what its viewer module says of itself */
+static bool neuralViewerHasContrast();
 
 /* (v1.18) the part of the effect sources: it changes while checking or downloading (the panel remakes the tab) */
 std::string firmaEfectos() {
@@ -4341,6 +4342,7 @@ std::string firmaEfectos() {
   /* (2.7.3) and what that plugin says of the game that runs (where it acts, its times), who acts of the two, and the hand-over */
   if (g_efectosTab == 1 && !neuralown::installedLibrary().empty()) f += neuralSignature();
   if (g_efectosTab == 1) f += neuralViewerSignature();   /* (2.7.5) and what the viewer's own pass says of itself */
+  else f += neuralViewerHasContrast() ? "|c1" : "|c0";
   return f + (efectos::comprobando() ? "c" : "") + (efectos::leerBajada().enMarcha ? "b" : "");
 }
 
@@ -5750,6 +5752,15 @@ static bool neuralViewerPassAreas() {
   if (now - at >= every || now < at) at = now, kept = neuralviewer::modulePassAreas();
   return kept;
 }
+static bool neuralViewerHasContrast() {
+  static bool kept = false;
+  static double at = -10.0;
+  const double now = monotonicSeconds();
+  double every = 1.0;
+  if (const char *asked = std::getenv("ODYSSEYVK_NEURAL_FORGE_POLL")) every = std::atof(asked);
+  if (now - at >= every || now < at) at = now, kept = neuralviewer::supportsContrast(neuralviewer::installedModuleVersion());
+  return kept;
+}
 static std::string neuralViewerSignature() {
   if (!neuralViewerInstalled()) return "|v0";
   const neuralviewer::Status n = neuralViewerNow();
@@ -6152,6 +6163,15 @@ static void asDropDown(Hud::ItemPanel &it) {
   it.estadosOpc.resize(it.opciones.size(), 0);
 }
 enum { kFoveaAll = 0, kFoveaSwitch = 1, kFoveaDetails = 2 };
+static std::string neuralContrastBlocked(const neuralviewer::Settings &s, const neuralfovea::Settings &f) {
+  if (!neuralViewerHasContrast()) return idioma::tr("Requiere SpatialHub Neural 0.5.21 o posterior.");
+  if (!s.enabled) return idioma::tr("Activa el renderizado neuronal en el visor.");
+  if (!f.on || f.follow != neuralfovea::Depth) return idioma::tr("Activa «Detalle donde miras» en el modo de profundidad.");
+  if (s.passes != 1 || !f.passArea[0] || s.farMask > 0.0f)
+    return idioma::tr("Requiere un pase por área y «Fondo intacto» en cero.");
+  return {};
+}
+
 template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scope, const std::string &on, double ms, double share,
                                               const std::string &facesBlocked = std::string(), int part = kFoveaAll) {
   const neuralfovea::Settings f = foveaSettings(scope);
@@ -6649,6 +6669,12 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
   if (!measured && res.elegido != 0) resTags[0] = idioma::tr("pesado en 4K");
   fit(res, true, resTags);
   pon(res, "efx:nf:nv_resolution" + tail);
+  Hud::ItemPanel reuse;
+  reuse.tipo = Hud::ItemPanel::Interruptor;
+  reuse.rotulo = idioma::tr("Reutilizar la edición en movimiento");
+  reuse.valor = s.reuseEdits;
+  reuse.ayuda = idioma::tr("La red procesa un cuadro de cada dos y el visor intenta reutilizar su edición siguiendo el movimiento en el cuadro intermedio. Puede dejar una estela al descubrir el fondo.");
+  pon(reuse, "efx:nf:nv_reuse_edits" + tail);
   /* (2.7.7) the passes, as the game's page has them, with each later pass folded on its own line (Rodolfo: «no veo el menú de pasos
      en los vídeos»). Only with a module that runs them (plugin 0.3.1); an older one would show one pass and say nothing */
   const bool passesHere = neuralViewerPasses();
@@ -6695,7 +6721,6 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
     }
   }
   more.on = false;
-  /* (3.2) no «Historial» (always on: neuralviewer::look writes it) and no «La red corre» (every frame) */
   filasFoveado(pon, "sec:" + section, std::string(), 0.0, 0.0, std::string(), kFoveaSwitch);   /* (3.1.2) the switch in sight */
   /* (3.2) last in sight, right above «Más»: a folded section hides the rows up to the next one */
   /* (2.7.5) TONO Y COLOR, as the game's page has it, folded under a key of its own (the viewer's pages and the game's do not share a fold) */
@@ -7703,6 +7728,23 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     if (aviso) *aviso = name == "model_import" ? idioma::tr("Importando…") : name == "model_download" ? idioma::tr("Descargando…") : idioma::tr("Borrando…");
     return true;
   }
+  if (name == "fov_contrast") {
+    if (game.rfind("sec:", 0) != 0) return false;
+    const std::string section = game.substr(4);
+    if (!neuralviewer::viewerSection(section)) return false;
+    const neuralviewer::Settings s = neuralviewer::read(section);
+    if (!s.contrast) {
+      const std::string blocked = neuralContrastBlocked(s, foveaSettings(game));
+      if (!blocked.empty()) {
+        if (aviso) *aviso = blocked;
+        return false;
+      }
+    }
+    std::string why;
+    if (neuralviewer::togglePreference(section, neuralviewer::kContrastKey, &why)) return true;
+    if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
+    return false;
+  }
   /* (2.7.9) «Detalle donde miras»: one choice for every game and the viewer, this monitor's size apart (neural_fovea.h) */
   if (name.rfind("fov_", 0) == 0) {
     const std::string &scope = game;   /* the page's: every game, one game, or a page of the viewer */
@@ -7747,8 +7789,8 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       const neuralviewer::Settings v = neuralviewer::read(section);
       if (!v.own) {
         neuralviewer::Settings start = neuralviewer::screenOf(section).empty()
-                                           ? neuralviewer::starting(neuralViewerContentOf(section))
-                                           : neuralviewer::startingOn(neuralViewerContentOf(section), g_neuralScreenW, g_neuralScreenH);
+                                           ? neuralviewer::starting(neuralViewerContentOf(section), v.reuseEdits)
+                                           : neuralviewer::startingOn(neuralViewerContentOf(section), g_neuralScreenW, g_neuralScreenH, v.reuseEdits);
         start.enabled = false;
         neuralviewer::write(section, start);
       }
@@ -7759,6 +7801,13 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       return false;
     }
     return true;
+  }
+  if (name == "nv_reuse_edits") {
+    if (!neuralviewer::viewerSection(game)) return false;
+    std::string why;
+    if (neuralviewer::togglePreference(game, neuralviewer::kReuseEditsKey, &why)) return true;
+    if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
+    return false;
   }
   /* (2.7.5) a row of the viewer's own pass: `game` is its section of the plugin's settings ([desktop], [video], [viewer], [viewer:<id>]),
      which the viewer reads within a second. A section switched on for the first time starts from neuralviewer::starting */
@@ -7773,8 +7822,8 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
           return false;
         }
         if (!v.own)
-          v = neuralviewer::screenOf(section).empty() ? neuralviewer::starting(neuralViewerContentOf(section))
-                                                      : neuralviewer::startingOn(neuralViewerContentOf(section), g_neuralScreenW, g_neuralScreenH);
+          v = neuralviewer::screenOf(section).empty() ? neuralviewer::starting(neuralViewerContentOf(section), v.reuseEdits)
+                                                      : neuralviewer::startingOn(neuralViewerContentOf(section), g_neuralScreenW, g_neuralScreenH, v.reuseEdits);
       }
       v.enabled = !v.enabled;
     } else if (name == "nv_preset") {
@@ -7825,9 +7874,6 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       neuralown::Later l = neuralviewer::laterOf(v, k);
       if (editarPaseAparte(l, neuralviewer::firstOf(v), name.substr(9), sub, frac, soltado) != 1) return false;
       neuralviewer::setLater(v, k, l);
-    } else if (name == "nv_interval") {   /* (2.7.5) the edit cache: 1, 2 or 3 */
-      if (sub < 0 || sub > 2) return false;
-      v.modelInterval = sub + 1;
     } else if (name == "nv_far") {
       if (!soltado) return false;
       v.farMask = std::round(std::max(0.0f, std::min(1.0f, frac)) * 20.0f) / 20.0f;
@@ -7864,7 +7910,8 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
           return false;
         }
         std::string why;
-        if (!inViewer.own && !neuralviewer::read(neuralviewer::kSections[neuralviewer::Game]).own) inViewer = neuralviewer::starting(neuralviewer::Game);
+        if (!inViewer.own && !neuralviewer::read(neuralviewer::kSections[neuralviewer::Game]).own)
+          inViewer = neuralviewer::starting(neuralviewer::Game, inViewer.reuseEdits);
         inViewer.enabled = true;
         if (!neuralviewer::write(viewerSection, inViewer, &why)) {
           if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
@@ -8472,7 +8519,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     pg.opciones = {idioma::tr("Shaders de ReShade"), idioma::tr("Otros efectos")};
     pg.elegido = g_efectosPagina == 1 ? 1 : 0;
     pg.ayudas = {idioma::tr("Los .fx de la carpeta: la lista, añadir y las fuentes públicas."),
-                 idioma::tr("Los que hace el visor y no son shaders: ShaderBeam.")};
+                 idioma::tr("Efectos del visor como ShaderBeam y el detalle de fondo.")};
     pon(pg, "efx:pagina");
   }
   if (g_efectosPagina == 1) {
@@ -8480,12 +8527,25 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     /* (v1.69) Rodolfo: «en los videos quita la vista de depuracion de shaderbeam en su menu, solo deja la de la barra lateral»: in the
        videos', only in the column on the left («Vista previa», over the video); the earlier panel has no column */
     filasHaz(a.haz, !desktopPage && (previa || !g_debugOnlyInColumn), pon, beamRepeatWhy());
-    if (!(previa && st.vistaHaz)) plegadas();   /* with ShaderBeam's debug view in sight, only its part */
+    if (!(previa && st.vistaHaz)) {   /* with ShaderBeam's debug view in sight, only its part */
+      const std::string section = neuralViewerSection(app);
+      const std::string scope = "sec:" + section;
+      const neuralviewer::Settings settings = neuralviewer::read(section);
+      Hud::ItemPanel contrast;
+      contrast.tipo = Hud::ItemPanel::Interruptor;
+      contrast.rotulo = idioma::tr("Más detalle en el fondo");
+      contrast.valor = settings.contrast;
+      contrast.ayuda = idioma::tr("Usa el contraste para recuperar textura lejana y detalle en las caras. Puede perder detalle en primer plano y reducir los FPS.");
+      contrast.nota = neuralContrastBlocked(settings, foveaSettings(scope));
+      contrast.apagado = !settings.contrast && !contrast.nota.empty();
+      pon(contrast, "efx:nf:fov_contrast:" + scope);
+      plegadas();
+    }
     if (previa) return;
     lado = 2;
     Hud::ItemPanel in;
     in.tipo = Hud::ItemPanel::Info, in.rotulo = idioma::tr("Otros efectos");
-    in.nota = idioma::tr("No son shaders de ReShade: los hace el visor al tramar, a cada refresco del panel.");
+    in.nota = idioma::tr("Efectos del visor como ShaderBeam y el detalle de fondo.");
     pon(in, "");
     return;
   }

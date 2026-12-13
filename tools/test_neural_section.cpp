@@ -1807,6 +1807,77 @@ int main() {
     check(apply("efx:nf:nv_preset:viewer", 4, 0, true) && neuralviewer::read("viewer").preset == 4 && neuralown::read("").preset == 3,
           "its strength, not the games' in-game one");
     check(neuralviewer::read("viewer").history >= 1, "(3.2) its history always on");
+    const std::string reuse = "efx:nf:nv_reuse_edits:viewer";
+    const std::string more = "plegar:efx-nf-more";
+    const bool moreWasOpen = row(more).valor;
+    if (moreWasOpen) check(apply(more, 0, 0, true), "fold the viewer's advanced rows");
+    check(!has(reuse), "the reuse switch is hidden while More is folded");
+    check(apply(more, 0, 0, true) && has(reuse) && std::find(ids.begin(), ids.end(), reuse) > std::find(ids.begin(), ids.end(), more) &&
+              row(reuse).tipo == Hud::ItemPanel::Interruptor && !row(reuse).valor,
+          "the reuse switch starts off under More");
+    check(apply(reuse, 0, 0, true) && row(reuse).valor && neuralviewer::read("viewer").reuseEdits &&
+              neuralviewer::read("viewer").preset == 4 && !neuralviewer::read("desktop").reuseEdits,
+          "the viewer saves the choice without changing the look or the desktop");
+    check(apply(reuse, 0, 0, true) && !row(reuse).valor && !neuralviewer::read("viewer").reuseEdits, "the viewer can turn reuse off again");
+    {
+      std::string originalConfig;
+      check(neuralown::readFile(neuralown::configPath(), &originalConfig), "save the viewer fixture");
+      const std::string state = std::getenv("XDG_RUNTIME_DIR");
+      const std::string module = state + "/contrast-viewer.so";
+      std::ofstream(module) << "fixture";
+      setenv("SPATIALHUB_NEURAL_VIEWER", module.c_str(), 1);
+      const auto manifest = [&](const char *version) {
+        std::ofstream(state + "/plugin.conf") << "id = neural\nviewer = contrast-viewer.so\nversion = " << version << "\n";
+        fill();
+      };
+      const std::string depthConfig = originalConfig + "\n[viewer]\nfoveated = 1\nfoveated_follow = depth\nfoveated_faces = 0\n";
+      check(neuralown::writeWhole(depthConfig), "choose Depth with the face detector off");
+      manifest("0.5.21");
+      const std::string details = "plegar:efx-fovea";
+      const std::string contrast = "efx:nf:fov_contrast:sec:viewer";
+      check(!has(contrast), "contrast has no duplicate on the neural page");
+      const bool detailsWereOpen = row(details).valor;
+      if (!detailsWereOpen) check(apply(details, 0, 0, true), "open the viewer's foveation details");
+      check(has("efx:nf:fov_faces:sec:viewer") && !has(contrast), "contrast has no duplicate in the foveation details");
+      if (!detailsWereOpen) check(apply(details, 0, 0, true), "restore the viewer's detail fold");
+
+      check(apply("efx:tab", 0, 0, true) && apply("efx:pagina", 0, 0, true) && !has(contrast), "the ReShade page does not carry contrast");
+      check(apply("efx:pagina", 1, 0, true) && row("efx:pagina").opciones[1] == idioma::tr("Otros efectos") &&
+                has("haz:puesto") && has(contrast) && std::find(ids.begin(), ids.end(), "haz:puesto") < std::find(ids.begin(), ids.end(), contrast) &&
+                !row(contrast).nested && !row(contrast).valor && !row(contrast).apagado && !has(reuse),
+            "Other effects has one visible contrast switch after ShaderBeam, off and usable with face detection disabled");
+      manifest("0.5.20");
+      check(row(contrast).apagado && row(contrast).nota == idioma::tr("Requiere SpatialHub Neural 0.5.21 o posterior.") && !apply(contrast, 0, 0, true),
+            "an old module leaves the switch visible and disabled with the version requirement");
+      manifest("0.5.21");
+      check(apply(contrast, 0, 0, true) && row(contrast).valor && neuralviewer::read("viewer").contrast, "the viewer can opt in");
+
+      const std::string motion = "\n[viewer]\nfoveated_follow = motion\nfoveated_near = 0\n";
+      std::string optedIn;
+      check(neuralown::readFile(neuralown::configPath(), &optedIn) && neuralown::writeWhole(optedIn + motion), "choose Motion while opted in");
+      fill();
+      check(row(contrast).valor && !row(contrast).apagado &&
+                row(contrast).nota == idioma::tr("Activa «Detalle donde miras» en el modo de profundidad.") &&
+                apply(contrast, 0, 0, true) && !row(contrast).valor && row(contrast).apagado && !apply(contrast, 0, 0, true),
+            "Motion suspends contrast and allows switching it off, and blocks opting in again");
+
+      const std::string neuralOff = "\n[viewer]\nenabled = 0\n";
+      check(neuralown::writeWhole(depthConfig + neuralOff), "turn the viewer's neural model off");
+      fill();
+      check(row(contrast).apagado && row(contrast).nota == idioma::tr("Activa el renderizado neuronal en el visor.") &&
+                !apply(contrast, 0, 0, true) && !neuralviewer::read("viewer").enabled && !neuralviewer::read("viewer").contrast,
+            "the contrast action never starts the neural model");
+      check(neuralown::writeWhole(optedIn + neuralOff), "restore an opted-in preference while the model is off");
+      manifest("0.5.20");
+      check(row(contrast).valor && !row(contrast).apagado && apply(contrast, 0, 0, true) && !row(contrast).valor && row(contrast).apagado &&
+                !neuralviewer::read("viewer").enabled, "the effect can be turned off even without the model and a compatible plugin");
+
+      check(apply("efx:pagina", 0, 0, true) && apply("efx:tab", 1, 0, true), "restore the original effect page");
+      check(neuralown::writeWhole(originalConfig), "restore the viewer fixture");
+      setenv("SPATIALHUB_NEURAL_VIEWER", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);
+      fill();
+    }
+    if (!moreWasOpen) check(apply(more, 0, 0, true), "restore the viewer's More fold");
     // «Ahora», from the module's own status file
     const std::string state = std::getenv("SPATIALHUB_NEURAL_STATE");
     ::mkdir(state.c_str(), 0700);
@@ -1828,6 +1899,7 @@ int main() {
     says("pid = 4242\ncapable = 0\nnetwork = unavailable\nreason = this card has no VK_NV_cuda_kernel_launch\n");
     check(nowNote() == idioma::tr("La tarjeta del visor no puede correr la red"), "a card that cannot: " + nowNote());
     check(apply("efx:nf:donde:", 0, 0, true) && !neuralviewer::read("viewer").enabled && row("efx:nf:donde:").elegido == 0, "a place inside the game takes the viewer's off");
+    check(!has(reuse) && !apply("efx:nf:nv_reuse_edits:730390", 0, 0, true), "the game layer has no viewer cache control");
     check(row("efx:nf:donde:").estadosOpc[2] == 2 && !apply("efx:nf:donde:", 2, 0, true) &&
               error == idioma::trf("No se puede encender en el visor: {}", {idioma::tr("la tarjeta no puede")}),
           "and on a card that cannot it is in grey, with why: " + error);
@@ -2200,7 +2272,7 @@ esac
       check(!apply("efx:nf:nv_model:desktop", optionIndex("efx:nf:nv_model:desktop", "broken"), 0, true) && neuralviewer::read("desktop").model == "alpha", "a refused model is not chosen here either");
       std::string text;
       neuralown::readFile(neuralown::configPath(), &text);
-      check(text.find("[desktop]") != std::string::npos && neuralviewer::look(neuralviewer::read("desktop")).size() > 14 && neuralviewer::read("desktop").modelInterval == 1 &&
+      check(text.find("[desktop]") != std::string::npos && neuralviewer::look(neuralviewer::read("desktop")).size() > 14 && !neuralviewer::read("desktop").reuseEdits &&
                 neuralviewer::read("desktop").history >= 1,
             "the section is written: every frame, and a history");
       paint("-models-desktop", false, 0.0f);

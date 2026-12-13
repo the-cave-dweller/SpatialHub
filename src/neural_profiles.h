@@ -40,6 +40,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "neural_viewer_host.h"
+
 namespace neuralprofiles {
 
 using Values = std::vector<std::pair<std::string, std::string>>;
@@ -278,7 +280,15 @@ inline bool matches(const Values &profile, const Values &now) {
 inline int shownNow(const std::string &backend, const std::vector<Pick> &all, const Values &now) {
   for (size_t k = 0; k < all.size(); k++) {
     Values v;
-    if (load(backend, all[k].owner, all[k].name, &v) && matches(v, now)) return (int)k;
+    if (!load(backend, all[k].owner, all[k].name, &v)) continue;
+    if (backend == kViewer) {
+      /* Match old looks the same way the viewer wears them. */
+      v.erase(std::remove_if(v.begin(), v.end(), [](const auto &kv) { return neuralviewer::moduleIntervalKey(kv.first); }), v.end());
+      const auto reuseKey = [](const auto &kv) { return kv.first == neuralviewer::kReuseEditsKey; };
+      const auto currentReuse = std::find_if(now.begin(), now.end(), reuseKey);
+      if (currentReuse != now.end() && currentReuse->second == "1" && std::none_of(v.begin(), v.end(), reuseKey)) continue;
+    }
+    if (matches(v, now)) return (int)k;
   }
   return -1;
 }

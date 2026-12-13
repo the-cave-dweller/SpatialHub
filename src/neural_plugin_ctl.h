@@ -720,7 +720,8 @@ inline bool settlePermanentCompare(std::string *err = nullptr) {
    «Detalle donde miras» is off: the rows are gone (Rodolfo: «que no sea confuso el menú de reconstruction»), so a value of before
    left in any section (a game's, every game's, a viewer's page) would stay with no way to change it. Every `history = 0` becomes
    `1` (`still`, the viewer's in-place history, stays), every `model_interval` other than 1 becomes 1 and every
-   `foveated_overlay = 1` becomes 0; the rest of the file, comments and spacing included, as it was */
+   `foveated_overlay = 1` becomes 0; the rest of the file, comments and spacing included, stays as it was.
+   The viewer's cache preference is a separate key resolved when configuring the viewer module. */
 inline std::string withFixedLines(const std::string &text, bool *changed = nullptr) {
   std::string out;
   std::istringstream f(text);

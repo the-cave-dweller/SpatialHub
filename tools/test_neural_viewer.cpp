@@ -113,8 +113,70 @@ int main() {
             "a game's own over [viewer]: its style and model, [viewer]'s resolution, and not the in-game section's style");
     /* what the module is handed: the section's lines, and the viewer's own word after them */
     const std::string lines = moduleLines(file, "viewer:730390", "ours:730390");
-    require(lines == "enabled = 1\nmodel_resolution = 0.5\nstyle = natural\nmodel = mine\naside = ours:730390\n", "the module's lines: " + lines);
-    require(moduleLines("[desktop]\nenabled = 1\naside = forged\n", "desktop") == "enabled = 1\n", "an `aside` in the file is not the viewer's word");
+    require(lines == "enabled = 1\nmodel_resolution = 0.5\nstyle = natural\nmodel = mine\nmodel_interval = 1\naside = ours:730390\n", "the module's lines: " + lines);
+    require(moduleLines("[desktop]\nenabled = 1\naside = forged\n", "desktop") == "enabled = 1\nmodel_interval = 1\n", "an `aside` in the file is not the viewer's word");
+    {
+      const std::string inherited = "[default]\nviewer_reuse_edits = 1\nmodel_interval = 4\n"
+                                    "[viewer]\nenabled = 1\nviewer_reuse_edits = 1\nmodel_resolution = 0.5834\n"
+                                    "[viewer:1091500]\nstyle = natural\nfoveated_follow = depth\nfoveated_near = 1\n"
+                                    "[viewer@CRT]\nviewer_reuse_edits = 0\n[viewer:730390@CRT]\nviewer_reuse_edits = 1\n";
+      require(neuralown::writeWhole(inherited), "install a fixture in the temporary home");
+      require(read("viewer:1091500").reuseEdits && !read("viewer:1091500@CRT").reuseEdits && read("viewer:730390@CRT").reuseEdits,
+              "game inheritance, monitor override and the game's override on that monitor");
+      require(!read("video").reuseEdits && !read("desktop").reuseEdits && !togglePreference("1091500", kReuseEditsKey),
+              "other content and in-game settings are independent");
+      require(togglePreference("viewer:1091500", kReuseEditsKey) && !read("viewer:1091500").reuseEdits && read("viewer").reuseEdits &&
+                  read("viewer:1091500").style == 1 && read("viewer:1091500").enabled,
+              "switching off the inherited preference changes only this game");
+      std::string written;
+      require(neuralown::readFile(neuralown::configPath(), &written) && written.find("model_resolution = 0.5834\n") != std::string::npos &&
+                  written.find("foveated_near = 1\n") != std::string::npos && neuralown::parse(written, "").modelInterval == 4 &&
+                  moduleLines(written, "viewer:1091500").find("model_interval = 1\n") != std::string::npos,
+              "switching off restores the interval and preserves model, foveation and in-game fields");
+      require(togglePreference("video@CRT", kReuseEditsKey) && read("video@CRT").reuseEdits && !read("video@CRT").enabled && !read("video@CRT").own,
+              "opting in before first use keeps the page off and its first-use defaults available");
+      require(::unlink(neuralown::configPath().c_str()) == 0, "remove the fixture");
+    }
+    {
+      const std::string base = "[default]\nfoveated_contrast = 1\nfoveated = 1\nfoveated_follow = depth\n"
+                               "[viewer]\nfoveated = 1\nfoveated_follow = depth\nfoveated_faces = 0\nmodel_resolution = 0.5834\n"
+                               "[viewer:1091500]\nstyle = natural\n";
+      const std::string contrastLine = "foveated_contrast = 1\n";
+      const std::string monitor = "viewer:1091500@CRT";
+      require(neuralown::writeWhole(base), "install the depth fixture");
+      require(!read(monitor).contrast && moduleLines(base, monitor, "", true).find(kContrastKey) == std::string::npos,
+              "contrast defaults off, even with a game-layer opt-in");
+      require(!togglePreference("1091500", kContrastKey) && togglePreference("viewer", kContrastKey) && read(monitor).contrast,
+              "the viewer preference is inherited for each game and monitor");
+      std::string optedIn;
+      require(neuralown::readFile(neuralown::configPath(), &optedIn) &&
+                  moduleLines(optedIn, monitor, "", true).find(contrastLine) != std::string::npos &&
+                  moduleLines(optedIn, monitor, "", false).find(kContrastKey) == std::string::npos,
+              "Depth supports contrast with faces off, and an old viewer module never gets the option");
+      require(moduleLines(optedIn + "[viewer:1091500@CRT]\nfoveated_follow = motion\n", monitor, "", true).find(kContrastKey) == std::string::npos &&
+                  moduleLines(optedIn + "[viewer:1091500@CRT]\nfoveated = 0\n", monitor, "", true).find(kContrastKey) == std::string::npos,
+              "turning off Depth or foveation suppresses the option without changing the preference");
+      require(togglePreference(monitor, kContrastKey) && !read(monitor).contrast && !read(monitor).own && read("viewer:1091500").contrast,
+              "an off override on this monitor leaves the other monitor and inherited fields alone");
+      std::string after;
+      require(neuralown::readFile(neuralown::configPath(), &after) && after.find("model_resolution = 0.5834\n") != std::string::npos &&
+                  parse(after + "[viewer:1091500]\nstyle = cinematic\n", monitor).style == 2 &&
+                  moduleLines(after, monitor, "", true).find(kContrastKey) == std::string::npos,
+              "contrast does not copy or freeze inherited fields");
+      const std::string handed = "[default]\nfoveated = 1\nfoveated_follow = motion\nfoveated_contrast = 1\n"
+                                 "[1091500@CRT]\nfoveated_follow = depth\nfoveated_faces = 0\n";
+      const Settings viewerChoice = parse(optedIn, monitor);
+      Settings restyled = viewerChoice;
+      wear(restyled, {{"style", "cinematic"}});
+      require(restyled.contrast && restyled.style == 2 && parse(withSection(optedIn, monitor, restyled), monitor).contrast,
+              "changing looks leaves the contrast preference inherited");
+      require(handoffModuleLines(handed, "1091500", "CRT", viewerChoice, "", true).find(contrastLine) != std::string::npos &&
+                  handoffModuleLines(handed, "1091500", "other", viewerChoice, "", true).find(kContrastKey) == std::string::npos &&
+                  handoffModuleLines(handed, "1091500", "CRT", viewerChoice, "", false).find(kContrastKey) == std::string::npos &&
+                  handoffModuleLines(handed, "1091500", "CRT", parse(after, monitor), "", true).find(kContrastKey) == std::string::npos,
+              "offload honors the viewer opt-in and the handed-off mode on this monitor, independently of the face detector");
+      require(::unlink(neuralown::configPath().c_str()) == 0, "remove the contrast fixture");
+    }
     /* writing one section leaves the others as they were, the games' in-game ones among them */
     Settings changed = video;
     changed = starting(Video), changed.enabled = true;
@@ -141,6 +203,14 @@ int main() {
     require(installedModule().empty(), "named, and the file is not there");
     put(folder + "/viewer.so", "x");
     require(installedModule() == folder + "/viewer.so", "the installed module");
+    require(installedModuleVersion() == "0.3.0" && !supportsContrast(installedModuleVersion()) && !supportsContrast("0.5.20"),
+            "older modules do not advertise contrast");
+    put(folder + "/plugin.conf", "id = neural\nabi = 1\nversion = 0.5.21\nviewer = viewer.so\n");
+    require(supportsContrast(installedModuleVersion()) && supportsContrast("0.6.0"), "0.5.21 and later support contrast");
+    setenv("SPATIALHUB_NEURAL_VIEWER", (folder + "/alternate.so").c_str(), 1);
+    put(folder + "/alternate.so", "x");
+    require(!supportsContrast(installedModuleVersion()), "a neighboring manifest must name this module to advertise contrast");
+    unsetenv("SPATIALHUB_NEURAL_VIEWER");
 
     /* what a running viewer's module says */
     require(!statusNow().found, "no viewer runs");
@@ -184,23 +254,29 @@ int main() {
       page.enabled = true, page.modelResolution = 0.667f, page.history = 2, page.farMask = 0.3f, page.model = "mine";
       wear(page, {{"preset", "remix"}, {"grade_contrast", "0.5"}, {"model_resolution", "1"}, {"history", "0"}, {"far_mask", "0"}, {"model", "other"}, {"passes", "3"}}, true);
       require(page.enabled && page.modelResolution == 0.667f && page.history == 2 && page.farMask == 0.3f && page.model == "mine", "a shipped look keeps resolution and history");
-      // (2.7.5) the edit cache's interval: read, carried by a look, kept by a shipped look, and its status lines
-      require(parse("[desktop]\nmodel_interval = 2\n", "desktop").modelInterval == 2 && parse("[desktop]\nmodel_interval = 9\n", "desktop").modelInterval == 4 &&
-                  parse("[desktop]\nenabled = 1\n", "desktop").modelInterval == 1, "the interval, 1 by default and held to 1..4");
-      Settings cached;
-      cached.modelInterval = 3, cached.model = "mine";
-      bool said = false;
-      for (const auto &kv : look(cached)) said = said || (kv.first == "model_interval" && kv.second == "1");
-      require(said && parse(withSection("", "desktop", cached), "desktop").modelInterval == 1, "(3.2) a look carries every frame, whatever was set, and it is written");
+      const std::string legacy = "[desktop]\nmodel_interval = 2\nedit_cache = 1\n";
+      require(!parse(legacy, "desktop").reuseEdits && moduleLines(legacy, "desktop") == "model_interval = 1\n",
+              "legacy intervals and cache aliases do not opt in");
+      Settings cached = starting(Desktop, true);
+      const std::string saved = withSection(legacy, "desktop", cached);
+      require(saved.find("model_interval = 1\n") != std::string::npos && saved.find("viewer_reuse_edits = 1\n") != std::string::npos,
+              "a panel save keeps the legacy interval at one and stores the opt-in separately");
+      bool normalized = false;
+      const std::string fixed = neuralown::withFixedLines(saved + "model_interval = 3\n", &normalized);
+      const std::string runtime = moduleLines(fixed, "desktop");
+      require(normalized && parse(fixed, "desktop").reuseEdits && runtime.find("model_interval = 2\n") != std::string::npos &&
+                  runtime.find("model_interval = 1\n") == std::string::npos && runtime.find(kReuseEditsKey) == std::string::npos,
+              "the sanitizer preserves the opt-in, and the module gets only the effective interval");
+      const auto snapshot = look(cached);
+      wear(cached, {{"model_interval", "3"}, {kReuseEditsKey, "0"}}, true);
+      require(cached.reuseEdits, "a shipped look leaves the page's cache choice");
+      wear(cached, {{"model_interval", "3"}});
+      require(!cached.reuseEdits, "a legacy look uses the default even after an opted-in look");
+      wear(cached, snapshot);
+      require(cached.reuseEdits, "a user look restores explicit reuse");
       Settings off;
       off.history = 0;
       require(parse(withSection("", "desktop", off), "desktop").history == 1, "(3.2) the history is never written off");
-      Settings keep;
-      keep.modelInterval = 2;
-      wear(keep, {{"model_interval", "3"}}, true);
-      require(keep.modelInterval == 2, "a shipped look leaves the page's interval");
-      wear(keep, {{"model_interval", "3"}}, false);
-      require(keep.modelInterval == 3, "a profile of the user's brings it");
       const Status measured = parseStatus("pid = 1\nmodel_interval = 2\ncached = 40\ncache_ms = 0.75\ncache_dropped = 0.1\n");
       require(measured.modelInterval == 2 && measured.cached == 40 && std::fabs(measured.cacheMs - 0.75) < 1e-9 && std::fabs(measured.cacheDropped - 0.1) < 1e-9,
               "the module's cache numbers");

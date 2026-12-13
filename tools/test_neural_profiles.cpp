@@ -171,6 +171,18 @@ int main() {
       require(!matches(got, shown) && shownNow(kOurs, picked, shown) == -1, "one value moved: none is shown");
       require(matches({{"intensity", "1"}}, {{"intensity", "1.00"}}) && !matches({}, shown) && !matches({{"nothing", "1"}}, shown),
               "numbers as numbers; an empty profile, or one sharing nothing, is not shown");
+      neuralviewer::Settings viewerLook;
+      require(save(kViewer, "video", "Legacy", {{"style", "default"}, {"model_interval", "2"}}), "save a legacy viewer look");
+      const std::vector<Pick> viewerPicks = {{"video", "Legacy"}};
+      require(shownNow(kViewer, viewerPicks, neuralviewer::look(viewerLook)) == 0, "the old look matches with reuse off");
+      viewerLook.reuseEdits = true;
+      require(shownNow(kViewer, viewerPicks, neuralviewer::look(viewerLook)) == -1, "the old look does not match with reuse on");
+      require(save(kViewer, "video", "Reuse", neuralviewer::look(viewerLook)), "save a viewer look with explicit reuse");
+      Values savedReuse;
+      require(load(kViewer, "video", "Reuse", &savedReuse), "read the opted-in viewer look");
+      viewerLook.reuseEdits = false;
+      neuralviewer::wear(viewerLook, savedReuse);
+      require(viewerLook.reuseEdits, "the named viewer look restores reuse");
       // renamed and deleted
       const auto listed = [&](const char *n) {
         const std::vector<std::string> l = list(kOurs, "730390");

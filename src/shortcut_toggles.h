@@ -69,7 +69,7 @@ inline Result toggleNeural(Content content, const std::string &app, const std::s
     const std::string section = neuralviewer::sectionOf(content == Content::Desktop ? neuralviewer::Desktop : neuralviewer::Video, std::string(),
                                                         content == Content::Desktop ? std::string() : screen);
     neuralviewer::Settings s = neuralviewer::read(section);
-    if (!s.own) s = neuralviewer::starting(content == Content::Desktop ? neuralviewer::Desktop : neuralviewer::Video);
+    if (!s.own) s = neuralviewer::starting(content == Content::Desktop ? neuralviewer::Desktop : neuralviewer::Video, s.reuseEdits);
     s.enabled = !s.enabled;
     r.on = s.enabled;
     r.ok = neuralviewer::write(section, s, &err);

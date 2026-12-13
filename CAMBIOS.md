@@ -3,6 +3,12 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.70 · Calidad del renderizado neuronal en el visor
+
+- En «Más» del renderizado neuronal del visor, «Reutilizar la edición en movimiento» permite que la red procese un cuadro de cada dos. El visor intenta llevar la edición al cuadro intermedio siguiendo el movimiento. Puede dejar una estela al descubrir el fondo. La opción empieza apagada y se guarda con los ajustes del visor.
+
+- «Más detalle en el fondo» aparece en Efectos → Otros efectos, después de ShaderBeam. Requiere SpatialHub Neural 0.5.21 o posterior, renderizado neuronal en el visor y «Detalle donde miras» en modo de profundidad. El contraste puede recuperar textura lejana y detalle en las caras, a costa de detalle en primer plano y de FPS. Empieza apagado y se guarda por juego y monitor.
+
 ## Versión 3.2.68 · Modos de detalle neural
 
 - Al activar «Detalle donde miras» por primera vez, el visor selecciona «Profundidad y caras». El selector ofrece después el movimiento, el centro fijo y, en pantallas con cámara habilitada, el seguimiento de la cabeza. Los perfiles conservan su elección anterior. El modo selectivo requiere la versión del complemento con soporte de profundidad.

@@ -54,6 +54,8 @@ namespace neuralviewer {
 
 enum Content { Desktop = 0, Video = 1, Game = 2 };
 inline constexpr const char *kSections[3] = {"desktop", "video", "viewer"};
+inline constexpr const char *kReuseEditsKey = "viewer_reuse_edits";
+inline constexpr const char *kContrastKey = "foveated_contrast";
 /* a page's section: the content's own, or a game's own over [viewer]; on a screen other than the 3D monitor, `screen` is its key */
 inline std::string sectionOf(int content, const std::string &app = std::string(), const std::string &screen = std::string()) {
   const int c = std::max(0, std::min(2, content));
@@ -87,7 +89,8 @@ struct Settings {
   int history = 1;                /* 0 off · 1 along the viewer's flow · 2 that, or in place where there is no flow */
   float farMask = 0.0f;           /* 0 off; else what the depth map says is farther than this stays as it came */
   std::string model = neuralown::kDefaultModel;   /* (3.1.2) the Re-Detailer, as the game's section has it */
-  int modelInterval = 1;          /* (2.7.5) 1..4: the network runs on one frame of this many, the edit carried along the flow in between */
+  bool reuseEdits = false;        /* Run the network every other frame and carry the edit along the flow. */
+  bool contrast = false;          /* Improve background detail in the depth-selective mode. */
   /* (2.7.7) the network again over what it left (plugin 0.3.1's viewer module; modulePasses): how many times, and the second and the
      third pass's size (0 = as the first), strength (a multiplier, 1 by default) and look (-1 = as the first, else a kPresets index) */
   int passes = 1;
@@ -100,15 +103,16 @@ struct Settings {
      picture as it came. (3.0.32) No look of its own: both sides wear the page's */
   std::string compareModel;
   bool compareSwap = false;
-  bool own = false;               /* the section is in the file */
+  bool own = false;               /* the section exists beyond individual quality overrides */
 };
 inline constexpr const char *kHistory[3] = {"0", "1", "still"};
 
 /* what the panel writes the first time a page is switched on: the network on half the picture (a 4K frame at full size
    costs several frames of the screen), and for the desktop a history that stays in place, where almost nothing moves */
-inline Settings starting(int content) {
+inline Settings starting(int content, bool reuseEdits = false) {
   Settings s;
   s.modelResolution = 0.5f;
+  s.reuseEdits = reuseEdits;
   if (content == Desktop) {
     const neuralown::Preset &p = neuralown::kPresets[1];   /* Moderate: the four values together, as a `preset` line sets them */
     s.history = 2, s.preset = 1, s.intensity = p.intensity, s.tone = p.tone, s.structure = p.structure, s.skin = p.skin;
@@ -119,8 +123,8 @@ inline Settings starting(int content) {
 /* (2.7.5) the first settings on a screen other than the 3D monitor (the CRT, a second monitor) of w x h: the largest of the
    network's sizes whose picture stays near 1.2 Mpx, about 7 ms on the RTX 5080, so that the pass fits a 75 Hz refresh (13.3 ms)
    with room for the rest of the frame. Measured on the 4090: 3.7 Mpx 13.5 ms (COORDINACION-IA, hito 2) */
-inline Settings startingOn(int content, int w, int h) {
-  Settings s = starting(content);
+inline Settings startingOn(int content, int w, int h, bool reuseEdits = false) {
+  Settings s = starting(content, reuseEdits);
   if (w <= 0 || h <= 0) return s;
   for (float r : neuralown::kResolutions)
     if ((double)w * r * (double)h * r <= 1.2e6) {
@@ -155,7 +159,8 @@ inline void take(Settings &s, const neuralown::Lines &lines) {
     else if (k == "history") s.history = v == "still" ? 2 : yes() ? 1 : 0;
     else if (k == "far_mask") s.farMask = std::max(0.0f, std::min(1.0f, (float)std::atof(v.c_str())));
     else if (k == "model" && !v.empty()) s.model = v;
-    else if (k == "model_interval") s.modelInterval = std::max(1, std::min(4, std::atoi(v.c_str())));
+    else if (k == kReuseEditsKey) s.reuseEdits = v == "1";
+    else if (k == kContrastKey) s.contrast = v == "1";
     else if (k == "passes") s.passes = std::max(1, std::min(3, std::atoi(v.c_str())));
     else if ((k == "pass2_scale" || k == "pass3_scale") && !v.empty()) s.passScale[k[4] - '1'] = std::max(0.0f, std::min(1.0f, (float)std::atof(v.c_str())));
     else if ((k == "pass2_intensity" || k == "pass3_intensity") && !v.empty()) s.passIntensity[k[4] - '1'] = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
@@ -185,7 +190,10 @@ inline neuralown::Lines linesOf(const std::string &text, const std::string &sect
           if (kv.first == "foveated_follow" || kv.first == "foveated_near") continue;
           if (switchToo || kv.first != "enabled") out.push_back(kv);
         }
-        if (mine && own) *own = true;
+        /* Quality overrides alone keep the rest of the look inherited and preserve first-use defaults. */
+        if (mine && own)
+          *own = sec.lines.empty() ||
+                 std::any_of(sec.lines.begin(), sec.lines.end(), [](const auto &kv) { return kv.first != kReuseEditsKey && kv.first != kContrastKey; });
       }
   };
   const bool here = screen.empty();
@@ -206,11 +214,58 @@ inline Settings parse(const std::string &text, const std::string &section) {
   take(s, linesOf(text, section, &s.own));
   return s;
 }
-/* what the viewer hands the module for a section (neural_viewer.h, `configure`): its lines as they are, and `aside` after them */
-inline std::string moduleLines(const std::string &text, const std::string &section, const std::string &aside = std::string()) {
+inline bool moduleIntervalKey(const std::string &key) { return key == "model_interval" || key == "edit_cache"; }
+inline const char *moduleIntervalLine(bool reuseEdits) { return reuseEdits ? "model_interval = 2\n" : "model_interval = 1\n"; }
+
+/* Resolve the exact stream sent to the module, including a game's look handed to the viewer.
+   The plugin decides whether the current frame can use the depth-selective pass. */
+inline const char *moduleContrastLine(const neuralown::Lines &lines, bool enabled) {
+  if (!enabled) return "";
+  bool foveated = false;
+  int follow = neuralfovea::Depth;   /* the viewer module's default */
+  for (const auto &[k, v] : lines) {
+    if (k == "foveated") foveated = !(v == "0" || v == "no" || v == "off" || v.empty());
+    else if (k == "foveated_follow") follow = neuralfovea::parseFollow(v);
+    else if (k == "foveated_near" && v == "1") follow = neuralfovea::Depth;
+    else if (k == "foveated_near" && v == "0" && follow == neuralfovea::Depth) follow = neuralfovea::Motion;
+  }
+  return foveated && follow == neuralfovea::Depth ? "foveated_contrast = 1\n" : "";
+}
+
+/* The viewer owns the cache and contrast preferences. */
+inline std::string moduleLines(const std::string &text, const std::string &section, const std::string &aside = std::string(),
+                               bool contrastSupported = false) {
+  const neuralown::Lines lines = linesOf(text, section);
   std::string out;
-  for (const auto &[k, v] : linesOf(text, section))
-    if (k != "aside" && !neuralcompare::oldLookKey(k)) out += k + " = " + v + "\n";   /* that word is the viewer's alone; (3.0.32) 2.7.11's look is not passed on */
+  bool reuseEdits = false, contrast = false;
+  for (const auto &[k, v] : lines) {
+    if (k == kReuseEditsKey) reuseEdits = v == "1";
+    else if (k == kContrastKey) contrast = v == "1";
+    else if (!moduleIntervalKey(k) && k != "aside" && !neuralcompare::oldLookKey(k)) out += k + " = " + v + "\n";
+  }
+  out += moduleIntervalLine(reuseEdits);
+  out += moduleContrastLine(lines, contrastSupported && contrast && viewerSection(section));
+  if (!aside.empty()) out += "aside = " + aside + "\n";
+  return out;
+}
+
+/* A game hands the viewer its effective look and gets flow history. Quality preferences still come from the viewer page. */
+inline std::string handoffModuleLines(const std::string &text, const std::string &app, const std::string &monitor,
+                                      const Settings &viewer, const std::string &aside, bool contrastSupported) {
+  const auto all = neuralown::sections(text);
+  neuralown::Lines look;
+  std::string out = "enabled = 1\nhistory = flow\n";
+  for (const std::string &name : {std::string("default"), "default@" + monitor, app, app + "@" + monitor})
+    for (const auto &sec : all)
+      if (sec.name == name)
+        for (const auto &[k, v] : sec.lines)
+          if (k != "enabled" && k != "placement" && k != "history" && !moduleIntervalKey(k) && k != kReuseEditsKey && k != kContrastKey &&
+              k.rfind("offload", 0) != 0 && k.rfind("motion_", 0) != 0) {
+            look.push_back({k, v});
+            out += k + " = " + v + "\n";
+          }
+  out += moduleIntervalLine(viewer.reuseEdits);
+  out += moduleContrastLine(look, contrastSupported && viewer.contrast);
   if (!aside.empty()) out += "aside = " + aside + "\n";
   return out;
 }
@@ -251,7 +306,8 @@ inline neuralown::Lines look(const Settings &s) {
           {"history", kHistory[std::max(1, std::min(2, s.history))]},   /* (3.2) always on: with the flow, or in place too */
           {"far_mask", neuralown::twoDecimals(s.farMask)},
           {"model", s.model},
-          {"model_interval", "1"},   /* (3.2) the network on every frame: no longer offered */
+          {"model_interval", "1"},   /* The legacy key stays at the default on disk. */
+          {kReuseEditsKey, s.reuseEdits ? "1" : "0"},
           {"passes", std::to_string(std::max(1, std::min(3, s.passes)))}};
   /* (3.1) the later passes, each in the module's order (neuralown::laterLines): a name the module does not know leaves the
      pass's look as the first's */
@@ -277,8 +333,10 @@ inline void wear(Settings &s, const neuralown::Lines &profile, bool lookOnly = f
   worn.enabled = s.enabled, worn.own = s.own;
   worn.compareModel = s.compareModel, worn.compareSwap = s.compareSwap;   /* (2.7.11) the page's */
   take(worn, profile);
+  worn.contrast = s.contrast;   /* The page keeps this preference when changing looks. */
   if (lookOnly) {
-    worn.modelResolution = s.modelResolution, worn.history = s.history, worn.farMask = s.farMask, worn.model = s.model, worn.modelInterval = s.modelInterval;
+    worn.modelResolution = s.modelResolution, worn.history = s.history, worn.farMask = s.farMask, worn.model = s.model;
+    worn.reuseEdits = s.reuseEdits;
     worn.passes = s.passes;   /* (2.7.7) the passes are cost too */
     for (int k = 0; k < 3; k++) {
       worn.passScale[k] = s.passScale[k], worn.passIntensity[k] = s.passIntensity[k], worn.passPreset[k] = s.passPreset[k];
@@ -286,6 +344,16 @@ inline void wear(Settings &s, const neuralown::Lines &profile, bool lookOnly = f
     }
   }
   s = worn;
+}
+inline std::string renderSections(const std::vector<neuralown::Section> &all) {
+  std::string out = "# SpatialHub · plugin «neural»: own neural rendering (Efectos › Renderizado neuronal).\n"
+                    "# [default] and [appid]: inside a game, read by the layer once a second. [desktop], [video], [viewer] and\n"
+                    "# [viewer:appid]: in the viewer, on the finished frame, read by the viewer once a second.\n";
+  for (const neuralown::Section &sec : all) {
+    out += "\n[" + sec.name + "]\n";
+    for (const auto &[k, v] : sec.lines) out += k + " = " + v + "\n";
+  }
+  return out;
 }
 /* the file with `s` as that section. The other sections stay as they are (the games' in-game ones among them), and so do the
    lines of this one that this program does not know */
@@ -308,8 +376,9 @@ inline std::string withSection(const std::string &text, const std::string &secti
   };
   put("enabled", s.enabled ? "1" : "0");
   /* (3.1) a later pass's lines after its preset: the ones that change what the preset set go, and come again after it */
-  mine->lines.erase(std::remove_if(mine->lines.begin(), mine->lines.end(), [](const auto &kv) { return neuralown::laterExtraKey(kv.first); }),
-                    mine->lines.end());
+  mine->lines.erase(std::remove_if(mine->lines.begin(), mine->lines.end(), [](const auto &kv) {
+    return kv.first == kReuseEditsKey || kv.first == "model_interval" || neuralown::laterExtraKey(kv.first);
+  }), mine->lines.end());
   for (const auto &[k, v] : look(s)) put(k, v);   /* `preset` before `intensity`: a preset sets it, and the line after may change it */
   {
     /* (2.7.11) the line's other side, only where it was ever chosen. (3.0.32) The look 2.7.11 could put there (`compare_look`, `vs.`
@@ -321,14 +390,7 @@ inline std::string withSection(const std::string &text, const std::string &secti
     if (!s.compareModel.empty() || had[0]) put("compare_model", s.compareModel);
     if (s.compareSwap || had[1]) put("compare_swap", s.compareSwap ? "1" : "0");
   }
-  std::string out = "# SpatialHub · plugin «neural»: own neural rendering (Efectos › Renderizado neuronal).\n"
-                    "# [default] and [appid]: inside a game, read by the layer once a second. [desktop], [video], [viewer] and\n"
-                    "# [viewer:appid]: in the viewer, on the finished frame, read by the viewer once a second.\n";
-  for (const neuralown::Section &sec : all) {
-    out += "\n[" + sec.name + "]\n";
-    for (const auto &[k, v] : sec.lines) out += k + " = " + v + "\n";
-  }
-  return out;
+  return renderSections(all);
 }
 inline Settings read(const std::string &section) {
   std::string t;
@@ -340,6 +402,27 @@ inline bool write(const std::string &section, const Settings &s, std::string *er
   std::string before;
   neuralown::readFile(neuralown::configPath(), &before);
   return neuralown::writeWhole(withSection(before, section, s), err);
+}
+
+/* Editing a single preference leaves the look and its inheritance intact. */
+inline bool togglePreference(const std::string &section, const char *key, std::string *err = nullptr) {
+  if (!viewerSection(section)) return false;
+  std::string text;
+  neuralown::readFile(neuralown::configPath(), &text);
+  bool enabled = false;
+  for (const auto &[k, v] : linesOf(text, section))
+    if (k == key) enabled = v == "1";
+  const char *value = enabled ? "0" : "1";
+  std::vector<neuralown::Section> all = neuralown::sections(text);
+  auto mine = std::find_if(all.begin(), all.end(), [&](const auto &entry) { return entry.name == section; });
+  if (mine == all.end()) {
+    all.push_back({section, {{key, value}}});
+  } else {
+    auto &lines = mine->lines;
+    lines.erase(std::remove_if(lines.begin(), lines.end(), [&](const auto &kv) { return kv.first == key; }), lines.end());
+    lines.push_back({key, value});
+  }
+  return neuralown::writeWhole(renderSections(all), err);
 }
 
 /* ---- the module ---- */
@@ -372,34 +455,33 @@ inline std::string installedModule() {
   }
   return {};
 }
-/* (2.7.7) whether the installed module runs several passes (plugin 0.3.1 and later): its manifest's version, next to it.
+/* Read the manifest beside the selected module so another installation cannot advertise its features. */
+inline std::string installedModuleVersion() {
+  const std::string module = installedModule();
+  const size_t slash = module.rfind('/');
+  if (slash == std::string::npos) return {};
+  std::string manifest;
+  if (!neuralown::readFile(module.substr(0, slash) + "/plugin.conf", &manifest) || moduleOf(manifest) != module.substr(slash + 1)) return {};
+  for (const neuralown::Section &sec : neuralown::sections(manifest))
+    if (sec.name == "default")
+      for (const auto &[k, v] : sec.lines)
+        if (k == "version") return v;
+  return {};
+}
+
+/* (2.7.7) whether the installed module runs several passes (plugin 0.3.1 and later).
    SPATIALHUB_NEURAL_VIEWER_PASSES=0|1 says it outright (the tests) */
 inline bool modulePasses() {
   if (const char *e = std::getenv("SPATIALHUB_NEURAL_VIEWER_PASSES"); e && e[0]) return e[0] == '1';
-  const std::string module = installedModule();
-  const size_t slash = module.rfind('/');
-  if (slash == std::string::npos) return false;
-  std::string manifest;
-  if (!neuralown::readFile(module.substr(0, slash) + "/plugin.conf", &manifest)) return false;
-  for (const neuralown::Section &sec : neuralown::sections(manifest))
-    for (const auto &[k, v] : sec.lines)
-      if (k == "version") return versionAtLeast(v, 0, 3, 1);
-  return false;
+  return versionAtLeast(installedModuleVersion(), 0, 3, 1);
 }
 /* (2.7.23) whether the installed plugin says where each pass runs while the area is on (`passN_coverage`, plugin 0.4.7).
    SPATIALHUB_NEURAL_PASS_AREAS=0|1 says it outright (the tests) */
 inline bool modulePassAreas() {
   if (const char *e = std::getenv("SPATIALHUB_NEURAL_PASS_AREAS"); e && e[0]) return e[0] == '1';
-  const std::string module = installedModule();
-  const size_t slash = module.rfind('/');
-  if (slash == std::string::npos) return false;
-  std::string manifest;
-  if (!neuralown::readFile(module.substr(0, slash) + "/plugin.conf", &manifest)) return false;
-  for (const neuralown::Section &sec : neuralown::sections(manifest))
-    for (const auto &[k, v] : sec.lines)
-      if (k == "version") return versionAtLeast(v, 0, 4, 7);
-  return false;
+  return versionAtLeast(installedModuleVersion(), 0, 4, 7);
 }
+inline bool supportsContrast(const std::string &version) { return versionAtLeast(version, 0, 5, 21); }
 
 /* ---- what a running viewer's module says of itself: <state>/neural-viewer-status-<pid> ---- */
 /* Gamescope can deliver the game through a window after its plugin hands the neural pass to the viewer. */

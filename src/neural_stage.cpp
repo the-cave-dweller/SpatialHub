@@ -220,25 +220,18 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
     std::fflush(stdout);
   }
   configured_ = true, aside_ = aside, gameKey_ = gameKey, settingsSerial_++;
+  const bool contrastSupported = plugin_->version && neuralviewer::supportsContrast(plugin_->version);
   for (int c = 0; c < 3; c++) {
     const std::string section = neuralviewer::sectionOf(c, c == neuralviewer::Game ? gameKey : std::string(), c == neuralviewer::Desktop ? std::string() : screen_);
     const neuralviewer::Settings s = neuralviewer::parse(configText_, section);
     enabled_[c] = s.enabled, history_[c] = s.history != 0;
     if (c == neuralviewer::Game && handed_ && !s.enabled) {
-      /* the game's look, as its plugin reads it ([default], [default@KEY], [<appid>], [<appid>@KEY]), without what is the game's
-         hold's alone; and on, with the history along the viewer's flow */
-      std::string lines = "enabled = 1\nhistory = flow\n";
-      for (const std::string &name : {std::string("default"), "default@" + monitorKey_, gameKey, gameKey + "@" + monitorKey_})
-        for (const neuralown::Section &sec : neuralown::sections(configText_))
-          if (sec.name == name)
-            for (const auto &[k, v] : sec.lines)
-              if (k != "enabled" && k != "placement" && k != "history" && k.rfind("offload", 0) != 0 && k.rfind("motion_", 0) != 0) lines += k + " = " + v + "\n";
-      if (!aside.empty()) lines += "aside = " + aside + "\n";
+      const std::string lines = neuralviewer::handoffModuleLines(configText_, gameKey, monitorKey_, s, aside, contrastSupported);
       enabled_[c] = true, history_[c] = true;
       plugin_->configure(self_, (uint32_t)c, lines.c_str());
       continue;
     }
-    plugin_->configure(self_, (uint32_t)c, neuralviewer::moduleLines(configText_, section, aside).c_str());
+    plugin_->configure(self_, (uint32_t)c, neuralviewer::moduleLines(configText_, section, aside, contrastSupported).c_str());
   }
 }
 
