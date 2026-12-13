@@ -11,7 +11,7 @@ namespace padlauncher {
 
 /* (3.0.42) Overview, Screenshot and PlayPause fill the slots the desktop and a 2D video left empty (KDE's own global shortcuts) */
 enum class Action { None, Hub, Pill, Effects, Desktop, Debug, Steam, Exclude3D, VideoFormat, FrameGen, Fps, WindowPlacement, Overview, Screenshot,
-                    PlayPause };
+                    PlayPause, RecenterFace };
 
 enum class SteamExit { Wait, Leave, Toggle };
 
@@ -33,7 +33,7 @@ inline constexpr Entry entries[] = {{Action::Hub, 0, -1}, {Action::Pill, diagona
     {Action::Exclude3D, -diagonal, -diagonal}, {Action::Fps, -diagonal, -diagonal}, {Action::FrameGen, diagonal, diagonal},
     {Action::Desktop, 0, 1}, {Action::Debug, -diagonal, diagonal}, {Action::Steam, -1, 0}, {Action::VideoFormat, -1, 0},
     {Action::WindowPlacement, -1, 0}, {Action::Overview, diagonal, -diagonal}, {Action::Screenshot, diagonal, diagonal},
-    {Action::PlayPause, -1, 0}};
+    {Action::PlayPause, -1, 0}, {Action::RecenterFace, -1, 0}};
 
 // How near the stick is to a button, from 0 to 1: full when it points straight at it and pushed out, nothing from the next
 // button's direction (45 degrees away) or with the stick at rest.
@@ -134,6 +134,7 @@ struct State {
   Action selected = Action::None;
   bool exclusionAvailable = false, excluded = false, videoFormatAvailable = false;
   bool frameGenAvailable = false, fpsOn = false, placementAvailable = false;
+  bool game = false, recenterDot = false, recenterDone = false;
   bool kdeShortcuts = false;   /* (3.0.42) KDE's global shortcuts can be run (kde_shortcuts.h) */
   // The stick that aims (the left one) as read, for the dot that follows it and the glow of the buttons it nears.
   float stickX = 0.0f, stickY = 0.0f;
@@ -153,8 +154,18 @@ struct State {
     if (a == Action::Fps) return media;
     if (a == Action::WindowPlacement) return !media && !steam && placementAvailable;
     if (a == Action::Overview || a == Action::Screenshot) return !media && kdeShortcuts;
-    if (a == Action::PlayPause) return media && kdeShortcuts && !steam && !videoFormatAvailable;
+    if (a == Action::RecenterFace) return game;
+    if (a == Action::PlayPause) return !game && media && kdeShortcuts && !steam && !videoFormatAvailable;
     return a == Action::Steam ? steam : a == Action::Pill ? media : true;
+  }
+
+  Entry positionOf(Entry entry) const {
+    // Steam and recenter share the left sector when both shortcuts are available.
+    if (game && steam && (entry.action == Action::Steam || entry.action == Action::RecenterFace)) {
+      entry.x = -0.965926f;
+      entry.y = entry.action == Action::Steam ? -0.258819f : 0.258819f;
+    }
+    return entry;
   }
 
   Action aim(float x, float y) const {
@@ -162,7 +173,8 @@ struct State {
     if (length < 0.34f) return selected;
     Action best = Action::None;
     float nearest = 0.88f;
-    for (const auto &entry : entries) {
+    for (const auto &base : entries) {
+      const auto entry = positionOf(base);
       if (!shows(entry.action)) continue;
       const float score = (entry.x * x + entry.y * y) / length;
       if (score <= nearest) continue;

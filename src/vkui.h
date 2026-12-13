@@ -308,6 +308,8 @@ public:
     /* (2.7.0) the effects preview's line divides the neural rendering inside the game too (preferencias.cpp, neuralPreviewLine):
        its signs say «sin modelo ni efectos» and «con modelo y efectos» */
     bool vistaNeural = false;
+    bool neuralPassEditor = false;
+    bool windowLayout() const { return marcoVentana && !neuralPassEditor; }
     /* (2.7.5) the preview is the desktop's, on the Full 3D viewer: its signs say what the neural pass does there */
     bool desktopPreview = false;
     /* (v1.18) in ShaderHub, Efectos' «Vista de profundidad» checkbox: the panel in its column (with `vistaEfectos`) and, on
@@ -1189,11 +1191,11 @@ public:
   /* (v1.18) the full-screen panel with its veil: what is behind is seen through, darkened. Only there is it worth asking
      the compositor to blur it (the card at the edge, the preview's column and the desktop window are almost opaque: the
      blur would not be seen and would cost the same) */
-  bool fondoVelado() const { return st_.panel && st_.marco && !st_.marcoVentana && !enColumna(); }
+  bool fondoVelado() const { return st_.panel && st_.marco && !st_.windowLayout() && !enColumna(); }
   /* the panel in a column on the left, with something to see on the rest of the screen: a preview, the debug view or the HDR test */
-  bool enColumna() const { return st_.depuracion || st_.vistaEfectos || st_.hdrTest || st_.vistaFondos; }
+  bool enColumna() const { return st_.neuralPassEditor || st_.depuracion || st_.vistaEfectos || st_.hdrTest || st_.vistaFondos; }
   /* (2.2) a tab that lives in that column (Efectos, Fondos): at its top, the way back to the hub and its name */
-  bool paginaEnColumna() const { return st_.marco && !st_.marcoVentana && ((st_.pestana == 5 && st_.vistaEfectos) || (st_.pestana == 6 && st_.vistaFondos)); }
+  bool paginaEnColumna() const { return st_.marco && !st_.windowLayout() && ((st_.pestana == 5 && (st_.vistaEfectos || st_.neuralPassEditor)) || (st_.pestana == 6 && st_.vistaFondos)); }
   /* (2.2) Efectos and Fondos: pages that are opened by a button, not tabs of the bar */
   static bool isPage(int tab) { return tab == 5 || tab == 6; }
   /* (3.1.2) the edge the page in sight docks to (pinnedtabs::Side as an int): the tab row's when its chip opened it, the left otherwise */

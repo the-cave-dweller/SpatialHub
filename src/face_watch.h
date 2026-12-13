@@ -12,15 +12,12 @@
 namespace facewatch {
 
 #ifndef HAVE_OPENCV
-inline bool wanted() { return false; }
-inline bool due(double) { return false; }
+inline bool due(double, bool, bool, const std::string &) { return false; }
 inline void offer(const uint8_t *, int, int, double, int, const std::string &, double) {}
 inline void setModel(const std::string &) {}
 #else
-/* whether a page asks for faces now (the plugin's settings, looked at every two seconds) */
-bool wanted();
 /* time for another look: wanted, the last one done, and a tenth of a second since it was asked for */
-bool due(double now);
+bool due(double now, bool viewerWantsFaces, bool game, const std::string &app);
 /* a small copy of the frame (RGBA, `w` x `h`, the whole frame squashed to it), the frame's own width over height, what it
    shows (0 desktop · 1 video · 2 game) and the game's id. Copied; looked at in the thread */
 void offer(const uint8_t *rgba, int w, int h, double aspect, int content, const std::string &app, double now);

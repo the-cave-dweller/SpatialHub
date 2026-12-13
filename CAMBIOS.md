@@ -3,6 +3,14 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+
+## 3.2.88
+
+- El primer pase del visor usa profundidad y caras en pantallas convencionales. Las ultrawide mantienen el seguimiento de cabeza. Las caras se protegen automáticamente y los perfiles de movimiento pasan a profundidad.
+- El panel distingue el tamaño del área del porcentaje de píxeles ahorrados en el primer pase.
+- Los tres pases del modelo se editan en una columna compacta a la derecha. La columna se aparta al acercar la línea de comparación.
+- La rueda del mando permite recentrar la cara en una partida mirando un punto en el centro de la misma capa.
+
 ## Versión 3.2.86 · Profundidad del juego con dos tarjetas
 
 - Cuando el juego y el visor trabajan en tarjetas distintas, Smoke conserva la profundidad del juego aunque hubiera guardado una reducción por rendimiento en una sesión anterior. Se respetan el límite de copias elegido y la protección ante pérdida del dispositivo.

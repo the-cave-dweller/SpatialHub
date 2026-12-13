@@ -42,14 +42,14 @@ namespace neuralfovea {
 inline const char *sizeWord(int s) { return s == 0 ? "small" : s == 2 ? "large" : "medium"; }
 
 struct Settings {
-  bool on = false;
+  bool on = true;
   int follow = Depth;       /* Used only with foveation on. Explicit choices in older profiles still win. */
   int size = 1;             /* 0 small · 1 medium · 2 large */
   float contour = 0.5f;     /* the ring's quality: the network's density there, 0.25..0.9 */
   bool overlay = false;     /* the zones drawn over the picture, to tune them */
   bool webcam = false;      /* on a screen without the 3D monitor's camera: a webcam may be opened to follow the head */
   std::string webcamName;   /* (3.0.22) which one, by what its driver calls it; empty: the first one found */
-  bool faces = true;        /* (3.1.2) on unless chosen otherwise. «Caras con detalle»: a full-detail box on every face SpatialHub's viewer sees (plugin 0.4.1) */
+  static constexpr bool faces = true;        /* (3.1.2) on unless chosen otherwise. «Caras con detalle»: a full-detail box on every face SpatialHub's viewer sees (plugin 0.4.1) */
   float scale = 1.0f;       /* the area's size, times the recommended one: 0.5..2 */
   float panelCm[2] = {0, 0};
   /* (2.7.23, plugin 0.4.7) where each of the model's passes runs while the area is on: on the area (true) or on the whole
@@ -85,7 +85,6 @@ inline void takeOwn(Settings &s, const neuralown::Lines &lines) {
     else if (k == "overlay") s.overlay = yes;
     else if (k == "webcam") s.webcam = yes;
     else if (k == "webcam_name") s.webcamName = v;
-    else if (k == "faces") s.faces = yes;
     else if (k == "scale") s.scale = std::max(0.5f, std::min(2.0f, n));
     else if (k == "panel_cm") std::sscanf(v.c_str(), "%f %f", &s.panelCm[0], &s.panelCm[1]);
     else if (k.size() == 14 && k.compare(0, 4, "pass") == 0 && k[4] >= '1' && k[4] <= '3' && k.compare(5, 9, "_coverage") == 0) s.passArea[k[4] - '1'] = v != "whole";
@@ -109,8 +108,8 @@ inline Settings read(const std::string &monitor, double aspect = 0.0) {
 /* what the area follows: the user's choice, or the head where a camera can follow it, else the motion. The head without a
    camera is the motion (the plugin does the same when the head is lost) */
 inline int followOf(const Settings &s, bool camera) {
-  const int f = s.follow < 0 ? (camera ? Head : Motion) : s.follow;
-  return f == Head && !camera ? Motion : f;
+  const int f = s.follow < 0 ? (camera ? Head : Depth) : s.follow;
+  return f == Head && !camera ? Depth : f;
 }
 
 /* ---- what it saves: the plugin's formula (its src/fovea.h), for the panel's numbers ---- */
@@ -140,11 +139,12 @@ inline double share(int size, double scale, double contour, const double panelCm
     const double lo = std::max(0.0, 0.5 - b), hi = std::min(1.0, 0.5 + b);
     span[axis] = integral(hi - 0.5, a, t, contour) + integral(0.5 - lo, a, t, contour);
   }
-  /* (plugin 0.4.1) «Caras con detalle» adds a column beside the grid: a fifth of the picture's height wide, and a twelfth
-     of that again for its gutter (the plugin's faceLayout) */
-  const double aspect = panelCm[0] / std::max(1.0, panelCm[1]);
-  double out = (span[0] + (faces ? 0.2 * 13.0 / 12.0 / std::max(1.0, aspect) : 0.0)) * span[1];
-  return out >= 0.95 ? 1.0 : out;   /* the plugin stands down under 5 % */
+  if (span[0] * span[1] >= 0.95) return 1.0;
+  // Match the face column of the first pass: at most one third of the grid height.
+  const double aspect = panelCm[0] / panelCm[1];
+  const double tile = std::min(0.2 * std::min(1.0, aspect), span[1] / 3.0);
+  const double column = faces ? tile * (13.0 / 12.0) / aspect : 0.0;
+  return (span[0] + column) * span[1];
 }
 /* the saving in percent, for the panel */
 inline int savingPercent(int size, double scale, double contour, const double panelCm[2], bool faces = false) {
@@ -275,7 +275,6 @@ inline void take(Settings &s, const neuralown::Lines &lines) {
     else if (k == "foveated_scale") s.scale = std::max(0.5f, std::min(2.0f, n));
     else if (k == "foveated_contour") s.contour = std::max(0.25f, std::min(0.9f, n));
     else if (k == "foveated_overlay") s.overlay = v == "1";
-    else if (k == "foveated_faces") s.faces = v == "1";
     else if (k.size() == 14 && k.compare(0, 4, "pass") == 0 && k[4] >= '1' && k[4] <= '3' && k.compare(5, 9, "_coverage") == 0) s.passArea[k[4] - '1'] = v != "whole";
   }
 }
@@ -301,15 +300,18 @@ inline std::string onMonitor(const std::string &section, const std::string &moni
 /* what a page shows: this monitor's settings, then a game's own lines on it; a viewer's page starts from nothing of the games' */
 inline Settings readScope(const std::string &scope, const std::string &monitor, double aspect = 0.0) {
   Settings s = read(monitor, aspect);
-  if (scope.empty()) return s;
   std::string text;
   neuralown::readFile(neuralown::configPath(), &text);
+  if (scope.rfind("sec:", 0) != 0) {
+    take(s, sectionLines(text, "default"));
+    if (!monitor.empty()) take(s, sectionLines(text, onMonitor("default", monitor)));
+  }
   if (scope.rfind("app:", 0) == 0) {
     take(s, sectionLines(text, scope.substr(4)));   /* a game's lines of before (migrate moves them) */
     take(s, sectionLines(text, onMonitor(scope.substr(4), monitor)));
   } else if (scope.rfind("sec:", 0) == 0) {
     Settings page = initialFor(aspect);
-    page.webcam = s.webcam, page.webcamName = s.webcamName, page.scale = s.scale, page.panelCm[0] = s.panelCm[0], page.panelCm[1] = s.panelCm[1];
+    page.webcam = s.webcam, page.webcamName = s.webcamName, page.panelCm[0] = s.panelCm[0], page.panelCm[1] = s.panelCm[1];
     take(page, neuralviewer::linesOf(text, scope.substr(4)));
     return page;
   }
@@ -424,27 +426,6 @@ inline bool overlayEverywhere(bool on, std::string *err = nullptr) {
     if (fov) putLine(sec, "foveated_overlay", on ? "1" : "0"), any = true;
   }
   return !any || neuralown::writeWhole(renderPlugin(all), err);
-}
-
-/* whether any page asks for faces: the viewer looks for them only then */
-inline bool wantsFaces() {
-  std::string text;
-  neuralown::readFile(neuralown::configPath(), &text);
-  for (const neuralown::Section &sec : neuralown::sections(text)) {
-    if (neuralviewer::viewerSection(sec.name)) {
-      Settings page;
-      take(page, neuralviewer::linesOf(text, sec.name));
-      if (page.on && page.faces) return true;
-      continue;
-    }
-    bool on = false, faces = false;
-    for (const auto &[k, v] : sec.lines) {
-      if (k == "foveated") on = v == "1";
-      else if (k == "foveated_faces") faces = v == "1";
-    }
-    if (on && faces) return true;
-  }
-  return false;
 }
 
 }  // namespace neuralfovea

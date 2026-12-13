@@ -228,15 +228,26 @@ inline bool usesDepthFoveation(const neuralown::Lines &lines) {
     if (k == "foveated") foveated = !(v == "0" || v == "no" || v == "off" || v.empty());
     else if (k == "foveated_follow") follow = neuralfovea::parseFollow(v);
     else if (k == "foveated_near" && v == "1") follow = neuralfovea::Depth;
-    else if (k == "foveated_near" && v == "0" && follow == neuralfovea::Depth) follow = neuralfovea::Motion;
   }
   return foveated && follow == neuralfovea::Depth;
+}
+
+// Whole-frame passes already render every face at their configured resolution.
+inline bool needsFaceDetection(const neuralown::Lines &lines) {
+  bool on = false, area[3] = {true, true, true};
+  int passes = 1;
+  for (const auto &[k, v] : lines) {
+    if (k == "foveated") on = !(v == "0" || v == "no" || v == "off" || v.empty());
+    else if (k == "passes") passes = std::clamp(std::atoi(v.c_str()), 1, 3);
+    else if (k == "pass1_coverage" || k == "pass2_coverage" || k == "pass3_coverage") area[k[4] - '1'] = v != "whole";
+  }
+  return on && (area[0] || (usesDepthFoveation(lines) && std::any_of(area, area + passes, [](bool useArea) { return useArea; })));
 }
 
 /* The viewer owns the cache and contrast preferences. */
 inline std::string moduleLines(const std::string &text, const std::string &section, const std::string &aside = std::string(),
                                bool contrastSupported = false, bool *depthFoveation = nullptr, int wideFollow = -1) {
-  auto lines = neuralfovea::wideDefaults(wideFollow);
+  auto lines = neuralfovea::screenDefaults(wideFollow);
   const auto saved = linesOf(text, section);
   lines.insert(lines.end(), saved.begin(), saved.end());
   std::string out;
@@ -246,6 +257,7 @@ inline std::string moduleLines(const std::string &text, const std::string &secti
     else if (k == kContrastKey) contrast = v == "1";
     else if (!moduleIntervalKey(k) && k != "aside" && !neuralcompare::oldLookKey(k)) out += k + " = " + v + "\n";
   }
+  out += "foveated_faces = 1\n";
   out += moduleIntervalLine(reuseEdits);
   const bool needsDepth = usesDepthFoveation(lines);
   if (depthFoveation) *depthFoveation = needsDepth;
@@ -258,18 +270,26 @@ inline std::string moduleLines(const std::string &text, const std::string &secti
 inline std::string handoffModuleLines(const std::string &text, const std::string &app, const std::string &monitor,
                                       const Settings &viewer, const std::string &aside, bool contrastSupported, bool *depthFoveation = nullptr, int wideFollow = -1) {
   const auto all = neuralown::sections(text);
-  auto look = neuralfovea::wideDefaults(wideFollow);
+  auto look = neuralfovea::screenDefaults(wideFollow);
   std::string out = "enabled = 1\nhistory = flow\n";
   for (const auto &[k,v] : look) out += k + " = " + v + "\n";
+  int follow = -1;
   for (const std::string &name : {std::string("default"), "default@" + monitor, app, app + "@" + monitor})
     for (const auto &sec : all)
-      if (sec.name == name)
+      if (sec.name == name) {
+        follow = neuralfovea::sectionFollow(sec.lines, follow);
         for (const auto &[k, v] : sec.lines)
-          if (k != "enabled" && k != "placement" && k != "history" && !moduleIntervalKey(k) && k != kReuseEditsKey && k != kContrastKey &&
+          if (k != "foveated_follow" && k != "foveated_near" && k != "enabled" && k != "placement" && k != "history" && !moduleIntervalKey(k) && k != kReuseEditsKey && k != kContrastKey &&
               k.rfind("offload", 0) != 0 && k.rfind("motion_", 0) != 0) {
             look.push_back({k, v});
             out += k + " = " + v + "\n";
           }
+      }
+  if (follow >= 0) {
+    look.push_back({"foveated_follow", neuralfovea::followWord(follow)});
+    out += "foveated_follow = " + std::string(neuralfovea::followWord(follow)) + "\n";
+  }
+  out += "foveated_faces = 1\n";
   out += moduleIntervalLine(viewer.reuseEdits);
   const bool needsDepth = usesDepthFoveation(look);
   if (depthFoveation) *depthFoveation = needsDepth;
@@ -603,8 +623,8 @@ struct Status {
   double passEachMs[3] = {0.0, 0.0, 0.0};
   /* (2.7.9) plugin 0.4.0's foveation: on, off, standing-down or waiting; the part of the uniform pass's pixels it runs on; where
      its area is (0..1) and what steers it (head direction or position, motion, middle) */
-  std::string foveated = "off", foveatedHead;
-  double foveatedShare = 1.0, foveatedCenter[2] = {0.5, 0.5};
+  std::string foveated = "off", foveatedFollow, foveatedHead;
+  double foveatedShare = -1.0, foveatedCenter[2] = {0.5, 0.5};
   /* (2.7.9) plugin 0.4.1: the zones now, centre and half size in parts of the picture (the full area, where the fade ends),
      the point the area follows, and each face's box with how much it shows; `zones` false when the module did not say them */
   bool zones = false;
@@ -645,6 +665,7 @@ inline Status parseStatus(const std::string &text) {
       else if (k == "passes") s.passes = std::max(0, std::min(3, std::atoi(v.c_str())));
       else if (k == "pass_each_ms") std::sscanf(v.c_str(), "%lf,%lf,%lf", &s.passEachMs[0], &s.passEachMs[1], &s.passEachMs[2]);
       else if (k == "foveated") s.foveated = v;
+      else if (k == "foveated_follow") s.foveatedFollow = v;
       else if (k == "foveated_share") s.foveatedShare = std::atof(v.c_str());
       else if (k == "foveated_head") s.foveatedHead = v;
       else if (k == "foveated_center") std::sscanf(v.c_str(), "%lf %lf", &s.foveatedCenter[0], &s.foveatedCenter[1]);

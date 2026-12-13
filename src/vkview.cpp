@@ -5166,7 +5166,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     const std::string key = is3d || g_pantallaVisor.empty() ? std::string() : pantallas::keyOf(g_pantallaVisor, displays);
     int wideFollow = -1;
     if (neuralfovea::ultrawide(aspect))
-      wideFollow = is3d || neuralfovea::read(offloadKey, aspect).webcam ? neuralfovea::Head : neuralfovea::Motion;
+      wideFollow = is3d || neuralfovea::read(offloadKey, aspect).webcam ? neuralfovea::Head : neuralfovea::Depth;
     neuralStage.setScreen(key, wideFollow);
     neuralStage.setOutput(g_pantallaVisor, label.empty() ? g_pantallaVisor : label, offloadKey, outputPci);
     g_neuralScreenKey = key;
@@ -10654,7 +10654,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         } else if (!wv.chicoPendiente()) {
           facesAsked = false;
         }
-      } else if (wv.hasSource() && facewatch::due(now)) {
+      } else if (wv.hasSource() && facewatch::due(now, neuralStage.wantsFaces(faceContent), faceContent == neuralviewer::Game, ui.appJuego)) {
         std::string ferr;
         if ((wv.converterReady() || wv.prepareConverter(518, &ferr)) && wv.pedirChico(&ferr)) facesAsked = true;
       }
@@ -10773,7 +10773,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         std::string cerr;
         const bool leido = chico.size() == (size_t)wv.converterSize() * (size_t)wv.converterSize() * 4u;
         if (leido) {
-          if (facewatch::due(now))   /* (2.7.9) the depth's copy, for the faces too */
+          if (facewatch::due(now, neuralStage.wantsFaces(faceContent), faceContent == neuralviewer::Game, ui.appJuego))   /* (2.7.9) the depth's copy, for the faces too */
             facewatch::offer(chico.data(), wv.converterSize(), wv.converterSize(), faceAspect, faceContent, faceContent == 2 ? ui.appJuego : std::string(), now);
           if (watchFormat && videoFormat.format == 0 && !wv.mediaFuente())
             checkVideoFormat(chico, wv.converterSize());

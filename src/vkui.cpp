@@ -4784,6 +4784,13 @@ void Hud::drawWheelPulse(float cx, float cy) {
 
 void Hud::drawPadLauncher(int vw, int vh) {
   using padlauncher::Action;
+  if (st_.padLauncher.recenterDot) {
+    askPanel_ = {};  // Let input pass through even at the target.
+    const float x = vw * 0.5f, y = vh * 0.5f;
+    icono({x - 7, y - 7, 14, 14}, padLauncherDisc_, 0.10f, 0.10f, 0.10f, 0.9f);
+    icono({x - 4, y - 4, 8, 8}, padLauncherDisc_, st_.padLauncher.recenterDone ? 0.3f : 1.0f, 1.0f, st_.padLauncher.recenterDone ? 0.5f : 1.0f, 1.0f);
+    return;
+  }
   constexpr float margin = 22.0f;
   const float diameter = std::min(352.0f, (float)std::min(vw, vh) - 2.0f * margin);
   if (diameter < 100.0f) {
@@ -4842,7 +4849,8 @@ void Hud::drawPadLauncher(int vw, int vh) {
   }
   icono(disc, padLauncherDisc_, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.98f);
   std::string title;
-  for (const auto &entry : padlauncher::entries) {
+  for (const auto &base : padlauncher::entries) {
+    const auto entry = st_.padLauncher.positionOf(base);
     if (!st_.padLauncher.shows(entry.action)) continue;
     Rect icon = icoLogo_;
     const char *name = idioma::tr("Hub");
@@ -4858,6 +4866,7 @@ void Hud::drawPadLauncher(int vw, int vh) {
       case Action::WindowPlacement: icon = icoCapas_; name = idioma::tr("Ajustar ventana"); break;
       case Action::Overview: icon = settingsIcons_[7]; name = idioma::tr("Vista general de las ventanas"); break;
       case Action::Screenshot: icon = settingsIcons_[5]; name = idioma::tr("Captura de esta pantalla"); break;
+      case Action::RecenterFace: icon = icoEye_; name = idioma::tr("Recentrar cara"); break;
       case Action::PlayPause: icon = icoDerecha_; name = idioma::tr("Reproducir o pausar"); break;
       case Action::Exclude3D:
         icon = st_.padLauncher.excluded ? icoEye_ : icoEyeShut_;
@@ -5033,7 +5042,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     panelFijar_ = panelLogo_ = panelIdioma_ = panelModo_ = panelEsquina_ = fuera;
     /* the frame: the whole screen, or on the desktop a window of 1012 (the contents of 980 and its margins) with the bar,
        the tiles and the card inside, closer together (without vkDaedalus's row of notices) */
-    const bool ventana = st_.marcoVentana;
+    const bool ventana = st_.windowLayout();
     const float s = ventana ? 1.0f : std::max(0.5f, std::min(1.0f, std::min((float)vw / 1280.0f, (float)vh / 720.0f)));
     const float a = std::max(0.0f, std::min(1.0f, st_.aparicion));
     /* (v1.16) the middle part, of 1160 (before, 980): the two halves of the depth network fit with their letters (Rodolfo:
@@ -5117,7 +5126,7 @@ void Hud::dibujaPanel(int vw, int vh) {
        networks in the top half and the video ones in the bottom one) and the footer. The rest lets the video be seen, and
        the input region (panelCaja_) stays in the column: outside it the mouse goes to what is below */
     if (enColumna && !ventana) {
-      const float m = 16.0f * s, cw = std::min(500.0f * s, (float)vw * 0.42f);
+      const float m = 16.0f * s, cw = std::min((st_.neuralPassEditor ? 410.0f : 500.0f) * s, (float)vw * 0.42f);
       /* (2.2) Efectos and Fondos live in this column (Rodolfo: «a back buttonn for the general hub same as effects, actually restructure both to
          be like that, no more preview button, all in a left panel»): at its top, the way back to the tab whose button opened it («‹ Juegos»,
          «‹ 3D», «‹ Ajustes»; «‹ Hub» if not known), as the card's way back, and the page's name */
@@ -5139,7 +5148,7 @@ void Hud::dibujaPanel(int vw, int vh) {
                                      ? chippage::Box{0.0f, pillDown, (float)vw, (float)vh - pillDown} : screen;
       const float hubW = std::min(total * s, (float)vw - 2.0f * m), hubX = std::floor(((float)vw - hubW) * 0.5f), sheetMostW = 1180.0f * s;
       const chippage::Sheet rest = chippage::place(dock, room, m, cw, hubX, hubW, -1.0f, s, sheetMostW);
-      const float altoLleno = rest.most;
+      const float altoLleno = st_.neuralPassEditor ? std::min(rest.most, std::max(260.0f * s, vh * 0.78f)) : rest.most;
       /* with an open drop-down, whole: its list hangs inside the column (or takes it, if it goes by groups) and needs the
          room */
       const float altoJusto = altoColumna_ < 0.0f || st_.desplegado >= 0 ? altoLleno : std::min(altoLleno, cabeza + altoColumna_ + 10.0f + 44.0f);
@@ -5878,7 +5887,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       const Rect box{chipsRight - w[0] - w[1] - 4.0f * s, y, w[0] + w[1] + 4.0f * s, h};
       winModeBox_ = box;
       mask9(box, 1, 0.5f * h, hex(pal_.elevado, 0), hex(pal_.elevado, 1), hex(pal_.elevado, 2), 0.95f);
-      const int on = st_.marcoVentana ? 0 : 1;
+      const int on = st_.windowLayout() ? 0 : 1;
       float x = box.x + 2.0f * s;
       for (int k = 0; k < 2; k++) {
         const Rect r{x, y + 2.0f * s, w[k], h - 4.0f * s};
@@ -6368,7 +6377,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* (v1.79) with room for it, the sections go in two columns: one that ends before the next one starts, whole on one side. Not those with halves
      or covers of their own, nor one with a Steam line, nor the effects, which are dragged up and down. Once shared out they stay on their side
      until the tab changes: folding one must not move the others across */
-  const bool inTwo = marco && !st_.marcoVentana && !enColumna() && contentW_ >= panellayout::kTwoColumns &&
+  const bool inTwo = marco && !st_.windowLayout() && !enColumna() && contentW_ >= panellayout::kTwoColumns &&
                      (st_.pestana == 0 || (st_.pestana >= 2 && st_.pestana <= 4));
   if (!inTwo || splitTab_ != st_.pestana) split_.clear();
   splitTab_ = st_.pestana;
@@ -6522,7 +6531,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* (v1.18) a preview's column, to size: if its rows do not measure what was assumed when painting its box, what they
      measure is noted and `begin` redoes the panel */
   {
-    const bool enCol = marco && !st_.marcoVentana && enColumna();
+    const bool enCol = marco && !st_.windowLayout() && enColumna();
     if (enCol && std::fabs(contenidoAlto_ - altoColumna_) > 0.5f) altoColumna_ = contenidoAlto_, rehacerPanel_ = true;
     if (!enCol) altoColumna_ = -1.0f;
     columnaAntes_ = enCol;
@@ -8353,7 +8362,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   }
   /* (3.1) the window's edges, easier to find (Rodolfo: «que haya ícono al borde para la redimensión en todas las direcciones»): a grip
      of dots in the bottom right corner, and the edge or corner under the pointer lit in the accent while it would resize */
-  if (marco && st_.marcoVentana && panelCaja_.w > 0.0f) {
+  if (marco && st_.windowLayout() && panelCaja_.w > 0.0f) {
     const Rect &W = panelCaja_;
     const int e = panelwindow::edgesAt({W.x, W.y, W.w, W.h}, mx_, my_);
     const float lit = anima(clv(212), e != panelwindow::None ? 1.0f : 0.0f, 0.050f);
@@ -8668,11 +8677,13 @@ void Hud::padIntoSection(const std::string &key) {
 }
 
 int Hud::pageDock() const {
+  if (st_.neuralPassEditor) return (int)pinnedtabs::Side::Right;
   const bool fromChip = isPage(st_.pestana) && st_.chipPage == st_.pestana;
   return (int)chippage::dockSide(fromChip, st_.halves && st_.ultrawide && !enColumna(), st_.tabsSide);
 }
 
 std::string Hud::backLabel() const {
+  if (st_.neuralPassEditor) return idioma::tr("Pases del modelo");
   if (st_.effectsFromViewer && st_.pestana == 5 && st_.pageFrom < 0)
     return idioma::tr(st_.videoEffects ? "Vídeo" : "Juego");
   if (!st_.backTo.empty()) return st_.backTo;
@@ -8720,7 +8731,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   }
   if (st_.full3dHint && full3dHintBox_.inside(mx, my)) return HitFull3dHint;   /* (2.2) the Full 3D hint's card, over the panel */
   /* (3.1) the window's edges and corners resize it: a band inside its border (the canvas ends a few points past it) */
-  if (st_.marco && st_.marcoVentana && panelCaja_.w > 0.0f)
+  if (st_.marco && st_.windowLayout() && panelCaja_.w > 0.0f)
     if (const int e = panelwindow::edgesAt({panelCaja_.x, panelCaja_.y, panelCaja_.w, panelCaja_.h}, mx, my); e != panelwindow::None) {
       if (sub) *sub = e;
       return HitPanelResize;
@@ -8857,7 +8868,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   }
   if (const Hit s = stripHit(mx, my); s != HitNone) return s;
   if (!st_.marco && my < panelCaja_.y + 106.0f) return HitPanelTitulo;
-  if (st_.marco && st_.marcoVentana && my < panelCaja_.y + 56.0f) return HitPanelTitulo;   /* (v1.16) the window, by its bar */
+  if (st_.marco && st_.windowLayout() && my < panelCaja_.y + 56.0f) return HitPanelTitulo;   /* (v1.16) the window, by its bar */
   return rowsHit(mx, my, item, sub, frac);
 }
 
@@ -9849,7 +9860,7 @@ void Hud::drawPadPointer(float x, float y) {
   cursorAccent(accent);
   /* (3.1) over an edge of the panel's window that resizes: the same double arrow as the mouse's cursor there (panel_window.h arrowFor),
      white with the colour in its middle, as the controller's dot; A held on it pulls that edge */
-  if (const int arrow = st_.marco && st_.marcoVentana && panelCaja_.w > 0.0f
+  if (const int arrow = st_.marco && st_.windowLayout() && panelCaja_.w > 0.0f
                             ? panelwindow::arrowFor(panelwindow::edgesAt({panelCaja_.x, panelCaja_.y, panelCaja_.w, panelCaja_.h}, x, y))
                             : panelwindow::NoArrow;
       arrow != panelwindow::NoArrow) {
@@ -10174,7 +10185,7 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
   fuente_ = hayBarlow_ ? 1 : 0;
   const std::string back = game ? idioma::tr("Vista") : padGuideButton(pad::View);
   const bool folded = game ? st_.padGameGuide == pad::GameGuideView::Folded : st_.padGuideCollapsed;
-  const bool floating = st_.panel && (!st_.marco || st_.marcoVentana) && panelCaja_.w > 0.0f;
+  const bool floating = st_.panel && (!st_.marco || st_.windowLayout()) && panelCaja_.w > 0.0f;
   float right = floating ? panelCaja_.x + panelCaja_.w : (float)vw;
   if (!st_.panel && !game && !st_.padDeskHints) {
     if (menuFg_.w > 0.0f && menuFg_.x > 120.0f) right = menuFg_.x;

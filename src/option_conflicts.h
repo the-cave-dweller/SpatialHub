@@ -152,7 +152,7 @@ inline const std::vector<Rule> &rules() {
        OC_TR("La ida y vuelta no lleva otro modelo para comparar: en «Comparar con», elige «Original» o un aspecto"),
        OC_TR("Otro modelo no funciona con la ida y vuelta, que lleva uno solo: elige otra tarjeta")},
       {"roundtrip-faces", kExcludes, kRoundTrip, kFaces, kCount, false,
-       OC_TR("La ida y vuelta no lleva las caras con detalle: apágalas primero"),
+       OC_TR("Para usar la ida y vuelta, desactiva «Detalle donde miras» en este juego."),
        OC_TR("No funciona con la ida y vuelta, que no lleva las caras: elige otra tarjeta")},
       {"beam-mailbox", kExcludes, kBeamMultiRefresh, kWeftMailbox, kCount, true,
        OC_TR("Necesita apagar Mailbox en Weft: ShaderBeam presenta en FIFO"),

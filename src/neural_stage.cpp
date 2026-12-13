@@ -234,11 +234,12 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
       lines = neuralviewer::moduleLines(configText_, section, aside, contrastSupported, &needsDepth, wideFollow_);
     }
     const auto config = neuralown::sections(lines);
+    const auto &settings = config.front().lines;
+    areaFaces_[c] = neuralviewer::needsFaceDetection(settings);
     bool areaOn = false;
-    if (!config.empty())
-      for (const auto &[k, v] : config.front().lines)
-        if (k == "foveated") areaOn = v == "1";
-    headFoveation_[c] = areaOn && neuralfovea::sectionFollow(config.front().lines, neuralfovea::Depth) == neuralfovea::Head;
+    for (const auto &[key, value] : settings)
+      if (key == "foveated") areaOn = value == "1";
+    headFoveation_[c] = areaOn && neuralfovea::sectionFollow(settings, neuralfovea::Depth) == neuralfovea::Head;
     depthFoveation_[c] = needsDepth && plugin_->version && neuralviewer::versionAtLeast(plugin_->version, 0, 5, 19);
     plugin_->configure(self_, (uint32_t)c, lines.c_str());
   }

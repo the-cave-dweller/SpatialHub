@@ -64,8 +64,8 @@ struct Plugin {
   double cacheMs = 0.0, cacheDropped = 0.0;
   /* (2.7.9) plugin 0.4.0's foveation: on, off, standing-down or waiting; the part of the uniform pass's pixels it runs on; where
      its area is (0..1) and what steers it (head direction or position, motion, middle) */
-  std::string foveated = "off", foveatedHead;
-  double foveatedShare = 1.0, foveatedCenter[2] = {0.5, 0.5};
+  std::string foveated = "off", foveatedFollow, foveatedHead;
+  double foveatedShare = -1.0, foveatedCenter[2] = {0.5, 0.5};
   std::string raw;   /* (3.0) the whole file, for what is read of it elsewhere (neural_offload.h) */
 };
 inline Plugin parsePlugin(const std::string &text) {
@@ -99,6 +99,7 @@ inline Plugin parsePlugin(const std::string &text) {
       else if (k == "cache_ms") p.cacheMs = std::atof(v.c_str());
       else if (k == "cache_dropped") p.cacheDropped = std::atof(v.c_str());
       else if (k == "foveated") p.foveated = v;
+      else if (k == "foveated_follow") p.foveatedFollow = v;
       else if (k == "foveated_share") p.foveatedShare = std::atof(v.c_str());
       else if (k == "foveated_head") p.foveatedHead = v;
       else if (k == "foveated_center") std::sscanf(v.c_str(), "%lf %lf", &p.foveatedCenter[0], &p.foveatedCenter[1]);

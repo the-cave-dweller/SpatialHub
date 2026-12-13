@@ -3009,10 +3009,10 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     const double aspect = gameScreen && gameScreen->alto > 0 ? double(gameScreen->ancho) / gameScreen->alto : 0.0;
     const neuralfovea::Settings gameFovea = neuralfovea::readScope("app:" + appid, screenKey, aspect);
     const bool headCamera = onThe3D || gameFovea.webcam;
-    if (neuralfovea::ultrawide(aspect)) ::setenv("SPATIALHUB_WIDE_FOVEA", headCamera ? "head" : "motion", 1);
+    if (neuralfovea::ultrawide(aspect)) ::setenv("SPATIALHUB_WIDE_FOVEA", headCamera ? "head" : "depth", 1);
     else ::unsetenv("SPATIALHUB_WIDE_FOVEA");
     if ((d.on || d.both) && neuralfovea::wantsHead(appid, screenKey, aspect) && !headCamera)
-      std::fprintf(stderr, "[spatialhub] Game %s: «Detalle donde miras» follows the motion: no 3D monitor and no webcam allowed, so no headstream\n",
+      std::fprintf(stderr, "[spatialhub] Game %s: «Detalle donde miras» uses depth: no 3D monitor and no webcam allowed, so no headstream\n",
                    appid.c_str());
     if ((d.on || d.both) && headCamera && neuralfovea::wantsHead(appid, screenKey, aspect)) {
       std::string panel;
@@ -6691,10 +6691,14 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (const char *wheel = std::getenv("ODYSSEYVK_HUD_PAD_LAUNCHER")) {
     const std::string mode = wheel;
     const bool video2d = mode == "video2d";   /* (3.0.42) a 2D video: no format to switch, «Reproducir o pausar» in its place */
-    const bool game = mode == "game" || mode == "framegen" || mode == "fps", video = mode == "video" || video2d;
+    const bool recenter = mode == "recenter" || mode == "recenter-done";
+    const bool game = recenter || mode == "game" || mode == "framegen" || mode == "fps", video = mode == "video" || video2d;
     hud.state().padLauncher = {true, game || video, game, mode == "framegen" ? padlauncher::Action::FrameGen :
         mode == "fps" ? padlauncher::Action::Fps : game ? padlauncher::Action::Steam :
         video2d ? padlauncher::Action::PlayPause : video ? padlauncher::Action::VideoFormat : mode == "placement" ? padlauncher::Action::WindowPlacement : padlauncher::Action::Hub};
+    hud.state().padLauncher.game = game;
+    hud.state().padLauncher.recenterDot = recenter;
+    hud.state().padLauncher.recenterDone = mode == "recenter-done";
     hud.state().padLauncher.videoFormatAvailable = video && !video2d;
     hud.state().padLauncher.kdeShortcuts = true;
     hud.state().padLauncher.frameGenAvailable = video || game;

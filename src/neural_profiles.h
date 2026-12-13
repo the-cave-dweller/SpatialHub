@@ -271,7 +271,9 @@ inline bool matches(const Values &profile, const Values &now) {
   for (const auto &[k, v] : profile) {
     const auto it = std::find_if(now.begin(), now.end(), [&](const std::pair<std::string, std::string> &kv) { return kv.first == k; });
     if (it == now.end()) continue;
-    if (!sameValue(v, it->second)) return false;
+    if (k == "foveated_follow" || k == "foveated_near") {
+      if (neuralfovea::sectionFollow(profile, neuralfovea::Depth) != neuralfovea::sectionFollow(now, neuralfovea::Depth)) return false;
+    } else if (k != "foveated_faces" && !sameValue(v, it->second)) return false;
     shared++;
   }
   return shared > 0;

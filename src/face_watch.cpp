@@ -18,7 +18,7 @@
 #include <unistd.h>
 
 #include "faceshare.h"
-#include "neural_fovea.h"
+#include "neural_switch.h"
 
 namespace facewatch {
 namespace {
@@ -38,6 +38,7 @@ struct Watcher {
   std::thread thread;
   std::string model;
   double askedAt = -10.0, wantedAt = -10.0;
+  std::string checkedApp;
   bool wantedNow = false;
   /* the faces of the last look, for their numbers */
   std::vector<faceshare::Face> last;
@@ -131,16 +132,19 @@ Watcher &watcher() {
 
 void setModel(const std::string &path) { watcher().model = path; }
 
-bool wanted() {
+bool due(double now, bool viewerWantsFaces, bool game, const std::string &app) {
   Watcher &w = watcher();
-  const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-  if (t - w.wantedAt > 2.0) w.wantedAt = t, w.wantedNow = neuralfovea::wantsFaces();
-  return w.wantedNow;
-}
-
-bool due(double now) {
-  Watcher &w = watcher();
-  if (!wanted() || now - w.askedAt < 0.1) return false;
+  if (now - w.askedAt < 0.1) return false;
+  if (!viewerWantsFaces) {
+    if (!game) return false;
+    if (now - w.wantedAt > 2.0 || w.checkedApp != app) {
+      w.checkedApp = app;
+      w.wantedAt = now;
+      const auto layer = neuralswitch::pluginOf(app);
+      w.wantedNow = layer.found && layer.enabled && layer.foveated != "off" && layer.foveated != "no-holds";
+    }
+    if (!w.wantedNow) return false;
+  }
   std::lock_guard<std::mutex> g(w.lock);
   return !w.busy;
 }

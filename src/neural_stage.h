@@ -64,6 +64,7 @@ public:
   }
   const std::string &output() const { return output_; }
   /* this content's pass would record now: on, and not standing aside */
+  bool wantsFaces(int content) const { return wants(content) && areaFaces_[content]; }
   bool followsHead(int content) const { return wants(content) && headFoveation_[content]; }
   bool wantsDepth(int content) const { return wants(content) && depthFoveation_[content]; }
   bool wants(int content) const { return running() && content >= 0 && content < 3 && enabled_[content] && aside_.empty(); }
@@ -120,7 +121,7 @@ private:
   bool pairFresh_ = true, havePrevious_ = false, flowBroken_ = false;
 
   /* the settings */
-  bool depthFoveation_[3] = {}, headFoveation_[3] = {};
+  bool areaFaces_[3] = {}, depthFoveation_[3] = {}, headFoveation_[3] = {};
   int wideFollow_ = -1;
   bool enabled_[3] = {false, false, false}, history_[3] = {false, false, false};
   std::string aside_, gameKey_, configText_;

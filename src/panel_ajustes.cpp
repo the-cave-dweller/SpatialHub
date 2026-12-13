@@ -242,6 +242,7 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   auto clock = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
   const double opened = clock();
   st.padLauncher = {true, media, steamKeys.isOpen(), Action::None};
+  st.padLauncher.game = game;
   st.padLauncher.exclusionAvailable = !st.desktop3DApp.empty();
   st.padLauncher.excluded = prefs::excludedFrom3D(settings, st.desktop3DApp);
   st.padLauncher.videoFormatAvailable = video3D && !game;
@@ -388,8 +389,34 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       }
     }
   }
+  if (action == Action::RecenterFace && overlay.askVisible() && !g_cierraPanel && !g_wakePanel) {
+    setLauncherArea(nullptr);
+    pads.grab(false);
+    st.padLauncher.recenterDot = true;
+    overlay.dirty();
+    const double started = clock();
+    const std::string ticket = "wheel-" + std::to_string(::getpid()) + "-" + std::to_string(started);
+    bool requested = false;
+    double until = started + 6.0;
+    while (!g_cierraPanel && !g_wakePanel && overlay.askVisible() && !overlay.conexionCaida() && clock() < until) {
+      overlay.waitAndDispatch(32);
+      const double now = clock();
+      if (!requested && now >= started + 0.7) {
+        headcal::askRecenter(ticket);
+        requested = true;
+      }
+      if (requested && !st.padLauncher.recenterDone) {
+        std::string status;
+        if (headcal::recenteredTicket(&status) == ticket && status == "ok") {
+          st.padLauncher.recenterDone = true;
+          until = now + 0.35;
+          overlay.dirty();
+        }
+      }
+    }
+  }
   // Let the launcher fade out before its surface goes: a fixed short wait, so what was chosen is never held back for long.
-  if (overlay.hud().conAnimaciones() && overlay.askVisible() && !overlay.conexionCaida() && !g_cierraPanel) {
+  if (action != Action::RecenterFace && overlay.hud().conAnimaciones() && overlay.askVisible() && !overlay.conexionCaida() && !g_cierraPanel) {
     st.padLauncher.closing = true;
     overlay.dirty();
     const double closingSince = clock();
@@ -404,7 +431,7 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   if (position.x != savedPosition.x || position.y != savedPosition.y) setLauncherPosition(positionKey, position);
   st.padLauncher = {};
   st.controllerAccent.reset();
-  if (!g_cierraPanel) {
+  if (!g_cierraPanel && action != Action::RecenterFace) {
     std::vector<pad::Event> tail;
     for (const double until = clock() + 0.45; !pads.idle() && clock() < until; ) {
       overlay.waitAndDispatch(10);
@@ -1739,7 +1766,7 @@ int cmdAjustes(int argc, char **argv) {
   double restWait = 0.0, restLooked = -10.0;
   float gamesAt = 0.0f;   /* (v1.77) where Juegos' list was on leaving it by a cover's button */
   /* (2.2) Efectos (5) and Fondos (6) open in the column on the left, with their preview in the rest of the screen: in the full-screen panel */
-  auto columnPage = [&](int tab) { return st.marco && !st.marcoVentana && st.pestana == tab; };
+  auto columnPage = [&](int tab) { return st.marco && !st.windowLayout() && st.pestana == tab; };
   /* (2.2) where a page's way back goes when the tab that opened it is not known (or is in its own half): the tab that was open before it, if
      it is there; otherwise the first one in the tabs' order */
   int tabBeforeColumn = -1;
@@ -3065,6 +3092,10 @@ int cmdAjustes(int argc, char **argv) {
           std::printf("[ajustes] page %d opened from tab %d\n", b.page, b.tab);
           std::fflush(stdout);
         }
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelBack && st.neuralPassEditor && prefs::closeNeuralPassPage()) {
+        st.corrida = passListAt;
+        rellenar();
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelBack && effectsPage && st.pestana == 5 && st.pageFrom < 0) {
         backToPlayback();

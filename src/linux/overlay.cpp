@@ -1067,7 +1067,7 @@ struct Overlay::Impl {
     return {(float)margenIzq, (float)margenArr, (float)(hud.panelAnchoVisto() * k), (float)(hud.panelAltoVisto() * k)};
   }
   void guardaVentana() {
-    if (logAncho <= 0 || logAlto <= 0 || !hud.state().marcoVentana) return;
+    if (logAncho <= 0 || logAlto <= 0 || !hud.state().windowLayout()) return;
     setPanelWindowKept(windowKey(), panelwindow::keep(windowNow(), (float)logAncho, (float)logAlto));
   }
   /* the window this monitor remembers, or the one it comes with; its size goes to the hud (in its points) */
@@ -1408,11 +1408,11 @@ struct Overlay::Impl {
                   escalaGeom, hud.scale());
       ajustaGeometria();
     } else if (!windowFrame && tarjetaPuesta && hud.state().panel && panelMode >= 0 &&
-               (hud.state().marco && !hud.state().marcoVentana ? 1 : 0) != panelMode) {
+               (hud.state().marco && !hud.state().windowLayout() ? 1 : 0) != panelMode) {
       /* (3.1) the panel changed between the full card and its window while open (the title bar's pill, or the controller taking over):
          its canvas and place are laid out again. Before, only the drawing changed: the window sat in the middle of a canvas as big as the
          screen, which could only move as far as that canvas let it (and its edges were not its own) */
-      std::printf("[capa] panel %s: canvas laid out again\n", hud.state().marcoVentana ? "to its window" : "to the full card");
+      std::printf("[capa] panel %s: canvas laid out again\n", hud.state().windowLayout() ? "to its window" : "to the full card");
       ajustaGeometria();
     }
     liberaBloques(false);
@@ -1630,7 +1630,7 @@ struct Overlay::Impl {
      leave their boxes. */
   bool ajustaGeometria() {
     float ax = 0, ay = 0, aw = 0, ah = 0;
-    const bool fullPanel = hud.state().panel && hud.state().marco && !hud.state().marcoVentana;
+    const bool fullPanel = hud.state().panel && hud.state().marco && !hud.state().windowLayout();
     // The desktop depth layer also uses screen coordinates when its divider moves.
     // The circular launcher can be carried anywhere and glows past its box: its canvas is the whole screen too.
     if (fullPanel || hud.state().desktopDepthView || hud.state().padLauncher.visible) {
@@ -2394,7 +2394,7 @@ struct Overlay::Impl {
     if (hud.state().menuIdioma || hud.state().desplegado >= 0 || hud.state().teselaMenu >= 0) tabPressed = -1;
     tabX = ratonX, pressX = ratonX, pressY = ratonY;
     if (tabPressed >= 0) return;
-    if (h == Hud::HitPanelResize && sub != 0 && hud.state().marcoVentana) {   /* (3.1) the window by an edge or a corner */
+    if (h == Hud::HitPanelResize && sub != 0 && hud.state().windowLayout()) {   /* (3.1) the window by an edge or a corner */
       redimensionando = true;
       resizeEdges = sub;
       resizeFrom = windowNow();
@@ -3447,7 +3447,7 @@ void Overlay::showPanel(bool grande, bool velo) {
   s.logAlto = (s.elegido && s.elegido->altoLog > 0) ? s.elegido->altoLog : (int)(s.altoE / std::max(0.25, s.escala));
   /* (3.1) the window this monitor remembers (its size to the hud now, its place below), or the one it comes with */
   panelwindow::Box remembered{-1.0f, -1.0f, 0.0f, 0.0f};
-  const bool inWindow = s.hud.state().marco && s.hud.state().marcoVentana;
+  const bool inWindow = s.hud.state().marco && s.hud.state().windowLayout();
   if (!s.panelMontado && inWindow) remembered = s.leeVentana();
   s.hud.begin(s.anchoE, s.altoE, s.altoLogico());   /* in case the monitor changed size */
   if (!s.ajustaGeometria()) return;
