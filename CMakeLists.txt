@@ -109,6 +109,8 @@ set(SP_FILES
   "weave.frag|weaveFragSpv"
   "weave.frag|weaveRefineFragSpv"
   "weave.frag|weaveFullSourceFragSpv"
+  "weave.frag|weaveFlatFragSpv"
+  "weave.frag|weaveFlatPlainFragSpv"
   "hud.vert|hudVertSpv"
   "hud.frag|hudFragSpv"
   "cursor.frag|cursorFragSpv"
@@ -140,6 +142,12 @@ foreach(entry ${SP_FILES})
   if(variable STREQUAL "weaveRefineFragSpv")
     set(nombre "weave_refine")
     set(shader_defines "-DSPATIALHUB_REFINE_PASS=1")
+  elseif(variable STREQUAL "weaveFlatPlainFragSpv")
+    set(nombre "weave_flat_plain")
+    set(shader_defines "-DSPATIALHUB_FLAT_OUTPUT=1" "-DSPATIALHUB_FLAT_PLAIN=1")
+  elseif(variable STREQUAL "weaveFlatFragSpv")
+    set(nombre "weave_flat")
+    set(shader_defines "-DSPATIALHUB_FLAT_OUTPUT=1")
   elseif(variable STREQUAL "weaveFullSourceFragSpv")
     set(nombre "weave_full_source")
     set(shader_defines "-DSPATIALHUB_FULL_SOURCE_WEAVE=1")

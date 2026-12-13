@@ -511,6 +511,8 @@ private:
   VkPipelineLayout weaveLay_ = VK_NULL_HANDLE, hudLay_ = VK_NULL_HANDLE;
   VkPipeline weavePipe_ = VK_NULL_HANDLE, refinePipe_ = VK_NULL_HANDLE, hudPipe_ = VK_NULL_HANDLE;
   VkPipeline fullSourcePipe_ = VK_NULL_HANDLE;
+  VkPipeline flatPipe_ = VK_NULL_HANDLE;
+  VkPipeline flatPlainPipe_ = VK_NULL_HANDLE;
   bool fullSourceTraced_ = false;
   /* (v1.58) the woven cursor: one pipeline per channel (see cursor.frag) */
   VkPipelineLayout cursorLay_ = VK_NULL_HANDLE;

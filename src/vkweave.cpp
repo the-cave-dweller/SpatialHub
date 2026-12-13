@@ -11,6 +11,8 @@
 #include "weave_frag_sp.h"
 #include "weave_refine_frag_sp.h"
 #include "weave_full_source_frag_sp.h"
+#include "weave_flat_frag_sp.h"
+#include "weave_flat_plain_frag_sp.h"
 #include "native_out_frag_sp.h"
 #include "vista_colour_frag_sp.h"
 #include "weave_vert_sp.h"
@@ -506,6 +508,10 @@ void VkWeave::destroySwapchain() {
 VkPipeline VkWeave::stereoPipeline() const {
   const bool preview = verProfundidad_ || compactDepth_ || (vista_[2] > 0.0f && vista_[3] > 0.0f);
   const bool wholeImage = !mediaFuente_ && filasArriba_ == 0.0f && filasAbajo_ == 0.0f && recuadro_[2] <= recuadro_[0];
+  if (!tune_.weave && !scenes_) {
+    if (flatPlainPipe_ && wholeImage && !preview) return flatPlainPipe_;
+    if (flatPipe_) return flatPipe_;
+  }
   // finoEnUso_ guarantees that the converter has a usable map and a matching refinement attachment.
   if (fullSourcePipe_ && !scenes_ && tune_.weave && finoEnUso_ && wholeImage && !preview) return fullSourcePipe_;
   return weavePipe_;
@@ -553,6 +559,8 @@ bool VkWeave::createPipelines(std::string *err) {
   const Spec specs[] = {{weaveVertSpv, weaveFragSpv, weaveVertSpv_len, weaveFragSpv_len, weaveLay_, &weavePipe_, false,
                           false},
                          {weaveVertSpv, weaveRefineFragSpv, weaveVertSpv_len, weaveRefineFragSpv_len, weaveLay_, &refinePipe_, false, false},
+                         {weaveVertSpv, weaveFlatPlainFragSpv, weaveVertSpv_len, weaveFlatPlainFragSpv_len, weaveLay_, &flatPlainPipe_, false, false},
+                         {weaveVertSpv, weaveFlatFragSpv, weaveVertSpv_len, weaveFlatFragSpv_len, weaveLay_, &flatPipe_, false, false},
                          {weaveVertSpv, weaveFullSourceFragSpv, weaveVertSpv_len, weaveFullSourceFragSpv_len, weaveLay_,
                           &fullSourcePipe_, false, false},
                          {hudVertSpv, hudFragSpv, hudVertSpv_len, hudFragSpv_len, hudLay_, &hudPipe_, true, true},
@@ -562,9 +570,10 @@ bool VkWeave::createPipelines(std::string *err) {
   GraphicsPipelineCache cache(*dev_, scenes_);
   for (const Spec &sp : specs) {
     const bool fullSource = sp.out == &fullSourcePipe_;
-    if (fullSource && scenes_) continue;
-    const bool optional = fullSource || sp.out == &refinePipe_;
-    const char *passName = fullSource ? "full-source stereo" : "refinement";
+    const bool flat = sp.out == &flatPipe_ || sp.out == &flatPlainPipe_;
+    if ((flat || fullSource) && scenes_) continue;
+    const bool optional = flat || fullSource || sp.out == &refinePipe_;
+    const char *passName = flat ? "flat output" : fullSource ? "full-source stereo" : "refinement";
     std::string optionalError;
     VkShaderModule vs = makeModule(dev_->device(), sp.vert, sp.vlen, optional ? &optionalError : err);
     VkShaderModule fs = makeModule(dev_->device(), sp.frag, sp.flen, optional ? &optionalError : err);
@@ -662,6 +671,8 @@ bool VkWeave::createPipelines(std::string *err) {
 void VkWeave::destroyPipelines() {
   const VkDevice device = dev_->device();
   if (weavePipe_) vkDestroyPipeline(device, weavePipe_, nullptr), weavePipe_ = VK_NULL_HANDLE;
+  if (flatPlainPipe_) vkDestroyPipeline(device, flatPlainPipe_, nullptr), flatPlainPipe_ = VK_NULL_HANDLE;
+  if (flatPipe_) vkDestroyPipeline(device, flatPipe_, nullptr), flatPipe_ = VK_NULL_HANDLE;
   if (fullSourcePipe_) vkDestroyPipeline(device, fullSourcePipe_, nullptr), fullSourcePipe_ = VK_NULL_HANDLE;
   if (refinePipe_) vkDestroyPipeline(device, refinePipe_, nullptr), refinePipe_ = VK_NULL_HANDLE;
   if (hudPipe_) vkDestroyPipeline(device, hudPipe_, nullptr), hudPipe_ = VK_NULL_HANDLE;
@@ -3051,7 +3062,7 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
     vkCmdSetScissor(cb, 0, 1, &scis);
 
     vkCmdBeginRendering(cb, &ri);
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, stereoPipeline());
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, copiaPura ? weavePipe_ : stereoPipeline());
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weaveLay_, 0, 1, &wset, 0, nullptr);
     vkCmdDraw(cb, 3, 1, 0, 0);
     vkCmdEndRendering(cb);

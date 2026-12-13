@@ -93,11 +93,17 @@ layout(location = 0) out vec4 o;
 /* (2.0) with Full 3D mode's things or without them: without, the compiler does not get to see them */
 layout(constant_id = 0) const bool kScenes = false;
 
+#ifdef SPATIALHUB_FLAT_OUTPUT
+#define WEAVE_ENABLED false
+#else
+#define WEAVE_ENABLED (P.tun2.z != 0.0)
+#endif
+
 // The dedicated refinement module always writes the packed depth attachment.
 // Keep the general module available for all draws and as a refinement fallback.
 #if defined(SPATIALHUB_REFINE_PASS)
 #define DRAW_MODE 3.0
-#elif defined(SPATIALHUB_FULL_SOURCE_WEAVE)
+#elif defined(SPATIALHUB_FULL_SOURCE_WEAVE) || defined(SPATIALHUB_FLAT_OUTPUT)
 #define DRAW_MODE 0.0
 #else
 #define DRAW_MODE P.tun4.w
@@ -1009,6 +1015,12 @@ vec3 scene(vec3 c, vec2 uv, vec2 view, float depth, float gF, float gN, float pa
 
 void tramar()
 {
+#ifdef SPATIALHUB_FLAT_PLAIN
+    vec2 q = fuv;
+    if (P.tun3.z == 1.0) q.y = 1.0 - q.y;
+    o = vec4(toPanel(texture(uSrc, q).rgb), 1.0);
+    return;
+#endif
     vec2 px = gl_FragCoord.xy;                 /* in Vulkan (0,0) is at the top left too */
     float u = px.x / P.res.x;
     float v = px.y / P.res.y;
@@ -1063,7 +1075,7 @@ void tramar()
             } else if (P.tun4.x == 1.0) {
                 float d = P.tun10.y == 1.0 ? profFuente(q, 1.0, 1.0) : texture(uDepth, q).r;
                 c = vec3(d);
-                if (P.tun2.z != 0.0 && !kScenes) {
+                if (WEAVE_ENABLED && !kScenes) {
                     float sal = texture(uSal, q).r;
                     c = mix(c, vec3(1.0, 0.45, 0.05) * (0.3 + 0.7 * d), 0.85 * smoothstep(0.15, 0.85, sal));
                     c = mix(c, vec3(0.0, 0.85, 1.0), 0.9 * (1.0 - smoothstep(0.008, 0.016, abs(d - P.tun4.z))));
@@ -1090,7 +1102,7 @@ void tramar()
     /* 2D pass: without weaving (the lens and the scaler may still be active). The WHOLE image is sampled here: if srcHalf
        were used only half the screen enlarged to double would be seen, which is exactly the "it looks huge and cut" with a
        video that does not have two views. */
-    if (P.tun2.z == 0.0) {
+    if (!WEAVE_ENABLED) {
         if (P.tun11.y == 1.0 && P.tun4.x == 1.0) {
             /* Without weave only the effects read the map: grey (white = near), with the image over it as much as
                tun19.z says. There is no screen plane or saliency to show there */
