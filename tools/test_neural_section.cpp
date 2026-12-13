@@ -15,6 +15,7 @@
 #include "neural_viewer_host.h"
 #include "preferencias.h"
 #include "vkui.h"
+#include "pinned_tabs.h"
 
 #include <algorithm>
 #include <cmath>
@@ -81,10 +82,21 @@ int main() {
     check(ids.size() == st.items.size(), "row IDs match");
     hud.begin(1920, 1080);
   };
-  auto has = [&](const std::string &id) { return std::count(ids.begin(), ids.end(), id) == 1; };
+  const auto itemIndex = [&](const std::string &id, bool editor) {
+    int found = -1;
+    for (size_t i = 0; i < ids.size(); ++i) {
+      if (ids[i] != id || st.items[i].passEditorRow != editor) continue;
+      check(found < 0, "duplicate row in the same pane: " + id);
+      found = (int)i;
+    }
+    return found;
+  };
+  const auto has = [&](const std::string &id) { return itemIndex(id, false) >= 0 || itemIndex(id, true) >= 0; };
   auto row = [&](const std::string &id) -> Hud::ItemPanel & {
-    check(has(id), "expected one row: " + id);
-    return st.items[size_t(std::find(ids.begin(), ids.end(), id) - ids.begin())];
+    const int editor = itemIndex(id, true);
+    const int index = editor >= 0 ? editor : itemIndex(id, false);
+    check(index >= 0, "expected a row: " + id);
+    return st.items[(size_t)index];
   };
   auto apply = [&](const std::string &id, int option, float fraction, bool released) {
     bool close = false;
@@ -1314,10 +1326,10 @@ int main() {
               row("efx:nf:own_pass_page2:").valor && row("efx:nf:own_pass_page2:").rowAction &&
               row("efx:nf:own_pass_page2:").rotulo == idioma::trf("Pase {}", {"2"}) && row("efx:nf:own_pass_page2:").nota == idioma::tr("Igual que el pase 1"),
           "two passes: the second one's line, clickable, and a separate first pass editor even without the area");
-    check(apply("efx:nf:own_pass_page2:", 0, 0, true) && has("efx:tab") && !has("efx:nf:own_passes:") && !has("efx:nf:own_resolution:") && !has("efx:nf:own_history:") &&
+    check(apply("efx:nf:own_pass_page2:", 0, 0, true) && has("efx:tab") && has("efx:nf:own_passes:") && itemIndex("efx:nf:own_resolution:", true) < 0 && !has("efx:nf:own_history:") &&
               has("efx:nf:own_pass_page0:") && row("efx:nf:own_pass_page0:").valor && has("efx:nf:own_pass2_follow:") &&
               row("efx:nf:own_pass2_follow:").elegido == 0 && !has("efx:nf:own_pass2_scale:"),
-          "«Editar» opens the second pass's page: the tabs, its way back and «Igual que el pase 1», nothing else of the tab");
+          "the second pass editor opens beside the pass list with its own back action");
     snap("-ours-pass2-page-follows", 0.0f, true);
     {
       const neuralown::Settings before = neuralown::read("");
@@ -1402,8 +1414,8 @@ int main() {
     snap("-ours-pass2-page-area", 0.0f, true);
     check(apply("efx:nf:own_pass_page0:", 0, 0, true) && row("efx:nf:own_pass_page2:").nota.rfind(idioma::tr("Completo"), 0) == 0, "its line says «Completo»");
     snap("-ours-passes-closed", 650.0f, true);
-    check(apply("efx:nf:own_pass_page1:", 0, 0, true) && st.neuralPassEditor && has("efx:nf:fov_cover1:") &&
-              has("efx:nf:own_intensity:") && has("efx:nf:own_resolution:") && !has("efx:nf:own_passes:") && !has("efx:nf:fov_cover2:"),
+    check(apply("efx:nf:own_passes:", 2, 0, true) && apply("efx:nf:own_pass_page1:", 0, 0, true) && st.neuralPassEditor && has("efx:nf:fov_cover1:") &&
+              itemIndex("efx:nf:own_intensity:", true) >= 0 && itemIndex("efx:nf:own_resolution:", true) >= 0 && has("efx:nf:own_passes:") && !has("efx:nf:fov_cover2:"),
           "the first pass opens in its own editor with real controls");
     const float originalIntensity = neuralown::read("").intensity;
     check(!apply("efx:nf:own_intensity:", 0, 0.175f, false) && neuralown::read("").intensity == originalIntensity &&
@@ -1411,26 +1423,58 @@ int main() {
               std::fabs(row("efx:nf:own_intensity:").frac - 0.175f) < 1e-5f, "the first pass saves its actual intensity on release");
     {
       const bool window = st.marcoVentana, preview = st.vistaEfectos, live = st.vistaEnVivo;
-      st.marcoVentana = st.vistaEfectos = st.vistaEnVivo = true;
+      const int initialSide = st.tabsSide, chip = st.chipPage;
+      st.marcoVentana = false;
+      st.vistaEfectos = st.vistaEnVivo = true;
+      st.chipPage = st.pestana;
       const int kind = hud.vistaClase();
-      check(kind >= 0 && kind < 3, "the editor has a movable preview divider");
+      check(kind >= 0 && kind < 3, "the editor has a preview divider");
       const float split = st.vistaRaya[kind];
-      const auto position = [&](float fraction) {
-        st.vistaRaya[kind] = fraction;
-        hud.begin(1920, 1080, 1080);
-        float x, y, w, h;
-        check(hud.panelBounds(&x, &y, &w, &h) && w > 150 && w < 810 && h > 120 && h < 1000 &&
-                  !st.windowLayout() && !hud.fondoVelado() && hud.backLabel() == idioma::tr("Pases del modelo"),
-              "the compact right-hand editor keeps the desktop unblurred and offers a way back");
-        return x;
+      const float beforeScroll = st.corrida;
+      const auto target = [&](const std::vector<Hud::PadTarget> &targets, const std::string &id, bool editor) -> const Hud::PadTarget * {
+        const int item = itemIndex(id, editor);
+        const auto it = std::find_if(targets.begin(), targets.end(), [&](const auto &t) { return t.hit == Hud::HitPanelItem && t.item == item && item >= 0; });
+        return it == targets.end() ? nullptr : &*it;
       };
-      const float visible = position(0.5f), tucked = position(0.95f), restored = position(0.3f);
-      check(visible > 960 && tucked > visible + 60 && std::fabs(restored - visible) < 2,
-            "the divider moves the editor to the right when close and brings it back when it leaves");
-      st.vistaRaya[kind] = split;
+      for (const auto side : {pinnedtabs::Side::Left, pinnedtabs::Side::Right}) {
+        st.tabsSide = (int)side;
+        hud.followColumnPointer(side == pinnedtabs::Side::Left ? 0.15f : 0.85f);
+        st.vistaRaya[kind] = side == pinnedtabs::Side::Left ? 0.97f : 0.03f;
+        bool verified = false;
+        for (int step = 0; step <= 70 && !verified; ++step) {
+          st.corrida = (float)(step * 50);
+          hud.begin(1920, 1080, 1080);
+          const auto targets = hud.padTargets();
+          const auto a = target(targets, "efx:nf:own_pass_page1:", false);
+          const auto b = target(targets, "efx:nf:own_pass_page2:", false);
+          const auto c = target(targets, "efx:nf:own_pass_page3:", false);
+          const auto strength = target(targets, "efx:nf:own_intensity:", true);
+          if (!a || !b || !c || !strength) continue;
+          float mainX, mainY, mainW, mainH, editX, editY, editW, editH;
+          check(hud.panelBounds(&mainX, &mainY, &mainW, &mainH) && hud.passEditorBounds(&editX, &editY, &editW, &editH),
+                "both windows have screen bounds");
+          const float gap = editX - (mainX + mainW);
+          check(gap >= 0 && gap <= 20 && mainX >= 0 && editX + editW <= 1920 && editY >= 0 && editY + editH <= 1080 &&
+                    ((side == pinnedtabs::Side::Left) ? mainX < 80 : mainX > 960) && !hud.fondoVelado(),
+                "both columns remain adjacent and inside the screen on the requested side");
+          check(a->y < b->y && b->y < c->y && b->x + b->w <= editX && strength->x >= editX && strength->x + strength->w <= editX + editW,
+                "all Edit actions are in the primary column and the strength slider is in the adjacent editor");
+          int item = -1, sub = -1;
+          float value = 0;
+          check(hud.hitDetalle(b->x + b->w * 0.5f, b->y + b->h * 0.5f, &item, &sub, &value) == Hud::HitPanelItem &&
+                    item == itemIndex("efx:nf:own_pass_page2:", false), "the actual second Edit button receives input while editing the first");
+          snap(side == pinnedtabs::Side::Left ? "-ours-pass1-adjacent-left" : "-ours-pass1-adjacent-right", st.corrida, true);
+          verified = true;
+        }
+        check(verified, "all three Edit buttons and the first intensity control must be reachable together");
+      }
+      st.corrida = beforeScroll;
+      st.tabsSide = initialSide, st.chipPage = chip, st.vistaRaya[kind] = split;
       st.marcoVentana = window, st.vistaEfectos = preview, st.vistaEnVivo = live;
     }
-    snap("-ours-pass1-compact", 0.0f, true);
+    check(apply("efx:nf:own_pass_page2:", 0, 0, true) && st.neuralPassEditor && itemIndex("efx:nf:own_pass2_follow:", true) >= 0 &&
+              itemIndex("efx:nf:own_intensity:", true) < 0 && itemIndex("efx:nf:own_pass_page1:", false) >= 0,
+          "the main list switches directly from the first editor to the second");
     check(apply("efx:nf:own_pass_page0:", 0, 0, true) && !st.neuralPassEditor && has("efx:nf:own_passes:") &&
               apply("efx:nf:fov_cover2:", 0, 0, true) && apply("efx:nf:fov_on:", 0, 0, true) &&
               !has("efx:nf:fov_cover1:") && has("efx:nf:own_pass_page1:"), "the editor returns to the list and stays available when the area is off");
@@ -1963,7 +2007,7 @@ int main() {
     check(apply("efx:nf:nv_passes:desktop", 2, 0, true), "three viewer passes");
     for (int pass = 1; pass <= 3; ++pass) {
       const std::string page = "efx:nf:nv_pass_page" + std::to_string(pass) + ":desktop";
-      check(has(page) && apply(page, 0, 0, true) && st.neuralPassEditor && has("efx:nf:nv_pass_page0:desktop") && !has("efx:nf:nv_passes:desktop"),
+      check(has(page) && apply(page, 0, 0, true) && st.neuralPassEditor && has("efx:nf:nv_pass_page0:desktop") && has("efx:nf:nv_passes:desktop"),
             "the viewer opens each editor separately");
       if (pass == 1) {
         check(has("efx:nf:nv_intensity:desktop") && apply("efx:nf:nv_intensity:desktop", 0, 0.725f, true) &&
