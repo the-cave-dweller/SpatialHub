@@ -3669,6 +3669,8 @@ int cmdAjustes(int argc, char **argv) {
               std::sscanf(it->second.c_str(), "%d %f %f %d %f %f %d %d %d %d %f %d %f", &mode, &game, &layer, &measured, &real,
                           &generated, &inGame, &on, &mult, &adaptive, &screen, &pill2D, &scale) == 13) {
             live.scale = scale;
+            const auto confirmed = viewer.find("fps_screen_confirmed");
+            live.fg.screenConfirmed = confirmed != viewer.end() && confirmed->second == "1";
             if (mode > 0 || measured || real > 0.5f) {
               live.on = true, live.mode = mode, live.game = game, live.layer = layer, live.pill2D = pill2D != 0;
               live.fg.medida = measured != 0, live.fg.reales = real, live.fg.generados = generated, live.fg.enJuego = inGame != 0;

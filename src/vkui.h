@@ -782,6 +782,7 @@ public:
       /* (2.6.17) Weft at work, for the menu's «Ahora»: the frames that come from the game or the video per second, the ones
          Weft makes, what each one costs the card (milliseconds; 0 = not measured), and, presenting just in time, the margin it
          keeps (milliseconds) and the refreshes it had to repeat. `weftLive`: it is generating now */
+      bool screenConfirmed = false;   /* measured from compositor presentation feedback */
       bool weftLive = false, weftJit = false;
       float weftReal = 0.0f, weftMade = 0.0f, weftCost = 0.0f, weftMargin = 0.0f;
       /* (2.7.x) what makes a choice do nothing now, said in the menu: ShaderBeam paints a CRT frame over several refreshes and

@@ -1291,7 +1291,8 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += std::string("video_profile = ") + (ui.youtube ? "youtube" : "general") + "\n";
   {
     char num[64];
-    std::snprintf(num, sizeof num, "%.1f", g_fpsVisto);
+    const auto &fg = ui.hud.state().fg;
+    std::snprintf(num, sizeof num, "%.1f", fg.screenConfirmed ? fg.enPantalla : g_fpsVisto);
     s += std::string("fps = ") + num + "\n";
     std::snprintf(num, sizeof num, "%.3f", g_hzPanel);
     s += std::string("hz_panel = ") + num + "\n";   /* (v1.25) how far ShaderBeam's Hz slider goes */
@@ -1366,6 +1367,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     std::snprintf(line, sizeof line, "%d %.1f %.1f %d %.1f %.1f %d %d %d %d %.1f %d %.3f", hb.fpsModo, hb.fpsJuego, hb.fpsCapa,
                   hb.fg.medida ? 1 : 0, hb.fg.reales, hb.fg.generados, hb.fg.enJuego ? 1 : 0, hb.fg.puesta ? 1 : 0,
                   hb.fg.multiplicador, hb.fg.adaptativa ? 1 : 0, hb.fg.enPantalla, hb.pastilla2D ? 1 : 0, ui.hud.scale());
+    s += hb.fg.screenConfirmed ? "fps_screen_confirmed = 1\n" : "fps_screen_confirmed = 0\n";
     s += std::string("cuadro_fps = ") + line + "\n";
   }
   /* (v1.13) DLSS's depth: what is read, the FPS of the game and of the layer, and the game's HUD */
@@ -8841,7 +8843,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           };
           // The producer timestamps presents with CLOCK_MONOTONIC, the Linux steady clock.
           const auto received = [&] { return frame_trace::Time(std::chrono::nanoseconds(df.presentNs)); };
-          if (directOn && wv.hazTomaCuadro() && tocaPaso && newest() && wv.neuralAcceptCapture(received())) {
+          if (directOn && wv.hazTomaCuadro() && tocaPaso && newest() && wv.neuralAcceptCapture()) {
             const auto uploadFrame = [&] {
               if (host) {
                 if (!directupload::transition(host->head, directupload::Ready, directupload::Held))
@@ -8902,7 +8904,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       directWasOn = directOn, g_directOn = directOn;
       if (!directOn && captureFrames > 0 && captureFrames != lastFrameCount && wv.hazTomaCuadro() && tocaPaso) {
         CapturedFrame cf;
-        if (cap.lastFrame(cf) && wv.neuralAcceptCapture(cf.processingStartedAt)) {
+        if (cap.lastFrame(cf) && wv.neuralAcceptCapture()) {
           const uint64_t previousCapture = lastFrameCount;
           if (cf.sequence != previousCapture) {
             const double age = std::chrono::duration<double, std::milli>(
@@ -11627,7 +11629,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          pictures that reach the screen, real and generated */
       hs.fg.enPantalla = (deVideo || (fgOverGame && fgVideo.abierto())) && g_genVideoPorSeg > 0.5f ? g_shownPerSec : fuenteFps;
 #if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
-      if (trackingWeft) hs.fg.enPantalla = screenFeedback.real() + screenFeedback.generated();
+      hs.fg.screenConfirmed = trackingWeft;
+      if (trackingWeft) {
+        hs.fg.reales = screenFeedback.real();
+        hs.fg.generados = screenFeedback.generated();
+        hs.fg.enPantalla = hs.fg.reales + hs.fg.generados;
+      }
 #endif
       g_fpsJuego = fj, g_fpsCapa = fc, g_hudJuego = red.hudFrac();
       g_profJuego = red.descJuego();

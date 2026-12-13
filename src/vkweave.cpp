@@ -1415,8 +1415,6 @@ void VkWeave::neuralDropAll() {
   directTimingPending_ = false;
   directPass_ = {};
   timedKey_ = {};
-  originalTimeline_ = {};
-  originalBudget_ = {};
   passAction_ = neuralviewer::PassAction::Off;
   lastWeaveMs_ = 0.0;
 }
@@ -1425,54 +1423,39 @@ bool VkWeave::gameNeuralPreview() const {
   return effectsPanelPreview_ && neuralContent_ == neuralviewer::Game && neural_ && neural_->wants(neuralContent_);
 }
 
-bool VkWeave::explicitNeural() const {
-  return directHz_ >= 0.0 && !gameNeuralPreview() && neuralContent_ == neuralviewer::Game && neural_ && neural_->gameHandoff() == neuraloffload::ViewerHandoff::Explicit;
+bool VkWeave::sourcePacedNeural() const {
+  return neuralContent_ == neuralviewer::Game && neural_ && neural_->wants(neuralContent_) &&
+         (effectsPanelPreview_ || neural_->gameHandoff() == neuraloffload::ViewerHandoff::Explicit);
 }
 
 void VkWeave::setNeuralContent(int content, double directHz) {
   neuralContent_ = content, directHz_ = directHz;
-  if (!explicitNeural()) originalBudget_ = {};
-  if (!explicitNeural() || !neural_->wants(content) || timedKey_.settings != neural_->settingsSerial()) originalTimeline_ = {};
 }
 
-bool VkWeave::neuralAcceptCapture(frame_trace::Time received) {
-  // Keep presenting the edited image while the preview pass is in flight.
-  // The capture transport retains the newest original until the viewer is ready.
-  if (gameNeuralPreview()) return neural_->finished(neural_->lastRun());
-  if (!originalTimeline_.active()) return true;
-  using namespace std::chrono;
-  using neuralviewer::PassAction;
-  const auto at = frame_trace::Clock::now();
-  const double now = duration<double>(at.time_since_epoch()).count();
-  const double ageMs = duration<double, std::milli>(at - received).count();
-  originalBudget_ = neuralviewer::originalBudget(neural_->gameSourceFps(), directHz_, lastWeaveMs_);
-  const bool fresh = received != frame_trace::Time{} && ageMs >= 0.0 && ageMs <= originalBudget_.maxAgeMs;
-  if (fresh && neural_->finished(neural_->lastRun())) return true;
-  passAction_ = fresh ? PassAction::Busy : PassAction::Stale;
-  if (originalTimeline_.hold(now, originalBudget_.maxHoldMs)) return false;
-  originalTimeline_.fallback(now);
-  return true;
+bool VkWeave::neuralAcceptCapture() const {
+  // Keep showing the edited picture. The transport retains the latest original while the network is busy.
+  return !sourcePacedNeural() || neural_->finished(neural_->lastRun());
 }
 
-bool VkWeave::directPassAllowed(const neuralviewer::DirectPassKey &key, double now, double ageMs) {
+bool VkWeave::directPassAllowed(const neuralviewer::DirectPassKey &key, double now) {
   using neuralviewer::PassAction;
+  const bool selected = sourcePacedNeural();
   passAction_ = PassAction::Timing;
-  if (!marcas_ || !(lastWeaveMs_ > 0.0 && directHz_ > 0.0)) return false;
+  if (!marcas_ || !(lastWeaveMs_ > 0.0 && directHz_ > 0.0)) return selected;
   passAction_ = PassAction::Busy;
   if (!neural_->finished(neural_->lastRun())) return false;
   const bool measured = directTimingPending_;
   if (measured) {
     uint64_t ticks[2]{};
     const VkResult result = vkGetQueryPoolResults(dev_->device(), marcas_, kStampQueries, 2, sizeof ticks, ticks, sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
-    if (result == VK_NOT_READY) return false;
+    if (result == VK_NOT_READY) return selected;
     const double ms = result == VK_SUCCESS ? double((ticks[1] - ticks[0]) & timestampMask_) * periodoMarcaNs_ / 1e6 : 0.0;
     directPass_.measured(timedKey_, ms, now);
     directTimingPending_ = false;
   }
-  if (explicitNeural()) {
-    originalBudget_ = neuralviewer::originalBudget(neural_->gameSourceFps(), directHz_, lastWeaveMs_);
-    passAction_ = originalTimeline_.admit(directPass_.forOriginal(key, originalBudget_, ageMs, now, originalTimeline_.active()), now);
-    return neuralviewer::submits(passAction_);
+  if (selected) {
+    passAction_ = PassAction::Edit;
+    return true;
   }
   const bool fits = directPass_.fits(key, directHz_, lastWeaveMs_);
   passAction_ = fits ? PassAction::Edit : PassAction::Budget;
@@ -1494,49 +1477,30 @@ bool VkWeave::neuralSource(int content, VkFormat format, bool cut) {
     neuralRelease(false);   /* this frame goes as it came: no picture of the pass is the one shown any more */
     return false;
   }
-  const bool direct = directHz_ >= 0.0 && !gameNeuralPreview();
+  const bool direct = directHz_ >= 0.0;
   const float split = neuralLine(next_.w, next_.h);
   const neuralviewer::DirectPassKey key{neural_->settingsSerial(), next_.w, next_.h, split >= 0.0f, static_cast<int>(format)};
   const auto at = frame_trace::Clock::now();
   const double now = std::chrono::duration<double>(at.time_since_epoch()).count();
-  const double ageMs = nextCapture_.sequence && nextCapture_.received != frame_trace::Time{} ?
-      std::chrono::duration<double, std::milli>(at - nextCapture_.received).count() : -1.0;
-  if (direct && !directPassAllowed(key, now, ageMs)) {
-    originalTimeline_.fallback(now);
-    return false;
-  }
-  const bool explicitMode = explicitNeural();
-  const bool probe = explicitMode && passAction_ != neuralviewer::PassAction::Edit;
+  if (direct && !directPassAllowed(key, now)) return false;
   neuralRelease(true);
   NeuralOut *target = neuralTarget(next_.w, next_.h, format);
   const NeuralStage::Timer timer{direct ? marcas_ : VK_NULL_HANDLE, kStampQueries};
-  // A hidden probe must measure the whole network, even with the edit cache enabled.
-  cut = cut || (explicitMode && (probe || !originalTimeline_.active()));
   if (!target || !neural_->run(next_, format, target->img, target->fresh, content, split, cut, neuralDepth(), timer)) {
     passAction_ = neuralviewer::PassAction::Loading;
-    originalTimeline_.fallback(now);
     return false;
   }
-  if (direct) {
+  if (direct && marcas_) {
     timedKey_ = key;
     directTimingPending_ = true;
     ++budgetedSubmits_;
   }
   target->fresh = false, target->writer = neural_->lastRun();
-  // FG may still copy a raw probe input after its neural fence. The following run's
-  // fence covers that read, including when this capture was replaced before drawing.
-  neuralRaws_.push_back({next_, nextMemoryFormat_, format, neural_->lastRun() + (probe ? 1u : 0u), nextCapture_});
+  neuralRaws_.push_back({next_, nextMemoryFormat_, format, neural_->lastRun(), nextCapture_});
   // The raw list now owns this capture until both its readers and its display slots finish.
   nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextPooled_ = true;
-  if (probe) {
-    ++budgetedProbes_;
-    if (passAction_ == neuralviewer::PassAction::Retry) directPass_.samples = 1;   // Requalify with two fresh full passes.
-    originalTimeline_ = {};
-    return false;   // Raw originals continue through frame generation and the weave while probing.
-  }
   next_ = target->img, nextCapture_.neuralEdited = true, neuralShown_ = true;
-  if (explicitMode) originalTimeline_.editedAt = now;
-  if (gameNeuralPreview()) passAction_ = neuralviewer::PassAction::Edit;
+  if (sourcePacedNeural()) passAction_ = neuralviewer::PassAction::Edit;
   neuralSplit_ = split, neuralSerial_ = neural_->settingsSerial(), neuralRuns_++;
   return true;
 }
@@ -1545,15 +1509,16 @@ std::string VkWeave::neuralGameStatus() const {
   if (neuralContent_ != neuralviewer::Game) return {};
   using Handoff = neuraloffload::ViewerHandoff;
   const char *policy = !neural_ ? "off" : neural_->gameHandoff() == Handoff::Waiting ? "waiting-display" :
-      gameNeuralPreview() ? "effects-preview" : explicitNeural() ? "explicit-source" : directHz_ >= 0.0 ? "refresh" : "viewer";
+      gameNeuralPreview() ? "effects-preview" : sourcePacedNeural() ? "explicit-source" : directHz_ >= 0.0 ? "refresh" : "viewer";
+  const auto budget = neural_ && directHz_ > 0.0 ? neuralviewer::originalBudget(neural_->gameSourceFps(), directHz_, lastWeaveMs_) : neuralviewer::OriginalBudget{};
   char line[640];
   std::snprintf(line, sizeof line,
                 "neural_game_policy = %s\nneural_game_stream = %s\nneural_game_action = %s\n"
                 "neural_game_source_ms = %.3f\nneural_game_budget_ms = %.3f\nneural_game_pass_ms = %.3f\nneural_game_hold_limit_ms = %.3f\n"
                 "neural_game_submits = %llu\nneural_game_probes = %llu\nneural_game_edited_originals = %llu\nneural_game_raw_originals = %llu\n",
-                policy, (explicitNeural() ? originalTimeline_.active() : originalPresents_.last.neuralEdited) ? "edited" : "raw", neuralviewer::word(passAction_),
-                originalBudget_.sourceMs, originalBudget_.maxPassMs, directPass_.ms, originalBudget_.maxHoldMs,
-                (unsigned long long)budgetedSubmits_, (unsigned long long)budgetedProbes_,
+                policy, originalPresents_.last.neuralEdited ? "edited" : "raw", neuralviewer::word(passAction_),
+                budget.sourceMs, budget.maxPassMs, directPass_.ms, 0.0,
+                (unsigned long long)budgetedSubmits_, 0ULL,
                 (unsigned long long)originalPresents_.edited, (unsigned long long)originalPresents_.raw);
   return line;
 }
@@ -1564,10 +1529,10 @@ std::string VkWeave::neuralGameStatus() const {
 void VkWeave::neuralRefresh() {
   if (!neural_ || !neural_->running() || neuralContent_ < 0) return;
   /* Direct games spend spare time only on a new original. Still allow restoring the original when switched off. */
-  if (gameNeuralPreview() && !neural_->finished(neural_->lastRun())) return;
+  if (sourcePacedNeural() && !neural_->finished(neural_->lastRun())) return;
   // A paused game must also redraw when its comparison line moves or closes.
   const bool removeSplit = neuralShown_ && neuralSplit_ >= 0.0f && !effectsPanelPreview_;
-  if (directHz_ >= 0.0 && !gameNeuralPreview() && !removeSplit && (!neuralShown_ || neural_->wants(neuralContent_))) return;
+  if (directHz_ >= 0.0 && !sourcePacedNeural() && !removeSplit && (!neuralShown_ || neural_->wants(neuralContent_))) return;
   if (!neuralShown_) {
     /* THE FRAME SHOWN CAME IN AS IT ARRIVED (the network was not ready, or the pass was off) and it is still the newest one:
        the pass on it now, if it may. Asked ten times a second at most */

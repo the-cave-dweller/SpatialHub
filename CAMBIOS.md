@@ -3,6 +3,11 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.78 · Neural durante el juego y contador de pantalla
+
+- Cuando el visor tiene asignado el Neural, conserva el último cuadro procesado mientras prepara el siguiente. Cerrar Efectos quita la división de comparación y mantiene el modelo activo durante el juego.
+- Con Weft, el contador distingue los FPS del juego de los originales y generados que llegan a la pantalla. El estado de rendimiento también usa la presentación confirmada cuando está disponible.
+
 ## Versión 3.2.76 · Foveado en 2D y 3D normal
 
 - El visor 2D también prepara la profundidad cuando el perfil neuronal usa «Profundidad y caras», incluso si los efectos de color no la piden. Así puede usar el foveado por profundidad y el contraste con el mismo perfil que el visor 3D. La reutilización temporal sigue su ajuste propio en ambos modos.

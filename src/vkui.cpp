@@ -2316,7 +2316,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   const bool generando = cuenta && cGenerados > 0.5f;
   /* (2.6.17) what is on screen: with MAKO, its real and generated ones together; with Weft, the pictures the viewer showed, as
      filling to the refresh shows only some of the real ones (a game at 30 on a CRT at 75: 30 real, 60 generated, 75 on screen) */
-  const float onScreen = st_.fg.weftLive && !deVideo && st_.fg.enPantalla > 0.5f ? st_.fg.enPantalla : cReales + cGenerados;
+  const float onScreen = st_.fg.screenConfirmed ? st_.fg.enPantalla : st_.fg.weftLive && !deVideo && st_.fg.enPantalla > 0.5f ? st_.fg.enPantalla : cReales + cGenerados;
   if (estilo >= 1 && estilo <= 3) {
     if (st_.fpsModo == 0 && !cuenta) return;
     char nP[16], nR[16], nG[16];
@@ -2404,7 +2404,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       std::snprintf(nt, sizeof nt, "%d", (int)std::lround(st_.fg.enPantalla));
       filas.push_back({idioma::tr("En pantalla"), {{nt, "fps"}}});
     }
-  } else if (basico && cuenta && !generando) {
+  } else if (basico && cuenta && !generando && !st_.fg.screenConfirmed) {
     char nb[16];
     std::snprintf(nb, sizeof nb, "%d", (int)std::lround(cReales));
     filas.push_back({idioma::tr("Juego"), {{nb, "fps"}}});
@@ -2422,12 +2422,13 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   }
   /* (v1.18) with MAKO's counter (the layer above MAKO and the counter below, like vkDaedalus's): the game's frames and
      those MAKO generates, each second */
-  if (!deVideo && cuenta && !(basico && !generando)) {
+  if (!deVideo && cuenta && (st_.fg.screenConfirmed || !(basico && !generando))) {
+    if (st_.fg.screenConfirmed && st_.fpsModo != 0) filas.push_back({idioma::tr("Juego"), {{nj, "fps"}}});
     char nr[16], ng[16];
     std::snprintf(nr, sizeof nr, "%d", (int)std::lround(cReales));
     std::snprintf(ng, sizeof ng, "%d", (int)std::lround(cGenerados));
-    filas.push_back({idioma::tr("Reales"), {{nr, "fps"}}});
-    filas.push_back({idioma::tr("Generados"), {{ng, "fps"}}});
+    filas.push_back({st_.fg.screenConfirmed ? idioma::tr("Originales mostrados") : idioma::tr("Reales"), {{nr, "fps"}}});
+    filas.push_back({st_.fg.screenConfirmed ? idioma::tr("Generados mostrados") : idioma::tr("Generados"), {{ng, "fps"}}});
     /* and the sum, what comes out of MAKO (Rodolfo: «no me da la cuenta»): with x3, each real one is three on screen, one
        real and two generated */
     char nt[16];

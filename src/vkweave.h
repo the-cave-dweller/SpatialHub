@@ -112,7 +112,7 @@ public:
   /* what the viewer is over now (neuralviewer::Content, -1 not known): told every turn, for a picture that stands still */
   void setNeuralContent(int content, double directHz = -1.0);
   bool neuralSource(int content, VkFormat format, bool cut = false);
-  bool neuralAcceptCapture(frame_trace::Time received);
+  bool neuralAcceptCapture() const;
   long neuralRuns() const { return neuralRuns_; }
   std::string neuralGameStatus() const;
 
@@ -542,16 +542,14 @@ private:
   /* (2.7.5) the neural pass (neuralSource, above) */
   NeuralStage *neural_ = nullptr;
   double directHz_ = -1.0;     /* refresh budget for direct or handed-off game frames; negative outside these paths, zero if unknown */
-  bool directPassAllowed(const neuralviewer::DirectPassKey &key, double now, double ageMs);
-  bool explicitNeural() const;
+  bool directPassAllowed(const neuralviewer::DirectPassKey &key, double now);
+  bool sourcePacedNeural() const;
   bool gameNeuralPreview() const;
   neuralviewer::DirectPassCost directPass_;
   neuralviewer::DirectPassKey timedKey_;
   bool directTimingPending_ = false;
   neuralviewer::PassAction passAction_ = neuralviewer::PassAction::Off;
-  neuralviewer::OriginalBudget originalBudget_;
-  neuralviewer::OriginalTimeline originalTimeline_;
-  uint64_t budgetedSubmits_ = 0, budgetedProbes_ = 0;
+  uint64_t budgetedSubmits_ = 0;
   frame_trace::OriginalPresents originalPresents_;
   struct NeuralRaw {       /* a frame as it came, kept while a run may still read it */
     VkImg img;
