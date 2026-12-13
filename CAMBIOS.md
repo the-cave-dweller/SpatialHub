@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.62 · Menos trabajo para los efectos de color
+
+- El visor omite la copia y los dos pases de preparación de profundidad cuando los efectos activos de ReShade solo necesitan el color. Los efectos que leen profundidad o consultan si está disponible conservan ese paso.
+
 ## Versión 3.2.58 · Cantos finos y modelo en la tarjeta del monitor
 
 - El visor usa pasos especializados para los cantos finos y para tramar una imagen completa con profundidad refinada. Conserva el relieve, los dos ojos y la salida HDR. Las demás vistas siguen usando el tramado general.
