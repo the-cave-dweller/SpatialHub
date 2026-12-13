@@ -3145,6 +3145,9 @@ T = {
 "La tarjeta de render aplica el efecto cuando se captura la ventana del juego. Con captura directa, se queda en el visor.": ("The render card applies the effect when the game's window is captured. With direct capture, the effect stays in the viewer.", "La carte de rendu applique l’effet lorsque la fenêtre du jeu est capturée. En capture directe, l’effet reste dans le visualiseur.", "Bei der Erfassung des Spielfensters führt die Render-Karte den Effekt aus. Bei direkter Erfassung bleibt er im Betrachter.", "捕获游戏窗口时，由渲染显卡应用此效果。使用直接捕获时，效果留在查看器中。", "ゲームウィンドウをキャプチャすると、レンダリングカードがエフェクトを適用します。直接キャプチャではビューアで処理します。"),
 "Consulta la tarjeta en cada efecto.": ("See each effect for its card.", "Voir la carte choisie pour chaque effet.", "Die Grafikkarte steht beim jeweiligen Effekt.", "请在每个效果中查看所用显卡。", "使用するカードは各エフェクトで確認できます。"),
 "Tarjeta por defecto": ("Default card", "Carte par défaut", "Standard-Grafikkarte", "默认显卡", "既定のカード"),
+"El escudo de la portada deja los efectos en el visor.": ("The cover shield keeps effects in the viewer.", "Le bouclier de la jaquette garde les effets dans la visionneuse.", "Das Schild am Cover hält die Effekte im Viewer.", "封面上的盾牌会将效果保留在查看器中。", "カバーのシールドでエフェクトがビューアに固定されます。"),
+"Efectos solo en el visor · activado": ("Viewer-only effects · on", "Effets dans la visionneuse uniquement · activé", "Effekte nur im Viewer · an", "仅在查看器中应用效果 · 已开启", "エフェクトはビューアのみ · オン"),
+"Efectos solo en el visor · apagado": ("Viewer-only effects · off", "Effets dans la visionneuse uniquement · désactivé", "Effekte nur im Viewer · aus", "仅在查看器中应用效果 · 已关闭", "エフェクトはビューアのみ · オフ"),
 }
 
 from traducciones_ru import RU

@@ -7495,7 +7495,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         /* (v1.18) they come and go with the card's highlight, and go where their place falls on the tilted card */
         if (!it.ayudas.empty()) z.gear = {cara.x + cara.w - 44.0f, cara.y + 2.0f, 42.0f, 42.0f};   /* (v1.77) where its gear is, or will be on hovering */
         if ((hov || rc > 0.004f) && !it.ayudas.empty()) {
-          auto boton = [&](const Rect &b0, const Rect &ico, int cual, float seen) {
+          auto boton = [&](const Rect &b0, const Rect &ico, int cual, float seen, bool shieldOn = false) {
             const bool hb = hov && dentro && b0.inside(mx_, my_);
             const float rb = realce(clv(25 + cual, kf), hb);
             float sx = b0.x + b0.w * 0.5f, sy = b0.y + b0.h * 0.5f;
@@ -7506,17 +7506,22 @@ void Hud::dibujaPanel(int vw, int vh) {
             mask9(b, 0, R(15.0f), 0.0f, 0.0f, 0.0f, (0.66f + 0.22f * rb) * rc * seen);
             if (rb > 0.004f) mask9({b.x - 1.0f, b.y - 1.0f, b.w + 2.0f, b.h + 2.0f}, 0, R(16.0f), accent[0], accent[1], accent[2], 0.55f * rb * rc * seen);
             const bool gold = cual == 3 && it.favourite;
-            icono({b.x + 6.0f, b.y + 6.0f, 18.0f, 18.0f}, ico, 1.0f, gold ? 0.80f : 1.0f, gold ? 0.30f : 1.0f, (cual == 3 && !gold ? 0.60f + 0.40f * rb : 0.88f + 0.12f * rb) * rc * seen);
+            const float r = cual == 4 ? (shieldOn ? 0.27f : 0.58f) : 1.0f;
+            const float g = cual == 4 ? (shieldOn ? 0.59f : 0.60f) : gold ? 0.80f : 1.0f;
+            const float blue = cual == 4 ? (shieldOn ? 1.0f : 0.63f) : gold ? 0.30f : 1.0f;
+            icono({b.x + 6.0f, b.y + 6.0f, 18.0f, 18.0f}, ico, r, g, blue,
+                  (cual == 3 && !gold ? 0.60f + 0.40f * rb : 0.88f + 0.12f * rb) * rc * seen);
           };
           /* (v1.75) only the gear is in sight, at the top right. The others (the star, lit if it is a favourite; the effects; and the eye, which
              hides the game or brings it back) come out of it, downwards, while the mouse is on it or on them. Rodolfo: «en la herramienta de
              settings», «que el hover ahi muestre los otros botones, hacia abajo», «si, solo el engranaje al frente». Subs: 2 the gear, 3 the
-             effects, 4 the eye, 5 the star */
+             effects, 4 the eye, 5 the star, 6 the shield */
           const Rect gone{-1e6f, -1e6f, 0.0f, 0.0f};
           const Rect eng{cara.x + cara.w - 38.0f, cara.y + 8.0f, 30.0f, 30.0f};
           const bool conEng = !it.ayudas[0].empty(), conEf = it.ayudas.size() > 1 && !it.ayudas[1].empty();
           const bool withEye = it.ayudas.size() > 2 && !it.ayudas[2].empty(), withStar = it.ayudas.size() > 3 && !it.ayudas[3].empty();
-          const int below = (withStar ? 1 : 0) + (conEf ? 1 : 0) + (withEye ? 1 : 0);
+          const bool withShield = conEng && static_cast<bool>(it.viewerEffects);
+          const int below = withShield + withStar + conEf + withEye;
           const Rect column{eng.x - 6.0f, eng.y - 6.0f, 42.0f, 42.0f + 36.0f * (float)below};
           if (hov && conEng && below > 0 && eng.inside(mx_, my_)) gearOpen_ = kf;
           else if (gearOpen_ == kf && !(hov && column.inside(mx_, my_))) gearOpen_ = 0;
@@ -7529,16 +7534,18 @@ void Hud::dibujaPanel(int vw, int vh) {
             if (there) down += 36.0f;
             return r;
           };
-          const Rect starBox = place(withStar), efx = place(conEf), eyeBox = place(withEye);
+          const Rect shieldBox = place(withShield), starBox = place(withStar), efx = place(conEf), eyeBox = place(withEye);
           if (hov) {
             z.subs.push_back(conEng ? eng : gone);
             z.subs.push_back(conEf && open ? efx : gone);
             z.subs.push_back(withEye && open ? eyeBox : gone);
             z.subs.push_back(withStar && open ? starBox : gone);
+            z.subs.push_back(withShield && open ? shieldBox : gone);
           }
           if (withEye && out > 0.01f) boton(eyeBox, it.hidden ? icoEye_ : icoEyeShut_, 2, out);
           if (conEf && out > 0.01f) boton(efx, icoEfectos_, 1, out);
           if (withStar && out > 0.01f) boton(starBox, icoStar_, 3, out);
+          if (withShield && out > 0.01f) boton(shieldBox, settingsIcons_[settingssections::Smoke], 4, out, it.viewerEffects());
           if (conEng) boton(eng, icoEngranaje_, 0, 1.0f);
         }
         break;
@@ -7618,6 +7625,9 @@ void Hud::dibujaPanel(int vw, int vh) {
         ayudaRaton = it.ayudas[2];   /* (v1.74) the eye's */
       if (it.tipo == ItemPanel::Juego && z.subs.size() > 4 && it.ayudas.size() > 3 && z.subs[4].inside(mx_, my_))
         ayudaRaton = it.ayudas[3];   /* (v1.75) the star's */
+      if (it.tipo == ItemPanel::Juego && z.subs.size() > 5 && it.viewerEffects && z.subs[5].inside(mx_, my_))
+        ayudaRaton = std::string(idioma::tr(it.viewerEffects() ? "Efectos solo en el visor · activado" : "Efectos solo en el visor · apagado")) +
+                     " · " + idioma::tr("Se aplica al volver a abrir el juego");
       /* (v1.16, PR #1) a slider's arrow: which value it goes back to */
       if (it.tipo == ItemPanel::Deslizador && it.textoFraccion && it.fracDefecto >= 0.0f && !z.subs.empty() && z.subs[0].inside(mx_, my_))
         ayudaRaton = idioma::trf("Volver a {}", {it.textoFraccion(it.fracDefecto)});
@@ -8782,7 +8792,7 @@ Hud::Hit Hud::rowsHit(float mx, float my, int *item, int *sub, float *frac) cons
         return it.plegable ? HitPanelItem : HitPanel;
       case ItemPanel::Juego:
         if (it.gris) return HitPanel;   /* (v1.16) in grey, still */
-        /* 1 the little pill, 2 the gear, 3 the effects, 4 the eye, 5 the star: whichever there is. (v1.75) All of them, and not the first three:
+        /* 1 the little pill, 2 the gear, 3 the effects, 4 the eye, 5 the star, 6 the shield. (v1.75) All of them, and not the first three:
            the eye's click fell through to the cover and started the game (Rodolfo: «dar click a ocultar esta abriendo el juego») */
         for (size_t k = 0; k < z.subs.size(); k++)
           if (z.subs[k].inside(mx, my) && sub) *sub = (int)k + 1;

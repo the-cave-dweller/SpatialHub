@@ -12,6 +12,9 @@ namespace anticheat {
 /* that Steam game's anticheat: «EasyAntiCheat», «BattlEye», «VAC»... or empty if none is seen (or it is not an installed
    game). It is cached until its appmanifest (Steam rewrites it when updating the game) or Steam's cache changes */
 std::string deJuego(const std::string &appid);
+// Optional Are We Anti-Cheat Yet index, used for the effects shield's automatic setting.
+bool listedByCatalog(const std::string &appid);
+bool refreshCatalog(std::string *err);
 /* an installed game's folder (steamapps/common/<installdir> of its library), or empty */
 std::string carpetaDeJuego(const std::string &appid);
 

@@ -3,6 +3,11 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.54 · Escudo de efectos en la portada
+
+- En el engrane de una portada, el escudo azul deja los efectos ReShade del juego en el visor. En gris se usa la tarjeta elegida para cada efecto. El escudo se activa por defecto al detectar anticheat y conserva la elección individual de cada juego. El cambio se aplica al volver a abrirlo.
+- `spatialhub integrations anticheat-catalog` actualiza el índice local de juegos de Steam de Are We Anti-Cheat Yet. Sirve para detectar títulos con anticheat. El estado de compatibilidad con Proton no cambia por sí solo el lugar donde se aplican los efectos.
+
 ## Versión 3.2.52 · Tarjeta por efecto de ReShade
 
 - Al desplegar un efecto de un juego puedes heredar el ajuste general, dejarlo en la tarjeta de render o aplicarlo en el visor. Los efectos del juego deben ir primero para respetar el orden con un solo traslado de la imagen. La ruta se aplica al abrir el juego.

@@ -3,13 +3,18 @@
 
 #include "../capa/anticheat.h"
 #include "integraciones.h"
+#include "json_mini.h"
 #include "util.h"
 
 #include <sys/stat.h>
+#include <unistd.h>
 
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <map>
 #include <mutex>
+#include <set>
 
 namespace anticheat {
 namespace {
@@ -109,6 +114,72 @@ std::string deJuego(const std::string &appid) {
   }
   g_vistos[appid] = {s, cual};
   return cual;
+}
+
+bool listedByCatalog(const std::string &appid) {
+  if (!esAppid(appid)) return false;
+  const std::string path = rutaEstadoOdyssey("anticheat-catalog.ids");
+  struct stat st{};
+  if (::stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > 65536) return false;
+  const std::string version = path + ":" + std::to_string(st.st_ino) + ":" + sello(path);
+  static std::mutex mutex;
+  static std::string seen;
+  static std::set<std::string> ids;
+  std::lock_guard<std::mutex> lock(mutex);
+  if (version != seen) {
+    std::ifstream file(path);
+    if (!file) return false;
+    std::set<std::string> entries;
+    for (std::string id; file >> id;)
+      if (esAppid(id)) entries.insert(id);
+    if (!file.eof()) return false;
+    ids.swap(entries);
+    seen = version;
+  }
+  return ids.count(appid) != 0;
+}
+
+bool refreshCatalog(std::string *err) {
+  constexpr const char *command = "curl -q -fsSL --proto =https --proto-redir =https --max-time 20 --max-filesize 2097152 "
+                                  "https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/master/games.json";
+  std::string response;
+  json::Value entries;
+  if (runCapture(command, response) != 0 || !json::parse(response, entries) || !entries.isArray()) {
+    if (err) *err = "Could not read the Are We Anti-Cheat Yet catalog.";
+    return false;
+  }
+  std::set<std::string> ids;
+  for (const auto &entry : entries.items) {
+    const auto *stores = entry.get("storeIds");
+    const auto *protections = entry.get("anticheats");
+    if (!stores || !protections || !protections->isArray() || protections->items.empty()) continue;
+    const std::string id = stores->text("steam");
+    if (esAppid(id)) ids.insert(id);
+  }
+  if (ids.empty()) {
+    if (err) *err = "The anticheat catalog contained no Steam games.";
+    return false;
+  }
+  const std::string path = rutaEstadoOdyssey("anticheat-catalog.ids");
+  std::string temporary = path + ".XXXXXX";
+  const int fd = ::mkstemp(temporary.data());
+  if (fd < 0) {
+    if (err) *err = "Could not open a temporary anticheat catalog.";
+    return false;
+  }
+  FILE *file = ::fdopen(fd, "w");
+  bool saved = file != nullptr;
+  if (file) {
+    for (const auto &id : ids)
+      if (std::fprintf(file, "%s\n", id.c_str()) < 0) saved = false;
+    saved = std::fclose(file) == 0 && saved;
+  } else {
+    ::close(fd);
+  }
+  if (saved && std::rename(temporary.c_str(), path.c_str()) == 0) return true;
+  ::unlink(temporary.c_str());
+  if (err) *err = "Could not save the anticheat catalog.";
+  return false;
 }
 
 }  // namespace anticheat

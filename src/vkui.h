@@ -116,6 +116,7 @@ public:
     std::string letter;      /* (v1.74) a Seccion of Juegos by name: its letter, which goes in the strip */
     bool favourite = false;  /* (v1.75) its star is lit */
     bool hidden = false;     /* (v1.74) a cover of the hidden ones: its eye brings it back */
+    std::function<bool()> viewerEffects;  /* Read only when the cover's shield is visible. */
     float glow[3] = {0.0f, 0.0f, 0.0f};   /* (v1.72) its colour, for its frame; all 0 = the accent's */
     int store = -1;          /* (1.98) a game's store, its place in State::stores: its icon on the cover (-1: none) */
     bool noChip = false;     /* (1.98) without the 2D | 3D chip: another store's game, whose window is not known beforehand */

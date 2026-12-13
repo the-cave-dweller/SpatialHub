@@ -128,6 +128,10 @@ bool ownLsfgVk(const Ajustes &a);
 int runningEffectsInGame(const std::string &appid);
 inline constexpr const char *kEffectsLayerKey = ".effects_layer";
 inline constexpr const char *kEffectsConfigKey = ".effects_config";
+inline constexpr const char *kEffectsViewerOnlyKey = "efectos_solo_visor";
+// Per-game ReShade policy. An explicit 0 or 1 overrides detection. An empty setting restores detection.
+bool effectsViewerOnly(const Estado &e, const std::string &appid);
+bool managedEffectsConfig(const std::string &path);
 std::string rutaCapaEfectos(const std::string &appid);
 launchdecision::EffectsDecision effectsOf(const Ajustes &a);
 void addEffectsKeys(Ajustes &a, const std::string &appid);

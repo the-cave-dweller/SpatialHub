@@ -428,6 +428,7 @@ Estado cargar() {
       else if (k == ".propia") j.propia = v == "1";
       else if (k == ".nf_exe") j.nfExe = v;
       else if (k == ".nf_gpu") j.nfGpu = v;
+      else if (k == kEffectsViewerOnlyKey && (v == "0" || v == "1")) j.propios[k] = v;
       else if (k == ".nuevo") {   /* (v1.90) «1 gamemoderun» */
         const int kind = std::atoi(v.c_str());
         const size_t sp = v.find(' ');
@@ -464,6 +465,8 @@ bool guardar(const Estado &e, std::string *err) {
     t += "\n[" + id + "]\n";
     for (const std::string &k : claves())
       if (const auto it = j.propios.find(k); it != j.propios.end()) t += k + " = " + it->second + "\n";
+    if (const auto it = j.propios.find(kEffectsViewerOnlyKey); it != j.propios.end() && (it->second == "0" || it->second == "1"))
+      t += it->first + " = " + it->second + "\n";
     for (const char *k : {".steam_outer", ".steam_env"})
       if (const auto it = j.propios.find(k); it != j.propios.end() && !it->second.empty()) t += std::string(k) + " = " + it->second + "\n";
     if (j.visto) t += ".linea_steam = " + j.lineaSteam + "\n";
@@ -513,6 +516,22 @@ Ajustes efectivo(const Estado &e, const std::string &appid) {
 }
 
 std::string sinCapa(const std::string &appid) { return appid.empty() ? std::string() : anticheat::deJuego(appid); }
+
+bool effectsViewerOnly(const Estado &e, const std::string &appid) {
+  if (appid.empty()) return false;
+  const auto game = e.juegos.find(appid);
+  if (game != e.juegos.end()) {
+    const auto choice = game->second.propios.find(kEffectsViewerOnlyKey);
+    if (choice != game->second.propios.end() && (choice->second == "0" || choice->second == "1")) return choice->second == "1";
+  }
+  return anticheat::listedByCatalog(appid) || !sinCapa(appid).empty();
+}
+
+bool managedEffectsConfig(const std::string &path) {
+  if (!launchdecision::isEffectsLayerConfig(path)) return false;
+  const auto owner = std::filesystem::path(path).parent_path().parent_path().parent_path().filename();
+  return owner == "spatialhub" || owner == "odysseyvk";
+}
 
 launchdecision::Generator generatorOf(const Estado &e, const std::string &appid) {
   if (appid.empty()) return launchdecision::Generator::None;
@@ -608,6 +627,42 @@ std::string withoutDroppedWsiWords(const std::string &text, const WsiWords &rule
   }
   return dropped ? unir(kept) : text;
 }
+
+// Only remove our environment assignments. A game's arguments and a user's layer config keep their original spelling.
+bool stripManagedEffects(std::string &text, bool steamLine = false) {
+  if (text.find("_CONFIG_FILE") == std::string::npos && text.find(launchdecision::kRenderEffectsPlan) == std::string::npos) return false;
+  std::vector<game_command::Word> words;
+  game_command::split(text, words);
+  size_t end = words.size();
+  if (steamLine) {
+    const auto command = std::find_if(words.begin(), words.end(), [](const auto &w) { return w.value == "%command%"; });
+    if (command == words.end()) return false;  // Without the placeholder Steam passes the line as game arguments.
+    end = static_cast<size_t>(command - words.begin());
+  }
+  std::vector<size_t> drop;
+  auto inspect = [&](size_t i) {
+    const auto &word = words[i].value;
+    const size_t eq = word.find('=');
+    const auto key = word.substr(0, eq);
+    if (key == launchdecision::kRenderEffectsPlan ||
+        ((key == "VKDAEDALUS_CONFIG_FILE" || key == "VKBASALT_CONFIG_FILE") && managedEffectsConfig(word.substr(eq + 1))))
+      drop.push_back(i);
+  };
+  auto prefix = [&](size_t i) {
+    while (i < end && game_command::isAssignment(words[i].value)) inspect(i++);
+    for (size_t at : game_command::readPrefix(words, i, end).assignments) inspect(at);
+  };
+  prefix(0);
+  const size_t child = game_command::shellStart(text, words, end).child;
+  if (child < end && game_command::programName(words[child]) == "gamescope") {
+    size_t i = child + 1;
+    while (i < end && words[i].value != "--") ++i;
+    if (i < end) prefix(i + 1);
+  }
+  for (auto it = drop.rbegin(); it != drop.rend(); ++it) game_command::eraseWords(text, words, {*it, *it + 1});
+  if (!drop.empty() && strTrim(text).empty()) text.clear();
+  return !drop.empty();
+}
 }  // namespace
 std::vector<std::string> ignoredWsiWords(const Ajustes &a) {
   const WsiWords rule = wsiWordsOf(a);
@@ -638,6 +693,19 @@ Ajustes paraLinea(const Estado &e, const std::string &appid) {
   const launchdecision::Generator generator = generatorOf(e, appid);
   a["mako"] = launchdecision::decide(launchInput(a, appid, generator)).makoLoaded ? "1" : "0";
   a[kGeneratorKey] = launchdecision::name(generator);
+  if (effectsViewerOnly(e, appid)) {
+    bool suppressed = a["efectos_juego"] == "1";
+    a["efectos_juego"] = "0";
+    for (const char *key : {"otros", ".steam_outer", "comando"})
+      if (auto it = a.find(key); it != a.end() && stripManagedEffects(it->second)) suppressed = true;
+    if (suppressed) {
+      static std::mutex mutex;
+      static std::set<std::string> told;
+      std::lock_guard<std::mutex> lock(mutex);
+      if (told.insert(appid).second)
+        std::fprintf(stderr, "[launch] Game %s: the effects shield keeps SpatialHub ReShade effects in the viewer\n", appid.c_str());
+    }
+  }
   addEffectsKeys(a, appid);
   /* (2.6.32) what of the game's own is left out of its line (recipe), said once per game and process */
   if (const std::vector<std::string> ignored = ignoredWsiWords(a); !ignored.empty()) {
@@ -678,6 +746,15 @@ void addEffectsKeys(Ajustes &a, const std::string &appid) {
 }
 
 void fijar(Estado &e, const std::string &appid, const std::string &clave, const std::string &valor) {
+  if (clave == kEffectsViewerOnlyKey) {
+    if (appid.empty()) return;
+    if (valor == "0" || valor == "1") e.juegos[appid].propios[clave] = valor;
+    else if (valor.empty() || valor == "auto") {
+      const auto game = e.juegos.find(appid);
+      if (game != e.juegos.end()) game->second.propios.erase(clave);
+    }
+    return;
+  }
   auto pon = [&](const std::string &k, const std::string &v) {
     if (appid.empty()) {
       e.todos[k] = v;
@@ -715,11 +792,11 @@ void fijar(Estado &e, const std::string &appid, const std::string &clave, const 
 
 void comoTodos(Estado &e, const std::string &appid) {
   Juego &j = e.juegos[appid];
-  /* (2.6.20) where its effects run is chosen in the Efectos menu, not in Integraciones: it stays */
-  const auto effects = j.propios.find("efectos_juego");
-  const std::string kept = effects == j.propios.end() ? std::string() : effects->second;
-  j.propios.clear();
-  if (!kept.empty()) j.propios["efectos_juego"] = kept;
+  // The effects menu and the cover's shield own these choices across integration resets.
+  Ajustes kept;
+  for (const char *key : {"efectos_juego", kEffectsViewerOnlyKey})
+    if (const auto it = j.propios.find(key); it != j.propios.end()) kept.insert(*it);
+  j.propios = std::move(kept);
   j.propia = false;
 }
 
@@ -1165,7 +1242,7 @@ static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, lau
       }
     for (const launchdecision::EffectsLayer layer : {launchdecision::EffectsLayer::VkDaedalus, launchdecision::EffectsLayer::VkBasalt})
       if (!nuestra && effectsIn == launchdecision::EffectsLayer::None && nombre == launchdecision::configVariable(layer) &&
-          launchdecision::isEffectsLayerConfig(valor))
+          managedEffectsConfig(valor))
         effectsIn = layer, nuestra = true;
     if (!nuestra && nombre == "NEURAL_FORGE_TARGET_EXE" && exe.empty()) {
       exe = valor;
@@ -2347,6 +2424,8 @@ bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::m
       /* only what changed from outside: the rest stays as it was (everybody's, or what is pending to be written) */
       if (hayVieja)
         if (const auto it = vieja.ajustes.find(k); it != vieja.ajustes.end() && it->second == v) continue;
+      // A shielded line omits the config even when the saved effects route is the game.
+      if (k == "efectos_juego" && v == "0" && effectsViewerOnly(e, id)) continue;
       if (k == "nf_offload" && automatic && ((v == "1") == carries || (v == "0" && !hayVieja))) continue;
       const auto t = e.todos.find(k);
       if ((t != e.todos.end() ? t->second : deFabrica().at(k)) == v) j.propios.erase(k);
@@ -2388,9 +2467,15 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
     if (!esAppid(id)) continue;   /* (1.98) another store's game: its file, not Steam's line */
     const auto s = steam.find(id);
     const std::string cur = s == steam.end() ? std::string() : s->second;
-    // A line of the user's own keeps its words; only a legacy wrapper in it becomes the current command.
+    std::string cleaned = cur;
+    const bool staleEffects = stripManagedEffects(cleaned, true) && effectsViewerOnly(e, id);
+    const auto keepCustomLine = [&] {
+      std::string line = staleEffects ? cleaned : cur;
+      game_command::modernizeWrappers(line);
+      if (line != cur) sal[id] = std::move(line);
+    };
     if (const auto it = e.juegos.find(id); it != e.juegos.end() && it->second.propia) {
-      if (std::string modern = cur; game_command::modernizeWrappers(modern)) sal[id] = modern;
+      keepCustomLine();
       continue;
     }
     const Recipe wanted = recipeOf(e, id);
@@ -2403,7 +2488,7 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
          SpatialHub») */
       const auto it = e.juegos.find(id);
       if (it != e.juegos.end() && it->second.visto && !it->second.propia && strTrim(cur) != quiero) sal[id] = quiero;
-      else if (std::string modern = cur; game_command::modernizeWrappers(modern)) sal[id] = modern;
+      else keepCustomLine();
       continue;
     }
     /* what the current one says, with what it does not decide taken from everybody's: if the same line comes out, it is not
@@ -2414,7 +2499,7 @@ std::map<std::string, std::string> porEscribir(const Estado &e, const std::vecto
     addEffectsKeys(comoEsta, id);
     /* (v1.18) except the one that carries gamescope without DISABLE_GAMESCOPE_WSI=1: it says the same as the wanted one,
        but it is the one that brings gamescope down, and it has to be written with the variable */
-    if (!l.faltaWsi && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) {
+    if (!l.faltaWsi && !staleEffects && linea(comoEsta, l.nfExe, l.nfGpu, l.makoRender) == quiero) {
       if (wanted.gameWrapper && !l.wrapped) {
         if (l.commandOffset == std::string::npos) sal[id] = quiero;
         else sal[id] = std::string(cur).insert(l.commandOffset, std::string(game_command::kSavedInvocation) + " ");

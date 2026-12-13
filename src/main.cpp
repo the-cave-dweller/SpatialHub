@@ -180,6 +180,7 @@ Usage: spatialhub COMMAND [OPTIONS]
   doctor                          Check the lens, scaler, IR camera, output and permissions
   environment                     Show supported desktop integration
   integrations [list|write|detect] Inspect or write the Steam launch options (close Steam before writing)
+  integrations anticheat-catalog   Download the Are We Anti-Cheat Yet catalog for the effects shield
   stores [list|write|refresh]      Inspect or update launcher integration and refresh games and covers
   effects [list|sources|download ID|remove ID|clean]
                                   Manage the effects library
@@ -3237,8 +3238,9 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
      a config of ours left by an earlier line is taken out, with the enable variable that came only with it */
   if (!appid.empty()) {
     ::unsetenv(launchdecision::kRenderEffectsPlan);
-    auto fx = integ::effectsOf(settings);
-    efectos::Ajustes layerEffects = efectos::cargar(appid);
+    const bool viewerOnly = integ::effectsViewerOnly(e, appid);
+    auto fx = viewerOnly ? launchdecision::EffectsDecision{} : integ::effectsOf(settings);
+    efectos::Ajustes layerEffects = viewerOnly ? efectos::Ajustes{} : efectos::cargar(appid);
     const bool splitEffects = std::any_of(layerEffects.lista.begin(), layerEffects.lista.end(),
       [](const efectos::Efecto &effect) { return effect.route != efectos::EffectRoute::Inherit; });
     std::string renderEffects;
@@ -3280,7 +3282,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
                    appid.c_str(), launchdecision::name(fx.layer));
     for (const launchdecision::EffectsLayer layer : {launchdecision::EffectsLayer::VkDaedalus, launchdecision::EffectsLayer::VkBasalt}) {
       const char *config = std::getenv(launchdecision::configVariable(layer));
-      if (layer == fx.layer || !config || !launchdecision::isEffectsLayerConfig(config)) continue;
+      if (layer == fx.layer || !config || !integ::managedEffectsConfig(config)) continue;
       ::unsetenv(launchdecision::configVariable(layer));
       const bool ownSwitch = layer == launchdecision::EffectsLayer::VkDaedalus ? setting("vkdaedalus") == "1" || setting("vkdaedalus_run") == "1"
                                                                             : setting("vkbasalt") == "1";
@@ -3309,6 +3311,9 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
         std::fprintf(stderr, "[spatialhub] Game %s: the effects config for %s could not be written, so they run in the viewer: %s\n", appid.c_str(),
                      launchdecision::name(fx.layer), err.c_str());
       }
+    } else if (viewerOnly) {
+      std::fprintf(stderr, "[spatialhub] Game %s: SpatialHub ReShade effects stay in the viewer (%s)\n", appid.c_str(),
+                   setting(integ::kEffectsViewerOnlyKey) == "1" ? "per-game shield enabled" : "anti-cheat detected or cataloged");
     } else if (!splitEffects && setting("efectos_juego") == "1") {
       std::fprintf(stderr, "[spatialhub] Game %s: its effects were chosen inside it, but neither vkDaedalus nor vkBasalt is installed: they run in the viewer\n",
                    appid.c_str());
@@ -6182,6 +6187,19 @@ static int cmdMako(int argc, char **argv) {
 
 static int cmdIntegraciones(int argc, char **argv) {
   const std::string que = argc > 0 ? argv[0] : "list";
+  if (que == "anticheat-catalog") {
+    if (argc != 1) {
+      std::fprintf(stderr, "Usage: spatialhub integrations anticheat-catalog\n");
+      return 2;
+    }
+    std::string error;
+    if (!anticheat::refreshCatalog(&error)) {
+      std::fprintf(stderr, "Could not update the anti-cheat catalog: %s\n", error.c_str());
+      return 1;
+    }
+    std::puts("Updated the Are We Anti-Cheat Yet catalog for the effects shield.");
+    return 0;
+  }
   std::vector<std::string> ids;
   std::map<std::string, std::string> nombres;
   for (const prefs::Juego &j : prefs::juegosSteam(false)) ids.push_back(j.id), nombres[j.id] = j.nombre;
@@ -6290,7 +6308,7 @@ static int cmdIntegraciones(int argc, char **argv) {
     return errS.empty() ? 0 : 1;
   }
   if (que != "list") {
-    std::fprintf(stderr, "Usage: spatialhub integrations [list|write|line TEXT]\n");
+    std::fprintf(stderr, "Usage: spatialhub integrations [list|write|line TEXT|anticheat-catalog]\n");
     return 2;
   }
   std::map<std::string, std::string> steam;

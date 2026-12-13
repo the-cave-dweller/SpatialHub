@@ -8130,6 +8130,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
      selector, to leave): the rest of the tab keeps quiet */
   const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;   /* empty: everybody's */
   const bool specificGame = isGameEffectTarget(app);
+  const bool viewerOnly = specificGame && integ::effectsViewerOnly(integ::cargar(), app);
   /* (2.7.0) the two kinds, each in its tab (g_efectosTab). (2.7.5) The videos and the desktop have neural rendering too where the
      plugin's viewer module is installed: pages of their own, with their own settings and profiles, never a game's */
   const bool viewerPage = (app == efectos::kVideos || app == efectos::kDesktop) && neuralViewerInstalled();
@@ -8384,7 +8385,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   if (app.empty() || specificGame) {
     const integ::Estado ie = integ::cargar();
     const integ::Ajustes ia = integ::efectivo(ie, app);
-    const bool inGame = ia.count("efectos_juego") && ia.at("efectos_juego") == "1";
+    const bool inGame = !viewerOnly && ia.count("efectos_juego") && ia.at("efectos_juego") == "1";
     integ::Ajustes withGame = ia;
     withGame["efectos_juego"] = "1";
     const launchdecision::EffectsLayer layer = integ::effectsOf(withGame).layer;
@@ -8396,8 +8397,9 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
                             {layer == launchdecision::EffectsLayer::VkBasalt ? "vkBasalt" : "vkDaedalus"})};
     w.elegido = inGame ? 1 : 0;
     effectsInGame = inGame && layer != launchdecision::EffectsLayer::None;
-    w.estadosOpc = {0, layer == launchdecision::EffectsLayer::None && !inGame ? 2 : 0};
+    w.estadosOpc = {0, viewerOnly || (layer == launchdecision::EffectsLayer::None && !inGame) ? 2 : 0};
     if (layer == launchdecision::EffectsLayer::None) w.ayudas[1] = idioma::tr("Hace falta vkDaedalus o vkBasalt instalado.");
+    if (viewerOnly) w.ayudas[1] = w.nota = idioma::tr("El escudo de la portada deja los efectos en el visor.");
     if (specificGame) {
       const auto own = ie.juegos.find(app);
       w.propio = own != ie.juegos.end() && own->second.propios.count("efectos_juego");
@@ -8407,7 +8409,8 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       static int running = -1;
       const double now = (double)std::time(nullptr);
       if (app != lastApp || now - lastLook >= 2.0) lastApp = app, lastLook = now, running = integ::runningEffectsInGame(app);
-      if (running >= 0 && running != (inGame ? 1 : 0)) w.nota = idioma::tr("Se aplica al volver a abrir el juego");
+      if (running >= 0 && running != (inGame ? 1 : 0))
+        w.nota += (w.nota.empty() ? "" : " ") + std::string(idioma::tr("Se aplica al volver a abrir el juego"));
     }
     pon(w, "efx:donde:" + app);
   }
@@ -8492,6 +8495,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   m.tipo = Hud::ItemPanel::Interruptor, m.rotulo = idioma::tr("Efectos"), m.valor = a.puestos;
   m.nota = app == efectos::kVideos ? idioma::tr("Se aplican a cada cuadro del vídeo en el visor")
            : desktopPage ? idioma::tr("Corren en el visor Full 3D sobre todo el escritorio, antes del 3D, con su profundidad")
+           : viewerOnly ? idioma::tr("Corren en el visor sobre cada cuadro del juego")
            : hasEffectRoutes ? idioma::tr("Consulta la tarjeta en cada efecto.")
            : effectsInGame ? idioma::tr("Corren dentro del juego, sin profundidad")
            : st.sin3D ? idioma::tr("Corren en el visor sobre cada cuadro del juego")
@@ -8562,9 +8566,15 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       Hud::ItemPanel where;
       where.tipo = Hud::ItemPanel::Opciones, where.rotulo = idioma::tr("Dónde corre");
       where.opciones = {idioma::tr("Ajuste general"), idioma::tr("Tarjeta de render"), idioma::tr("En el visor")};
-      where.elegido = static_cast<int>(e.route), where.bloque = static_cast<int>(i);
-      where.nota = idioma::tr("Se aplica al volver a abrir el juego");
+      where.elegido = static_cast<int>(viewerOnly ? efectos::EffectRoute::Viewer : e.route), where.bloque = static_cast<int>(i);
+      where.nota = idioma::tr(viewerOnly ? "El escudo de la portada deja los efectos en el visor." : "Se aplica al volver a abrir el juego");
       for (const efectos::EffectRoute route : kEffectRoutes) {
+        if (viewerOnly) {
+          const bool game = route == efectos::EffectRoute::Game;
+          where.estadosOpc.push_back(game ? 2 : 0);
+          where.ayudas.push_back(game ? where.nota : std::string());
+          continue;
+        }
         auto chain = a.lista;
         chain[i].route = route, chain[i].activo = true;
         const auto plan = efectos::partitionEffects(chain, locations.inherited, locations.gameFiles, locations.depthEffects);
@@ -8932,6 +8942,11 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
     efectos::Efecto *effect = a.buscar(que.substr(5));
     if (!effect) return false;
     const efectos::EffectRoute route = kEffectRoutes[sub];
+    const bool viewerOnly = integ::effectsViewerOnly(integ::cargar(), app);
+    if (viewerOnly && route == efectos::EffectRoute::Game) {
+      if (aviso) *aviso = idioma::tr("El escudo de la portada deja los efectos en el visor.");
+      return false;
+    }
     if (effect->route == route) return false;
     const bool wasActive = effect->activo;
     effect->route = route;
@@ -8939,7 +8954,7 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
     const auto locations = effectRouteOptions(app, efectos::disponibles());
     const auto plan = efectos::partitionEffects(a.lista, locations.inherited, locations.gameFiles, locations.depthEffects);
     effect->activo = wasActive;
-    if (!plan.valid()) {
+    if (!viewerOnly && !plan.valid()) {
       if (aviso) *aviso = effectRouteReason(plan.issue);
       return false;
     }
@@ -12894,9 +12909,16 @@ static void gamesRows(Hud::State &st, const Valores &v, const std::vector<Juego>
      its own. What is not installed, in grey */
   auto inView = [&](const Juego &j) { return g_storeView < 0 || j.store == g_storeView; };
   if (g_storeView >= stores::kEpic && g_storeView <= stores::kAmazon) accountRows(st, ids, g_storeView - stores::kEpic, perStore[g_storeView]);
+  const auto integrations = std::make_shared<const integ::Estado>(integ::cargar());
   auto cover = [&](const Juego &j, bool hidden) {
     Hud::ItemPanel fila;
     fila.hidden = hidden, fila.favourite = in(v.juegosFavoritos, j.id);
+    if (j.installed) {
+      fila.viewerEffects = [integrations, app = j.id, on = -1]() mutable {
+        if (on < 0) on = integ::effectsViewerOnly(*integrations, app);
+        return on != 0;
+      };
+    }
     /* (1.98) its store's icon on the cover while they go mixed; without the 2D | 3D chip in another store's (its window is not known
        by its name beforehand: it goes like any full-screen game) */
     fila.store = st.stores.size() > 1 && g_storeView < 0 && j.store >= 0 && j.store < stores::kCount ? placeOf[j.store] : -1;
@@ -14285,6 +14307,16 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     g_seeHidden = !g_seeHidden;
     return true;
   }
+  if (id.rfind("juego:", 0) == 0 && sub == 6) {   /* the effects shield */
+    const std::string app = id.substr(6);
+    if (!isGameEffectTarget(app)) return false;
+    const bool on = integ::effectsViewerOnly(integ::cargar(), app);
+    const std::string before = g_integJuego;
+    g_integJuego = app;
+    const bool changed = cambiarIntegracion(integ::kEffectsViewerOnlyKey, on ? "0" : "1", juegos, aviso);
+    g_integJuego = before;
+    return changed;
+  }
   if (id.rfind("juego:", 0) == 0 && sub >= 4) {   /* 4 the eye, 5 the star */
     if (sub > 5) return false;
     const Valores now = leer();
@@ -14332,6 +14364,10 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
   if (id.rfind("efx:donde:", 0) == 0) {   /* (2.6.20) where a game's effects run: its launch line, as in Integraciones */
     if (sub != 0 && sub != 1) return false;
     const std::string app = id.substr(10);
+    if (sub == 1 && integ::effectsViewerOnly(integ::cargar(), app)) {
+      if (aviso) *aviso = idioma::tr("El escudo de la portada deja los efectos en el visor.");
+      return false;
+    }
     const std::string before = g_integJuego;
     g_integJuego = app;
     cambiarIntegracion("efectos_juego", sub == 1 ? "1" : "0", juegos, aviso);
