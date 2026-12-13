@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.66 · Dos ranuras en la captura directa
+
+- La subida experimental entre tarjetas puede leer de dos ranuras independientes. Si una sigue ocupada, el juego tiene la otra disponible o recurre a la copia habitual. El visor toma el cuadro más reciente que esté listo. Para probar dos ranuras, define `SPATIALHUB_DIRECT_HOST_SLOTS=2` junto con `SPATIALHUB_DIRECT_HOST_UPLOAD=1` tanto en el juego como en el visor.
+
 ## Versión 3.2.64 · Subida directa entre tarjetas
 
 - Incluye una ruta experimental para que el visor suba cuadros de la captura directa desde la memoria compartida sin una copia intermedia por la CPU. Cuando la ranura está ocupada o la tarjeta no admite la importación, usa la ruta habitual sin esperar al visor. Para probarla, define `SPATIALHUB_DIRECT_HOST_UPLOAD=1` tanto en el juego como en el visor. Conserva la mejora de ReShade de la 3.2.62.
