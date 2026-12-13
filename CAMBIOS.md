@@ -6,6 +6,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## 3.2.90
 
+- Al iniciar Cyberpunk 2077 con el juego y el visor en tarjetas distintas, aparece un único consejo si Reflex está activo y el juego tiene apagada su generación de cuadros.
 - Las columnas flotantes de Fondos, Efectos y las demás vistas previas siguen el lado del cursor. Conservan su lado al cruzar el centro y mientras se arrastra el deslizador de comparación.
 - Los ajustes de cada pase abren un panel pegado a la derecha de la columna principal. La lista de pases sigue visible y permite cambiar de pase directamente. Las dos columnas se apartan juntas del deslizador.
 

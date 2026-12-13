@@ -100,6 +100,7 @@ typedef struct OdvkFgCuenta {
   uint32_t modoPresenta;   /* (v1.27, in what used to be padding) the VkPresentModeKHR of the game's swapchain + 1; 0 = unknown */
   uint64_t reales;   /* the game's (above MAKO) */
   uint64_t salida;   /* those coming out of MAKO (below): real and generated */
+  uint64_t reflexDeviceMode;  /* offset 32, actual presenting device and accepted Reflex mode; zero in older layers */
 } OdvkFgCuenta;
 
 /* where each thing is inside the region */

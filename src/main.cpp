@@ -44,6 +44,7 @@
 #include "fg_memory.h"
 #include "weft_migration.h"
 #include "game_copies.h"
+#include "reflex_notice.h"
 #include "report_capture.h"   /* (3.0.14) the game capture of a bug report */
 #include "gpu_health.h"   /* (3.2.32) a card that asks for a reset */
 #include "anticheat.h"
@@ -3570,6 +3571,28 @@ struct CrashWatch {
   }
 };
 
+// Stop looking once this launch's native Reflex mode and both actual devices are known.
+static bool checkReflexHint(const std::string &marker) {
+  struct stat stateFile{};
+  if (::stat(ajuste::rutaEstado().c_str(), &stateFile) != 0 || std::abs(std::difftime(std::time(nullptr), stateFile.st_mtime)) > 3.0) return false;
+  const long pid = reflexnotice::sourcePid(ajuste::leerEstado());
+  if (!pid) return false;
+  const std::string proc = "/proc/" + std::to_string(pid);
+  std::string env;
+  if (!readSmallFile(proc + "/environ", env) || reportcapture::envValue(env, gamecopies::kSessionVar) != std::to_string(::getpid())) return false;
+  std::string prefix = reportcapture::envValue(env, "WINEPREFIX");
+  if (prefix.empty()) {
+    const std::string compat = reportcapture::envValue(env, "STEAM_COMPAT_DATA_PATH");
+    if (!compat.empty()) prefix = compat + "/pfx";
+  }
+  std::string settings;
+  if (!prefix.empty() && prefix.front() == '/' && readSmallFile(proc + "/root" + prefix + reflexnotice::kSettings, settings) &&
+      reflexnotice::compatibleSettings(settings) && reflexnotice::claim(marker))
+    avisoPropio(idioma::tr("NVIDIA Reflex en Cyberpunk 2077"),
+                {idioma::tr("Tienes NVIDIA Reflex activado. Si notas tirones al usar dos tarjetas, prueba a desactivarlo en Ajustes → Vídeo del juego.")}, 8);
+  return true;
+}
+
 static int cmdJuego(int argc, char **argv) {
   int i0 = argc > 0 && std::strcmp(argv[0], "--") == 0 ? 1 : 0;
   if (argc - i0 <= 0) {
@@ -3603,6 +3626,9 @@ static int cmdJuego(int argc, char **argv) {
     if (nfRule > 0.0 && nfapp::removeRule()) std::fprintf(stderr, "[neural-forge] took off the KWin rule for its app's window\n");
     nfRule = 0.0;
   };
+  const std::string reflexMarker = rutaConfigOdyssey("cyberpunk-reflex-hint-shown");
+  bool watchReflex = appid == reflexnotice::kGame && !fileExists(reflexMarker);
+  const double reflexDeadline = monotonicSeconds() + 120.0;
   int rc = 0;
   for (int vez = 0; vez < 2; vez++) {
     const char *nf = std::getenv("NEURAL_FORGE_ENABLE");
@@ -3648,6 +3674,7 @@ static int cmdJuego(int argc, char **argv) {
       reportcapture::answerThreadRequest((long)::getpid());   /* (3.0.14) a bug report asks where the game's threads wait */
       if (!appid.empty() && t - guardLook >= 2.0) {
         guardLook = t;
+        if (watchReflex && (monotonicSeconds() > reflexDeadline || checkReflexHint(reflexMarker))) watchReflex = false;
         for (const fguard::Record &r : fguard::readStore(fguard::storePath())) {
           if (r.app != appid || r.level == "kept" || r.when < guardSince || !guardTold.insert(r.feature + " " + r.level).second) continue;
           const bool reduced = r.level == "reduced";

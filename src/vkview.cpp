@@ -101,6 +101,7 @@
 #include "fg_defaults.h"   /* (3.0.12) the frame generation by default */
 #include "weft_profile.h"   /* (2.6.17) Weft, the viewer's own generator, in each game */
 #include "option_conflicts.h"   /* (3.0.6) options that break each other */
+#include "../capa/reflex_state.h"
 #include "../capa/protocolo.h"   /* (v1.18) OdvkFgCuenta: what the counter counts, below MAKO */
 #include "vkui.h"
 #include "kwin_output.h"   /* (2.7.7) the screen a shortcut is pressed on */
@@ -482,6 +483,8 @@ void printTuning(const VkUi &ui, const char *what) {
 /* The settings panel, on top of the video. It is another process (the overlaid layer of the card at the edge); it is fully
    detached so that it lives on its own, and pressing the gear again closes it. The pill's gear opens it and, since v0.94,
    the viewer itself when it is asked for the converter and there is no depth network to load. */
+static uint64_t g_reflexSignal = 0;
+static long g_reflexGamePid = 0;
 static std::string g_pantallaVisor;   /* (v1.18) the viewer's output: the pill's veil and the panel go on the same one */
 /* (3.0.44) the monitor the head is calibrated for: `connector`'s, or the first 3D one; its EDID key and its model (head_calibration.h).
    Looked up again every 5 s at most: reading the screens reads their EDID */
@@ -1283,6 +1286,9 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += "viewer_pid = " + std::to_string(::getpid()) + "\n";
   if (!ui.confirmedRecenter.empty()) s += "full3d_recenter_done = " + ui.confirmedRecenter + "\n";
   s += "viewer_output = " + g_pantallaVisor + "\n";
+  s += std::string("game_reflex = ") + reflexstate::name(g_reflexSignal) + "\n";
+  s += "game_reflex_pid = " + std::to_string(g_reflexGamePid) + "\n";
+  s += reflexstate::split(g_reflexSignal, depthdevice::viewer.load(std::memory_order_relaxed)) ? "game_reflex_split = 1\n" : "game_reflex_split = 0\n";
   s += wv.neuralGameStatus();
   s += "beam_desktop_vrr = " + g_beamDesktopVrr + "\n";
   if (!g_offloadViewer.empty()) s += "offload_viewer = " + g_offloadViewer + "\n";   /* (2.6.20) */
@@ -2250,6 +2256,8 @@ static bool leerCuentaFg(long pid, double t, float *reales, float *generados, bo
     }
   }
   if (!c) return false;
+  g_reflexSignal = __atomic_load_n(&c->reflexDeviceMode, __ATOMIC_ACQUIRE);
+  g_reflexGamePid = pid;
   if (t - t0 >= 1.0) {
     const uint64_t r1 = __atomic_load_n(&c->reales, __ATOMIC_RELAXED), s1 = __atomic_load_n(&c->salida, __ATOMIC_RELAXED);
     const double dt = t - t0;
@@ -11259,6 +11267,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const double ahoraA = glfwGetTime();
       if (ahoraA - tAjenas >= 0.25) {
         tAjenas = ahoraA;
+        g_reflexSignal = 0;
+        g_reflexGamePid = 0;
         ajenas::Estado e;
         pid_t pidVentana = 0;   /* (v1.27) that of the game's window, for what is further below too */
         g_effectsInGame = false, g_gameThroughXwayland = false, g_gameMakoIn = false;

@@ -86,6 +86,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 #include "process_role.h"
 #include "feature_guard.h"
 #include "depth_device.h"
+#include "reflex_state.h"
 #include "crash_timeline.h"   /* (3.0.56) Smoke's timeline of the game session, for when a game dies */
 #include "neural_plugin.h"
 #include "../src/neural_offload_choice.h"
@@ -98,7 +99,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 namespace {
 /* (v1.18) the count of MAKO's frame generation: see the counter, at the end */
 extern std::atomic<uint32_t> g_modoPresenta;   /* (v1.27) how the game presents: see contarReal */
-void contarReal();
+void contarReal(uint64_t reflexSignal);
 
 std::mutex g_mx;
 
@@ -355,6 +356,9 @@ struct Dispositivo {
   PFN_vkCreateSwapchainKHR createSwapchain = nullptr;
   PFN_vkGetSwapchainImagesKHR getSwapImages = nullptr;
   PFN_vkQueuePresentKHR present = nullptr;
+#ifdef VK_NV_low_latency2
+  PFN_vkSetLatencySleepModeNV setLatencyMode = nullptr;
+#endif
   PFN_vkGetDeviceQueue getQueue = nullptr;
   PFN_vkGetDeviceQueue2 getQueue2 = nullptr;
   PFN_vkCreateCommandPool createPool = nullptr;
@@ -364,10 +368,12 @@ struct Dispositivo {
   PFN_vkEndCommandBuffer endCb = nullptr;
   PFN_vkCreateSemaphore createSem = nullptr;
   PFN_vkDestroySemaphore destroySem = nullptr;
+  bool hasReflexMode = false;
   struct Swap {
     VkFormat fmt = VK_FORMAT_UNDEFINED;
     VkExtent2D ext{};
     bool copiable = false;
+    reflexstate::Mode reflex = reflexstate::Unknown;
     std::vector<VkImage> imgs;
   };
   std::unordered_map<VkSwapchainKHR, Swap> swaps;
@@ -2463,7 +2469,25 @@ VKAPI_ATTR VkResult VKAPI_CALL GetSwapchainImagesKHR(VkDevice device, VkSwapchai
   }
   return r;
 }
-/* (3.2.34) the rest of what names a swapchain's images, hooked only with the direct path armed (direct_present.h) */
+#ifdef VK_NV_low_latency2
+VKAPI_ATTR VkResult VKAPI_CALL SetLatencySleepModeNV(VkDevice device, VkSwapchainKHR swapchain, const VkLatencySleepModeInfoNV *info) {
+  Dispositivo *d;
+  {
+    std::lock_guard<std::mutex> lock(g_mx);
+    d = dispositivo(device);
+  }
+  if (!d || !d->setLatencyMode) return VK_ERROR_EXTENSION_NOT_PRESENT;
+  const VkResult result = d->setLatencyMode(device, swapchain, info);
+  if (result == VK_SUCCESS) {
+    const auto mode = !info || !info->lowLatencyMode ? reflexstate::Off : info->lowLatencyBoost ? reflexstate::Boost : reflexstate::On;
+    std::lock_guard<std::mutex> lock(g_mx);
+    d->swaps[swapchain].reflex = mode;
+    d->hasReflexMode = true;
+  }
+  return result;
+}
+#endif
+
 VKAPI_ATTR void VKAPI_CALL DestroySwapchainKHR(VkDevice device, VkSwapchainKHR sw, const VkAllocationCallbacks *a) {
   Dispositivo *d;
   {
@@ -2738,7 +2762,12 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
     d = dispositivo(q);
     d->presentes++;
     if (modoUso() != 0) elegirPorUso(d);   /* (v1.18) the depth by use */
-    contarReal();   /* (v1.18) for MAKO's frame generation: see the counter, below */
+    uint64_t reflexSignal = 0;
+    if (d->hasReflexMode && pi->swapchainCount == 1) {
+      const auto swap = d->swaps.find(pi->pSwapchains[0]);
+      if (swap != d->swaps.end()) reflexSignal = reflexstate::signal(swap->second.reflex, d->gamePci);
+    }
+    contarReal(reflexSignal);
     /* (3.0.24) Smoke measures this frame (feature_guard.h); the synthetic slow path, for its test */
     g_heartbeat.beat(ahora());   /* (3.0.56) for `spatialhub game`: the picture still moves */
     for (int f = 0; f < fguard::kCount; f++)
@@ -3399,7 +3428,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   const bool direct = !inerte() && directArmed(), neural = neuralWanted();
   const char *desktop = direct ? std::getenv("SPATIALHUB_DIRECT_DESKTOP_PCI") : nullptr;
   const char *display = neural ? std::getenv("SPATIALHUB_DISPLAY_PCI") : nullptr;
-  const std::string devicePci = (!inerte() && guardActive()) || (desktop && *desktop) || (display && *display) ? physicalDevicePci(inst, fisico) : std::string();
+  const bool wantsReflex = std::any_of(exts.begin(), exts.end(), [](const char *name) { return !std::strcmp(name, "VK_NV_low_latency2"); });
+  const std::string devicePci = (!inerte() && (guardActive() || wantsReflex)) || (desktop && *desktop) || (display && *display) ? physicalDevicePci(inst, fisico) : std::string();
   if (direct && !directOnDesktopCard(devicePci, desktop)) directRequestQueue(inst, fisico, c2, directo);
   if (!inerte()) {   /* (v1.18) with anticheat, the device exactly as the game asked for it */
     uint32_t n = 0;
@@ -3506,6 +3536,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   CARGA(createSwapchain, "vkCreateSwapchainKHR");
   CARGA(getSwapImages, "vkGetSwapchainImagesKHR");
   CARGA(present, "vkQueuePresentKHR");
+#ifdef VK_NV_low_latency2
+  CARGA(setLatencyMode, "vkSetLatencySleepModeNV");
+#endif
   CARGA(getQueue, "vkGetDeviceQueue");
   CARGA(getQueue2, "vkGetDeviceQueue2");
   CARGA(createPool, "vkCreateCommandPool");
@@ -3700,10 +3733,13 @@ PFN_vkVoidFunction gancho(const char *n) {
   }
   if (sonda() || hudActivo() || compartirActivo() || nombresActivo() || limiteActivo() || fifoForzado() || neuralWanted())
     G("vkQueuePresentKHR", QueuePresentKHR);   /* the frames */
+#ifdef VK_NV_low_latency2
+  G("vkSetLatencySleepModeNV", SetLatencySleepModeNV);
+#endif
+  G("vkDestroySwapchainKHR", DestroySwapchainKHR);
   if (fifoForzado()) G("vkCreateSwapchainKHR", CreateSwapchainKHR);   /* (v1.27) */
   if (directArmed()) {   /* (3.2.34) the frames straight to the viewer: everything that names a swapchain's images */
     G("vkCreateSwapchainKHR", CreateSwapchainKHR);
-    G("vkDestroySwapchainKHR", DestroySwapchainKHR);
     G("vkGetSwapchainImagesKHR", GetSwapchainImagesKHR);
     G("vkAcquireNextImageKHR", AcquireNextImageKHR);
     G("vkAcquireNextImage2KHR", AcquireNextImage2KHR);
@@ -3818,7 +3854,7 @@ void abrirFg();
    which is how those games run, and then there was no region: the box had to split by eye the frames that arrive with the
    profile's multiplier. Without the counter, this layer opens the region at the game's first present, with the output at
    zero: the viewer knows the real frames and works out the generated ones from those that reach it through the capture */
-void contarReal() {
+void contarReal(uint64_t reflexSignal) {
   OdvkFgCuenta *c = g_fgCuenta.load(std::memory_order_relaxed);
   if (!c) {
     static std::atomic<bool> intentada{false};
@@ -3827,6 +3863,8 @@ void contarReal() {
     c = g_fgCuenta.load();
     if (!c) return;
   }
+  if (__atomic_load_n(&c->reflexDeviceMode, __ATOMIC_RELAXED) != reflexSignal)
+    __atomic_store_n(&c->reflexDeviceMode, reflexSignal, __ATOMIC_RELEASE);
   __atomic_fetch_add(&c->reales, 1, __ATOMIC_RELAXED);
   const uint32_t m = g_modoPresenta.load(std::memory_order_relaxed);
   if (c->modoPresenta != m) c->modoPresenta = m;
