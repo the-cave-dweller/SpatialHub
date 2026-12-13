@@ -24,6 +24,8 @@
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
+#include <poll.h>
+#include <cerrno>
 
 #include "hoyos.h"
 
@@ -887,7 +889,7 @@ void VkWeave::destroyFrames() {
     vkDestroyFence(dev_->device(), desktopAcquireFence_, nullptr);
     desktopAcquireFence_ = VK_NULL_HANDLE;
   }
-  pollDirectHost();
+  pollCaptureCopies();
   for (auto &slot : directHosts_) {
     if (slot.fence) {
       directupload::retire(slot.buffer.region->head);
@@ -897,6 +899,8 @@ void VkWeave::destroyFrames() {
     slot.tried.reset();
   }
   for (auto &upload : memoryUploads_) {
+    dev_->destroyImg(upload.dmaSource);
+    upload.dmaLease.reset();
     if (upload.fence) vkDestroyFence(dev_->device(), upload.fence, nullptr);
     if (upload.pixels) vkUnmapMemory(dev_->device(), upload.memory);
     if (upload.stage) vkDestroyBuffer(dev_->device(), upload.stage, nullptr);
@@ -1585,9 +1589,24 @@ void VkWeave::neuralRefresh() {
 }
 
 // Only the upload submission refers to these pages. Rendering and presentation use the local texture.
-void VkWeave::pollDirectHost() {
+void VkWeave::pollCaptureCopies() {
   if (!dev_) return;
   for (auto &slot : directHosts_) slot.poll(dev_->device(), vkWaitForFences);
+  for (auto &upload : memoryUploads_) {
+    if (upload.dmaSource.valid() && vkGetFenceStatus(dev_->device(), upload.fence) == VK_SUCCESS) {
+      dev_->destroyImg(upload.dmaSource);
+      upload.dmaLease.reset();
+    }
+  }
+}
+
+// A reconnect may release the producer's entire pool. Finish only submissions that still read its images.
+void VkWeave::finishCaptureCopies() {
+  if (!dev_) return;
+  for (auto &slot : memoryUploads_)
+    if (slot.dmaSource.valid())
+      vkWaitForFences(dev_->device(), 1, &slot.fence, VK_TRUE, UINT64_MAX);
+  pollCaptureCopies();
 }
 
 bool VkWeave::prepareDirectHost(unsigned index, const std::shared_ptr<directupload::Region> &r) {
@@ -1613,20 +1632,41 @@ bool VkWeave::prepareDirectHost(unsigned index, const std::shared_ptr<directuplo
 
 VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err,
                                                  const std::function<bool()> &validCopy, const directupload::Region *host) {
-  pollDirectHost();
+  return uploadCapture(px, w, h, stride, rgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM,
+                       err, validCopy, host, nullptr, {});
+}
+
+static void captureOwnership(VkCommandBuffer cb, VkImage image, uint32_t family, bool acquire) {
+  VkImageMemoryBarrier ownership{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  ownership.image = image;
+  ownership.oldLayout = ownership.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+  ownership.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  ownership.srcAccessMask = acquire ? 0 : VK_ACCESS_TRANSFER_READ_BIT;
+  ownership.dstAccessMask = acquire ? VK_ACCESS_TRANSFER_READ_BIT : 0;
+  ownership.srcQueueFamilyIndex = acquire ? VK_QUEUE_FAMILY_FOREIGN_EXT : family;
+  ownership.dstQueueFamilyIndex = acquire ? family : VK_QUEUE_FAMILY_FOREIGN_EXT;
+  vkCmdPipelineBarrier(cb, acquire ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
+                       acquire ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                       0, 0, nullptr, 0, nullptr, 1, &ownership);
+}
+VkWeave::MemoryUpload VkWeave::uploadCapture(const uint8_t *px, int w, int h, int stride, VkFormat format, std::string *err,
+                                            const std::function<bool()> &validCopy, const directupload::Region *host,
+                                            VkImg *dma, std::shared_ptr<const void> dmaLease) {
+  pollCaptureCopies();
   directupload::ReadSlot *lease = nullptr;
   if (host) for (auto &slot : directHosts_) if (slot.buffer.region.get() == host) lease = &slot;
   if (host && (!lease || lease->fence || directupload::retired(host->head) ||
                __atomic_load_n(&host->head->phase, __ATOMIC_ACQUIRE) != directupload::Held ||
                px != host->pages || uint32_t(w) != host->width || uint32_t(h) != host->height || stride != w * 4))
     return MemoryUpload::Torn;
-  if (!px || w <= 0 || h <= 0 || w > stride / 4 || !cmdPool_) {
+  if ((!dma && (!px || w > stride / 4)) || w <= 0 || h <= 0 || !cmdPool_) {
     if (err) *err = "Invalid capture frame in memory";
     return MemoryUpload::Failed;
   }
   const VkDevice device = dev_->device();
   MemoryUploadSlot *upload = nullptr;
   for (auto &slot : memoryUploads_) {
+    if (slot.dmaSource.valid()) continue;
     if (slot.fence && std::any_of(directHosts_.begin(), directHosts_.end(),
                                  [&](const auto &read) { return read.fence == slot.fence; })) continue;
     const VkResult status = slot.fence ? vkGetFenceStatus(device, slot.fence) : VK_SUCCESS;
@@ -1640,8 +1680,8 @@ VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h
   }
   if (!upload) return MemoryUpload::Busy;
   const VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h * 4u;
-  if (!prepareMemoryUpload(*upload, host ? 0 : n, err)) return MemoryUpload::Failed;
-  if (!host) {
+  if (!prepareMemoryUpload(*upload, host || dma ? 0 : n, err)) return MemoryUpload::Failed;
+  if (!host && !dma) {
     if (stride == w * 4) {
       std::memcpy(upload->pixels, px, (size_t)n);
     } else {
@@ -1651,7 +1691,6 @@ VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h
 
     if (validCopy && !validCopy()) return MemoryUpload::Torn;
   }
-  const VkFormat format = rgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM;
   const bool reuseNext = nextMemoryFormat_ == format && next_.w == w && next_.h == h;
   const bool reuseSpare = !reuseNext && spareMemoryFormat_ == format && spareMemorySource_.w == w && spareMemorySource_.h == h;
   VkImg img{};
@@ -1682,9 +1721,18 @@ VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h
   VkBufferImageCopy reg{};
   reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   reg.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
-  if (lease) lease->buffer.ownership(vkCmdPipelineBarrier, cb, dev_->queueFamily(), true, VK_ACCESS_TRANSFER_READ_BIT);
-  vkCmdCopyBufferToImage(cb, lease ? lease->buffer.handle : upload->stage, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
-  if (lease) lease->buffer.ownership(vkCmdPipelineBarrier, cb, dev_->queueFamily(), false, VK_ACCESS_TRANSFER_READ_BIT);
+  if (dma) {
+    captureOwnership(cb, dma->img, dev_->queueFamily(), true);
+    VkImageCopy copy{};
+    copy.srcSubresource = copy.dstSubresource = reg.imageSubresource;
+    copy.extent = reg.imageExtent;
+    vkCmdCopyImage(cb, dma->img, VK_IMAGE_LAYOUT_GENERAL, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    captureOwnership(cb, dma->img, dev_->queueFamily(), false);
+  } else {
+    if (lease) lease->buffer.ownership(vkCmdPipelineBarrier, cb, dev_->queueFamily(), true, VK_ACCESS_TRANSFER_READ_BIT);
+    vkCmdCopyBufferToImage(cb, lease ? lease->buffer.handle : upload->stage, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+    if (lease) lease->buffer.ownership(vkCmdPipelineBarrier, cb, dev_->queueFamily(), false, VK_ACCESS_TRANSFER_READ_BIT);
+  }
   barrier(cb, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
           VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
   result = vkEndCommandBuffer(cb);
@@ -1702,6 +1750,11 @@ VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h
     return fail("Submitting capture upload", result);
   }
   if (lease) lease->fence = upload->fence;
+  if (dma) {
+    upload->dmaSource = *dma;
+    *dma = {};
+    upload->dmaLease = std::move(dmaLease);
+  }
   if (reuseSpare) {
     spareMemorySource_ = {};
     spareMemoryFormat_ = VK_FORMAT_UNDEFINED;
@@ -1715,7 +1768,27 @@ const VkImg *VkWeave::fuenteReal() const {
   return keep_.empty() ? nullptr : &keep_.back().img;
 }
 
-bool VkWeave::sourceFromDma(const GpuFrame &f, std::string *err) {
+VkWeave::MemoryUpload VkWeave::sourceFromDma(const GpuFrame &f, std::shared_ptr<const void> lease, std::string *err) {
+  if (!lease) {
+    if (err) *err = "Missing capture buffer lease";
+    return MemoryUpload::Failed;
+  }
+  const auto &extensions = dev_->deviceExtensions();
+  if (std::find(extensions.begin(), extensions.end(), VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME) == extensions.end()) {
+    if (err) *err = "Foreign queue ownership for DMA-BUF is unavailable";
+    return MemoryUpload::Failed;
+  }
+  // A readable DMA-BUF has no pending implicit writer. Holding the PipeWire slot prevents a subsequent write.
+  struct pollfd ready{f.fd, POLLIN, 0};
+  const int result = poll(&ready, 1, 0);
+  if (!result || (result < 0 && errno == EINTR)) return MemoryUpload::Busy;
+  if (result < 0 || !(ready.revents & POLLIN) || (ready.revents & (POLLERR | POLLNVAL))) {
+    if (err) *err = "Cannot acquire the compositor's DMA-BUF for reading";
+    return MemoryUpload::Failed;
+  }
+  pollCaptureCopies();
+  if (std::all_of(memoryUploads_.begin(), memoryUploads_.end(), [](const auto &slot) { return slot.dmaSource.valid(); }))
+    return MemoryUpload::Busy;
   VkImg img{};
   /* (v1.18) First with its modifier (the memory's order, stated); only if the card does not accept it, without. Without the
      modifier the image is read in the order the card would choose for that size, which only matches sometimes: MEASURED on
@@ -1723,16 +1796,23 @@ bool VkWeave::sourceFromDma(const GpuFrame &f, std::string *err) {
      pantalla») or of 750x792 came out scrambled in blocks. What the first attempt says is left in the log, once */
   std::string e1;
   if (!dev_->importImage(f, img, &e1, false)) {
+    dev_->destroyImg(img);
     static bool dicho = false;
     if (!dicho) {
       dicho = true;
       std::printf("[captura] el cuadro no se importo con su modificador (%s): se intenta sin el\n", e1.c_str());
       std::fflush(stdout);
     }
-    if (!dev_->importImageImplicit(f, img, err, err)) return false;
+    if (!dev_->importImageImplicit(f, img, err, err)) {
+      dev_->destroyImg(img);
+      return MemoryUpload::Failed;
+    }
   }
-  replaceSource(img);
-  return true;
+  VkFormat format = VkDev::vkFormatFor(f.fourcc);
+  if (format == VK_FORMAT_UNDEFINED) format = VK_FORMAT_B8G8R8A8_UNORM;
+  MemoryUpload uploaded = uploadCapture(nullptr, f.w, f.h, f.stride, format, err, {}, nullptr, &img, std::move(lease));
+  dev_->destroyImg(img);
+  return uploaded;
 }
 
 bool VkWeave::sourceFromRgba(const uint8_t *rgba, int w, int h, bool topFirst, std::string *err) {

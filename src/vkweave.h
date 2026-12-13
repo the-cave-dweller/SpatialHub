@@ -51,14 +51,15 @@ public:
   VkFormat colorFormat() const { return fmt_; }
 
   /* new source: imported DMA-BUF or image uploaded by the CPU (test pattern, PNG) */
-  bool sourceFromDma(const GpuFrame &f, std::string *err);
   bool sourceFromRgba(const uint8_t *rgba, int w, int h, bool topFirst, std::string *err);
   // Captured pixels are copied unchanged. A busy upload leaves the previous source available for rendering.
   enum class MemoryUpload { Queued, Busy, Failed, Torn };
+  MemoryUpload sourceFromDma(const GpuFrame &f, std::shared_ptr<const void> lease, std::string *err);
   MemoryUpload sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err,
                                  const std::function<bool()> &validCopy = {}, const directupload::Region *host = nullptr);
   bool prepareDirectHost(unsigned index, const std::shared_ptr<directupload::Region> &region);
-  void pollDirectHost();
+  void pollCaptureCopies();
+  void finishCaptureCopies();
   void identifyPendingCapture(frame_trace::Capture capture) { nextCapture_ = capture; }
   /* (v1.18) some effect that is on reads the depth: without any, ShaderHub does not run the network */
   bool efectosConProfundidad() const { return efectos_.conProfundidad(); }
@@ -415,6 +416,8 @@ private:
     VkDeviceMemory memory = VK_NULL_HANDLE;
     void *pixels = nullptr;
     VkDeviceSize capacity = 0;
+    VkImg dmaSource{};
+    std::shared_ptr<const void> dmaLease;
   };
 
   bool createSwapchain(int w, int h, std::string *err);
@@ -435,6 +438,9 @@ private:
   std::array<directupload::ReadSlot, directupload::MaxSlots> directHosts_;
   VkImg spareMemorySource_{};
   VkFormat spareMemoryFormat_ = VK_FORMAT_UNDEFINED, nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
+  MemoryUpload uploadCapture(const uint8_t *px, int w, int h, int stride, VkFormat format, std::string *err,
+                             const std::function<bool()> &validCopy, const directupload::Region *host,
+                             VkImg *dma, std::shared_ptr<const void> dmaLease);
   bool prepareMemoryUpload(MemoryUploadSlot &slot, VkDeviceSize size, std::string *err);
   void replaceSource(VkImg img, VkFormat memoryFormat = VK_FORMAT_UNDEFINED);
   void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLayout to, VkAccessFlags srcA,

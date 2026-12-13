@@ -11,6 +11,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <utility>
 
 /* Metadata of the last frame. When the compositor delivers it as dmabuf it has to be imported on the GPU
    (eglCreateImageKHR); mapping it with the CPU does not work on NVIDIA. */
@@ -26,6 +27,9 @@ struct CapturedFrame {
   uint32_t fourcc = 0;    /* DRM format (fourcc) */
   std::chrono::steady_clock::time_point processingStartedAt;  /* local time before copying or duplicating */
 
+  // Kept by an asynchronous GPU copy until it has finished reading this exact PipeWire buffer.
+  std::shared_ptr<const void> dmaLease() const { return dmaLease_; }
+
   /* Use this snapshot's CPU pixels for the duration of the callback. */
   bool withPixels(const std::function<void(const uint8_t *, int, int, int, uint32_t)> &f) const;
 
@@ -33,13 +37,14 @@ private:
   friend class WindowCapture;
   struct Buffer;
   struct Memory;
+  std::shared_ptr<const void> dmaLease_;
   std::shared_ptr<const Buffer> buffer;
   std::shared_ptr<const Memory> memory;
 };
 
 class WindowCapture {
 public:
-  WindowCapture();
+  explicit WindowCapture(bool retainDma = false);
   ~WindowCapture();
   WindowCapture(const WindowCapture &) = delete;
   WindowCapture &operator=(const WindowCapture &) = delete;
@@ -52,6 +57,8 @@ public:
   /* (2.0) The same of a whole screen, by its connector: the desktop as it is seen, without the pointer and without the windows whose
      `exclude_from_capture` is set (ours, or it would see itself) */
   bool startOutput(const std::string &connector, std::string *err = nullptr);
+  // Called on the capture owner's thread before a stop or reconnect tears down borrowed GPU buffers.
+  void beforeStop(std::function<void()> callback) { beforeStop_ = std::move(callback); }
   void stop();
   bool running() const;
 
@@ -106,6 +113,8 @@ public:
   bool conCuadro(const std::function<void(const uint8_t *px, int w, int h, int stride, uint32_t fourcc)> &f);
   /* Get the latest frame of the current source, with its lifetime sequence and owned payload. */
   bool lastFrame(CapturedFrame &out) const;
+  // Drop the publication's ownership once the reader has adopted the lease or discarded this frame.
+  void releaseDma(uint64_t sequence);
 
   /* Diagnostics for the command line. */
   std::string describe() const;
@@ -114,5 +123,6 @@ public:
 private:
   struct Impl;
   std::unique_ptr<Impl> d;
+  std::function<void()> beforeStop_;
   std::string err_;
 };

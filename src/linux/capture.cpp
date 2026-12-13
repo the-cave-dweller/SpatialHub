@@ -45,7 +45,55 @@ struct CapturedFrame::Memory {
   std::atomic<bool> leased{false};
 };
 
+// A returned snapshot can die on the viewer thread or after this stream has gone away.
+struct DmaOrigin {
+  pw_buffer *buffer = nullptr;
+  bool ready = false;
+};
+struct DmaReturns {
+  std::mutex mutex;
+  pw_loop *loop = nullptr;
+  spa_source *event = nullptr;
+  pw_stream *stream = nullptr;
+  std::vector<std::shared_ptr<DmaOrigin>> origins;
+
+  static void collect(void *data, uint64_t) {
+    auto &self = *static_cast<DmaReturns *>(data);
+    // Only the PipeWire thread touches the stream. Buffer removal runs on this thread too.
+    for (auto &origin : self.origins) {
+      pw_buffer *buffer = nullptr;
+      {
+        std::lock_guard<std::mutex> lock(self.mutex);
+        if (origin->ready) buffer = origin->buffer;
+        origin->ready = false;
+      }
+      if (buffer) pw_stream_queue_buffer(self.stream, buffer);
+    }
+  }
+  void close() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (event) pw_loop_destroy_source(loop, event);
+    event = nullptr;
+    for (auto &origin : origins) origin->buffer = nullptr;
+    origins.clear();
+  }
+};
+struct DmaSnapshotLease {
+  std::shared_ptr<DmaReturns> returns;
+  std::shared_ptr<DmaOrigin> origin;
+  DmaSnapshotLease(const std::shared_ptr<DmaReturns> &r, const std::shared_ptr<DmaOrigin> &o) : returns(r), origin(o) {}
+  ~DmaSnapshotLease() {
+    std::lock_guard<std::mutex> lock(returns->mutex);
+    if (!origin->buffer || !returns->event) return;
+    origin->ready = true;
+    pw_loop_signal_event(returns->loop, returns->event);
+  }
+};
+
 struct WindowCapture::Impl {
+  explicit Impl(bool hold) : retainDma(hold) {}
+  const bool retainDma;
+  std::shared_ptr<DmaReturns> dmaReturns;
   /* ---- Wayland ---- */
   wl_display *dpy = nullptr;
   wl_registry *registry = nullptr;
@@ -123,10 +171,12 @@ struct WindowCapture::Impl {
 
   void closeAll() {
     if (loop) pw_thread_loop_lock(loop);
+    if (dmaReturns) dmaReturns->close();
     if (pwStream) {
       pw_stream_destroy(pwStream);
       pwStream = nullptr;
     }
+    dmaReturns.reset();
     if (linkProxy) {
       pw_proxy_destroy(linkProxy);
       linkProxy = nullptr;
@@ -295,6 +345,17 @@ struct WindowCapture::Impl {
       pw_thread_loop_unlock(loop);
       setNote("no se pudo crear el flujo de PipeWire");
       return;
+    }
+    if (retainDma && !soloMemoria && !memoryConsumer) {
+      dmaReturns = std::make_shared<DmaReturns>();
+      dmaReturns->stream = pwStream;
+      dmaReturns->loop = pw_thread_loop_get_loop(loop);
+      dmaReturns->event = pw_loop_add_event(dmaReturns->loop, DmaReturns::collect, dmaReturns.get());
+      if (!dmaReturns->event) {
+        dmaReturns.reset();
+        soloMemoria = true;
+        setNote("DMA-BUF release event unavailable; requesting memory frames");
+      }
     }
     /* order: version, destroy, state_changed, control_info, io_changed, param_changed,
        add_buffer, remove_buffer, process, drained, command, trigger_done */
@@ -490,7 +551,8 @@ struct WindowCapture::Impl {
     }
   }
   struct DmaBufSlot {
-    // The stream can recycle this slot immediately. Only the duplicated descriptor is shared with snapshots.
+    // Descriptor caching and the lease of a particular frame have independent lifetimes.
+    std::shared_ptr<DmaOrigin> origin;
     int64_t sourceFd = -1;
     std::shared_ptr<const CapturedFrame::Buffer> descriptor;
   };
@@ -503,13 +565,28 @@ struct WindowCapture::Impl {
 
   static void pwAddBuffer(void *data, pw_buffer *buffer) {
     auto *s = static_cast<Impl *>(data);
-    if (!s->memoryConsumer && buffer->buffer && cacheableDmaBuf(*buffer->buffer))
-      buffer->user_data = new DmaBufSlot;
+    if (!s->memoryConsumer && buffer->buffer && (s->dmaReturns || cacheableDmaBuf(*buffer->buffer))) {
+      auto *slot = new DmaBufSlot;
+      if (s->dmaReturns) {
+        slot->origin = std::make_shared<DmaOrigin>();
+        slot->origin->buffer = buffer;
+        s->dmaReturns->origins.push_back(slot->origin);
+      }
+      buffer->user_data = slot;
+    }
   }
 
-  static void pwRemoveBuffer(void *, pw_buffer *buffer) {
+  static void pwRemoveBuffer(void *data, pw_buffer *buffer) {
     // Snapshots can keep the descriptor open after the stream removes its buffer.
-    delete static_cast<DmaBufSlot *>(buffer->user_data);
+    auto *s = static_cast<Impl *>(data);
+    auto *slot = static_cast<DmaBufSlot *>(buffer->user_data);
+    if (slot && slot->origin && s->dmaReturns) {
+      auto &returns = *s->dmaReturns;
+      std::lock_guard<std::mutex> lock(returns.mutex);
+      slot->origin->buffer = nullptr;
+      returns.origins.erase(std::remove(returns.origins.begin(), returns.origins.end(), slot->origin), returns.origins.end());
+    }
+    delete slot;
     buffer->user_data = nullptr;
   }
   static void pwDrained(void *data) {
@@ -691,6 +768,7 @@ struct WindowCapture::Impl {
       }
     bool published = false;
     bool memoryDropped = false;
+    bool held = false;
     if (buf && buf->n_datas > 0) {
       if (buf->n_datas > 1) {
         static int avisan = 3;
@@ -731,6 +809,13 @@ struct WindowCapture::Impl {
             }
           }
         }
+        if (frame.buffer && s->dmaReturns) {
+          if (!slot || !slot->origin) frame.buffer.reset();
+          else {
+            frame.dmaLease_ = std::make_shared<DmaSnapshotLease>(s->dmaReturns, slot->origin);
+            held = true;
+          }
+        }
         if (frame.buffer) {
           frame.dmabuf = true;
           frame.fd = frame.buffer->fd;
@@ -749,7 +834,7 @@ struct WindowCapture::Impl {
       if (memoryDropped) ++s->memoryDrops;
       else ++s->invalidBuffers;
     }
-    pw_stream_queue_buffer(s->pwStream, b);
+    if (!held) pw_stream_queue_buffer(s->pwStream, b);
   }
 };
 
@@ -765,7 +850,7 @@ const zkde_screencast_stream_unstable_v1_listener WindowCapture::Impl::streamLis
 
 /* ---------------- public API ---------------- */
 
-WindowCapture::WindowCapture() : d(new Impl()) {}
+WindowCapture::WindowCapture(bool retainDma) : d(new Impl(retainDma)) {}
 WindowCapture::~WindowCapture() = default;
 
 bool WindowCapture::start(const std::string &uuid, std::string *err) {
@@ -831,7 +916,10 @@ void WindowCapture::setMemoryConsumer(unsigned maxFps, MemoryConsumer consumer) 
   d->soloMemoria = true;
 }
 
-void WindowCapture::stop() { d->closeAll(); }
+void WindowCapture::stop() {
+  if (beforeStop_) beforeStop_();
+  d->closeAll();
+}
 
 bool WindowCapture::running() const { return d->dpy != nullptr; }
 
@@ -960,6 +1048,16 @@ bool WindowCapture::lastFrame(CapturedFrame &out) const {
   }
   out = std::move(frame);
   return out.valid;
+}
+
+void WindowCapture::releaseDma(uint64_t sequence) {
+  std::shared_ptr<const void> done;
+  std::lock_guard<std::mutex> lock(d->mtx);
+  if (d->latest.sequence == sequence && d->latest.dmaLease_) {
+    done = std::move(d->latest.dmaLease_);
+    d->latest.buffer.reset();
+    d->latest.fd = -1;
+  }
 }
 
 std::string WindowCapture::stateText() const {

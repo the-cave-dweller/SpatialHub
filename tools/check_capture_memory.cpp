@@ -253,6 +253,67 @@ void checkDmaTransition() {
   assert(fcntl(dmaFrame.fd, F_GETFD) == FD_CLOEXEC);
 }
 
+void checkDeferredDmaReturn() {
+  pw_init(nullptr, nullptr);
+  pw_loop *loop = pw_loop_new(nullptr);
+  assert(loop);
+  pw_loop_enter(loop);
+  CaptureFixture fixture(4, 4, 24);
+  auto &capture = fixture.capture;
+  auto returns = std::make_shared<DmaReturns>();
+  returns->loop = loop;
+  returns->stream = capture.d->pwStream;
+  returns->event = pw_loop_add_event(loop, DmaReturns::collect, returns.get());
+  assert(returns->event);
+  capture.d->dmaReturns = returns;
+  auto &plane = fixture.plane;
+  const int fd = memfd_create("deferred-DMA", MFD_CLOEXEC);
+  assert(fd >= 0);
+  plane.type = SPA_DATA_DmaBuf;
+  plane.fd = fd;
+  plane.data = nullptr;
+  capture.d->pwAddBuffer(capture.d.get(), &fixture.buffer);
+
+  auto issue = [&] {
+    fixture.pending = &fixture.buffer;
+    capture.d->pwProcess(capture.d.get());
+    assert(!fixture.pending);
+    return latest(capture);
+  };
+  auto first = issue();
+  assert(first.dmaLease() && fixture.queued == 0);
+  auto gpuCopy = first.dmaLease();
+  capture.releaseDma(first.sequence + 1);
+  assert(latest(capture).dmaLease());
+  capture.releaseDma(first.sequence);
+  assert(!latest(capture).dmaLease());
+  first = {};
+  assert(pw_loop_iterate(loop, 0) >= 0 && fixture.queued == 0);
+  std::thread completion([&] { gpuCopy.reset(); });
+  completion.join();
+  assert(pw_loop_iterate(loop, 0) >= 0 && fixture.queued == 1);
+  assert(pw_loop_iterate(loop, 0) >= 0 && fixture.queued == 1);
+
+  auto second = issue();
+  capture.releaseDma(second.sequence);
+  capture.d->pwRemoveBuffer(capture.d.get(), &fixture.buffer);
+  second = {};
+  assert(pw_loop_iterate(loop, 0) >= 0 && fixture.queued == 1);
+
+  capture.d->pwAddBuffer(capture.d.get(), &fixture.buffer);
+  auto third = issue();
+  returns->close();
+  capture.d->pwRemoveBuffer(capture.d.get(), &fixture.buffer);
+  capture.releaseDma(third.sequence);
+  third = {};
+  assert(pw_loop_iterate(loop, 0) >= 0 && fixture.queued == 1);
+  capture.d->dmaReturns.reset();
+  pw_loop_leave(loop);
+  pw_loop_destroy(loop);
+  close(fd);
+  std::puts("Deferred DMA return, stream removal and shutdown checks passed.");
+}
+
 void checkFrameTrace() {
   using namespace frame_trace;
   CaptureFixture fixture(4, 4, 24);
@@ -362,6 +423,7 @@ int main(int argc, char **argv) {
   checkBoundsAndLifetime();
   checkConcurrentAccess();
   checkDmaTransition();
+  checkDeferredDmaReturn();
   checkFrameTrace();
   std::puts("Capture storage, drops and concurrency checks passed.");
 #endif

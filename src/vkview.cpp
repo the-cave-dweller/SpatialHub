@@ -4604,7 +4604,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      ~0.8 s for the compositor's first frame (MEASURED on their panel: 770-806 ms, the longest step of the start's ~2.2 s).
      The thread is stopped and joined before the loop, which pumps it from there on; if the viewer leaves earlier because of
      an error, it stops by itself. */
-  WindowCapture cap;
+  WindowCapture cap(true);
   CaptureFrameTrace frameTrace(cap);
   if (traceFrames) frameTrace.begin(frame_trace::Startup, opts.desktop ? "startup-desktop" : "startup-window", viewerStarted);
   const bool forceMemoryCapture = entornoOdyssey("ODYSSEYVK_CAPTURA_MEMORIA") != nullptr;
@@ -6235,6 +6235,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   double reanudaHasta = -1.0;        /* until when a stopped video is resumed by itself (on coming back from Tab) */
   int reanudados = 0;
   startupCapture.stop();   /* (v1.12) from here on the loop pumps it */
+  cap.beforeStop([&wv] { wv.finishCaptureCopies(); });
+  const auto &captureExtensions = dev.deviceExtensions();
+  if (kind == SourceKind::Capture && captureRequested && !forceMemoryCapture &&
+      std::find(captureExtensions.begin(), captureExtensions.end(), VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME) == captureExtensions.end()) {
+    cap.stop();
+    cap.soloMemoria(true);
+    captureRequested = askCapture(&capErr);
+    std::printf("[capture] using memory frames because foreign DMA-BUF ownership is unavailable\n");
+  }
   if (opts.desktop) haveCap = captureRequested;
   if (kind == SourceKind::Capture && !opts.desktop) {
     if (!captureRequested) {
@@ -6695,7 +6704,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
   bool desktopWaitBeforeCapture = false;
   while (!glfwWindowShouldClose(win) && !ui.quit) {
-    wv.pollDirectHost();
+    wv.pollCaptureCopies();
     if (desktopWaitBeforeCapture && opts.desktop && !gTerm && wv.fuenteReal()) wv.acquireDesktopImage();
     /* (2.6.17) Weft presenting just in time (fg_pacing.h, JustInTime): the last picture is waited for until it is on screen, which
        says when the refreshes are, and the turn sleeps so that its work ends a margin before the next one. Everything below (the
@@ -8927,13 +8936,19 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           lastFrameCount = cf.sequence;
           ultimoNuevo = now;
           reintentos = 0;  /* the flow revives: a new budget of retries */
-          if (monitorVideo && (cf.w != W || cf.h != H)) continue;
+          if (monitorVideo && (cf.w != W || cf.h != H)) {
+            cap.releaseDma(cf.sequence);
+            continue;
+          }
 #ifdef HAVE_WAYLAND_WM
           /* While the browser drops fullscreen, retain the last correctly sized video frame for the desktop switch. */
           if (opts.desktopReturn && !opts.desktop && (cf.w != W || cf.h != H) &&
               wv.fuenteAncho() == W && wv.fuenteAlto() == H && monitorVentanas(ui)) {
             WindowInfo video;
-            if (!ui.wm.find(opts.captureUuid, video) || !video.fullscreen()) continue;
+            if (!ui.wm.find(opts.captureUuid, video) || !video.fullscreen()) {
+              cap.releaseDma(cf.sequence);
+              continue;
+            }
           }
 #endif
           GpuFrame gf;
@@ -9016,8 +9031,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               importWarned = true;
               std::fprintf(stderr, "[captura] el cuadro en memoria no se pudo subir: %s\n", err.c_str());
             }
-          } else
-          if (!wv.sourceFromDma(gf, &err)) {
+          } else if (const auto upload = wv.sourceFromDma(gf, cf.dmaLease(), &err); upload == VkWeave::MemoryUpload::Busy) {
+            lastFrameCount = previousCapture;
+          } else if (upload != VkWeave::MemoryUpload::Queued) {
+            cap.releaseDma(cf.sequence);
             if (!importWarned) {
               importWarned = true;
               std::fprintf(stderr,
@@ -9071,6 +9088,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               std::fflush(stderr);
             }
           } else {
+            cap.releaseDma(cf.sequence);
             fallosImport = 0;
             newSource = true;
             const VkFormat format = VkDev::vkFormatFor(gf.fourcc);
@@ -13517,6 +13535,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   cancelComparison = true;
 #endif
   if (haveCap) cap.stop();
+  cap.beforeStop({});
   if (opts.desktop) desk.stop();
   desktopReturnFailed = desktopReturnFailed || returnAt >= 0.0;
 #endif
