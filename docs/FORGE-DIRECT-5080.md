@@ -70,13 +70,23 @@ shows the frames: RTX 5080", with 50–70 % of the game's frames skipped. The ne
 
 ## Plan for the product
 
-1. The probe's sink becomes a second entry point of SpatialHub's layer library, with its own manifest in
-   `explicit_layer.d`. `spatialhub game` enables it with `VK_INSTANCE_LAYERS` only when Neural Forge is chosen and the game
-   and the monitor are on different GPUs. Sharing the library lets the sink see, on the game's GPU, which game image Forge
-   copied into each slot, and so which game frame it carries.
-2. The viewer accepts the exported images on its own device and copies the ready one into the texture it uploads into today.
-3. Live switching between our renderer and Neural Forge: switching to Forge sets its model and `second_gpu_present` on and
-   our layer stops taking the frames; switching back reverses both. Our layer then asks the game for a new swapchain with
-   `VK_ERROR_OUT_OF_DATE_KHR`, as `capa/direct_present.h` already does, and each side takes its route.
-4. Forge's dual-GPU block in `integ::forgeUsesTwoCards` lifts only where this route is armed: Forge 4.7 or newer, placement
-   on the finished frame for every pass, and the sink installed.
+Rodolfo prefers that Neural Forge provide the connection, so that SpatialHub does not carry the workaround. The request is
+in [issue 63](https://github.com/labj1987/neural-forge/issues/63#issuecomment-7682822126). It asks for an opt-in consumer for
+the second-GPU presenter: exported output images, a release signal per frame and the consumer's release before reuse. It also
+asks for the source frame's number on each present, and offers a lighter fallback that only skips the surface refusal. The
+comment also gives SpatialHub's licence (PolyForm Noncommercial 1.0.0). It says the path-tracing mode has been polished
+further, and that Neural Forge may use anything from the project.
+
+- Until upstream answers, Neural Forge stays blocked whenever the route uses two GPUs (`integ::forgeUsesTwoCards`). It stays
+  available when the whole route uses one GPU.
+- The probe in `tools/forge_sink/` stays a bench tool. It checks an upstream build against the same numbers. Its
+  surface answer and its own swapchain do not go into the product.
+- What SpatialHub will need once the hand-off exists:
+  1. The viewer imports the exported images on its own device and copies the ready one into the texture it uploads into
+     today. With the source frame's number it picks the depth of the same frame.
+  2. `spatialhub game` points Neural Forge's hand-off at the viewer when Forge is chosen and the game and the monitor are on
+     different GPUs.
+  3. Live switching between our renderer and Neural Forge. Switching to Forge turns on its model and the hand-off, and our
+     layer stops taking the frames. Switching back reverses both. Our layer asks the game for a new swapchain with
+     `VK_ERROR_OUT_OF_DATE_KHR`, as `capa/direct_present.h` already does, and each side takes its route. With our renderer
+     chosen, the frames keep using our bridge, which costs less than Forge's no-return path with its model off.
