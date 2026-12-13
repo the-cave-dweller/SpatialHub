@@ -4,6 +4,13 @@ Las copias de cada versión están en `../Versiones/` (guardadas con `tools/vers
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
 
+## 3.2.100
+
+- El icono del monitor de FPS lo enciende y apaga. Su flecha abre las opciones de estilo y medición, también con el mando.
+- En Cyberpunk 2077, el visor anticipa hasta 15 ms el desplazamiento horizontal de la profundidad nativa durante un giro coherente de cámara. Conserva el relieve elegido y aplica después el HUD en el plano de la pantalla, incluida la exclusión de textos e indicadores pequeños.
+- Neural Forge se minimiza al lanzar un juego en KDE, también si ya estaba abierto. Sus controles siguen disponibles desde Efectos. Al usar dos GPU juntas se desactiva Neural Forge para ese inicio. Integraciones muestra la tarjeta del juego y los modos de dos GPU bloqueados.
+- La selección automática del modelo, tanto en el juego como en el visor, da prioridad a la extracción oficial completa. Mientras falte utiliza Neural Re-Detailer. Detecta una instalación posterior y respeta las selecciones explícitas.
+
 ## 3.2.98
 
 - Las nuevas instalaciones abren las pestañas a la derecha. Se puede arrastrar una pestaña al borde izquierdo y dejar las demás en su sitio. El acento sigue la pestaña activa dentro de su fila o columna al cambiar de página o de modo de ventana.

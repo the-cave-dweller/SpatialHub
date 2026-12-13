@@ -830,7 +830,8 @@ namespace {
 /* (2.6.25) the card a line with those settings names for Neural Forge's model (the one its line brought, else secundariaNf's),
    or empty: the model stays on the game's card (launch_decision.h, nfSecondCard) */
 std::string secondCardFor(const Ajustes &a, const std::string &nfGpu) {
-  if (!launchdecision::nfSecondCard(nfInput(a)).offloadGpu) return {};
+  const auto requested = a.find("nf_offload");
+  if (requested == a.end() || requested->second != "1" || !launchdecision::nfSecondCard(nfInput(a)).offloadGpu) return {};
   if (!strTrim(nfGpu).empty()) return strTrim(nfGpu);
   Secundaria s;
   return secundariaNf(s, renderCard(a)) ? s.valor() : std::string();
@@ -2137,6 +2138,42 @@ bool secundariaNf(Secundaria &fuera, const std::string &pciJuego) {
 std::string renderCard(const Ajustes &a) {
   const auto it = a.find("tarjeta_render");
   return offload::drawingCard(offloadCards(), it == a.end() ? std::string() : strTrim(it->second), pciJuego());
+}
+
+bool forgeUsesTwoCards(const Ajustes &settings, bool launchEnvironment) {
+  const auto &cards = tarjetasParaJuego();
+  const std::string connector = gameDisplayConnector();
+  const std::string output = pciDeConector(connector);
+  const auto render = settings.find("tarjeta_render");
+  std::string drawing = output;
+  for (const TarjetaJuego &card : cards)
+    if (render != settings.end() && card.pci == render->second) drawing = card.pci;
+  if (launchEnvironment) {
+    // The game's own adapter selection takes precedence over an inherited Hub profile.
+    for (const char *name : {"VKD3D_FILTER_DEVICE_NAME", "DXVK_FILTER_DEVICE_NAME", "MESA_VK_DEVICE_SELECT"}) {
+      const std::string filter = strLower(envText(name));
+      if (filter.empty()) continue;
+      for (const TarjetaJuego &card : cards)
+        if ((!card.filtro.empty() && strLower(card.nombre).find(filter) != std::string::npos) ||
+            filter == card.ids || filter == card.ids + "!") {
+          if (!output.empty() && card.pci != output) return true;
+          drawing = card.pci;
+        }
+    }
+  }
+  if (!output.empty() && !drawing.empty() && output != drawing) return true;
+  if (cards.size() < 2) return false;
+  const auto nf = settings.find("nf_offload");
+  if (nf != settings.end() && nf->second == "1") return true;
+  if (launchEnvironment && !envText("NEURAL_FORGE_OFFLOAD_GPU").empty()) {
+    const std::string target = envText("NEURAL_FORGE_OFFLOAD_GPU");
+    const auto here = std::find_if(cards.begin(), cards.end(), [&](const TarjetaJuego &c) { return c.pci == drawing; });
+    const bool uniqueId = here != cards.end() && target == here->ids &&
+        std::count_if(cards.begin(), cards.end(), [&](const TarjetaJuego &c) { return c.ids == target; }) == 1;
+    if (here == cards.end() || (!uniqueId && target != here->pci && target != here->ids + "@" + here->pci)) return true;
+  }
+  const offload::Choice placement = offload::of(pantallas::keyOf(connector));
+  return placement.any(offload::kOther) || placement.neural == "roundtrip";
 }
 
 std::vector<offload::Card> offloadCards() {

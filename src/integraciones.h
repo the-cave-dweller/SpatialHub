@@ -316,6 +316,8 @@ const std::vector<TarjetaJuego> &tarjetasParaJuego();
 /* (2.6.12) the game's card: always the one that shows the image, the current monitor's (gpus::displayCard3d: SpatialHub's display,
    else the 3D monitor by its EDID, else the boot card), whatever `juego_tarjeta` says. Empty when none is known */
 std::string pciJuego();
+// The launch, the panel and the live switch share the same single-GPU policy.
+bool forgeUsesTwoCards(const Ajustes &settings, bool launchEnvironment = false);
 /* (2.6.20) the computer's cards as the Offload section counts them (offload.h): each one's link (the lesser of the card and
    its slot, like Secundaria's) and the speed it runs at as read now; the processor's own is among them, marked */
 std::vector<offload::Card> offloadCards();

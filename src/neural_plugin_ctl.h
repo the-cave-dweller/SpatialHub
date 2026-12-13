@@ -197,14 +197,12 @@ inline bool laterTake(Later l[3], const std::string &k, const std::string &v) {
 }
 
 /* (3.1.2) the model of a scope that never wrote one */
-inline constexpr const char *kDefaultModel = "neural-re-detailer";
+inline constexpr const char *kDefaultModel = "auto";
 
 struct Settings {
   bool enabled = false;
   /* (3.1.2) THE FACTORY LOOK, Rodolfo's own settings for Cyberpunk: before the upscaler, Remix at intensity 2, natural style. What
-     a section that never was written has, and what the plugin has for a key that is missing (its configure()). The model is the
-     Neural Re-Detailer (Rodolfo, 2026-12-07: «el modelo por defecto siempre sea neural-re-detailer»); NVIDIA's own, the user's
-     extraction, stays one choice away as `official`, and a value saved in a section wins */
+     a section that never was written has, and what the plugin has for a key that is missing (its configure()). Automatic model selection follows installed weights unless this section has an explicit choice. */
   int placement = 0;          /* 0 before DLSS · 1 after · 2 both · 3 auto */
   int preset = 4;             /* an index into kPresets: remix */
   float intensity = 2.0f;     /* 0..2 */
@@ -230,7 +228,7 @@ struct Settings {
   int passStyle[3] = {-1, -1, -1};
   float passTone[3] = {-1.0f, -1.0f, -1.0f}, passStructure[3] = {-1.0f, -1.0f, -1.0f};
   bool history = true;
-  std::string model = kDefaultModel;   /* (2.7.5) `official`, or the folder name of one of the user's own models; (3.1.2) the Re-Detailer by default */
+  std::string model = kDefaultModel;   /* (2.7.5) `official`, or the folder name of one of the user's own models; (3.1.2) the available model by default */
   std::string compareModel;         /* (2.7.5) the model whose edit is on the line's other side; empty: the untouched picture */
   bool compareSwap = false;         /* (2.7.11) the two sides swapped */
   int modelInterval = 1;            /* (2.7.5) 1..4: the network runs on one frame of this many */

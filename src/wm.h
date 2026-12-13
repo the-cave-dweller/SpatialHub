@@ -71,6 +71,7 @@ public:
   /* Connects to the compositor and binds the window manager. Returns false if the compositor does not offer the protocol
      (everything else in the service can keep using `spatialhub play`). */
   bool open(std::string *err = nullptr);
+  bool openOnDisplay(const char *display, std::string *err = nullptr);
   bool available() const;
 
   /* Descriptor to watch with poll() and the way to move the event machine. */

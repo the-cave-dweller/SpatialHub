@@ -88,7 +88,7 @@ struct Settings {
   float modelResolution = 0.5f;   /* the part of the picture the network works on (2.7.5: half by default, a 4K frame at full size costs ~28 ms) */
   int history = 1;                /* 0 off · 1 along the viewer's flow · 2 that, or in place where there is no flow */
   float farMask = 0.0f;           /* 0 off; else what the depth map says is farther than this stays as it came */
-  std::string model = neuralown::kDefaultModel;   /* (3.1.2) the Re-Detailer, as the game's section has it */
+  std::string model = neuralown::kDefaultModel;   /* (3.1.2) automatic, as in the game section */
   bool reuseEdits = false;        /* Run the network every other frame and carry the edit along the flow. */
   bool contrast = false;          /* Improve background detail in the depth-selective mode. */
   /* (2.7.7) the network again over what it left (plugin 0.3.1's viewer module; modulePasses): how many times, and the second and the

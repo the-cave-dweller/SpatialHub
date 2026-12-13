@@ -1,5 +1,6 @@
 /* neural_stage.cpp — see neural_stage.h. */
 #include "neural_stage.h"
+#include "neural_model.h"
 #include "neural_offload.h"
 #include "neural_switch.h"
 
@@ -142,6 +143,8 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
   bool changed = !configured_ || gameKey != gameKey_;
   if (now - lookedAt_ >= 1.0 || now < lookedAt_ || changed || (content == neuralviewer::Game) != (claimContent_ == neuralviewer::Game)) {
     lookedAt_ = now;
+    const std::string defaultModel = neuralmodel::automaticName();
+    if (defaultModel != defaultModel_) { defaultModel_ = defaultModel; changed = true; }
     struct stat st {};
     const long stamp = ::stat(neuralown::configPath().c_str(), &st) == 0 ? (long)(st.st_mtim.tv_sec * 1000000007L + st.st_mtim.tv_nsec + st.st_size) : 0;
     if (stamp != configStamp_) {
@@ -241,6 +244,10 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
       if (key == "foveated") areaOn = value == "1";
     headFoveation_[c] = areaOn && neuralfovea::sectionFollow(settings, neuralfovea::Depth) == neuralfovea::Head;
     depthFoveation_[c] = needsDepth && plugin_->version && neuralviewer::versionAtLeast(plugin_->version, 0, 5, 19);
+    std::string model = defaultModel_;
+    for (const auto &[key, value] : settings)
+      if (key == "model") model = neuralmodel::effectiveName(value);
+    lines += "\nmodel = " + model + "\n";
     plugin_->configure(self_, (uint32_t)c, lines.c_str());
   }
 }

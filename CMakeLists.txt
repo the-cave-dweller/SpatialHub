@@ -528,7 +528,7 @@ endif()
 # --- the Vulkan layer that finds the depth the game gives DLSS (v1.13, trial) ----------
 # A separate library loaded INSIDE the game when it carries ODYSSEYVK_CAPA=1 (see capa/). It has the C++ library inside:
 # Proton games run in Steam's container, with its own.
-add_library(VkLayer_odysseyvk_capa SHARED capa/spatialhub_layer.cpp)
+add_library(VkLayer_odysseyvk_capa SHARED capa/spatialhub_layer.cpp src/json_mini.cpp)
 set_target_properties(VkLayer_odysseyvk_capa PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX ""
                       LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/capa)
 target_include_directories(VkLayer_odysseyvk_capa PRIVATE ${VULKAN_INCLUDE_DIRS})

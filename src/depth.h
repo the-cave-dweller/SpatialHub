@@ -294,6 +294,7 @@ public:
      usaste de profundidad sin dlss se puede usar tambien en la pantalla normal?, como para reemplazar modelos en el modo
      rendimiento» and «Sí, hazlo». It is not a model: it is the game's geometry, and it costs the viewer no network. The
      performance mode's numbers (its relief, limit and parallax presets) are still its own. */
+  void setPredictCameraTurn(bool enabled) { predictCameraTurn_.store(enabled); }
   void setPermitirJuego(bool p) { permitirJuego_.store(p); }
   void setUsarJuego(bool u) { usarJuego_.store(u ? 1 : 0); }
   bool usandoJuego() const { return usandoJuego_.load(); }
@@ -350,6 +351,7 @@ private:
   bool enBanda(int x, int y) const { return y < bArr_ || y >= sz_ - bAb_ || x < bIz_ || x >= sz_ - bDe_; }
   bool reducedGameInput_ = false;
   ProfundidadJuego *juego_ = nullptr;   /* created on first use and deleted in ~DepthNet (depth.cpp) */
+  std::atomic<bool> predictCameraTurn_{false};
   std::atomic<bool> permitirJuego_{false}, usandoJuego_{false};
   std::atomic<int> usarJuego_{-1};   /* -1 = what the environment says at start-up; 0/1, the order `profundidad_dlss` */
   std::atomic<bool> oem_{false}, oemMap_{false}, gameFlat_{false};   /* (v1.48) */

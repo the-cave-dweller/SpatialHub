@@ -545,6 +545,8 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     }
     return unavailable();
   }
+  sampledSource = {seq, seq - uint64_t(back), uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+      game_depth::GuideCapture::Clock::now().time_since_epoch()).count()), capture.profile, pid, int(w), int(h), int(formato), int(origin)};
   readBack_ = back;
   heldRead_ = held;
   tracePair(t, seq, tried, match, held, back);

@@ -48,6 +48,7 @@
 
    Log lines: «[neural-plugin] …», in the layer's log. A summary every ten seconds with what was held and refused. */
 
+#include "../src/neural_model.h"
 #include "neural_motion.h"   /* (3.1.2) which image is the motion vectors */
 
 struct NeuralBind {
@@ -172,7 +173,7 @@ struct NeuralDevice {
   bool splitOffload = false;
   double configLooked = -10.0;
   /* (2.7.0) the lines the game's settings give, and the ones the panel's preview line puts over them while it is in sight */
-  std::string configLines, lineLines;
+  std::string configLines, lineLines, defaultModel;
   double lineLooked = -10.0;
   /* (2.7.2) Neural Forge is in the game too: the plugin is called only while the switch file says so (neuralSwitchSaysOurs) */
   bool guarded = false, switchOurs = false;
@@ -421,7 +422,9 @@ void neuralSettings(NeuralDevice *n, double t) {
     const std::string &screen = neuralScreen();
     const long long stamp = modified(n->configPath);
     const long long monitorStamp = screen.empty() ? -1 : modified(offload::path());
-    if (stamp != n->configStamp || monitorStamp != n->monitorStamp) {
+    const std::string defaultModel = neuralmodel::automaticName();
+    if (stamp != n->configStamp || monitorStamp != n->monitorStamp || defaultModel != n->defaultModel) {
+      n->defaultModel = defaultModel;
       n->configStamp = stamp;
       n->monitorStamp = monitorStamp;
       std::string text, mine;
@@ -432,7 +435,7 @@ void neuralSettings(NeuralDevice *n, double t) {
          line turns it on: every game is opened with the plugin armed (launch_decision.h, ownNeural), and a game nobody chose it
          for, or a home without the file, must not run the model. The plugin is told so first, as it reads its lines in order */
       bool enabled = false, automatic = false;
-      mine = "enabled = 0\n";
+      mine = "enabled = 0\nmodel = " + defaultModel + "\n";
       uint32_t stages = SHN_STAGE_BEFORE_UPSCALER;
       const char *wide = std::getenv("SPATIALHUB_WIDE_FOVEA");
       for (const auto &[k, v] : neuralfovea::screenDefaults(wide ? int(neuralfovea::parseFollow(wide)) : -1)) mine += k + " = " + v + "\n";
@@ -440,7 +443,7 @@ void neuralSettings(NeuralDevice *n, double t) {
         if (k == "offload") continue;   /* its scope matters; send the resolved choice once below */
         /* (3.0.32) the look 2.7.11 could put on the compare's other side is not passed on: both sides wear the game's (src/neural_compare.h) */
         if (k == "compare_look" || k.rfind("vs.", 0) == 0) continue;
-        mine += k + " = " + v + "\n";
+        mine += k + " = " + (k == "model" ? neuralmodel::effectiveName(v) : v) + "\n";
         if (k == "enabled") enabled = !(v == "0" || v == "no" || v == "off");
         else if (k == "placement") {
           /* `auto`: both stages are offered and the plugin does its work at one of them (before the upscaler where it can) */

@@ -2897,8 +2897,6 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
         continue;
       }
-      /* (3.1) the title bar's buttons no longer open on hovering: a click on one with a menu (Monitor de FPS) opens its menu */
-      if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 0 && (size_t)g.sub < st.teselas.size() && st.teselas[(size_t)g.sub].menu) g.sub += 1000;
       if (g.tipo == (int)Hud::HitPanelTesela && g.sub >= 1000) {
         const int k = g.sub - 1000;
         if (st.teselaMenu == k) {

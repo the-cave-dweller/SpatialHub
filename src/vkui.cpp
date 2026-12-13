@@ -6041,15 +6041,19 @@ void Hud::dibujaPanel(int vw, int vh) {
            on one, which has no tooltip, it opens with its name as before */
         (void)nueva;
         opens[(size_t)k] = anima(clv(109, clvTexto(te.id)), pads[(size_t)k] && held != k ? 1.0f : 0.0f, 0.060f);
-        widths[(size_t)k] = iconBox + opens[(size_t)k] * (wName + wFlecha);
+        widths[(size_t)k] = iconBox + wFlecha + opens[(size_t)k] * wName;
       }
       std::vector<int> order;
       for (int k = 0; k < nO; k++)
         if (k != held) order.push_back(k);
       if (held >= 0) order.insert(order.begin() + std::clamp(falls, 0, (int)order.size()), held);
       /* (3.1) as many as fit, those nearest the cross kept */
-      const int fit = std::max(0, (int)std::floor((chipsRight - barLeft + gap) / (iconBox + gap)));
-      while ((int)order.size() > fit && held < 0) order.erase(order.begin());
+      float required = 0.0f;
+      for (int k : order) required += widths[(size_t)k] + gap;
+      while (!order.empty() && held < 0 && required > chipsRight - barLeft + gap) {
+        required -= widths[(size_t)order.front()] + gap;
+        order.erase(order.begin());
+      }
       std::vector<Rect> places((size_t)nO, fuera);
       float right = chipsRight;
       for (size_t j = order.size(); j-- > 0;) {
@@ -6093,13 +6097,13 @@ void Hud::dibujaPanel(int vw, int vh) {
           if (room > 4.0f * s) textoCabe(te.titulo, tx, t.y + 8.5f * s, 13.0f * s, room, ink[0], ink[1], ink[2], open);
         }
         /* (v1.17) with a menu (the FPS box's): its arrow at the end once open; (3.0.56) it drops down from the title bar */
-        if (te.menu && open > 0.5f) {
+        if (te.menu) {
           const Rect fl{t.x + t.w - wFlecha, t.y, wFlecha, t.h};
           panelTeselaFlecha_[(size_t)k] = fl;
           const bool hf = fl.inside(mx_, my_) || st_.teselaMenu == k;
           if (hf) relleno({fl.x + 2.0f * s, fl.y + 6.0f * s, fl.w - 6.0f * s, fl.h - 12.0f * s}, 4.0f * s, pal_.controlHov, 1.0f);
           icono({fl.x + (fl.w - 14.0f * s) * 0.5f - 1.0f * s, fl.y + (fl.h - 14.0f * s) * 0.5f, 14.0f * s, 14.0f * s}, icoBajar_,
-                ink[0], ink[1], ink[2], (hf ? 1.0f : 0.70f) * open);
+                ink[0], ink[1], ink[2], hf ? 1.0f : 0.70f);
         }
         if (st_.teselaMenu == k) panelMenuAncla_ = t;
         /* its name and what it is worth, also from the icon alone */
@@ -9481,7 +9485,14 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     if (st_.marco && st_.full3dHint) add(full3dHintBox_, HitFull3dHint, 10);   /* (2.2) and the hint under it, which closes */
     if (st_.marco)
       for (size_t k = 0; k < panelTeselas_.size() && k < st_.teselas.size(); k++)
-        if (!st_.teselas[k].id.empty() && !st_.teselas[k].apagada) add(panelTeselas_[k], HitPanelTesela, 13, -1, (int)k);
+        if (!st_.teselas[k].id.empty() && !st_.teselas[k].apagada) {
+          Rect button = panelTeselas_[k];
+          if (k < panelTeselaFlecha_.size() && panelTeselaFlecha_[k].w > 0.0f) {
+            button.w -= panelTeselaFlecha_[k].w;
+            add(panelTeselaFlecha_[k], HitPanelTesela, 13, -1, 1000 + (int)k);
+          }
+          add(button, HitPanelTesela, 13, -1, (int)k);
+        }
     if (gamesHalf_.on) return v;   /* (v1.89) Juegos in its half of a wide screen: only the mouse reaches it for now */
     /* the list: the rows in sight, each the way a click on it works (rowsHit) */
     for (size_t i = 0; i < zonas_.size() && i < st_.items.size(); i++) {

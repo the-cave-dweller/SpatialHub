@@ -10830,6 +10830,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
              places touching the same number. */
           red.setPlanos(ui.tune.planos);
           red.setMuestras(ui.tune.muestras);
+          red.setPredictCameraTurn(ui.appJuego == "1091500");
           red.setPermitirJuego(sobreJuego(ui));   /* DLSS's depth, if the layer writes it (v1.13) */
           submittedGuide = readyGuide.sameView(currentGameView()) ? readyGuide : game_depth::GuideCapture{};
           hiloRed.arrancar(&red, chico.data(), wv.converterSize(), textoAncla, wv.converterGain(),

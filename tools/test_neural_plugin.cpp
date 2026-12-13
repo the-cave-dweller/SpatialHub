@@ -72,7 +72,7 @@ int main() {
       const neuralown::Settings d = neuralown::parse("", ""), over = neuralown::parse("preset = overdrive\n", ""), kill = neuralown::parse("preset = overkill\n", ""),
                                 light = neuralown::parse("preset = light\nintensity = 0.9\nstyle = cinematic\n", ""), bad = neuralown::parse("preset = turbo\nstyle = noir\n", "");
       require(d.preset == 4 && d.intensity == 2.0f && d.style == 1 && d.placement == 0 && std::fabs(d.tone - 0.30f) < 1e-4f && std::fabs(d.structure - 0.70f) < 1e-4f &&
-                  std::fabs(d.skin - 0.50f) < 1e-4f && d.model == "neural-re-detailer" && !d.enabled,
+                  std::fabs(d.skin - 0.50f) < 1e-4f && d.model == "auto" && !d.enabled,
               "(3.1.2) the default is the factory look: Remix at intensity 2, natural, before DLSS");
       require(over.preset == 3 && std::fabs(over.intensity - 1.30f) < 1e-4f && kill.preset == 3 && std::fabs(kill.intensity - 1.30f) < 1e-4f, "overdrive, also said overkill");
       require(light.preset == 0 && std::fabs(light.intensity - 0.9f) < 1e-4f && light.style == 2, "a preset, its intensity changed, and a style");
@@ -262,7 +262,7 @@ int main() {
       // (2.7.5) the model, the compare model and the edit cache: read, written, and carried by a look
       {
         const Settings none = parse("[default]\nenabled = 1\n", "");
-        require(none.model == "neural-re-detailer" && parse("[default]\nmodel = official\n", "").model == "official" && none.compareModel.empty() && none.modelInterval == 1,
+        require(none.model == "auto" && parse("[default]\nmodel = official\n", "").model == "official" && none.compareModel.empty() && none.modelInterval == 1,
                 "no model line: the Re-Detailer (3.1.2), a saved `official` kept, no compare model, every frame");
         const std::string file = "[default]\nmodel = mine\nmodel_interval = 9\n\n[730390]\ncompare_model = other\nmodel_interval = 2\n";
         const Settings game = parse(file, "730390");
@@ -271,7 +271,7 @@ int main() {
         const std::string out = withSection(file, "730390", game);
         require(out.find("model = mine") != std::string::npos && out.find("compare_model = other") != std::string::npos && out.find("model_interval = 1") != std::string::npos,
                 "written back, the network on every frame since 3.2: " + out);
-        require(withSection("", "5", Settings{}).find("compare_model") == std::string::npos && withSection("", "5", Settings{}).find("model = neural-re-detailer") != std::string::npos,
+        require(withSection("", "5", Settings{}).find("compare_model") == std::string::npos && withSection("", "5", Settings{}).find("model = auto") != std::string::npos,
                 "a section never set: the model, no compare model line");
         Settings cleared = game;
         cleared.compareModel.clear();

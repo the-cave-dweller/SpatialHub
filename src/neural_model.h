@@ -18,6 +18,7 @@
    Only the finding and the checking are here; nothing runs the network yet. `spatialhub neural status` prints it. */
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -55,6 +56,7 @@ inline std::vector<std::pair<std::string, std::string>> candidates(const std::st
   if (!named.empty()) out.push_back({named, "environment"});
   const std::string data = !xdgData.empty() ? xdgData : home.empty() ? std::string() : home + "/.local/share";
   if (!data.empty()) {
+    out.push_back({data + "/spatialhub/plugins/neural/model/" + network, "spatialhub"});
     out.push_back({data + "/odysseyvk/models/neural-rendering/" + network, "spatialhub"});
     out.push_back({data + "/neural-forge/model/" + network, "neural-forge"});
   }
@@ -143,6 +145,24 @@ inline Model find(const std::vector<std::pair<std::string, std::string>> &where,
   }
   if (!partial.found) partial.problem = "no extracted model in any of the folders";
   return partial;
+}
+
+// Recheck the install while a game is open. Only metadata and stage lengths are read.
+inline std::string automaticName() {
+  using Clock = std::chrono::steady_clock;
+  static thread_local Clock::time_point next;
+  static thread_local std::string name;
+  const auto now = Clock::now();
+  if (now >= next || name.empty()) {
+    const auto env = [](const char *key) { const char *v = std::getenv(key); return v ? v : ""; };
+    const auto paths = candidates("full", env("HOME"), env("XDG_DATA_HOME"), env("SPATIALHUB_NEURAL_MODEL"));
+    name = find(paths).whole ? "official" : "neural-re-detailer";
+    next = now + std::chrono::seconds(2);
+  }
+  return name;
+}
+inline std::string effectiveName(const std::string &model) {
+  return model.empty() || model == "auto" ? automaticName() : model;
 }
 
 /* the long check: each stage file against the SHA-256 its manifest gives (reads all of it). False and `problem` on the

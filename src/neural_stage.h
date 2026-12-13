@@ -126,6 +126,7 @@ private:
   bool enabled_[3] = {false, false, false}, history_[3] = {false, false, false};
   std::string aside_, gameKey_, configText_;
   double lookedAt_ = -10.0;
+  std::string defaultModel_;
   long configStamp_ = -1;
   uint64_t settingsSerial_ = 0;
   bool configured_ = false;

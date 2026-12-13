@@ -1632,6 +1632,10 @@ struct NeuralHandOver {
   neuralswitch::Done done;
 };
 NeuralHandOver g_neuralHandOver;
+static const char *forgeRouteReason() {
+  return idioma::tr("Neural Forge está desactivado mientras se usan dos GPU juntas.");
+}
+static bool forgeBlockedForGame(const std::string &app);
 nfctl::Status neuralNfStatus(double every = 2.0) {
   static nfctl::Status last;
   if (!g_neuralSwitchBusy.load(std::memory_order_acquire)) last = nfctl::status(every);
@@ -2635,6 +2639,11 @@ static bool cambiarIntegraciones(const std::vector<std::pair<std::string, std::s
   if (integ::leerSteam(steam, nullptr)) integ::sincronizar(e, ids, steam);   /* what was changed from outside, first */
   bool sizes = false;
   for (const auto &[clave, valor] : changes) {
+    if ((clave == "neural_forge" && valor == "1" && integ::forgeUsesTwoCards(integ::efectivo(e, g_integJuego))) ||
+        (clave == "nf_offload" && valor == "1")) {
+      if (aviso) *aviso = forgeRouteReason();
+      return false;
+    }
     integ::fijar(e, g_integJuego, clave, valor);
     sizes = sizes || clave == "render" || clave == "salida";
   }
@@ -3059,6 +3068,12 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     if (esAjena(v.clave)) continue;
     const bool puesto = val(v.clave) == "1";
     const size_t k = interruptor(v.clave, idioma::tr(v.claro), idioma::tr(v.ayuda));
+    if (std::strcmp(v.clave, "neural_forge") == 0 && integ::forgeUsesTwoCards(ef)) {
+      st.items[k].apagado = true;
+      st.items[k].valor = false;
+      st.items[k].nota = forgeRouteReason();
+      continue;
+    }
     if (st.items[k].nota.empty()) st.items[k].nota = std::string(v.nombre) + (puesto ? "=1" : "");
     /* (v1.18) turned off here because the game crashed with it (spatialhub game): it comes out off, with the time */
     if (!jid.empty() && puesto && std::strcmp(v.clave, "neural_forge") == 0 &&
@@ -3092,7 +3107,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       Hud::ItemPanel ap;
       ap.tipo = Hud::ItemPanel::Interruptor, ap.rotulo = idioma::tr("Abrir Neural Forge en segundo plano");
       ap.valor = it == conf.end() || strTrim(it->second) != "0";
-      ap.nota = idioma::tr("Si no está abierto, SpatialHub abre su ventana minimizada al lanzar el juego, sin quitarle el foco");
+      ap.nota = idioma::tr("Al iniciar el juego, Neural Forge queda minimizado. Puedes controlarlo desde Efectos.");
       ap.ayuda = idioma::tr("Al abrirse, Neural Forge pone al día su capa y su envoltorio de NGX, y en su ventana están la tecla, el estado y los ajustes. Sigue abierto al cerrar el juego. Vale para todos los juegos.");
       pon(ap, "integ:nf_app_fondo");
     }
@@ -3246,8 +3261,14 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
         if (c.in.mode == launchdecision::NfMode::SecondShows) c.live = nfctl::nowOf(neuralNfStatus()).secondCard;
         Hud::ItemPanel nf, comes;
         nfSecondCardRows(c, nf, comes);
+        nf.estadosOpc.resize(4);
+        nf.estadosOpc[2] = nf.estadosOpc[3] = 2;
+        nf.ayudas.resize(4);
+        nf.ayudas[0] = idioma::trf("Usa la tarjeta del juego: {}.", {c.gameCard});
+        nf.nota = integ::forgeUsesTwoCards(ef) ? forgeRouteReason() : nf.ayudas[0];
+        nf.ayudas[2] = nf.ayudas[3] = forgeRouteReason();
         pon(nf, "integ:nf_tarjeta");
-        if (c.in.mode != launchdecision::NfMode::GameCard) pon(comes, "");
+
       }
     }
   }
@@ -3598,6 +3619,10 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     }
     if (aviso) *aviso = on ? idioma::tr("Neural Forge ya no se abre solo con los juegos") : idioma::tr("Neural Forge se abre en segundo plano con los juegos que lo usan");
     return true;
+  }
+  if (que == "nf_tarjeta" && sub >= 2) {
+    if (aviso) *aviso = forgeRouteReason();
+    return false;
   }
   if (que == "nf_tarjeta") {
     /* (2.6.25) where Neural Forge's model runs (nfSecondCardRows): 0 Automatic, 1 the game's card, 2 the second one and back,
@@ -5298,6 +5323,19 @@ bool hayQuitado(const std::string &app) {
   return !g_efxQuitado.nombre.empty() && g_efxQuitado.app == app && relojEfx() - g_efxQuitado.cuando < 60.0;
 }
 std::string g_juegoDelPanel;           /* the game the panel was opened over (a button to its effects) */
+static bool forgeBlockedForGame(const std::string &app) {
+  static std::string previous;
+  static double until = -1.0;
+  static bool blocked = false;
+  const std::string &key = app.empty() ? g_juegoDelPanel : app;
+  const double now = monotonicSeconds();
+  if (key != previous || now >= until) {
+    previous = key;
+    until = now + 0.4;
+    blocked = integ::forgeUsesTwoCards(integ::efectivo(integ::cargar(), key));
+  }
+  return blocked;
+}
 bool g_sobreVideo = false;             /* (v1.18) the panel is over a video: tab 2 is the upscaling one */
 std::string g_perfilBorrar;            /* (v1.18) the effects profile with the delete cross armed, and until when */
 long g_perfilBorrarHasta = 0;
@@ -5841,7 +5879,7 @@ static std::vector<NeuralModelChoice> neuralModelChoices(const std::string &curr
   out.push_back({"official", true, std::string()});
   std::vector<NeuralModelChoice> mine;
   const auto add = [&](const std::string &name, bool usable, const std::string &refusal) {
-    if (name.empty() || name == "official") return;
+    if (name.empty() || name == "official" || name == "auto") return;
     for (const NeuralModelChoice &c : mine)
       if (c.name == name) return;
     mine.push_back({name, usable, refusal});
@@ -5869,12 +5907,20 @@ static void neuralModelRow(Hud::ItemPanel &row, const std::string &current, cons
     row.ayudas.push_back(c.usable ? std::string() : c.refusal);
     row.estadosOpc.push_back(c.usable ? 0 : 2);
   }
+  if (!none) {
+    row.opciones.push_back(std::string(idioma::tr("Automático")) + " · " +
+                          (neuralmodel::automaticName() == "official" ? idioma::tr("Oficial") : "Neural Re-Detailer"));
+    row.ayudas.emplace_back();
+    row.estadosOpc.push_back(0);
+    if (current.empty() || current == "auto") { row.elegido = int(all.size()); return; }
+  }
   const int at = neuralModelIndex(all, current);
   row.elegido = current.empty() && none ? 0 : at < 0 ? -1 : at + (none ? 1 : 0);
 }
 /* what a click on the choice row says: the model's name of option `sub` (empty: none, for the compare row); false when it cannot be chosen */
 static bool neuralModelOf(int sub, const std::string &current, bool withNone, std::string *name, std::string *why) {
   const std::vector<NeuralModelChoice> all = neuralModelChoices(current);
+  if (!withNone && sub == int(all.size())) { *name = "auto"; return true; }
   if (withNone && sub == 0) return name->clear(), true;
   const int at = sub - (withNone ? 1 : 0);
   if (at < 0 || (size_t)at >= all.size()) return false;
@@ -5899,13 +5945,13 @@ static std::string neuralModelTitle(const std::string &m) {
   std::vector<std::pair<std::string, std::string>> known;
   for (const neuralmodels::Entry &e : neuralmodels::state().index) known.push_back({e.id, e.name});
   for (const auto &e : neuralcompare::kKnownTitles) known.push_back(e);
-  return neuralcompare::title(m, idioma::tr("Oficial (DLSS)"), known);
+  return neuralcompare::title(neuralmodel::effectiveName(m), idioma::tr("Oficial (DLSS)"), known);
 }
 static std::vector<NeuralCompareChoice> neuralCompareChoices(const std::string &pageModel) {
   std::vector<NeuralCompareChoice> out(1);
   out[0].label = idioma::tr("Original");
   for (const NeuralModelChoice &c : neuralModelChoices(std::string()))
-    if (c.name != (pageModel.empty() ? std::string(neuralown::kDefaultModel) : pageModel)) {
+    if (c.name != neuralmodel::effectiveName(pageModel)) {
       NeuralCompareChoice m;
       m.label = neuralModelTitle(c.name), m.model = c.name, m.usable = c.usable, m.refusal = c.refusal;
       out.push_back(std::move(m));
@@ -5913,7 +5959,7 @@ static std::vector<NeuralCompareChoice> neuralCompareChoices(const std::string &
   return out;
 }
 static int neuralCompareIndex(const std::vector<NeuralCompareChoice> &all, const std::string &pageModel, const std::string &model) {
-  if (!neuralcompare::comparing(pageModel, model)) return 0;   /* none, or 2.7.11's look over the page's own model: «Original» */
+  if (!neuralcompare::comparing(neuralmodel::effectiveName(pageModel), model)) return 0;   /* none, or 2.7.11's look over the page's own model: «Original» */
   for (size_t i = 1; i < all.size(); i++)
     if (all[i].model == model) return (int)i;
   return -1;
@@ -5929,7 +5975,7 @@ static bool neuralCompareOf(int sub, const std::vector<NeuralCompareChoice> &all
 /* the line's two signs by name, left and right (neural_compare.h): only each model's name, the same effects on both sides; both empty
    when nothing is compared */
 static void neuralCompareSigns(const std::string &model, const std::string &compareModel, bool swap, std::string *left, std::string *right) {
-  const bool chosen = neuralcompare::comparing(model, compareModel);
+  const bool chosen = neuralcompare::comparing(neuralmodel::effectiveName(model), compareModel);
   neuralcompare::sides(neuralModelTitle(model), chosen ? neuralModelTitle(compareModel) : std::string(idioma::tr("Original")), chosen, swap, left, right);
 }
 /* the two rows: shown while the line divides the model (`lineOn`: in a game, the line's own switch; the viewer's line always does)
@@ -6897,7 +6943,8 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
   const bool live = neuralPageSpeaksForGame(specificGame ? app : std::string()) && gameNow.both();
   /* the A/B row is the game's, on any page over it: a hand-over writes the game's own section, and from then on everybody's page no longer
      speaks for it, but the game still has both loaded */
-  const bool alternate = gameNow.both() && !g_juegoDelPanel.empty() && (!specificGame || app == g_juegoDelPanel);
+  const bool forgeBlocked = forgeBlockedForGame(specificGame ? app : std::string());
+  const bool alternate = !forgeBlocked && gameNow.both() && !g_juegoDelPanel.empty() && (!specificGame || app == g_juegoDelPanel);
   const bool busy = g_neuralSwitchBusy.load(std::memory_order_acquire);
   side(0);
   {
@@ -6912,7 +6959,8 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
                 idioma::tr("Lo hace el complemento de SpatialHub en el visor, sobre el fotograma terminado: sirve para cualquier juego, con DLSS o sin él. Cuesta más que dentro del juego, porque trabaja a la resolución de la pantalla. Mientras Neural Forge o el renderizado de SpatialHub actúen dentro del juego, el del visor se aparta: nunca dos sobre la misma imagen.")};
     const std::string viewerCannot = neuralViewerCannot();
     const bool inViewer = viewerRoute;
-    w.estadosOpc = {0, ownLibrary.empty() ? 2 : 0, viewerCannot.empty() ? 0 : 2};
+    if (forgeBlocked) w.ayudas[0] = forgeRouteReason();
+    w.estadosOpc = {forgeBlocked ? 2 : 0, ownLibrary.empty() ? 2 : 0, viewerCannot.empty() ? 0 : 2};
     /* (3.0.6) ours inside the game needs our layer there and no anticheat (option_conflicts.h) */
     const std::string oursOff = ownLibrary.empty() ? std::string() : conflictInactive(nconf.first, nconf.second, optconflict::kNeuralOurs);
     const std::string oursWhy = ownLibrary.empty() || ours ? std::string() : conflictWhy(nconf.second, optconflict::kNeuralOurs);
@@ -6925,13 +6973,17 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
       else if (gameNow.acting == neuralswitch::Who::Ours) w.elegido = 1;
       else if (gameNow.acting == neuralswitch::Who::Forge) w.elegido = 0;
     }
-    fit(w, false, {std::string(), ownLibrary.empty() ? std::string(idioma::tr("sin instalar")) : std::string(), viewerCannot});
+    fit(w, false, {forgeBlocked ? forgeRouteReason() : std::string(), ownLibrary.empty() ? std::string(idioma::tr("sin instalar")) : std::string(), viewerCannot});
     /* a drop-down shows no note under it: while the hand-over runs, the state goes with what is chosen */
     if (w.tipo == Hud::ItemPanel::Desplegable && !w.nota.empty()) w.valorTexto += " · " + w.nota;
     pon(w, "efx:nf:donde" + tail);
     reasonRow(oursOff.empty() ? oursWhy : oursOff);
   }
   /* (2.7.5) in the viewer: its own rows, from its own section of the settings, and nothing of the in-game ones */
+  if (forgeBlocked && !viewerRoute && !ours) {
+    reasonRow(forgeRouteReason());
+    return;
+  }
   if (viewerRoute) {
     filasNeuralVisor(neuralViewerSection(specificGame ? app : std::string()), narrow, false, pon, side, specificGame ? app : std::string());
     return;
@@ -7061,7 +7113,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
          and a game's own page says what it would be without its own («Modelo (por defecto: X)») */
       mo.tipo = Hud::ItemPanel::Opciones;
       if (!specificGame) mo.rotulo = idioma::tr("Modelo por defecto");
-      else mo.rotulo = idioma::trf("Modelo (por defecto: {})", {neuralown::read("").model.empty() ? std::string(neuralown::kDefaultModel) : neuralown::read("").model});
+      else mo.rotulo = idioma::trf("Modelo (por defecto: {})", {neuralModelTitle(neuralown::read("").model)});
       neuralModelRow(mo, own.model, nullptr);
       fit(mo, true);   /* (3.2) no notes beside the models: one that cannot be used is in grey, and the line below says so if chosen */
       mo.ayuda = idioma::tr(specificGame ? "El modelo de este juego. Cambia en vivo, en menos de un segundo."
@@ -7448,6 +7500,10 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
    runs as any other change of the section (nfctl::change) */
 static bool loadNeuralProfile(const std::string &game, const std::string &owner, const std::string &name, std::string *aviso) {
   const bool ours = neuralPageIsOurs(game), shipped = owner == neuralprofiles::kBuiltin;
+  if (!ours && forgeBlockedForGame(game)) {
+    if (aviso) *aviso = forgeRouteReason();
+    return false;
+  }
   neuralprofiles::Values profile;
   bool found = false;
   if (shipped) {   /* (2.7.5) one the plugin comes with, from its own folder: ours only */
@@ -7500,6 +7556,10 @@ static bool loadNeuralProfile(const std::string &game, const std::string &owner,
    written in the default section, so that the next games open as chosen, and not in a section of the game's. Returns true when it
    started (or one was already running) */
 static bool neuralHandOver(bool toOurs, const neuralswitch::Plugin &plugin, bool allGames, std::string *aviso) {
+  if (!toOurs && forgeBlockedForGame(plugin.app)) {
+    if (aviso) *aviso = forgeRouteReason();
+    return false;
+  }
   if (g_neuralSwitchBusy.exchange(true)) {
     if (aviso) *aviso = idioma::tr("Se está cambiando entre Neural Forge y SpatialHub: espera un momento");
     return true;
@@ -7939,6 +7999,10 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     const bool installed = !neuralown::installedLibrary().empty();
     neuralown::Settings own = neuralOwnSettings(game);
     if (name == "donde") {
+      if (sub == 0 && forgeBlockedForGame(game)) {
+        if (aviso) *aviso = forgeRouteReason();
+        return false;
+      }
       const bool wasPaused = !own.pausedRoute.empty();
       own.pausedRoute.clear();
       if (sub < 0 || sub > 2) return false;
@@ -8110,6 +8174,10 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
      row's name alone («efx:nf:placement:») read as if nothing had been sent */
   /* (2.7.1) except in a game that was opened without Neural Forge: there is none in it to take it, so it is saved and counts at its
      next opening, and the log does not say «live» */
+  if (forgeBlockedForGame(game)) {
+    if (aviso) *aviso = forgeRouteReason();
+    return false;
+  }
   const bool notThere = neuralForgeNotInRunningGame(game);
   const bool running = !notThere && (game.empty() ? !g_juegoDelPanel.empty() || neuralNfStatus().alive : game == g_juegoDelPanel);
   bool later = false;
@@ -8146,7 +8214,7 @@ static int neuralLineWho() {
   /* (2.7.1) ours: chosen for the game, and in it. For a game opened without the plugin the choice only counts next time, and
      what divides the picture now is Neural Forge, if it runs there */
   if (!neuralown::installedLibrary().empty() && neuralown::read(g_juegoDelPanel).enabled && neuralChoiceNeeds(g_juegoDelPanel, true) == NeuralNeeds::Nothing) return 1;
-  return !nfctl::cli().empty() && neuralNfStatus().alive ? 2 : 0;
+  return !nfctl::cli().empty() && neuralNfStatus().alive && !forgeBlockedForGame(g_juegoDelPanel) ? 2 : 0;
 }
 /* the line would divide the model now, and something of it would be seen */
 static bool neuralLineActs() {
@@ -12539,11 +12607,10 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
       /* Neural Forge's own offloading stays where it is: it is a launch parameter of each game, not something of the viewer */
       if (o.second && integ::instalado("neural_forge")) {
         Hud::ItemPanel nf;
-        nf.tipo = Hud::ItemPanel::Nota;
-        nf.rotulo = idioma::tr("Neural Forge tiene el suyo en cada juego: Integraciones › TARJETA GRÁFICA › «Neural Forge procesa en»");
-        /* MEASURED on 4 Dec with NINJA GAIDEN 2 Black: on the second card Neural Forge applies its edit a frame late */
-        /* (2.6.25) and its ways of using that card, as that row has them */
-        nf.ayuda = idioma::tr("Automática deja que Neural Forge compare las dos tarjetas. A mano hay dos modos: «ida y vuelta» (antes o después de DLSS su retoque va un cuadro tarde; en el fotograma terminado el cuadro se muestra un cuadro más tarde) y «la muestra ella» (solo ida, en la tarjeta que dibuja el escritorio).");
+        nf.tipo = Hud::ItemPanel::Info;
+        nf.rotulo = "Neural Forge";
+        nf.nota = o.layout.split ? forgeRouteReason() : idioma::trf("Usa la tarjeta del juego: {}.", {o.layout.render.name});
+        nf.ayuda = idioma::tr("Puedes elegir otra tarjeta para cada juego en Integraciones.");
         pon(nf, "");
       }
     }
@@ -14107,8 +14174,14 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     for (Hud::State::Tesela &t : st.teselas)
       if (t.id == "fps_juego") {
         t.menu = true;
+        if (g_sobreVideo) {
+          const auto conf = ajuste::leerServeConf();
+          const auto video = conf.find("fps_video");
+          t.puesta = video != conf.end() && video->second == "si";
+          t.valor = onOff(t.puesta);
+        }
         const size_t n = monitorElegido().size();
-        if (v.fpsJuego && n > 0) t.valor = idioma::trf("{} · {} más", {t.valor, std::to_string(n)});
+        if (t.puesta && n > 0) t.valor = idioma::trf("{} · {} más", {t.valor, std::to_string(n)});
       }
   }
   /* (v1.82) the HDR test: its question, in the left column */
@@ -14833,6 +14906,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id == "fps_juego") {
+    if (g_sobreVideo) return aplicarFg("fps_video", 0, aviso);
     if (!fija("fps_juego", v.fpsJuego ? "no" : "si")) return false;
     avisarVisor({}, {{"fps_juego", v.fpsJuego ? "no" : "si"}});   /* it is seen at once */
     return true;

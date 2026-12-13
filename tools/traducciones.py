@@ -3201,6 +3201,9 @@ T = {
 "Ruta del próximo inicio": ("Route at next launch", "Chemin au prochain lancement", "Pfad beim nächsten Start", "下次启动时的路径", "次回起動時の経路"),
 "Tarjeta de render predeterminada": ("Default rendering GPU", "Carte de rendu par défaut", "Standard-Grafikkarte zum Rendern", "默认渲染显卡", "標準のレンダリングGPU"),
 "Puedes elegir otra tarjeta para cada juego en Integraciones.": ("You can choose a different GPU for each game in Integrations.", "Vous pouvez choisir une autre carte pour chaque jeu dans Intégrations.", "Unter Integrationen lässt sich für jedes Spiel eine andere Grafikkarte wählen.", "可以在集成设置中为各游戏单独选择其他显卡。", "「統合」でゲームごとに別のGPUを選べます。"),
+"Neural Forge está desactivado mientras se usan dos GPU juntas.": ("Neural Forge is disabled while two GPUs are used together.", "Neural Forge est désactivé lorsque deux GPU sont utilisés ensemble.", "Neural Forge ist deaktiviert, wenn zwei GPUs zusammenarbeiten.", "同时使用两块 GPU 时，Neural Forge 已停用。", "2 基の GPU を併用する間は Neural Forge が無効になります。"),
+"Al iniciar el juego, Neural Forge queda minimizado. Puedes controlarlo desde Efectos.": ("When the game starts, Neural Forge is minimized. Control it from Effects.", "Au lancement du jeu, Neural Forge est réduit. Contrôlez-le depuis Effets.", "Beim Spielstart wird Neural Forge minimiert. Du kannst es über Effekte steuern.", "游戏启动时，Neural Forge 会最小化。你可以从效果面板控制它。", "ゲーム起動時に Neural Forge は最小化されます。「エフェクト」から操作できます。"),
+"Usa la tarjeta del juego: {}.": ("Uses the game GPU: {}.", "Utilise la carte du jeu : {}.", "Verwendet die GPU des Spiels: {}.", "使用游戏的 GPU：{}。", "ゲームの GPU（{}）を使用します。"),
 }
 
 from traducciones_ru import RU

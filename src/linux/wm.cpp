@@ -859,7 +859,11 @@ bool WindowMonitor::takeStackingOrder(std::vector<std::string> &uuids) {
 }
 
 bool WindowMonitor::open(std::string *err) {
-  d->dpy = wl_display_connect(nullptr);
+  return openOnDisplay(nullptr, err);
+}
+
+bool WindowMonitor::openOnDisplay(const char *display, std::string *err) {
+  d->dpy = wl_display_connect(display);
   if (!d->dpy) {
     std::string m = "no se pudo conectar al compositor Wayland (WAYLAND_DISPLAY no esta definido o no hay sesion grafica)";
     if (err) *err = m;

@@ -2905,6 +2905,12 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
      and what the game's own variables say about gamescope's layer, which rules */
   const bool installed = mako::instalado();
   const integ::Ajustes settings = integ::efectivo(e, appid);
+  const bool forgeBlockedByRoute = integ::forgeUsesTwoCards(settings, true);
+  if (forgeBlockedByRoute) {
+    quitarNeuralForge();
+    ::unsetenv(launchdecision::ownNeuralSwitchVariable());
+    std::fprintf(stderr, "[neural-forge] disabled for this launch because its route uses two GPUs\n");
+  }
   const auto setting = [&](const char *k) { const auto it = settings.find(k); return it == settings.end() ? std::string() : it->second; };
   /* (3.0.6) options of this game that break each other (option_conflicts.h): what this launch keeps is the side the runtime always
      kept; said here, as the hub greys the other one */
@@ -2926,7 +2932,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     own.pluginInstalled = !library.empty() && layer && std::strcmp(layer, "1") == 0 && !(layerOff && std::strcmp(layerOff, "1") == 0);
     own.chosen = neuralown::read(appid).enabled;
     own.anticheat = !integ::sinCapa(appid).empty();
-    own.neuralForge = (nf && std::strcmp(nf, "1") == 0) || neuralown::read(appid).forge;   /* (2.7.2) or chosen through the live switch */
+    own.neuralForge = !forgeBlockedByRoute && ((nf && std::strcmp(nf, "1") == 0) || neuralown::read(appid).forge);   /* (2.7.2) or chosen through the live switch */
     /* (2.7.2) both in the game, to switch between them while it runs (neural_switch.h): where both are installed and the
        game uses either, unless `neural_live_switch = no`, or Neural Forge was taken out of this game after a crash */
     {
@@ -2934,7 +2940,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       const auto it = conf.find("neural_live_switch");
       own.liveSwitch = it == conf.end() || it->second != "no";
       own.forgeInstalled = !nfctl::cli().empty();   /* its command line is how it is switched, and comes with its layer */
-      own.forgeBlocked = !appid.empty() && fileExists(marcaNfApagado(appid));
+      own.forgeBlocked = forgeBlockedByRoute || (!appid.empty() && fileExists(marcaNfApagado(appid)));
     }
     const launchdecision::OwnNeuralDecision d = launchdecision::ownNeural(own);
     g_neuralStartsOurs = d.both && d.startsOurs;
@@ -3437,7 +3443,23 @@ static double openNeuralForgeApp() {
     return 0.0;
   }
   if (nfapp::running()) {
-    std::fprintf(stderr, "[neural-forge] its app is already running\n");
+#ifdef HAVE_WAYLAND_WM
+    std::string desktop;
+    for (const std::string &entry : nfapp::desktopDisplay())
+      if (entry.rfind("WAYLAND_DISPLAY=", 0) == 0) desktop = entry.substr(16);
+    WindowMonitor windows;
+    if (!desktop.empty() && windows.openOnDisplay(desktop.c_str())) {
+      windows.sincroniza();
+      bool found = false;
+      for (const WindowInfo &w : windows.windows()) {
+        if (!w.mapped || w.appId != nfapp::kAppId) continue;
+        found = true;
+        if (!w.minimized()) windows.setState(w.uuid, WindowInfo::Minimized, true);
+      }
+      if (!found && nfapp::kde() && nfapp::putRule()) return monotonicSeconds();
+    }
+#endif
+    std::fprintf(stderr, "[neural-forge] reusing its running app for background control\n");
     return 0.0;
   }
   /* another game's launch started it a moment ago, and it is still coming up under another name */
@@ -5600,6 +5622,10 @@ static int cmdNeuralSwitch(int argc, char **argv) {
     return 1;
   }
   const bool toOurs = what == "ours" || (what == "toggle" && now != neuralswitch::Who::Ours);
+  if (!toOurs && integ::forgeUsesTwoCards(integ::efectivo(integ::cargar(), plugin.app))) {
+    std::fprintf(stderr, "Neural Forge is unavailable while two GPUs are used together.\n");
+    return 1;
+  }
   const neuralswitch::Done done = toOurs ? neuralswitch::toOurs(plugin) : neuralswitch::toForge(plugin);
   if (!done.ok) {
     std::printf("not switched: %s\n", done.why.c_str());

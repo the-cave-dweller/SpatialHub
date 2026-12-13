@@ -1901,6 +1901,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   /* (v1.48) THE SAME IMAGE, THE SAME DEPTH. With the capture stopped (or a picture sent again), the map went on with the game's
      depth over a still image, and the edges of what moved crossed it like transparent strips (Rodolfo). Where the image has
      been exactly the same for 0.12 s, its depth stays too; with the game paused it also takes the antialiasing's shimmer off */
+  bool frozenMap = false;
   if (delJuego) {
     const double tH = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (!sameImage) imageChangedAt_ = tH;
@@ -1908,12 +1909,21 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     if (juego_->trackingAlignment() && !juego_->historyReady()) {
       heldSource_ = -1;  // A frozen image must not resurrect a map from the previous layout.
     } else if (tH - imageChangedAt_ > 0.12 && heldSource_ == source && heldGame_.size() == dJuego.size() && usandoJuego_.load() && !juego_->flat() && fineDepth.w == 0) {
+      frozenMap = true;
       dJuego = heldGame_;
       juego_->forgetMatch();
     } else {
       heldGame_ = dJuego, heldSource_ = source;
     }
   }
+  // Measure motion on the source depth before filtering. Apply the offset only to the
+  // finished scene depth, before the viewer adds screen-space HUD, text and RGB guides.
+  static thread_local depth_prediction::Predictor turnPredictor;
+  int cameraShift = 0;
+  if (predictCameraTurn_.load() && delJuego && juego_->porUso() && !oemAsked && !frozenMap &&
+      gameDepthMode() == GameDepth::kNow && !juego_->flat())
+    cameraShift = turnPredictor.estimate(dJuego, sz_, juego_->sampledSource, guideCut);
+  else turnPredictor.reset();
   const bool oemMap = delJuego && oemAsked, oemChanged = oemMap != oemMap_.load();
   oemMap_.store(oemMap);
   gameFlat_.store(delJuego && juego_->flat());
@@ -2477,6 +2487,10 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       const float v = (fineDepth.v[(size_t)i] - loS_) * inv;
       fine_[(size_t)i] = !(v > 0.0f) ? 0 : v >= 1.0f ? 255 : (uint8_t)(v * 255.0f + 0.5f);
     }
+  }
+  if (cameraShift) {
+    depth_prediction::shiftRows(out, sz_, sz_, cameraShift);
+    if (fineW_ > 0) depth_prediction::shiftRows(fine_, fineW_, fineH_, int(std::lround(double(cameraShift) * fineW_ / sz_)));
   }
   guiaAntes_ = guia_;          /* this estimation's image: with it the next one sees what moved */
   const auto tfin = std::chrono::steady_clock::now();

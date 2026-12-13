@@ -41,16 +41,16 @@ int main() {
                    forge = home / ".local/share/neural-forge/model/full";
 
     const auto where = neuralmodel::candidates("full", home.string(), "", "");
-    require(where.size() == 2 && where[0].first == ours.string() && where[0].second == "spatialhub" &&
-                where[1].first == forge.string() && where[1].second == "neural-forge", "ours first, then Neural Forge's");
+    require(where.size() == 3 && where[0].first == (home / ".local/share/spatialhub/plugins/neural/model/full").string() && where[1].first == ours.string() &&
+                where[2].first == forge.string() && where[2].second == "neural-forge", "ours first, then Neural Forge's");
     const auto named = neuralmodel::candidates("small", home.string(), (root / "data").string(), (root / "named").string());
-    require(named.size() == 3 && named[0].second == "environment" &&
-                named[1].first == (root / "data/odysseyvk/models/neural-rendering/small").string(), "a named folder first, XDG data next");
+    require(named.size() == 4 && named[0].second == "environment" &&
+                named[2].first == (root / "data/odysseyvk/models/neural-rendering/small").string(), "a named folder first, XDG data next");
     require(neuralmodel::candidates("full", "", "", "").empty(), "no home, nowhere to look");
 
     std::vector<std::string> looked;
     neuralmodel::Model none = neuralmodel::find(where, &looked);
-    require(!none.found && !none.whole && looked.size() == 2 && !none.problem.empty(), "nothing extracted yet");
+    require(!none.found && !none.whole && looked.size() == 3 && !none.problem.empty(), "nothing extracted yet");
 
     put(forge / "manifest.json", manifest(a, b, 3));
     put(forge / "model/encoder32.e4m3", a);
