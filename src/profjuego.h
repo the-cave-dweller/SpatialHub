@@ -39,6 +39,8 @@ bool gameLayerPresent();
 /* (v1.47) the number of the last depth the layer has written (0 = none): from any thread */
 uint64_t gameDepthSeq();
 bool hudPlano();
+bool excludeSmallHud();
+void setExcludeSmallHud(bool enabled);
 
 /* (v1.43) the same nearness with more points (about 1282 across, in the game's own aspect ratio) */
 struct FineDepth {

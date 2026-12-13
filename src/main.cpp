@@ -3006,12 +3006,15 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     for (const pantallas::Pantalla &p : displays)
       if (!connector.empty() && p.conector == connector) gameScreen = &p;
     const bool onThe3D = gameScreen ? gameScreen->clase == pantallas::Con3D : pantallas::hay3D(displays.empty() ? pantallas::lista() : displays);
-    const neuralfovea::Settings gameFovea = neuralfovea::readScope("app:" + appid, screenKey);
+    const double aspect = gameScreen && gameScreen->alto > 0 ? double(gameScreen->ancho) / gameScreen->alto : 0.0;
+    const neuralfovea::Settings gameFovea = neuralfovea::readScope("app:" + appid, screenKey, aspect);
     const bool headCamera = onThe3D || gameFovea.webcam;
-    if ((d.on || d.both) && neuralfovea::wantsHead(appid, screenKey) && !headCamera)
+    if (neuralfovea::ultrawide(aspect)) ::setenv("SPATIALHUB_WIDE_FOVEA", headCamera ? "head" : "motion", 1);
+    else ::unsetenv("SPATIALHUB_WIDE_FOVEA");
+    if ((d.on || d.both) && neuralfovea::wantsHead(appid, screenKey, aspect) && !headCamera)
       std::fprintf(stderr, "[spatialhub] Game %s: «Detalle donde miras» follows the motion: no 3D monitor and no webcam allowed, so no headstream\n",
                    appid.c_str());
-    if ((d.on || d.both) && headCamera && neuralfovea::wantsHead(appid, screenKey)) {
+    if ((d.on || d.both) && headCamera && neuralfovea::wantsHead(appid, screenKey, aspect)) {
       std::string panel;
       {
         std::string text;
@@ -8015,7 +8018,7 @@ struct ServeCfg {
   std::string expMapa;            /* points across the map: 518 (factory) | 770 | 1022 */
   std::string expTope;            /* si = cap on the drag in the smoothing over time */
   /* (v1.13) the games with DLSS: `no` turns each thing off (the settings window, JUEGOS CON DLSS section) */
-  std::string profDlss, hudPlano, fpsJuego;
+  std::string profDlss, hudPlano, hudExcludeSmall, fpsJuego;
   std::string depthSource;   /* (v1.45) `fuente_profundidad`: no longer used since each game remembers its own (v1.48) */
   bool full3d = false;       /* (2.0) `full3d = si`: Full 3D mode (desk_session.h) */
   std::string oemPill;       /* (v1.48) `pildora_oem = no`: without the OEM mode's pill */
@@ -8195,6 +8198,7 @@ static void loadServeCfg(ServeCfg &cfg) {
     else if (k == "fuente_profundidad") cfg.depthSource = strLower(v);
     else if (k == "pildora_oem") cfg.oemPill = strLower(v);
     else if (k == "full3d") cfg.full3d = strLower(v) == "si" || v == "1" || strLower(v) == "on";   /* (2.0) */
+    else if (k == "hud_exclude_small") cfg.hudExcludeSmall = strLower(v);
     else if (k == "hud_plano") cfg.hudPlano = strLower(v);
     else if (k == "fps_juego") cfg.fpsJuego = strLower(v);
     else if (k == "capa_fps_tope") cfg.capaTope = std::max(0, std::min(240, std::atoi(v.c_str())));
@@ -8706,6 +8710,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       ::unsetenv("ODYSSEYVK_PROFUNDIDAD_JUEGO"), ::unsetenv("ODYSSEYVK_FUENTE_PROF");
       if (apagado(pila->oemPill)) ::setenv("ODYSSEYVK_PILDORA_OEM", "0", 1);
       else ::unsetenv("ODYSSEYVK_PILDORA_OEM");
+      ::setenv("SPATIALHUB_EXCLUDE_SMALL_HUD", apagado(pila->hudExcludeSmall) ? "0" : "1", 1);
       if (apagado(pila->hudPlano)) ::setenv("ODYSSEYVK_HUD_PLANO", "0", 1);
       else ::unsetenv("ODYSSEYVK_HUD_PLANO");
       if (apagado(pila->fpsJuego)) ::setenv("ODYSSEYVK_FPS_JUEGO", "0", 1);
@@ -13940,7 +13945,7 @@ static int cmdServe(int argc, char **argv) {
             cfg.red = nuevo.red;
           }
           cfg.expRed = nuevo.expRed, cfg.expMapa = nuevo.expMapa, cfg.expTope = nuevo.expTope;
-          cfg.profDlss = nuevo.profDlss, cfg.depthSource = nuevo.depthSource, cfg.hudPlano = nuevo.hudPlano, cfg.fpsJuego = nuevo.fpsJuego;
+          cfg.profDlss = nuevo.profDlss, cfg.depthSource = nuevo.depthSource, cfg.hudPlano = nuevo.hudPlano, cfg.hudExcludeSmall = nuevo.hudExcludeSmall, cfg.fpsJuego = nuevo.fpsJuego;
           cfg.oemPill = nuevo.oemPill;
           cfg.full3d = nuevo.full3d;
           cfg.capaTope = nuevo.capaTope;

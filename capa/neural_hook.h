@@ -434,6 +434,8 @@ void neuralSettings(NeuralDevice *n, double t) {
       bool enabled = false, automatic = false;
       mine = "enabled = 0\n";
       uint32_t stages = SHN_STAGE_BEFORE_UPSCALER;
+      if (const char *wide = std::getenv("SPATIALHUB_WIDE_FOVEA"))
+        for (const auto &[k,v] : neuralfovea::wideDefaults(neuralfovea::parseFollow(wide))) mine += k + " = " + v + "\n";
       for (const auto &[k, v] : neuralLines(text, n->appId)) {
         if (k == "offload") continue;   /* its scope matters; send the resolved choice once below */
         /* (3.0.32) the look 2.7.11 could put on the compare's other side is not passed on: both sides wear the game's (src/neural_compare.h) */

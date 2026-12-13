@@ -44,6 +44,7 @@
    memory barriers and the GENERAL layout (NVIDIA's driver does not look at layouts; in phase 2 the real one is kept track
    of); TRANSFER_SRC is added to depth images when they are created (as Neural Forge does); and the dump waits for the queue
    once (vkQueueWaitIdle), a one-frame stutter when requested. */
+#include "../src/neural_fovea_mode.h"
 #include <vulkan/vk_layer.h>
 #include <vulkan/vulkan.h>
 /* (2.0) vkGetImageViewHandle64NVX came with VK_NVX_image_view_handle's version 3: older headers (Ubuntu 24.04's 1.3.275) do not declare it.

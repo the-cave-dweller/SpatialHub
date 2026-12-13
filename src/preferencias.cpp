@@ -808,6 +808,7 @@ Valores leer() {
   v.hubCursor = si(de("cursor_3d"), true);
   v.cursorEstilo = de("cursor_3d") == "mando" ? 2 : v.hubCursor ? 1 : 0;
   if (v.cursorEstilo == 2) v.hubCursor = true;
+  v.hudExcludeSmall = si(de("hud_exclude_small"), true);
   v.hudPlano = si(de("hud_plano"), true);
   v.fpsJuego = si(de("fps_juego"), true);
   v.capaTope = std::max(0, std::min(240, std::atoi(de("capa_fps_tope").c_str())));
@@ -4076,6 +4077,7 @@ static bool neuralPageIsOurs(const std::string &game) {
 /* what a page shows now, kept under a name (neural_profiles.h): the game's own profile, or one for all games */
 static std::string neuralViewerOwner(const std::string &section);
 static neuralfovea::Settings foveaSettings(const std::string &scope);
+static double foveaAspect();
 static bool foveaCamera(const neuralfovea::Settings &f);
 extern std::string g_foveaScreen;
 /* (3.1.2) the page of «Detalle donde miras» a neural page's profiles go with (neural_fovea.h scopes); empty: none (Neural Forge's) */
@@ -4105,7 +4107,7 @@ static bool wearNeuralFovea(const std::string &game, const neuralprofiles::Value
   if (!neuralfovea::inProfile(profile) || !neuralProfileFovea(game, &scope)) return true;
   neuralfovea::Settings f = foveaSettings(scope);
   neuralfovea::take(f, profile);
-  return neuralfovea::writeScope(scope, f, foveaCamera(f), g_foveaScreen, why);
+  return neuralfovea::writeScope(scope, f, foveaCamera(f), g_foveaScreen, why, foveaAspect());
 }
 /* (3.1.2) the backend and owners of a page's profiles: its own, and on a game's page the ones for all games */
 static const char *neuralProfileBackend(const std::string &game) {
@@ -5781,8 +5783,11 @@ double g_foveaScreenCm[2] = {0.0, 0.0};
 bool g_foveaScreen3D = false;
 /* this screen's settings, with its size filled in from its EDID when the user never set one */
 /* `scope`: the page's (neural_fovea.h: "" every game, "app:<id>" one game, "sec:<section>" a page of the viewer) */
+static double foveaAspect() {
+  return g_neuralScreenH > 0 ? double(g_neuralScreenW) / g_neuralScreenH : 0.0;
+}
 static neuralfovea::Settings foveaSettings(const std::string &scope = std::string()) {
-  neuralfovea::Settings f = neuralfovea::readScope(scope, g_foveaScreen, g_neuralScreenH > 0 ? (double)g_neuralScreenW / g_neuralScreenH : 0.0);
+  neuralfovea::Settings f = neuralfovea::readScope(scope, g_foveaScreen, foveaAspect());
   if (f.panelCm[0] <= 0.0f && g_foveaScreenCm[0] > 0.0) f.panelCm[0] = (float)g_foveaScreenCm[0], f.panelCm[1] = (float)g_foveaScreenCm[1];
   return f;
 }
@@ -6155,6 +6160,18 @@ template <class Pon, class Fit> static void filaCobertura(Pon &&pon, Fit &&fit, 
 /* (3.1.2) `part`: kFoveaAll, its switch alone (kFoveaSwitch: the neural pages keep it in sight) or the rest without it (kFoveaDetails,
    under «Más», only while it is on) */
 /* (3.2) a row of options as a drop-down that says what is chosen, as a neural page's `fit` makes it (always) */
+static Hud::ItemPanel passFeedbackSlider(float value) {
+  Hud::ItemPanel it;
+  it.tipo = Hud::ItemPanel::Deslizador;
+  it.rotulo = idioma::tr("Mezcla entre pases");
+  it.ayuda = idioma::tr("Porcentaje del resultado de cada pase que recibe el siguiente. El resto procede de la entrada de ese mismo pase.");
+  it.frac = value;
+  it.fracDefecto = 1.0f;
+  it.textoFraccion = [](float x) { return std::to_string(int(std::lround(x * 100))) + " %"; };
+  it.valorTexto = it.textoFraccion(value);
+  return it;
+}
+
 static void asDropDown(Hud::ItemPanel &it) {
   it.tipo = Hud::ItemPanel::Desplegable;
   const bool chosen = it.elegido >= 0 && (size_t)it.elegido < it.opciones.size();
@@ -6187,8 +6204,9 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
   const char *depthHelp = scope.rfind("sec:", 0) == 0
       ? idioma::tr("El visor conserva el detalle cercano y reduce las muestras del fondo. Requiere profundidad, un pase por área y «Fondo intacto» en cero.")
       : idioma::tr("El visor usa la profundidad de la escena. Dentro del juego, la zona sigue el movimiento.");
-  const std::string note = depth ? std::string(depthLabel) : idioma::trf("ahorra {} %", {std::to_string(saving)});
-  const std::string help = depth ? std::string(depthHelp) : idioma::trf("La red trabaja completa donde miras y más ligera hacia los lados: ahorra {} %", {std::to_string(saving)});
+  const bool showSaving = follow == neuralfovea::Head;
+  const std::string note = showSaving ? idioma::trf("Ahorro estimado: {} %", {std::to_string(saving)}) : depth ? depthLabel : "";
+  const std::string help = depth ? std::string(depthHelp) : idioma::tr("Conserva el detalle dentro del área y reduce el trabajo de la red hacia los lados.");
   if (part == kFoveaSwitch) {
     Hud::ItemPanel sw;
     sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Detalle donde miras"), sw.valor = f.on;
@@ -6272,7 +6290,7 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
   /* (2.7.9) three strengths, Rodolfo: «Ligero», «Moderado», «Intenso»: the area large, medium or small around the size
      recommended for this screen, each with what it saves here and, on hovering, what it measured (Raji after DLSS at 4K on
      an RTX 4090, the viewer at 4K on an RTX 5080: plugin 0.4.0, docs/DESIGN.md section 17) */
-  if (!viewerDepth) {
+  if (showSaving) {
     Hud::ItemPanel sz;
     sz.tipo = Hud::ItemPanel::Opciones, sz.rotulo = idioma::tr("Ahorro");
     const char *const strengths[3] = {idioma::tr("Ligero"), idioma::tr("Moderado"), idioma::tr("Intenso")};
@@ -6288,18 +6306,21 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
     sz.elegido = 2 - std::max(0, std::min(2, f.size));
     sz.ayuda = sz.ayudas[(size_t)sz.elegido];
     put(sz, "efx:nf:fov_size:" + scope);
+  }
+  if (!viewerDepth) {
     /* and finer, for this monitor: 50 % to 200 % of the recommended size, with the arrow back to it */
     Hud::ItemPanel sc;
     sc.tipo = Hud::ItemPanel::Deslizador, sc.rotulo = idioma::tr("Tamaño del área");
     sc.frac = (std::max(0.5f, std::min(2.0f, f.scale)) - 0.5f) / 1.5f, sc.fracDefecto = 1.0f / 3.0f;
     /* the number follows this page's own settings: a game's page says what that game saves, not the general one */
-    sc.textoFraccion = [scope](float fr) {
+    sc.textoFraccion = [scope, showSaving](float fr) {
       const float k = 0.5f + 1.5f * std::max(0.0f, std::min(1.0f, fr));
+      const std::string size = std::to_string((int)std::lround(k * 100.0f)) + " %";
+      if (!showSaving) return size;
       const neuralfovea::Settings g = foveaSettings(scope);
       double c[2];
       foveaPanelCm(c, g);
-      return std::to_string((int)std::lround(k * 100.0f)) + " % · " +
-             idioma::trf("ahorra {} %", {std::to_string(neuralfovea::savingPercent(g.size, k, g.contour, c, g.faces))});
+      return size + " · " + idioma::trf("Ahorro estimado: {} %", {std::to_string(neuralfovea::savingPercent(g.size, k, g.contour, c, g.faces))});
     };
     sc.valorTexto = sc.textoFraccion(sc.frac);
     sc.ayuda = idioma::tr("El tamaño del área en esta pantalla; 100 % es el recomendado por su tamaño y su forma. Se guarda para este monitor.");
@@ -6687,6 +6708,10 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
     pa.elegido = passes - 1;
     more.on = false;   /* (3.2) the count in sight, and each later pass's line under it while there is more than one */
     pon(pa, "efx:nf:nv_passes" + tail);
+    if (s.passes > 1 && neuralviewer::versionAtLeast(neuralviewer::installedModuleVersion(), 0, 5, 23)) {
+      auto blend = passFeedbackSlider(s.passFeedback);
+      pon(blend, "efx:nf:nv_pass_feedback" + tail);
+    }
     const std::vector<std::string> resolutionNames = res.opciones;
     const std::vector<std::string> lookNames = {idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"), idioma::tr("Intensa"), "Remix"};
     /* (2.7.23) one line a pass with «Editar». Where each runs only while the area is on for this screen (plugin 0.4.7). (3.1) The
@@ -7130,6 +7155,10 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     const std::string passesWhy = passes > 1 ? std::string() : conflictWhy(nconf.second, optconflict::kExtraPasses);
     if (!passesWhy.empty()) pa.estadosOpc = {0, 2, 2};
     pon(pa, "efx:nf:own_passes" + tail);
+    if (own.passes > 1 && neuralviewer::versionAtLeast(neuralviewer::installedModuleVersion(), 0, 5, 23)) {
+      auto blend = passFeedbackSlider(own.passFeedback);
+      pon(blend, "efx:nf:own_pass_feedback" + tail);
+    }
     reasonRow(passesWhy);
     /* (2.7.23) one line a pass with «Editar» (filaPase), as the viewer's pages have them; (3.2) in sight, and only with more than one. Where each runs only while the area is on
        for this screen (plugin 0.4.7) */
@@ -7351,6 +7380,12 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     mine(pa, "passes");
     more.on = false;   /* the count in sight, under the look */
     pon(pa, "efx:nf:passes" + tail);
+    if (pa.elegido > 0) {
+      auto blend = passFeedbackSlider(nfctl::number(value("pass_feedback"), 0.15f));
+      blend.fracDefecto = 0.15f;
+      mine(blend, "pass_feedback");
+      pon(blend, "efx:nf:pass_feedback" + tail);
+    }
     /* (3.2) no «Modelo cada»: what Neural Forge has saved stays */
   }
   more.on = true;   /* from here on, everything is under «Más» */
@@ -7796,7 +7831,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
         neuralviewer::write(section, start);
       }
     }
-    if (!neuralfovea::writeScope(scope, f, foveaCamera(f), g_foveaScreen, &why) ||
+    if (!neuralfovea::writeScope(scope, f, foveaCamera(f), g_foveaScreen, &why, foveaAspect()) ||
         (name == "fov_overlay" && !neuralfovea::overlayEverywhere(f.overlay, &why))) {
       if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
       return false;
@@ -7866,6 +7901,9 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
         return false;
       }
       v.model = chosen;
+    } else if (name == "nv_pass_feedback") {
+      if (!soltado) return false;
+      v.passFeedback = std::clamp(frac, 0.0f, 1.0f);
     } else if (name == "nv_passes") {   /* (2.7.7) 1, 2 or 3 passes */
       if (sub < 0 || sub > 2) return false;
       v.passes = sub + 1;
@@ -7945,6 +7983,9 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     } else if (name == "own_resolution") {
       if (sub < 0 || sub > 4) return false;
       own.modelResolution = neuralown::kResolutions[sub];
+    } else if (name == "own_pass_feedback") {
+      if (!soltado) return false;
+      own.passFeedback = std::clamp(frac, 0.0f, 1.0f);
     } else if (name == "own_passes") {
       if (sub < 0 || sub > 2) return false;
       if (const std::string why = sub > 0 && own.passes == 1 ? neuralRefusal(game, optconflict::kExtraPasses) : std::string(); !why.empty()) {
@@ -8042,7 +8083,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   } else if (name == "intensity" || name == "local_tone" || name == "local_structure" || name == "clarity_strength") {
     if (!soltado) return false;
     changes.push_back({name, neuralFraction2(std::max(0.0f, std::min(1.0f, frac)))});
-  } else if (name == "sharpen_cas") {
+  } else if (name == "sharpen_cas" || name == "pass_feedback") {
     if (!soltado) return false;
     changes.push_back({name, neuralFraction1(std::max(0.0f, std::min(1.0f, frac)))});
   } else if (name == "enabled" || name == "auto_mask" || name == "mask_sky" || name == "mask_dark" || name == "mask_motion" ||
@@ -12206,7 +12247,15 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     hp.tipo = Hud::ItemPanel::Interruptor, hp.rotulo = idioma::tr("HUD del juego en el plano de la pantalla");
     hp.valor = v.hudPlano;
     hp.ayuda = idioma::tr("El minimapa, la munición, los textos y los menús del juego se quedan quietos en la pantalla, sin relieve.");
-    if (con3D) pon(hp, "hud_plano");
+    if (con3D) {
+      pon(hp, "hud_plano");
+      Hud::ItemPanel filter;
+      filter.tipo = Hud::ItemPanel::Interruptor;
+      filter.rotulo = idioma::tr("Excluir textos e indicadores pequeños");
+      filter.ayuda = idioma::tr("Deja los caracteres y los marcadores pequeños a la profundidad de la escena. Se distinguen por el tamaño y la forma de su máscara.");
+      filter.valor = v.hudExcludeSmall;
+      pon(filter, "hud_exclude_small");
+    }
     Hud::ItemPanel fj;
     fj.tipo = Hud::ItemPanel::Interruptor, fj.rotulo = idioma::tr("Cuadro de FPS junto a la pastilla");
     fj.valor = v.fpsJuego;
@@ -14012,7 +14061,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     if (st.sin3D) {
       st.teselas.erase(std::remove_if(st.teselas.begin(), st.teselas.end(),
                                       [](const Hud::State::Tesela &t) {
-                                        return t.id == "profundidad_dlss" || t.id == "hud_plano" || t.id == "rastreo";
+                                        return t.id == "profundidad_dlss" || t.id == "hud_plano" || t.id == "hud_exclude_small" || t.id == "rastreo";
                                       }),
                        st.teselas.end());
       const bool rd = shaderhub::rendimiento();
@@ -14742,9 +14791,10 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id == "game_depth_input") return fija(id, v.reducedGameInput ? "auto" : "392");
-  if (id == "hud_plano") {
-    if (!fija(id, v.hudPlano ? "no" : "si")) return false;
-    avisarVisor({}, {{id, v.hudPlano ? "no" : "si"}});
+  if (id == "hud_plano" || id == "hud_exclude_small") {
+    const char *value = (id == "hud_plano" ? v.hudPlano : v.hudExcludeSmall) ? "no" : "si";
+    if (!fija(id, value)) return false;
+    avisarVisor({}, {{id, value}});
     return true;
   }
   if (id == "capa_fps_tope") {

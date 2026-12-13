@@ -169,7 +169,7 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
       handed_ = handed, handoff_ = route, handedSourcePid_ = sourcePid, changed = true;
       std::printf("[neural-viewer] app %s pid %ld: %s\n", gameKey.c_str(), sourcePid,
                   route == Handoff::Explicit ? "explicit display handoff, source-paced" :
-                  route == Handoff::Automatic ? "automatic display handoff, refresh budget" :
+                  route == Handoff::Automatic ? "automatic display handoff, source-paced" :
                   route == Handoff::Waiting ? "waiting for the handoff on a separate display device" : "display handoff ended");
       std::fflush(stdout);
     }
@@ -228,11 +228,17 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
     bool needsDepth = false;
     std::string lines;
     if (c == neuralviewer::Game && handed_ && !s.enabled) {
-      lines = neuralviewer::handoffModuleLines(configText_, gameKey, monitorKey_, s, aside, contrastSupported, &needsDepth);
+      lines = neuralviewer::handoffModuleLines(configText_, gameKey, monitorKey_, s, aside, contrastSupported, &needsDepth, wideFollow_);
       enabled_[c] = true, history_[c] = true;
     } else {
-      lines = neuralviewer::moduleLines(configText_, section, aside, contrastSupported, &needsDepth);
+      lines = neuralviewer::moduleLines(configText_, section, aside, contrastSupported, &needsDepth, wideFollow_);
     }
+    const auto config = neuralown::sections(lines);
+    bool areaOn = false;
+    if (!config.empty())
+      for (const auto &[k, v] : config.front().lines)
+        if (k == "foveated") areaOn = v == "1";
+    headFoveation_[c] = areaOn && neuralfovea::sectionFollow(config.front().lines, neuralfovea::Depth) == neuralfovea::Head;
     depthFoveation_[c] = needsDepth && plugin_->version && neuralviewer::versionAtLeast(plugin_->version, 0, 5, 19);
     plugin_->configure(self_, (uint32_t)c, lines.c_str());
   }

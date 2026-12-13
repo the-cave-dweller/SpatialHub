@@ -5155,10 +5155,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     const auto displays = pantallas::lista();
     bool is3d = false;
     std::string label;
+    double aspect = 0.0;
     for (const pantallas::Pantalla &p : displays)
-      if (p.conector == g_pantallaVisor) is3d = p.clase == pantallas::Con3D, label = p.rotulo();
+      if (p.conector == g_pantallaVisor) {
+        is3d = p.clase == pantallas::Con3D;
+        label = p.rotulo();
+        if (p.alto > 0) aspect = double(p.ancho) / p.alto;
+      }
     const std::string key = is3d || g_pantallaVisor.empty() ? std::string() : pantallas::keyOf(g_pantallaVisor, displays);
-    neuralStage.setScreen(key);
+    int wideFollow = -1;
+    if (neuralfovea::ultrawide(aspect))
+      wideFollow = is3d || neuralfovea::read(offloadKey, aspect).webcam ? neuralfovea::Head : neuralfovea::Motion;
+    neuralStage.setScreen(key, wideFollow);
     neuralStage.setOutput(g_pantallaVisor, label.empty() ? g_pantallaVisor : label, offloadKey, outputPci);
     g_neuralScreenKey = key;
     if (!key.empty()) std::printf("[neural-viewer] on %s: this screen's own sections (@%s)\n", g_pantallaVisor.c_str(), key.c_str()), std::fflush(stdout);
@@ -5521,7 +5529,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            std::vector<uint8_t> hud;
            int hw = 0, hh = 0, fw = 0, fh = 0;
            const bool hay = t.red->mascaraHud(hud, hw, hh, &fw, &fh);
-           const float fracHud = hay ? aplicarHud(m, t.red->size(), t.red->autoPlane(), hud, hw, hh) : 0.0f;
+           const float fracHud = hay ? aplicarHud(m, t.red->size(), t.red->autoPlane(), hud, hw, hh, excludeSmallHud()) : 0.0f;
            t.red->setHudFrac(hay ? fracHud : -1.0f);
            const double ahoraS = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
            if (hay != hudPuesto || (hay && ahoraS - hudAviso > 10.0)) {
@@ -6116,7 +6124,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     fo.set.sampleGaze = gazeProbe || gazeOn;
     fo.set.sampleHeadAngles = opts.desktop && deskOptions.angularMotion;
     /* (2.7.9) «Detalle donde miras» following the head wants where it points, in a game or the viewer */
-    if (neuralfovea::wantsHead("*"))
+    if (neuralfovea::wantsHead("*") || neuralStage.followsHead(neuralContent()))
       fo.set.sampleHeadAngles = true;
 #endif
     /* ODYSSEYVK_EURO: "0" turns the One-Euro off (`suavizado`'s exponential comes back); "MIN;BETA" with a decimal comma or
@@ -7522,11 +7530,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           /* (v1.18) `profundidad_dlss = si|no` and `hud_plano = si|no`: the switches of the settings window's «Juegos con
              DLSS», at once (before, they were only valid from the next video). With the depth off, the network comes back
              (or, in the performance mode, the depth without a network) on the next frame */
-          for (const char *clave : {"profundidad_dlss", "hud_plano"})
+          for (const char *clave : {"profundidad_dlss", "hud_plano", "hud_exclude_small"})
             if (const auto od = palabras.find(clave); od != palabras.end()) {
               const std::string v = strLower(od->second);
               const bool si = !(v == "no" || v == "0" || v == "apagar");
               if (std::strcmp(clave, "hud_plano") == 0) ponerHudPlano(si);
+              else if (std::strcmp(clave, "hud_exclude_small") == 0) setExcludeSmallHud(si);
               else if (!vistazoInicial) red.setUsarJuego(si);   /* (v1.47) likewise */
               std::printf("[ajustes] %s: %s\n", clave, si ? "si" : "no");
               std::fflush(stdout);
@@ -12500,7 +12509,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        asked for them and this line took them away on the first frame, and a change in the panel never reached a running viewer */
     static bool foveaHead = false;
     static double foveaLookedAt = -10.0;
-    if (now - foveaLookedAt >= 1.0) foveaLookedAt = now, foveaHead = neuralfovea::wantsHead("*");
+    if (now - foveaLookedAt >= 1.0) foveaLookedAt = now, foveaHead = neuralfovea::wantsHead("*") || neuralStage.followsHead(neuralContent());
     const bool headAnglesNeeded = angularMotion || ui.hud.state().headPosePreview.visible || foveaHead;
     if (fo.set.sampleHeadAngles != headAnglesNeeded) {
       fo.set.sampleHeadAngles = headAnglesNeeded;

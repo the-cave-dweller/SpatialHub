@@ -64,7 +64,7 @@ float anclarTexto(const uint8_t *rgba, int w, int h, std::vector<uint8_t> &mapa,
    image where the game draws the HUD (from the layer, `alfa` of aw x ah, the whole frame). It is thickened a little (the
    HUD sways and the mask may belong to a frame before or after the captured image) and its edge is smoothed. `mapa` is the
    lado x lado one (the frame squashed to a square). Returns the part of the map left on the plane. */
-float aplicarHud(std::vector<uint8_t> &mapa, int lado, float plano, const std::vector<uint8_t> &alfa, int aw, int ah);
+float aplicarHud(std::vector<uint8_t> &mapa, int lado, float plano, const std::vector<uint8_t> &alfa, int aw, int ah, bool excludeSmall = false);
 
 /* --- the two planes ------------------------------------------------------------ The converter gives a different depth to
    each point, and with that the whole frame is treated alike: a subject and the background behind it only separate if they

@@ -63,7 +63,11 @@ struct Settings {
    closer to the eye at its sides: a wider area, and its webcam follows the head (it has no 3D monitor's camera) */
 inline Settings initialFor(double aspect) {
   Settings s;
-  if (aspect > 2.1) s.scale = 1.25f, s.webcam = true;
+  if (ultrawide(aspect)) {
+    s.on = s.webcam = true;
+    s.follow = Head;
+    s.scale = 1.25f;
+  }
   return s;
 }
 
@@ -304,7 +308,7 @@ inline Settings readScope(const std::string &scope, const std::string &monitor, 
     take(s, sectionLines(text, scope.substr(4)));   /* a game's lines of before (migrate moves them) */
     take(s, sectionLines(text, onMonitor(scope.substr(4), monitor)));
   } else if (scope.rfind("sec:", 0) == 0) {
-    Settings page;
+    Settings page = initialFor(aspect);
     page.webcam = s.webcam, page.webcamName = s.webcamName, page.scale = s.scale, page.panelCm[0] = s.panelCm[0], page.panelCm[1] = s.panelCm[1];
     take(page, neuralviewer::linesOf(text, scope.substr(4)));
     return page;
@@ -313,9 +317,9 @@ inline Settings readScope(const std::string &scope, const std::string &monitor, 
 }
 /* a page's settings into the plugin's file (and, for the general page, this monitor's in this file): only that page's
    section. Every game's: [default@KEY]; one game's: [<appid>@KEY]; a viewer's page: its section */
-inline bool writeScope(const std::string &scope, const Settings &s, bool camera, const std::string &monitor, std::string *err = nullptr) {
+inline bool writeScope(const std::string &scope, const Settings &s, bool camera, const std::string &monitor, std::string *err = nullptr, double aspect = 0.0) {
   /* the general page's settings are this monitor's; another page changes in them only the webcam, which is the monitor's */
-  Settings general = scope.empty() ? s : read(monitor);
+  Settings general = scope.empty() ? s : read(monitor, aspect);
   general.webcam = s.webcam, general.webcamName = s.webcamName;
   if (!write(general, monitor, err)) return false;
   std::string text;
@@ -382,7 +386,7 @@ inline bool migrate(const std::string &fallback, std::string *err = nullptr) {
 
 /* whether the game being launched on monitor `screen` wants a head followed: the plugin's lines for it there say so. `app`
    "*": any page at all (the viewer, which shows the desktop, videos and games) */
-inline bool wantsHead(const std::string &app, const std::string &screen = std::string()) {
+inline bool wantsHead(const std::string &app, const std::string &screen = std::string(), double aspect = 0.0) {
   std::string text;
   neuralown::readFile(neuralown::configPath(), &text);
   const std::vector<neuralown::Section> all = neuralown::sections(text);
@@ -394,7 +398,7 @@ inline bool wantsHead(const std::string &app, const std::string &screen = std::s
     }
     return false;
   }
-  Settings settings;
+  Settings settings = initialFor(aspect);
   std::vector<std::string> names = {"default"};
   if (!screen.empty()) names.push_back(onMonitor("default", screen));
   if (!app.empty()) {
@@ -428,7 +432,7 @@ inline bool wantsFaces() {
   neuralown::readFile(neuralown::configPath(), &text);
   for (const neuralown::Section &sec : neuralown::sections(text)) {
     if (neuralviewer::viewerSection(sec.name)) {
-      Settings page;
+      Settings page = initialFor(aspect);
       take(page, neuralviewer::linesOf(text, sec.name));
       if (page.on && page.faces) return true;
       continue;

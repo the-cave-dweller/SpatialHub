@@ -827,9 +827,9 @@ int main() {
       if (!has("efx:nf:fov_faces:")) apply("plegar:efx-fovea", 0, 0, true);
       // Faces start enabled independently of the order of the selector.
       check(row("efx:nf:fov_on:").valor && has("efx:nf:fov_faces:") && row("efx:nf:fov_faces:").valor, "«Caras con detalle» is there, on by default");
-      check(row("efx:nf:fov_faces:").nested && row("efx:nf:fov_size:").tipo == Hud::ItemPanel::Desplegable &&
+      check(row("efx:nf:fov_faces:").nested &&
                 (has("efx:nf:fov_follow3:") ? row("efx:nf:fov_follow3:") : row("efx:nf:fov_follow2:")).tipo == Hud::ItemPanel::Desplegable && !has("efx:nf:fov_overlay:"),
-            "its rows nested, «Sigue» and «Ahorro» as drop-downs, no «Ver las zonas»");
+            "nested rows with the follow dropdown and no zone overlay");
       {
         const Hud::ItemPanel &chosen = has("efx:nf:fov_follow3:") ? row("efx:nf:fov_follow3:") : row("efx:nf:fov_follow2:");
         check(neuralfovea::initialFor(16.0 / 9.0).follow == neuralfovea::Depth, "fresh screens start on Depth");
@@ -914,26 +914,6 @@ int main() {
                 neuralown::read("").gradeWarmth == 0.0f && apply("efx:nf:own_local_tone:730390", 0, 0.25f, true) &&
                 std::fabs(neuralown::read("730390").tone - 0.5f) < 1e-4f && std::fabs(neuralown::read("").tone - 1.25f) < 1e-4f,
             "written in the game's section, the default one alone");
-      // «Tamaño del área» on a game's page: its «ahorra N %» is that game's, not the general one (the header says the same)
-      {
-        const std::string scope = "app:730390", slider = "efx:nf:fov_scale:" + scope, size = "efx:nf:fov_size:" + scope;
-        if (!has("efx:nf:fov_on:" + scope)) apply("plegar:efx-fovea", 0, 0, true);
-        if (has("efx:nf:fov_on:" + scope) && !row("efx:nf:fov_on:" + scope).valor) apply("efx:nf:fov_on:" + scope, 0, 0, true);
-        check(has(slider) && has(size), "a game's page: the area's size rows");
-        check(apply(size, 2, 0, true) && row(size).elegido == 2, "the game «Intenso»");
-        const Hud::ItemPanel &sl = row(slider);
-        const std::string said = sl.textoFraccion(sl.frac), head = row("plegar:efx-fovea").nota;
-        check(said.size() >= head.size() && said.compare(said.size() - head.size(), head.size(), head) == 0 && said == sl.valorTexto,
-              "the slider's saving is the game's: «" + said + "» ends with «" + head + "»");
-        prefs::efectosDe("*");
-        fill();
-        if (!has("efx:nf:fov_scale:")) apply("plegar:efx-fovea", 0, 0, true);
-        const std::string general = has("efx:nf:fov_scale:") ? row("efx:nf:fov_scale:").textoFraccion(row("efx:nf:fov_scale:").frac) : std::string();
-        check(row("efx:nf:fov_size:").elegido != 2 && !general.empty() && general != said,
-              "the general page keeps its own: «" + general + "», not the game's «" + said + "»");
-        prefs::efectosDe("730390");
-        fill();
-      }
       // Exercise both historical action IDs on the game's page with deterministic display capabilities.
       {
         const char *previous = std::getenv("ODYSSEYVK_PANTALLAS_PRUEBA");
@@ -961,9 +941,18 @@ int main() {
           check(has(id) && !has(other) && row(id).opciones == labels && row(id).elegido == 2 &&
                     row(id).ayudas.size() == labels.size(), "game follow options and help in order: " + id);
           const int modes[] = {neuralfovea::Depth, neuralfovea::Motion, neuralfovea::Middle, neuralfovea::Head};
-          for (size_t i = 0; i < labels.size(); ++i)
+          for (size_t i = 0; i < labels.size(); ++i) {
             check(apply(id, int(i), 0, true) && row(id).elegido == int(i) &&
                       neuralfovea::readScope(scope, screen).follow == modes[i], "saved game selection: " + labels[i]);
+            const bool head = modes[i] == neuralfovea::Head;
+            const std::string size = "efx:nf:fov_size:" + scope;
+            const std::string slider = "efx:nf:fov_scale:" + scope;
+            check(has(size) == head, "saving choices follow the head selection");
+            if (head) check(row(size).tipo == Hud::ItemPanel::Desplegable && apply(size, 2, 0, true) &&
+                            row(size).elegido == 2, "the game saves its own head-follow strength");
+            check(has(slider) && (row(slider).valorTexto.find(" · ") != std::string::npos) == head,
+                  "the size slider shows an estimate only in head mode");
+          }
           check(apply(id, 0, 0, true) &&
                     row(id).ayuda == idioma::tr("El visor usa la profundidad de la escena. Dentro del juego, la zona sigue el movimiento."),
                 "the selected Depth option explains the game-layer fallback");

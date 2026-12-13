@@ -3176,6 +3176,12 @@ T = {
 "En pantalla interpolados": ("Interpolated frames displayed", "Images interpolées affichées", "Angezeigte Zwischenbilder", "已显示的插值帧", "表示された補間フレーム"),
 "Total en pantalla": ("Total displayed", "Total affiché", "Insgesamt angezeigt", "显示总数", "合計表示フレーム"),
 "Latencia del visor": ("Viewer latency", "Latence du visualiseur", "Latenz des Viewers", "查看器延迟", "ビューアーの遅延"),
+"Ahorro estimado: {} %": ("Estimated saving: {}%", "Économie estimée : {} %", "Geschätzte Einsparung: {} %", "预计节省 {}%", "推定削減率 {}%"),
+"Conserva el detalle dentro del área y reduce el trabajo de la red hacia los lados.": ("Preserves detail inside the area and reduces network work toward the edges.", "Préserve les détails dans la zone et réduit le calcul vers les bords.", "Erhält Details im Bereich und reduziert den Rechenaufwand zu den Rändern hin.", "保留区域内的细节，并减少边缘的模型计算量。", "領域内の細部を保ち、端に向かってモデルの計算量を減らします。"),
+"Mezcla entre pases": ("Pass feedback", "Mélange entre les passes", "Mischung zwischen Durchläufen", "遍次间混合", "パス間の混合"),
+"Porcentaje del resultado de cada pase que recibe el siguiente. El resto procede de la entrada de ese mismo pase.": ("Percentage of each pass’s output fed to the next pass. The remainder comes from that pass’s own input.", "Pourcentage du résultat de chaque passe transmis à la suivante. Le reste provient de son entrée.", "Anteil des Ergebnisses, den der nächste Durchlauf erhält. Der Rest stammt aus dem Eingang desselben Durchlaufs.", "下一遍使用本遍输出的百分比，其余部分来自本遍的输入。", "次のパスに渡す各パスの出力の割合です。残りはそのパスの入力を使用します。"),
+"Excluir textos e indicadores pequeños": ("Exclude text and small markers", "Exclure le texte et les petits indicateurs", "Text und kleine Markierungen ausschließen", "排除文字和小标记", "テキストと小さなマーカーを除外"),
+"Deja los caracteres y los marcadores pequeños a la profundidad de la escena. Se distinguen por el tamaño y la forma de su máscara.": ("Keeps characters and small markers at scene depth, identified by the size and shape of their mask.", "Conserve les caractères et les petits marqueurs à la profondeur de la scène selon la taille et la forme de leur masque.", "Belässt Schriftzeichen und kleine Markierungen auf Szenentiefe, erkennbar an Größe und Form ihrer Maske.", "按遮罩大小和形状识别文字和小标记，并保留其场景深度。", "マスクの大きさと形で文字や小さなマーカーを識別し、シーンの奥行きを維持します。"),
 }
 
 from traducciones_ru import RU

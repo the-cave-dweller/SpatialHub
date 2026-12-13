@@ -55,8 +55,8 @@ public:
   double gameSourceFps() const { return sourceFps_; }
   /* (2.7.5) the screen this viewer shows on: empty for the 3D monitor, its key (pantallas::keyOf) for any other, whose own
      sections of neural.conf it then reads (neural_viewer_host.h) */
-  void setScreen(const std::string &key) {
-    if (key != screen_) screen_ = key, configured_ = false;
+  void setScreen(const std::string &key, int wideFollow = -1) {
+    if (key != screen_ || wideFollow != wideFollow_) screen_ = key, wideFollow_ = wideFollow, configured_ = false;
   }
   /* (2.7.7) the screen's connector and the name the panel gives it: what this viewer's claim says (one screen at a time) */
   void setOutput(const std::string &output, const std::string &name, const std::string &key, const std::string &pci) {
@@ -64,6 +64,7 @@ public:
   }
   const std::string &output() const { return output_; }
   /* this content's pass would record now: on, and not standing aside */
+  bool followsHead(int content) const { return wants(content) && headFoveation_[content]; }
   bool wantsDepth(int content) const { return wants(content) && depthFoveation_[content]; }
   bool wants(int content) const { return running() && content >= 0 && content < 3 && enabled_[content] && aside_.empty(); }
   /* the settings or the aside changed since the caller last asked: a picture that stands still is to be made again */
@@ -119,7 +120,8 @@ private:
   bool pairFresh_ = true, havePrevious_ = false, flowBroken_ = false;
 
   /* the settings */
-  bool depthFoveation_[3] = {};
+  bool depthFoveation_[3] = {}, headFoveation_[3] = {};
+  int wideFollow_ = -1;
   bool enabled_[3] = {false, false, false}, history_[3] = {false, false, false};
   std::string aside_, gameKey_, configText_;
   double lookedAt_ = -10.0;

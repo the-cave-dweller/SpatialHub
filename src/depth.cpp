@@ -1,6 +1,7 @@
 /* depth.cpp — minimal wrapper of the depth model. It is all in here so that the rest of the program does not depend on ONNX
    Runtime: if the project is built without the library, init() gives notice and the converter is simply not available. */
 #include "depth.h"
+#include "hud_mask.h"
 #include "profjuego.h"
 #include "rendimiento.h"
 
@@ -3191,7 +3192,7 @@ bool DepthNet::mascaraHud(std::vector<uint8_t> &alfa, int &w, int &h, int *fuent
   return true;
 }
 
-float aplicarHud(std::vector<uint8_t> &mapa, int lado, float plano, const std::vector<uint8_t> &alfa, int aw, int ah) {
+float aplicarHud(std::vector<uint8_t> &mapa, int lado, float plano, const std::vector<uint8_t> &alfa, int aw, int ah, bool excludeSmall) {
   if (lado < 2 || aw < 2 || ah < 2 || mapa.size() != (size_t)lado * lado || alfa.size() != (size_t)aw * ah) return 0.0f;
   /* 1. what is HUD: alpha above 6/255. MEASURED in Cyberpunk: the HUD's average alpha is 0.6-0.7 and the letters' edges,
      reduced to 960 x 540 (the average of 4 x 4), go down a lot; the background is exactly 0 */
@@ -3216,6 +3217,7 @@ float aplicarHud(std::vector<uint8_t> &mapa, int lado, float plano, const std::v
   };
   std::vector<float> hud(n), tmp;
   for (size_t i = 0; i < n; i++) hud[i] = alfa[i] > 6 ? 1.0f : 0.0f;
+  if (excludeSmall) hudmask::excludeTextAndMarkers(hud, aw, ah);
   /* 2. thickened: 6 points of 960 (24 px in 4K). MEASURED in the probe's dumps: the signs come out shifted by up to some 30
      4K px between the HUD layer and the presented frame (the HUD sways on moving) */
   const int R = 6;

@@ -13,6 +13,13 @@ inline Follow parseFollow(const std::string &word) {
 }
 inline const char *followWord(int f) { return f == Depth ? "depth" : f == Head ? "head" : f == Middle ? "middle" : "motion"; }
 
+inline bool ultrawide(double aspect) { return aspect > 2.1; }
+
+inline neuralown::Lines wideDefaults(int follow) {
+  if (follow < 0) return {};
+  return {{"foveated", "1"}, {"foveated_follow", followWord(follow)}, {"foveated_scale", "1.25"}};
+}
+
 // Resolve one section before applying a more specific one. The prototype wrote
 // near=1 alongside the previous follow choice. Its key order was not significant.
 inline int sectionFollow(const neuralown::Lines &lines, int inherited) {

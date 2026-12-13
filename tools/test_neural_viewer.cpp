@@ -141,6 +141,12 @@ int main() {
       const std::string base = "[default]\nfoveated_contrast = 1\nfoveated = 1\nfoveated_follow = depth\n"
                                "[viewer]\nfoveated = 1\nfoveated_follow = depth\nfoveated_faces = 0\nmodel_resolution = 0.5834\n"
                                "[viewer:1091500]\nstyle = natural\n";
+      const auto wide = moduleLines("", "viewer@WIDE", "", true, nullptr, neuralfovea::Head);
+      require(wide.find("foveated = 1") != std::string::npos && wide.find("foveated_follow = head") != std::string::npos,
+              "enable head foveation on a fresh ultrawide");
+      bool wideDepth = false;
+      moduleLines("[viewer@WIDE]\nfoveated_follow = depth\n", "viewer@WIDE", "", true, &wideDepth, neuralfovea::Head);
+      require(wideDepth, "a saved depth choice overrides the ultrawide follow default");
       const std::string contrastLine = "foveated_contrast = 1\n";
       const std::string monitor = "viewer:1091500@CRT";
       require(neuralown::writeWhole(base), "install the depth fixture");

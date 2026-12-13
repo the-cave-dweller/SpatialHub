@@ -137,6 +137,7 @@ struct Valores {
   desk3d::Options full3dOptions;
   bool oemPill = true;                   /* (v1.48) `pildora_oem = no`: without the OEM mode's pill over a game */
   bool hubCursor = true;   /* (v1.59) `cursor_3d`: the hub's own cursor, or the desktop's */
+  bool hudExcludeSmall = true;
   bool hudPlano = true;                  /* `hud_plano = no`: the game's HUD with the relief of what is behind */
   bool fpsJuego = true;                  /* `fps_juego = no`: without the FPS box next to the pill */
   int capaTope = 0;                      /* (v1.14) `capa_fps_tope`: the layer's copies per second, 0 = no limit */

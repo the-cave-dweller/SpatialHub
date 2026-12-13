@@ -218,7 +218,7 @@ inline bool original(const std::string &name) {
 /* Neural Forge: the settings a profile carries, which are the ones the section edits (the model's switch is not one) */
 inline const std::vector<std::string> &forgeKeys() {
   static const std::vector<std::string> k = {"placement",        "network",       "intensity",     "local_tone",   "local_structure", "skin_structure",
-                                             "style",            "preupscale_scale", "working_scale", "passes",    "model_interval",  "auto_mask",
+                                             "style",            "preupscale_scale", "working_scale", "passes", "pass_feedback",    "model_interval",  "auto_mask",
                                              "mask_sky",         "mask_dark",     "mask_motion",   "hud_detect",   "ghost_guard",     "hold_frame",
                                              "sharpen_cas",      "clarity_strength", "compare_mode", "compare_split", "compare_swap"};
   return k;

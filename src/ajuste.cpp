@@ -83,7 +83,7 @@ static bool esOrdenTexto(const std::string &nombre) {
          nombre == "ver_mezcla" ||        /* `ver_mezcla = 0..100`: standalone depth divider */
          nombre == "depth_blend" ||       /* `depth_blend = 0..100`: how much of the image shows through the depth map */
          nombre == "monitor" ||   /* (v1.17) `monitor = a,b,...|no`: what the FPS box watches */
-         nombre == "profundidad_dlss" || nombre == "fuente_profundidad" || nombre == "hud_plano" ||   /* (v1.18) those of «Juegos con DLSS», at once */
+         nombre == "profundidad_dlss" || nombre == "fuente_profundidad" || nombre == "hud_plano" || nombre == "hud_exclude_small" ||   /* (v1.18) those of «Juegos con DLSS», at once */
          nombre == "full3d_vista" || nombre == "full3d_mirada" || nombre == "full3d_recenter" ||
          nombre == "full3d_recenter_id" ||
          nombre == "pildora_oem" ||   /* (v1.48) the OEM mode's pill, from the 3D tab */

@@ -79,6 +79,16 @@ bool gameLayerPresent() {
 void ponerTopeCapa(unsigned fps) { g_topeCapa.store(fps > 500 ? 500 : fps); }
 std::atomic<int> g_hudPlano{-1};   /* -1 = what the environment says */
 void ponerHudPlano(bool si) { g_hudPlano.store(si ? 1 : 0); }
+static std::atomic<int> excludeSmallOverride{-1};
+void setExcludeSmallHud(bool enabled) { excludeSmallOverride.store(enabled ? 1 : 0); }
+bool excludeSmallHud() {
+  static const bool initial = [] {
+    const char *value = std::getenv("SPATIALHUB_EXCLUDE_SMALL_HUD");
+    return !value || value[0] != '0';
+  }();
+  const int value = excludeSmallOverride.load();
+  return value < 0 ? initial : value != 0;
+}
 bool hudPlano() {
   static const bool kEntorno = [] {
     const char *e = std::getenv("ODYSSEYVK_HUD_PLANO");

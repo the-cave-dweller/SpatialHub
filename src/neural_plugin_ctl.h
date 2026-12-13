@@ -221,6 +221,7 @@ struct Settings {
   std::string debug = "tint";
   /* (2.7.3) the network's own settings, now that it is real (the plugin reads them as they are, within a second) */
   float modelResolution = 1.0f;                 /* the part of the picture the network works on: 1, 0.667, 0.58, 0.5 or 0.333 */
+  float passFeedback = 1.0f;
   int passes = 1;                               /* 1..3 */
   float pass2Scale = 0.0f, pass3Scale = 0.0f;   /* 0 = as the first pass; else 0..1 */
   float pass2Intensity = 1.0f, pass3Intensity = 1.0f;   /* 0..2 */
@@ -323,6 +324,7 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "neural_forge") s.forge = v == "1";
     else if (k == "model_resolution") s.modelResolution = std::max(0.25f, std::min(1.0f, (float)std::atof(v.c_str())));
     else if (k == "passes") s.passes = std::max(1, std::min(3, std::atoi(v.c_str())));
+    else if (k == "pass_feedback") s.passFeedback = unit();
     else if (k == "pass2_scale") s.pass2Scale = unit();
     else if (k == "pass3_scale") s.pass3Scale = unit();
     else if (k == "pass2_intensity") s.pass2Intensity = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
@@ -420,6 +422,7 @@ inline Lines look(const Settings &s) {
           {"compare_split", twoDecimals(s.split)},
           {"debug", s.debug},
           {"model_resolution", shortNumber(s.modelResolution)},
+          {"pass_feedback", twoDecimals(s.passFeedback)},
           {"passes", std::to_string(std::max(1, std::min(3, s.passes)))},
           {"history", "1"},   /* (3.2) always on */
           {"model", s.model},
@@ -512,6 +515,7 @@ inline std::string withSection(const std::string &text, const std::string &app, 
   put("debug", s.debug);
   /* (2.7.3) the network's own settings */
   put("model_resolution", shortNumber(s.modelResolution));
+  put("pass_feedback", twoDecimals(s.passFeedback));
   put("passes", std::to_string(std::max(1, std::min(3, s.passes))));
   /* (3.1) the later passes (Later): the lines that change what a pass's preset set go, and come again after it */
   {

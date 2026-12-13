@@ -93,6 +93,7 @@ struct Settings {
   bool contrast = false;          /* Improve background detail in the depth-selective mode. */
   /* (2.7.7) the network again over what it left (plugin 0.3.1's viewer module; modulePasses): how many times, and the second and the
      third pass's size (0 = as the first), strength (a multiplier, 1 by default) and look (-1 = as the first, else a kPresets index) */
+  float passFeedback = 1.0f;
   int passes = 1;
   float passScale[3] = {0.0f, 0.0f, 0.0f}, passIntensity[3] = {1.0f, 1.0f, 1.0f};
   int passPreset[3] = {-1, -1, -1};
@@ -161,6 +162,7 @@ inline void take(Settings &s, const neuralown::Lines &lines) {
     else if (k == "model" && !v.empty()) s.model = v;
     else if (k == kReuseEditsKey) s.reuseEdits = v == "1";
     else if (k == kContrastKey) s.contrast = v == "1";
+    else if (k == "pass_feedback") s.passFeedback = std::clamp(float(std::atof(v.c_str())), 0.0f, 1.0f);
     else if (k == "passes") s.passes = std::max(1, std::min(3, std::atoi(v.c_str())));
     else if ((k == "pass2_scale" || k == "pass3_scale") && !v.empty()) s.passScale[k[4] - '1'] = std::max(0.0f, std::min(1.0f, (float)std::atof(v.c_str())));
     else if ((k == "pass2_intensity" || k == "pass3_intensity") && !v.empty()) s.passIntensity[k[4] - '1'] = std::max(0.0f, std::min(2.0f, (float)std::atof(v.c_str())));
@@ -233,8 +235,10 @@ inline bool usesDepthFoveation(const neuralown::Lines &lines) {
 
 /* The viewer owns the cache and contrast preferences. */
 inline std::string moduleLines(const std::string &text, const std::string &section, const std::string &aside = std::string(),
-                               bool contrastSupported = false, bool *depthFoveation = nullptr) {
-  const neuralown::Lines lines = linesOf(text, section);
+                               bool contrastSupported = false, bool *depthFoveation = nullptr, int wideFollow = -1) {
+  auto lines = neuralfovea::wideDefaults(wideFollow);
+  const auto saved = linesOf(text, section);
+  lines.insert(lines.end(), saved.begin(), saved.end());
   std::string out;
   bool reuseEdits = false, contrast = false;
   for (const auto &[k, v] : lines) {
@@ -252,10 +256,11 @@ inline std::string moduleLines(const std::string &text, const std::string &secti
 
 /* A game hands the viewer its effective look and gets flow history. Quality preferences still come from the viewer page. */
 inline std::string handoffModuleLines(const std::string &text, const std::string &app, const std::string &monitor,
-                                      const Settings &viewer, const std::string &aside, bool contrastSupported, bool *depthFoveation = nullptr) {
+                                      const Settings &viewer, const std::string &aside, bool contrastSupported, bool *depthFoveation = nullptr, int wideFollow = -1) {
   const auto all = neuralown::sections(text);
-  neuralown::Lines look;
+  auto look = neuralfovea::wideDefaults(wideFollow);
   std::string out = "enabled = 1\nhistory = flow\n";
+  for (const auto &[k,v] : look) out += k + " = " + v + "\n";
   for (const std::string &name : {std::string("default"), "default@" + monitor, app, app + "@" + monitor})
     for (const auto &sec : all)
       if (sec.name == name)
@@ -311,6 +316,7 @@ inline neuralown::Lines look(const Settings &s) {
           {"model", s.model},
           {"model_interval", "1"},   /* The legacy key stays at the default on disk. */
           {kReuseEditsKey, s.reuseEdits ? "1" : "0"},
+          {"pass_feedback", neuralown::twoDecimals(s.passFeedback)},
           {"passes", std::to_string(std::max(1, std::min(3, s.passes)))}};
   /* (3.1) the later passes, each in the module's order (neuralown::laterLines): a name the module does not know leaves the
      pass's look as the first's */
@@ -340,6 +346,7 @@ inline void wear(Settings &s, const neuralown::Lines &profile, bool lookOnly = f
   if (lookOnly) {
     worn.modelResolution = s.modelResolution, worn.history = s.history, worn.farMask = s.farMask, worn.model = s.model;
     worn.reuseEdits = s.reuseEdits;
+    worn.passFeedback = s.passFeedback;
     worn.passes = s.passes;   /* (2.7.7) the passes are cost too */
     for (int k = 0; k < 3; k++) {
       worn.passScale[k] = s.passScale[k], worn.passIntensity[k] = s.passIntensity[k], worn.passPreset[k] = s.passPreset[k];

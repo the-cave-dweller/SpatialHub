@@ -3,6 +3,13 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.82 · Seguimiento en ultrawide, mezcla entre pases y HUD
+
+- En pantallas ultrawide, «Detalle donde miras» empieza con «Tu cabeza». La casilla y el porcentaje de ahorro estimado aparecen al elegir ese seguimiento. Los perfiles guardados conservan sus elecciones.
+- Con dos o tres pases, «Mezcla entre pases» controla cuánto del resultado recibe el pase siguiente. Funciona en el juego y en el visor con Neural 0.5.23, así como en el panel de Neural Forge.
+- El visor conserva el efecto neuronal cuando la asignación automática le entrega el juego, incluso si un pase dura más que el refresco.
+- El HUD del juego puede conservar los textos e indicadores pequeños a la profundidad de la escena. La exclusión usa la forma y tamaño de la máscara del HUD.
+
 ## Versión 3.2.80 · Cuadros y latencia del visor
 
 - El contador detallado de Weft separa los FPS del juego, los cuadros en pantalla sin interpolar, los interpolados y el total. La latencia del visor indica en milisegundos el tiempo medio desde el cuadro fuente más reciente de cada imagen hasta su presentación confirmada.

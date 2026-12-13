@@ -1424,8 +1424,7 @@ bool VkWeave::gameNeuralPreview() const {
 }
 
 bool VkWeave::sourcePacedNeural() const {
-  return neuralContent_ == neuralviewer::Game && neural_ && neural_->wants(neuralContent_) &&
-         (effectsPanelPreview_ || neural_->gameHandoff() == neuraloffload::ViewerHandoff::Explicit);
+  return neuralContent_ == neuralviewer::Game && neural_ && neural_->wants(neuralContent_);
 }
 
 void VkWeave::setNeuralContent(int content, double directHz) {
@@ -1509,7 +1508,7 @@ std::string VkWeave::neuralGameStatus() const {
   if (neuralContent_ != neuralviewer::Game) return {};
   using Handoff = neuraloffload::ViewerHandoff;
   const char *policy = !neural_ ? "off" : neural_->gameHandoff() == Handoff::Waiting ? "waiting-display" :
-      gameNeuralPreview() ? "effects-preview" : sourcePacedNeural() ? "explicit-source" : directHz_ >= 0.0 ? "refresh" : "viewer";
+      gameNeuralPreview() ? "effects-preview" : sourcePacedNeural() ? (neural_->gameHandoff() == Handoff::Explicit ? "explicit-source" : "game-source") : directHz_ >= 0.0 ? "refresh" : "viewer";
   const auto budget = neural_ && directHz_ > 0.0 ? neuralviewer::originalBudget(neural_->gameSourceFps(), directHz_, lastWeaveMs_) : neuralviewer::OriginalBudget{};
   char line[640];
   std::snprintf(line, sizeof line,
