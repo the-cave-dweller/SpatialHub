@@ -238,6 +238,8 @@ struct Settings {
   /* (2.7.2) Neural Forge is the one that acts in this game, chosen where both renderers go in (neural_switch.h): the next
      launch puts both in again and Neural Forge starts. `neural_forge = 1`; the layer and the plugin do not read it */
   bool forge = false;
+  // Keep the chosen game's pass editor available while its switch is off.
+  std::string pausedRoute;
 };
 
 inline std::string trimmed(const std::string &s) {
@@ -321,6 +323,7 @@ inline void take(Settings &s, const Lines &lines) {
     else if (k == "compare") s.compare = v == "split";
     else if (k == "compare_split") s.split = unit();
     else if (k == "compare_side") s.editRight = v == "right";
+    else if (k == "paused_game_route") s.pausedRoute = v == "viewer" || v == "game" ? v : "";
     else if (k == "neural_forge") s.forge = v == "1";
     else if (k == "model_resolution") s.modelResolution = std::max(0.25f, std::min(1.0f, (float)std::atof(v.c_str())));
     else if (k == "passes") s.passes = std::max(1, std::min(3, std::atoi(v.c_str())));
@@ -545,6 +548,8 @@ inline std::string withSection(const std::string &text, const std::string &app, 
   /* written only where it was ever chosen, so that a game that never switched keeps its section as it was */
   bool hadForge = false;
   for (const auto &kv : mine->lines) hadForge = hadForge || kv.first == "neural_forge";
+  const bool hadPause = std::any_of(mine->lines.begin(), mine->lines.end(), [](const auto &kv) { return kv.first == "paused_game_route"; });
+  if (!s.pausedRoute.empty() || hadPause) put("paused_game_route", s.pausedRoute);
   if (s.forge || hadForge) put("neural_forge", s.forge ? "1" : "0");
   std::string out = "# SpatialHub · plugin «neural»: own neural rendering inside the game (Efectos › Renderizado neuronal).\n"
                     "# [default] holds for every game; [appid] is a game's own. Read by the layer once a second.\n";

@@ -6518,7 +6518,15 @@ template <class Pon> static void reasonRowOf(Pon &&pon, const std::string &why) 
   n.tipo = Hud::ItemPanel::Nota, n.rotulo = why;
   pon(n, "");
 }
-template <class Pon, class Side> static void filasNeuralVisor(const std::string &section, bool narrow, bool withSwitch, Pon &&ponPage, Side &&side) {
+template <class Pon> static void gameNeuralSwitch(Pon &&add, const std::string &app, bool viewer, bool enabled) {
+  Hud::ItemPanel item;
+  item.tipo = Hud::ItemPanel::Interruptor;
+  item.rotulo = idioma::tr("Renderizado neuronal");
+  item.valor = enabled;
+  add(item, std::string(viewer ? "efx:nf:game_render_viewer:" : "efx:nf:game_render_ours:") + app);
+}
+
+template <class Pon, class Side> static void filasNeuralVisor(const std::string &section, bool narrow, bool withSwitch, Pon &&ponPage, Side &&side, const std::string &gameSwitch = {}) {
   /* (3.1.2) the rows put while `more.on` go under «Más», at the foot (ponMas) */
   NeuralMore more;
   const auto pon = [&](Hud::ItemPanel it, const std::string &id) {
@@ -6679,6 +6687,7 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
     pa.ayuda = idioma::tr("Cuántas veces seguidas pasa la red por cada fotograma. «Editar» en el pase 2 o el 3 abre su página: sigue al pase 1 o lleva sus propios ajustes.");
     pa.elegido = passes - 1;
     more.on = false;   /* (3.2) the count in sight, and each later pass's line under it while there is more than one */
+    if (!gameSwitch.empty()) gameNeuralSwitch(pon, gameSwitch, true, s.enabled);
     pon(pa, "efx:nf:nv_passes" + tail);
     if (s.passes > 1 && neuralviewer::versionAtLeast(neuralviewer::installedModuleVersion(), 0, 5, 23)) {
       auto blend = passFeedbackSlider(s.passFeedback);
@@ -6847,7 +6856,9 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
      Chosen for a game, Neural Forge stays out of that game's launch (launch_decision.h, ownNeural) */
   const std::string ownLibrary = neuralown::installedLibrary();
   const neuralown::Settings own = neuralown::read(specificGame ? app : std::string());
-  const bool ours = !ownLibrary.empty() && own.enabled;
+  const bool viewerRoute = neuralViewerChosen(specificGame ? app : std::string()) ||
+                           (specificGame && !own.enabled && own.pausedRoute == "viewer");
+  const bool ours = !ownLibrary.empty() && (own.enabled || (specificGame && own.pausedRoute == "game"));
   /* (3.0.6) what in SpatialHub's neural rendering breaks what, here (option_conflicts.h) */
   const std::pair<optconflict::State, optconflict::State> nconf = neuralConflicts(specificGame ? app : std::string());
   const auto reasonRow = [&](const std::string &why) {
@@ -6897,7 +6908,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
                 /* (2.7.5) the plugin's viewer module: any game, with or without DLSS, on the finished frame */
                 idioma::tr("Lo hace el complemento de SpatialHub en el visor, sobre el fotograma terminado: sirve para cualquier juego, con DLSS o sin él. Cuesta más que dentro del juego, porque trabaja a la resolución de la pantalla. Mientras Neural Forge o el renderizado de SpatialHub actúen dentro del juego, el del visor se aparta: nunca dos sobre la misma imagen.")};
     const std::string viewerCannot = neuralViewerCannot();
-    const bool inViewer = neuralViewerChosen(specificGame ? app : std::string());
+    const bool inViewer = viewerRoute;
     w.estadosOpc = {0, ownLibrary.empty() ? 2 : 0, viewerCannot.empty() ? 0 : 2};
     /* (3.0.6) ours inside the game needs our layer there and no anticheat (option_conflicts.h) */
     const std::string oursOff = ownLibrary.empty() ? std::string() : conflictInactive(nconf.first, nconf.second, optconflict::kNeuralOurs);
@@ -6918,8 +6929,8 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     reasonRow(oursOff.empty() ? oursWhy : oursOff);
   }
   /* (2.7.5) in the viewer: its own rows, from its own section of the settings, and nothing of the in-game ones */
-  if (neuralViewerChosen(specificGame ? app : std::string())) {
-    filasNeuralVisor(neuralViewerSection(specificGame ? app : std::string()), narrow, false, pon, side);
+  if (viewerRoute) {
+    filasNeuralVisor(neuralViewerSection(specificGame ? app : std::string()), narrow, false, pon, side, specificGame ? app : std::string());
     return;
   }
   /* (3.0) which card runs ours: a game's own here; everybody's is the monitor's, in Ajustes › Offload (neural_offload.h) */
@@ -7128,6 +7139,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     /* (3.0.6) the round trip carries one pass (option_conflicts.h) */
     const std::string passesWhy = passes > 1 ? std::string() : conflictWhy(nconf.second, optconflict::kExtraPasses);
     if (!passesWhy.empty()) pa.estadosOpc = {0, 2, 2};
+    if (specificGame) gameNeuralSwitch(pon, app, false, own.enabled);
     pon(pa, "efx:nf:own_passes" + tail);
     if (own.passes > 1 && neuralviewer::versionAtLeast(neuralviewer::installedModuleVersion(), 0, 5, 23)) {
       auto blend = passFeedbackSlider(own.passFeedback);
@@ -7231,7 +7243,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     more.diag.push_back({i, ""});   /* (3.2) in «Diagnóstico»; in sight only what stops it, under the switch */
 
     Hud::ItemPanel sw;
-    sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Modelo encendido"), sw.valor = on("enabled");
+    sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr(specificGame ? "Renderizado neuronal" : "Modelo encendido"), sw.valor = on("enabled");
     sw.ayuda = idioma::tr("Enciende y apaga el modelo en vivo, como F11 en Neural Forge.");
     if (neuralForgeNotInRunningGame(specificGame ? app : std::string())) sw.nota = idioma::tr("Se aplica al volver a abrir el juego");   /* saved, not live: there is no Neural Forge in that game */
     mine(sw, "enabled");
@@ -7632,6 +7644,43 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   const size_t colon = que.find(':');
   if (colon == std::string::npos) return false;
   const std::string name = que.substr(0, colon), game = que.substr(colon + 1);
+  if ((name == "game_render_ours" || name == "game_render_viewer") && !game.empty()) {
+    const bool viewer = name == "game_render_viewer";
+    std::string original, err;
+    if (!neuralown::readFile(neuralown::configPath(), &original) && errno != ENOENT) {
+      if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {std::strerror(errno)});
+      return false;
+    }
+    auto own = neuralown::parse(original, game);
+    std::string text = original;
+    bool enabled;
+    if (viewer) {
+      const std::string section = neuralViewerSection(game);
+      auto settings = neuralviewer::parse(original, section);
+      enabled = !settings.enabled;
+      if (const std::string why = enabled ? neuralViewerCannot() : std::string(); !why.empty()) {
+        if (aviso) *aviso = idioma::trf("No se puede encender en el visor: {}", {why});
+        return false;
+      }
+      settings.enabled = enabled;
+      text = neuralviewer::withSection(text, section, settings);
+    } else {
+      enabled = !own.enabled;
+      if (enabled) {
+        const std::string why = neuralRefusal(game, optconflict::kNeuralOurs);
+        if (!why.empty()) {
+          if (aviso) *aviso = why;
+          return false;
+        }
+      }
+      own.enabled = enabled;
+    }
+    own.pausedRoute = enabled ? "" : viewer ? "viewer" : "game";
+    const bool ok = neuralown::writeWhole(neuralown::withSection(text, game, own), &err);
+    if (aviso) *aviso = ok ? idioma::tr(enabled ? "Renderizado neuronal encendido" : "Renderizado neuronal apagado")
+                           : idioma::trf("No se pudo guardar: {}", {err});
+    return ok;
+  }
   if (name == "copy_install") {   /* (2.7.0) how to install SpatialHub's plugin: copied, never run from here */
     std::string err;
     if (copiarAlPortapapeles(neuralown::kInstallCommand, &err)) {
@@ -7887,6 +7936,8 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     const bool installed = !neuralown::installedLibrary().empty();
     neuralown::Settings own = neuralOwnSettings(game);
     if (name == "donde") {
+      const bool wasPaused = !own.pausedRoute.empty();
+      own.pausedRoute.clear();
       if (sub < 0 || sub > 2) return false;
       if (const std::string why = sub == 1 && installed ? neuralRefusal(game, optconflict::kNeuralOurs) : std::string(); !why.empty()) {
         if (aviso) *aviso = why;   /* (3.0.6) our layer and the anticheat (option_conflicts.h) */
@@ -7910,7 +7961,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
           if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
           return false;
         }
-        if (own.enabled) own.enabled = false, neuralown::write(game, own, &why);   /* whether its plugin is installed now or not */
+        if (own.enabled || wasPaused) own.enabled = false, neuralown::write(game, own, &why);   /* whether its plugin is installed now or not */
         if (aviso) *aviso = idioma::tr("En el visor: se aparta mientras algo actúe dentro del juego");
         return true;
       }
@@ -7931,7 +7982,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
           return neuralHandOver(sub == 1, now.plugin, game.empty(), aviso);
         }
       }
-      if (!installed || (own.enabled == (sub == 1) && own.forge == (sub == 0))) return true;
+      if (!installed || (!wasPaused && own.enabled == (sub == 1) && own.forge == (sub == 0))) return true;
       /* the next launch loads both, and the one chosen here starts (launch_decision.h, neural_switch.h) */
       own.enabled = sub == 1, own.forge = sub == 0;
     } else if (name == "own_resolution") {

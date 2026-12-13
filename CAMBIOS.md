@@ -6,6 +6,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## 3.2.92
 
+- La columna de Efectos de cada juego permite apagar o encender el renderizado neuronal junto a los pases. Al apagarlo se puede seguir editando el mismo modelo.
+
 - El visor 2D usa un pase dedicado para dibujar la imagen plana, incluidos los juegos con Neural y ShaderBeam.
 
 - «Profundidad» muestra cuántos mapas se copian por segundo. Con la generación nativa de Cyberpunk verificada, el contador también distingue los cuadros generados dentro del juego y la salida del juego.
