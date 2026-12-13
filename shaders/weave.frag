@@ -95,10 +95,24 @@ layout(constant_id = 0) const bool kScenes = false;
 
 // The dedicated refinement module always writes the packed depth attachment.
 // Keep the general module available for all draws and as a refinement fallback.
-#ifdef SPATIALHUB_REFINE_PASS
+#if defined(SPATIALHUB_REFINE_PASS)
 #define DRAW_MODE 3.0
+#elif defined(SPATIALHUB_FULL_SOURCE_WEAVE)
+#define DRAW_MODE 0.0
 #else
 #define DRAW_MODE P.tun4.w
+#endif
+
+// The full-source pipeline is selected only for a complete image with a refined
+// map and no player strips or player box. Both eyes still use the normal search.
+#ifdef SPATIALHUB_FULL_SOURCE_WEAVE
+#define HAS_REFINED_DEPTH true
+#define USE_FINE_CONVERTER true
+#define PLAYER_FEATURE(test) false
+#else
+#define HAS_REFINED_DEPTH (P.tun10.z == 1.0)
+#define USE_FINE_CONVERTER (P.tun4.x == 1.0 && P.tun10.y == 1.0)
+#define PLAYER_FEATURE(test) (test)
 #endif
 
 /* (v1.66) the colour of one eye, in what the window asks for in HDR10. It is done here, with each eye on its own, and not afterwards:
@@ -130,7 +144,7 @@ vec3 toPanel(vec3 c)
 /* (v1.18) The window's point `w` (and from the top) falls in the player's box (tun14) */
 bool enRecuadro(vec2 w)
 {
-    return P.tun14.z > P.tun14.x && w.x >= P.tun14.x && w.x <= P.tun14.z && w.y >= P.tun14.y && w.y <= P.tun14.w;
+    return PLAYER_FEATURE(P.tun14.z > P.tun14.x && w.x >= P.tun14.x && w.x <= P.tun14.z && w.y >= P.tun14.y && w.y <= P.tun14.w);
 }
 
 bool aProporcion(inout vec2 q)
@@ -144,7 +158,7 @@ bool aProporcion(inout vec2 q)
 
 vec3 sourceImage(sampler2D image, vec2 q)
 {
-    if (P.tun10.x == 1.0) {
+    if (PLAYER_FEATURE(P.tun10.x == 1.0)) {
         if (!aProporcion(q)) return vec3(0.0);
         q.x = min(clamp(q.x, 0.0, 1.0) * 0.5, 0.5 - 0.5 / float(textureSize(image, 0).x));
         /* (v1.18) where the player's box fell on the left image, what the right one shows */
@@ -543,7 +557,7 @@ vec2 afinar(vec2 uv, float gF, float gN) {
    for it: MEASURED, 21 ms per frame without the pass against ~1 with it). It is read without interpolating: between one
    pixel and the next there is a clean step, which is what buscaVista needs to know when it has hit an object's side. */
 float profFuente(vec2 uv, float gF, float gN) {
-    if (P.tun10.z == 1.0) {
+    if (HAS_REFINED_DEPTH) {
         ivec2 tam = textureSize(uFino, 0);
         vec4 e = texelFetch(uFino, clamp(ivec2(floor(uv * vec2(tam))), ivec2(0), tam - 1), 0);
         float depth = e.r + e.g / 255.0;
@@ -675,7 +689,7 @@ vec3 realceSujeto(vec3 c, vec2 q, float d) {
     if (lejos >= 1.0)
         return c;                      /* outside the subject the four reads are not spent */
     vec2 t = 1.5 / vec2(textureSize(uSrc, 0));
-    if (P.tun10.x == 1.0)
+    if (PLAYER_FEATURE(P.tun10.x == 1.0))
         t.x *= 2.0;                    /* the half image is stretched to double: its points measure double */
     vec3 borroso = 0.25 * (fuente(q + vec2(-t.x, -t.y)) + fuente(q + vec2(t.x, -t.y)) +
                            fuente(q + vec2(-t.x, t.y)) + fuente(q + vec2(t.x, t.y)));
@@ -753,7 +767,7 @@ vec3 rellenoHueco(vec2 uv, vec2 view, float parteYAncho, float hFondo, float gF,
     bool partido = alcance > 1.01 && anchoK > tramo + 0.5;
     if (partido) {
         parte = clamp((recorrido - (anchoK - tramo)) / max(tramo, 1.0), 0.0, 1.0);
-        if (P.tun10.z == 1.0) {
+        if (HAS_REFINED_DEPTH) {
             ivec2 tam = textureSize(uFino, 0);
             vec2 cl = c;
             for (int k = 0; k < 6; k++) {
@@ -767,7 +781,7 @@ vec3 rellenoHueco(vec2 uv, vec2 view, float parteYAncho, float hFondo, float gF,
     }
     vec3 cFondo = colorFuente(c);
     float borroso = 0.0;
-    if (P.tun10.z == 1.0) {
+    if (HAS_REFINED_DEPTH) {
         ivec2 tam = textureSize(uFino, 0);
         ivec2 p = clamp(ivec2(floor(uv * vec2(tam))), ivec2(0), tam - 1);
         float other = view.y == 0.0
@@ -1064,7 +1078,7 @@ void tramar()
     /* The rows where the player painted its bar across the window (the viewer finds them, see src/barra.h): there both eyes
        see the WHOLE frame, without splitting or shifting, so that the bar comes out in one piece and is where it is clicked
        with the mouse. It holds for the split video as it is and for the softened one. */
-    bool franja = (P.tun3.y == 0.0) && (fuv.y > 1.0 - P.tun3.x || fuv.y < P.tun9.w);
+    bool franja = PLAYER_FEATURE((P.tun3.y == 0.0) && (fuv.y > 1.0 - P.tun3.x || fuv.y < P.tun9.w));
     /* How much of the strip this point is: 0 at its inner edge, 1 at 24 pixels (of 2160) further in. In that stretch each
        eye goes little by little from its 3D view to the strip, which is the same for both. It is short on purpose: it has
        to end before the first control, because in the fade the controls would be seen stretched too, which is how the 3D
@@ -1157,7 +1171,7 @@ void tramar()
     if (fundidoFranja >= 1.0 || (franja && P.tun11.x == 1.0)) {
         L = vec3(0.0);        /* fully in the strip: the 3D views are not needed, they are put below */
         R = L;
-    } else if (P.tun4.x == 1.0 && P.tun10.y == 1.0) {
+    } else if (USE_FINE_CONVERTER) {
         /* Normal video with fine edges (v0.89): each eye's view is searched over the source's depth (see buscaVista). The
            flat areas' jitter is added as before, except in the filled holes. */
         float gFn = P.tun7.x > 0.0 ? P.tun7.x : 1.0;

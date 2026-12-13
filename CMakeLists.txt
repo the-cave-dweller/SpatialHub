@@ -108,6 +108,7 @@ set(SP_FILES
   "weave.vert|weaveVertSpv"
   "weave.frag|weaveFragSpv"
   "weave.frag|weaveRefineFragSpv"
+  "weave.frag|weaveFullSourceFragSpv"
   "hud.vert|hudVertSpv"
   "hud.frag|hudFragSpv"
   "cursor.frag|cursorFragSpv"
@@ -139,6 +140,9 @@ foreach(entry ${SP_FILES})
   if(variable STREQUAL "weaveRefineFragSpv")
     set(nombre "weave_refine")
     set(shader_defines "-DSPATIALHUB_REFINE_PASS=1")
+  elseif(variable STREQUAL "weaveFullSourceFragSpv")
+    set(nombre "weave_full_source")
+    set(shader_defines "-DSPATIALHUB_FULL_SOURCE_WEAVE=1")
   endif()
   get_filename_component(extension "${archivo}" EXT)
   string(SUBSTRING "${extension}" 1 -1 extension)

@@ -85,6 +85,14 @@ static std::string shader(const char *path) {
     return {std::istreambuf_iterator<char>(file), {}};
 }
 
+enum class PassKind { General, Refine, FullSource, Hdr10 };
+
+static bool fullSourceDraw(const Uniforms &u) {
+    return u.tun[1][2] == 1 && u.tun[3][0] == 1 && u.tun[3][3] == 0 &&
+           u.tun[9][0] == 0 && u.tun[9][1] == 1 && u.tun[9][2] == 1 &&
+           u.tun[2][0] == 0 && u.tun[8][3] == 0 && u.tun[13][2] <= u.tun[13][0] && u.tun[10][1] == 0;
+}
+
 struct Fixture {
     pl_log log;
     pl_vulkan vk;
@@ -93,7 +101,8 @@ struct Fixture {
     pl_tex source, comparison, depth, fine[2], woven[2], pq[2];
     std::array<pl_tex, 11> placeholders{};
     pl_buf ubo;
-    pl_pass weave[2], refinement, output;
+    pl_pass weave[2], refinement, fullSource, output;
+    unsigned fullSourceDraws = 0;
     size_t bytes;
 
     pl_tex texture(pl_fmt fmt, int w, int h, const uint8_t *data = nullptr) {
@@ -105,7 +114,8 @@ struct Fixture {
         return tex;
     }
 
-    pl_pass pipeline(const char *path, bool pqPass, bool refine = false) {
+    pl_pass pipeline(const char *path, PassKind kind) {
+        const bool pqPass = kind == PassKind::Hdr10;
         pl_desc desc[11]{};
         const char *names[] = {"uSrc", "uCorrA", "uCorrB", "WeaveParams", "uDepth", "uFino", "uSal",
                                "uPack", "uPackNear", "uRearWindow", "uComparisonSource"};
@@ -116,7 +126,8 @@ struct Fixture {
         }
         const auto vs = shader("shaders/weave.vert");
         auto fs = shader(path);
-        if (refine) fs.insert(fs.find('\n') + 1, "#define SPATIALHUB_REFINE_PASS 1\n");
+        if (kind == PassKind::Refine) fs.insert(fs.find('\n') + 1, "#define SPATIALHUB_REFINE_PASS 1\n");
+        if (kind == PassKind::FullSource) fs.insert(fs.find('\n') + 1, "#define SPATIALHUB_FULL_SOURCE_WEAVE 1\n");
         pl_pass_params p{};
         p.type = PL_PASS_RASTER; p.vertex_type = PL_PRIM_TRIANGLE_LIST;
         p.vertex_shader = vs.c_str(); p.glsl_shader = fs.c_str(); p.vertex_stride = sizeof(float);
@@ -160,10 +171,11 @@ struct Fixture {
             fine[i] = texture(rgba, src.width, src.height);
             woven[i] = texture(rgba, src.width, src.height);
             pq[i] = texture(hdr, src.width, src.height);
-            weave[i] = pipeline(paths[i], false);
+            weave[i] = pipeline(paths[i], PassKind::General);
         }
-        refinement = pipeline(paths[1], false, true);
-        output = pipeline("shaders/native_out.frag", true);
+        refinement = pipeline(paths[1], PassKind::Refine);
+        fullSource = pipeline(paths[1], PassKind::FullSource);
+        output = pipeline("shaders/native_out.frag", PassKind::Hdr10);
         pl_buf_params bp{};
         bp.size = sizeof(Uniforms); bp.uniform = true; bp.host_writable = true;
         ubo = pl_buf_create(gpu, &bp);
@@ -177,7 +189,7 @@ struct Fixture {
             pl_pass_destroy(gpu, &weave[i]);
             pl_tex_destroy(gpu, &fine[i]); pl_tex_destroy(gpu, &woven[i]); pl_tex_destroy(gpu, &pq[i]);
         }
-        pl_pass_destroy(gpu, &output); pl_pass_destroy(gpu, &refinement); pl_buf_destroy(gpu, &ubo);
+        pl_pass_destroy(gpu, &fullSource); pl_pass_destroy(gpu, &output); pl_pass_destroy(gpu, &refinement); pl_buf_destroy(gpu, &ubo);
         pl_tex_destroy(gpu, &source); pl_tex_destroy(gpu, &comparison); pl_tex_destroy(gpu, &depth);
         for (auto &tex : placeholders) pl_tex_destroy(gpu, &tex);
         pl_vulkan_destroy(&vk); pl_log_destroy(&log);
@@ -196,7 +208,13 @@ struct Fixture {
         pl_buf_write(gpu, ubo, 0, &u, sizeof(u));
         float vertices[3]{}, push[] = {0.025f, 2.2f, 0.0f};
         pl_pass_run_params p{};
-        p.pass = encode ? output : version == 1 && target == fine[1] ? refinement : weave[version];
+        p.pass = weave[version];
+        if (encode) p.pass = output;
+        else if (version == 1 && target == fine[1]) p.pass = refinement;
+        else if (version == 1 && fullSourceDraw(u)) {
+            p.pass = fullSource;
+            ++fullSourceDraws;
+        }
         p.target = target; p.desc_bindings = slots;
         p.push_constants = encode ? push : nullptr; p.vertex_count = 3; p.vertex_data = vertices; p.timer = timer;
         pl_pass_run(gpu, &p);
@@ -288,16 +306,44 @@ int main(int argc, char **argv) try {
     for (int v = 0; v < 2; ++v) f.draw(v, u, f.pq[v]);
     f.compare("packed HDR10 output", f.pq);
     f.profile(pre, u);
-    for (int mode = 0; mode < 4; ++mode) {
-        auto alt = u;
-        if (mode == 0) { alt.tun[11] = {1, 2.75f, 0.4f, 0.7f}; alt.tun[12] = {-2.2f, 1, 1, 0}; }
-        if (mode == 1) alt.tun[17][3] = -0.37f;
-        if (mode == 2) { alt.tun[1][2] = 0; alt.tun[10][1] = 1; alt.tun[10][2] = 0.5f; }
-        if (mode == 3) { alt.tun[9][2] = 0; alt.tun[1][3] = 1; }
-        for (int v = 0; v < 2; ++v) f.draw(v, alt, f.woven[v]);
-        const char *label[] = {"ShaderBeam", "vertical parallax", "flat depth preview", "unrefined swapped eyes"};
-        f.compare(label[mode], f.woven);
-    }
+    auto compareView = [&](const char *label, Uniforms state, bool expectFullSource) {
+        unsigned previous = f.fullSourceDraws;
+        for (int version = 0; version < 2; ++version) f.draw(version, state, f.woven[version]);
+        require(f.fullSourceDraws == previous + (expectFullSource ? 1u : 0u), std::string(label) + ": incorrect pass");
+        f.compare(label, f.woven);
+    };
+    auto alt = u;
+    alt.tun[11] = {1, 2.75f, 0.4f, 0.7f}; alt.tun[12] = {-2.2f, 1, 1, 0};
+    compareView("ShaderBeam", alt, true);
+    alt = u;
+    alt.tun[8][0] = 0.75f; alt.tun[17][3] = -0.37f;
+    compareView("two-axis head motion", alt, true);
+    alt.tun[1][3] = 1; alt.tun[2][2] = 1;
+    compareView("swapped eyes with a flipped source", alt, true);
+    alt = u;
+    alt.tun[8][0] = 0;
+    alt.tun[11] = {1, 1, 0, 1}; alt.tun[12] = {-2.2f, 1, 1, 0};
+    alt.tun[15] = {0.733f, 0.046f, 0.011f, 1}; alt.tun[16] = {0.261f, 0.933f, 0.076f, 0};
+    alt.tun[17] = {0.006f, 0.021f, 0.913f, 0};
+    compareView("centered head and 165 Hz ShaderBeam", alt, true);
+    for (int v = 0; v < 2; ++v) f.draw(v, alt, f.pq[v]);
+    f.compare("centered ShaderBeam packed HDR10", f.pq);
+    alt = u; alt.tun[1][2] = 0; alt.tun[10][1] = 1; alt.tun[10][2] = 0.5f;
+    compareView("flat depth preview", alt, false);
+    alt = u; alt.tun[10][1] = 2;
+    compareView("compact map over stereo", alt, false);
+    alt = u; alt.tun[9][2] = 0; alt.tun[1][3] = 1;
+    compareView("unrefined swapped eyes", alt, false);
+    alt = u; alt.tun[9][0] = 1; alt.tun[10][3] = 1.65f;
+    compareView("half-width source", alt, false);
+    alt = u; alt.tun[2][0] = 0.12f; alt.tun[8][3] = 0.03f;
+    compareView("player strips", alt, false);
+    alt = u; alt.tun[13] = {0.1f, 0.3f, 0.4f, 0.55f};
+    compareView("player thumbnail", alt, false);
+    alt = u; alt.tun[3][3] = 1;
+    compareView("source copy", alt, false);
+    alt = u; alt.tun[3] = {0, 0, 0, 2}; alt.tun[9][1] = 0; alt.tun[9][2] = 0;
+    compareView("converter waiting for its first depth map", alt, false);
     return 0;
 } catch (const std::exception &e) {
     std::cerr << e.what() << '\n';
