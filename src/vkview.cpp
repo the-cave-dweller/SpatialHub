@@ -6744,6 +6744,52 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   if (ui.region.surf) screenFeedback.open(glfwGetWaylandDisplay(), ui.region.surf);
   bool trackingOutput = false, trackingWeft = false, trackingBeam = false;
 #endif
+  // A GLFW monitor handle becomes invalid as soon as its output disappears.
+  const auto outputConnected = [&] {
+    int count = 0;
+    GLFWmonitor **outputs = glfwGetMonitors(&count);
+    return outputs && std::find(outputs, outputs + count, mon) != outputs + count;
+  };
+  double nextOutputCheck = 0.0;
+  const auto followGameOutput = [&] {
+    const bool connected = outputConnected();
+    const bool portable = kind == SourceKind::Capture && !opts.desktop && opts.noLens && opts.noScaler &&
+                          !opts.windowed && !opts.borderless && !overDesktop;
+    if (!portable) return connected;
+    const double time = glfwGetTime();
+    if (connected && time < nextOutputCheck) return true;
+    nextOutputCheck = time + 0.4;
+    GLFWmonitor *destination = connected ? mon : glfwGetPrimaryMonitor();
+#if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
+    // KWin can move a fullscreen window without changing GLFW's originally requested monitor.
+    if (monitorVentanas(ui)) {
+      const auto outputs = ui.wm.outputs();
+      for (const auto &window : ui.wm.windows()) {
+        if (window.pid != uint32_t(::getpid()) || !window.mapped || !window.fullscreen() || window.minimized()) continue;
+        for (const auto &output : outputs) {
+          if (!windowFillsOutput(window, output, output.name)) continue;
+          if (GLFWmonitor *match = pickMonitor(output.name, true)) destination = match;
+          break;
+        }
+        break;
+      }
+    }
+#endif
+    if (!destination) return false;
+    if (!connected || destination != mon) {
+      mon = destination;
+      const GLFWvidmode *mode = glfwGetVideoMode(mon);
+      if (!mode) return false;
+      W = opts.w > 0 ? opts.w : mode->width;
+      H = opts.h > 0 ? opts.h : mode->height;
+      hz = refreshOf(mon, opts.hz);
+      g_pantallaVisor = glfwGetMonitorName(mon);
+      if (!connected || glfwGetWindowMonitor(win) != mon) glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
+      std::printf("[display] viewer moved to %s at %dx%d, %d Hz\n", g_pantallaVisor.c_str(), W, H, hz);
+      beamNeedsRefresh = true;
+    }
+    return true;
+  };
   bool desktopWaitBeforeCapture = false;
   while (!glfwWindowShouldClose(win) && !ui.quit) {
     wv.pollCaptureCopies();
@@ -6947,6 +6993,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
     }
     glfwPollEvents();
+    if (!followGameOutput()) {
+      std::fprintf(stderr, "[display] the viewer output was disconnected\n");
+      break;
+    }
 #if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
     if (traceFrames && glfwGetTime() >= nextTraceFocus) {
       nextTraceFocus = glfwGetTime() + 0.03;
@@ -8489,6 +8539,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            window again... three turns of 2.7 s, each one with MAKO redoing its swapchain */
         if (ui.esJuego != 1 || ui.robando) glfwFocusWindow(win);
         glfwPollEvents();
+        if (!outputConnected()) continue;
         int nW = 0, nH = 0;
         glfwGetFramebufferSize(win, &nW, &nH);
         if (nW > 0 && nH > 0 && (nW != fbW || nH != fbH)) {
@@ -8853,6 +8904,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static long directPid = 0;
         static double directPidAt = -10.0, directSaidAt = 0.0;
         static int directSaid = -1;
+        static uint32_t directWidth = 0, directHeight = 0;
         static uint64_t taken0 = 0, presents0 = 0, busyTurns = 0, hostUploads = 0, cpuUploads = 0;
         static directframes::AgeWindow ages;
         if (now - directPidAt >= 1.0 || now < directPidAt || directPidWindow != opts.captureUuid) {
@@ -8874,7 +8926,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           /* (3.2.38) the window's flow is not read meanwhile, but its count is kept up: when the frames go back through the
              window, only a frame the window gets from then on is taken (not the first frame it has held since) */
           if (directOn) lastFrameCount = captureFrames;
-          if ((int)directOn != directSaid) {
+          const uint32_t sourceWidth = direct.width(), sourceHeight = direct.height();
+          if ((int)directOn != directSaid || (directOn && (sourceWidth != directWidth || sourceHeight != directHeight))) {
+            directWidth = sourceWidth, directHeight = sourceHeight;
             directSaid = directOn ? 1 : 0;
             directSaidAt = now, taken0 = direct.taken(), presents0 = direct.presents();
             hostUploads = cpuUploads = 0;

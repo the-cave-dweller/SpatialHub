@@ -447,7 +447,14 @@ bool directMap(DirectState *s, uint64_t bytes) {
 bool directLayout(Dispositivo *d, uint32_t w, uint32_t h) {
   DirectState *s = d->direct;
   const uint64_t need = shDirectSlotSize(w, h, d->alineacionHost);
-  if (s->buf && s->slotSize == need) return true;
+  if (s->buf && s->slotSize == need) {
+    if (s->h->width == w && s->h->height == h) return true;
+    // Portrait and landscape can have the same byte size. Invalidate the old frame even when reusing the allocation.
+    if (!directDrain(d)) return false;
+    __atomic_store_n(&s->h->lastSeq, 0, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&s->h->generation, uint64_t(1), __ATOMIC_RELEASE);
+    return true;
+  }
   if (!directDrain(d)) return false;   /* nothing may still be writing the old slots */
   directDropBuffer(d);
   const uint64_t total = shDirectTotal(need, d->alineacionHost);

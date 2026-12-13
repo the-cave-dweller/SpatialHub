@@ -6,6 +6,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 ## 3.2.100
 
+- El puente de imagen actualiza el tamaño de entrada al cambiar la resolución, incluso al pasar de horizontal a vertical con igual número de píxeles. En pantalla completa sin óptica dedicada, el visor sigue la salida a la que se mueve su ventana en 2D y 3D.
+
 - El icono del monitor de FPS lo enciende y apaga. Su flecha abre las opciones de estilo y medición, también con el mando.
 - En Cyberpunk 2077, el visor anticipa hasta 15 ms el desplazamiento horizontal de la profundidad nativa durante un giro coherente de cámara. Conserva el relieve elegido y aplica después el HUD en el plano de la pantalla, incluida la exclusión de textos e indicadores pequeños.
 - Neural Forge se minimiza al lanzar un juego en KDE, también si ya estaba abierto. Sus controles siguen disponibles desde Efectos. Al usar dos GPU juntas se desactiva Neural Forge para ese inicio. Integraciones muestra la tarjeta del juego y los modos de dos GPU bloqueados.
