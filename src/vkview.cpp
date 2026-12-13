@@ -10017,7 +10017,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         const VkImageView vg = vistaFg;
 #ifdef HAVE_CAPTURE
         frame_trace::Generated identity;
-        const VkImage image = fgVideo.imagenDe(vg, traceFrames ? &identity : nullptr);
+        const VkImage image = fgVideo.imagenDe(vg, &identity);
         wv.setFuenteGenerada(vg, image, fgVideo.ancho(), fgVideo.alto(), identity);
 #else
         wv.setFuenteGenerada(vg, fgVideo.imagenDe(vg), fgVideo.ancho(), fgVideo.alto());
@@ -13115,15 +13115,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (trackingWeft && !measureOutput) screenFeedback.reset();
     trackingWeft = measureOutput;
     struct wp_presentation_feedback *feedback = nullptr;
+    VkWeave::BeforePresent beforePresent;
     if (trackingWeft) {
-      auto picture = g_pictures;
-      picture.turn(g_turnView, g_turnNew, g_turnHeld);
-      feedback = screenFeedback.request(picture.shown, g_turnView && !g_turnHeld);
+      beforePresent = [&](const frame_trace::Presented &frame) {
+        auto fallback = g_pictures;
+        fallback.turn(g_turnView, g_turnNew, g_turnHeld);
+        feedback = screenFeedback.request(frame, fallback.shown, g_turnView && !g_turnHeld);
+      };
     }
-#endif
-    const bool frameBien = wv.frame(&err, false, traceFrames ? &presented : nullptr);
-#ifdef HAVE_PRESENTATION_FEEDBACK
+    const bool frameBien = wv.frame(&err, false, traceFrames ? &presented : nullptr, beforePresent);
     if (!frameBien) screenFeedback.cancel(feedback);
+#else
+    const bool frameBien = wv.frame(&err, false, traceFrames ? &presented : nullptr);
 #endif
     static uint64_t neuralTurns = 0;
     neuralStage.tick(++neuralTurns);

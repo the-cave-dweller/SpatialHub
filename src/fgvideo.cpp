@@ -457,7 +457,11 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     } else if (away) {
       owed_.any = true, owed_.newest = newest, owed_.moments = moments, owed_.ring = ring;
       /* (2.6.31) what the turns show until the flow is in: the real frame before this one, which the other input still holds */
-      if (held_.img) recordCopy(cb, fuente_[(size_t)(1 - newest)].img, held_.img), heldReady_ = true;
+      if (held_.img) {
+        recordCopy(cb, fuente_[(size_t)(1 - newest)].img, held_.img);
+        held_.identity = {0, 0, previous, previous};
+        heldReady_ = true;
+      }
     } else {
       recordBatch(cb, newest, moments, ring);
     }
@@ -485,7 +489,10 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     batchBefore_.clear();
     if (std::any_of(plan_.begin(), plan_.end(), [](const fgpacing::Slot &slot) { return slot.before; })) {
       batchBefore_ = batchBefore;
-      if (beforeReal_.img) recordCopy(cb, fuente_[(size_t)(1 - newest)].img, beforeReal_.img);
+      if (beforeReal_.img) {
+        recordCopy(cb, fuente_[(size_t)(1 - newest)].img, beforeReal_.img);
+        beforeReal_.identity = {0, 0, previous, previous};
+      }
     }
   } else if (adaptiveNow && lote_ > 0) {
     /* (3.0.12) a real-only frame of the adaptive target: a plan of the real frame alone, so the view goes to it (an empty
@@ -495,7 +502,10 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     batchBefore_.clear();
     if (std::any_of(plan_.begin(), plan_.end(), [](const fgpacing::Slot &slot) { return slot.before; })) {
       batchBefore_ = batchBefore;
-      if (beforeReal_.img) recordCopy(cb, fuente_[(size_t)(1 - newest)].img, beforeReal_.img);
+      if (beforeReal_.img) {
+        recordCopy(cb, fuente_[(size_t)(1 - newest)].img, beforeReal_.img);
+        beforeReal_.identity = {0, 0, previous, previous};
+      }
     }
   }
   heldFrom_ = -1.0;
@@ -1379,7 +1389,10 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const 
     recordCopy(cb, src.img, trial_.img);
     recordProbe(cb, trial_.img);
     /* in batches, the real frame that closes the one on screen, to show while this one is in trial (vista) */
-    if (!fill_ && lote_ >= 1 && lastReal_.img) recordCopy(cb, fuente_[(size_t)((lote_ + 1) % 2)].img, lastReal_.img);
+    if (!fill_ && lote_ >= 1 && lastReal_.img) {
+      recordCopy(cb, fuente_[(size_t)((lote_ + 1) % 2)].img, lastReal_.img);
+      lastReal_.identity = {0, 0, traceInput_, traceInput_};
+    }
     if (!submitOwn(k, err)) return false;
     trialOn_ = true, trialCb_ = k, trialAt_ = ahora, trialCapture_ = capture;
     return true;

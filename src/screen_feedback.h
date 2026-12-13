@@ -1,6 +1,7 @@
 // Count distinct Weft pictures in compositor-confirmed refreshes.
 #pragma once
 
+#include "frame_trace.h"
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -31,11 +32,15 @@ class ScreenFeedback {
 
   bool available() const { return manager_ != nullptr; }
 
-  struct wp_presentation_feedback *request(long picture, bool generated) {
+  struct wp_presentation_feedback *request(const frame_trace::Presented &frame, long fallback, bool fallbackGenerated) {
     if (!manager_ || pending_.size() >= 64) return nullptr;
     auto *feedback = wp_presentation_feedback(manager_, surface_);
     if (!feedback) return nullptr;
-    pending_[feedback] = {picture, generated};
+    const auto &src = frame.usesGenerated ? frame.generated.current : frame.capture;
+    const bool identified = frame.usesGenerated ? frame.generated.batch != 0 : src.sequence != 0;
+    pending_[feedback] = {++requestOrder_, identified ? src.sequence : uint64_t(fallback), src.received,
+                          identified ? frame.generated.batch : 0, identified ? frame.generated.position : 0,
+                          identified ? frame.usesGenerated : fallbackGenerated, identified};
     static constexpr wp_presentation_feedback_listener listener{
       [](void *, struct wp_presentation_feedback *, wl_output *) {},
       [](void *data, struct wp_presentation_feedback *id, uint32_t hi, uint32_t lo, uint32_t ns,
@@ -58,7 +63,7 @@ class ScreenFeedback {
   void reset() {
     while (!pending_.empty()) cancel(pending_.begin()->first);
     stamp_ = start_ = 0;
-    lastPicture_ = -1;
+    lastPicture_ = {};
     real_ = made_ = 0;
     realRate_ = madeRate_ = 0.0f;
   }
@@ -73,7 +78,17 @@ class ScreenFeedback {
   float generated() const { return recent() ? madeRate_ : 0.0f; }
 
  private:
-  struct Picture { long number; bool generated; };
+  struct Picture {
+    uint64_t order = 0, sequence = 0;
+    frame_trace::Time received{};
+    uint64_t batch = 0;
+    unsigned position = 0;
+    bool generated = false, identified = false;
+    bool sameImage(const Picture &p) const {
+      return p.order && sequence == p.sequence && received == p.received && batch == p.batch && position == p.position &&
+             generated == p.generated && identified == p.identified;
+    }
+  };
   using Clock = std::chrono::steady_clock;
   bool recent() const { return Clock::now() - heard_ < std::chrono::seconds(2); }
 
@@ -82,14 +97,14 @@ class ScreenFeedback {
     // Several requests can land on the same surface commit in Mailbox. Only
     // the newest candidate at that refresh can contribute a picture.
     if (stamp == stamp_) {
-      if (next.number >= latest_.number) latest_ = next;
+      if (next.order >= latest_.order) latest_ = next;
       return;
     }
     if (stamp_ && stamp - stamp_ < 5000000000ULL) {
-      if (latest_.number != lastPicture_) {
+      if (!latest_.sameImage(lastPicture_)) {
         if (latest_.generated) ++made_;
         else ++real_;
-        lastPicture_ = latest_.number;
+        lastPicture_ = latest_;
       }
       const double seconds = double(stamp - start_) * 1e-9;
       if (seconds >= 1.0) {
@@ -102,7 +117,7 @@ class ScreenFeedback {
       start_ = stamp;
       real_ = made_ = 0;
       realRate_ = madeRate_ = 0.0f;
-      lastPicture_ = -1;
+      lastPicture_ = {};
     }
     stamp_ = stamp;
     latest_ = next;
@@ -112,8 +127,8 @@ class ScreenFeedback {
   wl_surface *surface_ = nullptr;
   wp_presentation *manager_ = nullptr;
   std::map<struct wp_presentation_feedback *, Picture> pending_;
-  Picture latest_{-1, false};
-  long lastPicture_ = -1;
+  Picture latest_{}, lastPicture_{};
+  uint64_t requestOrder_ = 0;
   uint64_t stamp_ = 0, start_ = 0;
   unsigned real_ = 0, made_ = 0;
   float realRate_ = 0.0f, madeRate_ = 0.0f;

@@ -1516,7 +1516,7 @@ std::string VkWeave::neuralGameStatus() const {
                 "neural_game_policy = %s\nneural_game_stream = %s\nneural_game_action = %s\n"
                 "neural_game_source_ms = %.3f\nneural_game_budget_ms = %.3f\nneural_game_pass_ms = %.3f\nneural_game_hold_limit_ms = %.3f\n"
                 "neural_game_submits = %llu\nneural_game_probes = %llu\nneural_game_edited_originals = %llu\nneural_game_raw_originals = %llu\n",
-                policy, originalPresents_.last.neuralEdited ? "edited" : "raw", neuralviewer::word(passAction_),
+                policy, lastGamePictureEdited_ ? "edited" : "raw", neuralviewer::word(passAction_),
                 budget.sourceMs, budget.maxPassMs, directPass_.ms, 0.0,
                 (unsigned long long)budgetedSubmits_, 0ULL,
                 (unsigned long long)originalPresents_.edited, (unsigned long long)originalPresents_.raw);
@@ -2266,7 +2266,7 @@ void VkWeave::acquireDesktopImage() {
   tiempos_.adquirirMax = std::max(tiempos_.adquirirMax, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
 }
 
-bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *presented) {
+bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *presented, const BeforePresent &beforePresent) {
   if (presented) *presented = {};
   if (!dev_ || !sc_ || lost_ || slots_.empty()) return false;
   if (onlyIfReady && (atlasDirty_ || !atlas_.valid())) return false;
@@ -2384,9 +2384,12 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   bool externalSource = fuenteGenerada_ != VK_NULL_HANDLE;
   if (fuenteGenerada_) srcView = fuenteGenerada_;   /* (v1.18) a generated frame of the video */
   frame_trace::Presented selected{};
-  if (presented || neuralContent_ == neuralviewer::Game) {
+  if (presented || beforePresent || neuralContent_ == neuralviewer::Game) {
     selected.usesGenerated = externalSource;
-    if (externalSource) selected.generated = generatedIdentity_;
+    if (externalSource && !generatedIdentity_.batch && generatedIdentity_.current.sequence) {
+      selected.usesGenerated = false;
+      selected.capture = generatedIdentity_.current;
+    } else if (externalSource) selected.generated = generatedIdentity_;
     else if (fuenteImg) selected.capture = keep_.back().capture;
   }
   /* (v1.18) the ReShade effects: the weave reads their output. They are run with each new frame of the source, or if a
@@ -2652,6 +2655,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   const uint64_t number = presentId_ + 1;
   if (presentIds_) numbered.swapchainCount = 1, numbered.pPresentIds = &number, pi.pNext = &numbered, presentId_ = number;
   const auto tPre0 = std::chrono::steady_clock::now();
+  if (beforePresent) beforePresent(selected);
   r = vkQueuePresentKHR(dev_->queue(), &pi);
   const auto presentReturned = std::chrono::steady_clock::now();
   tiempos_.presentarMax = std::max(tiempos_.presentarMax, std::chrono::duration<double, std::milli>(presentReturned - tPre0).count());
@@ -2680,7 +2684,11 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   }
   frameNo_++;
   selected.at = presentReturned;
-  if (neuralContent_ == neuralviewer::Game) originalPresents_.observe(selected);
+  if (neuralContent_ == neuralviewer::Game) {
+    originalPresents_.observe(selected);
+    lastGamePictureEdited_ = selected.usesGenerated ? selected.generated.previous.neuralEdited && selected.generated.current.neuralEdited
+                                                   : selected.capture.neuralEdited;
+  }
   if (presented) {
     *presented = selected;
     if (!fullSourceTraced_ && stereo && stereo == fullSourcePipe_) {

@@ -313,7 +313,9 @@ public:
   uint64_t hazCuenta() const { return hazCuenta_; }
   void acquireDesktopImage();
   /* a whole frame: acquire, draw weave + interface, present */
-  bool frame(std::string *err, bool onlyIfReady = false, frame_trace::Presented *presented = nullptr);
+  using BeforePresent = std::function<void(const frame_trace::Presented &)>;
+  bool frame(std::string *err, bool onlyIfReady = false, frame_trace::Presented *presented = nullptr,
+             const BeforePresent &beforePresent = {});
   /* Where presenting spends its time (experimental branch, stutters): on the CPU, waiting for the card to finish this
      slot's previous frame (valla), waiting for a free swapchain image (adquirir) and handing over (presentar); and on the
      CARD, what our frame really took (timestamps at the beginning and the end of its command list). Maxima and averages
@@ -551,6 +553,7 @@ private:
   neuralviewer::PassAction passAction_ = neuralviewer::PassAction::Off;
   uint64_t budgetedSubmits_ = 0;
   frame_trace::OriginalPresents originalPresents_;
+  bool lastGamePictureEdited_ = false;
   struct NeuralRaw {       /* a frame as it came, kept while a run may still read it */
     VkImg img;
     VkFormat memoryFormat = VK_FORMAT_UNDEFINED, format = VK_FORMAT_UNDEFINED;

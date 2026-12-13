@@ -142,9 +142,12 @@ public:
   VkImageView vistaEn(size_t place, bool *cambio);
   /* (v1.18) that view's image (in GENERAL) and its size: ReShade's effects go over the generated ones too */
   VkImage imagenDe(VkImageView v, frame_trace::Generated *identity = nullptr) const {
-    if (v != VK_NULL_HANDLE && v == held_.view) return held_.img;   /* (2.6.31) the real frame held while a batch's flow comes */
-    if (v != VK_NULL_HANDLE && v == lastReal_.view) return lastReal_.img;   /* (2.7.5) and the one shown while the next is in trial */
-    if (v != VK_NULL_HANDLE && v == beforeReal_.view) return beforeReal_.img;   /* (2.7.21) the batch before's, until this batch's beat */
+    for (const Img *held : {&held_, &lastReal_, &beforeReal_}) {
+      if (v != VK_NULL_HANDLE && v == held->view) {
+        if (identity) *identity = held->identity;
+        return held->img;
+      }
+    }
     for (const Img &im : anillo_)
       if (im.view == v && v != VK_NULL_HANDLE) {
         if (identity) *identity = im.identity;
