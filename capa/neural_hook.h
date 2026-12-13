@@ -48,7 +48,6 @@
 
    Log lines: «[neural-plugin] …», in the layer's log. A summary every ten seconds with what was held and refused. */
 
-#include "../src/neural_model.h"
 #include "neural_motion.h"   /* (3.1.2) which image is the motion vectors */
 
 struct NeuralBind {

@@ -89,6 +89,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 #include "reflex_state.h"
 #include "crash_timeline.h"   /* (3.0.56) Smoke's timeline of the game session, for when a game dies */
 #include "neural_plugin.h"
+#include "../src/neural_model.h"
 #include "../src/neural_offload_choice.h"
 #include "../src/offload.h"
 #include "protocolo.h"
