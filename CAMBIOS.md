@@ -4,6 +4,10 @@ Las copias de cada versión están en `../Versiones/` (guardadas con `tools/vers
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
 
+## 3.2.94
+
+- En el escritorio Full 3D, «Profundidad y caras» busca rostros en la misma captura reducida que ya usa el visor para analizar las ventanas.
+
 ## 3.2.92
 
 - La columna de Efectos de cada juego permite apagar o encender el renderizado neuronal junto a los pases. Al apagarlo se puede seguir editando el mismo modelo.

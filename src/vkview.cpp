@@ -9474,8 +9474,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (!desktopLocked && lastFrameCount > 0 && !wv.converterReady() && !wv.prepareConverter(518, &e2)) std::fprintf(stderr, "[full3d] the small copy: %s\n", e2.c_str());
       if (!desktopLocked && wv.converterReady()) {
         if (wv.tomarChico(deskSmall)) {
-          if (partAsked) desk.give(part, deskSmall, wv.converterSize());
-          else desk.look(deskSmall, wv.converterSize());
+          if (partAsked) {
+            desk.give(part, deskSmall, wv.converterSize());
+          } else {
+            desk.look(deskSmall, wv.converterSize());
+            if (facewatch::due(now, neuralStage.wantsFaces(neuralviewer::Desktop), false, {})) {
+              const double aspect = wv.fuenteAncho() / double(std::max(1, wv.fuenteAlto()));
+              facewatch::offer(deskSmall.data(), wv.converterSize(), wv.converterSize(), aspect, neuralviewer::Desktop, {}, now);
+            }
+          }
           partAsked = false;
         }
         if (!wv.chicoPendiente() && newSource) {
@@ -10695,7 +10702,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         } else if (!wv.chicoPendiente()) {
           facesAsked = false;
         }
-      } else if (wv.hasSource() && facewatch::due(now, neuralStage.wantsFaces(faceContent), faceContent == neuralviewer::Game, ui.appJuego)) {
+      } else if (!opts.desktop && wv.hasSource() && facewatch::due(now, neuralStage.wantsFaces(faceContent), faceContent == neuralviewer::Game, ui.appJuego)) {
         std::string ferr;
         if ((wv.converterReady() || wv.prepareConverter(518, &ferr)) && wv.pedirChico(&ferr)) facesAsked = true;
       }
