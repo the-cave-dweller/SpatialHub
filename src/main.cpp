@@ -3431,10 +3431,32 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   }
 }
 
-/* (2.7.0) Neural Forge's app, opened in the background when this game runs with Neural Forge and the app is not running
-   (neural_forge_app.h has why and how). Returns when its KWin rule was put (monotonic seconds), to take it off later; 0 if
-   none was */
-static double openNeuralForgeApp() {
+/* A newly started Forge may publish its window after the game has opened. */
+static bool minimizeForgeWindow() {
+#ifdef HAVE_WAYLAND_WM
+  std::string desktop;
+  for (const std::string &entry : nfapp::desktopDisplay())
+    if (entry.rfind("WAYLAND_DISPLAY=", 0) == 0) desktop = entry.substr(16);
+  WindowMonitor windows;
+  if (!desktop.empty() && windows.openOnDisplay(desktop.c_str())) {
+    windows.sincroniza();
+    bool found = false, minimized = true;
+    for (const WindowInfo &w : windows.windows()) {
+      if (!w.mapped || w.appId != nfapp::kAppId) continue;
+      found = true;
+      if (!w.minimized()) {
+        windows.setState(w.uuid, WindowInfo::Minimized, true);
+        minimized = false;  /* confirm the compositor applied the request on the next observation */
+      }
+    }
+    return found && minimized;
+  }
+#endif
+  return false;
+}
+
+/* Returns the time the temporary KWin rule was installed, so the caller can remove it. */
+static double openNeuralForgeApp(bool &watchWindow) {
   const char *nf = std::getenv("NEURAL_FORGE_ENABLE");
   if (!nf || std::strcmp(nf, "1") != 0) return 0.0;
   const std::map<std::string, std::string> conf = ajuste::leerServeConf();
@@ -3443,22 +3465,7 @@ static double openNeuralForgeApp() {
     return 0.0;
   }
   if (nfapp::running()) {
-#ifdef HAVE_WAYLAND_WM
-    std::string desktop;
-    for (const std::string &entry : nfapp::desktopDisplay())
-      if (entry.rfind("WAYLAND_DISPLAY=", 0) == 0) desktop = entry.substr(16);
-    WindowMonitor windows;
-    if (!desktop.empty() && windows.openOnDisplay(desktop.c_str())) {
-      windows.sincroniza();
-      bool found = false;
-      for (const WindowInfo &w : windows.windows()) {
-        if (!w.mapped || w.appId != nfapp::kAppId) continue;
-        found = true;
-        if (!w.minimized()) windows.setState(w.uuid, WindowInfo::Minimized, true);
-      }
-      if (!found && nfapp::kde() && nfapp::putRule()) return monotonicSeconds();
-    }
-#endif
+    watchWindow = !minimizeForgeWindow();
     std::fprintf(stderr, "[neural-forge] reusing its running app for background control\n");
     return 0.0;
   }
@@ -3479,6 +3486,7 @@ static double openNeuralForgeApp() {
     std::fprintf(stderr, "[neural-forge] its app could not be started (%s)\n", from.c_str());
     return 0.0;
   }
+  watchWindow = true;
   if (FILE *f = std::fopen(stamp.c_str(), "we")) std::fprintf(f, "%ld\n", (long)::time(nullptr)), std::fclose(f);
   std::fprintf(stderr, "[neural-forge] started its app in the background (%s, %s; %s)\n", from.c_str(), how.c_str(),
                rule ? "a KWin rule opens its window minimized, without the focus" : "no KWin rule outside KDE");
@@ -3643,7 +3651,9 @@ static int cmdJuego(int argc, char **argv) {
     std::fprintf(stderr, "[spatialhub] Neural Forge is disabled for game %s after an earlier crash (%s)\n", appid.c_str(),
                  marcaNfApagado(appid).c_str());
   }
-  double nfRule = openNeuralForgeApp();
+  bool watchForgeWindow = false;
+  double nfRule = openNeuralForgeApp(watchForgeWindow);
+  const double forgeWindowDeadline = monotonicSeconds() + nfapp::kRuleSeconds;
   const auto dropNfRule = [&nfRule] {
     if (nfRule > 0.0 && nfapp::removeRule()) std::fprintf(stderr, "[neural-forge] took off the KWin rule for its app's window\n");
     nfRule = 0.0;
@@ -3677,6 +3687,7 @@ static int cmdJuego(int argc, char **argv) {
     for (;;) {
       const pid_t r = ::waitpid(p, &st, WNOHANG);
       if (r == p || (r < 0 && errno != EINTR)) break;
+      if (watchForgeWindow && (monotonicSeconds() >= forgeWindowDeadline || minimizeForgeWindow())) watchForgeWindow = false;
       const double t = (double)::time(nullptr);
       /* (2.7.2) both renderers went in and ours is the one chosen: it waits in the game, standing aside, until Neural
          Forge is seen to be off (neural_switch.h). Once its plugin says it is there, the game is handed to it */
