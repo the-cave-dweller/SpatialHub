@@ -4,7 +4,7 @@
 #include "motas.h"
 #include "depth_reduce.h"
 
-#include "../capa/protocolo.h"
+#include "../capa/depth_device.h"
 
 #include <fcntl.h>
 #include <signal.h>
@@ -301,7 +301,9 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     shm_unlink(nombreShm().c_str());
     return false;
   }
-  c->lectorLatido = monotonoNs();   /* «I am reading»: the layer copies while this is less than 2 s old */
+  const uint64_t readAt = monotonoNs();
+  depthdevice::publish(c, readAt);
+  c->lectorLatido = readAt;   /* «I am reading»: the layer copies while this is less than 2 s old */
   /* (protocol v5) and whether I want the HUD mask: `hud_plano = no` in the settings (ODYSSEYVK_HUD_PLANO=0) turns it off in
      the game too (the layer does not even touch its HUD image) */
   c->lectorQuiereHud = hudPlano() ? 1u : 0u;

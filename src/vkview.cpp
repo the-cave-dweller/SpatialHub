@@ -5069,6 +5069,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     glfwTerminate();
     return 1;
   }
+  depthdevice::viewer.store(depthdevice::pciId(dev.pci().c_str()));
   std::printf("[vulkan] %s · %s · cola de prioridad %s%s%s\n", dev.deviceName().c_str(),
               dev.hasDmaBufImport() ? "dma-buf disponible" : "sin dma-buf", dev.prioridad().c_str(),
               dev.prioridadNota().empty() ? "" : " · ", dev.prioridadNota().c_str());

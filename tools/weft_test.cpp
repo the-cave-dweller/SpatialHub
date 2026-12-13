@@ -3426,6 +3426,24 @@ int depthReader() {
     if (!good) std::printf("FAIL: %s\n", what), ok = false;
   };
   auto at = [](const gamedepth::Map &m, double u, double v) { return (int)m.near[(size_t)(v * gamedepth::kMapH) * gamedepth::kMapW + (size_t)(u * gamedepth::kMapW)]; };
+  {
+    header(126, 4, 0);
+    gamedepth::Reader reader;
+    const auto game = depthdevice::pciId("0000:01:00.0"), other = depthdevice::pciId("0000:03:00.0");
+    depthdevice::viewer.store(other);
+    reader.poll(0, false, getpid() + 1);
+    check(!c->readerPci, "foreign capture published a reader device");
+    reader.poll(0, false, getpid());
+    check(c->readerPci == other && c->readerPciAt && !c->lectorLatido, "passive Weft changed the depth request");
+    reader.poll(0, true, getpid());
+    check(depthdevice::separate(game, c, c->lectorLatido), "2D Weft depth request missing the actual reader device");
+    depthdevice::viewer.store(game);
+    reader.poll(0, false, getpid());
+    check(c->readerPci == other, "passive Weft overrode the active depth reader");
+    reader.poll(0, true, getpid());
+    check(c->readerPci == game && !depthdevice::separate(game, c, c->lectorLatido), "same-device reader did not take over");
+    depthdevice::viewer.store(0);
+  }
   /* each format, either way round: the same nearness */
   const struct {
     uint32_t format, bpp;

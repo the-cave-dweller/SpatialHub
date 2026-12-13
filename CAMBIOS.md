@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.86 · Profundidad del juego con dos tarjetas
+
+- Cuando el juego y el visor trabajan en tarjetas distintas, Smoke conserva la profundidad del juego aunque hubiera guardado una reducción por rendimiento en una sesión anterior. Se respetan el límite de copias elegido y la protección ante pérdida del dispositivo.
+
 ## Versión 3.2.84 · Captura estable del color con Vulkan
 
 - El visor conserva cada búfer de color de PipeWire hasta que la GPU termina de copiarlo a una textura propia. El tejido, la generación de cuadros y el efecto neuronal pueden seguir leyendo ese original aunque el compositor ya esté dibujando el siguiente. Esto también se aplica cuando el juego y la pantalla usan tarjetas distintas.

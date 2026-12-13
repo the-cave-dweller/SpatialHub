@@ -2,6 +2,7 @@
 // nothing else may be.
 // g++ -std=c++20 -O1 -Wall -o /tmp/test_feature_guard tools/test_feature_guard.cpp && /tmp/test_feature_guard
 #include "../capa/feature_guard.h"
+#include "../capa/depth_device.h"
 
 #include <cstdio>
 #include <cstring>
@@ -55,6 +56,59 @@ static Run play(double seconds, std::function<double(double)> base, const double
 
 int main() {
   const uint32_t all = (1u << fguard::kDepthCopy) | (1u << fguard::kHudMask);
+  {  // The game and its actual depth reader, including same-model cards and unknown addresses.
+    auto game = depthdevice::pciId("0000:01:00.0");
+    OdvkProfCabecera header{};
+    auto split = [&](const char *viewer) {
+      depthdevice::viewer.store(depthdevice::pciId(viewer));
+      depthdevice::publish(&header, 10);
+      return depthdevice::separate(game, &header, 10);
+    };
+    CHECK(!depthdevice::separate(game, &header, 10), "old reader padding");
+    CHECK(!split("0000:01:00.0") && !split("") && !split("invalid"), "same or unknown device");
+    CHECK(split("0000:03:00.0") && !depthdevice::separate(0, &header, 10), "two physical devices");
+    CHECK(!depthdevice::separate(game, &header, 2000000010ull), "stale viewer overrode the next reader");
+    CHECK(depthdevice::pciId("0000:00:00.0") && !depthdevice::pciId("0000:01:20.0"), "valid PCI range");
+    fguard::Guard g;
+    g.restore(fguard::kDepthCopy, "reduced", "earlier run");
+    g.setSplitDepth(true);
+    const double cost[] = {0.120, 0.0002};
+    Run r = play(30.0, [](double) { return 0.004; }, cost, 1u << fguard::kDepthCopy, g);
+    CHECK(!g.hold(fguard::kDepthCopy) && !g.reduced(fguard::kDepthCopy) && !r.probes, "split depth probed, reduced or held");
+    g.setSplitDepth(false);
+    CHECK(g.reduced(fguard::kDepthCopy), "same-card remembered cap lost after split");
+    g.setSplitDepth(true);
+    g.restore(fguard::kDepthCopy, "off", "120.0 ms per frame with it, 4.0 ms without it");
+    CHECK(!g.hold(fguard::kDepthCopy), "split applied a remembered performance shutdown");
+    g.setSplitDepth(false);
+    CHECK(g.hold(fguard::kDepthCopy), "same-card performance shutdown lost");
+    g.setSplitDepth(true);
+    g.forceOff(fguard::kDepthCopy, "device lost");
+    CHECK(g.hold(fguard::kDepthCopy), "device-loss shutdown dropped for split cards");
+    fguard::Event event;
+    CHECK(g.pop(&event) && event.kind == fguard::kOff && !g.pop(&event), "device loss must produce a fresh persistent verdict");
+    fguard::Guard savedLoss;
+    savedLoss.restore(fguard::kDepthCopy, "off", "the card was lost (VK_ERROR_DEVICE_LOST) while it worked");
+    savedLoss.setSplitDepth(true);
+    CHECK(savedLoss.hold(fguard::kDepthCopy), "remembered device loss bypassed");
+    fguard::Guard probing;
+    for (int frame = 1; frame <= 100 && probing.probing() < 0; ++frame) {
+      probing.worked(fguard::kDepthCopy);
+      probing.present(frame * 0.05);
+    }
+    CHECK(probing.probing() == fguard::kDepthCopy, "single-card probe never started");
+    probing.setSplitDepth(true);
+    CHECK(!probing.hold(fguard::kDepthCopy) && probing.probing() < 0, "depth probe survived reader switch");
+    fguard::Guard hud;
+    hud.setSplitDepth(true);
+    const double hudCost[] = {0.0005, 0.060};
+    r = play(40.0, [](double) { return 0.006; }, hudCost, all, hud);
+    CHECK(r.offAt[fguard::kHudMask] > 0 && !hud.hold(fguard::kDepthCopy), "split changed the HUD guard");
+    CHECK(fguard::performanceOff("120.0 ms per frame with it, 4.0 ms without it") &&
+          fguard::performanceOff("120,0 ms per frame with it, 4,0 ms without it") &&
+          !fguard::performanceOff("the card was lost (VK_ERROR_DEVICE_LOST) while it worked") &&
+          !fguard::performanceOff("switched off by the user"), "remembered shutdown classification");
+  }
   {  /* Spyro, 7 Dec 2026: ~4 ms per frame by itself, the depth copy adds ~120 ms */
     fguard::Guard g;
     const double cost[] = {0.120, 0.0002};

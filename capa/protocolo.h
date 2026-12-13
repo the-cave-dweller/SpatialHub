@@ -80,6 +80,9 @@ typedef struct OdvkProfCabecera {
   uint32_t lectorTopeFps;                /* version 6: written by the viewer; copies per second, 0 = no cap (124) */
   uint32_t lectorFuente;                 /* (v1.45, same version) written by the viewer: 0 = whatever the layer decides · 1 = only
                                             DLSS's · 2 = only the most used buffer (128; padding in older layers) */
+  uint32_t readerReserved;               /* keeps readerPci naturally aligned in both the 32-bit and 64-bit layers */
+  uint64_t readerPci;                    /* offset 136, actual depth reader's device; zero with an older reader */
+  uint64_t readerPciAt;                  /* CLOCK_MONOTONIC ns; old viewers never renew the device identity */
 } OdvkProfCabecera;
 
 /* (v1.18) MAKO'S FRAME GENERATION: how many frames the game presents (`reales`, counted by this layer, above MAKO) and how

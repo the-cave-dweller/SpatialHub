@@ -85,6 +85,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 #include "anticheat.h"
 #include "process_role.h"
 #include "feature_guard.h"
+#include "depth_device.h"
 #include "crash_timeline.h"   /* (3.0.56) Smoke's timeline of the game session, for when a game dies */
 #include "neural_plugin.h"
 #include "../src/neural_offload_choice.h"
@@ -453,7 +454,7 @@ struct Dispositivo {
   Espejo *espejo = nullptr;
   /* (3.0.24) Smoke over this device's own features (feature_guard.h): the depth copy, the HUD mask, the neural hook */
   fguard::Guard guard;
-  std::vector<int> guardTold;   /* features already noted as off from the per-game memory */
+  uint64_t gamePci = 0;   // The physical device that owns this depth region.
   bool timelineWorked[fguard::kCount] = {};   /* (3.0.56) the first frame each feature worked in, noted in the timeline */
   bool timelineLost = false;
   /* (3.0.24) the depth's stop in the card's own memory (see grabarCompartida): one slot per shared slot, the same size as
@@ -1336,6 +1337,14 @@ const SlowPath &slowPath() {
   }();
   return s;
 }
+// Both the copy and the present path observe reader changes: a stored cap
+// must be bypassed on the first eligible copy, even during an existing probe.
+void guardUpdateReader(Dispositivo *d) {
+  const bool split = d->shm && depthdevice::separate(d->gamePci, (const OdvkProfCabecera *)d->shm, monotonoNs());
+  if (d->guard.setSplitDepth(split))
+    anota("[smoke] %s", split ? "depth reader on a separate GPU: performance limits bypassed for depth-copy"
+                               : "depth reader on the same or an unknown GPU: normal depth-copy policy");
+}
 /* at device creation: the features Smoke switched off in this game with this same version stay off */
 void guardRecall(Dispositivo *d) {
   if (!guardActive()) return;
@@ -1355,9 +1364,8 @@ void guardRecall(Dispositivo *d) {
             r.version.c_str(), r.why.c_str(), SPATIALHUB_LAYER_VERSION);
       continue;
     }
-    if (r.level == "reduced") d->guard.forceReduced(f, "remembered: " + r.why);
-    else d->guard.forceOff(f, "remembered: " + r.why);
-    d->guardTold.push_back(f);
+    d->guard.restore(f, r.level, r.why);
+    anota("[smoke] restored %s verdict for %s (%s)", r.level.c_str(), r.feature.c_str(), r.why.c_str());
   }
 }
 /* with g_mx: what Smoke decided since the last present goes to the log; the switched-off ones, to `remember` (written
@@ -1371,11 +1379,6 @@ void guardEvents(Dispositivo *d, std::vector<fguard::Record> &remember) {
       case fguard::kClear: anota("[smoke] %s is not what slows the game (%s): it stays on", k, e.why.c_str()); break;
       case fguard::kSuspect: anota("[smoke] %s slows the game (%s): measured once more before acting", k, e.why.c_str()); break;
       case fguard::kReduced: {
-        if (std::find(d->guardTold.begin(), d->guardTold.end(), e.feature) != d->guardTold.end()) {
-          anota("[smoke] %s stays reduced in this game (%s); `spatialhub smoke on %s %s` gives it back whole", k, e.why.c_str(),
-                guardApp().c_str(), k);
-          break;
-        }
         anota("[smoke] %s REDUCED in this game: at most %u times per second, measured again (%s)", k, fguard::kReducedPerSecond, e.why.c_str());
         timeline("smoke", std::string(k) + " reduced: " + e.why);
         if (!guardApp().empty()) {
@@ -1386,11 +1389,6 @@ void guardEvents(Dispositivo *d, std::vector<fguard::Record> &remember) {
         break;
       }
       case fguard::kOff: {
-        if (std::find(d->guardTold.begin(), d->guardTold.end(), e.feature) != d->guardTold.end()) {
-          anota("[smoke] %s stays off in this game (%s); `spatialhub smoke on %s %s` turns it back on", k, e.why.c_str(),
-                guardApp().c_str(), k);
-          break;
-        }
         anota("[smoke] %s SWITCHED OFF in this game: it slowed or broke it (%s)%s. `spatialhub smoke on %s %s` turns it back on", k,
               e.why.c_str(), e.feature == fguard::kDepthCopy ? "; the viewer's depth network takes over (estimated depth)" : "",
               guardApp().empty() ? "APPID" : guardApp().c_str(), k);
@@ -1585,6 +1583,7 @@ void compartir(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Imagen &im
   const double t = ahora();
   /* (protocol v6) the layer's FPS limit, the one the viewer asks for (Ajustes → Fluidez), as an exact average (see
    tocaPorTope); with or without a limit, one copy every 4 ms at most */
+  if (guardActive()) guardUpdateReader(d);
   const uint32_t tope = ((volatile OdvkProfCabecera *)d->shm)->lectorTopeFps;
   if (tope != d->topeVisto) {
     if (tope) anota("[compartir] tope de FPS de la capa: %u por segundo (lo pide el visor)", tope);
@@ -2745,6 +2744,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
     for (int f = 0; f < fguard::kCount; f++)
       if (!d->timelineWorked[f] && d->guard.workedNow(f)) d->timelineWorked[f] = true, timeline("feature", std::string(fguard::key(f)) + " started");
     if (guardActive()) {
+      guardUpdateReader(d);
       const SlowPath &s = slowPath();
       if (s.feature >= 0 && d->guard.workedNow(s.feature)) slowMs = s.ms;
       d->guard.present(ahora());
@@ -3399,7 +3399,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   const bool direct = !inerte() && directArmed(), neural = neuralWanted();
   const char *desktop = direct ? std::getenv("SPATIALHUB_DIRECT_DESKTOP_PCI") : nullptr;
   const char *display = neural ? std::getenv("SPATIALHUB_DISPLAY_PCI") : nullptr;
-  const std::string devicePci = (desktop && *desktop) || (display && *display) ? physicalDevicePci(inst, fisico) : std::string();
+  const std::string devicePci = (!inerte() && guardActive()) || (desktop && *desktop) || (display && *display) ? physicalDevicePci(inst, fisico) : std::string();
   if (direct && !directOnDesktopCard(devicePci, desktop)) directRequestQueue(inst, fisico, c2, directo);
   if (!inerte()) {   /* (v1.18) with anticheat, the device exactly as the game asked for it */
     uint32_t n = 0;
@@ -3566,6 +3566,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   if (neural) neuralCreate(d, c2, neuralFeatures, pp.deviceName, pp.vendorID, pp.deviceID,
                            neuraloffload::automaticIn(devicePci, display ? display : "") == neuraloffload::SecondShows);
   if (directo.asked) directCreate(d, directo);   /* (3.2.34) */
+  d->gamePci = depthdevice::pciId(devicePci.c_str());
   guardRecall(d);   /* (3.0.24) what Smoke switched off in this game before */
   timeline("device", pp.deviceName);   /* (3.0.56) Smoke's timeline */
   timelineLayers();

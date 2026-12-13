@@ -125,6 +125,15 @@ inline double frameTimeOf(std::vector<double> v) {
   return s / (double)v.size();
 }
 
+// The legacy store records both device loss and measured cost as "off". Only
+// Smoke's own measured verdict may be bypassed when a different card reads the depth.
+inline bool performanceOff(const std::string &why) {
+  // The game which wrote the record may have used a different decimal separator.
+  int end = 0;
+  std::sscanf(why.c_str(), "%*[0-9]%*1[.,]%*1[0-9] ms per frame with it, %*[0-9]%*1[.,]%*1[0-9] ms without it%n", &end);
+  return end > 0 && static_cast<size_t>(end) == why.size();
+}
+
 class Guard {
 public:
   explicit Guard(Params p = Params()) : p_(p) {}
@@ -134,27 +143,45 @@ public:
     if (f >= 0 && f < kCount) worked_ |= 1u << f;
   }
   /* the layer must not do f now: probing it, or switched off */
-  bool hold(int f) const { return f >= 0 && f < kCount && (off_[f] || probing_ == f); }
-  bool off(int f) const { return f >= 0 && f < kCount && off_[f]; }
+  bool hold(int f) const { return f >= 0 && f < kCount && (off(f) || probing_ == f); }
+  bool off(int f) const {
+    return f >= 0 && f < kCount && off_[f] && (!protectedDepth(f) || depthSafetyOff_);
+  }
+  bool setSplitDepth(bool split) {
+    if (splitDepth_ == split) return false;
+    splitDepth_ = split;
+    if (probing_ == kDepthCopy) probing_ = -1;
+    confirmed_[kDepthCopy] = 0;
+    return true;
+  }
   /* the layer does f at most kReducedPerSecond times per second */
-  bool reduced(int f) const { return f >= 0 && f < kCount && reduced_[f] && !off_[f]; }
+  bool reduced(int f) const { return f >= 0 && f < kCount && reduced_[f] && !off_[f] && !protectedDepth(f); }
   /* the user said «leave it whole in this game» (`spatialhub smoke keep`): never measured, reduced or switched off, except by
      a device loss */
   void exempt(int f) {
     if (f >= 0 && f < kCount) exempt_[f] = true;
   }
-  void forceReduced(int f, const std::string &why) {
-    if (f < 0 || f >= kCount || !kCanReduce[f] || reduced_[f] || off_[f]) return;
-    reduced_[f] = true;
-    events_.push_back({f, kReduced, 0.0, 0.0, why});
+  // Restore without emitting a new verdict. A performance verdict stays
+  // available for the next single-card reader, but never limits a split one.
+  void restore(int f, const std::string &level, const std::string &reason) {
+    if (f < 0 || f >= kCount) return;
+    if (level == "reduced") {
+      reduced_[f] = kCanReduce[f];
+    } else {
+      off_[f] = true;
+      if (f == kDepthCopy) depthSafetyOff_ = !performanceOff(reason);
+    }
   }
   bool workedNow(int f) const { return f >= 0 && f < kCount && (worked_ & (1u << f)); }
   bool recentlyWorked(int f, double t, double within) const { return f >= 0 && f < kCount && lastWork_[f] > 0.0 && t - lastWork_[f] <= within; }
   int probing() const { return probing_; }
 
-  /* switched off from outside: the per-game memory, or a device error */
+  /* A device error takes precedence over any current or remembered performance decision. */
   void forceOff(int f, const std::string &why) {
-    if (f < 0 || f >= kCount || off_[f]) return;
+    if (f < 0 || f >= kCount) return;
+    const bool safetyUpgrade = f == kDepthCopy && !depthSafetyOff_;
+    if (off_[f] && !safetyUpgrade) return;
+    if (safetyUpgrade) depthSafetyOff_ = true;
     off_[f] = true;
     if (probing_ == f) probing_ = -1;
     events_.push_back({f, kOff, 0.0, 0.0, why});
@@ -183,7 +210,7 @@ public:
     }
     uint32_t active = 0;
     for (int f = 0; f < kCount; f++)
-      if (!off_[f] && !exempt_[f] && recentlyWorked(f, t, p_.recentWork)) active |= 1u << f;
+      if (!protectedDepth(f) && !off_[f] && !exempt_[f] && recentlyWorked(f, t, p_.recentWork)) active |= 1u << f;
     if (active != activeMask_) {   /* another set of features: another "best" and another window */
       activeMask_ = active, best_ = 0.0;
       window_.clear(), windowSince_ = t;
@@ -261,6 +288,8 @@ private:
     events_.push_back({f, kSuspect, onMs_, offMs, why});
   }
 
+  bool protectedDepth(int f) const { return f == kDepthCopy && splitDepth_; }
+  bool splitDepth_ = false, depthSafetyOff_ = false;
   Params p_;
   uint32_t worked_ = 0, activeMask_ = 0;
   double last_ = -1.0, best_ = 0.0, windowSince_ = 0.0;

@@ -44,7 +44,7 @@
 
    The HUD is not in the game's depth: under it the map holds the scene behind, moving. See weft.h for what that does and
    how it is held. */
-#include "../capa/protocolo.h"
+#include "../capa/depth_device.h"
 
 #include <algorithm>
 #include <cmath>
@@ -92,10 +92,14 @@ public:
       lastOpen_ = now;
       if (!map_ || stale()) open();
     }
-    if (!ask || !matches()) return;
+    if (!matches()) return;
+    auto *header = (volatile OdvkProfCabecera *)map_;
     timespec t{};
     clock_gettime(CLOCK_MONOTONIC, &t);
-    ((volatile OdvkProfCabecera *)map_)->lectorLatido = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+    const uint64_t readAt = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+    // A passive Weft reader must yield to the viewer actually requesting depth.
+    if (ask || !depthdevice::fresh(header->lectorLatido, readAt)) depthdevice::publish(header, readAt);
+    if (ask) header->lectorLatido = readAt;
   }
   bool opened() const { return map_ != nullptr; }
   /* the depth of the real frame whose field of vectors carries `depthSeq`, the same number as `fieldsOld` fields before
